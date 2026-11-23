@@ -50,6 +50,7 @@ describe('describeLibraryUpdate: artist show alert', () => {
       title: 'Dan Deacon · Walter Studios',
       detail: 'Fri Nov 20 · announced 2d ago',
       href: '/shows/dan-deacon-walter-studios',
+      marksRead: true,
     })
   })
 
@@ -61,6 +62,7 @@ describe('describeLibraryUpdate: artist show alert', () => {
       title: 'An artist you follow',
       detail: 'announced 2d ago',
       href: '/shows',
+      marksRead: true,
     })
   })
 
@@ -97,7 +99,8 @@ describe('describeLibraryUpdate: venue show alert', () => {
       label: '3 shows',
       title: 'Walter Studios · new shows',
       detail: 'Nov 14 to Nov 22 · 4d ago',
-      href: '/venues/walter-studios',
+      href: '/notifications#notification-1',
+      marksRead: false,
     })
   })
 
@@ -115,6 +118,43 @@ describe('describeLibraryUpdate: venue show alert', () => {
     expect(copy?.detail).toBe('Nov 14 · 4d ago')
   })
 
+  it('opens the Notifications page at the alert when it has several shows, without marking it read', () => {
+    const copy = describeLibraryUpdate(
+      venue({
+        id: 77,
+        alert_show_count: 2,
+        alert_shows: [
+          { id: 5, title: 'Oneida', event_date: '2026-11-15T03:00:00Z', url: 'https://www.psychichomily.com/shows/oneida' },
+          { id: 6, title: 'Duster', event_date: '2026-11-16T03:00:00Z', url: 'https://www.psychichomily.com/shows/duster' },
+        ],
+      })
+    )
+
+    expect(copy?.href).toBe('/notifications#notification-77')
+    expect(copy?.marksRead).toBe(false)
+  })
+
+  it("opens a one-show alert's show page, by its app path, and marks it read", () => {
+    const copy = describeLibraryUpdate(
+      venue({
+        alert_show_count: 1,
+        alert_shows: [
+          { id: 5, title: 'Oneida', event_date: '2026-11-15T03:00:00Z', url: 'https://www.psychichomily.com/shows/oneida' },
+        ],
+      })
+    )
+
+    expect(copy?.href).toBe('/shows/oneida')
+    expect(copy?.marksRead).toBe(true)
+  })
+
+  it('opens the Notifications page for a one-show alert that carries no list', () => {
+    const copy = describeLibraryUpdate(venue({ alert_show_count: 1 }))
+
+    expect(copy?.href).toBe('/notifications#notification-1')
+    expect(copy?.marksRead).toBe(false)
+  })
+
   it('states no count when every member has been pulled', () => {
     const copy = describeLibraryUpdate(venue({ alert_venue_name: undefined, alert_venue_url: undefined }))
 
@@ -122,7 +162,8 @@ describe('describeLibraryUpdate: venue show alert', () => {
       label: 'New shows',
       title: 'A venue you follow · new shows',
       detail: '4d ago',
-      href: '/venues',
+      href: '/notifications#notification-1',
+      marksRead: false,
     })
   })
 })
@@ -151,6 +192,7 @@ describe('describeLibraryUpdate: weekly release digest', () => {
       title: 'Dan Deacon, Primitive Man, Russian Circles',
       detail: 'added releases last week · 1d ago',
       href: '/library',
+      marksRead: true,
     })
   })
 
@@ -169,6 +211,7 @@ describe('describeLibraryUpdate: weekly release digest', () => {
       title: 'Russian Circles',
       detail: 'added a release last week · 1d ago',
       href: '/releases/gnosis',
+      marksRead: true,
     })
   })
 })

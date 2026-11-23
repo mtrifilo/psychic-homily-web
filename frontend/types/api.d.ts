@@ -8369,6 +8369,14 @@ export interface components {
             home_metro: string | null;
             success: boolean;
         };
+        AlertShowItem: {
+            /** Format: date-time */
+            event_date: string;
+            /** Format: int64 */
+            id: number;
+            title: string;
+            url: string;
+        };
         AppleCallbackRequestBody: {
             /** @description Whether the user confirmed they meet the minimum age. Required to create an account; without it the callback is refused with AGE_CONFIRMATION_REQUIRED. */
             age_confirmed?: boolean;
@@ -13002,6 +13010,7 @@ export interface components {
             alert_show_title?: string;
             alert_show_url?: string;
             alert_show_venue_name?: string;
+            alert_shows?: components["schemas"]["AlertShowItem"][] | null;
             alert_venue_name?: string;
             alert_venue_url?: string;
             channel: string;

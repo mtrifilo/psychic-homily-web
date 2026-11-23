@@ -1573,8 +1573,15 @@ func (s *NotificationFilterService) enrichArtistShowAlertNotifications(entries [
 // full, so the row can say "and 12 more" rather than lying about the size.
 const venueAlertSummaryLimit = 3
 
-// enrichVenueShowAlertNotifications populates the venue name, link, show count
-// and show preview on venue_show_alert rows (PSY-1895).
+// venueAlertShowListLimit caps how many shows an inbox row LISTS (AlertShows).
+//
+// The list rides in the notifications payload the bell polls every minute, so
+// it is bounded the way the summary is. The count stays the full size, and the
+// row links to the venue for the shows past the cut.
+const venueAlertShowListLimit = 100
+
+// enrichVenueShowAlertNotifications populates the venue name, link, show count,
+// show preview and show list on venue_show_alert rows (PSY-1895).
 //
 // The shows are resolved from venue_show_alert_batch AT READ TIME rather than
 // stamped onto the row when it was created, and that is the deliberate half of
@@ -1606,6 +1613,10 @@ const venueAlertSummaryLimit = 3
 //     count and this list have to be sized the same way, or the same flush
 //     produces an email saying "New show at X" beside a bell row saying "5 new
 //     shows" — four of which it deliberately chose not to re-tell them about.
+//
+// The count, the first and last dates, the summary and the list are all built
+// from this ONE query's rows, so for one reader they always describe the same
+// set of shows.
 func (s *NotificationFilterService) enrichVenueShowAlertNotifications(
 	userID uint,
 	entries []contracts.NotificationLogEntry,
@@ -1662,12 +1673,14 @@ func (s *NotificationFilterService) enrichVenueShowAlertNotifications(
 	var members []struct {
 		VenueID   uint      `gorm:"column:venue_id"`
 		AlertDay  string    `gorm:"column:alert_day"`
+		ShowID    uint      `gorm:"column:show_id"`
+		Slug      *string   `gorm:"column:slug"`
 		Title     string    `gorm:"column:title"`
 		EventDate time.Time `gorm:"column:event_date"`
 	}
 	if err := s.db.Raw(`
 		SELECT b.venue_id, to_char(b.alert_day, 'YYYY-MM-DD') AS alert_day,
-		       s.title, s.event_date
+		       s.id AS show_id, s.slug, s.title, s.event_date
 		FROM venue_show_alert_batch b
 		JOIN shows s ON s.id = b.show_id
 		-- The show must still be AT this venue: an ordinary edit replaces
@@ -1728,6 +1741,7 @@ func (s *NotificationFilterService) enrichVenueShowAlertNotifications(
 		first, last time.Time
 	}
 	byBatch := make(map[batchKey][]string, len(venueIDs))
+	listByBatch := make(map[batchKey][]contracts.AlertShowItem, len(venueIDs))
 	stats := make(map[batchKey]*batchStats, len(venueIDs))
 	for _, m := range members {
 		key := batchKey{venueID: m.VenueID, day: m.AlertDay}
@@ -1738,6 +1752,14 @@ func (s *NotificationFilterService) enrichVenueShowAlertNotifications(
 		}
 		st.count++
 		st.last = m.EventDate
+		if len(listByBatch[key]) < venueAlertShowListLimit {
+			listByBatch[key] = append(listByBatch[key], contracts.AlertShowItem{
+				ID:        m.ShowID,
+				Title:     m.Title,
+				EventDate: m.EventDate,
+				URL:       entityURL(s.frontendURL, "shows", m.Slug, m.ShowID),
+			})
+		}
 		if len(byBatch[key]) >= venueAlertSummaryLimit {
 			continue
 		}
@@ -1765,6 +1787,7 @@ func (s *NotificationFilterService) enrichVenueShowAlertNotifications(
 			summary = append(append([]string{}, summary...), fmt.Sprintf("and %d more", extra))
 		}
 		e.AlertShowSummary = strings.Join(summary, " · ")
+		e.AlertShows = listByBatch[key]
 
 		v, found := venueByID[e.EntityID]
 		if !found {

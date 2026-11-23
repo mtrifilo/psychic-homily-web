@@ -1,6 +1,6 @@
 import React from 'react'
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { NotificationLogEntry } from '@/features/notifications'
 
@@ -182,6 +182,60 @@ describe('NotificationInboxPage', () => {
     render(<NotificationInboxPage />)
     await user.click(screen.getByRole('button', { name: '[mark read]' }))
     expect(mockMarkReadMutate).toHaveBeenCalledWith([entry.id])
+  })
+
+  describe('arrival from a notificationArrivalHref link', () => {
+    function venueAlert(id: number, shows: number): NotificationLogEntry {
+      return {
+        id,
+        entity_type: 'venue_show_alert',
+        entity_id: 500,
+        channel: 'in_app',
+        sent_at: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+        read_at: null,
+        alert_venue_name: `Venue ${id}`,
+        alert_venue_url: `/venues/venue-${id}`,
+        alert_show_timezone: 'America/Phoenix',
+        alert_show_count: shows,
+        alert_shows: Array.from({ length: shows }, (_, i) => ({
+          id: id * 1000 + i,
+          title: `Show ${i + 1}`,
+          event_date: new Date(Date.UTC(2027, 0, 28 + i, 3)).toISOString(),
+          url: `/shows/${id}-${i + 1}`,
+        })),
+      }
+    }
+
+    function controlFor(venue: string) {
+      const row = screen.getByRole('link', { name: venue }).closest('li')!
+      return within(row).getByRole('button', { name: /^\[Show / })
+    }
+
+    afterEach(() => {
+      window.history.replaceState(null, '', '/')
+    })
+
+    it('opens the named alert and puts focus on its row, marking nothing read', () => {
+      window.history.replaceState(null, '', '/notifications#notification-9')
+      mockData([venueAlert(8, 11), venueAlert(9, 11)], 2)
+      render(<NotificationInboxPage />)
+
+      expect(controlFor('Venue 9')).toHaveAttribute('aria-expanded', 'true')
+      expect(controlFor('Venue 8')).toHaveAttribute('aria-expanded', 'false')
+      expect(document.activeElement).toBe(
+        screen.getByRole('link', { name: 'Venue 9' }).closest('li')
+      )
+      expect(mockMarkReadMutate).not.toHaveBeenCalled()
+    })
+
+    it('renders as it would without the link when the alert is not among the loaded rows', () => {
+      window.history.replaceState(null, '', '/notifications#notification-404')
+      mockData([venueAlert(8, 11)], 1)
+      render(<NotificationInboxPage />)
+
+      expect(controlFor('Venue 8')).toHaveAttribute('aria-expanded', 'false')
+      expect(document.activeElement).toBe(document.body)
+    })
   })
 
   it('[Catch up] fires mark-all (no ids)', async () => {

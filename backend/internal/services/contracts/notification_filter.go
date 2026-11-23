@@ -149,7 +149,7 @@ type NotificationLogEntry struct {
 	AlertVenueName string `json:"alert_venue_name,omitempty"`
 	AlertVenueURL  string `json:"alert_venue_url,omitempty"`
 	// AlertShowCount is the batch's FULL size, which is not always the number of
-	// shows named in AlertShowSummary — the summary is capped.
+	// shows named in AlertShowSummary or listed in AlertShows: both are capped.
 	AlertShowCount int `json:"alert_show_count,omitempty"`
 	// AlertShowFirstDate and AlertShowLastDate bound the event dates of the
 	// shows AlertShowCount counts (the same member set, after the same
@@ -158,8 +158,15 @@ type NotificationLogEntry struct {
 	AlertShowLastDate  *time.Time `json:"alert_show_last_date,omitempty"`
 	// AlertShowSummary is a short, already-joined preview of the batch's shows,
 	// server-side capped so one busy venue-day cannot produce an inbox row
-	// hundreds of entries long.
+	// hundreds of entries long. Kept beside AlertShows for clients that predate
+	// the list.
 	AlertShowSummary string `json:"alert_show_summary,omitempty"`
+	// AlertShows is the member set AlertShowCount counts, soonest first, cut to
+	// its first entries after ordering. It holds fewer entries than
+	// AlertShowCount exactly when the batch is larger than the cut, so a client
+	// derives how many shows went unlisted from the two. Absent when the batch
+	// holds none.
+	AlertShows []AlertShowItem `json:"alert_shows,omitempty"`
 
 	// Artist release-digest enrichment fields, populated only for
 	// artist_release_digest rows (entity_id holds the USER id). Resolved from
@@ -183,6 +190,17 @@ type NotificationLogEntry struct {
 	// record. A multi-record roundup has no single page, so it is left empty and
 	// the frontend uses its own fallback.
 	AlertReleaseURL string `json:"alert_release_url,omitempty"`
+}
+
+// AlertShowItem is one show in a coalesced alert's list.
+//
+// URL is absolute and same-origin-relativized by the frontend before use, like
+// AlertShowURL: a full navigation would cancel the row's mark-read request.
+type AlertShowItem struct {
+	ID        uint      `json:"id"`
+	Title     string    `json:"title"`
+	EventDate time.Time `json:"event_date"`
+	URL       string    `json:"url"`
 }
 
 // NotificationFilterServiceInterface defines the contract for notification filter operations.

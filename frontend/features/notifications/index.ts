@@ -9,6 +9,7 @@ export type {
   FilterCity,
   FilterSource,
   NotificationLogEntry,
+  AlertShowItem,
   NotificationListResponse,
   MarkReadResponse,
 } from './types'
@@ -28,6 +29,8 @@ export {
   isArtistShowAlertNotification,
   isVenueShowAlertNotification,
   isArtistReleaseDigestNotification,
+  arrivalNotificationId,
+  notificationArrivalHref,
 } from './types'
 
 export {

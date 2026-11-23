@@ -20,14 +20,21 @@
  * workbench with an [unread]/[all] view toggle. The default unread view
  * shows unread rows in a card followed by a dimmed "EARLIER" section of
  * already-read rows; [all] shows the interleaved history.
+ *
+ * Arrival (Figma 2349:1895): a URL fragment built by `notificationArrivalHref`
+ * names one row. If that row is among the rows loaded here, it opens its show
+ * list and takes focus; otherwise the page renders as it would without the
+ * fragment. The fragment never reaches the server, so the server render is the
+ * same with or without it.
  */
 
-import { useState } from 'react'
+import { useState, useSyncExternalStore } from 'react'
 import { Loader2 } from 'lucide-react'
 import { useAuthRouteGuard } from '@/lib/hooks/common/useAuthRouteGuard'
 import { cn } from '@/lib/utils'
 import { BracketLink } from '@/components/shared/BracketLink'
 import {
+  arrivalNotificationId,
   EarlierDivider,
   NoNotificationsYet,
   NotificationList,
@@ -40,11 +47,33 @@ import { InlineErrorBanner } from '@/components/shared/InlineErrorBanner'
 
 type InboxView = 'unread' | 'all'
 
+// A client navigation writes the URL with pushState, which fires no event; the
+// store is re-read after that commit, and back/forward fire these two.
+function subscribeToLocationHash(onChange: () => void) {
+  window.addEventListener('hashchange', onChange)
+  window.addEventListener('popstate', onChange)
+  return () => {
+    window.removeEventListener('hashchange', onChange)
+    window.removeEventListener('popstate', onChange)
+  }
+}
+const readLocationHash = () => window.location.hash
+const readServerHash = () => ''
+
+// `overflow-clip`, not `overflow-hidden`: both clip the rows to the rounded
+// corners, but `hidden` makes the card a scroll container, and scrolling the
+// arrival row into view then spends its scroll margin inside the card and
+// leaves the row's first line under the sticky top bar.
+const INBOX_CARD_CLASS = 'overflow-clip rounded-lg border border-border/50 bg-card'
+
 export default function NotificationInboxPage() {
   const gate = useAuthRouteGuard('redirect')
   const { data, isLoading, isError, error } = useUserNotifications({ limit: 50 })
   const markRead = useMarkNotificationsRead()
   const [view, setView] = useState<InboxView>('unread')
+  const arrivalEntryId = arrivalNotificationId(
+    useSyncExternalStore(subscribeToLocationHash, readLocationHash, readServerHash)
+  )
 
   const unreadCount = data?.unread_count ?? 0
   const entries = data?.notifications ?? []
@@ -144,23 +173,25 @@ export default function NotificationInboxPage() {
       ) : neverReceived ? (
         <NoNotificationsYet variant="page" />
       ) : view === 'all' ? (
-        <div className="overflow-hidden rounded-lg border border-border/50 bg-card">
+        <div className={INBOX_CARD_CLASS}>
           <NotificationList
             entries={entries}
             variant="page"
             onItemClick={handleMarkRowRead}
             onMarkRead={handleMarkRowRead}
+            arrivalEntryId={arrivalEntryId}
           />
         </div>
       ) : (
         <>
           {unread.length > 0 ? (
-            <div className="overflow-hidden rounded-lg border border-border/50 bg-card">
+            <div className={INBOX_CARD_CLASS}>
               <NotificationList
                 entries={unread}
                 variant="page"
                 onItemClick={handleMarkRowRead}
                 onMarkRead={handleMarkRowRead}
+                arrivalEntryId={arrivalEntryId}
               />
             </div>
           ) : (
@@ -171,12 +202,13 @@ export default function NotificationInboxPage() {
           {read.length > 0 && (
             <>
               <EarlierDivider className="mb-2 mt-6" />
-              <div className="overflow-hidden rounded-lg border border-border/50 bg-card">
+              <div className={INBOX_CARD_CLASS}>
                 <NotificationList
                   entries={read}
                   variant="page"
                   onItemClick={handleMarkRowRead}
                   dimmed
+                  arrivalEntryId={arrivalEntryId}
                 />
               </div>
             </>

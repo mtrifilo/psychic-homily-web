@@ -78,7 +78,8 @@ function LibraryUpdatesSection({
 
 /**
  * One update. The whole row is the link; tapping an unread row marks THAT
- * notification read and navigates in the same click. The href is same-origin
+ * notification read and navigates in the same click, unless the line opens
+ * the inbox at that notification (`copy.marksRead`). The href is same-origin
  * relative, so the navigation stays client-side and the mark-read request is
  * not cancelled by a full page load.
  */
@@ -91,7 +92,7 @@ export function LibraryUpdateRow({ update }: { update: LibraryUpdate }) {
       <Link
         href={copy.href}
         onClick={() => {
-          if (unread) markRead.mutate([update.id])
+          if (unread && copy.marksRead) markRead.mutate([update.id])
         }}
         // The show row's grid, so the kind labels line up under the date
         // column of the show rows around this module.

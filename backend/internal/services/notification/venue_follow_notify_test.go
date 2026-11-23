@@ -615,6 +615,10 @@ func (s *NotificationFilterSuite) TestVenueAlert_LateShowFoldsIntoDispatchedBatc
 	s.Require().NoError(err)
 	s.Require().Len(entries, 1)
 	s.Equal(2, entries[0].AlertShowCount)
+	s.Require().Len(entries[0].AlertShows, 2, "the late show joins the list too")
+	s.ElementsMatch([]string{"First drop", "Late addition"},
+		[]string{entries[0].AlertShows[0].Title, entries[0].AlertShows[1].Title})
+	s.assertListAgreesWithCount(entries[0])
 }
 
 // TestVenueAlert_NoAlertForPreExistingShows is the rollout guard. The property
@@ -790,6 +794,130 @@ func (s *NotificationFilterSuite) TestVenueAlert_InboxRowNamesTheVenueAndItsShow
 	s.Equal(5, e.AlertShowCount, "the count is the FULL batch size")
 	// ...while the summary is capped, and says so rather than under-reporting.
 	s.Contains(e.AlertShowSummary, "and 2 more")
+	s.Len(e.AlertShows, 5, "five shows fit under the list cap, so all five are listed")
+}
+
+// setShowDate moves a show's event date before it is announced. updated_at is
+// pushed back with it so the flush, which refuses a member whose show changed
+// after accrual, still treats the member as current.
+func (s *NotificationFilterSuite) setShowDate(showID uint, at time.Time) {
+	s.Require().NoError(s.db.Exec(
+		`UPDATE shows SET event_date = ?, updated_at = now() - interval '1 hour' WHERE id = ?`,
+		at, showID).Error)
+}
+
+// venueAlertRow returns the reader's one venue_show_alert inbox row.
+func (s *NotificationFilterSuite) venueAlertRow(userID uint) contracts.NotificationLogEntry {
+	entries, err := s.svc.GetUserNotifications(inboxViewer(userID), 50, 0)
+	s.Require().NoError(err)
+	var rows []contracts.NotificationLogEntry
+	for _, e := range entries {
+		if e.EntityType == notificationm.NotificationEntityVenueShowAlert {
+			rows = append(rows, e)
+		}
+	}
+	s.Require().Len(rows, 1)
+	return rows[0]
+}
+
+// assertListAgreesWithCount pins the contract the row renders from: the list
+// is the counted set in date order, so its length, its first date and (when
+// nothing was cut) its last date match the count and the span.
+func (s *NotificationFilterSuite) assertListAgreesWithCount(e contracts.NotificationLogEntry) {
+	s.Require().NotEmpty(e.AlertShows)
+	s.Require().NotNil(e.AlertShowFirstDate)
+	s.Require().NotNil(e.AlertShowLastDate)
+	s.LessOrEqual(len(e.AlertShows), e.AlertShowCount)
+	s.True(e.AlertShows[0].EventDate.Equal(*e.AlertShowFirstDate),
+		"the list opens on the span's first date")
+	if len(e.AlertShows) == e.AlertShowCount {
+		s.True(e.AlertShows[len(e.AlertShows)-1].EventDate.Equal(*e.AlertShowLastDate),
+			"an uncut list closes on the span's last date")
+	}
+	for i := 1; i < len(e.AlertShows); i++ {
+		s.False(e.AlertShows[i].EventDate.Before(e.AlertShows[i-1].EventDate),
+			"the list is soonest first")
+	}
+}
+
+// TestVenueAlert_InboxRowListsItsShowsSoonestFirst covers the list the row
+// renders: date order regardless of announce order, and a working show URL for
+// each, by slug or, for a show with no slug, by id.
+func (s *NotificationFilterSuite) TestVenueAlert_InboxRowListsItsShowsSoonestFirst() {
+	userID := s.createTestUser()
+	venueID := s.createTestVenue("Valley Bar")
+	s.followVenueWithAlerts(userID, venueID, `{}`)
+
+	base := time.Now().Add(72 * time.Hour).Truncate(time.Second)
+	late := s.createTestShow("late-show", nil, []uint{venueID})
+	early := s.createTestShow("early-show", nil, []uint{venueID})
+	middle := s.createTestShow("middle-show", nil, []uint{venueID})
+	s.setShowDate(late, base.Add(48*time.Hour))
+	s.setShowDate(early, base)
+	s.setShowDate(middle, base.Add(24*time.Hour))
+	s.Require().NoError(s.db.Exec(`UPDATE shows SET slug = NULL WHERE id = ?`, middle).Error)
+	for _, id := range []uint{late, early, middle} {
+		s.announce(id)
+	}
+	s.Equal(1, s.flushNow())
+
+	e := s.venueAlertRow(userID)
+	s.Equal(3, e.AlertShowCount)
+	s.Require().Len(e.AlertShows, 3)
+	s.Equal([]uint{early, middle, late},
+		[]uint{e.AlertShows[0].ID, e.AlertShows[1].ID, e.AlertShows[2].ID})
+	s.Equal("early-show", e.AlertShows[0].Title)
+	s.Equal("http://localhost:3000/shows/early-show", e.AlertShows[0].URL)
+	s.Equal(fmt.Sprintf("http://localhost:3000/shows/%d", middle), e.AlertShows[1].URL,
+		"a show with no slug links by id, never to the shows index")
+	s.Equal("http://localhost:3000/shows/late-show", e.AlertShows[2].URL)
+	s.assertListAgreesWithCount(e)
+	s.NotEmpty(e.AlertShowSummary, "the summary stays for clients that predate the list")
+}
+
+// accrueShowsDirectly puts n shows, one day apart and titled prefix-000
+// onward, into today's batch for a venue without running the trigger path per
+// show, which would make the over-cap cases slow for no added coverage. Show
+// slugs are unique, so each caller passes its own prefix.
+func (s *NotificationFilterSuite) accrueShowsDirectly(venueID uint, prefix string, n int) {
+	base := time.Now().Add(72 * time.Hour).Truncate(time.Second)
+	day := venueLocalToday()
+	for i := 0; i < n; i++ {
+		id := s.createTestShow(fmt.Sprintf("%s-%03d", prefix, i), nil, []uint{venueID})
+		s.setShowDate(id, base.Add(time.Duration(i)*24*time.Hour))
+		s.Require().NoError(s.db.Exec(`
+			INSERT INTO venue_show_alert_batch (venue_id, alert_day, show_id, created_at)
+			VALUES (?, ?::date, ?, now())`, venueID, day, id).Error)
+	}
+}
+
+// TestVenueAlert_ListIsCutAtTheCapButTheCountIsNot is the over-cap rule at its
+// boundary: 100 shows list all 100, and 101 list the first 100 by date while
+// the count and the last date still describe all 101.
+func (s *NotificationFilterSuite) TestVenueAlert_ListIsCutAtTheCapButTheCountIsNot() {
+	for _, n := range []int{venueAlertShowListLimit, venueAlertShowListLimit + 1} {
+		s.Run(fmt.Sprintf("%d shows", n), func() {
+			userID := s.createTestUser()
+			venueID := s.createTestVenue(fmt.Sprintf("Cap venue %d", n))
+			s.followVenueWithAlerts(userID, venueID, `{}`)
+			prefix := fmt.Sprintf("cap%d", n)
+			s.accrueShowsDirectly(venueID, prefix, n)
+			s.Equal(1, s.flushNow())
+
+			e := s.venueAlertRow(userID)
+			s.Equal(n, e.AlertShowCount, "the count is never cut")
+			s.Len(e.AlertShows, venueAlertShowListLimit)
+			s.Equal(prefix+"-000", e.AlertShows[0].Title)
+			s.Equal(prefix+"-099", e.AlertShows[venueAlertShowListLimit-1].Title,
+				"the cut keeps the SOONEST shows")
+			s.assertListAgreesWithCount(e)
+			if n > venueAlertShowListLimit {
+				s.True(e.AlertShowLastDate.After(e.AlertShows[venueAlertShowListLimit-1].EventDate),
+					"the span still reaches the show past the cut")
+			}
+			s.NotEmpty(e.AlertShowSummary)
+		})
+	}
 }
 
 // TestVenueAlert_AlreadyAnnouncedShowDropsFromTheBatch is cross-system dedup end
@@ -1059,20 +1187,27 @@ func (s *NotificationFilterSuite) TestVenueAlert_PulledShowLeavesTheInboxRow() {
 
 	keep := s.createTestShow("Still on", nil, []uint{venueID})
 	pulled := s.createTestShow("Withdrawn by moderation", nil, []uint{venueID})
+	cancelled := s.createTestShow("Cancelled after delivery", nil, []uint{venueID})
 	s.announce(keep)
 	s.announce(pulled)
+	s.announce(cancelled)
 	s.Equal(1, s.flushNow())
 
 	s.Require().NoError(s.db.Exec(
 		`UPDATE shows SET status = 'pending' WHERE id = ?`, pulled).Error)
+	s.Require().NoError(s.db.Exec(
+		`UPDATE shows SET is_cancelled = true WHERE id = ?`, cancelled).Error)
 
 	entries, err := s.svc.GetUserNotifications(inboxViewer(userID), 20, 0)
 	s.Require().NoError(err)
 	s.Require().Len(entries, 1)
-	s.Equal(1, entries[0].AlertShowCount, "a withdrawn show must drop out of the count")
+	s.Equal(1, entries[0].AlertShowCount, "a withdrawn or cancelled show must drop out of the count")
 	s.NotContains(entries[0].AlertShowSummary, "Withdrawn by moderation",
 		"a non-public show's title must not keep rendering in the inbox")
 	s.Contains(entries[0].AlertShowSummary, "Still on")
+	s.Require().Len(entries[0].AlertShows, 1, "and out of the list")
+	s.Equal(keep, entries[0].AlertShows[0].ID)
+	s.assertListAgreesWithCount(entries[0])
 }
 
 // TestVenueAlert_MovedShowLeavesTheInboxRow is the same fence for the other way
@@ -1098,6 +1233,9 @@ func (s *NotificationFilterSuite) TestVenueAlert_MovedShowLeavesTheInboxRow() {
 	s.Require().Len(entries, 1)
 	s.Equal(1, entries[0].AlertShowCount)
 	s.NotContains(entries[0].AlertShowSummary, "Moved venues")
+	s.Require().Len(entries[0].AlertShows, 1, "a show at another venue leaves the list")
+	s.Equal(keep, entries[0].AlertShows[0].ID)
+	s.assertListAgreesWithCount(entries[0])
 }
 
 // TestVenueAlert_InboxCountMatchesWhatWasDelivered pins the agreement between
@@ -1134,4 +1272,8 @@ func (s *NotificationFilterSuite) TestVenueAlert_InboxCountMatchesWhatWasDeliver
 	}
 	s.Require().NotNil(venueRow)
 	s.Equal(1, venueRow.AlertShowCount, "and the bell row must agree with the email")
+	s.Require().Len(venueRow.AlertShows, 1,
+		"the list leaves out the shows the reader was already alerted about")
+	s.Equal("Someone else", venueRow.AlertShows[0].Title)
+	s.assertListAgreesWithCount(*venueRow)
 }

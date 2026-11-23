@@ -1,12 +1,12 @@
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import {
   EarlierDivider,
   NotificationList,
   partitionNotificationsByRead,
 } from './NotificationList'
-import type { NotificationLogEntry } from '../types'
+import type { AlertShowItem, NotificationLogEntry } from '../types'
 
 function commentReply(overrides: Partial<NotificationLogEntry> = {}): NotificationLogEntry {
   return {
@@ -407,6 +407,197 @@ describe('NotificationList', () => {
     )
     await userEvent.click(screen.getByText('[mark read]'))
     expect(onMarkRead).toHaveBeenCalledTimes(1)
+  })
+})
+
+// 20:00 on Wed Jan 27 in Phoenix is 03:00 UTC on Thu Jan 28: show dates must
+// read on the venue's clock.
+const FIRST_SHOW_UTC = Date.UTC(2027, 0, 28, 3)
+const DAY_MS = 24 * 60 * 60 * 1000
+
+function alertShows(n: number): AlertShowItem[] {
+  return Array.from({ length: n }, (_, i) => ({
+    id: 1000 + i,
+    title: `Show ${i + 1}`,
+    event_date: new Date(FIRST_SHOW_UTC + i * DAY_MS).toISOString(),
+    url: `/shows/show-${i + 1}`,
+  }))
+}
+
+/** A venue alert carrying its list: `listed` entries, `count` shows in all. */
+function listedVenueAlert(
+  listed: number,
+  count = listed,
+  overrides: Partial<NotificationLogEntry> = {}
+): NotificationLogEntry {
+  return venueShowAlert({
+    alert_venue_url: '/venues/valley-bar',
+    alert_show_timezone: 'America/Phoenix',
+    alert_show_count: count,
+    alert_shows: alertShows(listed),
+    ...overrides,
+  })
+}
+
+/** The show lines rendered, by their accessible names. */
+function showLines(): string[] {
+  return screen
+    .queryAllByRole('link', { name: /^\w{3} \w{3} \d+ Show \d+$/ })
+    .map(link => link.textContent ?? '')
+}
+
+function control() {
+  return screen.queryByRole('button', { name: /^\[Show / })
+}
+
+describe('NotificationList: venue alert show list', () => {
+  it('lists five shows and offers the rest when the alert has six', () => {
+    render(<NotificationList entries={[listedVenueAlert(6)]} />)
+    expect(screen.getByText('added 6 new shows')).toBeInTheDocument()
+    expect(showLines()).toHaveLength(5)
+    expect(control()).toHaveTextContent('[Show all 6]')
+    expect(control()).toHaveAttribute('aria-expanded', 'false')
+    // The list replaces the summary rather than repeating it.
+    expect(screen.queryByText(/Sat Aug 29 Oneida/)).not.toBeInTheDocument()
+  })
+
+  it('lists all five, with no control, when the alert has five', () => {
+    render(<NotificationList entries={[listedVenueAlert(5)]} />)
+    expect(showLines()).toHaveLength(5)
+    expect(control()).not.toBeInTheDocument()
+  })
+
+  it('lists one line for a one-show alert', () => {
+    render(<NotificationList entries={[listedVenueAlert(1)]} />)
+    expect(screen.getByText('added a new show')).toBeInTheDocument()
+    expect(showLines()).toEqual(['Wed Jan 27 Show 1'])
+    expect(control()).not.toBeInTheDocument()
+  })
+
+  it('links each line, date then title on the venue clock, to its show', () => {
+    render(<NotificationList entries={[listedVenueAlert(2)]} />)
+    const first = screen.getByRole('link', { name: 'Wed Jan 27 Show 1' })
+    expect(first).toHaveAttribute('href', '/shows/show-1')
+    expect(screen.getByRole('link', { name: 'Thu Jan 28 Show 2' })).toHaveAttribute(
+      'href',
+      '/shows/show-2'
+    )
+    expect(screen.getByRole('link', { name: 'Valley Bar' })).toHaveAttribute(
+      'href',
+      '/venues/valley-bar'
+    )
+  })
+
+  it('opens and closes the rest in place and says which it is', async () => {
+    const user = userEvent.setup()
+    render(<NotificationList entries={[listedVenueAlert(11)]} />)
+    const button = control()!
+    const list = document.getElementById(button.getAttribute('aria-controls')!)
+    expect(list).not.toBeNull()
+    expect(within(list!).getAllByRole('link')).toHaveLength(5)
+
+    await user.click(button)
+    expect(showLines()).toHaveLength(11)
+    expect(control()).toHaveTextContent('[Show fewer]')
+    expect(control()).toHaveAttribute('aria-expanded', 'true')
+
+    await user.click(control()!)
+    expect(showLines()).toHaveLength(5)
+    expect(control()).toHaveTextContent('[Show all 11]')
+    expect(control()).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('over the cap: lists the first 100, then one line to the venue for the rest', async () => {
+    const user = userEvent.setup()
+    render(<NotificationList entries={[listedVenueAlert(100, 101)]} />)
+    expect(screen.getByText('added 101 new shows')).toBeInTheDocument()
+    expect(control()).toHaveTextContent('[Show first 100]')
+    expect(screen.queryByText(/more at Valley Bar/)).not.toBeInTheDocument()
+
+    await user.click(control()!)
+    expect(showLines()).toHaveLength(100)
+    expect(
+      screen.getByRole('link', { name: 'and 1 more at Valley Bar' })
+    ).toHaveAttribute('href', '/venues/valley-bar')
+  })
+
+  it('at exactly the cap: offers all of them and adds no last line', async () => {
+    const user = userEvent.setup()
+    render(<NotificationList entries={[listedVenueAlert(100)]} />)
+    expect(control()).toHaveTextContent('[Show all 100]')
+    await user.click(control()!)
+    expect(showLines()).toHaveLength(100)
+    expect(screen.queryByText(/more at/)).not.toBeInTheDocument()
+  })
+
+  it('marks the row read from the venue link, a show line and the last line, never from the control', async () => {
+    const user = userEvent.setup()
+    const onItemClick = vi.fn()
+    const entry = listedVenueAlert(100, 120)
+    render(<NotificationList entries={[entry]} onItemClick={onItemClick} />)
+
+    await user.click(control()!)
+    await user.click(control()!)
+    expect(onItemClick).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('link', { name: 'Valley Bar' }))
+    await user.click(screen.getByRole('link', { name: 'Wed Jan 27 Show 1' }))
+    await user.click(control()!)
+    await user.click(screen.getByRole('link', { name: 'and 20 more at Valley Bar' }))
+    expect(onItemClick).toHaveBeenCalledTimes(3)
+    expect(onItemClick).toHaveBeenCalledWith(entry)
+  })
+
+  it('keeps [mark read] working on a listed row', async () => {
+    const user = userEvent.setup()
+    const onMarkRead = vi.fn()
+    const onItemClick = vi.fn()
+    const entry = listedVenueAlert(6)
+    render(
+      <NotificationList entries={[entry]} onMarkRead={onMarkRead} onItemClick={onItemClick} />
+    )
+    await user.click(screen.getByRole('button', { name: '[mark read]' }))
+    expect(onMarkRead).toHaveBeenCalledWith(entry)
+    expect(onItemClick).not.toHaveBeenCalled()
+  })
+
+  it('falls back to the summary when the payload carries no list', () => {
+    render(
+      <NotificationList entries={[venueShowAlert({ alert_shows: undefined })]} />
+    )
+    expect(
+      screen.getByText('Sat Aug 29 Oneida · Fri Sep 5 Chat Pile · Sat Sep 6 Turnstile')
+    ).toBeInTheDocument()
+    expect(showLines()).toHaveLength(0)
+    expect(control()).not.toBeInTheDocument()
+  })
+
+  it('opens the arrival row, focuses it and scrolls it into view', () => {
+    const scrollIntoView = vi.mocked(Element.prototype.scrollIntoView)
+    scrollIntoView.mockClear()
+    render(
+      <NotificationList
+        entries={[commentReply(), listedVenueAlert(11)]}
+        variant="page"
+        arrivalEntryId={7}
+      />
+    )
+    expect(showLines()).toHaveLength(11)
+    expect(control()).toHaveAttribute('aria-expanded', 'true')
+    const row = screen.getByRole('link', { name: 'Valley Bar' }).closest('li')
+    expect(document.activeElement).toBe(row)
+    expect(scrollIntoView).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves every row as it is when the arrival names another row', () => {
+    const scrollIntoView = vi.mocked(Element.prototype.scrollIntoView)
+    scrollIntoView.mockClear()
+    render(
+      <NotificationList entries={[listedVenueAlert(11)]} variant="page" arrivalEntryId={999} />
+    )
+    expect(showLines()).toHaveLength(5)
+    expect(document.activeElement).toBe(document.body)
+    expect(scrollIntoView).not.toHaveBeenCalled()
   })
 })
 

@@ -10,9 +10,11 @@
  * groups with `dimmed`.
  */
 
+import { useEffect, useId, useRef, useState } from 'react'
 import Link from 'next/link'
 import { MessageCircle, AtSign, Calendar, BellRing, CalendarPlus, ExternalLink, PackageCheck, Building2, Disc3 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { resolveShowTimezone } from '@/lib/utils/formatters'
 import {
   ALERT_ROW_FALLBACK,
   formatTimeAgo,
@@ -25,6 +27,7 @@ import {
   NOTIFICATION_ENTITY_COMMENT_MENTION,
 } from '../types'
 import type { NotificationLogEntry } from '../types'
+import { formatShowDay } from '../updateRowCopy'
 
 type Variant = 'popover' | 'page'
 
@@ -33,7 +36,10 @@ export interface NotificationListProps {
   entries: NotificationLogEntry[]
   /** Visual variant. `popover` is dense, `page` is roomier. */
   variant?: Variant
-  /** Optional callback fired when the user clicks a notification row. */
+  /**
+   * Optional callback fired when the user follows a link in a notification
+   * row (the parent marks that row read).
+   */
   onItemClick?: (entry: NotificationLogEntry) => void
   /**
    * Optional callback for the explicit [mark read] affordance rendered on
@@ -42,6 +48,12 @@ export interface NotificationListProps {
   onMarkRead?: (entry: NotificationLogEntry) => void
   /** Dim rows (used for the already-read "EARLIER" group). */
   dimmed?: boolean
+  /**
+   * The row the page was opened at (`notificationArrivalHref`). While it is
+   * set, that row renders with its show list open and takes focus, scrolled
+   * into view, when it mounts. Only a venue show alert has a list to open.
+   */
+  arrivalEntryId?: number | null
 }
 
 /** Split entries into unread-first groups for sectioned rendering. */
@@ -56,6 +68,13 @@ export function partitionNotificationsByRead(entries: NotificationLogEntry[]): {
   }
   return { unread, read }
 }
+
+/**
+ * Show lines a venue alert shows before the reader opens the rest (owner
+ * decision). An alert with this many shows or fewer lists them all and has no
+ * control.
+ */
+export const VENUE_ALERT_COLLAPSED_LINES = 5
 
 /** Hairline "EARLIER" section label above the already-read group. */
 export function EarlierDivider({ className }: { className?: string }) {
@@ -75,6 +94,7 @@ export function NotificationList({
   onItemClick,
   onMarkRead,
   dimmed = false,
+  arrivalEntryId = null,
 }: NotificationListProps) {
   if (entries.length === 0) {
     return (
@@ -91,16 +111,28 @@ export function NotificationList({
 
   return (
     <ul className="divide-y divide-border/50">
-      {entries.map(entry => (
-        <NotificationRow
-          key={entry.id}
-          entry={entry}
-          variant={variant}
-          onItemClick={onItemClick}
-          onMarkRead={onMarkRead}
-          dimmed={dimmed}
-        />
-      ))}
+      {entries.map(entry =>
+        isVenueShowAlertNotification(entry) ? (
+          <VenueShowAlertRow
+            key={entry.id}
+            entry={entry}
+            variant={variant}
+            onItemClick={onItemClick}
+            onMarkRead={onMarkRead}
+            dimmed={dimmed}
+            arrival={entry.id === arrivalEntryId}
+          />
+        ) : (
+          <NotificationRow
+            key={entry.id}
+            entry={entry}
+            variant={variant}
+            onItemClick={onItemClick}
+            onMarkRead={onMarkRead}
+            dimmed={dimmed}
+          />
+        )
+      )}
     </ul>
   )
 }
@@ -115,8 +147,8 @@ interface RowProps {
 
 /**
  * Meta line under each row: relative timestamp + optional trailing icon +
- * the [mark read] affordance on unread rows. The affordance is a <button>
- * inside the row's <Link>, so it must preventDefault + stopPropagation to
+ * the [mark read] affordance on unread rows. On a row that is one <Link> the
+ * affordance sits inside it, so it must preventDefault + stopPropagation to
  * mark read without navigating.
  */
 function RowMeta({
@@ -143,8 +175,9 @@ function RowMeta({
             event.stopPropagation()
             onMarkRead(entry)
           }}
-          // The button sits inside the row's <Link>; middle-clicks dispatch
-          // auxclick, whose default on the enclosing anchor opens a new tab.
+          // On a one-link row the button sits inside the <Link>; middle-clicks
+          // dispatch auxclick, whose default on the enclosing anchor opens a
+          // new tab.
           onAuxClick={event => {
             event.preventDefault()
             event.stopPropagation()
@@ -302,60 +335,6 @@ function NotificationRow({ entry, variant, onItemClick, onMarkRead, dimmed }: Ro
     )
   }
 
-  if (isVenueShowAlertNotification(entry)) {
-    // Figma 1577:53. Coalesced: ONE row per venue per venue-local day, however
-    // many shows landed, and the row can GROW after it was delivered because
-    // the server resolves its show list at read time.
-    //
-    // Links to the VENUE, not to a show: entity_id is the venue id and the row
-    // stands for several shows, so there is no single date to open. Already
-    // relativized by the query hook so the click stays client-side and its
-    // mark-read survives. `||` rather than `??` so an empty string (a merged or
-    // deleted venue) falls back too.
-    const href = entry.alert_venue_url || ALERT_ROW_FALLBACK.venueHref
-    const venue = entry.alert_venue_name || ALERT_ROW_FALLBACK.venueSubject
-    // The count comes from the server and is the FULL batch size, which is not
-    // always the number of shows named in the summary. Defaulting to 1 keeps
-    // the sentence grammatical if enrichment came back empty; the summary line
-    // simply does not render in that case.
-    const count = entry.alert_show_count || 1
-    const verb = count === 1 ? 'added a new show' : `added ${count} new shows`
-    return (
-      <li>
-        <Link
-          href={href}
-          onClick={() => onItemClick?.(entry)}
-          className={rowClasses}
-        >
-          <div
-            className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary"
-            aria-hidden
-          >
-            <Building2 className="h-3.5 w-3.5" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <p className="text-sm leading-snug">
-              <span className="font-medium">{venue}</span>{' '}
-              <span className="text-muted-foreground">{verb}</span>
-            </p>
-            {entry.alert_show_summary && (
-              <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">
-                {entry.alert_show_summary}
-              </p>
-            )}
-            <RowMeta entry={entry} onMarkRead={onMarkRead} />
-          </div>
-          {unread && (
-            <span
-              className="mt-2 h-2 w-2 shrink-0 rounded-full bg-primary"
-              aria-label="Unread"
-            />
-          )}
-        </Link>
-      </li>
-    )
-  }
-
   if (isArtistReleaseDigestNotification(entry)) {
     // Figma 2197:193, Kind = Weekly digest. ONE row per reader per UTC week,
     // across every artist they follow. The server resolves its release list at
@@ -459,6 +438,172 @@ function NotificationRow({ entry, variant, onItemClick, onMarkRead, dimmed }: Ro
           />
         )}
       </Link>
+    </li>
+  )
+}
+
+interface VenueShowAlertRowProps extends RowProps {
+  arrival: boolean
+}
+
+/**
+ * A venue show alert (Figma `2344:894`). Coalesced: ONE row per venue per
+ * venue-local day, however many shows landed, and the row can GROW after it
+ * was delivered because the server resolves its shows at read time.
+ *
+ * The row is not one link, because it holds several: the venue name, one per
+ * listed show, and past the server's cut a last line to the venue for the
+ * rest. Following any of them marks the row read (`onItemClick`); the control
+ * that opens the list does not. Every href is already same-origin relative
+ * (normalizeNotificationDeepLinks), so a click stays a client navigation and
+ * its mark-read request survives. `||` rather than `??` so an empty string (a
+ * merged or deleted venue) falls back too.
+ *
+ * A row with no list (a backend that predates it, or a batch whose members
+ * are all gone) renders the summary line instead, never an empty list.
+ */
+function VenueShowAlertRow({
+  entry,
+  variant,
+  onItemClick,
+  onMarkRead,
+  dimmed,
+  arrival,
+}: VenueShowAlertRowProps) {
+  const unread = entry.read_at == null
+  const rowRef = useRef<HTMLLIElement>(null)
+  const listId = useId()
+  // Null until the reader uses the control; until then the arrival row is open.
+  const [toggled, setToggled] = useState<boolean | null>(null)
+  const expanded = toggled ?? arrival
+
+  useEffect(() => {
+    if (!arrival) return
+    const row = rowRef.current
+    if (!row) return
+    row.scrollIntoView({ block: 'start' })
+    row.focus({ preventScroll: true })
+  }, [arrival])
+
+  const venueHref = entry.alert_venue_url || ALERT_ROW_FALLBACK.venueHref
+  const venue = entry.alert_venue_name || ALERT_ROW_FALLBACK.venueSubject
+  // The FULL batch size. Defaulting to 1 keeps the sentence grammatical if
+  // enrichment came back empty.
+  const count = entry.alert_show_count || 1
+  const verb = count === 1 ? 'added a new show' : `added ${count} new shows`
+  const followLink = () => onItemClick?.(entry)
+
+  const shows = entry.alert_shows?.length ? entry.alert_shows : null
+  const timezone = resolveShowTimezone(null, entry.alert_show_timezone)
+  const listed = shows?.length ?? 0
+  // The list is the counted set cut by the server, so any difference is the
+  // shows past the cut.
+  const unlisted = shows ? Math.max(0, (entry.alert_show_count ?? 0) - listed) : 0
+  const hasControl = listed > VENUE_ALERT_COLLAPSED_LINES
+  const open = expanded || !hasControl
+  const visible = shows && !open ? shows.slice(0, VENUE_ALERT_COLLAPSED_LINES) : shows
+  const controlLabel = open
+    ? '[Show fewer]'
+    : unlisted > 0
+      ? `[Show first ${listed}]`
+      : `[Show all ${listed}]`
+  // The bell is hidden below `sm`; the page's lines grow to a touch target there.
+  const lineHeight = variant === 'popover' ? 'h-[26px]' : 'h-10 sm:h-[26px]'
+  const controlHeight = variant === 'popover' ? 'h-6' : 'h-10 sm:h-6'
+  const padding = variant === 'popover' ? 'px-3 py-2.5' : 'px-4 py-3'
+
+  return (
+    <li
+      ref={rowRef}
+      tabIndex={arrival ? -1 : undefined}
+      className={cn(
+        'flex items-start gap-3',
+        padding,
+        unread && 'bg-accent/20',
+        dimmed && 'opacity-60 transition-opacity hover:opacity-100',
+        arrival &&
+          'scroll-mt-[calc(var(--topbar-height)+1rem)] focus:outline-none focus:ring-[3px] focus:ring-inset focus:ring-ring/50'
+      )}
+    >
+      <div
+        className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary"
+        aria-hidden
+      >
+        <Building2 className="h-3.5 w-3.5" />
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className="text-sm leading-snug">
+          <Link
+            href={venueHref}
+            onClick={followLink}
+            className="font-medium underline-offset-2 hover:underline"
+          >
+            {venue}
+          </Link>{' '}
+          <span className="text-muted-foreground">{verb}</span>
+        </p>
+        {visible ? (
+          <ul id={listId} className="pt-0.5">
+            {visible.map(show => (
+              <li key={show.id}>
+                <Link
+                  href={show.url}
+                  onClick={followLink}
+                  className={cn('group flex items-center gap-2', lineHeight)}
+                >
+                  <span className="w-[72px] shrink-0 text-xs text-muted-foreground">
+                    {formatShowDay(show.event_date, timezone)}
+                  </span>{' '}
+                  <span className="min-w-0 flex-1 truncate text-[13px] leading-[18px] text-foreground underline-offset-2 group-hover:underline">
+                    {show.title}
+                  </span>
+                </Link>
+              </li>
+            ))}
+            {open && unlisted > 0 && (
+              <li>
+                <Link
+                  href={venueHref}
+                  onClick={followLink}
+                  className={cn('group flex items-center gap-2', lineHeight)}
+                >
+                  <span className="w-[72px] shrink-0" aria-hidden />
+                  <span className="min-w-0 flex-1 truncate text-[13px] leading-[18px] text-foreground underline-offset-2 group-hover:underline">
+                    and {unlisted} more at {venue}
+                  </span>
+                </Link>
+              </li>
+            )}
+          </ul>
+        ) : (
+          entry.alert_show_summary && (
+            <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">
+              {entry.alert_show_summary}
+            </p>
+          )
+        )}
+        {hasControl && (
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={listId}
+            onClick={() => setToggled(!open)}
+            className={cn(
+              'flex items-center text-xs text-muted-foreground transition-colors hover:text-foreground',
+              controlHeight
+            )}
+          >
+            {controlLabel}
+          </button>
+        )}
+        <RowMeta entry={entry} onMarkRead={onMarkRead} />
+      </div>
+      {unread && (
+        <span
+          className="mt-2 h-2 w-2 shrink-0 rounded-full bg-primary"
+          aria-label="Unread"
+        />
+      )}
     </li>
   )
 }
