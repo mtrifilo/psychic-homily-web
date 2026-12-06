@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest'
-import { renderHook, act } from '@testing-library/react'
-import { createElement } from 'react'
+import { render, renderHook, screen, act } from '@testing-library/react'
+import { Activity, createElement, useInsertionEffect } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { useUrlHash, GRAPH_HASH } from './useUrlHash'
 
@@ -50,6 +50,45 @@ describe('useUrlHash', () => {
       setHash('#other')
     })
     expect(result.current).toBe('#other')
+  })
+
+  it('reads a fragment written without an event in the commit that shows a hidden tree again', () => {
+    // The app router writes the address with pushState, which fires no
+    // hashchange, in an insertion effect of the commit that shows the
+    // destination page. A page React kept hidden subscribes again in that
+    // same commit, after the write.
+    function AddressWriter({ url }: { url: string }) {
+      useInsertionEffect(() => {
+        window.history.pushState(null, '', url)
+      }, [url])
+      return null
+    }
+    function Probe() {
+      return <span data-testid="hash">{useUrlHash()}</span>
+    }
+    const tree = (url: string, mode: 'visible' | 'hidden') => (
+      <>
+        <AddressWriter url={url} />
+        <Activity mode={mode}>
+          <Probe />
+        </Activity>
+      </>
+    )
+
+    const { rerender } = render(tree('/inbox#row-1', 'visible'))
+    expect(screen.getByTestId('hash')).toHaveTextContent('#row-1')
+
+    rerender(tree('/', 'hidden'))
+    rerender(tree('/inbox#row-2', 'visible'))
+    expect(screen.getByTestId('hash')).toHaveTextContent('#row-2')
+
+    // The same fragment as the visit before the last one: the tree rendered
+    // with the fragment-less address in between, so it has to read again.
+    rerender(tree('/', 'hidden'))
+    rerender(tree('/inbox#row-2', 'visible'))
+    expect(screen.getByTestId('hash')).toHaveTextContent('#row-2')
+
+    window.history.replaceState(null, '', '/')
   })
 
   it('removes the hashchange listener on unmount', () => {
