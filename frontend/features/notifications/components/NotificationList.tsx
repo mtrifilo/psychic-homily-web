@@ -16,6 +16,10 @@ import { MessageCircle, AtSign, Calendar, BellRing, CalendarPlus, ExternalLink, 
 import { cn } from '@/lib/utils'
 import { resolveShowTimezone } from '@/lib/utils/formatters'
 import {
+  revealAnchorTarget,
+  SETTINGS_ANCHOR_SCROLL_MT,
+} from '@/features/auth/components/settings/useAnchorScroll'
+import {
   ALERT_ROW_FALLBACK,
   formatTimeAgo,
   releaseDigestVerb,
@@ -191,12 +195,16 @@ function RowMeta({
   )
 }
 
+/** Row padding; the popover is the denser variant. */
+function rowPadding(variant: Variant | undefined): string {
+  return variant === 'popover' ? 'px-3 py-2.5' : 'px-4 py-3'
+}
+
 function NotificationRow({ entry, variant, onItemClick, onMarkRead, dimmed }: RowProps) {
   const unread = entry.read_at == null
-  const padding = variant === 'popover' ? 'px-3 py-2.5' : 'px-4 py-3'
   const rowClasses = cn(
     'flex items-start gap-3 transition-colors hover:bg-accent/40',
-    padding,
+    rowPadding(variant),
     unread && 'bg-accent/20',
     dimmed && 'opacity-60 hover:opacity-100'
   )
@@ -478,11 +486,7 @@ function VenueShowAlertRow({
   const expanded = toggled ?? arrival
 
   useEffect(() => {
-    if (!arrival) return
-    const row = rowRef.current
-    if (!row) return
-    row.scrollIntoView({ block: 'start' })
-    row.focus({ preventScroll: true })
+    if (arrival && rowRef.current) revealAnchorTarget(rowRef.current)
   }, [arrival])
 
   const venueHref = entry.alert_venue_url || ALERT_ROW_FALLBACK.venueHref
@@ -493,15 +497,15 @@ function VenueShowAlertRow({
   const verb = count === 1 ? 'added a new show' : `added ${count} new shows`
   const followLink = () => onItemClick?.(entry)
 
-  const shows = entry.alert_shows?.length ? entry.alert_shows : null
+  const shows = entry.alert_shows ?? []
   const timezone = resolveShowTimezone(null, entry.alert_show_timezone)
-  const listed = shows?.length ?? 0
+  const listed = shows.length
   // The list is the counted set cut by the server, so any difference is the
   // shows past the cut.
-  const unlisted = shows ? Math.max(0, (entry.alert_show_count ?? 0) - listed) : 0
+  const unlisted = Math.max(0, (entry.alert_show_count ?? 0) - listed)
   const hasControl = listed > VENUE_ALERT_COLLAPSED_LINES
   const open = expanded || !hasControl
-  const visible = shows && !open ? shows.slice(0, VENUE_ALERT_COLLAPSED_LINES) : shows
+  const visible = open ? shows : shows.slice(0, VENUE_ALERT_COLLAPSED_LINES)
   const controlLabel = open
     ? '[Show fewer]'
     : unlisted > 0
@@ -510,7 +514,6 @@ function VenueShowAlertRow({
   // The bell is hidden below `sm`; the page's lines grow to a touch target there.
   const lineHeight = variant === 'popover' ? 'h-[26px]' : 'h-10 sm:h-[26px]'
   const controlHeight = variant === 'popover' ? 'h-6' : 'h-10 sm:h-6'
-  const padding = variant === 'popover' ? 'px-3 py-2.5' : 'px-4 py-3'
 
   return (
     <li
@@ -518,11 +521,14 @@ function VenueShowAlertRow({
       tabIndex={arrival ? -1 : undefined}
       className={cn(
         'flex items-start gap-3',
-        padding,
+        rowPadding(variant),
         unread && 'bg-accent/20',
         dimmed && 'opacity-60 transition-opacity hover:opacity-100',
         arrival &&
-          'scroll-mt-[calc(var(--topbar-height)+1rem)] focus:outline-none focus:ring-[3px] focus:ring-inset focus:ring-ring/50'
+          cn(
+            SETTINGS_ANCHOR_SCROLL_MT,
+            'focus:outline-none focus:ring-[3px] focus:ring-inset focus:ring-ring/50'
+          )
       )}
     >
       <div
@@ -542,37 +548,23 @@ function VenueShowAlertRow({
           </Link>{' '}
           <span className="text-muted-foreground">{verb}</span>
         </p>
-        {visible ? (
+        {listed > 0 ? (
           <ul id={listId} className="pt-0.5">
             {visible.map(show => (
-              <li key={show.id}>
-                <Link
-                  href={show.url}
-                  onClick={followLink}
-                  className={cn('group flex items-center gap-2', lineHeight)}
-                >
-                  <span className="w-[72px] shrink-0 text-xs text-muted-foreground">
-                    {formatShowDay(show.event_date, timezone)}
-                  </span>{' '}
-                  <span className="min-w-0 flex-1 truncate text-[13px] leading-[18px] text-foreground underline-offset-2 group-hover:underline">
-                    {show.title}
-                  </span>
-                </Link>
-              </li>
+              <ShowLine
+                key={show.id}
+                href={show.url}
+                day={formatShowDay(show.event_date, timezone)}
+                height={lineHeight}
+                onFollow={followLink}
+              >
+                {show.title}
+              </ShowLine>
             ))}
             {open && unlisted > 0 && (
-              <li>
-                <Link
-                  href={venueHref}
-                  onClick={followLink}
-                  className={cn('group flex items-center gap-2', lineHeight)}
-                >
-                  <span className="w-[72px] shrink-0" aria-hidden />
-                  <span className="min-w-0 flex-1 truncate text-[13px] leading-[18px] text-foreground underline-offset-2 group-hover:underline">
-                    and {unlisted} more at {venue}
-                  </span>
-                </Link>
-              </li>
+              <ShowLine href={venueHref} height={lineHeight} onFollow={followLink}>
+                and {unlisted} more at {venue}
+              </ShowLine>
             )}
           </ul>
         ) : (
@@ -604,6 +596,46 @@ function VenueShowAlertRow({
           aria-label="Unread"
         />
       )}
+    </li>
+  )
+}
+
+/**
+ * One line of a venue alert's list: the date in a fixed column, then the text
+ * on one line with an ellipsis. A line with no date keeps the empty column, so
+ * its text lines up with the titles above it.
+ */
+function ShowLine({
+  href,
+  day,
+  height,
+  onFollow,
+  children,
+}: {
+  href: string
+  day?: string
+  height: string
+  onFollow: () => void
+  children: React.ReactNode
+}) {
+  return (
+    <li>
+      <Link
+        href={href}
+        onClick={onFollow}
+        className={cn('group flex items-center gap-2', height)}
+      >
+        {day ? (
+          <>
+            <span className="w-[72px] shrink-0 text-xs text-muted-foreground">{day}</span>{' '}
+          </>
+        ) : (
+          <span className="w-[72px] shrink-0" aria-hidden />
+        )}
+        <span className="min-w-0 flex-1 truncate text-[13px] leading-[18px] text-foreground underline-offset-2 group-hover:underline">
+          {children}
+        </span>
+      </Link>
     </li>
   )
 }

@@ -69,4 +69,17 @@ describe('useUrlHash', () => {
     })
     expect(result.current).toBe(GRAPH_HASH)
   })
+
+  it('follows the address bar on popstate, which back and forward fire without a hashchange', () => {
+    const { result } = renderHook(() => useUrlHash())
+    expect(result.current).toBe('')
+
+    // pushState changes the hash without firing hashchange, as a history
+    // traversal across routes does; only the popstate can re-render the hook.
+    act(() => {
+      window.history.pushState(null, '', '#notification-7')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    expect(result.current).toBe('#notification-7')
+  })
 })

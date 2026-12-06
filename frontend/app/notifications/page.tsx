@@ -28,9 +28,10 @@
  * same with or without it.
  */
 
-import { useState, useSyncExternalStore } from 'react'
+import { useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { useAuthRouteGuard } from '@/lib/hooks/common/useAuthRouteGuard'
+import { useUrlHash } from '@/lib/hooks/common/useUrlHash'
 import { cn } from '@/lib/utils'
 import { BracketLink } from '@/components/shared/BracketLink'
 import {
@@ -47,19 +48,6 @@ import { InlineErrorBanner } from '@/components/shared/InlineErrorBanner'
 
 type InboxView = 'unread' | 'all'
 
-// A client navigation writes the URL with pushState, which fires no event; the
-// store is re-read after that commit, and back/forward fire these two.
-function subscribeToLocationHash(onChange: () => void) {
-  window.addEventListener('hashchange', onChange)
-  window.addEventListener('popstate', onChange)
-  return () => {
-    window.removeEventListener('hashchange', onChange)
-    window.removeEventListener('popstate', onChange)
-  }
-}
-const readLocationHash = () => window.location.hash
-const readServerHash = () => ''
-
 // `overflow-clip`, not `overflow-hidden`: both clip the rows to the rounded
 // corners, but `hidden` makes the card a scroll container, and scrolling the
 // arrival row into view then spends its scroll margin inside the card and
@@ -71,9 +59,7 @@ export default function NotificationInboxPage() {
   const { data, isLoading, isError, error } = useUserNotifications({ limit: 50 })
   const markRead = useMarkNotificationsRead()
   const [view, setView] = useState<InboxView>('unread')
-  const arrivalEntryId = arrivalNotificationId(
-    useSyncExternalStore(subscribeToLocationHash, readLocationHash, readServerHash)
-  )
+  const arrivalEntryId = arrivalNotificationId(useUrlHash())
 
   const unreadCount = data?.unread_count ?? 0
   const entries = data?.notifications ?? []

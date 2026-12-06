@@ -1735,39 +1735,32 @@ func (s *NotificationFilterService) enrichVenueShowAlertNotifications(
 		day     string
 	}
 	// Members arrive in event_date order within a batch, so the first one seen
-	// opens the span and every later one extends it.
-	type batchStats struct {
+	// opens the span, every later one extends it, and the list fills soonest
+	// first. The summary is read off the head of that list, so it cannot name a
+	// show the list leaves out.
+	type batchState struct {
 		count       int
 		first, last time.Time
+		shows       []contracts.AlertShowItem
 	}
-	byBatch := make(map[batchKey][]string, len(venueIDs))
-	listByBatch := make(map[batchKey][]contracts.AlertShowItem, len(venueIDs))
-	stats := make(map[batchKey]*batchStats, len(venueIDs))
+	batches := make(map[batchKey]*batchState, len(venueIDs))
 	for _, m := range members {
 		key := batchKey{venueID: m.VenueID, day: m.AlertDay}
-		st := stats[key]
-		if st == nil {
-			st = &batchStats{first: m.EventDate}
-			stats[key] = st
+		b := batches[key]
+		if b == nil {
+			b = &batchState{first: m.EventDate}
+			batches[key] = b
 		}
-		st.count++
-		st.last = m.EventDate
-		if len(listByBatch[key]) < venueAlertShowListLimit {
-			listByBatch[key] = append(listByBatch[key], contracts.AlertShowItem{
+		b.count++
+		b.last = m.EventDate
+		if len(b.shows) < venueAlertShowListLimit {
+			b.shows = append(b.shows, contracts.AlertShowItem{
 				ID:        m.ShowID,
 				Title:     m.Title,
 				EventDate: m.EventDate,
 				URL:       entityURL(s.frontendURL, "shows", m.Slug, m.ShowID),
 			})
 		}
-		if len(byBatch[key]) >= venueAlertSummaryLimit {
-			continue
-		}
-		v := venueByID[m.VenueID]
-		// Dates render in the VENUE's zone, matching every other show surface:
-		// a Phoenix date shown in the reader's zone is the PSY-996 bug.
-		label := m.EventDate.In(utils.EventLocation(v.Timezone, v.State)).Format("Mon Jan 2")
-		byBatch[key] = append(byBatch[key], fmt.Sprintf("%s %s", label, m.Title))
 	}
 
 	for i := range entries {
@@ -1776,18 +1769,28 @@ func (s *NotificationFilterService) enrichVenueShowAlertNotifications(
 			continue
 		}
 		key := batchKey{venueID: e.EntityID, day: e.AlertBucket}
-		if st := stats[key]; st != nil {
-			e.AlertShowCount = st.count
-			first, last := st.first, st.last
+		var summary []string
+		if b := batches[key]; b != nil {
+			e.AlertShowCount = b.count
+			first, last := b.first, b.last
 			e.AlertShowFirstDate = &first
 			e.AlertShowLastDate = &last
+			e.AlertShows = b.shows
+
+			v := venueByID[e.EntityID]
+			// Dates render in the VENUE's zone, matching every other show
+			// surface: a Phoenix date shown in the reader's zone is the PSY-996
+			// bug.
+			loc := utils.EventLocation(v.Timezone, v.State)
+			for _, show := range b.shows[:min(len(b.shows), venueAlertSummaryLimit)] {
+				summary = append(summary,
+					fmt.Sprintf("%s %s", show.EventDate.In(loc).Format("Mon Jan 2"), show.Title))
+			}
 		}
-		summary := byBatch[key]
 		if extra := e.AlertShowCount - len(summary); extra > 0 {
-			summary = append(append([]string{}, summary...), fmt.Sprintf("and %d more", extra))
+			summary = append(summary, fmt.Sprintf("and %d more", extra))
 		}
 		e.AlertShowSummary = strings.Join(summary, " · ")
-		e.AlertShows = listByBatch[key]
 
 		v, found := venueByID[e.EntityID]
 		if !found {
