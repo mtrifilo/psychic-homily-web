@@ -14,15 +14,10 @@ export function loadedRigEngine(): RigEngine | null {
   return loaded
 }
 
-/** Resolves with the engine, loading it the first time. A failed load
- *  rejects, and the next call tries again. */
+/** Resolves with the engine, loading it the first time. A failed load stays
+ *  failed for the page: the bundler's runtime keeps a failed chunk's result,
+ *  so another import() would not fetch it again. */
 export function loadRigEngine(): Promise<RigEngine> {
-  loading ??= import('./rigEngine').then(
-    module => (loaded = module.rigEngine),
-    error => {
-      loading = null
-      throw error
-    },
-  )
+  loading ??= import('./rigEngine').then(module => (loaded = module.rigEngine))
   return loading
 }

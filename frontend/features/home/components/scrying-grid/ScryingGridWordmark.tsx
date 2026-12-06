@@ -252,19 +252,25 @@ export function ScryingGridWordmark({
   // without rebuilding the field. Declared before the field's effect, so its
   // first run reads the current values.
   const pausedRef = useRef(paused)
-  // `rig`: the engine, loaded on demand; null until it has loaded in this
-  // page.
-  const [rigEngine, setRigEngine] = useState(loadedRigEngine)
+  // `rig`: the engine once it has loaded in this page, null until then and in
+  // other modes. Read from the loader at render too, so a mount that missed
+  // the load (unmounted or hidden while it ran) has the engine when it renders
+  // again; the state only makes this mount render when its own load lands.
+  const [engineLoaded, setEngineLoaded] = useState<RigEngine | null>(null)
+  const rigEngine = motion === 'rig' ? (engineLoaded ?? loadedRigEngine()) : null
   const wantsRigEngine = motion === 'rig' && rigEngine === null
   useEffect(() => {
     if (!wantsRigEngine) return
     let live = true
     loadRigEngine().then(
       engine => {
-        if (live) setRigEngine(engine)
+        if (live) setEngineLoaded(engine)
       },
-      // A failed load leaves the resting frame; the next mount tries again.
-      () => {},
+      // A failed load leaves the frame drawn while it loaded; nothing reaches
+      // the page.
+      error => {
+        if (process.env.NODE_ENV !== 'production') console.error(error)
+      },
     )
     return () => {
       live = false
@@ -313,11 +319,15 @@ export function ScryingGridWordmark({
       reducedMotion || window.matchMedia(REDUCED_MOTION_QUERY).matches
     const settle = motion === 'settle'
     // The rig's engine in `rig` mode once it has loaded; null otherwise.
-    const rig: RigEngine | null = motion === 'rig' ? rigEngine : null
-    // `rig` before its engine has loaded: the resting frame, drawn through the
-    // shared path below with no loop and no pointer listeners. The effect runs
-    // again as the rig once the engine arrives.
-    const still = reduced || (motion === 'rig' && rig === null)
+    const rig = rigEngine
+    // `rig` before its engine has loaded draws `rest`'s static frame through
+    // the shared path below. The effect runs again as the rig once the engine
+    // arrives.
+    const rigPending = motion === 'rig' && rig === null
+    // Fixed for this run: no loop and no pointer listeners. `paused` is not
+    // here: it changes without a re-run, so the rig checks it live
+    // (rigStill).
+    const still = reduced || rigPending
     // Frames only on screen and in a visible tab; `rest` is gated by the
     // IntersectionObserver alone.
     const gated = settle || rig !== null

@@ -1,31 +1,43 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-// The engine module fails to load until `failing` is cleared.
-const chunk = vi.hoisted(() => ({ failing: true, loads: 0 }))
-vi.mock('./rigEngine', () => {
-  chunk.loads++
-  if (chunk.failing) throw new Error('chunk failed')
-  return { rigEngine: { marker: 'engine' } }
-})
+// A fresh loader per test, over an engine module that loads or fails as the
+// test says. `evaluations` counts how often the engine module was loaded.
+let evaluations = 0
+async function freshLoader(engineLoads: boolean) {
+  vi.resetModules()
+  vi.doMock('./rigEngine', () => {
+    evaluations++
+    if (!engineLoads) throw new Error('chunk failed')
+    return { rigEngine: { marker: 'engine' } }
+  })
+  return import('./loadRigEngine')
+}
 
 describe('loadRigEngine', () => {
-  it('keeps no failed load, shares one load between callers, and caches the engine once loaded', async () => {
-    vi.resetModules()
-    const { loadRigEngine, loadedRigEngine } = await import('./loadRigEngine')
+  beforeEach(() => {
+    evaluations = 0
+  })
 
-    await expect(loadRigEngine()).rejects.toThrow()
-    expect(loadedRigEngine()).toBeNull()
-
-    chunk.failing = false
-    vi.resetModules()
+  it('shares one load between callers and caches the engine once loaded', async () => {
+    const { loadRigEngine, loadedRigEngine } = await freshLoader(true)
     const first = loadRigEngine()
-    const second = loadRigEngine()
-    expect(second).toBe(first)
+    expect(loadRigEngine()).toBe(first)
     expect(loadedRigEngine()).toBeNull()
 
     const engine = await first
     expect(engine).toEqual({ marker: 'engine' })
     expect(loadedRigEngine()).toBe(engine)
     expect(loadRigEngine()).toBe(first)
+    expect(evaluations).toBe(1)
+  })
+
+  it('keeps a failed load failed for the page', async () => {
+    const { loadRigEngine, loadedRigEngine } = await freshLoader(false)
+    const failed = loadRigEngine()
+    await expect(failed).rejects.toThrow()
+
+    expect(loadRigEngine()).toBe(failed)
+    expect(loadedRigEngine()).toBeNull()
+    expect(evaluations).toBe(1)
   })
 })

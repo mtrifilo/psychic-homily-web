@@ -6,7 +6,8 @@ import ts from 'typescript'
 /**
  * Keeps named modules out of the scripts every route loads before it is
  * interactive (the root layout's client graph) and out of what `/atlas` loads
- * before its map (that graph plus the Atlas page's).
+ * before its map (that graph plus the Atlas page's). Also keeps the wordmark's
+ * rig engine out of the graph of each wordmark mount that shows no rig.
  *
  * Turbopack ships every `'use client'` module a route's server tree can reach
  * through static imports and re-exports, and it does not tree-shake a
@@ -103,7 +104,8 @@ const RIG_ENGINE_MODULES = [
 const BOLT_GEOMETRY = 'features/home/components/scrying-grid/boltGeometry.ts'
 const WORDMARK = 'features/home/components/scrying-grid/ScryingGridWordmark.tsx'
 
-/** Mount the wordmark and show no rig. */
+/** Mount the wordmark and show no rig. A new mount that shows no rig belongs
+ *  here, so its graph is checked too. */
 const WORDMARK_MOUNTS_WITHOUT_RIG = [
   'components/layout/TopBar.tsx',
   'features/home/components/HomeHero.tsx',

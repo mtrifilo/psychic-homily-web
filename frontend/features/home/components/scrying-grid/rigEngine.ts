@@ -1,9 +1,10 @@
 /**
  * Everything `motion="rig"` runs, as one object: the simulation (rigField.ts)
  * and its drawing (rigRender.ts). It is the unit ScryingGridWordmark loads on
- * demand through loadRigEngine.ts; nothing else may import this file
- * statically, or the rig joins the scripts of pages that show no rig
- * (app/atlas/atlasEagerSetGuard.test.ts asserts it).
+ * demand through loadRigEngine.ts. A static import of it, of rigField.ts or of
+ * rigRender.ts from a module that pages with no rig load puts the rig in their
+ * scripts. app/atlas/atlasEagerSetGuard.test.ts fails if one is reachable from
+ * the root layout or from a wordmark mount it lists as showing no rig.
  */
 
 import {

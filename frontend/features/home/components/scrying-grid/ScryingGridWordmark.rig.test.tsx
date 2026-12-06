@@ -432,17 +432,27 @@ describe("ScryingGridWordmark motion='rig'", () => {
       expect(FAKE_CTX.stroke).toHaveBeenCalled()
     })
 
-    it('stays on the resting frame when the engine fails to load, and the next mount tries again', async () => {
+    it('stays on the resting frame when the engine fails to load, and reports it only to the console', async () => {
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
       const pending = deferredLoad()
-      const first = render(<Rig />)
-      await act(async () => pending.reject(new Error('chunk failed')))
-      expectRestingFrameAtTheBox(first.container.querySelector('canvas')!)
+      const { container } = render(<Rig />)
+      const failure = new Error('chunk failed')
+      await act(async () => pending.reject(failure))
+      expectRestingFrameAtTheBox(container.querySelector('canvas')!)
       clock.advance(1000)
       expect(clock.pending).toBe(0)
-      first.unmount()
+      expect(consoleError).toHaveBeenCalledWith(failure)
+    })
 
-      render(<Rig />)
-      expect(pending.load).toHaveBeenCalledTimes(2)
+    it('does not rebuild a mark switched away from rig when the engine arrives', async () => {
+      const pending = deferredLoad()
+      const props = { preset: 'nameplate', lines: WORDMARK_ONE_LINE, heading: false } as const
+      const view = render(<ScryingGridWordmark {...props} motion="rig" />)
+      view.rerender(<ScryingGridWordmark {...props} motion="rest" />)
+      const sampled = sampleSpy.mock.calls.length
+
+      await act(async () => pending.resolve(engine))
+      expect(sampleSpy.mock.calls.length).toBe(sampled)
     })
 
     // React 19 drops a state update on an unmounted component silently, so
