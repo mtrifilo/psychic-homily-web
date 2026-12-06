@@ -357,6 +357,22 @@ describe("ScryingGridWordmark motion='rig'", () => {
     expect(FAKE_CTX.drawImage).toHaveBeenCalled()
   })
 
+  it('runs no rig in a settle or rest mark once the page has loaded the engine', () => {
+    window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')
+    for (const motion of ['settle', 'rest'] as const) {
+      const view = render(
+        <ScryingGridWordmark preset="nameplate" lines={WORDMARK_ONE_LINE} heading={false} motion={motion} />,
+      )
+      const canvas = view.container.querySelector('canvas')!
+      expect(canvas.style.top).toBe('')
+      expect(canvas).toHaveClass('inset-0')
+      fireEvent.click(screen.getByRole('img'), { clientX: 300, clientY: 50 })
+      clock.advance(5000)
+      expect(FAKE_CTX.stroke).not.toHaveBeenCalled()
+      view.unmount()
+    }
+  })
+
   it('leaves no rig offsets on the canvas when the mode changes', () => {
     const view = render(
       <ScryingGridWordmark preset="nameplate" lines={WORDMARK_ONE_LINE} heading={false} motion="rig" />,
