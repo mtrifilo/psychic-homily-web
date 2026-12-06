@@ -4,9 +4,10 @@
  * Header bell + popover for the in-app notification surface (PSY-595).
  *
  * Mark-read policy (PSY-1513, reverses PSY-1018's view-clears-count):
- * opening the popover marks NOTHING read. A row is marked read when
- * clicked (scoped mark-read with that row's id), and the explicit
- * [Catch up] affordance clears everything via the mark-all endpoint.
+ * opening the popover marks NOTHING read. A row is marked read when the
+ * reader follows a link in it (scoped mark-read with that row's id; a venue
+ * alert's list control marks nothing read), and the explicit [Catch up]
+ * affordance clears everything via the mark-all endpoint.
  *
  * The unread affordance is a numeric count badge (Figma 1132:12 State B);
  * the count is also announced via the trigger's aria-label.

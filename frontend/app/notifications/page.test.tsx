@@ -258,7 +258,7 @@ describe('NotificationInboxPage', () => {
       expect(scrollIntoView).toHaveBeenCalledTimes(1)
     })
 
-    it('brings the alert to the reader again on a later visit, after the page was kept hidden', async () => {
+    it('without the Navigation API, treats a return to the hidden page as an arrival and brings the alert again', async () => {
       const scrollIntoView = vi.mocked(Element.prototype.scrollIntoView)
       scrollIntoView.mockClear()
       window.history.replaceState(null, '', '/notifications#notification-9')
@@ -283,6 +283,48 @@ describe('NotificationInboxPage', () => {
       expect(document.activeElement).toBe(
         screen.getByRole('link', { name: 'Venue 9' }).closest('li')
       )
+    })
+
+    it('keeps a list open when its row is marked read and moves to the Earlier group', async () => {
+      mockData([venueAlert(8, 11)], 1)
+      const user = userEvent.setup()
+      const { rerender } = render(<NotificationInboxPage />)
+      await user.click(controlFor('Venue 8'))
+      expect(controlFor('Venue 8')).toHaveAttribute('aria-expanded', 'true')
+
+      mockData([{ ...venueAlert(8, 11), read_at: new Date().toISOString() }], 0)
+      rerender(<NotificationInboxPage />)
+
+      expect(screen.getByText('Earlier')).toBeInTheDocument()
+      expect(controlFor('Venue 8')).toHaveAttribute('aria-expanded', 'true')
+    })
+
+    it('keeps the arrival list closed when the reader closed it and the row moves to the Earlier group', async () => {
+      window.history.replaceState(null, '', '/notifications#notification-9')
+      mockData([venueAlert(9, 11)], 1)
+      const user = userEvent.setup()
+      const { rerender } = render(<NotificationInboxPage />)
+      await user.click(controlFor('Venue 9'))
+      expect(controlFor('Venue 9')).toHaveAttribute('aria-expanded', 'false')
+
+      mockData([{ ...venueAlert(9, 11), read_at: new Date().toISOString() }], 0)
+      rerender(<NotificationInboxPage />)
+
+      expect(screen.getByText('Earlier')).toBeInTheDocument()
+      expect(controlFor('Venue 9')).toHaveAttribute('aria-expanded', 'false')
+    })
+
+    it('keeps a list as the reader left it when the view switches', async () => {
+      mockData([venueAlert(8, 11)], 1)
+      const user = userEvent.setup()
+      render(<NotificationInboxPage />)
+      await user.click(controlFor('Venue 8'))
+
+      await user.click(
+        screen.getByRole('button', { name: 'Show all notifications interleaved' })
+      )
+
+      expect(controlFor('Venue 8')).toHaveAttribute('aria-expanded', 'true')
     })
 
     describe('in a browser that names its history entries', () => {
@@ -344,6 +386,59 @@ describe('NotificationInboxPage', () => {
         expect(controlFor('Venue 9')).toHaveAttribute('aria-expanded', 'true')
         expect(document.activeElement).toBe(
           screen.getByRole('link', { name: 'Venue 9' }).closest('li')
+        )
+      })
+
+      it('remembers every history entry it brought an alert on, so back and forward between two alerts bring neither again', () => {
+        const scrollIntoView = vi.mocked(Element.prototype.scrollIntoView)
+        scrollIntoView.mockClear()
+        const visit = (url: string, historyEntry: string) => {
+          rerender(hiddenThenShown('hidden'))
+          window.history.replaceState(null, '', url)
+          setHistoryEntry(historyEntry)
+          rerender(hiddenThenShown('visible'))
+        }
+        window.history.replaceState(null, '', '/notifications#notification-9')
+        setHistoryEntry('entry-a')
+        mockData([venueAlert(9, 11), venueAlert(12, 11)], 2)
+        const { rerender } = render(hiddenThenShown('visible'))
+        expect(scrollIntoView).toHaveBeenCalledTimes(1)
+
+        visit('/notifications#notification-12', 'entry-b')
+        expect(scrollIntoView).toHaveBeenCalledTimes(2)
+        expect(document.activeElement).toBe(
+          screen.getByRole('link', { name: 'Venue 12' }).closest('li')
+        )
+
+        visit('/notifications#notification-9', 'entry-a')
+        visit('/notifications#notification-12', 'entry-b')
+        expect(scrollIntoView).toHaveBeenCalledTimes(2)
+      })
+
+      it('lets the address decide when a hidden page is shown with the arrival row of its last render', () => {
+        const scrollIntoView = vi.mocked(Element.prototype.scrollIntoView)
+        scrollIntoView.mockClear()
+        window.history.replaceState(null, '', '/notifications#notification-9')
+        setHistoryEntry('entry-a')
+        mockData([venueAlert(9, 11), venueAlert(12, 11)], 2)
+        // One element for every render, so showing the page again does not
+        // render it first: row 9's effect runs while row 9 is still the
+        // arrival row, and only then does the page read the new address.
+        const inbox = <NotificationInboxPage />
+        const { rerender } = render(<Activity mode="visible">{inbox}</Activity>)
+        expect(scrollIntoView).toHaveBeenCalledTimes(1)
+
+        rerender(<Activity mode="hidden">{inbox}</Activity>)
+        window.history.replaceState(null, '', '/notifications#notification-12')
+        setHistoryEntry('entry-b')
+        rerender(<Activity mode="visible">{inbox}</Activity>)
+
+        expect(scrollIntoView).toHaveBeenCalledTimes(2)
+        expect(scrollIntoView.mock.contexts[1]).toBe(
+          screen.getByRole('link', { name: 'Venue 12' }).closest('li')
+        )
+        expect(document.activeElement).toBe(
+          screen.getByRole('link', { name: 'Venue 12' }).closest('li')
         )
       })
 

@@ -5,6 +5,7 @@ import {
   EarlierDivider,
   NotificationList,
   partitionNotificationsByRead,
+  useShowListChoices,
 } from './NotificationList'
 import type { AlertShowItem, NotificationLogEntry } from '../types'
 
@@ -633,28 +634,55 @@ describe('NotificationList: venue alert show list', () => {
     expect(claimArrivalReveal).toHaveBeenCalledWith(7)
   })
 
-  it("drops the reader's open or closed choice when the visit count changes", async () => {
+  it('keeps a list as the reader left it when its row moves to another list that shares the choices', async () => {
     const user = userEvent.setup()
-    const entries = [listedVenueAlert(11)]
-    const list = (arrivalVisit: number) => (
-      <NotificationList
-        entries={entries}
-        variant="page"
-        arrivalEntryId={7}
-        claimArrivalReveal={() => false}
-        arrivalVisit={arrivalVisit}
-      />
-    )
-    const { rerender } = render(list(1))
-    await user.click(screen.getByRole('button', { name: '[Show fewer]' }))
-    expect(control()).toHaveAttribute('aria-expanded', 'false')
-
-    // The same visit: the choice stands.
-    rerender(list(1))
-    expect(control()).toHaveAttribute('aria-expanded', 'false')
-
-    rerender(list(2))
+    // The inbox renders unread and read rows as two lists; marking a row
+    // read moves it from one to the other, which mounts a new row.
+    function Inbox({ read }: { read: boolean }) {
+      const showListChoices = useShowListChoices()
+      const entries = [
+        listedVenueAlert(11, 11, {
+          read_at: read ? new Date().toISOString() : null,
+        }),
+      ]
+      return read ? (
+        <NotificationList
+          key="read"
+          entries={entries}
+          variant="page"
+          dimmed
+          showListChoices={showListChoices}
+        />
+      ) : (
+        <NotificationList
+          key="unread"
+          entries={entries}
+          variant="page"
+          showListChoices={showListChoices}
+        />
+      )
+    }
+    const { rerender } = render(<Inbox read={false} />)
+    await user.click(control()!)
     expect(control()).toHaveAttribute('aria-expanded', 'true')
+
+    rerender(<Inbox read />)
+    expect(control()).toHaveAttribute('aria-expanded', 'true')
+    expect(showLines()).toHaveLength(11)
+  })
+
+  it('without shared choices, each list keeps its own', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(
+      <NotificationList key="a" entries={[listedVenueAlert(11)]} variant="popover" />
+    )
+    await user.click(control()!)
+    expect(control()).toHaveAttribute('aria-expanded', 'true')
+
+    rerender(
+      <NotificationList key="b" entries={[listedVenueAlert(11)]} variant="popover" />
+    )
+    expect(control()).toHaveAttribute('aria-expanded', 'false')
   })
 
   it('opens the arrival row without moving the page or focus when the parent has already brought it', () => {

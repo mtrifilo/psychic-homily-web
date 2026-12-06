@@ -82,8 +82,9 @@ describe('useUrlHash', () => {
     rerender(tree('/inbox#row-2', 'visible'))
     expect(screen.getByTestId('hash')).toHaveTextContent('#row-2')
 
-    // The same fragment as the visit before the last one: the tree rendered
-    // with the fragment-less address in between, so it has to read again.
+    // The same fragment as the last visit: the tree rendered in between with
+    // the address that has no fragment, so React sees no change unless the
+    // hook reads again.
     rerender(tree('/', 'hidden'))
     rerender(tree('/inbox#row-2', 'visible'))
     expect(screen.getByTestId('hash')).toHaveTextContent('#row-2')

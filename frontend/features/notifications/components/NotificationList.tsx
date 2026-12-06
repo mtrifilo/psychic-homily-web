@@ -14,7 +14,7 @@
  * into view and takes focus when it is brought to the reader.
  */
 
-import { useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { MessageCircle, AtSign, Calendar, BellRing, CalendarPlus, ExternalLink, PackageCheck, Building2, Disc3 } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -58,24 +58,58 @@ export interface NotificationListProps {
   dimmed?: boolean
   /**
    * The row the page was opened at (`notificationArrivalHref`). That row
-   * renders with its show list open until the reader uses its control, and
-   * is brought to the reader (its list reopened, scrolled into view, focused)
-   * when it mounts or becomes the arrival row. Only a venue show alert has a
-   * list to open.
+   * renders with its show list open unless the reader chose otherwise, and
+   * scrolls into view and takes focus when it mounts, when it becomes the
+   * arrival row, and when a page kept hidden is shown again, unless
+   * `claimArrivalReveal` declines. Only a venue show alert has a list to
+   * open.
    */
   arrivalEntryId?: number | null
   /**
-   * Asked each time the arrival row would be brought to the reader; false
-   * skips it. A parent uses it to bring the row once per visit, so a remount
-   * of the row (another view, a move to the read group) leaves the scroll
-   * position and focus alone. Without it, every mount brings the row.
+   * Asked each time the arrival row is about to scroll into view and take
+   * focus; false skips it. A parent uses it to do that once per arrival, so a
+   * remount of the row (another view, a move to the read group) leaves the
+   * scroll position and focus alone. Without it, the row does so every time.
    */
   claimArrivalReveal?: (entryId: number) => boolean
   /**
-   * Counts the visits on which a parent brought the arrival row. A row's
-   * open or closed choice lasts until the count changes.
+   * Where the rows keep which show lists the reader opened or closed. A
+   * parent that renders one inbox as several lists passes them the same
+   * instance: a row moves to another list when it is marked read, and its
+   * list must come with it as the reader left it. Without it, the list
+   * keeps its own.
    */
-  arrivalVisit?: number
+  showListChoices?: ShowListChoices
+}
+
+/** Which venue alert show lists the reader opened or closed, by entry id. */
+export interface ShowListChoices {
+  /** True for open, false for closed, undefined where the reader made no choice. */
+  get: (entryId: number) => boolean | undefined
+  set: (entryId: number, open: boolean) => void
+  /** Drops the reader's choice, so the row is back to its default. */
+  forget: (entryId: number) => void
+}
+
+export function useShowListChoices(): ShowListChoices {
+  const [choices, setChoices] = useState<ReadonlyMap<number, boolean>>(
+    () => new Map()
+  )
+  const set = useCallback((entryId: number, open: boolean) => {
+    setChoices(previous => new Map(previous).set(entryId, open))
+  }, [])
+  const forget = useCallback((entryId: number) => {
+    setChoices(previous => {
+      if (!previous.has(entryId)) return previous
+      const next = new Map(previous)
+      next.delete(entryId)
+      return next
+    })
+  }, [])
+  return useMemo(
+    () => ({ get: (entryId: number) => choices.get(entryId), set, forget }),
+    [choices, set, forget]
+  )
 }
 
 /** Split entries into unread-first groups for sectioned rendering. */
@@ -118,8 +152,10 @@ export function NotificationList({
   dimmed = false,
   arrivalEntryId = null,
   claimArrivalReveal,
-  arrivalVisit = 0,
+  showListChoices,
 }: NotificationListProps) {
+  const ownShowListChoices = useShowListChoices()
+  const listChoices = showListChoices ?? ownShowListChoices
   if (entries.length === 0) {
     return (
       <div
@@ -146,7 +182,7 @@ export function NotificationList({
             dimmed={dimmed}
             arrival={entry.id === arrivalEntryId}
             claimReveal={claimArrivalReveal}
-            visit={arrivalVisit}
+            listChoices={listChoices}
           />
         ) : (
           <NotificationRow
@@ -475,7 +511,7 @@ function NotificationRow({ entry, variant, onItemClick, onMarkRead, dimmed }: Ro
 interface VenueShowAlertRowProps extends RowProps {
   arrival: boolean
   claimReveal?: (entryId: number) => boolean
-  visit: number
+  listChoices: ShowListChoices
 }
 
 /**
@@ -502,22 +538,20 @@ function VenueShowAlertRow({
   dimmed,
   arrival,
   claimReveal,
-  visit,
+  listChoices,
 }: VenueShowAlertRowProps) {
   const unread = entry.read_at == null
   const rowRef = useRef<HTMLLIElement>(null)
   const listId = useId()
-  // The reader's open or closed choice, and the visit it was made on. Until
-  // the reader chooses, the arrival row is open. A choice from an earlier
-  // visit does not count: the row outlives a visit on a page the router keeps
-  // hidden, and an arrival opens the list whatever was chosen before.
-  const [choice, setChoice] = useState<{ open: boolean; visit: number } | null>(null)
-  const expanded = choice?.visit === visit ? choice.open : arrival
+  // The reader's choice is kept outside the row (`ShowListChoices`), because
+  // the row remounts when it moves between lists. Where the reader made no
+  // choice, the arrival row is open.
+  const expanded = listChoices.get(entry.id) ?? arrival
 
   // Keyed on `arrival`: on a client navigation the row can mount before the
   // address bar carries the fragment, and becomes the arrival row on a later
   // render. Effects also run again when a page the router kept hidden is
-  // shown, which is how a later visit brings the row back.
+  // shown, which is how a later arrival brings the row back.
   useEffect(() => {
     if (!arrival || !rowRef.current) return
     if (claimReveal && !claimReveal(entry.id)) return
@@ -614,7 +648,7 @@ function VenueShowAlertRow({
             type="button"
             aria-expanded={open}
             aria-controls={listId}
-            onClick={() => setChoice({ open: !open, visit })}
+            onClick={() => listChoices.set(entry.id, !open)}
             className={cn(
               'flex items-center text-xs text-muted-foreground transition-colors hover:text-foreground',
               controlHeight
