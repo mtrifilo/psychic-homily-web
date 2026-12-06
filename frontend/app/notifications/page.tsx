@@ -23,10 +23,11 @@
  * already-read rows; [all] shows the interleaved history.
  *
  * Arrival (Figma 2349:1895): a URL fragment built by `notificationArrivalHref`
- * names one row. If that row is among the rows loaded here, it opens its show
- * list and, once per arrival, scrolls into view and takes focus; otherwise the
- * page renders as it would without the fragment. The fragment never reaches
- * the server, so the server render is the same with or without it.
+ * names one venue alert row. If that row is among the rows loaded here, it
+ * opens its show list and, once per arrival, scrolls into view and takes
+ * focus. If it is not, the page asks once for fresh rows and otherwise
+ * renders as it would without the fragment. The fragment never reaches the
+ * server, so the server render is the same with or without it.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -70,7 +71,9 @@ const currentHistoryEntryKey = (): string =>
 
 export default function NotificationInboxPage() {
   const gate = useAuthRouteGuard('redirect')
-  const { data, isLoading, isError, error } = useUserNotifications({ limit: 50 })
+  const { data, isLoading, isError, error, refetch } = useUserNotifications({
+    limit: 50,
+  })
   const markRead = useMarkNotificationsRead()
   const [view, setView] = useState<InboxView>('unread')
   const arrivalEntryId = arrivalNotificationId(useUrlHash())
@@ -116,6 +119,27 @@ export default function NotificationInboxPage() {
   const unreadCount = data?.unread_count ?? 0
   const entries = data?.notifications ?? []
   const { unread, read } = partitionNotificationsByRead(entries)
+
+  // The link that names a row can be newer than the rows cached here: the
+  // surface it was followed from reads its own list, and following it marks
+  // nothing read, so nothing else refreshes this one. Ask for fresh rows, once
+  // per arrival, when the named row is not among them.
+  const arrivalRowMissing =
+    arrivalEntryId !== null &&
+    data != null &&
+    !entries.some(entry => entry.id === arrivalEntryId)
+  const refreshedForArrival = useRef<string | null>(null)
+  useEffect(() => {
+    if (!arrivalRowMissing) return
+    // As in `claimArrivalReveal`: shown again, the page can still hold the
+    // arrival of its last render, and the address decides.
+    if (arrivalNotificationId(window.location.hash) !== arrivalEntryId) return
+    const arrival = `${currentHistoryEntryKey()}#${arrivalEntryId}`
+    if (refreshedForArrival.current === arrival) return
+    refreshedForArrival.current = arrival
+    // Joins a fetch already under way instead of restarting it.
+    void refetch({ cancelRefetch: false })
+  }, [arrivalRowMissing, arrivalEntryId, refetch])
   // An empty loaded list means nothing has ever arrived, which is a different
   // empty state from everything-read (rows exist, none unread).
   const neverReceived = data != null && entries.length === 0

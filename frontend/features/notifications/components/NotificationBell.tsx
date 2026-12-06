@@ -38,8 +38,51 @@ import {
   EarlierDivider,
   NotificationList,
   partitionNotificationsByRead,
+  useShowListChoices,
 } from './NotificationList'
 import { NoNotificationsYet } from './NoNotificationsYet'
+
+/**
+ * The popover's rows, unread first, then the read ones under Earlier. The two
+ * lists share their show-list choices: [Catch up] moves rows to the read list
+ * while the popover stays open, and an opened list must come with its row.
+ * Mounted only while the popover is open, so the choices end with it.
+ */
+function GroupedRows({
+  unread,
+  read,
+  onItemClick,
+}: {
+  unread: NotificationLogEntry[]
+  read: NotificationLogEntry[]
+  onItemClick: (entry: NotificationLogEntry) => void
+}) {
+  const showListChoices = useShowListChoices()
+  return (
+    <>
+      {unread.length > 0 && (
+        <NotificationList
+          entries={unread}
+          variant="popover"
+          onItemClick={onItemClick}
+          showListChoices={showListChoices}
+        />
+      )}
+      {read.length > 0 && (
+        <>
+          <EarlierDivider className="px-3 pb-1 pt-2" />
+          <NotificationList
+            entries={read}
+            variant="popover"
+            onItemClick={onItemClick}
+            dimmed
+            showListChoices={showListChoices}
+          />
+        </>
+      )}
+    </>
+  )
+}
 
 export function NotificationBell() {
   const { isAuthenticated } = useAuthContext()
@@ -132,26 +175,11 @@ export function NotificationBell() {
           ) : entries.length === 0 ? (
             <NotificationList entries={[]} variant="popover" />
           ) : (
-            <>
-              {unread.length > 0 && (
-                <NotificationList
-                  entries={unread}
-                  variant="popover"
-                  onItemClick={handleItemClick}
-                />
-              )}
-              {read.length > 0 && (
-                <>
-                  <EarlierDivider className="px-3 pb-1 pt-2" />
-                  <NotificationList
-                    entries={read}
-                    variant="popover"
-                    onItemClick={handleItemClick}
-                    dimmed
-                  />
-                </>
-              )}
-            </>
+            <GroupedRows
+              unread={unread}
+              read={read}
+              onItemClick={handleItemClick}
+            />
           )}
         </div>
         <div className="border-t border-border/50 px-3 py-2 text-center">

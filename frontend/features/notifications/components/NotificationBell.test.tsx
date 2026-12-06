@@ -275,6 +275,58 @@ describe('NotificationBell', () => {
     })
   })
 
+  it('keeps an opened show list open when [Catch up] moves its row to the read group', async () => {
+    const venueAlert = (read_at: string | null): NotificationLogEntry => ({
+      id: 7,
+      entity_type: 'venue_show_alert',
+      entity_id: 3,
+      channel: 'in_app',
+      sent_at: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+      read_at,
+      alert_venue_name: 'Valley Bar',
+      alert_venue_url: '/venues/valley-bar',
+      alert_show_timezone: 'America/Phoenix',
+      alert_show_count: 8,
+      alert_shows: Array.from({ length: 8 }, (_, i) => ({
+        id: 100 + i,
+        title: `Show ${i + 1}`,
+        event_date: new Date(Date.UTC(2027, 0, 28 + i, 3)).toISOString(),
+        url: `/shows/${100 + i}`,
+      })),
+    })
+    mockUseUserNotifications.mockReturnValue({
+      data: { notifications: [venueAlert(null)], unread_count: 1 },
+      isLoading: false,
+    })
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    const bell = () => (
+      <QueryClientProvider client={queryClient}>
+        <NotificationBell />
+      </QueryClientProvider>
+    )
+    const user = userEvent.setup()
+    const { rerender } = render(bell())
+    await user.click(screen.getByRole('button', { name: /notifications/i }))
+    await user.click(screen.getByRole('button', { name: '[Show all 8]' }))
+
+    // What the refetch after [Catch up] delivers, with the popover still open.
+    mockUseUserNotifications.mockReturnValue({
+      data: {
+        notifications: [venueAlert(new Date().toISOString())],
+        unread_count: 0,
+      },
+      isLoading: false,
+    })
+    rerender(bell())
+
+    expect(screen.getByText('Earlier')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: '[Show fewer]' })
+    ).toHaveAttribute('aria-expanded', 'true')
+  })
+
   it('renders read rows under an EARLIER divider after unread rows', async () => {
     const unreadRow = commentEntry({ id: 1 })
     const readRow = commentEntry({

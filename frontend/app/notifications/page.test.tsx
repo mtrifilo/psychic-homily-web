@@ -8,6 +8,7 @@ import type { NotificationLogEntry } from '@/features/notifications'
 
 const mockUseUserNotifications = vi.fn()
 const mockMarkReadMutate = vi.fn()
+const mockRefetch = vi.fn()
 const mockUseMarkRead = vi.fn(() => ({
   mutate: mockMarkReadMutate,
   isPending: false,
@@ -72,6 +73,7 @@ function mockData(
     isLoading: false,
     isError: false,
     error: null,
+    refetch: mockRefetch,
   })
 }
 
@@ -469,6 +471,56 @@ describe('NotificationInboxPage', () => {
 
       expect(controlFor('Venue 8')).toHaveAttribute('aria-expanded', 'false')
       expect(document.activeElement).toBe(document.body)
+    })
+
+    it('asks once for fresh rows when the named alert is not among the loaded ones, then brings it', () => {
+      const scrollIntoView = vi.mocked(Element.prototype.scrollIntoView)
+      scrollIntoView.mockClear()
+      window.history.replaceState(null, '', '/notifications#notification-9')
+      mockData([venueAlert(8, 11)], 1)
+      const { rerender } = render(<NotificationInboxPage />)
+      expect(mockRefetch).toHaveBeenCalledTimes(1)
+      expect(mockRefetch).toHaveBeenCalledWith({ cancelRefetch: false })
+
+      rerender(<NotificationInboxPage />)
+      expect(mockRefetch).toHaveBeenCalledTimes(1)
+      expect(scrollIntoView).not.toHaveBeenCalled()
+
+      mockData([venueAlert(9, 11), venueAlert(8, 11)], 2)
+      rerender(<NotificationInboxPage />)
+      expect(mockRefetch).toHaveBeenCalledTimes(1)
+      expect(document.activeElement).toBe(
+        screen.getByRole('link', { name: 'Venue 9' }).closest('li')
+      )
+      expect(controlFor('Venue 9')).toHaveAttribute('aria-expanded', 'true')
+    })
+
+    it('does not ask again when the page is hidden and shown with the alert still missing', () => {
+      window.history.replaceState(null, '', '/notifications#notification-9')
+      mockData([venueAlert(8, 11)], 1)
+      const page = (mode: 'visible' | 'hidden') => (
+        <Activity mode={mode}>
+          <NotificationInboxPage />
+        </Activity>
+      )
+      const { rerender } = render(page('visible'))
+      expect(mockRefetch).toHaveBeenCalledTimes(1)
+
+      rerender(page('hidden'))
+      rerender(page('visible'))
+
+      expect(mockRefetch).toHaveBeenCalledTimes(1)
+    })
+
+    it('asks for nothing extra when the named alert is loaded, or when no alert is named', () => {
+      window.history.replaceState(null, '', '/notifications#notification-9')
+      mockData([venueAlert(9, 11)], 1)
+      const { unmount } = render(<NotificationInboxPage />)
+      unmount()
+      window.history.replaceState(null, '', '/notifications')
+      render(<NotificationInboxPage />)
+
+      expect(mockRefetch).not.toHaveBeenCalled()
     })
   })
 

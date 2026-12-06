@@ -57,12 +57,11 @@ export interface NotificationListProps {
   /** Dim rows (used for the already-read "EARLIER" group). */
   dimmed?: boolean
   /**
-   * The row the page was opened at (`notificationArrivalHref`). That row
-   * renders with its show list open unless the reader chose otherwise, and
-   * scrolls into view and takes focus when it mounts, when it becomes the
-   * arrival row, and when a page kept hidden is shown again, unless
-   * `claimArrivalReveal` declines. Only a venue show alert has a list to
-   * open.
+   * The row the page was opened at (`notificationArrivalHref`). Only a venue
+   * show alert row responds: it renders with its show list open unless the
+   * reader chose otherwise, and scrolls into view and takes focus when it
+   * mounts, when it becomes the arrival row, and when a page kept hidden is
+   * shown again, unless `claimArrivalReveal` declines.
    */
   arrivalEntryId?: number | null
   /**
@@ -74,10 +73,10 @@ export interface NotificationListProps {
   claimArrivalReveal?: (entryId: number) => boolean
   /**
    * Where the rows keep which show lists the reader opened or closed. A
-   * parent that renders one inbox as several lists passes them the same
-   * instance: a row moves to another list when it is marked read, and its
-   * list must come with it as the reader left it. Without it, the list
-   * keeps its own.
+   * parent that renders one inbox as several lists passes them the result
+   * of one `useShowListChoices` call: a row moves to another list when it is
+   * marked read, and its list must come with it as the reader left it.
+   * Without it, the list keeps its own.
    */
   showListChoices?: ShowListChoices
 }
