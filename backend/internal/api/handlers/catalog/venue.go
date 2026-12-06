@@ -427,7 +427,7 @@ func (h *VenueHandler) GetVenueShowMonthsHandler(ctx context.Context, req *GetVe
 // GetVenueAnnouncedShowsRequest names one venue and one venue-local
 // announcement day. The pattern rejects anything that is not YYYY-MM-DD before
 // the handler runs; the handler then rejects a well-formed date that is not on
-// the calendar (2026-02-30).
+// the calendar (2026-02-30) or is in year 0.
 type GetVenueAnnouncedShowsRequest struct {
 	VenueID string `path:"venue_id" doc:"Venue ID or slug" example:"valley-bar-phoenix-az"`
 	Day     string `query:"day" required:"true" pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}$" doc:"Venue-local day the shows were announced, as YYYY-MM-DD" example:"2026-11-19"`
@@ -446,8 +446,9 @@ type GetVenueAnnouncedShowsResponse struct {
 // the shows a venue alert for that day covers, which the venue page marks New
 // when it is opened from the alert. Public and viewer-independent.
 func (h *VenueHandler) GetVenueAnnouncedShowsHandler(ctx context.Context, req *GetVenueAnnouncedShowsRequest) (*GetVenueAnnouncedShowsResponse, error) {
+	// Year 0 parses in Go but is not a Postgres date.
 	day, err := shared.ParseDate(req.Day)
-	if err != nil {
+	if err != nil || day.Year() < 1 {
 		return nil, huma.Error422UnprocessableEntity("day must be a calendar date as YYYY-MM-DD")
 	}
 

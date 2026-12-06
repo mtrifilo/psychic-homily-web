@@ -11,10 +11,22 @@ import { useEffect, useReducer, useRef, useSyncExternalStore } from 'react'
  */
 export const GRAPH_HASH = '#graph'
 
+// The DOM typings in use do not describe `window.navigation`.
+type WindowWithNavigation = Window & { navigation?: EventTarget }
+
 const subscribe = (callback: () => void): (() => void) => {
   if (typeof window === 'undefined') return () => {}
+  // The router writes the address with pushState, which fires no hashchange.
+  // Where the Navigation API exists, `currententrychange` fires for it, so a
+  // page that stays on screen while a link changes only its fragment reads
+  // the new one.
+  const navigation = (window as WindowWithNavigation).navigation
   window.addEventListener('hashchange', callback)
-  return () => window.removeEventListener('hashchange', callback)
+  navigation?.addEventListener('currententrychange', callback)
+  return () => {
+    window.removeEventListener('hashchange', callback)
+    navigation?.removeEventListener('currententrychange', callback)
+  }
 }
 
 const getSnapshot = (): string =>
@@ -25,7 +37,7 @@ const getServerSnapshot = (): string => ''
 
 /**
  * Subscribe to `window.location.hash`. Returns the hash including the
- * leading `#`, or `""` on the server. Re-renders on `hashchange`.
+ * leading `#`, or `""` on the server. Re-renders when the fragment changes.
  *
  * Prefer this over `useEffect`-driven reads (visible flash of wrong UI on
  * mount) and over `useState(() => window.location.hash)` (hydration
@@ -34,9 +46,12 @@ const getServerSnapshot = (): string => ''
  * browser APIs with subscribable mutable values.
  *
  * A client navigation writes the address with `pushState`, which fires no
- * event. React compares the snapshot itself after a first subscription, so a
- * consumer that mounts during the navigation reads the new fragment. It does
- * not do so for a tree it kept hidden and shows again (a page the router keeps
+ * `hashchange`. React compares the snapshot itself after a first
+ * subscription, so a consumer that mounts during the navigation reads the new
+ * fragment. A consumer that stays mounted and visible reads it through the
+ * Navigation API's `currententrychange`, in browsers that have it. React does
+ * not compare the snapshot again for a tree it kept hidden and shows again (a
+ * page the router keeps
  * for back and forward): that tree may have rendered while hidden with the
  * address of the page in front of it, and it is shown before the address is
  * written. Rendering once more whenever the effects reconnect makes it read

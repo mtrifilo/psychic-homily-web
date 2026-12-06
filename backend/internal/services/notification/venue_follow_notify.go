@@ -1219,9 +1219,10 @@ func entityURL(frontendURL, segment string, slug *string, id uint) string {
 }
 
 // venueAlertDayFragmentPrefix starts the fragment that names a venue alert's
-// day on a link to the venue page. The venue page parses the same spelling
-// (`VENUE_ALERT_DAY_FRAGMENT_PREFIX` in frontend/features/venues/alertDay.ts),
-// so the two change together.
+// day on a link to the venue page, after its `#`. The venue page parses the
+// same spelling (`VENUE_ALERT_DAY_FRAGMENT_PREFIX` in
+// frontend/features/venues/alertDay.ts, whose test reads the address
+// TestVenueAlertDayURL asserts), so the two change together.
 const venueAlertDayFragmentPrefix = "added-"
 
 // venueAlertDayURL is the venue page link every venue-alert surface uses: the

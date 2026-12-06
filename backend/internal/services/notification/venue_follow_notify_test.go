@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	notificationm "psychic-homily-backend/internal/models/notification"
+	"psychic-homily-backend/internal/services/catalog"
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/engagement"
 	"psychic-homily-backend/internal/utils"
@@ -1287,6 +1288,49 @@ func (s *NotificationFilterSuite) TestVenueAlert_MovedShowLeavesTheInboxRow() {
 	s.Require().Len(entries[0].AlertShows, 1, "a show at another venue leaves the list")
 	s.Equal(keep, entries[0].AlertShows[0].ID)
 	s.assertListAgreesWithCount(entries[0])
+}
+
+// TestVenueAlert_VenuePageMarksWhatTheInboxRowLists pins the agreement between
+// the inbox row's member query and the venue page's announced-shows read
+// (catalog.VenueService.GetVenueAnnouncedShowIDs). Each applies the same "still
+// on" fences in its own SQL; for a reader with nothing deduped, the two sets
+// must be the same, so a fence added to one and not the other fails here.
+func (s *NotificationFilterSuite) TestVenueAlert_VenuePageMarksWhatTheInboxRowLists() {
+	userID := s.createTestUser()
+	venueID := s.createTestVenue("Valley Bar")
+	elsewhere := s.createTestVenue("Somewhere Else")
+	s.followVenueWithAlerts(userID, venueID, `{}`)
+
+	keep := s.createTestShow("Still on", nil, []uint{venueID})
+	alsoKept := s.createTestShow("Also still on", nil, []uint{venueID})
+	pulled := s.createTestShow("Withdrawn", nil, []uint{venueID})
+	private := s.createTestShow("Made private", nil, []uint{venueID})
+	cancelled := s.createTestShow("Cancelled", nil, []uint{venueID})
+	moved := s.createTestShow("Moved", nil, []uint{venueID})
+	for _, id := range []uint{keep, alsoKept, pulled, private, cancelled, moved} {
+		s.announce(id)
+	}
+	s.Equal(1, s.flushNow())
+
+	s.Require().NoError(s.db.Exec(`UPDATE shows SET status = 'rejected' WHERE id = ?`, pulled).Error)
+	s.Require().NoError(s.db.Exec(`UPDATE shows SET status = 'private' WHERE id = ?`, private).Error)
+	s.Require().NoError(s.db.Exec(`UPDATE shows SET is_cancelled = true WHERE id = ?`, cancelled).Error)
+	s.Require().NoError(s.db.Exec(
+		`UPDATE show_venues SET venue_id = ? WHERE show_id = ?`, elsewhere, moved).Error)
+
+	row := s.venueAlertRow(userID)
+	inbox := make([]uint, 0, len(row.AlertShows))
+	for _, show := range row.AlertShows {
+		inbox = append(inbox, show.ID)
+	}
+
+	day, err := time.Parse(time.DateOnly, row.AlertBucket)
+	s.Require().NoError(err)
+	page, err := catalog.NewVenueService(s.db).GetVenueAnnouncedShowIDs(venueID, day)
+	s.Require().NoError(err)
+
+	s.ElementsMatch([]uint{keep, alsoKept}, inbox)
+	s.ElementsMatch(inbox, page, "the venue page marks exactly the shows the inbox row lists")
 }
 
 // TestVenueAlert_InboxCountMatchesWhatWasDelivered pins the agreement between

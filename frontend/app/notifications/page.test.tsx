@@ -330,10 +330,11 @@ describe('NotificationInboxPage', () => {
     })
 
     describe('in a browser that names its history entries', () => {
+      // `window.navigation` is an EventTarget in every browser that has it.
       const setHistoryEntry = (key: string) => {
         Object.defineProperty(window, 'navigation', {
           configurable: true,
-          value: { currentEntry: { key } },
+          value: Object.assign(new EventTarget(), { currentEntry: { key } }),
         })
       }
       const hiddenThenShown = (mode: 'visible' | 'hidden') => (

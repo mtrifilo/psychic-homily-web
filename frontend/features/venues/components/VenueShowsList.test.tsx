@@ -530,6 +530,13 @@ describe('VenueShowsList: Save on upcoming rows', () => {
 
 describe('VenueShowsList: shows marked New from a venue alert', () => {
   const ALERT_DAY_URL = '/venues/the-venue#added-2026-11-19'
+
+  // The alert day a visit keeps lives outside the component, for the tab. A
+  // render at the bare address ends it, so no test inherits another's.
+  afterEach(() => {
+    window.history.replaceState(null, '', '/')
+    renderList().unmount()
+  })
   const upcomingRows = () => [
     makeShow({ id: 1 }),
     makeShow({ id: 2, artists: [{ ...makeShow().artists[0], id: 52, name: 'Oneida' }] }),
@@ -646,6 +653,52 @@ describe('VenueShowsList: shows marked New from a venue alert', () => {
     expect(malformed.container.innerHTML).toBe(withoutDay)
   })
 
+  it('keeps the marks while the reader pages the past archive, and only then', () => {
+    const caption = () => screen.queryByText('2 shows added Nov 19 are marked New.')
+    const openAt = (url: string) => {
+      window.history.replaceState(null, '', url)
+      return renderList()
+    }
+    setUpcoming({ shows: upcomingRows() })
+    announcedResult.data = { show_ids: [2, 3] }
+
+    // Arriving at the archive's anchor without having come from an alert.
+    let view = openAt('/venues/the-venue?page=2#venue-past-shows')
+    expect(caption()).not.toBeInTheDocument()
+    view.unmount()
+
+    // From the alert, then through the archive's pager: still marked.
+    view = openAt(ALERT_DAY_URL)
+    expect(caption()).toBeInTheDocument()
+    view.unmount()
+    view = openAt('/venues/the-venue?page=2#venue-past-shows')
+    expect(caption()).toBeInTheDocument()
+    expect(within(upcomingTable()).getAllByText('New')).toHaveLength(2)
+    view.unmount()
+
+    // Opened another way, the visit is over, and the archive no longer brings
+    // the marks back.
+    view = openAt('/venues/the-venue')
+    expect(caption()).not.toBeInTheDocument()
+    view.unmount()
+    view = openAt('/venues/the-venue?page=3#venue-past-shows')
+    expect(caption()).not.toBeInTheDocument()
+    expect(announcedRequests.at(-1)).toEqual({ venueId: 7, day: null })
+    view.unmount()
+  })
+
+  it('keeps the alert day of one venue off the archive of another', () => {
+    setUpcoming({ shows: upcomingRows() })
+    announcedResult.data = { show_ids: [2, 3] }
+    window.history.replaceState(null, '', ALERT_DAY_URL)
+    renderList().unmount()
+
+    window.history.replaceState(null, '', '/venues/other?page=2#venue-past-shows')
+    renderList({ venueId: 8, venueSlug: 'other' })
+    expect(announcedRequests.at(-1)).toEqual({ venueId: 8, day: null })
+    expect(screen.queryByText(/marked New\.$/)).not.toBeInTheDocument()
+  })
+
   it('reads the address it is shown under after the router kept it hidden', () => {
     // The router writes the address with pushState (no event) in the commit
     // that shows a page it kept hidden, and the hidden page may have rendered
@@ -687,6 +740,13 @@ describe('VenueShowsList: shows marked New from a venue alert', () => {
     // Opened from the alert again, with the same day as the first visit.
     rerender(tree('/shows/some-show', 'hidden'))
     rerender(tree(ALERT_DAY_URL, 'visible'))
+    expect(caption()).toBeInTheDocument()
+
+    // Out to one of the archive's year pages and back through its link to
+    // the archive's anchor: the same visit, so the marks stay, although the
+    // page rendered last under the year page's address.
+    rerender(tree('/venues/the-venue/shows/2025', 'hidden'))
+    rerender(tree('/venues/the-venue#venue-past-shows', 'visible'))
     expect(caption()).toBeInTheDocument()
   })
 })

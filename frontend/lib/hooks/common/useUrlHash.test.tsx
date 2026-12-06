@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { render, renderHook, screen, act } from '@testing-library/react'
 import { Activity, createElement, useInsertionEffect } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -90,6 +90,49 @@ describe('useUrlHash', () => {
     expect(screen.getByTestId('hash')).toHaveTextContent('#row-2')
 
     window.history.replaceState(null, '', '/')
+  })
+
+  describe('with the Navigation API', () => {
+    // jsdom has no Navigation API; an EventTarget stands in for
+    // `window.navigation`, which is all the hook touches.
+    let navigation: EventTarget
+    beforeEach(() => {
+      navigation = new EventTarget()
+      Object.defineProperty(window, 'navigation', {
+        value: navigation,
+        configurable: true,
+      })
+    })
+    afterEach(() => {
+      Reflect.deleteProperty(window, 'navigation')
+      window.history.replaceState(null, '', '/')
+    })
+
+    it('reads a fragment written by pushState while it stays on screen', () => {
+      window.history.replaceState(null, '', '/venues/x')
+      const { result } = renderHook(() => useUrlHash())
+      expect(result.current).toBe('')
+
+      // A link to the same page with only a new fragment: the router pushes
+      // the address and fires no hashchange.
+      act(() => {
+        window.history.pushState(null, '', '/venues/x#added-2026-11-19')
+        navigation.dispatchEvent(new Event('currententrychange'))
+      })
+      expect(result.current).toBe('#added-2026-11-19')
+    })
+
+    it('removes the currententrychange listener on unmount', () => {
+      const added = vi.spyOn(navigation, 'addEventListener')
+      const removed = vi.spyOn(navigation, 'removeEventListener')
+      const { unmount } = renderHook(() => useUrlHash())
+      const listener = added.mock.calls.find(
+        ([type]) => type === 'currententrychange'
+      )?.[1]
+      expect(listener).toBeDefined()
+      unmount()
+      expect(removed).toHaveBeenCalledWith('currententrychange', listener)
+    })
   })
 
   it('removes the hashchange listener on unmount', () => {

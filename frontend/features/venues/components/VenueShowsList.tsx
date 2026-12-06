@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Loader2, Plus } from 'lucide-react'
 import { formatCount, SectionHeader } from '@/components/shared'
 import { Button } from '@/components/ui/button'
@@ -9,7 +9,11 @@ import { ShowForm } from '@/features/shows'
 import { useUrlHash } from '@/lib/hooks/common/useUrlHash'
 import { useVenueAnnouncedShows, useVenueShows } from '../hooks/useVenues'
 import { VENUE_UPCOMING_SHOWS_REQUEST } from '../api'
-import { parseVenueAlertDay, venueAlertCaption } from '../alertDay'
+import {
+  keepVisitAlertDay,
+  venueAlertCaption,
+  visitAlertDay,
+} from '../alertDay'
 import { VenuePastShows } from './VenuePastShows'
 import { VenueShowsTable } from './VenueShowsTable'
 import { useShowSaveColumn } from '@/features/shows/components/ShowSaveColumn'
@@ -105,8 +109,16 @@ export function VenueShowsList({
   // read on the client only (the server snapshot is ""), so the served HTML is
   // the same for every visitor. Rows outside Upcoming, a day that matches none
   // of them, and a failed read all leave the section exactly as it is without
-  // the day.
-  const alertDay = parseVenueAlertDay(useUrlHash())
+  // the day. The day lasts while the reader pages this venue's past archive
+  // (`visitAlertDay`).
+  const hash = useUrlHash()
+  const alertDay = visitAlertDay(venueId, hash)
+  useEffect(() => {
+    // A page the router shows again first runs its effects with the address
+    // of its last render, which can be another page's; only the address it is
+    // actually under decides what the visit keeps.
+    if (window.location.hash === hash) keepVisitAlertDay(venueId, hash)
+  }, [venueId, hash])
   const announced = useVenueAnnouncedShows(venueId, alertDay)
   const markedNew = useMemo(() => {
     const announcedIds = new Set(announced.data?.show_ids ?? [])

@@ -104,6 +104,7 @@ func TestGetVenueAnnouncedShows_RefusesAMissingOrMalformedDay(t *testing.T) {
 		"/venues/5/shows/announced?day=2026-11-19T00:00:00Z",
 		"/venues/5/shows/announced?day=2026-02-30",
 		"/venues/5/shows/announced?day=2026-13-01",
+		"/venues/5/shows/announced?day=0000-01-01",
 	} {
 		resp := api.Get(path)
 		if resp.Code != 422 {
