@@ -445,8 +445,9 @@ describe("ScryingGridWordmark motion='rig'", () => {
       expect(pending.load).toHaveBeenCalledTimes(2)
     })
 
-    it('starts nothing and sets no state when unmounted before the engine arrives', async () => {
-      const consoleError = vi.spyOn(console, 'error')
+    // React 19 drops a state update on an unmounted component silently, so
+    // only what the update would start is observable.
+    it('starts no loop, frame or listener when unmounted before the engine arrives', async () => {
       const pending = deferredLoad()
       const view = render(<Rig />)
       view.unmount()
@@ -459,7 +460,6 @@ describe("ScryingGridWordmark motion='rig'", () => {
       clock.advance(1000)
       expect(clock.pending).toBe(0)
       expect(FAKE_CTX.clearRect.mock.calls.length).toBe(drawn)
-      expect(consoleError).not.toHaveBeenCalled()
     })
   })
 })

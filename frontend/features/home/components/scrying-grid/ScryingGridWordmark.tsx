@@ -186,8 +186,11 @@ export function ScryingGridWordmark({
    *   strikes down at that x. The canvas reaches past the box (not past the
    *   viewport) so bolts are not cut off. Runs while on screen in a visible
    *   tab; `paused` and reduced motion give the static resting frame. Its
-   *   engine (rigEngine.ts) loads on demand: until it has loaded, or if it
-   *   fails to, the mark shows the resting frame, still.
+   *   engine (rigEngine.ts) loads on demand. Until it has loaded in the page,
+   *   or if it fails to, the mark shows `rest`'s static frame at the box
+   *   (the same cells, without the rig's dark-mode halo), and a mount that
+   *   showed that frame plays no chase when the engine arrives: the frame
+   *   was its arrival.
    */
   motion?: 'rest' | 'settle' | 'rig'
   /** `rig` only: the static resting frame, the loop stopped, clicks inert. */
