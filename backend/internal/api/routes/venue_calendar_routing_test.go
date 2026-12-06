@@ -55,6 +55,24 @@ func TestVenueFieldNotesRouteIsRegisteredOnce(t *testing.T) {
 	}
 }
 
+// The announced-shows read must exist on its own: the parameter-name test below
+// passes vacuously for a shape it does not find. It sits beside the HEAD-only
+// `/shows/{year}/exists`, so a GET on it resolving to anything else would be a
+// routing defect no handler test could see.
+func TestVenueAnnouncedShowsRouteIsRegisteredOnce(t *testing.T) {
+	routes := chiRoutes(t, newTestRouter(t))
+
+	got := matching(routes, http.MethodGet, "/venues/{}/shows/announced")
+	if len(got) != 1 {
+		t.Fatalf("GET /venues/{}/shows/announced: %d registered routes %v, want exactly 1",
+			len(got), got)
+	}
+	if got[0] != "/venues/{venue_id}/shows/announced" {
+		t.Errorf("announced-shows route resolved to %q, want %q",
+			got[0], "/venues/{venue_id}/shows/announced")
+	}
+}
+
 // Every venue sub-resource must agree on the parameter name at the same
 // position. A single disagreeing registration is what breaks the whole group.
 func TestVenueSubRoutesShareOneParameterName(t *testing.T) {
@@ -65,6 +83,7 @@ func TestVenueSubRoutesShareOneParameterName(t *testing.T) {
 		"/venues/{}/shows",
 		"/venues/{}/shows/years",
 		"/venues/{}/shows/months",
+		"/venues/{}/shows/announced",
 		"/venues/{}/genres",
 		"/venues/{}/bill-network",
 		"/venues/{}/calendar.ics",

@@ -145,7 +145,9 @@ type NotificationLogEntry struct {
 	//
 	// AlertVenueURL is absolute and same-origin-relativized by the frontend
 	// before use, like CommentURL, RequestURL and AlertShowURL: a full
-	// navigation would cancel the row's mark-read request.
+	// navigation would cancel the row's mark-read request. It ends in a fragment
+	// naming the alert's day (`#added-YYYY-MM-DD`), which the venue page reads
+	// to mark the shows announced that day.
 	AlertVenueName string `json:"alert_venue_name,omitempty"`
 	AlertVenueURL  string `json:"alert_venue_url,omitempty"`
 	// AlertShowCount is the batch's FULL size, which is not always the number of

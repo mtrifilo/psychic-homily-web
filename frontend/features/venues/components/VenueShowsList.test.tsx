@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { Activity, useInsertionEffect } from 'react'
 import { act, fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithProviders } from '@/test/utils'
@@ -80,7 +81,18 @@ vi.mock('../hooks/useVenues', () => ({
     monthsRequests.push({ enabled })
     return monthsResult
   },
+  useVenueAnnouncedShows: (venueId: number, day: string | null) => {
+    announcedRequests.push({ venueId, day })
+    return day === null ? { data: undefined } : announcedResult
+  },
 }))
+
+// The shows the venue announced on the alert day the address names. The hook
+// is handed null when the address names no day, and then asks for nothing.
+const announcedResult = {
+  data: undefined as { show_ids: number[] } | undefined,
+}
+const announcedRequests: Array<{ venueId: number; day: string | null }> = []
 
 // nuqs throws without a NuqsAdapter, and the adapter would need a real router.
 // The component only READS `?page=` (every write is an <a href>), so a plain
@@ -320,10 +332,13 @@ beforeEach(() => {
   saveBatch.data = undefined
   saveBatchRequests.length = 0
   queryPage = 1
+  announcedResult.data = undefined
+  announcedRequests.length = 0
 })
 
 afterEach(() => {
   document.title = ''
+  window.history.replaceState(null, '', '/')
 })
 
 // ── Upcoming ───────────────────────────────────────────────────────────────
@@ -512,6 +527,169 @@ describe('VenueShowsList: Save on upcoming rows', () => {
 })
 
 // ── Past archive: presence ─────────────────────────────────────────────────
+
+describe('VenueShowsList: shows marked New from a venue alert', () => {
+  const ALERT_DAY_URL = '/venues/the-venue#added-2026-11-19'
+  const upcomingRows = () => [
+    makeShow({ id: 1 }),
+    makeShow({ id: 2, artists: [{ ...makeShow().artists[0], id: 52, name: 'Oneida' }] }),
+    makeShow({ id: 3, artists: [{ ...makeShow().artists[0], id: 53, name: 'Chat Pile' }] }),
+  ]
+  const upcomingTable = () => screen.getByRole('table', { name: 'Upcoming shows' })
+  const rowFor = (name: string) =>
+    within(upcomingTable())
+      .getAllByRole('row')
+      .find(row => within(row).queryByText(name)) as HTMLElement
+
+  it('tags the upcoming shows of the alert day and counts them in the caption', () => {
+    window.history.replaceState(null, '', ALERT_DAY_URL)
+    setUpcoming({ shows: upcomingRows() })
+    // 99 is a show of that day that is no longer upcoming: never counted.
+    announcedResult.data = { show_ids: [3, 99, 2] }
+    renderList()
+
+    expect(announcedRequests.at(-1)).toEqual({ venueId: 7, day: '2026-11-19' })
+    expect(
+      screen.getByText('2 shows added Nov 19 are marked New.')
+    ).toBeInTheDocument()
+    expect(within(rowFor('Oneida')).getByText('New')).toBeInTheDocument()
+    expect(within(rowFor('Chat Pile')).getByText('New')).toBeInTheDocument()
+    expect(within(rowFor('Main Artist')).queryByText('New')).not.toBeInTheDocument()
+    expect(within(upcomingTable()).getAllByText('New')).toHaveLength(2)
+  })
+
+  it('uses the one-show caption for a single tagged row', () => {
+    window.history.replaceState(null, '', ALERT_DAY_URL)
+    setUpcoming({ shows: upcomingRows() })
+    announcedResult.data = { show_ids: [2] }
+    renderList()
+
+    expect(
+      screen.getByText('1 show added Nov 19 is marked New.')
+    ).toBeInTheDocument()
+    expect(within(upcomingTable()).getAllByText('New')).toHaveLength(1)
+  })
+
+  it('names the tag in the bill cell, and reads the caption before the table', () => {
+    window.history.replaceState(null, '', ALERT_DAY_URL)
+    setUpcoming({ shows: upcomingRows() })
+    announcedResult.data = { show_ids: [2] }
+    renderList()
+
+    // The tag is text in the bill's cell, so it is part of that cell's name.
+    expect(
+      within(rowFor('Oneida')).getByRole('cell', { name: /^Oneida New$/ })
+    ).toBeInTheDocument()
+
+    const caption = screen.getByText('1 show added Nov 19 is marked New.')
+    expect(
+      caption.compareDocumentPosition(upcomingTable()) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+  })
+
+  it('marks the same rows signed in as signed out', () => {
+    window.history.replaceState(null, '', ALERT_DAY_URL)
+    setUpcoming({ shows: upcomingRows() })
+    announcedResult.data = { show_ids: [2, 3] }
+
+    const signedOut = renderList()
+    const signedOutTags = within(upcomingTable()).getAllByText('New').length
+    signedOut.unmount()
+
+    mockAuthIsAuthenticated.value = true
+    renderList()
+    expect(within(upcomingTable()).getAllByText('New')).toHaveLength(signedOutTags)
+    expect(
+      screen.getByText('2 shows added Nov 19 are marked New.')
+    ).toBeInTheDocument()
+  })
+
+  it('renders exactly as without the day for a day that marks no upcoming row', () => {
+    setUpcoming({ shows: upcomingRows() })
+    const plain = renderList()
+    const withoutDay = plain.container.innerHTML
+    plain.unmount()
+    expect(announcedRequests.at(-1)).toEqual({ venueId: 7, day: null })
+
+    // A day whose shows have all happened, or that announced nothing here.
+    window.history.replaceState(null, '', ALERT_DAY_URL)
+    announcedResult.data = { show_ids: [99] }
+    const noMatch = renderList()
+    expect(noMatch.container.innerHTML).toBe(withoutDay)
+    noMatch.unmount()
+
+    // The read has not answered, or failed.
+    announcedResult.data = undefined
+    const unanswered = renderList()
+    expect(unanswered.container.innerHTML).toBe(withoutDay)
+    unanswered.unmount()
+  })
+
+  it.each([
+    '#added-2026-02-30',
+    '#added-2026-11-9',
+    '#added-Nov-19',
+    '#added-2026-11-19x',
+    '#2026-11-19',
+    '#venue-past-shows',
+  ])('ignores the fragment %s and asks for nothing', hash => {
+    setUpcoming({ shows: upcomingRows() })
+    const plain = renderList()
+    const withoutDay = plain.container.innerHTML
+    plain.unmount()
+
+    window.history.replaceState(null, '', `/venues/the-venue${hash}`)
+    announcedResult.data = { show_ids: [2, 3] }
+    const malformed = renderList()
+    expect(announcedRequests.at(-1)).toEqual({ venueId: 7, day: null })
+    expect(malformed.container.innerHTML).toBe(withoutDay)
+  })
+
+  it('reads the address it is shown under after the router kept it hidden', () => {
+    // The router writes the address with pushState (no event) in the commit
+    // that shows a page it kept hidden, and the hidden page may have rendered
+    // under the address of the page in front of it.
+    function AddressWriter({ url }: { url: string }) {
+      useInsertionEffect(() => {
+        window.history.pushState(null, '', url)
+      }, [url])
+      return null
+    }
+    const tree = (url: string, mode: 'visible' | 'hidden') => (
+      <>
+        <AddressWriter url={url} />
+        <Activity mode={mode}>
+          <VenueShowsList
+            venueId={7}
+            venueSlug="the-venue"
+            venueName="The Venue"
+            venueCity="Phoenix"
+            venueState="AZ"
+            venueTimezone="America/Phoenix"
+          />
+        </Activity>
+      </>
+    )
+    setUpcoming({ shows: upcomingRows() })
+    announcedResult.data = { show_ids: [2, 3] }
+    const caption = () => screen.queryByText('2 shows added Nov 19 are marked New.')
+
+    const { rerender } = renderWithProviders(tree(ALERT_DAY_URL, 'visible'))
+    expect(caption()).toBeInTheDocument()
+
+    // Opened again another way: no marks.
+    rerender(tree('/shows/some-show', 'hidden'))
+    rerender(tree('/venues/the-venue', 'visible'))
+    expect(caption()).not.toBeInTheDocument()
+    expect(within(upcomingTable()).queryByText('New')).not.toBeInTheDocument()
+
+    // Opened from the alert again, with the same day as the first visit.
+    rerender(tree('/shows/some-show', 'hidden'))
+    rerender(tree(ALERT_DAY_URL, 'visible'))
+    expect(caption()).toBeInTheDocument()
+  })
+})
 
 describe('VenuePastShows — presence', () => {
   it('omits the past section entirely for a venue with no past shows', () => {

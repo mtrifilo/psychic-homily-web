@@ -7468,6 +7468,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/venues/{venue_id}/shows/announced": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get venues by venue ID shows announced */
+        get: operations["get-venues-by-venue-id-shows-announced"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/venues/{venue_id}/shows/months": {
         parameters: {
             query?: never;
@@ -12039,6 +12056,17 @@ export interface components {
         };
         GetUserSectionsResponseBody: {
             sections: components["schemas"]["ProfileSectionResponse"][] | null;
+        };
+        GetVenueAnnouncedShowsResponseBody: {
+            /** @description The day asked about, as YYYY-MM-DD */
+            day: string;
+            /** @description Shows the venue announced that day that are still on (approved, not cancelled, still at this venue), soonest first. Includes shows that have already happened. */
+            show_ids: number[] | null;
+            /**
+             * Format: int64
+             * @description Venue ID
+             */
+            venue_id: number;
         };
         GetVenueCitiesResponseBody: {
             /** @description List of cities with venue counts */
@@ -35616,6 +35644,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GetVenueShowsResponseBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-venues-by-venue-id-shows-announced": {
+        parameters: {
+            query: {
+                /**
+                 * @description Venue-local day the shows were announced, as YYYY-MM-DD
+                 * @example 2026-11-19
+                 */
+                day: string;
+            };
+            header?: never;
+            path: {
+                /**
+                 * @description Venue ID or slug
+                 * @example valley-bar-phoenix-az
+                 */
+                venue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GetVenueAnnouncedShowsResponseBody"];
                 };
             };
             /** @description Error */

@@ -6,8 +6,10 @@ import { formatCount, SectionHeader } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import { ShowForm } from '@/features/shows'
-import { useVenueShows } from '../hooks/useVenues'
+import { useUrlHash } from '@/lib/hooks/common/useUrlHash'
+import { useVenueAnnouncedShows, useVenueShows } from '../hooks/useVenues'
 import { VENUE_UPCOMING_SHOWS_REQUEST } from '../api'
+import { parseVenueAlertDay, venueAlertCaption } from '../alertDay'
 import { VenuePastShows } from './VenuePastShows'
 import { VenueShowsTable } from './VenueShowsTable'
 import { useShowSaveColumn } from '@/features/shows/components/ShowSaveColumn'
@@ -98,6 +100,26 @@ export function VenueShowsList({
     [venueState, venueTimezone]
   )
 
+  // Opened from a venue alert, the address names the alert's day, and the
+  // Upcoming rows the venue announced that day are tagged New. The fragment is
+  // read on the client only (the server snapshot is ""), so the served HTML is
+  // the same for every visitor. Rows outside Upcoming, a day that matches none
+  // of them, and a failed read all leave the section exactly as it is without
+  // the day.
+  const alertDay = parseVenueAlertDay(useUrlHash())
+  const announced = useVenueAnnouncedShows(venueId, alertDay)
+  const markedNew = useMemo(() => {
+    const announcedIds = new Set(announced.data?.show_ids ?? [])
+    const rows = upcoming.data?.shows ?? []
+    return new Set(
+      rows.filter(show => announcedIds.has(show.id)).map(show => show.id)
+    )
+  }, [announced.data, upcoming.data])
+  const markedCaption =
+    alertDay !== null && markedNew.size > 0
+      ? venueAlertCaption(markedNew.size, alertDay)
+      : null
+
   return (
     <div className={className}>
       <section>
@@ -132,11 +154,17 @@ export function VenueShowsList({
           </p>
         ) : (
           <>
+            {markedCaption && (
+              <p className="mb-2 text-xs text-muted-foreground">
+                {markedCaption}
+              </p>
+            )}
             <VenueShowsTable
               shows={upcomingShows}
               zone={zone}
               ariaLabel="Upcoming shows"
               saveColumn={saveColumn}
+              markedNew={markedNew}
             />
             {/* Only when the backend cap actually bit. A venue booked further
                 out than `VENUE_UPCOMING_SHOWS_LIMIT` is hypothetical today, but

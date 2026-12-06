@@ -335,6 +335,10 @@ export interface VenueShowMonthsResponse {
   months: VenueShowMonthCount[]
 }
 
+/** Response for `GET /venues/{id}/shows/announced?day=YYYY-MM-DD`. */
+export type VenueAnnouncedShowsResponse =
+  components['schemas']['GetVenueAnnouncedShowsResponseBody']
+
 /**
  * City with venue count for filtering
  */

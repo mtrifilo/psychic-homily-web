@@ -3,6 +3,7 @@
 import { Fragment, memo, useMemo } from 'react'
 import Link from 'next/link'
 import { DenseTable, DenseTableGroupHeader, ShowPrice } from '@/components/shared'
+import { Badge } from '@/components/ui/badge'
 import {
   batchedSaveFor,
   type BatchedSaveData,
@@ -52,6 +53,7 @@ const ShowRow = memo(function ShowRow({
   zone,
   withSaveColumn,
   saveData,
+  isNew = false,
 }: {
   show: VenueShow
   zone: VenueShowZone
@@ -61,6 +63,8 @@ const ShowRow = memo(function ShowRow({
    */
   withSaveColumn: boolean
   saveData?: BatchedSaveData
+  /** Tagged New, after the bill and wrapping with it. */
+  isNew?: boolean
 }) {
   // A show's own state wins over the venue's for date/time formatting; the
   // venue's resolved timezone (when known) wins over the state map (PSY-986).
@@ -98,6 +102,7 @@ const ShowRow = memo(function ShowRow({
           artists={show.artists}
           isCancelled={show.is_cancelled}
           isSoldOut={show.is_sold_out}
+          afterBill={isNew ? <Badge variant="accent">New</Badge> : undefined}
         />
       </td>
       <td
@@ -162,6 +167,8 @@ interface GroupedVenueShowsTableProps extends VenueShowsTableBaseProps {
   groupByMonthHeadings: true
   /** Grouped rows never carry Save: the group headings do not stack. */
   saveColumn?: never
+  /** The past archive never tags rows New. */
+  markedNew?: never
 }
 
 interface RunVenueShowsTableProps extends VenueShowsTableBaseProps {
@@ -172,6 +179,11 @@ interface RunVenueShowsTableProps extends VenueShowsTableBaseProps {
    * past rows are a record, not a plan, so the past archive renders without it.
    */
   saveColumn?: ShowSaveColumnData
+  /**
+   * Ids of the rows to tag New. Upcoming rows only: it marks the shows of the
+   * venue alert the page was opened from.
+   */
+  markedNew?: ReadonlySet<number>
 }
 
 export type VenueShowsTableProps =
@@ -192,6 +204,7 @@ export function VenueShowsTable({
   ariaLabel,
   groupByMonthHeadings = false,
   saveColumn,
+  markedNew,
 }: VenueShowsTableProps) {
   // `null` is "one ungrouped run", the single representation of not grouping —
   // and the memo matters: grouping resolves a timezone and formats a month per
@@ -231,6 +244,7 @@ export function VenueShowsTable({
                 saveData={
                   saveColumn ? batchedSaveFor(saveColumn.counts, show.id) : undefined
                 }
+                isNew={markedNew?.has(show.id) ?? false}
               />
             ))
           : groups.map((group, index) => (

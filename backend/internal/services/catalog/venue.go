@@ -1746,6 +1746,43 @@ func (s *VenueService) HasPastShowsInYear(venueID uint, year int) (bool, error) 
 	return showID != 0, nil
 }
 
+// GetVenueAnnouncedShowIDs returns the ids of the shows in the venue's alert
+// batch for one venue-local announcement day that are still on: approved, not
+// cancelled, and still at this venue. Soonest first.
+//
+// The batch rows themselves outlive all three: only a deleted show leaves a
+// batch, so a show moderation pulled, a cancelled show and a show moved to
+// another venue each keep their row and are fenced here. These are the same
+// fences the inbox row's member query applies. Unlike that query there is no
+// per-reader dedup: the answer is the same for every caller, signed in or not.
+//
+// Only the calendar date of alertDay is read. It is bound as YYYY-MM-DD text,
+// because a time.Time bound to a DATE comparison is converted in the session's
+// zone and can land on the neighbouring day.
+//
+// An unknown venue has no batches, so it answers with no ids rather than an
+// error.
+func (s *VenueService) GetVenueAnnouncedShowIDs(venueID uint, alertDay time.Time) ([]uint, error) {
+	if s.db == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
+
+	ids := []uint{}
+	if err := s.db.Raw(`
+		SELECT b.show_id
+		FROM venue_show_alert_batch b
+		JOIN shows s ON s.id = b.show_id
+		JOIN show_venues sv ON sv.show_id = b.show_id AND sv.venue_id = b.venue_id
+		WHERE b.venue_id = ? AND b.alert_day = ?::date
+		  AND s.status = ? AND s.is_cancelled = false
+		ORDER BY s.event_date ASC, s.id ASC
+	`, venueID, alertDay.Format(time.DateOnly), catalogm.ShowStatusApproved).
+		Scan(&ids).Error; err != nil {
+		return nil, fmt.Errorf("failed to read announced shows: %w", err)
+	}
+	return ids, nil
+}
+
 // contracts.VenueCityResponse represents a city with venue count for filtering
 
 // venueCitiesScope keeps the half of a venue filter set that a per-place
