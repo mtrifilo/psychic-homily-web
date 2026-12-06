@@ -4730,27 +4730,28 @@ func (m *MockVenueMergeService) MergeVenues(canonicalID uint, mergeFromID uint, 
 // ============================================================================
 
 type MockVenueService struct {
-	CreateVenueFn             func(*contracts.CreateVenueRequest, bool) (*contracts.VenueDetailResponse, error)
-	GetVenueFn                func(uint) (*contracts.VenueDetailResponse, error)
-	GetVenueBySlugFn          func(string) (*contracts.VenueDetailResponse, error)
-	GetVenueDetailFn          func(string) (*contracts.VenueDetailResponse, error)
-	GetVenuesFn               func(map[string]interface{}) ([]*contracts.VenueDetailResponse, error)
-	UpdateVenueFn             func(uint, *contracts.UpdateVenueRequest) (*contracts.VenueDetailResponse, error)
-	DeleteVenueFn             func(uint) error
-	SearchVenuesFn            func(string) ([]*contracts.VenueDetailResponse, error)
-	FindOrCreateVenueFn       func(string, string, string, *string, *string, *gorm.DB, bool) (*catalogm.Venue, bool, error)
-	VerifyVenueFn             func(uint) (*contracts.VenueDetailResponse, error)
-	GetVenuesWithShowCountsFn func(contracts.VenueListFilters, int, int) ([]*contracts.VenueWithShowCountResponse, contracts.VenueListTotals, error)
-	GetShowsForVenueFn        func(uint, string, contracts.VenueShowsQuery) ([]*contracts.VenueShowResponse, int64, error)
-	GetVenueShowYearsFn       func(uint, string) ([]contracts.VenueShowYearCount, error)
-	GetVenueShowMonthsFn      func(uint, string) ([]contracts.VenueShowMonthCount, error)
-	HasPastShowsInYearFn      func(uint, int) (bool, error)
-	VenueForFormerSlugFn      func(string) (uint, string, error)
-	GetVenueCitiesFn          func(contracts.VenueListFilters) ([]*contracts.VenueCityResponse, error)
-	GetVenueModelFn           func(uint) (*catalogm.Venue, error)
-	GetUnverifiedVenuesFn     func(int, int) ([]*contracts.UnverifiedVenueResponse, int64, error)
-	GetVenueGenreProfileFn    func(uint) ([]contracts.GenreCount, error)
-	GetVenueBillNetworkFn     func(uint, string, *int) (*contracts.VenueBillNetworkResponse, error)
+	CreateVenueFn              func(*contracts.CreateVenueRequest, bool) (*contracts.VenueDetailResponse, error)
+	GetVenueFn                 func(uint) (*contracts.VenueDetailResponse, error)
+	GetVenueBySlugFn           func(string) (*contracts.VenueDetailResponse, error)
+	GetVenueDetailFn           func(string) (*contracts.VenueDetailResponse, error)
+	GetVenuesFn                func(map[string]interface{}) ([]*contracts.VenueDetailResponse, error)
+	UpdateVenueFn              func(uint, *contracts.UpdateVenueRequest) (*contracts.VenueDetailResponse, error)
+	DeleteVenueFn              func(uint) error
+	SearchVenuesFn             func(string) ([]*contracts.VenueDetailResponse, error)
+	FindOrCreateVenueFn        func(string, string, string, *string, *string, *gorm.DB, bool) (*catalogm.Venue, bool, error)
+	VerifyVenueFn              func(uint) (*contracts.VenueDetailResponse, error)
+	GetVenuesWithShowCountsFn  func(contracts.VenueListFilters, int, int) ([]*contracts.VenueWithShowCountResponse, contracts.VenueListTotals, error)
+	GetShowsForVenueFn         func(uint, string, contracts.VenueShowsQuery) ([]*contracts.VenueShowResponse, int64, error)
+	GetVenueShowYearsFn        func(uint, string) ([]contracts.VenueShowYearCount, error)
+	GetVenueShowMonthsFn       func(uint, string) ([]contracts.VenueShowMonthCount, error)
+	HasPastShowsInYearFn       func(uint, int) (bool, error)
+	GetVenueAnnouncedShowIDsFn func(uint, time.Time) ([]uint, error)
+	VenueForFormerSlugFn       func(string) (uint, string, error)
+	GetVenueCitiesFn           func(contracts.VenueListFilters) ([]*contracts.VenueCityResponse, error)
+	GetVenueModelFn            func(uint) (*catalogm.Venue, error)
+	GetUnverifiedVenuesFn      func(int, int) ([]*contracts.UnverifiedVenueResponse, int64, error)
+	GetVenueGenreProfileFn     func(uint) ([]contracts.GenreCount, error)
+	GetVenueBillNetworkFn      func(uint, string, *int) (*contracts.VenueBillNetworkResponse, error)
 }
 
 func (m *MockVenueService) CreateVenue(req *contracts.CreateVenueRequest, isAdmin bool) (*contracts.VenueDetailResponse, error) {
@@ -4842,6 +4843,12 @@ func (m *MockVenueService) HasPastShowsInYear(venueID uint, year int) (bool, err
 		return m.HasPastShowsInYearFn(venueID, year)
 	}
 	return false, nil
+}
+func (m *MockVenueService) GetVenueAnnouncedShowIDs(venueID uint, alertDay time.Time) ([]uint, error) {
+	if m.GetVenueAnnouncedShowIDsFn != nil {
+		return m.GetVenueAnnouncedShowIDsFn(venueID, alertDay)
+	}
+	return nil, nil
 }
 func (m *MockVenueService) VenueForFormerSlug(slug string) (uint, string, error) {
 	if m.VenueForFormerSlugFn != nil {

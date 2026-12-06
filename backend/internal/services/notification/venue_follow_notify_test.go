@@ -4,13 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	notificationm "psychic-homily-backend/internal/models/notification"
+	"psychic-homily-backend/internal/services/catalog"
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/engagement"
 	"psychic-homily-backend/internal/utils"
@@ -301,6 +305,19 @@ func TestFormatAlertBucket(t *testing.T) {
 
 	west := time.Date(2026, 8, 24, 0, 0, 0, 0, utils.EventLocation(nil, "AZ"))
 	assert.Equal(t, "2026-08-24", formatAlertBucket(&west))
+}
+
+// The venue alert's links name the venue by slug, by id when the slug is
+// absent or empty, and always end in the alert's day.
+func TestVenueAlertDayURL(t *testing.T) {
+	slug := "valley-bar"
+	empty := ""
+	assert.Equal(t, "https://example.com/venues/valley-bar#added-2026-11-19",
+		venueAlertDayURL("https://example.com", &slug, 7, "2026-11-19"))
+	assert.Equal(t, "https://example.com/venues/7#added-2026-11-19",
+		venueAlertDayURL("https://example.com", &empty, 7, "2026-11-19"))
+	assert.Equal(t, "https://example.com/venues/7#added-2026-11-19",
+		venueAlertDayURL("https://example.com", nil, 7, "2026-11-19"))
 }
 
 // TestBuildVenueShowAlertEmailHTML covers the digest's content and its escaping.
@@ -675,6 +692,40 @@ func (s *NotificationFilterSuite) TestVenueAlert_EmailOptInSendsWithWorkingUnsub
 	s.Contains(sent.html, "VENUE ALERT · NEW SHOWS")
 }
 
+// emailButtonHref returns the address of the email button labelled label,
+// unescaped. The button is the only anchor whose text is exactly its label.
+func emailButtonHref(t *testing.T, body, label string) string {
+	t.Helper()
+	pattern := regexp.MustCompile(`<a href="([^"]*)"[^>]*>` + regexp.QuoteMeta(html.EscapeString(label)) + `</a>`)
+	match := pattern.FindStringSubmatch(body)
+	require.NotNil(t, match, "no %q button in the email", label)
+	return html.UnescapeString(match[1])
+}
+
+// TestVenueAlert_EmailViewVenueButtonCarriesTheAlertDay pins the address behind
+// the email's "View venue" button: the venue page with the alert's day in the
+// fragment, the same link the inbox row's venue name uses.
+func (s *NotificationFilterSuite) TestVenueAlert_EmailViewVenueButtonCarriesTheAlertDay() {
+	capture := s.withCapturedEmail()
+	userID := s.createTestUser()
+	venueID := s.createTestVenue("Valley Bar")
+	s.followVenueWithAlerts(userID, venueID, `{"alerts":{"shows":{"email":true}}}`)
+
+	s.announce(s.createTestShow("Oneida at Valley Bar", nil, []uint{venueID}))
+	s.Equal(1, s.flushNow())
+	s.Require().Len(capture.sent, 1)
+
+	var day string
+	s.Require().NoError(s.db.Raw(`
+		SELECT to_char(alert_day, 'YYYY-MM-DD') FROM venue_show_alert_batch
+		WHERE venue_id = ?`, venueID).Scan(&day).Error)
+	want := "http://localhost:3000/venues/Valley Bar#added-" + day
+	s.Equal(want, emailButtonHref(s.T(), capture.sent[0].html, "View venue"))
+
+	inbox := s.venueAlertRow(userID)
+	s.Equal(want, inbox.AlertVenueURL, "the email and the inbox row link to the same place")
+}
+
 // TestVenueAlert_ReRunDoesNotRenotify is the exactly-once case, and it is the
 // one that has to hold: this feature re-resolves delivered batches by design.
 func (s *NotificationFilterSuite) TestVenueAlert_ReRunDoesNotRenotify() {
@@ -790,7 +841,8 @@ func (s *NotificationFilterSuite) TestVenueAlert_InboxRowNamesTheVenueAndItsShow
 	s.Nil(e.SubjectEntityID, "the followed entity and the subject are the same venue")
 	s.Equal(venueLocalToday(), e.AlertBucket)
 	s.Equal("Valley Bar", e.AlertVenueName)
-	s.Contains(e.AlertVenueURL, "/venues/Valley Bar")
+	s.Equal("http://localhost:3000/venues/Valley Bar#added-"+e.AlertBucket, e.AlertVenueURL,
+		"the venue link carries the alert's day, so the page can mark its shows")
 	s.Equal(5, e.AlertShowCount, "the count is the FULL batch size")
 	// ...while the summary is capped, and says so rather than under-reporting.
 	s.Contains(e.AlertShowSummary, "and 2 more")
@@ -1236,6 +1288,51 @@ func (s *NotificationFilterSuite) TestVenueAlert_MovedShowLeavesTheInboxRow() {
 	s.Require().Len(entries[0].AlertShows, 1, "a show at another venue leaves the list")
 	s.Equal(keep, entries[0].AlertShows[0].ID)
 	s.assertListAgreesWithCount(entries[0])
+}
+
+// TestVenueAlert_VenuePageMarksWhatTheInboxRowLists pins the agreement between
+// the inbox row's member query and the venue page's announced-shows read
+// (catalog.VenueService.GetVenueAnnouncedShowIDs). Each applies the same "still
+// on" fences in its own SQL; for a reader with nothing deduped, the two sets
+// must be the same. The fixture holds one show per fence (rejected, private,
+// cancelled, moved), so dropping any of those from either query fails here; a
+// new fence needs a show here that it removes.
+func (s *NotificationFilterSuite) TestVenueAlert_VenuePageMarksWhatTheInboxRowLists() {
+	userID := s.createTestUser()
+	venueID := s.createTestVenue("Valley Bar")
+	elsewhere := s.createTestVenue("Somewhere Else")
+	s.followVenueWithAlerts(userID, venueID, `{}`)
+
+	keep := s.createTestShow("Still on", nil, []uint{venueID})
+	alsoKept := s.createTestShow("Also still on", nil, []uint{venueID})
+	pulled := s.createTestShow("Withdrawn", nil, []uint{venueID})
+	private := s.createTestShow("Made private", nil, []uint{venueID})
+	cancelled := s.createTestShow("Cancelled", nil, []uint{venueID})
+	moved := s.createTestShow("Moved", nil, []uint{venueID})
+	for _, id := range []uint{keep, alsoKept, pulled, private, cancelled, moved} {
+		s.announce(id)
+	}
+	s.Equal(1, s.flushNow())
+
+	s.Require().NoError(s.db.Exec(`UPDATE shows SET status = 'rejected' WHERE id = ?`, pulled).Error)
+	s.Require().NoError(s.db.Exec(`UPDATE shows SET status = 'private' WHERE id = ?`, private).Error)
+	s.Require().NoError(s.db.Exec(`UPDATE shows SET is_cancelled = true WHERE id = ?`, cancelled).Error)
+	s.Require().NoError(s.db.Exec(
+		`UPDATE show_venues SET venue_id = ? WHERE show_id = ?`, elsewhere, moved).Error)
+
+	row := s.venueAlertRow(userID)
+	inbox := make([]uint, 0, len(row.AlertShows))
+	for _, show := range row.AlertShows {
+		inbox = append(inbox, show.ID)
+	}
+
+	day, err := time.Parse(time.DateOnly, row.AlertBucket)
+	s.Require().NoError(err)
+	page, err := catalog.NewVenueService(s.db).GetVenueAnnouncedShowIDs(venueID, day)
+	s.Require().NoError(err)
+
+	s.ElementsMatch([]uint{keep, alsoKept}, inbox)
+	s.ElementsMatch(inbox, page, "the venue page marks exactly the shows the inbox row lists")
 }
 
 // TestVenueAlert_InboxCountMatchesWhatWasDelivered pins the agreement between

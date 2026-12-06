@@ -58,7 +58,7 @@ export interface ShowBillProps {
    * `flex flex-wrap` row, so a caller may move it with flex `order` and
    * `basis` (the artist table puts it on its own last line below `sm`). The
    * artist archive puts the venue and city here, because its rows span venues;
-   * the venue archive has nothing to add and omits it.
+   * the venue table puts a row's New tag here.
    */
   afterBill?: ReactNode
   /**

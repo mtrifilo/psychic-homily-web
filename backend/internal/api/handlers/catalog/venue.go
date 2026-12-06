@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"psychic-homily-backend/internal/api/handlers/shared"
@@ -420,6 +421,54 @@ func (h *VenueHandler) GetVenueShowMonthsHandler(ctx context.Context, req *GetVe
 	resp.Body.VenueID = venueID
 	resp.Body.TimeFilter = timeFilter
 
+	return resp, nil
+}
+
+// GetVenueAnnouncedShowsRequest names one venue and one venue-local
+// announcement day. The pattern rejects anything that is not YYYY-MM-DD before
+// the handler runs; the handler then rejects a well-formed date that is not on
+// the calendar (2026-02-30) or is in year 0.
+type GetVenueAnnouncedShowsRequest struct {
+	VenueID string `path:"venue_id" doc:"Venue ID or slug" example:"valley-bar-phoenix-az"`
+	Day     string `query:"day" required:"true" pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}$" doc:"Venue-local day the shows were announced, as YYYY-MM-DD" example:"2026-11-19"`
+}
+
+// GetVenueAnnouncedShowsResponse lists the shows a venue announced on one day.
+type GetVenueAnnouncedShowsResponse struct {
+	Body struct {
+		VenueID uint   `json:"venue_id" doc:"Venue ID"`
+		Day     string `json:"day" doc:"The day asked about, as YYYY-MM-DD"`
+		ShowIDs []uint `json:"show_ids" doc:"Shows the venue announced that day that are still on (approved, not cancelled, still at this venue), soonest first. Includes shows that have already happened."`
+	}
+}
+
+// GetVenueAnnouncedShowsHandler handles GET /venues/{venue_id}/shows/announced:
+// the shows a venue alert for that day covers, which the venue page marks New
+// when it is opened from the alert. Public and viewer-independent.
+func (h *VenueHandler) GetVenueAnnouncedShowsHandler(ctx context.Context, req *GetVenueAnnouncedShowsRequest) (*GetVenueAnnouncedShowsResponse, error) {
+	// Year 0 parses in Go but is not a Postgres date.
+	day, err := shared.ParseDate(req.Day)
+	if err != nil || day.Year() < 1 {
+		return nil, huma.Error422UnprocessableEntity("day must be a calendar date as YYYY-MM-DD")
+	}
+
+	venueID, err := h.resolveVenueID(req.VenueID)
+	if err != nil {
+		return nil, err
+	}
+
+	ids, err := h.venueService.GetVenueAnnouncedShowIDs(venueID, day)
+	if err != nil {
+		return nil, huma.Error500InternalServerError("Failed to fetch announced shows", err)
+	}
+
+	resp := &GetVenueAnnouncedShowsResponse{}
+	resp.Body.VenueID = venueID
+	resp.Body.Day = day.Format(time.DateOnly)
+	resp.Body.ShowIDs = ids
+	if resp.Body.ShowIDs == nil {
+		resp.Body.ShowIDs = []uint{}
+	}
 	return resp, nil
 }
 

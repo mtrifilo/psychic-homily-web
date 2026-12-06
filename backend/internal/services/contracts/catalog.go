@@ -2943,6 +2943,11 @@ type VenueServiceInterface interface {
 	// aggregating the venue's whole history. Past-only, because a year archive
 	// is.
 	HasPastShowsInYear(venueID uint, year int) (bool, error)
+	// GetVenueAnnouncedShowIDs returns the shows the venue's alert for one
+	// venue-local announcement day covers and that are still on: approved, not
+	// cancelled and still at this venue. Soonest first. The same answer for
+	// every caller; it is not narrowed to one reader's alert.
+	GetVenueAnnouncedShowIDs(venueID uint, alertDay time.Time) ([]uint, error)
 	// VenueForFormerSlug resolves a slug a venue no longer answers at (a slug
 	// change, or a venue merged away) to the venue that stands for it now: its
 	// id and live slug, the id 0 when the slug is no venue's former slug.
