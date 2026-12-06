@@ -20,12 +20,16 @@ const subscribe = (callback: () => void): (() => void) => {
   // Where the Navigation API exists, `currententrychange` fires for it, so a
   // page that stays on screen while a link changes only its fragment reads
   // the new one.
+  // The router pushes from an insertion effect, and the event fires inside
+  // pushState, where React refuses to schedule an update; the read waits for
+  // that commit to finish.
+  const onEntryChange = () => queueMicrotask(callback)
   const navigation = (window as WindowWithNavigation).navigation
   window.addEventListener('hashchange', callback)
-  navigation?.addEventListener('currententrychange', callback)
+  navigation?.addEventListener('currententrychange', onEntryChange)
   return () => {
     window.removeEventListener('hashchange', callback)
-    navigation?.removeEventListener('currententrychange', callback)
+    navigation?.removeEventListener('currententrychange', onEntryChange)
   }
 }
 
@@ -51,11 +55,10 @@ const getServerSnapshot = (): string => ''
  * fragment. A consumer that stays mounted and visible reads it through the
  * Navigation API's `currententrychange`, in browsers that have it. React does
  * not compare the snapshot again for a tree it kept hidden and shows again (a
- * page the router keeps
- * for back and forward): that tree may have rendered while hidden with the
- * address of the page in front of it, and it is shown before the address is
- * written. Rendering once more whenever the effects reconnect makes it read
- * the address it is shown under.
+ * page the router keeps for back and forward): that tree may have rendered
+ * while hidden with the address of the page in front of it, and it is shown
+ * before the address is written. Rendering once more whenever the effects
+ * reconnect makes it read the address it is shown under.
  */
 export function useUrlHash(): string {
   const [, readAgain] = useReducer((reads: number) => reads + 1, 0)

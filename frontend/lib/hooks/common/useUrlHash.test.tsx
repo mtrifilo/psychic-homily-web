@@ -108,18 +108,56 @@ describe('useUrlHash', () => {
       window.history.replaceState(null, '', '/')
     })
 
-    it('reads a fragment written by pushState while it stays on screen', () => {
+    it('reads a fragment written by pushState while it stays on screen', async () => {
       window.history.replaceState(null, '', '/venues/x')
       const { result } = renderHook(() => useUrlHash())
       expect(result.current).toBe('')
 
       // A link to the same page with only a new fragment: the router pushes
       // the address and fires no hashchange.
-      act(() => {
+      await act(async () => {
         window.history.pushState(null, '', '/venues/x#added-2026-11-19')
         navigation.dispatchEvent(new Event('currententrychange'))
       })
       expect(result.current).toBe('#added-2026-11-19')
+    })
+
+    it('schedules nothing from inside the insertion effect that pushes', async () => {
+      // The router pushes from an insertion effect, and the browser fires
+      // currententrychange inside pushState.
+      function Pusher({ url }: { url: string | null }) {
+        useInsertionEffect(() => {
+          if (url === null) return
+          window.history.pushState(null, '', url)
+          navigation.dispatchEvent(new Event('currententrychange'))
+        }, [url])
+        return null
+      }
+      function Probe() {
+        return <span data-testid="hash">{useUrlHash()}</span>
+      }
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        window.history.replaceState(null, '', '/venues/x')
+        const { rerender } = render(
+          <>
+            <Pusher url={null} />
+            <Probe />
+          </>
+        )
+        await act(async () => {
+          rerender(
+            <>
+              <Pusher url="/venues/x#added-2026-11-19" />
+              <Probe />
+            </>
+          )
+        })
+        expect(screen.getByTestId('hash')).toHaveTextContent('#added-2026-11-19')
+        expect(errors).not.toHaveBeenCalled()
+      } finally {
+        errors.mockRestore()
+      }
     })
 
     it('removes the currententrychange listener on unmount', () => {

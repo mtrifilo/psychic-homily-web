@@ -13,9 +13,9 @@ describe('parseVenueAlertDay', () => {
     expect(parseVenueAlertDay('#added-2028-02-29')).toBe('2028-02-29')
   })
 
-  // The backend's link builder is pinned by TestVenueAlertDayURL and the inbox
-  // and email tests in backend/internal/services/notification; this reads the
-  // address they assert, so a rename on one side alone fails here or there.
+  // The address below is the one the inbox and email tests in
+  // backend/internal/services/notification assert, so a rename on one side
+  // alone fails here or there.
   it('reads the address the backend builds for an alert link', () => {
     const link = 'http://localhost:3000/venues/Valley Bar#added-2026-11-19'
     expect(parseVenueAlertDay(new URL(link).hash)).toBe('2026-11-19')

@@ -1294,7 +1294,9 @@ func (s *NotificationFilterSuite) TestVenueAlert_MovedShowLeavesTheInboxRow() {
 // the inbox row's member query and the venue page's announced-shows read
 // (catalog.VenueService.GetVenueAnnouncedShowIDs). Each applies the same "still
 // on" fences in its own SQL; for a reader with nothing deduped, the two sets
-// must be the same, so a fence added to one and not the other fails here.
+// must be the same. The fixture holds one show per fence (rejected, private,
+// cancelled, moved), so dropping any of those from either query fails here; a
+// new fence needs a show here that it removes.
 func (s *NotificationFilterSuite) TestVenueAlert_VenuePageMarksWhatTheInboxRowLists() {
 	userID := s.createTestUser()
 	venueID := s.createTestVenue("Valley Bar")

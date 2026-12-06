@@ -1755,8 +1755,8 @@ func (s *VenueService) HasPastShowsInYear(venueID uint, year int) (bool, error) 
 // another venue each keep their row and are fenced here. These are the same
 // fences the inbox row's member query applies, and
 // TestVenueAlert_VenuePageMarksWhatTheInboxRowLists in services/notification
-// fails when the two disagree. Unlike that query there is no per-reader dedup:
-// the answer is the same for every caller, signed in or not.
+// compares the two over one show per fence. Unlike that query there is no
+// per-reader dedup: the answer is the same for every caller, signed in or not.
 //
 // Only the calendar date of alertDay is read. It is bound as YYYY-MM-DD text,
 // because a time.Time bound to a DATE comparison is converted in the session's
