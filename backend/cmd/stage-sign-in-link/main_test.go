@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -17,14 +18,22 @@ import (
 	"psychic-homily-backend/internal/config"
 	authm "psychic-homily-backend/internal/models/auth"
 	authsvc "psychic-homily-backend/internal/services/auth"
+	"psychic-homily-backend/internal/testutil"
 )
 
 const (
-	testSigningKey  = "test-signing-key-0123456789abcdef"
-	testDBPassword  = "test-db-password"
-	stageTestDBURL  = "postgres://postgres:" + testDBPassword + "@gondola.proxy.rlwy.net:34056/railway"
-	prodTestDBURL   = "postgres://postgres:" + testDBPassword + "@shuttle.proxy.rlwy.net:24983/railway"
-	userTestAddress = "someone+psy-stage-user@example.com"
+	testSigningKey   = "test-signing-key-0123456789abcdef"
+	testDBPassword   = "test-db-password"
+	stageTestDBURL   = "postgres://postgres:" + testDBPassword + "@stage-db.example.test:34056/railway"
+	backendTestDBURL = "postgres://postgres:" + testDBPassword + "@postgres.railway.internal:5432/railway"
+	prodTestDBURL    = "postgres://postgres:" + testDBPassword + "@shuttle.proxy.rlwy.net:24983/railway"
+	testPrivateHost  = "postgres.railway.internal"
+)
+
+// Every valid test account here shares this mailbox.
+const (
+	testMailbox = "someone"
+	testDomain  = "example.com"
 )
 
 func strPtr(s string) *string { return &s }
@@ -36,6 +45,8 @@ func stageTarget() target {
 		databaseRailwayEnvironment: "stage",
 		frontendURL:                stageFrontendURL,
 		databaseURL:                stageTestDBURL,
+		backendDatabaseURL:         backendTestDBURL,
+		databasePrivateHost:        testPrivateHost,
 	}
 }
 
@@ -51,6 +62,11 @@ func TestCheckTarget_RefusesNonStage(t *testing.T) {
 		"database from production railway": func(t *target) { t.databaseRailwayEnvironment = "production" },
 		"frontend is production":           func(t *target) { t.frontendURL = "https://www.psychichomily.com" },
 		"frontend unset":                   func(t *target) { t.frontendURL = "" },
+		"backend uses another database": func(t *target) {
+			t.backendDatabaseURL = "postgres://u:p@other.railway.internal:5432/railway"
+		},
+		"database private host unset": func(t *target) { t.databasePrivateHost = "" },
+		"backend database url unset":  func(t *target) { t.backendDatabaseURL = "" },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -90,25 +106,32 @@ func validAccount(role string) *authm.User {
 	acct := testAccounts[role]
 	return &authm.User{
 		ID:            4,
-		Email:         strPtr("someone" + acct.tag + "@example.com"),
+		Email:         strPtr(testMailbox + acct.tag + "@" + testDomain),
 		IsActive:      true,
 		IsAdmin:       acct.admin,
 		EmailVerified: true,
 	}
 }
 
+func validAnchor() *authm.User {
+	anchor := validAccount(anchorRole)
+	anchor.ID = 5
+	return anchor
+}
+
 func TestMayMintFor_AllowsBothTestAccounts(t *testing.T) {
-	for role := range testAccounts {
-		assert.NoError(t, mayMintFor(role, validAccount(role)), role)
-	}
+	assert.NoError(t, mayMintFor("user", validAccount("user"), validAnchor()))
+	anchor := validAnchor()
+	assert.NoError(t, mayMintFor(anchorRole, anchor, anchor))
+
 	upper := validAccount("user")
 	upper.Email = strPtr("Someone+PSY-Stage-User@Example.com")
-	assert.NoError(t, mayMintFor("user", upper), "the tag is matched without case")
+	assert.NoError(t, mayMintFor("user", upper, validAnchor()), "the address is matched without case")
 }
 
 func TestMayMintFor_RefusesRoleNotAllowed(t *testing.T) {
 	for _, role := range []string{"", "owner", "Admin", "USER", "superadmin", "user "} {
-		err := mayMintFor(role, validAccount("user"))
+		err := mayMintFor(role, validAccount("user"), validAnchor())
 		require.Error(t, err, "role %q", role)
 		assert.Contains(t, err.Error(), "not allowed")
 	}
@@ -128,45 +151,81 @@ func TestMayMintFor_RefusesAccountWithoutPlusTag(t *testing.T) {
 	} {
 		u := validAccount("user")
 		u.Email = strPtr(email)
-		assert.Error(t, mayMintFor("user", u), email)
+		assert.Error(t, mayMintFor("user", u, validAnchor()), email)
 	}
 	noEmail := validAccount("user")
 	noEmail.Email = nil
-	assert.Error(t, mayMintFor("user", noEmail))
-	assert.Error(t, mayMintFor("user", nil))
+	assert.Error(t, mayMintFor("user", noEmail, validAnchor()))
+	assert.Error(t, mayMintFor("user", nil, validAnchor()))
+}
+
+// Stage accepts public sign-ups, so a tagged address at another mailbox is a
+// stranger's account; only the admin account's own mailbox is accepted.
+func TestMayMintFor_RefusesTaggedAccountAtAnotherMailbox(t *testing.T) {
+	for _, email := range []string{
+		"stranger+psy-stage-user@example.com",
+		"someone+psy-stage-user@stranger.example",
+		"someone+psy-stage-user@example.com.stranger.example",
+		"xsomeone+psy-stage-user@example.com",
+	} {
+		u := validAccount("user")
+		u.Email = strPtr(email)
+		err := mayMintFor("user", u, validAnchor())
+		require.Error(t, err, email)
+		assert.Contains(t, err.Error(), "mailbox")
+	}
+}
+
+func TestMayMintFor_RefusesWithoutAnAdminAnchor(t *testing.T) {
+	assert.Error(t, mayMintFor("user", validAccount("user"), nil))
+
+	unflagged := validAnchor()
+	unflagged.IsAdmin = false
+	assert.Error(t, mayMintFor("user", validAccount("user"), unflagged), "a tagged sign-up without the admin flag is no anchor")
+
+	untagged := validAnchor()
+	untagged.Email = strPtr("someone@example.com")
+	assert.Error(t, mayMintFor("user", validAccount("user"), untagged))
+
+	asAdmin := validAccount("user")
+	asAdmin.IsAdmin = true
+	assert.Error(t, mayMintFor(anchorRole, asAdmin, validAnchor()), "the admin role mints only for the anchor's own address")
 }
 
 func TestMayMintFor_RefusesAdminFlagMismatch(t *testing.T) {
 	promoted := validAccount("user")
 	promoted.IsAdmin = true
-	assert.Error(t, mayMintFor("user", promoted), "the user role never signs in as an admin")
-
-	unpromoted := validAccount("admin")
-	unpromoted.IsAdmin = false
-	assert.Error(t, mayMintFor("admin", unpromoted), "the admin role requires the admin flag")
+	assert.Error(t, mayMintFor("user", promoted, validAnchor()), "the user role never signs in as an admin")
 }
 
 func TestMayMintFor_RefusesUnverifiedInactiveOrDeleted(t *testing.T) {
 	unverified := validAccount("user")
 	unverified.EmailVerified = false
-	assert.Error(t, mayMintFor("user", unverified))
+	assert.Error(t, mayMintFor("user", unverified, validAnchor()))
 
 	inactive := validAccount("user")
 	inactive.IsActive = false
-	assert.Error(t, mayMintFor("user", inactive))
+	assert.Error(t, mayMintFor("user", inactive, validAnchor()))
 
-	deleted := validAccount("user")
 	deletedAt := time.Now()
+	deleted := validAccount("user")
 	deleted.DeletedAt = &deletedAt
-	assert.Error(t, mayMintFor("user", deleted))
+	assert.Error(t, mayMintFor("user", deleted, validAnchor()))
+
+	deletedAnchor := validAnchor()
+	deletedAnchor.IsActive = false
+	deletedAnchor.DeletedAt = &deletedAt
+	assert.Error(t, mayMintFor(anchorRole, deletedAnchor, deletedAnchor))
 }
 
 func TestOptions_RefuseBeforeReadingRailway(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "link.txt")
 	cases := map[string][]string{
-		"role not allowed":      {"--role", "owner", "--out", "x"},
-		"role missing":          {"--out", "x"},
-		"out and stdout":        {"--role", "user", "--out", "x", "--stdout"},
+		"role not allowed":      {"--role", "owner", "--out", out},
+		"role missing":          {"--out", out},
+		"out and stdout":        {"--role", "user", "--out", out, "--stdout"},
 		"no output chosen":      {"--role", "user"},
+		"relative out path":     {"--role", "user", "--out", "link.txt"},
 		"stray positional args": {"--role", "user", "--stdout", "extra"},
 	}
 	for name, args := range cases {
@@ -211,10 +270,12 @@ func stageVariables() (map[string]string, map[string]string) {
 		railwayEnvironmentNameVar: "stage",
 		config.EnvFrontendURL:     stageFrontendURL,
 		config.EnvJWTSecretKey:    testSigningKey,
+		config.EnvDatabaseURL:     backendTestDBURL,
 	}
 	database := map[string]string{
 		railwayEnvironmentNameVar: "stage",
 		databasePublicURLVar:      stageTestDBURL,
+		railwayPrivateDomainVar:   testPrivateHost,
 	}
 	return backend, database
 }
@@ -228,6 +289,9 @@ func TestRun_RefusesProductionBeforeOpeningDatabase(t *testing.T) {
 		"production railway": func(b, d map[string]string) {
 			b[railwayEnvironmentNameVar] = "production"
 			d[railwayEnvironmentNameVar] = "production"
+		},
+		"backend on another database": func(b, _ map[string]string) {
+			b[config.EnvDatabaseURL] = "postgres://u:" + testDBPassword + "@other.railway.internal:5432/railway"
 		},
 	}
 	for name, mutate := range cases {
@@ -250,7 +314,7 @@ func TestRun_RefusesProductionBeforeOpeningDatabase(t *testing.T) {
 func TestRun_ScrubsSecretsFromErrors(t *testing.T) {
 	backend, database := stageVariables()
 	opener := func(string) (*gorm.DB, error) {
-		return nil, errors.New("dial " + stageTestDBURL + " with key " + testSigningKey)
+		return nil, errors.New("dial " + stageTestDBURL + " and " + backendTestDBURL + " with key " + testSigningKey)
 	}
 	err := run([]string{"--role", "user", "--dry-run"}, &bytes.Buffer{}, &bytes.Buffer{}, fakeVariables(backend, database), opener)
 	require.Error(t, err)
@@ -263,7 +327,6 @@ func TestRun_ScrubsSecretsFromErrors(t *testing.T) {
 // tool's limit.
 func TestMintLink_BackendAcceptsToken(t *testing.T) {
 	user := validAccount("user")
-	user.Email = strPtr(userTestAddress)
 	link, expires, err := mintLink(testSigningKey, user)
 	require.NoError(t, err)
 
@@ -277,7 +340,7 @@ func TestMintLink_BackendAcceptsToken(t *testing.T) {
 	claims, err := validator.ValidateMagicLinkToken(token)
 	require.NoError(t, err)
 	assert.Equal(t, user.ID, claims.UserID)
-	assert.Equal(t, userTestAddress, claims.Email)
+	assert.Equal(t, *user.Email, claims.Email)
 	assert.Zero(t, claims.DestinationRef)
 	require.NotNil(t, claims.ExpiresAt)
 	assert.LessOrEqual(t, time.Until(claims.ExpiresAt.Time), maxLinkLifetime)
@@ -308,4 +371,77 @@ func TestWriteLinkFile_Mode600AndNoSymlink(t *testing.T) {
 	kept, err := os.ReadFile(victim)
 	require.NoError(t, err)
 	assert.Equal(t, "keep", string(kept))
+}
+
+// A FIFO at the path is refused without hanging the open.
+func TestWriteLinkFile_RefusesFIFO(t *testing.T) {
+	fifo := filepath.Join(t.TempDir(), "fifo")
+	require.NoError(t, syscall.Mkfifo(fifo, 0o600))
+	done := make(chan error, 1)
+	go func() { done <- writeLinkFile(fifo, "https://example.test/link") }()
+	select {
+	case err := <-done:
+		assert.Error(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("writeLinkFile blocked on a FIFO")
+	}
+}
+
+// findAccounts against a real users table: tagged public sign-ups at other
+// mailboxes, and tagged accounts without the admin flag, are never chosen and
+// never block the lookup; two admin-flagged anchors do block it. The user
+// lookup cannot match twice: users_lower_email_uniq makes the address unique
+// without case.
+func TestFindAccounts_PinsToTheAdminMailbox(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping integration test")
+	}
+	testDB := testutil.SetupTestPostgres(t)
+	defer testDB.Cleanup()
+	conn := testDB.DB
+
+	create := func(email string, admin bool) *authm.User {
+		u := &authm.User{Email: strPtr(email), IsActive: true, EmailVerified: true}
+		require.NoError(t, conn.Create(u).Error)
+		if admin {
+			require.NoError(t, conn.Model(u).Update("is_admin", true).Error)
+			u.IsAdmin = true
+		}
+		return u
+	}
+
+	_, _, err := findAccounts(conn, "user")
+	require.Error(t, err, "no admin anchor yet")
+
+	create("stranger+psy-stage-admin@stranger.example", false)
+	create("stranger+psy-stage-user@stranger.example", false)
+	_, _, err = findAccounts(conn, "user")
+	require.Error(t, err, "a tagged sign-up without the admin flag is no anchor")
+
+	anchor := create("someone+psy-stage-admin@example.com", true)
+	_, _, err = findAccounts(conn, "user")
+	require.Error(t, err, "the anchor's mailbox has no user account yet")
+
+	user := create("someone+psy-stage-user@example.com", false)
+	got, gotAnchor, err := findAccounts(conn, "user")
+	require.NoError(t, err)
+	assert.Equal(t, user.ID, got.ID)
+	assert.Equal(t, anchor.ID, gotAnchor.ID)
+	require.NoError(t, mayMintFor("user", got, gotAnchor))
+
+	got, gotAnchor, err = findAccounts(conn, anchorRole)
+	require.NoError(t, err)
+	assert.Equal(t, anchor.ID, got.ID)
+	assert.Equal(t, anchor.ID, gotAnchor.ID)
+
+	deletedAt := time.Now()
+	require.NoError(t, conn.Model(anchor).Updates(map[string]any{"is_active": false, "deleted_at": deletedAt}).Error)
+	got, gotAnchor, err = findAccounts(conn, anchorRole)
+	require.NoError(t, err, "a soft-deleted anchor is still found")
+	assert.Error(t, mayMintFor(anchorRole, got, gotAnchor), "and then refused")
+
+	create("other+psy-stage-admin@example.org", true)
+	_, _, err = findAccounts(conn, "user")
+	require.Error(t, err, "two admin-flagged anchors are ambiguous")
+	assert.Contains(t, err.Error(), "more than one")
 }

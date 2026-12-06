@@ -5,30 +5,31 @@ description: Sign in on STAGE (stage.psychichomily.com) as a dedicated test user
 
 # psy-stage-verify: signing in on stage as a test account
 
-Stage only. Nothing here works against production, and nothing here may be pointed at it.
+Stage only. Nothing here may be pointed at production.
 
 ## The two accounts
 
 | Role | Recognised by | Admin |
 | --- | --- | --- |
-| `user` | address ends with the `+psy-stage-user@` tag | no |
-| `admin` | address ends with the `+psy-stage-admin@` tag | yes |
+| `admin` | the one admin-flagged account whose address ends with the `+psy-stage-admin@` tag | yes |
+| `user` | the same mailbox as the admin account, with the `+psy-stage-user@` tag | no |
 
 Both are plus-addresses of the owner's mailbox, so stage's emails to them reach the owner. Never write the full address anywhere (PR, ticket, comment, commit, screenshot); refer to an account by its role or tag. Agents may write test data on stage only through these two accounts.
 
+The accounts live in stage's `users` table, so a stage-to-production data restore would copy them; whoever runs one decides what happens to them.
+
 ## Get a sign-in link
 
-From `backend/` in a checkout at `origin/main` (the Railway CLI is linked to the project there):
+From `backend/` in a checkout that matches the commit deployed on stage (the Railway CLI is linked to the project there). `--out` takes an absolute path; use your session scratchpad, never the checkout:
 
 ```bash
-go run ./cmd/stage-sign-in-link --role user --dry-run                 # target and account, mints nothing
-go run ./cmd/stage-sign-in-link --role user --out "$SCRATCH/link.txt"   # mode-600 file (default form)
-go run ./cmd/stage-sign-in-link --role admin --stdout                  # explicit opt-in to stdout
+go run ./cmd/stage-sign-in-link --role user --dry-run                    # target and account, mints nothing
+go run ./cmd/stage-sign-in-link --role user --out /abs/scratchpad/link.txt # mode-600 file
 ```
 
-The command reads stage's signing key and database address from Railway at run time and keeps them in memory. It refuses unless Railway describes stage and the database host is not production's, and it mints only for the two accounts above (verified, active, with the admin flag matching the role).
+The command reads stage's signing key and database address from Railway at run time and keeps them in memory. It refuses unless Railway describes stage, the backend's database is the database it reads, and that database's host is not production's; it mints only for the two accounts above (verified, active, with the admin flag matching the role). `--stdout` exists for a human at a terminal; an agent never uses it, because tool output is kept in the transcript and the token carries the account's address.
 
-**The link is a credential for 15 minutes.** It signs anyone in as that account until it expires. Never paste it into a PR, ticket, comment, chat or log, never print it in a transcript, and `rm -P` the file when done. If one leaks, say so; a leaked link stops working after 15 minutes, but report it anyway.
+**The link is a credential for 15 minutes.** It is not single-use: anyone holding it can sign in as that account, as many times as they like, until it expires, and each sign-in starts a full-length session that outlives the link. Never paste it into a PR, ticket, comment, chat or log, never print it in a transcript, and `rm` the file when done. If one leaks, stop and report it so the owner can sign that account out everywhere.
 
 ## Open it behind the Vercel bypass
 
@@ -47,10 +48,6 @@ await page.goto(fs.readFileSync(linkFile, 'utf8').trim()); // shows "Welcome bac
 ```
 
 `VERCEL_PROTECTION_BYPASS` is exported by the owner's `~/.zshrc`; agent shells may need it read from there. Check it by length only, never print it. Do not log `page.url()` on the magic-link page: it holds the token.
-
-## Evidence
-
-Redact the account's address in every screenshot (replace text nodes and input values containing the tag before capturing). Do not screenshot admin pages that list other users.
 
 ## Not here yet
 

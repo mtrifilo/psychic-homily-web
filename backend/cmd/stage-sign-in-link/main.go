@@ -29,6 +29,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -43,7 +44,9 @@ import (
 	"psychic-homily-backend/internal/services/contracts"
 )
 
-// Railway service names in the project the CLI is linked to.
+// Railway service names in the stage environment. Service names differ
+// between environments (passionate-art is the stage backend's generated name),
+// so these are not reusable for any other environment.
 const (
 	backendService  = "passionate-art"
 	databaseService = "Postgres"
@@ -52,6 +55,7 @@ const (
 // Variable names read from Railway that config does not name.
 const (
 	railwayEnvironmentNameVar = "RAILWAY_ENVIRONMENT_NAME"
+	railwayPrivateDomainVar   = "RAILWAY_PRIVATE_DOMAIN"
 	databasePublicURLVar      = "DATABASE_PUBLIC_URL"
 )
 
@@ -108,6 +112,11 @@ func (o options) checkOutput() error {
 	if !o.dryRun && o.out == "" && !o.stdout {
 		return errors.New("--out <file> is required (or --stdout to print the link)")
 	}
+	// An absolute path keeps the link from landing in whatever directory the
+	// tool runs in, which is a checkout where it could be committed.
+	if o.out != "" && !filepath.IsAbs(o.out) {
+		return fmt.Errorf("--out must be an absolute path, got %q", o.out)
+	}
 	return nil
 }
 
@@ -139,12 +148,10 @@ func run(args []string, stdout, stderr io.Writer, variables variableSource, open
 	}
 	signingKey := backend[config.EnvJWTSecretKey]
 	databaseURL := database[databasePublicURLVar]
-	secrets = append(secrets, signingKey, databaseURL)
-	if u, parseErr := url.Parse(databaseURL); parseErr == nil && u.User != nil {
-		if password, ok := u.User.Password(); ok {
-			secrets = append(secrets, password)
-		}
-	}
+	backendDatabaseURL := backend[config.EnvDatabaseURL]
+	secrets = append(secrets, signingKey)
+	secrets = append(secrets, urlSecrets(databaseURL)...)
+	secrets = append(secrets, urlSecrets(backendDatabaseURL)...)
 
 	t := target{
 		environment:                backend[config.EnvEnvironment],
@@ -152,6 +159,8 @@ func run(args []string, stdout, stderr io.Writer, variables variableSource, open
 		databaseRailwayEnvironment: database[railwayEnvironmentNameVar],
 		frontendURL:                strings.TrimSuffix(backend[config.EnvFrontendURL], "/"),
 		databaseURL:                databaseURL,
+		backendDatabaseURL:         backendDatabaseURL,
+		databasePrivateHost:        database[railwayPrivateDomainVar],
 	}
 	if err := checkTarget(t); err != nil {
 		return fmt.Errorf("refusing: %w", err)
@@ -167,11 +176,11 @@ func run(args []string, stdout, stderr io.Writer, variables variableSource, open
 		return err
 	}
 	defer closeDatabase(conn)
-	user, err := findAccount(conn, opts.account)
+	user, anchor, err := findAccounts(conn, opts.role)
 	if err != nil {
 		return err
 	}
-	if err := mayMintFor(opts.role, user); err != nil {
+	if err := mayMintFor(opts.role, user, anchor); err != nil {
 		return fmt.Errorf("refusing: %w", err)
 	}
 	note(stderr, "Account: role=%s id=%d tag=%s@ is_admin=%t email_verified=%t\n",
@@ -253,28 +262,56 @@ func openStageDatabase(databaseURL string) (*gorm.DB, error) {
 	return db.GetDB().Session(&gorm.Session{Logger: gormlogger.Default.LogMode(gormlogger.Silent)}), nil
 }
 
-// findAccount returns the one account whose address carries acct's tag. No
-// match and more than one match are both refusals: the tool never chooses
-// between accounts. Soft-deleted rows are included, so mayMintFor refuses
-// them instead of the lookup hiding them.
-func findAccount(conn *gorm.DB, acct testAccount) (*authm.User, error) {
+// findAccounts returns role's account and the anchor it is pinned to (see
+// anchorRole). The anchor is the one admin-flagged account carrying the admin
+// tag, so a public sign-up with that tag can neither be chosen nor block the
+// lookup. Role's account is then looked up by the exact address mayMintFor
+// requires. No match and more than one match are both refusals: the tool
+// never chooses between accounts. Soft-deleted rows are included, so
+// mayMintFor refuses them instead of the lookup hiding them.
+func findAccounts(conn *gorm.DB, role string) (account, anchor *authm.User, err error) {
+	anchorTag := testAccounts[anchorRole].tag + "@"
+	anchor, err = exactlyOne(conn.Where("strpos(lower(email), ?) > 0 AND is_admin", anchorTag),
+		"admin-flagged account carrying the "+anchorTag+" tag")
+	if err != nil {
+		return nil, nil, err
+	}
+	if role == anchorRole {
+		return anchor, anchor, nil
+	}
+	address, err := addressFor(role, anchor)
+	if err != nil {
+		return nil, nil, fmt.Errorf("refusing: %w", err)
+	}
+	account, err = exactlyOne(conn.Where(authm.EmailIdentityWhere, address),
+		"account at the admin test account's mailbox with the "+testAccounts[role].tag+"@ tag")
+	if err != nil {
+		return nil, nil, err
+	}
+	return account, anchor, nil
+}
+
+// exactlyOne runs query against users and returns its only row; what names
+// the row in a refusal.
+func exactlyOne(query *gorm.DB, what string) (*authm.User, error) {
 	var users []authm.User
-	if err := conn.Where("strpos(lower(email), ?) > 0", acct.tag+"@").Limit(2).Find(&users).Error; err != nil {
-		return nil, fmt.Errorf("look up the %s@ account: %w", acct.tag, err)
+	if err := query.Limit(2).Find(&users).Error; err != nil {
+		return nil, fmt.Errorf("look up the %s: %w", what, err)
 	}
 	switch len(users) {
 	case 0:
-		return nil, fmt.Errorf("refusing: no stage account carries the %s@ tag", acct.tag)
+		return nil, fmt.Errorf("refusing: no stage %s", what)
 	case 1:
 		return &users[0], nil
 	default:
-		return nil, fmt.Errorf("refusing: more than one stage account carries the %s@ tag", acct.tag)
+		return nil, fmt.Errorf("refusing: more than one stage %s", what)
 	}
 }
 
-// mintLink mints a magic-link token with the backend's own minter, so the
-// claims and lifetime are the ones the stage backend checks, and returns the
-// stage frontend URL that signs it in with the moment it stops working. The
+// mintLink mints a magic-link token with the backend's own minter and returns
+// the stage frontend URL that signs it in with the moment it stops working.
+// The claims and lifetime are those of the checkout the tool is built from,
+// which must match the commit deployed on stage for the link to work. The
 // token names no outbox row, so the link has no destination. user has passed
 // mayMintFor.
 func mintLink(signingKey string, user *authm.User) (string, time.Time, error) {
@@ -288,12 +325,17 @@ func mintLink(signingKey string, user *authm.User) (string, time.Time, error) {
 }
 
 // writeLinkFile writes link to path with mode 600, replacing a regular file
-// but refusing to follow a symlink. The chmod covers a file that already
+// but refusing a symlink or anything that is not a regular file. O_NONBLOCK
+// keeps a FIFO from hanging the open. The chmod covers a file that already
 // existed with a wider mode.
 func writeLinkFile(path, link string) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0o600)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
 	if err != nil {
 		return fmt.Errorf("open %s: %w", path, err)
+	}
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		_ = f.Close()
+		return fmt.Errorf("refusing: %s is not a regular file", path)
 	}
 	if err := f.Chmod(0o600); err != nil {
 		_ = f.Close()
@@ -304,6 +346,18 @@ func writeLinkFile(path, link string) error {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return f.Close()
+}
+
+// urlSecrets returns a database URL and its password, the parts of it that
+// must never be printed.
+func urlSecrets(raw string) []string {
+	secrets := []string{raw}
+	if u, err := url.Parse(raw); err == nil && u.User != nil {
+		if password, ok := u.User.Password(); ok {
+			secrets = append(secrets, password)
+		}
+	}
+	return secrets
 }
 
 // scrub replaces every non-empty secret in msg.
