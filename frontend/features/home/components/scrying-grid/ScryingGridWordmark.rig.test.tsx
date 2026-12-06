@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
 import { createRef, type Ref } from 'react'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { installMatchMedia } from '@/test/mocks/matchMedia'
@@ -7,7 +7,9 @@ import {
   ScryingGridWordmark,
   type WordmarkRigHandle,
 } from './ScryingGridWordmark'
-import type { RigTuning } from './rigField'
+import { loadRigEngine } from './loadRigEngine'
+import type { RigEngine } from './rigEngine'
+import type { RigTuning } from './rigTuning'
 import { WORDMARK_ONE_LINE } from './wordmarkPresets'
 
 // The literal query, not an import of it: a drifted query must fail here.
@@ -22,6 +24,19 @@ vi.mock('./sampleWordmark', async importOriginal => ({
   ...(await importOriginal<typeof import('./sampleWordmark')>()),
   sampleWordmark: sampleSpy,
 }))
+
+// The real loader unless a test sets `load`: then the engine is not loaded
+// and each load is the promise `load` returns.
+const engineLoad = vi.hoisted(() => ({
+  load: null as null | (() => Promise<RigEngine>),
+}))
+vi.mock('./loadRigEngine', async importOriginal => {
+  const actual = await importOriginal<typeof import('./loadRigEngine')>()
+  return {
+    loadedRigEngine: () => (engineLoad.load ? null : actual.loadedRigEngine()),
+    loadRigEngine: () => (engineLoad.load ? engineLoad.load() : actual.loadRigEngine()),
+  }
+})
 
 const FAKE_CTX = {
   canvas: { width: 0, height: 0 },
@@ -134,7 +149,15 @@ describe("ScryingGridWordmark motion='rig'", () => {
   let clock: ReturnType<typeof installFrameClock>
   let intersection: ReturnType<typeof installIntersection>
 
+  // Loaded before any mount, so a mount gets the engine at once, as every
+  // mount after the first in a page does.
+  let engine: RigEngine
+  beforeAll(async () => {
+    engine = await loadRigEngine()
+  })
+
   beforeEach(() => {
+    engineLoad.load = null
     matchMedia = installMatchMedia({ [REDUCED_MOTION_QUERY]: false })
     intersection = installIntersection()
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
@@ -355,5 +378,88 @@ describe("ScryingGridWordmark motion='rig'", () => {
     view.rerender(<Rig rigTuning={{ strikeOriginAbove: 200 }} />)
     clock.advance(16)
     expect(canvas.style.top).toBe('-200px')
+  })
+
+  describe('while its engine loads', () => {
+    function deferredLoad() {
+      let settle!: { resolve(engine: RigEngine): void; reject(error: Error): void }
+      const promise = new Promise<RigEngine>((resolve, reject) => {
+        settle = { resolve, reject }
+      })
+      const load = vi.fn(() => promise)
+      engineLoad.load = load
+      return { load, ...settle }
+    }
+
+    function expectRestingFrameAtTheBox(canvas: HTMLCanvasElement) {
+      expect(FAKE_CTX.arc).toHaveBeenCalled()
+      expect(canvas.style.width).toBe('1084px')
+      expect(canvas.style.height).toBe('100px')
+      expect(canvas.style.left).toBe('')
+      expect(canvas.style.top).toBe('')
+      expect(canvas).toHaveClass('opacity-100')
+    }
+
+    it('shows the resting frame at the box, still and inert, until the engine arrives', () => {
+      const pending = deferredLoad()
+      const { container } = render(<Rig />)
+      expect(pending.load).toHaveBeenCalledTimes(1)
+      expectRestingFrameAtTheBox(container.querySelector('canvas')!)
+
+      fireEvent.click(screen.getByRole('img'), { clientX: 300, clientY: 50 })
+      fireEvent.pointerMove(screen.getByRole('img'), { clientX: 300, clientY: 50 })
+      clock.advance(1000)
+      expect(clock.pending).toBe(0)
+      expect(FAKE_CTX.stroke).not.toHaveBeenCalled()
+    })
+
+    it('runs the rig once the engine arrives, past the box, with no chase over the frame shown', async () => {
+      const pending = deferredLoad()
+      const handle = createRef<WordmarkRigHandle>()
+      const { container } = render(<Rig rigRef={handle} />)
+      expect(handle.current?.readStats().cells).toBe(0)
+
+      await act(async () => pending.resolve(engine))
+      expect(clock.pending).toBe(1)
+      expect(parseFloat(container.querySelector('canvas')!.style.top)).toBeLessThan(0)
+      expect(handle.current?.readStats().cells).toBe(100)
+      // The resting frame was the arrival: no chase from faint cells over it.
+      expect(lastDrawnAlpha()).toBeGreaterThan(0.5)
+      expect(window.sessionStorage.getItem(SETTLE_INTRO_PLAYED_KEY)).toBeNull()
+
+      fireEvent.click(screen.getByRole('img'), { clientX: 300, clientY: 50 })
+      clock.advance(100)
+      expect(FAKE_CTX.stroke).toHaveBeenCalled()
+    })
+
+    it('stays on the resting frame when the engine fails to load, and the next mount tries again', async () => {
+      const pending = deferredLoad()
+      const first = render(<Rig />)
+      await act(async () => pending.reject(new Error('chunk failed')))
+      expectRestingFrameAtTheBox(first.container.querySelector('canvas')!)
+      clock.advance(1000)
+      expect(clock.pending).toBe(0)
+      first.unmount()
+
+      render(<Rig />)
+      expect(pending.load).toHaveBeenCalledTimes(2)
+    })
+
+    it('starts nothing and sets no state when unmounted before the engine arrives', async () => {
+      const consoleError = vi.spyOn(console, 'error')
+      const pending = deferredLoad()
+      const view = render(<Rig />)
+      view.unmount()
+      const drawn = FAKE_CTX.clearRect.mock.calls.length
+
+      await act(async () => pending.resolve(engine))
+      act(() => {
+        window.dispatchEvent(new Event('resize'))
+      })
+      clock.advance(1000)
+      expect(clock.pending).toBe(0)
+      expect(FAKE_CTX.clearRect.mock.calls.length).toBe(drawn)
+      expect(consoleError).not.toHaveBeenCalled()
+    })
   })
 })

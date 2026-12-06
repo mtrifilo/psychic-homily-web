@@ -93,12 +93,32 @@ const FORBIDDEN_ON_ATLAS: ReadonlyArray<readonly [label: string, matches: Matche
   ['the auth settings barrel', id => id === 'features/auth/components/settings/index.ts'],
 ]
 
+/** The wordmark rig's engine: loaded on demand, only where a rig shows. */
+const RIG_ENGINE_MODULES = [
+  'features/home/components/scrying-grid/rigEngine.ts',
+  'features/home/components/scrying-grid/rigField.ts',
+  'features/home/components/scrying-grid/rigRender.ts',
+]
+/** The engine's bolt paths, which the home hero's lightning shares. */
+const BOLT_GEOMETRY = 'features/home/components/scrying-grid/boltGeometry.ts'
+const WORDMARK = 'features/home/components/scrying-grid/ScryingGridWordmark.tsx'
+
+/** Mount the wordmark and show no rig. */
+const WORDMARK_MOUNTS_WITHOUT_RIG = [
+  'components/layout/TopBar.tsx',
+  'features/home/components/HomeHero.tsx',
+  'features/home/components/HomeNameplate.tsx',
+  'app/admin/hero-lab/smoke/page.tsx',
+]
+
 /** Out of the graph every route loads. */
 const FORBIDDEN_ON_EVERY_ROUTE: ReadonlyArray<readonly [label: string, matches: Matcher]> = [
   ['Atlas components (AtlasGlobe and the panels)', id => id.startsWith('features/scenes/components/')],
   ['shows components', id => id.startsWith('features/shows/components/')],
   // The palette deep-imports TagOfficialIndicator; the barrels would bring TagDetail.
   ['the tags barrels', id => id === 'features/tags/index.ts' || id === 'features/tags/components/index.ts'],
+  // The top bar's wordmark loads the rig through loadRigEngine's import().
+  ['the wordmark rig engine', id => RIG_ENGINE_MODULES.includes(id) || id === BOLT_GEOMETRY],
 ]
 
 const SOURCE_EXTENSIONS = ['.ts', '.tsx', '.js', '.mjs', '/index.ts', '/index.tsx', '/index.js']
@@ -309,6 +329,19 @@ describe('the client graph every route loads', () => {
   }
 })
 
+describe('the wordmark mounts that show no rig', () => {
+  for (const mount of WORDMARK_MOUNTS_WITHOUT_RIG) {
+    it(`${mount} does not reach the rig engine`, () => {
+      const graph = clientGraph([mount])
+      expect(graph.client.has(WORDMARK), `${mount} should reach the wordmark`).toBe(true)
+      expect(
+        offenders(graph, id => RIG_ENGINE_MODULES.includes(id)),
+        `the rig engine is reachable from ${mount}: load it only through loadRigEngine's import()`,
+      ).toEqual([])
+    })
+  }
+})
+
 describe('the walk itself', () => {
   it('resolves every first-party import it meets', () => {
     expect(atlasGraph.unresolved, 'an unresolved import would drop an edge silently').toEqual([])
@@ -320,6 +353,8 @@ describe('the walk itself', () => {
       'components/layout/nav/BottomTabBar.tsx',
       'components/layout/TopBar.tsx',
       'features/scenes/components/AtlasGlobe.tsx',
+      WORDMARK,
+      'features/home/components/scrying-grid/loadRigEngine.ts',
     ]) {
       expect(graph.client.has(id), `${id} should be in the /atlas client graph`).toBe(true)
     }

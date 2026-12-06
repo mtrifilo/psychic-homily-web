@@ -15,49 +15,8 @@
  */
 
 import { buildBoltPath, type BoltPathOptions, type BoltSegment } from './boltGeometry'
+import { RIG_TUNED_BOX_HEIGHT, type RigTuning } from './rigTuning'
 import { REST_BRIGHTNESS, smoothstep } from './wordmarkLook'
-
-/** The box height the tuned distances are for. */
-export const RIG_TUNED_BOX_HEIGHT = 100
-
-export interface RigTuning {
-  /** Peak swing of the resting breath around REST_BRIGHTNESS. 0 is still. */
-  breathAmplitude: number
-  /** A strike fires after a uniformly random wait in [min, max] ms. */
-  strikeIntervalMs: readonly [number, number]
-  /** How far from an along strike's main path a cell is lit and knocked, in
-   *  tuned px. A down strike reaches DOWN_REACH_RATIO times as far. */
-  couplingReach: number
-  /** A knocked cell's impulse per unit of heat, in tuned px per frame. */
-  knockStrength: number
-  /** How far above the box's top edge a down strike starts, in CSS px: the
-   *  distance to the bottom edge of the bar above it. A real layout
-   *  distance, so it is not scaled with the box. */
-  strikeOriginAbove: number
-}
-
-/** The approved defaults (breath on, strikes every 5 to 10 s). Hero Lab's
- *  "Approved values" resets to these. `strikeOriginAbove` is a placeholder
- *  for a mount that measures the distance to the bar above it. */
-export const RIG_TUNING: RigTuning = {
-  breathAmplitude: 0.085,
-  strikeIntervalMs: [5000, 10000],
-  couplingReach: 46,
-  knockStrength: 1.1,
-  strikeOriginAbove: 40,
-}
-
-/** RIG_TUNING with the given overrides; an override left undefined keeps the
- *  approved value. */
-export function resolveRigTuning(overrides?: Partial<RigTuning>): RigTuning {
-  return {
-    breathAmplitude: overrides?.breathAmplitude ?? RIG_TUNING.breathAmplitude,
-    strikeIntervalMs: overrides?.strikeIntervalMs ?? RIG_TUNING.strikeIntervalMs,
-    couplingReach: overrides?.couplingReach ?? RIG_TUNING.couplingReach,
-    knockStrength: overrides?.knockStrength ?? RIG_TUNING.knockStrength,
-    strikeOriginAbove: overrides?.strikeOriginAbove ?? RIG_TUNING.strikeOriginAbove,
-  }
-}
 
 /** Length of the arrival chase; one along strike fires as it ends. */
 export const CHASE_MS = 1150
@@ -84,9 +43,11 @@ const MIN_STRIKE_INTERVAL_MS = 1000
  *  of the last one, so there are never more than three in any second
  *  (WCAG 2.3.1 general flash). */
 const MIN_STRIKE_GAP_MS = 334
-/** An along strike starts up to this far outside the box's side, tuned px.
- *  The rig's canvas room past each side must cover it. */
-export const ALONG_START_MAX_OUT = 220
+/** An along strike starts up to this far outside the box's side, tuned px. */
+const ALONG_START_MAX_OUT = 220
+/** How far the rig's canvas must reach past each side of the box, tuned px:
+ *  as far out as an along strike starts, plus room for its jitter. */
+export const RIG_SIDE_ROOM = ALONG_START_MAX_OUT + 20
 
 const DOWN_REACH_RATIO = 54 / 46
 /** A first-generation fork lights cells as if they were this much farther. */

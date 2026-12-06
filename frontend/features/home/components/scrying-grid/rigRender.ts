@@ -23,8 +23,8 @@ import {
   rigHaloLevel,
   type RigCell,
   type RigField,
-  type RigTuning,
 } from './rigField'
+import type { RigTuning } from './rigTuning'
 
 const BOLT_CORE = '255, 238, 214'
 /** The halo canvas's margin around the box, CSS px: room for the blur. */

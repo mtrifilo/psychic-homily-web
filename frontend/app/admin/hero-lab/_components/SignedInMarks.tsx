@@ -16,7 +16,7 @@ import { Search } from 'lucide-react'
 import {
   RIG_TUNING,
   type RigTuning,
-} from '@/features/home/components/scrying-grid/rigField'
+} from '@/features/home/components/scrying-grid/rigTuning'
 import {
   forgetSettleIntroPlayed,
   ScryingGridWordmark,

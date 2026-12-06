@@ -8,15 +8,14 @@ import {
   launchRigBolt,
   lookRigCell,
   requestRigStrike,
-  resolveRigTuning,
   restRigField,
-  RIG_TUNING,
   rigFieldIsQuiet,
   startChase,
   stepRigField,
   type RigCell,
   type RigField,
 } from './rigField'
+import { resolveRigTuning, RIG_TUNING } from './rigTuning'
 import { REST_BRIGHTNESS } from './wordmarkLook'
 import { seededRandom } from '@/test/seededRandom'
 
