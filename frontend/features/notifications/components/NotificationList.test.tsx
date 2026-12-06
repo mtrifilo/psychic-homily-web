@@ -603,14 +603,14 @@ describe('NotificationList: venue alert show list', () => {
   it('reveals a row that becomes the arrival row after it mounted, as on a client navigation', () => {
     const scrollIntoView = vi.mocked(Element.prototype.scrollIntoView)
     scrollIntoView.mockClear()
-    const onArrivalRevealed = vi.fn()
+    const claimArrivalReveal = vi.fn(() => true)
     const entries = [listedVenueAlert(11)]
     const { rerender } = render(
       <NotificationList
         entries={entries}
         variant="page"
         arrivalEntryId={null}
-        onArrivalRevealed={onArrivalRevealed}
+        claimArrivalReveal={claimArrivalReveal}
       />
     )
     expect(control()).toHaveAttribute('aria-expanded', 'false')
@@ -621,7 +621,7 @@ describe('NotificationList: venue alert show list', () => {
         entries={entries}
         variant="page"
         arrivalEntryId={7}
-        onArrivalRevealed={onArrivalRevealed}
+        claimArrivalReveal={claimArrivalReveal}
       />
     )
     expect(control()).toHaveAttribute('aria-expanded', 'true')
@@ -629,10 +629,35 @@ describe('NotificationList: venue alert show list', () => {
       screen.getByRole('link', { name: 'Valley Bar' }).closest('li')
     )
     expect(scrollIntoView).toHaveBeenCalledTimes(1)
-    expect(onArrivalRevealed).toHaveBeenCalledTimes(1)
+    expect(claimArrivalReveal).toHaveBeenCalledTimes(1)
+    expect(claimArrivalReveal).toHaveBeenCalledWith(7)
   })
 
-  it('opens the arrival row without moving the page or focus once it has been revealed', () => {
+  it("drops the reader's open or closed choice when the visit count changes", async () => {
+    const user = userEvent.setup()
+    const entries = [listedVenueAlert(11)]
+    const list = (arrivalVisit: number) => (
+      <NotificationList
+        entries={entries}
+        variant="page"
+        arrivalEntryId={7}
+        claimArrivalReveal={() => false}
+        arrivalVisit={arrivalVisit}
+      />
+    )
+    const { rerender } = render(list(1))
+    await user.click(screen.getByRole('button', { name: '[Show fewer]' }))
+    expect(control()).toHaveAttribute('aria-expanded', 'false')
+
+    // The same visit: the choice stands.
+    rerender(list(1))
+    expect(control()).toHaveAttribute('aria-expanded', 'false')
+
+    rerender(list(2))
+    expect(control()).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('opens the arrival row without moving the page or focus when the parent has already brought it', () => {
     const scrollIntoView = vi.mocked(Element.prototype.scrollIntoView)
     scrollIntoView.mockClear()
     render(
@@ -640,7 +665,7 @@ describe('NotificationList: venue alert show list', () => {
         entries={[listedVenueAlert(11)]}
         variant="page"
         arrivalEntryId={7}
-        revealArrival={false}
+        claimArrivalReveal={() => false}
       />
     )
     expect(control()).toHaveAttribute('aria-expanded', 'true')
@@ -656,7 +681,7 @@ describe('NotificationList: venue alert show list', () => {
         variant="page"
         onMarkRead={vi.fn()}
         arrivalEntryId={7}
-        revealArrival={false}
+        claimArrivalReveal={() => false}
       />
     )
     const order: string[] = []

@@ -10,8 +10,8 @@
  * unread/read groups via `partitionNotificationsByRead` and render read
  * groups with `dimmed`.
  *
- * The one side effect is the arrival row (`arrivalEntryId`): while
- * `revealArrival` is set it scrolls into view and takes focus as it mounts.
+ * The one side effect is the arrival row (`arrivalEntryId`), which scrolls
+ * into view and takes focus when it is brought to the reader.
  */
 
 import { useEffect, useId, useRef, useState } from 'react'
@@ -58,19 +58,24 @@ export interface NotificationListProps {
   dimmed?: boolean
   /**
    * The row the page was opened at (`notificationArrivalHref`). That row
-   * renders with its show list open until the reader uses its control. Only
-   * a venue show alert has a list to open.
+   * renders with its show list open until the reader uses its control, and
+   * is brought to the reader (its list reopened, scrolled into view, focused)
+   * when it mounts or becomes the arrival row. Only a venue show alert has a
+   * list to open.
    */
   arrivalEntryId?: number | null
   /**
-   * Whether the arrival row still has to be brought to the reader: while
-   * true, the row scrolls into view and takes focus when it mounts, then
-   * `onArrivalRevealed` fires. A parent that keeps rendering after that sets
-   * it false, so a later remount of the row (another view, a move to the read
-   * group) leaves the scroll position and focus where the reader put them.
+   * Asked each time the arrival row would be brought to the reader; false
+   * skips it. A parent uses it to bring the row once per visit, so a remount
+   * of the row (another view, a move to the read group) leaves the scroll
+   * position and focus alone. Without it, every mount brings the row.
    */
-  revealArrival?: boolean
-  onArrivalRevealed?: () => void
+  claimArrivalReveal?: (entryId: number) => boolean
+  /**
+   * Counts the visits on which a parent brought the arrival row. A row's
+   * open or closed choice lasts until the count changes.
+   */
+  arrivalVisit?: number
 }
 
 /** Split entries into unread-first groups for sectioned rendering. */
@@ -112,8 +117,8 @@ export function NotificationList({
   onMarkRead,
   dimmed = false,
   arrivalEntryId = null,
-  revealArrival = true,
-  onArrivalRevealed,
+  claimArrivalReveal,
+  arrivalVisit = 0,
 }: NotificationListProps) {
   if (entries.length === 0) {
     return (
@@ -140,8 +145,8 @@ export function NotificationList({
             onMarkRead={onMarkRead}
             dimmed={dimmed}
             arrival={entry.id === arrivalEntryId}
-            reveal={revealArrival}
-            onRevealed={onArrivalRevealed}
+            claimReveal={claimArrivalReveal}
+            visit={arrivalVisit}
           />
         ) : (
           <NotificationRow
@@ -469,8 +474,8 @@ function NotificationRow({ entry, variant, onItemClick, onMarkRead, dimmed }: Ro
 
 interface VenueShowAlertRowProps extends RowProps {
   arrival: boolean
-  reveal: boolean
-  onRevealed?: () => void
+  claimReveal?: (entryId: number) => boolean
+  visit: number
 }
 
 /**
@@ -496,28 +501,28 @@ function VenueShowAlertRow({
   onMarkRead,
   dimmed,
   arrival,
-  reveal,
-  onRevealed,
+  claimReveal,
+  visit,
 }: VenueShowAlertRowProps) {
   const unread = entry.read_at == null
   const rowRef = useRef<HTMLLIElement>(null)
   const listId = useId()
-  // Null until the reader uses the control; until then the arrival row is open.
-  const [toggled, setToggled] = useState<boolean | null>(null)
-  const expanded = toggled ?? arrival
-  // The reader's choice lasts one visit, like the rest of the row's state on
-  // a page that unmounts. A page Next keeps hidden between visits runs this
-  // cleanup instead, so a later arrival at this row opens its list again.
-  useEffect(() => () => setToggled(null), [])
+  // The reader's open or closed choice, and the visit it was made on. Until
+  // the reader chooses, the arrival row is open. A choice from an earlier
+  // visit does not count: the row outlives a visit on a page the router keeps
+  // hidden, and an arrival opens the list whatever was chosen before.
+  const [choice, setChoice] = useState<{ open: boolean; visit: number } | null>(null)
+  const expanded = choice?.visit === visit ? choice.open : arrival
 
-  // Keyed on `arrival` as well as `reveal`: on a client navigation the row
-  // can mount before the address bar carries the fragment, and becomes the
-  // arrival row on a later render.
+  // Keyed on `arrival`: on a client navigation the row can mount before the
+  // address bar carries the fragment, and becomes the arrival row on a later
+  // render. Effects also run again when a page the router kept hidden is
+  // shown, which is how a later visit brings the row back.
   useEffect(() => {
-    if (!arrival || !reveal || !rowRef.current) return
+    if (!arrival || !rowRef.current) return
+    if (claimReveal && !claimReveal(entry.id)) return
     revealAnchorTarget(rowRef.current)
-    onRevealed?.()
-  }, [arrival, reveal, onRevealed])
+  }, [arrival, claimReveal, entry.id])
 
   const venueHref = entry.alert_venue_url || ALERT_ROW_FALLBACK.venueHref
   const venue = entry.alert_venue_name || ALERT_ROW_FALLBACK.venueSubject
@@ -609,7 +614,7 @@ function VenueShowAlertRow({
             type="button"
             aria-expanded={open}
             aria-controls={listId}
-            onClick={() => setToggled(!open)}
+            onClick={() => setChoice({ open: !open, visit })}
             className={cn(
               'flex items-center text-xs text-muted-foreground transition-colors hover:text-foreground',
               controlHeight

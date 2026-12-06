@@ -23,12 +23,12 @@
  *
  * Arrival (Figma 2349:1895): a URL fragment built by `notificationArrivalHref`
  * names one row. If that row is among the rows loaded here, it opens its show
- * list and, once per arrival, scrolls into view and takes focus; otherwise the
+ * list and, once per visit, scrolls into view and takes focus; otherwise the
  * page renders as it would without the fragment. The fragment never reaches
  * the server, so the server render is the same with or without it.
  */
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { useAuthRouteGuard } from '@/lib/hooks/common/useAuthRouteGuard'
 import { useUrlHash } from '@/lib/hooks/common/useUrlHash'
@@ -54,24 +54,63 @@ type InboxView = 'unread' | 'all'
 // leaves the row's first line under the sticky top bar.
 const INBOX_CARD_CLASS = 'overflow-clip rounded-lg border border-border/50 bg-card'
 
+/** The arrival row last brought to the reader, and where in history. */
+interface BroughtArrival {
+  entryId: number
+  historyEntry: string | null
+}
+
+// The Navigation API gives each history entry a key that stays the same when
+// the reader leaves the entry and comes back to it. Null where the browser
+// has no such API. The DOM typings in use describe the entry but not
+// `window.navigation`.
+type WindowWithNavigation = Window & {
+  navigation?: { currentEntry: NavigationHistoryEntry | null }
+}
+const currentHistoryEntryKey = (): string | null =>
+  (window as WindowWithNavigation).navigation?.currentEntry?.key ?? null
+
 export default function NotificationInboxPage() {
   const gate = useAuthRouteGuard('redirect')
   const { data, isLoading, isError, error } = useUserNotifications({ limit: 50 })
   const markRead = useMarkNotificationsRead()
   const [view, setView] = useState<InboxView>('unread')
   const arrivalEntryId = arrivalNotificationId(useUrlHash())
-  // The fragment stays in the address bar, and the arrival row remounts when
-  // the view switches or the row moves to the read group. Recording the id
-  // once it has been revealed keeps those remounts from pulling the page and
-  // focus back to it.
-  const [revealedArrivalId, setRevealedArrivalId] = useState<number | null>(null)
-  const revealArrival = arrivalEntryId !== revealedArrivalId
-  const handleArrivalRevealed = () => setRevealedArrivalId(arrivalEntryId)
-  // The record lasts one visit. Next keeps a page it navigates away from
-  // mounted but hidden (the back/forward cache of `cacheComponents`), so this
-  // state outlives the visit; hiding runs effect cleanups, and forgetting the
-  // id there makes the next link to the same row an arrival again.
-  useEffect(() => () => setRevealedArrivalId(null), [])
+  // The arrival row is brought to the reader once per visit. The fragment
+  // stays in the address bar, and the row remounts when the view switches or
+  // it moves to the read group; those remounts must not pull the page and
+  // focus back. The router also keeps this page mounted but hidden when the
+  // reader leaves, and showing it again runs the rows' effects again. Back or
+  // forward returns to the history entry the row was brought on, and the page
+  // is then left as the reader left it; a link followed again makes a new
+  // entry, so it is a new visit. A ref, because the record is read and
+  // written only when a row's effect asks.
+  const broughtArrivalRef = useRef<BroughtArrival | null>(null)
+  const [arrivalVisit, countArrivalVisit] = useReducer(
+    (visits: number) => visits + 1,
+    0
+  )
+  const claimArrivalReveal = useCallback((entryId: number) => {
+    const historyEntry = currentHistoryEntryKey()
+    const brought = broughtArrivalRef.current
+    if (brought?.entryId === entryId && brought.historyEntry === historyEntry) {
+      return false
+    }
+    broughtArrivalRef.current = { entryId, historyEntry }
+    countArrivalVisit()
+    return true
+  }, [])
+  // Without a key the history entry cannot be recognised on return. The
+  // record then lasts only until the page is hidden or unmounts (both run
+  // effect cleanups), and every return counts as a new visit.
+  useEffect(() => {
+    const broughtArrival = broughtArrivalRef
+    return () => {
+      if (broughtArrival.current?.historyEntry === null) {
+        broughtArrival.current = null
+      }
+    }
+  }, [])
 
   const unreadCount = data?.unread_count ?? 0
   const entries = data?.notifications ?? []
@@ -178,8 +217,8 @@ export default function NotificationInboxPage() {
             onItemClick={handleMarkRowRead}
             onMarkRead={handleMarkRowRead}
             arrivalEntryId={arrivalEntryId}
-            revealArrival={revealArrival}
-            onArrivalRevealed={handleArrivalRevealed}
+            arrivalVisit={arrivalVisit}
+            claimArrivalReveal={claimArrivalReveal}
           />
         </div>
       ) : (
@@ -192,8 +231,8 @@ export default function NotificationInboxPage() {
                 onItemClick={handleMarkRowRead}
                 onMarkRead={handleMarkRowRead}
                 arrivalEntryId={arrivalEntryId}
-                revealArrival={revealArrival}
-                onArrivalRevealed={handleArrivalRevealed}
+                arrivalVisit={arrivalVisit}
+                claimArrivalReveal={claimArrivalReveal}
               />
             </div>
           ) : (
@@ -211,8 +250,8 @@ export default function NotificationInboxPage() {
                   onItemClick={handleMarkRowRead}
                   dimmed
                   arrivalEntryId={arrivalEntryId}
-                  revealArrival={revealArrival}
-                  onArrivalRevealed={handleArrivalRevealed}
+                  arrivalVisit={arrivalVisit}
+                  claimArrivalReveal={claimArrivalReveal}
                 />
               </div>
             </>

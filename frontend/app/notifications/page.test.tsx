@@ -285,6 +285,88 @@ describe('NotificationInboxPage', () => {
       )
     })
 
+    describe('in a browser that names its history entries', () => {
+      const setHistoryEntry = (key: string) => {
+        Object.defineProperty(window, 'navigation', {
+          configurable: true,
+          value: { currentEntry: { key } },
+        })
+      }
+      const hiddenThenShown = (mode: 'visible' | 'hidden') => (
+        <Activity mode={mode}>
+          <NotificationInboxPage />
+        </Activity>
+      )
+
+      afterEach(() => {
+        Reflect.deleteProperty(window, 'navigation')
+      })
+
+      it('leaves the page as the reader left it on back or forward to the same history entry', async () => {
+        const scrollIntoView = vi.mocked(Element.prototype.scrollIntoView)
+        scrollIntoView.mockClear()
+        window.history.replaceState(null, '', '/notifications#notification-9')
+        setHistoryEntry('entry-a')
+        mockData([venueAlert(9, 11)], 1)
+        const user = userEvent.setup()
+        const { rerender } = render(hiddenThenShown('visible'))
+        expect(scrollIntoView).toHaveBeenCalledTimes(1)
+        await user.click(controlFor('Venue 9'))
+        expect(controlFor('Venue 9')).toHaveAttribute('aria-expanded', 'false')
+
+        rerender(hiddenThenShown('hidden'))
+        rerender(hiddenThenShown('visible'))
+
+        expect(scrollIntoView).toHaveBeenCalledTimes(1)
+        expect(controlFor('Venue 9')).toHaveAttribute('aria-expanded', 'false')
+        expect(document.activeElement).not.toBe(
+          screen.getByRole('link', { name: 'Venue 9' }).closest('li')
+        )
+      })
+
+      it('brings the alert again when the same link makes a new history entry', async () => {
+        const scrollIntoView = vi.mocked(Element.prototype.scrollIntoView)
+        scrollIntoView.mockClear()
+        window.history.replaceState(null, '', '/notifications#notification-9')
+        setHistoryEntry('entry-a')
+        mockData([venueAlert(9, 11)], 1)
+        const user = userEvent.setup()
+        const { rerender } = render(hiddenThenShown('visible'))
+        expect(scrollIntoView).toHaveBeenCalledTimes(1)
+        await user.click(controlFor('Venue 9'))
+        expect(controlFor('Venue 9')).toHaveAttribute('aria-expanded', 'false')
+
+        rerender(hiddenThenShown('hidden'))
+        setHistoryEntry('entry-b')
+        rerender(hiddenThenShown('visible'))
+
+        expect(scrollIntoView).toHaveBeenCalledTimes(2)
+        expect(controlFor('Venue 9')).toHaveAttribute('aria-expanded', 'true')
+        expect(document.activeElement).toBe(
+          screen.getByRole('link', { name: 'Venue 9' }).closest('li')
+        )
+      })
+
+      it('does not bring the alert again when the row remounts on the same history entry', async () => {
+        const scrollIntoView = vi.mocked(Element.prototype.scrollIntoView)
+        scrollIntoView.mockClear()
+        window.history.replaceState(null, '', '/notifications#notification-9')
+        setHistoryEntry('entry-a')
+        mockData([venueAlert(9, 11)], 1)
+        const user = userEvent.setup()
+        render(<NotificationInboxPage />)
+        expect(scrollIntoView).toHaveBeenCalledTimes(1)
+
+        const allView = screen.getByRole('button', {
+          name: 'Show all notifications interleaved',
+        })
+        await user.click(allView)
+
+        expect(scrollIntoView).toHaveBeenCalledTimes(1)
+        expect(document.activeElement).toBe(allView)
+      })
+    })
+
     it('renders as it would without the link when the alert is not among the loaded rows', () => {
       window.history.replaceState(null, '', '/notifications#notification-404')
       mockData([venueAlert(8, 11)], 1)
