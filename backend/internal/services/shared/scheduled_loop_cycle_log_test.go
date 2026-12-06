@@ -82,10 +82,12 @@ func TestLogCycleFailure_QueryCanceledMidStatementLogsAtInfo(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			const cancelAfter = 50 * time.Millisecond
+			// The clock is read before the timer is armed so the measured
+			// interval contains the timer's whole delay.
+			start := time.Now()
 			timer := time.AfterFunc(cancelAfter, cancel)
 			defer timer.Stop()
 
-			start := time.Now()
 			err := run(db.WithContext(ctx))
 			require.Error(t, err)
 			assert.GreaterOrEqual(t, time.Since(start), cancelAfter, "the statement was running when the context ended")
