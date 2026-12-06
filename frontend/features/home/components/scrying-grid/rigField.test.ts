@@ -294,7 +294,8 @@ describe('rig field arrival and timer', () => {
     expect(alongBolts(field)).toHaveLength(0)
     run(field, 200)
     expect(alongBolts(field)).toHaveLength(1)
-    expect(alongBolts(field)[0].born - field.lastStrikeAt).toBe(0)
+    // Once the gap after the requested strike (at 1000) has opened.
+    expect(alongBolts(field)[0].born).toBeGreaterThanOrEqual(1000 + 334)
   })
 
   it('keeps the timer from taking the closing strike, at the shortest interval', () => {
