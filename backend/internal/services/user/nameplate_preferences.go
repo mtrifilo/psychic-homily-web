@@ -9,9 +9,12 @@ import (
 // SetNameplatePreferences writes whichever nameplate preferences the update
 // names and returns both as stored.
 //
-// The row is ensured first, naming only user_id, so a user with no preferences
-// row gets one whose every column (the unsent nameplate preference included)
-// holds its DDL default, never a Go zero value. The UPDATE then changes only
+// The row is ensured first, so a user with no preferences row gets one whose
+// every column (the unsent nameplate preference included) holds its default,
+// never a Go zero value. That ensure is a GORM struct Create, which sends each
+// column's gorm tag default rather than leaving it to the DDL, so the gorm
+// default tags on UserPreferences must match the migration's defaults; a test
+// pins both layers. The UPDATE then changes only
 // the named columns: COALESCE keeps the stored value for a nil field. Two first
 // writes racing both land, because the ensure cannot fail on the other's row
 // and each UPDATE leaves the other's column alone.

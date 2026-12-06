@@ -57,19 +57,27 @@ func (suite *NameplatePreferencesIntegrationTestSuite) set(userID uint, motion, 
 	return stored
 }
 
-// A row created the way every signup path creates it (a GORM struct Create
-// naming only the user) reads both preferences as on.
-func (suite *NameplatePreferencesIntegrationTestSuite) TestSignupRowDefaultsBothOn() {
-	user := suite.createUser("nameplate-signup@example.com")
-	suite.Require().NoError(suite.db.Create(&authm.UserPreferences{UserID: user.ID}).Error)
+// Both columns default to on at BOTH layers that can supply a default. Rows
+// that predate the columns, and any INSERT that leaves them out, read the DDL
+// default. Every GORM struct Create (the signup paths and the ensure-row step)
+// sends the gorm tag's default instead, so the tag and the DDL must agree.
+func (suite *NameplatePreferencesIntegrationTestSuite) TestDefaultsAreOnAtBothLayers() {
+	ddlUser := suite.createUser("nameplate-default-ddl@example.com")
+	suite.Require().NoError(suite.db.Exec(
+		"INSERT INTO user_preferences (user_id) VALUES (?)", ddlUser.ID).Error)
+	row := suite.storedRow(ddlUser.ID)
+	suite.True(row.NameplateMotion, "DDL default for nameplate_motion")
+	suite.True(row.NameplatePauseButton, "DDL default for nameplate_pause_button")
 
-	row := suite.storedRow(user.ID)
-	suite.True(row.NameplateMotion)
-	suite.True(row.NameplatePauseButton)
+	tagUser := suite.createUser("nameplate-default-tag@example.com")
+	suite.Require().NoError(suite.db.Create(&authm.UserPreferences{UserID: tagUser.ID}).Error)
+	row = suite.storedRow(tagUser.ID)
+	suite.True(row.NameplateMotion, "gorm tag default for nameplate_motion")
+	suite.True(row.NameplatePauseButton, "gorm tag default for nameplate_pause_button")
 }
 
 // The first write for a user with no row creates it; the preference that was
-// not sent lands on its DDL default (on), and so does every sibling preference.
+// not sent lands on its default (on), and so does every sibling preference.
 func (suite *NameplatePreferencesIntegrationTestSuite) TestFirstWrite_CreatesRowWithDefaults() {
 	cases := []struct {
 		name            string
