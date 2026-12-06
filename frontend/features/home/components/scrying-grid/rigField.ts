@@ -149,6 +149,9 @@ export interface RigField {
   pxPerCss: number
   /** Field time the arrival chase started, or null when none is running. */
   chaseStart: number | null
+  /** The chase has ended and its closing along strike waits for the strike
+   *  gap to open. */
+  closingStrikeDue: boolean
   /** Field time of the next scheduled strike. */
   nextStrikeAt: number
   /** Field time the last strike started (-Infinity before the first). */
@@ -203,6 +206,7 @@ export function createRigField({
     unit: height / RIG_TUNED_BOX_HEIGHT,
     pxPerCss,
     chaseStart: null,
+    closingStrikeDue: false,
     nextStrikeAt: Infinity,
     lastStrikeAt: -Infinity,
     random,
@@ -246,12 +250,14 @@ export function restRigField(field: RigField): void {
   }
   field.bolts = []
   field.chaseStart = null
+  field.closingStrikeDue = false
 }
 
 /**
  * Puts a bolt in the field, growing from `start` now, and queues its heat and
  * knock on the cells within `reach` (field px) of its main path and first
- * forks.
+ * forks. Every strike starts here, so the strike gap holds for all of them:
+ * null, and nothing launched, within MIN_STRIKE_GAP_MS of the last strike.
  */
 export function launchRigBolt(
   field: RigField,
@@ -259,7 +265,8 @@ export function launchRigBolt(
   end: { x: number; y: number },
   shape: BoltPathOptions,
   reach: number,
-): RigBolt {
+): RigBolt | null {
+  if (!strikeGapOpen(field)) return null
   const { segments, maxDist } = buildBoltPath(start.x, start.y, end.x, end.y, shape, field.random)
   const bolt: RigBolt = {
     segments,
@@ -334,7 +341,7 @@ function coupleBolt(field: RigField, bolt: RigBolt, reach: number): void {
 }
 
 /** Enters from beyond the left or right edge and runs along the letters. */
-function strikeAlong(field: RigField, tuning: RigTuning): RigBolt {
+function strikeAlong(field: RigField, tuning: RigTuning): RigBolt | null {
   const { random, width: w, height: h, unit } = field
   const fromLeft = random() < 0.5
   const out = between(random, 50, ALONG_START_MAX_OUT) * unit
@@ -354,7 +361,7 @@ function strikeAlong(field: RigField, tuning: RigTuning): RigBolt {
 
 /** Drops from the bar above into one letter, ending at `x` (field px; a
  *  random letter when omitted). */
-export function strikeDown(field: RigField, tuning: RigTuning, x?: number): RigBolt {
+function strikeDown(field: RigField, tuning: RigTuning, x?: number): RigBolt | null {
   const { random, width: w, height: h, unit } = field
   const endX = x ?? between(random, 0.08, 0.92) * w
   const startX = endX + between(random, -70, 70) * unit
@@ -368,7 +375,7 @@ export function strikeDown(field: RigField, tuning: RigTuning, x?: number): RigB
 }
 
 /** One strike of either kind, at the approved odds. */
-function strikeEither(field: RigField, tuning: RigTuning): RigBolt {
+function strikeEither(field: RigField, tuning: RigTuning): RigBolt | null {
   return field.random() < ALONG_SHARE ? strikeAlong(field, tuning) : strikeDown(field, tuning)
 }
 
@@ -382,6 +389,7 @@ function strikeGapOpen(field: RigField): boolean {
  * strike.
  */
 export function requestRigStrike(field: RigField, tuning: RigTuning, x?: number): RigBolt | null {
+  // Checked before the shape is drawn, so a refused request uses no randoms.
   if (!strikeGapOpen(field)) return null
   return x === undefined ? strikeEither(field, tuning) : strikeDown(field, tuning, x)
 }
@@ -395,6 +403,7 @@ export function requestRigStrike(field: RigField, tuning: RigTuning, x?: number)
 export function carryRigClock(from: RigField, to: RigField): void {
   to.time = from.time
   to.chaseStart = from.chaseStart
+  to.closingStrikeDue = from.closingStrikeDue
   to.nextStrikeAt = from.nextStrikeAt
   to.lastStrikeAt = from.lastStrikeAt
 }
@@ -416,10 +425,17 @@ export function stepRigField(
   const now = field.time
   if (field.chaseStart !== null && now - field.chaseStart >= CHASE_MS) {
     field.chaseStart = null
-    if (strikeGapOpen(field)) strikeAlong(field, tuning)
+    field.closingStrikeDue = true
+  }
+  // The closing strike is delayed by the gap, never dropped.
+  if (field.closingStrikeDue && strikeGapOpen(field)) {
+    field.closingStrikeDue = false
+    strikeAlong(field, tuning)
   }
   if (now >= field.nextStrikeAt) {
-    if (strikeGapOpen(field)) strikeEither(field, tuning)
+    // The arrival owns its strikes: the timer does not take the gap from
+    // the closing strike.
+    if (field.chaseStart === null && !field.closingStrikeDue) strikeEither(field, tuning)
     scheduleNextStrike(field, tuning)
   }
   if (field.bolts.length > 0) field.bolts = field.bolts.filter(b => now - b.born < b.life)
@@ -462,7 +478,7 @@ export function stepRigField(
 /** Nothing would change on the next step but the breath: no chase, no bolt,
  *  every cell cold, home and still. */
 export function rigFieldIsQuiet(field: RigField): boolean {
-  if (field.chaseStart !== null || field.bolts.length > 0) return false
+  if (field.chaseStart !== null || field.closingStrikeDue || field.bolts.length > 0) return false
   for (const c of field.cells) {
     if (c.flash > COLD_HEAT || c.heat > COLD_HEAT || c.pending > 0 || c.ignite > 0) return false
     if (Math.abs(c.vx) + Math.abs(c.vy) > STILL_SPEED) return false

@@ -309,6 +309,8 @@ describe("ScryingGridWordmark motion='rig'", () => {
     act(() => {
       window.dispatchEvent(new Event('resize'))
     })
+    // A leaked resize listener would queue its relayout frame here.
+    expect(clock.pending).toBe(0)
     clock.advance(100)
     expect(FAKE_CTX.clearRect.mock.calls.length).toBe(drawn)
   })
