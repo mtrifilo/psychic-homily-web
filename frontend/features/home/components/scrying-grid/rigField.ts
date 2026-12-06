@@ -15,10 +15,7 @@
  */
 
 import { buildBoltPath, type BoltPathOptions, type BoltSegment } from './boltGeometry'
-
-/** A cell's brightness in the resting frame (0..1), shared with the shipped
- *  `rest` and `settle` modes. */
-export const REST_BRIGHTNESS = 0.72
+import { REST_BRIGHTNESS, smoothstep } from './sampleWordmark'
 
 /** The box height the tuned distances are for. */
 export const RIG_TUNED_BOX_HEIGHT = 100
@@ -212,11 +209,6 @@ function clamp01(value: number): number {
   return value < 0 ? 0 : value > 1 ? 1 : value
 }
 
-function smoothstep(edge0: number, edge1: number, x: number): number {
-  const t = clamp01((x - edge0) / (edge1 - edge0))
-  return t * t * (3 - 2 * t)
-}
-
 /** Sets the next strike a fresh random interval from now. */
 export function scheduleNextStrike(field: RigField, tuning: RigTuning): void {
   const [a, b] = tuning.strikeIntervalMs
@@ -331,7 +323,7 @@ function coupleBolt(field: RigField, bolt: RigBolt, reach: number): void {
 }
 
 /** Enters from beyond the left or right edge and runs along the letters. */
-export function strikeAlong(field: RigField, tuning: RigTuning): RigBolt {
+function strikeAlong(field: RigField, tuning: RigTuning): RigBolt {
   const { random, width: w, height: h, unit } = field
   const fromLeft = random() < 0.5
   const xs = fromLeft ? -between(random, 50, 220) * unit : w + between(random, 50, 220) * unit
@@ -391,7 +383,7 @@ export function stepRigField(
     strikeEither(field, tuning)
     scheduleNextStrike(field, tuning)
   }
-  field.bolts = field.bolts.filter(b => now - b.born < b.life)
+  if (field.bolts.length > 0) field.bolts = field.bolts.filter(b => now - b.born < b.life)
 
   const k = dt / FRAME_MS
   const damping = Math.pow(DAMPING, k)

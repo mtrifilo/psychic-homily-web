@@ -11,18 +11,16 @@
  * bolt is not cut off at the box edge; `offsetX`/`offsetY` place the box in it.
  */
 
-import { mix, type RGB } from './sampleWordmark'
+import { HOT, mix, REST_BRIGHTNESS, rgba, type RGB } from './sampleWordmark'
 import {
   createRigCellLook,
   lookRigCell,
-  REST_BRIGHTNESS,
   rigHaloLevel,
   type RigCell,
   type RigField,
   type RigTuning,
 } from './rigField'
 
-const HOT: RGB = [255, 244, 224]
 const BOLT_CORE = '255, 238, 214'
 /** The halo canvas's margin around the box, CSS px: room for the blur. */
 const HALO_PAD_CSS = 28
@@ -96,15 +94,14 @@ function buildHalo(
   baseDot: number,
   palette: RigPalette,
 ): RigSprites['halo'] {
-  if (!palette.isDark || cells.length === 0) return null
+  if (cells.length === 0) return null
   const pad = Math.round(HALO_PAD_CSS * dpr)
   const sharp = newCanvas(box.width + pad * 2, box.height + pad * 2)
   const sharpCtx = sharp.getContext('2d')
   const out = newCanvas(sharp.width, sharp.height)
   const outCtx = out.getContext('2d')
   if (!sharpCtx || !outCtx) return null
-  const [r, g, b] = palette.foreground
-  sharpCtx.fillStyle = `rgba(${r}, ${g}, ${b}, ${restAlpha(true, REST_BRIGHTNESS)})`
+  sharpCtx.fillStyle = rgba(palette.foreground, restAlpha(true, REST_BRIGHTNESS))
   const radius = cellRadius(baseDot, REST_BRIGHTNESS, 0)
   for (const c of cells) {
     sharpCtx.beginPath()
@@ -135,10 +132,9 @@ function buildGlow(primary: RGB): HTMLCanvasElement | null {
   if (!ctx) return null
   const half = GLOW_SPRITE_PX / 2
   const gradient = ctx.createRadialGradient(half, half, 0, half, half, half)
-  const [r, g, b] = primary
-  gradient.addColorStop(0, `rgba(${HOT.join(', ')}, 0.9)`)
-  gradient.addColorStop(0.25, `rgba(${r}, ${g}, ${b}, 0.45)`)
-  gradient.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`)
+  gradient.addColorStop(0, rgba(HOT, 0.9))
+  gradient.addColorStop(0.25, rgba(primary, 0.45))
+  gradient.addColorStop(1, rgba(primary, 0))
   ctx.fillStyle = gradient
   ctx.fillRect(0, 0, GLOW_SPRITE_PX, GLOW_SPRITE_PX)
   return sprite
@@ -159,6 +155,8 @@ export function buildRigSprites(
 
 /** One look, reused for every cell of every frame. */
 const scratchLook = createRigCellLook()
+/** Hot cells, flattened (x, y, strength); refilled every frame. */
+const scratchHot: number[] = []
 
 /** Draws one frame of the field onto the whole canvas. */
 export function drawRig(ctx: CanvasRenderingContext2D, field: RigField, view: RigView): void {
@@ -168,7 +166,7 @@ export function drawRig(ctx: CanvasRenderingContext2D, field: RigField, view: Ri
   ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height)
   ctx.setTransform(1, 0, 0, 1, offsetX, offsetY)
 
-  if (isDark && sprites.halo) {
+  if (sprites.halo) {
     const { canvas: halo, pad } = sprites.halo
     ctx.globalCompositeOperation = 'lighter'
     ctx.globalAlpha = HALO_ALPHA * rigHaloLevel(field, still)
@@ -177,8 +175,8 @@ export function drawRig(ctx: CanvasRenderingContext2D, field: RigField, view: Ri
     ctx.globalCompositeOperation = 'source-over'
   }
 
-  // Hot cells, flattened (x, y, strength), drawn after the cells.
-  const hot: number[] = []
+  const hot = scratchHot
+  hot.length = 0
   const look = scratchLook
   for (const cell of field.cells) {
     lookRigCell(field, cell, tuning, still, look)
@@ -193,11 +191,11 @@ export function drawRig(ctx: CanvasRenderingContext2D, field: RigField, view: Ri
       }
     }
     const alpha = restAlpha(isDark, look.brightness) * look.opacity
-    ctx.fillStyle = `rgba(${Math.round(color[0])}, ${Math.round(color[1])}, ${Math.round(color[2])}, ${alpha})`
+    ctx.fillStyle = rgba(color, alpha)
     ctx.beginPath()
     ctx.arc(look.x, look.y, cellRadius(baseDot, look.size, heat), 0, Math.PI * 2)
     ctx.fill()
-    if (isDark && heat > GLOW_MIN_HEAT) hot.push(look.x, look.y, heat * look.opacity)
+    if (sprites.glow && heat > GLOW_MIN_HEAT) hot.push(look.x, look.y, heat * look.opacity)
   }
 
   if (sprites.glow && hot.length > 0) {
@@ -239,7 +237,7 @@ function drawBolts(ctx: CanvasRenderingContext2D, field: RigField, view: RigView
     for (const s of bolt.segments) {
       if (Math.hypot(s.ax - bolt.originX, s.ay - bolt.originY) > reveal) continue
       const gen = s.gen === 0 ? 1 : s.gen === 1 ? 0.55 : 0.32
-      const alpha = Math.max(0, Math.min(1, fade * gen))
+      const alpha = fade * gen
       if (alpha <= 0.01) continue
       if (isDark) {
         ctx.strokeStyle = `rgba(${glowRgb}, ${0.13 * alpha})`

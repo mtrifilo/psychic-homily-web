@@ -97,10 +97,6 @@ export function SignedInMarks() {
   )
 }
 
-/** How far above each rig box the mock bar's bottom edge sits, CSS px: where a
- *  down strike starts. The production mount passes the measured distance. */
-const LAB_STRIKE_ORIGIN = 40
-
 const KNOBS: {
   key: 'breathAmplitude' | 'couplingReach' | 'knockStrength'
   label: string
@@ -113,13 +109,19 @@ const KNOBS: {
   { key: 'knockStrength', label: 'Knock strength', min: 0, max: 4, step: 0.1 },
 ]
 
+const INTERVAL_SLIDERS = [
+  { index: 0, label: 'Strike interval from' },
+  { index: 1, label: 'Strike interval to' },
+] as const
+
 const LAB_BUTTON_CLASS =
   'rounded-md border border-border bg-card px-3 py-1.5 font-data text-xs text-foreground transition-colors hover:border-primary hover:text-link'
 
 /**
  * The nameplate in `motion="rig"` at its largest (1084x100) and smallest
  * (608x56: a 640px viewport's column) production sizes, each under a mock bar
- * whose bottom edge is where a down strike starts. Not mounted anywhere a
+ * whose bottom edge is where a down strike starts (the tuning's
+ * `strikeOriginAbove` above the box). Not mounted anywhere a
  * visitor sees. No overflow wrapper: the rig's canvas reaches past its box.
  */
 function NameplateRig() {
@@ -141,8 +143,6 @@ function NameplateRig() {
     return () => window.clearInterval(timer)
   }, [])
 
-  const rigTuning = { ...tuning, strikeOriginAbove: LAB_STRIKE_ORIGIN }
-  const [minInterval, maxInterval] = tuning.strikeIntervalMs
   const setStrikeInterval = (index: 0 | 1, seconds: number) =>
     setTuning(current => {
       const next: [number, number] = [...current.strikeIntervalMs]
@@ -223,30 +223,22 @@ function NameplateRig() {
             />
           </label>
         ))}
-        <label className="flex items-center justify-between gap-3">
-          <span>Strike interval from: {minInterval / 1000} s</span>
-          <input
-            type="range"
-            min={1}
-            max={30}
-            step={0.5}
-            value={minInterval / 1000}
-            onChange={event => setStrikeInterval(0, Number(event.target.value))}
-            className="w-40 accent-primary"
-          />
-        </label>
-        <label className="flex items-center justify-between gap-3">
-          <span>Strike interval to: {maxInterval / 1000} s</span>
-          <input
-            type="range"
-            min={1}
-            max={30}
-            step={0.5}
-            value={maxInterval / 1000}
-            onChange={event => setStrikeInterval(1, Number(event.target.value))}
-            className="w-40 accent-primary"
-          />
-        </label>
+        {INTERVAL_SLIDERS.map(({ index, label }) => (
+          <label key={label} className="flex items-center justify-between gap-3">
+            <span>
+              {label}: {tuning.strikeIntervalMs[index] / 1000} s
+            </span>
+            <input
+              type="range"
+              min={1}
+              max={30}
+              step={0.5}
+              value={tuning.strikeIntervalMs[index] / 1000}
+              onChange={event => setStrikeInterval(index, Number(event.target.value))}
+              className="w-40 accent-primary"
+            />
+          </label>
+        ))}
       </div>
 
       {boxes.map((box, index) => (
@@ -257,11 +249,11 @@ function NameplateRig() {
               ? ` · ${stats[index].cells.toLocaleString()} cells · draw ${stats[index].drawMs.toFixed(2)} ms`
               : ''}
           </h4>
-          {/* The mock bar: its bottom edge is LAB_STRIKE_ORIGIN above the box. */}
+          {/* The mock bar: its bottom edge is where a down strike starts. */}
           <div
             aria-hidden
             className="mt-2 h-14 w-full border-b border-border bg-background/95"
-            style={{ marginBottom: LAB_STRIKE_ORIGIN }}
+            style={{ marginBottom: tuning.strikeOriginAbove }}
           />
           <ScryingGridWordmark
             key={`rig-${box.label}-${run}`}
@@ -271,7 +263,7 @@ function NameplateRig() {
             heading={false}
             motion="rig"
             paused={paused}
-            rigTuning={rigTuning}
+            rigTuning={tuning}
             className={box.className}
           />
         </div>

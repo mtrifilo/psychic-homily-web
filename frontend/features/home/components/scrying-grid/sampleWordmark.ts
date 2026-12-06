@@ -179,6 +179,17 @@ export function resolveFontFamily(cssVar = '--font-display'): string {
 
 export type RGB = [number, number, number]
 
+/** A cell's brightness in the resting frame (0..1), every motion mode. */
+export const REST_BRIGHTNESS = 0.72
+
+/** Dark mode's hottest colour: a warm white. */
+export const HOT: RGB = [255, 244, 224]
+
+export function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)))
+  return t * t * (3 - 2 * t)
+}
+
 /** Parse `#rgb` / `#rrggbb` → [r,g,b] in 0..255. */
 export function parseHex(hex: string): RGB {
   let h = hex.trim().replace('#', '')

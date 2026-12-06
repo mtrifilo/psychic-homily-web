@@ -7,7 +7,6 @@ import {
   launchRigBolt,
   lookRigCell,
   resolveRigTuning,
-  REST_BRIGHTNESS,
   restRigField,
   RIG_TUNING,
   rigFieldIsQuiet,
@@ -16,17 +15,8 @@ import {
   type RigCell,
   type RigField,
 } from './rigField'
-
-function seeded(seed: number): () => number {
-  let a = seed >>> 0
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0
-    let t = a
-    t = Math.imul(t ^ (t >>> 15), t | 1)
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
+import { REST_BRIGHTNESS } from './sampleWordmark'
+import { seededRandom } from '@/test/seededRandom'
 
 const REACH = RIG_TUNING.couplingReach
 /** No timed strike during a test unless it asks for one. */
@@ -44,7 +34,7 @@ function rowField(offRow: number[] = []): RigField {
     height: 100,
     pxPerCss: 1,
     tuning: NO_TIMER,
-    random: seeded(1),
+    random: seededRandom(1),
   })
 }
 
@@ -147,7 +137,7 @@ describe('rig field coupling', () => {
         height,
         pxPerCss: 1,
         tuning: NO_TIMER,
-        random: seeded(2),
+        random: seededRandom(2),
       })
       launchRigBolt(field, { x: 0, y: 10 }, { x: 400, y: 10 }, { amp: 0, forkChance: 0 }, REACH * field.unit)
       expect(field.cells[0].pending > 0).toBe(lit)
@@ -237,7 +227,7 @@ describe('rig field arrival and timer', () => {
       height: 100,
       pxPerCss: 1,
       tuning,
-      random: seeded(9),
+      random: seededRandom(9),
     })
     expect(field.nextStrikeAt).toBeGreaterThanOrEqual(5000)
     expect(field.nextStrikeAt).toBeLessThanOrEqual(10000)
@@ -258,7 +248,7 @@ describe('rig field arrival and timer', () => {
       height: 100,
       pxPerCss: 1,
       tuning,
-      random: seeded(4),
+      random: seededRandom(4),
     })
     expect(field.nextStrikeAt).toBeGreaterThanOrEqual(1000)
   })
