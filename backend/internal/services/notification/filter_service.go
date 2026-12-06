@@ -1797,7 +1797,7 @@ func (s *NotificationFilterService) enrichVenueShowAlertNotifications(
 			continue
 		}
 		e.AlertVenueName = v.Name
-		e.AlertVenueURL = entityURL(s.frontendURL, "venues", v.Slug, v.ID)
+		e.AlertVenueURL = venueAlertDayURL(s.frontendURL, v.Slug, v.ID, e.AlertBucket)
 		e.AlertShowTimezone = alertZoneName(v.Timezone, v.State)
 	}
 }

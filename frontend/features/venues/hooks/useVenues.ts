@@ -6,7 +6,7 @@
  * TanStack Query hooks for fetching venue data from the API.
  */
 
-import { useQuery, keepPreviousData } from '@tanstack/react-query'
+import { useQuery, keepPreviousData, skipToken } from '@tanstack/react-query'
 import { apiRequest } from '@/lib/api'
 import { createNamedDetailHook } from '@/lib/hooks/factories'
 import { venueEndpoints, venueQueryKeys } from '@/features/venues/api'
@@ -27,6 +27,7 @@ import type {
   VenueShowsResponse,
   VenueShowYearsResponse,
   VenueShowMonthsResponse,
+  VenueAnnouncedShowsResponse,
   VenueCitiesResponse,
   VenueGenreResponse,
   VenueBillNetworkResponse,
@@ -375,6 +376,29 @@ export const useVenueShowMonths = (options: UseVenueShowMonthsOptions) => {
     initialData,
   })
 }
+
+/**
+ * The ids of the shows a venue announced on one venue-local day that are still
+ * on, for the venue page opened from that day's alert. `day` is null when the
+ * page was opened any other way, and then nothing is requested.
+ *
+ * Only ever fetched in the browser: the day comes from the URL fragment, which
+ * the server never sees, so the venue route's own requests stay the same for
+ * every visitor.
+ */
+export const useVenueAnnouncedShows = (venueId: number, day: string | null) =>
+  useQuery({
+    queryKey: venueQueryKeys.showsAnnounced(venueId, day ?? ''),
+    queryFn:
+      day === null || venueId <= 0
+        ? skipToken
+        : () =>
+            apiRequest<VenueAnnouncedShowsResponse>(
+              venueEndpoints.SHOWS_ANNOUNCED(venueId, day),
+              { method: 'GET' }
+            ),
+    staleTime: 5 * 60 * 1000, // 5 minutes, the same as the rows it marks
+  })
 
 /**
  * Hook to fetch distinct cities with venue counts for filtering, optionally

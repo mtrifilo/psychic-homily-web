@@ -29,6 +29,10 @@ func setupVenueRoutes(rc RouteContext) {
 	// rather than the year picker (PSY-1769). A sibling static segment under the
 	// same parameterised parent, so it resolves exactly the way `years` does.
 	huma.Get(rc.API, "/venues/{venue_id}/shows/months", venueHandler.GetVenueShowMonthsHandler)
+	// The shows a venue alert for one day covers, for the venue page opened
+	// from that alert. Another static sibling of `years` under `/shows/`, so it
+	// resolves ahead of the `{year}` parameter below.
+	huma.Get(rc.API, "/venues/{venue_id}/shows/announced", venueHandler.GetVenueAnnouncedShowsHandler)
 	// PSY-1770: the year archive's existence probe. HEAD-only, like the
 	// `/entities/{entity_type}/{entity_id}/exists` family it belongs to — the
 	// status is the whole answer, so there is no body worth a GET.

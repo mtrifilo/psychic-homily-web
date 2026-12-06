@@ -30,6 +30,10 @@ export const venueEndpoints = {
   // can say what is behind it without that page's rows ever being fetched.
   SHOW_MONTHS: (venueIdOrSlug: string | number) =>
     `${API_BASE_URL}/venues/${venueIdOrSlug}/shows/months`,
+  // The shows a venue alert for one announcement day covers, which the venue
+  // page marks New when it is opened from that alert (`alertDay.ts`).
+  SHOWS_ANNOUNCED: (venueIdOrSlug: string | number, day: string) =>
+    `${API_BASE_URL}/venues/${venueIdOrSlug}/shows/announced?day=${encodeURIComponent(day)}`,
   GENRES: (venueIdOrSlug: string | number) => `${API_BASE_URL}/venues/${venueIdOrSlug}/genres`,
   // PSY-365: venue-rooted co-bill graph endpoint.
   BILL_NETWORK: (venueIdOrSlug: string | number) =>
@@ -222,6 +226,14 @@ export const venueQueryKeys = {
     timeFilter: VenueShowsTimeFilter,
   ) =>
     [...venueQueryKeys.shows(venueIdOrSlug), 'months', timeFilter] as const,
+  /**
+   * The shows a venue announced on one venue-local day (`YYYY-MM-DD`). Under
+   * the `shows()` prefix so any invalidation that clears the rows clears the
+   * marks with them. `'announced'` cannot collide with a `showsPage()` key:
+   * that slot only ever holds a `VenueShowsTimeFilter`.
+   */
+  showsAnnounced: (venueIdOrSlug: string | number, day: string) =>
+    [...venueQueryKeys.shows(venueIdOrSlug), 'announced', day] as const,
   genres: (venueIdOrSlug: string | number) => ['venues', 'genres', String(venueIdOrSlug)] as const,
   // PSY-365: bill-network cache is keyed by venue + active window so
   // toggling all/12m/year cycles through cache entries instead of refetching.

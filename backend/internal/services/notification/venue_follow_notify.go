@@ -655,7 +655,7 @@ func (s *NotificationFilterService) loadVenueAlertBatch(key venueAlertGroupKey) 
 	return &venueAlertBatch{
 		key:       key,
 		venueName: venue.Name,
-		venueURL:  entityURL(s.frontendURL, "venues", venue.Slug, venue.ID),
+		venueURL:  venueAlertDayURL(s.frontendURL, venue.Slug, venue.ID, key.AlertDay),
 		loc:       loc,
 		shows:     members,
 		resolved:  resolved,
@@ -1216,4 +1216,23 @@ func entityURL(frontendURL, segment string, slug *string, id uint) string {
 		return fmt.Sprintf("%s/%s/%s", frontendURL, segment, *slug)
 	}
 	return fmt.Sprintf("%s/%s/%d", frontendURL, segment, id)
+}
+
+// venueAlertDayFragmentPrefix starts the fragment that names a venue alert's
+// day on a link to the venue page, after its `#`. The venue page parses the
+// same spelling (`VENUE_ALERT_DAY_FRAGMENT_PREFIX` in
+// frontend/features/venues/alertDay.ts, whose test parses the inbox address
+// TestVenueAlert_InboxRowNamesTheVenueAndItsShows asserts), so the two change
+// together.
+const venueAlertDayFragmentPrefix = "added-"
+
+// venueAlertDayURL is the venue page link every venue-alert surface uses: the
+// inbox row's venue name, its over-cap last line, and the email's "View venue"
+// button. The fragment carries the alert's day (YYYY-MM-DD, venue-local), so
+// the page can mark the shows announced that day.
+//
+// A fragment, not a query parameter: it never reaches the server, so the page's
+// request, its cache entry and its canonical URL are the bare venue URL's.
+func venueAlertDayURL(frontendURL string, slug *string, venueID uint, alertDay string) string {
+	return entityURL(frontendURL, "venues", slug, venueID) + "#" + venueAlertDayFragmentPrefix + alertDay
 }

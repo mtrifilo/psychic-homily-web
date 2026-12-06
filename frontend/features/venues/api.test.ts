@@ -125,6 +125,15 @@ describe('venueQueryKeys', () => {
     expect(months).not.toEqual(venueQueryKeys.showYears(42, 'past'))
   })
 
+  it('nests the announced shows under the shows() prefix, one entry per day', () => {
+    // The marks must clear with the rows they mark.
+    const prefix = venueQueryKeys.shows(42)
+    const announced = venueQueryKeys.showsAnnounced(42, '2026-11-19')
+    expect(announced.slice(0, prefix.length)).toEqual([...prefix])
+    expect(announced[prefix.length]).toBe('announced')
+    expect(announced).not.toEqual(venueQueryKeys.showsAnnounced(42, '2026-11-20'))
+  })
+
   it('gives differently-parameterized shows requests distinct keys', () => {
     const base = { timeFilter: 'upcoming' } as const
     const venuePage = venueQueryKeys.showsPage(42, { ...base, limit: 50 })
