@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { Activity } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -256,6 +256,33 @@ describe('NotificationInboxPage', () => {
         screen.getByRole('button', { name: 'Show unread notifications first' })
       )
       expect(scrollIntoView).toHaveBeenCalledTimes(1)
+    })
+
+    it('brings the alert to the reader again on a later visit, after the page was kept hidden', async () => {
+      const scrollIntoView = vi.mocked(Element.prototype.scrollIntoView)
+      scrollIntoView.mockClear()
+      window.history.replaceState(null, '', '/notifications#notification-9')
+      mockData([venueAlert(9, 11)], 1)
+      const user = userEvent.setup()
+      const page = (mode: 'visible' | 'hidden') => (
+        <Activity mode={mode}>
+          <NotificationInboxPage />
+        </Activity>
+      )
+      const { rerender } = render(page('visible'))
+      expect(scrollIntoView).toHaveBeenCalledTimes(1)
+      await user.click(controlFor('Venue 9'))
+      expect(controlFor('Venue 9')).toHaveAttribute('aria-expanded', 'false')
+
+      // Next keeps the page mounted but hidden while the reader is elsewhere.
+      rerender(page('hidden'))
+      rerender(page('visible'))
+
+      expect(scrollIntoView).toHaveBeenCalledTimes(2)
+      expect(controlFor('Venue 9')).toHaveAttribute('aria-expanded', 'true')
+      expect(document.activeElement).toBe(
+        screen.getByRole('link', { name: 'Venue 9' }).closest('li')
+      )
     })
 
     it('renders as it would without the link when the alert is not among the loaded rows', () => {

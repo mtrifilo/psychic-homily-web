@@ -505,6 +505,10 @@ function VenueShowAlertRow({
   // Null until the reader uses the control; until then the arrival row is open.
   const [toggled, setToggled] = useState<boolean | null>(null)
   const expanded = toggled ?? arrival
+  // The reader's choice lasts one visit, like the rest of the row's state on
+  // a page that unmounts. A page Next keeps hidden between visits runs this
+  // cleanup instead, so a later arrival at this row opens its list again.
+  useEffect(() => () => setToggled(null), [])
 
   // Keyed on `arrival` as well as `reveal`: on a client navigation the row
   // can mount before the address bar carries the fragment, and becomes the

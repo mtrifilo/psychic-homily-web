@@ -28,7 +28,7 @@
  * the server, so the server render is the same with or without it.
  */
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { useAuthRouteGuard } from '@/lib/hooks/common/useAuthRouteGuard'
 import { useUrlHash } from '@/lib/hooks/common/useUrlHash'
@@ -67,6 +67,11 @@ export default function NotificationInboxPage() {
   const [revealedArrivalId, setRevealedArrivalId] = useState<number | null>(null)
   const revealArrival = arrivalEntryId !== revealedArrivalId
   const handleArrivalRevealed = () => setRevealedArrivalId(arrivalEntryId)
+  // The record lasts one visit. Next keeps a page it navigates away from
+  // mounted but hidden (the back/forward cache of `cacheComponents`), so this
+  // state outlives the visit; hiding runs effect cleanups, and forgetting the
+  // id there makes the next link to the same row an arrival again.
+  useEffect(() => () => setRevealedArrivalId(null), [])
 
   const unreadCount = data?.unread_count ?? 0
   const entries = data?.notifications ?? []

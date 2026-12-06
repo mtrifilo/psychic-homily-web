@@ -606,7 +606,12 @@ describe('NotificationList: venue alert show list', () => {
     const onArrivalRevealed = vi.fn()
     const entries = [listedVenueAlert(11)]
     const { rerender } = render(
-      <NotificationList entries={entries} variant="page" arrivalEntryId={null} />
+      <NotificationList
+        entries={entries}
+        variant="page"
+        arrivalEntryId={null}
+        onArrivalRevealed={onArrivalRevealed}
+      />
     )
     expect(control()).toHaveAttribute('aria-expanded', 'false')
     expect(scrollIntoView).not.toHaveBeenCalled()
