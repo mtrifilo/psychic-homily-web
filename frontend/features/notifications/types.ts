@@ -55,14 +55,22 @@ export interface NotificationLogEntry {
   // (YYYY-MM-DD) and is part of the row's identity, not a timestamp about it.
   //
   // `alert_show_count` is the batch's FULL size; `alert_show_summary` is a
-  // server-capped preview that ends in "and N more" when it is shorter. The
-  // server resolves both at read time, which is why a row can grow after it was
-  // delivered.
+  // server-capped preview that ends in "and N more" when it is shorter.
+  // `alert_shows` is the same counted set, soonest first, cut by the server to
+  // its first entries, so `alert_show_count - alert_shows.length` is how many
+  // went unlisted. A backend that predates the list omits it, and the row then
+  // falls back to the summary. The server resolves all of them at read time,
+  // which is why a row can grow after it was delivered.
+  //
+  // `alert_show_timezone` is the zone the row's show dates read in (the venue's
+  // clock), omitted when the server does not know one.
   alert_bucket?: string
   alert_venue_name?: string
   alert_venue_url?: string
   alert_show_count?: number
   alert_show_summary?: string
+  alert_shows?: AlertShowItem[] | null
+  alert_show_timezone?: string
   // Artist release-digest enrichment. entity_id holds the reader's own user id:
   // the row is coalesced over every release by every artist they follow in one
   // UTC week, and `alert_bucket` is that week's Monday. Resolved at read time,
@@ -74,6 +82,16 @@ export interface NotificationLogEntry {
   alert_release_artist_count?: number
   alert_release_artists?: string
   alert_release_url?: string
+}
+
+/** One show in a venue alert's list (backend `contracts.AlertShowItem`). */
+export interface AlertShowItem {
+  id: number
+  title: string
+  event_date: string
+  /** Absolute from the server; same-origin relative after
+   *  `normalizeNotificationDeepLinks`. */
+  url: string
 }
 
 /** GET /me/notifications response shape */
@@ -219,6 +237,45 @@ export function releaseDigestVerb(releaseCount: number | undefined): string {
     : 'added releases last week'
 }
 
+const NOTIFICATION_ARRIVAL_FRAGMENT = '#notification-'
+
+/**
+ * Where a surface outside the inbox sends a reader to see ONE inbox row: the
+ * Notifications page, with the row named in the URL fragment. A fragment,
+ * not a query parameter, because the browser never sends it to the server, so
+ * the page's server render cannot depend on it; the page reads it on the
+ * client, where its rows load.
+ */
+export function notificationArrivalHref(notificationId: number): string {
+  return `/notifications${NOTIFICATION_ARRIVAL_FRAGMENT}${notificationId}`
+}
+
+/**
+ * The row id a `notificationArrivalHref` fragment names, or null for any other
+ * fragment (including none).
+ */
+export function arrivalNotificationId(hash: string): number | null {
+  if (!hash.startsWith(NOTIFICATION_ARRIVAL_FRAGMENT)) return null
+  const digits = hash.slice(NOTIFICATION_ARRIVAL_FRAGMENT.length)
+  if (!/^\d+$/.test(digits)) return null
+  const id = Number(digits)
+  return Number.isSafeInteger(id) ? id : null
+}
+
+function normalizeAlertShows(
+  shows: AlertShowItem[] | null | undefined
+): AlertShowItem[] | null | undefined {
+  if (!shows) return shows
+  let changed = false
+  const normalized = shows.map(show => {
+    const url = show.url ? toRelativeIfSameOrigin(show.url) : show.url
+    if (url === show.url) return show
+    changed = true
+    return { ...show, url }
+  })
+  return changed ? normalized : shows
+}
+
 /** Normalize one log entry's deep links for client-side navigation. */
 export function normalizeNotificationDeepLinks(
   entry: NotificationLogEntry
@@ -238,12 +295,14 @@ export function normalizeNotificationDeepLinks(
   const alert_release_url = entry.alert_release_url
     ? toRelativeIfSameOrigin(entry.alert_release_url)
     : entry.alert_release_url
+  const alert_shows = normalizeAlertShows(entry.alert_shows)
   if (
     comment_url === entry.comment_url &&
     request_url === entry.request_url &&
     alert_show_url === entry.alert_show_url &&
     alert_venue_url === entry.alert_venue_url &&
-    alert_release_url === entry.alert_release_url
+    alert_release_url === entry.alert_release_url &&
+    alert_shows === entry.alert_shows
   ) {
     return entry
   }
@@ -254,6 +313,7 @@ export function normalizeNotificationDeepLinks(
     alert_show_url,
     alert_venue_url,
     alert_release_url,
+    alert_shows,
   }
 }
 

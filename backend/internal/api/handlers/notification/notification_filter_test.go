@@ -5,9 +5,11 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"testing"
+	"time"
 
 	"psychic-homily-backend/internal/api/handlers/shared/testhelpers"
 	apperrors "psychic-homily-backend/internal/errors"
@@ -389,6 +391,66 @@ func TestGetNotificationsHandler_TypesNarrowsListButNotUnreadCount(t *testing.T)
 	if resp.Body.UnreadCount != 11 || unreadCalls != 1 {
 		t.Errorf("unread_count = %d after %d call(s), want the unfiltered 11 from one call",
 			resp.Body.UnreadCount, unreadCalls)
+	}
+}
+
+// The venue alert's show list reaches the wire under the name the frontend
+// reads, beside the summary a client that predates the list still renders.
+func TestGetNotificationsHandler_VenueAlertCarriesItsShowListAndSummary(t *testing.T) {
+	eventDate := time.Date(2027, 1, 28, 3, 0, 0, 0, time.UTC)
+	mock := &testhelpers.MockNotificationFilterService{
+		GetUserNotificationsFn: func(_ contracts.ShowViewer, _, _ int, _ ...string) ([]contracts.NotificationLogEntry, error) {
+			return []contracts.NotificationLogEntry{{
+				ID: 7, EntityType: "venue_show_alert", EntityID: 3, Channel: "in_app",
+				AlertShowCount:   1,
+				AlertShowSummary: "Wed Jan 27 Oneida",
+				AlertShows: []contracts.AlertShowItem{{
+					ID: 42, Title: "Oneida", EventDate: eventDate,
+					URL: "https://psychichomily.com/shows/oneida",
+				}},
+			}}, nil
+		},
+		GetUnreadCountFn: func(_ contracts.ShowViewer) (int64, error) { return 1, nil },
+	}
+	h := NewNotificationFilterHandler(mock, "test-secret")
+	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
+
+	resp, err := h.GetNotificationsHandler(ctx, &GetNotificationsRequest{Limit: 20})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	raw, err := json.Marshal(resp.Body)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var wire struct {
+		Notifications []struct {
+			AlertShowSummary string `json:"alert_show_summary"`
+			AlertShows       []struct {
+				ID        uint      `json:"id"`
+				Title     string    `json:"title"`
+				EventDate time.Time `json:"event_date"`
+				URL       string    `json:"url"`
+			} `json:"alert_shows"`
+		} `json:"notifications"`
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(wire.Notifications) != 1 {
+		t.Fatalf("expected 1 notification, got %d", len(wire.Notifications))
+	}
+	n := wire.Notifications[0]
+	if n.AlertShowSummary != "Wed Jan 27 Oneida" {
+		t.Errorf("alert_show_summary = %q, want it kept beside the list", n.AlertShowSummary)
+	}
+	if len(n.AlertShows) != 1 {
+		t.Fatalf("alert_shows has %d entries, want 1", len(n.AlertShows))
+	}
+	got := n.AlertShows[0]
+	if got.ID != 42 || got.Title != "Oneida" || !got.EventDate.Equal(eventDate) ||
+		got.URL != "https://psychichomily.com/shows/oneida" {
+		t.Errorf("alert_shows[0] = %+v", got)
 	}
 }
 

@@ -10,13 +10,17 @@
 
 import { formatRelativeTime } from '@/lib/formatRelativeTime'
 import { resolveShowTimezone } from '@/lib/utils/formatters'
-import { formatInTimezone } from '@/lib/utils/timeUtils'
+import {
+  formatMonthDayInTimezone,
+  formatWeekdayMonthDayInTimezone,
+} from '@/lib/utils/timeUtils'
 import type { components } from '@/types/api'
 import {
   ALERT_ROW_FALLBACK,
   isArtistReleaseDigestNotification,
   isArtistShowAlertNotification,
   isVenueShowAlertNotification,
+  notificationArrivalHref,
   releaseDigestVerb,
   toAppPath,
 } from './types'
@@ -32,22 +36,19 @@ export interface UpdateRowCopy {
   /** Date and recency. */
   detail: string
   href: string
-}
-
-/** "Fri Nov 20": weekday and month-day on the venue's clock. */
-function formatShowDay(iso: string, timezone: string): string {
-  const weekday = formatInTimezone(iso, timezone, { weekday: 'short' })
-  return `${weekday} ${formatMonthDay(iso, timezone)}`
-}
-
-function formatMonthDay(iso: string, timezone: string): string {
-  return formatInTimezone(iso, timezone, { month: 'short', day: 'numeric' })
+  /**
+   * Whether following the line marks its notification read. False when the
+   * line opens the inbox AT that notification: the row is shown there to be
+   * read, and like any inbox row it is marked read only when the reader
+   * follows one of its links or uses its [mark read].
+   */
+  marksRead: boolean
 }
 
 /** "Nov 14 to Nov 22", or one day when the span is a single day. */
 function formatDaySpan(first: string, last: string, timezone: string): string {
-  const from = formatMonthDay(first, timezone)
-  const to = formatMonthDay(last, timezone)
+  const from = formatMonthDayInTimezone(first, timezone)
+  const to = formatMonthDayInTimezone(last, timezone)
   return from === to ? from : `${from} to ${to}`
 }
 
@@ -85,10 +86,11 @@ export function describeLibraryUpdate(
       ]),
       detail: joinParts([
         entry.alert_show_event_date &&
-          formatShowDay(entry.alert_show_event_date, timezone),
+          formatWeekdayMonthDayInTimezone(entry.alert_show_event_date, timezone),
         `announced ${ago}`,
       ]),
       href: toAppPath(entry.alert_show_url || ALERT_ROW_FALLBACK.showHref),
+      marksRead: true,
     }
   }
 
@@ -96,6 +98,11 @@ export function describeLibraryUpdate(
     // FULL batch size from the server. Absent when every member has since been
     // pulled, and then the label states no count rather than an invented one.
     const count = entry.alert_show_count
+    // A one-show alert has a single destination, that show. Any other alert
+    // opens the inbox at its row, where its shows are listed; so does a
+    // one-show alert from a backend that sends no list, since its show's
+    // address is then unknown.
+    const onlyShowUrl = count === 1 ? entry.alert_shows?.[0]?.url : undefined
     return {
       label: !count ? 'New shows' : count === 1 ? '1 show' : `${count} shows`,
       title: joinParts([
@@ -112,7 +119,10 @@ export function describeLibraryUpdate(
           ),
         ago,
       ]),
-      href: toAppPath(entry.alert_venue_url || ALERT_ROW_FALLBACK.venueHref),
+      href: onlyShowUrl
+        ? toAppPath(onlyShowUrl)
+        : notificationArrivalHref(entry.id),
+      marksRead: Boolean(onlyShowUrl),
     }
   }
 
@@ -127,6 +137,7 @@ export function describeLibraryUpdate(
       title: entry.alert_release_artists || ALERT_ROW_FALLBACK.releaseSubject,
       detail: joinParts([releaseDigestVerb(count), ago]),
       href: toAppPath(entry.alert_release_url || ALERT_ROW_FALLBACK.releaseHref),
+      marksRead: true,
     }
   }
 

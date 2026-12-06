@@ -16,6 +16,8 @@ import {
   getFilterSummary,
   toRelativeIfSameOrigin,
   normalizeNotificationDeepLinks,
+  arrivalNotificationId,
+  notificationArrivalHref,
   type NotificationLogEntry,
   type NotificationFilter,
 } from './types'
@@ -270,6 +272,62 @@ describe('normalizeNotificationDeepLinks', () => {
     })
     expect(normalizeNotificationDeepLinks(untouched)).toBe(untouched)
   })
+
+  // Each listed show is its own link, so each needs the same treatment as the
+  // row's other alert URLs or that click cancels its own mark-read.
+  it('makes every same-origin show URL in a venue alert list relative', () => {
+    const entry = logEntry({
+      entity_type: 'venue_show_alert',
+      alert_shows: [
+        {
+          id: 1,
+          title: 'Oneida',
+          event_date: '2027-01-28T03:00:00Z',
+          url: `${window.location.origin}/shows/oneida`,
+        },
+        {
+          id: 2,
+          title: 'Elsewhere',
+          event_date: '2027-01-29T03:00:00Z',
+          url: 'https://example.com/shows/elsewhere',
+        },
+      ],
+    })
+    const shows = normalizeNotificationDeepLinks(entry).alert_shows
+    expect(shows?.map(s => s.url)).toEqual([
+      '/shows/oneida',
+      'https://example.com/shows/elsewhere',
+    ])
+    // The entry it was given is left as it was.
+    expect(entry.alert_shows?.[0].url).toBe(`${window.location.origin}/shows/oneida`)
+  })
+
+  it('returns the same entry when no listed show URL needs rewriting', () => {
+    const untouched = logEntry({
+      entity_type: 'venue_show_alert',
+      alert_shows: [
+        { id: 1, title: 'Oneida', event_date: '2027-01-28T03:00:00Z', url: '/shows/oneida' },
+      ],
+    })
+    expect(normalizeNotificationDeepLinks(untouched)).toBe(untouched)
+  })
+})
+
+describe('notification arrival links', () => {
+  it('names the row in a fragment of the Notifications page', () => {
+    expect(notificationArrivalHref(42)).toBe('/notifications#notification-42')
+  })
+
+  it('reads the row back from that fragment', () => {
+    expect(arrivalNotificationId(new URL(notificationArrivalHref(42), 'https://x.test').hash)).toBe(42)
+  })
+
+  it.each(['', '#', '#notification-', '#notification-4x', '#comment-42', '#notification-1e3'])(
+    'reads no row from %j',
+    hash => {
+      expect(arrivalNotificationId(hash)).toBeNull()
+    }
+  )
 })
 
 describe('formatTimeAgo', () => {

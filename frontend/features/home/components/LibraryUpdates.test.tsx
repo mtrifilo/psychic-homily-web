@@ -144,7 +144,8 @@ describe('LibraryUpdates', () => {
     expect(within(artist).getByText('Unread')).toBeInTheDocument()
 
     const venue = within(rows[1]).getByRole('link')
-    expect(venue).toHaveAttribute('href', '/venues/walter-studios')
+    // Several shows: the inbox at this alert, where they are listed.
+    expect(venue).toHaveAttribute('href', '/notifications#notification-2')
     expect(venue).toHaveTextContent('3 shows')
     expect(venue).toHaveTextContent('Walter Studios · new shows')
     expect(venue).toHaveTextContent('Nov 14 to Nov 22 · 4d ago')
@@ -190,6 +191,46 @@ describe('LibraryUpdates', () => {
         apiRequest.mock.calls.filter(([url]) => url.includes('/me/notifications?'))
       ).toHaveLength(2)
     )
+  })
+
+  // The board's arrival state shows the alert still unread: the line opens the
+  // inbox AT that row, to be read there.
+  it('sends no mark-read for an unread venue alert that opens the inbox at its row', async () => {
+    const user = userEvent.setup()
+    notifications = [{ ...VENUE_READ, read_at: undefined }]
+    renderWithProviders(<LibraryUpdates />)
+
+    const link = within(await screen.findByRole('listitem')).getByRole('link')
+    expect(link).toHaveAttribute('href', '/notifications#notification-2')
+    await user.click(link)
+
+    expect(markReadCalls()).toHaveLength(0)
+  })
+
+  it("links a one-show venue alert to that show and marks it read", async () => {
+    const user = userEvent.setup()
+    notifications = [
+      {
+        ...VENUE_READ,
+        read_at: undefined,
+        alert_show_count: 1,
+        alert_shows: [
+          {
+            id: 9,
+            title: 'Oneida',
+            event_date: '2026-11-15T03:00:00Z',
+            url: 'https://www.psychichomily.com/shows/oneida',
+          },
+        ],
+      },
+    ]
+    renderWithProviders(<LibraryUpdates />)
+
+    const link = within(await screen.findByRole('listitem')).getByRole('link')
+    expect(link).toHaveAttribute('href', '/shows/oneida')
+    await user.click(link)
+
+    await waitFor(() => expect(markReadCalls()).toHaveLength(1))
   })
 
   it('sends no mark-read for a row that is already read', async () => {

@@ -7,5 +7,6 @@ export {
   NotificationList,
   EarlierDivider,
   partitionNotificationsByRead,
+  useShowListChoices,
 } from './NotificationList'
 export { NoNotificationsYet } from './NoNotificationsYet'

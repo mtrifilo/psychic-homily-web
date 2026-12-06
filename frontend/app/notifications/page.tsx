@@ -12,27 +12,38 @@
  * every surface that only wants the COUNT must stay on.
  *
  * Mark-read policy (PSY-1513, reverses PSY-1018's view-clears-count):
- * mounting this page marks NOTHING read. A row is marked read when
- * clicked (or via its [mark read] affordance); the explicit [Catch up]
+ * mounting this page marks NOTHING read. A row is marked read when the
+ * reader follows a link in it or uses its [mark read] affordance; a venue
+ * alert's list control marks nothing read. The explicit [Catch up]
  * affordance clears everything via the mark-all endpoint.
  *
  * Layout per Figma 1132:12 States A (light) / E (dark): unread-first
  * workbench with an [unread]/[all] view toggle. The default unread view
  * shows unread rows in a card followed by a dimmed "EARLIER" section of
  * already-read rows; [all] shows the interleaved history.
+ *
+ * Arrival (Figma 2349:1895): a URL fragment built by `notificationArrivalHref`
+ * names one venue alert row. If that row is among the rows loaded here, it
+ * opens its show list and, once per arrival, scrolls into view and takes
+ * focus. If it is not, the page asks once for fresh rows and otherwise
+ * renders as it would without the fragment. The fragment never reaches the
+ * server, so the server render is the same with or without it.
  */
 
-import { useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { useAuthRouteGuard } from '@/lib/hooks/common/useAuthRouteGuard'
+import { useUrlHash } from '@/lib/hooks/common/useUrlHash'
 import { cn } from '@/lib/utils'
 import { BracketLink } from '@/components/shared/BracketLink'
 import {
+  arrivalNotificationId,
   EarlierDivider,
   NoNotificationsYet,
   NotificationList,
   partitionNotificationsByRead,
   useMarkNotificationsRead,
+  useShowListChoices,
   useUserNotifications,
 } from '@/features/notifications'
 import type { NotificationLogEntry } from '@/features/notifications'
@@ -40,15 +51,95 @@ import { InlineErrorBanner } from '@/components/shared/InlineErrorBanner'
 
 type InboxView = 'unread' | 'all'
 
+// `overflow-clip`, not `overflow-hidden`: both clip the rows to the rounded
+// corners, but `hidden` makes the card a scroll container, and scrolling the
+// arrival row into view then spends its scroll margin inside the card and
+// leaves the row's first line under the sticky top bar.
+const INBOX_CARD_CLASS = 'overflow-clip rounded-lg border border-border/50 bg-card'
+
+// The Navigation API gives each history entry a key that stays the same when
+// the reader leaves the entry and comes back to it. Where the browser has no
+// such API, every entry reads as this one. The DOM typings in use describe
+// the entry but not `window.navigation`.
+const UNNAMED_HISTORY_ENTRY = ''
+type WindowWithNavigation = Window & {
+  navigation?: { currentEntry: NavigationHistoryEntry | null }
+}
+const currentHistoryEntryKey = (): string =>
+  (window as WindowWithNavigation).navigation?.currentEntry?.key ??
+  UNNAMED_HISTORY_ENTRY
+
 export default function NotificationInboxPage() {
   const gate = useAuthRouteGuard('redirect')
-  const { data, isLoading, isError, error } = useUserNotifications({ limit: 50 })
+  const { data, isLoading, isError, error, refetch } = useUserNotifications({
+    limit: 50,
+  })
   const markRead = useMarkNotificationsRead()
   const [view, setView] = useState<InboxView>('unread')
+  const arrivalEntryId = arrivalNotificationId(useUrlHash())
+  // Shared by every list on the page, so a row keeps its list open or closed
+  // when the view switches or when it is marked read and moves to the Earlier
+  // group. The router keeps this page mounted but hidden when the reader
+  // leaves, so the choices also last across a return.
+  const showListChoices = useShowListChoices()
+  const forgetShowListChoice = showListChoices.forget
+  // The arrival row scrolls into view and takes focus once per arrival. The
+  // fragment stays in the address bar, and the row's effect runs again when
+  // the row remounts and when the hidden page is shown again; none of those
+  // may pull the page and focus back. An arrival is told from a return by
+  // its history entry: following a link makes a new entry, back or forward
+  // returns to one already recorded here and leaves the page as the reader
+  // left it. Read and written only when a row's effect asks, so a ref.
+  const broughtArrivals = useRef(new Map<string, number>())
+  const claimArrivalReveal = useCallback(
+    (entryId: number) => {
+      // When a hidden page is shown again, a row's effect can run with the
+      // arrival of the page's last render. The address is already written by
+      // then, so it decides.
+      if (arrivalNotificationId(window.location.hash) !== entryId) return false
+      const historyEntry = currentHistoryEntryKey()
+      if (broughtArrivals.current.get(historyEntry) === entryId) return false
+      broughtArrivals.current.set(historyEntry, entryId)
+      // An arrival opens the list, whatever the reader chose before.
+      forgetShowListChoice(entryId)
+      return true
+    },
+    [forgetShowListChoice]
+  )
+  // An entry the browser cannot name is not recognised on return. Its record
+  // lasts only until the page is hidden or unmounts (both run effect
+  // cleanups), and every return to it counts as an arrival.
+  useEffect(() => {
+    const brought = broughtArrivals.current
+    return () => {
+      brought.delete(UNNAMED_HISTORY_ENTRY)
+    }
+  }, [])
 
   const unreadCount = data?.unread_count ?? 0
   const entries = data?.notifications ?? []
   const { unread, read } = partitionNotificationsByRead(entries)
+
+  // The link that names a row can be newer than the rows cached here: the
+  // surface it was followed from reads its own list, and following it marks
+  // nothing read, so nothing else refreshes this one. Ask for fresh rows, once
+  // per arrival, when the named row is not among them.
+  const arrivalRowMissing =
+    arrivalEntryId !== null &&
+    data != null &&
+    !entries.some(entry => entry.id === arrivalEntryId)
+  const refreshedForArrival = useRef<string | null>(null)
+  useEffect(() => {
+    if (!arrivalRowMissing) return
+    // As in `claimArrivalReveal`: shown again, the page can still hold the
+    // arrival of its last render, and the address decides.
+    if (arrivalNotificationId(window.location.hash) !== arrivalEntryId) return
+    const arrival = `${currentHistoryEntryKey()}#${arrivalEntryId}`
+    if (refreshedForArrival.current === arrival) return
+    refreshedForArrival.current = arrival
+    // Joins a fetch already under way instead of restarting it.
+    void refetch({ cancelRefetch: false })
+  }, [arrivalRowMissing, arrivalEntryId, refetch])
   // An empty loaded list means nothing has ever arrived, which is a different
   // empty state from everything-read (rows exist, none unread).
   const neverReceived = data != null && entries.length === 0
@@ -144,23 +235,29 @@ export default function NotificationInboxPage() {
       ) : neverReceived ? (
         <NoNotificationsYet variant="page" />
       ) : view === 'all' ? (
-        <div className="overflow-hidden rounded-lg border border-border/50 bg-card">
+        <div className={INBOX_CARD_CLASS}>
           <NotificationList
             entries={entries}
             variant="page"
             onItemClick={handleMarkRowRead}
             onMarkRead={handleMarkRowRead}
+            arrivalEntryId={arrivalEntryId}
+            showListChoices={showListChoices}
+            claimArrivalReveal={claimArrivalReveal}
           />
         </div>
       ) : (
         <>
           {unread.length > 0 ? (
-            <div className="overflow-hidden rounded-lg border border-border/50 bg-card">
+            <div className={INBOX_CARD_CLASS}>
               <NotificationList
                 entries={unread}
                 variant="page"
                 onItemClick={handleMarkRowRead}
                 onMarkRead={handleMarkRowRead}
+                arrivalEntryId={arrivalEntryId}
+                showListChoices={showListChoices}
+                claimArrivalReveal={claimArrivalReveal}
               />
             </div>
           ) : (
@@ -171,12 +268,15 @@ export default function NotificationInboxPage() {
           {read.length > 0 && (
             <>
               <EarlierDivider className="mb-2 mt-6" />
-              <div className="overflow-hidden rounded-lg border border-border/50 bg-card">
+              <div className={INBOX_CARD_CLASS}>
                 <NotificationList
                   entries={read}
                   variant="page"
                   onItemClick={handleMarkRowRead}
                   dimmed
+                  arrivalEntryId={arrivalEntryId}
+                  showListChoices={showListChoices}
+                  claimArrivalReveal={claimArrivalReveal}
                 />
               </div>
             </>

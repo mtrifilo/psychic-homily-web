@@ -419,6 +419,31 @@ export function formatDateInTimezone(
 }
 
 /**
+ * Format date as "Dec 1" in specified timezone
+ */
+export function formatMonthDayInTimezone(
+  utcDateString: string,
+  timezone: string
+): string {
+  return formatInTimezone(utcDateString, timezone, {
+    month: 'short',
+    day: 'numeric',
+  })
+}
+
+/**
+ * Format date as "Mon Dec 1" in specified timezone (no comma). Notification
+ * rows print show dates this way on every surface.
+ */
+export function formatWeekdayMonthDayInTimezone(
+  utcDateString: string,
+  timezone: string
+): string {
+  const weekday = formatInTimezone(utcDateString, timezone, { weekday: 'short' })
+  return `${weekday} ${formatMonthDayInTimezone(utcDateString, timezone)}`
+}
+
+/**
  * Format date as "Sat Apr 5, 2025" in specified timezone (includes year)
  */
 export function formatDateWithYearInTimezone(
