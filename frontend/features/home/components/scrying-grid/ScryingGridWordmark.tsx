@@ -30,7 +30,6 @@ import { useReducedMotion } from '@/lib/hooks/common/useReducedMotion'
 import { cn } from '@/lib/utils'
 import {
   createRigField,
-  REST_BRIGHTNESS,
   resolveRigTuning,
   restRigField,
   RIG_TUNED_BOX_HEIGHT,
@@ -46,13 +45,15 @@ import {
 } from './rigField'
 import { buildRigSprites, drawRig, type RigSprites } from './rigRender'
 import {
+  HOT,
   isWordmarkFontReady,
   loadWordmarkFont,
   readWordmarkColors,
   resolveFontFamily,
   rgba,
+  REST_BRIGHTNESS,
   sampleWordmark,
-  type RGB,
+  smoothstep,
 } from './sampleWordmark'
 import { WORDMARK_PRESETS, type WordmarkPresetName } from './wordmarkPresets'
 
@@ -87,10 +88,10 @@ export const SETTLE_RELEASE_MS = 1000
  *  only ever brightens: a fade, never a flash (WCAG 2.3.1; the nameplate is
  *  over the flash-area threshold). */
 const INTRO_FLOOR = 0.12
-/** sessionStorage: present once a `settle` intro has started in this tab.
- *  Every settle mark shares it (the bar mark and the nameplate are one mark
- *  at two breakpoints), so later client-side arrivals paint the resting frame
- *  at once. */
+/** sessionStorage: present once a `settle` intro or a `rig` chase has
+ *  started in this tab. Every settle and rig mark shares it (the bar mark and
+ *  the nameplate are one mark at two breakpoints), so later client-side
+ *  arrivals paint the resting frame at once. */
 export const SETTLE_INTRO_PLAYED_KEY = 'ph-wordmark-intro-played'
 
 function settleIntroPlayed(): boolean {
@@ -109,8 +110,8 @@ function recordSettleIntroPlayed(): void {
   }
 }
 
-/** Lets the next `settle` field built in this tab play its intro (Hero Lab's
- *  replay control). */
+/** Lets the next `settle` or `rig` field built in this tab play its intro
+ *  (Hero Lab's replay control). */
 export function forgetSettleIntroPlayed(): void {
   try {
     window.sessionStorage.removeItem(SETTLE_INTRO_PLAYED_KEY)
@@ -149,11 +150,6 @@ const PRESET_FALLBACK_CLASS =
 
 const HERO_FALLBACK_CLASS =
   'text-[clamp(3.25rem,12vw,10rem)] font-bold leading-[0.9] tracking-tight'
-
-function smoothstep(edge0: number, edge1: number, x: number): number {
-  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)))
-  return t * t * (3 - 2 * t)
-}
 
 interface Particle {
   hx: number
@@ -265,13 +261,15 @@ export function ScryingGridWordmark({
   // first run reads the current values.
   const pausedRef = useRef(paused)
   const tuningRef = useRef<RigTuning>(RIG_TUNING)
-  const rigControl = useRef<{
-    setPaused(paused: boolean): void
-    strikeNow(): void
-    readStats(): { cells: number; drawMs: number }
-  } | null>(null)
+  const rigControl = useRef<
+    (WordmarkRigHandle & { setPaused(paused: boolean): void; relayout(): void }) | null
+  >(null)
   useLayoutEffect(() => {
-    tuningRef.current = resolveRigTuning(rigTuning)
+    const next = resolveRigTuning(rigTuning)
+    // The canvas's top room is sized from the strike origin.
+    const roomChanged = next.strikeOriginAbove !== tuningRef.current.strikeOriginAbove
+    tuningRef.current = next
+    if (roomChanged) rigControl.current?.relayout()
   }, [rigTuning])
   useLayoutEffect(() => {
     pausedRef.current = paused
@@ -339,7 +337,6 @@ export function ScryingGridWordmark({
       queueMicrotask(() => {
         introMayStart.current = false
       })
-    const HOT: RGB = [255, 244, 224]
     // Pre-rendered grain tile to break gradient banding + add organic texture
     // (the trick behind the Vercel-style glow — noise composited over the pool).
     // Only the pool modes read it.
@@ -522,6 +519,21 @@ export function ScryingGridWordmark({
       }
     }
 
+    // The box's ink as points, device px; sets the pointer's reach to match.
+    const sampleInk = (w: number, h: number) => {
+      radius = layout ? h * PRESET_IGNITE_REACH : Math.min(w, h) * 0.3
+      return sampleWordmark(w, h, {
+        lines,
+        fontFamily,
+        gapDev: Math.round(gapFactor * dpr),
+        // Oversized: inset the wordmark so the pool has room to fully fade
+        // inside the canvas instead of getting sliced at the edge.
+        padScale: spotlight === 'oversized' ? 0.6 : 1,
+        fillInk: !!layout,
+        fontWeight,
+      })
+    }
+
     // 'no-box': the container has no size yet (display:none at this
     // breakpoint); the ResizeObserver builds the field once it has one.
     // 'empty': it has a size and the text sampled to nothing.
@@ -541,21 +553,11 @@ export function ScryingGridWordmark({
       canvas.height = h
       canvas.style.width = `${rect.width}px`
       canvas.style.height = `${rect.height}px`
-      radius = layout ? h * PRESET_IGNITE_REACH : Math.min(w, h) * 0.3
       if (bloomCanvas) {
         bloomCanvas.width = Math.max(1, Math.round(w / 3))
         bloomCanvas.height = Math.max(1, Math.round(h / 3))
       }
-      const points = sampleWordmark(w, h, {
-        lines,
-        fontFamily,
-        gapDev: Math.round(gapFactor * dpr),
-        // Oversized: inset the wordmark so the pool has room to fully fade
-        // inside the canvas instead of getting sliced at the edge.
-        padScale: spotlight === 'oversized' ? 0.6 : 1,
-        fillInk: !!layout,
-        fontWeight,
-      })
+      const points = sampleInk(w, h)
       if (points.length === 0) return 'empty'
       particles = points.map((p) => ({
         hx: p.x,
@@ -610,15 +612,7 @@ export function ScryingGridWordmark({
       // Only the room changed (the box moved in the viewport): the field
       // carries on in the resized canvas.
       if (!resample && boxUnchanged) return 'ready'
-      radius = layout ? h * PRESET_IGNITE_REACH : Math.min(w, h) * 0.3
-      const points = sampleWordmark(w, h, {
-        lines,
-        fontFamily,
-        gapDev: Math.round(gapFactor * dpr),
-        padScale: spotlight === 'oversized' ? 0.6 : 1,
-        fillInk: !!layout,
-        fontWeight,
-      })
+      const points = sampleInk(w, h)
       if (points.length === 0) return 'empty'
       field = createRigField({
         points,
@@ -761,18 +755,11 @@ export function ScryingGridWordmark({
       // later) or a field already shown, a rise from faint cells would read
       // as bright, then dim, then bright; that field starts on the resting
       // frame and leaves the session's intro unplayed.
-      if (settle && !reduced && mode === 'instant' && introMayStart.current && !settleIntroPlayed()) {
-        introElapsed = 0
-      }
       // The rig's chase follows the same rule and the same record.
-      if (
-        rig &&
-        field &&
-        !rigStill() &&
-        mode === 'instant' &&
-        introMayStart.current &&
-        !settleIntroPlayed()
-      ) {
+      const arrivalIntroDue =
+        !reduced && mode === 'instant' && introMayStart.current && !settleIntroPlayed()
+      if (settle && arrivalIntroDue) introElapsed = 0
+      if (rig && field && !rigStill() && arrivalIntroDue) {
         startChase(field)
         chaseUnrecorded = true
       }
@@ -880,6 +867,7 @@ export function ScryingGridWordmark({
             if (field && !rigStill()) strikeEither(field, tuningRef.current)
           },
           readStats: () => ({ cells: field?.cells.length ?? 0, drawMs }),
+          relayout: onResize,
         }
       : null
 

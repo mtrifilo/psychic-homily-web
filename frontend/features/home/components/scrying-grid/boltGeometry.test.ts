@@ -1,17 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { buildBoltPath, type BoltSegment } from './boltGeometry'
-
-/** A small seeded generator, so a shape can be built twice. */
-function seeded(seed: number): () => number {
-  let a = seed >>> 0
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0
-    let t = a
-    t = Math.imul(t ^ (t >>> 15), t | 1)
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
+import { seededRandom } from '@/test/seededRandom'
 
 /** The hero's bolt geometry as it was written inside HeroLightning before
  *  the shared module, kept verbatim as the reference the hero must match. */
@@ -68,37 +57,37 @@ describe('buildBoltPath', () => {
       const oy = 300
       const angle = 2.2
       const len = 900
-      const expected = heroReference(ox, oy, angle, len, seeded(seed))
+      const expected = heroReference(ox, oy, angle, len, seededRandom(seed))
       const actual = buildBoltPath(
         ox,
         oy,
         ox + Math.cos(angle) * len,
         oy + Math.sin(angle) * len,
         { amp: len * 0.16 },
-        seeded(seed),
+        seededRandom(seed),
       )
       expect(actual).toEqual(expected)
     }
   })
 
   it('leaves the random sequence where the hero left it, so its life and growth draws are unchanged', () => {
-    const reference = seeded(11)
+    const reference = seededRandom(11)
     heroReference(0, 0, 1, 500, reference)
-    const shared = seeded(11)
+    const shared = seededRandom(11)
     buildBoltPath(0, 0, Math.cos(1) * 500, Math.sin(1) * 500, { amp: 80 }, shared)
     expect(shared()).toBe(reference())
   })
 
   it('is a straight, unforked path of 64 segments with no displacement and no forks', () => {
-    const { segments, maxDist } = buildBoltPath(0, 50, 400, 50, { amp: 0, forkChance: 0 }, seeded(3))
+    const { segments, maxDist } = buildBoltPath(0, 50, 400, 50, { amp: 0, forkChance: 0 }, seededRandom(3))
     expect(segments).toHaveLength(64)
     expect(segments.every(s => s.gen === 0 && s.ay === 50 && s.by === 50)).toBe(true)
     expect(maxDist).toBe(400)
   })
 
   it('scales fork length by forkLength', () => {
-    const full = buildBoltPath(0, 0, 300, 0, { forkChance: 2 }, seeded(5))
-    const half = buildBoltPath(0, 0, 300, 0, { forkChance: 2, forkLength: 0.5 }, seeded(5))
+    const full = buildBoltPath(0, 0, 300, 0, { forkChance: 2 }, seededRandom(5))
+    const half = buildBoltPath(0, 0, 300, 0, { forkChance: 2, forkLength: 0.5 }, seededRandom(5))
     const forkLengths = (segments: BoltSegment[]) =>
       segments.filter(s => s.gen > 0).map(s => Math.hypot(s.bx - s.ax, s.by - s.ay))
     const fullTotal = forkLengths(full.segments).reduce((a, b) => a + b, 0)

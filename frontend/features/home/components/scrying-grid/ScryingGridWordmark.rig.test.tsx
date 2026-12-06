@@ -7,6 +7,7 @@ import {
   ScryingGridWordmark,
   type WordmarkRigHandle,
 } from './ScryingGridWordmark'
+import type { RigTuning } from './rigField'
 import { WORDMARK_ONE_LINE } from './wordmarkPresets'
 
 // The literal query, not an import of it: a drifted query must fail here.
@@ -112,7 +113,11 @@ function setDocumentHidden(hidden: boolean) {
   })
 }
 
-function Rig(props: { paused?: boolean; rigRef?: Ref<WordmarkRigHandle> }) {
+function Rig(props: {
+  paused?: boolean
+  rigRef?: Ref<WordmarkRigHandle>
+  rigTuning?: Partial<RigTuning>
+}) {
   return (
     <ScryingGridWordmark
       preset="nameplate"
@@ -292,5 +297,15 @@ describe("ScryingGridWordmark motion='rig'", () => {
     expect(parseFloat(canvas.style.height)).toBeGreaterThan(100)
     expect(canvas).toHaveClass('pointer-events-none', 'max-w-none')
     clientWidth.mockRestore()
+  })
+
+  it('makes room above the box for a strike origin moved higher', () => {
+    const view = render(<Rig rigTuning={{ strikeOriginAbove: 40 }} />)
+    const canvas = view.container.querySelector('canvas')!
+    expect(parseFloat(canvas.style.top)).toBeGreaterThan(-200)
+
+    view.rerender(<Rig rigTuning={{ strikeOriginAbove: 200 }} />)
+    clock.advance(16)
+    expect(canvas.style.top).toBe('-200px')
   })
 })
