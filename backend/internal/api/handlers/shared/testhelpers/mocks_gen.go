@@ -4345,6 +4345,7 @@ type MockUserService struct {
 	SetHomeLayoutFn                       func(uint, *authm.HomeLayout) (*authm.HomeLayout, error)
 	ClearHomeLayoutFn                     func(uint) error
 	DismissFirstSaveHintFn                func(uint) (time.Time, error)
+	SetNameplatePreferencesFn             func(uint, authm.NameplatePreferencesUpdate) (authm.NameplatePreferences, error)
 	SetShowRemindersFn                    func(uint, bool) error
 	SetDefaultReplyPermissionFn           func(uint, string) error
 	SetNotifyOnCommentSubscriptionFn      func(uint, bool) error
@@ -4593,6 +4594,12 @@ func (m *MockUserService) DismissFirstSaveHint(userID uint) (time.Time, error) {
 		return m.DismissFirstSaveHintFn(userID)
 	}
 	return time.Time{}, nil
+}
+func (m *MockUserService) SetNameplatePreferences(userID uint, update authm.NameplatePreferencesUpdate) (authm.NameplatePreferences, error) {
+	if m.SetNameplatePreferencesFn != nil {
+		return m.SetNameplatePreferencesFn(userID, update)
+	}
+	return authm.NameplatePreferences{}, nil
 }
 func (m *MockUserService) SetShowReminders(userID uint, enabled bool) error {
 	if m.SetShowRemindersFn != nil {
