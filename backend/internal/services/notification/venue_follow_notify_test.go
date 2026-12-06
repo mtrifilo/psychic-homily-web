@@ -306,7 +306,6 @@ func TestFormatAlertBucket(t *testing.T) {
 	assert.Equal(t, "2026-08-24", formatAlertBucket(&west))
 }
 
-// TestBuildVenueShowAlertEmailHTML covers the digest's content and its escaping.
 // The venue alert's links name the venue by slug, by id when the slug is
 // absent or empty, and always end in the alert's day.
 func TestVenueAlertDayURL(t *testing.T) {
@@ -320,6 +319,7 @@ func TestVenueAlertDayURL(t *testing.T) {
 		venueAlertDayURL("https://example.com", nil, 7, "2026-11-19"))
 }
 
+// TestBuildVenueShowAlertEmailHTML covers the digest's content and its escaping.
 func TestBuildVenueShowAlertEmailHTML(t *testing.T) {
 	loc := utils.EventLocation(nil, "AZ")
 	batch := &venueAlertBatch{

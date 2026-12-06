@@ -6,7 +6,7 @@
  * TanStack Query hooks for fetching venue data from the API.
  */
 
-import { useQuery, keepPreviousData } from '@tanstack/react-query'
+import { useQuery, keepPreviousData, skipToken } from '@tanstack/react-query'
 import { apiRequest } from '@/lib/api'
 import { createNamedDetailHook } from '@/lib/hooks/factories'
 import { venueEndpoints, venueQueryKeys } from '@/features/venues/api'
@@ -389,12 +389,14 @@ export const useVenueShowMonths = (options: UseVenueShowMonthsOptions) => {
 export const useVenueAnnouncedShows = (venueId: number, day: string | null) =>
   useQuery({
     queryKey: venueQueryKeys.showsAnnounced(venueId, day ?? ''),
-    queryFn: (): Promise<VenueAnnouncedShowsResponse> =>
-      apiRequest<VenueAnnouncedShowsResponse>(
-        venueEndpoints.SHOWS_ANNOUNCED(venueId, day ?? ''),
-        { method: 'GET' }
-      ),
-    enabled: day !== null && venueId > 0,
+    queryFn:
+      day === null || venueId <= 0
+        ? skipToken
+        : () =>
+            apiRequest<VenueAnnouncedShowsResponse>(
+              venueEndpoints.SHOWS_ANNOUNCED(venueId, day),
+              { method: 'GET' }
+            ),
     staleTime: 5 * 60 * 1000, // 5 minutes, the same as the rows it marks
   })
 

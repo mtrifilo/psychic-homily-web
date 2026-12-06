@@ -244,7 +244,7 @@ export function VenueShowsTable({
                 saveData={
                   saveColumn ? batchedSaveFor(saveColumn.counts, show.id) : undefined
                 }
-                isNew={markedNew?.has(show.id) ?? false}
+                isNew={markedNew?.has(show.id)}
               />
             ))
           : groups.map((group, index) => (

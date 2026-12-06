@@ -1,18 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import {
-  VENUE_ALERT_DAY_FRAGMENT_PREFIX,
-  parseVenueAlertDay,
-  venueAlertCaption,
-} from './alertDay'
+import { parseVenueAlertDay, venueAlertCaption } from './alertDay'
 
 describe('parseVenueAlertDay', () => {
   it('reads the day an alert link carries', () => {
     expect(parseVenueAlertDay('#added-2026-11-19')).toBe('2026-11-19')
     expect(parseVenueAlertDay('#added-2028-02-29')).toBe('2028-02-29')
-  })
-
-  it('spells the prefix the backend appends', () => {
-    expect(VENUE_ALERT_DAY_FRAGMENT_PREFIX).toBe('#added-')
   })
 
   it.each([

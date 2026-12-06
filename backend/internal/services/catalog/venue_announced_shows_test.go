@@ -111,7 +111,6 @@ func (suite *VenueServiceIntegrationTestSuite) TestGetVenueAnnouncedShowIDs_NoBa
 
 	ids, err := suite.venueService.GetVenueAnnouncedShowIDs(venue.ID, alertDay("2026-11-19"))
 	suite.Require().NoError(err)
-	suite.NotNil(ids)
 	suite.Empty(ids)
 
 	ids, err = suite.venueService.GetVenueAnnouncedShowIDs(venue.ID+1000, alertDay("2026-11-19"))

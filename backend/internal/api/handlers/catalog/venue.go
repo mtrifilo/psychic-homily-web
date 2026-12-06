@@ -446,7 +446,7 @@ type GetVenueAnnouncedShowsResponse struct {
 // the shows a venue alert for that day covers, which the venue page marks New
 // when it is opened from the alert. Public and viewer-independent.
 func (h *VenueHandler) GetVenueAnnouncedShowsHandler(ctx context.Context, req *GetVenueAnnouncedShowsRequest) (*GetVenueAnnouncedShowsResponse, error) {
-	day, err := time.Parse(time.DateOnly, req.Day)
+	day, err := shared.ParseDate(req.Day)
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity("day must be a calendar date as YYYY-MM-DD")
 	}

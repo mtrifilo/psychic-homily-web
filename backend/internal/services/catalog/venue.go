@@ -1767,7 +1767,7 @@ func (s *VenueService) GetVenueAnnouncedShowIDs(venueID uint, alertDay time.Time
 		return nil, fmt.Errorf("database not initialized")
 	}
 
-	ids := []uint{}
+	var ids []uint
 	if err := s.db.Raw(`
 		SELECT b.show_id
 		FROM venue_show_alert_batch b

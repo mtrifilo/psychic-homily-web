@@ -1,8 +1,10 @@
+import { formatMonthDayInTimezone } from '@/lib/utils/timeUtils'
+
 /**
  * The venue alert's day, as a link from the alert carries it to the venue page.
  *
  * The backend appends `#added-YYYY-MM-DD` to every venue-alert link (the inbox
- * row and the email's "View venue" button); `venueAlertDayURL` in
+ * row and the email's "View venue" button); `venueAlertDayFragmentPrefix` in
  * backend/internal/services/notification/venue_follow_notify.go spells the
  * same prefix, so the two change together. A fragment never reaches the
  * server, so the page's request, its cache entry and its canonical URL stay
@@ -13,7 +15,7 @@
  * zones.
  */
 
-export const VENUE_ALERT_DAY_FRAGMENT_PREFIX = '#added-'
+const FRAGMENT_PREFIX = '#added-'
 
 const DAY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/
 
@@ -22,8 +24,8 @@ const DAY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/
  * that is not exactly `#added-` and a real calendar date.
  */
 export function parseVenueAlertDay(hash: string): string | null {
-  if (!hash.startsWith(VENUE_ALERT_DAY_FRAGMENT_PREFIX)) return null
-  const day = hash.slice(VENUE_ALERT_DAY_FRAGMENT_PREFIX.length)
+  if (!hash.startsWith(FRAGMENT_PREFIX)) return null
+  const day = hash.slice(FRAGMENT_PREFIX.length)
   const match = DAY_PATTERN.exec(day)
   if (!match) return null
   const [year, month, date] = match.slice(1).map(Number)
@@ -40,19 +42,14 @@ export function parseVenueAlertDay(hash: string): string | null {
   return day
 }
 
-const MONTH_DAY = new Intl.DateTimeFormat('en-US', {
-  month: 'short',
-  day: 'numeric',
-  timeZone: 'UTC',
-})
-
 /**
  * The caption above the Upcoming table naming how many of its rows are marked
  * New. `day` is a value `parseVenueAlertDay` returned; `count` is at least 1.
  */
 export function venueAlertCaption(count: number, day: string): string {
-  const [year, month, date] = day.split('-').map(Number)
-  const monthDay = MONTH_DAY.format(new Date(Date.UTC(year, month - 1, date)))
+  // A YYYY-MM-DD string parses as UTC midnight, so formatting it in UTC names
+  // the day as written.
+  const monthDay = formatMonthDayInTimezone(day, 'UTC')
   return count === 1
     ? `1 show added ${monthDay} is marked New.`
     : `${count} shows added ${monthDay} are marked New.`
