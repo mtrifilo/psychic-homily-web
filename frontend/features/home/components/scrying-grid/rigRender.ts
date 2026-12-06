@@ -5,13 +5,18 @@
  * additive glow sprite, a resting halo (blurred once, reused every frame)
  * sits under the cells, and bolts are an amber glow with a bright core.
  * Light: heat runs foreground to primary with no glow, and bolts are
- * terracotta "ink cracks", as the hero's bolt layer draws them.
+ * terracotta "ink cracks".
+ *
+ * Bolt strokes follow HeroLightning's recipe (gen weights, a glow and a core
+ * in dark, one crack stroke in light) but with the rig's own tuned weights
+ * and a fade-in capped at 140ms, so the two are tuned separately.
  *
  * All sizes are in canvas (device) px. The canvas is larger than the box so a
  * bolt is not cut off at the box edge; `offsetX`/`offsetY` place the box in it.
  */
 
-import { HOT, mix, REST_BRIGHTNESS, rgba, type RGB } from './sampleWordmark'
+import { mix, rgba, type RGB } from './sampleWordmark'
+import { HOT, REST_BRIGHTNESS } from './wordmarkLook'
 import {
   createRigCellLook,
   lookRigCell,
