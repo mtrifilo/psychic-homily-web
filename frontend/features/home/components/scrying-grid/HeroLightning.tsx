@@ -22,18 +22,11 @@
 
 import { useEffect, useRef } from 'react'
 import { useReducedMotion } from '@/lib/hooks/common/useReducedMotion'
+import { buildBoltPath, type BoltSegment } from './boltGeometry'
 import { mix, readWordmarkColors } from './sampleWordmark'
 
-interface Segment {
-  ax: number
-  ay: number
-  bx: number
-  by: number
-  gen: number
-}
-
 interface Bolt {
-  segments: Segment[]
+  segments: BoltSegment[]
   origin: { x: number; y: number }
   maxDist: number
   born: number
@@ -41,7 +34,6 @@ interface Bolt {
   growth: number
 }
 
-const SUBDIVISIONS = 6
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
 
 export function HeroLightning({ className }: { className?: string }) {
@@ -82,50 +74,20 @@ export function HeroLightning({ className }: { className?: string }) {
       canvas.style.height = `${rect.height}px`
     }
 
-    // Jitter-and-fork: midpoint-displace the main bolt while spawning branches
-    // that veer off and get subdivided (jagged) by later passes.
+    // A bolt from near the centre in a random direction. The geometry draws
+    // its randoms after these four and before life and growth.
     const makeBolt = (): Bolt => {
       const ox = w * (0.4 + Math.random() * 0.2)
       const oy = h * (0.32 + Math.random() * 0.36)
       const angle = Math.random() * Math.PI * 2
       const len = Math.max(w, h) * (0.45 + Math.random() * 0.4)
-      let segments: Segment[] = [
-        { ax: ox, ay: oy, bx: ox + Math.cos(angle) * len, by: oy + Math.sin(angle) * len, gen: 0 },
-      ]
-      let amp = len * 0.16
-      for (let pass = 0; pass < SUBDIVISIONS; pass++) {
-        const next: Segment[] = []
-        for (const s of segments) {
-          const dx = s.bx - s.ax
-          const dy = s.by - s.ay
-          const nlen = Math.hypot(dx, dy) || 1
-          const mx = (s.ax + s.bx) / 2
-          const my = (s.ay + s.by) / 2
-          const off = (Math.random() - 0.5) * amp * (s.gen === 0 ? 1 : 0.6)
-          const jx = mx + (-dy / nlen) * off
-          const jy = my + (dx / nlen) * off
-          next.push({ ax: s.ax, ay: s.ay, bx: jx, by: jy, gen: s.gen })
-          next.push({ ax: jx, ay: jy, bx: s.bx, by: s.by, gen: s.gen })
-          // Fork: only in early-mid passes so the branch still gets jagged.
-          const forkChance = s.gen === 0 ? 0.5 : s.gen === 1 ? 0.28 : 0
-          if (pass >= 1 && pass <= 3 && Math.random() < forkChance) {
-            const branchAngle =
-              Math.atan2(dy, dx) + (Math.random() < 0.5 ? -1 : 1) * (0.3 + Math.random() * 0.5)
-            const flen = nlen * (0.6 + Math.random() * 0.5)
-            next.push({
-              ax: jx,
-              ay: jy,
-              bx: jx + Math.cos(branchAngle) * flen,
-              by: jy + Math.sin(branchAngle) * flen,
-              gen: s.gen + 1,
-            })
-          }
-        }
-        segments = next
-        amp *= 0.55
-      }
-      let maxDist = 1
-      for (const s of segments) maxDist = Math.max(maxDist, Math.hypot(s.bx - ox, s.by - oy))
+      const { segments, maxDist } = buildBoltPath(
+        ox,
+        oy,
+        ox + Math.cos(angle) * len,
+        oy + Math.sin(angle) * len,
+        { amp: len * 0.16 },
+      )
       return {
         segments,
         origin: { x: ox, y: oy },
@@ -136,7 +98,7 @@ export function HeroLightning({ className }: { className?: string }) {
       }
     }
 
-    const strokeSeg = (s: Segment) => {
+    const strokeSeg = (s: BoltSegment) => {
       ctx.beginPath()
       ctx.moveTo(s.ax, s.ay)
       ctx.lineTo(s.bx, s.by)
