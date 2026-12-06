@@ -48,7 +48,14 @@ function cellAt(field: RigField, x: number, y: number): RigCell {
 
 /** A straight bolt along the row, from x = 0 to 400. */
 function straightBolt(field: RigField) {
-  return launchRigBolt(field, { x: 0, y: 50 }, { x: 400, y: 50 }, { amp: 0, forkChance: 0 }, REACH)
+  const bolt = launchRigBolt(field, { x: 0, y: 50 }, { x: 400, y: 50 }, { amp: 0, forkChance: 0 }, REACH)
+  if (!bolt) throw new Error('strike gap closed')
+  return bolt
+}
+
+/** Bolts that started beyond the box's left or right edge: along strikes. */
+function alongBolts(field: RigField) {
+  return field.bolts.filter(b => b.originX < 0 || b.originX > field.width)
 }
 
 function run(field: RigField, ms: number, stepMs = 1000 / 60) {
@@ -266,6 +273,46 @@ describe('rig field arrival and timer', () => {
     for (const t of started) {
       expect(started.filter(u => u >= t && u < t + 1000).length).toBeLessThanOrEqual(3)
     }
+  })
+
+  it('launches nothing inside the gap, whatever starts the strike', () => {
+    const field = rowField()
+    straightBolt(field)
+    expect(
+      launchRigBolt(field, { x: 0, y: 50 }, { x: 400, y: 50 }, { amp: 0, forkChance: 0 }, REACH),
+    ).toBeNull()
+    expect(field.bolts).toHaveLength(1)
+  })
+
+  it('delays the closing strike past a strike asked for as the chase ends, not drops it', () => {
+    const field = rowField()
+    startChase(field)
+    run(field, 1000)
+    expect(requestRigStrike(field, NO_TIMER, 200)).not.toBeNull()
+    run(field, 200)
+    expect(field.chaseStart).toBeNull()
+    expect(alongBolts(field)).toHaveLength(0)
+    run(field, 200)
+    expect(alongBolts(field)).toHaveLength(1)
+    expect(alongBolts(field)[0].born - field.lastStrikeAt).toBe(0)
+  })
+
+  it('keeps the timer from taking the closing strike, at the shortest interval', () => {
+    const tuning = resolveRigTuning({ strikeIntervalMs: [1000, 1000] })
+    const field = createRigField({
+      points: [{ x: 10, y: 50 }],
+      width: 1084,
+      height: 100,
+      pxPerCss: 1,
+      tuning,
+      random: seededRandom(5),
+    })
+    startChase(field)
+    while (field.time < CHASE_MS + 20) stepRigField(field, 16, tuning, null)
+    // One strike only: the closing one, as the chase ends, not the timer's.
+    expect(field.bolts).toHaveLength(1)
+    expect(alongBolts(field)).toHaveLength(1)
+    expect(field.bolts[0].born).toBeGreaterThanOrEqual(CHASE_MS)
   })
 
   it('holds a timed strike that falls inside the gap after a requested one', () => {
