@@ -23,9 +23,9 @@
  *
  * Arrival (Figma 2349:1895): a URL fragment built by `notificationArrivalHref`
  * names one row. If that row is among the rows loaded here, it opens its show
- * list and takes focus; otherwise the page renders as it would without the
- * fragment. The fragment never reaches the server, so the server render is the
- * same with or without it.
+ * list and, once per arrival, scrolls into view and takes focus; otherwise the
+ * page renders as it would without the fragment. The fragment never reaches
+ * the server, so the server render is the same with or without it.
  */
 
 import { useState } from 'react'
@@ -60,6 +60,13 @@ export default function NotificationInboxPage() {
   const markRead = useMarkNotificationsRead()
   const [view, setView] = useState<InboxView>('unread')
   const arrivalEntryId = arrivalNotificationId(useUrlHash())
+  // The fragment stays in the address bar, and the arrival row remounts when
+  // the view switches or the row moves to the read group. Recording the id
+  // once it has been revealed keeps those remounts from pulling the page and
+  // focus back to it.
+  const [revealedArrivalId, setRevealedArrivalId] = useState<number | null>(null)
+  const revealArrival = arrivalEntryId !== revealedArrivalId
+  const handleArrivalRevealed = () => setRevealedArrivalId(arrivalEntryId)
 
   const unreadCount = data?.unread_count ?? 0
   const entries = data?.notifications ?? []
@@ -166,6 +173,8 @@ export default function NotificationInboxPage() {
             onItemClick={handleMarkRowRead}
             onMarkRead={handleMarkRowRead}
             arrivalEntryId={arrivalEntryId}
+            revealArrival={revealArrival}
+            onArrivalRevealed={handleArrivalRevealed}
           />
         </div>
       ) : (
@@ -178,6 +187,8 @@ export default function NotificationInboxPage() {
                 onItemClick={handleMarkRowRead}
                 onMarkRead={handleMarkRowRead}
                 arrivalEntryId={arrivalEntryId}
+                revealArrival={revealArrival}
+                onArrivalRevealed={handleArrivalRevealed}
               />
             </div>
           ) : (
@@ -195,6 +206,8 @@ export default function NotificationInboxPage() {
                   onItemClick={handleMarkRowRead}
                   dimmed
                   arrivalEntryId={arrivalEntryId}
+                  revealArrival={revealArrival}
+                  onArrivalRevealed={handleArrivalRevealed}
                 />
               </div>
             </>

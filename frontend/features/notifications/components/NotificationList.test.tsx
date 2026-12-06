@@ -599,6 +599,72 @@ describe('NotificationList: venue alert show list', () => {
     expect(document.activeElement).toBe(document.body)
     expect(scrollIntoView).not.toHaveBeenCalled()
   })
+
+  it('reveals a row that becomes the arrival row after it mounted, as on a client navigation', () => {
+    const scrollIntoView = vi.mocked(Element.prototype.scrollIntoView)
+    scrollIntoView.mockClear()
+    const onArrivalRevealed = vi.fn()
+    const entries = [listedVenueAlert(11)]
+    const { rerender } = render(
+      <NotificationList entries={entries} variant="page" arrivalEntryId={null} />
+    )
+    expect(control()).toHaveAttribute('aria-expanded', 'false')
+    expect(scrollIntoView).not.toHaveBeenCalled()
+
+    rerender(
+      <NotificationList
+        entries={entries}
+        variant="page"
+        arrivalEntryId={7}
+        onArrivalRevealed={onArrivalRevealed}
+      />
+    )
+    expect(control()).toHaveAttribute('aria-expanded', 'true')
+    expect(document.activeElement).toBe(
+      screen.getByRole('link', { name: 'Valley Bar' }).closest('li')
+    )
+    expect(scrollIntoView).toHaveBeenCalledTimes(1)
+    expect(onArrivalRevealed).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens the arrival row without moving the page or focus once it has been revealed', () => {
+    const scrollIntoView = vi.mocked(Element.prototype.scrollIntoView)
+    scrollIntoView.mockClear()
+    render(
+      <NotificationList
+        entries={[listedVenueAlert(11)]}
+        variant="page"
+        arrivalEntryId={7}
+        revealArrival={false}
+      />
+    )
+    expect(control()).toHaveAttribute('aria-expanded', 'true')
+    expect(document.activeElement).toBe(document.body)
+    expect(scrollIntoView).not.toHaveBeenCalled()
+  })
+
+  it('reaches every link and the control by keyboard, in reading order', async () => {
+    const user = userEvent.setup()
+    render(
+      <NotificationList
+        entries={[listedVenueAlert(100, 101)]}
+        variant="page"
+        onMarkRead={vi.fn()}
+        arrivalEntryId={7}
+        revealArrival={false}
+      />
+    )
+    const order: string[] = []
+    for (let i = 0; i < 104; i++) {
+      await user.tab()
+      order.push(document.activeElement?.textContent ?? '')
+    }
+    expect(order[0]).toBe('Valley Bar')
+    expect(order.slice(1, 101)).toEqual(showLines())
+    expect(order[101]).toBe('and 1 more at Valley Bar')
+    expect(order[102]).toBe('[Show fewer]')
+    expect(order[103]).toBe('[mark read]')
+  })
 })
 
 describe('partitionNotificationsByRead', () => {

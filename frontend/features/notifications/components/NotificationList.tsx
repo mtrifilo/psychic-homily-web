@@ -2,12 +2,16 @@
 
 /**
  * Notification rows for both the bell popover (`variant="popover"`) and
- * the /notifications inbox page (`variant="page"`). Purely presentational
- * — mark-read is owned by the parent surface via `onItemClick` (row click
- * marks that row read) and `onMarkRead` (explicit [mark read] affordance
- * on unread rows). Viewing a list marks nothing read; parents split
+ * the /notifications inbox page (`variant="page"`). Mark-read is owned by
+ * the parent surface: `onItemClick` fires when the reader follows a link in
+ * a row (a venue alert row holds several, and its list control marks
+ * nothing read), and `onMarkRead` backs the explicit [mark read] affordance
+ * on unread rows. Viewing a list marks nothing read; parents split
  * unread/read groups via `partitionNotificationsByRead` and render read
  * groups with `dimmed`.
+ *
+ * The one side effect is the arrival row (`arrivalEntryId`): while
+ * `revealArrival` is set it scrolls into view and takes focus as it mounts.
  */
 
 import { useEffect, useId, useRef, useState } from 'react'
@@ -53,11 +57,20 @@ export interface NotificationListProps {
   /** Dim rows (used for the already-read "EARLIER" group). */
   dimmed?: boolean
   /**
-   * The row the page was opened at (`notificationArrivalHref`). While it is
-   * set, that row renders with its show list open and takes focus, scrolled
-   * into view, when it mounts. Only a venue show alert has a list to open.
+   * The row the page was opened at (`notificationArrivalHref`). That row
+   * renders with its show list open until the reader uses its control. Only
+   * a venue show alert has a list to open.
    */
   arrivalEntryId?: number | null
+  /**
+   * Whether the arrival row still has to be brought to the reader: while
+   * true, the row scrolls into view and takes focus when it mounts, then
+   * `onArrivalRevealed` fires. A parent that keeps rendering after that sets
+   * it false, so a later remount of the row (another view, a move to the read
+   * group) leaves the scroll position and focus where the reader put them.
+   */
+  revealArrival?: boolean
+  onArrivalRevealed?: () => void
 }
 
 /** Split entries into unread-first groups for sectioned rendering. */
@@ -99,6 +112,8 @@ export function NotificationList({
   onMarkRead,
   dimmed = false,
   arrivalEntryId = null,
+  revealArrival = true,
+  onArrivalRevealed,
 }: NotificationListProps) {
   if (entries.length === 0) {
     return (
@@ -125,6 +140,8 @@ export function NotificationList({
             onMarkRead={onMarkRead}
             dimmed={dimmed}
             arrival={entry.id === arrivalEntryId}
+            reveal={revealArrival}
+            onRevealed={onArrivalRevealed}
           />
         ) : (
           <NotificationRow
@@ -452,6 +469,8 @@ function NotificationRow({ entry, variant, onItemClick, onMarkRead, dimmed }: Ro
 
 interface VenueShowAlertRowProps extends RowProps {
   arrival: boolean
+  reveal: boolean
+  onRevealed?: () => void
 }
 
 /**
@@ -477,6 +496,8 @@ function VenueShowAlertRow({
   onMarkRead,
   dimmed,
   arrival,
+  reveal,
+  onRevealed,
 }: VenueShowAlertRowProps) {
   const unread = entry.read_at == null
   const rowRef = useRef<HTMLLIElement>(null)
@@ -485,9 +506,14 @@ function VenueShowAlertRow({
   const [toggled, setToggled] = useState<boolean | null>(null)
   const expanded = toggled ?? arrival
 
+  // Keyed on `arrival` as well as `reveal`: on a client navigation the row
+  // can mount before the address bar carries the fragment, and becomes the
+  // arrival row on a later render.
   useEffect(() => {
-    if (arrival && rowRef.current) revealAnchorTarget(rowRef.current)
-  }, [arrival])
+    if (!arrival || !reveal || !rowRef.current) return
+    revealAnchorTarget(rowRef.current)
+    onRevealed?.()
+  }, [arrival, reveal, onRevealed])
 
   const venueHref = entry.alert_venue_url || ALERT_ROW_FALLBACK.venueHref
   const venue = entry.alert_venue_name || ALERT_ROW_FALLBACK.venueSubject

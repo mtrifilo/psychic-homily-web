@@ -228,6 +228,36 @@ describe('NotificationInboxPage', () => {
       expect(mockMarkReadMutate).not.toHaveBeenCalled()
     })
 
+    it('brings the alert to the reader once: a view switch or a move to the read group does not pull the page or focus back', async () => {
+      const scrollIntoView = vi.mocked(Element.prototype.scrollIntoView)
+      scrollIntoView.mockClear()
+      window.history.replaceState(null, '', '/notifications#notification-9')
+      mockData([venueAlert(9, 11)], 1)
+      const user = userEvent.setup()
+      const { rerender } = render(<NotificationInboxPage />)
+      expect(scrollIntoView).toHaveBeenCalledTimes(1)
+
+      // [all] renders a different list, so the row mounts again.
+      const allView = screen.getByRole('button', {
+        name: 'Show all notifications interleaved',
+      })
+      await user.click(allView)
+      expect(document.activeElement).toBe(allView)
+
+      // Marked read, the row moves to the Earlier group's list.
+      await user.click(
+        screen.getByRole('button', { name: 'Show unread notifications first' })
+      )
+      mockData([{ ...venueAlert(9, 11), read_at: new Date().toISOString() }], 0)
+      rerender(<NotificationInboxPage />)
+      expect(screen.getByText('Earlier')).toBeInTheDocument()
+      expect(controlFor('Venue 9')).toHaveAttribute('aria-expanded', 'true')
+      expect(document.activeElement).toBe(
+        screen.getByRole('button', { name: 'Show unread notifications first' })
+      )
+      expect(scrollIntoView).toHaveBeenCalledTimes(1)
+    })
+
     it('renders as it would without the link when the alert is not among the loaded rows', () => {
       window.history.replaceState(null, '', '/notifications#notification-404')
       mockData([venueAlert(8, 11)], 1)
