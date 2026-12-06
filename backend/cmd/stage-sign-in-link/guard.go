@@ -7,13 +7,15 @@ import (
 	"strings"
 	"time"
 
+	"psychic-homily-backend/internal/config"
 	authm "psychic-homily-backend/internal/models/auth"
 )
 
 const (
 	// railwayEnvironment is the only Railway environment this tool reads. It is
-	// passed to every Railway call, and checkTarget also asserts that the
-	// variables it got back describe that environment.
+	// passed to every Railway call, and checkTarget asserts that both services'
+	// RAILWAY_ENVIRONMENT_NAME match it. The backend's own ENVIRONMENT is
+	// checked separately against config.EnvStage.
 	railwayEnvironment = "stage"
 
 	// stageFrontendURL is the origin every link points at. The backend
@@ -54,12 +56,6 @@ func accountFor(role string) (testAccount, error) {
 		return testAccount{}, fmt.Errorf("role %q is not allowed: use user or admin", role)
 	}
 	return acct, nil
-}
-
-// lookupFragment is the lower-case substring that finds role's account in the
-// users table. mayMintFor applies the full rule to whatever the lookup returns.
-func (a testAccount) lookupFragment() string {
-	return a.tag + "@"
 }
 
 // mayMintFor is the one rule that decides whether a sign-in link may be minted
@@ -118,8 +114,8 @@ type target struct {
 // both services must come from the stage Railway environment, links must
 // point at the stage frontend, and the database must not be production's.
 func checkTarget(t target) error {
-	if t.environment != railwayEnvironment {
-		return fmt.Errorf("backend ENVIRONMENT is %q, not %q", t.environment, railwayEnvironment)
+	if t.environment != config.EnvStage {
+		return fmt.Errorf("backend ENVIRONMENT is %q, not %q", t.environment, config.EnvStage)
 	}
 	if t.backendRailwayEnvironment != railwayEnvironment || t.databaseRailwayEnvironment != railwayEnvironment {
 		return fmt.Errorf("railway reported environments %q (backend) and %q (database), not %q",

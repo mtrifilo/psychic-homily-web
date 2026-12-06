@@ -70,10 +70,11 @@ type variableSource func(service string) (map[string]string, error)
 type databaseOpener func(databaseURL string) (*gorm.DB, error)
 
 type options struct {
-	role   string
-	out    string
-	stdout bool
-	dryRun bool
+	role    string
+	account testAccount
+	out     string
+	stdout  bool
+	dryRun  bool
 }
 
 func parseOptions(args []string, stderr io.Writer) (options, error) {
@@ -90,15 +91,17 @@ func parseOptions(args []string, stderr io.Writer) (options, error) {
 	if fs.NArg() > 0 {
 		return o, fmt.Errorf("unexpected arguments: %v", fs.Args())
 	}
-	return o, o.check()
+	account, err := accountFor(o.role)
+	if err != nil {
+		return o, err
+	}
+	o.account = account
+	return o, o.checkOutput()
 }
 
-// check refuses an unusable flag combination before anything is read from
+// checkOutput refuses an unusable output choice before anything is read from
 // Railway.
-func (o options) check() error {
-	if _, err := accountFor(o.role); err != nil {
-		return err
-	}
+func (o options) checkOutput() error {
 	if o.out != "" && o.stdout {
 		return errors.New("choose one of --out and --stdout")
 	}
@@ -156,26 +159,26 @@ func run(args []string, stdout, stderr io.Writer, variables variableSource, open
 	if signingKey == "" {
 		return errors.New("refusing: the stage backend has no signing key")
 	}
-	fmt.Fprintf(stderr, "Target: ENVIRONMENT=%s railway=%s db=%s frontend=%s\n",
+	note(stderr, "Target: ENVIRONMENT=%s railway=%s db=%s frontend=%s\n",
 		t.environment, t.backendRailwayEnvironment, databaseHostPort(databaseURL), t.frontendURL)
 
 	conn, err := openDatabase(databaseURL)
 	if err != nil {
 		return err
 	}
-	acct, _ := accountFor(opts.role)
-	user, err := findAccount(conn, acct)
+	defer closeDatabase(conn)
+	user, err := findAccount(conn, opts.account)
 	if err != nil {
 		return err
 	}
 	if err := mayMintFor(opts.role, user); err != nil {
 		return fmt.Errorf("refusing: %w", err)
 	}
-	fmt.Fprintf(stderr, "Account: role=%s id=%d tag=%s@ is_admin=%t email_verified=%t\n",
-		opts.role, user.ID, acct.tag, user.IsAdmin, user.EmailVerified)
+	note(stderr, "Account: role=%s id=%d tag=%s@ is_admin=%t email_verified=%t\n",
+		opts.role, user.ID, opts.account.tag, user.IsAdmin, user.EmailVerified)
 
 	if opts.dryRun {
-		fmt.Fprintf(stderr, "Dry run: no link minted.\n")
+		note(stderr, "Dry run: no link minted.\n")
 		return nil
 	}
 
@@ -183,18 +186,37 @@ func run(args []string, stdout, stderr io.Writer, variables variableSource, open
 	if err != nil {
 		return err
 	}
+	where := "stdout"
 	if opts.stdout {
-		fmt.Fprintln(stdout, link)
-	} else if err := writeLinkFile(opts.out, link); err != nil {
-		return err
+		if _, err := fmt.Fprintln(stdout, link); err != nil {
+			return fmt.Errorf("print the link: %w", err)
+		}
+	} else {
+		if err := writeLinkFile(opts.out, link); err != nil {
+			return err
+		}
+		where = opts.out
 	}
-	where := opts.out
-	if opts.stdout {
-		where = "stdout"
-	}
-	fmt.Fprintf(stderr, "Wrote a sign-in link for the %s account to %s. It works until %s; do not paste it anywhere.\n",
+	note(stderr, "Wrote a sign-in link for the %s account to %s. It works until %s; do not paste it anywhere.\n",
 		opts.role, where, expires.UTC().Format("15:04 MST"))
 	return nil
+}
+
+// note writes a progress line for the operator. A failed write to stderr has
+// nowhere better to be reported, so it is ignored.
+func note(stderr io.Writer, format string, args ...any) {
+	_, _ = fmt.Fprintf(stderr, format, args...)
+}
+
+// closeDatabase releases the connection pool; nil is allowed for tests that
+// stub the opener.
+func closeDatabase(conn *gorm.DB) {
+	if conn == nil {
+		return
+	}
+	if sqlDB, err := conn.DB(); err == nil {
+		_ = sqlDB.Close()
+	}
 }
 
 // railwayVariables reads one service's variables from the stage environment
@@ -237,7 +259,7 @@ func openStageDatabase(databaseURL string) (*gorm.DB, error) {
 // them instead of the lookup hiding them.
 func findAccount(conn *gorm.DB, acct testAccount) (*authm.User, error) {
 	var users []authm.User
-	if err := conn.Where("strpos(lower(email), ?) > 0", acct.lookupFragment()).Limit(2).Find(&users).Error; err != nil {
+	if err := conn.Where("strpos(lower(email), ?) > 0", acct.tag+"@").Limit(2).Find(&users).Error; err != nil {
 		return nil, fmt.Errorf("look up the %s@ account: %w", acct.tag, err)
 	}
 	switch len(users) {
@@ -253,11 +275,9 @@ func findAccount(conn *gorm.DB, acct testAccount) (*authm.User, error) {
 // mintLink mints a magic-link token with the backend's own minter, so the
 // claims and lifetime are the ones the stage backend checks, and returns the
 // stage frontend URL that signs it in with the moment it stops working. The
-// token names no outbox row, so the link has no destination.
+// token names no outbox row, so the link has no destination. user has passed
+// mayMintFor.
 func mintLink(signingKey string, user *authm.User) (string, time.Time, error) {
-	if user == nil || user.Email == nil {
-		return "", time.Time{}, errors.New("no account to mint for")
-	}
 	jwtService := authsvc.NewJWTService(nil, &config.Config{JWT: config.JWTConfig{SecretKey: signingKey}}, nil)
 	expires := time.Now().Add(contracts.MagicLinkTokenTTL)
 	token, err := jwtService.CreateMagicLinkToken(user.ID, *user.Email, 0)

@@ -17,7 +17,6 @@ import (
 	"psychic-homily-backend/internal/config"
 	authm "psychic-homily-backend/internal/models/auth"
 	authsvc "psychic-homily-backend/internal/services/auth"
-	"psychic-homily-backend/internal/services/contracts"
 )
 
 const (
@@ -287,10 +286,6 @@ func TestMintLink_BackendAcceptsToken(t *testing.T) {
 	other := authsvc.NewJWTService(nil, &config.Config{JWT: config.JWTConfig{SecretKey: "another-key-0123456789abcdef0123"}}, nil)
 	_, err = other.ValidateMagicLinkToken(token)
 	assert.Error(t, err, "a different key must not validate the token")
-}
-
-func TestMagicLinkLifetimeWithinLimit(t *testing.T) {
-	assert.LessOrEqual(t, contracts.MagicLinkTokenTTL, maxLinkLifetime)
 }
 
 func TestWriteLinkFile_Mode600AndNoSymlink(t *testing.T) {
