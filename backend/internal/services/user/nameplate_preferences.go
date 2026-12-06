@@ -2,7 +2,6 @@ package user
 
 import (
 	"fmt"
-	"strings"
 
 	authm "psychic-homily-backend/internal/models/auth"
 )
@@ -10,18 +9,19 @@ import (
 // SetNameplatePreferences writes whichever nameplate preferences the update
 // names and returns both as stored.
 //
-// One INSERT ... ON CONFLICT statement that names only the columns the update
-// sets, so that:
-//   - a user with no preferences row gets one, and every column the statement
-//     does not name (the other nameplate preference included) takes its DDL
-//     default, never a Go zero value;
-//   - on an existing row only the named columns change;
-//   - two first writes racing to create the row both land, because Postgres
-//     resolves the conflict rather than a read-then-write in Go.
+// The row is ensured first, naming only user_id, so a user with no preferences
+// row gets one whose every column (the unsent nameplate preference included)
+// holds its DDL default, never a Go zero value. The UPDATE then changes only
+// the named columns: COALESCE keeps the stored value for a nil field. Two first
+// writes racing both land, because the ensure cannot fail on the other's row
+// and each UPDATE leaves the other's column alone.
 //
-// Raw SQL, not a GORM struct write: GORM treats false as "unset" on a column
+// SQL rather than a GORM struct write: GORM treats false as "unset" on a column
 // whose tag carries a default, so a struct Create of false on these default-TRUE
 // columns would store true.
+//
+// An update naming neither preference is an error rather than a no-op: the
+// handler rejects it first, so reaching here with one is a caller defect.
 func (s *UserService) SetNameplatePreferences(
 	userID uint,
 	update authm.NameplatePreferencesUpdate,
@@ -33,36 +33,21 @@ func (s *UserService) SetNameplatePreferences(
 		return authm.NameplatePreferences{}, fmt.Errorf("no nameplate preference to set")
 	}
 
-	// Column names come only from this fixed list, never from the caller, so
-	// building the statement text from them cannot inject anything.
-	columns := []string{"user_id"}
-	args := []any{userID}
-	var assignments []string
-	for _, field := range []struct {
-		column string
-		value  *bool
-	}{
-		{"nameplate_motion", update.Motion},
-		{"nameplate_pause_button", update.PauseButton},
-	} {
-		if field.value == nil {
-			continue
-		}
-		columns = append(columns, field.column)
-		args = append(args, *field.value)
-		assignments = append(assignments, field.column+" = EXCLUDED."+field.column)
+	if err := ensureUserPreferencesRow(s.db, userID); err != nil {
+		return authm.NameplatePreferences{}, err
 	}
-	placeholders := strings.TrimSuffix(strings.Repeat("?, ", len(columns)), ", ")
-
-	query := fmt.Sprintf(`
-		INSERT INTO user_preferences (%s)
-		VALUES (%s)
-		ON CONFLICT (user_id) DO UPDATE SET %s, updated_at = NOW()
-		RETURNING nameplate_motion, nameplate_pause_button`,
-		strings.Join(columns, ", "), placeholders, strings.Join(assignments, ", "))
 
 	var stored authm.NameplatePreferences
-	if err := s.db.Raw(query, args...).Row().Scan(&stored.Motion, &stored.PauseButton); err != nil {
+	err := s.db.Raw(`
+		UPDATE user_preferences SET
+			nameplate_motion = COALESCE(?, nameplate_motion),
+			nameplate_pause_button = COALESCE(?, nameplate_pause_button),
+			updated_at = NOW()
+		WHERE user_id = ?
+		RETURNING nameplate_motion, nameplate_pause_button`,
+		update.Motion, update.PauseButton, userID,
+	).Row().Scan(&stored.Motion, &stored.PauseButton)
+	if err != nil {
 		return authm.NameplatePreferences{}, fmt.Errorf("failed to set nameplate preferences: %w", err)
 	}
 	return stored, nil

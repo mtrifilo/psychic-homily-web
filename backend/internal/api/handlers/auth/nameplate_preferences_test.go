@@ -14,40 +14,30 @@ import (
 // holds after a write is pinned in the service's integration suite, and the
 // whole round trip through the router in the routes package.
 
-func TestSetNameplatePreferencesHandler_NoAuth(t *testing.T) {
-	called := false
-	h := userPrefsHandler(&testhelpers.MockUserService{
+// nameplateHandlerThatMustNotWrite fails the test if the handler reaches the
+// service: every refusal must happen before any write.
+func nameplateHandlerThatMustNotWrite(t *testing.T) *UserPreferencesHandler {
+	t.Helper()
+	return userPrefsHandler(&testhelpers.MockUserService{
 		SetNameplatePreferencesFn: func(uint, authm.NameplatePreferencesUpdate) (authm.NameplatePreferences, error) {
-			called = true
+			t.Fatal("the service was reached by a request that must be refused")
 			return authm.NameplatePreferences{}, nil
 		},
 	})
+}
 
+func TestSetNameplatePreferencesHandler_NoAuth(t *testing.T) {
 	off := false
 	req := &SetNameplatePreferencesRequest{}
 	req.Body.NameplateMotion = &off
-	_, err := h.SetNameplatePreferencesHandler(context.Background(), req)
+	_, err := nameplateHandlerThatMustNotWrite(t).SetNameplatePreferencesHandler(context.Background(), req)
 	testhelpers.AssertHumaError(t, err, 401)
-	if called {
-		t.Fatal("service must not be reached without a session")
-	}
 }
 
 // A body naming neither preference is a client mistake, not a silent success.
 func TestSetNameplatePreferencesHandler_EmptyBodyRejected(t *testing.T) {
-	called := false
-	h := userPrefsHandler(&testhelpers.MockUserService{
-		SetNameplatePreferencesFn: func(uint, authm.NameplatePreferencesUpdate) (authm.NameplatePreferences, error) {
-			called = true
-			return authm.NameplatePreferences{}, nil
-		},
-	})
-
-	_, err := h.SetNameplatePreferencesHandler(authedPrefsCtx(), &SetNameplatePreferencesRequest{})
+	_, err := nameplateHandlerThatMustNotWrite(t).SetNameplatePreferencesHandler(authedPrefsCtx(), &SetNameplatePreferencesRequest{})
 	testhelpers.AssertHumaErrorWithDetail(t, err, 422, "No nameplate preferences provided")
-	if called {
-		t.Fatal("service must not be reached for an empty body")
-	}
 }
 
 // Each field reaches the service as sent, an absent one as nil (leave it as

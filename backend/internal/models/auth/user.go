@@ -196,9 +196,8 @@ type UserPreferences struct {
 
 	// The signed-in home nameplate: whether it animates by itself, and whether
 	// its pause button shows. Independent of each other, both default TRUE.
-	// Write them through UserService.SetNameplatePreferences, never a struct
-	// Create or Updates: GORM treats false as "unset" on a default-TRUE column,
-	// so a struct write of false stores true.
+	// Write them through UserService.SetNameplatePreferences, which stores
+	// false as false.
 	NameplateMotion      bool `json:"nameplate_motion" gorm:"column:nameplate_motion;not null;default:true"`
 	NameplatePauseButton bool `json:"nameplate_pause_button" gorm:"column:nameplate_pause_button;not null;default:true"`
 }

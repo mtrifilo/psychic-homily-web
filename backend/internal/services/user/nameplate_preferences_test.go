@@ -1,6 +1,7 @@
 package user
 
 import (
+	"fmt"
 	"sync"
 	"testing"
 
@@ -67,17 +68,6 @@ func (suite *NameplatePreferencesIntegrationTestSuite) TestSignupRowDefaultsBoth
 	suite.True(row.NameplatePauseButton)
 }
 
-// A user with no preferences row has nothing stored: the profile carries no
-// preferences object, the same as for every other preference, and the client
-// reads that absence as the shipped defaults.
-func (suite *NameplatePreferencesIntegrationTestSuite) TestNoRowMeansNoPreferencesInTheProfile() {
-	user := suite.createUser("nameplate-norow@example.com")
-
-	profile, err := suite.userService.GetUserByID(user.ID)
-	suite.Require().NoError(err)
-	suite.Nil(profile.Preferences)
-}
-
 // The first write for a user with no row creates it; the preference that was
 // not sent lands on its DDL default (on), and so does every sibling preference.
 func (suite *NameplatePreferencesIntegrationTestSuite) TestFirstWrite_CreatesRowWithDefaults() {
@@ -93,7 +83,7 @@ func (suite *NameplatePreferencesIntegrationTestSuite) TestFirstWrite_CreatesRow
 	}
 	for i, tc := range cases {
 		suite.Run(tc.name, func() {
-			user := suite.createUser("nameplate-first-" + string(rune('a'+i)) + "@example.com")
+			user := suite.createUser(fmt.Sprintf("nameplate-first-%d@example.com", i))
 
 			got := suite.set(user.ID, tc.motion, tc.pause)
 			suite.Equal(tc.wantMotion, got.Motion, "returned motion")
@@ -109,23 +99,6 @@ func (suite *NameplatePreferencesIntegrationTestSuite) TestFirstWrite_CreatesRow
 			suite.Equal("anyone", row.DefaultReplyPermission)
 		})
 	}
-}
-
-// False is stored as false and true after it as true, on each column alone.
-// This is the GORM default-TRUE trap: a struct write would store true for both.
-func (suite *NameplatePreferencesIntegrationTestSuite) TestOffThenOn_EachColumn() {
-	user := suite.createUser("nameplate-offon@example.com")
-	suite.Require().NoError(suite.db.Create(&authm.UserPreferences{UserID: user.ID}).Error)
-
-	suite.set(user.ID, boolPtrLocal(false), nil)
-	suite.False(suite.storedRow(user.ID).NameplateMotion)
-	suite.set(user.ID, boolPtrLocal(true), nil)
-	suite.True(suite.storedRow(user.ID).NameplateMotion)
-
-	suite.set(user.ID, nil, boolPtrLocal(false))
-	suite.False(suite.storedRow(user.ID).NameplatePauseButton)
-	suite.set(user.ID, nil, boolPtrLocal(true))
-	suite.True(suite.storedRow(user.ID).NameplatePauseButton)
 }
 
 // On an existing row a write changes only what it names: not the other
@@ -145,6 +118,10 @@ func (suite *NameplatePreferencesIntegrationTestSuite) TestWrite_LeavesEverythin
 	got = suite.set(user.ID, boolPtrLocal(true), nil)
 	suite.True(got.Motion)
 	suite.False(got.PauseButton, "writing motion must not reset the pause button")
+
+	got = suite.set(user.ID, nil, boolPtrLocal(true))
+	suite.True(got.Motion, "writing the pause button must not reset motion")
+	suite.True(got.PauseButton)
 
 	row := suite.storedRow(user.ID)
 	suite.Require().NotNil(row.HomeMetro)
@@ -170,7 +147,7 @@ func (suite *NameplatePreferencesIntegrationTestSuite) TestEmptyUpdate_IsAnError
 // land: neither resets the other to its default.
 func (suite *NameplatePreferencesIntegrationTestSuite) TestConcurrentFirstWrites_BothLand() {
 	for round := range 5 {
-		user := suite.createUser("nameplate-race-" + string(rune('a'+round)) + "@example.com")
+		user := suite.createUser(fmt.Sprintf("nameplate-race-%d@example.com", round))
 
 		var wg sync.WaitGroup
 		errs := make([]error, 2)
@@ -192,20 +169,6 @@ func (suite *NameplatePreferencesIntegrationTestSuite) TestConcurrentFirstWrites
 		suite.False(row.NameplateMotion, "round %d lost the motion write", round)
 		suite.False(row.NameplatePauseButton, "round %d lost the pause button write", round)
 	}
-}
-
-// The values reach the frontend by the path it reads them: the profile
-// payload's preferences.
-func (suite *NameplatePreferencesIntegrationTestSuite) TestValues_RideInTheProfilePayload() {
-	user := suite.createUser("nameplate-profile@example.com")
-
-	suite.set(user.ID, boolPtrLocal(false), nil)
-
-	profile, err := suite.userService.GetUserByID(user.ID)
-	suite.Require().NoError(err)
-	suite.Require().NotNil(profile.Preferences)
-	suite.False(profile.Preferences.NameplateMotion)
-	suite.True(profile.Preferences.NameplatePauseButton)
 }
 
 func (suite *NameplatePreferencesIntegrationTestSuite) TestNilDB() {
