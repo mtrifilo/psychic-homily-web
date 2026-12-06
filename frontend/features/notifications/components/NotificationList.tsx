@@ -19,6 +19,7 @@ import Link from 'next/link'
 import { MessageCircle, AtSign, Calendar, BellRing, CalendarPlus, ExternalLink, PackageCheck, Building2, Disc3 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { resolveShowTimezone } from '@/lib/utils/formatters'
+import { formatWeekdayMonthDayInTimezone } from '@/lib/utils/timeUtils'
 import {
   revealAnchorTarget,
   SETTINGS_ANCHOR_SCROLL_MT,
@@ -35,7 +36,6 @@ import {
   NOTIFICATION_ENTITY_COMMENT_MENTION,
 } from '../types'
 import type { NotificationLogEntry } from '../types'
-import { formatShowDay } from '../updateRowCopy'
 
 type Variant = 'popover' | 'page'
 
@@ -622,7 +622,7 @@ function VenueShowAlertRow({
               <ShowLine
                 key={show.id}
                 href={show.url}
-                day={formatShowDay(show.event_date, timezone)}
+                day={formatWeekdayMonthDayInTimezone(show.event_date, timezone)}
                 height={lineHeight}
                 onFollow={followLink}
               >

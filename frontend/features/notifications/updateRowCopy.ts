@@ -10,7 +10,10 @@
 
 import { formatRelativeTime } from '@/lib/formatRelativeTime'
 import { resolveShowTimezone } from '@/lib/utils/formatters'
-import { formatInTimezone } from '@/lib/utils/timeUtils'
+import {
+  formatMonthDayInTimezone,
+  formatWeekdayMonthDayInTimezone,
+} from '@/lib/utils/timeUtils'
 import type { components } from '@/types/api'
 import {
   ALERT_ROW_FALLBACK,
@@ -42,21 +45,10 @@ export interface UpdateRowCopy {
   marksRead: boolean
 }
 
-/** "Fri Nov 20": weekday and month-day on the venue's clock. Notification
- *  rows print show dates this way on every surface. */
-export function formatShowDay(iso: string, timezone: string): string {
-  const weekday = formatInTimezone(iso, timezone, { weekday: 'short' })
-  return `${weekday} ${formatMonthDay(iso, timezone)}`
-}
-
-function formatMonthDay(iso: string, timezone: string): string {
-  return formatInTimezone(iso, timezone, { month: 'short', day: 'numeric' })
-}
-
 /** "Nov 14 to Nov 22", or one day when the span is a single day. */
 function formatDaySpan(first: string, last: string, timezone: string): string {
-  const from = formatMonthDay(first, timezone)
-  const to = formatMonthDay(last, timezone)
+  const from = formatMonthDayInTimezone(first, timezone)
+  const to = formatMonthDayInTimezone(last, timezone)
   return from === to ? from : `${from} to ${to}`
 }
 
@@ -94,7 +86,7 @@ export function describeLibraryUpdate(
       ]),
       detail: joinParts([
         entry.alert_show_event_date &&
-          formatShowDay(entry.alert_show_event_date, timezone),
+          formatWeekdayMonthDayInTimezone(entry.alert_show_event_date, timezone),
         `announced ${ago}`,
       ]),
       href: toAppPath(entry.alert_show_url || ALERT_ROW_FALLBACK.showHref),

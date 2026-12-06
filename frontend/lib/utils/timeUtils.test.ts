@@ -8,6 +8,8 @@ import {
   combineDateTimeToUTC,
   resolveLocalClockToUTC,
   formatInTimezone,
+  formatMonthDayInTimezone,
+  formatWeekdayMonthDayInTimezone,
   formatDateInTimezone,
   formatTimeInTimezone,
   formatCompactTimeInTimezone,
@@ -242,6 +244,27 @@ describe('formatDateInTimezone', () => {
     const phxResult = formatDateInTimezone(date, 'America/Phoenix')
     expect(phxResult).toContain('3')
     expect(phxResult).toContain('Jul')
+  })
+})
+
+describe('formatMonthDayInTimezone', () => {
+  it('prints the month and day on the given clock', () => {
+    // 03:00 UTC on Jan 28 is still the evening of Jan 27 in Phoenix.
+    expect(
+      formatMonthDayInTimezone('2027-01-28T03:00:00Z', 'America/Phoenix')
+    ).toBe('Jan 27')
+    expect(formatMonthDayInTimezone('2027-01-28T03:00:00Z', 'UTC')).toBe('Jan 28')
+  })
+})
+
+describe('formatWeekdayMonthDayInTimezone', () => {
+  it('prints weekday, month and day with no comma, on the given clock', () => {
+    expect(
+      formatWeekdayMonthDayInTimezone('2027-01-28T03:00:00Z', 'America/Phoenix')
+    ).toBe('Wed Jan 27')
+    expect(
+      formatWeekdayMonthDayInTimezone('2027-01-28T03:00:00Z', 'UTC')
+    ).toBe('Thu Jan 28')
   })
 })
 
