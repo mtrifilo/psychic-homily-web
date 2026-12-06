@@ -6,8 +6,8 @@
  *
  * No canvas or DOM: geometry only, in whatever units the caller passes.
  * `random` is injectable so a test can fix the shape. The order and number of
- * `random` calls is part of the contract: the hero draws the same bolts for
- * the same sequence as it did before this module existed.
+ * `random` calls is part of the contract: the hero draws each bolt's life and
+ * growth from the same sequence after it, so a change here changes the hero.
  */
 
 export interface BoltSegment {
@@ -27,7 +27,7 @@ export interface BoltPath {
 }
 
 export interface BoltPathOptions {
-  /** First-pass displacement; halves (x0.55) each pass. Default: 0.16 x the
+  /** First-pass displacement; scaled by 0.55 each pass. Default: 0.16 x the
    *  straight length. */
   amp?: number
   /** Multiplies the fork chance (0.5 off the main path, 0.28 off a fork).

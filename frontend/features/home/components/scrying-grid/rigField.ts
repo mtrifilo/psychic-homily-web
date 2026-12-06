@@ -15,7 +15,7 @@
  */
 
 import { buildBoltPath, type BoltPathOptions, type BoltSegment } from './boltGeometry'
-import { REST_BRIGHTNESS, smoothstep } from './sampleWordmark'
+import { REST_BRIGHTNESS, smoothstep } from './wordmarkLook'
 
 /** The box height the tuned distances are for. */
 export const RIG_TUNED_BOX_HEIGHT = 100
@@ -36,8 +36,9 @@ export interface RigTuning {
   strikeOriginAbove: number
 }
 
-/** The configuration the owner approved in the motion sketch (2026-12-06):
- *  "the rig", slow breath on, strikes on the "storm" setting. */
+/** The approved defaults (breath on, strikes every 5 to 10 s). Hero Lab's
+ *  "Approved values" resets to these. `strikeOriginAbove` is a placeholder
+ *  for a mount that measures the distance to the bar above it. */
 export const RIG_TUNING: RigTuning = {
   breathAmplitude: 0.085,
   strikeIntervalMs: [5000, 10000],
@@ -77,9 +78,15 @@ const FRAME_MS = 1000 / 60
 /** A longer gap (a dropped frame, a resumed loop) advances the field by this
  *  much at most, so nothing jumps. */
 const MAX_STEP_MS = 50
-/** Strikes stay far below three flashes a second (WCAG 2.3.1) whatever the
- *  tuning asks for. */
+/** The timer's floor between strikes, whatever the tuning asks for. */
 const MIN_STRIKE_INTERVAL_MS = 1000
+/** No strike of any source (timer, chase, click, handle) starts within this
+ *  of the last one, so there are never more than three in any second
+ *  (WCAG 2.3.1 general flash). */
+const MIN_STRIKE_GAP_MS = 334
+/** An along strike starts up to this far outside the box's side, tuned px.
+ *  The rig's canvas room past each side must cover it. */
+export const ALONG_START_MAX_OUT = 220
 
 const DOWN_REACH_RATIO = 54 / 46
 /** A first-generation fork lights cells as if they were this much farther. */
@@ -144,6 +151,8 @@ export interface RigField {
   chaseStart: number | null
   /** Field time of the next scheduled strike. */
   nextStrikeAt: number
+  /** Field time the last strike started (-Infinity before the first). */
+  lastStrikeAt: number
   random: () => number
 }
 
@@ -195,6 +204,7 @@ export function createRigField({
     pxPerCss,
     chaseStart: null,
     nextStrikeAt: Infinity,
+    lastStrikeAt: -Infinity,
     random,
   }
   scheduleNextStrike(field, tuning)
@@ -260,6 +270,7 @@ export function launchRigBolt(
     life: between(field.random, 520, 780),
     growth: between(field.random, 90, 160),
   }
+  field.lastStrikeAt = field.time
   field.bolts.push(bolt)
   coupleBolt(field, bolt, reach)
   return bolt
@@ -326,7 +337,8 @@ function coupleBolt(field: RigField, bolt: RigBolt, reach: number): void {
 function strikeAlong(field: RigField, tuning: RigTuning): RigBolt {
   const { random, width: w, height: h, unit } = field
   const fromLeft = random() < 0.5
-  const xs = fromLeft ? -between(random, 50, 220) * unit : w + between(random, 50, 220) * unit
+  const out = between(random, 50, ALONG_START_MAX_OUT) * unit
+  const xs = fromLeft ? -out : w + out
   const xe = fromLeft ? between(random, 0.14, 0.52) * w : between(random, 0.48, 0.86) * w
   const ys = h * between(random, 0.15, 0.85)
   const ye = h * between(random, 0.3, 0.7)
@@ -356,8 +368,35 @@ export function strikeDown(field: RigField, tuning: RigTuning, x?: number): RigB
 }
 
 /** One strike of either kind, at the approved odds. */
-export function strikeEither(field: RigField, tuning: RigTuning): RigBolt {
+function strikeEither(field: RigField, tuning: RigTuning): RigBolt {
   return field.random() < ALONG_SHARE ? strikeAlong(field, tuning) : strikeDown(field, tuning)
+}
+
+function strikeGapOpen(field: RigField): boolean {
+  return field.time - field.lastStrikeAt >= MIN_STRIKE_GAP_MS
+}
+
+/**
+ * A strike someone asked for: down at `x` (field px) when given, else one of
+ * either kind. Null, and nothing fires, within MIN_STRIKE_GAP_MS of the last
+ * strike.
+ */
+export function requestRigStrike(field: RigField, tuning: RigTuning, x?: number): RigBolt | null {
+  if (!strikeGapOpen(field)) return null
+  return x === undefined ? strikeEither(field, tuning) : strikeDown(field, tuning, x)
+}
+
+/**
+ * Moves a rebuilt field onto an old one's clock (time, chase, schedule, last
+ * strike), so a resize mid-chase carries on instead of restarting the
+ * field's timeline. Bolts and heat are not carried: they are in the old
+ * field's pixels.
+ */
+export function carryRigClock(from: RigField, to: RigField): void {
+  to.time = from.time
+  to.chaseStart = from.chaseStart
+  to.nextStrikeAt = from.nextStrikeAt
+  to.lastStrikeAt = from.lastStrikeAt
 }
 
 /**
@@ -377,10 +416,10 @@ export function stepRigField(
   const now = field.time
   if (field.chaseStart !== null && now - field.chaseStart >= CHASE_MS) {
     field.chaseStart = null
-    strikeAlong(field, tuning)
+    if (strikeGapOpen(field)) strikeAlong(field, tuning)
   }
   if (now >= field.nextStrikeAt) {
-    strikeEither(field, tuning)
+    if (strikeGapOpen(field)) strikeEither(field, tuning)
     scheduleNextStrike(field, tuning)
   }
   if (field.bolts.length > 0) field.bolts = field.bolts.filter(b => now - b.born < b.life)

@@ -158,6 +158,7 @@ describe("ScryingGridWordmark motion='rig'", () => {
   afterEach(() => {
     matchMedia.restore()
     intersection.restore()
+    document.documentElement.classList.remove('dark')
     setDocumentHidden(false)
     vi.restoreAllMocks()
   })
@@ -297,6 +298,51 @@ describe("ScryingGridWordmark motion='rig'", () => {
     expect(parseFloat(canvas.style.height)).toBeGreaterThan(100)
     expect(canvas).toHaveClass('pointer-events-none', 'max-w-none')
     clientWidth.mockRestore()
+  })
+
+  it('cancels its frame and its window resize listener on unmount', () => {
+    const view = render(<Rig />)
+    expect(clock.pending).toBe(1)
+    view.unmount()
+    expect(clock.pending).toBe(0)
+    const drawn = FAKE_CTX.clearRect.mock.calls.length
+    act(() => {
+      window.dispatchEvent(new Event('resize'))
+    })
+    clock.advance(100)
+    expect(FAKE_CTX.clearRect.mock.calls.length).toBe(drawn)
+  })
+
+  it('redraws a quiet field after a theme flip with the breath off', async () => {
+    window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')
+    render(<Rig rigTuning={{ breathAmplitude: 0 }} />)
+    clock.advance(500)
+    const quiet = FAKE_CTX.clearRect.mock.calls.length
+    clock.advance(200)
+    // Quiet with the breath off: nothing to redraw.
+    expect(FAKE_CTX.clearRect.mock.calls.length).toBe(quiet)
+
+    FAKE_CTX.drawImage.mockClear()
+    await act(async () => {
+      document.documentElement.classList.add('dark')
+    })
+    clock.advance(16)
+    expect(FAKE_CTX.clearRect.mock.calls.length).toBeGreaterThan(quiet)
+    // Dark: the halo is drawn under the cells.
+    expect(FAKE_CTX.drawImage).toHaveBeenCalled()
+  })
+
+  it('leaves no rig offsets on the canvas when the mode changes', () => {
+    const view = render(
+      <ScryingGridWordmark preset="nameplate" lines={WORDMARK_ONE_LINE} heading={false} motion="rig" />,
+    )
+    const canvas = view.container.querySelector('canvas')!
+    expect(canvas.style.top).not.toBe('')
+    view.rerender(
+      <ScryingGridWordmark preset="nameplate" lines={WORDMARK_ONE_LINE} heading={false} motion="settle" />,
+    )
+    expect(canvas.style.left).toBe('')
+    expect(canvas.style.top).toBe('')
   })
 
   it('makes room above the box for a strike origin moved higher', () => {

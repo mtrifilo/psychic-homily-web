@@ -1,11 +1,13 @@
 import { describe, it, expect } from 'vitest'
 import {
   breathBrightness,
+  carryRigClock,
   CHASE_MS,
   createRigCellLook,
   createRigField,
   launchRigBolt,
   lookRigCell,
+  requestRigStrike,
   resolveRigTuning,
   restRigField,
   RIG_TUNING,
@@ -15,7 +17,7 @@ import {
   type RigCell,
   type RigField,
 } from './rigField'
-import { REST_BRIGHTNESS } from './sampleWordmark'
+import { REST_BRIGHTNESS } from './wordmarkLook'
 import { seededRandom } from '@/test/seededRandom'
 
 const REACH = RIG_TUNING.couplingReach
@@ -251,6 +253,60 @@ describe('rig field arrival and timer', () => {
       random: seededRandom(4),
     })
     expect(field.nextStrikeAt).toBeGreaterThanOrEqual(1000)
+  })
+
+  it('lets no more than three strikes start in any second, however fast they are asked for', () => {
+    const field = rowField()
+    const started: number[] = []
+    for (let i = 0; i < 60; i++) {
+      if (requestRigStrike(field, NO_TIMER, 200)) started.push(field.time)
+      stepRigField(field, 50, NO_TIMER, null)
+    }
+    expect(started.length).toBeGreaterThan(3)
+    for (const t of started) {
+      expect(started.filter(u => u >= t && u < t + 1000).length).toBeLessThanOrEqual(3)
+    }
+  })
+
+  it('holds a timed strike that falls inside the gap after a requested one', () => {
+    const tuning = resolveRigTuning({ strikeIntervalMs: [5000, 5000] })
+    const field = rowField()
+    field.nextStrikeAt = 100
+    requestRigStrike(field, tuning)
+    for (let i = 0; i < 3; i++) stepRigField(field, 50, tuning, null)
+    // The timer came due at 100, inside the gap: no second strike, and the
+    // next one is rescheduled from now.
+    expect(field.lastStrikeAt).toBe(0)
+    expect(field.nextStrikeAt).toBeGreaterThan(1000)
+  })
+
+  it('drops a requested down strike from the strike origin above the box to the asked x', () => {
+    const field = createRigField({
+      points: [{ x: 10, y: 10 }],
+      width: 1084,
+      height: 100,
+      pxPerCss: 2,
+      tuning: NO_TIMER,
+      random: seededRandom(3),
+    })
+    const bolt = requestRigStrike(field, NO_TIMER, 300)!
+    expect(bolt.originY).toBe(-NO_TIMER.strikeOriginAbove * 2)
+    expect(bolt.segments.some(s => s.gen === 0 && s.bx === 300)).toBe(true)
+  })
+
+  it('carries a chase across a rebuild instead of restarting or dropping it', () => {
+    const before = rowField()
+    startChase(before)
+    run(before, 500)
+    const after = rowField()
+    carryRigClock(before, after)
+    expect(after.time).toBe(before.time)
+    expect(after.chaseStart).toBe(before.chaseStart)
+    const a = createRigCellLook()
+    const b = createRigCellLook()
+    lookRigCell(before, before.cells[50], NO_TIMER, false, a)
+    lookRigCell(after, after.cells[50], NO_TIMER, false, b)
+    expect(b.opacity).toBeCloseTo(a.opacity)
   })
 
   it('keeps the approved value for an override left undefined', () => {
