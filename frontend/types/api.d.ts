@@ -16701,7 +16701,9 @@ export interface components {
             home_metro: string | null;
             /** Format: int64 */
             id: number;
+            /** @description The signed-in home nameplate animates by itself. Defaults to true; read an absent preferences object as true. */
             nameplate_motion: boolean;
+            /** @description The pause button shows beside the signed-in home nameplate. Defaults to true; read an absent preferences object as true. */
             nameplate_pause_button: boolean;
             notify_on_collection_digest: boolean;
             notify_on_comment_subscription: boolean;

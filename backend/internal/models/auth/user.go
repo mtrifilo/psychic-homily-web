@@ -198,8 +198,12 @@ type UserPreferences struct {
 	// its pause button shows. Independent of each other, both default TRUE.
 	// Write them through UserService.SetNameplatePreferences, which stores
 	// false as false.
-	NameplateMotion      bool `json:"nameplate_motion" gorm:"column:nameplate_motion;not null;default:true"`
-	NameplatePauseButton bool `json:"nameplate_pause_button" gorm:"column:nameplate_pause_button;not null;default:true"`
+	//
+	// The doc tags carry the read rule into the generated API types: a user
+	// with no preferences row gets no preferences object in the profile (it is
+	// omitempty), so the client must read an absent value as TRUE.
+	NameplateMotion      bool `json:"nameplate_motion" gorm:"column:nameplate_motion;not null;default:true" doc:"The signed-in home nameplate animates by itself. Defaults to true; read an absent preferences object as true."`
+	NameplatePauseButton bool `json:"nameplate_pause_button" gorm:"column:nameplate_pause_button;not null;default:true" doc:"The pause button shows beside the signed-in home nameplate. Defaults to true; read an absent preferences object as true."`
 }
 
 // TableName specifies the table name for UserPreferences

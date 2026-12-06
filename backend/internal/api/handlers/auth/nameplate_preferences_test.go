@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -80,11 +81,11 @@ func TestSetNameplatePreferencesHandler_PassesOnlyWhatWasSent(t *testing.T) {
 			if gotUser != 7 {
 				t.Errorf("wrote for user %d, want the session user 7", gotUser)
 			}
-			if got.Motion != tc.motion {
-				t.Errorf("motion reached the service as %v, want %v", got.Motion, tc.motion)
+			if describeBool(got.Motion) != describeBool(tc.motion) {
+				t.Errorf("motion reached the service as %s, want %s", describeBool(got.Motion), describeBool(tc.motion))
 			}
-			if got.PauseButton != tc.pauseButton {
-				t.Errorf("pause button reached the service as %v, want %v", got.PauseButton, tc.pauseButton)
+			if describeBool(got.PauseButton) != describeBool(tc.pauseButton) {
+				t.Errorf("pause button reached the service as %s, want %s", describeBool(got.PauseButton), describeBool(tc.pauseButton))
 			}
 			if !resp.Body.Success {
 				t.Error("success = false, want true")
@@ -113,4 +114,13 @@ func TestSetNameplatePreferencesHandler_ServiceError(t *testing.T) {
 	if strings.Contains(err.Error(), "connection refused") {
 		t.Errorf("the driver error reached the client: %q", err.Error())
 	}
+}
+
+// describeBool renders an optional bool by value, so a comparison checks what
+// reached the service rather than which pointer carried it.
+func describeBool(b *bool) string {
+	if b == nil {
+		return "absent"
+	}
+	return strconv.FormatBool(*b)
 }
