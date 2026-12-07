@@ -166,6 +166,13 @@ func (n *nilDBUserService) DismissFirstSaveHint(userID uint) (time.Time, error) 
 	return time.Time{}, fmt.Errorf("database not initialized")
 }
 
+func (n *nilDBUserService) SetNameplatePreferences(
+	userID uint,
+	update authm.NameplatePreferencesUpdate,
+) (authm.NameplatePreferences, error) {
+	return authm.NameplatePreferences{}, fmt.Errorf("database not initialized")
+}
+
 func (n *nilDBUserService) SetShowReminders(userID uint, enabled bool) error {
 	return fmt.Errorf("database not initialized")
 }

@@ -327,6 +327,9 @@ func setupProtectedAuthRoutes(rc RouteContext) {
 	// One-way stamp for the one-time first-save hint; the value rides in the
 	// /auth/profile preferences payload.
 	huma.Put(rc.Protected, "/auth/preferences/first-save-hint", userPrefsHandler.DismissFirstSaveHintHandler)
+	// Signed-in home nameplate motion and its pause button. No GET: both ride
+	// in the /auth/profile preferences payload.
+	huma.Patch(rc.Protected, "/auth/preferences/nameplate", userPrefsHandler.SetNameplatePreferencesHandler)
 
 	// Public unsubscribe endpoint (HMAC-signed, no auth required)
 	huma.Post(rc.API, "/auth/unsubscribe/show-reminders", userPrefsHandler.UnsubscribeShowRemindersHandler)
