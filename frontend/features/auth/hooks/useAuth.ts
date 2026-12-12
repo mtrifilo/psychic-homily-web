@@ -137,6 +137,12 @@ interface UserPreferencesData {
   // undefined value as ON to match that default.
   notify_on_tier_notifications?: boolean
   notify_on_edit_notifications?: boolean
+  // The signed-in home nameplate: it animates by itself, and its pause button
+  // shows. Absent when the account has no stored preferences. Never read these
+  // directly: resolveNameplatePreferences (features/home/nameplatePreferences)
+  // owns how an absent value reads.
+  nameplate_motion?: boolean
+  nameplate_pause_button?: boolean
 }
 
 export interface UserProfile {
