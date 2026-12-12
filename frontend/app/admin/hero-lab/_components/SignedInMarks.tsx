@@ -8,11 +8,16 @@
  * once per tab session) and remounts them. The presets' values are
  * recorded on WORDMARK_PRESETS. The control bar's reduced-motion toggle does
  * not reach these (the component reads the OS setting only). Below them, the
- * nameplate in `motion="rig"` with its tuning knobs (NameplateRig).
+ * nameplate in `motion="rig"` in both renderers, with its tuning knobs and a
+ * fresh-load simulation (NameplateRig).
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { createRef, useEffect, useMemo, useRef, useState } from 'react'
 import { Search } from 'lucide-react'
+import { loadRigEngine } from '@/features/home/components/scrying-grid/loadRigEngine'
+import type { RigEngine } from '@/features/home/components/scrying-grid/rigEngine'
+import { RigLabOverridesContext } from '@/features/home/components/scrying-grid/rigLabOverrides'
+import type { RigRendererKind } from '@/features/home/components/scrying-grid/rigRenderer'
 import {
   RIG_TUNING,
   type RigTuning,
@@ -20,6 +25,7 @@ import {
 import {
   forgetSettleIntroPlayed,
   ScryingGridWordmark,
+  SETTLE_INTRO_PLAYED_KEY,
   type WordmarkRigHandle,
 } from '@/features/home/components/scrying-grid/ScryingGridWordmark'
 import {
@@ -98,7 +104,7 @@ export function SignedInMarks() {
 }
 
 const KNOBS: {
-  key: 'breathAmplitude' | 'couplingReach' | 'knockStrength'
+  key: 'breathAmplitude' | 'couplingReach' | 'knockStrength' | 'restFrameRate' | 'takeoverRiseMs'
   label: string
   min: number
   max: number
@@ -107,6 +113,8 @@ const KNOBS: {
   { key: 'breathAmplitude', label: 'Breath amplitude', min: 0, max: 0.2, step: 0.005 },
   { key: 'couplingReach', label: 'Coupling reach (px at 100 tall)', min: 0, max: 120, step: 1 },
   { key: 'knockStrength', label: 'Knock strength', min: 0, max: 4, step: 0.1 },
+  { key: 'restFrameRate', label: 'Frames per second at rest', min: 20, max: 120, step: 5 },
+  { key: 'takeoverRiseMs', label: 'Takeover glow rise (ms)', min: 0, max: 4000, step: 100 },
 ]
 
 const INTERVAL_SLIDERS = [
@@ -117,31 +125,76 @@ const INTERVAL_SLIDERS = [
 const LAB_BUTTON_CLASS =
   'rounded-md border border-border bg-card px-3 py-1.5 font-data text-xs text-foreground transition-colors hover:border-primary hover:text-link'
 
+const RIG_SIZES = [
+  { label: '1084x100', className: 'mx-auto max-w-full' },
+  { label: '608x56, the smallest production size', className: 'mx-auto h-[56px] w-[608px] max-w-full' },
+]
+
+const RIG_RENDERERS: { kind: RigRendererKind; label: string }[] = [
+  { kind: 'webgl2', label: 'WebGL2' },
+  { kind: 'canvas2d', label: 'Canvas 2D' },
+]
+
+const RIG_BOXES = RIG_SIZES.flatMap(size =>
+  RIG_RENDERERS.map(renderer => ({ ...size, renderer })),
+)
+
+function rendererLabel(kind: RigRendererKind): string {
+  return RIG_RENDERERS.find(renderer => renderer.kind === kind)?.label ?? kind
+}
+
+/** How long a simulated fresh load keeps the loading frame before the engine
+ *  lands: a fast connection, a slow one, and slow enough to watch. */
+const FRESH_LOAD_DELAYS_MS = [150, 600, 2000, 5000]
+
+interface FreshLoad {
+  delayMs: number
+  fails: boolean
+}
+
+/** The engine after `delayMs`, as a first rig mount in a page waits for it;
+ *  or, with `fails`, a load that fails then. */
+function delayedEngineLoad({ delayMs, fails }: FreshLoad): () => Promise<RigEngine> {
+  return () =>
+    new Promise<RigEngine>((resolve, reject) => {
+      window.setTimeout(() => {
+        if (fails) reject(new Error('Hero Lab: simulated engine load failure'))
+        else loadRigEngine().then(resolve, reject)
+      }, delayMs)
+    })
+}
+
 /**
  * The nameplate in `motion="rig"` at its largest (1084x100) and smallest
- * (608x56: a 640px viewport's column) production sizes, each under a mock bar
- * whose bottom edge is where a down strike starts (the tuning's
- * `strikeOriginAbove` above the box). Not mounted anywhere a
- * visitor sees. No overflow wrapper: the rig's canvas reaches past its box.
+ * (608x56: a 640px viewport's column) production sizes, each drawn by both
+ * renderers (WebGL2, which falls back to Canvas 2D where it cannot run, and
+ * Canvas 2D), each under a mock bar whose bottom edge is where a down strike
+ * starts (the tuning's `strikeOriginAbove` above the box). The renderer is
+ * forced through RigLabOverridesContext, not a prop. "Simulate fresh load"
+ * remounts them with the loading frame first and the engine after a chosen
+ * delay. Not mounted anywhere a visitor sees. No overflow wrapper: the rig's
+ * canvas reaches past its box.
  */
 function NameplateRig() {
   const [run, setRun] = useState(0)
   const [paused, setPaused] = useState(false)
   const [tuning, setTuning] = useState<RigTuning>(RIG_TUNING)
-  const large = useRef<WordmarkRigHandle>(null)
-  const small = useRef<WordmarkRigHandle>(null)
-  const [stats, setStats] = useState<{ cells: number; drawMs: number }[]>([])
+  const handles = useRef(RIG_BOXES.map(() => createRef<WordmarkRigHandle>())).current
+  const [stats, setStats] = useState<ReturnType<WordmarkRigHandle['readStats']>[]>([])
+  const [freshLoad, setFreshLoad] = useState<FreshLoad | null>(null)
+  const [delayMs, setDelayMs] = useState(FRESH_LOAD_DELAYS_MS[1])
+  const [loadFails, setLoadFails] = useState(false)
+  const [chaseDue, setChaseDue] = useState(true)
+  const loadEngine = useMemo(() => (freshLoad ? delayedEngineLoad(freshLoad) : undefined), [freshLoad])
 
   useEffect(() => {
     const timer = window.setInterval(() => {
       setStats(
-        [large.current, small.current].map(
-          handle => handle?.readStats() ?? { cells: 0, drawMs: 0 },
-        ),
+        handles.map(handle => handle.current?.readStats() ?? { cells: 0, drawMs: 0, renderer: null }),
       )
     }, 500)
     return () => window.clearInterval(timer)
-  }, [])
+  }, [handles])
 
   const setStrikeInterval = (index: 0 | 1, seconds: number) =>
     setTuning(current => {
@@ -150,14 +203,12 @@ function NameplateRig() {
       return { ...current, strikeIntervalMs: next }
     })
 
-  const boxes = [
-    { label: 'Rig · 1084x100', className: 'mx-auto max-w-full', ref: large },
-    {
-      label: 'Rig · 608x56, the smallest production size',
-      className: 'mx-auto h-[56px] w-[608px] max-w-full',
-      ref: small,
-    },
-  ]
+  const simulateFreshLoad = () => {
+    if (chaseDue) forgetSettleIntroPlayed()
+    else window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')
+    setFreshLoad({ delayMs, fails: loadFails })
+    setRun(count => count + 1)
+  }
 
   return (
     <div className="mt-4 border-t border-border/60 pt-8 pb-24">
@@ -167,7 +218,8 @@ function NameplateRig() {
       <p className="mt-2 max-w-3xl font-data text-xs leading-relaxed text-muted-foreground">
         A slow breath at rest, a chase on arrival, and a strike every few seconds that lights and
         knocks the cells it passes. Click the wordmark to strike down at that point. Defaults are
-        the approved values. Replay arrival also forgets the bar mark and nameplate intro above.
+        the approved values; the rest rate and the takeover rise are proposals. Replay arrival also
+        forgets the bar mark and nameplate intro above.
       </p>
 
       <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -176,6 +228,7 @@ function NameplateRig() {
           className={LAB_BUTTON_CLASS}
           onClick={() => {
             forgetSettleIntroPlayed()
+            setFreshLoad(null)
             setRun(count => count + 1)
           }}
         >
@@ -185,8 +238,7 @@ function NameplateRig() {
           type="button"
           className={LAB_BUTTON_CLASS}
           onClick={() => {
-            large.current?.strikeNow()
-            small.current?.strikeNow()
+            for (const handle of handles) handle.current?.strikeNow()
           }}
         >
           Strike now
@@ -203,6 +255,48 @@ function NameplateRig() {
           Approved values
         </button>
       </div>
+
+      <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 font-data text-xs text-foreground">
+        <button type="button" className={LAB_BUTTON_CLASS} onClick={simulateFreshLoad}>
+          Simulate fresh load
+        </button>
+        <label className="flex items-center gap-2">
+          <span>Engine lands after</span>
+          <select
+            value={delayMs}
+            onChange={event => setDelayMs(Number(event.target.value))}
+            className="rounded-md border border-border bg-card px-2 py-1 text-xs"
+          >
+            {FRESH_LOAD_DELAYS_MS.map(ms => (
+              <option key={ms} value={ms}>
+                {ms} ms
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={chaseDue}
+            onChange={event => setChaseDue(event.target.checked)}
+            className="accent-primary"
+          />
+          <span>Chase due (this tab has not played it)</span>
+        </label>
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={loadFails}
+            onChange={event => setLoadFails(event.target.checked)}
+            className="accent-primary"
+          />
+          <span>Load fails</span>
+        </label>
+      </div>
+      <p className="mt-2 max-w-3xl font-data text-xs leading-relaxed text-muted-foreground">
+        Fresh load: each rig shows the loading frame, then takes over when the engine lands. With
+        Lights still, or reduced motion on in the OS, no chase is due and only the dark halo rises.
+      </p>
 
       <div className="mt-4 grid max-w-3xl gap-x-8 gap-y-2 font-data text-xs text-foreground sm:grid-cols-2">
         {KNOBS.map(knob => (
@@ -241,33 +335,39 @@ function NameplateRig() {
         ))}
       </div>
 
-      {boxes.map((box, index) => (
-        <div key={box.label} className="mt-8">
-          <h4 className="font-data text-xs uppercase text-muted-foreground">
-            {box.label}
-            {stats[index] && stats[index].cells > 0
-              ? ` · ${stats[index].cells.toLocaleString()} cells · draw ${stats[index].drawMs.toFixed(2)} ms`
-              : ''}
-          </h4>
-          {/* The mock bar: its bottom edge is where a down strike starts. */}
-          <div
-            aria-hidden
-            className="mt-2 h-14 w-full border-b border-border bg-background/95"
-            style={{ marginBottom: tuning.strikeOriginAbove }}
-          />
-          <ScryingGridWordmark
-            key={`rig-${box.label}-${run}`}
-            rigRef={box.ref}
-            preset="nameplate"
-            lines={WORDMARK_ONE_LINE}
-            heading={false}
-            motion="rig"
-            paused={paused}
-            rigTuning={tuning}
-            className={box.className}
-          />
-        </div>
-      ))}
+      {RIG_BOXES.map((box, index) => {
+        const stat = stats[index]
+        const label = `Rig · ${box.label} · ${box.renderer.label}`
+        return (
+          <div key={label} className="mt-8" data-rig-box={`${box.label.split(',')[0]}-${box.renderer.kind}`}>
+            <h4 className="font-data text-xs uppercase text-muted-foreground">
+              {label}
+              {stat && stat.cells > 0 && stat.renderer
+                ? ` · ${stat.cells.toLocaleString()} cells · draw ${stat.drawMs.toFixed(2)} ms · drawn by ${rendererLabel(stat.renderer)}`
+                : ''}
+            </h4>
+            {/* The mock bar: its bottom edge is where a down strike starts. */}
+            <div
+              aria-hidden
+              className="mt-2 h-14 w-full border-b border-border bg-background/95"
+              style={{ marginBottom: tuning.strikeOriginAbove }}
+            />
+            <RigLabOverridesContext.Provider value={{ renderer: box.renderer.kind, loadEngine }}>
+              <ScryingGridWordmark
+                key={`rig-${label}-${run}`}
+                rigRef={handles[index]}
+                preset="nameplate"
+                lines={WORDMARK_ONE_LINE}
+                heading={false}
+                motion="rig"
+                paused={paused}
+                rigTuning={tuning}
+                className={box.className}
+              />
+            </RigLabOverridesContext.Provider>
+          </div>
+        )
+      })}
     </div>
   )
 }

@@ -21,17 +21,33 @@ export interface RigTuning {
    *  distance to the bottom edge of the bar above it. A real layout
    *  distance, so it is not scaled with the box. */
   strikeOriginAbove: number
+  /** Frames per second the loop draws while the field is quiet (only the
+   *  breath moving). A strike, the chase, the pointer and a takeover rise
+   *  draw at the display's rate. Read as at least MIN_REST_FRAME_RATE. */
+  restFrameRate: number
+  /** How long the resting glow and the breath take to rise from nothing when
+   *  the rig takes over from a frame already on screen (the loading frame or
+   *  the server's text), ms of wall-clock time. */
+  takeoverRiseMs: number
 }
+
+/** The field advances at most 50 ms per step (rigField's MAX_STEP_MS), so a
+ *  slower rest rate would lose time from the breath and the strike timer. */
+export const MIN_REST_FRAME_RATE = 20
 
 /** The approved defaults (breath on, strikes every 5 to 10 s). Hero Lab's
  *  "Approved values" resets to these. `strikeOriginAbove` is a placeholder
- *  for a mount that measures the distance to the bar above it. */
+ *  for a mount that measures the distance to the bar above it.
+ *  `restFrameRate` and `takeoverRiseMs` are proposals set by eye and by the
+ *  measured cost, not yet approved: Hero Lab has a knob for each. */
 export const RIG_TUNING: RigTuning = {
   breathAmplitude: 0.085,
   strikeIntervalMs: [5000, 10000],
   couplingReach: 46,
   knockStrength: 1.1,
   strikeOriginAbove: 40,
+  restFrameRate: 30,
+  takeoverRiseMs: 1200,
 }
 
 /** RIG_TUNING with the given overrides; an override left undefined keeps the
@@ -43,5 +59,7 @@ export function resolveRigTuning(overrides?: Partial<RigTuning>): RigTuning {
     couplingReach: overrides?.couplingReach ?? RIG_TUNING.couplingReach,
     knockStrength: overrides?.knockStrength ?? RIG_TUNING.knockStrength,
     strikeOriginAbove: overrides?.strikeOriginAbove ?? RIG_TUNING.strikeOriginAbove,
+    restFrameRate: overrides?.restFrameRate ?? RIG_TUNING.restFrameRate,
+    takeoverRiseMs: overrides?.takeoverRiseMs ?? RIG_TUNING.takeoverRiseMs,
   }
 }
