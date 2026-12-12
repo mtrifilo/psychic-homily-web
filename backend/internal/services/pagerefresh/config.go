@@ -52,16 +52,12 @@ func settingsFromEnv(getenv func(string) string) (s settings, standDown string) 
 	var reasons []string
 
 	target := strings.TrimSpace(getenv(TargetURLEnvVar))
-	origin := ""
-	switch {
-	case target == "":
+	origin, ok := targetOrigin(target)
+	if target == "" {
 		reasons = append(reasons, TargetURLEnvVar+" is not set")
-	default:
-		var ok bool
-		if origin, ok = targetOrigin(target); !ok {
-			reasons = append(reasons, TargetURLEnvVar+" is not an origin: it must be https://host[:port] "+
-				"(http only for a loopback host), with no path, query, fragment or user info")
-		}
+	} else if !ok {
+		reasons = append(reasons, TargetURLEnvVar+" is not an origin: it must be https://host[:port] "+
+			"(http only for a loopback host), with no path, query, fragment or user info")
 	}
 
 	secret := getenv(SecretEnvVar)

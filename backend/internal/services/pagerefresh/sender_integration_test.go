@@ -63,11 +63,6 @@ func (s *SenderSuite) SetupTest() {
 // Fixtures
 // ──────────────────────────────────────────────
 
-func (s *SenderSuite) slug(label string) string {
-	s.seq++
-	return fmt.Sprintf("%s-%d", label, s.seq)
-}
-
 func (s *SenderSuite) exec(sql string, args ...any) {
 	s.Require().NoError(s.db.Exec(sql, args...).Error, sql)
 }
@@ -224,6 +219,28 @@ func (s *SenderSuite) TestLabelDelete_SendsItsFormerSlugAsARename() {
 	s.run(sender)
 
 	s.Equal([]entry{{Type: "label", Slug: "gone-label", Renamed: true}}, sentEntries(stub))
+}
+
+// A pending artist fact whose artist no longer exists carries the deleted
+// row's slug as its former slug; that slug is sent as a rename and the fact
+// is finished.
+func (s *SenderSuite) TestArtistDeleted_SendsItsFormerSlugAsARenameAndFinishesTheFact() {
+	slug := "gone-band"
+	id := s.createArtist(&slug)
+	s.clearFacts()
+	s.exec(`DELETE FROM artists WHERE id = ?`, id)
+	s.settle()
+
+	stub := newStubReceiver(s.T(), ok())
+	sender, _ := s.newSender(stub.server.URL)
+	stats := s.run(sender)
+
+	s.Equal([]entry{{Type: "artist", Slug: "gone-band", Renamed: true}}, sentEntries(stub))
+	s.Equal(1, stats.sent)
+	rows := s.rows()
+	s.Require().Len(rows, 1)
+	s.Equal(catalogm.PageRefreshStatusDone, rows[0].Status)
+	s.Nil(rows[0].LastError)
 }
 
 // A credit write records an artist fact with no former slug; it is a plain
