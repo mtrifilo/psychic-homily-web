@@ -155,14 +155,19 @@ func (s *Sender) Start(ctx context.Context) {
 
 // loopConfig sets Store explicitly: the interval is below the run-state
 // persistence threshold, and without a store the loop keeps no run row and
-// the overdue check cannot see it.
+// the overdue check cannot see it. RunAtBoot is set because with a store a
+// loop that is overdue at boot (as this one is after almost every restart)
+// otherwise waits for a catch-up stagger slot, which delays the first send by
+// a minute or more and pushes every loop that starts after it back by one
+// slot.
 func (s *Sender) loopConfig() shared.LoopConfig {
 	return shared.LoopConfig{
-		Name:     LoopName,
-		Interval: interval,
-		StopCh:   s.stopCh,
-		Store:    shared.DefaultRunStore(),
-		RunLease: runLease,
+		Name:      LoopName,
+		Interval:  interval,
+		StopCh:    s.stopCh,
+		RunAtBoot: true,
+		Store:     shared.DefaultRunStore(),
+		RunLease:  runLease,
 	}
 }
 

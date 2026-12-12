@@ -738,7 +738,12 @@ The `page_refresh` loop drains `page_refresh_queue`, whose database triggers
 record "this release, artist or label changed" facts, and posts them to the
 frontend's `POST /api/internal/revalidate`. It runs every 30 seconds and claims
 facts at least 15 seconds old, so a committed write reaches the frontend in
-under a minute. Each request carries at most 100 entries; a 3xx, 4xx, 5xx or no
+under a minute. Its first run is at process start. It keeps a
+`background_service_runs` row so the overdue check covers it; one cost of that
+row is that while an old and a new instance overlap during a deploy, a run the
+row says is not yet due, or one the other instance has already claimed, waits
+5 minutes before it tries again, so writes made around a deploy can take that
+long. Each request carries at most 100 entries; a 3xx, 4xx, 5xx or no
 answer within 10 seconds returns the facts for a retry 5 and then 10 minutes
 later, and after the row's last attempt (3 by default) the fact is `failed`
 with the status in `last_error`.

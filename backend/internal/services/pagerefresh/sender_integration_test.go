@@ -17,6 +17,7 @@ import (
 	"gorm.io/gorm"
 
 	catalogm "psychic-homily-backend/internal/models/catalog"
+	"psychic-homily-backend/internal/services/shared"
 	"psychic-homily-backend/internal/testutil"
 )
 
@@ -630,4 +631,38 @@ func (s *SenderSuite) TestTheStandingDownLineNamesTheReasonOnce() {
 	logs := buf.String()
 	s.Equal(1, strings.Count(logs, "page refresh sender standing down"))
 	s.Contains(logs, "PAGE_REFRESH_SECRET is shorter than 32 characters")
+}
+
+// With the process run store installed, the started loop sends at boot rather
+// than after a catch-up slot, and records the run row that overdue alerting
+// reads.
+func (s *SenderSuite) TestTheStartedLoopSendsAtBootAndRecordsItsRun() {
+	previous := shared.DefaultRunStore()
+	shared.SetDefaultRunStore(shared.NewGormRunStore(s.db))
+	s.T().Cleanup(func() { shared.SetDefaultRunStore(previous) })
+	s.exec(`DELETE FROM background_service_runs WHERE name = ?`, LoopName)
+
+	s.createRelease("boot-record")
+	s.settle()
+	stub := newStubReceiver(s.T(), ok())
+	sender, _ := s.newSender(stub.server.URL)
+
+	completedRuns := func() int64 {
+		var n int64
+		s.Require().NoError(s.db.Raw(
+			`SELECT COALESCE(MAX(run_count), 0) FROM background_service_runs
+			 WHERE name = ? AND last_completed_at IS NOT NULL`, LoopName,
+		).Scan(&n).Error)
+		return n
+	}
+
+	sender.Start(context.Background())
+	deadline := time.Now().Add(10 * time.Second)
+	for completedRuns() == 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	sender.Stop()
+
+	s.Equal(int64(1), completedRuns(), "one boot cycle, well inside the 30s interval")
+	s.Equal([]entry{{Type: "release", Slug: "boot-record"}}, sentEntries(stub))
 }
