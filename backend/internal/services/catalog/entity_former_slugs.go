@@ -44,15 +44,14 @@ var formerSlugFamilies = map[polymorphicEntityType]formerSlugFamily{
 }
 
 // formerSlugEntityByPrefix maps the existence probe's {entity_type} path value
-// to the family it names.
-var formerSlugEntityByPrefix = map[string]polymorphicEntityType{
-	"shows":     entityTypeShow,
-	"venues":    entityTypeVenue,
-	"artists":   entityTypeArtist,
-	"releases":  entityTypeRelease,
-	"labels":    entityTypeLabel,
-	"festivals": entityTypeFestival,
-}
+// to the family it names. Every family's path value is its table's name.
+var formerSlugEntityByPrefix = func() map[string]polymorphicEntityType {
+	byPrefix := make(map[string]polymorphicEntityType, len(formerSlugFamilies))
+	for entity, family := range formerSlugFamilies {
+		byPrefix[family.table] = entity
+	}
+	return byPrefix
+}()
 
 // upsertFormerSlugTail ends every write of an entity_former_slugs row from Go:
 // a slug already recorded follows its latest owner. The table's trigger
@@ -121,14 +120,17 @@ func (s *VenueService) VenueForFormerSlug(slug string) (venueID uint, currentSlu
 
 // recordMergedAwaySlug points the losing entity's slug at the winner. It runs
 // inside the merge's transaction, before the loser is deleted. A loser with no
-// slug records nothing. Every merge of these families calls it: MergeVenues,
-// MergeArtists and MergeDuplicateShow; the venue merge's set-based duplicate
-// show delete records through moveDuplicateShowSlugs instead. The families
-// that are not mergeable() have no merge to call it.
+// slug records nothing. Every merge calls it: MergeVenues, MergeArtists and
+// MergeDuplicateShow; the venue merge's set-based duplicate show delete
+// records through moveDuplicateShowSlugs instead. It refuses a family that is
+// not mergeable(), which has no merge to call it.
 func recordMergedAwaySlug(tx *gorm.DB, entity polymorphicEntityType, winnerID, loserID uint) error {
 	family, ok := formerSlugFamilies[entity]
 	if !ok {
 		return fmt.Errorf("record merged slug: %q keeps no former slugs", string(entity))
+	}
+	if !entity.mergeable() {
+		return fmt.Errorf("record merged slug: %q has no merge path", string(entity))
 	}
 	if winnerID == 0 || loserID == 0 || winnerID == loserID {
 		return fmt.Errorf("record merged slug: winner and loser must be two distinct %ss (got %d, %d)",

@@ -619,10 +619,10 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     return numericShowRedirect(request, slug)
   }
 
-  // A show, venue, artist, release, label or festival probe answers a former
-  // slug (one the entity no longer answers at, after a slug change or a merge)
-  // with the entity's current slug; a live slug, and every other family, gets
-  // no header and is canonical as requested.
+  // The probe of a family that keeps former slugs answers a former slug (one
+  // the entity no longer answers at, after a slug change or a merge) with the
+  // entity's current slug; a live slug, and every other family, gets no header
+  // and is canonical as requested.
   return existenceCheck(request, buildCheckUrl(slug), {
     requireApiAuthoredNotFound: false,
     canonicalPath: formerSlugCanonicalPath(
@@ -896,9 +896,9 @@ async function existenceCheck(
 /**
  * The response header every scene probe names the scene's canonical slug in:
  * the slug its pages are served at, which a metro member city and any case
- * variant of the slug resolve to. A show, venue, artist, release, label or
- * festival probe names the entity's current slug in it when the request named
- * a former slug.
+ * variant of the slug resolve to. The probe of a family that keeps former
+ * slugs names the entity's current slug in it when the request named a former
+ * slug.
  */
 const CANONICAL_SLUG_HEADER = 'canonical-slug'
 

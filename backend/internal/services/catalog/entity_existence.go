@@ -73,8 +73,8 @@ func (s *EntityExistenceService) Exists(entityType, idOrSlug string) (bool, erro
 // the live slug of the entity that segment is a former slug of, for the types
 // in formerSlugEntityByPrefix, served under the same rule Exists applies, or
 // "" when it names none. It returns "" without a query for every other entity
-// type and for a segment that reads as an id. Call it only after Exists has answered false, so a live
-// slug is never looked up here.
+// type and for a segment that reads as an id. Call it only after Exists has
+// answered false, so a live slug is never looked up here.
 func (s *EntityExistenceService) CurrentSlugForFormerSlug(entityType, idOrSlug string) (string, error) {
 	if s.db == nil {
 		return "", fmt.Errorf("database not initialized")
