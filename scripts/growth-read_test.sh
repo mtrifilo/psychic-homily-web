@@ -17,9 +17,11 @@
 # the weekly join (impression-weighted position, partial weeks, the ratio at,
 # just under and just over the mark, days present in only one series, a week
 # that is not complete left unmarked, the window mark); a previous window
-# that is missing or has one doc missing; a traffic doc captured before the
-# left-out-segments split; a snapshot doc of an unrecognised shape; the
-# incident feed (overlap rules, offsets, not-ended entries, unreachable,
+# that is missing or has one doc missing; a previous window of frozen
+# captures from earlier script versions; a traffic doc captured before the
+# left-out-segments split; a snapshot script that fails; snapshot docs of an
+# unrecognised shape (some refusal paths, not all); the incident feed
+# (overlap rules, offsets, not-ended entries, unreachable, an error status,
 # garbled); and the promotes (in window, none in window, unreadable).
 #
 # Runs in CI (Migration Lint) and locally:
@@ -85,6 +87,7 @@ for name in gsc-snapshot.sh traffic-snapshot.sh; do
   cat >"$REPO/scripts/$name" <<SHIM
 #!/usr/bin/env bash
 echo "$name \$*" >>"\$SHIM_LOG"
+if [ "\${SHIM_FAIL:-}" = "$name" ]; then echo "stub: $name failed" >&2; exit 1; fi
 exec bash "\$(dirname "\$0")/real/$name" "\$@"
 SHIM
 done
@@ -349,6 +352,50 @@ expect_line "| Left-out-removed visitor-days per click (days in both series) | $
 expect_line "Filters, 2026-10-12 → 2026-11-08: all segments \`referrerHostname eq 'google.com'\`; this capture predates the left-out-segments split."
 expect_no_text "| 0 |"
 
+CASE="a previous window captured by earlier versions of both scripts is read"
+# Both previous docs are frozen captures: a template edit that the wrapper
+# follows must not strand the docs already on disk.
+OUT="$TMP/frozen-previous"
+standard_docs "$OUT"
+cp "$FIXTURES/gsc-snapshot-2026-10-12_2026-11-08.md" "$FIXTURES/traffic-snapshot-2026-10-12_2026-11-08.md" "$OUT/"
+run "$OUT"
+expect_status 0
+read_doc "$OUT" 2026-11-09 2026-12-06
+expect_no_text "was found but not read"
+expect_no_text "not compared"
+expect_week_rows "| 2026-10-12 | previous | 12 | 600 | 2.00% | 10.0 | 21 | 14 | 7 | 2.0 | 1.00 | 1.17 |  |
+$(for monday in 2026-10-19 2026-10-26 2026-11-02; do
+  echo "| $monday | previous | 14 | 700 | 2.00% | 10.0 | 21 | 14 | 7 | 2.0 | 1.00 | 1.00 |  |"
+done)
+$CURRENT_ROWS"
+expect_line "| google.com-referred visitor-days, left-out segments removed (quote this one) | 56 | 391 |"
+
+CASE="a snapshot script that fails stops the run before any read is written"
+OUT="$TMP/snapshot-fails"
+SHIM_FAIL=traffic-snapshot.sh run "$OUT"
+expect_status 1
+expect_stderr "stub: traffic-snapshot.sh failed"
+expect_stderr "traffic-snapshot.sh failed; its message is above"
+read_doc "$OUT" 2026-11-09 2026-12-06
+[ -e "$DOC" ] && fail "expected no read after a failed snapshot"
+grep -q '^STATUS ' "$STUB_LOG" && fail "expected no context source to be read after a failed snapshot"
+
+CASE="a snapshot doc whose Window line does not match its filename is not read"
+OUT="$TMP/window-mismatch"
+standard_docs "$OUT"
+python3 - "$OUT/traffic-snapshot-2026-11-09_2026-12-06.md" <<'PY'
+import sys
+path = sys.argv[1]
+text = open(path).read()
+old = "**Window:** 2026-11-09 → 2026-12-06"
+assert text.count(old) == 1
+open(path, "w").write(text.replace(old, "**Window:** 2026-11-10 → 2026-12-06"))
+PY
+run "$OUT"
+expect_status 0
+read_doc "$OUT" 2026-11-09 2026-12-06
+expect_stderr "traffic-snapshot-2026-11-09_2026-12-06.md was not read: its Window line does not match its filename"
+
 CASE="a snapshot doc of an unrecognised shape is not read"
 OUT="$TMP/unrecognised"
 standard_docs "$OUT"
@@ -450,6 +497,13 @@ rm "$DOC"
 STUB_STATUS=garbled run "$OUT"
 expect_status 0
 expect_line "**Unreadable:** \`https://status.search.google.com/incidents.json\` could not be read (\`its body is not the incident list this script reads: ValueError: not a list\`), so this section lists nothing. Read the Search Status Dashboard by hand."
+
+CASE="the incident feed answers with an error status"
+rm "$DOC"
+STUB_STATUS=http503 run "$OUT"
+expect_status 0
+expect_line "**Unreadable:** \`https://status.search.google.com/incidents.json\` could not be read (\`the feed answered HTTP 503\`), so this section lists nothing. Read the Search Status Dashboard by hand."
+expect_no_text "none of its"
 
 CASE="an incident time out of range makes the feed unreadable, not the run fail"
 rm "$DOC"

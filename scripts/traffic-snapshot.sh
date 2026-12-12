@@ -634,7 +634,9 @@ DOC_PATH="$WORK_DIR/$DOC_NAME"
 # Landing pages headings, the google.com headline, Filter line and daily rows,
 # and the two subsections after Landing pages (their headings, the left-out
 # headline, Left out and filter lines, and the second daily table); it refuses
-# a doc whose shape it does not know.
+# a doc whose shape it does not know, so editing them makes earlier captures
+# read as "not read" there. scripts/testdata/growth-read/ holds a capture from
+# this template that its self-test must keep reading.
 # Those subsections sit after Landing pages so that no anchor above gains a
 # second match: "### Daily" stays unique and the Filter and headline lines
 # between Google organic and Daily stay single.

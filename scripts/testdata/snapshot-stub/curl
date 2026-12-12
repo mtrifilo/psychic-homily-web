@@ -18,7 +18,8 @@
 #                 "GSC GET <url>", "STATUS <url>".
 #   STUB_NO_OS    when set, the google.com by-OS breakdown has no rows.
 #   STUB_STATUS   for the incident feed: "down" (transport error), "garbled"
-#                 (a non-list body), or a path to a JSON file to serve.
+#                 (a non-list body), "http503" (an error page with status
+#                 503), or a path to a JSON file to serve.
 #
 # Filters it recognises: none, the google.com filter, and the google.com
 # filter with "and osName ne 'GNU/Linux'" (the left-out-segments series). The
@@ -84,6 +85,8 @@ if url.startswith("https://status.search.google.com/"):
         sys.exit(6)
     if mode == "garbled":
         write('{"not": "a list"}')
+    elif mode == "http503":
+        write("[]", "503")
     else:
         with open(mode) as handle:
             write(handle.read())

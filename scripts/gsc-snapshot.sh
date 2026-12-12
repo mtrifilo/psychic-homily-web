@@ -19,6 +19,8 @@
 # so bare same-day paired runs cover the same window and produce name-linked
 # files. Explicit --since/--until on both is still preferred: it makes the
 # capture reproducible and immune to a date rollover between the two runs.
+# scripts/growth-read.sh runs the pair over the standard growth-read window
+# and joins the two docs into weekly rows.
 #
 # OUT OF SCOPE: the Index Coverage report (indexed / not-indexed counts by
 # reason) has no bulk public API — only the per-URL, quota-limited URL
