@@ -143,9 +143,9 @@ standard="$(python3 -c '
 import datetime, sys
 latest = datetime.date.fromisoformat(sys.argv[1]) - datetime.timedelta(days=3)
 until = latest - datetime.timedelta(days=(latest.weekday() - 6) % 7)
-print(until - datetime.timedelta(days=27), until)
+print(until - datetime.timedelta(days=27), until, latest)
 ' "$TODAY")" || die "could not compute the standard window"
-read -r STANDARD_SINCE STANDARD_UNTIL <<<"$standard"
+read -r STANDARD_SINCE STANDARD_UNTIL LATEST_UNTIL <<<"$standard"
 
 if [ -z "$SINCE" ] && [ -z "$UNTIL" ]; then
   SINCE="$STANDARD_SINCE"
@@ -168,6 +168,12 @@ if since > until:
 print(since - datetime.timedelta(days=28), since - datetime.timedelta(days=1))
 ' "$SINCE" "$UNTIL")" || die "--since ($SINCE) must not be after --until ($UNTIL)"
 read -r PREV_SINCE PREV_UNTIL <<<"$previous"
+
+# A snapshot captured over days Search Console has not served yet is short,
+# and every later run would reuse it, so a window may not end inside the lag.
+if [[ "$UNTIL" > "$LATEST_UNTIL" ]]; then
+  die "--until ($UNTIL) is inside Search Console's three-day lag; the latest end on $TODAY is $LATEST_UNTIL"
+fi
 
 while [ "${OUT_DIR}" != "${OUT_DIR%/}" ] && [ -n "${OUT_DIR%/}" ]; do
   OUT_DIR="${OUT_DIR%/}"
@@ -481,8 +487,12 @@ def figures(windows, days):
         cells["ratio"] = "no clicks" if numerator else "n/a"
         above = numerator > 0
     else:
-        cells["ratio"] = ratio_text(numerator, denominator, 2)
         above = fractions.Fraction(numerator, denominator) > MARK
+        # Enough places that a marked figure never prints as the mark itself.
+        places = 2
+        while above and decimal.Decimal(ratio_text(numerator, denominator, places)) <= MARK and places < 6:
+            places += 1
+        cells["ratio"] = ratio_text(numerator, denominator, places)
     if len(shared) < len(days):
         cells["ratio"] += f" (over {len(shared)} days)"
     cells["above"] = above
@@ -523,11 +533,12 @@ if len(compared) == 2:
     emit(f"Read from `{previous['gsc']['name']}` and `{previous['traffic']['name']}` for the previous window, "
          f"and `{current['gsc']['name']}` and `{current['traffic']['name']}` for this one.")
 else:
-    missing = [f"`{w['name']}`" for w in (previous["gsc"], previous["traffic"]) if w["state"] == "missing"]
-    emit(f"Previous window: not compared, because {' and '.join(missing)} "
-         f"{'is' if len(missing) == 1 else 'are'} not in the output directory. "
+    absent = [(f"`{w['name']}`", f"`scripts/{kind}-snapshot.sh`")
+              for kind, w in (("gsc", previous["gsc"]), ("traffic", previous["traffic"])) if w["state"] == "missing"]
+    emit(f"Previous window: not compared, because {' and '.join(name for name, _ in absent)} "
+         f"{'is' if len(absent) == 1 else 'are'} not in the output directory. "
          f"Read from `{current['gsc']['name']}` and `{current['traffic']['name']}`. "
-         f"To compare, run the missing snapshot script with --since {prev_since} --until {prev_until} "
+         f"To compare, run {' and '.join(script for _, script in absent)} with --since {prev_since} --until {prev_until} "
          "and the same --out, delete this read, and run the wrapper again.")
 for w in weekly:
     for source in (w["gsc"], w["traffic"]):
@@ -546,7 +557,7 @@ def headline_column(w):
         column["impressions"] = str(g["impressions"])
         column["ctr"] = "n/a" if g["ctr"] == NO_VALUE else g["ctr"] + "%"
         column["position"] = "n/a" if g["position"] == NO_VALUE else g["position"]
-        column["served"] = f"{len(g['daily'])} of {length}"
+        column["served"] = f"{len(g['daily'])} of {(D(w['until']) - D(w['since'])).days + 1}"
     else:
         column.update(dict.fromkeys(GSC_CELLS + ("served",), not_read_cell(gsc)))
     # The visitor cells use the weekly table's rules over the whole window, so
@@ -647,8 +658,14 @@ def parse_time(value):
 
 
 def clean(text):
-    text = re.sub(r"[\x00-\x1f\x7f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]", " ", text)
-    return text.replace("\\", "\\\\").replace("|", "\\|")
+    """Third-party text as one line of a code span: no control or invisible characters."""
+    return re.sub(r"[\x00-\x1f\x7f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]", " ", text)
+
+
+def cell_code(text):
+    # Inside a table a pipe ends the cell even within a code span, unless
+    # escaped; GFM removes the escape when it renders the span.
+    return code(clean(text)).replace("|", "\\|")
 
 
 incidents = None
@@ -686,7 +703,7 @@ else:
         emit("| Incident | Begin | End |")
         emit("| --- | --- | --- |")
         for begin, end, name in overlapping:
-            emit(f"| {code(clean(name))} | {begin:%Y-%m-%d %H:%M} | {end.strftime('%Y-%m-%d %H:%M') if end else 'not ended'} |")
+            emit(f"| {cell_code(name)} | {begin:%Y-%m-%d %H:%M} | {end.strftime('%Y-%m-%d %H:%M') if end else 'not ended'} |")
 emit("")
 
 # --- Production promotes -----------------------------------------------------

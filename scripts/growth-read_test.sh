@@ -312,7 +312,7 @@ expect_status 0
 read_doc "$OUT" 2026-11-09 2026-12-06
 expect_week_rows "$CURRENT_ROWS"
 expect_line "| Measure | 2026-11-09 → 2026-12-06 |"
-expect_line "Previous window: not compared, because \`gsc-snapshot-2026-10-12_2026-11-08.md\` and \`traffic-snapshot-2026-10-12_2026-11-08.md\` are not in the output directory. Read from \`gsc-snapshot-2026-11-09_2026-12-06.md\` and \`traffic-snapshot-2026-11-09_2026-12-06.md\`. To compare, run the missing snapshot script with --since 2026-10-12 --until 2026-11-08 and the same --out, delete this read, and run the wrapper again."
+expect_line "Previous window: not compared, because \`gsc-snapshot-2026-10-12_2026-11-08.md\` and \`traffic-snapshot-2026-10-12_2026-11-08.md\` are not in the output directory. Read from \`gsc-snapshot-2026-11-09_2026-12-06.md\` and \`traffic-snapshot-2026-11-09_2026-12-06.md\`. To compare, run \`scripts/gsc-snapshot.sh\` and \`scripts/traffic-snapshot.sh\` with --since 2026-10-12 --until 2026-11-08 and the same --out, delete this read, and run the wrapper again."
 
 CASE="previous window with one doc missing, its gsc doc a frozen capture"
 # A capture written by an earlier run of gsc-snapshot.sh: the wrapper must keep
@@ -329,7 +329,7 @@ $(for monday in 2026-10-19 2026-10-26 2026-11-02; do
 done)
 $CURRENT_ROWS"
 expect_line "| Measure | 2026-11-09 → 2026-12-06 |"
-expect_line "Previous window: not compared, because \`traffic-snapshot-2026-10-12_2026-11-08.md\` is not in the output directory. Read from \`gsc-snapshot-2026-11-09_2026-12-06.md\` and \`traffic-snapshot-2026-11-09_2026-12-06.md\`. To compare, run the missing snapshot script with --since 2026-10-12 --until 2026-11-08 and the same --out, delete this read, and run the wrapper again."
+expect_line "Previous window: not compared, because \`traffic-snapshot-2026-10-12_2026-11-08.md\` is not in the output directory. Read from \`gsc-snapshot-2026-11-09_2026-12-06.md\` and \`traffic-snapshot-2026-11-09_2026-12-06.md\`. To compare, run \`scripts/traffic-snapshot.sh\` with --since 2026-10-12 --until 2026-11-08 and the same --out, delete this read, and run the wrapper again."
 
 CASE="a traffic doc captured before the split"
 cp "$STUB_DATA/pre-split-traffic-snapshot-2026-10-12_2026-11-08.md" "$OUT/traffic-snapshot-2026-10-12_2026-11-08.md"
@@ -517,6 +517,37 @@ expect_status 0
 read_doc "$OUT" 2026-11-09 2026-12-06
 expect_stderr "traffic-snapshot-2026-11-09_2026-12-06.md was not read: it carries left-out-segments lines without their headings"
 expect_no_text "no split in this capture"
+
+CASE="a marked figure never prints as the mark itself"
+OUT="$TMP/just-over"
+awk -F '\t' -v OFS='\t' '
+  BEGIN {
+    split("143 143 143 143 143 143 142", clicks, " ")
+    split("215 214 214 214 214 215 215", kept, " ")
+  }
+  $1 >= "2026-11-16" && $1 <= "2026-11-22" {
+    n++; $2 = clicks[n]; $5 = kept[n] + 1; $6 = kept[n] + 1; $7 = kept[n]; $8 = kept[n]
+  }
+  {print}' "$STUB_DATA/days.tsv" >"$TMP/days-just-over.tsv"
+STUB_DAYS="$TMP/days-just-over.tsv" run "$OUT" --since 2026-11-16 --until 2026-11-22
+expect_status 0
+read_doc "$OUT" 2026-11-16 2026-11-22
+# 1501 / 1000 rounds to 1.50 at two places, so it prints a third.
+expect_week_rows "| 2026-11-16 | this | 1000 | 3500 | 28.57% | 8.0 | 1508 | 1501 | 7 | 214.4 | 1.00 | 1.501 | **above 1.5** |"
+
+CASE="each headline column counts served days against its own window"
+OUT="$TMP/short-window"
+snapshot "$OUT" 2026-11-02 2026-11-29
+run "$OUT" --since 2026-11-30 --until 2026-12-06
+expect_status 0
+read_doc "$OUT" 2026-11-30 2026-12-06
+expect_line "| Search Console days served | 28 of 28 | 5 of 7 |"
+
+CASE="a window ending inside the Search Console lag is refused"
+run "$TMP/in-lag" --since 2026-12-01 --until 2026-12-10
+expect_status 1
+expect_stderr "--until (2026-12-10) is inside Search Console's three-day lag; the latest end on 2026-12-12 is 2026-12-09"
+expect_shim_log ""
 
 # ---------------------------------------------------------------- result
 
