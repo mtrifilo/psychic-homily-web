@@ -1,6 +1,5 @@
 import type { Metadata, Viewport } from 'next'
 import { Golos_Text, Hanken_Grotesk, Schibsted_Grotesk } from 'next/font/google'
-import { Suspense } from 'react'
 import './globals.css'
 
 /* The next/font variable classes MUST sit on <html>, not <body>: Tailwind's
@@ -117,15 +116,15 @@ export default function RootLayout({
                     instead of a loading shell. PostHogProvider stays outside it
                     on purpose: consent (and the banner below) must not wait on
                     the profile prefetch. */}
-                <Suspense fallback={null}>
-                  <AuthHydrator>
-                    <PostHogIdentify />
-                    <AppShell>
-                      <main id="main-content" className="flex-1">{children}</main>
-                      <Footer />
-                    </AppShell>
-                  </AuthHydrator>
-                </Suspense>
+                {/* SPIKE PSY-2680: no root Suspense, so a page that awaits
+                    params outside its own Suspense has no fallback shell. */}
+                <AuthHydrator>
+                  <PostHogIdentify />
+                  <AppShell>
+                    <main id="main-content" className="flex-1">{children}</main>
+                    <Footer />
+                  </AppShell>
+                </AuthHydrator>
                 <CookieConsentBanner />
                 <InternalTrafficAnalytics />
                 <SpeedInsights />
