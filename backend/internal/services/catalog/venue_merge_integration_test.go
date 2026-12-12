@@ -923,32 +923,27 @@ func (s *VenueMergeIntegrationSuite) TestVenueEntityRefsCoverSchema() {
 	`).Scan(&tables).Error)
 	s.Require().NotEmpty(tables)
 
-	covered := entityRefTables()
+	covered := entityTypeTablesAccountedFor()
 	for _, table := range tables {
 		s.Truef(covered[table],
 			"table %q has an entity_type column but is not in polymorphicEntityRefs — a venue merge "+
 				"would leave its rows pointing at a deleted venue. Add it (with its unique key) "+
-				"or, if it can never hold entity_type='venue', say so there.", table)
+				"or, if it can never hold entity_type='venue', say so there. If its rows are "+
+				"trigger-written change facts, name it in entityChangeFactTables instead.", table)
 	}
 
-	// And the reverse: nothing in the list may have been dropped by a
-	// migration, which would make every merge fail at runtime.
+	// And the reverse: every table the inventory or entityChangeFactTables
+	// names still has an entity_type column. A dropped inventory table makes
+	// every merge fail at runtime; a dropped change-fact table silently stops
+	// its facts, because the trigger functions swallow the error.
 	present := map[string]bool{}
 	for _, t := range tables {
 		present[t] = true
 	}
-	for _, ref := range polymorphicEntityRefs {
-		s.Truef(present[ref.table],
-			"polymorphicEntityRefs lists %q, which no longer has an entity_type column", ref.table)
-	}
-
-	// The tables handled by a dedicated step need the same reverse check. They
-	// left polymorphicEntityRefs to gain a provenance decision, and taking that check
-	// with them would mean a dropped entity_type column stops failing here and
-	// starts failing at runtime, on every merge.
-	for _, table := range refsRepointedElsewhere {
+	for table := range entityTypeTablesAccountedFor() {
 		s.Truef(present[table],
-			"refsRepointedElsewhere lists %q, which no longer has an entity_type column", table)
+			"%q is listed in polymorphicEntityRefs, refsRepointedElsewhere or entityChangeFactTables "+
+				"but no longer has an entity_type column", table)
 	}
 }
 

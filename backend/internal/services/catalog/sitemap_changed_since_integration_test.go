@@ -103,7 +103,7 @@ func slugsOf(entries []contracts.SitemapEntry) []string {
 	return slugs
 }
 
-func sortedSlugs(slugs ...string) []string {
+func sortedStrings(slugs ...string) []string {
 	out := slices.Clone(slugs)
 	slices.Sort(out)
 	return out
@@ -169,16 +169,16 @@ func TestSitemapEntriesChangedSinceFollowsEachFamilyLastmod(t *testing.T) {
 		t.Fatalf("read venue slug: %v", err)
 	}
 
-	if want := sortedSlugs(rebilledSlug); !slices.Equal(slugsOf(got.Shows), want) {
+	if want := sortedStrings(rebilledSlug); !slices.Equal(slugsOf(got.Shows), want) {
 		t.Errorf("shows = %v, want %v", slugsOf(got.Shows), want)
 	}
-	if want := sortedSlugs(freshOpenerSlug); !slices.Equal(slugsOf(got.Artists), want) {
+	if want := sortedStrings(freshOpenerSlug); !slices.Equal(slugsOf(got.Artists), want) {
 		t.Errorf("artists = %v, want %v", slugsOf(got.Artists), want)
 	}
-	if want := sortedSlugs(untouchedVenueSlug); !slices.Equal(slugsOf(got.Venues), want) {
+	if want := sortedStrings(untouchedVenueSlug); !slices.Equal(slugsOf(got.Venues), want) {
 		t.Errorf("venues = %v, want %v", slugsOf(got.Venues), want)
 	}
-	if want := sortedSlugs("linked-after-the-mark"); !slices.Equal(slugsOf(got.Releases), want) {
+	if want := sortedStrings("linked-after-the-mark"); !slices.Equal(slugsOf(got.Releases), want) {
 		t.Errorf("releases = %v, want %v", slugsOf(got.Releases), want)
 	}
 	for name, family := range map[string][]contracts.SitemapEntry{

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -193,13 +194,18 @@ func snapshot(t *testing.T, db *gorm.DB) string {
 }
 
 // tableCounts is every table's row count, for proving a clean returns the
-// database to where it started.
+// database to where it started. The triggerQueueTables are left out: the
+// database's triggers add rows to them for the tool's writes and deletes, and
+// the tool leaves those rows to the queue's owner.
 func tableCounts(t *testing.T, db *gorm.DB) map[string]int64 {
 	t.Helper()
 	var tables []string
 	require.NoError(t, db.Raw(`SELECT tablename FROM pg_tables WHERE schemaname = current_schema() ORDER BY tablename`).Scan(&tables).Error)
 	counts := make(map[string]int64, len(tables))
 	for _, table := range tables {
+		if slices.Contains(triggerQueueTables, table) {
+			continue
+		}
 		var n int64
 		require.NoError(t, db.Raw(fmt.Sprintf(`SELECT count(*) FROM %q`, table)).Scan(&n).Error)
 		counts[table] = n
@@ -355,7 +361,8 @@ func TestVenueAlert_OverCap(t *testing.T) {
 }
 
 // clean removes exactly the instance's rows: every table's count returns to
-// what it was, another instance and real rows are untouched.
+// what it was, another instance and real rows are untouched, and the
+// page refresh queue loses nothing.
 func TestClean_RestoresEveryTableCount(t *testing.T) {
 	f := setup(t)
 	stranger := createUser(t, f.db, "stranger@example.org", false)
@@ -375,8 +382,18 @@ func TestClean_RestoresEveryTableCount(t *testing.T) {
 	assert.Contains(t, dry, "would delete")
 	assert.NotEqual(t, start, tableCounts(t, f.db), "a dry run deletes nothing")
 
+	// A queued fact naming each test artist, the ones the clean deletes
+	// included, is what a clean that wrongly swept the queue would remove.
+	var queued []int64
+	require.NoError(t, f.db.Raw(`INSERT INTO page_refresh_queue (entity_type, entity_id)
+		SELECT 'artist', id FROM artists WHERE data_source = 'stage_seed' RETURNING id`).Scan(&queued).Error)
+	require.NotEmpty(t, queued)
+
 	mustSeed(t, f.db, "clean", "--instance", "b", "--confirm")
 	assert.Equal(t, start, tableCounts(t, f.db))
+	var kept int64
+	require.NoError(t, f.db.Raw(`SELECT count(*) FROM page_refresh_queue WHERE id IN ?`, queued).Scan(&kept).Error)
+	assert.EqualValues(t, len(queued), kept, "clean never deletes from page_refresh_queue")
 	assert.Equal(t, other, snapshot(t, f.db), "instance a and the real rows are untouched")
 
 	mustSeed(t, f.db, "clean", "--all", "--confirm")

@@ -44,26 +44,26 @@ func (s *ShowDedupTestSuite) TestShowEntityRefsCoverSchema() {
 	`).Scan(&tables).Error)
 	s.Require().NotEmpty(tables)
 
-	unhandled := unhandledEntityRefTables(tables, entityRefTables())
+	unhandled := unhandledEntityRefTables(tables, entityTypeTablesAccountedFor())
 	s.Emptyf(unhandled,
 		"%v have an entity_type column but are in neither polymorphicEntityRefs nor "+
 			"refsRepointedElsewhere. A show merge would leave their rows pointing at a deleted "+
 			"show. Add each one (with its unique key), or handle it in a dedicated step and name "+
-			"it in refsRepointedElsewhere.", unhandled)
+			"it in refsRepointedElsewhere, or, if its rows are trigger-written change facts, name "+
+			"it in entityChangeFactTables.", unhandled)
 
-	// And the reverse: nothing in either list may have been dropped by a
-	// migration, which would make every merge fail at runtime rather than here.
+	// And the reverse: every table the inventory or entityChangeFactTables
+	// names still has an entity_type column. A dropped inventory table makes
+	// every merge fail at runtime; a dropped change-fact table silently stops
+	// its facts, because the trigger functions swallow the error.
 	present := map[string]bool{}
 	for _, t := range tables {
 		present[t] = true
 	}
-	for _, ref := range polymorphicEntityRefs {
-		s.Truef(present[ref.table],
-			"polymorphicEntityRefs lists %q, which no longer has an entity_type column", ref.table)
-	}
-	for _, table := range refsRepointedElsewhere {
+	for table := range entityTypeTablesAccountedFor() {
 		s.Truef(present[table],
-			"refsRepointedElsewhere lists %q, which no longer has an entity_type column", table)
+			"%q is listed in polymorphicEntityRefs, refsRepointedElsewhere or entityChangeFactTables "+
+				"but no longer has an entity_type column", table)
 	}
 }
 
