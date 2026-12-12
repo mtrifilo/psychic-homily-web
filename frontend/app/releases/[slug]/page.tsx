@@ -45,8 +45,12 @@ const SPIKE_LISTED_SLUG = 'a-long-way-from-kansas'
 /** SPIKE PSY-2680: the slug whose cache lifetime is computed from its data. */
 const SPIKE_COMPUTED_LIFE_SLUG = 'lima-romeo'
 
+/** SPIKE PSY-2680: a slug no release has; it renders not-found with no backend read. */
+const SPIKE_PLACEHOLDER_SLUG = 'psy2680-placeholder'
+
 export async function generateStaticParams() {
-  return [{ slug: SPIKE_LISTED_SLUG }]
+  void SPIKE_LISTED_SLUG
+  return [{ slug: SPIKE_PLACEHOLDER_SLUG }]
 }
 
 interface CachedRelease {
@@ -95,7 +99,7 @@ async function getRelease(slug: string): Promise<CachedRelease> {
   }
   const release = (await res.json()) as ReleaseDetailData
   if (slug === SPIKE_COMPUTED_LIFE_SLUG) {
-    cacheLife({ stale: 300, revalidate: 3000 + release.title.length, expire: 2592000 })
+    cacheLife({ stale: 30, revalidate: 100 + release.title.length, expire: 3600 })
   } else {
     cacheLife('weeks')
   }
@@ -115,6 +119,9 @@ export async function generateMetadata({
   params,
 }: ReleasePageProps): Promise<Metadata> {
   const { slug } = await params
+  if (slug === SPIKE_PLACEHOLDER_SLUG) {
+    return { title: 'Release' }
+  }
   const { release } = await getRelease(slug)
 
   if (release) {
@@ -158,7 +165,7 @@ function ReleaseLoadingFallback() {
 export default async function ReleasePage({ params }: ReleasePageProps) {
   const { slug } = await params
 
-  if (!slug) {
+  if (!slug || slug === SPIKE_PLACEHOLDER_SLUG) {
     notFound()
   }
 
