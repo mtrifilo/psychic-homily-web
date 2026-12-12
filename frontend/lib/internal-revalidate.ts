@@ -25,7 +25,10 @@ import { OUT_OF_BAND_SEGMENTS, outOfBandPages } from './revalidation-paths'
  * malformed envelope is a caller bug and answers 400).
  */
 
-/** Header carrying the shared secret, matching the backend's admin bypass. */
+/**
+ * Header carrying the caller's secret. The backend's admin bypass reads a
+ * header of the same name, but only INTERNAL_API_SECRET is accepted there.
+ */
 export const SECRET_HEADER = 'x-internal-secret'
 
 /**
@@ -84,30 +87,44 @@ export interface RevalidateResult {
 // ---------------------------------------------------------------------------
 
 /**
- * Constant-time check of the caller's secret against INTERNAL_API_SECRET.
+ * Environment variables whose value authorizes a caller. Either one is enough.
  *
- * Mirrors the backend's `matchesInternalSecret`
- * (internal/api/handlers/catalog/artist.go): the same shared secret, the same
- * constant-time semantics, and an unconfigured secret NEVER matches — so this
- * endpoint is inert rather than open when the env var is missing.
+ * - INTERNAL_API_SECRET: the operator's secret, the one the `ph` CLI sends. The
+ *   backend's admin bypass accepts the same value, so it is admin-capable.
+ * - PAGE_REFRESH_SECRET: a secret that authorizes this endpoint and nothing
+ *   else, for automated senders that must not hold an admin-capable value.
+ */
+const ACCEPTED_SECRET_VARS = ['INTERNAL_API_SECRET', 'PAGE_REFRESH_SECRET'] as const
+
+/**
+ * Constant-time check of the caller's secret against every accepted variable.
  *
- * Both sides are SHA-256'd before comparison because `timingSafeEqual` throws
- * on length mismatch, and returning early on that would leak the secret's
- * length. Fixed-width digests make every comparison take the same path.
+ * An unset or empty variable never matches, so with none configured the
+ * endpoint is inert rather than open.
+ *
+ * Every variable is hashed and compared whether it is set or not, and the loop
+ * never stops early, so the time taken does not say which variable matched or
+ * which ones are set. Both sides are SHA-256'd first because `timingSafeEqual`
+ * throws on a length mismatch, and returning early on that would leak the
+ * secret's length.
  */
 export function isAuthorized(provided: string | null | undefined): boolean {
-  const configured = process.env.INTERNAL_API_SECRET
-  if (!configured) {
-    reportUnconfiguredOnce()
-    return false
-  }
+  const configured = ACCEPTED_SECRET_VARS.map((name) => process.env[name] || '')
+  if (configured.every((secret) => secret === '')) reportUnconfiguredOnce()
   if (!provided) return false
 
-  return timingSafeEqual(sha256(provided), sha256(configured))
+  const providedDigest = sha256(provided)
+  let matched = false
+  for (const secret of configured) {
+    const equal = timingSafeEqual(providedDigest, sha256(secret))
+    matched = (equal && secret !== '') || matched
+  }
+  return matched
 }
 
 /**
- * An unset secret is a static deployment fact, not a per-request event.
+ * Having no accepted secret set is a static deployment fact, not a per-request
+ * event.
  * Reporting it on every call would let anyone who finds this URL turn an
  * anonymous request loop into unbounded Sentry volume — and a misconfigured
  * deployment (Vercel Preview, most likely) is exactly where that bites.
@@ -119,7 +136,7 @@ function reportUnconfiguredOnce(): void {
   if (reportedUnconfigured) return
   reportedUnconfigured = true
   Sentry.captureMessage(
-    'internal-revalidate: INTERNAL_API_SECRET unset, rejecting all callers',
+    'internal-revalidate: INTERNAL_API_SECRET and PAGE_REFRESH_SECRET unset, rejecting all callers',
     {
       level: 'warning',
       tags: { service: 'isr-revalidation', source: 'internal-revalidate' },

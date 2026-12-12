@@ -13,7 +13,7 @@ import {
  * (PSY-1691). See lib/internal-revalidate.ts for the why and the rules.
  *
  *   POST /api/internal/revalidate
- *   x-internal-secret: <INTERNAL_API_SECRET>
+ *   x-internal-secret: <INTERNAL_API_SECRET or PAGE_REFRESH_SECRET>
  *   { "entities": [ { "type": "show", "slug": "big-gig-2026-08-01" } ] }
  *   → 200 { "accepted": 1, "skipped": 0, "paths": 8 }
  *

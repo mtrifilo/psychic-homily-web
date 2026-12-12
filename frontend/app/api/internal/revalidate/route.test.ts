@@ -12,10 +12,12 @@ const mockRevalidatePath = vi.mocked(revalidatePath)
 
 // Realistic shape: the backend refuses to boot with a secret under 32 chars.
 const SECRET = 'a'.repeat(40)
+const REFRESH_SECRET = 'r'.repeat(40)
 
 beforeEach(() => {
   vi.resetAllMocks()
   vi.stubEnv('INTERNAL_API_SECRET', SECRET)
+  vi.stubEnv('PAGE_REFRESH_SECRET', '')
 })
 
 afterEach(() => {
@@ -77,6 +79,32 @@ describe('POST /api/internal/revalidate', () => {
     const response = await post(ONE_SHOW, { secret: SECRET })
 
     expect(response.status).toBe(401)
+    expect(mockRevalidatePath).not.toHaveBeenCalled()
+  })
+
+  it('revalidates for the refresh secret when it is the only one set', async () => {
+    vi.stubEnv('INTERNAL_API_SECRET', '')
+    vi.stubEnv('PAGE_REFRESH_SECRET', REFRESH_SECRET)
+    const response = await post(ONE_SHOW, { secret: REFRESH_SECRET })
+
+    expect(response.status).toBe(200)
+    expect(mockRevalidatePath).toHaveBeenCalledWith('/shows/a-big-gig')
+  })
+
+  it('answers a wrong secret identically whichever secrets are set', async () => {
+    const cases: Array<[string, string]> = [
+      [SECRET, ''],
+      ['', REFRESH_SECRET],
+      [SECRET, REFRESH_SECRET],
+    ]
+    for (const [internal, refresh] of cases) {
+      vi.stubEnv('INTERNAL_API_SECRET', internal)
+      vi.stubEnv('PAGE_REFRESH_SECRET', refresh)
+      const response = await post(ONE_SHOW, { secret: 'b'.repeat(40) })
+
+      expect(response.status).toBe(401)
+      await expect(response.json()).resolves.toEqual({ error: 'Unauthorized' })
+    }
     expect(mockRevalidatePath).not.toHaveBeenCalled()
   })
 

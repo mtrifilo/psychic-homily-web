@@ -19,12 +19,16 @@ const mockCaptureMessage = vi.mocked(Sentry.captureMessage)
 
 // Realistic shape: the backend refuses to boot with a secret under 32 chars.
 const SECRET = 'a'.repeat(40)
+const REFRESH_SECRET = 'r'.repeat(40)
 
 beforeEach(() => {
   vi.resetAllMocks()
   // The unconfigured-secret warning is latched at module scope, so it has to
   // be unlatched per test or only the first one would observe it.
   resetUnconfiguredReportForTest()
+  // Start every test with neither secret set, whatever the shell exports.
+  vi.stubEnv('INTERNAL_API_SECRET', '')
+  vi.stubEnv('PAGE_REFRESH_SECRET', '')
 })
 
 afterEach(() => {
@@ -62,22 +66,96 @@ describe('isAuthorized', () => {
     expect(isAuthorized('')).toBe(false)
   })
 
-  it('rejects everything when the secret is unconfigured, and reports it', () => {
-    vi.stubEnv('INTERNAL_API_SECRET', '')
+  it('rejects everything when neither secret is configured, and reports it', () => {
     expect(isAuthorized(SECRET)).toBe(false)
+    expect(isAuthorized(REFRESH_SECRET)).toBe(false)
     expect(isAuthorized('')).toBe(false)
+    expect(isAuthorized(null)).toBe(false)
     expect(mockCaptureMessage).toHaveBeenCalledWith(
-      expect.stringContaining('INTERNAL_API_SECRET unset'),
+      expect.stringContaining('INTERNAL_API_SECRET and PAGE_REFRESH_SECRET unset'),
       expect.objectContaining({ level: 'warning' })
     )
   })
 
+  it('treats a truly unset variable like an empty one', () => {
+    vi.stubEnv('INTERNAL_API_SECRET', undefined)
+    vi.stubEnv('PAGE_REFRESH_SECRET', undefined)
+    expect(isAuthorized(SECRET)).toBe(false)
+    expect(isAuthorized('')).toBe(false)
+    expect(mockCaptureMessage).toHaveBeenCalledTimes(1)
+  })
+
   it('reports an unconfigured secret only once, however many requests come', () => {
-    vi.stubEnv('INTERNAL_API_SECRET', '')
     // Otherwise anyone who finds the URL turns a request loop into unbounded
     // Sentry volume against a deployment that merely forgot the env var.
     for (let i = 0; i < 50; i++) isAuthorized(SECRET)
     expect(mockCaptureMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not report when either secret is configured', () => {
+    vi.stubEnv('INTERNAL_API_SECRET', SECRET)
+    isAuthorized('wrong')
+    isAuthorized(null)
+    vi.stubEnv('INTERNAL_API_SECRET', '')
+    vi.stubEnv('PAGE_REFRESH_SECRET', REFRESH_SECRET)
+    isAuthorized('wrong')
+    isAuthorized(null)
+    expect(mockCaptureMessage).not.toHaveBeenCalled()
+  })
+})
+
+describe('isAuthorized with PAGE_REFRESH_SECRET', () => {
+  it('accepts the refresh secret when it is the only one set', () => {
+    vi.stubEnv('PAGE_REFRESH_SECRET', REFRESH_SECRET)
+    expect(isAuthorized(REFRESH_SECRET)).toBe(true)
+  })
+
+  it('accepts the internal secret when it is the only one set', () => {
+    vi.stubEnv('INTERNAL_API_SECRET', SECRET)
+    expect(isAuthorized(SECRET)).toBe(true)
+    expect(isAuthorized(REFRESH_SECRET)).toBe(false)
+  })
+
+  it('rejects the internal secret when only the refresh secret is set', () => {
+    vi.stubEnv('PAGE_REFRESH_SECRET', REFRESH_SECRET)
+    expect(isAuthorized(SECRET)).toBe(false)
+  })
+
+  it('accepts either secret when both are set', () => {
+    vi.stubEnv('INTERNAL_API_SECRET', SECRET)
+    vi.stubEnv('PAGE_REFRESH_SECRET', REFRESH_SECRET)
+    expect(isAuthorized(SECRET)).toBe(true)
+    expect(isAuthorized(REFRESH_SECRET)).toBe(true)
+  })
+
+  it('accepts both secrets when they hold the same value', () => {
+    vi.stubEnv('INTERNAL_API_SECRET', SECRET)
+    vi.stubEnv('PAGE_REFRESH_SECRET', SECRET)
+    expect(isAuthorized(SECRET)).toBe(true)
+  })
+
+  it('rejects a wrong value, of the same or a different length', () => {
+    vi.stubEnv('INTERNAL_API_SECRET', SECRET)
+    vi.stubEnv('PAGE_REFRESH_SECRET', REFRESH_SECRET)
+    expect(isAuthorized('b'.repeat(40))).toBe(false)
+    expect(isAuthorized('short')).toBe(false)
+    expect(isAuthorized(SECRET + REFRESH_SECRET)).toBe(false)
+  })
+
+  it('never lets an empty refresh secret authorize an empty or missing header', () => {
+    vi.stubEnv('INTERNAL_API_SECRET', SECRET)
+    vi.stubEnv('PAGE_REFRESH_SECRET', '')
+    expect(isAuthorized('')).toBe(false)
+    expect(isAuthorized(null)).toBe(false)
+    expect(isAuthorized(undefined)).toBe(false)
+  })
+
+  it('never lets an empty internal secret authorize an empty or missing header', () => {
+    vi.stubEnv('INTERNAL_API_SECRET', '')
+    vi.stubEnv('PAGE_REFRESH_SECRET', REFRESH_SECRET)
+    expect(isAuthorized('')).toBe(false)
+    expect(isAuthorized(null)).toBe(false)
+    expect(isAuthorized(undefined)).toBe(false)
   })
 })
 
