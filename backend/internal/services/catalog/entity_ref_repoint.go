@@ -549,3 +549,30 @@ func entityRefTables() map[string]bool {
 	}
 	return out
 }
+
+// entityChangeFactTables names entity_type tables whose rows are facts that an
+// entity changed, appended by database triggers, rather than references that
+// must keep pointing at a live entity. Merges and deletes leave them alone and
+// nothing in this package walks them:
+//
+//   - the writes a merge or a delete makes fire those triggers, which append
+//     the merge's and the delete's own facts;
+//   - a fact about an entity that no longer exists is still one its reader
+//     has to deliver, with the former slug it carries, so dropping it loses a
+//     refresh and re-pointing it rewrites which entity changed.
+//
+// The schema-coverage guards count these tables as accounted for.
+var entityChangeFactTables = []string{
+	"page_refresh_queue",
+}
+
+// entityTypeTablesAccountedFor is every entity_type table the schema-coverage
+// guards accept: the merge inventory (entityRefTables) plus the change-fact
+// tables the merges and deletes deliberately leave alone.
+func entityTypeTablesAccountedFor() map[string]bool {
+	out := entityRefTables()
+	for _, table := range entityChangeFactTables {
+		out[table] = true
+	}
+	return out
+}

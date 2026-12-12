@@ -135,6 +135,24 @@ func TestOnlyThePartiallyIndexedRefCarriesADedupeScope(t *testing.T) {
 //
 // So the predicate is exercised directly, against an inventory deliberately
 // missing a table: it must name that table and no other.
+// A change-fact table is one the merges and deletes deliberately leave alone,
+// so it must not also be in the inventory they walk: listed in both, it would
+// be re-pointed or swept while its comment says it is not.
+func TestChangeFactTablesAreOutsideTheWalkedInventory(t *testing.T) {
+	inventory := entityRefTables()
+	for _, table := range entityChangeFactTables {
+		if inventory[table] {
+			t.Errorf("%s is in entityChangeFactTables and in the merge inventory; it belongs in one", table)
+		}
+		if _, ok := entityRefDeleteDispositions[table]; ok {
+			t.Errorf("%s is in entityChangeFactTables but has a delete disposition; deletes leave it alone", table)
+		}
+		if !entityTypeTablesAccountedFor()[table] {
+			t.Errorf("%s is in entityChangeFactTables but the schema-coverage guards do not accept it", table)
+		}
+	}
+}
+
 func TestUnhandledEntityRefTablesNamesTheGap(t *testing.T) {
 	schema := []string{"audit_logs", "comments", "revisions", "user_bookmarks"}
 

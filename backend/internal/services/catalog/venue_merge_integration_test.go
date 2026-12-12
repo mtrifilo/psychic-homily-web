@@ -923,12 +923,13 @@ func (s *VenueMergeIntegrationSuite) TestVenueEntityRefsCoverSchema() {
 	`).Scan(&tables).Error)
 	s.Require().NotEmpty(tables)
 
-	covered := entityRefTables()
+	covered := entityTypeTablesAccountedFor()
 	for _, table := range tables {
 		s.Truef(covered[table],
 			"table %q has an entity_type column but is not in polymorphicEntityRefs — a venue merge "+
 				"would leave its rows pointing at a deleted venue. Add it (with its unique key) "+
-				"or, if it can never hold entity_type='venue', say so there.", table)
+				"or, if it can never hold entity_type='venue', say so there. If its rows are "+
+				"trigger-written change facts, name it in entityChangeFactTables instead.", table)
 	}
 
 	// And the reverse: nothing in the list may have been dropped by a
@@ -949,6 +950,10 @@ func (s *VenueMergeIntegrationSuite) TestVenueEntityRefsCoverSchema() {
 	for _, table := range refsRepointedElsewhere {
 		s.Truef(present[table],
 			"refsRepointedElsewhere lists %q, which no longer has an entity_type column", table)
+	}
+	for _, table := range entityChangeFactTables {
+		s.Truef(present[table],
+			"entityChangeFactTables lists %q, which no longer has an entity_type column", table)
 	}
 }
 

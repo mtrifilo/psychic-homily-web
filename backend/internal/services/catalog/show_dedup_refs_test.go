@@ -44,12 +44,13 @@ func (s *ShowDedupTestSuite) TestShowEntityRefsCoverSchema() {
 	`).Scan(&tables).Error)
 	s.Require().NotEmpty(tables)
 
-	unhandled := unhandledEntityRefTables(tables, entityRefTables())
+	unhandled := unhandledEntityRefTables(tables, entityTypeTablesAccountedFor())
 	s.Emptyf(unhandled,
 		"%v have an entity_type column but are in neither polymorphicEntityRefs nor "+
 			"refsRepointedElsewhere. A show merge would leave their rows pointing at a deleted "+
 			"show. Add each one (with its unique key), or handle it in a dedicated step and name "+
-			"it in refsRepointedElsewhere.", unhandled)
+			"it in refsRepointedElsewhere, or, if its rows are trigger-written change facts, name "+
+			"it in entityChangeFactTables.", unhandled)
 
 	// And the reverse: nothing in either list may have been dropped by a
 	// migration, which would make every merge fail at runtime rather than here.
@@ -64,6 +65,10 @@ func (s *ShowDedupTestSuite) TestShowEntityRefsCoverSchema() {
 	for _, table := range refsRepointedElsewhere {
 		s.Truef(present[table],
 			"refsRepointedElsewhere lists %q, which no longer has an entity_type column", table)
+	}
+	for _, table := range entityChangeFactTables {
+		s.Truef(present[table],
+			"entityChangeFactTables lists %q, which no longer has an entity_type column", table)
 	}
 }
 
