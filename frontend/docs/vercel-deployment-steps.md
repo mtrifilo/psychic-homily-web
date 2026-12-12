@@ -73,7 +73,7 @@ Set these in **Project Settings → Environment Variables**:
 | `NEXT_PUBLIC_OAUTH_BACKEND_URL` | Optional. `https://api.psychichomily.com` |
 | `ANTHROPIC_API_KEY` | Your API key |
 | `INTERNAL_API_SECRET` | Generate a secure secret (>=32 chars) |
-| `PAGE_REFRESH_SECRET` | Optional. A separate secret (>=32 chars, `openssl rand -hex 32`) that authorizes `POST /api/internal/revalidate` and nothing else. Server-only, never `NEXT_PUBLIC_`. |
+| `PAGE_REFRESH_SECRET` | Optional. A separate secret (>=32 chars, `openssl rand -hex 32`) that authorizes `POST /api/internal/revalidate` and nothing else. Server-only, never `NEXT_PUBLIC_`. Redeploy after changing or removing it. |
 | `SERVER_READ_SECRET` | The Railway backend's current secret as ONE value (>=32 chars, `openssl rand -hex 32`); while the backend holds `new,old`, this holds `new` only. Server-only, never `NEXT_PUBLIC_`. Redeploy after changing it. |
 
 `NEXT_PUBLIC_OAUTH_BACKEND_URL` is the origin the Google sign-in button
@@ -99,9 +99,14 @@ admin bypass never accepts it, so it is the value to give an automated sender
 instead of `INTERNAL_API_SECRET`. Nothing checks its length; generate it as
 above.
 
-Either variable alone is enough. Unsetting one does not close the endpoint
-while the other is set: only with both unset does it answer 401 to every caller,
-and then ingested changes stay cached until their revalidate window expires.
+A caller is accepted when its header matches a variable that is set, so either
+variable alone keeps the endpoint working, and unsetting one does not close it
+while the other is set. Unsetting `INTERNAL_API_SECRET` does lock out `ph`
+unless its `PH_INTERNAL_API_SECRET` is switched to the `PAGE_REFRESH_SECRET`
+value; its ingested changes then stay cached until their revalidate window
+expires. With both unset the endpoint answers 401 to every caller. Adding,
+rotating or removing either value takes effect at the next deployment, so
+redeploy after changing one.
 
 `SERVER_READ_SECRET` is sent as `X-Server-Read-Secret` on the server-side
 reads the frontend makes to the Go backend from page renders, the `proxy.ts`
@@ -130,7 +135,7 @@ rate-limit lines.
 | `NEXT_PUBLIC_OAUTH_BACKEND_URL` | Optional, as above. Same value as `NEXT_PUBLIC_API_URL` |
 | `ANTHROPIC_API_KEY` | Your API key |
 | `INTERNAL_API_SECRET` | Same or different secret, but it must be SET, and `ph` must export the matching value when targeting this deployment |
-| `PAGE_REFRESH_SECRET` | Optional, as above |
+| `PAGE_REFRESH_SECRET` | Optional, as above. Redeploy after changing or removing it |
 | `SERVER_READ_SECRET` | The stage backend's current secret as ONE value (never the `new,old` pair); without it the exemption is off and server renders share the anonymous public-read buckets. Redeploy after changing it. |
 
 ### 4. Custom Domains (Vercel Dashboard)
