@@ -49,7 +49,11 @@ function stateFor(page: Page, defaultTimeoutMs = 300): SequenceState {
     results: [],
     saved: new Map(),
     defaultTimeoutMs,
-    actionSlackMs: 50,
+    // The slack bounds an action that never returns. It is well above how far
+    // `poll` can run past its own timeout (one poll interval plus jitter), so
+    // an action that fails by its own timeout reports its own error before
+    // the outer deadline can fire. Same value as the driver's own slack.
+    actionSlackMs: 2_000,
     gotoSettleMs: 0,
     pace: async () => {},
     afterFirstLoad: async () => {},
@@ -63,7 +67,8 @@ describe('Pacer', () => {
     const pacer = new Pacer(200, () => clock)
     const started = Date.now()
     await pacer.wait()
-    expect(Date.now() - started).toBeLessThan(50)
+    // Well under the 150 ms the second wait sleeps: the first wait has no timer.
+    expect(Date.now() - started).toBeLessThan(140)
     clock += 50
     const second = Date.now()
     await pacer.wait()
@@ -95,7 +100,9 @@ describe('withDeadline and poll', () => {
 describe('runSequence', () => {
   it('stops at an action that never resolves and skips the rest', async () => {
     const page = fakePage({ goBack: () => never() })
-    const state = stateFor(page)
+    // goBack never resolves, so only the outer deadline can end the step and
+    // a small slack keeps the wait short.
+    const state = { ...stateFor(page), actionSlackMs: 50 }
     const passed = await runSequence(
       state,
       steps([
