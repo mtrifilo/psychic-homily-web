@@ -1,0 +1,542 @@
+#!/usr/bin/env bash
+#
+# accounts-snapshot.sh: a read-only snapshot of accounts and their marks,
+# written as a dated record for the growth read.
+#
+# WHY THIS EXISTS
+# ---------------
+# "How is user growth going" has a search half (gsc-snapshot.sh,
+# traffic-snapshot.sh) and an accounts half. The admin analytics endpoints
+# cannot answer the accounts half: they count every users and user_bookmarks
+# row, admin accounts included, and admin accounts hold almost all saves. This
+# script runs one fixed set of SELECTs that leave admin accounts out, so two
+# reads a month apart ask the same questions.
+#
+# Usage:
+#   scripts/accounts-snapshot.sh --production [--out DIR]
+#   scripts/accounts-snapshot.sh --database-url-env NAME [--out DIR]
+#
+#   --production            Read production's Postgres. The URL comes from
+#                           `railway variables --json -s Postgres -e production`
+#                           (key DATABASE_PUBLIC_URL), so run it from a directory
+#                           linked to the Railway project. A production read
+#                           happens only on the owner's word, in the session
+#                           that holds it; dispatched agents never pass this.
+#   --database-url-env NAME Read the database whose postgres:// URL is in the
+#                           environment variable NAME (only the name is given,
+#                           so the URL never reaches argv).
+#   --out DIR               Directory for accounts-snapshot-<YYYY-MM-DD>.md.
+#                           Default: docs/research relative to the repo root.
+#                           docs/ is gitignored and absent from fresh worktrees,
+#                           so pass --out explicitly anywhere but the main
+#                           checkout.
+#
+# Exactly one target is required; there is no default target.
+#
+# Guarantees:
+#   - Read-only by construction: the session starts with
+#     default_transaction_read_only=on and a 20 second statement timeout, and
+#     every query is a SELECT, run in one read-only repeatable-read transaction
+#     so the six tables agree with each other.
+#   - The URL is parsed into PGHOST, PGPORT, PGUSER, PGPASSWORD and PGDATABASE
+#     in the environment; no URL, user or password is passed as an argument,
+#     printed, or written to the doc. Only the host and port are printed (to
+#     stderr), and the doc names the kind of target, never the host.
+#   - No personal column is selected. Email appears only inside a count of
+#     plus-addressed accounts.
+#   - The doc's name carries the UTC date of the read. An existing doc is never
+#     overwritten, and a failed read writes nothing.
+#
+# The final stdout line is the path written.
+#
+# Requires: bash, python3, psql; railway for --production.
+
+# A trace would print the credential as it is exported, so tracing is off
+# whatever the caller passed (bash -x, SHELLOPTS).
+set +x
+set -euo pipefail
+
+RAILWAY_SERVICE="Postgres"
+RAILWAY_ENVIRONMENT="production"
+RAILWAY_URL_KEY="DATABASE_PUBLIC_URL"
+
+# Startup options for the session. The backslash keeps the space inside the
+# isolation level's value (libpq's PGOPTIONS escaping). TimeZone=UTC makes every
+# ::date and month bucket a UTC one.
+SESSION_OPTIONS='-c default_transaction_read_only=on -c statement_timeout=20s -c TimeZone=UTC -c default_transaction_isolation=repeatable\ read'
+CONNECT_TIMEOUT_SECONDS=10
+
+# Section files in render order; each name is also the stem of its TSV.
+SECTIONS=(totals created_per_month recent_accounts marks_per_month active_per_month admin_marks)
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+die() {
+  printf 'accounts-snapshot: %s\n' "$1" >&2
+  exit 1
+}
+
+note() {
+  printf 'accounts-snapshot: %s\n' "$1" >&2
+}
+
+usage() {
+  cat <<'USAGE'
+A read-only snapshot of accounts and their marks, written as a dated record.
+
+Usage:
+  scripts/accounts-snapshot.sh --production [--out DIR]
+  scripts/accounts-snapshot.sh --database-url-env NAME [--out DIR]
+
+  --production            Read production's Postgres through the Railway CLI.
+                          Only on the owner's word; never from a dispatched agent.
+  --database-url-env NAME Read the database whose postgres:// URL is in the
+                          environment variable NAME.
+  --out DIR               Output directory. Default: docs/research at the repo
+                          root (gitignored, absent from worktrees).
+
+Exactly one of --production and --database-url-env is required.
+USAGE
+}
+
+# An argument is echoed only when it is shaped like a flag, so a URL pasted as
+# an argument by mistake is never printed back.
+describe_arg() {
+  case "$1" in
+    --[a-z]*)
+      if [[ "$1" =~ ^--[a-z][a-z-]*$ ]]; then printf "'%s'" "$1"; return; fi
+      ;;
+  esac
+  printf 'an argument (not shown)'
+}
+
+require_value() {
+  case "${2:-}" in
+    '' | --*) die "$1 requires a value" ;;
+  esac
+}
+
+PRODUCTION=0
+URL_ENV_NAME=""
+OUT_DIR=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --production)
+      PRODUCTION=1
+      shift
+      ;;
+    --database-url-env)
+      require_value --database-url-env "${2:-}"
+      [ -z "$URL_ENV_NAME" ] || die "--database-url-env is given twice"
+      URL_ENV_NAME="$2"
+      shift 2
+      ;;
+    --out)
+      require_value --out "${2:-}"
+      OUT_DIR="$2"
+      shift 2
+      ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    *) die "unknown argument: $(describe_arg "$1"); see --help" ;;
+  esac
+done
+
+if [ "$PRODUCTION" -eq 1 ] && [ -n "$URL_ENV_NAME" ]; then
+  die "--production and --database-url-env are exclusive; pass exactly one target"
+fi
+if [ "$PRODUCTION" -eq 0 ] && [ -z "$URL_ENV_NAME" ]; then
+  usage >&2
+  die "a target is required: pass --production or --database-url-env NAME"
+fi
+if [ -n "$URL_ENV_NAME" ] && ! [[ "$URL_ENV_NAME" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+  die "--database-url-env takes the NAME of an environment variable (letters, digits, underscore), not its value"
+fi
+
+required=(python3 psql)
+[ "$PRODUCTION" -eq 1 ] && required+=(railway)
+for bin in "${required[@]}"; do
+  command -v "$bin" >/dev/null 2>&1 || die "$bin not found on PATH"
+done
+
+# --- Output path, settled before any credential is read ----------------------
+
+if [ -z "$OUT_DIR" ]; then
+  REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" \
+    || die "not inside a git checkout, so there is no default output directory; pass --out DIR"
+  OUT_DIR="$REPO_ROOT/docs/research"
+fi
+while [ "${OUT_DIR}" != "${OUT_DIR%/}" ] && [ -n "${OUT_DIR%/}" ]; do
+  OUT_DIR="${OUT_DIR%/}"
+done
+
+# One clock read names the doc and dates its contents, so they cannot straddle
+# midnight UTC.
+READ_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+READ_DATE="${READ_AT%%T*}"
+DOC_NAME="accounts-snapshot-${READ_DATE}.md"
+DOC_PATH="$OUT_DIR/$DOC_NAME"
+[ -e "$DOC_PATH" ] && die "$DOC_PATH already exists; records are never overwritten, so read that one or move it aside"
+mkdir -p "$OUT_DIR" || die "could not create the output directory $OUT_DIR"
+
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/accounts-snapshot.XXXXXX")" || die "could not create a temporary directory"
+STAGE=""
+cleanup() {
+  rm -rf "$WORK"
+  if [ -n "$STAGE" ]; then rm -f "$STAGE"; fi
+}
+trap cleanup EXIT
+
+# --- Connection settings -------------------------------------------------------
+
+# Reads one postgres:// URL and prints `export PG...=<shell-quoted>` lines. Mode
+# `env NAME` reads the URL from that environment variable; mode
+# `railway ENVIRONMENT KEY` reads `railway variables --json` from stdin, refuses
+# any environment but ENVIRONMENT, and takes the URL from KEY. The URL arrives
+# through the environment or stdin, never argv, and no message quotes it or any
+# part of it but the host.
+# shellcheck disable=SC2016
+PARSE_URL='
+import json, os, re, shlex, sys
+from urllib.parse import parse_qsl, unquote, urlsplit
+
+def fail(message):
+    sys.stderr.write("accounts-snapshot: " + message + "\n")
+    sys.exit(1)
+
+def printable(text):
+    return re.sub(r"[^A-Za-z0-9 ._:/@-]", "?", str(text))[:80]
+
+out = {}
+mode = sys.argv[1]
+if mode == "env":
+    where = "the URL in $" + sys.argv[2]
+    url = os.environ.get(sys.argv[2], "")
+else:
+    want_environment, key = sys.argv[2], sys.argv[3]
+    where = key
+    try:
+        data = json.load(sys.stdin)
+    except ValueError:
+        fail("railway variables did not return JSON")
+    if not isinstance(data, dict):
+        fail("railway variables did not return a JSON object")
+    # Every Railway call names the environment; checking what came back catches
+    # a CLI that resolved a different one anyway.
+    reported = data.get("RAILWAY_ENVIRONMENT_NAME")
+    if reported != want_environment:
+        fail("railway reported environment %s, not %s; nothing was read" % (
+            printable(reported) if isinstance(reported, str) else "none", want_environment))
+    url = data.get(key)
+    if not isinstance(url, str) or not url:
+        fail("railway variables carry no %s" % key)
+    project = data.get("RAILWAY_PROJECT_NAME")
+    out["TARGET_RAILWAY_PROJECT"] = printable(project) if isinstance(project, str) and project else "(not reported)"
+
+if not url:
+    fail(where + " is empty")
+if any(ord(c) < 0x21 or ord(c) == 0x7F for c in url):
+    fail(where + " holds whitespace or a control character")
+try:
+    parts = urlsplit(url)
+    port = parts.port
+except ValueError:
+    fail(where + " could not be parsed (check its host and port)")
+if parts.scheme not in ("postgres", "postgresql"):
+    fail(where + " is not a postgres:// or postgresql:// URL")
+host = parts.hostname or ""
+if not re.fullmatch(r"[a-z0-9][a-z0-9.-]*|[0-9a-f:.]+", host):
+    fail(where + " has no host, or more than one, or a host with characters other than letters, digits, dots and hyphens")
+if port is not None and not 1 <= port <= 65535:
+    fail(where + " has a port outside 1 to 65535")
+if parts.fragment:
+    fail(where + " carries a fragment")
+
+def decode(raw, what):
+    try:
+        value = unquote(raw, errors="strict")
+    except UnicodeDecodeError:
+        fail(where + " has a " + what + " that is not UTF-8 once percent-decoded")
+    if "\x00" in value:
+        fail(where + " has a " + what + " holding a NUL byte")
+    return value
+
+user = decode(parts.username or "", "user")
+if not user:
+    fail(where + " names no user")
+password = decode(parts.password or "", "password")
+path = parts.path
+if not path.startswith("/") or "/" in path[1:] or len(path) < 2:
+    fail(where + " names no database, or more than one path segment")
+database = decode(path[1:], "database name")
+
+sslmode = ""
+try:
+    query = parse_qsl(parts.query, keep_blank_values=True, strict_parsing=bool(parts.query))
+except ValueError:
+    fail(where + " has a query string that could not be parsed")
+for name, value in query:
+    if name != "sslmode":
+        shown = name if re.fullmatch(r"[A-Za-z_]{1,40}", name) else "(not shown)"
+        fail(where + " carries the query parameter " + shown + "; only sslmode is supported")
+    if value not in ("disable", "allow", "prefer", "require", "verify-ca", "verify-full"):
+        fail(where + " has an sslmode libpq does not accept")
+    sslmode = value
+
+out["PGHOST"] = host
+out["PGPORT"] = str(port or 5432)
+out["PGUSER"] = user
+out["PGDATABASE"] = database
+if password:
+    out["PGPASSWORD"] = password
+if sslmode:
+    out["PGSSLMODE"] = sslmode
+for name, value in out.items():
+    print("export %s=%s" % (name, shlex.quote(value)))
+'
+
+if [ "$PRODUCTION" -eq 1 ]; then
+  # Railway's own stderr is not shown: it is not ours to vouch for.
+  railway_json="$(railway variables --json -s "$RAILWAY_SERVICE" -e "$RAILWAY_ENVIRONMENT" 2>/dev/null)" \
+    || die "railway variables failed for service $RAILWAY_SERVICE in $RAILWAY_ENVIRONMENT; check 'railway whoami' and that this directory is linked to the project ('railway status')"
+  settings="$(printf '%s' "$railway_json" | python3 -I -c "$PARSE_URL" railway "$RAILWAY_ENVIRONMENT" "$RAILWAY_URL_KEY")" \
+    || exit 1
+  unset railway_json
+else
+  [ -n "${!URL_ENV_NAME:-}" ] || die "the environment variable $URL_ENV_NAME is unset or empty"
+  settings="$(python3 -I -c "$PARSE_URL" env "$URL_ENV_NAME")" || exit 1
+  # psql needs only the PG* settings below, so the URL does not follow it.
+  unset -v "$URL_ENV_NAME"
+fi
+
+# A caller's PGSERVICE, PGOPTIONS or similar would change the target or the
+# session, so the session sees only the settings parsed above and set here.
+while IFS= read -r name; do
+  unset -v "$name"
+done < <(compgen -e | grep '^PG' || true)
+TARGET_RAILWAY_PROJECT=""
+eval "$settings"
+unset settings
+export PGOPTIONS="$SESSION_OPTIONS"
+export PGCONNECT_TIMEOUT="$CONNECT_TIMEOUT_SECONDS"
+export PGAPPNAME="accounts-snapshot"
+
+if [ "$PRODUCTION" -eq 1 ]; then
+  note "target: production (Railway project $TARGET_RAILWAY_PROJECT, environment $RAILWAY_ENVIRONMENT, service $RAILWAY_SERVICE), host $PGHOST port $PGPORT"
+  TARGET_LABEL="production (Railway environment \`$RAILWAY_ENVIRONMENT\`, service \`$RAILWAY_SERVICE\`)"
+else
+  note "target: the database in \$$URL_ENV_NAME, host $PGHOST port $PGPORT"
+  TARGET_LABEL="the database named by the environment variable \`$URL_ENV_NAME\`"
+fi
+unset TARGET_RAILWAY_PROJECT
+
+# --- Queries -------------------------------------------------------------------
+
+# Every query is a single SELECT. Admin accounts (users.is_admin) are excluded
+# everywhere but admin_marks. No personal column (email, username, names,
+# location, free text) is in any select list; email is read only inside the
+# count of plus-addressed accounts.
+section_sql() {
+  case "$1" in
+    totals)
+      cat <<'SQL'
+SELECT count(*) AS all_rows,
+       count(*) FILTER (WHERE is_admin) AS admin,
+       count(*) FILTER (WHERE NOT is_admin) AS non_admin,
+       count(*) FILTER (WHERE NOT is_admin AND deleted_at IS NULL) AS non_admin_not_deleted,
+       count(*) FILTER (WHERE NOT is_admin AND deleted_at IS NULL AND email_verified) AS non_admin_not_deleted_verified,
+       count(*) FILTER (WHERE NOT is_admin AND email LIKE '%+%') AS non_admin_plus_address
+FROM users
+SQL
+      ;;
+    created_per_month)
+      cat <<'SQL'
+SELECT to_char(date_trunc('month', created_at), 'YYYY-MM') AS month,
+       count(*) AS created,
+       count(*) FILTER (WHERE email_verified) AS verified,
+       count(*) FILTER (WHERE deleted_at IS NOT NULL) AS deleted
+FROM users
+WHERE NOT is_admin
+GROUP BY 1
+ORDER BY 1
+SQL
+      ;;
+    recent_accounts)
+      cat <<'SQL'
+SELECT u.id,
+       u.created_at::date AS created,
+       CASE WHEN u.email_verified THEN 'yes' ELSE 'no' END AS verified,
+       CASE WHEN u.is_active THEN 'yes' ELSE 'no' END AS active,
+       CASE WHEN u.deleted_at IS NOT NULL THEN 'yes' ELSE 'no' END AS deleted,
+       count(b.id) FILTER (WHERE b.action = 'save' AND b.entity_type = 'show') AS show_saves,
+       count(b.id) FILTER (WHERE b.action = 'follow') AS follows,
+       count(b.id) FILTER (WHERE NOT ((b.action = 'save' AND b.entity_type = 'show') OR b.action = 'follow')) AS other_marks,
+       count(DISTINCT b.created_at::date) AS days_with_a_mark,
+       min(b.created_at)::date AS first_mark,
+       max(b.created_at)::date AS last_mark
+FROM (SELECT id, created_at, email_verified, is_active, deleted_at
+      FROM users
+      WHERE NOT is_admin
+      ORDER BY created_at DESC, id DESC
+      LIMIT 50) u
+LEFT JOIN user_bookmarks b ON b.user_id = u.id
+GROUP BY u.id, u.created_at, u.email_verified, u.is_active, u.deleted_at
+ORDER BY u.created_at DESC, u.id DESC
+SQL
+      ;;
+    marks_per_month)
+      cat <<'SQL'
+SELECT to_char(date_trunc('month', b.created_at), 'YYYY-MM') AS month,
+       b.action,
+       b.entity_type,
+       count(*) AS marks,
+       count(DISTINCT b.user_id) AS accounts
+FROM user_bookmarks b
+JOIN users u ON u.id = b.user_id
+WHERE NOT u.is_admin
+GROUP BY 1, 2, 3
+ORDER BY 1, 2, 3
+SQL
+      ;;
+    active_per_month)
+      cat <<'SQL'
+SELECT to_char(date_trunc('month', b.created_at), 'YYYY-MM') AS month,
+       count(DISTINCT b.user_id) AS accounts_with_a_mark,
+       count(*) AS marks
+FROM user_bookmarks b
+JOIN users u ON u.id = b.user_id
+WHERE NOT u.is_admin
+GROUP BY 1
+ORDER BY 1
+SQL
+      ;;
+    admin_marks)
+      cat <<'SQL'
+SELECT b.action,
+       count(*) AS marks,
+       max(b.created_at)::date AS last_mark
+FROM user_bookmarks b
+JOIN users u ON u.id = b.user_id
+WHERE u.is_admin
+GROUP BY 1
+ORDER BY 1
+SQL
+      ;;
+    *) die "internal: no query for section $1" ;;
+  esac
+}
+
+# psql writes each result to its own file (\o, a client-side meta-command) as
+# tab-separated text with a header row. Relative names keep the paths free of
+# anything psql would need quoted, so psql runs inside $WORK.
+feed=""
+for section in "${SECTIONS[@]}"; do
+  feed+="\\o ${section}.tsv"$'\n'"$(section_sql "$section");"$'\n'
+done
+
+# psql's messages can name the user (a failed password check does); they are
+# shown with the user and password replaced.
+REDACT='
+import os, sys
+text = sys.stdin.read()
+for name in ("PGPASSWORD", "PGUSER"):
+    value = os.environ.get(name, "")
+    if value:
+        text = text.replace(value, "<redacted>")
+sys.stdout.write(text)
+'
+
+note "reading (read-only, ${CONNECT_TIMEOUT_SECONDS}s connect timeout, 20s per statement)"
+psql_status=0
+(cd "$WORK" && printf '%s' "$feed" | psql -X -q -A -F $'\t' -P footer=off -v ON_ERROR_STOP=1 --single-transaction -f -) \
+  >"$WORK/psql.log" 2>&1 || psql_status=$?
+if [ "$psql_status" -ne 0 ]; then
+  note "psql failed (exit $psql_status); nothing was written. Its output, with the user and password redacted:"
+  python3 -I -c "$REDACT" <"$WORK/psql.log" >&2 || note "(could not redact psql's output, so it is not shown)"
+  exit 1
+fi
+for section in "${SECTIONS[@]}"; do
+  [ -s "$WORK/$section.tsv" ] || die "psql exited 0 but wrote no $section result; nothing was written"
+done
+
+# --- Render ----------------------------------------------------------------------
+
+# Markdown table from psql's tab-separated output (header row first). A column
+# whose every value is an integer is right-aligned.
+render_table() {
+  awk -F '\t' '
+    function esc(s) { gsub(/\|/, "\\|", s); return s }
+    { rows = NR; if (NF > cols) cols = NF; for (i = 1; i <= NF; i++) cell[NR, i] = $i }
+    END {
+      if (rows == 0) exit 1
+      line = "|"; rule = "|"
+      for (i = 1; i <= cols; i++) {
+        numeric = (rows > 1)
+        for (r = 2; r <= rows; r++) if (cell[r, i] !~ /^-?[0-9]+$/) numeric = 0
+        line = line " " esc(cell[1, i]) " |"
+        rule = rule (numeric ? " ---: |" : " --- |")
+      }
+      print line; print rule
+      for (r = 2; r <= rows; r++) {
+        line = "|"
+        for (i = 1; i <= cols; i++) line = line " " esc(cell[r, i]) " |"
+        print line
+      }
+      if (rows == 1) { print ""; print "_No rows._" }
+    }
+  ' "$WORK/$1.tsv"
+}
+
+non_admin="$(awk -F '\t' 'NR == 1 { for (i = 1; i <= NF; i++) if ($i == "non_admin") c = i } NR == 2 && c { print $c }' "$WORK/totals.tsv")"
+listed="$(awk 'END { print NR - 1 }' "$WORK/recent_accounts.tsv")"
+[[ "$non_admin" =~ ^[0-9]+$ ]] || die "the totals result has no non_admin count; nothing was written"
+not_listed=$((non_admin - listed))
+[ "$not_listed" -ge 0 ] || not_listed=0
+
+script_version="$(git -C "$SCRIPT_DIR" rev-parse --short HEAD 2>/dev/null || true)"
+if [ -z "$script_version" ]; then
+  script_version="unknown commit"
+elif [ -n "$(git -C "$SCRIPT_DIR" status --porcelain -- accounts-snapshot.sh 2>/dev/null)" ]; then
+  script_version="$script_version, with local changes"
+fi
+
+{
+  printf '# Accounts snapshot %s\n\n' "$READ_DATE"
+  printf -- '- Read at: %s (UTC)\n' "$READ_AT"
+  printf -- '- Target: %s\n' "$TARGET_LABEL"
+  printf -- '- Script: `scripts/accounts-snapshot.sh` (%s)\n' "$script_version"
+  printf -- '- All six reads ran in one read-only, repeatable-read transaction, so they agree with each other.\n'
+  printf -- '- Admin accounts (`users.is_admin`) are left out of every table but the last. Deleted accounts are included and counted as deleted.\n'
+  printf -- '- A mark is a `user_bookmarks` row (a save, follow or bookmark). Dates and months are UTC.\n'
+  printf -- '- No personal value is selected; `non_admin_plus_address` is a count of addresses holding a `+`.\n\n'
+
+  printf '## 1. Totals\n\n'
+  render_table totals
+  printf '\n## 2. Non-admin accounts created per month\n\n'
+  printf 'Verified and deleted are the current state of the accounts created that month.\n\n'
+  render_table created_per_month
+  printf '\n## 3. The 50 most recently created non-admin accounts\n\n'
+  printf 'Show saves are `save` marks on shows; other marks are every mark that is neither a show save nor a follow.\n\n'
+  render_table recent_accounts
+  printf '\n%s non-admin account(s) are not listed.\n' "$not_listed"
+  printf '\n## 4. Non-admin marks per month, by action and entity type\n\n'
+  render_table marks_per_month
+  printf '\n## 5. Non-admin accounts with any mark, per month\n\n'
+  render_table active_per_month
+  printf '\n## 6. Admin accounts'"'"' marks by action (scale only)\n\n'
+  printf 'Admin activity is not user growth. It is here only to show how much of the raw table admin accounts make up.\n\n'
+  render_table admin_marks
+} >"$WORK/doc.md" || die "could not render the doc; nothing was written"
+
+# Publish by hard link: ln refuses an existing destination, so a doc that
+# appeared during the run is never replaced, and the doc appears whole or not
+# at all.
+STAGE="$(mktemp "$OUT_DIR/.accounts-snapshot.XXXXXX")" || die "could not write to $OUT_DIR"
+cat "$WORK/doc.md" >"$STAGE" || die "could not write to $OUT_DIR"
+ln "$STAGE" "$DOC_PATH" 2>/dev/null \
+  || die "could not create $DOC_PATH (it may have appeared during the run); nothing was overwritten"
+
+note "wrote $DOC_PATH"
+printf '%s\n' "$DOC_PATH"
