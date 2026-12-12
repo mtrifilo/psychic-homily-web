@@ -1,0 +1,33 @@
+{
+  "name": "admin.console",
+  "title": "Admin console",
+  "roles": ["admin"],
+  "seed": null,
+  "reach": [{ "action": "goto", "path": "/admin" }],
+  "checks": [
+    { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "Admin Console", "exact": true } },
+    { "action": "expect", "check": "url", "path": "/admin" },
+    { "action": "screenshot", "name": "console" }
+  ],
+  "refusedFor": [
+    {
+      "roles": ["user"],
+      "steps": [
+        { "action": "goto", "path": "/admin" },
+        { "action": "expect", "check": "url", "path": "/", "timeoutMs": 15000 },
+        { "action": "expect", "check": "visible", "target": { "role": "main" } },
+        { "action": "expect", "check": "absent", "target": { "role": "heading", "name": "Admin Console", "exact": true } }
+      ]
+    },
+    {
+      "roles": ["visitor"],
+      "steps": [
+        { "action": "goto", "path": "/admin" },
+        { "action": "expect", "check": "url", "path": "/auth" },
+        { "action": "expect", "check": "visible", "target": { "text": "Sign in to your account", "exact": true } },
+        { "action": "expect", "check": "absent", "target": { "role": "heading", "name": "Admin Console", "exact": true } }
+      ]
+    }
+  ],
+  "notes": "A signed-in non-admin sees Access Denied for a moment and is sent home; a visitor is sent to sign in."
+}
