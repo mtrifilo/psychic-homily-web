@@ -10,8 +10,14 @@
 // unless Railway describes stage and the database is not production's
 // (internal/stageguard).
 //
+// The rows stay on stage until someone cleans them, and a stage-to-production
+// database restore copies them like any other stage row. Run clean --all
+// before such a restore; the tool cannot reach production to clean there.
+//
 // Every run is a dry run that prints what it would change unless --confirm is
-// given. Run from backend/, where the Railway CLI is linked:
+// given. Each scenario ends with one "result ..." line of key=value pairs
+// (venue id and slug, day, show ids) for a driver to read. Run from backend/,
+// where the Railway CLI is linked:
 //
 //	go run ./cmd/stage-seed venue-alert                 # dry run
 //	go run ./cmd/stage-seed venue-alert --confirm

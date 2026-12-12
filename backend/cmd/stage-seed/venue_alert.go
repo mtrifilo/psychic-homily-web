@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	engagementm "psychic-homily-backend/internal/models/engagement"
@@ -20,13 +21,23 @@ const (
 	// overCapShows is one past the inbox row's list cap of 100 shows.
 	overCapShows  = 101
 	maxAlertShows = 150
-	// alertDayWindow is how far back the alert day may be: the first upcoming
-	// show is two weeks after it, so every upcoming show is still ahead.
-	alertDayWindow = 13
-	// venueAlertArtists is how many of the instance's artists the scenario
-	// rotates through; the last artist of the pool is left to saved-shows, so
-	// the two scenarios never bill one artist at one venue on one night.
-	venueAlertArtists = artistPoolSize - 1
+	// venueAlertArtists is how many artists the scenario's shows rotate
+	// through.
+	venueAlertArtists = 3
+
+	// Show dates, in days after the alert day. Upcoming shows are every
+	// upcomingEvery days from firstUpcoming on; the flagged shows sit on days
+	// the upcoming ones skip (or before the alert day), so every show has its
+	// own night and no two share an (artist, venue, date) key.
+	firstUpcoming   = 14
+	upcomingEvery   = 3
+	cancelledOffset = firstUpcoming + 1
+	movedOffset     = firstUpcoming + 2
+	pastOffset      = -2
+
+	// alertDayWindow is how far back the alert day may be: one day short of
+	// firstUpcoming, so every upcoming show is still ahead.
+	alertDayWindow = firstUpcoming - 1
 
 	// movedKey is the key of the show that has moved to the annex.
 	movedKey = "moved"
@@ -38,6 +49,10 @@ const (
 // members, every one stamped dispatched so the flush poller never selects
 // them. The inbox row and GET /venues/{id}/shows/announced?day= both read the
 // batch.
+//
+// The scenario owns ALL alert state of the instance's main venue: its batch
+// rows on every day and the test user's venue_show_alert rows for it. A run
+// removes any it did not ask for, so no other scenario may write either.
 type venueAlert struct {
 	day       string
 	shows     int
@@ -85,31 +100,28 @@ func (v *venueAlert) apply(s *seeder) error {
 	}
 	artists := make([]int64, venueAlertArtists)
 	for i := range artists {
-		if artists[i], err = s.ensureArtist(i + 1); err != nil {
+		if artists[i], err = s.ensureArtist(venueAlertScenario, i+1); err != nil {
 			return err
 		}
 	}
 
-	// Upcoming shows every three days from two weeks after the alert day; the
-	// flagged ones sit on days between and before them, so every show has its
-	// own night and no two share a (artist, venue, date) key.
 	specs := make([]showSpec, 0, shows+3)
 	for i := 0; i < shows; i++ {
 		specs = append(specs, showSpec{
 			key:       fmt.Sprintf("%03d", i+1),
-			eventDate: venueLocalDay(day, 14+3*i, s.loc),
+			eventDate: venueLocalDay(day, firstUpcoming+upcomingEvery*i, s.loc),
 			venue:     main,
 			artist:    artists[i%len(artists)],
 		})
 	}
 	if v.cancelled {
-		specs = append(specs, showSpec{key: "cancelled", eventDate: venueLocalDay(day, 15, s.loc), cancelled: true, venue: main, artist: artists[0]})
+		specs = append(specs, showSpec{key: "cancelled", eventDate: venueLocalDay(day, cancelledOffset, s.loc), cancelled: true, venue: main, artist: artists[0]})
 	}
 	if v.moved {
-		specs = append(specs, showSpec{key: movedKey, eventDate: venueLocalDay(day, 16, s.loc), venue: annex, artist: artists[0]})
+		specs = append(specs, showSpec{key: movedKey, eventDate: venueLocalDay(day, movedOffset, s.loc), venue: annex, artist: artists[0]})
 	}
 	if v.past {
-		specs = append(specs, showSpec{key: "past", eventDate: venueLocalDay(day, -2, s.loc), venue: main, artist: artists[0]})
+		specs = append(specs, showSpec{key: "past", eventDate: venueLocalDay(day, pastOffset, s.loc), venue: main, artist: artists[0]})
 	}
 	members, err := s.ensureShows(venueAlertScenario, specs)
 	if err != nil {
@@ -139,6 +151,7 @@ func (v *venueAlert) apply(s *seeder) error {
 	}
 	s.printf("venue-alert: venue %d (%s), alert day %s, %d batch members; the inbox row and /venues/%d/shows/announced?day=%s should list %d: %v\n",
 		main, s.in.venueSlug(mainVenue), dayText, len(members), main, dayText, len(listed), listed)
+	s.result(venueAlertScenario, main, "day="+dayText, "listed="+strings.Join(listed, ","))
 	return nil
 }
 
@@ -148,7 +161,9 @@ func (v *venueAlert) apply(s *seeder) error {
 // stamped row is one the flush has already finished with.
 func (s *seeder) ensureAlertBatch(venue int64, day string, members []int64) error {
 	if venue == 0 {
-		s.change(fmt.Sprintf("add %d batch members for the new venue on %s, stamped dispatched", len(members), day))
+		for _, id := range members {
+			s.change(fmt.Sprintf("add show %d to the new venue's batch of %s, stamped dispatched", id, day))
+		}
 		return nil
 	}
 	var rows []struct {
@@ -166,6 +181,11 @@ func (s *seeder) ensureAlertBatch(venue int64, day string, members []int64) erro
 	}
 	have := map[int64]bool{}
 	for _, r := range rows {
+		if slices.Contains(s.removedShows, r.ShowID) {
+			// Deleted with its show earlier in the run (in a dry run, it
+			// would have been).
+			continue
+		}
 		if !slices.Contains(owned.shows, r.ShowID) {
 			return fmt.Errorf("refusing: venue %d's alert batch holds show %d, which this tool did not create", venue, r.ShowID)
 		}

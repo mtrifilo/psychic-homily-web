@@ -36,6 +36,10 @@ type seeder struct {
 
 	// changes counts the writes this run made or, in a dry run, would make.
 	changes int
+	// removedShows are the shows this run deleted or, in a dry run, would
+	// have. A dry run still reads their rows, so later steps skip them to
+	// plan what a confirmed run would do.
+	removedShows []int64
 }
 
 // errDryRun rolls back a dry run's transaction after it has printed its plan.
@@ -80,6 +84,19 @@ func (s *seeder) printf(format string, args ...any) {
 	_, _ = fmt.Fprintf(s.out, format, args...)
 }
 
+// result prints a scenario's one machine-readable line: space-separated
+// key=value pairs after the word "result", for a driver that needs the venue,
+// the day or the ids to check without parsing prose. In a dry run, ids of rows
+// not yet created are 0.
+func (s *seeder) result(scenario string, venue int64, fields ...string) {
+	line := fmt.Sprintf("result scenario=%s instance=%s dry_run=%t venue_id=%d venue_slug=%s",
+		scenario, s.in, s.dryRun, venue, s.in.venueSlug(mainVenue))
+	for _, f := range fields {
+		line += " " + f
+	}
+	s.printf("%s\n", line)
+}
+
 // change reports one write, made or planned.
 func (s *seeder) change(desc string) {
 	s.changes++
@@ -121,9 +138,10 @@ func (s *seeder) insertID(desc, query string, args ...any) (int64, error) {
 
 // forUpdate locks the rows a read selects, on a confirmed run. Locking a
 // parent row FOR UPDATE also blocks any new foreign-key reference to it until
-// the transaction ends, which is what keeps a reference check true through
-// the delete that follows it. A read-only transaction may not lock, and a dry
-// run deletes nothing.
+// the transaction ends, which keeps the foreign-key half of a reference check
+// true through the delete that follows it; remove re-checks the tables with
+// no foreign key after deleting. A read-only transaction may not lock, and a
+// dry run deletes nothing.
 func (s *seeder) forUpdate() string {
 	if s.dryRun {
 		return ""
@@ -140,36 +158,42 @@ func (s *seeder) testUsers() []int64 {
 // ─── Venues ──────────────────────────────────────────────────────────────────
 
 // ensureVenue returns the instance's venue in role, creating it if missing and
-// restoring the columns the tool owns if they have drifted. A venue that
-// carries the name but not the tool's markers is someone else's: refused.
+// restoring the columns the tool owns if they have drifted. It is found by
+// its name or by its slug, which a rename keeps, so a test venue renamed by
+// hand is adopted and its name put back. A venue that carries the name or the
+// slug but not the tool's markers is someone else's: refused.
 func (s *seeder) ensureVenue(role venueRole) (int64, error) {
 	name, slug := s.in.venueName(role), s.in.venueSlug(role)
 	var rows []struct {
 		ID          int64
-		Slug        *string
+		Name        string
+		City        string
 		State       string
 		Timezone    *string
 		Verified    bool
 		SubmittedBy *int64
 		DataSource  *string
 	}
-	if err := s.tx.Raw(`SELECT id, slug, state, timezone, verified, submitted_by, data_source
-		FROM venues WHERE lower(name) = lower(?) AND lower(city) = lower(?)`+s.forUpdate(),
-		name, venueCity).Scan(&rows).Error; err != nil {
+	if err := s.tx.Raw(`SELECT id, name, city, state, timezone, verified, submitted_by, data_source
+		FROM venues WHERE (lower(name) = lower(?) AND lower(city) = lower(?)) OR slug = ?
+		ORDER BY id`+s.forUpdate(),
+		name, venueCity, slug).Scan(&rows).Error; err != nil {
 		return 0, fmt.Errorf("look up venue %q: %w", name, err)
 	}
+	for _, v := range rows {
+		if !s.markedAsTool(v.DataSource, v.SubmittedBy) {
+			return 0, fmt.Errorf("refusing: venue %d has the name %q or the slug %s but was not created by this tool", v.ID, name, slug)
+		}
+	}
 	if len(rows) > 1 {
-		return 0, fmt.Errorf("refusing: more than one venue named %q in %s", name, venueCity)
+		return 0, fmt.Errorf("refusing: venues %d and %d both claim to be %q; remove one with clean --all", rows[0].ID, rows[1].ID, name)
 	}
 	if len(rows) == 1 {
 		v := rows[0]
-		if !s.markedAsTool(v.DataSource, v.SubmittedBy) {
-			return 0, fmt.Errorf("refusing: venue %d is named %q but was not created by this tool", v.ID, name)
-		}
-		if v.State != venueState || v.Timezone == nil || *v.Timezone != venueTimezone || v.Verified {
-			if err := s.exec(fmt.Sprintf("restore state, timezone and verified=false on venue %d", v.ID),
-				`UPDATE venues SET state = ?, timezone = ?, verified = false, updated_at = NOW() WHERE id = ?`,
-				venueState, venueTimezone, v.ID); err != nil {
+		if v.Name != name || v.City != venueCity || v.State != venueState || v.Timezone == nil || *v.Timezone != venueTimezone || v.Verified {
+			if err := s.exec(fmt.Sprintf("restore name, place, timezone and verified=false on venue %d", v.ID),
+				`UPDATE venues SET name = ?, city = ?, state = ?, timezone = ?, verified = false, updated_at = NOW() WHERE id = ?`,
+				name, venueCity, venueState, venueTimezone, v.ID); err != nil {
 				return 0, err
 			}
 		}
@@ -212,17 +236,18 @@ func (s *seeder) checkSlugFree(table, entityType, slug string) error {
 		return fmt.Errorf("check former slug %s: %w", slug, err)
 	}
 	if n > 0 {
-		return fmt.Errorf("refusing: slug %s is a former slug of another %s", slug, entityType)
+		return fmt.Errorf("refusing: slug %s is a former slug of another %s (if that is a test row renamed by hand, clean removes it)", slug, entityType)
 	}
 	return nil
 }
 
 // ─── Artists ─────────────────────────────────────────────────────────────────
 
-// ensureArtist returns the instance's n-th test artist, creating it if
-// missing. Its city stays NULL, so no scene counts it as a local act.
-func (s *seeder) ensureArtist(n int) (int64, error) {
-	name, slug := s.in.artistName(n), s.in.artistSlug(n)
+// ensureArtist returns the scenario's n-th test artist in the instance,
+// creating it if missing. Its city stays NULL, so no scene counts it as a
+// local act.
+func (s *seeder) ensureArtist(scenario string, n int) (int64, error) {
+	name, slug := s.in.artistName(scenario, n), s.in.artistSlug(scenario, n)
 	var rows []struct {
 		ID                        int64
 		DataSource                *string
@@ -409,7 +434,7 @@ func (s *seeder) ensureShows(scenario string, specs []showSpec) ([]int64, error)
 		}
 		ids[i], created[i] = id, true
 	}
-	if err := s.ensureShowLinks(ids, created, specs); err != nil {
+	if err := s.ensureShowLinks(ids, created, redated, specs); err != nil {
 		return nil, err
 	}
 	return ids, nil
@@ -450,8 +475,9 @@ type billRow struct {
 // its spec's artist as the only act, with the denormalized date and venue the
 // product's own create path stamps on the bill. A show created in this run
 // has no links yet, so its are inserted without reading; the kept shows'
-// links are read in two queries for the whole set.
-func (s *seeder) ensureShowLinks(ids []int64, created []bool, specs []showSpec) error {
+// links are read in two queries for the whole set. redated shows were
+// unbilled earlier in the run, which a dry run did not actually do.
+func (s *seeder) ensureShowLinks(ids []int64, created []bool, redated []int64, specs []showSpec) error {
 	var kept []int64
 	for i, id := range ids {
 		if !created[i] {
@@ -475,15 +501,19 @@ func (s *seeder) ensureShowLinks(ids []int64, created []bool, specs []showSpec) 
 			return fmt.Errorf("read show bills: %w", err)
 		}
 		for _, b := range bills {
-			billOf[b.ShowID] = append(billOf[b.ShowID], b)
+			if !slices.Contains(redated, b.ShowID) {
+				billOf[b.ShowID] = append(billOf[b.ShowID], b)
+			}
 		}
 	}
 
 	for i, spec := range specs {
 		id := ids[i]
 		if id == 0 {
-			// A dry run's new show; its venue or artist may be new too.
-			s.change(fmt.Sprintf("link the new show to venue %d and artist %d", spec.venue, spec.artist))
+			// A dry run's new show; its venue or artist may be new too. The
+			// confirmed run makes the same two writes.
+			s.change(fmt.Sprintf("link the new show %q to venue %d", spec.key, spec.venue))
+			s.change(fmt.Sprintf("bill artist %d on the new show %q", spec.artist, spec.key))
 			continue
 		}
 		venues := venuesOf[id]
@@ -567,8 +597,9 @@ func (s *seeder) ownedRows(in *instance) (rowSet, error) {
 	artistQ := `SELECT id FROM artists WHERE data_source = ?`
 	artistArgs := []any{toolDataSource}
 	if in != nil {
-		venueQ += ` AND name IN (?, ?)`
-		venueArgs = append(venueArgs, in.venueName(mainVenue), in.venueName(annexVenue))
+		venueQ += ` AND (name IN (?, ?) OR slug IN (?, ?))`
+		venueArgs = append(venueArgs, in.venueName(mainVenue), in.venueName(annexVenue),
+			in.venueSlug(mainVenue), in.venueSlug(annexVenue))
 		showQ += ` AND source_event_id LIKE ?`
 		showArgs = append(showArgs, in.showKeyPattern(""))
 		artistQ += ` AND name LIKE ?`
@@ -597,6 +628,7 @@ func (s *seeder) remove(doomed rowSet) error {
 	if doomed.empty() {
 		return nil
 	}
+	s.removedShows = append(s.removedShows, doomed.shows...)
 	owned, err := s.ownedRows(nil)
 	if err != nil {
 		return err
@@ -633,8 +665,31 @@ func (s *seeder) remove(doomed rowSet) error {
 			return err
 		}
 	}
+	for _, table := range selfRefTables {
+		for _, kind := range doomed.byKind() {
+			if len(kind.ids) == 0 {
+				continue
+			}
+			// #nosec G201 -- table is a literal of selfRefTables.
+			n, err := count(s.tx, fmt.Sprintf("SELECT count(*) FROM %s WHERE entity_type = ? AND entity_id = ANY(?)", table),
+				kind.entityType, idArray(kind.ids))
+			if err != nil {
+				return fmt.Errorf("count %s of %s: %w", table, kind.table, err)
+			}
+			if n == 0 {
+				continue
+			}
+			// #nosec G201 -- as above.
+			if err := s.exec(fmt.Sprintf("remove %d %s rows naming %s", n, table, kind.table),
+				fmt.Sprintf("DELETE FROM %s WHERE entity_type = ? AND entity_id = ANY(?)", table),
+				kind.entityType, idArray(kind.ids)); err != nil {
+				return err
+			}
+		}
+	}
 	// Shows first: their delete cascades to show_venues, show_artists,
-	// show_dedup_keys and venue_show_alert_batch, all proven to be tool rows.
+	// show_dedup_keys, venue_show_alert_batch and venue_address_lookups, all
+	// proven to be tool rows.
 	for _, kind := range slices.Backward(doomed.byKind()) {
 		if len(kind.ids) == 0 {
 			continue
@@ -652,6 +707,19 @@ func (s *seeder) remove(doomed rowSet) error {
 		if res.RowsAffected != int64(len(kind.ids)) {
 			return fmt.Errorf("%s: deleted %d rows, expected %d", desc, res.RowsAffected, len(kind.ids))
 		}
+	}
+	if s.dryRun {
+		return nil
+	}
+	// The row locks stop new foreign-key references, not rows in the tables
+	// with none. Anything that names a deleted id now, the test accounts' own
+	// rows included, was written during this run: roll the run back.
+	late, err := polymorphicRefs(s.tx, doomed, nil)
+	if err != nil {
+		return err
+	}
+	if len(late) > 0 {
+		return fmt.Errorf("refusing: rows naming the deleted test rows were written during the run (%s); nothing was deleted, run it again", describeRefs(late))
 	}
 	return nil
 }

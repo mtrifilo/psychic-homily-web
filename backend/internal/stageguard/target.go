@@ -12,9 +12,11 @@ import (
 	"fmt"
 	"net/url"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
 
@@ -53,6 +55,8 @@ const (
 	RailwayEnvironmentNameVar = "RAILWAY_ENVIRONMENT_NAME"
 	RailwayPrivateDomainVar   = "RAILWAY_PRIVATE_DOMAIN"
 	DatabasePublicURLVar      = "DATABASE_PUBLIC_URL"
+	TCPProxyDomainVar         = "RAILWAY_TCP_PROXY_DOMAIN"
+	TCPProxyPortVar           = "RAILWAY_TCP_PROXY_PORT"
 )
 
 // Target is what Railway reported for the environment a command is about to
@@ -76,12 +80,18 @@ type Target struct {
 	// stage backend serves.
 	BackendDatabaseURL  string
 	DatabasePrivateHost string
+	// DatabaseProxyHost and DatabaseProxyPort are the database service's own
+	// public TCP proxy. DatabaseURL must dial exactly them, so the database a
+	// command opens is the stage service Railway described, not whatever host
+	// the URL happens to name.
+	DatabaseProxyHost string
+	DatabaseProxyPort string
 }
 
 // checkTarget refuses anything but stage: the backend must call itself stage,
 // both services must come from the stage Railway environment, the frontend
-// must be stage's, the database service must be the backend's database, and
-// its public host must not be production's.
+// must be stage's, the database service must be the backend's database, the
+// URL must dial that service's own proxy, and it must not dial production's.
 func checkTarget(t Target) error {
 	if t.Environment != config.EnvStage {
 		return fmt.Errorf("backend ENVIRONMENT is %q, not %q", t.Environment, config.EnvStage)
@@ -100,14 +110,26 @@ func checkTarget(t Target) error {
 	if t.DatabasePrivateHost == "" || backendHost != strings.ToLower(t.DatabasePrivateHost) {
 		return fmt.Errorf("the backend's database host %s is not the database service's %q", backendHost, t.DatabasePrivateHost)
 	}
-	return checkNotProduction(t.DatabaseURL)
+	if err := checkNotProduction(t.DatabaseURL); err != nil {
+		return err
+	}
+	host, port, err := dialTarget(t.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	proxyHost := strings.TrimSuffix(strings.ToLower(t.DatabaseProxyHost), ".")
+	if proxyHost == "" || host != proxyHost || strconv.Itoa(int(port)) != t.DatabaseProxyPort {
+		return fmt.Errorf("the database URL dials %s:%d, not the database service's proxy %s:%s",
+			host, port, t.DatabaseProxyHost, t.DatabaseProxyPort)
+	}
+	return nil
 }
 
-// checkNotProduction refuses a database URL that has no host or whose host is
+// checkNotProduction refuses a database URL that has no host or that dials
 // production's. checkTarget calls it on the resolved target, and OpenDatabase
 // calls it again on the exact URL it is about to open.
 func checkNotProduction(databaseURL string) error {
-	host, err := databaseHost(databaseURL)
+	host, _, err := dialTarget(databaseURL)
 	if err != nil {
 		return err
 	}
@@ -115,6 +137,29 @@ func checkNotProduction(databaseURL string) error {
 		return fmt.Errorf("database host %s is production's", host)
 	}
 	return nil
+}
+
+// dialTarget is the one host and port the driver will dial for a database
+// URL, read with the driver's own parser. The URL's authority is not enough:
+// pgx honours a host in the query string over it, and a comma-separated host
+// list becomes fallbacks dialled in turn. A URL whose fallbacks name any other
+// host or port is refused; same-host fallbacks are how pgx retries without TLS.
+func dialTarget(databaseURL string) (string, uint16, error) {
+	if _, err := databaseHost(databaseURL); err != nil {
+		return "", 0, err
+	}
+	cfg, err := pgconn.ParseConfig(databaseURL)
+	if err != nil {
+		// The parser's error can quote the URL, so it is not wrapped.
+		return "", 0, errors.New("database URL does not parse as a connection string")
+	}
+	host := strings.TrimSuffix(strings.ToLower(cfg.Host), ".")
+	for _, f := range cfg.Fallbacks {
+		if strings.TrimSuffix(strings.ToLower(f.Host), ".") != host || f.Port != cfg.Port {
+			return "", 0, errors.New("database URL names more than one host")
+		}
+	}
+	return host, cfg.Port, nil
 }
 
 // databaseHost returns the lower-case host name of a database URL, without
@@ -175,6 +220,8 @@ func Resolve(variables VariableSource) (Stage, error) {
 			DatabaseURL:                database[DatabasePublicURLVar],
 			BackendDatabaseURL:         backend[config.EnvDatabaseURL],
 			DatabasePrivateHost:        database[RailwayPrivateDomainVar],
+			DatabaseProxyHost:          database[TCPProxyDomainVar],
+			DatabaseProxyPort:          database[TCPProxyPortVar],
 		},
 	}
 	if err := checkTarget(s.Target); err != nil {

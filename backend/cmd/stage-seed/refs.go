@@ -161,8 +161,36 @@ func foreignRefs(tx *gorm.DB, doomed, owned rowSet, testUsers []int64) ([]foreig
 		add(k.child+"."+k.column+" -> "+k.parent, n)
 	}
 
+	poly, err := polymorphicRefs(tx, doomed, testUsers)
+	if err != nil {
+		return nil, err
+	}
+	refs = append(refs, poly...)
+	sort.Slice(refs, func(i, j int) bool { return refs[i].where < refs[j].where })
+	return refs, nil
+}
+
+// selfRefTables are polymorphic tables whose rows record only a fact about the
+// row they name: a former slug that redirects to it. Such a row means nothing
+// once its entity is gone, so it goes with a tool row, as the product's own
+// delete drops it.
+var selfRefTables = []string{"entity_former_slugs"}
+
+// polymorphicRefs counts the rows naming doomed that have no foreign key:
+// every polymorphic table in the catalog inventory, the alert rows, and the
+// notification_filters id arrays. Rows of testUsers in userRefs and rows of
+// selfRefTables are the tool's own. A delete runs it again afterwards with no
+// test users, because nothing locks these tables: any row it then finds was
+// written while the run held its locks.
+func polymorphicRefs(tx *gorm.DB, doomed rowSet, testUsers []int64) ([]foreignRef, error) {
+	var refs []foreignRef
+	add := func(where string, n int64) {
+		if n > 0 {
+			refs = append(refs, foreignRef{where: where, count: n})
+		}
+	}
 	for _, col := range catalog.EntityRefColumns() {
-		if slices.Contains(userOwnedRefTables, col.Table) {
+		if slices.Contains(userOwnedRefTables, col.Table) || slices.Contains(selfRefTables, col.Table) {
 			continue
 		}
 		for _, kind := range doomed.byKind() {
@@ -207,8 +235,6 @@ func foreignRefs(tx *gorm.DB, doomed, owned rowSet, testUsers []int64) ([]foreig
 		}
 		add("notification_filters."+arr.column, n)
 	}
-
-	sort.Slice(refs, func(i, j int) bool { return refs[i].where < refs[j].where })
 	return refs, nil
 }
 
@@ -276,6 +302,10 @@ func ownedChildPredicate(child string, owned rowSet) clause {
 		return clause{"c.show_id = ANY(?) AND c.artist_id = ANY(?) AND c.venue_id = ANY(?)", []any{s, a, v}}
 	case "venue_show_alert_batch":
 		return clause{"c.venue_id = ANY(?) AND c.show_id = ANY(?)", []any{v, s}}
+	case "venue_address_lookups":
+		// A memo of one address lookup for that venue alone, written by an
+		// admin-run backfill; it records nothing about anyone else.
+		return clause{"c.venue_id = ANY(?)", []any{v}}
 	}
 	return clause{"FALSE", nil}
 }

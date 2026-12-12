@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"regexp"
 	"time"
+
+	"psychic-homily-backend/internal/utils"
 )
 
 // What marks a row as this tool's. Cleanup deletes a catalogue row only when
@@ -42,11 +44,6 @@ const (
 // artist up at a third party, which they would otherwise do by name.
 var futureAttempt = time.Date(2999, 1, 1, 0, 0, 0, 0, time.UTC)
 
-// artistPoolSize is how many test artists an instance has. Shows rotate
-// through them; each show bills exactly one, so no two test artists ever
-// share a bill and relationship derivation finds no edge between them.
-const artistPoolSize = 4
-
 var instancePattern = regexp.MustCompile(`^[a-z0-9]{1,8}$`)
 
 // instance names one independent set of test rows: its own venues, artists
@@ -76,19 +73,23 @@ func (in instance) venueName(r venueRole) string {
 	return namePrefix + " Venue " + string(in)
 }
 
+// venueSlug is the product's own slug for the venue's name and place, so the
+// venue slug backfill, which rewrites a slug without the place tail, leaves
+// it alone.
 func (in instance) venueSlug(r venueRole) string {
-	if r == annexVenue {
-		return slugPrefix + "-annex-" + string(in)
-	}
-	return slugPrefix + "-venue-" + string(in)
+	return utils.GenerateVenueSlug(in.venueName(r), venueCity, venueState)
 }
 
-func (in instance) artistName(n int) string {
-	return fmt.Sprintf("%s Artist %s-%d", namePrefix, in, n)
+// artistName names a scenario's n-th artist. Each scenario bills only its own
+// artists, one per show, so two scenarios never put one artist at one venue on
+// one night, and no two test artists ever share a bill (relationship
+// derivation then finds no edge between them).
+func (in instance) artistName(scenario string, n int) string {
+	return fmt.Sprintf("%s Artist %s-%s-%d", namePrefix, in, scenario, n)
 }
 
-func (in instance) artistSlug(n int) string {
-	return fmt.Sprintf("%s-artist-%s-%d", slugPrefix, in, n)
+func (in instance) artistSlug(scenario string, n int) string {
+	return fmt.Sprintf("%s-artist-%s-%s-%d", slugPrefix, in, scenario, n)
 }
 
 // artistNamePattern is a LIKE pattern matching exactly this instance's artist

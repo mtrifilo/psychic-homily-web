@@ -94,6 +94,8 @@ func stageVariables() (map[string]string, map[string]string) {
 		stageguard.RailwayEnvironmentNameVar: "stage",
 		stageguard.DatabasePublicURLVar:      stageTestDBURL,
 		stageguard.RailwayPrivateDomainVar:   testPrivateHost,
+		stageguard.TCPProxyDomainVar:         "stage-db.example.test",
+		stageguard.TCPProxyPortVar:           "34056",
 	}
 	return backend, database
 }

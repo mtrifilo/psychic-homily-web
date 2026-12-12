@@ -400,7 +400,7 @@ func TestClean_TakesTheTestAccountsRowsWithIt(t *testing.T) {
 		SELECT ?, 'artist_show_alert', s.id, sa.artist_id, 'in_app', NOW()
 		FROM shows s JOIN show_artists sa ON sa.show_id = s.id WHERE s.source_event_id = 'a/venue-alert/001'`, f.user.ID).Error)
 	require.NoError(t, f.db.Exec(`INSERT INTO user_bookmarks (user_id, entity_type, entity_id, action, created_at)
-		SELECT ?, 'artist', id, 'follow', NOW() FROM artists WHERE name = 'PSY Stage Test Artist a-1'`, f.admin.ID).Error)
+		SELECT ?, 'artist', id, 'follow', NOW() FROM artists WHERE name = 'PSY Stage Test Artist a-venue-alert-1'`, f.admin.ID).Error)
 
 	mustSeed(t, f.db, "clean", "--confirm")
 	var left int64
@@ -417,9 +417,14 @@ func TestClean_RefusesWhenSomeoneElsePointsAtTestRows(t *testing.T) {
 		"a real show bills a test artist": `WITH s AS (INSERT INTO shows (title, event_date, status, created_at, updated_at, submitted_by)
 				VALUES ('Real Show', NOW() + interval '30 days', 'approved', NOW(), NOW(), %d) RETURNING id)
 			INSERT INTO show_artists (show_id, artist_id, position) SELECT s.id, a.id, 0 FROM s, artists a
-			WHERE a.name = 'PSY Stage Test Artist a-1'`,
+			WHERE a.name = 'PSY Stage Test Artist a-venue-alert-1'`,
 		"a stranger has a venue alert for the test venue": `INSERT INTO notification_log (user_id, entity_type, entity_id, channel, sent_at, alert_bucket)
 			SELECT %d, 'venue_show_alert', id, 'in_app', NOW(), '2026-12-12' FROM venues WHERE name = 'PSY Stage Test Venue a'`,
+		"a stranger's saved filter names the test venue": `INSERT INTO notification_filters (user_id, name, venue_ids)
+			SELECT %d, 'mine', ARRAY[id] FROM venues WHERE name = 'PSY Stage Test Venue a'`,
+		"a stranger's crate holds a test show": `WITH c AS (INSERT INTO collections (title, slug, creator_id) VALUES ('Crate', 'crate', %[1]d) RETURNING id)
+			INSERT INTO collection_items (collection_id, entity_type, entity_id, added_by_user_id)
+			SELECT c.id, 'show', s.id, %[1]d FROM c, shows s WHERE s.source_event_id = 'a/venue-alert/001'`,
 	}
 	for name, stmt := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -480,7 +485,7 @@ func TestSeed_RefusesWithoutTheTestAccountsOrOnSomeoneElsesRow(t *testing.T) {
 	t.Run("a stranger's artist with the test name", func(t *testing.T) {
 		f := setup(t)
 		require.NoError(t, f.db.Exec(`INSERT INTO artists (name, created_at, updated_at)
-			VALUES ('PSY Stage Test Artist a-1', NOW(), NOW())`).Error)
+			VALUES ('PSY Stage Test Artist a-venue-alert-1', NOW(), NOW())`).Error)
 		before := tableCounts(t, f.db)
 		_, err := seed(t, f.db, "venue-alert", "--confirm")
 		require.Error(t, err)
@@ -504,4 +509,137 @@ func TestDryRun_WritesNothing(t *testing.T) {
 	out = mustSeed(t, f.db, "venue-alert", "--day", "2026-12-10", "--shows", "3")
 	assert.Contains(t, out, "would")
 	assert.Equal(t, seeded, snapshot(t, f.db))
+}
+
+// Rows that record only a fact about a test row go with it: a former slug left
+// by renaming a test show, and an address-lookup memo of the test venue.
+func TestClean_TakesSelfReferencesWithIt(t *testing.T) {
+	f := setup(t)
+	mustSeed(t, f.db, "venue-alert", "--confirm")
+	start := tableCounts(t, f.db)
+	require.NoError(t, f.db.Exec(`UPDATE shows SET slug = 'renamed-test-show' WHERE source_event_id = 'a/venue-alert/001'`).Error)
+	require.NoError(t, f.db.Exec(`INSERT INTO venue_address_lookups (venue_id, phase, lookup_key, outcome)
+		SELECT id, 'name', 'k', 'miss' FROM venues WHERE name = 'PSY Stage Test Venue a'`).Error)
+	var former int64
+	require.NoError(t, f.db.Raw(`SELECT count(*) FROM entity_former_slugs WHERE entity_type = 'show'`).Scan(&former).Error)
+	require.EqualValues(t, 1, former, "the slug trigger recorded the old slug")
+
+	mustSeed(t, f.db, "clean", "--confirm")
+	end := tableCounts(t, f.db)
+	for _, table := range []string{"entity_former_slugs", "venue_address_lookups", "shows", "venues", "artists"} {
+		assert.Zero(t, end[table], table)
+	}
+	assert.Zero(t, start["entity_former_slugs"])
+}
+
+// A test show someone linked to a real venue is refused rather than
+// unlinked, and nothing is written.
+func TestSeed_RefusesWhenATestShowIsLinkedToSomeoneElsesVenue(t *testing.T) {
+	f := setup(t)
+	mustSeed(t, f.db, "venue-alert", "--confirm")
+	require.NoError(t, f.db.Exec(`INSERT INTO venues (name, city, state, created_at, updated_at) VALUES ('Real Room', 'Tucson', 'AZ', NOW(), NOW())`).Error)
+	require.NoError(t, f.db.Exec(`INSERT INTO show_venues (show_id, venue_id)
+		SELECT s.id, v.id FROM shows s, venues v WHERE s.source_event_id = 'a/venue-alert/002' AND v.name = 'Real Room'`).Error)
+	before := snapshot(t, f.db)
+	_, err := seed(t, f.db, "venue-alert", "--confirm")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "did not create")
+	assert.Equal(t, before, snapshot(t, f.db))
+}
+
+// Drift on the columns the tool owns is put back by the next run, and a test
+// venue renamed by hand is found by its slug and renamed back.
+func TestSeed_RestoresDrift(t *testing.T) {
+	f := setup(t)
+	mustSeed(t, f.db, "venue-alert", "--cancelled", "--confirm")
+	want := snapshot(t, f.db)
+	for _, stmt := range []string{
+		`UPDATE venues SET verified = true, timezone = 'America/New_York', name = 'Renamed Room' WHERE slug = 'psy-stage-test-venue-a-tucson-az'`,
+		`UPDATE artists SET image_enrich_attempted_at = NULL, streaming_discovery_status = 'unreviewed' WHERE data_source = 'stage_seed'`,
+		`UPDATE shows SET is_cancelled = NOT is_cancelled, status = 'pending', title = 'edited' WHERE source_venue = 'psy-stage-seed'`,
+		`UPDATE venue_show_alert_batch SET dispatched_at = NULL`,
+	} {
+		require.NoError(t, f.db.Exec(stmt).Error, stmt)
+	}
+	out := mustSeed(t, f.db, "venue-alert", "--cancelled", "--confirm")
+	for _, line := range []string{"restore name, place", "restore the enrichment fences", "restore show", "dispatched"} {
+		assert.Contains(t, out, line)
+	}
+	var drift int64
+	require.NoError(t, f.db.Raw(`SELECT
+		(SELECT count(*) FROM venues WHERE data_source = 'stage_seed' AND (verified OR timezone <> 'America/Phoenix' OR name NOT LIKE 'PSY Stage Test %'))
+		+ (SELECT count(*) FROM artists WHERE data_source = 'stage_seed' AND (image_enrich_attempted_at IS NULL OR streaming_discovery_status <> 'skipped'))
+		+ (SELECT count(*) FROM shows WHERE source_venue = 'psy-stage-seed' AND (status <> 'approved' OR title NOT LIKE 'PSY Stage Test %'))
+		+ (SELECT count(*) FROM shows WHERE source_event_id = 'a/venue-alert/cancelled' AND NOT is_cancelled)
+		+ (SELECT count(*) FROM venue_show_alert_batch WHERE dispatched_at IS NULL)`).Scan(&drift).Error)
+	assert.Zero(t, drift)
+	assert.NotEqual(t, want, snapshot(t, f.db), "updated_at moved, so the snapshots differ")
+	assert.Contains(t, mustSeed(t, f.db, "venue-alert", "--cancelled", "--confirm"), "No changes")
+}
+
+// Every artist column an enrichment sweep uses to remember its last attempt is
+// fenced. A new sweep's column must join the fence, or the sweep looks the
+// test artists up at a third party by name.
+func TestEnrichmentFence_CoversEverySweepColumn(t *testing.T) {
+	f := setup(t)
+	var cols []string
+	require.NoError(t, f.db.Raw(`SELECT column_name FROM information_schema.columns
+		WHERE table_schema = current_schema() AND table_name = 'artists'
+		  AND (column_name LIKE '%\_attempted\_at' OR column_name LIKE '%\_synced\_at')
+		ORDER BY column_name`).Scan(&cols).Error)
+	assert.Equal(t, []string{"discography_synced_at", "image_enrich_attempted_at", "links_enrich_attempted_at", "location_enrich_attempted_at"}, cols)
+}
+
+// A dry run plans the same number of writes a confirmed run then makes, for a
+// fresh seed and for a day move that rewrites every date.
+func TestDryRun_PlansWhatTheConfirmedRunWrites(t *testing.T) {
+	f := setup(t)
+	for _, args := range [][]string{
+		{"venue-alert", "--cancelled", "--moved", "--past"},
+		{"venue-alert", "--day", "2026-12-08", "--shows", "5"},
+		{"saved-shows"},
+	} {
+		dry := mustSeed(t, f.db, args...)
+		real := mustSeed(t, f.db, append(args, "--confirm")...)
+		assert.Equal(t, plannedCount(t, dry, "planned"), plannedCount(t, real, "written"), "%v", args)
+	}
+}
+
+func plannedCount(t *testing.T, out, word string) int {
+	t.Helper()
+	var n int
+	for _, line := range strings.Split(out, "\n") {
+		if _, err := fmt.Sscanf(line, "%d changes "+word, &n); err == nil {
+			return n
+		}
+	}
+	t.Fatalf("no '%s' count in:\n%s", word, out)
+	return 0
+}
+
+func TestScenarioFlags_RefuseOutOfRange(t *testing.T) {
+	f := setup(t)
+	before := tableCounts(t, f.db)
+	for _, args := range [][]string{
+		{"venue-alert", "--day", "2026-12-13", "--confirm"},
+		{"venue-alert", "--day", "2026-11-28", "--confirm"},
+		{"venue-alert", "--shows", "0", "--confirm"},
+		{"venue-alert", "--shows", "151", "--confirm"},
+		{"venue-alert", "--shows", "5", "--over-cap", "--confirm"},
+		{"saved-shows", "--count", "21", "--confirm"},
+		{"saved-shows", "--from", "2026-12-11", "--confirm"},
+		{"saved-shows", "--from", "2027-02-11", "--confirm"},
+	} {
+		_, err := seed(t, f.db, args...)
+		assert.Error(t, err, "%v", args)
+	}
+	assert.Equal(t, before, tableCounts(t, f.db))
+}
+
+func TestResultLine(t *testing.T) {
+	f := setup(t)
+	out := mustSeed(t, f.db, "venue-alert", "--confirm")
+	assert.Regexp(t, `(?m)^result scenario=venue-alert instance=a dry_run=false venue_id=\d+ venue_slug=psy-stage-test-venue-a-tucson-az day=2026-12-12 listed=(\d+,){10}\d+$`, out)
+	out = mustSeed(t, f.db, "saved-shows", "--confirm")
+	assert.Regexp(t, `(?m)^result scenario=saved-shows instance=a dry_run=false venue_id=\d+ venue_slug=\S+ saved=(\d+,){4}\d+ other_saves=0$`, out)
 }

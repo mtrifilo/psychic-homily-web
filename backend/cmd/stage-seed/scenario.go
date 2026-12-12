@@ -15,8 +15,15 @@ import (
 // removed. Running it twice with the same options changes nothing.
 //
 // A scenario writes only through the seeder, which owns the markers, the
-// ownership checks and dry-run handling. Adding one is a file with a type
-// that implements this interface and one entry in scenarios.
+// ownership checks and dry-run handling. Adding one that writes the tables the
+// seeder already knows (venues, artists, shows and their links, the test
+// user's bookmarks) is a file with a type that implements this interface and
+// one entry in scenarios. It bills its own artists (artistName takes the
+// scenario), so it can never collide with another scenario's bill. A scenario
+// that writes any other table must also teach the reference check which of
+// those rows are the tool's own (ownedChildPredicate or userOwnedRefTables in
+// refs.go) and the counts (counts.go), or clean will refuse its rows as
+// someone else's. Alert state of the main venue belongs to venue-alert.
 type scenario interface {
 	// register adds the scenario's own flags.
 	register(fs *flag.FlagSet)

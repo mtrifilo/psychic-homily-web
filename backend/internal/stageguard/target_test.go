@@ -2,6 +2,7 @@ package stageguard
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -18,6 +19,8 @@ const (
 	backendTestDBURL = "postgres://postgres:" + testDBPassword + "@postgres.railway.internal:5432/railway"
 	prodTestDBURL    = "postgres://postgres:" + testDBPassword + "@shuttle.proxy.rlwy.net:24983/railway"
 	testPrivateHost  = "postgres.railway.internal"
+	testProxyHost    = "stage-db.example.test"
+	testProxyPort    = "34056"
 )
 
 func stageTarget() Target {
@@ -29,6 +32,8 @@ func stageTarget() Target {
 		DatabaseURL:                stageTestDBURL,
 		BackendDatabaseURL:         backendTestDBURL,
 		DatabasePrivateHost:        testPrivateHost,
+		DatabaseProxyHost:          testProxyHost,
+		DatabaseProxyPort:          testProxyPort,
 	}
 }
 
@@ -49,6 +54,12 @@ func TestCheckTarget_RefusesNonStage(t *testing.T) {
 		},
 		"database private host unset": func(t *Target) { t.DatabasePrivateHost = "" },
 		"backend database url unset":  func(t *Target) { t.BackendDatabaseURL = "" },
+		"database proxy unset":        func(t *Target) { t.DatabaseProxyHost = "" },
+		"url dials another host": func(t *Target) {
+			t.DatabaseURL = "postgres://u:p@other-db.example.test:34056/railway"
+		},
+		"url dials another port":   func(t *Target) { t.DatabaseProxyPort = "5432" },
+		"query host overrides url": func(t *Target) { t.DatabaseURL = stageTestDBURL + "?host=other-db.example.test" },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -67,7 +78,7 @@ func TestCheckTarget_RefusesProductionDatabaseHost(t *testing.T) {
 		tgt.DatabaseURL = raw
 		err := checkTarget(tgt)
 		require.Error(t, err, raw)
-		assert.Contains(t, err.Error(), "production")
+		assert.True(t, strings.Contains(err.Error(), "production") || strings.Contains(err.Error(), "more than one host"), err.Error())
 	}
 }
 
@@ -77,6 +88,10 @@ func productionURLs() []string {
 		"postgres://u:p@shuttle.proxy.rlwy.net:5432/railway",
 		"postgres://u:p@SHUTTLE.PROXY.RLWY.NET:24983/railway",
 		"postgres://u:p@shuttle.proxy.rlwy.net.:24983/railway",
+		// pgx dials the query's host and port, not the authority's.
+		"postgres://u:p@stage-db.example.test:34056/railway?host=shuttle.proxy.rlwy.net&port=24983",
+		// pgx dials a comma-separated host list in turn.
+		"postgres://u:p@stage-db.example.test:34056,shuttle.proxy.rlwy.net:24983/railway",
 	}
 }
 
@@ -124,6 +139,8 @@ func stageVariables() (map[string]string, map[string]string) {
 		RailwayEnvironmentNameVar: "stage",
 		DatabasePublicURLVar:      stageTestDBURL,
 		RailwayPrivateDomainVar:   testPrivateHost,
+		TCPProxyDomainVar:         testProxyHost,
+		TCPProxyPortVar:           testProxyPort,
 	}
 	return backend, database
 }

@@ -3,6 +3,8 @@ package main
 import (
 	"flag"
 	"fmt"
+	"strconv"
+	"strings"
 
 	engagementm "psychic-homily-backend/internal/models/engagement"
 )
@@ -43,8 +45,7 @@ func (v *savedShows) apply(s *seeder) error {
 	if err != nil {
 		return err
 	}
-	// The pool's last artist is this scenario's alone; see venueAlertArtists.
-	artist, err := s.ensureArtist(artistPoolSize)
+	artist, err := s.ensureArtist(savedShowsScenario, 1)
 	if err != nil {
 		return err
 	}
@@ -64,7 +65,21 @@ func (v *savedShows) apply(s *seeder) error {
 	if err := s.ensureBookmarks(engagementm.BookmarkEntityShow, engagementm.BookmarkActionSave, saved); err != nil {
 		return err
 	}
-	s.printf("saved-shows: venue %d (%s), the test user has saved %d shows: %v\n",
-		main, s.in.venueSlug(mainVenue), len(saved), saved)
+	// Saves of other shows are the test user's own and not this scenario's to
+	// remove; say how many there are, since the library and the calendar
+	// panel list them too.
+	others, err := count(s.tx, `SELECT count(*) FROM user_bookmarks
+		WHERE user_id = ? AND entity_type = ? AND action = ? AND NOT (entity_id = ANY(?))`,
+		s.user.ID, string(engagementm.BookmarkEntityShow), string(engagementm.BookmarkActionSave), idArray(saved))
+	if err != nil {
+		return fmt.Errorf("count the test user's other saves: %w", err)
+	}
+	s.printf("saved-shows: venue %d (%s), the test user has saved %d shows: %v (and %d other shows, left as they are)\n",
+		main, s.in.venueSlug(mainVenue), len(saved), saved, others)
+	ids := make([]string, len(saved))
+	for i, id := range saved {
+		ids[i] = strconv.FormatInt(id, 10)
+	}
+	s.result(savedShowsScenario, main, "saved="+strings.Join(ids, ","), "other_saves="+strconv.FormatInt(others, 10))
 	return nil
 }
