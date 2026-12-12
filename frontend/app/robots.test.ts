@@ -434,11 +434,15 @@ describe('rendered robots.txt', () => {
   // `Disallow: /auth` is a bare prefix, so a route such as `/authors` would be
   // hidden from crawlers along with the sign-in page. The sign-in surface is
   // the `app/auth` directory; nothing else in `app` or `public`, and no
-  // rewrite or redirect source, may begin with the same letters. A dynamic
-  // root segment is refused by the tunnel test above.
+  // rewrite or redirect source, may begin with the same letters, and no dynamic
+  // root segment may exist to serve one.
   it('leaves no route, public file or config source under the sign-in prefix but the sign-in surface', async () => {
     expect(firstUrlSegments('app').filter(segment => segment.startsWith('auth'))).toEqual(['auth'])
     expect(firstUrlSegments('public').filter(segment => segment.startsWith('auth'))).toEqual([])
+    expect(
+      firstUrlSegments('app').filter(segment => segment.startsWith('[')),
+      'a dynamic root segment can serve paths under the bare sign-in prefix'
+    ).toEqual([])
 
     const sources = await configSources()
     expect(sources.length).toBeGreaterThan(0)

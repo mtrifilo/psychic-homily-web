@@ -96,8 +96,12 @@ function expectLinkNoLongerWorks() {
       'Reset links work once and expire 15 minutes after they are sent. Your password has not changed.'
     )
   ).toBeInTheDocument()
-  expect(screen.getByRole('link', { name: 'Request a new link' })).toHaveAttribute('href', '/auth')
-  expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/auth')
+  const request = screen.getByRole('link', { name: 'Request a new link' })
+  expect(request).toHaveAttribute('href', '/auth')
+  expect(request).toHaveAttribute('rel', 'nofollow')
+  const signIn = screen.getByRole('link', { name: 'Sign in' })
+  expect(signIn).toHaveAttribute('href', '/auth')
+  expect(signIn).toHaveAttribute('rel', 'nofollow')
 }
 
 describe('Reset password page', () => {
@@ -312,10 +316,9 @@ describe('Reset password page', () => {
     checkState = checkRefused(refusal(AuthErrorCode.INVALID_TOKEN))
     renderWithProviders(<ResetPasswordPage />)
 
-    expect(screen.getByRole('link', { name: 'Request a new link' })).toHaveAttribute(
-      'href',
-      '/profile?tab=settings#password'
-    )
+    const request = screen.getByRole('link', { name: 'Request a new link' })
+    expect(request).toHaveAttribute('href', '/profile?tab=settings#password')
+    expect(request).not.toHaveAttribute('rel')
   })
 
   // A throttled check did not judge the link, so it is not called spent.

@@ -45,6 +45,11 @@ import { join, relative, sep } from 'node:path'
  *     `?tab=` values are not caught, and neither is a value split across two
  *     statements or assembled from a variable.
  *
+ * Every file outside the owners that names a sign-in href (a builder, a hook's
+ * href, `AUTH_PATH` or `SIGN_IN_HREF` as an `href`) also names
+ * `AUTH_LINK_REL`, the `rel` those anchors carry. The check is per file, so a
+ * second anchor in a file that already names it is not caught.
+ *
  * The pending half of the rule cannot be caught by grep (a component may read
  * `authStatus === 'pending'` for perfectly good rendering reasons), so it is
  * pinned by `useAuthGatedAction.test.tsx` and `useAuthRouteGuard.test.tsx`
@@ -182,6 +187,13 @@ describe('auth gate ownership', () => {
       rel => !AUTH_HREF_COMPOSERS.has(rel)
     )
     expect(composers).toEqual([])
+  })
+
+  it('gives every file that renders a sign-in href the sign-in link rel', () => {
+    const withoutRel = offenders(
+      /\b(buildAuthHref|buildReauthHref|buildSignupTabAuthHref|buildSignInHrefForHere|signInHref|createAccountHref)\b|href=\{(AUTH_PATH|SIGN_IN_HREF)\}/
+    ).filter(file => !SOURCES.some(s => s.rel === file && /\bAUTH_LINK_REL\b/.test(s.code)))
+    expect(withoutRel).toEqual([])
   })
 
   it('builds the gated href in the gated-action hook and nowhere else', () => {

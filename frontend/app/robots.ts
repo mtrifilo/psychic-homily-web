@@ -49,7 +49,9 @@ import { AUTH_PATH } from '@/lib/auth-href'
  * bare `/admin`. The sign-in path has no trailing slash because sign-in links
  * carry a query string (`/auth?returnTo=...`), which a `/auth/` prefix does
  * not match. It therefore covers every path that begins with `/auth`, so no
- * page may live under that prefix outside the sign-in surface.
+ * page may live under that prefix outside the sign-in surface. A crawler that
+ * obeys it never fetches a sign-in page, so it never reads that page's
+ * `noindex` either.
  */
 const NON_PUBLIC_PATHS = [
   '/admin/',
