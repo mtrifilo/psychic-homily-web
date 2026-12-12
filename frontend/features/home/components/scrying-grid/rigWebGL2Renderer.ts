@@ -49,7 +49,9 @@ import { createGaussianBlur } from './webgl2GaussianBlur'
 import {
   createProgram,
   createRenderTarget,
+  createUnitQuad,
   deleteRenderTarget,
+  deleteUnitQuad,
   type RenderTarget,
 } from './webgl2Program'
 import { HOT, REST_BRIGHTNESS } from './wordmarkLook'
@@ -68,8 +70,11 @@ const DISC_FLOATS = 8
 /** Floats per segment instance: ax, ay, bx, by, r, g, b, alpha, half width. */
 const SEGMENT_FLOATS = 9
 
-/** A unit quad as a triangle strip, corners at -1 and 1. */
-const QUAD = new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1])
+/** A disc instance's attributes, as createInstances reads them. */
+const DISC_ATTRIBUTES: readonly (readonly [location: number, size: number, first: number])[] = [
+  [1, 4, 0],
+  [2, 4, 4],
+]
 
 /** Canvas px to clip space, y down like a 2D canvas. */
 const TO_CLIP = `
@@ -245,30 +250,16 @@ function buildRenderer(
   const textureProgram = createProgram(gl, TEXTURE_VERTEX, TEXTURE_FRAGMENT)
   const blur = createGaussianBlur(gl)
 
-  const quad = gl.createBuffer()
-  gl.bindBuffer(gl.ARRAY_BUFFER, quad)
-  gl.bufferData(gl.ARRAY_BUFFER, QUAD, gl.STATIC_DRAW)
+  const quad = createUnitQuad(gl)
+  const maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number
 
-  const discs = createInstances(gl, quad, DISC_FLOATS, [
-    [1, 4, 0],
-    [2, 4, 4],
-  ])
-  const glows = createInstances(gl, quad, DISC_FLOATS, [
-    [1, 4, 0],
-    [2, 4, 4],
-  ])
-  const segments = createInstances(gl, quad, SEGMENT_FLOATS, [
+  const discs = createInstances(gl, quad.buffer, DISC_FLOATS, DISC_ATTRIBUTES)
+  const glows = createInstances(gl, quad.buffer, DISC_FLOATS, DISC_ATTRIBUTES)
+  const segments = createInstances(gl, quad.buffer, SEGMENT_FLOATS, [
     [1, 4, 0],
     [2, 4, 4],
     [3, 1, 8],
   ])
-  const quadVao = gl.createVertexArray()
-  gl.bindVertexArray(quadVao)
-  gl.bindBuffer(gl.ARRAY_BUFFER, quad)
-  gl.enableVertexAttribArray(0)
-  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
-  gl.bindVertexArray(null)
-  gl.bindBuffer(gl.ARRAY_BUFFER, null)
 
   const locate = (program: WebGLProgram) => (name: string) => gl.getUniformLocation(program, name)
   const disc = locate(discProgram)
@@ -313,8 +304,7 @@ function buildRenderer(
     const pad = Math.round(HALO_PAD_CSS * dpr)
     const width = field.width + pad * 2
     const height = field.height + pad * 2
-    const max = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number
-    if (width > max || height > max) return null
+    if (width > maxTextureSize || height > maxTextureSize) return null
     const target = createRenderTarget(gl, width, height)
     const scratch = createRenderTarget(gl, width, height)
     const data = discs.reserve(field.cells.length)
@@ -375,7 +365,7 @@ function buildRenderer(
       gl.activeTexture(gl.TEXTURE0)
       gl.bindTexture(gl.TEXTURE_2D, target.texture)
       gl.uniform1i(uniforms.texture.texture, 0)
-      gl.bindVertexArray(quadVao)
+      gl.bindVertexArray(quad.vao)
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
       gl.bindTexture(gl.TEXTURE_2D, null)
     }
@@ -499,8 +489,7 @@ function buildRenderer(
         freeHalo()
         blur.dispose()
         for (const instances of [discs, glows, segments]) instances.dispose()
-        gl.deleteVertexArray(quadVao)
-        gl.deleteBuffer(quad)
+        deleteUnitQuad(gl, quad)
         for (const program of [discProgram, glowProgram, segmentProgram, textureProgram]) {
           gl.deleteProgram(program)
         }

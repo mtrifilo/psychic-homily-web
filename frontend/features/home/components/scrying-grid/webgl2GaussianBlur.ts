@@ -6,7 +6,7 @@
  * WebGL2 drawing can reuse it.
  */
 
-import { createProgram, type RenderTarget } from './webgl2Program'
+import { createProgram, createUnitQuad, deleteUnitQuad, type RenderTarget } from './webgl2Program'
 
 /** Tap pairs per pass, the centre included: a σ up to about 20 px. */
 const MAX_PAIRS = 32
@@ -75,15 +75,7 @@ export interface GaussianBlur {
 
 export function createGaussianBlur(gl: WebGL2RenderingContext): GaussianBlur {
   const program = createProgram(gl, VERTEX, FRAGMENT)
-  const quad = gl.createBuffer()
-  gl.bindBuffer(gl.ARRAY_BUFFER, quad)
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW)
-  const vao = gl.createVertexArray()
-  gl.bindVertexArray(vao)
-  gl.enableVertexAttribArray(0)
-  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
-  gl.bindVertexArray(null)
-  gl.bindBuffer(gl.ARRAY_BUFFER, null)
+  const quad = createUnitQuad(gl)
   const uniform = (name: string) => gl.getUniformLocation(program, name)
   const uSource = uniform('u_source')
   const uStep = uniform('u_step')
@@ -104,7 +96,7 @@ export function createGaussianBlur(gl: WebGL2RenderingContext): GaussianBlur {
       const { weights, offsets, pairs } = gaussianTaps(sigma)
       gl.disable(gl.BLEND)
       gl.useProgram(program)
-      gl.bindVertexArray(vao)
+      gl.bindVertexArray(quad.vao)
       gl.activeTexture(gl.TEXTURE0)
       gl.uniform1i(uSource, 0)
       gl.uniform1fv(uWeights, weights)
@@ -118,8 +110,7 @@ export function createGaussianBlur(gl: WebGL2RenderingContext): GaussianBlur {
     },
     dispose() {
       gl.deleteProgram(program)
-      gl.deleteBuffer(quad)
-      gl.deleteVertexArray(vao)
+      deleteUnitQuad(gl, quad)
     },
   }
 }

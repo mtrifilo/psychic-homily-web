@@ -26,8 +26,8 @@ import {
 } from '@/features/home/components/scrying-grid/rigTuning'
 import {
   forgetSettleIntroPlayed,
+  recordSettleIntroPlayed,
   ScryingGridWordmark,
-  SETTLE_INTRO_PLAYED_KEY,
   type WordmarkRigHandle,
 } from '@/features/home/components/scrying-grid/ScryingGridWordmark'
 import {
@@ -133,8 +133,12 @@ const LAB_BUTTON_CLASS =
   'rounded-md border border-border bg-card px-3 py-1.5 font-data text-xs text-foreground transition-colors hover:border-primary hover:text-link'
 
 const RIG_SIZES = [
-  { label: '1084x100', className: 'mx-auto max-w-full' },
-  { label: '608x56, the smallest production size', className: 'mx-auto h-[56px] w-[608px] max-w-full' },
+  { id: '1084x100', label: '1084x100', className: 'mx-auto max-w-full' },
+  {
+    id: '608x56',
+    label: '608x56, the smallest production size',
+    className: 'mx-auto h-[56px] w-[608px] max-w-full',
+  },
 ]
 
 const RIG_RENDERERS: { kind: RigRendererKind; label: string }[] = [
@@ -217,7 +221,7 @@ function NameplateRig() {
 
   const simulateFreshLoad = () => {
     if (chaseDue) forgetSettleIntroPlayed()
-    else window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')
+    else recordSettleIntroPlayed()
     setFreshLoad({ delayMs, fails: loadFails })
     setRun(count => count + 1)
   }
@@ -370,7 +374,7 @@ function NameplateRig() {
         const stat = stats[index]
         const label = `Rig · ${box.label} · ${box.renderer.label}`
         return (
-          <div key={label} className="mt-8" data-rig-box={`${box.label.split(',')[0]}-${box.renderer.kind}`}>
+          <div key={label} className="mt-8" data-rig-box={`${box.id}-${box.renderer.kind}`}>
             <h4 className="font-data text-xs uppercase text-muted-foreground">
               {label}
               {stat && stat.cells > 0 && stat.renderer

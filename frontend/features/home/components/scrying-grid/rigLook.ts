@@ -7,7 +7,7 @@
 
 import type { RigBolt } from './rigField'
 import type { RigPalette } from './rigRenderer'
-import type { RGB } from './sampleWordmark'
+import { mix, type RGB } from './sampleWordmark'
 import { HOT } from './wordmarkLook'
 
 /** The halo's margin around the box, CSS px: room for the blur. */
@@ -68,12 +68,8 @@ export function glowSpriteAlpha(strength: number): number {
 
 /** The light theme's crack colour. */
 export function crackColour(palette: RigPalette): RGB {
-  const { foreground: fg, primary } = palette
-  return [
-    Math.round(primary[0] + (fg[0] - primary[0]) * 0.4),
-    Math.round(primary[1] + (fg[1] - primary[1]) * 0.4),
-    Math.round(primary[2] + (fg[2] - primary[2]) * 0.4),
-  ]
+  const [r, g, b] = mix(palette.primary, palette.foreground, 0.4)
+  return [Math.round(r), Math.round(g), Math.round(b)]
 }
 
 /** A bolt's opacity at field time `time`: in over at most 140 ms while it

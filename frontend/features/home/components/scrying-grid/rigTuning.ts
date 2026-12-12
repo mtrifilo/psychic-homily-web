@@ -42,9 +42,7 @@ export const DISPLAY_FRAME_RATE = Number.POSITIVE_INFINITY
 
 /** The approved defaults (breath on, strikes every 5 to 10 s). Hero Lab's
  *  "Approved values" resets to these. `strikeOriginAbove` is a placeholder
- *  for a mount that measures the distance to the bar above it.
- *  `restFrameRate` and `takeoverRiseMs` are proposals set by eye and by the
- *  measured cost, not yet approved: Hero Lab has a knob for each. */
+ *  for a mount that measures the distance to the bar above it. */
 export const RIG_TUNING: RigTuning = {
   breathAmplitude: 0.085,
   strikeIntervalMs: [5000, 10000],

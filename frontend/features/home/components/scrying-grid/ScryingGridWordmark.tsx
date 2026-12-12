@@ -100,7 +100,9 @@ function settleIntroPlayed(): boolean {
   }
 }
 
-function recordSettleIntroPlayed(): void {
+/** Records that this tab has played the `settle` or `rig` intro, so later
+ *  fields in the tab skip it. */
+export function recordSettleIntroPlayed(): void {
   try {
     window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')
   } catch {
