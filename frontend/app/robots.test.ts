@@ -24,7 +24,7 @@ const SENTRY_OPTIONS_MISSING =
 const NON_PUBLIC_PATHS = [
   '/admin/',
   '/profile/',
-  '/auth/',
+  '/auth',
   '/submissions/',
   '/shows/submit/',
   '/library/',
@@ -275,6 +275,21 @@ function firstUrlSegments(dir: string): string[] {
   })
 }
 
+/** The `source` of every rewrite and redirect next.config.ts declares. */
+async function configSources(): Promise<string[]> {
+  const config = nextConfigForPhase(PHASE_DEVELOPMENT_SERVER)
+  const rewrites = (await config.rewrites?.()) ?? []
+  const rewriteRules = Array.isArray(rewrites)
+    ? rewrites
+    : [
+        ...(rewrites.beforeFiles ?? []),
+        ...(rewrites.afterFiles ?? []),
+        ...(rewrites.fallback ?? []),
+      ]
+  const redirectRules = (await config.redirects?.()) ?? []
+  return [...rewriteRules, ...redirectRules].map(rule => rule.source)
+}
+
 const PUBLIC_RULE_LINES = [
   'Allow: /',
   ...PUBLIC_DISALLOW.map(path => `Disallow: ${path}`),
@@ -290,6 +305,17 @@ const RSC_PAYLOAD_URLS = [
   '/shows?city=phoenix-az&_rsc=1qv81',
   '/search?q=slift&page=2&_rsc=abc12',
   '/?_rsc=abc12',
+]
+
+// The sign-in page as pages link to it (bare, with a destination, with the
+// sign-up tab) and the routes beneath it.
+const SIGN_IN_URLS = [
+  '/auth',
+  '/auth?returnTo=%2Fartists%2Fslift',
+  '/auth?tab=signup',
+  '/auth/',
+  '/auth/recover',
+  '/auth/magic-link?token=abc',
 ]
 
 // URLs a crawler needs or indexes. None carries the RSC parameter, so none may
@@ -351,7 +377,17 @@ describe('rendered robots.txt', () => {
 
   // Both allowing groups render the same body (pinned above), so matching URLs
   // against the rendered wildcard group covers the retrieval group too.
+  it.each(['*', 'OAI-SearchBot'])(
+    'disallows the sign-in page with no trailing slash for %s',
+    agent => {
+      const { rules } = renderedGroupFor(agent)
+      expect(rules).toContain('Disallow: /auth')
+      expect(rules).not.toContain('Disallow: /auth/')
+    }
+  )
+
   it.each([
+    ['sign-in', SIGN_IN_URLS],
     ['RSC payload', RSC_PAYLOAD_URLS],
     ['render-helper endpoint', RENDER_HELPER_URLS],
   ])('blocks every %s URL', (_, urls) => {
@@ -390,19 +426,23 @@ describe('rendered robots.txt', () => {
       'a dynamic root segment can serve paths under the bare tunnel prefix'
     ).toEqual([])
 
-    const config = nextConfigForPhase(PHASE_DEVELOPMENT_SERVER)
-    const rewrites = (await config.rewrites?.()) ?? []
-    const rewriteRules = Array.isArray(rewrites)
-      ? rewrites
-      : [
-          ...(rewrites.beforeFiles ?? []),
-          ...(rewrites.afterFiles ?? []),
-          ...(rewrites.fallback ?? []),
-        ]
-    const redirectRules = (await config.redirects?.()) ?? []
-    const sources = [...rewriteRules, ...redirectRules].map(rule => rule.source)
+    const sources = await configSources()
     expect(sources.length).toBeGreaterThan(0)
     expect(sources.filter(source => source.startsWith(prefix))).toEqual([])
+  })
+
+  // `Disallow: /auth` is a bare prefix, so a route such as `/authors` would be
+  // hidden from crawlers along with the sign-in page. The sign-in surface is
+  // the `app/auth` directory; nothing else in `app` or `public`, and no
+  // rewrite or redirect source, may begin with the same letters. A dynamic
+  // root segment is refused by the tunnel test above.
+  it('leaves no route, public file or config source under the sign-in prefix but the sign-in surface', async () => {
+    expect(firstUrlSegments('app').filter(segment => segment.startsWith('auth'))).toEqual(['auth'])
+    expect(firstUrlSegments('public').filter(segment => segment.startsWith('auth'))).toEqual([])
+
+    const sources = await configSources()
+    expect(sources.length).toBeGreaterThan(0)
+    expect(sources.filter(source => source.startsWith('/auth'))).toEqual([])
   })
 
   // Guards the matcher itself, so a broken helper cannot pass the checks above

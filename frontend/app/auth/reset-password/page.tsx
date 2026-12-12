@@ -23,6 +23,7 @@ import {
   isServerSideFailure,
 } from '@/lib/errors'
 import { ACCOUNT_UNAVAILABLE_MESSAGE } from '@/lib/errors/authRefusalCopy'
+import { AUTH_LINK_REL } from '@/lib/auth-href'
 import { PASSWORD_RESET_EXPIRY_MINUTES } from '@/lib/password-reset'
 import { getUniqueErrors } from '@/lib/utils/formErrors'
 import { Button } from '@/components/ui/button'
@@ -107,12 +108,18 @@ function LinkNoLongerWorks() {
       </p>
       <div>
         <Button asChild>
-          <Link href={requestHref}>Request a new link</Link>
+          <Link href={requestHref} rel={requestHref === SIGN_IN_HREF ? AUTH_LINK_REL : undefined}>
+            Request a new link
+          </Link>
         </Button>
       </div>
       <p className="text-sm text-muted-foreground">
         Already set a new password?{' '}
-        <Link href={SIGN_IN_HREF} className="underline underline-offset-4 hover:text-link">
+        <Link
+          href={SIGN_IN_HREF}
+          rel={AUTH_LINK_REL}
+          className="underline underline-offset-4 hover:text-link"
+        >
           Sign in
         </Link>
         .
@@ -349,6 +356,7 @@ function ResetPasswordForm({
           <div className="flex justify-center">
             <Link
               href={SIGN_IN_HREF}
+              rel={AUTH_LINK_REL}
               className="text-sm text-muted-foreground underline underline-offset-4 hover:text-link"
             >
               Cancel and go back to sign in

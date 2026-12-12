@@ -7,6 +7,7 @@ import { X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { BottomSheet } from '@/components/ui/bottom-sheet'
 import { cn } from '@/lib/utils'
+import { AUTH_LINK_REL } from '@/lib/auth-href'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import { useAuthGatedAction } from '@/lib/hooks/common/useAuthGatedAction'
 // Deep import, not the `@/components/shared` barrel: the barrel drags in every
@@ -295,6 +296,7 @@ export function VenuePanel({
                   browser location. */}
               <AtlasPaneLink
                 href={signInHref()}
+                rel={AUTH_LINK_REL}
                 className="underline underline-offset-4"
               >
                 Sign in

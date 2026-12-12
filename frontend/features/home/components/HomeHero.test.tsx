@@ -68,10 +68,9 @@ describe('HomeHero', () => {
 
   it('renders a value-forward Sign up nudge that opens the Create account tab', () => {
     render(<HomeHero />)
-    expect(screen.getByRole('link', { name: 'Sign up' })).toHaveAttribute(
-      'href',
-      '/auth?tab=signup'
-    )
+    const signUp = screen.getByRole('link', { name: 'Sign up' })
+    expect(signUp).toHaveAttribute('href', '/auth?tab=signup')
+    expect(signUp).toHaveAttribute('rel', 'nofollow')
     expect(
       screen.getByText(
         /to save shows, follow artists and venues, and never miss a show\./

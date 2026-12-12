@@ -14,7 +14,7 @@ import {
   useVerificationResendState,
 } from '@/features/auth/components/verification-resend'
 import { formatResendWaitOnly } from '@/features/auth/hooks/useVerificationResendCooldown'
-import { buildAuthHref } from '@/lib/auth-href'
+import { AUTH_LINK_REL, buildAuthHref } from '@/lib/auth-href'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 
@@ -133,7 +133,7 @@ export function CheckInboxInterstitial({
           {/* A full page load, not a <Link>: this surface is rendered in place
               on /auth itself, and a client navigation to /auth keeps the page's
               signup state, so the interstitial would simply stay up. */}
-          <a href={buildAuthHref(primaryHref)} className="underline">
+          <a href={buildAuthHref(primaryHref)} rel={AUTH_LINK_REL} className="underline">
             Sign in again
           </a>{' '}
           to send the email.

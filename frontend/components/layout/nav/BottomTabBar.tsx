@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { ChromeLink } from '@/components/layout/nav/ChromeLink'
 import { useLinkStatus } from 'next/link'
 import { usePathname } from 'next/navigation'
-import { AUTH_PATH, buildAuthHref } from '@/lib/auth-href'
+import { AUTH_LINK_REL, AUTH_PATH, buildAuthHref } from '@/lib/auth-href'
 import {
   ChevronRight, ExternalLink, LayoutGrid, LogIn, LogOut, Moon, Sun, User,
 } from 'lucide-react'
@@ -140,19 +140,25 @@ function SheetNavLink({
   item,
   active,
   unreadCount = 0,
+  rel,
 }: {
   item: NavLink
   active: boolean
   unreadCount?: number
+  /** Extra `rel` tokens, kept beside an external item's `noopener noreferrer`. */
+  rel?: string
 }) {
   const Icon = item.icon
+  const linkRel =
+    [item.external ? 'noopener noreferrer' : undefined, rel].filter(Boolean).join(' ') ||
+    undefined
   return (
     <SheetClose asChild>
       <ChromeLink
         href={item.href}
         viewportPrefetch={false}
         target={item.external ? '_blank' : undefined}
-        rel={item.external ? 'noopener noreferrer' : undefined}
+        rel={linkRel}
         aria-label={
           unreadCount > 0 ? withUnreadLabel(item.label, unreadCount) : undefined
         }
@@ -391,6 +397,7 @@ function SignedOutAccountSheetBody({ pathname }: { pathname: string }) {
           icon: LogIn,
         }}
         active={isNavActive(pathname, AUTH_PATH)}
+        rel={AUTH_LINK_REL}
       />
       <LegalSheetRows />
     </>

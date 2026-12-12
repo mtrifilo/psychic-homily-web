@@ -12,7 +12,7 @@ import {
   VerificationResendSessionExpired,
   VerificationResendStatus,
 } from '@/features/auth/components/verification-resend'
-import { buildAuthHref } from '@/lib/auth-href'
+import { AUTH_LINK_REL, buildAuthHref } from '@/lib/auth-href'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 
@@ -69,7 +69,7 @@ function EmailVerificationRequired() {
 
             <VerificationResendSessionExpired>
               Your session has expired.{' '}
-              <Link href={SIGN_IN_HREF} className="underline">
+              <Link href={SIGN_IN_HREF} rel={AUTH_LINK_REL} className="underline">
                 Sign in again
               </Link>{' '}
               to send the email.

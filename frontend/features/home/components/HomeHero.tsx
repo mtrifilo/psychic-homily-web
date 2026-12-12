@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { openCommandPalette } from '@/lib/hooks/common/useCommandPalette'
-import { buildSignupTabAuthHref } from '@/lib/auth-href'
+import { AUTH_LINK_REL, buildSignupTabAuthHref } from '@/lib/auth-href'
 import { HomeDiscoverLinks } from './HomeDiscoverLinks'
 import { ScryingGridWordmark } from './scrying-grid/ScryingGridWordmark'
 import { HeroLightning } from './scrying-grid/HeroLightning'
@@ -84,6 +84,7 @@ export function HomeHero() {
         <Link
           // Opens the auth page on Create account, the tab this label names.
           href={buildSignupTabAuthHref()}
+          rel={AUTH_LINK_REL}
           className="font-semibold text-link transition-colors hover:underline underline-offset-4"
         >
           Sign up

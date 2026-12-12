@@ -24,4 +24,11 @@ describe('SignInPrompt', () => {
     expect(screen.getByTestId('prompt').textContent).toBe('Sign in to add a note.')
     expect(screen.getByTestId('prompt').querySelector('[data-nosnippet]')).toBeNull()
   })
+
+  it('links back to the page with a link crawlers are asked not to follow', () => {
+    render(<SignInPrompt returnToHash="comments">to add a note.</SignInPrompt>)
+    const link = screen.getByRole('link', { name: 'Sign in' })
+    expect(link).toHaveAttribute('href', '/auth?returnTo=%2Fartists%2Fband%23comments')
+    expect(link).toHaveAttribute('rel', 'nofollow')
+  })
 })

@@ -262,6 +262,19 @@ describe('TopBar', () => {
       }
     )
 
+    // Every page's link names that page, so a crawler following them would
+    // request one sign-in URL per page it reads.
+    it.each(['pending', 'anonymous'] as const)(
+      'marks the %s viewer\'s sign-in link nofollow',
+      authStatus => {
+        mockPathname = '/artists/calexico'
+        mockAuthContext.mockReturnValue(authFixture({ authStatus }))
+        render(<TopBar />)
+        const rel = screen.getByRole('link', { name: 'login / sign-up' }).getAttribute('rel')
+        expect(rel?.split(' ')).toContain('nofollow')
+      }
+    )
+
     // The pending and settled-anonymous slots are the SAME markup, which is
     // what keeps the row from reflowing when a pending read settles to
     // anonymous. The comparison is of the whole SLOT, not of the link alone:

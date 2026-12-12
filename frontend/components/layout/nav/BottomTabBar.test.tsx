@@ -584,10 +584,10 @@ describe('BottomTabBar', () => {
       expect(screen.queryByRole('link', { name: 'Account' })).not.toBeInTheDocument()
       await user.click(screen.getByRole('button', { name: 'Account' }))
       const sheet = await screen.findByRole('dialog', { name: 'Account' })
-      expect(within(sheet).getByRole('link', { name: 'Sign in' })).toHaveAttribute(
-        'href',
-        '/auth?returnTo=%2Fartists%2Fcalexico'
-      )
+      const signIn = within(sheet).getByRole('link', { name: 'Sign in' })
+      expect(signIn).toHaveAttribute('href', '/auth?returnTo=%2Fartists%2Fcalexico')
+      // A per-page sign-in URL is not one for crawlers to follow.
+      expect(signIn).toHaveAttribute('rel', 'nofollow')
       // The sheet names no viewer: no subtitle, no account destinations.
       expect(within(sheet).queryByText(/@/)).not.toBeInTheDocument()
       expect(within(sheet).queryByRole('link', { name: 'Notifications' })).not.toBeInTheDocument()
