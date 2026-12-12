@@ -128,6 +128,7 @@ func (s *TriageSuite) TestTheRecordCopyCoversEveryForeignKeyToArtists() {
 		"artist_releases.artist_id", "artist_aliases.artist_id", "notification_filters.artist_ids"} {
 		s.True(covered[want], "the record does not copy %s", want)
 	}
+	s.False(covered["page_refresh_queue.entity_id"], "the record copies change facts as if they were references")
 }
 
 // A row whose artist is deleted between the plan and the write is refused, not

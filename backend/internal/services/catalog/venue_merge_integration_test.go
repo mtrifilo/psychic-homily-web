@@ -932,9 +932,10 @@ func (s *VenueMergeIntegrationSuite) TestVenueEntityRefsCoverSchema() {
 				"trigger-written change facts, name it in entityChangeFactTables instead.", table)
 	}
 
-	// And the reverse: no table the inventory or entityChangeFactTables names
-	// may have been dropped by a migration, which would make every merge fail
-	// at runtime rather than here.
+	// And the reverse: every table the inventory or entityChangeFactTables
+	// names still has an entity_type column. A dropped inventory table makes
+	// every merge fail at runtime; a dropped change-fact table silently stops
+	// its facts, because the trigger functions swallow the error.
 	present := map[string]bool{}
 	for _, t := range tables {
 		present[t] = true

@@ -253,7 +253,9 @@ func artistReferenceColumns(db *gorm.DB) ([]artistReference, error) {
 	// (requests.requested_entity_id, entity_requests.created_entity_id), in a
 	// table that also has an entity_type column. notification_log's
 	// subject_entity_id is keyed by alert type, not entity_type, and is read
-	// below on its own terms.
+	// below on its own terms. page_refresh_queue holds trigger-written change
+	// facts, not references: merges and deletes leave its rows alone, so a
+	// repair has nothing to restore from them.
 	var poly []struct{ Table, Column string }
 	if err := db.Raw(`
 		SELECT c.table_name AS "table", c.column_name AS "column"
@@ -262,6 +264,7 @@ func artistReferenceColumns(db *gorm.DB) ([]artistReference, error) {
 		WHERE c.table_schema = current_schema() AND t.table_type = 'BASE TABLE'
 		  AND (c.column_name = 'entity_id' OR c.column_name LIKE '%\_entity\_id')
 		  AND NOT (c.table_name = 'notification_log' AND c.column_name = 'subject_entity_id')
+		  AND c.table_name <> 'page_refresh_queue'
 		  AND EXISTS (SELECT 1 FROM information_schema.columns e
 		              WHERE e.table_schema = c.table_schema AND e.table_name = c.table_name AND e.column_name = 'entity_type')
 		ORDER BY 1, 2`).Scan(&poly).Error; err != nil {

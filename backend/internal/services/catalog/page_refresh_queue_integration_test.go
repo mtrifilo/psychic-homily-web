@@ -2,6 +2,8 @@ package catalog
 
 import (
 	"context"
+	"encoding"
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"sort"
@@ -9,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	"gorm.io/gorm"
 
@@ -191,38 +195,81 @@ func (s *PageRefreshQueueSuite) TestReleaseTitleChange_RecordsTheOldSlug() {
 	s.Equal([]string{factWithFormer("release", release.ID, release.Slug)}, s.facts())
 }
 
-// Every column the trigger watches, changed on its own, records exactly one
-// fact. Iterating watchedColumns means a column added to the pin must
-// also fire, or this fails by name.
-func (s *PageRefreshQueueSuite) TestReleaseEachPublicColumn_RecordsOneFact() {
-	release := s.createRelease()
-	newValue := map[string]any{
-		"title":                "Retitled " + s.unique("title"),
-		"slug":                 s.unique("slug"),
-		"release_type":         "ep",
-		"release_year":         1999,
-		"release_date":         "1999-09-09",
-		"cover_art_url":        "https://example.com/cover.jpg",
-		"cover_art_source":     "user",
-		"cover_art_source_url": "https://example.com/source",
-		"description":          "liner notes",
+// Every watched column of every table the release page reads, changed on its
+// own, records the facts of the row it changed. Iterating releaseDetailTables
+// and watchedColumns means a column or table added to the sources must also
+// fire, whether its trigger names its columns or its function compares them,
+// or this fails by name.
+func (s *PageRefreshQueueSuite) TestEachWatchedColumn_RecordsTheRowsFacts() {
+	artist, label := s.createArtist(), s.createLabel()
+	release := s.createRelease(artist)
+	s.linkLabel(release.ID, label.ID)
+	_, err := s.releases.AddExternalLink(release.ID, "bandcamp", "https://someband.bandcamp.com/album/x")
+	s.Require().NoError(err)
+
+	type changedRow struct {
+		where     string
+		id        uint
+		entity    string // the entity whose slug the table holds, for a slug change
+		facts     []string
+		newValues map[string]any
 	}
-	for _, column := range watchedColumns("releases") {
-		value, ok := newValue[column]
-		s.Require().Truef(ok, "no new value for releases.%s; add one above", column)
+	rel, art, lab := fact("release", release.ID), fact("artist", artist.ID), fact("label", label.ID)
+	rows := map[string]changedRow{
+		"releases": {"id = ?", release.ID, "release", []string{rel}, map[string]any{
+			"title":                "Retitled " + s.unique("title"),
+			"slug":                 s.unique("slug"),
+			"release_type":         "ep",
+			"release_year":         1999,
+			"release_date":         "1999-09-09",
+			"cover_art_url":        "https://example.com/cover.jpg",
+			"cover_art_source":     "user",
+			"cover_art_source_url": "https://example.com/source",
+			"description":          "liner notes",
+		}},
+		"artists": {"id = ?", artist.ID, "artist", []string{art}, map[string]any{
+			"name": "Renamed " + s.unique("name"),
+			"slug": s.unique("artist-slug"),
+		}},
+		"labels": {"id = ?", label.ID, "label", []string{lab}, map[string]any{
+			"name": "Renamed " + s.unique("name"),
+			"slug": s.unique("label-slug"),
+		}},
+		"artist_releases": {"release_id = ?", release.ID, "", sortedStrings(rel, art), map[string]any{
+			"role":     "producer",
+			"position": 3,
+		}},
+		"release_labels": {"release_id = ?", release.ID, "", sortedStrings(rel, lab), map[string]any{
+			"catalog_number": "CAT-001",
+		}},
+		"release_external_links": {"release_id = ?", release.ID, "", []string{rel}, map[string]any{
+			"platform": "spotify",
+			"url":      "https://someband.bandcamp.com/album/y",
+		}},
+	}
 
-		var before string
-		s.Require().NoError(s.db.Raw(`SELECT slug FROM releases WHERE id = ?`, release.ID).Scan(&before).Error)
-		s.clearFacts()
+	for _, table := range releaseDetailTables() {
+		row, ok := rows[table]
+		s.Require().Truef(ok, "no row to change in %s; add one above", table)
+		for _, column := range watchedColumns(table) {
+			value, ok := row.newValues[column]
+			s.Require().Truef(ok, "no new value for %s.%s; add one above", table, column)
 
-		// #nosec G201 -- column comes from the pinned list in this file.
-		s.exec(fmt.Sprintf(`UPDATE releases SET %s = ? WHERE id = ?`, column), value, release.ID)
+			want := row.facts
+			if column == "slug" {
+				var before string
+				// #nosec G201 -- table comes from the pinned sources in this file.
+				s.Require().NoError(s.db.Raw(fmt.Sprintf(`SELECT slug FROM %s WHERE id = ?`, table), row.id).
+					Scan(&before).Error)
+				want = []string{factWithFormer(row.entity, row.id, before)}
+			}
+			s.clearFacts()
 
-		want := fact("release", release.ID)
-		if column == "slug" {
-			want = factWithFormer("release", release.ID, before)
+			// #nosec G201 -- table and column come from the pinned sources in this file.
+			s.exec(fmt.Sprintf(`UPDATE %s SET %s = ? WHERE %s`, table, column, row.where), value, row.id)
+
+			s.Equalf(want, s.distinctFacts(), "changing %s.%s", table, column)
 		}
-		s.Equalf([]string{want}, s.facts(), "changing releases.%s", column)
 	}
 }
 
@@ -265,10 +312,24 @@ func (s *PageRefreshQueueSuite) TestReleaseDelete_RecordsTheSlugAndEveryCascaded
 
 	s.Equal(sortedStrings(
 		factWithFormer("release", release.ID, release.Slug), // the release row
-		fact("release", release.ID),                         // its cascaded links
+		fact("release", release.ID),                         // its cascaded credit, label link and link
 		fact("artist", artist.ID),                           // the cascaded credit
 		fact("label", label.ID),                             // the cascaded label link
 	), s.distinctFacts())
+
+	// Every cascade above repeats the plain release fact, so a release whose
+	// only cascade is its link shows that cascade records it.
+	linkedOnly := s.createRelease()
+	_, err = s.releases.AddExternalLink(linkedOnly.ID, "bandcamp", "https://someband.bandcamp.com/album/alone")
+	s.Require().NoError(err)
+	s.clearFacts()
+
+	s.Require().NoError(s.releases.DeleteRelease(linkedOnly.ID))
+
+	s.Equal(sortedStrings(
+		factWithFormer("release", linkedOnly.ID, linkedOnly.Slug),
+		fact("release", linkedOnly.ID),
+	), s.distinctFacts(), "the cascaded link")
 }
 
 // ──────────────────────────────────────────────
@@ -298,16 +359,6 @@ func (s *PageRefreshQueueSuite) TestExternalLinkUpdate_RecordsOnlyPublicChanges(
 	s.exec(`UPDATE release_external_links SET source = 'mb_backfill', created_at = now() WHERE id = ?`, link.ID)
 	s.exec(`UPDATE release_external_links SET url = url WHERE id = ?`, link.ID)
 	s.Empty(s.facts(), "source, created_at and a same-value re-save are not on the release page")
-
-	for column, value := range map[string]string{
-		"url":      "https://someband.bandcamp.com/album/y",
-		"platform": "spotify",
-	} {
-		s.clearFacts()
-		// #nosec G201 -- column comes from the literal map above.
-		s.exec(fmt.Sprintf(`UPDATE release_external_links SET %s = ? WHERE id = ?`, column), value, link.ID)
-		s.Equalf([]string{fact("release", release.ID)}, s.facts(), "changing %s", column)
-	}
 
 	other := s.createRelease()
 	s.clearFacts()
@@ -365,13 +416,6 @@ func (s *PageRefreshQueueSuite) TestCreditAddRemoveAndRepoint() {
 	s.Equal(sortedStrings(fact("release", release.ID), fact("artist", a1.ID), fact("artist", a2.ID)),
 		s.facts(), "re-pointing a credit names the artist it left and the one it joined")
 
-	for column, value := range map[string]any{"role": "producer", "position": 3} {
-		s.clearFacts()
-		// #nosec G201 -- column comes from the literal map above.
-		s.exec(fmt.Sprintf(`UPDATE artist_releases SET %s = ? WHERE release_id = ?`, column), value, release.ID)
-		s.Equalf(sortedStrings(fact("release", release.ID), fact("artist", a2.ID)), s.facts(), "changing %s", column)
-	}
-
 	s.clearFacts()
 	s.exec(`UPDATE artist_releases SET role = role, position = position WHERE release_id = ?`, release.ID)
 	s.Empty(s.facts(), "a same-value re-save")
@@ -390,21 +434,26 @@ func (s *PageRefreshQueueSuite) TestArtistMerge_RecordsBothArtistsAndTheirReleas
 	release := s.createRelease(loser)
 	s.clearFacts()
 
-	queuedBefore := "Renamed " + s.unique("name")
-	s.exec(`UPDATE artists SET name = ? WHERE id = ?`, queuedBefore, loser.ID)
+	s.exec(`UPDATE artists SET name = ? WHERE id = ?`, "Renamed "+s.unique("name"), loser.ID)
+	var queuedBefore catalogm.PageRefreshQueueItem
+	s.Require().NoError(s.db.First(&queuedBefore).Error)
 
 	_, err := s.artists.MergeArtists(winner.ID, loser.ID)
 	s.Require().NoError(err)
 
 	got := s.distinctFacts()
 	for _, want := range []string{
-		fact("artist", loser.ID), // the rename queued before the merge, untouched
+		fact("artist", loser.ID),
 		factWithFormer("artist", loser.ID, *loser.Slug),
 		fact("artist", winner.ID),
 		fact("release", release.ID),
 	} {
 		s.Contains(got, want)
 	}
+
+	var after catalogm.PageRefreshQueueItem
+	s.Require().NoError(s.db.First(&after, queuedBefore.ID).Error)
+	s.Equal(loser.ID, after.EntityID, "a fact queued before the merge still names the loser")
 }
 
 // ──────────────────────────────────────────────
@@ -474,6 +523,21 @@ func (s *PageRefreshQueueSuite) TestLabelNameAndSlugChanges() {
 	s.Equal([]string{factWithFormer("label", label.ID, newSlug)}, s.facts(), "a delete")
 }
 
+func (s *PageRefreshQueueSuite) TestLabelDelete_RecordsTheCascadedLabelLinks() {
+	label := s.createLabel()
+	release := s.createRelease()
+	s.linkLabel(release.ID, label.ID)
+	s.clearFacts()
+
+	s.exec(`DELETE FROM labels WHERE id = ?`, label.ID)
+
+	s.Equal(sortedStrings(
+		factWithFormer("label", label.ID, *label.Slug),
+		fact("label", label.ID),
+		fact("release", release.ID),
+	), s.distinctFacts())
+}
+
 // ──────────────────────────────────────────────
 // Transactions, statements and failures
 // ──────────────────────────────────────────────
@@ -526,6 +590,12 @@ func (s *PageRefreshQueueSuite) TestFailedQueueInsert_DoesNotFailTheWrite() {
 	release := s.createRelease(artist)
 	s.clearFacts()
 	testutil.FailInserts(s.T(), s.db, "page_refresh_queue")
+
+	created := s.createRelease(artist)
+	var credits int64
+	s.Require().NoError(s.db.Raw(`SELECT COUNT(*) FROM artist_releases WHERE release_id = ?`, created.ID).
+		Scan(&credits).Error)
+	s.Equal(int64(1), credits, "statement-level insert trigger path: the release and its credit committed")
 
 	newTitle := "Survives " + s.unique("title")
 	updated, err := s.releases.UpdateRelease(release.ID, &contracts.UpdateReleaseRequest{Title: &newTitle})
@@ -693,14 +763,29 @@ var releaseDetailSources = map[string]string{
 
 var releaseDetailBookkeeping = map[string]bool{
 	"releases.id": true, "releases.created_at": true, "releases.updated_at": true,
-	"artists.id": true, "labels.id": true,
+	"artists.id": true, "labels.id": true, "release_external_links.id": true,
 }
 
-// watchedColumns is table's columns in releaseDetailSources, minus the
+// releaseDetailOrderedBy is every column the release detail response is
+// sorted by without showing it. A change reorders the page, so it is watched
+// like a shown column.
+var releaseDetailOrderedBy = []string{"artist_releases.position"}
+
+// releaseDetailColumns is every table.column the release page depends on:
+// the response's sources and its sort columns.
+func releaseDetailColumns() []string {
+	out := append([]string(nil), releaseDetailOrderedBy...)
+	for _, source := range releaseDetailSources {
+		out = append(out, source)
+	}
+	return out
+}
+
+// watchedColumns is table's columns the release page depends on, minus the
 // bookkeeping ones: the columns whose change must record a fact.
 func watchedColumns(table string) []string {
 	var out []string
-	for _, source := range releaseDetailSources {
+	for _, source := range releaseDetailColumns() {
 		t, column, _ := strings.Cut(source, ".")
 		if t == table && !releaseDetailBookkeeping[source] {
 			out = append(out, column)
@@ -710,19 +795,56 @@ func watchedColumns(table string) []string {
 	return out
 }
 
-// jsonFieldPaths lists a struct's JSON field names, descending into slices of
-// structs as parent.child.
+// releaseDetailTables is every table the release page reads, sorted.
+func releaseDetailTables() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, source := range releaseDetailColumns() {
+		table, _, _ := strings.Cut(source, ".")
+		if !seen[table] {
+			seen[table] = true
+			out = append(out, table)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+var (
+	jsonMarshalerType = reflect.TypeOf((*json.Marshaler)(nil)).Elem()
+	textMarshalerType = reflect.TypeOf((*encoding.TextMarshaler)(nil)).Elem()
+)
+
+// jsonFieldPaths lists the field names encoding/json writes for a struct type,
+// nested ones as parent.child: an embedded struct's fields are promoted, an
+// untagged exported field keeps its Go name, and a struct field (direct,
+// pointed to, or in a slice) is descended into unless it marshals itself, as
+// time.Time does.
 func jsonFieldPaths(t reflect.Type, prefix string) []string {
 	var out []string
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
-		name := strings.Split(f.Tag.Get("json"), ",")[0]
-		if name == "" || name == "-" {
+		tag := f.Tag.Get("json")
+		if tag == "-" {
 			continue
 		}
-		ft := f.Type
-		if ft.Kind() == reflect.Slice && ft.Elem().Kind() == reflect.Struct {
-			out = append(out, jsonFieldPaths(ft.Elem(), prefix+name+".")...)
+		name, _, _ := strings.Cut(tag, ",")
+		ft := derefType(f.Type)
+		if f.Anonymous && name == "" && ft.Kind() == reflect.Struct {
+			out = append(out, jsonFieldPaths(ft, prefix)...)
+			continue
+		}
+		if !f.IsExported() {
+			continue
+		}
+		if name == "" {
+			name = f.Name
+		}
+		if ft.Kind() == reflect.Slice || ft.Kind() == reflect.Array {
+			ft = derefType(ft.Elem())
+		}
+		if ft.Kind() == reflect.Struct && !marshalsItself(ft) {
+			out = append(out, jsonFieldPaths(ft, prefix+name+".")...)
 			continue
 		}
 		out = append(out, prefix+name)
@@ -730,9 +852,66 @@ func jsonFieldPaths(t reflect.Type, prefix string) []string {
 	return out
 }
 
-// A field added to the release detail response has to be given a source here,
-// and a releases, artists or labels column given a source has to be watched by
-// that table's update trigger.
+func derefType(t reflect.Type) reflect.Type {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return t
+}
+
+func marshalsItself(t reflect.Type) bool {
+	pt := reflect.PointerTo(t)
+	return pt.Implements(jsonMarshalerType) || pt.Implements(textMarshalerType)
+}
+
+// jsonFieldPaths has to list what encoding/json actually writes, or the
+// response guard below misses fields.
+func TestJSONFieldPaths_ListsWhatEncodingJSONWrites(t *testing.T) {
+	type inner struct {
+		A string `json:"a"`
+	}
+	type Embedded struct {
+		E string `json:"e"`
+	}
+	type sample struct {
+		Embedded
+		Tagged   string `json:"tagged,omitempty"`
+		Untagged string
+		Skipped  string    `json:"-"`
+		When     time.Time `json:"when"`
+		One      *inner    `json:"one"`
+		Many     []*inner  `json:"many"`
+	}
+	value := sample{Tagged: "x", Skipped: "x", One: &inner{}, Many: []*inner{{}}}
+
+	encoded, err := json.Marshal(value)
+	require.NoError(t, err)
+	var decoded map[string]any
+	require.NoError(t, json.Unmarshal(encoded, &decoded))
+
+	var written []string
+	var walk func(prefix string, v any)
+	walk = func(prefix string, v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			for k, child := range v {
+				walk(prefix+k+".", child)
+			}
+		case []any:
+			walk(prefix, v[0])
+		default:
+			written = append(written, strings.TrimSuffix(prefix, "."))
+		}
+	}
+	walk("", decoded)
+
+	assert.ElementsMatch(t, written, jsonFieldPaths(reflect.TypeOf(value), ""))
+}
+
+// A field added to the release detail response has to be given a source here;
+// every table a source names has to carry refresh triggers; and a releases,
+// artists or labels column the page depends on has to be watched by that
+// table's update trigger.
 func (s *PageRefreshQueueSuite) TestReleaseRefreshColumnsMatchTheDetailResponse() {
 	fields := jsonFieldPaths(reflect.TypeOf(contracts.ReleaseDetailResponse{}), "")
 	declared := make([]string, 0, len(releaseDetailSources))
@@ -741,12 +920,17 @@ func (s *PageRefreshQueueSuite) TestReleaseRefreshColumnsMatchTheDetailResponse(
 	}
 	s.ElementsMatch(fields, declared,
 		"ReleaseDetailResponse's fields changed. Give each new field the column it is read from in "+
-			"releaseDetailSources; if that column is on a table with no refresh trigger, the trigger "+
-			"set has to grow too.")
+			"releaseDetailSources, then make TestEachWatchedColumn_RecordsTheRowsFacts pass.")
 
-	// The row-level update triggers name their columns; the junction tables'
-	// statement-level triggers compare columns in their functions, which the
-	// junction tests exercise one column at a time.
+	for _, table := range releaseDetailTables() {
+		s.Containsf(pageRefreshTriggers, table,
+			"the release page reads %s, which has no refresh triggers: add them in a migration", table)
+	}
+
+	// The row-level update triggers name their columns, checked here; the
+	// statement-level junction triggers compare columns inside their
+	// functions, which TestEachWatchedColumn_RecordsTheRowsFacts checks by
+	// changing each one.
 	for _, table := range []string{"releases", "artists", "labels"} {
 		trigger := table + "_page_refresh_on_update"
 		var columns []string
