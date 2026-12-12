@@ -2,7 +2,7 @@
  * Every string the driver writes to stdout, stderr or the facts file passes
  * through one Redactor. (File names do not: they are built only from step
  * names and path slugs, which allow nothing but [a-z0-9-], and that
- * restriction must stay.) It removes four kinds of secret, in this order:
+ * restriction must stay.) It removes five kinds of secret, in this order:
  *
  *  - literal values registered at run time (the Vercel bypass, a sign-in link
  *    and its token, a local database URL), longest first so a link is never
@@ -10,6 +10,8 @@
  *  - anything shaped like an email address, written plainly, percent-encoded
  *    (%40) or as an HTML entity, before any URL is re-serialised;
  *  - the values of URL query parameters whose names look like credentials;
+ *  - the key in a private calendar feed address (/feeds/<key>/... and the
+ *    older /calendar/<key>), which is a credential while the feed is on;
  *  - anything shaped like a JWT, registered or not.
  *
  * Redaction fails closed: it may remove text that was harmless, never the
@@ -26,6 +28,10 @@ const ENCODED_ADDRESS_PATTERN = /[A-Za-z0-9._%+-]+(?:@|%40|&#64;|&#x40;|&commat;
 const JWT_PATTERN = /eyJ[A-Za-z0-9_-]{4,}(?:\.[A-Za-z0-9_-]*){1,2}/g
 
 const SENSITIVE_PARAM = /token|code|secret|key|password|bypass|signature|sig|auth|session|jwt/i
+
+// The backend's feed routes put the key in the path. "/calendar/token" is the
+// signed-in management endpoint, not a key, and is left as it is.
+const FEED_KEY_PATTERN = /\/(feeds|calendar)\/(?!token\b)([A-Za-z0-9_-]{8,})/g
 
 // Shorter values are refused so that registering a short value by mistake
 // cannot turn every occurrence of a common string into "<redacted>".
@@ -48,6 +54,7 @@ export class Redactor {
     for (const secret of this.secrets) out = out.split(secret).join('<redacted>')
     out = out.replace(ENCODED_ADDRESS_PATTERN, '<address>')
     out = out.replace(/https?:\/\/[^\s"'<>)]+/g, url => this.scrubQuery(url))
+    out = out.replace(FEED_KEY_PATTERN, '/$1/<key>')
     out = out.replace(JWT_PATTERN, '<token>')
     return out
   }

@@ -3,6 +3,7 @@
   "title": "A venue's page",
   "roles": ["visitor"],
   "seed": null,
+  "covers": ["frontend/app/venues/**", "frontend/features/venues/**", "backend/internal/api/handlers/catalog/venue.go"],
   "reach": [{ "action": "goto", "path": "/venues/valley-bar-phoenix-az" }],
   "checks": [
     { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "Valley Bar", "exact": true } },

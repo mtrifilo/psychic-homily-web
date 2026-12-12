@@ -1,0 +1,31 @@
+{
+  "name": "library.calendar-steps",
+  "title": "The calendar steps page (/library/calendar) that \"Email me the steps\" opens",
+  "roles": ["user"],
+  "seed": null,
+  "covers": [
+    "frontend/app/library/calendar/**",
+    "frontend/features/collections/components/saved-shows-calendar/CalendarStepsPage.tsx",
+    "frontend/features/collections/components/saved-shows-calendar/calendarStepsPageCopy.ts",
+    "frontend/features/collections/components/saved-shows-calendar/useCalendarStepsPage.ts",
+    "frontend/features/collections/lib/calendarDevice.ts",
+    "backend/internal/api/handlers/engagement/calendar_steps.go"
+  ],
+  "reach": [{ "action": "goto", "path": "/library/calendar" }],
+  "checks": [
+    { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "Add your saved shows to Google Calendar", "exact": true } },
+    { "action": "expect", "check": "visible", "target": { "role": "button", "name": "Add to calendar", "exact": true, "within": { "role": "main" } } },
+    { "action": "screenshot", "name": "steps" }
+  ],
+  "refusedFor": [
+    {
+      "roles": ["visitor"],
+      "steps": [
+        { "action": "goto", "path": "/library/calendar" },
+        { "action": "expect", "check": "url", "path": "/auth" },
+        { "action": "expect", "check": "visible", "target": { "text": "Sign in to your account", "exact": true } }
+      ]
+    }
+  ],
+  "notes": "Checks the state of an account with no calendar link, which is the stage test user's. Never click Add to calendar: it makes the private link (a write) and the page then shows its address, a credential in a screenshot. If the test user ever has a link, this entry fails at the button check; read the screenshots before publishing anything."
+}

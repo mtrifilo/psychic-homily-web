@@ -1,8 +1,16 @@
 {
   "name": "notifications.venue-alert",
-  "title": "A venue alert: the home line opens the inbox at the alert with its show list open",
+  "title": "A venue alert: the home \"From your library\" line opens the inbox at the alert with its show list open",
   "roles": ["user"],
   "seed": "venue-alert",
+  "covers": [
+    "frontend/app/page.tsx",
+    "frontend/app/notifications/**",
+    "frontend/features/home/components/LibraryUpdates.tsx",
+    "frontend/features/notifications/**",
+    "backend/internal/api/handlers/notification/**",
+    "backend/internal/services/contracts/notification*.go"
+  ],
   "reach": [
     { "action": "goto", "path": "/" },
     { "action": "expect", "check": "visible", "target": { "role": "region", "name": "From your library", "exact": true } }
@@ -11,7 +19,7 @@
     {
       "action": "expect",
       "check": "visible",
-      "target": { "css": "a[href^='/notifications#notification-']", "within": { "role": "region", "name": "From your library", "exact": true } }
+      "target": { "css": "a[href^='/notifications#notification-']", "has": { "text": "PSY Stage Test Venue {seed.instance} · new shows" }, "within": { "role": "region", "name": "From your library", "exact": true } }
     },
     { "action": "screenshot", "name": "home-line" }
   ],
@@ -22,7 +30,7 @@
       "steps": [
         {
           "action": "click",
-          "target": { "css": "a[href^='/notifications#notification-']", "nth": 0, "within": { "role": "region", "name": "From your library", "exact": true } }
+          "target": { "css": "a[href^='/notifications#notification-']", "has": { "text": "PSY Stage Test Venue {seed.instance} · new shows" }, "within": { "role": "region", "name": "From your library", "exact": true } }
         },
         { "action": "expect", "check": "url", "path": "/notifications", "hashMatches": "^#notification-\\d+$" },
         { "action": "expect", "check": "focused", "target": { "css": "li[tabindex='-1']" } },
@@ -47,7 +55,7 @@
         { "action": "expect", "check": "visible", "target": { "role": "region", "name": "From your library", "exact": true } },
         {
           "action": "click",
-          "target": { "css": "a[href^='/notifications#notification-']", "nth": 0, "within": { "role": "region", "name": "From your library", "exact": true } }
+          "target": { "css": "a[href^='/notifications#notification-']", "has": { "text": "PSY Stage Test Venue {seed.instance} · new shows" }, "within": { "role": "region", "name": "From your library", "exact": true } }
         },
         { "action": "expect", "check": "url", "path": "/notifications", "hashMatches": "^#notification-\\d+$" },
         { "action": "expect", "check": "focused", "target": { "css": "li[tabindex='-1']" } },
@@ -67,7 +75,7 @@
       "steps": [
         {
           "action": "click",
-          "target": { "css": "a[href^='/notifications#notification-']", "nth": 0, "within": { "role": "region", "name": "From your library", "exact": true } }
+          "target": { "css": "a[href^='/notifications#notification-']", "has": { "text": "PSY Stage Test Venue {seed.instance} · new shows" }, "within": { "role": "region", "name": "From your library", "exact": true } }
         },
         {
           "action": "expect",

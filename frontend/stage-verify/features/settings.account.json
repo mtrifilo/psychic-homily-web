@@ -3,6 +3,12 @@
   "title": "Account settings: the sign-in email, from the Settings hub",
   "roles": ["user"],
   "seed": null,
+  "covers": [
+    "frontend/app/settings/**",
+    "frontend/features/settings/**",
+    "frontend/app/profile/**",
+    "frontend/features/auth/components/settings/**"
+  ],
   "reach": [
     { "action": "goto", "path": "/settings" },
     { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "Settings", "exact": true } },

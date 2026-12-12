@@ -88,6 +88,13 @@ describe('Redactor', () => {
     expect(installAddressMask.toString()).toContain(ADDRESS_PATTERN.source)
   })
 
+  it('scrubs the key of a private calendar feed address in every form, and leaves the pages', () => {
+    const r = new Redactor()
+    expect(r.text('webcal://stage.api.psychichomily.com/feeds/Abc_123-xyz789/saved-shows.ics')).toBe('webcal://stage.api.psychichomily.com/feeds/<key>/saved-shows.ics')
+    expect(r.text('https://stage.api.psychichomily.com/calendar/Abc_123-xyz789')).toBe('https://stage.api.psychichomily.com/calendar/<key>')
+    expect(r.text('goto /library/calendar; GET /calendar/token')).toBe('goto /library/calendar; GET /calendar/token')
+  })
+
   it('keeps a fragment, which carries no credential and is evidence', () => {
     const r = new Redactor()
     expect(r.text('https://stage.psychichomily.com/notifications#notification-12')).toBe(

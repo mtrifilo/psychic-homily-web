@@ -1,0 +1,57 @@
+{
+  "name": "library.saved-shows",
+  "title": "Library lists the shows you saved, reached from the home page, with the calendar link",
+  "roles": ["user"],
+  "seed": "saved-shows",
+  "covers": [
+    "frontend/app/library/page.tsx",
+    "frontend/features/library/**",
+    "frontend/features/home/components/SavedShowsModule.tsx",
+    "frontend/features/collections/components/saved-shows-calendar/SavedShowsCalendarLink.tsx",
+    "frontend/features/collections/components/saved-shows-calendar/calendarPanelArrival.ts",
+    "frontend/components/shared/SaveButton.tsx",
+    "backend/internal/api/handlers/engagement/saved_show.go",
+    "backend/internal/api/routes/saved_shows.go"
+  ],
+  "reach": [
+    { "action": "goto", "path": "/" },
+    { "action": "expect", "check": "visible", "target": { "role": "region", "name": "Your upcoming shows", "exact": true } },
+    { "action": "click", "target": { "role": "link", "nameMatches": "^All \\d+ saved shows in Library", "within": { "role": "region", "name": "Your upcoming shows", "exact": true } } }
+  ],
+  "checks": [
+    { "action": "expect", "check": "url", "path": "/library" },
+    { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "Library", "exact": true } },
+    { "action": "expect", "check": "count", "target": { "text": "PSY Stage Test Venue {seed.instance} · Tucson, AZ", "within": { "role": "region", "name": "Upcoming", "exact": true } }, "min": 1 },
+    { "action": "expect", "check": "visible", "target": { "role": "button", "nameMatches": "Add to calendar", "within": { "role": "region", "name": "Upcoming", "exact": true } } },
+    { "action": "screenshot", "name": "upcoming" }
+  ],
+  "transitions": [
+    {
+      "name": "calendar-arrival-leave-back",
+      "steps": [
+        { "action": "goto", "path": "/library#calendar-feed" },
+        { "action": "expect", "check": "focused", "target": { "role": "button", "nameMatches": "Add to calendar", "within": { "role": "region", "name": "Upcoming", "exact": true } }, "timeoutMs": 15000 },
+        { "action": "expect", "check": "url", "path": "/library", "hash": "" },
+        { "action": "screenshot", "name": "calendar-arrival" },
+        { "action": "click", "target": { "role": "link", "name": "PSY Stage Test Artist {seed.instance}-saved-shows-1", "exact": true, "nth": 0, "within": { "role": "region", "name": "Upcoming", "exact": true } } },
+        { "action": "expect", "check": "url", "pathMatches": "^/shows/" },
+        { "action": "expect", "check": "visible", "target": { "role": "heading", "nameMatches": "PSY Stage Test Artist {seed.instance}-saved-shows-1" } },
+        { "action": "back" },
+        { "action": "expect", "check": "url", "path": "/library" },
+        { "action": "expect", "check": "count", "target": { "text": "PSY Stage Test Venue {seed.instance} · Tucson, AZ", "within": { "role": "region", "name": "Upcoming", "exact": true } }, "min": 1 },
+        { "action": "screenshot", "name": "back-to-library" }
+      ]
+    }
+  ],
+  "refusedFor": [
+    {
+      "roles": ["visitor"],
+      "steps": [
+        { "action": "goto", "path": "/library" },
+        { "action": "expect", "check": "url", "path": "/auth" },
+        { "action": "expect", "check": "visible", "target": { "text": "Sign in to your account", "exact": true } }
+      ]
+    }
+  ],
+  "notes": "Never click [ Add to calendar ]: opening the panel makes the account's private calendar link when it has none (a write) and shows its address, which is a credential in a screenshot. The arrival fragment #calendar-feed only focuses the link and is removed from the address. The test user's saved shows come from every seeded instance, so the checks look for this instance's venue among them."
+}

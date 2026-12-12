@@ -1,0 +1,57 @@
+{
+  "name": "venues.alert-arrival",
+  "title": "A venue's page reached from a venue alert link marks the alert's shows New",
+  "roles": ["visitor", "user"],
+  "seed": "venue-alert",
+  "covers": [
+    "frontend/app/venues/**",
+    "frontend/features/venues/**",
+    "frontend/features/shows/components/ShowBill.tsx",
+    "backend/internal/api/handlers/catalog/venue.go",
+    "backend/internal/api/routes/venues.go",
+    "backend/internal/services/contracts/catalog.go"
+  ],
+  "reach": [
+    { "action": "goto", "path": "/venues/{seed.venue_slug}#added-{seed.day}" },
+    { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "PSY Stage Test Venue {seed.instance}", "exact": true } }
+  ],
+  "checks": [
+    { "action": "expect", "check": "visible", "target": { "text": "Upcoming shows", "exact": true } },
+    { "action": "expect", "check": "visible", "target": { "textMatches": "^\\d+ shows? added [A-Z][a-z]{2} \\d{1,2} (are|is) marked New\\.$" } },
+    { "action": "expect", "check": "count", "target": { "text": "New", "exact": true }, "min": 2 },
+    { "action": "scroll", "target": { "textMatches": "added [A-Z][a-z]{2} \\d{1,2} (are|is) marked New" } },
+    { "action": "screenshot", "name": "new-tags" }
+  ],
+  "transitions": [
+    {
+      "name": "leave-back-arrive-again",
+      "steps": [
+        { "action": "expect", "check": "visible", "target": { "textMatches": "(are|is) marked New\\.$" } },
+        { "action": "click", "target": { "role": "link", "name": "Venues", "exact": true, "within": { "role": "navigation", "name": "Breadcrumb", "exact": true } } },
+        { "action": "expect", "check": "url", "path": "/venues" },
+        { "action": "expect", "check": "visible", "target": { "role": "heading", "nameMatches": "^Venues" } },
+        { "action": "back" },
+        { "action": "expect", "check": "url", "path": "/venues/{seed.venue_slug}", "hash": "#added-{seed.day}" },
+        { "action": "expect", "check": "visible", "target": { "textMatches": "(are|is) marked New\\.$" } },
+        { "action": "expect", "check": "count", "target": { "text": "New", "exact": true }, "min": 2 },
+        { "action": "screenshot", "name": "back-keeps-tags" },
+        { "action": "goto", "path": "/venues/{seed.venue_slug}#added-{seed.day}" },
+        { "action": "expect", "check": "visible", "target": { "textMatches": "(are|is) marked New\\.$" } },
+        { "action": "screenshot", "name": "arrive-again" }
+      ]
+    },
+    {
+      "name": "no-fragment-no-tags",
+      "steps": [
+        { "action": "goto", "path": "/venues/{seed.venue_slug}" },
+        { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "PSY Stage Test Venue {seed.instance}", "exact": true } },
+        { "action": "expect", "check": "visible", "target": { "text": "Upcoming shows", "exact": true } },
+        { "action": "expect", "check": "visible", "target": { "role": "link", "nameMatches": "PSY Stage Test Artist {seed.instance}-venue-alert-1" , "nth": 0 } },
+        { "action": "expect", "check": "absent", "target": { "textMatches": "marked New" } },
+        { "action": "expect", "check": "count", "target": { "text": "New", "exact": true }, "equals": 0 },
+        { "action": "screenshot", "name": "no-fragment" }
+      ]
+    }
+  ],
+  "notes": "The address an alert email's button and the inbox row's venue link carry (#added-<venue-local day>). Every visitor sees the same marks, so the visitor run is the email reader and the user run the signed-in reader. The page is reached by URL because following the inbox row's link would mark the alert read, a write the check must not make."
+}

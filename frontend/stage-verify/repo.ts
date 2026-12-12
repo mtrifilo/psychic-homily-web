@@ -1,0 +1,119 @@
+import { must, type Shell } from './shell'
+
+/**
+ * What the repository commands read from git and GitHub. Every argument that
+ * reaches git is checked first, so a value can never become an option.
+ */
+
+const REF = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
+const SHA = /^[0-9a-f]{7,40}$/
+
+/** A range of commits, `A..B`, each side a ref or a commit id. */
+export function checkRange(range: string): string {
+  const parts = range.split('..')
+  if (parts.length !== 2 || !parts.every(p => REF.test(p))) throw new Error(`a range is A..B (for example origin/production..origin/main), got ${JSON.stringify(range)}`)
+  return range
+}
+
+function checkSha(sha: string): string {
+  if (!SHA.test(sha)) throw new Error(`not a commit id: ${JSON.stringify(sha)}`)
+  return sha
+}
+
+function lines(text: string): string[] {
+  return text.split('\n').map(l => l.trim()).filter(Boolean)
+}
+
+/**
+ * Every path any commit in the range touched. A rename counts as its old path
+ * and its new one, and a deleted path counts, so a page moved or removed is
+ * still a change to that page.
+ */
+export function filesInRange(shell: Shell, range: string, cwd: string): string[] {
+  return [...new Set(lines(must(shell, 'git', ['log', '--no-renames', '--name-only', '--format=', checkRange(range)], { cwd })))].sort()
+}
+
+/** The paths a merge commit changed against the branch it merged into. */
+export function filesOfMerge(shell: Shell, sha: string, cwd: string): string[] {
+  checkSha(sha)
+  return lines(must(shell, 'git', ['diff', '--no-renames', '--name-only', `${sha}^1`, sha], { cwd })).sort()
+}
+
+/** Whether commit a is b or one of b's ancestors. */
+export function isAncestor(shell: Shell, a: string, b: string, cwd: string): boolean {
+  const r = shell('git', ['merge-base', '--is-ancestor', checkSha(a), checkSha(b)], { cwd })
+  if (r.code === 0) return true
+  if (r.code === 1) return false
+  throw new Error(`git merge-base could not compare ${a.slice(0, 9)} and ${b.slice(0, 9)} (is one of them not fetched?)`)
+}
+
+export function hasCommit(shell: Shell, sha: string, cwd: string): boolean {
+  return shell('git', ['cat-file', '-e', `${checkSha(sha)}^{commit}`], { cwd }).code === 0
+}
+
+export interface MainCommit {
+  sha: string
+  subject: string
+  /** The pull request it merged, read from the subject; null for a direct commit. */
+  pr: number | null
+}
+
+/** "Merge pull request #2497 from ..." or a squash merge's "Title (#2497)". */
+export function prNumberOf(subject: string): number | null {
+  const m = /^Merge pull request #(\d+) /.exec(subject) ?? /\(#(\d+)\)$/.exec(subject)
+  return m ? Number(m[1]) : null
+}
+
+/** The commits on the range's first-parent line, newest first: one per merge into main. */
+export function firstParentCommits(shell: Shell, range: string, cwd: string): MainCommit[] {
+  return lines(must(shell, 'git', ['log', '--first-parent', '--format=%H%x09%s', checkRange(range)], { cwd })).map(line => {
+    const tab = line.indexOf('\t')
+    const subject = line.slice(tab + 1)
+    return { sha: line.slice(0, tab), subject, pr: prNumberOf(subject) }
+  })
+}
+
+/**
+ * The commits on main's first-parent line from the merge to main's tip,
+ * newest first. Stage serves one of these once it serves the merge.
+ */
+export function mainLineSince(shell: Shell, merge: string, mainRef: string, cwd: string): string[] {
+  if (!REF.test(mainRef)) throw new Error(`not a ref: ${JSON.stringify(mainRef)}`)
+  const line = lines(must(shell, 'git', ['rev-list', '--first-parent', '--max-count=500', mainRef], { cwd }))
+  const at = line.indexOf(checkSha(merge))
+  if (at < 0) throw new Error(`${merge.slice(0, 9)} is not on ${mainRef}'s first-parent line within 500 commits`)
+  return line.slice(0, at + 1)
+}
+
+/** owner/name of the repository gh is pointed at. */
+export function repoSlug(shell: Shell, cwd: string): string {
+  const slug = must(shell, 'gh', ['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'], { cwd }).trim()
+  if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(slug)) throw new Error('gh did not name the repository')
+  return slug
+}
+
+export interface MergedPr {
+  number: number
+  title: string
+  url: string
+  headRefName: string
+  mergeSha: string
+  mergedAt: string
+}
+
+export function mergedPr(shell: Shell, pr: number, cwd: string): MergedPr {
+  const raw = must(shell, 'gh', ['pr', 'view', String(pr), '--json', 'number,title,url,state,headRefName,mergeCommit,mergedAt'], { cwd })
+  const v = JSON.parse(raw) as { number: number; title: string; url: string; state: string; headRefName: string; mergeCommit: { oid: string } | null; mergedAt: string | null }
+  if (v.state !== 'MERGED' || !v.mergeCommit || !v.mergedAt) throw new Error(`pull request #${pr} is ${v.state.toLowerCase()}, not merged`)
+  return { number: v.number, title: v.title, url: v.url, headRefName: v.headRefName, mergeSha: checkSha(v.mergeCommit.oid), mergedAt: v.mergedAt }
+}
+
+/** The heading a post-merge stage check comment starts with; the promote gate looks for it. */
+export const STAGE_CHECK_HEADING = '## Stage check after merge'
+
+/** Whether any comment on the pull request has a line that starts with the stage check heading. */
+export function hasStageCheckComment(shell: Shell, pr: number, cwd: string): boolean {
+  const raw = must(shell, 'gh', ['pr', 'view', String(pr), '--json', 'comments'], { cwd })
+  const { comments } = JSON.parse(raw) as { comments: { body: string }[] }
+  return comments.some(c => c.body.split('\n').some(line => line.trimEnd() === STAGE_CHECK_HEADING || line.startsWith(`${STAGE_CHECK_HEADING} `)))
+}

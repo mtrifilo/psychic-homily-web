@@ -1,0 +1,154 @@
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { loadEntries } from './entry'
+import { fakeShell, type FakeRule } from './fakeShell'
+import { postMerge, releaseTag, renderComment, type RunRecord } from './postMerge'
+import { STAGE_CHECK_HEADING } from './repo'
+
+const MERGE = 'a'.repeat(40)
+const HOST = 'psychic-homily-abc-team.vercel.app'
+const SEED_LINE = 'result scenario=venue-alert instance=z9 dry_run=false venue_id=9 venue_slug=psy-stage-test-venue-z9-tucson-az day=2026-12-12 listed=1,2'
+
+function rules(o: { changed: string[]; servedAfter?: number; seedFails?: boolean }): FakeRule[] {
+  let looks = 0
+  return [
+    {
+      match: 'gh pr view 7 --json number,title',
+      reply: { stdout: JSON.stringify({ number: 7, title: 'PSY-1: a change', url: 'https://github.com/o/r/pull/7', state: 'MERGED', headRefName: 'PSY-1/x', mergeCommit: { oid: MERGE }, mergedAt: '2026-12-12T10:00:00Z' }) },
+    },
+    { match: 'git fetch', reply: {} },
+    { match: 'git cat-file', reply: {} },
+    { match: 'git diff --no-renames --name-only', reply: { stdout: o.changed.join('\n') } },
+    { match: 'gh repo view', reply: { stdout: 'o/r\n' } },
+    { match: 'git rev-list', reply: { stdout: `${MERGE}\n` } },
+    {
+      match: 'vercel inspect',
+      reply: () => {
+        looks++
+        const served = looks > (o.servedAfter ?? 0)
+        return { stdout: JSON.stringify({ url: served ? HOST : 'older.vercel.app', readyState: 'READY', target: 'preview' }) }
+      },
+    },
+    { match: /^gh api repos\/o\/r\/deployments\?sha=/, reply: { stdout: JSON.stringify([{ id: 1, sha: MERGE, environment: 'Preview', creator: { login: 'vercel[bot]' } }]) } },
+    { match: /^gh api repos\/o\/r\/deployments\/1\/statuses/, reply: { stdout: JSON.stringify([{ state: 'success', environment_url: `https://${HOST}` }]) } },
+    { match: 'go run ./cmd/stage-seed venue-alert', reply: o.seedFails ? { code: 1, stderr: 'refused' } : { stdout: `plan...\n${SEED_LINE}\n50 changes written.\n` } },
+    { match: 'go run ./cmd/stage-seed clean', reply: { stdout: 'cleaned' } },
+  ]
+}
+
+function passingRun(role: string, phase: string, theme: string, viewport: number, shot: string): RunRecord {
+  return { role, phase, theme, viewport, pass: true, screenshots: [`${role}-${phase}-${theme}-${viewport}-${shot}.png`, `${role}-${phase}-${theme}-${viewport}-end.png`], steps: [], invariants: [] }
+}
+
+describe('postMerge', () => {
+  let out: string
+  let logs: string[]
+  let ran: { name: string; seed: string | null }[]
+  let sleeps: number
+  beforeEach(() => {
+    out = mkdtempSync(join(tmpdir(), 'post-merge-'))
+    logs = []
+    ran = []
+    sleeps = 0
+  })
+  afterEach(() => rmSync(out, { recursive: true, force: true }))
+
+  const deps = (shell: ReturnType<typeof fakeShell>, clock = { t: 0 }) => ({
+    shell,
+    repoRoot: '/r',
+    backendDir: '/r/backend',
+    log: (l: string) => void logs.push(l),
+    sleep: async (ms: number) => {
+      sleeps++
+      clock.t += ms
+    },
+    now: () => new Date(Date.UTC(2026, 11, 12) + clock.t),
+    runEntry: async (name: string, dir: string, seed: string | null) => {
+      ran.push({ name, seed })
+      mkdirSync(dir, { recursive: true })
+      const runs = [passingRun('visitor', 'checks', 'light', 1440, 'page'), passingRun('visitor', 'checks', 'dark', 1440, 'page')]
+      for (const r of runs) for (const s of r.screenshots) writeFileSync(join(dir, s), 'png')
+      writeFileSync(join(dir, 'facts.json'), JSON.stringify({ runs }))
+      return 0
+    },
+  })
+
+  const options = { pr: 7, instance: 'z9', waitMinutes: 10, pollSeconds: 30, keepSeed: false }
+
+  it('stops at once for a change that is not user-facing', async () => {
+    const shell = fakeShell(rules({ changed: ['frontend/features/venues/alertDay.test.ts', 'docs/x.md'] }))
+    const r = await postMerge({ ...options, outDir: out }, deps(shell))
+    expect(r).toEqual({ exit: 0, comment: null })
+    expect(shell.calls.some(c => c.startsWith('vercel') || c.startsWith('go '))).toBe(false)
+  })
+
+  it('waits for stage, seeds once, runs every covering entry with the seed line, cleans its own instance and writes the comment', async () => {
+    const shell = fakeShell(rules({ changed: ['frontend/features/venues/alertDay.ts', 'frontend/app/brand-new/page.tsx'], servedAfter: 1 }))
+    const r = await postMerge({ ...options, outDir: out }, deps(shell))
+    expect(r.exit).toBe(0)
+    expect(sleeps).toBe(1)
+    expect(shell.calls.filter(c => c.startsWith('go run ./cmd/stage-seed venue-alert --instance z9 --confirm'))).toHaveLength(1)
+    expect(ran.map(x => x.name)).toEqual(['venues.alert-arrival', 'venues.venue-page'])
+    expect(ran.find(x => x.name === 'venues.alert-arrival')?.seed).toBe(SEED_LINE)
+    expect(ran.find(x => x.name === 'venues.venue-page')?.seed).toBeNull()
+    expect(shell.calls.some(c => c.startsWith('go run ./cmd/stage-seed clean --instance z9 --confirm'))).toBe(true)
+    const comment = readFileSync(join(out, 'comment.md'), 'utf8')
+    expect(comment.split('\n')[0]).toBe(STAGE_CHECK_HEADING)
+    expect(comment).toContain('Result: **PASS**')
+    expect(comment).toContain('`frontend/app/brand-new/page.tsx`')
+    expect(comment).toContain(`releases/download/${releaseTag(7)}/venues-alert-arrival--visitor-checks-light-1440-page.png`)
+    expect(readdirSync(join(out, 'publish'))).toContain('venues-venue-page--facts.json')
+    expect(logs.some(l => l.includes(`gh pr comment 7 --body-file ${join(out, 'comment.md')}`))).toBe(true)
+  })
+
+  it('never cleans the standing instance', async () => {
+    const shell = fakeShell(rules({ changed: ['frontend/features/venues/alertDay.ts'] }))
+    await postMerge({ ...options, instance: 'a', outDir: out }, deps(shell))
+    expect(shell.calls.some(c => c.includes('stage-seed clean'))).toBe(false)
+  })
+
+  it('gives up with exit 2, seeding and running nothing, when stage never serves the merge', async () => {
+    const shell = fakeShell(rules({ changed: ['frontend/features/venues/alertDay.ts'], servedAfter: 1_000 }))
+    const r = await postMerge({ ...options, waitMinutes: 2, outDir: out }, deps(shell))
+    expect(r.exit).toBe(2)
+    expect(ran).toEqual([])
+    expect(shell.calls.some(c => c.startsWith('go '))).toBe(false)
+    expect(existsSync(join(out, 'comment.md'))).toBe(false)
+  })
+
+  it('records an entry whose seed failed as not run, still runs the others, and fails', async () => {
+    const shell = fakeShell(rules({ changed: ['frontend/features/venues/alertDay.ts'], seedFails: true }))
+    const r = await postMerge({ ...options, outDir: out }, deps(shell))
+    expect(r.exit).toBe(1)
+    expect(ran.map(x => x.name)).toEqual(['venues.venue-page'])
+    expect(r.comment).toContain('Not run: seed venue-alert failed')
+  })
+})
+
+describe('renderComment', () => {
+  const entry = loadEntries().entries.find(e => e.name === 'venues.venue-page')!
+
+  it('names the failing step of a failed run', () => {
+    const failed: RunRecord = {
+      ...passingRun('visitor', 'checks', 'light', 390, 'page'),
+      pass: false,
+      steps: [{ status: 'fail', step: 2, description: 'expect visible role=heading', detail: '0 match(es)' }],
+    }
+    const comment = renderComment({
+      pr: { number: 7, title: 't', url: 'u', headRefName: 'h', mergeSha: MERGE, mergedAt: 'x' },
+      repo: 'o/r',
+      date: new Date(Date.UTC(2026, 11, 12)),
+      served: { backend: null, frontend: { sha: MERGE, detail: 'frontend serves aaaaaaaaa (READY)' }, ready: true },
+      instance: 'a',
+      seeds: new Map(),
+      outcomes: [{ entry, paths: ['frontend/features/venues/x.tsx'], exit: 1, skipped: null, runs: [failed], published: new Map() }],
+      uncovered: [],
+    })
+    expect(comment).toContain('Result: **FAIL**. 1 of 1 run(s) failed')
+    expect(comment).toContain('FAIL visitor checks light 390: step 2 expect visible role=heading: 0 match(es)')
+    expect(comment).toContain('Every changed user-facing path is covered')
+    expect(comment).toContain('Run on 2026-12-12')
+  })
+})
