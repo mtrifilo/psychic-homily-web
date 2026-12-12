@@ -47,7 +47,8 @@ import (
 //     subject_entity_id for artist show alerts);
 //   - "table.entity_id", or "table.<x>_entity_id", is a polymorphic column,
 //     holding only its rows whose entity_type is 'artist' (a table with an
-//     entity_type column and an entity_id or *_entity_id column);
+//     entity_type column and an entity_id or *_entity_id column, other than
+//     the change-fact table page_refresh_queue);
 //   - "notification_filters.artist_ids" holds the whole filter rows whose
 //     artist_ids list the artist.
 //
@@ -230,8 +231,10 @@ type artistReference struct {
 
 // artistReferenceColumns lists, from the live schema, the columns that hold an
 // artist id: each single-column foreign key to artists(id); each entity_id or
-// *_entity_id column of a table that also has an entity_type column; and the
-// bare id columns named below. Reading the schema keeps the copy current when a
+// *_entity_id column of a table that also has an entity_type column, except the
+// change-fact tables (the catalog service's entityChangeFactTables, copied
+// below: a table added there must be excluded here too); and the bare id
+// columns named below. Reading the schema keeps the copy current when a
 // migration adds a reference of those shapes. It misses a reference of any
 // other shape: a composite foreign key, an id column with another name and no
 // entity_type beside it, or an array of ids other than notification filters'
@@ -253,7 +256,10 @@ func artistReferenceColumns(db *gorm.DB) ([]artistReference, error) {
 	// (requests.requested_entity_id, entity_requests.created_entity_id), in a
 	// table that also has an entity_type column. notification_log's
 	// subject_entity_id is keyed by alert type, not entity_type, and is read
-	// below on its own terms.
+	// below on its own terms. page_refresh_queue holds trigger-written change
+	// facts, not references: merges and deletes leave its rows alone, so a
+	// repair has nothing to restore from them. This list copies the catalog
+	// service's entityChangeFactTables, which is not exported.
 	var poly []struct{ Table, Column string }
 	if err := db.Raw(`
 		SELECT c.table_name AS "table", c.column_name AS "column"
@@ -262,6 +268,7 @@ func artistReferenceColumns(db *gorm.DB) ([]artistReference, error) {
 		WHERE c.table_schema = current_schema() AND t.table_type = 'BASE TABLE'
 		  AND (c.column_name = 'entity_id' OR c.column_name LIKE '%\_entity\_id')
 		  AND NOT (c.table_name = 'notification_log' AND c.column_name = 'subject_entity_id')
+		  AND c.table_name <> 'page_refresh_queue'
 		  AND EXISTS (SELECT 1 FROM information_schema.columns e
 		              WHERE e.table_schema = c.table_schema AND e.table_name = c.table_name AND e.column_name = 'entity_type')
 		ORDER BY 1, 2`).Scan(&poly).Error; err != nil {
