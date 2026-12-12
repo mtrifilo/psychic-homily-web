@@ -33,6 +33,8 @@ export interface SequenceState {
   actionSlackMs: number
   /** Resolves when the next page load may start (see Pacer). */
   pace: () => Promise<void>
+  /** Runs once, after the sequence's first page load succeeds. */
+  afterFirstLoad: () => Promise<void>
 }
 
 const POLL_INTERVAL_MS = 100
@@ -273,6 +275,7 @@ async function performAction(state: SequenceState, step: Exclude<Step, ExpectSte
 export async function runSequence(state: SequenceState, steps: readonly Step[]): Promise<boolean> {
   let stopped = false
   let allPassed = true
+  let loaded = false
   for (const [i, step] of steps.entries()) {
     const description = state.redactor.text(describeStep(step))
     if (stopped) {
@@ -292,6 +295,10 @@ export async function runSequence(state: SequenceState, steps: readonly Step[]):
       if (step.action === 'goto') await state.pace()
       await withDeadline(performAction(state, step, timeoutMs), timeoutMs + state.actionSlackMs, describeStep(step))
       state.results.push({ step: i + 1, description, status: 'pass' })
+      if (step.action === 'goto' && !loaded) {
+        loaded = true
+        await state.afterFirstLoad()
+      }
     } catch (err) {
       const message = (err as Error).message.split('\n')[0]
       state.results.push({ step: i + 1, description, status: 'fail', detail: state.redactor.clip(message, DETAIL_MAX) })

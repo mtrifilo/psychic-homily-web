@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { EXCHANGE_URL, exchangeBypassCookie, type HeaderFetch } from './bypass'
+import { EXCHANGE_URL, exchangeBypassCookie, FirewallChallenge, isFirewallChallenge, type HeaderFetch } from './bypass'
 import { Refusal } from './refusal'
 import { localTarget, resolveTarget } from './targets'
 
@@ -51,5 +51,21 @@ describe('exchangeBypassCookie', () => {
     const err = await exchangeBypassCookie(recorder(401).fetch, jar(['stage.psychichomily.com']), stage, SECRET).catch(e => e)
     expect(err).toBeInstanceOf(Refusal)
     expect(String(err.message)).not.toContain(SECRET)
+  })
+})
+
+describe('isFirewallChallenge', () => {
+  it('recognises a 429 with x-vercel-mitigated: challenge, and nothing else', () => {
+    expect(isFirewallChallenge(429, { 'x-vercel-mitigated': 'challenge' })).toBe(true)
+    expect(isFirewallChallenge(429, { 'x-vercel-mitigated': 'Challenge' })).toBe(true)
+    expect(isFirewallChallenge(429, {})).toBe(false)
+    expect(isFirewallChallenge(429, { 'x-vercel-mitigated': 'deny' })).toBe(false)
+    expect(isFirewallChallenge(200, { 'x-vercel-mitigated': 'challenge' })).toBe(false)
+  })
+
+  it('names the reason and the remedy', () => {
+    const message = new FirewallChallenge('loading a checks page').message
+    expect(message).toMatch(/^challenged by the Vercel firewall/)
+    expect(message).toMatch(/do not change the user agent/)
   })
 })

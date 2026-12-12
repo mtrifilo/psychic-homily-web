@@ -48,6 +48,7 @@ function stateFor(page: Page, defaultTimeoutMs = 300): SequenceState {
     defaultTimeoutMs,
     actionSlackMs: 50,
     pace: async () => {},
+    afterFirstLoad: async () => {},
   }
 }
 
@@ -159,9 +160,13 @@ describe('runSequence', () => {
       goto: async () => void order.push('goto'),
       waitForLoadState: async () => {},
     })
-    const state = { ...stateFor(page), pace: async () => void order.push('pace') }
+    const state = {
+      ...stateFor(page),
+      pace: async () => void order.push('pace'),
+      afterFirstLoad: async () => void order.push('settle'),
+    }
     await runSequence(state, steps([{ action: 'goto', path: '/a' }, { action: 'goto', path: '/b' }]))
-    expect(order).toEqual(['pace', 'goto', 'pace', 'goto'])
+    expect(order).toEqual(['pace', 'goto', 'settle', 'pace', 'goto'])
   })
 
   it('refuses a goto that would leave the target, before any navigation', async () => {

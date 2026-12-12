@@ -7,11 +7,12 @@ import {
   createExpirationDate,
   type CookieConsentState,
 } from '../lib/context/CookieConsentContext'
-import { exchangeBypassCookie, type HeaderFetch } from './bypass'
+import { exchangeBypassCookie, FIREWALL_CHALLENGE, FirewallChallenge, isFirewallChallenge, type HeaderFetch } from './bypass'
 import { installAddressMask } from './mask'
 import type { Redactor } from './redact'
 import { Refusal } from './refusal'
 import { Pacer, runSequence, takeScreenshot, withDeadline, type SequenceState, type StepResult } from './runner'
+import { waitForSession } from './sessionSignal'
 import { localSignInLink, stageSignInLink, type Minter, type SignedInRole } from './signin'
 import type { Role, Step } from './steps'
 import { isProductionHost, type Target } from './targets'
@@ -64,6 +65,8 @@ export interface RunFacts {
   blockedProductionRequests: string[]
   /** Requests answered 429, by host and path. A note, not a failure. */
   rateLimited: { url: string; count: number }[]
+  /** A document of this run was challenged by the Vercel firewall. */
+  firewallChallenged: boolean
   steps: StepResult[]
   invariants: Invariant[]
   screenshots: string[]
@@ -155,14 +158,21 @@ function navigationWithHeaders(context: BrowserContext): HeaderFetch {
 async function bootstrap(browser: Browser, role: Role, opts: SessionOptions): Promise<StorageState> {
   const { target, redactor } = opts
   const context = await browser.newContext({ serviceWorkers: 'block' })
+  let challenged = false
+  context.on('response', response => {
+    if (response.request().isNavigationRequest() && isFirewallChallenge(response.status(), response.headers())) challenged = true
+  })
   try {
     await blockProduction(context, () => {})
     await exchangeBypassCookie(navigationWithHeaders(context), context, target, opts.bypassSecret)
     if (role !== 'visitor') {
       await signIn(context, role, opts)
     }
+    if (challenged) throw new FirewallChallenge(`preparing the ${role} session`)
     return await context.storageState()
   } catch (err) {
+    // A challenge explains whatever else failed, so it wins.
+    if (challenged) throw new FirewallChallenge(`preparing the ${role} session`)
     if (err instanceof Refusal) throw err
     throw new Refusal(`could not prepare the ${role} session: ${redactor.text((err as Error).message.split('\n')[0])}`)
   } finally {
@@ -187,6 +197,8 @@ async function signIn(context: BrowserContext, role: SignedInRole, opts: Session
     } catch {
       throw new Refusal(`signing in as ${role} did not complete; the link may have expired or the account may be unusable`)
     }
+    const unsettled = await waitForSession(page, role)
+    if (unsettled) throw new Refusal(`signed in as ${role}, but ${unsettled}`)
     // The profile is read the way the app reads it, from the page, and only
     // its status and admin flag leave the page: the body carries the address.
     const profile = await withDeadline(
@@ -266,6 +278,9 @@ async function runOne(browser: Browser, spec: RunSpec, storage: StorageState, op
   let bypassHeaderRequests = 0
   const blocked = new Set<string>()
   const rateLimited = new Map<string, number>()
+  // undefined until the first page load; then null once the session signal
+  // appeared, or the message naming the signal that never did.
+  let unsettled: string | null | undefined
   try {
     await context.addInitScript(installAddressMask)
     await context.addInitScript(
@@ -296,6 +311,7 @@ async function runOne(browser: Browser, spec: RunSpec, storage: StorageState, op
       const request = response.request()
       if (request.isNavigationRequest() && response.frame() === page.mainFrame()) {
         facts.documents.push({ url: redactor.text(response.url()), status: response.status() })
+        if (isFirewallChallenge(response.status(), response.headers())) facts.firewallChallenged = true
       }
       if (response.status() === 429) {
         const url = new URL(response.url())
@@ -317,6 +333,9 @@ async function runOne(browser: Browser, spec: RunSpec, storage: StorageState, op
       defaultTimeoutMs: opts.stepTimeoutMs,
       actionSlackMs: ACTION_SLACK_MS,
       pace: () => pacer.wait(),
+      afterFirstLoad: async () => {
+        unsettled = await waitForSession(page, spec.role)
+      },
     }
     const stepsPassed = await runSequence(state, spec.steps)
     // The page as the steps left it, as evidence whatever the outcome.
@@ -331,6 +350,12 @@ async function runOne(browser: Browser, spec: RunSpec, storage: StorageState, op
 
     const last = facts.documents.at(-1)
     facts.invariants = [
+      { name: `not ${FIREWALL_CHALLENGE}`, pass: !facts.firewallChallenged },
+      {
+        name: `the page settled as ${spec.role}`,
+        pass: unsettled === null,
+        detail: unsettled === undefined ? 'no page was loaded' : (unsettled ?? undefined),
+      },
       {
         name: 'the last document answered 2xx',
         pass: last !== undefined && last.status >= 200 && last.status < 300,
@@ -341,6 +366,7 @@ async function runOne(browser: Browser, spec: RunSpec, storage: StorageState, op
       { name: 'the end screenshot was taken', pass: endShot === null, detail: endShot ?? undefined },
     ]
     facts.pass = stepsPassed && facts.invariants.every(i => i.pass)
+    if (facts.firewallChallenged) facts.error = new FirewallChallenge(`loading a ${spec.phase} page`).message
     facts.blockedProductionRequests = [...blocked].sort()
     facts.rateLimited = [...rateLimited].map(([url, count]) => ({ url, count }))
     const video = page.video()
@@ -364,6 +390,8 @@ interface SessionResult {
   runs: RunFacts[]
   /** A role's session could not be prepared (no secret, no sign-in, wrong role). */
   refused: boolean
+  /** A document was challenged by the Vercel firewall; the command stopped there. */
+  challenged: boolean
 }
 
 /**
@@ -371,6 +399,7 @@ interface SessionResult {
  * to the next except the signed-in storage state of its role. One sign-in per
  * role per invocation. When the deadline passes the browser is closed, which
  * fails whatever is in flight, and the remaining runs are reported as not run.
+ * After a firewall challenge nothing more is loaded: no retry can help.
  */
 export async function runAll(specs: RunSpec[], opts: SessionOptions): Promise<SessionResult> {
   mkdirSync(opts.outDir, { recursive: true, mode: 0o700 })
@@ -385,16 +414,22 @@ export async function runAll(specs: RunSpec[], opts: SessionOptions): Promise<Se
   const runs: RunFacts[] = []
   const pacer = new Pacer(opts.paceMs)
   let refused = false
+  let challenged: string | null = null
   try {
     for (const spec of specs) {
-      if (expired) {
-        runs.push(emptyFacts(spec, deadlineReason))
+      if (expired || challenged) {
+        runs.push(emptyFacts(spec, expired ? deadlineReason : `not run: ${challenged}`))
         continue
       }
       if (!states.has(spec.role)) {
         try {
           states.set(spec.role, await bootstrap(browser, spec.role, opts))
         } catch (err) {
+          if (err instanceof FirewallChallenge) {
+            challenged = err.message
+            runs.push({ ...emptyFacts(spec, err.message), firewallChallenged: true })
+            continue
+          }
           const refusal = err instanceof Refusal ? err : new Refusal(opts.redactor.text((err as Error).message))
           states.set(spec.role, refusal)
           if (!expired) refused = true
@@ -407,13 +442,14 @@ export async function runAll(specs: RunSpec[], opts: SessionOptions): Promise<Se
       }
       const facts = await runOne(browser, spec, storage, opts, pacer)
       if (expired) facts.error = facts.error ?? deadlineReason
+      if (facts.firewallChallenged) challenged = facts.error
       runs.push(facts)
     }
   } finally {
     clearTimeout(timer)
     await withDeadline(browser.close(), CLOSE_TIMEOUT_MS, 'closing the browser').catch(() => {})
   }
-  return { runs, refused }
+  return { runs, refused, challenged: challenged !== null }
 }
 
 /** Facts for a run before anything happened; `error` says why it never ran. */
@@ -431,6 +467,7 @@ function emptyFacts(spec: RunSpec, error: string | null): RunFacts {
     consoleErrors: [],
     blockedProductionRequests: [],
     rateLimited: [],
+    firewallChallenged: false,
     steps: [],
     invariants: [],
     screenshots: [],

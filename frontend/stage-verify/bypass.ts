@@ -11,6 +11,26 @@ import { STAGE_ORIGIN, type Target } from './targets'
 
 export const BYPASS_ENV = 'VERCEL_PROTECTION_BYPASS'
 
+/**
+ * The Vercel firewall answers a request it challenges with 429 and
+ * `x-vercel-mitigated: challenge`. A challenged document fails the run with
+ * this reason and stops the command: retrying cannot help, and the remedy is
+ * a report to the owner, never a different user agent.
+ */
+export const FIREWALL_CHALLENGE = 'challenged by the Vercel firewall'
+
+export function isFirewallChallenge(status: number, headers: Record<string, string>): boolean {
+  return status === 429 && (headers['x-vercel-mitigated'] ?? '').toLowerCase() === 'challenge'
+}
+
+/** Thrown when a document the driver loads was challenged. */
+export class FirewallChallenge extends Error {
+  constructor(where: string) {
+    super(`${FIREWALL_CHALLENGE} (${where}); report it to the owner, do not change the user agent or the firewall`)
+    this.name = 'FirewallChallenge'
+  }
+}
+
 export const EXCHANGE_URL = `${STAGE_ORIGIN}/robots.txt`
 const STAGE_HOST = new URL(STAGE_ORIGIN).hostname
 

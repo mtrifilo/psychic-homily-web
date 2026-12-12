@@ -5,7 +5,7 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { BYPASS_ENV } from './bypass'
+import { BYPASS_ENV, FIREWALL_CHALLENGE } from './bypass'
 import { entryRoles, entrySequences, loadEntries, type Entry } from './entry'
 import { Redactor } from './redact'
 import { Refusal } from './refusal'
@@ -194,7 +194,7 @@ async function runCommand(command: string, positional: string[], values: Values,
     console.error(`${entry.name} needs seed scenario "${entry.seed}" on ${target.name}; this driver does not seed, so checks may fail until it exists`)
   }
   const startedAt = new Date().toISOString()
-  const { runs, refused } = await runAll(specs, {
+  const { runs, refused, challenged } = await runAll(specs, {
     target,
     outDir,
     redactor,
@@ -219,12 +219,14 @@ async function runCommand(command: string, positional: string[], values: Values,
     startedAt,
     finishedAt: new Date().toISOString(),
     pass,
+    firewallChallenged: challenged,
     runs,
   }
   // A last pass over the whole file: anything that slipped past the
   // per-field redaction is caught here.
   writeFileSync(join(outDir, 'facts.json'), redactor.text(JSON.stringify(facts, null, 2)) + '\n', { mode: 0o600 })
   console.log(summarize(runs, redactor))
+  if (challenged) console.error(`stage-verify: ${FIREWALL_CHALLENGE}; the command stopped. Report it to the owner; do not change the user agent or the firewall.`)
   console.log(`${pass ? 'PASS' : 'FAIL'}: evidence in ${outDir} (facts.json and ${runs.reduce((n, r) => n + r.screenshots.length, 0)} screenshot(s))`)
   if (refused) return 2
   return pass ? 0 : 1
