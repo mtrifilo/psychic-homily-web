@@ -26,6 +26,19 @@
  * browsers reject as invalid. */
 @custom-variant artist-phone (@media (not (min-width: 40rem)) and (not (min-width: 640px)));
 
+/* The desktop nav layout a visitor chose (lib/nav-mode.ts). Every page's HTML
+ * holds both layouts; `data-nav-mode="side"` on <html> selects the side rail
+ * and no attribute means the top bar. The server never knows the choice (the
+ * pre-paint script sets the attribute in the browser, before first paint), so
+ * markup must not be rendered differently by it: style by these variants.
+ *
+ * `:where()` keeps both variants at zero added specificity, so each behaves
+ * like any other single-class utility. An element that switches on the layout
+ * starts from a base utility and names the one case it displays in
+ * (`hidden xl:nav-side:flex`), so no two variant rules ever compete. */
+@custom-variant nav-side (&:where([data-nav-mode="side"] *));
+@custom-variant nav-top (&:where(:root:not([data-nav-mode="side"]) *));
+
 /* PSY-646 design system tokens — sourced from Figma file isfHz0oyFK1ALX19IRGg51
  * Light mode = "newsprint" (warm paper background, ink text, burnt-orange primary)
  * Dark mode = "vinyl record shop" (warm darks, faded-poster accents)

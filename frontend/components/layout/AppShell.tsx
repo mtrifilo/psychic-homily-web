@@ -1,38 +1,28 @@
-import { cookies } from 'next/headers'
 import { TopBar } from './TopBar'
 import { CommandPalette } from './CommandPalette'
 import { SideNavShell } from './SideNavShell'
-import { NAV_MODE_COOKIE, parseNavMode } from '@/lib/nav-mode'
-import { getAuthenticatedNavMode } from '@/lib/auth-hydration'
+import { NavModeAccountSync } from './NavModeAccountSync'
 import { BottomTabBar } from './nav/BottomTabBar'
 
-// The global application shell (PSY-1013 top-bar nav; PSY-1116 nav-mode toggle).
-// Resolves the user's nav-style preference at SSR and renders one of two
-// compositions:
-//   • 'top'  (default) — the top bar owns global nav; content renders full-width.
-//   • 'side' — a SLIM top bar (no PrimaryNav) above the revived left Sidebar.
+// The global application shell. It renders ONE document for every visitor and
+// reads nothing from the request: no cookie, no account. Both desktop nav
+// layouts are always in the markup, the top bar's PrimaryNav and the side
+// rail inside SideNavShell, and CSS shows one of them from the
+// `data-nav-mode` attribute on <html> (lib/nav-mode.ts), which the pre-paint
+// script sets from the visitor's cookie before first paint. The layout that
+// is not in use is `display: none`, so it is out of the accessibility tree
+// and the tab order.
 //
-// Precedence (PSY-1117): the authenticated account preference wins, then the
-// `nav_mode` cookie, then the top default. For an authenticated viewer the
-// account read normally resolves to a concrete value (column default 'top'),
-// so the cookie is only the resolution path for anonymous/logged-out viewers —
-// and the fallback when the account read fails (backend outage → undefined →
-// cookie). The
-// account read is what makes the preference cross-device with no flash — a
-// logged-in viewer on a brand-new browser (no cookie yet) still gets their
-// saved nav on first paint, and the settings toggle's post-save router.refresh()
-// flips the chrome by re-reading the account, not the cookie.
-// getAuthenticatedNavMode() shares the AuthHydrator prefetch's React.cache(), so
-// this adds no extra backend fetch.
+// Nothing here or below may render differently by nav mode: the server cannot
+// know the mode, so a branch on it mismatches on hydration for every visitor
+// in the other layout. Style by the `nav-top` / `nav-side` variants instead.
 //
-// Reading these here makes only the per-request shell dynamic; pages keep their
-// own cache modes (same pattern as the auth-hydration shell read). The shell
-// already renders inside the root layout's <Suspense> boundary alongside the
-// cookie-reading AuthHydrator.
+// The signed-in account's saved choice is applied after load by
+// NavModeAccountSync.
 //
-// Below `xl` the BottomTabBar is the primary nav (PSY-1020) in BOTH nav modes —
-// the nav-mode preference is desktop chrome, and the bar is xl:hidden (paired
-// with PrimaryNav's xl:flex). The shell's bottom padding (bar height + iOS
+// Below `xl` the BottomTabBar is the primary nav in BOTH nav modes: the nav
+// layout is desktop chrome, neither PrimaryNav nor the rail displays there,
+// and the bar is xl:hidden. The shell's bottom padding (bar height + iOS
 // safe-area inset) keeps page content and the footer clear of the fixed bar,
 // and collapses at `xl` where the bar disappears. It also reserves the cookie
 // banner's height (--cookie-banner-height, published by CookieConsentBanner
@@ -48,15 +38,7 @@ import { BottomTabBar } from './nav/BottomTabBar'
 // keyboard users past the banner/nav straight to <main id="main-content">, set
 // in app/layout.tsx). The CommandPalette is mounted once here so the global ⌘K
 // shortcut works on every route.
-export async function AppShell({ children }: { children: React.ReactNode }) {
-  const [accountNavMode, cookieStore] = await Promise.all([
-    getAuthenticatedNavMode(),
-    cookies(),
-  ])
-  const navMode = parseNavMode(
-    accountNavMode ?? cookieStore.get(NAV_MODE_COOKIE)?.value
-  )
-
+export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     // LANDSCAPE SAFE AREA (PSY-1820). viewport-fit=cover hands the page the
     // full display, including the notch / rounded-corner band iOS used to
@@ -95,10 +77,11 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
       >
         Skip to content
       </a>
-      <TopBar variant={navMode === 'side' ? 'slim' : 'full'} />
-      {navMode === 'side' ? <SideNavShell>{children}</SideNavShell> : children}
+      <TopBar />
+      <SideNavShell>{children}</SideNavShell>
       <BottomTabBar />
       <CommandPalette />
+      <NavModeAccountSync />
     </div>
   )
 }

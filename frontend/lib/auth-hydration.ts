@@ -369,39 +369,10 @@ export async function getAuthenticatedHomeLayout(): Promise<HomeLayoutDocument |
   return isHomeLayoutDocument(layout) ? layout : null
 }
 
-/**
- * Resolve the authenticated viewer's saved nav-mode preference server-side, or
- * `undefined` when there's no session (anonymous or expired) and equally when
- * the read could not be completed (backend outage). Those are different facts
- * now, but not to this reader: either way there is no saved preference to
- * apply, so both collapse to `undefined` here as they always did. AppShell
- * reads this so a
- * logged-in viewer renders their cross-device preference on first paint with no
- * flash, even on a brand-new browser where the `nav_mode` cookie isn't set yet
- * (PSY-1117). Shares `fetchAuthProfile`'s `React.cache()` with the
- * `<AuthHydrator>` prefetch, so calling it adds no extra backend round-trip
- * within a single render.
- *
- * Returns the raw string (not a coerced NavMode) — the caller owns coercion via
- * `parseNavMode`, keeping this helper agnostic of the cookie-layer contract.
- */
-export async function getAuthenticatedNavMode(): Promise<string | undefined> {
-  const resolution = await fetchAuthProfile()
-  // Indeterminate collapses to `undefined` exactly as a failed fetch already
-  // did here. This reader only wants a saved preference to avoid a flash; with
-  // no answer available the caller's default is the right fallback, and the
-  // client corrects it once the profile query settles.
-  if (resolution.kind !== 'resolved') return undefined
-  const { profile } = resolution
-  if (!profile.success) return undefined
-  const user = profile.user as { nav_mode?: unknown } | undefined
-  return typeof user?.nav_mode === 'string' ? user.nav_mode : undefined
-}
-
-// React.cache()-wrapped so the `<AuthHydrator>` prefetch and AppShell's
-// nav-mode read in the same render share a single backend fetch (request-scoped
-// dedup; getQueryClient already returns a fresh client per server request, so
-// there's no cross-request leak).
+// React.cache()-wrapped so the `<AuthHydrator>` prefetch and every other
+// reader of the viewer in the same render share a single backend fetch
+// (request-scoped dedup; getQueryClient already returns a fresh client per
+// server request, so there's no cross-request leak).
 const fetchAuthProfile = cache(async (): Promise<AuthProfileResolution> => {
   const cookieStore = await cookies()
   const authToken = cookieStore.get('auth_token')

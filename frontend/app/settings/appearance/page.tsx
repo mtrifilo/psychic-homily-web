@@ -1,31 +1,24 @@
 'use client'
 
 /**
- * /settings/appearance — user-facing appearance preferences.
+ * /settings/appearance: user-facing appearance preferences.
  *
- * Currently hosts the navigation-style toggle (PSY-1117): top bar (default) vs.
- * left sidebar — the missing piece that makes the PSY-1116 nav-mode shell
- * user-switchable.
+ * Hosts the navigation-style switch: top bar (default) or left sidebar.
  *
  * This page is auth-gated, so only authenticated users reach it. How a change
  * propagates for them:
- *   1. The switch flips instantly from a local optimistic override — immediate
- *      feedback, no wait on the network.
- *   2. The choice is PATCHed to the account (`nav_mode`). The ACCOUNT is the
- *      source of truth that drives the shell: AppShell resolves account > cookie
- *      at SSR (see getAuthenticatedNavMode), so for an authenticated viewer the
- *      account — not the cookie — is what renders the nav on first paint and
- *      after a refresh. This is what makes the preference cross-device + flash-free.
- *   3. On success we also write the `nav_mode` cookie — NOT to drive the
- *      authenticated shell (the account wins there) but as continuity for the
- *      logged-out/anonymous view on this browser, and as the fallback AppShell
- *      uses if the account read is unavailable (backend outage).
- *   4. router.refresh() re-renders the server shell, which re-reads the
- *      now-saved account and flips the nav chrome.
+ *   1. The switch flips at once from a local optimistic override, with no wait
+ *      on the network. The layout itself does not move yet.
+ *   2. The choice is PATCHed to the account (`nav_mode`), which is what
+ *      carries it to the person's other browsers.
+ *   3. Once the account has accepted it, the layout moves and this browser
+ *      remembers it, both through `setNavMode` (lib/nav-mode.ts). Nothing is
+ *      re-rendered on the server: every page's HTML holds both layouts.
+ *   4. A failed save changes neither the layout nor the cookie, and the switch
+ *      goes back to the account's value.
  */
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
 import { Loader2, Check } from 'lucide-react'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import { useAuthRouteGuard } from '@/lib/hooks/common/useAuthRouteGuard'
@@ -40,7 +33,7 @@ import {
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { InlineErrorBanner } from '@/components/shared'
-import { parseNavMode, setNavModeCookie, type NavMode } from '@/lib/nav-mode'
+import { parseNavMode, setNavMode, type NavMode } from '@/lib/nav-mode'
 import { replayOnHydrate } from '@/lib/hydration/clickReplay'
 import { useAutoDismissBanner } from '@/lib/hooks/common'
 
@@ -50,7 +43,6 @@ const SAVED_DISMISS_MS = 3000
 export default function AppearanceSettingsPage() {
   const { user } = useAuthContext()
   const gate = useAuthRouteGuard('redirect')
-  const router = useRouter()
   const updateProfile = useUpdateProfile()
 
   // The saved account preference is the source of truth for the control.
@@ -98,18 +90,15 @@ export default function AppearanceSettingsPage() {
 
     try {
       await updateProfile.mutateAsync({ nav_mode: next })
-      // Write the cookie only once the account is durably saved — its job is
-      // logged-out/anonymous continuity + the backend-outage fallback, not the
-      // authenticated flip (the account drives that). Writing it before the
-      // save confirmed would persist a choice the account never accepted.
-      setNavModeCookie(next)
+      // Only once the account has accepted the choice: moving the layout or
+      // writing the cookie earlier would leave this browser showing, and
+      // painting first on the next load, a choice the account never took.
+      setNavMode(next)
       showSaved(true)
-      // Re-render the server shell so the nav chrome flips to the saved account.
-      router.refresh()
     } catch (err: unknown) {
       // Clearing the override reverts the switch to the live account value
-      // (unchanged, since the save failed). No cookie was written, so there is
-      // nothing to revert.
+      // (unchanged, since the save failed). The layout and the cookie were not
+      // touched, so there is nothing else to revert.
       setOptimistic(null)
       setError(
         err instanceof Error
@@ -133,7 +122,9 @@ export default function AppearanceSettingsPage() {
           <CardTitle className="text-lg">Navigation style</CardTitle>
           <CardDescription>
             Choose where the primary navigation lives. Your choice is saved to
-            your account and follows you across devices.
+            your account and follows you across devices. The side navigation
+            shows on screens 1280px and wider. Smaller screens keep the bottom
+            bar.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">

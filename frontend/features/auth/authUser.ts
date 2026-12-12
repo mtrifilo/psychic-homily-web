@@ -23,9 +23,9 @@ export interface User {
   email_verified: boolean
   is_admin?: boolean
   user_tier?: UserTier
-  // Saved nav-style preference (PSY-1117). Read by the appearance settings
-  // toggle to seed its control; the server shell (AppShell) reads it directly
-  // from the profile for first-paint rendering.
+  // Saved nav-style preference. The appearance settings toggle seeds its
+  // control from it, and NavModeAccountSync applies it to the layout once the
+  // profile is known on the client. Absent means no saved choice.
   nav_mode?: NavMode
 }
 

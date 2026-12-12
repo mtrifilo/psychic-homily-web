@@ -36,7 +36,6 @@ vi.mock('./queryClient', async () => {
 import {
   prefetchAuthProfile,
   getAuthenticatedHomeLayout,
-  getAuthenticatedNavMode,
   isAuthenticatedViewer,
   prefetchHomeLibraryUpdates,
   prefetchHomeSavedShows,
@@ -159,39 +158,6 @@ describe('prefetchAuthProfile', () => {
     const state = await prefetchAuthProfile()
 
     expect(seededProfileEntry(state as never)).toBeUndefined()
-  })
-})
-
-describe('getAuthenticatedNavMode', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    vi.unstubAllGlobals()
-  })
-
-  it('returns the saved mode for a signed-in viewer', async () => {
-    mockGet.mockReturnValue({ value: 'token' })
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => ({
-        ok: true,
-        status: 200,
-        json: async () => ({
-          success: true,
-          user: { id: 'u1', nav_mode: 'compact' },
-        }),
-      }))
-    )
-
-    await expect(getAuthenticatedNavMode()).resolves.toBe('compact')
-  })
-
-  // Unchanged behavior: a failed read already collapsed to undefined here, and
-  // the caller's default is the right fallback when there is no answer.
-  it('returns undefined when the profile read is indeterminate', async () => {
-    mockGet.mockReturnValue({ value: 'token' })
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 500 })))
-
-    await expect(getAuthenticatedNavMode()).resolves.toBeUndefined()
   })
 })
 

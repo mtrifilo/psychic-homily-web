@@ -176,13 +176,13 @@ describe('TopBar', () => {
       expect(screen.getByRole('button', { name: 'Contribute' })).toBeInTheDocument()
     })
 
-    it('omits the primary nav in the slim (side-nav) variant — nav lives in the sidebar', () => {
-      render(<TopBar variant="slim" />)
-      expect(screen.queryByRole('link', { name: 'Home' })).not.toBeInTheDocument()
-      expect(screen.queryByRole('link', { name: 'Graph' })).not.toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: 'Browse the catalog' })).not.toBeInTheDocument()
-      // Brand + search stay in the slim bar.
-      expect(screen.getByRole('link', { name: 'Psychic Homily, home' })).toBeInTheDocument()
+    // The bar has one markup for both nav layouts: the primary nav is always
+    // in it and hides itself by CSS in the side layout (PrimaryNav.test.tsx
+    // pins the classes).
+    it('holds the primary nav landmark', () => {
+      render(<TopBar />)
+      const bar = screen.getByRole('banner')
+      expect(within(bar).getByRole('navigation', { name: 'Primary' })).toBeInTheDocument()
     })
   })
 

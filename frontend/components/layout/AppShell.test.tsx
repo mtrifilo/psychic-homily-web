@@ -1,29 +1,18 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { AppShell } from './AppShell'
-import { BOTTOM_TAB_BAR_BOX, COOKIE_BANNER_HEIGHT } from '@/test/layoutContracts'
+import {
+  BOTTOM_TAB_BAR_BOX,
+  COOKIE_BANNER_HEIGHT,
+  XL_BOTTOM_BAND,
+} from '@/test/layoutContracts'
 
-// AppShell is an async Server Component that resolves the effective nav mode
-// from the authenticated account first, then the nav-mode cookie (PSY-1117).
-let cookieValue: string | undefined
-let accountNavMode: string | undefined
-vi.mock('next/headers', () => ({
-  cookies: () =>
-    Promise.resolve({
-      get: (name: string) =>
-        name === 'nav_mode' && cookieValue ? { value: cookieValue } : undefined,
-    }),
-}))
-vi.mock('@/lib/auth-hydration', () => ({
-  getAuthenticatedNavMode: () => Promise.resolve(accountNavMode),
-}))
-
+// The shell renders one document for every visitor: it takes no input but its
+// children.
 vi.mock('./TopBar', () => ({
-  TopBar: ({ variant = 'full' }: { variant?: string }) => (
-    <div data-testid="topbar" data-variant={variant} />
-  ),
+  TopBar: () => <div data-testid="topbar" />,
 }))
 vi.mock('./CommandPalette', () => ({
   CommandPalette: () => <div data-testid="command-palette" />,
@@ -33,83 +22,62 @@ vi.mock('./SideNavShell', () => ({
     <div data-testid="side-nav-shell">{children}</div>
   ),
 }))
+vi.mock('./NavModeAccountSync', () => ({
+  NavModeAccountSync: () => <div data-testid="nav-mode-account-sync" />,
+}))
 vi.mock('./nav/BottomTabBar', () => ({
   BottomTabBar: () => <div data-testid="bottom-tab-bar" />,
 }))
 
-// Async Server Component: resolve the element, then render it.
-async function renderShell(children: React.ReactNode = <div>test content</div>) {
-  return render(await AppShell({ children }))
+function renderShell(children: React.ReactNode = <div>test content</div>) {
+  return render(<AppShell>{children}</AppShell>)
 }
 
 describe('AppShell', () => {
-  beforeEach(() => {
-    cookieValue = undefined
-    accountNavMode = undefined
-  })
-
-  it('renders children', async () => {
-    await renderShell(<div>test content</div>)
+  it('renders children', () => {
+    renderShell(<div>test content</div>)
     expect(screen.getByText('test content')).toBeInTheDocument()
   })
 
-  it('defaults to top-nav mode: full TopBar, no side-nav shell', async () => {
-    await renderShell()
-    expect(screen.getByTestId('topbar')).toHaveAttribute('data-variant', 'full')
-    expect(screen.queryByTestId('side-nav-shell')).not.toBeInTheDocument()
+  // Both desktop layouts are always in the markup: the top bar (which holds
+  // PrimaryNav) and the rail's row around the page. CSS picks one from the
+  // attribute on <html>; the shell itself has nothing to pick with.
+  it('renders the top bar and wraps the page in the rail row for every visitor', () => {
+    renderShell(<div>page</div>)
+    expect(screen.getByTestId('topbar')).toBeInTheDocument()
+    expect(screen.getByTestId('side-nav-shell')).toHaveTextContent('page')
   })
 
-  it('renders side-nav mode when nav_mode=side: slim TopBar + SideNavShell wrapping content', async () => {
-    cookieValue = 'side'
-    await renderShell(<div>page</div>)
-    expect(screen.getByTestId('topbar')).toHaveAttribute('data-variant', 'slim')
-    const shell = screen.getByTestId('side-nav-shell')
-    expect(shell).toBeInTheDocument()
-    expect(shell).toHaveTextContent('page')
+  // The HTML must be the same for every visitor, so the shell may not read the
+  // request (a cookie, the account). A request read in a Server Component
+  // leaves no trace in a client render, so this checks the two things it would
+  // need: an import that can reach the request, and an await.
+  it('reads nothing from the request', () => {
+    const source = readFileSync(resolve(__dirname, 'AppShell.tsx'), 'utf8')
+    const imported = [...source.matchAll(/^import .* from '([^']+)'$/gm)]
+      .map(match => match[1])
+      .sort()
+    // Client components, which cannot read the request. A Server Component
+    // added here can: check that it does not before adding it to this list.
+    expect(imported).toEqual([
+      './CommandPalette',
+      './NavModeAccountSync',
+      './SideNavShell',
+      './TopBar',
+      './nav/BottomTabBar',
+    ])
+    expect(AppShell.constructor.name).toBe('Function')
   })
 
-  it('treats an unknown nav_mode cookie value as top mode', async () => {
-    cookieValue = 'bogus'
-    await renderShell()
-    expect(screen.getByTestId('topbar')).toHaveAttribute('data-variant', 'full')
-    expect(screen.queryByTestId('side-nav-shell')).not.toBeInTheDocument()
-  })
-
-  it('renders the account preference when authenticated, with no cookie set', async () => {
-    accountNavMode = 'side'
-    await renderShell(<div>page</div>)
-    expect(screen.getByTestId('topbar')).toHaveAttribute('data-variant', 'slim')
-    expect(screen.getByTestId('side-nav-shell')).toBeInTheDocument()
-  })
-
-  it('account preference wins over a conflicting cookie (account side, cookie top)', async () => {
-    accountNavMode = 'side'
-    cookieValue = 'top'
-    await renderShell(<div>page</div>)
-    expect(screen.getByTestId('topbar')).toHaveAttribute('data-variant', 'slim')
-    expect(screen.getByTestId('side-nav-shell')).toBeInTheDocument()
-  })
-
-  it('account preference wins over a conflicting cookie (account top, cookie side)', async () => {
-    accountNavMode = 'top'
-    cookieValue = 'side'
-    await renderShell()
-    expect(screen.getByTestId('topbar')).toHaveAttribute('data-variant', 'full')
-    expect(screen.queryByTestId('side-nav-shell')).not.toBeInTheDocument()
-  })
-
-  it('falls back to the cookie when there is no account preference (anonymous)', async () => {
-    accountNavMode = undefined
-    cookieValue = 'side'
-    await renderShell(<div>page</div>)
-    expect(screen.getByTestId('topbar')).toHaveAttribute('data-variant', 'slim')
-    expect(screen.getByTestId('side-nav-shell')).toBeInTheDocument()
+  it('mounts the account sync so a signed-in choice is applied after load', () => {
+    renderShell()
+    expect(screen.getByTestId('nav-mode-account-sync')).toBeInTheDocument()
   })
 
   // PSY-1020: the bar is the primary mobile nav, mounted once in the shell so
   // it persists on every route (it hides itself at `xl`, where PrimaryNav appears).
-  it('mounts the BottomTabBar and pads the shell so content clears the fixed bar', async () => {
-    const { container } = await renderShell(<div>content</div>)
+  it('mounts the BottomTabBar and pads the shell so content clears the fixed bar', () => {
+    const { container } = renderShell(<div>content</div>)
     expect(screen.getByTestId('bottom-tab-bar')).toBeInTheDocument()
     // The reservation itself, not just its xl release — deleting the pb-[calc]
     // leaves every mobile footer under the fixed bar with no failing test.
@@ -121,7 +89,7 @@ describe('AppShell', () => {
     // so the larger of the two is reserved.
     expect(container.firstChild).toHaveClass(
       `pb-[calc(${BOTTOM_TAB_BAR_BOX}+${COOKIE_BANNER_HEIGHT})]`,
-      `xl:pb-[max(env(safe-area-inset-bottom),${COOKIE_BANNER_HEIGHT})]`
+      `xl:pb-[${XL_BOTTOM_BAND}]`
     )
   })
 
@@ -135,7 +103,7 @@ describe('AppShell', () => {
       `scroll-pb-[calc(${BOTTOM_TAB_BAR_BOX}+${COOKIE_BANNER_HEIGHT})]`
     )
     expect(css).toContain(
-      `xl:scroll-pb-[max(env(safe-area-inset-bottom),${COOKIE_BANNER_HEIGHT})]`
+      `xl:scroll-pb-[${XL_BOTTOM_BAND}]`
     )
   })
 
@@ -143,27 +111,21 @@ describe('AppShell', () => {
   // the shell is where in-flow content absorbs them. It lives here rather than
   // on `body` because Radix's react-remove-scroll overwrites body padding
   // whenever an overlay opens — see the comment in AppShell.tsx.
-  it('insets in-flow content from the landscape safe area', async () => {
-    const { container } = await renderShell(<div>content</div>)
+  it('insets in-flow content from the landscape safe area', () => {
+    const { container } = renderShell(<div>content</div>)
     expect(container.firstChild).toHaveClass(
       'pl-[env(safe-area-inset-left)]',
       'pr-[env(safe-area-inset-right)]'
     )
   })
 
-  it('mounts the BottomTabBar in side-nav mode too — the bar is xl:hidden, so the desktop nav preference must not remove mobile nav', async () => {
-    cookieValue = 'side'
-    await renderShell(<div>content</div>)
-    expect(screen.getByTestId('bottom-tab-bar')).toBeInTheDocument()
-  })
-
-  it('mounts the CommandPalette once so global ⌘K works on every route', async () => {
-    await renderShell()
+  it('mounts the CommandPalette once so global ⌘K works on every route', () => {
+    renderShell()
     expect(screen.getByTestId('command-palette')).toBeInTheDocument()
   })
 
-  it('renders a skip link to #main-content as the first focusable element', async () => {
-    await renderShell()
+  it('renders a skip link to #main-content as the first focusable element', () => {
+    renderShell()
     const skip = screen.getByRole('link', { name: 'Skip to content' })
     expect(skip).toHaveAttribute('href', '#main-content')
     // It must come before the top bar in the document so keyboard users hit it

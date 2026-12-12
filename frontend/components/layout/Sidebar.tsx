@@ -23,10 +23,9 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
   const { user, isAuthenticated } = useAuthContext()
 
   // The global sidebar is purely the public Discover/Community nav. The admin
-  // area's own rail is owned by AdminSidebar (app/admin/layout.tsx, PSY-1114) —
-  // and in side-nav mode SideNavShell suppresses this sidebar under /admin — so
-  // the PSY-933 context-swap that used to render admin nav here is retired
-  // (PSY-1116) to avoid a double rail.
+  // area's own rail is owned by AdminSidebar (app/admin/layout.tsx), and
+  // SideNavShell leaves this sidebar out under /admin, so this component
+  // renders no admin nav: the two would stack as a double rail.
   const isActive = (href: string) => isNavActive(pathname, href)
 
   const renderItem = (item: NavDestination) => (
@@ -48,11 +47,21 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
       </p>
     )
 
+  // The rail is always in the document and displays only at `xl` and up, and
+  // only when the side layout is chosen (`nav-side`, see lib/nav-mode.ts).
+  // PrimaryNav carries the other half, `xl:nav-top:flex`; below `xl` neither
+  // displays and the BottomTabBar is the nav.
+  //
+  // Its height stops above whatever owns the viewport's bottom edge at `xl`:
+  // the home-indicator inset, or the cookie banner while it is up (its height
+  // already contains the inset). AppShell's `xl` bottom padding reserves the
+  // same expression. The banner is z-50 over this rail's z-40, so a rail that
+  // ran to the bottom would have its Collapse button under the banner.
   return (
     <TooltipProvider delayDuration={0}>
       <aside
         className={cn(
-          'sticky top-[var(--topbar-height)] z-40 hidden h-[calc(100vh-var(--topbar-height)-var(--bottom-tab-bar-height)-env(safe-area-inset-bottom))] shrink-0 xl:h-[calc(100vh-var(--topbar-height)-env(safe-area-inset-bottom))] flex-col overflow-hidden border-r border-sidebar-border bg-sidebar transition-[width] duration-200 md:flex',
+          'sticky top-[var(--topbar-height)] z-40 hidden h-[calc(100vh-var(--topbar-height)-max(env(safe-area-inset-bottom),var(--cookie-banner-height,0px)))] shrink-0 flex-col overflow-hidden border-r border-sidebar-border bg-sidebar transition-[width] duration-200 xl:nav-side:flex',
           collapsed ? 'w-[var(--sidebar-width-collapsed)]' : 'w-[var(--sidebar-width)]'
         )}
       >

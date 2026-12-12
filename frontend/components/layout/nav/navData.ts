@@ -216,8 +216,8 @@ export function accountNavItems(
     { href: '/library', label: 'Library', icon: Library },
     profileNavItem(user),
     { href: '/profile', label: 'Settings', icon: Settings },
-    // Reachable from the account menus in the DEFAULT top-bar mode — the side
-    // rail's own Appearance entry only renders once already in side-nav mode.
+    // Reachable from the account menus in the default top-bar layout: the side
+    // rail's own Appearance entry is on screen only in the side layout.
     { href: '/settings/appearance', label: 'Appearance', icon: Palette },
     { href: '/admin', label: 'Admin', icon: Shield, adminOnly: true },
   ]

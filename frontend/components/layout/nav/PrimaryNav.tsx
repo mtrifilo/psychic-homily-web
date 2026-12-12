@@ -35,15 +35,18 @@ export const primaryLinks = [
   atlasItem,
 ]
 
-// Desktop primary navigation. Renders only at `xl` and up — below that the
-// BottomTabBar is the primary nav (PSY-1020), so its xl:hidden and this
-// xl:flex are two ends of one contract: keep them in sync.
+// Desktop primary navigation for the top bar layout. It is always in the
+// document and displays only at `xl` and up, and only when the side layout is
+// not chosen (`nav-top`, see lib/nav-mode.ts). Below `xl` the BottomTabBar is
+// the primary nav in both layouts, so its xl:hidden and the `xl` here are two
+// ends of one contract: keep them in sync. The side rail (Sidebar) carries the
+// other half of the layout switch, `xl:nav-side:flex`.
 export function PrimaryNav() {
   const pathname = usePathname()
   const { user } = useAuthContext()
 
   return (
-    <nav aria-label="Primary" className="hidden items-center gap-[22px] xl:flex">
+    <nav aria-label="Primary" className="hidden items-center gap-[22px] xl:nav-top:flex">
       {visibleNavItems(primaryLinks, user).map(link => {
         const active = isNavActive(pathname, link.href)
         return (
