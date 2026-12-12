@@ -1,5 +1,5 @@
 import { test, expect } from '../fixtures'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { USER_COUNT, userAuthFileForWorker } from '../global-setup'
 import {
   lookupWorkerUserId,
@@ -173,6 +173,17 @@ function layoutWritten(page: Page, method: 'PUT' | 'DELETE') {
       response.request().method() === method &&
       response.ok()
   )
+}
+
+/** Unchecks a Customize row that is checked. The row flips a moment AFTER the
+ *  click: the optimistic write first waits out any profile read in flight.
+ *  Playwright's own `uncheck()` re-reads the box straight after clicking and
+ *  throws if it has not changed yet, so the wait here is a retrying
+ *  assertion instead. */
+async function uncheckRow(row: Locator) {
+  await expect(row).toBeChecked()
+  await row.click()
+  await expect(row).not.toBeChecked()
 }
 
 test.describe('Homepage (signed in)', () => {
@@ -468,8 +479,7 @@ test.describe('Homepage (signed in)', () => {
 
     // Hide it: the section goes, and the row says so.
     const hideWritten = layoutWrite('PUT')
-    await radioRow.uncheck()
-    await expect(radioRow).not.toBeChecked()
+    await uncheckRow(radioRow)
     await expect(radioHeading).toHaveCount(0)
     await hideWritten
 
@@ -532,9 +542,9 @@ test.describe('Homepage (signed in)', () => {
 
     const hideWritten = layoutWritten(page, 'PUT')
     await page.getByRole('button', { name: /customize home/i }).click()
-    await page
-      .getByRole('checkbox', { name: 'Shows near you this week' })
-      .uncheck()
+    await uncheckRow(
+      page.getByRole('checkbox', { name: 'Shows near you this week' })
+    )
     await expect(nearby).toHaveCount(0)
     await expect(discoverIn(savedModule)).toBeVisible()
     await hideWritten
@@ -556,7 +566,7 @@ test.describe('Homepage (signed in)', () => {
   }) => {
     const hide = async (name: string) => {
       const written = layoutWritten(page, 'PUT')
-      await page.getByRole('checkbox', { name }).uncheck()
+      await uncheckRow(page.getByRole('checkbox', { name }))
       await written
     }
 
