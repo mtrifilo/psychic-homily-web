@@ -42,9 +42,11 @@ function unguardedUses(source: string): string[] {
 }
 
 // Tailwind scans test files as well, and writes a rule for every class name
-// it finds in one. The examples are therefore joined at run time, so none of
-// them ships in the production stylesheet.
+// it finds in one. The examples are therefore joined at run time from parts
+// the app already uses, so none of them adds a rule to the production
+// stylesheet.
 const cls = (...parts: string[]) => parts.join(':')
+const IMPORTANT = '!'
 
 const sourceFiles = [
   'app/globals.css',
@@ -62,8 +64,8 @@ describe('nav layout variants carry a desktop breakpoint', () => {
     ['a bare use', cls('nav-side', 'flex')],
     ['a breakpoint narrower than desktop', cls('md', 'nav-top', 'hidden')],
     ['an arbitrary value', cls('nav-side', 'top-[var(--topbar-height)]')],
-    ['a negative utility', cls('nav-top', '-ml-2')],
-    ['the leading important form', cls('nav-side', '!flex')],
+    ['a negative utility', cls('nav-top', '-mx-1')],
+    ['the leading important form', cls('nav-side', `${IMPORTANT}flex`)],
     ['a CSS block', '@variant nav-side'],
   ])('finds %s', (_what, use) => {
     expect(unguardedUses(`className="hidden ${use}"`)).toEqual([use])
