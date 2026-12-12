@@ -20,6 +20,8 @@ describe('PrePaintScript', () => {
   // first.
   it('is rendered by the root layout, inside <head>', () => {
     const layout = readFileSync(resolve(__dirname, '../../app/layout.tsx'), 'utf8')
+      // A commented-out element is not rendered.
+      .replace(/\{\/\*[\s\S]*?\*\/\}/g, '')
     const head = layout.slice(layout.indexOf('<head>'), layout.indexOf('</head>'))
 
     expect(head).toContain('<PrePaintScript />')

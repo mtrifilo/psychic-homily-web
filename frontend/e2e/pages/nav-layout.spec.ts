@@ -135,8 +135,9 @@ test.describe('Nav layout on first paint', () => {
     })
   }
 
-  // The page must be the same bytes for every visitor to be served from one
-  // cached copy, so the choice may not reach the server's markup.
+  // For one cached copy of a page to serve both layouts, the choice may not
+  // reach the server's markup. Checked signed out: a signed-in page differs by
+  // the viewer, not by the layout.
   test('the server sends both layouts and no choice, whatever the cookie says', async ({
     request,
   }) => {

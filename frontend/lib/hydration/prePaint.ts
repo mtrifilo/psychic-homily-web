@@ -15,11 +15,12 @@ export function prePaintScript(concerns: readonly string[]): string {
 /**
  * What this browser already knows, stamped on <html> before first paint.
  *
- * The server sends every visitor the same document, so nothing that depends on
- * the browser (a cookie) can be in the HTML. Each concern below sets its own
- * attribute on <html>, which carries `suppressHydrationWarning`, and CSS reads
- * it. Nothing below <html> may differ by these attributes between the server
- * render and the first client render.
+ * The server's HTML does not depend on anything a concern below reads (a
+ * cookie this browser holds), so none of it can be in the HTML. Each concern
+ * sets its own
+ * attribute on <html>, which carries `suppressHydrationWarning`, and CSS
+ * reads it. Nothing below <html> may differ by these attributes between the
+ * server render and the first client render.
  *
  * A concern is a list of JavaScript statements owned by the module that owns
  * its attribute. A concern must interpolate only module-level constants and

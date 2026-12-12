@@ -14,7 +14,9 @@ import path from 'node:path'
  *
  * Scans app/, components/, features/ and lib/ (.ts and .tsx, tests excluded)
  * and app/globals.css as raw text, comments included, so an example in a
- * comment has to be right as well.
+ * comment has to be right as well. An `@variant nav-side` block in CSS is
+ * flagged wherever it is: write the class form, or teach this test to read
+ * the block's nesting.
  */
 
 const FRONTEND = path.resolve(__dirname, '..')
@@ -22,18 +24,27 @@ const FRONTEND = path.resolve(__dirname, '..')
 // Breakpoints at which the chosen desktop layout is on screen.
 const DESKTOP = ['xl', '2xl']
 
-/** Class tokens that use a nav layout variant with no desktop breakpoint. */
+/** Uses of a nav layout variant with no desktop breakpoint. */
 function unguardedUses(source: string): string[] {
   const tokens = source.match(/[^\s'"`]+/g) ?? []
-  return tokens.filter(token => {
+  const classes = tokens.filter(token => {
     const parts = token.split(':')
     const variants = parts.slice(0, -1)
     // A variant with nothing after it is prose naming the variant, not a use.
-    const isUse = /^[a-z[-]/.test(parts.at(-1) ?? '')
+    // A utility starts with a letter, `-` (negative), `[` (arbitrary) or `!`
+    // (the leading important form).
+    const isUse = /^[!a-z[-]/.test(parts.at(-1) ?? '')
     const usesLayout = variants.includes('nav-top') || variants.includes('nav-side')
     return isUse && usesLayout && !variants.some(v => DESKTOP.includes(v))
   })
+  const cssBlocks = source.match(/@variant\s+nav-(?:top|side)\b/g) ?? []
+  return [...classes, ...cssBlocks]
 }
+
+// Tailwind scans test files as well, and writes a rule for every class name
+// it finds in one. The examples are therefore joined at run time, so none of
+// them ships in the production stylesheet.
+const cls = (...parts: string[]) => parts.join(':')
 
 const sourceFiles = [
   'app/globals.css',
@@ -47,13 +58,24 @@ const sourceFiles = [
 ]
 
 describe('nav layout variants carry a desktop breakpoint', () => {
-  it('finds a use without one, and passes the guarded forms', () => {
-    expect(unguardedUses('hidden nav-side:flex')).toEqual(['nav-side:flex'])
-    expect(unguardedUses('className="md:nav-top:hidden"')).toEqual(['md:nav-top:hidden'])
-    expect(unguardedUses('nav-side:left-[var(--sidebar-width)]')).toHaveLength(1)
-    expect(unguardedUses('hidden xl:nav-side:flex 2xl:nav-top:block')).toEqual([])
-    expect(unguardedUses('hover:xl:nav-top:underline')).toEqual([])
-    // Prose that names a variant without using it.
+  it.each([
+    ['a bare use', cls('nav-side', 'flex')],
+    ['a breakpoint narrower than desktop', cls('md', 'nav-top', 'hidden')],
+    ['an arbitrary value', cls('nav-side', 'top-[var(--topbar-height)]')],
+    ['a negative utility', cls('nav-top', '-ml-2')],
+    ['the leading important form', cls('nav-side', '!flex')],
+    ['a CSS block', '@variant nav-side'],
+  ])('finds %s', (_what, use) => {
+    expect(unguardedUses(`className="hidden ${use}"`)).toEqual([use])
+  })
+
+  it('passes a use at a desktop breakpoint, and prose that only names a variant', () => {
+    const guarded = [
+      cls('xl', 'nav-side', 'flex'),
+      cls('2xl', 'nav-top', 'block'),
+      cls('hover', 'xl', 'nav-top', 'underline'),
+    ].join(' ')
+    expect(unguardedUses(`hidden ${guarded}`)).toEqual([])
     expect(unguardedUses('the `nav-top` / `nav-side` variants; `nav-side:` alone')).toEqual([])
   })
 

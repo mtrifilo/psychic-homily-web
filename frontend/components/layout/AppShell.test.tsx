@@ -55,11 +55,14 @@ describe('AppShell', () => {
   // await.
   it('reads nothing from the request', () => {
     const source = readFileSync(resolve(__dirname, 'AppShell.tsx'), 'utf8')
-    // `[\s\S]` so an import wrapped over several lines is seen too.
-    const imported = [...source.matchAll(/^import\s[\s\S]*?\sfrom\s+'([^']+)'/gm)].map(
-      match => match[1]
-    )
+    // Every import statement: wrapped over several lines, in either quote
+    // style, or with no bindings at all. An import clause holds no quote, so
+    // `[^'"]` cannot run on from one statement into the next.
+    const imported = [
+      ...source.matchAll(/^import\s+(?:[^'"]*?\sfrom\s+)?['"]([^'"]+)['"]/gm),
+    ].map(match => match[1])
     expect(imported).toContain('./TopBar')
+    expect(imported).toHaveLength(source.match(/^import\s/gm)?.length ?? 0)
 
     // Every import is one of the shell's own client components: next/headers
     // throws in a client component, so neither it nor anything it imports can
