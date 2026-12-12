@@ -1,4 +1,5 @@
 import { cookies } from 'next/headers'
+import { Suspense } from 'react'
 import { TopBar } from './TopBar'
 import { CommandPalette } from './CommandPalette'
 import { SideNavShell } from './SideNavShell'
@@ -93,10 +94,14 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
       >
         Skip to content
       </a>
-      <TopBar variant={navMode === 'side' ? 'slim' : 'full'} />
+      <Suspense fallback={null}>
+        <TopBar variant={navMode === 'side' ? 'slim' : 'full'} />
+      </Suspense>
       {navMode === 'side' ? <SideNavShell>{children}</SideNavShell> : children}
-      <BottomTabBar />
-      <CommandPalette />
+      <Suspense fallback={null}>
+        <BottomTabBar />
+        <CommandPalette />
+      </Suspense>
     </div>
   )
 }

@@ -1,5 +1,6 @@
 'use client'
 
+import { Suspense } from 'react'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { NuqsAdapter } from 'nuqs/adapters/next/app'
 import { getQueryClient } from '@/lib/queryClient'
@@ -61,7 +62,9 @@ export function SessionProviders({ children }: ProvidersProps) {
         <AuthProvider>
             {/* Not a provider: the once-per-load session renewal lives here
                 because it needs the seeded profile and must mount once. */}
-            <SessionRenewal />
+            <Suspense fallback={null}>
+                <SessionRenewal />
+            </Suspense>
             <CreateCollectionDrawerProvider>
                 {children}
             </CreateCollectionDrawerProvider>

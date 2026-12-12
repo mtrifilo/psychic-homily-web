@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next'
 import { Golos_Text, Hanken_Grotesk, Schibsted_Grotesk } from 'next/font/google'
 import './globals.css'
+import { Suspense } from 'react'
 
 /* The next/font variable classes MUST sit on <html>, not <body>: Tailwind's
  * preflight sets `font-family: var(--default-font-family, ...)` on html, and the
@@ -122,7 +123,9 @@ export default function RootLayout({
                   <PostHogIdentify />
                   <AppShell>
                     <main id="main-content" className="flex-1">{children}</main>
-                    <Footer />
+                    <Suspense fallback={null}>
+                      <Footer />
+                    </Suspense>
                   </AppShell>
                 </AuthHydrator>
                 <CookieConsentBanner />
