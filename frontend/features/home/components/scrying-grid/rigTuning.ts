@@ -23,7 +23,8 @@ export interface RigTuning {
   strikeOriginAbove: number
   /** Frames per second the loop draws while the field is quiet (only the
    *  breath moving). A strike, the chase, the pointer and a takeover rise
-   *  draw at the display's rate. Read as at least MIN_REST_FRAME_RATE. */
+   *  draw at the display's rate. Read as at least MIN_REST_FRAME_RATE;
+   *  DISPLAY_FRAME_RATE draws every display frame. */
   restFrameRate: number
   /** How long the resting glow and the breath take to rise from nothing when
    *  the rig takes over from a frame already on screen (the loading frame or
@@ -34,6 +35,10 @@ export interface RigTuning {
 /** The field advances at most 50 ms per step (rigField's MAX_STEP_MS), so a
  *  slower rest rate would lose time from the breath and the strike timer. */
 export const MIN_REST_FRAME_RATE = 20
+
+/** A `restFrameRate` that never skips a frame: the loop draws at the
+ *  display's own rate, whatever that is. */
+export const DISPLAY_FRAME_RATE = Number.POSITIVE_INFINITY
 
 /** The approved defaults (breath on, strikes every 5 to 10 s). Hero Lab's
  *  "Approved values" resets to these. `strikeOriginAbove` is a placeholder

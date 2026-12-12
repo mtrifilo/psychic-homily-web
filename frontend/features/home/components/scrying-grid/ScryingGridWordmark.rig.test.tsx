@@ -10,7 +10,7 @@ import {
 import { loadRigEngine } from './loadRigEngine'
 import type { RigEngine } from './rigEngine'
 import { RigLabOverridesContext } from './rigLabOverrides'
-import type { RigTuning } from './rigTuning'
+import { DISPLAY_FRAME_RATE, type RigTuning } from './rigTuning'
 import { WORDMARK_ONE_LINE } from './wordmarkPresets'
 import {
   createFakeWebGL2,
@@ -570,7 +570,7 @@ describe("ScryingGridWordmark motion='rig'", () => {
 
     it('draws every frame at rest with the rate at the display rate', () => {
       window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')
-      render(<Rig rigTuning={{ restFrameRate: 120, strikeIntervalMs: [60_000, 60_000] }} />)
+      render(<Rig rigTuning={{ restFrameRate: DISPLAY_FRAME_RATE, strikeIntervalMs: [60_000, 60_000] }} />)
       clock.advance(500)
       expect(framesDrawnOver(1600)).toBe(100)
     })

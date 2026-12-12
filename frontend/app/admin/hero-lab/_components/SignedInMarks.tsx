@@ -14,11 +14,13 @@
 
 import { createRef, useEffect, useMemo, useState } from 'react'
 import { Search } from 'lucide-react'
+import { cn } from '@/lib/utils'
 import { loadRigEngine } from '@/features/home/components/scrying-grid/loadRigEngine'
 import type { RigEngine } from '@/features/home/components/scrying-grid/rigEngine'
 import { RigLabOverridesContext } from '@/features/home/components/scrying-grid/rigLabOverrides'
 import type { RigRendererKind } from '@/features/home/components/scrying-grid/rigRenderer'
 import {
+  DISPLAY_FRAME_RATE,
   RIG_TUNING,
   type RigTuning,
 } from '@/features/home/components/scrying-grid/rigTuning'
@@ -104,7 +106,7 @@ export function SignedInMarks() {
 }
 
 const KNOBS: {
-  key: 'breathAmplitude' | 'couplingReach' | 'knockStrength' | 'restFrameRate' | 'takeoverRiseMs'
+  key: 'breathAmplitude' | 'couplingReach' | 'knockStrength' | 'takeoverRiseMs'
   label: string
   min: number
   max: number
@@ -113,9 +115,14 @@ const KNOBS: {
   { key: 'breathAmplitude', label: 'Breath amplitude', min: 0, max: 0.2, step: 0.005 },
   { key: 'couplingReach', label: 'Coupling reach (px at 100 tall)', min: 0, max: 120, step: 1 },
   { key: 'knockStrength', label: 'Knock strength', min: 0, max: 4, step: 0.1 },
-  { key: 'restFrameRate', label: 'Frames per second at rest', min: 20, max: 120, step: 5 },
-  { key: 'takeoverRiseMs', label: 'Takeover glow rise (ms)', min: 0, max: 4000, step: 100 },
+  { key: 'takeoverRiseMs', label: 'Takeover glow rise (ms, 0 is instant)', min: 0, max: 4000, step: 100 },
 ]
+
+const REST_FRAME_RATES = [
+  { rate: 30, label: '30' },
+  { rate: 60, label: '60' },
+  { rate: DISPLAY_FRAME_RATE, label: 'Display rate' },
+] as const
 
 const INTERVAL_SLIDERS = [
   { index: 0, label: 'Strike interval from' },
@@ -302,6 +309,25 @@ function NameplateRig() {
         Fresh load: each rig shows the loading frame, then takes over when the engine lands. With
         Lights still, or reduced motion on in the OS, no chase is due and only the dark halo rises.
       </p>
+
+      <div
+        role="group"
+        aria-label="Frames per second at rest"
+        className="mt-4 flex flex-wrap items-center gap-2 font-data text-xs text-foreground"
+      >
+        <span>Frames per second at rest:</span>
+        {REST_FRAME_RATES.map(({ rate, label }) => (
+          <button
+            key={label}
+            type="button"
+            aria-pressed={tuning.restFrameRate === rate}
+            className={cn(LAB_BUTTON_CLASS, tuning.restFrameRate === rate && 'border-primary text-link')}
+            onClick={() => setTuning(current => ({ ...current, restFrameRate: rate }))}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
 
       <div className="mt-4 grid max-w-3xl gap-x-8 gap-y-2 font-data text-xs text-foreground sm:grid-cols-2">
         {KNOBS.map(knob => (
