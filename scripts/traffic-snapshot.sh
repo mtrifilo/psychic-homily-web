@@ -500,27 +500,37 @@ api_get "$WORK_DIR/countries.json" "visits/aggregate" "${DIM_QUERY}&by=country&l
 # zero, producing a partial snapshot that reads as a complete record.
 
 # Render `.data` as a markdown table keyed on <dimension>. `label` is a jq
-# reserved word, hence `pretty`. A third argument "depth" adds a pages-per-visit
-# column, rounded half-up in integer arithmetic so it agrees with
-# pages_per_visit on ties such as 201/200.
+# reserved word, hence `pretty`. A third argument "counts" prefixes each row
+# with "<visitors> TAB <pageviews> TAB" ("-" for the no-data row) for
+# render_depth_table.
 render_dimension_table() {
-  jq -r --arg dim "$2" --arg depth "${3:-}" '
+  jq -r --arg dim "$2" --arg counts "${3:-}" '
     def pretty($v):
       if $v == null then "*(unknown)*"
       elif $v == "" then "*(direct)*"
       elif $v == "Others" then "*(others, aggregated by Vercel)*"
       else "`" + $v + "`" end;
-    def per_visit:
-      if .visitors == 0 then "n/a"
-      else (((.pageviews * 200 + .visitors) / (2 * .visitors)) | floor) as $c
-        | "\(($c / 100) | floor).\(($c % 100) | tostring | if length == 1 then "0" + . else . end)"
-      end;
-    def cells: "\(.visitors) | \(.pageviews)" + (if $depth == "depth" then " | \(per_visit)" else "" end);
-    if (.data | length) == 0 then "| _no data in this window_ | |" + (if $depth == "depth" then " |" else "" end) + " |"
+    def prefix($v; $p): if $counts == "counts" then "\($v)\t\($p)\t" else "" end;
+    if (.data | length) == 0 then prefix("-"; "-") + "| _no data in this window_ | | |"
     else
-      (.data[] | "| \(pretty(.[$dim])) | \(cells) |")
+      (.data[] | prefix(.visitors; .pageviews) + "| \(pretty(.[$dim])) | \(.visitors) | \(.pageviews) |")
     end
   ' "$1"
+}
+
+# render_depth_table <file> <dimension>: render_dimension_table with a pages per
+# visit column, computed by pages_per_visit so every table rounds the same way.
+render_depth_table() {
+  local visitors pageviews row ratio
+  render_dimension_table "$1" "$2" counts >"$WORK_DIR/depth-rows" || return 1
+  while IFS=$'\t' read -r visitors pageviews row; do
+    if [ "$visitors" = "-" ]; then
+      printf '%s |\n' "$row"
+      continue
+    fi
+    ratio="$(pages_per_visit "$visitors" "$pageviews")" || return 1
+    printf '%s %s |\n' "$row" "$ratio"
+  done <"$WORK_DIR/depth-rows"
 }
 
 render_day_table() {
@@ -601,7 +611,7 @@ TBL_GPAGES="$(render_dimension_table "$WORK_DIR/google-pages.json" requestPath)"
   || die "failed to render the google.com landing-page table"
 TBL_GKEPT="$(render_day_table "$WORK_DIR/google-kept-daily.json")" \
   || die "failed to render the google.com daily series with the left-out segments removed"
-TBL_GOS="$(render_dimension_table "$WORK_DIR/google-os.json" osName depth)" \
+TBL_GOS="$(render_depth_table "$WORK_DIR/google-os.json" osName)" \
   || die "failed to render the google.com operating-system table"
 TBL_BROWSERS="$(render_dimension_table "$WORK_DIR/browsers.json" browserName)" \
   || die "failed to render the browser table"

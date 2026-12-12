@@ -405,6 +405,11 @@ def code(text):
     return "`" + text.replace("`", "'") + "`"
 
 
+GSC_CELLS = ("clicks", "impressions", "ctr", "position")
+SPLIT_CELLS = ("kept", "segments", "per_day", "per_visit", "ratio")
+NO_SPLIT = "no split in this capture"
+
+
 def not_read_cell(source):
     return "not read" if source["state"] == "refused" else "no doc"
 
@@ -431,8 +436,7 @@ def figures(windows, days):
         return text if len(series) == len(days) else f"{text} ({len(series)} of {len(days)} days)"
 
     if gsc_bad:
-        for key in ("clicks", "impressions", "ctr", "position"):
-            cells[key] = not_read_cell(gsc_bad)
+        cells.update(dict.fromkeys(GSC_CELLS, not_read_cell(gsc_bad)))
     else:
         clicks = sum(g[0] for g in gsc.values())
         impressions = sum(g[1] for g in gsc.values())
@@ -442,15 +446,13 @@ def figures(windows, days):
         cells["ctr"] = "n/a" if impressions == 0 else ratio_text(clicks * 100, impressions, 2) + "%"
         cells["position"] = "n/a" if impressions == 0 else half_up(weighted / impressions, 1)
 
-    cells["mark"] = ""
+    cells["above"] = False
     if traffic_bad:
-        for key in ("all", "kept", "segments", "per_day", "per_visit", "ratio"):
-            cells[key] = not_read_cell(traffic_bad)
+        cells.update(dict.fromkeys(("all",) + SPLIT_CELLS, not_read_cell(traffic_bad)))
         return cells
     cells["all"] = served(all_, str(sum(v for v, _ in all_.values())))
     if not split:
-        for key in ("kept", "segments", "per_day", "per_visit", "ratio"):
-            cells[key] = "no split in this capture"
+        cells.update(dict.fromkeys(SPLIT_CELLS, NO_SPLIT))
         return cells
     kept_visitors = sum(v for v, _ in kept.values())
     cells["kept"] = served(kept, str(kept_visitors))
@@ -530,8 +532,7 @@ def headline_column(w):
         column["position"] = "n/a" if g["position"] == NO_VALUE else g["position"]
         column["served"] = f"{len(g['daily'])} of {length}"
     else:
-        for key in ("clicks", "impressions", "ctr", "position", "served"):
-            column[key] = not_read_cell(gsc)
+        column.update(dict.fromkeys(GSC_CELLS + ("served",), not_read_cell(gsc)))
     if traffic["state"] == "ok":
         t = traffic["data"]
         column["all"] = str(t["visitors"])
@@ -540,14 +541,12 @@ def headline_column(w):
             column["segments"] = str(t["visitors"] - t["kept"]["visitors"])
             column["per_visit"] = ratio_text(t["kept"]["pageviews"], t["kept"]["visitors"], 2)
         else:
-            for key in ("kept", "segments", "per_visit"):
-                column[key] = "no split in this capture"
+            column.update(dict.fromkeys(("kept", "segments", "per_visit"), NO_SPLIT))
     else:
-        for key in ("all", "kept", "segments", "per_visit"):
-            column[key] = not_read_cell(traffic)
+        column.update(dict.fromkeys(("all", "kept", "segments", "per_visit"), not_read_cell(traffic)))
     cells = figures([w], list(days_between(w["since"], w["until"])))
     column["ratio"] = cells["ratio"]
-    column["mark"] = f"**above {ratio_mark}**" if cells.get("above") else ""
+    column["mark"] = f"**above {ratio_mark}**" if cells["above"] else ""
     return column
 
 
@@ -612,7 +611,7 @@ while monday <= D(last_day):
     else:
         which = "both"
     cells = figures(shown, week)
-    mark = f"**above {ratio_mark}**" if len(week) == 7 and cells.get("above") else ""
+    mark = f"**above {ratio_mark}**" if len(week) == 7 and cells["above"] else ""
     emit(f"| {label} | {which} | {cells['clicks']} | {cells['impressions']} | {cells['ctr']} | {cells['position']} | "
          f"{cells['all']} | {cells['kept']} | {cells['segments']} | {cells['per_day']} | {cells['per_visit']} | "
          f"{cells['ratio']} | {mark} |")

@@ -134,6 +134,16 @@ snapshot() {
     || fail "could not write the traffic fixture doc for $2 → $3"
 }
 
+# standard_docs <out-dir>: a copy of the standard window's two snapshot docs
+# over days.tsv, written once by the real scripts.
+standard_docs() {
+  if [ ! -d "$TMP/standard-docs" ]; then
+    snapshot "$TMP/standard-docs" 2026-11-09 2026-12-06
+  fi
+  mkdir -p "$1"
+  cp "$TMP/standard-docs"/*-snapshot-2026-11-09_2026-12-06.md "$1/"
+}
+
 expect_status() {
   [ "$STATUS" -eq "$1" ] || fail "expected exit $1, got $STATUS; stderr: $ERRORS"
 }
@@ -294,7 +304,7 @@ expect_shim_log ""
 
 CASE="previous window missing"
 OUT="$TMP/no-previous"
-snapshot "$OUT" 2026-11-09 2026-12-06
+standard_docs "$OUT"
 run "$OUT"
 expect_status 0
 read_doc "$OUT" 2026-11-09 2026-12-06
@@ -328,7 +338,7 @@ expect_no_text "| 0 |"
 
 CASE="a snapshot doc of an unrecognised shape is not read"
 OUT="$TMP/unrecognised"
-snapshot "$OUT" 2026-11-09 2026-12-06
+standard_docs "$OUT"
 printf '\n## Daily series\n' >>"$OUT/gsc-snapshot-2026-11-09_2026-12-06.md"
 run "$OUT"
 expect_status 0
@@ -340,7 +350,7 @@ expect_line "| Search Console clicks | not read |"
 
 CASE="a traffic doc whose left-out table does not sum to its headline is not read"
 OUT="$TMP/unrecognised-traffic"
-snapshot "$OUT" 2026-11-09 2026-12-06
+standard_docs "$OUT"
 python3 - "$OUT/traffic-snapshot-2026-11-09_2026-12-06.md" <<'PY'
 import sys
 path = sys.argv[1]
@@ -374,7 +384,7 @@ ROWS
 
 CASE="the standard window passed explicitly is the standard window"
 OUT="$TMP/explicit-standard"
-snapshot "$OUT" 2026-11-09 2026-12-06
+standard_docs "$OUT"
 run "$OUT" --since 2026-11-09 --until 2026-12-06
 expect_status 0
 read_doc "$OUT" 2026-11-09 2026-12-06
@@ -410,7 +420,7 @@ expect_line "| Ratio above 1.5 | **above 1.5** |"
 
 CASE="the incident feed is unreachable"
 OUT="$TMP/feed-down"
-snapshot "$OUT" 2026-11-09 2026-12-06
+standard_docs "$OUT"
 STUB_STATUS=down run "$OUT"
 expect_status 0
 read_doc "$OUT" 2026-11-09 2026-12-06

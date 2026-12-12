@@ -49,10 +49,6 @@ def log(line):
         handle.write(line + "\n")
 
 
-def cell(value, kind):
-    return None if value == "-" else kind(value)
-
-
 days = {}
 with open(os.environ["STUB_DAYS"]) as handle:
     for line in handle:
