@@ -562,7 +562,10 @@ func entityRefTables() map[string]bool {
 //     has to deliver, with the former slug it carries, so dropping it loses a
 //     refresh and re-pointing it rewrites which entity changed.
 //
-// The schema-coverage guards count these tables as accounted for.
+// The schema-coverage guards count these tables as accounted for. The artist
+// triage tool (cmd/triage-artist-entities, record.go) finds references by
+// reading the schema and excludes these tables by name: a table added here
+// must be excluded there too.
 var entityChangeFactTables = []string{
 	"page_refresh_queue",
 }

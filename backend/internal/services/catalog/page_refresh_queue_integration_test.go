@@ -268,7 +268,7 @@ func (s *PageRefreshQueueSuite) TestEachWatchedColumn_RecordsTheRowsFacts() {
 			// #nosec G201 -- table and column come from the pinned sources in this file.
 			s.exec(fmt.Sprintf(`UPDATE %s SET %s = ? WHERE %s`, table, column, row.where), value, row.id)
 
-			s.Equalf(want, s.distinctFacts(), "changing %s.%s", table, column)
+			s.Equalf(want, s.facts(), "changing %s.%s", table, column)
 		}
 	}
 }
@@ -818,10 +818,20 @@ var (
 // jsonFieldPaths lists the field names encoding/json writes for a struct type,
 // nested ones as parent.child: an embedded struct's fields are promoted, an
 // untagged exported field keeps its Go name, and a struct field (direct,
-// pointed to, or in a slice) is descended into unless it marshals itself, as
-// time.Time does.
+// pointed to, or in a slice) is descended into. A type that marshals itself,
+// as time.Time does (embedded ones promote the method to the outer type), is
+// one leaf, and so is a type already being walked, which ends a type that
+// contains itself.
 func jsonFieldPaths(t reflect.Type, prefix string) []string {
-	var out []string
+	return appendJSONFieldPaths(nil, t, prefix, map[reflect.Type]bool{})
+}
+
+func appendJSONFieldPaths(out []string, t reflect.Type, prefix string, onPath map[reflect.Type]bool) []string {
+	if marshalsItself(t) || onPath[t] {
+		return append(out, strings.TrimSuffix(prefix, "."))
+	}
+	onPath[t] = true
+	defer delete(onPath, t)
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
 		tag := f.Tag.Get("json")
@@ -831,7 +841,7 @@ func jsonFieldPaths(t reflect.Type, prefix string) []string {
 		name, _, _ := strings.Cut(tag, ",")
 		ft := derefType(f.Type)
 		if f.Anonymous && name == "" && ft.Kind() == reflect.Struct {
-			out = append(out, jsonFieldPaths(ft, prefix)...)
+			out = appendJSONFieldPaths(out, ft, prefix, onPath)
 			continue
 		}
 		if !f.IsExported() {
@@ -843,8 +853,8 @@ func jsonFieldPaths(t reflect.Type, prefix string) []string {
 		if ft.Kind() == reflect.Slice || ft.Kind() == reflect.Array {
 			ft = derefType(ft.Elem())
 		}
-		if ft.Kind() == reflect.Struct && !marshalsItself(ft) {
-			out = append(out, jsonFieldPaths(ft, prefix+name+".")...)
+		if ft.Kind() == reflect.Struct {
+			out = appendJSONFieldPaths(out, ft, prefix+name+".", onPath)
 			continue
 		}
 		out = append(out, prefix+name)
@@ -906,6 +916,16 @@ func TestJSONFieldPaths_ListsWhatEncodingJSONWrites(t *testing.T) {
 	walk("", decoded)
 
 	assert.ElementsMatch(t, written, jsonFieldPaths(reflect.TypeOf(value), ""))
+
+	// An embedded marshaler writes the whole value, so the struct is one leaf.
+	assert.Equal(t, []string{""}, jsonFieldPaths(reflect.TypeOf(struct{ time.Time }{}), ""))
+
+	type node struct {
+		Name     string `json:"name"`
+		Children []node `json:"children"`
+	}
+	assert.ElementsMatch(t, []string{"name", "children"}, jsonFieldPaths(reflect.TypeOf(node{}), ""),
+		"a type that contains itself ends at the repeat")
 }
 
 // A field added to the release detail response has to be given a source here;
