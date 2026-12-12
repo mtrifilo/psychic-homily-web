@@ -13,7 +13,10 @@ Sentry.init({
   // Debug mode off - too verbose
   debug: false,
 
+  // requestDataIntegration attaches request headers to transactions as well
+  // as errors, and beforeSend sees errors only.
   beforeSend: scrubSecretHeaders,
+  beforeSendTransaction: scrubSecretHeaders,
 })
 
 /**
@@ -24,10 +27,11 @@ Sentry.init({
  * IP headers only, so a custom credential header would be shipped verbatim
  * and then retained, readable by anyone with project access.
  *
- * `x-internal-secret` is the shared INTERNAL_API_SECRET used by
- * /api/internal/revalidate (PSY-1691) and by the Go backend's admin bypass.
- * It rides on requests that report to Sentry on ordinary paths, not just on
- * errors, so this scrub is load-bearing rather than defence in depth.
+ * `x-internal-secret` carries INTERNAL_API_SECRET or PAGE_REFRESH_SECRET to
+ * /api/internal/revalidate; INTERNAL_API_SECRET is also the Go backend's
+ * admin bypass. It rides on requests that report to Sentry on ordinary
+ * paths, not just on errors, so this scrub is load-bearing rather than
+ * defence in depth.
  * Header names are lowercased on the wire but compared case-insensitively
  * here so a differently-cased key cannot slip past.
  */
