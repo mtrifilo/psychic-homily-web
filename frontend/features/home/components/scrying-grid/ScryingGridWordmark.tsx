@@ -301,9 +301,10 @@ export function ScryingGridWordmark({
     }
   }, [wantsRigEngine, labLoadEngine])
   // `rig`: what this mark's canvas last showed, across runs of the field's
-  // effect: nothing yet, the loading frame (`still`), or the rig. The rig
-  // takes over from a frame it did not draw without a jump (see begin).
-  const rigShown = useRef<'nothing' | 'still' | 'rig'>('nothing')
+  // effect: nothing yet, a frame the rig did not draw (`other-frame`: the
+  // loading frame, or another motion's), or the rig's own. The rig takes over
+  // from a frame it did not draw without a jump (see begin).
+  const rigShown = useRef<'nothing' | 'other-frame' | 'rig'>('nothing')
   // `rig`: where a WebGL2 renderer's canvas goes. React renders it empty.
   const glSlotRef = useRef<HTMLSpanElement>(null)
   const tuningRef = useRef<RigTuning>(RIG_TUNING)
@@ -395,6 +396,18 @@ export function ScryingGridWordmark({
       queueMicrotask(() => {
         introMayStart.current = false
       })
+    // Lands in a microtask, as introMayStart's changes do, and only from a run
+    // still mounted: a re-run in the same commit (StrictMode's double effect)
+    // decides with what the cell had shown before it, not with a frame drawn
+    // by a run torn down before any paint.
+    let shownQueued: 'other-frame' | 'rig' | null = null
+    const recordRigShown = (shown: 'other-frame' | 'rig') => {
+      if (shownQueued === shown) return
+      shownQueued = shown
+      queueMicrotask(() => {
+        if (!disposed) rigShown.current = shown
+      })
+    }
     // Pre-rendered grain tile to break gradient banding + add organic texture
     // (the trick behind the Vercel-style glow — noise composited over the pool).
     // Only the pool modes read it.
@@ -424,7 +437,8 @@ export function ScryingGridWordmark({
     let field: RigField | null = null
     // The drawing layer: WebGL2 on a canvas of its own in the slot when it
     // can run, else Canvas 2D on `canvas`. A lost WebGL2 context hands over
-    // to Canvas 2D (fallBackToCanvas2D).
+    // to Canvas 2D (fallBackToCanvas2D, declared below: the loss arrives as
+    // an event, after this run has finished setting up).
     const glSlot = glSlotRef.current
     const canvas2d = { canvas, ctx }
     let renderer: RigRenderer | null = rig
@@ -478,7 +492,7 @@ export function ScryingGridWordmark({
       rigFrame.still = isStatic || rigStill()
       rigFrame.glowLevel = rise
       renderer.draw(rigFrame)
-      rigShown.current = 'rig'
+      recordRigShown('rig')
       drawMs = drawMs * 0.9 + (performance.now() - started) * 0.1
     }
     // A still rig (paused, reduced motion) runs no loop, so its rise draws on
@@ -487,7 +501,7 @@ export function ScryingGridWordmark({
       riseRaf = 0
       if (disposed || running || riseStart === null) return
       draw(0, true)
-      if (riseStart !== null) riseRaf = requestAnimationFrame(riseTick)
+      if (takeoverRise(performance.now()) < 1) riseRaf = requestAnimationFrame(riseTick)
     }
     const continueRise = () => {
       if (riseStart !== null && rigStill() && !running && riseRaf === 0) {
@@ -500,7 +514,7 @@ export function ScryingGridWordmark({
         drawRigFrame(isStatic)
         return
       }
-      if (rigPending) rigShown.current = 'still'
+      recordRigShown('other-frame')
       const w = canvas.width
       const h = canvas.height
       ctx.clearRect(0, 0, w, h)

@@ -1,8 +1,9 @@
 /**
  * A stand-in WebGL2 context for jsdom, which has none. It draws nothing; it
- * records what a renderer allocates and frees, its draw calls, and whether the
- * context is lost, so tests can check the choice of renderer, fallbacks,
- * context loss and disposal. Pixels are proved in a real browser instead.
+ * records what a renderer allocates and frees, its draw calls, the uniforms it
+ * looks up and the floats it sets, and whether the context is lost, so tests
+ * can check the choice of renderer, fallbacks, context loss and disposal. It
+ * checks no pixels.
  *
  * Every property not listed below reads as a GL enum (a number) or a no-op
  * method, so the code under test runs unchanged.
@@ -20,6 +21,12 @@ export interface FakeWebGL2 {
   readonly lost: boolean
   loseContext: ReturnType<typeof vi.fn>
   drawArraysInstanced: ReturnType<typeof vi.fn>
+  /** Uniform names looked up that no shader source given to this context
+   *  declares: a real context returns null for them, and setting one does
+   *  nothing. */
+  undeclaredUniforms: Set<string>
+  /** Every `uniform1f` value set, by uniform name, in order. */
+  floatUniforms: Map<string, number[]>
   /** Loses the context as a browser does: the canvas gets `webglcontextlost`. */
   simulateLoss(): void
 }
@@ -56,6 +63,9 @@ export function createFakeWebGL2(
   }
   const loseContext = vi.fn(lose)
   const drawArraysInstanced = vi.fn()
+  const declaredUniforms = new Set<string>()
+  const undeclaredUniforms = new Set<string>()
+  const floatUniforms = new Map<string, number[]>()
   const methods: Record<string, unknown> = {
     canvas,
     createProgram: create('program'),
@@ -74,7 +84,20 @@ export function createFakeWebGL2(
     getProgramParameter: () => shadersCompile,
     getShaderInfoLog: () => 'fake compile error',
     getProgramInfoLog: () => 'fake link error',
-    getUniformLocation: () => ({}),
+    shaderSource: (_shader: object, source: string) => {
+      for (const match of source.matchAll(/uniform\s+\w+\s+(\w+)/g)) declaredUniforms.add(match[1])
+    },
+    getUniformLocation: (_program: object, name: string) => {
+      if (declaredUniforms.has(name)) return { name }
+      undeclaredUniforms.add(name)
+      return null
+    },
+    uniform1f: (location: { name: string } | null, value: number) => {
+      if (!location) return
+      const values = floatUniforms.get(location.name) ?? []
+      values.push(value)
+      floatUniforms.set(location.name, values)
+    },
     getParameter: () => 4096,
     isContextLost: () => lost,
     getExtension: (name: string) => (name === 'WEBGL_lose_context' ? { loseContext } : null),
@@ -102,6 +125,8 @@ export function createFakeWebGL2(
     },
     loseContext,
     drawArraysInstanced,
+    undeclaredUniforms,
+    floatUniforms,
     simulateLoss: lose,
   }
   liveFakeContexts.add(fake)

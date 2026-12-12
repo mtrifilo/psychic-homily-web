@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
-import { createRef, type Ref } from 'react'
+import { createRef, StrictMode, type Ref } from 'react'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { installMatchMedia } from '@/test/mocks/matchMedia'
 import {
@@ -295,6 +295,18 @@ describe("ScryingGridWordmark motion='rig'", () => {
     expect(lastDrawnAlpha()).toBeGreaterThan(0.5)
   })
 
+  it('still plays the arrival chase after a mount that was torn down before its first paint', () => {
+    // StrictMode mounts, tears down and mounts again in one commit.
+    render(
+      <StrictMode>
+        <Rig />
+      </StrictMode>,
+    )
+    expect(lastDrawnAlpha()).toBeLessThanOrEqual(0.1)
+    clock.advance(16)
+    expect(window.sessionStorage.getItem(SETTLE_INTRO_PLAYED_KEY)).not.toBeNull()
+  })
+
   it('fires one along strike as the chase ends', () => {
     render(<Rig />)
     clock.advance(1100)
@@ -479,11 +491,13 @@ describe("ScryingGridWordmark motion='rig'", () => {
       expect(FAKE_CTX.arc).toHaveBeenCalled()
     })
 
-    it('draws with Canvas 2D when a shader fails, and releases the context it made', () => {
+    it('draws with Canvas 2D when a shader fails, logs why outside production, and releases the context it made', () => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
       allowWebGL2({ shadersCompile: false })
       const handle = createRef<WordmarkRigHandle>()
       const { container } = render(<Rig rigRef={handle} />)
       expect(handle.current?.readStats().renderer).toBe('canvas2d')
+      expect(logged).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('fake') }))
       expect(fakes[0].loseContext).toHaveBeenCalled()
       expect(liveFakeContexts.size).toBe(0)
       expect(canvases(container)).toHaveLength(1)
@@ -522,6 +536,37 @@ describe("ScryingGridWordmark motion='rig'", () => {
         expect(liveFakeContexts.size).toBe(0)
         expect(view.container.querySelectorAll('canvas')).toHaveLength(0)
       }
+    })
+
+    it('looks up only uniforms its shaders declare', () => {
+      document.documentElement.classList.add('dark')
+      allowWebGL2()
+      render(<Rig />)
+      expect(fakes[0].undeclaredUniforms).toEqual(new Set())
+    })
+
+    it('in dark, rebuilds its halo on a theme flip without leaking, and frees it all on unmount', async () => {
+      document.documentElement.classList.add('dark')
+      allowWebGL2()
+      const view = render(<Rig />)
+      const fake = fakes[0]
+      const dark = { textures: fake.live.texture.size, framebuffers: fake.live.framebuffer.size }
+      // The halo's target; the blur's scratch target is already freed.
+      expect(dark.textures).toBe(1)
+      expect(dark.framebuffers).toBe(1)
+
+      await act(async () => document.documentElement.classList.remove('dark'))
+      expect(fake.live.texture.size).toBe(0)
+      expect(fake.live.framebuffer.size).toBe(0)
+
+      await act(async () => document.documentElement.classList.add('dark'))
+      expect(fake.live.texture.size).toBe(dark.textures)
+      expect(fake.live.framebuffer.size).toBe(dark.framebuffers)
+      expect(fakes).toHaveLength(1)
+
+      view.unmount()
+      expect(liveGLObjects(fake)).toBe(0)
+      expect(liveFakeContexts.size).toBe(0)
     })
 
     it('makes a new context on a re-run and frees the old one', () => {
@@ -648,6 +693,30 @@ describe("ScryingGridWordmark motion='rig'", () => {
       expect(halo[halo.length - 1]).toBeCloseTo(0.5, 5)
     })
 
+    it('takes over on WebGL2 in dark: the loading frame goes in the same task, and the halo rises from nothing', async () => {
+      document.documentElement.classList.add('dark')
+      const fakes: FakeWebGL2[] = []
+      webgl.create = canvas => {
+        const fake = createFakeWebGL2(canvas)
+        fakes.push(fake)
+        return fake.context
+      }
+      const pending = deferredLoad()
+      const { container } = render(<Rig />)
+      const loadingCanvas = container.querySelector('canvas')!
+      expect(loadingCanvas.width).toBeGreaterThan(0)
+
+      await act(async () => pending.resolve(engine))
+      expect(loadingCanvas.width).toBe(0)
+      expect(fakes[0].drawArraysInstanced).toHaveBeenCalled()
+      clock.advance(2200)
+      const halo = fakes[0].floatUniforms.get('u_alpha') ?? []
+      expect(halo.length).toBeGreaterThan(10)
+      expect(halo[0]).toBeLessThan(0.1)
+      for (let i = 1; i < halo.length; i++) expect(halo[i]).toBeGreaterThanOrEqual(halo[i - 1] - 1e-9)
+      expect(halo[halo.length - 1]).toBeCloseTo(0.5, 5)
+    })
+
     for (const still of ['paused', 'reduced motion'] as const) {
       it(`takes over ${still}: no chase, and in dark only the halo rises, gently, then the loop stays stopped`, async () => {
         if (still === 'reduced motion') matchMedia.set(REDUCED_MOTION_QUERY, true)
@@ -686,7 +755,7 @@ describe("ScryingGridWordmark motion='rig'", () => {
       expect(clock.pending).toBe(0)
     })
 
-    it('takes over a rig whose chase has played: no chase, and the breath rises from still', async () => {
+    it('takes over a rig whose chase has played: no chase, from the lit frame, with its loop running', async () => {
       window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')
       const pending = deferredLoad()
       render(<Rig />)

@@ -18,15 +18,20 @@ export const HALO_ALPHA = 0.5
 /** Cells hotter than this get a glow sprite (dark only). */
 export const GLOW_MIN_HEAT = 0.08
 
-/** The glow sprite's radial gradient, centre to edge: [stop, colour, alpha]. */
-export const GLOW_GRADIENT: readonly (readonly [stop: number, colour: 'hot' | 'primary', alpha: number])[] = [
+type GlowStop = readonly [stop: number, colour: 'hot' | 'primary', alpha: number]
+
+/** The glow sprite's radial gradient, centre to edge: [stop, colour, alpha].
+ *  Exactly three stops, the first at 0 and the last at 1: the WebGL2 glow
+ *  shader interpolates between three. */
+export const GLOW_GRADIENT: readonly [GlowStop, GlowStop, GlowStop] = [
   [0, 'hot', 0.9],
   [0.25, 'primary', 0.45],
   [1, 'primary', 0],
 ]
 
 /** Dark: a wide primary glow under a bright core. Light: one ink crack. Widths
- *  are CSS px for the main path (generation 0) and for forks. */
+ *  are CSS px (each renderer scales them by dpr), for the main path
+ *  (generation 0) and for forks. */
 export const BOLT_GLOW = { alpha: 0.13, width: [5, 3] } as const
 export const BOLT_CORE = { colour: [255, 238, 214] as RGB, alpha: 0.66, width: [1.15, 0.8] } as const
 export const BOLT_CRACK = { width: [1.5, 1] } as const

@@ -3,8 +3,8 @@
  * 2D (the look is shared through rigLook.ts), with the resting halo blurred by
  * a true Gaussian on the GPU in every browser, Safari included.
  *
- * Each frame is four instanced draws at most: the halo texture, the cells
- * (discs), the hot cells' glow (dark) and the bolt segments (capsules). The
+ * Each frame is four draws at most: the halo texture, then instanced, the
+ * cells (discs), the hot cells' glow (dark) and the bolt segments (capsules). The
  * halo is built once per prepare(): the resting cells drawn into a texture,
  * then blurred.
  *
@@ -211,6 +211,8 @@ void main() {
 /**
  * The WebGL2 drawing layer on a canvas of its own, or null where WebGL2
  * cannot run here (no WebGL2, context creation refused, a shader that fails).
+ * A failure other than no WebGL2 is logged outside production, so a broken
+ * shader does not pass for a browser without WebGL2.
  * `onContextLost` is called if the context is lost later; the renderer then
  * draws nothing, and the caller replaces it.
  */
@@ -225,7 +227,8 @@ export function createWebGL2RigRenderer(onContextLost: () => void): RigRenderer 
     gl = canvas.getContext('webgl2', CONTEXT_ATTRIBUTES)
     if (!gl) return null
     return buildRenderer(gl, canvas, onContextLost)
-  } catch {
+  } catch (error) {
+    if (process.env.NODE_ENV !== 'production') console.error(error)
     releaseContext(gl)
     return null
   }
@@ -331,8 +334,8 @@ function buildRenderer(
   }
 
   const setGlowColours = (palette: RigPalette) => {
-    const stops = new Float32Array(12)
-    const colours = new Float32Array(9)
+    const stops = new Float32Array(GLOW_GRADIENT.length * 4)
+    const colours = new Float32Array(GLOW_GRADIENT.length * 3)
     GLOW_GRADIENT.forEach(([stop, name, alpha], index) => {
       const rgb = name === 'hot' ? HOT : palette.primary
       stops[index * 4] = stop
