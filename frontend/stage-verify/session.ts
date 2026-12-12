@@ -1,12 +1,17 @@
 import { mkdirSync, renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { chromium, type Browser, type BrowserContext, type BrowserContextOptions } from '@playwright/test'
-import { CONSENT_VERSION, STORAGE_KEY as CONSENT_STORAGE_KEY } from '../lib/context/CookieConsentContext'
+import {
+  CONSENT_VERSION,
+  STORAGE_KEY as CONSENT_STORAGE_KEY,
+  createExpirationDate,
+  type CookieConsentState,
+} from '../lib/context/CookieConsentContext'
 import { exchangeBypassCookie, type HeaderFetch } from './bypass'
 import { installAddressMask } from './mask'
 import type { Redactor } from './redact'
 import { Refusal } from './refusal'
-import { runSequence, withDeadline, type SequenceState, type StepResult } from './runner'
+import { Pacer, runSequence, takeScreenshot, withDeadline, type SequenceState, type StepResult } from './runner'
 import { localSignInLink, stageSignInLink, type Minter, type SignedInRole } from './signin'
 import type { Role, Step } from './steps'
 import { isProductionHost, type Target } from './targets'
@@ -14,7 +19,7 @@ import { isProductionHost, type Target } from './targets'
 export type Theme = 'light' | 'dark'
 export type ViewportWidth = 1440 | 390
 
-export const VIEWPORTS: Record<ViewportWidth, BrowserContextOptions> = {
+const VIEWPORTS: Record<ViewportWidth, BrowserContextOptions> = {
   1440: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 },
   390: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
 }
@@ -31,11 +36,18 @@ export interface RunSpec {
   steps: Step[]
 }
 
-export interface Landmark {
+interface Landmark {
   role: string
   name: string
   visible: boolean
   text: string
+}
+
+/** A property of the run itself, checked after the steps, whatever they were. */
+export interface Invariant {
+  name: string
+  pass: boolean
+  detail?: string
 }
 
 export interface RunFacts {
@@ -50,7 +62,10 @@ export interface RunFacts {
   landmarks: Landmark[]
   consoleErrors: string[]
   blockedProductionRequests: string[]
+  /** Requests answered 429, by host and path. A note, not a failure. */
+  rateLimited: { url: string; count: number }[]
   steps: StepResult[]
+  invariants: Invariant[]
   screenshots: string[]
   addressesMasked: number
   video: string | null
@@ -67,26 +82,28 @@ export interface SessionOptions {
   video: boolean
   stepTimeoutMs: number
   deadlineMs: number
+  /** Minimum gap between page loads, across the whole command. */
+  paceMs: number
 }
 
 type StorageState = Awaited<ReturnType<BrowserContext['storageState']>>
 
 const MAX_CONSOLE_ERRORS = 50
 const CLOSE_TIMEOUT_MS = 15_000
+const ACTION_SLACK_MS = 2_000
+const LANDMARK_TEXT_MAX = 1_500
 
 /** The consent record a visitor who chose "Reject All" would have. */
 function rejectedConsent(): string {
-  const now = new Date()
-  const expires = new Date(now)
-  expires.setMonth(expires.getMonth() + 6)
-  return JSON.stringify({
+  const consent: CookieConsentState = {
     version: CONSENT_VERSION,
-    timestamp: now.toISOString(),
-    expiresAt: expires.toISOString(),
+    timestamp: new Date().toISOString(),
+    expiresAt: createExpirationDate(),
     gpcDetected: false,
     categories: { essential: true, analytics: false },
     consentMethod: 'banner_reject_all',
-  })
+  }
+  return JSON.stringify(consent)
 }
 
 /**
@@ -223,36 +240,20 @@ async function landmarks(state: SequenceState): Promise<Landmark[]> {
           role: explicit || implicit[tag] || tag,
           name,
           visible: el.getClientRects().length > 0,
-          text: (el.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 1500),
+          // Whole text: it is cut only after redaction.
+          text: el.innerText || '',
         },
       ]
     })
   })
-  return found.map(l => ({ ...l, name: state.redactor.text(l.name), text: state.redactor.text(l.text) }))
+  return found.map(l => ({ ...l, name: state.redactor.clip(l.name, 200), text: state.redactor.clip(l.text, LANDMARK_TEXT_MAX) }))
 }
 
-async function runOne(browser: Browser, spec: RunSpec, storage: StorageState, opts: SessionOptions): Promise<RunFacts> {
+async function runOne(browser: Browser, spec: RunSpec, storage: StorageState, opts: SessionOptions, pacer: Pacer): Promise<RunFacts> {
   const { redactor, target } = opts
   const prefix = `${spec.role}-${spec.phase}-${spec.theme}-${spec.width}`
   const videoDir = join(opts.outDir, '.video-' + prefix)
-  const facts: RunFacts = {
-    role: spec.role,
-    phase: spec.phase,
-    theme: spec.theme,
-    viewport: spec.width,
-    pass: false,
-    documents: [],
-    finalUrl: null,
-    title: null,
-    landmarks: [],
-    consoleErrors: [],
-    blockedProductionRequests: [],
-    steps: [],
-    screenshots: [],
-    addressesMasked: 0,
-    video: null,
-    error: null,
-  }
+  const facts = emptyFacts(spec, null)
   const viewport = VIEWPORTS[spec.width]
   const context = await browser.newContext({
     ...viewport,
@@ -264,6 +265,7 @@ async function runOne(browser: Browser, spec: RunSpec, storage: StorageState, op
   let productionNavigation = false
   let bypassHeaderRequests = 0
   const blocked = new Set<string>()
+  const rateLimited = new Map<string, number>()
   try {
     await context.addInitScript(installAddressMask)
     await context.addInitScript(
@@ -284,16 +286,21 @@ async function runOne(browser: Browser, spec: RunSpec, storage: StorageState, op
     const page = await context.newPage()
     page.on('console', msg => {
       if (msg.type() === 'error' && facts.consoleErrors.length < MAX_CONSOLE_ERRORS) {
-        facts.consoleErrors.push(redactor.text(msg.text()).slice(0, 500))
+        facts.consoleErrors.push(redactor.clip(msg.text(), 500))
       }
     })
     page.on('pageerror', err => {
-      if (facts.consoleErrors.length < MAX_CONSOLE_ERRORS) facts.consoleErrors.push(redactor.text(`uncaught: ${err.message}`).slice(0, 500))
+      if (facts.consoleErrors.length < MAX_CONSOLE_ERRORS) facts.consoleErrors.push(redactor.clip(`uncaught: ${err.message}`, 500))
     })
     page.on('response', response => {
       const request = response.request()
       if (request.isNavigationRequest() && response.frame() === page.mainFrame()) {
         facts.documents.push({ url: redactor.text(response.url()), status: response.status() })
+      }
+      if (response.status() === 429) {
+        const url = new URL(response.url())
+        const key = redactor.text(url.host + url.pathname)
+        rateLimited.set(key, (rateLimited.get(key) ?? 0) + 1)
       }
     })
 
@@ -308,37 +315,34 @@ async function runOne(browser: Browser, spec: RunSpec, storage: StorageState, op
       results: facts.steps,
       saved: new Map(),
       defaultTimeoutMs: opts.stepTimeoutMs,
+      actionSlackMs: ACTION_SLACK_MS,
+      pace: () => pacer.wait(),
     }
-    const endShot: Step = { action: 'screenshot', name: 'end' }
-    const stepsPassed = await runSequence(state, [...spec.steps, endShot])
+    const stepsPassed = await runSequence(state, spec.steps)
+    // The page as the steps left it, as evidence whatever the outcome.
+    const endShot = await withDeadline(takeScreenshot(state, 'end', 10_000), 12_000, 'the end screenshot').then(
+      () => null,
+      (err: Error) => redactor.clip(err.message, 300)
+    )
     facts.addressesMasked = state.addressesMasked
     facts.finalUrl = redactor.text(page.url())
     facts.title = redactor.text(await withDeadline(page.title(), 5_000, 'reading the title').catch(() => ''))
     facts.landmarks = await withDeadline(landmarks(state), 10_000, 'reading landmarks').catch(() => [])
 
     const last = facts.documents.at(-1)
-    const builtIn: StepResult[] = [
+    facts.invariants = [
       {
-        step: 0,
-        description: 'built-in: the last document answered 2xx',
-        status: last && last.status >= 200 && last.status < 300 ? 'pass' : 'fail',
+        name: 'the last document answered 2xx',
+        pass: last !== undefined && last.status >= 200 && last.status < 300,
         detail: last ? `status ${last.status}` : 'no document was loaded',
       },
-      {
-        step: 0,
-        description: 'built-in: no page request carried the bypass header',
-        status: bypassHeaderRequests === 0 ? 'pass' : 'fail',
-        detail: `${bypassHeaderRequests} request(s)`,
-      },
-      {
-        step: 0,
-        description: 'built-in: the page never navigated to production',
-        status: productionNavigation ? 'fail' : 'pass',
-      },
+      { name: 'no page request carried the bypass header', pass: bypassHeaderRequests === 0, detail: `${bypassHeaderRequests} request(s)` },
+      { name: 'the page never navigated to production', pass: !productionNavigation },
+      { name: 'the end screenshot was taken', pass: endShot === null, detail: endShot ?? undefined },
     ]
-    facts.steps.push(...builtIn)
-    facts.pass = stepsPassed && builtIn.every(r => r.status === 'pass')
+    facts.pass = stepsPassed && facts.invariants.every(i => i.pass)
     facts.blockedProductionRequests = [...blocked].sort()
+    facts.rateLimited = [...rateLimited].map(([url, count]) => ({ url, count }))
     const video = page.video()
     await closeQuietly(context)
     if (video) {
@@ -356,7 +360,7 @@ async function runOne(browser: Browser, spec: RunSpec, storage: StorageState, op
   return facts
 }
 
-export interface SessionResult {
+interface SessionResult {
   runs: RunFacts[]
   /** A role's session could not be prepared (no secret, no sign-in, wrong role). */
   refused: boolean
@@ -379,11 +383,12 @@ export async function runAll(specs: RunSpec[], opts: SessionOptions): Promise<Se
   }, opts.deadlineMs)
   const states = new Map<Role, StorageState | Refusal>()
   const runs: RunFacts[] = []
+  const pacer = new Pacer(opts.paceMs)
   let refused = false
   try {
     for (const spec of specs) {
       if (expired) {
-        runs.push(notRun(spec, deadlineReason))
+        runs.push(emptyFacts(spec, deadlineReason))
         continue
       }
       if (!states.has(spec.role)) {
@@ -397,10 +402,10 @@ export async function runAll(specs: RunSpec[], opts: SessionOptions): Promise<Se
       }
       const storage = states.get(spec.role)!
       if (storage instanceof Refusal) {
-        runs.push(notRun(spec, expired ? deadlineReason : storage.message))
+        runs.push(emptyFacts(spec, expired ? deadlineReason : storage.message))
         continue
       }
-      const facts = await runOne(browser, spec, storage, opts)
+      const facts = await runOne(browser, spec, storage, opts, pacer)
       if (expired) facts.error = facts.error ?? deadlineReason
       runs.push(facts)
     }
@@ -411,7 +416,8 @@ export async function runAll(specs: RunSpec[], opts: SessionOptions): Promise<Se
   return { runs, refused }
 }
 
-function notRun(spec: RunSpec, reason: string): RunFacts {
+/** Facts for a run before anything happened; `error` says why it never ran. */
+function emptyFacts(spec: RunSpec, error: string | null): RunFacts {
   return {
     role: spec.role,
     phase: spec.phase,
@@ -424,10 +430,12 @@ function notRun(spec: RunSpec, reason: string): RunFacts {
     landmarks: [],
     consoleErrors: [],
     blockedProductionRequests: [],
+    rateLimited: [],
     steps: [],
+    invariants: [],
     screenshots: [],
     addressesMasked: 0,
     video: null,
-    error: reason,
+    error,
   }
 }

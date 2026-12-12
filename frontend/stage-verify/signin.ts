@@ -94,7 +94,7 @@ export const LOCAL_ACCOUNTS: Record<SignedInRole, string> = {
   admin: 'e2e-admin@test.local',
 }
 
-export type UserIdLookup = (postgresUrl: string, email: string) => Promise<number>
+type UserIdLookup = (postgresUrl: string, email: string) => Promise<number>
 
 const psqlUserId: UserIdLookup = async (postgresUrl, email) => {
   // email is one of the two constants above, never input.
@@ -128,7 +128,7 @@ export async function localSignInLink(
  * An HS256 JWT with the claims the backend's magic-link check reads (the
  * shape of frontend/e2e/helpers/jwt.ts createMagicLinkToken).
  */
-export function signHS256(claims: Record<string, unknown>, secret: string): string {
+function signHS256(claims: Record<string, unknown>, secret: string): string {
   const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
   const body = `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode(claims)}`
   return `${body}.${createHmac('sha256', secret).update(body).digest('base64url')}`

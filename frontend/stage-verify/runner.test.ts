@@ -1,18 +1,18 @@
 import type { Page } from '@playwright/test'
 import { describe, expect, it } from 'vitest'
 import { Redactor } from './redact'
-import { poll, runSequence, StepTimeout, withDeadline, type SequenceState } from './runner'
+import { Pacer, poll, runSequence, StepTimeout, withDeadline, type SequenceState } from './runner'
 import { StepListSchema, type Step } from './steps'
 import { resolveTarget } from './targets'
 
 const never = <T>() => new Promise<T>(() => {})
 
-function fakeLocator(count: number, visible = true) {
+function fakeLocator(count: number) {
   const loc = {
     count: async () => count,
     nth: () => loc,
-    isVisible: async () => visible,
     first: () => loc,
+    filter: () => loc,
   }
   return loc
 }
@@ -46,8 +46,24 @@ function stateFor(page: Page, defaultTimeoutMs = 300): SequenceState {
     results: [],
     saved: new Map(),
     defaultTimeoutMs,
+    actionSlackMs: 50,
+    pace: async () => {},
   }
 }
+
+describe('Pacer', () => {
+  it('spaces page loads at least the gap apart, and lets the first one go at once', async () => {
+    let clock = 1_000
+    const pacer = new Pacer(200, () => clock)
+    const started = Date.now()
+    await pacer.wait()
+    expect(Date.now() - started).toBeLessThan(50)
+    clock += 50
+    const second = Date.now()
+    await pacer.wait()
+    expect(Date.now() - second).toBeGreaterThanOrEqual(140)
+  })
+})
 
 const steps = (raw: unknown[]) => StepListSchema.parse(raw) as Step[]
 
@@ -135,6 +151,17 @@ describe('runSequence', () => {
     expect(state.results[0].detail).toMatch(/mask is not installed/)
     expect(shots).toBe(0)
     expect(state.screenshots).toEqual([])
+  })
+
+  it('waits for the pacer before every page load', async () => {
+    const order: string[] = []
+    const page = fakePage({
+      goto: async () => void order.push('goto'),
+      waitForLoadState: async () => {},
+    })
+    const state = { ...stateFor(page), pace: async () => void order.push('pace') }
+    await runSequence(state, steps([{ action: 'goto', path: '/a' }, { action: 'goto', path: '/b' }]))
+    expect(order).toEqual(['pace', 'goto', 'pace', 'goto'])
   })
 
   it('refuses a goto that would leave the target, before any navigation', async () => {

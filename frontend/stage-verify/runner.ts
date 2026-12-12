@@ -4,7 +4,7 @@ import type { Redactor } from './redact'
 import { describeStep, type ExpectStep, type Step, type TargetSpec } from './steps'
 import { resolvePath, type Target } from './targets'
 
-export type StepStatus = 'pass' | 'fail' | 'skipped'
+type StepStatus = 'pass' | 'fail' | 'skipped'
 
 export interface StepResult {
   step: number
@@ -26,12 +26,37 @@ export interface SequenceState {
   results: StepResult[]
   saved: Map<string, number>
   defaultTimeoutMs: number
+  /**
+   * The slack an action gets beyond its own Playwright timeout before the
+   * driver gives up on it; covers calls Playwright cannot time out (evaluate).
+   */
+  actionSlackMs: number
+  /** Resolves when the next page load may start (see Pacer). */
+  pace: () => Promise<void>
 }
 
 const POLL_INTERVAL_MS = 100
-// The slack an action gets beyond its own Playwright timeout before the
-// driver gives up on it; covers calls Playwright cannot time out (evaluate).
-const DEADLINE_SLACK_MS = 2_000
+// Details are cut after redaction, never before.
+const DETAIL_MAX = 300
+
+/**
+ * Spaces page loads at least gapMs apart across a whole command. Stage
+ * rate-limits bursts (its error-report tunnel answered 429 after about eight
+ * loads in a minute), and a check run is not a load test.
+ */
+export class Pacer {
+  private last = 0
+  constructor(
+    private readonly gapMs: number,
+    private readonly now: () => number = Date.now
+  ) {}
+
+  async wait(): Promise<void> {
+    const delay = this.last + this.gapMs - this.now()
+    if (delay > 0) await new Promise(r => setTimeout(r, delay))
+    this.last = this.now()
+  }
+}
 
 export class StepTimeout extends Error {}
 
@@ -44,7 +69,7 @@ export function withDeadline<T>(work: Promise<T>, ms: number, what: string): Pro
   return Promise.race([work, deadline]).finally(() => clearTimeout(timer))
 }
 
-export interface Outcome {
+interface Outcome {
   pass: boolean
   detail: string
 }
@@ -70,7 +95,7 @@ export async function poll(attempt: () => Promise<Outcome>, timeoutMs: number, n
 }
 
 /** Builds a Playwright locator from a target spec. */
-export function locate(page: Page, spec: TargetSpec): Locator {
+function locate(page: Page, spec: TargetSpec): Locator {
   const scope: Page | Locator = spec.within ? locate(page, spec.within) : page
   let loc: Locator
   if (spec.role !== undefined) {
@@ -94,31 +119,21 @@ export function locate(page: Page, spec: TargetSpec): Locator {
   return loc
 }
 
-// A check reads at most this many matches, so a broad selector on a large
-// page cannot stall a poll.
-const MAX_INSPECTED = 50
-
 async function single(loc: Locator, what: string): Promise<Locator> {
   const n = await loc.count()
   if (n !== 1) throw new Error(`${what} matches ${n} elements; it must match exactly one (narrow it or add nth)`)
   return loc
 }
 
-function clip(text: string, max = 200): string {
-  const flat = text.replace(/\s+/g, ' ').trim()
-  return flat.length > max ? flat.slice(0, max) + '...' : flat
-}
-
-/** One attempt at a check. */
-export async function evaluateCheck(state: SequenceState, step: ExpectStep): Promise<Outcome> {
+/** One attempt at a check. Details are raw; runSequence redacts them. */
+async function evaluateCheck(state: SequenceState, step: ExpectStep): Promise<Outcome> {
   const { page } = state
   switch (step.check) {
     case 'visible':
     case 'absent': {
       const loc = locate(page, step.target)
-      const n = Math.min(await loc.count(), MAX_INSPECTED)
-      let visible = 0
-      for (let i = 0; i < n; i++) if (await loc.nth(i).isVisible()) visible++
+      const n = await loc.count()
+      const visible = await loc.filter({ visible: true }).count()
       const pass = step.check === 'visible' ? visible > 0 : visible === 0
       return { pass, detail: `${n} match(es), ${visible} visible` }
     }
@@ -130,12 +145,12 @@ export async function evaluateCheck(state: SequenceState, step: ExpectStep): Pro
           : step.contains !== undefined
             ? actual.includes(step.contains)
             : new RegExp(step.matches!).test(actual)
-      return { pass, detail: `text is "${clip(actual)}"` }
+      return { pass, detail: `text is "${actual}"` }
     }
     case 'attribute': {
       const actual = await (await single(locate(page, step.target), 'the target')).getAttribute(step.name)
       const pass = step.missing ? actual === null : actual !== null && (step.equals !== undefined ? actual === step.equals : new RegExp(step.matches!).test(actual))
-      return { pass, detail: actual === null ? `${step.name} is missing` : `${step.name}="${clip(actual)}"` }
+      return { pass, detail: actual === null ? `${step.name} is missing` : `${step.name}="${actual}"` }
     }
     case 'focused': {
       const loc = locate(page, step.target)
@@ -268,16 +283,18 @@ export async function runSequence(state: SequenceState, steps: readonly Step[]):
     const timeoutMs = ('timeoutMs' in step && step.timeoutMs) || state.defaultTimeoutMs
     if (step.action === 'expect') {
       const outcome = await poll(() => evaluateCheck(state, step), timeoutMs)
-      state.results.push({ step: i + 1, description, status: outcome.pass ? 'pass' : 'fail', detail: state.redactor.text(outcome.detail) })
+      const detail = state.redactor.clip(outcome.detail, DETAIL_MAX)
+      state.results.push({ step: i + 1, description, status: outcome.pass ? 'pass' : 'fail', detail })
       if (!outcome.pass) allPassed = false
       continue
     }
     try {
-      await withDeadline(performAction(state, step, timeoutMs), timeoutMs + DEADLINE_SLACK_MS, describeStep(step))
+      if (step.action === 'goto') await state.pace()
+      await withDeadline(performAction(state, step, timeoutMs), timeoutMs + state.actionSlackMs, describeStep(step))
       state.results.push({ step: i + 1, description, status: 'pass' })
     } catch (err) {
       const message = (err as Error).message.split('\n')[0]
-      state.results.push({ step: i + 1, description, status: 'fail', detail: state.redactor.text(message) })
+      state.results.push({ step: i + 1, description, status: 'fail', detail: state.redactor.clip(message, DETAIL_MAX) })
       allPassed = false
       stopped = true
       // Where the page was when the action failed; best effort, masked like

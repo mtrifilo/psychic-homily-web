@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { sitePathProblem } from './targets'
 
 /**
  * Steps are data. A step list is a JSON array; each step is an object whose
@@ -24,7 +25,7 @@ const ARIA_ROLES = [
   'strong', 'subscript', 'superscript', 'switch', 'tab', 'table', 'tablist', 'tabpanel', 'term', 'textbox',
   'time', 'timer', 'toolbar', 'tooltip', 'tree', 'treegrid', 'treeitem',
 ] as const
-export type AriaRole = (typeof ARIA_ROLES)[number]
+type AriaRole = (typeof ARIA_ROLES)[number]
 
 /** A name for a screenshot or a saved value; it becomes part of a file name. */
 const NameSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,40}$/, 'use lower-case letters, digits and "-"')
@@ -74,7 +75,7 @@ const BASE_KEYS = ['role', 'text', 'textMatches', 'label', 'testId', 'css'] as c
  * `within` scopes to inside another target, `has` keeps only elements that
  * contain one, and `nth` picks one of several matches (0 is the first).
  */
-export const TargetSchema: z.ZodType<TargetSpec> = z.lazy(() =>
+const TargetSchema: z.ZodType<TargetSpec> = z.lazy(() =>
   z
     .strictObject({
       role: z.enum(ARIA_ROLES).optional(),
@@ -108,47 +109,45 @@ export const TargetSchema: z.ZodType<TargetSpec> = z.lazy(() =>
 )
 
 const timeout = { timeoutMs: TimeoutSchema.optional() }
+const expectBase = { action: z.literal('expect'), ...timeout }
 
 const ExpectSchema = z.discriminatedUnion('check', [
-  z.strictObject({ action: z.literal('expect'), check: z.literal('visible'), target: TargetSchema, ...timeout }),
-  z.strictObject({ action: z.literal('expect'), check: z.literal('absent'), target: TargetSchema, ...timeout }),
+  z.strictObject({ ...expectBase, check: z.literal('visible'), target: TargetSchema }),
+  z.strictObject({ ...expectBase, check: z.literal('absent'), target: TargetSchema }),
   z
     .strictObject({
-      action: z.literal('expect'),
+      ...expectBase,
       check: z.literal('text'),
       target: TargetSchema,
       equals: z.string().optional(),
       contains: TextSchema.optional(),
       matches: PatternSchema.optional(),
-      ...timeout,
     })
     .refine(s => [s.equals, s.contains, s.matches].filter(v => v !== undefined).length === 1, {
       message: 'a text check needs exactly one of equals, contains, matches',
     }),
   z
     .strictObject({
-      action: z.literal('expect'),
+      ...expectBase,
       check: z.literal('attribute'),
       target: TargetSchema,
       name: z.string().regex(/^[a-z][a-z0-9-]*$/),
       equals: z.string().optional(),
       matches: PatternSchema.optional(),
       missing: z.literal(true).optional(),
-      ...timeout,
     })
     .refine(s => [s.equals, s.matches, s.missing].filter(v => v !== undefined).length === 1, {
       message: 'an attribute check needs exactly one of equals, matches, missing',
     }),
-  z.strictObject({ action: z.literal('expect'), check: z.literal('focused'), target: TargetSchema, ...timeout }),
+  z.strictObject({ ...expectBase, check: z.literal('focused'), target: TargetSchema }),
   z
     .strictObject({
-      action: z.literal('expect'),
+      ...expectBase,
       check: z.literal('url'),
       path: z.string().startsWith('/').optional(),
       pathMatches: PatternSchema.optional(),
       hash: z.string().optional(),
       hashMatches: PatternSchema.optional(),
-      ...timeout,
     })
     .refine(s => [s.path, s.pathMatches, s.hash, s.hashMatches].some(v => v !== undefined), {
       message: 'a url check needs at least one of path, pathMatches, hash, hashMatches',
@@ -158,13 +157,12 @@ const ExpectSchema = z.discriminatedUnion('check', [
     }),
   z
     .strictObject({
-      action: z.literal('expect'),
+      ...expectBase,
       check: z.literal('count'),
       target: TargetSchema,
       equals: z.number().int().min(0).optional(),
       min: z.number().int().min(0).optional(),
       max: z.number().int().min(0).optional(),
-      ...timeout,
     })
     .refine(s => s.equals !== undefined || s.min !== undefined || s.max !== undefined, {
       message: 'a count check needs equals, min or max',
@@ -174,25 +172,28 @@ const ExpectSchema = z.discriminatedUnion('check', [
     }),
   z
     .strictObject({
-      action: z.literal('expect'),
+      ...expectBase,
       check: z.literal('scroll'),
       equalsSaved: NameSchema.optional(),
       y: z.number().int().min(0).optional(),
       tolerance: z.number().int().min(0).max(200).optional(),
-      ...timeout,
     })
     .refine(s => (s.equalsSaved === undefined) !== (s.y === undefined), {
       message: 'a scroll check needs exactly one of equalsSaved, y',
     }),
 ])
 
-// A site path on the target. "//host" and "/\host" parse to another host;
-// resolvePath refuses them again at run time.
 const SitePathSchema = z
   .string()
-  .startsWith('/')
   .max(500)
-  .refine(p => !p.startsWith('//') && !p.includes('\\'), 'a path must stay on the target: no leading "//" and no backslash')
+  .superRefine((path, ctx) => {
+    const problem = sitePathProblem(path)
+    if (problem) ctx.addIssue({ code: 'custom', message: problem })
+  })
+
+// The driver names these itself (the screenshot after the last step, and the
+// one where an action failed), so a step may not.
+const ScreenshotNameSchema = NameSchema.refine(n => n !== 'end' && !n.startsWith('failed-step-'), 'end and failed-step-N are the driver\'s own screenshot names')
 
 export const StepSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('goto'), path: SitePathSchema, ...timeout }),
@@ -220,7 +221,7 @@ export const StepSchema = z.discriminatedUnion('action', [
     }),
   z.strictObject({ action: z.literal('saveScroll'), as: NameSchema }),
   z.strictObject({ action: z.literal('wait'), ms: z.number().int().min(50).max(10_000) }),
-  z.strictObject({ action: z.literal('screenshot'), name: NameSchema, ...timeout }),
+  z.strictObject({ action: z.literal('screenshot'), name: ScreenshotNameSchema, ...timeout }),
   ExpectSchema,
 ])
 
@@ -230,7 +231,7 @@ export type ExpectStep = Extract<Step, { action: 'expect' }>
 export const StepListSchema = z.array(StepSchema).min(1).max(200)
 
 /** A check that can pass on a page where nothing the author meant is there. */
-export function isNegativeCheck(step: ExpectStep): boolean {
+function isNegativeCheck(step: ExpectStep): boolean {
   if (step.check === 'absent') return true
   if (step.check === 'count') {
     if (step.equals !== undefined) return step.equals === 0
@@ -248,12 +249,11 @@ const RESETS = new Set(['goto', 'back', 'forward'])
  *    never loaded cannot make it pass;
  *  - a scroll check against a saved value needs that value saved earlier;
  *  - screenshot names are unique.
- * `saved` carries names saved by an earlier sequence of the same run.
  */
-export function sequenceProblems(steps: readonly Step[], where: string, saved: ReadonlySet<string> = new Set()): string[] {
+export function sequenceProblems(steps: readonly Step[], where: string): string[] {
   const problems: string[] = []
   const names = new Set<string>()
-  const savedHere = new Set(saved)
+  const savedHere = new Set<string>()
   let positiveSinceReset = false
   steps.forEach((step, i) => {
     const at = `${where} step ${i + 1}`

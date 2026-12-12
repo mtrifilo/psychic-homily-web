@@ -30,10 +30,11 @@ options:
   --headed                  visible browser with WebGL (needed for /atlas)
   --timeout-ms N            per-step timeout (default 10000)
   --deadline-s N            whole-command deadline (default 900)
+  --pace-ms N               minimum gap between page loads (default 1500)
   --backend-dir DIR         checkout backend/ that mints stage links (default this checkout's)
   --worktree DIR            worktree whose dispatch stack is the local target (default this checkout)`
 
-export const OPTIONS = {
+const OPTIONS = {
   target: { type: 'string' },
   role: { type: 'string', multiple: true },
   path: { type: 'string', multiple: true },
@@ -45,10 +46,13 @@ export const OPTIONS = {
   headed: { type: 'boolean', default: false },
   'timeout-ms': { type: 'string', default: '10000' },
   'deadline-s': { type: 'string', default: '900' },
+  'pace-ms': { type: 'string', default: '1500' },
   'backend-dir': { type: 'string' },
   worktree: { type: 'string' },
   help: { type: 'boolean', default: false },
 } as const
+
+type Values = ReturnType<typeof parseArgs<{ options: typeof OPTIONS; allowPositionals: true; strict: true }>>['values']
 
 function listOf<T extends string>(raw: string, allowed: readonly T[], what: string): T[] {
   const items = raw.split(',').map(s => s.trim()).filter(Boolean)
@@ -118,22 +122,18 @@ export function entryPlan(entry: Entry, only: Role[] | null, themes: Theme[], wi
   const chosen = only ?? allowed
   const unknown = chosen.filter(r => !allowed.includes(r))
   if (unknown.length) throw new Refusal(`${entry.name} has no runs for ${unknown.join(', ')}; it covers ${allowed.join(', ')}`)
-  const first = { theme: themes[0], width: widths[0] }
-  const specs: RunSpec[] = []
-  for (const { phase, roles: phaseRoles, steps, everyLayout } of entrySequences(entry)) {
-    for (const role of phaseRoles.filter(r => chosen.includes(r))) {
-      if (everyLayout) specs.push(...matrix(role, phase, steps, themes, widths))
-      else specs.push({ role, phase, steps, ...first })
-    }
-  }
-  return specs
+  return entrySequences(entry).flatMap(({ phase, roles: phaseRoles, steps, everyLayout }) =>
+    phaseRoles
+      .filter(r => chosen.includes(r))
+      .flatMap(role => matrix(role, phase, steps, everyLayout ? themes : themes.slice(0, 1), everyLayout ? widths : widths.slice(0, 1)))
+  )
 }
 
-function plan(command: string, positional: string[], values: Record<string, unknown>, themes: Theme[], widths: ViewportWidth[]): Plan {
+function plan(command: string, positional: string[], values: Values, themes: Theme[], widths: ViewportWidth[]): Plan {
   if (command === 'shoot') {
-    const paths = (values.path as string[] | undefined) ?? []
+    const paths = values.path ?? []
     if (!paths.length) throw new Refusal('shoot needs at least one --path')
-    const specs = roles(values.role as string[]).flatMap(role =>
+    const specs = roles(values.role).flatMap(role =>
       paths.flatMap(path => {
         const parsed = parseStepList([{ action: 'goto', path }], `--path ${path}`)
         if (!parsed.steps) throw new Refusal(parsed.problems.join('\n'))
@@ -143,7 +143,7 @@ function plan(command: string, positional: string[], values: Record<string, unkn
     return { specs, entry: null }
   }
   if (command === 'steps') {
-    const file = values.file as string | undefined
+    const file = values.file
     if (!file) throw new Refusal('steps needs --file with a JSON array of steps')
     let raw: unknown
     try {
@@ -153,7 +153,7 @@ function plan(command: string, positional: string[], values: Record<string, unkn
     }
     const parsed = parseStepList(raw, file)
     if (!parsed.steps) throw new Refusal(parsed.problems.join('\n'))
-    const specs = roles(values.role as string[]).flatMap(role => matrix(role, 'steps', parsed.steps!, themes, widths))
+    const specs = roles(values.role).flatMap(role => matrix(role, 'steps', parsed.steps!, themes, widths))
     return { specs, entry: null }
   }
   // entry
@@ -165,27 +165,30 @@ function plan(command: string, positional: string[], values: Record<string, unkn
     const why = problems.find(p => p.startsWith(name))
     throw new Refusal(why ? `entry ${name} is invalid: ${why}` : `no entry named ${name}; \`list\` shows them`)
   }
-  const only = values.role ? roles(values.role as string[]) : null
+  const only = values.role ? roles(values.role) : null
   return { specs: entryPlan(entry, only, themes, widths), entry }
 }
 
 function summarize(runs: RunFacts[], redactor: Redactor): string {
   const lines: string[] = []
   for (const run of runs) {
-    const failed = run.steps.filter(s => s.status !== 'pass')
     const head = `${run.pass ? 'PASS' : 'FAIL'} ${run.role} ${run.phase} ${run.theme} ${run.viewport}: ${run.steps.length} step(s), ${run.screenshots.length} screenshot(s)`
     lines.push(head + (run.error ? ` (${run.error})` : ''))
-    for (const s of failed) lines.push(`    ${s.status} #${s.step} ${s.description}${s.detail ? ' -> ' + s.detail : ''}`)
+    for (const s of run.steps.filter(s => s.status !== 'pass')) {
+      lines.push(`    ${s.status} #${s.step} ${s.description}${s.detail ? ' -> ' + s.detail : ''}`)
+    }
+    for (const i of run.invariants.filter(i => !i.pass)) lines.push(`    fail invariant: ${i.name}${i.detail ? ' -> ' + i.detail : ''}`)
+    for (const r of run.rateLimited) lines.push(`    note: ${r.url} answered 429 ${r.count} time(s)`)
   }
   return redactor.text(lines.join('\n'))
 }
 
-async function runCommand(command: string, positional: string[], values: Record<string, unknown>, redactor: Redactor): Promise<number> {
+async function runCommand(command: string, positional: string[], values: Values, redactor: Redactor): Promise<number> {
   const bypassSecret = process.env[BYPASS_ENV]
-  const themes = listOf(values.themes as string, ['light', 'dark'] as const, 'themes')
-  const widths = listOf(values.viewports as string, ['1440', '390'] as const, 'viewports').map(Number) as ViewportWidth[]
-  const target = resolveTarget(String(values.target ?? ''), (values.worktree as string | undefined) ?? REPO_ROOT)
-  const outDir = checkOutDir(values.out as string | undefined)
+  const themes = listOf(values.themes, ['light', 'dark'] as const, 'themes')
+  const widths = listOf(values.viewports, ['1440', '390'] as const, 'viewports').map(Number) as ViewportWidth[]
+  const target = resolveTarget(values.target ?? '', values.worktree ?? REPO_ROOT)
+  const outDir = checkOutDir(values.out)
   const { specs, entry } = plan(command, positional, values, themes, widths)
   if (entry?.seed) {
     console.error(`${entry.name} needs seed scenario "${entry.seed}" on ${target.name}; this driver does not seed, so checks may fail until it exists`)
@@ -196,11 +199,12 @@ async function runCommand(command: string, positional: string[], values: Record<
     outDir,
     redactor,
     bypassSecret,
-    minter: goMinter((values['backend-dir'] as string | undefined) ?? join(REPO_ROOT, 'backend'), redactor),
-    headed: Boolean(values.headed),
-    video: Boolean(values.video),
-    stepTimeoutMs: intOption(values['timeout-ms'] as string, 'timeout-ms', 500, 60_000),
-    deadlineMs: intOption(values['deadline-s'] as string, 'deadline-s', 30, 3_600) * 1000,
+    minter: goMinter(values['backend-dir'] ?? join(REPO_ROOT, 'backend'), redactor),
+    headed: values.headed,
+    video: values.video,
+    stepTimeoutMs: intOption(values['timeout-ms'], 'timeout-ms', 500, 60_000),
+    deadlineMs: intOption(values['deadline-s'], 'deadline-s', 30, 3_600) * 1000,
+    paceMs: intOption(values['pace-ms'], 'pace-ms', 0, 10_000),
   })
   const pass = !refused && runs.length > 0 && runs.every(r => r.pass)
   const facts = {

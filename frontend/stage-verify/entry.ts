@@ -30,7 +30,7 @@ const TransitionSchema = z.strictObject({
   steps: StepListSchema,
 })
 
-export const EntrySchema = z.strictObject({
+const EntryShape = z.strictObject({
   name: z.string().regex(NAME_PATTERN, 'use <area>.<feature>, lower case, for example notifications.venue-alert'),
   title: z.string().min(1).max(120),
   roles: z.array(RoleSchema).min(1),
@@ -42,7 +42,12 @@ export const EntrySchema = z.strictObject({
   notes: z.string().max(2000).optional(),
 })
 
-export type Entry = z.infer<typeof EntrySchema>
+export type Entry = z.infer<typeof EntryShape>
+
+/** An entry that parses is valid: the cross-field rules are part of the schema. */
+export const EntrySchema = EntryShape.superRefine((entry, ctx) => {
+  for (const message of entryRules(entry)) ctx.addIssue({ code: 'custom', message })
+})
 
 export interface Sequence {
   phase: string
@@ -62,13 +67,10 @@ export function entrySequences(entry: Entry): Sequence[] {
   return out
 }
 
-/** Rules beyond the schema. An empty list means the entry is valid. */
-export function entryProblems(entry: Entry, fileName?: string): string[] {
+/** The rules no single field can express. */
+function entryRules(entry: Entry): string[] {
   const where = entry.name
   const problems: string[] = []
-  if (fileName !== undefined && fileName !== `${entry.name}.json`) {
-    problems.push(`${where}: the file must be named ${entry.name}.json, not ${fileName}`)
-  }
   if (new Set(entry.roles).size !== entry.roles.length) problems.push(`${where}: roles repeat`)
   if (entry.reach[0].action !== 'goto') problems.push(`${where}: reach must start with a goto`)
   if (!hasPositiveCheck(entry.checks)) problems.push(`${where}: checks need at least one positive expect`)
@@ -89,12 +91,12 @@ export function entryProblems(entry: Entry, fileName?: string): string[] {
   return problems
 }
 
-export interface LoadedEntries {
+interface LoadedEntries {
   entries: Entry[]
   problems: string[]
 }
 
-export const FEATURES_DIR = join(__dirname, 'features')
+const FEATURES_DIR = join(__dirname, 'features')
 
 /** Reads, parses and checks every entry in dir. */
 export function loadEntries(dir: string = FEATURES_DIR): LoadedEntries {
@@ -114,12 +116,13 @@ export function loadEntries(dir: string = FEATURES_DIR): LoadedEntries {
       problems.push(...formatIssues(parsed.error, file))
       continue
     }
-    const found = entryProblems(parsed.data, file)
-    if (found.length) problems.push(...found)
-    else entries.push(parsed.data)
+    if (file !== `${parsed.data.name}.json`) {
+      problems.push(`${file}: the file must be named ${parsed.data.name}.json`)
+      continue
+    }
+    entries.push(parsed.data)
   }
-  const names = entries.map(e => e.name)
-  for (const name of names.filter((n, i) => names.indexOf(n) !== i)) problems.push(`${name}: defined twice`)
+  // Names are unique because each file is named after its entry.
   return { entries, problems }
 }
 

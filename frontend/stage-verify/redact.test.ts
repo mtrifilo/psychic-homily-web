@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { Redactor } from './redact'
+import { installAddressMask } from './mask'
+import { ADDRESS_PATTERN, Redactor } from './redact'
 
 const FAKE_JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjo0fQ.c2lnbmF0dXJlLXZhbHVl'
 
@@ -62,6 +63,20 @@ describe('Redactor', () => {
     expect(out).not.toContain('SECRETVALUE')
     expect(out).not.toContain('code=123')
     expect(out).toContain('tab=settings')
+  })
+
+  it('redacts before it shortens, so a cut never leaves part of an address', () => {
+    const r = new Redactor()
+    const text = `${'x'.repeat(20)} someone+psy-stage-user@example.com`
+    const out = r.clip(text, 30)
+    expect(out).not.toContain('someone')
+    expect(out).toBe(`${'x'.repeat(20)} <address>`)
+    expect(r.clip('a  b\n c', 10)).toBe('a b c')
+    expect(r.clip('abcdefghij', 4)).toBe('abcd...')
+  })
+
+  it('uses the same address pattern as the page mask, which cannot import it', () => {
+    expect(installAddressMask.toString()).toContain(ADDRESS_PATTERN.source)
   })
 
   it('keeps a fragment, which carries no credential and is evidence', () => {

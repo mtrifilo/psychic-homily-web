@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { EntrySchema, entryProblems, entrySequences, loadEntries } from './entry'
+import { EntrySchema, entrySequences, loadEntries } from './entry'
 
 const base = {
   name: 'admin.console',
@@ -13,10 +13,9 @@ const base = {
   checks: [{ action: 'expect', check: 'visible', target: { role: 'heading', name: 'Admin Console' } }],
 }
 
-function problemsOf(raw: unknown, file?: string): string[] {
+function problemsOf(raw: unknown): string[] {
   const parsed = EntrySchema.safeParse(raw)
-  if (!parsed.success) return parsed.error.issues.map(i => i.message)
-  return entryProblems(parsed.data, file)
+  return parsed.success ? [] : parsed.error.issues.map(i => i.message)
 }
 
 describe('the committed feature map', () => {
@@ -39,7 +38,7 @@ describe('the committed feature map', () => {
 
 describe('entry validation', () => {
   it('accepts a minimal entry', () => {
-    expect(problemsOf(base, 'admin.console.json')).toEqual([])
+    expect(problemsOf(base)).toEqual([])
   })
 
   it.each([
@@ -63,12 +62,9 @@ describe('entry validation', () => {
     ],
     ['a refusal that checks only absence', { ...base, refusedFor: [{ roles: ['user'], steps: [...base.reach, { action: 'expect', check: 'absent', target: { text: 'x' } }] }] }],
     ['a transition that checks nothing', { ...base, transitions: [{ name: 'back', steps: [{ action: 'back' }] }] }],
+    ['a screenshot named like the driver\'s own', { ...base, checks: [...base.checks, { action: 'screenshot', name: 'end' }] }],
   ])('rejects %s', (_, raw) => {
     expect(problemsOf(raw).length).toBeGreaterThan(0)
-  })
-
-  it('rejects a file named differently from its entry', () => {
-    expect(problemsOf(base, 'admin.other.json')[0]).toMatch(/must be named admin\.console\.json/)
   })
 
   it('runs reach before checks and before each transition, and refusals alone', () => {
@@ -90,14 +86,16 @@ describe('loadEntries', () => {
   let dir: string
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
-  it('reports invalid JSON, schema errors and duplicates by file', () => {
+  it('reports invalid JSON, schema errors and a misnamed file, by file', () => {
     dir = mkdtempSync(join(tmpdir(), 'entries-'))
     writeFileSync(join(dir, 'admin.console.json'), JSON.stringify(base))
     writeFileSync(join(dir, 'broken.json'), '{')
     writeFileSync(join(dir, 'bad.json'), JSON.stringify({ ...base, name: 'bad' }))
+    writeFileSync(join(dir, 'admin.other.json'), JSON.stringify(base))
     const { entries, problems } = loadEntries(dir)
     expect(entries.map(e => e.name)).toEqual(['admin.console'])
     expect(problems.some(p => p.startsWith('broken.json'))).toBe(true)
     expect(problems.some(p => p.startsWith('bad.json'))).toBe(true)
+    expect(problems).toContain('admin.other.json: the file must be named admin.console.json')
   })
 })

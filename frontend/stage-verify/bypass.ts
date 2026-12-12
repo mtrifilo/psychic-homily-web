@@ -21,7 +21,7 @@ const STAGE_HOST = new URL(STAGE_ORIGIN).hostname
 export type HeaderFetch = (url: string, headers: Record<string, string>) => Promise<number>
 
 /** The slice of a BrowserContext that lists its cookies. */
-export interface CookieJar {
+interface CookieJar {
   cookies(): Promise<{ name: string; domain: string }[]>
 }
 

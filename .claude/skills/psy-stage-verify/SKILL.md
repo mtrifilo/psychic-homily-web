@@ -26,7 +26,7 @@ export VERCEL_PROTECTION_BYPASS="$(zsh -c 'source ~/.zshrc >/dev/null 2>&1; prin
 python3 -c "import os; print(len(os.environ.get('VERCEL_PROTECTION_BYPASS') or ''))"   # 32, never print the value
 ```
 
-For `user` and `admin` the driver mints a sign-in link with `backend/cmd/stage-sign-in-link` (below). That needs the Railway CLI (it resolves to stage from inside the repo) and a `backend/` whose code matches the commit stage runs; pass another checkout's backend with `--backend-dir` if yours does not.
+For `user` and `admin` the driver mints a sign-in link with `backend/cmd/stage-sign-in-link` (below). That needs the Railway CLI, which resolves the stage link from any worktree under the repo root (no `railway link` needed), and a `backend/` whose code matches the commit stage runs; pass another checkout's backend with `--backend-dir` if yours does not.
 
 ## The driver
 
@@ -52,6 +52,7 @@ bun stage-verify/cli.ts list            # entries, roles, seed
 | `--video` | A `.webm` per run. Review it before publishing (Redaction). |
 | `--headed` | Visible browser with WebGL flags; `/atlas` needs it. |
 | `--timeout-ms N` / `--deadline-s N` | Per step (default 10000) and whole command (default 900). |
+| `--pace-ms N` | Minimum gap between page loads across the command (default 1500). Stage rate-limits bursts: its Sentry tunnel `/monitoring` answered 429 after about eight loads in a minute. |
 | `--backend-dir DIR` | The `backend/` that mints stage links (default: this checkout's). |
 | `--worktree DIR` | Whose dispatch stack is the local target (default: this checkout). |
 
@@ -88,7 +89,9 @@ Steps are a JSON array. Each object has an `action`; unknown or misspelt keys ar
 
 A `target` has exactly one base selector: `role` (with optional `name`, `nameMatches`, `exact`), `text`, `textMatches`, `label`, `testId` or `css`. Add `within` (another target to look inside), `has` (keep matches that contain another target) or `nth` (0 is the first). Prefer role and name; `css` is the escape hatch. Patterns are JavaScript regular expressions and may not match the empty string.
 
-Rules that keep a check from passing on nothing: a negative check (`absent`, or a `count` that allows 0) needs a positive check before it on the same page (after the last `goto`, `back` or `forward`); a `scroll` check against a saved value needs the `saveScroll` first; a positive check on a target that matches nothing fails. Every run also ends with built-in checks: the last document answered 2xx, no page request carried the bypass header, and the page never navigated to production. An `end` screenshot is taken after the last step, and a `failed-step-N` screenshot when an action fails.
+Rules that keep a check from passing on nothing: a negative check (`absent`, or a `count` that allows 0) needs a positive check before it on the same page (after the last `goto`, `back` or `forward`); a `scroll` check against a saved value needs the `saveScroll` first; a positive check on a target that matches nothing fails. Every run also ends with invariants, kept apart from the steps in the facts: the last document answered 2xx, no page request carried the bypass header, the page never navigated to production, and the end screenshot was taken. The driver takes an `end` screenshot after the last step and a `failed-step-N` one when an action fails; steps may not use those names.
+
+Bring an element into view before asserting on it when it only behaves on screen: animation loops (a canvas, the graph, the globe) stop when offscreen and read as "not moving". Use `{ "action": "scroll", "target": ... }` first.
 
 ## Feature entries
 
@@ -144,7 +147,8 @@ The `--out` folder holds `facts.json`, the screenshots and any videos. `facts.js
 - `landmarks`: each landmark's role, accessible name, visibility and text (cut at 1500 characters);
 - `consoleErrors`: console errors and uncaught exceptions (headless pages without WebGL log map errors; that is the browser, not the page);
 - `blockedProductionRequests`: production hosts the page tried to reach (aborted);
-- `steps`: every step with `pass`, `fail` or `skipped` and a detail, then the built-in checks;
+- `rateLimited`: host and path of every request answered 429, with a count. A note, not a failure: the run fails on a 429 only when the page's own document got it (the first invariant);
+- `steps`: every step with `pass`, `fail` or `skipped` and a detail; `invariants`: the checks every run gets;
 - `screenshots`, `addressesMasked` (how many address boxes were drawn), `video`, `error`.
 
 Read every screenshot before relying on it: confirm it shows what its name says.
@@ -154,10 +158,10 @@ Read every screenshot before relying on it: confirm it shows what its name says.
 Publish the files on a PUBLISHED GitHub release named `psy-<ticket>-stage-evidence` (never `--draft`: draft asset URLs 404 in PR markdown). `--latest=false` keeps it from being shown as the repository's latest release.
 
 ```bash
-gh release create psy-2674-stage-evidence --latest=false \
-  --title "PSY-2674 stage evidence" --notes "Stage evidence for the PSY-2674 PR (redacted)." \
+gh release create psy-{N}-stage-evidence --latest=false \
+  --title "PSY-{N} stage evidence" --notes "Stage evidence for the PSY-{N} PR (redacted)." \
   /abs/scratchpad/ev-4/*.png /abs/scratchpad/ev-4/facts.json
-curl -sI "https://github.com/<owner>/<repo>/releases/download/psy-2674-stage-evidence/<file>.png" | head -1   # expect 302
+curl -sI "https://github.com/<owner>/<repo>/releases/download/psy-{N}-stage-evidence/<file>.png" | head -1   # expect 302
 ```
 
 Embed `https://github.com/<owner>/<repo>/releases/download/<tag>/<file>` URLs only (not the API URL from `gh release view`). Say in the PR which commit stage was serving. Keep the release after merge; the PR depends on it.
@@ -208,4 +212,4 @@ The command reads stage's signing key and database address from Railway at run t
 
 ## Not here yet
 
-Seeding stage scenarios (the driver only reports `needs seed`), reading stage's emails, filling the feature map beyond the examples, a readable page generated from it, and the post-merge step in the dispatch skills arrive with PSY-2675 to PSY-2677.
+Seeding stage scenarios (the driver only reports `needs seed`), reading stage's emails, filling the feature map beyond the examples, a readable page generated from it, and the post-merge step in the dispatch skills are separate work in the Agent Stage Verification project; check Linear for their state.

@@ -47,6 +47,16 @@ export class Redactor {
     return out
   }
 
+  /**
+   * Redacts, then shortens to max characters with whitespace collapsed. The
+   * order matters: a secret or address cut in half no longer matches a
+   * pattern, so text is never cut before it is redacted.
+   */
+  clip(input: unknown, max: number): string {
+    const flat = this.text(input).replace(/\s+/g, ' ').trim()
+    return flat.length > max ? flat.slice(0, max) + '...' : flat
+  }
+
   private scrubQuery(raw: string): string {
     let parsed: URL
     try {

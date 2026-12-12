@@ -4,13 +4,13 @@
  * covers every email address the page shows, in text or in a form field, with
  * an opaque box, so neither screenshots nor video can carry an address.
  *
- * Boxes are fixed-position and recomputed from the text's client rectangles on
- * every DOM change, scroll, resize and input, in the same frame as the change
- * (a mutation observer callback and scroll events both run before the next
- * paint), and on a 250 ms timer for layout that moves without either. The
- * boxes live in a closed shadow root, so redrawing them does not wake the
- * observer. Screenshots are viewport-sized; fixed boxes would not line up on
- * a full-page capture, which the driver therefore never takes.
+ * Boxes are fixed-position and recomputed from the text's client rectangles
+ * once per frame after any DOM change, scroll, resize or input (an animation
+ * frame callback runs before that frame is painted), and on a 250 ms timer for
+ * layout that moves without any of those. A redraw that would draw the same
+ * boxes writes nothing. The boxes live in a closed shadow root, so redrawing
+ * them does not wake the observer. Screenshots are viewport-sized; fixed boxes
+ * would not line up on a full-page capture, which the driver never takes.
  *
  * window.__stageVerifyMask() redraws synchronously and returns how many boxes
  * it drew; the driver calls it right before each screenshot.
@@ -19,12 +19,14 @@ export function installAddressMask(): void {
   const w = window as unknown as { __stageVerifyMask?: () => number }
   if (w.__stageVerifyMask) return
   const address = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g
-  const single = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/
+  const single = new RegExp(address.source)
   let host: HTMLElement | null = null
   let layer: HTMLElement | null = null
+  let drawn = ''
+  let scheduled = false
 
-  // The host is a child of <html> after <body>, outside the tree React
-  // hydrates, so adding it mid-parse cannot cause a hydration mismatch.
+  // The host sits in <html> after <body>, not inside the body React renders
+  // into.
   const ensureLayer = (): HTMLElement | null => {
     if (host && host.isConnected && layer) return layer
     if (!document.body) return null
@@ -34,6 +36,7 @@ export function installAddressMask(): void {
     const root = host.attachShadow({ mode: 'closed' })
     layer = document.createElement('div')
     root.appendChild(layer)
+    drawn = ''
     document.documentElement.appendChild(host)
     return layer
   }
@@ -63,30 +66,45 @@ export function installAddressMask(): void {
   const paint = (): number => {
     const target = ensureLayer()
     if (!target) return 0
-    const boxes = rects()
+    const styles = rects()
       .filter(r => r.width > 0 && r.height > 0)
-      .map(r => {
-        const box = document.createElement('div')
-        box.style.cssText = `position:fixed;left:${r.left - 3}px;top:${r.top - 3}px;width:${r.width + 6}px;height:${r.height + 6}px;background:#808080;border-radius:2px`
-        return box
-      })
-    target.replaceChildren(...boxes)
-    return boxes.length
+      .map(r => `left:${r.left - 3}px;top:${r.top - 3}px;width:${r.width + 6}px;height:${r.height + 6}px`)
+    const key = styles.join('|')
+    if (key !== drawn) {
+      target.replaceChildren(
+        ...styles.map(style => {
+          const box = document.createElement('div')
+          box.style.cssText = `position:fixed;${style};background:#808080;border-radius:2px`
+          return box
+        })
+      )
+      drawn = key
+    }
+    return styles.length
+  }
+
+  const schedule = () => {
+    if (scheduled) return
+    scheduled = true
+    requestAnimationFrame(() => {
+      scheduled = false
+      paint()
+    })
   }
 
   // Observing from document start covers text parsed before the page's
   // scripts run, not only what React renders later.
   w.__stageVerifyMask = paint
-  new MutationObserver(() => paint()).observe(document, {
+  new MutationObserver(schedule).observe(document, {
     subtree: true,
     childList: true,
     characterData: true,
     attributes: true,
     attributeFilter: ['value', 'class', 'style', 'hidden', 'open'],
   })
-  addEventListener('scroll', () => paint(), { capture: true, passive: true })
-  addEventListener('resize', () => paint())
-  addEventListener('input', () => paint(), true)
+  addEventListener('scroll', schedule, { capture: true, passive: true })
+  addEventListener('resize', schedule)
+  addEventListener('input', schedule, true)
   setInterval(paint, 250)
   paint()
 }

@@ -7,7 +7,7 @@ import { Refusal } from './refusal'
  * Production is refused by construction (no target names it) and again at
  * every navigation (resolvePath) and every request (isProductionHost).
  */
-export type TargetName = 'stage' | 'local'
+type TargetName = 'stage' | 'local'
 
 export interface Target {
   name: TargetName
@@ -22,7 +22,7 @@ export interface Target {
 }
 
 export const STAGE_ORIGIN = 'https://stage.psychichomily.com'
-export const STAGE_API_ORIGIN = 'https://stage.api.psychichomily.com'
+const STAGE_API_ORIGIN = 'https://stage.api.psychichomily.com'
 
 const STAGE_HOSTS = new Set([new URL(STAGE_ORIGIN).hostname, new URL(STAGE_API_ORIGIN).hostname])
 const PRODUCTION_DOMAIN = 'psychichomily.com'
@@ -54,31 +54,18 @@ export function parseDotEnv(text: string): Record<string, string> {
   return out
 }
 
-function loopbackOrigin(raw: string | undefined, what: string): string {
+/** Parses a URL from the stack's .env and refuses it unless it is on localhost. */
+function loopbackUrl(raw: string | undefined, what: string, protocols: readonly string[]): URL {
   let url: URL
   try {
     url = new URL(raw ?? '')
   } catch {
     throw new Refusal(`${what} is missing or not a URL in the dispatch stack's .env`)
   }
-  if (url.protocol !== 'http:' || !LOOPBACK_HOSTS.has(url.hostname)) {
-    throw new Refusal(`${what} must be an http URL on localhost, got host ${url.hostname}`)
+  if (!protocols.includes(url.protocol) || !LOOPBACK_HOSTS.has(url.hostname)) {
+    throw new Refusal(`${what} must be a ${protocols.join(' or ')} URL on localhost, got host ${url.hostname}`)
   }
-  return url.origin
-}
-
-function loopbackPostgres(raw: string | undefined): string | undefined {
-  if (!raw) return undefined
-  let url: URL
-  try {
-    url = new URL(raw)
-  } catch {
-    throw new Refusal("STACK_POSTGRES_URL in the dispatch stack's .env is not a URL")
-  }
-  if (!LOOPBACK_HOSTS.has(url.hostname)) {
-    throw new Refusal(`STACK_POSTGRES_URL must be on localhost, got host ${url.hostname}`)
-  }
-  return raw
+  return url
 }
 
 /**
@@ -99,8 +86,12 @@ export function localTarget(worktree: string, read: (path: string) => string = p
   if (mode !== 'isolated' && mode !== 'shared') {
     throw new Refusal(`the dispatch stack in ${worktree} has mode ${mode ?? 'unknown'}; it needs a frontend (isolated or shared)`)
   }
-  const origin = loopbackOrigin(env.STACK_FRONTEND_URL, 'STACK_FRONTEND_URL')
-  const postgresUrl = mode === 'isolated' ? loopbackPostgres(env.STACK_POSTGRES_URL) : undefined
+  const origin = loopbackUrl(env.STACK_FRONTEND_URL, 'STACK_FRONTEND_URL', ['http:']).origin
+  let postgresUrl: string | undefined
+  if (mode === 'isolated' && env.STACK_POSTGRES_URL) {
+    loopbackUrl(env.STACK_POSTGRES_URL, 'STACK_POSTGRES_URL', ['postgres:', 'postgresql:'])
+    postgresUrl = env.STACK_POSTGRES_URL
+  }
   // A dispatch stack's frontend proxies the API at /api (stack-up.sh sets
   // NEXT_PUBLIC_API_URL to it), so the session cookie and the API share a host.
   return { name: 'local', origin, apiBase: `${origin}/api`, postgresUrl, signInAvailable: postgresUrl !== undefined }
@@ -115,14 +106,24 @@ export function resolveTarget(name: string, worktree: string): Target {
 }
 
 /**
- * Resolves a step's path against the target. A path must be site-relative,
- * and whatever the URL parser makes of it must stay on the target's origin:
- * "//host/x" and "/\host/x" both parse to another host and are refused.
+ * Why a step's path is not a site path, or null. "//host/x" and "/\host/x"
+ * both parse to another host. The step schema and resolvePath apply this one
+ * rule.
+ */
+export function sitePathProblem(path: string): string | null {
+  if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\')) {
+    return `a path must start with a single "/" and contain no backslash, got ${JSON.stringify(path)}`
+  }
+  return null
+}
+
+/**
+ * Resolves a step's path against the target; whatever the URL parser makes of
+ * it must stay on the target's origin.
  */
 export function resolvePath(target: Target, path: string): string {
-  if (!path.startsWith('/') || path.startsWith('//')) {
-    throw new Refusal(`a path must start with a single "/", got ${JSON.stringify(path)}`)
-  }
+  const problem = sitePathProblem(path)
+  if (problem) throw new Refusal(problem)
   const url = new URL(path, target.origin)
   if (url.origin !== target.origin) {
     throw new Refusal(`path ${JSON.stringify(path)} leaves the target origin`)
