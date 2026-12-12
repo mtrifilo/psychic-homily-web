@@ -110,6 +110,9 @@ export interface RigField {
   pxPerCss: number
   /** Field time the arrival chase started, or null when none is running. */
   chaseStart: number | null
+  /** The chase's opening opacity: CHASE_FLOOR from faint cells, 1 over
+   *  cells already lit on screen. */
+  chaseFloor: number
   /** The chase has ended and its closing along strike waits for the strike
    *  gap to open. */
   closingStrikeDue: boolean
@@ -167,6 +170,7 @@ export function createRigField({
     unit: height / RIG_TUNED_BOX_HEIGHT,
     pxPerCss,
     chaseStart: null,
+    chaseFloor: CHASE_FLOOR,
     closingStrikeDue: false,
     nextStrikeAt: Infinity,
     lastStrikeAt: -Infinity,
@@ -192,9 +196,15 @@ export function scheduleNextStrike(field: RigField, tuning: RigTuning): void {
   field.nextStrikeAt = field.time + between(field.random, min, max)
 }
 
-/** Starts the arrival chase now. */
-export function startChase(field: RigField): void {
+/**
+ * Starts the arrival chase now. `faint`: the cells rise from faint, left to
+ * right, for a field that is the first thing its cell shows. `lit`: over
+ * cells already shown at rest, so nothing dims; the chase's heat runs left to
+ * right over them.
+ */
+export function startChase(field: RigField, from: 'faint' | 'lit' = 'faint'): void {
   field.chaseStart = field.time
+  field.chaseFloor = from === 'lit' ? 1 : CHASE_FLOOR
 }
 
 /** Every cell home, still and cold; no bolt, no chase. The resting frame. */
@@ -364,6 +374,7 @@ export function requestRigStrike(field: RigField, tuning: RigTuning, x?: number)
 export function carryRigClock(from: RigField, to: RigField): void {
   to.time = from.time
   to.chaseStart = from.chaseStart
+  to.chaseFloor = from.chaseFloor
   to.closingStrikeDue = from.closingStrikeDue
   to.nextStrikeAt = from.nextStrikeAt
   to.lastStrikeAt = from.lastStrikeAt
@@ -506,7 +517,7 @@ export function lookRigCell(
   if (field.chaseStart !== null) {
     const local =
       (field.time - field.chaseStart - (cell.hx / field.width) * CHASE_STAGGER_MS) / CHASE_FADE_MS
-    opacity = CHASE_FLOOR + (1 - CHASE_FLOOR) * smoothstep(0, 1, local)
+    opacity = field.chaseFloor + (1 - field.chaseFloor) * smoothstep(0, 1, local)
     if (local > 0 && local < 1) heat = Math.max(heat, Math.sin(Math.PI * local) * CHASE_PEAK_HEAT)
   }
   out.x = cell.x

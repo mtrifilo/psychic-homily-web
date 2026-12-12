@@ -227,6 +227,32 @@ describe('rig field arrival and timer', () => {
     expect(originX < 0 || originX > field.width).toBe(true)
   })
 
+  it('runs a chase over lit cells without dimming them, its heat left to right, then strikes', () => {
+    const field = rowField()
+    startChase(field, 'lit')
+    const look = createRigCellLook()
+    const left = field.cells[10]
+    const right = field.cells[90]
+    let leftHotAt: number | null = null
+    let rightHotAt: number | null = null
+    while (field.time < CHASE_MS - 20) {
+      for (const cell of field.cells) {
+        lookRigCell(field, cell, NO_TIMER, false, look)
+        expect(look.opacity).toBe(1)
+      }
+      lookRigCell(field, left, NO_TIMER, false, look)
+      if (leftHotAt === null && look.heat > 0.3) leftHotAt = field.time
+      lookRigCell(field, right, NO_TIMER, false, look)
+      if (rightHotAt === null && look.heat > 0.3) rightHotAt = field.time
+      run(field, 10)
+    }
+    expect(leftHotAt).not.toBeNull()
+    expect(rightHotAt).not.toBeNull()
+    expect(leftHotAt!).toBeLessThan(rightHotAt!)
+    run(field, 40)
+    expect(field.bolts).toHaveLength(1)
+  })
+
   it('strikes on its timer, within the tuned interval', () => {
     const tuning = resolveRigTuning({ strikeIntervalMs: [5000, 10000] })
     const field = createRigField({
@@ -349,6 +375,7 @@ describe('rig field arrival and timer', () => {
     carryRigClock(before, after)
     expect(after.time).toBe(before.time)
     expect(after.chaseStart).toBe(before.chaseStart)
+    expect(after.chaseFloor).toBe(before.chaseFloor)
     const a = createRigCellLook()
     const b = createRigCellLook()
     lookRigCell(before, before.cells[50], NO_TIMER, false, a)
