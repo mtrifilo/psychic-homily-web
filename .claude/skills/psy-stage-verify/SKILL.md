@@ -127,7 +127,7 @@ The feature map is data the driver runs: one file per feature in `frontend/stage
 | `name` | Stable id, `<area>.<feature>`, lower case (`notifications.venue-alert`). The file is `<name>.json`. |
 | `title` | What a person would call the feature. |
 | `roles` | Who sees it. Reach + checks run as each, in every theme and width. |
-| `seed` | The seed scenario it needs on the target (`"venue-alert"`), or `null`. The driver does not seed; it prints `needs seed scenario ...` and records `needsSeed` in the facts. |
+| `seed` | The seed scenario it needs on the target (`"venue-alert"`, `"saved-shows"`), or `null`. The driver does not seed; it prints `needs seed scenario ...` and records `needsSeed` in the facts. Scenarios are written by `backend/cmd/stage-seed` (`go run ./cmd/stage-seed <scenario>` is a dry run; read that command's header before adding `--confirm`, which writes to stage). |
 | `reach` | How a user gets there, as steps; starts with a `goto`. Click through the product where you can instead of jumping to a URL. |
 | `checks` | What must be true once there; at least one positive `expect`. |
 | `transitions` | Optional `[{ "name", "viewport"?, "steps" }]`: navigation to exercise (arrive, leave, Back, arrive again). Each runs after `reach` in a fresh page, once, in the first theme, at its `viewport` (1440 or 390) if it names one, else the first width. Name the width when the steps use chrome shown only there (the desktop Primary navigation, the phone tab bar). |
@@ -242,4 +242,4 @@ The command reads stage's signing key and database address from Railway at run t
 
 ## Not here yet
 
-Seeding stage scenarios (the driver only reports `needs seed`), reading stage's emails, filling the feature map beyond the examples, a readable page generated from it, and the post-merge step in the dispatch skills are separate work in the Agent Stage Verification project; check Linear for their state.
+Reading stage's emails, filling the feature map beyond the examples, a readable page generated from it, and the post-merge step in the dispatch skills are separate work in the Agent Stage Verification project; check Linear for their state. The driver itself never seeds: it only reports `needs seed`.
