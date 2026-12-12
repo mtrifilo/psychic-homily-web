@@ -19,6 +19,7 @@
 
 import {
   Fragment,
+  useContext,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
@@ -32,8 +33,15 @@ import { cn } from '@/lib/utils'
 import { loadedRigEngine, loadRigEngine } from './loadRigEngine'
 import type { RigEngine } from './rigEngine'
 import type { RigField } from './rigField'
-import type { RigSprites } from './rigRender'
-import { resolveRigTuning, RIG_TUNED_BOX_HEIGHT, RIG_TUNING, type RigTuning } from './rigTuning'
+import { RigLabOverridesContext } from './rigLabOverrides'
+import type { RigFrame, RigRenderer, RigRendererKind } from './rigRenderer'
+import {
+  MIN_REST_FRAME_RATE,
+  resolveRigTuning,
+  RIG_TUNED_BOX_HEIGHT,
+  RIG_TUNING,
+  type RigTuning,
+} from './rigTuning'
 import {
   isWordmarkFontReady,
   loadWordmarkFont,
@@ -59,9 +67,14 @@ export interface WordmarkRigHandle {
   /** Fires one strike now, as the timer would. Does nothing while still or
    *  within the strike gap (rigField's MIN_STRIKE_GAP_MS). */
   strikeNow(): void
-  /** Cells in the field and a smoothed draw time per frame, ms. */
-  readStats(): { cells: number; drawMs: number }
+  /** Cells in the field, a smoothed draw time per frame (ms, CPU time of
+   *  the draw call) and the drawing layer in use. */
+  readStats(): { cells: number; drawMs: number; renderer: RigRendererKind | null }
 }
+
+/** `rig`: a frame at the rest rate is drawn this much early rather than a
+ *  display frame late, so timestamp jitter does not halve the rate. */
+const REST_FRAME_SLACK_MS = 2
 
 /** `settle`: length of the arrival intro. At most 1.5 s by design, and far
  *  under WCAG 2.2.2's five seconds, so it needs no pause control. */
@@ -87,7 +100,9 @@ function settleIntroPlayed(): boolean {
   }
 }
 
-function recordSettleIntroPlayed(): void {
+/** Records that this tab has played the `settle` or `rig` intro, so later
+ *  fields in the tab skip it. */
+export function recordSettleIntroPlayed(): void {
   try {
     window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')
   } catch {
@@ -185,12 +200,16 @@ export function ScryingGridWordmark({
    *   that light and knock the cells they pass, then decay. A click or tap
    *   strikes down at that x. The canvas reaches past the box (not past the
    *   viewport) so bolts are not cut off. Runs while on screen in a visible
-   *   tab; `paused` and reduced motion give the static resting frame. Its
-   *   engine (rigEngine.ts) loads on demand. Until it has loaded in the page,
-   *   or if it fails to, the mark shows `rest`'s static frame at the box
-   *   (the same cells, without the rig's dark-mode halo), and a mount that
-   *   showed that frame plays no chase when the engine arrives: the frame
-   *   was its arrival.
+   *   tab, at a lower rate (RigTuning's `restFrameRate`) while only the
+   *   breath moves; `paused` and reduced motion give the static resting
+   *   frame. Drawn with WebGL2, or Canvas 2D where WebGL2 cannot run or its
+   *   context is lost. Its engine (rigEngine.ts) loads on demand. Until it
+   *   has loaded in the page, or if it fails to, the mark shows `rest`'s
+   *   static frame at the box (the same cells, without the rig's dark-mode
+   *   halo). The rig takes over from a frame already on screen (that loading
+   *   frame, or the server's text) without a jump: a chase that is due plays
+   *   over the lit cells, and the halo and the breath rise from nothing over
+   *   `takeoverRiseMs`.
    */
   motion?: 'rest' | 'settle' | 'rig'
   /** `rig` only: the static resting frame, the loop stopped, clicks inert. */
@@ -252,17 +271,22 @@ export function ScryingGridWordmark({
   // without rebuilding the field. Declared before the field's effect, so its
   // first run reads the current values.
   const pausedRef = useRef(paused)
+  // Hero Lab may force a drawing layer, or load the engine its own way.
+  const labOverrides = useContext(RigLabOverridesContext)
+  const labLoadEngine = labOverrides.loadEngine
+  const preferredRenderer = labOverrides.renderer ?? 'webgl2'
   // `rig`: the engine once it has loaded in this page, null until then and in
   // other modes. Read from the loader at render too, so a mount that missed
   // the load (unmounted or hidden while it ran) has the engine when it renders
   // again; the state only makes this mount render when its own load lands.
   const [engineLoaded, setEngineLoaded] = useState<RigEngine | null>(null)
-  const rigEngine = motion === 'rig' ? (engineLoaded ?? loadedRigEngine()) : null
+  const rigEngine =
+    motion === 'rig' ? (engineLoaded ?? (labLoadEngine ? null : loadedRigEngine())) : null
   const wantsRigEngine = motion === 'rig' && rigEngine === null
   useEffect(() => {
     if (!wantsRigEngine) return
     let live = true
-    loadRigEngine().then(
+    ;(labLoadEngine ?? loadRigEngine)().then(
       engine => {
         if (live) setEngineLoaded(engine)
       },
@@ -275,7 +299,14 @@ export function ScryingGridWordmark({
     return () => {
       live = false
     }
-  }, [wantsRigEngine])
+  }, [wantsRigEngine, labLoadEngine])
+  // `rig`: what this mark's canvas last showed, across runs of the field's
+  // effect: nothing yet, a frame the rig did not draw (`other-frame`: the
+  // loading frame, or another motion's), or the rig's own. The rig takes over
+  // from a frame it did not draw without a jump (see begin).
+  const rigShown = useRef<'nothing' | 'other-frame' | 'rig'>('nothing')
+  // `rig`: where a WebGL2 renderer's canvas goes. React renders it empty.
+  const glSlotRef = useRef<HTMLSpanElement>(null)
   const tuningRef = useRef<RigTuning>(RIG_TUNING)
   const rigControl = useRef<
     | (WordmarkRigHandle & {
@@ -297,7 +328,8 @@ export function ScryingGridWordmark({
     rigRef,
     () => ({
       strikeNow: () => rigControl.current?.strikeNow(),
-      readStats: () => rigControl.current?.readStats() ?? { cells: 0, drawMs: 0 },
+      readStats: () =>
+        rigControl.current?.readStats() ?? { cells: 0, drawMs: 0, renderer: null },
     }),
     [],
   )
@@ -364,6 +396,19 @@ export function ScryingGridWordmark({
       queueMicrotask(() => {
         introMayStart.current = false
       })
+    // Lands in a microtask, as introMayStart's changes do, and only from a run
+    // still mounted: a re-run in the same task (StrictMode's double effect
+    // when React runs it with the commit) decides with what the cell had
+    // shown before it, not with a frame drawn by a run torn down before any
+    // paint. A re-run React schedules as a later task sees this run's record.
+    let shownQueued: 'other-frame' | 'rig' | null = null
+    const recordRigShown = (shown: 'other-frame' | 'rig') => {
+      if (shownQueued === shown) return
+      shownQueued = shown
+      queueMicrotask(() => {
+        if (!disposed) rigShown.current = shown
+      })
+    }
     // Pre-rendered grain tile to break gradient banding + add organic texture
     // (the trick behind the Vercel-style glow — noise composited over the pool).
     // Only the pool modes read it.
@@ -391,10 +436,30 @@ export function ScryingGridWordmark({
     // rig state. The field is the particles (its cells extend Particle); the
     // box sits at (rigOffsetX, rigOffsetY) in the larger canvas.
     let field: RigField | null = null
-    let sprites: RigSprites = { halo: null, glow: null }
+    // The drawing layer: WebGL2 on a canvas of its own in the slot when it
+    // can run, else Canvas 2D on `canvas`. A lost WebGL2 context hands over
+    // to Canvas 2D (fallBackToCanvas2D, declared below: the loss arrives as
+    // an event, after this run has finished setting up).
+    const glSlot = glSlotRef.current
+    const canvas2d = { canvas, ctx }
+    let renderer: RigRenderer | null = rig
+      ? rig.createRigRenderer(glSlot ? preferredRenderer : 'canvas2d', canvas2d, () =>
+          fallBackToCanvas2D(),
+        )
+      : null
+    let rigCanvasWidth = 0
+    let rigCanvasHeight = 0
     let rigOffsetX = 0
     let rigOffsetY = 0
     let drawMs = 0
+    // The last stepped frame found the field quiet: only the breath moves.
+    let restQuiet = false
+    // Takeover from a frame on screen that the rig did not draw: its glow and
+    // breath rise from nothing over `takeoverRiseMs` of wall-clock time from
+    // here (null once risen). Wall-clock, so a still rig rises too.
+    let riseStart: number | null = null
+    let riseRaf = 0
+    const rigFrame: RigFrame = { offsetX: 0, offsetY: 0, tuning: RIG_TUNING, still: true, glowLevel: 1 }
     // The chase was started and the first frame has not recorded it yet.
     let chaseUnrecorded = false
     // The next frame must draw even if the field is quiet (a theme flip or
@@ -404,23 +469,45 @@ export function ScryingGridWordmark({
     // for; the box can move without resizing (a sidebar opening).
     let rigRoomFor = { left: NaN, right: NaN, viewportWidth: NaN }
     const rigStill = () => reduced || pausedRef.current
-    const buildSprites = () => {
-      if (rig && field) sprites = rig.buildRigSprites(field, dpr, baseDot, { foreground: fg, primary, isDark })
+    const prepareRenderer = () => {
+      if (renderer && field) {
+        renderer.prepare({ field, dpr, baseDot, palette: { foreground: fg, primary, isDark } })
+      }
+    }
+    const takeoverRise = (now: number) => {
+      if (riseStart === null) return 1
+      const progress = (now - riseStart) / Math.max(1, tuningRef.current.takeoverRiseMs)
+      if (progress < 1) return smoothstep(0, 1, progress)
+      riseStart = null
+      return 1
     }
     const drawRigFrame = (isStatic: boolean) => {
-      if (!rig || !field) return
+      if (!renderer || !field) return
       const started = performance.now()
-      rig.drawRig(ctx, field, {
-        offsetX: rigOffsetX,
-        offsetY: rigOffsetY,
-        dpr,
-        baseDot,
-        palette: { foreground: fg, primary, isDark },
-        sprites,
-        tuning: tuningRef.current,
-        still: isStatic || rigStill(),
-      })
+      const rise = takeoverRise(started)
+      const tuning = tuningRef.current
+      rigFrame.offsetX = rigOffsetX
+      rigFrame.offsetY = rigOffsetY
+      rigFrame.tuning =
+        rise < 1 ? { ...tuning, breathAmplitude: tuning.breathAmplitude * rise } : tuning
+      rigFrame.still = isStatic || rigStill()
+      rigFrame.glowLevel = rise
+      renderer.draw(rigFrame)
+      recordRigShown('rig')
       drawMs = drawMs * 0.9 + (performance.now() - started) * 0.1
+    }
+    // A still rig (paused, reduced motion) runs no loop, so its rise draws on
+    // frames of its own until it ends. A running loop draws the rise itself.
+    const riseTick = () => {
+      riseRaf = 0
+      if (disposed || running || riseStart === null) return
+      draw(0, true)
+      if (takeoverRise(performance.now()) < 1) riseRaf = requestAnimationFrame(riseTick)
+    }
+    const continueRise = () => {
+      if (riseStart !== null && rigStill() && !running && riseRaf === 0) {
+        riseRaf = requestAnimationFrame(riseTick)
+      }
     }
 
     const draw = (time: number, isStatic: boolean) => {
@@ -428,6 +515,7 @@ export function ScryingGridWordmark({
         drawRigFrame(isStatic)
         return
       }
+      recordRigShown('other-frame')
       const w = canvas.width
       const h = canvas.height
       ctx.clearRect(0, 0, w, h)
@@ -629,21 +717,18 @@ export function ScryingGridWordmark({
       if (
         !resample &&
         boxUnchanged &&
-        canvas.width === canvasW &&
-        canvas.height === canvasH &&
+        rigCanvasWidth === canvasW &&
+        rigCanvasHeight === canvasH &&
         rigOffsetX === left &&
         rigOffsetY === top
       ) {
         return 'unchanged'
       }
-      canvas.width = canvasW
-      canvas.height = canvasH
-      canvas.style.left = `${-left / dpr}px`
-      canvas.style.top = `${-top / dpr}px`
-      canvas.style.width = `${canvasW / dpr}px`
-      canvas.style.height = `${canvasH / dpr}px`
+      rigCanvasWidth = canvasW
+      rigCanvasHeight = canvasH
       rigOffsetX = left
       rigOffsetY = top
+      placeRigCanvas()
       // Only the room changed (the box moved in the viewport): the field
       // carries on in the resized canvas.
       if (!resample && boxUnchanged) return 'ready'
@@ -659,8 +744,43 @@ export function ScryingGridWordmark({
       })
       if (previous) engine.carryRigClock(previous, field)
       particles = field.cells
-      buildSprites()
+      prepareRenderer()
       return 'ready'
+    }
+
+    // Sizes and places the renderer's canvas (which clears it). A WebGL2
+    // canvas goes in the slot, and the Canvas 2D canvas, which may hold the
+    // loading frame, empties: the caller draws before the browser paints.
+    const placeRigCanvas = () => {
+      if (!renderer) return
+      const target = renderer.canvas
+      if (target !== canvas) {
+        if (glSlot && target.parentNode !== glSlot) glSlot.append(target)
+        canvas.width = 0
+        canvas.height = 0
+        canvas.style.width = ''
+        canvas.style.height = ''
+        canvas.style.left = ''
+        canvas.style.top = ''
+      }
+      target.width = rigCanvasWidth
+      target.height = rigCanvasHeight
+      target.style.left = `${-rigOffsetX / dpr}px`
+      target.style.top = `${-rigOffsetY / dpr}px`
+      target.style.width = `${rigCanvasWidth / dpr}px`
+      target.style.height = `${rigCanvasHeight / dpr}px`
+    }
+
+    // A lost WebGL2 context: Canvas 2D draws the same field from now on, at
+    // once, so the canvas is never left blank.
+    const fallBackToCanvas2D = () => {
+      if (disposed || !rig || !renderer || renderer.kind === 'canvas2d') return
+      renderer.dispose()
+      renderer = rig.createRigRenderer('canvas2d', canvas2d, () => {})
+      if (rigCanvasWidth === 0) return
+      placeRigCanvas()
+      prepareRenderer()
+      draw(running ? performance.now() : 0, !running)
     }
 
     // settle: every particle home and still, so the static frame is the one
@@ -693,16 +813,32 @@ export function ScryingGridWordmark({
           chaseUnrecorded = false
           recordSettleIntroPlayed()
         }
+        const tuning = tuningRef.current
+        // Only the breath moving: frames at the rest rate. A strike, the
+        // pointer, a change to draw or a takeover rise take the display's.
+        if (
+          restQuiet &&
+          lastFrameAt !== null &&
+          riseStart === null &&
+          !rigDirty &&
+          !pointer.active &&
+          field.bolts.length === 0 &&
+          now - lastFrameAt <
+            1000 / Math.max(MIN_REST_FRAME_RATE, tuning.restFrameRate) - REST_FRAME_SLACK_MS
+        ) {
+          raf = requestAnimationFrame(frame)
+          return
+        }
         // The first frame after a (re)start advances nothing, so a pause is
         // never billed to a strike or the chase.
         const elapsed = lastFrameAt === null ? 0 : now - lastFrameAt
         lastFrameAt = now
         // Resizing the canvas clears it.
         if (rigRoomStale() && rebuild() === 'ready') rigDirty = true
-        const tuning = tuningRef.current
         rig.stepRigField(field, elapsed, tuning, { ...pointer, reach: radius })
+        restQuiet = rig.rigFieldIsQuiet(field)
         // With the breath off, a quiet field would redraw the same frame.
-        if (rigDirty || tuning.breathAmplitude !== 0 || !rig.rigFieldIsQuiet(field)) {
+        if (rigDirty || tuning.breathAmplitude !== 0 || !restQuiet || riseStart !== null) {
           rigDirty = false
           draw(now, false)
         }
@@ -806,19 +942,30 @@ export function ScryingGridWordmark({
       // later) or a field already shown, a rise from faint cells would read
       // as bright, then dim, then bright; that field starts on the resting
       // frame and leaves the session's intro unplayed.
-      // The rig's chase follows the same rule and the same record.
-      const arrivalIntroDue =
-        !reduced && mode === 'instant' && introMayStart.current && !settleIntroPlayed()
-      if (settle && arrivalIntroDue) introElapsed = 0
-      if (rig && field && !rigStill() && arrivalIntroDue) {
-        rig.startChase(field)
-        chaseUnrecorded = true
+      const firstPaint = mode === 'instant' && introMayStart.current
+      if (settle && firstPaint && !reduced && !settleIntroPlayed()) introElapsed = 0
+      // The rig shares the record, but its chase plays once per tab, fresh
+      // loads included: over a frame already on screen that it did not draw
+      // (the loading frame, the server's text), it runs over the lit cells
+      // instead of rising from faint ones. A re-run over its own frame plays
+      // none.
+      const rigOver = rigShown.current
+      if (rig && field && rigOver !== 'rig') {
+        const fresh = firstPaint && rigOver === 'nothing'
+        if (!reduced && !rigStill() && !settleIntroPlayed()) {
+          rig.startChase(field, fresh ? 'faint' : 'lit')
+          chaseUnrecorded = true
+        }
+        // That frame has no halo and no breath: they rise instead of
+        // appearing at once. Light and still, the two frames are the same.
+        if (!fresh && (isDark || !rigStill())) riseStart = performance.now()
       }
       fieldTookCell()
       resume()
       // The first frame now, running or not, so the canvas is never blank
       // when it is shown.
       draw(running ? performance.now() : 0, !running)
+      continueRise()
     }
     // Without a heading, a mount whose face is already loaded samples and
     // draws here, before the browser paints, and hands over at once: on a
@@ -879,7 +1026,7 @@ export function ScryingGridWordmark({
     const applyColors = () => {
       ;({ foreground: fg, primary, isDark } = readWordmarkColors())
       if (rig) {
-        buildSprites()
+        prepareRenderer()
         rigDirty = true
       }
       if (!running && particles.length > 0) draw(0, true)
@@ -912,6 +1059,7 @@ export function ScryingGridWordmark({
               stopLoop()
               rig.restRigField(field)
               draw(0, true)
+              continueRise()
             } else {
               rig.scheduleNextStrike(field, tuningRef.current)
               resume()
@@ -920,7 +1068,11 @@ export function ScryingGridWordmark({
           strikeNow() {
             if (field && !rigStill()) rig.requestRigStrike(field, tuningRef.current)
           },
-          readStats: () => ({ cells: field?.cells.length ?? 0, drawMs }),
+          readStats: () => ({
+            cells: field?.cells.length ?? 0,
+            drawMs,
+            renderer: renderer?.kind ?? null,
+          }),
           retune(previous: RigTuning) {
             const next = tuningRef.current
             rigDirty = true
@@ -939,10 +1091,14 @@ export function ScryingGridWordmark({
       // finds the cell newly appearing.
       away.current = true
       queueMicrotask(() => {
-        if (away.current) introMayStart.current = true
+        if (!away.current) return
+        introMayStart.current = true
+        rigShown.current = 'nothing'
       })
       stopLoop()
       cancelAnimationFrame(resizeRaf)
+      cancelAnimationFrame(riseRaf)
+      renderer?.dispose()
       container.removeEventListener('pointermove', onMove)
       container.removeEventListener('pointerleave', onLeave)
       container.removeEventListener('pointerdown', onMove)
@@ -959,7 +1115,17 @@ export function ScryingGridWordmark({
       ro.disconnect()
       io.disconnect()
     }
-  }, [gapFactor, spotlight, reducedMotion, linesKey, motion, layout, fallbackIsFirstPaint, rigEngine])
+  }, [
+    gapFactor,
+    spotlight,
+    reducedMotion,
+    linesKey,
+    motion,
+    layout,
+    fallbackIsFirstPaint,
+    rigEngine,
+    preferredRenderer,
+  ])
 
   // The text fallback. With `heading` (the hero) it is hidden until needed,
   // so the solid-font wordmark never flashes before the canvas. Without it
@@ -1027,6 +1193,19 @@ export function ScryingGridWordmark({
           enhanced ? 'opacity-100' : 'opacity-0'
         )}
       />
+      {/* rig: the WebGL2 renderer's canvas, placed here by the field's
+          effect; React renders no children in it. */}
+      {motion === 'rig' && (
+        <span
+          ref={glSlotRef}
+          aria-hidden
+          className={cn(
+            'pointer-events-none absolute left-0 top-0',
+            fade,
+            enhanced ? 'opacity-100' : 'opacity-0'
+          )}
+        />
+      )}
       {/* No-JS: the canvas never enhances, so reveal the text fallback. */}
       <noscript>
         <style>{`[data-hero-fallback]{opacity:1!important}`}</style>

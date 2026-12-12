@@ -94,11 +94,16 @@ const FORBIDDEN_ON_ATLAS: ReadonlyArray<readonly [label: string, matches: Matche
   ['the auth settings barrel', id => id === 'features/auth/components/settings/index.ts'],
 ]
 
-/** The wordmark rig's engine: loaded on demand, only where a rig shows. */
+/** The wordmark rig's engine, its drawing layers and their WebGL2 helpers:
+ *  loaded on demand, only where a rig shows. */
 const RIG_ENGINE_MODULES = [
   'features/home/components/scrying-grid/rigEngine.ts',
   'features/home/components/scrying-grid/rigField.ts',
+  'features/home/components/scrying-grid/rigLook.ts',
   'features/home/components/scrying-grid/rigRender.ts',
+  'features/home/components/scrying-grid/rigWebGL2Renderer.ts',
+  'features/home/components/scrying-grid/webgl2GaussianBlur.ts',
+  'features/home/components/scrying-grid/webgl2Program.ts',
 ]
 /** The engine's bolt paths, which the home hero's lightning shares. */
 const BOLT_GEOMETRY = 'features/home/components/scrying-grid/boltGeometry.ts'
