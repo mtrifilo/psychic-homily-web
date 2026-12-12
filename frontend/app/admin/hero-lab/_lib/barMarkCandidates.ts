@@ -9,6 +9,10 @@
 
 import type { RigTuning } from '@/features/home/components/scrying-grid/rigTuning'
 
+/** Where the captions' "research record, section N" points: the nameplate
+ *  motion research, its sources linked there. Agent docs, kept out of git. */
+export const BAR_MARK_RESEARCH_RECORD = 'docs/research/signed-in-nameplate-motion-2026-12/README.md'
+
 /** The phone bar is 56px tall (TopBar's `--topbar-height`) and centres the
  *  30px mark, so its top edge is 13px above the mark: where a down strike
  *  starts. */
@@ -62,7 +66,8 @@ export const BAR_MARK_CANDIDATES: readonly BarMarkCandidate[] = [
     pauseControl: false,
     does:
       'What phones show today: the dots rise from faint over 1.2 s once per tab, then the loop stops on the still frame. A touch lights the dots under the finger; they settle within a second of letting go.',
-    basis: 'Shipped (TopBar, motion "settle"), from the November motion budget.',
+    basis:
+      'Shipped (TopBar, motion "settle"): the signed-in home\'s written motion budget, one intro of at most 1.5 s on arrival, then static (research record, section 1).',
     wcag:
       'No pause control needed. The arrival ends in 1.2 s, inside the five seconds; a touch is the person acting on the mark.',
     cost:
@@ -78,7 +83,7 @@ export const BAR_MARK_CANDIDATES: readonly BarMarkCandidate[] = [
     does:
       'The rig once per tab: the chase runs left to right, one strike runs along the letters, the light decays, then the mark is still and its loop ends. No breath, no timed strikes. A tap during the arrival strikes down there; once still, a tap does nothing.',
     basis:
-      'The example in the ticket (motion only on arrival that ends within five seconds); Andi Watson, "transform the stage for a moment and then return to stillness" (research notes, section 4). The rig\'s arrival is the approved one; using it alone in the bar is speculative.',
+      'WCAG 2.2.2 leaves out motion that ends within five seconds. Andi Watson, lighting designer and the wordmark\'s art direction: "transform the stage for a moment and then return to stillness" (research record, section 4). The rig\'s arrival is the approved one; using it alone in the bar is speculative.',
     wcag:
       'No pause control needed: it starts by itself but ends within five seconds. Visible change ends by 3.7 s (rig simulation at this size, 200 seeds); this sketch ends the loop at 4.8 s.',
     cost:
@@ -92,11 +97,11 @@ export const BAR_MARK_CANDIDATES: readonly BarMarkCandidate[] = [
     stopsAfterArrival: false,
     pauseControl: true,
     does:
-      'The approved nameplate rig at the bar\'s size: the arrival chase, a slow breath at rest, and a strike every 5 to 10 s that lights and knocks the cells it passes. Down strikes start at the bar\'s top edge, 13 px above the mark. A tap strikes down there.',
+      'The approved nameplate rig at 306x30: the arrival chase, a slow breath at rest, and a strike every 5 to 10 s that lights and knocks the cells it passes. Down strikes start at the bar\'s top edge, 13 px above the mark. A tap strikes down there.',
     basis:
-      'The owner-approved nameplate configuration (2026-12-06), unchanged. Running it in a sticky bar is speculative: the research found motion distracts most during a reading task (Bartram, Ware and Calvert 2003).',
+      'The owner-approved nameplate configuration (2026-12-06, research record, section 8), unchanged. Running it in a sticky bar is speculative: motion distracts most during a reading task (Bartram, Ware and Calvert 2003, research record, section 4).',
     wcag:
-      'Pause control needed: it starts by itself, runs for as long as the page is open (a sticky bar never scrolls away, so the loop never stops on its own) and sits beside the page. Sketched here as a 24 px icon button after the mark, which narrows the mark to 270 px at 390.',
+      'Pause control needed: it starts by itself, runs for as long as the page is open (a sticky bar never scrolls away, so the loop never stops on its own) and sits beside the page. Sketched as a 24 px icon button after the mark ("Pause control: in the bar" above), which narrows the mark from 306 to 270 px at 390. Other places it could sit: beside search (the same narrowing), a row under the bar that scrolls away, or Settings only.',
     cost:
       'For the whole visit: main thread 2.8 to 3.5% busy with WebGL2, 9.1 to 10.4% with Canvas 2D (floor 1.9 to 2.3%); browser CPU 14 to 20 points (WebGL2), 22 to 27 (Canvas 2D). Draw 0.03 to 0.12 ms a frame (WebGL2), 0.71 to 0.79 ms (Canvas 2D). 374 cells at 270 px.',
   },
@@ -110,9 +115,9 @@ export const BAR_MARK_CANDIDATES: readonly BarMarkCandidate[] = [
     does:
       'The arrival chase and its strike, then only the slow breath, in place, for as long as the page is open. No timed strikes. A tap strikes down there.',
     basis:
-      'Bartram, Ware and Calvert 2003: change in place distracts least, motion that travels away distracts most. The breath is the approved value; using it without strikes is speculative.',
+      'Bartram, Ware and Calvert 2003: change in place distracts least, motion that travels away distracts most (research record, section 4). The breath is the approved value; using it without strikes is speculative.',
     wcag:
-      'Pause control needed under the safe reading: the breath starts by itself and never ends (research notes, section 7). Sketched in the same place as the whole rig.',
+      'Pause control needed under the safe reading: the breath starts by itself and never ends (research record, section 7). It could sit where the whole rig\'s could.',
     cost:
       'For the whole visit: main thread 2.5 to 2.7% busy with WebGL2, 5.0 to 5.8% with Canvas 2D; browser CPU 9 to 14 points (WebGL2), 0 to 16 (Canvas 2D, the noisiest reading). Draw 0.05 to 0.08 ms a frame (WebGL2), 0.61 to 0.81 ms (Canvas 2D). 374 cells at 270 px.',
   },

@@ -8,12 +8,14 @@
  * scrolling beneath it, because the mark is read that way: sticky, above
  * something being read. Nothing here is mounted outside the lab.
  *
- * A candidate mounts when its mock first comes into view and forgets the
- * tab's played arrival first, so each one shows its own arrival however the
- * page was reached (every settle and rig mark shares that record).
+ * A candidate mounts when its bar first comes into view (a rig candidate once
+ * the rig engine has loaded too), and forgets the tab's played arrival in the
+ * same commit, just before its mark begins. Every settle and rig mark shares
+ * that record, so each candidate shows its own arrival however the page was
+ * reached and whichever candidates mount together.
  */
 
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import Link from 'next/link'
 import { Pause, Play, Search } from 'lucide-react'
 import { useThemeToggle } from '@/components/layout/mode-toggle'
@@ -33,24 +35,26 @@ import {
   ARRIVAL_ONLY_STOP_MS,
   BAR_MARK_CANDIDATES,
   BAR_MARK_COST_METHOD,
+  BAR_MARK_RESEARCH_RECORD,
   type BarMarkCandidate,
   type BarMarkCandidateId,
 } from '../_lib/barMarkCandidates'
 import { LAB_BUTTON_CLASS } from '../_lib/constants'
-import { presetCaption, rigStatsCaption } from '../_lib/markCaptions'
-
-const RENDERERS: { kind: RigRendererKind; label: string }[] = [
-  { kind: 'webgl2', label: 'WebGL2 first' },
-  { kind: 'canvas2d', label: 'Canvas 2D' },
-]
+import { presetCaption, RIG_RENDERER_KINDS, RIG_RENDERER_LABELS, rigStatsCaption } from '../_lib/markCaptions'
 
 /** TopBar's phone rule for the mark: the bar's width less its two 16px
- *  paddings, the 36px search target and a 16px gap. Against the mock's width
- *  (a container), not the viewport's, so it holds in a 390px mock at any
- *  viewport. With the pause control the 24px button and a 12px gap (the
- *  brand cluster's) come out of the mark too. */
+ *  paddings (the bar's `px-4`), the 36px search target (`size-9`) and a 16px
+ *  gap, 84px in all. Against the mock's width (a container), not the
+ *  viewport's, so it holds in a 390px mock at any viewport; the mock has no
+ *  side border and no scrollbar so that container is the full 390. With the
+ *  pause control in the bar, its 24px button (`size-6`) and the cluster's
+ *  12px gap (`gap-3`) come out of the mark too: 120px. */
 const MARK_MAX_WIDTH = 'max-w-[calc(100cqw-5.25rem)]'
 const MARK_MAX_WIDTH_WITH_PAUSE = 'max-w-[calc(100cqw-7.5rem)]'
+
+/** The wordmark's own loop runs only while its box is within this of the
+ *  viewport; arrival-only's stop clock counts the same time. */
+const MARK_RUNS_WITHIN = '120px'
 
 const READING_TEXT = [
   'Scroll this text while the mark runs above it. The bar is sticky on the phone home, so the mark stays in view the whole time something below it is being read.',
@@ -74,6 +78,9 @@ export function BarMarkStudy({
   standalone?: boolean
 }) {
   const [renderer, setRenderer] = useState<RigRendererKind>(initialRenderer)
+  // Off by default so every candidate runs at the bar's 306 px; on, the
+  // candidates that need a pause control draw it in the bar, at 270 px.
+  const [pauseInBar, setPauseInBar] = useState(false)
   const { isDark, toggle: toggleTheme } = useThemeToggle()
   const hydrated = useHydrated()
   // One value for every candidate; only `motion="rig"` marks read it.
@@ -96,7 +103,9 @@ export function BarMarkStudy({
           of the bar at phone width with text to scroll beneath it. Scroll the text while each one
           runs. WCAG 2.2.2 asks for a way to pause, stop or hide moving content that starts
           automatically, lasts more than five seconds and is shown beside other content; content
-          that ends within five seconds is outside it.
+          that ends within five seconds is outside it. &quot;Research record&quot; below is{' '}
+          {BAR_MARK_RESEARCH_RECORD}. Reduced motion here follows the device setting only; the lab&apos;s
+          reduced-motion toggle does not reach this study.
         </p>
         <p className="mt-2 max-w-3xl font-data text-xs leading-relaxed text-muted-foreground">
           {BAR_MARK_COST_METHOD} Each rig candidate also shows its live draw time under its mock, so
@@ -114,20 +123,25 @@ export function BarMarkStudy({
               Open the study on its own page
             </Link>
           )}
-          <div role="group" aria-label="Rig drawn by" className="flex flex-wrap items-center gap-2">
-            <span>Rig drawn by:</span>
-            {RENDERERS.map(option => (
-              <button
-                key={option.kind}
-                type="button"
-                aria-pressed={renderer === option.kind}
-                className={cn(LAB_BUTTON_CLASS, renderer === option.kind && 'border-primary text-link')}
-                onClick={() => setRenderer(option.kind)}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
+          <ToggleGroup
+            label="Rig drawn by"
+            options={RIG_RENDERER_KINDS.map(kind => ({
+              value: kind,
+              // WebGL2 falls back to Canvas 2D where it cannot run.
+              label: kind === 'webgl2' ? `${RIG_RENDERER_LABELS[kind]} first` : RIG_RENDERER_LABELS[kind],
+            }))}
+            value={renderer}
+            onChange={setRenderer}
+          />
+          <ToggleGroup
+            label="Pause control"
+            options={[
+              { value: false, label: 'Not drawn (mark 306)' },
+              { value: true, label: 'In the bar (mark 270)' },
+            ]}
+            value={pauseInBar}
+            onChange={setPauseInBar}
+          />
         </div>
 
         <RigLabOverridesContext.Provider value={labOverrides}>
@@ -135,7 +149,8 @@ export function BarMarkStudy({
             <CandidateMock
               key={candidate.id}
               candidate={candidate}
-              letter={String.fromCharCode(65 + BAR_MARK_CANDIDATES.indexOf(candidate))}
+              label={`A3.${BAR_MARK_CANDIDATES.indexOf(candidate) + 1}`}
+              pauseInBar={pauseInBar}
               first={index === 0}
             />
           ))}
@@ -145,81 +160,114 @@ export function BarMarkStudy({
   )
 }
 
+function ToggleGroup<T extends string | boolean>({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string
+  options: { value: T; label: string }[]
+  value: T
+  onChange: (value: T) => void
+}) {
+  return (
+    <div role="group" aria-label={label} className="flex flex-wrap items-center gap-2">
+      <span>{label}:</span>
+      {options.map(option => (
+        <button
+          key={String(option.value)}
+          type="button"
+          aria-pressed={value === option.value}
+          className={cn(LAB_BUTTON_CLASS, value === option.value && 'border-primary text-link')}
+          onClick={() => onChange(option.value)}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 function CandidateMock({
   candidate,
-  letter,
+  label,
+  pauseInBar,
   first,
 }: {
   candidate: BarMarkCandidate
-  letter: string
+  label: string
+  pauseInBar: boolean
   first: boolean
 }) {
-  const frameRef = useRef<HTMLDivElement>(null)
-  // Mounted from the first time the mock is in view; replay remounts.
-  const mounted = useFirstInView(frameRef)
+  const barRef = useRef<HTMLDivElement>(null)
+  const markRef = useRef<HTMLDivElement>(null)
+  const armed = useArmedOnFirstView(barRef, candidate.motion === 'rig')
   const [run, setRun] = useState(0)
   const [paused, setPaused] = useState(false)
   // arrival-only: a tap while it runs restarts the time to the stop.
   const [taps, setTaps] = useState(0)
   const reducedMotion = useReducedMotion()
   const rigHandle = useRef<WordmarkRigHandle>(null)
-  const markWidthClass = candidate.pauseControl ? MARK_MAX_WIDTH_WITH_PAUSE : MARK_MAX_WIDTH
+  // Under reduced motion nothing moves, so there is nothing to pause.
+  const canPause = candidate.pauseControl && !reducedMotion
+  const pauseDrawnInBar = canPause && pauseInBar
+  const markWidthClass = pauseDrawnInBar ? MARK_MAX_WIDTH_WITH_PAUSE : MARK_MAX_WIDTH
 
-  // arrival-only: still once its arrival, or the last tap, has had
-  // ARRIVAL_ONLY_STOP_MS. The arrival starts when the mounted mark has its
-  // engine (the first rig mount in a page waits for it to load).
   const stopsAfterArrival = candidate.stopsAfterArrival
   useEffect(() => {
-    if (!mounted || !stopsAfterArrival || paused) return
-    let live = true
-    let timer = 0
-    loadRigEngine().then(
-      () => {
-        if (live) timer = window.setTimeout(() => setPaused(true), ARRIVAL_ONLY_STOP_MS)
-      },
-      // A failed load leaves the still frame; there is nothing to stop.
-      () => {},
-    )
-    return () => {
-      live = false
-      window.clearTimeout(timer)
-    }
-  }, [mounted, run, taps, stopsAfterArrival, paused])
+    if (!armed || !stopsAfterArrival || paused) return
+    const mark = markRef.current
+    if (!mark) return
+    return stopAfterRunningFor(mark, ARRIVAL_ONLY_STOP_MS, () => setPaused(true))
+  }, [armed, run, taps, stopsAfterArrival, paused])
 
   const replay = () => {
-    forgetSettleIntroPlayed()
     setPaused(false)
     setRun(count => count + 1)
   }
+  const togglePaused = () => setPaused(value => !value)
 
   return (
     <div className={cn('pt-10', !first && 'mt-6 border-t border-border/60')} data-bar-candidate={candidate.id}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
         <h3 className="font-display text-lg font-bold text-foreground">
-          <span className="mr-2 font-data text-sm text-link">{letter}</span>
+          <span className="mr-2 font-data text-sm text-link">{label}</span>
           {candidate.name}
         </h3>
-        <button type="button" className={LAB_BUTTON_CLASS} onClick={replay}>
-          Replay arrival
-        </button>
+        <div className="flex flex-wrap gap-2">
+          {canPause && !pauseInBar && (
+            // The lab's own pause while the sketched control is not drawn.
+            <button type="button" aria-pressed={paused} className={LAB_BUTTON_CLASS} onClick={togglePaused}>
+              {paused ? 'Play' : 'Pause'}
+            </button>
+          )}
+          <button type="button" className={LAB_BUTTON_CLASS} onClick={replay}>
+            Replay arrival
+          </button>
+        </div>
       </div>
 
       <div className="mt-4 grid gap-6 lg:grid-cols-[390px_minmax(0,1fr)]">
         {/* Full bleed below `sm`, so on a phone the mock is the screen's width,
-            as the real bar is. */}
+            as the real bar is. From `sm` the frame is outlined, not bordered,
+            and its scrollbar hidden, so its inner width stays 390. */}
         <div className="-mx-4 sm:mx-0">
-          <div
-            ref={frameRef}
-            className="relative h-[420px] w-full overflow-x-hidden overflow-y-auto overscroll-contain border-y border-border bg-background [container-type:inline-size] sm:w-[390px] sm:border"
-          >
-            <div className="sticky top-0 z-10 flex h-14 w-full items-center justify-between border-b border-border/50 bg-background/95 px-4 backdrop-blur-sm supports-[backdrop-filter]:bg-background/60">
+          <div className="relative h-[420px] w-full overflow-x-hidden overflow-y-auto overscroll-contain border-y border-border bg-background [container-type:inline-size] [scrollbar-width:none] sm:w-[390px] sm:border-y-0 sm:outline sm:outline-border [&::-webkit-scrollbar]:hidden">
+            <div
+              ref={barRef}
+              className="sticky top-0 z-10 flex h-[var(--topbar-height)] w-full items-center justify-between border-b border-border/50 bg-background/95 px-4 backdrop-blur-sm supports-[backdrop-filter]:bg-background/60"
+            >
               <div className="flex shrink-0 items-center gap-3">
-                {mounted ? (
+                {armed ? (
                   <div
-                    onPointerDown={() => {
+                    ref={markRef}
+                    // A click is what strikes; a touch that becomes a scroll is not a tap.
+                    onClick={() => {
                       if (stopsAfterArrival && !paused) setTaps(count => count + 1)
                     }}
                   >
+                    <ForgetPlayedArrival key={`forget-${run}`} />
                     <ScryingGridWordmark
                       key={`${candidate.id}-${run}`}
                       preset="bar"
@@ -235,12 +283,12 @@ function CandidateMock({
                 ) : (
                   <div aria-hidden className={cn(WORDMARK_PRESETS.bar.boxClassName, markWidthClass)} />
                 )}
-                {candidate.pauseControl && !reducedMotion && (
+                {pauseDrawnInBar && (
                   <button
                     type="button"
                     aria-label={paused ? 'Play animation' : 'Pause animation'}
                     className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-                    onClick={() => setPaused(value => !value)}
+                    onClick={togglePaused}
                   >
                     {paused ? <Play className="size-4" aria-hidden /> : <Pause className="size-4" aria-hidden />}
                   </button>
@@ -261,7 +309,7 @@ function CandidateMock({
               ))}
             </div>
           </div>
-          {mounted && candidate.motion === 'rig' && <RigStatsLine handle={rigHandle} />}
+          {candidate.motion === 'rig' && <RigStatsLine handle={rigHandle} />}
         </div>
 
         <dl className="max-w-xl space-y-3 font-data text-xs leading-relaxed">
@@ -275,20 +323,31 @@ function CandidateMock({
   )
 }
 
+/** Forgets the tab's played arrival in its layout effect. Rendered just before
+ *  a wordmark in the same parent, it runs just before that mark's own layout
+ *  effect decides whether to play its arrival: no frame of another mark can
+ *  record the arrival in between. */
+function ForgetPlayedArrival() {
+  useLayoutEffect(() => {
+    forgetSettleIntroPlayed()
+  }, [])
+  return null
+}
+
 /** The rig's live stats under its mock. Polled into a string held here, so a
  *  tick re-renders only this line, and an unchanged reading (a still mark)
  *  renders nothing: the mock above, whose cost the study measures, never
- *  re-renders for it. */
+ *  re-renders for it. The line keeps its height before the first reading, so
+ *  the captions below it do not jump. */
 function RigStatsLine({ handle }: { handle: RefObject<WordmarkRigHandle | null> }) {
   const [caption, setCaption] = useState<string | null>(null)
   useEffect(() => {
     const timer = window.setInterval(() => setCaption(rigStatsCaption(handle.current?.readStats())), 500)
     return () => window.clearInterval(timer)
   }, [handle])
-  if (!caption) return null
   return (
     <p className="mt-2 px-4 font-data text-xs text-muted-foreground sm:px-0" data-bar-candidate-stats>
-      {caption}
+      {caption ?? ' '}
     </p>
   )
 }
@@ -304,21 +363,65 @@ function CaptionRow({ term, children }: { term: string; children: string }) {
 
 /** True from the first time the element is in the viewport, and kept: a mark
  *  that has arrived stays mounted when its mock scrolls away (its own
- *  observer stops its loop off screen). Forgets the tab's played arrival just
- *  before, so the mark mounted then plays its own. */
-function useFirstInView(ref: RefObject<HTMLElement | null>): boolean {
-  const [seen, setSeen] = useState(false)
+ *  observer stops its loop off screen). With `needsEngine`, true only once the
+ *  rig engine has loaded (or failed to), so a rig mark mounts able to begin at
+ *  once, in the same commit as its ForgetPlayedArrival. */
+function useArmedOnFirstView(ref: RefObject<HTMLElement | null>, needsEngine: boolean): boolean {
+  const [armed, setArmed] = useState(false)
   useEffect(() => {
     const element = ref.current
     if (!element) return
+    let live = true
+    const arm = () => {
+      if (live) setArmed(true)
+    }
     const observer = new IntersectionObserver(([entry]) => {
       if (!entry.isIntersecting) return
       observer.disconnect()
-      forgetSettleIntroPlayed()
-      setSeen(true)
+      if (needsEngine) loadRigEngine().then(arm, arm)
+      else arm()
     })
     observer.observe(element)
-    return () => observer.disconnect()
-  }, [ref])
-  return seen
+    return () => {
+      live = false
+      observer.disconnect()
+    }
+  }, [ref, needsEngine])
+  return armed
+}
+
+/**
+ * Calls `stop` once `element` has been able to run for `ms`: time counted
+ * only while it is within MARK_RUNS_WITHIN of the viewport in a visible tab,
+ * the wordmark's own conditions for running its loop, so a mark that arrived
+ * off screen or in a hidden tab is not stopped before its arrival is seen.
+ * Returns the cleanup.
+ */
+function stopAfterRunningFor(element: Element, ms: number, stop: () => void): () => void {
+  let ranMs = 0
+  let runningSince: number | null = null
+  let inView = false
+  let timer = 0
+  const update = () => {
+    if (runningSince !== null) ranMs += Date.now() - runningSince
+    runningSince = null
+    window.clearTimeout(timer)
+    if (!inView || document.hidden) return
+    runningSince = Date.now()
+    timer = window.setTimeout(stop, Math.max(0, ms - ranMs))
+  }
+  const observer = new IntersectionObserver(
+    entries => {
+      inView = entries[entries.length - 1].isIntersecting
+      update()
+    },
+    { rootMargin: MARK_RUNS_WITHIN },
+  )
+  observer.observe(element)
+  document.addEventListener('visibilitychange', update)
+  return () => {
+    observer.disconnect()
+    document.removeEventListener('visibilitychange', update)
+    window.clearTimeout(timer)
+  }
 }

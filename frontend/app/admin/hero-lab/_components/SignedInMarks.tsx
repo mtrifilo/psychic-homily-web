@@ -32,7 +32,12 @@ import {
 } from '@/features/home/components/scrying-grid/ScryingGridWordmark'
 import { WORDMARK_ONE_LINE } from '@/features/home/components/scrying-grid/wordmarkPresets'
 import { LAB_BUTTON_CLASS } from '../_lib/constants'
-import { presetCaption, rigStatsCaption } from '../_lib/markCaptions'
+import {
+  presetCaption,
+  RIG_RENDERER_KINDS,
+  RIG_RENDERER_LABELS,
+  rigStatsCaption,
+} from '../_lib/markCaptions'
 
 export function SignedInMarks() {
   const [run, setRun] = useState(0)
@@ -132,10 +137,10 @@ const RIG_SIZES = [
   },
 ]
 
-const RIG_RENDERERS: { kind: RigRendererKind; label: string }[] = [
-  { kind: 'webgl2', label: 'WebGL2' },
-  { kind: 'canvas2d', label: 'Canvas 2D' },
-]
+const RIG_RENDERERS: { kind: RigRendererKind; label: string }[] = RIG_RENDERER_KINDS.map(kind => ({
+  kind,
+  label: RIG_RENDERER_LABELS[kind],
+}))
 
 const RIG_BOXES = RIG_SIZES.flatMap(size =>
   RIG_RENDERERS.map(renderer => ({ ...size, renderer })),
