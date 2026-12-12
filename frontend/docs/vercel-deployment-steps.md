@@ -73,7 +73,7 @@ Set these in **Project Settings → Environment Variables**:
 | `NEXT_PUBLIC_OAUTH_BACKEND_URL` | Optional. `https://api.psychichomily.com` |
 | `ANTHROPIC_API_KEY` | Your API key |
 | `INTERNAL_API_SECRET` | Generate a secure secret (>=32 chars) |
-| `PAGE_REFRESH_SECRET` | Optional. A separate secret (>=32 chars, `openssl rand -hex 32`) that authorizes `POST /api/internal/revalidate` and nothing else. Server-only, never `NEXT_PUBLIC_`. Redeploy after changing or removing it. |
+| `PAGE_REFRESH_SECRET` | Optional. A separate secret (>=32 chars, `openssl rand -hex 32`; a shorter value is treated as unset) that authorizes `POST /api/internal/revalidate` and nothing else. Server-only, never `NEXT_PUBLIC_`. Redeploy after changing or removing it. |
 | `SERVER_READ_SECRET` | The Railway backend's current secret as ONE value (>=32 chars, `openssl rand -hex 32`); while the backend holds `new,old`, this holds `new` only. Server-only, never `NEXT_PUBLIC_`. Redeploy after changing it. |
 
 `NEXT_PUBLIC_OAUTH_BACKEND_URL` is the origin the Google sign-in button
@@ -96,8 +96,11 @@ across all three is simply the easiest way to keep them in step).
 `PAGE_REFRESH_SECRET` is the other value the same endpoint accepts, in the same
 `x-internal-secret` header. It authorizes page refreshes only: the Go backend's
 admin bypass never accepts it, so it is the value to give an automated sender
-instead of `INTERNAL_API_SECRET`. Nothing checks its length; generate it as
-above.
+instead of `INTERNAL_API_SECRET`. It must be at least 32 characters, the same
+floor the backend applies to `INTERNAL_API_SECRET`; a value from
+`openssl rand -hex 32` satisfies it. A shorter value is treated as unset: it
+never authorizes a caller, and the endpoint reports that once per server
+instance (naming the variable, never the value).
 
 A caller is accepted when its header matches a variable that is set, so either
 variable alone keeps the endpoint working, and unsetting one does not close it

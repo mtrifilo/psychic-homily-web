@@ -11,8 +11,7 @@ vi.mock('next/cache', () => ({
 const mockRevalidatePath = vi.mocked(revalidatePath)
 
 // Realistic shape: the backend refuses to boot with an INTERNAL_API_SECRET
-// under 32 chars. Nothing checks PAGE_REFRESH_SECRET's length; this one is
-// sized like a generated value.
+// under 32 chars, and a PAGE_REFRESH_SECRET under 32 chars never authorizes.
 const SECRET = 'a'.repeat(40)
 const REFRESH_SECRET = 'r'.repeat(40)
 
@@ -91,6 +90,17 @@ describe('POST /api/internal/revalidate', () => {
 
     expect(response.status).toBe(200)
     expect(mockRevalidatePath).toHaveBeenCalledWith('/shows/a-big-gig')
+  })
+
+  it('refuses a refresh secret under 32 characters', async () => {
+    const tooShort = 'r'.repeat(31)
+    vi.stubEnv('INTERNAL_API_SECRET', '')
+    vi.stubEnv('PAGE_REFRESH_SECRET', tooShort)
+    const response = await post(ONE_SHOW, { secret: tooShort })
+
+    expect(response.status).toBe(401)
+    await expect(response.json()).resolves.toEqual({ error: 'Unauthorized' })
+    expect(mockRevalidatePath).not.toHaveBeenCalled()
   })
 
   it('answers a wrong secret identically whichever secrets are set', async () => {

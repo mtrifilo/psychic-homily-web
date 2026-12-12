@@ -101,15 +101,35 @@ export interface RevalidateResult {
 function acceptedSecrets(): string[] {
   return [
     process.env.INTERNAL_API_SECRET || '',
-    process.env.PAGE_REFRESH_SECRET || '',
+    usableRefreshSecret(process.env.PAGE_REFRESH_SECRET || ''),
   ]
+}
+
+/**
+ * Shortest PAGE_REFRESH_SECRET that authorizes a caller: the same floor the
+ * backend applies to INTERNAL_API_SECRET (`minInternalAPISecretLength` in
+ * backend/internal/config/config.go).
+ */
+export const MIN_PAGE_REFRESH_SECRET_LENGTH = 32
+
+/**
+ * The configured refresh secret, or '' when it is shorter than the floor. A
+ * too-short value is treated as unset, so it never authorizes, and the state
+ * is reported once. Only the configured value is measured, never the caller's.
+ */
+function usableRefreshSecret(configured: string): string {
+  if (configured === '' || configured.length >= MIN_PAGE_REFRESH_SECRET_LENGTH) {
+    return configured
+  }
+  reportShortRefreshSecretOnce()
+  return ''
 }
 
 /**
  * Constant-time check of the caller's secret against every accepted variable.
  *
- * An unset or empty variable never matches, so with none configured the
- * endpoint is inert rather than open.
+ * An unset or empty variable never matches, nor does a PAGE_REFRESH_SECRET
+ * under the floor, so with none usable the endpoint is inert rather than open.
  *
  * Every variable is hashed and compared whether it is set or not, and the loop
  * never stops early, so the time taken does not say which variable matched or
@@ -153,9 +173,29 @@ function reportUnconfiguredOnce(): void {
   )
 }
 
-/** Test seam: reset the once-per-process report latch. */
-export function resetUnconfiguredReportForTest(): void {
+/**
+ * A too-short refresh secret is a static deployment fact too, reported once
+ * per server instance for the same reason. The message names the variable and
+ * the floor, never the value.
+ */
+let reportedShortRefreshSecret = false
+
+function reportShortRefreshSecretOnce(): void {
+  if (reportedShortRefreshSecret) return
+  reportedShortRefreshSecret = true
+  Sentry.captureMessage(
+    `internal-revalidate: PAGE_REFRESH_SECRET is shorter than ${MIN_PAGE_REFRESH_SECRET_LENGTH} characters, treating it as unset`,
+    {
+      level: 'warning',
+      tags: { service: 'isr-revalidation', source: 'internal-revalidate' },
+    }
+  )
+}
+
+/** Test seam: reset the once-per-process report latches. */
+export function resetConfigReportsForTest(): void {
   reportedUnconfigured = false
+  reportedShortRefreshSecret = false
 }
 
 function sha256(value: string): Buffer {

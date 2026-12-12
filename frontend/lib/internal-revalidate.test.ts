@@ -4,9 +4,10 @@ import * as Sentry from '@sentry/nextjs'
 import {
   MAX_BODY_BYTES,
   MAX_ENTITIES_PER_REQUEST,
+  MIN_PAGE_REFRESH_SECRET_LENGTH,
   isAuthorized,
   parseRevalidateBody,
-  resetUnconfiguredReportForTest,
+  resetConfigReportsForTest,
   revalidateEntities,
 } from './internal-revalidate'
 
@@ -18,16 +19,15 @@ const mockRevalidatePath = vi.mocked(revalidatePath)
 const mockCaptureMessage = vi.mocked(Sentry.captureMessage)
 
 // Realistic shape: the backend refuses to boot with an INTERNAL_API_SECRET
-// under 32 chars. Nothing checks PAGE_REFRESH_SECRET's length; this one is
-// sized like a generated value.
+// under 32 chars, and a PAGE_REFRESH_SECRET under 32 chars never authorizes.
 const SECRET = 'a'.repeat(40)
 const REFRESH_SECRET = 'r'.repeat(40)
 
 beforeEach(() => {
   vi.resetAllMocks()
-  // The unconfigured-secret warning is latched at module scope, so it has to
-  // be unlatched per test or only the first one would observe it.
-  resetUnconfiguredReportForTest()
+  // The configuration warnings are latched at module scope, so they have to
+  // be unlatched per test or only the first one would observe them.
+  resetConfigReportsForTest()
   // Start every test with neither secret set, whatever the shell exports.
   vi.stubEnv('INTERNAL_API_SECRET', '')
   vi.stubEnv('PAGE_REFRESH_SECRET', '')
@@ -146,6 +146,74 @@ describe('isAuthorized with PAGE_REFRESH_SECRET', () => {
     expect(isAuthorized('')).toBe(false)
     expect(isAuthorized(null)).toBe(false)
     expect(isAuthorized(undefined)).toBe(false)
+  })
+})
+
+describe('isAuthorized with a PAGE_REFRESH_SECRET under the length floor', () => {
+  const AT_FLOOR = 'f'.repeat(MIN_PAGE_REFRESH_SECRET_LENGTH)
+  const UNDER_FLOOR = 'u'.repeat(MIN_PAGE_REFRESH_SECRET_LENGTH - 1)
+
+  /** Messages sent about a too-short refresh secret. */
+  function shortReports(): string[] {
+    return mockCaptureMessage.mock.calls
+      .map(([message]) => String(message))
+      .filter((message) => message.includes('PAGE_REFRESH_SECRET is shorter'))
+  }
+
+  it('sets the floor at 32 characters', () => {
+    expect(MIN_PAGE_REFRESH_SECRET_LENGTH).toBe(32)
+  })
+
+  it('accepts a value exactly at the floor, without reporting it', () => {
+    vi.stubEnv('PAGE_REFRESH_SECRET', AT_FLOOR)
+    expect(isAuthorized(AT_FLOOR)).toBe(true)
+    expect(mockCaptureMessage).not.toHaveBeenCalled()
+  })
+
+  it('never authorizes a value one character under the floor', () => {
+    vi.stubEnv('PAGE_REFRESH_SECRET', UNDER_FLOOR)
+    expect(isAuthorized(UNDER_FLOOR)).toBe(false)
+  })
+
+  it('leaves a valid INTERNAL_API_SECRET working beside a too-short refresh secret', () => {
+    vi.stubEnv('INTERNAL_API_SECRET', SECRET)
+    vi.stubEnv('PAGE_REFRESH_SECRET', UNDER_FLOOR)
+    expect(isAuthorized(SECRET)).toBe(true)
+    expect(isAuthorized(UNDER_FLOOR)).toBe(false)
+    // INTERNAL_API_SECRET is usable, so the endpoint is configured.
+    expect(mockCaptureMessage).not.toHaveBeenCalledWith(
+      expect.stringContaining('unset, rejecting all callers'),
+      expect.anything()
+    )
+  })
+
+  it('reports once, naming the variable and the floor but never the value', () => {
+    vi.stubEnv('INTERNAL_API_SECRET', SECRET)
+    vi.stubEnv('PAGE_REFRESH_SECRET', UNDER_FLOOR)
+    for (let i = 0; i < 20; i++) isAuthorized(UNDER_FLOOR)
+
+    expect(shortReports()).toEqual([
+      'internal-revalidate: PAGE_REFRESH_SECRET is shorter than 32 characters, treating it as unset',
+    ])
+    for (const [message, context] of mockCaptureMessage.mock.calls) {
+      expect(JSON.stringify([message, context])).not.toContain(UNDER_FLOOR)
+    }
+  })
+
+  it('falls back to the unconfigured report when it leaves no usable secret', () => {
+    vi.stubEnv('PAGE_REFRESH_SECRET', UNDER_FLOOR)
+    expect(isAuthorized(UNDER_FLOOR)).toBe(false)
+    expect(shortReports()).toHaveLength(1)
+    expect(mockCaptureMessage).toHaveBeenCalledWith(
+      expect.stringContaining('INTERNAL_API_SECRET and PAGE_REFRESH_SECRET unset'),
+      expect.objectContaining({ level: 'warning' })
+    )
+  })
+
+  it('does not apply the floor to INTERNAL_API_SECRET', () => {
+    vi.stubEnv('INTERNAL_API_SECRET', UNDER_FLOOR)
+    expect(isAuthorized(UNDER_FLOOR)).toBe(true)
+    expect(shortReports()).toHaveLength(0)
   })
 })
 
