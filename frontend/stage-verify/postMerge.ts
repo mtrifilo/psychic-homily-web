@@ -61,7 +61,7 @@ type Say = (line: string) => void
 
 /** Seeds one scenario with --confirm and returns its confirmed result line. */
 export function seedScenario(shell: Shell, backendDir: string, scenario: string, instance: string): string {
-  if (!SEED_KEYS[scenario]) throw new Error(`${scenario} is not a seed scenario the driver knows`)
+  if (!Object.hasOwn(SEED_KEYS, scenario)) throw new Error(`${scenario} is not a seed scenario the driver knows`)
   const r = shell('go', ['run', './cmd/stage-seed', scenario, '--instance', instance, '--confirm'], { cwd: backendDir, timeoutMs: 600_000 })
   const line = r.stdout.split('\n').find(l => l.startsWith('result '))
   if (r.code !== 0 || !line) throw new Error(`stage-seed ${scenario} --instance ${instance} failed (exit ${r.code}); run it by hand from backend/ to read why`)
@@ -108,8 +108,10 @@ async function waitForStage(pr: MergedPr, repo: string, changed: readonly string
         return wait
       }
     } catch (err) {
-      if (!(err instanceof ShellError) || ++errors >= MAX_POLL_ERRORS) throw err
-      seen = `could not read stage: ${err.message}`
+      // A CLI that fails, or answers with something other than JSON (an
+      // expired login's banner), is a poll error, not a crash.
+      if (!(err instanceof ShellError || err instanceof SyntaxError) || ++errors >= MAX_POLL_ERRORS) throw err
+      seen = `could not read stage: ${(err as Error).message}`
     }
     if (seen !== last) say(`stage: ${seen}`)
     last = seen
@@ -121,7 +123,8 @@ async function waitForStage(pr: MergedPr, repo: string, changed: readonly string
 /**
  * Holds one post-merge run per seed instance: a second run would re-seed the
  * instance's rows under the first one's checks. The lock names its holder's
- * pid, so a lock left by a killed run is taken over.
+ * pid, so a lock left by a run that died is taken over; a lock whose holder
+ * cannot be read, or might be alive, is not.
  */
 function lockInstance(dir: string, instance: string): () => void {
   const path = join(dir, `stage-verify-post-merge-${instance}.lock`)
@@ -131,8 +134,11 @@ function lockInstance(dir: string, instance: string): () => void {
       return () => rmSync(path, { force: true })
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
-      const holder = Number(readFileSync(path, 'utf8'))
-      if (holder !== process.pid && processAlive(holder)) throw new Refusal(`another post-merge run (pid ${holder}) holds seed instance ${instance}; wait for it or use another --instance`)
+      const text = readFileSync(path, 'utf8').trim()
+      const holder = Number(text)
+      if (!/^\d+$/.test(text) || (holder !== process.pid && processAlive(holder))) {
+        throw new Refusal(`another post-merge run (${text ? `pid ${text}` : 'starting'}) holds seed instance ${instance}; wait for it, use another --instance, or remove ${path} if no run is going`)
+      }
       rmSync(path, { force: true })
     }
   }
@@ -144,8 +150,9 @@ function processAlive(pid: number): boolean {
   try {
     process.kill(pid, 0)
     return true
-  } catch {
-    return false
+  } catch (err) {
+    // EPERM: the process exists but belongs to someone else.
+    return (err as NodeJS.ErrnoException).code === 'EPERM'
   }
 }
 
@@ -234,19 +241,18 @@ export async function postMerge(o: PostMergeOptions, d: PostMergeDeps): Promise<
   }
   for (const r of affected.run) say(`entry ${r.entry.name} covers ${r.paths.length} changed path(s)`)
   for (const p of affected.uncovered) say(`no entry covers ${p}`)
+  if (!affected.run.length) {
+    // No comment is written: a comment under the heading counts as evidence
+    // at the promote gate, and nothing here was checked.
+    say('no entry covers this change: check it by hand with shoot or steps, post what you saw under the heading yourself, and add an entry that covers it')
+    return { exit: 1, comment: null }
+  }
 
   const repo = repoSlug(d.shell, d.repoRoot)
   const served = await waitForStage(pr, repo, changed, o, d, say)
   if (!served) {
     say(`stage did not serve ${pr.mergeSha.slice(0, 9)} within ${o.waitMinutes} minute(s); nothing was seeded or run`)
     return { exit: 2, comment: null }
-  }
-
-  if (!affected.run.length) {
-    // No comment is written: a comment under the heading counts as evidence
-    // at the promote gate, and nothing here was checked.
-    say('no entry covers this change: check it by hand with shoot or steps, post what you saw under the heading yourself, and add an entry that covers it')
-    return { exit: 1, comment: null }
   }
 
   mkdirSync(join(o.outDir, 'publish'), { recursive: true })

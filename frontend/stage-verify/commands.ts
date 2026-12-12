@@ -9,7 +9,7 @@
  */
 import { spawn } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { BYPASS_ENV, FIREWALL_CHALLENGE } from './bypass'
@@ -407,7 +407,8 @@ async function postMergeCommand(positional: string[], values: Values): Promise<n
       sleep: ms => new Promise(done => setTimeout(done, ms)),
       now: () => new Date(),
       entryTimeoutMs: 720_000,
-      lockDir: tmpdir(),
+      // Beside the machine's heavy-command lock, so every session sees it.
+      lockDir: join(homedir(), '.claude'),
     }
   )
   return exit

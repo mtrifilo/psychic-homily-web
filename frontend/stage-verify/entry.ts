@@ -131,7 +131,7 @@ function entryRules(entry: Entry): string[] {
   if (new Set(entry.covers).size !== entry.covers.length) problems.push(`${where}: covers repeats a glob`)
   // post-merge passes seed to stage-seed with --confirm, so only a scenario
   // the driver knows may appear here (stage-seed's clean is a command too).
-  if (entry.seed !== null && !SEED_KEYS[entry.seed]) problems.push(`${where}: seed ${entry.seed} is not a scenario the driver knows (${Object.keys(SEED_KEYS).join(', ')})`)
+  if (entry.seed !== null && !Object.hasOwn(SEED_KEYS, entry.seed)) problems.push(`${where}: seed ${entry.seed} is not a scenario the driver knows (${Object.keys(SEED_KEYS).join(', ')})`)
   problems.push(...placeholderProblems(where, entry.seed, stepGroups(entry)))
   const named = [...entry.transitions.map(t => t.viewport), ...entry.refusedFor.map(g => g.viewport)]
   for (const width of named) {
