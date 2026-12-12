@@ -1,0 +1,67 @@
+{
+  "name": "notifications.venue-alert",
+  "title": "A venue alert: the home line opens the inbox at the alert with its show list open",
+  "roles": ["user"],
+  "seed": "venue-alert",
+  "reach": [
+    { "action": "goto", "path": "/" },
+    { "action": "expect", "check": "visible", "target": { "role": "region", "name": "From your library", "exact": true } }
+  ],
+  "checks": [
+    {
+      "action": "expect",
+      "check": "visible",
+      "target": { "css": "a[href^='/notifications#notification-']", "within": { "role": "region", "name": "From your library", "exact": true } }
+    },
+    { "action": "screenshot", "name": "home-line" }
+  ],
+  "transitions": [
+    {
+      "name": "arrive-collapse-back-arrive",
+      "steps": [
+        {
+          "action": "click",
+          "target": { "css": "a[href^='/notifications#notification-']", "nth": 0, "within": { "role": "region", "name": "From your library", "exact": true } }
+        },
+        { "action": "expect", "check": "url", "path": "/notifications", "hashMatches": "^#notification-\\d+$" },
+        { "action": "expect", "check": "focused", "target": { "role": "listitem", "has": { "role": "button", "nameMatches": "^\\[Show " } } },
+        { "action": "expect", "check": "attribute", "target": { "role": "button", "nameMatches": "^\\[Show ", "nth": 0 }, "name": "aria-expanded", "equals": "true" },
+        { "action": "screenshot", "name": "arrival-open" },
+        { "action": "click", "target": { "role": "button", "nameMatches": "^\\[Show ", "nth": 0 } },
+        { "action": "expect", "check": "attribute", "target": { "role": "button", "nameMatches": "^\\[Show ", "nth": 0 }, "name": "aria-expanded", "equals": "false" },
+        { "action": "back" },
+        { "action": "expect", "check": "url", "path": "/" },
+        {
+          "action": "click",
+          "target": { "css": "a[href^='/notifications#notification-']", "nth": 0, "within": { "role": "region", "name": "From your library", "exact": true } }
+        },
+        { "action": "expect", "check": "url", "path": "/notifications", "hashMatches": "^#notification-\\d+$" },
+        { "action": "expect", "check": "focused", "target": { "role": "listitem", "has": { "role": "button", "nameMatches": "^\\[Show " } } },
+        { "action": "expect", "check": "attribute", "target": { "role": "button", "nameMatches": "^\\[Show ", "nth": 0 }, "name": "aria-expanded", "equals": "true" },
+        { "action": "screenshot", "name": "arrival-again" }
+      ]
+    },
+    {
+      "name": "leave-and-back-keeps-state",
+      "steps": [
+        {
+          "action": "click",
+          "target": { "css": "a[href^='/notifications#notification-']", "nth": 0, "within": { "role": "region", "name": "From your library", "exact": true } }
+        },
+        { "action": "expect", "check": "attribute", "target": { "role": "button", "nameMatches": "^\\[Show ", "nth": 0 }, "name": "aria-expanded", "equals": "true" },
+        { "action": "click", "target": { "role": "button", "nameMatches": "^\\[Show ", "nth": 0 } },
+        { "action": "expect", "check": "attribute", "target": { "role": "button", "nameMatches": "^\\[Show ", "nth": 0 }, "name": "aria-expanded", "equals": "false" },
+        { "action": "scroll", "to": "bottom" },
+        { "action": "saveScroll", "as": "inbox" },
+        { "action": "click", "target": { "role": "link", "name": "Shows", "exact": true, "within": { "role": "navigation", "name": "Primary", "exact": true } } },
+        { "action": "expect", "check": "url", "path": "/shows" },
+        { "action": "back" },
+        { "action": "expect", "check": "url", "path": "/notifications" },
+        { "action": "expect", "check": "scroll", "equalsSaved": "inbox", "tolerance": 4 },
+        { "action": "expect", "check": "attribute", "target": { "role": "button", "nameMatches": "^\\[Show ", "nth": 0 }, "name": "aria-expanded", "equals": "false" },
+        { "action": "screenshot", "name": "back-keeps-collapsed" }
+      ]
+    }
+  ],
+  "notes": "Needs an alert with more than five shows, so the row has its [Show ...] control. Written from the inbox and home-line code; it has not run yet, because no seed exists, and its first seeded run may need selector fixes. Transitions run at the first width only, where the Primary navigation is visible."
+}

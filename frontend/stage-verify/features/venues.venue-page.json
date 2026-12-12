@@ -1,0 +1,30 @@
+{
+  "name": "venues.venue-page",
+  "title": "A venue's page",
+  "roles": ["visitor"],
+  "seed": null,
+  "reach": [{ "action": "goto", "path": "/venues/valley-bar-phoenix-az" }],
+  "checks": [
+    { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "Valley Bar", "exact": true } },
+    { "action": "expect", "check": "visible", "target": { "role": "navigation", "name": "Breadcrumb", "exact": true } },
+    { "action": "expect", "check": "visible", "target": { "text": "Upcoming shows", "exact": true } },
+    { "action": "expect", "check": "visible", "target": { "text": "Past shows", "exact": true } },
+    { "action": "expect", "check": "visible", "target": { "role": "button", "nameMatches": "^Follow" } },
+    { "action": "screenshot", "name": "page" }
+  ],
+  "transitions": [
+    {
+      "name": "leave-and-back",
+      "steps": [
+        { "action": "click", "target": { "role": "link", "name": "Venues", "exact": true, "within": { "role": "navigation", "name": "Breadcrumb", "exact": true } } },
+        { "action": "expect", "check": "url", "path": "/venues" },
+        { "action": "back" },
+        { "action": "expect", "check": "url", "path": "/venues/valley-bar-phoenix-az" },
+        { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "Valley Bar", "exact": true } },
+        { "action": "forward" },
+        { "action": "expect", "check": "url", "path": "/venues" }
+      ]
+    }
+  ],
+  "notes": "Valley Bar is a catalogue venue on stage with past shows and no upcoming ones; the Upcoming heading shows either way."
+}
