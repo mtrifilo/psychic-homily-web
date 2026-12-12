@@ -481,7 +481,8 @@ describe("ScryingGridWordmark motion='rig'", () => {
       expect(FAKE_CTX.arc).toHaveBeenCalled()
     })
 
-    it('draws with Canvas 2D when creating the WebGL2 context throws', () => {
+    it('draws with Canvas 2D when creating the WebGL2 context throws, and logs why outside production', () => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
       webgl.create = () => {
         throw new Error('context creation refused')
       }
@@ -489,6 +490,7 @@ describe("ScryingGridWordmark motion='rig'", () => {
       render(<Rig rigRef={handle} />)
       expect(handle.current?.readStats().renderer).toBe('canvas2d')
       expect(FAKE_CTX.arc).toHaveBeenCalled()
+      expect(logged).toHaveBeenCalledWith(expect.objectContaining({ message: 'context creation refused' }))
     })
 
     it('draws with Canvas 2D when a shader fails, logs why outside production, and releases the context it made', () => {
@@ -693,7 +695,9 @@ describe("ScryingGridWordmark motion='rig'", () => {
       expect(halo[halo.length - 1]).toBeCloseTo(0.5, 5)
     })
 
-    it('takes over on WebGL2 in dark: the loading frame goes in the same task, and the halo rises from nothing', async () => {
+    it('takes over on WebGL2 in dark with the chase played: the loading frame goes in the same task, and the halo rises from nothing', async () => {
+      // No chase, so the chase's own halo ramp is not what rises.
+      window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')
       document.documentElement.classList.add('dark')
       const fakes: FakeWebGL2[] = []
       webgl.create = canvas => {

@@ -21,9 +21,9 @@ export interface FakeWebGL2 {
   readonly lost: boolean
   loseContext: ReturnType<typeof vi.fn>
   drawArraysInstanced: ReturnType<typeof vi.fn>
-  /** Uniform names looked up that no shader source given to this context
-   *  declares: a real context returns null for them, and setting one does
-   *  nothing. */
+  /** Uniform names looked up on a program whose attached shaders do not
+   *  declare them: a real context returns null for them, and setting one
+   *  does nothing. */
   undeclaredUniforms: Set<string>
   /** Every `uniform1f` value set, by uniform name, in order. */
   floatUniforms: Map<string, number[]>
@@ -63,7 +63,8 @@ export function createFakeWebGL2(
   }
   const loseContext = vi.fn(lose)
   const drawArraysInstanced = vi.fn()
-  const declaredUniforms = new Set<string>()
+  const shaderUniforms = new Map<object, string[]>()
+  const programUniforms = new Map<object, Set<string>>()
   const undeclaredUniforms = new Set<string>()
   const floatUniforms = new Map<string, number[]>()
   const methods: Record<string, unknown> = {
@@ -84,11 +85,16 @@ export function createFakeWebGL2(
     getProgramParameter: () => shadersCompile,
     getShaderInfoLog: () => 'fake compile error',
     getProgramInfoLog: () => 'fake link error',
-    shaderSource: (_shader: object, source: string) => {
-      for (const match of source.matchAll(/uniform\s+\w+\s+(\w+)/g)) declaredUniforms.add(match[1])
+    shaderSource: (shader: object, source: string) => {
+      shaderUniforms.set(shader, [...source.matchAll(/uniform\s+\w+\s+(\w+)/g)].map(match => match[1]))
     },
-    getUniformLocation: (_program: object, name: string) => {
-      if (declaredUniforms.has(name)) return { name }
+    attachShader: (program: object, shader: object) => {
+      const names = programUniforms.get(program) ?? new Set<string>()
+      for (const name of shaderUniforms.get(shader) ?? []) names.add(name)
+      programUniforms.set(program, names)
+    },
+    getUniformLocation: (program: object, name: string) => {
+      if (programUniforms.get(program)?.has(name)) return { name }
       undeclaredUniforms.add(name)
       return null
     },

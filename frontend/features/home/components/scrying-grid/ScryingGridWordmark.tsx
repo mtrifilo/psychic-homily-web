@@ -397,9 +397,10 @@ export function ScryingGridWordmark({
         introMayStart.current = false
       })
     // Lands in a microtask, as introMayStart's changes do, and only from a run
-    // still mounted: a re-run in the same commit (StrictMode's double effect)
-    // decides with what the cell had shown before it, not with a frame drawn
-    // by a run torn down before any paint.
+    // still mounted: a re-run in the same task (StrictMode's double effect
+    // when React runs it with the commit) decides with what the cell had
+    // shown before it, not with a frame drawn by a run torn down before any
+    // paint. A re-run React schedules as a later task sees this run's record.
     let shownQueued: 'other-frame' | 'rig' | null = null
     const recordRigShown = (shown: 'other-frame' | 'rig') => {
       if (shownQueued === shown) return
