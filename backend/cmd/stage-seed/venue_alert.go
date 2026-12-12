@@ -25,6 +25,9 @@ const (
 	// rotates through; the last artist of the pool is left to saved-shows, so
 	// the two scenarios never bill one artist at one venue on one night.
 	venueAlertArtists = artistPoolSize - 1
+
+	// movedKey is the key of the show that has moved to the annex.
+	movedKey = "moved"
 )
 
 // venueAlert is the test user following the test venue and holding one venue
@@ -105,7 +108,7 @@ func (v *venueAlert) apply(s *seeder) error {
 		specs = append(specs, showSpec{key: "cancelled", eventDate: venueLocalDay(day, 15, s.loc), cancelled: true, venue: main, artist: artists[0]})
 	}
 	if v.moved {
-		specs = append(specs, showSpec{key: "moved", eventDate: venueLocalDay(day, 16, s.loc), venue: annex, artist: artists[0]})
+		specs = append(specs, showSpec{key: movedKey, eventDate: venueLocalDay(day, 16, s.loc), venue: annex, artist: artists[0]})
 	}
 	if v.past {
 		specs = append(specs, showSpec{key: "past", eventDate: venueLocalDay(day, -2, s.loc), venue: main, artist: artists[0]})
@@ -134,7 +137,9 @@ func (v *venueAlert) apply(s *seeder) error {
 	// drops it.
 	var listed []string
 	for _, spec := range specs {
-		if !spec.cancelled && spec.venue == main {
+		// By key, not venue id: in a dry run a new main venue and a new annex
+		// are both id 0.
+		if !spec.cancelled && spec.key != movedKey {
 			listed = append(listed, strconv.FormatInt(ids[spec.key], 10))
 		}
 	}

@@ -43,14 +43,14 @@ func TestParseJob(t *testing.T) {
 	assert.False(t, j.dryRun)
 
 	for name, args := range map[string][]string{
-		"no command":            {},
-		"flag first":            {"--confirm"},
-		"unknown scenario":      {"everything"},
-		"confirm and dry run":   {"venue-alert", "--confirm", "--dry-run"},
-		"all and instance":      {"clean", "--all", "--instance", "b"},
-		"bad instance":          {"venue-alert", "--instance", "B-1"},
-		"long instance":         {"venue-alert", "--instance", "abcdefghi"},
-		"stray argument":        {"venue-alert", "extra"},
+		"no command":             {},
+		"flag first":             {"--confirm"},
+		"unknown scenario":       {"everything"},
+		"confirm and dry run":    {"venue-alert", "--confirm", "--dry-run"},
+		"all and instance":       {"clean", "--all", "--instance", "b"},
+		"bad instance":           {"venue-alert", "--instance", "B-1"},
+		"long instance":          {"venue-alert", "--instance", "abcdefghi"},
+		"stray argument":         {"venue-alert", "extra"},
 		"scenario flag on clean": {"clean", "--shows", "3"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -478,6 +478,7 @@ func TestDryRun_WritesNothing(t *testing.T) {
 	out := mustSeed(t, f.db, "venue-alert", "--cancelled", "--moved", "--past")
 	assert.Contains(t, out, "would create venue")
 	assert.Contains(t, out, "changes planned, none written")
+	assert.Contains(t, out, "should list 12", "11 upcoming and the past show; not the cancelled or the moved one")
 	assert.Equal(t, before, tableCounts(t, f.db))
 
 	mustSeed(t, f.db, "venue-alert", "--confirm")
