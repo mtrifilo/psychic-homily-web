@@ -3071,6 +3071,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/preferences/nameplate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Patch auth preferences nameplate */
+        patch: operations["patch-auth-preferences-nameplate"];
+        trace?: never;
+    };
     "/auth/preferences/scene-digest": {
         parameters: {
             query?: never;
@@ -15454,6 +15471,19 @@ export interface components {
              */
             metro?: string | null;
         };
+        SetNameplatePreferencesRequestBody: {
+            /** @description The signed-in home nameplate animates by itself */
+            nameplate_motion?: boolean;
+            /** @description The pause button shows beside the signed-in home nameplate */
+            nameplate_pause_button?: boolean;
+        };
+        SetNameplatePreferencesResponseBody: {
+            /** @description The signed-in home nameplate animates by itself */
+            nameplate_motion: boolean;
+            /** @description The pause button shows beside the signed-in home nameplate */
+            nameplate_pause_button: boolean;
+            success: boolean;
+        };
         SetPasswordRequestBody: {
             /** @description The account's first password */
             new_password: string;
@@ -16671,6 +16701,10 @@ export interface components {
             home_metro: string | null;
             /** Format: int64 */
             id: number;
+            /** @description The signed-in home nameplate animates by itself. Defaults to true; read an absent preferences object as true. */
+            nameplate_motion: boolean;
+            /** @description The pause button shows beside the signed-in home nameplate. Defaults to true; read an absent preferences object as true. */
+            nameplate_pause_button: boolean;
             notify_on_collection_digest: boolean;
             notify_on_comment_subscription: boolean;
             notify_on_edit_notifications: boolean;
@@ -23837,6 +23871,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AlertPreferencesResponseBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "patch-auth-preferences-nameplate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetNameplatePreferencesRequestBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetNameplatePreferencesResponseBody"];
                 };
             };
             /** @description Error */

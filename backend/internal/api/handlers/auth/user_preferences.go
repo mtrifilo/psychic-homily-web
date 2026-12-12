@@ -312,6 +312,74 @@ func (h *UserPreferencesHandler) DismissFirstSaveHintHandler(ctx context.Context
 	return resp, nil
 }
 
+// ===========================================================================
+// Signed-in home nameplate motion
+// ===========================================================================
+
+// SetNameplatePreferencesRequest is a partial write: each field is an optional
+// pointer so one switch can change without the caller sending the other. The
+// field names match the profile payload's preferences so the client reads and
+// writes one vocabulary.
+type SetNameplatePreferencesRequest struct {
+	Body struct {
+		NameplateMotion      *bool `json:"nameplate_motion,omitempty" required:"false" doc:"The signed-in home nameplate animates by itself"`
+		NameplatePauseButton *bool `json:"nameplate_pause_button,omitempty" required:"false" doc:"The pause button shows beside the signed-in home nameplate"`
+	}
+}
+
+// SetNameplatePreferencesResponse reports both preferences as STORED, so a
+// write of one also tells the client the current value of the other.
+type SetNameplatePreferencesResponse struct {
+	Body struct {
+		Success              bool `json:"success"`
+		NameplateMotion      bool `json:"nameplate_motion" doc:"The signed-in home nameplate animates by itself"`
+		NameplatePauseButton bool `json:"nameplate_pause_button" doc:"The pause button shows beside the signed-in home nameplate"`
+	}
+}
+
+// SetNameplatePreferencesHandler handles PATCH /auth/preferences/nameplate.
+func (h *UserPreferencesHandler) SetNameplatePreferencesHandler(ctx context.Context, req *SetNameplatePreferencesRequest) (*SetNameplatePreferencesResponse, error) {
+	user := middleware.GetUserFromContext(ctx)
+	if user == nil {
+		return nil, huma.Error401Unauthorized("Authentication required")
+	}
+
+	update := authm.NameplatePreferencesUpdate{
+		Motion:      req.Body.NameplateMotion,
+		PauseButton: req.Body.NameplatePauseButton,
+	}
+	// A body that names neither preference is rejected rather than accepted as
+	// a no-op, so a client that mis-serialised its body finds out. Same 422 as
+	// the other partial preference writes.
+	if update.SetsNothing() {
+		return nil, huma.Error422UnprocessableEntity("No nameplate preferences provided")
+	}
+
+	stored, err := h.userService.SetNameplatePreferences(user.ID, update)
+	if err != nil {
+		logger.FromContext(ctx).Error("set_nameplate_preferences_failed",
+			"error", err.Error(),
+			"user_id", user.ID,
+			"request_id", logger.GetRequestID(ctx),
+		)
+		return nil, huma.Error500InternalServerError(
+			fmt.Sprintf("Failed to update nameplate preferences (request_id: %s)", logger.GetRequestID(ctx)),
+		)
+	}
+
+	logger.FromContext(ctx).Info("set_nameplate_preferences_success",
+		"user_id", user.ID,
+		"nameplate_motion", stored.Motion,
+		"nameplate_pause_button", stored.PauseButton,
+	)
+
+	resp := &SetNameplatePreferencesResponse{}
+	resp.Body.Success = true
+	resp.Body.NameplateMotion = stored.Motion
+	resp.Body.NameplatePauseButton = stored.PauseButton
+	return resp, nil
+}
+
 // SetShowRemindersRequest represents the request to toggle show reminders
 type SetShowRemindersRequest struct {
 	Body struct {

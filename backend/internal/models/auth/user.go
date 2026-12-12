@@ -193,6 +193,17 @@ type UserPreferences struct {
 	// in those emails and gated on by the senders' callers.
 	NotifyOnTierNotifications bool `json:"notify_on_tier_notifications" gorm:"column:notify_on_tier_notifications;not null;default:true"`
 	NotifyOnEditNotifications bool `json:"notify_on_edit_notifications" gorm:"column:notify_on_edit_notifications;not null;default:true"`
+
+	// The signed-in home nameplate: whether it animates by itself, and whether
+	// its pause button shows. Independent of each other, both default TRUE.
+	// Write them through UserService.SetNameplatePreferences, which stores
+	// false as false.
+	//
+	// The doc tags carry the read rule into the generated API types: a user
+	// with no preferences row gets no preferences object in the profile (it is
+	// omitempty), so the client must read an absent value as TRUE.
+	NameplateMotion      bool `json:"nameplate_motion" gorm:"column:nameplate_motion;not null;default:true" doc:"The signed-in home nameplate animates by itself. Defaults to true; read an absent preferences object as true."`
+	NameplatePauseButton bool `json:"nameplate_pause_button" gorm:"column:nameplate_pause_button;not null;default:true" doc:"The pause button shows beside the signed-in home nameplate. Defaults to true; read an absent preferences object as true."`
 }
 
 // TableName specifies the table name for UserPreferences

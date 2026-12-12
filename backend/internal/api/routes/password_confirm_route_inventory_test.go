@@ -138,6 +138,7 @@ var authRouteRateLimitScope = map[string]string{
 	"PATCH /auth/preferences/collection-digest":        scopeProtectedNoLimit,
 	"PATCH /auth/preferences/comment-notifications":    scopeProtectedNoLimit,
 	"PATCH /auth/preferences/default-reply-permission": scopeProtectedNoLimit,
+	"PATCH /auth/preferences/nameplate":                scopeProtectedNoLimit,
 	"PATCH /auth/preferences/scene-digest":             scopeProtectedNoLimit,
 	"PATCH /auth/preferences/show-reminders":           scopeProtectedNoLimit,
 	"PATCH /auth/preferences/tier-edit-notifications":  scopeProtectedNoLimit,

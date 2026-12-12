@@ -406,6 +406,12 @@ type UserServiceInterface interface {
 	// called when the hint is first shown, and when it is closed) and returns
 	// the stored time. A repeat call keeps the first time.
 	DismissFirstSaveHint(userID uint) (time.Time, error)
+	// SetNameplatePreferences writes the nameplate preferences the update names,
+	// leaving the other as stored, and returns both as stored. An update that
+	// names neither is an error, unlike SetAccountAlertDefaults' no-op: there is
+	// no stored state to return without a read, and the handler refuses an
+	// empty body before calling, so reaching here with one is a caller defect.
+	SetNameplatePreferences(userID uint, update authm.NameplatePreferencesUpdate) (authm.NameplatePreferences, error)
 	SetShowReminders(userID uint, enabled bool) error
 	// PSY-296: default reply permission applied to new top-level comments.
 	SetDefaultReplyPermission(userID uint, permission string) error
