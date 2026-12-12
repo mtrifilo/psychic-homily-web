@@ -73,6 +73,7 @@ Set these in **Project Settings → Environment Variables**:
 | `NEXT_PUBLIC_OAUTH_BACKEND_URL` | Optional. `https://api.psychichomily.com` |
 | `ANTHROPIC_API_KEY` | Your API key |
 | `INTERNAL_API_SECRET` | Generate a secure secret (>=32 chars) |
+| `PAGE_REFRESH_SECRET` | Optional. A separate secret (>=32 chars, `openssl rand -hex 32`; a shorter value is treated as unset) that authorizes `POST /api/internal/revalidate` and nothing else. Server-only, never `NEXT_PUBLIC_`. Redeploy after changing or removing it. |
 | `SERVER_READ_SECRET` | The Railway backend's current secret as ONE value (>=32 chars, `openssl rand -hex 32`); while the backend holds `new,old`, this holds `new` only. Server-only, never `NEXT_PUBLIC_`. Redeploy after changing it. |
 
 `NEXT_PUBLIC_OAUTH_BACKEND_URL` is the origin the Google sign-in button
@@ -84,14 +85,32 @@ is what `scripts/dispatch/stack-up.sh --mode=isolated` does, so browser
 requests carry the SameSite=Lax `auth_token`), and a full-page OAuth redirect
 does not survive that proxy. See `frontend/lib/api-base.ts`.
 
-`INTERNAL_API_SECRET` gates `POST /api/internal/revalidate`, which out-of-band
-writers (the `ph` ingest CLI) call to refresh ISR pages they changed. The value
+`INTERNAL_API_SECRET` is one of the two secrets that authorize
+`POST /api/internal/revalidate`, which out-of-band writers (the `ph` ingest
+CLI) call to refresh ISR pages they changed. The value
 set here must equal the `PH_INTERNAL_API_SECRET` exported on the host that runs
-`ph` — the endpoint compares the two directly and never talks to the Go
+`ph`. The endpoint compares the two directly and never talks to the Go
 backend, so it does not have to match the backend's copy (sharing one value
-across all three is simply the easiest way to keep them in step). If it is
-unset the endpoint answers 401 to every caller and ingested changes stay cached
-until their revalidate window expires.
+across all three is simply the easiest way to keep them in step).
+
+`PAGE_REFRESH_SECRET` is the other value the same endpoint accepts, in the same
+`x-internal-secret` header. It authorizes page refreshes only: the Go backend's
+admin bypass never accepts it, so it is the value to give an automated sender
+instead of `INTERNAL_API_SECRET`. It must be at least 32 characters, the same
+floor the backend applies to `INTERNAL_API_SECRET`; a value from
+`openssl rand -hex 32` satisfies it. A shorter value is treated as unset: it
+never authorizes a caller, and the endpoint reports that once per server
+instance (naming the variable, never the value).
+
+A caller is accepted when its header matches a variable that is set and usable
+(a `PAGE_REFRESH_SECRET` under 32 characters counts as unset), so either
+variable alone keeps the endpoint working, and unsetting one does not close it
+while the other is set and usable. Unsetting `INTERNAL_API_SECRET` does lock out `ph`
+unless its `PH_INTERNAL_API_SECRET` is switched to the `PAGE_REFRESH_SECRET`
+value; its ingested changes then stay cached until their revalidate window
+expires. With both unset the endpoint answers 401 to every caller. Adding,
+rotating or removing either value takes effect at the next deployment, so
+redeploy after changing one.
 
 `SERVER_READ_SECRET` is sent as `X-Server-Read-Secret` on the server-side
 reads the frontend makes to the Go backend from page renders, the `proxy.ts`
@@ -120,6 +139,7 @@ rate-limit lines.
 | `NEXT_PUBLIC_OAUTH_BACKEND_URL` | Optional, as above. Same value as `NEXT_PUBLIC_API_URL` |
 | `ANTHROPIC_API_KEY` | Your API key |
 | `INTERNAL_API_SECRET` | Same or different secret, but it must be SET, and `ph` must export the matching value when targeting this deployment |
+| `PAGE_REFRESH_SECRET` | Optional, as above. Redeploy after changing or removing it |
 | `SERVER_READ_SECRET` | The stage backend's current secret as ONE value (never the `new,old` pair); without it the exemption is off and server renders share the anonymous public-read buckets. Redeploy after changing it. |
 
 ### 4. Custom Domains (Vercel Dashboard)
