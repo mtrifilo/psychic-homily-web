@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { loadEntries } from './entry'
 import { fakeShell, type FakeRule } from './fakeShell'
+import { STOP_GRACE_MS } from './entryProcess'
 import { postMerge, type PostMergeDeps } from './postMerge'
 import { releaseTag, renderComment, type RunRecord } from './postMergeComment'
 import { STAGE_CHECK_HEADING } from './repo'
@@ -170,21 +171,54 @@ describe('postMerge', () => {
     await expect(postMerge({ ...options, outDir: out }, deps(shell))).rejects.toThrow(/holds seed instance z9/)
   })
 
-  it('ends the wait for a run that ignores the stop, after the grace period', async () => {
+  it('waits out the grace period for a run that ignores the stop, then goes on', async () => {
     vi.useFakeTimers()
     try {
       const shell = fakeShell(rules({ changed: ['frontend/features/venues/alertDay.ts'] }))
       const d = { ...deps(shell), entryTimeoutMs: 1_000 }
       const runEntry = d.runEntry
-      d.runEntry = async (name, dir, seed, signal) => (name === 'venues.alert-arrival' ? new Promise<number>(() => {}) : runEntry(name, dir, seed, signal))
-      const done = postMerge({ ...options, outDir: out }, d)
-      await vi.advanceTimersByTimeAsync(1_000 + 30_000)
+      let stopped = false
+      d.runEntry = async (name, dir, seed, signal) => {
+        if (name !== 'venues.alert-arrival') return runEntry(name, dir, seed, signal)
+        signal.addEventListener('abort', () => void (stopped = true))
+        return new Promise<number>(() => {})
+      }
+      let settled = false
+      const done = postMerge({ ...options, outDir: out }, d).finally(() => void (settled = true))
+      // At the timeout the run is told to stop, but the wait is not over: a
+      // stopped run gets the grace period to record its runs and exit.
+      await vi.advanceTimersByTimeAsync(1_000 + 10)
+      expect(stopped).toBe(true)
+      expect(settled).toBe(false)
+      expect(ran).toEqual([])
+      await vi.advanceTimersByTimeAsync(STOP_GRACE_MS)
+      expect(settled).toBe(false)
+      expect(ran).toEqual([])
+      await vi.advanceTimersByTimeAsync(10_000)
       const r = await done
       expect(r.exit).toBe(1)
       expect(ran.map(x => x.name)).toEqual(['venues.venue-page'])
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('counts a half-written facts file as no runs instead of ending the whole check', async () => {
+    const shell = fakeShell(rules({ changed: ['frontend/features/venues/alertDay.ts'] }))
+    const d = deps(shell)
+    const runEntry = d.runEntry
+    d.runEntry = async (name, dir, seed, signal) => {
+      if (name !== 'venues.alert-arrival') return runEntry(name, dir, seed, signal)
+      ran.push({ name, seed })
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'facts.json'), '{"runs": [{"role": "vis')
+      return 143
+    }
+    const r = await postMerge({ ...options, outDir: out }, d)
+    expect(r.exit).toBe(1)
+    expect(r.comment).toContain('Result: **FAIL**')
+    expect(ran.map(x => x.name)).toEqual(['venues.alert-arrival', 'venues.venue-page'])
+    expect(logs.some(l => l.includes('counted as no runs'))).toBe(true)
   })
 
   it('refuses while another live run holds the instance', async () => {

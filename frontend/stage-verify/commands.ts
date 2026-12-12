@@ -7,14 +7,14 @@
  *    firewall;
  *  3 the driver itself crashed.
  */
-import { spawn } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { BYPASS_ENV, FIREWALL_CHALLENGE } from './bypass'
 import { affectedEntries } from './coverage'
 import { entryRoles, entrySequences, loadEntries, needsSeedValues, withSeedValues, type Entry } from './entry'
+import { runEntryProcess } from './entryProcess'
 import { FEATURE_MAP_PATH, renderFeatureMap } from './featureMap'
 import { postMerge } from './postMerge'
 import { promoteGate, renderGate } from './promoteGate'
@@ -268,7 +268,10 @@ async function runCommand(command: string, positional: string[], values: Values,
     }
     // A last pass over the whole file: anything that slipped past the
     // per-field redaction is caught here.
-    writeFileSync(join(outDir, 'facts.json'), redactor.text(JSON.stringify(facts, null, 2)) + '\n', { mode: 0o600 })
+    // Written beside and renamed into place, so a reader (post-merge) never
+    // sees a half-written file when this process is stopped mid-write.
+    writeFileSync(join(outDir, 'facts.json.partial'), redactor.text(JSON.stringify(facts, null, 2)) + '\n', { mode: 0o600 })
+    renameSync(join(outDir, 'facts.json.partial'), join(outDir, 'facts.json'))
   }
   const onSignal = (signal: NodeJS.Signals) => {
     writeFacts(latest, false, { pass: false, firewallChallenged: false })
@@ -402,7 +405,11 @@ async function postMergeCommand(positional: string[], values: Values): Promise<n
       shell: realShell,
       repoRoot: REPO_ROOT,
       backendDir,
-      runEntry: (name, dir, seed, signal) => runEntryProcess(['entry', name, '--target', 'stage', '--out', dir, '--backend-dir', backendDir, ...(seed ? ['--seed-result', seed] : [])], signal),
+      runEntry: (name, dir, seed, signal) =>
+        runEntryProcess(process.execPath, [join(__dirname, 'cli.ts'), 'entry', name, '--target', 'stage', '--out', dir, '--backend-dir', backendDir, ...(seed ? ['--seed-result', seed] : [])], {
+          cwd: join(REPO_ROOT, 'frontend'),
+          signal,
+        }),
       log: line => console.log(line),
       sleep: ms => new Promise(done => setTimeout(done, ms)),
       now: () => new Date(),
@@ -412,19 +419,6 @@ async function postMergeCommand(positional: string[], values: Values): Promise<n
     }
   )
   return exit
-}
-
-/**
- * Runs one driver command in its own process, so each entry gets a fresh
- * runtime and browser, and a run that hangs can be killed. Its output, which
- * that process has already redacted, goes straight to this one's.
- */
-function runEntryProcess(args: string[], signal: AbortSignal): Promise<number> {
-  return new Promise(done => {
-    const child = spawn(process.execPath, [join(__dirname, 'cli.ts'), ...args], { cwd: join(REPO_ROOT, 'frontend'), stdio: ['ignore', 'inherit', 'inherit'], signal, killSignal: 'SIGKILL' })
-    child.on('error', () => {})
-    child.on('close', code => done(code ?? EXIT.failed))
-  })
 }
 
 function promoteGateCommand(positional: string[]): number {

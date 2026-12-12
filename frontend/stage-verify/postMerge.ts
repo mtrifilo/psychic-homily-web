@@ -2,6 +2,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSyn
 import { join } from 'node:path'
 import { affectedEntries, type Affected } from './coverage'
 import { entryRoles, loadEntries, type Entry } from './entry'
+import { STOP_GRACE_MS } from './entryProcess'
 import { allPassed, describeWait, releaseTag, renderComment, type EntryOutcome, type RunRecord } from './postMergeComment'
 import { Redactor } from './redact'
 import { Refusal } from './refusal'
@@ -79,7 +80,9 @@ function fetchMain(d: PostMergeDeps): string | null {
   return r.code === 0 ? null : `git fetch origin main exited ${r.code}`
 }
 
-const ENTRY_STOP_GRACE_MS = 30_000
+// The wait for a stopped run outlasts the SIGTERM-to-SIGKILL grace, so the
+// run is normally gone before the wait gives up on it.
+const ENTRY_STOP_GRACE_MS = STOP_GRACE_MS + 10_000
 
 // A poll that fails this many times in a row (a CLI or network error) ends
 // the wait; a single failure only counts as "not served yet".
@@ -170,10 +173,16 @@ function seedScenarios(entries: readonly Entry[], o: PostMergeOptions, d: PostMe
   }
 }
 
-function readRuns(dir: string): RunRecord[] {
+/** The runs an entry recorded; a missing or unreadable facts file is no runs (the entry is already a failure then). */
+function readRuns(dir: string, say: Say): RunRecord[] {
   const facts = join(dir, 'facts.json')
   if (!existsSync(facts)) return []
-  return (JSON.parse(readFileSync(facts, 'utf8')) as { runs: RunRecord[] }).runs
+  try {
+    return (JSON.parse(readFileSync(facts, 'utf8')) as { runs: RunRecord[] }).runs ?? []
+  } catch (err) {
+    say(`could not read ${facts}: ${(err as Error).message}; counted as no runs`)
+    return []
+  }
 }
 
 /**
@@ -209,7 +218,7 @@ async function runOne(run: Affected<Entry>['run'][number], seed: string | Error 
   clearTimeout(grace)
   if (timedOut || exit === null) say(`${entry.name} did not finish within ${Math.round(d.entryTimeoutMs / 1000)} s; stopped and recorded as failed with the runs it finished`)
   outcome.exit = timedOut || exit === null ? 1 : exit
-  outcome.runs = readRuns(dir)
+  outcome.runs = readRuns(dir, say)
   for (const file of [...outcome.runs.filter(r => r.pass).flatMap(r => r.screenshots), 'facts.json']) {
     if (!existsSync(join(dir, file))) continue
     const name = `${entry.name.replace(/\./g, '-')}--${file}`
@@ -264,8 +273,9 @@ export async function postMerge(o: PostMergeOptions, d: PostMergeDeps): Promise<
       say(cleanInstance(d.shell, d.backendDir, o.instance) ? `cleaned instance ${o.instance}` : `clean of instance ${o.instance} FAILED; run stage-seed clean --instance ${o.instance} --confirm by hand`)
     }
   }
-  // Interrupted mid-run (a background task stopped): clean and unlock before
-  // the process exits. Prepended so it runs before a nested run's own handler.
+  // Interrupted mid-run (a background task stopped): stop the running entry
+  // (its process gets SIGTERM, records its runs and closes its browser), clean
+  // and unlock before this process exits.
   let stop = new AbortController()
   const onSignal = () => {
     stop.abort()
@@ -273,8 +283,8 @@ export async function postMerge(o: PostMergeOptions, d: PostMergeDeps): Promise<
     release()
     process.exit(1)
   }
-  process.prependOnceListener('SIGINT', onSignal)
-  process.prependOnceListener('SIGTERM', onSignal)
+  process.once('SIGINT', onSignal)
+  process.once('SIGTERM', onSignal)
   try {
     seedScenarios(affected.run.map(r => r.entry), o, d, say, seeds)
     for (const run of affected.run) {
