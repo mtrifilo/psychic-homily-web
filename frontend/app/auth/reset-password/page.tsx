@@ -23,7 +23,7 @@ import {
   isServerSideFailure,
 } from '@/lib/errors'
 import { ACCOUNT_UNAVAILABLE_MESSAGE } from '@/lib/errors/authRefusalCopy'
-import { AUTH_LINK_REL } from '@/lib/auth-href'
+import { AUTH_LINK_REL, AUTH_PATH } from '@/lib/auth-href'
 import { PASSWORD_RESET_EXPIRY_MINUTES } from '@/lib/password-reset'
 import { getUniqueErrors } from '@/lib/utils/formErrors'
 import { Button } from '@/components/ui/button'
@@ -34,7 +34,7 @@ import { PasswordStrengthMeter } from '@/components/ui/password-strength-meter'
 type ResetPasswordFormData = z.infer<typeof newPasswordWithConfirmSchema>
 
 /** Where "Request a new link" and "Sign in" go: the /auth Sign in tab. */
-const SIGN_IN_HREF = '/auth'
+const SIGN_IN_HREF = AUTH_PATH
 
 /** The link is malformed, expired, used, or no longer the account's. */
 function isLinkRefusal(error: unknown): boolean {
@@ -99,7 +99,8 @@ function StateCard({
  */
 function LinkNoLongerWorks() {
   const { authStatus } = useAuthContext()
-  const requestHref = authStatus === 'authenticated' ? PASSWORD_SETTINGS_HREF : SIGN_IN_HREF
+  const signedIn = authStatus === 'authenticated'
+  const requestHref = signedIn ? PASSWORD_SETTINGS_HREF : SIGN_IN_HREF
   return (
     <StateCard kicker="Password reset · link no longer works" title="That link no longer works.">
       <p className="text-sm leading-[22px] text-foreground">
@@ -108,7 +109,7 @@ function LinkNoLongerWorks() {
       </p>
       <div>
         <Button asChild>
-          <Link href={requestHref} rel={requestHref === SIGN_IN_HREF ? AUTH_LINK_REL : undefined}>
+          <Link href={requestHref} rel={signedIn ? undefined : AUTH_LINK_REL}>
             Request a new link
           </Link>
         </Button>

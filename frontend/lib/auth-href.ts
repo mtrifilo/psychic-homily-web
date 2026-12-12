@@ -14,8 +14,8 @@ import { AuthErrorCode } from '@/lib/errors/authErrors'
 export const AUTH_PATH = '/auth'
 
 /**
- * The `rel` of every anchor whose href leads to `AUTH_PATH`, whether it is
- * built here or is `AUTH_PATH` itself. Most pages carry a sign-in link whose
+ * The `rel` of every anchor whose href is `AUTH_PATH` or an href this module
+ * builds on it. Most pages carry a sign-in link whose
  * `returnTo` names that page, so each page hands a crawler a sign-in URL no
  * other page has; `nofollow` asks crawlers not to follow them.
  */

@@ -145,20 +145,17 @@ function SheetNavLink({
   item: NavLink
   active: boolean
   unreadCount?: number
-  /** Extra `rel` tokens, kept beside an external item's `noopener noreferrer`. */
+  /** The `rel` of an internal item; an external item gets `noopener noreferrer`. */
   rel?: string
 }) {
   const Icon = item.icon
-  const linkRel =
-    [item.external ? 'noopener noreferrer' : undefined, rel].filter(Boolean).join(' ') ||
-    undefined
   return (
     <SheetClose asChild>
       <ChromeLink
         href={item.href}
         viewportPrefetch={false}
         target={item.external ? '_blank' : undefined}
-        rel={linkRel}
+        rel={item.external ? 'noopener noreferrer' : rel}
         aria-label={
           unreadCount > 0 ? withUnreadLabel(item.label, unreadCount) : undefined
         }

@@ -375,8 +375,6 @@ describe('rendered robots.txt', () => {
     expect(renderedGroupFor('GPTBot').rules).toEqual(['Disallow: /'])
   })
 
-  // Both allowing groups render the same body (pinned above), so matching URLs
-  // against the rendered wildcard group covers the retrieval group too.
   it.each(['*', 'OAI-SearchBot'])(
     'disallows the sign-in page with no trailing slash for %s',
     agent => {
@@ -386,6 +384,8 @@ describe('rendered robots.txt', () => {
     }
   )
 
+  // Both allowing groups render the same body (pinned above), so matching URLs
+  // against the rendered wildcard group covers the retrieval group too.
   it.each([
     ['sign-in', SIGN_IN_URLS],
     ['RSC payload', RSC_PAYLOAD_URLS],
