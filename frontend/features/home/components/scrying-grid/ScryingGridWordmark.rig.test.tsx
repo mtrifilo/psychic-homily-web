@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
-import { createRef, type Ref } from 'react'
+import { createRef, StrictMode, type Ref } from 'react'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { installMatchMedia } from '@/test/mocks/matchMedia'
 import {
@@ -9,8 +9,15 @@ import {
 } from './ScryingGridWordmark'
 import { loadRigEngine } from './loadRigEngine'
 import type { RigEngine } from './rigEngine'
-import type { RigTuning } from './rigTuning'
+import { RigLabOverridesContext } from './rigLabOverrides'
+import { DISPLAY_FRAME_RATE, type RigTuning } from './rigTuning'
 import { WORDMARK_ONE_LINE } from './wordmarkPresets'
+import {
+  createFakeWebGL2,
+  liveFakeContexts,
+  liveGLObjects,
+  type FakeWebGL2,
+} from '@/test/fakeWebGL2'
 
 // The literal query, not an import of it: a drifted query must fail here.
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
@@ -54,6 +61,23 @@ const FAKE_CTX = {
   createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
   putImageData: vi.fn(),
   fillStyle: '',
+  globalAlpha: 1,
+}
+
+// jsdom has no WebGL2: a canvas asking for it gets null unless a test sets
+// `create`, which then makes its context.
+const webgl = {
+  create: null as null | ((canvas: HTMLCanvasElement) => WebGL2RenderingContext | null),
+}
+
+/** The canvas's halo draws (the frame's, placed above and left of the box)
+ *  record the alpha they were drawn at. */
+function recordHaloAlphas(): number[] {
+  const alphas: number[] = []
+  FAKE_CTX.drawImage.mockImplementation((...args: unknown[]) => {
+    if (args.length === 3 && (args[1] as number) < 0) alphas.push(FAKE_CTX.globalAlpha)
+  })
+  return alphas
 }
 
 /** The alpha of the last cell drawn. */
@@ -75,6 +99,8 @@ function installFrameClock() {
   vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(id => {
     queue.delete(id)
   })
+  // Frame timestamps and performance.now() share a timebase, as in a browser.
+  vi.spyOn(performance, 'now').mockImplementation(() => now)
   return {
     advance(ms: number) {
       const end = now + ms
@@ -160,9 +186,14 @@ describe("ScryingGridWordmark motion='rig'", () => {
     engineLoad.load = null
     matchMedia = installMatchMedia({ [REDUCED_MOTION_QUERY]: false })
     intersection = installIntersection()
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
-      FAKE_CTX as unknown as CanvasRenderingContext2D,
-    )
+    webgl.create = null
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
+      this: HTMLCanvasElement,
+      type: string,
+    ) {
+      if (type === '2d') return FAKE_CTX
+      return type === 'webgl2' && webgl.create ? webgl.create(this) : null
+    } as unknown as HTMLCanvasElement['getContext'])
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
       width: 1084,
       height: 100,
@@ -173,6 +204,8 @@ describe("ScryingGridWordmark motion='rig'", () => {
     } as DOMRect)
     clock = installFrameClock()
     for (const fn of [FAKE_CTX.clearRect, FAKE_CTX.arc, FAKE_CTX.stroke]) fn.mockClear()
+    FAKE_CTX.drawImage.mockReset()
+    FAKE_CTX.globalAlpha = 1
     sampleSpy.mockClear()
     window.sessionStorage.clear()
     FAKE_CTX.fillStyle = ''
@@ -260,6 +293,18 @@ describe("ScryingGridWordmark motion='rig'", () => {
     render(<Rig />)
     // Already played this session: the next arrival starts at rest.
     expect(lastDrawnAlpha()).toBeGreaterThan(0.5)
+  })
+
+  it('still plays the arrival chase after a mount that was torn down before its first paint', () => {
+    // StrictMode mounts, tears down and mounts again in one commit.
+    render(
+      <StrictMode>
+        <Rig />
+      </StrictMode>,
+    )
+    expect(lastDrawnAlpha()).toBeLessThanOrEqual(0.1)
+    clock.advance(16)
+    expect(window.sessionStorage.getItem(SETTLE_INTRO_PLAYED_KEY)).not.toBeNull()
   })
 
   it('fires one along strike as the chase ends', () => {
@@ -396,6 +441,188 @@ describe("ScryingGridWordmark motion='rig'", () => {
     expect(canvas.style.top).toBe('-200px')
   })
 
+  describe('its drawing layer', () => {
+    let fakes: FakeWebGL2[]
+    function allowWebGL2(options?: { shadersCompile?: boolean }) {
+      webgl.create = canvas => {
+        const fake = createFakeWebGL2(canvas, options)
+        fakes.push(fake)
+        return fake.context
+      }
+    }
+    beforeEach(() => {
+      fakes = []
+      liveFakeContexts.clear()
+    })
+
+    function canvases(container: HTMLElement) {
+      return [...container.querySelectorAll('canvas')]
+    }
+
+    it('draws with WebGL2 where it can run, on a canvas of its own past the box', () => {
+      allowWebGL2()
+      const handle = createRef<WordmarkRigHandle>()
+      const { container } = render(<Rig rigRef={handle} />)
+      expect(handle.current?.readStats().renderer).toBe('webgl2')
+      const [canvas2d, glCanvas] = canvases(container)
+      expect(glCanvas).toBeDefined()
+      expect(parseFloat(glCanvas.style.top)).toBeLessThan(0)
+      expect(parseFloat(glCanvas.style.height)).toBeGreaterThan(100)
+      expect(canvas2d.width).toBe(0)
+      expect(fakes[0].drawArraysInstanced).toHaveBeenCalled()
+      expect(FAKE_CTX.arc).not.toHaveBeenCalled()
+    })
+
+    it('draws with Canvas 2D, silently, where WebGL2 is unavailable', () => {
+      const handle = createRef<WordmarkRigHandle>()
+      const { container } = render(<Rig rigRef={handle} />)
+      expect(handle.current?.readStats().renderer).toBe('canvas2d')
+      expect(canvases(container)).toHaveLength(1)
+      expect(FAKE_CTX.arc).toHaveBeenCalled()
+    })
+
+    it('draws with Canvas 2D when creating the WebGL2 context throws, and logs why outside production', () => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      webgl.create = () => {
+        throw new Error('context creation refused')
+      }
+      const handle = createRef<WordmarkRigHandle>()
+      render(<Rig rigRef={handle} />)
+      expect(handle.current?.readStats().renderer).toBe('canvas2d')
+      expect(FAKE_CTX.arc).toHaveBeenCalled()
+      expect(logged).toHaveBeenCalledWith(expect.objectContaining({ message: 'context creation refused' }))
+    })
+
+    it('draws with Canvas 2D when a shader fails, logs why outside production, and releases the context it made', () => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      allowWebGL2({ shadersCompile: false })
+      const handle = createRef<WordmarkRigHandle>()
+      const { container } = render(<Rig rigRef={handle} />)
+      expect(handle.current?.readStats().renderer).toBe('canvas2d')
+      expect(logged).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('fake') }))
+      expect(fakes[0].loseContext).toHaveBeenCalled()
+      expect(liveFakeContexts.size).toBe(0)
+      expect(canvases(container)).toHaveLength(1)
+      expect(FAKE_CTX.arc).toHaveBeenCalled()
+    })
+
+    it('hands over to Canvas 2D at once when the context is lost, so the canvas is never blank', () => {
+      allowWebGL2()
+      const handle = createRef<WordmarkRigHandle>()
+      const { container } = render(<Rig rigRef={handle} />)
+      clock.advance(100)
+      expect(FAKE_CTX.arc).not.toHaveBeenCalled()
+
+      act(() => fakes[0].simulateLoss())
+      expect(handle.current?.readStats().renderer).toBe('canvas2d')
+      const remaining = canvases(container)
+      expect(remaining).toHaveLength(1)
+      expect(parseFloat(remaining[0].style.top)).toBeLessThan(0)
+      expect(remaining[0].width).toBeGreaterThan(0)
+      // Drawn in the same task as the loss, before any frame.
+      expect(FAKE_CTX.arc).toHaveBeenCalled()
+      clock.advance(100)
+      expect(clock.pending).toBe(1)
+    })
+
+    it('frees its context, GL objects and canvas on unmount; 20 mounts leave no context live', () => {
+      allowWebGL2()
+      for (let i = 0; i < 20; i++) {
+        const view = render(<Rig />)
+        expect(liveFakeContexts.size).toBe(1)
+        const fake = fakes[fakes.length - 1]
+        expect(liveGLObjects(fake)).toBeGreaterThan(0)
+        view.unmount()
+        expect(liveGLObjects(fake)).toBe(0)
+        expect(fake.lost).toBe(true)
+        expect(liveFakeContexts.size).toBe(0)
+        expect(view.container.querySelectorAll('canvas')).toHaveLength(0)
+      }
+    })
+
+    it('looks up only uniforms its shaders declare', () => {
+      document.documentElement.classList.add('dark')
+      allowWebGL2()
+      render(<Rig />)
+      expect(fakes[0].undeclaredUniforms).toEqual(new Set())
+    })
+
+    it('in dark, rebuilds its halo on a theme flip without leaking, and frees it all on unmount', async () => {
+      document.documentElement.classList.add('dark')
+      allowWebGL2()
+      const view = render(<Rig />)
+      const fake = fakes[0]
+      const dark = { textures: fake.live.texture.size, framebuffers: fake.live.framebuffer.size }
+      // The halo's target; the blur's scratch target is already freed.
+      expect(dark.textures).toBe(1)
+      expect(dark.framebuffers).toBe(1)
+
+      await act(async () => document.documentElement.classList.remove('dark'))
+      expect(fake.live.texture.size).toBe(0)
+      expect(fake.live.framebuffer.size).toBe(0)
+
+      await act(async () => document.documentElement.classList.add('dark'))
+      expect(fake.live.texture.size).toBe(dark.textures)
+      expect(fake.live.framebuffer.size).toBe(dark.framebuffers)
+      expect(fakes).toHaveLength(1)
+
+      view.unmount()
+      expect(liveGLObjects(fake)).toBe(0)
+      expect(liveFakeContexts.size).toBe(0)
+    })
+
+    it('makes a new context on a re-run and frees the old one', () => {
+      allowWebGL2()
+      const view = render(<Rig />)
+      matchMedia.set(REDUCED_MOTION_QUERY, true)
+      expect(fakes.length).toBeGreaterThan(1)
+      expect(liveFakeContexts.size).toBe(1)
+      expect(canvases(view.container)).toHaveLength(2)
+    })
+
+    it('uses Canvas 2D when Hero Lab forces it, without asking for WebGL2', () => {
+      allowWebGL2()
+      const handle = createRef<WordmarkRigHandle>()
+      render(
+        <RigLabOverridesContext.Provider value={{ renderer: 'canvas2d' }}>
+          <Rig rigRef={handle} />
+        </RigLabOverridesContext.Provider>,
+      )
+      expect(handle.current?.readStats().renderer).toBe('canvas2d')
+      expect(fakes).toHaveLength(0)
+    })
+  })
+
+  describe('its frame rate', () => {
+    function framesDrawnOver(ms: number) {
+      const before = FAKE_CTX.clearRect.mock.calls.length
+      clock.advance(ms)
+      return FAKE_CTX.clearRect.mock.calls.length - before
+    }
+
+    it('draws at the rest rate while only the breath moves, and every frame while a strike runs', () => {
+      window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')
+      const handle = createRef<WordmarkRigHandle>()
+      render(<Rig rigRef={handle} rigTuning={{ restFrameRate: 30, strikeIntervalMs: [60_000, 60_000] }} />)
+      // The takeover rise and settling first.
+      clock.advance(500)
+      // A 60 Hz clock (16 ms) at a 30 fps rest rate: every second frame.
+      const atRest = framesDrawnOver(1600)
+      expect(atRest).toBeGreaterThanOrEqual(45)
+      expect(atRest).toBeLessThanOrEqual(55)
+
+      act(() => handle.current?.strikeNow())
+      expect(framesDrawnOver(320)).toBe(20)
+    })
+
+    it('draws every frame at rest with the rate at the display rate', () => {
+      window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')
+      render(<Rig rigTuning={{ restFrameRate: DISPLAY_FRAME_RATE, strikeIntervalMs: [60_000, 60_000] }} />)
+      clock.advance(500)
+      expect(framesDrawnOver(1600)).toBe(100)
+    })
+  })
+
   describe('while its engine loads', () => {
     function deferredLoad() {
       let settle!: { resolve(engine: RigEngine): void; reject(error: Error): void }
@@ -429,7 +656,7 @@ describe("ScryingGridWordmark motion='rig'", () => {
       expect(FAKE_CTX.stroke).not.toHaveBeenCalled()
     })
 
-    it('runs the rig once the engine arrives, past the box, with no chase over the frame shown', async () => {
+    it('takes over with the chase due: it runs over the lit cells, never dims them, and records it', async () => {
       const pending = deferredLoad()
       const handle = createRef<WordmarkRigHandle>()
       const { container } = render(<Rig rigRef={handle} />)
@@ -439,13 +666,123 @@ describe("ScryingGridWordmark motion='rig'", () => {
       expect(clock.pending).toBe(1)
       expect(parseFloat(container.querySelector('canvas')!.style.top)).toBeLessThan(0)
       expect(handle.current?.readStats().cells).toBe(100)
-      // The resting frame was the arrival: no chase from faint cells over it.
-      expect(lastDrawnAlpha()).toBeGreaterThan(0.5)
-      expect(window.sessionStorage.getItem(SETTLE_INTRO_PLAYED_KEY)).toBeNull()
-
-      fireEvent.click(screen.getByRole('img'), { clientX: 300, clientY: 50 })
-      clock.advance(100)
+      // Over the loading frame: the chase does not open on faint cells.
+      expect(lastDrawnAlpha()).toBeGreaterThan(0.85)
+      clock.advance(16)
+      expect(window.sessionStorage.getItem(SETTLE_INTRO_PLAYED_KEY)).not.toBeNull()
+      for (let t = 0; t < 1000; t += 64) {
+        clock.advance(64)
+        expect(lastDrawnAlpha()).toBeGreaterThan(0.5)
+      }
+      // The chase ends in its along strike.
+      expect(FAKE_CTX.stroke).not.toHaveBeenCalled()
+      clock.advance(300)
       expect(FAKE_CTX.stroke).toHaveBeenCalled()
+    })
+
+    it('takes over with the chase due in dark: the halo rises from nothing with it', async () => {
+      document.documentElement.classList.add('dark')
+      const pending = deferredLoad()
+      render(<Rig />)
+      const halo = recordHaloAlphas()
+      await act(async () => pending.resolve(engine))
+      clock.advance(1100)
+      expect(halo.length).toBeGreaterThan(10)
+      // The loading frame had no halo: none at first, then it only rises.
+      expect(halo[0]).toBeLessThan(0.05)
+      for (let i = 1; i < halo.length; i++) expect(halo[i]).toBeGreaterThanOrEqual(halo[i - 1] - 1e-9)
+      clock.advance(1000)
+      expect(halo[halo.length - 1]).toBeCloseTo(0.5, 5)
+    })
+
+    it('takes over on WebGL2 in dark with the chase played: the loading frame goes in the same task, and the halo rises from nothing', async () => {
+      // No chase, so the chase's own halo ramp is not what rises.
+      window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')
+      document.documentElement.classList.add('dark')
+      const fakes: FakeWebGL2[] = []
+      webgl.create = canvas => {
+        const fake = createFakeWebGL2(canvas)
+        fakes.push(fake)
+        return fake.context
+      }
+      const pending = deferredLoad()
+      const { container } = render(<Rig />)
+      const loadingCanvas = container.querySelector('canvas')!
+      expect(loadingCanvas.width).toBeGreaterThan(0)
+
+      await act(async () => pending.resolve(engine))
+      expect(loadingCanvas.width).toBe(0)
+      expect(fakes[0].drawArraysInstanced).toHaveBeenCalled()
+      clock.advance(2200)
+      const halo = fakes[0].floatUniforms.get('u_alpha') ?? []
+      expect(halo.length).toBeGreaterThan(10)
+      expect(halo[0]).toBeLessThan(0.1)
+      for (let i = 1; i < halo.length; i++) expect(halo[i]).toBeGreaterThanOrEqual(halo[i - 1] - 1e-9)
+      expect(halo[halo.length - 1]).toBeCloseTo(0.5, 5)
+    })
+
+    for (const still of ['paused', 'reduced motion'] as const) {
+      it(`takes over ${still}: no chase, and in dark only the halo rises, gently, then the loop stays stopped`, async () => {
+        if (still === 'reduced motion') matchMedia.set(REDUCED_MOTION_QUERY, true)
+        document.documentElement.classList.add('dark')
+        const pending = deferredLoad()
+        render(<Rig paused={still === 'paused'} />)
+        const halo = recordHaloAlphas()
+        await act(async () => pending.resolve(engine))
+        // The first rig frame matches the loading frame: no halo yet, and
+        // the cells at dark's resting alpha (0.32 + 0.68 x 0.72).
+        expect(halo.every(alpha => alpha < 0.01)).toBe(true)
+        expect(lastDrawnAlpha()).toBeCloseTo(0.8096, 4)
+
+        clock.advance(600)
+        const midway = halo[halo.length - 1]
+        expect(midway).toBeGreaterThan(0.05)
+        expect(midway).toBeLessThan(0.45)
+        clock.advance(1000)
+        expect(halo[halo.length - 1]).toBeCloseTo(0.5, 5)
+        for (let i = 1; i < halo.length; i++) expect(halo[i]).toBeGreaterThanOrEqual(halo[i - 1] - 1e-9)
+        // Risen: nothing runs, nothing struck, no chase recorded.
+        expect(clock.pending).toBe(0)
+        expect(FAKE_CTX.stroke).not.toHaveBeenCalled()
+        expect(window.sessionStorage.getItem(SETTLE_INTRO_PLAYED_KEY)).toBeNull()
+        const drawn = FAKE_CTX.clearRect.mock.calls.length
+        clock.advance(5000)
+        expect(FAKE_CTX.clearRect.mock.calls.length).toBe(drawn)
+      })
+    }
+
+    it('takes over paused in light with no change and no frames: the two frames are the same', async () => {
+      const pending = deferredLoad()
+      render(<Rig paused />)
+      await act(async () => pending.resolve(engine))
+      expect(lastDrawnAlpha()).toBeGreaterThan(0.85)
+      expect(clock.pending).toBe(0)
+    })
+
+    it('takes over a rig whose chase has played: no chase, from the lit frame, with its loop running', async () => {
+      window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')
+      const pending = deferredLoad()
+      render(<Rig />)
+      await act(async () => pending.resolve(engine))
+      expect(lastDrawnAlpha()).toBeGreaterThan(0.85)
+      clock.advance(2000)
+      expect(FAKE_CTX.stroke).not.toHaveBeenCalled()
+      expect(clock.pending).toBe(1)
+    })
+
+    it('waits for a loader Hero Lab supplies, even when the page has the engine', async () => {
+      const handle = createRef<WordmarkRigHandle>()
+      let land!: (engine: RigEngine) => void
+      const loadEngine = vi.fn(() => new Promise<RigEngine>(resolve => (land = resolve)))
+      render(
+        <RigLabOverridesContext.Provider value={{ loadEngine }}>
+          <Rig rigRef={handle} />
+        </RigLabOverridesContext.Provider>,
+      )
+      expect(loadEngine).toHaveBeenCalledTimes(1)
+      expect(handle.current?.readStats().cells).toBe(0)
+      await act(async () => land(engine))
+      expect(handle.current?.readStats().cells).toBe(100)
     })
 
     it('stays on the resting frame when the engine fails to load, and reports it only to the console', async () => {

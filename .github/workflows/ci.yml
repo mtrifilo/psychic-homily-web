@@ -106,6 +106,15 @@ jobs:
       - name: Self-test the GSC URL Inspection sample script
         run: bash scripts/gsc-inspect-sample_test.sh
 
+      # Seconds, no network or credential: every API answers from a stub curl
+      # over invented data in scripts/testdata/snapshot-stub. The headers list
+      # the cases.
+      - name: Self-test the Vercel traffic snapshot script
+        run: bash scripts/traffic-snapshot_test.sh
+
+      - name: Self-test the growth read wrapper
+        run: bash scripts/growth-read_test.sh
+
       # PSY-1708 (stage outage 2026-08-02): two parallel branches stamped their
       # migrations in author-time order but merged in the reverse order.
       # golang-migrate silently skips any migration at or below the current

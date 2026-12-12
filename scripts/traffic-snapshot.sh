@@ -24,6 +24,8 @@
 # window end to today-3 (GSC data lags 2-3 days), so bare same-day paired
 # runs cover the same window and produce name-linked files; explicit
 # --since/--until on both is still preferred for reproducibility.
+# scripts/growth-read.sh runs the pair over the standard growth-read window
+# and joins the two docs into weekly rows.
 #
 # Usage:
 #   scripts/traffic-snapshot.sh [--out DIR] [--days N] [--since DATE] [--until DATE] [--force]
@@ -449,6 +451,28 @@ effective_window() {
 TIME_QUERY="since=${SINCE}&until=${UNTIL}"
 DIM_QUERY="since=${SINCE}&until=${DIM_UNTIL}"
 GOOGLE_FILTER="referrerHostname eq 'google.com'"
+# Segments of the google.com-referred series that are not search visitors: each
+# entry is one `<dimension> eq '<value>'` term, and the second google.com daily
+# series negates every entry. GNU/Linux is here because its google.com-referred
+# visits (desktop, one page each) rose from 2026-11-20 while Search Console
+# clicks did not; what runs them is not known. GOOGLE_FILTER stays unfiltered
+# so earlier captures stay comparable. Changing this list also changes: the
+# reason given in trap 8 of the doc template below, the filter the stub curl
+# recognises (scripts/testdata/snapshot-stub/curl) and the tests' expected
+# lines, and the visitor-figure bullets of .claude/skills/psy-growth-check.
+GOOGLE_LEFT_OUT_SEGMENTS=("osName eq 'GNU/Linux'")
+
+GOOGLE_KEPT_FILTER="$GOOGLE_FILTER"
+LEFT_OUT_LIST=""
+for segment in "${GOOGLE_LEFT_OUT_SEGMENTS[@]}"; do
+  # The negation below is a plain text swap, so anything but this exact shape
+  # (a second ` eq `, a quote inside the value, an `or`) would yield a filter
+  # that silently means something else.
+  [[ "$segment" =~ ^[A-Za-z]+\ eq\ \'[^\']+\'$ ]] \
+    || die "GOOGLE_LEFT_OUT_SEGMENTS entry is not <dimension> eq '<value>': $segment"
+  GOOGLE_KEPT_FILTER="${GOOGLE_KEPT_FILTER} and ${segment/ eq / ne }"
+  LEFT_OUT_LIST="${LEFT_OUT_LIST:+${LEFT_OUT_LIST}, }\`${segment}\`"
+done
 
 # Series length is bounded by the window, plus slack for the exclusive end.
 DAY_LIMIT=$((WINDOW_DAYS + 2))
@@ -461,6 +485,8 @@ api_get "$WORK_DIR/pages.json"      "visits/aggregate" "${DIM_QUERY}&by=requestP
 api_get "$WORK_DIR/daily.json"      "visits/aggregate" "${TIME_QUERY}&by=day&limit=${DAY_LIMIT}"
 api_get "$WORK_DIR/google-daily.json" "visits/aggregate" "${TIME_QUERY}&by=day&limit=${DAY_LIMIT}" "$GOOGLE_FILTER"
 api_get "$WORK_DIR/google-pages.json" "visits/aggregate" "${DIM_QUERY}&by=requestPath&limit=${PAGE_LIMIT}" "$GOOGLE_FILTER"
+api_get "$WORK_DIR/google-os.json" "visits/aggregate" "${DIM_QUERY}&by=osName&limit=${SEGMENT_LIMIT}" "$GOOGLE_FILTER"
+api_get "$WORK_DIR/google-kept-daily.json" "visits/aggregate" "${TIME_QUERY}&by=day&limit=${DAY_LIMIT}" "$GOOGLE_KEPT_FILTER"
 
 # Automation segments. The interpretation traps below tell the reader to check
 # browser, OS, and country mix for crawler signatures; capturing them here means
@@ -478,19 +504,37 @@ api_get "$WORK_DIR/countries.json" "visits/aggregate" "${DIM_QUERY}&by=country&l
 # zero, producing a partial snapshot that reads as a complete record.
 
 # Render `.data` as a markdown table keyed on <dimension>. `label` is a jq
-# reserved word, hence `pretty`.
+# reserved word, hence `pretty`. A third argument "counts" prefixes each row
+# with "<visitors> TAB <pageviews> TAB" ("-" for the no-data row) for
+# render_depth_table.
 render_dimension_table() {
-  jq -r --arg dim "$2" '
+  jq -r --arg dim "$2" --arg counts "${3:-}" '
     def pretty($v):
       if $v == null then "*(unknown)*"
       elif $v == "" then "*(direct)*"
       elif $v == "Others" then "*(others, aggregated by Vercel)*"
       else "`" + $v + "`" end;
-    if (.data | length) == 0 then "| _no data in this window_ | | |"
+    def prefix($v; $p): if $counts == "counts" then "\($v)\t\($p)\t" else "" end;
+    if (.data | length) == 0 then prefix("-"; "-") + "| _no data in this window_ | | |"
     else
-      (.data[] | "| \(pretty(.[$dim])) | \(.visitors) | \(.pageviews) |")
+      (.data[] | prefix(.visitors; .pageviews) + "| \(pretty(.[$dim])) | \(.visitors) | \(.pageviews) |")
     end
   ' "$1"
+}
+
+# render_depth_table <file> <dimension>: render_dimension_table with a pages per
+# visit column, computed by pages_per_visit so every table rounds the same way.
+render_depth_table() {
+  local visitors pageviews row ratio
+  render_dimension_table "$1" "$2" counts >"$WORK_DIR/depth-rows" || return 1
+  while IFS=$'\t' read -r visitors pageviews row; do
+    if [ "$visitors" = "-" ]; then
+      printf '%s |\n' "$row"
+      continue
+    fi
+    ratio="$(pages_per_visit "$visitors" "$pageviews")" || return 1
+    printf '%s %s |\n' "$row" "$ratio"
+  done <"$WORK_DIR/depth-rows"
 }
 
 render_day_table() {
@@ -513,6 +557,10 @@ GOOGLE_VISITORS="$(jq -re '[.data[].visitors] | add // 0' "$WORK_DIR/google-dail
 # windows.
 GOOGLE_PAGEVIEWS="$(jq -re '[.data[].pageviews] | add // 0' "$WORK_DIR/google-daily.json")" \
   || die "could not read the google.com-referred pageview series"
+GOOGLE_KEPT_VISITORS="$(jq -re '[.data[].visitors] | add // 0' "$WORK_DIR/google-kept-daily.json")" \
+  || die "could not read the google.com-referred visitor series with the left-out segments removed"
+GOOGLE_KEPT_PAGEVIEWS="$(jq -re '[.data[].pageviews] | add // 0' "$WORK_DIR/google-kept-daily.json")" \
+  || die "could not read the google.com-referred pageview series with the left-out segments removed"
 
 # Depth table rows, current window first, then the prior capture's figures when
 # one is found and reads cleanly. A prior capture that is missing or unreadable
@@ -552,6 +600,8 @@ WIN_PAGES="$(effective_window "$WORK_DIR/pages.json")"      || die "unreadable w
 WIN_DAILY="$(effective_window "$WORK_DIR/daily.json")"      || die "unreadable window: daily"
 WIN_GDAILY="$(effective_window "$WORK_DIR/google-daily.json")" || die "unreadable window: google daily"
 WIN_GPAGES="$(effective_window "$WORK_DIR/google-pages.json")" || die "unreadable window: google pages"
+WIN_GOS="$(effective_window "$WORK_DIR/google-os.json")" || die "unreadable window: google operating systems"
+WIN_GKEPT="$(effective_window "$WORK_DIR/google-kept-daily.json")" || die "unreadable window: google daily, segments left out"
 
 TBL_REFERRERS="$(render_dimension_table "$WORK_DIR/referrers.json" referrerHostname)" \
   || die "failed to render the referrer table"
@@ -563,6 +613,10 @@ TBL_GDAILY="$(render_day_table "$WORK_DIR/google-daily.json")" \
   || die "failed to render the google.com daily series"
 TBL_GPAGES="$(render_dimension_table "$WORK_DIR/google-pages.json" requestPath)" \
   || die "failed to render the google.com landing-page table"
+TBL_GKEPT="$(render_day_table "$WORK_DIR/google-kept-daily.json")" \
+  || die "failed to render the google.com daily series with the left-out segments removed"
+TBL_GOS="$(render_depth_table "$WORK_DIR/google-os.json" osName)" \
+  || die "failed to render the google.com operating-system table"
 TBL_BROWSERS="$(render_dimension_table "$WORK_DIR/browsers.json" browserName)" \
   || die "failed to render the browser table"
 TBL_OS="$(render_dimension_table "$WORK_DIR/os.json" osName)" \
@@ -576,6 +630,16 @@ DOC_PATH="$WORK_DIR/$DOC_NAME"
 # Window, headline totals, Google organic headline and Filter lines, the Google
 # organic, Daily, and Landing pages headings, and the google.com daily table
 # rows. Editing any of them makes every earlier snapshot report "not read".
+# scripts/growth-read.sh reads the Window line, the Google organic, Daily and
+# Landing pages headings, the google.com headline, Filter line and daily rows,
+# and the two subsections after Landing pages (their headings, the left-out
+# headline, Left out and filter lines, and the second daily table); it refuses
+# a doc whose shape it does not know, so editing them makes earlier captures
+# read as "not read" there. scripts/testdata/growth-read/ holds a capture from
+# this template that its self-test must keep reading.
+# Those subsections sit after Landing pages so that no anchor above gains a
+# second match: "### Daily" stays unique and the Filter and headline lines
+# between Google organic and Daily stay single.
 
 {
   cat <<EOF
@@ -635,6 +699,14 @@ month you want to keep.
    (\`growth-and-return-2026-09.md\`). Quote the google.com row. The
    all-traffic row is there as context only and includes crawlers: quote
    Google organic + GSC, never raw Vercel totals.
+8. **Quote the google.com visitor figure with the left-out segments removed.**
+   The figure to quote beside Search Console clicks is the one under "Daily,
+   left-out segments removed", which leaves out ${LEFT_OUT_LIST}. The
+   headline under Google organic keeps every segment so it stays comparable
+   with earlier captures. Why: from 2026-11-20 the google.com-referred series
+   carried desktop visits from GNU/Linux, one page each, and Search Console
+   clicks did not rise with them, so they are treated as automated; what
+   runs them is not known.
 
 ---
 
@@ -713,6 +785,32 @@ Effective window: \`${WIN_GPAGES}\`
 | Path | Visitors | Pageviews |
 | --- | ---: | ---: |
 ${TBL_GPAGES}
+
+### By operating system
+
+The google.com-referred visits of this window by operating system, with the
+same filter as the headline above. A segment far above its usual share at
+close to one page per visit is the pattern trap 8 describes.
+
+Effective window: \`${WIN_GOS}\`
+
+| OS | Visitors | Pageviews | Pages per visit |
+| --- | ---: | ---: | ---: |
+${TBL_GOS}
+
+### Daily, left-out segments removed
+
+**${GOOGLE_KEPT_VISITORS} google.com-referred visitors, left-out segments removed** (${GOOGLE_KEPT_PAGEVIEWS} pageviews), summed from the daily series below. This is the visitor figure to quote (trap 8).
+
+Left out: ${LEFT_OUT_LIST}
+
+Filter, left-out segments removed: \`${GOOGLE_KEPT_FILTER}\`
+
+Effective window: \`${WIN_GKEPT}\`
+
+| Date | Visitors | Pageviews |
+| --- | ---: | ---: |
+${TBL_GKEPT}
 
 ## Automation segments
 

@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+# Stub curl shared by scripts/traffic-snapshot_test.sh and
+# scripts/growth-read_test.sh. It answers the Vercel Web Analytics API, the
+# Search Console API and the Google Search Status incident feed from one
+# per-day data file, so a doc the real snapshot scripts write over it carries
+# figures the tests choose.
+#
+# Environment:
+#   STUB_DAYS     tab-separated, one line per day, no header:
+#                 date clicks impressions position all-visitors all-pageviews
+#                 kept-visitors kept-pageviews
+#                 A "-" cell leaves that day out of the series it belongs to
+#                 (clicks and impressions and position share one GSC row;
+#                 visitors and pageviews share one Vercel row). Days not
+#                 listed are absent from every series.
+#   STUB_LOG      every request is appended here, one line each:
+#                 "VERCEL <endpoint>?<query> filter=<filter>", "GSC <body>",
+#                 "GSC GET <url>", "STATUS <url>".
+#   STUB_NO_OS    when set, the google.com by-OS breakdown has no rows.
+#   STUB_STATUS   for the incident feed: "down" (transport error), "garbled"
+#                 (a non-list body), "http503" (an error page with status
+#                 503), or a path to a JSON file to serve.
+#
+# Filters it recognises: none, the google.com filter, and the google.com
+# filter with "and osName ne 'GNU/Linux'" (the left-out-segments series). The
+# by-OS breakdown under the google.com filter reports the difference between
+# the two google.com series as GNU/Linux and the rest as Windows.
+import datetime, json, os, sys, urllib.parse
+
+GOOGLE = "referrerHostname eq 'google.com'"
+KEPT = GOOGLE + " and osName ne 'GNU/Linux'"
+
+args = sys.argv[1:]
+out_file = body = filt = None
+for flag, value in zip(args, args[1:]):
+    if flag == "-o":
+        out_file = value
+    elif flag == "--data":
+        body = value
+    elif flag == "--data-urlencode" and value.startswith("filter="):
+        filt = value[len("filter="):]
+url = args[-1]
+# Credentials arrive as a curl config on stdin; read only when one is promised,
+# so a call without -K never blocks on an inherited stdin.
+if any(flag == "-K" and value == "-" for flag, value in zip(args, args[1:])):
+    sys.stdin.read()
+
+
+def log(line):
+    with open(os.environ["STUB_LOG"], "a") as handle:
+        handle.write(line + "\n")
+
+
+days = {}
+with open(os.environ["STUB_DAYS"]) as handle:
+    for line in handle:
+        if not line.strip():
+            continue
+        d, clicks, impressions, position, av, ap, kv, kp = line.rstrip("\n").split("\t")
+        days[d] = {
+            "gsc": None if clicks == "-" else (int(clicks), int(impressions), float(position)),
+            "all": None if av == "-" else (int(av), int(ap)),
+            "kept": None if kv == "-" else (int(kv), int(kp)),
+        }
+
+
+def in_range(start, end):
+    return sorted(d for d in days if start <= d <= end)
+
+
+def write(response, status="200"):
+    with open(out_file, "w") as handle:
+        if isinstance(response, str):
+            handle.write(response)
+        else:
+            json.dump(response, handle)
+    sys.stdout.write(status)
+
+
+if url.startswith("https://status.search.google.com/"):
+    log("STATUS " + url)
+    mode = os.environ.get("STUB_STATUS", "")
+    if mode == "down":
+        sys.stderr.write("curl: (6) stub: could not resolve host\n")
+        sys.exit(6)
+    if mode == "garbled":
+        write('{"not": "a list"}')
+    elif mode == "http503":
+        write("[]", "503")
+    else:
+        with open(mode) as handle:
+            write(handle.read())
+    sys.exit(0)
+
+if url.startswith("https://api.vercel.com/"):
+    parsed = urllib.parse.urlparse(url)
+    endpoint = parsed.path.rsplit("/", 2)[-2] + "/" + parsed.path.rsplit("/", 1)[-1]
+    query = dict(urllib.parse.parse_qsl(parsed.query))
+    log(f"VERCEL {endpoint}?{parsed.query} filter={filt or ''}")
+    since, until = query["since"], query["until"]
+    echo = {"since": since + "T00:00:00.000Z", "until": until + "T00:00:00.000Z"}
+    series = {None: "all", GOOGLE: "google", KEPT: "kept"}[filt]
+
+    def figures(d):
+        row = days[d]
+        if series == "kept":
+            return row["kept"]
+        if series == "google":
+            return row["all"]
+        # Site-wide traffic: any figure larger than the google.com series.
+        return (row["all"][0] * 10, row["all"][1] * 10) if row["all"] else None
+
+    if endpoint == "visits/count":
+        rows = [figures(d) for d in in_range(since, until) if figures(d)]
+        write({"query": echo, "data": {"visitors": sum(r[0] for r in rows), "pageviews": sum(r[1] for r in rows)}})
+    elif query.get("by") == "day":
+        data = [{"timestamp": d + "T00:00:00.000Z", "visitors": figures(d)[0], "pageviews": figures(d)[1]}
+                for d in in_range(since, until) if figures(d)]
+        write({"query": echo, "data": data})
+    elif query.get("by") == "osName" and series == "google" and os.environ.get("STUB_NO_OS"):
+        write({"query": echo, "data": []})
+    elif query.get("by") == "osName" and series == "google":
+        linux = [0, 0]
+        other = [0, 0]
+        # The breakdown's until is the day after the window (see the script).
+        last = (datetime.date.fromisoformat(until) - datetime.timedelta(days=1)).isoformat()
+        for d in in_range(since, last):
+            all_, kept = days[d]["all"], days[d]["kept"]
+            if all_ and kept:
+                linux[0] += all_[0] - kept[0]
+                linux[1] += all_[1] - kept[1]
+                other[0] += kept[0]
+                other[1] += kept[1]
+        data = [{"osName": "GNU/Linux", "visitors": linux[0], "pageviews": linux[1]},
+                {"osName": "Windows", "visitors": other[0], "pageviews": other[1]}]
+        write({"query": echo, "data": data})
+    else:
+        write({"query": echo, "data": []})
+    sys.exit(0)
+
+if url.startswith("https://searchconsole.googleapis.com/"):
+    if body is None:
+        log("GSC GET " + url)
+        write({"sitemap": []})
+        sys.exit(0)
+    log("GSC " + body)
+    request = json.loads(body)
+    dims = request.get("dimensions")
+    served = [(d, days[d]["gsc"]) for d in in_range(request["startDate"], request["endDate"]) if days[d]["gsc"]]
+    if dims == ["date"]:
+        rows = [{"keys": [d], "clicks": c, "impressions": i, "ctr": (c / i if i else 0), "position": p}
+                for d, (c, i, p) in served]
+        write({"rows": rows})
+    elif dims is None:
+        clicks = sum(g[0] for _, g in served)
+        impressions = sum(g[1] for _, g in served)
+        position = sum(g[1] * g[2] for _, g in served) / impressions if impressions else 0
+        write({"rows": [{"clicks": clicks, "impressions": impressions,
+                         "ctr": (clicks / impressions if impressions else 0), "position": position}]})
+    else:
+        write({"rows": []})
+    sys.exit(0)
+
+sys.stderr.write("stub curl: unexpected URL " + url + "\n")
+sys.exit(9)

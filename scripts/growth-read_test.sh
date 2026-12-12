@@ -1,0 +1,612 @@
+#!/usr/bin/env bash
+# scripts/growth-read_test.sh
+#
+# Self-test for scripts/growth-read.sh. Builds a throwaway checkout holding
+# the wrapper and both snapshot scripts (each snapshot script behind a shim
+# that logs its arguments), with a bare "origin" carrying prod-* tags, and
+# puts a stub date (pinned today), a stub gcloud and the shared stub curl
+# (scripts/testdata/snapshot-stub/curl, answering every API from invented
+# per-day data) first on PATH. The snapshot docs it reads are written by the
+# real snapshot scripts, so a template change that the wrapper no longer
+# reads fails here.
+#
+# Cases: the standard window on each weekday around the three-day boundary;
+# an explicit window (partial weeks, the not-standard note); --since without
+# --until; a full run that writes both snapshot docs with explicit dates and
+# no --force; reuse of existing snapshot docs; refusal to overwrite the read;
+# the weekly join (impression-weighted position, partial weeks, the ratio at,
+# just under and just over the mark, days present in only one series, a week
+# that is not complete left unmarked, the window mark); a previous window
+# that is missing or has one doc missing; a previous window of frozen
+# captures from earlier script versions; a traffic doc captured before the
+# left-out-segments split; a snapshot script that fails; snapshot docs of an
+# unrecognised shape (some refusal paths, not all); the incident feed
+# (overlap rules, offsets, not-ended entries, unreachable, an error status,
+# garbled); and the promotes (in window, none in window, unreadable).
+#
+# Runs in CI (Migration Lint) and locally:
+#   bash scripts/growth-read_test.sh
+#
+# Needs bash, git, jq and python3. It touches nothing outside its own
+# mktemp -d and needs no network and no credential.
+
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+STUB_DATA="$SCRIPT_DIR/testdata/snapshot-stub"
+FIXTURES="$SCRIPT_DIR/testdata/growth-read"
+
+TMP="$(mktemp -d)" || exit 1
+[ -d "$TMP" ] || exit 1
+trap 'rm -rf "$TMP"' EXIT
+
+REAL_DATE="$(command -v date)" || { echo "date is required"; exit 1; }
+export REAL_DATE
+
+FAILURES=0
+CASE=""
+
+fail() {
+  FAILURES=$((FAILURES + 1))
+  echo "FAIL [$CASE]: $*"
+}
+
+# --- Stubs and the throwaway checkout ----------------------------------------
+
+BIN="$TMP/bin"
+mkdir -p "$BIN"
+cp "$STUB_DATA/curl" "$BIN/curl"
+cat >"$BIN/date" <<'STUB'
+#!/usr/bin/env bash
+if [ "$*" = "-u +%Y-%m-%d" ]; then echo "$STUB_TODAY"; exit 0; fi
+exec "$REAL_DATE" "$@"
+STUB
+cat >"$BIN/gcloud" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  "auth application-default print-access-token") echo stub-token ;;
+  *) echo "stub gcloud: unexpected call: $*" >&2; exit 9 ;;
+esac
+STUB
+chmod +x "$BIN/curl" "$BIN/date" "$BIN/gcloud"
+export PATH="$BIN:$PATH"
+export STUB_LOG="$TMP/requests.log"
+export SHIM_LOG="$TMP/snapshot-args.log"
+export VERCEL_API_KEY="stub-key"
+export STUB_STATUS="$FIXTURES/incidents.json"
+export STUB_DAYS="$STUB_DATA/days.tsv"
+export STUB_TODAY="2026-12-12"
+export GIT_CONFIG_GLOBAL=/dev/null
+export GIT_CONFIG_NOSYSTEM=1
+
+REPO="$TMP/repo"
+mkdir -p "$REPO/scripts/real"
+cp "$SCRIPT_DIR/growth-read.sh" "$REPO/scripts/"
+cp "$SCRIPT_DIR/gsc-snapshot.sh" "$SCRIPT_DIR/traffic-snapshot.sh" "$REPO/scripts/real/"
+for name in gsc-snapshot.sh traffic-snapshot.sh; do
+  cat >"$REPO/scripts/$name" <<SHIM
+#!/usr/bin/env bash
+echo "$name \$*" >>"\$SHIM_LOG"
+if [ "\${SHIM_FAIL:-}" = "$name" ]; then echo "stub: $name failed" >&2; exit 1; fi
+exec bash "\$(dirname "\$0")/real/$name" "\$@"
+SHIM
+done
+
+g() { git -C "$REPO" -c user.name=t -c user.email=t@example.invalid "$@" >/dev/null 2>&1; }
+g init -q
+g commit -q --allow-empty -m one
+g tag prod-2026-10-30.1
+g tag -a -m "annotated" prod-2026-11-09.1
+g commit -q --allow-empty -m two
+g tag prod-2026-11-20.1
+g tag prod-2026-11-20.2
+g tag prod-2026-12-07.1
+g tag prod-not-a-date
+COMMIT_ONE="$(git -C "$REPO" rev-parse "prod-2026-11-09.1^{commit}")"
+COMMIT_TWO="$(git -C "$REPO" rev-parse HEAD)"
+git init -q --bare "$TMP/origin.git"
+g remote add origin "$TMP/origin.git"
+g push -q origin --tags
+# A second remote holding only tags outside the standard window.
+git init -q --bare "$TMP/quiet.git"
+g push -q "$TMP/quiet.git" prod-2026-10-30.1 prod-2026-12-07.1
+
+UNDER_TEST="$REPO/scripts/growth-read.sh"
+SNAPSHOT_DIR="$REPO/scripts/real"
+
+# --- Helpers -------------------------------------------------------------------
+
+run() {
+  # run <out-dir> [args...]: the wrapper, with --out first
+  local out="$1"
+  shift
+  : >"$STUB_LOG"
+  : >"$SHIM_LOG"
+  OUTPUT="$(bash "$UNDER_TEST" --out "$out" "$@" 2>"$TMP/stderr")"
+  STATUS=$?
+  ERRORS="$(cat "$TMP/stderr")"
+}
+
+read_doc() { DOC="$1/growth-read-$2_$3.md"; }
+
+snapshot() {
+  # snapshot <out-dir> <since> <until>: both snapshot docs, from the real scripts
+  bash "$SNAPSHOT_DIR/gsc-snapshot.sh" --since "$2" --until "$3" --out "$1" >/dev/null 2>&1 \
+    || fail "could not write the gsc fixture doc for $2 → $3"
+  bash "$SNAPSHOT_DIR/traffic-snapshot.sh" --since "$2" --until "$3" --out "$1" >/dev/null 2>&1 \
+    || fail "could not write the traffic fixture doc for $2 → $3"
+}
+
+# standard_docs <out-dir>: a copy of the standard window's two snapshot docs
+# over days.tsv, written once by the real scripts.
+standard_docs() {
+  if [ ! -d "$TMP/standard-docs" ]; then
+    snapshot "$TMP/standard-docs" 2026-11-09 2026-12-06
+  fi
+  mkdir -p "$1"
+  cp "$TMP/standard-docs"/*-snapshot-2026-11-09_2026-12-06.md "$1/"
+}
+
+expect_status() {
+  [ "$STATUS" -eq "$1" ] || fail "expected exit $1, got $STATUS; stderr: $ERRORS"
+}
+
+expect_line() {
+  grep -Fxq -- "$1" "$DOC" 2>/dev/null || fail "expected the doc to contain the line: $1"
+}
+
+expect_no_text() {
+  if grep -Fq -- "$1" "$DOC" 2>/dev/null; then fail "expected the doc not to contain: $1"; fi
+}
+
+expect_stderr() {
+  printf '%s\n' "$ERRORS" | grep -Fq -- "$1" || fail "expected stderr to contain: $1; got: $ERRORS"
+}
+
+expect_shim_log() {
+  local got
+  got="$(cat "$SHIM_LOG")"
+  [ "$got" = "$1" ] || fail "expected snapshot script calls:
+$1
+got:
+$got"
+}
+
+week_rows() { grep -E '^\| [0-9]{4}-[0-9]{2}-[0-9]{2}( \([0-9] days\))? \| ' "$DOC"; }
+
+expect_week_rows() {
+  local got
+  got="$(week_rows)"
+  [ "$got" = "$1" ] || fail "weekly rows differ:$(diff <(printf '%s\n' "$1") <(printf '%s\n' "$got"))"
+}
+
+# Week rows of the standard window over days.tsv, with a split in both windows.
+CURRENT_ROWS="$(cat <<'ROWS'
+| 2026-11-09 | this | 14 | 1300 | 1.08% | 4.5 | 28 | 21 | 7 | 3.0 | 2.00 | 1.50 |  |
+| 2026-11-16 | this | 100 | 3500 | 2.86% | 8.0 | 158 | 151 | 7 | 21.6 | 1.00 | 1.51 | **above 1.5** |
+| 2026-11-23 | this | 100 | 3500 | 2.86% | 8.0 | 156 | 149 | 7 | 21.3 | 1.00 | 1.49 |  |
+| 2026-11-30 | this | 25 (5 of 7 days) | 1250 | 2.00% | 6.0 | 77 | 70 | 7 | 10.0 | 1.00 | 2.00 (over 5 days) | **above 1.5** |
+ROWS
+)"
+PREVIOUS_ROWS="$(for monday in 2026-10-12 2026-10-19 2026-10-26 2026-11-02; do
+  echo "| $monday | previous | 14 | 700 | 2.00% | 10.0 | 21 | 14 | 7 | 2.0 | 1.00 | 1.00 |  |"
+done)"
+
+# ---------------------------------------------------------------- cases
+
+# The window rule. A read already on disk for the expected window makes the
+# run stop right after it prints the window, so these cases call no API.
+WINDOW_OUT="$TMP/window-rule"
+mkdir -p "$WINDOW_OUT"
+for pinned in \
+  "2026-12-07 Monday 2026-11-02 2026-11-29" \
+  "2026-12-08 Tuesday 2026-11-02 2026-11-29" \
+  "2026-12-09 Wednesday 2026-11-09 2026-12-06" \
+  "2026-12-10 Thursday 2026-11-09 2026-12-06" \
+  "2026-12-12 Saturday 2026-11-09 2026-12-06" \
+  "2026-12-13 Sunday 2026-11-09 2026-12-06" \
+  "2026-12-14 Monday 2026-11-09 2026-12-06" \
+  "2026-12-06 Sunday 2026-11-02 2026-11-29"; do
+  read -r day weekday want_since want_until <<<"$pinned"
+  CASE="standard window with today pinned to $weekday $day"
+  touch "$WINDOW_OUT/growth-read-${want_since}_${want_until}.md"
+  STUB_TODAY="$day" run "$WINDOW_OUT"
+  expect_status 1
+  expect_stderr "growth-read: window ${want_since} → ${want_until} (the standard window on ${day})"
+  expect_stderr "already exists"
+  [ -s "$STUB_LOG" ] && fail "expected no request, got: $(cat "$STUB_LOG")"
+  [ -s "$SHIM_LOG" ] && fail "expected no snapshot run"
+done
+
+CASE="--since without --until is refused"
+run "$TMP/lonely" --since 2026-11-09
+expect_status 1
+expect_stderr "--since and --until go together"
+
+CASE="a full run writes both snapshot docs with explicit dates and never --force"
+OUT="$TMP/full"
+snapshot "$OUT" 2026-10-12 2026-11-08
+run "$OUT"
+expect_status 0
+read_doc "$OUT" 2026-11-09 2026-12-06
+[ "$OUTPUT" = "$DOC" ] || fail "expected the last stdout line to be the read's path, got: $OUTPUT"
+expect_shim_log "gsc-snapshot.sh --since 2026-11-09 --until 2026-12-06 --out $OUT
+traffic-snapshot.sh --since 2026-11-09 --until 2026-12-06 --out $OUT"
+[ -e "$OUT/gsc-snapshot-2026-11-09_2026-12-06.md" ] || fail "the gsc snapshot doc was not written"
+[ -e "$OUT/traffic-snapshot-2026-11-09_2026-12-06.md" ] || fail "the traffic snapshot doc was not written"
+expect_stderr "growth-read: window 2026-11-09 → 2026-12-06 (the standard window on 2026-12-12)"
+expect_line "**Window:** 2026-11-09 → 2026-12-06 (28 days, inclusive)."
+expect_line "**Previous window:** 2026-10-12 → 2026-11-08 (the 28 days ending the day before this window)."
+expect_no_text "not the standard window"
+expect_week_rows "$PREVIOUS_ROWS
+$CURRENT_ROWS"
+expect_line "| Measure | 2026-10-12 → 2026-11-08 | 2026-11-09 → 2026-12-06 |"
+expect_line "| Search Console clicks | 56 | 239 |"
+expect_line "| Search Console impressions | 2800 | 9550 |"
+expect_line "| CTR | 2% | 2.5% |"
+expect_line "| Average position | 10 | 7.3 |"
+expect_line "| Search Console days served | 28 of 28 | 26 of 28 |"
+expect_line "| google.com-referred visitor-days, all segments | 84 | 419 |"
+expect_line "| google.com-referred visitor-days, left-out segments removed (quote this one) | 56 | 391 |"
+expect_line "| The left-out segments | 28 | 28 |"
+expect_line "| Pages per visit, left-out segments removed | 1.00 | 1.05 |"
+expect_line "| Left-out-removed visitor-days per click (days in both series) | 1.00 | 1.55 (over 26 days) |"
+expect_line "| Ratio above 1.5 |  | **above 1.5** |"
+expect_line "Filters, 2026-11-09 → 2026-12-06: all segments \`referrerHostname eq 'google.com'\`; left-out segments removed \`referrerHostname eq 'google.com' and osName ne 'GNU/Linux'\`."
+# The incidents that overlap the window, in begin order, in UTC, each name in
+# a code span so feed text cannot become a link, markup or a table cell.
+expected_incidents="$(cat <<'ROWS'
+| Incident | Begin | End |
+| --- | --- | --- |
+| `Ends on the first day` | 2026-11-01 08:00 | 2026-11-09 00:30 |
+| `Offset times convert to UTC` | 2026-11-15 12:00 | 2026-11-15 17:00 |
+| `Not ended, no end key` | 2026-11-20 15:00 | not ended |
+| `Markup [stays](https://example.invalid/) 'inert' <b>here</b>` | 2026-11-21 00:00 | 2026-11-21 01:00 |
+| `Not ended, null end` | 2026-11-24 15:00 | not ended |
+| `Starts on the last day \| with a pipe` | 2026-12-06 23:30 | 2026-12-09 10:00 |
+ROWS
+)"
+got_incidents="$(awk '/^## Google Search Status/{on=1; next} /^## /{on=0} on && /^\|/' "$DOC")"
+[ "$got_incidents" = "$expected_incidents" ] \
+  || fail "incident rows differ:$(diff <(printf '%s\n' "$expected_incidents") <(printf '%s\n' "$got_incidents"))"
+# The promotes dated inside the window; an annotated tag resolves to its commit.
+expected_promotes="$(cat <<ROWS
+| Tag | Date | Commit |
+| --- | --- | --- |
+| \`prod-2026-11-09.1\` | 2026-11-09 | \`${COMMIT_ONE:0:9}\` |
+| \`prod-2026-11-20.1\` | 2026-11-20 | \`${COMMIT_TWO:0:9}\` |
+| \`prod-2026-11-20.2\` | 2026-11-20 | \`${COMMIT_TWO:0:9}\` |
+ROWS
+)"
+got_promotes="$(awk '/^## Production promotes/{on=1; next} /^## /{on=0} on && /^\|/' "$DOC")"
+[ "$got_promotes" = "$expected_promotes" ] \
+  || fail "promote rows differ:$(diff <(printf '%s\n' "$expected_promotes") <(printf '%s\n' "$got_promotes"))"
+expect_line "1 prod-* tag(s) outside the prod-YYYY-MM-DD.N scheme were left out."
+
+CASE="existing snapshot docs are reused, not rewritten"
+gsc_sum="$(cksum <"$OUT/gsc-snapshot-2026-11-09_2026-12-06.md")"
+traffic_sum="$(cksum <"$OUT/traffic-snapshot-2026-11-09_2026-12-06.md")"
+rm "$DOC"
+run "$OUT"
+expect_status 0
+expect_shim_log ""
+expect_stderr "growth-read: reusing $OUT/gsc-snapshot-2026-11-09_2026-12-06.md"
+expect_stderr "growth-read: reusing $OUT/traffic-snapshot-2026-11-09_2026-12-06.md"
+[ "$(cksum <"$OUT/gsc-snapshot-2026-11-09_2026-12-06.md")" = "$gsc_sum" ] || fail "the gsc doc changed"
+[ "$(cksum <"$OUT/traffic-snapshot-2026-11-09_2026-12-06.md")" = "$traffic_sum" ] || fail "the traffic doc changed"
+grep -q '^VERCEL \|^GSC ' "$STUB_LOG" && fail "expected no snapshot API request"
+expect_week_rows "$PREVIOUS_ROWS
+$CURRENT_ROWS"
+
+CASE="an existing read is not overwritten"
+read_sum="$(cksum <"$DOC")"
+run "$OUT"
+expect_status 1
+expect_stderr "already exists"
+[ "$(cksum <"$DOC")" = "$read_sum" ] || fail "the read changed"
+expect_shim_log ""
+[ -s "$STUB_LOG" ] && fail "expected no request, got: $(cat "$STUB_LOG")"
+
+CASE="previous window missing"
+OUT="$TMP/no-previous"
+standard_docs "$OUT"
+run "$OUT"
+expect_status 0
+read_doc "$OUT" 2026-11-09 2026-12-06
+expect_week_rows "$CURRENT_ROWS"
+expect_line "| Measure | 2026-11-09 → 2026-12-06 |"
+expect_line "Previous window: not compared, because \`gsc-snapshot-2026-10-12_2026-11-08.md\` and \`traffic-snapshot-2026-10-12_2026-11-08.md\` are not in the output directory. Read from \`gsc-snapshot-2026-11-09_2026-12-06.md\` and \`traffic-snapshot-2026-11-09_2026-12-06.md\`. To compare, run \`scripts/gsc-snapshot.sh\` and \`scripts/traffic-snapshot.sh\` with --since 2026-10-12 --until 2026-11-08 and the same --out, delete this read, and run the wrapper again."
+
+CASE="previous window with one doc missing, its gsc doc a frozen capture"
+# A capture written by an earlier run of gsc-snapshot.sh: the wrapper must keep
+# reading the docs already on disk. Its 2026-10-14 is served with no
+# impressions, so it carries the template's empty CTR and position cells.
+cp "$FIXTURES/gsc-snapshot-2026-10-12_2026-11-08.md" "$OUT/"
+rm "$DOC"
+run "$OUT"
+expect_status 0
+expect_no_text "was found but not read"
+expect_week_rows "| 2026-10-12 | previous | 12 | 600 | 2.00% | 10.0 | no doc | no doc | no doc | no doc | no doc | no doc |  |
+$(for monday in 2026-10-19 2026-10-26 2026-11-02; do
+  echo "| $monday | previous | 14 | 700 | 2.00% | 10.0 | no doc | no doc | no doc | no doc | no doc | no doc |  |"
+done)
+$CURRENT_ROWS"
+expect_line "| Measure | 2026-11-09 → 2026-12-06 |"
+expect_line "Previous window: not compared, because \`traffic-snapshot-2026-10-12_2026-11-08.md\` is not in the output directory. Read from \`gsc-snapshot-2026-11-09_2026-12-06.md\` and \`traffic-snapshot-2026-11-09_2026-12-06.md\`. To compare, run \`scripts/traffic-snapshot.sh\` with --since 2026-10-12 --until 2026-11-08 and the same --out, delete this read, and run the wrapper again."
+
+CASE="a traffic doc captured before the split"
+cp "$STUB_DATA/pre-split-traffic-snapshot-2026-10-12_2026-11-08.md" "$OUT/traffic-snapshot-2026-10-12_2026-11-08.md"
+rm "$DOC"
+run "$OUT"
+expect_status 0
+no_split="no split in this capture"
+expect_week_rows "| 2026-10-12 | previous | 12 | 600 | 2.00% | 10.0 | 21 | $no_split | $no_split | $no_split | $no_split | $no_split |  |
+$(for monday in 2026-10-19 2026-10-26 2026-11-02; do
+  echo "| $monday | previous | 14 | 700 | 2.00% | 10.0 | 21 | $no_split | $no_split | $no_split | $no_split | $no_split |  |"
+done)
+$CURRENT_ROWS"
+expect_line "| Search Console clicks | 54 | 239 |"
+expect_line "| google.com-referred visitor-days, all segments | 84 | 419 |"
+expect_line "| google.com-referred visitor-days, left-out segments removed (quote this one) | $no_split | 391 |"
+expect_line "| Left-out-removed visitor-days per click (days in both series) | $no_split | 1.55 (over 26 days) |"
+expect_line "Filters, 2026-10-12 → 2026-11-08: all segments \`referrerHostname eq 'google.com'\`; this capture predates the left-out-segments split."
+expect_no_text "| 0 |"
+
+CASE="a previous window captured by earlier versions of both scripts is read"
+# Both previous docs are frozen captures: a template edit that the wrapper
+# follows must not strand the docs already on disk.
+OUT="$TMP/frozen-previous"
+standard_docs "$OUT"
+cp "$FIXTURES/gsc-snapshot-2026-10-12_2026-11-08.md" "$FIXTURES/traffic-snapshot-2026-10-12_2026-11-08.md" "$OUT/"
+run "$OUT"
+expect_status 0
+read_doc "$OUT" 2026-11-09 2026-12-06
+expect_no_text "was found but not read"
+expect_no_text "not compared"
+expect_week_rows "| 2026-10-12 | previous | 12 | 600 | 2.00% | 10.0 | 21 | 14 | 7 | 2.0 | 1.00 | 1.17 |  |
+$(for monday in 2026-10-19 2026-10-26 2026-11-02; do
+  echo "| $monday | previous | 14 | 700 | 2.00% | 10.0 | 21 | 14 | 7 | 2.0 | 1.00 | 1.00 |  |"
+done)
+$CURRENT_ROWS"
+expect_line "| google.com-referred visitor-days, left-out segments removed (quote this one) | 56 | 391 |"
+
+CASE="a snapshot script that fails stops the run before any read is written"
+OUT="$TMP/snapshot-fails"
+SHIM_FAIL=traffic-snapshot.sh run "$OUT"
+expect_status 1
+expect_stderr "stub: traffic-snapshot.sh failed"
+expect_stderr "traffic-snapshot.sh failed; its message is above"
+read_doc "$OUT" 2026-11-09 2026-12-06
+[ -e "$DOC" ] && fail "expected no read after a failed snapshot"
+grep -q '^STATUS ' "$STUB_LOG" && fail "expected no context source to be read after a failed snapshot"
+
+CASE="a snapshot doc whose Window line does not match its filename is not read"
+OUT="$TMP/window-mismatch"
+standard_docs "$OUT"
+python3 - "$OUT/traffic-snapshot-2026-11-09_2026-12-06.md" <<'PY'
+import sys
+path = sys.argv[1]
+text = open(path).read()
+old = "**Window:** 2026-11-09 → 2026-12-06"
+assert text.count(old) == 1
+open(path, "w").write(text.replace(old, "**Window:** 2026-11-10 → 2026-12-06"))
+PY
+run "$OUT"
+expect_status 0
+read_doc "$OUT" 2026-11-09 2026-12-06
+expect_stderr "traffic-snapshot-2026-11-09_2026-12-06.md was not read: its Window line does not match its filename"
+
+CASE="a snapshot doc of an unrecognised shape is not read"
+OUT="$TMP/unrecognised"
+standard_docs "$OUT"
+printf '\n## Daily series\n' >>"$OUT/gsc-snapshot-2026-11-09_2026-12-06.md"
+run "$OUT"
+expect_status 0
+read_doc "$OUT" 2026-11-09 2026-12-06
+expect_stderr "WARNING: gsc-snapshot-2026-11-09_2026-12-06.md was not read: it does not have exactly one ## Daily series heading"
+expect_line "**\`gsc-snapshot-2026-11-09_2026-12-06.md\` was found but not read (it does not have exactly one ## Daily series heading),** so its figures below say \"not read\"."
+expect_line "| 2026-11-16 | this | not read | not read | not read | not read | 158 | 151 | 7 | 21.6 | 1.00 | not read |  |"
+expect_line "| Search Console clicks | not read |"
+
+CASE="a traffic doc whose left-out table does not sum to its headline is not read"
+OUT="$TMP/unrecognised-traffic"
+standard_docs "$OUT"
+python3 - "$OUT/traffic-snapshot-2026-11-09_2026-12-06.md" <<'PY'
+import sys
+path = sys.argv[1]
+text = open(path).read()
+head, _, tail = text.partition("### Daily, left-out segments removed")
+open(path, "w").write(head + "### Daily, left-out segments removed" + tail.replace("| 2026-11-09 | 3 | 6 |", "| 2026-11-09 | 4 | 6 |", 1))
+PY
+run "$OUT"
+expect_status 0
+read_doc "$OUT" 2026-11-09 2026-12-06
+expect_line "| 2026-11-16 | this | 100 | 3500 | 2.86% | 8.0 | not read | not read | not read | not read | not read | not read |  |"
+expect_line "| google.com-referred visitor-days, left-out segments removed (quote this one) | not read |"
+
+CASE="an explicit window: partial weeks, not standard, not marked when short"
+OUT="$TMP/explicit"
+run "$OUT" --since 2026-11-12 --until 2026-12-02
+expect_status 0
+read_doc "$OUT" 2026-11-12 2026-12-02
+expect_shim_log "gsc-snapshot.sh --since 2026-11-12 --until 2026-12-02 --out $OUT
+traffic-snapshot.sh --since 2026-11-12 --until 2026-12-02 --out $OUT"
+expect_stderr "growth-read: window 2026-11-12 → 2026-12-02 (NOT the standard window, which on 2026-12-12 is 2026-11-09 → 2026-12-06)"
+expect_line "**This is not the standard window.** It was passed with --since and --until; the standard window on 2026-12-12 is 2026-11-09 → 2026-12-06. Compare it with other reads only with that in mind."
+# The previous window is 28 days whatever this window's length.
+expect_line "**Previous window:** 2026-10-15 → 2026-11-11 (the 28 days ending the day before this window)."
+expect_week_rows "$(cat <<'ROWS'
+| 2026-11-09 (4 days) | this | 8 | 800 | 1.00% | 4.0 | 16 | 12 | 4 | 3.0 | 2.00 | 1.50 |  |
+| 2026-11-16 | this | 100 | 3500 | 2.86% | 8.0 | 158 | 151 | 7 | 21.6 | 1.00 | 1.51 | **above 1.5** |
+| 2026-11-23 | this | 100 | 3500 | 2.86% | 8.0 | 156 | 149 | 7 | 21.3 | 1.00 | 1.49 |  |
+| 2026-11-30 (3 days) | this | 15 | 750 | 2.00% | 6.0 | 33 | 30 | 3 | 10.0 | 1.00 | 2.00 |  |
+ROWS
+)"
+
+CASE="the standard window passed explicitly is the standard window"
+OUT="$TMP/explicit-standard"
+standard_docs "$OUT"
+run "$OUT" --since 2026-11-09 --until 2026-12-06
+expect_status 0
+read_doc "$OUT" 2026-11-09 2026-12-06
+expect_no_text "not the standard window"
+
+CASE="days present in only one series, and a served day with no impressions"
+OUT="$TMP/one-series"
+# 2026-11-17 leaves the left-out-segments series; 2026-11-24 is served by
+# Search Console with no clicks and no impressions, which its doc prints with
+# empty CTR and position cells.
+awk -F '\t' -v OFS='\t' '
+  $1 == "2026-11-17" {$7 = "-"; $8 = "-"}
+  $1 == "2026-11-24" {$2 = 0; $3 = 0; $4 = "0"}
+  {print}' "$STUB_DATA/days.tsv" >"$TMP/days-gap.tsv"
+STUB_DAYS="$TMP/days-gap.tsv" snapshot "$OUT" 2026-11-09 2026-12-06
+run "$OUT"
+expect_status 0
+read_doc "$OUT" 2026-11-09 2026-12-06
+expect_line "| 2026-11-16 | this | 100 | 3500 | 2.86% | 8.0 | 158 | 130 (6 of 7 days) | 6 (6 of 7 days) | 21.7 | 1.00 | 1.51 (over 6 days) | **above 1.5** |"
+no_value="$(printf '\342\200\224')"
+grep -Fxq "| 2026-11-24 | 0 | 0 | $no_value | $no_value |" "$OUT/gsc-snapshot-2026-11-09_2026-12-06.md" \
+  || fail "expected the gsc doc to print the served day with no impressions as empty cells"
+expect_line "| 2026-11-23 | this | 86 | 3000 | 2.87% | 8.0 | 156 | 149 | 7 | 21.3 | 1.00 | 1.73 | **above 1.5** |"
+# The headline's visitor cells follow the weekly rules, so the weeks add up.
+expect_line "| google.com-referred visitor-days, left-out segments removed (quote this one) | 370 (27 of 28 days) |"
+expect_line "| The left-out segments | 27 (27 of 28 days) |"
+
+CASE="a complete week with visitors and no clicks is marked"
+OUT="$TMP/no-clicks"
+awk -F '\t' -v OFS='\t' '$1 >= "2026-11-16" && $1 <= "2026-11-22" {$2 = 0} {print}' "$STUB_DATA/days.tsv" >"$TMP/days-no-clicks.tsv"
+STUB_DAYS="$TMP/days-no-clicks.tsv" run "$OUT" --since 2026-11-16 --until 2026-11-22
+expect_status 0
+read_doc "$OUT" 2026-11-16 2026-11-22
+expect_week_rows "| 2026-11-16 | this | 0 | 3500 | 0.00% | 8.0 | 158 | 151 | 7 | 21.6 | 1.00 | no clicks | **above 1.5** |"
+expect_line "| Ratio above 1.5 | **above 1.5** |"
+
+CASE="the incident feed is unreachable"
+OUT="$TMP/feed-down"
+standard_docs "$OUT"
+STUB_STATUS=down run "$OUT"
+expect_status 0
+read_doc "$OUT" 2026-11-09 2026-12-06
+expect_line "**Unreadable:** \`https://status.search.google.com/incidents.json\` could not be read (\`the request failed (curl: (6) stub: could not resolve host)\`), so this section lists nothing. Read the Search Status Dashboard by hand."
+expect_no_text "| Incident |"
+expect_no_text "none of its"
+
+CASE="the incident feed answers with something else"
+rm "$DOC"
+STUB_STATUS=garbled run "$OUT"
+expect_status 0
+expect_line "**Unreadable:** \`https://status.search.google.com/incidents.json\` could not be read (\`its body is not the incident list this script reads: ValueError: not a list\`), so this section lists nothing. Read the Search Status Dashboard by hand."
+
+CASE="the incident feed answers with an error status"
+rm "$DOC"
+STUB_STATUS=http503 run "$OUT"
+expect_status 0
+expect_line "**Unreadable:** \`https://status.search.google.com/incidents.json\` could not be read (\`the feed answered HTTP 503\`), so this section lists nothing. Read the Search Status Dashboard by hand."
+expect_no_text "none of its"
+
+CASE="an incident time out of range makes the feed unreadable, not the run fail"
+rm "$DOC"
+printf '[{"external_desc": "x", "begin": "0001-01-01T00:30:00+01:00", "end": null}]' >"$TMP/overflow.json"
+STUB_STATUS="$TMP/overflow.json" run "$OUT"
+expect_status 0
+expect_line "**Unreadable:** \`https://status.search.google.com/incidents.json\` could not be read (\`its body is not the incident list this script reads: OverflowError: date value out of range\`), so this section lists nothing. Read the Search Status Dashboard by hand."
+
+CASE="no promote in the window"
+rm "$DOC"
+g remote set-url origin "$TMP/quiet.git"
+run "$OUT"
+expect_status 0
+expect_line "The tags were read and no promote is dated 2026-11-09 → 2026-12-06."
+expect_no_text "| Tag |"
+
+CASE="the tags cannot be read"
+rm "$DOC"
+g remote set-url origin "$TMP/no-such-remote.git"
+run "$OUT"
+expect_status 0
+grep -q '^\*\*Unreadable:\*\* the prod-\* tags could not be read (`git ls-remote origin failed (' "$DOC" \
+  || fail "expected the promotes section to say the tags are unreadable"
+expect_no_text "no promote is dated"
+g remote set-url origin "$TMP/origin.git"
+
+CASE="a reversed window is refused before any snapshot runs"
+run "$TMP/reversed" --since 2026-12-06 --until 2026-11-09
+expect_status 1
+expect_stderr "--since (2026-12-06) must not be after --until (2026-11-09)"
+expect_shim_log ""
+[ -e "$TMP/reversed" ] && fail "expected no output directory for a refused window"
+
+CASE="the two windows' filters differ"
+OUT="$TMP/filters-differ"
+snapshot "$OUT" 2026-10-12 2026-11-08
+standard_docs "$OUT"
+python3 - "$OUT/traffic-snapshot-2026-10-12_2026-11-08.md" <<'PY'
+import sys
+path = sys.argv[1]
+text = open(path).read()
+old = "Filter, left-out segments removed: `referrerHostname eq 'google.com' and osName ne 'GNU/Linux'`"
+assert text.count(old) == 1
+open(path, "w").write(text.replace(old, old.replace("GNU/Linux", "Windows")))
+PY
+run "$OUT"
+expect_status 0
+read_doc "$OUT" 2026-11-09 2026-12-06
+expect_line "**The two windows' google.com filters differ, so their visitor figures do not compare.**"
+
+CASE="a traffic doc with split lines but no split headings is not read"
+OUT="$TMP/renamed-split"
+standard_docs "$OUT"
+python3 - "$OUT/traffic-snapshot-2026-11-09_2026-12-06.md" <<'PY'
+import sys
+path = sys.argv[1]
+text = open(path).read()
+for heading in ("### By operating system", "### Daily, left-out segments removed"):
+    assert text.count(heading + "\n") == 1
+    text = text.replace(heading + "\n", heading + " (renamed)\n")
+open(path, "w").write(text)
+PY
+run "$OUT"
+expect_status 0
+read_doc "$OUT" 2026-11-09 2026-12-06
+expect_stderr "traffic-snapshot-2026-11-09_2026-12-06.md was not read: it carries left-out-segments lines without their headings"
+expect_no_text "no split in this capture"
+
+CASE="a marked figure never prints as the mark itself"
+OUT="$TMP/just-over"
+awk -F '\t' -v OFS='\t' '
+  BEGIN {
+    split("143 143 143 143 143 143 142", clicks, " ")
+    split("215 214 214 214 214 215 215", kept, " ")
+  }
+  $1 >= "2026-11-16" && $1 <= "2026-11-22" {
+    n++; $2 = clicks[n]; $5 = kept[n] + 1; $6 = kept[n] + 1; $7 = kept[n]; $8 = kept[n]
+  }
+  {print}' "$STUB_DATA/days.tsv" >"$TMP/days-just-over.tsv"
+STUB_DAYS="$TMP/days-just-over.tsv" run "$OUT" --since 2026-11-16 --until 2026-11-22
+expect_status 0
+read_doc "$OUT" 2026-11-16 2026-11-22
+# 1501 / 1000 rounds to 1.50 at two places, so it prints a third.
+expect_week_rows "| 2026-11-16 | this | 1000 | 3500 | 28.57% | 8.0 | 1508 | 1501 | 7 | 214.4 | 1.00 | 1.501 | **above 1.5** |"
+
+CASE="each headline column counts served days against its own window"
+OUT="$TMP/short-window"
+snapshot "$OUT" 2026-11-02 2026-11-29
+run "$OUT" --since 2026-11-30 --until 2026-12-06
+expect_status 0
+read_doc "$OUT" 2026-11-30 2026-12-06
+expect_line "| Search Console days served | 28 of 28 | 5 of 7 |"
+
+CASE="a window ending inside the Search Console lag is refused"
+run "$TMP/in-lag" --since 2026-12-01 --until 2026-12-10
+expect_status 1
+expect_stderr "--until (2026-12-10) is inside Search Console's three-day lag; the latest end on 2026-12-12 is 2026-12-09"
+expect_shim_log ""
+
+# ---------------------------------------------------------------- result
+
+if [ "$FAILURES" -gt 0 ]; then
+  echo "growth-read_test: $FAILURES failure(s)"
+  exit 1
+fi
+echo "growth-read_test: all cases passed"
