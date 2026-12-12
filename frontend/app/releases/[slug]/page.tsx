@@ -1,7 +1,8 @@
-import { Suspense, cache } from 'react'
+import { Suspense } from 'react'
 import { Metadata } from 'next'
 import dynamic from 'next/dynamic'
-import { notFound } from 'next/navigation'
+import { cacheLife, cacheTag } from 'next/cache'
+import { notFound, permanentRedirect } from 'next/navigation'
 import * as Sentry from '@sentry/nextjs'
 import { Loader2 } from 'lucide-react'
 import { HydrationBoundary } from '@tanstack/react-query'
@@ -38,27 +39,34 @@ interface ReleasePageProps {
   params: Promise<{ slug: string }>
 }
 
+/** SPIKE PSY-2680: the one slug the build prerenders. */
+const SPIKE_LISTED_SLUG = 'a-long-way-from-kansas'
+
+/** SPIKE PSY-2680: the slug whose cache lifetime is computed from its data. */
+const SPIKE_COMPUTED_LIFE_SLUG = 'lima-romeo'
+
+export async function generateStaticParams() {
+  return [{ slug: SPIKE_LISTED_SLUG }]
+}
+
+interface CachedRelease {
+  release: ReleaseDetailData | null
+  /** When this cache entry was filled. */
+  filledAt: string
+}
+
 /**
- * Wrapped with `React.cache()` so `generateMetadata` and the page body
- * share ONE backend fetch per request instead of two. The result also
- * seeds the TanStack Query cache via `prefetchEntity` below, eliminating
- * the client-side refetch on first paint.
+ * SPIKE PSY-2680: the release read as a cached function. A backend 404 is an
+ * answer and is cached as `null`; any other failure throws so that nothing is
+ * cached for it.
  */
-const getRelease = cache(async (slug: string): Promise<ReleaseDetailData | null> => {
+async function getRelease(slug: string): Promise<CachedRelease> {
+  'use cache'
+  cacheTag(`release:${slug}`, 'releases')
+  let res: Response
   try {
-    const res = await fetch(`${API_BASE_URL}/releases/${encodeURIComponent(slug)}`, {
+    res = await fetch(`${API_BASE_URL}/releases/${encodeURIComponent(slug)}`, {
       headers: serverReadHeaders(),
-      next: { revalidate: 3600 },
-    })
-    if (res.ok) {
-      return res.json()
-    }
-    reportServerFetchFailure({
-      response: res,
-      service: 'release-page',
-      pathFamily: '/releases/{slug}',
-      notFoundIsAnswer: true,
-      context: { slug },
     })
   } catch (error) {
     Sentry.captureException(error, {
@@ -66,15 +74,45 @@ const getRelease = cache(async (slug: string): Promise<ReleaseDetailData | null>
       tags: { service: 'release-page' },
       extra: { slug },
     })
+    throw error
   }
-  return null
-})
+  const filledAt = new Date().toISOString()
+  if (res.status === 404) {
+    cacheLife('days')
+    return { release: null, filledAt }
+  }
+  if (!res.ok) {
+    reportServerFetchFailure({
+      response: res,
+      service: 'release-page',
+      pathFamily: '/releases/{slug}',
+      notFoundIsAnswer: true,
+      context: { slug },
+    })
+    throw new Error(`release read failed with HTTP ${res.status}`)
+  }
+  const release = (await res.json()) as ReleaseDetailData
+  if (slug === SPIKE_COMPUTED_LIFE_SLUG) {
+    cacheLife({ stale: 300, revalidate: 3000 + release.title.length, expire: 2592000 })
+  } else {
+    cacheLife('weeks')
+  }
+  return { release, filledAt }
+}
+
+/** SPIKE PSY-2680: a stamp from a `'use cache: remote'` entry. */
+async function remoteStamp(slug: string): Promise<string> {
+  'use cache: remote'
+  cacheLife('weeks')
+  cacheTag(`release:${slug}`)
+  return `${slug}@${new Date().toISOString()}`
+}
 
 export async function generateMetadata({
   params,
 }: ReleasePageProps): Promise<Metadata> {
   const { slug } = await params
-  const release = await getRelease(slug)
+  const { release } = await getRelease(slug)
 
   if (release) {
     const { title, description } = releaseSnippet({
@@ -121,11 +159,19 @@ export default async function ReleasePage({ params }: ReleasePageProps) {
     notFound()
   }
 
-  const releaseData = await getRelease(slug)
+  const { release: releaseData, filledAt } = await getRelease(slug)
 
   if (!releaseData) {
     notFound()
   }
+
+  // SPIKE PSY-2680: an id (or any alias the backend resolves) answers with a
+  // permanent redirect to the release's own slug.
+  if (releaseData.slug && releaseData.slug !== slug) {
+    permanentRedirect(`/releases/${releaseData.slug}`)
+  }
+
+  const remote = await remoteStamp(slug)
 
   const dehydratedState = await prefetchEntity(
     queryKeys.releases.detail(slug),
@@ -142,6 +188,12 @@ export default async function ReleasePage({ params }: ReleasePageProps) {
         cover_art_url: releaseData.cover_art_url,
         artists: creditedReleaseArtists(releaseData.artists),
       })} />
+      <div
+        id="psy2680-stamps"
+        hidden
+        data-use-cache-filled-at={filledAt}
+        data-remote-stamp={remote}
+      />
       <HydrationBoundary state={dehydratedState}>
         <Suspense fallback={<ReleaseLoadingFallback />}>
           <ReleaseDetail idOrSlug={slug} />

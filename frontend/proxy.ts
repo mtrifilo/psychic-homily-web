@@ -1455,13 +1455,6 @@ export const config = {
       ],
     },
     {
-      source: '/releases/:path*',
-      missing: [
-        { type: 'header', key: 'next-router-prefetch' },
-        { type: 'header', key: 'purpose', value: 'prefetch' },
-      ],
-    },
-    {
       source: '/labels/:path*',
       missing: [
         { type: 'header', key: 'next-router-prefetch' },

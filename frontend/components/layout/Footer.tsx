@@ -69,7 +69,8 @@ const FOOTER_COLUMNS: ReadonlyArray<FooterColumn> = [
 
 export default function Footer() {
   const { openPreferences } = useCookieConsent()
-  const currentYear = new Date().getFullYear()
+  // SPIKE PSY-2680: a fixed year, no clock read during prerender.
+  const currentYear = 2026
   const hiddenBelowXl = isFooterHiddenBelowXl(usePathname())
 
   return (

@@ -379,7 +379,17 @@ const nextConfig: NextConfig = {
     ]
   },
   async rewrites() {
-    return [
+    return {
+      // SPIKE PSY-2680: a release request carrying the session cookie goes to
+      // a separate dynamic handler.
+      beforeFiles: [
+        {
+          source: '/releases/:slug',
+          has: [{ type: 'cookie' as const, key: 'auth_token' }],
+          destination: '/api/spike-signed-in/:slug',
+        },
+      ],
+      afterFiles: [
       // Next serves the touch icon only at /apple-icon.png (the app/apple-icon
       // file convention). Clients that skip the <link rel="apple-touch-icon">
       // tag and probe these conventional root paths instead get the same file.
@@ -390,7 +400,8 @@ const nextConfig: NextConfig = {
       // answers only the configured key. Rewrites run after the filesystem
       // routes, so robots.txt and every other real root file still win.
       { source: '/:key([A-Za-z0-9-]{8,128}).txt', destination: '/indexnow/:key' },
-    ]
+      ],
+    }
   },
   async headers() {
     return [

@@ -44,10 +44,10 @@ interface AuthHydratorProps {
  * write-up in `docs/performance-improvements.md`.
  */
 export async function AuthHydrator({ children }: AuthHydratorProps) {
-  const dehydratedState = await prefetchAuthProfile()
-
+  // SPIKE PSY-2680: anonymous default, no cookie read.
+  void prefetchAuthProfile
   return (
-    <HydrationBoundary state={dehydratedState}>
+    <HydrationBoundary state={undefined}>
       <SessionProviders>{children}</SessionProviders>
     </HydrationBoundary>
   )

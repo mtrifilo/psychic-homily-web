@@ -49,13 +49,11 @@ import { BottomTabBar } from './nav/BottomTabBar'
 // in app/layout.tsx). The CommandPalette is mounted once here so the global ⌘K
 // shortcut works on every route.
 export async function AppShell({ children }: { children: React.ReactNode }) {
-  const [accountNavMode, cookieStore] = await Promise.all([
-    getAuthenticatedNavMode(),
-    cookies(),
-  ])
-  const navMode = parseNavMode(
-    accountNavMode ?? cookieStore.get(NAV_MODE_COOKIE)?.value
-  )
+  // SPIKE PSY-2680: anonymous default, no cookie or account read.
+  void getAuthenticatedNavMode
+  void cookies
+  void NAV_MODE_COOKIE
+  const navMode = parseNavMode(undefined)
 
   return (
     // LANDSCAPE SAFE AREA (PSY-1820). viewport-fit=cover hands the page the
