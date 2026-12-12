@@ -1,0 +1,32 @@
+{
+  "name": "settings.account",
+  "title": "Account settings: the sign-in email, from the Settings hub",
+  "roles": ["user"],
+  "seed": null,
+  "reach": [
+    { "action": "goto", "path": "/settings" },
+    { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "Settings", "exact": true } },
+    {
+      "action": "click",
+      "target": { "role": "link", "name": "Manage in profile settings", "exact": true, "within": { "role": "region", "name": "Account", "exact": true } }
+    }
+  ],
+  "checks": [
+    { "action": "expect", "check": "url", "path": "/profile" },
+    { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "Edit profile & settings", "exact": true } },
+    { "action": "expect", "check": "visible", "target": { "text": "Your sign-in email" } },
+    { "action": "expect", "check": "visible", "target": { "text": "Verified", "exact": true } },
+    { "action": "screenshot", "name": "account" }
+  ],
+  "refusedFor": [
+    {
+      "roles": ["visitor"],
+      "steps": [
+        { "action": "goto", "path": "/settings" },
+        { "action": "expect", "check": "url", "path": "/auth" },
+        { "action": "expect", "check": "visible", "target": { "text": "Sign in to your account", "exact": true } }
+      ]
+    }
+  ],
+  "notes": "The page shows the account's address; the driver masks it in every screenshot and video."
+}
