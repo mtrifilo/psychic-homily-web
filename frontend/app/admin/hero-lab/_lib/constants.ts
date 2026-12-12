@@ -10,3 +10,7 @@
 
 /** The wordmark, stacked two lines (sampled / rendered as PSYCHIC over HOMILY). */
 export const WORDMARK_LINES = ['PSYCHIC', 'HOMILY'] as const
+
+/** The lab's small outlined control buttons. */
+export const LAB_BUTTON_CLASS =
+  'rounded-md border border-border bg-card px-3 py-1.5 font-data text-xs text-foreground transition-colors hover:border-primary hover:text-link'

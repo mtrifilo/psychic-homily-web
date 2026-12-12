@@ -13,7 +13,7 @@
  * page was reached (every settle and rig mark shares that record).
  */
 
-import { createRef, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import Link from 'next/link'
 import { Pause, Play, Search } from 'lucide-react'
 import { useThemeToggle } from '@/components/layout/mode-toggle'
@@ -36,9 +36,8 @@ import {
   type BarMarkCandidate,
   type BarMarkCandidateId,
 } from '../_lib/barMarkCandidates'
-
-const LAB_BUTTON_CLASS =
-  'rounded-md border border-border bg-card px-3 py-1.5 font-data text-xs text-foreground transition-colors hover:border-primary hover:text-link'
+import { LAB_BUTTON_CLASS } from '../_lib/constants'
+import { presetCaption, rigStatsCaption } from '../_lib/markCaptions'
 
 const RENDERERS: { kind: RigRendererKind; label: string }[] = [
   { kind: 'webgl2', label: 'WebGL2 first' },
@@ -77,6 +76,8 @@ export function BarMarkStudy({
   const [renderer, setRenderer] = useState<RigRendererKind>(initialRenderer)
   const { isDark, toggle: toggleTheme } = useThemeToggle()
   const hydrated = useHydrated()
+  // One value for every candidate; only `motion="rig"` marks read it.
+  const labOverrides = useMemo(() => ({ renderer }), [renderer])
   const candidates = only
     ? BAR_MARK_CANDIDATES.filter(candidate => candidate.id === only)
     : BAR_MARK_CANDIDATES
@@ -91,7 +92,7 @@ export function BarMarkStudy({
           </h2>
         </div>
         <p className="mt-2 max-w-3xl font-data text-xs leading-relaxed text-muted-foreground">
-          Candidates for the 306x30 mark in the phone top bar ({barPresetCaption()}), each in a mock
+          Candidates for the 306x30 mark in the phone top bar (bar preset, {presetCaption('bar')}), each in a mock
           of the bar at phone width with text to scroll beneath it. Scroll the text while each one
           runs. WCAG 2.2.2 asks for a way to pause, stop or hide moving content that starts
           automatically, lasts more than five seconds and is shown beside other content; content
@@ -129,34 +130,28 @@ export function BarMarkStudy({
           </div>
         </div>
 
-        {candidates.map((candidate, index) => (
-          <CandidateMock
-            key={candidate.id}
-            candidate={candidate}
-            letter={String.fromCharCode(65 + BAR_MARK_CANDIDATES.indexOf(candidate))}
-            renderer={renderer}
-            first={index === 0}
-          />
-        ))}
+        <RigLabOverridesContext.Provider value={labOverrides}>
+          {candidates.map((candidate, index) => (
+            <CandidateMock
+              key={candidate.id}
+              candidate={candidate}
+              letter={String.fromCharCode(65 + BAR_MARK_CANDIDATES.indexOf(candidate))}
+              first={index === 0}
+            />
+          ))}
+        </RigLabOverridesContext.Provider>
       </div>
     </section>
   )
 }
 
-function barPresetCaption(): string {
-  const preset = WORDMARK_PRESETS.bar
-  return `the bar preset, gapFactor ${preset.gapFactor}, bloom ${preset.bloom ? 'on' : 'off'}`
-}
-
 function CandidateMock({
   candidate,
   letter,
-  renderer,
   first,
 }: {
   candidate: BarMarkCandidate
   letter: string
-  renderer: RigRendererKind
   first: boolean
 }) {
   const frameRef = useRef<HTMLDivElement>(null)
@@ -167,9 +162,8 @@ function CandidateMock({
   // arrival-only: a tap while it runs restarts the time to the stop.
   const [taps, setTaps] = useState(0)
   const reducedMotion = useReducedMotion()
-  const [rigHandle] = useState(() => createRef<WordmarkRigHandle>())
-  const [stats, setStats] = useState<ReturnType<WordmarkRigHandle['readStats']> | null>(null)
-  const labOverrides = useMemo(() => ({ renderer }), [renderer])
+  const rigHandle = useRef<WordmarkRigHandle>(null)
+  const markWidthClass = candidate.pauseControl ? MARK_MAX_WIDTH_WITH_PAUSE : MARK_MAX_WIDTH
 
   // arrival-only: still once its arrival, or the last tap, has had
   // ARRIVAL_ONLY_STOP_MS. The arrival starts when the mounted mark has its
@@ -192,24 +186,11 @@ function CandidateMock({
     }
   }, [mounted, run, taps, stopsAfterArrival, paused])
 
-  useEffect(() => {
-    if (candidate.motion !== 'rig' || !mounted) return
-    const timer = window.setInterval(() => setStats(rigHandle.current?.readStats() ?? null), 500)
-    return () => window.clearInterval(timer)
-  }, [candidate.motion, mounted, rigHandle])
-
   const replay = () => {
     forgetSettleIntroPlayed()
     setPaused(false)
     setRun(count => count + 1)
   }
-
-  const statsLine =
-    stats && stats.cells > 0 && stats.renderer
-      ? `${stats.cells.toLocaleString()} cells · draw ${stats.drawMs.toFixed(2)} ms · drawn by ${
-          stats.renderer === 'webgl2' ? 'WebGL2' : 'Canvas 2D'
-        }`
-      : null
 
   return (
     <div className={cn('pt-10', !first && 'mt-6 border-t border-border/60')} data-bar-candidate={candidate.id}>
@@ -234,33 +215,25 @@ function CandidateMock({
             <div className="sticky top-0 z-10 flex h-14 w-full items-center justify-between border-b border-border/50 bg-background/95 px-4 backdrop-blur-sm supports-[backdrop-filter]:bg-background/60">
               <div className="flex shrink-0 items-center gap-3">
                 {mounted ? (
-                  <RigLabOverridesContext.Provider value={labOverrides}>
-                    <div
-                      onPointerDown={() => {
-                        if (stopsAfterArrival && !paused) setTaps(count => count + 1)
-                      }}
-                    >
-                      <ScryingGridWordmark
-                        key={`${candidate.id}-${run}`}
-                        preset="bar"
-                        lines={WORDMARK_ONE_LINE}
-                        heading={false}
-                        motion={candidate.motion}
-                        paused={candidate.motion === 'rig' ? paused : undefined}
-                        rigTuning={candidate.rigTuning}
-                        rigRef={candidate.motion === 'rig' ? rigHandle : undefined}
-                        className={candidate.pauseControl ? MARK_MAX_WIDTH_WITH_PAUSE : MARK_MAX_WIDTH}
-                      />
-                    </div>
-                  </RigLabOverridesContext.Provider>
-                ) : (
                   <div
-                    aria-hidden
-                    className={cn(
-                      WORDMARK_PRESETS.bar.boxClassName,
-                      candidate.pauseControl ? MARK_MAX_WIDTH_WITH_PAUSE : MARK_MAX_WIDTH,
-                    )}
-                  />
+                    onPointerDown={() => {
+                      if (stopsAfterArrival && !paused) setTaps(count => count + 1)
+                    }}
+                  >
+                    <ScryingGridWordmark
+                      key={`${candidate.id}-${run}`}
+                      preset="bar"
+                      lines={WORDMARK_ONE_LINE}
+                      heading={false}
+                      motion={candidate.motion}
+                      paused={paused}
+                      rigTuning={candidate.rigTuning}
+                      rigRef={rigHandle}
+                      className={markWidthClass}
+                    />
+                  </div>
+                ) : (
+                  <div aria-hidden className={cn(WORDMARK_PRESETS.bar.boxClassName, markWidthClass)} />
                 )}
                 {candidate.pauseControl && !reducedMotion && (
                   <button
@@ -288,11 +261,7 @@ function CandidateMock({
               ))}
             </div>
           </div>
-          {statsLine && (
-            <p className="mt-2 px-4 font-data text-xs text-muted-foreground sm:px-0" data-bar-candidate-stats>
-              {statsLine}
-            </p>
-          )}
+          {mounted && candidate.motion === 'rig' && <RigStatsLine handle={rigHandle} />}
         </div>
 
         <dl className="max-w-xl space-y-3 font-data text-xs leading-relaxed">
@@ -303,6 +272,24 @@ function CandidateMock({
         </dl>
       </div>
     </div>
+  )
+}
+
+/** The rig's live stats under its mock. Polled into a string held here, so a
+ *  tick re-renders only this line, and an unchanged reading (a still mark)
+ *  renders nothing: the mock above, whose cost the study measures, never
+ *  re-renders for it. */
+function RigStatsLine({ handle }: { handle: RefObject<WordmarkRigHandle | null> }) {
+  const [caption, setCaption] = useState<string | null>(null)
+  useEffect(() => {
+    const timer = window.setInterval(() => setCaption(rigStatsCaption(handle.current?.readStats())), 500)
+    return () => window.clearInterval(timer)
+  }, [handle])
+  if (!caption) return null
+  return (
+    <p className="mt-2 px-4 font-data text-xs text-muted-foreground sm:px-0" data-bar-candidate-stats>
+      {caption}
+    </p>
   )
 }
 
