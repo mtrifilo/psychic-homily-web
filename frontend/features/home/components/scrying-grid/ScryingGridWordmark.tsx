@@ -17,10 +17,23 @@
  * field is drawn once, static, with no animation or pointer reaction.
  */
 
-import { Fragment, useLayoutEffect, useRef, useState } from 'react'
+import {
+  Fragment,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type Ref,
+} from 'react'
 import { useHydrated } from '@/lib/hooks/common/useHydrated'
 import { useReducedMotion } from '@/lib/hooks/common/useReducedMotion'
 import { cn } from '@/lib/utils'
+import { loadedRigEngine, loadRigEngine } from './loadRigEngine'
+import type { RigEngine } from './rigEngine'
+import type { RigField } from './rigField'
+import type { RigSprites } from './rigRender'
+import { resolveRigTuning, RIG_TUNED_BOX_HEIGHT, RIG_TUNING, type RigTuning } from './rigTuning'
 import {
   isWordmarkFontReady,
   loadWordmarkFont,
@@ -28,16 +41,28 @@ import {
   resolveFontFamily,
   rgba,
   sampleWordmark,
-  type RGB,
 } from './sampleWordmark'
+import { HOT, REST_BRIGHTNESS, smoothstep } from './wordmarkLook'
 import { WORDMARK_PRESETS, type WordmarkPresetName } from './wordmarkPresets'
 
 const DEFAULT_LINES: readonly string[] = ['PSYCHIC', 'HOMILY']
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
 const ACCESSIBLE_NAME = 'Psychic Homily'
 
-/** A cell's brightness in the resting frame (0..1). */
-const REST_BRIGHTNESS = 0.72
+/** `rig`: the canvas reaches this share of the box height above and below
+ *  it, room for a strike's jitter and forks; above, at least to the origin of
+ *  a down strike. */
+const RIG_VERTICAL_ROOM = 0.75
+
+/** What Hero Lab drives on a `rig` field. */
+export interface WordmarkRigHandle {
+  /** Fires one strike now, as the timer would. Does nothing while still or
+   *  within the strike gap (rigField's MIN_STRIKE_GAP_MS). */
+  strikeNow(): void
+  /** Cells in the field and a smoothed draw time per frame, ms. */
+  readStats(): { cells: number; drawMs: number }
+}
+
 /** `settle`: length of the arrival intro. At most 1.5 s by design, and far
  *  under WCAG 2.2.2's five seconds, so it needs no pause control. */
 export const SETTLE_INTRO_MS = 1200
@@ -48,10 +73,10 @@ export const SETTLE_RELEASE_MS = 1000
  *  only ever brightens: a fade, never a flash (WCAG 2.3.1; the nameplate is
  *  over the flash-area threshold). */
 const INTRO_FLOOR = 0.12
-/** sessionStorage: present once a `settle` intro has started in this tab.
- *  Every settle mark shares it (the bar mark and the nameplate are one mark
- *  at two breakpoints), so later client-side arrivals paint the resting frame
- *  at once. */
+/** sessionStorage: present once a `settle` intro or a `rig` chase has
+ *  started in this tab. Every settle and rig mark shares it (the bar mark and
+ *  the nameplate are one mark at two breakpoints), so later client-side
+ *  arrivals paint the resting frame at once. */
 export const SETTLE_INTRO_PLAYED_KEY = 'ph-wordmark-intro-played'
 
 function settleIntroPlayed(): boolean {
@@ -70,8 +95,8 @@ function recordSettleIntroPlayed(): void {
   }
 }
 
-/** Lets the next `settle` field built in this tab play its intro (Hero Lab's
- *  replay control). */
+/** Lets the next `settle` or `rig` field built in this tab play its intro
+ *  (Hero Lab's replay control). */
 export function forgetSettleIntroPlayed(): void {
   try {
     window.sessionStorage.removeItem(SETTLE_INTRO_PLAYED_KEY)
@@ -111,11 +136,6 @@ const PRESET_FALLBACK_CLASS =
 const HERO_FALLBACK_CLASS =
   'text-[clamp(3.25rem,12vw,10rem)] font-bold leading-[0.9] tracking-tight'
 
-function smoothstep(edge0: number, edge1: number, x: number): number {
-  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)))
-  return t * t * (3 - 2 * t)
-}
-
 interface Particle {
   hx: number
   hy: number
@@ -135,6 +155,9 @@ export function ScryingGridWordmark({
   preset,
   gapFactor = preset ? WORDMARK_PRESETS[preset].gapFactor : 6,
   spotlight = 'cells',
+  paused = false,
+  rigTuning,
+  rigRef,
 }: {
   className?: string
   /** id for the rendered <h1> — the owning page sets this when a section labels itself by it. */
@@ -156,8 +179,28 @@ export function ScryingGridWordmark({
    *   SETTLE_RELEASE_MS of leaving,
    *   the field is back at rest and the loop stops again. Paused off-screen
    *   and in a hidden tab. Nothing restarts on its own.
+   * - `rig`: the cells as a lighting rig (rigField.ts): a slow in-place
+   *   breath at rest, a left-to-right chase on arrival (gated as `settle`'s
+   *   intro is, and sharing its once-per-tab record), and strikes on a timer
+   *   that light and knock the cells they pass, then decay. A click or tap
+   *   strikes down at that x. The canvas reaches past the box (not past the
+   *   viewport) so bolts are not cut off. Runs while on screen in a visible
+   *   tab; `paused` and reduced motion give the static resting frame. Its
+   *   engine (rigEngine.ts) loads on demand. Until it has loaded in the page,
+   *   or if it fails to, the mark shows `rest`'s static frame at the box
+   *   (the same cells, without the rig's dark-mode halo), and a mount that
+   *   showed that frame plays no chase when the engine arrives: the frame
+   *   was its arrival.
    */
-  motion?: 'rest' | 'settle'
+  motion?: 'rest' | 'settle' | 'rig'
+  /** `rig` only: the static resting frame, the loop stopped, clicks inert. */
+  paused?: boolean
+  /** `rig` only: overrides of the approved RIG_TUNING. A change applies
+   *  without rebuilding the field; a new strike interval reschedules the
+   *  next strike. */
+  rigTuning?: Partial<RigTuning>
+  /** `rig` only: Hero Lab's handle on the field. */
+  rigRef?: Ref<WordmarkRigHandle>
   /** A fixed-size layout (see WORDMARK_PRESETS). The container takes the
    *  preset's box; `className` may cap it (`max-w-*`), and the ink re-fits
    *  the smaller box. */
@@ -205,6 +248,60 @@ export function ScryingGridWordmark({
   // A module constant per preset, so its identity is stable across renders.
   const layout = preset ? WORDMARK_PRESETS[preset] : null
 
+  // `rig`: the running loop reads these each frame, so a change reaches it
+  // without rebuilding the field. Declared before the field's effect, so its
+  // first run reads the current values.
+  const pausedRef = useRef(paused)
+  // `rig`: the engine once it has loaded in this page, null until then and in
+  // other modes. Read from the loader at render too, so a mount that missed
+  // the load (unmounted or hidden while it ran) has the engine when it renders
+  // again; the state only makes this mount render when its own load lands.
+  const [engineLoaded, setEngineLoaded] = useState<RigEngine | null>(null)
+  const rigEngine = motion === 'rig' ? (engineLoaded ?? loadedRigEngine()) : null
+  const wantsRigEngine = motion === 'rig' && rigEngine === null
+  useEffect(() => {
+    if (!wantsRigEngine) return
+    let live = true
+    loadRigEngine().then(
+      engine => {
+        if (live) setEngineLoaded(engine)
+      },
+      // A failed load leaves the frame drawn while it loaded; nothing reaches
+      // the page.
+      error => {
+        if (process.env.NODE_ENV !== 'production') console.error(error)
+      },
+    )
+    return () => {
+      live = false
+    }
+  }, [wantsRigEngine])
+  const tuningRef = useRef<RigTuning>(RIG_TUNING)
+  const rigControl = useRef<
+    | (WordmarkRigHandle & {
+        setPaused(paused: boolean): void
+        retune(previous: RigTuning): void
+      })
+    | null
+  >(null)
+  useLayoutEffect(() => {
+    const previous = tuningRef.current
+    tuningRef.current = resolveRigTuning(rigTuning)
+    rigControl.current?.retune(previous)
+  }, [rigTuning])
+  useLayoutEffect(() => {
+    pausedRef.current = paused
+    rigControl.current?.setPaused(paused)
+  }, [paused])
+  useImperativeHandle(
+    rigRef,
+    () => ({
+      strikeNow: () => rigControl.current?.strikeNow(),
+      readStats: () => rigControl.current?.readStats() ?? { cells: 0, drawMs: 0 },
+    }),
+    [],
+  )
+
   // A layout effect, so a field that can draw at mount draws before the
   // browser paints the mount (see begin below).
   useLayoutEffect(() => {
@@ -221,7 +318,21 @@ export function ScryingGridWordmark({
     const reduced =
       reducedMotion || window.matchMedia(REDUCED_MOTION_QUERY).matches
     const settle = motion === 'settle'
-    const bloomOn = layout ? layout.bloom : true
+    // The rig's engine in `rig` mode once it has loaded; null otherwise.
+    const rig = rigEngine
+    // `rig` before its engine has loaded draws `rest`'s static frame through
+    // the shared path below. The effect runs again as the rig once the engine
+    // arrives.
+    const rigPending = motion === 'rig' && rig === null
+    // Fixed for this run: no loop and no pointer listeners. `paused` is not
+    // here: it changes without a re-run, so the rig checks it live
+    // (rigStill).
+    const still = reduced || rigPending
+    // Frames only on screen and in a visible tab; `rest` is gated by the
+    // IntersectionObserver alone.
+    const gated = settle || rig !== null
+    // The rig draws its own glow (rigRender).
+    const bloomOn = !rig && (layout ? layout.bloom : true)
     // The pitch actually sampled, so a gapFactor override keeps the ratio.
     const baseDot = layout
       ? gapFactor * PRESET_DOT_PER_PITCH * dpr
@@ -253,7 +364,6 @@ export function ScryingGridWordmark({
       queueMicrotask(() => {
         introMayStart.current = false
       })
-    const HOT: RGB = [255, 244, 224]
     // Pre-rendered grain tile to break gradient banding + add organic texture
     // (the trick behind the Vercel-style glow — noise composited over the pool).
     // Only the pool modes read it.
@@ -278,7 +388,46 @@ export function ScryingGridWordmark({
     const bloomCtx = bloomCanvas?.getContext('2d') ?? null
     const supportsFilter = !!bloomCtx && 'filter' in bloomCtx
 
+    // rig state. The field is the particles (its cells extend Particle); the
+    // box sits at (rigOffsetX, rigOffsetY) in the larger canvas.
+    let field: RigField | null = null
+    let sprites: RigSprites = { halo: null, glow: null }
+    let rigOffsetX = 0
+    let rigOffsetY = 0
+    let drawMs = 0
+    // The chase was started and the first frame has not recorded it yet.
+    let chaseUnrecorded = false
+    // The next frame must draw even if the field is quiet (a theme flip or
+    // tuning change with the breath off).
+    let rigDirty = false
+    // The box's viewport position and the viewport width the room was sized
+    // for; the box can move without resizing (a sidebar opening).
+    let rigRoomFor = { left: NaN, right: NaN, viewportWidth: NaN }
+    const rigStill = () => reduced || pausedRef.current
+    const buildSprites = () => {
+      if (rig && field) sprites = rig.buildRigSprites(field, dpr, baseDot, { foreground: fg, primary, isDark })
+    }
+    const drawRigFrame = (isStatic: boolean) => {
+      if (!rig || !field) return
+      const started = performance.now()
+      rig.drawRig(ctx, field, {
+        offsetX: rigOffsetX,
+        offsetY: rigOffsetY,
+        dpr,
+        baseDot,
+        palette: { foreground: fg, primary, isDark },
+        sprites,
+        tuning: tuningRef.current,
+        still: isStatic || rigStill(),
+      })
+      drawMs = drawMs * 0.9 + (performance.now() - started) * 0.1
+    }
+
     const draw = (time: number, isStatic: boolean) => {
+      if (rig) {
+        drawRigFrame(isStatic)
+        return
+      }
       const w = canvas.width
       const h = canvas.height
       ctx.clearRect(0, 0, w, h)
@@ -403,30 +552,10 @@ export function ScryingGridWordmark({
       }
     }
 
-    // 'no-box': the container has no size yet (display:none at this
-    // breakpoint); the ResizeObserver builds the field once it has one.
-    // 'empty': it has a size and the text sampled to nothing.
-    // 'unchanged' (unless `resample`): the field is already built at this size.
-    const rebuild = (resample = false): 'ready' | 'unchanged' | 'no-box' | 'empty' => {
-      const rect = container.getBoundingClientRect()
-      if (rect.width < 8 || rect.height < 8) return 'no-box'
-      const w = Math.round(rect.width * dpr)
-      const h = Math.round(rect.height * dpr)
-      // Assigning a canvas's size clears its bitmap even when the size is the
-      // same, which would blank a running field until its next frame.
-      if (!resample && particles.length > 0 && canvas.width === w && canvas.height === h) {
-        return 'unchanged'
-      }
-      canvas.width = w
-      canvas.height = h
-      canvas.style.width = `${rect.width}px`
-      canvas.style.height = `${rect.height}px`
+    // The box's ink as points, device px; sets the pointer's reach to match.
+    const sampleInk = (w: number, h: number) => {
       radius = layout ? h * PRESET_IGNITE_REACH : Math.min(w, h) * 0.3
-      if (bloomCanvas) {
-        bloomCanvas.width = Math.max(1, Math.round(w / 3))
-        bloomCanvas.height = Math.max(1, Math.round(h / 3))
-      }
-      const points = sampleWordmark(w, h, {
+      return sampleWordmark(w, h, {
         lines,
         fontFamily,
         gapDev: Math.round(gapFactor * dpr),
@@ -436,6 +565,32 @@ export function ScryingGridWordmark({
         fillInk: !!layout,
         fontWeight,
       })
+    }
+
+    // 'no-box': the container has no size yet (display:none at this
+    // breakpoint); the ResizeObserver builds the field once it has one.
+    // 'empty': it has a size and the text sampled to nothing.
+    // 'unchanged' (unless `resample`): the field is already built at this size.
+    const rebuild = (resample = false): 'ready' | 'unchanged' | 'no-box' | 'empty' => {
+      const rect = container.getBoundingClientRect()
+      if (rect.width < 8 || rect.height < 8) return 'no-box'
+      const w = Math.round(rect.width * dpr)
+      const h = Math.round(rect.height * dpr)
+      if (rig) return rebuildRig(rig, rect, w, h, resample)
+      // Assigning a canvas's size clears its bitmap even when the size is the
+      // same, which would blank a running field until its next frame.
+      if (!resample && particles.length > 0 && canvas.width === w && canvas.height === h) {
+        return 'unchanged'
+      }
+      canvas.width = w
+      canvas.height = h
+      canvas.style.width = `${rect.width}px`
+      canvas.style.height = `${rect.height}px`
+      if (bloomCanvas) {
+        bloomCanvas.width = Math.max(1, Math.round(w / 3))
+        bloomCanvas.height = Math.max(1, Math.round(h / 3))
+      }
+      const points = sampleInk(w, h)
       if (points.length === 0) return 'empty'
       particles = points.map((p) => ({
         hx: p.x,
@@ -446,6 +601,65 @@ export function ScryingGridWordmark({
         vy: 0,
         phase: Math.random() * Math.PI * 2,
       }))
+      return 'ready'
+    }
+
+    // rig: the canvas is the box plus room on every side for bolts. Sideways
+    // the room stops at the viewport edge: past it, the canvas would widen
+    // the page (no ancestor clips horizontal overflow).
+    const rebuildRig = (
+      engine: RigEngine,
+      rect: DOMRect,
+      w: number,
+      h: number,
+      resample: boolean,
+    ): 'ready' | 'unchanged' | 'empty' => {
+      const side = Math.round((engine.RIG_SIDE_ROOM * h) / RIG_TUNED_BOX_HEIGHT)
+      const viewportWidth = document.documentElement.clientWidth
+      rigRoomFor = { left: rect.left, right: rect.right, viewportWidth }
+      const left = Math.min(side, Math.max(0, Math.floor(rect.left * dpr)))
+      const right = Math.min(side, Math.max(0, Math.floor((viewportWidth - rect.right) * dpr)))
+      const top = Math.round(
+        Math.max(h * RIG_VERTICAL_ROOM, tuningRef.current.strikeOriginAbove * dpr),
+      )
+      const bottom = Math.round(h * RIG_VERTICAL_ROOM)
+      const canvasW = w + left + right
+      const canvasH = h + top + bottom
+      const boxUnchanged = !!field && field.width === w && field.height === h
+      if (
+        !resample &&
+        boxUnchanged &&
+        canvas.width === canvasW &&
+        canvas.height === canvasH &&
+        rigOffsetX === left &&
+        rigOffsetY === top
+      ) {
+        return 'unchanged'
+      }
+      canvas.width = canvasW
+      canvas.height = canvasH
+      canvas.style.left = `${-left / dpr}px`
+      canvas.style.top = `${-top / dpr}px`
+      canvas.style.width = `${canvasW / dpr}px`
+      canvas.style.height = `${canvasH / dpr}px`
+      rigOffsetX = left
+      rigOffsetY = top
+      // Only the room changed (the box moved in the viewport): the field
+      // carries on in the resized canvas.
+      if (!resample && boxUnchanged) return 'ready'
+      const points = sampleInk(w, h)
+      if (points.length === 0) return 'empty'
+      const previous = field
+      field = engine.createRigField({
+        points,
+        width: w,
+        height: h,
+        pxPerCss: dpr,
+        tuning: tuningRef.current,
+      })
+      if (previous) engine.carryRigClock(previous, field)
+      particles = field.cells
+      buildSprites()
       return 'ready'
     }
 
@@ -460,10 +674,41 @@ export function ScryingGridWordmark({
       return true
     }
     const needsFrames = () =>
-      !settle || introElapsed < SETTLE_INTRO_MS || pointer.active || releasing
+      rig ? !rigStill() : !settle || introElapsed < SETTLE_INTRO_MS || pointer.active || releasing
+
+    const rigRoomStale = () => {
+      const rect = container.getBoundingClientRect()
+      return (
+        rect.left !== rigRoomFor.left ||
+        rect.right !== rigRoomFor.right ||
+        document.documentElement.clientWidth !== rigRoomFor.viewportWidth
+      )
+    }
 
     const frame = (now: number) => {
       if (disposed || !running) return
+      if (rig && field) {
+        // Recorded by the chase's first frame, as settle's intro is.
+        if (chaseUnrecorded) {
+          chaseUnrecorded = false
+          recordSettleIntroPlayed()
+        }
+        // The first frame after a (re)start advances nothing, so a pause is
+        // never billed to a strike or the chase.
+        const elapsed = lastFrameAt === null ? 0 : now - lastFrameAt
+        lastFrameAt = now
+        // Resizing the canvas clears it.
+        if (rigRoomStale() && rebuild() === 'ready') rigDirty = true
+        const tuning = tuningRef.current
+        rig.stepRigField(field, elapsed, tuning, { ...pointer, reach: radius })
+        // With the breath off, a quiet field would redraw the same frame.
+        if (rigDirty || tuning.breathAmplitude !== 0 || !rig.rigFieldIsQuiet(field)) {
+          rigDirty = false
+          draw(now, false)
+        }
+        raf = requestAnimationFrame(frame)
+        return
+      }
       if (settle) {
         // Recorded by the intro's first frame, not when the loop starts: a
         // mount torn down before its first frame (StrictMode's double mount)
@@ -494,7 +739,7 @@ export function ScryingGridWordmark({
       raf = requestAnimationFrame(frame)
     }
     const startLoop = () => {
-      if (running || disposed || reduced || particles.length === 0 || !needsFrames()) return
+      if (running || disposed || still || particles.length === 0 || !needsFrames()) return
       running = true
       lastFrameAt = null
       raf = requestAnimationFrame(frame)
@@ -503,17 +748,15 @@ export function ScryingGridWordmark({
       running = false
       cancelAnimationFrame(raf)
     }
-    // settle runs frames only on screen and in a visible tab; rest is gated by
-    // the IntersectionObserver alone.
     const resume = () => {
-      if (!settle || (inView && !document.hidden)) startLoop()
+      if (!gated || (inView && !document.hidden)) startLoop()
     }
 
     // Without a heading the observer starts in begin(), so the text stays
     // until a field sampled in the loaded face replaces it. The hero's
     // starts at mount: its fallback is hidden, so an early field in a
     // fallback face (resampled by begin) beats an empty cell.
-    const ro = new ResizeObserver(() => {
+    const onResize = () => {
       cancelAnimationFrame(resizeRaf)
       resizeRaf = requestAnimationFrame(() => {
         if (disposed) return
@@ -527,14 +770,27 @@ export function ScryingGridWordmark({
         fieldTookCell()
         if (!running) {
           draw(0, true)
-          if (settle) resume()
+          if (gated) resume()
+        } else if (rig) {
+          // Resizing cleared the canvas; the loop's next frame may be after
+          // this paint.
+          draw(0, false)
         }
       })
-    })
+    }
+    const ro = new ResizeObserver(onResize)
+    // rig: the canvas's room depends on where the box sits in the viewport,
+    // which a window resize can change without resizing the box. Listened to
+    // from begin(), once a field sampled in the loaded face exists.
+    let windowResizeListened = false
 
     const begin = (mode: HandoverMode) => {
       if (disposed) return
       ro.observe(container)
+      if (rig && !windowResizeListened) {
+        windowResizeListened = true
+        window.addEventListener('resize', onResize)
+      }
       // Resamples a field the hero's observer built before the font loaded.
       const built = rebuild(true)
       if (built === 'no-box') return
@@ -550,8 +806,13 @@ export function ScryingGridWordmark({
       // later) or a field already shown, a rise from faint cells would read
       // as bright, then dim, then bright; that field starts on the resting
       // frame and leaves the session's intro unplayed.
-      if (settle && !reduced && mode === 'instant' && introMayStart.current && !settleIntroPlayed()) {
-        introElapsed = 0
+      // The rig's chase follows the same rule and the same record.
+      const arrivalIntroDue =
+        !reduced && mode === 'instant' && introMayStart.current && !settleIntroPlayed()
+      if (settle && arrivalIntroDue) introElapsed = 0
+      if (rig && field && !rigStill() && arrivalIntroDue) {
+        rig.startChase(field)
+        chaseUnrecorded = true
       }
       fieldTookCell()
       resume()
@@ -578,6 +839,7 @@ export function ScryingGridWordmark({
     }
 
     const onMove = (e: PointerEvent) => {
+      if (rig && pausedRef.current) return
       const rect = container.getBoundingClientRect()
       pointer.x = (e.clientX - rect.left) * dpr
       pointer.y = (e.clientY - rect.top) * dpr
@@ -595,20 +857,31 @@ export function ScryingGridWordmark({
         releaseStart = null
       }
     }
-    if (!reduced) {
+    // rig: a click or tap strikes down into the letters at that x.
+    const onStrike = (e: MouseEvent) => {
+      if (!rig || !field || rigStill()) return
+      const rect = container.getBoundingClientRect()
+      rig.requestRigStrike(field, tuningRef.current, (e.clientX - rect.left) * dpr)
+    }
+    if (!still) {
       container.addEventListener('pointermove', onMove)
       container.addEventListener('pointerleave', onLeave)
       // A tap ignites without a move; a scroll that takes the touch over
       // cancels it.
-      if (settle) {
+      if (settle || rig) {
         container.addEventListener('pointerdown', onMove)
         container.addEventListener('pointercancel', onLeave)
       }
+      if (rig) container.addEventListener('click', onStrike)
     }
 
     // Recolor on theme flip; the running loop picks it up next frame, otherwise redraw.
     const applyColors = () => {
       ;({ foreground: fg, primary, isDark } = readWordmarkColors())
+      if (rig) {
+        buildSprites()
+        rigDirty = true
+      }
       if (!running && particles.length > 0) draw(0, true)
     }
     const themeObs = new MutationObserver(applyColors)
@@ -627,7 +900,38 @@ export function ScryingGridWordmark({
     io.observe(container)
 
     const onVisibility = () => (document.hidden ? stopLoop() : resume())
-    if (settle) document.addEventListener('visibilitychange', onVisibility)
+    if (gated) document.addEventListener('visibilitychange', onVisibility)
+
+    rigControl.current = rig
+      ? {
+          // Still: every cell home and cold, no bolt, the loop stopped. On
+          // release the strike timer starts over from now.
+          setPaused(nowPaused: boolean) {
+            if (!field) return
+            if (nowPaused) {
+              stopLoop()
+              rig.restRigField(field)
+              draw(0, true)
+            } else {
+              rig.scheduleNextStrike(field, tuningRef.current)
+              resume()
+            }
+          },
+          strikeNow() {
+            if (field && !rigStill()) rig.requestRigStrike(field, tuningRef.current)
+          },
+          readStats: () => ({ cells: field?.cells.length ?? 0, drawMs }),
+          retune(previous: RigTuning) {
+            const next = tuningRef.current
+            rigDirty = true
+            // The canvas's top room is sized from the strike origin.
+            if (next.strikeOriginAbove !== previous.strikeOriginAbove) onResize()
+            const [a, b] = next.strikeIntervalMs
+            const [c, d] = previous.strikeIntervalMs
+            if (field && (a !== c || b !== d)) rig.scheduleNextStrike(field, next)
+          },
+        }
+      : null
 
     return () => {
       disposed = true
@@ -643,12 +947,19 @@ export function ScryingGridWordmark({
       container.removeEventListener('pointerleave', onLeave)
       container.removeEventListener('pointerdown', onMove)
       container.removeEventListener('pointercancel', onLeave)
+      container.removeEventListener('click', onStrike)
+      window.removeEventListener('resize', onResize)
       document.removeEventListener('visibilitychange', onVisibility)
+      rigControl.current = null
+      // rig places the canvas with inline offsets; another mode on the same
+      // canvas is positioned by its classes.
+      canvas.style.left = ''
+      canvas.style.top = ''
       themeObs.disconnect()
       ro.disconnect()
       io.disconnect()
     }
-  }, [gapFactor, spotlight, reducedMotion, linesKey, motion, layout, fallbackIsFirstPaint])
+  }, [gapFactor, spotlight, reducedMotion, linesKey, motion, layout, fallbackIsFirstPaint, rigEngine])
 
   // The text fallback. With `heading` (the hero) it is hidden until needed,
   // so the solid-font wordmark never flashes before the canvas. Without it
@@ -706,7 +1017,12 @@ export function ScryingGridWordmark({
         ref={canvasRef}
         aria-hidden
         className={cn(
-          'pointer-events-none absolute inset-0 h-full w-full',
+          'pointer-events-none absolute',
+          // rig: placed and sized past the box by rebuildRig (at the box
+          // while its engine loads); the base styles' `max-width: 100%`
+          // would squeeze it back into the box. Zero-sized until built, so
+          // an unbuilt canvas takes no room.
+          motion === 'rig' ? 'left-0 top-0 h-0 w-0 max-w-none' : 'inset-0 h-full w-full',
           fade,
           enhanced ? 'opacity-100' : 'opacity-0'
         )}
