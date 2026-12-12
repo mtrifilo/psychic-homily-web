@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { loadEntries } from './entry'
 import { fakeShell, type FakeRule } from './fakeShell'
-import { postMerge } from './postMerge'
+import { postMerge, type PostMergeDeps } from './postMerge'
 import { releaseTag, renderComment, type RunRecord } from './postMergeComment'
 import { STAGE_CHECK_HEADING } from './repo'
 
@@ -63,7 +63,7 @@ describe('postMerge', () => {
   })
   afterEach(() => rmSync(out, { recursive: true, force: true }))
 
-  const deps = (shell: ReturnType<typeof fakeShell>, clock = { t: 0 }) => ({
+  const deps = (shell: ReturnType<typeof fakeShell>, clock = { t: 0 }): PostMergeDeps => ({
     shell,
     repoRoot: '/r',
     backendDir: '/r/backend',
@@ -75,7 +75,7 @@ describe('postMerge', () => {
     now: () => new Date(Date.UTC(2026, 11, 12) + clock.t),
     entryTimeoutMs: 60_000,
     lockDir: out,
-    runEntry: async (name: string, dir: string, seed: string | null, _signal?: AbortSignal) => {
+    runEntry: async (name, dir, seed) => {
       ran.push({ name, seed })
       mkdirSync(dir, { recursive: true })
       const runs = [passingRun('visitor', 'checks', 'light', 1440, 'page'), passingRun('visitor', 'checks', 'dark', 1440, 'page')]

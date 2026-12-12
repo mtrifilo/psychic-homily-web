@@ -76,7 +76,8 @@ describe('stageServes', () => {
 
   it('ignores deployments GitHub records from anything but Vercel', () => {
     const rules = stage({ deployedHostFor: { [MERGE]: HOST } })
-    rules[3] = { match: /^gh api repos\/o\/r\/deployments\?sha=/, reply: { stdout: JSON.stringify([{ id: 97, sha: MERGE, environment: 'Preview', creator: { login: 'someone' } }]) } }
+    // Ahead of the default rule for the same call, so this answer wins.
+    rules.unshift({ match: /^gh api repos\/o\/r\/deployments\?sha=/, reply: { stdout: JSON.stringify([{ id: 97, sha: MERGE, environment: 'Preview', creator: { login: 'someone' } }]) } })
     expect(stageServes(fakeShell(rules), { ...base, needBackend: false, needFrontend: true }).ready).toBe(false)
   })
 
