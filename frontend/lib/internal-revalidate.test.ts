@@ -17,7 +17,9 @@ vi.mock('next/cache', () => ({
 const mockRevalidatePath = vi.mocked(revalidatePath)
 const mockCaptureMessage = vi.mocked(Sentry.captureMessage)
 
-// Realistic shape: the backend refuses to boot with a secret under 32 chars.
+// Realistic shape: the backend refuses to boot with an INTERNAL_API_SECRET
+// under 32 chars. Nothing checks PAGE_REFRESH_SECRET's length; this one is
+// sized like a generated value.
 const SECRET = 'a'.repeat(40)
 const REFRESH_SECRET = 'r'.repeat(40)
 

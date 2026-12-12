@@ -85,20 +85,23 @@ is what `scripts/dispatch/stack-up.sh --mode=isolated` does, so browser
 requests carry the SameSite=Lax `auth_token`), and a full-page OAuth redirect
 does not survive that proxy. See `frontend/lib/api-base.ts`.
 
-`INTERNAL_API_SECRET` gates `POST /api/internal/revalidate`, which out-of-band
-writers (the `ph` ingest CLI) call to refresh ISR pages they changed. The value
+`INTERNAL_API_SECRET` is one of the two secrets that authorize
+`POST /api/internal/revalidate`, which out-of-band writers (the `ph` ingest
+CLI) call to refresh ISR pages they changed. The value
 set here must equal the `PH_INTERNAL_API_SECRET` exported on the host that runs
-`ph` — the endpoint compares the two directly and never talks to the Go
+`ph`. The endpoint compares the two directly and never talks to the Go
 backend, so it does not have to match the backend's copy (sharing one value
-across all three is simply the easiest way to keep them in step). If it is
-unset the endpoint answers 401 to every caller and ingested changes stay cached
-until their revalidate window expires.
+across all three is simply the easiest way to keep them in step).
 
-`PAGE_REFRESH_SECRET` is a second value the same endpoint accepts, in the same
+`PAGE_REFRESH_SECRET` is the other value the same endpoint accepts, in the same
 `x-internal-secret` header. It authorizes page refreshes only: the Go backend's
 admin bypass never accepts it, so it is the value to give an automated sender
-instead of `INTERNAL_API_SECRET`. Either variable alone is enough; the endpoint
-rejects every caller only when both are unset.
+instead of `INTERNAL_API_SECRET`. Nothing checks its length; generate it as
+above.
+
+Either variable alone is enough. Unsetting one does not close the endpoint
+while the other is set: only with both unset does it answer 401 to every caller,
+and then ingested changes stay cached until their revalidate window expires.
 
 `SERVER_READ_SECRET` is sent as `X-Server-Read-Secret` on the server-side
 reads the frontend makes to the Go backend from page renders, the `proxy.ts`
