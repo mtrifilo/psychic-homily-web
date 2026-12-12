@@ -46,6 +46,21 @@ function duplicateIds(page: Page) {
   })
 }
 
+/**
+ * Collects what React reports when the server's HTML and the first client
+ * render disagree. The suite runs on the dev server, which prints the full
+ * message. Call before the navigation under test.
+ */
+function watchForHydrationComplaints(page: Page): string[] {
+  const complaints: string[] = []
+  const record = (text: string) => {
+    if (/hydrat|did(?: not|n't) match/i.test(text)) complaints.push(text)
+  }
+  page.on('console', message => record(message.text()))
+  page.on('pageerror', error => record(error.message))
+  return complaints
+}
+
 type Shown = 'primary nav' | 'rail' | 'tab bar'
 
 const FIRST_PAINT: readonly { cookie: NavLayout | null; desktop: Shown }[] = [
@@ -57,11 +72,16 @@ const FIRST_PAINT: readonly { cookie: NavLayout | null; desktop: Shown }[] = [
 // The two sides of the `xl` boundary, and one width well clear of it each way.
 const WIDTHS = [1440, 1280, 1279, 1024]
 
+const chose = (cookie: NavLayout | null) => (cookie ? `the ${cookie} cookie` : 'no cookie')
+
 test.describe('Nav layout on first paint', () => {
   for (const { cookie, desktop } of FIRST_PAINT) {
-    const chose = cookie ? `the ${cookie} cookie` : 'no cookie'
+    // Pull-request checks run only the smoke set. One load for each desktop
+    // nav is in it, because whether a desktop nav displays at all rests on the
+    // stylesheet's variants and the inline script, which no unit test runs.
+    const details = cookie === 'top' ? {} : { tag: '@smoke' }
 
-    test(`${chose} shows the ${desktop} alone from 1280px and the tab bar alone below`, async ({
+    test(`${chose(cookie)} shows the ${desktop} alone from 1280px and the tab bar alone below`, details, async ({
       page,
       baseURL,
     }) => {
@@ -138,31 +158,39 @@ test.describe('Nav layout on first paint', () => {
 })
 
 test.describe('Nav layout after hydration', () => {
-  test('a signed-out visitor keeps the side layout, with no hydration mismatch', async ({
-    page,
-    baseURL,
-  }) => {
-    const hydrationComplaints: string[] = []
-    const record = (text: string) => {
-      if (/hydrat|did(?: not|n't) match/i.test(text)) hydrationComplaints.push(text)
-    }
-    page.on('console', message => record(message.text()))
-    page.on('pageerror', error => record(error.message))
+  // The server renders one markup for both layouts, so each layout hydrates
+  // against HTML that also holds the other.
+  for (const { cookie, desktop } of FIRST_PAINT) {
+    test(`a signed-out visitor with ${chose(cookie)} keeps the ${desktop}, with no hydration mismatch`, async ({
+      page,
+      baseURL,
+    }) => {
+      const hydrationComplaints = watchForHydrationComplaints(page)
 
-    await page.setViewportSize(DESKTOP)
-    await rememberNavLayout(page, baseURL, 'side')
-    await page.goto('/shows')
+      await page.setViewportSize(DESKTOP)
+      if (cookie) await rememberNavLayout(page, baseURL, cookie)
+      await page.goto('/shows')
 
-    // The rail's collapse control answers only once React has hydrated it.
-    await page.getByRole('button', { name: 'Collapse sidebar' }).click()
-    await expect(page.getByRole('button', { name: 'Expand sidebar' })).toBeVisible()
+      // A control in the nav on screen answers only once React has hydrated it.
+      if (desktop === 'rail') {
+        await page.getByRole('button', { name: 'Collapse sidebar' }).click()
+        await expect(page.getByRole('button', { name: 'Expand sidebar' })).toBeVisible()
+        await expect(sideNavRail(page)).toBeVisible()
+        await expect(primaryNav(page)).toBeHidden()
+      } else {
+        await primaryNav(page).getByRole('button', { name: 'Browse the catalog' }).click()
+        await expect(page.getByRole('menuitem', { name: 'Venues' })).toBeVisible()
+        await page.keyboard.press('Escape')
+        await expect(primaryNav(page)).toBeVisible()
+        await expect(sideNavRail(page)).toBeHidden()
+      }
 
-    await expect(sideNavRail(page)).toBeVisible()
-    await expect(primaryNav(page)).toBeHidden()
-    expect(await rememberedNavLayout(page)).toBe('side')
-    expect(await duplicateIds(page)).toEqual([])
-    expect(hydrationComplaints).toEqual([])
-  })
+      // Hydration leaves what the browser remembers as it found it.
+      expect(await rememberedNavLayout(page)).toBe(cookie ?? undefined)
+      expect(await duplicateIds(page)).toEqual([])
+      expect(hydrationComplaints).toEqual([])
+    })
+  }
 
   // The banner is fixed to the viewport's bottom edge and stacks above the
   // rail, so a rail that ran to the bottom would have its last control under
@@ -218,6 +246,7 @@ test.describe('Nav layout signed in', () => {
   test('the Settings switch moves the layout in place and the choice survives a reload', async ({
     authenticatedPage: page,
   }) => {
+    const hydrationComplaints = watchForHydrationComplaints(page)
     await page.setViewportSize(DESKTOP)
     const toggle = page.getByRole('switch', { name: 'Use side navigation' })
     const sameDocument = () =>
@@ -248,6 +277,7 @@ test.describe('Nav layout signed in', () => {
       await expect(primaryNav(page)).toBeVisible()
       await expect(sideNavRail(page)).toBeHidden()
       expect(await rememberedNavLayout(page)).toBe('top')
+      expect(hydrationComplaints).toEqual([])
     } finally {
       await saveAccountNavMode(page, 'top')
     }
@@ -256,10 +286,12 @@ test.describe('Nav layout signed in', () => {
   test('a signed-in browser follows the account, whichever way its cookie disagrees', async ({
     authenticatedPage: page,
   }) => {
+    const hydrationComplaints = watchForHydrationComplaints(page)
     await page.setViewportSize(DESKTOP)
 
     try {
-      // The account says side and this browser has no cookie.
+      // The account says side and this browser has no cookie: the page paints
+      // the top bar, then follows the account.
       await saveAccountNavMode(page, 'side')
       await page.context().clearCookies({ name: 'nav_mode' })
       await page.goto('/shows')
@@ -267,12 +299,22 @@ test.describe('Nav layout signed in', () => {
       await expect(primaryNav(page)).toBeHidden()
       await expect.poll(() => rememberedNavLayout(page)).toBe('side')
 
+      // The browser now remembers it, so the next load paints the side layout
+      // first, with no script file run and so no account to follow.
+      await blockScriptFiles(page)
+      await page.reload()
+      await expect(page.locator('html')).toHaveAttribute('data-nav-mode', 'side')
+      await expect(sideNavRail(page)).toBeVisible()
+      await expect(primaryNav(page)).toBeHidden()
+      await page.unroute('**/*')
+
       // The account says top and the cookie still says side.
       await saveAccountNavMode(page, 'top')
       await page.reload()
       await expect(primaryNav(page)).toBeVisible({ timeout: 15_000 })
       await expect(sideNavRail(page)).toBeHidden()
       await expect.poll(() => rememberedNavLayout(page)).toBe('top')
+      expect(hydrationComplaints).toEqual([])
     } finally {
       await saveAccountNavMode(page, 'top')
     }

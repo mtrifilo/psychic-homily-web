@@ -9,8 +9,8 @@ import {
   XL_BOTTOM_BAND,
 } from '@/test/layoutContracts'
 
-// The shell renders one document for every visitor: it takes no input but its
-// children.
+// The shell's markup does not depend on the visitor: it takes no input but
+// its children.
 vi.mock('./TopBar', () => ({
   TopBar: () => <div data-testid="topbar" />,
 }))
@@ -22,8 +22,8 @@ vi.mock('./SideNavShell', () => ({
     <div data-testid="side-nav-shell">{children}</div>
   ),
 }))
-vi.mock('./NavModeAccountSync', () => ({
-  NavModeAccountSync: () => <div data-testid="nav-mode-account-sync" />,
+vi.mock('./NavModeSync', () => ({
+  NavModeSync: () => <div data-testid="nav-mode-sync" />,
 }))
 vi.mock('./nav/BottomTabBar', () => ({
   BottomTabBar: () => <div data-testid="bottom-tab-bar" />,
@@ -48,34 +48,38 @@ describe('AppShell', () => {
     expect(screen.getByTestId('side-nav-shell')).toHaveTextContent('page')
   })
 
-  // The HTML must be the same for every visitor, so the shell may not read the
-  // request (a cookie, the account). A request read in a Server Component
-  // leaves no trace in a client render, so this checks the two things it would
-  // need: an import that can reach the request, and an await.
+  // The shell's markup must not depend on the nav layout chosen, so the shell
+  // may not read the request (a cookie, the account). A request read in a
+  // Server Component leaves no trace in a client render, so this checks the
+  // two things it would need: an import that can reach the request, and an
+  // await.
   it('reads nothing from the request', () => {
     const source = readFileSync(resolve(__dirname, 'AppShell.tsx'), 'utf8')
-    const imported = [...source.matchAll(/^import .* from '([^']+)'$/gm)]
-      .map(match => match[1])
-      .sort()
-    // Client components, which cannot read the request. A Server Component
-    // added here can: check that it does not before adding it to this list.
-    expect(imported).toEqual([
-      './CommandPalette',
-      './NavModeAccountSync',
-      './SideNavShell',
-      './TopBar',
-      './nav/BottomTabBar',
-    ])
+    // `[\s\S]` so an import wrapped over several lines is seen too.
+    const imported = [...source.matchAll(/^import\s[\s\S]*?\sfrom\s+'([^']+)'/gm)].map(
+      match => match[1]
+    )
+    expect(imported).toContain('./TopBar')
+
+    // Every import is one of the shell's own client components: next/headers
+    // throws in a client component, so neither it nor anything it imports can
+    // read the request.
+    for (const specifier of imported) {
+      expect(specifier).toMatch(/^\.\//)
+      const component = readFileSync(resolve(__dirname, `${specifier}.tsx`), 'utf8')
+      expect(component.startsWith("'use client'"), `${specifier} is a client component`).toBe(true)
+    }
     expect(AppShell.constructor.name).toBe('Function')
   })
 
-  it('mounts the account sync so a signed-in choice is applied after load', () => {
+  it('mounts the nav mode sync so a signed-in choice is applied after load', () => {
     renderShell()
-    expect(screen.getByTestId('nav-mode-account-sync')).toBeInTheDocument()
+    expect(screen.getByTestId('nav-mode-sync')).toBeInTheDocument()
   })
 
-  // PSY-1020: the bar is the primary mobile nav, mounted once in the shell so
-  // it persists on every route (it hides itself at `xl`, where PrimaryNav appears).
+  // The bar is the nav below `xl` in both layouts, mounted once in the shell
+  // so it persists on every route. It hides itself at `xl`, where PrimaryNav
+  // or the side rail takes over.
   it('mounts the BottomTabBar and pads the shell so content clears the fixed bar', () => {
     const { container } = renderShell(<div>content</div>)
     expect(screen.getByTestId('bottom-tab-bar')).toBeInTheDocument()

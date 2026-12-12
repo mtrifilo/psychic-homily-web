@@ -1,13 +1,15 @@
 import { TopBar } from './TopBar'
 import { CommandPalette } from './CommandPalette'
 import { SideNavShell } from './SideNavShell'
-import { NavModeAccountSync } from './NavModeAccountSync'
+import { NavModeSync } from './NavModeSync'
 import { BottomTabBar } from './nav/BottomTabBar'
 
-// The global application shell. It renders ONE document for every visitor and
-// reads nothing from the request: no cookie, no account. Both desktop nav
-// layouts are always in the markup, the top bar's PrimaryNav and the side
-// rail inside SideNavShell, and CSS shows one of them from the
+// The global application shell. Its markup is the same whichever nav layout a
+// visitor chose, and the shell itself reads nothing from the request: no
+// cookie, no account. (What its client children render still follows the
+// viewer's sign-in state, through the profile AuthHydrator seeds.) Both
+// desktop nav layouts are always in the markup, the top bar's PrimaryNav and
+// the side rail inside SideNavShell, and CSS shows one of them from the
 // `data-nav-mode` attribute on <html> (lib/nav-mode.ts), which the pre-paint
 // script sets from the visitor's cookie before first paint. The layout that
 // is not in use is `display: none`, so it is out of the accessibility tree
@@ -17,8 +19,7 @@ import { BottomTabBar } from './nav/BottomTabBar'
 // know the mode, so a branch on it mismatches on hydration for every visitor
 // in the other layout. Style by the `nav-top` / `nav-side` variants instead.
 //
-// The signed-in account's saved choice is applied after load by
-// NavModeAccountSync.
+// The signed-in account's saved choice is applied after load by NavModeSync.
 //
 // Below `xl` the BottomTabBar is the primary nav in BOTH nav modes: the nav
 // layout is desktop chrome, neither PrimaryNav nor the rail displays there,
@@ -81,7 +82,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <SideNavShell>{children}</SideNavShell>
       <BottomTabBar />
       <CommandPalette />
-      <NavModeAccountSync />
+      <NavModeSync />
     </div>
   )
 }

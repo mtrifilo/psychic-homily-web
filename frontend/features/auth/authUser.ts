@@ -24,7 +24,7 @@ export interface User {
   is_admin?: boolean
   user_tier?: UserTier
   // Saved nav-style preference. The appearance settings toggle seeds its
-  // control from it, and NavModeAccountSync applies it to the layout once the
+  // control from it, and NavModeSync applies it to the layout once the
   // profile is known on the client. Absent means no saved choice.
   nav_mode?: NavMode
 }

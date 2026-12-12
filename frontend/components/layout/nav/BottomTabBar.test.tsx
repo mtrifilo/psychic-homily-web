@@ -4,7 +4,11 @@ import userEvent from '@testing-library/user-event'
 import { BottomTabBar } from './BottomTabBar'
 import { primaryLinks } from './PrimaryNav'
 import { MOBILE_NAV_VIEWERS, legalSheetRows, mobileNavFor, sidebarGroups } from './navData'
-import { BOTTOM_TAB_BAR_BOX } from '@/test/layoutContracts'
+import {
+  BOTTOM_TAB_BAR_BOX,
+  BOTTOM_TAB_BAR_DISPLAY,
+  displayUtilities,
+} from '@/test/layoutContracts'
 import type { AuthStatus } from '@/lib/context/AuthContext'
 import { makeAuthFixture, type MockAuthContextValue } from '@/test/authFixture'
 import { installMatchMedia } from '@/test/mocks/matchMedia'
@@ -119,14 +123,14 @@ describe('BottomTabBar', () => {
     }
   )
 
-  // The bar/PrimaryNav breakpoint contract: the bar hides exactly where the
-  // desktop primary nav appears. If either literal changes alone, tablets get
-  // double nav or none.
-  it('hides at xl, the breakpoint PrimaryNav appears at', () => {
+  // The bar hides exactly where a desktop nav appears: PrimaryNav in the top
+  // layout, the side rail in the side layout. The three display lists are
+  // built from one breakpoint in layoutContracts, so changing the bar's alone
+  // fails here instead of leaving tablets with two navs or none.
+  it('hides from the breakpoint the desktop nav displays at, and carries no other display utility', () => {
     const { container } = render(<BottomTabBar />)
-    expect(container.querySelector('nav[aria-label="Mobile navigation"]')).toHaveClass(
-      'xl:hidden'
-    )
+    const bar = container.querySelector('nav[aria-label="Mobile navigation"]')
+    expect(displayUtilities(bar!)).toEqual(BOTTOM_TAB_BAR_DISPLAY)
   })
 
   // Floating overlays that must stay clear of the bar (the first-save hint)

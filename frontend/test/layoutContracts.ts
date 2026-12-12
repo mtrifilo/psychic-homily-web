@@ -38,15 +38,22 @@ export const COOKIE_BANNER_HEIGHT = `var(${COOKIE_BANNER_HEIGHT_VAR},0px)`
 // element runs under the banner or stops short of the page's bottom edge.
 export const XL_BOTTOM_BAND = `max(env(safe-area-inset-bottom),${COOKIE_BANNER_HEIGHT})`
 
-// The desktop nav layout switch. PrimaryNav and the side nav rail (Sidebar)
-// are both in every document, and each DISPLAYS in exactly one layout and only
-// from `xl`: the `nav-top` / `nav-side` variants (app/globals.css) read the
-// attribute lib/nav-mode.ts owns. Together the two lists mean exactly one of
-// the two shows from `xl` and neither shows below it, where the BottomTabBar
-// is the nav. A bare `xl:flex` on either, or a display utility at a narrower
-// breakpoint, shows two navs at once.
-export const PRIMARY_NAV_DISPLAY = ['hidden', 'xl:nav-top:flex']
-export const SIDE_NAV_RAIL_DISPLAY = ['hidden', 'xl:nav-side:flex']
+// Which nav is on screen. All three are in every document. PrimaryNav and the
+// side nav rail (Sidebar) each DISPLAY in exactly one layout and only from the
+// desktop breakpoint: the `nav-top` / `nav-side` variants (app/globals.css)
+// read the attribute lib/nav-mode.ts owns. The BottomTabBar HIDES from the
+// same breakpoint, in both layouts. Together the three lists mean exactly one
+// nav shows at every width. Move the breakpoint in one list alone and a band
+// of widths gets two navs or none; a bare `xl:flex` on PrimaryNav or the rail
+// shows both of them at once.
+//
+// The breakpoint is also where the fixed bar's reserved space ends: AppShell's
+// bottom padding, the rail's height and the cookie banner's offset switch at
+// the same `xl` (XL_BOTTOM_BAND above).
+const DESKTOP_NAV_FROM = 'xl'
+export const PRIMARY_NAV_DISPLAY = ['hidden', `${DESKTOP_NAV_FROM}:nav-top:flex`]
+export const SIDE_NAV_RAIL_DISPLAY = ['hidden', `${DESKTOP_NAV_FROM}:nav-side:flex`]
+export const BOTTOM_TAB_BAR_DISPLAY = [`${DESKTOP_NAV_FROM}:hidden`]
 
 const DISPLAY_UTILITY = /(^|:)(hidden|block|inline|inline-block|flex|inline-flex|grid|inline-grid|contents)$/
 

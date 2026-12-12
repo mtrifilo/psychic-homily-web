@@ -27,10 +27,15 @@
 @custom-variant artist-phone (@media (not (min-width: 40rem)) and (not (min-width: 640px)));
 
 /* The desktop nav layout a visitor chose (lib/nav-mode.ts). Every page's HTML
- * holds both layouts; `data-nav-mode="side"` on <html> selects the side rail
+ * holds both layouts; `data-nav-mode="side"` on <html> chooses the side rail
  * and no attribute means the top bar. The server never knows the choice (the
  * pre-paint script sets the attribute in the browser, before first paint), so
  * markup must not be rendered differently by it: style by these variants.
+ *
+ * They follow the CHOICE, which holds at every width, phones included. The
+ * chosen layout is on screen only from `xl`: below that the bottom tab bar is
+ * the nav in both. So every use carries `xl:` (or wider) in front, and
+ * lib/navLayoutVariants.lint.test.ts fails one that does not.
  *
  * `:where()` keeps both variants at zero added specificity, so each behaves
  * like any other single-class utility. An element that switches on the layout
@@ -523,8 +528,8 @@
  * same [data-atlas-credit] element from ATLAS_TOP_CREDIT_OFFSET_PX in
  * cityView.ts. Bottom sheets own the bottom edge there and stop
  * ATLAS_SHEET_TOP_INSET_PX from the top, below the credit. The bound is the
- * viewport's, which is the pane's width with the top nav; with the side nav
- * the pane is narrower and the credit fits only while its text does. */
+ * viewport's, which is the pane's width in this layout: the side nav rail
+ * displays only from 1280px, where the pane stays over 900px. */
 [data-atlas-credit='top']
   .maplibregl-map
   .maplibregl-ctrl-top-left

@@ -1,10 +1,13 @@
 // The navigation layout a visitor chose: the top bar (the default) or the side
 // rail.
 //
-// The server sends every visitor the same document, holding both layouts. The
-// choice is the `data-nav-mode` attribute on <html>, which CSS reads through
-// the `nav-top` and `nav-side` variants in app/globals.css. NAV_MODE_PRE_PAINT
-// sets it from the `nav_mode` cookie before first paint.
+// The server sends the same markup whichever layout was chosen, holding both.
+// The choice is the `data-nav-mode` attribute on <html>, which CSS reads
+// through the `nav-top` and `nav-side` variants in app/globals.css.
+// NAV_MODE_PRE_PAINT sets it from the `nav_mode` cookie before first paint.
+//
+// The choice holds at every width, but the chosen layout is on screen only
+// from `xl`: below that the bottom tab bar is the nav in both.
 //
 // This module is the only place that touches the attribute or the cookie.
 //
@@ -41,8 +44,12 @@ export function isNavMode(value: unknown): value is NavMode {
 // or not, so it must outlive the browser session.
 const NAV_MODE_MAX_AGE_SECONDS = 60 * 60 * 24 * 365
 
-/** The layout the document is showing. */
-export function currentNavMode(): NavMode {
+/**
+ * The layout chosen for this document: what the `nav-top` / `nav-side`
+ * variants read. Not what is on screen, which is the bottom tab bar below
+ * `xl` whatever was chosen.
+ */
+export function chosenNavMode(): NavMode {
   return parseNavMode(
     document.documentElement.getAttribute(NAV_MODE_ATTRIBUTE)
   )
@@ -75,14 +82,43 @@ function writeNavModeCookie(mode: NavMode): void {
 
 const SIDE: NavMode = 'side'
 
+// Regex source for the value of the first `nav_mode` pair in a cookie string,
+// the pair a server's cookie parser returns. The pre-paint script and
+// restoreRememberedNavMode are both built from it, so the two cannot read one
+// cookie differently.
+const REMEMBERED_VALUE = `(?:^|;\\s*)${NAV_MODE_COOKIE}=([^;]*)`
+
 /**
  * Source of the statements that set the attribute from the cookie.
  * lib/hydration/prePaint.ts runs them inline in <head>, before first paint,
  * in their own function scope and inside a try/catch.
  *
- * Must agree with parseNavMode: only the exact value `side` opts in. It reads
- * the first `nav_mode` pair in the cookie string, as a server's cookie parser
- * does. It never removes the attribute, because the server HTML never
- * carries it.
+ * Must agree with parseNavMode: only the exact value `side` opts in. It never
+ * removes the attribute, because the server HTML never carries it.
  */
-export const NAV_MODE_PRE_PAINT = `var m=/(?:^|;\\s*)${NAV_MODE_COOKIE}=([^;]*)/.exec(document.cookie);if(m&&m[1]==="${SIDE}")document.documentElement.setAttribute("${NAV_MODE_ATTRIBUTE}","${SIDE}");`
+export const NAV_MODE_PRE_PAINT = `var m=/${REMEMBERED_VALUE}/.exec(document.cookie);if(m&&m[1]==="${SIDE}")document.documentElement.setAttribute("${NAV_MODE_ATTRIBUTE}","${SIDE}");`
+
+/**
+ * Does again what the pre-paint script did, for a document that lost it.
+ *
+ * React removes every attribute it did not render from <html> when it mounts
+ * that element afresh instead of hydrating it, which is how it recovers from
+ * a hydration error outside any Suspense boundary. The attribute the
+ * pre-paint script set goes with them, and nothing else would put it back
+ * for a visitor with no account.
+ *
+ * Like the script it only ever adds the attribute, and it never writes the
+ * cookie.
+ */
+export function restoreRememberedNavMode(): void {
+  let remembered: string | undefined
+  try {
+    remembered = new RegExp(REMEMBERED_VALUE).exec(document.cookie)?.[1]
+  } catch {
+    // A document that may not read its cookies remembers nothing.
+    return
+  }
+  if (remembered === SIDE) {
+    document.documentElement.setAttribute(NAV_MODE_ATTRIBUTE, SIDE)
+  }
+}

@@ -45,9 +45,12 @@ import type { NavDestination, NavGroup, NavLink } from './navData'
 // and the sheet's Notifications row (below `sm` the top bar's bell is hidden,
 // so without this there is no unread affordance on a phone at all).
 //
-// Rendered by AppShell below `xl` on every page — matching PrimaryNav's
-// xl:flex, so the lg–xl band (tablets) keeps a primary nav; AppShell adds the
-// matching bottom padding so fixed-bar content is never covered.
+// Rendered by AppShell on every page and displayed below `xl`, in both nav
+// layouts. `xl` is where the desktop nav takes over: PrimaryNav
+// (`xl:nav-top:flex`) or the side rail (`xl:nav-side:flex`), so the lg to xl
+// band (tablets) keeps a nav. test/layoutContracts.ts pins the three display
+// lists together. AppShell adds the matching bottom padding so fixed-bar
+// content is never covered.
 //
 // GEOMETRY (PSY-1820). The bar's height is pinned to
 // `--bottom-tab-bar-height + env(safe-area-inset-bottom)` rather than left to

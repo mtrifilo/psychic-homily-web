@@ -2,9 +2,10 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import {
-  currentNavMode,
+  chosenNavMode,
   isNavMode,
   parseNavMode,
+  restoreRememberedNavMode,
   setNavMode,
   NAV_MODE_ATTRIBUTE,
   NAV_MODE_PRE_PAINT,
@@ -53,19 +54,19 @@ describe('isNavMode', () => {
   })
 })
 
-describe('currentNavMode', () => {
+describe('chosenNavMode', () => {
   it('is the top bar when the document carries no attribute', () => {
-    expect(currentNavMode()).toBe('top')
+    expect(chosenNavMode()).toBe('top')
   })
 
   it('is the side layout when the attribute says so', () => {
     root.setAttribute(NAV_MODE_ATTRIBUTE, 'side')
-    expect(currentNavMode()).toBe('side')
+    expect(chosenNavMode()).toBe('side')
   })
 
   it('reads any other attribute value as the top bar, as the CSS does', () => {
     root.setAttribute(NAV_MODE_ATTRIBUTE, 'rail')
-    expect(currentNavMode()).toBe('top')
+    expect(chosenNavMode()).toBe('top')
   })
 })
 
@@ -175,9 +176,64 @@ describe('NAV_MODE_PRE_PAINT', () => {
     // A browser hands back only the name=value pair of what was written.
     runWithCookie(writes[0].split(';')[0])
 
-    expect(currentNavMode()).toBe('side')
+    expect(chosenNavMode()).toBe('side')
   })
 
+})
+
+describe('restoreRememberedNavMode', () => {
+  it('puts the side layout back on a document that lost it', () => {
+    const writes = stubDocumentCookie('cookie_consent=1; nav_mode=side')
+
+    restoreRememberedNavMode()
+
+    expect(root.getAttribute(NAV_MODE_ATTRIBUTE)).toBe('side')
+    // What is remembered is read, never rewritten.
+    expect(writes).toEqual([])
+  })
+
+  // The pre-paint script and this are built from one pattern. Each cookie
+  // string is run through both, so a change to either reader alone fails here.
+  it.each([
+    'nav_mode=side',
+    'a=1;nav_mode=side',
+    'nav_mode=top',
+    'nav_mode=sidebar',
+    'nav_mode=SIDE',
+    'x_nav_mode=side',
+    'other=nav_mode=side',
+    'nav_mode=top; nav_mode=side',
+    '',
+  ])('reads %p exactly as the pre-paint script does', cookie => {
+    stubDocumentCookie(cookie)
+    new Function(NAV_MODE_PRE_PAINT)()
+    const prePaint = root.getAttribute(NAV_MODE_ATTRIBUTE)
+    root.removeAttribute(NAV_MODE_ATTRIBUTE)
+
+    restoreRememberedNavMode()
+
+    expect(root.getAttribute(NAV_MODE_ATTRIBUTE)).toBe(prePaint)
+  })
+
+  // Like the script, it only ever adds: a document already showing the side
+  // layout is not pulled back by a cookie that says otherwise.
+  it('never removes the attribute', () => {
+    root.setAttribute(NAV_MODE_ATTRIBUTE, 'side')
+    stubDocumentCookie('nav_mode=top')
+
+    restoreRememberedNavMode()
+
+    expect(root.getAttribute(NAV_MODE_ATTRIBUTE)).toBe('side')
+  })
+
+  it('leaves the document alone when its cookies cannot be read', () => {
+    stubDocumentCookie(() => {
+      throw new DOMException('The operation is insecure.', 'SecurityError')
+    })
+
+    expect(() => restoreRememberedNavMode()).not.toThrow()
+    expect(root.hasAttribute(NAV_MODE_ATTRIBUTE)).toBe(false)
+  })
 })
 
 // jsdom loads no stylesheet, so the CSS half of the contract is read as text:
