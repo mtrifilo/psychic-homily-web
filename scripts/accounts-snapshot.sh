@@ -24,8 +24,9 @@
 #                           linked to the Railway project. Railway must report
 #                           the production environment; the project it reports
 #                           is printed and written to the doc. The session is
-#                           encrypted (sslmode=require) unless the URL or the
-#                           caller's PGSSLMODE says otherwise. A production
+#                           always encrypted: sslmode require by default, and
+#                           the URL or the caller's PGSSLMODE may only raise it
+#                           (verify-ca, verify-full). A production
 #                           read happens only on the owner's word, in the
 #                           session that holds it; dispatched agents never
 #                           pass this.
@@ -50,6 +51,7 @@
 #     printed (also under bash -x or -v), or written to the doc. Only the host
 #     and port are printed (to stderr), and the doc names the kind of target,
 #     never the host. Of the caller's PG* variables only the TLS ones are kept.
+#     It is also not exported under bash -a, and git never sees it.
 #   - No personal column is selected. Email appears only inside a count of
 #     plus-addressed accounts.
 #   - The doc's name carries the UTC date of the read. An existing doc is never
@@ -60,21 +62,22 @@
 # Requires: bash, python3, psql; railway for --production.
 
 # A trace (xtrace) or an echo of each line run (verbose) could print the
-# credential, so both are off whatever the caller passed (bash -x, bash -v,
-# SHELLOPTS).
-set +xv
+# credential, and export-all (allexport) would hand it to every child process,
+# so all three are off whatever the caller passed (bash -x, -v, -a, SHELLOPTS).
+set +xva
 set -euo pipefail
 
 RAILWAY_SERVICE="Postgres"
 RAILWAY_ENVIRONMENT="production"
 RAILWAY_URL_KEY="DATABASE_PUBLIC_URL"
 
-# Libpq settings a caller may set to harden the connection's TLS. Every other
-# PG* variable is cleared, so nothing else from the caller's environment can
-# change the target or the session.
-TLS_PASSTHROUGH=(PGSSLMODE PGCHANNELBINDING PGREQUIREAUTH PGSSLROOTCERT PGSSLMINPROTOCOLVERSION)
-# The production URL reaches a public proxy, so the session must be encrypted
-# unless the URL or the caller says otherwise.
+# Libpq TLS settings a caller may set. Every other PG* variable is cleared, so
+# nothing else from the caller's environment can change the target or the
+# session.
+TLS_PASSTHROUGH=(PGSSLMODE PGCHANNELBINDING PGREQUIREAUTH PGSSLROOTCERT)
+# The production URL reaches a public proxy, so a production session is always
+# encrypted: require by default, and only a stronger mode (verify-ca,
+# verify-full) from the URL or the caller is accepted.
 PRODUCTION_DEFAULT_SSLMODE="require"
 
 # Startup options for the session. The backslash keeps the space inside the
@@ -150,6 +153,10 @@ while [ $# -gt 0 ]; do
       ;;
     --out)
       require_value --out "${2:-}"
+      # A URL pasted here would be printed back and created as directories.
+      case "$2" in
+        *://* | *:*@*) die "--out takes a directory, and that value looks like a URL (not shown)" ;;
+      esac
       OUT_DIR="$2"
       shift 2
       ;;
@@ -211,15 +218,6 @@ cleanup() {
   if [ -n "$STAGE" ]; then rm -f "$STAGE"; fi
 }
 trap cleanup EXIT
-
-# Settled before the credential is read, so git (and any hook it runs) never
-# sees it.
-script_version="$(git -C "$SCRIPT_DIR" rev-parse --short HEAD 2>/dev/null || true)"
-if [ -z "$script_version" ]; then
-  script_version="unknown commit"
-elif [ -n "$(git -C "$SCRIPT_DIR" status --porcelain -- accounts-snapshot.sh 2>/dev/null)" ]; then
-  script_version="$script_version, with local changes"
-fi
 
 # --- Connection settings -------------------------------------------------------
 
@@ -353,6 +351,9 @@ parse_url_from() {
   [ "$finished" -eq 1 ] || exit 1
 }
 
+# unset first drops an export flag a caller's environment may have put on these
+# names, so the values stored below stay unexported.
+unset CONN_PGHOST CONN_PGPORT CONN_PGUSER CONN_PGPASSWORD CONN_PGDATABASE CONN_PGSSLMODE CONN_RAILWAY_PROJECT
 CONN_PGPASSWORD=""
 CONN_PGSSLMODE=""
 CONN_RAILWAY_PROJECT=""
@@ -376,17 +377,32 @@ while IFS= read -r name; do
     *) unset -v "$name" ;;
   esac
 done < <(compgen -e | grep '^PG' || true)
-# An sslmode in the URL wins over the caller's; production defaults to an
-# encrypted session.
+# An sslmode in the URL wins over the caller's.
 if [ -n "$CONN_PGSSLMODE" ]; then
   export PGSSLMODE="$CONN_PGSSLMODE"
-elif [ -z "${PGSSLMODE:-}" ] && [ "$PRODUCTION" -eq 1 ]; then
-  export PGSSLMODE="$PRODUCTION_DEFAULT_SSLMODE"
+fi
+if [ "$PRODUCTION" -eq 1 ]; then
+  case "${PGSSLMODE:-}" in
+    '') export PGSSLMODE="$PRODUCTION_DEFAULT_SSLMODE" ;;
+    require | verify-ca | verify-full) ;;
+    *) die "a production read must be encrypted, but sslmode is ${PGSSLMODE} (from the URL or PGSSLMODE); use require, verify-ca or verify-full" ;;
+  esac
+  [ "${PGCHANNELBINDING:-}" != "disable" ] \
+    || die "a production read refuses PGCHANNELBINDING=disable; unset it or use prefer or require"
+fi
+
+# From here no variable the caller exported holds the URL or the credential,
+# so git (and any hook it runs) sees neither.
+script_version="$(git -C "$SCRIPT_DIR" rev-parse --short HEAD 2>/dev/null || true)"
+if [ -z "$script_version" ]; then
+  script_version="unknown commit"
+elif [ -n "$(git -C "$SCRIPT_DIR" status --porcelain -- accounts-snapshot.sh 2>/dev/null)" ]; then
+  script_version="$script_version, with local changes"
 fi
 
 if [ "$PRODUCTION" -eq 1 ]; then
   note "target: production (Railway project $CONN_RAILWAY_PROJECT, environment $RAILWAY_ENVIRONMENT, service $RAILWAY_SERVICE), host $CONN_PGHOST port $CONN_PGPORT, sslmode ${PGSSLMODE:-prefer}"
-  TARGET_LABEL="production (Railway project \`$CONN_RAILWAY_PROJECT\`, environment \`$RAILWAY_ENVIRONMENT\`, service \`$RAILWAY_SERVICE\`)"
+  TARGET_LABEL="production (Railway project \`$CONN_RAILWAY_PROJECT\`, environment \`$RAILWAY_ENVIRONMENT\`, service \`$RAILWAY_SERVICE\`, sslmode \`$PGSSLMODE\`)"
 else
   note "target: the database in \$$URL_ENV_NAME, host $CONN_PGHOST port $CONN_PGPORT, sslmode ${PGSSLMODE:-prefer}"
   TARGET_LABEL="the database named by the environment variable \`$URL_ENV_NAME\`"
@@ -564,14 +580,15 @@ not_listed=$((non_admin - listed))
 # the queries no longer describe the same accounts.
 [ "$not_listed" -ge 0 ] || die "more accounts listed than counted; the queries disagree, so nothing was written"
 
-STAGE="$(mktemp "$OUT_DIR/.accounts-snapshot.XXXXXX")" || die "could not write to $OUT_DIR"
-{
+# Called as a plain statement, not inside a condition, so errexit applies to
+# every line: a table that fails to render stops the run before publishing.
+write_doc() {
   printf '# Accounts snapshot %s\n\n' "$READ_DATE"
   printf -- '- Read at: %s (UTC)\n' "$READ_AT"
   printf -- '- Target: %s\n' "$TARGET_LABEL"
   printf -- '- Script: `scripts/accounts-snapshot.sh` (%s)\n' "$script_version"
   printf -- '- All reads ran in one read-only, repeatable-read transaction, so they agree with each other.\n'
-  printf -- '- Admin accounts (`users.is_admin`) are left out of every table but the last.\n'
+  printf -- '- Admin accounts (`users.is_admin`) are left out of every table except the `all_rows` and `admin` columns of the totals and the last table.\n'
   printf -- '- A mark is a `user_bookmarks` row (a save, follow or bookmark). Dates and months are UTC. Months with no rows are omitted.\n'
   printf -- '- No personal value is selected.\n'
   printf -- '- **Every count is of rows that exist at the read.** A deleted account is kept through the account-recovery window, then purged with its marks, and an unsaved or unfollowed mark is removed. So a past month can shrink between reads: compare past months as survivors, and read change from the newest months.\n\n'
@@ -593,7 +610,10 @@ STAGE="$(mktemp "$OUT_DIR/.accounts-snapshot.XXXXXX")" || die "could not write t
   printf '\n## 6. Admin accounts'"'"' marks by action (scale only)\n\n'
   printf 'Admin activity is not user growth. It is here only to show how much of the raw table admin accounts make up.\n\n'
   render_table admin_marks
-} >"$STAGE" || die "could not write the doc to $OUT_DIR; nothing was written"
+}
+
+STAGE="$(mktemp "$OUT_DIR/.accounts-snapshot.XXXXXX")" || die "could not write to $OUT_DIR"
+write_doc >"$STAGE"
 
 # Publish by hard link: ln refuses an existing destination, so a doc that
 # appeared during the run is never replaced, and the doc appears whole or not

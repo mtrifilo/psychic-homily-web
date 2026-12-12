@@ -3,22 +3,24 @@
 #
 # Self-test for scripts/accounts-snapshot.sh, against stub railway, psql and
 # date first on PATH. The stubs log their argv (and psql its PG* environment
-# and the SQL it was fed), and psql answers each \o section with a fixture
-# TSV. Asserts: the refusals (no target, both targets, a value where a NAME
-# belongs, an unset or empty variable, malformed or non-UTF-8 URLs, a missing
-# binary, an existing doc or a symlink in its place, the default output
-# directory in a linked worktree); that --production asks Railway for exactly
-# the production environment and the Postgres service, refuses another
-# environment, and records the project; that the URL, user and password
-# (percent-encoded and decoded) reach no argv, no stdout, no stderr, no stub
-# log and no doc, also under bash -x, -v and -xv and when psql fails, and the
-# host reaches no argv; that the read-only option, the statement timeout, the
-# connect timeout and the TSV flags reach psql, and of a caller's PG* settings
-# only the TLS ones do; the sslmode precedence; that a psql failure leaves no
-# doc and a doc that appears during the read is not replaced; the rendered
-# doc; the default output directory; and that the SQL fed to psql is SELECT
-# statements only, names only allowlisted identifiers, and filters admin
-# accounts as each section requires.
+# and the SQL it was fed), and psql answers each \o section with a fixture TSV.
+# Asserts: the refusals (no target, both targets, a value where a NAME belongs,
+# an unset or empty variable, malformed or non-UTF-8 URLs, a missing binary, an
+# existing doc or a symlink in its place, the default output directory in a
+# linked worktree); that --production asks Railway for exactly the production
+# environment and the Postgres service, refuses another environment, and
+# records the project; that the URL, user and password (percent-encoded and
+# decoded) reach no argv, no stdout, no stderr, no stub log and no doc, also
+# under bash -x, -v and -xv and when psql fails, and the host reaches no argv,
+# and the credential reaches no process but psql (awk and git are logged), also
+# under bash -a; that the read-only option, the statement timeout, the connect
+# timeout and the TSV flags reach psql, and of a caller's PG* settings only the
+# TLS ones do; the sslmode precedence, and that a production read below sslmode
+# require is refused; that a psql failure or a table that fails to render
+# leaves no doc, a URL as --out is refused, and a doc that appears during the
+# read is not replaced; the rendered doc; the default output directory; and
+# that the SQL fed to psql is SELECT statements only, names only allowlisted
+# identifiers, and filters admin accounts as each section requires.
 #
 # Runs in CI (Migration Lint) and locally:
 #   bash scripts/accounts-snapshot_test.sh
@@ -35,7 +37,9 @@ TMP="$(mktemp -d)" || exit 1
 trap 'rm -rf "$TMP"' EXIT
 
 REAL_DATE="$(command -v date)" || { echo "date is required"; exit 1; }
-export REAL_DATE
+REAL_AWK="$(command -v awk)" || { echo "awk is required"; exit 1; }
+REAL_GIT="$(command -v git)" || { echo "git is required"; exit 1; }
+export REAL_DATE REAL_AWK REAL_GIT
 FAILURES=0
 CASE=""
 READ_DATE="2026-11-30"
@@ -102,7 +106,23 @@ while read -r meta file; do
   fi
 done <"$STUB_LOG_DIR/psql.stdin"
 STUB
-chmod +x "$STUB_BIN/date" "$STUB_BIN/railway" "$STUB_BIN/psql"
+# awk and git log the environment they were given (no process but psql may
+# hold the credential) and run the real tool. awk fails on the file named by
+# STUB_AWK_FAIL, as a render that goes wrong would.
+cat >"$STUB_BIN/awk" <<'STUB'
+#!/usr/bin/env bash
+env >>"$STUB_LOG_DIR/awk.env"
+if [ -n "${STUB_AWK_FAIL:-}" ]; then
+  case "${*: -1}" in *"/$STUB_AWK_FAIL") echo "stub awk: cannot render" >&2; exit 2 ;; esac
+fi
+exec "$REAL_AWK" "$@"
+STUB
+cat >"$STUB_BIN/git" <<'STUB'
+#!/usr/bin/env bash
+env >>"$STUB_LOG_DIR/git.env"
+exec "$REAL_GIT" "$@"
+STUB
+chmod +x "$STUB_BIN/date" "$STUB_BIN/railway" "$STUB_BIN/psql" "$STUB_BIN/awk" "$STUB_BIN/git"
 
 tsv() { printf '%s\n' "$@" | tr '~' '\t'; }
 tsv 'all_rows~admin~non_admin~non_admin_not_deleted~non_admin_verified~non_admin_plus_address' \
@@ -148,9 +168,13 @@ without() {
 # RUN_ENV is one NAME=value for variables bash will not take as a prefix
 # (SHELLOPTS is read-only inside bash).
 run() {
+  # A production caller holds no URL variable, so FIXTURE_DB_URL is dropped
+  # there; otherwise every child would inherit it from this harness.
+  local drop=()
+  case " $* " in *" --production "*) drop=(-u FIXTURE_DB_URL) ;; esac
   STUB_LOG_DIR="$(mktemp -d "$TMP/log.XXXXXX")"
   export STUB_LOG_DIR
-  PATH="${RUN_PATH:-$STUB_BIN:$PATH}" env ${RUN_ENV:+"$RUN_ENV"} "$BASH" ${RUN_SHELL_FLAGS:+"$RUN_SHELL_FLAGS"} "$UNDER_TEST" "$@" \
+  PATH="${RUN_PATH:-$STUB_BIN:$PATH}" env ${drop[@]+"${drop[@]}"} ${RUN_ENV:+"$RUN_ENV"} "$BASH" ${RUN_SHELL_FLAGS:+"$RUN_SHELL_FLAGS"} "$UNDER_TEST" "$@" \
     >"$TMP/stdout" 2>"$TMP/stderr"
   STATUS=$?
   STDOUT="$(<"$TMP/stdout")"
@@ -199,6 +223,7 @@ expect_no_host_in_argv() {
 # channel for the credential.
 expect_no_secret_anywhere() {
   expect_no_secret "$TMP/stdout" "$TMP/stderr" "$STUB_LOG_DIR/psql.argv" "$STUB_LOG_DIR/railway.argv" \
+    "$STUB_LOG_DIR/awk.env" "$STUB_LOG_DIR/git.env" \
     "$STUB_LOG_DIR/psql.stdin" "$@"
 }
 
@@ -312,6 +337,8 @@ expect_line "$STUB_LOG_DIR/psql.env" "PGAPPNAME=accounts-snapshot"
 expect_line "$STUB_LOG_DIR/psql.env" "$EXPECTED_PGOPTIONS"
 if grep -q '^PGSERVICE=' "$STUB_LOG_DIR/psql.env"; then fail "the caller's PGSERVICE reached psql"; fi
 if grep -q '^FIXTURE_DB_URL=' "$STUB_LOG_DIR/psql.env"; then fail "the URL variable reached psql's environment"; fi
+[ -s "$STUB_LOG_DIR/git.env" ] || fail "the git stub did not run, so git's environment went unchecked"
+if grep -q '^FIXTURE_DB_URL=' "$STUB_LOG_DIR/git.env"; then fail "the URL variable reached git's environment"; fi
 # -F tab and footer=off make each result a bare TSV; without them a real psql
 # adds a "(N rows)" line the renderer would count as an account.
 for flag in -X -q -A -F $'\t' -P footer=off -f - ON_ERROR_STOP=1 --single-transaction; do
@@ -382,8 +409,10 @@ if len(statements) != 6:
 for statement in statements:
     if not re.match(r"SELECT\b", statement):
         problems.append("a statement does not start with SELECT: %.40r" % statement)
-if not re.search(r"\bLIMIT 50\b", sql):
-    problems.append("the recent-accounts query no longer lists 50 accounts")
+if not re.search(r"ORDER BY created_at DESC, id DESC\s+LIMIT 50\b", sql):
+    problems.append("the recent-accounts query no longer lists the 50 newest accounts")
+if "count(*) FILTER (WHERE NOT is_admin AND email_verified) AS non_admin_verified" not in sql:
+    problems.append("non_admin_verified no longer counts every verified non-admin account")
 if re.search(r"(?<!count\()\*", sql):
     problems.append("the SQL selects * somewhere other than count(*)")
 # email is read once, inside the plus-address count.
@@ -488,6 +517,32 @@ expect_stderr "the URL in \$BAD_DB_URL is not valid UTF-8"
 if printf '%s' "$STDERR" | grep -q 'Traceback'; then fail "a Python traceback was printed"; fi
 expect_no_psql
 
+# The awk and git stubs log their environment, so these show the credential
+# reaches no process but psql even when export-all is on or the names it is
+# stored under were already exported.
+CASE="nothing secret reaches another process under bash -a"
+RUN_SHELL_FLAGS=-a run --production --out "$TMP/allexport-out"
+expect_status 0
+[ -s "$STUB_LOG_DIR/awk.env" ] || fail "the awk stub did not run"
+expect_no_secret_anywhere
+CASE="nothing secret reaches another process when CONN_PGPASSWORD was already exported"
+CONN_PGPASSWORD=preset CONN_PGUSER=preset run --database-url-env FIXTURE_DB_URL --out "$TMP/preexported-out"
+expect_status 0
+expect_no_secret_anywhere
+
+CASE="a URL given as --out is refused and not echoed"
+run --database-url-env FIXTURE_DB_URL --out "$GOOD_URL"
+expect_status 1
+expect_stderr "--out takes a directory, and that value looks like a URL (not shown)"
+expect_no_secret_anywhere
+[ ! -e "postgres:" ] || fail "a directory named after the URL was created"
+
+CASE="a table that fails to render stops the run and publishes nothing"
+STUB_AWK_FAIL=created_per_month.tsv run --database-url-env FIXTURE_DB_URL --out "$TMP/render-out"
+expect_status 2
+expect_stderr "stub awk: cannot render"
+[ -z "$(ls -A "$TMP/render-out" 2>/dev/null)" ] || fail "a failed render left files: $(ls -A "$TMP/render-out")"
+
 # --- Production -------------------------------------------------------------------------------
 
 CASE="--production asks Railway for the production Postgres variables and nothing else"
@@ -500,7 +555,7 @@ expect_line "$STUB_LOG_DIR/psql.env" "PGHOST=$DB_HOST"
 expect_line "$STUB_LOG_DIR/psql.env" "$EXPECTED_PGOPTIONS"
 expect_line "$STUB_LOG_DIR/psql.env" "PGSSLMODE=require"
 expect_stderr "target: production (Railway project fixture-project, environment production, service Postgres), host $DB_HOST port 6543, sslmode require"
-expect_line "$TMP/prod-out/accounts-snapshot-${READ_DATE}.md" '- Target: production (Railway project `fixture-project`, environment `production`, service `Postgres`)'
+expect_line "$TMP/prod-out/accounts-snapshot-${READ_DATE}.md" '- Target: production (Railway project `fixture-project`, environment `production`, service `Postgres`, sslmode `require`)'
 expect_no_secret_anywhere "$TMP/prod-out/accounts-snapshot-${READ_DATE}.md"
 expect_no_host_in_argv
 if grep -q '^CONN_\|^RAILWAY_PROJECT=' "$STUB_LOG_DIR/psql.env"; then fail "a helper variable reached psql"; fi
@@ -517,6 +572,27 @@ PGSSLMODE=verify-full run --database-url-env FIXTURE_DB_URL --out "$TMP/url-tls-
 expect_status 0
 expect_line "$STUB_LOG_DIR/psql.env" "PGSSLMODE=disable"
 
+for weak in disable allow prefer; do
+  CASE="--production refuses a caller's PGSSLMODE=$weak"
+  PGSSLMODE=$weak run --production --out "$TMP/prod-weak-$weak-out"
+  expect_status 1
+  expect_stderr "a production read must be encrypted, but sslmode is $weak"
+  expect_no_psql
+done
+
+CASE="--production refuses an sslmode=disable in Railway's URL"
+printf '{"DATABASE_PUBLIC_URL":"%s","RAILWAY_ENVIRONMENT_NAME":"production"}\n' "$GOOD_URL" >"$TMP/weak-url.json"
+STUB_RAILWAY_JSON="$TMP/weak-url.json" run --production --out "$TMP/prod-weak-url-out"
+expect_status 1
+expect_stderr "a production read must be encrypted, but sslmode is disable"
+expect_no_psql
+
+CASE="--production refuses PGCHANNELBINDING=disable"
+PGCHANNELBINDING=disable run --production --out "$TMP/prod-cb-out"
+expect_status 1
+expect_stderr "refuses PGCHANNELBINDING=disable"
+expect_no_psql
+
 CASE="a URL without sslmode read through --database-url-env keeps libpq's default"
 NO_SSL_URL="$PROD_URL" run --database-url-env NO_SSL_URL --out "$TMP/no-ssl-out"
 expect_status 0
@@ -526,7 +602,7 @@ CASE="a Railway answer without a project name is read and labelled so"
 printf '{"DATABASE_PUBLIC_URL":"%s","RAILWAY_ENVIRONMENT_NAME":"production"}\n' "$PROD_URL" >"$TMP/no-project.json"
 STUB_RAILWAY_JSON="$TMP/no-project.json" run --production --out "$TMP/prod-no-project-out"
 expect_status 0
-expect_line "$TMP/prod-no-project-out/accounts-snapshot-${READ_DATE}.md" '- Target: production (Railway project `(not reported)`, environment `production`, service `Postgres`)'
+expect_line "$TMP/prod-no-project-out/accounts-snapshot-${READ_DATE}.md" '- Target: production (Railway project `(not reported)`, environment `production`, service `Postgres`, sslmode `require`)'
 
 
 CASE="--production refuses a Railway answer for another environment"
