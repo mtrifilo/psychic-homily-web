@@ -572,6 +572,18 @@ PGSSLMODE=verify-full run --database-url-env FIXTURE_DB_URL --out "$TMP/url-tls-
 expect_status 0
 expect_line "$STUB_LOG_DIR/psql.env" "PGSSLMODE=disable"
 
+CASE="--production keeps a caller's stronger sslmode over the URL's"
+printf '{"DATABASE_PUBLIC_URL":"%s?sslmode=require","RAILWAY_ENVIRONMENT_NAME":"production"}\n' "$PROD_URL" >"$TMP/require-url.json"
+PGSSLMODE=verify-full STUB_RAILWAY_JSON="$TMP/require-url.json" run --production --out "$TMP/prod-stronger-caller-out"
+expect_status 0
+expect_line "$STUB_LOG_DIR/psql.env" "PGSSLMODE=verify-full"
+
+CASE="--production takes the URL's sslmode when it is the stronger"
+printf '{"DATABASE_PUBLIC_URL":"%s?sslmode=verify-full","RAILWAY_ENVIRONMENT_NAME":"production"}\n' "$PROD_URL" >"$TMP/full-url.json"
+PGSSLMODE=require STUB_RAILWAY_JSON="$TMP/full-url.json" run --production --out "$TMP/prod-stronger-url-out"
+expect_status 0
+expect_line "$STUB_LOG_DIR/psql.env" "PGSSLMODE=verify-full"
+
 for weak in disable allow prefer; do
   CASE="--production refuses a caller's PGSSLMODE=$weak"
   PGSSLMODE=$weak run --production --out "$TMP/prod-weak-$weak-out"
@@ -646,7 +658,14 @@ CASE="without --out the doc goes to docs/research at the repository root"
 REPO_FIXTURE="$TMP/a-repo"
 mkdir -p "$REPO_FIXTURE/sub"
 git -C "$REPO_FIXTURE" init -q
-(cd "$REPO_FIXTURE/sub" && run --database-url-env FIXTURE_DB_URL)
+# The subshell keeps its run's STUB_LOG_DIR, so the git check runs inside it.
+(
+  cd "$REPO_FIXTURE/sub" && run --database-url-env FIXTURE_DB_URL
+  [ -s "$STUB_LOG_DIR/git.env" ] || fail "the git stub did not run"
+  if grep -q '^FIXTURE_DB_URL=' "$STUB_LOG_DIR/git.env"; then fail "the URL variable reached git's environment"; fi
+  expect_no_secret_anywhere
+  [ "$FAILURES" -eq 0 ]
+) || FAILURES=$((FAILURES + 1))
 [ -f "$REPO_FIXTURE/docs/research/accounts-snapshot-${READ_DATE}.md" ] \
   || fail "expected the doc under <repo>/docs/research; stderr: $(cat "$TMP/stderr")"
 

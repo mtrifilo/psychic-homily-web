@@ -25,8 +25,8 @@
 #                           the production environment; the project it reports
 #                           is printed and written to the doc. The session is
 #                           always encrypted: sslmode require by default, and
-#                           the URL or the caller's PGSSLMODE may only raise it
-#                           (verify-ca, verify-full). A production
+#                           the stronger of the URL's sslmode and the caller's
+#                           PGSSLMODE applies (verify-ca, verify-full). A production
 #                           read happens only on the owner's word, in the
 #                           session that holds it; dispatched agents never
 #                           pass this.
@@ -51,7 +51,7 @@
 #     printed (also under bash -x or -v), or written to the doc. Only the host
 #     and port are printed (to stderr), and the doc names the kind of target,
 #     never the host. Of the caller's PG* variables only the TLS ones are kept.
-#     It is also not exported under bash -a, and git never sees it.
+#     It is also not exported under bash -a, and git never sees it or the URL.
 #   - No personal column is selected. Email appears only inside a count of
 #     plus-addressed accounts.
 #   - The doc's name carries the UTC date of the read. An existing doc is never
@@ -188,7 +188,11 @@ done
 # --- Output path, settled before any credential is read ----------------------
 
 if [ -z "$OUT_DIR" ]; then
-  REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" \
+  # The URL variable is dropped for git here; it is unset for good once read.
+  REPO_ROOT="$(
+    if [ -n "$URL_ENV_NAME" ]; then unset -v "$URL_ENV_NAME"; fi
+    git rev-parse --show-toplevel 2>/dev/null
+  )" \
     || die "not inside a git checkout, so there is no default output directory; pass --out DIR"
   # A linked worktree's gitignored docs/ is deleted with the worktree, and the
   # record with it.
@@ -377,18 +381,33 @@ while IFS= read -r name; do
     *) unset -v "$name" ;;
   esac
 done < <(compgen -e | grep '^PG' || true)
-# An sslmode in the URL wins over the caller's.
-if [ -n "$CONN_PGSSLMODE" ]; then
-  export PGSSLMODE="$CONN_PGSSLMODE"
-fi
-if [ "$PRODUCTION" -eq 1 ]; then
-  case "${PGSSLMODE:-}" in
-    '') export PGSSLMODE="$PRODUCTION_DEFAULT_SSLMODE" ;;
-    require | verify-ca | verify-full) ;;
-    *) die "a production read must be encrypted, but sslmode is ${PGSSLMODE} (from the URL or PGSSLMODE); use require, verify-ca or verify-full" ;;
+# sslmode_strength <mode>: 0 for a mode that allows an unencrypted session
+# (or an unknown spelling), then require < verify-ca < verify-full.
+sslmode_strength() {
+  case "$1" in
+    require) echo 1 ;;
+    verify-ca) echo 2 ;;
+    verify-full) echo 3 ;;
+    *) echo 0 ;;
   esac
+}
+
+# Production takes the stronger of the URL's sslmode and the caller's, require
+# when neither is set, and refuses anything weaker than require. Elsewhere an
+# sslmode in the URL wins over the caller's.
+if [ "$PRODUCTION" -eq 1 ]; then
+  sslmode="${PGSSLMODE:-}"
+  if [ -n "$CONN_PGSSLMODE" ] && [ "$(sslmode_strength "$CONN_PGSSLMODE")" -ge "$(sslmode_strength "$sslmode")" ]; then
+    sslmode="$CONN_PGSSLMODE"
+  fi
+  [ -n "$sslmode" ] || sslmode="$PRODUCTION_DEFAULT_SSLMODE"
+  [ "$(sslmode_strength "$sslmode")" -ge 1 ] \
+    || die "a production read must be encrypted, but sslmode is $sslmode (from the URL or PGSSLMODE); use require, verify-ca or verify-full"
+  export PGSSLMODE="$sslmode"
   [ "${PGCHANNELBINDING:-}" != "disable" ] \
     || die "a production read refuses PGCHANNELBINDING=disable; unset it or use prefer or require"
+elif [ -n "$CONN_PGSSLMODE" ]; then
+  export PGSSLMODE="$CONN_PGSSLMODE"
 fi
 
 # From here no variable the caller exported holds the URL or the credential,
@@ -411,7 +430,7 @@ fi
 # --- Queries -------------------------------------------------------------------
 
 # Every query is a single SELECT. Admin accounts (users.is_admin) are excluded
-# everywhere but admin_marks. No personal column (email, username, names,
+# everywhere but the all_rows and admin columns of totals and admin_marks. No personal column (email, username, names,
 # location, free text) is in any select list; email is read only inside the
 # count of plus-addressed accounts.
 section_sql() {
