@@ -15,6 +15,17 @@
  * choice. Nothing else is special.
  */
 export function globToRegExp(glob: string): RegExp {
+  const cached = compiled.get(glob)
+  if (cached) return cached
+  const re = compile(glob)
+  compiled.set(glob, re)
+  return re
+}
+
+// Globs come from a few committed files, so the cache stays small.
+const compiled = new Map<string, RegExp>()
+
+function compile(glob: string): RegExp {
   let out = ''
   let i = 0
   let inChoice = false

@@ -38,7 +38,7 @@ describe('the committed feature map', () => {
     expect(admin.refusedFor.flatMap(g => g.roles)).toContain('user')
   })
 
-  it('covers the areas touched since November: venue page, bell, home line, library, calendar page, settings', () => {
+  it('has entries for the venue page from an alert, the bell, the home line, the library, the calendar page and the settings calendar card', () => {
     const names = loadEntries().entries.map(e => e.name)
     expect(names).toEqual(
       expect.arrayContaining([

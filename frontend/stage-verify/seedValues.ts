@@ -47,15 +47,21 @@ export function parseSeedResult(line: string): SeedResult {
   return { scenario, values }
 }
 
+/** A copy of a JSON value with every string passed through fn. */
+function mapStrings(value: unknown, fn: (s: string) => string): unknown {
+  if (typeof value === 'string') return fn(value)
+  if (Array.isArray(value)) return value.map(v => mapStrings(v, fn))
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, mapStrings(v, fn)]))
+  return value
+}
+
 /** Every `{seed.<key>}` named anywhere in a JSON value. */
 export function placeholdersIn(value: unknown): string[] {
   const found = new Set<string>()
-  const walk = (v: unknown) => {
-    if (typeof v === 'string') for (const m of v.matchAll(PLACEHOLDER)) found.add(m[1])
-    else if (Array.isArray(v)) v.forEach(walk)
-    else if (v && typeof v === 'object') Object.values(v).forEach(walk)
-  }
-  walk(value)
+  mapStrings(value, s => {
+    for (const m of s.matchAll(PLACEHOLDER)) found.add(m[1])
+    return s
+  })
   return [...found].sort()
 }
 
@@ -71,16 +77,10 @@ export function placeholderProblems(name: string, seed: string | null, value: un
 
 /** A copy of value with every `{seed.<key>}` replaced; a missing key throws. */
 export function fillSeedValues<T>(value: T, values: Record<string, string>): T {
-  const walk = (v: unknown): unknown => {
-    if (typeof v === 'string') {
-      return v.replace(PLACEHOLDER, (_, key: string) => {
-        if (values[key] === undefined) throw new Error(`no seed value for {seed.${key}}`)
-        return values[key]
-      })
-    }
-    if (Array.isArray(v)) return v.map(walk)
-    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]))
-    return v
-  }
-  return walk(value) as T
+  return mapStrings(value, s =>
+    s.replace(PLACEHOLDER, (_, key: string) => {
+      if (values[key] === undefined) throw new Error(`no seed value for {seed.${key}}`)
+      return values[key]
+    })
+  ) as T
 }

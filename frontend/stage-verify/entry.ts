@@ -117,15 +117,19 @@ function endsProven(steps: readonly Step[]): boolean {
   return hasPositiveCheck(steps.slice(lastChange + 1))
 }
 
+/** Every field of an entry that holds steps: where {seed.<key>} may appear. */
+function stepGroups(entry: Entry): unknown[] {
+  return [entry.reach, entry.checks, entry.transitions, entry.refusedFor]
+}
+
 /** The rules no single field can express. */
 function entryRules(entry: Entry): string[] {
   const where = entry.name
   const problems: string[] = []
   if (new Set(entry.roles).size !== entry.roles.length) problems.push(`${where}: roles repeat`)
   if (entry.viewports && new Set(entry.viewports).size !== entry.viewports.length) problems.push(`${where}: viewports repeat`)
-  const covers = entry.covers
-  if (new Set(covers).size !== covers.length) problems.push(`${where}: covers repeats a glob`)
-  problems.push(...placeholderProblems(where, entry.seed, [entry.reach, entry.checks, entry.transitions, entry.refusedFor]))
+  if (new Set(entry.covers).size !== entry.covers.length) problems.push(`${where}: covers repeats a glob`)
+  problems.push(...placeholderProblems(where, entry.seed, stepGroups(entry)))
   const named = [...entry.transitions.map(t => t.viewport), ...entry.refusedFor.map(g => g.viewport)]
   for (const width of named) {
     if (width !== undefined && entry.viewports && !entry.viewports.includes(width)) problems.push(`${where}: a transition or refusal runs at ${width}, which viewports leaves out`)
@@ -199,7 +203,7 @@ export function withSeedValues(entry: Entry, seed: SeedResult): Entry {
 
 /** Whether the entry names seed values that must be filled before it runs. */
 export function needsSeedValues(entry: Entry): boolean {
-  return placeholdersIn([entry.reach, entry.checks, entry.transitions, entry.refusedFor]).length > 0
+  return placeholdersIn(stepGroups(entry)).length > 0
 }
 
 /** The roles an entry runs as: its own roles and those it must refuse. */

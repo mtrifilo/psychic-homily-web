@@ -20,7 +20,7 @@ import { Redactor } from './redact'
 import { Refusal } from './refusal'
 import { filesInRange } from './repo'
 import { parseSeedResult } from './seedValues'
-import { realShell } from './shell'
+import { realShell, ShellError } from './shell'
 import { runAll, type RunFacts, type RunSpec, type Theme, type ViewportWidth } from './session'
 import { goMinter } from './signin'
 import { parseStepList, ROLES, type Role, type Step } from './steps'
@@ -327,9 +327,15 @@ function listCommand(): number {
   return problems.length ? 1 : 0
 }
 
-function mapCommand(check: boolean): number {
+/** The committed entries, refusing when any is invalid. */
+function validEntries(): Entry[] {
   const { entries, problems } = loadEntries()
   if (problems.length) throw new Refusal(`the entries have ${problems.length} problem(s); run validate`)
+  return entries
+}
+
+function mapCommand(check: boolean): number {
+  const entries = validEntries()
   const page = renderFeatureMap(entries)
   const current = existsSync(FEATURE_MAP_PATH) ? readFileSync(FEATURE_MAP_PATH, 'utf8') : null
   const where = relative(REPO_ROOT, FEATURE_MAP_PATH)
@@ -348,22 +354,14 @@ function mapCommand(check: boolean): number {
 
 /** A path as git prints it: relative to the repository root, with "/". */
 function repoPath(path: string): string {
-  const abs = isAbsolute(path) ? path : null
-  return (abs ? relative(REPO_ROOT, abs) : path).replace(/^\.\//, '')
+  return (isAbsolute(path) ? relative(REPO_ROOT, path) : path).replace(/^\.\//, '')
 }
 
 function affectedCommand(positional: string[], values: Values): number {
   if (values.range && positional.length) throw new Refusal('give changed paths or --range, not both')
-  let paths: string[]
-  try {
-    paths = values.range ? filesInRange(realShell, values.range, REPO_ROOT) : positional.map(repoPath)
-  } catch (err) {
-    throw new Refusal((err as Error).message)
-  }
+  const paths = values.range ? filesInRange(realShell, values.range, REPO_ROOT) : positional.map(repoPath)
   if (!paths.length) throw new Refusal(values.range ? `no commit in ${values.range} changed a path` : 'affected needs changed paths (repository-relative) or --range A..B')
-  const { entries, problems } = loadEntries()
-  if (problems.length) throw new Refusal(`the entries have ${problems.length} problem(s); run validate`)
-  const a = affectedEntries(paths, entries)
+  const a = affectedEntries(paths, validEntries())
   console.log(`entries to run (${a.run.length}):`)
   for (const { entry, paths: covered } of a.run) {
     console.log(`  ${entry.name}  [${entryRoles(entry).join(',')}]  seed=${entry.seed ?? 'none'}`)
@@ -383,41 +381,33 @@ async function postMergeCommand(positional: string[], values: Values): Promise<n
   if (!/^[a-z0-9]{1,8}$/.test(instance)) throw new Refusal('--instance is 1 to 8 lower-case letters or digits, as stage-seed takes it')
   const outDir = checkOutDir(values.out)
   const backendDir = values['backend-dir'] ?? join(REPO_ROOT, 'backend')
-  try {
-    const { exit } = await postMerge(
-      {
-        pr,
-        outDir,
-        instance,
-        waitMinutes: intOption(values['wait-min'], 'wait-min', 0, 180),
-        pollSeconds: intOption(values['poll-s'], 'poll-s', 5, 600),
-        keepSeed: values['keep-seed'],
-      },
-      {
-        shell: realShell,
-        repoRoot: REPO_ROOT,
-        backendDir,
-        runEntry: (name, dir, seed) =>
-          main(['entry', name, '--target', 'stage', '--out', dir, '--backend-dir', backendDir, ...(seed ? ['--seed-result', seed] : [])]),
-        log: line => console.log(line),
-        sleep: ms => new Promise(done => setTimeout(done, ms)),
-        now: () => new Date(),
-      }
-    )
-    return exit
-  } catch (err) {
-    if (err instanceof Refusal) throw err
-    throw new Refusal((err as Error).message)
-  }
+  const { exit } = await postMerge(
+    {
+      pr,
+      outDir,
+      instance,
+      waitMinutes: intOption(values['wait-min'], 'wait-min', 0, 180),
+      pollSeconds: intOption(values['poll-s'], 'poll-s', 5, 600),
+      keepSeed: values['keep-seed'],
+    },
+    {
+      shell: realShell,
+      repoRoot: REPO_ROOT,
+      backendDir,
+      runEntry: (name, dir, seed) =>
+        main(['entry', name, '--target', 'stage', '--out', dir, '--backend-dir', backendDir, ...(seed ? ['--seed-result', seed] : [])]),
+      log: line => console.log(line),
+      sleep: ms => new Promise(done => setTimeout(done, ms)),
+      now: () => new Date(),
+      entryTimeoutMs: 720_000,
+    }
+  )
+  return exit
 }
 
 function promoteGateCommand(positional: string[]): number {
   if (positional.length !== 1) throw new Refusal('promote-gate takes one range, for example origin/production..origin/main')
-  try {
-    console.log(renderGate(positional[0], promoteGate(realShell, positional[0], REPO_ROOT)))
-  } catch (err) {
-    throw new Refusal((err as Error).message)
-  }
+  console.log(renderGate(positional[0], promoteGate(realShell, positional[0], REPO_ROOT)))
   return EXIT.pass
 }
 
@@ -442,7 +432,10 @@ export async function main(argv: string[]): Promise<number> {
   } catch (err) {
     // Every message is redacted: an unexpected error may quote a URL or a page.
     const message = redactor.text((err as Error).message)
-    if (err instanceof Refusal || (err as { code?: string }).code?.startsWith('ERR_PARSE_ARGS')) {
+    // A CLI the repository commands call failing (gh, git, railway, vercel)
+    // means nothing could be checked, like a refusal; any other error is a
+    // driver bug.
+    if (err instanceof Refusal || err instanceof ShellError || (err as { code?: string }).code?.startsWith('ERR_PARSE_ARGS')) {
       console.error(`stage-verify: refused: ${message}`)
       return EXIT.unchecked
     }

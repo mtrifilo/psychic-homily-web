@@ -32,7 +32,8 @@ export function promoteGate(shell: Shell, range: string, cwd: string): GateResul
   })
   return {
     rows,
-    lacking: rows.filter(r => r.pr !== null && r.userFacing > 0 && r.evidence === false),
+    // evidence is read only for user-facing pull requests, so false means lacking.
+    lacking: rows.filter(r => r.evidence === false),
     direct: rows.filter(r => r.pr === null),
   }
 }

@@ -1,8 +1,10 @@
+import { Refusal } from './refusal'
 import { must, type Shell } from './shell'
 
 /**
  * What the repository commands read from git and GitHub. Every argument that
- * reaches git is checked first, so a value can never become an option.
+ * reaches git is checked first, so a value can never become an option. A bad
+ * argument or a state that rules the command out is a Refusal (exit 2).
  */
 
 const REF = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
@@ -11,12 +13,12 @@ const SHA = /^[0-9a-f]{7,40}$/
 /** A range of commits, `A..B`, each side a ref or a commit id. */
 export function checkRange(range: string): string {
   const parts = range.split('..')
-  if (parts.length !== 2 || !parts.every(p => REF.test(p))) throw new Error(`a range is A..B (for example origin/production..origin/main), got ${JSON.stringify(range)}`)
+  if (parts.length !== 2 || !parts.every(p => REF.test(p))) throw new Refusal(`a range is A..B (for example origin/production..origin/main), got ${JSON.stringify(range)}`)
   return range
 }
 
 function checkSha(sha: string): string {
-  if (!SHA.test(sha)) throw new Error(`not a commit id: ${JSON.stringify(sha)}`)
+  if (!SHA.test(sha)) throw new Refusal(`not a commit id: ${JSON.stringify(sha)}`)
   return sha
 }
 
@@ -78,17 +80,17 @@ export function firstParentCommits(shell: Shell, range: string, cwd: string): Ma
  * newest first. Stage serves one of these once it serves the merge.
  */
 export function mainLineSince(shell: Shell, merge: string, mainRef: string, cwd: string): string[] {
-  if (!REF.test(mainRef)) throw new Error(`not a ref: ${JSON.stringify(mainRef)}`)
+  if (!REF.test(mainRef)) throw new Refusal(`not a ref: ${JSON.stringify(mainRef)}`)
   const line = lines(must(shell, 'git', ['rev-list', '--first-parent', '--max-count=500', mainRef], { cwd }))
   const at = line.indexOf(checkSha(merge))
-  if (at < 0) throw new Error(`${merge.slice(0, 9)} is not on ${mainRef}'s first-parent line within 500 commits`)
+  if (at < 0) throw new Refusal(`${merge.slice(0, 9)} is not on ${mainRef}'s first-parent line within 500 commits`)
   return line.slice(0, at + 1)
 }
 
 /** owner/name of the repository gh is pointed at. */
 export function repoSlug(shell: Shell, cwd: string): string {
   const slug = must(shell, 'gh', ['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'], { cwd }).trim()
-  if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(slug)) throw new Error('gh did not name the repository')
+  if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(slug)) throw new Refusal('gh did not name the repository')
   return slug
 }
 
@@ -104,7 +106,7 @@ export interface MergedPr {
 export function mergedPr(shell: Shell, pr: number, cwd: string): MergedPr {
   const raw = must(shell, 'gh', ['pr', 'view', String(pr), '--json', 'number,title,url,state,headRefName,mergeCommit,mergedAt'], { cwd })
   const v = JSON.parse(raw) as { number: number; title: string; url: string; state: string; headRefName: string; mergeCommit: { oid: string } | null; mergedAt: string | null }
-  if (v.state !== 'MERGED' || !v.mergeCommit || !v.mergedAt) throw new Error(`pull request #${pr} is ${v.state.toLowerCase()}, not merged`)
+  if (v.state !== 'MERGED' || !v.mergeCommit || !v.mergedAt) throw new Refusal(`pull request #${pr} is ${v.state.toLowerCase()}, not merged`)
   return { number: v.number, title: v.title, url: v.url, headRefName: v.headRefName, mergeSha: checkSha(v.mergeCommit.oid), mergedAt: v.mergedAt }
 }
 

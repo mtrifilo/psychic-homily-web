@@ -62,7 +62,7 @@ bun stage-verify/cli.ts promote-gate origin/production..origin/main     # merged
 | `--out DIR` | Required for runs. Absolute, new or empty, outside every git checkout (use your scratchpad). |
 | `--themes light,dark` / `--viewports 1440,390` | Narrow the matrix (default: both of each). |
 | `--video` | A `.webm` per run. Review it before publishing (Redaction). |
-| `--headed` | Visible browser with WebGL flags; `/atlas` needs it. |
+| `--headed` | Visible browser with WebGL flags (`--use-gl=angle`, `--enable-webgl`, `--ignore-gpu-blocklist`); a headless run launches without them. `/atlas` and any WebGL page need it. Another session reported on 2026-12-12 that a headless run had no WebGL2 at all (every canvas fell back to Canvas 2D) and that `--headed` worked on its first run on this machine; a headless run is still a check of the fallback. |
 | `--timeout-ms N` / `--deadline-s N` | Per step (default 10000) and whole command (default 540, under a 10-minute foreground limit). When the deadline passes, every wait stops and the remaining steps and runs are recorded as skipped. For a large matrix, run the command in the background. |
 | `--pace-ms N` | Minimum gap between page loads across the command (default 1500). Stage rate-limits bursts: its Sentry tunnel `/monitoring` answered 429 after about eight loads in a minute. |
 | `--backend-dir DIR` | The `backend/` that mints stage links (default: this checkout's). |
@@ -102,6 +102,10 @@ Steps are a JSON array. Each object has an `action`; unknown or misspelt keys ar
 | `scroll` | `equalsSaved` or `y`, optional `tolerance` (px, default 2) | `scrollY` is within tolerance |
 
 A `target` has exactly one base selector: `role` (with optional `name`, `nameMatches`, `exact`), `text`, `textMatches`, `label`, `testId` or `css`. Add `within` (another target to look inside), `has` (keep matches that contain another target) or `nth` (0 is the first). Prefer role and name; `css` is the escape hatch. Patterns are JavaScript regular expressions and may not match the empty string; text needs at least one visible character.
+
+A `text` check reads the element's rendered text (Playwright's `innerText()`), so CSS counts: a label upper-cased by `text-transform` reads in capitals, and hidden descendants do not count. The facts file's landmark text is read the same way.
+
+A `screenshot` is the viewport as it stands, so one taken right after a `click` shows wherever the click left the page. To show one element, bring it into view first (`{ "action": "scroll", "target": ... }`), then take the screenshot.
 
 Checks come in three kinds. **Positive** checks prove an element you meant is there: `visible`, `text`, `attribute`, `focused`, a `count` that needs a match. **Negative** checks prove something is absent (`absent`, a `count` that allows 0), which a blank page also satisfies. **Neutral** checks (`url`, `scroll`) hold the moment a navigation starts, before anything renders, so they prove no content.
 
@@ -234,7 +238,7 @@ What it does, in order:
 2. Picks the entries that cover the user-facing paths, and lists the paths none covers.
 3. Waits until stage serves the merge or a later commit on main, on each side the pull request changed (backend paths: the backend; frontend paths: the frontend), polling every `--poll-s` seconds (default 30) for up to `--wait-min` minutes (default 30). The backend's commit is the newest SUCCESS deployment of Railway service `passionate-art` in environment `stage` (`railway deployment list --json`). The frontend's is the deployment `vercel inspect stage.psychichomily.com` names, matched by its host to the GitHub deployment Vercel recorded for one of main's commits since the merge. A redeploy of an older commit, or a failed build that left an older deployment live, does not count. If stage never serves it, the command exits 2 having seeded and run nothing; read the log's last `stage:` line and the deployment's build log.
 4. Seeds each scenario those entries need with `stage-seed <scenario> --instance <instance> --confirm` (default `--instance a`, which re-seeds the standing instance for today), and passes each confirmed result line to the entries that need it.
-5. Runs each entry as all its roles (light and dark, 1440 and 390, transitions, refusals) into `<out>/entries/<name>/`.
+5. Runs each entry as all its roles (light and dark, 1440 and 390, transitions, refusals) into `<out>/entries/<name>/`. An entry that has not returned after 12 minutes is recorded as failed with the runs it finished, and the next one runs.
 6. Cleans the instance afterwards when it is not `a` (unless `--keep-seed`).
 7. Copies every screenshot and facts file into `<out>/publish/` under `<entry>--<file>` names, writes `<out>/comment.md`, and prints the two commands below. It publishes nothing and posts nothing.
 

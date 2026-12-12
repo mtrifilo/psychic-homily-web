@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { loadEntries } from './entry'
 import { fakeShell, type FakeRule } from './fakeShell'
-import { postMerge, releaseTag, renderComment, type RunRecord } from './postMerge'
+import { postMerge } from './postMerge'
+import { releaseTag, renderComment, type RunRecord } from './postMergeComment'
 import { STAGE_CHECK_HEADING } from './repo'
 
 const MERGE = 'a'.repeat(40)
@@ -38,8 +39,8 @@ function rules(o: { changed: string[]; servedAfter?: number; seedFails?: boolean
   ]
 }
 
-function passingRun(role: string, phase: string, theme: string, viewport: number, shot: string): RunRecord {
-  return { role, phase, theme, viewport, pass: true, screenshots: [`${role}-${phase}-${theme}-${viewport}-${shot}.png`, `${role}-${phase}-${theme}-${viewport}-end.png`], steps: [], invariants: [] }
+function passingRun(role: RunRecord['role'], phase: string, theme: RunRecord['theme'], viewport: RunRecord['viewport'], shot: string): RunRecord {
+  return { role, phase, theme, viewport, pass: true, screenshots: [`${role}-${phase}-${theme}-${viewport}-${shot}.png`, `${role}-${phase}-${theme}-${viewport}-end.png`], steps: [], invariants: [], error: null }
 }
 
 describe('postMerge', () => {
@@ -65,6 +66,7 @@ describe('postMerge', () => {
       clock.t += ms
     },
     now: () => new Date(Date.UTC(2026, 11, 12) + clock.t),
+    entryTimeoutMs: 60_000,
     runEntry: async (name: string, dir: string, seed: string | null) => {
       ran.push({ name, seed })
       mkdirSync(dir, { recursive: true })
@@ -118,6 +120,17 @@ describe('postMerge', () => {
     expect(existsSync(join(out, 'comment.md'))).toBe(false)
   })
 
+  it('records an entry that never returns as failed and goes on to the next', async () => {
+    const shell = fakeShell(rules({ changed: ['frontend/features/venues/alertDay.ts'] }))
+    const d = { ...deps(shell), entryTimeoutMs: 20 }
+    const runEntry = d.runEntry
+    d.runEntry = async (name, dir, seed) => (name === 'venues.alert-arrival' ? new Promise<number>(() => {}) : runEntry(name, dir, seed))
+    const r = await postMerge({ ...options, outDir: out }, d)
+    expect(r.exit).toBe(1)
+    expect(ran.map(x => x.name)).toEqual(['venues.venue-page'])
+    expect(logs.some(l => l.includes('venues.alert-arrival did not return'))).toBe(true)
+  })
+
   it('records an entry whose seed failed as not run, still runs the others, and fails', async () => {
     const shell = fakeShell(rules({ changed: ['frontend/features/venues/alertDay.ts'], seedFails: true }))
     const r = await postMerge({ ...options, outDir: out }, deps(shell))
@@ -146,7 +159,7 @@ describe('renderComment', () => {
       outcomes: [{ entry, paths: ['frontend/features/venues/x.tsx'], exit: 1, skipped: null, runs: [failed], published: new Map() }],
       uncovered: [],
     })
-    expect(comment).toContain('Result: **FAIL**. 1 of 1 run(s) failed')
+    expect(comment).toContain('Result: **FAIL**. 1 of 1 run failed.')
     expect(comment).toContain('FAIL visitor checks light 390: step 2 expect visible role=heading: 0 match(es)')
     expect(comment).toContain('Every changed user-facing path is covered')
     expect(comment).toContain('Run on 2026-12-12')

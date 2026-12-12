@@ -1,5 +1,7 @@
+import { Refusal } from './refusal'
 import { isAncestor } from './repo'
 import { must, type Shell } from './shell'
+import { STAGE_ORIGIN } from './targets'
 
 /**
  * Which main commit stage is serving, read from the two hosts that serve it.
@@ -20,7 +22,7 @@ import { must, type Shell } from './shell'
  */
 export const STAGE_BACKEND_SERVICE = 'passionate-art'
 export const STAGE_ENVIRONMENT = 'stage'
-export const STAGE_FRONTEND_HOST = 'stage.psychichomily.com'
+export const STAGE_FRONTEND_HOST = new URL(STAGE_ORIGIN).hostname
 
 export interface Served {
   /** The commit served, when it could be read. */
@@ -67,7 +69,7 @@ interface GithubDeployment {
 export function servedFrontend(shell: Shell, cwd: string, repo: string, candidates: readonly string[]): Served {
   const inspected = JSON.parse(must(shell, 'vercel', ['inspect', STAGE_FRONTEND_HOST, '--json'], { cwd })) as { url?: string; readyState?: string; target?: string }
   if (!inspected.url) return { sha: null, detail: 'frontend: vercel inspect named no deployment' }
-  if (inspected.target === 'production') throw new Error(`${STAGE_FRONTEND_HOST} resolved to a production deployment; refusing`)
+  if (inspected.target === 'production') throw new Refusal(`${STAGE_FRONTEND_HOST} resolved to a production deployment; refusing`)
   const host = inspected.url
   for (const sha of candidates) {
     const deployments = JSON.parse(
