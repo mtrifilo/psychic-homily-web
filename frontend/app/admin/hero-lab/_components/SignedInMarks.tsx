@@ -12,7 +12,7 @@
  * fresh-load simulation (NameplateRig).
  */
 
-import { createRef, useEffect, useMemo, useRef, useState } from 'react'
+import { createRef, useEffect, useMemo, useState } from 'react'
 import { Search } from 'lucide-react'
 import { loadRigEngine } from '@/features/home/components/scrying-grid/loadRigEngine'
 import type { RigEngine } from '@/features/home/components/scrying-grid/rigEngine'
@@ -153,15 +153,20 @@ interface FreshLoad {
 }
 
 /** The engine after `delayMs`, as a first rig mount in a page waits for it;
- *  or, with `fails`, a load that fails then. */
+ *  or, with `fails`, a load that fails then. One load shared by every rig, so
+ *  all of them land in the same task, as they do on a real page; with a load
+ *  each, the first to land would take the tab's one chase. */
 function delayedEngineLoad({ delayMs, fails }: FreshLoad): () => Promise<RigEngine> {
-  return () =>
-    new Promise<RigEngine>((resolve, reject) => {
+  let load: Promise<RigEngine> | null = null
+  return () => {
+    load ??= new Promise<RigEngine>((resolve, reject) => {
       window.setTimeout(() => {
         if (fails) reject(new Error('Hero Lab: simulated engine load failure'))
         else loadRigEngine().then(resolve, reject)
       }, delayMs)
     })
+    return load
+  }
 }
 
 /**
@@ -179,7 +184,7 @@ function NameplateRig() {
   const [run, setRun] = useState(0)
   const [paused, setPaused] = useState(false)
   const [tuning, setTuning] = useState<RigTuning>(RIG_TUNING)
-  const handles = useRef(RIG_BOXES.map(() => createRef<WordmarkRigHandle>())).current
+  const [handles] = useState(() => RIG_BOXES.map(() => createRef<WordmarkRigHandle>()))
   const [stats, setStats] = useState<ReturnType<WordmarkRigHandle['readStats']>[]>([])
   const [freshLoad, setFreshLoad] = useState<FreshLoad | null>(null)
   const [delayMs, setDelayMs] = useState(FRESH_LOAD_DELAYS_MS[1])
