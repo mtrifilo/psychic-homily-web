@@ -15,7 +15,7 @@
 #
 # Heavy (vitest over many files). On a shared machine run it under the lock,
 # never nested inside another locked command:
-#   lockf -k /Users/mtrifilo/.claude/psy-heavy.lock nice -n 15 bash frontend/scripts/guard-tests.sh
+#   lockf -k ~/.claude/psy-heavy.lock nice -n 15 bash frontend/scripts/guard-tests.sh
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

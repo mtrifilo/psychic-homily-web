@@ -140,9 +140,20 @@ describe('main', () => {
     expect(text).toContain('not user-facing: 1 path(s)')
   })
 
+  it('refuses a bad --instance for post-merge before reading anything', async () => {
+    const before = process.env.VERCEL_PROTECTION_BYPASS
+    process.env.VERCEL_PROTECTION_BYPASS = 'test-bypass-value-not-real'
+    try {
+      expect(await main(['post-merge', '12', '--instance', 'A!', '--out', '/tmp/sv-x'])).toBe(2)
+      expect(errors.join('\n')).toMatch(/--instance is 1 to 8 lower-case letters or digits/)
+    } finally {
+      if (before === undefined) delete process.env.VERCEL_PROTECTION_BYPASS
+      else process.env.VERCEL_PROTECTION_BYPASS = before
+    }
+  })
+
   it.each([
     ['post-merge without a number', ['post-merge', '--out', '/tmp/sv-x']],
-    ['post-merge with a bad instance', ['post-merge', '12', '--instance', 'A!', '--out', '/tmp/sv-x']],
     ['promote-gate with a bad range', ['promote-gate', '--output=x..main']],
     ['affected with no paths', ['affected']],
   ])('exits 2 for %s', async (_, argv) => {

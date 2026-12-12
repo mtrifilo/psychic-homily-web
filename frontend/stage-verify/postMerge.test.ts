@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { loadEntries } from './entry'
 import { fakeShell, type FakeRule } from './fakeShell'
 import { postMerge, type PostMergeDeps } from './postMerge'
@@ -12,8 +12,9 @@ const MERGE = 'a'.repeat(40)
 const HOST = 'psychic-homily-abc-team.vercel.app'
 const SEED_LINE = 'result scenario=venue-alert instance=z9 dry_run=false venue_id=9 venue_slug=psy-stage-test-venue-z9-tucson-az day=2026-12-12 listed=1,2'
 
-function rules(o: { changed: string[]; servedAfter?: number; seedFails?: boolean; headHasMerge?: boolean; pollErrors?: number }): FakeRule[] {
+function rules(o: { changed: string[]; servedAfter?: number; seedFails?: boolean; headHasMerge?: boolean; pollErrors?: number; pollGarbage?: number }): FakeRule[] {
   let errorsLeft = o.pollErrors ?? 0
+  let garbageLeft = o.pollGarbage ?? 0
   let looks = 0
   return [
     {
@@ -33,6 +34,10 @@ function rules(o: { changed: string[]; servedAfter?: number; seedFails?: boolean
         if (errorsLeft > 0) {
           errorsLeft--
           return { code: 1, stderr: 'network blip' }
+        }
+        if (garbageLeft > 0) {
+          garbageLeft--
+          return { stdout: 'Please log in again.' }
         }
         looks++
         const served = looks > (o.servedAfter ?? 0)
@@ -143,6 +148,43 @@ describe('postMerge', () => {
     expect(logs.some(l => l.includes('could not read stage'))).toBe(true)
     const always = fakeShell(rules({ changed: ['frontend/features/venues/alertDay.ts'], pollErrors: 100 }))
     await expect(postMerge({ ...options, outDir: mkdtempSync(join(tmpdir(), 'post-merge-')) }, deps(always))).rejects.toThrow(/vercel/)
+  })
+
+  it('counts an answer that is not JSON as a poll error, not a crash', async () => {
+    const shell = fakeShell(rules({ changed: ['frontend/features/venues/alertDay.ts'], pollGarbage: 1 }))
+    expect((await postMerge({ ...options, outDir: out }, deps(shell))).exit).toBe(0)
+    expect(logs.some(l => l.includes('could not read stage'))).toBe(true)
+  })
+
+  it('takes over a lock left by a run that died', async () => {
+    // A pid far above any real one reads as not alive.
+    writeFileSync(join(out, 'stage-verify-post-merge-z9.lock'), '2147483646')
+    const shell = fakeShell(rules({ changed: ['frontend/features/venues/alertDay.ts'] }))
+    expect((await postMerge({ ...options, outDir: out }, deps(shell))).exit).toBe(0)
+    expect(existsSync(join(out, 'stage-verify-post-merge-z9.lock'))).toBe(false)
+  })
+
+  it('refuses a lock whose holder cannot be read instead of taking it over', async () => {
+    writeFileSync(join(out, 'stage-verify-post-merge-z9.lock'), '')
+    const shell = fakeShell(rules({ changed: ['frontend/features/venues/alertDay.ts'] }))
+    await expect(postMerge({ ...options, outDir: out }, deps(shell))).rejects.toThrow(/holds seed instance z9/)
+  })
+
+  it('ends the wait for a run that ignores the stop, after the grace period', async () => {
+    vi.useFakeTimers()
+    try {
+      const shell = fakeShell(rules({ changed: ['frontend/features/venues/alertDay.ts'] }))
+      const d = { ...deps(shell), entryTimeoutMs: 1_000 }
+      const runEntry = d.runEntry
+      d.runEntry = async (name, dir, seed, signal) => (name === 'venues.alert-arrival' ? new Promise<number>(() => {}) : runEntry(name, dir, seed, signal))
+      const done = postMerge({ ...options, outDir: out }, d)
+      await vi.advanceTimersByTimeAsync(1_000 + 30_000)
+      const r = await done
+      expect(r.exit).toBe(1)
+      expect(ran.map(x => x.name)).toEqual(['venues.venue-page'])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('refuses while another live run holds the instance', async () => {
