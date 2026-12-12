@@ -19,6 +19,8 @@
 # so bare same-day paired runs cover the same window and produce name-linked
 # files. Explicit --since/--until on both is still preferred: it makes the
 # capture reproducible and immune to a date rollover between the two runs.
+# scripts/growth-read.sh runs the pair over the standard growth-read window
+# and joins the two docs into weekly rows.
 #
 # OUT OF SCOPE: the Index Coverage report (indexed / not-indexed counts by
 # reason) has no bulk public API — only the per-URL, quota-limited URL
@@ -1024,6 +1026,13 @@ QUERY_SPLIT_SECTIONS="$(render_weekly_sections render_query_split_week query-spl
   || die "failed to render the query-row split tables"
 
 DOC_PATH="$WORK_DIR/$DOC_NAME"
+
+# scripts/growth-read.sh reads these template lines back from every capture on
+# disk: the Window line, the Headline totals line, the "## Daily series"
+# heading and its rows, including the em dash metrics() prints for a CTR or
+# position with no impressions. Editing any of them makes earlier captures
+# read as "not read" there; scripts/testdata/growth-read/ holds a capture from
+# this template that its self-test must keep reading.
 
 {
   cat <<EOF

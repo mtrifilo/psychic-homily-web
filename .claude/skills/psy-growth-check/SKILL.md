@@ -6,17 +6,17 @@ argument-hint: "[--since YYYY-MM-DD --until YYYY-MM-DD] [--sample docs/research/
 
 # psy-growth-check: the growth and analytics read
 
-One recipe, so two reads a month apart are comparable. The canonical measures are **Search Console** (impressions, clicks, distinct pages shown per family) and the **Google organic** figure of the Vercel snapshot (google.com-referred visitor-days summed from its daily table). Never quote raw Vercel totals as growth: they are dominated by credential probing on `/auth` and long-tail crawlers (`pattern_analytics_consent_blind_spots.md`, `pattern_vercel_analytics_api.md` in the memory directory `~/.claude/projects/-Users-mtrifilo-dev-psychic-homily-web/memory/`). Strategy context: `project_growth_and_return.md` there and `docs/research/growth-and-return-2026-09.md`. Previous records: `docs/research/growth-trends-<date>.md`.
+One recipe, so two reads a month apart are comparable. The canonical measures are **Search Console** (impressions, clicks, distinct pages shown per family) and the **Google organic** figure of the Vercel snapshot with the left-out segments removed (google.com-referred visitor-days summed from its "Daily, left-out segments removed" table). Never quote raw Vercel totals as growth: they are dominated by credential probing on `/auth` and long-tail crawlers (`pattern_analytics_consent_blind_spots.md`, `pattern_vercel_analytics_api.md` in the memory directory `~/.claude/projects/-Users-mtrifilo-dev-psychic-homily-web/memory/`). Strategy context: `project_growth_and_return.md` there and `docs/research/growth-and-return-2026-09.md`. Previous records: `docs/research/growth-trends-<date>.md`.
 
-## 0. Pick the window
+## 0. The window
 
-- Default: the last 28 served days. Search Console serves data two to three days late, so `--until` is today minus 3. Both scripts default to that, but pass `--since` and `--until` explicitly so the pair is reproducible and survives a date rollover between the two runs.
-- Keep windows comparable with the previous record: same length, and read weeks Monday to Sunday (the breadth table only counts complete weeks; your weekly sums must drop partial weeks the same way).
-- Reporting changes that invalidate comparisons: Search Console impressions were misreported 2025-05-13 to 2026-04-27 (Google's Data anomalies page); never compare across that boundary. Google's Search Status Dashboard lists ranking updates; name any that overlap the window.
+- One rule: the four most recent complete Monday-to-Sunday weeks whose Sunday is at least three days before today (UTC). Search Console serves data two to three days late, so a later Sunday would read a short week. `scripts/growth-read.sh` computes the window and prints it; do not pick one by hand. The previous window is the 28 days before it. Reads exactly four weeks apart tile; a read a calendar month after the last one often does not, and then its previous window has no snapshot docs yet (section 2 says what to do).
+- `--since` and `--until` (both, together) override the rule for a one-off. The read then says it is not the standard window; do not set it beside a standard read as a like-for-like comparison.
+- Reporting changes that invalidate comparisons: Search Console impressions were misreported 2025-05-13 to 2026-04-27 (Google's Data anomalies page); never compare across that boundary. The read lists the Google Search Status incidents (ranking updates among them) that overlap the window; name them in the record.
 
-## 1. Run the paired snapshots from a checkout at origin/main
+## 1. Run the read from a checkout at origin/main
 
-The main checkout on this machine is often stale and dirty, and the scripts gain columns over time (the per-family breadth table shipped 2026-10-24), so run them from a throwaway detached worktree at `origin/main`, with `--out` pointing at the main checkout's `docs/research` (gitignored, absent from fresh worktrees).
+The main checkout on this machine is often stale and dirty, and the scripts gain columns over time, so run the wrapper from a throwaway detached worktree at `origin/main`, with `--out` pointing at the main checkout's `docs/research` (gitignored, absent from fresh worktrees).
 
 ```bash
 REPO=/Users/mtrifilo/dev/psychic-homily-web
@@ -24,50 +24,38 @@ OUT=$REPO/docs/research
 WT=$REPO/.claude/worktrees/growth-check-$(date +%Y%m%d)
 git -C "$REPO" fetch -q origin && git -C "$REPO" worktree add --detach -q "$WT" origin/main
 
-bash "$WT/scripts/gsc-snapshot.sh"     --since <since> --until <until> --out "$OUT"
-zsh -lc "source ~/.zshrc >/dev/null 2>&1; bash '$WT/scripts/traffic-snapshot.sh' --since <since> --until <until> --out '$OUT'"
+zsh -lc "source ~/.zshrc >/dev/null 2>&1; bash '$WT/scripts/growth-read.sh' --out '$OUT'"
 
 git -C "$REPO" worktree remove "$WT"     # after the read
 ```
 
+- The wrapper runs `gsc-snapshot.sh` and `traffic-snapshot.sh` over the window with explicit `--since` and `--until`, reuses either snapshot doc when it is already in `--out`, and writes `growth-read-<since>_<until>.md` there. It refuses to overwrite an existing read (delete it to regenerate; it holds nothing hand-written) and never passes `--force` to the snapshot scripts. The last line it prints is the path of the read.
 - `gsc-snapshot.sh` needs the gcloud Application Default Credential with the `webmasters.readonly` scope and the quota project `psychic-homily` (its header prints the two login commands on failure). It writes `gsc-snapshot-<since>_<until>.md` and the zero-click queue `gsc-zero-click-<since>_<until>.tsv`, and diffs that queue against the most recent same-length queue in `--out` ending before `--until` (it must have its paired doc; windows of a different length produce no diff).
 - `traffic-snapshot.sh` needs `VERCEL_API_KEY` in the environment (it lives in `~/.zshrc`, hence the `zsh -lc` wrapper). It writes `traffic-snapshot-<since>_<until>.md`.
-- **Never pass `--force` by habit.** Both scripts refuse to overwrite an existing window because the records are gitignored and exist only on this machine; `gsc-snapshot.sh` overwrites in place, taking the hand-filled Interpretation and Page indexing sections and the zero-click TSV with it. If a window already exists, read it instead. Re-run with `--force` only when the existing doc's Interpretation section is still the empty placeholder and you have said so in your notes.
-- Run both in the background and read the docs after; each takes a few minutes.
+- The read also fetches the Search Status incident feed and the `prod-*` tags on origin. A source it cannot read is reported as unreadable in its section, never as an empty list; read that source by hand and say so in the record.
+- **Never pass `--force` by habit** when running a snapshot script by hand. Both refuse to overwrite an existing window because the records are gitignored and exist only on this machine; `gsc-snapshot.sh` overwrites in place, taking the hand-filled Interpretation and Page indexing sections and the zero-click TSV with it. If a window already exists, read it instead. Re-run with `--force` only when the existing doc's Interpretation section is still the empty placeholder and you have said so in your notes.
+- Run it in the background and read the docs after; the two snapshots take a few minutes.
 
-## 2. What to read in the two docs
+## 2. What to read in the three docs
+
+From `growth-read-<since>_<until>.md`, first:
+- **Headline figures** for this window beside the previous one. When the read says "Previous window: not compared", run the snapshot script it names over the previous window's printed dates with the same `--out` (never `--force`), delete the read, and run the wrapper again; it reuses every doc already there. The visitor figure to quote is **google.com-referred visitor-days, left-out segments removed**. The all-segments figure keeps every segment so it stays comparable with captures made before the split; from 2026-11-20 it carries desktop GNU/Linux visits that Search Console clicks did not follow.
+- **Weekly series**: one row per Monday week across both windows, with clicks, impressions, CTR, impression-weighted position, the three visitor-day figures, and the removed figure per click over the days both series have. A short week is labelled with its day count, and a short served range with "(n of m days)", in the headline too.
+- **Marks**: a complete week, or the window, whose removed visitor-days per click is above 1.5, or that has visitors and no clicks. The by-operating-system table under Google organic in the traffic doc covers the whole window, not a week: compare it with the previous window's table, and for a single week query Vercel by `osName` by hand. Say in the record what you found and how. Search Console days are Pacific time and visitor days UTC, so a figure within a few percent of 1.5 can sit on either side of it for that reason alone.
+- **Incidents** and **promotes** inside the window: name each in the record. Attribute nothing to a promote until two weekly reads after it.
+- A cell reading "not read" means the read refused a snapshot doc whose shape it does not know (the reason is printed above the table); "no split in this capture" means the traffic doc predates the left-out-segments series. Neither is zero.
 
 From `gsc-snapshot-<since>_<until>.md`:
-- **Headline totals** (clicks, impressions, CTR, position) against the previous window's headline.
 - **Breadth by family** (one table per complete Monday week). Rows are named `show: dated AFTER window` (shows dated after that week: the upcoming-show family), `show: dated IN window`, `show: dated BEFORE window`, `show: numeric id`, `/artists/`, `/releases/`, `/venues/`, `/scenes/`, `/radio`, `/festivals/`, `/labels/`, and `other: <segment>`. Pages is distinct URLs with at least one impression; quote each family's page count beside its advertised URL count from the sitemap index (the doc's trap 7), and do not add breadth impressions up as site totals (trap 8). Breadth is the leading indicator: in October 2026 the fall was breadth, not CTR.
 - **Zero-click queries** (average position under 11, at least 5 impressions, 0 clicks) and the **queue diff**: which pairs entered or left since the previous same-length window. City-intent queries landing on dated show pages were the 2026-10 finding behind PSY-2529.
 - **Top pages**: whether the landing pages are evergreen (scene pages, home, indexes) or dated show pages that will die.
 - Fill the doc's **Interpretation** and **Page indexing (manual read)** sections by hand (section 4 below supplies the numbers); the script leaves placeholders.
 
 From `traffic-snapshot-<since>_<until>.md`:
-- **Google organic**: the headline there ("N google.com-referred visitors", summed from its daily table) is the number to quote, and its daily table is what you sum into Monday weeks. The referrer table's `google.com` row can differ by a few visitors; do not mix the two series between reads.
+- **Google organic**: the "Daily, left-out segments removed" subsection holds the figure to quote and its filter; "By operating system" shows the google.com-referred visits per system. The headline above them keeps every segment. The referrer table's `google.com` row can differ by a few visitors; do not mix the two series between reads.
 - `duckduckgo.com` and `bing.com` in the referrer table are the other engines; `accounts.google.com` is sign-in, not search.
 - Read the doc's own traps before quoting anything: country segments at exactly 1.0 pages per visitor are crawlers, a stealth Android crawler sweeps entity pages around the clock, and per-visit pageview fingerprints above the PSY-1863 cap are automation.
 - Fill its **Interpretation** section.
-
-Compute the weekly series with Python over the two daily tables rather than by eye, cutting weeks Monday to Sunday and reporting partial weeks as "(n days)":
-
-```python
-import re, datetime, collections
-def daily(path, heading):
-    rows, on = [], False
-    for line in open(path):
-        if line.startswith(heading): on = True; continue
-        if on and line.startswith('## '): break
-        m = re.match(r'\|\s*(\d{4}-\d{2}-\d{2})\s*\|(.*)', line)
-        if on and m: rows.append((m.group(1), [c.strip() for c in m.group(2).strip().strip('|').split('|')]))
-    return rows
-def monday(d): dt = datetime.date.fromisoformat(d); return (dt - datetime.timedelta(days=dt.weekday())).isoformat()
-# traffic: daily('traffic-snapshot-...md', '## Google organic') -> cells [visitors, pageviews]
-# gsc:     daily('gsc-snapshot-...md', '## Daily series')      -> cells [clicks, impressions, ctr, position]
-```
-
-The 2026-10-31 record (`growth-trends-2026-10-31.md`) shows the resulting table shape.
 
 ## 3. Index state: the URL Inspection sample
 
