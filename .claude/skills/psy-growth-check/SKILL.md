@@ -118,8 +118,8 @@ bash "$WT/scripts/accounts-snapshot.sh" --production --out "$OUT"
 
 - **A production read happens only on the owner's word, in the session that holds it.** Ask first, every read. Dispatched agents never run it with `--production`; they test with `--database-url-env NAME` against a local database they started.
 - `--production` reads the `DATABASE_PUBLIC_URL` of the `Postgres` service in Railway's `production` environment, so run it from a directory the Railway CLI is linked from, and check the target line it prints to stderr (project, environment, host and port) before reading the doc. It refuses a Railway answer that names another environment.
-- The session is read-only (`default_transaction_read_only=on`, 20 seconds per statement, one repeatable-read transaction), the queries are fixed SELECTs, and no personal value is selected. Never add a query by hand alongside it; change the script and its self-test instead.
-- It writes `accounts-snapshot-<YYYY-MM-DD>.md` (UTC date of the read) and refuses to overwrite one, so a second read the same day goes to another `--out` directory or waits a day.
+- The script header states its guarantees (read-only session, fixed SELECTs, no personal value selected, nothing secret printed). Never add a query by hand alongside it; change the script and its self-test instead.
+- It writes `accounts-snapshot-<YYYY-MM-DD>.md` (UTC date of the read) and never overwrites one, so a second read the same day goes to another `--out` directory or waits a day.
 - Read: totals (non-admin, not deleted, verified, plus-addressed), accounts created per month, the 50 newest accounts with their show saves, follows, other marks and days with a mark, marks per month by action and entity type, and accounts with any mark per month. The admin table is scale only; never quote it as growth.
 
 ## 6. Write the record and move the memory

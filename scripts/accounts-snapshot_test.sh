@@ -52,6 +52,11 @@ PASSWORD_DECODED="Zq7:vx/w@k%e9"
 DB_HOST="db.fixture.invalid"
 GOOD_URL="postgres://${USER_ENCODED}:${PASSWORD_ENCODED}@${DB_HOST}:6543/fixture_db?sslmode=disable"
 SECRETS=("$GOOD_URL" "$USER_ENCODED" "$USER_DECODED" "$PASSWORD_ENCODED" "$PASSWORD_DECODED" "Zq7")
+SECRETS_FILE="$TMP/secrets"
+printf '%s\n' "${SECRETS[@]}" >"$SECRETS_FILE"
+# What psql must receive in PGOPTIONS: read-only, 20s per statement, UTC, one
+# repeatable-read transaction.
+EXPECTED_PGOPTIONS='PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=20s -c TimeZone=UTC -c default_transaction_isolation=repeatable\ read'
 
 # --- Stubs -----------------------------------------------------------------------
 
@@ -81,8 +86,7 @@ cat >"$STUB_BIN/psql" <<'STUB'
 if [ -n "${STUB_PSQL_CREATE:-}" ]; then echo "written by another run" >"$STUB_PSQL_CREATE"; fi
 printf '%s\n' "$@" >>"$STUB_LOG_DIR/psql.argv"
 echo "cwd=$PWD" >>"$STUB_LOG_DIR/psql.argv"
-env | grep '^PG' | sort >"$STUB_LOG_DIR/psql.env"
-env >"$STUB_LOG_DIR/psql.fullenv"
+env >"$STUB_LOG_DIR/psql.env"
 cat >"$STUB_LOG_DIR/psql.stdin"
 while read -r meta file; do
   [ "$meta" = '\o' ] || continue
@@ -115,24 +119,20 @@ printf '{"DATABASE_PUBLIC_URL":"%s","RAILWAY_ENVIRONMENT_NAME":"production","RAI
 
 export STUB_FIXTURES="$FIXTURES" STUB_READ_DATE="$READ_DATE" STUB_RAILWAY_JSON="$RAILWAY_JSON"
 
-# A PATH holding only the named commands (as links to the real ones, or to the
-# stubs), so a missing binary can be simulated on a machine that has it.
-minimal_path() {
-  local dir="$TMP/min-$1" cmd real
+# without <command>: a PATH holding links to every command the script and the
+# stubs use (the stub where there is one) except <command>, so a missing
+# binary can be simulated on a machine that has it.
+BASE_COMMANDS=(bash env cat cp grep tr dirname mkdir mktemp rm ln awk git date python3 psql railway)
+without() {
+  local dir="$TMP/without-$1" cmd real
   rm -rf "$dir"
   mkdir -p "$dir"
-  shift
-  for cmd in "$@"; do
+  for cmd in "${BASE_COMMANDS[@]}"; do
+    [ "$cmd" != "$1" ] || continue
     if [ -x "$STUB_BIN/$cmd" ]; then real="$STUB_BIN/$cmd"; else real="$(command -v "$cmd")" || continue; fi
     ln -s "$real" "$dir/$cmd"
   done
   printf '%s' "$dir"
-}
-BASE_COMMANDS=(bash env cat cp grep sort tr dirname mkdir mktemp rm ln awk git date python3 psql railway)
-without() {
-  local omit="$1" cmd keep=()
-  for cmd in "${BASE_COMMANDS[@]}"; do [ "$cmd" = "$omit" ] || keep+=("$cmd"); done
-  minimal_path "no-$omit" "${keep[@]}"
 }
 
 # --- Harness ---------------------------------------------------------------------
@@ -145,16 +145,12 @@ run() {
   PATH="${RUN_PATH:-$STUB_BIN:$PATH}" "$BASH" ${RUN_SHELL_FLAGS:+"$RUN_SHELL_FLAGS"} "$UNDER_TEST" "$@" \
     >"$TMP/stdout" 2>"$TMP/stderr"
   STATUS=$?
-  STDOUT="$(cat "$TMP/stdout")"
-  STDERR="$(cat "$TMP/stderr")"
+  STDOUT="$(<"$TMP/stdout")"
+  STDERR="$(<"$TMP/stderr")"
 }
 
 expect_status() {
   [ "$STATUS" -eq "$1" ] || fail "expected exit $1, got $STATUS; stderr: $STDERR"
-}
-
-expect_failure() {
-  [ "$STATUS" -ne 0 ] || fail "expected a non-zero exit; stdout: $STDOUT"
 }
 
 expect_stderr() {
@@ -165,22 +161,26 @@ expect_line() {
   grep -Fxq -- "$2" "$1" 2>/dev/null || fail "expected $(basename "$1") to contain the line: $2"
 }
 
-psql_calls() { grep -c '^cwd=' "$STUB_LOG_DIR/psql.argv" 2>/dev/null || echo 0; }
+expect_no_psql() {
+  [ ! -e "$STUB_LOG_DIR/psql.argv" ] || fail "psql ran"
+}
 
 # expect_no_secret <file>...: no form of the URL, user or password in any of
-# the files (each may be absent).
+# the files (each may be absent). One grep per file; the secrets are named
+# only on a hit.
 expect_no_secret() {
   local file secret
   for file in "$@"; do
     [ -e "$file" ] || continue
+    grep -Fq -f "$SECRETS_FILE" -- "$file" || continue
     for secret in "${SECRETS[@]}"; do
       if grep -Fq -- "$secret" "$file"; then fail "$(basename "$file") contains '$secret'"; fi
     done
   done
 }
 
-# Every place output can land, apart from psql.env and psql.fullenv, which
-# are the intended channel for the credential.
+# Every place output can land, apart from psql.env, which is the intended
+# channel for the credential.
 expect_no_secret_anywhere() {
   expect_no_secret "$TMP/stdout" "$TMP/stderr" "$STUB_LOG_DIR/psql.argv" "$STUB_LOG_DIR/railway.argv" \
     "$STUB_LOG_DIR/psql.stdin" "$@"
@@ -202,7 +202,7 @@ CASE="both targets are refused"
 run --production --database-url-env FIXTURE_DB_URL --out "$OUT"
 expect_status 1
 expect_stderr "--production and --database-url-env are exclusive"
-[ "$(psql_calls)" = "0" ] || fail "psql ran"
+expect_no_psql
 [ ! -e "$STUB_LOG_DIR/railway.argv" ] || fail "railway ran"
 
 CASE="a URL given where the variable NAME belongs is refused and not echoed"
@@ -226,7 +226,7 @@ CASE="an unset variable is refused"
 run --database-url-env FIXTURE_UNSET_URL --out "$OUT"
 expect_status 1
 expect_stderr "the environment variable FIXTURE_UNSET_URL is unset or empty"
-[ "$(psql_calls)" = "0" ] || fail "psql ran"
+expect_no_psql
 
 CASE="an empty variable is refused"
 FIXTURE_EMPTY_URL="" run --database-url-env FIXTURE_EMPTY_URL --out "$OUT"
@@ -260,7 +260,7 @@ bad_url() {
   BAD_DB_URL="$2" run --database-url-env BAD_DB_URL --out "$TMP/bad-out"
   expect_status 1
   expect_stderr "$3"
-  [ "$(psql_calls)" = "0" ] || fail "psql ran"
+  expect_no_psql
   [ ! -e "$TMP/bad-out/accounts-snapshot-${READ_DATE}.md" ] || fail "a doc was written"
   expect_no_secret_anywhere
 }
@@ -284,7 +284,7 @@ PGSERVICE=fixture-service PGOPTIONS="-c default_transaction_read_only=off" PGPOR
 expect_status 0
 [ "$STDOUT" = "$DOC" ] || fail "stdout should be the doc path, got: $STDOUT"
 [ -f "$DOC" ] || fail "no doc at $DOC"
-[ "$(psql_calls)" = "1" ] || fail "expected one psql call, got $(psql_calls)"
+[ "$(grep -c '^cwd=' "$STUB_LOG_DIR/psql.argv")" = "1" ] || fail "expected one psql call"
 expect_line "$STUB_LOG_DIR/psql.env" "PGUSER=$USER_DECODED"
 expect_line "$STUB_LOG_DIR/psql.env" "PGPASSWORD=$PASSWORD_DECODED"
 expect_line "$STUB_LOG_DIR/psql.env" "PGHOST=$DB_HOST"
@@ -293,14 +293,12 @@ expect_line "$STUB_LOG_DIR/psql.env" "PGDATABASE=fixture_db"
 expect_line "$STUB_LOG_DIR/psql.env" "PGSSLMODE=disable"
 expect_line "$STUB_LOG_DIR/psql.env" "PGCONNECT_TIMEOUT=10"
 expect_line "$STUB_LOG_DIR/psql.env" "PGAPPNAME=accounts-snapshot"
-expect_line "$STUB_LOG_DIR/psql.env" 'PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=20s -c TimeZone=UTC -c default_transaction_isolation=repeatable\ read'
+expect_line "$STUB_LOG_DIR/psql.env" "$EXPECTED_PGOPTIONS"
 if grep -q '^PGSERVICE=' "$STUB_LOG_DIR/psql.env"; then fail "the caller's PGSERVICE reached psql"; fi
-if grep -q '^FIXTURE_DB_URL=' "$STUB_LOG_DIR/psql.fullenv"; then fail "the URL variable reached psql's environment"; fi
-for flag in -X -q -A -f -; do
+if grep -q '^FIXTURE_DB_URL=' "$STUB_LOG_DIR/psql.env"; then fail "the URL variable reached psql's environment"; fi
+for flag in -X -q -A -f - ON_ERROR_STOP=1 --single-transaction; do
   grep -Fxq -- "$flag" "$STUB_LOG_DIR/psql.argv" || fail "psql argv lacks $flag"
 done
-grep -Fxq -- "ON_ERROR_STOP=1" "$STUB_LOG_DIR/psql.argv" || fail "psql argv lacks ON_ERROR_STOP=1"
-grep -Fxq -- "--single-transaction" "$STUB_LOG_DIR/psql.argv" || fail "psql argv lacks --single-transaction"
 expect_no_secret_anywhere "$DOC"
 expect_stderr "target: the database in \$FIXTURE_DB_URL, host $DB_HOST port 6543"
 if grep -Fq "$DB_HOST" "$DOC"; then fail "the doc names the host"; fi
@@ -311,7 +309,7 @@ expect_line "$DOC" "# Accounts snapshot $READ_DATE"
 expect_line "$DOC" "- Read at: ${READ_DATE}T10:20:30Z (UTC)"
 expect_line "$DOC" '- Target: the database named by the environment variable `FIXTURE_DB_URL`'
 for heading in "## 1. Totals" "## 2. Non-admin accounts created per month" \
-  "## 3. The 50 most recently created non-admin accounts" \
+  "## 3. The 3 most recently created non-admin accounts" \
   "## 4. Non-admin marks per month, by action and entity type" \
   "## 5. Non-admin accounts with any mark, per month" \
   "## 6. Admin accounts' marks by action (scale only)"; do
@@ -337,7 +335,7 @@ before="$(cksum <"$DOC")"
 run --database-url-env FIXTURE_DB_URL --out "$OUT"
 expect_status 1
 expect_stderr "already exists; records are never overwritten"
-[ "$(psql_calls)" = "0" ] || fail "psql ran"
+expect_no_psql
 [ "$(cksum <"$DOC")" = "$before" ] || fail "the existing doc changed"
 
 CASE="a trailing slash on --out names the same doc"
@@ -352,37 +350,42 @@ run --database-url-env FIXTURE_DB_URL --out "$TMP/sql-out"
 expect_status 0
 python3 - "$STUB_LOG_DIR/psql.stdin" <<'PY' || fail "the SQL check failed (see above)"
 import re, sys
-text = open(sys.argv[1]).read()
+lines = open(sys.argv[1]).read().splitlines()
 problems = []
-meta = [line for line in text.splitlines() if line.startswith("\\")]
+meta = [line for line in lines if line.startswith("\\")]
 if [line.split()[0] for line in meta] != ["\\o"] * 6:
     problems.append("expected six \\o lines and no other meta-command, got %r" % meta)
-sql = "\n".join(line for line in text.splitlines() if not line.startswith("\\"))
+sql = "\n".join(line for line in lines if not line.startswith("\\"))
 statements = [s.strip() for s in sql.split(";") if s.strip()]
 if len(statements) != 6:
     problems.append("expected 6 statements, got %d" % len(statements))
 for statement in statements:
     if not re.match(r"SELECT\b", statement):
         problems.append("a statement does not start with SELECT: %.40r" % statement)
-words = set(re.findall(r"[a-z_]+", sql.lower()))
-for word in ("insert", "update", "delete", "merge", "create", "drop", "alter", "truncate",
-             "grant", "revoke", "copy", "set", "call", "do", "lock", "vacuum", "into", "begin",
-             "commit", "nextval", "setval", "pg_read_file", "lo_import", "dblink"):
-    if word in words:
-        problems.append("the SQL names %s" % word)
+if not re.search(r"\bLIMIT 50\b", sql):
+    problems.append("the recent-accounts query no longer lists 50 accounts")
 if re.search(r"(?<!count\()\*", sql):
     problems.append("the SQL selects * somewhere other than count(*)")
-# email is allowed once, inside the plus-address count; no other personal
-# column of users may appear anywhere.
-allowed = "count(*) FILTER (WHERE NOT is_admin AND email LIKE '%+%') AS non_admin_plus_address"
-if sql.count(allowed) != 1:
+# email is read once, inside the plus-address count.
+plus_count = "count(*) FILTER (WHERE NOT is_admin AND email LIKE '%+%') AS non_admin_plus_address"
+if sql.count(plus_count) != 1:
     problems.append("the plus-address count is missing or changed")
-rest = sql.replace(allowed, "").lower()
-for column in ("email", "username", "display_name", "first_name", "last_name", "avatar_url",
-               "location", "bio", "password_hash", "date_of_birth", "deletion_reason",
-               "privacy_settings", "favorite_cities"):
-    if re.search(r"\b%s\b" % column, rest):
-        problems.append("the SQL names %s outside the plus-address count" % column)
+# An allowlist, so it fails closed: outside string literals, every identifier
+# must be one of these keywords, functions, tables, aliases and columns. A
+# column added to a query, personal or not, fails here until it is added
+# deliberately, and so does any keyword that writes.
+code = re.sub(r"'[^']*'", "''", sql.replace(plus_count, "count(*) AS non_admin_plus_address"))
+allowed = set("""
+select from where and or not is null as filter distinct group by order desc limit
+join left on case when then else end in count min max to_char date_trunc date
+users user_bookmarks u b
+id user_id created_at is_admin deleted_at email_verified is_active action entity_type
+all_rows admin non_admin non_admin_not_deleted non_admin_not_deleted_verified
+non_admin_plus_address month created verified deleted active show_saves follows
+other_marks days_with_a_mark first_mark last_mark marks accounts accounts_with_a_mark
+""".split())
+for word in sorted(set(re.findall(r"[a-z_][a-z0-9_]*", code.lower())) - allowed):
+    problems.append("the SQL names %s, which is not on the allowlist" % word)
 for problem in problems:
     print("  " + problem)
 sys.exit(1 if problems else 0)
@@ -392,7 +395,7 @@ PY
 
 CASE="a psql failure leaves no doc and shows psql's message with the credential redacted"
 STUB_PSQL_FAIL=1 run --database-url-env FIXTURE_DB_URL --out "$TMP/fail-out"
-expect_failure
+expect_status 1
 expect_stderr "psql failed (exit 2); nothing was written"
 expect_stderr 'password authentication failed for user "<redacted>" (sent <redacted>)'
 [ -z "$(ls -A "$TMP/fail-out" 2>/dev/null)" ] || fail "the failed run left files: $(ls -A "$TMP/fail-out")"
@@ -400,14 +403,14 @@ expect_no_secret_anywhere
 
 CASE="psql exiting 0 without a section's result leaves no doc"
 STUB_PSQL_SKIP=marks_per_month run --database-url-env FIXTURE_DB_URL --out "$TMP/skip-out"
-expect_failure
+expect_status 1
 expect_stderr "psql exited 0 but wrote no marks_per_month result; nothing was written"
 [ -z "$(ls -A "$TMP/skip-out" 2>/dev/null)" ] || fail "the failed run left files"
 
 CASE="a doc that appears during the read is not replaced"
 RACE_DOC="$TMP/race-out/accounts-snapshot-${READ_DATE}.md"
 STUB_PSQL_CREATE="$RACE_DOC" run --database-url-env FIXTURE_DB_URL --out "$TMP/race-out"
-expect_failure
+expect_status 1
 expect_stderr "could not create $RACE_DOC (it may have appeared during the run); nothing was overwritten"
 [ "$(cat "$RACE_DOC")" = "written by another run" ] || fail "the doc that appeared during the run was replaced"
 if [ -n "$(find "$TMP/race-out" -name '.accounts-snapshot.*')" ]; then fail "a staging file was left behind"; fi
@@ -417,7 +420,7 @@ RUN_SHELL_FLAGS=-x run --database-url-env FIXTURE_DB_URL --out "$TMP/trace-out"
 expect_status 0
 expect_no_secret_anywhere "$TMP/trace-out/accounts-snapshot-${READ_DATE}.md"
 RUN_SHELL_FLAGS=-x STUB_PSQL_FAIL=1 run --database-url-env FIXTURE_DB_URL --out "$TMP/trace-fail-out"
-expect_failure
+expect_status 1
 expect_no_secret_anywhere
 
 # --- Production -------------------------------------------------------------------------------
@@ -429,18 +432,18 @@ expect_status 0
   || fail "railway was called with: $(cat "$STUB_LOG_DIR/railway.argv")"
 expect_line "$STUB_LOG_DIR/psql.env" "PGPASSWORD=$PASSWORD_DECODED"
 expect_line "$STUB_LOG_DIR/psql.env" "PGHOST=$DB_HOST"
-expect_line "$STUB_LOG_DIR/psql.env" 'PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=20s -c TimeZone=UTC -c default_transaction_isolation=repeatable\ read'
+expect_line "$STUB_LOG_DIR/psql.env" "$EXPECTED_PGOPTIONS"
 expect_stderr "target: production (Railway project fixture-project, environment production, service Postgres), host $DB_HOST port 6543"
 expect_line "$TMP/prod-out/accounts-snapshot-${READ_DATE}.md" '- Target: production (Railway environment `production`, service `Postgres`)'
 expect_no_secret_anywhere "$TMP/prod-out/accounts-snapshot-${READ_DATE}.md"
-if grep -q 'TARGET_RAILWAY_PROJECT' "$STUB_LOG_DIR/psql.fullenv"; then fail "a helper variable reached psql"; fi
+if grep -q 'TARGET_RAILWAY_PROJECT' "$STUB_LOG_DIR/psql.env"; then fail "a helper variable reached psql"; fi
 
 CASE="--production refuses a Railway answer for another environment"
 printf '{"DATABASE_PUBLIC_URL":"%s","RAILWAY_ENVIRONMENT_NAME":"stage"}\n' "$GOOD_URL" >"$TMP/stage.json"
 STUB_RAILWAY_JSON="$TMP/stage.json" run --production --out "$TMP/prod-stage-out"
 expect_status 1
 expect_stderr "railway reported environment stage, not production; nothing was read"
-[ "$(psql_calls)" = "0" ] || fail "psql ran"
+expect_no_psql
 expect_no_secret_anywhere
 
 CASE="--production refuses an answer that does not name its environment"
@@ -448,7 +451,7 @@ printf '{"DATABASE_PUBLIC_URL":"%s"}\n' "$GOOD_URL" >"$TMP/unnamed.json"
 STUB_RAILWAY_JSON="$TMP/unnamed.json" run --production --out "$TMP/prod-unnamed-out"
 expect_status 1
 expect_stderr "railway reported environment none, not production"
-[ "$(psql_calls)" = "0" ] || fail "psql ran"
+expect_no_psql
 
 CASE="--production refuses an answer without the URL"
 printf '{"RAILWAY_ENVIRONMENT_NAME":"production"}\n' >"$TMP/no-url.json"
@@ -468,7 +471,7 @@ STUB_RAILWAY_FAIL=1 run --production --out "$TMP/prod-fail-out"
 expect_status 1
 expect_stderr "railway variables failed for service Postgres in production"
 if printf '%s' "$STDERR" | grep -Fq "stub railway"; then fail "railway's stderr was shown"; fi
-[ "$(psql_calls)" = "0" ] || fail "psql ran"
+expect_no_psql
 
 # --- Default output directory ------------------------------------------------------------------
 

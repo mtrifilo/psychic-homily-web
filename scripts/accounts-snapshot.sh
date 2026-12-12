@@ -37,7 +37,7 @@
 #   - Read-only by construction: the session starts with
 #     default_transaction_read_only=on and a 20 second statement timeout, and
 #     every query is a SELECT, run in one read-only repeatable-read transaction
-#     so the six tables agree with each other.
+#     so the tables agree with each other.
 #   - The URL is parsed into PGHOST, PGPORT, PGUSER, PGPASSWORD and PGDATABASE
 #     in the environment; no URL, user or password is passed as an argument,
 #     printed, or written to the doc. Only the host and port are printed (to
@@ -63,7 +63,8 @@ RAILWAY_URL_KEY="DATABASE_PUBLIC_URL"
 # Startup options for the session. The backslash keeps the space inside the
 # isolation level's value (libpq's PGOPTIONS escaping). TimeZone=UTC makes every
 # ::date and month bucket a UTC one.
-SESSION_OPTIONS='-c default_transaction_read_only=on -c statement_timeout=20s -c TimeZone=UTC -c default_transaction_isolation=repeatable\ read'
+STATEMENT_TIMEOUT=20s
+SESSION_OPTIONS="-c default_transaction_read_only=on -c statement_timeout=$STATEMENT_TIMEOUT -c TimeZone=UTC -c default_transaction_isolation=repeatable\\ read"
 CONNECT_TIMEOUT_SECONDS=10
 
 # Section files in render order; each name is also the stem of its TSV.
@@ -71,13 +72,13 @@ SECTIONS=(totals created_per_month recent_accounts marks_per_month active_per_mo
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-die() {
-  printf 'accounts-snapshot: %s\n' "$1" >&2
-  exit 1
-}
-
 note() {
   printf 'accounts-snapshot: %s\n' "$1" >&2
+}
+
+die() {
+  note "$1"
+  exit 1
 }
 
 usage() {
@@ -102,12 +103,11 @@ USAGE
 # An argument is echoed only when it is shaped like a flag, so a URL pasted as
 # an argument by mistake is never printed back.
 describe_arg() {
-  case "$1" in
-    --[a-z]*)
-      if [[ "$1" =~ ^--[a-z][a-z-]*$ ]]; then printf "'%s'" "$1"; return; fi
-      ;;
-  esac
-  printf 'an argument (not shown)'
+  if [[ "$1" =~ ^--[a-z][a-z-]*$ ]]; then
+    printf "'%s'" "$1"
+  else
+    printf 'an argument (not shown)'
+  fi
 }
 
 require_value() {
@@ -191,7 +191,8 @@ trap cleanup EXIT
 
 # --- Connection settings -------------------------------------------------------
 
-# Reads one postgres:// URL and prints `export PG...=<shell-quoted>` lines. Mode
+# Reads one postgres:// URL and prints shell-quoted assignments: `export PG...`
+# for the session, and TARGET_RAILWAY_PROJECT (not exported) in railway mode. Mode
 # `env NAME` reads the URL from that environment variable; mode
 # `railway ENVIRONMENT KEY` reads `railway variables --json` from stdin, refuses
 # any environment but ENVIRONMENT, and takes the URL from KEY. The URL arrives
@@ -235,8 +236,6 @@ else:
     project = data.get("RAILWAY_PROJECT_NAME")
     out["TARGET_RAILWAY_PROJECT"] = printable(project) if isinstance(project, str) and project else "(not reported)"
 
-if not url:
-    fail(where + " is empty")
 if any(ord(c) < 0x21 or ord(c) == 0x7F for c in url):
     fail(where + " holds whitespace or a control character")
 try:
@@ -294,7 +293,7 @@ if password:
 if sslmode:
     out["PGSSLMODE"] = sslmode
 for name, value in out.items():
-    print("export %s=%s" % (name, shlex.quote(value)))
+    print("%s%s=%s" % ("export " if name.startswith("PG") else "", name, shlex.quote(value)))
 '
 
 if [ "$PRODUCTION" -eq 1 ]; then
@@ -316,7 +315,6 @@ fi
 while IFS= read -r name; do
   unset -v "$name"
 done < <(compgen -e | grep '^PG' || true)
-TARGET_RAILWAY_PROJECT=""
 eval "$settings"
 unset settings
 export PGOPTIONS="$SESSION_OPTIONS"
@@ -330,7 +328,6 @@ else
   note "target: the database in \$$URL_ENV_NAME, host $PGHOST port $PGPORT"
   TARGET_LABEL="the database named by the environment variable \`$URL_ENV_NAME\`"
 fi
-unset TARGET_RAILWAY_PROJECT
 
 # --- Queries -------------------------------------------------------------------
 
@@ -448,7 +445,7 @@ for name in ("PGPASSWORD", "PGUSER"):
 sys.stdout.write(text)
 '
 
-note "reading (read-only, ${CONNECT_TIMEOUT_SECONDS}s connect timeout, 20s per statement)"
+note "reading (read-only, ${CONNECT_TIMEOUT_SECONDS}s connect timeout, $STATEMENT_TIMEOUT per statement)"
 psql_status=0
 (cd "$WORK" && printf '%s' "$feed" | psql -X -q -A -F $'\t' -P footer=off -v ON_ERROR_STOP=1 --single-transaction -f -) \
   >"$WORK/psql.log" 2>&1 || psql_status=$?
@@ -470,7 +467,6 @@ render_table() {
     function esc(s) { gsub(/\|/, "\\|", s); return s }
     { rows = NR; if (NF > cols) cols = NF; for (i = 1; i <= NF; i++) cell[NR, i] = $i }
     END {
-      if (rows == 0) exit 1
       line = "|"; rule = "|"
       for (i = 1; i <= cols; i++) {
         numeric = (rows > 1)
@@ -493,7 +489,9 @@ non_admin="$(awk -F '\t' 'NR == 1 { for (i = 1; i <= NF; i++) if ($i == "non_adm
 listed="$(awk 'END { print NR - 1 }' "$WORK/recent_accounts.tsv")"
 [[ "$non_admin" =~ ^[0-9]+$ ]] || die "the totals result has no non_admin count; nothing was written"
 not_listed=$((non_admin - listed))
-[ "$not_listed" -ge 0 ] || not_listed=0
+# One repeatable-read transaction makes this impossible; a negative count means
+# the queries no longer describe the same accounts.
+[ "$not_listed" -ge 0 ] || die "more accounts listed than counted; the queries disagree, so nothing was written"
 
 script_version="$(git -C "$SCRIPT_DIR" rev-parse --short HEAD 2>/dev/null || true)"
 if [ -z "$script_version" ]; then
@@ -502,12 +500,13 @@ elif [ -n "$(git -C "$SCRIPT_DIR" status --porcelain -- accounts-snapshot.sh 2>/
   script_version="$script_version, with local changes"
 fi
 
+STAGE="$(mktemp "$OUT_DIR/.accounts-snapshot.XXXXXX")" || die "could not write to $OUT_DIR"
 {
   printf '# Accounts snapshot %s\n\n' "$READ_DATE"
   printf -- '- Read at: %s (UTC)\n' "$READ_AT"
   printf -- '- Target: %s\n' "$TARGET_LABEL"
   printf -- '- Script: `scripts/accounts-snapshot.sh` (%s)\n' "$script_version"
-  printf -- '- All six reads ran in one read-only, repeatable-read transaction, so they agree with each other.\n'
+  printf -- '- All reads ran in one read-only, repeatable-read transaction, so they agree with each other.\n'
   printf -- '- Admin accounts (`users.is_admin`) are left out of every table but the last. Deleted accounts are included and counted as deleted.\n'
   printf -- '- A mark is a `user_bookmarks` row (a save, follow or bookmark). Dates and months are UTC.\n'
   printf -- '- No personal value is selected; `non_admin_plus_address` is a count of addresses holding a `+`.\n\n'
@@ -517,7 +516,7 @@ fi
   printf '\n## 2. Non-admin accounts created per month\n\n'
   printf 'Verified and deleted are the current state of the accounts created that month.\n\n'
   render_table created_per_month
-  printf '\n## 3. The 50 most recently created non-admin accounts\n\n'
+  printf '\n## 3. The %s most recently created non-admin accounts\n\n' "$listed"
   printf 'Show saves are `save` marks on shows; other marks are every mark that is neither a show save nor a follow.\n\n'
   render_table recent_accounts
   printf '\n%s non-admin account(s) are not listed.\n' "$not_listed"
@@ -528,13 +527,11 @@ fi
   printf '\n## 6. Admin accounts'"'"' marks by action (scale only)\n\n'
   printf 'Admin activity is not user growth. It is here only to show how much of the raw table admin accounts make up.\n\n'
   render_table admin_marks
-} >"$WORK/doc.md" || die "could not render the doc; nothing was written"
+} >"$STAGE" || die "could not write the doc to $OUT_DIR; nothing was written"
 
 # Publish by hard link: ln refuses an existing destination, so a doc that
 # appeared during the run is never replaced, and the doc appears whole or not
 # at all.
-STAGE="$(mktemp "$OUT_DIR/.accounts-snapshot.XXXXXX")" || die "could not write to $OUT_DIR"
-cat "$WORK/doc.md" >"$STAGE" || die "could not write to $OUT_DIR"
 ln "$STAGE" "$DOC_PATH" 2>/dev/null \
   || die "could not create $DOC_PATH (it may have appeared during the run); nothing was overwritten"
 
