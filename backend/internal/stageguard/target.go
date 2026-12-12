@@ -23,21 +23,21 @@ import (
 )
 
 const (
-	// RailwayEnvironment is the only Railway environment these commands read.
-	// It is passed to every Railway call, and CheckTarget asserts that both
+	// railwayEnvironment is the only Railway environment these commands read.
+	// It is passed to every Railway call, and checkTarget asserts that both
 	// services' RAILWAY_ENVIRONMENT_NAME match it. The backend's own
 	// ENVIRONMENT is checked separately against config.EnvStage.
-	RailwayEnvironment = "stage"
+	railwayEnvironment = "stage"
 
 	// StageFrontendURL is stage's frontend origin. The backend service's
 	// FRONTEND_URL must equal it, so a sign-in link can never send a stage
 	// token to another site.
 	StageFrontendURL = "https://stage.psychichomily.com"
 
-	// ProductionDatabaseHost is production's public database proxy. It is
+	// productionDatabaseHost is production's public database proxy. It is
 	// refused on any port: a Railway proxy host is shared, and refusing too
 	// much fails closed.
-	ProductionDatabaseHost = "shuttle.proxy.rlwy.net"
+	productionDatabaseHost = "shuttle.proxy.rlwy.net"
 )
 
 // Railway service names in the stage environment. Service names differ
@@ -78,17 +78,17 @@ type Target struct {
 	DatabasePrivateHost string
 }
 
-// CheckTarget refuses anything but stage: the backend must call itself stage,
+// checkTarget refuses anything but stage: the backend must call itself stage,
 // both services must come from the stage Railway environment, the frontend
 // must be stage's, the database service must be the backend's database, and
 // its public host must not be production's.
-func CheckTarget(t Target) error {
+func checkTarget(t Target) error {
 	if t.Environment != config.EnvStage {
 		return fmt.Errorf("backend ENVIRONMENT is %q, not %q", t.Environment, config.EnvStage)
 	}
-	if t.BackendRailwayEnvironment != RailwayEnvironment || t.DatabaseRailwayEnvironment != RailwayEnvironment {
+	if t.BackendRailwayEnvironment != railwayEnvironment || t.DatabaseRailwayEnvironment != railwayEnvironment {
 		return fmt.Errorf("railway reported environments %q (backend) and %q (database), not %q",
-			t.BackendRailwayEnvironment, t.DatabaseRailwayEnvironment, RailwayEnvironment)
+			t.BackendRailwayEnvironment, t.DatabaseRailwayEnvironment, railwayEnvironment)
 	}
 	if t.FrontendURL != StageFrontendURL {
 		return fmt.Errorf("backend FRONTEND_URL is %q, not %q", t.FrontendURL, StageFrontendURL)
@@ -100,18 +100,18 @@ func CheckTarget(t Target) error {
 	if t.DatabasePrivateHost == "" || backendHost != strings.ToLower(t.DatabasePrivateHost) {
 		return fmt.Errorf("the backend's database host %s is not the database service's %q", backendHost, t.DatabasePrivateHost)
 	}
-	return CheckNotProduction(t.DatabaseURL)
+	return checkNotProduction(t.DatabaseURL)
 }
 
-// CheckNotProduction refuses a database URL that has no host or whose host is
-// production's. CheckTarget calls it; a command calls it again on the exact
-// URL it is about to open, so no later change of variable can slip past.
-func CheckNotProduction(databaseURL string) error {
+// checkNotProduction refuses a database URL that has no host or whose host is
+// production's. checkTarget calls it on the resolved target, and OpenDatabase
+// calls it again on the exact URL it is about to open.
+func checkNotProduction(databaseURL string) error {
 	host, err := databaseHost(databaseURL)
 	if err != nil {
 		return err
 	}
-	if host == ProductionDatabaseHost {
+	if host == productionDatabaseHost {
 		return fmt.Errorf("database host %s is production's", host)
 	}
 	return nil
@@ -127,9 +127,9 @@ func databaseHost(raw string) (string, error) {
 	return strings.TrimSuffix(strings.ToLower(u.Hostname()), "."), nil
 }
 
-// DatabaseHostPort is host:port of a database URL, for printing the target.
+// databaseHostPort is host:port of a database URL, for printing the target.
 // It never includes credentials.
-func DatabaseHostPort(raw string) string {
+func databaseHostPort(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
 		return "<unparseable>"
@@ -141,12 +141,16 @@ func DatabaseHostPort(raw string) string {
 // environment.
 type VariableSource func(service string) (map[string]string, error)
 
-// Stage is a resolved stage environment: both services' variables and the
-// target they describe. Its variables hold secrets and are never printed.
+// Stage is a resolved stage environment: the target Railway describes and
+// the backend's variables, which hold secrets and are never printed.
 type Stage struct {
-	Backend  map[string]string
-	Database map[string]string
-	Target   Target
+	Target  Target
+	backend map[string]string
+}
+
+// SigningKey is the stage backend's token signing key.
+func (s Stage) SigningKey() string {
+	return s.backend[config.EnvJWTSecretKey]
 }
 
 // Resolve reads both services' variables and checks the target they describe.
@@ -159,11 +163,10 @@ func Resolve(variables VariableSource) (Stage, error) {
 	}
 	database, err := variables(DatabaseService)
 	if err != nil {
-		return Stage{Backend: backend}, err
+		return Stage{backend: backend}, err
 	}
 	s := Stage{
-		Backend:  backend,
-		Database: database,
+		backend: backend,
 		Target: Target{
 			Environment:                backend[config.EnvEnvironment],
 			BackendRailwayEnvironment:  backend[RailwayEnvironmentNameVar],
@@ -174,7 +177,7 @@ func Resolve(variables VariableSource) (Stage, error) {
 			DatabasePrivateHost:        database[RailwayPrivateDomainVar],
 		},
 	}
-	if err := CheckTarget(s.Target); err != nil {
+	if err := checkTarget(s.Target); err != nil {
 		return s, fmt.Errorf("refusing: %w", err)
 	}
 	return s, nil
@@ -183,29 +186,29 @@ func Resolve(variables VariableSource) (Stage, error) {
 // Secrets is every value read from Railway that must never be printed: the
 // signing key and both database URLs with their passwords.
 func (s Stage) Secrets() []string {
-	secrets := []string{s.Backend[config.EnvJWTSecretKey]}
-	secrets = append(secrets, URLSecrets(s.Database[DatabasePublicURLVar])...)
-	return append(secrets, URLSecrets(s.Backend[config.EnvDatabaseURL])...)
+	secrets := []string{s.SigningKey()}
+	secrets = append(secrets, urlSecrets(s.Target.DatabaseURL)...)
+	return append(secrets, urlSecrets(s.backend[config.EnvDatabaseURL])...)
 }
 
 // Describe is the one-line target summary a command prints before it acts. It
 // carries no secret.
 func (s Stage) Describe() string {
 	return fmt.Sprintf("ENVIRONMENT=%s railway=%s db=%s frontend=%s",
-		s.Target.Environment, s.Target.BackendRailwayEnvironment, DatabaseHostPort(s.Target.DatabaseURL), s.Target.FrontendURL)
+		s.Target.Environment, s.Target.BackendRailwayEnvironment, databaseHostPort(s.Target.DatabaseURL), s.Target.FrontendURL)
 }
 
 // RailwayVariables reads one service's variables from the stage environment
 // with the Railway CLI. The CLI's stdout carries secrets and is never
 // included in an error.
 func RailwayVariables(service string) (map[string]string, error) {
-	cmd := exec.Command("railway", "variables", "--json", "-s", service, "-e", RailwayEnvironment)
+	cmd := exec.Command("railway", "variables", "--json", "-s", service, "-e", railwayEnvironment)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("railway variables for %s in %s failed (run from backend/, where the CLI is linked): %w: %s",
-			service, RailwayEnvironment, err, strings.TrimSpace(stderr.String()))
+			service, railwayEnvironment, err, strings.TrimSpace(stderr.String()))
 	}
 	var vars map[string]string
 	if err := json.Unmarshal(out, &vars); err != nil {
@@ -214,14 +217,14 @@ func RailwayVariables(service string) (map[string]string, error) {
 	return vars, nil
 }
 
-// DatabaseOpener connects to the database at a URL CheckTarget has accepted.
+// DatabaseOpener connects to the database at a URL checkTarget has accepted.
 type DatabaseOpener func(databaseURL string) (*gorm.DB, error)
 
 // OpenDatabase connects with SQL logging off, so no query text reaches the
 // terminal. It refuses production's host itself, so no caller can open it by
-// skipping CheckTarget.
+// skipping checkTarget.
 func OpenDatabase(databaseURL string) (*gorm.DB, error) {
-	if err := CheckNotProduction(databaseURL); err != nil {
+	if err := checkNotProduction(databaseURL); err != nil {
 		return nil, fmt.Errorf("refusing: %w", err)
 	}
 	cfg := &config.Config{Database: config.DatabaseConfig{
@@ -231,7 +234,7 @@ func OpenDatabase(databaseURL string) (*gorm.DB, error) {
 		ConnMaxLifetime: time.Minute,
 	}}
 	if err := db.Connect(cfg); err != nil {
-		return nil, fmt.Errorf("connect to the stage database at %s: %w", DatabaseHostPort(databaseURL), err)
+		return nil, fmt.Errorf("connect to the stage database at %s: %w", databaseHostPort(databaseURL), err)
 	}
 	return db.GetDB().Session(&gorm.Session{Logger: gormlogger.Default.LogMode(gormlogger.Silent)}), nil
 }
@@ -247,9 +250,9 @@ func CloseDatabase(conn *gorm.DB) {
 	}
 }
 
-// URLSecrets returns a database URL and its password, the parts of it that
+// urlSecrets returns a database URL and its password, the parts of it that
 // must never be printed.
-func URLSecrets(raw string) []string {
+func urlSecrets(raw string) []string {
 	secrets := []string{raw}
 	if u, err := url.Parse(raw); err == nil && u.User != nil {
 		if password, ok := u.User.Password(); ok {

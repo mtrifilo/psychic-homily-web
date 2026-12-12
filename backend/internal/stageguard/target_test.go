@@ -33,7 +33,7 @@ func stageTarget() Target {
 }
 
 func TestCheckTarget_AcceptsStage(t *testing.T) {
-	assert.NoError(t, CheckTarget(stageTarget()))
+	assert.NoError(t, checkTarget(stageTarget()))
 }
 
 func TestCheckTarget_RefusesNonStage(t *testing.T) {
@@ -54,7 +54,7 @@ func TestCheckTarget_RefusesNonStage(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			tgt := stageTarget()
 			mutate(&tgt)
-			assert.Error(t, CheckTarget(tgt))
+			assert.Error(t, checkTarget(tgt))
 		})
 	}
 }
@@ -65,7 +65,7 @@ func TestCheckTarget_RefusesProductionDatabaseHost(t *testing.T) {
 	for _, raw := range productionURLs() {
 		tgt := stageTarget()
 		tgt.DatabaseURL = raw
-		err := CheckTarget(tgt)
+		err := checkTarget(tgt)
 		require.Error(t, err, raw)
 		assert.Contains(t, err.Error(), "production")
 	}
@@ -84,12 +84,12 @@ func TestCheckTarget_RefusesUnparseableDatabaseURL(t *testing.T) {
 	for _, raw := range []string{"", "not a url", "host=shuttle.proxy.rlwy.net port=24983"} {
 		tgt := stageTarget()
 		tgt.DatabaseURL = raw
-		assert.Error(t, CheckTarget(tgt), raw)
+		assert.Error(t, checkTarget(tgt), raw)
 	}
 }
 
 // OpenDatabase refuses production's host before dialling, so a caller that
-// skipped CheckTarget still cannot open it.
+// skipped checkTarget still cannot open it.
 func TestOpenDatabase_RefusesProductionBeforeDialling(t *testing.T) {
 	for _, raw := range append(productionURLs(), "", "not a url") {
 		conn, err := OpenDatabase(raw)

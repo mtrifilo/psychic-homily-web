@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -24,20 +25,30 @@ func (r rowSet) empty() bool {
 	return len(r.venues) == 0 && len(r.artists) == 0 && len(r.shows) == 0
 }
 
-// byKind pairs each catalogue table with its polymorphic entity_type name and
-// the ids of that kind in the set.
-func (r rowSet) byKind() []struct {
+// catalogKind is one catalogue table with its polymorphic entity_type name and
+// the ids of that kind in a set.
+type catalogKind struct {
 	table, entityType string
 	ids               []int64
-} {
-	return []struct {
-		table, entityType string
-		ids               []int64
-	}{
+}
+
+// byKind lists the set's kinds in the order a referenced row is created:
+// venues, artists, shows. Deleting walks it backwards.
+func (r rowSet) byKind() []catalogKind {
+	return []catalogKind{
 		{"venues", "venue", r.venues},
 		{"artists", "artist", r.artists},
 		{"shows", "show", r.shows},
 	}
+}
+
+func (r rowSet) idsFor(table string) []int64 {
+	for _, k := range r.byKind() {
+		if k.table == table {
+			return k.ids
+		}
+	}
+	return nil
 }
 
 // foreignRef is a row the tool did not create that points at a row it is
@@ -49,6 +60,57 @@ type foreignRef struct {
 
 func (f foreignRef) String() string {
 	return fmt.Sprintf("%s: %d", f.where, f.count)
+}
+
+// userOwnedRefTables are the polymorphic tables where a row of a test account
+// may name a tool row and goes with it: the tool writes the test user's
+// follows, saves and venue alerts, and an agent signed in as a test account
+// writes more of the same.
+var userOwnedRefTables = []string{"user_bookmarks", "notification_log"}
+
+// userRef is one shape of row, in a table carrying user_id, that can name a
+// row of doomed. where has no user condition: foreignRefs counts the rows of
+// any other user as foreign, and remove deletes the test accounts' rows.
+// Both read this one list, so what the check treats as the tool's own is
+// exactly what a delete takes with it.
+type userRef struct {
+	label, table, where string
+	args                []any
+}
+
+func userRefs(doomed rowSet) []userRef {
+	var refs []userRef
+	for _, col := range catalog.EntityRefColumns() {
+		if !slices.Contains(userOwnedRefTables, col.Table) {
+			continue
+		}
+		for _, kind := range doomed.byKind() {
+			if len(kind.ids) > 0 {
+				refs = append(refs, userRef{
+					label: col.Table + " (" + kind.entityType + ")", table: col.Table,
+					where: "entity_type = ? AND " + col.IDColumn + " = ANY(?)",
+					args:  []any{kind.entityType, idArray(kind.ids)},
+				})
+			}
+		}
+	}
+	for _, kind := range doomed.byKind() {
+		if types := catalog.AlertTypesNamingEntity(kind.entityType); len(types) > 0 && len(kind.ids) > 0 {
+			refs = append(refs, userRef{
+				label: "notification_log alerts naming " + kind.table, table: "notification_log",
+				where: "entity_type = ANY(?) AND entity_id = ANY(?)",
+				args:  []any{pq.StringArray(types), idArray(kind.ids)},
+			})
+		}
+	}
+	if len(doomed.artists) > 0 {
+		refs = append(refs, userRef{
+			label: "notification_log alerts with an artist subject", table: "notification_log",
+			where: "entity_type = ANY(?) AND subject_entity_id = ANY(?)",
+			args:  []any{pq.StringArray(catalog.AlertTypesWithArtistSubject()), idArray(doomed.artists)},
+		})
+	}
+	return refs
 }
 
 // foreignRefs lists every row outside the tool's own that points at a row of
@@ -67,10 +129,9 @@ func (f foreignRef) String() string {
 //
 // A referencing row counts as the tool's own only in the tables the tool
 // writes: show_venues, show_artists, show_dedup_keys and
-// venue_show_alert_batch between tool rows, and user_bookmarks and
-// notification_log rows of the test accounts. Anything else, including a test
-// account's row in any other table, is foreign, so a cleanup refuses rather
-// than guess.
+// venue_show_alert_batch between tool rows, and the test accounts' rows in
+// userRefs. Anything else, including a test account's row in any other
+// table, is foreign, so a cleanup refuses rather than guess.
 func foreignRefs(tx *gorm.DB, doomed, owned rowSet, testUsers []int64) ([]foreignRef, error) {
 	var refs []foreignRef
 	add := func(where string, n int64) {
@@ -83,9 +144,8 @@ func foreignRefs(tx *gorm.DB, doomed, owned rowSet, testUsers []int64) ([]foreig
 	if err != nil {
 		return nil, err
 	}
-	idsOf := map[string][]int64{"venues": doomed.venues, "artists": doomed.artists, "shows": doomed.shows}
 	for _, k := range keys {
-		ids := idsOf[k.parent]
+		ids := doomed.idsFor(k.parent)
 		if len(ids) == 0 {
 			continue
 		}
@@ -101,53 +161,34 @@ func foreignRefs(tx *gorm.DB, doomed, owned rowSet, testUsers []int64) ([]foreig
 		add(k.child+"."+k.column+" -> "+k.parent, n)
 	}
 
-	users := idArray(testUsers)
-	for _, ref := range catalog.EntityRefColumns() {
-		mine := "FALSE"
-		if ref.Table == "user_bookmarks" || ref.Table == "notification_log" {
-			mine = "user_id = ANY(?)"
+	for _, col := range catalog.EntityRefColumns() {
+		if slices.Contains(userOwnedRefTables, col.Table) {
+			continue
 		}
 		for _, kind := range doomed.byKind() {
 			if len(kind.ids) == 0 {
 				continue
 			}
-			args := []any{kind.entityType, idArray(kind.ids)}
-			if mine != "FALSE" {
-				args = append(args, users)
-			}
 			// #nosec G201 -- table and column are literals from the catalog
 			// inventory; values are bound.
-			q := fmt.Sprintf("SELECT count(*) FROM %s WHERE entity_type = ? AND %s = ANY(?) AND NOT COALESCE((%s), FALSE)",
-				ref.Table, ref.IDColumn, mine)
-			n, err := count(tx, q, args...)
+			q := fmt.Sprintf("SELECT count(*) FROM %s WHERE entity_type = ? AND %s = ANY(?)", col.Table, col.IDColumn)
+			n, err := count(tx, q, kind.entityType, idArray(kind.ids))
 			if err != nil {
-				return nil, fmt.Errorf("references from %s: %w", ref.Table, err)
+				return nil, fmt.Errorf("references from %s: %w", col.Table, err)
 			}
-			add(ref.Table+" ("+kind.entityType+")", n)
+			add(col.Table+" ("+kind.entityType+")", n)
 		}
 	}
 
-	for _, kind := range doomed.byKind() {
-		types := catalog.AlertTypesNamingEntity(kind.entityType)
-		if len(types) == 0 || len(kind.ids) == 0 {
-			continue
-		}
-		n, err := count(tx, `SELECT count(*) FROM notification_log
-			WHERE entity_type = ANY(?) AND entity_id = ANY(?) AND NOT COALESCE(user_id = ANY(?), FALSE)`,
-			pq.StringArray(types), idArray(kind.ids), users)
+	users := idArray(testUsers)
+	for _, ref := range userRefs(doomed) {
+		// #nosec G201 -- table and where come from userRefs' literals.
+		q := fmt.Sprintf("SELECT count(*) FROM %s WHERE %s AND NOT COALESCE(user_id = ANY(?), FALSE)", ref.table, ref.where)
+		n, err := count(tx, q, append(slices.Clone(ref.args), users)...)
 		if err != nil {
-			return nil, fmt.Errorf("alert rows naming %s: %w", kind.table, err)
+			return nil, fmt.Errorf("references from %s: %w", ref.label, err)
 		}
-		add("notification_log alerts naming "+kind.table, n)
-	}
-	if len(doomed.artists) > 0 {
-		n, err := count(tx, `SELECT count(*) FROM notification_log
-			WHERE entity_type = ANY(?) AND subject_entity_id = ANY(?) AND NOT COALESCE(user_id = ANY(?), FALSE)`,
-			pq.StringArray(catalog.AlertTypesWithArtistSubject()), idArray(doomed.artists), users)
-		if err != nil {
-			return nil, fmt.Errorf("alert rows with an artist subject: %w", err)
-		}
-		add("notification_log alerts with artist subject", n)
+		add(ref.label, n)
 	}
 
 	for _, arr := range []struct {

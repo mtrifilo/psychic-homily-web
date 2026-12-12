@@ -390,6 +390,24 @@ func TestClean_RestoresEveryTableCount(t *testing.T) {
 	assert.EqualValues(t, 1, real)
 }
 
+// The test accounts' own rows naming a test show or artist, such as an agent
+// saving a show or an alert the product wrote for it, go with the clean
+// instead of being left pointing at deleted ids.
+func TestClean_TakesTheTestAccountsRowsWithIt(t *testing.T) {
+	f := setup(t)
+	mustSeed(t, f.db, "venue-alert", "--confirm")
+	require.NoError(t, f.db.Exec(`INSERT INTO notification_log (user_id, entity_type, entity_id, subject_entity_id, channel, sent_at)
+		SELECT ?, 'artist_show_alert', s.id, sa.artist_id, 'in_app', NOW()
+		FROM shows s JOIN show_artists sa ON sa.show_id = s.id WHERE s.source_event_id = 'a/venue-alert/001'`, f.user.ID).Error)
+	require.NoError(t, f.db.Exec(`INSERT INTO user_bookmarks (user_id, entity_type, entity_id, action, created_at)
+		SELECT ?, 'artist', id, 'follow', NOW() FROM artists WHERE name = 'PSY Stage Test Artist a-1'`, f.admin.ID).Error)
+
+	mustSeed(t, f.db, "clean", "--confirm")
+	var left int64
+	require.NoError(t, f.db.Raw(`SELECT (SELECT count(*) FROM notification_log) + (SELECT count(*) FROM user_bookmarks)`).Scan(&left).Error)
+	assert.Zero(t, left)
+}
+
 // A row the tool did not create that points at a tool row stops the clean,
 // which then deletes nothing.
 func TestClean_RefusesWhenSomeoneElsePointsAtTestRows(t *testing.T) {

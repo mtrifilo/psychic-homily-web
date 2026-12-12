@@ -13,6 +13,7 @@ import (
 	authm "psychic-homily-backend/internal/models/auth"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	engagementm "psychic-homily-backend/internal/models/engagement"
+	"psychic-homily-backend/internal/services/contracts"
 )
 
 // seedLockKey serializes every run of this tool against one database, so two
@@ -310,8 +311,8 @@ type toolShow struct {
 
 // ensureShows makes the scenario's shows exactly specs: missing ones are
 // created, drifted ones restored, and the scenario's other shows removed.
-// Returns each spec's show id by key.
-func (s *seeder) ensureShows(scenario string, specs []showSpec) (map[string]int64, error) {
+// Returns the show ids in the order of specs.
+func (s *seeder) ensureShows(scenario string, specs []showSpec) ([]int64, error) {
 	var existing []toolShow
 	if err := s.tx.Raw(`SELECT id, source_event_id, title, event_date, status, is_cancelled, city, state,
 			submitted_by, data_source
@@ -328,13 +329,13 @@ func (s *seeder) ensureShows(scenario string, specs []showSpec) (map[string]int6
 		byKey[sh.SourceEventID] = sh
 	}
 
-	wanted := make(map[string]showSpec, len(specs))
+	wanted := make(map[string]bool, len(specs))
 	for _, spec := range specs {
-		wanted[s.in.showKey(scenario, spec.key)] = spec
+		wanted[s.in.showKey(scenario, spec.key)] = true
 	}
 	var stale rowSet
 	for key, sh := range byKey {
-		if _, ok := wanted[key]; !ok {
+		if !wanted[key] {
 			stale.shows = append(stale.shows, sh.ID)
 		}
 	}
@@ -347,65 +348,69 @@ func (s *seeder) ensureShows(scenario string, specs []showSpec) (map[string]int6
 		return nil, err
 	}
 
+	// Every kept show must be linked only to tool rows: restoring its links
+	// would otherwise remove someone else's row.
+	var kept []int64
+	var redated []int64
+	for _, spec := range specs {
+		if sh, ok := byKey[s.in.showKey(scenario, spec.key)]; ok {
+			kept = append(kept, sh.ID)
+			if !sh.EventDate.Equal(spec.eventDate) {
+				redated = append(redated, sh.ID)
+			}
+		}
+	}
+	if err := s.checkLinksOwned(owned, kept); err != nil {
+		return nil, err
+	}
 	// A show whose date changes loses its bill first. Dates move together when
 	// the scenario's day moves, and a show's new date can be another show's old
 	// one; with both billed the unique (artist, venue, date) keys would collide
 	// mid-way. ensureShowLinks puts every bill back.
-	var redated []int64
-	for key, spec := range wanted {
-		if sh, ok := byKey[key]; ok && !sh.EventDate.Equal(spec.eventDate) {
-			redated = append(redated, sh.ID)
-		}
-	}
 	if len(redated) > 0 {
-		slices.Sort(redated)
-		if err := s.checkLinksOwned(owned, redated); err != nil {
-			return nil, err
-		}
 		if err := s.exec(fmt.Sprintf("unbill %d shows whose date moves", len(redated)),
 			`DELETE FROM show_artists WHERE show_id = ANY(?)`, idArray(redated)); err != nil {
 			return nil, err
 		}
 	}
 
-	ids := make(map[string]int64, len(specs))
-	for _, spec := range specs {
+	ids := make([]int64, len(specs))
+	created := make([]bool, len(specs))
+	for i, spec := range specs {
 		key := s.in.showKey(scenario, spec.key)
 		title := s.in.showTitle(scenario, spec.key)
 		sh, ok := byKey[key]
-		var id int64
 		if ok {
-			id = sh.ID
+			ids[i] = sh.ID
 			if sh.Title == nil || *sh.Title != title || !sh.EventDate.Equal(spec.eventDate) ||
 				sh.Status != string(catalogm.ShowStatusApproved) || sh.IsCancelled != spec.cancelled ||
 				sh.City == nil || *sh.City != venueCity || sh.State == nil || *sh.State != venueState {
-				if err := s.exec(fmt.Sprintf("restore show %d %q (%s, cancelled=%t)", id, title, s.day(spec.eventDate), spec.cancelled),
+				if err := s.exec(fmt.Sprintf("restore show %d %q (%s, cancelled=%t)", sh.ID, title, s.day(spec.eventDate), spec.cancelled),
 					`UPDATE shows SET title = ?, event_date = ?, status = ?, is_cancelled = ?, city = ?, state = ?, updated_at = NOW()
 					 WHERE id = ?`,
-					title, spec.eventDate, string(catalogm.ShowStatusApproved), spec.cancelled, venueCity, venueState, id); err != nil {
+					title, spec.eventDate, string(catalogm.ShowStatusApproved), spec.cancelled, venueCity, venueState, sh.ID); err != nil {
 					return nil, err
 				}
 			}
-		} else {
-			slug := s.in.showSlug(scenario, spec.key)
-			if err := s.checkSlugFree("shows", "show", slug); err != nil {
-				return nil, err
-			}
-			created, err := s.insertID(fmt.Sprintf("create show %q on %s (cancelled=%t)", title, s.day(spec.eventDate), spec.cancelled),
-				`INSERT INTO shows (title, slug, event_date, city, state, status, is_cancelled, submitted_by,
-					data_source, source_venue, source_event_id, created_at, updated_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW()) RETURNING id`,
-				title, slug, spec.eventDate, venueCity, venueState, string(catalogm.ShowStatusApproved), spec.cancelled,
-				s.admin.ID, toolDataSource, toolShowSource, key)
-			if err != nil {
-				return nil, err
-			}
-			id = created
+			continue
 		}
-		if err := s.ensureShowLinks(owned, id, spec); err != nil {
+		slug := s.in.showSlug(scenario, spec.key)
+		if err := s.checkSlugFree("shows", "show", slug); err != nil {
 			return nil, err
 		}
-		ids[spec.key] = id
+		id, err := s.insertID(fmt.Sprintf("create show %q on %s (cancelled=%t)", title, s.day(spec.eventDate), spec.cancelled),
+			`INSERT INTO shows (title, slug, event_date, city, state, status, is_cancelled, submitted_by,
+				data_source, source_venue, source_event_id, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW()) RETURNING id`,
+			title, slug, spec.eventDate, venueCity, venueState, string(catalogm.ShowStatusApproved), spec.cancelled,
+			s.admin.ID, toolDataSource, toolShowSource, key)
+		if err != nil {
+			return nil, err
+		}
+		ids[i], created[i] = id, true
+	}
+	if err := s.ensureShowLinks(ids, created, specs); err != nil {
+		return nil, err
 	}
 	return ids, nil
 }
@@ -413,6 +418,9 @@ func (s *seeder) ensureShows(scenario string, specs []showSpec) (map[string]int6
 // checkLinksOwned refuses when any of shows is linked to a venue or artist
 // the tool did not create: unlinking it would remove someone else's row.
 func (s *seeder) checkLinksOwned(owned rowSet, shows []int64) error {
+	if len(shows) == 0 {
+		return nil
+	}
 	n, err := count(s.tx, `SELECT count(*) FROM show_venues WHERE show_id = ANY(?) AND NOT (venue_id = ANY(?))`,
 		idArray(shows), idArray(owned.venues))
 	if err != nil {
@@ -429,95 +437,108 @@ func (s *seeder) checkLinksOwned(owned rowSet, shows []int64) error {
 	return nil
 }
 
-// ensureShowLinks makes the show play exactly spec.venue with exactly
-// spec.artist as its only act, with the denormalized date and venue the
-// product's own create path stamps on the bill.
-func (s *seeder) ensureShowLinks(owned rowSet, showID int64, spec showSpec) error {
-	if showID == 0 {
-		// A dry run's new show: it has no links to compare, and its venue or
-		// artist may be new too.
-		s.change(fmt.Sprintf("link the new show to venue %d and artist %d", spec.venue, spec.artist))
-		return nil
-	}
-	if err := s.checkLinksOwned(owned, []int64{showID}); err != nil {
-		return err
-	}
-	var venues []int64
-	if err := s.tx.Raw(`SELECT venue_id FROM show_venues WHERE show_id = ? ORDER BY venue_id`, showID).Scan(&venues).Error; err != nil {
-		return fmt.Errorf("read venues of show %d: %w", showID, err)
-	}
-	if !slices.Equal(venues, []int64{spec.venue}) {
-		if err := s.exec(fmt.Sprintf("set show %d's venue to %d", showID, spec.venue),
-			`DELETE FROM show_venues WHERE show_id = ? AND venue_id <> ?`, showID, spec.venue); err != nil {
-			return err
+type billRow struct {
+	ShowID    int64
+	ArtistID  int64
+	Position  int
+	SetType   *string
+	EventDate *time.Time
+	VenueID   *int64
+}
+
+// ensureShowLinks makes each show play exactly its spec's venue with exactly
+// its spec's artist as the only act, with the denormalized date and venue the
+// product's own create path stamps on the bill. A show created in this run
+// has no links yet, so its are inserted without reading; the kept shows'
+// links are read in two queries for the whole set.
+func (s *seeder) ensureShowLinks(ids []int64, created []bool, specs []showSpec) error {
+	var kept []int64
+	for i, id := range ids {
+		if !created[i] {
+			kept = append(kept, id)
 		}
-		if !slices.Contains(venues, spec.venue) {
-			if err := s.exec(fmt.Sprintf("link show %d to venue %d", showID, spec.venue),
-				`INSERT INTO show_venues (show_id, venue_id) VALUES (?, ?)`, showID, spec.venue); err != nil {
+	}
+	venuesOf := map[int64][]int64{}
+	billOf := map[int64][]billRow{}
+	if len(kept) > 0 {
+		var links []struct{ ShowID, VenueID int64 }
+		if err := s.tx.Raw(`SELECT show_id, venue_id FROM show_venues WHERE show_id = ANY(?) ORDER BY show_id, venue_id`,
+			idArray(kept)).Scan(&links).Error; err != nil {
+			return fmt.Errorf("read show venues: %w", err)
+		}
+		for _, l := range links {
+			venuesOf[l.ShowID] = append(venuesOf[l.ShowID], l.VenueID)
+		}
+		var bills []billRow
+		if err := s.tx.Raw(`SELECT show_id, artist_id, position, set_type, event_date, venue_id
+			FROM show_artists WHERE show_id = ANY(?)`, idArray(kept)).Scan(&bills).Error; err != nil {
+			return fmt.Errorf("read show bills: %w", err)
+		}
+		for _, b := range bills {
+			billOf[b.ShowID] = append(billOf[b.ShowID], b)
+		}
+	}
+
+	for i, spec := range specs {
+		id := ids[i]
+		if id == 0 {
+			// A dry run's new show; its venue or artist may be new too.
+			s.change(fmt.Sprintf("link the new show to venue %d and artist %d", spec.venue, spec.artist))
+			continue
+		}
+		venues := venuesOf[id]
+		if !slices.Equal(venues, []int64{spec.venue}) {
+			if len(venues) > 0 {
+				if err := s.exec(fmt.Sprintf("unlink show %d from venues other than %d", id, spec.venue),
+					`DELETE FROM show_venues WHERE show_id = ? AND venue_id <> ?`, id, spec.venue); err != nil {
+					return err
+				}
+			}
+			if !slices.Contains(venues, spec.venue) {
+				if err := s.exec(fmt.Sprintf("link show %d to venue %d", id, spec.venue),
+					`INSERT INTO show_venues (show_id, venue_id) VALUES (?, ?)`, id, spec.venue); err != nil {
+					return err
+				}
+			}
+		}
+		bill := billOf[id]
+		if len(bill) == 1 && bill[0].ArtistID == spec.artist && bill[0].Position == 0 &&
+			bill[0].SetType != nil && *bill[0].SetType == contracts.SetTypeHeadliner &&
+			bill[0].EventDate != nil && bill[0].EventDate.Equal(spec.eventDate) &&
+			bill[0].VenueID != nil && *bill[0].VenueID == spec.venue {
+			continue
+		}
+		if len(bill) > 0 {
+			if err := s.exec(fmt.Sprintf("clear the bill of show %d", id),
+				`DELETE FROM show_artists WHERE show_id = ?`, id); err != nil {
 				return err
 			}
 		}
-	}
-
-	var bill []struct {
-		ArtistID  int64
-		Position  int
-		SetType   *string
-		EventDate *time.Time
-		VenueID   *int64
-	}
-	if err := s.tx.Raw(`SELECT artist_id, position, set_type, event_date, venue_id FROM show_artists WHERE show_id = ?`,
-		showID).Scan(&bill).Error; err != nil {
-		return fmt.Errorf("read the bill of show %d: %w", showID, err)
-	}
-	ok := len(bill) == 1 && bill[0].ArtistID == spec.artist && bill[0].Position == 0 &&
-		bill[0].SetType != nil && *bill[0].SetType == headlinerSetType &&
-		bill[0].EventDate != nil && bill[0].EventDate.Equal(spec.eventDate) &&
-		bill[0].VenueID != nil && *bill[0].VenueID == spec.venue
-	if ok {
-		return nil
-	}
-	if len(bill) > 0 {
-		if err := s.exec(fmt.Sprintf("clear the bill of show %d", showID),
-			`DELETE FROM show_artists WHERE show_id = ?`, showID); err != nil {
+		if err := s.exec(fmt.Sprintf("bill artist %d on show %d", spec.artist, id),
+			`INSERT INTO show_artists (show_id, artist_id, position, set_type, event_date, venue_id)
+			 VALUES (?, ?, 0, ?, ?, ?)`, id, spec.artist, contracts.SetTypeHeadliner, spec.eventDate, spec.venue); err != nil {
 			return err
 		}
 	}
-	return s.exec(fmt.Sprintf("bill artist %d on show %d", spec.artist, showID),
-		`INSERT INTO show_artists (show_id, artist_id, position, set_type, event_date, venue_id)
-		 VALUES (?, ?, 0, ?, ?, ?)`, showID, spec.artist, headlinerSetType, spec.eventDate, spec.venue)
+	return nil
 }
-
-const headlinerSetType = "headliner"
 
 // day prints an instant as its venue-local date.
 func (s *seeder) day(t time.Time) string {
-	return t.In(s.loc).Format(dayLayout)
+	return t.In(s.loc).Format(time.DateOnly)
 }
-
-const dayLayout = "2006-01-02"
 
 // ─── Bookmarks ───────────────────────────────────────────────────────────────
 
-// ensureBookmarks makes the test user's bookmarks of entityType with action
-// exactly ids, among the candidates (the scenario's own rows): missing ones
-// are added as the product's follow and save write them (no settings), and
-// the user's other bookmarks of those candidates are removed.
-func (s *seeder) ensureBookmarks(entityType engagementm.BookmarkEntityType, action engagementm.BookmarkAction, ids, candidates []int64) error {
+// ensureBookmarks gives the test user a bookmark of entityType with action on
+// each of ids, as the product's follow and save write it (no settings).
+// Bookmarks of a show the scenario drops go with the show (see remove).
+func (s *seeder) ensureBookmarks(entityType engagementm.BookmarkEntityType, action engagementm.BookmarkAction, ids []int64) error {
 	var have []int64
 	if err := s.tx.Raw(`SELECT entity_id FROM user_bookmarks
-		WHERE user_id = ? AND entity_type = ? AND action = ? AND entity_id = ANY(?) ORDER BY entity_id`,
-		s.user.ID, string(entityType), string(action), idArray(candidates)).Scan(&have).Error; err != nil {
+		WHERE user_id = ? AND entity_type = ? AND action = ? AND entity_id = ANY(?)`,
+		s.user.ID, string(entityType), string(action), idArray(ids)).Scan(&have).Error; err != nil {
 		return fmt.Errorf("read %s %s bookmarks: %w", entityType, action, err)
-	}
-	for _, id := range have {
-		if !slices.Contains(ids, id) {
-			if err := s.exec(fmt.Sprintf("remove the test user's %s of %s %d", action, entityType, id),
-				`DELETE FROM user_bookmarks WHERE user_id = ? AND entity_type = ? AND action = ? AND entity_id = ?`,
-				s.user.ID, string(entityType), string(action), id); err != nil {
-				return err
-			}
-		}
 	}
 	for _, id := range ids {
 		if id != 0 && slices.Contains(have, id) {
@@ -581,9 +602,8 @@ func (s *seeder) remove(doomed rowSet) error {
 		return err
 	}
 	for _, kind := range doomed.byKind() {
-		mine := map[string][]int64{"venues": owned.venues, "artists": owned.artists, "shows": owned.shows}[kind.table]
 		for _, id := range kind.ids {
-			if !slices.Contains(mine, id) {
+			if !slices.Contains(owned.idsFor(kind.table), id) {
 				return fmt.Errorf("refusing: %s %d is not a row this tool created", kind.table, id)
 			}
 		}
@@ -597,29 +617,25 @@ func (s *seeder) remove(doomed rowSet) error {
 	}
 
 	users := idArray(s.testUsers())
-	for _, kind := range doomed.byKind() {
-		if len(kind.ids) == 0 {
+	for _, ref := range userRefs(doomed) {
+		args := append(slices.Clone(ref.args), users)
+		// #nosec G201 -- table and where come from userRefs' literals.
+		n, err := count(s.tx, fmt.Sprintf("SELECT count(*) FROM %s WHERE %s AND user_id = ANY(?)", ref.table, ref.where), args...)
+		if err != nil {
+			return fmt.Errorf("count the test accounts' %s: %w", ref.label, err)
+		}
+		if n == 0 {
 			continue
 		}
-		if err := s.exec(fmt.Sprintf("remove the test accounts' bookmarks of %d %s", len(kind.ids), kind.table),
-			`DELETE FROM user_bookmarks WHERE user_id = ANY(?) AND entity_type = ? AND entity_id = ANY(?)`,
-			users, kind.entityType, idArray(kind.ids)); err != nil {
-			return err
-		}
-	}
-	if len(doomed.venues) > 0 {
-		if err := s.exec(fmt.Sprintf("remove the test accounts' venue alerts for %d venues", len(doomed.venues)),
-			`DELETE FROM notification_log WHERE user_id = ANY(?) AND entity_type = ? AND entity_id = ANY(?)`,
-			users, venueAlertType, idArray(doomed.venues)); err != nil {
+		// #nosec G201 -- as above.
+		if err := s.exec(fmt.Sprintf("remove %d of the test accounts' rows from %s", n, ref.label),
+			fmt.Sprintf("DELETE FROM %s WHERE %s AND user_id = ANY(?)", ref.table, ref.where), args...); err != nil {
 			return err
 		}
 	}
 	// Shows first: their delete cascades to show_venues, show_artists,
 	// show_dedup_keys and venue_show_alert_batch, all proven to be tool rows.
-	for _, kind := range []struct {
-		table string
-		ids   []int64
-	}{{"shows", doomed.shows}, {"artists", doomed.artists}, {"venues", doomed.venues}} {
+	for _, kind := range slices.Backward(doomed.byKind()) {
 		if len(kind.ids) == 0 {
 			continue
 		}
@@ -628,7 +644,7 @@ func (s *seeder) remove(doomed rowSet) error {
 		if s.dryRun {
 			continue
 		}
-		// #nosec G201 -- table is one of the three literals above.
+		// #nosec G201 -- table is one of the three catalogue literals.
 		res := s.tx.Exec(fmt.Sprintf("DELETE FROM %s WHERE id = ANY(?)", kind.table), pq.Int64Array(kind.ids))
 		if res.Error != nil {
 			return fmt.Errorf("%s: %w", desc, res.Error)

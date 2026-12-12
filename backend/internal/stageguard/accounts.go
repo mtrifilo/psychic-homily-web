@@ -82,7 +82,7 @@ func addressFor(role string, anchor *authm.User) (string, error) {
 	return base + acct.Tag + "@" + domain, nil
 }
 
-// CheckAccount is the one rule that decides whether account is role's stage
+// checkAccount is the one rule that decides whether account is role's stage
 // test account, given anchor, the admin test account. Every condition must
 // hold:
 //   - role is on the allowlist;
@@ -93,7 +93,7 @@ func addressFor(role string, anchor *authm.User) (string, error) {
 //     admin;
 //   - the address is verified, as the product's own link sender requires;
 //   - the account may sign in (authm.User.CanSignIn).
-func CheckAccount(role string, account, anchor *authm.User) error {
+func checkAccount(role string, account, anchor *authm.User) error {
 	acct, err := AccountFor(role)
 	if err != nil {
 		return err
@@ -123,14 +123,14 @@ func CheckAccount(role string, account, anchor *authm.User) error {
 	return nil
 }
 
-// FindAccounts returns role's account and the anchor it is pinned to (see
+// findAccounts returns role's account and the anchor it is pinned to (see
 // anchorRole). The anchor is the one admin-flagged account carrying the admin
 // tag, so a public sign-up with that tag can neither be chosen nor block the
-// lookup. Role's account is then looked up by the exact address CheckAccount
+// lookup. Role's account is then looked up by the exact address checkAccount
 // requires. No match and more than one match are both refusals: the lookup
 // never chooses between accounts. Soft-deleted rows are included, so
-// CheckAccount refuses them instead of the lookup hiding them.
-func FindAccounts(conn *gorm.DB, role string) (account, anchor *authm.User, err error) {
+// checkAccount refuses them instead of the lookup hiding them.
+func findAccounts(conn *gorm.DB, role string) (account, anchor *authm.User, err error) {
 	if _, err := AccountFor(role); err != nil {
 		return nil, nil, err
 	}
@@ -175,11 +175,11 @@ func exactlyOne(query *gorm.DB, what string) (*authm.User, error) {
 // ResolveAccount finds role's account and checks it in one step: the account
 // a command may act for, or a refusal.
 func ResolveAccount(conn *gorm.DB, role string) (*authm.User, error) {
-	account, anchor, err := FindAccounts(conn, role)
+	account, anchor, err := findAccounts(conn, role)
 	if err != nil {
 		return nil, err
 	}
-	if err := CheckAccount(role, account, anchor); err != nil {
+	if err := checkAccount(role, account, anchor); err != nil {
 		return nil, fmt.Errorf("refusing: %w", err)
 	}
 	return account, nil

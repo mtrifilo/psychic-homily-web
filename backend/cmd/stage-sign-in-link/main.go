@@ -5,7 +5,7 @@
 // It reads stage's signing key and database address from Railway at run time
 // and keeps them in memory only. It refuses to run unless Railway describes
 // stage and the database is not production's, and it mints only for the
-// accounts stageguard.CheckAccount accepts.
+// accounts stageguard.ResolveAccount accepts.
 //
 // The link is a credential until it expires (the backend's magic-link
 // lifetime, at most 15 minutes). By default it goes to a mode-600 file named
@@ -120,7 +120,7 @@ func run(args []string, stdout, stderr io.Writer, variables stageguard.VariableS
 	if err != nil {
 		return err
 	}
-	signingKey := stage.Backend[config.EnvJWTSecretKey]
+	signingKey := stage.SigningKey()
 	if signingKey == "" {
 		return errors.New("refusing: the stage backend has no signing key")
 	}
@@ -131,12 +131,9 @@ func run(args []string, stdout, stderr io.Writer, variables stageguard.VariableS
 		return err
 	}
 	defer stageguard.CloseDatabase(conn)
-	user, anchor, err := stageguard.FindAccounts(conn, opts.role)
+	user, err := stageguard.ResolveAccount(conn, opts.role)
 	if err != nil {
 		return err
-	}
-	if err := stageguard.CheckAccount(opts.role, user, anchor); err != nil {
-		return fmt.Errorf("refusing: %w", err)
 	}
 	note(stderr, "Account: role=%s id=%d tag=%s@ is_admin=%t email_verified=%t\n",
 		opts.role, user.ID, opts.account.Tag, user.IsAdmin, user.EmailVerified)
@@ -177,7 +174,7 @@ func note(stderr io.Writer, format string, args ...any) {
 // The claims and lifetime are those of the checkout the tool is built from,
 // which must match the commit deployed on stage for the link to work. The
 // token names no outbox row, so the link has no destination. user has passed
-// stageguard.CheckAccount.
+// stageguard.ResolveAccount.
 func mintLink(signingKey string, user *authm.User) (string, time.Time, error) {
 	jwtService := authsvc.NewJWTService(nil, &config.Config{JWT: config.JWTConfig{SecretKey: signingKey}}, nil)
 	expires := time.Now().Add(contracts.MagicLinkTokenTTL)

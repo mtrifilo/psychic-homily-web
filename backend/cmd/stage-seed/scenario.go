@@ -25,10 +25,10 @@ type scenario interface {
 }
 
 // scenarios is every scenario by the name a run, a feature-map entry or a
-// skill refers to it by.
+// skill refers to it by. The name is also part of each of its shows' keys.
 var scenarios = map[string]func() scenario{
-	"venue-alert": func() scenario { return &venueAlert{} },
-	"saved-shows": func() scenario { return &savedShows{} },
+	venueAlertScenario: func() scenario { return &venueAlert{} },
+	savedShowsScenario: func() scenario { return &savedShows{} },
 }
 
 func scenarioNames() []string {
@@ -59,13 +59,24 @@ func parseDay(raw string, now time.Time, loc *time.Location) (time.Time, error) 
 	if raw == "" {
 		return today(now, loc), nil
 	}
-	d, err := time.ParseInLocation(dayLayout, raw, loc)
+	d, err := time.ParseInLocation(time.DateOnly, raw, loc)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("%q is not a YYYY-MM-DD day", raw)
 	}
 	return d, nil
 }
 
-func daysBetween(from, to time.Time) int {
-	return int(to.Sub(from).Hours() / 24)
+// parseDayWithin reads the day flag named name and refuses a day outside
+// today plus minDays to today plus maxDays, venue-local.
+func (s *seeder) parseDayWithin(name, raw string, minDays, maxDays int) (time.Time, error) {
+	day, err := parseDay(raw, s.now, s.loc)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("--%s: %w", name, err)
+	}
+	todayLocal := today(s.now, s.loc)
+	if offset := int(day.Sub(todayLocal).Hours() / 24); offset < minDays || offset > maxDays {
+		return time.Time{}, fmt.Errorf("--%s must be from %d to %d days from today (venue-local today is %s)",
+			name, minDays, maxDays, todayLocal.Format(time.DateOnly))
+	}
+	return day, nil
 }

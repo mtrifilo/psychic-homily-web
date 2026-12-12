@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 
 	"gorm.io/gorm"
 )
@@ -13,10 +14,10 @@ type tableCount struct {
 	total, scope int64
 }
 
-// countTables counts every table the tool writes, so a reader can see a seed
-// add exactly its scope's rows and a clean take exactly them away. The totals
-// also move with anything else writing stage at the same moment, which the
-// scope column does not.
+// countTables counts every table the tool writes, in one statement, so a
+// reader can see a seed add exactly its scope's rows and a clean take exactly
+// them away. The totals also move with anything else writing stage at the
+// same moment, which the scope column does not.
 func countTables(tx *gorm.DB, scope rowSet, testUsers []int64) ([]tableCount, error) {
 	v, a, s, u := idArray(scope.venues), idArray(scope.artists), idArray(scope.shows), idArray(testUsers)
 	specs := []struct {
@@ -36,18 +37,37 @@ func countTables(tx *gorm.DB, scope rowSet, testUsers []int64) ([]tableCount, er
 			[]any{u, v, a, s}},
 		{"notification_log", "user_id = ANY(?) AND entity_type = ? AND entity_id = ANY(?)", []any{u, venueAlertType, v}},
 	}
-	out := make([]tableCount, 0, len(specs))
+	cols := make([]string, 0, 2*len(specs))
+	var args []any
 	for _, spec := range specs {
-		var row struct {
-			Total int64 `gorm:"column:total"`
-			Scope int64 `gorm:"column:scope"`
-		}
 		// #nosec G201 -- table and where are the literals above; values are bound.
-		q := fmt.Sprintf("SELECT (SELECT count(*) FROM %[1]s) AS total, (SELECT count(*) FROM %[1]s WHERE %[2]s) AS scope", spec.table, spec.where)
-		if err := tx.Raw(q, spec.args...).Scan(&row).Error; err != nil {
-			return nil, fmt.Errorf("count %s: %w", spec.table, err)
-		}
-		out = append(out, tableCount{table: spec.table, total: row.Total, scope: row.Scope})
+		cols = append(cols,
+			fmt.Sprintf("(SELECT count(*) FROM %s)", spec.table),
+			fmt.Sprintf("(SELECT count(*) FROM %s WHERE %s)", spec.table, spec.where))
+		args = append(args, spec.args...)
+	}
+	rows, err := tx.Raw("SELECT "+strings.Join(cols, ", "), args...).Rows()
+	if err != nil {
+		return nil, fmt.Errorf("count tables: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	values := make([]int64, len(cols))
+	dest := make([]any, len(cols))
+	for i := range values {
+		dest[i] = &values[i]
+	}
+	if !rows.Next() {
+		return nil, fmt.Errorf("count tables: no row")
+	}
+	if err := rows.Scan(dest...); err != nil {
+		return nil, fmt.Errorf("count tables: %w", err)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("count tables: %w", err)
+	}
+	out := make([]tableCount, len(specs))
+	for i, spec := range specs {
+		out[i] = tableCount{table: spec.table, total: values[2*i], scope: values[2*i+1]}
 	}
 	return out, nil
 }

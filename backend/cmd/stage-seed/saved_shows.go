@@ -34,13 +34,9 @@ func (v *savedShows) apply(s *seeder) error {
 	if v.count < 1 || v.count > maxSavedShows {
 		return fmt.Errorf("--count must be 1 to %d", maxSavedShows)
 	}
-	from, err := parseDay(v.from, s.now, s.loc)
+	from, err := s.parseDayWithin("from", v.from, 0, maxSavedFromAhead)
 	if err != nil {
 		return err
-	}
-	todayLocal := today(s.now, s.loc)
-	if ahead := daysBetween(todayLocal, from); ahead < 0 || ahead > maxSavedFromAhead {
-		return fmt.Errorf("--from must be today or up to %d days after it (venue-local today is %s)", maxSavedFromAhead, todayLocal.Format(dayLayout))
 	}
 
 	main, err := s.ensureVenue(mainVenue)
@@ -61,15 +57,11 @@ func (v *savedShows) apply(s *seeder) error {
 			artist:    artist,
 		})
 	}
-	ids, err := s.ensureShows(savedShowsScenario, specs)
+	saved, err := s.ensureShows(savedShowsScenario, specs)
 	if err != nil {
 		return err
 	}
-	saved := make([]int64, 0, len(specs))
-	for _, spec := range specs {
-		saved = append(saved, ids[spec.key])
-	}
-	if err := s.ensureBookmarks(engagementm.BookmarkEntityShow, engagementm.BookmarkActionSave, saved, saved); err != nil {
+	if err := s.ensureBookmarks(engagementm.BookmarkEntityShow, engagementm.BookmarkActionSave, saved); err != nil {
 		return err
 	}
 	s.printf("saved-shows: venue %d (%s), the test user has saved %d shows: %v\n",

@@ -1024,7 +1024,22 @@ func (s *NotificationFilterService) claimCoalescedAlertRow(
 	channel string,
 	now time.Time,
 ) (bool, error) {
-	res := s.db.Exec(`
+	return ClaimCoalescedAlertRow(s.db, userID, entityType, entityID, bucket, channel, now)
+}
+
+// ClaimCoalescedAlertRow is the one statement that writes a lane's row of a
+// coalesced alert, on db, which may be a caller's transaction. It writes
+// that row and nothing else: no email, no batch stamp.
+func ClaimCoalescedAlertRow(
+	db *gorm.DB,
+	userID uint,
+	entityType string,
+	entityID uint,
+	bucket string,
+	channel string,
+	now time.Time,
+) (bool, error) {
+	res := db.Exec(`
 		INSERT INTO notification_log
 		    (user_id, filter_id, entity_type, entity_id, subject_entity_id, channel, sent_at, alert_bucket)
 		VALUES (?, NULL, ?, ?, NULL, ?, ?, ?::date)

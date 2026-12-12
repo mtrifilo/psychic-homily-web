@@ -189,29 +189,28 @@ func (s *seeder) runJob(j job) error {
 	}
 	s.printCounts("Before:", counts)
 
-	if j.scenario != nil {
-		err = j.scenario.apply(s)
-	} else {
-		err = s.clean(before)
-	}
-	if err != nil {
-		return err
-	}
-
+	// A clean's after-counts are of the ids it deleted, so each in-scope count
+	// of 0 shows exactly those rows went.
 	after := before
 	if j.scenario != nil {
+		if err := j.scenario.apply(s); err != nil {
+			return err
+		}
 		if after, err = s.ownedRows(in); err != nil {
 			return err
 		}
-	}
-	if counts, err = countTables(s.tx, after, s.testUsers()); err != nil {
+	} else if err := s.clean(before); err != nil {
 		return err
 	}
-	label := "After:"
+
 	if s.dryRun {
-		label = "After (unchanged, dry run):"
+		s.printf("After: unchanged, dry run.\n")
+	} else {
+		if counts, err = countTables(s.tx, after, s.testUsers()); err != nil {
+			return err
+		}
+		s.printCounts("After:", counts)
 	}
-	s.printCounts(label, counts)
 	if s.changes == 0 {
 		s.printf("No changes: the %s is already in the state asked for.\n", j.command)
 	} else if s.dryRun {

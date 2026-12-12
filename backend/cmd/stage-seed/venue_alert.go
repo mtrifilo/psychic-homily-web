@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"time"
 
 	engagementm "psychic-homily-backend/internal/models/engagement"
 	notificationm "psychic-homily-backend/internal/models/notification"
+	"psychic-homily-backend/internal/services/notification"
 )
 
 const (
@@ -65,15 +67,11 @@ func (v *venueAlert) apply(s *seeder) error {
 	if shows < 1 || shows > maxAlertShows {
 		return fmt.Errorf("--shows must be 1 to %d", maxAlertShows)
 	}
-	day, err := parseDay(v.day, s.now, s.loc)
+	day, err := s.parseDayWithin("day", v.day, -alertDayWindow, 0)
 	if err != nil {
 		return err
 	}
-	todayLocal := today(s.now, s.loc)
-	if age := daysBetween(day, todayLocal); age < 0 || age > alertDayWindow {
-		return fmt.Errorf("--day must be today or up to %d days before it (venue-local today is %s)", alertDayWindow, todayLocal.Format(dayLayout))
-	}
-	dayText := day.Format(dayLayout)
+	dayText := day.Format(time.DateOnly)
 
 	main, err := s.ensureVenue(mainVenue)
 	if err != nil {
@@ -113,16 +111,12 @@ func (v *venueAlert) apply(s *seeder) error {
 	if v.past {
 		specs = append(specs, showSpec{key: "past", eventDate: venueLocalDay(day, -2, s.loc), venue: main, artist: artists[0]})
 	}
-	ids, err := s.ensureShows(venueAlertScenario, specs)
+	members, err := s.ensureShows(venueAlertScenario, specs)
 	if err != nil {
 		return err
 	}
-	members := make([]int64, 0, len(specs))
-	for _, spec := range specs {
-		members = append(members, ids[spec.key])
-	}
 
-	if err := s.ensureBookmarks(engagementm.BookmarkEntityVenue, engagementm.BookmarkActionFollow, []int64{main}, []int64{main}); err != nil {
+	if err := s.ensureBookmarks(engagementm.BookmarkEntityVenue, engagementm.BookmarkActionFollow, []int64{main}); err != nil {
 		return err
 	}
 	if err := s.ensureAlertBatch(main, dayText, members); err != nil {
@@ -136,11 +130,11 @@ func (v *venueAlert) apply(s *seeder) error {
 	// the main venue. A past show is still listed; only the flush's email
 	// drops it.
 	var listed []string
-	for _, spec := range specs {
+	for i, spec := range specs {
 		// By key, not venue id: in a dry run a new main venue and a new annex
 		// are both id 0.
 		if !spec.cancelled && spec.key != movedKey {
-			listed = append(listed, strconv.FormatInt(ids[spec.key], 10))
+			listed = append(listed, strconv.FormatInt(members[i], 10))
 		}
 	}
 	s.printf("venue-alert: venue %d (%s), alert day %s, %d batch members; the inbox row and /venues/%d/shows/announced?day=%s should list %d: %v\n",
@@ -245,10 +239,17 @@ func (s *seeder) ensureVenueAlertRow(venue int64, day string) error {
 	if found {
 		return nil
 	}
-	return s.exec(fmt.Sprintf("add the test user's in-app alert for venue %d on %s", venue, day),
-		`INSERT INTO notification_log
-		    (user_id, filter_id, entity_type, entity_id, subject_entity_id, channel, sent_at, alert_bucket)
-		 VALUES (?, NULL, ?, ?, NULL, ?, NOW(), ?::date)
-		 ON CONFLICT DO NOTHING`,
-		s.user.ID, venueAlertType, venue, notificationm.NotificationChannelInApp, day)
+	s.change(fmt.Sprintf("add the test user's in-app alert for venue %d on %s", venue, day))
+	if s.dryRun {
+		return nil
+	}
+	claimed, err := notification.ClaimCoalescedAlertRow(s.tx, s.user.ID, venueAlertType, uint(venue), day,
+		notificationm.NotificationChannelInApp, time.Now().UTC())
+	if err != nil {
+		return fmt.Errorf("add the test user's alert for venue %d: %w", venue, err)
+	}
+	if !claimed {
+		return fmt.Errorf("the test user's alert for venue %d on %s appeared during the run", venue, day)
+	}
+	return nil
 }
