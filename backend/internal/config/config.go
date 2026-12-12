@@ -607,10 +607,14 @@ var placeholderSecrets = []string{
 	"your-super-secret-jwt-key-32-chars-minimum",
 }
 
+// MinInternalSecretLength is the shortest secret this backend accepts for a
+// credential that authenticates a call between its own services.
+const MinInternalSecretLength = 32
+
 // minInternalAPISecretLength is the minimum length required for INTERNAL_API_SECRET
 // in deployed environments. It guards the admin-bypass path on the artist
 // Bandcamp/Spotify mutation endpoints against weak or unset secrets.
-const minInternalAPISecretLength = 32
+const minInternalAPISecretLength = MinInternalSecretLength
 
 // Validate checks that security-critical secrets are not placeholder defaults.
 // Skips validation only for explicit "development" environment or local database URLs.
