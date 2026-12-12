@@ -73,6 +73,7 @@ Set these in **Project Settings → Environment Variables**:
 | `NEXT_PUBLIC_OAUTH_BACKEND_URL` | Optional. `https://api.psychichomily.com` |
 | `ANTHROPIC_API_KEY` | Your API key |
 | `INTERNAL_API_SECRET` | Generate a secure secret (>=32 chars) |
+| `PAGE_REFRESH_SECRET` | Optional. A separate secret (>=32 chars, `openssl rand -hex 32`) that authorizes `POST /api/internal/revalidate` and nothing else. Server-only, never `NEXT_PUBLIC_`. |
 | `SERVER_READ_SECRET` | The Railway backend's current secret as ONE value (>=32 chars, `openssl rand -hex 32`); while the backend holds `new,old`, this holds `new` only. Server-only, never `NEXT_PUBLIC_`. Redeploy after changing it. |
 
 `NEXT_PUBLIC_OAUTH_BACKEND_URL` is the origin the Google sign-in button
@@ -92,6 +93,12 @@ backend, so it does not have to match the backend's copy (sharing one value
 across all three is simply the easiest way to keep them in step). If it is
 unset the endpoint answers 401 to every caller and ingested changes stay cached
 until their revalidate window expires.
+
+`PAGE_REFRESH_SECRET` is a second value the same endpoint accepts, in the same
+`x-internal-secret` header. It authorizes page refreshes only: the Go backend's
+admin bypass never accepts it, so it is the value to give an automated sender
+instead of `INTERNAL_API_SECRET`. Either variable alone is enough; the endpoint
+rejects every caller only when both are unset.
 
 `SERVER_READ_SECRET` is sent as `X-Server-Read-Secret` on the server-side
 reads the frontend makes to the Go backend from page renders, the `proxy.ts`
@@ -120,6 +127,7 @@ rate-limit lines.
 | `NEXT_PUBLIC_OAUTH_BACKEND_URL` | Optional, as above. Same value as `NEXT_PUBLIC_API_URL` |
 | `ANTHROPIC_API_KEY` | Your API key |
 | `INTERNAL_API_SECRET` | Same or different secret, but it must be SET, and `ph` must export the matching value when targeting this deployment |
+| `PAGE_REFRESH_SECRET` | Optional, as above |
 | `SERVER_READ_SECRET` | The stage backend's current secret as ONE value (never the `new,old` pair); without it the exemption is off and server renders share the anonymous public-read buckets. Redeploy after changing it. |
 
 ### 4. Custom Domains (Vercel Dashboard)
