@@ -117,9 +117,10 @@ bash "$WT/scripts/accounts-snapshot.sh" --production --out "$OUT"
 ```
 
 - **A production read happens only on the owner's word, in the session that holds it.** Ask first, every read. Dispatched agents never run it with `--production`; they test with `--database-url-env NAME` against a local database they started.
-- `--production` reads the `DATABASE_PUBLIC_URL` of the `Postgres` service in Railway's `production` environment, so run it from a directory the Railway CLI is linked from, and check the target line it prints to stderr (project, environment, host and port) before reading the doc. It refuses a Railway answer that names another environment.
+- `--production` reads the `DATABASE_PUBLIC_URL` of the `Postgres` service in Railway's `production` environment, so run it from a directory the Railway CLI is linked from, and check the target line it prints to stderr (project, environment, host, port and sslmode) before reading the doc. It refuses a Railway answer that names another environment, but it cannot tell one Railway project from another: if the project named is not this site's, discard the doc. The project is also written in the doc's Target line.
 - The script header states its guarantees (read-only session, fixed SELECTs, no personal value selected, nothing secret printed). Never add a query by hand alongside it; change the script and its self-test instead.
 - It writes `accounts-snapshot-<YYYY-MM-DD>.md` (UTC date of the read) and never overwrites one, so a second read the same day goes to another `--out` directory or waits a day.
+- Every count is of rows that exist at the read: a deleted account is purged with its marks once its recovery window ends, and an unsaved or unfollowed mark is removed. A past month can therefore shrink between reads. Compare past months as survivors and read change from the newest months; the doc says the same.
 - Read: totals (non-admin, not deleted, verified, plus-addressed), accounts created per month, the 50 newest accounts with their show saves, follows, other marks and days with a mark, marks per month by action and entity type, and accounts with any mark per month. The admin table is scale only; never quote it as growth.
 
 ## 6. Write the record and move the memory

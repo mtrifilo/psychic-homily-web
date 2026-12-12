@@ -5,16 +5,20 @@
 # date first on PATH. The stubs log their argv (and psql its PG* environment
 # and the SQL it was fed), and psql answers each \o section with a fixture
 # TSV. Asserts: the refusals (no target, both targets, a value where a NAME
-# belongs, an unset or empty variable, malformed URLs, a missing binary, an
-# existing doc); that --production asks Railway for exactly the production
-# environment and the Postgres service, and refuses another environment; that
-# the URL, user and password (percent-encoded and decoded) reach no argv, no
-# stdout, no stderr, no stub log and no doc, also under bash -x and when psql
-# fails; that the read-only option, the statement timeout and the connect
-# timeout reach psql while a caller's PG* settings do not; that a psql failure
-# leaves no doc and a doc that appears during the read is not replaced; the
-# rendered doc; the default output directory; and that the
-# SQL fed to psql is SELECT statements only, with no personal column.
+# belongs, an unset or empty variable, malformed or non-UTF-8 URLs, a missing
+# binary, an existing doc or a symlink in its place, the default output
+# directory in a linked worktree); that --production asks Railway for exactly
+# the production environment and the Postgres service, refuses another
+# environment, and records the project; that the URL, user and password
+# (percent-encoded and decoded) reach no argv, no stdout, no stderr, no stub
+# log and no doc, also under bash -x, -v and -xv and when psql fails, and the
+# host reaches no argv; that the read-only option, the statement timeout, the
+# connect timeout and the TSV flags reach psql, and of a caller's PG* settings
+# only the TLS ones do; the sslmode precedence; that a psql failure leaves no
+# doc and a doc that appears during the read is not replaced; the rendered
+# doc; the default output directory; and that the SQL fed to psql is SELECT
+# statements only, names only allowlisted identifiers, and filters admin
+# accounts as each section requires.
 #
 # Runs in CI (Migration Lint) and locally:
 #   bash scripts/accounts-snapshot_test.sh
@@ -101,7 +105,7 @@ STUB
 chmod +x "$STUB_BIN/date" "$STUB_BIN/railway" "$STUB_BIN/psql"
 
 tsv() { printf '%s\n' "$@" | tr '~' '\t'; }
-tsv 'all_rows~admin~non_admin~non_admin_not_deleted~non_admin_not_deleted_verified~non_admin_plus_address' \
+tsv 'all_rows~admin~non_admin~non_admin_not_deleted~non_admin_verified~non_admin_plus_address' \
   '57~4~53~51~40~3' >"$FIXTURES/totals.tsv"
 tsv 'month~created~verified~deleted' '2026-10~20~15~1' '2026-11~33~27~1' >"$FIXTURES/created_per_month.tsv"
 tsv 'id~created~verified~active~deleted~show_saves~follows~other_marks~days_with_a_mark~first_mark~last_mark' \
@@ -113,9 +117,11 @@ tsv 'month~accounts_with_a_mark~marks' '2026-11~2~8' >"$FIXTURES/active_per_mont
 # A header with no rows: no admin marks.
 tsv 'action~marks~last_mark' >"$FIXTURES/admin_marks.tsv"
 
+# Railway's URL carries no sslmode, so production's default applies.
+PROD_URL="postgres://${USER_ENCODED}:${PASSWORD_ENCODED}@${DB_HOST}:6543/fixture_db"
 RAILWAY_JSON="$TMP/railway.json"
 printf '{"DATABASE_PUBLIC_URL":"%s","RAILWAY_ENVIRONMENT_NAME":"production","RAILWAY_PROJECT_NAME":"fixture-project","PGPASSWORD":"x"}\n' \
-  "$GOOD_URL" >"$RAILWAY_JSON"
+  "$PROD_URL" >"$RAILWAY_JSON"
 
 export STUB_FIXTURES="$FIXTURES" STUB_READ_DATE="$READ_DATE" STUB_RAILWAY_JSON="$RAILWAY_JSON"
 
@@ -138,11 +144,13 @@ without() {
 # --- Harness ---------------------------------------------------------------------
 
 # run [args...]: a fresh log directory, then the script with the stubs first on
-# PATH; sets STATUS, STDOUT, STDERR. RUN_PATH and RUN_SHELL_FLAGS override.
+# PATH; sets STATUS, STDOUT, STDERR. RUN_PATH and RUN_SHELL_FLAGS override;
+# RUN_ENV is one NAME=value for variables bash will not take as a prefix
+# (SHELLOPTS is read-only inside bash).
 run() {
   STUB_LOG_DIR="$(mktemp -d "$TMP/log.XXXXXX")"
   export STUB_LOG_DIR
-  PATH="${RUN_PATH:-$STUB_BIN:$PATH}" "$BASH" ${RUN_SHELL_FLAGS:+"$RUN_SHELL_FLAGS"} "$UNDER_TEST" "$@" \
+  PATH="${RUN_PATH:-$STUB_BIN:$PATH}" env ${RUN_ENV:+"$RUN_ENV"} "$BASH" ${RUN_SHELL_FLAGS:+"$RUN_SHELL_FLAGS"} "$UNDER_TEST" "$@" \
     >"$TMP/stdout" 2>"$TMP/stderr"
   STATUS=$?
   STDOUT="$(<"$TMP/stdout")"
@@ -176,6 +184,14 @@ expect_no_secret() {
     for secret in "${SECRETS[@]}"; do
       if grep -Fq -- "$secret" "$file"; then fail "$(basename "$file") contains '$secret'"; fi
     done
+  done
+}
+
+# The host is printed to stderr by design, but never passed as an argument.
+expect_no_host_in_argv() {
+  local file
+  for file in "$STUB_LOG_DIR/psql.argv" "$STUB_LOG_DIR/railway.argv"; do
+    if [ -e "$file" ] && grep -Fq -- "$DB_HOST" "$file"; then fail "$(basename "$file") names the host"; fi
   done
 }
 
@@ -296,11 +312,14 @@ expect_line "$STUB_LOG_DIR/psql.env" "PGAPPNAME=accounts-snapshot"
 expect_line "$STUB_LOG_DIR/psql.env" "$EXPECTED_PGOPTIONS"
 if grep -q '^PGSERVICE=' "$STUB_LOG_DIR/psql.env"; then fail "the caller's PGSERVICE reached psql"; fi
 if grep -q '^FIXTURE_DB_URL=' "$STUB_LOG_DIR/psql.env"; then fail "the URL variable reached psql's environment"; fi
-for flag in -X -q -A -f - ON_ERROR_STOP=1 --single-transaction; do
+# -F tab and footer=off make each result a bare TSV; without them a real psql
+# adds a "(N rows)" line the renderer would count as an account.
+for flag in -X -q -A -F $'\t' -P footer=off -f - ON_ERROR_STOP=1 --single-transaction; do
   grep -Fxq -- "$flag" "$STUB_LOG_DIR/psql.argv" || fail "psql argv lacks $flag"
 done
+expect_no_host_in_argv
 expect_no_secret_anywhere "$DOC"
-expect_stderr "target: the database in \$FIXTURE_DB_URL, host $DB_HOST port 6543"
+expect_stderr "target: the database in \$FIXTURE_DB_URL, host $DB_HOST port 6543, sslmode disable"
 if grep -Fq "$DB_HOST" "$DOC"; then fail "the doc names the host"; fi
 if [ -n "$(find "$OUT" -name '.accounts-snapshot.*')" ]; then fail "a staging file was left in the output directory"; fi
 
@@ -315,7 +334,7 @@ for heading in "## 1. Totals" "## 2. Non-admin accounts created per month" \
   "## 6. Admin accounts' marks by action (scale only)"; do
   expect_line "$DOC" "$heading"
 done
-expect_line "$DOC" "| all_rows | admin | non_admin | non_admin_not_deleted | non_admin_not_deleted_verified | non_admin_plus_address |"
+expect_line "$DOC" "| all_rows | admin | non_admin | non_admin_not_deleted | non_admin_verified | non_admin_plus_address |"
 expect_line "$DOC" "| ---: | ---: | ---: | ---: | ---: | ---: |"
 expect_line "$DOC" "| 57 | 4 | 53 | 51 | 40 | 3 |"
 expect_line "$DOC" "| month | created | verified | deleted |"
@@ -325,6 +344,7 @@ expect_line "$DOC" "| ---: | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
 expect_line "$DOC" "| 903 | 2026-11-29 | yes | yes | no | 4 | 2 | 1 | 3 | 2026-11-29 | 2026-11-30 |"
 expect_line "$DOC" "| 902 | 2026-11-28 | no | yes | no | 0 | 0 | 0 | 0 |  |  |"
 expect_line "$DOC" "50 non-admin account(s) are not listed."
+grep -Fq -- "- **Every count is of rows that exist at the read.**" "$DOC" || fail "the doc lacks the surviving-rows note"
 expect_line "$DOC" "| 2026-11 | save | show | 5 | 2 |"
 expect_line "$DOC" "| 2026-11 | 2 | 8 |"
 expect_line "$DOC" "| action | marks | last_mark |"
@@ -380,12 +400,30 @@ select from where and or not is null as filter distinct group by order desc limi
 join left on case when then else end in count min max to_char date_trunc date
 users user_bookmarks u b
 id user_id created_at is_admin deleted_at email_verified is_active action entity_type
-all_rows admin non_admin non_admin_not_deleted non_admin_not_deleted_verified
+all_rows admin non_admin non_admin_not_deleted non_admin_verified
 non_admin_plus_address month created verified deleted active show_saves follows
 other_marks days_with_a_mark first_mark last_mark marks accounts accounts_with_a_mark
 """.split())
 for word in sorted(set(re.findall(r"[a-z_][a-z0-9_]*", code.lower())) - allowed):
     problems.append("the SQL names %s, which is not on the allowlist" % word)
+# Admin accounts: each \o file's statement must filter as its section says.
+# totals splits admin and non-admin in its FILTERs, so every non-admin column
+# carries NOT is_admin; the next four exclude admins in a WHERE; the last
+# reads admins only.
+sections = [line.split()[1].rsplit(".", 1)[0] for line in meta]
+rules = {
+    "totals": lambda st: len(re.findall(r"FILTER \(WHERE NOT is_admin\b", st)) == 4,
+    "created_per_month": lambda st: re.search(r"\bWHERE NOT is_admin\b", st),
+    "recent_accounts": lambda st: re.search(r"\bWHERE NOT is_admin\b", st),
+    "marks_per_month": lambda st: re.search(r"\bWHERE NOT u\.is_admin\b", st),
+    "active_per_month": lambda st: re.search(r"\bWHERE NOT u\.is_admin\b", st),
+    "admin_marks": lambda st: re.search(r"\bWHERE u\.is_admin\b", st) and "NOT u.is_admin" not in st,
+}
+if sorted(sections) != sorted(rules):
+    problems.append("the sections are %r" % sections)
+for section, statement in zip(sections, statements):
+    if section in rules and not rules[section](statement):
+        problems.append("%s does not filter admin accounts as it should" % section)
 for problem in problems:
     print("  " + problem)
 sys.exit(1 if problems else 0)
@@ -411,17 +449,44 @@ CASE="a doc that appears during the read is not replaced"
 RACE_DOC="$TMP/race-out/accounts-snapshot-${READ_DATE}.md"
 STUB_PSQL_CREATE="$RACE_DOC" run --database-url-env FIXTURE_DB_URL --out "$TMP/race-out"
 expect_status 1
-expect_stderr "could not create $RACE_DOC (it may have appeared during the run); nothing was overwritten"
+expect_stderr "could not create $RACE_DOC ("
+expect_stderr "if it appeared during the run, it was not overwritten"
 [ "$(cat "$RACE_DOC")" = "written by another run" ] || fail "the doc that appeared during the run was replaced"
 if [ -n "$(find "$TMP/race-out" -name '.accounts-snapshot.*')" ]; then fail "a staging file was left behind"; fi
 
-CASE="nothing secret is printed under bash -x"
-RUN_SHELL_FLAGS=-x run --database-url-env FIXTURE_DB_URL --out "$TMP/trace-out"
+# Both a trace (-x) and an echo of each line run (-v) are checked, on a read
+# that succeeds, one where psql fails, and a production read.
+for flags in -x -v -xv; do
+  CASE="nothing secret is printed under bash $flags"
+  RUN_SHELL_FLAGS=$flags run --database-url-env FIXTURE_DB_URL --out "$TMP/trace$flags-out"
+  expect_status 0
+  expect_no_secret_anywhere "$TMP/trace$flags-out/accounts-snapshot-${READ_DATE}.md"
+  RUN_SHELL_FLAGS=$flags STUB_PSQL_FAIL=1 run --database-url-env FIXTURE_DB_URL --out "$TMP/trace$flags-fail-out"
+  expect_status 1
+  expect_no_secret_anywhere
+  RUN_SHELL_FLAGS=$flags run --production --out "$TMP/trace$flags-prod-out"
+  expect_status 0
+  expect_no_secret_anywhere
+done
+CASE="nothing secret is printed with SHELLOPTS=xtrace:verbose"
+RUN_ENV=SHELLOPTS=xtrace:verbose run --database-url-env FIXTURE_DB_URL --out "$TMP/shellopts-out"
 expect_status 0
-expect_no_secret_anywhere "$TMP/trace-out/accounts-snapshot-${READ_DATE}.md"
-RUN_SHELL_FLAGS=-x STUB_PSQL_FAIL=1 run --database-url-env FIXTURE_DB_URL --out "$TMP/trace-fail-out"
-expect_status 1
 expect_no_secret_anywhere
+
+CASE="a doc path that is a dangling symlink is refused before reading"
+mkdir -p "$TMP/link-out"
+ln -s "$TMP/nowhere" "$TMP/link-out/accounts-snapshot-${READ_DATE}.md"
+run --database-url-env FIXTURE_DB_URL --out "$TMP/link-out"
+expect_status 1
+expect_stderr "already exists; records are never overwritten"
+expect_no_psql
+
+CASE="a URL that is not UTF-8 is refused without a traceback"
+BAD_DB_URL="$(printf 'postgres://u:p\351x@%s/fixture_db' "$DB_HOST")" run --database-url-env BAD_DB_URL --out "$TMP/utf8-out"
+expect_status 1
+expect_stderr "the URL in \$BAD_DB_URL is not valid UTF-8"
+if printf '%s' "$STDERR" | grep -q 'Traceback'; then fail "a Python traceback was printed"; fi
+expect_no_psql
 
 # --- Production -------------------------------------------------------------------------------
 
@@ -433,10 +498,36 @@ expect_status 0
 expect_line "$STUB_LOG_DIR/psql.env" "PGPASSWORD=$PASSWORD_DECODED"
 expect_line "$STUB_LOG_DIR/psql.env" "PGHOST=$DB_HOST"
 expect_line "$STUB_LOG_DIR/psql.env" "$EXPECTED_PGOPTIONS"
-expect_stderr "target: production (Railway project fixture-project, environment production, service Postgres), host $DB_HOST port 6543"
-expect_line "$TMP/prod-out/accounts-snapshot-${READ_DATE}.md" '- Target: production (Railway environment `production`, service `Postgres`)'
+expect_line "$STUB_LOG_DIR/psql.env" "PGSSLMODE=require"
+expect_stderr "target: production (Railway project fixture-project, environment production, service Postgres), host $DB_HOST port 6543, sslmode require"
+expect_line "$TMP/prod-out/accounts-snapshot-${READ_DATE}.md" '- Target: production (Railway project `fixture-project`, environment `production`, service `Postgres`)'
 expect_no_secret_anywhere "$TMP/prod-out/accounts-snapshot-${READ_DATE}.md"
-if grep -q 'TARGET_RAILWAY_PROJECT' "$STUB_LOG_DIR/psql.env"; then fail "a helper variable reached psql"; fi
+expect_no_host_in_argv
+if grep -q '^CONN_\|^RAILWAY_PROJECT=' "$STUB_LOG_DIR/psql.env"; then fail "a helper variable reached psql"; fi
+
+CASE="the caller's TLS settings reach psql and win over production's default; other PG* settings do not"
+PGSSLMODE=verify-full PGCHANNELBINDING=require PGSERVICE=fixture-service run --production --out "$TMP/prod-tls-out"
+expect_status 0
+expect_line "$STUB_LOG_DIR/psql.env" "PGSSLMODE=verify-full"
+expect_line "$STUB_LOG_DIR/psql.env" "PGCHANNELBINDING=require"
+if grep -q '^PGSERVICE=' "$STUB_LOG_DIR/psql.env"; then fail "the caller's PGSERVICE reached psql"; fi
+
+CASE="an sslmode in the URL wins over the caller's"
+PGSSLMODE=verify-full run --database-url-env FIXTURE_DB_URL --out "$TMP/url-tls-out"
+expect_status 0
+expect_line "$STUB_LOG_DIR/psql.env" "PGSSLMODE=disable"
+
+CASE="a URL without sslmode read through --database-url-env keeps libpq's default"
+NO_SSL_URL="$PROD_URL" run --database-url-env NO_SSL_URL --out "$TMP/no-ssl-out"
+expect_status 0
+if grep -q '^PGSSLMODE=' "$STUB_LOG_DIR/psql.env"; then fail "an sslmode was set"; fi
+
+CASE="a Railway answer without a project name is read and labelled so"
+printf '{"DATABASE_PUBLIC_URL":"%s","RAILWAY_ENVIRONMENT_NAME":"production"}\n' "$PROD_URL" >"$TMP/no-project.json"
+STUB_RAILWAY_JSON="$TMP/no-project.json" run --production --out "$TMP/prod-no-project-out"
+expect_status 0
+expect_line "$TMP/prod-no-project-out/accounts-snapshot-${READ_DATE}.md" '- Target: production (Railway project `(not reported)`, environment `production`, service `Postgres`)'
+
 
 CASE="--production refuses a Railway answer for another environment"
 printf '{"DATABASE_PUBLIC_URL":"%s","RAILWAY_ENVIRONMENT_NAME":"stage"}\n' "$GOOD_URL" >"$TMP/stage.json"
@@ -482,6 +573,13 @@ git -C "$REPO_FIXTURE" init -q
 (cd "$REPO_FIXTURE/sub" && run --database-url-env FIXTURE_DB_URL)
 [ -f "$REPO_FIXTURE/docs/research/accounts-snapshot-${READ_DATE}.md" ] \
   || fail "expected the doc under <repo>/docs/research; stderr: $(cat "$TMP/stderr")"
+
+CASE="without --out in a linked worktree the run is refused"
+git -C "$REPO_FIXTURE" -c user.name=fixture -c user.email=fixture@example.invalid commit -q --allow-empty -m fixture
+git -C "$REPO_FIXTURE" worktree add -q "$TMP/a-worktree" 2>/dev/null || fail "could not create the fixture worktree"
+(cd "$TMP/a-worktree" && run --database-url-env FIXTURE_DB_URL)
+grep -Fq "is a linked worktree" "$TMP/stderr" || fail "expected a refusal in a linked worktree: $(cat "$TMP/stderr")"
+[ ! -e "$TMP/a-worktree/docs" ] || fail "the refused run wrote into the worktree"
 
 CASE="without --out outside a git checkout the run is refused"
 mkdir -p "$TMP/not-a-repo"

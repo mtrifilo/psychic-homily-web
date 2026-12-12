@@ -10,7 +10,9 @@
 # cannot answer the accounts half: they count every users and user_bookmarks
 # row, admin accounts included, and admin accounts hold almost all saves. This
 # script runs one fixed set of SELECTs that leave admin accounts out, so two
-# reads a month apart ask the same questions.
+# reads a month apart ask the same questions. The answers count the rows that
+# exist at the read: purged accounts and removed marks drop out of the months
+# they belonged to, and the doc says so.
 #
 # Usage:
 #   scripts/accounts-snapshot.sh --production [--out DIR]
@@ -19,17 +21,22 @@
 #   --production            Read production's Postgres. The URL comes from
 #                           `railway variables --json -s Postgres -e production`
 #                           (key DATABASE_PUBLIC_URL), so run it from a directory
-#                           linked to the Railway project. A production read
-#                           happens only on the owner's word, in the session
-#                           that holds it; dispatched agents never pass this.
+#                           linked to the Railway project. Railway must report
+#                           the production environment; the project it reports
+#                           is printed and written to the doc. The session is
+#                           encrypted (sslmode=require) unless the URL or the
+#                           caller's PGSSLMODE says otherwise. A production
+#                           read happens only on the owner's word, in the
+#                           session that holds it; dispatched agents never
+#                           pass this.
 #   --database-url-env NAME Read the database whose postgres:// URL is in the
 #                           environment variable NAME (only the name is given,
 #                           so the URL never reaches argv).
 #   --out DIR               Directory for accounts-snapshot-<YYYY-MM-DD>.md.
 #                           Default: docs/research relative to the repo root.
-#                           docs/ is gitignored and absent from fresh worktrees,
-#                           so pass --out explicitly anywhere but the main
-#                           checkout.
+#                           docs/ is gitignored and removed with a worktree, so
+#                           the default is refused in a linked worktree; pass
+#                           --out there.
 #
 # Exactly one target is required; there is no default target.
 #
@@ -38,10 +45,11 @@
 #     default_transaction_read_only=on and a 20 second statement timeout, and
 #     every query is a SELECT, run in one read-only repeatable-read transaction
 #     so the tables agree with each other.
-#   - The URL is parsed into PGHOST, PGPORT, PGUSER, PGPASSWORD and PGDATABASE
-#     in the environment; no URL, user or password is passed as an argument,
-#     printed, or written to the doc. Only the host and port are printed (to
-#     stderr), and the doc names the kind of target, never the host.
+#   - The URL is parsed into PGHOST, PGPORT, PGUSER, PGPASSWORD and PGDATABASE,
+#     exported only to psql; no URL, user or password is passed as an argument,
+#     printed (also under bash -x or -v), or written to the doc. Only the host
+#     and port are printed (to stderr), and the doc names the kind of target,
+#     never the host. Of the caller's PG* variables only the TLS ones are kept.
 #   - No personal column is selected. Email appears only inside a count of
 #     plus-addressed accounts.
 #   - The doc's name carries the UTC date of the read. An existing doc is never
@@ -51,14 +59,23 @@
 #
 # Requires: bash, python3, psql; railway for --production.
 
-# A trace would print the credential as it is exported, so tracing is off
-# whatever the caller passed (bash -x, SHELLOPTS).
-set +x
+# A trace (xtrace) or an echo of each line run (verbose) could print the
+# credential, so both are off whatever the caller passed (bash -x, bash -v,
+# SHELLOPTS).
+set +xv
 set -euo pipefail
 
 RAILWAY_SERVICE="Postgres"
 RAILWAY_ENVIRONMENT="production"
 RAILWAY_URL_KEY="DATABASE_PUBLIC_URL"
+
+# Libpq settings a caller may set to harden the connection's TLS. Every other
+# PG* variable is cleared, so nothing else from the caller's environment can
+# change the target or the session.
+TLS_PASSTHROUGH=(PGSSLMODE PGCHANNELBINDING PGREQUIREAUTH PGSSLROOTCERT PGSSLMINPROTOCOLVERSION)
+# The production URL reaches a public proxy, so the session must be encrypted
+# unless the URL or the caller says otherwise.
+PRODUCTION_DEFAULT_SSLMODE="require"
 
 # Startup options for the session. The backslash keeps the space inside the
 # isolation level's value (libpq's PGOPTIONS escaping). TimeZone=UTC makes every
@@ -67,7 +84,7 @@ STATEMENT_TIMEOUT=20s
 SESSION_OPTIONS="-c default_transaction_read_only=on -c statement_timeout=$STATEMENT_TIMEOUT -c TimeZone=UTC -c default_transaction_isolation=repeatable\\ read"
 CONNECT_TIMEOUT_SECONDS=10
 
-# Section files in render order; each name is also the stem of its TSV.
+# The queries psql runs, in feed order; each name is also the stem of its TSV.
 SECTIONS=(totals created_per_month recent_accounts marks_per_month active_per_month admin_marks)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -166,6 +183,10 @@ done
 if [ -z "$OUT_DIR" ]; then
   REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" \
     || die "not inside a git checkout, so there is no default output directory; pass --out DIR"
+  # A linked worktree's gitignored docs/ is deleted with the worktree, and the
+  # record with it.
+  [ -d "$REPO_ROOT/.git" ] \
+    || die "$REPO_ROOT is a linked worktree, whose docs/ is removed with it; pass --out DIR (the main checkout's docs/research)"
   OUT_DIR="$REPO_ROOT/docs/research"
 fi
 while [ "${OUT_DIR}" != "${OUT_DIR%/}" ] && [ -n "${OUT_DIR%/}" ]; do
@@ -178,7 +199,9 @@ READ_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 READ_DATE="${READ_AT%%T*}"
 DOC_NAME="accounts-snapshot-${READ_DATE}.md"
 DOC_PATH="$OUT_DIR/$DOC_NAME"
-[ -e "$DOC_PATH" ] && die "$DOC_PATH already exists; records are never overwritten, so read that one or move it aside"
+if [ -e "$DOC_PATH" ] || [ -L "$DOC_PATH" ]; then
+  die "$DOC_PATH already exists; records are never overwritten, so read that one or move it aside"
+fi
 mkdir -p "$OUT_DIR" || die "could not create the output directory $OUT_DIR"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/accounts-snapshot.XXXXXX")" || die "could not create a temporary directory"
@@ -189,18 +212,28 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Settled before the credential is read, so git (and any hook it runs) never
+# sees it.
+script_version="$(git -C "$SCRIPT_DIR" rev-parse --short HEAD 2>/dev/null || true)"
+if [ -z "$script_version" ]; then
+  script_version="unknown commit"
+elif [ -n "$(git -C "$SCRIPT_DIR" status --porcelain -- accounts-snapshot.sh 2>/dev/null)" ]; then
+  script_version="$script_version, with local changes"
+fi
+
 # --- Connection settings -------------------------------------------------------
 
-# Reads one postgres:// URL and prints shell-quoted assignments: `export PG...`
-# for the session, and TARGET_RAILWAY_PROJECT (not exported) in railway mode. Mode
-# `env NAME` reads the URL from that environment variable; mode
+# Reads one postgres:// URL and prints NUL-terminated name and value pairs
+# (PGHOST, PGPORT, PGUSER, PGDATABASE, and PGPASSWORD, PGSSLMODE and
+# RAILWAY_PROJECT when present), then the pair END ok. Nothing it prints is
+# run as shell code. Mode `env NAME` reads the URL from that environment
+# variable; mode
 # `railway ENVIRONMENT KEY` reads `railway variables --json` from stdin, refuses
 # any environment but ENVIRONMENT, and takes the URL from KEY. The URL arrives
 # through the environment or stdin, never argv, and no message quotes it or any
 # part of it but the host.
-# shellcheck disable=SC2016
 PARSE_URL='
-import json, os, re, shlex, sys
+import json, os, re, sys
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 def fail(message):
@@ -234,8 +267,14 @@ else:
     if not isinstance(url, str) or not url:
         fail("railway variables carry no %s" % key)
     project = data.get("RAILWAY_PROJECT_NAME")
-    out["TARGET_RAILWAY_PROJECT"] = printable(project) if isinstance(project, str) and project else "(not reported)"
+    out["RAILWAY_PROJECT"] = printable(project) if isinstance(project, str) and project else "(not reported)"
 
+if not isinstance(url, str):
+    fail(where + " is not a string")
+try:
+    url.encode("utf-8")
+except UnicodeEncodeError:
+    fail(where + " is not valid UTF-8")
 if any(ord(c) < 0x21 or ord(c) == 0x7F for c in url):
     fail(where + " holds whitespace or a control character")
 try:
@@ -292,40 +331,64 @@ if password:
     out["PGPASSWORD"] = password
 if sslmode:
     out["PGSSLMODE"] = sslmode
+out["END"] = "ok"
 for name, value in out.items():
-    print("%s%s=%s" % ("export " if name.startswith("PG") else "", name, shlex.quote(value)))
+    sys.stdout.buffer.write(name.encode() + b"\0" + value.encode("utf-8") + b"\0")
 '
 
+# parse_url_from <mode> <args...>: runs the parser and stores each pair as
+# CONN_<name>, a shell variable that is not exported. Fails unless the parser
+# finished (the END pair), so a parser that died midway is not half-applied.
+parse_url_from() {
+  local name value finished=0
+  while IFS= read -r -d '' name && IFS= read -r -d '' value; do
+    case "$name" in
+      END) finished=1 ;;
+      PGHOST | PGPORT | PGUSER | PGPASSWORD | PGDATABASE | PGSSLMODE | RAILWAY_PROJECT)
+        printf -v "CONN_$name" '%s' "$value"
+        ;;
+      *) die "internal: the URL parser printed an unexpected setting" ;;
+    esac
+  done
+  [ "$finished" -eq 1 ] || exit 1
+}
+
+CONN_PGPASSWORD=""
+CONN_PGSSLMODE=""
+CONN_RAILWAY_PROJECT=""
 if [ "$PRODUCTION" -eq 1 ]; then
   # Railway's own stderr is not shown: it is not ours to vouch for.
   railway_json="$(railway variables --json -s "$RAILWAY_SERVICE" -e "$RAILWAY_ENVIRONMENT" 2>/dev/null)" \
     || die "railway variables failed for service $RAILWAY_SERVICE in $RAILWAY_ENVIRONMENT; check 'railway whoami' and that this directory is linked to the project ('railway status')"
-  settings="$(printf '%s' "$railway_json" | python3 -I -c "$PARSE_URL" railway "$RAILWAY_ENVIRONMENT" "$RAILWAY_URL_KEY")" \
-    || exit 1
+  parse_url_from < <(printf '%s' "$railway_json" | python3 -I -c "$PARSE_URL" railway "$RAILWAY_ENVIRONMENT" "$RAILWAY_URL_KEY")
   unset railway_json
 else
   [ -n "${!URL_ENV_NAME:-}" ] || die "the environment variable $URL_ENV_NAME is unset or empty"
-  settings="$(python3 -I -c "$PARSE_URL" env "$URL_ENV_NAME")" || exit 1
-  # psql needs only the PG* settings below, so the URL does not follow it.
+  parse_url_from < <(python3 -I -c "$PARSE_URL" env "$URL_ENV_NAME")
+  # psql needs only the settings above, so the URL does not follow it.
   unset -v "$URL_ENV_NAME"
 fi
 
-# A caller's PGSERVICE, PGOPTIONS or similar would change the target or the
-# session, so the session sees only the settings parsed above and set here.
+# The caller's TLS settings are kept, every other PG* variable is cleared.
 while IFS= read -r name; do
-  unset -v "$name"
+  case " ${TLS_PASSTHROUGH[*]} " in
+    *" $name "*) ;;
+    *) unset -v "$name" ;;
+  esac
 done < <(compgen -e | grep '^PG' || true)
-eval "$settings"
-unset settings
-export PGOPTIONS="$SESSION_OPTIONS"
-export PGCONNECT_TIMEOUT="$CONNECT_TIMEOUT_SECONDS"
-export PGAPPNAME="accounts-snapshot"
+# An sslmode in the URL wins over the caller's; production defaults to an
+# encrypted session.
+if [ -n "$CONN_PGSSLMODE" ]; then
+  export PGSSLMODE="$CONN_PGSSLMODE"
+elif [ -z "${PGSSLMODE:-}" ] && [ "$PRODUCTION" -eq 1 ]; then
+  export PGSSLMODE="$PRODUCTION_DEFAULT_SSLMODE"
+fi
 
 if [ "$PRODUCTION" -eq 1 ]; then
-  note "target: production (Railway project $TARGET_RAILWAY_PROJECT, environment $RAILWAY_ENVIRONMENT, service $RAILWAY_SERVICE), host $PGHOST port $PGPORT"
-  TARGET_LABEL="production (Railway environment \`$RAILWAY_ENVIRONMENT\`, service \`$RAILWAY_SERVICE\`)"
+  note "target: production (Railway project $CONN_RAILWAY_PROJECT, environment $RAILWAY_ENVIRONMENT, service $RAILWAY_SERVICE), host $CONN_PGHOST port $CONN_PGPORT, sslmode ${PGSSLMODE:-prefer}"
+  TARGET_LABEL="production (Railway project \`$CONN_RAILWAY_PROJECT\`, environment \`$RAILWAY_ENVIRONMENT\`, service \`$RAILWAY_SERVICE\`)"
 else
-  note "target: the database in \$$URL_ENV_NAME, host $PGHOST port $PGPORT"
+  note "target: the database in \$$URL_ENV_NAME, host $CONN_PGHOST port $CONN_PGPORT, sslmode ${PGSSLMODE:-prefer}"
   TARGET_LABEL="the database named by the environment variable \`$URL_ENV_NAME\`"
 fi
 
@@ -343,7 +406,7 @@ SELECT count(*) AS all_rows,
        count(*) FILTER (WHERE is_admin) AS admin,
        count(*) FILTER (WHERE NOT is_admin) AS non_admin,
        count(*) FILTER (WHERE NOT is_admin AND deleted_at IS NULL) AS non_admin_not_deleted,
-       count(*) FILTER (WHERE NOT is_admin AND deleted_at IS NULL AND email_verified) AS non_admin_not_deleted_verified,
+       count(*) FILTER (WHERE NOT is_admin AND email_verified) AS non_admin_verified,
        count(*) FILTER (WHERE NOT is_admin AND email LIKE '%+%') AS non_admin_plus_address
 FROM users
 SQL
@@ -446,12 +509,20 @@ sys.stdout.write(text)
 '
 
 note "reading (read-only, ${CONNECT_TIMEOUT_SECONDS}s connect timeout, $STATEMENT_TIMEOUT per statement)"
+# The connection settings are exported only in this subshell, so psql is the
+# one process that receives the credential.
 psql_status=0
-(cd "$WORK" && printf '%s' "$feed" | psql -X -q -A -F $'\t' -P footer=off -v ON_ERROR_STOP=1 --single-transaction -f -) \
-  >"$WORK/psql.log" 2>&1 || psql_status=$?
+(
+  cd "$WORK"
+  export PGHOST="$CONN_PGHOST" PGPORT="$CONN_PGPORT" PGUSER="$CONN_PGUSER" PGDATABASE="$CONN_PGDATABASE"
+  if [ -n "$CONN_PGPASSWORD" ]; then export PGPASSWORD="$CONN_PGPASSWORD"; fi
+  export PGOPTIONS="$SESSION_OPTIONS" PGCONNECT_TIMEOUT="$CONNECT_TIMEOUT_SECONDS" PGAPPNAME="accounts-snapshot"
+  printf '%s' "$feed" | psql -X -q -A -F $'\t' -P footer=off -v ON_ERROR_STOP=1 --single-transaction -f -
+) >"$WORK/psql.log" 2>&1 || psql_status=$?
 if [ "$psql_status" -ne 0 ]; then
   note "psql failed (exit $psql_status); nothing was written. Its output, with the user and password redacted:"
-  python3 -I -c "$REDACT" <"$WORK/psql.log" >&2 || note "(could not redact psql's output, so it is not shown)"
+  PGUSER="$CONN_PGUSER" PGPASSWORD="$CONN_PGPASSWORD" python3 -I -c "$REDACT" <"$WORK/psql.log" >&2 \
+    || note "(could not redact psql's output, so it is not shown)"
   exit 1
 fi
 for section in "${SECTIONS[@]}"; do
@@ -493,13 +564,6 @@ not_listed=$((non_admin - listed))
 # the queries no longer describe the same accounts.
 [ "$not_listed" -ge 0 ] || die "more accounts listed than counted; the queries disagree, so nothing was written"
 
-script_version="$(git -C "$SCRIPT_DIR" rev-parse --short HEAD 2>/dev/null || true)"
-if [ -z "$script_version" ]; then
-  script_version="unknown commit"
-elif [ -n "$(git -C "$SCRIPT_DIR" status --porcelain -- accounts-snapshot.sh 2>/dev/null)" ]; then
-  script_version="$script_version, with local changes"
-fi
-
 STAGE="$(mktemp "$OUT_DIR/.accounts-snapshot.XXXXXX")" || die "could not write to $OUT_DIR"
 {
   printf '# Accounts snapshot %s\n\n' "$READ_DATE"
@@ -507,17 +571,19 @@ STAGE="$(mktemp "$OUT_DIR/.accounts-snapshot.XXXXXX")" || die "could not write t
   printf -- '- Target: %s\n' "$TARGET_LABEL"
   printf -- '- Script: `scripts/accounts-snapshot.sh` (%s)\n' "$script_version"
   printf -- '- All reads ran in one read-only, repeatable-read transaction, so they agree with each other.\n'
-  printf -- '- Admin accounts (`users.is_admin`) are left out of every table but the last. Deleted accounts are included and counted as deleted.\n'
-  printf -- '- A mark is a `user_bookmarks` row (a save, follow or bookmark). Dates and months are UTC.\n'
-  printf -- '- No personal value is selected; `non_admin_plus_address` is a count of addresses holding a `+`.\n\n'
+  printf -- '- Admin accounts (`users.is_admin`) are left out of every table but the last.\n'
+  printf -- '- A mark is a `user_bookmarks` row (a save, follow or bookmark). Dates and months are UTC. Months with no rows are omitted.\n'
+  printf -- '- No personal value is selected.\n'
+  printf -- '- **Every count is of rows that exist at the read.** A deleted account is kept through the account-recovery window, then purged with its marks, and an unsaved or unfollowed mark is removed. So a past month can shrink between reads: compare past months as survivors, and read change from the newest months.\n\n'
 
   printf '## 1. Totals\n\n'
+  printf 'Non-admin columns count deleted accounts still in the recovery window, except `non_admin_not_deleted`. `non_admin_plus_address` counts addresses holding a `+`; those accounts are in every other table too.\n\n'
   render_table totals
   printf '\n## 2. Non-admin accounts created per month\n\n'
-  printf 'Verified and deleted are the current state of the accounts created that month.\n\n'
+  printf 'Created counts the accounts of that month that still exist. Verified and deleted are their current state; deleted means deleted and not yet purged.\n\n'
   render_table created_per_month
   printf '\n## 3. The %s most recently created non-admin accounts\n\n' "$listed"
-  printf 'Show saves are `save` marks on shows; other marks are every mark that is neither a show save nor a follow.\n\n'
+  printf 'Active is `users.is_active`, the account-state flag (false once the account is deleted), not engagement. Show saves are `save` marks on shows; other marks are every mark that is neither a show save nor a follow.\n\n'
   render_table recent_accounts
   printf '\n%s non-admin account(s) are not listed.\n' "$not_listed"
   printf '\n## 4. Non-admin marks per month, by action and entity type\n\n'
@@ -532,8 +598,8 @@ STAGE="$(mktemp "$OUT_DIR/.accounts-snapshot.XXXXXX")" || die "could not write t
 # Publish by hard link: ln refuses an existing destination, so a doc that
 # appeared during the run is never replaced, and the doc appears whole or not
 # at all.
-ln "$STAGE" "$DOC_PATH" 2>/dev/null \
-  || die "could not create $DOC_PATH (it may have appeared during the run); nothing was overwritten"
+ln "$STAGE" "$DOC_PATH" 2>"$WORK/ln.err" \
+  || die "could not create $DOC_PATH ($(<"$WORK/ln.err")); if it appeared during the run, it was not overwritten"
 
 note "wrote $DOC_PATH"
 printf '%s\n' "$DOC_PATH"
