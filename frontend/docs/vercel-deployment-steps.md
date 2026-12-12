@@ -102,9 +102,10 @@ floor the backend applies to `INTERNAL_API_SECRET`; a value from
 never authorizes a caller, and the endpoint reports that once per server
 instance (naming the variable, never the value).
 
-A caller is accepted when its header matches a variable that is set, so either
+A caller is accepted when its header matches a variable that is set and usable
+(a `PAGE_REFRESH_SECRET` under 32 characters counts as unset), so either
 variable alone keeps the endpoint working, and unsetting one does not close it
-while the other is set. Unsetting `INTERNAL_API_SECRET` does lock out `ph`
+while the other is set and usable. Unsetting `INTERNAL_API_SECRET` does lock out `ph`
 unless its `PH_INTERNAL_API_SECRET` is switched to the `PAGE_REFRESH_SECRET`
 value; its ingested changes then stay cached until their revalidate window
 expires. With both unset the endpoint answers 401 to every caller. Adding,

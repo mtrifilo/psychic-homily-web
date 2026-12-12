@@ -87,8 +87,8 @@ export interface RevalidateResult {
 // ---------------------------------------------------------------------------
 
 /**
- * The secrets that authorize a caller, with '' for an unset variable. Either
- * one is enough.
+ * The secrets that authorize a caller, with '' for an unset variable or a
+ * PAGE_REFRESH_SECRET under the floor. Either one is enough.
  *
  * - INTERNAL_API_SECRET: the operator's secret, the one the `ph` CLI sends. The
  *   backend's admin bypass accepts the same value, so it is admin-capable.
