@@ -1,5 +1,23 @@
 import { describe, expect, it } from 'vitest'
-import { buildInvariants, emptyFacts, PRODUCTION_RESOLVER_RULES, roleProblem, type Observations } from './session'
+import {
+  buildInvariants,
+  emptyFacts,
+  isClientNavigationError,
+  PRODUCTION_RESOLVER_RULES,
+  roleProblem,
+  type Observations,
+} from './session'
+
+describe('isClientNavigationError', () => {
+  it('counts a failed navigation payload and nothing the steps did not ask for', () => {
+    expect(isClientNavigationError({ rsc: '1' }, 404)).toBe(true)
+    expect(isClientNavigationError({ rsc: '1' }, 500)).toBe(true)
+    expect(isClientNavigationError({ rsc: '1', 'next-router-prefetch': '1' }, 404)).toBe(false)
+    expect(isClientNavigationError({ rsc: '1' }, 429)).toBe(false)
+    expect(isClientNavigationError({ rsc: '1' }, 200)).toBe(false)
+    expect(isClientNavigationError({}, 404)).toBe(false)
+  })
+})
 
 const healthy: Observations = {
   role: 'user',

@@ -31,7 +31,7 @@ VERCEL_PROTECTION_BYPASS="$(zsh -c 'source ~/.zshrc >/dev/null 2>&1; printf %s "
 zsh -c 'source ~/.zshrc >/dev/null 2>&1; printf %s "$VERCEL_PROTECTION_BYPASS"' | wc -c   # 32; prints only the length
 ```
 
-The examples below leave that prefix out for brevity; every stage command needs it. Do not set `DEBUG=pw:*` or `PWDEBUG`: Playwright's debug logs bypass the driver's redaction, so the driver refuses to start with them.
+The examples below leave that prefix out for brevity; every stage command needs it. The driver removes `DEBUG`, `DEBUG_FILE` and `PWDEBUG` from its environment before Playwright loads (and says so): Playwright's debug logs bypass the driver's redaction and would print the sign-in link and cookies.
 
 For `user` and `admin` the driver mints a sign-in link with `backend/cmd/stage-sign-in-link` (below). That needs the Railway CLI, which resolves the stage link from any worktree under the repo root (no `railway link` needed), and a `backend/` whose code matches the commit stage runs; pass another checkout's backend with `--backend-dir` if yours does not.
 
@@ -106,7 +106,7 @@ Rules that keep a check from passing on nothing:
 - a `scroll` check against a saved value needs the `saveScroll` first, and fails if the page had not scrolled when it was saved (a saved 0 matches any page at the top);
 - a positive check on a target that matches nothing fails.
 
-Every run also ends with invariants, kept apart from the steps in the facts: not challenged by the Vercel firewall; the page settled as the run's role; the last full page load answered 2xx; no client-side navigation answered an error; no page request carried the bypass header; the page never navigated to production; the end screenshot was taken.
+Every run also ends with invariants, kept apart from the steps in the facts: not challenged by the Vercel firewall; the page settled as the run's role; the last full page load answered 2xx; no client-side navigation the page made answered an error (link prefetches and 429s do not count); no page request carried the bypass header; the page never navigated to production; the end screenshot was taken.
 
 **Which session a page has.** The driver never reads signed-in state from the server's HTML or the first frame: a session may be resolved in the browser after hydration. After each run's first page load it waits (up to 15 s) for a settled signal: an enabled `User menu` button for `user` and `admin`, the `login / sign-up` link for a visitor (attached, so it works at 390 where the top bar hides the cluster). A missing signal fails the run's "settled" invariant with a message naming the signal. The choice of signal lives in one place, `frontend/stage-verify/sessionSignal.ts`; change it there when the product changes how it shows a session.
 
@@ -133,8 +133,9 @@ The feature map is data the driver runs: one file per feature in `frontend/stage
 | `transitions` | Optional `[{ "name", "viewport"?, "steps" }]`: navigation to exercise (arrive, leave, Back, arrive again). Each runs after `reach` in a fresh page, once, in the first theme, at its `viewport` (1440 or 390) if it names one, else the first width. Name the width when the steps use chrome shown only there (the desktop Primary navigation, the phone tab bar). |
 | `refusedFor` | Optional `[{ "roles", "viewport"?, "steps" }]`: roles that must not get the feature and the steps that prove it (a visitor is sent to `/auth`; a user is told no). Each group starts with a `goto`. |
 
-Each transition and refusal group must end with a positive check after its last `goto`, `back`, `forward`, `click`, `press` or `type`, so the page it ends on is proven, not just its URL.
 | `notes` | Free text for the next person. |
+
+Reach + checks, each transition and each refusal group must end with a positive check after their last `goto`, `back`, `forward`, `click`, `press` or `type`, so the page they end on is proven, not just its URL.
 
 Example (`admin.console.json`, abridged):
 
@@ -163,7 +164,7 @@ Example (`admin.console.json`, abridged):
 }
 ```
 
-`notifications.venue-alert.json` shows transitions, `focused`, `attribute`, `saveScroll` and a scroll check on the home-line-to-inbox flow; it needs the `venue-alert` seed, so it fails on stage until that exists.
+`notifications.venue-alert.json` shows transitions (one at 1440, one at 390), `focused`, `attribute`, `saveScroll` and a scroll check on the home-line-to-inbox flow. It needs the `venue-alert` seed scenario on the target; without it the checks fail.
 
 To write an entry: open the page with `shoot` first and read `landmarks` and the screenshot to choose targets; write the file; `validate`; run it with `entry`; read every screenshot.
 

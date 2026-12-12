@@ -100,7 +100,9 @@ function entryRules(entry: Entry): string[] {
   const problems: string[] = []
   if (new Set(entry.roles).size !== entry.roles.length) problems.push(`${where}: roles repeat`)
   if (entry.reach[0].action !== 'goto') problems.push(`${where}: reach must start with a goto`)
-  if (!hasPositiveCheck(entry.checks)) problems.push(`${where}: checks need at least one positive expect`)
+  if (!endsProven([...entry.reach, ...entry.checks])) {
+    problems.push(`${where}: checks must end with a positive check after the last navigation or click`)
+  }
   const transitionNames = entry.transitions.map(t => t.name)
   if (new Set(transitionNames).size !== transitionNames.length) problems.push(`${where}: transition names repeat`)
   for (const t of entry.transitions) {

@@ -12,13 +12,16 @@
  *   bun stage-verify/cli.ts list
  */
 
-// Playwright's debug logs go straight to stderr, past the driver's redaction,
-// and quote navigated URLs (a sign-in link) and request headers (the bypass).
-// Checked before Playwright is loaded, which is why the commands are imported
+// Playwright's debug logs go straight to stderr (or DEBUG_FILE), past the
+// driver's redaction, and quote navigated URLs (a sign-in link) and cookies.
+// Any DEBUG value can enable them (DEBUG=* does), so the variables are
+// removed before Playwright is loaded, which is why the commands are imported
 // dynamically.
-if (/\bpw:/.test(process.env.DEBUG ?? '') || process.env.PWDEBUG) {
-  console.error('stage-verify: refused: unset DEBUG=pw:* and PWDEBUG; Playwright debug logs would print secrets')
-  process.exit(2)
+for (const name of ['DEBUG', 'DEBUG_FILE', 'PWDEBUG']) {
+  if (process.env[name] !== undefined) {
+    delete process.env[name]
+    console.error(`stage-verify: ignoring ${name}; debug logs would print secrets`)
+  }
 }
 
 const { main } = await import('./commands')

@@ -13,8 +13,9 @@ describe('session signal', () => {
     // The signal copies two strings from the app; a copy change there must
     // fail here, not on every stage run.
     const markup = readFileSync(join(__dirname, '..', 'components', 'layout', 'nav', 'UserMenu.tsx'), 'utf8')
-    expect(markup).toContain('aria-label="User menu"')
-    expect(markup).toContain('login / sign-up')
+    // The rendered attribute and the rendered link text, not a comment.
+    expect(markup).toMatch(/aria-label="User menu"/)
+    expect(markup).toMatch(/>\s*login \/ sign-up\s*</)
     expect(sessionSignal('user').selector).toContain('aria-label="User menu"')
     expect(sessionSignal('visitor').selector).toContain('login / sign-up')
     expect(sessionSignal('admin')).toEqual(sessionSignal('user'))

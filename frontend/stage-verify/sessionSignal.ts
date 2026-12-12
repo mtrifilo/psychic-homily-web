@@ -36,8 +36,13 @@ export const SESSION_SETTLE_MS = 15_000
  * Waits, bounded, for role's signal. Returns null once it is there, or a
  * message naming the signal that never appeared.
  */
-export async function waitForSession(page: Page, role: Role, timeoutMs = SESSION_SETTLE_MS): Promise<string | null> {
+export async function waitForSession(
+  page: Page,
+  role: Role,
+  timeoutMs = SESSION_SETTLE_MS,
+  aborted: () => boolean = () => false
+): Promise<string | null> {
   const signal = sessionSignal(role)
-  const outcome = await poll(async () => ({ pass: (await page.locator(signal.selector).count()) > 0, detail: '' }), timeoutMs)
+  const outcome = await poll(async () => ({ pass: (await page.locator(signal.selector).count()) > 0, detail: '' }), timeoutMs, { aborted })
   return outcome.pass ? null : `${signal.description} never appeared within ${timeoutMs} ms, so the page did not settle as ${role}`
 }

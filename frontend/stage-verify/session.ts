@@ -273,6 +273,16 @@ async function landmarks(state: SequenceState): Promise<Landmark[]> {
   return found.map(l => ({ ...l, name: state.redactor.clip(l.name, 200), text: state.redactor.clip(l.text, LANDMARK_TEXT_MAX) }))
 }
 
+/**
+ * A failed payload for a client-side navigation the page actually made: an
+ * error there renders an error page without a document load. Link prefetches
+ * (which the steps never followed) and 429s (a rate limit, recorded as a note)
+ * do not count.
+ */
+export function isClientNavigationError(headers: Record<string, string>, status: number): boolean {
+  return headers['rsc'] === '1' && headers['next-router-prefetch'] === undefined && status >= 400 && status !== 429
+}
+
 /** What runOne observed, for the invariants every run gets. */
 export interface Observations {
   role: Role
@@ -370,9 +380,7 @@ async function runOne(
       if (request.isNavigationRequest() && response.frame() === page.mainFrame()) {
         facts.documents.push({ url: redactor.text(response.url()), status })
         if (isFirewallChallenge(status, response.headers())) facts.firewallChallenged = true
-      } else if (request.headers()['rsc'] === '1' && status >= 400) {
-        // A client-side navigation's payload: an error here renders an error
-        // page without a document load.
+      } else if (isClientNavigationError(request.headers(), status)) {
         clientNavigationErrors++
       }
       if (status === 429) {
@@ -397,7 +405,7 @@ async function runOne(
       gotoSettleMs: GOTO_SETTLE_MS,
       pace: () => pacer.wait(),
       afterFirstLoad: async () => {
-        unsettled = await waitForSession(page, spec.role)
+        unsettled = await waitForSession(page, spec.role, undefined, () => signal.aborted)
       },
       aborted: () => signal.aborted,
     }
