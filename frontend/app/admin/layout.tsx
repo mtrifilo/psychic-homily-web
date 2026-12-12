@@ -1,3 +1,4 @@
+import { Suspense } from 'react'
 import { Metadata } from 'next'
 import AdminGuard from './admin-guard'
 import { AdminSidebar } from '@/components/layout/AdminSidebar'
@@ -46,6 +47,7 @@ export default function AdminLayout({
   children: React.ReactNode
 }) {
   return (
+    <Suspense fallback={null}>
     <AdminGuard>
       <div className="flex flex-1">
         <AdminSidebar />
@@ -57,5 +59,6 @@ export default function AdminLayout({
         </div>
       </div>
     </AdminGuard>
+    </Suspense>
   )
 }

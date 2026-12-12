@@ -1,3 +1,4 @@
+import { Suspense } from 'react'
 import { Metadata } from 'next'
 
 export const metadata: Metadata = {
@@ -9,5 +10,5 @@ export default function SubmissionsLayout({
 }: {
   children: React.ReactNode
 }) {
-  return children
+  return <Suspense fallback={null}>{children}</Suspense>
 }
