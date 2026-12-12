@@ -52,6 +52,9 @@ func (s *EntityFormerSlugsSuite) SetupTest() {
 		"DELETE FROM show_artists",
 		"DELETE FROM show_venues",
 		"DELETE FROM shows",
+		"DELETE FROM releases",
+		"DELETE FROM labels",
+		"DELETE FROM festivals",
 		"DELETE FROM artist_aliases",
 		"DELETE FROM artists",
 		"DELETE FROM venues",
@@ -95,6 +98,27 @@ func (s *EntityFormerSlugsSuite) createShow(slug string) *catalogm.Show {
 	return show
 }
 
+func (s *EntityFormerSlugsSuite) createRelease(slug string) *catalogm.Release {
+	r := &catalogm.Release{Title: "Record " + s.slug("title"), Slug: &slug}
+	s.Require().NoError(s.db.Create(r).Error)
+	return r
+}
+
+func (s *EntityFormerSlugsSuite) createLabel(slug string) *catalogm.Label {
+	l := &catalogm.Label{Name: "Label " + s.slug("name"), Slug: &slug}
+	s.Require().NoError(s.db.Create(l).Error)
+	return l
+}
+
+func (s *EntityFormerSlugsSuite) createFestival(slug string) *catalogm.Festival {
+	f := &catalogm.Festival{
+		Name: "Fest " + s.slug("name"), Slug: slug, SeriesSlug: s.slug("series"),
+		EditionYear: 2027, StartDate: "2027-06-04", EndDate: "2027-06-06",
+	}
+	s.Require().NoError(s.db.Create(f).Error)
+	return f
+}
+
 // createBilledShow is createShow at venue with artist billed, so the show has
 // the dedup keys a venue merge reads.
 func (s *EntityFormerSlugsSuite) createBilledShow(slug string, venue *catalogm.Venue, artist *catalogm.Artist, date time.Time) *catalogm.Show {
@@ -109,24 +133,42 @@ func (s *EntityFormerSlugsSuite) createBilledShow(slug string, venue *catalogm.V
 }
 
 // family is one entity family with a way to seed a row and change its slug,
-// so the trigger cases run against all three tables.
+// so the trigger cases run against every table that keeps former slugs.
 type family struct {
 	prefix string
 	table  string
 	create func(slug string) uint
+	// slugNullable is false where the slug column is NOT NULL.
+	slugNullable bool
 }
 
 func (s *EntityFormerSlugsSuite) families() []family {
 	return []family{
-		{prefix: "shows", table: "shows", create: func(slug string) uint { return s.createShow(slug).ID }},
-		{prefix: "venues", table: "venues", create: func(slug string) uint { return s.createVenue(slug).ID }},
-		{prefix: "artists", table: "artists", create: func(slug string) uint { return s.createArtist(slug).ID }},
+		{prefix: "shows", table: "shows", slugNullable: true, create: func(slug string) uint { return s.createShow(slug).ID }},
+		{prefix: "venues", table: "venues", slugNullable: true, create: func(slug string) uint { return s.createVenue(slug).ID }},
+		{prefix: "artists", table: "artists", slugNullable: true, create: func(slug string) uint { return s.createArtist(slug).ID }},
+		{prefix: "releases", table: "releases", slugNullable: true, create: func(slug string) uint { return s.createRelease(slug).ID }},
+		{prefix: "labels", table: "labels", slugNullable: true, create: func(slug string) uint { return s.createLabel(slug).ID }},
+		{prefix: "festivals", table: "festivals", slugNullable: false, create: func(slug string) uint { return s.createFestival(slug).ID }},
 	}
 }
 
 func (s *EntityFormerSlugsSuite) setSlug(table string, id uint, slug any) {
-	// #nosec G201 -- table is one of the three literals in families().
-	s.Require().NoError(s.db.Exec(fmt.Sprintf("UPDATE %s SET slug = ? WHERE id = ?", table), slug, id).Error)
+	s.Require().NoError(s.trySetSlug(table, id, slug))
+}
+
+func (s *EntityFormerSlugsSuite) trySetSlug(table string, id uint, slug any) error {
+	// #nosec G201 -- table is one of the literals in families().
+	return s.db.Exec(fmt.Sprintf("UPDATE %s SET slug = ? WHERE id = ?", table), slug, id).Error
+}
+
+// formerRowsOf counts the rows naming entity id of entityType.
+func (s *EntityFormerSlugsSuite) formerRowsOf(entityType string, id uint) int64 {
+	var n int64
+	s.Require().NoError(s.db.Raw(
+		"SELECT COUNT(*) FROM entity_former_slugs WHERE entity_type = ? AND entity_id = ?",
+		entityType, id).Scan(&n).Error)
+	return n
 }
 
 // formerRow is the entity id a former slug names, or 0 when no row holds it.
@@ -151,7 +193,10 @@ func (s *EntityFormerSlugsSuite) served(prefix, segment string) (live bool, curr
 	return false, current
 }
 
-var entityTypeOfPrefix = map[string]string{"shows": "show", "venues": "venue", "artists": "artist"}
+var entityTypeOfPrefix = map[string]string{
+	"shows": "show", "venues": "venue", "artists": "artist",
+	"releases": "release", "labels": "label", "festivals": "festival",
+}
 
 // ──────────────────────────────────────────────
 // Slug changes (the triggers)
@@ -208,16 +253,29 @@ func (s *EntityFormerSlugsSuite) TestChangingBackRemovesTheRow() {
 	}
 }
 
-// Only a change to a different non-empty value is a URL change.
+// Only a change to a different non-empty value is a URL change: an unchanged,
+// emptied or cleared slug records nothing, and an empty slug is never recorded
+// as a former one. A family whose slug is NOT NULL refuses the clear.
 func (s *EntityFormerSlugsSuite) TestOnlyAChangeToANonEmptySlugIsRecorded() {
 	for _, f := range s.families() {
 		s.Run(f.prefix, func() {
-			a := s.slug("a")
+			entityType := entityTypeOfPrefix[f.prefix]
+			a, b := s.slug("a"), s.slug("b")
 			id := f.create(a)
 			s.setSlug(f.table, id, a)
-			s.Zero(s.formerRow(entityTypeOfPrefix[f.prefix], a), "an unchanged slug records nothing")
-			s.setSlug(f.table, id, nil)
-			s.Zero(s.formerRow(entityTypeOfPrefix[f.prefix], a), "a cleared slug records nothing")
+			s.Zero(s.formerRowsOf(entityType, id), "an unchanged slug records nothing")
+			s.setSlug(f.table, id, "")
+			s.Zero(s.formerRowsOf(entityType, id), "an emptied slug records nothing")
+			s.setSlug(f.table, id, b)
+			s.Zero(s.formerRowsOf(entityType, id), "a slug set from empty records nothing")
+
+			err := s.trySetSlug(f.table, id, nil)
+			if !f.slugNullable {
+				s.Error(err, "the schema refuses a NULL slug")
+				return
+			}
+			s.Require().NoError(err)
+			s.Zero(s.formerRowsOf(entityType, id), "a cleared slug records nothing")
 		})
 	}
 }
@@ -292,7 +350,7 @@ func (s *EntityFormerSlugsSuite) TestIDSegmentsAndOtherFamiliesNameNothing() {
 	current, err := s.probe.CurrentSlugForFormerSlug("venues", fmt.Sprintf("%d", venue.ID))
 	s.Require().NoError(err)
 	s.Empty(current)
-	current, err = s.probe.CurrentSlugForFormerSlug("labels", "anything")
+	current, err = s.probe.CurrentSlugForFormerSlug("tags", "anything")
 	s.Require().NoError(err)
 	s.Empty(current)
 }
@@ -527,7 +585,70 @@ func (s *EntityFormerSlugsSuite) TestUpdateArtistKeepSlugRecordsNothing() {
 	s.Equal(owner.ID, s.formerRow("artist", taken), "another artist's former slug keeps its owner")
 }
 
-// formerSlugFamilies, the table's CHECK and the triggers name the same three
+// The release, label and festival updates regenerate the slug from the new
+// title or name, and the old URL now redirects.
+func (s *EntityFormerSlugsSuite) TestReleaseLabelAndFestivalRetitlesRedirect() {
+	for _, tc := range []struct {
+		prefix  string
+		retitle func(newName string) (oldSlug, newSlug string)
+	}{
+		{"releases", func(newName string) (string, string) {
+			r := s.createRelease(s.slug("record-before"))
+			updated, err := NewReleaseService(s.db).UpdateRelease(r.ID, &contracts.UpdateReleaseRequest{Title: &newName})
+			s.Require().NoError(err)
+			return *r.Slug, updated.Slug
+		}},
+		{"labels", func(newName string) (string, string) {
+			l := s.createLabel(s.slug("label-before"))
+			updated, err := NewLabelService(s.db).UpdateLabel(l.ID, &contracts.UpdateLabelRequest{Name: &newName})
+			s.Require().NoError(err)
+			return *l.Slug, updated.Slug
+		}},
+		{"festivals", func(newName string) (string, string) {
+			f := s.createFestival(s.slug("fest-before"))
+			updated, err := NewFestivalService(s.db).UpdateFestival(f.ID, &contracts.UpdateFestivalRequest{Name: &newName})
+			s.Require().NoError(err)
+			return f.Slug, updated.Slug
+		}},
+	} {
+		s.Run(tc.prefix, func() {
+			oldSlug, newSlug := tc.retitle("Renamed " + s.slug(tc.prefix))
+			s.Require().NotEqual(oldSlug, newSlug)
+
+			live, current := s.served(tc.prefix, oldSlug)
+			s.False(live)
+			s.Equal(newSlug, current)
+			live, _ = s.served(tc.prefix, newSlug)
+			s.True(live)
+		})
+	}
+}
+
+// The release and label slug triggers sit beside the page_refresh_queue
+// triggers on the same tables: one retitle writes both the former slug and a
+// refresh fact naming it.
+func (s *EntityFormerSlugsSuite) TestSlugTriggersCoexistWithPageRefreshFacts() {
+	for _, f := range s.families() {
+		if f.table != "releases" && f.table != "labels" {
+			continue
+		}
+		s.Run(f.prefix, func() {
+			entityType := entityTypeOfPrefix[f.prefix]
+			oldSlug, newSlug := s.slug("old"), s.slug("new")
+			id := f.create(oldSlug)
+			s.setSlug(f.table, id, newSlug)
+
+			s.Equal(id, s.formerRow(entityType, oldSlug))
+			var facts int64
+			s.Require().NoError(s.db.Raw(
+				`SELECT COUNT(*) FROM page_refresh_queue WHERE entity_type = ? AND entity_id = ? AND former_slug = ?`,
+				entityType, id, oldSlug).Scan(&facts).Error)
+			s.EqualValues(1, facts, "the retitle records one refresh fact carrying the old slug")
+		})
+	}
+}
+
+// formerSlugFamilies, the table's CHECK and the triggers name the same
 // families; one that drifted from the others would record slugs nothing reads,
 // or read slugs nothing records.
 func (s *EntityFormerSlugsSuite) TestFamiliesMatchTheSchema() {
@@ -578,7 +699,28 @@ func (s *EntityFormerSlugsSuite) TestDeletedEntitiesLoseTheirFormerSlugs() {
 	s.setSlug("shows", show.ID, s.slug("show-new"))
 	s.Require().NoError(NewShowService(s.db).DeleteShow(show.ID))
 
-	for prefix, former := range map[string]string{"venues": venueOld, "artists": artistOld, "shows": showOld} {
+	releaseOld := s.slug("release-old")
+	release := s.createRelease(releaseOld)
+	s.setSlug("releases", release.ID, s.slug("release-new"))
+	s.Require().Equal(release.ID, s.formerRow("release", releaseOld))
+	s.Require().NoError(NewReleaseService(s.db).DeleteRelease(release.ID))
+
+	labelOld := s.slug("label-old")
+	label := s.createLabel(labelOld)
+	s.setSlug("labels", label.ID, s.slug("label-new"))
+	s.Require().Equal(label.ID, s.formerRow("label", labelOld))
+	s.Require().NoError(NewLabelService(s.db).DeleteLabel(label.ID))
+
+	festivalOld := s.slug("festival-old")
+	festival := s.createFestival(festivalOld)
+	s.setSlug("festivals", festival.ID, s.slug("festival-new"))
+	s.Require().Equal(festival.ID, s.formerRow("festival", festivalOld))
+	s.Require().NoError(NewFestivalService(s.db).DeleteFestival(festival.ID))
+
+	for prefix, former := range map[string]string{
+		"venues": venueOld, "artists": artistOld, "shows": showOld,
+		"releases": releaseOld, "labels": labelOld, "festivals": festivalOld,
+	} {
 		s.Zerof(s.formerRow(entityTypeOfPrefix[prefix], former), "%s %s keeps no row", prefix, former)
 		live, current := s.served(prefix, former)
 		s.False(live)

@@ -36,13 +36,20 @@ function locationOf(response: Response): string {
   return `${url.pathname}${url.search}`
 }
 
-const FAMILIES = ['shows', 'venues', 'artists'] as const
+const FAMILIES = [
+  'shows',
+  'venues',
+  'artists',
+  'releases',
+  'labels',
+  'festivals',
+] as const
 
 /**
- * A show, venue or artist URL under a former slug (one the entity no longer
- * answers at, after a slug change or a merge) answers one permanent redirect
- * to the entity's current URL. A live slug renders as it always has, and a
- * slug that never existed is a real 404.
+ * An entity URL under a former slug (one the entity no longer answers at,
+ * after a slug change or a merge) answers one permanent redirect to the
+ * entity's current URL. A live slug renders as it always has, and a slug that
+ * never existed is a real 404.
  */
 describe('proxy: former entity slugs', () => {
   afterEach(() => {
@@ -140,21 +147,18 @@ describe('proxy: former entity slugs', () => {
     })
   })
 
-  // The other generic families' probes send no header, so they render and are
-  // remembered exactly as before.
-  it.each(['releases', 'labels', 'festivals', 'tags'])(
-    'renders and remembers a /%s slug the probe names no slug for',
-    async family => {
-      const fetchMock = mockProbe({ status: 200 })
+  // A family whose probe keeps no former slugs sends no header, so its slug
+  // renders and is remembered exactly as before.
+  it('renders and remembers a /tags slug the probe names no slug for', async () => {
+    const fetchMock = mockProbe({ status: 200 })
 
-      const first = await proxy(requestFor(`/${family}/live-slug`))
-      await proxy(requestFor(`/${family}/live-slug`))
+    const first = await proxy(requestFor('/tags/live-slug'))
+    await proxy(requestFor('/tags/live-slug'))
 
-      expect(first.status).toBe(200)
-      expect(first.headers.get('location')).toBeNull()
-      expect(fetchMock).toHaveBeenCalledTimes(1)
-    }
-  )
+    expect(first.status).toBe(200)
+    expect(first.headers.get('location')).toBeNull()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
 
   describe('sub-pages', () => {
     it('redirects a former venue slug year archive to the same year', async () => {

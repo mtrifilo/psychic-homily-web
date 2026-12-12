@@ -619,10 +619,10 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     return numericShowRedirect(request, slug)
   }
 
-  // A show, venue or artist probe answers a former slug (one the entity no
-  // longer answers at, after a slug change or a merge) with the entity's
-  // current slug; a live slug, and every other family, gets no header and is
-  // canonical as requested.
+  // A show, venue, artist, release, label or festival probe answers a former
+  // slug (one the entity no longer answers at, after a slug change or a merge)
+  // with the entity's current slug; a live slug, and every other family, gets
+  // no header and is canonical as requested.
   return existenceCheck(request, buildCheckUrl(slug), {
     requireApiAuthoredNotFound: false,
     canonicalPath: formerSlugCanonicalPath(
@@ -814,9 +814,9 @@ function failedProbeResponse(
  * Probe a backend URL and turn the result into a pass-through or a real 404,
  * under `failedProbeResponse`'s policy. A network error fails open too.
  *
- * HEAD, and the STATUS is the whole answer, except that a scene probe, and a
- * show, venue or artist probe for a former slug, also names the slug to serve
- * in a response header (see `canonicalPath` below, `sceneCheck` and
+ * HEAD, and the STATUS is the whole answer, except that a scene probe, and an
+ * entity probe for a former slug, also names the slug to serve in a response
+ * header (see `canonicalPath` below, `sceneCheck` and
  * `formerSlugCanonicalPath`). A new caller that finds itself
  * wanting a body should get its endpoint an honest status instead: the backend
  * can answer the question in one indexed row, and a body this function parses
@@ -896,8 +896,9 @@ async function existenceCheck(
 /**
  * The response header every scene probe names the scene's canonical slug in:
  * the slug its pages are served at, which a metro member city and any case
- * variant of the slug resolve to. A show, venue or artist probe names the
- * entity's current slug in it when the request named a former slug.
+ * variant of the slug resolve to. A show, venue, artist, release, label or
+ * festival probe names the entity's current slug in it when the request named
+ * a former slug.
  */
 const CANONICAL_SLUG_HEADER = 'canonical-slug'
 
