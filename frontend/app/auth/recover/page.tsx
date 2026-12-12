@@ -7,6 +7,7 @@ import { useForm } from '@tanstack/react-form'
 import { z } from 'zod'
 import { AlertCircle, Loader2, Mail, CheckCircle2, RefreshCw, ArrowLeft } from 'lucide-react'
 import { useRequestAccountRecovery, useConfirmAccountRecovery } from '@/features/auth'
+import { AUTH_LINK_REL, AUTH_PATH } from '@/lib/auth-href'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import { getUniqueErrors } from '@/lib/utils/formErrors'
 import { Button } from '@/components/ui/button'
@@ -345,7 +346,11 @@ function RecoverAccountPageContent() {
 
         {/* Footer */}
         <p className="mt-6 text-center text-sm text-muted-foreground">
-          <Link href="/auth" className="underline underline-offset-4 hover:text-link">
+          <Link
+            href={AUTH_PATH}
+            rel={AUTH_LINK_REL}
+            className="underline underline-offset-4 hover:text-link"
+          >
             Back to sign in
           </Link>
         </p>

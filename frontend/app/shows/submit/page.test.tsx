@@ -180,6 +180,7 @@ describe('SubmitShowPage verification gate', () => {
       'href',
       '/auth?returnTo=%2Fshows%2Fsubmit'
     )
+    expect(screen.getByRole('link', { name: 'Sign in again' })).toHaveAttribute('rel', 'nofollow')
     expect(
       screen.queryByText(/We could not send that email just now/)
     ).not.toBeInTheDocument()

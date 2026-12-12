@@ -200,6 +200,7 @@ describe('PasskeyOfferCard', () => {
       'href',
       buildReauthHref('/')
     )
+    expect(screen.getByRole('link', { name: 'Sign in again' })).toHaveAttribute('rel', 'nofollow')
     expect(screen.getByRole('heading', { name: TITLE })).toBeInTheDocument()
   })
 

@@ -17,7 +17,7 @@ import {
   VerificationResendStatus,
 } from '@/features/auth/components/verification-resend'
 import { useAuthContext } from '@/lib/context/AuthContext'
-import { buildAuthHref } from '@/lib/auth-href'
+import { AUTH_LINK_REL, buildAuthHref } from '@/lib/auth-href'
 import { cn } from '@/lib/utils'
 import {
   PanelError,
@@ -132,7 +132,7 @@ function VerifyEmailInPlace() {
         <VerificationResendStatus className="text-xs text-muted-foreground" />
         <VerificationResendSessionExpired>
           Your session has expired.{' '}
-          <Link href={buildAuthHref(pathname)} className="underline">
+          <Link href={buildAuthHref(pathname)} rel={AUTH_LINK_REL} className="underline">
             Sign in again
           </Link>{' '}
           to send the email.

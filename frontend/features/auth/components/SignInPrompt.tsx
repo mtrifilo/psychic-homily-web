@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { buildAuthHref } from '@/lib/auth-href'
+import { AUTH_LINK_REL, buildAuthHref } from '@/lib/auth-href'
 import { NoSnippet } from '@/components/shared/NoSnippet'
 
 interface SignInPromptProps {
@@ -54,6 +54,7 @@ export function SignInPrompt({
     <>
       <Link
         href={buildAuthHref(returnTo)}
+        rel={AUTH_LINK_REL}
         className="text-link hover:underline"
       >
         Sign in

@@ -34,6 +34,8 @@
  */
 import { MetadataRoute } from 'next'
 
+import { AUTH_PATH } from '@/lib/auth-href'
+
 /**
  * Non-public path prefixes not worth crawling. One part of PUBLIC_DISALLOW,
  * the full disallow list below.
@@ -42,14 +44,19 @@ import { MetadataRoute } from 'next'
  * `robots: { index: false }` metadata is a separate, non-overlapping control,
  * and the two lists have drifted; reconciling them is its own change.
  *
- * Note these are prefix matches WITH a trailing slash, so `/admin/` covers
- * `/admin/users` but not the bare `/admin`. Widening them is a separate,
- * deliberate change.
+ * These are prefix matches. Every entry but the sign-in path (`AUTH_PATH`,
+ * `/auth`) ends in a slash, so `/admin/` covers `/admin/users` but not the
+ * bare `/admin`. The sign-in path has no trailing slash because sign-in links
+ * carry a query string (`/auth?returnTo=...`), which a `/auth/` prefix does
+ * not match. It therefore covers every path that begins with `/auth`, so no
+ * page may live under that prefix outside the sign-in surface. A crawler that
+ * obeys it never fetches a sign-in page, so it never reads that page's
+ * `noindex` either.
  */
 const NON_PUBLIC_PATHS = [
   '/admin/',
   '/profile/',
-  '/auth/',
+  AUTH_PATH,
   '/submissions/',
   '/shows/submit/',
   '/library/',

@@ -14,7 +14,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { usePathname } from 'next/navigation'
 import { useAuthContext } from '@/lib/context/AuthContext'
-import { buildAuthHref } from '@/lib/auth-href'
+import { AUTH_LINK_REL, buildAuthHref } from '@/lib/auth-href'
 import { replayOnHydrate } from '@/lib/hydration/clickReplay'
 import { getUserInitials, getUserDisplayName } from './userDisplay'
 import { accountNavItems, visibleNavItems } from './navData'
@@ -149,6 +149,7 @@ function SignInLink() {
       // The render-time grade of the destination: the pathname alone. See
       // `currentLocationReturnTo` for why a query string cannot be read here.
       href={buildAuthHref(pathname)}
+      rel={AUTH_LINK_REL}
       className="shrink-0 whitespace-nowrap text-sm text-muted-foreground transition-colors hover:text-link"
     >
       login / sign-up

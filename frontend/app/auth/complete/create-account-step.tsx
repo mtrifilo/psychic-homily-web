@@ -22,7 +22,7 @@ import {
 } from '@/features/auth/hooks/useLegalVersions'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import { AuthErrorCode, isAuthError } from '@/lib/errors'
-import { FALLBACK_RETURN_TO } from '@/lib/auth-href'
+import { AUTH_LINK_REL, AUTH_PATH, FALLBACK_RETURN_TO } from '@/lib/auth-href'
 import { cn } from '@/lib/utils'
 import {
   CONSENT_VERSIONS_UNAVAILABLE,
@@ -332,7 +332,7 @@ function ExpiredCard({ focusHeading, returnTo }: { focusHeading: boolean; return
         <GoogleOAuthButton className="w-full" returnTo={returnTo} />
         <p className="text-center text-xs text-muted-foreground">
           Back to{' '}
-          <Link href="/auth" className={LINK_CLASS}>
+          <Link href={AUTH_PATH} rel={AUTH_LINK_REL} className={LINK_CLASS}>
             sign in
           </Link>
         </p>

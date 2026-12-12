@@ -26,4 +26,20 @@ describe('LoginPromptDialog', () => {
       '/auth?returnTo=%2Fshows%2Fexample&intent=report'
     )
   })
+
+  it('marks both sign-in links nofollow', () => {
+    render(
+      <LoginPromptDialog
+        open
+        onOpenChange={vi.fn()}
+        hrefs={{
+          signInHref: '/auth?returnTo=%2Fshows%2Fexample',
+          createAccountHref: '/auth?returnTo=%2Fshows%2Fexample&intent=report',
+        }}
+      />
+    )
+
+    expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute('rel', 'nofollow')
+    expect(screen.getByRole('link', { name: 'Create account' })).toHaveAttribute('rel', 'nofollow')
+  })
 })

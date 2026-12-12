@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { isReauthRequired, REAUTH_REQUIRED_MESSAGE } from '@/lib/errors'
-import { buildReauthHref, FALLBACK_RETURN_TO } from '@/lib/auth-href'
+import { AUTH_LINK_REL, buildReauthHref, FALLBACK_RETURN_TO } from '@/lib/auth-href'
 
 export interface CredentialErrorMessageProps {
   /** The failed mutation's error. */
@@ -46,6 +46,7 @@ export function CredentialErrorMessage({ error, fallback, returnTo }: Credential
       {REAUTH_REQUIRED_MESSAGE}{' '}
       <Link
         href={buildReauthHref(returnTo ?? (pathname || FALLBACK_RETURN_TO))}
+        rel={AUTH_LINK_REL}
         className="font-medium underline underline-offset-2"
       >
         Sign in again

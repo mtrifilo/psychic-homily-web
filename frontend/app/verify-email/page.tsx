@@ -14,7 +14,7 @@ import {
   useVerificationResendState,
 } from '@/features/auth/components/verification-resend'
 import { useAuthContext } from '@/lib/context/AuthContext'
-import { buildAuthHref } from '@/lib/auth-href'
+import { AUTH_LINK_REL, buildAuthHref } from '@/lib/auth-href'
 import type { ApiError } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 
@@ -205,7 +205,9 @@ function FreshLinkAction() {
   }
   return (
     <Button asChild>
-      <Link href={SIGN_IN_HREF}>Sign in to send a fresh link</Link>
+      <Link href={SIGN_IN_HREF} rel={AUTH_LINK_REL}>
+        Sign in to send a fresh link
+      </Link>
     </Button>
   )
 }
