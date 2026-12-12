@@ -158,6 +158,7 @@ describe('Reset password page', () => {
       screen.getByText('Every other device signed in to this account is signed out. Your passkeys keep working.')
     ).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Cancel and go back to sign in' })).toHaveAttribute('href', '/auth')
+    expect(screen.getByRole('link', { name: 'Cancel and go back to sign in' })).toHaveAttribute('rel', 'nofollow')
     expect(screen.queryByLabelText(/current password/i)).not.toBeInTheDocument()
   })
 

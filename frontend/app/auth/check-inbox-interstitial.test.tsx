@@ -356,6 +356,7 @@ describe('CheckInboxInterstitial', () => {
         'href',
         '/auth?returnTo=%2Fshows%2Ftigers-jaw-at-the-rebel-lounge'
       )
+      expect(screen.getByRole('link', { name: 'Sign in again' })).toHaveAttribute('rel', 'nofollow')
       expect(Sentry.captureException).not.toHaveBeenCalled()
     })
 
