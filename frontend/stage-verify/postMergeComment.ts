@@ -83,11 +83,11 @@ function renderOutcome(o: EntryOutcome, url: (file: string) => string): string[]
   const checks = e.checks.filter(s => s.action === 'expect').length
   out.push(`- ${o.runs.filter(r => r.pass).length} of ${plural(o.runs.length, 'run', 'runs')} passed; ${plural(checks, 'check', 'checks')} at every theme and width${e.transitions.length ? `; transitions: ${e.transitions.map(t => `\`${t.name}\``).join(', ')}` : ''}.`)
   out.push(`- Covers the changed ${o.paths.length === 1 ? 'path' : 'paths'} ${o.paths.map(p => `\`${p}\``).join(', ')}.`)
-  for (const r of o.runs.filter(r => !r.pass)) out.push(`- FAIL ${r.role} ${r.phase} ${r.theme} ${r.viewport}: ${failureReasons(r)}`)
+  for (const r of o.runs.filter(r => !r.pass)) out.push(`- FAIL ${r.role} ${r.phase} ${r.theme} ${r.viewport}: ${failureReasons(r)} (its screenshots are not published)`)
   out.push(...shotTable(o, url))
   for (const r of o.runs.filter(r => r.phase !== 'checks')) {
     const shots = r.screenshots.map(f => o.published.get(f)).filter((f): f is string => Boolean(f))
-    out.push(`- ${r.pass ? 'PASS' : 'FAIL'} ${r.phase} as ${r.role} at ${r.viewport}: ${shots.map(f => `[${f}](${url(f)})`).join(', ')}`)
+    out.push(`- ${r.pass ? 'PASS' : 'FAIL'} ${r.phase} as ${r.role} at ${r.viewport}${shots.length ? `: ${shots.map(f => `[${f}](${url(f)})`).join(', ')}` : ''}`)
   }
   const facts = o.published.get('facts.json')
   if (facts) out.push(`- Facts: ${url(facts)}`)
@@ -116,9 +116,11 @@ export function renderComment(c: CommentInput): string {
   const notRun = c.outcomes.filter(o => o.exit === null).length
   const verdict = !c.outcomes.length
     ? 'No feature entry covers this change, so nothing ran.'
-    : allPassed(c.outcomes)
+    : allPassed(c.outcomes) && !c.uncovered.length
       ? `Result: **PASS**. ${plural(c.outcomes.length, 'entry', 'entries')}, ${plural(runs.length, 'run', 'runs')}, every check passed.`
-      : `Result: **FAIL**. ${failed} of ${plural(runs.length, 'run', 'runs')} failed${notRun ? `; ${plural(notRun, 'entry', 'entries')} did not run` : ''}.`
+      : allPassed(c.outcomes)
+        ? `Result: **PARTIAL**. ${plural(c.outcomes.length, 'entry', 'entries')}, ${plural(runs.length, 'run', 'runs')}, every check passed; ${plural(c.uncovered.length, 'changed user-facing path', 'changed user-facing paths')} no entry covers ${c.uncovered.length === 1 ? 'was' : 'were'} not checked by this run (listed at the end).`
+        : `Result: **FAIL**. ${failed} of ${plural(runs.length, 'run', 'runs')} failed${notRun ? `; ${plural(notRun, 'entry', 'entries')} did not run` : ''}.`
   const seeded = [...c.seeds.entries()].map(([s, v]) => (v instanceof Error ? `\`${s}\` (FAILED)` : `\`${s}\``)).join(', ')
   const out: string[] = [
     STAGE_CHECK_HEADING,

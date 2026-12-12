@@ -9,7 +9,8 @@
     "frontend/features/shows/components/ShowBill.tsx",
     "backend/internal/api/handlers/catalog/venue.go",
     "backend/internal/api/routes/venues.go",
-    "backend/internal/services/contracts/catalog.go"
+    "backend/internal/services/contracts/catalog.go",
+    "backend/internal/services/notification/venue_follow_notify.go"
   ],
   "reach": [
     { "action": "goto", "path": "/venues/{seed.venue_slug}#added-{seed.day}" },

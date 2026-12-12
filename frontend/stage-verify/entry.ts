@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { globToRegExp } from './coverage'
-import { fillSeedValues, placeholderProblems, placeholdersIn, type SeedResult } from './seedValues'
+import { fillSeedValues, placeholderProblems, placeholdersIn, SEED_KEYS, type SeedResult } from './seedValues'
 import { formatIssues, hasPositiveCheck, RoleSchema, sequenceProblems, StepListSchema, type Role, type Step } from './steps'
 
 /**
@@ -129,6 +129,9 @@ function entryRules(entry: Entry): string[] {
   if (new Set(entry.roles).size !== entry.roles.length) problems.push(`${where}: roles repeat`)
   if (entry.viewports && new Set(entry.viewports).size !== entry.viewports.length) problems.push(`${where}: viewports repeat`)
   if (new Set(entry.covers).size !== entry.covers.length) problems.push(`${where}: covers repeats a glob`)
+  // post-merge passes seed to stage-seed with --confirm, so only a scenario
+  // the driver knows may appear here (stage-seed's clean is a command too).
+  if (entry.seed !== null && !SEED_KEYS[entry.seed]) problems.push(`${where}: seed ${entry.seed} is not a scenario the driver knows (${Object.keys(SEED_KEYS).join(', ')})`)
   problems.push(...placeholderProblems(where, entry.seed, stepGroups(entry)))
   const named = [...entry.transitions.map(t => t.viewport), ...entry.refusedFor.map(g => g.viewport)]
   for (const width of named) {

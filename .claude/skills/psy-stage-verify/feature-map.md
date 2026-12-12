@@ -84,7 +84,7 @@ Notes: Checks the state of an account with no calendar link, which is the stage 
 - `expect visible within(role=region name="Upcoming") role=button name~/Add to calendar/`
 - `screenshot upcoming`
 
-**Transition `calendar-arrival-leave-back`** (after reaching it; once, first theme, first width)
+**Transition `calendar-arrive-leave-back-arrive`** (after reaching it; once, first theme, first width)
 
 1. `goto /library#calendar-feed`
 2. `expect focused within(role=region name="Upcoming") role=button name~/Add to calendar/`
@@ -97,6 +97,10 @@ Notes: Checks the state of an account with no calendar link, which is the stage 
 9. `expect url path=/library`
 10. `expect count of within(role=region name="Upcoming") text="PSY Stage Test Venue {seed.instance} · Tucson, AZ" >= 1`
 11. `screenshot back-to-library`
+12. `goto /library#calendar-feed`
+13. `expect focused within(role=region name="Upcoming") role=button name~/Add to calendar/`
+14. `expect url path=/library hash=""`
+15. `screenshot calendar-arrival-again`
 
 **Refused for visitor**
 
@@ -131,7 +135,7 @@ Notes: Never click [ Add to calendar ]: opening the panel makes the account's pr
 - `expect count of within(within(role=dialog) role=listitem has(role=link name="PSY Stage Test Venue {seed.instance}")) role=link name~/PSY Stage Test Show \(venue-alert {seed.instance}\)/ >= 6`
 - `screenshot row-expanded`
 
-**Covers** `frontend/features/notifications/components/NotificationBell.tsx`, `frontend/features/notifications/components/NotificationList.tsx`, `frontend/features/notifications/types.ts`, `frontend/components/layout/nav/UserMenu.tsx`, `backend/internal/api/handlers/notification/**`, `backend/internal/services/contracts/notification*.go`
+**Covers** `frontend/features/notifications/components/NotificationBell.tsx`, `frontend/features/notifications/components/NotificationList.tsx`, `frontend/features/notifications/types.ts`, `frontend/components/layout/nav/UserMenu.tsx`, `backend/internal/api/handlers/notification/**`, `backend/internal/services/contracts/notification*.go`, `backend/internal/services/notification/filter_service.go`, `backend/internal/services/notification/venue_follow_notify.go`
 
 Notes: The bell is hidden below the sm breakpoint, so the entry runs at 1440 only (the phone reaches the inbox through the Account tab). Opening the bell and the [Show all N] control mark nothing read; the venue and show links in the row do, so the entry never follows them. Needs an alert with more than five upcoming shows (the default seed has eleven).
 
@@ -183,7 +187,7 @@ Notes: The bell is hidden below the sm breakpoint, so the entry runs at 1440 onl
 12. `expect aria-expanded of within(css="li[tabindex='-1']") role=button name~/^\[Show / = "false"`
 13. `screenshot back-keeps-collapsed`
 
-**Covers** `frontend/app/page.tsx`, `frontend/app/notifications/**`, `frontend/features/home/components/LibraryUpdates.tsx`, `frontend/features/notifications/**`, `backend/internal/api/handlers/notification/**`, `backend/internal/services/contracts/notification*.go`
+**Covers** `frontend/app/page.tsx`, `frontend/app/notifications/**`, `frontend/features/home/components/LibraryUpdates.tsx`, `frontend/features/notifications/**`, `backend/internal/api/handlers/notification/**`, `backend/internal/services/contracts/notification*.go`, `backend/internal/services/notification/filter_service.go`, `backend/internal/services/notification/venue_follow_notify.go`
 
 Notes: Needs an alert with more than five shows, so its row has the [Show ...] control. The arrival row is the one the inbox gives tabindex -1. The first transition runs at 1440; the second at 390, where one alert already makes the inbox taller than the window, so the scroll check has a position to keep (a saved scrollY of 0 fails the check), and it leaves through the phone tab bar.
 
@@ -245,14 +249,26 @@ Notes: The page shows the account's address; the driver masks it in every screen
 5. `forward`
 6. `expect url path=/profile`
 7. `expect visible text="No calendar is checking your saved shows yet."`
-8. `screenshot forward-to-card`
+8. `expect visible within(css="#calendar") role=button name="Add to calendar"`
+9. `screenshot forward-to-card`
 
-**Transition `anchor-arrival`** (after reaching it; once, first theme, first width)
+**Transition `anchor-arrive-leave-back-arrive`** (after reaching it; once, first theme, first width)
 
 1. `goto /profile?tab=settings#calendar`
 2. `expect focused css="#calendar"`
 3. `expect visible text="No calendar is checking your saved shows yet."`
-4. `screenshot anchor-arrival`
+4. `expect visible within(css="#calendar") role=button name="Add to calendar"`
+5. `screenshot anchor-arrival`
+6. `goto /settings`
+7. `expect visible role=region name="Feeds"`
+8. `back`
+9. `expect url path=/profile hash="#calendar"`
+10. `expect visible text="No calendar is checking your saved shows yet."`
+11. `expect visible within(css="#calendar") role=button name="Add to calendar"`
+12. `goto /profile?tab=settings#calendar`
+13. `expect focused css="#calendar"`
+14. `expect visible within(css="#calendar") role=button name="Add to calendar"`
+15. `screenshot anchor-arrival-again`
 
 **Refused for visitor**
 
@@ -308,7 +324,7 @@ Notes: Checks the card of an account with no calendar link, which is the stage t
 6. `expect count of text="New" = 0`
 7. `screenshot no-fragment`
 
-**Covers** `frontend/app/venues/**`, `frontend/features/venues/**`, `frontend/features/shows/components/ShowBill.tsx`, `backend/internal/api/handlers/catalog/venue.go`, `backend/internal/api/routes/venues.go`, `backend/internal/services/contracts/catalog.go`
+**Covers** `frontend/app/venues/**`, `frontend/features/venues/**`, `frontend/features/shows/components/ShowBill.tsx`, `backend/internal/api/handlers/catalog/venue.go`, `backend/internal/api/routes/venues.go`, `backend/internal/services/contracts/catalog.go`, `backend/internal/services/notification/venue_follow_notify.go`
 
 Notes: The address an alert email's button and the inbox row's venue link carry (#added-<venue-local day>). Every visitor sees the same marks, so the visitor run is the email reader and the user run the signed-in reader. The page is reached by URL because following the inbox row's link would mark the alert read, a write the check must not make.
 
@@ -357,14 +373,16 @@ A pull request is user-facing, and gets a stage check after it merges, when it c
 | `backend/internal/api/handlers/**` | request handlers build every response |
 | `backend/internal/api/routes/**` | which endpoints exist and who may call them |
 | `backend/internal/services/contracts/**` | the response and service types handlers return |
-| `backend/internal/services/notification/email*.go` | email templates, layout, subjects and sending |
+| `backend/internal/services/notification/**` | every alert and digest email (templates, subjects, links) and the inbox rows the notifications API returns |
 | `backend/internal/services/auth/email_outbox.go` | account emails (verification, sign-in, calendar steps) |
 
 | Excluded | Why |
 | --- | --- |
 | `**/*.{test,spec}.{ts,tsx,mts,js,mjs}` | tests |
 | `**/*_test.go` | tests |
-| `**/{__tests__,__mocks__,testhelpers}/**` | test helpers |
+| `**/{__tests__,__mocks__,testhelpers,testdata}/**` | test helpers and data |
+| `**/*.{testutil,fixtures}.{ts,tsx}` | test helpers |
+| `**/*Fixtures.{ts,tsx}` | test fixtures |
 | `**/{mocks_gen,gen_mocks}.go` | generated mocks |
 | `**/*.stories.{ts,tsx}` | stories |
 
@@ -373,6 +391,6 @@ Deliberately not counted:
 - `frontend/lib/**`: shared hooks, utilities and API clients: not named by the owner's rule (pages, features, shared components); whether to count them is an open question.
 - `frontend/types/api.d.ts`: generated from the backend's API; the handler and contract paths of the same change already count, and counting it too would list it as uncovered on every such pull request.
 - `frontend/{proxy.ts,next.config.ts,content/**,public/**}`: redirects, build config, blog content and static files.
-- `backend/internal/services/** (other than contracts and email)`: business logic behind the handlers, sweeps and enrichment; too broad to mean "a response changed".
+- `backend/internal/services/** (other than contracts, notification and the auth email outbox)`: business logic behind the handlers, sweeps and enrichment; too broad to mean "a response changed".
 - `backend/{internal/models,db/migrations,cmd}/**`: storage and command-line tools.
 - `frontend/{stage-verify,e2e,e2e-hydration,scripts,test}/**, docs, CI, ios/, .claude/`: tooling, tests and documents.

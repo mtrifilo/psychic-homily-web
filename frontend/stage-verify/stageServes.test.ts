@@ -27,10 +27,9 @@ describe('liveBackend', () => {
   })
 })
 
-function stage(o: { backend?: string; ancestor?: boolean; aliasHost?: string; target?: string; deployedHostFor?: Record<string, string> }): FakeRule[] {
+function stage(o: { backend?: string; aliasHost?: string; target?: string; deployedHostFor?: Record<string, string> }): FakeRule[] {
   return [
     { match: 'railway deployment list -s passionate-art -e stage', reply: { stdout: JSON.stringify([deployment(o.backend ?? MERGE, 'SUCCESS', '2026-12-12T11:00:00Z')]) } },
-    { match: 'git merge-base --is-ancestor', reply: { code: o.ancestor === false ? 1 : 0 } },
     { match: 'vercel inspect stage.psychichomily.com --json', reply: { stdout: JSON.stringify({ url: o.aliasHost ?? HOST, readyState: 'READY', target: o.target ?? 'preview' }) } },
     {
       match: /^gh api repos\/o\/r\/deployments\?sha=/,
@@ -50,7 +49,7 @@ function stage(o: { backend?: string; ancestor?: boolean; aliasHost?: string; ta
   ]
 }
 
-const base = { repoRoot: '/r', backendDir: '/r/backend', repo: 'o/r', merge: MERGE, candidates: [LATER, MERGE] }
+const base = { repoRoot: '/r', backendDir: '/r/backend', repo: 'o/r', candidates: [LATER, MERGE] }
 
 describe('stageServes', () => {
   it('is ready when the backend serves a descendant and the alias serves a candidate', () => {
@@ -60,9 +59,13 @@ describe('stageServes', () => {
   })
 
   it('is not ready while the backend serves an older commit, including a redeploy of one', () => {
-    const w = stageServes(fakeShell(stage({ backend: OLDER, ancestor: false })), { ...base, needBackend: true, needFrontend: false })
+    const w = stageServes(fakeShell(stage({ backend: OLDER })), { ...base, needBackend: true, needFrontend: false })
     expect(w.ready).toBe(false)
     expect(w.frontend).toBeNull()
+  })
+
+  it('is not ready while the backend serves a commit off main\'s line, such as a branch made after the merge', () => {
+    expect(stageServes(fakeShell(stage({ backend: 'd'.repeat(40) })), { ...base, needBackend: true, needFrontend: false }).ready).toBe(false)
   })
 
   it('is not ready while the alias serves a deployment of none of the candidates', () => {

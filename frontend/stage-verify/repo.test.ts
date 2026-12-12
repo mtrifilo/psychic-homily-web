@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { fakeShell } from './fakeShell'
-import { checkRange, filesInRange, filesOfMerge, firstParentCommits, hasStageCheckComment, isAncestor, mainLineSince, mergedPr, prNumberOf } from './repo'
+import { checkRange, filesInRange, filesOfMerge, firstParentCommits, isAncestor, latestStageCheck, mainLineSince, mergedPr, prNumberOf, stageCheckOf } from './repo'
 
 const A = 'a'.repeat(40)
 const B = 'b'.repeat(40)
@@ -29,9 +29,9 @@ describe('prNumberOf', () => {
 
 describe('git reads', () => {
   it('lists a range\'s paths with renames split, so old and new paths both count', () => {
-    const shell = fakeShell([{ match: 'git log --no-renames --name-only', reply: { stdout: 'b.ts\n\na.ts\nb.ts\n' } }])
+    const shell = fakeShell([{ match: 'git log --no-renames', reply: { stdout: 'b.ts\n\na.ts\nb.ts\n' } }])
     expect(filesInRange(shell, 'origin/main..HEAD', '/repo')).toEqual(['a.ts', 'b.ts'])
-    expect(shell.calls[0]).toBe('git log --no-renames --name-only --format= origin/main..HEAD')
+    expect(shell.calls[0]).toBe('git log --no-renames --diff-merges=first-parent --name-only --format= origin/main..HEAD')
   })
 
   it('diffs a merge against its first parent', () => {
@@ -69,13 +69,28 @@ describe('GitHub reads', () => {
   })
 
   it.each([
-    ['the exact heading', '## Stage check after merge\n\nRun ...', true],
-    ['the heading with a date', 'intro\n## Stage check after merge (2026-12-12)\n...', true],
-    ['the heading quoted mid-line', 'see the "## Stage check after merge" comment', false],
-    ['a longer heading', '## Stage check after merged code', false],
-    ['a lower heading level', '### Stage check after merge', false],
-  ])('a comment with %s counts as evidence: %s', (_, body, want) => {
-    const shell = fakeShell([{ match: 'gh pr view', reply: { stdout: JSON.stringify({ comments: [{ body: 'unrelated' }, { body }] }) } }])
-    expect(hasStageCheckComment(shell, 7, '/r')).toBe(want)
+    ['the exact heading, written by post-merge', '## Stage check after merge\n\nRun ...\n\nResult: **PASS**. 2 entries', 'pass'],
+    ['a partial result', '## Stage check after merge\n\nResult: **PARTIAL**. ...', 'partial'],
+    ['a failed result', '## Stage check after merge\n\nResult: **FAIL**. 1 of 4 runs failed.', 'fail'],
+    ['the heading with a date, written by hand', 'intro\n## Stage check after merge (2026-12-12)\n...', 'unstated'],
+    ['the heading quoted mid-line', 'see the "## Stage check after merge" comment', null],
+    ['a longer heading', '## Stage check after merged code', null],
+    ['the heading with other words after it', '## Stage check after merge pending', null],
+    ['a lower heading level', '### Stage check after merge', null],
+  ])('a comment with %s reads as %s', (_, body, want) => {
+    expect(stageCheckOf(body)).toBe(want)
+  })
+
+  it('takes the newest stage check comment, and only from people who can merge', () => {
+    const comments = [
+      { authorAssociation: 'OWNER', body: '## Stage check after merge\n\nResult: **FAIL**. x' },
+      { authorAssociation: 'NONE', body: '## Stage check after merge\n\nResult: **PASS**. forged' },
+      { authorAssociation: 'COLLABORATOR', body: '## Stage check after merge\n\nResult: **PASS**. rerun' },
+      { authorAssociation: 'OWNER', body: 'thanks' },
+    ]
+    const shell = fakeShell([{ match: 'gh pr view', reply: { stdout: JSON.stringify({ comments }) } }])
+    expect(latestStageCheck(shell, 7, '/r')).toBe('pass')
+    const forgedOnly = fakeShell([{ match: 'gh pr view', reply: { stdout: JSON.stringify({ comments: [comments[1]] }) } }])
+    expect(latestStageCheck(forgedOnly, 7, '/r')).toBeNull()
   })
 })

@@ -1,12 +1,12 @@
 import { Refusal } from './refusal'
-import { isAncestor } from './repo'
 import { must, type Shell } from './shell'
 import { STAGE_ORIGIN } from './targets'
 
 /**
  * Which main commit stage is serving, read from the two hosts that serve it.
- * Stage counts as serving a merge when what it serves IS that merge or a later
- * commit on main; a redeploy of an older commit therefore does not count.
+ * Stage counts as serving a merge when what it serves is one of the
+ * candidates: the merge or a later commit on main's first-parent line. A
+ * redeploy of an older commit, or a deploy of a branch, does not count.
  *
  * Backend: Railway's stage environment keeps one live deployment of the
  * backend service, the newest with status SUCCESS; its metadata carries the
@@ -106,29 +106,18 @@ export interface StageWait {
  */
 export function stageServes(
   shell: Shell,
-  o: { repoRoot: string; backendDir: string; repo: string; merge: string; candidates: readonly string[]; needBackend: boolean; needFrontend: boolean }
+  o: { repoRoot: string; backendDir: string; repo: string; candidates: readonly string[]; needBackend: boolean; needFrontend: boolean }
 ): StageWait {
   let backend: Served | null = null
   let frontend: Served | null = null
   let ready = true
   if (o.needBackend) {
     backend = servedBackend(shell, o.backendDir)
-    const ok = backend.sha !== null && servesMerge(shell, o.merge, backend.sha, o.repoRoot)
-    if (!ok) ready = false
+    if (backend.sha === null || !o.candidates.includes(backend.sha)) ready = false
   }
   if (o.needFrontend) {
     frontend = servedFrontend(shell, o.repoRoot, o.repo, o.candidates)
     if (frontend.sha === null) ready = false
   }
   return { backend, frontend, ready }
-}
-
-function servesMerge(shell: Shell, merge: string, served: string, cwd: string): boolean {
-  try {
-    return isAncestor(shell, merge, served, cwd)
-  } catch {
-    // The served commit is not in this clone yet: it is newer than the last
-    // fetch, so the next look (after a fetch) decides.
-    return false
-  }
 }

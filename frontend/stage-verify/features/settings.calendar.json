@@ -39,16 +39,28 @@
         { "action": "forward" },
         { "action": "expect", "check": "url", "path": "/profile" },
         { "action": "expect", "check": "visible", "target": { "text": "No calendar is checking your saved shows yet.", "exact": true } },
+        { "action": "expect", "check": "visible", "target": { "role": "button", "name": "Add to calendar", "exact": true, "within": { "css": "#calendar" } } },
         { "action": "screenshot", "name": "forward-to-card" }
       ]
     },
     {
-      "name": "anchor-arrival",
+      "name": "anchor-arrive-leave-back-arrive",
       "steps": [
         { "action": "goto", "path": "/profile?tab=settings#calendar" },
         { "action": "expect", "check": "focused", "target": { "css": "#calendar" }, "timeoutMs": 15000 },
         { "action": "expect", "check": "visible", "target": { "text": "No calendar is checking your saved shows yet.", "exact": true } },
-        { "action": "screenshot", "name": "anchor-arrival" }
+        { "action": "expect", "check": "visible", "target": { "role": "button", "name": "Add to calendar", "exact": true, "within": { "css": "#calendar" } } },
+        { "action": "screenshot", "name": "anchor-arrival" },
+        { "action": "goto", "path": "/settings" },
+        { "action": "expect", "check": "visible", "target": { "role": "region", "name": "Feeds", "exact": true } },
+        { "action": "back" },
+        { "action": "expect", "check": "url", "path": "/profile", "hash": "#calendar" },
+        { "action": "expect", "check": "visible", "target": { "text": "No calendar is checking your saved shows yet.", "exact": true } },
+        { "action": "expect", "check": "visible", "target": { "role": "button", "name": "Add to calendar", "exact": true, "within": { "css": "#calendar" } } },
+        { "action": "goto", "path": "/profile?tab=settings#calendar" },
+        { "action": "expect", "check": "focused", "target": { "css": "#calendar" }, "timeoutMs": 15000 },
+        { "action": "expect", "check": "visible", "target": { "role": "button", "name": "Add to calendar", "exact": true, "within": { "css": "#calendar" } } },
+        { "action": "screenshot", "name": "anchor-arrival-again" }
       ]
     }
   ],

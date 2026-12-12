@@ -32,7 +32,9 @@ function lines(text: string): string[] {
  * still a change to that page.
  */
 export function filesInRange(shell: Shell, range: string, cwd: string): string[] {
-  return [...new Set(lines(must(shell, 'git', ['log', '--no-renames', '--name-only', '--format=', checkRange(range)], { cwd })))].sort()
+  // --diff-merges=first-parent also lists what a merge commit itself changed
+  // (a conflict resolved in the merge), which plain log output leaves out.
+  return [...new Set(lines(must(shell, 'git', ['log', '--no-renames', '--diff-merges=first-parent', '--name-only', '--format=', checkRange(range)], { cwd })))].sort()
 }
 
 /** The paths a merge commit changed against the branch it merged into. */
@@ -47,6 +49,10 @@ export function isAncestor(shell: Shell, a: string, b: string, cwd: string): boo
   if (r.code === 0) return true
   if (r.code === 1) return false
   throw new Error(`git merge-base could not compare ${a.slice(0, 9)} and ${b.slice(0, 9)} (is one of them not fetched?)`)
+}
+
+export function headSha(shell: Shell, cwd: string): string {
+  return checkSha(must(shell, 'git', ['rev-parse', 'HEAD'], { cwd }).trim())
 }
 
 export function hasCommit(shell: Shell, sha: string, cwd: string): boolean {
@@ -113,9 +119,34 @@ export function mergedPr(shell: Shell, pr: number, cwd: string): MergedPr {
 /** The heading a post-merge stage check comment starts with; the promote gate looks for it. */
 export const STAGE_CHECK_HEADING = '## Stage check after merge'
 
-/** Whether any comment on the pull request has a line that starts with the stage check heading. */
-export function hasStageCheckComment(shell: Shell, pr: number, cwd: string): boolean {
+/**
+ * What a stage check comment reports: its "Result: **X**" line as post-merge
+ * writes it, or "unstated" for one written by hand without that line.
+ */
+export type StageCheck = 'pass' | 'partial' | 'fail' | 'unstated'
+
+// Only people who can merge write evidence; anyone can comment on a public PR.
+const TRUSTED_AUTHORS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR'])
+
+export function stageCheckOf(body: string): StageCheck | null {
+  const lines = body.split('\n')
+  if (!lines.some(line => line.trimEnd() === STAGE_CHECK_HEADING || line.startsWith(`${STAGE_CHECK_HEADING} (`))) return null
+  const result = /^Result: \*\*(PASS|PARTIAL|FAIL)\*\*/m.exec(body)
+  return result ? (result[1].toLowerCase() as StageCheck) : 'unstated'
+}
+
+/**
+ * The newest stage check comment on the pull request from a trusted author,
+ * or null when there is none. A heading line is the heading alone or the
+ * heading followed by a parenthesis (a date), as written by hand.
+ */
+export function latestStageCheck(shell: Shell, pr: number, cwd: string): StageCheck | null {
   const raw = must(shell, 'gh', ['pr', 'view', String(pr), '--json', 'comments'], { cwd })
-  const { comments } = JSON.parse(raw) as { comments: { body: string }[] }
-  return comments.some(c => c.body.split('\n').some(line => line.trimEnd() === STAGE_CHECK_HEADING || line.startsWith(`${STAGE_CHECK_HEADING} `)))
+  const { comments } = JSON.parse(raw) as { comments: { body: string; authorAssociation?: string }[] }
+  let latest: StageCheck | null = null
+  for (const c of comments) {
+    if (!TRUSTED_AUTHORS.has(c.authorAssociation ?? '')) continue
+    latest = stageCheckOf(c.body) ?? latest
+  }
+  return latest
 }

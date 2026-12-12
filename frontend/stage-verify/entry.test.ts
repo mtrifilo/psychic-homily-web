@@ -2,7 +2,7 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { globToRegExp } from './coverage'
+import { globToRegExp, isUserFacing } from './coverage'
 import { EntrySchema, entrySequences, loadEntries, needsSeedValues, withSeedValues } from './entry'
 import { parseSeedResult } from './seedValues'
 
@@ -52,7 +52,7 @@ describe('the committed feature map', () => {
     )
   })
 
-  it('every covers glob matches at least one file in the repository', () => {
+  it('every covers glob matches at least one user-facing file in the repository', () => {
     const root = join(__dirname, '..', '..')
     const files: string[] = []
     const walk = (dir: string) => {
@@ -65,7 +65,10 @@ describe('the committed feature map', () => {
     }
     walk(join(root, 'frontend'))
     walk(join(root, 'backend'))
-    const dead = loadEntries().entries.flatMap(e => e.covers.filter(g => !files.some(f => globToRegExp(g).test(f))).map(g => `${e.name}: ${g}`))
+    // A glob that matches only paths the rule does not count never selects
+    // its entry, so each must match a user-facing file.
+    const facing = files.filter(f => isUserFacing(f))
+    const dead = loadEntries().entries.flatMap(e => e.covers.filter(g => !facing.some(f => globToRegExp(g).test(f))).map(g => `${e.name}: ${g}`))
     expect(dead).toEqual([])
   })
 })
@@ -104,6 +107,7 @@ describe('entry validation', () => {
     ['a repeated covers glob', { ...base, covers: ['frontend/app/**', 'frontend/app/**'] }],
     ['an unknown viewport', { ...base, viewports: [768] }],
     ['a transition at a width the entry leaves out', { ...base, viewports: [1440], transitions: [{ name: 't', viewport: 390, steps: [{ action: 'goto', path: '/' }, { action: 'expect', check: 'visible', target: { role: 'main' } }] }] }],
+    ['a seed that is not a known scenario', { ...base, seed: 'clean' }],
     ['a seed value with no seed', { ...base, reach: [{ action: 'goto', path: '/venues/{seed.venue_slug}' }] }],
     ['a seed value its scenario does not print', { ...base, seed: 'saved-shows', reach: [{ action: 'goto', path: '/x/{seed.day}' }] }],
   ])('rejects %s', (_, raw) => {

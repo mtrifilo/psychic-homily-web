@@ -12,7 +12,8 @@ const MERGE = 'a'.repeat(40)
 const HOST = 'psychic-homily-abc-team.vercel.app'
 const SEED_LINE = 'result scenario=venue-alert instance=z9 dry_run=false venue_id=9 venue_slug=psy-stage-test-venue-z9-tucson-az day=2026-12-12 listed=1,2'
 
-function rules(o: { changed: string[]; servedAfter?: number; seedFails?: boolean }): FakeRule[] {
+function rules(o: { changed: string[]; servedAfter?: number; seedFails?: boolean; headHasMerge?: boolean; pollErrors?: number }): FakeRule[] {
+  let errorsLeft = o.pollErrors ?? 0
   let looks = 0
   return [
     {
@@ -21,12 +22,18 @@ function rules(o: { changed: string[]; servedAfter?: number; seedFails?: boolean
     },
     { match: 'git fetch', reply: {} },
     { match: 'git cat-file', reply: {} },
+    { match: 'git rev-parse HEAD', reply: { stdout: `${'f'.repeat(40)}\n` } },
+    { match: 'git merge-base --is-ancestor', reply: { code: o.headHasMerge === false ? 1 : 0 } },
     { match: 'git diff --no-renames --name-only', reply: { stdout: o.changed.join('\n') } },
     { match: 'gh repo view', reply: { stdout: 'o/r\n' } },
     { match: 'git rev-list', reply: { stdout: `${MERGE}\n` } },
     {
       match: 'vercel inspect',
       reply: () => {
+        if (errorsLeft > 0) {
+          errorsLeft--
+          return { code: 1, stderr: 'network blip' }
+        }
         looks++
         const served = looks > (o.servedAfter ?? 0)
         return { stdout: JSON.stringify({ url: served ? HOST : 'older.vercel.app', readyState: 'READY', target: 'preview' }) }
@@ -67,6 +74,7 @@ describe('postMerge', () => {
     },
     now: () => new Date(Date.UTC(2026, 11, 12) + clock.t),
     entryTimeoutMs: 60_000,
+    lockDir: out,
     runEntry: async (name: string, dir: string, seed: string | null) => {
       ran.push({ name, seed })
       mkdirSync(dir, { recursive: true })
@@ -87,7 +95,7 @@ describe('postMerge', () => {
   })
 
   it('waits for stage, seeds once, runs every covering entry with the seed line, cleans its own instance and writes the comment', async () => {
-    const shell = fakeShell(rules({ changed: ['frontend/features/venues/alertDay.ts', 'frontend/app/brand-new/page.tsx'], servedAfter: 1 }))
+    const shell = fakeShell(rules({ changed: ['frontend/features/venues/alertDay.ts'], servedAfter: 1 }))
     const r = await postMerge({ ...options, outDir: out }, deps(shell))
     expect(r.exit).toBe(0)
     expect(sleeps).toBe(1)
@@ -99,10 +107,67 @@ describe('postMerge', () => {
     const comment = readFileSync(join(out, 'comment.md'), 'utf8')
     expect(comment.split('\n')[0]).toBe(STAGE_CHECK_HEADING)
     expect(comment).toContain('Result: **PASS**')
-    expect(comment).toContain('`frontend/app/brand-new/page.tsx`')
+    expect(comment).toContain('Every changed user-facing path is covered')
     expect(comment).toContain(`releases/download/${releaseTag(7)}/venues-alert-arrival--visitor-checks-light-1440-page.png`)
     expect(readdirSync(join(out, 'publish'))).toContain('venues-venue-page--facts.json')
     expect(logs.some(l => l.includes(`gh pr comment 7 --body-file ${join(out, 'comment.md')}`))).toBe(true)
+    expect(logs.some(l => l === `  | ${STAGE_CHECK_HEADING}`)).toBe(true)
+    expect(existsSync(join(out, 'stage-verify-post-merge-z9.lock'))).toBe(false)
+  })
+
+  it('reports PARTIAL and exits 1 when a changed user-facing path has no entry, though every entry passed', async () => {
+    const shell = fakeShell(rules({ changed: ['frontend/features/venues/alertDay.ts', 'frontend/app/brand-new/page.tsx'] }))
+    const r = await postMerge({ ...options, outDir: out }, deps(shell))
+    expect(r.exit).toBe(1)
+    expect(r.comment).toContain('Result: **PARTIAL**')
+    expect(r.comment).toContain('`frontend/app/brand-new/page.tsx`')
+  })
+
+  it('writes no comment and runs nothing when no entry covers the change', async () => {
+    const shell = fakeShell(rules({ changed: ['frontend/app/brand-new/page.tsx'] }))
+    const r = await postMerge({ ...options, outDir: out }, deps(shell))
+    expect(r).toEqual({ exit: 1, comment: null })
+    expect(existsSync(join(out, 'comment.md'))).toBe(false)
+    expect(shell.calls.some(c => c.startsWith('go '))).toBe(false)
+  })
+
+  it('refuses a checkout that does not contain the merge, before waiting or seeding', async () => {
+    const shell = fakeShell(rules({ changed: ['frontend/features/venues/alertDay.ts'], headHasMerge: false }))
+    await expect(postMerge({ ...options, outDir: out }, deps(shell))).rejects.toThrow(/does not contain merge/)
+    expect(shell.calls.some(c => c.startsWith('vercel') || c.startsWith('go '))).toBe(false)
+  })
+
+  it('treats a passing CLI error as not served yet, and gives up after repeated ones', async () => {
+    const once = fakeShell(rules({ changed: ['frontend/features/venues/alertDay.ts'], pollErrors: 1 }))
+    expect((await postMerge({ ...options, outDir: out }, deps(once))).exit).toBe(0)
+    expect(logs.some(l => l.includes('could not read stage'))).toBe(true)
+    const always = fakeShell(rules({ changed: ['frontend/features/venues/alertDay.ts'], pollErrors: 100 }))
+    await expect(postMerge({ ...options, outDir: mkdtempSync(join(tmpdir(), 'post-merge-')) }, deps(always))).rejects.toThrow(/vercel/)
+  })
+
+  it('refuses while another live run holds the instance', async () => {
+    writeFileSync(join(out, 'stage-verify-post-merge-z9.lock'), String(process.ppid))
+    const shell = fakeShell(rules({ changed: ['frontend/features/venues/alertDay.ts'] }))
+    await expect(postMerge({ ...options, outDir: out }, deps(shell))).rejects.toThrow(/holds seed instance z9/)
+    expect(shell.calls.some(c => c.startsWith('go '))).toBe(false)
+  })
+
+  it('publishes the screenshots of passing runs only', async () => {
+    const shell = fakeShell(rules({ changed: ['frontend/features/venues/alertDay.ts'] }))
+    const d = deps(shell)
+    d.runEntry = async (name, dir) => {
+      ran.push({ name, seed: null })
+      mkdirSync(dir, { recursive: true })
+      const bad = { ...passingRun('user', 'checks', 'light', 1440, 'card'), pass: false }
+      const runs = [passingRun('visitor', 'checks', 'light', 1440, 'page'), bad]
+      for (const r of runs) for (const f of r.screenshots) writeFileSync(join(dir, f), 'png')
+      writeFileSync(join(dir, 'facts.json'), JSON.stringify({ runs }))
+      return 1
+    }
+    await postMerge({ ...options, outDir: out }, d)
+    const published = readdirSync(join(out, 'publish'))
+    expect(published).toContain('venues-venue-page--visitor-checks-light-1440-page.png')
+    expect(published.some(f => f.includes('user-checks-light-1440'))).toBe(false)
   })
 
   it('never cleans the standing instance', async () => {

@@ -1,13 +1,13 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { affectedEntries, type Affected } from './coverage'
 import { entryRoles, loadEntries, type Entry } from './entry'
 import { allPassed, describeWait, releaseTag, renderComment, type EntryOutcome, type RunRecord } from './postMergeComment'
 import { Redactor } from './redact'
 import { Refusal } from './refusal'
-import { filesOfMerge, hasCommit, mainLineSince, mergedPr, repoSlug, type MergedPr } from './repo'
-import { parseSeedResult } from './seedValues'
-import type { Shell } from './shell'
+import { filesOfMerge, hasCommit, headSha, isAncestor, mainLineSince, mergedPr, repoSlug, type MergedPr } from './repo'
+import { parseSeedResult, SEED_KEYS } from './seedValues'
+import { ShellError, type Shell } from './shell'
 import { stageServes, type StageWait } from './stageServes'
 
 /**
@@ -35,6 +35,8 @@ export interface PostMergeDeps {
    * run first; this bounds a run that does not return after it.
    */
   entryTimeoutMs: number
+  /** Where the per-instance lock file lives. */
+  lockDir: string
 }
 
 export interface PostMergeOptions {
@@ -55,6 +57,7 @@ type Say = (line: string) => void
 
 /** Seeds one scenario with --confirm and returns its confirmed result line. */
 export function seedScenario(shell: Shell, backendDir: string, scenario: string, instance: string): string {
+  if (!SEED_KEYS[scenario]) throw new Error(`${scenario} is not a seed scenario the driver knows`)
   const r = shell('go', ['run', './cmd/stage-seed', scenario, '--instance', instance, '--confirm'], { cwd: backendDir, timeoutMs: 600_000 })
   const line = r.stdout.split('\n').find(l => l.startsWith('result '))
   if (r.code !== 0 || !line) throw new Error(`stage-seed ${scenario} --instance ${instance} failed (exit ${r.code}); run it by hand from backend/ to read why`)
@@ -67,9 +70,14 @@ export function cleanInstance(shell: Shell, backendDir: string, instance: string
   return shell('go', ['run', './cmd/stage-seed', 'clean', '--instance', instance, '--confirm'], { cwd: backendDir, timeoutMs: 600_000 }).code === 0
 }
 
-function fetchMain(d: PostMergeDeps): void {
-  d.shell('git', ['fetch', '--quiet', 'origin', 'main'], { cwd: d.repoRoot, timeoutMs: 120_000 })
+function fetchMain(d: PostMergeDeps): string | null {
+  const r = d.shell('git', ['fetch', '--quiet', 'origin', 'main'], { cwd: d.repoRoot, timeoutMs: 120_000 })
+  return r.code === 0 ? null : `git fetch origin main exited ${r.code}`
 }
+
+// A poll that fails this many times in a row (a CLI or network error) ends
+// the wait; a single failure only counts as "not served yet".
+const MAX_POLL_ERRORS = 5
 
 /**
  * Polls until stage serves the merge on each side the pull request changed,
@@ -80,16 +88,58 @@ async function waitForStage(pr: MergedPr, repo: string, changed: readonly string
   const needFrontend = changed.some(p => p.startsWith('frontend/'))
   const deadline = d.now().getTime() + o.waitMinutes * 60_000
   let last = ''
+  let errors = 0
   for (;;) {
-    fetchMain(d)
-    const candidates = mainLineSince(d.shell, pr.mergeSha, MAIN_REF, d.repoRoot)
-    const wait = stageServes(d.shell, { repoRoot: d.repoRoot, backendDir: d.backendDir, repo, merge: pr.mergeSha, candidates, needBackend, needFrontend })
-    const seen = describeWait(wait)
-    if (seen !== last) say(`stage: ${seen || 'nothing to wait for'}`)
+    let seen: string
+    try {
+      const fetchProblem = fetchMain(d)
+      const candidates = mainLineSince(d.shell, pr.mergeSha, MAIN_REF, d.repoRoot)
+      const wait = stageServes(d.shell, { repoRoot: d.repoRoot, backendDir: d.backendDir, repo, candidates, needBackend, needFrontend })
+      seen = [describeWait(wait), fetchProblem].filter(Boolean).join('; ')
+      errors = 0
+      if (wait.ready) {
+        if (seen !== last) say(`stage: ${seen || 'nothing to wait for'}`)
+        return wait
+      }
+    } catch (err) {
+      if (!(err instanceof ShellError) || ++errors >= MAX_POLL_ERRORS) throw err
+      seen = `could not read stage: ${err.message}`
+    }
+    if (seen !== last) say(`stage: ${seen}`)
     last = seen
-    if (wait.ready) return wait
     if (d.now().getTime() >= deadline) return null
     await d.sleep(o.pollSeconds * 1000)
+  }
+}
+
+/**
+ * Holds one post-merge run per seed instance: a second run would re-seed the
+ * instance's rows under the first one's checks. The lock names its holder's
+ * pid, so a lock left by a killed run is taken over.
+ */
+function lockInstance(dir: string, instance: string): () => void {
+  const path = join(dir, `stage-verify-post-merge-${instance}.lock`)
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      writeFileSync(path, String(process.pid), { flag: 'wx' })
+      return () => rmSync(path, { force: true })
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
+      const holder = Number(readFileSync(path, 'utf8'))
+      if (holder !== process.pid && processAlive(holder)) throw new Refusal(`another post-merge run (pid ${holder}) holds seed instance ${instance}; wait for it or use another --instance`)
+      rmSync(path, { force: true })
+    }
+  }
+  throw new Refusal(`could not lock seed instance ${instance}`)
+}
+
+function processAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
   }
 }
 
@@ -113,7 +163,13 @@ function readRuns(dir: string): RunRecord[] {
   return (JSON.parse(readFileSync(facts, 'utf8')) as { runs: RunRecord[] }).runs
 }
 
-/** Runs one entry and copies its evidence into publish/ under `<entry>--<file>` names. */
+/**
+ * Runs one entry and copies its evidence into publish/ under
+ * `<entry-with-dashes>--<file>` names: the facts file, and the screenshots of
+ * runs that passed. A failed run's screenshots stay in entries/ only, because
+ * a failed check may have stopped on a page showing what the checks exist to
+ * rule out (a calendar card with its private address).
+ */
 async function runOne(run: Affected<Entry>['run'][number], seed: string | Error | null, outDir: string, d: PostMergeDeps, say: Say): Promise<EntryOutcome> {
   const { entry, paths } = run
   const outcome: EntryOutcome = { entry, paths, exit: null, skipped: null, runs: [], published: new Map() }
@@ -132,7 +188,7 @@ async function runOne(run: Affected<Entry>['run'][number], seed: string | Error 
   if (exit === null) say(`${entry.name} did not return within ${Math.round(d.entryTimeoutMs / 1000)} s; recorded as failed with the runs it finished`)
   outcome.exit = exit ?? 1
   outcome.runs = readRuns(dir)
-  for (const file of [...outcome.runs.flatMap(r => r.screenshots), 'facts.json']) {
+  for (const file of [...outcome.runs.filter(r => r.pass).flatMap(r => r.screenshots), 'facts.json']) {
     if (!existsSync(join(dir, file))) continue
     const name = `${entry.name.replace(/\./g, '-')}--${file}`
     copyFileSync(join(dir, file), join(outDir, 'publish', name))
@@ -147,6 +203,10 @@ export async function postMerge(o: PostMergeOptions, d: PostMergeDeps): Promise<
   const pr = mergedPr(d.shell, o.pr, d.repoRoot)
   fetchMain(d)
   if (!hasCommit(d.shell, pr.mergeSha, d.repoRoot)) throw new Refusal(`merge commit ${pr.mergeSha.slice(0, 9)} is not in this clone after fetching main`)
+  // The entries, the path rule and stage-seed are read from this checkout, so
+  // it must already contain the merge (an entry the merge added must run).
+  const head = headSha(d.shell, d.repoRoot)
+  if (!isAncestor(d.shell, pr.mergeSha, head, d.repoRoot)) throw new Refusal(`this checkout (${head.slice(0, 9)}) does not contain merge ${pr.mergeSha.slice(0, 9)}; run from a checkout at or after it (pull main first)`)
   const changed = filesOfMerge(d.shell, pr.mergeSha, d.repoRoot)
   const { entries, problems } = loadEntries()
   if (problems.length) throw new Refusal(`the feature map has ${problems.length} problem(s); run validate`)
@@ -167,28 +227,49 @@ export async function postMerge(o: PostMergeOptions, d: PostMergeDeps): Promise<
     return { exit: 2, comment: null }
   }
 
+  if (!affected.run.length) {
+    // No comment is written: a comment under the heading counts as evidence
+    // at the promote gate, and nothing here was checked.
+    say('no entry covers this change: check it by hand with shoot or steps, post what you saw under the heading yourself, and add an entry that covers it')
+    return { exit: 1, comment: null }
+  }
+
   mkdirSync(join(o.outDir, 'publish'), { recursive: true })
   const outcomes: EntryOutcome[] = []
   const seeds = new Map<string, string | Error>()
-  try {
-    seedScenarios(affected.run.map(r => r.entry), o, d, say, seeds)
-    for (const run of affected.run) outcomes.push(await runOne(run, run.entry.seed ? seeds.get(run.entry.seed) ?? null : null, o.outDir, d, say))
-  } finally {
+  const release = lockInstance(d.lockDir, o.instance)
+  const clean = () => {
     if (o.instance !== STANDING_INSTANCE && !o.keepSeed && seeds.size) {
       say(cleanInstance(d.shell, d.backendDir, o.instance) ? `cleaned instance ${o.instance}` : `clean of instance ${o.instance} FAILED; run stage-seed clean --instance ${o.instance} --confirm by hand`)
     }
   }
+  // Interrupted mid-run (a background task stopped): clean and unlock before
+  // the process exits. Prepended so it runs before a nested run's own handler.
+  const onSignal = () => {
+    clean()
+    release()
+    process.exit(1)
+  }
+  process.prependOnceListener('SIGINT', onSignal)
+  process.prependOnceListener('SIGTERM', onSignal)
+  try {
+    seedScenarios(affected.run.map(r => r.entry), o, d, say, seeds)
+    for (const run of affected.run) outcomes.push(await runOne(run, run.entry.seed ? seeds.get(run.entry.seed) ?? null : null, o.outDir, d, say))
+  } finally {
+    process.off('SIGINT', onSignal)
+    process.off('SIGTERM', onSignal)
+    clean()
+    release()
+  }
 
   const comment = renderComment({ pr, repo, date: d.now(), served, instance: o.instance, seeds, outcomes, uncovered: affected.uncovered })
   writeFileSync(join(o.outDir, 'comment.md'), comment)
-  const pass = allPassed(outcomes)
-  say(`${pass ? 'PASS' : 'FAIL'}: ${outcomes.filter(x => x.exit !== null).length} of ${outcomes.length} entr${outcomes.length === 1 ? 'y' : 'ies'} ran; evidence in ${o.outDir}`)
-  say('Next, by hand, after reading every screenshot in publish/ (psy-stage-verify, Redaction):')
+  const pass = allPassed(outcomes) && !affected.uncovered.length
+  say(`${pass ? 'PASS' : allPassed(outcomes) ? 'PARTIAL' : 'FAIL'}: ${outcomes.filter(x => x.exit !== null).length} of ${outcomes.length} entr${outcomes.length === 1 ? 'y' : 'ies'} ran, ${affected.uncovered.length} user-facing path(s) unchecked; evidence in ${o.outDir}`)
+  say('The comment (also in comment.md):')
+  for (const line of comment.trimEnd().split('\n')) say(`  | ${line}`)
+  say('Next, by hand: read every screenshot in publish/ and run the Redaction checks (psy-stage-verify); check any unchecked path by hand and add what you saw to comment.md; then:')
   say(`  gh release create ${releaseTag(pr.number)} --latest=false --title "PR #${pr.number} stage check" --notes "Stage check after merge for #${pr.number} (redacted)." ${join(o.outDir, 'publish')}/*`)
   say(`  gh pr comment ${pr.number} --body-file ${join(o.outDir, 'comment.md')}`)
-  if (!outcomes.length) {
-    say('no entry covers this change: check it by hand with shoot or steps, and add an entry that covers it')
-    return { exit: 1, comment }
-  }
   return { exit: pass ? 0 : 1, comment }
 }

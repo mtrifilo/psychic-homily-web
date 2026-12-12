@@ -8,6 +8,7 @@
  *  3 the driver itself crashed.
  */
 import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { BYPASS_ENV, FIREWALL_CHALLENGE } from './bypass'
@@ -38,7 +39,7 @@ const USAGE = `usage:
   bun stage-verify/cli.ts list
   bun stage-verify/cli.ts map [--check]                     write (or check) the generated feature map page
   bun stage-verify/cli.ts affected PATH... | --range A..B   entries the changed paths call for, and uncovered paths
-  bun stage-verify/cli.ts post-merge PR --out DIR [--instance a] [--wait-min 30] [--keep-seed]
+  bun stage-verify/cli.ts post-merge PR --out DIR [--instance a] [--wait-min 30] [--poll-s 30] [--keep-seed]
   bun stage-verify/cli.ts promote-gate A..B                 merged user-facing PRs in the range with no stage check comment
 roles: visitor, user, admin
 options:
@@ -352,9 +353,15 @@ function mapCommand(check: boolean): number {
   return EXIT.pass
 }
 
-/** A path as git prints it: relative to the repository root, with "/". */
+/**
+ * A path as git prints it: relative to the repository root. A path that does
+ * not start at frontend/ or backend/ is read against the current folder, so
+ * one tab-completed from frontend/ is not silently counted as unknown.
+ */
 function repoPath(path: string): string {
-  return (isAbsolute(path) ? relative(REPO_ROOT, path) : path).replace(/^\.\//, '')
+  const clean = path.replace(/^\.\//, '')
+  if (!isAbsolute(clean) && /^(frontend|backend)\//.test(clean)) return clean
+  return relative(REPO_ROOT, resolve(clean))
 }
 
 function affectedCommand(positional: string[], values: Values): number {
@@ -400,6 +407,7 @@ async function postMergeCommand(positional: string[], values: Values): Promise<n
       sleep: ms => new Promise(done => setTimeout(done, ms)),
       now: () => new Date(),
       entryTimeoutMs: 720_000,
+      lockDir: tmpdir(),
     }
   )
   return exit

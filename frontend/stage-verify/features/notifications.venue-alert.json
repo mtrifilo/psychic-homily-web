@@ -9,7 +9,9 @@
     "frontend/features/home/components/LibraryUpdates.tsx",
     "frontend/features/notifications/**",
     "backend/internal/api/handlers/notification/**",
-    "backend/internal/services/contracts/notification*.go"
+    "backend/internal/services/contracts/notification*.go",
+    "backend/internal/services/notification/filter_service.go",
+    "backend/internal/services/notification/venue_follow_notify.go"
   ],
   "reach": [
     { "action": "goto", "path": "/" },

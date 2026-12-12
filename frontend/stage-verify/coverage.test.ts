@@ -38,6 +38,13 @@ describe('isUserFacing', () => {
     ['backend/internal/services/contracts/catalog.go', true],
     ['backend/internal/services/notification/email_templates.go', true],
     ['backend/internal/services/auth/email_outbox.go', true],
+    ['backend/internal/services/notification/venue_follow_notify.go', true],
+    ['backend/internal/services/notification/filter_service.go', true],
+    ['frontend/features/radio/lib/radioPlay.testutil.ts', false],
+    ['frontend/features/shows/showRails.fixtures.ts', false],
+    ['frontend/features/comments/hooks/commentFixtures.ts', false],
+    ['backend/internal/api/handlers/auth/testdata/return_to_corpus.json', false],
+    ['backend/internal/services/catalog/venue.go', false],
     // tests and generated mocks next to user-facing code
     ['frontend/app/notifications/page.test.tsx', false],
     ['frontend/features/venues/alertDay.test.ts', false],
@@ -49,7 +56,7 @@ describe('isUserFacing', () => {
     ['frontend/types/api.d.ts', false],
     ['frontend/stage-verify/cli.ts', false],
     ['frontend/proxy.ts', false],
-    ['backend/internal/services/notification/filter_service.go', false],
+
     ['backend/db/migrations/000001_init.up.sql', false],
     ['backend/cmd/stage-seed/main.go', false],
     ['.claude/skills/psy-stage-verify/SKILL.md', false],

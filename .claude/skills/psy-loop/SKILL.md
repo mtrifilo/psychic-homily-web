@@ -87,7 +87,7 @@ Agents run in sandboxes that refuse Railway/psql. Migration preconditions (a CHE
 
 ## Post-merge stage check
 
-After each merge of a user-facing PR (by the stage driver's path rule: frontend pages, features or shared components, a backend handler, route, contract or email), the orchestrator waits for stage to serve the merge, verifies the affected features on stage as visitor and as signed-in user, and posts the evidence on the PR (owner's rule, 2026-12-06). `bun stage-verify/cli.ts post-merge <PR> --out <scratch dir>` from `frontend/` does the finding, waiting, seeding and running and writes the comment; publishing and posting stay explicit steps. The procedure is in `.claude/skills/psy-stage-verify/SKILL.md` (After a user-facing merge). Run one at a time: it writes to stage and shares the test accounts.
+After each merge of a user-facing PR (by the stage driver's path rule: frontend pages, features or shared components, a backend handler, route or contract, the notifications package or the account emails), the orchestrator waits for stage to serve the merge, verifies the affected features on stage as visitor and as signed-in user, and posts the evidence on the PR (owner's rule, 2026-12-06). `bun stage-verify/cli.ts post-merge <PR> --out <scratch dir>` from `frontend/` of a checkout that contains the merge does the finding, waiting, seeding and running and writes the comment; publishing and posting stay explicit steps. The procedure is in `.claude/skills/psy-stage-verify/SKILL.md` (After a user-facing merge). Run one at a time: it writes to stage and shares the test accounts.
 
 ## Deploy cadence
 

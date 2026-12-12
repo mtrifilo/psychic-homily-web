@@ -27,7 +27,7 @@
   ],
   "transitions": [
     {
-      "name": "calendar-arrival-leave-back",
+      "name": "calendar-arrive-leave-back-arrive",
       "steps": [
         { "action": "goto", "path": "/library#calendar-feed" },
         { "action": "expect", "check": "focused", "target": { "role": "button", "nameMatches": "Add to calendar", "within": { "role": "region", "name": "Upcoming", "exact": true } }, "timeoutMs": 15000 },
@@ -39,7 +39,11 @@
         { "action": "back" },
         { "action": "expect", "check": "url", "path": "/library" },
         { "action": "expect", "check": "count", "target": { "text": "PSY Stage Test Venue {seed.instance} · Tucson, AZ", "within": { "role": "region", "name": "Upcoming", "exact": true } }, "min": 1 },
-        { "action": "screenshot", "name": "back-to-library" }
+        { "action": "screenshot", "name": "back-to-library" },
+        { "action": "goto", "path": "/library#calendar-feed" },
+        { "action": "expect", "check": "focused", "target": { "role": "button", "nameMatches": "Add to calendar", "within": { "role": "region", "name": "Upcoming", "exact": true } }, "timeoutMs": 15000 },
+        { "action": "expect", "check": "url", "path": "/library", "hash": "" },
+        { "action": "screenshot", "name": "calendar-arrival-again" }
       ]
     }
   ],

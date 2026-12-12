@@ -10,8 +10,10 @@
  *  - anything shaped like an email address, written plainly, percent-encoded
  *    (%40) or as an HTML entity, before any URL is re-serialised;
  *  - the values of URL query parameters whose names look like credentials;
- *  - the key in a private calendar feed address (/feeds/<key>/... and the
- *    older /calendar/<key>), which is a credential while the feed is on;
+ *  - the key of a private calendar feed, a credential while the feed is on:
+ *    the backend's `phcal_` + hex token in any encoding (the app also puts it
+ *    percent-encoded into subscribe links), and any path segment after
+ *    /feeds/ or the older /calendar/;
  *  - anything shaped like a JWT, registered or not.
  *
  * Redaction fails closed: it may remove text that was harmless, never the
@@ -32,6 +34,8 @@ const SENSITIVE_PARAM = /token|code|secret|key|password|bypass|signature|sig|aut
 // The backend's feed routes put the key in the path. "/calendar/token" is the
 // signed-in management endpoint, not a key, and is left as it is.
 const FEED_KEY_PATTERN = /\/(feeds|calendar)\/(?!token\b)([A-Za-z0-9_-]{8,})/g
+// The token's own shape (backend: CalendarTokenPrefix + 64 hex characters).
+const FEED_TOKEN_PATTERN = /phcal_[0-9a-fA-F]{8,}/g
 
 // Shorter values are refused so that registering a short value by mistake
 // cannot turn every occurrence of a common string into "<redacted>".
@@ -54,6 +58,7 @@ export class Redactor {
     for (const secret of this.secrets) out = out.split(secret).join('<redacted>')
     out = out.replace(ENCODED_ADDRESS_PATTERN, '<address>')
     out = out.replace(/https?:\/\/[^\s"'<>)]+/g, url => this.scrubQuery(url))
+    out = out.replace(FEED_TOKEN_PATTERN, '<key>')
     out = out.replace(FEED_KEY_PATTERN, '/$1/<key>')
     out = out.replace(JWT_PATTERN, '<token>')
     return out

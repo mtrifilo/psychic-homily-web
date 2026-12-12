@@ -176,6 +176,12 @@ bash scripts/dispatch/stack-down.sh "$(git rev-parse --show-toplevel)"
 
 **Canonical: PSY-851 (2026-05-24)** — initial fix pushed without local E2E run; user explicitly called this out: *"be sure to run locally before pushing any changes. It's a waste of time to rely on the GitHub check alone."* Subsequent re-push (after cherry-picking into PSY-813's branch to unblock CI) followed the local-verify-then-push pattern: 2 consecutive `bun run test:e2e -- follow-and-attendance.spec.ts --grep @smoke` passes in ~20s each, then push. CI passed first try.
 
+### Phase 4.5: Guard tests now; the stage check after merge
+
+Gate before moving on from any frontend change, after the scoped vitest run above: `lockf -k /Users/mtrifilo/.claude/psy-heavy.lock nice -n 15 bash frontend/scripts/guard-tests.sh`. It runs every guard test a folder-scoped run skips (the import-graph, source-tree, build-config and inventory guards, found by name or because they walk the source tree).
+
+Later, after the PR merges, the orchestrator verifies it on stage once stage serves the merged commit, as visitor and as signed-in user, and posts the evidence on the PR (owner's rule, 2026-12-06), when the PR is user-facing by the stage driver's path rule (frontend pages, features or shared components, a backend handler, route or contract, the notifications package or the account emails). From `frontend/` of a checkout that contains the merge: `bun stage-verify/cli.ts post-merge <PR> --out <scratch dir>` finds the affected feature entries, waits for stage, seeds, runs them and writes the comment; publishing the release and posting the comment stay explicit steps. Follow `.claude/skills/psy-stage-verify/SKILL.md` (After a user-facing merge) for the procedure, the bypass and the redaction checks.
+
 ### Phase 5: /code-review
 
 Invoke `Skill` with `skill: "code-review"`. The code-review skill spawns 3 parallel reviewer agents (reuse / quality / efficiency) against your diff. Aggregate their findings; fix the actionable ones directly. For findings that are pre-existing peer-wide gaps (e.g. inline `<h2>` headings vs `SectionHeader` primitive when the peer pages all use inline) — note in the PR body, do NOT expand scope.
@@ -434,12 +440,6 @@ EOF
 The 3 bracket-related lines under `## Coverage gaps` are standard for any UI ticket using the header-linkbox + AddTagDialog pattern. Include them by default; remove only if the specific PR doesn't touch them.
 
 PR title under 70 chars (verify manually — `/psy-self-review` cannot audit titles passed via `--title`). Body MUST include `Closes PSY-{N}`. If `/code-review` was clean, drop the `## Heads up` section. For non-UI tickets, drop `## Screenshots` and add a Manual repro line in the Test plan ("no UI surface" or curl-against-backend response).
-
-### Phase 8.5: Post-merge stage check (after a user-facing PR merges)
-
-Gate before pushing any frontend change, next to the scoped vitest run in Phase 4: `lockf -k /Users/mtrifilo/.claude/psy-heavy.lock nice -n 15 bash frontend/scripts/guard-tests.sh`. It runs every guard test a folder-scoped run skips (the import-graph, build-config and inventory guards, found by name).
-
-After the PR merges, the orchestrator verifies it on stage once stage serves the merged commit, as visitor and as signed-in user, and posts the evidence on the PR (owner's rule, 2026-12-06), when the PR is user-facing by the stage driver's path rule (frontend pages, features or shared components, a backend handler, route, contract or email). From `frontend/`: `bun stage-verify/cli.ts post-merge <PR> --out <scratch dir>` finds the affected feature entries, waits for stage, seeds, runs them and writes the comment; publishing the release and posting the comment stay explicit steps. Follow `.claude/skills/psy-stage-verify/SKILL.md` (After a user-facing merge) for the procedure, the bypass and the redaction checks.
 
 ### Phase 9: Cleanup
 
