@@ -69,8 +69,8 @@ func (v *savedShows) apply(s *seeder) error {
 	// remove; say how many there are, since the library and the calendar
 	// panel list them too.
 	others, err := count(s.tx, `SELECT count(*) FROM user_bookmarks
-		WHERE user_id = ? AND entity_type = ? AND action = ? AND NOT (entity_id = ANY(?))`,
-		s.user.ID, string(engagementm.BookmarkEntityShow), string(engagementm.BookmarkActionSave), idArray(saved))
+		WHERE user_id = ? AND entity_type = ? AND action = ? AND NOT (entity_id = ANY(?)) AND NOT (entity_id = ANY(?))`,
+		s.user.ID, string(engagementm.BookmarkEntityShow), string(engagementm.BookmarkActionSave), idArray(saved), idArray(s.removedShows))
 	if err != nil {
 		return fmt.Errorf("count the test user's other saves: %w", err)
 	}
@@ -80,6 +80,5 @@ func (v *savedShows) apply(s *seeder) error {
 	for i, id := range saved {
 		ids[i] = strconv.FormatInt(id, 10)
 	}
-	s.result(savedShowsScenario, main, "saved="+strings.Join(ids, ","), "other_saves="+strconv.FormatInt(others, 10))
-	return nil
+	return s.result(savedShowsScenario, main, "saved="+strings.Join(ids, ","), "other_saves="+strconv.FormatInt(others, 10))
 }

@@ -640,6 +640,9 @@ func TestResultLine(t *testing.T) {
 	f := setup(t)
 	out := mustSeed(t, f.db, "venue-alert", "--confirm")
 	assert.Regexp(t, `(?m)^result scenario=venue-alert instance=a dry_run=false venue_id=\d+ venue_slug=psy-stage-test-venue-a-tucson-az day=2026-12-12 listed=(\d+,){10}\d+$`, out)
+	require.NoError(t, f.db.Exec(`UPDATE venues SET slug = 'edited-slug' WHERE name = 'PSY Stage Test Venue a'`).Error)
+	out = mustSeed(t, f.db, "venue-alert", "--confirm")
+	assert.Regexp(t, `(?m)^result scenario=venue-alert .* venue_slug=edited-slug `, out, "the stored slug, not the computed one")
 	out = mustSeed(t, f.db, "saved-shows", "--confirm")
 	assert.Regexp(t, `(?m)^result scenario=saved-shows instance=a dry_run=false venue_id=\d+ venue_slug=\S+ saved=(\d+,){4}\d+ other_saves=0$`, out)
 }

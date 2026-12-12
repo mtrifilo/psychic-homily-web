@@ -151,8 +151,7 @@ func (v *venueAlert) apply(s *seeder) error {
 	}
 	s.printf("venue-alert: venue %d (%s), alert day %s, %d batch members; the inbox row and /venues/%d/shows/announced?day=%s should list %d: %v\n",
 		main, s.in.venueSlug(mainVenue), dayText, len(members), main, dayText, len(listed), listed)
-	s.result(venueAlertScenario, main, "day="+dayText, "listed="+strings.Join(listed, ","))
-	return nil
+	return s.result(venueAlertScenario, main, "day="+dayText, "listed="+strings.Join(listed, ","))
 }
 
 // ensureAlertBatch makes the venue's batch exactly members on day, each row

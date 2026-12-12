@@ -88,13 +88,26 @@ func (s *seeder) printf(format string, args ...any) {
 // key=value pairs after the word "result", for a driver that needs the venue,
 // the day or the ids to check without parsing prose. In a dry run, ids of rows
 // not yet created are 0.
-func (s *seeder) result(scenario string, venue int64, fields ...string) {
+func (s *seeder) result(scenario string, venue int64, fields ...string) error {
+	// The stored slug, not the one the naming rule would give: a venue's slug
+	// is never rewritten by the tool, so an older or edited one stays.
+	slug := s.in.venueSlug(mainVenue)
+	if venue != 0 {
+		var stored *string
+		if err := s.tx.Raw(`SELECT slug FROM venues WHERE id = ?`, venue).Scan(&stored).Error; err != nil {
+			return fmt.Errorf("read the slug of venue %d: %w", venue, err)
+		}
+		if stored != nil {
+			slug = *stored
+		}
+	}
 	line := fmt.Sprintf("result scenario=%s instance=%s dry_run=%t venue_id=%d venue_slug=%s",
-		scenario, s.in, s.dryRun, venue, s.in.venueSlug(mainVenue))
+		scenario, s.in, s.dryRun, venue, slug)
 	for _, f := range fields {
 		line += " " + f
 	}
 	s.printf("%s\n", line)
+	return nil
 }
 
 // change reports one write, made or planned.
@@ -712,8 +725,18 @@ func (s *seeder) remove(doomed rowSet) error {
 		return nil
 	}
 	// The row locks stop new foreign-key references, not rows in the tables
-	// with none. Anything that names a deleted id now, the test accounts' own
-	// rows included, was written during this run: roll the run back.
+	// with none. SHARE locks on those tables wait for any writer still in
+	// flight and keep new ones out until this transaction ends, so the check
+	// below sees every row that will ever name a deleted id. Anything it finds,
+	// the test accounts' own rows included, was written during this run: roll
+	// the run back.
+	for _, table := range polymorphicTables() {
+		// #nosec G201 -- table names are literals from the catalog inventory
+		// and this file.
+		if err := s.tx.Exec(fmt.Sprintf("LOCK TABLE %s IN SHARE MODE", table)).Error; err != nil {
+			return fmt.Errorf("lock %s for the final reference check: %w", table, err)
+		}
+	}
 	late, err := polymorphicRefs(s.tx, doomed, nil)
 	if err != nil {
 		return err

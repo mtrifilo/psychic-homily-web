@@ -146,7 +146,7 @@ func foreignRefs(tx *gorm.DB, doomed, owned rowSet, testUsers []int64) ([]foreig
 	}
 	for _, k := range keys {
 		ids := doomed.idsFor(k.parent)
-		if len(ids) == 0 {
+		if len(ids) == 0 || slices.Contains(triggerQueueTables, k.child) {
 			continue
 		}
 		own := ownedChildPredicate(k.child, owned)
@@ -176,6 +176,27 @@ func foreignRefs(tx *gorm.DB, doomed, owned rowSet, testUsers []int64) ([]foreig
 // delete drops it.
 var selfRefTables = []string{"entity_former_slugs"}
 
+// triggerQueueTables are work queues the database's own triggers fill when a
+// catalogue row changes or is deleted, so the tool's writes and deletes add
+// rows to them that it neither counts as references nor removes: the queue's
+// owner consumes them. page_refresh_queue is one (artist renames and
+// deletes); it is listed before it reaches every database, and a name that
+// matches no table changes nothing.
+var triggerQueueTables = []string{"page_refresh_queue"}
+
+// polymorphicTables is every table the final reference check reads with no
+// foreign key to hold it still: the catalog inventory's polymorphic tables and
+// notification_filters. Every name is a literal.
+func polymorphicTables() []string {
+	var tables []string
+	for _, col := range catalog.EntityRefColumns() {
+		if !slices.Contains(tables, col.Table) && !slices.Contains(triggerQueueTables, col.Table) {
+			tables = append(tables, col.Table)
+		}
+	}
+	return append(tables, "notification_filters")
+}
+
 // polymorphicRefs counts the rows naming doomed that have no foreign key:
 // every polymorphic table in the catalog inventory, the alert rows, and the
 // notification_filters id arrays. Rows of testUsers in userRefs and rows of
@@ -190,7 +211,8 @@ func polymorphicRefs(tx *gorm.DB, doomed rowSet, testUsers []int64) ([]foreignRe
 		}
 	}
 	for _, col := range catalog.EntityRefColumns() {
-		if slices.Contains(userOwnedRefTables, col.Table) || slices.Contains(selfRefTables, col.Table) {
+		if slices.Contains(userOwnedRefTables, col.Table) || slices.Contains(selfRefTables, col.Table) ||
+			slices.Contains(triggerQueueTables, col.Table) {
 			continue
 		}
 		for _, kind := range doomed.byKind() {
