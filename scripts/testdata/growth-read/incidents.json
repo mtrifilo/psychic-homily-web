@@ -1,0 +1,9 @@
+[
+  {"id": "a", "begin": "2026-12-07T00:00:00+00:00", "end": "2026-12-08T00:00:00+00:00", "external_desc": "Starts the day after the window", "service_name": "Ranking"},
+  {"id": "b", "begin": "2026-12-06T23:30:00+00:00", "end": "2026-12-09T10:00:00+00:00", "external_desc": "Starts on the last day | with a pipe", "service_name": "Ranking"},
+  {"id": "c", "begin": "2026-11-20T15:00:00+00:00", "external_desc": "Not ended, no end key", "service_name": "Ranking"},
+  {"id": "d", "begin": "2026-11-24T15:00:00+00:00", "end": null, "external_desc": "Not ended, null end", "service_name": "Ranking"},
+  {"id": "e", "begin": "2026-11-01T08:00:00+00:00", "end": "2026-11-09T00:30:00+00:00", "external_desc": "Ends on the first day", "service_name": "Ranking"},
+  {"id": "f", "begin": "2026-10-20T08:00:00+00:00", "end": "2026-11-08T23:59:00+00:00", "external_desc": "Ends the day before the window", "service_name": "Ranking"},
+  {"id": "g", "begin": "2026-11-15T04:00:00-08:00", "end": "2026-11-15T09:00:00-08:00", "external_desc": "Offset times convert to UTC", "service_name": "Serving"}
+]
