@@ -1,6 +1,6 @@
 ---
 name: psy-stage-verify
-description: Check a page or a feature on STAGE (stage.psychichomily.com) as a visitor, the stage test user or the stage test admin, light and dark, desktop and phone, and keep the proof (screenshots, optional video, a facts file), with one committed driver instead of a throwaway script. Use when an agent must verify a user-facing change on stage, look at a signed-in or admin page (notifications, library, settings, the calendar panel, admin), run or write a feature-map entry, or attach stage evidence to a PR. Covers the driver's commands, the step vocabulary, the feature entry format, reading the evidence, publishing it on a release, redaction, the two test accounts, the 15-minute link rule and the Vercel bypass. Stage or a local dispatch stack only; never production.
+description: Check a page or a feature on STAGE (stage.psychichomily.com) as a visitor, the stage test user or the stage test admin, light and dark, desktop and phone, and keep the proof (screenshots, optional video, a facts file), with one committed driver instead of a throwaway script. Use when an agent must verify a user-facing change on stage, run the stage check after a user-facing merge (post-merge) or the promote gate, seed test data on stage, look at a signed-in or admin page (notifications, library, settings, the calendar panel, admin), run or write a feature-map entry, read stage's emails to the test accounts, or attach stage evidence to a PR. Covers the driver's commands, the step vocabulary, the feature entry format and the generated feature map, which entries a change calls for, seeding, the post-merge procedure, reading the evidence, publishing it on a release, redaction, stage email, the two test accounts, the 15-minute link rule and the Vercel bypass. Stage or a local dispatch stack only; never production.
 ---
 
 # psy-stage-verify: look at stage like a visitor, a user and an admin
@@ -9,7 +9,7 @@ Stage only (or a local dispatch stack). Nothing here may be pointed at productio
 
 ## When to run a stage check
 
-- After a user-facing PR merges and stage serves it: look at what the diff touched, as every role that sees it, and post the evidence on the PR.
+- After a user-facing PR merges and stage serves it: look at what the diff touched, as every role that sees it, and post the evidence on the PR. One command does the looking (`post-merge`, see After a user-facing merge below).
 - Before claiming a signed-in or admin surface works on stage (unit tests and a local stack do not prove it).
 - When a feature has navigation state (a fragment, a list that opens, scroll): run its transitions (arrive, leave, Back, arrive again). Both late defects of the venue-alert work were on those transitions.
 
@@ -46,8 +46,13 @@ bun stage-verify/cli.ts shoot    --target stage --role user --role visitor --pat
 bun stage-verify/cli.ts steps    --target stage --role user --file /abs/scratchpad/flow.json --video --out /abs/scratchpad/ev-3
 bun stage-verify/cli.ts entry    settings.account --target stage --out /abs/scratchpad/ev-4
 bun stage-verify/cli.ts entry    admin.console --target stage --role user --out /abs/scratchpad/ev-5   # only the user refusal
+bun stage-verify/cli.ts entry    venues.alert-arrival --target stage --seed-result "$RESULT_LINE" --out /abs/scratchpad/ev-6
 bun stage-verify/cli.ts validate        # every feature entry against the format
 bun stage-verify/cli.ts list            # entries, roles, seed
+bun stage-verify/cli.ts map [--check]   # write (or check) the generated feature map page
+bun stage-verify/cli.ts affected frontend/app/x/page.tsx ...   # or --range A..B: entries to run, uncovered paths
+bun stage-verify/cli.ts post-merge 2497 --out /abs/scratchpad/pm-2497   # the stage check after a merge
+bun stage-verify/cli.ts promote-gate origin/production..origin/main     # merged user-facing PRs without one
 ```
 
 | Option | Meaning |
@@ -127,12 +132,13 @@ The feature map is data the driver runs: one file per feature in `frontend/stage
 | `name` | Stable id, `<area>.<feature>`, lower case (`notifications.venue-alert`). The file is `<name>.json`. |
 | `title` | What a person would call the feature. |
 | `roles` | Who sees it. Reach + checks run as each, in every theme and width. |
-| `seed` | The seed scenario it needs on the target (`"venue-alert"`, `"saved-shows"`), or `null`. The driver does not seed; it prints `needs seed scenario ...` and records `needsSeed` in the facts. Scenarios are written by `backend/cmd/stage-seed` (`go run ./cmd/stage-seed <scenario>` is a dry run; read that command's header before adding `--confirm`, which writes to stage). |
+| `seed` | The seed scenario it needs on the target (`"venue-alert"`, `"saved-shows"`), or `null`. `entry` does not seed; it prints `needs seed scenario ...` and records `needsSeed` in the facts (`post-merge` seeds, see below). Scenarios are written by `backend/cmd/stage-seed` (see Seed data on stage). Any string of the steps may name a value of the scenario's result line as `{seed.<key>}` (`venue-alert`: `instance`, `venue_id`, `venue_slug`, `day`, `listed`; `saved-shows`: `instance`, `venue_id`, `venue_slug`, `saved`, `other_saves`), so the entry follows whichever instance and day were seeded; such an entry runs only with `--seed-result "<the confirmed result line>"` and refuses without it. |
+| `covers` | Repository paths whose change this entry checks, as globs (`frontend/features/venues/**`; `**` spans folders, `*` stays in one, `{a,b}` is a choice), each under `frontend/` or `backend/`. `affected` and `post-merge` run the entry when a user-facing path it covers changes. A unit test fails when a glob matches no file. |
+| `viewports` | Optional: the widths the feature exists at, when not both (`[1440]` for the bell, which a phone does not show). |
 | `reach` | How a user gets there, as steps; starts with a `goto`. Click through the product where you can instead of jumping to a URL. |
 | `checks` | What must be true once there; at least one positive `expect`. |
 | `transitions` | Optional `[{ "name", "viewport"?, "steps" }]`: navigation to exercise (arrive, leave, Back, arrive again). Each runs after `reach` in a fresh page, once, in the first theme, at its `viewport` (1440 or 390) if it names one, else the first width. Name the width when the steps use chrome shown only there (the desktop Primary navigation, the phone tab bar). |
 | `refusedFor` | Optional `[{ "roles", "viewport"?, "steps" }]`: roles that must not get the feature and the steps that prove it (a visitor is sent to `/auth`; a user is told no). Each group starts with a `goto`. |
-
 | `notes` | Free text for the next person. |
 
 Reach + checks, each transition and each refusal group must end with a positive check after their last `goto`, `back`, `forward`, `click`, `press` or `type`, so the page they end on is proven, not just its URL.
@@ -164,9 +170,84 @@ Example (`admin.console.json`, abridged):
 }
 ```
 
-`notifications.venue-alert.json` shows transitions (one at 1440, one at 390), `focused`, `attribute`, `saveScroll` and a scroll check on the home-line-to-inbox flow. It needs the `venue-alert` seed scenario on the target; without it the checks fail.
+`notifications.venue-alert.json` shows transitions (one at 1440, one at 390), `focused`, `attribute`, `saveScroll`, a scroll check and `{seed.instance}` on the home-line-to-inbox flow; it runs with the `venue-alert` result line.
 
-To write an entry: open the page with `shoot` first and read `landmarks` and the screenshot to choose targets; write the file; `validate`; run it with `entry`; read every screenshot.
+To write an entry: open the page with `shoot` first and read `landmarks` and the screenshot to choose targets; write the file with its `covers`; `validate`; run it with `entry`; read every screenshot; run `map` and commit the page with the entry. An entry must fail when its feature breaks: name the breakage it catches in the PR. An entry never clicks a control that writes (a save, mark read, a link inside an inbox row, which marks it read, or anything that makes a calendar link); reach the state through the seed instead.
+
+## The feature map page
+
+`.claude/skills/psy-stage-verify/feature-map.md` is generated from the entries by `bun stage-verify/cli.ts map`: every feature by area, how a user reaches it, the roles, the seed, what is checked, the transitions, what it covers, and the user-facing path rule. Never edit it by hand; a unit test (and `map --check`) fails while it differs from the entries.
+
+## Which entries a change calls for
+
+`affected` takes repository-relative changed paths, or `--range A..B` (every path any commit in the range touched; a rename counts as its old and its new path, a deletion counts), and prints the entries to run with the paths each covers, then every user-facing changed path no entry covers, then how many paths are not user-facing. Only user-facing paths select entries, so a change to tests alone runs nothing; a path two entries cover runs both.
+
+A path is user-facing when it matches `frontend/app/**`, `frontend/features/**`, `frontend/components/**`, `backend/internal/api/handlers/**`, `backend/internal/api/routes/**`, `backend/internal/services/contracts/**`, `backend/internal/services/notification/email*.go` or `backend/internal/services/auth/email_outbox.go`, and is not a test, test helper, generated mock or story. The rule is `USER_FACING` in `frontend/stage-verify/coverage.ts`; the feature map page prints it with what is deliberately left out (`frontend/lib/**` among them, an open question for the owner).
+
+An uncovered user-facing path means nobody has written down how a user reaches what it changed: check it by hand with `shoot` or `steps`, and add an entry (or a `covers` glob) in the same or a follow-up PR.
+
+## Seed data on stage
+
+`backend/cmd/stage-seed` writes named, repeatable scenarios to stage for the test accounts. Run it from `backend/` in a checkout that contains it (main), with the Railway CLI available. Without `--confirm`, every run is a dry run: it prints the plan and writes nothing.
+
+```bash
+# Put a venue alert on stage for the test user (11 upcoming shows; add flags as needed)
+go run ./cmd/stage-seed venue-alert                                   # dry run: prints the plan
+go run ./cmd/stage-seed venue-alert --confirm
+go run ./cmd/stage-seed venue-alert --cancelled --moved --past --confirm
+go run ./cmd/stage-seed venue-alert --over-cap --confirm             # 101 shows, one over the row's list cap
+go run ./cmd/stage-seed venue-alert --day 2026-12-10 --shows 4 --confirm   # day: today or up to 13 days back
+
+# Saved shows for the library and the calendar panel
+go run ./cmd/stage-seed saved-shows --confirm                         # 5 shows, one a week from today+3
+go run ./cmd/stage-seed saved-shows --count 8 --from 2026-12-20 --confirm  # from: today to 60 days ahead
+
+# Your own independent set (leaves instance a alone), then remove it
+go run ./cmd/stage-seed venue-alert --instance b --confirm
+go run ./cmd/stage-seed clean --instance b --confirm
+```
+
+- **Naming a scenario.** An entry names a scenario by its command name, `"seed": "venue-alert"` or `"seed": "saved-shows"`. The default instance is `a`, the standing one.
+- **The result line.** Each run ends with one line to read instead of prose; pass the confirmed one to `entry --seed-result`:
+  ```
+  result scenario=venue-alert instance=a dry_run=false venue_id=168 venue_slug=psy-stage-test-venue-a-tucson-az day=2026-12-12 listed=1519,1506,...
+  result scenario=saved-shows instance=a dry_run=false venue_id=168 venue_slug=... saved=1520,... other_saves=0
+  ```
+- **Re-running.** Re-running a scenario puts it back exactly: drifted rows are restored, and the alert is unread again. Running it with different flags (or on another day, since `--day` defaults to today) converges to the new state.
+- **Where to look.** Sign in as the test user. The alert is in the bell and on `/notifications`. The venue page is `/venues/<venue_slug>`, and with the alert-day fragment `/venues/<venue_slug>#added-<day>`. The test rows are unverified and named `PSY Stage Test ...`; they appear in stage's show lists for Tucson, and never in the venue directory or on scene pages. Every instance's rows belong to the same test user, so the inbox and the library show all seeded instances at once; entries pick their own by `{seed.instance}`.
+- **When clean refuses.** `clean` refuses and deletes nothing if anything it did not create points at its rows, for example a follow added by hand as another account; the message names the table, so remove that row first. A clean can also roll back if a row naming a test row was written while it ran; run it again. `venue-alert` owns all alert state of its instance's main venue, so another scenario must not write the batch or alerts there.
+- **Before a stage-to-production database restore**, every seeded row must be gone (a restore would copy them to production, where `stage-seed` cannot reach): `go run ./cmd/stage-seed clean --all` (dry run) must print `clean: no tool rows in scope`. The full gate belongs to `psy-deploy-prod`'s restore section.
+
+## After a user-facing merge: the post-merge stage check
+
+The owner's rule (2026-12-06): after EACH user-facing merge, once stage serves the merged code, the orchestrator verifies the affected features on stage as visitor and as signed-in user and posts screenshots and findings on the pull request. A promote lists any merged pull request that lacks this evidence. "User-facing" is the path rule above.
+
+From `frontend/` of a checkout at main (deps installed), with the bypass read in the same command (Before the first run). It writes to stage (it seeds), so run it in the background with output to a log; it waits up to `--wait-min` minutes and then runs several entries:
+
+```bash
+VERCEL_PROTECTION_BYPASS="$(zsh -c 'source ~/.zshrc >/dev/null 2>&1; printf %s "$VERCEL_PROTECTION_BYPASS"')" \
+  bun stage-verify/cli.ts post-merge 2497 --out /abs/scratchpad/pm-2497 > /abs/scratchpad/pm-2497.log 2>&1
+```
+
+What it does, in order:
+1. Reads the pull request with `gh` (it must be merged), fetches main, and diffs the merge commit against its first parent. With no user-facing path it says so and exits 0: no check is needed.
+2. Picks the entries that cover the user-facing paths, and lists the paths none covers.
+3. Waits until stage serves the merge or a later commit on main, on each side the pull request changed (backend paths: the backend; frontend paths: the frontend), polling every `--poll-s` seconds (default 30) for up to `--wait-min` minutes (default 30). The backend's commit is the newest SUCCESS deployment of Railway service `passionate-art` in environment `stage` (`railway deployment list --json`). The frontend's is the deployment `vercel inspect stage.psychichomily.com` names, matched by its host to the GitHub deployment Vercel recorded for one of main's commits since the merge. A redeploy of an older commit, or a failed build that left an older deployment live, does not count. If stage never serves it, the command exits 2 having seeded and run nothing; read the log's last `stage:` line and the deployment's build log.
+4. Seeds each scenario those entries need with `stage-seed <scenario> --instance <instance> --confirm` (default `--instance a`, which re-seeds the standing instance for today), and passes each confirmed result line to the entries that need it.
+5. Runs each entry as all its roles (light and dark, 1440 and 390, transitions, refusals) into `<out>/entries/<name>/`.
+6. Cleans the instance afterwards when it is not `a` (unless `--keep-seed`).
+7. Copies every screenshot and facts file into `<out>/publish/` under `<entry>--<file>` names, writes `<out>/comment.md`, and prints the two commands below. It publishes nothing and posts nothing.
+
+Exit: `0` every entry passed (or nothing user-facing changed); `1` an entry failed, did not run, or no entry covers a user-facing change; `2` nothing could be checked (refused, or stage never served the merge).
+
+Then, by hand, in this order:
+1. Read every PNG in `<out>/publish/` and run the Redaction checks below on that folder. Write down what you saw that the checks do not say (a layout fault, a wrong word).
+2. Publish the evidence: `gh release create pr-<N>-stage-check --latest=false --title "PR #<N> stage check" --notes "Stage check after merge for #<N> (redacted)." <out>/publish/*` (a PUBLISHED release, never `--draft`).
+3. Add your findings to `<out>/comment.md` under the result line, then `gh pr comment <N> --body-file <out>/comment.md`.
+
+The comment's first line is exactly `## Stage check after merge`; the promote gate looks for a comment line that is that heading (with or without text after it, such as a date). A comment written by hand for a change no entry covers uses the same heading and says what was checked, as which role, against which commit, with the screenshots.
+
+**The promote gate.** `bun stage-verify/cli.ts promote-gate origin/production..<sha>` (after `git fetch origin main production`) lists every merge on the range's first-parent line, whether it is user-facing, and whether its pull request has a stage check comment, then the user-facing ones lacking it, and any first-parent commit that names no pull request. It exits 0 either way: it informs the promote, it does not block it. Run it in the promote's preflight (`psy-deploy-prod`) and verify the listed pull requests, or tell the owner which are unverified.
 
 ## Reading the evidence
 
@@ -200,7 +281,8 @@ Embed `https://github.com/<owner>/<repo>/releases/download/<tag>/<file>` URLs on
 
 - The bypass value, a sign-in link or its token, a session cookie, a database URL, a signing key. The driver never prints them: the bypass goes into one request to `https://stage.psychichomily.com/robots.txt` (see The Vercel bypass); the link is read from a private scratch file that is deleted at once, used in a context that records nothing, and registered with the redactor; every string in the facts file and on stdout is redacted (registered secrets, addresses in plain, `%40` or HTML-entity form, credential-like query values, anything shaped like a JWT).
 - Any email address. The two accounts are the owner's mailbox; refer to them by role or tag. Every page the driver records carries a mask that covers addresses in text and form fields with grey boxes, redrawn every frame while anything animates; each screenshot also finishes animations first and adds Playwright's own mask over every element whose text holds an address.
-- Before publishing, check: `grep -rlE "@[A-Za-z0-9-]+\.[A-Za-z]{2,}|%40|eyJ[A-Za-z0-9_-]{20,}|protection-bypass=" <out>` prints nothing; you have read every PNG; for a video, look at EVERY frame on pages that show an account (`ffmpeg -i x.webm -vf "crop=W:H:X:Y,tile=3x10" -frames:v 1 /abs/sheet.png` on the region that holds the address; sampling at a lower rate can miss a frame). If anything leaks, do not publish; if a link leaked anywhere, stop and report it so the owner can sign that account out everywhere.
+- A private calendar address (`/feeds/<key>/saved-shows.ics`, or `webcal://` with it): anyone holding it reads the account's saved shows and follows. The redactor replaces the key in text with `<key>`; a screenshot of a card or panel showing an address cannot be redacted, so never publish one (the stage test user had no calendar link on 2026-12-12, and no entry makes one).
+- Before publishing, check: `grep -rlE "@[A-Za-z0-9-]+\.[A-Za-z]{2,}|%40|eyJ[A-Za-z0-9_-]{20,}|protection-bypass=|/feeds/[A-Za-z0-9_-]{8,}" <out>` prints nothing; you have read every PNG; for a video, look at EVERY frame on pages that show an account (`ffmpeg -i x.webm -vf "crop=W:H:X:Y,tile=3x10" -frames:v 1 /abs/sheet.png` on the region that holds the address; sampling at a lower rate can miss a frame). If anything leaks, do not publish; if a link leaked anywhere, stop and report it so the owner can sign that account out everywhere.
 
 ## What stays with the owner
 
@@ -240,6 +322,22 @@ The command reads stage's signing key and database address from Railway at run t
 
 `--target local` reads `<worktree>/dispatch-stack/.env` written by `bash scripts/dispatch/stack-up.sh <worktree> --mode=isolated` (heavy: use the lock; never ports 3000, 8080 or 5433 by hand). Every URL in it must be on localhost. `visitor` works on an isolated or shared stack; `user` and `admin` need an isolated one and `psql` on the PATH: the driver looks up the seeded `e2e-user` and `e2e-admin` accounts in the stack's database and signs a link with the stack's known test secret. Tear the stack down with `stack-down.sh` afterwards.
 
-## Not here yet
+## Stage email: the test accounts' mail
 
-Reading stage's emails, filling the feature map beyond the examples, a readable page generated from it, and the post-merge step in the dispatch skills are separate work in the Agent Stage Verification project; check Linear for their state. The driver itself never seeds: it only reports `needs seed`.
+Stage sends real email (Resend is configured on the stage backend). Both test accounts are plus-addresses of the owner's mailbox, so stage's mail to them lands there, and the Gmail connector can read it. The owner's rule (2026-12-06): agents read stage's email through the connector, searching ONLY for mail sent to the two test addresses.
+
+**Finding a message.** Search with a recipient filter on the two plus-addresses and a time window, nothing broader:
+
+```
+to:<mailbox>+psy-stage-user@<domain> OR to:<mailbox>+psy-stage-admin@<domain> newer_than:1d
+```
+
+`<mailbox>@<domain>` is the mailbox the Gmail connector is signed in to. Type the full addresses only into the search call; never write them into a file, a command, a comment, a PR, a ticket, a commit or a log (refer to the accounts by role or tag). Narrow the window to the minutes around the action that sent the mail (`after:`/`before:` take epoch seconds). Read sender, subject and date from the search results first; open a body only when the check needs it. On 2026-12-12 this search (with `newer_than:14d`) returned exactly the two account-verification emails of 2026-12-06 and nothing else.
+
+**A body is a transcript entry.** Reading a message puts every link in it into the session transcript. A sign-in link, a verification link or a password-reset link is a credential for as long as it is valid; an alert email's unsubscribe link carries a token that acts for the account. Never copy one into a file, comment or command, never open it outside the driver, and if one reaches anything that is kept or shared, stop and report it so the owner can sign that account out everywhere.
+
+**Following the primary link.** When the link is an ordinary site link (a venue page with `#added-<day>`, a show), take its PATH and fragment only, and run it with `steps` (a `goto` of that path, then the checks) or the matching entry. A sign-in or verification link is not followed by hand: the driver's own sign-in covers signing in.
+
+**What to record as evidence:** which account (by role or tag), the sender, the subject, the received time in UTC, the primary link's path and fragment (never a host with a query, never a token), and the driver run that followed it. Never a screenshot of the mail itself, and never a body pasted into a PR.
+
+**What sends mail on stage.** Account mail (verification, sign-in link, password reset) comes from the auth handlers; the calendar steps email from "Email me the steps"; alert and digest email only to an account that opted in (email alerts are off unless turned on). `stage-seed` sends none: its alert batches are written as already dispatched. Clicking a control that sends mail is a write on stage; do it only as a test account and only when the check is about that mail. No agent has yet triggered a stage email and followed its link end to end; the first one to do so should note here how it went.

@@ -85,6 +85,10 @@ An agent that backgrounds a long suite and waits is killed by the stream watchdo
 
 Agents run in sandboxes that refuse Railway/psql. Migration preconditions (a CHECK over existing rows), row counts a cleanup would touch, `max_connections`, and "how many prod rows would this gate refuse" are the orchestrator's to measure, read-only, from `backend/` with `railway variables --json -s Postgres -e <env> | jq -er .DATABASE_PUBLIC_URL`. Post the numbers on the PR before the owner merges. Never print secrets. If the permission classifier refuses, hand the owner the exact query instead of guessing.
 
+## Post-merge stage check
+
+After each merge of a user-facing PR (by the stage driver's path rule: frontend pages, features or shared components, a backend handler, route, contract or email), the orchestrator waits for stage to serve the merge, verifies the affected features on stage as visitor and as signed-in user, and posts the evidence on the PR (owner's rule, 2026-12-06). `bun stage-verify/cli.ts post-merge <PR> --out <scratch dir>` from `frontend/` does the finding, waiting, seeding and running and writes the comment; publishing and posting stay explicit steps. The procedure is in `.claude/skills/psy-stage-verify/SKILL.md` (After a user-facing merge). Run one at a time: it writes to stage and shares the test accounts.
+
 ## Deploy cadence
 
 Deploy only on the owner's word. Run `psy-deploy-prod` in full every time: per-job CI classification on main's tip, FF check, prod `schema_migrations`, volume headroom, env-var release grep, then push the CI-verified SHA read from the run (never a SHA from memory). After: `/health/ready` 200, migrations applied, Vercel Ready. A frontend build gate (data-cache budget) can fail the Vercel half while Railway succeeds; say so plainly and fix forward.

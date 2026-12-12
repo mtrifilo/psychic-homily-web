@@ -292,6 +292,12 @@ Rules:
 - **Chunk long sweeps and verify the count reaches the target (PSY-922).** A sweep of tens/hundreds of `git worktree remove` calls run as one long foreground loop gets silently backgrounded by the harness mid-operation, fragmenting it across turns (canonical 2026-05-30: a ~198-worktree sweep). Record the baseline BEFORE starting — `git worktree list | wc -l` (note it includes the main checkout, so expected survivors = baseline − removals, main included in both). Run removals in chunks of ~10–15 per command, and end the sweep by re-running the count and comparing against that expectation — never infer completion from the loop having been started.
 - If the batch was large, follow with `go clean -cache` — the Go build cache grows with every worktree compiled.
 
+### 9. Post-merge stage check (every user-facing PR)
+
+The orchestrator's step after each merge, not the agent's: once stage serves the merged commit, verify the affected features on stage as visitor and as signed-in user and post the evidence on the PR (owner's rule, 2026-12-06). A PR is user-facing when it changes a path the stage driver's rule counts (frontend pages, features or shared components, a backend handler, route, contract or email). One command finds the affected feature entries, waits for stage, seeds and runs them, and writes the comment: `bun stage-verify/cli.ts post-merge <PR> --out <scratch dir>` from `frontend/`. Publishing the release and posting the comment stay explicit steps. The procedure, the bypass handling and the redaction checks are in `.claude/skills/psy-stage-verify/SKILL.md` (After a user-facing merge); follow it there, not from memory.
+
+Gate for every frontend agent, next to the folder-scoped vitest run: `lockf -k /Users/mtrifilo/.claude/psy-heavy.lock nice -n 15 bash frontend/scripts/guard-tests.sh`. It runs every guard test a folder-scoped run skips (the import-graph, build-config and inventory guards, found by name), which is how PR #2495's first CI run failed after green local runs.
+
 ## Per-worktree dev stack
 
 Manual repro (rule 10) requires the agent to actually exercise the change end-to-end. For tickets that touch backend code or migrations, "exercise end-to-end" requires an isolated stack — multiple agents cannot share one backend if any of them is changing backend behaviour, and migration races corrupt shared DBs. The skill ships three helper scripts to manage this:
