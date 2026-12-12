@@ -102,7 +102,7 @@ g tag prod-2026-11-20.1
 g tag prod-2026-11-20.2
 g tag prod-2026-12-07.1
 g tag prod-not-a-date
-COMMIT_ONE="$(git -C "$REPO" rev-parse prod-2026-11-09.1^{commit})"
+COMMIT_ONE="$(git -C "$REPO" rev-parse "prod-2026-11-09.1^{commit}")"
 COMMIT_TWO="$(git -C "$REPO" rev-parse HEAD)"
 git init -q --bare "$TMP/origin.git"
 g remote add origin "$TMP/origin.git"
