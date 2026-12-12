@@ -1,9 +1,35 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import ts from 'typescript'
 import { describe, it, expect } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { PrePaintScript } from './PrePaintScript'
 import { PRE_PAINT_SCRIPT } from '@/lib/hydration/prePaint'
+
+/** For each `<name>` element in a TSX source, the tags around it, outermost
+ *  first. Parsed, so an element inside a comment is not an element. */
+function enclosingTags(source: string, name: string): string[][] {
+  const file = ts.createSourceFile(
+    'source.tsx',
+    source,
+    ts.ScriptTarget.Latest,
+    false,
+    ts.ScriptKind.TSX
+  )
+  const found: string[][] = []
+  const visit = (node: ts.Node, tags: string[]) => {
+    const tag = ts.isJsxSelfClosingElement(node)
+      ? node.tagName.getText(file)
+      : ts.isJsxElement(node)
+        ? node.openingElement.tagName.getText(file)
+        : undefined
+    if (tag === name) found.push(tags)
+    const inside = tag && ts.isJsxElement(node) ? [...tags, tag] : tags
+    ts.forEachChild(node, child => visit(child, inside))
+  }
+  visit(file, [])
+  return found
+}
 
 describe('PrePaintScript', () => {
   it('renders the pre-paint script as one plain inline script', () => {
@@ -18,13 +44,17 @@ describe('PrePaintScript', () => {
   // layout, a signed-out visitor who chose the side layout never gets it
   // again; moved into <body>, every side-layout page load paints the top bar
   // first.
-  it('is rendered by the root layout, inside <head>', () => {
+  it('is rendered by the root layout, once, inside <head>', () => {
     const layout = readFileSync(resolve(__dirname, '../../app/layout.tsx'), 'utf8')
-      // A commented-out element is not rendered.
-      .replace(/\{\/\*[\s\S]*?\*\/\}/g, '')
-    const head = layout.slice(layout.indexOf('<head>'), layout.indexOf('</head>'))
+    expect(enclosingTags(layout, 'PrePaintScript')).toEqual([['html', 'head']])
+  })
 
-    expect(head).toContain('<PrePaintScript />')
-    expect(layout.split('<PrePaintScript />')).toHaveLength(2)
+  it.each([
+    ['in <head>', '<html><head><PrePaintScript /></head><body /></html>', [['html', 'head']]],
+    ['in <body>', '<html><head /><body><PrePaintScript /></body></html>', [['html', 'body']]],
+    ['commented out', '<html><head>{/* <PrePaintScript /> */}</head></html>', []],
+    ['commented out, spaced', '<html><head>{ /* <PrePaintScript /> */ }</head></html>', []],
+  ])('reads where an element %s sits', (_where, jsx, tags) => {
+    expect(enclosingTags(`const page = ${jsx}`, 'PrePaintScript')).toEqual(tags)
   })
 })

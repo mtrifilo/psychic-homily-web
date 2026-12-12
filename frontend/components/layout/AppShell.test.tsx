@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import ts from 'typescript'
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { AppShell } from './AppShell'
@@ -29,6 +30,42 @@ vi.mock('./nav/BottomTabBar', () => ({
   BottomTabBar: () => <div data-testid="bottom-tab-bar" />,
 }))
 
+/** Every module a source names in an import, a require or an on-demand
+ *  import. Parsed, so the layout of the statement does not matter. */
+function importedModules(source: string): string[] {
+  const file = ts.createSourceFile(
+    'source.tsx',
+    source,
+    ts.ScriptTarget.Latest,
+    false,
+    ts.ScriptKind.TSX
+  )
+  // A module named by anything but a string is returned as written, so it
+  // fails the caller's check instead of being skipped.
+  const named = (node: ts.Node | undefined) =>
+    node && ts.isStringLiteralLike(node) ? node.text : (node?.getText(file) ?? '')
+  const modules: string[] = []
+  const visit = (node: ts.Node) => {
+    if (ts.isImportDeclaration(node)) {
+      modules.push(named(node.moduleSpecifier))
+    } else if (
+      ts.isImportEqualsDeclaration(node) &&
+      ts.isExternalModuleReference(node.moduleReference)
+    ) {
+      modules.push(named(node.moduleReference.expression))
+    } else if (
+      ts.isCallExpression(node) &&
+      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(node.expression) && node.expression.text === 'require'))
+    ) {
+      modules.push(named(node.arguments[0]))
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(file)
+  return modules
+}
+
 function renderShell(children: React.ReactNode = <div>test content</div>) {
   return render(<AppShell>{children}</AppShell>)
 }
@@ -54,15 +91,10 @@ describe('AppShell', () => {
   // two things it would need: an import that can reach the request, and an
   // await.
   it('reads nothing from the request', () => {
-    const source = readFileSync(resolve(__dirname, 'AppShell.tsx'), 'utf8')
-    // Every import statement: wrapped over several lines, in either quote
-    // style, or with no bindings at all. An import clause holds no quote, so
-    // `[^'"]` cannot run on from one statement into the next.
-    const imported = [
-      ...source.matchAll(/^import\s+(?:[^'"]*?\sfrom\s+)?['"]([^'"]+)['"]/gm),
-    ].map(match => match[1])
+    const imported = importedModules(
+      readFileSync(resolve(__dirname, 'AppShell.tsx'), 'utf8')
+    )
     expect(imported).toContain('./TopBar')
-    expect(imported).toHaveLength(source.match(/^import\s/gm)?.length ?? 0)
 
     // Every import is one of the shell's own client components: next/headers
     // throws in a client component, so neither it nor anything it imports can
@@ -73,6 +105,18 @@ describe('AppShell', () => {
       expect(component.startsWith("'use client'"), `${specifier} is a client component`).toBe(true)
     }
     expect(AppShell.constructor.name).toBe('Function')
+  })
+
+  it.each([
+    ['two on one line', "import { A } from './A'; import { cookies } from 'next/headers'", ['./A', 'next/headers']],
+    ['indented', "  import { cookies } from 'next/headers'", ['next/headers']],
+    ['wrapped and double-quoted', 'import {\n  A,\n} from "./A"', ['./A']],
+    ['without bindings', "import './side-effect'", ['./side-effect']],
+    ['loaded on demand', "const headers = await import('next/headers')", ['next/headers']],
+    ['a require', "const { cookies } = require('next/headers')", ['next/headers']],
+    ['only in a comment', "// import { cookies } from 'next/headers'", []],
+  ])('finds an import that is %s', (_how, source, modules) => {
+    expect(importedModules(source)).toEqual(modules)
   })
 
   it('mounts the nav mode sync so a signed-in choice is applied after load', () => {
