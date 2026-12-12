@@ -5,7 +5,7 @@ import { cacheLife, cacheTag } from 'next/cache'
 import { notFound, permanentRedirect } from 'next/navigation'
 import * as Sentry from '@sentry/nextjs'
 import { Loader2 } from 'lucide-react'
-import { HydrationBoundary } from '@tanstack/react-query'
+import { HydrationBoundary, type DehydratedState } from '@tanstack/react-query'
 import type { ReleaseDetail as ReleaseDetailData } from '@/features/releases/types'
 import {
   creditedReleaseArtists,
@@ -51,6 +51,8 @@ export async function generateStaticParams() {
 
 interface CachedRelease {
   release: ReleaseDetailData | null
+  /** The query-cache seed, built here because it reads the clock. */
+  dehydratedState: DehydratedState | null
   /** When this cache entry was filled. */
   filledAt: string
 }
@@ -79,7 +81,7 @@ async function getRelease(slug: string): Promise<CachedRelease> {
   const filledAt = new Date().toISOString()
   if (res.status === 404) {
     cacheLife('days')
-    return { release: null, filledAt }
+    return { release: null, dehydratedState: null, filledAt }
   }
   if (!res.ok) {
     reportServerFetchFailure({
@@ -97,7 +99,8 @@ async function getRelease(slug: string): Promise<CachedRelease> {
   } else {
     cacheLife('weeks')
   }
-  return { release, filledAt }
+  const dehydratedState = await prefetchEntity(queryKeys.releases.detail(slug), release)
+  return { release, dehydratedState, filledAt }
 }
 
 /** SPIKE PSY-2680: a stamp from a `'use cache: remote'` entry. */
@@ -159,7 +162,7 @@ export default async function ReleasePage({ params }: ReleasePageProps) {
     notFound()
   }
 
-  const { release: releaseData, filledAt } = await getRelease(slug)
+  const { release: releaseData, dehydratedState, filledAt } = await getRelease(slug)
 
   if (!releaseData) {
     notFound()
@@ -172,11 +175,6 @@ export default async function ReleasePage({ params }: ReleasePageProps) {
   }
 
   const remote = await remoteStamp(slug)
-
-  const dehydratedState = await prefetchEntity(
-    queryKeys.releases.detail(slug),
-    releaseData,
-  )
 
   return (
     <>
