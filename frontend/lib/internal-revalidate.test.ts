@@ -105,20 +105,13 @@ describe('isAuthorized', () => {
 })
 
 describe('isAuthorized with PAGE_REFRESH_SECRET', () => {
-  it('accepts the refresh secret when it is the only one set', () => {
-    vi.stubEnv('PAGE_REFRESH_SECRET', REFRESH_SECRET)
-    expect(isAuthorized(REFRESH_SECRET)).toBe(true)
-  })
-
-  it('accepts the internal secret when it is the only one set', () => {
-    vi.stubEnv('INTERNAL_API_SECRET', SECRET)
-    expect(isAuthorized(SECRET)).toBe(true)
-    expect(isAuthorized(REFRESH_SECRET)).toBe(false)
-  })
-
-  it('rejects the internal secret when only the refresh secret is set', () => {
-    vi.stubEnv('PAGE_REFRESH_SECRET', REFRESH_SECRET)
-    expect(isAuthorized(SECRET)).toBe(false)
+  it.each([
+    ['INTERNAL_API_SECRET', SECRET, REFRESH_SECRET],
+    ['PAGE_REFRESH_SECRET', REFRESH_SECRET, SECRET],
+  ])('with only %s set, accepts its value and not the other', (name, value, other) => {
+    vi.stubEnv(name, value)
+    expect(isAuthorized(value)).toBe(true)
+    expect(isAuthorized(other)).toBe(false)
   })
 
   it('accepts either secret when both are set', () => {
@@ -142,17 +135,12 @@ describe('isAuthorized with PAGE_REFRESH_SECRET', () => {
     expect(isAuthorized(SECRET + REFRESH_SECRET)).toBe(false)
   })
 
-  it('never lets an empty refresh secret authorize an empty or missing header', () => {
-    vi.stubEnv('INTERNAL_API_SECRET', SECRET)
-    vi.stubEnv('PAGE_REFRESH_SECRET', '')
-    expect(isAuthorized('')).toBe(false)
-    expect(isAuthorized(null)).toBe(false)
-    expect(isAuthorized(undefined)).toBe(false)
-  })
-
-  it('never lets an empty internal secret authorize an empty or missing header', () => {
-    vi.stubEnv('INTERNAL_API_SECRET', '')
-    vi.stubEnv('PAGE_REFRESH_SECRET', REFRESH_SECRET)
+  it.each([
+    ['PAGE_REFRESH_SECRET', SECRET, ''],
+    ['INTERNAL_API_SECRET', '', REFRESH_SECRET],
+  ])('never lets an empty %s authorize an empty or missing header', (_, internal, refresh) => {
+    vi.stubEnv('INTERNAL_API_SECRET', internal)
+    vi.stubEnv('PAGE_REFRESH_SECRET', refresh)
     expect(isAuthorized('')).toBe(false)
     expect(isAuthorized(null)).toBe(false)
     expect(isAuthorized(undefined)).toBe(false)

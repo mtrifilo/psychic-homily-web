@@ -87,14 +87,23 @@ export interface RevalidateResult {
 // ---------------------------------------------------------------------------
 
 /**
- * Environment variables whose value authorizes a caller. Either one is enough.
+ * The secrets that authorize a caller, with '' for an unset variable. Either
+ * one is enough.
  *
  * - INTERNAL_API_SECRET: the operator's secret, the one the `ph` CLI sends. The
  *   backend's admin bypass accepts the same value, so it is admin-capable.
  * - PAGE_REFRESH_SECRET: a secret that authorizes this endpoint and nothing
  *   else, for automated senders that must not hold an admin-capable value.
+ *
+ * Read by literal name: a computed `process.env` lookup is not inlined on
+ * every runtime.
  */
-const ACCEPTED_SECRET_VARS = ['INTERNAL_API_SECRET', 'PAGE_REFRESH_SECRET'] as const
+function acceptedSecrets(): string[] {
+  return [
+    process.env.INTERNAL_API_SECRET || '',
+    process.env.PAGE_REFRESH_SECRET || '',
+  ]
+}
 
 /**
  * Constant-time check of the caller's secret against every accepted variable.
@@ -109,7 +118,7 @@ const ACCEPTED_SECRET_VARS = ['INTERNAL_API_SECRET', 'PAGE_REFRESH_SECRET'] as c
  * secret's length.
  */
 export function isAuthorized(provided: string | null | undefined): boolean {
-  const configured = ACCEPTED_SECRET_VARS.map((name) => process.env[name] || '')
+  const configured = acceptedSecrets()
   if (configured.every((secret) => secret === '')) reportUnconfiguredOnce()
   if (!provided) return false
 
