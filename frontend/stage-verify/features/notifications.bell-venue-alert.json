@@ -1,0 +1,88 @@
+{
+  "name": "notifications.bell-venue-alert",
+  "title": "The bell's venue alert row lists the alert's shows, first five, then [Show all N]",
+  "roles": ["user"],
+  "seed": "venue-alert",
+  "viewports": [1440],
+  "covers": [
+    "frontend/features/notifications/components/NotificationBell.tsx",
+    "frontend/features/notifications/components/NotificationList.tsx",
+    "frontend/features/notifications/types.ts",
+    "frontend/components/layout/nav/UserMenu.tsx",
+    "backend/internal/api/handlers/notification/**",
+    "backend/internal/services/contracts/notification*.go",
+    "backend/internal/services/notification/filter_service.go",
+    "backend/internal/services/notification/venue_follow_notify.go"
+  ],
+  "reach": [
+    { "action": "goto", "path": "/" },
+    { "action": "click", "target": { "role": "button", "nameMatches": "^Notifications" } }
+  ],
+  "checks": [
+    {
+      "action": "expect",
+      "check": "visible",
+      "target": { "role": "link", "name": "PSY Stage Test Venue {seed.instance}", "exact": true, "within": { "role": "dialog" } }
+    },
+    {
+      "action": "expect",
+      "check": "text",
+      "target": { "role": "listitem", "has": { "role": "link", "name": "PSY Stage Test Venue {seed.instance}", "exact": true }, "within": { "role": "dialog" } },
+      "matches": "added \\d+ new shows"
+    },
+    {
+      "action": "expect",
+      "check": "count",
+      "target": {
+        "role": "link",
+        "nameMatches": "PSY Stage Test Show \\(venue-alert {seed.instance}\\)",
+        "within": { "role": "listitem", "has": { "role": "link", "name": "PSY Stage Test Venue {seed.instance}", "exact": true }, "within": { "role": "dialog" } }
+      },
+      "equals": 5
+    },
+    {
+      "action": "expect",
+      "check": "attribute",
+      "target": {
+        "role": "button",
+        "nameMatches": "^\\[Show all \\d+\\]$",
+        "within": { "role": "listitem", "has": { "role": "link", "name": "PSY Stage Test Venue {seed.instance}", "exact": true }, "within": { "role": "dialog" } }
+      },
+      "name": "aria-expanded",
+      "equals": "false"
+    },
+    { "action": "screenshot", "name": "row-collapsed" },
+    {
+      "action": "click",
+      "target": {
+        "role": "button",
+        "nameMatches": "^\\[Show all \\d+\\]$",
+        "within": { "role": "listitem", "has": { "role": "link", "name": "PSY Stage Test Venue {seed.instance}", "exact": true }, "within": { "role": "dialog" } }
+      }
+    },
+    {
+      "action": "expect",
+      "check": "attribute",
+      "target": {
+        "role": "button",
+        "name": "[Show fewer]",
+        "exact": true,
+        "within": { "role": "listitem", "has": { "role": "link", "name": "PSY Stage Test Venue {seed.instance}", "exact": true }, "within": { "role": "dialog" } }
+      },
+      "name": "aria-expanded",
+      "equals": "true"
+    },
+    {
+      "action": "expect",
+      "check": "count",
+      "target": {
+        "role": "link",
+        "nameMatches": "PSY Stage Test Show \\(venue-alert {seed.instance}\\)",
+        "within": { "role": "listitem", "has": { "role": "link", "name": "PSY Stage Test Venue {seed.instance}", "exact": true }, "within": { "role": "dialog" } }
+      },
+      "min": 6
+    },
+    { "action": "screenshot", "name": "row-expanded" }
+  ],
+  "notes": "The bell is hidden below the sm breakpoint, so the entry runs at 1440 only (the phone reaches the inbox through the Account tab). Opening the bell and the [Show all N] control mark nothing read; the venue and show links in the row do, so the entry never follows them. Needs an alert with more than five upcoming shows (the default seed has eleven)."
+}

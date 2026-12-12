@@ -7,13 +7,22 @@
  *    firewall;
  *  3 the driver itself crashed.
  */
-import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { existsSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { BYPASS_ENV, FIREWALL_CHALLENGE } from './bypass'
-import { entryRoles, entrySequences, loadEntries, type Entry } from './entry'
+import { affectedEntries } from './coverage'
+import { entryRoles, entrySequences, loadEntries, needsSeedValues, withSeedValues, type Entry } from './entry'
+import { runEntryProcess } from './entryProcess'
+import { FEATURE_MAP_PATH, renderFeatureMap } from './featureMap'
+import { postMerge } from './postMerge'
+import { promoteGate, renderGate } from './promoteGate'
 import { Redactor } from './redact'
 import { Refusal } from './refusal'
+import { filesInRange } from './repo'
+import { parseSeedResult } from './seedValues'
+import { realShell, ShellError } from './shell'
 import { runAll, type RunFacts, type RunSpec, type Theme, type ViewportWidth } from './session'
 import { goMinter } from './signin'
 import { parseStepList, ROLES, type Role, type Step } from './steps'
@@ -26,9 +35,13 @@ export const EXIT = { pass: 0, failed: 1, unchecked: 2, crashed: 3 } as const
 const USAGE = `usage:
   bun stage-verify/cli.ts shoot    --target stage|local --role R [--role R] --path /p [--path /q] --out DIR [options]
   bun stage-verify/cli.ts steps    --target stage|local --role R [--role R] --file STEPS.json --out DIR [options]
-  bun stage-verify/cli.ts entry    NAME --target stage|local [--role R] --out DIR [options]
+  bun stage-verify/cli.ts entry    NAME --target stage|local [--role R] [--seed-result LINE] --out DIR [options]
   bun stage-verify/cli.ts validate
   bun stage-verify/cli.ts list
+  bun stage-verify/cli.ts map [--check]                     write (or check) the generated feature map page
+  bun stage-verify/cli.ts affected PATH... | --range A..B   entries the changed paths call for, and uncovered paths
+  bun stage-verify/cli.ts post-merge PR --out DIR [--instance a] [--wait-min 30] [--poll-s 30] [--keep-seed]
+  bun stage-verify/cli.ts promote-gate A..B                 merged user-facing PRs in the range with no stage check comment
 roles: visitor, user, admin
 options:
   --themes light,dark       themes to capture (default both)
@@ -39,7 +52,8 @@ options:
   --deadline-s N            whole-command deadline (default 540)
   --pace-ms N               minimum gap between page loads (default 1500)
   --backend-dir DIR         checkout backend/ that mints stage links (default this checkout's)
-  --worktree DIR            worktree whose dispatch stack is the local target (default this checkout)`
+  --worktree DIR            worktree whose dispatch stack is the local target (default this checkout)
+  --seed-result LINE        the "result ..." line stage-seed printed, for an entry that names {seed.<key>}`
 
 const OPTIONS = {
   target: { type: 'string' },
@@ -58,6 +72,13 @@ const OPTIONS = {
   'pace-ms': { type: 'string', default: '1500' },
   'backend-dir': { type: 'string' },
   worktree: { type: 'string' },
+  'seed-result': { type: 'string' },
+  range: { type: 'string' },
+  check: { type: 'boolean', default: false },
+  instance: { type: 'string', default: 'a' },
+  'wait-min': { type: 'string', default: '30' },
+  'poll-s': { type: 'string', default: '30' },
+  'keep-seed': { type: 'boolean', default: false },
   help: { type: 'boolean', default: false },
 } as const
 
@@ -132,9 +153,13 @@ export function entryPlan(entry: Entry, only: Role[] | null, themes: Theme[], wi
   const chosen = only ?? allowed
   const unknown = chosen.filter(r => !allowed.includes(r))
   if (unknown.length) throw new Refusal(`${entry.name} has no runs for ${unknown.join(', ')}; it covers ${allowed.join(', ')}`)
+  // The widths the feature exists at bound --viewports; a feature hidden on
+  // a phone is never checked there.
+  const exists = entry.viewports ? widths.filter(w => entry.viewports!.includes(w)) : widths
+  if (!exists.length) throw new Refusal(`${entry.name} exists only at ${entry.viewports!.join(', ')}; --viewports leaves no width`)
   return entrySequences(entry).flatMap(({ phase, roles: phaseRoles, steps, everyLayout, viewport }) =>
     phaseRoles.filter(r => chosen.includes(r)).flatMap(role =>
-      everyLayout ? matrix(role, phase, steps, themes, widths) : matrix(role, phase, steps, themes.slice(0, 1), [viewport ?? widths[0]])
+      everyLayout ? matrix(role, phase, steps, themes, exists) : matrix(role, phase, steps, themes.slice(0, 1), [viewport ?? exists[0]])
     )
   )
 }
@@ -179,10 +204,19 @@ function plan(command: string, positional: string[], values: Values, themes: The
   const name = positional[0]
   if (!name) throw new Refusal('entry needs a name; `list` shows them')
   const { entries, problems } = loadEntries()
-  const entry = entries.find(e => e.name === name)
+  let entry = entries.find(e => e.name === name)
   if (!entry) {
     const why = problems.find(p => p.startsWith(name))
     throw new Refusal(why ? `entry ${name} is invalid: ${why}` : `no entry named ${name}; \`list\` shows them`)
+  }
+  if (values['seed-result'] !== undefined) {
+    try {
+      entry = withSeedValues(entry, parseSeedResult(values['seed-result']))
+    } catch (err) {
+      throw new Refusal(`--seed-result: ${(err as Error).message}`)
+    }
+  } else if (needsSeedValues(entry)) {
+    throw new Refusal(`${name} names values of its ${entry.seed} seed; pass --seed-result with the "result ..." line stage-seed printed`)
   }
   const only = values.role ? roles(values.role) : null
   return { specs: entryPlan(entry, only, themes, widths), entry }
@@ -209,7 +243,7 @@ async function runCommand(command: string, positional: string[], values: Values,
   const target = resolveTarget(values.target ?? '', values.worktree ?? REPO_ROOT)
   const outDir = checkOutDir(values.out)
   const { specs, entry } = plan(command, positional, values, themes, widths)
-  if (entry?.seed) {
+  if (entry?.seed && values['seed-result'] === undefined) {
     console.error(`${entry.name} needs seed scenario "${entry.seed}" on ${target.name}; this driver does not seed, so checks may fail until it exists`)
   }
   const startedAt = new Date().toISOString()
@@ -234,7 +268,10 @@ async function runCommand(command: string, positional: string[], values: Values,
     }
     // A last pass over the whole file: anything that slipped past the
     // per-field redaction is caught here.
-    writeFileSync(join(outDir, 'facts.json'), redactor.text(JSON.stringify(facts, null, 2)) + '\n', { mode: 0o600 })
+    // Written beside and renamed into place, so a reader (post-merge) never
+    // sees a half-written file when this process is stopped mid-write.
+    writeFileSync(join(outDir, 'facts.json.partial'), redactor.text(JSON.stringify(facts, null, 2)) + '\n', { mode: 0o600 })
+    renameSync(join(outDir, 'facts.json.partial'), join(outDir, 'facts.json'))
   }
   const onSignal = (signal: NodeJS.Signals) => {
     writeFacts(latest, false, { pass: false, firewallChallenged: false })
@@ -295,6 +332,101 @@ function listCommand(): number {
   return problems.length ? 1 : 0
 }
 
+/** The committed entries, refusing when any is invalid. */
+function validEntries(): Entry[] {
+  const { entries, problems } = loadEntries()
+  if (problems.length) throw new Refusal(`the entries have ${problems.length} problem(s); run validate`)
+  return entries
+}
+
+function mapCommand(check: boolean): number {
+  const entries = validEntries()
+  const page = renderFeatureMap(entries)
+  const current = existsSync(FEATURE_MAP_PATH) ? readFileSync(FEATURE_MAP_PATH, 'utf8') : null
+  const where = relative(REPO_ROOT, FEATURE_MAP_PATH)
+  if (check) {
+    if (current === page) {
+      console.log(`${where} is up to date`)
+      return EXIT.pass
+    }
+    console.error(`${where} differs from the entries; run: bun stage-verify/cli.ts map`)
+    return EXIT.failed
+  }
+  if (current !== page) writeFileSync(FEATURE_MAP_PATH, page)
+  console.log(`${current === page ? 'unchanged' : 'wrote'} ${where} (${entries.length} entries)`)
+  return EXIT.pass
+}
+
+/**
+ * A path as git prints it: relative to the repository root. A path that does
+ * not start at frontend/ or backend/ is read against the current folder, so
+ * one tab-completed from frontend/ is not silently counted as unknown.
+ */
+function repoPath(path: string): string {
+  const clean = path.replace(/^\.\//, '')
+  if (!isAbsolute(clean) && /^(frontend|backend)\//.test(clean)) return clean
+  return relative(REPO_ROOT, resolve(clean))
+}
+
+function affectedCommand(positional: string[], values: Values): number {
+  if (values.range && positional.length) throw new Refusal('give changed paths or --range, not both')
+  const paths = values.range ? filesInRange(realShell, values.range, REPO_ROOT) : positional.map(repoPath)
+  if (!paths.length) throw new Refusal(values.range ? `no commit in ${values.range} changed a path` : 'affected needs changed paths (repository-relative) or --range A..B')
+  const a = affectedEntries(paths, validEntries())
+  console.log(`entries to run (${a.run.length}):`)
+  for (const { entry, paths: covered } of a.run) {
+    console.log(`  ${entry.name}  [${entryRoles(entry).join(',')}]  seed=${entry.seed ?? 'none'}`)
+    for (const p of covered) console.log(`      ${p}`)
+  }
+  console.log(`user-facing paths no entry covers (${a.uncovered.length}):`)
+  for (const p of a.uncovered) console.log(`  ${p}`)
+  console.log(`not user-facing: ${a.notUserFacing.length} path(s)`)
+  return EXIT.pass
+}
+
+async function postMergeCommand(positional: string[], values: Values): Promise<number> {
+  const pr = Number(positional[0])
+  if (!Number.isInteger(pr) || pr <= 0 || positional.length !== 1) throw new Refusal('post-merge takes one pull request number')
+  if (!process.env[BYPASS_ENV]) throw new Refusal(`${BYPASS_ENV} is not set; read it from ~/.zshrc in the same command (see the skill)`)
+  const instance = values.instance
+  if (!/^[a-z0-9]{1,8}$/.test(instance)) throw new Refusal('--instance is 1 to 8 lower-case letters or digits, as stage-seed takes it')
+  const outDir = checkOutDir(values.out)
+  const backendDir = values['backend-dir'] ?? join(REPO_ROOT, 'backend')
+  const { exit } = await postMerge(
+    {
+      pr,
+      outDir,
+      instance,
+      waitMinutes: intOption(values['wait-min'], 'wait-min', 0, 180),
+      pollSeconds: intOption(values['poll-s'], 'poll-s', 5, 600),
+      keepSeed: values['keep-seed'],
+    },
+    {
+      shell: realShell,
+      repoRoot: REPO_ROOT,
+      backendDir,
+      runEntry: (name, dir, seed, signal) =>
+        runEntryProcess(process.execPath, [join(__dirname, 'cli.ts'), 'entry', name, '--target', 'stage', '--out', dir, '--backend-dir', backendDir, ...(seed ? ['--seed-result', seed] : [])], {
+          cwd: join(REPO_ROOT, 'frontend'),
+          signal,
+        }),
+      log: line => console.log(line),
+      sleep: ms => new Promise(done => setTimeout(done, ms)),
+      now: () => new Date(),
+      entryTimeoutMs: 720_000,
+      // Beside the machine's heavy-command lock, so every session sees it.
+      lockDir: join(homedir(), '.claude'),
+    }
+  )
+  return exit
+}
+
+function promoteGateCommand(positional: string[]): number {
+  if (positional.length !== 1) throw new Refusal('promote-gate takes one range, for example origin/production..origin/main')
+  console.log(renderGate(positional[0], promoteGate(realShell, positional[0], REPO_ROOT)))
+  return EXIT.pass
+}
+
 export async function main(argv: string[]): Promise<number> {
   const redactor = new Redactor()
   redactor.addSecret(process.env[BYPASS_ENV])
@@ -307,12 +439,19 @@ export async function main(argv: string[]): Promise<number> {
     }
     if (command === 'validate') return validateCommand()
     if (command === 'list') return listCommand()
+    if (command === 'map') return mapCommand(values.check)
+    if (command === 'affected') return affectedCommand(rest, values)
+    if (command === 'post-merge') return await postMergeCommand(rest, values)
+    if (command === 'promote-gate') return promoteGateCommand(rest)
     if (command === 'shoot' || command === 'steps' || command === 'entry') return await runCommand(command, rest, values, redactor)
     throw new Refusal(`unknown command ${command}\n${USAGE}`)
   } catch (err) {
     // Every message is redacted: an unexpected error may quote a URL or a page.
     const message = redactor.text((err as Error).message)
-    if (err instanceof Refusal || (err as { code?: string }).code?.startsWith('ERR_PARSE_ARGS')) {
+    // A CLI the repository commands call failing (gh, git, railway, vercel)
+    // means nothing could be checked, like a refusal; any other error is a
+    // driver bug.
+    if (err instanceof Refusal || err instanceof ShellError || (err as { code?: string }).code?.startsWith('ERR_PARSE_ARGS')) {
       console.error(`stage-verify: refused: ${message}`)
       return EXIT.unchecked
     }

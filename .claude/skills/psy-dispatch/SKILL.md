@@ -342,6 +342,12 @@ After PR is opened, the agent runs `scripts/dispatch/stack-down.sh <worktree-pat
 - Worktree was force-deleted before stack-down → docker compose project + processes survive; `stack-cleanup.sh` finds them via `docker compose ls` + worktree-aliveness check.
 - User Ctrl-C'd a stack-up mid-startup → partial state in `dispatch-stack/`; `stack-cleanup.sh` removes the directory.
 
+## Guard tests in every brief, and the stage check after merge
+
+Gate for every frontend agent: put this line in each brief's gates, next to the folder-scoped vitest run (the template below has no line for it): `lockf -k /Users/mtrifilo/.claude/psy-heavy.lock nice -n 15 bash frontend/scripts/guard-tests.sh`. It runs every guard test a folder-scoped run skips (the import-graph, source-tree, build-config and inventory guards, found by name or because they walk the source tree), which is how PR #2495's first CI run failed after green local runs.
+
+After each merge of a user-facing PR, the orchestrator (not the agent) verifies the affected features on stage as visitor and as signed-in user once stage serves the merged commit, and posts the evidence on the PR (owner's rule, 2026-12-06). A PR is user-facing when it changes a path the stage driver's rule counts (frontend pages, features or shared components, a backend handler, route or contract, the notifications package or the account emails). From `frontend/` of a checkout that contains the merge: `bun stage-verify/cli.ts post-merge <PR> --out <scratch dir>` finds the affected feature entries, waits for stage, seeds and runs them, and writes the comment; publishing the release and posting the comment stay explicit steps. The procedure, the bypass handling and the redaction checks are in `.claude/skills/psy-stage-verify/SKILL.md` (After a user-facing merge); follow it there, not from memory.
+
 ## Per-agent prompt template
 
 Each agent's prompt must be SELF-CONTAINED (the agent has none of this conversation's context). Fill in the placeholders for each ticket. Keep the conventions block identical across agents.

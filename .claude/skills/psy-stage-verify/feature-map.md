@@ -1,0 +1,396 @@
+# Feature map
+
+Generated from `frontend/stage-verify/features/*.json` by `cd frontend && bun stage-verify/cli.ts map`. Do not edit this page: change the entries and run `map` again (a unit test fails while the two differ). The manual is `SKILL.md` in this folder.
+
+9 features in 5 areas. Run one with `bun stage-verify/cli.ts entry <name> --target stage --out <dir>`; `affected` lists the entries a set of changed paths calls for.
+
+Each step is written the way the driver reports it. `{seed.<key>}` is a value from the seed scenario's result line, filled in when the entry runs.
+
+## admin
+
+### Admin console
+
+`admin.console` · roles: admin · refused for: user, visitor · seed: none · widths: 1440, 390
+
+**How to reach it**
+
+1. `goto /admin`
+
+**What is checked** (every role, theme and width)
+
+- `expect visible role=heading name="Admin Console"`
+- `expect url path=/admin`
+- `screenshot console`
+
+**Refused for user**
+
+1. `goto /admin`
+2. `expect url path=/`
+3. `expect visible role=main`
+4. `expect absent role=heading name="Admin Console"`
+
+**Refused for visitor**
+
+1. `goto /admin`
+2. `expect url path=/auth`
+3. `expect visible text="Sign in to your account"`
+4. `expect absent role=heading name="Admin Console"`
+
+**Covers** `frontend/app/admin/**`, `frontend/features/admin/**`
+
+Notes: A signed-in non-admin sees Access Denied for a moment and is sent home; a visitor is sent to sign in.
+
+## library
+
+### The calendar steps page (/library/calendar) that "Email me the steps" opens
+
+`library.calendar-steps` · roles: user · refused for: visitor · seed: none · widths: 1440, 390
+
+**How to reach it**
+
+1. `goto /library/calendar`
+
+**What is checked** (every role, theme and width)
+
+- `expect visible role=heading name="Add your saved shows to Google Calendar"`
+- `expect visible within(role=main) role=button name="Add to calendar"`
+- `screenshot steps`
+
+**Refused for visitor**
+
+1. `goto /library/calendar`
+2. `expect url path=/auth`
+3. `expect visible text="Sign in to your account"`
+
+**Covers** `frontend/app/library/calendar/**`, `frontend/features/collections/components/saved-shows-calendar/CalendarStepsPage.tsx`, `frontend/features/collections/components/saved-shows-calendar/calendarStepsPageCopy.ts`, `frontend/features/collections/components/saved-shows-calendar/useCalendarStepsPage.ts`, `frontend/features/collections/lib/calendarDevice.ts`, `backend/internal/api/handlers/engagement/calendar_steps.go`
+
+Notes: Checks the state of an account with no calendar link, which is the stage test user's. Never click Add to calendar: it makes the private link (a write) and the page then shows its address, a credential in a screenshot. If the test user ever has a link, this entry fails at the button check; read the screenshots before publishing anything.
+
+### Library lists the shows you saved, reached from the home page, with the calendar link
+
+`library.saved-shows` · roles: user · refused for: visitor · seed: `saved-shows` · widths: 1440, 390
+
+**How to reach it**
+
+1. `goto /`
+2. `expect visible role=region name="Your upcoming shows"`
+3. `click within(role=region name="Your upcoming shows") role=link name~/^All \d+ saved shows in Library/`
+
+**What is checked** (every role, theme and width)
+
+- `expect url path=/library`
+- `expect visible role=heading name="Library"`
+- `expect count of within(role=region name="Upcoming") text="PSY Stage Test Venue {seed.instance} · Tucson, AZ" >= 1`
+- `expect visible within(role=region name="Upcoming") role=button name~/Add to calendar/`
+- `screenshot upcoming`
+
+**Transition `calendar-arrive-leave-back-arrive`** (after reaching it; once, first theme, first width)
+
+1. `goto /library#calendar-feed`
+2. `expect focused within(role=region name="Upcoming") role=button name~/Add to calendar/`
+3. `expect url path=/library hash=""`
+4. `screenshot calendar-arrival`
+5. `click within(role=region name="Upcoming") role=link name="PSY Stage Test Artist {seed.instance}-saved-shows-1" nth=0`
+6. `expect url path~/^/shows//`
+7. `expect visible role=heading name~/PSY Stage Test Artist {seed.instance}-saved-shows-1/`
+8. `back`
+9. `expect url path=/library`
+10. `expect count of within(role=region name="Upcoming") text="PSY Stage Test Venue {seed.instance} · Tucson, AZ" >= 1`
+11. `screenshot back-to-library`
+12. `goto /library#calendar-feed`
+13. `expect focused within(role=region name="Upcoming") role=button name~/Add to calendar/`
+14. `expect url path=/library hash=""`
+15. `screenshot calendar-arrival-again`
+
+**Refused for visitor**
+
+1. `goto /library`
+2. `expect url path=/auth`
+3. `expect visible text="Sign in to your account"`
+
+**Covers** `frontend/app/library/page.tsx`, `frontend/features/library/**`, `frontend/features/home/components/SavedShowsModule.tsx`, `frontend/features/collections/components/saved-shows-calendar/SavedShowsCalendarLink.tsx`, `frontend/features/collections/components/saved-shows-calendar/calendarPanelArrival.ts`, `frontend/components/shared/SaveButton.tsx`, `backend/internal/api/handlers/engagement/saved_show.go`, `backend/internal/api/routes/saved_shows.go`
+
+Notes: Never click [ Add to calendar ]: opening the panel makes the account's private calendar link when it has none (a write) and shows its address, which is a credential in a screenshot. The arrival fragment #calendar-feed only focuses the link and is removed from the address. The test user's saved shows come from every seeded instance, so the checks look for this instance's venue among them.
+
+## notifications
+
+### The bell's venue alert row lists the alert's shows, first five, then [Show all N]
+
+`notifications.bell-venue-alert` · roles: user · seed: `venue-alert` · widths: 1440 only
+
+**How to reach it**
+
+1. `goto /`
+2. `click role=button name~/^Notifications/`
+
+**What is checked** (every role, theme and width)
+
+- `expect visible within(role=dialog) role=link name="PSY Stage Test Venue {seed.instance}"`
+- `expect text of within(role=dialog) role=listitem has(role=link name="PSY Stage Test Venue {seed.instance}") ~/added \d+ new shows/`
+- `expect count of within(within(role=dialog) role=listitem has(role=link name="PSY Stage Test Venue {seed.instance}")) role=link name~/PSY Stage Test Show \(venue-alert {seed.instance}\)/ = 5`
+- `expect aria-expanded of within(within(role=dialog) role=listitem has(role=link name="PSY Stage Test Venue {seed.instance}")) role=button name~/^\[Show all \d+\]$/ = "false"`
+- `screenshot row-collapsed`
+- `click within(within(role=dialog) role=listitem has(role=link name="PSY Stage Test Venue {seed.instance}")) role=button name~/^\[Show all \d+\]$/`
+- `expect aria-expanded of within(within(role=dialog) role=listitem has(role=link name="PSY Stage Test Venue {seed.instance}")) role=button name="[Show fewer]" = "true"`
+- `expect count of within(within(role=dialog) role=listitem has(role=link name="PSY Stage Test Venue {seed.instance}")) role=link name~/PSY Stage Test Show \(venue-alert {seed.instance}\)/ >= 6`
+- `screenshot row-expanded`
+
+**Covers** `frontend/features/notifications/components/NotificationBell.tsx`, `frontend/features/notifications/components/NotificationList.tsx`, `frontend/features/notifications/types.ts`, `frontend/components/layout/nav/UserMenu.tsx`, `backend/internal/api/handlers/notification/**`, `backend/internal/services/contracts/notification*.go`, `backend/internal/services/notification/filter_service.go`, `backend/internal/services/notification/venue_follow_notify.go`
+
+Notes: The bell is hidden below the sm breakpoint, so the entry runs at 1440 only (the phone reaches the inbox through the Account tab). Opening the bell and the [Show all N] control mark nothing read; the venue and show links in the row do, so the entry never follows them. Needs an alert with more than five upcoming shows (the default seed has eleven).
+
+### A venue alert: the home "From your library" line opens the inbox at the alert with its show list open
+
+`notifications.venue-alert` · roles: user · seed: `venue-alert` · widths: 1440, 390
+
+**How to reach it**
+
+1. `goto /`
+2. `expect visible role=region name="From your library"`
+
+**What is checked** (every role, theme and width)
+
+- `expect visible within(role=region name="From your library") css="a[href^='/notifications#notification-']" has(text="PSY Stage Test Venue {seed.instance} · new shows")`
+- `screenshot home-line`
+
+**Transition `arrive-collapse-back-arrive`** (after reaching it; once, first theme, 1440)
+
+1. `click within(role=region name="From your library") css="a[href^='/notifications#notification-']" has(text="PSY Stage Test Venue {seed.instance} · new shows")`
+2. `expect url path=/notifications hash~/^#notification-\d+$/`
+3. `expect focused css="li[tabindex='-1']"`
+4. `expect aria-expanded of within(css="li[tabindex='-1']") role=button name~/^\[Show / = "true"`
+5. `screenshot arrival-open`
+6. `click within(css="li[tabindex='-1']") role=button name~/^\[Show /`
+7. `expect aria-expanded of within(css="li[tabindex='-1']") role=button name~/^\[Show / = "false"`
+8. `back`
+9. `expect url path=/`
+10. `expect visible role=region name="From your library"`
+11. `click within(role=region name="From your library") css="a[href^='/notifications#notification-']" has(text="PSY Stage Test Venue {seed.instance} · new shows")`
+12. `expect url path=/notifications hash~/^#notification-\d+$/`
+13. `expect focused css="li[tabindex='-1']"`
+14. `expect aria-expanded of within(css="li[tabindex='-1']") role=button name~/^\[Show / = "true"`
+15. `screenshot arrival-again`
+
+**Transition `leave-and-back-keeps-state`** (after reaching it; once, first theme, 390)
+
+1. `click within(role=region name="From your library") css="a[href^='/notifications#notification-']" has(text="PSY Stage Test Venue {seed.instance} · new shows")`
+2. `expect aria-expanded of within(css="li[tabindex='-1']") role=button name~/^\[Show / = "true"`
+3. `click within(css="li[tabindex='-1']") role=button name~/^\[Show /`
+4. `expect aria-expanded of within(css="li[tabindex='-1']") role=button name~/^\[Show / = "false"`
+5. `scroll bottom`
+6. `saveScroll as inbox`
+7. `click within(role=navigation name="Mobile navigation") role=link name~/^Shows/`
+8. `expect url path=/shows`
+9. `back`
+10. `expect url path=/notifications`
+11. `expect scroll = saved inbox`
+12. `expect aria-expanded of within(css="li[tabindex='-1']") role=button name~/^\[Show / = "false"`
+13. `screenshot back-keeps-collapsed`
+
+**Covers** `frontend/app/page.tsx`, `frontend/app/notifications/**`, `frontend/features/home/components/LibraryUpdates.tsx`, `frontend/features/notifications/**`, `backend/internal/api/handlers/notification/**`, `backend/internal/services/contracts/notification*.go`, `backend/internal/services/notification/filter_service.go`, `backend/internal/services/notification/venue_follow_notify.go`
+
+Notes: Needs an alert with more than five shows, so its row has the [Show ...] control. The arrival row is the one the inbox gives tabindex -1. The first transition runs at 1440; the second at 390, where one alert already makes the inbox taller than the window, so the scroll check has a position to keep (a saved scrollY of 0 fails the check), and it leaves through the phone tab bar.
+
+## settings
+
+### Account settings: the sign-in email, from the Settings hub
+
+`settings.account` · roles: user · refused for: visitor · seed: none · widths: 1440, 390
+
+**How to reach it**
+
+1. `goto /settings`
+2. `expect visible role=heading name="Settings"`
+3. `click within(role=region name="Account") role=link name="Manage in profile settings"`
+
+**What is checked** (every role, theme and width)
+
+- `expect url path=/profile`
+- `expect visible role=heading name="Edit profile & settings"`
+- `expect visible text="Your sign-in email"`
+- `expect visible text="Verified"`
+- `screenshot account`
+
+**Refused for visitor**
+
+1. `goto /settings`
+2. `expect url path=/auth`
+3. `expect visible text="Sign in to your account"`
+
+**Covers** `frontend/app/settings/**`, `frontend/features/settings/**`, `frontend/app/profile/**`, `frontend/features/auth/components/settings/**`
+
+Notes: The page shows the account's address; the driver masks it in every screenshot and video.
+
+### Settings: the calendar card, from the Settings hub's Feeds section
+
+`settings.calendar` · roles: user · refused for: visitor · seed: none · widths: 1440, 390
+
+**How to reach it**
+
+1. `goto /settings`
+2. `expect visible role=region name="Feeds"`
+3. `click within(role=region name="Feeds") role=link name="Manage in profile settings"`
+
+**What is checked** (every role, theme and width)
+
+- `expect url path=/profile`
+- `scroll text="Your saved shows in the calendar you already use."`
+- `expect visible text="Your saved shows in the calendar you already use."`
+- `expect visible text="No calendar is checking your saved shows yet."`
+- `expect visible within(css="#calendar") role=button name="Add to calendar"`
+- `screenshot calendar-card`
+
+**Transition `back-to-hub-and-forward`** (after reaching it; once, first theme, first width)
+
+1. `expect visible text="No calendar is checking your saved shows yet."`
+2. `back`
+3. `expect url path=/settings`
+4. `expect visible role=region name="Feeds"`
+5. `forward`
+6. `expect url path=/profile`
+7. `expect visible text="No calendar is checking your saved shows yet."`
+8. `expect visible within(css="#calendar") role=button name="Add to calendar"`
+9. `screenshot forward-to-card`
+
+**Transition `anchor-arrive-leave-back-arrive`** (after reaching it; once, first theme, first width)
+
+1. `goto /profile?tab=settings#calendar`
+2. `expect focused css="#calendar"`
+3. `expect visible text="No calendar is checking your saved shows yet."`
+4. `expect visible within(css="#calendar") role=button name="Add to calendar"`
+5. `screenshot anchor-arrival`
+6. `goto /settings`
+7. `expect visible role=region name="Feeds"`
+8. `back`
+9. `expect url path=/profile hash="#calendar"`
+10. `expect visible text="No calendar is checking your saved shows yet."`
+11. `expect visible within(css="#calendar") role=button name="Add to calendar"`
+12. `goto /profile?tab=settings#calendar`
+13. `expect focused css="#calendar"`
+14. `expect visible within(css="#calendar") role=button name="Add to calendar"`
+15. `screenshot anchor-arrival-again`
+
+**Refused for visitor**
+
+1. `goto /profile?tab=settings#calendar`
+2. `expect url path=/auth`
+3. `expect visible text="Sign in to your account"`
+
+**Covers** `frontend/features/collections/components/saved-shows-calendar/SettingsCalendar*.tsx`, `frontend/features/collections/components/saved-shows-calendar/settingsCalendarCopy.ts`, `frontend/features/collections/components/saved-shows-calendar/useSettingsCalendar.ts`, `frontend/features/auth/components/settings/**`, `frontend/features/settings/**`, `frontend/app/settings/page.tsx`, `frontend/app/profile/**`, `backend/internal/api/handlers/engagement/calendar.go`, `backend/internal/api/handlers/engagement/saved_shows_calendar.go`, `backend/internal/api/routes/calendar.go`
+
+Notes: Checks the card of an account with no calendar link, which is the stage test user's. Never click Add to calendar, New link or Turn off: each writes, and with a link the card shows its addresses, credentials in a screenshot. If the test user ever has a link, this entry fails at the no-calendar line; read the screenshots before publishing anything.
+
+## venues
+
+### A venue's page reached from a venue alert link marks the alert's shows New
+
+`venues.alert-arrival` · roles: visitor, user · seed: `venue-alert` · widths: 1440, 390
+
+**How to reach it**
+
+1. `goto /venues/{seed.venue_slug}#added-{seed.day}`
+2. `expect visible role=heading name="PSY Stage Test Venue {seed.instance}"`
+
+**What is checked** (every role, theme and width)
+
+- `expect visible text="Upcoming shows"`
+- `expect visible text~/^\d+ shows? added [A-Z][a-z]{2} \d{1,2} (are|is) marked New\.$/`
+- `expect count of text="New" >= 2`
+- `scroll text~/added [A-Z][a-z]{2} \d{1,2} (are|is) marked New/`
+- `screenshot new-tags`
+
+**Transition `leave-back-arrive-again`** (after reaching it; once, first theme, first width)
+
+1. `expect visible text~/(are|is) marked New\.$/`
+2. `click within(role=navigation name="Breadcrumb") role=link name="Venues"`
+3. `expect url path=/venues`
+4. `expect visible role=heading name~/^Venues/`
+5. `back`
+6. `expect url path=/venues/{seed.venue_slug} hash="#added-{seed.day}"`
+7. `expect visible text~/(are|is) marked New\.$/`
+8. `expect count of text="New" >= 2`
+9. `screenshot back-keeps-tags`
+10. `goto /venues/{seed.venue_slug}#added-{seed.day}`
+11. `expect visible text~/(are|is) marked New\.$/`
+12. `screenshot arrive-again`
+
+**Transition `no-fragment-no-tags`** (after reaching it; once, first theme, first width)
+
+1. `goto /venues/{seed.venue_slug}`
+2. `expect visible role=heading name="PSY Stage Test Venue {seed.instance}"`
+3. `expect visible text="Upcoming shows"`
+4. `expect visible role=link name~/PSY Stage Test Artist {seed.instance}-venue-alert-1/ nth=0`
+5. `expect absent text~/marked New/`
+6. `expect count of text="New" = 0`
+7. `screenshot no-fragment`
+
+**Covers** `frontend/app/venues/**`, `frontend/features/venues/**`, `frontend/features/shows/components/ShowBill.tsx`, `backend/internal/api/handlers/catalog/venue.go`, `backend/internal/api/routes/venues.go`, `backend/internal/services/contracts/catalog.go`, `backend/internal/services/notification/venue_follow_notify.go`
+
+Notes: The address an alert email's button and the inbox row's venue link carry (#added-<venue-local day>). Every visitor sees the same marks, so the visitor run is the email reader and the user run the signed-in reader. The page is reached by URL because following the inbox row's link would mark the alert read, a write the check must not make.
+
+### A venue's page
+
+`venues.venue-page` · roles: visitor · seed: none · widths: 1440, 390
+
+**How to reach it**
+
+1. `goto /venues/valley-bar-phoenix-az`
+
+**What is checked** (every role, theme and width)
+
+- `expect visible role=heading name="Valley Bar"`
+- `expect visible role=navigation name="Breadcrumb"`
+- `expect visible text="Upcoming shows"`
+- `expect visible text="Past shows"`
+- `expect visible role=button name~/^Follow/`
+- `screenshot page`
+
+**Transition `leave-and-back`** (after reaching it; once, first theme, first width)
+
+1. `click within(role=navigation name="Breadcrumb") role=link name="Venues"`
+2. `expect url path=/venues`
+3. `expect visible role=heading name~/^Venues/`
+4. `back`
+5. `expect url path=/venues/valley-bar-phoenix-az`
+6. `expect visible role=heading name="Valley Bar"`
+7. `forward`
+8. `expect url path=/venues`
+9. `expect visible role=heading name~/^Venues/`
+
+**Covers** `frontend/app/venues/**`, `frontend/features/venues/**`, `backend/internal/api/handlers/catalog/venue.go`
+
+Notes: Valley Bar is a catalogue venue on stage with past shows and no upcoming ones; the Upcoming heading shows either way.
+
+## Which changes are user-facing
+
+A pull request is user-facing, and gets a stage check after it merges, when it changes at least one path that matches an included glob and no excluded one. Only those paths select entries.
+
+| Included | Why |
+| --- | --- |
+| `frontend/app/**` | pages, layouts, route handlers and the global stylesheet |
+| `frontend/features/**` | feature components, hooks and copy |
+| `frontend/components/**` | shared components |
+| `backend/internal/api/handlers/**` | request handlers build every response |
+| `backend/internal/api/routes/**` | which endpoints exist and who may call them |
+| `backend/internal/services/contracts/**` | the response and service types handlers return |
+| `backend/internal/services/notification/**` | every alert and digest email (templates, subjects, links) and the inbox rows the notifications API returns |
+| `backend/internal/services/auth/email_outbox.go` | account emails (verification, sign-in, calendar steps) |
+
+| Excluded | Why |
+| --- | --- |
+| `**/*.{test,spec}.{ts,tsx,mts,js,mjs}` | tests |
+| `**/*_test.go` | tests |
+| `**/{__tests__,__mocks__,testhelpers,testdata}/**` | test helpers and data |
+| `**/*.{testutil,fixtures}.{ts,tsx}` | test helpers |
+| `**/*Fixtures.{ts,tsx}` | test fixtures |
+| `**/{mocks_gen,gen_mocks}.go` | generated mocks |
+| `**/*.stories.{ts,tsx}` | stories |
+
+Deliberately not counted:
+
+- `frontend/lib/**`: shared hooks, utilities and API clients: not named by the owner's rule (pages, features, shared components); whether to count them is an open question.
+- `frontend/types/api.d.ts`: generated from the backend's API; the handler and contract paths of the same change already count, and counting it too would list it as uncovered on every such pull request.
+- `frontend/{proxy.ts,next.config.ts,content/**,public/**}`: redirects, build config, blog content and static files.
+- `backend/internal/services/** (other than contracts, notification and the auth email outbox)`: business logic behind the handlers, sweeps and enrichment; too broad to mean "a response changed".
+- `backend/{internal/models,db/migrations,cmd}/**`: storage and command-line tools.
+- `frontend/{stage-verify,e2e,e2e-hydration,scripts,test}/**, docs, CI, ios/, .claude/`: tooling, tests and documents.

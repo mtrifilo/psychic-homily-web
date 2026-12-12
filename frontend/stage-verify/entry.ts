@@ -1,6 +1,8 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { globToRegExp } from './coverage'
+import { fillSeedValues, placeholderProblems, placeholdersIn, SEED_KEYS, type SeedResult } from './seedValues'
 import { formatIssues, hasPositiveCheck, RoleSchema, sequenceProblems, StepListSchema, type Role, type Step } from './steps'
 
 /**
@@ -11,7 +13,13 @@ import { formatIssues, hasPositiveCheck, RoleSchema, sequenceProblems, StepListS
  *  name        stable id, `<area>.<feature>` (lower case, dots between parts)
  *  title       what a person would call it
  *  roles       who sees the feature; the driver runs reach + checks as each
- *  seed        the seed scenario the feature needs on the target, or null
+ *  seed        the seed scenario the feature needs on the target, or null;
+ *              any string of the steps may name a value of its result line
+ *              as {seed.<key>} (seedValues.ts)
+ *  covers      repository paths (globs) whose change this entry checks; the
+ *              `affected` and `post-merge` commands run it when one changes
+ *  viewports   the widths the feature exists at, when not both (the bell is
+ *              hidden on a phone)
  *  reach       how a user gets there, as steps (start with a goto)
  *  checks      what must be true once there (at least one positive expect)
  *  transitions navigation sequences to exercise for features with state
@@ -30,6 +38,19 @@ const NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\.[a-z0-9]+(?:-[a-z0-9]+)*)+$/
 // navigation, the phone tab bar) names that width.
 const ViewportSchema = z.union([z.literal(1440), z.literal(390)])
 
+// A covered path is a repository path under frontend/ or backend/, as git
+// prints it, and the glob must compile.
+const CoverSchema = z
+  .string()
+  .regex(/^(frontend|backend)\/[^\s]+$/, 'a glob over a repository path under frontend/ or backend/, such as frontend/features/venues/**')
+  .superRefine((glob, ctx) => {
+    try {
+      globToRegExp(glob)
+    } catch (err) {
+      ctx.addIssue({ code: 'custom', message: (err as Error).message })
+    }
+  })
+
 const TransitionSchema = z.strictObject({
   name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,40}$/),
   viewport: ViewportSchema.optional(),
@@ -41,6 +62,8 @@ const EntryShape = z.strictObject({
   title: z.string().min(1).max(120),
   roles: z.array(RoleSchema).min(1),
   seed: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).nullable(),
+  covers: z.array(CoverSchema).min(1),
+  viewports: z.array(ViewportSchema).min(1).optional(),
   reach: StepListSchema,
   checks: StepListSchema,
   transitions: z.array(TransitionSchema).default([]),
@@ -94,11 +117,26 @@ function endsProven(steps: readonly Step[]): boolean {
   return hasPositiveCheck(steps.slice(lastChange + 1))
 }
 
+/** Every field of an entry that holds steps: where {seed.<key>} may appear. */
+function stepGroups(entry: Entry): unknown[] {
+  return [entry.reach, entry.checks, entry.transitions, entry.refusedFor]
+}
+
 /** The rules no single field can express. */
 function entryRules(entry: Entry): string[] {
   const where = entry.name
   const problems: string[] = []
   if (new Set(entry.roles).size !== entry.roles.length) problems.push(`${where}: roles repeat`)
+  if (entry.viewports && new Set(entry.viewports).size !== entry.viewports.length) problems.push(`${where}: viewports repeat`)
+  if (new Set(entry.covers).size !== entry.covers.length) problems.push(`${where}: covers repeats a glob`)
+  // post-merge passes seed to stage-seed with --confirm, so only a scenario
+  // the driver knows may appear here (stage-seed's clean is a command too).
+  if (entry.seed !== null && !Object.hasOwn(SEED_KEYS, entry.seed)) problems.push(`${where}: seed ${entry.seed} is not a scenario the driver knows (${Object.keys(SEED_KEYS).join(', ')})`)
+  problems.push(...placeholderProblems(where, entry.seed, stepGroups(entry)))
+  const named = [...entry.transitions.map(t => t.viewport), ...entry.refusedFor.map(g => g.viewport)]
+  for (const width of named) {
+    if (width !== undefined && entry.viewports && !entry.viewports.includes(width)) problems.push(`${where}: a transition or refusal runs at ${width}, which viewports leaves out`)
+  }
   if (entry.reach[0].action !== 'goto') problems.push(`${where}: reach must start with a goto`)
   if (!endsProven([...entry.reach, ...entry.checks])) {
     problems.push(`${where}: checks must end with a positive check after the last navigation or click`)
@@ -153,6 +191,22 @@ export function loadEntries(dir: string = FEATURES_DIR): LoadedEntries {
   }
   // Names are unique because each file is named after its entry.
   return { entries, problems }
+}
+
+/**
+ * The entry with a seed run's values in place of its {seed.<key>}
+ * placeholders, checked again as a whole entry.
+ */
+export function withSeedValues(entry: Entry, seed: SeedResult): Entry {
+  if (seed.scenario !== entry.seed) throw new Error(`${entry.name} needs seed ${entry.seed ?? 'none'}; the result line is for ${seed.scenario}`)
+  const parsed = EntrySchema.safeParse(fillSeedValues(entry, seed.values))
+  if (!parsed.success) throw new Error(formatIssues(parsed.error, entry.name).join('\n'))
+  return parsed.data
+}
+
+/** Whether the entry names seed values that must be filled before it runs. */
+export function needsSeedValues(entry: Entry): boolean {
+  return placeholdersIn(stepGroups(entry)).length > 0
 }
 
 /** The roles an entry runs as: its own roles and those it must refuse. */

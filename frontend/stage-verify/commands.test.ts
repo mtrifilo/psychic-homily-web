@@ -51,6 +51,12 @@ describe('entryPlan', () => {
     expect(() => entryPlan(venue, ['admin'], ['light'], [1440])).toThrow(Refusal)
   })
 
+  it('runs a feature that exists only on desktop at desktop only, and refuses a phone-only matrix', () => {
+    const bell = loadEntries().entries.find(e => e.name === 'notifications.bell-venue-alert')!
+    expect(entryPlan(bell, null, ['light', 'dark'], [1440, 390]).map(s => `${s.theme}/${s.width}`)).toEqual(['light/1440', 'dark/1440'])
+    expect(() => entryPlan(bell, null, ['light'], [390])).toThrow(/exists only at 1440/)
+  })
+
   it('runs a transition at the width it names, whatever --viewports lists first', () => {
     const alert = loadEntries().entries.find(e => e.name === 'notifications.venue-alert')!
     // One transition names 1440 and the other 390; neither follows --viewports.
@@ -103,5 +109,54 @@ describe('main', () => {
 
   it('validates the committed entries', async () => {
     expect(await main(['validate'])).toBe(0)
+  })
+
+  it('refuses an entry that names seed values when no seed result is given, before opening a browser', async () => {
+    expect(await main(['entry', 'venues.alert-arrival', '--target', 'stage', '--out', '/tmp/sv-x'])).toBe(2)
+    expect(errors.join('\n')).toMatch(/pass --seed-result/)
+  })
+
+  it('refuses a seed result from a dry run or for another scenario', async () => {
+    const dry = 'result scenario=venue-alert instance=a dry_run=true venue_id=0 venue_slug=s day=2026-12-12 listed=0'
+    expect(await main(['entry', 'venues.alert-arrival', '--target', 'stage', '--seed-result', dry, '--out', '/tmp/sv-x'])).toBe(2)
+    const saved = 'result scenario=saved-shows instance=a dry_run=false venue_id=1 venue_slug=s saved=1 other_saves=0'
+    expect(await main(['entry', 'venues.alert-arrival', '--target', 'stage', '--seed-result', saved, '--out', '/tmp/sv-x'])).toBe(2)
+    expect(errors.join('\n')).toMatch(/dry run/)
+    expect(errors.join('\n')).toMatch(/needs seed venue-alert/)
+  })
+
+  it('says the committed feature map page is up to date', async () => {
+    expect(await main(['map', '--check'])).toBe(0)
+  })
+
+  it('lists the entries changed paths call for and the user-facing paths nothing covers', async () => {
+    const out: string[] = []
+    vi.mocked(console.log).mockImplementation((...args) => void out.push(args.join(' ')))
+    expect(await main(['affected', 'frontend/features/venues/alertDay.ts', 'frontend/app/brand-new/page.tsx', 'frontend/app/brand-new/page.test.tsx'])).toBe(0)
+    const text = out.join('\n')
+    expect(text).toMatch(/entries to run \(2\):/)
+    expect(text).toContain('venues.alert-arrival')
+    expect(text).toMatch(/no entry covers \(1\):\n  frontend\/app\/brand-new\/page.tsx/)
+    expect(text).toContain('not user-facing: 1 path(s)')
+  })
+
+  it('refuses a bad --instance for post-merge before reading anything', async () => {
+    const before = process.env.VERCEL_PROTECTION_BYPASS
+    process.env.VERCEL_PROTECTION_BYPASS = 'test-bypass-value-not-real'
+    try {
+      expect(await main(['post-merge', '12', '--instance', 'A!', '--out', '/tmp/sv-x'])).toBe(2)
+      expect(errors.join('\n')).toMatch(/--instance is 1 to 8 lower-case letters or digits/)
+    } finally {
+      if (before === undefined) delete process.env.VERCEL_PROTECTION_BYPASS
+      else process.env.VERCEL_PROTECTION_BYPASS = before
+    }
+  })
+
+  it.each([
+    ['post-merge without a number', ['post-merge', '--out', '/tmp/sv-x']],
+    ['promote-gate with a bad range', ['promote-gate', '--output=x..main']],
+    ['affected with no paths', ['affected']],
+  ])('exits 2 for %s', async (_, argv) => {
+    expect(await main(argv)).toBe(2)
   })
 })

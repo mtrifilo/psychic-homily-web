@@ -88,6 +88,17 @@ describe('Redactor', () => {
     expect(installAddressMask.toString()).toContain(ADDRESS_PATTERN.source)
   })
 
+  it('scrubs the key of a private calendar feed address in every form, and leaves the pages', () => {
+    const r = new Redactor()
+    expect(r.text('webcal://stage.api.psychichomily.com/feeds/Abc_123-xyz789/saved-shows.ics')).toBe('webcal://stage.api.psychichomily.com/feeds/<key>/saved-shows.ics')
+    expect(r.text('https://stage.api.psychichomily.com/calendar/Abc_123-xyz789')).toBe('https://stage.api.psychichomily.com/calendar/<key>')
+    expect(r.text('goto /library/calendar; GET /calendar/token')).toBe('goto /library/calendar; GET /calendar/token')
+    const key = `phcal_${'ab12'.repeat(16)}`
+    const google = `https://calendar.google.com/calendar/r?cid=${encodeURIComponent(`webcal://stage.api.psychichomily.com/feeds/${key}/saved-shows.ics`)}`
+    expect(r.text(google)).not.toContain(key)
+    expect(r.text(`url=webcal%3A%2F%2Fx%2Ffeeds%2F${key}%2Fsaved-shows.ics`)).not.toContain('ab12ab12')
+  })
+
   it('keeps a fragment, which carries no credential and is evidence', () => {
     const r = new Redactor()
     expect(r.text('https://stage.psychichomily.com/notifications#notification-12')).toBe(

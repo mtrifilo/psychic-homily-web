@@ -1,0 +1,78 @@
+{
+  "name": "settings.calendar",
+  "title": "Settings: the calendar card, from the Settings hub's Feeds section",
+  "roles": ["user"],
+  "seed": null,
+  "covers": [
+    "frontend/features/collections/components/saved-shows-calendar/SettingsCalendar*.tsx",
+    "frontend/features/collections/components/saved-shows-calendar/settingsCalendarCopy.ts",
+    "frontend/features/collections/components/saved-shows-calendar/useSettingsCalendar.ts",
+    "frontend/features/auth/components/settings/**",
+    "frontend/features/settings/**",
+    "frontend/app/settings/page.tsx",
+    "frontend/app/profile/**",
+    "backend/internal/api/handlers/engagement/calendar.go",
+    "backend/internal/api/handlers/engagement/saved_shows_calendar.go",
+    "backend/internal/api/routes/calendar.go"
+  ],
+  "reach": [
+    { "action": "goto", "path": "/settings" },
+    { "action": "expect", "check": "visible", "target": { "role": "region", "name": "Feeds", "exact": true } },
+    { "action": "click", "target": { "role": "link", "name": "Manage in profile settings", "exact": true, "within": { "role": "region", "name": "Feeds", "exact": true } } }
+  ],
+  "checks": [
+    { "action": "expect", "check": "url", "path": "/profile" },
+    { "action": "scroll", "target": { "text": "Your saved shows in the calendar you already use.", "exact": true } },
+    { "action": "expect", "check": "visible", "target": { "text": "Your saved shows in the calendar you already use.", "exact": true } },
+    { "action": "expect", "check": "visible", "target": { "text": "No calendar is checking your saved shows yet.", "exact": true } },
+    { "action": "expect", "check": "visible", "target": { "role": "button", "name": "Add to calendar", "exact": true, "within": { "css": "#calendar" } } },
+    { "action": "screenshot", "name": "calendar-card" }
+  ],
+  "transitions": [
+    {
+      "name": "back-to-hub-and-forward",
+      "steps": [
+        { "action": "expect", "check": "visible", "target": { "text": "No calendar is checking your saved shows yet.", "exact": true } },
+        { "action": "back" },
+        { "action": "expect", "check": "url", "path": "/settings" },
+        { "action": "expect", "check": "visible", "target": { "role": "region", "name": "Feeds", "exact": true } },
+        { "action": "forward" },
+        { "action": "expect", "check": "url", "path": "/profile" },
+        { "action": "expect", "check": "visible", "target": { "text": "No calendar is checking your saved shows yet.", "exact": true } },
+        { "action": "expect", "check": "visible", "target": { "role": "button", "name": "Add to calendar", "exact": true, "within": { "css": "#calendar" } } },
+        { "action": "screenshot", "name": "forward-to-card" }
+      ]
+    },
+    {
+      "name": "anchor-arrive-leave-back-arrive",
+      "steps": [
+        { "action": "goto", "path": "/profile?tab=settings#calendar" },
+        { "action": "expect", "check": "focused", "target": { "css": "#calendar" }, "timeoutMs": 15000 },
+        { "action": "expect", "check": "visible", "target": { "text": "No calendar is checking your saved shows yet.", "exact": true } },
+        { "action": "expect", "check": "visible", "target": { "role": "button", "name": "Add to calendar", "exact": true, "within": { "css": "#calendar" } } },
+        { "action": "screenshot", "name": "anchor-arrival" },
+        { "action": "goto", "path": "/settings" },
+        { "action": "expect", "check": "visible", "target": { "role": "region", "name": "Feeds", "exact": true } },
+        { "action": "back" },
+        { "action": "expect", "check": "url", "path": "/profile", "hash": "#calendar" },
+        { "action": "expect", "check": "visible", "target": { "text": "No calendar is checking your saved shows yet.", "exact": true } },
+        { "action": "expect", "check": "visible", "target": { "role": "button", "name": "Add to calendar", "exact": true, "within": { "css": "#calendar" } } },
+        { "action": "goto", "path": "/profile?tab=settings#calendar" },
+        { "action": "expect", "check": "focused", "target": { "css": "#calendar" }, "timeoutMs": 15000 },
+        { "action": "expect", "check": "visible", "target": { "role": "button", "name": "Add to calendar", "exact": true, "within": { "css": "#calendar" } } },
+        { "action": "screenshot", "name": "anchor-arrival-again" }
+      ]
+    }
+  ],
+  "refusedFor": [
+    {
+      "roles": ["visitor"],
+      "steps": [
+        { "action": "goto", "path": "/profile?tab=settings#calendar" },
+        { "action": "expect", "check": "url", "path": "/auth" },
+        { "action": "expect", "check": "visible", "target": { "text": "Sign in to your account", "exact": true } }
+      ]
+    }
+  ],
+  "notes": "Checks the card of an account with no calendar link, which is the stage test user's. Never click Add to calendar, New link or Turn off: each writes, and with a link the card shows its addresses, credentials in a screenshot. If the test user ever has a link, this entry fails at the no-calendar line; read the screenshots before publishing anything."
+}
