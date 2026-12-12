@@ -1025,6 +1025,13 @@ QUERY_SPLIT_SECTIONS="$(render_weekly_sections render_query_split_week query-spl
 
 DOC_PATH="$WORK_DIR/$DOC_NAME"
 
+# scripts/growth-read.sh reads these template lines back from every capture on
+# disk: the Window line, the Headline totals line, the "## Daily series"
+# heading and its rows, including the em dash metrics() prints for a CTR or
+# position with no impressions. Editing any of them makes earlier captures
+# read as "not read" there; scripts/testdata/growth-read/ holds a capture from
+# this template that its self-test must keep reading.
+
 {
   cat <<EOF
 # GSC snapshot — captured ${CAPTURED_ON}

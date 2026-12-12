@@ -454,8 +454,12 @@ GOOGLE_FILTER="referrerHostname eq 'google.com'"
 # Segments of the google.com-referred series that are not search visitors: each
 # entry is one `<dimension> eq '<value>'` term, and the second google.com daily
 # series negates every entry. GNU/Linux is here because its google.com-referred
-# visits rose from 2026-11-20 while Search Console clicks did not (trap 8 in
-# the doc). GOOGLE_FILTER stays unfiltered so earlier captures stay comparable.
+# visits (desktop, one page each) rose from 2026-11-20 while Search Console
+# clicks did not; what runs them is not known. GOOGLE_FILTER stays unfiltered
+# so earlier captures stay comparable. Changing this list also changes: the
+# reason given in trap 8 of the doc template below, the filter the stub curl
+# recognises (scripts/testdata/snapshot-stub/curl) and the tests' expected
+# lines, and the visitor-figure bullets of .claude/skills/psy-growth-check.
 GOOGLE_LEFT_OUT_SEGMENTS=("osName eq 'GNU/Linux'")
 
 GOOGLE_KEPT_FILTER="$GOOGLE_FILTER"
@@ -626,9 +630,11 @@ DOC_PATH="$WORK_DIR/$DOC_NAME"
 # Window, headline totals, Google organic headline and Filter lines, the Google
 # organic, Daily, and Landing pages headings, and the google.com daily table
 # rows. Editing any of them makes every earlier snapshot report "not read".
-# scripts/growth-read.sh reads the same lines plus the two subsections after
-# Landing pages (their headings, the left-out headline and filter lines, and
-# the second daily table), and refuses a doc whose shape it does not know.
+# scripts/growth-read.sh reads the Window line, the Google organic, Daily and
+# Landing pages headings, the google.com headline, Filter line and daily rows,
+# and the two subsections after Landing pages (their headings, the left-out
+# headline, Left out and filter lines, and the second daily table); it refuses
+# a doc whose shape it does not know.
 # Those subsections sit after Landing pages so that no anchor above gains a
 # second match: "### Daily" stays unique and the Filter and headline lines
 # between Google organic and Daily stay single.
@@ -692,13 +698,13 @@ month you want to keep.
    all-traffic row is there as context only and includes crawlers: quote
    Google organic + GSC, never raw Vercel totals.
 8. **Quote the google.com visitor figure with the left-out segments removed.**
-   From 2026-11-20 the google.com-referred series carries desktop visits from
-   GNU/Linux, one page each, and Search Console clicks did not rise with
-   them, so they are treated as automated; what runs them is not known. The
+   The figure to quote beside Search Console clicks is the one under "Daily,
+   left-out segments removed", which leaves out ${LEFT_OUT_LIST}. The
    headline under Google organic keeps every segment so it stays comparable
-   with earlier captures. The figure to quote beside Search Console clicks is
-   the one under "Daily, left-out segments removed", which leaves out
-   ${LEFT_OUT_LIST}.
+   with earlier captures. Why: from 2026-11-20 the google.com-referred series
+   carried desktop visits from GNU/Linux, one page each, and Search Console
+   clicks did not rise with them, so they are treated as automated; what
+   runs them is not known.
 
 ---
 

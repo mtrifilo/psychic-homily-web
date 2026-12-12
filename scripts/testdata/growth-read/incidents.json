@@ -5,5 +5,6 @@
   {"id": "d", "begin": "2026-11-24T15:00:00+00:00", "end": null, "external_desc": "Not ended, null end", "service_name": "Ranking"},
   {"id": "e", "begin": "2026-11-01T08:00:00+00:00", "end": "2026-11-09T00:30:00+00:00", "external_desc": "Ends on the first day", "service_name": "Ranking"},
   {"id": "f", "begin": "2026-10-20T08:00:00+00:00", "end": "2026-11-08T23:59:00+00:00", "external_desc": "Ends the day before the window", "service_name": "Ranking"},
+  {"id": "h", "begin": "2026-11-21T00:00:00Z", "end": "2026-11-21T01:00:00Z", "external_desc": "Markup [stays](https://example.invalid/) `inert` <b>here</b>", "service_name": "Ranking"},
   {"id": "g", "begin": "2026-11-15T04:00:00-08:00", "end": "2026-11-15T09:00:00-08:00", "external_desc": "Offset times convert to UTC", "service_name": "Serving"}
 ]

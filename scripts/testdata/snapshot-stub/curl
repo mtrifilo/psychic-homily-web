@@ -16,6 +16,7 @@
 #   STUB_LOG      every request is appended here, one line each:
 #                 "VERCEL <endpoint>?<query> filter=<filter>", "GSC <body>",
 #                 "GSC GET <url>", "STATUS <url>".
+#   STUB_NO_OS    when set, the google.com by-OS breakdown has no rows.
 #   STUB_STATUS   for the incident feed: "down" (transport error), "garbled"
 #                 (a non-list body), or a path to a JSON file to serve.
 #
@@ -113,6 +114,8 @@ if url.startswith("https://api.vercel.com/"):
         data = [{"timestamp": d + "T00:00:00.000Z", "visitors": figures(d)[0], "pageviews": figures(d)[1]}
                 for d in in_range(since, until) if figures(d)]
         write({"query": echo, "data": data})
+    elif query.get("by") == "osName" and series == "google" and os.environ.get("STUB_NO_OS"):
+        write({"query": echo, "data": []})
     elif query.get("by") == "osName" and series == "google":
         linux = [0, 0]
         other = [0, 0]

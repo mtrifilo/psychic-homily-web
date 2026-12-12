@@ -19,10 +19,11 @@
 #      reuses a snapshot doc already in --out. It never passes --force: the
 #      snapshot docs carry hand-written analysis.
 #   3. The join. It reads the two docs' daily tables back and writes one row
-#      per Monday week across this window and the previous one (the same
-#      length, ending the day before --since), with the google.com visitor
-#      figure divided by Search Console clicks and a mark where that ratio is
-#      above RATIO_MARK.
+#      per Monday week across this window and the previous one (the 28 days
+#      ending the day before --since), with the google.com visitor figure
+#      divided by Search Console clicks and a mark where that ratio is above
+#      RATIO_MARK. It does not capture the previous window: when its docs are
+#      missing the read says which, and how to add them.
 #   4. The context. The Google Search Status incidents that overlap the
 #      window, and the prod-* release tags (scripts/record_production_release.sh)
 #      dated inside it. A source that cannot be read is reported as unreadable,
@@ -136,12 +137,15 @@ require_iso_date "$TODAY" "today"
 
 # The standard window: its last day is the latest Sunday at least three days
 # before today, and it runs back four whole weeks from there.
-read -r STANDARD_SINCE STANDARD_UNTIL <<<"$(python3 -c '
+# Each python3 result is captured before `read` splits it: `read <<<"$(...)"`
+# reports read's own status, so a failing python3 would pass unnoticed.
+standard="$(python3 -c '
 import datetime, sys
 latest = datetime.date.fromisoformat(sys.argv[1]) - datetime.timedelta(days=3)
 until = latest - datetime.timedelta(days=(latest.weekday() - 6) % 7)
 print(until - datetime.timedelta(days=27), until)
-' "$TODAY")"
+' "$TODAY")" || die "could not compute the standard window"
+read -r STANDARD_SINCE STANDARD_UNTIL <<<"$standard"
 
 if [ -z "$SINCE" ] && [ -z "$UNTIL" ]; then
   SINCE="$STANDARD_SINCE"
@@ -152,16 +156,18 @@ fi
 require_iso_date "$SINCE" "--since"
 require_iso_date "$UNTIL" "--until"
 
-# The previous window has this window's length and ends the day before it.
-read -r PREV_SINCE PREV_UNTIL <<<"$(python3 -c '
+# The previous window is the 28 days ending the day before this one, whatever
+# this window's length: a one-off window is compared with a standard-length
+# period, not with a window of its own odd length.
+previous="$(python3 -c '
 import datetime, sys
 since = datetime.date.fromisoformat(sys.argv[1])
 until = datetime.date.fromisoformat(sys.argv[2])
 if since > until:
     sys.exit(1)
-length = until - since
-print(since - datetime.timedelta(days=1) - length, since - datetime.timedelta(days=1))
+print(since - datetime.timedelta(days=28), since - datetime.timedelta(days=1))
 ' "$SINCE" "$UNTIL")" || die "--since ($SINCE) must not be after --until ($UNTIL)"
+read -r PREV_SINCE PREV_UNTIL <<<"$previous"
 
 while [ "${OUT_DIR}" != "${OUT_DIR%/}" ] && [ -n "${OUT_DIR%/}" ]; do
   OUT_DIR="${OUT_DIR%/}"
@@ -344,7 +350,12 @@ def read_traffic(path, start, end):
 
     marks = (lines.count(OS_HEADING), lines.count(KEPT_HEADING))
     if marks == (0, 0):
-        return result  # captured before the left-out-segments split
+        # Captured before the split, unless a renamed heading left its other
+        # lines behind: that is a shape this reader does not know.
+        if any(line.startswith("Filter, left-out segments removed:") or "visitors, left-out segments removed**" in line
+               for line in lines):
+            refuse("it carries left-out-segments lines without their headings")
+        return result
     if marks != (1, 1):
         refuse("its left-out-segments subsections are not one each")
     by_os, kept = lines.index(OS_HEADING), lines.index(KEPT_HEADING)
@@ -480,8 +491,11 @@ def figures(windows, days):
 
 current = window(since, until)
 previous = window(prev_since, prev_until)
-prev_present = previous["gsc"]["state"] != "missing" and previous["traffic"]["state"] != "missing"
-shown = [previous, current] if prev_present else [current]
+prev_states = (previous["gsc"]["state"], previous["traffic"]["state"])
+# The headline compares whole windows, so it needs both previous docs; the
+# weekly table shows whatever the previous window has, with "no doc" cells.
+compared = [previous, current] if "missing" not in prev_states else [current]
+weekly = [previous, current] if prev_states != ("missing", "missing") else [current]
 
 out = []
 emit = out.append
@@ -498,22 +512,24 @@ if (since, until) == (std_since, std_until):
 else:
     emit(f"**This is not the standard window.** It was passed with --since and --until; the standard window on "
          f"{today} is {std_since} → {std_until}. Compare it with other reads only with that in mind.")
-emit(f"**Previous window:** {prev_since} → {prev_until} (the same length, ending the day before this window).")
+emit(f"**Previous window:** {prev_since} → {prev_until} (the 28 days ending the day before this window).")
 emit("")
 
 # --- Headline figures ------------------------------------------------------
 
 emit("## Headline figures")
 emit("")
-if prev_present:
+if len(compared) == 2:
     emit(f"Read from `{previous['gsc']['name']}` and `{previous['traffic']['name']}` for the previous window, "
          f"and `{current['gsc']['name']}` and `{current['traffic']['name']}` for this one.")
 else:
     missing = [f"`{w['name']}`" for w in (previous["gsc"], previous["traffic"]) if w["state"] == "missing"]
     emit(f"Previous window: not compared, because {' and '.join(missing)} "
          f"{'is' if len(missing) == 1 else 'are'} not in the output directory. "
-         f"Read from `{current['gsc']['name']}` and `{current['traffic']['name']}`.")
-for w in shown:
+         f"Read from `{current['gsc']['name']}` and `{current['traffic']['name']}`. "
+         f"To compare, run the missing snapshot script with --since {prev_since} --until {prev_until} "
+         "and the same --out, delete this read, and run the wrapper again.")
+for w in weekly:
     for source in (w["gsc"], w["traffic"]):
         if source["state"] == "refused":
             emit("")
@@ -533,24 +549,15 @@ def headline_column(w):
         column["served"] = f"{len(g['daily'])} of {length}"
     else:
         column.update(dict.fromkeys(GSC_CELLS + ("served",), not_read_cell(gsc)))
-    if traffic["state"] == "ok":
-        t = traffic["data"]
-        column["all"] = str(t["visitors"])
-        if t["kept"]:
-            column["kept"] = str(t["kept"]["visitors"])
-            column["segments"] = str(t["visitors"] - t["kept"]["visitors"])
-            column["per_visit"] = ratio_text(t["kept"]["pageviews"], t["kept"]["visitors"], 2)
-        else:
-            column.update(dict.fromkeys(("kept", "segments", "per_visit"), NO_SPLIT))
-    else:
-        column.update(dict.fromkeys(("all", "kept", "segments", "per_visit"), not_read_cell(traffic)))
+    # The visitor cells use the weekly table's rules over the whole window, so
+    # the weekly rows add up to them.
     cells = figures([w], list(days_between(w["since"], w["until"])))
-    column["ratio"] = cells["ratio"]
+    column.update({key: cells[key] for key in ("all", "kept", "segments", "per_visit", "ratio")})
     column["mark"] = f"**above {ratio_mark}**" if cells["above"] else ""
     return column
 
 
-columns = [headline_column(w) for w in shown]
+columns = [headline_column(w) for w in compared]
 labels = [("clicks", "Search Console clicks"),
           ("impressions", "Search Console impressions"),
           ("ctr", "CTR"),
@@ -562,20 +569,23 @@ labels = [("clicks", "Search Console clicks"),
           ("per_visit", "Pages per visit, left-out segments removed"),
           ("ratio", "Left-out-removed visitor-days per click (days in both series)"),
           ("mark", f"Ratio above {ratio_mark}")]
-emit("| Measure | " + " | ".join(f"{w['since']} → {w['until']}" for w in shown) + " |")
-emit("| --- |" + " ---: |" * len(shown))
+emit("| Measure | " + " | ".join(f"{w['since']} → {w['until']}" for w in compared) + " |")
+emit("| --- |" + " ---: |" * len(compared))
 for key, label in labels:
     emit(f"| {label} | " + " | ".join(c[key] for c in columns) + " |")
 emit("")
-for w in shown:
+emit("The Search Console rows down to Average position are the gsc doc's own totals as it prints them; "
+     "the visitor rows and the per-click row are summed from the daily tables, by the weekly table's rules.")
+emit("")
+for w in weekly:
     if w["traffic"]["state"] == "ok":
         t = w["traffic"]["data"]
         line = f"Filters, {w['since']} → {w['until']}: all segments {code(t['filter'])}"
         line += f"; left-out segments removed {code(t['kept']['filter'])}." if t["kept"] else "; this capture predates the left-out-segments split."
         emit(line)
         emit("")
-if len(shown) == 2 and all(w["traffic"]["state"] == "ok" for w in shown):
-    a, b = (w["traffic"]["data"] for w in shown)
+if len(weekly) == 2 and all(w["traffic"]["state"] == "ok" for w in weekly):
+    a, b = (w["traffic"]["data"] for w in weekly)
     if a["filter"] != b["filter"] or (a["kept"] and b["kept"] and a["kept"]["filter"] != b["kept"]["filter"]):
         emit("**The two windows' google.com filters differ, so their visitor figures do not compare.**")
         emit("")
@@ -585,7 +595,7 @@ if len(shown) == 2 and all(w["traffic"]["state"] == "ok" for w in shown):
 emit("## Weekly series")
 emit("")
 emit("One row per Monday-to-Sunday week across "
-     + ("both windows" if prev_present else "this window") + ". "
+     + ("both windows" if len(weekly) == 2 else "this window") + ". "
      "A week with fewer than seven days inside the windows is labelled with its day count. "
      "Clicks to Position come from the Search Console daily series; Position is weighted by impressions. "
      "Visitor-days come from the traffic doc's google.com daily tables: all segments, the left-out segments "
@@ -594,11 +604,15 @@ emit("One row per Monday-to-Sunday week across "
      f"Per click divides the removed figure by clicks over the days present in both series only. "
      f"A complete week whose per-click figure is above {ratio_mark} is marked, as is a week with visitors and no clicks: "
      "search visits and clicks should track each other, so a mark means the visitor series is counting visits Search Console does not. "
-     "Check the traffic doc's by-operating-system table before quoting that week.")
+     "Before quoting a marked week, compare the traffic doc's by-operating-system table with the previous window's, "
+     "or query that week by operating system in Vercel. "
+     "Day boundaries differ: the Search Analytics API states its dates in Pacific time (UTC-7 or UTC-8), and the visitor "
+     "series is bucketed by UTC day, so each day pairs clicks and visits seven or eight hours apart. "
+     "A per-click figure within a few percent of the mark can sit on either side of it for that reason alone.")
 emit("")
 emit("| Week of | Window | Clicks | Impressions | CTR | Position | Visitor-days, all | Left-out segments removed | The segments | Per day, removed | Pages per visit, removed | Per click | Mark |")
 emit("| --- | --- |" + " ---: |" * 10 + " --- |")
-first_day, last_day = shown[0]["since"], current["until"]
+first_day, last_day = weekly[0]["since"], current["until"]
 monday = D(first_day) - datetime.timedelta(days=D(first_day).weekday())
 while monday <= D(last_day):
     week = [d for d in days_between(monday.isoformat(), (monday + datetime.timedelta(days=6)).isoformat())
@@ -610,7 +624,7 @@ while monday <= D(last_day):
         which = "previous"
     else:
         which = "both"
-    cells = figures(shown, week)
+    cells = figures(weekly, week)
     mark = f"**above {ratio_mark}**" if len(week) == 7 and cells["above"] else ""
     emit(f"| {label} | {which} | {cells['clicks']} | {cells['impressions']} | {cells['ctr']} | {cells['position']} | "
          f"{cells['all']} | {cells['kept']} | {cells['segments']} | {cells['per_day']} | {cells['per_visit']} | "
@@ -625,14 +639,15 @@ emit("")
 
 
 def parse_time(value):
-    moment = datetime.datetime.fromisoformat(value)
+    # fromisoformat reads a trailing "Z" only from Python 3.11.
+    moment = datetime.datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
     if moment.tzinfo is None:
         raise ValueError("no offset")
     return moment.astimezone(datetime.timezone.utc)
 
 
 def clean(text):
-    text = re.sub(r"[\x00-\x1f\x7f​-‏  ‪-‮⁦-⁩﻿]", " ", text)
+    text = re.sub(r"[\x00-\x1f\x7f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]", " ", text)
     return text.replace("\\", "\\\\").replace("|", "\\|")
 
 
@@ -651,11 +666,13 @@ if feed_state == "ok":
             begin = parse_time(item["begin"])
             end = parse_time(item["end"]) if item.get("end") else None
             incidents.append((begin, end, item["external_desc"]))
-    except (OSError, UnicodeDecodeError, ValueError) as exc:
-        feed_state = f"its body is not the incident list this script reads ({exc})"
+    # Anything the feed's content can raise (bad JSON, bad dates, dates out of
+    # range, deep nesting) makes it unreadable, never a failed run.
+    except Exception as exc:
+        feed_state = f"its body is not the incident list this script reads: {type(exc).__name__}: {str(exc)[:120]}"
         incidents = None
 if incidents is None:
-    emit(f"**Unreadable:** `{feed_url}` could not be read ({clean(feed_state)}), so this section lists nothing. "
+    emit(f"**Unreadable:** `{feed_url}` could not be read ({code(clean(feed_state))}), so this section lists nothing. "
          "Read the Search Status Dashboard by hand.")
 else:
     start = datetime.datetime.fromisoformat(since + "T00:00:00+00:00")
@@ -669,7 +686,7 @@ else:
         emit("| Incident | Begin | End |")
         emit("| --- | --- | --- |")
         for begin, end, name in overlapping:
-            emit(f"| {clean(name)} | {begin:%Y-%m-%d %H:%M} | {end.strftime('%Y-%m-%d %H:%M') if end else 'not ended'} |")
+            emit(f"| {code(clean(name))} | {begin:%Y-%m-%d %H:%M} | {end.strftime('%Y-%m-%d %H:%M') if end else 'not ended'} |")
 emit("")
 
 # --- Production promotes -----------------------------------------------------
@@ -700,11 +717,11 @@ if tags_state == "ok":
             if since <= scheme.group(1) <= until:
                 promotes.append((scheme.group(1), int(scheme.group(2)), name, sha))
         promotes.sort()
-    except (OSError, UnicodeDecodeError, ValueError) as exc:
-        tags_state = f"its output is not a tag list ({exc})"
+    except Exception as exc:
+        tags_state = f"its output is not a tag list: {type(exc).__name__}: {str(exc)[:120]}"
         promotes = None
 if promotes is None:
-    emit(f"**Unreadable:** the prod-* tags could not be read ({clean(tags_state)}), so this section lists nothing. "
+    emit(f"**Unreadable:** the prod-* tags could not be read ({code(clean(tags_state))}), so this section lists nothing. "
          "The release log lists every promote.")
 else:
     emit(f"From the prod-* tags on origin (`git ls-remote`), read {today}. A tag's date is the UTC day of the push.")

@@ -139,7 +139,13 @@ expect_line "| OS | Visitors | Pageviews | Pages per visit |"
 expect_line "| \`GNU/Linux\` | 28 | 28 | 1.00 |"
 expect_line "| \`Windows\` | 391 | 412 | 1.05 |"
 expect_line "8. **Quote the google.com visitor figure with the left-out segments removed.**"
-expect_line "   \`osName eq 'GNU/Linux'\`."
+expect_line "   left-out segments removed\", which leaves out \`osName eq 'GNU/Linux'\`. The"
+
+CASE="an empty operating-system response renders the no-data row"
+OUT="$TMP/no-os"
+STUB_NO_OS=1 run "$OUT" 2026-11-09 2026-12-06
+expect_status 0
+expect_line "| _no data in this window_ | | | |"
 
 CASE="a doc written before the split reads as a prior capture"
 OUT="$TMP/pre-split"
