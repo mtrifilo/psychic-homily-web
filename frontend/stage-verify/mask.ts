@@ -5,10 +5,12 @@
  * an opaque box, so neither screenshots nor video can carry an address.
  *
  * Boxes are fixed-position and recomputed from the text's client rectangles
- * once per frame after any DOM change, scroll, resize or input (an animation
- * frame callback runs before that frame is painted), and on a 250 ms timer for
- * layout that moves without any of those. A redraw that would draw the same
- * boxes writes nothing. The boxes live in a closed shadow root, so redrawing
+ * once per frame after any DOM change, scroll, resize, input, or the start of
+ * a CSS animation or transition (an animation frame callback runs before that
+ * frame is painted). While any animation is running they are recomputed on
+ * every frame, because an animation moves text without touching the DOM. A
+ * 250 ms timer covers layout that moves without any of those. A redraw that
+ * would draw the same boxes writes nothing. The boxes live in a closed shadow root, so redrawing
  * them does not wake the observer. Screenshots are viewport-sized; fixed boxes
  * would not line up on a full-page capture, which the driver never takes.
  *
@@ -83,12 +85,15 @@ export function installAddressMask(): void {
     return styles.length
   }
 
+  const animating = () => document.getAnimations().some(a => a.playState === 'running')
+
   const schedule = () => {
     if (scheduled) return
     scheduled = true
-    requestAnimationFrame(() => {
-      scheduled = false
+    requestAnimationFrame(function frame() {
       paint()
+      if (animating()) requestAnimationFrame(frame)
+      else scheduled = false
     })
   }
 
@@ -100,11 +105,12 @@ export function installAddressMask(): void {
     childList: true,
     characterData: true,
     attributes: true,
-    attributeFilter: ['value', 'class', 'style', 'hidden', 'open'],
+    attributeFilter: ['value', 'class', 'style', 'hidden', 'open', 'data-state'],
   })
   addEventListener('scroll', schedule, { capture: true, passive: true })
   addEventListener('resize', schedule)
   addEventListener('input', schedule, true)
+  for (const type of ['animationstart', 'transitionrun', 'transitionstart']) addEventListener(type, schedule, true)
   setInterval(paint, 250)
   paint()
 }

@@ -14,13 +14,17 @@ const run = promisify(execFile)
 
 export type SignedInRole = Exclude<Role, 'visitor'>
 
-/** Writes a stage sign-in link for role to outFile (an absolute path). */
-export type Minter = (role: SignedInRole, outFile: string) => Promise<void>
+/**
+ * Writes a stage sign-in link for role to outFile (an absolute path). The
+ * signal stops it when the command's deadline passes, so no link is minted
+ * for a run that is already over.
+ */
+export type Minter = (role: SignedInRole, outFile: string, signal?: AbortSignal) => Promise<void>
 
 export type Exec = (
   file: string,
   args: string[],
-  options: { cwd: string; env: NodeJS.ProcessEnv; timeout: number; maxBuffer: number }
+  options: { cwd: string; env: NodeJS.ProcessEnv; timeout: number; maxBuffer: number; signal?: AbortSignal }
 ) => Promise<unknown>
 
 /**
@@ -30,7 +34,7 @@ export type Exec = (
  * failure, redacted.
  */
 export function goMinter(backendDir: string, redactor: Redactor, exec: Exec = run): Minter {
-  return async (role, outFile) => {
+  return async (role, outFile, signal) => {
     const env = { ...process.env }
     delete env[BYPASS_ENV]
     try {
@@ -39,6 +43,7 @@ export function goMinter(backendDir: string, redactor: Redactor, exec: Exec = ru
         env,
         timeout: 240_000,
         maxBuffer: 1 << 20,
+        signal,
       })
     } catch (err) {
       const e = err as { stderr?: string; message?: string }
@@ -54,13 +59,13 @@ export function goMinter(backendDir: string, redactor: Redactor, exec: Exec = ru
  * registered with the redactor before the caller can use them. An error never
  * includes the file's content.
  */
-export async function stageSignInLink(role: SignedInRole, mint: Minter, redactor: Redactor): Promise<string> {
+export async function stageSignInLink(role: SignedInRole, mint: Minter, redactor: Redactor, signal?: AbortSignal): Promise<string> {
   const dir = mkdtempSync(join(tmpdir(), 'stage-verify-'))
   let text: string
   try {
     chmodSync(dir, 0o700)
     const file = join(dir, 'link')
-    await mint(role, file)
+    await mint(role, file, signal)
     if ((statSync(file).mode & 0o077) !== 0) throw new Refusal('the sign-in link file is readable by others; refusing to use it')
     text = readFileSync(file, 'utf8').trim()
   } finally {
@@ -97,9 +102,14 @@ export const LOCAL_ACCOUNTS: Record<SignedInRole, string> = {
 type UserIdLookup = (postgresUrl: string, email: string) => Promise<number>
 
 const psqlUserId: UserIdLookup = async (postgresUrl, email) => {
-  // email is one of the two constants above, never input.
-  const { stdout } = await run('psql', [postgresUrl, '-tAc', `SELECT id FROM users WHERE email = '${email}'`], { timeout: 20_000 })
-  return Number.parseInt(stdout.trim(), 10)
+  try {
+    // email is one of the two constants above, never input.
+    const { stdout } = await run('psql', [postgresUrl, '-tAc', `SELECT id FROM users WHERE email = '${email}'`], { timeout: 20_000 })
+    return Number.parseInt(stdout.trim(), 10)
+  } catch {
+    // The underlying error quotes the command line, database URL included.
+    throw new Refusal('could not read the local stack database with psql; is psql installed and the stack up?')
+  }
 }
 
 /** A sign-in link for a local isolated stack, signed with its known secret. */
@@ -112,6 +122,7 @@ export async function localSignInLink(
   if (target.name !== 'local' || !target.postgresUrl) {
     throw new Refusal('signing in locally needs an isolated dispatch stack (stack-up.sh --mode=isolated)')
   }
+  redactor.addSecret(target.postgresUrl)
   const email = LOCAL_ACCOUNTS[role]
   const userId = await lookup(target.postgresUrl, email)
   if (!Number.isInteger(userId) || userId <= 0) throw new Refusal(`the local stack has no ${role} test account`)

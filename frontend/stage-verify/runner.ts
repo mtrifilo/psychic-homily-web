@@ -1,7 +1,8 @@
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Locator, Page } from '@playwright/test'
-import type { Redactor } from './redact'
-import { describeStep, type ExpectStep, type Step, type TargetSpec } from './steps'
+import { ADDRESS_PATTERN, type Redactor } from './redact'
+import { checkKind, describeStep, type ExpectStep, type Step, type TargetSpec } from './steps'
 import { resolvePath, type Target } from './targets'
 
 type StepStatus = 'pass' | 'fail' | 'skipped'
@@ -31,15 +32,26 @@ export interface SequenceState {
    * driver gives up on it; covers calls Playwright cannot time out (evaluate).
    */
   actionSlackMs: number
+  /** The longest a goto waits, after load, for the network to go quiet. */
+  gotoSettleMs: number
   /** Resolves when the next page load may start (see Pacer). */
   pace: () => Promise<void>
   /** Runs once, after the sequence's first page load succeeds. */
   afterFirstLoad: () => Promise<void>
+  /** True once the command's deadline has passed; every wait stops then. */
+  aborted: () => boolean
 }
 
 const POLL_INTERVAL_MS = 100
 // Details are cut after redaction, never before.
 const DETAIL_MAX = 300
+export const GOTO_SETTLE_MS = 5_000
+/**
+ * A negative check (something is absent) must hold this long, capped at half
+ * its timeout, before it passes: "gone" during a transition or a pending
+ * mutation is not "gone".
+ */
+const NEGATIVE_HOLD_MS = 1_000
 
 /**
  * Spaces page loads at least gapMs apart across a whole command. Stage
@@ -76,22 +88,42 @@ interface Outcome {
   detail: string
 }
 
+export interface PollOptions {
+  now?: () => number
+  /** Stops the poll with a failure, for the command's deadline. */
+  aborted?: () => boolean
+  /** How long the check must keep passing before it counts as passed. */
+  holdMs?: number
+}
+
 /**
- * Re-evaluates a check until it passes or timeoutMs runs out, and returns the
- * last outcome. An attempt that throws or hangs counts as a failure, never a
- * pass, and is bounded by the time left.
+ * Re-evaluates a check until it passes (and has kept passing for holdMs) or
+ * timeoutMs runs out, and returns the last outcome. An attempt that throws or
+ * hangs counts as a failure, never a pass, and is bounded by the time left.
  */
-export async function poll(attempt: () => Promise<Outcome>, timeoutMs: number, now: () => number = Date.now): Promise<Outcome> {
+export async function poll(
+  attempt: () => Promise<Outcome>,
+  timeoutMs: number,
+  { now = Date.now, aborted = () => false, holdMs = 0 }: PollOptions = {}
+): Promise<Outcome> {
   const end = now() + timeoutMs
   let last: Outcome = { pass: false, detail: 'not evaluated' }
+  let passingSince: number | null = null
   for (;;) {
+    if (aborted()) return { pass: false, detail: 'stopped: the run deadline passed' }
     const left = Math.max(end - now(), 250)
     try {
       last = await withDeadline(attempt(), left, 'check')
     } catch (err) {
       last = { pass: false, detail: (err as Error).message }
     }
-    if (last.pass || now() >= end) return last
+    if (last.pass) {
+      passingSince ??= now()
+      if (now() - passingSince >= holdMs) return last
+    } else {
+      passingSince = null
+    }
+    if (now() >= end) return last.pass ? { pass: false, detail: `${last.detail}, but it did not hold for ${holdMs} ms` } : last
     await new Promise(r => setTimeout(r, POLL_INTERVAL_MS))
   }
 }
@@ -187,6 +219,11 @@ async function evaluateCheck(state: SequenceState, step: ExpectStep): Promise<Ou
       const want = step.equalsSaved !== undefined ? state.saved.get(step.equalsSaved) : step.y
       if (want === undefined) return { pass: false, detail: `no saved value ${step.equalsSaved}` }
       const tolerance = step.tolerance ?? 2
+      // A page that had not scrolled when the value was saved is at the top
+      // after any restore, broken or not.
+      if (step.equalsSaved !== undefined && want <= tolerance) {
+        return { pass: false, detail: `scrollY was ${want} when ${step.equalsSaved} was saved, so this check proves nothing; scroll further first` }
+      }
       return { pass: Math.abs(y - want) <= tolerance, detail: `scrollY ${y}, expected ${want} +/- ${tolerance}` }
     }
   }
@@ -196,18 +233,46 @@ async function nextFrame(page: Page): Promise<void> {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(null))))
 }
 
+// The address pattern without the global flag, for Playwright's text matching.
+const ADDRESS_TEXT = new RegExp(ADDRESS_PATTERN.source)
+
 /**
- * Takes a viewport screenshot after redrawing the address mask. A page without
- * the mask gets no screenshot: evidence is never saved unredacted.
+ * Takes a viewport screenshot with every address covered, or none at all.
+ *
+ * Finite animations are finished in the page first and two frames allowed to
+ * render, so nothing moves between the mask's redraw and the capture (a
+ * sliding sheet would otherwise carry its text out from under the box). Then
+ * the in-page mask redraws (it also covers form fields), and Playwright's own
+ * mask covers every element whose text holds an address, computed at capture
+ * time. A page without the in-page mask gets no screenshot. An existing file
+ * is never overwritten: two runs naming the same file is a bug, not evidence.
  */
 export async function takeScreenshot(state: SequenceState, name: string, timeoutMs: number): Promise<void> {
-  const masked = await state.page.evaluate(() => {
+  const file = `${state.prefix}-${name}.png`
+  const path = join(state.outDir, file)
+  if (existsSync(path)) throw new Error(`${file} already exists; two runs would share one screenshot`)
+  const masked = await state.page.evaluate(async () => {
+    for (const animation of document.getAnimations()) {
+      const end = animation.effect?.getComputedTiming().endTime
+      if (typeof end === 'number' && Number.isFinite(end)) {
+        try {
+          animation.finish()
+        } catch {}
+      }
+    }
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(null))))
     const paint = (window as unknown as { __stageVerifyMask?: () => number }).__stageVerifyMask
     return paint ? paint() : -1
   })
   if (masked < 0) throw new Error('the address mask is not installed in this page; no screenshot taken')
-  const file = `${state.prefix}-${name}.png`
-  await state.page.screenshot({ path: join(state.outDir, file), timeout: timeoutMs, animations: 'disabled', caret: 'hide' })
+  await state.page.screenshot({
+    path,
+    timeout: timeoutMs,
+    animations: 'disabled',
+    caret: 'hide',
+    mask: [state.page.getByText(ADDRESS_TEXT)],
+    maskColor: '#808080',
+  })
   state.screenshots.push(file)
   state.addressesMasked += masked
 }
@@ -227,8 +292,9 @@ async function performAction(state: SequenceState, step: Exclude<Step, ExpectSte
   switch (step.action) {
     case 'goto':
       await page.goto(resolvePath(state.target, step.path), { timeout: timeoutMs, waitUntil: 'load' })
-      // Settling is best effort: a page that polls never goes idle.
-      await page.waitForLoadState('networkidle', { timeout: Math.min(timeoutMs, 5_000) }).catch(() => {})
+      // Settling is best effort: a page that polls never goes idle. Its time
+      // is outside the step's timeout (runSequence adds it to the deadline).
+      await page.waitForLoadState('networkidle', { timeout: state.gotoSettleMs }).catch(() => {})
       return
     case 'click':
       await locate(page, step.target).click({ timeout: timeoutMs })
@@ -278,14 +344,16 @@ export async function runSequence(state: SequenceState, steps: readonly Step[]):
   let loaded = false
   for (const [i, step] of steps.entries()) {
     const description = state.redactor.text(describeStep(step))
-    if (stopped) {
-      state.results.push({ step: i + 1, description, status: 'skipped', detail: 'an earlier action failed' })
+    if (stopped || state.aborted()) {
+      const detail = stopped ? 'an earlier action failed' : 'the run deadline passed'
+      state.results.push({ step: i + 1, description, status: 'skipped', detail })
       allPassed = false
       continue
     }
     const timeoutMs = ('timeoutMs' in step && step.timeoutMs) || state.defaultTimeoutMs
     if (step.action === 'expect') {
-      const outcome = await poll(() => evaluateCheck(state, step), timeoutMs)
+      const holdMs = checkKind(step) === 'negative' ? Math.min(NEGATIVE_HOLD_MS, timeoutMs / 2) : 0
+      const outcome = await poll(() => evaluateCheck(state, step), timeoutMs, { aborted: state.aborted, holdMs })
       const detail = state.redactor.clip(outcome.detail, DETAIL_MAX)
       state.results.push({ step: i + 1, description, status: outcome.pass ? 'pass' : 'fail', detail })
       if (!outcome.pass) allPassed = false
@@ -293,7 +361,8 @@ export async function runSequence(state: SequenceState, steps: readonly Step[]):
     }
     try {
       if (step.action === 'goto') await state.pace()
-      await withDeadline(performAction(state, step, timeoutMs), timeoutMs + state.actionSlackMs, describeStep(step))
+      const settle = step.action === 'goto' ? state.gotoSettleMs : 0
+      await withDeadline(performAction(state, step, timeoutMs), timeoutMs + settle + state.actionSlackMs, describeStep(step))
       state.results.push({ step: i + 1, description, status: 'pass' })
       if (step.action === 'goto' && !loaded) {
         loaded = true

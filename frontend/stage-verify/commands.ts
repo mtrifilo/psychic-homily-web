@@ -1,6 +1,11 @@
 /**
- * The commands behind cli.ts. Exit status: 0 every check passed, 1 a check or
- * step failed, 2 refused (bad arguments, forbidden target, no session).
+ * The commands behind cli.ts. Exit status (EXIT):
+ *  0 every check passed;
+ *  1 a check, step or invariant failed, or the deadline passed;
+ *  2 nothing could be checked: refused (bad arguments, forbidden target, no
+ *    bypass, sign-in failed, wrong admin flag) or challenged by the Vercel
+ *    firewall;
+ *  3 the driver itself crashed.
  */
 import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
@@ -16,6 +21,8 @@ import { resolveTarget } from './targets'
 
 const REPO_ROOT = resolve(__dirname, '..', '..')
 
+export const EXIT = { pass: 0, failed: 1, unchecked: 2, crashed: 3 } as const
+
 const USAGE = `usage:
   bun stage-verify/cli.ts shoot    --target stage|local --role R [--role R] --path /p [--path /q] --out DIR [options]
   bun stage-verify/cli.ts steps    --target stage|local --role R [--role R] --file STEPS.json --out DIR [options]
@@ -29,7 +36,7 @@ options:
   --video                   record a video of every run
   --headed                  visible browser with WebGL (needed for /atlas)
   --timeout-ms N            per-step timeout (default 10000)
-  --deadline-s N            whole-command deadline (default 900)
+  --deadline-s N            whole-command deadline (default 540)
   --pace-ms N               minimum gap between page loads (default 1500)
   --backend-dir DIR         checkout backend/ that mints stage links (default this checkout's)
   --worktree DIR            worktree whose dispatch stack is the local target (default this checkout)`
@@ -45,7 +52,9 @@ const OPTIONS = {
   video: { type: 'boolean', default: false },
   headed: { type: 'boolean', default: false },
   'timeout-ms': { type: 'string', default: '10000' },
-  'deadline-s': { type: 'string', default: '900' },
+  // Under the ten minutes an agent's foreground command may take, so the
+  // driver ends and writes its facts before the caller kills it.
+  'deadline-s': { type: 'string', default: '540' },
   'pace-ms': { type: 'string', default: '1500' },
   'backend-dir': { type: 'string' },
   worktree: { type: 'string' },
@@ -113,31 +122,41 @@ function matrix(role: Role, phase: string, steps: Step[], themes: Theme[], width
 }
 
 /**
- * Reach + checks run in every theme and width; transitions and the refusal run
- * once, in the first theme and width, because they test navigation, not
- * layout.
+ * Reach + checks run in every theme and width; transitions and refusals run
+ * once, in the first theme, at the width they name or else the first width,
+ * because they test navigation, not layout. A named width is a property of
+ * the steps (they use chrome shown only there), so it wins over --viewports.
  */
 export function entryPlan(entry: Entry, only: Role[] | null, themes: Theme[], widths: ViewportWidth[]): RunSpec[] {
   const allowed = entryRoles(entry)
   const chosen = only ?? allowed
   const unknown = chosen.filter(r => !allowed.includes(r))
   if (unknown.length) throw new Refusal(`${entry.name} has no runs for ${unknown.join(', ')}; it covers ${allowed.join(', ')}`)
-  return entrySequences(entry).flatMap(({ phase, roles: phaseRoles, steps, everyLayout }) =>
-    phaseRoles
-      .filter(r => chosen.includes(r))
-      .flatMap(role => matrix(role, phase, steps, everyLayout ? themes : themes.slice(0, 1), everyLayout ? widths : widths.slice(0, 1)))
+  return entrySequences(entry).flatMap(({ phase, roles: phaseRoles, steps, everyLayout, viewport }) =>
+    phaseRoles.filter(r => chosen.includes(r)).flatMap(role =>
+      everyLayout ? matrix(role, phase, steps, themes, widths) : matrix(role, phase, steps, themes.slice(0, 1), [viewport ?? widths[0]])
+    )
   )
+}
+
+/**
+ * The phase of each --path: its position and a slug, so two paths can never
+ * share file names (a slug alone drops the query and the fragment).
+ */
+export function shootPhases(paths: readonly string[]): string[] {
+  return paths.map((path, i) => `p${i + 1}-${slug(path)}`)
 }
 
 function plan(command: string, positional: string[], values: Values, themes: Theme[], widths: ViewportWidth[]): Plan {
   if (command === 'shoot') {
     const paths = values.path ?? []
     if (!paths.length) throw new Refusal('shoot needs at least one --path')
+    const phases = shootPhases(paths)
     const specs = roles(values.role).flatMap(role =>
-      paths.flatMap(path => {
+      paths.flatMap((path, i) => {
         const parsed = parseStepList([{ action: 'goto', path }], `--path ${path}`)
         if (!parsed.steps) throw new Refusal(parsed.problems.join('\n'))
-        return matrix(role, slug(path), parsed.steps, themes, widths)
+        return matrix(role, phases[i], parsed.steps, themes, widths)
       })
     )
     return { specs, entry: null }
@@ -194,42 +213,68 @@ async function runCommand(command: string, positional: string[], values: Values,
     console.error(`${entry.name} needs seed scenario "${entry.seed}" on ${target.name}; this driver does not seed, so checks may fail until it exists`)
   }
   const startedAt = new Date().toISOString()
-  const { runs, refused, challenged } = await runAll(specs, {
-    target,
-    outDir,
-    redactor,
-    bypassSecret,
-    minter: goMinter(values['backend-dir'] ?? join(REPO_ROOT, 'backend'), redactor),
-    headed: values.headed,
-    video: values.video,
-    stepTimeoutMs: intOption(values['timeout-ms'], 'timeout-ms', 500, 60_000),
-    deadlineMs: intOption(values['deadline-s'], 'deadline-s', 30, 3_600) * 1000,
-    paceMs: intOption(values['pace-ms'], 'pace-ms', 0, 10_000),
-  })
-  const pass = !refused && runs.length > 0 && runs.every(r => r.pass)
-  const facts = {
-    tool: 'stage-verify',
-    format: 1,
-    command,
-    target: target.name,
-    origin: target.origin,
-    entry: entry?.name ?? null,
-    title: entry?.title ?? null,
-    needsSeed: entry?.seed ?? null,
-    startedAt,
-    finishedAt: new Date().toISOString(),
-    pass,
-    firewallChallenged: challenged,
-    runs,
+  let latest: RunFacts[] = []
+  // facts.json is rewritten after every run, so a run cut short (killed,
+  // interrupted) still leaves a record of what was captured.
+  const writeFacts = (runs: RunFacts[], finished: boolean, extra: { pass: boolean; firewallChallenged: boolean }) => {
+    const facts = {
+      tool: 'stage-verify',
+      format: 1,
+      command,
+      target: target.name,
+      origin: target.origin,
+      entry: entry?.name ?? null,
+      title: entry?.title ?? null,
+      needsSeed: entry?.seed ?? null,
+      startedAt,
+      finishedAt: finished ? new Date().toISOString() : null,
+      finished,
+      ...extra,
+      runs,
+    }
+    // A last pass over the whole file: anything that slipped past the
+    // per-field redaction is caught here.
+    writeFileSync(join(outDir, 'facts.json'), redactor.text(JSON.stringify(facts, null, 2)) + '\n', { mode: 0o600 })
   }
-  // A last pass over the whole file: anything that slipped past the
-  // per-field redaction is caught here.
-  writeFileSync(join(outDir, 'facts.json'), redactor.text(JSON.stringify(facts, null, 2)) + '\n', { mode: 0o600 })
-  console.log(summarize(runs, redactor))
-  if (challenged) console.error(`stage-verify: ${FIREWALL_CHALLENGE}; the command stopped. Report it to the owner; do not change the user agent or the firewall.`)
-  console.log(`${pass ? 'PASS' : 'FAIL'}: evidence in ${outDir} (facts.json and ${runs.reduce((n, r) => n + r.screenshots.length, 0)} screenshot(s))`)
-  if (refused) return 2
-  return pass ? 0 : 1
+  const onSignal = (signal: NodeJS.Signals) => {
+    writeFacts(latest, false, { pass: false, firewallChallenged: false })
+    console.error(`stage-verify: stopped by ${signal}; partial facts in ${outDir}`)
+    process.exit(EXIT.failed)
+  }
+  process.once('SIGINT', onSignal)
+  process.once('SIGTERM', onSignal)
+  try {
+    const { runs, refused, challenged } = await runAll(specs, {
+      target,
+      outDir,
+      redactor,
+      bypassSecret,
+      minter: goMinter(values['backend-dir'] ?? join(REPO_ROOT, 'backend'), redactor),
+      headed: values.headed,
+      video: values.video,
+      stepTimeoutMs: intOption(values['timeout-ms'], 'timeout-ms', 500, 60_000),
+      deadlineMs: intOption(values['deadline-s'], 'deadline-s', 30, 3_600) * 1000,
+      paceMs: intOption(values['pace-ms'], 'pace-ms', 0, 10_000),
+      onProgress: runs => {
+        latest = runs
+        writeFacts(runs, false, { pass: false, firewallChallenged: false })
+      },
+    })
+    const pass = !refused && !challenged && runs.length > 0 && runs.every(r => r.pass)
+    writeFacts(runs, true, { pass, firewallChallenged: challenged })
+    console.log(summarize(runs, redactor))
+    if (challenged) console.error(`stage-verify: ${FIREWALL_CHALLENGE}; the command stopped. Report it to the owner; do not change the user agent or the firewall.`)
+    console.log(`${pass ? 'PASS' : 'FAIL'}: evidence in ${outDir} (facts.json and ${runs.reduce((n, r) => n + r.screenshots.length, 0)} screenshot(s))`)
+    return exitCode({ pass, refused, challenged })
+  } finally {
+    process.off('SIGINT', onSignal)
+    process.off('SIGTERM', onSignal)
+  }
+}
+
+export function exitCode(r: { pass: boolean; refused: boolean; challenged: boolean }): number {
+  if (r.refused || r.challenged) return EXIT.unchecked
+  return r.pass ? EXIT.pass : EXIT.failed
 }
 
 function validateCommand(): number {
@@ -258,7 +303,7 @@ export async function main(argv: string[]): Promise<number> {
     const [command, ...rest] = positionals
     if (values.help || !command) {
       console.log(USAGE)
-      return command ? 0 : 2
+      return command ? EXIT.pass : EXIT.unchecked
     }
     if (command === 'validate') return validateCommand()
     if (command === 'list') return listCommand()
@@ -269,9 +314,9 @@ export async function main(argv: string[]): Promise<number> {
     const message = redactor.text((err as Error).message)
     if (err instanceof Refusal || (err as { code?: string }).code?.startsWith('ERR_PARSE_ARGS')) {
       console.error(`stage-verify: refused: ${message}`)
-      return 2
+      return EXIT.unchecked
     }
-    console.error(`stage-verify: ${message}`)
-    return 1
+    console.error(`stage-verify: the driver crashed: ${message}`)
+    return EXIT.crashed
   }
 }

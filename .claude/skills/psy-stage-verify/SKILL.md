@@ -5,7 +5,7 @@ description: Check a page or a feature on STAGE (stage.psychichomily.com) as a v
 
 # psy-stage-verify: look at stage like a visitor, a user and an admin
 
-Stage only (or a local dispatch stack). Nothing here may be pointed at production: the driver refuses any other target, refuses any path that leaves the target, and aborts every request the page makes to a production host (`psychichomily.com`, `www.`, `api.` or any other subdomain except `stage.` and `stage.api.`).
+Stage only (or a local dispatch stack). Nothing here may be pointed at production: the driver refuses any other target, refuses any path that leaves the target, makes production hosts (`psychichomily.com`, `www.`, `api.` and any other subdomain except `stage.` and `stage.api.`) unresolvable inside its browser, aborts any routed request to them, and fails the run if the page tries to navigate there.
 
 ## When to run a stage check
 
@@ -21,10 +21,17 @@ From `frontend/` of your worktree:
 
 ```bash
 test -d node_modules || lockf -k /Users/mtrifilo/.claude/psy-heavy.lock nice -n 15 bun install --frozen-lockfile
-# The bypass lives in the owner's ~/.zshrc; agent shells must read it. Check its LENGTH only:
-export VERCEL_PROTECTION_BYPASS="$(zsh -c 'source ~/.zshrc >/dev/null 2>&1; printf %s "$VERCEL_PROTECTION_BYPASS"')"
-python3 -c "import os; print(len(os.environ.get('VERCEL_PROTECTION_BYPASS') or ''))"   # 32, never print the value
 ```
+
+The bypass lives in the owner's `~/.zshrc`. An agent's environment does not carry over from one tool call to the next, so read it in the SAME command that runs the driver, and check it by length only, never print it:
+
+```bash
+VERCEL_PROTECTION_BYPASS="$(zsh -c 'source ~/.zshrc >/dev/null 2>&1; printf %s "$VERCEL_PROTECTION_BYPASS"')" \
+  bun stage-verify/cli.ts shoot --target stage --role visitor --path /venues --out /abs/scratchpad/ev-1
+zsh -c 'source ~/.zshrc >/dev/null 2>&1; printf %s "$VERCEL_PROTECTION_BYPASS"' | wc -c   # 32; prints only the length
+```
+
+The examples below leave that prefix out for brevity; every stage command needs it. Do not set `DEBUG=pw:*` or `PWDEBUG`: Playwright's debug logs bypass the driver's redaction, so the driver refuses to start with them.
 
 For `user` and `admin` the driver mints a sign-in link with `backend/cmd/stage-sign-in-link` (below). That needs the Railway CLI, which resolves the stage link from any worktree under the repo root (no `railway link` needed), and a `backend/` whose code matches the commit stage runs; pass another checkout's backend with `--backend-dir` if yours does not.
 
@@ -51,12 +58,14 @@ bun stage-verify/cli.ts list            # entries, roles, seed
 | `--themes light,dark` / `--viewports 1440,390` | Narrow the matrix (default: both of each). |
 | `--video` | A `.webm` per run. Review it before publishing (Redaction). |
 | `--headed` | Visible browser with WebGL flags; `/atlas` needs it. |
-| `--timeout-ms N` / `--deadline-s N` | Per step (default 10000) and whole command (default 900). |
+| `--timeout-ms N` / `--deadline-s N` | Per step (default 10000) and whole command (default 540, under a 10-minute foreground limit). When the deadline passes, every wait stops and the remaining steps and runs are recorded as skipped. For a large matrix, run the command in the background. |
 | `--pace-ms N` | Minimum gap between page loads across the command (default 1500). Stage rate-limits bursts: its Sentry tunnel `/monitoring` answered 429 after about eight loads in a minute. |
 | `--backend-dir DIR` | The `backend/` that mints stage links (default: this checkout's). |
 | `--worktree DIR` | Whose dispatch stack is the local target (default: this checkout). |
 
-Exit status: `0` every check passed, `1` a check or step failed, `2` refused (bad argument, forbidden target, missing bypass, sign-in failed or the account had the wrong admin flag). The last stdout line names the evidence folder; failing steps are listed above it.
+Exit status: `0` every check passed; `1` a check, step or invariant failed, or the deadline passed; `2` nothing could be checked (refused: bad argument, forbidden target, missing bypass, sign-in failed, wrong admin flag; or challenged by the Vercel firewall); `3` the driver itself crashed. The last stdout line names the evidence folder; failing steps and invariants are listed above it. `facts.json` is rewritten after every run (`"finished": false` until the end), so a run that was killed still leaves a record.
+
+`shoot` names each path's runs `p1-<slug>`, `p2-<slug>` in the order given, so two paths never share a file name; the driver also refuses to overwrite any screenshot.
 
 ## Steps: the vocabulary
 
@@ -87,13 +96,25 @@ Steps are a JSON array. Each object has an `action`; unknown or misspelt keys ar
 | `count` | `target` + `equals`, or `min`/`max` | the number of matches fits |
 | `scroll` | `equalsSaved` or `y`, optional `tolerance` (px, default 2) | `scrollY` is within tolerance |
 
-A `target` has exactly one base selector: `role` (with optional `name`, `nameMatches`, `exact`), `text`, `textMatches`, `label`, `testId` or `css`. Add `within` (another target to look inside), `has` (keep matches that contain another target) or `nth` (0 is the first). Prefer role and name; `css` is the escape hatch. Patterns are JavaScript regular expressions and may not match the empty string.
+A `target` has exactly one base selector: `role` (with optional `name`, `nameMatches`, `exact`), `text`, `textMatches`, `label`, `testId` or `css`. Add `within` (another target to look inside), `has` (keep matches that contain another target) or `nth` (0 is the first). Prefer role and name; `css` is the escape hatch. Patterns are JavaScript regular expressions and may not match the empty string; text needs at least one visible character.
 
-Rules that keep a check from passing on nothing: a negative check (`absent`, or a `count` that allows 0) needs a positive check before it on the same page (after the last `goto`, `back` or `forward`); a `scroll` check against a saved value needs the `saveScroll` first; a positive check on a target that matches nothing fails. Every run also ends with invariants, kept apart from the steps in the facts: not challenged by the Vercel firewall, the page settled as the run's role, the last document answered 2xx, no page request carried the bypass header, the page never navigated to production, and the end screenshot was taken.
+Checks come in three kinds. **Positive** checks prove an element you meant is there: `visible`, `text`, `attribute`, `focused`, a `count` that needs a match. **Negative** checks prove something is absent (`absent`, a `count` that allows 0), which a blank page also satisfies. **Neutral** checks (`url`, `scroll`) hold the moment a navigation starts, before anything renders, so they prove no content.
+
+Rules that keep a check from passing on nothing:
+- a negative check needs a positive check before it on the same page, that is since the last `goto`, `back`, `forward`, `click`, `press` or `type`;
+- a negative check passes only after the absence has held for 1 s (capped at half its timeout): "gone" during a transition is not gone;
+- a `scroll` check against a saved value needs the `saveScroll` first, and fails if the page had not scrolled when it was saved (a saved 0 matches any page at the top);
+- a positive check on a target that matches nothing fails.
+
+Every run also ends with invariants, kept apart from the steps in the facts: not challenged by the Vercel firewall; the page settled as the run's role; the last full page load answered 2xx; no client-side navigation answered an error; no page request carried the bypass header; the page never navigated to production; the end screenshot was taken.
 
 **Which session a page has.** The driver never reads signed-in state from the server's HTML or the first frame: a session may be resolved in the browser after hydration. After each run's first page load it waits (up to 15 s) for a settled signal: an enabled `User menu` button for `user` and `admin`, the `login / sign-up` link for a visitor (attached, so it works at 390 where the top bar hides the cluster). A missing signal fails the run's "settled" invariant with a message naming the signal. The choice of signal lives in one place, `frontend/stage-verify/sessionSignal.ts`; change it there when the product changes how it shows a session.
 
-**Vercel firewall.** A document answered `429` with `x-vercel-mitigated: challenge` fails the run as "challenged by the Vercel firewall" and stops the command; nothing is retried. Report it to the owner with the facts file. Never change the user agent, spoof a browser or touch the firewall rules to get past it. The driver takes an `end` screenshot after the last step and a `failed-step-N` one when an action fails; steps may not use those names.
+**Vercel firewall.** A document answered `429` with `x-vercel-mitigated: challenge` fails the run as "challenged by the Vercel firewall" and stops the command (exit 2); nothing is retried. Report it to the owner with the facts file. Never change the user agent, spoof a browser or touch the firewall rules to get past it.
+
+The driver takes an `end` screenshot after the last step and a `failed-step-N` one when an action fails; steps may not use those names.
+
+**Cookie consent.** The driver stores a "Reject All" consent record before each page loads, so the banner stays out of the evidence and analytics stay off. The banner itself therefore cannot be checked with this driver. `consentBannerSuppressed: false` in the facts means the app discarded the record (a consent version the checkout does not know), so the banner may show in the screenshots.
 
 Bring an element into view before asserting on it when it only behaves on screen: animation loops (a canvas, the graph, the globe) stop when offscreen and read as "not moving". Use `{ "action": "scroll", "target": ... }` first.
 
@@ -109,8 +130,10 @@ The feature map is data the driver runs: one file per feature in `frontend/stage
 | `seed` | The seed scenario it needs on the target (`"venue-alert"`), or `null`. The driver does not seed; it prints `needs seed scenario ...` and records `needsSeed` in the facts. |
 | `reach` | How a user gets there, as steps; starts with a `goto`. Click through the product where you can instead of jumping to a URL. |
 | `checks` | What must be true once there; at least one positive `expect`. |
-| `transitions` | Optional `[{ "name", "steps" }]`: navigation to exercise (arrive, leave, Back, arrive again). Each runs after `reach` in a fresh page, once, in the first theme and width. |
-| `refusedFor` | Optional `[{ "roles", "steps" }]`: roles that must not get the feature and the steps that prove it (a visitor is sent to `/auth`; a user is told no). Each group starts with a `goto`. |
+| `transitions` | Optional `[{ "name", "viewport"?, "steps" }]`: navigation to exercise (arrive, leave, Back, arrive again). Each runs after `reach` in a fresh page, once, in the first theme, at its `viewport` (1440 or 390) if it names one, else the first width. Name the width when the steps use chrome shown only there (the desktop Primary navigation, the phone tab bar). |
+| `refusedFor` | Optional `[{ "roles", "viewport"?, "steps" }]`: roles that must not get the feature and the steps that prove it (a visitor is sent to `/auth`; a user is told no). Each group starts with a `goto`. |
+
+Each transition and refusal group must end with a positive check after its last `goto`, `back`, `forward`, `click`, `press` or `type`, so the page it ends on is proven, not just its URL.
 | `notes` | Free text for the next person. |
 
 Example (`admin.console.json`, abridged):
@@ -132,6 +155,7 @@ Example (`admin.console.json`, abridged):
       "steps": [
         { "action": "goto", "path": "/admin" },
         { "action": "expect", "check": "url", "path": "/", "timeoutMs": 15000 },
+        { "action": "expect", "check": "visible", "target": { "role": "main" } },
         { "action": "expect", "check": "absent", "target": { "role": "heading", "name": "Admin Console", "exact": true } }
       ]
     }
@@ -145,15 +169,16 @@ To write an entry: open the page with `shoot` first and read `landmarks` and the
 
 ## Reading the evidence
 
-The `--out` folder holds `facts.json`, the screenshots and any videos. `facts.json` has `target`, `origin`, `entry`, `needsSeed`, `pass`, and one object per run (`role`, `phase`, `theme`, `viewport`) with:
+The `--out` folder holds `facts.json`, the screenshots and any videos. `facts.json` has `target`, `origin`, `entry`, `needsSeed`, `pass`, `finished`, `firewallChallenged`, and one object per run (`role`, `phase`, `theme`, `viewport`) with:
 
 - `documents`: each main-frame document loaded and its HTTP status; `finalUrl`; `title`;
-- `landmarks`: each landmark's role, accessible name, visibility and text (cut at 1500 characters);
+- `landmarks`: each landmark's role, accessible name, visibility and text (cut at 1500 characters, after redaction);
 - `consoleErrors`: console errors and uncaught exceptions (headless pages without WebGL log map errors; that is the browser, not the page);
-- `blockedProductionRequests`: production hosts the page tried to reach (aborted);
-- `rateLimited`: host and path of every request answered 429, with a count. A note, not a failure: the run fails on a 429 only when the page's own document got it (the first invariant);
+- `blockedProductionRequests`: production hosts any request named, redirect hops included (none of them loaded);
+- `rateLimited`: host and path of every request answered 429, with a count. A note, not a failure: the run fails on a 429 only when the page's own document got it;
+- `consentBannerSuppressed`: see Cookie consent above;
 - `steps`: every step with `pass`, `fail` or `skipped` and a detail; `invariants`: the checks every run gets;
-- `screenshots`, `addressesMasked` (how many address boxes were drawn), `video`, `error`.
+- `screenshots`, `addressesMasked` (how many address boxes the in-page mask drew), `video`, `error`.
 
 Read every screenshot before relying on it: confirm it shows what its name says.
 
@@ -172,9 +197,9 @@ Embed `https://github.com/<owner>/<repo>/releases/download/<tag>/<file>` URLs on
 
 ## Redaction: what must never be published
 
-- The bypass value, a sign-in link or its token, a session cookie, a database URL, a signing key. The driver never prints them: the bypass goes into one request to `https://stage.psychichomily.com/robots.txt`; the link is read from a private scratch file that is deleted at once, used in a context that records nothing, and registered with the redactor; every string in the facts file and on stdout is redacted (registered secrets, credential-like query values, anything shaped like a JWT or an address).
-- Any email address. The two accounts are the owner's mailbox; refer to them by role or tag. Every page the driver records carries a mask that covers addresses in text and form fields with grey boxes in screenshots and video; `addressesMasked` counts them.
-- Before publishing, check: `grep -rlE "@[A-Za-z0-9-]+\.[A-Za-z]{2,}|eyJ[A-Za-z0-9_-]{20,}|protection-bypass=" <out>` prints nothing; you have read every PNG; for a video, extract frames (`ffmpeg -i x.webm -vf fps=2 /abs/frames/%03d.png`) and look at the ones on pages that show an account. If anything leaks, do not publish; if a link leaked anywhere, stop and report it so the owner can sign that account out everywhere.
+- The bypass value, a sign-in link or its token, a session cookie, a database URL, a signing key. The driver never prints them: the bypass goes into one request to `https://stage.psychichomily.com/robots.txt` (see The Vercel bypass); the link is read from a private scratch file that is deleted at once, used in a context that records nothing, and registered with the redactor; every string in the facts file and on stdout is redacted (registered secrets, addresses in plain, `%40` or HTML-entity form, credential-like query values, anything shaped like a JWT).
+- Any email address. The two accounts are the owner's mailbox; refer to them by role or tag. Every page the driver records carries a mask that covers addresses in text and form fields with grey boxes, redrawn every frame while anything animates; each screenshot also finishes animations first and adds Playwright's own mask over every element whose text holds an address.
+- Before publishing, check: `grep -rlE "@[A-Za-z0-9-]+\.[A-Za-z]{2,}|%40|eyJ[A-Za-z0-9_-]{20,}|protection-bypass=" <out>` prints nothing; you have read every PNG; for a video, look at EVERY frame on pages that show an account (`ffmpeg -i x.webm -vf "crop=W:H:X:Y,tile=3x10" -frames:v 1 /abs/sheet.png` on the region that holds the address; sampling at a lower rate can miss a frame). If anything leaks, do not publish; if a link leaked anywhere, stop and report it so the owner can sign that account out everywhere.
 
 ## What stays with the owner
 
@@ -208,11 +233,11 @@ The command reads stage's signing key and database address from Railway at run t
 
 ## The Vercel bypass
 
-`stage.psychichomily.com` is behind Vercel protection. The bypass is exchanged for a cookie once, on the stage host only, and never attached as a header to every request (Playwright `extraHTTPHeaders` sends it to other hosts too). The driver loads exactly `https://stage.psychichomily.com/robots.txt` with the bypass and `x-vercel-set-bypass-cookie: true` added by a route that matches that URL alone, then refuses unless the only cookie set is host-only on the stage host. If you script outside the driver, do the same; do not log `page.url()` on the magic-link page (it holds the token). Under Bun, Playwright's `context.request` fails on a response that sets a cookie, which is why the driver does everything through the page.
+`stage.psychichomily.com` is behind Vercel protection. The bypass is exchanged for a cookie once and is never a browser header: Playwright's `extraHTTPHeaders` sends a header to every host a page calls, and the headers of a routed request also go to every redirect it follows. The driver makes ONE request outside the browser, with the runtime's own `fetch` and `redirect: 'manual'` (so no hop can carry the secret anywhere), to exactly `https://stage.psychichomily.com/robots.txt` with the bypass and `x-vercel-set-bypass-cookie: true`. Stage answers 307 with a host-only `_vercel_jwt` cookie; the driver refuses any cookie whose `Domain` is not the stage host and adds the rest to the browser context for the stage origin. If you script outside the driver, do the same; do not log `page.url()` on the magic-link page (it holds the token). Under Bun, Playwright's `context.request` fails on a response that sets a cookie, so do not use it for the exchange.
 
 ## Local stacks
 
-`--target local` reads `<worktree>/dispatch-stack/.env` written by `bash scripts/dispatch/stack-up.sh <worktree> --mode=isolated` (heavy: use the lock; never ports 3000, 8080 or 5433 by hand). Every URL in it must be on localhost. `visitor` works on an isolated or shared stack; `user` and `admin` need an isolated one: the driver looks up the seeded `e2e-user` and `e2e-admin` accounts in the stack's database and signs a link with the stack's known test secret. Tear the stack down with `stack-down.sh` afterwards.
+`--target local` reads `<worktree>/dispatch-stack/.env` written by `bash scripts/dispatch/stack-up.sh <worktree> --mode=isolated` (heavy: use the lock; never ports 3000, 8080 or 5433 by hand). Every URL in it must be on localhost. `visitor` works on an isolated or shared stack; `user` and `admin` need an isolated one and `psql` on the PATH: the driver looks up the seeded `e2e-user` and `e2e-admin` accounts in the stack's database and signs a link with the stack's known test secret. Tear the stack down with `stack-down.sh` afterwards.
 
 ## Not here yet
 

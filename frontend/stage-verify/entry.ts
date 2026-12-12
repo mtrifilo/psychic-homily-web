@@ -16,17 +16,23 @@ import { formatIssues, hasPositiveCheck, RoleSchema, sequenceProblems, StepListS
  *  checks      what must be true once there (at least one positive expect)
  *  transitions navigation sequences to exercise for features with state
  *              (arrive, leave, Back, arrive again); each runs after reach in a
- *              fresh page
+ *              fresh page, once, at its `viewport` if it names one
  *  refusedFor  groups of roles that must NOT get the feature, each with the
  *              steps that prove they are turned away (a visitor is sent to
- *              sign in, a user is told no; the proofs differ)
+ *              sign in, a user is told no; the proofs differ), optionally at
+ *              a `viewport`
  *  notes       free text for the next person
  */
 
 const NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\.[a-z0-9]+(?:-[a-z0-9]+)*)+$/
 
+// A transition that uses chrome shown at only one width (the desktop primary
+// navigation, the phone tab bar) names that width.
+const ViewportSchema = z.union([z.literal(1440), z.literal(390)])
+
 const TransitionSchema = z.strictObject({
   name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,40}$/),
+  viewport: ViewportSchema.optional(),
   steps: StepListSchema,
 })
 
@@ -38,7 +44,9 @@ const EntryShape = z.strictObject({
   reach: StepListSchema,
   checks: StepListSchema,
   transitions: z.array(TransitionSchema).default([]),
-  refusedFor: z.array(z.strictObject({ roles: z.array(RoleSchema).min(1), steps: StepListSchema })).default([]),
+  refusedFor: z
+    .array(z.strictObject({ roles: z.array(RoleSchema).min(1), viewport: ViewportSchema.optional(), steps: StepListSchema }))
+    .default([]),
   notes: z.string().max(2000).optional(),
 })
 
@@ -55,16 +63,35 @@ export interface Sequence {
   steps: Step[]
   /** Reach + checks run in every theme and width; the rest test navigation. */
   everyLayout: boolean
+  /** The width a navigation sequence needs, when it names one. */
+  viewport?: 1440 | 390
 }
 
 /** The sequences the driver runs for one entry. */
 export function entrySequences(entry: Entry): Sequence[] {
   const out: Sequence[] = [{ phase: 'checks', roles: entry.roles, steps: [...entry.reach, ...entry.checks], everyLayout: true }]
   for (const t of entry.transitions) {
-    out.push({ phase: `transition-${t.name}`, roles: entry.roles, steps: [...entry.reach, ...t.steps], everyLayout: false })
+    out.push({
+      phase: `transition-${t.name}`,
+      roles: entry.roles,
+      steps: [...entry.reach, ...t.steps],
+      everyLayout: false,
+      viewport: t.viewport,
+    })
   }
-  for (const group of entry.refusedFor) out.push({ phase: 'refused', roles: group.roles, steps: group.steps, everyLayout: false })
+  for (const group of entry.refusedFor) {
+    out.push({ phase: 'refused', roles: group.roles, steps: group.steps, everyLayout: false, viewport: group.viewport })
+  }
   return out
+}
+
+/**
+ * Whether the page the steps end on is proven by a positive check: one comes
+ * after the last step that may change the page.
+ */
+function endsProven(steps: readonly Step[]): boolean {
+  const lastChange = steps.findLastIndex(s => ['goto', 'back', 'forward', 'click', 'press', 'type'].includes(s.action))
+  return hasPositiveCheck(steps.slice(lastChange + 1))
 }
 
 /** The rules no single field can express. */
@@ -77,7 +104,7 @@ function entryRules(entry: Entry): string[] {
   const transitionNames = entry.transitions.map(t => t.name)
   if (new Set(transitionNames).size !== transitionNames.length) problems.push(`${where}: transition names repeat`)
   for (const t of entry.transitions) {
-    if (!t.steps.some(s => s.action === 'expect')) problems.push(`${where}: transition ${t.name} checks nothing`)
+    if (!endsProven(t.steps)) problems.push(`${where}: transition ${t.name} must end with a positive check after its last navigation or click`)
   }
   const refused = entry.refusedFor.flatMap(g => g.roles)
   const overlap = refused.filter(r => entry.roles.includes(r))
@@ -85,7 +112,7 @@ function entryRules(entry: Entry): string[] {
   if (new Set(refused).size !== refused.length) problems.push(`${where}: a role is in more than one refusedFor group`)
   entry.refusedFor.forEach((group, i) => {
     if (group.steps[0].action !== 'goto') problems.push(`${where}: refusedFor group ${i + 1} must start with a goto`)
-    if (!hasPositiveCheck(group.steps)) problems.push(`${where}: refusedFor group ${i + 1} needs at least one positive expect`)
+    if (!endsProven(group.steps)) problems.push(`${where}: refusedFor group ${i + 1} must end with a positive check after its last navigation or click`)
   })
   for (const { phase, steps } of entrySequences(entry)) problems.push(...sequenceProblems(steps, `${where} ${phase}`))
   return problems

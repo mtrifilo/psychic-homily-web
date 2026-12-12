@@ -24,8 +24,8 @@ export interface Target {
 export const STAGE_ORIGIN = 'https://stage.psychichomily.com'
 const STAGE_API_ORIGIN = 'https://stage.api.psychichomily.com'
 
-const STAGE_HOSTS = new Set([new URL(STAGE_ORIGIN).hostname, new URL(STAGE_API_ORIGIN).hostname])
-const PRODUCTION_DOMAIN = 'psychichomily.com'
+export const STAGE_HOSTS: ReadonlySet<string> = new Set([new URL(STAGE_ORIGIN).hostname, new URL(STAGE_API_ORIGIN).hostname])
+export const PRODUCTION_DOMAIN = 'psychichomily.com'
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 
 function normalizeHost(host: string): string {

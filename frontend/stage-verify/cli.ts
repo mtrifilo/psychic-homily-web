@@ -11,6 +11,18 @@
  *   bun stage-verify/cli.ts validate
  *   bun stage-verify/cli.ts list
  */
-import { main } from './commands'
 
+// Playwright's debug logs go straight to stderr, past the driver's redaction,
+// and quote navigated URLs (a sign-in link) and request headers (the bypass).
+// Checked before Playwright is loaded, which is why the commands are imported
+// dynamically.
+if (/\bpw:/.test(process.env.DEBUG ?? '') || process.env.PWDEBUG) {
+  console.error('stage-verify: refused: unset DEBUG=pw:* and PWDEBUG; Playwright debug logs would print secrets')
+  process.exit(2)
+}
+
+const { main } = await import('./commands')
 process.exit(await main(process.argv.slice(2)))
+
+// A module (for top-level await) with nothing to export.
+export {}

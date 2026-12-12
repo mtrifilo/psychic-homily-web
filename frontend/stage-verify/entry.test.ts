@@ -55,8 +55,8 @@ describe('entry validation', () => {
       {
         ...base,
         refusedFor: [
-          { roles: ['user'], steps: [...base.reach, { action: 'expect', check: 'url', path: '/' }] },
-          { roles: ['user'], steps: [...base.reach, { action: 'expect', check: 'url', path: '/' }] },
+          { roles: ['user'], steps: [...base.reach, { action: 'expect', check: 'visible', target: { role: 'main' } }] },
+          { roles: ['user'], steps: [...base.reach, { action: 'expect', check: 'visible', target: { role: 'main' } }] },
         ],
       },
     ],
@@ -70,8 +70,10 @@ describe('entry validation', () => {
   it('runs reach before checks and before each transition, and refusals alone', () => {
     const entry = EntrySchema.parse({
       ...base,
-      transitions: [{ name: 'back', steps: [{ action: 'back' }, { action: 'expect', check: 'url', path: '/' }] }],
-      refusedFor: [{ roles: ['user'], steps: [{ action: 'goto', path: '/admin' }, { action: 'expect', check: 'url', path: '/' }] }],
+      transitions: [{ name: 'back', steps: [{ action: 'back' }, { action: 'expect', check: 'visible', target: { role: 'main' } }] }],
+      refusedFor: [
+        { roles: ['user'], steps: [{ action: 'goto', path: '/admin' }, { action: 'expect', check: 'visible', target: { role: 'main' } }] },
+      ],
     })
     const sequences = entrySequences(entry)
     expect(sequences.map(s => [s.phase, s.roles, s.steps.length, s.everyLayout])).toEqual([

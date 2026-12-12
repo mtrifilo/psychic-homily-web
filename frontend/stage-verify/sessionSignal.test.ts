@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import { describe, expect, it } from 'vitest'
 import { sessionSignal, waitForSession } from './sessionSignal'
@@ -7,10 +9,15 @@ function pageWith(counts: Record<string, number>): Page {
 }
 
 describe('session signal', () => {
-  it('reads the account menu for signed-in roles and the sign-in link for a visitor', () => {
-    expect(sessionSignal('user')).toEqual(sessionSignal('admin'))
-    expect(sessionSignal('user').selector).toContain('User menu')
+  it('still matches the markup it reads (components/layout/nav/UserMenu.tsx)', () => {
+    // The signal copies two strings from the app; a copy change there must
+    // fail here, not on every stage run.
+    const markup = readFileSync(join(__dirname, '..', 'components', 'layout', 'nav', 'UserMenu.tsx'), 'utf8')
+    expect(markup).toContain('aria-label="User menu"')
+    expect(markup).toContain('login / sign-up')
+    expect(sessionSignal('user').selector).toContain('aria-label="User menu"')
     expect(sessionSignal('visitor').selector).toContain('login / sign-up')
+    expect(sessionSignal('admin')).toEqual(sessionSignal('user'))
   })
 
   it('settles once the signal is attached', async () => {

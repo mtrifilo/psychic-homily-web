@@ -75,7 +75,7 @@ describe('vacuous checks', () => {
   it('accepts it after a positive check, and resets on navigation', () => {
     const steps = valid([
       { action: 'goto', path: '/admin' },
-      { action: 'expect', check: 'url', path: '/' },
+      { action: 'expect', check: 'visible', target: { role: 'main' } },
       { action: 'expect', check: 'absent', target: { text: 'Admin Console' } },
       { action: 'back' },
       { action: 'expect', check: 'count', target: { text: 'x' }, equals: 0 },
@@ -83,6 +83,32 @@ describe('vacuous checks', () => {
     const problems = sequenceProblems(steps, 'x')
     expect(problems).toHaveLength(1)
     expect(problems[0]).toMatch(/step 5/)
+  })
+
+  it('does not let a url or scroll check vouch for the page: both hold before content renders', () => {
+    const steps = valid([
+      { action: 'goto', path: '/admin' },
+      { action: 'expect', check: 'url', path: '/admin' },
+      { action: 'expect', check: 'scroll', y: 0 },
+      { action: 'expect', check: 'absent', target: { text: 'Access Denied' } },
+    ])
+    expect(sequenceProblems(steps, 'x')).toHaveLength(1)
+    expect(hasPositiveCheck(steps)).toBe(false)
+  })
+
+  it('treats a click as a possible change of page', () => {
+    const steps = valid([
+      { action: 'goto', path: '/' },
+      { action: 'expect', check: 'visible', target: { role: 'main' } },
+      { action: 'click', target: { role: 'button', name: 'Unfollow' } },
+      { action: 'expect', check: 'absent', target: { role: 'button', name: 'Unfollow' } },
+    ])
+    expect(sequenceProblems(steps, 'x')[0]).toMatch(/step 4/)
+  })
+
+  it('refuses text with no visible character, which matches almost anything', () => {
+    expect(parse([{ action: 'waitForText', text: '   ' }]).steps).toBeUndefined()
+    expect(parse([{ action: 'expect', check: 'text', target: { text: 'a' }, equals: '' }]).steps).toBeUndefined()
   })
 
   it('treats a count that may be zero as negative and one that needs a match as positive', () => {

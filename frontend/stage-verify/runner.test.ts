@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import { describe, expect, it } from 'vitest'
 import { Redactor } from './redact'
@@ -47,8 +50,10 @@ function stateFor(page: Page, defaultTimeoutMs = 300): SequenceState {
     saved: new Map(),
     defaultTimeoutMs,
     actionSlackMs: 50,
+    gotoSettleMs: 0,
     pace: async () => {},
     afterFirstLoad: async () => {},
+    aborted: () => false,
   }
 }
 
@@ -185,5 +190,64 @@ describe('runSequence', () => {
     await runSequence(state, steps([{ action: 'expect', check: 'url', path: '/x', timeoutMs: 100 }]))
     expect(state.results[0].detail).toContain('<address>')
     expect(state.results[0].detail).not.toContain('example.com')
+  })
+
+  it('fails a scroll check against a value saved before the page scrolled', async () => {
+    const state = stateFor(fakePage({ evaluate: async () => 0 }))
+    await runSequence(state, steps([
+      { action: 'saveScroll', as: 'inbox' },
+      { action: 'expect', check: 'scroll', equalsSaved: 'inbox', timeoutMs: 200 },
+    ]))
+    expect(state.results[1]).toMatchObject({ status: 'fail' })
+    expect(state.results[1].detail).toMatch(/proves nothing/)
+  })
+
+  it('skips every step once the deadline has passed', async () => {
+    const state = { ...stateFor(fakePage()), aborted: () => true }
+    const passed = await runSequence(state, steps([{ action: 'wait', ms: 50 }, { action: 'expect', check: 'url', path: '/start' }]))
+    expect(passed).toBe(false)
+    expect(state.results.map(r => r.status)).toEqual(['skipped', 'skipped'])
+  })
+
+  it('never overwrites a screenshot another run already wrote', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'shots-'))
+    try {
+      writeFileSync(join(dir, 'test-x.png'), '')
+      let shots = 0
+      const page = fakePage({ screenshot: async () => void shots++ })
+      const state = { ...stateFor(page), outDir: dir }
+      await runSequence(state, steps([{ action: 'screenshot', name: 'x' }]))
+      expect(state.results[0].detail).toMatch(/already exists/)
+      // Only the failure screenshot, under its own name, was taken.
+      expect(shots).toBe(1)
+      expect(state.screenshots).toEqual(['test-failed-step-1.png'])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('negative checks', () => {
+  it('pass only once the absence has held, not at a passing instant', async () => {
+    // Visible on every other look, as during a transition: never absent for
+    // long enough.
+    let looks = 0
+    const flicker = { count: async () => looks++ % 2, nth: () => flicker, first: () => flicker, filter: () => flicker }
+    const state = stateFor(fakePage({ getByText: () => flicker }))
+    await runSequence(state, steps([
+      { action: 'expect', check: 'visible', target: { text: 'Page' }, timeoutMs: 200 },
+      { action: 'expect', check: 'absent', target: { text: 'Spinner' }, timeoutMs: 1_000 },
+    ]))
+    expect(state.results[1].status).toBe('fail')
+  })
+
+  it('pass when the absence holds', async () => {
+    const state = stateFor(fakePage({ getByText: () => fakeLocator(0) }))
+    const started = Date.now()
+    await runSequence(state, steps([
+      { action: 'expect', check: 'count', target: { text: 'Page' }, equals: 0, timeoutMs: 1_000 },
+    ]))
+    expect(state.results[0].status).toBe('pass')
+    expect(Date.now() - started).toBeGreaterThanOrEqual(450)
   })
 })

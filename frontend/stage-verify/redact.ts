@@ -1,20 +1,25 @@
 /**
- * Every string the driver writes to stdout, stderr, the facts file or a file
- * name passes through one Redactor. It removes three kinds of secret:
+ * Every string the driver writes to stdout, stderr or the facts file passes
+ * through one Redactor. (File names do not: they are built only from step
+ * names and path slugs, which allow nothing but [a-z0-9-], and that
+ * restriction must stay.) It removes four kinds of secret, in this order:
  *
  *  - literal values registered at run time (the Vercel bypass, a sign-in link
- *    and its token), replaced first and longest first so a link is never left
- *    half-scrubbed by a shorter secret inside it;
+ *    and its token, a local database URL), longest first so a link is never
+ *    left half-scrubbed by a shorter secret inside it;
+ *  - anything shaped like an email address, written plainly, percent-encoded
+ *    (%40) or as an HTML entity, before any URL is re-serialised;
  *  - the values of URL query parameters whose names look like credentials;
- *  - anything shaped like a JWT or an email address, whether or not it was
- *    registered, so an address the page renders or a token a console message
- *    repeats is scrubbed too.
+ *  - anything shaped like a JWT, registered or not.
  *
  * Redaction fails closed: it may remove text that was harmless, never the
  * other way round.
  */
 
 export const ADDRESS_PATTERN = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g
+
+// The same shape with the "@" in any of the forms a URL or HTML may carry it.
+const ENCODED_ADDRESS_PATTERN = /[A-Za-z0-9._%+-]+(?:@|%40|&#64;|&#x40;|&commat;)[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/gi
 
 // A JWT is three base64url segments; the first always starts with "eyJ"
 // because it is a JSON object. A truncated token (two segments) is caught too.
@@ -41,9 +46,9 @@ export class Redactor {
   text(input: unknown): string {
     let out = String(input ?? '')
     for (const secret of this.secrets) out = out.split(secret).join('<redacted>')
+    out = out.replace(ENCODED_ADDRESS_PATTERN, '<address>')
     out = out.replace(/https?:\/\/[^\s"'<>)]+/g, url => this.scrubQuery(url))
     out = out.replace(JWT_PATTERN, '<token>')
-    out = out.replace(ADDRESS_PATTERN, '<address>')
     return out
   }
 

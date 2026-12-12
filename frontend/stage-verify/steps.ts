@@ -49,7 +49,9 @@ const PatternSchema = z
     if (re.test('')) ctx.addIssue({ code: 'custom', message: `pattern ${source} matches the empty string, so it checks nothing` })
   })
 
-const TextSchema = z.string().min(1).max(500)
+// Playwright collapses whitespace, so text with no visible character matches
+// almost anything.
+const TextSchema = z.string().max(500).regex(/\S/, 'needs at least one visible character')
 const TimeoutSchema = z.number().int().min(100).max(60_000)
 
 export interface TargetSpec {
@@ -119,7 +121,7 @@ const ExpectSchema = z.discriminatedUnion('check', [
       ...expectBase,
       check: z.literal('text'),
       target: TargetSchema,
-      equals: z.string().optional(),
+      equals: TextSchema.optional(),
       contains: TextSchema.optional(),
       matches: PatternSchema.optional(),
     })
@@ -230,23 +232,39 @@ export type ExpectStep = Extract<Step, { action: 'expect' }>
 
 export const StepListSchema = z.array(StepSchema).min(1).max(200)
 
-/** A check that can pass on a page where nothing the author meant is there. */
-function isNegativeCheck(step: ExpectStep): boolean {
-  if (step.check === 'absent') return true
-  if (step.check === 'count') {
-    if (step.equals !== undefined) return step.equals === 0
-    return (step.min ?? 0) === 0
+/**
+ * What a check proves about the page:
+ *  - positive: an element the author meant is there (visible, text,
+ *    attribute, focused, a count that needs a match);
+ *  - negative: something is absent (absent, a count that may be 0), which a
+ *    blank page also satisfies;
+ *  - neutral: the URL or the scroll position, which hold the moment a
+ *    navigation starts, before any content renders.
+ */
+export function checkKind(step: ExpectStep): 'positive' | 'negative' | 'neutral' {
+  switch (step.check) {
+    case 'absent':
+      return 'negative'
+    case 'count':
+      if (step.equals !== undefined) return step.equals === 0 ? 'negative' : 'positive'
+      return (step.min ?? 0) === 0 ? 'negative' : 'positive'
+    case 'url':
+    case 'scroll':
+      return 'neutral'
+    default:
+      return 'positive'
   }
-  return false
 }
 
-const RESETS = new Set(['goto', 'back', 'forward'])
+// Steps after which the page may show something else, so an earlier positive
+// check no longer vouches for it.
+const RESETS = new Set(['goto', 'back', 'forward', 'click', 'press', 'type'])
 
 /**
  * Rules a schema cannot express, for one sequence of steps:
- *  - a negative check (absent, a count that may be 0) needs a positive check
- *    earlier in the same page state, so a mistyped target or a page that
- *    never loaded cannot make it pass;
+ *  - a negative check needs a positive check earlier in the same page state
+ *    (since the last goto, back, forward, click, press or type), so a
+ *    mistyped target or a page that never loaded cannot make it pass;
  *  - a scroll check against a saved value needs that value saved earlier;
  *  - screenshot names are unique.
  */
@@ -264,11 +282,11 @@ export function sequenceProblems(steps: readonly Step[], where: string): string[
       names.add(step.name)
     }
     if (step.action !== 'expect') return
-    if (isNegativeCheck(step)) {
-      if (!positiveSinceReset) problems.push(`${at}: a ${step.check} check needs a positive check before it on the same page, or it passes on a page that never loaded`)
-    } else {
-      positiveSinceReset = true
+    const kind = checkKind(step)
+    if (kind === 'negative' && !positiveSinceReset) {
+      problems.push(`${at}: a ${step.check} check needs a positive check (an element that is there) before it on the same page, or it passes on a page that never loaded`)
     }
+    if (kind === 'positive') positiveSinceReset = true
     if (step.check === 'scroll' && step.equalsSaved !== undefined && !savedHere.has(step.equalsSaved)) {
       problems.push(`${at}: scroll value ${step.equalsSaved} is never saved before this check`)
     }
@@ -277,7 +295,7 @@ export function sequenceProblems(steps: readonly Step[], where: string): string[
 }
 
 export function hasPositiveCheck(steps: readonly Step[]): boolean {
-  return steps.some(s => s.action === 'expect' && !isNegativeCheck(s))
+  return steps.some(s => s.action === 'expect' && checkKind(s) === 'positive')
 }
 
 /** Formats zod issues as "path: message" lines. */

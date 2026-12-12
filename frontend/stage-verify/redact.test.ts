@@ -65,6 +65,15 @@ describe('Redactor', () => {
     expect(out).toContain('tab=settings')
   })
 
+  it('scrubs an address that a query scrub would re-encode, and encoded addresses', () => {
+    const r = new Redactor()
+    const both = r.text('https://stage.psychichomily.com/x?token=abc&email=someone+psy-stage-user@example.com')
+    expect(both).not.toMatch(/example\.com|someone/)
+    expect(both).not.toContain('abc')
+    expect(r.text('https://stage.psychichomily.com/x?q=someone%2Bpsy-stage-user%40example.com')).not.toContain('example.com')
+    expect(r.text('mail someone&#64;example.com or someone&commat;example.com')).toBe('mail <address> or <address>')
+  })
+
   it('redacts before it shortens, so a cut never leaves part of an address', () => {
     const r = new Redactor()
     const text = `${'x'.repeat(20)} someone+psy-stage-user@example.com`

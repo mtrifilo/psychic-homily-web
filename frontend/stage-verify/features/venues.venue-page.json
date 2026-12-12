@@ -18,11 +18,13 @@
       "steps": [
         { "action": "click", "target": { "role": "link", "name": "Venues", "exact": true, "within": { "role": "navigation", "name": "Breadcrumb", "exact": true } } },
         { "action": "expect", "check": "url", "path": "/venues" },
+        { "action": "expect", "check": "visible", "target": { "role": "heading", "nameMatches": "^Venues" } },
         { "action": "back" },
         { "action": "expect", "check": "url", "path": "/venues/valley-bar-phoenix-az" },
         { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "Valley Bar", "exact": true } },
         { "action": "forward" },
-        { "action": "expect", "check": "url", "path": "/venues" }
+        { "action": "expect", "check": "url", "path": "/venues" },
+        { "action": "expect", "check": "visible", "target": { "role": "heading", "nameMatches": "^Venues" } }
       ]
     }
   ],
