@@ -56,6 +56,12 @@ export interface ResolvedNameplatePreferences {
  * the motion from someone who never chose to hide it.
  *
  * The two are independent: neither value is ever derived from the other.
+ *
+ * A profile that has not loaded yet also resolves to on, so this function
+ * cannot tell "still loading" from "never stored". A surface that must not
+ * start motion before the viewer's own answer arrives gates on the profile
+ * query's readiness itself, as useHomeLayout does, and calls this once it has
+ * a payload.
  */
 export function resolveNameplatePreferences(
   profile: ProfileWithNameplatePreferences | null | undefined

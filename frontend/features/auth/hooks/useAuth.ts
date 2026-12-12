@@ -112,7 +112,7 @@ interface FavoriteCity {
   state: string
 }
 
-interface UserPreferencesData {
+export interface UserPreferencesData {
   show_reminders?: boolean
   favorite_cities?: FavoriteCity[]
   // PSY-1423: saved /charts window + scene. Absent/null = no saved defaults.

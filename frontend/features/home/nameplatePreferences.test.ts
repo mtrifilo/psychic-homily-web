@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest'
-import type { UserProfile } from '@/features/auth/hooks/useAuth'
+import type {
+  UserPreferencesData,
+  UserProfile,
+} from '@/features/auth/hooks/useAuth'
 import {
   resolveNameplatePreferences,
   type ProfileWithNameplatePreferences,
@@ -82,7 +85,10 @@ describe('resolveNameplatePreferences', () => {
   it('accepts the profile payload useProfile returns, unchanged', () => {
     // A compile-time contract: the hand-written profile type the hooks expose
     // must stay passable straight to the resolver, so no caller is tempted to
-    // read the fields off the payload itself.
+    // read the fields off the payload itself. `satisfies` keeps excess-property
+    // checking on the preferences, so dropping a field from
+    // UserPreferencesData fails to compile here.
+    const preferences = { nameplate_motion: false } satisfies UserPreferencesData
     const profile: UserProfile = {
       success: true,
       message: 'ok',
@@ -91,7 +97,7 @@ describe('resolveNameplatePreferences', () => {
         email: 'viewer@example.com',
         created_at: '2026-12-01T00:00:00Z',
         updated_at: '2026-12-01T00:00:00Z',
-        preferences: { nameplate_motion: false },
+        preferences,
       } as NonNullable<UserProfile['user']>,
     }
     expect(resolveNameplatePreferences(profile)).toEqual({
