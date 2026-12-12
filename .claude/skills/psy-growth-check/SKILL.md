@@ -96,9 +96,24 @@ Do not write the token into a file that outlives the command.
 
 PostHog project 308106 (`growth-trends-2026-10-23.md` section 7) is readable only through the owner's logged-in Chrome session; no personal API key exists. Only visitors who accepted cookies appear, so quote it as behaviour of the consenting slice (bounce, session length, paths), never as traffic. "Filter test accounts" is usually off; the owner's own devices inflate promote-and-verify days.
 
+## 5a. Accounts (production database, read-only, owner's word only)
+
+Search is half of growth; accounts are the other half. Do not take account numbers from the admin analytics endpoints or the admin dashboard: they count every `users` and `user_bookmarks` row, admin accounts included, and admin accounts hold almost all saves. Do not write account SQL by hand either; run the script so every read asks the same questions:
+
+```bash
+bash "$WT/scripts/accounts-snapshot.sh" --production --out "$OUT"
+```
+
+- **A production read happens only on the owner's word, in the session that holds it.** Ask first, every read. Dispatched agents never run it with `--production`; they test with `--database-url-env NAME` against a local database they started.
+- `--production` reads the `DATABASE_PUBLIC_URL` of the `Postgres` service in Railway's `production` environment, so run it from a directory the Railway CLI is linked from, and check the target line it prints to stderr (project, environment, host, port and sslmode) before reading the doc. It refuses a session below sslmode `require` and a Railway answer that names another environment, but it cannot tell one Railway project from another: if the project named is not this site's, discard the doc. The project is also written in the doc's Target line.
+- The script header states its guarantees (read-only session, fixed SELECTs, no personal value selected, nothing secret printed). Never add a query by hand alongside it; change the script and its self-test instead.
+- It writes `accounts-snapshot-<YYYY-MM-DD>.md` (UTC date of the read) and never overwrites one, so a second read the same day goes to another `--out` directory or waits a day.
+- Every count is of rows that exist at the read: a deleted account is purged with its marks once its recovery window ends, and an unsaved or unfollowed mark is removed. A past month can therefore shrink between reads. Compare past months as survivors and read change from the newest months; the doc says the same.
+- Read: totals (non-admin, not deleted, verified, plus-addressed), accounts created per month, the 50 newest accounts with their show saves, follows, other marks and days with a mark, marks per month by action and entity type, and accounts with any mark per month. The admin table is scale only; never quote it as growth.
+
 ## 6. Write the record and move the memory
 
-- Record: `docs/research/growth-trends-<YYYY-MM-DD>.md` with the weekly tables, the comparison against the previous record, what was promoted inside the window (the release log memory `project_release_log.md` has every promote), and a "checks owed" list. Pair files are the two snapshot docs and the inspection doc.
+- Record: `docs/research/growth-trends-<YYYY-MM-DD>.md` with the weekly tables, the comparison against the previous record, what was promoted inside the window (the release log memory `project_release_log.md` has every promote), and a "checks owed" list. Pair files are the two snapshot docs, the inspection doc and the accounts snapshot (`accounts-snapshot-<YYYY-MM-DD>.md`).
 - Memory: append a dated paragraph to `project_growth_and_return.md` with the numbers that change a decision, and point `MEMORY.md`'s growth line at the new record.
 - Linear: offer the owner a project update on "Growth Measurement & Activation (Aug 2026)" and post it only on their word (an update is a message to shared state): `linear project-update create bdfaf914-4acd-4e28-b5b6-55a8b62aacc2 --body-file <path> --health onTrack|atRisk|offTrack`.
 
