@@ -155,12 +155,6 @@ func factWithFormer(entityType string, id uint, former string) string {
 	return factString(entityType, id, &former)
 }
 
-func sorted(in ...string) []string {
-	out := append([]string(nil), in...)
-	sort.Strings(out)
-	return out
-}
-
 // ──────────────────────────────────────────────
 // releases
 // ──────────────────────────────────────────────
@@ -181,7 +175,7 @@ func (s *PageRefreshQueueSuite) TestReleaseCreate_RecordsTheReleaseAndItsCredite
 	})
 	s.Require().NoError(err)
 
-	s.Equal(sorted(fact("release", release.ID), fact("artist", a1.ID), fact("artist", a2.ID)),
+	s.Equal(sortedStrings(fact("release", release.ID), fact("artist", a1.ID), fact("artist", a2.ID)),
 		s.distinctFacts())
 }
 
@@ -198,7 +192,7 @@ func (s *PageRefreshQueueSuite) TestReleaseTitleChange_RecordsTheOldSlug() {
 }
 
 // Every column the trigger watches, changed on its own, records exactly one
-// fact. Iterating releaseRefreshColumns means a column added to the pin must
+// fact. Iterating watchedColumns means a column added to the pin must
 // also fire, or this fails by name.
 func (s *PageRefreshQueueSuite) TestReleaseEachPublicColumn_RecordsOneFact() {
 	release := s.createRelease()
@@ -213,7 +207,7 @@ func (s *PageRefreshQueueSuite) TestReleaseEachPublicColumn_RecordsOneFact() {
 		"cover_art_source_url": "https://example.com/source",
 		"description":          "liner notes",
 	}
-	for _, column := range releaseRefreshColumns {
+	for _, column := range watchedColumns("releases") {
 		value, ok := newValue[column]
 		s.Require().Truef(ok, "no new value for releases.%s; add one above", column)
 
@@ -269,7 +263,7 @@ func (s *PageRefreshQueueSuite) TestReleaseDelete_RecordsTheSlugAndEveryCascaded
 
 	s.Require().NoError(s.releases.DeleteRelease(release.ID))
 
-	s.Equal(sorted(
+	s.Equal(sortedStrings(
 		factWithFormer("release", release.ID, release.Slug), // the release row
 		fact("release", release.ID),                         // its cascaded links
 		fact("artist", artist.ID),                           // the cascaded credit
@@ -318,7 +312,7 @@ func (s *PageRefreshQueueSuite) TestExternalLinkUpdate_RecordsOnlyPublicChanges(
 	other := s.createRelease()
 	s.clearFacts()
 	s.exec(`UPDATE release_external_links SET release_id = ? WHERE id = ?`, other.ID, link.ID)
-	s.Equal(sorted(fact("release", release.ID), fact("release", other.ID)), s.distinctFacts(),
+	s.Equal(sortedStrings(fact("release", release.ID), fact("release", other.ID)), s.distinctFacts(),
 		"moving a link names the release it left and the one it joined")
 }
 
@@ -332,7 +326,7 @@ func (s *PageRefreshQueueSuite) TestLabelLinkAddChangeAndRemove() {
 
 	s.clearFacts()
 	s.linkLabel(release.ID, label.ID)
-	s.Equal(sorted(fact("release", release.ID), fact("label", label.ID)), s.facts(), "adding")
+	s.Equal(sortedStrings(fact("release", release.ID), fact("label", label.ID)), s.facts(), "adding")
 
 	s.clearFacts()
 	s.exec(`UPDATE release_labels SET catalog_number = catalog_number WHERE release_id = ?`, release.ID)
@@ -340,16 +334,16 @@ func (s *PageRefreshQueueSuite) TestLabelLinkAddChangeAndRemove() {
 
 	s.clearFacts()
 	s.exec(`UPDATE release_labels SET catalog_number = 'CAT-001' WHERE release_id = ?`, release.ID)
-	s.Equal(sorted(fact("release", release.ID), fact("label", label.ID)), s.facts(), "catalog number")
+	s.Equal(sortedStrings(fact("release", release.ID), fact("label", label.ID)), s.facts(), "catalog number")
 
 	s.clearFacts()
 	s.exec(`UPDATE release_labels SET label_id = ? WHERE release_id = ?`, other.ID, release.ID)
-	s.Equal(sorted(fact("release", release.ID), fact("label", label.ID), fact("label", other.ID)),
+	s.Equal(sortedStrings(fact("release", release.ID), fact("label", label.ID), fact("label", other.ID)),
 		s.facts(), "re-pointing names both labels")
 
 	s.clearFacts()
 	s.exec(`DELETE FROM release_labels WHERE release_id = ?`, release.ID)
-	s.Equal(sorted(fact("release", release.ID), fact("label", other.ID)), s.facts(), "removing")
+	s.Equal(sortedStrings(fact("release", release.ID), fact("label", other.ID)), s.facts(), "removing")
 }
 
 // ──────────────────────────────────────────────
@@ -363,19 +357,19 @@ func (s *PageRefreshQueueSuite) TestCreditAddRemoveAndRepoint() {
 	s.clearFacts()
 	s.exec(`INSERT INTO artist_releases (artist_id, release_id, role, position) VALUES (?, ?, 'main', 0)`,
 		a1.ID, release.ID)
-	s.Equal(sorted(fact("release", release.ID), fact("artist", a1.ID)), s.facts(), "adding a credit")
+	s.Equal(sortedStrings(fact("release", release.ID), fact("artist", a1.ID)), s.facts(), "adding a credit")
 
 	s.clearFacts()
 	s.exec(`UPDATE artist_releases SET artist_id = ? WHERE artist_id = ? AND release_id = ?`,
 		a2.ID, a1.ID, release.ID)
-	s.Equal(sorted(fact("release", release.ID), fact("artist", a1.ID), fact("artist", a2.ID)),
+	s.Equal(sortedStrings(fact("release", release.ID), fact("artist", a1.ID), fact("artist", a2.ID)),
 		s.facts(), "re-pointing a credit names the artist it left and the one it joined")
 
 	for column, value := range map[string]any{"role": "producer", "position": 3} {
 		s.clearFacts()
 		// #nosec G201 -- column comes from the literal map above.
 		s.exec(fmt.Sprintf(`UPDATE artist_releases SET %s = ? WHERE release_id = ?`, column), value, release.ID)
-		s.Equalf(sorted(fact("release", release.ID), fact("artist", a2.ID)), s.facts(), "changing %s", column)
+		s.Equalf(sortedStrings(fact("release", release.ID), fact("artist", a2.ID)), s.facts(), "changing %s", column)
 	}
 
 	s.clearFacts()
@@ -384,7 +378,7 @@ func (s *PageRefreshQueueSuite) TestCreditAddRemoveAndRepoint() {
 
 	s.clearFacts()
 	s.exec(`DELETE FROM artist_releases WHERE release_id = ?`, release.ID)
-	s.Equal(sorted(fact("release", release.ID), fact("artist", a2.ID)), s.facts(), "removing a credit")
+	s.Equal(sortedStrings(fact("release", release.ID), fact("artist", a2.ID)), s.facts(), "removing a credit")
 }
 
 // A merge re-points credits with raw SQL and deletes the loser. The facts it
@@ -451,7 +445,7 @@ func (s *PageRefreshQueueSuite) TestArtistDelete_RecordsTheCascadedCredits() {
 
 	s.Require().NoError(s.artists.DeleteArtist(artist.ID, deleteAsAdmin()))
 
-	s.Equal(sorted(
+	s.Equal(sortedStrings(
 		factWithFormer("artist", artist.ID, *artist.Slug),
 		fact("artist", artist.ID),
 		fact("release", release.ID),
@@ -516,12 +510,12 @@ func (s *PageRefreshQueueSuite) TestMultiRowStatement_RecordsOneFactPerEntity() 
 	s.exec(`INSERT INTO artist_releases (artist_id, release_id, role, position) VALUES
 	        (?, ?, 'main', 0), (?, ?, 'main', 1), (?, ?, 'main', 2)`,
 		a1.ID, r2.ID, a2.ID, r2.ID, a3.ID, r2.ID)
-	s.Equal(sorted(fact("release", r2.ID), fact("artist", a1.ID), fact("artist", a2.ID), fact("artist", a3.ID)),
+	s.Equal(sortedStrings(fact("release", r2.ID), fact("artist", a1.ID), fact("artist", a2.ID), fact("artist", a3.ID)),
 		s.facts(), "three credits on one release")
 
 	s.clearFacts()
 	s.exec(`UPDATE releases SET description = 'same notes' WHERE id IN (?, ?)`, r1.ID, r2.ID)
-	s.Equal(sorted(fact("release", r1.ID), fact("release", r2.ID)), s.facts(), "two releases in one update")
+	s.Equal(sortedStrings(fact("release", r1.ID), fact("release", r2.ID)), s.facts(), "two releases in one update")
 }
 
 // A failed fact must not fail the write: the write is the user's, the fact is
@@ -666,13 +660,6 @@ func (s *PageRefreshQueueSuite) TestRefreshTriggerGuardFailsOnDrift() {
 	s.Equal(pageRefreshTriggers, s.refreshTriggersInSchema(s.db), "the drift was rolled back")
 }
 
-// releaseRefreshColumns are the releases columns the release detail response
-// reads and the update trigger watches.
-var releaseRefreshColumns = []string{
-	"title", "slug", "release_type", "release_year", "release_date",
-	"cover_art_url", "cover_art_source", "cover_art_source_url", "description",
-}
-
 // releaseDetailSources maps every JSON field of the release detail response,
 // nested ones as parent.child, to the table column it is read from. The
 // columns in releaseDetailBookkeeping are in the response but never record a
@@ -709,6 +696,20 @@ var releaseDetailBookkeeping = map[string]bool{
 	"artists.id": true, "labels.id": true,
 }
 
+// watchedColumns is table's columns in releaseDetailSources, minus the
+// bookkeeping ones: the columns whose change must record a fact.
+func watchedColumns(table string) []string {
+	var out []string
+	for _, source := range releaseDetailSources {
+		t, column, _ := strings.Cut(source, ".")
+		if t == table && !releaseDetailBookkeeping[source] {
+			out = append(out, column)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // jsonFieldPaths lists a struct's JSON field names, descending into slices of
 // structs as parent.child.
 func jsonFieldPaths(t reflect.Type, prefix string) []string {
@@ -743,28 +744,18 @@ func (s *PageRefreshQueueSuite) TestReleaseRefreshColumnsMatchTheDetailResponse(
 			"releaseDetailSources; if that column is on a table with no refresh trigger, the trigger "+
 			"set has to grow too.")
 
-	watched := map[string][]string{}
-	for _, source := range releaseDetailSources {
-		if releaseDetailBookkeeping[source] {
-			continue
-		}
-		table, column, _ := strings.Cut(source, ".")
-		watched[table] = append(watched[table], column)
-	}
-	s.ElementsMatch(releaseRefreshColumns, watched["releases"], "releaseRefreshColumns")
-
-	for table, trigger := range map[string]string{
-		"releases": "releases_page_refresh_on_update",
-		"artists":  "artists_page_refresh_on_update",
-		"labels":   "labels_page_refresh_on_update",
-	} {
+	// The row-level update triggers name their columns; the junction tables'
+	// statement-level triggers compare columns in their functions, which the
+	// junction tests exercise one column at a time.
+	for _, table := range []string{"releases", "artists", "labels"} {
+		trigger := table + "_page_refresh_on_update"
 		var columns []string
 		s.Require().NoError(s.db.Raw(`
 			SELECT a.attname
 			FROM pg_trigger t
 			JOIN pg_attribute a ON a.attrelid = t.tgrelid AND a.attnum = ANY (t.tgattr::int2[])
 			WHERE t.tgname = ? AND t.tgrelid = ?::regclass`, trigger, table).Scan(&columns).Error)
-		s.ElementsMatchf(watched[table], columns,
+		s.ElementsMatchf(watchedColumns(table), columns,
 			"%s watches the wrong columns for what the release page reads from %s", trigger, table)
 	}
 }

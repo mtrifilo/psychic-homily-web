@@ -4,7 +4,7 @@
 -- it is the only table lock this transaction takes; lock_timeout bounds the
 -- wait to acquire it, not how long it is held.
 --
--- A release page shows a artist's name and slug only, so only a change to one
+-- A release page shows an artist's name and slug only, so only a change to one
 -- of them, or a delete, records a fact. An insert records nothing: a new
 -- artist is on no release page until a junction row links it, and that
 -- junction's own trigger records the fact. The update trigger is row-level so

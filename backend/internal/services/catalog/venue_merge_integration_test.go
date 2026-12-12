@@ -932,28 +932,17 @@ func (s *VenueMergeIntegrationSuite) TestVenueEntityRefsCoverSchema() {
 				"trigger-written change facts, name it in entityChangeFactTables instead.", table)
 	}
 
-	// And the reverse: nothing in the list may have been dropped by a
-	// migration, which would make every merge fail at runtime.
+	// And the reverse: no table the inventory or entityChangeFactTables names
+	// may have been dropped by a migration, which would make every merge fail
+	// at runtime rather than here.
 	present := map[string]bool{}
 	for _, t := range tables {
 		present[t] = true
 	}
-	for _, ref := range polymorphicEntityRefs {
-		s.Truef(present[ref.table],
-			"polymorphicEntityRefs lists %q, which no longer has an entity_type column", ref.table)
-	}
-
-	// The tables handled by a dedicated step need the same reverse check. They
-	// left polymorphicEntityRefs to gain a provenance decision, and taking that check
-	// with them would mean a dropped entity_type column stops failing here and
-	// starts failing at runtime, on every merge.
-	for _, table := range refsRepointedElsewhere {
+	for table := range entityTypeTablesAccountedFor() {
 		s.Truef(present[table],
-			"refsRepointedElsewhere lists %q, which no longer has an entity_type column", table)
-	}
-	for _, table := range entityChangeFactTables {
-		s.Truef(present[table],
-			"entityChangeFactTables lists %q, which no longer has an entity_type column", table)
+			"%q is listed in polymorphicEntityRefs, refsRepointedElsewhere or entityChangeFactTables "+
+				"but no longer has an entity_type column", table)
 	}
 }
 

@@ -54,8 +54,9 @@ type entityRef struct {
 }
 
 // polymorphicEntityRefs is every table in the schema with a polymorphic
-// (entity_type, entity_id) reference, minus the three in refsRepointedElsewhere,
-// with the unique key that constrains each re-point.
+// (entity_type, entity_id) reference, minus the three in refsRepointedElsewhere
+// and the change-fact tables in entityChangeFactTables, with the unique key
+// that constrains each re-point.
 //
 // Verified against the live schema rather than copied forward: the equivalent
 // list in the PSY-1581 one-off migration is missing `requests` and
@@ -519,8 +520,8 @@ func movedCount(moved map[string]int64, table string) (int64, error) {
 	return count, nil
 }
 
-// unhandledEntityRefTables names the schema's entity_type tables that no merge
-// handles: absent from polymorphicEntityRefs AND from refsRepointedElsewhere.
+// unhandledEntityRefTables names the schema's entity_type tables missing from
+// covered, which the guards build with entityTypeTablesAccountedFor.
 //
 // Split out of the suite guards that call it so the guard's own logic can be
 // exercised without a database, against a deliberately incomplete inventory

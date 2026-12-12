@@ -88,7 +88,10 @@ $$;
 
 -- Row-level AFTER UPDATE on an entity table. The trigger's WHEN clause decides
 -- whether a public value changed; this records the fact, with the old slug
--- when the slug is what changed.
+-- when the slug is what changed. Each row it runs for opens its own
+-- subtransaction (the exception block), so a statement that changes the public
+-- columns of more than 64 rows in one transaction overflows that backend's
+-- subtransaction cache for the rest of the transaction.
 CREATE FUNCTION page_refresh_enqueue_updated()
 RETURNS trigger
 LANGUAGE plpgsql
