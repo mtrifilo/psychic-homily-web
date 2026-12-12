@@ -75,7 +75,7 @@ describe('postMerge', () => {
     now: () => new Date(Date.UTC(2026, 11, 12) + clock.t),
     entryTimeoutMs: 60_000,
     lockDir: out,
-    runEntry: async (name: string, dir: string, seed: string | null) => {
+    runEntry: async (name: string, dir: string, seed: string | null, _signal?: AbortSignal) => {
       ran.push({ name, seed })
       mkdirSync(dir, { recursive: true })
       const runs = [passingRun('visitor', 'checks', 'light', 1440, 'page'), passingRun('visitor', 'checks', 'dark', 1440, 'page')]
@@ -189,11 +189,19 @@ describe('postMerge', () => {
     const shell = fakeShell(rules({ changed: ['frontend/features/venues/alertDay.ts'] }))
     const d = { ...deps(shell), entryTimeoutMs: 20 }
     const runEntry = d.runEntry
-    d.runEntry = async (name, dir, seed) => (name === 'venues.alert-arrival' ? new Promise<number>(() => {}) : runEntry(name, dir, seed))
+    let stopped = false
+    d.runEntry = async (name, dir, seed, signal) => {
+      if (name !== 'venues.alert-arrival') return runEntry(name, dir, seed, signal)
+      return new Promise<number>(done => signal.addEventListener('abort', () => {
+        stopped = true
+        done(143)
+      }))
+    }
     const r = await postMerge({ ...options, outDir: out }, d)
     expect(r.exit).toBe(1)
     expect(ran.map(x => x.name)).toEqual(['venues.venue-page'])
-    expect(logs.some(l => l.includes('venues.alert-arrival did not return'))).toBe(true)
+    expect(stopped).toBe(true)
+    expect(logs.some(l => l.includes('venues.alert-arrival did not finish'))).toBe(true)
   })
 
   it('records an entry whose seed failed as not run, still runs the others, and fails', async () => {

@@ -7,6 +7,7 @@
  *    firewall;
  *  3 the driver itself crashed.
  */
+import { spawn } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
@@ -401,8 +402,7 @@ async function postMergeCommand(positional: string[], values: Values): Promise<n
       shell: realShell,
       repoRoot: REPO_ROOT,
       backendDir,
-      runEntry: (name, dir, seed) =>
-        main(['entry', name, '--target', 'stage', '--out', dir, '--backend-dir', backendDir, ...(seed ? ['--seed-result', seed] : [])]),
+      runEntry: (name, dir, seed, signal) => runEntryProcess(['entry', name, '--target', 'stage', '--out', dir, '--backend-dir', backendDir, ...(seed ? ['--seed-result', seed] : [])], signal),
       log: line => console.log(line),
       sleep: ms => new Promise(done => setTimeout(done, ms)),
       now: () => new Date(),
@@ -411,6 +411,19 @@ async function postMergeCommand(positional: string[], values: Values): Promise<n
     }
   )
   return exit
+}
+
+/**
+ * Runs one driver command in its own process, so each entry gets a fresh
+ * runtime and browser, and a run that hangs can be killed. Its output, which
+ * that process has already redacted, goes straight to this one's.
+ */
+function runEntryProcess(args: string[], signal: AbortSignal): Promise<number> {
+  return new Promise(done => {
+    const child = spawn(process.execPath, [join(__dirname, 'cli.ts'), ...args], { cwd: join(REPO_ROOT, 'frontend'), stdio: ['ignore', 'inherit', 'inherit'], signal, killSignal: 'SIGKILL' })
+    child.on('error', () => {})
+    child.on('close', code => done(code ?? EXIT.failed))
+  })
 }
 
 function promoteGateCommand(positional: string[]): number {

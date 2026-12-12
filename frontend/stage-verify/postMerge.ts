@@ -24,8 +24,12 @@ export interface PostMergeDeps {
   shell: Shell
   repoRoot: string
   backendDir: string
-  /** Runs one entry on stage into outDir; returns the driver's exit status. */
-  runEntry: (name: string, outDir: string, seedLine: string | null) => Promise<number>
+  /**
+   * Runs one entry on stage into outDir and returns the driver's exit
+   * status. It must stop the run when the signal aborts (a timeout or an
+   * interrupt) and then resolve.
+   */
+  runEntry: (name: string, outDir: string, seedLine: string | null, signal: AbortSignal) => Promise<number>
   log: (line: string) => void
   sleep: (ms: number) => Promise<void>
   now: () => Date
@@ -74,6 +78,8 @@ function fetchMain(d: PostMergeDeps): string | null {
   const r = d.shell('git', ['fetch', '--quiet', 'origin', 'main'], { cwd: d.repoRoot, timeoutMs: 120_000 })
   return r.code === 0 ? null : `git fetch origin main exited ${r.code}`
 }
+
+const ENTRY_STOP_GRACE_MS = 30_000
 
 // A poll that fails this many times in a row (a CLI or network error) ends
 // the wait; a single failure only counts as "not served yet".
@@ -170,7 +176,7 @@ function readRuns(dir: string): RunRecord[] {
  * a failed check may have stopped on a page showing what the checks exist to
  * rule out (a calendar card with its private address).
  */
-async function runOne(run: Affected<Entry>['run'][number], seed: string | Error | null, outDir: string, d: PostMergeDeps, say: Say): Promise<EntryOutcome> {
+async function runOne(run: Affected<Entry>['run'][number], seed: string | Error | null, outDir: string, d: PostMergeDeps, say: Say, stop: AbortController): Promise<EntryOutcome> {
   const { entry, paths } = run
   const outcome: EntryOutcome = { entry, paths, exit: null, skipped: null, runs: [], published: new Map() }
   if (seed instanceof Error) {
@@ -179,14 +185,23 @@ async function runOne(run: Affected<Entry>['run'][number], seed: string | Error 
   }
   const dir = join(outDir, 'entries', entry.name)
   say(`running ${entry.name} as ${entryRoles(entry).join(', ')}`)
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const timedOut = new Promise<null>(done => {
-    timer = setTimeout(() => done(null), d.entryTimeoutMs)
+  // The run is stopped at the timeout, and the wait for it ends a grace
+  // period later even if it does not stop, so one stuck run cannot hold the
+  // others.
+  let timedOut = false
+  let grace: ReturnType<typeof setTimeout> | undefined
+  const timer = setTimeout(() => {
+    timedOut = true
+    stop.abort()
+  }, d.entryTimeoutMs)
+  const gaveUp = new Promise<null>(done => {
+    grace = setTimeout(() => done(null), d.entryTimeoutMs + ENTRY_STOP_GRACE_MS)
   })
-  const exit = await Promise.race([d.runEntry(entry.name, dir, seed), timedOut])
+  const exit = await Promise.race([d.runEntry(entry.name, dir, seed, stop.signal), gaveUp])
   clearTimeout(timer)
-  if (exit === null) say(`${entry.name} did not return within ${Math.round(d.entryTimeoutMs / 1000)} s; recorded as failed with the runs it finished`)
-  outcome.exit = exit ?? 1
+  clearTimeout(grace)
+  if (timedOut || exit === null) say(`${entry.name} did not finish within ${Math.round(d.entryTimeoutMs / 1000)} s; stopped and recorded as failed with the runs it finished`)
+  outcome.exit = timedOut || exit === null ? 1 : exit
   outcome.runs = readRuns(dir)
   for (const file of [...outcome.runs.filter(r => r.pass).flatMap(r => r.screenshots), 'facts.json']) {
     if (!existsSync(join(dir, file))) continue
@@ -245,7 +260,9 @@ export async function postMerge(o: PostMergeOptions, d: PostMergeDeps): Promise<
   }
   // Interrupted mid-run (a background task stopped): clean and unlock before
   // the process exits. Prepended so it runs before a nested run's own handler.
+  let stop = new AbortController()
   const onSignal = () => {
+    stop.abort()
     clean()
     release()
     process.exit(1)
@@ -254,7 +271,10 @@ export async function postMerge(o: PostMergeOptions, d: PostMergeDeps): Promise<
   process.prependOnceListener('SIGTERM', onSignal)
   try {
     seedScenarios(affected.run.map(r => r.entry), o, d, say, seeds)
-    for (const run of affected.run) outcomes.push(await runOne(run, run.entry.seed ? seeds.get(run.entry.seed) ?? null : null, o.outDir, d, say))
+    for (const run of affected.run) {
+      stop = new AbortController()
+      outcomes.push(await runOne(run, run.entry.seed ? seeds.get(run.entry.seed) ?? null : null, o.outDir, d, say, stop))
+    }
   } finally {
     process.off('SIGINT', onSignal)
     process.off('SIGTERM', onSignal)
