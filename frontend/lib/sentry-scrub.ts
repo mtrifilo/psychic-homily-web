@@ -3,19 +3,15 @@
  * leaves us. This module imports nothing, so the edge bundle pays only for
  * this function.
  *
- * Sentry attaches request headers to server events in two places, and each
- * has its own redaction that misses some of the names listed here:
- * - `request.headers`, filled by requestDataIntegration, which redacts
- *   `cookie` and the IP headers only.
+ * Sentry attaches request headers to server events in two places:
+ * - `request.headers`, filled by requestDataIntegration.
  * - `contexts.trace.data` of a transaction, where the root span carries each
  *   header as an attribute named `http.request.header.<name>`, the name
- *   lowercased with its dashes written as underscores. The SDK redacts those
- *   by name fragment (`auth`, `secret`, `token`, `key` and others), which
- *   covers `authorization` and `x-internal-secret` but not
- *   `x-vercel-protection-bypass`.
- * A header that either redaction misses is shipped verbatim in that place
- * and retained, readable by anyone with project access. Both places are scrubbed here from the one list
- * of header names below.
+ *   lowercased with its dashes written as underscores.
+ * The SDK's own redaction in each place does not cover every name listed
+ * here, and a header it misses is shipped verbatim and retained, readable by
+ * anyone with project access. Both places are scrubbed from the one list of
+ * header names below.
  *
  * `x-internal-secret` carries INTERNAL_API_SECRET or PAGE_REFRESH_SECRET to
  * /api/internal/revalidate; INTERNAL_API_SECRET is also the Go backend's

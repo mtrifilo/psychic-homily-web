@@ -14,8 +14,8 @@ Sentry.init({
   // Debug mode off - too verbose
   debug: false,
 
-  // The same scrub as the Node runtime, so an edge event that carries request
-  // headers is held to the same list.
+  // Transactions carry request headers as well as errors, and beforeSend
+  // sees errors only.
   beforeSend: scrubSecretHeaders,
   beforeSendTransaction: scrubSecretHeaders,
 })
