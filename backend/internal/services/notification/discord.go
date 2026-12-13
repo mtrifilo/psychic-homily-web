@@ -120,8 +120,8 @@ type DiscordService struct {
 	// mu guards everything below it.
 	mu   sync.Mutex
 	held heldShows
-	// burst numbers the held burst; a burst timer acts only on its own.
-	burst uint64
+	// burstSeq numbers the held burst; a burst timer acts only on its own.
+	burstSeq uint64
 	// sender is nil until the first notice is offered.
 	sender      *senderHandle
 	closed      bool
@@ -141,7 +141,7 @@ func NewDiscordService(cfg *config.Config) *DiscordService {
 		enabled:     cfg.Discord.Enabled,
 		frontendURL: cfg.Email.FrontendURL, // Reuse frontend URL from email config
 		httpClient: &http.Client{
-			Timeout: 10 * time.Second,
+			Timeout: webhookAttemptTimeout,
 			// A redirect is answered, not followed: following one would send
 			// the webhook URL, secret token and all, to the redirect's host
 			// in the Referer header.
@@ -225,12 +225,12 @@ func (s *DiscordService) NotifyNewShow(show *contracts.ShowResponse, submitterEm
 }
 
 // showSummaryLine is one show's line in a burst summary. Control characters
-// become spaces, so a name cannot start a line of its own, and the line is at
-// most showSummaryLineMaxRunes runes, the ellipsis truncateRunes appends
-// included.
+// and the Unicode line and paragraph separators become spaces, so a name
+// cannot start a line of its own, and the line is at most
+// showSummaryLineMaxRunes runes, the ellipsis truncateRunes appends included.
 func showSummaryLine(artists, venues, when string) string {
 	line := strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp) {
 			return ' '
 		}
 		return r

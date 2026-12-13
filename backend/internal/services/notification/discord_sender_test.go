@@ -190,8 +190,8 @@ func newDiscordHarness(t *testing.T, reply func(n int) fakeReply) *discordHarnes
 	t.Helper()
 	h := &discordHarness{
 		clock:    newFakeClock(),
-		payloads: make(chan []byte, 500),
-		outcomes: make(chan noticeOutcome, 500),
+		payloads: make(chan []byte, 5*sendQueueCap),
+		outcomes: make(chan noticeOutcome, 5*sendQueueCap),
 		events:   &eventLog{},
 		logs:     &lockedBuffer{},
 	}
@@ -291,11 +291,11 @@ func TestNewShowBurst_120ShowsPostOneSummaryListingTen(t *testing.T) {
 		h.svc.NotifyNewShow(approvedShow(uint(i), fmt.Sprintf("Band %d", i)), "")
 	}
 	h.clock.Advance(showBurstQuietWindow - time.Second)
-	assertNoPayloadYet(t, h)
+	assertStillHeld(t, h, 120)
 
 	h.clock.Advance(time.Second)
 	o := h.nextOutcome(t)
-	assert.Equal(t, noticeOutcome{kind: kindNewShows, outcome: outcomeDelivered, status: 204, attempts: 1, shows: 120}, o)
+	assert.Equal(t, noticeOutcome{kind: kindShowSummary, outcome: outcomeDelivered, status: 204, attempts: 1, shows: 120}, o)
 
 	payload := parseWebhookPayload(t, waitForPayload(t, h.payloads))
 	require.Len(t, payload.Embeds, 1)
@@ -309,18 +309,16 @@ func TestNewShowBurst_120ShowsPostOneSummaryListingTen(t *testing.T) {
 	h.assertQuiet(t)
 }
 
-// assertNoPayloadYet asserts nothing has reached the fake Discord and no
-// notice has ended. A post that is merely late would still show up in the
-// exact outcome the caller reads next, which is the proof that nothing went
-// out early.
-func assertNoPayloadYet(t *testing.T, h *discordHarness) {
+// assertStillHeld asserts the burst of n shows is still held and nothing has
+// been offered to the sender. A flush happens inside the clock's Advance,
+// before it returns, while the post that follows is asynchronous; so held
+// state, not the fake Discord, is what shows a flush came early.
+func assertStillHeld(t *testing.T, h *discordHarness, n int) {
 	t.Helper()
-	assert.Zero(t, h.requests.Load(), "nothing was posted yet")
-	select {
-	case o := <-h.outcomes:
-		t.Fatalf("unexpected outcome before the burst was due: %+v", o)
-	default:
-	}
+	h.svc.mu.Lock()
+	defer h.svc.mu.Unlock()
+	assert.Equal(t, n, h.svc.held.count, "the burst is still held")
+	assert.Nil(t, h.svc.sender, "nothing was offered to the sender")
 }
 
 // A pending show during a burst posts by itself without waiting for the
@@ -413,10 +411,10 @@ func TestNewShowBurst_QuietWindowRestartsOnEachShow(t *testing.T) {
 	h.svc.NotifyNewShow(approvedShow(1, "A"), "")
 	h.clock.Advance(50 * time.Second)
 	h.svc.NotifyNewShow(approvedShow(2, "B"), "")
-	h.clock.Advance(50 * time.Second)
-	assertNoPayloadYet(t, h)
+	h.clock.Advance(showBurstQuietWindow - time.Second)
+	assertStillHeld(t, h, 2)
 
-	h.clock.Advance(10 * time.Second)
+	h.clock.Advance(time.Second)
 	o := h.nextOutcome(t)
 	assert.Equal(t, 2, o.shows)
 	assert.Equal(t, "2 new shows", parseWebhookPayload(t, waitForPayload(t, h.payloads)).Embeds[0].Title)
@@ -435,7 +433,7 @@ func TestNewShowBurst_PostedNoLaterThanMaxHold(t *testing.T) {
 		h.clock.Advance(every)
 		elapsed += every
 		if elapsed < showBurstMaxHold {
-			assertNoPayloadYet(t, h)
+			assertStillHeld(t, h, shows)
 		}
 	}
 
@@ -470,8 +468,8 @@ func TestNewShowBurst_SummaryStaysInsideEmbedLimits(t *testing.T) {
 
 // A name cannot break a summary line in two.
 func TestShowSummaryLine_ControlCharactersBecomeSpaces(t *testing.T) {
-	line := showSummaryLine("Band\n**Fake line**\r", "Valley\tBar", "Jul 14, 2026 8:00 PM")
-	assert.Equal(t, "Band **Fake line**  at Valley Bar, Jul 14, 2026 8:00 PM", line)
+	line := showSummaryLine("Band\n**Fake line**\r", "Valley\tBar Two ", "Jul 14, 2026 8:00 PM")
+	assert.Equal(t, "Band **Fake line**  at Valley Bar Two , Jul 14, 2026 8:00 PM", line)
 }
 
 // =============================================================================
@@ -516,24 +514,44 @@ func TestRateLimit_ThreeFailuresReportOnce(t *testing.T) {
 	assert.Equal(t, int32(3), h.requests.Load())
 }
 
-// A 429 naming a wait longer than maxRateLimitWait ends the notice at once
-// instead of retrying, and the next notice still waits the whole named time.
-func TestRateLimit_WaitPastTheBoundIsNotRetried(t *testing.T) {
+// A Retry-After header naming Discord's own documented example wait is
+// honoured whole, and the retry is delivered without a Sentry event.
+func TestRateLimit_HeaderWaitIsHonouredWhole(t *testing.T) {
 	h := newDiscordHarness(t, func(n int) fakeReply {
 		if n == 1 {
-			return rateLimited("64.5")
+			return fakeReply{status: http.StatusTooManyRequests, header: map[string]string{"Retry-After": "65"},
+				body: `{"retry_after": 64.57}`}
 		}
 		return noContent(n)
 	})
 
 	h.svc.NotifyShowApproved(approvedShow(1, "Band"))
-	assert.Equal(t, noticeOutcome{kind: kindShowApproved, outcome: outcomeFailed, status: 429, attempts: 1}, h.nextOutcome(t))
-	require.Len(t, h.events.all(), 1)
+	assert.Equal(t, 65*time.Second, h.clock.waitSleeping(t))
+	h.clock.Advance(65 * time.Second)
+
+	assert.Equal(t, noticeOutcome{kind: kindShowApproved, outcome: outcomeDelivered, status: 204, attempts: 2}, h.nextOutcome(t))
+	assert.Empty(t, h.events.all())
+}
+
+// A named wait past maxRateLimitPause pauses the sender only that long, and
+// the outcome line and Sentry event say what was named.
+func TestRateLimit_LongWaitIsCappedAndLogged(t *testing.T) {
+	h := newDiscordHarness(t, func(int) fakeReply { return rateLimited("1500") })
+
+	h.svc.NotifyShowApproved(approvedShow(1, "Band"))
+	for i := 0; i < maxSendAttempts-1; i++ {
+		assert.Equal(t, maxRateLimitPause, h.clock.waitSleeping(t))
+		h.clock.Advance(maxRateLimitPause)
+	}
+
+	assert.Equal(t, noticeOutcome{kind: kindShowApproved, outcome: outcomeFailed, status: 429, attempts: 3}, h.nextOutcome(t))
+	assert.Contains(t, h.logs.String(), `"named_wait":"retry_after=1500s"`)
+	events := h.events.all()
+	require.Len(t, events, 1)
+	assert.Equal(t, "retry_after=1500s", events[0].Extra["named_wait"])
 
 	h.svc.NotifyShowApproved(approvedShow(2, "Band"))
-	assert.Equal(t, 64500*time.Millisecond, h.clock.waitSleeping(t))
-	h.clock.Advance(64500 * time.Millisecond)
-	assert.Equal(t, outcomeDelivered, h.nextOutcome(t).outcome)
+	assert.Equal(t, maxRateLimitPause, h.clock.waitSleeping(t), "the next notice waits no longer either")
 }
 
 // A 429 whose wait the shutdown deadline cuts short is abandoned, not
@@ -548,7 +566,7 @@ func TestRateLimit_CancelledWhileWaitingIsAbandoned(t *testing.T) {
 	err := h.svc.Shutdown(ctx)
 
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "1 notices (0 new shows) abandoned")
+	assert.Contains(t, err.Error(), "discord shutdown: 1 notices (0 new shows) not confirmed sent")
 	assert.Equal(t, noticeOutcome{kind: kindShowApproved, outcome: outcomeAbandoned, status: 429, attempts: 1}, h.nextOutcome(t))
 	assert.Empty(t, h.events.all())
 }
@@ -574,22 +592,26 @@ func TestRateLimit_EmptyBucketPacesTheNextPost(t *testing.T) {
 
 func TestRateLimitWait_ReadsTheNamedWait(t *testing.T) {
 	tests := []struct {
-		name   string
-		header http.Header
-		body   string
-		want   time.Duration
+		name      string
+		header    http.Header
+		body      string
+		want      time.Duration
+		wantNamed string
 	}{
-		{"Retry-After header wins", http.Header{"Retry-After": {"9"}}, `{"retry_after": 1.25}`, 9 * time.Second},
-		{"Retry-After header", http.Header{"Retry-After": {"3"}}, `not json`, 3 * time.Second},
-		{"reset-after header", http.Header{"X-Ratelimit-Reset-After": {"0.75"}}, ``, 750 * time.Millisecond},
-		{"body retry_after", http.Header{}, `{"retry_after": 1.25}`, 1250 * time.Millisecond},
-		{"nothing named", http.Header{}, `{}`, rateLimitFallbackWait},
-		{"negative ignored", http.Header{"Retry-After": {"-1"}}, `{"retry_after": 2}`, 2 * time.Second},
-		{"huge clamped", http.Header{}, `{"retry_after": 1e300}`, maxNamedWait},
+		{"Retry-After header wins", http.Header{"Retry-After": {"9"}}, `{"retry_after": 1.25}`, 9 * time.Second, "Retry-After=9s"},
+		{"Retry-After header", http.Header{"Retry-After": {"3"}}, `not json`, 3 * time.Second, "Retry-After=3s"},
+		{"reset-after header", http.Header{"X-Ratelimit-Reset-After": {"0.75"}}, ``, 750 * time.Millisecond, "X-RateLimit-Reset-After=0.75s"},
+		{"body retry_after", http.Header{}, `{"retry_after": 1.25}`, 1250 * time.Millisecond, "retry_after=1.25s"},
+		{"nothing named", http.Header{}, `{}`, rateLimitFallbackWait, "none"},
+		{"negative ignored", http.Header{"Retry-After": {"-1"}}, `{"retry_after": 2}`, 2 * time.Second, "retry_after=2s"},
+		{"NaN ignored", http.Header{"Retry-After": {"NaN"}}, `{}`, rateLimitFallbackWait, "none"},
+		{"huge clamped", http.Header{}, `{"retry_after": 1e300}`, maxRateLimitPause, "retry_after=1e+300s"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, rateLimitWait(tt.header, []byte(tt.body)))
+			got, named := rateLimitWait(tt.header, []byte(tt.body))
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.wantNamed, named)
 		})
 	}
 }
@@ -652,8 +674,12 @@ func TestSendQueue_FullQueueDropsAndReportsOncePerEpisode(t *testing.T) {
 	for i := 0; i < sendQueueCap+1; i++ {
 		assert.Equal(t, outcomeDelivered, h.nextOutcome(t).outcome)
 	}
+	for i := 0; i < sendQueueCap; i++ {
+		waitForPayload(t, h.payloads) // the rest of the first episode's posts
+	}
 
-	// The sender found the queue empty, so the next overflow is a new episode.
+	// The sender took the last notice and left the queue empty before sending
+	// it, so the next overflow is a new episode.
 	overflow(1000, 2)
 	assert.Len(t, h.events.all(), 2, "a second episode is reported once more")
 	open(sendQueueCap + 2)
@@ -733,12 +759,62 @@ func TestShutdown_ReturnsAtItsDeadline(t *testing.T) {
 	err := h.svc.Shutdown(ctx)
 
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "3 notices (3 new shows) abandoned")
+	assert.Contains(t, err.Error(), "discord shutdown: 3 notices (3 new shows) not confirmed sent")
 	assert.Equal(t, outcomeAbandoned, h.nextOutcome(t).outcome, "the post in flight is cancelled")
 	assert.Equal(t, outcomeAbandoned, h.nextOutcome(t).outcome, "the queued one is not sent")
 	o := h.nextOutcome(t)
 	assert.Equal(t, outcomeAbandoned, o.outcome, "the held burst is not sent")
 	assert.Equal(t, 3, o.shows)
+}
+
+// A panic inside a critical section is contained and leaves the service's
+// mutex free, so later notices are not blocked behind it.
+func TestLocked_PanicReleasesTheMutex(t *testing.T) {
+	h := newDiscordHarness(t, noContent)
+
+	returned := runContained("test_panic", func() {
+		h.svc.locked(func() *noticeDrop { panic("boom") })
+	})
+
+	assert.False(t, returned)
+	require.True(t, h.svc.mu.TryLock(), "the mutex is free after the panic")
+	h.svc.mu.Unlock()
+	h.svc.NotifyNewUser(&authm.User{ID: 1})
+	assert.Equal(t, outcomeDelivered, h.nextOutcome(t).outcome)
+}
+
+// The production client answers a redirect instead of following it, so the
+// webhook URL never travels to another host in a Referer header.
+func TestNewDiscordService_DoesNotFollowRedirects(t *testing.T) {
+	var followed atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/elsewhere" {
+			followed.Add(1)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		http.Redirect(w, r, "/elsewhere", http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(server.Close)
+	cfg := &config.Config{}
+	cfg.Discord.Enabled = true
+	cfg.Discord.WebhookURL = server.URL + "/api/webhooks/123/SECRET-TOKEN"
+	svc := NewDiscordService(cfg)
+	outcomes := make(chan noticeOutcome, 1)
+	svc.observe = func(o noticeOutcome) { outcomes <- o }
+	svc.newHub = func() *sentry.Hub { return sentry.NewHub(nil, sentry.NewScope()) }
+	svc.logger = slog.New(slog.NewJSONHandler(&lockedBuffer{}, nil))
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), testGuard)
+		defer cancel()
+		_ = svc.Shutdown(ctx)
+	})
+
+	svc.NotifyNewUser(&authm.User{ID: 1})
+
+	o := recvWithin(t, outcomes, "the outcome")
+	assert.Equal(t, noticeOutcome{kind: kindNewUser, outcome: outcomeFailed, status: http.StatusTemporaryRedirect, attempts: 1}, o)
+	assert.Zero(t, followed.Load(), "the redirect was not followed")
 }
 
 // A panic while sending is contained, its outcome line carries what was sent
