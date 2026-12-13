@@ -24,9 +24,10 @@ type formerSlugFamily struct {
 	table string
 	// servedWhere, when set, is the predicate a row of table must meet for
 	// its page to be served to the public, with servedArg bound to it. The
-	// existence probe (Exists) and the former slug lookup both read it from
-	// here. It names its columns unqualified, so it may name only columns
-	// entity_former_slugs does not have (never created_at or entity_id).
+	// former slug lookup reads it from here for every family; the existence
+	// probe (Exists) reads it from here for shows. It names its columns
+	// unqualified, so it may name only columns entity_former_slugs does not
+	// have (never created_at or entity_id).
 	servedWhere string
 	servedArg   any
 }
@@ -44,14 +45,16 @@ var formerSlugFamilies = map[polymorphicEntityType]formerSlugFamily{
 }
 
 // formerSlugEntityByPrefix maps the existence probe's {entity_type} path value
-// to the family it names. Every family's path value is its table's name.
-var formerSlugEntityByPrefix = func() map[string]polymorphicEntityType {
-	byPrefix := make(map[string]polymorphicEntityType, len(formerSlugFamilies))
-	for entity, family := range formerSlugFamilies {
-		byPrefix[family.table] = entity
-	}
-	return byPrefix
-}()
+// to the family it names. It is a literal so TestFamiliesMatchTheSchema can
+// hold it to formerSlugFamilies.
+var formerSlugEntityByPrefix = map[string]polymorphicEntityType{
+	"shows":     entityTypeShow,
+	"venues":    entityTypeVenue,
+	"artists":   entityTypeArtist,
+	"releases":  entityTypeRelease,
+	"labels":    entityTypeLabel,
+	"festivals": entityTypeFestival,
+}
 
 // upsertFormerSlugTail ends every write of an entity_former_slugs row from Go:
 // a slug already recorded follows its latest owner. The table's trigger
@@ -120,10 +123,11 @@ func (s *VenueService) VenueForFormerSlug(slug string) (venueID uint, currentSlu
 
 // recordMergedAwaySlug points the losing entity's slug at the winner. It runs
 // inside the merge's transaction, before the loser is deleted. A loser with no
-// slug records nothing. Every merge calls it: MergeVenues, MergeArtists and
-// MergeDuplicateShow; the venue merge's set-based duplicate show delete
-// records through moveDuplicateShowSlugs instead. It refuses a family that is
-// not mergeable(), which has no merge to call it.
+// slug records nothing. Every merge of a family that keeps former slugs calls
+// it: MergeVenues, MergeArtists and MergeDuplicateShow; the venue merge's
+// set-based duplicate show delete records through moveDuplicateShowSlugs
+// instead. It refuses a family that is not mergeable(), which has no merge to
+// call it.
 func recordMergedAwaySlug(tx *gorm.DB, entity polymorphicEntityType, winnerID, loserID uint) error {
 	family, ok := formerSlugFamilies[entity]
 	if !ok {

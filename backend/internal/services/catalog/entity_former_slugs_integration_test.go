@@ -221,9 +221,11 @@ func (s *EntityFormerSlugsSuite) served(prefix, segment string) (live bool, curr
 	return false, current
 }
 
-// entityTypeOf is the entity_type value the family at a probe prefix records.
-func entityTypeOf(prefix string) string {
-	return string(formerSlugEntityByPrefix[prefix])
+// entityTypeOfPrefix is the entity_type value the family at a probe prefix
+// records, written out so the tests do not read the code they check.
+var entityTypeOfPrefix = map[string]string{
+	"shows": "show", "venues": "venue", "artists": "artist",
+	"releases": "release", "labels": "label", "festivals": "festival",
 }
 
 // ──────────────────────────────────────────────
@@ -237,7 +239,7 @@ func (s *EntityFormerSlugsSuite) TestSlugChangeIsRecordedAndResolves() {
 			id := f.create(oldSlug)
 			s.setSlug(f.table, id, newSlug)
 
-			s.Equal(id, s.formerRow(entityTypeOf(f.prefix), oldSlug))
+			s.Equal(id, s.formerRow(entityTypeOfPrefix[f.prefix], oldSlug))
 			live, current := s.served(f.prefix, oldSlug)
 			s.False(live, "the old slug is no longer live")
 			s.Equal(newSlug, current)
@@ -272,7 +274,7 @@ func (s *EntityFormerSlugsSuite) TestChangingBackRemovesTheRow() {
 			s.setSlug(f.table, id, b)
 			s.setSlug(f.table, id, a)
 
-			s.Zero(s.formerRow(entityTypeOf(f.prefix), a), "the live entity owns its slug again")
+			s.Zero(s.formerRow(entityTypeOfPrefix[f.prefix], a), "the live entity owns its slug again")
 			live, _ := s.served(f.prefix, a)
 			s.True(live)
 			_, current := s.served(f.prefix, b)
@@ -287,7 +289,7 @@ func (s *EntityFormerSlugsSuite) TestChangingBackRemovesTheRow() {
 func (s *EntityFormerSlugsSuite) TestOnlyAChangeToANonEmptySlugIsRecorded() {
 	for _, f := range s.families() {
 		s.Run(f.prefix, func() {
-			entityType := entityTypeOf(f.prefix)
+			entityType := entityTypeOfPrefix[f.prefix]
 			a, b := s.slug("a"), s.slug("b")
 			id := f.create(a)
 			s.setSlug(f.table, id, a)
@@ -314,7 +316,7 @@ func (s *EntityFormerSlugsSuite) TestOnlyAChangeToANonEmptySlugIsRecorded() {
 func (s *EntityFormerSlugsSuite) TestAFreedSlugTakenByANewEntityBelongsToIt() {
 	for _, f := range s.families() {
 		s.Run(f.prefix, func() {
-			entityType := entityTypeOf(f.prefix)
+			entityType := entityTypeOfPrefix[f.prefix]
 			a, b := s.slug("a"), s.slug("b")
 			first := f.create(a)
 			s.setSlug(f.table, first, b)
@@ -664,7 +666,7 @@ func (s *EntityFormerSlugsSuite) TestSlugTriggersCoexistWithPageRefreshFacts() {
 		{"labels", func(slug string) uint { return s.createLabel(slug).ID }},
 	} {
 		s.Run(tc.table, func() {
-			entityType := entityTypeOf(tc.table)
+			entityType := entityTypeOfPrefix[tc.table]
 			oldSlug, newSlug := s.slug("old"), s.slug("new")
 			id := tc.create(oldSlug)
 			s.setSlug(tc.table, id, newSlug)
@@ -717,7 +719,7 @@ func (s *EntityFormerSlugsSuite) TestFamiliesMatchTheSchema() {
 func (s *EntityFormerSlugsSuite) TestDeletedEntitiesLoseTheirFormerSlugs() {
 	for _, f := range s.families() {
 		s.Run(f.prefix, func() {
-			entityType := entityTypeOf(f.prefix)
+			entityType := entityTypeOfPrefix[f.prefix]
 			former := s.slug("old")
 			id := f.create(former)
 			s.setSlug(f.table, id, s.slug("new"))
