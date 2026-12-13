@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { PrimaryNav } from './PrimaryNav'
+import { PRIMARY_NAV_DISPLAY, displayUtilities } from '@/test/layoutContracts'
 
 let mockPathname = '/'
 vi.mock('next/navigation', () => ({
@@ -29,6 +30,14 @@ describe('PrimaryNav', () => {
     vi.clearAllMocks()
     mockPathname = '/'
     mockAuth.mockReturnValue({ isAuthenticated: false })
+  })
+
+  // The layout switch is CSS only, and jsdom loads none, so the classes are
+  // the contract: hidden by default, displayed from `xl` in the top bar layout.
+  it('displays only from xl and only in the top bar layout', () => {
+    render(<PrimaryNav />)
+    const nav = screen.getByRole('navigation', { name: 'Primary' })
+    expect(displayUtilities(nav)).toEqual(PRIMARY_NAV_DISPLAY)
   })
 
   it('renders the explicit primary destinations with correct hrefs', () => {

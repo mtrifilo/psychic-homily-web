@@ -298,6 +298,41 @@ describe('concurrent writes', () => {
     return pending
   }
 
+  // The row a viewer clicked has to change while the request is still out. An
+  // echo that resolves at once cannot tell a write made before the request
+  // from one made when it answers; a request held open can.
+  it.each([
+    { what: 'a document', stored: null, written: CUSTOM },
+    { what: 'a reset', stored: CUSTOM, written: null },
+  ])(
+    'writes $what into the profile cache before the request answers',
+    async ({ stored, written }) => {
+      const pending = deferredApi()
+      const queryClient = createClient()
+      queryClient.setQueryData(queryKeys.auth.profile, profilePayload(stored))
+
+      const { result } = renderHook(() => useWriteHomeLayout(), {
+        wrapper: createWrapperWithClient(queryClient),
+      })
+
+      act(() => result.current.mutate(written))
+      await waitFor(() => expect(pending).toHaveLength(1))
+
+      const cached = queryClient.getQueryData(
+        queryKeys.auth.profile
+      ) as ReturnType<typeof profilePayload>
+      expect(cached.user.preferences.home_layout).toEqual(written)
+
+      await act(async () => {
+        pending[0].resolve({
+          success: true,
+          message: 'ok',
+          ...(written ? { home_layout: written } : {}),
+        })
+      })
+    }
+  )
+
   // Moving a section three slots is three clicks, so two writes in flight is
   // the ordinary path. Only the LAST ISSUED write may touch the cache when it
   // settles; otherwise a slow response from an earlier click reverts a gesture

@@ -9,7 +9,7 @@ import path from 'node:path'
  * - app/layout.tsx is the only layout that renders the document (`<html>`),
  *   so every route renders inside it;
  * - it renders `{children}` inside AppShell;
- * - AppShell renders the BottomTabBar (AppShell.test.tsx pins both nav modes);
+ * - AppShell renders the BottomTabBar for every visitor (AppShell.test.tsx);
  * - the sheet renders the rows for every viewer on any pathname
  *   (BottomTabBar.test.tsx).
  * This file checks the first two over the source tree. `global-error.tsx` is

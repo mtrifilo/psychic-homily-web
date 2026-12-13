@@ -47,9 +47,9 @@ const glitchFilter = (
 // are each elaborated by their own follow-up tickets (Radio became a plain
 // /radio link in PSY-1057); this file just assembles the seams.
 //
-// `variant` (PSY-1116): in side-nav mode the global nav lives in the left
-// Sidebar, so the top bar drops its PrimaryNav and becomes a slim brand +
-// search + theme + account bar. 'full' (default) is the top-nav-mode chrome.
+// The bar's markup is the same in both nav layouts. In side mode the global nav
+// lives in the rail, and PrimaryNav hides itself by CSS (see PrimaryNav), which
+// leaves a slim brand + search + theme + account bar.
 //
 // The signed-in Home tab's masthead: below `sm`, where the bar has no text
 // wordmark, on `/` for a viewer settled as signed in, the dot-field wordmark
@@ -59,7 +59,7 @@ const glitchFilter = (
 // settled auth signal as BottomTabBar, which AuthHydrator seeds before the
 // shell renders, so the server HTML already carries the right brand and
 // hydration does not swap it.
-export function TopBar({ variant = 'full' }: { variant?: 'full' | 'slim' } = {}) {
+export function TopBar() {
   const { toggle: toggleTheme } = useThemeToggle()
   const pathname = usePathname()
   const { user, authStatus } = useAuthContext()
@@ -125,7 +125,7 @@ export function TopBar({ variant = 'full' }: { variant?: 'full' | 'slim' } = {})
               Psychic Homily
             </span>
           </ChromeLink>
-          {variant === 'full' && <PrimaryNav />}
+          <PrimaryNav />
         </div>
 
         {/* Right: search + theme + account.
