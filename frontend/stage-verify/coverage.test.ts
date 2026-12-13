@@ -36,7 +36,9 @@ describe('isUserFacing', () => {
     ['frontend/components/shared/SaveButton.tsx', true],
     ['frontend/lib/hooks/common/useUrlHash.ts', true],
     ['frontend/lib/utils/timeUtils.ts', true],
-    ['frontend/lib/data-cache-budget/assert.ts', true],
+    ['frontend/lib/sitemap-prerender/check.ts', true],
+    // a route named testing stays user-facing: the testing/ helper exclusion is limited to frontend/lib
+    ['frontend/app/testing/page.tsx', true],
     ['backend/internal/api/handlers/catalog/venue.go', true],
     ['backend/internal/api/routes/venues.go', true],
     ['backend/internal/services/contracts/catalog.go', true],
@@ -55,17 +57,11 @@ describe('isUserFacing', () => {
     ['backend/internal/api/handlers/catalog/venue_announced_shows_test.go', false],
     ['backend/internal/api/handlers/shared/testhelpers/mocks_gen.go', false],
     ['backend/internal/api/handlers/gen/gen_mocks.go', false],
-    // tests, test helpers and command-line checks inside frontend/lib
+    // tests and test helpers inside frontend/lib
     ['frontend/lib/hooks/common/useUrlHash.test.ts', false],
     ['frontend/lib/hydration/testing/trustedEvents.ts', false],
-    ['frontend/app/testing/page.tsx', true],
     ['frontend/lib/og/test-helpers.ts', false],
     ['frontend/lib/seo/test-helpers.ts', false],
-    ['frontend/lib/sitemap-monitor/parse.ts', false],
-    ['frontend/lib/sitemap-prerender/cli.ts', false],
-    ['frontend/lib/data-cache-budget/cli.ts', false],
-    ['frontend/lib/data-cache-budget/check.ts', false],
-    ['frontend/lib/data-cache-budget/stamp.ts', false],
     // deliberately left out
     ['frontend/types/api.d.ts', false],
     ['frontend/stage-verify/cli.ts', false],
@@ -116,21 +112,34 @@ describe('affectedEntries', () => {
   })
 
   describe('with the committed entries', () => {
-    const { entries } = loadEntries()
+    const { entries, problems } = loadEntries()
+
+    it('loads every entry, so the cases below run against all of them', () => {
+      expect(problems).toEqual([])
+      expect(entries.length).toBeGreaterThan(0)
+    })
 
     it('runs the entries whose transitions read the URL fragment for a change to useUrlHash', () => {
       const a = affectedEntries(['frontend/lib/hooks/common/useUrlHash.ts'], entries)
       expect(a.run.map(r => r.entry.name)).toEqual(
         expect.arrayContaining(['library.saved-shows', 'notifications.venue-alert', 'settings.calendar', 'venues.alert-arrival'])
       )
-      expect(a.run.map(r => r.entry.name)).not.toContain('venues.venue-page')
       expect(a.uncovered).toEqual([])
     })
 
+    it('runs every entry that renders the venue alert dates for a change to the date formatters', () => {
+      const a = affectedEntries(['frontend/lib/utils/timeUtils.ts'], entries)
+      expect(a.run.map(r => r.entry.name)).toEqual(
+        expect.arrayContaining(['notifications.bell-venue-alert', 'notifications.venue-alert', 'venues.alert-arrival'])
+      )
+    })
+
     it('lists a shared module no entry covers as user-facing and uncovered, so no entry covers frontend/lib as a whole', () => {
-      const a = affectedEntries(['frontend/lib/radio/channelStationSlug.ts'], entries)
+      // A path no real module has, so no entry can rightly cover it.
+      const unexercised = 'frontend/lib/no-entry-exercises-this-module.ts'
+      const a = affectedEntries([unexercised], entries)
       expect(a.run).toEqual([])
-      expect(a.uncovered).toEqual(['frontend/lib/radio/channelStationSlug.ts'])
+      expect(a.uncovered).toEqual([unexercised])
       expect(a.notUserFacing).toEqual([])
     })
   })

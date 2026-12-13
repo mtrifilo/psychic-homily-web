@@ -93,8 +93,6 @@ export const USER_FACING: UserFacingRule = {
     { glob: '**/*Fixtures.{ts,tsx}', why: 'test fixtures' },
     { glob: '**/{mocks_gen,gen_mocks}.go', why: 'generated mocks' },
     { glob: '**/*.stories.{ts,tsx}', why: 'stories' },
-    { glob: 'frontend/lib/sitemap-{monitor,prerender}/**', why: 'command-line checks run by the build or by hand; no page imports them' },
-    { glob: 'frontend/lib/data-cache-budget/{check,cli,stamp}.ts', why: 'the build\'s data cache budget check; no page imports them' },
   ],
   leftOut: [
     { paths: 'frontend/types/api.d.ts', why: 'generated from the backend\'s API; the handler and contract paths of the same change already count, and counting it too would list it as uncovered on every such pull request' },

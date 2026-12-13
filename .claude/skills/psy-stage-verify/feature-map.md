@@ -135,7 +135,7 @@ Notes: Never click [ Add to calendar ]: opening the panel makes the account's pr
 - `expect count of within(within(role=dialog) role=listitem has(role=link name="PSY Stage Test Venue {seed.instance}")) role=link name~/PSY Stage Test Show \(venue-alert {seed.instance}\)/ >= 6`
 - `screenshot row-expanded`
 
-**Covers** `frontend/features/notifications/components/NotificationBell.tsx`, `frontend/features/notifications/components/NotificationList.tsx`, `frontend/features/notifications/types.ts`, `frontend/components/layout/nav/UserMenu.tsx`, `frontend/lib/hydration/clickReplay.ts`, `backend/internal/api/handlers/notification/**`, `backend/internal/services/contracts/notification*.go`, `backend/internal/services/notification/filter_service.go`, `backend/internal/services/notification/venue_follow_notify.go`
+**Covers** `frontend/features/notifications/components/NotificationBell.tsx`, `frontend/features/notifications/components/NotificationList.tsx`, `frontend/features/notifications/types.ts`, `frontend/components/layout/nav/UserMenu.tsx`, `frontend/lib/hydration/clickReplay.ts`, `frontend/lib/utils/timeUtils.ts`, `backend/internal/api/handlers/notification/**`, `backend/internal/services/contracts/notification*.go`, `backend/internal/services/notification/filter_service.go`, `backend/internal/services/notification/venue_follow_notify.go`
 
 Notes: The bell is hidden below the sm breakpoint, so the entry runs at 1440 only (the phone reaches the inbox through the Account tab). Opening the bell and the [Show all N] control mark nothing read; the venue and show links in the row do, so the entry never follows them. Needs an alert with more than five upcoming shows (the default seed has eleven).
 
@@ -187,7 +187,7 @@ Notes: The bell is hidden below the sm breakpoint, so the entry runs at 1440 onl
 12. `expect aria-expanded of within(css="li[tabindex='-1']") role=button name~/^\[Show / = "false"`
 13. `screenshot back-keeps-collapsed`
 
-**Covers** `frontend/app/page.tsx`, `frontend/app/notifications/**`, `frontend/features/home/components/LibraryUpdates.tsx`, `frontend/features/notifications/**`, `frontend/lib/hooks/common/useUrlHash.ts`, `backend/internal/api/handlers/notification/**`, `backend/internal/services/contracts/notification*.go`, `backend/internal/services/notification/filter_service.go`, `backend/internal/services/notification/venue_follow_notify.go`
+**Covers** `frontend/app/page.tsx`, `frontend/app/notifications/**`, `frontend/features/home/components/LibraryUpdates.tsx`, `frontend/features/notifications/**`, `frontend/lib/hooks/common/useAuthRouteGuard.ts`, `frontend/lib/hooks/common/useUrlHash.ts`, `frontend/lib/utils/timeUtils.ts`, `backend/internal/api/handlers/notification/**`, `backend/internal/services/contracts/notification*.go`, `backend/internal/services/notification/filter_service.go`, `backend/internal/services/notification/venue_follow_notify.go`
 
 Notes: Needs an alert with more than five shows, so its row has the [Show ...] control. The arrival row is the one the inbox gives tabindex -1. The first transition runs at 1440; the second at 390, where one alert already makes the inbox taller than the window, so the scroll check has a position to keep (a saved scrollY of 0 fails the check), and it leaves through the phone tab bar.
 
@@ -276,7 +276,7 @@ Notes: The page shows the account's address; the driver masks it in every screen
 2. `expect url path=/auth`
 3. `expect visible text="Sign in to your account"`
 
-**Covers** `frontend/features/collections/components/saved-shows-calendar/SettingsCalendar*.tsx`, `frontend/features/collections/components/saved-shows-calendar/settingsCalendarCopy.ts`, `frontend/features/collections/components/saved-shows-calendar/useSettingsCalendar.ts`, `frontend/features/auth/components/settings/**`, `frontend/features/settings/**`, `frontend/app/settings/page.tsx`, `frontend/app/profile/**`, `frontend/lib/hooks/common/useAuthRouteGuard.ts`, `frontend/lib/hooks/common/useHydrated.ts`, `frontend/lib/hooks/common/useUrlHash.ts`, `backend/internal/api/handlers/engagement/calendar.go`, `backend/internal/api/handlers/engagement/saved_shows_calendar.go`, `backend/internal/api/routes/calendar.go`
+**Covers** `frontend/features/collections/components/saved-shows-calendar/SettingsCalendar*.tsx`, `frontend/features/collections/components/saved-shows-calendar/settingsCalendarCopy.ts`, `frontend/features/collections/components/saved-shows-calendar/useSettingsCalendar.ts`, `frontend/features/collections/lib/calendarDevice.ts`, `frontend/features/auth/components/settings/**`, `frontend/features/settings/**`, `frontend/app/settings/page.tsx`, `frontend/app/profile/**`, `frontend/lib/hooks/common/useAuthRouteGuard.ts`, `frontend/lib/hooks/common/useHydrated.ts`, `frontend/lib/hooks/common/useUrlHash.ts`, `backend/internal/api/handlers/engagement/calendar.go`, `backend/internal/api/handlers/engagement/saved_shows_calendar.go`, `backend/internal/api/routes/calendar.go`
 
 Notes: Checks the card of an account with no calendar link, which is the stage test user's. Never click Add to calendar, New link or Turn off: each writes, and with a link the card shows its addresses, credentials in a screenshot. If the test user ever has a link, this entry fails at the no-calendar line; read the screenshots before publishing anything.
 
@@ -387,8 +387,6 @@ A pull request is user-facing, and gets a stage check after it merges, when it c
 | `**/*Fixtures.{ts,tsx}` | test fixtures |
 | `**/{mocks_gen,gen_mocks}.go` | generated mocks |
 | `**/*.stories.{ts,tsx}` | stories |
-| `frontend/lib/sitemap-{monitor,prerender}/**` | command-line checks run by the build or by hand; no page imports them |
-| `frontend/lib/data-cache-budget/{check,cli,stamp}.ts` | the build's data cache budget check; no page imports them |
 
 Deliberately not counted:
 

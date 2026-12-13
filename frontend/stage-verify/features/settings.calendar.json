@@ -7,6 +7,7 @@
     "frontend/features/collections/components/saved-shows-calendar/SettingsCalendar*.tsx",
     "frontend/features/collections/components/saved-shows-calendar/settingsCalendarCopy.ts",
     "frontend/features/collections/components/saved-shows-calendar/useSettingsCalendar.ts",
+    "frontend/features/collections/lib/calendarDevice.ts",
     "frontend/features/auth/components/settings/**",
     "frontend/features/settings/**",
     "frontend/app/settings/page.tsx",
