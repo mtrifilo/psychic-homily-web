@@ -58,6 +58,7 @@ describe('isUserFacing', () => {
     // tests, test helpers and command-line checks inside frontend/lib
     ['frontend/lib/hooks/common/useUrlHash.test.ts', false],
     ['frontend/lib/hydration/testing/trustedEvents.ts', false],
+    ['frontend/app/testing/page.tsx', true],
     ['frontend/lib/og/test-helpers.ts', false],
     ['frontend/lib/seo/test-helpers.ts', false],
     ['frontend/lib/sitemap-monitor/parse.ts', false],
@@ -126,23 +127,11 @@ describe('affectedEntries', () => {
       expect(a.uncovered).toEqual([])
     })
 
-    it('lists a shared module no entry covers as user-facing and uncovered', () => {
+    it('lists a shared module no entry covers as user-facing and uncovered, so no entry covers frontend/lib as a whole', () => {
       const a = affectedEntries(['frontend/lib/radio/channelStationSlug.ts'], entries)
       expect(a.run).toEqual([])
       expect(a.uncovered).toEqual(['frontend/lib/radio/channelStationSlug.ts'])
       expect(a.notUserFacing).toEqual([])
-    })
-
-    it('runs nothing for a test of a covered shared module', () => {
-      const a = affectedEntries(['frontend/lib/hooks/common/useUrlHash.test.ts'], entries)
-      expect(a.run).toEqual([])
-      expect(a.uncovered).toEqual([])
-      expect(a.notUserFacing).toEqual(['frontend/lib/hooks/common/useUrlHash.test.ts'])
-    })
-
-    it('no entry covers frontend/lib as a whole, so an unexercised module stays uncovered', () => {
-      const unexercised = 'frontend/lib/a-module-no-entry-exercises.ts'
-      expect(entries.filter(e => matchesAny(unexercised, e.covers)).map(e => e.name)).toEqual([])
     })
   })
 

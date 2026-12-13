@@ -87,12 +87,13 @@ export const USER_FACING: UserFacingRule = {
   exclude: [
     { glob: '**/*.{test,spec}.{ts,tsx,mts,js,mjs}', why: 'tests' },
     { glob: '**/*_test.go', why: 'tests' },
-    { glob: '**/{__tests__,__mocks__,testhelpers,testdata,testing}/**', why: 'test helpers and data' },
+    { glob: '**/{__tests__,__mocks__,testhelpers,testdata}/**', why: 'test helpers and data' },
+    { glob: 'frontend/lib/**/testing/**', why: 'test helpers' },
     { glob: '**/{*.testutil,*.fixtures,test-helpers}.{ts,tsx}', why: 'test helpers' },
     { glob: '**/*Fixtures.{ts,tsx}', why: 'test fixtures' },
     { glob: '**/{mocks_gen,gen_mocks}.go', why: 'generated mocks' },
     { glob: '**/*.stories.{ts,tsx}', why: 'stories' },
-    { glob: 'frontend/lib/{sitemap-monitor,sitemap-prerender}/**', why: 'command-line checks run by the build or by hand; no page imports them' },
+    { glob: 'frontend/lib/sitemap-{monitor,prerender}/**', why: 'command-line checks run by the build or by hand; no page imports them' },
     { glob: 'frontend/lib/data-cache-budget/{check,cli,stamp}.ts', why: 'the build\'s data cache budget check; no page imports them' },
   ],
   leftOut: [

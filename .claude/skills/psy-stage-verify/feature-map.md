@@ -381,12 +381,13 @@ A pull request is user-facing, and gets a stage check after it merges, when it c
 | --- | --- |
 | `**/*.{test,spec}.{ts,tsx,mts,js,mjs}` | tests |
 | `**/*_test.go` | tests |
-| `**/{__tests__,__mocks__,testhelpers,testdata,testing}/**` | test helpers and data |
+| `**/{__tests__,__mocks__,testhelpers,testdata}/**` | test helpers and data |
+| `frontend/lib/**/testing/**` | test helpers |
 | `**/{*.testutil,*.fixtures,test-helpers}.{ts,tsx}` | test helpers |
 | `**/*Fixtures.{ts,tsx}` | test fixtures |
 | `**/{mocks_gen,gen_mocks}.go` | generated mocks |
 | `**/*.stories.{ts,tsx}` | stories |
-| `frontend/lib/{sitemap-monitor,sitemap-prerender}/**` | command-line checks run by the build or by hand; no page imports them |
+| `frontend/lib/sitemap-{monitor,prerender}/**` | command-line checks run by the build or by hand; no page imports them |
 | `frontend/lib/data-cache-budget/{check,cli,stamp}.ts` | the build's data cache budget check; no page imports them |
 
 Deliberately not counted:
