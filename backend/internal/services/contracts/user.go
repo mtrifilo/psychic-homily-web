@@ -323,13 +323,20 @@ type UserServiceInterface interface {
 	// (OAuthIdentity.EmailAuthoritative), and the account holding it may sign
 	// in and either holds no identity from the provider or has an address it
 	// never verified (authm.User.EmailVerified false).
+	//
+	// It does not report whether it created the account; a caller that
+	// announces new accounts uses FindOrCreateUserFromOAuthIdentity.
 	FindOrCreateUserWithConsent(gothUser goth.User, provider string, consent *OAuthSignupConsent) (*authm.User, error)
 	// FindOrCreateUserFromOAuthIdentity is FindOrCreateUserWithConsent for an
 	// identity already read from a provider, with the same refusals. An
 	// account it creates records consent, its date of birth included. A nil
 	// displayName names the account by the provider's first and last names;
 	// a non-blank one is its display name; a blank one gives it no name.
-	FindOrCreateUserFromOAuthIdentity(identity OAuthIdentity, consent *OAuthSignupConsent, displayName *string) (*authm.User, error)
+	// The bool is true only when this call created the account, and false
+	// when identity was already attached to it. An error after the insert
+	// (reloading the account) returns false with the error, and the account
+	// stays.
+	FindOrCreateUserFromOAuthIdentity(identity OAuthIdentity, consent *OAuthSignupConsent, displayName *string) (*authm.User, bool, error)
 	// LinkOAuthAccountToUser attaches a provider identity to an already
 	// authenticated account, ignoring the provider's address.
 	// sessionsValidAfter is the revocation stamp of the session that

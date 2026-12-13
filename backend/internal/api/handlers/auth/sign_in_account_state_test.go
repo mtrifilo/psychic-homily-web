@@ -202,7 +202,7 @@ func (s *OAuthHandlerIntegrationSuite) TestAppleCallback_AccountState() {
 // session.
 func (s *OAuthHandlerIntegrationSuite) TestPasskeyFinishLogin_AccountState() {
 	webauthnService := newTestWebAuthnService(s.T(), s.deps.DB)
-	h := NewPasskeyHandler(webauthnService, s.jwtService(), s.deps.UserService, &testhelpers.MockEmailService{}, s.cfg)
+	h := NewPasskeyHandler(webauthnService, s.jwtService(), s.deps.UserService, &testhelpers.MockEmailService{}, &testhelpers.MockDiscordService{}, s.cfg)
 
 	for _, state := range signInAccountStates {
 		s.Run(state.name, func() {

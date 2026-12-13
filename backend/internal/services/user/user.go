@@ -204,8 +204,12 @@ func NewUserService(database *gorm.DB) *UserService {
 // and is the authority for it (contracts.OAuthIdentity.EmailAuthoritative),
 // and the account holding it may sign in and either holds no identity from
 // the provider or has an address it never verified.
+//
+// It does not report whether it created the account; a caller that announces
+// new accounts uses FindOrCreateUserFromOAuthIdentity.
 func (s *UserService) FindOrCreateUserWithConsent(gothUser goth.User, provider string, consent *contracts.OAuthSignupConsent) (*authm.User, error) {
-	return s.FindOrCreateUserFromOAuthIdentity(OAuthIdentityFromGoth(gothUser, provider), consent, nil)
+	user, _, err := s.FindOrCreateUserFromOAuthIdentity(OAuthIdentityFromGoth(gothUser, provider), consent, nil)
+	return user, err
 }
 
 // OAuthIdentityFromGoth is what gothUser asserts, as the provider named
@@ -232,10 +236,11 @@ func OAuthIdentityFromGoth(gothUser goth.User, provider string) contracts.OAuthI
 // documents. An account it creates is named by the provider's first and last
 // names when displayName is nil, takes a non-blank displayName as its display
 // name, and has no name at all for a blank one. An account it finds is
-// returned unchanged.
-func (s *UserService) FindOrCreateUserFromOAuthIdentity(identity contracts.OAuthIdentity, consent *contracts.OAuthSignupConsent, displayName *string) (*authm.User, error) {
+// returned unchanged. The bool is true only when this call inserted the
+// account.
+func (s *UserService) FindOrCreateUserFromOAuthIdentity(identity contracts.OAuthIdentity, consent *contracts.OAuthSignupConsent, displayName *string) (*authm.User, bool, error) {
 	if s.db == nil {
-		return nil, fmt.Errorf("database not initialized")
+		return nil, false, fmt.Errorf("database not initialized")
 	}
 	provider := identity.Provider
 
@@ -244,11 +249,11 @@ func (s *UserService) FindOrCreateUserFromOAuthIdentity(identity contracts.OAuth
 	// subject would match any row stored with an empty one and sign in as its
 	// owner, ahead of every check below.
 	if identity.Subject == "" {
-		return nil, fmt.Errorf("oauth provider %q returned no user id", provider)
+		return nil, false, fmt.Errorf("oauth provider %q returned no user id", provider)
 	}
 
 	if err := shared.ValidateProviderEmailClaim(provider, identity.Email); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	// First, try to find existing OAuth account
@@ -262,7 +267,7 @@ func (s *UserService) FindOrCreateUserFromOAuthIdentity(identity contracts.OAuth
 		// OAuth account exists, get the user
 		var user authm.User
 		if err := s.db.Preload("OAuthAccounts").Preload("Preferences").First(&user, oauthAccount.UserID).Error; err != nil {
-			return nil, fmt.Errorf("failed to get user: %w", err)
+			return nil, false, fmt.Errorf("failed to get user: %w", err)
 		}
 		if !user.CanSignIn() {
 			refusal := shared.ClosedAccountRefusal(&user)
@@ -270,13 +275,13 @@ func (s *UserService) FindOrCreateUserFromOAuthIdentity(identity contracts.OAuth
 				"provider", provider,
 				"user_id", user.ID,
 				"code", refusal.Code)
-			return nil, refusal
+			return nil, false, refusal
 		}
-		return &user, nil
+		return &user, false, nil
 	}
 
 	if !errors.Is(result.Error, gorm.ErrRecordNotFound) {
-		return nil, fmt.Errorf("database error: %w", result.Error)
+		return nil, false, fmt.Errorf("database error: %w", result.Error)
 	}
 
 	// OAuth account doesn't exist, check if user exists by email
@@ -306,7 +311,7 @@ func (s *UserService) FindOrCreateUserFromOAuthIdentity(identity contracts.OAuth
 				logger.Default().Warn("oauth_signin_refused_account_recoverable",
 					"provider", provider,
 					"user_id", existingUser.ID)
-				return nil, apperrors.ErrAccountRecoverable()
+				return nil, false, apperrors.ErrAccountRecoverable()
 			}
 			// The proofs can join this identity to the account only when the
 			// provider is the authority for the mailbox, not only a witness
@@ -322,7 +327,7 @@ func (s *UserService) FindOrCreateUserFromOAuthIdentity(identity contracts.OAuth
 				if !existingUser.MailboxProofMayReplaceIdentity() {
 					holds, err := s.accountHoldsProviderIdentity(existingUser.ID, provider)
 					if err != nil {
-						return nil, err
+						return nil, false, err
 					}
 					keepsHeldIdentity = holds
 				}
@@ -334,7 +339,7 @@ func (s *UserService) FindOrCreateUserFromOAuthIdentity(identity contracts.OAuth
 						"provider", provider,
 						"user_id", existingUser.ID,
 						"email_hash", logger.HashEmail(identity.Email))
-					return nil, &contracts.OAuthLinkRequiredError{
+					return nil, false, &contracts.OAuthLinkRequiredError{
 						Identity: identity,
 						UserID:   existingUser.ID,
 						Refusal:  apperrors.ErrOAuthLinkRefused(identity.Email),
@@ -344,20 +349,24 @@ func (s *UserService) FindOrCreateUserFromOAuthIdentity(identity contracts.OAuth
 			logger.Default().Warn("oauth_signin_refused_address_belongs_to_account",
 				"provider", provider,
 				"email_hash", logger.HashEmail(identity.Email))
-			return nil, apperrors.ErrOAuthLinkRefused(identity.Email)
+			return nil, false, apperrors.ErrOAuthLinkRefused(identity.Email)
 		}
 		if !errors.Is(result.Error, gorm.ErrRecordNotFound) {
-			return nil, fmt.Errorf("database error: %w", result.Error)
+			return nil, false, fmt.Errorf("database error: %w", result.Error)
 		}
 	}
 
 	if consent == nil {
-		return nil, &contracts.OAuthSignupRequiredError{
+		return nil, false, &contracts.OAuthSignupRequiredError{
 			Identity: identity,
 			Refusal:  apperrors.ErrTermsAcceptanceRequired("new oauth identity arrived without consent"),
 		}
 	}
-	return s.createNewUserOauthWithConsent(identity, consent, displayName)
+	user, err := s.createNewUserOauthWithConsent(identity, consent, displayName)
+	if err != nil {
+		return nil, false, err
+	}
+	return user, true, nil
 }
 
 // accountHoldsProviderIdentity reports whether userID already holds an

@@ -306,10 +306,16 @@ func TestPasskeyWire_SignupFinishErrors(t *testing.T) {
 				}
 				return "token", nil
 			}}
-			api := newPasskeyWireAPI(t, testPasskeyHandlerWithMocks(mockWA, jwt, users))
+			notices := &newUserNotices{}
+			api := newPasskeyWireAPI(t, NewPasskeyHandler(mockWA, jwt, users, &testhelpers.MockEmailService{}, notices.discord(), testConfig()))
 
 			resp := api.Post("/auth/passkey/signup/finish", signupFinishBody("c-1", body))
 			requireWireOutcome(t, resp, tc.want)
+			// A sign-up answered with a refusal or an error announces nothing,
+			// including one whose account was inserted before the token failed.
+			if len(notices.users) != 0 {
+				t.Errorf("a sign-up that did not succeed announced %d account(s)", len(notices.users))
+			}
 		})
 	}
 }

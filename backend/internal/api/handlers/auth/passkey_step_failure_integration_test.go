@@ -31,7 +31,7 @@ func (s *AuthHandlerIntegrationSuite) TestPasskeyBeginAndListFailuresAnswerServi
 	}
 	usersUnavailable := func() *PasskeyHandler {
 		return NewPasskeyHandler(newTestWebAuthnService(s.T(), s.deps.DB), jwt,
-			usersvc.NewUserService(testutil.UnavailableDB(s.T())), &testhelpers.MockEmailService{}, testConfig())
+			usersvc.NewUserService(testutil.UnavailableDB(s.T())), &testhelpers.MockEmailService{}, &testhelpers.MockDiscordService{}, testConfig())
 	}
 	registerBegin := func(api humatest.TestAPI) *httptest.ResponseRecorder {
 		return api.Post("/auth/passkey/register/begin", map[string]any{"display_name": "Laptop"})

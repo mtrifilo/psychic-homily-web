@@ -77,7 +77,7 @@ func setupAuthRoutes(rc RouteContext) {
 	// under-age refusal marker, named by cookies, and is metered by the
 	// public-read limiter alone. The /auth page's Create account tab reads it
 	// too, for the marker.
-	oauthSignupHandler := authh.NewOAuthSignupHandler(rc.SC.Auth, rc.Cfg)
+	oauthSignupHandler := authh.NewOAuthSignupHandler(rc.SC.Auth, rc.SC.Discord, rc.Cfg)
 	huma.Get(rc.API, authh.OAuthPendingSignupRoute, oauthSignupHandler.PendingSignupHandler)
 	huma.Post(rateLimitedAuthGroup, authh.OAuthFinishSignupRoute, oauthSignupHandler.FinishSignupHandler)
 
@@ -379,7 +379,7 @@ func setupPasskeyRoutes(rc RouteContext) {
 		return
 	}
 
-	passkeyHandler := authh.NewPasskeyHandler(rc.SC.WebAuthn, rc.SC.JWT, rc.SC.User, rc.SC.Email, rc.Cfg)
+	passkeyHandler := authh.NewPasskeyHandler(rc.SC.WebAuthn, rc.SC.JWT, rc.SC.User, rc.SC.Email, rc.SC.Discord, rc.Cfg)
 
 	// Passkey sign-in and the sign-up finish share one per-IP budget, more
 	// lenient than the auth one because a WebAuthn flow is several requests.
