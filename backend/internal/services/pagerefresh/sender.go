@@ -221,7 +221,11 @@ func (s *Sender) runCycle(ctx context.Context) {
 	defer cancel()
 	stats, err := s.run(runCtx)
 
-	stats.oldestPending = s.oldestPendingAge(runCtx)
+	// Read on its own bounded context: a run that timed out has spent runCtx,
+	// and its line still needs the age.
+	ageCtx, ageCancel := context.WithTimeout(context.WithoutCancel(ctx), finalizeBudget)
+	stats.oldestPending = s.oldestPendingAge(ageCtx)
+	ageCancel()
 	// Only a run over an empty queue that changed nothing logs at debug: any
 	// pending fact, including one waiting out a backoff or held by a sender
 	// that stands down, puts the line at info so a stuck queue is visible.

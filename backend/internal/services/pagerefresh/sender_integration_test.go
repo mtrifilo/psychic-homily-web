@@ -503,6 +503,24 @@ func (s *SenderSuite) TestARunThatOutlivesItsDeadlineReportsAnError() {
 	s.Nil(row.LastError)
 }
 
+// A timed-out run's line is at error and still carries the oldest pending age,
+// read after the run's own context has ended.
+func (s *SenderSuite) TestATimedOutRunLineCarriesTheOldestPendingAge() {
+	s.createRelease("a-record")
+	s.settle()
+	stub := newStubReceiver(s.T(), hang(s.T()))
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	logs := testlog.Capture(s.T(), func() {
+		newSender(s.db, testSettings(stub.server.URL), "", slog.Default()).runCycle(ctx)
+	})
+
+	s.Contains(logs, `level=ERROR msg="page refresh: run failed"`)
+	s.Contains(logs, "run timed out")
+	s.NotContains(logs, "oldest_pending_age=0s", "the fact returned to pending has an age")
+}
+
 func (s *SenderSuite) TestAFactStrandedInProcessingIsReclaimed() {
 	s.createRelease("a-record")
 	s.exec(`UPDATE page_refresh_queue SET status = 'processing', attempts = 1,
