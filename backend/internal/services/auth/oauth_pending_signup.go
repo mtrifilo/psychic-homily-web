@@ -240,17 +240,17 @@ func (s *AuthService) CompleteOAuthSignup(
 	signup *contracts.OAuthPendingSignup,
 	consent *contracts.OAuthSignupConsent,
 	displayName *string,
-) (*authm.User, string, error) {
+) (*contracts.OAuthSignupCompletion, error) {
 	if signup == nil {
-		return nil, "", fmt.Errorf("pending sign-up cannot be nil")
+		return nil, fmt.Errorf("pending sign-up cannot be nil")
 	}
-	user, err := s.userService.FindOrCreateUserFromOAuthIdentity(signup.Identity, consent, displayName)
+	user, created, err := s.userService.FindOrCreateUserFromOAuthIdentity(signup.Identity, consent, displayName)
 	if err != nil {
-		return nil, "", fmt.Errorf("failed to find or create user: %w", err)
+		return nil, fmt.Errorf("failed to find or create user: %w", err)
 	}
 	token, err := s.jwtService.CreateToken(user)
 	if err != nil {
-		return nil, "", fmt.Errorf("failed to create token: %w", err)
+		return nil, fmt.Errorf("failed to create token: %w", err)
 	}
-	return user, token, nil
+	return &contracts.OAuthSignupCompletion{User: user, Token: token, AccountCreated: created}, nil
 }

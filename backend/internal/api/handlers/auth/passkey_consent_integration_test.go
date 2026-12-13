@@ -24,8 +24,12 @@ func (s *AuthHandlerIntegrationSuite) newRealPasskeyHandler() *PasskeyHandler {
 }
 
 func (s *AuthHandlerIntegrationSuite) newPasskeyHandlerOver(webauthnService *authsvc.WebAuthnService) *PasskeyHandler {
+	return s.newPasskeyHandlerNotifying(webauthnService, &testhelpers.MockDiscordService{})
+}
+
+func (s *AuthHandlerIntegrationSuite) newPasskeyHandlerNotifying(webauthnService *authsvc.WebAuthnService, discord *testhelpers.MockDiscordService) *PasskeyHandler {
 	jwt := &testhelpers.MockJWTService{CreateTokenFn: func(*authm.User) (string, error) { return "token", nil }}
-	return NewPasskeyHandler(webauthnService, jwt, s.deps.UserService, &testhelpers.MockEmailService{}, testConfig())
+	return NewPasskeyHandler(webauthnService, jwt, s.deps.UserService, &testhelpers.MockEmailService{}, discord, testConfig())
 }
 
 // creationOptions decodes a signup/begin response's options into what the

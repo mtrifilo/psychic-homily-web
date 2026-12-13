@@ -16,6 +16,7 @@ import (
 	"github.com/danielgtaylor/huma/v2/humatest"
 	"github.com/markbates/goth"
 
+	"psychic-homily-backend/internal/api/handlers/shared/testhelpers"
 	"psychic-homily-backend/internal/config"
 	autherrors "psychic-homily-backend/internal/errors"
 	"psychic-homily-backend/internal/legal"
@@ -58,8 +59,13 @@ func (s *OAuthHandlerIntegrationSuite) startStep(identity goth.User, cookies ...
 }
 
 func (s *OAuthHandlerIntegrationSuite) stepAPI() humatest.TestAPI {
+	return s.stepAPINotifying(&testhelpers.MockDiscordService{})
+}
+
+// stepAPINotifying is stepAPI with discord as the step's Discord service.
+func (s *OAuthHandlerIntegrationSuite) stepAPINotifying(discord *testhelpers.MockDiscordService) humatest.TestAPI {
 	_, api := humatest.New(s.T(), huma.DefaultConfig("signup-step", "1.0.0"))
-	h := NewOAuthSignupHandler(auth.NewAuthService(s.deps.DB, s.cfg, s.deps.UserService), s.cfg)
+	h := NewOAuthSignupHandler(auth.NewAuthService(s.deps.DB, s.cfg, s.deps.UserService), discord, s.cfg)
 	huma.Get(api, OAuthPendingSignupRoute, h.PendingSignupHandler)
 	huma.Post(api, OAuthFinishSignupRoute, h.FinishSignupHandler)
 	return api

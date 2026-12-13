@@ -68,13 +68,14 @@ func (c signupStepCookies) refusedForAge(secure bool) bool {
 
 // OAuthSignupHandler serves the "Create your account" step.
 type OAuthSignupHandler struct {
-	authService contracts.AuthServiceInterface
-	config      *config.Config
+	authService    contracts.AuthServiceInterface
+	discordService contracts.DiscordServiceInterface
+	config         *config.Config
 }
 
 // NewOAuthSignupHandler creates the handler for the "Create your account" step.
-func NewOAuthSignupHandler(authService contracts.AuthServiceInterface, cfg *config.Config) *OAuthSignupHandler {
-	return &OAuthSignupHandler{authService: authService, config: cfg}
+func NewOAuthSignupHandler(authService contracts.AuthServiceInterface, discordService contracts.DiscordServiceInterface, cfg *config.Config) *OAuthSignupHandler {
+	return &OAuthSignupHandler{authService: authService, discordService: discordService, config: cfg}
 }
 
 func (h *OAuthSignupHandler) secureCookies() bool {
@@ -269,7 +270,7 @@ func (h *OAuthSignupHandler) FinishSignupHandler(ctx context.Context, input *Fin
 	resp.SetCookie.add(clearedPendingSignupCookie(secure))
 	identity := signup.Identity
 
-	user, sessionToken, err := h.authService.CompleteOAuthSignup(signup,
+	completion, err := h.authService.CompleteOAuthSignup(signup,
 		age.oauthSignupConsent(input.Body.TermsVersion, input.Body.PrivacyVersion), displayName)
 	if err != nil {
 		if refusal, ok := refusalWithOwnCopy(err); ok {
@@ -278,13 +279,22 @@ func (h *OAuthSignupHandler) FinishSignupHandler(ctx context.Context, input *Fin
 		}
 		return h.unavailable(ctx, resp, "oauth_finish_signup_create", err)
 	}
+	user := completion.User
 
-	resp.SetCookie.add(h.config.NewSessionCookie(sessionToken))
+	resp.SetCookie.add(h.config.NewSessionCookie(completion.Token))
 	logger.AuthInfo(ctx, "oauth_finish_signup_success", "provider", identity.Provider, "user_id", user.ID)
 
+	// A pending sign-up whose identity an account already holds signs that
+	// account in; only the completion that created the account announces it.
+	if completion.AccountCreated {
+		h.discordService.NotifyNewUser(user)
+	}
+
+	// The response does not depend on AccountCreated: a step that finished
+	// into an existing account answers exactly as one that created it.
 	resp.Body.Success = true
 	resp.Body.Message = "Account created"
-	resp.Body.Token = sessionToken
+	resp.Body.Token = completion.Token
 	resp.Body.User = user
 	resp.Body.ReturnTo = sanitizeOAuthReturnTo(signup.ReturnTo)
 	return resp, nil

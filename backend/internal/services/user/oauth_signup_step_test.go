@@ -72,7 +72,7 @@ func (suite *UserServiceIntegrationTestSuite) TestFindOrCreateUserFromOAuthIdent
 	consent.MinAgeAttested = 36
 	displayName := "Chosen Name"
 
-	user, err := suite.userService.FindOrCreateUserFromOAuthIdentity(contracts.OAuthIdentity{
+	user, _, err := suite.userService.FindOrCreateUserFromOAuthIdentity(contracts.OAuthIdentity{
 		Provider: "google", Subject: "google-dob", Email: "dob@example.com", EmailVerified: true,
 	}, consent, &displayName)
 	suite.Require().NoError(err)
@@ -86,4 +86,40 @@ func (suite *UserServiceIntegrationTestSuite) TestFindOrCreateUserFromOAuthIdent
 	suite.Equal(36, *stored.MinAgeAttested)
 	suite.Require().NotNil(stored.DisplayName)
 	suite.Equal(displayName, *stored.DisplayName)
+}
+
+// created is true only for the call that inserts the account: the same
+// identity again finds it, and an identity whose address another account
+// holds is refused without one.
+func (suite *UserServiceIntegrationTestSuite) TestFindOrCreateUserFromOAuthIdentity_ReportsOnlyTheCreatingCall() {
+	identity := contracts.OAuthIdentity{
+		Provider: "google", Subject: "google-created-once", Email: "created.once@example.com", EmailVerified: true,
+	}
+	consent := signupconsent.CurrentOAuthSignupConsent()
+
+	first, created, err := suite.userService.FindOrCreateUserFromOAuthIdentity(identity, consent, nil)
+	suite.Require().NoError(err)
+	suite.True(created, "the call that inserts the account reports it")
+
+	again, created, err := suite.userService.FindOrCreateUserFromOAuthIdentity(identity, consent, nil)
+	suite.Require().NoError(err)
+	suite.Equal(first.ID, again.ID)
+	suite.False(created, "an identity already attached finds its account")
+
+	again, created, err = suite.userService.FindOrCreateUserFromOAuthIdentity(identity, nil, nil)
+	suite.Require().NoError(err)
+	suite.Equal(first.ID, again.ID)
+	suite.False(created, "a returning identity with no consent finds its account")
+
+	colliding := contracts.OAuthIdentity{
+		Provider: "google", Subject: "google-created-collides", Email: identity.Email, EmailVerified: true,
+	}
+	refused, created, err := suite.userService.FindOrCreateUserFromOAuthIdentity(colliding, consent, nil)
+	suite.Require().Error(err)
+	suite.Nil(refused)
+	suite.False(created, "a refusal creates nothing")
+
+	var count int64
+	suite.Require().NoError(suite.db.Model(&authm.User{}).Where("email = ?", identity.Email).Count(&count).Error)
+	suite.Equal(int64(1), count)
 }
