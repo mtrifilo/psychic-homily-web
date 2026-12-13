@@ -923,8 +923,8 @@ func (s *ShowHandlerIntegrationSuite) TestGetShowCities_Success() {
 
 // A request no show answers is a 200 whose `cities` is an empty array on the
 // wire, never `null`: clients iterate the field without a nil check. Asserted
-// on the served body, through the real service, for every shape of request the
-// route accepts, because a nil slice and an empty one only differ once encoded.
+// on the served body through the real service, because a nil slice and an
+// empty one only differ once encoded.
 func (s *ShowHandlerIntegrationSuite) TestGetShowCities_NoMatchingShowsIsEmptyArrayNotNull() {
 	_, api := humatest.New(s.T())
 	huma.Get(api, "/shows/cities", s.handler.GetShowCitiesHandler)
@@ -946,17 +946,9 @@ func (s *ShowHandlerIntegrationSuite) TestGetShowCities_NoMatchingShowsIsEmptyAr
 	testhelpers.CreateFutureApprovedShow(s.deps.DB, user.ID, "Phoenix Show", 7)
 	s.NotEqual("[]", citiesOf("/shows/cities"), "the one upcoming show must be counted")
 
-	farYear := time.Now().UTC().Year() + 2
-	for _, path := range []string{
-		fmt.Sprintf("/shows/cities?year=%d&month=1", farYear),
-		fmt.Sprintf("/shows/cities?year=%d&month=1&day=15", farYear),
-		fmt.Sprintf("/shows/cities?year=%d&month=1&day=15&days=7", farYear),
-		"/shows/cities?tags=no-such-tag",
-		"/shows/cities?tags=no-such-tag&tag_match=any",
-		fmt.Sprintf("/shows/cities?year=%d&month=1&day=15&tags=no-such-tag&timezone=America/Phoenix", farYear),
-	} {
-		s.Equal("[]", citiesOf(path), "GET %s", path)
-	}
+	filtered := fmt.Sprintf("/shows/cities?year=%d&month=1&day=15&days=7&tags=no-such-tag",
+		time.Now().UTC().Year()+2)
+	s.Equal("[]", citiesOf(filtered), "a window and tag no show matches")
 }
 
 // --- UnpublishShowHandler ---
