@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { SECRET_HEADER } from './internal-revalidate'
 import { scrubSecretHeaders } from './sentry-scrub'
 
 const BYPASS_VALUE = 'made-up-bypass-value'
@@ -118,6 +119,12 @@ describe('scrubSecretHeaders', () => {
         expect(text).not.toContain(value)
       }
     }
+  })
+
+  it('filters the header the revalidate route reads its secret from', () => {
+    const event = { request: { headers: { [SECRET_HEADER]: 'made-up-internal-secret' } } }
+
+    expect(scrubSecretHeaders(event).request.headers).toEqual({ [SECRET_HEADER]: '[Filtered]' })
   })
 
   it('passes an event with request headers but no request.cookies through', () => {

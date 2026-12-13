@@ -3,9 +3,11 @@
  * edge event leaves us. This module imports nothing, so the edge bundle pays
  * only for this function.
  *
- * Sentry attaches request data to server events in three places:
+ * Sentry attaches request headers and cookies to events in three places:
  * - `request.headers`, filled by requestDataIntegration, which drops the IP
- *   headers but keeps every other header, `cookie` included, verbatim.
+ *   headers but keeps every other header, `cookie` included, verbatim. The
+ *   Node runtime installs that integration by default; the edge runtime only
+ *   with sendDefaultPii.
  * - `request.cookies`, the same integration's parse of the `cookie` header,
  *   one entry per cookie, values verbatim.
  * - `contexts.trace.data` of a transaction, where the root span carries each

@@ -14,8 +14,9 @@ Sentry.init({
   // Debug mode off - too verbose
   debug: false,
 
-  // Transactions carry request headers as well as errors, and beforeSend
-  // sees errors only.
+  // The edge SDK can attach request headers to transactions as root span
+  // attributes, and to errors only if requestDataIntegration is added
+  // (sendDefaultPii). beforeSend sees errors only, so both hooks are set.
   beforeSend: scrubSecretHeaders,
   beforeSendTransaction: scrubSecretHeaders,
 })
