@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -764,6 +765,30 @@ func TestGetShowCitiesHandler_Success(t *testing.T) {
 	}
 	if *got.Latitude != lat || *got.Longitude != lng {
 		t.Errorf("centroid mismatch: got (%v, %v), want (%v, %v)", *got.Latitude, *got.Longitude, lat, lng)
+	}
+}
+
+// A nil slice from the service is "no cities", and the body has to say so as
+// `[]`: encoding a nil slice gives `null`, which clients reject as a malformed
+// list.
+func TestGetShowCitiesHandler_NoCitiesIsEmptyArrayNotNull(t *testing.T) {
+	mock := &testhelpers.MockShowService{
+		GetShowCitiesFn: func(_ string, _ *contracts.UpcomingShowsFilter, _ contracts.ShowCalendarWindow) ([]contracts.ShowCityResponse, error) {
+			return nil, nil
+		},
+	}
+	h := NewShowHandler(mock, nil, nil, nil, nil, nil, nil, testhelpers.AllShowsVisible())
+
+	resp, err := h.GetShowCitiesHandler(context.Background(), &GetShowCitiesRequest{})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	encoded, err := json.Marshal(resp.Body)
+	if err != nil {
+		t.Fatalf("marshal body: %v", err)
+	}
+	if got, want := string(encoded), `{"cities":[]}`; got != want {
+		t.Errorf("body = %s, want %s", got, want)
 	}
 }
 
