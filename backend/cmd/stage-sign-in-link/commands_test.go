@@ -149,7 +149,8 @@ func TestStageRegistrar_Refusals(t *testing.T) {
 		server *httptest.Server
 		want   string
 	}{
-		"refused":       {answer(http.StatusOK, `{"success":false,"error_code":"USER_EXISTS","message":"x"}`), "USER_EXISTS"},
+		"refused":       {answer(http.StatusOK, `{"success":false,"error_code":"VALIDATION_FAILED","message":"x"}`), "VALIDATION_FAILED"},
+		"address taken": {answer(http.StatusOK, `{"success":false,"error_code":"USER_EXISTS","message":"x"}`), "already exists"},
 		"server error":  {answer(http.StatusServiceUnavailable, `{}`), "HTTP 503"},
 		"not JSON":      {answer(http.StatusOK, `<html>`), "not JSON"},
 		"empty success": {answer(http.StatusOK, `{}`), "error_code"},
@@ -452,7 +453,14 @@ func TestCreate_Refusals(t *testing.T) {
 	err = create(f.conn, &bytes.Buffer{}, createJob{role: "user2"}, failing, testAPIOrigin, &secrets)
 	require.Error(t, err)
 	assert.NotContains(t, stageguard.Scrub(err.Error(), secrets), fixtureAddress("user2"))
-	assert.Contains(t, err.Error(), "may still have created the account", "a failed sign-up says how to tell whether it made the account")
+	assert.Contains(t, err.Error(), "do not verify or use it", "after a failed sign-up the account is never called safe")
+
+	// A sign-up answered USER_EXISTS means someone else registered the
+	// address after this run's check.
+	taken := func(string, string) error { return errAddressTaken }
+	err = create(f.conn, &bytes.Buffer{}, createJob{role: "user2"}, taken, testAPIOrigin, &secrets)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "someone else registered")
 
 	// An existing account that may not sign in is not reopened.
 	closed := f.addUser(t, fixtureAddress("unverified"), false, true)

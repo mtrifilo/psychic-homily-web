@@ -19,6 +19,10 @@ import (
 // at apiOrigin, which also sends the product's verification email to it.
 type registrar func(apiOrigin, address string) error
 
+// errAddressTaken is the sign-up's USER_EXISTS answer: an account with the
+// address already exists, so this request created nothing.
+var errAddressTaken = errors.New("sign-up refused: an account with that address already exists")
+
 // registerTimeout bounds the one sign-up request create makes.
 const registerTimeout = 60 * time.Second
 
@@ -99,6 +103,9 @@ func stageRegistrar(client *http.Client) registrar {
 			return fmt.Errorf("sign-up on %s answered a body that is not JSON", apiOrigin)
 		}
 		if !answer.Success {
+			if answer.ErrorCode == "USER_EXISTS" {
+				return errAddressTaken
+			}
 			return fmt.Errorf("refusing: sign-up on %s was refused with error_code=%q", apiOrigin, answer.ErrorCode)
 		}
 		return nil

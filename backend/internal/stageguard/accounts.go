@@ -252,11 +252,17 @@ func ResolveAccount(conn *gorm.DB, role string) (*authm.User, error) {
 		}
 		return nil, fmt.Errorf("refusing: no stage %s", accountWhat(role))
 	}
-	if err := checkAccount(role, account, anchor); err != nil {
+	// Identity first, then whether someone else holds the account, then its
+	// state: a stranger's account is refused as one, never told how to fix
+	// its state.
+	if err := checkIdentity(role, account, anchor); err != nil {
 		return nil, fmt.Errorf("refusing: %w", err)
 	}
 	if err := CheckCommandMade(conn, role, account); err != nil {
 		return nil, err
+	}
+	if err := checkAccount(role, account, anchor); err != nil {
+		return nil, fmt.Errorf("refusing: %w", err)
 	}
 	return account, nil
 }

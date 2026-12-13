@@ -109,32 +109,35 @@ func create(conn *gorm.DB, out io.Writer, j createJob, register registrar, apiOr
 			return nil
 		}
 		describeAccount(report, j.role, account)
-		note(report, "Existing account: registered %s, not by this run.\n", account.CreatedAt.UTC().Format(time.RFC3339))
+		note(report, "Existing account: registered %s, not by this run. Use it only if its id and registered time match the record in the psy-stage-verify skill (The test accounts), or the owner says so.\n",
+			account.CreatedAt.UTC().Format(time.RFC3339))
 		return converge(tx, report, j, acct, account)
 	})
 	if err != nil || registerAddress == "" {
 		return err
 	}
 
-	started := time.Now().UTC()
-	note(out, "Registering the %s account through %s/auth/register at %s.\n", j.role, apiOrigin, started.Format(time.RFC3339))
-	// A sign-up can create the account and still answer a failure (a lost
-	// response, or a failure after the row was written), so every failure
-	// from here on says how to tell whether this run made the account.
-	mayExist := func(err error) error {
-		return fmt.Errorf("%w; the sign-up may still have created the account: run create again as a dry run, and treat the account as registered by this run only if its registered time is at or after %s",
-			err, started.Truncate(time.Second).Format(time.RFC3339))
+	note(out, "Registering the %s account through %s/auth/register.\n", j.role, apiOrigin)
+	// After a failed sign-up nobody can tell from here whether this run, or
+	// someone signing up the same address at the same time, made an account,
+	// so no failure from here on calls the account safe to use or verify.
+	unsure := func(err error) error {
+		return fmt.Errorf("%w; an account may now exist at the %s@ address, made by this run or by someone else: do not verify or use it, and tell the owner what create reports as a dry run",
+			err, acct.Tag)
 	}
 	if err := register(apiOrigin, registerAddress); err != nil {
-		return mayExist(err)
+		if errors.Is(err, errAddressTaken) {
+			return fmt.Errorf("refusing: someone else registered the %s@ address between this run's check and its sign-up; do not verify or use that account, and tell the owner", acct.Tag)
+		}
+		return unsure(err)
 	}
-	err = inTransaction(conn, out, true, func(tx *gorm.DB, report io.Writer) error {
+	return inTransaction(conn, out, true, func(tx *gorm.DB, report io.Writer) error {
 		account, _, err := stageguard.FindManagedAccount(tx, j.role)
 		if err != nil {
-			return err
+			return unsure(err)
 		}
 		if account == nil {
-			return errors.New("sign-up answered success, but no account has the address")
+			return unsure(errors.New("sign-up answered success, but no account has the address"))
 		}
 		describeAccount(report, j.role, account)
 		if account.EmailVerified || !account.CanSignIn() {
@@ -146,10 +149,6 @@ func create(conn *gorm.DB, out io.Writer, j createJob, register registrar, apiOr
 		note(report, "Registered by this run. %s\n", standing(j.role, acct, account, true))
 		return nil
 	})
-	if err != nil {
-		return mayExist(err)
-	}
-	return nil
 }
 
 // converge handles an account that exists. It writes only to restore the
