@@ -530,7 +530,7 @@ type MockAuthService struct {
 	CompleteOAuthLinkByEmailFn func(*contracts.OAuthLinkTokenClaims) (*contracts.OAuthLinkCompletion, error)
 	PasswordResetAccountFn     func(*contracts.PasswordResetTokenClaims) (*authm.User, error)
 	CompletePasswordResetFn    func(*contracts.PasswordResetTokenClaims, string) (*contracts.PasswordResetCompletion, error)
-	CompleteOAuthSignupFn      func(*contracts.OAuthPendingSignup, *contracts.OAuthSignupConsent, *string) (*authm.User, string, error)
+	CompleteOAuthSignupFn      func(*contracts.OAuthPendingSignup, *contracts.OAuthSignupConsent, *string) (*contracts.OAuthSignupCompletion, error)
 	CompleteOAuthLinkFn        func(http.ResponseWriter, *http.Request, string, uint, *time.Time) (*authm.User, error)
 	GetUserProfileFn           func(uint) (*authm.User, error)
 	GetSignInFactorsFn         func(*authm.User) (contracts.SignInFactors, error)
@@ -612,11 +612,11 @@ func (m *MockAuthService) CompletePasswordReset(claims *contracts.PasswordResetT
 	}
 	return nil, nil
 }
-func (m *MockAuthService) CompleteOAuthSignup(signup *contracts.OAuthPendingSignup, consent *contracts.OAuthSignupConsent, displayName *string) (*authm.User, string, error) {
+func (m *MockAuthService) CompleteOAuthSignup(signup *contracts.OAuthPendingSignup, consent *contracts.OAuthSignupConsent, displayName *string) (*contracts.OAuthSignupCompletion, error) {
 	if m.CompleteOAuthSignupFn != nil {
 		return m.CompleteOAuthSignupFn(signup, consent, displayName)
 	}
-	return nil, "", nil
+	return nil, nil
 }
 func (m *MockAuthService) CompleteOAuthLink(w http.ResponseWriter, r *http.Request, provider string, userID uint, sessionsValidAfter *time.Time) (*authm.User, error) {
 	if m.CompleteOAuthLinkFn != nil {
@@ -4308,7 +4308,7 @@ func (m *MockTagService) PruneDownvotedTags() (int64, error) {
 type MockUserService struct {
 	ListUsersFn                           func(int, int, contracts.AdminUserFilters) ([]*contracts.AdminUserResponse, int64, error)
 	FindOrCreateUserWithConsentFn         func(goth.User, string, *contracts.OAuthSignupConsent) (*authm.User, error)
-	FindOrCreateUserFromOAuthIdentityFn   func(contracts.OAuthIdentity, *contracts.OAuthSignupConsent, *string) (*authm.User, error)
+	FindOrCreateUserFromOAuthIdentityFn   func(contracts.OAuthIdentity, *contracts.OAuthSignupConsent, *string) (*authm.User, bool, error)
 	LinkOAuthAccountToUserFn              func(uint, *time.Time, goth.User, string) (*authm.User, error)
 	AuthenticateUserWithPasswordFn        func(string, string) (*authm.User, error)
 	CreateUserWithPasswordWithLegalFn     func(string, string, string, string, contracts.LegalAcceptance) (*authm.User, error)
@@ -4373,11 +4373,11 @@ func (m *MockUserService) FindOrCreateUserWithConsent(gothUser goth.User, provid
 	}
 	return nil, nil
 }
-func (m *MockUserService) FindOrCreateUserFromOAuthIdentity(identity contracts.OAuthIdentity, consent *contracts.OAuthSignupConsent, displayName *string) (*authm.User, error) {
+func (m *MockUserService) FindOrCreateUserFromOAuthIdentity(identity contracts.OAuthIdentity, consent *contracts.OAuthSignupConsent, displayName *string) (*authm.User, bool, error) {
 	if m.FindOrCreateUserFromOAuthIdentityFn != nil {
 		return m.FindOrCreateUserFromOAuthIdentityFn(identity, consent, displayName)
 	}
-	return nil, nil
+	return nil, false, nil
 }
 func (m *MockUserService) LinkOAuthAccountToUser(userID uint, sessionsValidAfter *time.Time, gothUser goth.User, provider string) (*authm.User, error) {
 	if m.LinkOAuthAccountToUserFn != nil {

@@ -329,7 +329,9 @@ type UserServiceInterface interface {
 	// account it creates records consent, its date of birth included. A nil
 	// displayName names the account by the provider's first and last names;
 	// a non-blank one is its display name; a blank one gives it no name.
-	FindOrCreateUserFromOAuthIdentity(identity OAuthIdentity, consent *OAuthSignupConsent, displayName *string) (*authm.User, error)
+	// The bool is true only when this call created the account, and false
+	// when identity was already attached to it.
+	FindOrCreateUserFromOAuthIdentity(identity OAuthIdentity, consent *OAuthSignupConsent, displayName *string) (*authm.User, bool, error)
 	// LinkOAuthAccountToUser attaches a provider identity to an already
 	// authenticated account, ignoring the provider's address.
 	// sessionsValidAfter is the revocation stamp of the session that

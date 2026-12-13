@@ -286,6 +286,16 @@ type PasswordResetCompletion struct {
 	CalendarLinkReset bool
 }
 
+// OAuthSignupCompletion is a finished "Create your account" step: the account
+// the pending sign-up resolved to and the session issued for it.
+// AccountCreated is true only when this completion created the account; it is
+// false when the identity was already attached to one.
+type OAuthSignupCompletion struct {
+	User           *authm.User
+	Token          string
+	AccountCreated bool
+}
+
 // OtherSessionsSignOut is every other session of an account signed out: the
 // renewal of the caller's session that the caller goes on with.
 // CalendarLinkReset is true only when the sign-out deleted a calendar-feed
@@ -404,7 +414,7 @@ type AuthServiceInterface interface {
 	// pending sign-up through
 	// UserServiceInterface.FindOrCreateUserFromOAuthIdentity, and issues a
 	// session for it. Refusals are that method's.
-	CompleteOAuthSignup(signup *OAuthPendingSignup, consent *OAuthSignupConsent, displayName *string) (*authm.User, string, error)
+	CompleteOAuthSignup(signup *OAuthPendingSignup, consent *OAuthSignupConsent, displayName *string) (*OAuthSignupCompletion, error)
 	// CompleteOAuthLink attaches the handshake's identity to an already
 	// authenticated userID and issues no session. sessionsValidAfter is the
 	// revocation stamp of the session that authenticated it. Refuses with a
