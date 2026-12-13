@@ -8,7 +8,8 @@ import {
 } from '@/lib/bandcamp'
 
 // A dead link's 404 is kept for a day by Vercel's CDN (`s-maxage`, the
-// directive its cache reads from a function response) and by the browser
+// directive its cache reads from a function response, and 404 is a status it
+// caches: https://vercel.com/docs/caching/cdn-cache) and by the browser
 // (`max-age`), so repeat views of a dead link do not fetch Bandcamp again.
 const DEAD_LINK_CACHE_CONTROL = 'public, max-age=86400, s-maxage=86400'
 
@@ -36,10 +37,10 @@ export async function GET(request: NextRequest) {
   const result = await resolveBandcampEmbed(url)
 
   if (!result.ok) {
-    // Dead link: Bandcamp answered 404 for the URL and for its album/track
-    // sibling. An expected state of contributed data, not a defect, so it is
-    // logged rather than reported, and cached so it is not fetched again.
-    if (result.status === 404) {
+    // Dead link (see `deadLink` in lib/bandcamp): an expected state of
+    // contributed data, not a defect, so it is logged rather than reported,
+    // and cached so it is not fetched again.
+    if (result.status !== null && result.deadLink) {
       console.info('bandcamp_embed_dead_link', { url })
       return NextResponse.json(
         { error: result.error },
@@ -63,7 +64,8 @@ export async function GET(request: NextRequest) {
 
     // Page loaded but no embed id (status 200) -> an uncached 404, reported,
     // because a change to Bandcamp's markup shows up here first. Any other
-    // upstream status is surfaced as it came.
+    // upstream status, a 404 not shown to be dead included, is surfaced as it
+    // came, uncached and reported.
     const status = result.status === 200 ? 404 : result.status
     Sentry.captureMessage(`Bandcamp embed resolve failed: ${result.error}`, {
       level: status >= 500 ? 'error' : 'warning',

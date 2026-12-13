@@ -109,17 +109,31 @@ describe('GET /api/bandcamp/album-id', () => {
       info.mockRestore()
     })
 
-    it('is not a dead link when the sibling could not be reached', async () => {
-      fetchSpy = vi
-        .spyOn(globalThis, 'fetch')
-        .mockResolvedValueOnce(new Response('nope', { status: 404 }))
-        .mockRejectedValueOnce(timeoutError())
+    it.each([
+      ['could not be reached', () => Promise.reject(timeoutError())],
+      ['answered 503', () => Promise.resolve(new Response('down', { status: 503 }))],
+    ])(
+      'is an uncached, reported 404 when the sibling %s',
+      async (_label, siblingAnswer) => {
+        fetchSpy = vi
+          .spyOn(globalThis, 'fetch')
+          .mockResolvedValueOnce(new Response('nope', { status: 404 }))
+          .mockImplementationOnce(siblingAnswer)
+        const info = vi.spyOn(console, 'info').mockImplementation(() => {})
 
-      const res = await GET(getRequest('https://x.bandcamp.com/album/maybe'))
+        const res = await GET(getRequest('https://x.bandcamp.com/album/maybe'))
 
-      expect(res.status).toBe(502)
-      expect(res.headers.get('Cache-Control')).toBeNull()
-    })
+        expect(res.status).toBe(404)
+        expect(res.headers.get('Cache-Control')).toBeNull()
+        expect(info).not.toHaveBeenCalled()
+        expect(Sentry.captureMessage).toHaveBeenCalledTimes(1)
+        expect(Sentry.captureMessage).toHaveBeenCalledWith(
+          'Bandcamp embed resolve failed: Failed to fetch Bandcamp page: 404',
+          expect.objectContaining({ level: 'warning' })
+        )
+        info.mockRestore()
+      }
+    )
   })
 
   it('reports a page with no embed id once, as an uncached 404', async () => {

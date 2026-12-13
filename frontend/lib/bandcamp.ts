@@ -164,7 +164,16 @@ export const BANDCAMP_UNREACHABLE_HEADER = 'X-Bandcamp-Unreachable'
 
 export type ResolveBandcampResult =
   | { ok: true; embed: BandcampEmbed }
-  | { ok: false; status: number; error: string }
+  | {
+      ok: false
+      status: number
+      // True only when Bandcamp answered 404 for the URL and for its
+      // album/track sibling, or the URL has no sibling to try. Any other
+      // failure, a 404 whose sibling failed some other way included, has not
+      // shown the URL to be dead.
+      deadLink: boolean
+      error: string
+    }
   | (BandcampFetchFailure & { error: string })
 
 // Swap /album/<slug> <-> /track/<slug>. Returns null when the URL has neither
@@ -203,12 +212,19 @@ export function parseBandcampEmbedId(
   return null
 }
 
+// The message undici gives the `cause` of a fetch refused by
+// `redirect: 'error'`. Internal wording, not an API: it only labels the cause
+// in reports, and if it changes, a refused redirect is labelled `network`
+// while the refusal itself is unaffected.
+const UNDICI_REDIRECT_REFUSED_MESSAGE = 'unexpected redirect'
+
 type BandcampFetchFailure = {
   ok: false
   status: null
   cause: BandcampFetchFailureCause
-  // The underlying error's code or message, when it has one (for example
-  // `ENOTFOUND`), so a report can say more than the cause class.
+  // For `network`, the code (for example `ENOTFOUND`) or else the message of
+  // the error's `cause`; for `unknown`, the thrown error's name. Lets a report
+  // say more than the cause class.
   causeDetail?: string
 }
 
@@ -235,7 +251,9 @@ function classifyFetchFailure(error: unknown): BandcampFetchFailure {
   const thrown = (error ?? {}) as { name?: unknown; cause?: unknown }
   if (thrown.cause instanceof Error) {
     const inner = thrown.cause as Error & { code?: unknown }
-    if (inner.message === 'unexpected redirect') return failure('redirect-refused')
+    if (inner.message === UNDICI_REDIRECT_REFUSED_MESSAGE) {
+      return failure('redirect-refused')
+    }
     return failure(
       'network',
       typeof inner.code === 'string' ? inner.code : inner.message
@@ -275,25 +293,25 @@ async function fetchBandcampPage(url: string): Promise<BandcampPage> {
 
 // Fetch a Bandcamp album/track URL and resolve it to an embeddable descriptor.
 // On a 404 for an /album/ or /track/ URL, retries the sibling path type once
-// before giving up.
-//
-// A failure with status 404 therefore means the URL is dead: the input 404'd
-// and so did its sibling, or it has none. When the sibling fails any other
-// way, that failure is the answer, because the input has not been shown to be
-// dead.
+// before giving up; a sibling that does not resolve leaves the input's 404 as
+// the answer.
 export async function resolveBandcampEmbed(
   inputUrl: string
 ): Promise<ResolveBandcampResult> {
   let resolvedUrl = inputUrl
   let page = await fetchBandcampPage(inputUrl)
+  // Stays true when there is no sibling to try.
+  let siblingConfirmsDead = true
 
   if (!page.ok && page.status === 404) {
     const sibling = swapAlbumTrackPath(inputUrl)
     if (sibling) {
       const siblingPage = await fetchBandcampPage(sibling)
-      if (siblingPage.ok || siblingPage.status !== 404) {
+      if (siblingPage.ok) {
         resolvedUrl = sibling
         page = siblingPage
+      } else {
+        siblingConfirmsDead = siblingPage.status === 404
       }
     }
   }
@@ -305,6 +323,7 @@ export async function resolveBandcampEmbed(
     return {
       ok: false,
       status: page.status,
+      deadLink: page.status === 404 && siblingConfirmsDead,
       error: `Failed to fetch Bandcamp page: ${page.status}`,
     }
   }
@@ -314,6 +333,7 @@ export async function resolveBandcampEmbed(
     return {
       ok: false,
       status: 200,
+      deadLink: false,
       error: 'Could not extract embed ID from Bandcamp page',
     }
   }
