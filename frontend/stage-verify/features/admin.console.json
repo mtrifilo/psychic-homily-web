@@ -3,7 +3,7 @@
   "title": "Admin console",
   "roles": ["admin"],
   "seed": null,
-  "covers": ["frontend/app/admin/**", "frontend/features/admin/**"],
+  "covers": ["frontend/app/admin/**", "frontend/features/admin/**", "frontend/lib/auth-href.ts", "frontend/lib/hooks/common/useAuthRouteGuard.ts"],
   "reach": [{ "action": "goto", "path": "/admin" }],
   "checks": [
     { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "Admin Console", "exact": true } },

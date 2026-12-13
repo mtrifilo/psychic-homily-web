@@ -7,6 +7,8 @@
     "frontend/app/venues/**",
     "frontend/features/venues/**",
     "frontend/features/shows/components/ShowBill.tsx",
+    "frontend/lib/hooks/common/useUrlHash.ts",
+    "frontend/lib/utils/timeUtils.ts",
     "backend/internal/api/handlers/catalog/venue.go",
     "backend/internal/api/routes/venues.go",
     "backend/internal/services/contracts/catalog.go",
