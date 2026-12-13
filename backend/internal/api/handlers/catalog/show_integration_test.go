@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/humatest"
 	"github.com/stretchr/testify/suite"
 
 	"psychic-homily-backend/internal/api/handlers/shared"
@@ -917,6 +919,44 @@ func (s *ShowHandlerIntegrationSuite) TestGetShowCities_Success() {
 	resp, err := s.handler.GetShowCitiesHandler(context.Background(), req)
 	s.NoError(err)
 	s.NotNil(resp)
+}
+
+// A request no show answers is a 200 whose `cities` is an empty array on the
+// wire, never `null`: clients iterate the field without a nil check. Asserted
+// on the served body, through the real service, for every shape of request the
+// route accepts, because a nil slice and an empty one only differ once encoded.
+func (s *ShowHandlerIntegrationSuite) TestGetShowCities_NoMatchingShowsIsEmptyArrayNotNull() {
+	_, api := humatest.New(s.T())
+	huma.Get(api, "/shows/cities", s.handler.GetShowCitiesHandler)
+
+	citiesOf := func(path string) string {
+		s.T().Helper()
+		resp := api.Get(path)
+		s.Require().Equal(http.StatusOK, resp.Code, "GET %s: %s", path, resp.Body.String())
+		var body map[string]json.RawMessage
+		s.Require().NoError(json.Unmarshal(resp.Body.Bytes(), &body), "GET %s", path)
+		cities, ok := body["cities"]
+		s.Require().True(ok, "GET %s: body has no cities key: %s", path, resp.Body.String())
+		return string(cities)
+	}
+
+	s.Equal("[]", citiesOf("/shows/cities"), "an empty catalog")
+
+	user := testhelpers.CreateTestUser(s.deps.DB)
+	testhelpers.CreateFutureApprovedShow(s.deps.DB, user.ID, "Phoenix Show", 7)
+	s.NotEqual("[]", citiesOf("/shows/cities"), "the one upcoming show must be counted")
+
+	farYear := time.Now().UTC().Year() + 2
+	for _, path := range []string{
+		fmt.Sprintf("/shows/cities?year=%d&month=1", farYear),
+		fmt.Sprintf("/shows/cities?year=%d&month=1&day=15", farYear),
+		fmt.Sprintf("/shows/cities?year=%d&month=1&day=15&days=7", farYear),
+		"/shows/cities?tags=no-such-tag",
+		"/shows/cities?tags=no-such-tag&tag_match=any",
+		fmt.Sprintf("/shows/cities?year=%d&month=1&day=15&tags=no-such-tag&timezone=America/Phoenix", farYear),
+	} {
+		s.Equal("[]", citiesOf(path), "GET %s", path)
+	}
 }
 
 // --- UnpublishShowHandler ---

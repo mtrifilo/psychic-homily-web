@@ -892,6 +892,9 @@ func (h *ShowHandler) GetShowCitiesHandler(ctx context.Context, req *GetShowCiti
 			fmt.Sprintf("Failed to get show cities [SERVICE_UNAVAILABLE] (request_id: %s)", requestID),
 		)
 	}
+	if cities == nil {
+		cities = []contracts.ShowCityResponse{}
+	}
 
 	logger.FromContext(ctx).Debug("show_cities_success",
 		"count", len(cities),
