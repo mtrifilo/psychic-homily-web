@@ -44,6 +44,11 @@ import (
 // silently spend the audit drain's time.
 const auditDrainTimeout = 10 * time.Second
 
+// discordFlushTimeout bounds how long shutdown waits for the held and queued
+// Discord notices to be posted. One post normally takes well under a second;
+// a notice still waiting when it passes is abandoned.
+const discordFlushTimeout = 5 * time.Second
+
 func main() {
 	// Load environment-specific .env file
 	environment := getEnv("ENVIRONMENT", config.EnvDevelopment)
@@ -736,6 +741,10 @@ func main() {
 
 	log.Println("Shutting down Psychic Homily API...")
 
+	// Held Discord notices go to the sender now, so they are posted while the
+	// steps below run; sc.Discord.Shutdown, last, waits for them.
+	sc.Discord.FlushHeld()
+
 	// Stop background services only if they were started (cancel is nil if DISABLE_* was set).
 	// The auth email outbox stops first: its tick hands every row it has not
 	// sent back to `pending` once its context is cancelled, and a row left
@@ -863,6 +872,14 @@ func main() {
 		log.Printf("WARNING: %s", err)
 	}
 	if err := servicesshared.ShutdownCalendarFeedReadWrites(drainCtx); err != nil {
+		log.Printf("WARNING: %s", err)
+	}
+
+	// After the drains above, on a deadline of its own, so it neither takes
+	// their time nor holds the process past discordFlushTimeout.
+	discordCtx, discordCancel := context.WithTimeout(context.Background(), discordFlushTimeout)
+	defer discordCancel()
+	if err := sc.Discord.Shutdown(discordCtx); err != nil {
 		log.Printf("WARNING: %s", err)
 	}
 

@@ -19,7 +19,7 @@ import (
 // Why this exists: Go treats a panic that escapes a goroutine as fatal — it
 // crashes the entire process. An HTTP handler's Sentry middleware only wraps
 // the request-serving goroutine, NOT the children it spawns with `go`. So a
-// nil-pointer deref inside one fire-and-forget LogAction or sendWebhook would
+// nil-pointer deref inside one fire-and-forget LogAction would
 // take down the whole server. GoSafe contains that blast radius to the one
 // goroutine.
 //
