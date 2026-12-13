@@ -21,6 +21,7 @@ import (
 	"psychic-homily-backend/internal/services/indexnow"
 	"psychic-homily-backend/internal/services/mbadapter"
 	"psychic-homily-backend/internal/services/notification"
+	"psychic-homily-backend/internal/services/pagerefresh"
 	"psychic-homily-backend/internal/services/pipeline"
 	"psychic-homily-backend/internal/services/ratelimit"
 	"psychic-homily-backend/internal/services/shared"
@@ -147,6 +148,10 @@ type ServiceContainer struct {
 	// with the reason in IndexNowOffReason.
 	IndexNow          *indexnow.Pinger
 	IndexNowOffReason string
+	// PageRefresh sends page_refresh_queue's facts to the frontend so cached
+	// pages re-render. Always built; without usable settings it stands down
+	// and only expires and prunes the queue.
+	PageRefresh *pagerefresh.Sender
 }
 
 // NewServiceContainer creates all services once. WebAuthn failure is non-fatal
@@ -432,5 +437,6 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 		SweepHealthCheck:       shared.NewSweepHealthCheck(database),
 		IndexNow:               indexNow,
 		IndexNowOffReason:      indexNowOffReason,
+		PageRefresh:            pagerefresh.New(database),
 	}
 }

@@ -47,10 +47,12 @@ func TestScrubSentryEvent_ScrubsRequest(t *testing.T) {
 			// asserts only that the SCRUBBER blanks Data so a login body can't leak.
 			Data: `{"email":"a@b.com","password":"hunter2"}`,
 			Headers: map[string]string{
-				"Authorization": "Bearer eyJ...",
-				"Cookie":        "auth_token=eyJ...",
-				"X-Api-Key":     "live_sk_123",
-				"User-Agent":    "Mozilla/5.0",
+				"Authorization":              "Bearer eyJ...",
+				"Cookie":                     "auth_token=eyJ...",
+				"X-Api-Key":                  "live_sk_123",
+				"User-Agent":                 "Mozilla/5.0",
+				"X-Internal-Secret":          "refresh-value",
+				"X-Vercel-Protection-Bypass": "bypass-value",
 			},
 		},
 	}
@@ -66,6 +68,8 @@ func TestScrubSentryEvent_ScrubsRequest(t *testing.T) {
 	require.Equal(t, redactionMarker, got.Request.Headers["Authorization"])
 	require.Equal(t, redactionMarker, got.Request.Headers["Cookie"])
 	require.Equal(t, redactionMarker, got.Request.Headers["X-Api-Key"])
+	require.Equal(t, redactionMarker, got.Request.Headers["X-Internal-Secret"])
+	require.Equal(t, redactionMarker, got.Request.Headers["X-Vercel-Protection-Bypass"])
 	// Non-sensitive headers are preserved for triage.
 	require.Equal(t, "Mozilla/5.0", got.Request.Headers["User-Agent"])
 }
@@ -161,6 +165,30 @@ func TestScrubSentryEvent_RedactsURLUserinfoAndFreeTextSecrets(t *testing.T) {
 			in:             `bad body {"password":"correct horse battery staple"}`,
 			mustNotContain: "battery staple",
 			mustContain:    "password=" + redactionMarker,
+		},
+		{
+			name:           "page refresh secret variable",
+			in:             "env PAGE_REFRESH_SECRET=refresh-value-0123456789abcdef0123 rejected",
+			mustNotContain: "refresh-value-0123456789abcdef0123",
+			mustContain:    "PAGE_REFRESH_SECRET=" + redactionMarker,
+		},
+		{
+			name:           "page refresh secret header",
+			in:             "sent x-internal-secret: refresh-value-0123456789abcdef0123",
+			mustNotContain: "refresh-value-0123456789abcdef0123",
+			mustContain:    "x-internal-secret=" + redactionMarker,
+		},
+		{
+			name:           "vercel bypass variable",
+			in:             "env PAGE_REFRESH_VERCEL_BYPASS=bypass-value-abcdef0123456789 rejected",
+			mustNotContain: "bypass-value-abcdef0123456789",
+			mustContain:    "PAGE_REFRESH_VERCEL_BYPASS=" + redactionMarker,
+		},
+		{
+			name:           "vercel bypass header",
+			in:             "sent x-vercel-protection-bypass: bypass-value-abcdef0123456789",
+			mustNotContain: "bypass-value-abcdef0123456789",
+			mustContain:    "x-vercel-protection-bypass=" + redactionMarker,
 		},
 		{
 			// A quoted value containing an ESCAPED quote must still redact past the
