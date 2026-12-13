@@ -32,6 +32,13 @@ Sentry.init({
  * admin bypass. It rides on requests that report to Sentry on ordinary
  * paths, not just on errors, so this scrub is load-bearing rather than
  * defence in depth.
+ *
+ * `x-vercel-protection-bypass` carries the secret that lets a request past
+ * Vercel's deployment protection on a protected deployment such as stage.
+ * Automated callers of such a deployment send it on their requests: the
+ * backend's page refresh sender (from PAGE_REFRESH_VERCEL_BYPASS) on every
+ * revalidate request, and stage-check tooling (from VERCEL_PROTECTION_BYPASS).
+ *
  * Header names are lowercased on the wire but compared case-insensitively
  * here so a differently-cased key cannot slip past.
  */
@@ -49,4 +56,4 @@ function scrubSecretHeaders<T extends { request?: { headers?: Record<string, str
   return event
 }
 
-const SECRET_HEADERS = new Set(['x-internal-secret', 'authorization'])
+const SECRET_HEADERS = new Set(['x-internal-secret', 'authorization', 'x-vercel-protection-bypass'])
