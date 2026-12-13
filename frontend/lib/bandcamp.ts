@@ -8,6 +8,8 @@
 // the path type on a 404, and reads the canonical embed descriptor so both
 // albums and standalone tracks can be embedded.
 
+import { isTimeoutError } from '@/lib/errors/abortErrors'
+
 const BANDCAMP_FETCH_HEADERS = {
   'User-Agent': 'Mozilla/5.0 (compatible; MusicEmbed/1.0)',
 }
@@ -163,15 +165,7 @@ export const BANDCAMP_UNREACHABLE_HEADER = 'X-Bandcamp-Unreachable'
 export type ResolveBandcampResult =
   | { ok: true; embed: BandcampEmbed }
   | { ok: false; status: number; error: string }
-  | {
-      ok: false
-      status: null
-      cause: BandcampFetchFailureCause
-      // The underlying error's code or message, when it has one (for example
-      // `ENOTFOUND`), so a report can say more than the cause class.
-      causeDetail?: string
-      error: string
-    }
+  | (BandcampFetchFailure & { error: string })
 
 // Swap /album/<slug> <-> /track/<slug>. Returns null when the URL has neither
 // segment (e.g. a bare profile URL), so callers don't retry meaninglessly.
@@ -213,6 +207,8 @@ type BandcampFetchFailure = {
   ok: false
   status: null
   cause: BandcampFetchFailureCause
+  // The underlying error's code or message, when it has one (for example
+  // `ENOTFOUND`), so a report can say more than the cause class.
   causeDetail?: string
 }
 
@@ -234,12 +230,9 @@ function classifyFetchFailure(error: unknown): BandcampFetchFailure {
     causeDetail?: string
   ): BandcampFetchFailure => ({ ok: false, status: null, cause, causeDetail })
 
-  // Read structurally: the timeout's DOMException is not an Error subclass on
-  // every runtime.
-  const thrown = (error ?? {}) as { name?: unknown; cause?: unknown }
-  const name = typeof thrown.name === 'string' ? thrown.name : undefined
-  if (name === 'TimeoutError') return failure('timeout')
+  if (isTimeoutError(error)) return failure('timeout')
 
+  const thrown = (error ?? {}) as { name?: unknown; cause?: unknown }
   if (thrown.cause instanceof Error) {
     const inner = thrown.cause as Error & { code?: unknown }
     if (inner.message === 'unexpected redirect') return failure('redirect-refused')
@@ -249,7 +242,10 @@ function classifyFetchFailure(error: unknown): BandcampFetchFailure {
     )
   }
 
-  return failure('unknown', name)
+  return failure(
+    'unknown',
+    typeof thrown.name === 'string' ? thrown.name : undefined
+  )
 }
 
 async function fetchBandcampPage(url: string): Promise<BandcampPage> {

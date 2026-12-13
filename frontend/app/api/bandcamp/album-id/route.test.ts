@@ -140,26 +140,25 @@ describe('GET /api/bandcamp/album-id', () => {
 
   describe('a fetch that throws', () => {
     it.each([
-      ['timeout', () => timeoutError(), undefined],
+      ['timeout', timeoutError(), undefined],
       [
         'redirect-refused',
-        () => new TypeError('fetch failed', { cause: new Error('unexpected redirect') }),
+        new TypeError('fetch failed', { cause: new Error('unexpected redirect') }),
         undefined,
       ],
       [
         'network',
-        () =>
-          new TypeError('fetch failed', {
-            cause: Object.assign(new Error('getaddrinfo ENOTFOUND x.bandcamp.com'), {
-              code: 'ENOTFOUND',
-            }),
+        new TypeError('fetch failed', {
+          cause: Object.assign(new Error('getaddrinfo ENOTFOUND x.bandcamp.com'), {
+            code: 'ENOTFOUND',
           }),
+        }),
         'ENOTFOUND',
       ],
     ] as const)(
       'answers an uncached 502 and sends one warning carrying the cause (%s)',
-      async (cause, makeError, causeDetail) => {
-        fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(makeError())
+      async (cause, error, causeDetail) => {
+        fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(error)
 
         const res = await GET(getRequest('https://x.bandcamp.com/album/far'))
 
@@ -172,11 +171,7 @@ describe('GET /api/bandcamp/album-id', () => {
           {
             level: 'warning',
             tags: { service: 'bandcamp-scraper', cause },
-            extra: {
-              url: 'https://x.bandcamp.com/album/far',
-              cause,
-              causeDetail,
-            },
+            extra: { url: 'https://x.bandcamp.com/album/far', causeDetail },
           }
         )
       }

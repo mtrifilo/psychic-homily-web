@@ -221,22 +221,22 @@ export function MusicEmbed({
       try {
         return await resolveBandcampEmbed(resolvableAlbumUrl as string)
       } catch (error) {
-        // The route has already reported this failure with its cause.
-        if (error instanceof TransientResolveError && error.reportedByServer) {
-          throw error
+        // A failure the route has already reported, with its cause, is not
+        // reported again.
+        if (!(error instanceof TransientResolveError && error.reportedByServer)) {
+          Sentry.captureException(error, {
+            // Being rate-limited is expected weather, not a defect, and it
+            // arrives once per distinct URL on the page: a long bill would
+            // otherwise report loudest at exactly the moment the noise is
+            // least actionable. Anything else here is still an error.
+            level:
+              error instanceof TransientResolveError && error.rateLimited
+                ? 'warning'
+                : 'error',
+            tags: { service: 'music-embed' },
+            extra: { bandcampAlbumUrl },
+          })
         }
-        Sentry.captureException(error, {
-          // Being rate-limited is expected weather, not a defect, and it
-          // arrives once per distinct URL on the page: a long bill would
-          // otherwise report loudest at exactly the moment the noise is least
-          // actionable. Anything else here is still an error.
-          level:
-            error instanceof TransientResolveError && error.rateLimited
-              ? 'warning'
-              : 'error',
-          tags: { service: 'music-embed' },
-          extra: { bandcampAlbumUrl },
-        })
         // Re-throw so the query is marked errored; the embed-state derivation
         // treats an errored bandcamp resolve the same as "no embed" and falls
         // through to Spotify / fallback links.

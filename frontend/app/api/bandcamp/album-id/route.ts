@@ -53,7 +53,7 @@ export async function GET(request: NextRequest) {
       Sentry.captureMessage(`Bandcamp embed resolve failed: ${result.error}`, {
         level: 'warning',
         tags: { service: 'bandcamp-scraper', cause: result.cause },
-        extra: { url, cause: result.cause, causeDetail: result.causeDetail },
+        extra: { url, causeDetail: result.causeDetail },
       })
       return NextResponse.json(
         { error: result.error },
