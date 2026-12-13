@@ -332,7 +332,7 @@ describe('resolveBandcampEmbed', () => {
       status: null,
       cause: 'unknown',
       causeDetail: 'Error',
-      error: 'Failed to fetch Bandcamp page (unknown)',
+      error: 'Failed to fetch Bandcamp page',
     })
   })
 
@@ -370,7 +370,7 @@ describe('resolveBandcampEmbed', () => {
       status: null,
       cause,
       causeDetail: detail,
-      error: `Failed to fetch Bandcamp page (${cause})`,
+      error: 'Failed to fetch Bandcamp page',
     })
   })
 

@@ -318,7 +318,7 @@ export async function resolveBandcampEmbed(
 
   if (!page.ok) {
     if (page.status === null) {
-      return { ...page, error: `Failed to fetch Bandcamp page (${page.cause})` }
+      return { ...page, error: 'Failed to fetch Bandcamp page' }
     }
     return {
       ok: false,

@@ -177,11 +177,12 @@ describe('GET /api/bandcamp/album-id', () => {
         const res = await GET(getRequest('https://x.bandcamp.com/album/far'))
 
         expect(res.status).toBe(502)
+        expect(await res.json()).toEqual({ error: 'Failed to fetch Bandcamp page' })
         expect(res.headers.get('Cache-Control')).toBeNull()
         expect(res.headers.get(BANDCAMP_UNREACHABLE_HEADER)).toBe(cause)
         expect(Sentry.captureMessage).toHaveBeenCalledTimes(1)
         expect(Sentry.captureMessage).toHaveBeenCalledWith(
-          `Bandcamp embed resolve failed: Failed to fetch Bandcamp page (${cause})`,
+          'Bandcamp embed resolve failed: Failed to fetch Bandcamp page',
           {
             level: 'warning',
             tags: { service: 'bandcamp-scraper', cause },
