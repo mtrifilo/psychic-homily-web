@@ -552,6 +552,14 @@ func TestRateLimit_LongWaitIsCappedAndLogged(t *testing.T) {
 
 	h.svc.NotifyShowApproved(approvedShow(2, "Band"))
 	assert.Equal(t, maxRateLimitPause, h.clock.waitSleeping(t), "the next notice waits no longer either")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := h.svc.Shutdown(ctx)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "discord shutdown: 1 notices (0 new shows) not confirmed sent")
+	assert.Equal(t, noticeOutcome{kind: kindShowApproved, outcome: outcomeAbandoned}, h.nextOutcome(t),
+		"the waiting notice is abandoned before any post")
 }
 
 // A 429 whose wait the shutdown deadline cuts short is abandoned, not
@@ -767,6 +775,53 @@ func TestShutdown_ReturnsAtItsDeadline(t *testing.T) {
 	assert.Equal(t, 3, o.shows)
 }
 
+// A ctx whose deadline has already passed ends the drain at once: the stuck
+// post is cancelled and Shutdown reports it.
+func TestShutdown_PastDeadlineCancelsAtOnce(t *testing.T) {
+	stuck := make(chan struct{})
+	h := newDiscordHarness(t, func(int) fakeReply {
+		<-stuck
+		return noContent(0)
+	})
+	t.Cleanup(func() { close(stuck) })
+	h.svc.NotifyShowApproved(approvedShow(1, "Band"))
+	waitForPayload(t, h.payloads)
+
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	err := h.svc.Shutdown(ctx)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "1 notices (0 new shows) not confirmed sent")
+	assert.Equal(t, outcomeAbandoned, h.nextOutcome(t).outcome)
+}
+
+// A held burst the full queue refuses at Shutdown is dropped, logged, and
+// counted in Shutdown's error with its shows.
+func TestShutdown_CountsABurstTheFullQueueRefused(t *testing.T) {
+	stuck := make(chan struct{})
+	h := newDiscordHarness(t, func(int) fakeReply {
+		<-stuck
+		return noContent(0)
+	})
+	t.Cleanup(func() { close(stuck) })
+	h.svc.NotifyShowApproved(approvedShow(1, "Band"))
+	waitForPayload(t, h.payloads) // the sender holds this one in flight
+	for i := 0; i < sendQueueCap; i++ {
+		h.svc.NotifyShowApproved(approvedShow(uint(i+2), "Band"))
+	}
+	h.svc.NotifyNewShow(approvedShow(500, "Band"), "")
+	h.svc.NotifyNewShow(approvedShow(501, "Band"), "")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := h.svc.Shutdown(ctx)
+
+	assert.Equal(t, noticeOutcome{kind: kindShowSummary, outcome: outcomeDropped, shows: 2}, h.nextOutcome(t))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "(2 new shows) not confirmed sent")
+}
+
 // A panic inside a critical section is contained and leaves the service's
 // mutex free, so later notices are not blocked behind it.
 func TestLocked_PanicReleasesTheMutex(t *testing.T) {
@@ -777,7 +832,11 @@ func TestLocked_PanicReleasesTheMutex(t *testing.T) {
 	})
 
 	assert.False(t, returned)
-	require.True(t, h.svc.mu.TryLock(), "the mutex is free after the panic")
+	if !h.svc.mu.TryLock() {
+		// Released so the cleanup's Shutdown does not hang behind it.
+		h.svc.mu.Unlock()
+		t.Fatal("the mutex is still held after the panic")
+	}
 	h.svc.mu.Unlock()
 	h.svc.NotifyNewUser(&authm.User{ID: 1})
 	assert.Equal(t, outcomeDelivered, h.nextOutcome(t).outcome)

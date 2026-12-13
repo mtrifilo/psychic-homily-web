@@ -27,7 +27,8 @@ import (
 //
 // Discord's rate-limit documentation asks clients not to hard-code limits and
 // to read them from the response instead; the sender waits for the time a 429
-// names, and for the bucket reset a response with no requests remaining names.
+// names, and for the bucket reset a response with no requests remaining names,
+// each up to maxRateLimitPause.
 const (
 	// showBurstQuietWindow is how long a held burst waits for another show: it
 	// is posted once no new show has arrived for this long.
@@ -382,8 +383,11 @@ func (s *DiscordService) runSender(ctx context.Context, queue <-chan discordNoti
 		var progress deliveryProgress
 		if !runContained("discord_webhook", func() { nextSendAt = s.deliver(ctx, notice, nextSendAt, &progress) }) {
 			// GoSafe logs and reports the panic itself; this is the notice's
-			// outcome line, with what was sent before it.
-			s.finish(notice, outcomeFailed, progress.status, progress.attempts, errors.New("panic while sending"), progress.attrs()...)
+			// outcome line, with what was sent before it, contained too since
+			// the panic may have come from writing an outcome line.
+			_ = runContained("discord_webhook_outcome", func() {
+				s.finish(notice, outcomeFailed, progress.status, progress.attempts, errors.New("panic while sending"), progress.attrs()...)
+			})
 		}
 	}
 }
@@ -640,7 +644,8 @@ func (s *DiscordService) sentryHub() *sentry.Hub {
 // It returns by ctx's deadline: shutdownAbandonGrace before it, the sender is
 // cancelled and abandons what it has not confirmed sent, each notice with its
 // outcome line, and Shutdown waits up to shutdownAbandonGrace of wall time for
-// those lines. The error counts the abandoned notices and a held burst the
+// those lines. Given less than shutdownAbandonGrace to its deadline, it may
+// return up to shutdownAbandonGrace after it. The error counts the abandoned notices and a held burst the
 // full queue refused; when the grace runs out first, notices still queued are
 // neither logged nor counted, and the count is a lower bound. A ctx with no
 // deadline is waited on until it ends.
