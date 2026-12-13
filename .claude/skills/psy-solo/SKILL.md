@@ -1,12 +1,12 @@
 ---
 name: psy-solo
-description: Work a single Psychic Homily Linear ticket end-to-end serially in the main worktree. Use when the user provides a single PSY-XXX ticket and wants the full ship workflow (read → plan with AskUserQuestion on spikes → implement → typecheck + scoped tests → /code-review → optional screenshots → file follow-ups → PR) without parallel-worktree overhead. Includes the UI-screenshot pattern (dev stack + agent-browser + gh published-release upload) for tickets with user-facing changes.
+description: Work a single Psychic Homily Linear ticket end-to-end serially in the main worktree. Use when the user provides a single PSY-XXX ticket and wants the full ship workflow (read → plan with AskUserQuestion on spikes → implement → typecheck + scoped tests → /code-review → optional screenshots → file follow-ups → PR → merge) without parallel-worktree overhead. Includes the UI-screenshot pattern (dev stack + agent-browser + gh published-release upload) for tickets with user-facing changes.
 argument-hint: "PSY-XXX [+ context like 'next' or 'merged, next']"
 ---
 
 # psy-solo: single-ticket end-to-end ship workflow
 
-Encodes the serial workflow for taking ONE PSY ticket from "In Progress" to a merge-ready PR. Built on top of `psy-ticket` (which owns ticket *creation*) and is the lighter-weight sibling of `psy-dispatch` (which owns batched parallel execution).
+Encodes the serial workflow for taking ONE PSY ticket from "In Progress" to a merged PR. Built on top of `psy-ticket` (which owns ticket *creation*) and is the lighter-weight sibling of `psy-dispatch` (which owns batched parallel execution).
 
 ## When this skill fires
 
@@ -37,7 +37,7 @@ which agent-browser               # if any UI screenshots are planned
 3. **Surface ambiguity via `AskUserQuestion` BEFORE writing code.** When the ticket has a design fork (Option A vs B, taxonomy/threshold/UX choice not already decided), batch the questions into a single `AskUserQuestion` call. See `feedback_no_speculative_implementation.md` and `feedback_plan_mode_questions_first.md`. Do not guess — file a follow-up rather than implementing speculative scope.
 4. **`/code-review`, `/adversarial-review`, AND relevant local tests run before push; failure blocks push.** Same rule as `psy-dispatch`. Never push past a failing local test, even one you believe is pre-existing on main — escalate to the user instead of triaging via GitHub CI. See `feedback_code_review_before_pr.md`. The `PreToolUse` hook (`~/.claude/hooks/require-adversarial-review.sh`) will block `gh pr create` until `/adversarial-review` has written a pass-marker for the branch.
 5. **Never mark Done in Linear.** Transition to "In Progress" on start; the user moves it to Done on merge.
-6. **Never merge the PR yourself.** Push and open the PR; the user merges.
+6. **Merge the PR yourself once it has earned it** (the owner's rule since 2026-12-12; before that the user merged). All of these must hold: CI is green job by job on the PR's current head; every review gate in this skill is complete, with no unresolved BLOCK and no known HIGH deferred; the PR's base is `main`; nothing the owner gated on this ticket is still open (a design sign-off, a product decision, a deploy gate); and you are confident, which means you ran the checks you still wanted instead of asking whether to. If one does not hold, leave the PR open and say which. Never `--admin`. [Phase 8.5](#phase-85-merge) has the steps.
 7. **Document deferred scope explicitly in the PR body.** If the implementation Q&A produced a "skip this and file a follow-up" decision, link the follow-up ticket(s) in a `## Deferred` section.
 8. **For UI changes: capture screenshots when feasible.** UI tickets benefit from rendered visual evidence in the PR. Use the [Screenshot workflow](#phase-6-screenshots-ui-tickets-only) — skip for backend-only / docs-only / config-only tickets (note "no UI surface" in the test plan instead).
 9. **Adversarial-review fixes ship as a SEPARATE commit, referenced in the PR body.** The implementation (incl. `/code-review` fixes) is committed first; `/adversarial-review`'s findings + fixes land in their own commit (`PSY-{N}: adversarial-review fixes`) so the adversarial pass stays visible in history. The PR body's `## Adversarial review` section names the findings and how each was resolved. See [Phase 5.5](#phase-55-adversarial-review).
@@ -45,7 +45,7 @@ which agent-browser               # if any UI screenshots are planned
 
 ## Workflow
 
-The phases below are how a single PSY ticket goes from a user pointer to a merge-ready PR. Phases 1–5, 5.5, 7 (with 7.5/7.9), 8, and 9 apply to every ticket; phase 6 (screenshots) is UI-only, and 7.6 is skippable for backend-only / docs-only / config-only PRs (per its own section).
+The phases below are how a single PSY ticket goes from a user pointer to a merged PR. Phases 1–5, 5.5, 7 (with 7.5/7.9), 8, 8.5, and 9 apply to every ticket; phase 6 (screenshots) is UI-only, and 7.6 is skippable for backend-only / docs-only / config-only PRs (per its own section).
 
 ### Phase 1: Pre-flight + branch
 
@@ -441,6 +441,17 @@ The 3 bracket-related lines under `## Coverage gaps` are standard for any UI tic
 
 PR title under 70 chars (verify manually — `/psy-self-review` cannot audit titles passed via `--title`). Body MUST include `Closes PSY-{N}`. If `/code-review` was clean, drop the `## Heads up` section. For non-UI tickets, drop `## Screenshots` and add a Manual repro line in the Test plan ("no UI surface" or curl-against-backend response).
 
+### Phase 8.5: Merge
+
+Non-negotiable #6 says when. The owner's words (2026-12-12, on PR #2512): "Update that rule to empower you to merge PRs on your own" and "Do whatever verifications you need to do for confidence". The bar is your own confidence, reached by checking, not a second approval.
+
+1. **Get to confident first.** Read your own PR body. Every unticked item, and every line under Coverage gaps, that a local run, a before-and-after against `origin/main` or the stage driver can settle: settle it now, and correct the body to what you found (the body-file freshness rule in Phase 8 applies). What cannot be settled stays disclosed. A check that needs a throwaway spec keeps it out of the commit: move it out of the tree and confirm `git status` is clean before the merge.
+2. **Read the checks job by job** on the current head: `gh pr checks <n>`. Every row is `pass`, or `skipping` for a job that runs only on main. Rows from before the last push or branch update do not count.
+3. **Bring the branch up to date last.** Branch protection refuses a branch that is behind main, and each update costs a full CI run. `gh pr view <n> --json mergeStateStatus`; on `BEHIND`, `gh pr update-branch <n>`, wait for the fresh run and repeat step 2. PR CI runs only the `@smoke` e2e tests, so when main's new commits touch what yours do, or the e2e setup, run the full e2e suite locally on the updated head too.
+4. **Tell a parallel session that is mid-run on stage before you merge.** The merge redeploys stage's frontend under it.
+5. **Merge:** `gh pr merge <n> --merge` (a merge commit, as on main; the repository deletes the branch itself). One PR at a time. `gh pr view <n> --json state,mergeCommit` must say `MERGED` before you say so anywhere.
+6. **Do what the merge owes.** Tell each parallel session the merge commit. Watch main's CI on it (`gh run watch <run> --exit-status`), because the full e2e suite runs only there, and report a red job at once by name. Run the stage check after merge when the PR is user-facing (Phase 4.5). Close any ticket the owner said closes with this one. Linear moves the ticket itself to Done when a PR with `Closes PSY-{N}` merges (seen on PSY-2682); non-negotiable #5 still holds, so if it does not move, say so and leave it.
+
 ### Phase 9: Cleanup
 
 ```bash
@@ -487,6 +498,7 @@ Do NOT delete the draft release after the PR is open — the asset URLs depend o
 - `feedback_code_review_before_pr.md` — non-negotiable rule 4 above.
 - `feedback_no_speculative_implementation.md` — non-negotiable rule 3 above (ask, don't guess).
 - `feedback_plan_mode_questions_first.md` — surface forks via `AskUserQuestion` BEFORE implementation.
+- `feedback_orchestrator_may_merge_green_prs.md`: who may merge and when, with the owner's words (non-negotiable 6, Phase 8.5).
 - `feedback_verify_before_push.md` — manual repro + screenshot in phase 6 verifies feature-correctness; tests verify only code-correctness.
 
 ## Project pointers
