@@ -2,7 +2,6 @@ package notification
 
 import (
 	"encoding/json"
-	"net/http"
 	"testing"
 	"time"
 
@@ -26,33 +25,25 @@ func stringPtr(s string) *string { return &s }
 // answers 204 to everything, on a fake clock.
 func setupDiscordTest(t *testing.T) (*DiscordService, chan []byte, *fakeClock) {
 	t.Helper()
-	h := newDiscordHarness(t, func(int) fakeReply { return fakeReply{status: http.StatusNoContent} })
+	h := newDiscordHarness(t, noContent)
 	return h.svc, h.payloads, h.clock
 }
 
-// waitForPayload returns the next request body the fake Discord received. The
-// timeout is a guard against a hung test, not a wait the test depends on.
+// waitForPayload returns the next request body the fake Discord received.
 func waitForPayload(t *testing.T, ch chan []byte) []byte {
 	t.Helper()
-	select {
-	case payload := <-ch:
-		return payload
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for webhook payload")
-		return nil
-	}
+	return recvWithin(t, ch, "webhook payload")
 }
 
 // assertNoPayload asserts the service took no notice at all: nothing queued,
-// nothing held, no sender started and no timer armed. A notice is offered or
-// held on the caller's goroutine, so this needs no waiting.
+// no sender started, nothing held and so no burst timer armed. A notice is
+// offered or held on the caller's goroutine, so this needs no waiting.
 func assertNoPayload(t *testing.T, svc *DiscordService) {
 	t.Helper()
+	assertNoPayloadYet(t, svc)
 	svc.mu.Lock()
 	defer svc.mu.Unlock()
-	assert.Nil(t, svc.queue, "no notice was queued and no sender started")
 	assert.Zero(t, svc.held.count, "no show is held")
-	assert.False(t, svc.flushArmed, "no burst timer is armed")
 }
 
 func parseWebhookPayload(t *testing.T, raw []byte) DiscordWebhookPayload {

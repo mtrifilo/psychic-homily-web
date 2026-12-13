@@ -1,7 +1,6 @@
 package notification
 
 import (
-	"context"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -116,13 +115,11 @@ type DiscordService struct {
 	observe func(noticeOutcome)
 
 	// mu guards everything below it.
-	mu          sync.Mutex
-	held        heldShows
-	flushArmed  bool
+	mu   sync.Mutex
+	held heldShows
+	// sender is nil until the first notice is offered.
+	sender      *senderHandle
 	closed      bool
-	queue       chan discordNotice
-	senderDone  chan struct{}
-	stopSending context.CancelFunc
 	dropped     int64
 	dropEpisode bool
 }

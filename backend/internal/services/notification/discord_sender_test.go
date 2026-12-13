@@ -111,12 +111,19 @@ func (c *fakeClock) popDue() *fakeTimer {
 // it is waiting.
 func (c *fakeClock) waitSleeping(t *testing.T) time.Duration {
 	t.Helper()
+	return recvWithin(t, c.sleeping, "the sender waiting on the clock")
+}
+
+// recvWithin receives from ch, failing the test after testGuard.
+func recvWithin[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
 	select {
-	case d := <-c.sleeping:
-		return d
+	case v := <-ch:
+		return v
 	case <-time.After(testGuard):
-		t.Fatal("the sender never waited on the clock")
-		return 0
+		t.Fatalf("timed out waiting for %s", what)
+		var zero T
+		return zero
 	}
 }
 
@@ -151,6 +158,12 @@ func (b *lockedBuffer) String() string {
 type eventLog struct {
 	mu     sync.Mutex
 	events []*sentry.Event
+}
+
+func (l *eventLog) add(event *sentry.Event) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.events = append(l.events, event)
 }
 
 func (l *eventLog) all() []*sentry.Event {
@@ -197,9 +210,7 @@ func newDiscordHarness(t *testing.T, reply func(n int) fakeReply) *discordHarnes
 
 	client, err := sentry.NewClient(sentry.ClientOptions{
 		BeforeSend: func(event *sentry.Event, _ *sentry.EventHint) *sentry.Event {
-			h.events.mu.Lock()
-			h.events.events = append(h.events.events, event)
-			h.events.mu.Unlock()
+			h.events.add(event)
 			return nil
 		},
 	})
@@ -225,13 +236,7 @@ func newDiscordHarness(t *testing.T, reply func(n int) fakeReply) *discordHarnes
 
 func (h *discordHarness) nextOutcome(t *testing.T) noticeOutcome {
 	t.Helper()
-	select {
-	case o := <-h.outcomes:
-		return o
-	case <-time.After(testGuard):
-		t.Fatal("timed out waiting for a notice outcome")
-		return noticeOutcome{}
-	}
+	return recvWithin(t, h.outcomes, "a notice outcome")
 }
 
 // assertQuiet asserts nothing more reached the fake Discord. Call it only
@@ -310,7 +315,7 @@ func assertNoPayloadYet(t *testing.T, svc *DiscordService) {
 	t.Helper()
 	svc.mu.Lock()
 	defer svc.mu.Unlock()
-	assert.Nil(t, svc.queue, "nothing was offered to the sender yet")
+	assert.Nil(t, svc.sender, "nothing was offered to the sender yet")
 }
 
 // A pending show during a burst posts by itself without waiting for the

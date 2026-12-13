@@ -42,9 +42,9 @@ const (
 	showSummaryListed = 10
 
 	// showSummaryLineMaxRunes bounds one listed show's line, its ellipsis
-	// included. Ten lines at this
-	// length plus the "and N more" tail stay inside Discord's 4096-character
-	// description limit even if every rune counts as two UTF-16 units.
+	// included. Ten lines at this length plus the "and N more" tail stay inside
+	// Discord's 4096-character description limit even if every rune counts as
+	// two UTF-16 units.
 	showSummaryLineMaxRunes = 200
 
 	// sendQueueCap is how many notices may wait for the sender. A notice
@@ -163,19 +163,19 @@ func (h *heldShows) dueAt() time.Time {
 	return quiet
 }
 
-// hold adds a new show to the held burst and arms the burst timer if it is
-// not armed. It never blocks on Discord.
+// hold adds a new show to the held burst, arming the burst timer when the show
+// starts a burst. A timer is armed exactly while a burst is held. It never
+// blocks on Discord.
 func (s *DiscordService) hold(embed DiscordEmbed, line string) {
 	s.mu.Lock()
 	if s.closed {
-		total := s.countDropLocked()
+		drop := s.refuseLocked(discordNotice{kind: kindNewShow, embed: embed, shows: 1}, dropReasonShutDown)
 		s.mu.Unlock()
-		s.recordDrop(discordNotice{kind: kindNewShow, embed: embed, shows: 1}, dropReasonShutDown, total, false)
+		drop.record(s)
 		return
 	}
 	s.held.add(embed, line, s.clock.Now())
-	if !s.flushArmed {
-		s.flushArmed = true
+	if s.held.count == 1 {
 		s.clock.AfterFunc(showBurstQuietWindow, s.onFlushTimer)
 	}
 	s.mu.Unlock()
@@ -187,37 +187,22 @@ func (s *DiscordService) onFlushTimer() {
 }
 
 // flushHeldIfDue posts the held burst when it is due, and otherwise re-arms
-// the timer for the time it is due. Only one timer is armed at a time, so a
-// show that arrives while one is armed needs no timer of its own.
+// the timer for the time it is due.
 func (s *DiscordService) flushHeldIfDue() {
-	notice, accepted, dropTotal, report, ok := s.takeDueBurst()
-	if ok && !accepted {
-		s.recordDrop(notice, dropReasonQueueFull, dropTotal, report)
-	}
-}
-
-// takeDueBurst is flushHeldIfDue's critical section. ok reports that a burst
-// was taken and offered to the queue.
-func (s *DiscordService) takeDueBurst() (notice discordNotice, accepted bool, dropTotal int64, report bool, ok bool) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.flushArmed = false
 	if s.closed || s.held.count == 0 {
-		return discordNotice{}, false, 0, false, false
+		s.mu.Unlock()
+		return
 	}
 	now := s.clock.Now()
 	if due := s.held.dueAt(); now.Before(due) {
-		s.flushArmed = true
 		s.clock.AfterFunc(due.Sub(now), s.onFlushTimer)
-		return discordNotice{}, false, 0, false, false
+		s.mu.Unlock()
+		return
 	}
-	notice = s.takeHeldLocked(now)
-	accepted, reason := s.offerLocked(notice)
-	if !accepted {
-		dropTotal = s.countDropLocked()
-		report = reason == dropReasonQueueFull && s.openDropEpisodeLocked()
-	}
-	return notice, accepted, dropTotal, report, true
+	drop := s.offerLocked(s.takeHeldLocked(now))
+	s.mu.Unlock()
+	drop.record(s)
 }
 
 // takeHeldLocked empties the held burst into one notice: the show's own embed
@@ -250,76 +235,80 @@ func showSummaryEmbed(count int, lines []string, now time.Time) DiscordEmbed {
 // cannot take is dropped, logged and counted.
 func (s *DiscordService) enqueue(notice discordNotice) {
 	s.mu.Lock()
-	accepted, reason := s.offerLocked(notice)
-	var total int64
-	var report bool
-	if !accepted {
-		total = s.countDropLocked()
-		report = reason == dropReasonQueueFull && s.openDropEpisodeLocked()
-	}
+	drop := s.offerLocked(notice)
 	s.mu.Unlock()
-	if !accepted {
-		s.recordDrop(notice, reason, total, report)
-	}
+	drop.record(s)
+}
+
+// senderHandle is the running sender: its queue, a channel closed when it
+// has returned, and the cancel that ends its request in flight.
+type senderHandle struct {
+	queue chan discordNotice
+	done  chan struct{}
+	stop  context.CancelFunc
 }
 
 // offerLocked puts a notice on the queue without waiting, starting the sender
-// on the first one. Caller holds s.mu.
-func (s *DiscordService) offerLocked(notice discordNotice) (bool, string) {
+// on the first one, and returns the drop to record when the queue refuses it.
+// Caller holds s.mu.
+func (s *DiscordService) offerLocked(notice discordNotice) *noticeDrop {
 	if s.closed {
-		return false, dropReasonShutDown
+		return s.refuseLocked(notice, dropReasonShutDown)
 	}
-	if s.queue == nil {
-		s.startSenderLocked()
+	if s.sender == nil {
+		ctx, cancel := context.WithCancel(context.Background())
+		s.sender = &senderHandle{
+			queue: make(chan discordNotice, sendQueueCap),
+			done:  make(chan struct{}),
+			stop:  cancel,
+		}
+		go s.runSender(ctx, s.sender.queue, s.sender.done)
 	}
 	select {
-	case s.queue <- notice:
-		return true, ""
+	case s.sender.queue <- notice:
+		return nil
 	default:
-		return false, dropReasonQueueFull
+		return s.refuseLocked(notice, dropReasonQueueFull)
 	}
 }
 
-// startSenderLocked builds the queue and starts the one sender goroutine.
-// Caller holds s.mu.
-func (s *DiscordService) startSenderLocked() {
-	ctx, cancel := context.WithCancel(context.Background())
-	s.queue = make(chan discordNotice, sendQueueCap)
-	s.senderDone = make(chan struct{})
-	s.stopSending = cancel
-	go s.runSender(ctx, s.queue, s.senderDone)
+// noticeDrop is a refused notice, recorded once s.mu is released.
+type noticeDrop struct {
+	notice discordNotice
+	reason string
+	total  int64
+	// reportEpisode is set on the queue-full drop that opens a drop episode.
+	// An episode lasts until the sender next finds the queue empty.
+	reportEpisode bool
 }
 
-// countDropLocked counts a refused notice and returns the running total.
-// Caller holds s.mu.
-func (s *DiscordService) countDropLocked() int64 {
+// refuseLocked counts a refused notice. Caller holds s.mu.
+func (s *DiscordService) refuseLocked(notice discordNotice, reason string) *noticeDrop {
 	s.dropped++
-	return s.dropped
-}
-
-// openDropEpisodeLocked starts a drop episode and reports whether this drop
-// started it. An episode lasts until the sender next finds the queue empty.
-// Caller holds s.mu.
-func (s *DiscordService) openDropEpisodeLocked() bool {
-	if s.dropEpisode {
-		return false
+	drop := &noticeDrop{notice: notice, reason: reason, total: s.dropped}
+	if reason == dropReasonQueueFull && !s.dropEpisode {
+		s.dropEpisode = true
+		drop.reportEpisode = true
 	}
-	s.dropEpisode = true
-	return true
+	return drop
 }
 
-// recordDrop logs a refused notice and, for the first drop of an episode,
-// reports the episode to Sentry once. Never called with s.mu held.
-func (s *DiscordService) recordDrop(notice discordNotice, reason string, total int64, reportEpisode bool) {
-	s.finish(notice, outcomeDropped, 0, 0, nil, "reason", reason, "dropped_total", total)
-	if !reportEpisode {
+// record logs a refused notice and, for the drop that opens an episode,
+// reports the episode to Sentry once. A nil drop records nothing. Never
+// called with s.mu held.
+func (d *noticeDrop) record(s *DiscordService) {
+	if d == nil {
+		return
+	}
+	s.finish(d.notice, outcomeDropped, 0, 0, nil, "reason", d.reason, "dropped_total", d.total)
+	if !d.reportEpisode {
 		return
 	}
 	hub := s.sentryHub()
 	hub.WithScope(func(scope *sentry.Scope) {
 		scope.SetLevel(sentry.LevelWarning)
 		scope.SetTag("service", "discord")
-		scope.SetTag("notice_kind", string(notice.kind))
+		scope.SetTag("notice_kind", string(d.notice.kind))
 		scope.SetExtra("queue_cap", sendQueueCap)
 		hub.CaptureMessage("Discord notices dropped: send queue full")
 	})
@@ -493,7 +482,6 @@ func secondsDuration(f float64) (time.Duration, bool) {
 
 // fail reports a notice that was not delivered to Sentry once, then ends it.
 func (s *DiscordService) fail(notice discordNotice, status, attempts int, err error) {
-	defer s.finish(notice, outcomeFailed, status, attempts, err)
 	hub := s.sentryHub()
 	hub.WithScope(func(scope *sentry.Scope) {
 		scope.SetLevel(sentry.LevelWarning)
@@ -506,6 +494,7 @@ func (s *DiscordService) fail(notice discordNotice, status, attempts int, err er
 		}
 		hub.CaptureMessage("Discord notice not delivered")
 	})
+	s.finish(notice, outcomeFailed, status, attempts, err)
 }
 
 func statusTag(status int) string {
@@ -563,36 +552,26 @@ func (s *DiscordService) Shutdown(ctx context.Context) error {
 		s.mu.Unlock()
 		return nil
 	}
-	var flushed discordNotice
-	var accepted bool
-	var reason string
-	var dropTotal int64
-	hadBurst := s.held.count > 0
-	if hadBurst {
-		flushed = s.takeHeldLocked(s.clock.Now())
-		accepted, reason = s.offerLocked(flushed)
-		if !accepted {
-			dropTotal = s.countDropLocked()
-		}
+	var drop *noticeDrop
+	if s.held.count > 0 {
+		drop = s.offerLocked(s.takeHeldLocked(s.clock.Now()))
 	}
 	s.closed = true
-	queue, done, stop := s.queue, s.senderDone, s.stopSending
-	if queue != nil {
-		close(s.queue)
+	sender := s.sender
+	if sender != nil {
+		close(sender.queue)
 	}
 	s.mu.Unlock()
 
-	if hadBurst && !accepted {
-		s.recordDrop(flushed, reason, dropTotal, false)
-	}
-	if done == nil {
+	drop.record(s)
+	if sender == nil {
 		return nil
 	}
-	defer stop()
+	defer sender.stop()
 	select {
-	case <-done:
+	case <-sender.done:
 		return nil
 	case <-ctx.Done():
-		return fmt.Errorf("discord sender stopped at the shutdown deadline with %d queued notices unsent", len(queue))
+		return fmt.Errorf("discord sender stopped at the shutdown deadline with %d queued notices unsent", len(sender.queue))
 	}
 }
