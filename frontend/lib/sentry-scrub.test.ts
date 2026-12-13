@@ -126,10 +126,12 @@ describe('scrubSecretHeaders', () => {
   })
 
   it('returns the same event, and handles one with no request or trace data', () => {
-    const bare = { type: 'transaction' as const }
-    const traceWithoutData = { contexts: { trace: { op: 'http.server' } } }
+    const bare = { type: 'transaction' as const, contexts: {} }
+    const traceWithoutData = { contexts: { trace: { op: 'http.server', data: undefined } } }
 
     expect(scrubSecretHeaders(bare)).toBe(bare)
-    expect(scrubSecretHeaders(traceWithoutData)).toEqual({ contexts: { trace: { op: 'http.server' } } })
+    expect(scrubSecretHeaders(traceWithoutData)).toEqual({
+      contexts: { trace: { op: 'http.server', data: undefined } },
+    })
   })
 })

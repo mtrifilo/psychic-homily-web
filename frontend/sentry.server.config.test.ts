@@ -21,6 +21,7 @@ describe('sentry.server.config', () => {
 
   it('leaves no copy of the bypass value in an error event', () => {
     const event = {
+      type: undefined,
       request: { headers: { 'x-vercel-protection-bypass': BYPASS_VALUE } },
     } as ErrorEvent
 
