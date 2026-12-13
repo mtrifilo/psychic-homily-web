@@ -9,6 +9,8 @@
     "frontend/features/notifications/components/NotificationList.tsx",
     "frontend/features/notifications/types.ts",
     "frontend/components/layout/nav/UserMenu.tsx",
+    "frontend/lib/hydration/clickReplay.ts",
+    "frontend/lib/utils/timeUtils.ts",
     "backend/internal/api/handlers/notification/**",
     "backend/internal/services/contracts/notification*.go",
     "backend/internal/services/notification/filter_service.go",
