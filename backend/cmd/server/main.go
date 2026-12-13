@@ -741,6 +741,10 @@ func main() {
 
 	log.Println("Shutting down Psychic Homily API...")
 
+	// Held Discord notices go to the sender now, so they are posted while the
+	// steps below run; sc.Discord.Shutdown, last, waits for them.
+	sc.Discord.FlushHeld()
+
 	// Stop background services only if they were started (cancel is nil if DISABLE_* was set).
 	// The auth email outbox stops first: its tick hands every row it has not
 	// sent back to `pending` once its context is cancelled, and a row left

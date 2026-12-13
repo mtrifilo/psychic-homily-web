@@ -55,13 +55,25 @@ const (
 	// Only a 429 earns another attempt.
 	maxSendAttempts = 3
 
-	// maxRateLimitWait is the longest the sender pauses for one rate limit. A
-	// 429 that names a longer wait ends its notice without another attempt
-	// rather than retrying early, since every notice behind it waits too.
+	// maxRateLimitWait is the longest wait a 429 may name and still earn its
+	// notice another attempt. A longer one ends the notice, so the notices
+	// queued behind it are not held for its sake; the next post still waits
+	// the whole named time, since Discord refuses it until then.
 	maxRateLimitWait = 30 * time.Second
 
 	// rateLimitFallbackWait is the pause after a 429 that names no wait.
 	rateLimitFallbackWait = 5 * time.Second
+
+	// maxNamedWait clamps a wait read from a response, so that no value
+	// overflows a Duration. It is past maxRateLimitWait, so a clamped wait
+	// still ends its notice.
+	maxNamedWait = 24 * time.Hour
+
+	// shutdownAbandonGrace is how long Shutdown waits, once its deadline has
+	// passed and the sender is cancelled, for the sender to write the outcome
+	// lines of the notices it abandons. A cancelled sender sends nothing more,
+	// so this is only the time to log them.
+	shutdownAbandonGrace = 100 * time.Millisecond
 
 	// rateLimitBodyLimit is how much of a response body is read.
 	rateLimitBodyLimit = 4 << 10
@@ -163,53 +175,86 @@ func (h *heldShows) dueAt() time.Time {
 	return quiet
 }
 
-// hold adds a new show to the held burst, arming the burst timer when the show
-// starts a burst. A timer is armed exactly while a burst is held. It never
-// blocks on Discord.
-func (s *DiscordService) hold(embed DiscordEmbed, line string) {
-	s.mu.Lock()
-	if s.closed {
-		drop := s.refuseLocked(discordNotice{kind: kindNewShow, embed: embed, shows: 1}, dropReasonShutDown)
-		s.mu.Unlock()
-		drop.record(s)
-		return
-	}
-	s.held.add(embed, line, s.clock.Now())
-	if s.held.count == 1 {
-		s.clock.AfterFunc(showBurstQuietWindow, s.onFlushTimer)
-	}
-	s.mu.Unlock()
-}
-
-// onFlushTimer is the burst timer's callback.
-func (s *DiscordService) onFlushTimer() {
-	_ = runContained("discord_show_flush", s.flushHeldIfDue)
-}
-
-// flushHeldIfDue posts the held burst when it is due, and otherwise re-arms
-// the timer for the time it is due.
-func (s *DiscordService) flushHeldIfDue() {
-	s.mu.Lock()
-	if s.closed || s.held.count == 0 {
-		s.mu.Unlock()
-		return
-	}
-	now := s.clock.Now()
-	if due := s.held.dueAt(); now.Before(due) {
-		s.clock.AfterFunc(due.Sub(now), s.onFlushTimer)
-		s.mu.Unlock()
-		return
-	}
-	drop := s.offerLocked(s.takeHeldLocked(now))
-	s.mu.Unlock()
+// locked runs f with s.mu held, releasing it even if f panics, then records
+// the drop f returns. Every critical section goes through it, so a panic can
+// never leave s.mu held, and nothing slow (logging, Sentry) runs under it.
+func (s *DiscordService) locked(f func() *noticeDrop) {
+	var drop *noticeDrop
+	func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		drop = f()
+	}()
 	drop.record(s)
 }
 
+// hold adds a new show to the held burst, arming the burst's timer when the
+// show starts a burst. Each held burst has one timer chain, and a chain ends
+// once its burst is taken. It never blocks on Discord.
+func (s *DiscordService) hold(embed DiscordEmbed, line string) {
+	s.locked(func() *noticeDrop {
+		if s.closed {
+			return s.refuseLocked(discordNotice{kind: kindNewShow, embed: embed, shows: 1}, dropReasonShutDown)
+		}
+		s.held.add(embed, line, s.clockOrWall().Now())
+		if s.held.count == 1 {
+			s.armFlushLocked(showBurstQuietWindow)
+		}
+		return nil
+	})
+}
+
+// armFlushLocked arms the held burst's timer to fire after d. Caller holds
+// s.mu.
+func (s *DiscordService) armFlushLocked(d time.Duration) {
+	burst := s.burst
+	s.clockOrWall().AfterFunc(d, func() {
+		_ = runContained("discord_show_flush", func() { s.flushHeldIfDue(burst) })
+	})
+}
+
+// flushHeldIfDue posts burst when it is still the held burst and is due, and
+// otherwise re-arms its timer for the time it is due.
+func (s *DiscordService) flushHeldIfDue(burst uint64) {
+	s.locked(func() *noticeDrop {
+		if s.closed || s.held.count == 0 || burst != s.burst {
+			return nil
+		}
+		now := s.clockOrWall().Now()
+		if due := s.held.dueAt(); now.Before(due) {
+			s.armFlushLocked(due.Sub(now))
+			return nil
+		}
+		return s.offerLocked(s.takeHeldLocked(now))
+	})
+}
+
+// FlushHeld offers the held burst to the sender at once, without waiting for
+// its window or for it to be sent. Shows held after it form a new burst.
+func (s *DiscordService) FlushHeld() {
+	s.locked(func() *noticeDrop {
+		if s.closed || s.held.count == 0 {
+			return nil
+		}
+		return s.offerLocked(s.takeHeldLocked(s.clockOrWall().Now()))
+	})
+}
+
+// clockOrWall is the service clock, the wall clock when none is set.
+func (s *DiscordService) clockOrWall() discordClock {
+	if s.clock != nil {
+		return s.clock
+	}
+	return wallClock{}
+}
+
 // takeHeldLocked empties the held burst into one notice: the show's own embed
-// when the burst is one show, the summary otherwise. Caller holds s.mu.
+// when the burst is one show, the summary otherwise. The next show held starts
+// a new burst. Caller holds s.mu.
 func (s *DiscordService) takeHeldLocked(now time.Time) discordNotice {
 	held := s.held
 	s.held = heldShows{}
+	s.burst++
 	if held.count == 1 {
 		return discordNotice{kind: kindNewShow, embed: held.single, shows: 1}
 	}
@@ -234,10 +279,7 @@ func showSummaryEmbed(count int, lines []string, now time.Time) DiscordEmbed {
 // enqueue offers a notice to the sender. It never blocks: a notice the queue
 // cannot take is dropped, logged and counted.
 func (s *DiscordService) enqueue(notice discordNotice) {
-	s.mu.Lock()
-	drop := s.offerLocked(notice)
-	s.mu.Unlock()
-	drop.record(s)
+	s.locked(func() *noticeDrop { return s.offerLocked(notice) })
 }
 
 // senderHandle is the running sender: its queue, a channel closed when it
@@ -320,22 +362,32 @@ func (s *DiscordService) runSender(ctx context.Context, queue <-chan discordNoti
 	defer close(done)
 	var nextSendAt time.Time
 	for notice := range queue {
-		if !runContained("discord_webhook", func() { nextSendAt = s.deliver(ctx, notice, nextSendAt) }) {
-			// GoSafe has logged and reported the panic; this is the notice's
-			// outcome line.
-			s.finish(notice, outcomeFailed, 0, 0, errors.New("panic while sending"))
+		var progress deliveryProgress
+		if !runContained("discord_webhook", func() { nextSendAt = s.deliver(ctx, notice, nextSendAt, &progress) }) {
+			// GoSafe logs and reports the panic itself; this is the notice's
+			// outcome line, with what was sent before it.
+			s.finish(notice, outcomeFailed, progress.status, progress.attempts, errors.New("panic while sending"))
 		}
-		s.mu.Lock()
-		if len(queue) == 0 {
-			s.dropEpisode = false
-		}
-		s.mu.Unlock()
+		s.locked(func() *noticeDrop {
+			if len(queue) == 0 {
+				s.dropEpisode = false
+			}
+			return nil
+		})
 	}
 }
 
-// runContained runs work under shared.GoSafe's recover and waits for it, so a
-// panic is logged and reported the way GoSafe reports one and the calling
-// goroutine carries on. It reports whether work returned without panicking.
+// deliveryProgress is what deliver has sent of one notice so far.
+type deliveryProgress struct {
+	attempts int
+	status   int
+}
+
+// runContained runs work under shared.GoSafe's recover and waits for work to
+// end, so a panic is logged and reported the way GoSafe reports one and the
+// calling goroutine carries on. It reports whether work returned without
+// panicking. It returns as soon as work ends, so GoSafe's report of a panic
+// may be written after it returns.
 func runContained(name string, work func()) (returned bool) {
 	done := make(chan struct{})
 	shared.GoSafe(context.Background(), name, func() {
@@ -349,36 +401,43 @@ func runContained(name string, work func()) (returned bool) {
 
 // deliver posts one notice, retrying a 429 after the wait it names, and
 // returns the earliest time the next post may go out.
-func (s *DiscordService) deliver(ctx context.Context, notice discordNotice, nextSendAt time.Time) time.Time {
+func (s *DiscordService) deliver(ctx context.Context, notice discordNotice, nextSendAt time.Time, p *deliveryProgress) time.Time {
 	body, err := json.Marshal(DiscordWebhookPayload{Embeds: []DiscordEmbed{notice.embed}})
 	if err != nil {
 		s.fail(notice, 0, 0, fmt.Errorf("marshal: %w", err))
 		return nextSendAt
 	}
-	attempts, status := 0, 0
 	for {
 		if !s.waitUntil(ctx, nextSendAt) {
-			s.finish(notice, outcomeAbandoned, status, attempts, nil)
+			s.abandon(notice, p.status, p.attempts, nil)
 			return nextSendAt
 		}
-		attempts++
+		p.attempts++
 		res := s.post(ctx, body)
-		status = res.status
-		nextSendAt = s.clock.Now().Add(min(res.pause, maxRateLimitWait))
+		p.status = res.status
+		nextSendAt = s.clockOrWall().Now().Add(res.pause)
 		switch {
-		case res.err == nil && status >= 200 && status < 300:
-			s.finish(notice, outcomeDelivered, status, attempts, nil)
+		case res.err == nil && p.status >= 200 && p.status < 300:
+			s.finish(notice, outcomeDelivered, p.status, p.attempts, nil)
 			return nextSendAt
 		case ctx.Err() != nil:
-			s.finish(notice, outcomeAbandoned, status, attempts, res.err)
+			s.abandon(notice, p.status, p.attempts, res.err)
 			return nextSendAt
-		case status == http.StatusTooManyRequests && attempts < maxSendAttempts && res.pause <= maxRateLimitWait:
+		case p.status == http.StatusTooManyRequests && p.attempts < maxSendAttempts && res.pause <= maxRateLimitWait:
 			continue
 		default:
-			s.fail(notice, status, attempts, res.err)
+			s.fail(notice, p.status, p.attempts, res.err)
 			return nextSendAt
 		}
 	}
+}
+
+// abandon ends a notice the shutdown deadline cut off, and counts it and the
+// shows it stands for so Shutdown can report the loss.
+func (s *DiscordService) abandon(notice discordNotice, status, attempts int, err error) {
+	s.abandonedNotices.Add(1)
+	s.abandonedShows.Add(int64(notice.shows))
+	s.finish(notice, outcomeAbandoned, status, attempts, err)
 }
 
 // waitUntil waits for t on the service clock and reports false if ctx ends
@@ -387,12 +446,12 @@ func (s *DiscordService) waitUntil(ctx context.Context, t time.Time) bool {
 	if ctx.Err() != nil {
 		return false
 	}
-	d := t.Sub(s.clock.Now())
+	d := t.Sub(s.clockOrWall().Now())
 	if d <= 0 {
 		return true
 	}
 	select {
-	case <-s.clock.After(d):
+	case <-s.clockOrWall().After(d):
 		return true
 	case <-ctx.Done():
 		return false
@@ -438,19 +497,21 @@ func (s *DiscordService) post(ctx context.Context, body []byte) postResult {
 	return res
 }
 
-// rateLimitWait reads the wait a 429 names: the body's retry_after, then the
-// Retry-After header, then X-RateLimit-Reset-After, all in seconds.
+// rateLimitWait reads the wait a 429 names, in seconds: the Retry-After
+// header, then X-RateLimit-Reset-After, then the body's retry_after. The
+// headers come first because their unit does not depend on the API version a
+// webhook URL without one is routed to.
 func rateLimitWait(header http.Header, body []byte) time.Duration {
+	for _, name := range []string{"Retry-After", "X-RateLimit-Reset-After"} {
+		if d, ok := parseSeconds(header.Get(name)); ok {
+			return d
+		}
+	}
 	var payload struct {
 		RetryAfter *float64 `json:"retry_after"`
 	}
 	if json.Unmarshal(body, &payload) == nil && payload.RetryAfter != nil {
 		if d, ok := secondsDuration(*payload.RetryAfter); ok {
-			return d
-		}
-	}
-	for _, name := range []string{"Retry-After", "X-RateLimit-Reset-After"} {
-		if d, ok := parseSeconds(header.Get(name)); ok {
 			return d
 		}
 	}
@@ -468,14 +529,13 @@ func parseSeconds(v string) (time.Duration, bool) {
 	return secondsDuration(f)
 }
 
-// secondsDuration converts a wait in seconds. A wait too long to represent is
-// clamped to a day, which is past maxRateLimitWait either way.
+// secondsDuration converts a wait in seconds, clamped to maxNamedWait.
 func secondsDuration(f float64) (time.Duration, bool) {
 	if math.IsNaN(f) || f < 0 {
 		return 0, false
 	}
-	if f > (24 * time.Hour).Seconds() {
-		return 24 * time.Hour, true
+	if f > maxNamedWait.Seconds() {
+		return maxNamedWait, true
 	}
 	return time.Duration(f * float64(time.Second)), true
 }
@@ -542,36 +602,58 @@ func (s *DiscordService) sentryHub() *sentry.Hub {
 }
 
 // Shutdown posts the held burst at once and waits for the sender to send what
-// is queued, until ctx ends. When ctx ends first, the request in flight is
-// cancelled, the rest is abandoned, and the error says how many were waiting.
-// Notices offered after Shutdown are dropped. A service that never sent
-// anything returns at once.
+// is queued. It returns by ctx's deadline: shutdownAbandonGrace before it, the
+// sender is cancelled, and the notices it had not sent are abandoned, each
+// with its outcome line, and counted in the error. A ctx with no deadline is
+// waited on until it ends, then given the same grace. Notices offered after
+// Shutdown are dropped. A service that never sent anything returns at once.
 func (s *DiscordService) Shutdown(ctx context.Context) error {
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		return nil
-	}
-	var drop *noticeDrop
-	if s.held.count > 0 {
-		drop = s.offerLocked(s.takeHeldLocked(s.clock.Now()))
-	}
-	s.closed = true
-	sender := s.sender
-	if sender != nil {
-		close(sender.queue)
-	}
-	s.mu.Unlock()
-
-	drop.record(s)
-	if sender == nil {
+	var sender *senderHandle
+	alreadyClosed := false
+	s.locked(func() *noticeDrop {
+		if s.closed {
+			alreadyClosed = true
+			return nil
+		}
+		var drop *noticeDrop
+		// Offered before closing: once closed, offerLocked refuses it.
+		if s.held.count > 0 {
+			drop = s.offerLocked(s.takeHeldLocked(s.clockOrWall().Now()))
+		}
+		s.closed = true
+		sender = s.sender
+		if sender != nil {
+			close(sender.queue)
+		}
+		return drop
+	})
+	if alreadyClosed || sender == nil {
 		return nil
 	}
 	defer sender.stop()
+
+	drainCtx := ctx
+	if deadline, ok := ctx.Deadline(); ok {
+		var cancel context.CancelFunc
+		drainCtx, cancel = context.WithDeadline(ctx, deadline.Add(-shutdownAbandonGrace))
+		defer cancel()
+	}
 	select {
 	case <-sender.done:
 		return nil
-	case <-ctx.Done():
-		return fmt.Errorf("discord sender stopped at the shutdown deadline with %d queued notices unsent", len(sender.queue))
+	case <-drainCtx.Done():
 	}
+	sender.stop()
+	finished := true
+	select {
+	case <-sender.done:
+	case <-s.clockOrWall().After(shutdownAbandonGrace):
+		finished = false
+	}
+	notices, shows := s.abandonedNotices.Load(), s.abandonedShows.Load()
+	if finished && notices == 0 {
+		return nil
+	}
+	return fmt.Errorf("discord sender stopped at the shutdown deadline: %d notices (%d new shows) abandoned, finished=%t",
+		notices, shows, finished)
 }

@@ -40,9 +40,9 @@ func waitForPayload(t *testing.T, ch chan []byte) []byte {
 // offered or held on the caller's goroutine, so this needs no waiting.
 func assertNoPayload(t *testing.T, svc *DiscordService) {
 	t.Helper()
-	assertNoPayloadYet(t, svc)
 	svc.mu.Lock()
 	defer svc.mu.Unlock()
+	assert.Nil(t, svc.sender, "no sender was started")
 	assert.Zero(t, svc.held.count, "no show is held")
 }
 

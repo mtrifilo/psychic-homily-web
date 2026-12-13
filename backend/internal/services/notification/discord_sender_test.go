@@ -291,7 +291,7 @@ func TestNewShowBurst_120ShowsPostOneSummaryListingTen(t *testing.T) {
 		h.svc.NotifyNewShow(approvedShow(uint(i), fmt.Sprintf("Band %d", i)), "")
 	}
 	h.clock.Advance(showBurstQuietWindow - time.Second)
-	assertNoPayloadYet(t, h.svc)
+	assertNoPayloadYet(t, h)
 
 	h.clock.Advance(time.Second)
 	o := h.nextOutcome(t)
@@ -309,13 +309,18 @@ func TestNewShowBurst_120ShowsPostOneSummaryListingTen(t *testing.T) {
 	h.assertQuiet(t)
 }
 
-// assertNoPayloadYet asserts no notice has been offered to the sender, while
-// the burst may be held.
-func assertNoPayloadYet(t *testing.T, svc *DiscordService) {
+// assertNoPayloadYet asserts nothing has reached the fake Discord and no
+// notice has ended. A post that is merely late would still show up in the
+// exact outcome the caller reads next, which is the proof that nothing went
+// out early.
+func assertNoPayloadYet(t *testing.T, h *discordHarness) {
 	t.Helper()
-	svc.mu.Lock()
-	defer svc.mu.Unlock()
-	assert.Nil(t, svc.sender, "nothing was offered to the sender yet")
+	assert.Zero(t, h.requests.Load(), "nothing was posted yet")
+	select {
+	case o := <-h.outcomes:
+		t.Fatalf("unexpected outcome before the burst was due: %+v", o)
+	default:
+	}
 }
 
 // A pending show during a burst posts by itself without waiting for the
@@ -409,7 +414,7 @@ func TestNewShowBurst_QuietWindowRestartsOnEachShow(t *testing.T) {
 	h.clock.Advance(50 * time.Second)
 	h.svc.NotifyNewShow(approvedShow(2, "B"), "")
 	h.clock.Advance(50 * time.Second)
-	assertNoPayloadYet(t, h.svc)
+	assertNoPayloadYet(t, h)
 
 	h.clock.Advance(10 * time.Second)
 	o := h.nextOutcome(t)
@@ -430,7 +435,7 @@ func TestNewShowBurst_PostedNoLaterThanMaxHold(t *testing.T) {
 		h.clock.Advance(every)
 		elapsed += every
 		if elapsed < showBurstMaxHold {
-			assertNoPayloadYet(t, h.svc)
+			assertNoPayloadYet(t, h)
 		}
 	}
 
@@ -449,7 +454,7 @@ func TestNewShowBurst_SummaryStaysInsideEmbedLimits(t *testing.T) {
 	long := strings.Repeat("🎸", 400)
 	lines := make([]string, 0, showSummaryListed)
 	for i := 0; i < showSummaryListed; i++ {
-		lines = append(lines, truncateRunes(long+" at "+long, showSummaryLineMaxRunes-1))
+		lines = append(lines, showSummaryLine(long, long, "Jul 14, 2026 8:00 PM"))
 	}
 
 	embed := showSummaryEmbed(1_000_000_000, lines, time.Now())
@@ -461,6 +466,12 @@ func TestNewShowBurst_SummaryStaysInsideEmbedLimits(t *testing.T) {
 	for _, line := range lines {
 		assert.LessOrEqual(t, len([]rune(line)), showSummaryLineMaxRunes)
 	}
+}
+
+// A name cannot break a summary line in two.
+func TestShowSummaryLine_ControlCharactersBecomeSpaces(t *testing.T) {
+	line := showSummaryLine("Band\n**Fake line**\r", "Valley\tBar", "Jul 14, 2026 8:00 PM")
+	assert.Equal(t, "Band **Fake line**  at Valley Bar, Jul 14, 2026 8:00 PM", line)
 }
 
 // =============================================================================
@@ -506,11 +517,11 @@ func TestRateLimit_ThreeFailuresReportOnce(t *testing.T) {
 }
 
 // A 429 naming a wait longer than maxRateLimitWait ends the notice at once
-// instead of retrying early, and the next notice waits only the bound.
+// instead of retrying, and the next notice still waits the whole named time.
 func TestRateLimit_WaitPastTheBoundIsNotRetried(t *testing.T) {
 	h := newDiscordHarness(t, func(n int) fakeReply {
 		if n == 1 {
-			return rateLimited("64.57")
+			return rateLimited("64.5")
 		}
 		return noContent(n)
 	})
@@ -520,9 +531,26 @@ func TestRateLimit_WaitPastTheBoundIsNotRetried(t *testing.T) {
 	require.Len(t, h.events.all(), 1)
 
 	h.svc.NotifyShowApproved(approvedShow(2, "Band"))
-	assert.Equal(t, maxRateLimitWait, h.clock.waitSleeping(t))
-	h.clock.Advance(maxRateLimitWait)
+	assert.Equal(t, 64500*time.Millisecond, h.clock.waitSleeping(t))
+	h.clock.Advance(64500 * time.Millisecond)
 	assert.Equal(t, outcomeDelivered, h.nextOutcome(t).outcome)
+}
+
+// A 429 whose wait the shutdown deadline cuts short is abandoned, not
+// reported as a failure.
+func TestRateLimit_CancelledWhileWaitingIsAbandoned(t *testing.T) {
+	h := newDiscordHarness(t, func(int) fakeReply { return rateLimited("2") })
+
+	h.svc.NotifyShowApproved(approvedShow(1, "Band"))
+	h.clock.waitSleeping(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := h.svc.Shutdown(ctx)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "1 notices (0 new shows) abandoned")
+	assert.Equal(t, noticeOutcome{kind: kindShowApproved, outcome: outcomeAbandoned, status: 429, attempts: 1}, h.nextOutcome(t))
+	assert.Empty(t, h.events.all())
 }
 
 // A response saying no requests remain makes the next notice wait for the
@@ -551,12 +579,13 @@ func TestRateLimitWait_ReadsTheNamedWait(t *testing.T) {
 		body   string
 		want   time.Duration
 	}{
-		{"body retry_after wins", http.Header{"Retry-After": {"9"}}, `{"retry_after": 1.25}`, 1250 * time.Millisecond},
+		{"Retry-After header wins", http.Header{"Retry-After": {"9"}}, `{"retry_after": 1.25}`, 9 * time.Second},
 		{"Retry-After header", http.Header{"Retry-After": {"3"}}, `not json`, 3 * time.Second},
 		{"reset-after header", http.Header{"X-Ratelimit-Reset-After": {"0.75"}}, ``, 750 * time.Millisecond},
+		{"body retry_after", http.Header{}, `{"retry_after": 1.25}`, 1250 * time.Millisecond},
 		{"nothing named", http.Header{}, `{}`, rateLimitFallbackWait},
-		{"negative ignored", http.Header{"Retry-After": {"2"}}, `{"retry_after": -1}`, 2 * time.Second},
-		{"huge clamped", http.Header{}, `{"retry_after": 1e300}`, 24 * time.Hour},
+		{"negative ignored", http.Header{"Retry-After": {"-1"}}, `{"retry_after": 2}`, 2 * time.Second},
+		{"huge clamped", http.Header{}, `{"retry_after": 1e300}`, maxNamedWait},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -583,29 +612,35 @@ func TestSend_ServerErrorFailsOnceAndReports(t *testing.T) {
 // A full queue drops the notice, logs and counts every drop, and reaches
 // Sentry once per episode; the episode ends when the sender empties the queue.
 func TestSendQueue_FullQueueDropsAndReportsOncePerEpisode(t *testing.T) {
-	release := make(chan struct{})
-	var gate sync.Once
+	// The first post of each episode is held in flight until its gate opens,
+	// so the queue behind it fills.
+	gates := map[int]chan struct{}{1: make(chan struct{}), sendQueueCap + 2: make(chan struct{})}
+	var opened sync.Map
+	open := func(n int) {
+		if _, done := opened.LoadOrStore(n, true); !done {
+			close(gates[n])
+		}
+	}
 	h := newDiscordHarness(t, func(n int) fakeReply {
-		if n == 1 {
-			<-release
+		if gate, ok := gates[n]; ok {
+			<-gate
 		}
 		return noContent(n)
 	})
-	t.Cleanup(func() { gate.Do(func() { close(release) }) })
+	t.Cleanup(func() { open(1); open(sendQueueCap + 2) })
 
-	h.svc.NotifyShowApproved(approvedShow(1, "Band"))
-	waitForPayload(t, h.payloads) // the sender holds this one in flight
-	for i := 0; i < sendQueueCap; i++ {
-		h.svc.NotifyShowApproved(approvedShow(uint(i+2), "Band"))
-	}
-	for i := 0; i < 5; i++ {
-		h.svc.NotifyShowApproved(approvedShow(uint(1000+i), "Band"))
+	overflow := func(first uint, drops int) {
+		h.svc.NotifyShowApproved(approvedShow(first, "Band"))
+		waitForPayload(t, h.payloads) // the sender holds this one in flight
+		for i := 0; i < sendQueueCap+drops; i++ {
+			h.svc.NotifyShowApproved(approvedShow(first+1+uint(i), "Band"))
+		}
+		for i := 0; i < drops; i++ {
+			assert.Equal(t, outcomeDropped, h.nextOutcome(t).outcome)
+		}
 	}
 
-	for i := 0; i < 5; i++ {
-		o := h.nextOutcome(t)
-		assert.Equal(t, outcomeDropped, o.outcome)
-	}
+	overflow(1, 5)
 	events := h.events.all()
 	require.Len(t, events, 1, "one event for the episode, not one per drop")
 	assert.Equal(t, "Discord notices dropped: send queue full", events[0].Message)
@@ -613,20 +648,15 @@ func TestSendQueue_FullQueueDropsAndReportsOncePerEpisode(t *testing.T) {
 	assert.Equal(t, 5, strings.Count(h.logs.String(), `"outcome":"dropped"`))
 	assert.Contains(t, h.logs.String(), `"dropped_total":5`)
 
-	gate.Do(func() { close(release) })
+	open(1)
 	for i := 0; i < sendQueueCap+1; i++ {
 		assert.Equal(t, outcomeDelivered, h.nextOutcome(t).outcome)
 	}
 
-	// The queue emptied, so the next overflow is a new episode. Shutdown waits
-	// for the sender, which closes the episode after its last notice.
-	ctx, cancel := context.WithTimeout(context.Background(), testGuard)
-	defer cancel()
-	require.NoError(t, h.svc.Shutdown(ctx))
-	h.svc.mu.Lock()
-	episodeOpen := h.svc.dropEpisode
-	h.svc.mu.Unlock()
-	assert.False(t, episodeOpen)
+	// The sender found the queue empty, so the next overflow is a new episode.
+	overflow(1000, 2)
+	assert.Len(t, h.events.all(), 2, "a second episode is reported once more")
+	open(sendQueueCap + 2)
 }
 
 // A held burst is bounded: past showSummaryListed shows only the count grows.
@@ -657,10 +687,31 @@ func TestShutdown_FlushesTheHeldBurst(t *testing.T) {
 
 	h.svc.NotifyNewUser(&authm.User{ID: 1})
 	assert.Equal(t, outcomeDropped, h.nextOutcome(t).outcome, "a notice after shutdown is dropped")
+	h.svc.NotifyNewShow(approvedShow(9, "Late"), "")
+	o := h.nextOutcome(t)
+	assert.Equal(t, noticeOutcome{kind: kindNewShow, outcome: outcomeDropped, shows: 1}, o, "so is a show that would be held")
+	assert.Equal(t, int32(1), h.requests.Load(), "only the burst was posted")
 }
 
-// Shutdown returns when its context ends even while a post is stuck, and the
-// stuck post is cancelled.
+// FlushHeld sends the held burst without waiting for its window, and later
+// shows start a new burst.
+func TestFlushHeld_SendsTheBurstAtOnce(t *testing.T) {
+	h := newDiscordHarness(t, noContent)
+	for i := 1; i <= 4; i++ {
+		h.svc.NotifyNewShow(approvedShow(uint(i), "Band"), "")
+	}
+
+	h.svc.FlushHeld()
+
+	assert.Equal(t, 4, h.nextOutcome(t).shows)
+	h.svc.NotifyNewShow(approvedShow(5, "Band"), "")
+	h.clock.Advance(showBurstQuietWindow)
+	assert.Equal(t, 1, h.nextOutcome(t).shows)
+}
+
+// Shutdown returns when its context ends even while a post is stuck: the
+// stuck post is cancelled, the queued notices and the held burst are
+// abandoned with their outcome lines, and the error counts them.
 func TestShutdown_ReturnsAtItsDeadline(t *testing.T) {
 	stuck := make(chan struct{})
 	h := newDiscordHarness(t, func(int) fakeReply {
@@ -672,6 +723,9 @@ func TestShutdown_ReturnsAtItsDeadline(t *testing.T) {
 	t.Cleanup(func() { close(stuck) })
 	h.svc.NotifyShowApproved(approvedShow(1, "Band"))
 	h.svc.NotifyShowApproved(approvedShow(2, "Band"))
+	for i := 3; i <= 5; i++ {
+		h.svc.NotifyNewShow(approvedShow(uint(i), "Band"), "")
+	}
 	waitForPayload(t, h.payloads)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -679,19 +733,30 @@ func TestShutdown_ReturnsAtItsDeadline(t *testing.T) {
 	err := h.svc.Shutdown(ctx)
 
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "1 queued notices unsent")
+	assert.Contains(t, err.Error(), "3 notices (3 new shows) abandoned")
 	assert.Equal(t, outcomeAbandoned, h.nextOutcome(t).outcome, "the post in flight is cancelled")
 	assert.Equal(t, outcomeAbandoned, h.nextOutcome(t).outcome, "the queued one is not sent")
+	o := h.nextOutcome(t)
+	assert.Equal(t, outcomeAbandoned, o.outcome, "the held burst is not sent")
+	assert.Equal(t, 3, o.shows)
 }
 
-// A panic while sending is contained, and the sender goes on to the next
-// notice.
+// A panic while sending is contained, its outcome line carries what was sent
+// before it, and the sender goes on to the next notice.
 func TestSender_SurvivesAPanic(t *testing.T) {
 	h := newDiscordHarness(t, noContent)
 	base := h.svc.httpClient.Transport
 	var calls atomic.Int32
 	h.svc.httpClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		if calls.Add(1) == 1 {
+		switch calls.Add(1) {
+		case 1:
+			return &http.Response{
+				StatusCode: http.StatusTooManyRequests,
+				Header:     http.Header{"Retry-After": {"0"}},
+				Body:       io.NopCloser(strings.NewReader("{}")),
+				Request:    r,
+			}, nil
+		case 2:
 			panic("transport exploded")
 		}
 		return base.RoundTrip(r)
@@ -700,7 +765,8 @@ func TestSender_SurvivesAPanic(t *testing.T) {
 	h.svc.NotifyShowApproved(approvedShow(1, "Band"))
 	h.svc.NotifyShowApproved(approvedShow(2, "Band"))
 
-	assert.Equal(t, outcomeFailed, h.nextOutcome(t).outcome, "the notice that panicked ends as failed")
+	assert.Equal(t, noticeOutcome{kind: kindShowApproved, outcome: outcomeFailed, status: 429, attempts: 2}, h.nextOutcome(t),
+		"the notice that panicked ends as failed, after the 429 it was sent through")
 	assert.Equal(t, outcomeDelivered, h.nextOutcome(t).outcome, "the next notice is delivered")
 	payload := parseWebhookPayload(t, waitForPayload(t, h.payloads))
 	assert.Equal(t, "Show Approved: Show 2", payload.Embeds[0].Title)

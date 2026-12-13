@@ -6,12 +6,15 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/getsentry/sentry-go"
 
 	"psychic-homily-backend/internal/config"
 	authm "psychic-homily-backend/internal/models/auth"
+	catalogm "psychic-homily-backend/internal/models/catalog"
 	communitym "psychic-homily-backend/internal/models/community"
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/shared"
@@ -117,11 +120,18 @@ type DiscordService struct {
 	// mu guards everything below it.
 	mu   sync.Mutex
 	held heldShows
+	// burst numbers the held burst; a burst timer acts only on its own.
+	burst uint64
 	// sender is nil until the first notice is offered.
 	sender      *senderHandle
 	closed      bool
 	dropped     int64
 	dropEpisode bool
+
+	// abandonedNotices and abandonedShows count what the shutdown deadline
+	// cut off.
+	abandonedNotices atomic.Int64
+	abandonedShows   atomic.Int64
 }
 
 // NewDiscordService creates a new Discord notification service
@@ -132,6 +142,10 @@ func NewDiscordService(cfg *config.Config) *DiscordService {
 		frontendURL: cfg.Email.FrontendURL, // Reuse frontend URL from email config
 		httpClient: &http.Client{
 			Timeout: 10 * time.Second,
+			// A redirect is answered, not followed: following one would send
+			// the webhook URL, secret token and all, to the redirect's host
+			// in the Referer header.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 		clock: wallClock{},
 	}
@@ -188,8 +202,8 @@ func (s *DiscordService) NotifyNewShow(show *contracts.ShowResponse, submitterEm
 		{Name: "Artist(s)", Value: artists, Inline: false},
 	}
 
-	// Add action links for pending shows
-	if show.Status == "pending" {
+	pending := show.Status == string(catalogm.ShowStatusPending)
+	if pending {
 		actions := fmt.Sprintf("[Review Pending Shows](%s/admin)", s.frontendURL)
 		fields = append(fields, DiscordEmbedField{Name: "Actions", Value: actions, Inline: false})
 	}
@@ -203,11 +217,25 @@ func (s *DiscordService) NotifyNewShow(show *contracts.ShowResponse, submitterEm
 		Fields:      fields,
 	}
 
-	if show.Status == "pending" {
+	if pending {
 		s.enqueue(discordNotice{kind: kindNewShow, embed: embed, shows: 1})
 		return
 	}
-	s.hold(embed, truncateRunes(fmt.Sprintf("%s at %s, %s", artists, venues, when), showSummaryLineMaxRunes-1))
+	s.hold(embed, showSummaryLine(artists, venues, when))
+}
+
+// showSummaryLine is one show's line in a burst summary. Control characters
+// become spaces, so a name cannot start a line of its own, and the line is at
+// most showSummaryLineMaxRunes runes, the ellipsis truncateRunes appends
+// included.
+func showSummaryLine(artists, venues, when string) string {
+	line := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, fmt.Sprintf("%s at %s, %s", artists, venues, when))
+	return truncateRunes(line, showSummaryLineMaxRunes-1)
 }
 
 // NotifyShowStatusChange sends a notification when a show's status changes
