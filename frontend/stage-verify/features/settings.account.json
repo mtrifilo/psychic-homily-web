@@ -7,7 +7,8 @@
     "frontend/app/settings/**",
     "frontend/features/settings/**",
     "frontend/app/profile/**",
-    "frontend/features/auth/components/settings/**"
+    "frontend/features/auth/components/settings/**",
+    "frontend/lib/hooks/common/useAuthRouteGuard.ts"
   ],
   "reach": [
     { "action": "goto", "path": "/settings" },

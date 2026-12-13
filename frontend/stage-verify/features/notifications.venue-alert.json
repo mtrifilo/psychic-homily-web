@@ -8,6 +8,7 @@
     "frontend/app/notifications/**",
     "frontend/features/home/components/LibraryUpdates.tsx",
     "frontend/features/notifications/**",
+    "frontend/lib/hooks/common/useUrlHash.ts",
     "backend/internal/api/handlers/notification/**",
     "backend/internal/services/contracts/notification*.go",
     "backend/internal/services/notification/filter_service.go",
