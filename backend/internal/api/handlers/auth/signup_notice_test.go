@@ -54,9 +54,11 @@ func (s *OAuthHandlerIntegrationSuite) TestSignupNotice_StepThatCreatesTheAccoun
 	s.Equal([]uint{user.ID}, notices.ids())
 }
 
-// A returning identity signs in through the callback, and a second pending
-// sign-up held for an identity the first one already turned into an account
-// finishes into that account; neither announces it again.
+// A second pending sign-up held for an identity the first one already turned
+// into an account finishes into that account without announcing it again.
+// The returning identity's callback then signs in and creates no second
+// account; OAuthHTTPHandler holds no Discord service, so the recorder can only
+// show that nothing else announced it either.
 func (s *OAuthHandlerIntegrationSuite) TestSignupNotice_ReturningIdentitySendsNone() {
 	identity := s.stepIdentity("notice-returning")
 	firstTab := s.startStep(identity)
@@ -159,12 +161,8 @@ func TestFinishSignupHandler_NoticeFollowsTheCreatedResult(t *testing.T) {
 		return resp, notices.users, err
 	}
 	cookieNames := func(resp *FinishOAuthSignupResponse) []string {
-		header := http.Header{}
-		for _, line := range resp.SetCookie {
-			header.Add("Set-Cookie", line)
-		}
 		var names []string
-		for _, c := range (&http.Response{Header: header}).Cookies() {
+		for _, c := range parsedSetCookies(t, resp.SetCookie) {
 			names = append(names, c.Name)
 		}
 		return names
@@ -216,7 +214,5 @@ func (s *AuthHandlerIntegrationSuite) TestSignupNotice_PasskeySignupSendsOneAndA
 	var user authm.User
 	s.Require().NoError(s.deps.DB.Where("email = ?", email).First(&user).Error)
 	s.Equal([]uint{user.ID}, notices.ids())
-	var refusedAccounts int64
-	s.Require().NoError(s.deps.DB.Model(&authm.User{}).Where("email = ?", refusedEmail).Count(&refusedAccounts).Error)
-	s.Zero(refusedAccounts)
+	s.requireNoAccount(refusedEmail)
 }
