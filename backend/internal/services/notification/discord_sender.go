@@ -573,7 +573,7 @@ func secondsDuration(f float64) time.Duration {
 	return time.Duration(f * float64(time.Second))
 }
 
-// fail reports a notice that was not delivered to Sentry once, then ends it.
+// fail reports an undelivered notice to Sentry once, then ends it.
 func (s *DiscordService) fail(notice discordNotice, p *deliveryProgress, err error) {
 	hub := s.sentryHub()
 	hub.WithScope(func(scope *sentry.Scope) {
@@ -645,10 +645,10 @@ func (s *DiscordService) sentryHub() *sentry.Hub {
 // cancelled and abandons what it has not confirmed sent, each notice with its
 // outcome line, and Shutdown waits up to shutdownAbandonGrace of wall time for
 // those lines. Given less than shutdownAbandonGrace to its deadline, it may
-// return up to shutdownAbandonGrace after it. The error counts the abandoned notices and a held burst the
-// full queue refused; when the grace runs out first, notices still queued are
-// neither logged nor counted, and the count is a lower bound. A ctx with no
-// deadline is waited on until it ends.
+// return up to shutdownAbandonGrace after it. The error counts the abandoned
+// notices and a held burst the full queue refused; when the grace runs out
+// first, notices still queued are neither logged nor counted, and the count is
+// a lower bound. A ctx with no deadline is waited on until it ends.
 func (s *DiscordService) Shutdown(ctx context.Context) error {
 	var sender *senderHandle
 	var refused *noticeDrop

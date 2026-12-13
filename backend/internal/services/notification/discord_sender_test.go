@@ -107,6 +107,19 @@ func (c *fakeClock) popDue() *fakeTimer {
 	return timer
 }
 
+// pendingCallbacks is how many AfterFunc timers have not fired yet.
+func (c *fakeClock) pendingCallbacks() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := 0
+	for _, timer := range c.timers {
+		if timer.f != nil {
+			n++
+		}
+	}
+	return n
+}
+
 // waitSleeping returns once the sender is waiting on the clock, and how long
 // it is waiting.
 func (c *fakeClock) waitSleeping(t *testing.T) time.Duration {
@@ -370,8 +383,7 @@ func TestNewShowBurst_SignUpDeliveredThroughA429(t *testing.T) {
 	assert.Empty(t, h.events.all(), "a 429 that succeeds later is not reported")
 }
 
-// A lone new show posts the same embed as a show posted on its own: the
-// single-show embed, unchanged, after the quiet window.
+// A lone new show posts the single-show embed, after the quiet window.
 func TestNewShowBurst_LoneShowPostsTheSingleShowEmbed(t *testing.T) {
 	h := newDiscordHarness(t, noContent)
 	headliner := true
@@ -725,6 +737,26 @@ func TestShutdown_FlushesTheHeldBurst(t *testing.T) {
 	o := h.nextOutcome(t)
 	assert.Equal(t, noticeOutcome{kind: kindNewShow, outcome: outcomeDropped, shows: 1}, o, "so is a show that would be held")
 	assert.Equal(t, int32(1), h.requests.Load(), "only the burst was posted")
+}
+
+// A burst's timer that fires after its burst was taken ends its chain, so the
+// next burst has one timer chain, not two.
+func TestNewShowBurst_StaleTimerEndsItsChain(t *testing.T) {
+	h := newDiscordHarness(t, noContent)
+	for i := 1; i <= 3; i++ {
+		h.svc.NotifyNewShow(approvedShow(uint(i), "Band"), "")
+	}
+	h.clock.Advance(30 * time.Second)
+	h.svc.FlushHeld()
+	assert.Equal(t, 3, h.nextOutcome(t).shows)
+
+	h.clock.Advance(10 * time.Second)
+	h.svc.NotifyNewShow(approvedShow(4, "Band"), "")
+	h.clock.Advance(20 * time.Second) // the first burst's timer fires here
+
+	assert.Equal(t, 1, h.clock.pendingCallbacks(), "only the new burst's timer is armed")
+	h.clock.Advance(40 * time.Second)
+	assert.Equal(t, 1, h.nextOutcome(t).shows, "the new burst is posted a quiet window after its show")
 }
 
 // FlushHeld sends the held burst without waiting for its window, and later
