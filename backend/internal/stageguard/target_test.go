@@ -175,12 +175,16 @@ func TestStageAPIOrigin_IsWhatStageResolves(t *testing.T) {
 	backend, database := stageVariables()
 	s, err := Resolve(fakeVariables(backend, database))
 	require.NoError(t, err)
-	assert.Equal(t, StageAPIOrigin, s.APIOrigin())
+	origin, err := s.APIOrigin()
+	require.NoError(t, err)
+	assert.Equal(t, StageAPIOrigin, origin)
 
 	backend[config.EnvBackendPublicURL] = "https://api.psychichomily.com"
 	s, err = Resolve(fakeVariables(backend, database))
 	require.NoError(t, err)
-	assert.NotEqual(t, StageAPIOrigin, s.APIOrigin(), "an override is what the backend says, and a command compares it")
+	_, err = s.APIOrigin()
+	require.Error(t, err, "a backend that says its API is elsewhere is refused")
+	assert.Contains(t, err.Error(), "refusing")
 }
 
 func TestCheckAPIOrigin(t *testing.T) {

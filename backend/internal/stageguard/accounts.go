@@ -196,12 +196,16 @@ func findAccounts(conn *gorm.DB, role string) (account, anchor *authm.User, addr
 	if role == anchorRole {
 		return anchor, anchor, address, nil
 	}
-	account, err = atMostOne(conn.Where(authm.EmailIdentityWhere, address),
-		"account at the admin test account's mailbox with the "+testAccounts[role].Tag+"@ tag")
+	account, err = atMostOne(conn.Where(authm.EmailIdentityWhere, address), accountWhat(role))
 	if err != nil {
 		return nil, nil, "", err
 	}
 	return account, anchor, address, nil
+}
+
+// accountWhat names role's account in a refusal, by tag, never by address.
+func accountWhat(role string) string {
+	return "account at the admin test account's mailbox with the " + testAccounts[role].Tag + "@ tag"
 }
 
 // atMostOne runs query against users and returns its only row, or nil when it
@@ -229,7 +233,7 @@ func ResolveAccount(conn *gorm.DB, role string) (*authm.User, error) {
 		return nil, err
 	}
 	if account == nil {
-		return nil, fmt.Errorf("refusing: no stage account at the admin test account's mailbox with the %s@ tag", testAccounts[role].Tag)
+		return nil, fmt.Errorf("refusing: no stage %s", accountWhat(role))
 	}
 	if err := checkAccount(role, account, anchor); err != nil {
 		return nil, fmt.Errorf("refusing: %w", err)

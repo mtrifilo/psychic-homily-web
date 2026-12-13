@@ -54,7 +54,7 @@ func runRevoke(args []string, stdout, stderr io.Writer, env environment, secrets
 	if err != nil {
 		return err
 	}
-	_, conn, err := openStage(env, stdout, secrets)
+	_, conn, err := openStage(env, stdout, secrets, nil)
 	if err != nil {
 		return err
 	}
@@ -63,17 +63,14 @@ func runRevoke(args []string, stdout, stderr io.Writer, env environment, secrets
 }
 
 // revoke ends every session each account of j holds, in one transaction,
-// through shared.RevokeAllSessions. Every account is looked up and checked
-// before any is written, so a refusal for one writes nothing. Under --all an
-// account that does not exist yet is skipped; a named role that does not
-// exist is a refusal. It is the run below the stage checks, so tests drive it
-// against a local database.
+// through shared.RevokeAllSessions, so a refusal for any account writes
+// nothing. Every account is looked up and checked before any is revoked, so
+// a run that refuses never prints a "Revoked" line it then rolls back. Under
+// --all an account that does not exist yet is skipped; a named role that
+// does not exist is a refusal. It is the run below the stage checks, so tests
+// drive it against a local database.
 func revoke(conn *gorm.DB, out io.Writer, j revokeJob, now time.Time) error {
-	mode := "CONFIRMED"
-	if j.dryRun {
-		mode = "DRY RUN (read-only transaction; add --confirm to write)"
-	}
-	note(out, "%s, %s\n", revokeCommand, mode)
+	note(out, "%s, %s\n", revokeCommand, modeLabel(j.dryRun))
 	return inTransaction(conn, j.dryRun, func(tx *gorm.DB) error {
 		type target struct {
 			role    string

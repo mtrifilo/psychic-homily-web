@@ -194,19 +194,17 @@ export interface ProfileFlags {
 
 /** Why the profile read does not prove role, or null when it does. */
 export function roleProblem(role: SignedInRole, profile: ProfileFlags): string | null {
-  if (profile.status !== 200 || profile.admin === null) {
-    return `signed in as ${role}, but the profile read answered ${profile.status} without an admin flag`
+  if (profile.status !== 200 || profile.admin === null || profile.emailVerified === null) {
+    return `signed in as ${role}, but the profile read answered ${profile.status} without its admin and email_verified flags`
   }
   const want = ROLE_ACCOUNTS[role]
   if (profile.admin !== want.admin) return `the ${role} account has is_admin=${profile.admin}; refusing to run as the wrong role`
-  if (profile.emailVerified === null) {
-    return `signed in as ${role}, but the profile read answered without an email_verified flag`
-  }
   if (profile.emailVerified !== want.emailVerified) {
-    const restore =
-      role === 'unverified'
-        ? '; restore it from backend/ with `go run ./cmd/stage-sign-in-link create --role unverified --confirm`'
-        : ''
+    // Only an unverified role can be put back by a command; a verified one is
+    // verified through the product's email.
+    const restore = want.emailVerified
+      ? ''
+      : `; restore it from backend/ with \`go run ./cmd/stage-sign-in-link create --role ${role} --confirm\``
     return `the ${role} account has email_verified=${profile.emailVerified}, but the role requires email_verified=${want.emailVerified}; refusing to run${restore}`
   }
   return null

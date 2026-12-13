@@ -32,6 +32,9 @@ const (
 	fixtureDomain  = "example.test"
 )
 
+// testAPIOrigin is the origin create hands its registrar in these tests.
+const testAPIOrigin = "http://127.0.0.1:1"
+
 func fixtureAddress(role string) string {
 	acct, _ := stageguard.AccountFor(role)
 	return fixtureMailbox + acct.Tag + "@" + fixtureDomain
@@ -126,9 +129,9 @@ func TestStageRegistrar_PostsTheProductSignUp(t *testing.T) {
 	}))
 	defer server.Close()
 
-	register := stageRegistrar(registerClient(), server.URL)
-	require.NoError(t, register(fixtureAddress("user2")))
-	require.NoError(t, register(fixtureAddress("user2")))
+	register := stageRegistrar(registerClient())
+	require.NoError(t, register(server.URL, fixtureAddress("user2")))
+	require.NoError(t, register(server.URL, fixtureAddress("user2")))
 	require.Len(t, passwords, 2)
 	assert.NotEqual(t, passwords[0], passwords[1], "each sign-up gets its own random password")
 }
@@ -152,7 +155,7 @@ func TestStageRegistrar_Refusals(t *testing.T) {
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			defer c.server.Close()
-			err := stageRegistrar(registerClient(), c.server.URL)(fixtureAddress("user2"))
+			err := stageRegistrar(registerClient())(c.server.URL, fixtureAddress("user2"))
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), c.want)
 			assert.NotContains(t, err.Error(), fixtureAddress("user2"))
@@ -170,7 +173,7 @@ func TestStageRegistrar_DoesNotFollowRedirects(t *testing.T) {
 		http.Redirect(w, r, elsewhere.URL+"/auth/register", http.StatusTemporaryRedirect)
 	}))
 	defer server.Close()
-	err := stageRegistrar(registerClient(), server.URL)(fixtureAddress("user2"))
+	err := stageRegistrar(registerClient())(server.URL, fixtureAddress("user2"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "HTTP 307")
 }
@@ -185,7 +188,7 @@ func (f failingTransport) RoundTrip(*http.Request) (*http.Response, error) {
 func TestStageRegistrar_RefusesProductionBeforeSending(t *testing.T) {
 	client := &http.Client{Transport: failingTransport{t}}
 	for _, origin := range []string{"https://api.psychichomily.com", "https://psychichomily.com", "https://stage.psychichomily.com"} {
-		err := stageRegistrar(client, origin)(fixtureAddress("user2"))
+		err := stageRegistrar(client)(origin, fixtureAddress("user2"))
 		require.Error(t, err, origin)
 		assert.Contains(t, err.Error(), "refusing")
 	}
@@ -321,7 +324,8 @@ type fakeSignUp struct {
 	createRow bool
 }
 
-func (s *fakeSignUp) register(address string) error {
+func (s *fakeSignUp) register(apiOrigin, address string) error {
+	assert.Equal(s.t, testAPIOrigin, apiOrigin)
 	s.addresses = append(s.addresses, address)
 	if s.createRow {
 		s.f.addUser(s.t, address, false, false)
@@ -336,12 +340,12 @@ func TestCreate_RegistersRestoresAndIsIdempotent(t *testing.T) {
 	var out bytes.Buffer
 
 	// A dry run of a missing account plans the sign-up and makes none.
-	require.NoError(t, create(f.conn, &out, createJob{role: "unverified", dryRun: true}, signUp.register, &secrets))
+	require.NoError(t, create(f.conn, &out, createJob{role: "unverified", dryRun: true}, signUp.register, testAPIOrigin, &secrets))
 	assert.Contains(t, out.String(), "Would register")
 	assert.Empty(t, signUp.addresses)
 
 	out.Reset()
-	require.NoError(t, create(f.conn, &out, createJob{role: "unverified"}, signUp.register, &secrets))
+	require.NoError(t, create(f.conn, &out, createJob{role: "unverified"}, signUp.register, testAPIOrigin, &secrets))
 	assert.Equal(t, []string{fixtureAddress("unverified")}, signUp.addresses, "the sign-up goes to the anchor's mailbox with the role's tag")
 	assert.Contains(t, secrets, fixtureAddress("unverified"), "the address is scrubbed from any error")
 	assert.Contains(t, out.String(), "Registered. the unverified account is in the state its role requires")
@@ -352,7 +356,7 @@ func TestCreate_RegistersRestoresAndIsIdempotent(t *testing.T) {
 	// A second run writes nothing.
 	updatedAt := f.reload(t, resolved.ID).UpdatedAt
 	out.Reset()
-	require.NoError(t, create(f.conn, &out, createJob{role: "unverified"}, signUp.register, &secrets))
+	require.NoError(t, create(f.conn, &out, createJob{role: "unverified"}, signUp.register, testAPIOrigin, &secrets))
 	assert.Contains(t, out.String(), "No changes")
 	assert.Len(t, signUp.addresses, 1)
 	assert.Equal(t, updatedAt, f.reload(t, resolved.ID).UpdatedAt)
@@ -361,11 +365,11 @@ func TestCreate_RegistersRestoresAndIsIdempotent(t *testing.T) {
 	// confirmed run.
 	require.NoError(t, f.conn.Model(&authm.User{}).Where("id = ?", resolved.ID).Update("email_verified", true).Error)
 	out.Reset()
-	require.NoError(t, create(f.conn, &out, createJob{role: "unverified", dryRun: true}, signUp.register, &secrets))
+	require.NoError(t, create(f.conn, &out, createJob{role: "unverified", dryRun: true}, signUp.register, testAPIOrigin, &secrets))
 	assert.Contains(t, out.String(), "Would restore")
 	assert.True(t, f.reload(t, resolved.ID).EmailVerified)
 	out.Reset()
-	require.NoError(t, create(f.conn, &out, createJob{role: "unverified"}, signUp.register, &secrets))
+	require.NoError(t, create(f.conn, &out, createJob{role: "unverified"}, signUp.register, testAPIOrigin, &secrets))
 	assert.Contains(t, out.String(), "Restored")
 	assert.False(t, f.reload(t, resolved.ID).EmailVerified)
 	assert.True(t, f.reload(t, f.user.ID).EmailVerified, "no other account changes")
@@ -374,7 +378,7 @@ func TestCreate_RegistersRestoresAndIsIdempotent(t *testing.T) {
 
 	// user2 is registered and left for the product's email to verify.
 	out.Reset()
-	require.NoError(t, create(f.conn, &out, createJob{role: "user2"}, signUp.register, &secrets))
+	require.NoError(t, create(f.conn, &out, createJob{role: "user2"}, signUp.register, testAPIOrigin, &secrets))
 	assert.Equal(t, fixtureAddress("user2"), signUp.addresses[1])
 	assert.Contains(t, out.String(), "not verified yet")
 	assert.Contains(t, out.String(), "never verifies an address")
@@ -383,12 +387,12 @@ func TestCreate_RegistersRestoresAndIsIdempotent(t *testing.T) {
 	assert.False(t, user2.EmailVerified)
 	assert.NotEqual(t, f.stranger.ID, user2.ID, "the stranger's tagged sign-up is neither chosen nor in the way")
 	out.Reset()
-	require.NoError(t, create(f.conn, &out, createJob{role: "user2"}, signUp.register, &secrets))
+	require.NoError(t, create(f.conn, &out, createJob{role: "user2"}, signUp.register, testAPIOrigin, &secrets))
 	assert.Contains(t, out.String(), "No changes")
 	assert.Len(t, signUp.addresses, 2)
 	require.NoError(t, f.conn.Model(user2).Update("email_verified", true).Error)
 	out.Reset()
-	require.NoError(t, create(f.conn, &out, createJob{role: "user2"}, signUp.register, &secrets))
+	require.NoError(t, create(f.conn, &out, createJob{role: "user2"}, signUp.register, testAPIOrigin, &secrets))
 	assert.Contains(t, out.String(), "No changes: the user2 account is in the state its role requires")
 	assert.True(t, f.reload(t, user2.ID).EmailVerified, "create never un-verifies a verified role")
 }
@@ -399,40 +403,40 @@ func TestCreate_Refusals(t *testing.T) {
 
 	// The roles create does not make are refused even if called directly.
 	for _, role := range []string{"user", "admin", "owner"} {
-		err := create(f.conn, &bytes.Buffer{}, createJob{role: role}, nil, &secrets)
+		err := create(f.conn, &bytes.Buffer{}, createJob{role: role}, nil, testAPIOrigin, &secrets)
 		require.Error(t, err, role)
 	}
 
 	// A sign-up that answers success but leaves no account is an error.
 	silent := &fakeSignUp{t: t, f: f}
-	err := create(f.conn, &bytes.Buffer{}, createJob{role: "user2"}, silent.register, &secrets)
+	err := create(f.conn, &bytes.Buffer{}, createJob{role: "user2"}, silent.register, testAPIOrigin, &secrets)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no account has the address")
 
 	// A failed sign-up's error is scrubbed of the address by run.
-	failing := func(address string) error { return errors.New("sign-up for " + address + " failed") }
-	err = create(f.conn, &bytes.Buffer{}, createJob{role: "user2"}, failing, &secrets)
+	failing := func(_, address string) error { return errors.New("sign-up for " + address + " failed") }
+	err = create(f.conn, &bytes.Buffer{}, createJob{role: "user2"}, failing, testAPIOrigin, &secrets)
 	require.Error(t, err)
 	assert.NotContains(t, stageguard.Scrub(err.Error(), secrets), fixtureAddress("user2"))
 
 	// An existing account that may not sign in is not reopened.
 	closed := f.addUser(t, fixtureAddress("unverified"), false, true)
 	require.NoError(t, f.conn.Model(closed).Update("is_active", false).Error)
-	err = create(f.conn, &bytes.Buffer{}, createJob{role: "unverified"}, failing, &secrets)
+	err = create(f.conn, &bytes.Buffer{}, createJob{role: "unverified"}, failing, testAPIOrigin, &secrets)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "does not reopen")
 	assert.True(t, f.reload(t, closed.ID).EmailVerified)
 
 	// An admin-flagged account at the role's address is refused, not restored.
 	require.NoError(t, f.conn.Model(closed).Updates(map[string]any{"is_active": true, "is_admin": true}).Error)
-	err = create(f.conn, &bytes.Buffer{}, createJob{role: "unverified"}, failing, &secrets)
+	err = create(f.conn, &bytes.Buffer{}, createJob{role: "unverified"}, failing, testAPIOrigin, &secrets)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "is_admin")
 	assert.True(t, f.reload(t, closed.ID).EmailVerified)
 
 	// Without the anchor there is no address to register.
 	require.NoError(t, f.conn.Model(f.anchor).Update("is_admin", false).Error)
-	err = create(f.conn, &bytes.Buffer{}, createJob{role: "user2"}, failing, &secrets)
+	err = create(f.conn, &bytes.Buffer{}, createJob{role: "user2"}, failing, testAPIOrigin, &secrets)
 	require.Error(t, err)
 	assert.True(t, strings.Contains(err.Error(), "no stage admin-flagged account"), err.Error())
 }

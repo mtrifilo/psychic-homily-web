@@ -16,9 +16,9 @@ export type SignedInRole = Exclude<Role, 'visitor'>
 
 /**
  * What the signed-in profile must report for each role. It mirrors the role
- * table in backend/internal/stageguard/accounts.go, which refuses to mint for
- * an account in any other state; checking the profile as well catches an
- * account that changed after its link was minted.
+ * table in backend/internal/stageguard/accounts.go (a test compares them),
+ * which refuses to mint for an account in any other state; checking the
+ * profile as well catches an account that changed after its link was minted.
  */
 export const ROLE_ACCOUNTS: Record<SignedInRole, { admin: boolean; emailVerified: boolean }> = {
   user: { admin: false, emailVerified: true },

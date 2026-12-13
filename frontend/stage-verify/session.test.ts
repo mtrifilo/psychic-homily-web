@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   buildInvariants,
@@ -77,9 +79,9 @@ describe('roleProblem', () => {
     expect(roleProblem('user2', { ...verified, admin: true })).toMatch(/is_admin=true/)
     expect(roleProblem('unverified', { status: 200, admin: true, emailVerified: false })).toMatch(/is_admin=true/)
     expect(roleProblem('admin', { ...verified, admin: false })).toMatch(/is_admin=false/)
-    expect(roleProblem('user', { ...verified, admin: null })).toMatch(/without an admin flag/)
+    expect(roleProblem('user', { ...verified, admin: null })).toMatch(/without its admin and email_verified flags/)
     expect(roleProblem('admin', { status: 401, admin: true, emailVerified: true })).toMatch(/answered 401/)
-    expect(roleProblem('user', { status: 200, admin: false, emailVerified: null })).toMatch(/without an email_verified flag/)
+    expect(roleProblem('user', { status: 200, admin: false, emailVerified: null })).toMatch(/without its admin and email_verified flags/)
   })
 
   it('refuses the unverified role when the profile reports a verified address, naming the restore', () => {
@@ -103,6 +105,24 @@ describe('the signed-in roles', () => {
     expect(Object.keys(LOCAL_ACCOUNTS).sort()).toEqual([...signedIn].sort())
     expect(new Set(Object.values(LOCAL_ACCOUNTS)).size).toBe(signedIn.length)
     expect(ROLE_ACCOUNTS.unverified).toEqual({ admin: false, emailVerified: false })
+  })
+
+  // The driver's role table must say what the backend's says
+  // (backend/internal/stageguard/accounts.go, testAccounts), or the driver
+  // would refuse an account the backend minted for, or accept one it should
+  // refuse.
+  it('matches the backend role table', () => {
+    const source = readFileSync(resolve(__dirname, '../../backend/internal/stageguard/accounts.go'), 'utf8')
+    const names = new Map([...source.matchAll(/^\s*(Role\w+)\s*=\s*"([a-z0-9]+)"/gm)].map(m => [m[1], m[2]]))
+    names.set('anchorRole', names.get(source.match(/^const anchorRole = (Role\w+)/m)?.[1] ?? '') ?? '')
+    const backend = new Map(
+      [...source.matchAll(/^\s*(\w+):\s*\{Tag: "[^"]+", Admin: (true|false), Verified: (true|false)/gm)].map(m => [
+        names.get(m[1]),
+        { admin: m[2] === 'true', emailVerified: m[3] === 'true' },
+      ])
+    )
+    expect(backend.size).toBe(Object.keys(ROLE_ACCOUNTS).length)
+    for (const [role, want] of Object.entries(ROLE_ACCOUNTS)) expect(backend.get(role), role).toEqual(want)
   })
 })
 

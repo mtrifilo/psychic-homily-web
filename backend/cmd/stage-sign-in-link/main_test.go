@@ -61,7 +61,7 @@ func offline(t *testing.T, variables stageguard.VariableSource, opener stageguar
 	return environment{
 		variables:    variables,
 		openDatabase: opener,
-		register: func(string) error {
+		register: func(string, string) error {
 			t.Fatal("the sign-up must not be called")
 			return nil
 		},

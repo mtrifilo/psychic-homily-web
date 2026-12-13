@@ -229,10 +229,15 @@ func (s Stage) SigningKey() string {
 	return s.backend[config.EnvJWTSecretKey]
 }
 
-// APIOrigin is the public API origin stage's backend resolves for itself,
-// from the same variables it reads (config.ResolveBackendOrigin).
-func (s Stage) APIOrigin() string {
-	return config.ResolveBackendOrigin(s.Target.FrontendURL, s.backend[config.EnvBackendPublicURL], "")
+// APIOrigin is the API origin a command may call on this stage: StageAPIOrigin,
+// and only when stage's backend resolves its own public origin to it from the
+// variables it reads (config.ResolveBackendOrigin).
+func (s Stage) APIOrigin() (string, error) {
+	resolved := config.ResolveBackendOrigin(s.Target.FrontendURL, s.backend[config.EnvBackendPublicURL], "")
+	if resolved != StageAPIOrigin {
+		return "", fmt.Errorf("refusing: the stage backend resolves its API origin to %q, not %s", resolved, StageAPIOrigin)
+	}
+	return StageAPIOrigin, CheckAPIOrigin(StageAPIOrigin)
 }
 
 // Resolve reads both services' variables and checks the target they describe.

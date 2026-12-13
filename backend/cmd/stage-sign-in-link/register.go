@@ -9,14 +9,29 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 
 	"psychic-homily-backend/internal/legal"
 	"psychic-homily-backend/internal/stageguard"
 )
 
-// registrar registers a new account at address through the product's own
-// sign-up, which also sends the product's verification email to it.
-type registrar func(address string) error
+// registrar registers a new account at address through the sign-up of the API
+// at apiOrigin, which also sends the product's verification email to it.
+type registrar func(apiOrigin, address string) error
+
+// registerTimeout bounds the one sign-up request create makes.
+const registerTimeout = 60 * time.Second
+
+// registerClient is the HTTP client of that request. A redirect is answered
+// as it is rather than followed, so the sign-up body never goes to any host
+// but stage's API, and it keeps no cookies, so the session the sign-up
+// answers with is dropped.
+func registerClient() *http.Client {
+	return &http.Client{
+		Timeout:       registerTimeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
 
 // registerDateOfBirth is an adult date of birth, the fixture the first test
 // accounts were registered with. Sign-up refuses a request without one.
@@ -41,13 +56,13 @@ type registerAnswer struct {
 }
 
 // stageRegistrar posts to apiOrigin's sign-up with client. The origin is
-// checked on every call, so no caller can point it at production. The
-// accepted legal versions are this checkout's, which must match the commit
-// stage runs, as for a minted link. The password is random, used once, and
-// never kept: the account signs in only by link. The response's session
-// cookie and token are discarded unread.
-func stageRegistrar(client *http.Client, apiOrigin string) registrar {
-	return func(address string) error {
+// checked on every call (stageguard.CheckAPIOrigin), so no caller can point
+// it at production. The accepted legal versions are this checkout's, which
+// must match the commit stage runs, as for a minted link. The password is
+// random, used once, and never kept: the account signs in only by link. The
+// response's session cookie and token are discarded unread.
+func stageRegistrar(client *http.Client) registrar {
+	return func(apiOrigin, address string) error {
 		if err := stageguard.CheckAPIOrigin(apiOrigin); err != nil {
 			return err
 		}
