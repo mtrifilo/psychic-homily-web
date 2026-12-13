@@ -1,9 +1,11 @@
 package pagerefresh
 
 import (
+	"encoding/json"
 	"os"
 	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 
 	"psychic-homily-backend/internal/config"
@@ -23,6 +25,7 @@ var (
 	frontendSlugPattern     = regexp.MustCompile(`(?m)^const SLUG_PATTERN = /(.+)/$`)
 	frontendSecretHeader    = regexp.MustCompile(`(?m)^export const SECRET_HEADER = '([^']+)'$`)
 	frontendMinSecretLength = regexp.MustCompile(`(?m)^export const MIN_PAGE_REFRESH_SECRET_LENGTH = (\d+)$`)
+	frontendMaxBodyBytes    = regexp.MustCompile(`(?m)^export const MAX_BODY_BYTES = (\d+) \* (\d+)$`)
 	frontendSegmentTable    = regexp.MustCompile(`(?s)export const SINGULAR_TO_SEGMENT[^=]*= \{(.*?)\}`)
 	frontendSegmentKey      = regexp.MustCompile(`(?m)^\s*(\w+):`)
 )
@@ -49,6 +52,29 @@ func TestContractMatchesTheFrontendReceiver(t *testing.T) {
 	}
 	if got := frontendInt(t, receiver, frontendMinSecretLength, "MIN_PAGE_REFRESH_SECRET_LENGTH"); got != config.MinInternalSecretLength {
 		t.Errorf("MIN_PAGE_REFRESH_SECRET_LENGTH is %d, the sender's floor is %d", got, config.MinInternalSecretLength)
+	}
+
+	// The largest request the sender can build must fit the receiver's body
+	// limit, or a full request is refused whole and its facts exhaust their
+	// attempts.
+	body := frontendMaxBodyBytes.FindSubmatch(receiver)
+	if body == nil {
+		t.Fatalf("no MAX_BODY_BYTES declaration of the form A * B found in the receiver")
+	}
+	a, _ := strconv.Atoi(string(body[1]))
+	b, _ := strconv.Atoi(string(body[2]))
+	largest := make([]entry, maxEntriesPerRequest)
+	for i := range largest {
+		largest[i] = entry{Type: catalogm.PageRefreshEntityRelease, Slug: strings.Repeat("a", maxSlugLength), Renamed: true}
+	}
+	payload, err := json.Marshal(struct {
+		Entities []entry `json:"entities"`
+	}{largest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(payload) > a*b {
+		t.Errorf("the largest request is %d bytes, over the receiver's MAX_BODY_BYTES of %d", len(payload), a*b)
 	}
 
 	table := frontendSegmentTable.FindSubmatch(readFrontend(t, frontendPathsPath))

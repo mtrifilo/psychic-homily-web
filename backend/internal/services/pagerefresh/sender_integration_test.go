@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -477,6 +479,30 @@ func (s *SenderSuite) TestAShutdownMidRequestRefundsTheAttempt() {
 	s.Zero(row.Attempts)
 }
 
+// The run's own deadline passing mid-request returns the facts untouched, like
+// a shutdown, but the run reports an error so its log line and run row do not
+// read as a success.
+func (s *SenderSuite) TestARunThatOutlivesItsDeadlineReportsAnError() {
+	s.createRelease("a-record")
+	s.settle()
+
+	stub := newStubReceiver(s.T(), hang(s.T()))
+	sender := s.newSender(stub.server.URL)
+	// Long enough for the claim to finish first on a slow runner; the stub
+	// holds the request until the deadline ends it.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	stats, err := sender.run(ctx)
+
+	s.Require().Error(err)
+	s.Contains(err.Error(), "run timed out after 0 of 1 requests")
+	s.Equal(1, stats.returned)
+	row := s.rows()[0]
+	s.Equal(catalogm.PageRefreshStatusPending, row.Status)
+	s.Zero(row.Attempts)
+	s.Nil(row.LastError)
+}
+
 func (s *SenderSuite) TestAFactStrandedInProcessingIsReclaimed() {
 	s.createRelease("a-record")
 	s.exec(`UPDATE page_refresh_queue SET status = 'processing', attempts = 1,
@@ -600,7 +626,13 @@ func (s *SenderSuite) TestARunWithAPendingFactLogsAtInfoWithItsAge() {
 
 	s.Contains(logs, `level=INFO msg="page refresh: run complete"`)
 	s.Contains(logs, "claimed=0")
-	s.Contains(logs, "oldest_pending_age=10m0s")
+	// The run's own queries take a moment, so the age is 10m plus a few
+	// seconds at most.
+	age := regexp.MustCompile(`oldest_pending_age=10m(\d+)s`).FindStringSubmatch(logs)
+	s.Require().NotNil(age, "the run line carries the fact's age")
+	extra, err := strconv.Atoi(age[1])
+	s.Require().NoError(err)
+	s.LessOrEqual(extra, 5)
 	s.Empty(stub.received())
 }
 

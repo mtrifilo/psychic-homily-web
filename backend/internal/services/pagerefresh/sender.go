@@ -391,6 +391,12 @@ func (s *Sender) deliver(ctx context.Context, stats *runStats) error {
 	stats.gaveUp = s.recordFailure(ctx, failed, deliveryErr)
 
 	stats.sent, stats.skipped, stats.failed, stats.returned = len(sent), len(skipped), len(failed), len(untried)
+	// A shutdown (the parent context canceled) is an interruption, not a
+	// failure. The run's own deadline passing with requests unsent is a
+	// failure of the run, even though its facts were returned untouched.
+	if deliveryErr == nil && len(untried) > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("run timed out after %d of %d requests: %w", delivered, len(requests), ctx.Err())
+	}
 	return deliveryErr
 }
 

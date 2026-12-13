@@ -739,7 +739,10 @@ record "this release, artist or label changed" facts, and posts them to the
 frontend's `POST /api/internal/revalidate`. It runs every 30 seconds and claims
 facts at least 15 seconds old, so a committed write reaches the frontend in
 under a minute. Its first run is at process start. It keeps a
-`background_service_runs` row so the overdue check covers it; one cost of that
+`background_service_runs` row so the overdue check reports it if it stops
+running. That check does not see a sender that stands down: standing down is a
+running state, shown only by the startup warning and by `standing_down=true` on
+each run line. One cost of that
 row is that while an old and a new instance overlap during a deploy, a run the
 row says is not yet due, or one the other instance has already claimed, waits
 5 minutes before it tries again, so writes made around a deploy can take that
