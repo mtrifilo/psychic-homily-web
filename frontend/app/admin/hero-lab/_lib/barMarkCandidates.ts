@@ -36,7 +36,7 @@ export const ARRIVAL_ONLY_STOP_MS = 4800
 
 /** How every candidate's `cost` was measured; the study shows it once. */
 export const BAR_MARK_COST_METHOD =
-  'Costs: measured in headless Chromium on an Apple M5 Mac at a 390x844 phone viewport, three runs (dark twice, light once), not on a phone. Main thread: the share of time the page\'s main thread was busy at 4x CPU slowdown. Browser CPU: all of Chromium\'s processes, no slowdown, in points of one core above the page with nothing moving (44 points there). requestAnimationFrame ran at 120 per second.'
+  'Costs: measured on 2026-12-12 in headless Chromium on an Apple M5 Mac (WebGL2 through ANGLE on Metal, confirmed by each mark\'s "drawn by" line), at a 390x844 phone viewport, every mark at 306 px, three runs (dark twice, light once); ranges are across the runs. Not on a phone. Arrival: the 5 s after "Replay arrival". Whole visit: the 20 s after that. Main thread: the share of time the page\'s main thread was busy at 4x CPU slowdown. Browser CPU: all of Chromium\'s processes, no slowdown, in points of one core above the same run\'s page with nothing moving (39 to 46 points there, so a few points either way are noise). Draw: the rig\'s own time per frame, from its stats line. requestAnimationFrame ran at 120 per second.'
 
 export type BarMarkCandidateId = 'as-is' | 'arrival-only' | 'rig' | 'breath'
 
@@ -71,7 +71,7 @@ export const BAR_MARK_CANDIDATES: readonly BarMarkCandidate[] = [
     wcag:
       'No pause control needed. The arrival ends in 1.2 s, inside the five seconds; a touch is the person acting on the mark.',
     cost:
-      'Once still, no frames at all: main thread 1.9 to 2.3% busy, the page floor. The 5 s from a replayed arrival: 6.3 to 6.9% (the remount included); browser CPU 0 to 8 points. Drawn with Canvas 2D.',
+      'Once still, no frames at all: main thread 2.0 to 2.3% busy, the page floor. Arrival: 6.7 to 6.9% (the remount included), frames at 30 per second; browser CPU 0 to 7 points. Drawn with Canvas 2D.',
   },
   {
     id: 'arrival-only',
@@ -87,7 +87,7 @@ export const BAR_MARK_CANDIDATES: readonly BarMarkCandidate[] = [
     wcag:
       'No pause control needed: it starts by itself but ends within five seconds. Visible change ends by 3.7 s (rig simulation at this size, 200 seeds); this sketch ends the loop at 4.8 s.',
     cost:
-      'Once still, no frames: the page floor. The 5 s of the arrival: main thread 4.3 to 8.5% busy with WebGL2, 8.4 to 12.6% with Canvas 2D; browser CPU 16 to 18 points (WebGL2), 14 to 34 (Canvas 2D). Draw 0.01 to 0.09 ms a frame (WebGL2), 0.23 to 0.31 ms (Canvas 2D). 466 cells.',
+      'Once still, no frames: main thread 1.9 to 2.5%, the page floor. Arrival: main thread 5.1 to 5.5% busy with WebGL2, 8.9 to 13.6% with Canvas 2D; browser CPU 10 to 14 points (WebGL2), 25 to 29 (Canvas 2D). Draw 0.01 to 0.02 ms a frame (WebGL2), 0.21 to 0.39 ms (Canvas 2D). 466 cells.',
   },
   {
     id: 'rig',
@@ -103,7 +103,7 @@ export const BAR_MARK_CANDIDATES: readonly BarMarkCandidate[] = [
     wcag:
       'Pause control needed: it starts by itself, runs for as long as the page is open (a sticky bar never scrolls away, so the loop never stops on its own) and sits beside the page. Sketched as a 24 px icon button after the mark ("Pause control: in the bar" above), which narrows the mark from 306 to 270 px at 390. Other places it could sit: beside search (the same narrowing), a row under the bar that scrolls away, or Settings only.',
     cost:
-      'For the whole visit: main thread 2.8 to 3.5% busy with WebGL2, 9.1 to 10.4% with Canvas 2D (floor 1.9 to 2.3%); browser CPU 14 to 20 points (WebGL2), 22 to 27 (Canvas 2D). Draw 0.03 to 0.12 ms a frame (WebGL2), 0.71 to 0.79 ms (Canvas 2D). 374 cells at 270 px.',
+      'Whole visit: main thread 3.3 to 3.7% busy with WebGL2, 10.8 to 13.6% with Canvas 2D (floor 2.0 to 2.3%); browser CPU 17 to 21 points (WebGL2), 26 to 33 (Canvas 2D). Draw 0.04 to 0.17 ms a frame (WebGL2), 0.71 to 1.02 ms (Canvas 2D); the slowest frame at 4x took 4.8 to 8.1 ms (WebGL2), 10.4 to 12.8 ms (Canvas 2D). 466 cells.',
   },
   {
     id: 'breath',
@@ -119,6 +119,6 @@ export const BAR_MARK_CANDIDATES: readonly BarMarkCandidate[] = [
     wcag:
       'Pause control needed under the safe reading: the breath starts by itself and never ends (research record, section 7). It could sit where the whole rig\'s could.',
     cost:
-      'For the whole visit: main thread 2.5 to 2.7% busy with WebGL2, 5.0 to 5.8% with Canvas 2D; browser CPU 9 to 14 points (WebGL2), 0 to 16 (Canvas 2D, the noisiest reading). Draw 0.05 to 0.08 ms a frame (WebGL2), 0.61 to 0.81 ms (Canvas 2D). 374 cells at 270 px.',
+      'Whole visit: main thread 2.4 to 2.9% busy with WebGL2, 5.5 to 6.3% with Canvas 2D (floor 2.0 to 2.3%); browser CPU 10 to 17 points (WebGL2), 13 to 20 (Canvas 2D). Draw 0.05 to 0.09 ms a frame (WebGL2), 0.89 to 1.05 ms (Canvas 2D). Its arrival costs what the whole rig\'s does. 466 cells.',
   },
 ]
