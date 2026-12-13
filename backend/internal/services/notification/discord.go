@@ -1,12 +1,12 @@
 package notification
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/getsentry/sentry-go"
@@ -97,12 +97,34 @@ type DiscordWebhookPayload struct {
 	Embeds []DiscordEmbed `json:"embeds"`
 }
 
-// DiscordService handles sending notifications to Discord via webhooks
+// DiscordService handles sending notifications to Discord via webhooks.
+//
+// A service that is not configured never starts its sender, arms no timer and
+// holds nothing. A configured one starts its sender on its first notice; see
+// discord_sender.go for how notices are held, queued and sent.
 type DiscordService struct {
 	webhookURL  string
 	enabled     bool
 	frontendURL string
 	httpClient  *http.Client
+	clock       discordClock
+	// logger and newHub fall back to slog.Default and the current Sentry
+	// client when nil.
+	logger *slog.Logger
+	newHub func() *sentry.Hub
+	// observe, when set, is called with every notice's outcome.
+	observe func(noticeOutcome)
+
+	// mu guards everything below it.
+	mu          sync.Mutex
+	held        heldShows
+	flushArmed  bool
+	closed      bool
+	queue       chan discordNotice
+	senderDone  chan struct{}
+	stopSending context.CancelFunc
+	dropped     int64
+	dropEpisode bool
 }
 
 // NewDiscordService creates a new Discord notification service
@@ -114,6 +136,7 @@ func NewDiscordService(cfg *config.Config) *DiscordService {
 		httpClient: &http.Client{
 			Timeout: 10 * time.Second,
 		},
+		clock: wallClock{},
 	}
 }
 
@@ -146,10 +169,12 @@ func (s *DiscordService) NotifyNewUser(user *authm.User) {
 		},
 	}
 
-	shared.GoSafe(context.Background(), "discord_webhook", func() { s.sendWebhook(embed) })
+	s.enqueue(discordNotice{kind: kindNewUser, embed: embed})
 }
 
-// NotifyNewShow sends a notification when a new show is submitted
+// NotifyNewShow sends a notification when a new show is submitted. A pending
+// show is sent at once with its review link; any other show is held and sent
+// with the rest of its burst.
 func (s *DiscordService) NotifyNewShow(show *contracts.ShowResponse, submitterEmail string) {
 	if !s.IsConfigured() || show == nil {
 		return
@@ -172,15 +197,20 @@ func (s *DiscordService) NotifyNewShow(show *contracts.ShowResponse, submitterEm
 		fields = append(fields, DiscordEmbedField{Name: "Actions", Value: actions, Inline: false})
 	}
 
+	when := discordShowDateTime(show)
 	embed := DiscordEmbed{
 		Title:       fmt.Sprintf("New Show: %s", show.Title),
-		Description: fmt.Sprintf("Event Date: %s", discordShowDateTime(show)),
+		Description: fmt.Sprintf("Event Date: %s", when),
 		Color:       ColorBlue,
 		Timestamp:   time.Now().UTC().Format(time.RFC3339),
 		Fields:      fields,
 	}
 
-	shared.GoSafe(context.Background(), "discord_webhook", func() { s.sendWebhook(embed) })
+	if show.Status == "pending" {
+		s.enqueue(discordNotice{kind: kindNewShow, embed: embed, shows: 1})
+		return
+	}
+	s.hold(embed, truncateRunes(fmt.Sprintf("%s at %s, %s", artists, venues, when), showSummaryLineMaxRunes-1))
 }
 
 // NotifyShowStatusChange sends a notification when a show's status changes
@@ -208,7 +238,7 @@ func (s *DiscordService) NotifyShowStatusChange(showTitle string, showID uint, o
 		Fields:      fields,
 	}
 
-	shared.GoSafe(context.Background(), "discord_webhook", func() { s.sendWebhook(embed) })
+	s.enqueue(discordNotice{kind: kindShowStatusChange, embed: embed})
 }
 
 // NotifyShowApproved sends a notification when an admin approves a show
@@ -232,7 +262,7 @@ func (s *DiscordService) NotifyShowApproved(show *contracts.ShowResponse) {
 		},
 	}
 
-	shared.GoSafe(context.Background(), "discord_webhook", func() { s.sendWebhook(embed) })
+	s.enqueue(discordNotice{kind: kindShowApproved, embed: embed})
 }
 
 // NotifyShowRejected sends a notification when an admin rejects a show
@@ -257,7 +287,7 @@ func (s *DiscordService) NotifyShowRejected(show *contracts.ShowResponse, reason
 		},
 	}
 
-	shared.GoSafe(context.Background(), "discord_webhook", func() { s.sendWebhook(embed) })
+	s.enqueue(discordNotice{kind: kindShowRejected, embed: embed})
 }
 
 // NotifyShowReport sends a notification when a user reports a show issue
@@ -317,7 +347,7 @@ func (s *DiscordService) NotifyShowReport(report *communitym.ShowReport, reporte
 		Fields:    fields,
 	}
 
-	shared.GoSafe(context.Background(), "discord_webhook", func() { s.sendWebhook(embed) })
+	s.enqueue(discordNotice{kind: kindShowReport, embed: embed})
 }
 
 // NotifyNewVenue sends a notification when a new unverified venue is created
@@ -353,7 +383,7 @@ func (s *DiscordService) NotifyNewVenue(venueID uint, venueName, city, state str
 		Fields:      fields,
 	}
 
-	shared.GoSafe(context.Background(), "discord_webhook", func() { s.sendWebhook(embed) })
+	s.enqueue(discordNotice{kind: kindNewVenue, embed: embed})
 }
 
 // NotifyNewRadioShows sends a notification when the periodic discover loop
@@ -384,43 +414,7 @@ func (s *DiscordService) NotifyNewRadioShows(stationName string, newShowNames []
 		},
 	}
 
-	shared.GoSafe(context.Background(), "discord_webhook", func() { s.sendWebhook(embed) })
-}
-
-// sendWebhook sends an embed to the Discord webhook (fire-and-forget)
-func (s *DiscordService) sendWebhook(embed DiscordEmbed) {
-	payload := DiscordWebhookPayload{
-		Embeds: []DiscordEmbed{embed},
-	}
-
-	jsonPayload, err := json.Marshal(payload)
-	if err != nil {
-		sentry.CaptureException(fmt.Errorf("discord webhook marshal failed: %w", err))
-		return
-	}
-
-	resp, err := s.httpClient.Post(s.webhookURL, "application/json", bytes.NewBuffer(jsonPayload))
-	if err != nil {
-		// Redact before capture: the webhook URL carries a secret token in its
-		// path, and net/http's *url.Error embeds the full URL in its message.
-		redacted := utils.RedactErrorURL(err)
-		sentry.WithScope(func(scope *sentry.Scope) {
-			scope.SetTag("service", "discord")
-			scope.SetExtra("embed_title", embed.Title)
-			sentry.CaptureException(fmt.Errorf("discord webhook failed: %w", redacted))
-		})
-		return
-	}
-	defer resp.Body.Close() //nolint:errcheck // deferred Close; nothing actionable on failure
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		sentry.WithScope(func(scope *sentry.Scope) {
-			scope.SetTag("service", "discord")
-			scope.SetExtra("status_code", resp.StatusCode)
-			scope.SetExtra("embed_title", embed.Title)
-			sentry.CaptureMessage(fmt.Sprintf("Discord webhook returned %d", resp.StatusCode))
-		})
-	}
+	s.enqueue(discordNotice{kind: kindNewRadioShows, embed: embed})
 }
 
 // HashEmail masks an email for privacy (e.g., "jo***@example.com")
