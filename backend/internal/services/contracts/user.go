@@ -323,6 +323,9 @@ type UserServiceInterface interface {
 	// (OAuthIdentity.EmailAuthoritative), and the account holding it may sign
 	// in and either holds no identity from the provider or has an address it
 	// never verified (authm.User.EmailVerified false).
+	//
+	// It does not report whether it created the account; a caller that
+	// announces new accounts uses FindOrCreateUserFromOAuthIdentity.
 	FindOrCreateUserWithConsent(gothUser goth.User, provider string, consent *OAuthSignupConsent) (*authm.User, error)
 	// FindOrCreateUserFromOAuthIdentity is FindOrCreateUserWithConsent for an
 	// identity already read from a provider, with the same refusals. An

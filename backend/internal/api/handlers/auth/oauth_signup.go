@@ -290,6 +290,8 @@ func (h *OAuthSignupHandler) FinishSignupHandler(ctx context.Context, input *Fin
 		h.discordService.NotifyNewUser(user)
 	}
 
+	// The response does not depend on AccountCreated: a step that finished
+	// into an existing account answers exactly as one that created it.
 	resp.Body.Success = true
 	resp.Body.Message = "Account created"
 	resp.Body.Token = completion.Token

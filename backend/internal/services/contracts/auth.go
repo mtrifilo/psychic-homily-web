@@ -413,7 +413,9 @@ type AuthServiceInterface interface {
 	// CompleteOAuthSignup resolves or creates the account for a consumed
 	// pending sign-up through
 	// UserServiceInterface.FindOrCreateUserFromOAuthIdentity, and issues a
-	// session for it. Refusals are that method's.
+	// session for it. Refusals are that method's. Any error returns no
+	// completion, including one that follows the account's creation, so the
+	// caller treats every error as a sign-up that did not happen.
 	CompleteOAuthSignup(signup *OAuthPendingSignup, consent *OAuthSignupConsent, displayName *string) (*OAuthSignupCompletion, error)
 	// CompleteOAuthLink attaches the handshake's identity to an already
 	// authenticated userID and issues no session. sessionsValidAfter is the
@@ -594,7 +596,9 @@ type WebAuthnServiceInterface interface {
 	// names no terms version), VALIDATION_FAILED (a registration response that
 	// fails verification, or whose credential id an account already holds) or
 	// USER_EXISTS (an address an account already holds), whose message is the
-	// client's copy. Any other error means the account was not created.
+	// client's copy. Any other error means the account was not created. A
+	// returned account is always one this call inserted; it never returns an
+	// account that already existed.
 	FinishSignupRegistrationWithLegal(email string, session *webauthn.SessionData, response *protocol.ParsedCredentialCreationData, displayName string, acceptance LegalAcceptance) (*authm.User, error)
 }
 

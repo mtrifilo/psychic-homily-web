@@ -204,6 +204,9 @@ func NewUserService(database *gorm.DB) *UserService {
 // and is the authority for it (contracts.OAuthIdentity.EmailAuthoritative),
 // and the account holding it may sign in and either holds no identity from
 // the provider or has an address it never verified.
+//
+// It does not report whether it created the account; a caller that announces
+// new accounts uses FindOrCreateUserFromOAuthIdentity.
 func (s *UserService) FindOrCreateUserWithConsent(gothUser goth.User, provider string, consent *contracts.OAuthSignupConsent) (*authm.User, error) {
 	user, _, err := s.FindOrCreateUserFromOAuthIdentity(OAuthIdentityFromGoth(gothUser, provider), consent, nil)
 	return user, err

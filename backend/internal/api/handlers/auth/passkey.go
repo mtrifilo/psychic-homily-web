@@ -817,7 +817,8 @@ func (h *PasskeyHandler) FinishSignupHandler(ctx context.Context, input *FinishS
 	)
 
 	// FinishSignupRegistrationWithLegal returns an account only by inserting
-	// it, so every success here is a new account.
+	// it, so every success here is a new account. A sign-up answered with an
+	// error above announces nothing, even when its account was inserted.
 	h.discordService.NotifyNewUser(user)
 
 	// Same rationale as password registration: the account is created

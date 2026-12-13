@@ -56,11 +56,8 @@ func (s *OAuthHandlerIntegrationSuite) TestSignupNotice_StepThatCreatesTheAccoun
 
 // A second pending sign-up held for an identity the first one already turned
 // into an account finishes into that account without announcing it again.
-// The returning identity's callback then signs in and creates no second
-// account; OAuthHTTPHandler holds no Discord service, so the recorder can only
-// show that nothing else announced it either.
-func (s *OAuthHandlerIntegrationSuite) TestSignupNotice_ReturningIdentitySendsNone() {
-	identity := s.stepIdentity("notice-returning")
+func (s *OAuthHandlerIntegrationSuite) TestSignupNotice_SecondStepForAnAccountsIdentitySendsNone() {
+	identity := s.stepIdentity("notice-second-tab")
 	firstTab := s.startStep(identity)
 	secondTab := s.startStep(identity)
 	notices := &newUserNotices{}
@@ -76,11 +73,23 @@ func (s *OAuthHandlerIntegrationSuite) TestSignupNotice_ReturningIdentitySendsNo
 	s.Require().True(ok, "the second finish signs in an account")
 	s.Equal(float64(accountID), secondUser["id"])
 
+	s.Equal([]uint{accountID}, notices.ids())
+	s.Equal(int64(1), s.accountsFor(identity.Email))
+}
+
+// A returning identity's sign-in callback signs its account in and creates
+// none. The callback cannot announce one: no NotifyNewUser site is in it,
+// which TestNewUserNoticeIsSentOnlyWhereAccountsAreCreated (services/auth)
+// pins.
+func (s *OAuthHandlerIntegrationSuite) TestSignupNotice_ReturningCallbackCreatesNoAccount() {
+	identity := s.stepIdentity("notice-returning")
+	s.Equal(true, s.decode(s.stepAPI().Post(OAuthFinishSignupRoute, pendingCookieHeader(s.startStep(identity)), validStepBody("1990-01-01")))["success"])
+
 	w, req := oauthCallbackRequest("google")
 	s.newHandler(&mockOAuthCompleter{user: identity}).OAuthCallbackHTTPHandler(w, req)
-	s.assertSignedIn(w)
 
-	s.Equal([]uint{accountID}, notices.ids())
+	s.assertSignedIn(w)
+	s.Nil(findCookie(w.Result(), oauthPendingSignupCookie.name), "a returning identity is not sent to the step")
 	s.Equal(int64(1), s.accountsFor(identity.Email))
 }
 
