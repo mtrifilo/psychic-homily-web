@@ -190,7 +190,14 @@ func TestStageAPIOrigin_IsWhatStageResolves(t *testing.T) {
 func TestCheckAPIOrigin(t *testing.T) {
 	assert.NoError(t, CheckAPIOrigin(StageAPIOrigin))
 	assert.NoError(t, CheckAPIOrigin("http://127.0.0.1:43210"), "a test's loopback server")
+	assert.NoError(t, CheckAPIOrigin("http://[::1]:43210"))
 	for _, origin := range []string{
+		"https://stage-api.example",
+		"https://passionate-art-production.up.railway.app",
+		"http://10.0.0.5:8080",
+		"https://127.0.0.1:43210",
+		"http://localhost:43210",
+		"http://127.0.0.1:43210/auth",
 		"https://api.psychichomily.com",
 		"https://API.psychichomily.com.",
 		"https://psychichomily.com",

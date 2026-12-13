@@ -30,6 +30,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
@@ -148,12 +149,15 @@ func parseNoPositionals(fs *flag.FlagSet, args []string) error {
 }
 
 // inTransaction runs body in one transaction with bounded statement and lock
-// waits. A dry run's transaction is read-only, so it cannot write even by
-// mistake.
-func inTransaction(conn *gorm.DB, dryRun bool, body func(tx *gorm.DB) error) error {
-	return conn.Transaction(func(tx *gorm.DB) error {
+// waits. A read-only transaction (every dry run, and every read after a
+// write) cannot write even by mistake. Lines body writes to its report reach
+// out only once the transaction has committed, so the output never claims a
+// write that rolled back.
+func inTransaction(conn *gorm.DB, out io.Writer, readOnly bool, body func(tx *gorm.DB, report io.Writer) error) error {
+	var report bytes.Buffer
+	err := conn.Transaction(func(tx *gorm.DB) error {
 		statements := []string{"SET LOCAL statement_timeout = '30s'", "SET LOCAL lock_timeout = '10s'"}
-		if dryRun {
+		if readOnly {
 			statements = append([]string{"SET TRANSACTION READ ONLY"}, statements...)
 		}
 		for _, stmt := range statements {
@@ -161,8 +165,13 @@ func inTransaction(conn *gorm.DB, dryRun bool, body func(tx *gorm.DB) error) err
 				return fmt.Errorf("%s: %w", stmt, err)
 			}
 		}
-		return body(tx)
+		return body(tx, &report)
 	})
+	if err != nil {
+		return err
+	}
+	_, _ = report.WriteTo(out)
+	return nil
 }
 
 // describeAccount prints role's account by id, tag and state, never by

@@ -28,5 +28,5 @@
     { "action": "expect", "check": "absent", "target": { "text": "Verified", "exact": true } },
     { "action": "screenshot", "name": "account" }
   ],
-  "notes": "Runs as the unverified test account, which the driver refuses unless the profile reports an unverified address. Never click Resend verification: it sends stage mail to the account. If the address was verified by mistake, restore it with backend/cmd/stage-sign-in-link create --role unverified --confirm. The page shows the account's address; the driver masks it in every screenshot and video."
+  "notes": "Needs the unverified test account on the target: on stage, create it once from backend/ with go run ./cmd/stage-sign-in-link create --role unverified --confirm (the sign-in refusal names that command when it is missing). Runs as that account, which the driver refuses unless the profile reports an unverified address. Never click Resend verification: it sends stage mail to the account. If the address was verified by mistake, restore it with backend/cmd/stage-sign-in-link create --role unverified --confirm. The page shows the account's address; the driver masks it in every screenshot and video."
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -92,23 +93,24 @@ func create(conn *gorm.DB, out io.Writer, j createJob, register registrar, apiOr
 	note(out, "%s role=%s tag=%s@, %s\n", createCommand, j.role, acct.Tag, modeLabel(j.dryRun))
 
 	var registerAddress string
-	err = inTransaction(conn, j.dryRun, func(tx *gorm.DB) error {
-		account, address, err := stageguard.FindAccount(tx, j.role)
+	err = inTransaction(conn, out, j.dryRun, func(tx *gorm.DB, report io.Writer) error {
+		account, address, err := stageguard.FindManagedAccount(tx, j.role)
 		if err != nil {
 			return err
 		}
 		*secrets = append(*secrets, address)
 		if account == nil {
 			if j.dryRun {
-				note(out, "Would register: no %s account exists; it would be signed up through %s/auth/register, and stage would email its verification link to the %s@ address.\n",
+				note(report, "Would register: no %s account exists; it would be signed up through %s/auth/register, and stage would email its verification link to the %s@ address.\n",
 					j.role, apiOrigin, acct.Tag)
 				return nil
 			}
 			registerAddress = address
 			return nil
 		}
-		describeAccount(out, j.role, account)
-		return converge(tx, out, j, acct, account)
+		describeAccount(report, j.role, account)
+		note(report, "Existing account: registered %s, not by this run.\n", account.CreatedAt.UTC().Format(time.RFC3339))
+		return converge(tx, report, j, acct, account)
 	})
 	if err != nil || registerAddress == "" {
 		return err
@@ -118,31 +120,38 @@ func create(conn *gorm.DB, out io.Writer, j createJob, register registrar, apiOr
 	if err := register(apiOrigin, registerAddress); err != nil {
 		return err
 	}
-	return inTransaction(conn, true, func(tx *gorm.DB) error {
-		account, _, err := stageguard.FindAccount(tx, j.role)
+	return inTransaction(conn, out, true, func(tx *gorm.DB, report io.Writer) error {
+		account, _, err := stageguard.FindManagedAccount(tx, j.role)
 		if err != nil {
 			return err
 		}
 		if account == nil {
 			return errors.New("sign-up answered success, but no account has the address")
 		}
-		describeAccount(out, j.role, account)
+		describeAccount(report, j.role, account)
 		if account.EmailVerified || !account.CanSignIn() {
 			return fmt.Errorf("account %d was registered but is not unverified and usable as a new sign-up should be", account.ID)
 		}
-		note(out, "Registered. %s\n", standing(j.role, acct, account))
+		if err := stageguard.CheckCommandMade(tx, j.role, account); err != nil {
+			return err
+		}
+		note(report, "Registered by this run. %s\n", standing(j.role, acct, account))
 		return nil
 	})
 }
 
 // converge handles an account that exists. It writes only to restore the
-// unverified role's state.
+// unverified role's state, and never for an account create could not have
+// made (stageguard.CheckCommandMade).
 func converge(tx *gorm.DB, out io.Writer, j createJob, acct stageguard.TestAccount, account *authm.User) error {
 	if !account.CanSignIn() {
 		return fmt.Errorf("refusing: account %d may not sign in (inactive or deleted), and create does not reopen accounts", account.ID)
 	}
+	if err := stageguard.CheckCommandMade(tx, j.role, account); err != nil {
+		return err
+	}
 	if acct.Verified || !account.EmailVerified {
-		note(out, "No changes: %s\n", standing(j.role, acct, account))
+		note(out, "No changes. %s\n", standing(j.role, acct, account))
 		return nil
 	}
 	if j.dryRun {
@@ -168,7 +177,7 @@ func converge(tx *gorm.DB, out io.Writer, j createJob, acct stageguard.TestAccou
 // with a verified address, which create restores.
 func standing(role string, acct stageguard.TestAccount, account *authm.User) string {
 	if account.EmailVerified == acct.Verified {
-		return fmt.Sprintf("the %s account is in the state its role requires (email_verified=%t).", role, acct.Verified)
+		return fmt.Sprintf("The %s account is in the state its role requires (email_verified=%t).", role, acct.Verified)
 	}
-	return fmt.Sprintf("the %s account's address is not verified yet. Verify it by following the verification email stage sent to the %s@ address (psy-stage-verify skill, Stage email); this command never verifies an address.", role, acct.Tag)
+	return fmt.Sprintf("The %s account's address is not verified yet. Verify it by following the verification email stage sent to the %s@ address (psy-stage-verify skill, The test accounts); this command never verifies an address.", role, acct.Tag)
 }

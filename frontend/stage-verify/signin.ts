@@ -121,7 +121,7 @@ type UserIdLookup = (postgresUrl: string, email: string) => Promise<number>
 
 const psqlUserId: UserIdLookup = async (postgresUrl, email) => {
   try {
-    // email is one of the two constants above, never input.
+    // email is one of the LOCAL_ACCOUNTS constants above, never input.
     const { stdout } = await run('psql', [postgresUrl, '-tAc', `SELECT id FROM users WHERE email = '${email}'`], { timeout: 20_000 })
     return Number.parseInt(stdout.trim(), 10)
   } catch {

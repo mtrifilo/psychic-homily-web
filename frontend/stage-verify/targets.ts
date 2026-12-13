@@ -17,7 +17,7 @@ export interface Target {
   apiBase: string
   /** A local isolated stack's database, used only to look up test user ids. */
   postgresUrl?: string
-  /** Whether user and admin can sign in on this target. */
+  /** Whether the signed-in roles can sign in on this target. */
   signInAvailable: boolean
 }
 

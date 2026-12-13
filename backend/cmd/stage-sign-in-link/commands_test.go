@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
+	authh "psychic-homily-backend/internal/api/handlers/auth"
 	"psychic-homily-backend/internal/config"
 	"psychic-homily-backend/internal/legal"
 	authm "psychic-homily-backend/internal/models/auth"
@@ -163,6 +164,27 @@ func TestStageRegistrar_Refusals(t *testing.T) {
 	}
 }
 
+// The sign-up body this command sends is the body the register handler reads:
+// every field lands, and none is unknown to it.
+func TestRegisterRequest_MatchesTheSignUpHandler(t *testing.T) {
+	sent := registerRequest{
+		Email: fixtureAddress("user2"), Password: "p", TermsAccepted: true,
+		TermsVersion: legal.CurrentTermsVersion, PrivacyVersion: legal.CurrentPrivacyVersion, DateOfBirth: registerDateOfBirth,
+	}
+	raw, err := json.Marshal(sent)
+	require.NoError(t, err)
+	var got authh.RegisterRequest
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	require.NoError(t, decoder.Decode(&got.Body))
+	assert.Equal(t, sent.Email, got.Body.Email)
+	assert.Equal(t, sent.Password, got.Body.Password)
+	assert.True(t, got.Body.TermsAccepted)
+	assert.Equal(t, sent.TermsVersion, got.Body.TermsVersion)
+	assert.Equal(t, sent.PrivacyVersion, got.Body.PrivacyVersion)
+	assert.Equal(t, sent.DateOfBirth, got.Body.DateOfBirth)
+}
+
 // A redirect is not followed, so the body never reaches its target.
 func TestStageRegistrar_DoesNotFollowRedirects(t *testing.T) {
 	elsewhere := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
@@ -283,6 +305,8 @@ func TestRevoke_EndsOnlyTheNamedAccountsSessions(t *testing.T) {
 	assert.Contains(t, out.String(), "Skipped: role=user2 has no account yet.")
 	assert.Contains(t, out.String(), "Skipped: role=unverified has no account yet.")
 	assert.Contains(t, out.String(), "Accounts whose sessions ended: 2.")
+	assert.Contains(t, out.String(), "still signs in until it expires", "revoke says a leaked link outlives it")
+	assert.Contains(t, out.String(), "Untouched: API tokens")
 	assert.False(t, f.honoured(userSession))
 	assert.False(t, f.honoured(adminSession))
 	assert.True(t, f.honoured(strangerSession))
@@ -292,14 +316,19 @@ func TestRevoke_EndsOnlyTheNamedAccountsSessions(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "does not exist")
 
-	// An account that fails its identity check stops the whole run before
-	// anything is written.
+	// An account that fails its identity check stops the whole run: the admin
+	// account, revoked earlier in the same run, is rolled back, and no
+	// "Revoked" line is printed for it.
 	before := f.reload(t, f.user.ID).SessionsValidAfter
+	adminBefore := f.reload(t, f.anchor.ID).SessionsValidAfter
 	unverified := f.addUser(t, fixtureAddress("unverified"), true, false)
-	err = revoke(f.conn, &bytes.Buffer{}, revokeJob{roles: stageguard.Roles(), all: true}, testNow)
+	out.Reset()
+	err = revoke(f.conn, &out, revokeJob{roles: stageguard.Roles(), all: true}, testNow)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "is_admin")
+	assert.NotContains(t, out.String(), "Revoked")
 	assert.Equal(t, before, f.reload(t, f.user.ID).SessionsValidAfter)
+	assert.Equal(t, adminBefore, f.reload(t, f.anchor.ID).SessionsValidAfter)
 	require.NoError(t, f.conn.Model(unverified).Update("is_admin", false).Error)
 
 	// The unverified account's sessions end whatever its verified state.
@@ -348,7 +377,7 @@ func TestCreate_RegistersRestoresAndIsIdempotent(t *testing.T) {
 	require.NoError(t, create(f.conn, &out, createJob{role: "unverified"}, signUp.register, testAPIOrigin, &secrets))
 	assert.Equal(t, []string{fixtureAddress("unverified")}, signUp.addresses, "the sign-up goes to the anchor's mailbox with the role's tag")
 	assert.Contains(t, secrets, fixtureAddress("unverified"), "the address is scrubbed from any error")
-	assert.Contains(t, out.String(), "Registered. the unverified account is in the state its role requires")
+	assert.Contains(t, out.String(), "Registered by this run. The unverified account is in the state its role requires")
 	assert.NotContains(t, out.String(), "@"+fixtureDomain)
 	resolved, err := stageguard.ResolveAccount(f.conn, "unverified")
 	require.NoError(t, err, "the new account can mint at once")
@@ -382,7 +411,7 @@ func TestCreate_RegistersRestoresAndIsIdempotent(t *testing.T) {
 	assert.Equal(t, fixtureAddress("user2"), signUp.addresses[1])
 	assert.Contains(t, out.String(), "not verified yet")
 	assert.Contains(t, out.String(), "never verifies an address")
-	user2, _, err := stageguard.FindAccount(f.conn, "user2")
+	user2, _, err := stageguard.FindManagedAccount(f.conn, "user2")
 	require.NoError(t, err)
 	assert.False(t, user2.EmailVerified)
 	assert.NotEqual(t, f.stranger.ID, user2.ID, "the stranger's tagged sign-up is neither chosen nor in the way")
@@ -393,7 +422,7 @@ func TestCreate_RegistersRestoresAndIsIdempotent(t *testing.T) {
 	require.NoError(t, f.conn.Model(user2).Update("email_verified", true).Error)
 	out.Reset()
 	require.NoError(t, create(f.conn, &out, createJob{role: "user2"}, signUp.register, testAPIOrigin, &secrets))
-	assert.Contains(t, out.String(), "No changes: the user2 account is in the state its role requires")
+	assert.Contains(t, out.String(), "No changes. The user2 account is in the state its role requires")
 	assert.True(t, f.reload(t, user2.ID).EmailVerified, "create never un-verifies a verified role")
 }
 
@@ -433,6 +462,36 @@ func TestCreate_Refusals(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "is_admin")
 	assert.True(t, f.reload(t, closed.ID).EmailVerified)
+
+	// An account holding a credential create never makes (a stranger's
+	// sign-up with a passkey or a provider) is neither adopted, restored nor
+	// signed in as.
+	require.NoError(t, f.conn.Model(closed).Update("is_admin", false).Error)
+	require.NoError(t, f.conn.Create(&authm.OAuthAccount{UserID: closed.ID, Provider: "google", ProviderUserID: "stranger-1"}).Error)
+	var out bytes.Buffer
+	err = create(f.conn, &out, createJob{role: "unverified"}, failing, testAPIOrigin, &secrets)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "create never makes")
+	assert.NotContains(t, out.String(), "Account:", "nothing from a refused run is printed")
+	assert.True(t, f.reload(t, closed.ID).EmailVerified, "not restored")
+	require.NoError(t, f.conn.Model(closed).Update("email_verified", false).Error)
+	_, err = stageguard.ResolveAccount(f.conn, "unverified")
+	require.Error(t, err, "and not signed in as")
+	assert.Contains(t, err.Error(), "create never makes")
+	require.NoError(t, f.conn.Where("user_id = ?", closed.ID).Delete(&authm.OAuthAccount{}).Error)
+	_, err = stageguard.ResolveAccount(f.conn, "unverified")
+	require.NoError(t, err)
+
+	// A missing creatable account, and a verified role awaiting its email,
+	// are refused with the next step.
+	_, err = stageguard.ResolveAccount(f.conn, "user2")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), stageguard.CreateCommand("user2"))
+	pending := f.addUser(t, fixtureAddress("user2"), false, false)
+	_, err = stageguard.ResolveAccount(f.conn, "user2")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "verification email")
+	require.NoError(t, f.conn.Delete(pending).Error)
 
 	// Without the anchor there is no address to register.
 	require.NoError(t, f.conn.Model(f.anchor).Update("is_admin", false).Error)

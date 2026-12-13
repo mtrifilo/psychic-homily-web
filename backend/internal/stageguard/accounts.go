@@ -48,6 +48,11 @@ const anchorRole = RoleAdmin
 // role names exactly one stage test account, recognised by the plus-tag that
 // ends its local part. No tag may be a suffix of another, so an address
 // carries at most one role's tag.
+//
+// The stage driver keeps a copy of the Admin and Verified columns
+// (ROLE_ACCOUNTS in frontend/stage-verify/signin.ts), and a driver test reads
+// this table as text: keep one entry per line with Tag, Admin and Verified
+// spelled out in that order.
 var testAccounts = map[string]TestAccount{
 	RoleUser:       {Tag: "+psy-stage-user", Admin: false, Verified: true},
 	anchorRole:     {Tag: "+psy-stage-admin", Admin: true, Verified: true},
@@ -70,11 +75,15 @@ func AccountFor(role string) (TestAccount, error) {
 	return acct, nil
 }
 
-// RestoreCommand is the command that puts a creatable role's account back
-// into the state the role requires.
-func RestoreCommand(role string) string {
+// CreateCommand is the command that creates a creatable role's account, or
+// puts it back into the state the role requires.
+func CreateCommand(role string) string {
 	return "go run ./cmd/stage-sign-in-link create --role " + role + " --confirm"
 }
+
+// verifyHint is the next step for a verified creatable role whose address is
+// not verified yet: no command verifies an address.
+const verifyHint = "verify it by following the verification email stage sent to its tag (psy-stage-verify skill, The test accounts)"
 
 // splitTagged splits a lower-cased address whose local part ends with tag into
 // the mailbox's base local part and its domain. ok is false for any other
@@ -156,11 +165,14 @@ func checkAccount(role string, account, anchor *authm.User) error {
 	}
 	acct := testAccounts[role]
 	if account.EmailVerified != acct.Verified {
+		if acct.Verified && acct.Creatable {
+			return fmt.Errorf("account %d has an unverified address; %s", account.ID, verifyHint)
+		}
 		if acct.Verified {
 			return fmt.Errorf("account %d has an unverified address", account.ID)
 		}
 		return fmt.Errorf("account %d has a verified address, but the %s role requires an unverified one; restore it with: %s",
-			account.ID, role, RestoreCommand(role))
+			account.ID, role, CreateCommand(role))
 	}
 	if !account.CanSignIn() {
 		return fmt.Errorf("account %d may not sign in (inactive or deleted)", account.ID)
@@ -233,21 +245,54 @@ func ResolveAccount(conn *gorm.DB, role string) (*authm.User, error) {
 		return nil, err
 	}
 	if account == nil {
+		if testAccounts[role].Creatable {
+			return nil, fmt.Errorf("refusing: no stage %s; create it with: %s", accountWhat(role), CreateCommand(role))
+		}
 		return nil, fmt.Errorf("refusing: no stage %s", accountWhat(role))
 	}
 	if err := checkAccount(role, account, anchor); err != nil {
 		return nil, fmt.Errorf("refusing: %w", err)
 	}
+	if err := CheckCommandMade(conn, role, account); err != nil {
+		return nil, err
+	}
 	return account, nil
 }
 
-// FindAccount finds role's account checked for identity alone (checkIdentity),
-// not for its state, for a command that manages the account rather than acts
-// as it: ending its sessions, or creating it and restoring its state. account
-// is nil when no account has the address yet. The address is the owner's
-// mailbox with role's tag: a caller may send it to stage's own API but never
-// prints or logs it.
-func FindAccount(conn *gorm.DB, role string) (account *authm.User, address string, err error) {
+// CheckCommandMade refuses a creatable role's account that holds a passkey or
+// a connected provider. create registers these accounts with a random
+// password it never keeps, so they sign in only by link and hold neither;
+// one that does was registered or taken over by someone else (stage accepts
+// public sign-ups), and no command may act as it or adopt it. A password
+// cannot be told apart this way, so a sign-up made before create first ran
+// remains possible; the skill tells agents to follow a verification email
+// only right after their own create registered the account.
+func CheckCommandMade(conn *gorm.DB, role string, account *authm.User) error {
+	if !testAccounts[role].Creatable {
+		return nil
+	}
+	var passkeys, providers int64
+	if err := conn.Table("webauthn_credentials").Where("user_id = ?", account.ID).Count(&passkeys).Error; err != nil {
+		return fmt.Errorf("count account %d's passkeys: %w", account.ID, err)
+	}
+	if err := conn.Table("oauth_accounts").Where("user_id = ?", account.ID).Count(&providers).Error; err != nil {
+		return fmt.Errorf("count account %d's connected providers: %w", account.ID, err)
+	}
+	if passkeys > 0 || providers > 0 {
+		return fmt.Errorf("refusing: account %d (role=%s) holds %d passkeys and %d connected providers, which create never makes; someone else registered or took over this account, so tell the owner instead of using it",
+			account.ID, role, passkeys, providers)
+	}
+	return nil
+}
+
+// FindManagedAccount finds role's account checked for identity alone
+// (checkIdentity), not for its state, for a command that manages the account
+// rather than acts as it: ending its sessions, or creating it and restoring
+// its state. Never use it to act as an account; that is ResolveAccount.
+// account is nil when no account has the address yet. The address is the
+// owner's mailbox with role's tag: a caller may send it to stage's own API but
+// never prints or logs it.
+func FindManagedAccount(conn *gorm.DB, role string) (account *authm.User, address string, err error) {
 	account, anchor, address, err := findAccounts(conn, role)
 	if err != nil {
 		return nil, "", err

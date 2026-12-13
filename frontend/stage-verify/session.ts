@@ -203,7 +203,7 @@ export function roleProblem(role: SignedInRole, profile: ProfileFlags): string |
     // Only an unverified role can be put back by a command; a verified one is
     // verified through the product's email.
     const restore = want.emailVerified
-      ? ''
+      ? '; verify it by following the verification email stage sent to its tag (psy-stage-verify skill, The test accounts)'
       : `; restore it from backend/ with \`go run ./cmd/stage-sign-in-link create --role ${role} --confirm\``
     return `the ${role} account has email_verified=${profile.emailVerified}, but the role requires email_verified=${want.emailVerified}; refusing to run${restore}`
   }

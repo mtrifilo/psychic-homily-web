@@ -9,7 +9,7 @@ import (
 
 	"gorm.io/gorm"
 
-	authm "psychic-homily-backend/internal/models/auth"
+	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/shared"
 	"psychic-homily-backend/internal/stageguard"
 )
@@ -63,22 +63,22 @@ func runRevoke(args []string, stdout, stderr io.Writer, env environment, secrets
 }
 
 // revoke ends every session each account of j holds, in one transaction,
-// through shared.RevokeAllSessions, so a refusal for any account writes
-// nothing. Every account is looked up and checked before any is revoked, so
-// a run that refuses never prints a "Revoked" line it then rolls back. Under
-// --all an account that does not exist yet is skipped; a named role that
-// does not exist is a refusal. It is the run below the stage checks, so tests
-// drive it against a local database.
+// through shared.RevokeAllSessions, so a refusal or failure for any account
+// writes nothing and prints none of its lines (inTransaction). Under --all an
+// account that does not exist yet is skipped; a named role that does not
+// exist is a refusal. It is the run below the stage checks, so tests drive it
+// against a local database.
+//
+// It ends sessions only. A sign-in link minted before it still signs in until
+// the link expires, and API tokens, calendar feeds, passkeys and connected
+// providers are untouched; the closing lines say so, because revoke is the
+// response to a leak.
 func revoke(conn *gorm.DB, out io.Writer, j revokeJob, now time.Time) error {
 	note(out, "%s, %s\n", revokeCommand, modeLabel(j.dryRun))
-	return inTransaction(conn, j.dryRun, func(tx *gorm.DB) error {
-		type target struct {
-			role    string
-			account *authm.User
-		}
-		var targets []target
+	return inTransaction(conn, out, j.dryRun, func(tx *gorm.DB, report io.Writer) error {
+		ended := 0
 		for _, role := range j.roles {
-			account, _, err := stageguard.FindAccount(tx, role)
+			account, _, err := stageguard.FindManagedAccount(tx, role)
 			if err != nil {
 				return err
 			}
@@ -86,26 +86,27 @@ func revoke(conn *gorm.DB, out io.Writer, j revokeJob, now time.Time) error {
 				if !j.all {
 					return fmt.Errorf("refusing: the %s test account does not exist, so it has no sessions to end", role)
 				}
-				note(out, "Skipped: role=%s has no account yet.\n", role)
+				note(report, "Skipped: role=%s has no account yet.\n", role)
 				continue
 			}
-			targets = append(targets, target{role, account})
-		}
-		for _, t := range targets {
+			ended++
 			if j.dryRun {
-				note(out, "Would revoke: role=%s id=%d sessions_valid_after=%s\n", t.role, t.account.ID, instant(t.account.SessionsValidAfter))
+				note(report, "Would revoke: role=%s id=%d sessions_valid_after=%s\n", role, account.ID, instant(account.SessionsValidAfter))
 				continue
 			}
-			if err := shared.RevokeAllSessions(tx, t.account, now); err != nil {
+			if err := shared.RevokeAllSessions(tx, account, now); err != nil {
 				return err
 			}
-			note(out, "Revoked: role=%s id=%d sessions_valid_after=%s\n", t.role, t.account.ID, instant(t.account.SessionsValidAfter))
+			note(report, "Revoked: role=%s id=%d sessions_valid_after=%s\n", role, account.ID, instant(account.SessionsValidAfter))
 		}
 		if j.dryRun {
-			note(out, "Accounts whose sessions would end: %d; nothing written.\n", len(targets))
-		} else {
-			note(out, "Accounts whose sessions ended: %d. A session minted from now on works.\n", len(targets))
+			note(report, "Accounts whose sessions would end: %d; nothing written.\n", ended)
+			return nil
 		}
+		note(report, "Accounts whose sessions ended: %d. Sessions minted from now on work.\n", ended)
+		note(report, "A sign-in link minted before now still signs in until it expires (by %s); if one may have leaked, run revoke again after that.\n",
+			now.Add(contracts.MagicLinkTokenTTL).UTC().Format("15:04 MST"))
+		note(report, "Untouched: API tokens, calendar feeds, passkeys and connected providers. A leaked session could have added one, so report any leak to the owner as well.\n")
 		return nil
 	})
 }

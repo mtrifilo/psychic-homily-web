@@ -92,7 +92,9 @@ describe('roleProblem', () => {
 
   it('refuses a verified role whose address is unverified', () => {
     for (const role of ['user', 'user2'] as const) {
-      expect(roleProblem(role, { status: 200, admin: false, emailVerified: false })).toMatch(/email_verified=false/)
+      const problem = roleProblem(role, { status: 200, admin: false, emailVerified: false })
+      expect(problem).toMatch(/email_verified=false/)
+      expect(problem).toContain('verification email')
     }
     expect(roleProblem('admin', { status: 200, admin: true, emailVerified: false })).toMatch(/email_verified=false/)
   })

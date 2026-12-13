@@ -93,7 +93,7 @@ func TestCheckAccount_PerRoleVerifiedRule(t *testing.T) {
 		require.Error(t, err, role)
 		if role == RoleUnverified {
 			assert.Contains(t, err.Error(), "requires an unverified one")
-			assert.Contains(t, err.Error(), RestoreCommand(RoleUnverified))
+			assert.Contains(t, err.Error(), CreateCommand(RoleUnverified))
 		} else {
 			assert.Contains(t, err.Error(), "unverified address")
 		}
@@ -260,7 +260,7 @@ func TestFindAccounts_PinsToTheAdminMailbox(t *testing.T) {
 		assert.Equal(t, "someone"+testAccounts[role].Tag+"@example.com", address)
 		_, err = ResolveAccount(conn, role)
 		require.Error(t, err, "the anchor's mailbox has no %s account yet", role)
-		found, _, err := FindAccount(conn, role)
+		found, _, err := FindManagedAccount(conn, role)
 		require.NoError(t, err)
 		assert.Nil(t, found)
 	}
@@ -283,9 +283,9 @@ func TestFindAccounts_PinsToTheAdminMailbox(t *testing.T) {
 	unverified := create("someone+psy-stage-unverified@example.com", false)
 	_, err = ResolveAccount(conn, RoleUnverified)
 	require.Error(t, err, "a verified address is refused for the unverified role")
-	assert.Contains(t, err.Error(), RestoreCommand(RoleUnverified))
-	found, _, err := FindAccount(conn, RoleUnverified)
-	require.NoError(t, err, "FindAccount checks identity, not state")
+	assert.Contains(t, err.Error(), CreateCommand(RoleUnverified))
+	found, _, err := FindManagedAccount(conn, RoleUnverified)
+	require.NoError(t, err, "FindManagedAccount checks identity, not state")
 	assert.Equal(t, unverified.ID, found.ID)
 	require.NoError(t, conn.Model(unverified).Update("email_verified", false).Error)
 	resolved, err = ResolveAccount(conn, RoleUnverified)
@@ -299,12 +299,12 @@ func TestFindAccounts_PinsToTheAdminMailbox(t *testing.T) {
 
 	_, _, _, err = findAccounts(conn, "owner")
 	require.Error(t, err, "a role off the allowlist is refused before any lookup")
-	_, _, err = FindAccount(conn, "owner")
+	_, _, err = FindManagedAccount(conn, "owner")
 	require.Error(t, err)
 
-	// A flagged account at the right address is refused by FindAccount too.
+	// A flagged account at the right address is refused by FindManagedAccount too.
 	require.NoError(t, conn.Model(user2).Update("is_admin", true).Error)
-	_, _, err = FindAccount(conn, RoleUser2)
+	_, _, err = FindManagedAccount(conn, RoleUser2)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "is_admin")
 	require.NoError(t, conn.Model(user2).Update("is_admin", false).Error)
@@ -322,7 +322,7 @@ func TestFindAccounts_PinsToTheAdminMailbox(t *testing.T) {
 		_, _, _, err = findAccounts(conn, role)
 		require.Error(t, err, "two admin-flagged anchors are ambiguous: %s", role)
 		assert.Contains(t, err.Error(), "more than one")
-		_, _, err = FindAccount(conn, role)
+		_, _, err = FindManagedAccount(conn, role)
 		require.Error(t, err)
 	}
 }

@@ -215,7 +215,7 @@ Notes: Needs an alert with more than five shows, so its row has the [Show ...] c
 
 **Covers** `frontend/app/settings/**`, `frontend/features/settings/**`, `frontend/app/profile/**`, `frontend/features/auth/components/settings/**`, `frontend/features/auth/components/verification-resend.tsx`, `frontend/features/auth/hooks/useVerificationResendCooldown.ts`
 
-Notes: Runs as the unverified test account, which the driver refuses unless the profile reports an unverified address. Never click Resend verification: it sends stage mail to the account. If the address was verified by mistake, restore it with backend/cmd/stage-sign-in-link create --role unverified --confirm. The page shows the account's address; the driver masks it in every screenshot and video.
+Notes: Needs the unverified test account on the target: on stage, create it once from backend/ with go run ./cmd/stage-sign-in-link create --role unverified --confirm (the sign-in refusal names that command when it is missing). Runs as that account, which the driver refuses unless the profile reports an unverified address. Never click Resend verification: it sends stage mail to the account. If the address was verified by mistake, restore it with backend/cmd/stage-sign-in-link create --role unverified --confirm. The page shows the account's address; the driver masks it in every screenshot and video.
 
 ### Account settings: the sign-in email, from the Settings hub
 

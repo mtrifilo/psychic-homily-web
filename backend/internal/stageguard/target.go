@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os/exec"
 	"strconv"
@@ -44,10 +45,6 @@ const (
 	// Stage's backend derives the same origin from StageFrontendURL
 	// (config.ResolveBackendOrigin), which a test asserts.
 	StageAPIOrigin = "https://stage.api.psychichomily.com"
-
-	// productionDomain is production's registered domain. An API host is
-	// refused when it is this domain or under it, except stage's own hosts.
-	productionDomain = "psychichomily.com"
 )
 
 // Railway service names in the stage environment. Service names differ
@@ -147,27 +144,21 @@ func checkNotProduction(databaseURL string) error {
 	return nil
 }
 
-// CheckAPIOrigin refuses an API origin a command must not call: anything but
-// a bare http(s) origin, and any host on production's domain other than
-// stage's API. A command calls StageAPIOrigin; tests pass a loopback server.
+// CheckAPIOrigin allows exactly two kinds of API origin: StageAPIOrigin, the
+// only one a command calls, and a bare http origin on a loopback address,
+// which only a test's local server has. Everything else is refused, whatever
+// domain it names.
 func CheckAPIOrigin(origin string) error {
-	u, err := url.Parse(origin)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" ||
-		u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
-		return errors.New("refusing: the API origin is not a bare http(s) origin")
-	}
-	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
-	stageHost := strings.TrimPrefix(StageAPIOrigin, "https://")
-	if host == stageHost {
-		if origin != StageAPIOrigin {
-			return fmt.Errorf("refusing: stage's API is reached only at %s", StageAPIOrigin)
-		}
+	if origin == StageAPIOrigin {
 		return nil
 	}
-	if host == productionDomain || strings.HasSuffix(host, "."+productionDomain) {
-		return fmt.Errorf("refusing: API host %s is not stage's", host)
+	u, err := url.Parse(origin)
+	if err == nil && u.Scheme == "http" && u.User == nil && u.Path == "" && u.RawQuery == "" && u.Fragment == "" && !u.ForceQuery {
+		if ip := net.ParseIP(u.Hostname()); ip != nil && ip.IsLoopback() {
+			return nil
+		}
 	}
-	return nil
+	return fmt.Errorf("refusing: the API origin is not stage's (%s)", StageAPIOrigin)
 }
 
 // dialTarget is the one host and port the driver will dial for a database
