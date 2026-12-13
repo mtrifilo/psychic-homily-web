@@ -90,7 +90,8 @@ func targetOrigin(raw string) (string, bool) {
 		return "", false
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Opaque != "" || u.User != nil || u.Host == "" || u.Hostname() == "" {
+	// An opaque URL (https:host) and an empty host both leave Hostname empty.
+	if err != nil || u.User != nil || u.Hostname() == "" {
 		return "", false
 	}
 	if u.Path != "" && u.Path != "/" {

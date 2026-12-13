@@ -29,14 +29,6 @@ const (
 	userAgent = "psychic-homily-backend page-refresh"
 )
 
-// receiverSummary is the receiver's 2xx answer. A 2xx whose body does not
-// parse still counts as delivered; the counts are then zero.
-type receiverSummary struct {
-	Accepted int `json:"accepted"`
-	Skipped  int `json:"skipped"`
-	Paths    int `json:"paths"`
-}
-
 // deliveryError is a request that did not get a 2xx. Its text is the status,
 // a fixed description, or the transport's error, which names the host and
 // never a header, so no header value reaches a log line, a row or a run trace
@@ -75,19 +67,20 @@ func newClient(s settings) *client {
 	}
 }
 
-// post sends one request. It returns the receiver's summary on a 2xx, a
-// *deliveryError for any other answer or for no answer, and ctx's error when
-// ctx ended first.
-func (c *client) post(ctx context.Context, entries []entry) (receiverSummary, error) {
+// post sends one request. On a 2xx it returns the number of entries the
+// receiver's answer says it skipped (zero when the body does not parse; the
+// request still counts as delivered). It returns a *deliveryError for any
+// other answer or for no answer, and ctx's error when ctx ended first.
+func (c *client) post(ctx context.Context, entries []entry) (receiverSkipped int, err error) {
 	payload, err := json.Marshal(struct {
 		Entities []entry `json:"entities"`
 	}{entries})
 	if err != nil {
-		return receiverSummary{}, &deliveryError{reason: "could not encode the request body"}
+		return 0, &deliveryError{reason: "could not encode the request body"}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.settings.endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return receiverSummary{}, &deliveryError{reason: "could not build the request"}
+		return 0, &deliveryError{reason: "could not build the request"}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", userAgent)
@@ -99,11 +92,11 @@ func (c *client) post(ctx context.Context, entries []entry) (receiverSummary, er
 	resp, err := c.http.Do(req)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return receiverSummary{}, ctxErr
+			return 0, ctxErr
 		}
 		var netErr interface{ Timeout() bool }
 		if errors.As(err, &netErr) && netErr.Timeout() {
-			return receiverSummary{}, &deliveryError{reason: "no answer within " + requestTimeout.String()}
+			return 0, &deliveryError{reason: "no answer within " + requestTimeout.String()}
 		}
 		// The transport's own error (a dial or TLS failure) names the host and
 		// never a header; *url.Error's wrapper, which adds the URL, is dropped.
@@ -112,15 +105,17 @@ func (c *client) post(ctx context.Context, entries []entry) (receiverSummary, er
 		if errors.As(err, &urlErr) {
 			cause = urlErr.Err
 		}
-		return receiverSummary{}, &deliveryError{reason: "no answer: " + cause.Error()}
+		return 0, &deliveryError{reason: "no answer: " + cause.Error()}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return receiverSummary{}, &deliveryError{status: resp.StatusCode}
+		return 0, &deliveryError{status: resp.StatusCode}
 	}
-	var summary receiverSummary
-	_ = json.Unmarshal(body, &summary)
-	return summary, nil
+	var answer struct {
+		Skipped int `json:"skipped"`
+	}
+	_ = json.Unmarshal(body, &answer)
+	return answer.Skipped, nil
 }

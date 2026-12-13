@@ -69,9 +69,15 @@ const (
 // Sentinel last_error values for facts finished without a delivery.
 const (
 	reasonNoUsableSlug = "not sent: no usable slug"
-	reasonExpired      = "not sent: pending longer than 168h"
 	reasonStranded     = "stranded in processing after max attempts"
 )
+
+var reasonExpired = "not sent: pending longer than " + hours(maxFactAge)
+
+// hours renders d as whole hours, "168h", for a log line or a reason.
+func hours(d time.Duration) string {
+	return strconv.FormatInt(int64(d/time.Hour), 10) + "h"
+}
 
 // readyCondition selects the pending facts a run may claim: recorded at least
 // settleDelay ago, and either never attempted or past their backoff. Both
@@ -136,7 +142,8 @@ func newSender(database *gorm.DB, s settings, standDown string, logger *slog.Log
 func (s *Sender) Start(ctx context.Context) {
 	if s.client == nil {
 		s.logger.Warn("page refresh sender standing down: it sends nothing, "+
-			"finishes pending facts unsent after 168h and deletes finished facts after 168h",
+			"finishes pending facts unsent after "+hours(maxFactAge)+
+			" and deletes finished facts after "+hours(retention),
 			"reason", s.standDown)
 	} else {
 		s.logger.Info("page refresh sender started",
@@ -207,6 +214,13 @@ func (s *Sender) runCycle(ctx context.Context) {
 	defer cancel()
 	stats, err := s.run(runCtx)
 
+	// A run that did nothing logs at debug, so the age is read only when the
+	// line will be written.
+	active := stats.claimed > 0 || stats.expired > 0 || stats.pruned > 0
+	if err != nil || active || s.logger.Enabled(runCtx, slog.LevelDebug) {
+		stats.oldestPending = s.oldestPendingAge(runCtx)
+	}
+
 	attrs := []any{
 		"claimed", stats.claimed,
 		"entities", stats.entities,
@@ -225,7 +239,7 @@ func (s *Sender) runCycle(ctx context.Context) {
 	switch {
 	case err != nil:
 		shared.LogCycleFailure(s.logger, "page refresh: run failed", err, attrs...)
-	case stats.claimed > 0 || stats.expired > 0 || stats.pruned > 0:
+	case active:
 		s.logger.Info("page refresh: run complete", attrs...)
 	default:
 		s.logger.Debug("page refresh: run complete", attrs...)
@@ -245,7 +259,6 @@ func (s *Sender) run(ctx context.Context) (runStats, error) {
 	if s.client != nil {
 		err = s.deliver(ctx, &stats)
 	}
-	stats.oldestPending = s.oldestPendingAge(ctx)
 	return stats, err
 }
 
@@ -304,14 +317,12 @@ func (s *Sender) deliver(ctx context.Context, stats *runStats) error {
 	// Each change's entries sit in consecutive requests, first[i] through
 	// last[i]. A change with no usable slug is in none and is skipped.
 	var requests [][]entry
-	var skipped []catalogm.PageRefreshQueueItem
 	first := make([]int, len(changes))
 	last := make([]int, len(changes))
 	for i, change := range changes {
 		entries := entriesFor(change, slugs[change.key])
 		if len(entries) == 0 {
 			first[i] = -1
-			skipped = append(skipped, change.facts...)
 			continue
 		}
 		for j, e := range entries {
@@ -336,7 +347,7 @@ func (s *Sender) deliver(ctx context.Context, stats *runStats) error {
 		if ctx.Err() != nil {
 			break
 		}
-		summary, err := s.client.post(ctx, entries)
+		receiverSkipped, err := s.client.post(ctx, entries)
 		stats.requests++
 		if err != nil {
 			var de *deliveryError
@@ -347,13 +358,14 @@ func (s *Sender) deliver(ctx context.Context, stats *runStats) error {
 			break
 		}
 		delivered++
-		stats.receiverSkipped += summary.Skipped
+		stats.receiverSkipped += receiverSkipped
 	}
 
-	var sent, failed, untried []catalogm.PageRefreshQueueItem
+	var sent, skipped, failed, untried []catalogm.PageRefreshQueueItem
 	for i, change := range changes {
 		switch {
 		case first[i] < 0:
+			skipped = append(skipped, change.facts...)
 		case last[i] < delivered:
 			sent = append(sent, change.facts...)
 		case failedAt >= 0 && first[i] <= failedAt && failedAt <= last[i]:
@@ -462,14 +474,10 @@ func (s *Sender) finalize(ctx context.Context, ids []uint, updates map[string]an
 // entityList renders facts' entities as distinct "type:id" strings, for a log
 // line.
 func entityList(facts []catalogm.PageRefreshQueueItem) []string {
-	seen := make(map[entityKey]bool)
-	var out []string
-	for _, fact := range facts {
-		key := entityKey{entityType: fact.EntityType, id: fact.EntityID}
-		if !seen[key] {
-			seen[key] = true
-			out = append(out, fact.EntityType+":"+strconv.FormatUint(uint64(fact.EntityID), 10))
-		}
+	changes := collapse(facts)
+	out := make([]string, len(changes))
+	for i, change := range changes {
+		out[i] = change.key.entityType + ":" + strconv.FormatUint(uint64(change.key.id), 10)
 	}
 	return out
 }

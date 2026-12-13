@@ -86,17 +86,17 @@ func entriesFor(change *entityChange, currentSlug string) []entry {
 
 	var entries []entry
 	add := func(slug string) {
-		if !usableSlug(slug) {
-			return
+		if usableSlug(slug) {
+			entries = append(entries, entry{Type: change.key.entityType, Slug: slug, Renamed: renamed})
 		}
-		if slices.ContainsFunc(entries, func(e entry) bool { return e.Slug == slug }) {
-			return
-		}
-		entries = append(entries, entry{Type: change.key.entityType, Slug: slug, Renamed: renamed})
 	}
 	add(currentSlug)
+	// formerSlugs are already distinct, so the current slug is the only
+	// duplicate one can be.
 	for _, former := range change.formerSlugs {
-		add(former)
+		if former != currentSlug {
+			add(former)
+		}
 	}
 	return entries
 }

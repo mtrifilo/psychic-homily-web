@@ -64,6 +64,18 @@ func answer(status int, body string) http.HandlerFunc {
 	}
 }
 
+// hang answers nothing until the client gives up or the test ends.
+func hang(t *testing.T) http.HandlerFunc {
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	return func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}
+}
+
 func testSettings(serverURL string) settings {
 	return settings{endpoint: serverURL + revalidatePath, secret: testSecret}
 }
@@ -72,12 +84,12 @@ func TestPost_SendsTheContractAndTheSecretHeader(t *testing.T) {
 	stub := newStubReceiver(t, answer(http.StatusOK, `{"accepted":2,"skipped":1,"paths":5}`))
 	c := newClient(testSettings(stub.server.URL))
 
-	summary, err := c.post(context.Background(), []entry{
+	receiverSkipped, err := c.post(context.Background(), []entry{
 		{Type: "release", Slug: "a-record"},
 		{Type: "artist", Slug: "a-band", Renamed: true},
 	})
 	require.NoError(t, err)
-	assert.Equal(t, receiverSummary{Accepted: 2, Skipped: 1, Paths: 5}, summary)
+	assert.Equal(t, 1, receiverSkipped)
 
 	got := stub.received()
 	require.Len(t, got, 1)
@@ -129,14 +141,7 @@ func TestPost_ARedirectIsNotFollowed(t *testing.T) {
 }
 
 func TestPost_NoAnswerInTimeIsADeliveryError(t *testing.T) {
-	release := make(chan struct{})
-	stub := newStubReceiver(t, func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case <-release:
-		case <-r.Context().Done():
-		}
-	})
-	defer close(release)
+	stub := newStubReceiver(t, hang(t))
 	c := newClient(testSettings(stub.server.URL))
 	c.http.Timeout = 100 * time.Millisecond
 

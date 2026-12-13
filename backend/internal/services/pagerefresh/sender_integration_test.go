@@ -1,14 +1,11 @@
 package pagerefresh
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"log/slog"
 	"net/http"
-	"sort"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,6 +15,7 @@ import (
 
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/shared"
+	"psychic-homily-backend/internal/testlog"
 	"psychic-homily-backend/internal/testutil"
 )
 
@@ -106,28 +104,17 @@ func (s *SenderSuite) rows() []catalogm.PageRefreshQueueItem {
 	return rows
 }
 
-func (s *SenderSuite) newSender(serverURL string) (*Sender, *syncBuffer) {
-	buf := &syncBuffer{}
-	logger := slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	return newSender(s.db, testSettings(serverURL), "", logger), buf
+// newSender returns a sender posting to serverURL that logs nowhere; a test
+// that reads the logs builds its sender inside testlog.Capture instead.
+func (s *SenderSuite) newSender(serverURL string) *Sender {
+	return newSender(s.db, testSettings(serverURL), "", slog.New(slog.DiscardHandler))
 }
 
-// syncBuffer lets the sender's logger and the test share a buffer.
-type syncBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *syncBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *syncBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
+// okSender returns a receiver that accepts every request and a sender posting
+// to it.
+func (s *SenderSuite) okSender() (*stubReceiver, *Sender) {
+	stub := newStubReceiver(s.T(), ok())
+	return stub, s.newSender(stub.server.URL)
 }
 
 func (s *SenderSuite) run(sender *Sender) runStats {
@@ -144,17 +131,6 @@ func sentEntries(stub *stubReceiver) []entry {
 	return out
 }
 
-func sortedEntries(entries []entry) []entry {
-	out := append([]entry(nil), entries...)
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Type != out[j].Type {
-			return out[i].Type < out[j].Type
-		}
-		return out[i].Slug < out[j].Slug
-	})
-	return out
-}
-
 func ok() http.HandlerFunc { return answer(http.StatusOK, `{"accepted":1,"skipped":0,"paths":1}`) }
 
 // ──────────────────────────────────────────────
@@ -167,8 +143,7 @@ func (s *SenderSuite) TestReleaseTitleChange_SendsTheCurrentAndFormerSlug() {
 	s.exec(`UPDATE releases SET title = 'New Title', slug = 'new-title' WHERE id = ?`, id)
 	s.settle()
 
-	stub := newStubReceiver(s.T(), ok())
-	sender, _ := s.newSender(stub.server.URL)
+	stub, sender := s.okSender()
 	stats := s.run(sender)
 
 	s.Equal([]entry{{Type: "release", Slug: "new-title"}, {Type: "release", Slug: "old-title"}}, sentEntries(stub))
@@ -182,8 +157,7 @@ func (s *SenderSuite) TestReleaseTitleChange_SendsTheCurrentAndFormerSlug() {
 func (s *SenderSuite) TestAFreshFactWaitsForTheSettleDelay() {
 	s.createRelease("a-record")
 
-	stub := newStubReceiver(s.T(), ok())
-	sender, _ := s.newSender(stub.server.URL)
+	stub, sender := s.okSender()
 	stats := s.run(sender)
 
 	s.Zero(stats.claimed)
@@ -200,8 +174,7 @@ func (s *SenderSuite) TestArtistSlugChange_IsSentAsARename() {
 	s.exec(`UPDATE artists SET name = 'New Band', slug = 'new-band' WHERE id = ?`, id)
 	s.settle()
 
-	stub := newStubReceiver(s.T(), ok())
-	sender, _ := s.newSender(stub.server.URL)
+	stub, sender := s.okSender()
 	s.run(sender)
 
 	s.Equal([]entry{
@@ -215,8 +188,7 @@ func (s *SenderSuite) TestLabelDelete_SendsItsFormerSlugAsARename() {
 	s.exec(`DELETE FROM labels WHERE id = ?`, id)
 	s.settle()
 
-	stub := newStubReceiver(s.T(), ok())
-	sender, _ := s.newSender(stub.server.URL)
+	stub, sender := s.okSender()
 	s.run(sender)
 
 	s.Equal([]entry{{Type: "label", Slug: "gone-label", Renamed: true}}, sentEntries(stub))
@@ -232,8 +204,7 @@ func (s *SenderSuite) TestArtistDeleted_SendsItsFormerSlugAsARenameAndFinishesTh
 	s.exec(`DELETE FROM artists WHERE id = ?`, id)
 	s.settle()
 
-	stub := newStubReceiver(s.T(), ok())
-	sender, _ := s.newSender(stub.server.URL)
+	stub, sender := s.okSender()
 	stats := s.run(sender)
 
 	s.Equal([]entry{{Type: "artist", Slug: "gone-band", Renamed: true}}, sentEntries(stub))
@@ -255,11 +226,10 @@ func (s *SenderSuite) TestCreditWrite_SendsAPlainArtistEntry() {
 	s.exec(`INSERT INTO artist_releases (artist_id, release_id) VALUES (?, ?)`, artistID, releaseID)
 	s.settle()
 
-	stub := newStubReceiver(s.T(), ok())
-	sender, _ := s.newSender(stub.server.URL)
+	stub, sender := s.okSender()
 	s.run(sender)
 
-	s.Equal([]entry{{Type: "artist", Slug: "a-band"}, {Type: "release", Slug: "a-record"}}, sortedEntries(sentEntries(stub)))
+	s.ElementsMatch([]entry{{Type: "artist", Slug: "a-band"}, {Type: "release", Slug: "a-record"}}, sentEntries(stub))
 }
 
 // KNOWN GAP, pinned on purpose: see TestEntriesFor_KnownGap_NameChangeThatKeepsTheSlugIsAPlainEntry.
@@ -270,8 +240,7 @@ func (s *SenderSuite) TestKnownGap_ArtistNameChangeThatKeepsTheSlugIsAPlainEntry
 	s.exec(`UPDATE artists SET name = 'THE BAND' WHERE id = ?`, id)
 	s.settle()
 
-	stub := newStubReceiver(s.T(), ok())
-	sender, _ := s.newSender(stub.server.URL)
+	stub, sender := s.okSender()
 	s.run(sender)
 
 	s.Equal([]entry{{Type: "artist", Slug: "the-band", Renamed: false}}, sentEntries(stub))
@@ -283,8 +252,7 @@ func (s *SenderSuite) TestDeletedRelease_SendsOnlyItsFormerSlug() {
 	s.exec(`DELETE FROM releases WHERE id = ?`, id)
 	s.settle()
 
-	stub := newStubReceiver(s.T(), ok())
-	sender, _ := s.newSender(stub.server.URL)
+	stub, sender := s.okSender()
 	s.run(sender)
 
 	s.Equal([]entry{{Type: "release", Slug: "gone-record"}}, sentEntries(stub))
@@ -297,8 +265,7 @@ func (s *SenderSuite) TestReleaseDeletedBeforeTheSend_SendsWhatTheFactsCarry() {
 	s.exec(`DELETE FROM releases WHERE id = ?`, id)
 	s.settle()
 
-	stub := newStubReceiver(s.T(), ok())
-	sender, _ := s.newSender(stub.server.URL)
+	stub, sender := s.okSender()
 	stats := s.run(sender)
 
 	s.Equal([]entry{{Type: "release", Slug: "short-lived"}}, sentEntries(stub))
@@ -312,8 +279,7 @@ func (s *SenderSuite) TestNoUsableSlug_FinishesTheFactUnsentWithAReason() {
 	s.exec(`INSERT INTO page_refresh_queue (entity_type, entity_id) VALUES ('release', 999999)`)
 	s.settle()
 
-	stub := newStubReceiver(s.T(), ok())
-	sender, _ := s.newSender(stub.server.URL)
+	stub, sender := s.okSender()
 	stats := s.run(sender)
 
 	s.Empty(stub.received(), "nothing to send, so no request")
@@ -334,8 +300,7 @@ func (s *SenderSuite) TestFactsForOneEntityCollapseToOneEntryPerSlug() {
 	s.exec(`UPDATE releases SET slug = 'third' WHERE id = ?`, id)
 	s.settle()
 
-	stub := newStubReceiver(s.T(), ok())
-	sender, _ := s.newSender(stub.server.URL)
+	stub, sender := s.okSender()
 	stats := s.run(sender)
 
 	s.Len(stub.received(), 1)
@@ -353,8 +318,7 @@ func (s *SenderSuite) TestRequestsCarryAtMost100Entries() {
 	s.exec(`INSERT INTO releases (title, slug) SELECT 'Record ' || n, 'record-' || n FROM generate_series(1, 150) n`)
 	s.settle()
 
-	stub := newStubReceiver(s.T(), ok())
-	sender, _ := s.newSender(stub.server.URL)
+	stub, sender := s.okSender()
 	stats := s.run(sender)
 
 	got := stub.received()
@@ -375,44 +339,47 @@ func (s *SenderSuite) TestAFailingReceiverIsRetriedWithBackoffThenFailed() {
 	s.settle()
 
 	stub := newStubReceiver(s.T(), answer(http.StatusInternalServerError, `{}`))
-	sender, logs := s.newSender(stub.server.URL)
+	var row catalogm.PageRefreshQueueItem
+	logs := testlog.Capture(s.T(), func() {
+		sender := newSender(s.db, testSettings(stub.server.URL), "", slog.Default())
 
-	_, err := sender.run(context.Background())
-	s.Error(err)
-	row := s.rows()[0]
-	s.Equal(catalogm.PageRefreshStatusPending, row.Status)
-	s.Equal(1, row.Attempts)
-	s.Equal("request 1 of 1 failed: HTTP 500", *row.LastError)
+		_, err := sender.run(context.Background())
+		s.Error(err)
+		row = s.rows()[0]
+		s.Equal(catalogm.PageRefreshStatusPending, row.Status)
+		s.Equal(1, row.Attempts)
+		s.Equal("request 1 of 1 failed: HTTP 500", *row.LastError)
 
-	s.run(sender)
-	s.Len(stub.received(), 1, "not retried before the backoff")
-	s.pastBackoff(retryBackoff - 10*time.Second)
-	s.run(sender)
-	s.Len(stub.received(), 1, "not retried just short of the backoff")
+		s.run(sender)
+		s.Len(stub.received(), 1, "not retried before the backoff")
+		s.pastBackoff(retryBackoff - 10*time.Second)
+		s.run(sender)
+		s.Len(stub.received(), 1, "not retried just short of the backoff")
 
-	s.pastBackoff(20 * time.Second)
-	s.run(sender)
-	s.Len(stub.received(), 2, "retried once the backoff passed")
-	s.Equal(2, s.rows()[0].Attempts)
+		s.pastBackoff(20 * time.Second)
+		s.run(sender)
+		s.Len(stub.received(), 2, "retried once the backoff passed")
+		s.Equal(2, s.rows()[0].Attempts)
 
-	s.pastBackoff(2*retryBackoff - 10*time.Second)
-	s.run(sender)
-	s.Len(stub.received(), 2, "the second backoff is twice the first")
+		s.pastBackoff(2*retryBackoff - 10*time.Second)
+		s.run(sender)
+		s.Len(stub.received(), 2, "the second backoff is twice the first")
 
-	s.pastBackoff(20 * time.Second)
-	stats := s.run(sender)
-	s.Len(stub.received(), 3)
-	row = s.rows()[0]
-	s.Equal(catalogm.PageRefreshStatusFailed, row.Status)
-	s.Equal(3, row.Attempts)
-	s.Equal("request 1 of 1 failed: HTTP 500", *row.LastError)
-	s.Equal(1, stats.gaveUp)
-	s.Contains(logs.String(), "facts failed after their last attempt")
-	s.Contains(logs.String(), fmt.Sprintf("release:%d", row.EntityID))
+		s.pastBackoff(20 * time.Second)
+		stats := s.run(sender)
+		s.Len(stub.received(), 3)
+		row = s.rows()[0]
+		s.Equal(catalogm.PageRefreshStatusFailed, row.Status)
+		s.Equal(3, row.Attempts)
+		s.Equal("request 1 of 1 failed: HTTP 500", *row.LastError)
+		s.Equal(1, stats.gaveUp)
 
-	s.pastBackoff(time.Hour)
-	s.run(sender)
-	s.Len(stub.received(), 3, "a failed fact is never sent again")
+		s.pastBackoff(time.Hour)
+		s.run(sender)
+		s.Len(stub.received(), 3, "a failed fact is never sent again")
+	})
+	s.Contains(logs, "facts failed after their last attempt")
+	s.Contains(logs, fmt.Sprintf("release:%d", row.EntityID))
 }
 
 // Every non-2xx is a failure, a 3xx included: a redirect is neither followed
@@ -433,7 +400,7 @@ func (s *SenderSuite) TestNon2xxAnswersAreRetried() {
 				}
 				w.WriteHeader(status)
 			})
-			sender, _ := s.newSender(stub.server.URL)
+			sender := s.newSender(stub.server.URL)
 			s.run(sender)
 
 			row := s.rows()[0]
@@ -449,15 +416,8 @@ func (s *SenderSuite) TestNoAnswerInTimeIsRetried() {
 	s.createRelease("a-record")
 	s.settle()
 
-	release := make(chan struct{})
-	defer close(release)
-	stub := newStubReceiver(s.T(), func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case <-release:
-		case <-r.Context().Done():
-		}
-	})
-	sender, _ := s.newSender(stub.server.URL)
+	stub := newStubReceiver(s.T(), hang(s.T()))
+	sender := s.newSender(stub.server.URL)
 	sender.client.http.Timeout = 100 * time.Millisecond
 	s.run(sender)
 
@@ -482,7 +442,7 @@ func (s *SenderSuite) TestAFailedRequestStopsTheRun() {
 		}
 		ok()(w, r)
 	})
-	sender, _ := s.newSender(stub.server.URL)
+	sender := s.newSender(stub.server.URL)
 	stats := s.run(sender)
 
 	s.Len(stub.received(), 2)
@@ -508,7 +468,7 @@ func (s *SenderSuite) TestAShutdownMidRequestRefundsTheAttempt() {
 		cancel()
 		<-r.Context().Done()
 	})
-	sender, _ := s.newSender(stub.server.URL)
+	sender := s.newSender(stub.server.URL)
 	_, err := sender.run(ctx)
 
 	s.NoError(err, "a shutdown is not a delivery failure")
@@ -522,8 +482,7 @@ func (s *SenderSuite) TestAFactStrandedInProcessingIsReclaimed() {
 	s.exec(`UPDATE page_refresh_queue SET status = 'processing', attempts = 1,
 	        updated_at = NOW() - make_interval(secs => ?)`, (staleReclaim + time.Minute).Seconds())
 
-	stub := newStubReceiver(s.T(), ok())
-	sender, _ := s.newSender(stub.server.URL)
+	stub, sender := s.okSender()
 	s.run(sender)
 
 	s.Equal(catalogm.PageRefreshStatusPending, s.rows()[0].Status)
@@ -543,8 +502,7 @@ func (s *SenderSuite) TestOldFactsExpireUnsentAndFinishedFactsArePruned() {
 	s.createRelease("a-record")
 	s.exec(`UPDATE page_refresh_queue SET created_at = NOW() - make_interval(secs => ?)`, (maxFactAge + time.Hour).Seconds())
 
-	stub := newStubReceiver(s.T(), ok())
-	sender, _ := s.newSender(stub.server.URL)
+	stub, sender := s.okSender()
 	stats := s.run(sender)
 
 	s.Empty(stub.received())
@@ -575,9 +533,7 @@ func (s *SenderSuite) TestAStandingDownSenderSendsNothingButKeepsTheQueueBounded
 	s.exec(`UPDATE page_refresh_queue SET status = 'done', updated_at = NOW() - make_interval(secs => ?)
 	        WHERE entity_id = (SELECT id FROM releases WHERE slug = 'finished')`, (retention + time.Hour).Seconds())
 
-	var buf syncBuffer
-	sender := newSender(s.db, settings{}, SecretEnvVar+" is not set",
-		slog.New(slog.NewTextHandler(&buf, nil)))
+	sender := newSender(s.db, settings{}, SecretEnvVar+" is not set", slog.New(slog.DiscardHandler))
 	stats, err := sender.run(context.Background())
 
 	s.NoError(err)
@@ -600,17 +556,16 @@ func (s *SenderSuite) TestNoSecretReachesTheLogs() {
 			s.settle()
 
 			stub := newStubReceiver(s.T(), answer(status, `{}`))
-			var buf syncBuffer
-			logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 			cfg := testSettings(stub.server.URL)
 			cfg.bypass = testBypass
-			sender := newSender(s.db, cfg, "", logger)
 
-			sender.Start(context.Background())
-			sender.runCycle(context.Background())
-			sender.Stop()
+			logs := testlog.Capture(s.T(), func() {
+				sender := newSender(s.db, cfg, "", slog.Default())
+				sender.Start(context.Background())
+				sender.runCycle(context.Background())
+				sender.Stop()
+			})
 
-			logs := buf.String()
 			s.Contains(logs, "page refresh sender started", "the capture saw the sender's logger")
 			s.Contains(logs, "page refresh: run", "the capture saw the run line")
 			s.Contains(logs, "claimed=1")
@@ -622,15 +577,31 @@ func (s *SenderSuite) TestNoSecretReachesTheLogs() {
 }
 
 func (s *SenderSuite) TestTheStandingDownLineNamesTheReasonOnce() {
-	var buf syncBuffer
-	sender := newSender(s.db, settings{}, SecretEnvVar+" is shorter than 32 characters",
-		slog.New(slog.NewTextHandler(&buf, nil)))
-	sender.Start(context.Background())
-	sender.Stop()
+	logs := testlog.Capture(s.T(), func() {
+		sender := newSender(s.db, settings{}, SecretEnvVar+" is shorter than 32 characters", slog.Default())
+		sender.Start(context.Background())
+		sender.Stop()
+	})
 
-	logs := buf.String()
 	s.Equal(1, strings.Count(logs, "page refresh sender standing down"))
 	s.Contains(logs, "PAGE_REFRESH_SECRET is shorter than 32 characters")
+}
+
+// The run line carries the age of the oldest pending fact, here one waiting
+// out its backoff, so it is not claimed.
+func (s *SenderSuite) TestTheRunLineCarriesTheOldestPendingAge() {
+	s.exec(`INSERT INTO page_refresh_queue (entity_type, entity_id, attempts, created_at, updated_at)
+	        VALUES ('release', 1, 1, NOW() - interval '10 minutes', NOW())`)
+	stub, _ := s.okSender()
+
+	logs := testlog.Capture(s.T(), func() {
+		newSender(s.db, testSettings(stub.server.URL), "", slog.Default()).runCycle(context.Background())
+	})
+
+	s.Contains(logs, "page refresh: run complete")
+	s.Contains(logs, "claimed=0")
+	s.Contains(logs, "oldest_pending_age=10m0s")
+	s.Empty(stub.received())
 }
 
 // With the process run store installed, the started loop sends at boot rather
@@ -644,8 +615,7 @@ func (s *SenderSuite) TestTheStartedLoopSendsAtBootAndRecordsItsRun() {
 
 	s.createRelease("boot-record")
 	s.settle()
-	stub := newStubReceiver(s.T(), ok())
-	sender, _ := s.newSender(stub.server.URL)
+	stub, sender := s.okSender()
 
 	completedRuns := func() int64 {
 		var n int64
