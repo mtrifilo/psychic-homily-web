@@ -2,6 +2,9 @@ import { describe, it, expect } from 'vitest'
 import { scrubSecretHeaders } from './sentry-scrub'
 
 const BYPASS_VALUE = 'made-up-bypass-value'
+const SESSION_VALUE = 'made-up-session-token'
+const VERCEL_JWT_VALUE = 'made-up-vercel-jwt'
+const SECRET_VALUES = [BYPASS_VALUE, SESSION_VALUE, VERCEL_JWT_VALUE]
 
 function requestHeaders(): Record<string, string> {
   return {
@@ -10,7 +13,12 @@ function requestHeaders(): Record<string, string> {
     'x-vercel-protection-bypass': BYPASS_VALUE,
     'x-internal-secret': 'made-up-internal-secret',
     authorization: 'Bearer made-up-token',
+    cookie: `auth_token=${SESSION_VALUE}; _vercel_jwt=${VERCEL_JWT_VALUE}; theme=dark`,
   }
+}
+
+function requestCookies(): Record<string, string> {
+  return { auth_token: SESSION_VALUE, _vercel_jwt: VERCEL_JWT_VALUE, theme: 'dark' }
 }
 
 const SCRUBBED_REQUEST_HEADERS = {
@@ -19,16 +27,33 @@ const SCRUBBED_REQUEST_HEADERS = {
   'x-vercel-protection-bypass': '[Filtered]',
   'x-internal-secret': '[Filtered]',
   authorization: '[Filtered]',
+  cookie: '[Filtered]',
 }
 
-// Trimmed from a Node-runtime transaction the SDK built for a GET with these
-// headers: the root span's header attributes sit in contexts.trace.data, and
-// the SDK has already redacted the two names its own fragments match.
+const SCRUBBED_REQUEST_COOKIES = {
+  auth_token: '[Filtered]',
+  _vercel_jwt: '[Filtered]',
+  theme: '[Filtered]',
+}
+
+// The shape of a captured Node-runtime error event: requestDataIntegration's
+// request data, with no span attributes.
+function nodeError() {
+  return {
+    request: { method: 'GET', headers: requestHeaders(), cookies: requestCookies() },
+  }
+}
+
+// Trimmed from a captured Node-runtime transaction for a GET with these
+// headers: the root span's header attributes sit in contexts.trace.data, one
+// per cookie for the cookie header, and the SDK has already redacted the names
+// its own fragments match. A cookie whose name carries no fragment (`theme`)
+// keeps its value there.
 function nodeTransaction() {
   return {
     type: 'transaction' as const,
     transaction: 'GET /api/geo',
-    request: { headers: requestHeaders() },
+    request: { method: 'GET', headers: requestHeaders(), cookies: requestCookies() },
     contexts: {
       trace: {
         op: 'http.server',
@@ -40,6 +65,9 @@ function nodeTransaction() {
           'http.request.header.x_vercel_protection_bypass': BYPASS_VALUE,
           'http.request.header.x_internal_secret': '[Filtered]',
           'http.request.header.authorization': '[Filtered]',
+          'http.request.header.cookie.auth_token': '[Filtered]',
+          'http.request.header.cookie._vercel_jwt': '[Filtered]',
+          'http.request.header.cookie.theme': 'dark',
           'sentry.op': 'http.server',
         } as Record<string, unknown>,
       },
@@ -48,19 +76,21 @@ function nodeTransaction() {
 }
 
 describe('scrubSecretHeaders', () => {
-  it('filters every listed header in an error event', () => {
-    const event = { request: { headers: requestHeaders() } }
+  it('filters every listed header and every cookie value in an error event', () => {
+    const event = scrubSecretHeaders(nodeError())
 
-    expect(scrubSecretHeaders(event).request.headers).toEqual(SCRUBBED_REQUEST_HEADERS)
+    expect(event.request.headers).toEqual(SCRUBBED_REQUEST_HEADERS)
+    expect(event.request.cookies).toEqual(SCRUBBED_REQUEST_COOKIES)
   })
 
-  it('filters every listed header in a transaction event', () => {
-    const event = nodeTransaction()
+  it('filters every listed header and every cookie value in a transaction event', () => {
+    const event = scrubSecretHeaders(nodeTransaction())
 
-    expect(scrubSecretHeaders(event).request.headers).toEqual(SCRUBBED_REQUEST_HEADERS)
+    expect(event.request.headers).toEqual(SCRUBBED_REQUEST_HEADERS)
+    expect(event.request.cookies).toEqual(SCRUBBED_REQUEST_COOKIES)
   })
 
-  it('filters the listed headers among the root span attributes in contexts.trace.data', () => {
+  it('filters the listed headers and every cookie among the root span attributes', () => {
     const event = nodeTransaction()
 
     expect(scrubSecretHeaders(event).contexts.trace.data).toEqual({
@@ -71,8 +101,29 @@ describe('scrubSecretHeaders', () => {
       'http.request.header.x_vercel_protection_bypass': '[Filtered]',
       'http.request.header.x_internal_secret': '[Filtered]',
       'http.request.header.authorization': '[Filtered]',
+      'http.request.header.cookie.auth_token': '[Filtered]',
+      'http.request.header.cookie._vercel_jwt': '[Filtered]',
+      'http.request.header.cookie.theme': '[Filtered]',
       'sentry.op': 'http.server',
     })
+  })
+
+  it('leaves no made-up secret value anywhere in an error or a transaction event', () => {
+    const serialized = [nodeError(), nodeTransaction()].map((event) =>
+      JSON.stringify(scrubSecretHeaders(event))
+    )
+
+    for (const text of serialized) {
+      for (const value of SECRET_VALUES) {
+        expect(text).not.toContain(value)
+      }
+    }
+  })
+
+  it('passes an event with request headers but no request.cookies through', () => {
+    const event = { request: { headers: { 'user-agent': 'curl/8' } } }
+
+    expect(scrubSecretHeaders(event)).toEqual({ request: { headers: { 'user-agent': 'curl/8' } } })
   })
 
   it('filters a differently-cased key in both places', () => {
@@ -129,6 +180,8 @@ describe('scrubSecretHeaders', () => {
     const data = {
       'http.request.header.user_agent': 'curl/8',
       'http.request.header.x_vercel_set_bypass_cookie': 'true',
+      // An unlisted header whose name starts with a listed one.
+      'http.request.header.cookie_consent': 'yes',
       // A listed header's name outside the header-attribute namespace.
       'x_vercel_protection_bypass': 'not-a-header-attribute',
       'http.target': '/api/geo',

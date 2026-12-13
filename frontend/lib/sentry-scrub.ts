@@ -1,18 +1,23 @@
 /**
- * Strip request headers that carry credentials before a server or edge event
- * leaves us. This module imports nothing, so the edge bundle pays only for
- * this function.
+ * Strip credentials carried in request headers and cookies before a server or
+ * edge event leaves us. This module imports nothing, so the edge bundle pays
+ * only for this function.
  *
- * Sentry attaches request headers to server events in two places:
+ * Sentry attaches request data to server events in three places:
  * - `request.headers`, filled by requestDataIntegration, which drops the IP
- *   headers but redacts no credential header.
+ *   headers but keeps every other header, `cookie` included, verbatim.
+ * - `request.cookies`, the same integration's parse of the `cookie` header,
+ *   one entry per cookie, values verbatim.
  * - `contexts.trace.data` of a transaction, where the root span carries each
  *   header as an attribute named `http.request.header.<name>`, the name
- *   lowercased with its dashes written as underscores. The SDK redacts these
- *   by name fragment, which misses some names listed here.
- * A listed header the SDK does not redact is shipped verbatim and retained,
- * readable by anyone with project access. Both places are scrubbed from the
- * one list of header names below.
+ *   lowercased with its dashes written as underscores, and the cookie header
+ *   as one `http.request.header.cookie.<cookie name>` attribute per cookie.
+ *   The SDK redacts these by name fragment, which misses some names listed
+ *   here and any cookie whose name carries no such fragment.
+ * Whatever the SDK leaves is shipped verbatim and retained, readable by anyone
+ * with project access. All three are scrubbed here: the listed headers and
+ * their attributes from the one list below, and every cookie value whatever
+ * its name, since no list of cookie names keeps up with new cookies.
  *
  * `x-internal-secret` carries INTERNAL_API_SECRET or PAGE_REFRESH_SECRET to
  * /api/internal/revalidate; INTERNAL_API_SECRET is also the Go backend's
@@ -26,40 +31,65 @@
  * backend's page refresh sender (from PAGE_REFRESH_VERCEL_BYPASS) on every
  * revalidate request, and stage-check tooling (from VERCEL_PROTECTION_BYPASS).
  *
+ * `cookie` carries the session token (`auth_token`) of every signed-in
+ * visitor, and on a protected deployment the cookie Vercel sets in exchange
+ * for the bypass secret.
+ *
  * Names are compared with case ignored and dashes and underscores treated as
  * the same character, so neither a differently-cased key nor an attribute
  * spelled with the header's own dashes can slip past.
  */
 export function scrubSecretHeaders<T extends ScrubbableEvent>(event: T): T {
-  filterKeys(event.request?.headers, SECRET_HEADER_KEYS)
-  filterKeys(event.contexts?.trace?.data, SECRET_HEADER_ATTRIBUTES)
+  const request = event.request
+  if (request) {
+    filterKeys(request.headers, isSecretHeader)
+    filterKeys(request.cookies, () => true)
+  }
+  filterKeys(event.contexts?.trace?.data, isSecretHeaderAttribute)
   return event
 }
 
 interface ScrubbableEvent {
-  request?: { headers?: Record<string, string> }
+  request?: { headers?: Record<string, string>; cookies?: Record<string, string> }
   contexts?: { trace?: { data?: Record<string, unknown> } }
 }
 
 const FILTERED = '[Filtered]'
 
-const SECRET_HEADERS = ['x-internal-secret', 'authorization', 'x-vercel-protection-bypass']
-
-const SECRET_HEADER_KEYS = new Set(SECRET_HEADERS.map(normalizeKey))
-
-const SECRET_HEADER_ATTRIBUTES = new Set(
-  SECRET_HEADERS.map((name) => normalizeKey(`http.request.header.${name}`))
+const SECRET_HEADERS = new Set(
+  ['x-internal-secret', 'authorization', 'x-vercel-protection-bypass', 'cookie'].map(normalizeKey)
 )
+
+const HEADER_ATTRIBUTE_PREFIX = 'http.request.header.'
 
 function normalizeKey(key: string): string {
   return key.toLowerCase().replace(/-/g, '_')
 }
 
-function filterKeys(record: Record<string, unknown> | undefined, secretKeys: Set<string>): void {
+function isSecretHeader(name: string): boolean {
+  return SECRET_HEADERS.has(normalizeKey(name))
+}
+
+/**
+ * True for `http.request.header.<listed name>` and for its sub-keys, such as
+ * the per-cookie `http.request.header.cookie.<cookie name>`.
+ */
+function isSecretHeaderAttribute(key: string): boolean {
+  const normalized = normalizeKey(key)
+  if (!normalized.startsWith(HEADER_ATTRIBUTE_PREFIX)) return false
+
+  const headerName = normalized.slice(HEADER_ATTRIBUTE_PREFIX.length).split('.')[0]
+  return SECRET_HEADERS.has(headerName)
+}
+
+function filterKeys(
+  record: Record<string, unknown> | undefined,
+  isSecret: (key: string) => boolean
+): void {
   if (!record) return
 
   for (const key of Object.keys(record)) {
-    if (secretKeys.has(normalizeKey(key))) {
+    if (isSecret(key)) {
       record[key] = FILTERED
     }
   }
