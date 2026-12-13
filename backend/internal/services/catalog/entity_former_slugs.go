@@ -8,13 +8,14 @@ import (
 	catalogm "psychic-homily-backend/internal/models/catalog"
 )
 
-// entity_former_slugs maps a slug a show, venue or artist no longer answers at
-// to the entity that now stands for it. The table's triggers record a slug
-// change and drop a slug a live row takes; the merges in this package record
-// the loser's slug against the winner; the shared entity-ref inventory moves a
-// merged loser's rows to the winner and drops a deleted entity's rows. So a
-// row always names an entity id, never a slug, and the slug served for it is
-// the entity's live one: every former slug is one redirect from its page.
+// entity_former_slugs maps a slug an entity of a family in formerSlugFamilies
+// no longer answers at to the entity that now stands for it. The table's
+// triggers record a slug change and drop a slug a live row takes; the merges in
+// this package record the loser's slug against the winner; the shared
+// entity-ref inventory moves a merged loser's rows to the winner and drops a
+// deleted entity's rows. So a row always names an entity id, never a slug, and
+// the slug served for it is the entity's live one: every former slug is one
+// redirect from its page.
 
 // formerSlugFamily is one entity family entity_former_slugs records.
 type formerSlugFamily struct {
@@ -23,28 +24,36 @@ type formerSlugFamily struct {
 	table string
 	// servedWhere, when set, is the predicate a row of table must meet for
 	// its page to be served to the public, with servedArg bound to it. The
-	// existence probe (Exists) and the former slug lookup both read it from
-	// here. It names its columns unqualified, so it may name only columns
-	// entity_former_slugs does not have (never created_at or entity_id).
+	// former slug lookup reads it from here for every family; the existence
+	// probe (Exists) reads it from here for shows. It names its columns
+	// unqualified, so it may name only columns entity_former_slugs does not
+	// have (never created_at or entity_id).
 	servedWhere string
 	servedArg   any
 }
 
 // formerSlugFamilies is every entity type entity_former_slugs holds. The
-// table's CHECK constraint and its triggers name the same three values
+// table's CHECK constraint and its triggers name the same values
 // (TestFamiliesMatchTheSchema).
 var formerSlugFamilies = map[polymorphicEntityType]formerSlugFamily{
-	entityTypeShow:   {table: "shows", servedWhere: "status = ?", servedArg: catalogm.ShowStatusApproved},
-	entityTypeVenue:  {table: "venues"},
-	entityTypeArtist: {table: "artists"},
+	entityTypeShow:     {table: "shows", servedWhere: "status = ?", servedArg: catalogm.ShowStatusApproved},
+	entityTypeVenue:    {table: "venues"},
+	entityTypeArtist:   {table: "artists"},
+	entityTypeRelease:  {table: "releases"},
+	entityTypeLabel:    {table: "labels"},
+	entityTypeFestival: {table: "festivals"},
 }
 
 // formerSlugEntityByPrefix maps the existence probe's {entity_type} path value
-// to the family it names.
+// to the family it names. It is a literal so TestFamiliesMatchTheSchema can
+// hold it to formerSlugFamilies.
 var formerSlugEntityByPrefix = map[string]polymorphicEntityType{
-	"shows":   entityTypeShow,
-	"venues":  entityTypeVenue,
-	"artists": entityTypeArtist,
+	"shows":     entityTypeShow,
+	"venues":    entityTypeVenue,
+	"artists":   entityTypeArtist,
+	"releases":  entityTypeRelease,
+	"labels":    entityTypeLabel,
+	"festivals": entityTypeFestival,
 }
 
 // upsertFormerSlugTail ends every write of an entity_former_slugs row from Go:
@@ -114,13 +123,18 @@ func (s *VenueService) VenueForFormerSlug(slug string) (venueID uint, currentSlu
 
 // recordMergedAwaySlug points the losing entity's slug at the winner. It runs
 // inside the merge's transaction, before the loser is deleted. A loser with no
-// slug records nothing. Every merge of these families calls it: MergeVenues,
-// MergeArtists and MergeDuplicateShow; the venue merge's set-based duplicate
-// show delete records through moveDuplicateShowSlugs instead.
+// slug records nothing. Every merge of a family that keeps former slugs calls
+// it: MergeVenues, MergeArtists and MergeDuplicateShow; the venue merge's
+// set-based duplicate show delete records through moveDuplicateShowSlugs
+// instead. It refuses a family that is not mergeable(), which has no merge to
+// call it.
 func recordMergedAwaySlug(tx *gorm.DB, entity polymorphicEntityType, winnerID, loserID uint) error {
 	family, ok := formerSlugFamilies[entity]
 	if !ok {
 		return fmt.Errorf("record merged slug: %q keeps no former slugs", string(entity))
+	}
+	if !entity.mergeable() {
+		return fmt.Errorf("record merged slug: %q has no merge path", string(entity))
 	}
 	if winnerID == 0 || loserID == 0 || winnerID == loserID {
 		return fmt.Errorf("record merged slug: winner and loser must be two distinct %ss (got %d, %d)",

@@ -23,11 +23,11 @@ const (
 	truncationMarker = "…[truncated]"
 )
 
-// secretKeyPattern matches a known-secret key NAME. The first alternation group —
-// [\w-]*(?:token|secret|password|passwd) — carries a leading [\w-]* segment so
+// secretKeyPattern matches a known-secret key NAME. The first alternation group,
+// [\w-]*(?:token|secret|password|passwd|bypass), carries a leading [\w-]* segment so
 // COMPOUND keys match too: auth_token (this app's own session-cookie name),
 // session_token, csrf_token, access_token, refresh_token, client_secret,
-// new_password. That prefix is needed because a bare \btoken\b boundary does NOT
+// new_password, x-vercel-protection-bypass. That prefix is needed because a bare \btoken\b boundary does NOT
 // fall inside auth_token ('_' is a word char, so there's no boundary before
 // "token"). "code" is deliberately absent (too collidey with "error code: 500").
 // Keys are \b-anchored so a substring won't trigger.
@@ -36,7 +36,7 @@ const (
 // group (so the leading [\w-]* catches the prefix); a name only ever seen bare
 // goes in the second, fixed group (api_key, authorization, …). Don't add a
 // collidey common word (see "code").
-const secretKeyPattern = `\b(?:[\w-]*(?:token|secret|password|passwd)|api[_-]?key|apikey|authorization|signature|sig|cookie|session|csrf|jwt)\b`
+const secretKeyPattern = `\b(?:[\w-]*(?:token|secret|password|passwd|bypass)|api[_-]?key|apikey|authorization|signature|sig|cookie|session|csrf|jwt)\b`
 
 var (
 	// scheme://user:pass@host → strip URL userinfo (DB/service connection-string
@@ -194,7 +194,7 @@ func capRunes(s string, limit int) string {
 // empty and filters its own sensitive-header allowlist (Authorization, Cookie,
 // X-Api-Key, …) BEFORE BeforeSend runs. The loop still earns its place for (a) a
 // future SendDefaultPII:true and (b) header names sentry doesn't cover
-// (x-auth-token, the fuzzy *token*/*secret*/*password*/*apikey* matches). Don't
+// (x-auth-token, the fuzzy *token*/*secret*/*password*/*apikey*/*bypass* matches). Don't
 // "simplify" the SendDefaultPII:false setting away — it's what keeps Cookies and
 // those headers empty in the first place. URL query rides the same request and is
 // stripped too.
@@ -225,5 +225,6 @@ func isSensitiveHeader(key string) bool {
 		return true
 	}
 	return strings.Contains(k, "token") || strings.Contains(k, "secret") ||
-		strings.Contains(k, "password") || strings.Contains(k, "apikey")
+		strings.Contains(k, "password") || strings.Contains(k, "apikey") ||
+		strings.Contains(k, "bypass")
 }

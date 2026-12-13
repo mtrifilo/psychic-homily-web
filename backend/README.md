@@ -703,6 +703,9 @@ NODE_ENV=production docker compose up
 | `SITEMAP_OMIT_UNLINKED_RELEASES` | unset (off)       | `1` only: the releases sitemap omits releases with no `release_external_links` row. |
 | `SITEMAP_OMIT_IDLE_ARTISTS`      | unset (off)       | `1` only: the artists sitemap omits artists with no `show_artists` row and no `artist_releases` row. |
 | `INDEXNOW_KEY`         | unset (pinger off)          | IndexNow key, 8 to 128 letters, digits or dashes, the same value on this service and on the Vercel frontend (which serves it at `/<key>.txt`). When set and well formed, the `indexnow_pings` loop posts URLs whose sitemap lastmod moved since the last successful run (show, artist, venue and release families) to api.indexnow.org; the first run after enabling only records that mark and submits nothing, and a failed run leaves the mark in place so the next run retries. A set but malformed key (or a `FRONTEND_URL` that is not an http(s) origin) leaves the loop off and logs `indexnow pinger disabled: <reason>` once at startup; a running loop logs `indexnow pinger started`. Set it in production only (no code enforces this): on stage every run is rejected with a 4xx because engines cannot fetch the key file through Vercel protection. Rotate both sides together and redeploy the frontend; until both serve the new key every run is rejected and the backlog waits behind the frozen mark. Public by design, so not a secret, but keep it out of the repo. Families, interval and endpoint are the constants in `internal/services/indexnow/` (`familyPaths`, `defaultInterval`, `submitEndpoint`). |
+| `PAGE_REFRESH_TARGET_URL` | unset (sender stands down) | Frontend origin the `page_refresh` loop posts to, at `<origin>/api/internal/revalidate`. Must be a bare origin, `https://host[:port]` (http only for a loopback host), with no path, query, fragment or user info. **Production must use the apex origin, `https://psychichomily.com`**: `www` answers every request with a 308 to the apex, and the sender refuses to follow redirects (a followed redirect would carry the secret to whatever host it names), so a `www` target fails every request. See "Page refresh sender" below. |
+| `PAGE_REFRESH_SECRET`  | unset (sender stands down)  | Sent as `x-internal-secret`. Must equal the frontend's `PAGE_REFRESH_SECRET` (Vercel), be at least 32 characters and contain only visible ASCII (`openssl rand -hex 32`). It authorizes the revalidate endpoint only; it is not `INTERNAL_API_SECRET`. Never logged. |
+| `PAGE_REFRESH_VERCEL_BYPASS` | unset (header not sent) | Optional. When set, sent as `x-vercel-protection-bypass` so the request passes Vercel's deployment protection; for stage only, never set on production. Visible ASCII only. Never logged. |
 
 `SERVER_READ_SECRET` pairs this service with the frontend's server-side
 environment (Vercel, never a `NEXT_PUBLIC_` variable), generated with
@@ -728,6 +731,39 @@ only in their own promote so the effect can be attributed. The startup line
 prerendered at build and served through Next's Data Cache with its own
 revalidate window, so the published file lags a flag change until that
 window passes.
+
+#### Page refresh sender
+
+The `page_refresh` loop drains `page_refresh_queue`, whose database triggers
+record "this release, artist or label changed" facts, and posts them to the
+frontend's `POST /api/internal/revalidate`. It runs every 30 seconds and claims
+facts at least 15 seconds old, so a committed write reaches the frontend in
+under a minute. Its first run is at process start. It keeps a
+`background_service_runs` row so the overdue check reports it if it stops
+running. That check does not see a sender that stands down: standing down is a
+running state, shown only by the startup warning and by `standing_down=true` on
+each run line. One cost of that
+row is that while an old and a new instance overlap during a deploy, a run the
+row says is not yet due, or one the other instance has already claimed, waits
+5 minutes before it tries again, so writes made around a deploy can take that
+long. Each request carries at most 100 entries; a 3xx, 4xx, 5xx or no
+answer within 10 seconds returns the facts for a retry 5 and then 10 minutes
+later, and after the row's last attempt (3 by default) the fact is `failed`
+with the status in `last_error`.
+
+With `PAGE_REFRESH_TARGET_URL` or `PAGE_REFRESH_SECRET` unset or unusable the
+loop stands down: it logs `page refresh sender standing down` once at startup
+with the reason (variable names, never values), sends nothing, and still keeps
+the table bounded. In every running state, pending facts older than 168 hours
+are finished unsent and done or failed facts are deleted 168 hours after they
+finished. `DISABLE_PAGE_REFRESH=1` stops all of it, pruning included. Each run
+writes one line with claimed, sent, skipped, failed, expired and the age of the
+oldest pending fact: `page refresh: run failed` at error level when a request
+or the claim failed, otherwise `page refresh: run complete`, at info level
+whenever any fact is pending or the run changed a row, and at debug level only
+for a run over an empty queue that changed nothing. Facts that fail their last
+attempt are also named in one `facts failed after their last attempt` warning.
+Settings are read once at process start.
 
 ### Background Service Env Flags
 
@@ -756,6 +792,7 @@ no nondeterministic DB state changes from ambient background jobs. A new
 | `DISABLE_VENUE_SHOW_ALERTS`       | Coalesced venue new-show alerts (PSY-1895), BOTH accrual and the flush poller |
 | `DISABLE_ARTIST_RELEASE_ALERTS`   | Weekly new-release roundups for followed artists, BOTH accrual in the release create funnel and the flush poller |
 | `DISABLE_INDEXNOW_PINGS`          | IndexNow change pings. The loop is also off whenever `INDEXNOW_KEY` is unset or malformed. Watched by the sweep health check, so turning it off after it has run needs the retirement step under Overdue-sweep alerting |
+| `DISABLE_PAGE_REFRESH`            | The `page_refresh` loop entirely: no sends, no expiry, no pruning of `page_refresh_queue`. The triggers keep recording facts while it is set, so the table grows until it is cleared. Watched by the sweep health check, so turning it off after it has run needs the retirement step under Overdue-sweep alerting |
 
 `DISABLE_SHOW_NOTIFY_OUTBOX` gates the ENQUEUE as well as the drain, so setting it
 stops rows being written rather than letting a backlog build for a burst on
@@ -885,8 +922,10 @@ Operational notes:
 - Loops with a sub-hour interval (`enrichment_worker` 30s, `image_enrich_outbox`
   60s, `radio_slot_fetch` 10m, `reminder` 30m) deliberately write no rows — their
   first cycle already fits inside any plausible uptime, so persistence would be
-  pure overhead. **This list is also the coverage map for overdue alerting
-  below: a loop with no row cannot be reported as stopped.** Lowering a monitored
+  pure overhead. Two sub-hour loops opt in with an explicit store and do write
+  rows: `indexnow_pings` (10m) and `page_refresh` (30s). **The hour-or-more
+  loops plus these opt-ins are the coverage map for overdue alerting below: a
+  loop with no row cannot be reported as stopped.** Lowering a monitored
   sweep's interval below one hour therefore removes its alerting — the loop
   retires its own row on the next boot, so it goes quiet rather than paging
   against its stale cadence.

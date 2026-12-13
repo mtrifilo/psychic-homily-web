@@ -97,6 +97,15 @@ func TestFormerSlugProbesCostNothingOnALiveSlug(t *testing.T) {
 	if err := td.DB.Create(&catalogm.ShowVenue{ShowID: pastShow.ID, VenueID: venue.ID}).Error; err != nil {
 		t.Fatalf("seed show_venue: %v", err)
 	}
+	releaseOld, releaseNew := names("release")
+	seed("releases", releaseOld, releaseNew, &catalogm.Release{Title: "Probe Record", Slug: &releaseOld})
+	labelOld, labelNew := names("label")
+	seed("labels", labelOld, labelNew, &catalogm.Label{Name: "Probe Label", Slug: &labelOld})
+	festivalOld, festivalNew := names("festival")
+	seed("festivals", festivalOld, festivalNew, &catalogm.Festival{
+		Name: "Probe Fest", Slug: festivalOld, SeriesSlug: festivalOld,
+		EditionYear: 2027, StartDate: "2027-06-04", EndDate: "2027-06-06",
+	})
 
 	var mu sync.Mutex
 	var statements []string
@@ -110,6 +119,9 @@ func TestFormerSlugProbesCostNothingOnALiveSlug(t *testing.T) {
 		{"shows", showNew, showOld},
 		{"venues", venueNew, venueOld},
 		{"artists", artistNew, artistOld},
+		{"releases", releaseNew, releaseOld},
+		{"labels", labelNew, labelOld},
+		{"festivals", festivalNew, festivalOld},
 	} {
 		w, stmts := probeStatements(t, router, rec, "/entities/"+tc.prefix+"/"+tc.live+"/exists")
 		if w.Code != http.StatusOK || len(w.Header().Values("Canonical-Slug")) != 0 {

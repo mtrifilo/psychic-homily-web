@@ -255,10 +255,10 @@ func dueSlack(interval time.Duration) time.Duration {
 	return slack
 }
 
-// minDueSlack is a floor for very short intervals. Production loops that persist
-// state run every ten minutes or longer, where 5% is at least 30 seconds, so
-// this floor only ever applies at test scale, which is exactly why it must be
-// small enough to leave the due gate live there too.
+// minDueSlack is a floor for very short intervals. The shortest production loop
+// that persists state runs every 30 seconds, where 5% is 1.5 seconds, so this
+// floor only ever applies at test scale, which is exactly why it must be small
+// enough to leave the due gate live there too.
 const minDueSlack = 10 * time.Millisecond
 
 // Register implements RunStore.
