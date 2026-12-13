@@ -376,11 +376,15 @@ func (s *EntityFormerSlugsSuite) TestShowFormerSlugResolvesOnlyToAnApprovedShow(
 // An id segment is never a former slug, so it costs no lookup and names
 // nothing, and a family that keeps no former slugs answers without a query.
 func (s *EntityFormerSlugsSuite) TestIDSegmentsAndOtherFamiliesNameNothing() {
-	venue := s.createVenue(s.slug("room"))
-	current, err := s.probe.CurrentSlugForFormerSlug("venues", fmt.Sprintf("%d", venue.ID))
-	s.Require().NoError(err)
-	s.Empty(current)
-	current, err = s.probe.CurrentSlugForFormerSlug("tags", "anything")
+	for _, f := range s.families() {
+		s.Run(f.prefix, func() {
+			id := f.create(s.slug("live"))
+			current, err := s.probe.CurrentSlugForFormerSlug(f.prefix, fmt.Sprintf("%d", id))
+			s.Require().NoError(err)
+			s.Empty(current)
+		})
+	}
+	current, err := s.probe.CurrentSlugForFormerSlug("tags", "anything")
 	s.Require().NoError(err)
 	s.Empty(current)
 }
@@ -488,17 +492,28 @@ func (s *EntityFormerSlugsSuite) TestMergeVenuesInSamePlaceRecordsTheLoser() {
 // A former slug whose entity has no usable live slug names nothing, so its
 // URL answers 404 rather than a redirect to an address that cannot serve.
 func (s *EntityFormerSlugsSuite) TestAFormerSlugOfAnEntityWithoutALiveSlugNamesNothing() {
-	a, b := s.slug("a"), s.slug("b")
-	venue := s.createVenue(a)
-	s.setSlug("venues", venue.ID, b)
-	s.setSlug("venues", venue.ID, nil)
-	s.Require().Equal(venue.ID, s.formerRow("venue", a))
-	_, current := s.served("venues", a)
-	s.Empty(current, "a venue with no slug")
+	for _, f := range s.families() {
+		s.Run(f.prefix, func() {
+			a, b := s.slug("a"), s.slug("b")
+			id := f.create(a)
+			s.setSlug(f.table, id, b)
+			s.Require().Equal(id, s.formerRow(entityTypeOfPrefix[f.prefix], a))
 
-	s.setSlug("venues", venue.ID, "12345")
-	_, current = s.served("venues", a)
-	s.Empty(current, "a live slug of digits alone reads as an id")
+			s.setSlug(f.table, id, "")
+			_, current := s.served(f.prefix, a)
+			s.Empty(current, "an entity with an empty slug")
+
+			if !f.slugNotNull {
+				s.setSlug(f.table, id, nil)
+				_, current = s.served(f.prefix, a)
+				s.Empty(current, "an entity with no slug")
+			}
+
+			s.setSlug(f.table, id, "12345")
+			_, current = s.served(f.prefix, a)
+			s.Empty(current, "a live slug of digits alone reads as an id")
+		})
+	}
 }
 
 // A preview rolls back, and its former-slug writes with it.
@@ -582,8 +597,8 @@ func (s *EntityFormerSlugsSuite) TestVenueMergeChainsStayOneHop() {
 	}
 }
 
-// The one product rename that changes a slug: UpdateArtist regenerates it
-// from the new name, and the old URL now redirects.
+// UpdateArtist regenerates the slug from the new name, and the old URL
+// redirects to the new one.
 func (s *EntityFormerSlugsSuite) TestUpdateArtistRenameRedirects() {
 	artist := s.createArtist(s.slug("before-rename"))
 	name := "Renamed " + s.slug("band")
@@ -616,7 +631,7 @@ func (s *EntityFormerSlugsSuite) TestUpdateArtistKeepSlugRecordsNothing() {
 }
 
 // The release, label and festival updates regenerate the slug from the new
-// title or name, and the old URL now redirects.
+// title or name, and the old URL redirects to the new one.
 func (s *EntityFormerSlugsSuite) TestReleaseLabelAndFestivalRetitlesRedirect() {
 	for _, tc := range []struct {
 		prefix  string

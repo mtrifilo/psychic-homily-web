@@ -148,7 +148,7 @@ describe('proxy: former entity slugs', () => {
   })
 
   // A family whose probe keeps no former slugs sends no header, so its slug
-  // renders and is remembered exactly as before.
+  // renders and is remembered as requested.
   it('renders and remembers a /tags slug the probe names no slug for', async () => {
     const fetchMock = mockProbe({ status: 200 })
 
