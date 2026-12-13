@@ -13,7 +13,7 @@ import type { Redactor } from './redact'
 import { Refusal } from './refusal'
 import { GOTO_SETTLE_MS, Pacer, runSequence, takeScreenshot, withDeadline, type SequenceState, type StepResult } from './runner'
 import { waitForSession } from './sessionSignal'
-import { localSignInLink, stageSignInLink, type Minter, type SignedInRole } from './signin'
+import { localSignInLink, ROLE_ACCOUNTS, stageSignInLink, type Minter, type SignedInRole } from './signin'
 import type { Role, Step } from './steps'
 import { isProductionHost, PRODUCTION_DOMAIN, STAGE_HOSTS, type Target } from './targets'
 
@@ -185,12 +185,30 @@ async function bootstrap(browser: Browser, role: Role, opts: SessionOptions, sig
   }
 }
 
+/** What the profile read returns: its status and the two flags a role fixes. */
+export interface ProfileFlags {
+  status: number
+  admin: boolean | null
+  emailVerified: boolean | null
+}
+
 /** Why the profile read does not prove role, or null when it does. */
-export function roleProblem(role: SignedInRole, profile: { status: number; admin: boolean | null }): string | null {
+export function roleProblem(role: SignedInRole, profile: ProfileFlags): string | null {
   if (profile.status !== 200 || profile.admin === null) {
     return `signed in as ${role}, but the profile read answered ${profile.status} without an admin flag`
   }
-  if (profile.admin !== (role === 'admin')) return `the ${role} account has is_admin=${profile.admin}; refusing to run as the wrong role`
+  const want = ROLE_ACCOUNTS[role]
+  if (profile.admin !== want.admin) return `the ${role} account has is_admin=${profile.admin}; refusing to run as the wrong role`
+  if (profile.emailVerified === null) {
+    return `signed in as ${role}, but the profile read answered without an email_verified flag`
+  }
+  if (profile.emailVerified !== want.emailVerified) {
+    const restore =
+      role === 'unverified'
+        ? '; restore it from backend/ with `go run ./cmd/stage-sign-in-link create --role unverified --confirm`'
+        : ''
+    return `the ${role} account has email_verified=${profile.emailVerified}, but the role requires email_verified=${want.emailVerified}; refusing to run${restore}`
+  }
   return null
 }
 
@@ -216,16 +234,22 @@ async function signIn(context: BrowserContext, role: SignedInRole, opts: Session
     const unsettled = await waitForSession(page, role)
     if (unsettled) throw new Refusal(`signed in as ${role}, but ${unsettled}`)
     // The profile is read the way the app reads it, from the page, and only
-    // its status and admin flag leave the page: the body carries the address.
+    // its status and two flags leave the page: the body carries the address.
     const profile = await withDeadline(
       page.evaluate(async api => {
         const response = await fetch(`${api}/auth/profile`, { credentials: 'include' })
         let admin: unknown
+        let emailVerified: unknown
         try {
           const body = await response.json()
           admin = body?.user?.is_admin ?? body?.is_admin
+          emailVerified = body?.user?.email_verified ?? body?.email_verified
         } catch {}
-        return { status: response.status, admin: typeof admin === 'boolean' ? admin : null }
+        return {
+          status: response.status,
+          admin: typeof admin === 'boolean' ? admin : null,
+          emailVerified: typeof emailVerified === 'boolean' ? emailVerified : null,
+        }
       }, target.apiBase),
       20_000,
       'reading the profile'

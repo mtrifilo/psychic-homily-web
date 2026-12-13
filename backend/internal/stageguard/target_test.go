@@ -168,6 +168,43 @@ func TestResolve_RefusalCarriesSecretsToScrub(t *testing.T) {
 	assert.NotContains(t, Scrub("dial "+prodTestDBURL+" key "+testSigningKey, s.Secrets()), testSigningKey)
 }
 
+// Stage's backend derives its own API origin from its frontend; the constant
+// commands call must be that origin.
+func TestStageAPIOrigin_IsWhatStageResolves(t *testing.T) {
+	assert.Equal(t, StageAPIOrigin, config.ResolveBackendOrigin(StageFrontendURL, "", ""))
+	backend, database := stageVariables()
+	s, err := Resolve(fakeVariables(backend, database))
+	require.NoError(t, err)
+	assert.Equal(t, StageAPIOrigin, s.APIOrigin())
+
+	backend[config.EnvBackendPublicURL] = "https://api.psychichomily.com"
+	s, err = Resolve(fakeVariables(backend, database))
+	require.NoError(t, err)
+	assert.NotEqual(t, StageAPIOrigin, s.APIOrigin(), "an override is what the backend says, and a command compares it")
+}
+
+func TestCheckAPIOrigin(t *testing.T) {
+	assert.NoError(t, CheckAPIOrigin(StageAPIOrigin))
+	assert.NoError(t, CheckAPIOrigin("http://127.0.0.1:43210"), "a test's loopback server")
+	for _, origin := range []string{
+		"https://api.psychichomily.com",
+		"https://API.psychichomily.com.",
+		"https://psychichomily.com",
+		"https://www.psychichomily.com",
+		"https://stage.psychichomily.com",
+		"http://stage.api.psychichomily.com",
+		"https://stage.api.psychichomily.com:8443",
+		"https://stage.api.psychichomily.com/x",
+		"https://stage.api.psychichomily.com?x=1",
+		"https://user:pw@stage.api.psychichomily.com",
+		"ftp://stage.api.psychichomily.com",
+		"stage.api.psychichomily.com",
+		"",
+	} {
+		assert.Error(t, CheckAPIOrigin(origin), origin)
+	}
+}
+
 func TestResolve_StopsOnRailwayError(t *testing.T) {
 	failing := func(string) (map[string]string, error) { return nil, errors.New("railway is down") }
 	_, err := Resolve(failing)

@@ -1,8 +1,7 @@
 // Package stageguard is the one place that decides whether a command is
-// pointed at stage and whether an account is one of the two stage test
-// accounts. Every command that reads or writes stage on an agent's behalf
-// resolves its target and its accounts here, so the rules cannot drift
-// between commands.
+// pointed at stage and whether an account is one of the stage test accounts.
+// Every command that reads or writes stage on an agent's behalf resolves its
+// target and its accounts here, so the rules cannot drift between commands.
 package stageguard
 
 import (
@@ -40,6 +39,15 @@ const (
 	// refused on any port: a Railway proxy host is shared, and refusing too
 	// much fails closed.
 	productionDatabaseHost = "shuttle.proxy.rlwy.net"
+
+	// StageAPIOrigin is stage's public API, the only API a command calls.
+	// Stage's backend derives the same origin from StageFrontendURL
+	// (config.ResolveBackendOrigin), which a test asserts.
+	StageAPIOrigin = "https://stage.api.psychichomily.com"
+
+	// productionDomain is production's registered domain. An API host is
+	// refused when it is this domain or under it, except stage's own hosts.
+	productionDomain = "psychichomily.com"
 )
 
 // Railway service names in the stage environment. Service names differ
@@ -139,6 +147,29 @@ func checkNotProduction(databaseURL string) error {
 	return nil
 }
 
+// CheckAPIOrigin refuses an API origin a command must not call: anything but
+// a bare http(s) origin, and any host on production's domain other than
+// stage's API. A command calls StageAPIOrigin; tests pass a loopback server.
+func CheckAPIOrigin(origin string) error {
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" ||
+		u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return errors.New("refusing: the API origin is not a bare http(s) origin")
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	stageHost := strings.TrimPrefix(StageAPIOrigin, "https://")
+	if host == stageHost {
+		if origin != StageAPIOrigin {
+			return fmt.Errorf("refusing: stage's API is reached only at %s", StageAPIOrigin)
+		}
+		return nil
+	}
+	if host == productionDomain || strings.HasSuffix(host, "."+productionDomain) {
+		return fmt.Errorf("refusing: API host %s is not stage's", host)
+	}
+	return nil
+}
+
 // dialTarget is the one host and port the driver will dial for a database
 // URL, read with the driver's own parser. The URL's authority is not enough:
 // pgx honours a host in the query string over it, and a comma-separated host
@@ -196,6 +227,12 @@ type Stage struct {
 // SigningKey is the stage backend's token signing key.
 func (s Stage) SigningKey() string {
 	return s.backend[config.EnvJWTSecretKey]
+}
+
+// APIOrigin is the public API origin stage's backend resolves for itself,
+// from the same variables it reads (config.ResolveBackendOrigin).
+func (s Stage) APIOrigin() string {
+	return config.ResolveBackendOrigin(s.Target.FrontendURL, s.backend[config.EnvBackendPublicURL], "")
 }
 
 // Resolve reads both services' variables and checks the target they describe.

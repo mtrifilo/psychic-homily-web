@@ -3,6 +3,8 @@ package stageguard
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"gorm.io/gorm"
@@ -10,17 +12,28 @@ import (
 	authm "psychic-homily-backend/internal/models/auth"
 )
 
-// The two roles, each naming exactly one stage test account.
+// The roles, each naming exactly one stage test account.
 const (
-	RoleUser  = "user"
-	RoleAdmin = "admin"
+	RoleUser       = "user"
+	RoleAdmin      = "admin"
+	RoleUser2      = "user2"
+	RoleUnverified = "unverified"
 )
 
 // TestAccount is one entry of the allowlist: the plus-tag that ends the
-// account's local part, and whether the account is an admin.
+// account's local part and the state the account must be in.
 type TestAccount struct {
 	Tag   string
 	Admin bool
+	// Verified is the email_verified value the role requires. The unverified
+	// role exists to show what a person with an unverified address sees, so
+	// for it a verified address is as wrong as an unverified one is for the
+	// others.
+	Verified bool
+	// Creatable roles may be registered, and restored to their required
+	// state, by a command. The others were made by hand, and no command sets
+	// the admin flag.
+	Creatable bool
 }
 
 // anchorRole names the account every other test account is pinned to. Stage
@@ -31,11 +44,20 @@ type TestAccount struct {
 // tag. No address is written in this code.
 const anchorRole = RoleAdmin
 
-// testAccounts is the whole allowlist. A role names exactly one stage test
-// account, recognised by the plus-tag that ends its local part.
+// testAccounts is the whole allowlist and the one table of per-role rules. A
+// role names exactly one stage test account, recognised by the plus-tag that
+// ends its local part. No tag may be a suffix of another, so an address
+// carries at most one role's tag.
 var testAccounts = map[string]TestAccount{
-	RoleUser:   {Tag: "+psy-stage-user", Admin: false},
-	anchorRole: {Tag: "+psy-stage-admin", Admin: true},
+	RoleUser:       {Tag: "+psy-stage-user", Admin: false, Verified: true},
+	anchorRole:     {Tag: "+psy-stage-admin", Admin: true, Verified: true},
+	RoleUser2:      {Tag: "+psy-stage-user2", Admin: false, Verified: true, Creatable: true},
+	RoleUnverified: {Tag: "+psy-stage-unverified", Admin: false, Verified: false, Creatable: true},
+}
+
+// Roles returns every allowed role, sorted.
+func Roles() []string {
+	return slices.Sorted(maps.Keys(testAccounts))
 }
 
 // AccountFor returns the allowlist entry for role, or an error naming the
@@ -43,9 +65,15 @@ var testAccounts = map[string]TestAccount{
 func AccountFor(role string) (TestAccount, error) {
 	acct, ok := testAccounts[role]
 	if !ok {
-		return TestAccount{}, fmt.Errorf("role %q is not allowed: use user or admin", role)
+		return TestAccount{}, fmt.Errorf("role %q is not allowed: use one of %s", role, strings.Join(Roles(), ", "))
 	}
 	return acct, nil
+}
+
+// RestoreCommand is the command that puts a creatable role's account back
+// into the state the role requires.
+func RestoreCommand(role string) string {
+	return "go run ./cmd/stage-sign-in-link create --role " + role + " --confirm"
 }
 
 // splitTagged splits a lower-cased address whose local part ends with tag into
@@ -82,18 +110,17 @@ func addressFor(role string, anchor *authm.User) (string, error) {
 	return base + acct.Tag + "@" + domain, nil
 }
 
-// checkAccount is the one rule that decides whether account is role's stage
-// test account, given anchor, the admin test account. Every condition must
-// hold:
+// checkIdentity decides whether account is role's stage test account, given
+// anchor, the admin test account. Every condition must hold:
 //   - role is on the allowlist;
 //   - anchor carries the admin tag and the admin flag;
 //   - account's address is the anchor's mailbox with role's tag (for the admin
 //     role, account is the anchor itself);
-//   - the admin flag matches the role, so the user role never acts as an
-//     admin;
-//   - the address is verified, as the product's own link sender requires;
-//   - the account may sign in (authm.User.CanSignIn).
-func checkAccount(role string, account, anchor *authm.User) error {
+//   - the admin flag matches the role, so no other role ever acts as an
+//     admin.
+//
+// It says nothing about the account's state; checkAccount adds that.
+func checkIdentity(role string, account, anchor *authm.User) error {
 	acct, err := AccountFor(role)
 	if err != nil {
 		return err
@@ -114,8 +141,26 @@ func checkAccount(role string, account, anchor *authm.User) error {
 	if account.IsAdmin != acct.Admin {
 		return fmt.Errorf("account %d has is_admin=%t, but the %s role requires is_admin=%t", account.ID, account.IsAdmin, role, acct.Admin)
 	}
-	if !account.EmailVerified {
-		return fmt.Errorf("account %d has an unverified address", account.ID)
+	return nil
+}
+
+// checkAccount is the one rule that decides whether a command may act as
+// role's account: checkIdentity, then the state the role requires:
+//   - email_verified equals the role's Verified (for a verified role, as the
+//     product's own link sender requires; for the unverified role, because
+//     the state it exists to show is gone once the address is verified);
+//   - the account may sign in (authm.User.CanSignIn).
+func checkAccount(role string, account, anchor *authm.User) error {
+	if err := checkIdentity(role, account, anchor); err != nil {
+		return err
+	}
+	acct := testAccounts[role]
+	if account.EmailVerified != acct.Verified {
+		if acct.Verified {
+			return fmt.Errorf("account %d has an unverified address", account.ID)
+		}
+		return fmt.Errorf("account %d has a verified address, but the %s role requires an unverified one; restore it with: %s",
+			account.ID, role, RestoreCommand(role))
 	}
 	if !account.CanSignIn() {
 		return fmt.Errorf("account %d may not sign in (inactive or deleted)", account.ID)
@@ -123,48 +168,52 @@ func checkAccount(role string, account, anchor *authm.User) error {
 	return nil
 }
 
-// findAccounts returns role's account and the anchor it is pinned to (see
-// anchorRole). The anchor is the one admin-flagged account carrying the admin
-// tag, so a public sign-up with that tag can neither be chosen nor block the
-// lookup. Role's account is then looked up by the exact address checkAccount
-// requires. No match and more than one match are both refusals: the lookup
-// never chooses between accounts. Soft-deleted rows are included, so
-// checkAccount refuses them instead of the lookup hiding them.
-func findAccounts(conn *gorm.DB, role string) (account, anchor *authm.User, err error) {
+// findAccounts returns role's account, the anchor it is pinned to (see
+// anchorRole) and the address role's account must have. The anchor is the one
+// admin-flagged account carrying the admin tag, so a public sign-up with that
+// tag can neither be chosen nor block the lookup. Role's account is then
+// looked up by that exact address; account is nil when no account has it yet.
+// No anchor and more than one match are refusals: the lookup never chooses
+// between accounts. Soft-deleted rows are included, so the checks refuse them
+// instead of the lookup hiding them.
+func findAccounts(conn *gorm.DB, role string) (account, anchor *authm.User, address string, err error) {
 	if _, err := AccountFor(role); err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	anchorTag := testAccounts[anchorRole].Tag + "@"
-	anchor, err = exactlyOne(conn.Where("strpos(lower(email), ?) > 0 AND is_admin", anchorTag),
-		"admin-flagged account carrying the "+anchorTag+" tag")
+	anchorWhat := "admin-flagged account carrying the " + anchorTag + " tag"
+	anchor, err = atMostOne(conn.Where("strpos(lower(email), ?) > 0 AND is_admin", anchorTag), anchorWhat)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
+	}
+	if anchor == nil {
+		return nil, nil, "", fmt.Errorf("refusing: no stage %s", anchorWhat)
+	}
+	address, err = addressFor(role, anchor)
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("refusing: %w", err)
 	}
 	if role == anchorRole {
-		return anchor, anchor, nil
+		return anchor, anchor, address, nil
 	}
-	address, err := addressFor(role, anchor)
-	if err != nil {
-		return nil, nil, fmt.Errorf("refusing: %w", err)
-	}
-	account, err = exactlyOne(conn.Where(authm.EmailIdentityWhere, address),
+	account, err = atMostOne(conn.Where(authm.EmailIdentityWhere, address),
 		"account at the admin test account's mailbox with the "+testAccounts[role].Tag+"@ tag")
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
-	return account, anchor, nil
+	return account, anchor, address, nil
 }
 
-// exactlyOne runs query against users and returns its only row; what names
-// the row in a refusal.
-func exactlyOne(query *gorm.DB, what string) (*authm.User, error) {
+// atMostOne runs query against users and returns its only row, or nil when it
+// matched none; what names the row in a refusal.
+func atMostOne(query *gorm.DB, what string) (*authm.User, error) {
 	var users []authm.User
 	if err := query.Limit(2).Find(&users).Error; err != nil {
 		return nil, fmt.Errorf("look up the %s: %w", what, err)
 	}
 	switch len(users) {
 	case 0:
-		return nil, fmt.Errorf("refusing: no stage %s", what)
+		return nil, nil
 	case 1:
 		return &users[0], nil
 	default:
@@ -173,14 +222,36 @@ func exactlyOne(query *gorm.DB, what string) (*authm.User, error) {
 }
 
 // ResolveAccount finds role's account and checks it in one step: the account
-// a command may act for, or a refusal.
+// a command may act as, or a refusal.
 func ResolveAccount(conn *gorm.DB, role string) (*authm.User, error) {
-	account, anchor, err := findAccounts(conn, role)
+	account, anchor, _, err := findAccounts(conn, role)
 	if err != nil {
 		return nil, err
+	}
+	if account == nil {
+		return nil, fmt.Errorf("refusing: no stage account at the admin test account's mailbox with the %s@ tag", testAccounts[role].Tag)
 	}
 	if err := checkAccount(role, account, anchor); err != nil {
 		return nil, fmt.Errorf("refusing: %w", err)
 	}
 	return account, nil
+}
+
+// FindAccount finds role's account checked for identity alone (checkIdentity),
+// not for its state, for a command that manages the account rather than acts
+// as it: ending its sessions, or creating it and restoring its state. account
+// is nil when no account has the address yet. The address is the owner's
+// mailbox with role's tag: a caller may send it to stage's own API but never
+// prints or logs it.
+func FindAccount(conn *gorm.DB, role string) (account *authm.User, address string, err error) {
+	account, anchor, address, err := findAccounts(conn, role)
+	if err != nil {
+		return nil, "", err
+	}
+	if account != nil {
+		if err := checkIdentity(role, account, anchor); err != nil {
+			return nil, "", fmt.Errorf("refusing: %w", err)
+		}
+	}
+	return account, address, nil
 }

@@ -1,0 +1,32 @@
+{
+  "name": "settings.account-unverified",
+  "title": "Account settings for an unverified address: the Unverified badge and the resend control",
+  "roles": ["unverified"],
+  "seed": null,
+  "covers": [
+    "frontend/app/settings/**",
+    "frontend/features/settings/**",
+    "frontend/app/profile/**",
+    "frontend/features/auth/components/settings/**",
+    "frontend/features/auth/components/verification-resend.tsx",
+    "frontend/features/auth/hooks/useVerificationResendCooldown.ts"
+  ],
+  "reach": [
+    { "action": "goto", "path": "/settings" },
+    { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "Settings", "exact": true } },
+    {
+      "action": "click",
+      "target": { "role": "link", "name": "Manage in profile settings", "exact": true, "within": { "role": "region", "name": "Account", "exact": true } }
+    }
+  ],
+  "checks": [
+    { "action": "expect", "check": "url", "path": "/profile" },
+    { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "Edit profile & settings", "exact": true } },
+    { "action": "expect", "check": "visible", "target": { "text": "Your sign-in email" } },
+    { "action": "expect", "check": "visible", "target": { "text": "Unverified", "exact": true } },
+    { "action": "expect", "check": "visible", "target": { "role": "button", "name": "Resend verification", "exact": true } },
+    { "action": "expect", "check": "absent", "target": { "text": "Verified", "exact": true } },
+    { "action": "screenshot", "name": "account" }
+  ],
+  "notes": "Runs as the unverified test account, which the driver refuses unless the profile reports an unverified address. Never click Resend verification: it sends stage mail to the account. If the address was verified by mistake, restore it with backend/cmd/stage-sign-in-link create --role unverified --confirm. The page shows the account's address; the driver masks it in every screenshot and video."
+}

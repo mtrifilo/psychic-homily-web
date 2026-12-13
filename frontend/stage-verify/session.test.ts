@@ -7,6 +7,8 @@ import {
   roleProblem,
   type Observations,
 } from './session'
+import { LOCAL_ACCOUNTS, ROLE_ACCOUNTS } from './signin'
+import { ROLES } from './steps'
 
 describe('isClientNavigationError', () => {
   it('counts a failed navigation payload and nothing the steps did not ask for', () => {
@@ -61,16 +63,46 @@ describe('buildInvariants', () => {
 })
 
 describe('roleProblem', () => {
-  it('accepts the admin flag that matches the role', () => {
-    expect(roleProblem('user', { status: 200, admin: false })).toBeNull()
-    expect(roleProblem('admin', { status: 200, admin: true })).toBeNull()
+  const verified = { status: 200, emailVerified: true }
+
+  it('accepts the flags that match each role', () => {
+    expect(roleProblem('user', { ...verified, admin: false })).toBeNull()
+    expect(roleProblem('admin', { ...verified, admin: true })).toBeNull()
+    expect(roleProblem('user2', { ...verified, admin: false })).toBeNull()
+    expect(roleProblem('unverified', { status: 200, admin: false, emailVerified: false })).toBeNull()
   })
 
   it('refuses the wrong admin flag, a missing flag and a failed read', () => {
-    expect(roleProblem('user', { status: 200, admin: true })).toMatch(/is_admin=true/)
-    expect(roleProblem('admin', { status: 200, admin: false })).toMatch(/is_admin=false/)
-    expect(roleProblem('user', { status: 200, admin: null })).toMatch(/without an admin flag/)
-    expect(roleProblem('admin', { status: 401, admin: true })).toMatch(/answered 401/)
+    expect(roleProblem('user', { ...verified, admin: true })).toMatch(/is_admin=true/)
+    expect(roleProblem('user2', { ...verified, admin: true })).toMatch(/is_admin=true/)
+    expect(roleProblem('unverified', { status: 200, admin: true, emailVerified: false })).toMatch(/is_admin=true/)
+    expect(roleProblem('admin', { ...verified, admin: false })).toMatch(/is_admin=false/)
+    expect(roleProblem('user', { ...verified, admin: null })).toMatch(/without an admin flag/)
+    expect(roleProblem('admin', { status: 401, admin: true, emailVerified: true })).toMatch(/answered 401/)
+    expect(roleProblem('user', { status: 200, admin: false, emailVerified: null })).toMatch(/without an email_verified flag/)
+  })
+
+  it('refuses the unverified role when the profile reports a verified address, naming the restore', () => {
+    const problem = roleProblem('unverified', { ...verified, admin: false })
+    expect(problem).toMatch(/email_verified=true, but the role requires email_verified=false/)
+    expect(problem).toContain('create --role unverified --confirm')
+  })
+
+  it('refuses a verified role whose address is unverified', () => {
+    for (const role of ['user', 'user2'] as const) {
+      expect(roleProblem(role, { status: 200, admin: false, emailVerified: false })).toMatch(/email_verified=false/)
+    }
+    expect(roleProblem('admin', { status: 200, admin: true, emailVerified: false })).toMatch(/email_verified=false/)
+  })
+})
+
+describe('the signed-in roles', () => {
+  it('has an expected account state and a local account for every signed-in role', () => {
+    const signedIn = ROLES.filter(r => r !== 'visitor')
+    expect(Object.keys(ROLE_ACCOUNTS).sort()).toEqual([...signedIn].sort())
+    expect(Object.keys(LOCAL_ACCOUNTS).sort()).toEqual([...signedIn].sort())
+    expect(new Set(Object.values(LOCAL_ACCOUNTS)).size).toBe(signedIn.length)
+    expect(ROLE_ACCOUNTS.unverified).toEqual({ admin: false, emailVerified: false })
   })
 })
 
