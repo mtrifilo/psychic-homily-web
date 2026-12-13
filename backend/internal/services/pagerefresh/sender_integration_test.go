@@ -459,6 +459,70 @@ func (s *SenderSuite) TestAFailedRequestStopsTheRun() {
 	s.Equal(map[string]int{"done/1": 100, "pending/1": 100, "pending/0": 50}, counts)
 }
 
+// An entity whose entries straddle two requests is delivered only when both
+// succeed: a failure of either request retries all of its facts.
+func (s *SenderSuite) TestAnEntitySplitAcrossTwoRequestsIsDeliveredOnlyWhenBothSucceed() {
+	for name, failingCall := range map[string]int32{"second request fails": 2, "first request fails": 1} {
+		s.Run(name, func() {
+			s.SetupTest()
+			s.exec(`INSERT INTO releases (title, slug) SELECT 'Record ' || n, 'record-' || n FROM generate_series(1, 99) n`)
+			split := s.createRelease("split-old")
+			s.exec(`UPDATE releases SET slug = 'split-new' WHERE id = ?`, split)
+			s.settle()
+			// Claimed last, so its two entries (current, then former) are
+			// entries 100 and 101: one in each request.
+			s.exec(`UPDATE page_refresh_queue SET created_at = created_at + interval '1 second' WHERE entity_id = ?`, split)
+
+			var calls atomic.Int32
+			stub := newStubReceiver(s.T(), func(w http.ResponseWriter, r *http.Request) {
+				if calls.Add(1) == failingCall {
+					w.WriteHeader(http.StatusBadGateway)
+					return
+				}
+				ok()(w, r)
+			})
+			stats := s.run(s.newSender(stub.server.URL))
+
+			got := stub.received()
+			s.Require().Len(got, int(failingCall))
+			s.Equal(entry{Type: "release", Slug: "split-new"}, got[0].body[99])
+
+			splitStatuses := map[string]int{}
+			for _, row := range s.rows() {
+				if row.EntityID == split {
+					splitStatuses[fmt.Sprintf("%s/%d", row.Status, row.Attempts)]++
+				}
+			}
+			s.Equal(map[string]int{"pending/1": 2}, splitStatuses, "neither of the split entity's facts is done")
+			if failingCall == 2 {
+				s.Equal(99, stats.sent)
+				s.Equal(2, stats.failed)
+			} else {
+				s.Zero(stats.sent)
+				s.Equal(101, stats.failed)
+			}
+			s.Zero(stats.returned)
+		})
+	}
+}
+
+// The receiver's own skipped count, from each successful answer, is summed
+// into the run's stats; the facts still finish as delivered.
+func (s *SenderSuite) TestTheReceiversSkippedCountsAreSummed() {
+	s.exec(`INSERT INTO releases (title, slug) SELECT 'Record ' || n, 'record-' || n FROM generate_series(1, 150) n`)
+	s.settle()
+
+	stub := newStubReceiver(s.T(), answer(http.StatusOK, `{"accepted":98,"skipped":2,"paths":98}`))
+	stats := s.run(s.newSender(stub.server.URL))
+
+	s.Len(stub.received(), 2)
+	s.Equal(4, stats.receiverSkipped)
+	s.Equal(150, stats.sent)
+	for _, row := range s.rows() {
+		s.Equal(catalogm.PageRefreshStatusDone, row.Status)
+	}
+}
+
 // A shutdown during a request returns the facts without spending an attempt.
 func (s *SenderSuite) TestAShutdownMidRequestRefundsTheAttempt() {
 	s.createRelease("a-record")
@@ -536,6 +600,21 @@ func (s *SenderSuite) TestAFactStrandedInProcessingIsReclaimed() {
 	s.run(sender)
 	s.Equal(catalogm.PageRefreshStatusDone, s.rows()[0].Status)
 	s.Len(stub.received(), 1)
+}
+
+// A fact stranded in processing after its last attempt is failed, not retried.
+func (s *SenderSuite) TestAFactStrandedOnItsLastAttemptIsFailed() {
+	s.createRelease("a-record")
+	s.exec(`UPDATE page_refresh_queue SET status = 'processing', attempts = max_attempts,
+	        updated_at = NOW() - make_interval(secs => ?)`, (staleReclaim + time.Minute).Seconds())
+
+	stub, sender := s.okSender()
+	s.run(sender)
+
+	row := s.rows()[0]
+	s.Equal(catalogm.PageRefreshStatusFailed, row.Status)
+	s.Equal(reasonStranded, *row.LastError)
+	s.Empty(stub.received())
 }
 
 // ──────────────────────────────────────────────
@@ -631,6 +710,21 @@ func (s *SenderSuite) TestTheStandingDownLineNamesTheReasonOnce() {
 	s.Contains(logs, "PAGE_REFRESH_SECRET is shorter than 32 characters")
 }
 
+// After the startup warning, the run line is what shows a sender standing
+// down: at info while a fact waits, with standing_down=true.
+func (s *SenderSuite) TestAStandingDownSendersRunLineSaysSo() {
+	s.createRelease("a-record")
+	s.settle()
+
+	logs := testlog.Capture(s.T(), func() {
+		newSender(s.db, settings{}, TargetURLEnvVar+" is not set", slog.Default()).runCycle(context.Background())
+	})
+
+	s.Contains(logs, `level=INFO msg="page refresh: run complete"`)
+	s.Contains(logs, "standing_down=true")
+	s.Equal(catalogm.PageRefreshStatusPending, s.rows()[0].Status)
+}
+
 // A run that claims nothing still logs at info while a fact is pending, here
 // one waiting out its backoff, and carries that fact's age.
 func (s *SenderSuite) TestARunWithAPendingFactLogsAtInfoWithItsAge() {
@@ -644,6 +738,7 @@ func (s *SenderSuite) TestARunWithAPendingFactLogsAtInfoWithItsAge() {
 
 	s.Contains(logs, `level=INFO msg="page refresh: run complete"`)
 	s.Contains(logs, "claimed=0")
+	s.Contains(logs, "standing_down=false")
 	// The run's own queries take a moment, so the age is 10m plus a few
 	// seconds at most.
 	age := regexp.MustCompile(`oldest_pending_age=10m(\d+)s`).FindStringSubmatch(logs)

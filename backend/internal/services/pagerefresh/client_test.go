@@ -113,6 +113,17 @@ func TestPost_SendsTheBypassHeaderOnlyWhenSet(t *testing.T) {
 	assert.Equal(t, testBypass, stub.received()[0].headers.Get(vercelBypassHeader))
 }
 
+// A 2xx is delivery whatever its body: one the sender cannot read reports no
+// skipped entries rather than failing the request.
+func TestPost_A2xxWithAnUnreadableBodyIsDelivered(t *testing.T) {
+	for _, body := range []string{"", "not json", `{"skipped":"two"}`} {
+		stub := newStubReceiver(t, answer(http.StatusOK, body))
+		receiverSkipped, err := newClient(testSettings(stub.server.URL)).post(context.Background(), []entry{{Type: "release", Slug: "a"}})
+		require.NoError(t, err, body)
+		assert.Zero(t, receiverSkipped, body)
+	}
+}
+
 func TestPost_ANon2xxIsADeliveryErrorNamingOnlyTheStatus(t *testing.T) {
 	for _, status := range []int{http.StatusUnauthorized, http.StatusBadRequest, http.StatusInternalServerError} {
 		stub := newStubReceiver(t, answer(status, `{"error":"Unauthorized"}`))

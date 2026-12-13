@@ -23,8 +23,8 @@ const (
 	truncationMarker = "…[truncated]"
 )
 
-// secretKeyPattern matches a known-secret key NAME. The first alternation group —
-// [\w-]*(?:token|secret|password|passwd|bypass) — carries a leading [\w-]* segment so
+// secretKeyPattern matches a known-secret key NAME. The first alternation group,
+// [\w-]*(?:token|secret|password|passwd|bypass), carries a leading [\w-]* segment so
 // COMPOUND keys match too: auth_token (this app's own session-cookie name),
 // session_token, csrf_token, access_token, refresh_token, client_secret,
 // new_password, x-vercel-protection-bypass. That prefix is needed because a bare \btoken\b boundary does NOT
