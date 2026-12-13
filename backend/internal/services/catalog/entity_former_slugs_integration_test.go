@@ -683,7 +683,9 @@ func (s *EntityFormerSlugsSuite) TestSlugTriggersCoexistWithPageRefreshFacts() {
 
 // formerSlugFamilies, the table's CHECK and the triggers name the same
 // families; one that drifted from the others would record slugs nothing reads,
-// or read slugs nothing records.
+// or read slugs nothing records. This suite's families() and
+// entityTypeOfPrefix name them too, so every family runs every behaviour test
+// here, Exists included.
 func (s *EntityFormerSlugsSuite) TestFamiliesMatchTheSchema() {
 	var check string
 	s.Require().NoError(s.db.Raw(`
@@ -710,6 +712,17 @@ func (s *EntityFormerSlugsSuite) TestFamiliesMatchTheSchema() {
 			"the probe prefix %s does not name %s", family.table, entity)
 	}
 	s.Len(formerSlugEntityByPrefix, len(formerSlugFamilies))
+
+	tested := s.families()
+	s.Lenf(tested, len(formerSlugEntityByPrefix), "families() tests %d families, the code keeps %d",
+		len(tested), len(formerSlugEntityByPrefix))
+	s.Len(entityTypeOfPrefix, len(formerSlugEntityByPrefix))
+	for _, f := range tested {
+		entity, kept := formerSlugEntityByPrefix[f.prefix]
+		s.Truef(kept, "families() tests %s, which keeps no former slugs", f.prefix)
+		s.Equalf(string(entity), entityTypeOfPrefix[f.prefix],
+			"entityTypeOfPrefix names the wrong type for %s", f.prefix)
+	}
 }
 
 // ──────────────────────────────────────────────
