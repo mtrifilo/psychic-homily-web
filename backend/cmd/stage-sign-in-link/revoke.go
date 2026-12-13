@@ -105,7 +105,7 @@ func revoke(conn *gorm.DB, out io.Writer, j revokeJob, now time.Time) error {
 		}
 		note(report, "Accounts whose sessions ended: %d. Sessions minted from now on work.\n", ended)
 		note(report, "A sign-in link minted before now still signs in until it expires (by %s); if one may have leaked, run revoke again after that.\n",
-			now.Add(contracts.MagicLinkTokenTTL).UTC().Format("15:04 MST"))
+			now.Add(contracts.MagicLinkTokenTTL).UTC().Format(time.RFC3339))
 		note(report, "Untouched: API tokens, calendar feeds, passkeys and connected providers. A leaked session could have added one, so report any leak to the owner as well.\n")
 		return nil
 	})

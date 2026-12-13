@@ -116,11 +116,19 @@ func create(conn *gorm.DB, out io.Writer, j createJob, register registrar, apiOr
 		return err
 	}
 
-	note(out, "Registering the %s account through %s/auth/register.\n", j.role, apiOrigin)
-	if err := register(apiOrigin, registerAddress); err != nil {
-		return err
+	started := time.Now().UTC()
+	note(out, "Registering the %s account through %s/auth/register at %s.\n", j.role, apiOrigin, started.Format(time.RFC3339))
+	// A sign-up can create the account and still answer a failure (a lost
+	// response, or a failure after the row was written), so every failure
+	// from here on says how to tell whether this run made the account.
+	mayExist := func(err error) error {
+		return fmt.Errorf("%w; the sign-up may still have created the account: run create again as a dry run, and treat the account as registered by this run only if its registered time is at or after %s",
+			err, started.Truncate(time.Second).Format(time.RFC3339))
 	}
-	return inTransaction(conn, out, true, func(tx *gorm.DB, report io.Writer) error {
+	if err := register(apiOrigin, registerAddress); err != nil {
+		return mayExist(err)
+	}
+	err = inTransaction(conn, out, true, func(tx *gorm.DB, report io.Writer) error {
 		account, _, err := stageguard.FindManagedAccount(tx, j.role)
 		if err != nil {
 			return err
@@ -135,9 +143,13 @@ func create(conn *gorm.DB, out io.Writer, j createJob, register registrar, apiOr
 		if err := stageguard.CheckCommandMade(tx, j.role, account); err != nil {
 			return err
 		}
-		note(report, "Registered by this run. %s\n", standing(j.role, acct, account))
+		note(report, "Registered by this run. %s\n", standing(j.role, acct, account, true))
 		return nil
 	})
+	if err != nil {
+		return mayExist(err)
+	}
+	return nil
 }
 
 // converge handles an account that exists. It writes only to restore the
@@ -151,7 +163,7 @@ func converge(tx *gorm.DB, out io.Writer, j createJob, acct stageguard.TestAccou
 		return err
 	}
 	if acct.Verified || !account.EmailVerified {
-		note(out, "No changes. %s\n", standing(j.role, acct, account))
+		note(out, "No changes. %s\n", standing(j.role, acct, account, false))
 		return nil
 	}
 	if j.dryRun {
@@ -173,11 +185,16 @@ func converge(tx *gorm.DB, out io.Writer, j createJob, acct stageguard.TestAccou
 
 // standing says where role's account stands when create writes nothing for
 // it: in its required state, or, for a verified role, awaiting the product's
-// verification email. It is never called for the unverified role's account
-// with a verified address, which create restores.
-func standing(role string, acct stageguard.TestAccount, account *authm.User) string {
+// verification email. registeredNow is true only right after this run's own
+// sign-up; an account this run did not register may be a stranger's, so it
+// is never called safe to verify. It is never called for the unverified
+// role's account with a verified address, which create restores.
+func standing(role string, acct stageguard.TestAccount, account *authm.User, registeredNow bool) string {
 	if account.EmailVerified == acct.Verified {
 		return fmt.Sprintf("The %s account is in the state its role requires (email_verified=%t).", role, acct.Verified)
 	}
-	return fmt.Sprintf("The %s account's address is not verified yet. Verify it by following the verification email stage sent to the %s@ address (psy-stage-verify skill, The test accounts); this command never verifies an address.", role, acct.Tag)
+	if registeredNow {
+		return fmt.Sprintf("The %s account's address is not verified yet. Verify it by following the verification email stage just sent to the %s@ address (psy-stage-verify skill, The test accounts); this command never verifies an address.", role, acct.Tag)
+	}
+	return fmt.Sprintf("The %s account's address is not verified yet, and this run did not register it: %s.", role, stageguard.VerifyHint)
 }

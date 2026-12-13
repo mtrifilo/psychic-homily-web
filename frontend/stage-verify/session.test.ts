@@ -91,12 +91,15 @@ describe('roleProblem', () => {
   })
 
   it('refuses a verified role whose address is unverified', () => {
-    for (const role of ['user', 'user2'] as const) {
-      const problem = roleProblem(role, { status: 200, admin: false, emailVerified: false })
+    const user2 = roleProblem('user2', { status: 200, admin: false, emailVerified: false })
+    expect(user2).toMatch(/email_verified=false/)
+    expect(user2).toContain('only if create registered it in front of you')
+    for (const [role, admin] of [['user', false], ['admin', true]] as const) {
+      const problem = roleProblem(role, { status: 200, admin, emailVerified: false })
       expect(problem).toMatch(/email_verified=false/)
-      expect(problem).toContain('verification email')
+      expect(problem).toContain('tell the owner')
+      expect(problem).not.toContain('verification email')
     }
-    expect(roleProblem('admin', { status: 200, admin: true, emailVerified: false })).toMatch(/email_verified=false/)
   })
 })
 
@@ -106,7 +109,7 @@ describe('the signed-in roles', () => {
     expect(Object.keys(ROLE_ACCOUNTS).sort()).toEqual([...signedIn].sort())
     expect(Object.keys(LOCAL_ACCOUNTS).sort()).toEqual([...signedIn].sort())
     expect(new Set(Object.values(LOCAL_ACCOUNTS)).size).toBe(signedIn.length)
-    expect(ROLE_ACCOUNTS.unverified).toEqual({ admin: false, emailVerified: false })
+    expect(ROLE_ACCOUNTS.unverified).toEqual({ admin: false, emailVerified: false, creatable: true })
   })
 
   // The driver's role table must say what the backend's says
@@ -118,9 +121,9 @@ describe('the signed-in roles', () => {
     const names = new Map([...source.matchAll(/^\s*(Role\w+)\s*=\s*"([a-z0-9]+)"/gm)].map(m => [m[1], m[2]]))
     names.set('anchorRole', names.get(source.match(/^const anchorRole = (Role\w+)/m)?.[1] ?? '') ?? '')
     const backend = new Map(
-      [...source.matchAll(/^\s*(\w+):\s*\{Tag: "[^"]+", Admin: (true|false), Verified: (true|false)/gm)].map(m => [
+      [...source.matchAll(/^\s*(\w+):\s*\{Tag: "[^"]+", Admin: (true|false), Verified: (true|false)(?:, Creatable: (true|false))?\}/gm)].map(m => [
         names.get(m[1]),
-        { admin: m[2] === 'true', emailVerified: m[3] === 'true' },
+        { admin: m[2] === 'true', emailVerified: m[3] === 'true', creatable: m[4] === 'true' },
       ])
     )
     expect(backend.size).toBe(Object.keys(ROLE_ACCOUNTS).length)

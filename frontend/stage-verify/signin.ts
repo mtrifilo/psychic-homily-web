@@ -15,16 +15,17 @@ const run = promisify(execFile)
 export type SignedInRole = Exclude<Role, 'visitor'>
 
 /**
- * What the signed-in profile must report for each role. It mirrors the role
- * table in backend/internal/stageguard/accounts.go (a test compares them),
+ * What the signed-in profile must report for each role, and whether a command
+ * makes the account. It mirrors the role table in
+ * backend/internal/stageguard/accounts.go (a test compares them),
  * which refuses to mint for an account in any other state; checking the
  * profile as well catches an account that changed after its link was minted.
  */
-export const ROLE_ACCOUNTS: Record<SignedInRole, { admin: boolean; emailVerified: boolean }> = {
-  user: { admin: false, emailVerified: true },
-  admin: { admin: true, emailVerified: true },
-  user2: { admin: false, emailVerified: true },
-  unverified: { admin: false, emailVerified: false },
+export const ROLE_ACCOUNTS: Record<SignedInRole, { admin: boolean; emailVerified: boolean; creatable: boolean }> = {
+  user: { admin: false, emailVerified: true, creatable: false },
+  admin: { admin: true, emailVerified: true, creatable: false },
+  user2: { admin: false, emailVerified: true, creatable: true },
+  unverified: { admin: false, emailVerified: false, creatable: true },
 }
 
 /**

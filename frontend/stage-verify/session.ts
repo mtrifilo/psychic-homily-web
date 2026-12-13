@@ -200,11 +200,15 @@ export function roleProblem(role: SignedInRole, profile: ProfileFlags): string |
   const want = ROLE_ACCOUNTS[role]
   if (profile.admin !== want.admin) return `the ${role} account has is_admin=${profile.admin}; refusing to run as the wrong role`
   if (profile.emailVerified !== want.emailVerified) {
-    // Only an unverified role can be put back by a command; a verified one is
-    // verified through the product's email.
-    const restore = want.emailVerified
-      ? '; verify it by following the verification email stage sent to its tag (psy-stage-verify skill, The test accounts)'
-      : `; restore it from backend/ with \`go run ./cmd/stage-sign-in-link create --role ${role} --confirm\``
+    // A command can put back only the unverified role. A verified creatable
+    // role is verified through the product's email, and only when create
+    // registered it in front of the operator (stage accepts public sign-ups);
+    // a hand-made account in the wrong state is the owner's to fix.
+    const restore = !want.emailVerified
+      ? `; restore it from backend/ with \`go run ./cmd/stage-sign-in-link create --role ${role} --confirm\``
+      : want.creatable
+        ? '; verify it only if create registered it in front of you, or the owner says to, by following the verification email stage sent to its tag; otherwise tell the owner (psy-stage-verify skill, The test accounts)'
+        : '; tell the owner'
     return `the ${role} account has email_verified=${profile.emailVerified}, but the role requires email_verified=${want.emailVerified}; refusing to run${restore}`
   }
   return null

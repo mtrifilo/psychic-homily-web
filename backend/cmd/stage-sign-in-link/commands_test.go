@@ -19,6 +19,7 @@ import (
 	"psychic-homily-backend/internal/legal"
 	authm "psychic-homily-backend/internal/models/auth"
 	authsvc "psychic-homily-backend/internal/services/auth"
+	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/user"
 	"psychic-homily-backend/internal/stageguard"
 	"psychic-homily-backend/internal/testutil"
@@ -306,6 +307,7 @@ func TestRevoke_EndsOnlyTheNamedAccountsSessions(t *testing.T) {
 	assert.Contains(t, out.String(), "Skipped: role=unverified has no account yet.")
 	assert.Contains(t, out.String(), "Accounts whose sessions ended: 2.")
 	assert.Contains(t, out.String(), "still signs in until it expires", "revoke says a leaked link outlives it")
+	assert.Contains(t, out.String(), testNow.Add(contracts.MagicLinkTokenTTL).Format(time.RFC3339), "the latest expiry, to the second")
 	assert.Contains(t, out.String(), "Untouched: API tokens")
 	assert.False(t, f.honoured(userSession))
 	assert.False(t, f.honoured(adminSession))
@@ -418,6 +420,9 @@ func TestCreate_RegistersRestoresAndIsIdempotent(t *testing.T) {
 	out.Reset()
 	require.NoError(t, create(f.conn, &out, createJob{role: "user2"}, signUp.register, testAPIOrigin, &secrets))
 	assert.Contains(t, out.String(), "No changes")
+	assert.Contains(t, out.String(), "Existing account: registered")
+	assert.Contains(t, out.String(), "this run did not register it", "an account this run did not register is never called safe to verify")
+	assert.Contains(t, out.String(), "otherwise tell the owner")
 	assert.Len(t, signUp.addresses, 2)
 	require.NoError(t, f.conn.Model(user2).Update("email_verified", true).Error)
 	out.Reset()
@@ -447,6 +452,7 @@ func TestCreate_Refusals(t *testing.T) {
 	err = create(f.conn, &bytes.Buffer{}, createJob{role: "user2"}, failing, testAPIOrigin, &secrets)
 	require.Error(t, err)
 	assert.NotContains(t, stageguard.Scrub(err.Error(), secrets), fixtureAddress("user2"))
+	assert.Contains(t, err.Error(), "may still have created the account", "a failed sign-up says how to tell whether it made the account")
 
 	// An existing account that may not sign in is not reopened.
 	closed := f.addUser(t, fixtureAddress("unverified"), false, true)

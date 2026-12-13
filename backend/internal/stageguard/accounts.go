@@ -49,10 +49,10 @@ const anchorRole = RoleAdmin
 // ends its local part. No tag may be a suffix of another, so an address
 // carries at most one role's tag.
 //
-// The stage driver keeps a copy of the Admin and Verified columns
+// The stage driver keeps a copy of the Admin, Verified and Creatable columns
 // (ROLE_ACCOUNTS in frontend/stage-verify/signin.ts), and a driver test reads
 // this table as text: keep one entry per line with Tag, Admin and Verified
-// spelled out in that order.
+// spelled out in that order, then Creatable only when it is true.
 var testAccounts = map[string]TestAccount{
 	RoleUser:       {Tag: "+psy-stage-user", Admin: false, Verified: true},
 	anchorRole:     {Tag: "+psy-stage-admin", Admin: true, Verified: true},
@@ -81,9 +81,11 @@ func CreateCommand(role string) string {
 	return "go run ./cmd/stage-sign-in-link create --role " + role + " --confirm"
 }
 
-// verifyHint is the next step for a verified creatable role whose address is
-// not verified yet: no command verifies an address.
-const verifyHint = "verify it by following the verification email stage sent to its tag (psy-stage-verify skill, The test accounts)"
+// VerifyHint is the next step for a verified creatable role whose address is
+// not verified yet. No command verifies an address, and stage accepts public
+// sign-ups, so the account is verified only when create registered it in
+// front of the operator or the owner says so.
+const VerifyHint = "verify it only if create registered it in front of you, or the owner says to, by following the verification email stage sent to its tag; otherwise tell the owner (psy-stage-verify skill, The test accounts)"
 
 // splitTagged splits a lower-cased address whose local part ends with tag into
 // the mailbox's base local part and its domain. ok is false for any other
@@ -166,7 +168,7 @@ func checkAccount(role string, account, anchor *authm.User) error {
 	acct := testAccounts[role]
 	if account.EmailVerified != acct.Verified {
 		if acct.Verified && acct.Creatable {
-			return fmt.Errorf("account %d has an unverified address; %s", account.ID, verifyHint)
+			return fmt.Errorf("account %d has an unverified address; %s", account.ID, VerifyHint)
 		}
 		if acct.Verified {
 			return fmt.Errorf("account %d has an unverified address", account.ID)
