@@ -1,4 +1,5 @@
 import * as Sentry from '@sentry/nextjs'
+import { scrubSecretHeaders } from './lib/sentry-scrub'
 
 Sentry.init({
   dsn: process.env.NEXT_PUBLIC_SENTRY_DSN,
@@ -12,4 +13,9 @@ Sentry.init({
 
   // Debug mode off - too verbose
   debug: false,
+
+  // The same scrub as the Node runtime, so an edge event that carries request
+  // headers is held to the same list.
+  beforeSend: scrubSecretHeaders,
+  beforeSendTransaction: scrubSecretHeaders,
 })
