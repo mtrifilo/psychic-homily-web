@@ -754,9 +754,13 @@ with the reason (variable names, never values), sends nothing, and still keeps
 the table bounded. In every running state, pending facts older than 168 hours
 are finished unsent and done or failed facts are deleted 168 hours after they
 finished. `DISABLE_PAGE_REFRESH=1` stops all of it, pruning included. Each run
-writes one `page refresh: run complete` line (at debug level when the run had
-nothing to do) with claimed, sent, skipped, failed, expired and the age of the
-oldest pending fact. Settings are read once at process start.
+writes one line with claimed, sent, skipped, failed, expired and the age of the
+oldest pending fact: `page refresh: run failed` at error level when a request
+or the claim failed, otherwise `page refresh: run complete`, at info level
+whenever any fact is pending or the run changed a row, and at debug level only
+for a run over an empty queue that changed nothing. Facts that fail their last
+attempt are also named in one `facts failed after their last attempt` warning.
+Settings are read once at process start.
 
 ### Background Service Env Flags
 
@@ -915,8 +919,10 @@ Operational notes:
 - Loops with a sub-hour interval (`enrichment_worker` 30s, `image_enrich_outbox`
   60s, `radio_slot_fetch` 10m, `reminder` 30m) deliberately write no rows — their
   first cycle already fits inside any plausible uptime, so persistence would be
-  pure overhead. **This list is also the coverage map for overdue alerting
-  below: a loop with no row cannot be reported as stopped.** Lowering a monitored
+  pure overhead. Two sub-hour loops opt in with an explicit store and do write
+  rows: `indexnow_pings` (10m) and `page_refresh` (30s). **The hour-or-more
+  loops plus these opt-ins are the coverage map for overdue alerting below: a
+  loop with no row cannot be reported as stopped.** Lowering a monitored
   sweep's interval below one hour therefore removes its alerting — the loop
   retires its own row on the next boot, so it goes quiet rather than paging
   against its stale cadence.

@@ -129,3 +129,15 @@ func TestTargetOrigin(t *testing.T) {
 		assert.False(t, ok, raw)
 	}
 }
+
+// DISABLE_PAGE_REFRESH switches the loop off only when it is "1", like every
+// other DISABLE_* flag.
+func TestDisabled(t *testing.T) {
+	assert.Equal(t, "DISABLE_PAGE_REFRESH", DisableEnvVar)
+	for value, want := range map[string]bool{"1": true, " 1 ": true, "": false, "0": false, "true": false, "yes": false} {
+		t.Run("value="+value, func(t *testing.T) {
+			t.Setenv(DisableEnvVar, value)
+			assert.Equal(t, want, Disabled())
+		})
+	}
+}

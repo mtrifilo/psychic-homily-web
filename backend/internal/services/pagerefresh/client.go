@@ -20,7 +20,8 @@ const (
 	// answer is a few dozen bytes of counts.
 	maxResponseBytes = 4 << 10
 
-	// secretHeader carries SecretEnvVar's value; the receiver's SECRET_HEADER.
+	// secretHeader carries SecretEnvVar's value; the receiver's SECRET_HEADER
+	// (frontend/lib/internal-revalidate.ts, pinned by frontend_sync_test.go).
 	secretHeader = "x-internal-secret"
 
 	// vercelBypassHeader carries VercelBypassEnvVar's value.

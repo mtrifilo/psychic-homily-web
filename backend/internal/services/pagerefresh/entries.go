@@ -7,6 +7,8 @@ import (
 	catalogm "psychic-homily-backend/internal/models/catalog"
 )
 
+// The receiver is frontend/lib/internal-revalidate.ts. The values below mirror
+// it, and frontend_sync_test.go fails when the two drift.
 const (
 	// maxEntriesPerRequest is the receiver's MAX_ENTITIES_PER_REQUEST: a
 	// request with more entries is refused whole.

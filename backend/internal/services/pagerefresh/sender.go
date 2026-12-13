@@ -25,6 +25,13 @@ const (
 	// request: a fact is claimable settleDelay after it was recorded, and a
 	// run starts every interval, so the wait is at most their sum plus one
 	// run's sending time.
+	//
+	// settleDelay is not needed for visibility (a fact commits with its write,
+	// so no run sees it earlier). It exists so the facts of an edit made in
+	// several requests a few seconds apart (a release, then its credits and
+	// labels) land in one claim and collapse into one entry per slug instead
+	// of reaching the frontend as separate requests. It is measured from
+	// created_at, the recording transaction's start.
 	interval    = 30 * time.Second
 	settleDelay = 15 * time.Second
 
@@ -214,12 +221,11 @@ func (s *Sender) runCycle(ctx context.Context) {
 	defer cancel()
 	stats, err := s.run(runCtx)
 
-	// A run that did nothing logs at debug, so the age is read only when the
-	// line will be written.
-	active := stats.claimed > 0 || stats.expired > 0 || stats.pruned > 0
-	if err != nil || active || s.logger.Enabled(runCtx, slog.LevelDebug) {
-		stats.oldestPending = s.oldestPendingAge(runCtx)
-	}
+	stats.oldestPending = s.oldestPendingAge(runCtx)
+	// Only a run over an empty queue that changed nothing logs at debug: any
+	// pending fact, including one waiting out a backoff or held by a sender
+	// that stands down, puts the line at info so a stuck queue is visible.
+	worthLogging := stats.claimed > 0 || stats.expired > 0 || stats.pruned > 0 || stats.oldestPending > 0
 
 	attrs := []any{
 		"claimed", stats.claimed,
@@ -239,7 +245,7 @@ func (s *Sender) runCycle(ctx context.Context) {
 	switch {
 	case err != nil:
 		shared.LogCycleFailure(s.logger, "page refresh: run failed", err, attrs...)
-	case active:
+	case worthLogging:
 		s.logger.Info("page refresh: run complete", attrs...)
 	default:
 		s.logger.Debug("page refresh: run complete", attrs...)

@@ -587,9 +587,9 @@ func (s *SenderSuite) TestTheStandingDownLineNamesTheReasonOnce() {
 	s.Contains(logs, "PAGE_REFRESH_SECRET is shorter than 32 characters")
 }
 
-// The run line carries the age of the oldest pending fact, here one waiting
-// out its backoff, so it is not claimed.
-func (s *SenderSuite) TestTheRunLineCarriesTheOldestPendingAge() {
+// A run that claims nothing still logs at info while a fact is pending, here
+// one waiting out its backoff, and carries that fact's age.
+func (s *SenderSuite) TestARunWithAPendingFactLogsAtInfoWithItsAge() {
 	s.exec(`INSERT INTO page_refresh_queue (entity_type, entity_id, attempts, created_at, updated_at)
 	        VALUES ('release', 1, 1, NOW() - interval '10 minutes', NOW())`)
 	stub, _ := s.okSender()
@@ -598,10 +598,23 @@ func (s *SenderSuite) TestTheRunLineCarriesTheOldestPendingAge() {
 		newSender(s.db, testSettings(stub.server.URL), "", slog.Default()).runCycle(context.Background())
 	})
 
-	s.Contains(logs, "page refresh: run complete")
+	s.Contains(logs, `level=INFO msg="page refresh: run complete"`)
 	s.Contains(logs, "claimed=0")
 	s.Contains(logs, "oldest_pending_age=10m0s")
 	s.Empty(stub.received())
+}
+
+// Only a run over an empty queue that changed nothing logs at debug.
+func (s *SenderSuite) TestARunOverAnEmptyQueueLogsAtDebug() {
+	stub, _ := s.okSender()
+
+	logs := testlog.Capture(s.T(), func() {
+		newSender(s.db, testSettings(stub.server.URL), "", slog.Default()).runCycle(context.Background())
+	})
+
+	s.Contains(logs, `level=DEBUG msg="page refresh: run complete"`)
+	s.Contains(logs, "oldest_pending_age=0s")
+	s.NotContains(logs, "level=INFO")
 }
 
 // With the process run store installed, the started loop sends at boot rather
