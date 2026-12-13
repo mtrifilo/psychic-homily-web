@@ -260,11 +260,11 @@ function startBackend(): ChildProcess {
       // INDEXNOW_KEY set, which this backend never has; the flag keeps it off
       // even if the variable leaks in from the shell.
       DISABLE_INDEXNOW_PINGS: '1',
-      // Default-ON, runs at boot and every 30 seconds, and claims, expires and
-      // prunes page_refresh_queue rows, writing a run row each cycle. It sends
-      // only with PAGE_REFRESH_TARGET_URL and PAGE_REFRESH_SECRET set, which
-      // this block never sets; the flag keeps the loop off even if they leak
-      // in from the shell.
+      // Default-ON, runs at boot and every 30 seconds, and reclaims, expires
+      // and prunes page_refresh_queue rows, writing a run row each cycle. It
+      // claims and sends only with PAGE_REFRESH_TARGET_URL and
+      // PAGE_REFRESH_SECRET set, which this block never sets; the flag keeps
+      // the loop off even if they leak in from the shell.
       DISABLE_PAGE_REFRESH: '1',
       // PSY-432: enable the /admin/test-fixtures/reset endpoint. Guarded by
       // a default-deny ENVIRONMENT check on the backend — the server

@@ -4,14 +4,15 @@
  * this function.
  *
  * Sentry attaches request headers to server events in two places:
- * - `request.headers`, filled by requestDataIntegration.
+ * - `request.headers`, filled by requestDataIntegration, which drops the IP
+ *   headers but redacts no credential header.
  * - `contexts.trace.data` of a transaction, where the root span carries each
  *   header as an attribute named `http.request.header.<name>`, the name
- *   lowercased with its dashes written as underscores.
- * The SDK's own redaction in each place does not cover every name listed
- * here, and a header it misses is shipped verbatim and retained, readable by
- * anyone with project access. Both places are scrubbed from the one list of
- * header names below.
+ *   lowercased with its dashes written as underscores. The SDK redacts these
+ *   by name fragment, which misses some names listed here.
+ * A listed header the SDK does not redact is shipped verbatim and retained,
+ * readable by anyone with project access. Both places are scrubbed from the
+ * one list of header names below.
  *
  * `x-internal-secret` carries INTERNAL_API_SECRET or PAGE_REFRESH_SECRET to
  * /api/internal/revalidate; INTERNAL_API_SECRET is also the Go backend's
@@ -25,11 +26,12 @@
  * backend's page refresh sender (from PAGE_REFRESH_VERCEL_BYPASS) on every
  * revalidate request, and stage-check tooling (from VERCEL_PROTECTION_BYPASS).
  *
- * Names are compared case-insensitively so a differently-cased key cannot
- * slip past.
+ * Names are compared with case ignored and dashes and underscores treated as
+ * the same character, so neither a differently-cased key nor an attribute
+ * spelled with the header's own dashes can slip past.
  */
 export function scrubSecretHeaders<T extends ScrubbableEvent>(event: T): T {
-  filterKeys(event.request?.headers, SECRET_HEADERS)
+  filterKeys(event.request?.headers, SECRET_HEADER_KEYS)
   filterKeys(event.contexts?.trace?.data, SECRET_HEADER_ATTRIBUTES)
   return event
 }
@@ -41,17 +43,23 @@ interface ScrubbableEvent {
 
 const FILTERED = '[Filtered]'
 
-const SECRET_HEADERS = new Set(['x-internal-secret', 'authorization', 'x-vercel-protection-bypass'])
+const SECRET_HEADERS = ['x-internal-secret', 'authorization', 'x-vercel-protection-bypass']
+
+const SECRET_HEADER_KEYS = new Set(SECRET_HEADERS.map(normalizeKey))
 
 const SECRET_HEADER_ATTRIBUTES = new Set(
-  [...SECRET_HEADERS].map((name) => `http.request.header.${name.replace(/-/g, '_')}`)
+  SECRET_HEADERS.map((name) => normalizeKey(`http.request.header.${name}`))
 )
+
+function normalizeKey(key: string): string {
+  return key.toLowerCase().replace(/-/g, '_')
+}
 
 function filterKeys(record: Record<string, unknown> | undefined, secretKeys: Set<string>): void {
   if (!record) return
 
   for (const key of Object.keys(record)) {
-    if (secretKeys.has(key.toLowerCase())) {
+    if (secretKeys.has(normalizeKey(key))) {
       record[key] = FILTERED
     }
   }

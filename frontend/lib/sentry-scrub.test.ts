@@ -91,6 +91,20 @@ describe('scrubSecretHeaders', () => {
     })
   })
 
+  it('filters an attribute spelled with the header name dashes kept', () => {
+    const event = {
+      contexts: {
+        trace: { data: { 'http.request.header.x-vercel-protection-bypass': BYPASS_VALUE } },
+      },
+    }
+
+    scrubSecretHeaders(event)
+
+    expect(event.contexts.trace.data).toEqual({
+      'http.request.header.x-vercel-protection-bypass': '[Filtered]',
+    })
+  })
+
   it('filters an attribute whose value is an array', () => {
     const event = {
       contexts: {
