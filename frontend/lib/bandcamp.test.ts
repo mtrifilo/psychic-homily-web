@@ -309,7 +309,7 @@ describe('resolveBandcampEmbed', () => {
     expect(spy).toHaveBeenCalledTimes(1)
   })
 
-  it('reports a null status when the fetch throws', async () => {
+  it('reports an unclassifiable throw as a null status with an unknown cause', async () => {
     mockFetchSequence(new Error('network down'))
     const result = await resolveBandcampEmbed(
       'https://x.bandcamp.com/track/x'
@@ -317,8 +317,87 @@ describe('resolveBandcampEmbed', () => {
     expect(result).toEqual({
       ok: false,
       status: null,
-      error: 'Failed to fetch Bandcamp page',
+      cause: 'unknown',
+      causeDetail: 'Error',
+      error: 'Failed to fetch Bandcamp page (unknown)',
     })
+  })
+
+  // The shapes Node's fetch (undici) rejects with, as measured on Node 24.
+  it.each([
+    [
+      'timeout',
+      Object.assign(new Error('The operation was aborted due to timeout'), {
+        name: 'TimeoutError',
+      }),
+      undefined,
+    ],
+    [
+      'redirect-refused',
+      new TypeError('fetch failed', { cause: new Error('unexpected redirect') }),
+      undefined,
+    ],
+    [
+      'network',
+      new TypeError('fetch failed', {
+        cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }),
+      }),
+      'UND_ERR_SOCKET',
+    ],
+    [
+      'network',
+      new TypeError('fetch failed', { cause: new Error('bad port') }),
+      'bad port',
+    ],
+  ] as const)('keeps the cause class of a thrown fetch: %s', async (cause, error, detail) => {
+    mockFetchSequence(error)
+    const result = await resolveBandcampEmbed('https://x.bandcamp.com/track/x')
+    expect(result).toEqual({
+      ok: false,
+      status: null,
+      cause,
+      causeDetail: detail,
+      error: `Failed to fetch Bandcamp page (${cause})`,
+    })
+  })
+
+  it('names the allow-list refusal as its cause', async () => {
+    const result = await resolveBandcampEmbed('https://bandcamp.com.evil.test/album/x')
+    expect(result).toMatchObject({ ok: false, status: null, cause: 'url-refused' })
+  })
+
+  it('answers with the sibling failure when the input 404s and the sibling throws', async () => {
+    mockFetchSequence(
+      { ok: false, status: 404 },
+      new TypeError('fetch failed', { cause: new Error('unexpected redirect') })
+    )
+    const result = await resolveBandcampEmbed('https://x.bandcamp.com/album/maybe')
+    expect(result).toMatchObject({
+      ok: false,
+      status: null,
+      cause: 'redirect-refused',
+    })
+  })
+
+  it('answers with the sibling status when the input 404s and the sibling fails otherwise', async () => {
+    mockFetchSequence({ ok: false, status: 404 }, { ok: false, status: 503 })
+    const result = await resolveBandcampEmbed('https://x.bandcamp.com/album/maybe')
+    expect(result).toEqual({
+      ok: false,
+      status: 503,
+      error: 'Failed to fetch Bandcamp page: 503',
+    })
+  })
+
+  it('fails with 404 when the URL has no sibling to try', async () => {
+    const spy = mockFetchSequence({ ok: false, status: 404 })
+    const result = await resolveBandcampEmbed('https://x.bandcamp.com/')
+    expect(result).toEqual({
+      ok: false,
+      status: 404,
+      error: 'Failed to fetch Bandcamp page: 404',
+    })
+    expect(spy).toHaveBeenCalledTimes(1)
   })
 
   it('fails when the page loads but has no embed id', async () => {

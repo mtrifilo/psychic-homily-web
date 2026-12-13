@@ -7,6 +7,7 @@ import { useTheme } from 'next-themes'
 import { type SpotifyEmbedKind } from '@/lib/spotify'
 import {
   BANDCAMP_THEME_COLORS,
+  BANDCAMP_UNREACHABLE_HEADER,
   bandcampEmbedSrc,
   isAllowedBandcampUrl,
   isBandcampReleaseUrl,
@@ -75,14 +76,21 @@ const TRANSIENT_RESOLVE_STATUSES = new Set([408, 429])
  * us apart from something actually broken. Being throttled is operational
  * weather, and it arrives once per distinct URL on a page, so reporting it at
  * error level would page loudest exactly when a bill is longest.
+ *
+ * `reportedByServer` marks the route's own 502 for "Bandcamp could not be
+ * reached", which the route has already reported with its cause. Any other
+ * 5xx, a platform 502 included, does not carry the route's header.
  */
 class TransientResolveError extends Error {
   readonly rateLimited: boolean
+  readonly reportedByServer: boolean
 
-  constructor(status: number) {
-    super(`Bandcamp embed resolve failed: ${status}`)
+  constructor(response: Response) {
+    super(`Bandcamp embed resolve failed: ${response.status}`)
     this.name = 'TransientResolveError'
-    this.rateLimited = TRANSIENT_RESOLVE_STATUSES.has(status)
+    this.rateLimited = TRANSIENT_RESOLVE_STATUSES.has(response.status)
+    this.reportedByServer =
+      response.status === 502 && response.headers.has(BANDCAMP_UNREACHABLE_HEADER)
   }
 }
 
@@ -95,7 +103,7 @@ async function resolveBandcampEmbed(albumUrl: string): Promise<BandcampEmbed | n
       response.status >= 500 ||
       TRANSIENT_RESOLVE_STATUSES.has(response.status)
     ) {
-      throw new TransientResolveError(response.status)
+      throw new TransientResolveError(response)
     }
     return null
   }
@@ -213,6 +221,10 @@ export function MusicEmbed({
       try {
         return await resolveBandcampEmbed(resolvableAlbumUrl as string)
       } catch (error) {
+        // The route has already reported this failure with its cause.
+        if (error instanceof TransientResolveError && error.reportedByServer) {
+          throw error
+        }
         Sentry.captureException(error, {
           // Being rate-limited is expected weather, not a defect, and it
           // arrives once per distinct URL on the page: a long bill would
