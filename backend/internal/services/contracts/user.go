@@ -333,7 +333,9 @@ type UserServiceInterface interface {
 	// displayName names the account by the provider's first and last names;
 	// a non-blank one is its display name; a blank one gives it no name.
 	// The bool is true only when this call created the account, and false
-	// when identity was already attached to it.
+	// when identity was already attached to it. An error after the insert
+	// (reloading the account) returns false with the error, and the account
+	// stays.
 	FindOrCreateUserFromOAuthIdentity(identity OAuthIdentity, consent *OAuthSignupConsent, displayName *string) (*authm.User, bool, error)
 	// LinkOAuthAccountToUser attaches a provider identity to an already
 	// authenticated account, ignoring the provider's address.

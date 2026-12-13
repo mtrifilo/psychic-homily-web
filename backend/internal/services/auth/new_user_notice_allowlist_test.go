@@ -21,6 +21,13 @@ import (
 // TestSessionMintsAreOnlyMadeByAuthenticationFactors it matches the name
 // alone, so a method value is caught as surely as a call.
 //
+// What it does NOT do: follow calls (a new caller of a listed handler method
+// is not reported), count calls (a listed function is one entry however many
+// times it names the method), or check the gate inside a listed function. The
+// handlers' behaviour tests cover the gate for the sign-up step and passkey
+// sign-up. The Apple entry's gate is an age check on the account, an
+// approximation of "created by this request".
+//
 // If you add a site, it must be a path that creates an account, and it must
 // announce only an account this request created.
 var newUserNoticeAllowlist = map[string]string{

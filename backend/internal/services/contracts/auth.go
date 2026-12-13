@@ -414,8 +414,9 @@ type AuthServiceInterface interface {
 	// pending sign-up through
 	// UserServiceInterface.FindOrCreateUserFromOAuthIdentity, and issues a
 	// session for it. Refusals are that method's. Any error returns no
-	// completion, including one that follows the account's creation, so the
-	// caller treats every error as a sign-up that did not happen.
+	// completion. An error after the account's insert (reloading it, or
+	// issuing its session) leaves the account in place, unannounced: the next
+	// sign-in finds it as an existing account.
 	CompleteOAuthSignup(signup *OAuthPendingSignup, consent *OAuthSignupConsent, displayName *string) (*OAuthSignupCompletion, error)
 	// CompleteOAuthLink attaches the handshake's identity to an already
 	// authenticated userID and issues no session. sessionsValidAfter is the
