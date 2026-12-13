@@ -36,7 +36,7 @@ Each step is written the way the driver reports it. `{seed.<key>}` is a value fr
 3. `expect visible text="Sign in to your account"`
 4. `expect absent role=heading name="Admin Console"`
 
-**Covers** `frontend/app/admin/**`, `frontend/features/admin/**`, `frontend/lib/hooks/common/useAuthRouteGuard.ts`
+**Covers** `frontend/app/admin/**`, `frontend/features/admin/**`, `frontend/lib/auth-href.ts`, `frontend/lib/hooks/common/useAuthRouteGuard.ts`
 
 Notes: A signed-in non-admin sees Access Denied for a moment and is sent home; a visitor is sent to sign in.
 
@@ -62,7 +62,7 @@ Notes: A signed-in non-admin sees Access Denied for a moment and is sent home; a
 2. `expect url path=/auth`
 3. `expect visible text="Sign in to your account"`
 
-**Covers** `frontend/app/library/calendar/**`, `frontend/features/collections/components/saved-shows-calendar/CalendarStepsPage.tsx`, `frontend/features/collections/components/saved-shows-calendar/calendarStepsPageCopy.ts`, `frontend/features/collections/components/saved-shows-calendar/useCalendarStepsPage.ts`, `frontend/features/collections/lib/calendarDevice.ts`, `frontend/lib/hooks/common/useAuthRouteGuard.ts`, `frontend/lib/hooks/common/useHydrated.ts`, `backend/internal/api/handlers/engagement/calendar_steps.go`
+**Covers** `frontend/app/library/calendar/**`, `frontend/features/collections/components/saved-shows-calendar/CalendarStepsPage.tsx`, `frontend/features/collections/components/saved-shows-calendar/calendarStepsPageCopy.ts`, `frontend/features/collections/components/saved-shows-calendar/useCalendarStepsPage.ts`, `frontend/features/collections/lib/calendarDevice.ts`, `frontend/lib/auth-href.ts`, `frontend/lib/hooks/common/useAuthRouteGuard.ts`, `frontend/lib/hooks/common/useHydrated.ts`, `backend/internal/api/handlers/engagement/calendar_steps.go`
 
 Notes: Checks the state of an account with no calendar link, which is the stage test user's. Never click Add to calendar: it makes the private link (a write) and the page then shows its address, a credential in a screenshot. If the test user ever has a link, this entry fails at the button check; read the screenshots before publishing anything.
 
@@ -108,7 +108,7 @@ Notes: Checks the state of an account with no calendar link, which is the stage 
 2. `expect url path=/auth`
 3. `expect visible text="Sign in to your account"`
 
-**Covers** `frontend/app/library/page.tsx`, `frontend/features/library/**`, `frontend/features/home/components/SavedShowsModule.tsx`, `frontend/features/collections/components/saved-shows-calendar/SavedShowsCalendarLink.tsx`, `frontend/features/collections/components/saved-shows-calendar/calendarPanelArrival.ts`, `frontend/components/shared/SaveButton.tsx`, `frontend/lib/hooks/common/useAuthRouteGuard.ts`, `frontend/lib/hooks/common/useUrlHash.ts`, `backend/internal/api/handlers/engagement/saved_show.go`, `backend/internal/api/routes/saved_shows.go`
+**Covers** `frontend/app/library/page.tsx`, `frontend/features/library/**`, `frontend/features/home/components/SavedShowsModule.tsx`, `frontend/features/collections/components/saved-shows-calendar/SavedShowsCalendarLink.tsx`, `frontend/features/collections/components/saved-shows-calendar/calendarPanelArrival.ts`, `frontend/components/shared/SaveButton.tsx`, `frontend/lib/auth-href.ts`, `frontend/lib/hooks/common/useAuthRouteGuard.ts`, `frontend/lib/hooks/common/useUrlHash.ts`, `backend/internal/api/handlers/engagement/saved_show.go`, `backend/internal/api/routes/saved_shows.go`
 
 Notes: Never click [ Add to calendar ]: opening the panel makes the account's private calendar link when it has none (a write) and shows its address, which is a credential in a screenshot. The arrival fragment #calendar-feed only focuses the link and is removed from the address. The test user's saved shows come from every seeded instance, so the checks look for this instance's venue among them.
 
@@ -187,7 +187,7 @@ Notes: The bell is hidden below the sm breakpoint, so the entry runs at 1440 onl
 12. `expect aria-expanded of within(css="li[tabindex='-1']") role=button name~/^\[Show / = "false"`
 13. `screenshot back-keeps-collapsed`
 
-**Covers** `frontend/app/page.tsx`, `frontend/app/notifications/**`, `frontend/features/home/components/LibraryUpdates.tsx`, `frontend/features/notifications/**`, `frontend/lib/hooks/common/useAuthRouteGuard.ts`, `frontend/lib/hooks/common/useUrlHash.ts`, `frontend/lib/utils/timeUtils.ts`, `backend/internal/api/handlers/notification/**`, `backend/internal/services/contracts/notification*.go`, `backend/internal/services/notification/filter_service.go`, `backend/internal/services/notification/venue_follow_notify.go`
+**Covers** `frontend/app/page.tsx`, `frontend/app/notifications/**`, `frontend/features/home/components/LibraryUpdates.tsx`, `frontend/features/notifications/**`, `frontend/lib/hooks/common/useAuthRouteGuard.ts`, `frontend/lib/hooks/common/useUrlHash.ts`, `backend/internal/api/handlers/notification/**`, `backend/internal/services/contracts/notification*.go`, `backend/internal/services/notification/filter_service.go`, `backend/internal/services/notification/venue_follow_notify.go`
 
 Notes: Needs an alert with more than five shows, so its row has the [Show ...] control. The arrival row is the one the inbox gives tabindex -1. The first transition runs at 1440; the second at 390, where one alert already makes the inbox taller than the window, so the scroll check has a position to keep (a saved scrollY of 0 fails the check), and it leaves through the phone tab bar.
 
@@ -217,7 +217,7 @@ Notes: Needs an alert with more than five shows, so its row has the [Show ...] c
 2. `expect url path=/auth`
 3. `expect visible text="Sign in to your account"`
 
-**Covers** `frontend/app/settings/**`, `frontend/features/settings/**`, `frontend/app/profile/**`, `frontend/features/auth/components/settings/**`, `frontend/lib/hooks/common/useAuthRouteGuard.ts`
+**Covers** `frontend/app/settings/**`, `frontend/features/settings/**`, `frontend/app/profile/**`, `frontend/features/auth/components/settings/**`, `frontend/lib/auth-href.ts`, `frontend/lib/hooks/common/useAuthRouteGuard.ts`
 
 Notes: The page shows the account's address; the driver masks it in every screenshot and video.
 
@@ -276,7 +276,7 @@ Notes: The page shows the account's address; the driver masks it in every screen
 2. `expect url path=/auth`
 3. `expect visible text="Sign in to your account"`
 
-**Covers** `frontend/features/collections/components/saved-shows-calendar/SettingsCalendar*.tsx`, `frontend/features/collections/components/saved-shows-calendar/settingsCalendarCopy.ts`, `frontend/features/collections/components/saved-shows-calendar/useSettingsCalendar.ts`, `frontend/features/collections/lib/calendarDevice.ts`, `frontend/features/auth/components/settings/**`, `frontend/features/settings/**`, `frontend/app/settings/page.tsx`, `frontend/app/profile/**`, `frontend/lib/hooks/common/useAuthRouteGuard.ts`, `frontend/lib/hooks/common/useHydrated.ts`, `frontend/lib/hooks/common/useUrlHash.ts`, `backend/internal/api/handlers/engagement/calendar.go`, `backend/internal/api/handlers/engagement/saved_shows_calendar.go`, `backend/internal/api/routes/calendar.go`
+**Covers** `frontend/features/collections/components/saved-shows-calendar/SettingsCalendar*.tsx`, `frontend/features/collections/components/saved-shows-calendar/settingsCalendarCopy.ts`, `frontend/features/collections/components/saved-shows-calendar/useSettingsCalendar.ts`, `frontend/features/collections/lib/calendarDevice.ts`, `frontend/features/auth/components/settings/**`, `frontend/features/settings/**`, `frontend/app/settings/page.tsx`, `frontend/app/profile/**`, `frontend/lib/auth-href.ts`, `frontend/lib/hooks/common/useAuthRouteGuard.ts`, `frontend/lib/hooks/common/useHydrated.ts`, `frontend/lib/hooks/common/useUrlHash.ts`, `backend/internal/api/handlers/engagement/calendar.go`, `backend/internal/api/handlers/engagement/saved_shows_calendar.go`, `backend/internal/api/routes/calendar.go`
 
 Notes: Checks the card of an account with no calendar link, which is the stage test user's. Never click Add to calendar, New link or Turn off: each writes, and with a link the card shows its addresses, credentials in a screenshot. If the test user ever has a link, this entry fails at the no-calendar line; read the screenshots before publishing anything.
 

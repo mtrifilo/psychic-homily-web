@@ -12,6 +12,7 @@
     "frontend/features/settings/**",
     "frontend/app/settings/page.tsx",
     "frontend/app/profile/**",
+    "frontend/lib/auth-href.ts",
     "frontend/lib/hooks/common/useAuthRouteGuard.ts",
     "frontend/lib/hooks/common/useHydrated.ts",
     "frontend/lib/hooks/common/useUrlHash.ts",

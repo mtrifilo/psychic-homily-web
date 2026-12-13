@@ -10,6 +10,7 @@
     "frontend/features/collections/components/saved-shows-calendar/SavedShowsCalendarLink.tsx",
     "frontend/features/collections/components/saved-shows-calendar/calendarPanelArrival.ts",
     "frontend/components/shared/SaveButton.tsx",
+    "frontend/lib/auth-href.ts",
     "frontend/lib/hooks/common/useAuthRouteGuard.ts",
     "frontend/lib/hooks/common/useUrlHash.ts",
     "backend/internal/api/handlers/engagement/saved_show.go",

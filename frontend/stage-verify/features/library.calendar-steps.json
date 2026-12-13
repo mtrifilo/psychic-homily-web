@@ -9,6 +9,7 @@
     "frontend/features/collections/components/saved-shows-calendar/calendarStepsPageCopy.ts",
     "frontend/features/collections/components/saved-shows-calendar/useCalendarStepsPage.ts",
     "frontend/features/collections/lib/calendarDevice.ts",
+    "frontend/lib/auth-href.ts",
     "frontend/lib/hooks/common/useAuthRouteGuard.ts",
     "frontend/lib/hooks/common/useHydrated.ts",
     "backend/internal/api/handlers/engagement/calendar_steps.go"

@@ -127,11 +127,9 @@ describe('affectedEntries', () => {
       expect(a.uncovered).toEqual([])
     })
 
-    it('runs every entry that renders the venue alert dates for a change to the date formatters', () => {
+    it('runs every entry whose checks read a venue alert date for a change to the date formatters', () => {
       const a = affectedEntries(['frontend/lib/utils/timeUtils.ts'], entries)
-      expect(a.run.map(r => r.entry.name)).toEqual(
-        expect.arrayContaining(['notifications.bell-venue-alert', 'notifications.venue-alert', 'venues.alert-arrival'])
-      )
+      expect(a.run.map(r => r.entry.name)).toEqual(expect.arrayContaining(['notifications.bell-venue-alert', 'venues.alert-arrival']))
     })
 
     it('lists a shared module no entry covers as user-facing and uncovered, so no entry covers frontend/lib as a whole', () => {
