@@ -42,7 +42,7 @@ const USAGE = `usage:
   bun stage-verify/cli.ts affected PATH... | --range A..B   entries the changed paths call for, and uncovered paths
   bun stage-verify/cli.ts post-merge PR --out DIR [--instance a] [--wait-min 30] [--poll-s 30] [--keep-seed]
   bun stage-verify/cli.ts promote-gate A..B                 merged user-facing PRs in the range with no stage check comment
-roles: visitor, user, admin
+roles: ${ROLES.join(', ')}
 options:
   --themes light,dark       themes to capture (default both)
   --viewports 1440,390      widths to capture (default both)
@@ -98,7 +98,7 @@ function intOption(raw: string, what: string, min: number, max: number): number 
 }
 
 function roles(raw: string[] | undefined): Role[] {
-  if (!raw?.length) throw new Refusal('give at least one --role (visitor, user or admin)')
+  if (!raw?.length) throw new Refusal(`give at least one --role (${ROLES.join(', ')})`)
   return listOf(raw.join(','), ROLES, 'role')
 }
 

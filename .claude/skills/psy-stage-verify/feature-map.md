@@ -2,7 +2,7 @@
 
 Generated from `frontend/stage-verify/features/*.json` by `cd frontend && bun stage-verify/cli.ts map`. Do not edit this page: change the entries and run `map` again (a unit test fails while the two differ). The manual is `SKILL.md` in this folder.
 
-9 features in 5 areas. Run one with `bun stage-verify/cli.ts entry <name> --target stage --out <dir>`; `affected` lists the entries a set of changed paths calls for.
+10 features in 5 areas. Run one with `bun stage-verify/cli.ts entry <name> --target stage --out <dir>`; `affected` lists the entries a set of changed paths calls for.
 
 Each step is written the way the driver reports it. `{seed.<key>}` is a value from the seed scenario's result line, filled in when the entry runs.
 
@@ -192,6 +192,30 @@ Notes: The bell is hidden below the sm breakpoint, so the entry runs at 1440 onl
 Notes: Needs an alert with more than five shows, so its row has the [Show ...] control. The arrival row is the one the inbox gives tabindex -1. The first transition runs at 1440; the second at 390, where one alert already makes the inbox taller than the window, so the scroll check has a position to keep (a saved scrollY of 0 fails the check), and it leaves through the phone tab bar.
 
 ## settings
+
+### Account settings for an unverified address: the Unverified badge and the resend control
+
+`settings.account-unverified` · roles: unverified · seed: none · widths: 1440, 390
+
+**How to reach it**
+
+1. `goto /settings`
+2. `expect visible role=heading name="Settings"`
+3. `click within(role=region name="Account") role=link name="Manage in profile settings"`
+
+**What is checked** (every role, theme and width)
+
+- `expect url path=/profile`
+- `expect visible role=heading name="Edit profile & settings"`
+- `expect visible text="Your sign-in email"`
+- `expect visible text="Unverified"`
+- `expect visible role=button name="Resend verification"`
+- `expect absent text="Verified"`
+- `screenshot account`
+
+**Covers** `frontend/app/settings/**`, `frontend/features/settings/**`, `frontend/app/profile/**`, `frontend/features/auth/components/settings/**`, `frontend/features/auth/components/verification-resend.tsx`, `frontend/features/auth/hooks/useVerificationResendCooldown.ts`
+
+Notes: Needs the unverified test account on the target: on stage, create it once from backend/ with go run ./cmd/stage-sign-in-link create --role unverified --confirm (the sign-in refusal names that command when it is missing). Runs as that account, which the driver refuses unless the profile reports an unverified address. Never click Resend verification: it sends stage mail to the account. If the address was verified by mistake, restore it with backend/cmd/stage-sign-in-link create --role unverified --confirm. The page shows the account's address; the driver masks it in every screenshot and video.
 
 ### Account settings: the sign-in email, from the Settings hub
 
