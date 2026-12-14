@@ -27,8 +27,9 @@ type RelationshipDerivationService struct {
 	relService *ArtistRelationshipService
 	interval   time.Duration
 
-	// runAtBoot and runStore feed the loop's LoopConfig. Their zero values keep
-	// the default schedule: first cycle from persisted run state, through the
+	// runAtBoot and runStore feed the loop's LoopConfig and are set only by
+	// tests. NewRelationshipDerivationService leaves both zero, which keeps the
+	// default schedule: first cycle from persisted run state, through the
 	// process-wide run store.
 	runAtBoot bool
 	runStore  shared.RunStore
@@ -75,7 +76,8 @@ func (s *RelationshipDerivationService) Stop() {
 }
 
 // runLoop runs the periodic derivation cycle.
-// No cycle on the boot path — the admin endpoint is used for immediate triggering.
+// Unless runAtBoot is set, no cycle runs on the boot path; the admin endpoint
+// is used for immediate triggering.
 // The first cycle is scheduled from persisted run state; before that,
 // shared_bills derivation reached exactly one cycle in the life of production.
 func (s *RelationshipDerivationService) runLoop(ctx context.Context) {

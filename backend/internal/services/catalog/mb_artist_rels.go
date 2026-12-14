@@ -133,8 +133,10 @@ func mbDetailType(relType string) string {
 // upsertAndReconcileDerived (PSY-1332). Idempotent and re-runnable.
 //
 // Full rebuild each cycle (~1 req/s × N MBIDs). Acceptable on the 24h ticker.
-// Once ctx is done the pass returns ctx's error before its next lookup, or as
-// soon as the lookup in flight fails, and writes nothing.
+// A pass that finds ctx done before it starts writing returns ctx's error and
+// writes nothing: it checks before every lookup, after a failed lookup, and
+// once more after the last lookup. The writes take no context, so a pass
+// already writing when ctx ends finishes them and returns nil.
 func (s *ArtistRelationshipService) DeriveMusicBrainzArtistRels(ctx context.Context) (contracts.MusicBrainzArtistRelsResult, error) {
 	return s.deriveMusicBrainzArtistRels(ctx, MusicBrainzArtistRelsOptions{})
 }
@@ -256,6 +258,10 @@ func (s *ArtistRelationshipService) deriveMusicBrainzArtistRels(ctx context.Cont
 				sideRels = append(sideRels, rel)
 			}
 		}
+	}
+
+	if err := ctx.Err(); err != nil {
+		return result, err
 	}
 
 	if opts.DryRun {

@@ -15,8 +15,10 @@ import (
 
 const (
 	// derivationStopBound is how long Stop may take once the loop's context is
-	// cancelled with a MusicBrainz lookup in flight. One production lookup slot
-	// is 1.1 s; the fake lookup below returns as soon as its context is done.
+	// cancelled with a MusicBrainz lookup in flight: well under the client's
+	// 1.1 s slot between lookups. The fake lookup returns as soon as its context
+	// is done, so this bounds the cycle's own exit and the run-state write, not
+	// the real client's throttle.
 	derivationStopBound = 500 * time.Millisecond
 
 	// derivationReachBound is a failure deadline only: a passing run reaches the
