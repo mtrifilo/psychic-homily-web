@@ -733,15 +733,20 @@ func main() {
 	// Only started services are stopped: a service's cancel is nil when its
 	// DISABLE_* or ENABLE_* flag kept it from starting.
 	//
-	// The auth email outbox comes first, so it is the first cancelled: its
-	// tick hands every row it has not sent back to `pending` once its context
-	// is cancelled, and a row left `processing` blocks that account's next
-	// request until reclaimed.
+	// Every service is cancelled before any Stop is called, and the Stops run
+	// side by side, so no service's cancel or Stop waits on another service.
+	// The auth email outbox relies on that: its tick hands every row it has
+	// not sent back to `pending` once its context is cancelled, and a row left
+	// `processing` blocks that account's next request until reclaimed.
+	//
+	// Each name is the service's loop name where it runs one loop. Each stop
+	// is a method value with a pointer receiver, so building it for a service
+	// that never started (a nil field) is safe.
 	shutdown := shutdownSequence{
 		logger:           log.Default(),
 		flushHeldDiscord: sc.Discord.FlushHeld,
 		services: startedServices(
-			backgroundService{"auth_email_outbox", authEmailOutboxCancel, sc.AuthEmailOutbox.Stop},
+			backgroundService{authsvc.AuthEmailOutboxLoopName, authEmailOutboxCancel, sc.AuthEmailOutbox.Stop},
 			backgroundService{"cleanup", cleanupCancel, sc.Cleanup.Stop},
 			backgroundService{"reminder", reminderCancel, sc.Reminder.Stop},
 			backgroundService{"enrichment_worker", enrichmentCancel, sc.EnrichmentWorker.Stop},
@@ -761,13 +766,14 @@ func main() {
 			backgroundService{"release_links_sweep", releaseLinksSweepCancel, sc.ReleaseLinksSweep.Stop},
 			backgroundService{"street_geocode_sweep", streetGeocodeSweepCancel, sc.StreetGeocodeSweep.Stop},
 			backgroundService{"venue_timezone_sweep", venueTimezoneSweepCancel, sc.VenueTimezoneSweep.Stop},
-			backgroundService{"radio_tracks_rebuild", radioTracksRebuildCancel, sc.RadioTracksRebuild.Stop},
-			backgroundService{"webauthn_challenge_sweep", challengeSweepCancel, sc.ChallengeSweep.Stop},
-			backgroundService{"webauthn_signup_challenge_sweep", signupChallengeSweepCancel, sc.SignupChallengeSweep.Stop},
+			backgroundService{catalog.RadioTracksRebuildLoopName, radioTracksRebuildCancel, sc.RadioTracksRebuild.Stop},
+			backgroundService{authsvc.ChallengeSweepLoopName, challengeSweepCancel, sc.ChallengeSweep.Stop},
+			backgroundService{authsvc.SignupChallengeSweepLoopName, signupChallengeSweepCancel, sc.SignupChallengeSweep.Stop},
 			backgroundService{"sweep_health_check", sweepHealthCheckCancel, sc.SweepHealthCheck.Stop},
-			backgroundService{"indexnow_pinger", indexNowCancel, sc.IndexNow.Stop},
-			backgroundService{"page_refresh", pageRefreshCancel, sc.PageRefresh.Stop},
+			backgroundService{indexnow.LoopName, indexNowCancel, sc.IndexNow.Stop},
+			backgroundService{pagerefresh.LoopName, pageRefreshCancel, sc.PageRefresh.Stop},
 		),
+		stopTimeout:                 backgroundStopTimeout,
 		shutdownHTTP:                srv.Shutdown,
 		drainAuditWrites:            servicesshared.ShutdownAuditWrites,
 		drainCalendarFeedReadWrites: servicesshared.ShutdownCalendarFeedReadWrites,

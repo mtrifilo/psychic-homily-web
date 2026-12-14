@@ -83,6 +83,16 @@ func stopBackgroundServices(ctx context.Context, services []backgroundService) [
 		case i := <-returned:
 			stopped[i] = true
 		case <-ctx.Done():
+			// A Stop whose return is already sent counts as stopped, even when
+			// the deadline and its send were ready together.
+			for drained := false; !drained; {
+				select {
+				case i := <-returned:
+					stopped[i] = true
+				default:
+					drained = true
+				}
+			}
 			var names []string
 			for i, svc := range services {
 				if !stopped[i] {
@@ -95,9 +105,11 @@ func stopBackgroundServices(ctx context.Context, services []backgroundService) [
 	return nil
 }
 
-// cleanStopLine is the last line of a shutdown in which every step finished.
-// A deploy log is read for this exact line to tell a clean stop from an
-// unclean one, so no other outcome prints it.
+// cleanStopLine is the last line of a shutdown in which every background
+// service stopped by the shared deadline and the HTTP server shut down without
+// error. A deploy log is read for this exact line to tell whether every
+// background service stopped, so a shutdown that left one running never prints
+// it. A drain or Discord wait that gave up is reported by its own WARNING line.
 const cleanStopLine = "Server gracefully stopped."
 
 // uncleanStopLine is the last line of a shutdown that went on while background
@@ -111,6 +123,8 @@ type shutdownSequence struct {
 
 	flushHeldDiscord func()
 	services         []backgroundService
+	// stopTimeout is the shared deadline for every service's Stop.
+	stopTimeout time.Duration
 
 	shutdownHTTP                func(context.Context) error
 	drainAuditWrites            func(context.Context) error
@@ -120,7 +134,7 @@ type shutdownSequence struct {
 
 // run performs the sequence and returns the HTTP server's shutdown error. When
 // that error is nil, run logs the final line itself. The services' shared stop
-// deadline is backgroundStopTimeout from now, or the end of ctx if sooner.
+// deadline is s.stopTimeout from now, or the end of ctx if sooner.
 //
 // The HTTP shutdown, the two drains and the Discord wait run whether or not
 // every background service stopped by the shared deadline, and none of them
@@ -130,7 +144,7 @@ func (s shutdownSequence) run(ctx context.Context) error {
 	// steps below run; shutdownDiscord, last, waits for them.
 	s.flushHeldDiscord()
 
-	stopCtx, stopCancel := context.WithTimeout(ctx, backgroundStopTimeout)
+	stopCtx, stopCancel := context.WithTimeout(ctx, s.stopTimeout)
 	stillStopping := stopBackgroundServices(stopCtx, s.services)
 	stopCancel()
 	if len(stillStopping) > 0 {
