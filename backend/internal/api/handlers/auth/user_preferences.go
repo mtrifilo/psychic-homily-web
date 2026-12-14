@@ -267,6 +267,116 @@ func newHomeLayoutResponse(message string, layout *authm.HomeLayout) *HomeLayout
 }
 
 // ===========================================================================
+// Nav shortcuts
+// ===========================================================================
+
+// SetNavShortcutsRequest carries the WHOLE document; the write replaces
+// whatever is stored. The body is the document itself rather than a wrapper so
+// the request, the response field and the profile payload all describe the
+// same shape.
+type SetNavShortcutsRequest struct {
+	Body authm.NavShortcuts
+}
+
+// ClearNavShortcutsRequest takes nothing: the endpoint resets the session
+// user's own shortcuts, and the user comes from the session.
+type ClearNavShortcutsRequest struct{}
+
+// NavShortcutsResponse reports the resulting document. An ABSENT nav_shortcuts
+// is both bars at their shipped defaults, the state DELETE restores.
+//
+// omitempty for the same reason as HomeLayoutResponse.
+type NavShortcutsResponse struct {
+	Body struct {
+		Success   bool                `json:"success"`
+		Message   string              `json:"message"`
+		Shortcuts *authm.NavShortcuts `json:"nav_shortcuts,omitempty"`
+	}
+}
+
+// SetNavShortcutsHandler handles PUT /auth/preferences/nav-shortcuts.
+func (h *UserPreferencesHandler) SetNavShortcutsHandler(ctx context.Context, req *SetNavShortcutsRequest) (*NavShortcutsResponse, error) {
+	requestID := logger.GetRequestID(ctx)
+
+	user := middleware.GetUserFromContext(ctx)
+	if user == nil {
+		return nil, huma.Error401Unauthorized("Authentication required")
+	}
+
+	shortcuts := req.Body
+	stored, err := h.userService.SetNavShortcuts(user.ID, &shortcuts)
+	// A nil document with a nil error is a broken implementation, not a state
+	// this endpoint can report: an absent nav_shortcuts is the RESET signal, so
+	// rendering it here would tell a person who just saved their bars that the
+	// choice was discarded.
+	if err == nil && stored == nil {
+		err = fmt.Errorf("nav shortcuts resolved to nothing")
+	}
+	if err != nil {
+		// A rejected document is the client's mistake and its text names the
+		// broken rule, so it is safe (and useful) to echo. Any other failure is
+		// ours: it gets a 5xx and its detail stays in the log.
+		if errors.Is(err, authm.ErrInvalidNavShortcuts) {
+			logger.FromContext(ctx).Warn("set_nav_shortcuts_rejected",
+				"error", err.Error(),
+				"user_id", user.ID,
+				"request_id", requestID,
+			)
+			return nil, huma.Error422UnprocessableEntity(err.Error())
+		}
+		logger.FromContext(ctx).Error("set_nav_shortcuts_failed",
+			"error", err.Error(),
+			"user_id", user.ID,
+			"request_id", requestID,
+		)
+		return nil, huma.Error500InternalServerError("Failed to save nav shortcuts")
+	}
+
+	logger.FromContext(ctx).Info("set_nav_shortcuts_success",
+		"user_id", user.ID,
+		"bottom_bar_set", shortcuts.BottomBar != nil,
+		"top_bar_set", shortcuts.TopBar != nil,
+	)
+
+	return newNavShortcutsResponse("Nav shortcuts updated", stored), nil
+}
+
+// ClearNavShortcutsHandler handles DELETE /auth/preferences/nav-shortcuts.
+func (h *UserPreferencesHandler) ClearNavShortcutsHandler(ctx context.Context, _ *ClearNavShortcutsRequest) (*NavShortcutsResponse, error) {
+	requestID := logger.GetRequestID(ctx)
+
+	user := middleware.GetUserFromContext(ctx)
+	if user == nil {
+		return nil, huma.Error401Unauthorized("Authentication required")
+	}
+
+	if err := h.userService.ClearNavShortcuts(user.ID); err != nil {
+		logger.FromContext(ctx).Error("clear_nav_shortcuts_failed",
+			"error", err.Error(),
+			"user_id", user.ID,
+			"request_id", requestID,
+		)
+		return nil, huma.Error500InternalServerError("Failed to reset nav shortcuts")
+	}
+
+	logger.FromContext(ctx).Info("clear_nav_shortcuts_success",
+		"user_id", user.ID,
+	)
+
+	return newNavShortcutsResponse("Nav shortcuts reset", nil), nil
+}
+
+// newNavShortcutsResponse builds the shared body so PUT and DELETE cannot
+// drift in what they report.
+func newNavShortcutsResponse(message string, shortcuts *authm.NavShortcuts) *NavShortcutsResponse {
+	resp := &NavShortcutsResponse{}
+	resp.Body.Success = true
+	resp.Body.Message = message
+	resp.Body.Shortcuts = shortcuts
+	return resp
+}
+
+// ===========================================================================
 // One-time first-save hint
 // ===========================================================================
 

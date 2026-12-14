@@ -324,6 +324,10 @@ func setupProtectedAuthRoutes(rc RouteContext) {
 	// rides in the /auth/profile preferences payload the client already loads.
 	huma.Put(rc.Protected, "/auth/preferences/home-layout", userPrefsHandler.SetHomeLayoutHandler)
 	huma.Delete(rc.Protected, "/auth/preferences/home-layout", userPrefsHandler.ClearHomeLayoutHandler)
+	// The person's chosen bottom bar tabs and top bar links. No GET, for the
+	// same reason as home-layout: the document rides in /auth/profile.
+	huma.Put(rc.Protected, "/auth/preferences/nav-shortcuts", userPrefsHandler.SetNavShortcutsHandler)
+	huma.Delete(rc.Protected, "/auth/preferences/nav-shortcuts", userPrefsHandler.ClearNavShortcutsHandler)
 	// One-way stamp for the one-time first-save hint; the value rides in the
 	// /auth/profile preferences payload.
 	huma.Put(rc.Protected, "/auth/preferences/first-save-hint", userPrefsHandler.DismissFirstSaveHintHandler)

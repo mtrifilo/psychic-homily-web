@@ -51,6 +51,8 @@ var requiredSchemaColumns = []requiredColumn{
 	// not just the home-layout one.
 	{Table: "user_preferences", Column: "home_layout"},
 	// Same table, same reason as home_layout.
+	{Table: "user_preferences", Column: "nav_shortcuts"},
+	// Same table, same reason as home_layout.
 	{Table: "user_preferences", Column: "first_save_hint_dismissed_at"},
 	// Same table, same reason as home_layout.
 	{Table: "user_preferences", Column: "nameplate_motion"},
