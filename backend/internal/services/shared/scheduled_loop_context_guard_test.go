@@ -30,8 +30,9 @@ import (
 // What it does NOT do: follow the context past the work function. A work
 // function that passes its context on to a callee that ignores it, or that
 // calls context.Background() itself, passes this test. A work function that
-// mentions its context anywhere counts as using it, even when some of its
-// calls run without it. Sites are counted per enclosing function, so a second
+// mentions its context's name anywhere counts as using it (a field or a new
+// variable spelled the same counts too), even when some of its calls run
+// without it. Sites are counted per enclosing function, so a second
 // discarding call in a function already listed adds no entry.
 //
 // If you add a site, say what a kill mid-cycle costs. Better: pass the context

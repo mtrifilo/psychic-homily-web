@@ -123,7 +123,9 @@ type shutdownSequence struct {
 
 	flushHeldDiscord func()
 	services         []backgroundService
-	// stopTimeout is the shared deadline for every service's Stop.
+	// stopTimeout is the shared deadline for every service's Stop. Zero means
+	// backgroundStopTimeout, so a sequence built without it still gives every
+	// service the production deadline rather than none.
 	stopTimeout time.Duration
 
 	shutdownHTTP                func(context.Context) error
@@ -132,9 +134,18 @@ type shutdownSequence struct {
 	shutdownDiscord             func(context.Context) error
 }
 
+// servicesStopTimeout is the shared deadline the services' Stops get.
+func (s shutdownSequence) servicesStopTimeout() time.Duration {
+	if s.stopTimeout <= 0 {
+		return backgroundStopTimeout
+	}
+	return s.stopTimeout
+}
+
 // run performs the sequence and returns the HTTP server's shutdown error. When
 // that error is nil, run logs the final line itself. The services' shared stop
-// deadline is s.stopTimeout from now, or the end of ctx if sooner.
+// deadline is s.stopTimeout (backgroundStopTimeout when zero) from now, or the
+// end of ctx if sooner.
 //
 // The HTTP shutdown, the two drains and the Discord wait run whether or not
 // every background service stopped by the shared deadline, and none of them
@@ -144,7 +155,7 @@ func (s shutdownSequence) run(ctx context.Context) error {
 	// steps below run; shutdownDiscord, last, waits for them.
 	s.flushHeldDiscord()
 
-	stopCtx, stopCancel := context.WithTimeout(ctx, s.stopTimeout)
+	stopCtx, stopCancel := context.WithTimeout(ctx, s.servicesStopTimeout())
 	stillStopping := stopBackgroundServices(stopCtx, s.services)
 	stopCancel()
 	if len(stillStopping) > 0 {
