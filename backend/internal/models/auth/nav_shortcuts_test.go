@@ -37,8 +37,8 @@ func TestNavShortcutsValidate_Accepts(t *testing.T) {
 		{"top bar alone", &NavShortcuts{
 			Version: NavShortcutsVersion, TopBar: []string{"atlas"},
 		}},
-		// Well formed, and NOT a reset: storing it leaves the column non-NULL.
-		// DELETE is the only reset.
+		// Well formed, and it means what NULL means. It is stored as given
+		// rather than normalised to NULL, so a reader must treat the two alike.
 		{"neither bar", &NavShortcuts{Version: NavShortcutsVersion}},
 		// No links is a real choice for the top bar.
 		{"empty top bar", &NavShortcuts{Version: NavShortcutsVersion, TopBar: []string{}}},

@@ -8,17 +8,20 @@ import (
 
 // Nav shortcuts: which destinations a signed-in person put on the bottom tab
 // bar and in the desktop top bar. Stored in user_preferences.nav_shortcuts as
-// a nullable JSONB document; NULL means both bars are at their shipped
-// defaults (see the migration for why that state must stay representable).
+// a nullable JSONB document. NULL means both bars are at their shipped
+// defaults, and so does a document that names neither bar; a reader must treat
+// the two alike.
 //
 // The ids are OPAQUE here. What can be chosen is "every page in the menus",
-// and the menus live in the frontend (components/layout/nav/navData.ts), so
-// the frontend holds the only list of what an id means. This package checks
-// shape and size, never vocabulary: a second list of pages in Go would drift
-// from the menus and would turn adding a menu page into a change to two
-// services. The cost is that an id no page answers to can be stored. A reader
-// MUST treat a list holding one as "use that bar's default", which it has to
-// do anyway for a page that left the menus after it was chosen.
+// and the menus live in the frontend, so the list that maps an id to a page
+// belongs to the frontend and nowhere else. An id is a name, not a path: it
+// has to fit navShortcutIDPattern, which a path such as /dj-sets does not.
+// This package checks shape and size, never vocabulary: a second list of pages
+// in Go would drift from the menus and would turn adding a menu page into a
+// change to two services. The cost is that an id no page answers to can be
+// stored. A reader MUST treat a list holding one as "use that bar's default",
+// which it has to do anyway for a page that left the menus after it was
+// chosen.
 
 // NavShortcutsVersion is the only document version this server accepts. A
 // newer client's document may place meaning in fields this build does not

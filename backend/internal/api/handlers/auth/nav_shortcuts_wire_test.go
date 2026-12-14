@@ -151,8 +151,10 @@ func TestNavShortcutsWire_SchemaRefusesBeforeTheService(t *testing.T) {
 	}
 }
 
-// The rules the schema cannot state pass huma and are refused by the service.
-// The client must still get a 422 that names the rule, not a 500.
+// The rules this schema does not state pass huma and are refused by the
+// service: the id format, which huma cannot tag on a string list, and the
+// version value and uniqueness, which are left to Validate so the rejection
+// names the rule. The client must still get a 422 with that reason, not a 500.
 func TestNavShortcutsWire_ServiceRulesAnswer422WithTheReason(t *testing.T) {
 	cases := []struct {
 		name     string

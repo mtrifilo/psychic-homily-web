@@ -10,14 +10,15 @@
 -- Array order IS the order on the bar. A bar's key may be absent, which means
 -- that bar is at its default; "top_bar": [] is a real choice (no links).
 --
--- NULL means BOTH bars are at their shipped defaults. That state has to stay
--- representable for the same reason it does for home_layout on this table:
--- "never customized" is not the same as "customized to exactly today's
--- defaults", because the defaults can change.
+-- NULL means BOTH bars are at their shipped defaults. A stored document that
+-- names neither bar means the same, and a reader must treat the two alike.
+-- "At its default" is never stored as a copy of today's default ids, for the
+-- reason home_layout is nullable on this table: the defaults can change, and
+-- a stored copy would hold a person on the old ones.
 --
--- The ids are opaque to the database and to the server: what an id means is
--- the frontend's menu data. The version, the list sizes and the id format are
--- enforced in Go (models/auth/nav_shortcuts.go) rather than by a CHECK
--- constraint, so the rules have one home.
+-- The ids are opaque to the database and to the server: the list that maps an
+-- id to a page belongs to the frontend. The version, the list sizes and the
+-- id format are enforced in Go (models/auth/nav_shortcuts.go) rather than by
+-- a CHECK constraint, so the rules have one home.
 ALTER TABLE user_preferences
     ADD COLUMN nav_shortcuts JSONB;
