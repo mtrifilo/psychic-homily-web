@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -1773,10 +1774,12 @@ func (s *NotificationFilterService) enrichVenueShowAlertNotifications(
 			}
 		}
 	}
-	// One query for every untitled show on the page. A failed read leaves the
-	// bills empty, and those lines read "Untitled Show" rather than the row
-	// losing its list.
-	billByShow, err := shared.BatchResolveShowArtistNames(s.db, untitled)
+	// One query for every untitled show on the page. A show at two followed
+	// venues is a member of two batches, so the ids are made distinct first. A
+	// failed read leaves the bills empty, and those lines read "Untitled Show"
+	// rather than the row losing its list.
+	slices.Sort(untitled)
+	billByShow, err := shared.BatchResolveShowArtistNames(s.db, slices.Compact(untitled))
 	if err != nil {
 		log.Printf("warning: failed to load bills for inbox enrichment: %v", err)
 	}

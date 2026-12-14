@@ -83,6 +83,7 @@ export const USER_FACING: UserFacingRule = {
     { glob: 'backend/internal/services/contracts/**', why: 'the response and service types handlers return' },
     { glob: 'backend/internal/services/notification/**', why: 'every alert and digest email (templates, subjects, links) and the inbox rows the notifications API returns' },
     { glob: 'backend/internal/services/auth/email_outbox.go', why: 'account emails (verification, sign-in, calendar steps)' },
+    { glob: 'backend/internal/services/shared/show_display_title.go', why: 'the name every show line reads as in the inbox rows and digest emails' },
   ],
   exclude: [
     { glob: '**/*.{test,spec}.{ts,tsx,mts,js,mjs}', why: 'tests' },
@@ -97,7 +98,7 @@ export const USER_FACING: UserFacingRule = {
   leftOut: [
     { paths: 'frontend/types/api.d.ts', why: 'generated from the backend\'s API; the handler and contract paths of the same change already count, and counting it too would list it as uncovered on every such pull request' },
     { paths: 'frontend/{proxy.ts,next.config.ts,content/**,public/**}', why: 'redirects, build config, blog content and static files' },
-    { paths: 'backend/internal/services/** (other than contracts, notification and the auth email outbox)', why: 'business logic behind the handlers, sweeps and enrichment; too broad to mean "a response changed"' },
+    { paths: 'backend/internal/services/** (other than contracts, notification, the auth email outbox and the show display title)', why: 'business logic behind the handlers, sweeps and enrichment; too broad to mean "a response changed"' },
     { paths: 'backend/{internal/models,db/migrations,cmd}/**', why: 'storage and command-line tools' },
     { paths: 'frontend/{stage-verify,e2e,e2e-hydration,scripts,test}/**, docs, CI, ios/, .claude/', why: 'tooling, tests and documents' },
   ],

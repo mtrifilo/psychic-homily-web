@@ -401,6 +401,7 @@ A pull request is user-facing, and gets a stage check after it merges, when it c
 | `backend/internal/services/contracts/**` | the response and service types handlers return |
 | `backend/internal/services/notification/**` | every alert and digest email (templates, subjects, links) and the inbox rows the notifications API returns |
 | `backend/internal/services/auth/email_outbox.go` | account emails (verification, sign-in, calendar steps) |
+| `backend/internal/services/shared/show_display_title.go` | the name every show line reads as in the inbox rows and digest emails |
 
 | Excluded | Why |
 | --- | --- |
@@ -417,6 +418,6 @@ Deliberately not counted:
 
 - `frontend/types/api.d.ts`: generated from the backend's API; the handler and contract paths of the same change already count, and counting it too would list it as uncovered on every such pull request.
 - `frontend/{proxy.ts,next.config.ts,content/**,public/**}`: redirects, build config, blog content and static files.
-- `backend/internal/services/** (other than contracts, notification and the auth email outbox)`: business logic behind the handlers, sweeps and enrichment; too broad to mean "a response changed".
+- `backend/internal/services/** (other than contracts, notification, the auth email outbox and the show display title)`: business logic behind the handlers, sweeps and enrichment; too broad to mean "a response changed".
 - `backend/{internal/models,db/migrations,cmd}/**`: storage and command-line tools.
 - `frontend/{stage-verify,e2e,e2e-hydration,scripts,test}/**, docs, CI, ios/, .claude/`: tooling, tests and documents.
