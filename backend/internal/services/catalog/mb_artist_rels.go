@@ -133,7 +133,8 @@ func mbDetailType(relType string) string {
 // upsertAndReconcileDerived (PSY-1332). Idempotent and re-runnable.
 //
 // Full rebuild each cycle (~1 req/s × N MBIDs). Acceptable on the 24h ticker.
-// Ctx cancel stops between lookups.
+// Once ctx is done the pass returns ctx's error before its next lookup, or as
+// soon as the lookup in flight fails, and writes nothing.
 func (s *ArtistRelationshipService) DeriveMusicBrainzArtistRels(ctx context.Context) (contracts.MusicBrainzArtistRelsResult, error) {
 	return s.deriveMusicBrainzArtistRels(ctx, MusicBrainzArtistRelsOptions{})
 }
@@ -203,6 +204,10 @@ func (s *ArtistRelationshipService) deriveMusicBrainzArtistRels(ctx context.Cont
 
 		rels, err := s.mbRels.LookupArtistArtistRelations(ctx, a.MusicBrainzArtistID)
 		if err != nil {
+			// A lookup cut short by ctx is the pass ending, not a MusicBrainz failure.
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return result, ctxErr
+			}
 			result.LookupsFailed++
 			slog.Warn("musicbrainz artist-rels lookup failed",
 				"artist_id", a.ID, "mbid", a.MusicBrainzArtistID, "error", err)

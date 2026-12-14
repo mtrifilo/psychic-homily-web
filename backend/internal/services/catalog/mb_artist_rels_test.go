@@ -218,6 +218,48 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDeriveMusicBrain
 	_ = b
 }
 
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDeriveMusicBrainzArtistRels_CancelDuringLookupWritesNothing() {
+	_ = suite.createArtistWithMBID("A", "mbid-a")
+	_ = suite.createArtistWithMBID("B", "mbid-b")
+	_ = suite.createArtistWithMBID("C", "mbid-c")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	client := &cancellingMBRels{
+		ok:         map[string][]MBArtistRel{"mbid-a": {{Type: "member of band", PeerMBID: "mbid-b"}}},
+		cancelMBID: "mbid-b",
+		cancel:     cancel,
+	}
+	suite.svc.SetArtistRelsClient(client)
+
+	result, err := suite.svc.DeriveMusicBrainzArtistRels(ctx)
+	suite.Require().ErrorIs(err, context.Canceled)
+	suite.Equal(0, result.LookupsFailed, "a lookup cut short by the cancel is not a MusicBrainz failure")
+	suite.Equal(2, client.calls, "no lookup starts after the cancel")
+
+	var count int64
+	suite.db.Model(&catalogm.ArtistRelationship{}).Count(&count)
+	suite.Equal(int64(0), count, "the edge found before the cancel is not written")
+}
+
+// cancellingMBRels answers from ok, except that the lookup for cancelMBID
+// cancels the pass's context and fails the way a request cut short does.
+type cancellingMBRels struct {
+	ok         map[string][]MBArtistRel
+	cancelMBID string
+	cancel     context.CancelFunc
+	calls      int
+}
+
+func (f *cancellingMBRels) LookupArtistArtistRelations(ctx context.Context, mbid string) ([]MBArtistRel, error) {
+	f.calls++
+	if mbid == f.cancelMBID {
+		f.cancel()
+		return nil, fmt.Errorf("request failed: %w", ctx.Err())
+	}
+	return f.ok[mbid], nil
+}
+
 // failingMBRels fails Lookup for one MBID and succeeds for others.
 type failingMBRels struct {
 	ok       map[string][]MBArtistRel

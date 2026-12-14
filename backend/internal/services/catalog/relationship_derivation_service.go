@@ -23,6 +23,12 @@ type RelationshipDerivationService struct {
 	relService *ArtistRelationshipService
 	interval   time.Duration
 
+	// runAtBoot and runStore feed the loop's LoopConfig. Their zero values keep
+	// the default schedule: first cycle from persisted run state, through the
+	// process-wide run store.
+	runAtBoot bool
+	runStore  shared.RunStore
+
 	stopCh chan struct{}
 	wg     sync.WaitGroup
 	logger *slog.Logger
@@ -43,7 +49,8 @@ func NewRelationshipDerivationService(relService *ArtistRelationshipService) *Re
 	}
 }
 
-// Start begins the background derivation service.
+// Start begins the background derivation service. Cancelling ctx ends a cycle
+// in flight; RunDerivationCycle says where it stops.
 func (s *RelationshipDerivationService) Start(ctx context.Context) {
 	s.wg.Add(1)
 	go s.runLoop(ctx)
@@ -53,7 +60,10 @@ func (s *RelationshipDerivationService) Start(ctx context.Context) {
 	)
 }
 
-// Stop gracefully stops the derivation service.
+// Stop gracefully stops the derivation service and waits for its loop to
+// return. Closing the stop channel only prevents the next cycle: a cycle in
+// flight ends early only when the context given to Start is cancelled, so a
+// caller that wants Stop to return promptly cancels that context first.
 func (s *RelationshipDerivationService) Stop() {
 	close(s.stopCh)
 	s.wg.Wait()
@@ -67,20 +77,32 @@ func (s *RelationshipDerivationService) Stop() {
 func (s *RelationshipDerivationService) runLoop(ctx context.Context) {
 	defer s.wg.Done()
 	shared.RunScheduledLoop(ctx, shared.LoopConfig{
-		Name:     "relationship_derivation",
-		Interval: s.interval,
-		StopCh:   s.stopCh,
-	}, func(_ context.Context) {
-		s.RunDerivationCycle()
-	})
+		Name:      "relationship_derivation",
+		Interval:  s.interval,
+		StopCh:    s.stopCh,
+		RunAtBoot: s.runAtBoot,
+		Store:     s.runStore,
+	}, s.RunDerivationCycle)
 }
 
 // RunDerivationCycle runs shared_bills, shared_label, and MusicBrainz
-// member_of / side_project derivation (PSY-1382).
-// Exported for use by the admin trigger endpoint.
-func (s *RelationshipDerivationService) RunDerivationCycle() {
+// member_of / side_project derivation (PSY-1382), in that order.
+//
+// Each step starts only while ctx is live. The MusicBrainz pass also checks
+// ctx before every lookup and writes nothing when it ends early; the two
+// shared steps take no context, so one that is already running finishes first.
+//
+// The cycle logs "relationship derivation cycle complete" only when ctx is
+// live as it returns, and "relationship derivation cycle interrupted"
+// otherwise. RunScheduledLoop applies the same test to the same context when
+// it records the cycle, so a cycle logged as interrupted is never recorded as
+// a completed run.
+func (s *RelationshipDerivationService) RunDerivationCycle(ctx context.Context) {
 	start := time.Now()
 	s.logger.Info("starting relationship derivation cycle")
+	if s.endIfInterrupted(ctx, start) {
+		return
+	}
 
 	// Derive shared bills (artists who share minShows+ approved shows)
 	billsCount, err := s.relService.DeriveSharedBills(contracts.DefaultSharedBillsMinShows)
@@ -88,6 +110,9 @@ func (s *RelationshipDerivationService) RunDerivationCycle() {
 		s.logger.Error("shared bills derivation failed", "error", err)
 	} else {
 		s.logger.Info("shared bills derivation complete", "upserted", billsCount)
+	}
+	if s.endIfInterrupted(ctx, start) {
+		return
 	}
 
 	// Derive shared labels (artists who share minLabels+ labels)
@@ -97,11 +122,14 @@ func (s *RelationshipDerivationService) RunDerivationCycle() {
 	} else {
 		s.logger.Info("shared labels derivation complete", "upserted", labelsCount)
 	}
+	if s.endIfInterrupted(ctx, start) {
+		return
+	}
 
 	// PSY-1382: member_of / side_project from MusicBrainz artist-rels
-	mbResult, err := s.relService.DeriveMusicBrainzArtistRels(context.Background())
+	mbResult, err := s.relService.DeriveMusicBrainzArtistRels(ctx)
 	if err != nil {
-		s.logger.Error("musicbrainz artist-rels derivation failed", "error", err)
+		shared.LogCycleFailure(s.logger, "musicbrainz artist-rels derivation failed", err)
 	} else {
 		s.logger.Info("musicbrainz artist-rels derivation complete",
 			"member_of_upserted", mbResult.MemberOfUpserted,
@@ -111,6 +139,9 @@ func (s *RelationshipDerivationService) RunDerivationCycle() {
 			"peers_skipped", mbResult.PeersSkipped,
 		)
 	}
+	if s.endIfInterrupted(ctx, start) {
+		return
+	}
 
 	s.logger.Info("relationship derivation cycle complete",
 		"shared_bills_upserted", billsCount,
@@ -119,4 +150,18 @@ func (s *RelationshipDerivationService) RunDerivationCycle() {
 		"side_project_upserted", mbResult.SideProjectUpserted,
 		"duration", time.Since(start),
 	)
+}
+
+// endIfInterrupted logs the cycle as interrupted and reports true when ctx is
+// done. The step lines logged before it say which steps finished.
+func (s *RelationshipDerivationService) endIfInterrupted(ctx context.Context, start time.Time) bool {
+	err := ctx.Err()
+	if err == nil {
+		return false
+	}
+	s.logger.Info("relationship derivation cycle interrupted",
+		"error", err,
+		"duration", time.Since(start),
+	)
+	return true
 }
