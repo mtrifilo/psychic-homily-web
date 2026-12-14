@@ -4,7 +4,31 @@ import (
 	"context"
 	"log"
 	"strings"
+	"time"
 )
+
+// httpShutdownTimeout bounds how long shutdown waits for the HTTP server's
+// requests in flight to finish.
+const httpShutdownTimeout = 10 * time.Second
+
+// auditDrainTimeout bounds how long shutdown waits for the queued audit writes
+// after the HTTP server has stopped. It matches the server's own shutdown
+// budget rather than sharing its context, so a slow request drain does not
+// silently spend the audit drain's time.
+const auditDrainTimeout = 10 * time.Second
+
+// discordFlushTimeout bounds how long shutdown waits for the held and queued
+// Discord notices to be posted. One post normally takes well under a second;
+// a notice still waiting when it passes is abandoned.
+const discordFlushTimeout = 5 * time.Second
+
+// backgroundStopTimeout is the one deadline every background service's Stop
+// shares. Every service normally stops within a few milliseconds. Railway has
+// been measured to stop a server about 11 s after SIGTERM, so 3 s here leaves
+// about 8 s for the HTTP shutdown, the drains and the Discord wait, which
+// normally take milliseconds. A service still stopping at the deadline is
+// named in the log and left running until the process exits.
+const backgroundStopTimeout = 3 * time.Second
 
 // backgroundService is one started background service as shutdown sees it.
 type backgroundService struct {
@@ -53,18 +77,15 @@ func stopBackgroundServices(ctx context.Context, services []backgroundService) [
 		}()
 	}
 
-	stillStopping := make([]bool, len(services))
-	for i := range stillStopping {
-		stillStopping[i] = true
-	}
+	stopped := make([]bool, len(services))
 	for remaining := len(services); remaining > 0; remaining-- {
 		select {
 		case i := <-returned:
-			stillStopping[i] = false
+			stopped[i] = true
 		case <-ctx.Done():
 			var names []string
 			for i, svc := range services {
-				if stillStopping[i] {
+				if !stopped[i] {
 					names = append(names, svc.name)
 				}
 			}
@@ -90,9 +111,6 @@ type shutdownSequence struct {
 
 	flushHeldDiscord func()
 	services         []backgroundService
-	// backgroundStopContext returns the context whose end is the shared
-	// deadline for every service's Stop.
-	backgroundStopContext func() (context.Context, context.CancelFunc)
 
 	shutdownHTTP                func(context.Context) error
 	drainAuditWrites            func(context.Context) error
@@ -101,17 +119,18 @@ type shutdownSequence struct {
 }
 
 // run performs the sequence and returns the HTTP server's shutdown error. When
-// that error is nil, run logs the final line itself.
+// that error is nil, run logs the final line itself. The services' shared stop
+// deadline is backgroundStopTimeout from now, or the end of ctx if sooner.
 //
 // The HTTP shutdown, the two drains and the Discord wait run whether or not
 // every background service stopped by the shared deadline, and none of them
 // waits for a service that did not.
-func (s shutdownSequence) run() error {
+func (s shutdownSequence) run(ctx context.Context) error {
 	// Held Discord notices go to the sender now, so they are posted while the
 	// steps below run; shutdownDiscord, last, waits for them.
 	s.flushHeldDiscord()
 
-	stopCtx, stopCancel := s.backgroundStopContext()
+	stopCtx, stopCancel := context.WithTimeout(ctx, backgroundStopTimeout)
 	stillStopping := stopBackgroundServices(stopCtx, s.services)
 	stopCancel()
 	if len(stillStopping) > 0 {
@@ -119,10 +138,10 @@ func (s shutdownSequence) run() error {
 			strings.Join(stillStopping, ", "))
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), httpShutdownTimeout)
-	defer cancel()
+	httpCtx, httpCancel := context.WithTimeout(context.Background(), httpShutdownTimeout)
+	defer httpCancel()
 
-	shutdownErr := s.shutdownHTTP(ctx)
+	shutdownErr := s.shutdownHTTP(httpCtx)
 
 	// After the HTTP server, so no request is still submitting.
 	//

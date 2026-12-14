@@ -88,8 +88,8 @@ func fakeServices(t *testing.T, rec *stepRecorder, names []string, stuck ...stri
 }
 
 // fakeSequence is a shutdown sequence whose every step is a fake that records
-// itself, with the given services and stop deadline.
-func fakeSequence(rec *stepRecorder, logs *lockedBuffer, services []backgroundService, stopDeadline context.Context) shutdownSequence {
+// itself, with the given services.
+func fakeSequence(rec *stepRecorder, logs *lockedBuffer, services []backgroundService) shutdownSequence {
 	step := func(name string) func(context.Context) error {
 		return func(context.Context) error {
 			rec.add(name)
@@ -97,12 +97,9 @@ func fakeSequence(rec *stepRecorder, logs *lockedBuffer, services []backgroundSe
 		}
 	}
 	return shutdownSequence{
-		logger:           log.New(logs, "", 0),
-		flushHeldDiscord: func() { rec.add("flush held discord") },
-		services:         services,
-		backgroundStopContext: func() (context.Context, context.CancelFunc) {
-			return context.WithCancel(stopDeadline)
-		},
+		logger:                      log.New(logs, "", 0),
+		flushHeldDiscord:            func() { rec.add("flush held discord") },
+		services:                    services,
 		shutdownHTTP:                step("http shutdown"),
 		drainAuditWrites:            step("audit drain"),
 		drainCalendarFeedReadWrites: step("calendar read drain"),
@@ -110,22 +107,31 @@ func fakeSequence(rec *stepRecorder, logs *lockedBuffer, services []backgroundSe
 	}
 }
 
-// runAsync runs the sequence on its own goroutine and returns its result.
-func runAsync(seq shutdownSequence) <-chan error {
+// runAsync runs the sequence on its own goroutine, with stopDeadline as the
+// end of the services' stop deadline, and returns its result.
+func runAsync(seq shutdownSequence, stopDeadline context.Context) <-chan error {
 	done := make(chan error, 1)
-	go func() { done <- seq.run() }()
+	go func() { done <- seq.run(stopDeadline) }()
 	return done
+}
+
+// receive returns the value sent on ch, failing the test if none arrives
+// within shutdownTestGuard.
+func receive[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(shutdownTestGuard):
+		t.Fatalf("%s did not return within %s", what, shutdownTestGuard)
+		var zero T
+		return zero
+	}
 }
 
 func waitForRun(t *testing.T, done <-chan error) error {
 	t.Helper()
-	select {
-	case err := <-done:
-		return err
-	case <-time.After(shutdownTestGuard):
-		t.Fatalf("the shutdown sequence did not return within %s", shutdownTestGuard)
-		return nil
-	}
+	return receive(t, done, "the shutdown sequence")
 }
 
 // waitForStops waits until each named service's Stop has returned.
@@ -167,7 +173,7 @@ func TestShutdown_StuckServiceDoesNotSkipTheDrains(t *testing.T) {
 	deadline, passDeadline := context.WithCancel(context.Background())
 	defer passDeadline()
 
-	done := runAsync(fakeSequence(rec, logs, services, deadline))
+	done := runAsync(fakeSequence(rec, logs, services), deadline)
 	waitForStops(t, returned, "first", "second")
 	passDeadline()
 	require.NoError(t, waitForRun(t, done))
@@ -195,7 +201,7 @@ func TestShutdown_EveryServiceIsCancelledAndStoppedPastAStuckOne(t *testing.T) {
 	deadline, passDeadline := context.WithCancel(context.Background())
 	defer passDeadline()
 
-	done := runAsync(fakeSequence(rec, logs, services, deadline))
+	done := runAsync(fakeSequence(rec, logs, services), deadline)
 	waitForStops(t, returned, "second", "third", "fourth")
 	passDeadline()
 	require.NoError(t, waitForRun(t, done))
@@ -218,7 +224,7 @@ func TestShutdown_PromptStopsDoNotWaitForTheDeadline(t *testing.T) {
 	services, _ := fakeServices(t, rec, names)
 
 	// A deadline that never passes: run returns only if it does not wait for it.
-	done := runAsync(fakeSequence(rec, logs, services, context.Background()))
+	done := runAsync(fakeSequence(rec, logs, services), context.Background())
 	require.NoError(t, waitForRun(t, done))
 
 	steps := rec.list()
@@ -234,7 +240,7 @@ func TestShutdown_NoServicesStopsCleanly(t *testing.T) {
 	rec := &stepRecorder{}
 	logs := &lockedBuffer{}
 
-	done := runAsync(fakeSequence(rec, logs, nil, context.Background()))
+	done := runAsync(fakeSequence(rec, logs, nil), context.Background())
 	require.NoError(t, waitForRun(t, done))
 
 	assert.Equal(t, append([]string{"flush held discord"}, drainSteps...), rec.list())
@@ -252,12 +258,7 @@ func TestStopBackgroundServices_NamesEveryServiceStillStopping(t *testing.T) {
 	waitForStops(t, returned, "a", "c")
 	passDeadline()
 
-	select {
-	case names := <-result:
-		assert.Equal(t, []string{"b", "d"}, names)
-	case <-time.After(shutdownTestGuard):
-		t.Fatal("stopBackgroundServices did not return at the deadline")
-	}
+	assert.Equal(t, []string{"b", "d"}, receive(t, result, "stopBackgroundServices"))
 }
 
 // An HTTP shutdown error is returned for main to report, after the drains and
@@ -265,14 +266,14 @@ func TestStopBackgroundServices_NamesEveryServiceStillStopping(t *testing.T) {
 func TestShutdown_HTTPErrorIsReturnedAfterEveryStep(t *testing.T) {
 	rec := &stepRecorder{}
 	logs := &lockedBuffer{}
-	seq := fakeSequence(rec, logs, nil, context.Background())
+	seq := fakeSequence(rec, logs, nil)
 	httpErr := errors.New("requests still in flight")
 	seq.shutdownHTTP = func(context.Context) error {
 		rec.add("http shutdown")
 		return httpErr
 	}
 
-	err := waitForRun(t, runAsync(seq))
+	err := waitForRun(t, runAsync(seq, context.Background()))
 
 	assert.ErrorIs(t, err, httpErr)
 	assert.Equal(t, append([]string{"flush held discord"}, drainSteps...), rec.list())
@@ -281,12 +282,10 @@ func TestShutdown_HTTPErrorIsReturnedAfterEveryStep(t *testing.T) {
 
 // Each step after the stops keeps its own deadline; the two drains share one.
 func TestShutdown_StepsKeepTheirOwnDeadlines(t *testing.T) {
-	logs := &lockedBuffer{}
-	seq := fakeSequence(&stepRecorder{}, logs, nil, context.Background())
+	seq := fakeSequence(&stepRecorder{}, &lockedBuffer{}, nil)
 
 	var mu sync.Mutex
 	deadlines := map[string]time.Time{}
-	remaining := map[string]time.Duration{}
 	record := func(step string) func(context.Context) error {
 		return func(ctx context.Context) error {
 			d, ok := ctx.Deadline()
@@ -294,7 +293,6 @@ func TestShutdown_StepsKeepTheirOwnDeadlines(t *testing.T) {
 			mu.Lock()
 			defer mu.Unlock()
 			deadlines[step] = d
-			remaining[step] = time.Until(d)
 			return nil
 		}
 	}
@@ -303,7 +301,8 @@ func TestShutdown_StepsKeepTheirOwnDeadlines(t *testing.T) {
 	seq.drainCalendarFeedReadWrites = record("calendar")
 	seq.shutdownDiscord = record("discord")
 
-	require.NoError(t, waitForRun(t, runAsync(seq)))
+	start := time.Now()
+	require.NoError(t, waitForRun(t, runAsync(seq, context.Background())))
 
 	for step, budget := range map[string]time.Duration{
 		"http":     httpShutdownTimeout,
@@ -311,8 +310,9 @@ func TestShutdown_StepsKeepTheirOwnDeadlines(t *testing.T) {
 		"calendar": auditDrainTimeout,
 		"discord":  discordFlushTimeout,
 	} {
-		assert.LessOrEqual(t, remaining[step], budget, step)
-		assert.Greater(t, remaining[step], budget-time.Second, step)
+		got := deadlines[step].Sub(start)
+		assert.GreaterOrEqual(t, got, budget, step)
+		assert.Less(t, got, budget+time.Second, step)
 	}
 	assert.Equal(t, deadlines["audit"], deadlines["calendar"], "the two drains share one deadline")
 }
