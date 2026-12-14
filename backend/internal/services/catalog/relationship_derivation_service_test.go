@@ -14,8 +14,6 @@ import (
 )
 
 const (
-	relationshipDerivationLoopName = "relationship_derivation"
-
 	// derivationStopBound is how long Stop may take once the loop's context is
 	// cancelled with a MusicBrainz lookup in flight. One production lookup slot
 	// is 1.1 s; the fake lookup below returns as soon as its context is done.
@@ -50,28 +48,10 @@ func (f *blockingMBRels) LookupArtistArtistRelations(ctx context.Context, _ stri
 	}
 }
 
-// lockedBuffer is an io.Writer safe to write from the loop goroutine while the
-// test goroutine reads it.
-type lockedBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *lockedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *lockedBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
-}
-
 // newDerivationService wires a derivation service over the suite's relationship
 // service, with client as its MusicBrainz client and its log written to logs.
-func (suite *ArtistRelationshipServiceIntegrationTestSuite) newDerivationService(client artistArtistRelsClient, logs *lockedBuffer) *RelationshipDerivationService {
+// Read logs only after the cycle has returned (Stop, or RunDerivationCycle).
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) newDerivationService(client artistArtistRelsClient, logs *bytes.Buffer) *RelationshipDerivationService {
 	suite.svc.SetArtistRelsClient(client)
 	suite.T().Cleanup(func() { suite.svc.SetArtistRelsClient(nil) })
 	svc := NewRelationshipDerivationService(suite.svc)
@@ -112,7 +92,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestRelationshipDeri
 	suite.T().Cleanup(suite.deleteDerivationRunState)
 
 	client := newBlockingMBRels()
-	logs := &lockedBuffer{}
+	logs := &bytes.Buffer{}
 	svc := suite.newDerivationService(client, logs)
 	svc.runAtBoot = true
 	svc.runStore = shared.NewGormRunStore(suite.db)
@@ -169,7 +149,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestRelationshipDeri
 
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestRelationshipDerivation_CompleteCycleRunsEveryStep() {
 	suite.seedSharedBillAndLabel()
-	logs := &lockedBuffer{}
+	logs := &bytes.Buffer{}
 	svc := suite.newDerivationService(&fakeMBRels{byMBID: map[string][]MBArtistRel{
 		"mbid-derive-a": {{Type: "member of band", PeerMBID: "mbid-derive-b"}},
 	}}, logs)
@@ -187,7 +167,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestRelationshipDeri
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestRelationshipDerivation_CancelledContextStartsNoStep() {
 	suite.seedSharedBillAndLabel()
 	client := newBlockingMBRels()
-	logs := &lockedBuffer{}
+	logs := &bytes.Buffer{}
 	svc := suite.newDerivationService(client, logs)
 
 	ctx, cancel := context.WithCancel(context.Background())

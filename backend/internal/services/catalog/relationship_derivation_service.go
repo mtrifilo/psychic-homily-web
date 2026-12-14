@@ -13,6 +13,10 @@ import (
 // DefaultDerivationInterval is the default interval for relationship derivation (24 hours).
 const DefaultDerivationInterval = 24 * time.Hour
 
+// relationshipDerivationLoopName names the loop in logs and keys its row in
+// background_service_runs.
+const relationshipDerivationLoopName = "relationship_derivation"
+
 // RelationshipDerivationService is a background service that periodically derives
 // artist relationships from show co-occurrences (shared_bills), label
 // co-occurrences (shared_label), and MusicBrainz artist-rels (member_of /
@@ -50,7 +54,7 @@ func NewRelationshipDerivationService(relService *ArtistRelationshipService) *Re
 }
 
 // Start begins the background derivation service. Cancelling ctx ends a cycle
-// in flight; RunDerivationCycle says where it stops.
+// in flight.
 func (s *RelationshipDerivationService) Start(ctx context.Context) {
 	s.wg.Add(1)
 	go s.runLoop(ctx)
@@ -77,7 +81,7 @@ func (s *RelationshipDerivationService) Stop() {
 func (s *RelationshipDerivationService) runLoop(ctx context.Context) {
 	defer s.wg.Done()
 	shared.RunScheduledLoop(ctx, shared.LoopConfig{
-		Name:      "relationship_derivation",
+		Name:      relationshipDerivationLoopName,
 		Interval:  s.interval,
 		StopCh:    s.stopCh,
 		RunAtBoot: s.runAtBoot,
@@ -88,15 +92,10 @@ func (s *RelationshipDerivationService) runLoop(ctx context.Context) {
 // RunDerivationCycle runs shared_bills, shared_label, and MusicBrainz
 // member_of / side_project derivation (PSY-1382), in that order.
 //
-// Each step starts only while ctx is live. The MusicBrainz pass also checks
-// ctx before every lookup and writes nothing when it ends early; the two
-// shared steps take no context, so one that is already running finishes first.
-//
-// The cycle logs "relationship derivation cycle complete" only when ctx is
-// live as it returns, and "relationship derivation cycle interrupted"
-// otherwise. RunScheduledLoop applies the same test to the same context when
-// it records the cycle, so a cycle logged as interrupted is never recorded as
-// a completed run.
+// Each step starts only while ctx is live; the two shared steps take no
+// context, so one that is already running finishes first. The cycle logs
+// "relationship derivation cycle complete" only when ctx is live as it
+// returns, and "relationship derivation cycle interrupted" otherwise.
 func (s *RelationshipDerivationService) RunDerivationCycle(ctx context.Context) {
 	start := time.Now()
 	s.logger.Info("starting relationship derivation cycle")
