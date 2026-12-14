@@ -1,0 +1,331 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// shutdownTestGuard bounds every wait in these tests. It is a failure deadline
+// only: a passing test never reaches it.
+const shutdownTestGuard = 5 * time.Second
+
+// stepRecorder records the shutdown steps in the order they happen.
+type stepRecorder struct {
+	mu    sync.Mutex
+	steps []string
+}
+
+func (r *stepRecorder) add(step string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.steps = append(r.steps, step)
+}
+
+func (r *stepRecorder) list() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.steps)
+}
+
+// lockedBuffer is a bytes.Buffer safe for the concurrent writes of a logger.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) lines() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	text := strings.TrimSpace(b.buf.String())
+	if text == "" {
+		return nil
+	}
+	return strings.Split(text, "\n")
+}
+
+// fakeServices builds one service per name. A service named in stuck has a
+// Stop that does not return until the test ends. Every Stop that returns
+// sends its service's name on the returned channel.
+func fakeServices(t *testing.T, rec *stepRecorder, names []string, stuck ...string) ([]backgroundService, <-chan string) {
+	t.Helper()
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	returned := make(chan string, len(names))
+
+	services := make([]backgroundService, 0, len(names))
+	for _, name := range names {
+		isStuck := slices.Contains(stuck, name)
+		services = append(services, backgroundService{
+			name:   name,
+			cancel: func() { rec.add("cancel " + name) },
+			stop: func() {
+				rec.add("stop " + name)
+				if isStuck {
+					<-release
+					return
+				}
+				returned <- name
+			},
+		})
+	}
+	return services, returned
+}
+
+// fakeSequence is a shutdown sequence whose every step is a fake that records
+// itself, with the given services and stop deadline.
+func fakeSequence(rec *stepRecorder, logs *lockedBuffer, services []backgroundService, stopDeadline context.Context) shutdownSequence {
+	step := func(name string) func(context.Context) error {
+		return func(context.Context) error {
+			rec.add(name)
+			return nil
+		}
+	}
+	return shutdownSequence{
+		logger:           log.New(logs, "", 0),
+		flushHeldDiscord: func() { rec.add("flush held discord") },
+		services:         services,
+		backgroundStopContext: func() (context.Context, context.CancelFunc) {
+			return context.WithCancel(stopDeadline)
+		},
+		shutdownHTTP:                step("http shutdown"),
+		drainAuditWrites:            step("audit drain"),
+		drainCalendarFeedReadWrites: step("calendar read drain"),
+		shutdownDiscord:             step("discord shutdown"),
+	}
+}
+
+// runAsync runs the sequence on its own goroutine and returns its result.
+func runAsync(seq shutdownSequence) <-chan error {
+	done := make(chan error, 1)
+	go func() { done <- seq.run() }()
+	return done
+}
+
+func waitForRun(t *testing.T, done <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(shutdownTestGuard):
+		t.Fatalf("the shutdown sequence did not return within %s", shutdownTestGuard)
+		return nil
+	}
+}
+
+// waitForStops waits until each named service's Stop has returned.
+func waitForStops(t *testing.T, returned <-chan string, names ...string) {
+	t.Helper()
+	want := map[string]bool{}
+	for _, name := range names {
+		want[name] = true
+	}
+	for len(want) > 0 {
+		select {
+		case name := <-returned:
+			delete(want, name)
+		case <-time.After(shutdownTestGuard):
+			t.Fatalf("Stop never returned for %v", want)
+		}
+	}
+}
+
+// afterStops returns the steps after the last cancel or Stop.
+func afterStops(steps []string) []string {
+	last := -1
+	for i, s := range steps {
+		if strings.HasPrefix(s, "cancel ") || strings.HasPrefix(s, "stop ") {
+			last = i
+		}
+	}
+	return steps[last+1:]
+}
+
+var drainSteps = []string{"http shutdown", "audit drain", "calendar read drain", "discord shutdown"}
+
+// One background service whose Stop never returns must not keep the HTTP
+// shutdown, the two drains or the Discord wait from running.
+func TestShutdown_StuckServiceDoesNotSkipTheDrains(t *testing.T) {
+	rec := &stepRecorder{}
+	logs := &lockedBuffer{}
+	services, returned := fakeServices(t, rec, []string{"first", "second", "stuck"}, "stuck")
+	deadline, passDeadline := context.WithCancel(context.Background())
+	defer passDeadline()
+
+	done := runAsync(fakeSequence(rec, logs, services, deadline))
+	waitForStops(t, returned, "first", "second")
+	passDeadline()
+	require.NoError(t, waitForRun(t, done))
+
+	steps := rec.list()
+	assert.Equal(t, "flush held discord", steps[0])
+	assert.Equal(t, drainSteps, afterStops(steps), "every step after the stops runs, in order")
+
+	lines := logs.lines()
+	assert.Equal(t, []string{
+		"WARNING: background services did not stop by the shutdown deadline and are left running: stuck",
+		uncleanStopLine,
+	}, lines)
+	assert.NotContains(t, strings.Join(lines, "\n"), cleanStopLine)
+}
+
+// A stuck Stop keeps neither the cancel nor the Stop from any other service,
+// including the services listed after it, and every cancel comes before any
+// Stop, in the order the services are listed.
+func TestShutdown_EveryServiceIsCancelledAndStoppedPastAStuckOne(t *testing.T) {
+	rec := &stepRecorder{}
+	logs := &lockedBuffer{}
+	names := []string{"stuck", "second", "third", "fourth"}
+	services, returned := fakeServices(t, rec, names, "stuck")
+	deadline, passDeadline := context.WithCancel(context.Background())
+	defer passDeadline()
+
+	done := runAsync(fakeSequence(rec, logs, services, deadline))
+	waitForStops(t, returned, "second", "third", "fourth")
+	passDeadline()
+	require.NoError(t, waitForRun(t, done))
+
+	steps := rec.list()
+	assert.Equal(t, []string{"cancel stuck", "cancel second", "cancel third", "cancel fourth"}, steps[1:5],
+		"every service is cancelled, in order, before any Stop")
+	for _, name := range names {
+		assert.Contains(t, steps, "stop "+name)
+	}
+	assert.Contains(t, logs.lines()[0], ": stuck")
+}
+
+// When every Stop returns, the sequence goes on at once, without waiting for
+// the deadline, and ends with the clean line.
+func TestShutdown_PromptStopsDoNotWaitForTheDeadline(t *testing.T) {
+	rec := &stepRecorder{}
+	logs := &lockedBuffer{}
+	names := []string{"one", "two", "three"}
+	services, _ := fakeServices(t, rec, names)
+
+	// A deadline that never passes: run returns only if it does not wait for it.
+	done := runAsync(fakeSequence(rec, logs, services, context.Background()))
+	require.NoError(t, waitForRun(t, done))
+
+	steps := rec.list()
+	assert.Equal(t, "flush held discord", steps[0])
+	for _, name := range names {
+		assert.Contains(t, steps, "stop "+name)
+	}
+	assert.Equal(t, drainSteps, afterStops(steps))
+	assert.Equal(t, []string{cleanStopLine}, logs.lines())
+}
+
+func TestShutdown_NoServicesStopsCleanly(t *testing.T) {
+	rec := &stepRecorder{}
+	logs := &lockedBuffer{}
+
+	done := runAsync(fakeSequence(rec, logs, nil, context.Background()))
+	require.NoError(t, waitForRun(t, done))
+
+	assert.Equal(t, append([]string{"flush held discord"}, drainSteps...), rec.list())
+	assert.Equal(t, []string{cleanStopLine}, logs.lines())
+}
+
+// The services still stopping at the deadline are all named, in list order.
+func TestStopBackgroundServices_NamesEveryServiceStillStopping(t *testing.T) {
+	rec := &stepRecorder{}
+	services, returned := fakeServices(t, rec, []string{"a", "b", "c", "d"}, "d", "b")
+	deadline, passDeadline := context.WithCancel(context.Background())
+
+	result := make(chan []string, 1)
+	go func() { result <- stopBackgroundServices(deadline, services) }()
+	waitForStops(t, returned, "a", "c")
+	passDeadline()
+
+	select {
+	case names := <-result:
+		assert.Equal(t, []string{"b", "d"}, names)
+	case <-time.After(shutdownTestGuard):
+		t.Fatal("stopBackgroundServices did not return at the deadline")
+	}
+}
+
+// An HTTP shutdown error is returned for main to report, after the drains and
+// the Discord wait, and no final line is logged.
+func TestShutdown_HTTPErrorIsReturnedAfterEveryStep(t *testing.T) {
+	rec := &stepRecorder{}
+	logs := &lockedBuffer{}
+	seq := fakeSequence(rec, logs, nil, context.Background())
+	httpErr := errors.New("requests still in flight")
+	seq.shutdownHTTP = func(context.Context) error {
+		rec.add("http shutdown")
+		return httpErr
+	}
+
+	err := waitForRun(t, runAsync(seq))
+
+	assert.ErrorIs(t, err, httpErr)
+	assert.Equal(t, append([]string{"flush held discord"}, drainSteps...), rec.list())
+	assert.Empty(t, logs.lines(), "nothing is logged")
+}
+
+// Each step after the stops keeps its own deadline; the two drains share one.
+func TestShutdown_StepsKeepTheirOwnDeadlines(t *testing.T) {
+	logs := &lockedBuffer{}
+	seq := fakeSequence(&stepRecorder{}, logs, nil, context.Background())
+
+	var mu sync.Mutex
+	deadlines := map[string]time.Time{}
+	remaining := map[string]time.Duration{}
+	record := func(step string) func(context.Context) error {
+		return func(ctx context.Context) error {
+			d, ok := ctx.Deadline()
+			assert.True(t, ok, "%s has no deadline", step)
+			mu.Lock()
+			defer mu.Unlock()
+			deadlines[step] = d
+			remaining[step] = time.Until(d)
+			return nil
+		}
+	}
+	seq.shutdownHTTP = record("http")
+	seq.drainAuditWrites = record("audit")
+	seq.drainCalendarFeedReadWrites = record("calendar")
+	seq.shutdownDiscord = record("discord")
+
+	require.NoError(t, waitForRun(t, runAsync(seq)))
+
+	for step, budget := range map[string]time.Duration{
+		"http":     httpShutdownTimeout,
+		"audit":    auditDrainTimeout,
+		"calendar": auditDrainTimeout,
+		"discord":  discordFlushTimeout,
+	} {
+		assert.LessOrEqual(t, remaining[step], budget, step)
+		assert.Greater(t, remaining[step], budget-time.Second, step)
+	}
+	assert.Equal(t, deadlines["audit"], deadlines["calendar"], "the two drains share one deadline")
+}
+
+func TestStartedServicesSkipsServicesThatNeverStarted(t *testing.T) {
+	started := startedServices(
+		backgroundService{name: "on", cancel: func() {}, stop: func() {}},
+		backgroundService{name: "off"},
+		backgroundService{name: "also_on", cancel: func() {}, stop: func() {}},
+	)
+	var names []string
+	for _, svc := range started {
+		names = append(names, svc.name)
+	}
+	assert.Equal(t, []string{"on", "also_on"}, names)
+}

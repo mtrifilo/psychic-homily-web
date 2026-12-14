@@ -53,6 +53,14 @@ const auditDrainTimeout = 10 * time.Second
 // a notice still waiting when it passes is abandoned.
 const discordFlushTimeout = 5 * time.Second
 
+// backgroundStopTimeout is the one deadline every background service's Stop
+// shares. Every service normally stops within a few milliseconds. Railway has
+// been measured to stop a server about 11 s after SIGTERM, so 3 s here leaves
+// about 8 s for the HTTP shutdown, the drains and the Discord wait, which
+// normally take milliseconds. A service still stopping at the deadline is
+// named in the log and left running until the process exits.
+const backgroundStopTimeout = 3 * time.Second
+
 func main() {
 	// Load environment-specific .env file
 	environment := getEnv("ENVIRONMENT", config.EnvDevelopment)
@@ -748,9 +756,10 @@ func main() {
 	// Only started services are stopped: a service's cancel is nil when its
 	// DISABLE_* or ENABLE_* flag kept it from starting.
 	//
-	// The auth email outbox comes first: its tick hands every row it has not
-	// sent back to `pending` once its context is cancelled, and a row left
-	// `processing` blocks that account's next request until reclaimed.
+	// The auth email outbox comes first, so it is the first cancelled: its
+	// tick hands every row it has not sent back to `pending` once its context
+	// is cancelled, and a row left `processing` blocks that account's next
+	// request until reclaimed.
 	shutdown := shutdownSequence{
 		logger:           log.Default(),
 		flushHeldDiscord: sc.Discord.FlushHeld,
@@ -782,6 +791,9 @@ func main() {
 			backgroundService{"indexnow_pinger", indexNowCancel, sc.IndexNow.Stop},
 			backgroundService{"page_refresh", pageRefreshCancel, sc.PageRefresh.Stop},
 		),
+		backgroundStopContext: func() (context.Context, context.CancelFunc) {
+			return context.WithTimeout(context.Background(), backgroundStopTimeout)
+		},
 		shutdownHTTP:                srv.Shutdown,
 		drainAuditWrites:            servicesshared.ShutdownAuditWrites,
 		drainCalendarFeedReadWrites: servicesshared.ShutdownCalendarFeedReadWrites,
