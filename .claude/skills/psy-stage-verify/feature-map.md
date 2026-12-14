@@ -127,17 +127,17 @@ Notes: Never click [ Add to calendar ]: opening the panel makes the account's pr
 
 - `expect visible within(role=dialog) role=link name="PSY Stage Test Venue {seed.instance}"`
 - `expect text of within(role=dialog) role=listitem has(role=link name="PSY Stage Test Venue {seed.instance}") ~/added \d+ new shows/`
-- `expect count of within(within(role=dialog) role=listitem has(role=link name="PSY Stage Test Venue {seed.instance}")) role=link name~/PSY Stage Test Show \(venue-alert {seed.instance}\)/ = 5`
+- `expect count of within(within(role=dialog) role=listitem has(role=link name="PSY Stage Test Venue {seed.instance}")) role=link name~/PSY Stage Test Artist {seed.instance}-venue-alert-\d/ = 5`
 - `expect aria-expanded of within(within(role=dialog) role=listitem has(role=link name="PSY Stage Test Venue {seed.instance}")) role=button name~/^\[Show all \d+\]$/ = "false"`
 - `screenshot row-collapsed`
 - `click within(within(role=dialog) role=listitem has(role=link name="PSY Stage Test Venue {seed.instance}")) role=button name~/^\[Show all \d+\]$/`
 - `expect aria-expanded of within(within(role=dialog) role=listitem has(role=link name="PSY Stage Test Venue {seed.instance}")) role=button name="[Show fewer]" = "true"`
-- `expect count of within(within(role=dialog) role=listitem has(role=link name="PSY Stage Test Venue {seed.instance}")) role=link name~/PSY Stage Test Show \(venue-alert {seed.instance}\)/ >= 6`
+- `expect count of within(within(role=dialog) role=listitem has(role=link name="PSY Stage Test Venue {seed.instance}")) role=link name~/PSY Stage Test Artist {seed.instance}-venue-alert-\d/ >= 6`
 - `screenshot row-expanded`
 
-**Covers** `frontend/features/notifications/components/NotificationBell.tsx`, `frontend/features/notifications/components/NotificationList.tsx`, `frontend/features/notifications/types.ts`, `frontend/components/layout/nav/UserMenu.tsx`, `frontend/lib/hydration/clickReplay.ts`, `frontend/lib/utils/timeUtils.ts`, `backend/internal/api/handlers/notification/**`, `backend/internal/services/contracts/notification*.go`, `backend/internal/services/notification/filter_service.go`, `backend/internal/services/notification/venue_follow_notify.go`
+**Covers** `frontend/features/notifications/components/NotificationBell.tsx`, `frontend/features/notifications/components/NotificationList.tsx`, `frontend/features/notifications/types.ts`, `frontend/components/layout/nav/UserMenu.tsx`, `frontend/lib/hydration/clickReplay.ts`, `frontend/lib/utils/timeUtils.ts`, `backend/internal/api/handlers/notification/**`, `backend/internal/services/contracts/notification*.go`, `backend/internal/services/notification/filter_service.go`, `backend/internal/services/notification/venue_follow_notify.go`, `backend/internal/services/shared/show_display_title.go`
 
-Notes: The bell is hidden below the sm breakpoint, so the entry runs at 1440 only (the phone reaches the inbox through the Account tab). Opening the bell and the [Show all N] control mark nothing read; the venue and show links in the row do, so the entry never follows them. Needs an alert with more than five upcoming shows (the default seed has eleven).
+Notes: The bell is hidden below the sm breakpoint, so the entry runs at 1440 only (the phone reaches the inbox through the Account tab). Opening the bell and the [Show all N] control mark nothing read; the venue and show links in the row do, so the entry never follows them. Needs an alert with more than five upcoming shows (the default seed has eleven). The seeded shows have no title, as real listings do not, so each line is matched by the act on its bill: a line that shows a date and no name fails the count.
 
 ### A venue alert: the home "From your library" line opens the inbox at the alert with its show list open
 
@@ -159,17 +159,18 @@ Notes: The bell is hidden below the sm breakpoint, so the entry runs at 1440 onl
 2. `expect url path=/notifications hash~/^#notification-\d+$/`
 3. `expect focused css="li[tabindex='-1']"`
 4. `expect aria-expanded of within(css="li[tabindex='-1']") role=button name~/^\[Show / = "true"`
-5. `screenshot arrival-open`
-6. `click within(css="li[tabindex='-1']") role=button name~/^\[Show /`
-7. `expect aria-expanded of within(css="li[tabindex='-1']") role=button name~/^\[Show / = "false"`
-8. `back`
-9. `expect url path=/`
-10. `expect visible role=region name="From your library"`
-11. `click within(role=region name="From your library") css="a[href^='/notifications#notification-']" has(text="PSY Stage Test Venue {seed.instance} · new shows")`
-12. `expect url path=/notifications hash~/^#notification-\d+$/`
-13. `expect focused css="li[tabindex='-1']"`
-14. `expect aria-expanded of within(css="li[tabindex='-1']") role=button name~/^\[Show / = "true"`
-15. `screenshot arrival-again`
+5. `expect count of within(css="li[tabindex='-1']") role=link name~/PSY Stage Test Artist {seed.instance}-venue-alert-\d/ >= 6`
+6. `screenshot arrival-open`
+7. `click within(css="li[tabindex='-1']") role=button name~/^\[Show /`
+8. `expect aria-expanded of within(css="li[tabindex='-1']") role=button name~/^\[Show / = "false"`
+9. `back`
+10. `expect url path=/`
+11. `expect visible role=region name="From your library"`
+12. `click within(role=region name="From your library") css="a[href^='/notifications#notification-']" has(text="PSY Stage Test Venue {seed.instance} · new shows")`
+13. `expect url path=/notifications hash~/^#notification-\d+$/`
+14. `expect focused css="li[tabindex='-1']"`
+15. `expect aria-expanded of within(css="li[tabindex='-1']") role=button name~/^\[Show / = "true"`
+16. `screenshot arrival-again`
 
 **Transition `leave-and-back-keeps-state`** (after reaching it; once, first theme, 390)
 
@@ -187,9 +188,9 @@ Notes: The bell is hidden below the sm breakpoint, so the entry runs at 1440 onl
 12. `expect aria-expanded of within(css="li[tabindex='-1']") role=button name~/^\[Show / = "false"`
 13. `screenshot back-keeps-collapsed`
 
-**Covers** `frontend/app/page.tsx`, `frontend/app/notifications/**`, `frontend/features/home/components/LibraryUpdates.tsx`, `frontend/features/notifications/**`, `frontend/lib/hooks/common/useAuthRouteGuard.ts`, `frontend/lib/hooks/common/useUrlHash.ts`, `backend/internal/api/handlers/notification/**`, `backend/internal/services/contracts/notification*.go`, `backend/internal/services/notification/filter_service.go`, `backend/internal/services/notification/venue_follow_notify.go`
+**Covers** `frontend/app/page.tsx`, `frontend/app/notifications/**`, `frontend/features/home/components/LibraryUpdates.tsx`, `frontend/features/notifications/**`, `frontend/lib/hooks/common/useAuthRouteGuard.ts`, `frontend/lib/hooks/common/useUrlHash.ts`, `backend/internal/api/handlers/notification/**`, `backend/internal/services/contracts/notification*.go`, `backend/internal/services/notification/filter_service.go`, `backend/internal/services/notification/venue_follow_notify.go`, `backend/internal/services/shared/show_display_title.go`
 
-Notes: Needs an alert with more than five shows, so its row has the [Show ...] control. The arrival row is the one the inbox gives tabindex -1. The first transition runs at 1440; the second at 390, where one alert already makes the inbox taller than the window, so the scroll check has a position to keep (a saved scrollY of 0 fails the check), and it leaves through the phone tab bar.
+Notes: Needs an alert with more than five shows, so its row has the [Show ...] control. The arrival row is the one the inbox gives tabindex -1. The seeded shows have no title, as real listings do not, so the open list is matched by the act on each line's bill. The first transition runs at 1440; the second at 390, where one alert already makes the inbox taller than the window, so the scroll check has a position to keep (a saved scrollY of 0 fails the check), and it leaves through the phone tab bar.
 
 ## settings
 

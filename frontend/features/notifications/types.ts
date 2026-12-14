@@ -84,7 +84,11 @@ export interface NotificationLogEntry {
   alert_release_url?: string
 }
 
-/** One show in a venue alert's list (backend `contracts.AlertShowItem`). */
+/**
+ * One show in a venue alert's list (backend `contracts.AlertShowItem`).
+ * `title` is the show's display name, already resolved by the server: its own
+ * title, or for a show without one (nearly every show) the acts on its bill.
+ */
 export interface AlertShowItem {
   id: number
   title: string

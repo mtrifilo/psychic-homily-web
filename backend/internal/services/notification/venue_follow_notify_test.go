@@ -17,6 +17,7 @@ import (
 	"psychic-homily-backend/internal/services/catalog"
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/engagement"
+	"psychic-homily-backend/internal/services/shared"
 	"psychic-homily-backend/internal/utils"
 )
 
@@ -925,6 +926,63 @@ func (s *NotificationFilterSuite) TestVenueAlert_InboxRowListsItsShowsSoonestFir
 	s.Equal("http://localhost:3000/shows/late-show", e.AlertShows[2].URL)
 	s.assertListAgreesWithCount(e)
 	s.NotEmpty(e.AlertShowSummary, "the summary stays for clients that predate the list")
+}
+
+// billTestShow gives a show the named acts in the order given, and blanks its
+// title when untitled is set. Each act is created under prefix, because artist
+// slugs are unique across the suite.
+func (s *NotificationFilterSuite) billTestShow(showID uint, untitled bool, prefix string, acts ...string) {
+	// Inserted last act first, so only show_artists.position can put the
+	// headliner at the front.
+	for i := len(acts) - 1; i >= 0; i-- {
+		artistID := s.createTestArtist(prefix + " " + acts[i])
+		s.Require().NoError(s.db.Exec(
+			`INSERT INTO show_artists (show_id, artist_id, position) VALUES (?, ?, ?)`,
+			showID, artistID, i).Error)
+	}
+	if untitled {
+		s.Require().NoError(s.db.Exec(`UPDATE shows SET title = '' WHERE id = ?`, showID).Error)
+	}
+}
+
+// TestVenueAlert_InboxRowNamesAnUntitledShowByItsBill is the row doing its one
+// job for the shows that make up nearly all of the catalogue: an ingested
+// listing has no title, so its line must read as who is playing, in billing
+// order, and the summary must name the same thing.
+func (s *NotificationFilterSuite) TestVenueAlert_InboxRowNamesAnUntitledShowByItsBill() {
+	userID := s.createTestUser()
+	venueID := s.createTestVenue("Valley Bar")
+	s.followVenueWithAlerts(userID, venueID, `{}`)
+
+	base := time.Now().Add(72 * time.Hour).Truncate(time.Second)
+	oneAct := s.createTestShow("bill-one-act", nil, []uint{venueID})
+	fiveActs := s.createTestShow("bill-five-acts", nil, []uint{venueID})
+	titled := s.createTestShow("An Evening With", nil, []uint{venueID})
+	noBill := s.createTestShow("bill-none", nil, []uint{venueID})
+	s.billTestShow(oneAct, true, "one", "Headliner")
+	s.billTestShow(fiveActs, true, "five", "Top", "Second", "Third", "Fourth", "Fifth")
+	s.billTestShow(titled, false, "titled", "Support")
+	s.billTestShow(noBill, true, "none")
+	for i, id := range []uint{oneAct, fiveActs, titled, noBill} {
+		s.setShowDate(id, base.Add(time.Duration(i)*24*time.Hour))
+		s.announce(id)
+	}
+	s.Equal(1, s.flushNow())
+
+	e := s.venueAlertRow(userID)
+	s.Require().Len(e.AlertShows, 4)
+	s.Equal([]uint{oneAct, fiveActs, titled, noBill},
+		[]uint{e.AlertShows[0].ID, e.AlertShows[1].ID, e.AlertShows[2].ID, e.AlertShows[3].ID})
+	s.Equal("one Headliner", e.AlertShows[0].Title, "an untitled show reads as its act")
+	s.Equal("five Top, five Second, five Third +2 more", e.AlertShows[1].Title,
+		"a long bill is named in billing order and cut at the cap")
+	s.Equal("An Evening With", e.AlertShows[2].Title, "a show's own title wins over its bill")
+	s.Equal(shared.UntitledShow, e.AlertShows[3].Title, "a line is never blank")
+
+	s.Contains(e.AlertShowSummary, "one Headliner", "the summary names the same shows the list does")
+	s.Contains(e.AlertShowSummary, "five Top, five Second, five Third +2 more")
+	s.Contains(e.AlertShowSummary, "An Evening With")
+	s.assertListAgreesWithCount(e)
 }
 
 // accrueShowsDirectly puts n shows, one day apart and titled prefix-000

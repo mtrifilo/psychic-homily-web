@@ -13,7 +13,8 @@
     "backend/internal/api/handlers/notification/**",
     "backend/internal/services/contracts/notification*.go",
     "backend/internal/services/notification/filter_service.go",
-    "backend/internal/services/notification/venue_follow_notify.go"
+    "backend/internal/services/notification/venue_follow_notify.go",
+    "backend/internal/services/shared/show_display_title.go"
   ],
   "reach": [
     { "action": "goto", "path": "/" },
@@ -44,6 +45,12 @@
           "target": { "role": "button", "nameMatches": "^\\[Show ", "within": { "css": "li[tabindex='-1']" } },
           "name": "aria-expanded",
           "equals": "true"
+        },
+        {
+          "action": "expect",
+          "check": "count",
+          "target": { "role": "link", "nameMatches": "PSY Stage Test Artist {seed.instance}-venue-alert-\\d", "within": { "css": "li[tabindex='-1']" } },
+          "min": 6
         },
         { "action": "screenshot", "name": "arrival-open" },
         { "action": "click", "target": { "role": "button", "nameMatches": "^\\[Show ", "within": { "css": "li[tabindex='-1']" } } },
@@ -114,5 +121,5 @@
       ]
     }
   ],
-  "notes": "Needs an alert with more than five shows, so its row has the [Show ...] control. The arrival row is the one the inbox gives tabindex -1. The first transition runs at 1440; the second at 390, where one alert already makes the inbox taller than the window, so the scroll check has a position to keep (a saved scrollY of 0 fails the check), and it leaves through the phone tab bar."
+  "notes": "Needs an alert with more than five shows, so its row has the [Show ...] control. The arrival row is the one the inbox gives tabindex -1. The seeded shows have no title, as real listings do not, so the open list is matched by the act on each line's bill. The first transition runs at 1440; the second at 390, where one alert already makes the inbox taller than the window, so the scroll check has a position to keep (a saved scrollY of 0 fails the check), and it leaves through the phone tab bar."
 }

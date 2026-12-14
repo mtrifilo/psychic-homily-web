@@ -1580,6 +1580,11 @@ const venueAlertSummaryLimit = 3
 // row links to the venue for the shows past the cut.
 const venueAlertShowListLimit = 100
 
+// venueAlertBillCap is how many acts an untitled show's line names before
+// counting the rest. A line is one row of the inbox, cut with an ellipsis, so
+// a festival-sized bill would spend the payload on names no reader sees.
+const venueAlertBillCap = 3
+
 // enrichVenueShowAlertNotifications populates the venue name, link, show count,
 // show preview and show list on venue_show_alert rows (PSY-1895).
 //
@@ -1744,6 +1749,9 @@ func (s *NotificationFilterService) enrichVenueShowAlertNotifications(
 		shows       []contracts.AlertShowItem
 	}
 	batches := make(map[batchKey]*batchState, len(venueIDs))
+	// The listed shows that have no title of their own. Almost every show is
+	// one, so their bills are what the list actually reads as.
+	var untitled []uint
 	for _, m := range members {
 		key := batchKey{venueID: m.VenueID, day: m.AlertDay}
 		b := batches[key]
@@ -1760,6 +1768,22 @@ func (s *NotificationFilterService) enrichVenueShowAlertNotifications(
 				EventDate: m.EventDate,
 				URL:       entityURL(s.frontendURL, "shows", m.Slug, m.ShowID),
 			})
+			if strings.TrimSpace(m.Title) == "" {
+				untitled = append(untitled, m.ShowID)
+			}
+		}
+	}
+	// One query for every untitled show on the page. A failed read leaves the
+	// bills empty, and those lines read "Untitled Show" rather than the row
+	// losing its list.
+	billByShow, err := shared.BatchResolveShowArtistNames(s.db, untitled)
+	if err != nil {
+		log.Printf("warning: failed to load bills for inbox enrichment: %v", err)
+	}
+	for _, b := range batches {
+		for i := range b.shows {
+			b.shows[i].Title = shared.ShowDisplayTitle(
+				b.shows[i].Title, billByShow[b.shows[i].ID], venueAlertBillCap)
 		}
 	}
 

@@ -267,6 +267,12 @@ func TestVenueAlert_ProductReadsSeeTheAlert(t *testing.T) {
 	}
 	assert.Equal(t, want, listed)
 	assert.Equal(t, len(want), entries[0].AlertShowCount)
+	// The upcoming shows are stored untitled, as real listings are, so each
+	// line reads as the act on its bill. The past show keeps its title.
+	assert.Equal(t, "PSY Stage Test Show (venue-alert a) past", entries[0].AlertShows[0].Title)
+	for _, s := range entries[0].AlertShows[1:] {
+		assert.Regexp(t, `^PSY Stage Test Artist a-venue-alert-[1-3]$`, s.Title)
+	}
 
 	var undispatched int64
 	require.NoError(t, f.db.Raw(`SELECT count(*) FROM venue_show_alert_batch WHERE dispatched_at IS NULL`).Scan(&undispatched).Error)
@@ -586,8 +592,9 @@ func TestSeed_RestoresDrift(t *testing.T) {
 	require.NoError(t, f.db.Raw(`SELECT
 		(SELECT count(*) FROM venues WHERE data_source = 'stage_seed' AND (verified OR timezone <> 'America/Phoenix' OR name NOT LIKE 'PSY Stage Test %'))
 		+ (SELECT count(*) FROM artists WHERE data_source = 'stage_seed' AND (image_enrich_attempted_at IS NULL OR streaming_discovery_status <> 'skipped'))
-		+ (SELECT count(*) FROM shows WHERE source_venue = 'psy-stage-seed' AND (status <> 'approved' OR title NOT LIKE 'PSY Stage Test %'))
-		+ (SELECT count(*) FROM shows WHERE source_event_id = 'a/venue-alert/cancelled' AND NOT is_cancelled)
+		+ (SELECT count(*) FROM shows WHERE source_venue = 'psy-stage-seed' AND status <> 'approved')
+		+ (SELECT count(*) FROM shows WHERE source_event_id LIKE 'a/venue-alert/0%' AND title <> '')
+		+ (SELECT count(*) FROM shows WHERE source_event_id = 'a/venue-alert/cancelled' AND (NOT is_cancelled OR title NOT LIKE 'PSY Stage Test %'))
 		+ (SELECT count(*) FROM venue_show_alert_batch WHERE dispatched_at IS NULL)`).Scan(&drift).Error)
 	assert.Zero(t, drift)
 	assert.NotEqual(t, want, snapshot(t, f.db), "updated_at moved, so the snapshots differ")

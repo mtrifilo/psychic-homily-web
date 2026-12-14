@@ -110,6 +110,7 @@ func (v *venueAlert) apply(s *seeder) error {
 		specs = append(specs, showSpec{
 			key:       fmt.Sprintf("%03d", i+1),
 			eventDate: venueLocalDay(day, firstUpcoming+upcomingEvery*i, s.loc),
+			untitled:  true,
 			venue:     main,
 			artist:    artists[i%len(artists)],
 		})
