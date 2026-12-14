@@ -1,0 +1,23 @@
+-- Persist each person's chosen navigation shortcuts.
+--
+-- nav_shortcuts is a nullable JSONB document naming the destinations a
+-- signed-in person put on the bottom tab bar and in the desktop top bar:
+--
+--   {"version": 1,
+--    "bottom_bar": ["shows", "atlas", "browse"],
+--    "top_bar": ["shows", "atlas", "graph"]}
+--
+-- Array order IS the order on the bar. A bar's key may be absent, which means
+-- that bar is at its default; "top_bar": [] is a real choice (no links).
+--
+-- NULL means BOTH bars are at their shipped defaults. That state has to stay
+-- representable for the same reason it does for home_layout on this table:
+-- "never customized" is not the same as "customized to exactly today's
+-- defaults", because the defaults can change.
+--
+-- The ids are opaque to the database and to the server: what an id means is
+-- the frontend's menu data. The version, the list sizes and the id format are
+-- enforced in Go (models/auth/nav_shortcuts.go) rather than by a CHECK
+-- constraint, so the rules have one home.
+ALTER TABLE user_preferences
+    ADD COLUMN nav_shortcuts JSONB;

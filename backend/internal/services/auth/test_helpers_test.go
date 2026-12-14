@@ -162,6 +162,17 @@ func (n *nilDBUserService) ClearHomeLayout(userID uint) error {
 	return fmt.Errorf("database not initialized")
 }
 
+func (n *nilDBUserService) SetNavShortcuts(
+	userID uint,
+	shortcuts *authm.NavShortcuts,
+) (*authm.NavShortcuts, error) {
+	return nil, fmt.Errorf("database not initialized")
+}
+
+func (n *nilDBUserService) ClearNavShortcuts(userID uint) error {
+	return fmt.Errorf("database not initialized")
+}
+
 func (n *nilDBUserService) DismissFirstSaveHint(userID uint) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("database not initialized")
 }
