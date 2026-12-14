@@ -45,10 +45,6 @@ const (
 	provenanceEntityKindStation  = "station"
 )
 
-// provenanceUntitledShow mirrors the frontend showDisplayTitle convention
-// (title → bill names → "Untitled Show", PSY-1328) for shows with neither.
-const provenanceUntitledShow = "Untitled Show"
-
 // provenanceBillNameCap bounds the bill-name fallback for untitled shows,
 // matching the narrow-row cap used by scene preview rows (PSY-1325/1328).
 const provenanceBillNameCap = 3
@@ -215,26 +211,10 @@ func (s *ArtistRelationshipService) sharedShowEntities(a, b uint) ([]contracts.R
 	return entities, rows[0].Total, nil
 }
 
-// showEntityName applies the title → capped bill → "Untitled Show" convention.
+// showEntityName names a shared show: its title, or for an untitled show its
+// capped bill.
 func showEntityName(title string, billNames []string) string {
-	if t := strings.TrimSpace(title); t != "" {
-		return t
-	}
-	names := make([]string, 0, len(billNames))
-	for _, n := range billNames {
-		if trimmed := strings.TrimSpace(n); trimmed != "" {
-			names = append(names, trimmed)
-		}
-	}
-	if len(names) == 0 {
-		return provenanceUntitledShow
-	}
-	if len(names) > provenanceBillNameCap {
-		return fmt.Sprintf("%s +%d more",
-			strings.Join(names[:provenanceBillNameCap], ", "),
-			len(names)-provenanceBillNameCap)
-	}
-	return strings.Join(names, ", ")
+	return shared.ShowDisplayTitle(title, billNames, provenanceBillNameCap)
 }
 
 // sharedLabelEntities resolves the labels both artists appear on.

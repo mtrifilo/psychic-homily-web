@@ -14,7 +14,8 @@
     "backend/internal/api/handlers/notification/**",
     "backend/internal/services/contracts/notification*.go",
     "backend/internal/services/notification/filter_service.go",
-    "backend/internal/services/notification/venue_follow_notify.go"
+    "backend/internal/services/notification/venue_follow_notify.go",
+    "backend/internal/services/shared/show_display_title.go"
   ],
   "reach": [
     { "action": "goto", "path": "/" },
@@ -37,7 +38,7 @@
       "check": "count",
       "target": {
         "role": "link",
-        "nameMatches": "PSY Stage Test Show \\(venue-alert {seed.instance}\\)",
+        "nameMatches": "PSY Stage Test Artist {seed.instance}-venue-alert-\\d",
         "within": { "role": "listitem", "has": { "role": "link", "name": "PSY Stage Test Venue {seed.instance}", "exact": true }, "within": { "role": "dialog" } }
       },
       "equals": 5
@@ -79,12 +80,12 @@
       "check": "count",
       "target": {
         "role": "link",
-        "nameMatches": "PSY Stage Test Show \\(venue-alert {seed.instance}\\)",
+        "nameMatches": "PSY Stage Test Artist {seed.instance}-venue-alert-\\d",
         "within": { "role": "listitem", "has": { "role": "link", "name": "PSY Stage Test Venue {seed.instance}", "exact": true }, "within": { "role": "dialog" } }
       },
       "min": 6
     },
     { "action": "screenshot", "name": "row-expanded" }
   ],
-  "notes": "The bell is hidden below the sm breakpoint, so the entry runs at 1440 only (the phone reaches the inbox through the Account tab). Opening the bell and the [Show all N] control mark nothing read; the venue and show links in the row do, so the entry never follows them. Needs an alert with more than five upcoming shows (the default seed has eleven)."
+  "notes": "The bell is hidden below the sm breakpoint, so the entry runs at 1440 only (the phone reaches the inbox through the Account tab). Opening the bell and the [Show all N] control mark nothing read; the venue and show links in the row do, so the entry never follows them. Needs an alert with more than five upcoming shows (the default seed has eleven). The seeded shows have no title, as real listings do not, so each line is matched by the act on its bill: a line that shows a date and no name fails the count."
 }

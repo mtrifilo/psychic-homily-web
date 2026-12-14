@@ -330,8 +330,11 @@ type showSpec struct {
 	key       string
 	eventDate time.Time
 	cancelled bool
-	venue     int64
-	artist    int64
+	// untitled stores the show with an empty title, the way an ingested
+	// listing is stored: nearly every real show is known only by its bill.
+	untitled bool
+	venue    int64
+	artist   int64
 }
 
 type toolShow struct {
@@ -417,13 +420,16 @@ func (s *seeder) ensureShows(scenario string, specs []showSpec) ([]int64, error)
 	for i, spec := range specs {
 		key := s.in.showKey(scenario, spec.key)
 		title := s.in.showTitle(scenario, spec.key)
+		if spec.untitled {
+			title = ""
+		}
 		sh, ok := byKey[key]
 		if ok {
 			ids[i] = sh.ID
 			if sh.Title == nil || *sh.Title != title || !sh.EventDate.Equal(spec.eventDate) ||
 				sh.Status != string(catalogm.ShowStatusApproved) || sh.IsCancelled != spec.cancelled ||
 				sh.City == nil || *sh.City != venueCity || sh.State == nil || *sh.State != venueState {
-				if err := s.exec(fmt.Sprintf("restore show %d %q (%s, cancelled=%t)", sh.ID, title, s.day(spec.eventDate), spec.cancelled),
+				if err := s.exec(fmt.Sprintf("restore show %d %s title=%q (%s, cancelled=%t)", sh.ID, key, title, s.day(spec.eventDate), spec.cancelled),
 					`UPDATE shows SET title = ?, event_date = ?, status = ?, is_cancelled = ?, city = ?, state = ?, updated_at = NOW()
 					 WHERE id = ?`,
 					title, spec.eventDate, string(catalogm.ShowStatusApproved), spec.cancelled, venueCity, venueState, sh.ID); err != nil {
@@ -436,7 +442,7 @@ func (s *seeder) ensureShows(scenario string, specs []showSpec) ([]int64, error)
 		if err := s.checkSlugFree("shows", "show", slug); err != nil {
 			return nil, err
 		}
-		id, err := s.insertID(fmt.Sprintf("create show %q on %s (cancelled=%t)", title, s.day(spec.eventDate), spec.cancelled),
+		id, err := s.insertID(fmt.Sprintf("create show %s title=%q on %s (cancelled=%t)", key, title, s.day(spec.eventDate), spec.cancelled),
 			`INSERT INTO shows (title, slug, event_date, city, state, status, is_cancelled, submitted_by,
 				data_source, source_venue, source_event_id, created_at, updated_at)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW()) RETURNING id`,
