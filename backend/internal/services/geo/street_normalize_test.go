@@ -57,7 +57,8 @@ func TestNormalizeStreetForLookup_LeavesNearMissesAlone(t *testing.T) {
 		{"letter-named street is not a grid address", "740 E St NW", "Washington", "740 E St NW"},
 		{"a street named Unit keeps its name", "12 Unit Rd", "Austin", "12 Unit Rd"},
 		{"a tail naming another city stays", "100 Mill Ave, Tempe, AZ", "Phoenix", "100 Mill Ave, Tempe, AZ"},
-		{"a tail that is not a city stays", "1 Main St, Suite 200", "Austin", "1 Main St, Suite 200"},
+		{"a tail that is not a city stays", "1 Main St, Downtown", "Austin", "1 Main St, Downtown"},
+		{"a suite word in the name stays", "12 Suite Rd", "Austin", "12 Suite Rd"},
 		{"a designator would leave no street", "1 Unit 5", "Austin", "1 Unit 5"},
 		{"a designator without a value stays", "15 Main Fl", "Austin", "15 Main Fl"},
 		{"the leading token is never an ordinal rewrite", "First Ave", "Seattle", "First Ave"},
@@ -81,10 +82,31 @@ func TestNormalizeStreetForLookup_RulesCompose(t *testing.T) {
 		{"100 Fifth Avenue Floor 3", "New York", "100 5th Avenue"},
 		{"12 w. 3 n.", "Provo", "12 West 3 North"},
 		{"9 Twentieth St Building B", "Oakland", "9 20th St"},
+		{"100 Main St Suite 200", "Austin", "100 Main St"},
+		{"100 Main St, Ste 2", "Austin", "100 Main St"},
+		{"100 Main St Apt. 4B", "Austin", "100 Main St"},
+		{"100 Main St #2", "Austin", "100 Main St"},
 	}
 	for _, tt := range tests {
 		if got := NormalizeStreetForLookup(tt.street, tt.city); got != tt.want {
 			t.Errorf("%q: got %q, want %q", tt.street, got, tt.want)
+		}
+	}
+}
+
+func TestStreetLinePostcode(t *testing.T) {
+	tests := []struct {
+		street, city, want string
+	}{
+		{"241 S. 500 E, Salt Lake City, UT 84102", "Salt Lake City", "84102"},
+		{"1 Main St, Austin, TX 78701-1234", "Austin", "78701"},
+		{"1026 Spring Garden St, Philadelphia, PA", "Philadelphia", ""},
+		{"100 Mill Ave, Tempe, AZ 85281", "Phoenix", ""},
+		{"94 Pike St Unit 11", "Seattle", ""},
+	}
+	for _, tt := range tests {
+		if got := StreetLinePostcode(tt.street, tt.city); got != tt.want {
+			t.Errorf("StreetLinePostcode(%q, %q) = %q, want %q", tt.street, tt.city, got, tt.want)
 		}
 	}
 }

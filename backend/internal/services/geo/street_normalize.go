@@ -11,9 +11,10 @@ import (
 // Each rule answers a form observed missing against live Nominatim and
 // resolving once rewritten: a "city, state zip" tail, "Unit 11", "Bldg 4",
 // "Fl. 4", "241 S. 500 E" and "Eighth". Each is applied to its whole small
-// class rather than the one spelling observed: the spelled-out designator
-// words ("Building", "Floor"), a single-letter designator value, and the
-// one-word ordinals up to "Twentieth". The output is sent to
+// class rather than the one spelling observed: the other unit designators
+// ("Suite", "Ste", "Apt", "#", "Building", "Floor"), a single-letter
+// designator value, and the one-word ordinals up to "Twentieth". The output
+// is sent to
 // Nominatim and nothing else: it never reaches venues.address or the
 // geocoded_address key, so a stored address is never altered by a lookup.
 //
@@ -30,8 +31,8 @@ import (
 //   - a trailing ", <city>, <state> <zip>" is cut when its first part names
 //     the venue's own city ("1026 Spring Garden St, Philadelphia, PA"); a
 //     tail naming any other place is left alone;
-//   - a trailing unit, building or floor designator is dropped ("Unit 11",
-//     "Bldg 4", "Fl. 4");
+//   - a trailing unit, suite, apartment, building or floor designator is
+//     dropped ("Unit 11", "Bldg 4", "Fl. 4", "Suite 200", "#2");
 //   - a grid address, a number, a direction, a number and a direction, has
 //     both directions spelled out ("241 S. 500 E" to "241 South 500 East");
 //   - a spelled-out ordinal becomes its numeral ("Eighth Ave" to "8th Ave").
@@ -57,6 +58,25 @@ func StreetHouseNumber(street string) string {
 	return strings.TrimRight(fields[0], ",")
 }
 
+// StreetLinePostcode returns the five-digit postcode at the end of a stored
+// line's "city, state zip" tail ("84102" of "241 S. 500 E, Salt Lake City, UT
+// 84102"), or "" when the line has no tail naming city or the tail ends in no
+// postcode. NormalizeStreetForLookup cuts that tail; this keeps the one fact
+// in it a fallback row can be checked against.
+func StreetLinePostcode(street, city string) string {
+	s := strings.TrimSpace(street)
+	if cutCityTail(s, city) == s {
+		return ""
+	}
+	m := tailPostcode.FindStringSubmatch(s)
+	if m == nil {
+		return ""
+	}
+	return m[1]
+}
+
+var tailPostcode = regexp.MustCompile(`,[^,]*\b(\d{5})(?:-\d{4})?\s*$`)
+
 // cutCityTail drops everything from the first comma when the part after it
 // names city. The street field is meant to hold the street alone, but stored
 // lines often carry the whole postal address, which a structured search then
@@ -73,10 +93,11 @@ func cutCityTail(s, city string) string {
 	return strings.TrimSpace(head)
 }
 
-// unitDesignator matches a trailing unit, building or floor designator. The
-// designator's value must contain a digit or be a single letter, so a street
-// whose NAME ends in one of these words ("12 Unit Rd") is never cut.
-var unitDesignator = regexp.MustCompile(`(?i)\s+(?:unit|bldg|building|fl|floor)\.?\s*(?:\d[0-9a-z-]*|[a-z])$`)
+// unitDesignator matches a trailing unit, suite, apartment, building or floor
+// designator. The designator's value must contain a digit or be a single
+// letter, so a street whose NAME ends in one of these words ("12 Unit Rd") is
+// never cut.
+var unitDesignator = regexp.MustCompile(`(?i),?\s+(?:unit|suite|ste|apt|#|bldg|building|fl|floor)\.?\s*(?:\d[0-9a-z-]*|[a-z])$`)
 
 func stripUnitDesignator(s string) string {
 	loc := unitDesignator.FindStringIndex(s)

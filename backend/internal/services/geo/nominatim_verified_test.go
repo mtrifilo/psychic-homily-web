@@ -247,12 +247,21 @@ func TestGeocodeAddressVerified_HoldsTheDirection(t *testing.T) {
 		{"South Central Avenue for North Central",
 			structured("717 S Central Ave", "Phoenix", "AZ"),
 			AddressQuery{Street: "717 N Central Ave", City: "Phoenix", State: "AZ"}, false},
-		{"the grid street 500 East for its own address",
+		{"the grid street 500 East for its own address and postcode",
 			structured("241 South 500 East", "Salt Lake City", "UT"),
-			AddressQuery{Street: "241 South 500 East", City: "Salt Lake City", State: "UT"}, true},
+			AddressQuery{Street: "241 South 500 East", City: "Salt Lake City", State: "UT", LinePostcode: "84102"}, true},
+		{"the grid street 500 East with the venue's zipcode",
+			structured("241 South 500 East", "Salt Lake City", "UT"),
+			AddressQuery{Street: "241 South 500 East", City: "Salt Lake City", State: "UT", Zipcode: "84102"}, true},
+		{"a grid row without a postcode to check: the house's side cannot be told",
+			structured("241 South 500 East", "Salt Lake City", "UT"),
+			AddressQuery{Street: "241 South 500 East", City: "Salt Lake City", State: "UT"}, false},
+		{"a grid row in another postcode: the other side of the baseline",
+			structured("241 South 500 East", "Salt Lake City", "UT"),
+			AddressQuery{Street: "241 North 500 East", City: "Salt Lake City", State: "UT", LinePostcode: "84103"}, false},
 		{"the grid street 500 East for the transposed 241 East 500 South",
 			structured("241 South 500 East", "Salt Lake City", "UT"),
-			AddressQuery{Street: "241 East 500 South", City: "Salt Lake City", State: "UT"}, false},
+			AddressQuery{Street: "241 East 500 South", City: "Salt Lake City", State: "UT", LinePostcode: "84102"}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -287,6 +296,37 @@ func TestVerifyAddressRow_CityIsALocalityNotTheState(t *testing.T) {
 	}
 }
 
+// TestGeocodeAddressVerified_RowsApartAreAmbiguous: two rows that both pass
+// verification but stand blocks apart are two candidate places, and neither
+// is taken; rows of one address a few metres apart still resolve.
+func TestGeocodeAddressVerified_RowsApartAreAmbiguous(t *testing.T) {
+	row := func(lat, lon string) string {
+		return `{"lat":"` + lat + `","lon":"` + lon + `","osm_type":"node","category":"place","type":"house","place_rank":30,
+		  "address":{"house_number":"300","road":"Broadway","city":"Seattle","ISO3166-2-lvl4":"US-WA","country_code":"us"}}`
+	}
+	tests := []struct {
+		name string
+		body string
+		want bool
+	}{
+		{"one address, two rows metres apart", "[" + row("47.6100", "-122.3200") + "," + row("47.6102", "-122.3201") + "]", true},
+		{"two places a kilometre apart", "[" + row("47.6100", "-122.3200") + "," + row("47.6190", "-122.3200") + "]", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(tt.body))
+			}))
+			defer srv.Close()
+			_, ok, err := newTestClient(srv.URL).GeocodeAddressVerified(context.Background(),
+				AddressQuery{Street: "300 Broadway E", City: "Seattle", State: "WA"}, LookupFreeText)
+			if err != nil || ok != tt.want {
+				t.Fatalf("ok=%v err=%v, want ok=%v", ok, err, tt.want)
+			}
+		})
+	}
+}
+
 func TestRowInState(t *testing.T) {
 	ontario := placeRow{Address: map[string]string{"state": "Ontario", "ISO3166-2-lvl4": "CA-ON"}}
 	tests := []struct {
@@ -299,6 +339,7 @@ func TestRowInState(t *testing.T) {
 		{"British Columbia", "CA", false},
 		{"", "CA", true},
 		{"ON", "US", false},
+		{"CA", "CA", true}, // the state field holds the country code
 	}
 	for _, tt := range tests {
 		if got := rowInState(ontario, tt.state, tt.country); got != tt.want {
@@ -322,6 +363,14 @@ func TestStreetNameAgrees(t *testing.T) {
 		{"1337 India Street", "West India Street", false},
 		{"717 S Central Ave", "North Central Avenue", false},
 		{"241 South 500 East", "500 South", false},
+		{"1001 N 7th St", "North 7th Avenue", false},
+		{"100 Main St", "Main Avenue", false},
+		{"94 Pike St", "Pike Place", false},
+		{"100 Park Pl", "Park Avenue", false},
+		{"1001 N 7th St", "North 7th Street", true},
+		{"100 Court St", "Court Street", true},
+		{"100 St Marks Pl", "Saint Marks Place", true},
+		{"300 Broadway E", "Broadway", true},
 		{"100 Street", "Main Street", false},
 		{"Main Street", "Main Street", false},
 	}

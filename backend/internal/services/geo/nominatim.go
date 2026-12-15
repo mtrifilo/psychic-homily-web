@@ -59,6 +59,12 @@ type AddressQuery struct {
 	State   string
 	Zipcode string
 	Country string
+
+	// LinePostcode is a postcode found in the stored street line's own
+	// "city, state zip" tail. It is never sent and is not part of Key: it only
+	// lets GeocodeAddressVerified check a row the street alone cannot pin
+	// (verifyAddressRow).
+	LinePostcode string
 }
 
 // Key is the canonical "what was geocoded" string: the non-empty components

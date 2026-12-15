@@ -15,12 +15,13 @@ import (
 const StreetLookupRulesVersion = "v2"
 
 // StreetLookup is one rung of StreetLookupLadder: the street to send and
-// whether it goes through the verified fallback. Form applies only to a
-// verified rung.
+// whether it goes through the verified fallback. Form and LinePostcode apply
+// only to a verified rung.
 type StreetLookup struct {
-	Street   string
-	Verified bool
-	Form     LookupForm
+	Street       string
+	Verified     bool
+	Form         LookupForm
+	LinePostcode string
 }
 
 // Run sends this rung's lookup: q with its street replaced by l.Street.
@@ -29,6 +30,7 @@ type StreetLookup struct {
 func (l StreetLookup) Run(ctx context.Context, ag AddressGeocoder, q AddressQuery) (AddressResult, bool, error) {
 	q.Street = l.Street
 	if l.Verified {
+		q.LinePostcode = l.LinePostcode
 		return ag.GeocodeAddressVerified(ctx, q, l.Form)
 	}
 	return ag.GeocodeAddress(ctx, q)
@@ -69,8 +71,9 @@ func StreetLookupLadder(q AddressQuery, rawStreet string) []StreetLookup {
 	if StreetHouseNumber(normalized) == "" {
 		return ladder
 	}
+	postcode := StreetLinePostcode(raw, q.City)
 	if normalized != raw && normalized != expanded {
-		ladder = append(ladder, StreetLookup{Street: normalized, Verified: true, Form: LookupStructured})
+		ladder = append(ladder, StreetLookup{Street: normalized, Verified: true, Form: LookupStructured, LinePostcode: postcode})
 	}
-	return append(ladder, StreetLookup{Street: normalized, Verified: true, Form: LookupFreeText})
+	return append(ladder, StreetLookup{Street: normalized, Verified: true, Form: LookupFreeText, LinePostcode: postcode})
 }
