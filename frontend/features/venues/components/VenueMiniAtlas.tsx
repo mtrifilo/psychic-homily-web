@@ -8,7 +8,6 @@ import {
 } from '@/features/scenes/components/venuePinLayer'
 import { MARKER_RAMPS } from '@/features/scenes/components/globeScale'
 import { RoomsMapCanvas } from '@/features/scenes/components/RoomsMapCanvas'
-import { roomsMapStyle } from '@/features/scenes/components/roomsMapStyle'
 import { MiniAtlasSkeleton } from './MiniAtlasSkeleton'
 import {
   MINI_ATLAS_FIT_PADDING_PX,
@@ -35,8 +34,8 @@ const QUIET_PIN_OPACITY = 0.45
  */
 const PIN_RAMP = MARKER_RAMPS.dark
 
-function miniAtlasPinLayer(): LayerSpecification {
-  return {
+const PIN_LAYERS: LayerSpecification[] = [
+  {
     id: LAYER_ID,
     type: 'circle',
     source: SOURCE_ID,
@@ -50,8 +49,8 @@ function miniAtlasPinLayer(): LayerSpecification {
         1,
       ],
     },
-  }
-}
+  },
+]
 
 export interface VenueMiniAtlasProps {
   /** The rows to draw, ALREADY positioned by `miniAtlasPins`. */
@@ -83,33 +82,27 @@ export function VenueMiniAtlas({
   onHoverVenue,
   onSelectVenue,
 }: VenueMiniAtlasProps) {
-  const style = useMemo(
-    () =>
-      roomsMapStyle({
-        variant: 'dark',
-        sourceId: SOURCE_ID,
-        layers: [miniAtlasPinLayer()],
-      }),
-    [],
-  )
-
   const features = useMemo(() => venuePinFeatures(pins, PIN_RAMP), [pins])
 
-  // The identity of the SET on screen, so the camera refits when the page or
-  // the filter changes the rooms and leaves the old ones nowhere near the
-  // frame. It does not refit when a re-render hands over the same rooms.
-  const pinSetKey = useMemo(() => pins.map((p) => p.id).join(','), [pins])
-  const camera = {
-    key: pinSetKey,
-    bounds: miniAtlasBounds(pins),
-    padding: MINI_ATLAS_FIT_PADDING_PX,
-    maxZoom: MINI_ATLAS_MAX_FIT_ZOOM,
-  }
+  // Keyed on the identity of the SET on screen, so the camera refits when the
+  // page or the filter changes the rooms and leaves the old ones nowhere near
+  // the frame. It does not refit when a re-render hands over the same rooms.
+  const camera = useMemo(
+    () => ({
+      key: pins.map((p) => p.id).join(','),
+      bounds: miniAtlasBounds(pins),
+      padding: MINI_ATLAS_FIT_PADDING_PX,
+      maxZoom: MINI_ATLAS_MAX_FIT_ZOOM,
+    }),
+    [pins],
+  )
 
   return (
     <RoomsMapCanvas
-      style={style}
+      // The dark street style in both app themes, its chrome included.
+      variant="dark"
       sourceId={SOURCE_ID}
+      layers={PIN_LAYERS}
       hitLayerId={LAYER_ID}
       features={features}
       camera={camera}
@@ -117,9 +110,6 @@ export function VenueMiniAtlas({
       onHover={onHoverVenue}
       onSelect={onSelectVenue}
       zoomControlPosition="top-left"
-      // The dark street style in both app themes, so the map's own chrome
-      // (the credit pill) takes the dark theme's tokens too.
-      chromeThemeClassName="dark"
       placeholder={<MiniAtlasSkeleton />}
       testId="venue-mini-atlas-canvas"
     />

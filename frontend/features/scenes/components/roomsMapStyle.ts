@@ -66,10 +66,12 @@ export function roomsMapStyle({
       [sourceId]: {
         type: 'geojson',
         data: { type: 'FeatureCollection', features: [] },
-        // feature-state needs a top-level id; the rooms' own ids are it.
+        // feature-state needs a feature id; this lifts the room's own id
+        // from `properties.id`.
         promoteId: 'id',
       },
     },
-    layers: [...basemap.layers, ...layers],
+    // Cloned so the caller's layer objects are never shared between maps.
+    layers: [...basemap.layers, ...structuredClone(layers)],
   }
 }

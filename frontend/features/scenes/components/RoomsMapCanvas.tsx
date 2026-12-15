@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react'
 // Namespace import only: maplibre-gl v6 has no default export (see
 // maplibreWorker.ts).
 import * as maplibregl from 'maplibre-gl'
+import type { LayerSpecification } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 // Aims the worker pool at the vendored copy before any Map is constructed.
 import './maplibreWorker'
@@ -11,8 +12,14 @@ import { handleBasemapError } from '@/features/scenes/basemap/basemapTelemetry'
 import { AtlasMapUnrecoverableError } from '@/features/scenes/atlasViewport'
 import { atlasMapContextRefused, watchAtlasMapHealth } from './atlasMapHealth'
 import { circleMarkAt } from './mapTapTarget'
-import { ROOMS_MAP_MAX_ZOOM, ROOMS_MAP_MIN_ZOOM } from './roomsMapStyle'
+import type { AtlasTheme } from '@/features/scenes/basemap/phBasemap'
+import {
+  ROOMS_MAP_MAX_ZOOM,
+  ROOMS_MAP_MIN_ZOOM,
+  roomsMapStyle,
+} from './roomsMapStyle'
 import { useCoarsePointer } from '@/lib/hooks/common/useCoarsePointer'
+import { cn } from '@/lib/utils'
 
 /**
  * Where the camera should look, and when to look there again.
@@ -32,15 +39,23 @@ export interface RoomsMapCamera {
 
 export interface RoomsMapCanvasProps {
   /**
-   * The style to draw, built by `roomsMapStyle`. Read once, when the map is
-   * built.
+   * Which street style to draw. The map's own chrome (the credit pill, the
+   * zoom buttons) takes the same theme. Read when the map is built.
    */
-  style: maplibregl.StyleSpecification
-  /** The style's rooms source: `features` are written to it, hover state on it. */
+  variant: AtlasTheme
+  /**
+   * The rooms source the canvas declares (see roomsMapStyle): `features` are
+   * written to it, hover state on it.
+   */
   sourceId: string
+  /** The caller's layers over the basemap. Read when the map is built. */
+  layers: LayerSpecification[]
   /** The layer a pointer hovers and a click or tap hit-tests. */
   hitLayerId: string
-  /** The rooms, as GeoJSON features whose top-level id is the room id. */
+  /**
+   * The rooms, each carrying the room id as `properties.id`, which the source
+   * promotes to the feature id.
+   */
   features: GeoJSON.FeatureCollection
   camera: RoomsMapCamera
   /** The room under the pointer, owned by the caller. */
@@ -51,11 +66,6 @@ export interface RoomsMapCanvasProps {
   onSelect: (id: number) => void
   /** Where the zoom buttons sit. The credit owns the bottom-left. */
   zoomControlPosition: Exclude<maplibregl.ControlPosition, 'bottom-left'>
-  /**
-   * A theme class for the map's own chrome (the credit pill, the zoom
-   * buttons), for a map whose street style does not follow the app theme.
-   */
-  chromeThemeClassName?: string
   /** Held over the canvas until the map's first full render. */
   placeholder: ReactNode
   testId: string
@@ -63,8 +73,8 @@ export interface RoomsMapCanvasProps {
 
 /**
  * A small MapLibre map of rooms on the Atlas street basemap: the lifecycle
- * every such map shares, with what differs between them (style, layers,
- * camera, chrome) passed in.
+ * every such map shares, with what differs between them (street variant,
+ * layers, camera, controls) passed in.
  *
  * The canvas is hidden from assistive tech and cannot be tabbed into, so every
  * room on it must be reachable some other way beside it: the map is a second
@@ -80,8 +90,9 @@ export interface RoomsMapCanvasProps {
  * `ssr: false`: it pulls in MapLibre, which must never reach a shared chunk.
  */
 export function RoomsMapCanvas({
-  style,
+  variant,
   sourceId,
+  layers,
   hitLayerId,
   features,
   camera,
@@ -89,7 +100,6 @@ export function RoomsMapCanvas({
   onHover,
   onSelect,
   zoomControlPosition,
-  chromeThemeClassName,
   placeholder,
   testId,
 }: RoomsMapCanvasProps) {
@@ -107,14 +117,26 @@ export function RoomsMapCanvas({
   const appliedHoverRef = useRef<number | null>(null)
 
   // The map is built ONCE per mount, from what these hold at that moment.
-  // Reading them through refs keeps a new callback or style identity from
+  // Reading them through refs keeps a new callback or layers identity from
   // tearing the map down.
   const onHoverRef = useRef(onHover)
   onHoverRef.current = onHover
   const onSelectRef = useRef(onSelect)
   onSelectRef.current = onSelect
-  const mountPropsRef = useRef({ style, sourceId, hitLayerId, zoomControlPosition })
-  mountPropsRef.current = { style, sourceId, hitLayerId, zoomControlPosition }
+  const mountPropsRef = useRef({
+    variant,
+    sourceId,
+    layers,
+    hitLayerId,
+    zoomControlPosition,
+  })
+  mountPropsRef.current = {
+    variant,
+    sourceId,
+    layers,
+    hitLayerId,
+    zoomControlPosition,
+  }
 
   // While the device's primary pointer is coarse (`pointer: coarse`), a room
   // reports no hover and leaves the cursor alone, whatever input sends the
@@ -137,11 +159,15 @@ export function RoomsMapCanvas({
   useEffect(() => {
     const container = containerRef.current
     if (!container) return
-    const { style, hitLayerId, zoomControlPosition } = mountPropsRef.current
+    const { variant, sourceId, layers, hitLayerId, zoomControlPosition } =
+      mountPropsRef.current
 
     const instance = new maplibregl.Map({
       container,
-      style,
+      // Built per map: MapLibre keeps the style object it is handed, so a
+      // remount (a hide and show, a development double mount) must not hand
+      // one to a second map.
+      style: roomsMapStyle({ variant, sourceId, layers }),
       center: [0, 0],
       zoom: ROOMS_MAP_MIN_ZOOM,
       minZoom: ROOMS_MAP_MIN_ZOOM,
@@ -306,15 +332,14 @@ export function RoomsMapCanvas({
           back to its 300px default. Inline style always wins. The caller's box
           gives the map its size. */}
       {/* `ph-mini-atlas` bounds the credit to a map narrower than the credit
-          pill's shared max-width (globals.css). */}
+          pill's shared max-width (globals.css). `dark` scopes the dark
+          theme's tokens onto the map's chrome to match a dark street style in
+          either app theme; a light street style takes the page's tokens, so
+          it belongs only in the light app theme. */}
       <div
         ref={containerRef}
         data-testid={testId}
-        className={
-          chromeThemeClassName
-            ? `ph-mini-atlas ${chromeThemeClassName}`
-            : 'ph-mini-atlas'
-        }
+        className={cn('ph-mini-atlas', variant === 'dark' && 'dark')}
         style={{ position: 'absolute', inset: 0 }}
       />
     </>

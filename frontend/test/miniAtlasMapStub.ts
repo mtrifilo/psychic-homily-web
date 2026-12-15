@@ -1,4 +1,5 @@
-import { vi } from 'vitest'
+import { expect, vi } from 'vitest'
+import { act } from '@testing-library/react'
 import { queryRenderedCircles, type RenderedCircle } from './renderedCircles'
 
 /**
@@ -46,6 +47,20 @@ export function resetStubMaps(): void {
   stubMaps.length = 0
   stubMapOptions.grantContext = true
   stubMapOptions.styleLoadAfterConstruction = false
+}
+
+/** The one map constructed since the last {@link resetStubMaps}. */
+export function onlyStubMap(): StubMap {
+  expect(stubMaps).toHaveLength(1)
+  return stubMaps[0]
+}
+
+/** Fires the style's load, then the first full render, as MapLibre does. */
+export function loadStubMap(map: StubMap): void {
+  act(() => {
+    map.fire('style.load')
+    map.fire('load')
+  })
 }
 
 export function maplibreStubModule() {

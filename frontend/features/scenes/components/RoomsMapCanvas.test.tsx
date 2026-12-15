@@ -2,15 +2,15 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, act, screen } from '@testing-library/react'
 import type { LayerSpecification } from 'maplibre-gl'
 import {
+  loadStubMap as loadMap,
+  onlyStubMap as theMap,
   resetStubMaps,
   stubMapOptions,
   stubMaps,
-  type StubMap,
 } from '@/test/miniAtlasMapStub'
 import { ErrorProbe } from '@/test/ErrorProbe'
 import { renderedCircle } from '@/test/renderedCircles'
 import { RoomsMapCanvas, type RoomsMapCamera } from './RoomsMapCanvas'
-import { roomsMapStyle } from './roomsMapStyle'
 
 // The lifecycle as the /venues pane drives it is covered end to end by
 // VenueMiniAtlas.test.tsx; this file holds what a caller can vary, through
@@ -54,8 +54,9 @@ type Props = React.ComponentProps<typeof RoomsMapCanvas>
 
 function props(overrides: Partial<Props> = {}): Props {
   return {
-    style: roomsMapStyle({ variant: 'light', sourceId: SOURCE_ID, layers: [HIT_LAYER] }),
+    variant: 'light',
     sourceId: SOURCE_ID,
+    layers: [HIT_LAYER],
     hitLayerId: HIT_LAYER_ID,
     features: FEATURES,
     camera: CAMERA,
@@ -69,18 +70,6 @@ function props(overrides: Partial<Props> = {}): Props {
   }
 }
 
-function theMap(): StubMap {
-  expect(stubMaps).toHaveLength(1)
-  return stubMaps[0]
-}
-
-function loadMap(map: StubMap) {
-  act(() => {
-    map.fire('style.load')
-    map.fire('load')
-  })
-}
-
 describe('RoomsMapCanvas', () => {
   beforeEach(() => {
     resetStubMaps()
@@ -92,12 +81,31 @@ describe('RoomsMapCanvas', () => {
     expect(positions).toEqual(['bottom-left', 'top-right'])
   })
 
-  it('follows the app theme unless the caller scopes one onto the map chrome', () => {
-    const { rerender } = render(<RoomsMapCanvas {...props()} />)
-    expect(screen.getByTestId('rooms-map').className).toBe('ph-mini-atlas')
-
-    rerender(<RoomsMapCanvas {...props({ chromeThemeClassName: 'dark' })} />)
+  it('draws the street variant it is given, and scopes a dark one onto its own chrome', () => {
+    render(<RoomsMapCanvas {...props({ variant: 'dark' })} />)
+    const style = theMap().options.style as {
+      sources: Record<string, unknown>
+      layers: { id: string; paint?: Record<string, unknown> }[]
+    }
+    expect(style.layers.find((l) => l.id === 'ph-background')?.paint?.['background-color']).toBe(
+      '#0d0805',
+    )
+    expect(style.layers.at(-1)?.id).toBe(HIT_LAYER_ID)
+    expect(style.sources[SOURCE_ID]).toMatchObject({ type: 'geojson', promoteId: 'id' })
     expect(screen.getByTestId('rooms-map')).toHaveClass('ph-mini-atlas', 'dark')
+  })
+
+  it('leaves a light street map on the page theme', () => {
+    render(<RoomsMapCanvas {...props()} />)
+    expect(screen.getByTestId('rooms-map').className).toBe('ph-mini-atlas')
+  })
+
+  it('hands every map it builds a style of its own', () => {
+    const { unmount } = render(<RoomsMapCanvas {...props()} />)
+    unmount()
+    render(<RoomsMapCanvas {...props()} />)
+    expect(stubMaps).toHaveLength(2)
+    expect(stubMaps[0].options.style).not.toBe(stubMaps[1].options.style)
   })
 
   it('holds the placeholder over the box until the first full render', () => {
@@ -169,7 +177,7 @@ describe('RoomsMapCanvas', () => {
     )
   })
 
-  it('keeps one map across new callbacks and a new style object', () => {
+  it('keeps one map across new callbacks and a new layers array', () => {
     const { rerender } = render(<RoomsMapCanvas {...props()} />)
     const map = theMap()
     loadMap(map)
@@ -179,7 +187,7 @@ describe('RoomsMapCanvas', () => {
         {...props({
           onHover: vi.fn(),
           onSelect: vi.fn(),
-          style: roomsMapStyle({ variant: 'light', sourceId: SOURCE_ID, layers: [HIT_LAYER] }),
+          layers: [{ ...HIT_LAYER }],
         })}
       />,
     )

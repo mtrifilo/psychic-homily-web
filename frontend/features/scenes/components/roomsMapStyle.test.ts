@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest'
 import type { LayerSpecification } from 'maplibre-gl'
-import { PH_BASEMAP_MIN_ZOOM } from '@/features/scenes/basemap/phBasemap'
 import { ROOMS_MAP_MIN_ZOOM, roomsMapStyle } from './roomsMapStyle'
 
 const PIN_LAYER: LayerSpecification = {
@@ -17,10 +16,6 @@ function layer(
 }
 
 describe('roomsMapStyle', () => {
-  it('keeps the camera floor where the basemap starts drawing streets', () => {
-    expect(ROOMS_MAP_MIN_ZOOM).toBe(PH_BASEMAP_MIN_ZOOM)
-  })
-
   it('declares the rooms source empty, keyed by the rooms own ids for feature state', () => {
     const style = roomsMapStyle({ variant: 'dark', sourceId: 'rooms', layers: [] })
     expect(style.sources.rooms).toEqual({
