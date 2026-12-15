@@ -66,13 +66,18 @@ type AddressQuery struct {
 // unchanged address is skipped on backfill re-runs, and a stale geocode (any
 // component changed since it was produced) is detectable by comparison.
 func (q AddressQuery) Key() string {
-	parts := make([]string, 0, 5)
-	for _, p := range []string{q.Street, q.City, q.State, q.Zipcode, q.Country} {
+	return joinNonEmpty(q.Street, q.City, q.State, q.Zipcode, q.Country)
+}
+
+// joinNonEmpty trims each part and joins the non-empty ones with ", ".
+func joinNonEmpty(parts ...string) string {
+	kept := make([]string, 0, len(parts))
+	for _, p := range parts {
 		if p = strings.TrimSpace(p); p != "" {
-			parts = append(parts, p)
+			kept = append(kept, p)
 		}
 	}
-	return strings.Join(parts, ", ")
+	return strings.Join(kept, ", ")
 }
 
 // AddressResult is a resolved street-address hit.

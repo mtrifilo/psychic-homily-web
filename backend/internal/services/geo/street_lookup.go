@@ -5,8 +5,17 @@ import (
 	"strings"
 )
 
+// StreetLookupRulesVersion names what StreetLookupLadder and
+// NormalizeStreetForLookup try. Callers that memoize a miss store it with the
+// miss, so a miss recorded under other rules is retried. Bump it with any
+// change to the ladder or the normalisation that could resolve an address
+// that used to miss; otherwise the venues already memoized as misses never
+// get the new rule.
+const StreetLookupRulesVersion = "v2"
+
 // StreetLookup is one rung of StreetLookupLadder: the street to send and
-// whether it goes through the verified fallback, in which form.
+// whether it goes through the verified fallback. Form applies only to a
+// verified rung.
 type StreetLookup struct {
 	Street   string
 	Verified bool

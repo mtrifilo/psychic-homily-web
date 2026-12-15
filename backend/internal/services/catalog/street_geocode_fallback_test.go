@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -77,10 +78,10 @@ func TestFullLadderOrder(t *testing.T) {
 		"structured: 75 Martin Luther King Jr Dr SW",
 		"free text: 75 Martin Luther King Jr Dr SW",
 	}
-	if len(g.asked) != 2 || g.asked[0] != wantAsked[0] || g.asked[1] != wantAsked[1] {
+	if !slices.Equal(g.asked, wantAsked) {
 		t.Fatalf("asked %v, want %v", g.asked, wantAsked)
 	}
-	if len(g.verified) != 2 || g.verified[0] != wantVerified[0] || g.verified[1] != wantVerified[1] {
+	if !slices.Equal(g.verified, wantVerified) {
 		t.Fatalf("verified %v, want %v", g.verified, wantVerified)
 	}
 }

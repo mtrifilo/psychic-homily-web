@@ -105,15 +105,7 @@ func placeMatchCautions(c geo.PlaceCandidate, v *catalogm.Venue) []string {
 	return out
 }
 
-// placeInCity reports whether any locality component, or any comma-separated
-// component of the display name, is the same place name as city.
+// placeInCity reports whether the candidate is in city (geo.PlaceInCity).
 func placeInCity(c geo.PlaceCandidate, city string) bool {
-	parts := append([]string{}, c.Localities...)
-	parts = append(parts, strings.Split(c.DisplayName, ",")...)
-	for _, part := range parts {
-		if geo.SamePlaceName(strings.TrimSpace(part), city) {
-			return true
-		}
-	}
-	return false
+	return geo.PlaceInCity(c.Localities, c.DisplayName, city)
 }

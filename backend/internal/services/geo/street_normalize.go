@@ -17,8 +17,9 @@ import (
 // The rules can afford to be looser than ExpandStreetAbbreviations because
 // they run after a miss, never in place of the stored form, and a fallback hit
 // must pass verifyAddressRow before it is accepted. To add a rule: confirm the
-// stored form misses and the rewritten form hits, then add both to the table
-// tests together with a near-miss the rule must leave alone.
+// stored form misses and the rewritten form hits, add both to the table tests
+// together with a near-miss the rule must leave alone, and bump
+// StreetLookupRulesVersion so venues already memoized as misses are retried.
 
 // NormalizeStreetForLookup rewrites a stored street line into the form
 // OpenStreetMap indexes, applying in order:

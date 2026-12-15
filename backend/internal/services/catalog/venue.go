@@ -107,8 +107,7 @@ func (s *VenueService) applyGeocoding(db *gorm.DB, v *catalogm.Venue) {
 // Deliberately NOT raised to accommodate the later rungs: this runs on the
 // venue write path, so the budget is what a user waits, not what the geocoder
 // would like. geocodeStreetAddress instead declines a further lookup when too
-// little of the budget remains and reports an error, so the venue stays
-// retryable rather than decaying into a memoized miss.
+// little of the budget remains (fallbackBudgetError).
 const streetGeocodeTimeout = 15 * time.Second
 
 // streetGeocodeQuery builds the Nominatim query — and, via Key(), the
@@ -151,28 +150,23 @@ func streetGeocodeQuery(v *catalogm.Venue) geo.AddressQuery {
 //
 //   - streetGeocodeAttempted: "this exact address key was already looked up
 //     under the current rules" (a hit, OR a miss memo carrying the current
-//     streetGeocodeMissRules). Writers use it to skip redundant network calls;
+//     geo.StreetLookupRulesVersion). Writers use it to skip redundant network calls;
 //     a clean miss records streetGeocodeMissMemo(key) with NULL coords so
 //     unresolvable addresses aren't re-queried forever.
 //   - streetGeocodeFresh: "there is a servable HIT for the current key" —
 //     attempted AND coordinates present. The API read gate uses this; a miss
 //     memo or a stale key never serves coordinates.
 
-// streetGeocodeMissRules versions what geocodeStreetAddress tries. A miss memo
-// carries it, so a memo recorded under older rules reads as not attempted and
-// the sweep retries that venue once; a miss under the current rules is
-// memoized again and skipped from then on. Change it whenever the ladder or
-// its normalisation could now resolve an address that used to miss. A hit
-// carries no version: it is served until its address changes.
+// streetGeocodeMissMemo is the geocoded_address value a clean miss of key
+// stores. It carries geo.StreetLookupRulesVersion, so a memo recorded under
+// older lookup rules reads as not attempted and the sweep retries that venue
+// once; a miss under the current rules is memoized again and skipped from
+// then on. A hit carries no version: it is served until its address changes.
 //
 // A memo written before versioning existed is the bare key with NULL
 // coordinates, which also reads as not attempted.
-const streetGeocodeMissRules = "v2"
-
-// streetGeocodeMissMemo is the geocoded_address value a clean miss of key
-// stores.
 func streetGeocodeMissMemo(key string) string {
-	return "miss " + streetGeocodeMissRules + " | " + key
+	return "miss " + geo.StreetLookupRulesVersion + " | " + key
 }
 
 // streetGeocodeAttempted reports whether the venue's CURRENT address key has

@@ -2,10 +2,7 @@ package geo
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"net/url"
-	"strconv"
 	"strings"
 )
 
@@ -23,11 +20,6 @@ const (
 	LookupFreeText
 )
 
-// verifiedLookupLimit bounds the rows one verified lookup reads. The first row
-// that passes verifyAddressRow is taken, so a handful is enough to step past a
-// road or an interpolation ranked above the address itself.
-const verifiedLookupLimit = 5
-
 // GeocodeAddressVerified is the fallback for an address GeocodeAddress missed.
 // It accepts a row only when verifyAddressRow passes: the row carries the
 // street's house number and a word of its street name, and lies in the query's
@@ -41,36 +33,23 @@ func (c *NominatimClient) GeocodeAddressVerified(ctx context.Context, q AddressQ
 		return AddressResult{}, false, nil
 	}
 
-	params := url.Values{}
+	country := ResolveCountryISO(q.State, q.Country)
+	params := structuredParams(q)
 	if form == LookupFreeText {
-		params.Set("q", freeTextLine(q))
-		if cc := ResolveCountryISO(q.State, q.Country); cc != "" {
-			params.Set("countrycodes", strings.ToLower(cc))
+		// The postcode and country stay out of the line; the country travels
+		// as countrycodes instead.
+		params = url.Values{}
+		params.Set("q", joinNonEmpty(q.Street, q.City, q.State))
+		if country != "" {
+			params.Set("countrycodes", strings.ToLower(country))
 		}
-	} else {
-		params = structuredParams(q)
 	}
-	params.Set("format", "jsonv2")
-	params.Set("limit", strconv.Itoa(verifiedLookupLimit))
-	params.Set("addressdetails", "1")
-	endpoint := c.baseURL + "/search?" + params.Encode()
-
-	var body []byte
-	err := c.withRetries(ctx, func() (searchOutcome, error) {
-		b, outcome, err := c.doGet(ctx, endpoint)
-		body = b
-		return outcome, err
-	})
+	rows, err := c.searchRows(ctx, params)
 	if err != nil {
 		return AddressResult{}, false, err
 	}
-
-	var rows []placeRow
-	if err := json.Unmarshal(body, &rows); err != nil {
-		return AddressResult{}, false, fmt.Errorf("nominatim: parse body: %w", err)
-	}
 	for _, r := range rows {
-		if !verifyAddressRow(r, q, number) {
+		if !verifyAddressRow(r, q, number, country) {
 			continue
 		}
 		lat, lng, err := parseCoordinates(r.Lat, r.Lon)
@@ -82,19 +61,6 @@ func (c *NominatimClient) GeocodeAddressVerified(ctx context.Context, q AddressQ
 	return AddressResult{}, false, nil
 }
 
-// freeTextLine is the free-form q line: the non-empty street, city and state,
-// comma-joined. The postcode and country are left out of the line; the country
-// travels as countrycodes instead.
-func freeTextLine(q AddressQuery) string {
-	parts := make([]string, 0, 3)
-	for _, p := range []string{q.Street, q.City, q.State} {
-		if p = strings.TrimSpace(p); p != "" {
-			parts = append(parts, p)
-		}
-	}
-	return strings.Join(parts, ", ")
-}
-
 // verifyAddressRow reports whether a fallback row is the queried address. All
 // of these must hold:
 //   - one of the row's house numbers is number;
@@ -103,25 +69,26 @@ func freeTextLine(q AddressQuery) string {
 //   - a locality component, or a component of the display name, is the
 //     queried city;
 //   - for a US state, the row's ISO subdivision is that state;
-//   - when the query's country resolves, the row is in that country.
+//   - when the query's country resolves (country, ISO alpha-2), the row is in
+//     that country.
 //
 // A component the row does not carry fails its check: a row that cannot show
 // it is in the right place is not taken.
-func verifyAddressRow(r placeRow, q AddressQuery, number string) bool {
+func verifyAddressRow(r placeRow, q AddressQuery, number, country string) bool {
 	if !hasHouseNumber(r.Address["house_number"], number) {
 		return false
 	}
 	if !streetNameAgrees(q.Street, r.Address["road"]) {
 		return false
 	}
-	if !rowInCity(r, q.City) {
+	if !PlaceInCity(r.localities(), r.DisplayName, q.City) {
 		return false
 	}
 	if IsUSStateCode(q.State) &&
 		!strings.EqualFold(r.Address["ISO3166-2-lvl4"], "US-"+strings.TrimSpace(q.State)) {
 		return false
 	}
-	if cc := ResolveCountryISO(q.State, q.Country); cc != "" && !strings.EqualFold(r.Address["country_code"], cc) {
+	if country != "" && !strings.EqualFold(r.Address["country_code"], country) {
 		return false
 	}
 	return true
@@ -167,24 +134,4 @@ func streetNameAgrees(street, road string) bool {
 
 func streetWord(w string) string {
 	return strings.ToLower(strings.Trim(w, ".,;"))
-}
-
-// rowInCity reports whether a locality component of the row, or a
-// comma-separated component of its display name, is the same place name as
-// city.
-func rowInCity(r placeRow, city string) bool {
-	if strings.TrimSpace(city) == "" {
-		return false
-	}
-	for _, k := range placeLocalityKeys {
-		if SamePlaceName(strings.TrimSpace(r.Address[k]), city) {
-			return true
-		}
-	}
-	for _, part := range strings.Split(r.DisplayName, ",") {
-		if SamePlaceName(strings.TrimSpace(part), city) {
-			return true
-		}
-	}
-	return false
 }

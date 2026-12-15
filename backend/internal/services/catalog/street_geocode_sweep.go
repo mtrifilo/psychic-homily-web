@@ -76,7 +76,7 @@ const (
 	// key still matches (street_geocode_backfill.go, streetGeocodeAttempted).
 	// Total lifetime requests are therefore bounded by the number of venues
 	// whose address is new or changed, plus one retry per recorded miss each
-	// time streetGeocodeMissRules changes, NOT by how many cycles run. Once the
+	// time geo.StreetLookupRulesVersion changes, NOT by how many cycles run. Once the
 	// catalog is converged a cycle is a single indexed scan and zero network
 	// calls, which is what makes extra cycles cheap rather than abusive.
 	defaultStreetGeocodeSweepStartDelay = 15 * time.Minute

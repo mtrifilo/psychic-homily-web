@@ -236,14 +236,11 @@ func geocodeWithTimeout(ctx context.Context, ag geo.AddressGeocoder, q geo.Addre
 // it could affect; the normalisation never reaches Key() or the stored address.
 //
 // Request cost, stated precisely because the 1 req/s Nominatim budget is a ToS
-// obligation rather than a performance concern:
-//
-//   - Resolves as stored (the overwhelming majority): ONE request.
-//   - Resolves at a later rung: one request per rung tried, at most FOUR.
-//     Identical forms are never sent twice.
-//   - Unresolvable: every applicable rung, at most FOUR, then the caller
-//     memoizes the miss so it is not retried until the lookup rules change
-//     (streetGeocodeMissRules).
+// obligation rather than a performance concern: one request per rung tried, so
+// ONE for an address that resolves as stored (the overwhelming majority) and
+// at most four for any address (see geo.StreetLookupLadder). An unresolvable
+// address is then memoized as a miss and not retried until
+// geo.StreetLookupRulesVersion changes.
 //
 // A transport error is NOT a miss and stops the ladder: retrying against a
 // service that is already failing just multiplies traffic, and the caller
@@ -257,22 +254,9 @@ func geocodeStreetAddress(
 	rawStreet string,
 ) (geo.AddressResult, bool, error) {
 	for i, rung := range geo.StreetLookupLadder(q, rawStreet) {
-		// Too little budget left for another lookup: report an ERROR, not the
-		// clean miss we are holding.
-		//
-		// This is the subtle half of stored-first ordering. A later rung is the
-		// one that actually fixes the venue, so skipping it and returning a miss
-		// would have the caller memoize that miss, after which
-		// streetGeocodeAttempted makes the sweep skip the venue until the rules
-		// change, with no error and no alert. An incomplete attempt is not a
-		// miss, and saying so keeps the venue retryable: errors are deliberately
-		// never memoized.
 		if i > 0 {
-			if deadline, hasDeadline := ctx.Deadline(); hasDeadline && time.Until(deadline) < minFallbackBudget {
-				return geo.AddressResult{}, false, fmt.Errorf(
-					"insufficient budget for fallback lookup %d (%s left, need %s); not recording a miss",
-					i+1, time.Until(deadline).Round(time.Millisecond), minFallbackBudget,
-				)
+			if err := fallbackBudgetError(ctx, i+1); err != nil {
+				return geo.AddressResult{}, false, err
 			}
 		}
 		res, ok, err := rung.Run(ctx, ag, q)
@@ -281,6 +265,25 @@ func geocodeStreetAddress(
 		}
 	}
 	return geo.AddressResult{}, false, nil
+}
+
+// fallbackBudgetError reports an ERROR when too little of ctx's deadline is
+// left for lookup number n, instead of letting the caller return the clean
+// miss it holds.
+//
+// This is the subtle half of stored-first ordering. A later rung is the one
+// that actually fixes the venue, so skipping it and returning a miss would
+// have the caller memoize that miss, after which streetGeocodeAttempted makes
+// the sweep skip the venue until the lookup rules change, with no error and no
+// alert. An incomplete attempt is not a miss, and saying so keeps the venue
+// retryable: errors are deliberately never memoized.
+func fallbackBudgetError(ctx context.Context, n int) error {
+	deadline, hasDeadline := ctx.Deadline()
+	if !hasDeadline || time.Until(deadline) >= minFallbackBudget {
+		return nil
+	}
+	return fmt.Errorf("insufficient budget for fallback lookup %d (%s left, need %s); not recording a miss",
+		n, time.Until(deadline).Round(time.Millisecond), minFallbackBudget)
 }
 
 // streetGeocodeUpdateScope scopes a street-geocode write to the venue row

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -22,13 +23,7 @@ type PlaceQuery struct {
 // Text is the free-form q parameter: the non-empty parts of name, city, and
 // state, comma-joined.
 func (q PlaceQuery) Text() string {
-	parts := make([]string, 0, 3)
-	for _, p := range []string{q.Name, q.City, q.State} {
-		if p = strings.TrimSpace(p); p != "" {
-			parts = append(parts, p)
-		}
-	}
-	return strings.Join(parts, ", ")
+	return joinNonEmpty(q.Name, q.City, q.State)
 }
 
 // Key is the canonical "what was searched" string, used to memoize a miss so
@@ -68,10 +63,11 @@ type PlaceSearcher interface {
 	SearchPlaces(ctx context.Context, q PlaceQuery) ([]PlaceCandidate, error)
 }
 
-// placeSearchLimit bounds the rows one search returns. The caller takes the
-// first row that passes its acceptance rules, so a handful is enough to step
-// past a same-named street or neighbourhood ranked above the venue.
-const placeSearchLimit = 5
+// searchRowLimit bounds the rows one detailed search returns. Callers take the
+// first row that passes their acceptance rules, so a handful is enough to step
+// past a same-named street, a road or an interpolation ranked above the place
+// or address searched for.
+const searchRowLimit = 5
 
 // placeRow is the jsonv2 row shape with addressdetails=1.
 type placeRow struct {
@@ -88,25 +84,38 @@ var placeLocalityKeys = []string{
 	"borough", "city_district", "district", "suburb", "quarter", "neighbourhood",
 }
 
-// SearchPlaces runs a rate-limited free-form search and returns up to
-// placeSearchLimit candidates in Nominatim's ranking order. It shares the
-// client's limiter and retry policy with GeocodeAddress, so the 1 request per
-// second budget holds across both kinds of lookup. Rows whose coordinates do
-// not parse are dropped rather than failing the search.
-func (c *NominatimClient) SearchPlaces(ctx context.Context, q PlaceQuery) ([]PlaceCandidate, error) {
-	text := q.Text()
-	if strings.TrimSpace(q.Name) == "" {
-		return nil, nil
+// localities returns the row's locality components, coarse to fine.
+func (r placeRow) localities() []string {
+	var out []string
+	for _, k := range placeLocalityKeys {
+		if v := strings.TrimSpace(r.Address[k]); v != "" {
+			out = append(out, v)
+		}
 	}
+	return out
+}
 
-	params := url.Values{}
-	params.Set("format", "jsonv2")
-	params.Set("limit", fmt.Sprintf("%d", placeSearchLimit))
-	params.Set("addressdetails", "1")
-	params.Set("q", text)
-	if cc := strings.ToLower(strings.TrimSpace(q.CountryCode)); cc != "" {
-		params.Set("countrycodes", cc)
+// PlaceInCity reports whether one of a result's locality components, or a
+// comma-separated component of its display name, is the same place name as
+// city. Matching the display name too lets a venue stored under a borough or
+// neighbourhood name match a row filed under the wider city, and the reverse.
+func PlaceInCity(localities []string, displayName, city string) bool {
+	parts := append(append([]string{}, localities...), strings.Split(displayName, ",")...)
+	for _, part := range parts {
+		if SamePlaceName(strings.TrimSpace(part), city) {
+			return true
+		}
 	}
+	return false
+}
+
+// searchRows runs one rate-limited detailed search (jsonv2, address details,
+// up to searchRowLimit rows) with the given query parameters, under the
+// client's shared limiter and retry policy.
+func (c *NominatimClient) searchRows(ctx context.Context, params url.Values) ([]placeRow, error) {
+	params.Set("format", "jsonv2")
+	params.Set("limit", strconv.Itoa(searchRowLimit))
+	params.Set("addressdetails", "1")
 	endpoint := c.baseURL + "/search?" + params.Encode()
 
 	var body []byte
@@ -118,10 +127,31 @@ func (c *NominatimClient) SearchPlaces(ctx context.Context, q PlaceQuery) ([]Pla
 	if err != nil {
 		return nil, err
 	}
-
 	var rows []placeRow
 	if err := json.Unmarshal(body, &rows); err != nil {
 		return nil, fmt.Errorf("nominatim: parse body: %w", err)
+	}
+	return rows, nil
+}
+
+// SearchPlaces runs a rate-limited free-form search and returns up to
+// searchRowLimit candidates in Nominatim's ranking order. It shares the
+// client's limiter and retry policy with GeocodeAddress, so the 1 request per
+// second budget holds across both kinds of lookup. Rows whose coordinates do
+// not parse are dropped rather than failing the search.
+func (c *NominatimClient) SearchPlaces(ctx context.Context, q PlaceQuery) ([]PlaceCandidate, error) {
+	if strings.TrimSpace(q.Name) == "" {
+		return nil, nil
+	}
+
+	params := url.Values{}
+	params.Set("q", q.Text())
+	if cc := strings.ToLower(strings.TrimSpace(q.CountryCode)); cc != "" {
+		params.Set("countrycodes", cc)
+	}
+	rows, err := c.searchRows(ctx, params)
+	if err != nil {
+		return nil, err
 	}
 	candidates := make([]PlaceCandidate, 0, len(rows))
 	for _, r := range rows {
@@ -140,11 +170,7 @@ func (c *NominatimClient) SearchPlaces(ctx context.Context, q PlaceQuery) ([]Pla
 			Road:        strings.TrimSpace(r.Address["road"]),
 			StateCode:   r.Address["ISO3166-2-lvl4"],
 			CountryCode: strings.ToLower(r.Address["country_code"]),
-		}
-		for _, k := range placeLocalityKeys {
-			if v := strings.TrimSpace(r.Address[k]); v != "" {
-				cand.Localities = append(cand.Localities, v)
-			}
+			Localities:  r.localities(),
 		}
 		candidates = append(candidates, cand)
 	}
