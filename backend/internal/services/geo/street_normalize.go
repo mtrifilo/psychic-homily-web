@@ -3,14 +3,17 @@ package geo
 import (
 	"regexp"
 	"strings"
-	"unicode"
 )
 
 // Street-line normalisation for the FALLBACK lookups (GeocodeAddressVerified),
 // which run only after the address as stored has missed.
 //
-// Every rule here answers a form observed missing against live Nominatim and
-// resolving once rewritten; none is speculative. The output is sent to
+// Each rule answers a form observed missing against live Nominatim and
+// resolving once rewritten: a "city, state zip" tail, "Unit 11", "Bldg 4",
+// "Fl. 4", "241 S. 500 E" and "Eighth". Each is applied to its whole small
+// class rather than the one spelling observed: the spelled-out designator
+// words ("Building", "Floor"), a single-letter designator value, and the
+// one-word ordinals up to "Twentieth". The output is sent to
 // Nominatim and nothing else: it never reaches venues.address or the
 // geocoded_address key, so a stored address is never altered by a lookup.
 //
@@ -48,7 +51,7 @@ func NormalizeStreetForLookup(street, city string) string {
 // cannot be verified and is never looked up loosely.
 func StreetHouseNumber(street string) string {
 	fields := strings.Fields(street)
-	if len(fields) < 2 || !unicode.IsDigit(rune(fields[0][0])) {
+	if len(fields) < 2 || !startsWithDigit(fields[0]) {
 		return ""
 	}
 	return strings.TrimRight(fields[0], ",")
@@ -94,14 +97,30 @@ func stripUnitDesignator(s string) string {
 // East", which the abbreviated "500 E" does not reach.
 var gridAddress = regexp.MustCompile(`(?i)^(\d+[a-z]?)\s+([nsew])\.?\s+(\d+)\s+([nsew])\.?$`)
 
-var directionWords = map[string]string{"n": "North", "s": "South", "e": "East", "w": "West"}
+// directionNames maps a lowercase direction token, abbreviated or spelled out,
+// to its spelled-out lowercase form. The normaliser spells grid directions out
+// with it and the fallback verifier compares directions through it.
+var directionNames = map[string]string{
+	"n": "north", "s": "south", "e": "east", "w": "west",
+	"ne": "northeast", "nw": "northwest", "se": "southeast", "sw": "southwest",
+	"north": "north", "south": "south", "east": "east", "west": "west",
+	"northeast": "northeast", "northwest": "northwest", "southeast": "southeast", "southwest": "southwest",
+}
 
 func spellOutGridDirections(s string) string {
 	m := gridAddress.FindStringSubmatch(s)
 	if m == nil {
 		return s
 	}
-	return m[1] + " " + directionWords[strings.ToLower(m[2])] + " " + m[3] + " " + directionWords[strings.ToLower(m[4])]
+	return m[1] + " " + titleWord(directionNames[strings.ToLower(m[2])]) + " " + m[3] + " " + titleWord(directionNames[strings.ToLower(m[4])])
+}
+
+// titleWord upper-cases the first letter of an ASCII word.
+func titleWord(w string) string {
+	if w == "" {
+		return w
+	}
+	return strings.ToUpper(w[:1]) + w[1:]
 }
 
 // spelledOrdinals maps the one-word spelled-out ordinals to the numerals OSM

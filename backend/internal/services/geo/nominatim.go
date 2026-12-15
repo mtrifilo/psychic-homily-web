@@ -62,7 +62,8 @@ type AddressQuery struct {
 }
 
 // Key is the canonical "what was geocoded" string: the non-empty components
-// joined in a fixed order. It is stored in venues.geocoded_address so an
+// joined in a fixed order. venues.geocoded_address stores it with a hit, and
+// a miss memo built from it (with the lookup rules version) with a miss, so an
 // unchanged address is skipped on backfill re-runs, and a stale geocode (any
 // component changed since it was produced) is detectable by comparison.
 func (q AddressQuery) Key() string {

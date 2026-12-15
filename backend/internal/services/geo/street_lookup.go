@@ -5,12 +5,13 @@ import (
 	"strings"
 )
 
-// StreetLookupRulesVersion names what StreetLookupLadder and
-// NormalizeStreetForLookup try. Callers that memoize a miss store it with the
-// miss, so a miss recorded under other rules is retried. Bump it with any
-// change to the ladder or the normalisation that could resolve an address
-// that used to miss; otherwise the venues already memoized as misses never
-// get the new rule.
+// StreetLookupRulesVersion names the rules an address lookup runs under:
+// StreetLookupLadder, NormalizeStreetForLookup, ExpandStreetAbbreviations, and
+// what GeocodeAddressVerified sends and accepts (verifyAddressRow,
+// searchRowLimit). Callers that memoize a miss store it with the miss, so a
+// miss recorded under other rules is retried once. Bump it with any change to
+// those that could resolve an address that used to miss; otherwise the venues
+// already memoized as misses never get the change.
 const StreetLookupRulesVersion = "v2"
 
 // StreetLookup is one rung of StreetLookupLadder: the street to send and

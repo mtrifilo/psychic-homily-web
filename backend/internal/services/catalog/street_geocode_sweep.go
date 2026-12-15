@@ -43,9 +43,11 @@ import (
 //     silent-downgrade leak without per-environment action.
 //
 // The cycle time of day is not controllable, so "off-peak" cannot be
-// guaranteed — but it isn't load-bearing: a cycle occupies Nominatim for at
-// most ~Limit seconds (1.1s spacing each), serialized with inline traffic by
-// the shared limiter. Steady-state venue creation is far below the default
+// guaranteed, but it isn't load-bearing: Limit counts venues, and a venue
+// that misses walks up to four lookups (geo.StreetLookupLadder), so a cycle
+// occupies Nominatim for at most ~4×Limit requests at 1.1s spacing, plus any
+// 429/5xx backoff, serialized with inline traffic by the shared limiter.
+// Steady-state venue creation is far below the default
 // limit; the initial catalog-wide backfill remains the CLI's job.
 //
 // Why the schedule is persisted rather than anchored to process start: the

@@ -66,7 +66,8 @@ type PlaceSearcher interface {
 // searchRowLimit bounds the rows one detailed search returns. Callers take the
 // first row that passes their acceptance rules, so a handful is enough to step
 // past a same-named street, a road or an interpolation ranked above the place
-// or address searched for.
+// or address searched for. Raising it lets GeocodeAddressVerified accept more,
+// so it needs a StreetLookupRulesVersion bump.
 const searchRowLimit = 5
 
 // placeRow is the jsonv2 row shape with addressdetails=1.
@@ -98,7 +99,8 @@ func (r placeRow) localities() []string {
 // PlaceInCity reports whether one of a result's locality components, or a
 // comma-separated component of its display name, is the same place name as
 // city. Matching the display name too lets a venue stored under a borough or
-// neighbourhood name match a row filed under the wider city, and the reverse.
+// neighbourhood name match a row filed under the wider city, and the reverse;
+// an empty displayName checks the localities alone.
 func PlaceInCity(localities []string, displayName, city string) bool {
 	parts := append(append([]string{}, localities...), strings.Split(displayName, ",")...)
 	for _, part := range parts {

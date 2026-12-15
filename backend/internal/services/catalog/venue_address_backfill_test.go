@@ -453,7 +453,7 @@ func (suite *VenueServiceIntegrationTestSuite) TestAddressBackfill_ApplyStoresTh
 	suite.Equal(2, result.Written)
 	m := suite.loadVenue(missV.ID)
 	suite.Equal("1 Miss St", *m.Address)
-	suite.Equal(streetGeocodeMissMemo("1 Miss St, Chicago, IL"), *m.GeocodedAddress, "a clean miss stores the miss memo for the new address")
+	suite.Nil(m.GeocodedAddress, "a report miss stores no memo: the report does not say which lookup rules it ran under")
 	suite.Nil(m.StreetLatitude)
 	n := suite.loadVenue(noneV.ID)
 	suite.Equal("3 None St", *n.Address)
@@ -462,7 +462,7 @@ func (suite *VenueServiceIntegrationTestSuite) TestAddressBackfill_ApplyStoresTh
 	sweepGeocoder := hitStub(41.9, -87.6, geo.PrecisionRooftop)
 	_, err = BackfillVenueStreetGeocodes(context.Background(), suite.db, sweepGeocoder, StreetGeocodeOptions{})
 	suite.Require().NoError(err)
-	suite.Equal(1, sweepGeocoder.calls, "the sweep geocodes the ungeocoded address and skips the recorded miss")
+	suite.Equal(2, sweepGeocoder.calls, "the sweep geocodes both addresses under the current rules")
 }
 
 func (suite *VenueServiceIntegrationTestSuite) TestAddressBackfill_ErrorsAreNotRecordedAndAPageErrorFlagsTheNameMatch() {

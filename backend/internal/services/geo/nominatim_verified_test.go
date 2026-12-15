@@ -141,8 +141,8 @@ func TestRecordedVenueLadders(t *testing.T) {
 			if res.Precision != PrecisionRooftop && res.Precision != PrecisionInterpolated {
 				t.Errorf("precision = %q, want street level", res.Precision)
 			}
-			if calls != 2 {
-				t.Errorf("requests = %d, want 2 (the stored form, then one fallback)", calls)
+			if int(calls) != hitRung+1 {
+				t.Errorf("requests = %d, want one per rung tried (%d)", calls, hitRung+1)
 			}
 		})
 	}
@@ -203,7 +203,12 @@ func TestGeocodeAddressVerified_HoldsTheMatch(t *testing.T) {
 		{"another city", AddressQuery{Street: "1026 Spring Garden St", City: "Pittsburgh", State: "PA"}, false},
 		{"the same city name in another state", AddressQuery{Street: "1026 Spring Garden St", City: "Philadelphia", State: "MS"}, false},
 		{"another country", AddressQuery{Street: "1026 Spring Garden St", City: "Philadelphia", State: "", Country: "Canada"}, false},
-		{"another street", AddressQuery{Street: "1026 Arch St", City: "Philadelphia", State: "PA"}, false},
+		{"another street sharing only its type", AddressQuery{Street: "1026 Arch Street", City: "Philadelphia", State: "PA"}, false},
+		{"another street, abbreviated", AddressQuery{Street: "1026 Arch St", City: "Philadelphia", State: "PA"}, false},
+		{"a longer street name", AddressQuery{Street: "1026 Spring Garden Hill St", City: "Philadelphia", State: "PA"}, false},
+		{"a direction the road lacks is allowed", AddressQuery{Street: "1026 N Spring Garden St", City: "Philadelphia", State: "PA"}, true},
+		{"a state stored by name", AddressQuery{Street: "1026 Spring Garden St", City: "Philadelphia", State: "Pennsylvania", Country: "US"}, true},
+		{"no resolvable country", AddressQuery{Street: "1026 Spring Garden St", City: "Philadelphia"}, false},
 		{"another house number", AddressQuery{Street: "1028 Spring Garden St", City: "Philadelphia", State: "PA"}, false},
 		{"no city", AddressQuery{Street: "1026 Spring Garden St", State: "PA"}, false},
 	}
@@ -219,6 +224,114 @@ func TestGeocodeAddressVerified_HoldsTheMatch(t *testing.T) {
 	}
 }
 
+// TestGeocodeAddressVerified_HoldsTheDirection replays recorded rows whose
+// road carries a direction against queries naming the other half of the
+// street: each must be refused.
+func TestGeocodeAddressVerified_HoldsTheDirection(t *testing.T) {
+	rec := loadRecordedVenues(t)
+	structured := func(street, city, state string) map[string]string {
+		return map[string]string{
+			"format": "jsonv2", "limit": "5", "addressdetails": "1",
+			"street": street, "city": city, "state": state,
+		}
+	}
+	tests := []struct {
+		name        string
+		recordedFor map[string]string
+		q           AddressQuery
+		want        bool
+	}{
+		{"South Central Avenue for its own address",
+			structured("717 S Central Ave", "Phoenix", "AZ"),
+			AddressQuery{Street: "717 S Central Ave", City: "Phoenix", State: "AZ"}, true},
+		{"South Central Avenue for North Central",
+			structured("717 S Central Ave", "Phoenix", "AZ"),
+			AddressQuery{Street: "717 N Central Ave", City: "Phoenix", State: "AZ"}, false},
+		{"the grid street 500 East for its own address",
+			structured("241 South 500 East", "Salt Lake City", "UT"),
+			AddressQuery{Street: "241 South 500 East", City: "Salt Lake City", State: "UT"}, true},
+		{"the grid street 500 East for the transposed 241 East 500 South",
+			structured("241 South 500 East", "Salt Lake City", "UT"),
+			AddressQuery{Street: "241 East 500 South", City: "Salt Lake City", State: "UT"}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls int32
+			c := newTestClient(fixedRowsServer(t, rec, tt.recordedFor, &calls).URL)
+			_, ok, err := c.GeocodeAddressVerified(context.Background(), tt.q, LookupStructured)
+			if err != nil || ok != tt.want {
+				t.Fatalf("ok=%v err=%v, want ok=%v", ok, err, tt.want)
+			}
+		})
+	}
+}
+
+// TestVerifyAddressRow_CityIsALocalityNotTheState: the display name of any row
+// in New York State ends in "New York", so the city must come from the row's
+// locality components alone.
+func TestVerifyAddressRow_CityIsALocalityNotTheState(t *testing.T) {
+	buffalo := placeRow{
+		DisplayName: "100, Main Street, Buffalo, Erie County, New York, 14202, United States",
+		Address: map[string]string{
+			"house_number": "100", "road": "Main Street", "city": "Buffalo",
+			"state": "New York", "ISO3166-2-lvl4": "US-NY", "country_code": "us",
+		},
+	}
+	q := AddressQuery{Street: "100 Main St", City: "New York", State: "NY"}
+	if verifyAddressRow(buffalo, q, "100", "US") {
+		t.Fatal("a Buffalo row must not pass for New York City")
+	}
+	q.City = "Buffalo"
+	if !verifyAddressRow(buffalo, q, "100", "US") {
+		t.Fatal("the row must pass for its own city")
+	}
+}
+
+func TestRowInState(t *testing.T) {
+	ontario := placeRow{Address: map[string]string{"state": "Ontario", "ISO3166-2-lvl4": "CA-ON"}}
+	tests := []struct {
+		state, country string
+		want           bool
+	}{
+		{"ON", "CA", true},
+		{"BC", "CA", false},
+		{"Ontario", "CA", true},
+		{"British Columbia", "CA", false},
+		{"", "CA", true},
+		{"ON", "US", false},
+	}
+	for _, tt := range tests {
+		if got := rowInState(ontario, tt.state, tt.country); got != tt.want {
+			t.Errorf("rowInState(%q, %q) = %v, want %v", tt.state, tt.country, got, tt.want)
+		}
+	}
+}
+
+func TestStreetNameAgrees(t *testing.T) {
+	tests := []struct {
+		street, road string
+		want         bool
+	}{
+		{"3730 N. Clark Street", "North Clark Street", true},
+		{"70 SW Century Drive", "Southwest Century Drive", true},
+		{"226 Broadway N", "Broadway", true},
+		{"1604 8th Ave South", "8th Avenue South", true},
+		{"20 Market Place", "Market Place", true},
+		{"241 South 500 East", "500 East", true},
+		{"1337 India Street", "Kettner Street", false},
+		{"1337 India Street", "West India Street", false},
+		{"717 S Central Ave", "North Central Avenue", false},
+		{"241 South 500 East", "500 South", false},
+		{"100 Street", "Main Street", false},
+		{"Main Street", "Main Street", false},
+	}
+	for _, tt := range tests {
+		if got := streetNameAgrees(tt.street, tt.road); got != tt.want {
+			t.Errorf("streetNameAgrees(%q, %q) = %v, want %v", tt.street, tt.road, got, tt.want)
+		}
+	}
+}
+
 // TestGeocodeAddressVerified_NoHouseNumberNoRequest: a row cannot be verified
 // without a house number, so none is requested.
 func TestGeocodeAddressVerified_NoHouseNumberNoRequest(t *testing.T) {
@@ -227,11 +340,16 @@ func TestGeocodeAddressVerified_NoHouseNumberNoRequest(t *testing.T) {
 		atomic.AddInt32(&calls, 1)
 	}))
 	defer srv.Close()
-	for _, form := range []LookupForm{LookupStructured, LookupFreeText} {
-		_, ok, err := newTestClient(srv.URL).GeocodeAddressVerified(context.Background(),
-			AddressQuery{Street: "Waterloo Rd", City: "Cookeville", State: "TN"}, form)
-		if ok || err != nil {
-			t.Fatalf("form %d: ok=%v err=%v", form, ok, err)
+	unverifiable := []AddressQuery{
+		{Street: "Waterloo Rd", City: "Cookeville", State: "TN"}, // no house number
+		{Street: "115 Waterloo Rd", City: "Cookeville"},          // no country resolves
+	}
+	for _, q := range unverifiable {
+		for _, form := range []LookupForm{LookupStructured, LookupFreeText} {
+			_, ok, err := newTestClient(srv.URL).GeocodeAddressVerified(context.Background(), q, form)
+			if ok || err != nil {
+				t.Fatalf("%+v form %d: ok=%v err=%v", q, form, ok, err)
+			}
 		}
 	}
 	if calls != 0 {

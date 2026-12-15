@@ -34,7 +34,7 @@ func TestNormalizeStreetForLookup_RecordedVenues(t *testing.T) {
 		953:  "191 E Toole Ave",
 		971:  "20 Market Place",
 		1383: "115 Waterloo Rd",
-		1396: "94 Pike St", // unit designator
+		1396: "94 Pike St",           // unit designator
 		1413: "3730 N. Clark Street", // floor designator; the period is harmless
 	}
 	rec := loadRecordedVenues(t)

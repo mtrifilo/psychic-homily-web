@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/url"
 	"strings"
+	"unicode"
 )
 
 // LookupForm is how a verified fallback lookup phrases an AddressQuery.
@@ -14,35 +15,36 @@ const (
 	// Nominatim's structured fields, as GeocodeAddress does.
 	LookupStructured LookupForm = iota
 	// LookupFreeText sends "street, city, state" as one free-form q line,
-	// restricted to the query's country when that resolves. It reaches
-	// addresses whose stored street does not split the way OSM names the road
-	// ("226 Broadway N" on OSM's "Broadway").
+	// restricted to the query's country. It reaches addresses whose stored
+	// street does not split the way OSM names the road ("226 Broadway N" on
+	// OSM's "Broadway").
 	LookupFreeText
 )
 
 // GeocodeAddressVerified is the fallback for an address GeocodeAddress missed.
-// It accepts a row only when verifyAddressRow passes: the row carries the
-// street's house number and a word of its street name, and lies in the query's
-// city, its US state and its country. No passing row is a clean miss, never a
-// nearer guess: a looser query trades misses for wrong hits, and this check is
-// what holds that risk. A street without a leading house number cannot be
-// verified, so it is a miss without a request.
+// It accepts a row only when verifyAddressRow passes. No passing row is a
+// clean miss, never a nearer guess: a looser query trades misses for wrong
+// hits, and that check is what holds the risk. A query that cannot be verified
+// (no leading house number, or no country the venue's fields resolve to) is a
+// miss without a request.
+//
+// Anything here that lets more rows through (the parameters sent, the rows
+// read, verifyAddressRow) must come with a StreetLookupRulesVersion bump, or
+// venues already memoized as misses never get it.
 func (c *NominatimClient) GeocodeAddressVerified(ctx context.Context, q AddressQuery, form LookupForm) (AddressResult, bool, error) {
 	number := StreetHouseNumber(q.Street)
-	if number == "" {
+	country := ResolveCountryISO(q.State, q.Country)
+	if number == "" || country == "" {
 		return AddressResult{}, false, nil
 	}
 
-	country := ResolveCountryISO(q.State, q.Country)
 	params := structuredParams(q)
 	if form == LookupFreeText {
 		// The postcode and country stay out of the line; the country travels
 		// as countrycodes instead.
 		params = url.Values{}
 		params.Set("q", joinNonEmpty(q.Street, q.City, q.State))
-		if country != "" {
-			params.Set("countrycodes", strings.ToLower(country))
-		}
+		params.Set("countrycodes", strings.ToLower(country))
 	}
 	rows, err := c.searchRows(ctx, params)
 	if err != nil {
@@ -61,37 +63,40 @@ func (c *NominatimClient) GeocodeAddressVerified(ctx context.Context, q AddressQ
 	return AddressResult{}, false, nil
 }
 
-// verifyAddressRow reports whether a fallback row is the queried address. All
-// of these must hold:
+// verifyAddressRow reports whether a fallback row is the queried address.
+// country is the query's ISO 3166-1 alpha-2 code. All of these must hold:
 //   - one of the row's house numbers is number;
-//   - a word of the queried street name, other than a direction, is a word of
-//     the row's road, so a same-numbered building on another street fails;
-//   - a locality component, or a component of the display name, is the
-//     queried city;
-//   - for a US state, the row's ISO subdivision is that state;
-//   - when the query's country resolves (country, ISO alpha-2), the row is in
-//     that country.
+//   - the row's road is the queried street (streetNameAgrees);
+//   - one of the row's locality components is the queried city; the display
+//     name is not consulted, since it also carries the county and state, and
+//     a city named like its state ("New York") would match anywhere in it;
+//   - the row is in the queried state (rowInState);
+//   - the row is in country.
 //
 // A component the row does not carry fails its check: a row that cannot show
 // it is in the right place is not taken.
 func verifyAddressRow(r placeRow, q AddressQuery, number, country string) bool {
-	if !hasHouseNumber(r.Address["house_number"], number) {
-		return false
+	return hasHouseNumber(r.Address["house_number"], number) &&
+		streetNameAgrees(q.Street, r.Address["road"]) &&
+		PlaceInCity(r.localities(), "", q.City) &&
+		rowInState(r, q.State, country) &&
+		strings.EqualFold(r.Address["country_code"], country)
+}
+
+// rowInState reports whether the row is in the queried state. A state stored
+// as a code ("UT", "ON") must be the row's ISO 3166-2 subdivision under
+// country ("US-UT", "CA-ON"); a state stored as a name must name the row's
+// state. A venue with no state is checked by city and country alone.
+func rowInState(r placeRow, state, country string) bool {
+	state = strings.TrimSpace(state)
+	switch {
+	case state == "":
+		return true
+	case len(state) <= 3:
+		return strings.EqualFold(r.Address["ISO3166-2-lvl4"], country+"-"+state)
+	default:
+		return SamePlaceName(r.Address["state"], state)
 	}
-	if !streetNameAgrees(q.Street, r.Address["road"]) {
-		return false
-	}
-	if !PlaceInCity(r.localities(), r.DisplayName, q.City) {
-		return false
-	}
-	if IsUSStateCode(q.State) &&
-		!strings.EqualFold(r.Address["ISO3166-2-lvl4"], "US-"+strings.TrimSpace(q.State)) {
-		return false
-	}
-	if country != "" && !strings.EqualFold(r.Address["country_code"], country) {
-		return false
-	}
-	return true
 }
 
 // hasHouseNumber reports whether number is one of the row's house numbers. OSM
@@ -105,33 +110,85 @@ func hasHouseNumber(rowNumbers, number string) bool {
 	return false
 }
 
-// streetDirectionWords are skipped when comparing street names: OSM spells
-// them out ("North Clark Street") where stored lines abbreviate them, and on
-// their own they identify no street.
-var streetDirectionWords = map[string]bool{
-	"n": true, "s": true, "e": true, "w": true,
-	"ne": true, "nw": true, "se": true, "sw": true,
-	"north": true, "south": true, "east": true, "west": true,
-	"northeast": true, "northwest": true, "southeast": true, "southwest": true,
+// streetTypeNames are the street-type words, abbreviated or spelled out. They
+// say what kind of street it is, not which, so the name comparison leaves them
+// out: "Arch Street" and "Spring Garden Street" share only "Street".
+var streetTypeNames = map[string]bool{
+	"st": true, "street": true, "ave": true, "av": true, "avenue": true,
+	"rd": true, "road": true, "dr": true, "drive": true, "blvd": true, "boulevard": true,
+	"pl": true, "place": true, "ct": true, "court": true, "ln": true, "lane": true,
+	"way": true, "ter": true, "terrace": true, "pkwy": true, "parkway": true,
+	"hwy": true, "highway": true, "cir": true, "circle": true, "sq": true, "square": true,
+	"trl": true, "trail": true, "plz": true, "plaza": true, "aly": true, "alley": true,
 }
 
-// streetNameAgrees reports whether a word of street, after its house number
-// and other than a direction, is also a word of road.
+// streetNameAgrees reports whether road is the street of the number-first line
+// street. Both are reduced to their name words (neither a direction nor a
+// street type) and their directions, through directionNames, so "N. Clark St"
+// meets "North Clark Street". It holds when:
+//   - the name words are the same set, so a same-numbered building on another
+//     street fails; and
+//   - every direction of the road is a direction of the street, so "717 S
+//     Central Ave" does not take North Central Avenue, while "226 Broadway N"
+//     still takes OSM's plain "Broadway".
+//
+// A line with no name words cannot be checked and fails.
 func streetNameAgrees(street, road string) bool {
-	roadWords := map[string]bool{}
-	for _, w := range strings.Fields(road) {
-		roadWords[streetWord(w)] = true
+	streetNames, streetDirs := streetNameParts(streetNameWords(street))
+	roadNames, roadDirs := streetNameParts(strings.Fields(road))
+	if len(streetNames) == 0 || len(streetNames) != len(roadNames) {
+		return false
 	}
-	words := strings.Fields(street)
-	for _, w := range words[min(1, len(words)):] {
-		w = streetWord(w)
-		if w != "" && !streetDirectionWords[w] && roadWords[w] {
-			return true
+	for w := range streetNames {
+		if !roadNames[w] {
+			return false
 		}
 	}
-	return false
+	for d := range roadDirs {
+		if !streetDirs[d] {
+			return false
+		}
+	}
+	return true
 }
 
-func streetWord(w string) string {
-	return strings.ToLower(strings.Trim(w, ".,;"))
+// streetNameWords returns the words of a number-first line that name its
+// street: everything after the house number, except in a grid address, where
+// the street is the last two words ("500 East" of "241 South 500 East") and
+// the first direction places the house on it.
+func streetNameWords(street string) []string {
+	words := strings.Fields(street)
+	if len(words) == 4 && startsWithDigit(words[0]) && isDirection(words[1]) &&
+		startsWithDigit(words[2]) && isDirection(words[3]) {
+		return words[2:]
+	}
+	if len(words) < 2 {
+		return nil
+	}
+	return words[1:]
+}
+
+// streetNameParts splits street words into name words and directions, both
+// lowercased and with directions spelled out; street types are dropped.
+func streetNameParts(words []string) (names, dirs map[string]bool) {
+	names, dirs = map[string]bool{}, map[string]bool{}
+	for _, w := range words {
+		w = strings.ToLower(strings.Trim(w, ".,;"))
+		switch {
+		case w == "" || streetTypeNames[w]:
+		case directionNames[w] != "":
+			dirs[directionNames[w]] = true
+		default:
+			names[w] = true
+		}
+	}
+	return names, dirs
+}
+
+func isDirection(w string) bool {
+	return directionNames[strings.ToLower(strings.Trim(w, ".,;"))] != ""
+}
+
+func startsWithDigit(w string) bool {
+	return w != "" && unicode.IsDigit(rune(w[0]))
 }

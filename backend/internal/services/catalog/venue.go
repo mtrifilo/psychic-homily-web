@@ -192,8 +192,11 @@ func streetGeocodeAttempted(v *catalogm.Venue) bool {
 // exists — never looked up, a recorded miss, or the address changed through a
 // path that doesn't re-geocode inline (e.g. a contribution edit). Stale
 // coordinates must never be served.
+//
+// Compares against the bare key rather than going through
+// streetGeocodeAttempted, so no miss-memo encoding can ever serve coordinates.
 func streetGeocodeFresh(v *catalogm.Venue) bool {
-	return streetGeocodeAttempted(v) &&
+	return v.GeocodedAddress != nil && *v.GeocodedAddress == streetGeocodeQuery(v).Key() &&
 		v.StreetLatitude != nil && v.StreetLongitude != nil
 }
 
