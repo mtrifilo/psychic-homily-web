@@ -1030,7 +1030,7 @@ func (h *AuthHandler) RegisterHandler(ctx context.Context, input *RegisterReques
 	)
 
 	// Send Discord notification for new user signup
-	h.discordService.NotifyNewUser(user)
+	h.discordService.NotifyNewUser(user.ID)
 
 	// Send the email-verification link. Registration creates the account with
 	// email_verified=false and show submission is gated on that flag, so without

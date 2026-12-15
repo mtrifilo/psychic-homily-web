@@ -313,8 +313,8 @@ func TestPasskeyWire_SignupFinishErrors(t *testing.T) {
 			requireWireOutcome(t, resp, tc.want)
 			// A sign-up answered with a refusal or an error announces nothing,
 			// including one whose account was inserted before the token failed.
-			if len(notices.users) != 0 {
-				t.Errorf("a sign-up that did not succeed announced %d account(s)", len(notices.users))
+			if len(notices.ids) != 0 {
+				t.Errorf("a sign-up that did not succeed announced %d account(s)", len(notices.ids))
 			}
 		})
 	}

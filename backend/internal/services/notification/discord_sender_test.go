@@ -21,8 +21,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"psychic-homily-backend/internal/config"
-	authm "psychic-homily-backend/internal/models/auth"
-	communitym "psychic-homily-backend/internal/models/community"
 	"psychic-homily-backend/internal/services/contracts"
 )
 
@@ -301,7 +299,7 @@ func TestNewShowBurst_120ShowsPostOneSummaryListingTen(t *testing.T) {
 	h := newDiscordHarness(t, noContent)
 
 	for i := 1; i <= 120; i++ {
-		h.svc.NotifyNewShow(approvedShow(uint(i), fmt.Sprintf("Band %d", i)), "")
+		h.svc.NotifyNewShow(approvedShow(uint(i), fmt.Sprintf("Band %d", i)))
 	}
 	h.clock.Advance(showBurstQuietWindow - time.Second)
 	assertStillHeld(t, h, 120)
@@ -339,10 +337,10 @@ func assertStillHeld(t *testing.T, h *discordHarness, n int) {
 func TestNewShowBurst_PendingShowPostsAtOnce(t *testing.T) {
 	h := newDiscordHarness(t, noContent)
 	for i := 1; i <= 5; i++ {
-		h.svc.NotifyNewShow(approvedShow(uint(i), "Band"), "")
+		h.svc.NotifyNewShow(approvedShow(uint(i), "Band"))
 	}
 
-	h.svc.NotifyNewShow(pendingShow(99), "submitter@test.com")
+	h.svc.NotifyNewShow(pendingShow(99))
 
 	assert.Equal(t, outcomeDelivered, h.nextOutcome(t).outcome)
 	payload := parseWebhookPayload(t, waitForPayload(t, h.payloads))
@@ -366,11 +364,9 @@ func TestNewShowBurst_SignUpDeliveredThroughA429(t *testing.T) {
 		return noContent(n)
 	})
 	for i := 1; i <= 30; i++ {
-		h.svc.NotifyNewShow(approvedShow(uint(i), "Band"), "")
+		h.svc.NotifyNewShow(approvedShow(uint(i), "Band"))
 	}
-	email := "new@example.com"
-
-	h.svc.NotifyNewUser(&authm.User{ID: 7, Email: &email})
+	h.svc.NotifyNewUser(7)
 
 	assert.Equal(t, 1500*time.Millisecond, h.clock.waitSleeping(t), "the wait the 429 named")
 	h.clock.Advance(1500 * time.Millisecond)
@@ -391,7 +387,7 @@ func TestNewShowBurst_LoneShowPostsTheSingleShowEmbed(t *testing.T) {
 	show.Title = "Lone Night"
 	show.Artists[0].IsHeadliner = &headliner
 
-	h.svc.NotifyNewShow(show, "submitter@test.com")
+	h.svc.NotifyNewShow(show)
 	h.clock.Advance(showBurstQuietWindow)
 
 	assert.Equal(t, noticeOutcome{kind: kindNewShow, outcome: outcomeDelivered, status: 204, attempts: 1, shows: 1}, h.nextOutcome(t))
@@ -405,7 +401,6 @@ func TestNewShowBurst_LoneShowPostsTheSingleShowEmbed(t *testing.T) {
 		Fields: []DiscordEmbedField{
 			{Name: "Show ID", Value: "42", Inline: true},
 			{Name: "Status", Value: "approved", Inline: true},
-			{Name: "Submitter", Value: "su***@test.com", Inline: true},
 			{Name: "Venue(s)", Value: "Valley Bar"},
 			{Name: "Artist(s)", Value: "Lone Band (headliner)"},
 		},
@@ -420,9 +415,9 @@ func TestNewShowBurst_LoneShowPostsTheSingleShowEmbed(t *testing.T) {
 func TestNewShowBurst_QuietWindowRestartsOnEachShow(t *testing.T) {
 	h := newDiscordHarness(t, noContent)
 
-	h.svc.NotifyNewShow(approvedShow(1, "A"), "")
+	h.svc.NotifyNewShow(approvedShow(1, "A"))
 	h.clock.Advance(50 * time.Second)
-	h.svc.NotifyNewShow(approvedShow(2, "B"), "")
+	h.svc.NotifyNewShow(approvedShow(2, "B"))
 	h.clock.Advance(showBurstQuietWindow - time.Second)
 	assertStillHeld(t, h, 2)
 
@@ -440,7 +435,7 @@ func TestNewShowBurst_PostedNoLaterThanMaxHold(t *testing.T) {
 	var elapsed time.Duration
 	shows := 0
 	for elapsed < showBurstMaxHold {
-		h.svc.NotifyNewShow(approvedShow(uint(shows+1), "Band"), "")
+		h.svc.NotifyNewShow(approvedShow(uint(shows+1), "Band"))
 		shows++
 		h.clock.Advance(every)
 		elapsed += every
@@ -453,7 +448,7 @@ func TestNewShowBurst_PostedNoLaterThanMaxHold(t *testing.T) {
 	assert.Equal(t, shows, o.shows)
 	assert.Equal(t, fmt.Sprintf("%d new shows", shows), parseWebhookPayload(t, waitForPayload(t, h.payloads)).Embeds[0].Title)
 
-	h.svc.NotifyNewShow(approvedShow(999, "Next"), "")
+	h.svc.NotifyNewShow(approvedShow(999, "Next"))
 	h.clock.Advance(showBurstQuietWindow)
 	assert.Equal(t, 1, h.nextOutcome(t).shows, "the next show is a burst of its own")
 }
@@ -640,7 +635,7 @@ func TestRateLimitWait_ReadsTheNamedWait(t *testing.T) {
 func TestSend_ServerErrorFailsOnceAndReports(t *testing.T) {
 	h := newDiscordHarness(t, func(int) fakeReply { return fakeReply{status: http.StatusInternalServerError} })
 
-	h.svc.NotifyNewVenue(1, "Club", "Phoenix", "AZ", nil, "x@y.com")
+	h.svc.NotifyNewVenue(1, "Club", "Phoenix", "AZ", nil)
 
 	assert.Equal(t, noticeOutcome{kind: kindNewVenue, outcome: outcomeFailed, status: 500, attempts: 1}, h.nextOutcome(t))
 	require.Len(t, h.events.all(), 1)
@@ -709,7 +704,7 @@ func TestSendQueue_FullQueueDropsAndReportsOncePerEpisode(t *testing.T) {
 func TestNewShowBurst_HeldBufferIsBounded(t *testing.T) {
 	h := newDiscordHarness(t, noContent)
 	for i := 1; i <= 5000; i++ {
-		h.svc.NotifyNewShow(approvedShow(uint(i), "Band"), "")
+		h.svc.NotifyNewShow(approvedShow(uint(i), "Band"))
 	}
 	h.svc.mu.Lock()
 	defer h.svc.mu.Unlock()
@@ -721,7 +716,7 @@ func TestNewShowBurst_HeldBufferIsBounded(t *testing.T) {
 func TestShutdown_FlushesTheHeldBurst(t *testing.T) {
 	h := newDiscordHarness(t, noContent)
 	for i := 1; i <= 3; i++ {
-		h.svc.NotifyNewShow(approvedShow(uint(i), "Band"), "")
+		h.svc.NotifyNewShow(approvedShow(uint(i), "Band"))
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), testGuard)
@@ -731,9 +726,9 @@ func TestShutdown_FlushesTheHeldBurst(t *testing.T) {
 	assert.Equal(t, 3, h.nextOutcome(t).shows)
 	assert.Equal(t, "3 new shows", parseWebhookPayload(t, waitForPayload(t, h.payloads)).Embeds[0].Title)
 
-	h.svc.NotifyNewUser(&authm.User{ID: 1})
+	h.svc.NotifyNewUser(1)
 	assert.Equal(t, outcomeDropped, h.nextOutcome(t).outcome, "a notice after shutdown is dropped")
-	h.svc.NotifyNewShow(approvedShow(9, "Late"), "")
+	h.svc.NotifyNewShow(approvedShow(9, "Late"))
 	o := h.nextOutcome(t)
 	assert.Equal(t, noticeOutcome{kind: kindNewShow, outcome: outcomeDropped, shows: 1}, o, "so is a show that would be held")
 	assert.Equal(t, int32(1), h.requests.Load(), "only the burst was posted")
@@ -744,14 +739,14 @@ func TestShutdown_FlushesTheHeldBurst(t *testing.T) {
 func TestNewShowBurst_StaleTimerEndsItsChain(t *testing.T) {
 	h := newDiscordHarness(t, noContent)
 	for i := 1; i <= 3; i++ {
-		h.svc.NotifyNewShow(approvedShow(uint(i), "Band"), "")
+		h.svc.NotifyNewShow(approvedShow(uint(i), "Band"))
 	}
 	h.clock.Advance(30 * time.Second)
 	h.svc.FlushHeld()
 	assert.Equal(t, 3, h.nextOutcome(t).shows)
 
 	h.clock.Advance(10 * time.Second)
-	h.svc.NotifyNewShow(approvedShow(4, "Band"), "")
+	h.svc.NotifyNewShow(approvedShow(4, "Band"))
 	h.clock.Advance(20 * time.Second) // the first burst's timer fires here
 
 	assert.Equal(t, 1, h.clock.pendingCallbacks(), "only the new burst's timer is armed")
@@ -764,13 +759,13 @@ func TestNewShowBurst_StaleTimerEndsItsChain(t *testing.T) {
 func TestFlushHeld_SendsTheBurstAtOnce(t *testing.T) {
 	h := newDiscordHarness(t, noContent)
 	for i := 1; i <= 4; i++ {
-		h.svc.NotifyNewShow(approvedShow(uint(i), "Band"), "")
+		h.svc.NotifyNewShow(approvedShow(uint(i), "Band"))
 	}
 
 	h.svc.FlushHeld()
 
 	assert.Equal(t, 4, h.nextOutcome(t).shows)
-	h.svc.NotifyNewShow(approvedShow(5, "Band"), "")
+	h.svc.NotifyNewShow(approvedShow(5, "Band"))
 	h.clock.Advance(showBurstQuietWindow)
 	assert.Equal(t, 1, h.nextOutcome(t).shows)
 }
@@ -790,7 +785,7 @@ func TestShutdown_ReturnsAtItsDeadline(t *testing.T) {
 	h.svc.NotifyShowApproved(approvedShow(1, "Band"))
 	h.svc.NotifyShowApproved(approvedShow(2, "Band"))
 	for i := 3; i <= 5; i++ {
-		h.svc.NotifyNewShow(approvedShow(uint(i), "Band"), "")
+		h.svc.NotifyNewShow(approvedShow(uint(i), "Band"))
 	}
 	waitForPayload(t, h.payloads)
 
@@ -842,8 +837,8 @@ func TestShutdown_CountsABurstTheFullQueueRefused(t *testing.T) {
 	for i := 0; i < sendQueueCap; i++ {
 		h.svc.NotifyShowApproved(approvedShow(uint(i+2), "Band"))
 	}
-	h.svc.NotifyNewShow(approvedShow(500, "Band"), "")
-	h.svc.NotifyNewShow(approvedShow(501, "Band"), "")
+	h.svc.NotifyNewShow(approvedShow(500, "Band"))
+	h.svc.NotifyNewShow(approvedShow(501, "Band"))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -870,7 +865,7 @@ func TestLocked_PanicReleasesTheMutex(t *testing.T) {
 		t.Fatal("the mutex is still held after the panic")
 	}
 	h.svc.mu.Unlock()
-	h.svc.NotifyNewUser(&authm.User{ID: 1})
+	h.svc.NotifyNewUser(1)
 	assert.Equal(t, outcomeDelivered, h.nextOutcome(t).outcome)
 }
 
@@ -901,7 +896,7 @@ func TestNewDiscordService_DoesNotFollowRedirects(t *testing.T) {
 		_ = svc.Shutdown(ctx)
 	})
 
-	svc.NotifyNewUser(&authm.User{ID: 1})
+	svc.NotifyNewUser(1)
 
 	o := recvWithin(t, outcomes, "the outcome")
 	assert.Equal(t, noticeOutcome{kind: kindNewUser, outcome: outcomeFailed, status: http.StatusTemporaryRedirect, attempts: 1}, o)
@@ -944,14 +939,14 @@ func TestSender_SurvivesAPanic(t *testing.T) {
 func TestSend_NeverLeaksTheWebhookURL(t *testing.T) {
 	t.Run("error status", func(t *testing.T) {
 		h := newDiscordHarness(t, func(int) fakeReply { return fakeReply{status: http.StatusNotFound} })
-		h.svc.NotifyNewUser(&authm.User{ID: 1})
+		h.svc.NotifyNewUser(1)
 		assert.Equal(t, outcomeFailed, h.nextOutcome(t).outcome)
 		assertNoSecret(t, h)
 	})
 	t.Run("no response", func(t *testing.T) {
 		h := newDiscordHarness(t, noContent)
 		h.server.Close()
-		h.svc.NotifyNewUser(&authm.User{ID: 1})
+		h.svc.NotifyNewUser(1)
 		assert.Equal(t, outcomeFailed, h.nextOutcome(t).outcome)
 		assertNoSecret(t, h)
 		assert.Equal(t, "no_response", h.events.all()[0].Tags["status"])
@@ -959,7 +954,7 @@ func TestSend_NeverLeaksTheWebhookURL(t *testing.T) {
 	t.Run("unparseable URL", func(t *testing.T) {
 		h := newDiscordHarness(t, noContent)
 		h.svc.webhookURL = "://discord.com/api/webhooks/123/SECRET-TOKEN"
-		h.svc.NotifyNewUser(&authm.User{ID: 1})
+		h.svc.NotifyNewUser(1)
 		assert.Equal(t, outcomeFailed, h.nextOutcome(t).outcome)
 		assertNoSecret(t, h)
 	})
@@ -978,17 +973,16 @@ func assertNoSecret(t *testing.T, h *discordHarness) {
 // nothing, whatever it is asked to send, and shuts down at once.
 func TestNotConfigured_DoesNoBackgroundWork(t *testing.T) {
 	svc := NewDiscordService(&config.Config{})
-	email := "a@b.com"
 	details := "x"
 
-	svc.NotifyNewUser(&authm.User{ID: 1, Email: &email})
-	svc.NotifyNewShow(approvedShow(1, "Band"), "a@b.com")
-	svc.NotifyNewShow(pendingShow(2), "a@b.com")
-	svc.NotifyShowStatusChange("t", 1, "a", "pending", "a@b.com")
+	svc.NotifyNewUser(1)
+	svc.NotifyNewShow(approvedShow(1, "Band"))
+	svc.NotifyNewShow(pendingShow(2))
+	svc.NotifyShowStatusChange("t", 1, "a", "pending")
 	svc.NotifyShowApproved(approvedShow(3, "Band"))
 	svc.NotifyShowRejected(approvedShow(4, "Band"), "r")
-	svc.NotifyShowReport(&communitym.ShowReport{Details: &details}, "a@b.com")
-	svc.NotifyNewVenue(1, "V", "C", "S", nil, "a@b.com")
+	svc.NotifyShowReport(contracts.ShowReportNotice{Details: &details})
+	svc.NotifyNewVenue(1, "V", "C", "S", nil)
 	svc.NotifyNewRadioShows("WFMU", []string{"A"})
 
 	assertNoPayload(t, svc)
@@ -998,13 +992,11 @@ func TestNotConfigured_DoesNoBackgroundWork(t *testing.T) {
 }
 
 // One structured line per notice outcome, with kind, outcome, status and
-// attempts, and no email or name.
+// attempts.
 func TestSend_LogsOneLinePerOutcome(t *testing.T) {
 	h := newDiscordHarness(t, noContent)
-	email := "person@example.com"
-	name := "Unmistakable"
 
-	h.svc.NotifyNewUser(&authm.User{ID: 1, Email: &email, FirstName: &name})
+	h.svc.NotifyNewUser(1)
 	h.nextOutcome(t)
 
 	logged := h.logs.String()
@@ -1013,8 +1005,6 @@ func TestSend_LogsOneLinePerOutcome(t *testing.T) {
 	assert.Contains(t, logged, `"outcome":"delivered"`)
 	assert.Contains(t, logged, `"status":204`)
 	assert.Contains(t, logged, `"attempts":1`)
-	assert.NotContains(t, logged, "person")
-	assert.NotContains(t, logged, name)
 }
 
 func fieldValue(embed DiscordEmbed, name string) string {

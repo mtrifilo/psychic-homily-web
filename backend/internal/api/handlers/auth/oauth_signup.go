@@ -287,7 +287,7 @@ func (h *OAuthSignupHandler) FinishSignupHandler(ctx context.Context, input *Fin
 	// A pending sign-up whose identity an account already holds signs that
 	// account in; only the completion that created the account announces it.
 	if completion.AccountCreated {
-		h.discordService.NotifyNewUser(user)
+		h.discordService.NotifyNewUser(user.ID)
 	}
 
 	// The response does not depend on AccountCreated: a step that finished

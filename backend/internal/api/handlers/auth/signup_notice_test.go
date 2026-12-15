@@ -16,24 +16,16 @@ import (
 	"psychic-homily-backend/internal/services/contracts"
 )
 
-// newUserNotices records every account a handler announces through
+// newUserNotices records the ID of every account a handler announces through
 // DiscordServiceInterface.NotifyNewUser.
 type newUserNotices struct {
-	users []*authm.User
+	ids []uint
 }
 
 func (n *newUserNotices) discord() *testhelpers.MockDiscordService {
 	return &testhelpers.MockDiscordService{
-		NotifyNewUserFn: func(user *authm.User) { n.users = append(n.users, user) },
+		NotifyNewUserFn: func(userID uint) { n.ids = append(n.ids, userID) },
 	}
-}
-
-func (n *newUserNotices) ids() []uint {
-	ids := make([]uint, 0, len(n.users))
-	for _, user := range n.users {
-		ids = append(ids, user.ID)
-	}
-	return ids
 }
 
 // --- the "Create your account" step ---
@@ -51,7 +43,7 @@ func (s *OAuthHandlerIntegrationSuite) TestSignupNotice_StepThatCreatesTheAccoun
 	s.Equal(true, s.decode(resp)["success"], resp.Body.String())
 	var user authm.User
 	s.Require().NoError(s.deps.DB.Where("email = ?", identity.Email).First(&user).Error)
-	s.Equal([]uint{user.ID}, notices.ids())
+	s.Equal([]uint{user.ID}, notices.ids)
 }
 
 // A second pending sign-up held for an identity the first one already turned
@@ -64,8 +56,8 @@ func (s *OAuthHandlerIntegrationSuite) TestSignupNotice_SecondStepForAnAccountsI
 	api := s.stepAPINotifying(notices.discord())
 
 	s.Equal(true, s.decode(api.Post(OAuthFinishSignupRoute, pendingCookieHeader(firstTab), validStepBody("1990-01-01")))["success"])
-	s.Require().Len(notices.users, 1)
-	accountID := notices.users[0].ID
+	s.Require().Len(notices.ids, 1)
+	accountID := notices.ids[0]
 
 	second := s.decode(api.Post(OAuthFinishSignupRoute, pendingCookieHeader(secondTab), validStepBody("1990-01-01")))
 	s.Equal(true, second["success"])
@@ -73,7 +65,7 @@ func (s *OAuthHandlerIntegrationSuite) TestSignupNotice_SecondStepForAnAccountsI
 	s.Require().True(ok, "the second finish signs in an account")
 	s.Equal(float64(accountID), secondUser["id"])
 
-	s.Equal([]uint{accountID}, notices.ids())
+	s.Equal([]uint{accountID}, notices.ids)
 	s.Equal(int64(1), s.accountsFor(identity.Email))
 }
 
@@ -111,7 +103,7 @@ func (s *OAuthHandlerIntegrationSuite) TestSignupNotice_IdentityAttachedToAnExis
 	user, ok := body["user"].(map[string]any)
 	s.Require().True(ok)
 	s.Equal(float64(existing.ID), user["id"])
-	s.Empty(notices.users)
+	s.Empty(notices.ids)
 	s.Zero(s.accountsFor(identity.Email))
 }
 
@@ -136,7 +128,7 @@ func (s *OAuthHandlerIntegrationSuite) TestSignupNotice_RefusedStepSendsNone() {
 
 	s.requireRefusal(api.Post(OAuthFinishSignupRoute, pendingCookieHeader("not-a-token"), validStepBody("1990-01-01")), autherrors.CodeOAuthSignupExpired)
 
-	s.Empty(notices.users)
+	s.Empty(notices.ids)
 	s.Zero(s.accountsFor(unticked.Email))
 	s.Zero(s.accountsFor(underAge.Email))
 }
@@ -151,7 +143,7 @@ func TestFinishSignupHandler_NoticeFollowsTheCreatedResult(t *testing.T) {
 	}
 	user := &authm.User{ID: 4242}
 
-	finish := func(t *testing.T, completion *contracts.OAuthSignupCompletion, completeErr error) (*FinishOAuthSignupResponse, []*authm.User, error) {
+	finish := func(t *testing.T, completion *contracts.OAuthSignupCompletion, completeErr error) (*FinishOAuthSignupResponse, []uint, error) {
 		t.Helper()
 		notices := &newUserNotices{}
 		svc := &testhelpers.MockAuthService{
@@ -167,7 +159,7 @@ func TestFinishSignupHandler_NoticeFollowsTheCreatedResult(t *testing.T) {
 		input.Body.PrivacyVersion = legal.CurrentPrivacyVersion
 		input.Body.DateOfBirth = "1990-01-01"
 		resp, err := NewOAuthSignupHandler(svc, notices.discord(), testConfig()).FinishSignupHandler(context.Background(), input)
-		return resp, notices.users, err
+		return resp, notices.ids, err
 	}
 	cookieNames := func(resp *FinishOAuthSignupResponse) []string {
 		var names []string
@@ -179,8 +171,7 @@ func TestFinishSignupHandler_NoticeFollowsTheCreatedResult(t *testing.T) {
 
 	created, notices, err := finish(t, &contracts.OAuthSignupCompletion{User: user, Token: "session", AccountCreated: true}, nil)
 	require.NoError(t, err)
-	require.Len(t, notices, 1)
-	assert.Same(t, user, notices[0])
+	assert.Equal(t, []uint{user.ID}, notices)
 
 	found, notices, err := finish(t, &contracts.OAuthSignupCompletion{User: user, Token: "session", AccountCreated: false}, nil)
 	require.NoError(t, err)
@@ -215,13 +206,13 @@ func (s *AuthHandlerIntegrationSuite) TestSignupNotice_PasskeySignupSendsOneAndA
 	refused := api.Post("/auth/passkey/signup/finish", signupFinishBody(refusedChallenge, malformedCredential))
 	s.Equal(http.StatusOK, refused.Code, refused.Body.String())
 	s.Equal(false, decodeWireBody(s.T(), refused.Body.Bytes())["success"])
-	s.Empty(notices.users)
+	s.Empty(notices.ids)
 
 	email := "notice-passkey@example.com"
 	s.signUpWithPasskey(api, email)
 
 	var user authm.User
 	s.Require().NoError(s.deps.DB.Where("email = ?", email).First(&user).Error)
-	s.Equal([]uint{user.ID}, notices.ids())
+	s.Equal([]uint{user.ID}, notices.ids)
 	s.requireNoAccount(refusedEmail)
 }

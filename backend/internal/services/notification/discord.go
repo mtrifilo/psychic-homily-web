@@ -13,7 +13,6 @@ import (
 	"github.com/getsentry/sentry-go"
 
 	"psychic-homily-backend/internal/config"
-	authm "psychic-homily-backend/internal/models/auth"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	communitym "psychic-homily-backend/internal/models/community"
 	"psychic-homily-backend/internal/services/contracts"
@@ -156,27 +155,19 @@ func (s *DiscordService) IsConfigured() bool {
 	return s.enabled && s.webhookURL != ""
 }
 
-// NotifyNewUser sends a notification when a new user registers
-func (s *DiscordService) NotifyNewUser(user *authm.User) {
-	if !s.IsConfigured() || user == nil {
+// NotifyNewUser sends a notification when a new account is created. The
+// notice names the account by its ID only.
+func (s *DiscordService) NotifyNewUser(userID uint) {
+	if !s.IsConfigured() {
 		return
 	}
-
-	email := ""
-	if user.Email != nil {
-		email = HashEmail(*user.Email)
-	}
-
-	name := buildUserName(user)
 
 	embed := DiscordEmbed{
 		Title:     "New User Registration",
 		Color:     ColorGreen,
 		Timestamp: time.Now().UTC().Format(time.RFC3339),
 		Fields: []DiscordEmbedField{
-			{Name: "User ID", Value: fmt.Sprintf("%d", user.ID), Inline: true},
-			{Name: "Email", Value: email, Inline: true},
-			{Name: "Name", Value: name, Inline: true},
+			{Name: "User ID", Value: fmt.Sprintf("%d", userID), Inline: true},
 		},
 	}
 
@@ -186,7 +177,7 @@ func (s *DiscordService) NotifyNewUser(user *authm.User) {
 // NotifyNewShow sends a notification when a new show is submitted. A pending
 // show is sent at once with its review link; any other show is held and sent
 // with the rest of its burst.
-func (s *DiscordService) NotifyNewShow(show *contracts.ShowResponse, submitterEmail string) {
+func (s *DiscordService) NotifyNewShow(show *contracts.ShowResponse) {
 	if !s.IsConfigured() || show == nil {
 		return
 	}
@@ -197,7 +188,6 @@ func (s *DiscordService) NotifyNewShow(show *contracts.ShowResponse, submitterEm
 	fields := []DiscordEmbedField{
 		{Name: "Show ID", Value: fmt.Sprintf("%d", show.ID), Inline: true},
 		{Name: "Status", Value: show.Status, Inline: true},
-		{Name: "Submitter", Value: HashEmail(submitterEmail), Inline: true},
 		{Name: "Venue(s)", Value: venues, Inline: false},
 		{Name: "Artist(s)", Value: artists, Inline: false},
 	}
@@ -239,14 +229,13 @@ func showSummaryLine(artists, venues, when string) string {
 }
 
 // NotifyShowStatusChange sends a notification when a show's status changes
-func (s *DiscordService) NotifyShowStatusChange(showTitle string, showID uint, oldStatus, newStatus, actorEmail string) {
+func (s *DiscordService) NotifyShowStatusChange(showTitle string, showID uint, oldStatus, newStatus string) {
 	if !s.IsConfigured() {
 		return
 	}
 
 	fields := []DiscordEmbedField{
 		{Name: "Show ID", Value: fmt.Sprintf("%d", showID), Inline: true},
-		{Name: "Changed By", Value: HashEmail(actorEmail), Inline: true},
 	}
 
 	// Add action links based on new status
@@ -316,8 +305,8 @@ func (s *DiscordService) NotifyShowRejected(show *contracts.ShowResponse, reason
 }
 
 // NotifyShowReport sends a notification when a user reports a show issue
-func (s *DiscordService) NotifyShowReport(report *communitym.ShowReport, reporterEmail string) {
-	if !s.IsConfigured() || report == nil {
+func (s *DiscordService) NotifyShowReport(report contracts.ShowReportNotice) {
+	if !s.IsConfigured() {
 		return
 	}
 
@@ -334,14 +323,14 @@ func (s *DiscordService) NotifyShowReport(report *communitym.ShowReport, reporte
 
 	showTitle := "Unknown Show"
 	eventDate := "Unknown Date"
-	if report.Show.ID != 0 {
-		showTitle = report.Show.Title
-		// Date only, so the show row's own state is enough: the report model
-		// carries no venue and a date read on the fallback is still the best
-		// available answer. The layout is the shared one so every Discord post
-		// prints a date the same way.
-		eventDate = report.Show.EventDate.
-			In(utils.EventLocation(nil, derefString(report.Show.State))).
+	if report.ShowID != 0 {
+		showTitle = report.ShowTitle
+		// Date only, so the show row's own state is enough: the report carries
+		// no venue and a date read on the fallback is still the best available
+		// answer. The layout is the shared one so every Discord post prints a
+		// date the same way.
+		eventDate = report.EventDate.
+			In(utils.EventLocation(nil, derefString(report.ShowState))).
 			Format(discordShowDateLayout)
 	}
 
@@ -349,7 +338,6 @@ func (s *DiscordService) NotifyShowReport(report *communitym.ShowReport, reporte
 		{Name: "Report Type", Value: reportTypeDisplay, Inline: true},
 		{Name: "Show", Value: showTitle, Inline: true},
 		{Name: "Event Date", Value: eventDate, Inline: true},
-		{Name: "Reporter", Value: HashEmail(reporterEmail), Inline: true},
 	}
 
 	// Add details if provided
@@ -376,7 +364,7 @@ func (s *DiscordService) NotifyShowReport(report *communitym.ShowReport, reporte
 }
 
 // NotifyNewVenue sends a notification when a new unverified venue is created
-func (s *DiscordService) NotifyNewVenue(venueID uint, venueName, city, state string, address *string, submitterEmail string) {
+func (s *DiscordService) NotifyNewVenue(venueID uint, venueName, city, state string, address *string) {
 	if !s.IsConfigured() {
 		return
 	}
@@ -389,7 +377,6 @@ func (s *DiscordService) NotifyNewVenue(venueID uint, venueName, city, state str
 	fields := []DiscordEmbedField{
 		{Name: "Venue ID", Value: fmt.Sprintf("%d", venueID), Inline: true},
 		{Name: "Location", Value: location, Inline: true},
-		{Name: "Submitted By", Value: HashEmail(submitterEmail), Inline: true},
 	}
 
 	if address != nil && *address != "" {
@@ -461,20 +448,6 @@ func HashEmail(email string) string {
 	}
 
 	return local[:2] + "***@" + domain
-}
-
-// buildUserName builds a display name from user fields.
-//
-// Thin wrapper over the canonical shared.ResolveUserName chain (username →
-// first/last → email-prefix → anonymous). The only Discord-specific twist is
-// the terminal label: where the canonical chain yields its anonymous sentinel,
-// this surface shows "Not provided" to match the embed's other empty-field copy.
-func buildUserName(user *authm.User) string {
-	name := shared.ResolveUserName(user)
-	if name == shared.AnonymousUserName {
-		return "Not provided"
-	}
-	return name
 }
 
 // buildVenueList builds a comma-separated list of venue names

@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	authm "psychic-homily-backend/internal/models/auth"
 	communitym "psychic-homily-backend/internal/models/community"
 )
 
@@ -125,14 +124,44 @@ type ReminderServiceInterface interface {
 // ──────────────────────────────────────────────
 
 // DiscordServiceInterface defines the contract for Discord notification operations.
+//
+// No parameter is an email address or an account record: a new account is
+// passed as its ID and a show report as a ShowReportNotice. A ShowResponse can
+// carry its submitter's public credit (SubmittedByName, SubmittedByUsername);
+// no notice reads it.
 type DiscordServiceInterface interface {
 	IsConfigured() bool
-	NotifyNewUser(user *authm.User)
-	NotifyNewShow(show *ShowResponse, submitterEmail string)
-	NotifyShowStatusChange(showTitle string, showID uint, oldStatus, newStatus, actorEmail string)
+	NotifyNewUser(userID uint)
+	NotifyNewShow(show *ShowResponse)
+	NotifyShowStatusChange(showTitle string, showID uint, oldStatus, newStatus string)
 	NotifyShowApproved(show *ShowResponse)
 	NotifyShowRejected(show *ShowResponse, reason string)
-	NotifyShowReport(report *communitym.ShowReport, reporterEmail string)
-	NotifyNewVenue(venueID uint, venueName, city, state string, address *string, submitterEmail string)
+	NotifyShowReport(report ShowReportNotice)
+	NotifyNewVenue(venueID uint, venueName, city, state string, address *string)
 	NotifyNewRadioShows(stationName string, newShowNames []string)
+}
+
+// ShowReportNotice is what a show report's Discord notice is built from: the
+// report and the show it names, and none of the accounts a report row relates
+// to (its reporter and reviewer).
+type ShowReportNotice struct {
+	ReportType communitym.ShowReportType
+	Details    *string
+	// ShowID is zero when the reported show was not loaded with the report.
+	ShowID    uint
+	ShowTitle string
+	EventDate time.Time
+	ShowState *string
+}
+
+// NewShowReportNotice copies from report the values its notice shows.
+func NewShowReportNotice(report *communitym.ShowReport) ShowReportNotice {
+	return ShowReportNotice{
+		ReportType: report.ReportType,
+		Details:    report.Details,
+		ShowID:     report.Show.ID,
+		ShowTitle:  report.Show.Title,
+		EventDate:  report.Show.EventDate,
+		ShowState:  report.Show.State,
+	}
 }
