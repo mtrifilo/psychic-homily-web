@@ -1,11 +1,11 @@
 import { describe, it, expect } from 'vitest'
 import { MARKER_RAMPS } from '@/features/scenes/components/globeScale'
 import { venuePinRadiusPx } from '@/features/scenes/components/venuePinLayer'
-import type { VenueWithShowCount } from '@/features/venues/types'
+import { venueFixture } from '@/test/venueFixture'
 import { placeRooms, venueMarks } from '../../nearbyVenues'
+import { venuePinQuietFade } from '@/features/scenes/components/venuePinLayer'
 import {
   MARKS_LAYER_ID,
-  QUIET_MARK_OPACITY,
   SELECTED_RING_PX,
   STACK_MARK_RADIUS_PX,
   nearbyVenuesFeatures,
@@ -14,23 +14,7 @@ import {
 
 const INK = { primary: '#d2541b', text: '#1a1714', halo: '#f4f1ea' }
 
-function venue(id: number, overrides: Partial<VenueWithShowCount>): VenueWithShowCount {
-  return {
-    id,
-    slug: `v-${id}`,
-    name: `Venue ${id}`,
-    city: 'Phoenix',
-    state: 'AZ',
-    address: '1 Main St',
-    verified: true,
-    upcoming_show_count: 0,
-    latitude: 33.4484,
-    longitude: -112.074,
-    created_at: '',
-    updated_at: '',
-    ...overrides,
-  }
-}
+const venue = venueFixture
 
 const MARKS = venueMarks(
   placeRooms([
@@ -74,7 +58,7 @@ describe('nearbyVenuesLayers', () => {
 
   it('fades a quiet mark, rim included', () => {
     for (const key of ['circle-opacity', 'circle-stroke-opacity']) {
-      expect(byId[MARKS_LAYER_ID].paint?.[key]).toEqual(['case', ['get', 'isQuiet'], QUIET_MARK_OPACITY, 1])
+      expect(byId[MARKS_LAYER_ID].paint?.[key]).toEqual(venuePinQuietFade())
     }
   })
 

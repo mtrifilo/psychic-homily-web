@@ -84,19 +84,8 @@ func TestHomeLayoutValidate_AcceptsEveryKnownSection(t *testing.T) {
 	}
 }
 
-// The venues map section is a stored id: a document that places or hides it
-// is accepted.
-func TestHomeLayoutValidate_AcceptsTheNearbyVenuesSection(t *testing.T) {
-	layout := &HomeLayout{
-		Version: HomeLayoutVersion,
-		Sections: []HomeLayoutSection{
-			{ID: HomeSectionNearbyShows, Visible: true},
-			{ID: HomeSectionNearbyVenues, Visible: false},
-		},
-	}
-	if err := layout.Validate(); err != nil {
-		t.Fatalf("nearby_venues should validate, got %v", err)
-	}
+// Stored documents carry this id, so it is pinned against a rename.
+func TestHomeSectionNearbyVenuesID(t *testing.T) {
 	if HomeSectionNearbyVenues != "nearby_venues" {
 		t.Errorf("the stored id is a storage contract; got %q", HomeSectionNearbyVenues)
 	}

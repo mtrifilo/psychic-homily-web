@@ -3,7 +3,7 @@
 import type { Ref } from 'react'
 import Link from 'next/link'
 import { X } from 'lucide-react'
-import { roomCardCopy, stackCardCopy, type VenueMark } from '../../nearbyVenues'
+import { markTitle, roomCardCopy, stackCardCopy, type VenueMark } from '../../nearbyVenues'
 
 const LINK = 'text-link hover:underline underline-offset-4'
 
@@ -28,7 +28,7 @@ export function NearbyVenuesCard({
   bottomPx: number
   ref?: Ref<HTMLDivElement>
 }) {
-  const title = mark.kind === 'room' ? mark.room.venue.name : stackCardCopy(mark).title
+  const title = markTitle(mark)
   return (
     <div
       ref={ref}

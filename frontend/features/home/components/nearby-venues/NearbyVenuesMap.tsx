@@ -1,8 +1,9 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { useGraphPalette } from '@/components/graph/graphPalette'
 import type { AtlasTheme } from '@/features/scenes/basemap/phBasemap'
+import { DOT_HOVER_RADIUS_SCALE } from '@/features/scenes/components/globeScale'
 import {
   RoomsMapCanvas,
   type RoomsMapAnchor,
@@ -12,7 +13,7 @@ import {
 import { MiniAtlasSkeleton } from '@/features/venues/components/MiniAtlasSkeleton'
 import {
   OPENING_MAX_ZOOM,
-  stackCardCopy,
+  markTitle,
   type LngLatBounds,
   type VenueMark,
 } from '../../nearbyVenues'
@@ -20,7 +21,7 @@ import { NearbyVenuesCard } from './NearbyVenuesCard'
 import {
   MARKS_LAYER_ID,
   MARKS_SOURCE_ID,
-  STACK_MARK_RADIUS_PX,
+  markRadiusPx,
   nearbyVenuesFeatures,
   nearbyVenuesLayers,
 } from './nearbyVenuesMapLayers'
@@ -37,34 +38,42 @@ const CARD_GAP_PX = 8
  */
 const ZOOM_COLUMN_PX = 56
 
-/** The tooltip's gap above the mark it names. */
+/** The tooltip's gap above the hovered (so grown) mark it names. */
 const TOOLTIP_GAP_PX = 6
 
 /**
  * The height of the map's bottom-left control corner (the OpenStreetMap
- * credit), kept current: MapLibre adds the control after mount, and the
- * credit wraps on a narrow map.
+ * credit), kept current as the credit wraps.
+ *
+ * The corner is MapLibre's node, made with each map: a theme change builds a
+ * new map with a new corner, and the old one leaves the DOM. So the watch
+ * follows whichever corner is current under `root`, re-pointing one resize
+ * observer when the corner node changes, rather than trusting that the node
+ * found first is still the one on screen.
  */
 function useCreditHeight(rootRef: RefObject<HTMLDivElement | null>): number {
   const [height, setHeight] = useState(0)
   useEffect(() => {
     const root = rootRef.current
     if (!root || typeof ResizeObserver === 'undefined') return
-    let resize: ResizeObserver | null = null
-    const attach = () => {
-      if (resize) return
+    let watched: HTMLElement | null = null
+    // Its first notification for a node arrives on observe.
+    const resize = new ResizeObserver(() => {
+      if (watched) setHeight(watched.offsetHeight)
+    })
+    const follow = () => {
       const corner = root.querySelector<HTMLElement>('.maplibregl-ctrl-bottom-left')
-      if (!corner) return
-      // The first notification arrives on observe, so no read happens here.
-      resize = new ResizeObserver(() => setHeight(corner.offsetHeight))
-      resize.observe(corner)
+      if (corner === watched) return
+      if (watched) resize.unobserve(watched)
+      watched = corner
+      if (corner) resize.observe(corner)
     }
-    attach()
-    const mutations = new MutationObserver(attach)
+    follow()
+    const mutations = new MutationObserver(follow)
     mutations.observe(root, { childList: true, subtree: true })
     return () => {
       mutations.disconnect()
-      resize?.disconnect()
+      resize.disconnect()
     }
   }, [rootRef])
   return height
@@ -139,6 +148,14 @@ export default function NearbyVenuesMap({
   const rootRef = useRef<HTMLDivElement | null>(null)
   const creditHeight = useCreditHeight(rootRef)
   const [cardHeight, setCardHeight] = useState(0)
+  // Stable, so the card's observer attaches once per card rather than on
+  // every render (each hover re-renders this map).
+  const measureCard = useCallback((card: HTMLDivElement | null) => {
+    if (!card || typeof ResizeObserver === 'undefined') return
+    const resize = new ResizeObserver(() => setCardHeight(card.offsetHeight))
+    resize.observe(card)
+    return () => resize.disconnect()
+  }, [])
   const cardBottom = creditHeight + CARD_GAP_PX
 
   const reveal: RoomsMapReveal | null =
@@ -181,14 +198,10 @@ export default function NearbyVenuesMap({
           style={{
             left: anchor.at.x,
             top:
-              anchor.at.y -
-              (tooltipMark.kind === 'stack' ? STACK_MARK_RADIUS_PX : 12) -
-              TOOLTIP_GAP_PX,
+              anchor.at.y - markRadiusPx(tooltipMark) * DOT_HOVER_RADIUS_SCALE - TOOLTIP_GAP_PX,
           }}
         >
-          {tooltipMark.kind === 'room'
-            ? tooltipMark.room.venue.name
-            : stackCardCopy(tooltipMark).title}
+          {markTitle(tooltipMark)}
         </div>
       )}
       {selected && (
@@ -197,12 +210,7 @@ export default function NearbyVenuesMap({
           mark={selected}
           bottomPx={cardBottom}
           onClose={() => setSelectedId(null)}
-          ref={(card) => {
-            if (!card || typeof ResizeObserver === 'undefined') return
-            const resize = new ResizeObserver(() => setCardHeight(card.offsetHeight))
-            resize.observe(card)
-            return () => resize.disconnect()
-          }}
+          ref={measureCard}
         />
       )}
     </div>

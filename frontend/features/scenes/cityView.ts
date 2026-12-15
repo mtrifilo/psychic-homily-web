@@ -902,7 +902,7 @@ export interface VenuePinStack {
 }
 
 /** Identity of a pin position; equal keys pin at the same point. */
-function venuePinPointKey(lng: number, lat: number): string {
+export function venuePinPointKey(lng: number, lat: number): string {
   return `${lng.toFixed(6)},${lat.toFixed(6)}`
 }
 

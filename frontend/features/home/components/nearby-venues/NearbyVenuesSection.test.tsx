@@ -3,6 +3,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { HomeShowCitySelection } from '@/features/shows/hooks/useHomeShowCitySelection'
 import type { VenueWithShowCount } from '@/features/venues/types'
+import { venueFixture } from '@/test/venueFixture'
 
 // The map pane is its own concern (NearbyVenuesMap tests); here it only says
 // which marks it was handed, so this file needs no MapLibre.
@@ -31,25 +32,9 @@ import { NearbyVenuesSection } from './NearbyVenuesSection'
 
 const PHOENIX = { city: 'Phoenix', state: 'AZ' }
 
-function venue(id: number, overrides: Partial<VenueWithShowCount> = {}): VenueWithShowCount {
-  return {
-    id,
-    slug: `v-${id}`,
-    name: `Venue ${id}`,
-    city: 'Phoenix',
-    state: 'AZ',
-    address: '1 Main St',
-    verified: true,
-    upcoming_show_count: 0,
-    latitude: 33.4484,
-    longitude: -112.074,
-    street_latitude: 33.45 + id / 1000,
-    street_longitude: -112.07,
-    created_at: '',
-    updated_at: '',
-    ...overrides,
-  }
-}
+/** Placed at a street position by default, a little north per id. */
+const venue = (id: number, overrides: Parameters<typeof venueFixture>[1] = {}) =>
+  venueFixture(id, { street_latitude: 33.45 + id / 1000, street_longitude: -112.07, ...overrides })
 
 const ROOMS = [
   venue(1, { name: 'Crescent Ballroom', upcoming_show_count: 64, next_show_date: '2026-12-15' }),

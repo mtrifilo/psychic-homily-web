@@ -62,23 +62,28 @@ export function NearbyVenuesSection({ id }: { id: string }) {
   const placed = useMemo(() => placeRooms(venues ?? []), [venues])
   const marks = useMemo(() => venueMarks(placed), [placed])
   const bounds = useMemo(() => openingBounds(placed), [placed])
+  // Held apart from the hover state below, which re-renders on every move.
+  const bookedCount = useMemo(
+    () => (venues ?? []).filter((v) => v.upcoming_show_count > 0).length,
+    [venues],
+  )
+  const rows = useMemo(() => (city ? busiestRooms(marks, city) : []), [marks, city])
   const [hoveredMarkId, setHoveredMarkId] = useState<number | null>(null)
 
   if (query.isError) return null
   if (!city && !isResolvingCity) return null
-  const isLoading = city === null || venues === undefined
-  if (!isLoading && placed.length === 0) return null
+  // The city and its rooms, once both are known; null while loading.
+  const ready = city && venues ? { city, venues } : null
+  if (ready && placed.length === 0) return null
 
   const pickedHere = pickedCity !== null
   const heading = nearbyVenuesHeading(city, source, pickedHere)
-  const bookedCount = venues?.filter((v) => v.upcoming_show_count > 0).length ?? 0
-  const rows = city && !isLoading ? busiestRooms(marks, city) : []
 
   return (
     <section
       id={id}
       aria-labelledby={HEADING_ID}
-      aria-busy={isLoading || undefined}
+      aria-busy={!ready || undefined}
       data-testid="home-nearby-venues"
       className="flex w-full flex-col gap-3"
     >
@@ -95,11 +100,11 @@ export function NearbyVenuesSection({ id }: { id: string }) {
           )}
         </div>
         <div className="flex flex-col gap-1 lg:flex-row lg:items-baseline lg:justify-between lg:gap-4">
-          {city && !isLoading ? (
+          {ready ? (
             <p className="text-sm text-muted-foreground">
               {nearbyVenuesSubline(
-                city,
-                venues?.length ?? 0,
+                ready.city,
+                ready.venues.length,
                 bookedCount,
                 source === 'liveliest' && !pickedHere,
               )}
@@ -128,18 +133,18 @@ export function NearbyVenuesSection({ id }: { id: string }) {
         )}
       >
         <div className="flex min-w-0 flex-col">
-          {city && !isLoading ? (
+          {ready ? (
             <>
               <NearbyVenuesMapPane
                 // A fresh map per city: its own camera, no card left open.
-                key={cityKey(city)}
-                city={city}
+                key={cityKey(ready.city)}
+                city={ready.city}
                 marks={marks}
                 openingBounds={bounds}
                 hoveredMarkId={hoveredMarkId}
                 onHoverMark={setHoveredMarkId}
               />
-              <p className="sr-only">{nearbyVenuesMapSummary(placed.length, city)}</p>
+              <p className="sr-only">{nearbyVenuesMapSummary(placed.length, ready.city)}</p>
             </>
           ) : (
             <div className={NEARBY_VENUES_PANE_CLASS}>
@@ -158,9 +163,9 @@ export function NearbyVenuesSection({ id }: { id: string }) {
           )}
         </div>
 
-        {rows.length > 0 && (
+        {ready && rows.length > 0 && (
           <ul
-            aria-label={`Busiest venues in ${city?.city ?? 'this city'}`}
+            aria-label={`Busiest venues in ${ready.city.city}`}
             data-testid="nearby-venues-list"
             className="hidden self-start border-t border-border lg:block"
           >

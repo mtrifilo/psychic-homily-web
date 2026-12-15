@@ -11,6 +11,7 @@ import {
   VENUE_PIN_INK,
   VENUE_PIN_STROKE_PX,
   venuePinPaint,
+  venuePinQuietFade,
   venuePinRadiusPx,
 } from '@/features/scenes/components/venuePinLayer'
 import type { VenueMark } from '../../nearbyVenues'
@@ -21,9 +22,6 @@ export const MARKS_LAYER_ID = 'room-marks'
 const RING_LAYER_ID = 'room-mark-selected-ring'
 const COUNTS_LAYER_ID = 'room-mark-counts'
 const LABELS_LAYER_ID = 'room-mark-labels'
-
-/** How faded a mark with nothing booked draws (the Venues page map's value). */
-export const QUIET_MARK_OPACITY = 0.45
 
 /** A counted mark's radius: a 24px badge, as on the Atlas. */
 export const STACK_MARK_RADIUS_PX = 12
@@ -74,8 +72,8 @@ export function nearbyVenuesLayers(theme: AtlasTheme, ink: MapInk): RoomsMapLaye
       },
       paint: {
         ...venuePinPaint(ramp),
-        'circle-opacity': ['case', ['get', 'isQuiet'], QUIET_MARK_OPACITY, 1],
-        'circle-stroke-opacity': ['case', ['get', 'isQuiet'], QUIET_MARK_OPACITY, 1],
+        'circle-opacity': venuePinQuietFade(),
+        'circle-stroke-opacity': venuePinQuietFade(),
       },
     },
     {
@@ -112,7 +110,7 @@ export function nearbyVenuesLayers(theme: AtlasTheme, ink: MapInk): RoomsMapLaye
       },
       paint: {
         'text-color': VENUE_PIN_INK,
-        'text-opacity': ['case', ['get', 'isQuiet'], QUIET_MARK_OPACITY, 1],
+        'text-opacity': venuePinQuietFade(),
       },
     },
     {
@@ -137,6 +135,11 @@ export function nearbyVenuesLayers(theme: AtlasTheme, ink: MapInk): RoomsMapLaye
   ]
 }
 
+/** The radius a mark draws at, in CSS px, before any hover growth. */
+export function markRadiusPx(mark: VenueMark): number {
+  return mark.kind === 'stack' ? STACK_MARK_RADIUS_PX : venuePinRadiusPx(mark.upcoming)
+}
+
 /**
  * The features for `marks`, with the selected one flagged. Each carries its
  * mark id as `properties.id` (a room's id, or a counted mark's negated one),
@@ -158,8 +161,7 @@ export function nearbyVenuesFeatures(
           id: mark.id,
           kind: mark.kind,
           upcoming: mark.upcoming,
-          radiusPx:
-            mark.kind === 'stack' ? STACK_MARK_RADIUS_PX : venuePinRadiusPx(mark.upcoming),
+          radiusPx: markRadiusPx(mark),
           color: isSelected ? ramp.selected : ramp.base,
           isSelected,
           isQuiet: mark.upcoming === 0,

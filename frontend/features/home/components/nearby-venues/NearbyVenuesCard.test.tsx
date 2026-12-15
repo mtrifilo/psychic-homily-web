@@ -1,27 +1,13 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { VenueWithShowCount } from '@/features/venues/types'
+import { venueFixture } from '@/test/venueFixture'
 import { placeRooms, venueMarks } from '../../nearbyVenues'
 import { NearbyVenuesCard } from './NearbyVenuesCard'
 
-function venue(id: number, overrides: Partial<VenueWithShowCount>): VenueWithShowCount {
-  return {
-    id,
-    slug: `v-${id}`,
-    name: `Venue ${id}`,
-    city: 'Mesa',
-    state: 'AZ',
-    address: '1 Main St',
-    verified: true,
-    upcoming_show_count: 0,
-    latitude: 33.4152,
-    longitude: -111.8315,
-    created_at: '',
-    updated_at: '',
-    ...overrides,
-  }
-}
+const MESA = { city: 'Mesa', latitude: 33.4152, longitude: -111.8315 }
+const venue = (id: number, overrides: Parameters<typeof venueFixture>[1]) =>
+  venueFixture(id, { ...MESA, ...overrides })
 
 const [ROOM] = venueMarks(
   placeRooms([

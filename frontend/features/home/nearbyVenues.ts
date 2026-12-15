@@ -10,15 +10,25 @@
 
 import type { CityState } from '@/components/filters/CityFilters'
 import { buildCitiesParam, cityLabel } from '@/components/filters/cityParams'
-import { formatNextShowDate, venueLocalityLabel } from '@/features/scenes/cityView'
+import {
+  CITY_VENUE_FETCH_LIMIT,
+  formatNextShowDate,
+  venueLocalityLabel,
+  venuePinPointKey,
+} from '@/features/scenes/cityView'
+import { plural } from '@/features/scenes/sceneCalendar'
 import { venuePinPosition } from '@/features/scenes/venuePinPosition'
 import type { HomeShowCitySource } from '@/features/shows/hooks/useHomeShowCitySelection'
 import type { VenueWithShowCount } from '@/features/venues/types'
+import { type MiniAtlasBounds, miniAtlasBounds } from '@/features/venues/venueMiniAtlas'
 import { haversineDistanceKm } from '@/lib/haversine'
 import { UNTITLED_SHOW, showDisplayTitle } from '@/lib/utils/showDisplayTitle'
 
-/** The section's GET: the city's whole metro, with the rail's next-show fields. */
-export const NEARBY_VENUES_FETCH_LIMIT = 100
+/**
+ * The section's GET: the city's whole metro, with the rail's next-show
+ * fields, at the Atlas city view's cap (the largest metro fits under it).
+ */
+export const NEARBY_VENUES_FETCH_LIMIT = CITY_VENUE_FETCH_LIMIT
 
 /**
  * How far from a busy room its neighbourhood reaches when choosing where the
@@ -83,8 +93,7 @@ export function nearbyVenuesSubline(
   bookedCount: number,
   isGuessedCity: boolean,
 ): string {
-  const rooms = `${roomCount} ${roomCount === 1 ? 'room' : 'rooms'}`
-  const parts = [cityLabel(city), rooms, `${bookedCount} with shows coming up`]
+  const parts = [cityLabel(city), plural(roomCount, 'room'), `${bookedCount} with shows coming up`]
   if (isGuessedCity) parts.push('the liveliest scene right now')
   return parts.join(' · ')
 }
@@ -139,10 +148,6 @@ export interface StackMark {
 
 export type VenueMark = RoomMark | StackMark
 
-function pointKey(lng: number, lat: number): string {
-  return `${lng.toFixed(6)},${lat.toFixed(6)}`
-}
-
 function busiestFirst(a: PlacedRoom, b: PlacedRoom): number {
   return (
     b.venue.upcoming_show_count - a.venue.upcoming_show_count ||
@@ -190,7 +195,7 @@ export function placeRooms(
 export function venueMarks(rooms: readonly PlacedRoom[]): VenueMark[] {
   const groups = new Map<string, PlacedRoom[]>()
   for (const room of rooms) {
-    const key = pointKey(room.lng, room.lat)
+    const key = venuePinPointKey(room.lng, room.lat)
     const group = groups.get(key)
     if (group) group.push(room)
     else groups.set(key, [room])
@@ -233,25 +238,7 @@ export function venueMarks(rooms: readonly PlacedRoom[]): VenueMark[] {
 }
 
 /** A south-west / north-east corner pair, in [lng, lat]. */
-export type LngLatBounds = [[number, number], [number, number]]
-
-function boundsOf(points: readonly { lng: number; lat: number }[]): LngLatBounds | null {
-  if (points.length === 0) return null
-  let west = points[0].lng
-  let east = points[0].lng
-  let south = points[0].lat
-  let north = points[0].lat
-  for (const p of points) {
-    if (p.lng < west) west = p.lng
-    if (p.lng > east) east = p.lng
-    if (p.lat < south) south = p.lat
-    if (p.lat > north) north = p.lat
-  }
-  return [
-    [west, south],
-    [east, north],
-  ]
-}
+export type LngLatBounds = MiniAtlasBounds
 
 /**
  * Where the map opens: the busiest cluster.
@@ -272,7 +259,7 @@ export function openingBounds(
 ): LngLatBounds | null {
   const street = rooms.filter((r) => r.atStreet)
   const seeds = street.filter((r) => r.venue.upcoming_show_count > 0)
-  if (seeds.length === 0) return boundsOf(rooms)
+  if (seeds.length === 0) return miniAtlasBounds(rooms)
 
   let best: { members: PlacedRoom[]; total: number; seedId: number } | null = null
   for (const seed of seeds) {
@@ -289,10 +276,19 @@ export function openingBounds(
         seed.venue.id < best.seedId)
     if (better) best = { members, total, seedId: seed.venue.id }
   }
-  return boundsOf(best!.members)
+  return miniAtlasBounds(best!.members)
 }
 
 // ── Card copy ─────────────────────────────────────────────────────────────
+
+function venueHref(venue: VenueWithShowCount): string {
+  return `/venues/${venue.slug}`
+}
+
+/** What a mark is called: its room's name, or its counted mark's title. */
+export function markTitle(mark: VenueMark): string {
+  return mark.kind === 'room' ? mark.room.venue.name : stackCardCopy(mark).title
+}
 
 /** The card for one room. */
 export interface RoomCardCopy {
@@ -321,7 +317,7 @@ export function nextShowLine(venue: VenueWithShowCount): string | null {
 }
 
 export function roomCardCopy(venue: VenueWithShowCount): RoomCardCopy {
-  const href = `/venues/${venue.slug}`
+  const href = venueHref(venue)
   const upcoming = venue.upcoming_show_count
   if (upcoming <= 0) {
     return { name: venue.name, href, next: null, count: null, quiet: 'Nothing booked right now' }
@@ -330,7 +326,7 @@ export function roomCardCopy(venue: VenueWithShowCount): RoomCardCopy {
     name: venue.name,
     href,
     next: nextShowLine(venue),
-    count: `${upcoming} ${upcoming === 1 ? 'show' : 'shows'} coming up`,
+    count: `${plural(upcoming, 'show')} coming up`,
     quiet: null,
   }
 }
@@ -356,7 +352,7 @@ export function stackCardCopy(stack: StackMark): StackCardCopy {
   const city = stack.rooms[0].venue.city
   return {
     title: stack.atCityCentre
-      ? `${n} ${n === 1 ? 'room' : 'rooms'} at the ${city} city centre`
+      ? `${plural(n, 'room')} at the ${city} city centre`
       : `${n} rooms at this address`,
     note: stack.atCityCentre
       ? n === 1
@@ -368,7 +364,7 @@ export function stackCardCopy(stack: StackMark): StackCardCopy {
       return {
         id: venue.id,
         name: venue.name,
-        href: `/venues/${venue.slug}`,
+        href: venueHref(venue),
         next: venue.upcoming_show_count > 0 && date ? `Next: ${date}` : null,
         count:
           venue.upcoming_show_count > 0
@@ -418,7 +414,7 @@ export function busiestRooms(
       return {
         id: venue.id,
         name: venue.name,
-        href: `/venues/${venue.slug}`,
+        href: venueHref(venue),
         meta: [locality, next].filter(Boolean).join(' · '),
         count: `${venue.upcoming_show_count} upcoming`,
         markId,
@@ -428,6 +424,5 @@ export function busiestRooms(
 
 /** What a screen reader hears in place of the map. */
 export function nearbyVenuesMapSummary(placedCount: number, city: CityState): string {
-  const rooms = `${placedCount} ${placedCount === 1 ? 'room' : 'rooms'}`
-  return `Map of ${rooms} in ${cityLabel(city)}. Every room is on the venues page linked above.`
+  return `Map of ${plural(placedCount, 'room')} in ${cityLabel(city)}. Every room is on the venues page linked above.`
 }

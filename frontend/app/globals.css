@@ -523,13 +523,15 @@
   max-width: 100%;
 }
 
-/* The home "Venues near you" map. MapLibre's two-finger overlay (z-index
- * 99999 inside the map) dims everything under it, and the required
- * OpenStreetMap credit must stay readable above it. The zoom buttons draw at
- * 32px inside a 44px touch target; the stretched ::after is the target. */
-[data-home-venues-map] .maplibregl-map .maplibregl-ctrl-bottom-left {
+/* Every rooms map turns on MapLibre's cooperative-gesture overlay (z-index
+ * 99999 inside the map), which dims everything under it; the required
+ * OpenStreetMap credit must stay readable above it. */
+.ph-mini-atlas.maplibregl-map .maplibregl-ctrl-bottom-left {
   z-index: 100000;
 }
+
+/* The home "Venues near you" map's zoom buttons draw at 32px inside a 44px
+ * touch target; the stretched ::after is the target. */
 [data-home-venues-map] .maplibregl-map .maplibregl-ctrl-group button {
   position: relative;
   width: 32px;

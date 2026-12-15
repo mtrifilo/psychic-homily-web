@@ -4,7 +4,7 @@ import * as Sentry from '@sentry/nextjs'
 import { resetStubMaps, stubMapOptions, stubMaps } from '@/test/miniAtlasMapStub'
 import { ErrorProbe } from '@/test/ErrorProbe'
 import { resetAtlasMapLatchesForTest } from '@/features/scenes/components/atlasMapHealth'
-import type { VenueWithShowCount } from '@/features/venues/types'
+import { venueFixture } from '@/test/venueFixture'
 import { placeRooms, venueMarks } from '../../nearbyVenues'
 import { NearbyVenuesMapPane } from './NearbyVenuesMapPane'
 
@@ -17,20 +17,13 @@ vi.mock('@/components/graph/graphPalette', () => ({
 }))
 
 const PHOENIX = { city: 'Phoenix', state: 'AZ' }
-const ROOM: VenueWithShowCount = {
-  id: 1,
+const ROOM = venueFixture(1, {
   slug: 'crescent-ballroom',
   name: 'Crescent Ballroom',
-  city: 'Phoenix',
-  state: 'AZ',
-  address: '1 Main St',
-  verified: true,
   upcoming_show_count: 64,
   street_latitude: 33.45,
   street_longitude: -112.07,
-  created_at: '',
-  updated_at: '',
-}
+})
 const MARKS = venueMarks(placeRooms([ROOM]))
 
 /** Reports every observed node as on screen at once. */

@@ -4,6 +4,7 @@ import { useMemo } from 'react'
 import {
   venuePinFeatures,
   venuePinPaint,
+  venuePinQuietFade,
 } from '@/features/scenes/components/venuePinLayer'
 import { MARKER_RAMPS } from '@/features/scenes/components/globeScale'
 import {
@@ -20,15 +21,6 @@ import {
 
 const SOURCE_ID = 'rooms'
 const LAYER_ID = 'room-pins'
-
-/**
- * How faded a room with nothing booked draws.
- *
- * Quiet rooms stay on the map (they are rooms, and the table lists them), but
- * a reader scanning the pane for somewhere to go tonight should not have to
- * tell them apart by radius alone.
- */
-const QUIET_PIN_OPACITY = 0.45
 
 /**
  * The pane draws the dark street style and the dark pin ramp in both app
@@ -49,13 +41,9 @@ const MAP_SETUP: RoomsMapSetup = {
       type: 'circle',
       paint: {
         ...venuePinPaint(PIN_RAMP),
-        'circle-opacity': ['case', ['get', 'isQuiet'], QUIET_PIN_OPACITY, 1],
-        'circle-stroke-opacity': [
-          'case',
-          ['get', 'isQuiet'],
-          QUIET_PIN_OPACITY,
-          1,
-        ],
+        // Quiet rooms stay on the map (the table lists them) but fade.
+        'circle-opacity': venuePinQuietFade(),
+        'circle-stroke-opacity': venuePinQuietFade(),
       },
     },
   ],

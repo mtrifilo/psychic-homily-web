@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { VenueWithShowCount } from '@/features/venues/types'
+import { venueFixture } from '@/test/venueFixture'
 import {
   BUSIEST_CLUSTER_RADIUS_KM,
   NEARBY_VENUES_LIST_ROWS,
@@ -25,21 +26,7 @@ const MESA_CENTRE = { latitude: 33.4152, longitude: -111.8315 }
 
 let nextId = 1
 function room(overrides: Partial<VenueWithShowCount> = {}): VenueWithShowCount {
-  const id = overrides.id ?? nextId++
-  return {
-    id,
-    slug: `room-${id}`,
-    name: `Room ${id}`,
-    city: 'Phoenix',
-    state: 'AZ',
-    address: '1 Main St',
-    verified: true,
-    upcoming_show_count: 0,
-    ...PHOENIX_CENTRE,
-    created_at: '2024-01-01T00:00:00Z',
-    updated_at: '2024-01-01T00:00:00Z',
-    ...overrides,
-  }
+  return venueFixture(overrides.id ?? nextId++, overrides)
 }
 
 /** A room the API served a street position for. */
