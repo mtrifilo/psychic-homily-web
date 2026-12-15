@@ -7,10 +7,13 @@ This document describes the Discord webhook notification system used to monitor 
 The Discord notification system sends real-time alerts to a Discord channel when key events occur:
 
 - **New user signups** - When someone creates an account
-- **New show submissions** - When a user submits a new show
+- **New show submissions** - When a user submits a new show (shows that are not pending are batched into one summary per burst)
 - **Show status changes** - When a show is unpublished, made private, or published
 - **Show approvals** - When an admin approves a pending show
 - **Show rejections** - When an admin rejects a show (includes rejection reason)
+- **Show reports** - When a user reports a problem with a show
+- **New venues** - When a show submission creates an unverified venue
+- **New radio shows** - When the radio discover loop finds shows a station did not have
 
 ## Architecture
 
@@ -37,7 +40,10 @@ User Action → Handler → Discord Service → Discord Webhook → Discord Chan
 | New user signup | Green | `0x00FF00` |
 | Show approved | Green | `0x00FF00` |
 | New show submission | Blue | `0x0066FF` |
+| New show burst summary | Blue | `0x0066FF` |
+| New radio shows | Blue | `0x0066FF` |
 | Status change | Orange | `0xFFA500` |
+| Show report | Orange | `0xFFA500` |
 | Show rejected | Red | `0xFF0000` |
 | Venue needs verification | Purple | `0x9B59B6` |
 
@@ -129,6 +135,17 @@ Fields:
   - Actions: [Review Pending Shows](https://psychichomily.com/admin)  ← Clickable link!
 ```
 
+A pending show is posted at once. Any other new show is held; when no new show has arrived for 60 seconds (and never more than 10 minutes after the first), a burst of one show posts the embed above without the Actions field, and a larger burst posts one summary instead.
+
+### New Show Burst Summary
+
+```
+Title: "12 new shows"
+Description: one line per show, "artists at venue, date", for the first 10, then "…and 2 more"
+Color: Blue
+Fields: none
+```
+
 ### Show Status Change
 
 ```
@@ -176,7 +193,7 @@ Fields:
   - Report Type: Inaccurate Info
   - Show: Band Name at Venue
   - Event Date: Jan 15, 2025
-  - Details: Doors moved to 9 (if provided, cut at 200 characters)
+  - Details: Doors moved to 9 (if provided; past 200 bytes it is cut to its first 197 bytes plus "...")
   - Actions: [Review Reports](https://psychichomily.com/admin?tab=reports)  ← Clickable link!
 ```
 
@@ -193,6 +210,16 @@ Fields:
   - Location: Phoenix, AZ
   - Address: 2303 E Indian School Rd (if provided)
   - Actions: [Review Venues](https://psychichomily.com/admin?tab=venues)  ← Clickable link!
+```
+
+### New Radio Shows
+
+```
+Title: "New Radio Shows: WFMU"
+Description: Discovered 3 new show(s)
+Color: Blue
+Fields:
+  - Shows: one show name per line, the first 25, then "…and N more"
 ```
 
 ## Action Links
@@ -355,7 +382,7 @@ Each environment should have its own webhook pointing to a dedicated channel:
 
 ### Service Methods
 
-No method takes an email address or an account: a new account is passed as its ID.
+No method takes an email address or an account record: a new account is passed as its ID, and a show report as a `contracts.ShowReportNotice` (built by `contracts.NewShowReportNotice`), which leaves out the report's reporter and reviewer. A `ShowResponse` can carry its submitter's public credit; no notice reads it.
 
 ```go
 // Check if Discord is configured
@@ -377,7 +404,7 @@ func (s *DiscordService) NotifyShowApproved(show *contracts.ShowResponse)
 func (s *DiscordService) NotifyShowRejected(show *contracts.ShowResponse, reason string)
 
 // Send notification for show report
-func (s *DiscordService) NotifyShowReport(report *communitym.ShowReport)
+func (s *DiscordService) NotifyShowReport(report contracts.ShowReportNotice)
 
 // Send notification for new unverified venue
 func (s *DiscordService) NotifyNewVenue(venueID uint, venueName, city, state string, address *string)
