@@ -4,7 +4,6 @@ import { type ReactNode, useEffect, useRef, useState } from 'react'
 // Namespace import only: maplibre-gl v6 has no default export (see
 // maplibreWorker.ts).
 import * as maplibregl from 'maplibre-gl'
-import type { LayerSpecification } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 // Aims the worker pool at the vendored copy before any Map is constructed.
 import './maplibreWorker'
@@ -16,6 +15,7 @@ import type { AtlasTheme } from '@/features/scenes/basemap/phBasemap'
 import {
   ROOMS_MAP_MAX_ZOOM,
   ROOMS_MAP_MIN_ZOOM,
+  type RoomsMapLayer,
   roomsMapStyle,
 } from './roomsMapStyle'
 import { useCoarsePointer } from '@/lib/hooks/common/useCoarsePointer'
@@ -37,24 +37,40 @@ export interface RoomsMapCamera {
   maxZoom: number
 }
 
-export interface RoomsMapCanvasProps {
+/**
+ * What the map is built from. Fixed for the canvas's lifetime: the canvas
+ * keeps the setup it mounted with, so a caller that needs a different one
+ * remounts the canvas (a React `key`).
+ */
+export interface RoomsMapSetup {
   /**
-   * Which street style to draw. The map's own chrome (the credit pill, the
-   * zoom buttons) takes the same theme. Read when the map is built.
+   * Which street style to draw. A `dark` map scopes the dark theme's tokens
+   * onto its own chrome (the credit pill, the zoom buttons) in either app
+   * theme. A `light` map's chrome takes the page's tokens, so a light map
+   * belongs only in the light app theme.
    */
   variant: AtlasTheme
-  /**
-   * The rooms source the canvas declares (see roomsMapStyle): `features` are
-   * written to it, hover state on it.
-   */
+  /** The rooms source the canvas declares, fills and writes hover state on. */
   sourceId: string
-  /** The caller's layers over the basemap. Read when the map is built. */
-  layers: LayerSpecification[]
-  /** The layer a pointer hovers and a click or tap hit-tests. */
+  /** The caller's layers over the basemap; each draws the rooms source. */
+  layers: RoomsMapLayer[]
+  /**
+   * The CIRCLE layer, one of `layers`, that a pointer hovers and a click or
+   * tap hit-tests (circleMarkAt measures a circle's reach).
+   */
   hitLayerId: string
+  /** Where the zoom buttons sit. The credit owns the bottom edge. */
+  zoomControlPosition: 'top-left' | 'top-right'
+}
+
+export interface RoomsMapCanvasProps {
+  /** Read when the canvas mounts; see RoomsMapSetup. */
+  setup: RoomsMapSetup
   /**
    * The rooms, each carrying the room id as `properties.id`, which the source
-   * promotes to the feature id.
+   * promotes to the feature id. Positions come from `venuePinPosition` (via
+   * `venuePinFeatures`) and nowhere else: it is the privacy gate that keeps
+   * an unverified room at its city centre.
    */
   features: GeoJSON.FeatureCollection
   camera: RoomsMapCamera
@@ -64,8 +80,6 @@ export interface RoomsMapCanvasProps {
   onHover: (id: number | null) => void
   /** A click or tap on a room. */
   onSelect: (id: number) => void
-  /** Where the zoom buttons sit. The credit owns the bottom-left. */
-  zoomControlPosition: Exclude<maplibregl.ControlPosition, 'bottom-left'>
   /** Held over the canvas until the map's first full render. */
   placeholder: ReactNode
   testId: string
@@ -73,8 +87,8 @@ export interface RoomsMapCanvasProps {
 
 /**
  * A small MapLibre map of rooms on the Atlas street basemap: the lifecycle
- * every such map shares, with what differs between them (street variant,
- * layers, camera, controls) passed in.
+ * every such map shares, with what differs between them (the setup, the
+ * rooms, the camera, the hover) passed in.
  *
  * The canvas is hidden from assistive tech and cannot be tabbed into, so every
  * room on it must be reachable some other way beside it: the map is a second
@@ -90,16 +104,12 @@ export interface RoomsMapCanvasProps {
  * `ssr: false`: it pulls in MapLibre, which must never reach a shared chunk.
  */
 export function RoomsMapCanvas({
-  variant,
-  sourceId,
-  layers,
-  hitLayerId,
+  setup: setupProp,
   features,
   camera,
   hoveredId,
   onHover,
   onSelect,
-  zoomControlPosition,
   placeholder,
   testId,
 }: RoomsMapCanvasProps) {
@@ -116,27 +126,18 @@ export function RoomsMapCanvas({
   // The hover id last written as feature state, on THIS map instance.
   const appliedHoverRef = useRef<number | null>(null)
 
-  // The map is built ONCE per mount, from what these hold at that moment.
-  // Reading them through refs keeps a new callback or layers identity from
-  // tearing the map down.
+  // The setup the canvas mounted with, kept for its lifetime: the style, the
+  // chrome class and every source write read this one value, so they cannot
+  // disagree. A remount after a hide (same state) rebuilds the same map.
+  const [setup] = useState(setupProp)
+  const { variant, sourceId } = setup
+
+  // The handlers the map binds are bound ONCE, with the map. Reading them
+  // through refs keeps a new callback identity from tearing the map down.
   const onHoverRef = useRef(onHover)
   onHoverRef.current = onHover
   const onSelectRef = useRef(onSelect)
   onSelectRef.current = onSelect
-  const mountPropsRef = useRef({
-    variant,
-    sourceId,
-    layers,
-    hitLayerId,
-    zoomControlPosition,
-  })
-  mountPropsRef.current = {
-    variant,
-    sourceId,
-    layers,
-    hitLayerId,
-    zoomControlPosition,
-  }
 
   // While the device's primary pointer is coarse (`pointer: coarse`), a room
   // reports no hover and leaves the cursor alone, whatever input sends the
@@ -160,7 +161,15 @@ export function RoomsMapCanvas({
     const container = containerRef.current
     if (!container) return
     const { variant, sourceId, layers, hitLayerId, zoomControlPosition } =
-      mountPropsRef.current
+      setup
+    if (
+      process.env.NODE_ENV !== 'production' &&
+      !layers.some((layer) => layer.id === hitLayerId && layer.type === 'circle')
+    ) {
+      console.error(
+        `RoomsMapCanvas: hitLayerId "${hitLayerId}" names no circle layer in setup.layers; nothing will hover or select.`,
+      )
+    }
 
     const instance = new maplibregl.Map({
       container,
@@ -276,7 +285,7 @@ export function RoomsMapCanvas({
       setMap((prev) => (prev === instance ? null : prev))
       instance.remove()
     }
-  }, [])
+  }, [setup])
 
   useEffect(() => {
     if (!map || !styleLive) return
@@ -332,10 +341,8 @@ export function RoomsMapCanvas({
           back to its 300px default. Inline style always wins. The caller's box
           gives the map its size. */}
       {/* `ph-mini-atlas` bounds the credit to a map narrower than the credit
-          pill's shared max-width (globals.css). `dark` scopes the dark
-          theme's tokens onto the map's chrome to match a dark street style in
-          either app theme; a light street style takes the page's tokens, so
-          it belongs only in the light app theme. */}
+          pill's shared max-width (globals.css). `dark`: see
+          RoomsMapSetup.variant. */}
       <div
         ref={containerRef}
         data-testid={testId}

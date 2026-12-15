@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, act, screen } from '@testing-library/react'
-import type { LayerSpecification } from 'maplibre-gl'
 import {
   loadStubMap as loadMap,
   onlyStubMap as theMap,
@@ -10,7 +9,12 @@ import {
 } from '@/test/miniAtlasMapStub'
 import { ErrorProbe } from '@/test/ErrorProbe'
 import { renderedCircle } from '@/test/renderedCircles'
-import { RoomsMapCanvas, type RoomsMapCamera } from './RoomsMapCanvas'
+import {
+  RoomsMapCanvas,
+  type RoomsMapCamera,
+  type RoomsMapSetup,
+} from './RoomsMapCanvas'
+import type { RoomsMapLayer } from './roomsMapStyle'
 
 // The lifecycle as the /venues pane drives it is covered end to end by
 // VenueMiniAtlas.test.tsx; this file holds what a caller can vary, through
@@ -23,10 +27,14 @@ vi.mock('maplibre-gl', async () =>
 const SOURCE_ID = 'spots'
 const HIT_LAYER_ID = 'spot-dots'
 
-const HIT_LAYER: LayerSpecification = {
-  id: HIT_LAYER_ID,
-  type: 'circle',
-  source: SOURCE_ID,
+const HIT_LAYER: RoomsMapLayer = { id: HIT_LAYER_ID, type: 'circle' }
+
+const SETUP: RoomsMapSetup = {
+  variant: 'light',
+  sourceId: SOURCE_ID,
+  layers: [HIT_LAYER],
+  hitLayerId: HIT_LAYER_ID,
+  zoomControlPosition: 'top-right',
 }
 
 const FEATURES: GeoJSON.FeatureCollection = {
@@ -54,16 +62,12 @@ type Props = React.ComponentProps<typeof RoomsMapCanvas>
 
 function props(overrides: Partial<Props> = {}): Props {
   return {
-    variant: 'light',
-    sourceId: SOURCE_ID,
-    layers: [HIT_LAYER],
-    hitLayerId: HIT_LAYER_ID,
+    setup: SETUP,
     features: FEATURES,
     camera: CAMERA,
     hoveredId: null,
     onHover: vi.fn(),
     onSelect: vi.fn(),
-    zoomControlPosition: 'top-right',
     placeholder: <div data-testid="placeholder" />,
     testId: 'rooms-map',
     ...overrides,
@@ -82,7 +86,7 @@ describe('RoomsMapCanvas', () => {
   })
 
   it('draws the street variant it is given, and scopes a dark one onto its own chrome', () => {
-    render(<RoomsMapCanvas {...props({ variant: 'dark' })} />)
+    render(<RoomsMapCanvas {...props({ setup: { ...SETUP, variant: 'dark' } })} />)
     const style = theMap().options.style as {
       sources: Record<string, unknown>
       layers: { id: string; paint?: Record<string, unknown> }[]
@@ -177,22 +181,45 @@ describe('RoomsMapCanvas', () => {
     )
   })
 
-  it('keeps one map across new callbacks and a new layers array', () => {
+  it('keeps one map across new callbacks', () => {
     const { rerender } = render(<RoomsMapCanvas {...props()} />)
     const map = theMap()
     loadMap(map)
 
+    rerender(<RoomsMapCanvas {...props({ onHover: vi.fn(), onSelect: vi.fn() })} />)
+    expect(stubMaps).toHaveLength(1)
+    expect(map.remove).not.toHaveBeenCalled()
+  })
+
+  it('keeps the setup it mounted with, so its chrome and its rooms stay with the map it built', () => {
+    const { rerender } = render(<RoomsMapCanvas {...props()} />)
+    const map = theMap()
+    loadMap(map)
+    map.setData.mockClear()
+
     rerender(
       <RoomsMapCanvas
         {...props({
-          onHover: vi.fn(),
-          onSelect: vi.fn(),
-          layers: [{ ...HIT_LAYER }],
+          setup: { ...SETUP, variant: 'dark', sourceId: 'elsewhere' },
+          features: { ...FEATURES },
+          hoveredId: 5,
         })}
       />,
     )
     expect(stubMaps).toHaveLength(1)
-    expect(map.remove).not.toHaveBeenCalled()
+    expect(screen.getByTestId('rooms-map').className).toBe('ph-mini-atlas')
+    expect(map.setData).toHaveBeenCalledTimes(1)
+    expect(map.setFeatureState).toHaveBeenLastCalledWith(
+      { source: SOURCE_ID, id: 5 },
+      { hover: true },
+    )
+  })
+
+  it('says so in development when the hit layer is not one of its circle layers', () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
+    render(<RoomsMapCanvas {...props({ setup: { ...SETUP, hitLayerId: 'missing' } })} />)
+    expect(quiet).toHaveBeenCalledWith(expect.stringContaining('"missing"'))
+    quiet.mockRestore()
   })
 
   it('hands a refused WebGL context to the caller boundary', () => {

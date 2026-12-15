@@ -1,11 +1,11 @@
 import { describe, it, expect } from 'vitest'
 import type { LayerSpecification } from 'maplibre-gl'
-import { ROOMS_MAP_MIN_ZOOM, roomsMapStyle } from './roomsMapStyle'
+import { ROOMS_MAP_MIN_ZOOM, type RoomsMapLayer, roomsMapStyle } from './roomsMapStyle'
 
-const PIN_LAYER: LayerSpecification = {
+const PIN_LAYER: RoomsMapLayer = {
   id: 'pins',
   type: 'circle',
-  source: 'rooms',
+  paint: { 'circle-radius': 4 },
 }
 
 function layer(
@@ -26,7 +26,7 @@ describe('roomsMapStyle', () => {
   })
 
   it('draws the caller layers above every basemap layer, in order', () => {
-    const second: LayerSpecification = { ...PIN_LAYER, id: 'labels' }
+    const second: RoomsMapLayer = { id: 'labels', type: 'symbol' }
     const style = roomsMapStyle({
       variant: 'dark',
       sourceId: 'rooms',
@@ -58,11 +58,20 @@ describe('roomsMapStyle', () => {
     expect(JSON.stringify(color('light'))).toContain('#f4f1ea')
   })
 
-  it('hands each map a style of its own', () => {
+  it('draws every caller layer from the rooms source', () => {
+    const style = roomsMapStyle({ variant: 'dark', sourceId: 'spots', layers: [PIN_LAYER] })
+    expect(layer(style, 'pins')).toMatchObject({ source: 'spots' })
+  })
+
+  it('hands each map a style of its own, the caller layers included', () => {
     const a = roomsMapStyle({ variant: 'dark', sourceId: 'rooms', layers: [PIN_LAYER] })
     const b = roomsMapStyle({ variant: 'dark', sourceId: 'rooms', layers: [PIN_LAYER] })
     expect(a).not.toBe(b)
     expect(a.sources).not.toBe(b.sources)
     expect(a.layers[0]).not.toBe(b.layers[0])
+    const pinsA = layer(a, 'pins') as { paint?: object }
+    const pinsB = layer(b, 'pins') as { paint?: object }
+    expect(pinsA.paint).not.toBe(PIN_LAYER.paint)
+    expect(pinsA.paint).not.toBe(pinsB.paint)
   })
 })

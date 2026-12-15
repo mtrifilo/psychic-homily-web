@@ -1,13 +1,15 @@
 'use client'
 
 import { useMemo } from 'react'
-import type { LayerSpecification } from 'maplibre-gl'
 import {
   venuePinFeatures,
   venuePinPaint,
 } from '@/features/scenes/components/venuePinLayer'
 import { MARKER_RAMPS } from '@/features/scenes/components/globeScale'
-import { RoomsMapCanvas } from '@/features/scenes/components/RoomsMapCanvas'
+import {
+  RoomsMapCanvas,
+  type RoomsMapSetup,
+} from '@/features/scenes/components/RoomsMapCanvas'
 import { MiniAtlasSkeleton } from './MiniAtlasSkeleton'
 import {
   MINI_ATLAS_FIT_PADDING_PX,
@@ -34,23 +36,32 @@ const QUIET_PIN_OPACITY = 0.45
  */
 const PIN_RAMP = MARKER_RAMPS.dark
 
-const PIN_LAYERS: LayerSpecification[] = [
-  {
-    id: LAYER_ID,
-    type: 'circle',
-    source: SOURCE_ID,
-    paint: {
-      ...venuePinPaint(PIN_RAMP),
-      'circle-opacity': ['case', ['get', 'isQuiet'], QUIET_PIN_OPACITY, 1],
-      'circle-stroke-opacity': [
-        'case',
-        ['get', 'isQuiet'],
-        QUIET_PIN_OPACITY,
-        1,
-      ],
+/**
+ * The pane's map, the same on every mount. The dark street style in both app
+ * themes, its chrome included.
+ */
+const MAP_SETUP: RoomsMapSetup = {
+  variant: 'dark',
+  sourceId: SOURCE_ID,
+  layers: [
+    {
+      id: LAYER_ID,
+      type: 'circle',
+      paint: {
+        ...venuePinPaint(PIN_RAMP),
+        'circle-opacity': ['case', ['get', 'isQuiet'], QUIET_PIN_OPACITY, 1],
+        'circle-stroke-opacity': [
+          'case',
+          ['get', 'isQuiet'],
+          QUIET_PIN_OPACITY,
+          1,
+        ],
+      },
     },
-  },
-]
+  ],
+  hitLayerId: LAYER_ID,
+  zoomControlPosition: 'top-left',
+}
 
 export interface VenueMiniAtlasProps {
   /** The rows to draw, ALREADY positioned by `miniAtlasPins`. */
@@ -99,17 +110,12 @@ export function VenueMiniAtlas({
 
   return (
     <RoomsMapCanvas
-      // The dark street style in both app themes, its chrome included.
-      variant="dark"
-      sourceId={SOURCE_ID}
-      layers={PIN_LAYERS}
-      hitLayerId={LAYER_ID}
+      setup={MAP_SETUP}
       features={features}
       camera={camera}
       hoveredId={hoveredVenueId}
       onHover={onHoverVenue}
       onSelect={onSelectVenue}
-      zoomControlPosition="top-left"
       placeholder={<MiniAtlasSkeleton />}
       testId="venue-mini-atlas-canvas"
     />
