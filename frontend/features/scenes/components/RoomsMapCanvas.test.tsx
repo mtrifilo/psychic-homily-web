@@ -272,6 +272,22 @@ describe('RoomsMapCanvas', () => {
     act(() => map.fire(`mousemove:${HIT_LAYER_ID}`, over))
     expect(onHover).toHaveBeenLastCalledWith(5, { x: 40, y: 60 })
     expect(onHover).toHaveBeenCalledTimes(3)
+    // Reporting the room again gives back the pointer cursor, which a
+    // camera move does not touch but a drag hands to MapLibre.
+    expect(map.canvas.style.cursor).toBe('pointer')
+    act(() => map.fire('dragstart'))
+    expect(map.canvas.style.cursor).toBe('')
+  })
+
+  it('ends a hover it reported when its map goes away', () => {
+    const onHover = vi.fn()
+    const { unmount } = render(<RoomsMapCanvas {...props({ onHover })} />)
+    const map = theMap()
+    loadMap(map)
+    act(() => map.fire(`mousemove:${HIT_LAYER_ID}`, { features: [{ id: 5 }] }))
+
+    unmount()
+    expect(onHover).toHaveBeenLastCalledWith(null, null)
   })
 
   describe('a reveal request', () => {

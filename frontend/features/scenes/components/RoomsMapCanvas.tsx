@@ -323,6 +323,8 @@ export function RoomsMapCanvas({
     // drag; the hover ends, and the next mousemove over a room reports it
     // again at its new place.
     instance.on('movestart', endReportedHover)
+    // A drag also gives the cursor back to MapLibre's grabbing hand.
+    instance.on('dragstart', handleLeave)
     instance.on('click', handleClick)
     instance.on('load', () => {
       setMap(instance)

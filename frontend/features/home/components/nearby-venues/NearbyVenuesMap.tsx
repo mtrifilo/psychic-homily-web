@@ -66,12 +66,12 @@ const TOOLTIP_GAP_PX = 6
 const TOOLTIP_SIDE_CLEAR_PX = 110
 const TOOLTIP_TOP_CLEAR_PX = 48
 
-type TooltipPlacement = { align: 'start' | 'center' | 'end'; below: boolean }
+type TooltipPlacement = { align: 'start' | 'center' | 'end'; below: boolean; width: number }
 
 /** Where a tooltip sits around a mark at `at` in a map `width` wide. */
 function tooltipPlacement(at: RoomsMapAnchor, width: number): TooltipPlacement {
   const align = at.x < TOOLTIP_SIDE_CLEAR_PX ? 'start' : at.x > width - TOOLTIP_SIDE_CLEAR_PX ? 'end' : 'center'
-  return { align, below: at.y < TOOLTIP_TOP_CLEAR_PX }
+  return { align, below: at.y < TOOLTIP_TOP_CLEAR_PX, width }
 }
 
 /**
@@ -268,9 +268,14 @@ export default function NearbyVenuesMap({
             !anchor.placement.below && '-translate-y-full',
           )}
           style={{
-            // Aligned to a side, the tooltip starts or ends a little past the
-            // mark, inward.
-            left: anchor.at.x + (anchor.placement.align === 'start' ? -12 : anchor.placement.align === 'end' ? 12 : 0),
+            // Aligned to a side, the tooltip starts (or ends) just before
+            // (or after) the mark, and never past the map's edge.
+            left:
+              anchor.placement.align === 'start'
+                ? Math.max(4, anchor.at.x - 12)
+                : anchor.placement.align === 'end'
+                  ? Math.min(anchor.placement.width - 4, anchor.at.x + 12)
+                  : anchor.at.x,
             top: anchor.placement.below
               ? anchor.at.y + markRadiusPx(tooltipMark) * DOT_HOVER_RADIUS_SCALE + TOOLTIP_GAP_PX
               : anchor.at.y - markRadiusPx(tooltipMark) * DOT_HOVER_RADIUS_SCALE - TOOLTIP_GAP_PX,
