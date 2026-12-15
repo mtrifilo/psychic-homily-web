@@ -104,6 +104,8 @@ If `DISCORD_NOTIFICATIONS_ENABLED` is `false` or `DISCORD_WEBHOOK_URL` is empty:
 
 Each notification includes clickable action links that take admins directly to the relevant page in the web application.
 
+No notice carries an account's name or email address, masked or not. An account appears only as its ID; look it up in the admin when you need more.
+
 ### New User Registration
 
 ```
@@ -111,8 +113,6 @@ Title: "New User Registration"
 Color: Green
 Fields:
   - User ID: 123
-  - Email: jo***@example.com (masked for privacy)
-  - Name: John Doe
 ```
 
 ### New Show Submission
@@ -124,7 +124,6 @@ Color: Blue
 Fields:
   - Show ID: 456
   - Status: pending
-  - Submitter: jo***@example.com
   - Venue(s): The Rebel Lounge
   - Artist(s): Band Name (headliner), Opening Act
   - Actions: [Review Pending Shows](https://psychichomily.com/admin)  ← Clickable link!
@@ -138,7 +137,6 @@ Description: approved → pending
 Color: Orange
 Fields:
   - Show ID: 456
-  - Changed By: us***@example.com
   - Actions: [Review Pending Shows](https://psychichomily.com/admin)  ← When status becomes "pending"
 ```
 
@@ -167,6 +165,21 @@ Fields:
   - Actions: [View Admin Panel](https://psychichomily.com/admin)  ← Clickable link!
 ```
 
+### Show Report
+
+Sent when a user reports a problem with a show. The reporter's own words are sent as Details.
+
+```
+Title: "Show Report: Band Name at Venue"
+Color: Orange
+Fields:
+  - Report Type: Inaccurate Info
+  - Show: Band Name at Venue
+  - Event Date: Jan 15, 2025
+  - Details: Doors moved to 9 (if provided, cut at 200 characters)
+  - Actions: [Review Reports](https://psychichomily.com/admin?tab=reports)  ← Clickable link!
+```
+
 ### New Unverified Venue
 
 Sent when a non-admin user submits a show with a new venue name.
@@ -178,24 +191,8 @@ Color: Purple
 Fields:
   - Venue ID: 123
   - Location: Phoenix, AZ
-  - Submitted By: jo***@example.com
   - Address: 2303 E Indian School Rd (if provided)
   - Actions: [Review Venues](https://psychichomily.com/admin?tab=venues)  ← Clickable link!
-```
-
-### Pending Venue Edit
-
-Sent when a non-admin user submits changes to an existing venue for review.
-
-```
-Title: "Venue Edit: The Rebel Lounge"
-Description: Pending review
-Color: Purple
-Fields:
-  - Venue ID: 123
-  - Edit ID: 456
-  - Submitted By: jo***@example.com
-  - Actions: [Review Venue Edits](https://psychichomily.com/admin?tab=venue-edits)  ← Clickable link!
 ```
 
 ## Action Links
@@ -208,8 +205,8 @@ The notification system includes clickable links that allow admins to quickly na
 | Status → Pending | "Review Pending Shows" | `/admin` - Admin panel with pending shows |
 | Show Approved | "View on Calendar" | `/` - Main calendar page |
 | Show Rejected | "View Admin Panel" | `/admin` - Admin panel |
+| Show Report | "Review Reports" | `/admin?tab=reports` - Admin reports tab |
 | New Unverified Venue | "Review Venues" | `/admin?tab=venues` - Admin venues tab |
-| Pending Venue Edit | "Review Venue Edits" | `/admin?tab=venue-edits` - Admin venue edits tab |
 
 These links use the `FRONTEND_URL` environment variable (shared with email configuration) to generate the correct URLs for your environment (localhost, staging, or production).
 
@@ -339,7 +336,7 @@ Each environment should have its own webhook pointing to a dedicated channel:
 **Recommended channel settings:**
 - Restrict channel access to admins only
 - Mute notifications or set to "Only @mentions" to avoid excessive pings
-- Keep channels private to protect user privacy (emails are masked but still visible)
+- Keep channels private: notices carry account and show IDs and what was submitted
 
 ## Code Structure
 
@@ -348,41 +345,45 @@ Each environment should have its own webhook pointing to a dedicated channel:
 | File | Purpose |
 |------|---------|
 | `internal/config/config.go` | Discord configuration struct and env loading |
-| `internal/services/discord.go` | Discord service with all notification methods |
-| `internal/api/handlers/auth.go` | Calls `NotifyNewUser` on registration |
-| `internal/api/handlers/show.go` | Calls `NotifyNewShow`, `NotifyShowStatusChange`, and `NotifyNewVenue` |
-| `internal/api/handlers/admin.go` | Calls `NotifyShowApproved` and `NotifyShowRejected` |
-| `internal/api/handlers/venue.go` | Calls `NotifyPendingVenueEdit` for non-admin venue edits |
+| `internal/services/contracts/notification.go` | `DiscordServiceInterface`, the contract every caller uses |
+| `internal/services/notification/discord.go` | Discord service with all notification methods |
+| `internal/api/handlers/auth/` | Call `NotifyNewUser` from the four sign-up paths (`auth.go`, `apple_auth.go`, `oauth_signup.go`, `passkey.go`) |
+| `internal/api/handlers/catalog/show.go` | Calls `NotifyNewShow`, `NotifyShowStatusChange`, and `NotifyNewVenue` |
+| `internal/api/handlers/admin/admin_shows.go` | Calls `NotifyShowApproved`, `NotifyShowRejected`, and `NotifyNewShow` for imports |
+| `internal/api/handlers/community/show_report.go` | Calls `NotifyShowReport` |
+| `internal/services/catalog/radio_fetch_service.go` | Calls `NotifyNewRadioShows` |
 
 ### Service Methods
+
+No method takes an email address or an account: a new account is passed as its ID.
 
 ```go
 // Check if Discord is configured
 func (s *DiscordService) IsConfigured() bool
 
-// Send notification for new user registration
-func (s *DiscordService) NotifyNewUser(user *models.User)
+// Send notification for a new account
+func (s *DiscordService) NotifyNewUser(userID uint)
 
 // Send notification for new show submission
-func (s *DiscordService) NotifyNewShow(show *ShowResponse, submitterEmail string)
+func (s *DiscordService) NotifyNewShow(show *contracts.ShowResponse)
 
 // Send notification for show status changes
-func (s *DiscordService) NotifyShowStatusChange(showTitle string, showID uint, oldStatus, newStatus, actorEmail string)
+func (s *DiscordService) NotifyShowStatusChange(showTitle string, showID uint, oldStatus, newStatus string)
 
 // Send notification for show approval
-func (s *DiscordService) NotifyShowApproved(show *ShowResponse)
+func (s *DiscordService) NotifyShowApproved(show *contracts.ShowResponse)
 
 // Send notification for show rejection
-func (s *DiscordService) NotifyShowRejected(show *ShowResponse, reason string)
+func (s *DiscordService) NotifyShowRejected(show *contracts.ShowResponse, reason string)
 
 // Send notification for show report
-func (s *DiscordService) NotifyShowReport(report *models.ShowReport, reporterEmail string)
+func (s *DiscordService) NotifyShowReport(report *communitym.ShowReport)
 
 // Send notification for new unverified venue
-func (s *DiscordService) NotifyNewVenue(venueID uint, venueName, city, state string, address *string, submitterEmail string)
+func (s *DiscordService) NotifyNewVenue(venueID uint, venueName, city, state string, address *string)
 
-// Send notification for pending venue edit
-func (s *DiscordService) NotifyPendingVenueEdit(editID, venueID uint, venueName, submitterEmail string)
+// Send notification for shows the radio discover loop found
+func (s *DiscordService) NotifyNewRadioShows(stationName string, newShowNames []string)
 ```
 
 ## Troubleshooting
