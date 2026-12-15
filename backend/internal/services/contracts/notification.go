@@ -125,8 +125,10 @@ type ReminderServiceInterface interface {
 
 // DiscordServiceInterface defines the contract for Discord notification operations.
 //
-// No parameter is an email address, and the new-account notice is given the
-// account's ID rather than the account.
+// No parameter is an email address or an account record: a new account is
+// passed as its ID and a show report as a ShowReportNotice. A ShowResponse can
+// carry its submitter's public credit (SubmittedByName, SubmittedByUsername);
+// no notice reads it.
 type DiscordServiceInterface interface {
 	IsConfigured() bool
 	NotifyNewUser(userID uint)
@@ -134,7 +136,32 @@ type DiscordServiceInterface interface {
 	NotifyShowStatusChange(showTitle string, showID uint, oldStatus, newStatus string)
 	NotifyShowApproved(show *ShowResponse)
 	NotifyShowRejected(show *ShowResponse, reason string)
-	NotifyShowReport(report *communitym.ShowReport)
+	NotifyShowReport(report ShowReportNotice)
 	NotifyNewVenue(venueID uint, venueName, city, state string, address *string)
 	NotifyNewRadioShows(stationName string, newShowNames []string)
+}
+
+// ShowReportNotice is what a show report's Discord notice is built from: the
+// report and the show it names, and none of the accounts a report row relates
+// to (its reporter and reviewer).
+type ShowReportNotice struct {
+	ReportType communitym.ShowReportType
+	Details    *string
+	// ShowID is zero when the reported show was not loaded with the report.
+	ShowID    uint
+	ShowTitle string
+	EventDate time.Time
+	ShowState *string
+}
+
+// NewShowReportNotice copies from report the values its notice shows.
+func NewShowReportNotice(report *communitym.ShowReport) ShowReportNotice {
+	return ShowReportNotice{
+		ReportType: report.ReportType,
+		Details:    report.Details,
+		ShowID:     report.Show.ID,
+		ShowTitle:  report.Show.Title,
+		EventDate:  report.Show.EventDate,
+		ShowState:  report.Show.State,
+	}
 }

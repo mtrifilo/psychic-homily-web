@@ -305,8 +305,8 @@ func (s *DiscordService) NotifyShowRejected(show *contracts.ShowResponse, reason
 }
 
 // NotifyShowReport sends a notification when a user reports a show issue
-func (s *DiscordService) NotifyShowReport(report *communitym.ShowReport) {
-	if !s.IsConfigured() || report == nil {
+func (s *DiscordService) NotifyShowReport(report contracts.ShowReportNotice) {
+	if !s.IsConfigured() {
 		return
 	}
 
@@ -323,14 +323,14 @@ func (s *DiscordService) NotifyShowReport(report *communitym.ShowReport) {
 
 	showTitle := "Unknown Show"
 	eventDate := "Unknown Date"
-	if report.Show.ID != 0 {
-		showTitle = report.Show.Title
-		// Date only, so the show row's own state is enough: the report model
-		// carries no venue and a date read on the fallback is still the best
-		// available answer. The layout is the shared one so every Discord post
-		// prints a date the same way.
-		eventDate = report.Show.EventDate.
-			In(utils.EventLocation(nil, derefString(report.Show.State))).
+	if report.ShowID != 0 {
+		showTitle = report.ShowTitle
+		// Date only, so the show row's own state is enough: the report carries
+		// no venue and a date read on the fallback is still the best available
+		// answer. The layout is the shared one so every Discord post prints a
+		// date the same way.
+		eventDate = report.EventDate.
+			In(utils.EventLocation(nil, derefString(report.ShowState))).
 			Format(discordShowDateLayout)
 	}
 

@@ -1536,7 +1536,7 @@ type MockDiscordService struct {
 	NotifyShowStatusChangeFn func(string, uint, string, string)
 	NotifyShowApprovedFn     func(*contracts.ShowResponse)
 	NotifyShowRejectedFn     func(*contracts.ShowResponse, string)
-	NotifyShowReportFn       func(*communitym.ShowReport)
+	NotifyShowReportFn       func(contracts.ShowReportNotice)
 	NotifyNewVenueFn         func(uint, string, string, string, *string)
 	NotifyNewRadioShowsFn    func(string, []string)
 }
@@ -1572,7 +1572,7 @@ func (m *MockDiscordService) NotifyShowRejected(show *contracts.ShowResponse, re
 		m.NotifyShowRejectedFn(show, reason)
 	}
 }
-func (m *MockDiscordService) NotifyShowReport(report *communitym.ShowReport) {
+func (m *MockDiscordService) NotifyShowReport(report contracts.ShowReportNotice) {
 	if m.NotifyShowReportFn != nil {
 		m.NotifyShowReportFn(report)
 	}

@@ -21,7 +21,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"psychic-homily-backend/internal/config"
-	communitym "psychic-homily-backend/internal/models/community"
 	"psychic-homily-backend/internal/services/contracts"
 )
 
@@ -982,7 +981,7 @@ func TestNotConfigured_DoesNoBackgroundWork(t *testing.T) {
 	svc.NotifyShowStatusChange("t", 1, "a", "pending")
 	svc.NotifyShowApproved(approvedShow(3, "Band"))
 	svc.NotifyShowRejected(approvedShow(4, "Band"), "r")
-	svc.NotifyShowReport(&communitym.ShowReport{Details: &details})
+	svc.NotifyShowReport(contracts.ShowReportNotice{Details: &details})
 	svc.NotifyNewVenue(1, "V", "C", "S", nil)
 	svc.NotifyNewRadioShows("WFMU", []string{"A"})
 

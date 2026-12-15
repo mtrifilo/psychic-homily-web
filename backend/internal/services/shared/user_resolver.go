@@ -23,9 +23,9 @@ import (
 // AnonymousUserName is the terminal label ResolveUserName returns when a user
 // has no username, name, or email to resolve (and for nil / ID-0 users).
 //
-// Exported so surfaces that layer their own channel-specific empty-state copy
-// (e.g. a Discord embed's "Not provided") can detect "the chain bottomed out"
-// without re-deriving the chain or hardcoding the sentinel string.
+// Exported so a surface that layers its own empty-state copy can detect "the
+// chain bottomed out" without re-deriving the chain or hardcoding the sentinel
+// string.
 const AnonymousUserName = "Anonymous"
 
 // ResolveUserName returns the display name for a user. Never empty.

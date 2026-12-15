@@ -3,6 +3,7 @@ package notification
 import (
 	"encoding/json"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"psychic-homily-backend/internal/config"
+	authm "psychic-homily-backend/internal/models/auth"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	communitym "psychic-homily-backend/internal/models/community"
 	"psychic-homily-backend/internal/services/contracts"
@@ -268,9 +270,27 @@ func TestNotifyNewUser_NotConfigured(t *testing.T) {
 	assertNoPayload(t, svc)
 }
 
-// Every notice kind's field names, in order. None names or contacts a person;
-// a field added here changes what reaches Discord, which privacy section 4.6
-// describes.
+// accountMarker is in every name and address of the accounts the notice
+// fixtures carry, so a notice body that quotes any of them is caught.
+const accountMarker = "zyxmarker"
+
+func markedAccount(role string) *authm.User {
+	email := accountMarker + "-" + role + "@example.com"
+	first, last, username := accountMarker+"First", accountMarker+"Last", accountMarker+role
+	return &authm.User{ID: 501, Email: &email, FirstName: &first, LastName: &last, Username: &username}
+}
+
+// creditedShow is show with its submitter's public credit filled in.
+func creditedShow(show *contracts.ShowResponse) *contracts.ShowResponse {
+	id := uint(501)
+	name, username := accountMarker+"First "+accountMarker+"Last", accountMarker+"submitter"
+	show.SubmittedBy, show.SubmittedByName, show.SubmittedByUsername = &id, &name, &username
+	return show
+}
+
+// Every notice kind's field names, in order, and a whole request body that
+// carries no name or address of an account its arguments relate to. Privacy
+// section 4.6 describes what these notices contain.
 func TestNoticeFieldNames(t *testing.T) {
 	details := "Doors moved to 9"
 	address := "123 Main St"
@@ -284,15 +304,15 @@ func TestNoticeFieldNames(t *testing.T) {
 			svc.NotifyNewUser(1)
 		}, []string{"User ID"}},
 		{"new show posted alone", func(svc *DiscordService, clk *fakeClock) {
-			svc.NotifyNewShow(approvedShow(1, "Band"))
+			svc.NotifyNewShow(creditedShow(approvedShow(1, "Band")))
 			clk.Advance(showBurstQuietWindow)
 		}, []string{"Show ID", "Status", "Venue(s)", "Artist(s)"}},
 		{"new pending show", func(svc *DiscordService, _ *fakeClock) {
-			svc.NotifyNewShow(pendingShow(2))
+			svc.NotifyNewShow(creditedShow(pendingShow(2)))
 		}, []string{"Show ID", "Status", "Venue(s)", "Artist(s)", "Actions"}},
 		{"burst summary", func(svc *DiscordService, clk *fakeClock) {
-			svc.NotifyNewShow(approvedShow(3, "Band"))
-			svc.NotifyNewShow(approvedShow(4, "Band"))
+			svc.NotifyNewShow(creditedShow(approvedShow(3, "Band")))
+			svc.NotifyNewShow(creditedShow(approvedShow(4, "Band")))
 			clk.Advance(showBurstQuietWindow)
 		}, nil},
 		{"show status change to pending", func(svc *DiscordService, _ *fakeClock) {
@@ -302,10 +322,10 @@ func TestNoticeFieldNames(t *testing.T) {
 			svc.NotifyShowStatusChange("Show 5", 5, "pending", "private")
 		}, []string{"Show ID"}},
 		{"show approved", func(svc *DiscordService, _ *fakeClock) {
-			svc.NotifyShowApproved(approvedShow(6, "Band"))
+			svc.NotifyShowApproved(creditedShow(approvedShow(6, "Band")))
 		}, []string{"Show ID", "Event Date", "Venue(s)", "Actions"}},
 		{"show rejected", func(svc *DiscordService, _ *fakeClock) {
-			svc.NotifyShowRejected(approvedShow(7, "Band"), "Duplicate")
+			svc.NotifyShowRejected(creditedShow(approvedShow(7, "Band")), "Duplicate")
 		}, []string{"Show ID", "Event Date", "Venue(s)", "Actions"}},
 		{"show report with details", func(svc *DiscordService, _ *fakeClock) {
 			svc.NotifyShowReport(inaccurateReport(&details))
@@ -329,13 +349,17 @@ func TestNoticeFieldNames(t *testing.T) {
 
 			tc.send(svc, clk)
 
-			payload := parseWebhookPayload(t, waitForPayload(t, payloads))
+			raw := waitForPayload(t, payloads)
+			payload := parseWebhookPayload(t, raw)
 			require.Len(t, payload.Embeds, 1)
 			var names []string
 			for _, f := range payload.Embeds[0].Fields {
 				names = append(names, f.Name)
 			}
 			assert.Equal(t, tc.want, names)
+			body := strings.ToLower(string(raw))
+			assert.NotContains(t, body, accountMarker)
+			assert.NotContains(t, body, "@example.com")
 		})
 	}
 }
@@ -525,8 +549,10 @@ func TestNotifyShowStatusChange_NonPendingNoActions(t *testing.T) {
 	}
 }
 
-// inaccurateReport is an "inaccurate" report of show 99, "Reported Show".
-func inaccurateReport(details *string) *communitym.ShowReport {
+// inaccurateReport is the notice for an "inaccurate" report of show 99,
+// "Reported Show", built from a report row whose reporter and reviewer are
+// marked accounts.
+func inaccurateReport(details *string) contracts.ShowReportNotice {
 	report := &communitym.ShowReport{
 		ReportType: communitym.ShowReportTypeInaccurate,
 		Details:    details,
@@ -534,9 +560,11 @@ func inaccurateReport(details *string) *communitym.ShowReport {
 			Title:     "Reported Show",
 			EventDate: time.Date(2026, 10, 1, 20, 0, 0, 0, time.UTC),
 		},
+		Reporter: markedAccount("reporter"),
+		Reviewer: markedAccount("reviewer"),
 	}
 	report.Show.ID = 99
-	return report
+	return contracts.NewShowReportNotice(report)
 }
 
 func TestNotifyShowReport_Success(t *testing.T) {
@@ -566,40 +594,24 @@ func TestNotifyShowReport_Success(t *testing.T) {
 func TestNotifyShowReport_NotConfigured(t *testing.T) {
 	svc := &DiscordService{enabled: false}
 
-	svc.NotifyShowReport(&communitym.ShowReport{})
-	assertNoPayload(t, svc)
-}
-
-func TestNotifyShowReport_NilReport(t *testing.T) {
-	svc, _, _ := setupDiscordTest(t)
-
-	svc.NotifyShowReport(nil)
+	svc.NotifyShowReport(contracts.ShowReportNotice{})
 	assertNoPayload(t, svc)
 }
 
 func TestNotifyShowReport_LongDetails(t *testing.T) {
 	svc, payloads, _ := setupDiscordTest(t)
-	longDetails := ""
-	for i := 0; i < 250; i++ {
-		longDetails += "x"
-	}
-	report := &communitym.ShowReport{
+	longDetails := strings.Repeat("x", 250)
+
+	svc.NotifyShowReport(contracts.ShowReportNotice{
 		ReportType: communitym.ShowReportTypeCancelled,
 		Details:    &longDetails,
-		Show:       catalogm.Show{Title: "Test"},
-	}
-	report.Show.ID = 1
-
-	svc.NotifyShowReport(report)
+		ShowID:     1,
+		ShowTitle:  "Test",
+	})
 
 	raw := waitForPayload(t, payloads)
 	payload := parseWebhookPayload(t, raw)
-	for _, f := range payload.Embeds[0].Fields {
-		if f.Name == "Details" {
-			assert.Len(t, f.Value, 200) // 197 chars + "..."
-			assert.True(t, f.Value[len(f.Value)-3:] == "...")
-		}
-	}
+	assert.Equal(t, strings.Repeat("x", 197)+"...", fieldValue(payload.Embeds[0], "Details"))
 }
 
 func TestNotifyNewVenue_Success(t *testing.T) {

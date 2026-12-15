@@ -24,7 +24,7 @@ describe('PrivacyPolicyPage (app/privacy)', () => {
     ).toBeInTheDocument()
   })
 
-  it('dates its last change apart from its effective date', () => {
+  it('shows the Last Updated date of this revision beside the effective date', () => {
     render(<PrivacyPolicyPage />)
     expect(
       screen.getByText(
