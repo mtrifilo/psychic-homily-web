@@ -115,7 +115,9 @@ export function VenueMiniAtlasPane({
       style={{ width: MINI_ATLAS_WIDTH_PX }}
     >
       <div
-        className="relative overflow-hidden rounded-md border border-border bg-muted/20"
+        // `isolate` keeps the map's z-indexes (its gesture overlay, the
+        // credit above it) inside this box.
+        className="relative isolate overflow-hidden rounded-md border border-border bg-muted/20"
         style={{ height: MINI_ATLAS_HEIGHT_PX }}
       >
         {mapFailedThisPage ? (

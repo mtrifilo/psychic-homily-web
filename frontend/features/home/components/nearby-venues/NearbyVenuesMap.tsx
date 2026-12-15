@@ -11,6 +11,7 @@ import {
   type RoomsMapSetup,
 } from '@/features/scenes/components/RoomsMapCanvas'
 import { MiniAtlasSkeleton } from '@/features/venues/components/MiniAtlasSkeleton'
+import { cn } from '@/lib/utils'
 import {
   OPENING_MAX_ZOOM,
   markTitle,
@@ -53,8 +54,25 @@ const ZOOM_COLUMN_PX = 44
  */
 const CARD_TOP_CLEAR_PX = 84
 
-/** The tooltip's gap above the hovered (so grown) mark it names. */
+/** The tooltip's gap from the hovered (so grown) mark it names. */
 const TOOLTIP_GAP_PX = 6
+
+/**
+ * How close to a side of the map a mark may be before its tooltip stops
+ * centring on it and aligns to that side instead (about half the widest
+ * room name), and how close to the top before it shows below the mark: the
+ * pane clips anything past its edges.
+ */
+const TOOLTIP_SIDE_CLEAR_PX = 110
+const TOOLTIP_TOP_CLEAR_PX = 48
+
+type TooltipPlacement = { align: 'start' | 'center' | 'end'; below: boolean }
+
+/** Where a tooltip sits around a mark at `at` in a map `width` wide. */
+function tooltipPlacement(at: RoomsMapAnchor, width: number): TooltipPlacement {
+  const align = at.x < TOOLTIP_SIDE_CLEAR_PX ? 'start' : at.x > width - TOOLTIP_SIDE_CLEAR_PX ? 'end' : 'center'
+  return { align, below: at.y < TOOLTIP_TOP_CLEAR_PX }
+}
 
 /**
  * The height of the map's bottom-left control corner (the OpenStreetMap
@@ -154,7 +172,11 @@ export default function NearbyVenuesMap({
 
   // Where the pointer's mark is drawn: set only by the map's own hover, so a
   // hover from the list lights the mark without a tooltip.
-  const [anchor, setAnchor] = useState<{ id: number; at: RoomsMapAnchor } | null>(null)
+  const [anchor, setAnchor] = useState<{
+    id: number
+    at: RoomsMapAnchor
+    placement: TooltipPlacement
+  } | null>(null)
   const tooltipMark =
     anchor && anchor.id === hoveredMarkId
       ? (marks.find((mark) => mark.id === anchor.id) ?? null)
@@ -205,14 +227,19 @@ export default function NearbyVenuesMap({
   useEffect(() => {
     if (openMarkId === null) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setSelectedId(null)
+      // An Escape another layer already handled (a popover over the map)
+      // closes that layer only.
+      if (event.key === 'Escape' && !event.defaultPrevented) setSelectedId(null)
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [openMarkId])
 
   return (
-    <div ref={rootRef} data-home-venues-map className="absolute inset-0">
+    // `isolate`: the map's own z-indexes (MapLibre's two-finger hint, the
+    // credit above it) order the map, the card and the tooltip, and never
+    // reach the page's top bar, tab bar or popovers.
+    <div ref={rootRef} data-home-venues-map className="absolute inset-0 isolate">
       <RoomsMapCanvas
         key={theme}
         setup={setup}
@@ -220,7 +247,8 @@ export default function NearbyVenuesMap({
         camera={camera}
         hoveredId={hoveredMarkId}
         onHover={(id, at) => {
-          setAnchor(id !== null && at ? { id, at } : null)
+          const width = rootRef.current?.clientWidth ?? 0
+          setAnchor(id !== null && at ? { id, at, placement: tooltipPlacement(at, width) } : null)
           onHoverMark(id)
         }}
         onSelect={setSelectedId}
@@ -232,11 +260,20 @@ export default function NearbyVenuesMap({
         <div
           aria-hidden
           data-testid="nearby-venues-tooltip"
-          className="pointer-events-none absolute z-[4] -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-sm border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-sm"
+          data-placement={`${anchor.placement.align}${anchor.placement.below ? '-below' : ''}`}
+          className={cn(
+            'pointer-events-none absolute z-[4] whitespace-nowrap rounded-sm border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-sm',
+            anchor.placement.align === 'center' && '-translate-x-1/2',
+            anchor.placement.align === 'end' && '-translate-x-full',
+            !anchor.placement.below && '-translate-y-full',
+          )}
           style={{
-            left: anchor.at.x,
-            top:
-              anchor.at.y - markRadiusPx(tooltipMark) * DOT_HOVER_RADIUS_SCALE - TOOLTIP_GAP_PX,
+            // Aligned to a side, the tooltip starts or ends a little past the
+            // mark, inward.
+            left: anchor.at.x + (anchor.placement.align === 'start' ? -12 : anchor.placement.align === 'end' ? 12 : 0),
+            top: anchor.placement.below
+              ? anchor.at.y + markRadiusPx(tooltipMark) * DOT_HOVER_RADIUS_SCALE + TOOLTIP_GAP_PX
+              : anchor.at.y - markRadiusPx(tooltipMark) * DOT_HOVER_RADIUS_SCALE - TOOLTIP_GAP_PX,
           }}
         >
           {markTitle(tooltipMark)}

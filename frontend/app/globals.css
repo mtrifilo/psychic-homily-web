@@ -523,15 +523,11 @@
   max-width: 100%;
 }
 
-/* A rooms map is its own stacking context, so the z-indexes inside it
- * (MapLibre's 99999 cooperative-gesture overlay, the credit's 100000 below)
- * order the map's own layers and never reach the page's top bar, tab bar or
- * popovers, which nothing else between the map and the root would contain.
- * Inside it, the required OpenStreetMap credit stays readable above the
- * overlay that dims the rest of the map. */
-.ph-mini-atlas.maplibregl-map {
-  isolation: isolate;
-}
+/* The required OpenStreetMap credit stays readable above MapLibre's
+ * cooperative-gesture overlay (z-index 99999), which dims the rest of a rooms
+ * map. These z-indexes must not reach the page's top bar, tab bar or
+ * popovers: each rooms map's box is its own stacking context (`isolate` on
+ * the /venues pane box and the home map's root). */
 .ph-mini-atlas.maplibregl-map .maplibregl-ctrl-bottom-left {
   z-index: 100000;
 }

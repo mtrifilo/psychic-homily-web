@@ -281,19 +281,26 @@ export function RoomsMapCanvas({
       const id = feature?.id
       if (typeof id !== 'number' || id === reported) return
       reported = id
+      // Set here as well as on enter: after a camera move ends a hover, the
+      // layer's mouseenter does not fire again for a room still under the
+      // pointer, but this does.
+      instance.getCanvas().style.cursor = 'pointer'
       const anchor =
         feature?.geometry?.type === 'Point'
           ? instance.project(feature.geometry.coordinates as [number, number])
           : null
       onHoverRef.current(id, anchor ? { x: anchor.x, y: anchor.y } : null)
     }
-    // Clears only a hover this map reported, so a pointer leaving a room it
+    // Ends only a hover this map reported, so a pointer leaving a room it
     // never reported (a coarse pointer's) leaves the caller's hover alone.
-    const handleLeave = () => {
-      instance.getCanvas().style.cursor = ''
+    const endReportedHover = () => {
       if (reported === null) return
       reported = null
       onHoverRef.current(null, null)
+    }
+    const handleLeave = () => {
+      instance.getCanvas().style.cursor = ''
+      endReportedHover()
     }
     clearPointerHoverRef.current = handleLeave
     // A map-wide click resolved through circleMarkAt rather than a layer
@@ -315,7 +322,7 @@ export function RoomsMapCanvas({
     // from where it was reported, and MapLibre sends no mousemove during a
     // drag; the hover ends, and the next mousemove over a room reports it
     // again at its new place.
-    instance.on('movestart', handleLeave)
+    instance.on('movestart', endReportedHover)
     instance.on('click', handleClick)
     instance.on('load', () => {
       setMap(instance)
@@ -323,6 +330,9 @@ export function RoomsMapCanvas({
 
     return () => {
       health.stop()
+      // A hover this map reported does not outlive it (a remount builds a map
+      // that reported nothing).
+      endReportedHover()
       clearPointerHoverRef.current = null
       // The applied hover belongs to THIS map instance; a new one starts with
       // no feature-state, so a carried id would describe a map that never had

@@ -136,6 +136,32 @@ describe('NearbyVenuesMap', () => {
     expect(map.setFeatureState).toHaveBeenLastCalledWith({ source: 'rooms', id: -2 }, { hover: true })
   })
 
+  it('keeps the tooltip inside the map near its edges', () => {
+    const onHoverMark = vi.fn()
+    const { rerender } = renderMap(onHoverMark)
+    const map = onlyStubMap()
+    loadStubMap(map)
+    const root = screen.getByTestId('nearby-venues-canvas').parentElement as HTMLElement
+    Object.defineProperty(root, 'clientWidth', { value: 358, configurable: true })
+    const hoverAt = (x: number, y: number) => {
+      act(() => map.fire(`mouseleave:${MARKS_LAYER_ID}`))
+      act(() =>
+        map.fire(`mousemove:${MARKS_LAYER_ID}`, {
+          features: [{ id: 1, geometry: { type: 'Point', coordinates: [x, y] } }],
+        }),
+      )
+      rerender(
+        <NearbyVenuesMap marks={MARKS} openingBounds={BOUNDS} hoveredMarkId={1} onHoverMark={onHoverMark} />,
+      )
+      return screen.getByTestId('nearby-venues-tooltip').dataset.placement
+    }
+
+    expect(hoverAt(180, 150)).toBe('center')
+    expect(hoverAt(20, 150)).toBe('start')
+    expect(hoverAt(340, 150)).toBe('end')
+    expect(hoverAt(180, 20)).toBe('center-below')
+  })
+
   describe('with sizes measured', () => {
     // The test setup's ResizeObserver never reports; this one reports when
     // told, for the nodes it was given.
@@ -204,6 +230,15 @@ describe('NearbyVenuesMap', () => {
       loadStubMap(map)
       map.rendered[MARKS_LAYER_ID] = [renderedCircle({ x: 100, y: 250, id: 7 })]
       act(() => map.fire('click', { point: { x: 100, y: 250 } }))
+      expect(screen.getByTestId('nearby-venues-card')).toBeInTheDocument()
+
+      // An Escape another layer (a popover over the map) already handled
+      // closes that layer only.
+      act(() => {
+        const handled = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+        handled.preventDefault()
+        document.body.dispatchEvent(handled)
+      })
       expect(screen.getByTestId('nearby-venues-card')).toBeInTheDocument()
 
       act(() => {
