@@ -12260,7 +12260,7 @@ export interface components {
              * @description Section id
              * @enum {string}
              */
-            id: "saved_shows" | "nearby_shows" | "community_stats" | "city_graph" | "radio_shows" | "library_updates";
+            id: "saved_shows" | "nearby_shows" | "community_stats" | "city_graph" | "radio_shows" | "library_updates" | "nearby_venues";
             /** @description Whether the section renders */
             visible: boolean;
         };

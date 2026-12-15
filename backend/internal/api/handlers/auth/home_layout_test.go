@@ -4,7 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"strings"
 	"testing"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/humatest"
 
 	"psychic-homily-backend/internal/api/handlers/shared/testhelpers"
 	authm "psychic-homily-backend/internal/models/auth"
@@ -150,4 +155,59 @@ func TestClearHomeLayoutHandler_WriteFailureIs500(t *testing.T) {
 	_, err := h.ClearHomeLayoutHandler(authedPrefsCtx(), &ClearHomeLayoutRequest{})
 
 	testhelpers.AssertHumaErrorWithDetail(t, err, 500, "Failed to reset home layout")
+}
+
+// The schema tags (the id enum and maxItems) are enforced by Huma before the
+// handler runs, so a section the whitelist accepts is only usable if the
+// transport accepts it too. These requests go through a real Huma API.
+func homeLayoutAPI(t *testing.T, mock *testhelpers.MockUserService) humatest.TestAPI {
+	_, api := humatest.New(t)
+	h := userPrefsHandler(mock)
+	huma.Put(api, "/auth/preferences/home-layout", func(_ context.Context, req *SetHomeLayoutRequest) (*HomeLayoutResponse, error) {
+		return h.SetHomeLayoutHandler(authedPrefsCtx(), req)
+	})
+	return api
+}
+
+func TestSetHomeLayoutTransport_AcceptsEveryRenderedSectionIncludingVenues(t *testing.T) {
+	var got *authm.HomeLayout
+	api := homeLayoutAPI(t, &testhelpers.MockUserService{
+		SetHomeLayoutFn: func(_ uint, layout *authm.HomeLayout) (*authm.HomeLayout, error) {
+			got = layout
+			return layout, nil
+		},
+	})
+
+	ids := []string{
+		authm.HomeSectionSavedShows, authm.HomeSectionLibraryUpdates,
+		authm.HomeSectionNearbyShows, authm.HomeSectionNearbyVenues,
+		authm.HomeSectionRadioShows, authm.HomeSectionCityGraph,
+		authm.HomeSectionCommunityStats,
+	}
+	sections := make([]map[string]any, 0, len(ids))
+	for _, id := range ids {
+		sections = append(sections, map[string]any{"id": id, "visible": id != authm.HomeSectionNearbyVenues})
+	}
+	resp := api.Put("/auth/preferences/home-layout", map[string]any{"version": 1, "sections": sections})
+
+	if resp.Code != http.StatusOK {
+		t.Fatalf("expected 200 for a document placing all %d sections, got %d: %s", len(ids), resp.Code, resp.Body.String())
+	}
+	if got == nil || len(got.Sections) != len(ids) || got.Sections[3].ID != authm.HomeSectionNearbyVenues || got.Sections[3].Visible {
+		t.Errorf("handler should receive the hidden venues section in its slot, got %+v", got)
+	}
+}
+
+func TestSetHomeLayoutTransport_RejectsAnUnknownSection(t *testing.T) {
+	api := homeLayoutAPI(t, &testhelpers.MockUserService{})
+	resp := api.Put("/auth/preferences/home-layout", map[string]any{
+		"version":  1,
+		"sections": []map[string]any{{"id": "nearby_venue", "visible": true}},
+	})
+	if resp.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 for an id outside the enum, got %d", resp.Code)
+	}
+	if !strings.Contains(resp.Body.String(), "nearby_venues") {
+		t.Errorf("the rejection should list the accepted ids, got %s", resp.Body.String())
+	}
 }

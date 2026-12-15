@@ -71,6 +71,37 @@ func TestHomeLayoutValidate_AcceptsANilSectionList(t *testing.T) {
 	}
 }
 
+// Every known section placed at once is the largest document a client can
+// send, and the schema's maxItems has to admit it.
+func TestHomeLayoutValidate_AcceptsEveryKnownSection(t *testing.T) {
+	all := make([]HomeLayoutSection, 0, len(knownHomeSections))
+	for _, id := range knownHomeSections {
+		all = append(all, HomeLayoutSection{ID: id, Visible: true})
+	}
+	layout := &HomeLayout{Version: HomeLayoutVersion, Sections: all}
+	if err := layout.Validate(); err != nil {
+		t.Fatalf("a document placing every known section should validate, got %v", err)
+	}
+}
+
+// The venues map section is a stored id: a document that places or hides it
+// is accepted.
+func TestHomeLayoutValidate_AcceptsTheNearbyVenuesSection(t *testing.T) {
+	layout := &HomeLayout{
+		Version: HomeLayoutVersion,
+		Sections: []HomeLayoutSection{
+			{ID: HomeSectionNearbyShows, Visible: true},
+			{ID: HomeSectionNearbyVenues, Visible: false},
+		},
+	}
+	if err := layout.Validate(); err != nil {
+		t.Fatalf("nearby_venues should validate, got %v", err)
+	}
+	if HomeSectionNearbyVenues != "nearby_venues" {
+		t.Errorf("the stored id is a storage contract; got %q", HomeSectionNearbyVenues)
+	}
+}
+
 func TestHomeLayoutValidate_Rejections(t *testing.T) {
 	tooMany := make([]HomeLayoutSection, 0, len(knownHomeSections)+1)
 	for _, id := range knownHomeSections {
