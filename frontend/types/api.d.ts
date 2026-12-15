@@ -3088,6 +3088,24 @@ export interface paths {
         patch: operations["patch-auth-preferences-nameplate"];
         trace?: never;
     };
+    "/auth/preferences/nav-shortcuts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put auth preferences nav shortcuts */
+        put: operations["put-auth-preferences-nav-shortcuts"];
+        post?: never;
+        /** Delete auth preferences nav shortcuts */
+        delete: operations["delete-auth-preferences-nav-shortcuts"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/preferences/scene-digest": {
         parameters: {
             query?: never;
@@ -12991,6 +13009,22 @@ export interface components {
             /** @description Candidate profile/artist URL */
             url: string;
         };
+        NavShortcuts: {
+            /** @description The three destination ids between the fixed Home and Account tabs, in order. Absent or null means the default tabs. */
+            bottom_bar?: string[] | null;
+            /** @description Up to six destination ids for the desktop top bar, in order. An empty list means no links. Absent or null means the default links. */
+            top_bar?: string[] | null;
+            /**
+             * Format: int64
+             * @description Document version; must be 1
+             */
+            version: number;
+        };
+        NavShortcutsResponseBody: {
+            message: string;
+            nav_shortcuts?: components["schemas"]["NavShortcuts"];
+            success: boolean;
+        };
         NewReleaseResponse: {
             /** Format: date-time */
             added_at: string;
@@ -16705,6 +16739,7 @@ export interface components {
             nameplate_motion: boolean;
             /** @description The pause button shows beside the signed-in home nameplate. Defaults to true; read an absent preferences object as true. */
             nameplate_pause_button: boolean;
+            nav_shortcuts: unknown;
             notify_on_collection_digest: boolean;
             notify_on_comment_subscription: boolean;
             notify_on_edit_notifications: boolean;
@@ -23904,6 +23939,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SetNameplatePreferencesResponseBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "put-auth-preferences-nav-shortcuts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NavShortcuts"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NavShortcutsResponseBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-auth-preferences-nav-shortcuts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NavShortcutsResponseBody"];
                 };
             };
             /** @description Error */

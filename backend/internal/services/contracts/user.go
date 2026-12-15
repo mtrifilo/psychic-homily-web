@@ -409,6 +409,12 @@ type UserServiceInterface interface {
 	// authm.ErrInvalidHomeLayout.
 	SetHomeLayout(userID uint, layout *authm.HomeLayout) (*authm.HomeLayout, error)
 	ClearHomeLayout(userID uint) error
+	// The person's chosen bottom bar tabs and top bar links. SetNavShortcuts
+	// REPLACES the stored document and returns it; ClearNavShortcuts resets to
+	// NULL, which is both bars at their shipped defaults. A rejection from
+	// SetNavShortcuts wraps authm.ErrInvalidNavShortcuts.
+	SetNavShortcuts(userID uint, shortcuts *authm.NavShortcuts) (*authm.NavShortcuts, error)
+	ClearNavShortcuts(userID uint) error
 	// DismissFirstSaveHint stamps the one-time first-save hint as done (it is
 	// called when the hint is first shown, and when it is closed) and returns
 	// the stored time. A repeat call keeps the first time.

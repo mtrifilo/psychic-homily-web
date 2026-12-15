@@ -149,6 +149,12 @@ type UserPreferences struct {
 	// rules live in home_layout.go.
 	HomeLayout *json.RawMessage `json:"home_layout" gorm:"column:home_layout;type:jsonb"`
 
+	// NavShortcuts is the person's chosen bottom bar tabs and top bar links.
+	// NULL means both bars are at their shipped defaults. Held raw for the
+	// same reason as HomeLayout; the typed shape and its rules live in
+	// nav_shortcuts.go.
+	NavShortcuts *json.RawMessage `json:"nav_shortcuts" gorm:"column:nav_shortcuts;type:jsonb"`
+
 	// FirstSaveHintDismissedAt is set when the one-time hint that follows the
 	// viewer's first saved show is first shown; closing the hint writes it
 	// again. NULL means never shown, the only state in which the hint may

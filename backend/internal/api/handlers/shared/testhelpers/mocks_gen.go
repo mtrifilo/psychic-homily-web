@@ -4344,6 +4344,8 @@ type MockUserService struct {
 	SetChartDefaultsFn                    func(uint, *authm.ChartDefaults) error
 	SetHomeLayoutFn                       func(uint, *authm.HomeLayout) (*authm.HomeLayout, error)
 	ClearHomeLayoutFn                     func(uint) error
+	SetNavShortcutsFn                     func(uint, *authm.NavShortcuts) (*authm.NavShortcuts, error)
+	ClearNavShortcutsFn                   func(uint) error
 	DismissFirstSaveHintFn                func(uint) (time.Time, error)
 	SetNameplatePreferencesFn             func(uint, authm.NameplatePreferencesUpdate) (authm.NameplatePreferences, error)
 	SetShowRemindersFn                    func(uint, bool) error
@@ -4586,6 +4588,18 @@ func (m *MockUserService) SetHomeLayout(userID uint, layout *authm.HomeLayout) (
 func (m *MockUserService) ClearHomeLayout(userID uint) error {
 	if m.ClearHomeLayoutFn != nil {
 		return m.ClearHomeLayoutFn(userID)
+	}
+	return nil
+}
+func (m *MockUserService) SetNavShortcuts(userID uint, shortcuts *authm.NavShortcuts) (*authm.NavShortcuts, error) {
+	if m.SetNavShortcutsFn != nil {
+		return m.SetNavShortcutsFn(userID, shortcuts)
+	}
+	return nil, nil
+}
+func (m *MockUserService) ClearNavShortcuts(userID uint) error {
+	if m.ClearNavShortcutsFn != nil {
+		return m.ClearNavShortcutsFn(userID)
 	}
 	return nil
 }
