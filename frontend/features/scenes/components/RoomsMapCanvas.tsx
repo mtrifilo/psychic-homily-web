@@ -40,7 +40,9 @@ export interface RoomsMapCamera {
 /**
  * What the map is built from. Fixed for the canvas's lifetime: the canvas
  * keeps the setup it mounted with, so a caller that needs a different one
- * remounts the canvas (a React `key`).
+ * remounts the canvas (a React `key`). Pass a referentially stable object (a
+ * module constant, or a `useMemo` keyed like the remount key): a new object
+ * reads as a changed setup.
  */
 export interface RoomsMapSetup {
   /**
@@ -134,7 +136,7 @@ export function RoomsMapCanvas({
   useEffect(() => {
     if (process.env.NODE_ENV !== 'production' && setupProp !== setup) {
       console.error(
-        'RoomsMapCanvas: setup changed after mount and was ignored; remount the canvas with a React key to apply it (or reload after editing it).',
+        'RoomsMapCanvas: setup changed after mount and was ignored; remount the canvas with a React key to apply it, keep the object stable if nothing in it changed, or reload after editing it.',
       )
     }
   }, [setupProp, setup])
