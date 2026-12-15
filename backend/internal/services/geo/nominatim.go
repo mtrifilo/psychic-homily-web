@@ -87,8 +87,13 @@ type AddressResult struct {
 // one implementation. ok=false with a nil error is a MISS (the address simply
 // doesn't resolve); a non-nil error is a transport/service failure that a later
 // retry (e.g. the backfill CLI) may succeed on.
+//
+// GeocodeAddress takes the first row as the answer. GeocodeAddressVerified is
+// the looser fallback for an address that missed: it takes a row only when the
+// row is verifiably the queried address in the queried city and state.
 type AddressGeocoder interface {
 	GeocodeAddress(ctx context.Context, q AddressQuery) (AddressResult, bool, error)
+	GeocodeAddressVerified(ctx context.Context, q AddressQuery, form LookupForm) (AddressResult, bool, error)
 }
 
 const (
@@ -192,21 +197,10 @@ func (c *NominatimClient) GeocodeAddress(ctx context.Context, q AddressQuery) (A
 		return AddressResult{}, false, nil
 	}
 
-	params := url.Values{}
+	params := structuredParams(q)
 	params.Set("format", "jsonv2")
 	params.Set("limit", "1")
 	params.Set("addressdetails", "0")
-	params.Set("street", street)
-	for name, val := range map[string]string{
-		"city":       q.City,
-		"state":      q.State,
-		"postalcode": q.Zipcode,
-		"country":    q.Country,
-	} {
-		if v := strings.TrimSpace(val); v != "" {
-			params.Set(name, v)
-		}
-	}
 	endpoint := c.baseURL + "/search?" + params.Encode()
 
 	var res AddressResult
@@ -220,6 +214,24 @@ func (c *NominatimClient) GeocodeAddress(ctx context.Context, q AddressQuery) (A
 		return AddressResult{}, false, err
 	}
 	return res, ok, nil
+}
+
+// structuredParams holds q's non-empty street, city, state, postcode and
+// country as Nominatim's structured-search fields.
+func structuredParams(q AddressQuery) url.Values {
+	params := url.Values{}
+	for name, val := range map[string]string{
+		"street":     q.Street,
+		"city":       q.City,
+		"state":      q.State,
+		"postalcode": q.Zipcode,
+		"country":    q.Country,
+	} {
+		if v := strings.TrimSpace(val); v != "" {
+			params.Set(name, v)
+		}
+	}
+	return params
 }
 
 // withRetries runs attempt up to nominatimMaxAttempts times, retrying only the

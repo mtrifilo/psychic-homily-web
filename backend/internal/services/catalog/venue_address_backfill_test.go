@@ -453,7 +453,7 @@ func (suite *VenueServiceIntegrationTestSuite) TestAddressBackfill_ApplyStoresTh
 	suite.Equal(2, result.Written)
 	m := suite.loadVenue(missV.ID)
 	suite.Equal("1 Miss St", *m.Address)
-	suite.Equal("1 Miss St, Chicago, IL", *m.GeocodedAddress, "a clean miss stores the miss memo for the new address")
+	suite.Equal(streetGeocodeMissMemo("1 Miss St, Chicago, IL"), *m.GeocodedAddress, "a clean miss stores the miss memo for the new address")
 	suite.Nil(m.StreetLatitude)
 	n := suite.loadVenue(noneV.ID)
 	suite.Equal("3 None St", *n.Address)

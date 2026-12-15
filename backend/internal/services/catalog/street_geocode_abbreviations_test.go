@@ -18,6 +18,11 @@ type recordingGeocoder struct {
 	hits  map[string]geo.AddressResult
 	asked []string
 	err   error
+
+	// verifiedHits answers GeocodeAddressVerified, keyed by verifiedAsk;
+	// verified records those lookups in order.
+	verifiedHits map[string]geo.AddressResult
+	verified     []string
 }
 
 func (g *recordingGeocoder) GeocodeAddress(_ context.Context, q geo.AddressQuery) (geo.AddressResult, bool, error) {
@@ -29,6 +34,26 @@ func (g *recordingGeocoder) GeocodeAddress(_ context.Context, q geo.AddressQuery
 		return res, true, nil
 	}
 	return geo.AddressResult{}, false, nil
+}
+
+func (g *recordingGeocoder) GeocodeAddressVerified(_ context.Context, q geo.AddressQuery, form geo.LookupForm) (geo.AddressResult, bool, error) {
+	ask := verifiedAsk(form, q.Street)
+	g.verified = append(g.verified, ask)
+	if g.err != nil {
+		return geo.AddressResult{}, false, g.err
+	}
+	if res, ok := g.verifiedHits[ask]; ok {
+		return res, true, nil
+	}
+	return geo.AddressResult{}, false, nil
+}
+
+// verifiedAsk names one verified lookup: its form and street.
+func verifiedAsk(form geo.LookupForm, street string) string {
+	if form == geo.LookupFreeText {
+		return "free text: " + street
+	}
+	return "structured: " + street
 }
 
 const (
@@ -106,7 +131,7 @@ func TestExpandedFormHitsCostsTwoRequests(t *testing.T) {
 		expandedMLK: {Latitude: 33.75, Longitude: -84.39, Precision: "rooftop"},
 	}}
 
-	res, ok, err := geocodeExpandingAbbreviations(context.Background(), g, mlkQuery(), rawMLK)
+	res, ok, err := geocodeStreetAddress(context.Background(), g, mlkQuery(), rawMLK)
 
 	if err != nil || !ok {
 		t.Fatalf("expected a hit: ok=%v err=%v", ok, err)
@@ -133,7 +158,7 @@ func TestRawFormWinsWhenBothResolve(t *testing.T) {
 		expandedMLK: {Latitude: 33.80, Longitude: -84.50, Precision: "interpolated"},
 	}}
 
-	res, ok, err := geocodeExpandingAbbreviations(context.Background(), g, mlkQuery(), rawMLK)
+	res, ok, err := geocodeStreetAddress(context.Background(), g, mlkQuery(), rawMLK)
 
 	if err != nil || !ok {
 		t.Fatalf("expected a hit: ok=%v err=%v", ok, err)
@@ -155,7 +180,7 @@ func TestStoredAddressHitCostsOneRequest(t *testing.T) {
 		rawMLK: {Latitude: 33.75, Longitude: -84.39, Precision: "rooftop"},
 	}}
 
-	_, ok, err := geocodeExpandingAbbreviations(context.Background(), g, mlkQuery(), rawMLK)
+	_, ok, err := geocodeStreetAddress(context.Background(), g, mlkQuery(), rawMLK)
 
 	if err != nil || !ok {
 		t.Fatalf("expected the stored address to hit: ok=%v err=%v", ok, err)
@@ -165,35 +190,44 @@ func TestStoredAddressHitCostsOneRequest(t *testing.T) {
 	}
 }
 
-// TestNoSecondRequestWhenNothingWasExpanded: the overwhelming majority of
-// addresses contain no abbreviation at all, so the expanded and raw forms are
-// identical. Retrying an identical query would be a pure waste of the budget.
-func TestNoSecondRequestWhenNothingWasExpanded(t *testing.T) {
+// TestIdenticalFormsAreNotResent: the overwhelming majority of addresses
+// contain nothing to expand or normalise, so every structured form is the
+// stored one. Resending an identical query would be a pure waste of the
+// budget; a miss costs the stored form and the free-text search only.
+func TestIdenticalFormsAreNotResent(t *testing.T) {
 	q := geo.AddressQuery{Street: "1234 Elm Street", City: "Austin", State: "TX"}
 	g := &recordingGeocoder{}
 
-	_, ok, _ := geocodeExpandingAbbreviations(context.Background(), g, q, "1234 Elm Street")
+	_, ok, _ := geocodeStreetAddress(context.Background(), g, q, "1234 Elm Street")
 
 	if ok {
 		t.Fatal("precondition: this address should miss")
 	}
 	if len(g.asked) != 1 {
-		t.Fatalf("an unexpanded address must never cost two requests, got %d: %v", len(g.asked), g.asked)
+		t.Fatalf("an unexpanded address must never resend the structured form, got %d: %v", len(g.asked), g.asked)
+	}
+	if len(g.verified) != 1 || g.verified[0] != "free text: 1234 Elm Street" {
+		t.Fatalf("want only the free-text fallback, got %v", g.verified)
 	}
 }
 
-// TestUnresolvableAddressStopsAfterBothForms bounds the failure path: two
-// requests, then the caller memoizes the miss so it is not retried.
-func TestUnresolvableAddressStopsAfterBothForms(t *testing.T) {
+// TestUnresolvableAddressTriesEachFormOnce bounds the failure path: each
+// distinct form once, then the caller memoizes the miss so it is not retried.
+func TestUnresolvableAddressTriesEachFormOnce(t *testing.T) {
 	g := &recordingGeocoder{}
 
-	_, ok, err := geocodeExpandingAbbreviations(context.Background(), g, mlkQuery(), rawMLK)
+	_, ok, err := geocodeStreetAddress(context.Background(), g, mlkQuery(), rawMLK)
 
 	if ok || err != nil {
 		t.Fatalf("expected a clean miss: ok=%v err=%v", ok, err)
 	}
 	if len(g.asked) != 2 {
-		t.Fatalf("a genuine miss costs at most two requests, got %d: %v", len(g.asked), g.asked)
+		t.Fatalf("want the stored and expanded forms, got %d: %v", len(g.asked), g.asked)
+	}
+	// The expanded street needs no normalising, so the structured verified
+	// rung would resend it and is skipped.
+	if len(g.verified) != 1 || g.verified[0] != "free text: "+expandedMLK {
+		t.Fatalf("want only the free-text fallback, got %v", g.verified)
 	}
 }
 
@@ -203,8 +237,9 @@ func TestUnresolvableAddressStopsAfterBothForms(t *testing.T) {
 // With the stored address tried first, the EXPANDED lookup is the one that
 // actually fixes the venue. If the budget guard skipped it and returned the clean
 // miss, the caller would memoize that miss under the expanded key — and
-// streetGeocodeAttempted would then make the sweep skip the venue PERMANENTLY,
-// with no error and no alert. An incomplete attempt is not a miss; reporting an
+// streetGeocodeAttempted would then make the sweep skip the venue until the
+// lookup rules next change, with no error and no alert. An incomplete attempt
+// is not a miss; reporting an
 // error keeps the venue retryable, because errors are never memoized.
 func TestDeclinedRetryReportsAnErrorNotAMiss(t *testing.T) {
 	g := &recordingGeocoder{hits: map[string]geo.AddressResult{
@@ -214,7 +249,7 @@ func TestDeclinedRetryReportsAnErrorNotAMiss(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 
-	_, ok, err := geocodeExpandingAbbreviations(ctx, g, mlkQuery(), rawMLK)
+	_, ok, err := geocodeStreetAddress(ctx, g, mlkQuery(), rawMLK)
 
 	if ok {
 		t.Fatal("precondition: only the expanded form hits, so the stored-address attempt must miss")
@@ -238,7 +273,7 @@ func TestFallbackProceedsWithAmpleBudget(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 
-	_, ok, err := geocodeExpandingAbbreviations(ctx, g, mlkQuery(), rawMLK)
+	_, ok, err := geocodeStreetAddress(ctx, g, mlkQuery(), rawMLK)
 
 	if err != nil || !ok {
 		t.Fatalf("with ample budget the expanded retry must run: ok=%v err=%v", ok, err)
@@ -254,12 +289,12 @@ func TestFallbackProceedsWithAmpleBudget(t *testing.T) {
 func TestTransportErrorDoesNotBurnASecondRequest(t *testing.T) {
 	g := &recordingGeocoder{err: errors.New("connection refused")}
 
-	_, _, err := geocodeExpandingAbbreviations(context.Background(), g, mlkQuery(), rawMLK)
+	_, _, err := geocodeStreetAddress(context.Background(), g, mlkQuery(), rawMLK)
 
 	if err == nil {
 		t.Fatal("expected the transport error to propagate")
 	}
-	if len(g.asked) != 1 {
-		t.Fatalf("an error must not trigger the fallback, got %d requests: %v", len(g.asked), g.asked)
+	if len(g.asked) != 1 || len(g.verified) != 0 {
+		t.Fatalf("an error must not trigger a fallback, got %v then %v", g.asked, g.verified)
 	}
 }

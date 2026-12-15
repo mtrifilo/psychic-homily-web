@@ -60,8 +60,9 @@ type Venue struct {
 	// backfill CLI). Distinct from the centroid Latitude/Longitude above, which
 	// stay untouched. GeocodePrecision is rooftop|interpolated|city|name_search.
 	// GeocodedAddress is the exact address key that was last geocoded — set on
-	// a hit AND on a clean miss (miss memo: key present, coords NULL), so
-	// writers skip re-querying an unchanged address. Street coords are served
+	// a hit AND on a clean miss (miss memo: the key prefixed with the lookup
+	// rules version, coords NULL), so writers skip re-querying an unchanged
+	// address until the lookup rules change. Street coords are served
 	// ONLY for verified venues whose stored key still matches the current
 	// address AND whose coords are present (streetGeocodeFresh, see
 	// buildVenueResponse). All four fields are json:"-" like Metro: the gated

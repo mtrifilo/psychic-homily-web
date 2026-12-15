@@ -24,6 +24,9 @@ type stubAddressGeocoder struct {
 	// onCall, when set, runs inside GeocodeAddress — lets a test simulate a
 	// concurrent DB write landing while a lookup is in flight.
 	onCall func()
+	// verifiedCalls counts GeocodeAddressVerified lookups, which answer like
+	// GeocodeAddress; calls counts only GeocodeAddress.
+	verifiedCalls int
 }
 
 func (s *stubAddressGeocoder) GeocodeAddress(_ context.Context, q geo.AddressQuery) (geo.AddressResult, bool, error) {
@@ -32,6 +35,11 @@ func (s *stubAddressGeocoder) GeocodeAddress(_ context.Context, q geo.AddressQue
 	if s.onCall != nil {
 		s.onCall()
 	}
+	return s.result, s.ok, s.err
+}
+
+func (s *stubAddressGeocoder) GeocodeAddressVerified(_ context.Context, _ geo.AddressQuery, _ geo.LookupForm) (geo.AddressResult, bool, error) {
+	s.verifiedCalls++
 	return s.result, s.ok, s.err
 }
 
@@ -215,7 +223,7 @@ func (suite *VenueServiceIntegrationTestSuite) TestUpdateVenue_CleanMissRecordsM
 	suite.Nil(v.StreetLongitude)
 	suite.Nil(v.GeocodePrecision)
 	suite.Require().NotNil(v.GeocodedAddress, "clean miss must record the attempted key")
-	suite.Equal("ask a punk, Phoenix, AZ", *v.GeocodedAddress)
+	suite.Equal(streetGeocodeMissMemo("ask a punk, Phoenix, AZ"), *v.GeocodedAddress)
 
 	// The miss memo is never served…
 	got, err := svc.GetVenue(created.ID)
@@ -360,7 +368,8 @@ func (suite *VenueServiceIntegrationTestSuite) TestBackfill_MissClearsStaleGeoco
 	suite.Nil(v.GeocodePrecision)
 	// Miss memo: the attempted key is recorded so future runs skip it.
 	suite.Require().NotNil(v.GeocodedAddress)
-	suite.Equal("999 Unresolvable Ln, Phoenix, AZ", *v.GeocodedAddress)
+	suite.Equal(streetGeocodeMissMemo("999 Unresolvable Ln, Phoenix, AZ"), *v.GeocodedAddress)
+	suite.Equal(1, stub.verifiedCalls, "the free-text fallback runs before a miss is recorded")
 
 	// A second run must not re-query the recorded miss — this is what lets
 	// --limit runs progress past permanently unresolvable addresses.
@@ -369,6 +378,65 @@ func (suite *VenueServiceIntegrationTestSuite) TestBackfill_MissClearsStaleGeoco
 	suite.Equal(1, report2.Unchanged)
 	suite.Equal(0, report2.Missed)
 	suite.Equal(1, stub.calls, "a recorded miss must not hit the network again")
+	suite.Equal(1, stub.verifiedCalls, "a recorded miss must not hit the network again")
+}
+
+// seedLegacyMissMemo stores the miss memo as written before memos carried the
+// lookup rules version: the bare key with NULL coordinates.
+func (suite *VenueServiceIntegrationTestSuite) seedLegacyMissMemo(name, address string) *catalogm.Venue {
+	seeded := suite.seedVenueRow(name, address)
+	suite.Require().NoError(suite.db.Model(&catalogm.Venue{}).Where("id = ?", seeded.ID).
+		Update("geocoded_address", address+", Phoenix, AZ").Error)
+	return suite.loadVenue(seeded.ID)
+}
+
+// TestBackfill_LegacyMissRetriedOnce: a miss recorded under the old rules is
+// retried by the next run; missing again records a current-rules memo, and the
+// run after that makes no request.
+func (suite *VenueServiceIntegrationTestSuite) TestBackfill_LegacyMissRetriedOnce() {
+	seeded := suite.seedLegacyMissMemo("Legacy Miss", "999 Unresolvable Ln")
+	stub := &stubAddressGeocoder{ok: false}
+
+	report, err := BackfillVenueStreetGeocodes(context.Background(), suite.db, stub, StreetGeocodeOptions{})
+	suite.Require().NoError(err)
+	suite.Equal(1, report.Missed)
+	suite.Equal(0, report.Cleared, "a legacy memo has no coordinates to clear")
+	suite.Equal(1, stub.calls)
+	suite.Equal(1, stub.verifiedCalls)
+	v := suite.loadVenue(seeded.ID)
+	suite.Require().NotNil(v.GeocodedAddress)
+	suite.Equal(streetGeocodeMissMemo("999 Unresolvable Ln, Phoenix, AZ"), *v.GeocodedAddress)
+
+	report2, err := BackfillVenueStreetGeocodes(context.Background(), suite.db, stub, StreetGeocodeOptions{})
+	suite.Require().NoError(err)
+	suite.Equal(1, report2.Unchanged)
+	suite.Equal(1, stub.calls, "a miss under the current rules is not retried")
+	suite.Equal(1, stub.verifiedCalls, "a miss under the current rules is not retried")
+}
+
+// TestBackfill_LegacyMissResolvedByAFallback: the retry stores the hit under
+// the venue's key, so it is served and never retried.
+func (suite *VenueServiceIntegrationTestSuite) TestBackfill_LegacyMissResolvedByAFallback() {
+	seeded := suite.seedLegacyMissMemo("Legacy Hit", "130 N Central Ave, Phoenix, AZ 85004")
+	g := &recordingGeocoder{verifiedHits: map[string]geo.AddressResult{
+		verifiedAsk(geo.LookupStructured, "130 N Central Ave"): {Latitude: 33.448227, Longitude: -112.073069, Precision: geo.PrecisionRooftop},
+	}}
+
+	report, err := BackfillVenueStreetGeocodes(context.Background(), suite.db, g, StreetGeocodeOptions{})
+	suite.Require().NoError(err)
+	suite.Equal(1, report.Set)
+	v := suite.loadVenue(seeded.ID)
+	suite.Require().NotNil(v.StreetLatitude)
+	suite.InDelta(33.448227, *v.StreetLatitude, 1e-6)
+	suite.Require().NotNil(v.GeocodedAddress)
+	suite.Equal("130 N Central Ave, Phoenix, AZ 85004, Phoenix, AZ", *v.GeocodedAddress)
+	suite.Equal("130 N Central Ave, Phoenix, AZ 85004", *v.Address, "the stored address is never rewritten")
+
+	report2, err := BackfillVenueStreetGeocodes(context.Background(), suite.db, g, StreetGeocodeOptions{})
+	suite.Require().NoError(err)
+	suite.Equal(1, report2.Unchanged)
+	suite.Len(g.asked, 1)
+	suite.Len(g.verified, 1)
 }
 
 func (suite *VenueServiceIntegrationTestSuite) TestBackfill_AddressRemovedCleared() {

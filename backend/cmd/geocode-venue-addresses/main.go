@@ -15,9 +15,10 @@
 // printed per-venue results and precision labels are real) — it just writes
 // nothing. Lookups are rate-limited to 1 request/second per the OSM usage
 // policy, so a large first run takes roughly one second per venue that has an
-// un-geocoded address. Venues whose stored geocoded_address already matches
-// their current address are skipped without a network call — hits AND
-// recorded misses — making a clean second run instant. NOMINATIM_BASE_URL
+// un-geocoded address, and up to four seconds for one that misses. Venues
+// already attempted under their current address are skipped without a network
+// call (hits AND misses recorded under the current lookup rules), making a
+// clean second run instant. NOMINATIM_BASE_URL
 // overrides the endpoint (self-hosted instance or a local stub);
 // NOMINATIM_CONTACT sets the User-Agent contact channel.
 //

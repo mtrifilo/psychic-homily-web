@@ -30,11 +30,11 @@ import (
 //     OSM policy's 1 req/s budget. This is what makes the scheduled run safe
 //     alongside live venue writes (the CLI, being a separate process, still
 //     carries its off-hours caveat).
-//   - Cheap steady state: the reconciler skips any venue whose stored
-//     geocoded_address already matches its current address key — hits AND
-//     recorded miss memos — so a tick only spends network budget on venues
-//     whose address changed or was never attempted. Errors stay unrecorded
-//     and retry next tick.
+//   - Cheap steady state: the reconciler skips any venue already attempted
+//     under its current address key (hits AND miss memos recorded under the
+//     current lookup rules), so a tick only spends network budget on venues
+//     whose address changed, was never attempted, or missed under older
+//     rules (each retried once). Errors stay unrecorded and retry next tick.
 //   - Default ON (DISABLE_STREET_GEOCODE_SWEEP=1 to opt out), unlike the
 //     opt-in ENABLE_* enrichment sweeps: those auto-write name-matched
 //     third-party data (homonym/flood risk); this sweep performs the exact
@@ -75,7 +75,8 @@ const (
 	// venue's address key, and the reconciler skips any venue whose stored
 	// key still matches (street_geocode_backfill.go, streetGeocodeAttempted).
 	// Total lifetime requests are therefore bounded by the number of venues
-	// whose address is new or changed — NOT by how many cycles run. Once the
+	// whose address is new or changed, plus one retry per recorded miss each
+	// time streetGeocodeMissRules changes, NOT by how many cycles run. Once the
 	// catalog is converged a cycle is a single indexed scan and zero network
 	// calls, which is what makes extra cycles cheap rather than abusive.
 	defaultStreetGeocodeSweepStartDelay = 15 * time.Minute

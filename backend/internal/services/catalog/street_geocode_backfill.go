@@ -3,7 +3,6 @@ package catalog
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -20,11 +19,12 @@ import (
 // CreateVenue/UpdateVenue); this reconciler is the backstop for everything
 // else — bulk creators (FindOrCreateVenue, data-sync import), contribution
 // edits (which clear the fields on an address change), and venues that
-// predate the feature. A venue whose stored geocoded_address already equals
-// its current address key is skipped without a network call — hits AND
-// recorded misses alike — so a second run over unchanged data makes zero
-// requests and a --limit run always makes forward progress. Only
-// transport/service ERRORS are left unrecorded (retried next run).
+// predate the feature. A venue already attempted under its current address key
+// (streetGeocodeAttempted: a stored hit, or a miss memo recorded under the
+// current lookup rules) is skipped without a network call, so a second run
+// over unchanged data makes zero requests and a --limit run always makes
+// forward progress. Only transport/service ERRORS are left unrecorded
+// (retried next run).
 
 // StreetGeocodeOptions configures a backfill run.
 type StreetGeocodeOptions struct {
@@ -41,10 +41,11 @@ type StreetGeocodeOptions struct {
 
 const defaultStreetGeocodeBackfillTimeout = 30 * time.Second
 
-// minFallbackBudget is how much of the caller's deadline must remain before the
-// raw-address retry is attempted. One Nominatim call can spend >1s waiting on the
-// shared 1 req/s limiter before it even dials, plus retries, so anything under a
-// few seconds is more likely to produce a timeout than an answer.
+// minFallbackBudget is how much of the caller's deadline must remain before any
+// lookup after the first (geocodeStreetAddress) is attempted. One Nominatim
+// call can spend >1s waiting on the shared 1 req/s limiter before it even
+// dials, plus retries, so anything under a few seconds is more likely to
+// produce a timeout than an answer.
 const minFallbackBudget = 5 * time.Second
 
 // Street-geocode backfill actions, one per scanned venue that needed anything.
@@ -152,8 +153,9 @@ func BackfillVenueStreetGeocodes(ctx context.Context, db *gorm.DB, ag geo.Addres
 		}
 
 		// Skip anything already attempted for this exact key — a stored hit
-		// OR a recorded miss. This is what makes --limit runs progress past
-		// unresolvable addresses instead of re-burning the budget on them.
+		// OR a miss recorded under the current rules. This is what makes
+		// --limit runs progress past unresolvable addresses instead of
+		// re-burning the budget on them.
 		if streetGeocodeAttempted(v) {
 			report.Unchanged++
 			continue
@@ -217,88 +219,68 @@ func BackfillVenueStreetGeocodes(ctx context.Context, db *gorm.DB, ag geo.Addres
 }
 
 // geocodeWithTimeout bounds ONE VENUE's geocoding (limiter wait + retries
-// included, and since PSY-1609 up to two sequential lookups — the address as
-// stored, then the abbreviation-expanded form) while inheriting the run ctx, so a canceled run aborts the in-flight lookup immediately rather than
-// riding out the per-venue timeout.
+// included, and every rung of geocodeStreetAddress's ladder) while inheriting
+// the run ctx, so a canceled run aborts the in-flight lookup immediately rather
+// than riding out the per-venue timeout.
 func geocodeWithTimeout(ctx context.Context, ag geo.AddressGeocoder, q geo.AddressQuery, rawStreet string, timeout time.Duration) (geo.AddressResult, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	return geocodeExpandingAbbreviations(ctx, ag, q, rawStreet)
+	return geocodeStreetAddress(ctx, ag, q, rawStreet)
 }
 
-// geocodeExpandingAbbreviations looks a venue's address up, trying the address
-// EXACTLY AS STORED first and the abbreviation-expanded form only if that misses.
-//
-// The order is the whole design, and it is deliberately the opposite of the
-// obvious one. Expanding first looks right — the expansion is the fix, after all
-// — but it can DEGRADE a venue that works today: for an address like
-// "3800 MLK Jr Blvd", the expanded "Martin Luther King" form may well resolve,
-// yet resolve to the multi-mile named road rather than the address node. That is
-// still ok=true, so no fallback runs, and the write replaces correct rooftop
-// coordinates with a worse interpolated point — then memoizes it under the new
-// key, making it unrecoverable without manual intervention.
-//
-// Raw-first guarantees the opposite: anything that resolves today resolves to the
-// identical point tomorrow, and the expansion only ever runs where there was no
-// answer at all. It still fixes venue 128 ("75 M.L.K. Jr Dr SW" misses raw, hits
-// expanded), and it changes nothing about Key(), which stays on the expanded form
-// so a future table change still invalidates the miss memos it could affect.
+// geocodeStreetAddress looks a venue's address up through geo.StreetLookupLadder,
+// trying each rung only when every rung before it missed. The ladder owns which
+// forms are tried and why the stored form goes first; this owns the budget,
+// error and miss semantics the callers memoize on. Key() stays on the expanded
+// form, so a future abbreviation table change still invalidates the miss memos
+// it could affect; the normalisation never reaches Key() or the stored address.
 //
 // Request cost, stated precisely because the 1 req/s Nominatim budget is a ToS
 // obligation rather than a performance concern:
 //
-//   - No abbreviation in the address (the overwhelming majority): ONE request.
-//     The two forms are identical, so the second attempt is skipped outright.
-//   - Abbreviated and OSM stores it abbreviated: ONE request.
-//   - Abbreviated and OSM stores it expanded (venue 128): TWO.
-//   - Unresolvable: TWO, then the caller memoizes the miss so it is not retried.
+//   - Resolves as stored (the overwhelming majority): ONE request.
+//   - Resolves at a later rung: one request per rung tried, at most FOUR.
+//     Identical forms are never sent twice.
+//   - Unresolvable: every applicable rung, at most FOUR, then the caller
+//     memoizes the miss so it is not retried until the lookup rules change
+//     (streetGeocodeMissRules).
 //
-// A transport error is NOT a miss and does not trigger the fallback: retrying
-// against a service that is already failing just doubles traffic, and the caller
+// A transport error is NOT a miss and stops the ladder: retrying against a
+// service that is already failing just multiplies traffic, and the caller
 // retries the whole venue on its next run.
 //
-// rawStreet is the street exactly as stored. Empty, or equal to the expanded
-// form, means there is nothing else to try and no second request is made.
-func geocodeExpandingAbbreviations(
+// rawStreet is the street exactly as stored; empty means q.Street.
+func geocodeStreetAddress(
 	ctx context.Context,
 	ag geo.AddressGeocoder,
 	q geo.AddressQuery,
 	rawStreet string,
 ) (geo.AddressResult, bool, error) {
-	raw := strings.TrimSpace(rawStreet)
-	expanded := strings.TrimSpace(q.Street)
-
-	// First attempt: the address as stored. AddressQuery is a value type, so this
-	// copies and leaves the scoping fields intact — a common street name must
-	// still resolve in the right place.
-	first := q
-	if raw != "" {
-		first.Street = raw
+	for i, rung := range geo.StreetLookupLadder(q, rawStreet) {
+		// Too little budget left for another lookup: report an ERROR, not the
+		// clean miss we are holding.
+		//
+		// This is the subtle half of stored-first ordering. A later rung is the
+		// one that actually fixes the venue, so skipping it and returning a miss
+		// would have the caller memoize that miss, after which
+		// streetGeocodeAttempted makes the sweep skip the venue until the rules
+		// change, with no error and no alert. An incomplete attempt is not a
+		// miss, and saying so keeps the venue retryable: errors are deliberately
+		// never memoized.
+		if i > 0 {
+			if deadline, hasDeadline := ctx.Deadline(); hasDeadline && time.Until(deadline) < minFallbackBudget {
+				return geo.AddressResult{}, false, fmt.Errorf(
+					"insufficient budget for fallback lookup %d (%s left, need %s); not recording a miss",
+					i+1, time.Until(deadline).Round(time.Millisecond), minFallbackBudget,
+				)
+			}
+		}
+		res, ok, err := rung.Run(ctx, ag, q)
+		if err != nil || ok {
+			return res, ok, err
+		}
 	}
-	res, ok, err := ag.GeocodeAddress(ctx, first)
-	if err != nil || ok {
-		return res, ok, err
-	}
-	if raw == "" || raw == expanded {
-		return res, ok, err
-	}
-	// Too little budget left for the second lookup — report an ERROR, not the
-	// clean miss we are holding.
-	//
-	// This is the subtle half of raw-first ordering. The expanded lookup is now
-	// the one that actually fixes the venue, so skipping it and returning a miss
-	// would have the caller memoize that miss under the EXPANDED key — after
-	// which streetGeocodeAttempted makes the sweep skip the venue permanently,
-	// with no error and no alert. Recovery would need an address edit or manual
-	// SQL. An incomplete attempt is not a miss, and saying so keeps the venue
-	// retryable: errors are deliberately never memoized.
-	if deadline, hasDeadline := ctx.Deadline(); hasDeadline && time.Until(deadline) < minFallbackBudget {
-		return geo.AddressResult{}, false, fmt.Errorf(
-			"insufficient budget for the abbreviation-expanded retry (%s left, need %s); not recording a miss",
-			time.Until(deadline).Round(time.Millisecond), minFallbackBudget,
-		)
-	}
-	return ag.GeocodeAddress(ctx, q)
+	return geo.AddressResult{}, false, nil
 }
 
 // streetGeocodeUpdateScope scopes a street-geocode write to the venue row
@@ -352,13 +334,13 @@ func streetGeocodeHitColumns(res geo.AddressResult, key string) map[string]inter
 }
 
 // streetGeocodeMissColumns is the column set a clean miss stores: the miss
-// memo (the attempted key with NULL coordinates).
+// memo (streetGeocodeMissMemo of the attempted key) with NULL coordinates.
 func streetGeocodeMissColumns(key string) map[string]interface{} {
 	return map[string]interface{}{
 		"street_latitude":   (*float64)(nil),
 		"street_longitude":  (*float64)(nil),
 		"geocode_precision": (*string)(nil),
-		"geocoded_address":  key,
+		"geocoded_address":  streetGeocodeMissMemo(key),
 	}
 }
 
@@ -373,7 +355,7 @@ func clearStreetGeocode(db *gorm.DB, v *catalogm.Venue) error {
 	}).Error
 }
 
-// recordStreetGeocodeMiss persists a miss memo: the attempted address key
+// recordStreetGeocodeMiss persists a miss memo for the attempted address key,
 // with NULL coordinates. The read gate (streetGeocodeFresh) never serves it;
 // writers (streetGeocodeAttempted) skip re-querying it. Skips silently if
 // the row's address changed since v was loaded.
