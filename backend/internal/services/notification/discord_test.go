@@ -2,6 +2,7 @@ package notification
 
 import (
 	"encoding/json"
+	"strconv"
 	"testing"
 	"time"
 
@@ -254,7 +255,7 @@ func TestNotifyNewUser_SendsTheIDAlone(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"embeds":[{
 		"title":"New User Registration",
-		"color":65280,
+		"color":`+strconv.Itoa(ColorGreen)+`,
 		"fields":[{"name":"User ID","value":"42","inline":true}],
 		"timestamp":"`+stamp+`"
 	}]}`, string(raw))
@@ -273,15 +274,6 @@ func TestNotifyNewUser_NotConfigured(t *testing.T) {
 func TestNoticeFieldNames(t *testing.T) {
 	details := "Doors moved to 9"
 	address := "123 Main St"
-	report := func(details *string) *communitym.ShowReport {
-		r := &communitym.ShowReport{
-			ReportType: communitym.ShowReportTypeInaccurate,
-			Details:    details,
-			Show:       catalogm.Show{Title: "Reported Show", EventDate: time.Date(2026, 10, 1, 20, 0, 0, 0, time.UTC)},
-		}
-		r.Show.ID = 99
-		return r
-	}
 
 	cases := []struct {
 		name string
@@ -316,10 +308,10 @@ func TestNoticeFieldNames(t *testing.T) {
 			svc.NotifyShowRejected(approvedShow(7, "Band"), "Duplicate")
 		}, []string{"Show ID", "Event Date", "Venue(s)", "Actions"}},
 		{"show report with details", func(svc *DiscordService, _ *fakeClock) {
-			svc.NotifyShowReport(report(&details))
+			svc.NotifyShowReport(inaccurateReport(&details))
 		}, []string{"Report Type", "Show", "Event Date", "Details", "Actions"}},
 		{"show report without details", func(svc *DiscordService, _ *fakeClock) {
-			svc.NotifyShowReport(report(nil))
+			svc.NotifyShowReport(inaccurateReport(nil))
 		}, []string{"Report Type", "Show", "Event Date", "Actions"}},
 		{"new venue with address", func(svc *DiscordService, _ *fakeClock) {
 			svc.NotifyNewVenue(8, "New Club", "Phoenix", "AZ", &address)
@@ -533,20 +525,25 @@ func TestNotifyShowStatusChange_NonPendingNoActions(t *testing.T) {
 	}
 }
 
-func TestNotifyShowReport_Success(t *testing.T) {
-	svc, payloads, _ := setupDiscordTest(t)
-	details := "Wrong date listed"
+// inaccurateReport is an "inaccurate" report of show 99, "Reported Show".
+func inaccurateReport(details *string) *communitym.ShowReport {
 	report := &communitym.ShowReport{
 		ReportType: communitym.ShowReportTypeInaccurate,
-		Details:    &details,
+		Details:    details,
 		Show: catalogm.Show{
 			Title:     "Reported Show",
 			EventDate: time.Date(2026, 10, 1, 20, 0, 0, 0, time.UTC),
 		},
 	}
 	report.Show.ID = 99
+	return report
+}
 
-	svc.NotifyShowReport(report)
+func TestNotifyShowReport_Success(t *testing.T) {
+	svc, payloads, _ := setupDiscordTest(t)
+	details := "Wrong date listed"
+
+	svc.NotifyShowReport(inaccurateReport(&details))
 
 	raw := waitForPayload(t, payloads)
 	payload := parseWebhookPayload(t, raw)

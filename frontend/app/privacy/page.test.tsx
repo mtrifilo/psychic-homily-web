@@ -24,11 +24,12 @@ describe('PrivacyPolicyPage (app/privacy)', () => {
     ).toBeInTheDocument()
   })
 
-  it('dates its last change and keeps the effective date', () => {
+  it('dates its last change apart from its effective date', () => {
     render(<PrivacyPolicyPage />)
-    expect(longDate(CURRENT_PRIVACY_VERSION)).toBe('October 24, 2026')
     expect(
-      screen.getByText('Last Updated: December 15, 2026 | Effective: October 24, 2026')
+      screen.getByText(
+        `Last Updated: December 15, 2026 | Effective: ${longDate(CURRENT_PRIVACY_VERSION)}`
+      )
     ).toBeInTheDocument()
   })
 

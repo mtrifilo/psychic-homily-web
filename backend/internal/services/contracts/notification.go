@@ -125,8 +125,8 @@ type ReminderServiceInterface interface {
 
 // DiscordServiceInterface defines the contract for Discord notification operations.
 //
-// No parameter is an email address or an account: the new-account notice is
-// given the account's ID alone.
+// No parameter is an email address, and the new-account notice is given the
+// account's ID rather than the account.
 type DiscordServiceInterface interface {
 	IsConfigured() bool
 	NotifyNewUser(userID uint)
