@@ -464,7 +464,7 @@ func TestRegisterHandler_IgnoresMarkerUnderOtherName(t *testing.T) {
 		ah.jwtService = &testhelpers.MockJWTService{
 			CreateTokenFn: func(*authm.User) (string, error) { return "tok", nil },
 		}
-		ah.discordService = &testhelpers.MockDiscordService{NotifyNewUserFn: func(*authm.User) {}}
+		ah.discordService = &testhelpers.MockDiscordService{NotifyNewUserFn: func(uint) {}}
 	})
 	input := validRegisterInput("user@example.com")
 	input.AgeRefusedHost = "1"
@@ -516,7 +516,7 @@ func TestRegisterHandler_RecordsDateOfBirth(t *testing.T) {
 			CreateTokenFn: func(u *authm.User) (string, error) { return "tok", nil },
 		}
 		ah.discordService = &testhelpers.MockDiscordService{
-			NotifyNewUserFn: func(u *authm.User) {},
+			NotifyNewUserFn: func(uint) {},
 		}
 	})
 
@@ -1334,9 +1334,11 @@ func TestLoginHandler_TokenFails(t *testing.T) {
 
 // --- RegisterHandler mock tests ---
 
+// The account has no username and no name; the new-account notice is handed
+// its ID and nothing else.
 func TestRegisterHandler_Success(t *testing.T) {
 	user := &authm.User{ID: 10, Email: strPtr("new@example.com")}
-	var discordCalled bool
+	var noticed []uint
 	h := authHandler(func(ah *AuthHandler) {
 		ah.userService = &testhelpers.MockUserService{
 			CreateUserWithPasswordWithLegalFn: func(email, password, firstName, lastName string, acceptance contracts.LegalAcceptance) (*authm.User, error) {
@@ -1349,8 +1351,8 @@ func TestRegisterHandler_Success(t *testing.T) {
 			},
 		}
 		ah.discordService = &testhelpers.MockDiscordService{
-			NotifyNewUserFn: func(u *authm.User) {
-				discordCalled = true
+			NotifyNewUserFn: func(userID uint) {
+				noticed = append(noticed, userID)
 			},
 		}
 	})
@@ -1376,8 +1378,8 @@ func TestRegisterHandler_Success(t *testing.T) {
 	if resp.SetCookie.Name != config.AuthCookieName {
 		t.Errorf("expected cookie set, got name=%s", resp.SetCookie.Name)
 	}
-	if !discordCalled {
-		t.Error("expected Discord notification for new user")
+	if len(noticed) != 1 || noticed[0] != user.ID {
+		t.Errorf("new-account notices = %v, want one for account %d", noticed, user.ID)
 	}
 }
 

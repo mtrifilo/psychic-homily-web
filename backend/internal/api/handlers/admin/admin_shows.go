@@ -605,7 +605,7 @@ func (h *AdminShowHandler) ImportShowConfirmHandler(ctx context.Context, req *Im
 	)
 
 	// Send Discord notification for new show
-	h.discordService.NotifyNewShow(show, "")
+	h.discordService.NotifyNewShow(show)
 
 	return &ImportShowConfirmResponse{Body: *show}, nil
 }
@@ -963,7 +963,7 @@ func (h *AdminShowHandler) BulkImportConfirmHandler(ctx context.Context, req *Bu
 		successCount++
 
 		// Send Discord notification for new show
-		h.discordService.NotifyNewShow(show, "")
+		h.discordService.NotifyNewShow(show)
 	}
 
 	logger.FromContext(ctx).Info("admin_bulk_import_confirm_complete",

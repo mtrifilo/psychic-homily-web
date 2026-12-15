@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 }
 
 export default function PrivacyPolicyPage() {
-  const lastUpdated = 'October 24, 2026'
+  const lastUpdated = 'December 15, 2026'
   const effectiveDate = 'October 24, 2026'
 
   return (
@@ -142,7 +142,7 @@ export default function PrivacyPolicyPage() {
 
             <h3 className="text-lg font-medium mt-4 mb-2">4.6 Discord Notifications</h3>
             <p className="text-foreground/90 leading-relaxed">
-              I use Discord webhooks to send notifications about new show submissions. No personal user data is shared with Discord users beyond what you include in public submissions.
+              I use a Discord webhook to send myself notices about new accounts, show submissions, reports and new venues. A notice contains internal ID numbers and what was submitted (show, venue or report details). It does not contain the name or email address on your account.
             </p>
 
             <h3 className="text-lg font-medium mt-4 mb-2">4.7 I Do NOT Sell Your Data</h3>

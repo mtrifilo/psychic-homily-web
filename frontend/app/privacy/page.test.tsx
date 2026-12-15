@@ -24,6 +24,22 @@ describe('PrivacyPolicyPage (app/privacy)', () => {
     ).toBeInTheDocument()
   })
 
+  it('dates its last change and keeps the effective date', () => {
+    render(<PrivacyPolicyPage />)
+    expect(longDate(CURRENT_PRIVACY_VERSION)).toBe('October 24, 2026')
+    expect(
+      screen.getByText('Last Updated: December 15, 2026 | Effective: October 24, 2026')
+    ).toBeInTheDocument()
+  })
+
+  it('says in section 4.6 what a Discord notice contains', () => {
+    render(<PrivacyPolicyPage />)
+    const heading = screen.getByRole('heading', { name: '4.6 Discord Notifications' })
+    expect(heading.nextElementSibling?.textContent).toBe(
+      'I use a Discord webhook to send myself notices about new accounts, show submissions, reports and new venues. A notice contains internal ID numbers and what was submitted (show, venue or report details). It does not contain the name or email address on your account.'
+    )
+  })
+
   it('names the date of birth, its purpose and that it is never shown', () => {
     render(<PrivacyPolicyPage />)
     const item = screen.getByText('Date of Birth:').closest('li')

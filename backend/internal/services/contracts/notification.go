@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	authm "psychic-homily-backend/internal/models/auth"
 	communitym "psychic-homily-backend/internal/models/community"
 )
 
@@ -125,14 +124,17 @@ type ReminderServiceInterface interface {
 // ──────────────────────────────────────────────
 
 // DiscordServiceInterface defines the contract for Discord notification operations.
+//
+// No parameter is an email address or an account: the new-account notice is
+// given the account's ID alone.
 type DiscordServiceInterface interface {
 	IsConfigured() bool
-	NotifyNewUser(user *authm.User)
-	NotifyNewShow(show *ShowResponse, submitterEmail string)
-	NotifyShowStatusChange(showTitle string, showID uint, oldStatus, newStatus, actorEmail string)
+	NotifyNewUser(userID uint)
+	NotifyNewShow(show *ShowResponse)
+	NotifyShowStatusChange(showTitle string, showID uint, oldStatus, newStatus string)
 	NotifyShowApproved(show *ShowResponse)
 	NotifyShowRejected(show *ShowResponse, reason string)
-	NotifyShowReport(report *communitym.ShowReport, reporterEmail string)
-	NotifyNewVenue(venueID uint, venueName, city, state string, address *string, submitterEmail string)
+	NotifyShowReport(report *communitym.ShowReport)
+	NotifyNewVenue(venueID uint, venueName, city, state string, address *string)
 	NotifyNewRadioShows(stationName string, newShowNames []string)
 }

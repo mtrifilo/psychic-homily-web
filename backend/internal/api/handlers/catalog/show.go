@@ -665,16 +665,12 @@ func (h *ShowHandler) CreateShowHandler(ctx context.Context, req *CreateShowRequ
 	)
 
 	// Send Discord notification for new show submission
-	submitterEmail := ""
-	if user != nil && user.Email != nil {
-		submitterEmail = *user.Email
-	}
-	h.discordService.NotifyNewShow(show, submitterEmail)
+	h.discordService.NotifyNewShow(show)
 
 	// Notify about any newly created unverified venues
 	for _, venue := range show.Venues {
 		if shared.Deref(venue.IsNewVenue) && !venue.Verified {
-			h.discordService.NotifyNewVenue(venue.ID, venue.Name, venue.City, venue.State, venue.Address, submitterEmail)
+			h.discordService.NotifyNewVenue(venue.ID, venue.Name, venue.City, venue.State, venue.Address)
 		}
 	}
 
@@ -1392,8 +1388,7 @@ func (h *ShowHandler) UnpublishShowHandler(ctx context.Context, req *UnpublishSh
 	)
 
 	// Send Discord notification for status change
-	actorEmail := shared.Deref(user.Email)
-	h.discordService.NotifyShowStatusChange(show.Title, show.ID, "approved", "pending", actorEmail)
+	h.discordService.NotifyShowStatusChange(show.Title, show.ID, "approved", "pending")
 
 	return &UnpublishShowResponse{Body: *show}, nil
 }
@@ -1474,8 +1469,7 @@ func (h *ShowHandler) MakePrivateShowHandler(ctx context.Context, req *MakePriva
 	)
 
 	// Send Discord notification for status change
-	actorEmail := shared.Deref(user.Email)
-	h.discordService.NotifyShowStatusChange(show.Title, show.ID, "pending", "private", actorEmail)
+	h.discordService.NotifyShowStatusChange(show.Title, show.ID, "pending", "private")
 
 	return &MakePrivateShowResponse{Body: *show}, nil
 }
@@ -1559,8 +1553,7 @@ func (h *ShowHandler) PublishShowHandler(ctx context.Context, req *PublishShowRe
 	)
 
 	// Send Discord notification for status change
-	actorEmail := shared.Deref(user.Email)
-	h.discordService.NotifyShowStatusChange(show.Title, show.ID, "private", show.Status, actorEmail)
+	h.discordService.NotifyShowStatusChange(show.Title, show.ID, "private", show.Status)
 
 	return &PublishShowResponse{Body: *show}, nil
 }

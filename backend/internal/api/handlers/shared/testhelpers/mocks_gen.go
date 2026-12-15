@@ -1531,13 +1531,13 @@ func (m *MockDataSyncService) ImportData(req contracts.DataImportRequest) (*cont
 
 type MockDiscordService struct {
 	IsConfiguredFn           func() bool
-	NotifyNewUserFn          func(*authm.User)
-	NotifyNewShowFn          func(*contracts.ShowResponse, string)
-	NotifyShowStatusChangeFn func(string, uint, string, string, string)
+	NotifyNewUserFn          func(uint)
+	NotifyNewShowFn          func(*contracts.ShowResponse)
+	NotifyShowStatusChangeFn func(string, uint, string, string)
 	NotifyShowApprovedFn     func(*contracts.ShowResponse)
 	NotifyShowRejectedFn     func(*contracts.ShowResponse, string)
-	NotifyShowReportFn       func(*communitym.ShowReport, string)
-	NotifyNewVenueFn         func(uint, string, string, string, *string, string)
+	NotifyShowReportFn       func(*communitym.ShowReport)
+	NotifyNewVenueFn         func(uint, string, string, string, *string)
 	NotifyNewRadioShowsFn    func(string, []string)
 }
 
@@ -1547,19 +1547,19 @@ func (m *MockDiscordService) IsConfigured() bool {
 	}
 	return false
 }
-func (m *MockDiscordService) NotifyNewUser(user *authm.User) {
+func (m *MockDiscordService) NotifyNewUser(userID uint) {
 	if m.NotifyNewUserFn != nil {
-		m.NotifyNewUserFn(user)
+		m.NotifyNewUserFn(userID)
 	}
 }
-func (m *MockDiscordService) NotifyNewShow(show *contracts.ShowResponse, submitterEmail string) {
+func (m *MockDiscordService) NotifyNewShow(show *contracts.ShowResponse) {
 	if m.NotifyNewShowFn != nil {
-		m.NotifyNewShowFn(show, submitterEmail)
+		m.NotifyNewShowFn(show)
 	}
 }
-func (m *MockDiscordService) NotifyShowStatusChange(showTitle string, showID uint, oldStatus string, newStatus string, actorEmail string) {
+func (m *MockDiscordService) NotifyShowStatusChange(showTitle string, showID uint, oldStatus string, newStatus string) {
 	if m.NotifyShowStatusChangeFn != nil {
-		m.NotifyShowStatusChangeFn(showTitle, showID, oldStatus, newStatus, actorEmail)
+		m.NotifyShowStatusChangeFn(showTitle, showID, oldStatus, newStatus)
 	}
 }
 func (m *MockDiscordService) NotifyShowApproved(show *contracts.ShowResponse) {
@@ -1572,14 +1572,14 @@ func (m *MockDiscordService) NotifyShowRejected(show *contracts.ShowResponse, re
 		m.NotifyShowRejectedFn(show, reason)
 	}
 }
-func (m *MockDiscordService) NotifyShowReport(report *communitym.ShowReport, reporterEmail string) {
+func (m *MockDiscordService) NotifyShowReport(report *communitym.ShowReport) {
 	if m.NotifyShowReportFn != nil {
-		m.NotifyShowReportFn(report, reporterEmail)
+		m.NotifyShowReportFn(report)
 	}
 }
-func (m *MockDiscordService) NotifyNewVenue(venueID uint, venueName string, city string, state string, address *string, submitterEmail string) {
+func (m *MockDiscordService) NotifyNewVenue(venueID uint, venueName string, city string, state string, address *string) {
 	if m.NotifyNewVenueFn != nil {
-		m.NotifyNewVenueFn(venueID, venueName, city, state, address, submitterEmail)
+		m.NotifyNewVenueFn(venueID, venueName, city, state, address)
 	}
 }
 func (m *MockDiscordService) NotifyNewRadioShows(stationName string, newShowNames []string) {
