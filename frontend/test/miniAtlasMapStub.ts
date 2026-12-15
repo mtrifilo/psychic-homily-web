@@ -18,6 +18,8 @@ export interface StubMap {
   /** Calls every listener bound to `key` (`event` or `event:layer`). */
   fire: (key: string, event?: unknown) => void
   setData: ReturnType<typeof vi.fn>
+  /** Answers only for a source the constructed style declares, as MapLibre does. */
+  getSource: ReturnType<typeof vi.fn>
   setFeatureState: ReturnType<typeof vi.fn>
   removeFeatureState: ReturnType<typeof vi.fn>
   fitBounds: ReturnType<typeof vi.fn>
@@ -131,9 +133,10 @@ export function maplibreStubModule() {
       return { x, y }
     }
 
-    getSource() {
-      return { setData: this.setData }
-    }
+    getSource = vi.fn((id: string) => {
+      const style = this.options.style as { sources?: Record<string, unknown> } | undefined
+      return style?.sources && id in style.sources ? { setData: this.setData } : undefined
+    })
     getCanvas() {
       return this.canvas
     }

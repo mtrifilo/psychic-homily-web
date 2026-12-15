@@ -131,6 +131,13 @@ export function RoomsMapCanvas({
   // disagree. A remount after a hide (same state) rebuilds the same map.
   const [setup] = useState(setupProp)
   const { variant, sourceId } = setup
+  useEffect(() => {
+    if (process.env.NODE_ENV !== 'production' && setupProp !== setup) {
+      console.error(
+        'RoomsMapCanvas: setup changed after mount and was ignored; remount the canvas with a React key to apply it (or reload after editing it).',
+      )
+    }
+  }, [setupProp, setup])
 
   // The handlers the map binds are bound ONCE, with the map. Reading them
   // through refs keeps a new callback identity from tearing the map down.

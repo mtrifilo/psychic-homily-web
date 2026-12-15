@@ -125,6 +125,7 @@ describe('RoomsMapCanvas', () => {
     const map = theMap()
     loadMap(map)
 
+    expect(map.getSource).toHaveBeenLastCalledWith(SOURCE_ID)
     expect(map.setData).toHaveBeenLastCalledWith(FEATURES)
     expect(map.fitBounds).toHaveBeenCalledWith(CAMERA.bounds, {
       padding: CAMERA.padding,
@@ -192,10 +193,12 @@ describe('RoomsMapCanvas', () => {
   })
 
   it('keeps the setup it mounted with, so its chrome and its rooms stay with the map it built', () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { rerender } = render(<RoomsMapCanvas {...props()} />)
     const map = theMap()
     loadMap(map)
     map.setData.mockClear()
+    map.getSource.mockClear()
 
     rerender(
       <RoomsMapCanvas
@@ -208,11 +211,24 @@ describe('RoomsMapCanvas', () => {
     )
     expect(stubMaps).toHaveLength(1)
     expect(screen.getByTestId('rooms-map').className).toBe('ph-mini-atlas')
+    expect(map.getSource).toHaveBeenCalledWith(SOURCE_ID)
+    expect(map.getSource).not.toHaveBeenCalledWith('elsewhere')
     expect(map.setData).toHaveBeenCalledTimes(1)
     expect(map.setFeatureState).toHaveBeenLastCalledWith(
       { source: SOURCE_ID, id: 5 },
       { hover: true },
     )
+    // A setup that changed after mount is reported, not applied.
+    expect(quiet).toHaveBeenCalledWith(expect.stringContaining('remount the canvas'))
+    quiet.mockRestore()
+  })
+
+  it('says nothing about a setup that stays the same object', () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { rerender } = render(<RoomsMapCanvas {...props()} />)
+    rerender(<RoomsMapCanvas {...props({ hoveredId: 5 })} />)
+    expect(quiet).not.toHaveBeenCalled()
+    quiet.mockRestore()
   })
 
   it('says so in development when the hit layer is not one of its circle layers', () => {
