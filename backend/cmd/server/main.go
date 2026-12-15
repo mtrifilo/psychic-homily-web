@@ -38,17 +38,6 @@ import (
 	servicesshared "psychic-homily-backend/internal/services/shared"
 )
 
-// auditDrainTimeout bounds how long shutdown waits for the queued audit writes
-// after the HTTP server has stopped. It matches the server's own shutdown
-// budget rather than sharing its context, so a slow request drain does not
-// silently spend the audit drain's time.
-const auditDrainTimeout = 10 * time.Second
-
-// discordFlushTimeout bounds how long shutdown waits for the held and queued
-// Discord notices to be posted. One post normally takes well under a second;
-// a notice still waiting when it passes is abandoned.
-const discordFlushTimeout = 5 * time.Second
-
 func main() {
 	// Load environment-specific .env file
 	environment := getEnv("ENVIRONMENT", config.EnvDevelopment)
@@ -741,153 +730,59 @@ func main() {
 
 	log.Println("Shutting down Psychic Homily API...")
 
-	// Held Discord notices go to the sender now, so they are posted while the
-	// steps below run; sc.Discord.Shutdown, last, waits for them.
-	sc.Discord.FlushHeld()
-
-	// Stop background services only if they were started (cancel is nil if DISABLE_* was set).
-	// The auth email outbox stops first: its tick hands every row it has not
-	// sent back to `pending` once its context is cancelled, and a row left
-	// `processing` blocks that account's next request until reclaimed.
-	if authEmailOutboxCancel != nil {
-		authEmailOutboxCancel()
-		sc.AuthEmailOutbox.Stop()
-	}
-	if cleanupCancel != nil {
-		cleanupCancel()
-		sc.Cleanup.Stop()
-	}
-	if reminderCancel != nil {
-		reminderCancel()
-		sc.Reminder.Stop()
-	}
-	if enrichmentCancel != nil {
-		enrichmentCancel()
-		sc.EnrichmentWorker.Stop()
-	}
-	if autoPromotionCancel != nil {
-		autoPromotionCancel()
-		sc.AutoPromotion.Stop()
-	}
-	if radioFetchCancel != nil {
-		radioFetchCancel()
-		sc.RadioFetch.Stop()
-	}
-	if relDerivationCancel != nil {
-		relDerivationCancel()
-		sc.RelationshipDerivation.Stop()
-	}
-	if collectionDigestCancel != nil {
-		collectionDigestCancel()
-		sc.CollectionDigest.Stop()
-	}
-	if sceneDigestCancel != nil {
-		sceneDigestCancel()
-		sc.SceneDigest.Stop()
-	}
-	if imageEnrichSweepCancel != nil {
-		imageEnrichSweepCancel()
-		sc.ImageEnrichSweep.Stop()
-	}
-	if imageEnrichOutboxCancel != nil {
-		imageEnrichOutboxCancel()
-		sc.ImageEnrichOutbox.Stop()
-	}
-	if showNotifyOutboxCancel != nil {
-		showNotifyOutboxCancel()
-		sc.ShowNotifyOutbox.Stop()
-	}
-	if venueAlertFlushCancel != nil {
-		venueAlertFlushCancel()
-		sc.VenueAlertFlush.Stop()
-	}
-	if releaseDigestFlushCancel != nil {
-		releaseDigestFlushCancel()
-		sc.ReleaseDigestFlush.Stop()
-	}
-	if artistLocationSweepCancel != nil {
-		artistLocationSweepCancel()
-		sc.ArtistLocationSweep.Stop()
-	}
-	if artistDiscographySweepCancel != nil {
-		artistDiscographySweepCancel()
-		sc.ArtistDiscographySweep.Stop()
-	}
-	if artistLinksSweepCancel != nil {
-		artistLinksSweepCancel()
-		sc.ArtistLinksSweep.Stop()
-	}
-	if releaseLinksSweepCancel != nil {
-		releaseLinksSweepCancel()
-		sc.ReleaseLinksSweep.Stop()
-	}
-	if streetGeocodeSweepCancel != nil {
-		streetGeocodeSweepCancel()
-		sc.StreetGeocodeSweep.Stop()
-	}
-	if venueTimezoneSweepCancel != nil {
-		venueTimezoneSweepCancel()
-		sc.VenueTimezoneSweep.Stop()
-	}
-	if radioTracksRebuildCancel != nil {
-		radioTracksRebuildCancel()
-		sc.RadioTracksRebuild.Stop()
-	}
-	if challengeSweepCancel != nil {
-		challengeSweepCancel()
-		sc.ChallengeSweep.Stop()
-	}
-	if signupChallengeSweepCancel != nil {
-		signupChallengeSweepCancel()
-		sc.SignupChallengeSweep.Stop()
-	}
-	if sweepHealthCheckCancel != nil {
-		sweepHealthCheckCancel()
-		sc.SweepHealthCheck.Stop()
-	}
-	if indexNowCancel != nil {
-		indexNowCancel()
-		sc.IndexNow.Stop()
-	}
-	if pageRefreshCancel != nil {
-		pageRefreshCancel()
-		sc.PageRefresh.Stop()
-	}
-
-	// Graceful shutdown
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	shutdownErr := srv.Shutdown(ctx)
-
-	// After the HTTP server, so no request is still submitting.
+	// Only started services are stopped: a service's cancel is nil when its
+	// DISABLE_* or ENABLE_* flag kept it from starting.
 	//
-	// Its own deadline, not the server's leftovers. The case with a backlog to
-	// drain is the same case where srv.Shutdown waited on a long request and
-	// spent the budget, so sharing that context would give the drain zero time
-	// exactly when it has the most to do.
-	drainCtx, drainCancel := context.WithTimeout(context.Background(), auditDrainTimeout)
-	defer drainCancel()
-	if err := servicesshared.ShutdownAuditWrites(drainCtx); err != nil {
-		log.Printf("WARNING: %s", err)
+	// Every service is cancelled before any Stop is called, and the Stops run
+	// side by side, so no service's cancel or Stop waits on another service.
+	// The auth email outbox relies on that: its tick hands every row it has
+	// not sent back to `pending` once its context is cancelled, and a row left
+	// `processing` blocks that account's next request until reclaimed.
+	//
+	// Each name is the service's loop name where it runs one loop. Each stop
+	// is a method value with a pointer receiver, so building it for a service
+	// that never started (a nil field) is safe. The fields are keyed because a
+	// cancel and a Stop have assignable types, so swapped positions compile.
+	shutdown := shutdownSequence{
+		logger:           log.Default(),
+		flushHeldDiscord: sc.Discord.FlushHeld,
+		services: startedServices(
+			backgroundService{name: authsvc.AuthEmailOutboxLoopName, cancel: authEmailOutboxCancel, stop: sc.AuthEmailOutbox.Stop},
+			backgroundService{name: "cleanup", cancel: cleanupCancel, stop: sc.Cleanup.Stop},
+			backgroundService{name: "reminder", cancel: reminderCancel, stop: sc.Reminder.Stop},
+			backgroundService{name: "enrichment_worker", cancel: enrichmentCancel, stop: sc.EnrichmentWorker.Stop},
+			backgroundService{name: "auto_promotion", cancel: autoPromotionCancel, stop: sc.AutoPromotion.Stop},
+			backgroundService{name: "radio_fetch", cancel: radioFetchCancel, stop: sc.RadioFetch.Stop},
+			backgroundService{name: "relationship_derivation", cancel: relDerivationCancel, stop: sc.RelationshipDerivation.Stop},
+			backgroundService{name: "collection_digest", cancel: collectionDigestCancel, stop: sc.CollectionDigest.Stop},
+			backgroundService{name: "scene_digest", cancel: sceneDigestCancel, stop: sc.SceneDigest.Stop},
+			backgroundService{name: "image_enrich_sweep", cancel: imageEnrichSweepCancel, stop: sc.ImageEnrichSweep.Stop},
+			backgroundService{name: "image_enrich_outbox", cancel: imageEnrichOutboxCancel, stop: sc.ImageEnrichOutbox.Stop},
+			backgroundService{name: "show_notify_outbox", cancel: showNotifyOutboxCancel, stop: sc.ShowNotifyOutbox.Stop},
+			backgroundService{name: "venue_alert_flush", cancel: venueAlertFlushCancel, stop: sc.VenueAlertFlush.Stop},
+			backgroundService{name: "release_digest_flush", cancel: releaseDigestFlushCancel, stop: sc.ReleaseDigestFlush.Stop},
+			backgroundService{name: "artist_location_sweep", cancel: artistLocationSweepCancel, stop: sc.ArtistLocationSweep.Stop},
+			backgroundService{name: "artist_discography_sweep", cancel: artistDiscographySweepCancel, stop: sc.ArtistDiscographySweep.Stop},
+			backgroundService{name: "artist_links_sweep", cancel: artistLinksSweepCancel, stop: sc.ArtistLinksSweep.Stop},
+			backgroundService{name: "release_links_sweep", cancel: releaseLinksSweepCancel, stop: sc.ReleaseLinksSweep.Stop},
+			backgroundService{name: "street_geocode_sweep", cancel: streetGeocodeSweepCancel, stop: sc.StreetGeocodeSweep.Stop},
+			backgroundService{name: "venue_timezone_sweep", cancel: venueTimezoneSweepCancel, stop: sc.VenueTimezoneSweep.Stop},
+			backgroundService{name: catalog.RadioTracksRebuildLoopName, cancel: radioTracksRebuildCancel, stop: sc.RadioTracksRebuild.Stop},
+			backgroundService{name: authsvc.ChallengeSweepLoopName, cancel: challengeSweepCancel, stop: sc.ChallengeSweep.Stop},
+			backgroundService{name: authsvc.SignupChallengeSweepLoopName, cancel: signupChallengeSweepCancel, stop: sc.SignupChallengeSweep.Stop},
+			backgroundService{name: "sweep_health_check", cancel: sweepHealthCheckCancel, stop: sc.SweepHealthCheck.Stop},
+			backgroundService{name: indexnow.LoopName, cancel: indexNowCancel, stop: sc.IndexNow.Stop},
+			backgroundService{name: pagerefresh.LoopName, cancel: pageRefreshCancel, stop: sc.PageRefresh.Stop},
+		),
+		stopTimeout:                 backgroundStopTimeout,
+		shutdownHTTP:                srv.Shutdown,
+		drainAuditWrites:            servicesshared.ShutdownAuditWrites,
+		drainCalendarFeedReadWrites: servicesshared.ShutdownCalendarFeedReadWrites,
+		shutdownDiscord:             sc.Discord.Shutdown,
 	}
-	if err := servicesshared.ShutdownCalendarFeedReadWrites(drainCtx); err != nil {
-		log.Printf("WARNING: %s", err)
+	if err := shutdown.run(context.Background()); err != nil {
+		log.Fatalf("error during shutdown: %s\n", err)
 	}
-
-	// After the drains above, on a deadline of its own, so it neither takes
-	// their time nor holds the process past discordFlushTimeout.
-	discordCtx, discordCancel := context.WithTimeout(context.Background(), discordFlushTimeout)
-	defer discordCancel()
-	if err := sc.Discord.Shutdown(discordCtx); err != nil {
-		log.Printf("WARNING: %s", err)
-	}
-
-	if shutdownErr != nil {
-		log.Fatalf("error during shutdown: %s\n", shutdownErr)
-	}
-
-	log.Println("Server gracefully stopped.")
 }
 
 // sentryClientOptions is the Sentry client configuration.
