@@ -78,6 +78,8 @@ const EVICTED: ReadonlyArray<readonly [string, () => Promise<object>, readonly s
       'SceneCollections',
       'SceneGapLine',
       'SceneCrews',
+      // Statically imports MapLibre; its callers load it through next/dynamic.
+      'RoomsMapCanvas',
     ],
   ],
   [

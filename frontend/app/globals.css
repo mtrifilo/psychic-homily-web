@@ -515,10 +515,10 @@
     0 0 4px var(--background);
 }
 
-/* The /venues mini Atlas pane is narrower than the credit pill's shared
- * max-width, so the required OpenStreetMap credit would run past the pane's
- * edge. Bound it to its container and let it wrap. Out-specifies the rule
- * above through the container's own class. */
+/* A small rooms map (RoomsMapCanvas, e.g. the /venues pane) is narrower than
+ * the credit pill's shared max-width, so the required OpenStreetMap credit
+ * would run past the map's edge. Bound it to its container and let it wrap.
+ * Out-specifies the rule above through the container's own class. */
 .ph-mini-atlas.maplibregl-map .maplibregl-ctrl.maplibregl-ctrl-attrib {
   max-width: 100%;
 }

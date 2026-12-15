@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, act } from '@testing-library/react'
 import {
+  loadStubMap,
+  onlyStubMap,
   resetStubMaps,
   stubMapOptions,
-  stubMaps,
   type StubMap,
 } from '@/test/miniAtlasMapStub'
 import { ErrorProbe } from '@/test/ErrorProbe'
@@ -50,18 +51,8 @@ const ROOMS = [
   }),
 ]
 
-function theMap(): StubMap {
-  expect(stubMaps).toHaveLength(1)
-  return stubMaps[0]
-}
-
-/** The style, then the first full render, as MapLibre fires them. */
-function loadMap(map: StubMap) {
-  act(() => {
-    map.fire('style.load')
-    map.fire('load')
-  })
-}
+const theMap = onlyStubMap
+const loadMap = loadStubMap
 
 /** The circle layer the constructed style hands MapLibre. */
 function pinLayer(map: StubMap) {

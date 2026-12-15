@@ -1,8 +1,9 @@
-import { vi } from 'vitest'
+import { expect, vi } from 'vitest'
+import { act } from '@testing-library/react'
 import { queryRenderedCircles, type RenderedCircle } from './renderedCircles'
 
 /**
- * maplibre-gl stubbed down to the seams the /venues mini Atlas drives: the
+ * maplibre-gl stubbed down to the seams a rooms map (RoomsMapCanvas) drives: the
  * listeners it binds (per layer or map-wide, several per event), the GeoJSON
  * source it feeds, the feature-state it sets for a hover, the camera fit, the
  * pins a click hit-tests (`rendered`), and the painter whose absence means a
@@ -17,6 +18,8 @@ export interface StubMap {
   /** Calls every listener bound to `key` (`event` or `event:layer`). */
   fire: (key: string, event?: unknown) => void
   setData: ReturnType<typeof vi.fn>
+  /** Answers only for a source the constructed style declares, as MapLibre does. */
+  getSource: ReturnType<typeof vi.fn>
   setFeatureState: ReturnType<typeof vi.fn>
   removeFeatureState: ReturnType<typeof vi.fn>
   fitBounds: ReturnType<typeof vi.fn>
@@ -46,6 +49,20 @@ export function resetStubMaps(): void {
   stubMaps.length = 0
   stubMapOptions.grantContext = true
   stubMapOptions.styleLoadAfterConstruction = false
+}
+
+/** The one map constructed since the last {@link resetStubMaps}. */
+export function onlyStubMap(): StubMap {
+  expect(stubMaps).toHaveLength(1)
+  return stubMaps[0]
+}
+
+/** Fires the style's load, then the first full render, as MapLibre does. */
+export function loadStubMap(map: StubMap): void {
+  act(() => {
+    map.fire('style.load')
+    map.fire('load')
+  })
 }
 
 export function maplibreStubModule() {
@@ -116,9 +133,10 @@ export function maplibreStubModule() {
       return { x, y }
     }
 
-    getSource() {
-      return { setData: this.setData }
-    }
+    getSource = vi.fn((id: string) => {
+      const style = this.options.style as { sources?: Record<string, unknown> } | undefined
+      return style?.sources && id in style.sources ? { setData: this.setData } : undefined
+    })
     getCanvas() {
       return this.canvas
     }
