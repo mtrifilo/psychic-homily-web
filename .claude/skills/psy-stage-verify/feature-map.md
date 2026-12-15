@@ -2,7 +2,7 @@
 
 Generated from `frontend/stage-verify/features/*.json` by `cd frontend && bun stage-verify/cli.ts map`. Do not edit this page: change the entries and run `map` again (a unit test fails while the two differ). The manual is `SKILL.md` in this folder.
 
-10 features in 5 areas. Run one with `bun stage-verify/cli.ts entry <name> --target stage --out <dir>`; `affected` lists the entries a set of changed paths calls for.
+11 features in 6 areas. Run one with `bun stage-verify/cli.ts entry <name> --target stage --out <dir>`; `affected` lists the entries a set of changed paths calls for.
 
 Each step is written the way the driver reports it. `{seed.<key>}` is a value from the seed scenario's result line, filled in when the entry runs.
 
@@ -39,6 +39,37 @@ Each step is written the way the driver reports it. `{seed.<key>}` is a value fr
 **Covers** `frontend/app/admin/**`, `frontend/features/admin/**`, `frontend/lib/auth-href.ts`, `frontend/lib/hooks/common/useAuthRouteGuard.ts`
 
 Notes: A signed-in non-admin sees Access Denied for a moment and is sent home; a visitor is sent to sign in.
+
+## home
+
+### Venues near you, on the signed-in home
+
+`home.nearby-venues` · roles: user · refused for: visitor · seed: none · widths: 1440, 390
+
+**How to reach it**
+
+1. `goto /`
+2. `expect visible role=heading name="Shows near you this week"`
+3. `scroll testId="home-nearby-venues"`
+
+**What is checked** (every role, theme and width)
+
+- `expect visible within(testId="home-nearby-venues") role=heading name~/^Venues/`
+- `expect visible testId="nearby-venues-map"`
+- `expect visible within(testId="home-nearby-venues") role=link name~/^All venues in /`
+- `expect visible within(testId="home-nearby-venues") role=button name~/^Change city, now /`
+- `expect visible within(testId="home-nearby-venues") role=link name~/ in the Atlas/`
+- `screenshot section`
+
+**Refused for visitor** (at 1440)
+
+1. `goto /`
+2. `expect visible role=link name="login / sign-up"`
+3. `expect absent testId="home-nearby-venues"`
+
+**Covers** `frontend/features/home/components/nearby-venues/**`, `frontend/features/home/nearbyVenues.ts`, `frontend/features/home/sections.ts`, `frontend/features/scenes/components/RoomsMapCanvas.tsx`, `frontend/features/scenes/components/roomsMapStyle.ts`, `frontend/features/scenes/components/roomsMapReveal.ts`
+
+Notes: The section's city comes from the account's favourites, else its location: on 2026-12-15 the stage user resolved Phoenix from the driver machine's location, and stage held 9 Phoenix-metro rooms (7 street-placed, 1 booked). A city with no rooms renders no section, so a run from elsewhere can fail the first check for want of rooms, not for a defect. The driver cannot click a point on the map, so the card, the tooltip and the pan are checked by hand; a headless run has no WebGL, so the box may show the map-unavailable state, which this entry accepts (the box is what it checks).
 
 ## library
 
@@ -370,6 +401,14 @@ Notes: The address an alert email's button and the inbox row's venue link carry 
 - `expect visible role=button name~/^Follow/`
 - `screenshot page`
 
+**Transition `city-directory-map`** (after reaching it; once, first theme, 1440)
+
+1. `goto /venues?cities=Phoenix%2CAZ`
+2. `expect visible role=heading name~/^Venues in Phoenix/`
+3. `expect visible testId="venue-mini-atlas"`
+4. `expect visible within(testId="venue-mini-atlas") role=link name~/in the Atlas/`
+5. `screenshot city-directory-map`
+
 **Transition `leave-and-back`** (after reaching it; once, first theme, first width)
 
 1. `click within(role=navigation name="Breadcrumb") role=link name="Venues"`
@@ -382,9 +421,9 @@ Notes: The address an alert email's button and the inbox row's venue link carry 
 8. `expect url path=/venues`
 9. `expect visible role=heading name~/^Venues/`
 
-**Covers** `frontend/app/venues/**`, `frontend/features/venues/**`, `backend/internal/api/handlers/catalog/venue.go`
+**Covers** `frontend/app/venues/**`, `frontend/features/venues/**`, `frontend/features/scenes/components/RoomsMapCanvas.tsx`, `frontend/features/scenes/components/roomsMapStyle.ts`, `backend/internal/api/handlers/catalog/venue.go`
 
-Notes: Valley Bar is a catalogue venue on stage with past shows and no upcoming ones; the Upcoming heading shows either way.
+Notes: Valley Bar is a catalogue venue on stage with past shows and no upcoming ones; the Upcoming heading shows either way. The city-directory-map transition opens the /venues pane (1280 and up) that draws its rooms through RoomsMapCanvas; a headless run has no WebGL, so the pane may hold the map-unavailable state, which still proves the pane and its boundary.
 
 ## Which changes are user-facing
 

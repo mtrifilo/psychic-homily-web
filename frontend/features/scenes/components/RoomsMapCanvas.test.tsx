@@ -167,7 +167,7 @@ describe('RoomsMapCanvas', () => {
     act(() => {
       map.fire(`mousemove:${HIT_LAYER_ID}`, { features: [{ id: 5 }] })
     })
-    expect(onHover).toHaveBeenCalledWith(5)
+    expect(onHover).toHaveBeenCalledWith(5, null)
 
     map.rendered[HIT_LAYER_ID] = [renderedCircle({ x: 50, y: 50, id: 5 })]
     act(() => {
@@ -236,6 +236,70 @@ describe('RoomsMapCanvas', () => {
     render(<RoomsMapCanvas {...props({ setup: { ...SETUP, hitLayerId: 'missing' } })} />)
     expect(quiet).toHaveBeenCalledWith(expect.stringContaining('"missing"'))
     quiet.mockRestore()
+  })
+
+  it('reports where a hovered mark is drawn, for a tooltip, and nothing on leaving', () => {
+    const onHover = vi.fn()
+    render(<RoomsMapCanvas {...props({ onHover })} />)
+    const map = theMap()
+    loadMap(map)
+
+    act(() => {
+      map.fire(`mousemove:${HIT_LAYER_ID}`, {
+        features: [{ id: 5, geometry: { type: 'Point', coordinates: [40, 60] } }],
+      })
+    })
+    // The stub projects [lng, lat] to the same pixels.
+    expect(onHover).toHaveBeenLastCalledWith(5, { x: 40, y: 60 })
+
+    act(() => {
+      map.fire(`mouseleave:${HIT_LAYER_ID}`)
+    })
+    expect(onHover).toHaveBeenLastCalledWith(null, null)
+  })
+
+  describe('a reveal request', () => {
+    const SIZE = { clientWidth: 358, clientHeight: 280 }
+    const UNDER_CARD = { top: 0, right: 0, bottom: 120, left: 0 }
+
+    function mapWithSize() {
+      const map = theMap()
+      Object.defineProperties(map.options.container as HTMLElement, {
+        clientWidth: { value: SIZE.clientWidth },
+        clientHeight: { value: SIZE.clientHeight },
+      })
+      return map
+    }
+
+    it('pans the smallest distance that clears what covers the map', () => {
+      const { rerender } = render(<RoomsMapCanvas {...props()} />)
+      const map = mapWithSize()
+      loadMap(map)
+
+      rerender(
+        <RoomsMapCanvas
+          {...props({ reveal: { key: 'a', lng: 100, lat: 200, insets: UNDER_CARD } })}
+        />,
+      )
+      // 280 - 120 - 16 = 144, so a point at y 200 rises by 56.
+      expect(map.panBy).toHaveBeenCalledTimes(1)
+      expect(map.panBy.mock.calls[0][0]).toEqual([0, 56])
+    })
+
+    it('leaves a point already in view, and pans once per request', () => {
+      const { rerender } = render(<RoomsMapCanvas {...props()} />)
+      const map = mapWithSize()
+      loadMap(map)
+
+      const inView = { key: 'b', lng: 100, lat: 100, insets: UNDER_CARD }
+      rerender(<RoomsMapCanvas {...props({ reveal: inView })} />)
+      expect(map.panBy).not.toHaveBeenCalled()
+
+      const under = { key: 'c', lng: 100, lat: 200, insets: UNDER_CARD }
+      rerender(<RoomsMapCanvas {...props({ reveal: under })} />)
+      rerender(<RoomsMapCanvas {...props({ reveal: { ...under } })} />)
+      expect(map.panBy).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('hands a refused WebGL context to the caller boundary', () => {

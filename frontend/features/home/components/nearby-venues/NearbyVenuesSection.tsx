@@ -1,0 +1,198 @@
+'use client'
+
+import { useMemo, useState } from 'react'
+import Link from 'next/link'
+import type { CityState } from '@/components/filters/CityFilters'
+import { cityKey } from '@/components/filters/cityParams'
+import { Skeleton } from '@/components/ui/skeleton'
+import { atlasCityHref } from '@/features/scenes/atlasCityEntry'
+import { useHomeShowCitySelection } from '@/features/shows/hooks/useHomeShowCitySelection'
+import { useVenues } from '@/features/venues/hooks/useVenues'
+import { cn } from '@/lib/utils'
+import { HOME_ACCENT_LINK_CLASS } from '../HomeCityShowsLink'
+import {
+  NEARBY_VENUES_FETCH_LIMIT,
+  busiestRooms,
+  initialVenueCity,
+  nearbyVenuesHeading,
+  nearbyVenuesMapSummary,
+  nearbyVenuesSubline,
+  openingBounds,
+  placeRooms,
+  venueMarks,
+  venuesDirectoryHref,
+} from '../../nearbyVenues'
+import { NEARBY_VENUES_PANE_CLASS, NearbyVenuesMapPane } from './NearbyVenuesMapPane'
+import { VenuesCityControl } from './VenuesCityControl'
+
+const HEADING_ID = 'home-nearby-venues-heading'
+
+/**
+ * "Venues near you": a live map of the rooms in the viewer's metro, a dot per
+ * room, a card on tap or click, and from desktop width the five busiest rooms
+ * beside it.
+ *
+ * The city starts as the home's city selection resolves it (see
+ * initialVenueCity), and the section's own control changes it for this
+ * section only. The heading claims "near you" only for a city the viewer
+ * chose, follows or is in; a guessed city is named instead.
+ *
+ * Renders nothing when the area has no rooms, when nothing resolved a city,
+ * or when the read fails. Every room on the map is reachable without it: the
+ * list beside it, a counted mark's card, and "All venues in <City>".
+ */
+export function NearbyVenuesSection({ id }: { id: string }) {
+  const selection = useHomeShowCitySelection({ resolveCityForCopy: true })
+  const { cities, effectiveCities, source, isResolving } = selection
+  const [pickedCity, setPickedCity] = useState<CityState | null>(null)
+  const city = pickedCity ?? initialVenueCity(effectiveCities)
+  // Geo is still deciding and nothing else named a city: hold the claim.
+  const isResolvingCity = pickedCity === null && isResolving && source === 'none'
+
+  const query = useVenues({
+    city: city?.city,
+    state: city?.state,
+    metroRollup: true,
+    includeRail: true,
+    limit: NEARBY_VENUES_FETCH_LIMIT,
+    enabled: city !== null,
+  })
+  // Another city's rooms, kept while this city's load, are not this city's.
+  const venues = query.isPlaceholderData ? undefined : query.data?.venues
+  const placed = useMemo(() => placeRooms(venues ?? []), [venues])
+  const marks = useMemo(() => venueMarks(placed), [placed])
+  const bounds = useMemo(() => openingBounds(placed), [placed])
+  const [hoveredMarkId, setHoveredMarkId] = useState<number | null>(null)
+
+  if (query.isError) return null
+  if (!city && !isResolvingCity) return null
+  const isLoading = city === null || venues === undefined
+  if (!isLoading && placed.length === 0) return null
+
+  const pickedHere = pickedCity !== null
+  const heading = nearbyVenuesHeading(city, source, pickedHere)
+  const bookedCount = venues?.filter((v) => v.upcoming_show_count > 0).length ?? 0
+  const rows = city && !isLoading ? busiestRooms(marks, city) : []
+
+  return (
+    <section
+      id={id}
+      aria-labelledby={HEADING_ID}
+      aria-busy={isLoading || undefined}
+      data-testid="home-nearby-venues"
+      className="flex w-full flex-col gap-3"
+    >
+      <div className="flex flex-col gap-1">
+        <div className="flex items-center justify-between gap-3 lg:justify-start">
+          <h2
+            id={HEADING_ID}
+            className="min-w-0 text-2xl font-semibold tracking-tight text-foreground"
+          >
+            {heading}
+          </h2>
+          {city && !isResolvingCity && (
+            <VenuesCityControl cities={cities} current={city} onPick={setPickedCity} />
+          )}
+        </div>
+        <div className="flex flex-col gap-1 lg:flex-row lg:items-baseline lg:justify-between lg:gap-4">
+          {city && !isLoading ? (
+            <p className="text-sm text-muted-foreground">
+              {nearbyVenuesSubline(
+                city,
+                venues?.length ?? 0,
+                bookedCount,
+                source === 'liveliest' && !pickedHere,
+              )}
+            </p>
+          ) : (
+            <Skeleton
+              data-testid="nearby-venues-subline-loading"
+              className="my-0.5 h-4 w-60 max-w-full rounded-sm"
+            />
+          )}
+          {city && (
+            <Link
+              href={venuesDirectoryHref(city)}
+              className={cn(HOME_ACCENT_LINK_CLASS, 'inline-flex min-h-11 items-center lg:min-h-0')}
+            >
+              All venues in {city.city} →
+            </Link>
+          )}
+        </div>
+      </div>
+
+      <div
+        className={cn(
+          'grid gap-x-8 gap-y-2',
+          rows.length > 0 && 'lg:grid-cols-[minmax(0,640px)_minmax(0,1fr)]',
+        )}
+      >
+        <div className="flex min-w-0 flex-col">
+          {city && !isLoading ? (
+            <>
+              <NearbyVenuesMapPane
+                // A fresh map per city: its own camera, no card left open.
+                key={cityKey(city)}
+                city={city}
+                marks={marks}
+                openingBounds={bounds}
+                hoveredMarkId={hoveredMarkId}
+                onHoverMark={setHoveredMarkId}
+              />
+              <p className="sr-only">{nearbyVenuesMapSummary(placed.length, city)}</p>
+            </>
+          ) : (
+            <div className={NEARBY_VENUES_PANE_CLASS}>
+              <Skeleton className="absolute inset-0 rounded-md" />
+            </div>
+          )}
+          {city && (
+            <div className="mt-1 text-right">
+              <Link
+                href={atlasCityHref(city.city, city.state)}
+                className="inline-flex min-h-11 items-center text-[13px] font-medium text-link hover:underline underline-offset-4"
+              >
+                Open {city.city} in the Atlas ↗
+              </Link>
+            </div>
+          )}
+        </div>
+
+        {rows.length > 0 && (
+          <ul
+            aria-label={`Busiest venues in ${city?.city ?? 'this city'}`}
+            data-testid="nearby-venues-list"
+            className="hidden self-start border-t border-border lg:block"
+          >
+            {rows.map((row) => (
+              <li
+                key={row.id}
+                onMouseEnter={() => setHoveredMarkId(row.markId)}
+                onMouseLeave={() => setHoveredMarkId(null)}
+                className={cn(
+                  'flex items-start justify-between gap-3 border-b border-border px-2 py-2 transition-colors',
+                  hoveredMarkId === row.markId && 'bg-muted',
+                )}
+              >
+                <div className="min-w-0">
+                  <Link
+                    href={row.href}
+                    onFocus={() => setHoveredMarkId(row.markId)}
+                    onBlur={() => setHoveredMarkId(null)}
+                    className="block truncate text-sm font-medium text-link hover:underline underline-offset-4"
+                  >
+                    {row.name}
+                  </Link>
+                  <p className="text-xs text-muted-foreground">{row.meta}</p>
+                </div>
+                <span className="shrink-0 pt-4 text-xs text-muted-foreground tabular-nums">
+                  {row.count}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </section>
+  )
+}

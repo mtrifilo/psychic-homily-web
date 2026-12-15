@@ -83,6 +83,7 @@ describe('useHomeLayout', () => {
       'saved_shows',
       'library_updates',
       'nearby_shows',
+      'nearby_venues',
       'city_graph',
       'radio_shows',
     ])

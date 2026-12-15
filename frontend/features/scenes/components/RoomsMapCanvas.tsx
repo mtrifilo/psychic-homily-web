@@ -18,7 +18,9 @@ import {
   type RoomsMapLayer,
   roomsMapStyle,
 } from './roomsMapStyle'
+import { type RevealInsets, revealPanBy } from './roomsMapReveal'
 import { useCoarsePointer } from '@/lib/hooks/common/useCoarsePointer'
+import { useReducedMotion } from '@/lib/hooks/common/useReducedMotion'
 import { cn } from '@/lib/utils'
 
 /**
@@ -65,6 +67,25 @@ export interface RoomsMapSetup {
   zoomControlPosition: 'top-left' | 'top-right'
 }
 
+/**
+ * A point the reader must be able to see, and what covers the map's edges
+ * (a card, the zoom buttons). Each new `key` pans the map the smallest
+ * distance that brings the point into the uncovered part (see
+ * roomsMapReveal.ts); a point already in it is left where it is.
+ */
+export interface RoomsMapReveal {
+  key: string
+  lng: number
+  lat: number
+  insets: RevealInsets
+}
+
+/** Where a hovered room's mark is drawn, in CSS px from the map's top left. */
+export interface RoomsMapAnchor {
+  x: number
+  y: number
+}
+
 export interface RoomsMapCanvasProps {
   /** Read when the canvas mounts; see RoomsMapSetup. */
   setup: RoomsMapSetup
@@ -78,8 +99,13 @@ export interface RoomsMapCanvasProps {
   camera: RoomsMapCamera
   /** The room under the pointer, owned by the caller. */
   hoveredId: number | null
-  /** Reports a room the pointer entered or left. The caller owns the id. */
-  onHover: (id: number | null) => void
+  /**
+   * Reports a room the pointer entered (with where its mark is drawn, for a
+   * tooltip) or left (null). The caller owns the id.
+   */
+  onHover: (id: number | null, anchor: RoomsMapAnchor | null) => void
+  /** A point to bring into view; see RoomsMapReveal. */
+  reveal?: RoomsMapReveal | null
   /** A click or tap on a room. */
   onSelect: (id: number) => void
   /** Held over the canvas until the map's first full render. */
@@ -111,6 +137,7 @@ export function RoomsMapCanvas({
   camera,
   hoveredId,
   onHover,
+  reveal = null,
   onSelect,
   placeholder,
   testId,
@@ -249,10 +276,15 @@ export function RoomsMapCanvas({
       event: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] },
     ) => {
       if (coarsePointerRef.current) return
-      const id = event.features?.[0]?.id
+      const feature = event.features?.[0]
+      const id = feature?.id
       if (typeof id !== 'number' || id === reported) return
       reported = id
-      onHoverRef.current(id)
+      const anchor =
+        feature?.geometry?.type === 'Point'
+          ? instance.project(feature.geometry.coordinates as [number, number])
+          : null
+      onHoverRef.current(id, anchor ? { x: anchor.x, y: anchor.y } : null)
     }
     // Clears only a hover this map reported, so a pointer leaving a room it
     // never reported (a coarse pointer's) leaves the caller's hover alone.
@@ -260,7 +292,7 @@ export function RoomsMapCanvas({
       instance.getCanvas().style.cursor = ''
       if (reported === null) return
       reported = null
-      onHoverRef.current(null)
+      onHoverRef.current(null, null)
     }
     clearPointerHoverRef.current = handleLeave
     // A map-wide click resolved through circleMarkAt rather than a layer
@@ -317,6 +349,23 @@ export function RoomsMapCanvas({
     // instance.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map, camera.key])
+
+  // Each reveal request pans once, when it is made; the reader may move the
+  // map away again without it pulling back.
+  const reducedMotion = useReducedMotion()
+  useEffect(() => {
+    if (!map || !reveal) return
+    const container = map.getContainer()
+    const [dx, dy] = revealPanBy(
+      map.project([reveal.lng, reveal.lat]),
+      { width: container.clientWidth, height: container.clientHeight },
+      reveal.insets,
+    )
+    if (dx === 0 && dy === 0) return
+    map.panBy([dx, dy], { duration: reducedMotion ? 0 : 300 })
+    // Keyed on the request, not the object (see the camera above).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map, reveal?.key])
 
   // ONE hover id, owned by the caller. The map never sets its own hover state
   // from a pointer event: it reports the room and waits to be told, so a list

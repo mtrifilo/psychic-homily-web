@@ -84,6 +84,7 @@ const SECTIONS = {
   saved_shows: <div data-testid="section">saved_shows</div>,
   library_updates: <div data-testid="section">library_updates</div>,
   nearby_shows: <div data-testid="section">nearby_shows</div>,
+  nearby_venues: <div data-testid="section">nearby_venues</div>,
   city_graph: <div data-testid="section">city_graph</div>,
   radio_shows: <div data-testid="section">radio_shows</div>,
 }
@@ -280,7 +281,7 @@ describe('HomeLayoutRuntime', () => {
     const collapsible = Array.from(
       container.querySelectorAll('div[class*="empty:hidden"]')
     )
-    expect(collapsible).toHaveLength(5)
+    expect(collapsible).toHaveLength(6)
     expect(collapsible.filter(spacer => spacer.childNodes.length === 0)).toHaveLength(1)
   })
 
@@ -322,6 +323,7 @@ describe('HomeLayoutRuntime', () => {
       'saved_shows',
       'library_updates',
       'nearby_shows',
+      'nearby_venues',
       'radio_shows',
       'city_graph',
     ])
@@ -357,6 +359,7 @@ describe('HomeLayoutRuntime', () => {
       'saved_shows',
       'library_updates',
       'nearby_shows',
+      'nearby_venues',
       'city_graph',
       'radio_shows',
     ])
@@ -375,8 +378,18 @@ describe('HomeLayoutRuntime', () => {
       'saved_shows',
       'library_updates',
       'nearby_shows',
+      'nearby_venues',
       'city_graph',
     ])
+  })
+
+  it('does not mount the venues map section while it is hidden', () => {
+    layout = setHomeSectionVisibility(resolveHomeLayout(null), 'nearby_venues', false)
+
+    render(<HomeLayoutRuntime initialLayout={null} sections={SECTIONS} />)
+
+    expect(renderedOrder()).not.toContain('nearby_venues')
+    expect(renderedOrder()).toContain('nearby_shows')
   })
 
   it('shows one line and exactly one Customize control when every section is hidden', () => {

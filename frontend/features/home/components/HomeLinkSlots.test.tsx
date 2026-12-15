@@ -114,6 +114,7 @@ const SECTIONS = {
   saved_shows: <SavedShowsModule />,
   library_updates: <div>library_updates</div>,
   nearby_shows: <NearbyShowsSection id="nearby" />,
+  nearby_venues: <div>nearby_venues</div>,
   city_graph: <div>city_graph</div>,
   radio_shows: <div>radio_shows</div>,
 }
@@ -240,6 +241,7 @@ describe('the relocating link rows across every layout', () => {
       ['saved_shows', 'pageEnd'],
       ['library_updates', 'pageEnd'],
       ['city_graph', 'pageEnd'],
+      ['nearby_venues', 'pageEnd'],
       ['radio_shows', 'empty'],
     ]
     for (const [id, slot] of steps) {

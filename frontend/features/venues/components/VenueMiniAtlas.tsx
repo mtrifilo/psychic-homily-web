@@ -114,7 +114,8 @@ export function VenueMiniAtlas({
       features={features}
       camera={camera}
       hoveredId={hoveredVenueId}
-      onHover={onHoverVenue}
+      // The page's hover is the room id alone; the mark's position is unused.
+      onHover={(venueId) => onHoverVenue(venueId)}
       onSelect={onSelectVenue}
       placeholder={<MiniAtlasSkeleton />}
       testId="venue-mini-atlas-canvas"

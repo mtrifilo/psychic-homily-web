@@ -22,14 +22,24 @@ function order(sections: { id: string }[]) {
 }
 
 describe('HOME_SECTIONS', () => {
-  it('ships library updates second and radio before the scene graph', () => {
+  it('ships library updates second, venues under nearby shows, and radio before the scene graph', () => {
     expect(DEFAULT_ORDER).toEqual([
       'saved_shows',
       'library_updates',
       'nearby_shows',
+      'nearby_venues',
       'radio_shows',
       'city_graph',
     ])
+  })
+
+  it('shows the venues map by default, and lets it render nothing', () => {
+    expect(HOME_SECTIONS.find(section => section.id === 'nearby_venues')).toMatchObject({
+      title: 'Venues near you',
+      description: 'A map of the rooms in your city. Tap a dot to see what is on.',
+      defaultVisible: true,
+      mayRenderNothing: true,
+    })
   })
 })
 
@@ -43,6 +53,7 @@ describe('resolveHomeLayout', () => {
   it('renders a stored order verbatim', () => {
     const stored = document([
       { id: 'radio_shows', visible: true },
+      { id: 'nearby_venues', visible: true },
       { id: 'saved_shows', visible: true },
       { id: 'library_updates', visible: true },
       { id: 'nearby_shows', visible: true },
@@ -51,6 +62,7 @@ describe('resolveHomeLayout', () => {
 
     expect(order(resolveHomeLayout(stored))).toEqual([
       'radio_shows',
+      'nearby_venues',
       'saved_shows',
       'library_updates',
       'nearby_shows',
@@ -67,6 +79,7 @@ describe('resolveHomeLayout', () => {
       { id: 'saved_shows', visible: true },
       { id: 'library_updates', visible: false },
       { id: 'nearby_shows', visible: true },
+      { id: 'nearby_venues', visible: true },
       { id: 'city_graph', visible: true },
     ])
 
@@ -76,6 +89,7 @@ describe('resolveHomeLayout', () => {
       'saved_shows',
       'library_updates',
       'nearby_shows',
+      'nearby_venues',
       'city_graph',
     ])
     expect(resolved[2]).toMatchObject({ id: 'library_updates', visible: false })
@@ -89,6 +103,7 @@ describe('resolveHomeLayout', () => {
       { id: 'saved_shows', visible: true },
       { id: 'library_updates', visible: true },
       { id: 'nearby_shows', visible: false },
+      { id: 'nearby_venues', visible: true },
       { id: 'radio_shows', visible: true },
       { id: 'city_graph', visible: true },
     ])
@@ -99,8 +114,9 @@ describe('resolveHomeLayout', () => {
   })
 
   // A viewer who saved a layout under an earlier default keeps that order: it
-  // is theirs, not the default. A section shipped since (library_updates)
-  // joins it at its default index, slot 2; one retired since drops out.
+  // is theirs, not the default. Sections shipped since (library_updates,
+  // nearby_venues) join it at their default indexes; one retired since drops
+  // out.
   it('keeps a full stored order written under an earlier default', () => {
     const stored = document([
       { id: 'saved_shows', visible: true },
@@ -114,9 +130,27 @@ describe('resolveHomeLayout', () => {
       'saved_shows',
       'library_updates',
       'nearby_shows',
+      'nearby_venues',
       'city_graph',
       'radio_shows',
     ])
+  })
+
+  // A layout saved just before the venues map shipped: the map appears for
+  // that viewer too, visible, directly under the nearby shows.
+  it('gives a layout saved before the venues map the map, under nearby shows', () => {
+    const stored = document([
+      { id: 'saved_shows', visible: true },
+      { id: 'library_updates', visible: false },
+      { id: 'nearby_shows', visible: true },
+      { id: 'radio_shows', visible: true },
+      { id: 'city_graph', visible: false },
+    ])
+
+    const resolved = resolveHomeLayout(stored)
+    expect(order(resolved)).toEqual(DEFAULT_ORDER)
+    expect(resolved[3]).toMatchObject({ id: 'nearby_venues', visible: true })
+    expect(resolved[1]).toMatchObject({ id: 'library_updates', visible: false })
   })
 
   it('restores an omitted graph after radio, at its new default index', () => {
@@ -186,8 +220,9 @@ describe('moveHomeSection', () => {
     expect(order(moved ?? [])).toEqual([
       'saved_shows',
       'library_updates',
-      'radio_shows',
       'nearby_shows',
+      'radio_shows',
+      'nearby_venues',
       'city_graph',
     ])
   })
@@ -211,8 +246,9 @@ describe('moveHomeSection', () => {
     expect(order(moved ?? [])).toEqual([
       'saved_shows',
       'library_updates',
-      'radio_shows',
       'nearby_shows',
+      'radio_shows',
+      'nearby_venues',
       'city_graph',
     ])
     expect(moved?.find(s => s.id === 'radio_shows')?.visible).toBe(false)
@@ -243,6 +279,7 @@ describe('toHomeLayoutDocument', () => {
         { id: 'saved_shows', visible: true },
         { id: 'library_updates', visible: true },
         { id: 'nearby_shows', visible: true },
+        { id: 'nearby_venues', visible: true },
         { id: 'radio_shows', visible: false },
         { id: 'city_graph', visible: true },
       ],

@@ -1,0 +1,39 @@
+{
+  "name": "home.nearby-venues",
+  "title": "Venues near you, on the signed-in home",
+  "roles": ["user"],
+  "seed": null,
+  "covers": [
+    "frontend/features/home/components/nearby-venues/**",
+    "frontend/features/home/nearbyVenues.ts",
+    "frontend/features/home/sections.ts",
+    "frontend/features/scenes/components/RoomsMapCanvas.tsx",
+    "frontend/features/scenes/components/roomsMapStyle.ts",
+    "frontend/features/scenes/components/roomsMapReveal.ts"
+  ],
+  "reach": [
+    { "action": "goto", "path": "/" },
+    { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "Shows near you this week", "exact": true }, "timeoutMs": 15000 },
+    { "action": "scroll", "target": { "testId": "home-nearby-venues" } }
+  ],
+  "checks": [
+    { "action": "expect", "check": "visible", "target": { "role": "heading", "nameMatches": "^Venues", "within": { "testId": "home-nearby-venues" } }, "timeoutMs": 15000 },
+    { "action": "expect", "check": "visible", "target": { "testId": "nearby-venues-map" } },
+    { "action": "expect", "check": "visible", "target": { "role": "link", "nameMatches": "^All venues in ", "within": { "testId": "home-nearby-venues" } } },
+    { "action": "expect", "check": "visible", "target": { "role": "button", "nameMatches": "^Change city, now ", "within": { "testId": "home-nearby-venues" } } },
+    { "action": "expect", "check": "visible", "target": { "role": "link", "nameMatches": " in the Atlas", "within": { "testId": "home-nearby-venues" } } },
+    { "action": "screenshot", "name": "section" }
+  ],
+  "refusedFor": [
+    {
+      "roles": ["visitor"],
+      "viewport": 1440,
+      "steps": [
+        { "action": "goto", "path": "/" },
+        { "action": "expect", "check": "visible", "target": { "role": "link", "name": "login / sign-up", "exact": true } },
+        { "action": "expect", "check": "absent", "target": { "testId": "home-nearby-venues" } }
+      ]
+    }
+  ],
+  "notes": "The section's city comes from the account's favourites, else its location: on 2026-12-15 the stage user resolved Phoenix from the driver machine's location, and stage held 9 Phoenix-metro rooms (7 street-placed, 1 booked). A city with no rooms renders no section, so a run from elsewhere can fail the first check for want of rooms, not for a defect. The driver cannot click a point on the map, so the card, the tooltip and the pan are checked by hand; a headless run has no WebGL, so the box may show the map-unavailable state, which this entry accepts (the box is what it checks)."
+}
