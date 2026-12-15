@@ -2,7 +2,7 @@ import { vi } from 'vitest'
 import { queryRenderedCircles, type RenderedCircle } from './renderedCircles'
 
 /**
- * maplibre-gl stubbed down to the seams the /venues mini Atlas drives: the
+ * maplibre-gl stubbed down to the seams a rooms map (RoomsMapCanvas) drives: the
  * listeners it binds (per layer or map-wide, several per event), the GeoJSON
  * source it feeds, the feature-state it sets for a hover, the camera fit, the
  * pins a click hit-tests (`rendered`), and the painter whose absence means a
