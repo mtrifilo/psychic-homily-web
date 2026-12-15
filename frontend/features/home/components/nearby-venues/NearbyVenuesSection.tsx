@@ -38,8 +38,9 @@ const HEADING_ID = 'home-nearby-venues-heading'
  * chose, follows or is in; a guessed city is named instead.
  *
  * Renders nothing when the area has no rooms, when nothing resolved a city,
- * or when the read fails. Every room on the map is reachable without it: the
- * list beside it, a counted mark's card, and "All venues in <City>".
+ * or when the read fails. Without the canvas, rooms are reached through the
+ * busiest-rooms list beside it (desktop) and "All venues in <City>", which
+ * lists the named city's rooms only, not the rest of the metro the map shows.
  */
 export function NearbyVenuesSection({ id }: { id: string }) {
   const selection = useHomeShowCitySelection({ resolveCityForCopy: true })

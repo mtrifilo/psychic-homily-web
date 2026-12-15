@@ -13,19 +13,24 @@ const LINK = 'text-link hover:underline underline-offset-4'
  * rooms, each a link.
  *
  * Docked by its parent above the map's OpenStreetMap credit, which it must
- * never cover. Escape and the close button dismiss it; the close button has
- * a 44px target for a finger.
+ * never cover, and no taller than its parent allows: a counted mark's rows
+ * scroll inside it rather than push its title and close button off the map.
+ * The close button has a 44px target for a finger; the parent closes it on
+ * Escape.
  */
 export function NearbyVenuesCard({
   mark,
   onClose,
   bottomPx,
+  maxHeight,
   ref,
 }: {
   mark: VenueMark
   onClose: () => void
   /** Distance from the map's bottom edge: above the credit, with a gap. */
   bottomPx: number
+  /** The tallest the card may grow, as a CSS length. */
+  maxHeight?: string
   ref?: Ref<HTMLDivElement>
 }) {
   const title = markTitle(mark)
@@ -35,11 +40,8 @@ export function NearbyVenuesCard({
       role="group"
       aria-label={title}
       data-testid="nearby-venues-card"
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') onClose()
-      }}
-      className="absolute inset-x-2 z-[5] rounded-md border border-border bg-card px-3 pt-2 pb-3 shadow-md"
-      style={{ bottom: bottomPx }}
+      className="absolute inset-x-2 z-[5] flex flex-col rounded-md border border-border bg-card px-3 pt-2 pb-3 shadow-md"
+      style={{ bottom: bottomPx, maxHeight }}
     >
       {mark.kind === 'room' ? (
         <RoomCardBody mark={mark} onClose={onClose} />
@@ -107,7 +109,7 @@ function StackCardBody({
         </div>
         <CloseButton onClose={onClose} label={copy.title} />
       </div>
-      <ul className="mt-1">
+      <ul className="mt-1 min-h-0 overflow-y-auto">
         {copy.rows.map((row) => (
           <li
             key={row.id}

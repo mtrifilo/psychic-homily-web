@@ -58,7 +58,7 @@ describe('NearbyVenuesCard', () => {
     expect(screen.getByTestId('nearby-venues-card')).toHaveStyle({ bottom: '30px' })
   })
 
-  it('closes from its 44px close button and from Escape', async () => {
+  it('closes from its 44px close button', async () => {
     const user = userEvent.setup()
     const onClose = vi.fn()
     render(<NearbyVenuesCard mark={ROOM} bottomPx={30} onClose={onClose} />)
@@ -67,9 +67,13 @@ describe('NearbyVenuesCard', () => {
     expect(close).toHaveClass('size-11')
     await user.click(close)
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
 
-    screen.getByRole('link', { name: 'Venue page →' }).focus()
-    await user.keyboard('{Escape}')
-    expect(onClose).toHaveBeenCalledTimes(2)
+  it('caps its height and scrolls a counted mark’s rows instead', () => {
+    render(
+      <NearbyVenuesCard mark={STACK} bottomPx={30} maxHeight="calc(100% - 86px)" onClose={vi.fn()} />,
+    )
+    expect(screen.getByTestId('nearby-venues-card')).toHaveStyle({ maxHeight: 'calc(100% - 86px)' })
+    expect(screen.getByRole('list')).toHaveClass('overflow-y-auto')
   })
 })

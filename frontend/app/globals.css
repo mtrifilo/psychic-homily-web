@@ -523,15 +523,22 @@
   max-width: 100%;
 }
 
-/* Every rooms map turns on MapLibre's cooperative-gesture overlay (z-index
- * 99999 inside the map), which dims everything under it; the required
- * OpenStreetMap credit must stay readable above it. */
+/* A rooms map is its own stacking context, so the z-indexes inside it
+ * (MapLibre's 99999 cooperative-gesture overlay, the credit's 100000 below)
+ * order the map's own layers and never reach the page's top bar, tab bar or
+ * popovers, which nothing else between the map and the root would contain.
+ * Inside it, the required OpenStreetMap credit stays readable above the
+ * overlay that dims the rest of the map. */
+.ph-mini-atlas.maplibregl-map {
+  isolation: isolate;
+}
 .ph-mini-atlas.maplibregl-map .maplibregl-ctrl-bottom-left {
   z-index: 100000;
 }
 
 /* The home "Venues near you" map's zoom buttons draw at 32px inside a 44px
- * touch target; the stretched ::after is the target. */
+ * touch target: the stretched ::after is the target. It grows outward only,
+ * so neither button's target reaches over the other's face. */
 [data-home-venues-map] .maplibregl-map .maplibregl-ctrl-group button {
   position: relative;
   width: 32px;
@@ -540,7 +547,13 @@
 [data-home-venues-map] .maplibregl-map .maplibregl-ctrl-group button::after {
   content: '';
   position: absolute;
-  inset: -6px;
+  inset: 0 -6px;
+}
+[data-home-venues-map] .maplibregl-map .maplibregl-ctrl-group button:first-child::after {
+  top: -6px;
+}
+[data-home-venues-map] .maplibregl-map .maplibregl-ctrl-group button:last-child::after {
+  bottom: -6px;
 }
 /* The zoom buttons take the app theme with the streets under them: the card
  * colour, the border token, and in dark the icons (black SVGs) inverted. */

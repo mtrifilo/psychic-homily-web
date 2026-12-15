@@ -26,17 +26,32 @@ import {
   nearbyVenuesLayers,
 } from './nearbyVenuesMapLayers'
 
-/** Space held between the opening view's marks and the map's edges. */
+/**
+ * Space held between the opening view's marks and the map's edges: the
+ * board's 28px, and at the bottom room for the one-line credit (20px) with
+ * 16px above it.
+ */
 const OPENING_PADDING_PX = { top: 28, right: 28, bottom: 36, left: 28 }
 
 /** The gap between the card and the credit under it, and the map's sides. */
 const CARD_GAP_PX = 8
 
 /**
- * The width the top-right zoom buttons take, margin included. A selected mark
- * is panned out of this column as well as from under the card.
+ * The width the top-right zoom buttons take: MapLibre's 10px corner margin
+ * plus the 32px buttons and their 1px borders (globals.css). A selected mark
+ * is panned out of this column as well as from under the card. The column
+ * is treated as full height, which pans a mark near the right edge a little
+ * further than the buttons alone would need.
  */
-const ZOOM_COLUMN_PX = 56
+const ZOOM_COLUMN_PX = 44
+
+/**
+ * Map kept clear above the card, however many rooms a counted mark's card
+ * lists (its rows scroll instead): below the zoom buttons (MapLibre's 10px
+ * corner margin, two 32px buttons and their borders: 76px), with a gap, and
+ * room for the selected mark to show above the card.
+ */
+const CARD_TOP_CLEAR_PX = 84
 
 /** The tooltip's gap above the hovered (so grown) mark it names. */
 const TOOLTIP_GAP_PX = 6
@@ -147,21 +162,33 @@ export default function NearbyVenuesMap({
 
   const rootRef = useRef<HTMLDivElement | null>(null)
   const creditHeight = useCreditHeight(rootRef)
-  const [cardHeight, setCardHeight] = useState(0)
-  // Stable, so the card's observer attaches once per card rather than on
-  // every render (each hover re-renders this map).
-  const measureCard = useCallback((card: HTMLDivElement | null) => {
-    if (!card || typeof ResizeObserver === 'undefined') return
-    const resize = new ResizeObserver(() => setCardHeight(card.offsetHeight))
-    resize.observe(card)
-    return () => resize.disconnect()
-  }, [])
+  // The open card's height, with the mark it was measured for, so a card
+  // that just opened is never revealed against the previous card's size.
+  const [card, setCard] = useState<{ markId: number; height: number } | null>(null)
+  // Stable per selection, so the card's observer attaches once per card
+  // rather than on every render (each hover re-renders this map).
+  const openMarkId = selected?.id ?? null
+  const measureCard = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (!node || openMarkId === null || typeof ResizeObserver === 'undefined') return
+      const resize = new ResizeObserver(() =>
+        setCard({ markId: openMarkId, height: node.offsetHeight }),
+      )
+      resize.observe(node)
+      return () => resize.disconnect()
+    },
+    [openMarkId],
+  )
   const cardBottom = creditHeight + CARD_GAP_PX
 
+  // One pan per opened card: keyed on the mark alone, so a later change in
+  // the card's or the credit's size (a resize, a rotated phone) does not
+  // pull back a map the reader has since moved.
+  const cardHeight = card && selected && card.markId === selected.id ? card.height : 0
   const reveal: RoomsMapReveal | null =
     selected && cardHeight > 0
       ? {
-          key: `${selected.id}:${cardHeight}:${creditHeight}`,
+          key: String(selected.id),
           lng: selected.lng,
           lat: selected.lat,
           insets: {
@@ -172,6 +199,17 @@ export default function NearbyVenuesMap({
           },
         }
       : null
+
+  // Escape closes the card wherever focus is: it opens from a click on the
+  // canvas, which keyboard focus never reaches.
+  useEffect(() => {
+    if (openMarkId === null) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSelectedId(null)
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [openMarkId])
 
   return (
     <div ref={rootRef} data-home-venues-map className="absolute inset-0">
@@ -209,6 +247,7 @@ export default function NearbyVenuesMap({
           key={selected.id}
           mark={selected}
           bottomPx={cardBottom}
+          maxHeight={`calc(100% - ${cardBottom + CARD_TOP_CLEAR_PX}px)`}
           onClose={() => setSelectedId(null)}
           ref={measureCard}
         />

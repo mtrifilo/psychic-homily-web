@@ -49,12 +49,13 @@ Notes: A signed-in non-admin sees Access Denied for a moment and is sent home; a
 **How to reach it**
 
 1. `goto /`
-2. `expect visible role=heading name="Shows near you this week"`
+2. `expect visible role=heading name~/^Shows/`
 3. `scroll testId="home-nearby-venues"`
 
 **What is checked** (every role, theme and width)
 
 - `expect visible within(testId="home-nearby-venues") role=heading name~/^Venues/`
+- `expect visible within(testId="home-nearby-venues") text~/\d+ rooms? · \d+ with shows coming up/`
 - `expect visible testId="nearby-venues-map"`
 - `expect visible within(testId="home-nearby-venues") role=link name~/^All venues in /`
 - `expect visible within(testId="home-nearby-venues") role=button name~/^Change city, now /`
@@ -67,9 +68,9 @@ Notes: A signed-in non-admin sees Access Denied for a moment and is sent home; a
 2. `expect visible role=link name="login / sign-up"`
 3. `expect absent testId="home-nearby-venues"`
 
-**Covers** `frontend/features/home/components/nearby-venues/**`, `frontend/features/home/nearbyVenues.ts`, `frontend/features/home/sections.ts`, `frontend/features/scenes/components/RoomsMapCanvas.tsx`, `frontend/features/scenes/components/roomsMapStyle.ts`, `frontend/features/scenes/components/roomsMapReveal.ts`
+**Covers** `frontend/features/home/components/nearby-venues/**`, `frontend/features/home/nearbyVenues.ts`, `frontend/features/home/sections.ts`, `frontend/features/scenes/components/RoomsMapCanvas.tsx`, `frontend/features/scenes/components/roomsMapStyle.ts`, `frontend/features/scenes/components/roomsMapReveal.ts`, `frontend/features/scenes/components/venuePinLayer.ts`
 
-Notes: The section's city comes from the account's favourites, else its location: on 2026-12-15 the stage user resolved Phoenix from the driver machine's location, and stage held 9 Phoenix-metro rooms (7 street-placed, 1 booked). A city with no rooms renders no section, so a run from elsewhere can fail the first check for want of rooms, not for a defect. The driver cannot click a point on the map, so the card, the tooltip and the pan are checked by hand; a headless run has no WebGL, so the box may show the map-unavailable state, which this entry accepts (the box is what it checks).
+Notes: The section's city comes from the account's favourites, else its location: on 2026-12-15 the stage user resolved its city from the driver's location, and that metro held 9 rooms on stage (7 street-placed, 1 booked). A city with no rooms renders no section, so a run from elsewhere can fail the first check for want of rooms, not for a defect. The subline check proves the area's rooms were read; the driver cannot click a point on the map, so the card, the tooltip and the pan are checked by hand. A headless run has no WebGL, so the box may show the map-unavailable state, which this entry accepts: a canvas defect that throws on mount shows the same state, and only a headed run (--headed) proves the map draws.
 
 ## library
 

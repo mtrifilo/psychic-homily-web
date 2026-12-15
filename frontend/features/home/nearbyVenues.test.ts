@@ -308,9 +308,7 @@ describe('busiestRooms', () => {
 })
 
 describe('nearbyVenuesMapSummary', () => {
-  it('says how many rooms the map holds and where every room is listed', () => {
-    expect(nearbyVenuesMapSummary(18, PHOENIX)).toBe(
-      'Map of 18 rooms in Phoenix, AZ. Every room is on the venues page linked above.',
-    )
+  it('says how many rooms the map holds, and claims no more', () => {
+    expect(nearbyVenuesMapSummary(18, PHOENIX)).toBe('Map of 18 rooms in the Phoenix, AZ area.')
   })
 })

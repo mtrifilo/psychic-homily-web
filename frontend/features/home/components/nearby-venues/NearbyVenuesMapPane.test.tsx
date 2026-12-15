@@ -86,7 +86,7 @@ describe('NearbyVenuesMapPane', () => {
     expect(stubMaps).toHaveLength(1)
   })
 
-  it('says the map is unavailable in its box, links every room, and reports once', async () => {
+  it('says the map is unavailable in its box, links the city venues, and reports once', async () => {
     window.IntersectionObserver = OnScreenObserver as unknown as typeof IntersectionObserver
     stubMapOptions.grantContext = false
     const first = mountPane()

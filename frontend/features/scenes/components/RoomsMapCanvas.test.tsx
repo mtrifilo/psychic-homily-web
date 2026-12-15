@@ -258,6 +258,22 @@ describe('RoomsMapCanvas', () => {
     expect(onHover).toHaveBeenLastCalledWith(null, null)
   })
 
+  it('ends a hover it reported when the camera starts to move, and reports again after', () => {
+    const onHover = vi.fn()
+    render(<RoomsMapCanvas {...props({ onHover })} />)
+    const map = theMap()
+    loadMap(map)
+    const over = { features: [{ id: 5, geometry: { type: 'Point', coordinates: [40, 60] } }] }
+
+    act(() => map.fire(`mousemove:${HIT_LAYER_ID}`, over))
+    act(() => map.fire('movestart'))
+    expect(onHover).toHaveBeenLastCalledWith(null, null)
+
+    act(() => map.fire(`mousemove:${HIT_LAYER_ID}`, over))
+    expect(onHover).toHaveBeenLastCalledWith(5, { x: 40, y: 60 })
+    expect(onHover).toHaveBeenCalledTimes(3)
+  })
+
   describe('a reveal request', () => {
     const SIZE = { clientWidth: 358, clientHeight: 280 }
     const UNDER_CARD = { top: 0, right: 0, bottom: 120, left: 0 }

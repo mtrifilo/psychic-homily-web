@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, render, screen } from '@testing-library/react'
 import {
   loadStubMap,
@@ -134,5 +134,82 @@ describe('NearbyVenuesMap', () => {
     )
     expect(screen.queryByTestId('nearby-venues-tooltip')).not.toBeInTheDocument()
     expect(map.setFeatureState).toHaveBeenLastCalledWith({ source: 'rooms', id: -2 }, { hover: true })
+  })
+
+  describe('with sizes measured', () => {
+    // The test setup's ResizeObserver never reports; this one reports when
+    // told, for the nodes it was given.
+    const observed: { node: Element; report: () => void }[] = []
+    const realObserver = window.ResizeObserver
+    class ReportingObserver {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(node: Element) {
+        observed.push({ node, report: () => this.callback([], this as unknown as ResizeObserver) })
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+    beforeEach(() => {
+      observed.length = 0
+      window.ResizeObserver = ReportingObserver as unknown as typeof ResizeObserver
+    })
+    afterEach(() => {
+      window.ResizeObserver = realObserver
+    })
+
+    // A room drawn at map pixel (100, 250): the stub projects [lng, lat] to
+    // the same pixels.
+    const LOW_MARKS = venueMarks(
+      placeRooms([
+        venue(7, { name: 'Low Room', street_latitude: 250, street_longitude: 100, upcoming_show_count: 3 }),
+      ]),
+    )
+
+    it('pans a mark the opened card would cover, once, keyed on the mark', () => {
+      const { rerender } = render(
+        <NearbyVenuesMap marks={LOW_MARKS} openingBounds={null} hoveredMarkId={null} onHoverMark={vi.fn()} />,
+      )
+      const map = onlyStubMap()
+      Object.defineProperties(map.options.container as HTMLElement, {
+        clientWidth: { value: 358 },
+        clientHeight: { value: 280 },
+      })
+      loadStubMap(map)
+
+      map.rendered[MARKS_LAYER_ID] = [renderedCircle({ x: 100, y: 250, id: 7 })]
+      act(() => map.fire('click', { point: { x: 100, y: 250 } }))
+      const card = screen.getByTestId('nearby-venues-card')
+      Object.defineProperty(card, 'offsetHeight', { value: 100, configurable: true })
+      act(() => observed.filter((o) => o.node === card).forEach((o) => o.report()))
+
+      // Credit unmeasured here (0), so the card covers 8 + 100px from the
+      // bottom: the mark must rise to 280 - 108 - 16 = 156.
+      expect(map.panBy).toHaveBeenCalledTimes(1)
+      expect(map.panBy.mock.calls[0][0]).toEqual([0, 250 - 156])
+
+      // A later change in the card's size does not pull the map back.
+      Object.defineProperty(card, 'offsetHeight', { value: 120, configurable: true })
+      act(() => observed.filter((o) => o.node === card).forEach((o) => o.report()))
+      rerender(
+        <NearbyVenuesMap marks={LOW_MARKS} openingBounds={null} hoveredMarkId={null} onHoverMark={vi.fn()} />,
+      )
+      expect(map.panBy).toHaveBeenCalledTimes(1)
+    })
+
+    it('closes the card on Escape wherever focus is', () => {
+      render(
+        <NearbyVenuesMap marks={LOW_MARKS} openingBounds={null} hoveredMarkId={null} onHoverMark={vi.fn()} />,
+      )
+      const map = onlyStubMap()
+      loadStubMap(map)
+      map.rendered[MARKS_LAYER_ID] = [renderedCircle({ x: 100, y: 250, id: 7 })]
+      act(() => map.fire('click', { point: { x: 100, y: 250 } }))
+      expect(screen.getByTestId('nearby-venues-card')).toBeInTheDocument()
+
+      act(() => {
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      })
+      expect(screen.queryByTestId('nearby-venues-card')).not.toBeInTheDocument()
+    })
   })
 })

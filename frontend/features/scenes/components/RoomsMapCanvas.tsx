@@ -101,7 +101,8 @@ export interface RoomsMapCanvasProps {
   hoveredId: number | null
   /**
    * Reports a room the pointer entered (with where its mark is drawn, for a
-   * tooltip) or left (null). The caller owns the id.
+   * tooltip) or left (null), and null when the camera starts to move. The
+   * caller owns the id.
    */
   onHover: (id: number | null, anchor: RoomsMapAnchor | null) => void
   /** A point to bring into view; see RoomsMapReveal. */
@@ -310,6 +311,11 @@ export function RoomsMapCanvas({
     instance.on('mouseenter', hitLayerId, handleEnter)
     instance.on('mousemove', hitLayerId, handleMove)
     instance.on('mouseleave', hitLayerId, handleLeave)
+    // A camera move (a drag, a pan to reveal a room) carries the room away
+    // from where it was reported, and MapLibre sends no mousemove during a
+    // drag; the hover ends, and the next mousemove over a room reports it
+    // again at its new place.
+    instance.on('movestart', handleLeave)
     instance.on('click', handleClick)
     instance.on('load', () => {
       setMap(instance)

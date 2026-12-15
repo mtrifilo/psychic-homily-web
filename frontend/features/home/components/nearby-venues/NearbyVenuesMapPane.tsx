@@ -54,7 +54,7 @@ function MapUnavailable({ city }: { city: CityState }) {
  *
  * A map that fails, as a chunk that cannot be fetched or a map that cannot
  * draw, is caught inside the box: it says the map is unavailable and links
- * every room, the rest of the page stands, and Sentry hears once. A map that
+ * the city's venues, the rest of the page stands, and Sentry hears once. A map that
  * could not draw latches the section for the page load (latchAtlasMapFailure),
  * so a later mount (another city, the section shown again) shows the box
  * without building a map or reporting again.

@@ -74,7 +74,7 @@ describe('NearbyVenuesSection', () => {
     })
   })
 
-  it('names the city, counts its rooms, and links every room and the Atlas', () => {
+  it('names the city, counts its rooms, and links its venues and the Atlas', () => {
     render(<NearbyVenuesSection id="venues" />)
     expect(screen.getByRole('heading', { level: 2, name: 'Venues near you' })).toBeInTheDocument()
     expect(screen.getByText('Phoenix, AZ · 3 rooms · 2 with shows coming up')).toBeInTheDocument()

@@ -72,7 +72,8 @@ func TestHomeLayoutValidate_AcceptsANilSectionList(t *testing.T) {
 }
 
 // Every known section placed at once is the largest document a client can
-// send, and the schema's maxItems has to admit it.
+// send, and Validate accepts it (the maxItems tag is pinned to the whitelist's
+// length by TestHomeSectionMaxItemsMatchesVocabulary).
 func TestHomeLayoutValidate_AcceptsEveryKnownSection(t *testing.T) {
 	all := make([]HomeLayoutSection, 0, len(knownHomeSections))
 	for _, id := range knownHomeSections {

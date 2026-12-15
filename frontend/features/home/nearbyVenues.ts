@@ -51,8 +51,9 @@ export const NEARBY_VENUES_LIST_ROWS = 5
 
 /**
  * The city the section opens on: the first of the cities the home's city
- * selection resolved (the viewer's pick, else their favourites in stored
- * order, else their location, else the liveliest city). One city, because a
+ * selection resolves for this section (the viewer's favourites in stored
+ * order, else their location, else the liveliest city; never the Shows
+ * section's pick, which is that section's own state). One city, because a
  * map of rooms is one metro. Null when nothing resolved.
  */
 export function initialVenueCity(
@@ -281,8 +282,9 @@ export function openingBounds(
 
 // ── Card copy ─────────────────────────────────────────────────────────────
 
+/** A room's page; by id when the room has no slug, as the Atlas panel does. */
 function venueHref(venue: VenueWithShowCount): string {
-  return `/venues/${venue.slug}`
+  return `/venues/${venue.slug || venue.id}`
 }
 
 /** What a mark is called: its room's name, or its counted mark's title. */
@@ -424,5 +426,5 @@ export function busiestRooms(
 
 /** What a screen reader hears in place of the map. */
 export function nearbyVenuesMapSummary(placedCount: number, city: CityState): string {
-  return `Map of ${plural(placedCount, 'room')} in ${cityLabel(city)}. Every room is on the venues page linked above.`
+  return `Map of ${plural(placedCount, 'room')} in the ${cityLabel(city)} area.`
 }
