@@ -11,7 +11,7 @@ const ROWS: AllRoomsRow[] = [
 ]
 
 describe('AllRoomsList', () => {
-  it('is one visually hidden button while collapsed, shown when keyboard focus reaches it', async () => {
+  it('is one tab stop while collapsed: a button marked to show only on focus, its list hidden', async () => {
     const user = userEvent.setup()
     render(
       <>

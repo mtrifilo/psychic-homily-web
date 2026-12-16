@@ -282,6 +282,11 @@ export function openingBounds(
 
 // ── Card copy ─────────────────────────────────────────────────────────────
 
+/** A room's count where rooms are listed together: "12 upcoming", or "Nothing booked". */
+function roomCountLabel(upcoming: number): string {
+  return upcoming > 0 ? `${upcoming} upcoming` : 'Nothing booked'
+}
+
 /** A room's page; by id when the room has no slug, as the Atlas panel does. */
 function venueHref(venue: VenueWithShowCount): string {
   return `/venues/${venue.slug || venue.id}`
@@ -368,10 +373,7 @@ export function stackCardCopy(stack: StackMark): StackCardCopy {
         name: venue.name,
         href: venueHref(venue),
         next: venue.upcoming_show_count > 0 && date ? `Next: ${date}` : null,
-        count:
-          venue.upcoming_show_count > 0
-            ? `${venue.upcoming_show_count} upcoming`
-            : 'Nothing booked',
+        count: roomCountLabel(venue.upcoming_show_count),
       }
     }),
   }
@@ -445,7 +447,7 @@ export interface AllRoomsRow {
 /**
  * Every room the section read, the whole metro and not only what the map can
  * place, busiest first: the route to each room for a reader who cannot use
- * the map. The wording matches the counted mark's card.
+ * the map.
  */
 export function allRoomRows(
   venues: readonly VenueWithShowCount[],
@@ -463,9 +465,6 @@ export function allRoomRows(
       name: venue.name,
       href: venueHref(venue),
       locality: venueLocalityLabel(venue, city.city),
-      count:
-        venue.upcoming_show_count > 0
-          ? `${venue.upcoming_show_count} upcoming`
-          : 'Nothing booked',
+      count: roomCountLabel(venue.upcoming_show_count),
     }))
 }

@@ -152,7 +152,8 @@ export function NearbyVenuesSection({ id }: { id: string }) {
                 onHoverMark={setHoveredMarkId}
               />
               <p className="sr-only">{nearbyVenuesMapSummary(placed.length, ready.city)}</p>
-              <AllRoomsList rows={allRows} />
+              {/* Keyed like the map: a new city starts collapsed. */}
+              <AllRoomsList key={cityKey(ready.city)} rows={allRows} />
             </>
           ) : (
             <div className={NEARBY_VENUES_PANE_CLASS}>
