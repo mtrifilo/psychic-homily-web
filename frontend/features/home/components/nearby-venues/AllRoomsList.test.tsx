@@ -4,6 +4,8 @@ import userEvent from '@testing-library/user-event'
 import { AllRoomsList } from './AllRoomsList'
 import type { AllRoomsRow } from '../../nearbyVenues'
 
+const PHOENIX = { city: 'Phoenix', state: 'AZ' }
+
 const ROWS: AllRoomsRow[] = [
   { id: 1, name: 'Yucca Tap Room', href: '/venues/yucca', locality: 'Tempe', count: '58 upcoming' },
   { id: 2, name: 'Last Exit Live', href: '/venues/last-exit', locality: '', count: '12 upcoming' },
@@ -16,11 +18,11 @@ describe('AllRoomsList', () => {
     render(
       <>
         <a href="#before">before</a>
-        <AllRoomsList rows={ROWS} />
+        <AllRoomsList rows={ROWS} city={PHOENIX} />
         <a href="#after">after</a>
       </>,
     )
-    const toggle = screen.getByRole('button', { name: 'List all 3 rooms on this map' })
+    const toggle = screen.getByRole('button', { name: 'List all 3 rooms in this area' })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(toggle).toHaveClass('sr-only', 'focus:not-sr-only')
     expect(screen.getByTestId('nearby-venues-all-rooms')).not.toBeVisible()
@@ -35,14 +37,14 @@ describe('AllRoomsList', () => {
 
   it('lists every room when opened, each a link with its count, and names a city outside the section city', async () => {
     const user = userEvent.setup()
-    render(<AllRoomsList rows={ROWS} />)
-    const toggle = screen.getByRole('button', { name: 'List all 3 rooms on this map' })
+    render(<AllRoomsList rows={ROWS} city={PHOENIX} />)
+    const toggle = screen.getByRole('button', { name: 'List all 3 rooms in this area' })
     await user.click(toggle)
 
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
     // Stays visible once opened, so whoever opened it can close it.
     expect(toggle).not.toHaveClass('sr-only')
-    const list = screen.getByTestId('nearby-venues-all-rooms')
+    const list = screen.getByRole('list', { name: 'Rooms in the Phoenix, AZ area' })
     expect(list).toBeVisible()
     expect(toggle).toHaveAttribute('aria-controls', list.id)
     const items = within(list).getAllByRole('listitem')
@@ -61,12 +63,17 @@ describe('AllRoomsList', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
   })
 
+  it('counts a lone room in the singular', () => {
+    render(<AllRoomsList rows={ROWS.slice(0, 1)} city={PHOENIX} />)
+    expect(screen.getByRole('button', { name: 'List the 1 room in this area' })).toBeInTheDocument()
+  })
+
   it('starts collapsed on every mount', async () => {
     const user = userEvent.setup()
-    const { unmount } = render(<AllRoomsList rows={ROWS} />)
+    const { unmount } = render(<AllRoomsList rows={ROWS} city={PHOENIX} />)
     await user.click(screen.getByRole('button', { name: /List all/ }))
     unmount()
-    render(<AllRoomsList rows={ROWS} />)
+    render(<AllRoomsList rows={ROWS} city={PHOENIX} />)
     expect(screen.getByRole('button', { name: /List all/ })).toHaveAttribute('aria-expanded', 'false')
   })
 })

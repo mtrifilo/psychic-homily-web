@@ -20,6 +20,7 @@ function selection(
     effectiveCities: [phoenix],
     source: 'favorites',
     isResolving: false,
+    isSettled: true,
     geoAffordanceCity: null,
     selectionDiffersFromFavorites: false,
     onFilterChange: vi.fn(),

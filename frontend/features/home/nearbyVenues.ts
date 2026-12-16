@@ -426,9 +426,33 @@ export function busiestRooms(
     })
 }
 
-/** What a screen reader hears in place of the map. */
-export function nearbyVenuesMapSummary(placedCount: number, city: CityState): string {
-  return `Map of ${plural(placedCount, 'room')} in the ${cityLabel(city)} area. The button after the map lists every room.`
+/**
+ * What a screen reader hears in place of the map. It counts what the map
+ * draws; when the area holds rooms the map cannot place, it names both counts,
+ * since the list behind the button holds every room.
+ */
+export function nearbyVenuesMapSummary(
+  placedCount: number,
+  roomCount: number,
+  city: CityState,
+): string {
+  const drawn =
+    placedCount === roomCount
+      ? plural(placedCount, 'room')
+      : `${placedCount} of the ${plural(roomCount, 'room')}`
+  return `Map of ${drawn} in the ${cityLabel(city)} area. The button after the map lists every room.`
+}
+
+/** The button that opens the list of every room, the unplaced ones included. */
+export function allRoomsToggleLabel(roomCount: number): string {
+  return roomCount === 1
+    ? 'List the 1 room in this area'
+    : `List all ${roomCount} rooms in this area`
+}
+
+/** The accessible name of the opened list of every room. */
+export function allRoomsListLabel(city: CityState): string {
+  return `Rooms in the ${cityLabel(city)} area`
 }
 
 // ── The full list ─────────────────────────────────────────────────────────

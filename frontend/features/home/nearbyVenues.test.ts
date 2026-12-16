@@ -4,6 +4,8 @@ import { venueFixture } from '@/test/venueFixture'
 import {
   BUSIEST_CLUSTER_RADIUS_KM,
   allRoomRows,
+  allRoomsListLabel,
+  allRoomsToggleLabel,
   NEARBY_VENUES_LIST_ROWS,
   busiestRooms,
   claimsProximity,
@@ -310,9 +312,28 @@ describe('busiestRooms', () => {
 
 describe('nearbyVenuesMapSummary', () => {
   it('says how many rooms the map holds, and where the list of every room is', () => {
-    expect(nearbyVenuesMapSummary(18, PHOENIX)).toBe(
+    expect(nearbyVenuesMapSummary(18, 18, PHOENIX)).toBe(
       'Map of 18 rooms in the Phoenix, AZ area. The button after the map lists every room.',
     )
+  })
+
+  it('names both counts when the area holds rooms the map cannot place', () => {
+    expect(nearbyVenuesMapSummary(17, 18, PHOENIX)).toBe(
+      'Map of 17 of the 18 rooms in the Phoenix, AZ area. The button after the map lists every room.',
+    )
+  })
+})
+
+describe('allRoomsToggleLabel', () => {
+  it('counts every room in the area, a lone room in the singular', () => {
+    expect(allRoomsToggleLabel(18)).toBe('List all 18 rooms in this area')
+    expect(allRoomsToggleLabel(1)).toBe('List the 1 room in this area')
+  })
+})
+
+describe('allRoomsListLabel', () => {
+  it('names the opened list by its area', () => {
+    expect(allRoomsListLabel(PHOENIX)).toBe('Rooms in the Phoenix, AZ area')
   })
 })
 

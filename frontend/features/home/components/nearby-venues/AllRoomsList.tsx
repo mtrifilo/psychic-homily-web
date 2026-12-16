@@ -2,9 +2,9 @@
 
 import { useId, useState } from 'react'
 import Link from 'next/link'
-import { plural } from '@/features/scenes/sceneCalendar'
 import { cn } from '@/lib/utils'
-import type { AllRoomsRow } from '../../nearbyVenues'
+import { allRoomsListLabel, allRoomsToggleLabel, type AllRoomsRow } from '../../nearbyVenues'
+import type { CityState } from '@/components/filters/CityFilters'
 
 /** Room under the sticky top bar for a control focus scrolls up to. */
 const TOP_BAR_CLEARANCE = 'scroll-mt-[calc(var(--topbar-height)+0.25rem)]'
@@ -25,7 +25,7 @@ const TOP_BAR_CLEARANCE = 'scroll-mt-[calc(var(--topbar-height)+0.25rem)]'
  * the button. Every focusable here clears the sticky top bar when focus
  * scrolls it into view from below (Shift+Tab); the 0.25rem is the focus ring.
  */
-export function AllRoomsList({ rows }: { rows: readonly AllRoomsRow[] }) {
+export function AllRoomsList({ rows, city }: { rows: readonly AllRoomsRow[]; city: CityState }) {
   const [open, setOpen] = useState(false)
   const listId = useId()
 
@@ -43,9 +43,15 @@ export function AllRoomsList({ rows }: { rows: readonly AllRoomsRow[] }) {
           !open && 'sr-only focus:not-sr-only',
         )}
       >
-        List all {plural(rows.length, 'room')} on this map
+        {allRoomsToggleLabel(rows.length)}
       </button>
-      <ul id={listId} hidden={!open} data-testid="nearby-venues-all-rooms" className="mt-2 border-t border-border">
+      <ul
+        id={listId}
+        hidden={!open}
+        aria-label={allRoomsListLabel(city)}
+        data-testid="nearby-venues-all-rooms"
+        className="mt-2 border-t border-border"
+      >
         {rows.map((row) => (
           <li
             key={row.id}

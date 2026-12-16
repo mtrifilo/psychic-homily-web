@@ -59,6 +59,13 @@ export interface HomeShowCitySelection {
   /** True while the IP-geo tier is still deciding. A surface whose copy names
    *  the city should hold rather than paint a city it may be about to swap. */
   isResolving: boolean
+  /** True once `effectiveCities` can no longer change without the viewer
+   *  acting: the viewer picked, favorites named a city, or the favorites, the
+   *  geo read and the cities-with-shows read have all answered. Before that a
+   *  later answer may still name a city (or a different one), so a surface
+   *  that loads data per city should wait for this rather than load for a
+   *  city it may be about to swap. */
+  isSettled: boolean
   /** The IP-geo city to explain in the "from your location" affordance, or null
    *  when there is nothing to explain. Carries the city rather than a flag so
    *  the consumer needs no non-null assertion to render it. */
@@ -86,7 +93,9 @@ export function useHomeShowCitySelection({
     return prefs.favorite_cities
   }, [profileData?.user?.preferences])
 
-  const { data: citiesData } = useShowCities()
+  const showCitiesQuery = useShowCities()
+  const citiesData = showCitiesQuery.data
+  const citiesAnswered = showCitiesQuery.isSuccess || showCitiesQuery.isError
 
   const cities: CityWithCount[] = useMemo(
     () =>
@@ -148,6 +157,10 @@ export function useHomeShowCitySelection({
   }, [userSelection, favoriteCities, appliedGeoDefault, liveliestCity])
   const effectiveCities = resolved.cities
   const source = resolved.source
+  const isSettled =
+    userSelection !== null ||
+    favoriteCities.length > 0 ||
+    (favoritesSettled && !isResolving && citiesAnswered)
 
   const onFilterChange = useCallback(
     (nextCities: CityState[]) => {
@@ -167,6 +180,7 @@ export function useHomeShowCitySelection({
       effectiveCities,
       source,
       isResolving,
+      isSettled,
       geoAffordanceCity: shouldShowGeoAffordance(
         appliedGeoDefault,
         effectiveCities
@@ -186,6 +200,7 @@ export function useHomeShowCitySelection({
       effectiveCities,
       source,
       isResolving,
+      isSettled,
       appliedGeoDefault,
       onFilterChange,
     ]

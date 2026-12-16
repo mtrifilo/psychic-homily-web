@@ -46,11 +46,14 @@ const HEADING_ID = 'home-nearby-venues-heading'
  */
 export function NearbyVenuesSection({ id }: { id: string }) {
   const selection = useHomeShowCitySelection({ resolveCityForCopy: true })
-  const { cities, effectiveCities, source, isResolving } = selection
+  const { cities, effectiveCities, source, isSettled } = selection
   const [pickedCity, setPickedCity] = useState<CityState | null>(null)
   const city = pickedCity ?? initialVenueCity(effectiveCities)
-  // Geo is still deciding and nothing else named a city: hold the claim.
-  const isResolvingCity = pickedCity === null && isResolving && source === 'none'
+  // Until the selection settles, a later answer (favorites, geo, the cities
+  // with shows) may still name a city or swap it, so the section holds its one
+  // loading state and reads no city's rooms: a load goes loading to map, or
+  // loading to nothing, never through a second loading state.
+  const cityPending = pickedCity === null && !isSettled
 
   const query = useVenues({
     city: city?.city,
@@ -58,7 +61,7 @@ export function NearbyVenuesSection({ id }: { id: string }) {
     metroRollup: true,
     includeRail: true,
     limit: NEARBY_VENUES_FETCH_LIMIT,
-    enabled: city !== null,
+    enabled: city !== null && !cityPending,
   })
   // Another city's rooms, kept while this city's load, are not this city's.
   const venues = query.isPlaceholderData ? undefined : query.data?.venues
@@ -78,19 +81,23 @@ export function NearbyVenuesSection({ id }: { id: string }) {
   const [hoveredMarkId, setHoveredMarkId] = useState<number | null>(null)
 
   if (query.isError) return null
-  if (!city && !isResolvingCity) return null
+  if (!city && !cityPending) return null
   // The city and its rooms, once both are known; null while loading.
   const ready = city && venues ? { city, venues } : null
   if (ready && placed.length === 0) return null
 
   const pickedHere = pickedCity !== null
-  const heading = nearbyVenuesHeading(city, source, pickedHere)
+  // A pending city may still be swapped, so the heading names none yet.
+  const heading = cityPending
+    ? nearbyVenuesHeading(null, 'none', false)
+    : nearbyVenuesHeading(city, source, pickedHere)
 
   return (
     <section
       id={id}
       aria-labelledby={HEADING_ID}
       aria-busy={!ready || undefined}
+      data-state={ready ? 'ready' : 'loading'}
       data-testid="home-nearby-venues"
       className="flex w-full flex-col gap-3"
     >
@@ -102,7 +109,7 @@ export function NearbyVenuesSection({ id }: { id: string }) {
           >
             {heading}
           </h2>
-          {city && !isResolvingCity && (
+          {city && !cityPending && (
             <VenuesCityControl cities={cities} current={city} onPick={setPickedCity} />
           )}
         </div>
@@ -151,9 +158,9 @@ export function NearbyVenuesSection({ id }: { id: string }) {
                 hoveredMarkId={hoveredMarkId}
                 onHoverMark={setHoveredMarkId}
               />
-              <p className="sr-only">{nearbyVenuesMapSummary(placed.length, ready.city)}</p>
+              <p className="sr-only">{nearbyVenuesMapSummary(placed.length, ready.venues.length, ready.city)}</p>
               {/* Keyed like the map: a new city starts collapsed. */}
-              <AllRoomsList key={cityKey(ready.city)} rows={allRows} />
+              <AllRoomsList key={cityKey(ready.city)} rows={allRows} city={ready.city} />
             </>
           ) : (
             <div className={NEARBY_VENUES_PANE_CLASS}>

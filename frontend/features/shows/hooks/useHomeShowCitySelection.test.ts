@@ -7,6 +7,7 @@ let mockAuthStatus: AuthStatus = 'anonymous'
 let mockProfileData: unknown = undefined
 let mockGeo: { city: string; state: string } | null = null
 let mockIsResolving = false
+let mockCitiesAnswered = true
 const geoParams = vi.fn()
 
 vi.mock('@/lib/context/AuthContext', () => ({
@@ -17,12 +18,16 @@ vi.mock('@/features/auth', () => ({
 }))
 vi.mock('./useShows', () => ({
   useShowCities: () => ({
-    data: {
-      cities: [
-        { city: 'Phoenix', state: 'AZ', show_count: 9 },
-        { city: 'Tucson', state: 'AZ', show_count: 2 },
-      ],
-    },
+    data: mockCitiesAnswered
+      ? {
+          cities: [
+            { city: 'Phoenix', state: 'AZ', show_count: 9 },
+            { city: 'Tucson', state: 'AZ', show_count: 2 },
+          ],
+        }
+      : undefined,
+    isSuccess: mockCitiesAnswered,
+    isError: false,
   }),
 }))
 vi.mock('@/components/filters/useGeoDefaultCity', () => ({
@@ -48,6 +53,7 @@ beforeEach(() => {
   mockProfileData = undefined
   mockGeo = null
   mockIsResolving = false
+  mockCitiesAnswered = true
   geoParams.mockClear()
 })
 
@@ -141,5 +147,48 @@ describe('useHomeShowCitySelection geo gating', () => {
     expect(geoParams).toHaveBeenLastCalledWith(
       expect.objectContaining({ favoritesSettled: false })
     )
+  })
+})
+
+describe('useHomeShowCitySelection isSettled', () => {
+  const useNaming = () => useHomeShowCitySelection({ resolveCityForCopy: true })
+
+  it('is unsettled while the cities with shows have not answered', () => {
+    mockCitiesAnswered = false
+    expect(renderHook(useNaming).result.current.isSettled).toBe(false)
+  })
+
+  it('is unsettled while geo is still deciding', () => {
+    mockIsResolving = true
+    expect(renderHook(useNaming).result.current.isSettled).toBe(false)
+  })
+
+  it('is unsettled while the profile is in flight, even with a liveliest city to show', () => {
+    mockAuthStatus = 'authenticated'
+    mockProfileData = undefined
+    const { result } = renderHook(useNaming)
+    // Favorites may yet arrive and replace it.
+    expect(result.current.source).toBe('liveliest')
+    expect(result.current.isSettled).toBe(false)
+  })
+
+  it('settles once every source has answered, a city or none', () => {
+    expect(renderHook(useNaming).result.current.isSettled).toBe(true)
+    expect(renderHook(() => useHomeShowCitySelection()).result.current.isSettled).toBe(true)
+  })
+
+  it('settles at once on a favorite or on the viewer pick', () => {
+    mockAuthStatus = 'authenticated'
+    mockProfileData = { user: { preferences: { favorite_cities: [phoenix] } } }
+    mockCitiesAnswered = false
+    const { result } = renderHook(useNaming)
+    expect(result.current.isSettled).toBe(true)
+
+    mockProfileData = { user: { preferences: {} } }
+    mockIsResolving = true
+    const picked = renderHook(useNaming)
+    expect(picked.result.current.isSettled).toBe(false)
+    act(() => picked.result.current.onFilterChange([tucson]))
+    expect(picked.result.current.isSettled).toBe(true)
   })
 })

@@ -175,6 +175,20 @@ function layoutWritten(page: Page, method: 'PUT' | 'DELETE') {
   )
 }
 
+/** Resolves once the signed-in home has settled: the venues section has left
+ *  its one loading state, for its map or for nothing (an area with no rooms
+ *  to map). Opening Customize before then races that change of state, which
+ *  moves everything below the section. Waits on the section's own marker, so
+ *  it also holds while the section is hidden (nothing to wait for). */
+async function homeSettled(page: Page) {
+  await expect(
+    page.getByRole('button', { name: /customize home/i })
+  ).toHaveCount(1)
+  await expect(
+    page.locator('[data-testid="home-nearby-venues"][data-state="loading"]')
+  ).toHaveCount(0, { timeout: 10_000 })
+}
+
 /** Unchecks a Customize row that is checked. The row flips a moment AFTER the
  *  click: the optimistic write first waits out any profile read in flight.
  *  Playwright's own `uncheck()` re-reads the box straight after clicking and
@@ -455,6 +469,7 @@ test.describe('Homepage (signed in)', () => {
     await expect(customize).toHaveText('Customize home →')
     await expect(page.getByText(/your layout/i)).toHaveCount(0)
 
+    await homeSettled(page)
     await customize.click()
     // Asserted, not assumed. If a previous run left this worker's user
     // customized, fail HERE naming the reason, rather than three assertions
@@ -494,6 +509,7 @@ test.describe('Homepage (signed in)', () => {
     // Persisted on the account, not in this tab.
     await page.reload()
     await expect(radioHeading).toHaveCount(0)
+    await homeSettled(page)
     await customize.click()
     await expect(
       page.getByRole('checkbox', { name: 'Latest radio shows' })
@@ -542,6 +558,7 @@ test.describe('Homepage (signed in)', () => {
     await expect(discoverIn(savedModule)).toHaveCount(0)
 
     const hideWritten = layoutWritten(page, 'PUT')
+    await homeSettled(page)
     await page.getByRole('button', { name: /customize home/i }).click()
     await uncheckRow(
       page.getByRole('checkbox', { name: 'Shows near you this week' })
@@ -581,6 +598,7 @@ test.describe('Homepage (signed in)', () => {
       pageEnd.getByRole('link', { name: /all upcoming shows/i })
     ).toHaveCount(0)
 
+    await homeSettled(page)
     await customize.click()
     await expect(page.getByRole('list', { name: 'Home sections' })).toBeVisible()
 
@@ -631,6 +649,7 @@ test.describe('Homepage (signed in)', () => {
     await page.goto('/')
 
     const customize = page.getByRole('button', { name: /customize home/i })
+    await homeSettled(page)
     await customize.evaluate(node => {
       node.scrollIntoView({ block: 'start' })
       // Clear the sticky top bar so the link sits just under it.
