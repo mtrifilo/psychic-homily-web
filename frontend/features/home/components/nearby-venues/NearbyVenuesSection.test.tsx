@@ -145,6 +145,14 @@ describe('NearbyVenuesSection', () => {
     expect(list.getByText('Tempe')).toBeInTheDocument()
   })
 
+  it('renders the map and the room list as distinct children', () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    render(<NearbyVenuesSection id="venues" />)
+    const duplicateKey = errors.mock.calls.filter((call) => String(call[0]).includes('same key'))
+    errors.mockRestore()
+    expect(duplicateKey).toEqual([])
+  })
+
   it('names a guessed city rather than claiming it is near', () => {
     selection = selectionFor({ source: 'liveliest' })
     render(<NearbyVenuesSection id="venues" />)
