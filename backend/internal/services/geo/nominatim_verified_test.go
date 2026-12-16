@@ -3,6 +3,7 @@ package geo
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,8 +13,9 @@ import (
 )
 
 // recordedVenues is testdata/nominatim_recorded_venues.json: production venues
-// whose street geocode missed, and the live Nominatim answers to every lookup
-// form tried for them, rows trimmed to the fields the client reads.
+// whose street geocode missed, the live Nominatim answers the tests replay for
+// them, and the answers for three stored lines production once placed wrongly;
+// rows trimmed to the fields the client reads.
 type recordedVenues struct {
 	Venues []struct {
 		ID      int    `json:"id"`
@@ -97,12 +99,13 @@ func fixedRowsServer(t *testing.T, rec recordedVenues, recordedFor map[string]st
 
 // TestRecordedVenueLadders runs the whole lookup ladder for every recorded
 // venue against the recorded answers: the stored form misses for all of them
-// (as it did in production), and a fallback rung resolves every one except
-// Junebug Boogie Ranch, which OpenStreetMap does not hold at address level in
-// Cookeville.
+// (as it did in production), and the verified rung resolves every one except
+// The Aquarium. Its "226 Broadway N" has nothing to rewrite, and the rows OSM
+// holds for it are filed under plain "Broadway", which cannot show the N side
+// without a postcode the venue does not carry; it must stay a miss.
 func TestRecordedVenueLadders(t *testing.T) {
 	rec := loadRecordedVenues(t)
-	stillMissing := map[int]bool{1383: true}
+	stillMissing := map[int]bool{375: true}
 
 	for _, v := range rec.Venues {
 		t.Run(v.Name, func(t *testing.T) {
@@ -133,6 +136,9 @@ func TestRecordedVenueLadders(t *testing.T) {
 				if hitRung >= 0 {
 					t.Fatalf("must stay a miss, resolved at rung %d: %+v", hitRung+1, res)
 				}
+				if calls != 1 {
+					t.Errorf("requests = %d, want 1: nothing to rewrite means no fallback", calls)
+				}
 				return
 			}
 			if hitRung < 1 {
@@ -157,7 +163,7 @@ func TestGeocodeAddressVerified_RejectsRoadLevelRows(t *testing.T) {
 	c := newTestClient(replayServer(t, rec, &calls).URL)
 
 	_, ok, err := c.GeocodeAddressVerified(context.Background(),
-		AddressQuery{Street: "241 S 500 E", City: "Salt Lake City", State: "UT"}, LookupStructured)
+		AddressQuery{Street: "241 S 500 E", City: "Salt Lake City", State: "UT", LinePostcode: "84102"})
 	if err != nil || ok {
 		t.Fatalf("want a clean miss, got ok=%v err=%v", ok, err)
 	}
@@ -166,23 +172,82 @@ func TestGeocodeAddressVerified_RejectsRoadLevelRows(t *testing.T) {
 	}
 }
 
-// TestGeocodeAddressVerified_RejectsRowsWithoutTheCity: across Tennessee,
-// OpenStreetMap holds several interpolated "115 Waterloo Road" points, none in
-// Cookeville. Were the free-text search to return them for Junebug Boogie
-// Ranch, none may be taken.
-func TestGeocodeAddressVerified_RejectsRowsWithoutTheCity(t *testing.T) {
+// TestProductionWrongHits replays the recorded answers for three stored lines
+// the structured search placed wrongly on production when its first row was
+// taken unchecked. Each must now be refused or placed on the venue.
+func TestProductionWrongHits(t *testing.T) {
 	rec := loadRecordedVenues(t)
-	var calls int32
-	statewide := map[string]string{
-		"format": "jsonv2", "limit": "5", "addressdetails": "1",
-		"q": "115 Waterloo Rd, TN", "countrycodes": "us",
+	recorded := func(street, city, state, postcode string) map[string]string {
+		p := map[string]string{
+			"format": "jsonv2", "limit": "5", "addressdetails": "1",
+			"street": street, "city": city, "state": state,
+		}
+		if postcode != "" {
+			p["postalcode"] = postcode
+		}
+		return p
 	}
-	c := newTestClient(fixedRowsServer(t, rec, statewide, &calls).URL)
+	tests := []struct {
+		name     string
+		q        AddressQuery
+		wantHit  bool
+		lat, lng float64
+	}{
+		// The only row is 868 East 4th Avenue in Escondido: another locality,
+		// and a direction the line does not name.
+		{"Balboa Theatre: refused, not placed in Escondido",
+			AddressQuery{Street: "868 Fourth Avenue", City: "San Diego", State: "CA", Zipcode: "92101"}, false, 0, 0},
+		// Rows for 1234 West 7th Street in San Pedro and downtown both carry
+		// "Los Angeles" and pass; with no zipcode to choose between them they
+		// are two candidate places 35 km apart, so neither is taken.
+		{"Teragram Ballroom without a zipcode: ambiguous, refused",
+			AddressQuery{Street: "1234 W. 7th Street", City: "Los Angeles", State: "CA"}, false, 0, 0},
+		// The first of five rows is the Armory itself; production took a road
+		// point for "6th Street South" a kilometre east, which carries no house
+		// number and is refused.
+		{"Armory: placed on the venue",
+			AddressQuery{Street: "500 6th Street South", City: "Minneapolis", State: "MN", Zipcode: "55415"}, true, 44.9752066, -93.2635039},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls int32
+			params := recorded(tt.q.Street, tt.q.City, tt.q.State, tt.q.Zipcode)
+			if _, ok := rec.rowsFor(params); !ok {
+				t.Fatalf("no recorded answer for %v", params)
+			}
+			c := newTestClient(replayServer(t, rec, &calls).URL)
+			res, ok, err := c.GeocodeAddressVerified(context.Background(), tt.q)
+			if err != nil || ok != tt.wantHit {
+				t.Fatalf("ok=%v err=%v, want ok=%v (res %+v)", ok, err, tt.wantHit, res)
+			}
+			if tt.wantHit && (math.Abs(res.Latitude-tt.lat) > 1e-6 || math.Abs(res.Longitude-tt.lng) > 1e-6) {
+				t.Fatalf("placed at %v,%v, want %v,%v", res.Latitude, res.Longitude, tt.lat, tt.lng)
+			}
+		})
+	}
+}
 
-	_, ok, err := c.GeocodeAddressVerified(context.Background(),
-		AddressQuery{Street: "115 Waterloo Rd", City: "Cookeville", State: "TN", Country: "United States"}, LookupFreeText)
-	if err != nil || ok {
-		t.Fatalf("want a clean miss, got ok=%v err=%v", ok, err)
+// TestUnmappedAddressStaysAMiss: an address OpenStreetMap does not hold
+// answers nothing to the stored form or the rewritten one, and the ladder ends
+// in a clean miss after one request per form. The address is synthetic.
+func TestUnmappedAddressStaysAMiss(t *testing.T) {
+	var calls int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		atomic.AddInt32(&calls, 1)
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	defer srv.Close()
+	c := newTestClient(srv.URL)
+	stored := "4321 Unmapped Ln Unit 2, Springfield, IL 62701"
+	q := AddressQuery{Street: stored, City: "Springfield", State: "IL"}
+
+	for _, rung := range StreetLookupLadder(q, stored) {
+		if _, ok, err := rung.Run(context.Background(), c, q); ok || err != nil {
+			t.Fatalf("rung %+v: ok=%v err=%v", rung, ok, err)
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("requests = %d, want 2 (the stored form, then the rewritten one)", calls)
 	}
 }
 
@@ -206,7 +271,8 @@ func TestGeocodeAddressVerified_HoldsTheMatch(t *testing.T) {
 		{"another street sharing only its type", AddressQuery{Street: "1026 Arch Street", City: "Philadelphia", State: "PA"}, false},
 		{"another street, abbreviated", AddressQuery{Street: "1026 Arch St", City: "Philadelphia", State: "PA"}, false},
 		{"a longer street name", AddressQuery{Street: "1026 Spring Garden Hill St", City: "Philadelphia", State: "PA"}, false},
-		{"a direction the road lacks is allowed", AddressQuery{Street: "1026 N Spring Garden St", City: "Philadelphia", State: "PA"}, true},
+		{"a direction the road lacks, without a postcode", AddressQuery{Street: "1026 N Spring Garden St", City: "Philadelphia", State: "PA"}, false},
+		{"a direction the road lacks, with the row's postcode", AddressQuery{Street: "1026 N Spring Garden St", City: "Philadelphia", State: "PA", Zipcode: "19123"}, true},
 		{"a state stored by name", AddressQuery{Street: "1026 Spring Garden St", City: "Philadelphia", State: "Pennsylvania", Country: "US"}, true},
 		{"no resolvable country", AddressQuery{Street: "1026 Spring Garden St", City: "Philadelphia"}, false},
 		{"another house number", AddressQuery{Street: "1028 Spring Garden St", City: "Philadelphia", State: "PA"}, false},
@@ -216,7 +282,7 @@ func TestGeocodeAddressVerified_HoldsTheMatch(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var calls int32
 			c := newTestClient(fixedRowsServer(t, rec, unionTransfer, &calls).URL)
-			_, ok, err := c.GeocodeAddressVerified(context.Background(), tt.q, LookupStructured)
+			_, ok, err := c.GeocodeAddressVerified(context.Background(), tt.q)
 			if err != nil || ok != tt.want {
 				t.Fatalf("ok=%v err=%v, want ok=%v", ok, err, tt.want)
 			}
@@ -267,11 +333,63 @@ func TestGeocodeAddressVerified_HoldsTheDirection(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var calls int32
 			c := newTestClient(fixedRowsServer(t, rec, tt.recordedFor, &calls).URL)
-			_, ok, err := c.GeocodeAddressVerified(context.Background(), tt.q, LookupStructured)
+			_, ok, err := c.GeocodeAddressVerified(context.Background(), tt.q)
 			if err != nil || ok != tt.want {
 				t.Fatalf("ok=%v err=%v, want ok=%v", ok, err, tt.want)
 			}
 		})
+	}
+}
+
+// TestGeocodeAddressVerified_SideNeedsThePostcode: Kilby Court's recorded
+// rows are filed under plain "Kilby Court", so the "South" of its stored line
+// is not on them; only the postcode can say the row is on that side.
+func TestGeocodeAddressVerified_SideNeedsThePostcode(t *testing.T) {
+	rec := loadRecordedVenues(t)
+	kilby := map[string]string{
+		"format": "jsonv2", "limit": "5", "addressdetails": "1",
+		"street": "741 South Kilby Court", "city": "Salt Lake City", "state": "UT",
+	}
+	tests := []struct {
+		name     string
+		postcode string
+		want     bool
+	}{
+		{"the postcode of the stored line", "84101", true},
+		{"no postcode to check", "", false},
+		{"another postcode", "84111", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls int32
+			c := newTestClient(fixedRowsServer(t, rec, kilby, &calls).URL)
+			_, ok, err := c.GeocodeAddressVerified(context.Background(),
+				AddressQuery{Street: "741 South Kilby Court", City: "Salt Lake City", State: "UT", LinePostcode: tt.postcode})
+			if err != nil || ok != tt.want {
+				t.Fatalf("ok=%v err=%v, want ok=%v", ok, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestSideUnpinned(t *testing.T) {
+	tests := []struct {
+		street, road string
+		want         bool
+	}{
+		{"226 Broadway N", "Broadway", true},
+		{"241 South 500 East", "500 East", true},
+		{"123 W South Temple", "West Temple", true},
+		{"241 S 500 E St", "500 South", true},
+		{"741 South Kilby Court", "Kilby Court", true},
+		{"717 S Central Ave", "South Central Avenue", false},
+		{"740 Water Street SW", "Water Street Southwest", false},
+		{"1026 Spring Garden St", "Spring Garden Street", false},
+	}
+	for _, tt := range tests {
+		if got := sideUnpinned(tt.street, tt.road); got != tt.want {
+			t.Errorf("sideUnpinned(%q, %q) = %v, want %v", tt.street, tt.road, got, tt.want)
+		}
 	}
 }
 
@@ -319,7 +437,7 @@ func TestGeocodeAddressVerified_RowsApartAreAmbiguous(t *testing.T) {
 			}))
 			defer srv.Close()
 			_, ok, err := newTestClient(srv.URL).GeocodeAddressVerified(context.Background(),
-				AddressQuery{Street: "300 Broadway E", City: "Seattle", State: "WA"}, LookupFreeText)
+				AddressQuery{Street: "300 Broadway", City: "Seattle", State: "WA"})
 			if err != nil || ok != tt.want {
 				t.Fatalf("ok=%v err=%v, want ok=%v", ok, err, tt.want)
 			}
@@ -390,15 +508,13 @@ func TestGeocodeAddressVerified_NoHouseNumberNoRequest(t *testing.T) {
 	}))
 	defer srv.Close()
 	unverifiable := []AddressQuery{
-		{Street: "Waterloo Rd", City: "Cookeville", State: "TN"}, // no house number
-		{Street: "115 Waterloo Rd", City: "Cookeville"},          // no country resolves
+		{Street: "Unmapped Ln", City: "Springfield", State: "IL"}, // no house number
+		{Street: "4321 Unmapped Ln", City: "Springfield"},         // no country resolves
 	}
 	for _, q := range unverifiable {
-		for _, form := range []LookupForm{LookupStructured, LookupFreeText} {
-			_, ok, err := newTestClient(srv.URL).GeocodeAddressVerified(context.Background(), q, form)
-			if ok || err != nil {
-				t.Fatalf("%+v form %d: ok=%v err=%v", q, form, ok, err)
-			}
+		_, ok, err := newTestClient(srv.URL).GeocodeAddressVerified(context.Background(), q)
+		if ok || err != nil {
+			t.Fatalf("%+v: ok=%v err=%v", q, ok, err)
 		}
 	}
 	if calls != 0 {

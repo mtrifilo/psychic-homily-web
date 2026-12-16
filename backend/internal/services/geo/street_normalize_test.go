@@ -17,7 +17,7 @@ func TestNormalizeStreetForLookup_RecordedVenues(t *testing.T) {
 		329:  "740 Water Street SW",
 		335:  "6281 N College Ave",
 		340:  "2367 Shattuck Ave",
-		375:  "226 Broadway N", // nothing to rewrite; only the free-text rung finds it
+		375:  "226 Broadway N", // nothing to rewrite, so no fallback is sent
 		390:  "255 N. Virginia St",
 		392:  "722 W Broad St",
 		403:  "1503 E 7th Ave",
@@ -33,7 +33,6 @@ func TestNormalizeStreetForLookup_RecordedVenues(t *testing.T) {
 		883:  "1159 24th St",
 		953:  "191 E Toole Ave",
 		971:  "20 Market Place",
-		1383: "115 Waterloo Rd",
 		1396: "94 Pike St",           // unit designator
 		1413: "3730 N. Clark Street", // floor designator; the period is harmless
 	}
@@ -58,6 +57,7 @@ func TestNormalizeStreetForLookup_LeavesNearMissesAlone(t *testing.T) {
 		{"a street named Unit keeps its name", "12 Unit Rd", "Austin", "12 Unit Rd"},
 		{"a tail naming another city stays", "100 Mill Ave, Tempe, AZ", "Phoenix", "100 Mill Ave, Tempe, AZ"},
 		{"a tail that is not a city stays", "1 Main St, Downtown", "Austin", "1 Main St, Downtown"},
+		{"a suite before another city stays", "1 Mill Ave, Suite 2, Tempe, AZ", "Phoenix", "1 Mill Ave, Suite 2, Tempe, AZ"},
 		{"a suite word in the name stays", "12 Suite Rd", "Austin", "12 Suite Rd"},
 		{"a designator would leave no street", "1 Unit 5", "Austin", "1 Unit 5"},
 		{"a designator without a value stays", "15 Main Fl", "Austin", "15 Main Fl"},
@@ -86,6 +86,8 @@ func TestNormalizeStreetForLookup_RulesCompose(t *testing.T) {
 		{"100 Main St, Ste 2", "Austin", "100 Main St"},
 		{"100 Main St Apt. 4B", "Austin", "100 Main St"},
 		{"100 Main St #2", "Austin", "100 Main St"},
+		{"100 Main St, Suite 200, Austin, TX 78701", "Austin", "100 Main St"},
+		{"100 Main St, Ste. 2, Unit B, Austin, TX", "Austin", "100 Main St"},
 	}
 	for _, tt := range tests {
 		if got := NormalizeStreetForLookup(tt.street, tt.city); got != tt.want {
@@ -100,6 +102,7 @@ func TestStreetLinePostcode(t *testing.T) {
 	}{
 		{"241 S. 500 E, Salt Lake City, UT 84102", "Salt Lake City", "84102"},
 		{"1 Main St, Austin, TX 78701-1234", "Austin", "78701"},
+		{"1 Main St, Suite 200, Austin, TX 78701", "Austin", "78701"},
 		{"1026 Spring Garden St, Philadelphia, PA", "Philadelphia", ""},
 		{"100 Mill Ave, Tempe, AZ 85281", "Phoenix", ""},
 		{"94 Pike St Unit 11", "Seattle", ""},
@@ -115,8 +118,8 @@ func TestStreetHouseNumber(t *testing.T) {
 	tests := map[string]string{
 		"1604 8th Ave South": "1604",
 		"12A Main St":        "12A",
-		"115, Waterloo Rd":   "115",
-		"Waterloo Rd":        "",
+		"4321, Unmapped Ln":  "4321",
+		"Unmapped Ln":        "",
 		"1604":               "",
 		"":                   "",
 	}

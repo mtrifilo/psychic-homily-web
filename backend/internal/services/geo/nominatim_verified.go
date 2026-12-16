@@ -3,58 +3,43 @@ package geo
 import (
 	"context"
 	"math"
-	"net/url"
 	"strings"
 	"unicode"
 )
 
-// LookupForm is how a verified fallback lookup phrases an AddressQuery.
-type LookupForm int
-
-const (
-	// LookupStructured sends the street, city, state, postcode and country as
-	// Nominatim's structured fields, as GeocodeAddress does.
-	LookupStructured LookupForm = iota
-	// LookupFreeText sends "street, city, state" as one free-form q line,
-	// restricted to the query's country. It reaches addresses whose stored
-	// street does not split the way OSM names the road ("226 Broadway N" on
-	// OSM's "Broadway").
-	LookupFreeText
-)
-
-// GeocodeAddressVerified is the fallback for an address GeocodeAddress missed.
-// It accepts a row only when verifyAddressRow passes. No passing row is a
-// clean miss, never a nearer guess: a looser query trades misses for wrong
-// hits, and that check is what holds the risk. A query that cannot be verified
-// (no leading house number, or no country the venue's fields resolve to) is a
-// miss without a request.
+// GeocodeAddressVerified is the structured search with every row checked: it
+// reads up to searchRowLimit rows and accepts one only when verifyAddressRow
+// passes. No passing row is a clean miss, never a nearer guess: a wrong point
+// served on a map is worse than none. A query that cannot be verified
+// (CanVerifyAddress) is a miss without a request.
 //
 // Anything here that lets more rows through (the parameters sent, the rows
 // read, verifyAddressRow) must come with a StreetLookupRulesVersion bump, or
 // venues already memoized as misses never get it.
-func (c *NominatimClient) GeocodeAddressVerified(ctx context.Context, q AddressQuery, form LookupForm) (AddressResult, bool, error) {
-	number := StreetHouseNumber(q.Street)
-	country := ResolveCountryISO(q.State, q.Country)
-	if number == "" || country == "" {
+func (c *NominatimClient) GeocodeAddressVerified(ctx context.Context, q AddressQuery) (AddressResult, bool, error) {
+	if !CanVerifyAddress(q) {
 		return AddressResult{}, false, nil
 	}
-
-	params := structuredParams(q)
-	if form == LookupFreeText {
-		// The postcode and country stay out of the line; the country travels
-		// as countrycodes instead.
-		params = url.Values{}
-		params.Set("q", joinNonEmpty(q.Street, q.City, q.State))
-		params.Set("countrycodes", strings.ToLower(country))
+	country := ResolveCountryISO(q.State, q.Country)
+	// The row is checked against the street as OSM would name it, whichever
+	// form was sent: a stored line's tail, unit and spelled-out ordinal are not
+	// part of the street ("868 Fourth Avenue" is checked as "868 4th Avenue").
+	street := NormalizeStreetForLookup(q.Street, q.City)
+	number := StreetHouseNumber(street)
+	if q.LinePostcode == "" {
+		q.LinePostcode = StreetLinePostcode(q.Street, q.City)
 	}
-	rows, err := c.searchRows(ctx, params)
+
+	rows, err := c.searchRows(ctx, structuredParams(q))
 	if err != nil {
 		return AddressResult{}, false, err
 	}
+	check := q
+	check.Street = street
 	var hit AddressResult
 	found := false
 	for _, r := range rows {
-		if !verifyAddressRow(r, q, number, country) {
+		if !verifyAddressRow(r, check, number, country) {
 			continue
 		}
 		lat, lng, err := parseCoordinates(r.Lat, r.Lon)
@@ -100,26 +85,48 @@ func distanceMeters(lat1, lng1, lat2, lng2 float64) float64 {
 //     a city named like its state ("New York") would match anywhere in it;
 //   - the row is in the queried state (rowInState);
 //   - the row is in country;
-//   - for a grid address ("241 South 500 East"), the row's postcode is the
-//     venue's (Zipcode, else LinePostcode). OSM files a grid house under its
-//     grid street alone ("500 East"), so the house's own direction from the
-//     baseline cannot be read off the row, and the postcode is what tells
-//     241 South from 241 North; without a postcode a grid row is not taken.
+//   - when the stored line names a direction the row's road does not carry,
+//     the row's postcode is the venue's (Zipcode, else LinePostcode).
+//
+// The last rule is what places a house on the right side of its street. OSM
+// often files a house under the road alone: "226 Broadway N" under
+// "Broadway", a grid house "241 South 500 East" under "500 East", "123 W South
+// Temple" under "West Temple". The direction the row lacks is the one that
+// told this house from its mirror across the baseline, so the row cannot show
+// which side it is on; the postcode can. With no postcode the row is not
+// taken.
 //
 // A component the row does not carry fails its check: a row that cannot show
 // it is in the right place is not taken.
 func verifyAddressRow(r placeRow, q AddressQuery, number, country string) bool {
+	road := r.Address["road"]
 	return hasHouseNumber(r.Address["house_number"], number) &&
-		streetNameAgrees(q.Street, r.Address["road"]) &&
+		streetNameAgrees(q.Street, road) &&
 		PlaceInCity(r.localities(), "", q.City) &&
 		rowInState(r, q.State, country) &&
 		strings.EqualFold(r.Address["country_code"], country) &&
-		(!isGridLine(q.Street) || gridPostcodeAgrees(r, q))
+		(!sideUnpinned(q.Street, road) || postcodeAgrees(r, q))
 }
 
-// gridPostcodeAgrees reports whether the row's five-digit postcode is the
-// venue's.
-func gridPostcodeAgrees(r placeRow, q AddressQuery) bool {
+// sideUnpinned reports whether the number-first line street names a
+// direction, anywhere after its house number, that road does not carry.
+func sideUnpinned(street, road string) bool {
+	words := strings.Fields(street)
+	if len(words) < 2 {
+		return false
+	}
+	lineDirs := splitStreet(words[1:]).dirs
+	roadDirs := splitStreet(strings.Fields(road)).dirs
+	for d := range lineDirs {
+		if !roadDirs[d] {
+			return true
+		}
+	}
+	return false
+}
+
+// postcodeAgrees reports whether the row's five-digit postcode is the venue's.
+func postcodeAgrees(r placeRow, q AddressQuery) bool {
 	want := strings.TrimSpace(q.Zipcode)
 	if want == "" {
 		want = q.LinePostcode
@@ -179,8 +186,9 @@ var streetTypeNames = map[string]string{
 //   - the street types are the same when both carry one, so "7th St" does not
 //     take 7th Avenue, while a line or road without a type still compares;
 //   - every direction of the road is a direction of the street, so "717 S
-//     Central Ave" does not take North Central Avenue, while "226 Broadway N"
-//     still takes OSM's plain "Broadway".
+//     Central Ave" does not take North Central Avenue. A direction of the
+//     street the road lacks ("226 Broadway N" on OSM's plain "Broadway") is
+//     left to the postcode (verifyAddressRow).
 //
 // A line with no name words cannot be checked and fails.
 func streetNameAgrees(street, road string) bool {
@@ -217,7 +225,7 @@ func isGridLine(street string) bool {
 // streetNameWords returns the words of a number-first line that name its
 // street: everything after the house number, except in a grid address, where
 // the street is the last two words ("500 East" of "241 South 500 East") and
-// the first direction places the house on it (see verifyAddressRow).
+// the first direction places the house on it (checked by sideUnpinned).
 func streetNameWords(street string) []string {
 	words := strings.Fields(street)
 	if isGridLine(street) {

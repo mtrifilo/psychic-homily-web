@@ -10,7 +10,7 @@ import (
 	"psychic-homily-backend/internal/services/geo"
 )
 
-// The verified fallback rungs of geocodeStreetAddress, on venues from the
+// The verified fallback rung of geocodeStreetAddress, on venues from the
 // recorded production set (geo/testdata/nominatim_recorded_venues.json, whose
 // answers geo.TestRecordedVenueLadders replays against the real client). These
 // tests pin what the ladder asks for and in which order; the recorded answers
@@ -26,8 +26,8 @@ func unionTransferQuery() geo.AddressQuery {
 // holds the whole postal line, which the structured search cannot find; the
 // line cut to its street resolves. Two requests.
 func TestNormalisedFormRunsAfterTheStoredFormMisses(t *testing.T) {
-	g := &recordingGeocoder{verifiedHits: map[string]geo.AddressResult{
-		verifiedAsk(geo.LookupStructured, "1026 Spring Garden St"): {Latitude: 39.96, Longitude: -75.16, Precision: geo.PrecisionRooftop},
+	g := &recordingGeocoder{hits: map[string]geo.AddressResult{
+		"1026 Spring Garden St": {Latitude: 39.96, Longitude: -75.16, Precision: geo.PrecisionRooftop},
 	}}
 
 	res, ok, err := geocodeStreetAddress(context.Background(), g, unionTransferQuery(), unionTransferStored)
@@ -35,30 +35,40 @@ func TestNormalisedFormRunsAfterTheStoredFormMisses(t *testing.T) {
 	if err != nil || !ok || res.Precision != geo.PrecisionRooftop {
 		t.Fatalf("want the normalised hit: res=%+v ok=%v err=%v", res, ok, err)
 	}
-	if len(g.asked) != 1 || g.asked[0] != unionTransferStored {
-		t.Fatalf("the stored form must go first and alone, got %v", g.asked)
-	}
-	if len(g.verified) != 1 {
-		t.Fatalf("a structured hit must not also cost the free-text search, got %v", g.verified)
+	want := []string{unionTransferStored, "1026 Spring Garden St"}
+	if !slices.Equal(g.asked, want) || !slices.Equal(g.verified, want) {
+		t.Fatalf("asked %v (verified %v), want the stored form then the street, both verified", g.asked, g.verified)
 	}
 }
 
-// TestFreeTextRunsLast: The Aquarium's "226 Broadway N" has nothing to
-// normalise, so the structured verified rung would resend the stored form and
-// is skipped; only the free-text search finds OSM's "Broadway".
-func TestFreeTextRunsLast(t *testing.T) {
+// TestLinePostcodeReachesTheVerifiedLookup: the postcode in the stored line's
+// tail is what lets a row filed under a road without the line's direction be
+// taken (geo verifyAddressRow), so it must reach the verified lookup even
+// though the normalised street no longer carries it.
+func TestLinePostcodeReachesTheVerifiedLookup(t *testing.T) {
+	stored := "741 South Kilby Court, Salt Lake City, UT 84101"
+	q := geo.AddressQuery{Street: stored, City: "Salt Lake City", State: "UT"}
+	g := &recordingGeocoder{}
+
+	_, _, _ = geocodeStreetAddress(context.Background(), g, q, stored)
+
+	if !slices.Equal(g.verified, []string{stored, "741 South Kilby Court"}) ||
+		!slices.Equal(g.verifiedPostcodes, []string{"84101", "84101"}) {
+		t.Fatalf("verified %v with postcodes %v", g.verified, g.verifiedPostcodes)
+	}
+}
+
+// TestNothingToRewriteNoFallback: The Aquarium's "226 Broadway N" has nothing
+// to normalise, so a second rung would resend the stored form and is
+// skipped: one verified request, then a miss.
+func TestNothingToRewriteNoFallback(t *testing.T) {
 	q := geo.AddressQuery{Street: "226 Broadway N", City: "Fargo", State: "ND"}
-	g := &recordingGeocoder{verifiedHits: map[string]geo.AddressResult{
-		verifiedAsk(geo.LookupFreeText, "226 Broadway N"): {Latitude: 46.88, Longitude: -96.79, Precision: geo.PrecisionRooftop},
-	}}
+	g := &recordingGeocoder{}
 
 	_, ok, err := geocodeStreetAddress(context.Background(), g, q, "226 Broadway N")
 
-	if err != nil || !ok {
-		t.Fatalf("want the free-text hit: ok=%v err=%v", ok, err)
-	}
-	if len(g.asked) != 1 || len(g.verified) != 1 || g.verified[0] != "free text: 226 Broadway N" {
-		t.Fatalf("got %v then %v", g.asked, g.verified)
+	if ok || err != nil || len(g.asked) != 1 || len(g.verified) != 1 {
+		t.Fatalf("ok=%v err=%v asked=%v verified=%v", ok, err, g.asked, g.verified)
 	}
 }
 
@@ -73,21 +83,14 @@ func TestFullLadderOrder(t *testing.T) {
 	if ok || err != nil {
 		t.Fatalf("want a clean miss: ok=%v err=%v", ok, err)
 	}
-	wantAsked := []string{stored, "75 Martin Luther King Jr Dr SW, Atlanta, GA"}
-	wantVerified := []string{
-		"structured: 75 Martin Luther King Jr Dr SW",
-		"free text: 75 Martin Luther King Jr Dr SW",
-	}
-	if !slices.Equal(g.asked, wantAsked) {
-		t.Fatalf("asked %v, want %v", g.asked, wantAsked)
-	}
-	if !slices.Equal(g.verified, wantVerified) {
-		t.Fatalf("verified %v, want %v", g.verified, wantVerified)
+	want := []string{stored, "75 Martin Luther King Jr Dr SW, Atlanta, GA", "75 Martin Luther King Jr Dr SW"}
+	if !slices.Equal(g.asked, want) || !slices.Equal(g.verified, want) {
+		t.Fatalf("asked %v (verified %v), want %v, all verified", g.asked, g.verified, want)
 	}
 }
 
-// TestStoredHitSkipsEveryFallback: anything resolving as stored today must
-// resolve identically, at the cost of one request.
+// TestStoredHitSkipsEveryFallback: a stored form that resolves costs one
+// request and is taken as it comes back.
 func TestStoredHitSkipsEveryFallback(t *testing.T) {
 	g := &recordingGeocoder{hits: map[string]geo.AddressResult{
 		unionTransferStored: {Latitude: 1, Longitude: 2, Precision: geo.PrecisionInterpolated},
@@ -98,13 +101,14 @@ func TestStoredHitSkipsEveryFallback(t *testing.T) {
 	if err != nil || !ok || res.Precision != geo.PrecisionInterpolated {
 		t.Fatalf("want the stored-form hit unchanged: res=%+v ok=%v err=%v", res, ok, err)
 	}
-	if len(g.asked) != 1 || len(g.verified) != 0 {
-		t.Fatalf("got %v then %v", g.asked, g.verified)
+	if len(g.asked) != 1 {
+		t.Fatalf("got %v", g.asked)
 	}
 }
 
-// TestNoHouseNumberNoVerifiedRungs: a fallback hit is verified against the
-// house number, so a street without one gets no fallback request.
+// TestNoHouseNumberNoVerifiedRungs: a row cannot be verified against a street
+// without a house number, so such an address keeps the plain stored-form
+// lookup and gets no rewrite.
 func TestNoHouseNumberNoVerifiedRungs(t *testing.T) {
 	q := geo.AddressQuery{Street: "Downtown, Austin, TX", City: "Austin", State: "TX"}
 	g := &recordingGeocoder{}
@@ -117,11 +121,11 @@ func TestNoHouseNumberNoVerifiedRungs(t *testing.T) {
 }
 
 // TestDeclinedVerifiedRungReportsAnError: the budget guard covers the verified
-// rungs too. Returning the held miss would memoize it, and the sweep would
+// rung too. Returning the held miss would memoize it, and the sweep would
 // skip the venue until the rules next change.
 func TestDeclinedVerifiedRungReportsAnError(t *testing.T) {
-	g := &recordingGeocoder{verifiedHits: map[string]geo.AddressResult{
-		verifiedAsk(geo.LookupStructured, "1026 Spring Garden St"): {Latitude: 39.96, Longitude: -75.16, Precision: geo.PrecisionRooftop},
+	g := &recordingGeocoder{hits: map[string]geo.AddressResult{
+		"1026 Spring Garden St": {Latitude: 39.96, Longitude: -75.16, Precision: geo.PrecisionRooftop},
 	}}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
@@ -131,8 +135,8 @@ func TestDeclinedVerifiedRungReportsAnError(t *testing.T) {
 	if ok || err == nil {
 		t.Fatalf("want an error, not a miss: ok=%v err=%v", ok, err)
 	}
-	if len(g.verified) != 0 {
-		t.Fatalf("the verified rung must be declined, got %v", g.verified)
+	if !slices.Equal(g.asked, []string{unionTransferStored}) {
+		t.Fatalf("the second rung must be declined, got %v", g.asked)
 	}
 }
 

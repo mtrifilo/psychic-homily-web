@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -14,15 +15,18 @@ import (
 // was asked for, in order — so a test can assert not just the outcome but how
 // many Nominatim requests it cost. That second part is the point: this path
 // shares a 1 req/s budget that is a ToS obligation, not best-effort.
+//
+// Both lookup methods answer from hits and record into asked, so asked is the
+// request count whichever method the ladder chose; verified additionally lists
+// the streets that went through GeocodeAddressVerified, with their
+// LinePostcode in verifiedPostcodes.
 type recordingGeocoder struct {
 	hits  map[string]geo.AddressResult
 	asked []string
 	err   error
 
-	// verifiedHits answers GeocodeAddressVerified, keyed by verifiedAsk;
-	// verified records those lookups in order.
-	verifiedHits map[string]geo.AddressResult
-	verified     []string
+	verified          []string
+	verifiedPostcodes []string
 }
 
 func (g *recordingGeocoder) GeocodeAddress(_ context.Context, q geo.AddressQuery) (geo.AddressResult, bool, error) {
@@ -36,24 +40,10 @@ func (g *recordingGeocoder) GeocodeAddress(_ context.Context, q geo.AddressQuery
 	return geo.AddressResult{}, false, nil
 }
 
-func (g *recordingGeocoder) GeocodeAddressVerified(_ context.Context, q geo.AddressQuery, form geo.LookupForm) (geo.AddressResult, bool, error) {
-	ask := verifiedAsk(form, q.Street)
-	g.verified = append(g.verified, ask)
-	if g.err != nil {
-		return geo.AddressResult{}, false, g.err
-	}
-	if res, ok := g.verifiedHits[ask]; ok {
-		return res, true, nil
-	}
-	return geo.AddressResult{}, false, nil
-}
-
-// verifiedAsk names one verified lookup: its form and street.
-func verifiedAsk(form geo.LookupForm, street string) string {
-	if form == geo.LookupFreeText {
-		return "free text: " + street
-	}
-	return "structured: " + street
+func (g *recordingGeocoder) GeocodeAddressVerified(ctx context.Context, q geo.AddressQuery) (geo.AddressResult, bool, error) {
+	g.verified = append(g.verified, q.Street)
+	g.verifiedPostcodes = append(g.verifiedPostcodes, q.LinePostcode)
+	return g.GeocodeAddress(ctx, q)
 }
 
 const (
@@ -191,9 +181,9 @@ func TestStoredAddressHitCostsOneRequest(t *testing.T) {
 }
 
 // TestIdenticalFormsAreNotResent: the overwhelming majority of addresses
-// contain nothing to expand or normalise, so every structured form is the
-// stored one. Resending an identical query would be a pure waste of the
-// budget; a miss costs the stored form and the free-text search only.
+// contain nothing to expand or normalise, so every form is the stored one.
+// Resending an identical query would be a pure waste of the budget; a miss
+// costs one request.
 func TestIdenticalFormsAreNotResent(t *testing.T) {
 	q := geo.AddressQuery{Street: "1234 Elm Street", City: "Austin", State: "TX"}
 	g := &recordingGeocoder{}
@@ -204,10 +194,7 @@ func TestIdenticalFormsAreNotResent(t *testing.T) {
 		t.Fatal("precondition: this address should miss")
 	}
 	if len(g.asked) != 1 {
-		t.Fatalf("an unexpanded address must never resend the structured form, got %d: %v", len(g.asked), g.asked)
-	}
-	if len(g.verified) != 1 || g.verified[0] != "free text: 1234 Elm Street" {
-		t.Fatalf("want only the free-text fallback, got %v", g.verified)
+		t.Fatalf("an address with nothing to rewrite costs one request, got %v", g.asked)
 	}
 }
 
@@ -224,10 +211,11 @@ func TestUnresolvableAddressTriesEachFormOnce(t *testing.T) {
 	if len(g.asked) != 2 {
 		t.Fatalf("want the stored and expanded forms, got %d: %v", len(g.asked), g.asked)
 	}
-	// The expanded street needs no normalising, so the structured verified
-	// rung would resend it and is skipped.
-	if len(g.verified) != 1 || g.verified[0] != "free text: "+expandedMLK {
-		t.Fatalf("want only the free-text fallback, got %v", g.verified)
+	// The expanded street needs no normalising, so a third rung would resend
+	// it and is skipped; an address this verifiable sends both forms through
+	// the verified search.
+	if !slices.Equal(g.verified, []string{rawMLK, expandedMLK}) {
+		t.Fatalf("verified %v", g.verified)
 	}
 }
 
@@ -294,7 +282,7 @@ func TestTransportErrorDoesNotBurnASecondRequest(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected the transport error to propagate")
 	}
-	if len(g.asked) != 1 || len(g.verified) != 0 {
-		t.Fatalf("an error must not trigger a fallback, got %v then %v", g.asked, g.verified)
+	if len(g.asked) != 1 {
+		t.Fatalf("an error must not trigger a fallback, got %v", g.asked)
 	}
 }

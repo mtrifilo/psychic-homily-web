@@ -44,8 +44,8 @@ import (
 //
 // The cycle time of day is not controllable, so "off-peak" cannot be
 // guaranteed, but it isn't load-bearing: Limit counts venues, and a venue
-// that misses walks up to four lookups (geo.StreetLookupLadder), so a cycle
-// occupies Nominatim for at most ~4×Limit requests at 1.1s spacing, plus any
+// that misses walks up to three lookups (geo.StreetLookupLadder), so a cycle
+// occupies Nominatim for at most ~3×Limit requests at 1.1s spacing, plus any
 // 429/5xx backoff, serialized with inline traffic by the shared limiter.
 // Steady-state venue creation is far below the default
 // limit; the initial catalog-wide backfill remains the CLI's job.

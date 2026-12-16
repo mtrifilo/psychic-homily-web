@@ -15,12 +15,11 @@ import (
 const StreetLookupRulesVersion = "v2"
 
 // StreetLookup is one rung of StreetLookupLadder: the street to send and
-// whether it goes through the verified fallback. Form and LinePostcode apply
-// only to a verified rung.
+// whether it goes through the verified fallback. LinePostcode applies only to
+// a verified rung.
 type StreetLookup struct {
 	Street       string
 	Verified     bool
-	Form         LookupForm
 	LinePostcode string
 }
 
@@ -31,22 +30,31 @@ func (l StreetLookup) Run(ctx context.Context, ag AddressGeocoder, q AddressQuer
 	q.Street = l.Street
 	if l.Verified {
 		q.LinePostcode = l.LinePostcode
-		return ag.GeocodeAddressVerified(ctx, q, l.Form)
+		return ag.GeocodeAddressVerified(ctx, q)
 	}
 	return ag.GeocodeAddress(ctx, q)
 }
 
 // StreetLookupLadder lists the lookups for one address, to be tried in order
-// until one hits:
+// until one hits, at most three:
 //
 //  1. the street EXACTLY AS STORED (rawStreet; q.Street when empty);
 //  2. q.Street, the abbreviation-expanded street, when it differs;
-//  3. the street normalised for lookup (NormalizeStreetForLookup), verified,
-//     as a structured search, when it differs from both;
-//  4. the normalised street, verified, as one free-text line.
+//  3. the street normalised for lookup (NormalizeStreetForLookup), when it
+//     differs from both. It runs only when the address is verifiable.
 //
-// Rungs 3 and 4 need a leading house number to verify a row against; a street
-// without one gets rungs 1 and 2 only. No form is sent twice.
+// No form is sent twice.
+//
+// An address is verifiable when its normalised street has a leading house
+// number and its state and country resolve to a country (CanVerifyAddress).
+// Every rung of a verifiable address goes through GeocodeAddressVerified, the
+// stored form included: the structured search's first row is not trusted
+// as is, since it has placed venues in another town ("868 Fourth Avenue",
+// San Diego, on East 4th Avenue in Escondido) and on a road point a
+// kilometre off. An address that is not verifiable (a number-last line, a
+// country that does not resolve) keeps the stored and expanded rungs as plain
+// GeocodeAddress lookups that take the first row, and gets no rewrite: there
+// is nothing to check a rewritten hit against.
 //
 // The order is the whole design, and it is deliberately the opposite of the
 // obvious one. Rewriting first looks right, since the rewrite is the fix, but
@@ -54,26 +62,37 @@ func (l StreetLookup) Run(ctx context.Context, ag AddressGeocoder, q AddressQuer
 // "3800 MLK Jr Blvd", the expanded "Martin Luther King" form may well resolve,
 // yet resolve to the multi-mile named road rather than the address node. That
 // is still a hit, so no later rung runs, and the write replaces correct
-// rooftop coordinates with a worse interpolated point. Stored-first
-// guarantees that anything resolving today resolves to the identical point
-// tomorrow, and every rewrite only ever runs where there was no answer at all.
+// rooftop coordinates with a worse interpolated point. Stored-first means a
+// rewrite only ever runs where the stored form had no acceptable answer.
 func StreetLookupLadder(q AddressQuery, rawStreet string) []StreetLookup {
 	expanded := strings.TrimSpace(q.Street)
 	raw := strings.TrimSpace(rawStreet)
 	if raw == "" {
 		raw = expanded
 	}
-	ladder := []StreetLookup{{Street: raw}}
+	verified := CanVerifyAddress(q)
+	postcode := ""
+	if verified {
+		postcode = StreetLinePostcode(raw, q.City)
+	}
+	rung := func(street string) StreetLookup {
+		return StreetLookup{Street: street, Verified: verified, LinePostcode: postcode}
+	}
+	ladder := []StreetLookup{rung(raw)}
 	if expanded != raw {
-		ladder = append(ladder, StreetLookup{Street: expanded})
+		ladder = append(ladder, rung(expanded))
 	}
 	normalized := NormalizeStreetForLookup(expanded, q.City)
-	if StreetHouseNumber(normalized) == "" {
+	if !verified || normalized == raw || normalized == expanded {
 		return ladder
 	}
-	postcode := StreetLinePostcode(raw, q.City)
-	if normalized != raw && normalized != expanded {
-		ladder = append(ladder, StreetLookup{Street: normalized, Verified: true, Form: LookupStructured, LinePostcode: postcode})
-	}
-	return append(ladder, StreetLookup{Street: normalized, Verified: true, Form: LookupFreeText, LinePostcode: postcode})
+	return append(ladder, rung(normalized))
+}
+
+// CanVerifyAddress reports whether a row can be checked against q
+// (verifyAddressRow): its normalised street starts with a house number, and
+// its state and country resolve to a country.
+func CanVerifyAddress(q AddressQuery) bool {
+	return StreetHouseNumber(NormalizeStreetForLookup(q.Street, q.City)) != "" &&
+		ResolveCountryISO(q.State, q.Country) != ""
 }

@@ -15,7 +15,7 @@
 // printed per-venue results and precision labels are real) — it just writes
 // nothing. Lookups are rate-limited to 1 request/second per the OSM usage
 // policy, so a large first run takes roughly one second per venue that has an
-// un-geocoded address, and up to four seconds for one that misses. Venues
+// un-geocoded address, and up to three seconds for one that misses. Venues
 // already attempted under their current address are skipped without a network
 // call (hits AND misses recorded under the current lookup rules), making a
 // clean second run instant. NOMINATIM_BASE_URL

@@ -29,8 +29,9 @@ import (
 // OpenStreetMap indexes, applying in order:
 //
 //   - a trailing ", <city>, <state> <zip>" is cut when its first part names
-//     the venue's own city ("1026 Spring Garden St, Philadelphia, PA"); a
-//     tail naming any other place is left alone;
+//     the venue's own city ("1026 Spring Garden St, Philadelphia, PA"),
+//     together with any unit designator before the city ("100 Main St, Suite
+//     200, Austin, TX"); a tail naming any other place is left alone;
 //   - a trailing unit, suite, apartment, building or floor designator is
 //     dropped ("Unit 11", "Bldg 4", "Fl. 4", "Suite 200", "#2");
 //   - a grid address, a number, a direction, a number and a direction, has
@@ -81,23 +82,39 @@ var tailPostcode = regexp.MustCompile(`,[^,]*\b(\d{5})(?:-\d{4})?\s*$`)
 // names city. The street field is meant to hold the street alone, but stored
 // lines often carry the whole postal address, which a structured search then
 // fails to find inside the street.
+//
+// A unit designator standing between the street and the city ("100 Main St,
+// Suite 200, Austin, TX") is part of what is cut: the first tail part naming
+// the city may follow any number of designator parts.
 func cutCityTail(s, city string) string {
 	head, tail, found := strings.Cut(s, ",")
 	if !found || strings.TrimSpace(city) == "" {
 		return s
 	}
-	firstTailPart, _, _ := strings.Cut(tail, ",")
-	if !SamePlaceName(strings.TrimSpace(firstTailPart), city) {
+	for _, part := range strings.Split(tail, ",") {
+		part = strings.TrimSpace(part)
+		if designatorPart.MatchString(part) {
+			continue
+		}
+		if SamePlaceName(part, city) {
+			return strings.TrimSpace(head)
+		}
 		return s
 	}
-	return strings.TrimSpace(head)
+	return s
 }
 
-// unitDesignator matches a trailing unit, suite, apartment, building or floor
-// designator. The designator's value must contain a digit or be a single
-// letter, so a street whose NAME ends in one of these words ("12 Unit Rd") is
-// never cut.
-var unitDesignator = regexp.MustCompile(`(?i),?\s+(?:unit|suite|ste|apt|#|bldg|building|fl|floor)\.?\s*(?:\d[0-9a-z-]*|[a-z])$`)
+// designatorWords are the unit, suite, apartment, building and floor words.
+// The designator's value must contain a digit or be a single letter, so a
+// street whose NAME ends in one of these words ("12 Unit Rd") is never cut.
+const designatorWords = `(?:unit|suite|ste|apt|#|bldg|building|fl|floor)\.?\s*(?:\d[0-9a-z-]*|[a-z])`
+
+var (
+	// unitDesignator matches a designator at the end of a line.
+	unitDesignator = regexp.MustCompile(`(?i),?\s+` + designatorWords + `$`)
+	// designatorPart matches a comma-separated part that is a designator alone.
+	designatorPart = regexp.MustCompile(`(?i)^` + designatorWords + `$`)
+)
 
 func stripUnitDesignator(s string) string {
 	loc := unitDesignator.FindStringIndex(s)

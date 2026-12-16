@@ -100,12 +100,13 @@ type AddressResult struct {
 // doesn't resolve); a non-nil error is a transport/service failure that a later
 // retry (e.g. the backfill CLI) may succeed on.
 //
-// GeocodeAddress takes the first row as the answer. GeocodeAddressVerified is
-// the looser fallback for an address that missed: it takes a row only when the
-// row is verifiably the queried address in the queried city and state.
+// GeocodeAddress takes the first row as the answer. GeocodeAddressVerified
+// takes a row only when the row is verifiably the queried address in the
+// queried city and state; StreetLookupLadder uses it for every address it can
+// verify.
 type AddressGeocoder interface {
 	GeocodeAddress(ctx context.Context, q AddressQuery) (AddressResult, bool, error)
-	GeocodeAddressVerified(ctx context.Context, q AddressQuery, form LookupForm) (AddressResult, bool, error)
+	GeocodeAddressVerified(ctx context.Context, q AddressQuery) (AddressResult, bool, error)
 }
 
 const (

@@ -238,7 +238,7 @@ func geocodeWithTimeout(ctx context.Context, ag geo.AddressGeocoder, q geo.Addre
 // Request cost, stated precisely because the 1 req/s Nominatim budget is a ToS
 // obligation rather than a performance concern: one request per rung tried, so
 // ONE for an address that resolves as stored (the overwhelming majority) and
-// at most four for any address (see geo.StreetLookupLadder). An unresolvable
+// at most three for any address (see geo.StreetLookupLadder). An unresolvable
 // address is then memoized as a miss and not retried until
 // geo.StreetLookupRulesVersion changes.
 //

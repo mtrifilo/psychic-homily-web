@@ -102,7 +102,7 @@ func (s *VenueService) applyGeocoding(db *gorm.DB, v *catalogm.Venue) {
 
 // streetGeocodeTimeout caps ONE inline street-geocode for a venue, including
 // time waiting on the shared 1 req/s Nominatim limiter and retries, across
-// every rung of geocodeStreetAddress's ladder (at most four lookups).
+// every rung of geocodeStreetAddress's ladder (at most three lookups).
 //
 // Deliberately NOT raised to accommodate the later rungs: this runs on the
 // venue write path, so the budget is what a user waits, not what the geocoder
