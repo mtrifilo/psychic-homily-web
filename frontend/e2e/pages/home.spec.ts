@@ -649,12 +649,22 @@ test.describe('Homepage (signed in)', () => {
     await page.goto('/')
 
     const customize = page.getByRole('button', { name: /customize home/i })
+    const placeLinkUnderTopBar = () =>
+      customize.evaluate(node => {
+        node.scrollIntoView({ block: 'start' })
+        // Clear the sticky top bar so the link sits just under it.
+        window.scrollBy(0, -80)
+      })
     await homeSettled(page)
-    await customize.evaluate(node => {
-      node.scrollIntoView({ block: 'start' })
-      // Clear the sticky top bar so the link sits just under it.
-      window.scrollBy(0, -80)
-    })
+    // The scene graph section above the link mounts as it nears the viewport,
+    // which this scroll brings about, and pushes the link down. Clicked while
+    // it moves, Playwright re-scrolls the link elsewhere on its retry, so let
+    // the section land and place the link again before the click.
+    await placeLinkUnderTopBar()
+    await expect(
+      page.getByRole('region', { name: /scene graph/i })
+    ).toBeVisible()
+    await placeLinkUnderTopBar()
     await customize.click()
 
     const popover = page.getByRole('dialog', { name: 'Customize home' })
