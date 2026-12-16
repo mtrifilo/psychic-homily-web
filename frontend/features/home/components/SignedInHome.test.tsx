@@ -24,6 +24,9 @@ vi.mock('./HomeLayoutRuntime', () => ({
 vi.mock('./SavedShowsModule', () => ({ SavedShowsModule: () => null }))
 vi.mock('./LibraryUpdates', () => ({ LibraryUpdates: () => null }))
 vi.mock('./NearbyShowsSection', () => ({ NearbyShowsSection: () => null }))
+vi.mock('./nearby-venues/NearbyVenuesSection', () => ({
+  NearbyVenuesSection: ({ id }: { id: string }) => <div data-testid="venues" id={id} />,
+}))
 vi.mock('./HomeSceneGraph', () => ({
   HomeSceneGraph: ({ narrowForm }: { narrowForm: string }) => (
     <div data-testid="scene-graph" data-narrow-form={narrowForm} />
@@ -62,6 +65,15 @@ describe('SignedInHome masthead and sections', () => {
 })
 
 describe('SignedInHome section forms', () => {
+  it('mounts the venues map section under its own element id', () => {
+    render(<SignedInHome />)
+
+    expect(screen.getByTestId('slot-nearby_venues')).toContainElement(
+      screen.getByTestId('venues')
+    )
+    expect(screen.getByTestId('venues')).toHaveAttribute('id', 'home-venues-near-you')
+  })
+
   it('mounts the radio rows and the phone link row for the graph', () => {
     render(<SignedInHome />)
 

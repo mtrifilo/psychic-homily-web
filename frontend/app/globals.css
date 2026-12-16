@@ -523,6 +523,48 @@
   max-width: 100%;
 }
 
+/* The required OpenStreetMap credit stays readable above MapLibre's
+ * cooperative-gesture overlay (z-index 99999), which dims the rest of a rooms
+ * map. These z-indexes must not reach the page's top bar, tab bar or
+ * popovers: each rooms map's box is its own stacking context (`isolate` on
+ * the /venues pane box and the home map's root). */
+.ph-mini-atlas.maplibregl-map .maplibregl-ctrl-bottom-left {
+  z-index: 100000;
+}
+
+/* The home "Venues near you" map's zoom buttons draw at 32px inside a 44px
+ * touch target: the stretched ::after is the target. It grows outward only,
+ * so neither button's target reaches over the other's face. */
+[data-home-venues-map] .maplibregl-map .maplibregl-ctrl-group button {
+  position: relative;
+  width: 32px;
+  height: 32px;
+}
+[data-home-venues-map] .maplibregl-map .maplibregl-ctrl-group button::after {
+  content: '';
+  position: absolute;
+  inset: 0 -6px;
+}
+[data-home-venues-map] .maplibregl-map .maplibregl-ctrl-group button:first-child::after {
+  top: -6px;
+}
+[data-home-venues-map] .maplibregl-map .maplibregl-ctrl-group button:last-child::after {
+  bottom: -6px;
+}
+/* The zoom buttons take the app theme with the streets under them: the card
+ * colour, the border token, and in dark the icons (black SVGs) inverted. */
+[data-home-venues-map] .maplibregl-map .maplibregl-ctrl-group {
+  background: var(--card);
+  border: 1px solid var(--border);
+  box-shadow: none;
+}
+[data-home-venues-map] .maplibregl-map .maplibregl-ctrl-group button + button {
+  border-top-color: var(--border);
+}
+.dark [data-home-venues-map] .maplibregl-map .maplibregl-ctrl-icon {
+  filter: invert(0.9);
+}
+
 /* The Atlas sheet layout (panes under 900px) puts the credit top-left, under
  * the status row, at --atlas-top-credit-offset, which GlobeCanvas sets on the
  * same [data-atlas-credit] element from ATLAS_TOP_CREDIT_OFFSET_PX in

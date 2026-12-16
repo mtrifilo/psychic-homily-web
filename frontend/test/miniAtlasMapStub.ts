@@ -23,6 +23,7 @@ export interface StubMap {
   setFeatureState: ReturnType<typeof vi.fn>
   removeFeatureState: ReturnType<typeof vi.fn>
   fitBounds: ReturnType<typeof vi.fn>
+  panBy: ReturnType<typeof vi.fn>
   remove: ReturnType<typeof vi.fn>
   canvas: HTMLCanvasElement
   options: Record<string, unknown>
@@ -78,6 +79,7 @@ export function maplibreStubModule() {
     setFeatureState = vi.fn()
     removeFeatureState = vi.fn()
     fitBounds = vi.fn()
+    panBy = vi.fn()
     remove = vi.fn(() => {
       if (!this.painter) {
         throw new TypeError("Cannot read properties of undefined (reading 'destroy')")
@@ -139,6 +141,9 @@ export function maplibreStubModule() {
     })
     getCanvas() {
       return this.canvas
+    }
+    getContainer() {
+      return this.options.container as HTMLElement
     }
     addControl(control: unknown, position: string) {
       this.controls.push({ control, position })

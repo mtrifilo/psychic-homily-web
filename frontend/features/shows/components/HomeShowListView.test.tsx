@@ -68,6 +68,7 @@ const baseSelection: HomeShowCitySelection = {
   effectiveCities: [],
   source: 'none',
   isResolving: false,
+  isSettled: true,
   geoAffordanceCity: null,
   selectionDiffersFromFavorites: false,
   onFilterChange: vi.fn(),

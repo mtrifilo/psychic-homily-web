@@ -31,6 +31,7 @@ const (
 	HomeSectionCommunityStats = "community_stats"
 	HomeSectionCityGraph      = "city_graph"
 	HomeSectionRadioShows     = "radio_shows"
+	HomeSectionNearbyVenues   = "nearby_venues"
 )
 
 // knownHomeSections is the whitelist. The backend is its single home: an id
@@ -39,10 +40,11 @@ const (
 //
 // The default render order is the frontend registry's (HOME_SECTIONS in
 // frontend/features/home/sections.ts): saved_shows, library_updates,
-// nearby_shows, radio_shows, city_graph (community_stats is still accepted
-// but no longer rendered; the frontend drops it on read). This slice's own
-// order is not that order: it spells the enum tag on HomeLayoutSection.ID (see
-// homeSectionVocabularyCSV), and nothing reads it as a render order.
+// nearby_shows, nearby_venues, radio_shows, city_graph (community_stats is
+// still accepted but no longer rendered; the frontend drops it on read). This
+// slice's own order is not that order: it spells the enum tag on
+// HomeLayoutSection.ID (see homeSectionVocabularyCSV), and nothing reads it as
+// a render order.
 //
 // A document may OMIT ids, and Validate accepts that on the CONTRACT that a
 // client restores any known section the document leaves out at its index in
@@ -62,6 +64,7 @@ var knownHomeSections = []string{
 	HomeSectionCityGraph,
 	HomeSectionRadioShows,
 	HomeSectionLibraryUpdates,
+	HomeSectionNearbyVenues,
 }
 
 // ErrInvalidHomeLayout marks every rejection below, so one errors.Is at the
@@ -80,7 +83,7 @@ func homeSectionVocabularyCSV() string {
 // HomeLayoutSection is one section's placement and visibility. Position in the
 // enclosing slice is the placement; a hidden section keeps its slot.
 type HomeLayoutSection struct {
-	ID      string `json:"id" enum:"saved_shows,nearby_shows,community_stats,city_graph,radio_shows,library_updates" doc:"Section id"`
+	ID      string `json:"id" enum:"saved_shows,nearby_shows,community_stats,city_graph,radio_shows,library_updates,nearby_venues" doc:"Section id"`
 	Visible bool   `json:"visible" doc:"Whether the section renders"`
 }
 
@@ -89,7 +92,7 @@ type HomeLayoutSection struct {
 // the next read returns.
 type HomeLayout struct {
 	Version  int                 `json:"version" doc:"Document version; must be 1"`
-	Sections []HomeLayoutSection `json:"sections" maxItems:"6" doc:"Sections in render order; a hidden section keeps its slot"`
+	Sections []HomeLayoutSection `json:"sections" maxItems:"7" doc:"Sections in render order; a hidden section keeps its slot"`
 }
 
 // Validate reports whether the document may be stored. Every rejection wraps

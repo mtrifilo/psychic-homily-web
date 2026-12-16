@@ -71,6 +71,27 @@ func TestHomeLayoutValidate_AcceptsANilSectionList(t *testing.T) {
 	}
 }
 
+// Every known section placed at once is the largest document a client can
+// send, and Validate accepts it (the maxItems tag is pinned to the whitelist's
+// length by TestHomeSectionMaxItemsMatchesVocabulary).
+func TestHomeLayoutValidate_AcceptsEveryKnownSection(t *testing.T) {
+	all := make([]HomeLayoutSection, 0, len(knownHomeSections))
+	for _, id := range knownHomeSections {
+		all = append(all, HomeLayoutSection{ID: id, Visible: true})
+	}
+	layout := &HomeLayout{Version: HomeLayoutVersion, Sections: all}
+	if err := layout.Validate(); err != nil {
+		t.Fatalf("a document placing every known section should validate, got %v", err)
+	}
+}
+
+// Stored documents carry this id, so it is pinned against a rename.
+func TestHomeSectionNearbyVenuesID(t *testing.T) {
+	if HomeSectionNearbyVenues != "nearby_venues" {
+		t.Errorf("the stored id is a storage contract; got %q", HomeSectionNearbyVenues)
+	}
+}
+
 func TestHomeLayoutValidate_Rejections(t *testing.T) {
 	tooMany := make([]HomeLayoutSection, 0, len(knownHomeSections)+1)
 	for _, id := range knownHomeSections {

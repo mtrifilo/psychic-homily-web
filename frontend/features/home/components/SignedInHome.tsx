@@ -4,11 +4,14 @@ import { HomeSceneGraph } from './HomeSceneGraph'
 import { LatestRadioShows } from './LatestRadioShows'
 import { LibraryUpdates } from './LibraryUpdates'
 import { NearbyShowsSection } from './NearbyShowsSection'
+import { NearbyVenuesSection } from './nearby-venues/NearbyVenuesSection'
 import { SavedShowsModule } from './SavedShowsModule'
 import type { HomeLayoutDocument } from '../sections'
 
 /** The nearby section's element id. */
 const NEARBY_SECTION_ID = 'home-shows-near-you'
+/** The venues map section's element id. */
+const NEARBY_VENUES_SECTION_ID = 'home-venues-near-you'
 
 /**
  * The signed-in home: a masthead (HomeNameplate: the dateline, and from `xl`
@@ -58,6 +61,7 @@ export function SignedInHome({
         saved_shows: <SavedShowsModule />,
         library_updates: <LibraryUpdates />,
         nearby_shows: <NearbyShowsSection id={NEARBY_SECTION_ID} />,
+        nearby_venues: <NearbyVenuesSection id={NEARBY_VENUES_SECTION_ID} />,
         city_graph: <HomeSceneGraph narrowForm="linkRow" />,
         radio_shows: <LatestRadioShows variant="rows" />,
       }}

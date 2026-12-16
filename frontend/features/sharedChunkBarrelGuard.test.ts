@@ -49,6 +49,9 @@ const EVICTED: ReadonlyArray<readonly [string, () => Promise<object>, readonly s
       'HomeLayoutRuntime',
       'HomePageEndRow',
       'HomeSectionList',
+      // The venues map section, and the pane that holds its lazy map.
+      'NearbyVenuesSection',
+      'NearbyVenuesMapPane',
     ],
   ],
   ['@/features/shows/components', () => import('@/features/shows/components'), ['ShowDetail']],

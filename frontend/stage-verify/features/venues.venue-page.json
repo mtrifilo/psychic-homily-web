@@ -3,7 +3,13 @@
   "title": "A venue's page",
   "roles": ["visitor"],
   "seed": null,
-  "covers": ["frontend/app/venues/**", "frontend/features/venues/**", "backend/internal/api/handlers/catalog/venue.go"],
+  "covers": [
+    "frontend/app/venues/**",
+    "frontend/features/venues/**",
+    "frontend/features/scenes/components/RoomsMapCanvas.tsx",
+    "frontend/features/scenes/components/roomsMapStyle.ts",
+    "backend/internal/api/handlers/catalog/venue.go"
+  ],
   "reach": [{ "action": "goto", "path": "/venues/valley-bar-phoenix-az" }],
   "checks": [
     { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "Valley Bar", "exact": true } },
@@ -14,6 +20,17 @@
     { "action": "screenshot", "name": "page" }
   ],
   "transitions": [
+    {
+      "name": "city-directory-map",
+      "viewport": 1440,
+      "steps": [
+        { "action": "goto", "path": "/venues?cities=Phoenix%2CAZ" },
+        { "action": "expect", "check": "visible", "target": { "role": "heading", "nameMatches": "^Venues in Phoenix" } },
+        { "action": "expect", "check": "visible", "target": { "testId": "venue-mini-atlas" }, "timeoutMs": 15000 },
+        { "action": "expect", "check": "visible", "target": { "role": "link", "nameMatches": "in the Atlas" , "within": { "testId": "venue-mini-atlas" } } },
+        { "action": "screenshot", "name": "city-directory-map" }
+      ]
+    },
     {
       "name": "leave-and-back",
       "steps": [
@@ -29,5 +46,5 @@
       ]
     }
   ],
-  "notes": "Valley Bar is a catalogue venue on stage with past shows and no upcoming ones; the Upcoming heading shows either way."
+  "notes": "Valley Bar is a catalogue venue on stage with past shows and no upcoming ones; the Upcoming heading shows either way. The city-directory-map transition opens the /venues pane (1280 and up) that draws its rooms through RoomsMapCanvas; a headless run has no WebGL, so the pane may hold the map-unavailable state, which still proves the pane and its boundary."
 }
