@@ -5,8 +5,12 @@ import (
 	"strings"
 )
 
-// Street-line normalisation for the FALLBACK lookups (GeocodeAddressVerified),
-// which run only after the address as stored has missed.
+// Street-line normalisation. It does two jobs: the rewrite StreetLookupLadder
+// sends after the stored form found nothing acceptable, and the street every
+// row is compared against (acceptAddressRows guard (b)), whichever form was
+// sent. A rule here therefore changes what is accepted on every lookup, not
+// only on the rewrite; what keeps a wrong place out is the guards there, not
+// these rules.
 //
 // Each rule answers a form observed missing against live Nominatim and
 // resolving once rewritten: a "city, state zip" tail, "Unit 11", "Bldg 4",
@@ -14,16 +18,14 @@ import (
 // class rather than the one spelling observed: the other unit designators
 // ("Suite", "Ste", "Apt", "#", "Building", "Floor"), a single-letter
 // designator value, and the one-word ordinals up to "Twentieth". The output
-// is sent to
-// Nominatim and nothing else: it never reaches venues.address or the
-// geocoded_address key, so a stored address is never altered by a lookup.
+// goes to Nominatim and the comparison and nowhere else: it never reaches
+// venues.address or the geocoded_address key, so a stored address is never
+// altered by a lookup.
 //
-// The rules can afford to be looser than ExpandStreetAbbreviations because
-// they run after a miss, never in place of the stored form, and a fallback hit
-// must pass verifyAddressRow before it is accepted. To add a rule: confirm the
-// stored form misses and the rewritten form hits, add both to the table tests
-// together with a near-miss the rule must leave alone, and bump
-// StreetLookupRulesVersion so venues already memoized as misses are retried.
+// To add a rule: confirm the stored form misses and the rewritten form hits,
+// add both to the table tests together with a near-miss the rule must leave
+// alone, and bump StreetLookupRulesVersion so venues already memoized as
+// misses are retried.
 
 // NormalizeStreetForLookup rewrites a stored street line into the form
 // OpenStreetMap indexes, applying in order:
@@ -63,7 +65,7 @@ func StreetHouseNumber(street string) string {
 // line's "city, state zip" tail ("84102" of "241 S. 500 E, Salt Lake City, UT
 // 84102"), or "" when the line has no tail naming city or the tail ends in no
 // postcode. NormalizeStreetForLookup cuts that tail; this keeps the one fact
-// in it a fallback row can be checked against.
+// in it a row can be checked against.
 func StreetLinePostcode(street, city string) string {
 	s := strings.TrimSpace(street)
 	if cutCityTail(s, city) == s {

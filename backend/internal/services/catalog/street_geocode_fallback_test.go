@@ -10,11 +10,11 @@ import (
 	"psychic-homily-backend/internal/services/geo"
 )
 
-// The verified fallback rung of geocodeStreetAddress, on venues from the
-// recorded production set (geo/testdata/nominatim_recorded_venues.json, whose
-// answers geo.TestRecordedVenueLadders replays against the real client). These
-// tests pin what the ladder asks for and in which order; the recorded answers
-// pin what Nominatim says to each ask.
+// The rewrite rung of geocodeStreetAddress, on venues from the recorded
+// production set (geo/testdata/nominatim_recorded_venues.json, whose answers
+// geo.TestRecordedVenueLadders replays against the real client). These tests
+// pin what the ladder asks for and in which order; the recorded answers pin
+// what Nominatim says to each ask, and the geo tests what is accepted.
 
 const unionTransferStored = "1026 Spring Garden St, Philadelphia, PA"
 
@@ -36,25 +36,25 @@ func TestNormalisedFormRunsAfterTheStoredFormMisses(t *testing.T) {
 		t.Fatalf("want the normalised hit: res=%+v ok=%v err=%v", res, ok, err)
 	}
 	want := []string{unionTransferStored, "1026 Spring Garden St"}
-	if !slices.Equal(g.asked, want) || !slices.Equal(g.verified, want) {
-		t.Fatalf("asked %v (verified %v), want the stored form then the street, both verified", g.asked, g.verified)
+	if !slices.Equal(g.asked, want) {
+		t.Fatalf("asked %v, want the stored form then the street", g.asked)
 	}
 }
 
-// TestLinePostcodeReachesTheVerifiedLookup: the postcode in the stored line's
-// tail is what lets a row filed under a road without the line's direction be
-// taken (geo verifyAddressRow), so it must reach the verified lookup even
-// though the normalised street no longer carries it.
-func TestLinePostcodeReachesTheVerifiedLookup(t *testing.T) {
+// TestLinePostcodeReachesEveryLookup: the postcode in the stored line's tail
+// is what a row is held to when the venue has no zipcode (geo
+// acceptAddressRows guard c), so it must reach every lookup, including the
+// rewrite that no longer carries the tail.
+func TestLinePostcodeReachesEveryLookup(t *testing.T) {
 	stored := "741 South Kilby Court, Salt Lake City, UT 84101"
 	q := geo.AddressQuery{Street: stored, City: "Salt Lake City", State: "UT"}
 	g := &recordingGeocoder{}
 
 	_, _, _ = geocodeStreetAddress(context.Background(), g, q, stored)
 
-	if !slices.Equal(g.verified, []string{stored, "741 South Kilby Court"}) ||
-		!slices.Equal(g.verifiedPostcodes, []string{"84101", "84101"}) {
-		t.Fatalf("verified %v with postcodes %v", g.verified, g.verifiedPostcodes)
+	if !slices.Equal(g.asked, []string{stored, "741 South Kilby Court"}) ||
+		!slices.Equal(g.postcodes, []string{"84101", "84101"}) {
+		t.Fatalf("asked %v with postcodes %v", g.asked, g.postcodes)
 	}
 }
 
@@ -67,8 +67,8 @@ func TestNothingToRewriteNoFallback(t *testing.T) {
 
 	_, ok, err := geocodeStreetAddress(context.Background(), g, q, "226 Broadway N")
 
-	if ok || err != nil || len(g.asked) != 1 || len(g.verified) != 1 {
-		t.Fatalf("ok=%v err=%v asked=%v verified=%v", ok, err, g.asked, g.verified)
+	if ok || err != nil || len(g.asked) != 1 {
+		t.Fatalf("ok=%v err=%v asked=%v", ok, err, g.asked)
 	}
 }
 
@@ -84,8 +84,8 @@ func TestFullLadderOrder(t *testing.T) {
 		t.Fatalf("want a clean miss: ok=%v err=%v", ok, err)
 	}
 	want := []string{stored, "75 Martin Luther King Jr Dr SW, Atlanta, GA", "75 Martin Luther King Jr Dr SW"}
-	if !slices.Equal(g.asked, want) || !slices.Equal(g.verified, want) {
-		t.Fatalf("asked %v (verified %v), want %v, all verified", g.asked, g.verified, want)
+	if !slices.Equal(g.asked, want) {
+		t.Fatalf("asked %v, want %v", g.asked, want)
 	}
 }
 
@@ -106,17 +106,16 @@ func TestStoredHitSkipsEveryFallback(t *testing.T) {
 	}
 }
 
-// TestNoHouseNumberNoVerifiedRungs: a row cannot be verified against a street
-// without a house number, so such an address keeps the plain stored-form
-// lookup and gets no rewrite.
-func TestNoHouseNumberNoVerifiedRungs(t *testing.T) {
+// TestNoHouseNumberNoRewrite: a street without a house number has nothing to
+// hold a rewrite to, so it gets the stored form only.
+func TestNoHouseNumberNoRewrite(t *testing.T) {
 	q := geo.AddressQuery{Street: "Downtown, Austin, TX", City: "Austin", State: "TX"}
 	g := &recordingGeocoder{}
 
 	_, ok, err := geocodeStreetAddress(context.Background(), g, q, "Downtown, Austin, TX")
 
-	if ok || err != nil || len(g.asked) != 1 || len(g.verified) != 0 {
-		t.Fatalf("ok=%v err=%v asked=%v verified=%v", ok, err, g.asked, g.verified)
+	if ok || err != nil || len(g.asked) != 1 {
+		t.Fatalf("ok=%v err=%v asked=%v", ok, err, g.asked)
 	}
 }
 

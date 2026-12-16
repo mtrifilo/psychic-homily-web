@@ -24,9 +24,6 @@ type stubAddressGeocoder struct {
 	// onCall, when set, runs inside GeocodeAddress — lets a test simulate a
 	// concurrent DB write landing while a lookup is in flight.
 	onCall func()
-	// verifiedCalls counts the GeocodeAddressVerified lookups among calls; both
-	// methods answer alike.
-	verifiedCalls int
 }
 
 func (s *stubAddressGeocoder) GeocodeAddress(_ context.Context, q geo.AddressQuery) (geo.AddressResult, bool, error) {
@@ -36,11 +33,6 @@ func (s *stubAddressGeocoder) GeocodeAddress(_ context.Context, q geo.AddressQue
 		s.onCall()
 	}
 	return s.result, s.ok, s.err
-}
-
-func (s *stubAddressGeocoder) GeocodeAddressVerified(ctx context.Context, q geo.AddressQuery) (geo.AddressResult, bool, error) {
-	s.verifiedCalls++
-	return s.GeocodeAddress(ctx, q)
 }
 
 func hitStub(lat, lng float64, precision string) *stubAddressGeocoder {
@@ -369,7 +361,6 @@ func (suite *VenueServiceIntegrationTestSuite) TestBackfill_MissClearsStaleGeoco
 	// Miss memo: the attempted key is recorded so future runs skip it.
 	suite.Require().NotNil(v.GeocodedAddress)
 	suite.Equal(streetGeocodeMissMemo("999 Unresolvable Ln, Phoenix, AZ"), *v.GeocodedAddress)
-	suite.Equal(1, stub.verifiedCalls, "a verifiable address is looked up verified, once: nothing to rewrite")
 
 	// A second run must not re-query the recorded miss — this is what lets
 	// --limit runs progress past permanently unresolvable addresses.
@@ -401,7 +392,6 @@ func (suite *VenueServiceIntegrationTestSuite) TestBackfill_LegacyMissRetriedOnc
 	suite.Equal(1, report.Missed)
 	suite.Equal(0, report.Cleared, "a legacy memo has no coordinates to clear")
 	suite.Equal(2, stub.calls, "the stored line, then the line cut to its street")
-	suite.Equal(2, stub.verifiedCalls)
 	v := suite.loadVenue(seeded.ID)
 	suite.Require().NotNil(v.GeocodedAddress)
 	suite.Equal(streetGeocodeMissMemo("999 Unresolvable Ln, Phoenix, AZ 85004, Phoenix, AZ"), *v.GeocodedAddress)

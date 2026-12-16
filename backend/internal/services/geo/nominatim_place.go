@@ -66,8 +66,8 @@ type PlaceSearcher interface {
 // searchRowLimit bounds the rows one detailed search returns. Callers take the
 // first row that passes their acceptance rules, so a handful is enough to step
 // past a same-named street, a road or an interpolation ranked above the place
-// or address searched for. Raising it lets GeocodeAddressVerified accept more,
-// so it needs a StreetLookupRulesVersion bump.
+// or address searched for. Raising it lets GeocodeAddress accept more, so it
+// needs a StreetLookupRulesVersion bump.
 const searchRowLimit = 5
 
 // placeRow is the jsonv2 row shape with addressdetails=1.

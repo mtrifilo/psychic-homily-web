@@ -15,22 +15,17 @@ import (
 // was asked for, in order — so a test can assert not just the outcome but how
 // many Nominatim requests it cost. That second part is the point: this path
 // shares a 1 req/s budget that is a ToS obligation, not best-effort.
-//
-// Both lookup methods answer from hits and record into asked, so asked is the
-// request count whichever method the ladder chose; verified additionally lists
-// the streets that went through GeocodeAddressVerified, with their
-// LinePostcode in verifiedPostcodes.
+// postcodes records the LinePostcode of each lookup, in the same order.
 type recordingGeocoder struct {
-	hits  map[string]geo.AddressResult
-	asked []string
-	err   error
-
-	verified          []string
-	verifiedPostcodes []string
+	hits      map[string]geo.AddressResult
+	asked     []string
+	postcodes []string
+	err       error
 }
 
 func (g *recordingGeocoder) GeocodeAddress(_ context.Context, q geo.AddressQuery) (geo.AddressResult, bool, error) {
 	g.asked = append(g.asked, q.Street)
+	g.postcodes = append(g.postcodes, q.LinePostcode)
 	if g.err != nil {
 		return geo.AddressResult{}, false, g.err
 	}
@@ -38,12 +33,6 @@ func (g *recordingGeocoder) GeocodeAddress(_ context.Context, q geo.AddressQuery
 		return res, true, nil
 	}
 	return geo.AddressResult{}, false, nil
-}
-
-func (g *recordingGeocoder) GeocodeAddressVerified(ctx context.Context, q geo.AddressQuery) (geo.AddressResult, bool, error) {
-	g.verified = append(g.verified, q.Street)
-	g.verifiedPostcodes = append(g.verifiedPostcodes, q.LinePostcode)
-	return g.GeocodeAddress(ctx, q)
 }
 
 const (
@@ -212,10 +201,9 @@ func TestUnresolvableAddressTriesEachFormOnce(t *testing.T) {
 		t.Fatalf("want the stored and expanded forms, got %d: %v", len(g.asked), g.asked)
 	}
 	// The expanded street needs no normalising, so a third rung would resend
-	// it and is skipped; an address this verifiable sends both forms through
-	// the verified search.
-	if !slices.Equal(g.verified, []string{rawMLK, expandedMLK}) {
-		t.Fatalf("verified %v", g.verified)
+	// it and is skipped.
+	if !slices.Equal(g.asked, []string{rawMLK, expandedMLK}) {
+		t.Fatalf("asked %v", g.asked)
 	}
 }
 

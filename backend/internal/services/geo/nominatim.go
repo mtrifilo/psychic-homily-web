@@ -19,7 +19,6 @@ package geo
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -62,8 +61,8 @@ type AddressQuery struct {
 
 	// LinePostcode is a postcode found in the stored street line's own
 	// "city, state zip" tail. It is never sent and is not part of Key: it only
-	// lets GeocodeAddressVerified check a row the street alone cannot pin
-	// (verifyAddressRow).
+	// lets acceptAddressRows hold a row to the venue's postcode when the
+	// street sent is a rewrite that no longer carries the tail.
 	LinePostcode string
 }
 
@@ -98,15 +97,11 @@ type AddressResult struct {
 // interface so callers can stub it in tests and a future provider swap touches
 // one implementation. ok=false with a nil error is a MISS (the address simply
 // doesn't resolve); a non-nil error is a transport/service failure that a later
-// retry (e.g. the backfill CLI) may succeed on.
-//
-// GeocodeAddress takes the first row as the answer. GeocodeAddressVerified
-// takes a row only when the row is verifiably the queried address in the
-// queried city and state; StreetLookupLadder uses it for every address it can
-// verify.
+// retry (e.g. the backfill CLI) may succeed on. A hit is a row that passed
+// the acceptance guards (see acceptAddressRows); it is never merely the first
+// row the service ranked.
 type AddressGeocoder interface {
 	GeocodeAddress(ctx context.Context, q AddressQuery) (AddressResult, bool, error)
-	GeocodeAddressVerified(ctx context.Context, q AddressQuery) (AddressResult, bool, error)
 }
 
 const (
@@ -200,33 +195,24 @@ func DefaultNominatim() *NominatimClient {
 	return nominatimDefault
 }
 
-// GeocodeAddress resolves the query via Nominatim's structured search.
+// GeocodeAddress resolves the query via Nominatim's structured search, reading
+// up to searchRowLimit rows and accepting one only through acceptAddressRows.
 // Rate-limited, and retried (with growing backoff) on 429/5xx/transport
-// errors. An empty Street is a no-op miss — there is nothing street-level to
-// resolve.
+// errors. An empty Street or City is a miss without a request: there is
+// nothing street-level to resolve, or no city to check a row against.
+//
+// Anything that lets more rows through (the parameters sent, the rows read,
+// acceptAddressRows) must come with a StreetLookupRulesVersion bump, or venues
+// already memoized as misses never get it.
 func (c *NominatimClient) GeocodeAddress(ctx context.Context, q AddressQuery) (AddressResult, bool, error) {
-	street := strings.TrimSpace(q.Street)
-	if street == "" {
+	if strings.TrimSpace(q.Street) == "" || strings.TrimSpace(q.City) == "" {
 		return AddressResult{}, false, nil
 	}
-
-	params := structuredParams(q)
-	params.Set("format", "jsonv2")
-	params.Set("limit", "1")
-	params.Set("addressdetails", "0")
-	endpoint := c.baseURL + "/search?" + params.Encode()
-
-	var res AddressResult
-	var ok bool
-	err := c.withRetries(ctx, func() (searchOutcome, error) {
-		r, hit, outcome, err := c.doSearch(ctx, endpoint)
-		res, ok = r, hit
-		return outcome, err
-	})
+	rows, err := c.searchRows(ctx, structuredParams(q))
 	if err != nil {
 		return AddressResult{}, false, err
 	}
-	return res, ok, nil
+	return acceptAddressRows(rows, q)
 }
 
 // structuredParams holds q's non-empty street, city, state, postcode and
@@ -301,7 +287,7 @@ func sanitizeTransportErr(err error) error {
 	return err
 }
 
-// searchOutcome carries retry metadata for a failed doSearch attempt.
+// searchOutcome carries retry metadata for a failed doGet attempt.
 type searchOutcome struct {
 	retryable  bool
 	retryAfter time.Duration // server-requested wait (429 Retry-After), 0 if none
@@ -335,30 +321,6 @@ type nominatimResult struct {
 	Type        string `json:"type"`
 	AddressType string `json:"addresstype"`
 	PlaceRank   int    `json:"place_rank"` // Nominatim rank: <=25 settlement or coarser, 26-27 street, 28-30 house/POI
-}
-
-// doSearch performs one rate-limited structured-search request and parses its
-// first row into an AddressResult. outcome reports whether a failure is worth
-// another attempt (see doGet); a parse failure is not.
-func (c *NominatimClient) doSearch(ctx context.Context, endpoint string) (res AddressResult, ok bool, outcome searchOutcome, err error) {
-	body, outcome, err := c.doGet(ctx, endpoint)
-	if err != nil {
-		return AddressResult{}, false, outcome, err
-	}
-	var rows []nominatimResult
-	if err := json.Unmarshal(body, &rows); err != nil {
-		return AddressResult{}, false, searchOutcome{}, fmt.Errorf("nominatim: parse body: %w", err)
-	}
-	if len(rows) == 0 {
-		return AddressResult{}, false, searchOutcome{}, nil // clean miss
-	}
-
-	r := rows[0]
-	lat, lng, err := parseCoordinates(r.Lat, r.Lon)
-	if err != nil {
-		return AddressResult{}, false, searchOutcome{}, err
-	}
-	return AddressResult{Latitude: lat, Longitude: lng, Precision: precisionForResult(r)}, true, searchOutcome{}, nil
 }
 
 // parseCoordinates reads Nominatim's string-typed lat/lon and bound-checks
