@@ -245,7 +245,9 @@ func applyColumns(v *catalogm.Venue, row VenueAddressRow) (map[string]interface{
 			Latitude: *row.Latitude, Longitude: *row.Longitude, Precision: row.Precision,
 		}, key)
 	case row.Geocode == GeocodeMiss:
-		updates = streetGeocodeMissColumns(key)
+		// No miss memo: the report does not record which lookup rules the
+		// miss came from, and a memo under the current rules would retire the
+		// venue from rules it was never tried under. The sweep geocodes it.
 	case row.Geocode == GeocodeNone || row.Geocode == "":
 		if row.Phase == catalogm.VenueAddressPhaseName {
 			return nil, "a name-phase row must carry its matched point"

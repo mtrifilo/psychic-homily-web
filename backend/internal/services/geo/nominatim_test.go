@@ -62,7 +62,8 @@ func TestNominatimGeocodeAddress_StructuredQueryAndParse(t *testing.T) {
 			gotQuery[k] = r.URL.Query().Get(k)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`[{"lat":"33.448227","lon":"-112.073069","osm_type":"way","category":"building","type":"yes","addresstype":"building"}]`))
+		_, _ = w.Write([]byte(`[{"lat":"33.448227","lon":"-112.073069","osm_type":"way","category":"building","type":"yes","addresstype":"building",
+		  "address":{"house_number":"130","road":"North Central Avenue","city":"Phoenix","ISO3166-2-lvl4":"US-AZ","postcode":"85004","country_code":"us"}}]`))
 	}))
 	defer srv.Close()
 
@@ -85,7 +86,7 @@ func TestNominatimGeocodeAddress_StructuredQueryAndParse(t *testing.T) {
 
 	// Structured params per the Nominatim search API.
 	want := map[string]string{
-		"format": "jsonv2", "limit": "1", "addressdetails": "0",
+		"format": "jsonv2", "limit": "5", "addressdetails": "1",
 		"street": "130 N Central Ave", "city": "Phoenix", "state": "AZ",
 		"postalcode": "85004", "country": "USA",
 	}
@@ -197,7 +198,8 @@ func TestNominatimGeocodeAddress_RetriesOn429ThenSucceeds(t *testing.T) {
 			w.WriteHeader(http.StatusTooManyRequests)
 			return
 		}
-		_, _ = w.Write([]byte(`[{"lat":"51.5","lon":"-0.1","osm_type":"node","category":"place","type":"house","addresstype":"place"}]`))
+		_, _ = w.Write([]byte(`[{"lat":"51.5","lon":"-0.1","osm_type":"node","category":"place","type":"house","addresstype":"place",
+		  "address":{"house_number":"1","road":"Main Street","city":"London","country_code":"gb"}}]`))
 	}))
 	defer srv.Close()
 
@@ -241,12 +243,13 @@ func TestNominatimGeocodeAddress_NonRetryableStatusFailsFast(t *testing.T) {
 
 func TestNominatimGeocodeAddress_OutOfRangeCoordinatesRejected(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`[{"lat":"91.0","lon":"0.0","osm_type":"node","category":"place","type":"house","addresstype":"place"}]`))
+		_, _ = w.Write([]byte(`[{"lat":"91.0","lon":"0.0","osm_type":"node","category":"place","type":"house","addresstype":"place",
+		  "address":{"house_number":"1","road":"Main Street","city":"London","country_code":"gb"}}]`))
 	}))
 	defer srv.Close()
 
 	c := newTestClient(srv.URL)
-	_, ok, err := c.GeocodeAddress(context.Background(), AddressQuery{Street: "1 Main St"})
+	_, ok, err := c.GeocodeAddress(context.Background(), AddressQuery{Street: "1 Main St", City: "London"})
 	if err == nil || ok {
 		t.Fatalf("expected out-of-range error, got ok=%v err=%v", ok, err)
 	}
@@ -263,7 +266,7 @@ func TestNominatimGeocodeAddress_EnforcesMinInterval(t *testing.T) {
 
 	start := time.Now()
 	for i := 0; i < 3; i++ {
-		if _, _, err := c.GeocodeAddress(context.Background(), AddressQuery{Street: "1 Main St"}); err != nil {
+		if _, _, err := c.GeocodeAddress(context.Background(), AddressQuery{Street: "1 Main St", City: "Phoenix"}); err != nil {
 			t.Fatalf("request %d: %v", i, err)
 		}
 	}
@@ -307,7 +310,7 @@ func TestPrecisionForResult(t *testing.T) {
 // *url.Error whose message embeds the full query string, which carries the
 // venue's street address (potentially a private home address that callers
 // deliberately keep out of logs).
-func TestNominatimDoSearch_TransportErrorRedactsURL(t *testing.T) {
+func TestNominatimDoGet_TransportErrorRedactsURL(t *testing.T) {
 	// A listener that is closed immediately gives a deterministic
 	// connection-refused address with no live server.
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -320,9 +323,9 @@ func TestNominatimDoSearch_TransportErrorRedactsURL(t *testing.T) {
 	const street = "742 Evergreen Terrace"
 	c := newTestClient("http://" + addr)
 	endpoint := c.baseURL + "/search?street=" + url.QueryEscape(street)
-	_, ok, _, err := c.doSearch(context.Background(), endpoint)
-	if ok || err == nil {
-		t.Fatalf("expected transport error, got ok=%v err=%v", ok, err)
+	body, _, err := c.doGet(context.Background(), endpoint)
+	if body != nil || err == nil {
+		t.Fatalf("expected transport error, got body=%q err=%v", body, err)
 	}
 	msg := err.Error()
 	if strings.Contains(msg, "Evergreen") || strings.Contains(msg, url.QueryEscape(street)) || strings.Contains(msg, "street=") {
