@@ -81,7 +81,8 @@ export function NearbyVenuesSection({ id }: { id: string }) {
   )
   const [hoveredMarkId, setHoveredMarkId] = useState<number | null>(null)
 
-  if (query.isError) return null
+  // A cached error, like cached rooms, belongs to a city that may yet be swapped.
+  if (!cityPending && query.isError) return null
   if (!city && !cityPending) return null
   // The city and its rooms, once both are known; null while loading.
   const ready = city && venues ? { city, venues } : null

@@ -62,10 +62,11 @@ export interface HomeShowCitySelection {
    *  paint a city it may be about to swap waits on `isSettled` instead. */
   isResolving: boolean
   /** True once every source of `effectiveCities` has answered once: the
-   *  viewer picked, favorites named a city, or the viewer's identity, the
-   *  favorites read, the geo read and the cities-with-shows read have each
-   *  answered (a failed read counts as an answer, so this cannot hang on an
-   *  error). Before that a later answer may still name a city or swap it. It
+   *  viewer picked, favorites named a city, or the viewer's identity and the
+   *  favorites read have answered, the geo tier has decided (`isResolving`
+   *  false: answered, timed out, or not eligible) and the cities-with-shows
+   *  read has answered (a failed read counts as an answer, so this cannot
+   *  hang on an error). Before that a later answer may still name a city or swap it. It
    *  is not a latch: a later change (favorites cleared, the city counts
    *  refetched) can move `effectiveCities` again. */
   isSettled: boolean

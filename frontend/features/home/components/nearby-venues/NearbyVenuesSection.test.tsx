@@ -220,6 +220,13 @@ describe('NearbyVenuesSection', () => {
     expect(screen.queryByTestId('map-pane')).not.toBeInTheDocument()
   })
 
+  it('holds its loading state over a cached error for a city that may yet be swapped', () => {
+    selection = selectionFor({ source: 'liveliest', isSettled: false })
+    venuesResult = { isError: true }
+    render(<NearbyVenuesSection id="venues" />)
+    expect(screen.getByTestId('home-nearby-venues')).toHaveAttribute('data-state', 'loading')
+  })
+
   it('keeps the viewer on a new city collapsed, the control in place while it loads', async () => {
     const user = userEvent.setup()
     const { rerender } = render(<NearbyVenuesSection id="venues" />)
