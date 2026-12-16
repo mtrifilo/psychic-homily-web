@@ -426,5 +426,46 @@ export function busiestRooms(
 
 /** What a screen reader hears in place of the map. */
 export function nearbyVenuesMapSummary(placedCount: number, city: CityState): string {
-  return `Map of ${plural(placedCount, 'room')} in the ${cityLabel(city)} area.`
+  return `Map of ${plural(placedCount, 'room')} in the ${cityLabel(city)} area. The button after the map lists every room.`
+}
+
+// ── The full list ─────────────────────────────────────────────────────────
+
+/** One room in the list of every room the section holds. */
+export interface AllRoomsRow {
+  id: number
+  name: string
+  href: string
+  /** The room's city when it is not the section's; '' otherwise. */
+  locality: string
+  /** "12 upcoming", or "Nothing booked". */
+  count: string
+}
+
+/**
+ * Every room the section read, the whole metro and not only what the map can
+ * place, busiest first: the route to each room for a reader who cannot use
+ * the map. The wording matches the counted mark's card.
+ */
+export function allRoomRows(
+  venues: readonly VenueWithShowCount[],
+  city: CityState,
+): AllRoomsRow[] {
+  return [...venues]
+    .sort(
+      (a, b) =>
+        b.upcoming_show_count - a.upcoming_show_count ||
+        a.name.localeCompare(b.name) ||
+        a.id - b.id,
+    )
+    .map((venue) => ({
+      id: venue.id,
+      name: venue.name,
+      href: venueHref(venue),
+      locality: venueLocalityLabel(venue, city.city),
+      count:
+        venue.upcoming_show_count > 0
+          ? `${venue.upcoming_show_count} upcoming`
+          : 'Nothing booked',
+    }))
 }

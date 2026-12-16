@@ -3,6 +3,7 @@ import type { VenueWithShowCount } from '@/features/venues/types'
 import { venueFixture } from '@/test/venueFixture'
 import {
   BUSIEST_CLUSTER_RADIUS_KM,
+  allRoomRows,
   NEARBY_VENUES_LIST_ROWS,
   busiestRooms,
   claimsProximity,
@@ -308,7 +309,31 @@ describe('busiestRooms', () => {
 })
 
 describe('nearbyVenuesMapSummary', () => {
-  it('says how many rooms the map holds, and claims no more', () => {
-    expect(nearbyVenuesMapSummary(18, PHOENIX)).toBe('Map of 18 rooms in the Phoenix, AZ area.')
+  it('says how many rooms the map holds, and where the list of every room is', () => {
+    expect(nearbyVenuesMapSummary(18, PHOENIX)).toBe(
+      'Map of 18 rooms in the Phoenix, AZ area. The button after the map lists every room.',
+    )
+  })
+})
+
+describe('allRoomRows', () => {
+  it('lists every room read, busiest first, naming a city outside the section city', () => {
+    const rows = allRoomRows(
+      [
+        room({ id: 501, name: 'Quiet Downtown', street_latitude: 33.45, street_longitude: -112.07 }),
+        room({ id: 502, name: 'Yucca Tap Room', city: 'Tempe', upcoming_show_count: 58, street_latitude: 33.42, street_longitude: -111.94 }),
+        room({ id: 503, name: 'Mesa Arts Center', city: 'Mesa', ...MESA_CENTRE }),
+        room({ id: 504, name: 'Last Exit Live', upcoming_show_count: 12 }),
+        room({ id: 505, name: 'Nowhere Room', latitude: undefined, longitude: undefined }),
+      ],
+      PHOENIX,
+    )
+    expect(rows.map((r) => [r.name, r.locality, r.count, r.href])).toEqual([
+      ['Yucca Tap Room', 'Tempe', '58 upcoming', '/venues/v-502'],
+      ['Last Exit Live', '', '12 upcoming', '/venues/v-504'],
+      ['Mesa Arts Center', 'Mesa', 'Nothing booked', '/venues/v-503'],
+      ['Nowhere Room', '', 'Nothing booked', '/venues/v-505'],
+      ['Quiet Downtown', '', 'Nothing booked', '/venues/v-501'],
+    ])
   })
 })

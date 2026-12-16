@@ -101,6 +101,30 @@ describe('NearbyVenuesSection', () => {
     expect(list).toHaveClass('hidden', 'lg:block')
   })
 
+  it('offers every room, the whole metro, behind one button after the map', async () => {
+    const user = userEvent.setup()
+    const centre = venue(4, { name: 'Last Exit Live', street_latitude: undefined, street_longitude: undefined })
+    venuesResult = { data: { venues: [...ROOMS, centre] } }
+    render(<NearbyVenuesSection id="venues" />)
+
+    const toggle = screen.getByRole('button', { name: 'List all 4 rooms on this map' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    // In reading order after the map, before the Atlas link.
+    const atlas = screen.getByRole('link', { name: 'Open Phoenix in the Atlas ↗' })
+    expect(toggle.compareDocumentPosition(atlas) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getByTestId('map-pane').compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    await user.click(toggle)
+    const list = within(screen.getByTestId('nearby-venues-all-rooms'))
+    expect(list.getAllByRole('link').map((l) => l.textContent)).toEqual([
+      'Crescent Ballroom',
+      'Yucca Tap Room',
+      'Last Exit Live',
+      'Quiet Room',
+    ])
+    expect(list.getByText('Tempe')).toBeInTheDocument()
+  })
+
   it('names a guessed city rather than claiming it is near', () => {
     selection = selectionFor({ source: 'liveliest' })
     render(<NearbyVenuesSection id="venues" />)
@@ -143,6 +167,7 @@ describe('NearbyVenuesSection', () => {
     arrange()
     const { container } = render(<NearbyVenuesSection id="venues" />)
     expect(container).toBeEmptyDOMElement()
+    expect(screen.queryByRole('button', { name: /List all/ })).not.toBeInTheDocument()
   })
 
   it('changes only its own city from its single-city control, and claims nearness for the pick', async () => {
