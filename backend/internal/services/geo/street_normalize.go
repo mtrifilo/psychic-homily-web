@@ -51,8 +51,9 @@ func NormalizeStreetForLookup(street, city string) string {
 
 // StreetHouseNumber returns the leading house number of a number-first street
 // line ("1604" from "1604 8th Ave South"), or "" when the line does not start
-// with a digit. A fallback hit is verified against it, so a line without one
-// cannot be verified and is never looked up loosely.
+// with a digit. Guard (b) of acceptAddressRows holds a row to it; a line
+// without one skips that guard, still meets the city, postcode and one-place
+// guards, and gets no rewrite (StreetLookupLadder).
 func StreetHouseNumber(street string) string {
 	fields := strings.Fields(street)
 	if len(fields) < 2 || !startsWithDigit(fields[0]) {
@@ -139,7 +140,7 @@ var gridAddress = regexp.MustCompile(`(?i)^(\d+[a-z]?)\s+([nsew])\.?\s+(\d+)\s+(
 
 // directionNames maps a lowercase direction token, abbreviated or spelled out,
 // to its spelled-out lowercase form. The normaliser spells grid directions out
-// with it and the fallback verifier compares directions through it.
+// with it and streetNameAgrees compares directions through it.
 var directionNames = map[string]string{
 	"n": "north", "s": "south", "e": "east", "w": "west",
 	"ne": "northeast", "nw": "northwest", "se": "southeast", "sw": "southwest",

@@ -60,7 +60,7 @@ func TestLinePostcodeReachesEveryLookup(t *testing.T) {
 
 // TestNothingToRewriteNoFallback: The Aquarium's "226 Broadway N" has nothing
 // to normalise, so a second rung would resend the stored form and is
-// skipped: one verified request, then a miss.
+// skipped: one request, then a miss.
 func TestNothingToRewriteNoFallback(t *testing.T) {
 	q := geo.AddressQuery{Street: "226 Broadway N", City: "Fargo", State: "ND"}
 	g := &recordingGeocoder{}

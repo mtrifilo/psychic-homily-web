@@ -1965,6 +1965,145 @@
      }
     }
    ]
+  },
+  {
+   "params": {
+    "street": "6 Delancey St",
+    "city": "New York",
+    "state": "NY",
+    "postalcode": "10002",
+    "format": "jsonv2",
+    "limit": "5",
+    "addressdetails": "1"
+   },
+   "rows": [
+    {
+     "lat": "40.7204449",
+     "lon": "-73.9933340",
+     "osm_type": "way",
+     "category": "amenity",
+     "type": "nightclub",
+     "addresstype": "amenity",
+     "place_rank": 30,
+     "address": {
+      "house_number": "6",
+      "road": "Delancey Street",
+      "city": "New York",
+      "suburb": "Manhattan",
+      "neighbourhood": "Manhattan Community Board 3",
+      "state": "New York",
+      "ISO3166-2-lvl4": "US-NY",
+      "postcode": "10002",
+      "country_code": "us"
+     }
+    },
+    {
+     "lat": "40.7179295",
+     "lon": "-73.9855078",
+     "osm_type": "way",
+     "category": "place",
+     "type": "house",
+     "addresstype": "place",
+     "place_rank": 30,
+     "address": {
+      "house_number": "6",
+      "road": "Delancey Street",
+      "city": "New York",
+      "suburb": "Manhattan",
+      "neighbourhood": "Lower East Side",
+      "state": "New York",
+      "ISO3166-2-lvl4": "US-NY",
+      "postcode": "10002",
+      "country_code": "us"
+     }
+    },
+    {
+     "lat": "40.7200418",
+     "lon": "-73.9937412",
+     "osm_type": "way",
+     "category": "place",
+     "type": "house",
+     "addresstype": "place",
+     "place_rank": 30,
+     "address": {
+      "house_number": "6",
+      "road": "Delancey Street",
+      "city": "New York",
+      "suburb": "Manhattan",
+      "neighbourhood": "Manhattan Community Board 3",
+      "state": "New York",
+      "ISO3166-2-lvl4": "US-NY",
+      "postcode": "10002",
+      "country_code": "us"
+     }
+    }
+   ]
+  },
+  {
+   "params": {
+    "street": "3545 S Las Vegas Blvd",
+    "city": "Las Vegas",
+    "state": "NV",
+    "format": "jsonv2",
+    "limit": "5",
+    "addressdetails": "1"
+   },
+   "rows": [
+    {
+     "lat": "36.1177429",
+     "lon": "-115.1693967",
+     "osm_type": "node",
+     "category": "amenity",
+     "type": "nightclub",
+     "addresstype": "amenity",
+     "place_rank": 30,
+     "address": {
+      "house_number": "3545",
+      "road": "South Las Vegas Boulevard",
+      "city": "Las Vegas",
+      "state": "Nevada",
+      "ISO3166-2-lvl4": "US-NV",
+      "postcode": "89109",
+      "country_code": "us"
+     }
+    },
+    {
+     "lat": "36.1166137",
+     "lon": "-115.1682061",
+     "osm_type": "way",
+     "category": "amenity",
+     "type": "charging_station",
+     "addresstype": "amenity",
+     "place_rank": 30,
+     "address": {
+      "house_number": "3545",
+      "road": "South Las Vegas Boulevard",
+      "city": "Las Vegas",
+      "state": "Nevada",
+      "ISO3166-2-lvl4": "US-NV",
+      "postcode": "89109",
+      "country_code": "us"
+     }
+    },
+    {
+     "lat": "36.1173320",
+     "lon": "-115.1719620",
+     "osm_type": "node",
+     "category": "amenity",
+     "type": "fast_food",
+     "addresstype": "amenity",
+     "place_rank": 30,
+     "address": {
+      "house_number": "3545",
+      "road": "South Las Vegas Boulevard",
+      "city": "Las Vegas",
+      "state": "Nevada",
+      "ISO3166-2-lvl4": "US-NV",
+      "postcode": "89109",
+      "country_code": "us"
+     }
+    }
+   ]
   }
  ]
 }

@@ -14,8 +14,9 @@ import (
 
 // recordedVenues is testdata/nominatim_recorded_venues.json: production venues
 // whose street geocode missed, the live Nominatim answers the tests replay for
-// them, and the answers for three stored lines production once placed wrongly;
-// rows trimmed to the fields the client reads.
+// them, the answers for three stored lines production once placed wrongly, and
+// two answers that show how Nominatim names a city (Manhattan, the Las Vegas
+// Strip); rows trimmed to the fields the client reads.
 type recordedVenues struct {
 	Venues []struct {
 		ID      int    `json:"id"`
@@ -231,6 +232,43 @@ func TestProductionWrongHits(t *testing.T) {
 				t.Fatalf("placed at %v,%v, want %v,%v", res.Latitude, res.Longitude, tt.lat, tt.lng)
 			}
 		})
+	}
+}
+
+// TestGeocodeAddress_CityAsNominatimNamesIt replays recorded answers for a
+// Manhattan venue stored as "New York" and a Las Vegas Strip venue stored as
+// "Las Vegas": the rows carry those city names, so guard (a) passes them.
+func TestGeocodeAddress_CityAsNominatimNamesIt(t *testing.T) {
+	rec := loadRecordedVenues(t)
+	bowery := structuredAsk("6 Delancey St", "New York", "NY", "10002")
+	boweryQ := AddressQuery{Street: "6 Delancey St", City: "New York", State: "NY", Zipcode: "10002"}
+
+	// OSM also holds a "6 Delancey Street" about 800 m east of the venue, so
+	// with every recorded row the lookup is two places (guard d), a miss.
+	if _, ok := geocodeWith(t, recordedRows(t, rec, bowery), boweryQ); ok {
+		t.Fatal("two passing places 800 m apart must be a miss")
+	}
+	// Without that row, the venue's own rows pass every guard.
+	res, ok := geocodeWith(t, recordedRows(t, rec, bowery, 0, 2), boweryQ)
+	if !ok || math.Abs(res.Latitude-40.7204449) > 1e-6 {
+		t.Fatalf("the venue's own rows must pass: ok=%v res=%+v", ok, res)
+	}
+
+	strip := structuredAsk("3545 S Las Vegas Blvd", "Las Vegas", "NV", "")
+	res, ok = geocodeWith(t, recordedRows(t, rec, strip), AddressQuery{Street: "3545 S Las Vegas Blvd", City: "Las Vegas", State: "NV"})
+	if !ok || math.Abs(res.Latitude-36.1177429) > 1e-6 {
+		t.Fatalf("a Strip address stored as Las Vegas must resolve: ok=%v res=%+v", ok, res)
+	}
+}
+
+// TestGeocodeAddress_RoadRowWithTheVenuesPostcode: a road row carries no house
+// number, so guard (b) alone refuses it even when its city and postcode are
+// the venue's.
+func TestGeocodeAddress_RoadRowWithTheVenuesPostcode(t *testing.T) {
+	road := []byte(`[{"lat":"44.9684","lon":"-93.2492","osm_type":"way","category":"highway","type":"residential","place_rank":26,
+	  "address":{"road":"6th Street South","city":"Minneapolis","ISO3166-2-lvl4":"US-MN","postcode":"55415","country_code":"us"}}]`)
+	if _, ok := geocodeWith(t, road, AddressQuery{Street: "500 6th Street South", City: "Minneapolis", State: "MN", Zipcode: "55415"}); ok {
+		t.Fatal("a road row without the house number must be refused")
 	}
 }
 
