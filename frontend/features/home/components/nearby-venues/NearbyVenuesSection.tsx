@@ -63,8 +63,9 @@ export function NearbyVenuesSection({ id }: { id: string }) {
     limit: NEARBY_VENUES_FETCH_LIMIT,
     enabled: city !== null && !cityPending,
   })
-  // Another city's rooms, kept while this city's load, are not this city's.
-  const venues = query.isPlaceholderData ? undefined : query.data?.venues
+  // Another city's rooms, kept while this city's load, are not this city's;
+  // nor are rooms the cache already holds for a city that may yet be swapped.
+  const venues = cityPending || query.isPlaceholderData ? undefined : query.data?.venues
   const placed = useMemo(() => placeRooms(venues ?? []), [venues])
   const marks = useMemo(() => venueMarks(placed), [placed])
   const bounds = useMemo(() => openingBounds(placed), [placed])
@@ -87,10 +88,12 @@ export function NearbyVenuesSection({ id }: { id: string }) {
   if (ready && placed.length === 0) return null
 
   const pickedHere = pickedCity !== null
-  // A pending city may still be swapped, so the heading names none yet.
-  const heading = cityPending
-    ? nearbyVenuesHeading(null, 'none', false)
-    : nearbyVenuesHeading(city, source, pickedHere)
+  // The city the section names: the one whose rooms are on screen, or the
+  // viewer's own pick while it loads (so the control they used stays put).
+  // Nothing else names a city, so the loading state looks the same from mount
+  // until the rooms arrive, whatever the selection does meanwhile.
+  const namedCity = ready ? ready.city : pickedCity
+  const heading = nearbyVenuesHeading(namedCity, namedCity ? source : 'none', pickedHere)
 
   return (
     <section
@@ -109,8 +112,8 @@ export function NearbyVenuesSection({ id }: { id: string }) {
           >
             {heading}
           </h2>
-          {city && !cityPending && (
-            <VenuesCityControl cities={cities} current={city} onPick={setPickedCity} />
+          {namedCity && (
+            <VenuesCityControl cities={cities} current={namedCity} onPick={setPickedCity} />
           )}
         </div>
         <div className="flex flex-col gap-1 lg:flex-row lg:items-baseline lg:justify-between lg:gap-4">
@@ -129,12 +132,12 @@ export function NearbyVenuesSection({ id }: { id: string }) {
               className="my-0.5 h-4 w-60 max-w-full rounded-sm"
             />
           )}
-          {city && (
+          {namedCity && (
             <Link
-              href={venuesDirectoryHref(city)}
+              href={venuesDirectoryHref(namedCity)}
               className={cn(HOME_ACCENT_LINK_CLASS, 'inline-flex min-h-11 items-center lg:min-h-0')}
             >
-              All venues in {city.city} →
+              All venues in {namedCity.city} →
             </Link>
           )}
         </div>
@@ -167,13 +170,13 @@ export function NearbyVenuesSection({ id }: { id: string }) {
               <Skeleton className="absolute inset-0 rounded-md" />
             </div>
           )}
-          {city && (
+          {namedCity && (
             <div className="mt-1 text-right">
               <Link
-                href={atlasCityHref(city.city, city.state)}
+                href={atlasCityHref(namedCity.city, namedCity.state)}
                 className="inline-flex min-h-11 items-center text-[13px] font-medium text-link hover:underline underline-offset-4"
               >
-                Open {city.city} in the Atlas ↗
+                Open {namedCity.city} in the Atlas ↗
               </Link>
             </div>
           )}

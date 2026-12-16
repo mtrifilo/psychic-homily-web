@@ -8,13 +8,15 @@ let mockProfileData: unknown = undefined
 let mockGeo: { city: string; state: string } | null = null
 let mockIsResolving = false
 let mockCitiesAnswered = true
+let mockCitiesFailed = false
+let mockProfileFailed = false
 const geoParams = vi.fn()
 
 vi.mock('@/lib/context/AuthContext', () => ({
   useAuthContext: () => ({ authStatus: mockAuthStatus }),
 }))
 vi.mock('@/features/auth', () => ({
-  useProfile: () => ({ data: mockProfileData }),
+  useProfile: () => ({ data: mockProfileData, isError: mockProfileFailed }),
 }))
 vi.mock('./useShows', () => ({
   useShowCities: () => ({
@@ -27,7 +29,7 @@ vi.mock('./useShows', () => ({
         }
       : undefined,
     isSuccess: mockCitiesAnswered,
-    isError: false,
+    isError: mockCitiesFailed,
   }),
 }))
 vi.mock('@/components/filters/useGeoDefaultCity', () => ({
@@ -54,6 +56,8 @@ beforeEach(() => {
   mockGeo = null
   mockIsResolving = false
   mockCitiesAnswered = true
+  mockCitiesFailed = false
+  mockProfileFailed = false
   geoParams.mockClear()
 })
 
@@ -170,6 +174,29 @@ describe('useHomeShowCitySelection isSettled', () => {
     // Favorites may yet arrive and replace it.
     expect(result.current.source).toBe('liveliest')
     expect(result.current.isSettled).toBe(false)
+  })
+
+  it('is unsettled while the viewer identity is unknown, whatever geo reports', () => {
+    mockAuthStatus = 'pending'
+    mockIsResolving = false
+    expect(renderHook(useNaming).result.current.isSettled).toBe(false)
+  })
+
+  it('counts a failed read as an answer, so it cannot hang on an error', () => {
+    mockCitiesAnswered = false
+    mockCitiesFailed = true
+    const cities = renderHook(useNaming).result.current
+    expect(cities.isSettled).toBe(true)
+    expect(cities.source).toBe('none')
+
+    mockCitiesAnswered = true
+    mockCitiesFailed = false
+    mockAuthStatus = 'authenticated'
+    mockProfileData = undefined
+    mockProfileFailed = true
+    const profile = renderHook(useNaming).result.current
+    expect(profile.isSettled).toBe(true)
+    expect(profile.source).toBe('liveliest')
   })
 
   it('settles once every source has answered, a city or none', () => {

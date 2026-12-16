@@ -183,6 +183,7 @@ describe('NearbyVenuesSection', () => {
     expect(section).toHaveAttribute('aria-busy', 'true')
     expect(screen.getByRole('heading', { level: 2, name: 'Venues' })).toBeInTheDocument()
     expect(screen.queryByTestId('nearby-venues-city-control')).not.toBeInTheDocument()
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
     expect(venuesCalls.at(-1)).toMatchObject({ enabled: false })
 
     // The favorites name another city: still the same loading state, and the
@@ -199,7 +200,45 @@ describe('NearbyVenuesSection', () => {
     expect(screen.getByTestId('home-nearby-venues')).not.toHaveAttribute('aria-busy')
   })
 
-  it('keeps the shown rooms through a refetch of the same city', () => {
+  it('looks the same from mount until the rooms arrive, naming no city when it settles', () => {
+    selection = selectionFor({ effectiveCities: [], source: 'none', isResolving: true, isSettled: false })
+    venuesResult = {}
+    const { rerender } = render(<NearbyVenuesSection id="venues" />)
+    const loadingMarkup = screen.getByTestId('home-nearby-venues').innerHTML
+
+    // Settled on a city whose rooms are still loading.
+    selection = selectionFor({ source: 'liveliest' })
+    rerender(<NearbyVenuesSection id="venues" />)
+    expect(screen.getByTestId('home-nearby-venues').innerHTML).toBe(loadingMarkup)
+    expect(venuesCalls.at(-1)).toMatchObject({ city: 'Phoenix', enabled: true })
+  })
+
+  it('ignores rooms the cache holds for a city that may yet be swapped', () => {
+    selection = selectionFor({ source: 'liveliest', isSettled: false })
+    render(<NearbyVenuesSection id="venues" />)
+    expect(screen.getByTestId('home-nearby-venues')).toHaveAttribute('data-state', 'loading')
+    expect(screen.queryByTestId('map-pane')).not.toBeInTheDocument()
+  })
+
+  it('keeps the viewer on a new city collapsed, the control in place while it loads', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(<NearbyVenuesSection id="venues" />)
+    await user.click(screen.getByRole('button', { name: 'List all 3 rooms in this area' }))
+    expect(screen.getByRole('button', { name: 'List all 3 rooms in this area' })).toHaveAttribute('aria-expanded', 'true')
+
+    venuesResult = { data: { venues: ROOMS }, isPlaceholderData: true }
+    await user.click(screen.getByRole('button', { name: 'Change city, now Phoenix, AZ' }))
+    await user.click(screen.getByText('Tucson, AZ'))
+    // Loading the pick: the control the viewer used stays, naming the pick.
+    expect(screen.getByTestId('home-nearby-venues')).toHaveAttribute('data-state', 'loading')
+    expect(screen.getByRole('button', { name: 'Change city, now Tucson, AZ' })).toBeInTheDocument()
+
+    venuesResult = { data: { venues: ROOMS } }
+    rerender(<NearbyVenuesSection id="venues" />)
+    expect(screen.getByRole('button', { name: 'List all 3 rooms in this area' })).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('does not treat a background fetch of the shown city as loading', () => {
     const { rerender } = render(<NearbyVenuesSection id="venues" />)
     // A background refetch of the shown city keeps its data, not a placeholder.
     venuesResult = { data: { venues: ROOMS }, isFetching: true }
