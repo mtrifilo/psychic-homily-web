@@ -197,6 +197,15 @@ function topBarOf(ids: readonly ShortcutPageId[]): TopBarLink[] {
 // and Atlas are the two discovery surfaces no menu carries.
 const DEFAULT_TOP_BAR = topBarOf(['home', 'shows', 'radio', 'artists', 'graph', 'atlas'])
 
+/**
+ * Whether a resolved top bar is the default one: true for every viewer whose
+ * account stores no top bar list this build can show. A stored list naming
+ * the same six links is a person's own list, not the default.
+ */
+export function isDefaultTopBar(topBar: NavShortcuts['topBar']): boolean {
+  return topBar === DEFAULT_TOP_BAR
+}
+
 // The bars a viewer sees until they choose their own. A signed-in viewer's
 // Library takes the tab Radio holds for a visitor, who has no library.
 //

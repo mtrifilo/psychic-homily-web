@@ -5,8 +5,8 @@ import {
 } from './navData'
 import {
   BOTTOM_BAR_SLOT_COUNT, BROWSE_SHORTCUT_ID, SHORTCUT_PAGE_IDS, TOP_BAR_MAX_LINKS,
-  bottomBarHome, bottomBarHrefs, bottomBarSlot, resolveNavShortcuts, shortcutDestination,
-  topBarLink,
+  bottomBarHome, bottomBarHrefs, bottomBarSlot, isDefaultTopBar, resolveNavShortcuts,
+  shortcutDestination, topBarLink,
 } from './navShortcuts'
 import type { NavShortcuts, NavShortcutsDocument } from './navShortcuts'
 
@@ -168,6 +168,30 @@ describe('the default bars', () => {
     expect(resolveNavShortcuts('signed-out', stored)).toBe(
       resolveNavShortcuts('signed-out', undefined)
     )
+  })
+})
+
+describe('isDefaultTopBar', () => {
+  it('is true for every viewer with no stored top list', () => {
+    for (const viewer of NAV_VIEWERS) {
+      expect(isDefaultTopBar(resolveNavShortcuts(viewer, undefined).topBar)).toBe(true)
+    }
+    // A stored bottom list leaves the top bar the default one.
+    const bottomOnly = signedIn({ version: 1, bottom_bar: ['shows', 'atlas', 'radio'] })
+    expect(bottomIds(bottomOnly)).toEqual(['shows', 'atlas', 'radio'])
+    expect(isDefaultTopBar(bottomOnly.topBar)).toBe(true)
+  })
+
+  it('is true when the stored top list cannot be shown', () => {
+    expect(isDefaultTopBar(signedIn({ version: 1, top_bar: ['no_such_page'] }).topBar)).toBe(true)
+  })
+
+  it('is false for a stored top list, even one naming the default links', () => {
+    const defaultIds = topIds(resolveNavShortcuts('signed-in', undefined))
+    const sameLinks = signedIn({ version: 1, top_bar: defaultIds })
+    expect(topIds(sameLinks)).toEqual(defaultIds)
+    expect(isDefaultTopBar(sameLinks.topBar)).toBe(false)
+    expect(isDefaultTopBar(signedIn({ version: 1, top_bar: [] }).topBar)).toBe(false)
   })
 })
 

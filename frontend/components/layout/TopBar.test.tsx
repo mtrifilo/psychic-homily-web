@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { TopBar } from './TopBar'
 import type { AuthStatus } from '@/lib/context/AuthContext'
 import { makeAuthFixture, type MockAuthContextValue } from '@/test/authFixture'
+import { PROFILE_VIEWER_ID, setStoredNavShortcuts } from '@/test/mocks/authProfile'
 
 let mockPathname = '/'
 vi.mock('next/navigation', () => ({
@@ -20,6 +21,7 @@ vi.mock('next/image', () => ({
 
 const mockLogout = vi.fn()
 type MockUser = {
+  id?: string
   email: string
   username?: string
   first_name?: string
@@ -67,6 +69,7 @@ describe('TopBar', () => {
     vi.clearAllMocks()
     mockPathname = '/'
     mockAuthContext.mockReturnValue(authFixture())
+    setStoredNavShortcuts(undefined)
   })
 
   describe('brand', () => {
@@ -187,6 +190,56 @@ describe('TopBar', () => {
       render(<TopBar />)
       const bar = screen.getByRole('banner')
       expect(within(bar).getByRole('navigation', { name: 'Primary' })).toBeInTheDocument()
+    })
+  })
+
+  // Which of the two width rules the bar is under is CSS only, and jsdom
+  // loads none, so it is read off the classes. The browser spec
+  // (nav-shortcuts-bars) measures both rules laid out.
+  describe('which links may drop', () => {
+    const signInAsProfileViewer = () =>
+      mockAuthContext.mockReturnValue(
+        authFixture({
+          user: { id: PROFILE_VIEWER_ID, email: 'test@test.com', is_admin: false },
+          authStatus: 'authenticated',
+        })
+      )
+    const widthClasses = (container: HTMLElement) => {
+      const search = container.querySelector('[role="search"]') as HTMLElement
+      const linkGroup = screen.getByRole('navigation', { name: 'Primary' })
+        .parentElement as HTMLElement
+      return {
+        search: search.className.split(/\s+/),
+        linkGroup: linkGroup.className.split(/\s+/),
+      }
+    }
+
+    it('never narrows the default links: the search field has no floor to stop at', () => {
+      signInAsProfileViewer()
+      const { container } = render(<TopBar />)
+      const { search, linkGroup } = widthClasses(container)
+      expect(search).toContain('xl:w-[320px]')
+      expect(search).not.toContain('xl:min-w-[160px]')
+      expect(linkGroup).toContain('shrink-0')
+      expect(linkGroup).not.toContain('xl:shrink')
+    })
+
+    it('lets a saved list narrow once the search field is at its floor', () => {
+      signInAsProfileViewer()
+      setStoredNavShortcuts({ version: 1, top_bar: ['atlas', 'shows'] })
+      const { container } = render(<TopBar />)
+      const { search, linkGroup } = widthClasses(container)
+      expect(search).toContain('xl:min-w-[160px]')
+      expect(search).not.toContain('xl:w-[320px]')
+      expect(linkGroup).toContain('xl:shrink')
+    })
+
+    it('keeps a signed-out viewer on the default rule whatever a stale profile stores', () => {
+      setStoredNavShortcuts({ version: 1, top_bar: ['atlas', 'shows'] })
+      const { container } = render(<TopBar />)
+      const { search, linkGroup } = widthClasses(container)
+      expect(search).toContain('xl:w-[320px]')
+      expect(linkGroup).not.toContain('xl:shrink')
     })
   })
 

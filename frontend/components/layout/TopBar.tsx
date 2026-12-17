@@ -11,6 +11,8 @@ import { useAuthContext } from '@/lib/context/AuthContext'
 import { cn } from '@/lib/utils'
 import { useThemeToggle } from './mode-toggle'
 import { PrimaryNav } from './nav/PrimaryNav'
+import { isDefaultTopBar } from './nav/navShortcuts'
+import { useNavShortcuts } from './nav/useNavShortcuts'
 import { SearchTrigger } from './nav/SearchTrigger'
 import { UserMenu } from './nav/UserMenu'
 
@@ -65,6 +67,9 @@ export function TopBar() {
   const { user, authStatus } = useAuthContext()
   const showsHomeWordmark =
     pathname === '/' && authStatus === 'authenticated' && user !== null
+  // Only a saved list of links may lose one to a narrow row. See the width
+  // note on the right group.
+  const linksMayDrop = !isDefaultTopBar(useNavShortcuts().topBar)
 
   return (
     <>
@@ -72,14 +77,19 @@ export function TopBar() {
 
       <header className="sticky top-0 z-50 flex h-[var(--topbar-height)] w-full items-center justify-between border-b border-border/50 bg-background/95 px-4 backdrop-blur-sm supports-[backdrop-filter]:bg-background/60 sm:px-6">
         {/* Left: brand + primary nav.
-            Below `xl` the group is `shrink-0`: it is the brand alone, and left
-            to itself it would absorb part of any width shortfall by wrapping
-            the wordmark onto two lines (measured at 1280px).
-            The brand keeps its own `shrink-0` at every width for that reason.
-            From `xl` the group may narrow, and what narrows inside it is
-            PrimaryNav's link list, after the search field: see the width note
-            on the right group. */}
-        <div className="flex shrink-0 items-center gap-3 xl:min-w-0 xl:shrink xl:gap-[30px]">
+            `shrink-0`: the brand and the default nav links are the bar's
+            fixed frame. Left to itself the group would absorb part of any
+            width shortfall by wrapping the wordmark onto two lines (measured
+            at 1280px), and the brand keeps its own `shrink-0` for that
+            reason. With a saved list of links the group may narrow from
+            `xl`, and what narrows inside it is PrimaryNav's link list, after
+            the search field: see the width note on the right group. */}
+        <div
+          className={cn(
+            'flex shrink-0 items-center gap-3 xl:gap-[30px]',
+            linksMayDrop && 'xl:min-w-0 xl:shrink'
+          )}
+        >
           <ChromeLink href="/" aria-label="Psychic Homily, home" className="flex shrink-0 items-center gap-2 transition-opacity hover:opacity-80">
             {/* Below a 390px viewport the mark narrows (the ink re-fits)
                 rather than push the 36px search target past the bar's right
@@ -142,13 +152,21 @@ export function TopBar() {
             The search field is the one element here with an arbitrary width, so
             it is the one that gives: the two `min-w-0`s below let the flex
             algorithm take the shortfall out of the only item that still has a
-            shrink factor. It keeps its full 220px whenever the row fits and
-            narrows (label truncates, ⌘K hint stays) when it does not.
+            shrink factor. It keeps its full 220/320px whenever the row fits
+            and narrows (label truncates, ⌘K hint stays) when it does not.
 
-            From `xl`, where PrimaryNav's links join the row and a person may
-            have chosen long ones, the order in which things give is fixed:
-            the search field first, down to a 160px floor, and only then the
-            links, which drop off the end one whole link at a time (see
+            That is the whole rule for the default links, at every width: they
+            never drop. Shows, Radio, Graph and Atlas have no other link in
+            this bar, and every viewer without a saved list sees these links,
+            so the field gives up all the width it has before anything else
+            moves. Text enlarged without the window (a browser's text-only
+            zoom) is what asks that of it at `xl` and up.
+
+            A saved list (`linksMayDrop`) is a person's own choice of links
+            and may hold long names, so from `xl`, where the links join the
+            row, the order in which things give is fixed instead: the search
+            field first, down to a 160px floor, and only then the links,
+            which drop off the end one whole link at a time (see
             PrimaryNav). It is the flex algorithm that orders it, not a pair
             of shrink factors, which would narrow both at once and cost a link
             the moment the row was a pixel short. This group grows from
@@ -159,7 +177,12 @@ export function TopBar() {
             `w-0` is what makes the floor exact: a box with a set width
             contributes that width, not its label's, to this group's
             minimum. */}
-        <div className="flex min-w-0 items-center gap-[14px] xl:min-w-auto xl:flex-1 xl:justify-end">
+        <div
+          className={cn(
+            'flex min-w-0 items-center gap-[14px]',
+            linksMayDrop && 'xl:min-w-auto xl:flex-1 xl:justify-end'
+          )}
+        >
           {/* ONE search trigger at every width (PSY-1818): the box is 36px —
               an icon tap target — below `sm` and the full field above it, and
               SearchTrigger adapts its own chrome to fit. The `sm` here and the
@@ -167,7 +190,13 @@ export function TopBar() {
               documents what breaks if they diverge. `shrink-0` below `sm`
               because a 36px icon has nothing to give; at `sm`+ it goes back to
               being the row's designated slack absorber per the note above. */}
-          <div role="search" className="w-9 min-w-0 shrink-0 sm:w-[220px] sm:shrink xl:w-0 xl:max-w-[320px] xl:min-w-[160px] xl:grow">
+          <div
+            role="search"
+            className={cn(
+              'w-9 min-w-0 shrink-0 sm:w-[220px] sm:shrink',
+              linksMayDrop ? 'xl:w-0 xl:max-w-[320px] xl:min-w-[160px] xl:grow' : 'xl:w-[320px]'
+            )}
+          >
             <SearchTrigger />
           </div>
 

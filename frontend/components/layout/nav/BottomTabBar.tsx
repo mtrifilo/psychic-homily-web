@@ -111,11 +111,16 @@ function TabPendingSpinner() {
 // and below gives a one-line name the same 16px box `text-xs` would, and a
 // two-line name 30px, which with the 20px icon and the 4px gap fits the 56px
 // tab row. A single word wider than the cell (a narrower phone has narrower
-// cells) is hyphenated where the browser can do that, and otherwise breaks
-// wherever it must rather than overflow.
+// cells) breaks wherever it must rather than overflow, and a name that still
+// needs a third line is cut at two.
+//
+// No `hyphens-auto`: a browser with a hyphenation dictionary hyphenates the
+// last word that partly fits a line, not only a word wider than the cell, so
+// it would turn "Show / Submissions" into "Show Sub- / missions" on the
+// widths where the name wraps cleanly between its words.
 function TabLabel({ children }: { children: string }) {
   return (
-    <span className="line-clamp-2 max-w-full py-px text-center leading-[14px] hyphens-auto wrap-anywhere">
+    <span className="line-clamp-2 max-w-full py-px text-center leading-[14px] wrap-anywhere">
       {children}
     </span>
   )

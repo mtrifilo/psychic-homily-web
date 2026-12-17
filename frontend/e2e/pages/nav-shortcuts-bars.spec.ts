@@ -5,11 +5,13 @@ import { bottomTabBar, primaryNav } from '../helpers/nav-layout'
 /**
  * The two bars show the tabs and links a signed-in person saved.
  *
- * What only a browser can check: that the server's own HTML already carries
- * the chosen bars (nothing is remembered in the browser, so there is no
- * second source to fall back on), that a long tab name wraps inside the fixed
- * bottom bar instead of widening it, and that the top bar gives up search
- * width before it gives up a link, then drops whole links off the end.
+ * What only a browser can check: that the server's own HTML carries the
+ * chosen bars when the server could read the viewer's profile, as it can
+ * here (nothing is remembered in the browser, so there is no second source
+ * to fall back on), that a long tab name wraps inside the fixed bottom bar
+ * instead of widening it, that a saved top bar gives up search width before
+ * it gives up a link and then drops whole links off the end, and that the
+ * default top bar never drops one.
  *
  * The stored lists belong to the worker's seeded user and the fixture reset
  * leaves preferences alone, so every test clears them when it ends.
@@ -85,6 +87,10 @@ async function measureBottomBar(page: Page) {
             labelRect.left >= rect.left - 0.5 &&
             labelRect.right <= rect.right + 0.5 &&
             labelRect.bottom <= rect.bottom + 0.5,
+          // The label clips what does not fit it, so a word running past
+          // the tab would still sit inside the label's box. Its scroll
+          // width is what shows one.
+          labelSidewaysOverflow: label.scrollWidth - label.clientWidth,
           contentOverflow: cell.scrollHeight - cell.clientHeight,
         }
       }),
@@ -132,6 +138,7 @@ test.describe('bars from saved nav shortcuts', () => {
     for (const cell of measured.cells) {
       expect(cell.width, cell.name ?? '').toBe(78)
       expect(cell.labelInsideCell, `${cell.name} runs out of its tab`).toBe(true)
+      expect(cell.labelSidewaysOverflow, `${cell.name} is cut off sideways`).toBeLessThanOrEqual(0)
       expect(cell.contentOverflow, `${cell.name} overflows its tab`).toBeLessThanOrEqual(0)
     }
     const lines = Object.fromEntries(measured.cells.map(cell => [cell.name, cell.lines]))
@@ -139,11 +146,11 @@ test.describe('bars from saved nav shortcuts', () => {
   })
 
   // A narrower phone has narrower tabs, down to where one word of a name is
-  // wider than its tab. How that word breaks is the browser's to decide (it
-  // hyphenates where it has a dictionary for the page's language), so only
-  // the bar's box is held here: it spans the phone, keeps its height and its
-  // five equal tabs, and no name leaves its own. The page above the bar is
-  // not held: /shows has content of its own wider than a 320px phone.
+  // wider than its tab. That word breaks wherever it must, and a name that
+  // would need a third line is cut at two, so what is held here is the bar's
+  // box: it spans the phone, keeps its height and its five equal tabs, and
+  // no name leaves its own tab or is cut off sideways. The page above the
+  // bar is not held: /shows has content of its own wider than a 320px phone.
   for (const width of [360, 320]) {
     test(`the bottom bar keeps its shape at ${width}px with a long name on it`, async ({
       authenticatedPage: page,
@@ -166,6 +173,7 @@ test.describe('bars from saved nav shortcuts', () => {
       for (const cell of measured.cells) {
         expect(cell.width, cell.name ?? '').toBe(width / 5)
         expect(cell.labelInsideCell, `${cell.name} runs out of its tab`).toBe(true)
+        expect(cell.labelSidewaysOverflow, `${cell.name} is cut off sideways`).toBeLessThanOrEqual(0)
         expect(cell.contentOverflow, `${cell.name} overflows its tab`).toBeLessThanOrEqual(0)
       }
     })
@@ -284,6 +292,64 @@ test.describe('bars from saved nav shortcuts', () => {
     }
     expect(bar.searchWidth).toBeGreaterThan(SEARCH_MIN_WIDTH)
     expect(bar.headerOverflow).toBeLessThanOrEqual(0)
+  })
+
+  // Text made larger without the window (a browser's text-only zoom) asks
+  // more of the row than its width was planned for. The default links are
+  // never the part that gives: the search field goes below the floor a saved
+  // list would stop it at, and all six links stay. Chromium has no text-only
+  // zoom, so the nav's own type is enlarged in its place.
+  test('the default links all stay when their text is enlarged', async ({
+    authenticatedPage: page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.goto('/shows')
+    await expect(primaryNav(page)).toBeVisible({ timeout: 15_000 })
+    await page.addStyleTag({
+      content:
+        'nav[aria-label="Primary"], nav[aria-label="Primary"] :is(div, a, button) { font-size: 19px !important; }',
+    })
+    await page.evaluate(() => document.fonts.ready.then(() => undefined))
+
+    const bar = await measureTopBar(page)
+    expect(bar.links.map(link => link.label)).toEqual([
+      'Home', 'Shows', 'Radio', 'Artists', 'Graph', 'Atlas',
+    ])
+    for (const link of bar.links) {
+      expect(link.onTheBar && link.hittable && !link.inert, `${link.label} is not on the bar`).toBe(
+        true
+      )
+    }
+    expect(bar.searchWidth, 'the text was not enlarged enough to test the rule').toBeLessThan(
+      SEARCH_MIN_WIDTH
+    )
+    expect(bar.menusHittable).toBe(true)
+    expect(bar.userMenuHittable).toBe(true)
+    expect(bar.headerOverflow).toBeLessThanOrEqual(0)
+  })
+
+  // A link is semibold on its own page and medium everywhere else, and its
+  // box is the semibold width either way. Opening a page therefore cannot
+  // move the links after it, or push the last one off a full bar.
+  test('a top bar link is as wide on its own page as off it', async ({
+    authenticatedPage: page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    const showsLinkOn = async (path: string) => {
+      await page.goto(path)
+      const link = primaryNav(page).getByRole('link', { name: 'Shows' })
+      await expect(link).toBeVisible({ timeout: 15_000 })
+      await page.evaluate(() => document.fonts.ready.then(() => undefined))
+      return link.evaluate(el => ({
+        width: el.getBoundingClientRect().width,
+        weight: getComputedStyle(el).fontWeight,
+      }))
+    }
+
+    const onItsPage = await showsLinkOn('/shows')
+    const offItsPage = await showsLinkOn('/radio')
+    expect([onItsPage.weight, offItsPage.weight]).toEqual(['600', '500'])
+    expect(onItsPage.width).toBeCloseTo(offItsPage.width, 1)
   })
 
   for (const width of [1280, 1440]) {
