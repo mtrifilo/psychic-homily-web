@@ -1,16 +1,18 @@
 import { describe, it, expect } from 'vitest'
 import {
   NAV_VIEWERS, browseGroups, composeBrowseSheet, contributeItems, editorialItems,
-  navDestination,
+  navDestination, visibleNavItems,
 } from './navData'
 import {
   BOTTOM_BAR_SLOT_COUNT, BROWSE_SHORTCUT_ID, SHORTCUT_PAGE_IDS, TOP_BAR_MAX_LINKS,
-  bottomBarHome, bottomBarHrefs, resolveNavShortcuts, shortcutDestination,
+  bottomBarHome, bottomBarHrefs, bottomBarSlot, resolveNavShortcuts, shortcutDestination,
+  topBarLink,
 } from './navShortcuts'
 import type { NavShortcuts, NavShortcutsDocument } from './navShortcuts'
 
 const bottomIds = (bars: NavShortcuts) => bars.bottomBar.map(slot => slot.id)
-const topLabels = (bars: NavShortcuts) => bars.topBar.map(link => link.label)
+const topIds = (bars: NavShortcuts) => bars.topBar.map(link => link.id)
+const topLabels = (bars: NavShortcuts) => bars.topBar.map(link => link.destination.label)
 
 const signedIn = (stored: unknown) =>
   resolveNavShortcuts('signed-in', stored as NavShortcutsDocument)
@@ -71,6 +73,35 @@ describe('the shortcut catalog', () => {
   })
 })
 
+describe('what a bar can hold', () => {
+  it('lets a bottom slot hold Browse and any page but Home', () => {
+    for (const id of SHORTCUT_PAGE_IDS) {
+      expect(bottomBarSlot(id) !== undefined, id).toBe(id !== 'home')
+    }
+    expect(bottomBarSlot(BROWSE_SHORTCUT_ID)).toEqual({ kind: 'browse', id: 'browse' })
+    expect(bottomBarSlot('no_such_page')).toBeUndefined()
+  })
+
+  it('lets the top bar hold any page, and not Browse', () => {
+    for (const id of SHORTCUT_PAGE_IDS) {
+      expect(topBarLink(id), id).toEqual({ id, destination: shortcutDestination(id) })
+    }
+    expect(topBarLink(BROWSE_SHORTCUT_ID)).toBeUndefined()
+    expect(topBarLink('no_such_page')).toBeUndefined()
+  })
+
+  // A bar as shown has to be savable as a list of ids, its defaults included,
+  // and nothing else maps a destination back to the id that names it.
+  it('gives every entry of a bar the id that names it', () => {
+    for (const viewer of NAV_VIEWERS) {
+      const { bottomBar, topBar } = resolveNavShortcuts(viewer, undefined)
+      for (const slot of bottomBar) expect(bottomBarSlot(slot.id), slot.id).toEqual(slot)
+      for (const link of topBar) expect(topBarLink(link.id), link.id).toEqual(link)
+    }
+    expect(topIds(signedIn({ version: 1, top_bar: ['tags', 'home'] }))).toEqual(['tags', 'home'])
+  })
+})
+
 describe('the default bars', () => {
   it('are the bars every viewer had before shortcuts', () => {
     expect(bottomIds(resolveNavShortcuts('signed-in', undefined))).toEqual([
@@ -102,6 +133,24 @@ describe('the default bars', () => {
       const slots = resolveNavShortcuts(viewer, undefined).bottomBar
       expect(slots.some(slot => slot.kind === 'link' && slot.destination.href === '/')).toBe(false)
     }
+  })
+
+  // A signed-out viewer never has a stored list, so the signed-out defaults
+  // are the only bars one sees: nothing on them may need an account.
+  it('hold nothing a signed-out viewer cannot open', () => {
+    const open = [
+      '/',
+      ...composeBrowseSheet('signed-out', new Set()).groups.flatMap(group =>
+        visibleNavItems(group.items, null).map(item => item.href)
+      ),
+    ]
+    const { bottomBar, topBar } = resolveNavShortcuts('signed-out', undefined)
+    const shown = [
+      ...bottomBar.flatMap(slot => (slot.kind === 'link' ? [slot.destination] : [])),
+      ...topBar.map(link => link.destination),
+    ]
+    expect(shown.length).toBeGreaterThan(0)
+    for (const destination of shown) expect(open, destination.label).toContain(destination.href)
   })
 
   it('fill the bottom bar and fit the top bar', () => {

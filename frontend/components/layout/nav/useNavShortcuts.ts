@@ -24,9 +24,12 @@ export interface ViewerNavShortcuts extends NavShortcuts {
  * windows where it falls through to a claim the context has not settled (see
  * the AuthStatus type).
  *
- * The stored document comes from the profile query, which the server seeds
- * before the shell renders. The server HTML therefore already carries the
- * viewer's own bars, and a change saved later reaches both bars through the
+ * The stored document comes from the profile query, and nothing else: no copy
+ * is kept in the browser. The first paint shows the viewer's own bars only
+ * when the server render was seeded with their profile (AuthHydrator, when
+ * its profile read resolves). A render without that seed starts from the
+ * signed-out defaults and changes to the viewer's bars once the browser's own
+ * profile read settles. A change saved later reaches both bars through the
  * same cache entry.
  */
 export function useNavShortcuts(): ViewerNavShortcuts {

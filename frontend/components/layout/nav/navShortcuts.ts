@@ -99,12 +99,21 @@ export type BottomBarSlot =
   | { kind: 'link'; id: string; destination: NavDestination }
   | { kind: 'browse'; id: typeof BROWSE_SHORTCUT_ID }
 
-/** The bars one viewer sees. */
+/** One of the top bar's links. */
+export interface TopBarLink {
+  id: string
+  destination: NavDestination
+}
+
+/**
+ * The bars one viewer sees. Every entry carries its stored id, defaults
+ * included, so a bar as shown can be saved back as a list of ids.
+ */
 export interface NavShortcuts {
   /** The tabs between Home and Account, in bar order. Always three. */
   bottomBar: readonly BottomBarSlot[]
   /** The top bar's links, in bar order, before the Browse and Contribute menus. */
-  topBar: readonly NavDestination[]
+  topBar: readonly TopBarLink[]
 }
 
 /**
@@ -120,13 +129,29 @@ export function bottomBarHrefs(bottomBar: readonly BottomBarSlot[]): ReadonlySet
   return hrefs
 }
 
-/** What one of the bottom bar's three slots shows for an id, or undefined for an id a slot cannot hold. */
-function bottomBarSlot(id: string): BottomBarSlot | undefined {
+/**
+ * What one of the bottom bar's three slots shows for an id, or undefined for
+ * an id a slot cannot hold. The one test of what may sit in a slot: a list
+ * holding an id this refuses is not shown at all, so anything that offers
+ * choices for the bottom bar must offer only ids this accepts.
+ */
+export function bottomBarSlot(id: string): BottomBarSlot | undefined {
   if (id === BROWSE_SHORTCUT_ID) return { kind: 'browse', id: BROWSE_SHORTCUT_ID }
   // Home already leads the bar; a second Home tab would be the same tab twice.
   if (id === HOME_SHORTCUT_ID) return undefined
   const destination = shortcutDestination(id)
   return destination && { kind: 'link', id, destination }
+}
+
+/**
+ * The top bar link an id names, or undefined for an id the top bar cannot
+ * hold (Browse is a sheet, not a page). The one test of what may sit on the
+ * top bar, with the same consequence as `bottomBarSlot` for a list that
+ * breaks it.
+ */
+export function topBarLink(id: string): TopBarLink | undefined {
+  const destination = shortcutDestination(id)
+  return destination && { id, destination }
 }
 
 /**
@@ -149,10 +174,10 @@ function bottomBarFromStored(list: unknown): BottomBarSlot[] | undefined {
 }
 
 /** The links a stored top list names (an empty list is a choice of no links), or undefined when it cannot be shown as stored. */
-function topBarFromStored(list: unknown): NavDestination[] | undefined {
+function topBarFromStored(list: unknown): TopBarLink[] | undefined {
   const ids = distinctIds(list)
   if (!ids || ids.length > TOP_BAR_MAX_LINKS) return undefined
-  const links = ids.map(shortcutDestination)
+  const links = ids.map(topBarLink)
   return links.every(link => link !== undefined) ? links : undefined
 }
 
@@ -162,14 +187,22 @@ function bottomBarOf(ids: readonly string[]): BottomBarSlot[] {
   return slots
 }
 
+function topBarOf(ids: readonly ShortcutPageId[]): TopBarLink[] {
+  const links = topBarFromStored(ids)
+  if (!links) throw new Error(`navShortcuts: bad default top bar "${ids.join(', ')}"`)
+  return links
+}
+
 // The top bar every viewer starts with. Shows is the site's own ground; Graph
 // and Atlas are the two discovery surfaces no menu carries.
-const DEFAULT_TOP_BAR: readonly NavDestination[] = (
-  ['home', 'shows', 'radio', 'artists', 'graph', 'atlas'] satisfies ShortcutPageId[]
-).map(id => navDestination(SHORTCUT_HREF_BY_ID[id]))
+const DEFAULT_TOP_BAR = topBarOf(['home', 'shows', 'radio', 'artists', 'graph', 'atlas'])
 
 // The bars a viewer sees until they choose their own. A signed-in viewer's
 // Library takes the tab Radio holds for a visitor, who has no library.
+//
+// A signed-out viewer has no stored list, so these defaults are the only bars
+// one ever sees: the signed-out pair must hold nothing that needs an account.
+// A page that does reaches a bar only through a signed-in account's own list.
 const DEFAULT_NAV_SHORTCUTS: Readonly<Record<NavViewer, NavShortcuts>> = {
   'signed-out': {
     bottomBar: bottomBarOf(['shows', 'radio', BROWSE_SHORTCUT_ID]),

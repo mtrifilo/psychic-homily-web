@@ -110,10 +110,12 @@ function TabPendingSpinner() {
 // 78px cell of a 390px phone). The 14px line plus a pixel of padding above
 // and below gives a one-line name the same 16px box `text-xs` would, and a
 // two-line name 30px, which with the 20px icon and the 4px gap fits the 56px
-// tab row. A single word wider than the cell breaks rather than overflow.
+// tab row. A single word wider than the cell (a narrower phone has narrower
+// cells) is hyphenated where the browser can do that, and otherwise breaks
+// wherever it must rather than overflow.
 function TabLabel({ children }: { children: string }) {
   return (
-    <span className="line-clamp-2 max-w-full py-px text-center leading-[14px] wrap-anywhere">
+    <span className="line-clamp-2 max-w-full py-px text-center leading-[14px] hyphens-auto wrap-anywhere">
       {children}
     </span>
   )
@@ -550,12 +552,12 @@ export function BottomTabBar() {
   const isActive = (href: string) => isNavActive(pathname, href)
 
   // Who is looking, and the bar's three middle tabs. useNavShortcuts reads
-  // the settled auth status and the profile AuthHydrator seeds before the
-  // shell renders, so the server HTML carries the viewer's own bar and
-  // hydration keeps it. It changes on the client only when auth does after
-  // hydration (a profile read the server could not answer settles, a sign-in
-  // or a sign-out happens, a session expires) or when the person saves
-  // different tabs.
+  // the settled auth status and the profile query. When AuthHydrator seeded
+  // that query for the server render, the server HTML carries the viewer's
+  // own bar and hydration keeps it. The bar changes on the client only when
+  // auth does after hydration (a profile read the server could not answer
+  // settles, a sign-in or a sign-out happens, a session expires) or when the
+  // person saves different tabs.
   const { viewer: navViewer, bottomBar } = useNavShortcuts()
 
   // The one signal every viewer-derived part of the bar reads, so the tabs,

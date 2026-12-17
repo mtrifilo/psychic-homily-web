@@ -47,6 +47,15 @@ function useFirstLineCount(items: readonly unknown[]) {
   return { listRef, fitting }
 }
 
+// Makes a link as wide as its label set in the active weight, active or not:
+// an unseen copy of the label (`data-label`) in that weight sits under the
+// text and takes no height. A link's own width therefore never depends on
+// which page is open, so opening a page cannot push its own link, or the one
+// after it, off the end of a full bar. `invisible` also keeps the copy out of
+// the link's accessible name.
+const ACTIVE_WIDTH_RESERVE =
+  'flex-col gap-0 after:invisible after:block after:h-0 after:overflow-hidden after:font-semibold after:content-[attr(data-label)]'
+
 // Desktop primary navigation for the top bar layout: the viewer's top bar
 // links (navShortcuts: a signed-in person's saved links, otherwise the
 // defaults), then the Browse and Contribute menus, which never move (own
@@ -64,13 +73,19 @@ function useFirstLineCount(items: readonly unknown[]) {
 // WIDTH. The two menus are rigid and the links are what gives: TopBar lets
 // this nav narrow only once the search field is at its floor. The link list is
 // one line tall and wraps, so a link that no longer fits drops to a second
-// line, which the list clips. Links drop from the end, whole, and each stays
-// reachable from the Browse or Contribute menu it came from (Product Designs
+// line, which the list clips. Links drop from the end, whole (Product Designs
 // XakQQ0nYGqnt77PrHKO9IE, boards 2420:7066 and 2420:7203).
+//
+// A dropped link is still in the Browse or Contribute menu only if that menu
+// lists its page. Neither menu lists Home, Shows, Radio, Library, Graph or
+// Atlas: the logo goes home and the account menu holds Library, but Shows,
+// Radio, Graph or Atlas, dropped here or left off a saved list, has no other
+// link in this bar. The default links fit at `xl`, the narrowest width this
+// nav shows at, so in practice only a saved list with longer names drops one.
 export function PrimaryNav() {
   const pathname = usePathname()
   const { topBar } = useNavShortcuts()
-  const activeHref = activeNavHref(pathname, topBar.map(link => link.href))
+  const activeHref = activeNavHref(pathname, topBar.map(link => link.destination.href))
   const { listRef, fitting } = useFirstLineCount(topBar)
 
   return (
@@ -93,20 +108,21 @@ export function PrimaryNav() {
             NAV_ITEM_TEXT_SIZE
           )}
         >
-          {topBar.map((link, index) => {
-            const active = link.href === activeHref
+          {topBar.map(({ id, destination }, index) => {
+            const active = destination.href === activeHref
             return (
               <ChromeLink
-                key={link.href}
-                href={link.href}
+                key={id}
+                href={destination.href}
                 atlasPrefetch="after-map"
                 aria-current={active ? 'page' : undefined}
                 // A clipped link must not take focus or be read out: it is
                 // not on screen.
                 inert={index >= fitting}
-                className={navItemClassName(active)}
+                data-label={destination.label}
+                className={cn(navItemClassName(active), ACTIVE_WIDTH_RESERVE)}
               >
-                {link.label}
+                {destination.label}
               </ChromeLink>
             )
           })}

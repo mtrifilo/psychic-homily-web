@@ -112,7 +112,8 @@ describe('BottomTabBar', () => {
       const { bottomBar, topBar } = resolveNavShortcuts(viewer, undefined)
       const barHrefs = bottomBarHrefs(bottomBar)
       const mobile = [...barHrefs, ...composeBrowseSheet(viewer, barHrefs).hrefs]
-      for (const link of [...topBar, ...sidebarGroups.flatMap(g => g.items)]) {
+      const desktop = [...topBar.map(link => link.destination), ...sidebarGroups.flatMap(g => g.items)]
+      for (const link of desktop) {
         if (link.external) continue
         expect(mobile).toContain(link.href)
       }

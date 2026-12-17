@@ -51,6 +51,47 @@ async function serverNavHrefs(page: Page, path: string, navLabel: string) {
   return [...nav.matchAll(/<a\b[^>]*\shref="([^"]+)"/g)].map(match => match[1])
 }
 
+/**
+ * The bottom bar's box and each of its five cells, as laid out. A cell's
+ * label is its own last child: the Account cell's icon wrapper ends in a
+ * span too (the unread badge), so the label is not looked up by descent.
+ */
+async function measureBottomBar(page: Page) {
+  return bottomTabBar(page).evaluate(nav => {
+    const lineCount = (el: Element) => {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      return new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size
+    }
+    const barRect = nav.getBoundingClientRect()
+    const cells = [...nav.querySelectorAll(':scope > div > *')]
+    return {
+      barLeft: barRect.left,
+      barRight: barRect.right,
+      barBottom: barRect.bottom,
+      barHeight: barRect.height,
+      viewportWidth: document.documentElement.clientWidth,
+      viewportHeight: window.innerHeight,
+      pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      cells: cells.map(cell => {
+        const rect = cell.getBoundingClientRect()
+        const label = cell.querySelector(':scope > span:last-child')!
+        const labelRect = label.getBoundingClientRect()
+        return {
+          name: label.textContent,
+          width: rect.width,
+          lines: lineCount(label),
+          labelInsideCell:
+            labelRect.left >= rect.left - 0.5 &&
+            labelRect.right <= rect.right + 0.5 &&
+            labelRect.bottom <= rect.bottom + 0.5,
+          contentOverflow: cell.scrollHeight - cell.clientHeight,
+        }
+      }),
+    }
+  })
+}
+
 test.describe('bars from saved nav shortcuts', () => {
   test.afterEach(async ({ authenticatedPage: page }) => {
     await expectOk(await page.request.delete(NAV_SHORTCUTS_API), 'clearing nav shortcuts')
@@ -76,36 +117,7 @@ test.describe('bars from saved nav shortcuts', () => {
     await expect(bar.getByRole('link')).toHaveText(['Home', 'Atlas', 'Show Submissions', 'Radio'])
     await expect(bar.getByRole('button', { name: 'Browse' })).toHaveCount(0)
 
-    const measured = await bar.evaluate(nav => {
-      const lineCount = (el: Element) => {
-        const range = document.createRange()
-        range.selectNodeContents(el)
-        return new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size
-      }
-      const barRect = nav.getBoundingClientRect()
-      const cells = [...nav.querySelectorAll(':scope > div > *')]
-      return {
-        barBottom: barRect.bottom,
-        barHeight: barRect.height,
-        viewportHeight: window.innerHeight,
-        pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-        cells: cells.map(cell => {
-          const rect = cell.getBoundingClientRect()
-          const label = cell.querySelector('span:last-child')!
-          const labelRect = label.getBoundingClientRect()
-          return {
-            name: label.textContent,
-            width: rect.width,
-            lines: lineCount(label),
-            labelInsideCell:
-              labelRect.left >= rect.left - 0.5 &&
-              labelRect.right <= rect.right + 0.5 &&
-              labelRect.bottom <= rect.bottom + 0.5,
-            contentOverflow: cell.scrollHeight - cell.clientHeight,
-          }
-        }),
-      }
-    })
+    const measured = await measureBottomBar(page)
 
     // The bar is where it always is: pinned to the bottom edge, 56px of tabs
     // under a 1px border, on a page no wider than the phone.
@@ -125,6 +137,39 @@ test.describe('bars from saved nav shortcuts', () => {
     const lines = Object.fromEntries(measured.cells.map(cell => [cell.name, cell.lines]))
     expect(lines).toEqual({ Home: 1, Atlas: 1, 'Show Submissions': 2, Radio: 1, Account: 1 })
   })
+
+  // A narrower phone has narrower tabs, down to where one word of a name is
+  // wider than its tab. How that word breaks is the browser's to decide (it
+  // hyphenates where it has a dictionary for the page's language), so only
+  // the bar's box is held here: it spans the phone, keeps its height and its
+  // five equal tabs, and no name leaves its own. The page above the bar is
+  // not held: /shows has content of its own wider than a 320px phone.
+  for (const width of [360, 320]) {
+    test(`the bottom bar keeps its shape at ${width}px with a long name on it`, async ({
+      authenticatedPage: page,
+    }) => {
+      await saveNavShortcuts(page, { bottom_bar: ['leaderboard', 'show_submissions', 'my_submissions'] })
+      await page.setViewportSize({ width, height: 740 })
+      await page.goto('/shows')
+      await expect(bottomTabBar(page)).toBeVisible({ timeout: 15_000 })
+      await page.evaluate(() => document.fonts.ready.then(() => undefined))
+
+      const measured = await measureBottomBar(page)
+      expect(measured.viewportWidth).toBe(width)
+      expect(measured.barLeft).toBe(0)
+      expect(measured.barRight).toBe(width)
+      expect(measured.barBottom).toBe(measured.viewportHeight)
+      expect(measured.barHeight).toBe(57)
+      expect(measured.cells.map(cell => cell.name)).toEqual([
+        'Home', 'Leaderboard', 'Show Submissions', 'My Submissions', 'Account',
+      ])
+      for (const cell of measured.cells) {
+        expect(cell.width, cell.name ?? '').toBe(width / 5)
+        expect(cell.labelInsideCell, `${cell.name} runs out of its tab`).toBe(true)
+        expect(cell.contentOverflow, `${cell.name} overflows its tab`).toBeLessThanOrEqual(0)
+      }
+    })
+  }
 
   test('with Browse off the bar, the Account sheet opens the Browse list', async ({
     authenticatedPage: page,
@@ -307,7 +352,9 @@ test.describe('bars from saved nav shortcuts', () => {
         })
       ).toBe(0)
 
-      // A dropped link is still one click away, in the menu it came from.
+      // Festivals is a Browse menu page, so dropped from the bar it is still
+      // one click away there. (A page neither menu lists has no such second
+      // home: see PrimaryNav.)
       await primaryNav(page).getByRole('button', { name: 'Browse the catalog' }).click()
       await expect(page.getByRole('menuitem', { name: 'Festivals' })).toBeVisible()
     })
