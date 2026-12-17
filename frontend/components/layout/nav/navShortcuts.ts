@@ -198,12 +198,17 @@ function topBarOf(ids: readonly ShortcutPageId[]): TopBarLink[] {
 const DEFAULT_TOP_BAR = topBarOf(['home', 'shows', 'radio', 'artists', 'graph', 'atlas'])
 
 /**
- * Whether a resolved top bar is the default one: true for every viewer whose
- * account stores no top bar list this build can show. A stored list naming
- * the same six links is a person's own list, not the default.
+ * Whether a resolved top bar shows the default links in the default order.
+ * True for every viewer whose account stores no top bar list this build can
+ * show, and for a stored list that names those same links in that order: the
+ * answer is about what the bar shows, not about where the list came from, so
+ * saving a bar unchanged does not change how it behaves.
  */
 export function isDefaultTopBar(topBar: NavShortcuts['topBar']): boolean {
-  return topBar === DEFAULT_TOP_BAR
+  return (
+    topBar.length === DEFAULT_TOP_BAR.length &&
+    topBar.every((link, index) => link.id === DEFAULT_TOP_BAR[index].id)
+  )
 }
 
 // The bars a viewer sees until they choose their own. A signed-in viewer's

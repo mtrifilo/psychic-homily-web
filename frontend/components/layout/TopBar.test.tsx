@@ -224,7 +224,19 @@ describe('TopBar', () => {
       expect(linkGroup).not.toContain('xl:shrink')
     })
 
-    it('lets a saved list narrow once the search field is at its floor', () => {
+    it("keeps a saved copy of the default links on the default rule", () => {
+      signInAsProfileViewer()
+      setStoredNavShortcuts({
+        version: 1,
+        top_bar: ['home', 'shows', 'radio', 'artists', 'graph', 'atlas'],
+      })
+      const { container } = render(<TopBar />)
+      const { search, linkGroup } = widthClasses(container)
+      expect(search).toContain('xl:w-[320px]')
+      expect(linkGroup).not.toContain('xl:shrink')
+    })
+
+    it("lets a person's own links narrow once the search field is at its floor", () => {
       signInAsProfileViewer()
       setStoredNavShortcuts({ version: 1, top_bar: ['atlas', 'shows'] })
       const { container } = render(<TopBar />)

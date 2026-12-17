@@ -460,6 +460,9 @@ describe('BottomTabBar', () => {
         const label = within(screen.getByRole('link', { name })).getByText(name)
         expect(label.className).toContain('line-clamp-2')
         expect(label.className).toContain('wrap-anywhere')
+        // Hyphenation would also split a name that wraps cleanly between
+        // its words, in browsers the test Chromium cannot stand in for.
+        expect(label.className).not.toContain('hyphens-auto')
       }
       const browse = within(screen.getByRole('button', { name: 'Browse' })).getByText('Browse')
       expect(browse.className).toContain('line-clamp-2')

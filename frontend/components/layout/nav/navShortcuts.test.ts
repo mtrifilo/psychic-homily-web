@@ -186,12 +186,24 @@ describe('isDefaultTopBar', () => {
     expect(isDefaultTopBar(signedIn({ version: 1, top_bar: ['no_such_page'] }).topBar)).toBe(true)
   })
 
-  it('is false for a stored top list, even one naming the default links', () => {
+  // What the bar shows decides it, not where the list came from: a bar saved
+  // back unchanged is still the default bar.
+  it('is true for a stored list naming the default links in the default order', () => {
     const defaultIds = topIds(resolveNavShortcuts('signed-in', undefined))
     const sameLinks = signedIn({ version: 1, top_bar: defaultIds })
-    expect(topIds(sameLinks)).toEqual(defaultIds)
-    expect(isDefaultTopBar(sameLinks.topBar)).toBe(false)
-    expect(isDefaultTopBar(signedIn({ version: 1, top_bar: [] }).topBar)).toBe(false)
+    expect(sameLinks.topBar).not.toBe(resolveNavShortcuts('signed-in', undefined).topBar)
+    expect(isDefaultTopBar(sameLinks.topBar)).toBe(true)
+  })
+
+  it('is false for any other stored top list', () => {
+    const defaultIds = topIds(resolveNavShortcuts('signed-in', undefined))
+    const stored = (top_bar: string[]) => signedIn({ version: 1, top_bar }).topBar
+    const reordered = [...defaultIds].reverse()
+    expect(stored(reordered).map(link => link.id)).toEqual(reordered)
+    expect(isDefaultTopBar(stored(reordered))).toBe(false)
+    expect(isDefaultTopBar(stored(defaultIds.slice(0, -1)))).toBe(false)
+    expect(isDefaultTopBar(stored([...defaultIds.slice(0, -1), 'leaderboard']))).toBe(false)
+    expect(isDefaultTopBar(stored([]))).toBe(false)
   })
 })
 

@@ -70,9 +70,9 @@ const ACTIVE_WIDTH_RESERVE =
 // rail (Sidebar) carries the other half of the layout switch,
 // `xl:nav-side:flex`.
 //
-// WIDTH. The two menus are rigid and the links are what gives, for a saved
-// list only: TopBar lets this nav narrow once the search field is at its
-// floor, and never narrows it while it shows the default links. The link list
+// WIDTH. The two menus are rigid and the links are what gives, unless they
+// are the default links: TopBar lets this nav narrow once the search field is
+// at its floor, and never narrows it while it shows the default links. The link list
 // is one line tall and wraps, so a link that no longer fits drops to a second
 // line, which the list clips. Links drop from the end, whole (Product Designs
 // XakQQ0nYGqnt77PrHKO9IE, boards 2420:7066 and 2420:7203).
@@ -82,7 +82,8 @@ const ACTIVE_WIDTH_RESERVE =
 // Atlas: the logo goes home and the account menu holds Library, but Shows,
 // Radio, Graph or Atlas, dropped here or left off a saved list, has no other
 // link in this bar. The default links hold all four and are what every viewer
-// without a saved list sees, which is why they are kept out of the drop rule.
+// who has not chosen their own sees, which is why they are kept out of the
+// drop rule.
 export function PrimaryNav() {
   const pathname = usePathname()
   const { topBar } = useNavShortcuts()

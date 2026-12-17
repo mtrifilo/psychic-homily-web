@@ -67,8 +67,8 @@ export function TopBar() {
   const { user, authStatus } = useAuthContext()
   const showsHomeWordmark =
     pathname === '/' && authStatus === 'authenticated' && user !== null
-  // Only a saved list of links may lose one to a narrow row. See the width
-  // note on the right group.
+  // Only a bar of a person's own links may lose one to a narrow row. See the
+  // width note on the right group.
   const linksMayDrop = !isDefaultTopBar(useNavShortcuts().topBar)
 
   return (
@@ -81,7 +81,7 @@ export function TopBar() {
             fixed frame. Left to itself the group would absorb part of any
             width shortfall by wrapping the wordmark onto two lines (measured
             at 1280px), and the brand keeps its own `shrink-0` for that
-            reason. With a saved list of links the group may narrow from
+            reason. With a person's own links the group may narrow from
             `xl`, and what narrows inside it is PrimaryNav's link list, after
             the search field: see the width note on the right group. */}
         <div
@@ -157,13 +157,13 @@ export function TopBar() {
 
             That is the whole rule for the default links, at every width: they
             never drop. Shows, Radio, Graph and Atlas have no other link in
-            this bar, and every viewer without a saved list sees these links,
-            so the field gives up all the width it has before anything else
-            moves. Text enlarged without the window (a browser's text-only
+            this bar, and every viewer who has not chosen links of their own
+            sees these, so the field gives up all the width it has before
+            anything else moves. Text enlarged without the window (a browser's text-only
             zoom) is what asks that of it at `xl` and up.
 
-            A saved list (`linksMayDrop`) is a person's own choice of links
-            and may hold long names, so from `xl`, where the links join the
+            Any other list (`linksMayDrop`) is a person's own choice of
+            links and may hold long names, so from `xl`, where the links join the
             row, the order in which things give is fixed instead: the search
             field first, down to a 160px floor, and only then the links,
             which drop off the end one whole link at a time (see
