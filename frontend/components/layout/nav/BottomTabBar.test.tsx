@@ -686,6 +686,18 @@ describe('BottomTabBar', () => {
       expect(screen.getByText('Curation')).toBeInTheDocument()
     })
 
+    // The default sheet lists a page and a page above it too: a scene under
+    // All scenes. One row is where the person is.
+    it('marks one row, the nearest, when the open page sits under two of its rows', async () => {
+      mockPathname = '/scenes/phoenix-az'
+      const user = userEvent.setup()
+      render(<BottomTabBar />)
+      await user.click(screen.getByRole('button', { name: 'Browse' }))
+      const sheet = await screen.findByRole('dialog', { name: 'Browse' })
+      expect(within(sheet).getByRole('link', { name: 'Phoenix' })).toHaveClass('bg-accent')
+      expect(within(sheet).getByRole('link', { name: 'All scenes' })).not.toHaveClass('bg-accent')
+    })
+
     // Opening the sheet mounts every destination at once, so on a fine pointer
     // every ROW opts out of Next's prefetch while the always-visible TAB links
     // keep theirs (the coarse-pointer rule is pinned above). Asserted as a
