@@ -2,8 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { BottomTabBar } from './BottomTabBar'
-import { primaryLinks } from './PrimaryNav'
-import { MOBILE_NAV_VIEWERS, legalSheetRows, mobileNavFor, sidebarGroups } from './navData'
+import { NAV_VIEWERS, composeBrowseSheet, legalSheetRows, sidebarGroups } from './navData'
+import { BOTTOM_BAR_SLOT_COUNT, bottomBarHrefs, resolveNavShortcuts } from './navShortcuts'
 import {
   BOTTOM_TAB_BAR_BOX,
   BOTTOM_TAB_BAR_DISPLAY,
@@ -13,6 +13,7 @@ import type { AuthStatus } from '@/lib/context/AuthContext'
 import { makeAuthFixture, type MockAuthContextValue } from '@/test/authFixture'
 import { installMatchMedia } from '@/test/mocks/matchMedia'
 import { setPendingLinkHref } from '@/test/mocks/nextLink'
+import { PROFILE_VIEWER_ID, setStoredNavShortcuts } from '@/test/mocks/authProfile'
 
 let mockPathname = '/'
 const mockRouter = vi.hoisted(() => ({ prefetch: vi.fn() }))
@@ -27,7 +28,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('next/link', () => import('@/test/mocks/nextLink'))
 
 const mockLogout = vi.fn()
-type MockUser = { email: string; username?: string; is_admin: boolean }
+type MockUser = { id?: string; email: string; username?: string; is_admin: boolean }
 
 // The same shared builder TopBar.test.tsx uses (test/authFixture.ts), because
 // the two bars gate the Account affordance on the same signal and must be
@@ -40,6 +41,10 @@ const mockAuthContext = vi.fn<() => MockAuthContextValue<MockUser>>(() =>
 vi.mock('@/lib/context/AuthContext', () => ({
   useAuthContext: () => mockAuthContext(),
 }))
+
+// The profile query, for the one thing the bar reads from it: the account's
+// stored tabs. Each test states the document it exercises.
+vi.mock('@/features/auth/hooks/useAuth', () => import('@/test/mocks/authProfile'))
 
 // The unread badge's data source (PSY-1819). Mocked rather than provided via a
 // QueryClient so these tests state the COUNT they exercise; the hook's own
@@ -75,8 +80,12 @@ function barGrid(container: HTMLElement): Element | null {
   return container.querySelector('nav[aria-label="Mobile navigation"] > div')
 }
 
+// The signed-in viewer is the account the stand-in profile names, as the
+// context and the profile are for one session.
 function authedAs(user: MockUser) {
-  mockAuthContext.mockReturnValue(authFixture({ user, authStatus: 'authenticated' }))
+  mockAuthContext.mockReturnValue(
+    authFixture({ user: { id: PROFILE_VIEWER_ID, ...user }, authStatus: 'authenticated' })
+  )
 }
 
 describe('BottomTabBar', () => {
@@ -85,39 +94,42 @@ describe('BottomTabBar', () => {
     mockPathname = '/'
     mockUnreadCount.mockReturnValue(0)
     mockAuthContext.mockReturnValue(authFixture())
+    setStoredNavShortcuts(undefined)
   })
 
-  // Mobile-reachability guard, per viewer. primaryLinks and sidebarGroups
-  // compose from the same canonical tables the mobile surfaces render, and a
-  // bar-only destination a viewer's bar drops (Radio, once signed in) leads
-  // that viewer's Discover group by construction (navData's
-  // barOnlyDestinations). What this still fences: an inline literal added to
-  // either desktop list, a rail entry composed from the account tables (which
-  // the mobile sheets don't render), or a desktop primary with no menu table
-  // that is missing from barOnlyDestinations.
-  it.each(MOBILE_NAV_VIEWERS)(
-    'keeps every desktop primary + rail destination reachable on mobile for a %s viewer',
+  // Mobile-reachability guard for the default bars, per viewer. The top bar's
+  // default links and the side rail compose from the same canonical tables the
+  // mobile surfaces render, and a destination with no menu of its own that a
+  // viewer's bar does not hold (Radio, once signed in) is in that viewer's
+  // Discover group by construction (navData's composeBrowseSheet). What this
+  // still fences: an inline literal added to either desktop list, a rail entry
+  // composed from the account tables (which the mobile sheets don't render),
+  // or a default top bar link with no menu table that is missing from
+  // Discover.
+  it.each(NAV_VIEWERS)(
+    'keeps every default top bar link + rail destination reachable on mobile for a %s viewer',
     viewer => {
-      const { primaryTabs, browseSheetHrefs } = mobileNavFor(viewer)
-      const mobile = [...primaryTabs.map(t => t.href), ...browseSheetHrefs]
-      for (const link of [...primaryLinks, ...sidebarGroups.flatMap(g => g.items)]) {
+      const { bottomBar, topBar } = resolveNavShortcuts(viewer, undefined)
+      const barHrefs = bottomBarHrefs(bottomBar)
+      const mobile = [...barHrefs, ...composeBrowseSheet(viewer, barHrefs).hrefs]
+      for (const link of [...topBar, ...sidebarGroups.flatMap(g => g.items)]) {
         if (link.external) continue
         expect(mobile).toContain(link.href)
       }
     }
   )
 
-  // primaryTabs' length is coupled to the bar's literal grid-cols-N (tabs +
-  // Browse + Account). A tab added without updating the grid class would wrap
-  // Account onto a second row outside the fixed bar height — this asserts the
-  // RELATIONSHIP, so it fails on the mismatch, not on a correct 4-tab change.
-  it.each(MOBILE_NAV_VIEWERS)(
-    'pins the bar grid to primaryTabs + Browse + Account for a %s viewer',
+  // Five equal cells whatever fills the middle three: Home, the viewer's
+  // tabs, Account. The cell count is coupled to the bar's literal grid-cols-N;
+  // a sixth child would wrap Account onto a second row outside the fixed bar
+  // height.
+  it.each(NAV_VIEWERS)(
+    'pins the bar grid to Home + the three tabs + Account for a %s viewer',
     viewer => {
       if (viewer === 'signed-in') authedAs({ email: 'user@test.com', is_admin: false })
       const { container } = render(<BottomTabBar />)
       const grid = barGrid(container)
-      const columns = mobileNavFor(viewer).primaryTabs.length + 2
+      const columns = BOTTOM_BAR_SLOT_COUNT + 2
       expect(grid?.className).toContain(`grid-cols-${columns}`)
       expect(grid?.children).toHaveLength(columns)
     }
@@ -308,6 +320,240 @@ describe('BottomTabBar', () => {
       render(<BottomTabBar />)
       expect(screen.getByRole('link', { name: 'Shows' })).toHaveAttribute('aria-current', 'page')
       expect(screen.getByRole('button', { name: 'Browse' })).not.toHaveAttribute('aria-current')
+    })
+  })
+
+  // Product Designs XakQQ0nYGqnt77PrHKO9IE, board 2417:59.
+  describe('chosen tabs', () => {
+    const signedIn = () => authedAs({ email: 'user@test.com', is_admin: false })
+    const cellNames = (container: HTMLElement) =>
+      Array.from(barGrid(container)!.children).map(cell => cell.textContent)
+
+    it('shows a signed-in person their own tabs between Home and Account, in their order', () => {
+      signedIn()
+      setStoredNavShortcuts({ version: 1, bottom_bar: ['atlas', 'browse', 'radio'] })
+      const { container } = render(<BottomTabBar />)
+      expect(cellNames(container)).toEqual(['Home', 'Atlas', 'Browse', 'Radio', 'Account'])
+      expect(screen.getByRole('link', { name: 'Atlas' })).toHaveAttribute('href', '/atlas')
+      expect(screen.getByRole('button', { name: 'Browse' })).toHaveAttribute(
+        'aria-haspopup',
+        'dialog'
+      )
+    })
+
+    it('lets Browse leave the bar', () => {
+      signedIn()
+      setStoredNavShortcuts({ version: 1, bottom_bar: ['shows', 'atlas', 'radio'] })
+      const { container } = render(<BottomTabBar />)
+      expect(cellNames(container)).toEqual(['Home', 'Shows', 'Atlas', 'Radio', 'Account'])
+      expect(screen.queryByRole('button', { name: 'Browse' })).not.toBeInTheDocument()
+    })
+
+    // The stored tabs are an account's. A viewer the bar cannot name gets the
+    // bar that names nobody, whatever the profile cache still holds.
+    it.each<AuthStatus>(['anonymous', 'pending'])(
+      'keeps the default tabs for a viewer whose auth is %s',
+      authStatus => {
+        mockAuthContext.mockReturnValue(authFixture({ authStatus }))
+        setStoredNavShortcuts({ version: 1, bottom_bar: ['atlas', 'tags', 'charts'] })
+        const { container } = render(<BottomTabBar />)
+        expect(cellNames(container)).toEqual(['Home', 'Shows', 'Radio', 'Browse', 'Account'])
+      }
+    )
+
+    it('keeps the default tabs when a stored tab is one this build does not know', () => {
+      signedIn()
+      setStoredNavShortcuts({ version: 1, bottom_bar: ['atlas', 'no_such_page', 'browse'] })
+      const { container } = render(<BottomTabBar />)
+      expect(cellNames(container)).toEqual(['Home', 'Shows', 'Library', 'Browse', 'Account'])
+    })
+
+    it('swaps the tabs in place when the person saves different ones', () => {
+      signedIn()
+      const { container, rerender } = render(<BottomTabBar />)
+      expect(cellNames(container)).toEqual(['Home', 'Shows', 'Library', 'Browse', 'Account'])
+      setStoredNavShortcuts({ version: 1, bottom_bar: ['radio', 'atlas', 'browse'] })
+      rerender(<BottomTabBar />)
+      expect(cellNames(container)).toEqual(['Home', 'Radio', 'Atlas', 'Browse', 'Account'])
+    })
+
+    // After a sign-in to another account whose profile read failed, the
+    // profile query still holds the previous account's payload.
+    it('ignores tabs stored for a different account than the one signed in', () => {
+      signedIn()
+      setStoredNavShortcuts({ version: 1, bottom_bar: ['atlas', 'browse', 'radio'] }, '8')
+      const { container } = render(<BottomTabBar />)
+      expect(cellNames(container)).toEqual(['Home', 'Shows', 'Library', 'Browse', 'Account'])
+    })
+
+    // With Shows off the bar the sheet lists it, beside Submit a Show.
+    it('marks one Browse sheet row, the nearest, on a route under two of them', async () => {
+      signedIn()
+      setStoredNavShortcuts({ version: 1, bottom_bar: ['atlas', 'radio', 'browse'] })
+      mockPathname = '/shows/submit'
+      const user = userEvent.setup()
+      render(<BottomTabBar />)
+      await user.click(screen.getByRole('button', { name: 'Browse' }))
+      const sheet = await screen.findByRole('dialog', { name: 'Browse' })
+      expect(within(sheet).getByRole('link', { name: 'Submit a Show' })).toHaveClass('bg-accent')
+      expect(within(sheet).getByRole('link', { name: 'Shows' })).not.toHaveClass('bg-accent')
+    })
+
+    // A bar a person filled can hold a page and a page beneath it; only the
+    // nearer one is where they are.
+    it('lights the nearest tab when the bar holds a page and a page beneath it', () => {
+      signedIn()
+      setStoredNavShortcuts({ version: 1, bottom_bar: ['shows', 'submit_show', 'browse'] })
+      mockPathname = '/shows/submit'
+      const { unmount } = render(<BottomTabBar />)
+      expect(screen.getByRole('link', { name: 'Submit a Show' })).toHaveAttribute(
+        'aria-current',
+        'page'
+      )
+      expect(screen.getByRole('link', { name: 'Shows' })).not.toHaveAttribute('aria-current')
+      unmount()
+
+      mockPathname = '/shows/some-show'
+      render(<BottomTabBar />)
+      expect(screen.getByRole('link', { name: 'Shows' })).toHaveAttribute('aria-current', 'page')
+      expect(screen.getByRole('link', { name: 'Submit a Show' })).not.toHaveAttribute(
+        'aria-current'
+      )
+    })
+
+    it('lights Account on /library once Library is off the bar', () => {
+      signedIn()
+      setStoredNavShortcuts({ version: 1, bottom_bar: ['shows', 'atlas', 'browse'] })
+      mockPathname = '/library'
+      render(<BottomTabBar />)
+      expect(screen.getByRole('button', { name: 'Account' })).toHaveAttribute(
+        'aria-current',
+        'page'
+      )
+      expect(screen.getByRole('button', { name: 'Browse' })).not.toHaveAttribute('aria-current')
+    })
+
+    it('lists in the Browse sheet the Discover pages the chosen tabs dropped', async () => {
+      signedIn()
+      setStoredNavShortcuts({ version: 1, bottom_bar: ['atlas', 'tags', 'browse'] })
+      const user = userEvent.setup()
+      render(<BottomTabBar />)
+      await user.click(screen.getByRole('button', { name: 'Browse' }))
+      const sheet = await screen.findByRole('dialog', { name: 'Browse' })
+      const rows = within(sheet).getAllByRole('link').map(a => a.textContent)
+      expect(rows.slice(0, 4)).toEqual(['Shows', 'Radio', 'Library', 'Graph'])
+      // Atlas is on the bar, so Discover leaves it out. Tags is a menu page:
+      // its group lists it bar or no bar.
+      expect(rows).not.toContain('Atlas')
+      expect(rows).toContain('Tags')
+    })
+
+    // jsdom lays nothing out, so the wrap itself is checked in a browser. This
+    // pins what makes it possible: the name sits in its own two-line box, and
+    // the tab's name for assistive tech is still the plain label.
+    it('sets each tab name in a box that wraps onto two lines', () => {
+      signedIn()
+      setStoredNavShortcuts({ version: 1, bottom_bar: ['show_submissions', 'leaderboard', 'browse'] })
+      render(<BottomTabBar />)
+      for (const name of ['Show Submissions', 'Leaderboard']) {
+        const label = within(screen.getByRole('link', { name })).getByText(name)
+        expect(label.className).toContain('line-clamp-2')
+        expect(label.className).toContain('wrap-anywhere')
+      }
+      const browse = within(screen.getByRole('button', { name: 'Browse' })).getByText('Browse')
+      expect(browse.className).toContain('line-clamp-2')
+    })
+  })
+
+  // Product Designs XakQQ0nYGqnt77PrHKO9IE, board 2419:6890.
+  describe('Browse row in the Account sheet', () => {
+    const openAccountWithoutBrowseTab = async () => {
+      authedAs({ email: 'user@test.com', is_admin: false })
+      setStoredNavShortcuts({ version: 1, bottom_bar: ['shows', 'atlas', 'radio'] })
+      const user = userEvent.setup()
+      const view = render(<BottomTabBar />)
+      await user.click(screen.getByRole('button', { name: 'Account' }))
+      const sheet = await screen.findByRole('dialog', { name: 'Account' })
+      return { user, sheet, ...view }
+    }
+
+    it('leads the sheet when Browse is off the bar', async () => {
+      const { sheet } = await openAccountWithoutBrowseTab()
+      const nav = within(sheet).getByRole('navigation', { name: 'Account' })
+      const first = nav.firstElementChild!
+      expect(first.tagName).toBe('BUTTON')
+      expect(first).toHaveTextContent('Browse')
+      expect(within(sheet).getByRole('link', { name: 'Notifications' })).toBeInTheDocument()
+    })
+
+    it('is absent while Browse has its tab', async () => {
+      authedAs({ email: 'user@test.com', is_admin: false })
+      const user = userEvent.setup()
+      render(<BottomTabBar />)
+      await user.click(screen.getByRole('button', { name: 'Account' }))
+      const sheet = await screen.findByRole('dialog', { name: 'Account' })
+      expect(within(sheet).queryByRole('button', { name: 'Browse' })).not.toBeInTheDocument()
+    })
+
+    it('turns the open sheet into the Browse list, with every page the bar does not hold', async () => {
+      const { user, sheet } = await openAccountWithoutBrowseTab()
+      await user.click(within(sheet).getByRole('button', { name: 'Browse' }))
+
+      const browse = await screen.findByRole('dialog', { name: 'Browse' })
+      expect(screen.queryByRole('dialog', { name: 'Account' })).not.toBeInTheDocument()
+      expect(within(browse).getByRole('navigation', { name: 'Browse' })).toBeInTheDocument()
+      // The account's own rows and its email line are gone.
+      expect(within(browse).queryByRole('link', { name: 'Notifications' })).not.toBeInTheDocument()
+      expect(within(browse).queryByText('user@test.com')).not.toBeInTheDocument()
+      expect(within(browse).queryByRole('button', { name: 'Sign out' })).not.toBeInTheDocument()
+      // Discover holds what the bar dropped; the menu groups follow.
+      const rows = within(browse).getAllByRole('link').map(a => a.textContent)
+      expect(rows.slice(0, 2)).toEqual(['Library', 'Graph'])
+      expect(within(browse).getByRole('link', { name: 'Festivals' })).toHaveAttribute(
+        'href',
+        '/festivals'
+      )
+      expect(within(browse).getByText('Catalog')).toBeInTheDocument()
+    })
+
+    it('keeps the Account tab as the one that is open, and closes on a destination', async () => {
+      const { user, sheet } = await openAccountWithoutBrowseTab()
+      await user.click(within(sheet).getByRole('button', { name: 'Browse' }))
+      const browse = await screen.findByRole('dialog', { name: 'Browse' })
+      await user.click(within(browse).getByRole('link', { name: 'Festivals' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    })
+
+    it('starts at the account rows again the next time the sheet opens', async () => {
+      const { user, sheet } = await openAccountWithoutBrowseTab()
+      await user.click(within(sheet).getByRole('button', { name: 'Browse' }))
+      await screen.findByRole('dialog', { name: 'Browse' })
+      await user.keyboard('{Escape}')
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+      await user.click(screen.getByRole('button', { name: 'Account' }))
+      const reopened = await screen.findByRole('dialog', { name: 'Account' })
+      expect(within(reopened).getByRole('link', { name: 'Notifications' })).toBeInTheDocument()
+    })
+
+    // The routes of the Browse list light no tab once Browse has none: the
+    // Account tab opens that list but is not where those pages live.
+    it('lights no tab on a Browse-only route', async () => {
+      authedAs({ email: 'user@test.com', is_admin: false })
+      setStoredNavShortcuts({ version: 1, bottom_bar: ['shows', 'atlas', 'radio'] })
+      mockPathname = '/artists/some-artist'
+      const { container } = render(<BottomTabBar />)
+      expect(container.querySelector('[aria-current]')).toBeNull()
+    })
+
+    it('is not offered to a signed-out visitor, whose bar always has Browse', async () => {
+      setStoredNavShortcuts({ version: 1, bottom_bar: ['shows', 'atlas', 'radio'] })
+      const user = userEvent.setup()
+      render(<BottomTabBar />)
+      expect(screen.getByRole('button', { name: 'Browse' })).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'Account' }))
+      const sheet = await screen.findByRole('dialog', { name: 'Account' })
+      expect(within(sheet).queryByRole('button', { name: 'Browse' })).not.toBeInTheDocument()
     })
   })
 
@@ -721,7 +967,7 @@ describe('BottomTabBar', () => {
         return shape
       }
       const pending = cellOf('pending')
-      expect(pending.gridChildren).toBe(mobileNavFor('signed-out').primaryTabs.length + 2)
+      expect(pending.gridChildren).toBe(BOTTOM_BAR_SLOT_COUNT + 2)
       expect(pending.account).toMatch(/^<button[^>]*aria-haspopup="dialog"/)
       expect(pending).toEqual(cellOf('anonymous'))
     })

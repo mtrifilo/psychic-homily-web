@@ -1,0 +1,50 @@
+'use client'
+
+import { useMemo } from 'react'
+import { isSameUserId } from '@/features/auth/authUser'
+import { useProfile } from '@/features/auth/hooks/useAuth'
+import { useAuthContext } from '@/lib/context/AuthContext'
+import type { NavViewer } from './navData'
+import { resolveNavShortcuts } from './navShortcuts'
+import type { NavShortcuts } from './navShortcuts'
+
+/** A viewer's bars, and which viewer the bars were resolved for. */
+export interface ViewerNavShortcuts extends NavShortcuts {
+  viewer: NavViewer
+}
+
+/**
+ * The bottom bar tabs and top bar links for whoever is looking.
+ *
+ * `signed-in` is a settled authenticated viewer only, read from `authStatus`:
+ * the signal the top bar's account cluster reads, and the one the bottom bar's
+ * Account cell takes from here, so a bar and the account control beside it
+ * cannot disagree about who is looking. `isLoading` is not that signal. It is
+ * false both before the profile fetch starts and after it fails, so it has
+ * windows where it falls through to a claim the context has not settled (see
+ * the AuthStatus type).
+ *
+ * The stored document comes from the profile query, which the server seeds
+ * before the shell renders. The server HTML therefore already carries the
+ * viewer's own bars, and a change saved later reaches both bars through the
+ * same cache entry.
+ */
+export function useNavShortcuts(): ViewerNavShortcuts {
+  const { user, authStatus } = useAuthContext()
+  const { data: profile } = useProfile()
+
+  const viewer: NavViewer = authStatus === 'authenticated' ? 'signed-in' : 'signed-out'
+  // The profile payload can name an earlier account than the context does: a
+  // sign-in over an open session whose profile refetch failed leaves the old
+  // payload in the cache, and the context then answers with the new viewer.
+  // Bars are read only from the payload of the viewer the context names.
+  // Preferences hang off `user.preferences`, not off the user.
+  const stored = isSameUserId(profile?.user?.id, user?.id)
+    ? profile?.user?.preferences?.nav_shortcuts
+    : undefined
+
+  return useMemo(
+    () => ({ viewer, ...resolveNavShortcuts(viewer, stored) }),
+    [viewer, stored]
+  )
+}

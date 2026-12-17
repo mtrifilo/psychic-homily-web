@@ -123,6 +123,9 @@ export interface UserPreferencesData {
   // Signed-in home section order + visibility, as the generated contract
   // types it. Absent/null = the shipped default layout.
   home_layout?: components['schemas']['HomeLayout'] | null
+  // The bottom bar tabs and top bar links the account chose, as the generated
+  // contract types them. Absent/null = both bars at their defaults.
+  nav_shortcuts?: components['schemas']['NavShortcuts'] | null
   // Set when the one-time first-save hint is first shown (the first time is
   // kept). Absent/null = never shown, the only state in which it may render.
   first_save_hint_dismissed_at?: string | null

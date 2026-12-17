@@ -22,6 +22,10 @@ vi.mock('next/navigation', () => ({
 }))
 vi.mock('next/link', () => import('@/test/mocks/nextLink'))
 
+// The profile query, for the one thing the bars read from it: the account's
+// stored nav shortcuts.
+vi.mock('@/features/auth/hooks/useAuth', () => import('@/test/mocks/authProfile'))
+
 const authFixture = makeAuthFixture<{ email: string; is_admin: boolean }>(vi.fn())
 let signedIn = true
 vi.mock('@/lib/context/AuthContext', () => ({

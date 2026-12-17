@@ -44,6 +44,10 @@ vi.mock('@/lib/context/AuthContext', () => ({
 // mode-toggle.test.tsx. TopBar's test only needs one settled theme to click in.
 const mockTheme = 'dark'
 const mockSetTheme = vi.fn()
+// The profile query, for the one thing the bars read from it: the account's
+// stored nav shortcuts.
+vi.mock('@/features/auth/hooks/useAuth', () => import('@/test/mocks/authProfile'))
+
 vi.mock('next-themes', () => ({
   useTheme: () => ({ theme: mockTheme, resolvedTheme: mockTheme, setTheme: mockSetTheme }),
 }))
