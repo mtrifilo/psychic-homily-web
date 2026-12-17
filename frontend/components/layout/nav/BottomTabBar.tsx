@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { ChromeLink } from '@/components/layout/nav/ChromeLink'
 import { useLinkStatus } from 'next/link'
 import { usePathname } from 'next/navigation'
@@ -25,19 +25,25 @@ import { useUnreadNotificationCount } from '@/features/notifications/hooks'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import { useCookieConsent } from '@/lib/context/CookieConsentContext'
 import {
-  NOTIFICATIONS_HREF, PROFILE_CLAIM_HREF, accountNavItems, isNavActive,
-  legalSheetRows, mobileNavFor, sheetLinkClassName, navGroupLabelClassName,
-  visibleNavItems,
+  NOTIFICATIONS_HREF, PROFILE_CLAIM_HREF, accountNavItems, activeNavHref,
+  composeBrowseSheet, isNavActive, legalSheetRows, sheetLinkClassName,
+  navGroupLabelClassName, visibleNavItems,
 } from './navData'
-import type { NavDestination, NavGroup, NavLink } from './navData'
+import type { BrowseSheet, NavDestination, NavGroup, NavLink } from './navData'
+import { bottomBarHome, bottomBarHrefs } from './navShortcuts'
+import { useNavShortcuts } from './useNavShortcuts'
 
 // The persistent mobile bottom tab bar (PSY-1020, Figma Navigation 540:8 —
 // Option A, the user-approved pattern; the hamburger-sheet Option B 542:6 is the
-// fallback record only). Five tabs: three plain links, then Browse and Account.
-// The links and the Browse sheet's rows depend on the viewer; navData's
-// mobileNavFor holds each viewer's set. Browse opens the long-tail bottom
-// sheet (every desktop Browse/Contribute/Editorial destination, composed in
-// navData: one source of truth, no forked lists). Account opens a sheet for
+// fallback record only). Five tabs: Home first and Account last for everyone,
+// and three between them that are the viewer's own (navShortcuts: a
+// signed-in person's saved tabs, otherwise the defaults; Product Designs
+// XakQQ0nYGqnt77PrHKO9IE, board 2417:59). One of the three may be Browse,
+// which opens the long-tail bottom sheet (every desktop
+// Browse/Contribute/Editorial destination, composed in navData: one source of
+// truth, no forked lists). A signed-in person who took Browse off the bar
+// reaches the same list from a Browse row in the Account sheet (board
+// 2419:6890), so every page stays reachable. Account opens a sheet for
 // every viewer, ending in the legal rows (Cookie preferences, Privacy,
 // Terms): for a viewer not settled as signed in (anonymous, and unsettled
 // too) a Sign in link back to the current page; once signed in, the UserMenu
@@ -99,6 +105,27 @@ function TabPendingSpinner() {
   )
 }
 
+// A tab's name, on up to two centred lines: a name wider than its cell wraps
+// instead of running into its neighbours ("Show Submissions" does not fit the
+// 78px cell of a 390px phone). The 14px line plus a pixel of padding above
+// and below gives a one-line name the same 16px box `text-xs` would, and a
+// two-line name 30px, which with the 20px icon and the 4px gap fits the 56px
+// tab row. A single word wider than the cell (a narrower phone has narrower
+// cells) breaks wherever it must rather than overflow, and a name that still
+// needs a third line is cut at two.
+//
+// No `hyphens-auto`: a browser with a hyphenation dictionary hyphenates the
+// last word that partly fits a line, not only a word wider than the cell, so
+// it would turn "Show / Submissions" into "Show Sub- / missions" on the
+// widths where the name wraps cleanly between its words.
+function TabLabel({ children }: { children: string }) {
+  return (
+    <span className="line-clamp-2 max-w-full py-px text-center leading-[14px] wrap-anywhere">
+      {children}
+    </span>
+  )
+}
+
 // A tab link's icon and label. useLinkStatus reads the ChromeLink this renders
 // inside: from the tap until the destination commits, the spinner takes the
 // icon's 20px box, so the label does not move.
@@ -113,8 +140,22 @@ function TabLinkBody({ icon: Icon, label }: { icon: LucideIcon; label: string })
       ) : (
         <Icon className="size-5" aria-hidden />
       )}
-      {label}
+      <TabLabel>{label}</TabLabel>
     </>
+  )
+}
+
+// One of the bar's plain link tabs.
+function LinkTab({ destination, active }: { destination: NavDestination; active: boolean }) {
+  return (
+    <ChromeLink
+      href={destination.href}
+      atlasPrefetch="after-map"
+      aria-current={active ? 'page' : undefined}
+      className={tabClassName(active)}
+    >
+      <TabLinkBody icon={destination.icon} label={destination.label} />
+    </ChromeLink>
   )
 }
 
@@ -192,21 +233,30 @@ function SheetNavLink({
 // covering the new page. Back IS the dismiss gesture on the platform this bar
 // exists for. (Same pattern the retired hamburger sheet used; row taps still
 // close instantly via SheetClose without waiting for the route.)
+//
+// `sheetTitle` names the sheet when its contents are not the tab's own (the
+// Account tab showing the Browse list). `onOpen` runs as the sheet opens, the
+// moment to reset such contents: a closing sheet is still on screen while it
+// slides away, so a reset on close would show.
 function SheetTab({
   label,
   icon: Icon,
   active,
+  sheetTitle = label,
   subtitle,
   description,
   unreadCount = 0,
+  onOpen,
   children,
 }: {
   label: string
   icon: LucideIcon
   active: boolean
+  sheetTitle?: string
   subtitle?: string
   description: string
   unreadCount?: number
+  onOpen?: () => void
   children: React.ReactNode
 }) {
   const pathname = usePathname()
@@ -220,7 +270,13 @@ function SheetTab({
   }
 
   return (
-    <Sheet open={open} onOpenChange={setOpen}>
+    <Sheet
+      open={open}
+      onOpenChange={next => {
+        if (next) onOpen?.()
+        setOpen(next)
+      }}
+    >
       <SheetTrigger
         {...replayOnHydrate}
         className={tabClassName(active)}
@@ -239,7 +295,7 @@ function SheetTab({
             className="absolute -right-2 -top-1"
           />
         </span>
-        {label}
+        <TabLabel>{label}</TabLabel>
       </SheetTrigger>
       <SheetContent
         side="bottom"
@@ -248,19 +304,26 @@ function SheetTab({
         className="max-h-[80dvh] gap-0 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
       >
         <SheetHeader className="border-b border-border/50 px-4 py-3">
-          <SheetTitle className="text-left text-base">{label}</SheetTitle>
+          <SheetTitle className="text-left text-base">{sheetTitle}</SheetTitle>
           <SheetDescription className="sr-only">{description}</SheetDescription>
           {subtitle && (
             <p className="truncate text-sm text-muted-foreground">{subtitle}</p>
           )}
         </SheetHeader>
-        <nav aria-label={label} className="overflow-y-auto px-2 py-4">
+        <nav aria-label={sheetTitle} className="overflow-y-auto px-2 py-4">
           {children}
         </nav>
       </SheetContent>
     </Sheet>
   )
 }
+
+// Browse is one thing under one name and icon wherever it is reached from:
+// its tab on the bar, or its row in the Account sheet.
+const BROWSE_LABEL = 'Browse'
+const BrowseIcon = LayoutGrid
+const BROWSE_SHEET_DESCRIPTION =
+  'All destinations: catalog, curation, scenes, contribute, and editorial links.'
 
 function BrowseSheetBody({
   groups,
@@ -272,17 +335,24 @@ function BrowseSheetBody({
   pathname: string
 }) {
   const { toggle: toggleTheme, label: themeLabel } = useThemeToggle()
+  const shownGroups = groups.map(group => ({
+    label: group.label,
+    items: visibleNavItems(group.items, user),
+  }))
+  // One row at most. The sheet can list a page and a page beneath it (Shows
+  // beside Submit a Show, once Shows is off the bar), and only the nearer one
+  // is where the person is: the rule the bars follow.
+  const activeHref = activeNavHref(
+    pathname,
+    shownGroups.flatMap(group => group.items.filter(item => !item.external).map(item => item.href))
+  )
   return (
     <>
-      {groups.map(group => (
+      {shownGroups.map(group => (
         <div key={group.label} className="mb-4">
           <p className={cn('mb-2 px-3', navGroupLabelClassName)}>{group.label}</p>
-          {visibleNavItems(group.items, user).map(item => (
-            <SheetNavLink
-              key={item.href}
-              item={item}
-              active={!item.external && isNavActive(pathname, item.href)}
-            />
+          {group.items.map(item => (
+            <SheetNavLink key={item.href} item={item} active={item.href === activeHref} />
           ))}
         </div>
       ))}
@@ -347,19 +417,35 @@ function LegalSheetRows() {
   )
 }
 
+// `onBrowse` is given only when Browse is off the bar. The row it adds is a
+// button, not a SheetClose: it changes what this sheet shows and leaves the
+// sheet open.
 function AccountSheetBody({
   items,
   pathname,
   logout,
   unreadCount,
+  onBrowse,
 }: {
   items: NavDestination[]
   pathname: string
   logout: () => void
   unreadCount: number
+  onBrowse?: () => void
 }) {
   return (
     <>
+      {onBrowse && (
+        <button
+          type="button"
+          onClick={onBrowse}
+          className={cn(sheetLinkClassName(false), 'w-full text-left')}
+        >
+          <BrowseIcon className="size-4" aria-hidden />
+          <span>{BROWSE_LABEL}</span>
+          <ChevronRight className="ml-auto size-3.5 opacity-70" aria-hidden />
+        </button>
+      )}
       {items.map(item => (
         <SheetNavLink
           key={item.href}
@@ -404,56 +490,116 @@ function SignedOutAccountSheetBody({ pathname }: { pathname: string }) {
   )
 }
 
+// The signed-in Account cell. `browseSheet` is given only when Browse is off
+// the bar: the sheet then leads with a Browse row, and choosing it replaces
+// the sheet's contents with the Browse list. One sheet throughout, so focus
+// stays inside one dialog and Back dismisses it as it does any other sheet.
+function AccountTab({
+  user,
+  items,
+  active,
+  pathname,
+  logout,
+  unreadCount,
+  browseSheet,
+}: {
+  user: { email: string; is_admin?: boolean }
+  items: NavDestination[]
+  active: boolean
+  pathname: string
+  logout: () => void
+  unreadCount: number
+  browseSheet?: BrowseSheet
+}) {
+  const [browsing, setBrowsing] = useState(false)
+  // A bar that regains its Browse tab while this sheet lists Browse falls
+  // back to the account rows.
+  const showsBrowse = browsing && browseSheet !== undefined
+
+  return (
+    <SheetTab
+      label="Account"
+      icon={User}
+      active={active}
+      unreadCount={unreadCount}
+      // Every opening starts at the account rows.
+      onOpen={() => setBrowsing(false)}
+      sheetTitle={showsBrowse ? BROWSE_LABEL : undefined}
+      subtitle={showsBrowse ? undefined : user.email}
+      description={
+        showsBrowse
+          ? BROWSE_SHEET_DESCRIPTION
+          : 'Your account: notifications, library, profile, settings, sign out, cookie preferences, privacy, and terms.'
+      }
+    >
+      {showsBrowse ? (
+        <BrowseSheetBody groups={browseSheet.groups} user={user} pathname={pathname} />
+      ) : (
+        <AccountSheetBody
+          items={items}
+          pathname={pathname}
+          logout={logout}
+          unreadCount={unreadCount}
+          onBrowse={browseSheet ? () => setBrowsing(true) : undefined}
+        />
+      )}
+    </SheetTab>
+  )
+}
+
 export function BottomTabBar() {
   const pathname = usePathname()
-  const { user, authStatus, logout } = useAuthContext()
+  const { user, logout } = useAuthContext()
 
   // Costs no request and self-gates to 0 when signed out — see the hook.
   const unreadCount = useUnreadNotificationCount()
 
   const isActive = (href: string) => isNavActive(pathname, href)
 
-  // The one signal every viewer-derived part of the Account cell reads, so
-  // the sheet's contents, its active set and its badge cannot disagree about
-  // who is looking. `user !== null` narrows the type for `user.email` below
-  // and adds nothing else: AuthProvider derives 'authenticated' from a
-  // non-null user, so each implies the other.
-  //
-  // What this cell must NOT read is `isLoading`, which is false both before
-  // the profile fetch starts and after it fails, and so has windows where it
-  // falls through to a claim the context has not settled. See the AuthStatus
-  // type for the rule.
-  const isSettledAuthenticated = authStatus === 'authenticated' && user !== null
+  // Who is looking, and the bar's three middle tabs. useNavShortcuts reads
+  // the settled auth status and the profile query. When AuthHydrator seeded
+  // that query for the server render, the server HTML carries the viewer's
+  // own bar and hydration keeps it. The bar changes on the client only when
+  // auth does after hydration (a profile read the server could not answer
+  // settles, a sign-in or a sign-out happens, a session expires) or when the
+  // person saves different tabs.
+  const { viewer: navViewer, bottomBar } = useNavShortcuts()
 
-  // The bar's tab set follows the same signal, which AuthHydrator seeds before
-  // the shell renders, so the server HTML carries the viewer's bar and
-  // hydration keeps it. It changes on the client only when auth itself does
-  // after hydration: a profile read the server could not answer settles, a
-  // sign-in or a sign-out happens, or a session expires.
-  const navViewer = isSettledAuthenticated ? 'signed-in' : 'signed-out'
-  const { primaryTabs, browseSheetGroups, browseSheetHrefs } = mobileNavFor(navViewer)
+  // The one signal every viewer-derived part of the bar reads, so the tabs,
+  // the Account sheet's contents, its active set and its badge cannot
+  // disagree about who is looking. `user !== null` narrows the type for
+  // `user.email` below and adds nothing else: AuthProvider derives
+  // 'authenticated' from a non-null user, so each implies the other.
+  const isSettledAuthenticated = navViewer === 'signed-in' && user !== null
+
+  const browseOnBar = bottomBar.some(slot => slot.kind === 'browse')
+  const barHrefs = useMemo(() => bottomBarHrefs(bottomBar), [bottomBar])
+  const browseSheet = useMemo(
+    () => composeBrowseSheet(navViewer, barHrefs),
+    [navViewer, barHrefs]
+  )
 
   // The canonical account list (navData, PSY-1821) with the username-aware
   // Profile href already resolved. Admin stays in the list (adminOnly) so the
   // tab's active state covers every account route; rendering filters it.
   const accountItems = isSettledAuthenticated ? accountNavItems(user) : []
 
-  // At most one tab lights up (off-map routes like /help light none). Primary
-  // tabs win on shared prefixes: /shows/submit is both a Shows descendant and
-  // a Browse-sheet destination, so Shows takes it, and /library is both a tab
-  // and an Account-sheet row for a signed-in viewer, so Library takes it.
+  // At most one tab lights up (off-map routes like /help light none). A link
+  // tab wins over both sheets, and among link tabs the nearest one wins:
+  // /shows/submit lights Shows unless the bar also holds Submit a Show, and
+  // /library lights Library when it is a tab and Account when it is not.
   // Account owns the rest of its own routes (the legal rows' routes light no
-  // tab); Browse takes the rest of its sheet's destinations. The claim-view
-  // alias stays in the active set even when Profile deep-links to
-  // /users/<username>.
-  const primaryActive = primaryTabs.some(t => isActive(t.href))
+  // tab); Browse, when it is on the bar, takes the rest of its sheet's
+  // destinations. The claim-view alias stays in the active set even when
+  // Profile deep-links to /users/<username>.
+  const activeTabHref = activeNavHref(pathname, barHrefs)
   const accountActive =
-    !primaryActive &&
+    activeTabHref === undefined &&
     (isSettledAuthenticated
       ? accountItems.some(i => isActive(i.href)) || isActive(PROFILE_CLAIM_HREF)
       : isActive(AUTH_PATH))
   const browseActive =
-    !primaryActive && !accountActive && browseSheetHrefs.some(isActive)
+    activeTabHref === undefined && !accountActive && browseSheet.hrefs.some(isActive)
 
   return (
     <nav
@@ -463,34 +609,32 @@ export function BottomTabBar() {
       data-bottom-tab-bar=""
       className="group/tabbar fixed inset-x-0 bottom-0 z-40 h-[calc(var(--bottom-tab-bar-height)+env(safe-area-inset-bottom))] border-t border-border/50 bg-background/95 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] backdrop-blur-sm supports-[backdrop-filter]:bg-background/80 xl:hidden"
     >
+      {/* Five equal cells whatever the three middle tabs are. */}
       <div className="grid h-full grid-cols-5">
-        {primaryTabs.map(tab => {
-          const active = isActive(tab.href)
-          return (
-            <ChromeLink
-              key={tab.href}
-              href={tab.href}
-              atlasPrefetch="after-map"
-              aria-current={active ? 'page' : undefined}
-              className={tabClassName(active)}
-            >
-              <TabLinkBody icon={tab.icon} label={tab.label} />
-            </ChromeLink>
-          )
-        })}
+        <LinkTab destination={bottomBarHome} active={activeTabHref === bottomBarHome.href} />
 
-        {/* Browse, the long-tail sheet. Keyed by viewer for the reason the
-            Account cell below is: its rows differ per viewer, so a settle
-            closes an open sheet rather than shifting rows under a finger. */}
-        <SheetTab
-          key={`browse-${navViewer}`}
-          label="Browse"
-          icon={LayoutGrid}
-          active={browseActive}
-          description="All destinations: catalog, curation, scenes, contribute, and editorial links."
-        >
-          <BrowseSheetBody groups={browseSheetGroups} user={user} pathname={pathname} />
-        </SheetTab>
+        {bottomBar.map(slot =>
+          slot.kind === 'link' ? (
+            <LinkTab
+              key={slot.id}
+              destination={slot.destination}
+              active={activeTabHref === slot.destination.href}
+            />
+          ) : (
+            // Browse, the long-tail sheet. Keyed by viewer for the reason the
+            // Account cell below is: its rows differ per viewer, so a settle
+            // closes an open sheet rather than shifting rows under a finger.
+            <SheetTab
+              key={`browse-${navViewer}`}
+              label={BROWSE_LABEL}
+              icon={BrowseIcon}
+              active={browseActive}
+              description={BROWSE_SHEET_DESCRIPTION}
+            >
+              <BrowseSheetBody groups={browseSheet.groups} user={user} pathname={pathname} />
+            </SheetTab>
+          )
+        )}
 
         {/* The auth-aware Account cell. The signed-in sheet names a viewer,
             so it is what a settled 'authenticated' buys; every other status
@@ -503,22 +647,16 @@ export function BottomTabBar() {
             open across it, rather than moving different rows under a finger
             already on its way to one. */}
         {isSettledAuthenticated ? (
-          <SheetTab
+          <AccountTab
             key="account-signed-in"
-            label="Account"
-            icon={User}
+            user={user}
+            items={visibleNavItems(accountItems, user)}
             active={accountActive}
-            subtitle={user.email}
-            description="Your account: notifications, library, profile, settings, sign out, cookie preferences, privacy, and terms."
+            pathname={pathname}
+            logout={logout}
             unreadCount={unreadCount}
-          >
-            <AccountSheetBody
-              items={visibleNavItems(accountItems, user)}
-              pathname={pathname}
-              logout={logout}
-              unreadCount={unreadCount}
-            />
-          </SheetTab>
+            browseSheet={browseOnBar ? undefined : browseSheet}
+          />
         ) : (
           <SheetTab
             key="account-signed-out"

@@ -144,8 +144,8 @@ export function visibleNavItems<T extends NavLink>(
 }
 
 // Canonical entries for destinations no menu table carries. Which surfaces
-// list them is decided elsewhere: PrimaryNav for the top bar, mobileNavByViewer
-// for the phone bar and its Browse sheet.
+// list them is decided elsewhere: navShortcuts for the two bars, and
+// composeBrowseSheet below for the phone's Browse sheet.
 const homeItem: NavDestination = { href: '/', label: 'Home', icon: Home }
 const showsItem: NavDestination = { href: '/shows', label: 'Shows', icon: Calendar }
 const radioItem: NavDestination = { href: '/radio', label: 'Radio', icon: Radio }
@@ -406,6 +406,30 @@ export function isNavActive(pathname: string, href: string): boolean {
 }
 
 /**
+ * The one link among `hrefs` that the path belongs to: the longest it sits at
+ * or under. A bar a person filled can hold a page and a page beneath it
+ * (`/shows` and `/shows/submit`), and only the nearer one is where they are.
+ */
+export function activeNavHref(
+  pathname: string,
+  hrefs: Iterable<string>
+): string | undefined {
+  let nearest: string | undefined
+  for (const href of hrefs) {
+    if (!isNavActive(pathname, href)) continue
+    if (nearest === undefined || href.length > nearest.length) nearest = href
+  }
+  return nearest
+}
+
+/**
+ * The type size of a top bar nav item. PrimaryNav's link list carries the same
+ * class: it clips to one line of this type and states that height in `em`, so
+ * the two must be one size.
+ */
+export const NAV_ITEM_TEXT_SIZE = 'text-[15px]'
+
+/**
  * Shared style for top-bar nav items and menu triggers, matching the Figma
  * Navigation design: medium-weight muted by default, semibold foreground when
  * active. Reused by plain links (PrimaryNav) and menu triggers so the row reads
@@ -413,63 +437,67 @@ export function isNavActive(pathname: string, href: string): boolean {
  */
 export function navItemClassName(active?: boolean): string {
   return cn(
-    'inline-flex items-center gap-1 whitespace-nowrap rounded-sm text-[15px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50',
+    'inline-flex items-center gap-1 whitespace-nowrap rounded-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50',
+    NAV_ITEM_TEXT_SIZE,
     active
       ? 'font-semibold text-foreground'
       : 'font-medium text-muted-foreground hover:text-foreground'
   )
 }
 
-// PSY-1020 — mobile bottom tab bar (Option A, Figma Navigation 540:8).
+// The phone chrome: the viewer split behind both bars' defaults, and the
+// Browse sheet.
 
 /**
- * Which bar a viewer gets. 'signed-in' is a settled authenticated viewer only;
- * an anonymous viewer and one whose auth has not settled both get
- * 'signed-out', the same split the bar's Account cell makes.
+ * Which default bars a viewer gets. 'signed-in' is a settled authenticated
+ * viewer only; an anonymous viewer and one whose auth has not settled both get
+ * 'signed-out', the same split the bottom bar's Account cell makes.
  */
-export const MOBILE_NAV_VIEWERS = ['signed-in', 'signed-out'] as const
-export type MobileNavViewer = (typeof MOBILE_NAV_VIEWERS)[number]
+export const NAV_VIEWERS = ['signed-in', 'signed-out'] as const
+export type NavViewer = (typeof NAV_VIEWERS)[number]
 
-/** One viewer's mobile chrome: the bar's link tabs and the Browse sheet. */
-export interface MobileNav {
-  /**
-   * The bar's plain-link tabs, in bar order. BottomTabBar renders these plus
-   * Browse and Account into a literal grid-cols-5, so every viewer's list has
-   * the same length; BottomTabBar.test.tsx fails if either drifts.
-   */
-  primaryTabs: ReadonlyArray<NavDestination>
-  /** The Browse sheet's groups, in sheet order. */
-  browseSheetGroups: NavGroup[]
-  /** Every in-app href of the Browse sheet: the routes that light the Browse tab. */
-  browseSheetHrefs: string[]
+/** The Browse sheet a viewer's bottom bar leaves them. */
+export interface BrowseSheet {
+  /** The sheet's groups, in sheet order. */
+  groups: NavGroup[]
+  /** Every in-app href of the sheet: the routes that light the Browse tab. */
+  hrefs: string[]
 }
 
 /**
- * Destinations with no menu table, which only a bar tab or the Browse sheet's
- * Discover group can carry on a phone. Any of them a viewer's bar does not
- * carry leads that viewer's Discover group, so reachability follows from the
- * tab list alone.
+ * Destinations no menu table carries, so on a phone only a bar tab or the
+ * Browse sheet's Discover group can reach them. Home is not among them: it
+ * leads every bottom bar. Library needs an account, so only a signed-in
+ * viewer's sheet can list it.
  */
-const barOnlyDestinations: ReadonlyArray<NavDestination> = [homeItem, showsItem, radioItem]
+const discoverDestinations: Record<NavViewer, ReadonlyArray<NavDestination>> = {
+  'signed-out': [showsItem, radioItem, graphItem, atlasItem],
+  'signed-in': [showsItem, radioItem, navDestination('/library'), graphItem, atlasItem],
+}
 
 /**
- * The Browse sheet: every desktop menu destination, composed from the
- * canonical tables above (no forked destination lists), led by a Discover
- * group. Graph and Atlas are desktop *primary* links (PrimaryNav) with no home
- * in the Browse/Contribute menus, so without that group they would be
- * unreachable on mobile; the bar-only destinations the viewer's bar drops
- * join them at its head.
+ * The Browse sheet for a viewer whose bottom bar links to `barHrefs`: every
+ * desktop menu destination, composed from the canonical tables above (no
+ * forked destination lists), led by a Discover group.
+ *
+ * Discover holds whichever of its destinations the bar does not, so each of
+ * them is on the bar or in the sheet whatever tabs the viewer chose. The menu
+ * groups are listed whole, bar or no bar.
  *
  * Deduped at composition: Leaderboard legitimately appears in both Curation
  * and Contribute on desktop (two separate menus), but this is ONE sheet, so a
  * destination renders once, under the first group that claims it.
  */
-function composeMobileNav(primaryTabs: ReadonlyArray<NavDestination>): MobileNav {
-  const tabHrefs = new Set(primaryTabs.map(t => t.href))
-  const dropped = barOnlyDestinations.filter(d => !tabHrefs.has(d.href))
+export function composeBrowseSheet(
+  viewer: NavViewer,
+  barHrefs: ReadonlySet<string>
+): BrowseSheet {
   const seen = new Set<string>()
-  const browseSheetGroups = [
-    { label: 'Discover', items: [...dropped, graphItem, atlasItem] },
+  const groups = [
+    {
+      label: 'Discover',
+      items: discoverDestinations[viewer].filter(d => !barHrefs.has(d.href)),
+    },
     ...browseGroups,
     { label: 'Contribute', items: contributeItems },
     { label: 'Editorial', items: editorialItems },
@@ -482,28 +510,10 @@ function composeMobileNav(primaryTabs: ReadonlyArray<NavDestination>): MobileNav
     }),
   }))
   return {
-    primaryTabs,
-    browseSheetGroups,
+    groups,
     // External links are excluded; they never match a pathname.
-    browseSheetHrefs: browseSheetGroups.flatMap(g =>
-      g.items.filter(i => !i.external).map(i => i.href)
-    ),
+    hrefs: groups.flatMap(g => g.items.filter(i => !i.external).map(i => i.href)),
   }
-}
-
-// THE mobile-tab membership and order decision, per viewer, and nothing
-// else's (PrimaryNav names its own destinations). A signed-in viewer's
-// Library takes Radio's tab, which puts Radio at the head of the Browse
-// sheet's Discover group (Product Designs XakQQ0nYGqnt77PrHKO9IE, P1a boards
-// 2076:26 and 2077:22).
-const mobileNavByViewer: Record<MobileNavViewer, MobileNav> = {
-  'signed-out': composeMobileNav([homeItem, showsItem, radioItem]),
-  'signed-in': composeMobileNav([homeItem, showsItem, navDestination('/library')]),
-}
-
-/** The mobile bar's tabs and Browse sheet for this viewer. */
-export function mobileNavFor(viewer: MobileNavViewer): MobileNav {
-  return mobileNavByViewer[viewer]
 }
 
 /**

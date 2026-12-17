@@ -1,0 +1,296 @@
+import { describe, it, expect } from 'vitest'
+import {
+  NAV_VIEWERS, browseGroups, composeBrowseSheet, contributeItems, editorialItems,
+  navDestination, visibleNavItems,
+} from './navData'
+import {
+  BOTTOM_BAR_SLOT_COUNT, BROWSE_SHORTCUT_ID, SHORTCUT_PAGE_IDS, TOP_BAR_MAX_LINKS,
+  bottomBarHome, bottomBarHrefs, bottomBarSlot, isDefaultTopBar, resolveNavShortcuts,
+  shortcutDestination, topBarLink,
+} from './navShortcuts'
+import type { NavShortcuts, NavShortcutsDocument } from './navShortcuts'
+
+const bottomIds = (bars: NavShortcuts) => bars.bottomBar.map(slot => slot.id)
+const topIds = (bars: NavShortcuts) => bars.topBar.map(link => link.id)
+const topLabels = (bars: NavShortcuts) => bars.topBar.map(link => link.destination.label)
+
+const signedIn = (stored: unknown) =>
+  resolveNavShortcuts('signed-in', stored as NavShortcutsDocument)
+
+describe('the shortcut catalog', () => {
+  // The owner's rule is "everything in today's menus": a page added to a menu
+  // must be given an id here, and a page with an id must be in a menu.
+  it('names exactly the in-site pages of the menus and the bars', () => {
+    const menuHrefs = new Set(
+      [
+        navDestination('/'),
+        ...composeBrowseSheet('signed-in', new Set()).groups.flatMap(g => g.items),
+      ]
+        .filter(item => !item.external)
+        .map(item => item.href)
+    )
+    const catalogHrefs = new Set(SHORTCUT_PAGE_IDS.map(id => shortcutDestination(id)!.href))
+    expect(catalogHrefs).toEqual(menuHrefs)
+    expect(SHORTCUT_PAGE_IDS).toHaveLength(27)
+  })
+
+  it('gives every page one id, and Browse an id no page has', () => {
+    const hrefs = SHORTCUT_PAGE_IDS.map(id => shortcutDestination(id)!.href)
+    expect(new Set(hrefs).size).toBe(hrefs.length)
+    expect(SHORTCUT_PAGE_IDS).not.toContain(BROWSE_SHORTCUT_ID)
+    expect(shortcutDestination(BROWSE_SHORTCUT_ID)).toBeUndefined()
+  })
+
+  // The API rejects any other id, so one that broke the format could be
+  // picked and never saved.
+  it('uses only ids the API accepts', () => {
+    for (const id of [...SHORTCUT_PAGE_IDS, BROWSE_SHORTCUT_ID]) {
+      expect(id, id).toMatch(/^[a-z][a-z0-9_]*$/)
+      expect(new TextEncoder().encode(id).length, id).toBeLessThanOrEqual(40)
+    }
+  })
+
+  // A page only an admin can open would be a dead tab for everyone else.
+  it('holds no admin-only page', () => {
+    for (const id of SHORTCUT_PAGE_IDS) {
+      expect(shortcutDestination(id)!.adminOnly, id).toBeFalsy()
+    }
+  })
+
+  it('does not look an id up on the object prototype', () => {
+    expect(shortcutDestination('constructor')).toBeUndefined()
+    expect(shortcutDestination('toString')).toBeUndefined()
+  })
+
+  it('covers every menu table the catalog is checked against', () => {
+    // Guards the first test's source list: if a menu table stopped feeding the
+    // Browse sheet, that test would pass while the catalog fell behind it.
+    const sheetHrefs = composeBrowseSheet('signed-in', new Set()).hrefs
+    const menus = [...browseGroups.flatMap(g => g.items), ...contributeItems, ...editorialItems]
+    for (const item of menus.filter(i => !i.external)) {
+      expect(sheetHrefs).toContain(item.href)
+    }
+  })
+})
+
+describe('what a bar can hold', () => {
+  it('lets a bottom slot hold Browse and any page but Home', () => {
+    for (const id of SHORTCUT_PAGE_IDS) {
+      expect(bottomBarSlot(id) !== undefined, id).toBe(id !== 'home')
+    }
+    expect(bottomBarSlot(BROWSE_SHORTCUT_ID)).toEqual({ kind: 'browse', id: 'browse' })
+    expect(bottomBarSlot('no_such_page')).toBeUndefined()
+  })
+
+  it('lets the top bar hold any page, and not Browse', () => {
+    for (const id of SHORTCUT_PAGE_IDS) {
+      expect(topBarLink(id), id).toEqual({ id, destination: shortcutDestination(id) })
+    }
+    expect(topBarLink(BROWSE_SHORTCUT_ID)).toBeUndefined()
+    expect(topBarLink('no_such_page')).toBeUndefined()
+  })
+
+  // A bar as shown has to be savable as a list of ids, its defaults included,
+  // and nothing else maps a destination back to the id that names it.
+  it('gives every entry of a bar the id that names it', () => {
+    for (const viewer of NAV_VIEWERS) {
+      const { bottomBar, topBar } = resolveNavShortcuts(viewer, undefined)
+      for (const slot of bottomBar) expect(bottomBarSlot(slot.id), slot.id).toEqual(slot)
+      for (const link of topBar) expect(topBarLink(link.id), link.id).toEqual(link)
+    }
+    expect(topIds(signedIn({ version: 1, top_bar: ['tags', 'home'] }))).toEqual(['tags', 'home'])
+  })
+})
+
+describe('the default bars', () => {
+  it('are the bars every viewer had before shortcuts', () => {
+    expect(bottomIds(resolveNavShortcuts('signed-in', undefined))).toEqual([
+      'shows', 'library', 'browse',
+    ])
+    expect(bottomIds(resolveNavShortcuts('signed-out', undefined))).toEqual([
+      'shows', 'radio', 'browse',
+    ])
+    for (const viewer of NAV_VIEWERS) {
+      expect(topLabels(resolveNavShortcuts(viewer, undefined))).toEqual([
+        'Home', 'Shows', 'Radio', 'Artists', 'Graph', 'Atlas',
+      ])
+    }
+  })
+
+  // The Browse tab links nowhere: it opens a sheet.
+  it('count Home and the link tabs, not Browse, as the pages the bottom bar links to', () => {
+    expect([...bottomBarHrefs(resolveNavShortcuts('signed-in', undefined).bottomBar)]).toEqual([
+      '/', '/shows', '/library',
+    ])
+    expect([
+      ...bottomBarHrefs(signedIn({ version: 1, bottom_bar: ['atlas', 'radio', 'tags'] }).bottomBar),
+    ]).toEqual(['/', '/atlas', '/radio', '/tags'])
+  })
+
+  it('lead the bottom bar with Home, outside its three slots', () => {
+    expect(bottomBarHome).toEqual(navDestination('/'))
+    for (const viewer of NAV_VIEWERS) {
+      const slots = resolveNavShortcuts(viewer, undefined).bottomBar
+      expect(slots.some(slot => slot.kind === 'link' && slot.destination.href === '/')).toBe(false)
+    }
+  })
+
+  // A signed-out viewer never has a stored list, so the signed-out defaults
+  // are the only bars one sees: nothing on them may need an account.
+  it('hold nothing a signed-out viewer cannot open', () => {
+    const open = [
+      '/',
+      ...composeBrowseSheet('signed-out', new Set()).groups.flatMap(group =>
+        visibleNavItems(group.items, null).map(item => item.href)
+      ),
+    ]
+    const { bottomBar, topBar } = resolveNavShortcuts('signed-out', undefined)
+    const shown = [
+      ...bottomBar.flatMap(slot => (slot.kind === 'link' ? [slot.destination] : [])),
+      ...topBar.map(link => link.destination),
+    ]
+    expect(shown.length).toBeGreaterThan(0)
+    for (const destination of shown) expect(open, destination.label).toContain(destination.href)
+  })
+
+  it('fill the bottom bar and fit the top bar', () => {
+    for (const viewer of NAV_VIEWERS) {
+      const bars = resolveNavShortcuts(viewer, null)
+      expect(bars.bottomBar).toHaveLength(BOTTOM_BAR_SLOT_COUNT)
+      expect(bars.topBar.length).toBeLessThanOrEqual(TOP_BAR_MAX_LINKS)
+    }
+  })
+
+  // A stored document is an account's. A viewer who is not settled as signed
+  // in has none, whatever a stale cache entry holds.
+  it('are what a signed-out viewer gets whatever document is passed', () => {
+    const stored = { version: 1, bottom_bar: ['atlas', 'radio', 'tags'], top_bar: [] }
+    expect(resolveNavShortcuts('signed-out', stored)).toBe(
+      resolveNavShortcuts('signed-out', undefined)
+    )
+  })
+})
+
+describe('isDefaultTopBar', () => {
+  it('is true for every viewer with no stored top list', () => {
+    for (const viewer of NAV_VIEWERS) {
+      expect(isDefaultTopBar(resolveNavShortcuts(viewer, undefined).topBar)).toBe(true)
+    }
+    // A stored bottom list leaves the top bar the default one.
+    const bottomOnly = signedIn({ version: 1, bottom_bar: ['shows', 'atlas', 'radio'] })
+    expect(bottomIds(bottomOnly)).toEqual(['shows', 'atlas', 'radio'])
+    expect(isDefaultTopBar(bottomOnly.topBar)).toBe(true)
+  })
+
+  it('is true when the stored top list cannot be shown', () => {
+    expect(isDefaultTopBar(signedIn({ version: 1, top_bar: ['no_such_page'] }).topBar)).toBe(true)
+  })
+
+  // What the bar shows decides it, not where the list came from: a bar saved
+  // back unchanged is still the default bar.
+  it('is true for a stored list naming the default links in the default order', () => {
+    const defaultIds = topIds(resolveNavShortcuts('signed-in', undefined))
+    const sameLinks = signedIn({ version: 1, top_bar: defaultIds })
+    expect(sameLinks.topBar).not.toBe(resolveNavShortcuts('signed-in', undefined).topBar)
+    expect(isDefaultTopBar(sameLinks.topBar)).toBe(true)
+  })
+
+  it('is false for any other stored top list', () => {
+    const defaultIds = topIds(resolveNavShortcuts('signed-in', undefined))
+    const stored = (top_bar: string[]) => signedIn({ version: 1, top_bar }).topBar
+    const reordered = [...defaultIds].reverse()
+    expect(stored(reordered).map(link => link.id)).toEqual(reordered)
+    expect(isDefaultTopBar(stored(reordered))).toBe(false)
+    expect(isDefaultTopBar(stored(defaultIds.slice(0, -1)))).toBe(false)
+    expect(isDefaultTopBar(stored([...defaultIds.slice(0, -1), 'leaderboard']))).toBe(false)
+    expect(isDefaultTopBar(stored([]))).toBe(false)
+  })
+})
+
+describe('resolveNavShortcuts for a signed-in viewer', () => {
+  const defaults = resolveNavShortcuts('signed-in', undefined)
+
+  it('shows the stored bottom tabs in stored order', () => {
+    const bars = signedIn({ version: 1, bottom_bar: ['atlas', 'browse', 'shows'] })
+    expect(bottomIds(bars)).toEqual(['atlas', 'browse', 'shows'])
+    expect(bars.bottomBar[0]).toMatchObject({ kind: 'link', destination: { href: '/atlas' } })
+    expect(bars.bottomBar[1]).toEqual({ kind: 'browse', id: 'browse' })
+  })
+
+  it('lets Browse leave the bottom bar', () => {
+    const bars = signedIn({ version: 1, bottom_bar: ['shows', 'atlas', 'radio'] })
+    expect(bars.bottomBar.every(slot => slot.kind === 'link')).toBe(true)
+  })
+
+  it('shows the stored top links in stored order', () => {
+    const bars = signedIn({ version: 1, top_bar: ['atlas', 'show_submissions', 'home'] })
+    expect(topLabels(bars)).toEqual(['Atlas', 'Show Submissions', 'Home'])
+  })
+
+  it('reads an empty top list as a choice of no links, not as no choice', () => {
+    expect(signedIn({ version: 1, top_bar: [] }).topBar).toEqual([])
+  })
+
+  it('resolves each bar by itself', () => {
+    const onlyBottom = signedIn({ version: 1, bottom_bar: ['atlas', 'radio', 'browse'] })
+    expect(bottomIds(onlyBottom)).toEqual(['atlas', 'radio', 'browse'])
+    expect(onlyBottom.topBar).toBe(defaults.topBar)
+
+    const onlyTop = signedIn({ version: 1, top_bar: ['tags'] })
+    expect(topLabels(onlyTop)).toEqual(['Tags'])
+    expect(onlyTop.bottomBar).toBe(defaults.bottomBar)
+
+    // A bad list does not take the good one down with it.
+    const oneBad = signedIn({ version: 1, bottom_bar: ['atlas', 'radio'], top_bar: ['tags'] })
+    expect(oneBad.bottomBar).toBe(defaults.bottomBar)
+    expect(topLabels(oneBad)).toEqual(['Tags'])
+  })
+
+  it('reads null lists and a document naming neither bar as both defaults', () => {
+    expect(signedIn({ version: 1 })).toBe(defaults)
+    expect(signedIn({ version: 1, bottom_bar: null, top_bar: null })).toBe(defaults)
+    expect(signedIn(null)).toBe(defaults)
+  })
+
+  it.each([
+    ['an id this build does not know', ['shows', 'no_such_page', 'browse']],
+    ['a repeated id', ['shows', 'shows', 'browse']],
+    ['too few tabs', ['shows', 'browse']],
+    ['too many tabs', ['shows', 'radio', 'atlas', 'browse']],
+    ['no tabs', []],
+    ['a value that is not a string', ['shows', 7, 'browse']],
+    ['a value that is not a list', 'shows,radio,browse'],
+    ['an id that is a key of every object', ['shows', 'constructor', 'browse']],
+    // Home leads every bottom bar already.
+    ['Home, which the bar shows without being asked', ['home', 'shows', 'browse']],
+  ])('falls back to the default bottom bar for %s', (_case, bottom_bar) => {
+    expect(signedIn({ version: 1, bottom_bar }).bottomBar).toBe(defaults.bottomBar)
+  })
+
+  it.each([
+    ['an id this build does not know', ['home', 'no_such_page']],
+    ['a repeated id', ['home', 'home']],
+    ['more links than the bar holds', ['home', 'shows', 'radio', 'artists', 'graph', 'atlas', 'tags']],
+    ['Browse, which is a sheet and not a page', ['home', 'browse']],
+    ['a value that is not a list', { 0: 'home' }],
+  ])('falls back to the default top bar for %s', (_case, top_bar) => {
+    expect(signedIn({ version: 1, top_bar }).topBar).toBe(defaults.topBar)
+  })
+
+  it('does not read a document of another version', () => {
+    const lists = { bottom_bar: ['atlas', 'radio', 'browse'], top_bar: ['tags'] }
+    expect(signedIn({ version: 2, ...lists })).toBe(defaults)
+    expect(signedIn(lists)).toBe(defaults)
+    expect(signedIn('not a document')).toBe(defaults)
+  })
+
+  it('lets the top bar hold Home, which only the bottom bar fixes in place', () => {
+    expect(topLabels(signedIn({ version: 1, top_bar: ['shows', 'home'] }))).toEqual(['Shows', 'Home'])
+  })
+
+  it('accepts the most links the top bar holds', () => {
+    const top_bar = ['tags', 'charts', 'labels', 'venues', 'blog', 'dj_sets']
+    expect(top_bar).toHaveLength(TOP_BAR_MAX_LINKS)
+    expect(signedIn({ version: 1, top_bar }).topBar).toHaveLength(TOP_BAR_MAX_LINKS)
+  })
+})
