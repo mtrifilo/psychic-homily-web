@@ -1,0 +1,83 @@
+# A pull request's description must record the local test run behind it: the
+# commands under `## Test plan` and the line `Tested commit: <sha>`. The test
+# jobs in ci.yml report on a pull request without blocking its merge, so this
+# record is what a merge rests on. scripts/check_pr_test_record.sh has the
+# rule; this workflow only feeds it.
+#
+# Its own workflow, not a job in ci.yml, because a description edit must
+# re-run this check alone. An `edited` trigger on ci.yml would re-run all of
+# CI on every edit.
+#
+# Security: every pull-request-controlled string (the description, the
+# author) reaches the script through `env:` and is never interpolated into a
+# `run:` line. The token is read-only and is not persisted into the clone.
+# Nothing from the pull request runs except git reads of its history; the
+# check script itself is taken from the base branch, so a pull request cannot
+# weaken the rule it is checked against by editing the script. This file is
+# the one exception: a `pull_request` run uses the pull request's copy of it,
+# so a change here needs a reviewer's eye.
+name: PR Test Record
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+# Only the newest event for a pull request matters: an edit and a push close
+# together leave one run, on the current description and head.
+concurrency:
+  group: pr-test-record-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-test-record:
+    name: PR Test Record
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # Every commit and tree, since the rule walks ancestry and reads the base
+      # branch's current tip from origin/main, but no blobs up front: git
+      # fetches the few that re-creating each merge after the tested commit
+      # reads, on demand and anonymously, which works because the repository
+      # is public. The work tree holds only the check script.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: scripts/check_pr_test_record.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      # The base branch's copy when its tree lists one; the pull request's own
+      # copy only when it does not, which holds only for the pull request that
+      # adds the script. The listing reads trees, which the clone has, so a
+      # failed blob fetch cannot select the fallback: it fails the step.
+      - name: Take the check script from the base branch
+        # Full ref names: a tag named origin/main would otherwise win over the
+        # remote-tracking branch, since the checkout fetches tags.
+        env:
+          BASE_REF: refs/remotes/origin/${{ github.base_ref }}
+          SCRIPT: scripts/check_pr_test_record.sh
+        run: |
+          listing="$(git ls-tree "$BASE_REF" -- "$SCRIPT")"
+          if [ -n "$listing" ]; then
+            git show "$BASE_REF:$SCRIPT" >"$RUNNER_TEMP/check_pr_test_record.sh"
+            echo "Using $SCRIPT from $BASE_REF ($(git rev-parse --short "$BASE_REF"))."
+          elif [ -f "$SCRIPT" ]; then
+            cp "$SCRIPT" "$RUNNER_TEMP/check_pr_test_record.sh"
+            echo "::warning::$BASE_REF has no $SCRIPT yet, so this run uses the pull request's copy."
+          else
+            echo "::error::Neither $BASE_REF nor this pull request has $SCRIPT, so the record cannot be checked."
+            exit 1
+          fi
+
+      - name: Check the description's test record
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_REF: refs/remotes/origin/${{ github.base_ref }}
+        run: bash "$RUNNER_TEMP/check_pr_test_record.sh"
