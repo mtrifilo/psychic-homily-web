@@ -144,14 +144,16 @@ export function visibleNavItems<T extends NavLink>(
 }
 
 // Canonical entries for destinations no menu table carries. Which surfaces
-// list them is decided elsewhere: navShortcuts for the two bars, and
-// composeBrowseSheet below for the phone's Browse sheet.
+// list them is decided elsewhere: navShortcuts for the two bars, and below
+// composeBrowseSheet for the phone's Browse sheet and composeBrowseMenu for
+// the desktop Browse menu.
 const homeItem: NavDestination = { href: '/', label: 'Home', icon: Home }
 const showsItem: NavDestination = { href: '/shows', label: 'Shows', icon: Calendar }
 const radioItem: NavDestination = { href: '/radio', label: 'Radio', icon: Radio }
 
-// Graph/Atlas are desktop *primary* links with no home in the Browse/
-// Contribute menus; these are their canonical entries. One icon per
+// Graph/Atlas have no entry in the Browse/Contribute tables (the Browse
+// menu's Discover column lists them while the top bar does not show them);
+// these are their canonical entries. One icon per
 // destination: Orbit reads as a node graph, Map is literal for Atlas — this
 // retires both the side rail's old Graph/Atlas double-Orbit and the mobile
 // sheet's Compass.
@@ -392,9 +394,8 @@ export function sidebarAccountItems(
   return [...sidebarAccountStatic, profileNavItem(user), sidebarAdminItem]
 }
 
-// All destinations a single nav menu links to — used to light up its trigger as
-// active when the current route lives inside it.
-export const browseHrefs = browseGroups.flatMap(g => g.items.map(i => i.href))
+// Every in-app destination of the Contribute menu: the routes that light its
+// trigger. The Browse menu's own set depends on the top bar: composeBrowseMenu.
 export const contributeHrefs = [...contributeItems, ...editorialItems]
   .filter(i => !i.external)
   .map(i => i.href)
@@ -465,14 +466,57 @@ export interface BrowseSheet {
 }
 
 /**
- * Destinations no menu table carries, so on a phone only a bar tab or the
- * Browse sheet's Discover group can reach them. Home is not among them: it
- * leads every bottom bar. Library needs an account, so only a signed-in
- * viewer's sheet can list it.
+ * Shows, Radio, Graph and Atlas: the pages no Browse or Contribute table
+ * lists. Each Discover group lists whichever of them its bar is not showing:
+ * the phone's Browse sheet (composeBrowseSheet) and the desktop Browse menu
+ * (composeBrowseMenu). A page added to a menu table must leave this list, or
+ * the desktop menu would list it twice.
+ */
+const pagesWithoutMenuTable: ReadonlyArray<NavDestination> = [
+  showsItem, radioItem, graphItem, atlasItem,
+]
+
+/** The heading of the group that lists pages a bar is not showing. */
+const DISCOVER_GROUP_LABEL = 'Discover'
+
+/**
+ * What the phone Browse sheet's Discover group draws from: every page
+ * without a menu table, for both viewers. Home is not among them: it leads
+ * every bottom bar.
+ * Library needs an account, so only a signed-in viewer's sheet can list it.
  */
 const discoverDestinations: Record<NavViewer, ReadonlyArray<NavDestination>> = {
-  'signed-out': [showsItem, radioItem, graphItem, atlasItem],
+  'signed-out': pagesWithoutMenuTable,
   'signed-in': [showsItem, radioItem, navDestination('/library'), graphItem, atlasItem],
+}
+
+/** The desktop Browse menu a viewer's top bar leaves them. */
+export interface BrowseMenuContents {
+  /** The menu's columns, in menu order. */
+  groups: NavGroup[]
+  /** Every href of the menu: the routes the Browse trigger stands for. */
+  hrefs: string[]
+}
+
+/**
+ * The desktop Browse menu for a top bar that is showing links to
+ * `shownBarHrefs`: the Catalog, Curation and Scenes tables, led by a Discover
+ * column of whichever pages without a menu table the bar is not showing, in
+ * their own order. So each of those pages is on the bar or one click from
+ * it, whatever links a person chose and however many of them fit the window.
+ * There is no Discover column when the bar shows all of them, as the default
+ * links do.
+ *
+ * Library is not offered here as it is on the phone: the account menu beside
+ * the bar holds it at every width the bar exists.
+ */
+export function composeBrowseMenu(shownBarHrefs: ReadonlySet<string>): BrowseMenuContents {
+  const discover = pagesWithoutMenuTable.filter(page => !shownBarHrefs.has(page.href))
+  const groups =
+    discover.length > 0
+      ? [{ label: DISCOVER_GROUP_LABEL, items: discover }, ...browseGroups]
+      : browseGroups
+  return { groups, hrefs: groups.flatMap(group => group.items.map(item => item.href)) }
 }
 
 /**
@@ -495,7 +539,7 @@ export function composeBrowseSheet(
   const seen = new Set<string>()
   const groups = [
     {
-      label: 'Discover',
+      label: DISCOVER_GROUP_LABEL,
       items: discoverDestinations[viewer].filter(d => !barHrefs.has(d.href)),
     },
     ...browseGroups,
