@@ -36,6 +36,8 @@ func setupRadioRoutes(rc RouteContext) {
 	huma.Get(rc.API, "/radio/guide", radioHandler.GetRadioGuideHandler)
 	huma.Get(rc.API, "/radio/new-releases", radioHandler.GetRadioNewReleaseRadarHandler)
 	huma.Get(rc.API, "/radio/stats", radioHandler.GetRadioStatsHandler)
+	radioSearchHandler := catalogh.NewRadioSearchHandler(rc.SC.Radio)
+	huma.Get(rc.API, "/radio/search", radioSearchHandler.SearchRadioHandler)
 
 	// Admin radio station endpoints (PSY-423: rc.Admin enforces auth + IsAdmin)
 	huma.Post(rc.Admin, "/admin/radio-stations", radioHandler.AdminCreateRadioStationHandler)
