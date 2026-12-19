@@ -114,14 +114,36 @@ function TabPendingSpinner() {
   )
 }
 
+// On a phone under 390px wide a tab is narrower than some single words. A
+// name with a word this long is set tighter there, which is what lets most
+// of those words fit.
+const LONG_WORD_LETTERS = 10
+
+function hasLongWord(name: string): boolean {
+  return name.split(/\s+/).some(word => word.length >= LONG_WORD_LETTERS)
+}
+
 // A tab's name, on up to two centred lines: a name wider than its cell wraps
 // instead of running into its neighbours ("Show Submissions" does not fit the
 // 78px cell of a 390px phone). The 14px line plus a pixel of padding above
 // and below gives a one-line name the same 16px box `text-xs` would, and a
 // two-line name 30px, which with the 20px icon and the 4px gap fits the 56px
-// tab row. A single word wider than the cell (a narrower phone has narrower
-// cells) breaks wherever it must rather than overflow, and a name that still
+// tab row.
+//
+// From 390px the name sits in a two-line clamp box: a word wider than the
+// cell breaks wherever it must rather than overflow, and a name that still
 // needs a third line is cut at two.
+//
+// Under 390px a word is never split. The label is a plain block at most two
+// lines tall, and a word wider than the cell ends in an ellipsis on its own
+// line. It cannot stay a clamp box: WebKit crops a wide word in one with no
+// ellipsis. The 30px maximum counts the padding (border-box sizing); 28px
+// would crop the second line. A third line would be cropped with no
+// ellipsis, and no name a tab can hold needs one once its words are whole.
+//
+// The two sets of rules meet at 390px: `min-[390px]:` is 390px and wider,
+// `max-[390px]:` is anything narrower. Change both widths together, or the
+// widths between them get both sets or neither.
 //
 // No `hyphens-auto`: a browser with a hyphenation dictionary hyphenates the
 // last word that partly fits a line, not only a word wider than the cell, so
@@ -129,7 +151,14 @@ function TabPendingSpinner() {
 // widths where the name wraps cleanly between its words.
 export function TabLabel({ children }: { children: string }) {
   return (
-    <span className="line-clamp-2 max-w-full py-px text-center leading-[14px] wrap-anywhere">
+    <span
+      className={cn(
+        'max-w-full py-px text-center leading-[14px]',
+        'min-[390px]:line-clamp-2 min-[390px]:wrap-anywhere',
+        'max-[390px]:block max-[390px]:max-h-[30px] max-[390px]:overflow-hidden max-[390px]:text-ellipsis',
+        hasLongWord(children) && 'max-[390px]:tracking-[-0.04em]'
+      )}
+    >
       {children}
     </span>
   )
