@@ -86,8 +86,8 @@ func slotBoundaryDue(sched *catalogm.RadioSchedule, from, to time.Time) (bool, e
 // ShowsWithSlotBoundariesIn returns stationID → showIDs for every show whose
 // stored schedule has a slot boundary in (from, to] — the slot-fetch ticker's
 // work list. The population mirrors the incremental fetch loop's exactly
-// (active shows with an external id on active, automated stations), so a
-// scoped fetch is never attempted for a show the sweep itself wouldn't fetch.
+// (active, non-retired shows with an external id on active, automated stations),
+// so a scoped fetch is never attempted for a show the sweep itself wouldn't fetch.
 // A show whose stored schedule fails to parse is skipped with a warning —
 // one bad schedule must not starve the rest of the tick.
 func (s *RadioService) ShowsWithSlotBoundariesIn(from, to time.Time) (map[uint][]uint, error) {
@@ -98,6 +98,7 @@ func (s *RadioService) ShowsWithSlotBoundariesIn(from, to time.Time) (map[uint][
 	err := s.db.
 		Joins("JOIN radio_stations ON radio_stations.id = radio_shows.station_id").
 		Where("radio_shows.is_active = TRUE AND radio_shows.external_id IS NOT NULL AND radio_shows.external_id != ''").
+		Scopes(excludeRetiredShows).
 		Where("radio_shows.schedule IS NOT NULL").
 		Where("radio_stations.is_active = TRUE AND radio_stations.playlist_source IS NOT NULL AND radio_stations.playlist_source != '' AND radio_stations.playlist_source != ?", catalogm.PlaylistSourceManual).
 		Find(&shows).Error
@@ -133,8 +134,8 @@ func (s *RadioService) ShowsWithSlotBoundariesIn(from, to time.Time) (map[uint][
 // on-air show is re-fetched every tick and its playlist grows during the show — not
 // only at the boundary.
 //
-// The show population mirrors ShowsWithSlotBoundariesIn (active shows with an
-// external id on active, automated stations) EXCEPT the schedule IS NOT NULL filter,
+// The show population mirrors ShowsWithSlotBoundariesIn (active, non-retired shows
+// with an external id on active, automated stations) EXCEPT the schedule IS NOT NULL filter,
 // which this query deliberately does NOT share (PSY-1509 — the locked eligibility
 // decision). Eligibility keys on the EPISODE, not the show: a show is refreshed only
 // while it has a genuinely-live windowed episode row (starts_at <= now <= ends_at,
@@ -170,6 +171,7 @@ func (s *RadioService) ShowsWithLiveIncompleteEpisodes(now time.Time) (map[uint]
 		Joins("JOIN radio_shows ON radio_shows.id = radio_episodes.show_id").
 		Joins("JOIN radio_stations ON radio_stations.id = radio_shows.station_id").
 		Where("radio_shows.is_active = TRUE AND radio_shows.external_id IS NOT NULL AND radio_shows.external_id != ''").
+		Scopes(excludeRetiredShows).
 		Where("radio_stations.is_active = TRUE AND radio_stations.playlist_source IS NOT NULL AND radio_stations.playlist_source != '' AND radio_stations.playlist_source != ?", catalogm.PlaylistSourceManual).
 		Where("radio_episodes.starts_at IS NOT NULL AND radio_episodes.ends_at IS NOT NULL").
 		Where("radio_episodes.starts_at <= ? AND radio_episodes.ends_at >= ?", now, now).
