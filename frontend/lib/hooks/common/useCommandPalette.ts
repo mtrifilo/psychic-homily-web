@@ -4,11 +4,14 @@ import { useState, useEffect, useCallback } from 'react'
 
 const RECENT_SEARCHES_KEY = 'command-palette-recent-v2'
 /**
- * Where recents lived when each was a bare label. Read while
- * RECENT_SEARCHES_KEY has never been written, and never written: a tab still
- * running an older copy of this app reads and rewrites this key as a list of
- * strings, so it must not meet an entry of another shape here, and what it
- * writes must not replace entries it cannot hold.
+ * Where recents lived when each was a bare label. Read only until
+ * RECENT_SEARCHES_KEY is first written, by a save or a clear, and never given
+ * a value: a tab still running an older copy of this app reads and rewrites
+ * this key as a list of strings, so it must not meet an entry of another shape
+ * here, and what it writes must not replace entries it cannot hold. The cost
+ * is that what such a tab (or a rolled-back release) saves after that first
+ * write is never read. Clearing recents removes this key, so the names in it
+ * do not outlive the clear.
  */
 const LABEL_ONLY_RECENT_SEARCHES_KEY = 'command-palette-recent'
 const MAX_RECENT_SEARCHES = 5
@@ -20,8 +23,7 @@ const MAX_RECENT_SEARCHES = 5
  * the recent follows the page when it is renamed or moved. An entity carries
  * the site path of its page as `href`, because nothing else can name it. A
  * recent with no `href` that names no page is a name and nothing more: an
- * entity saved before paths were stored, or one of the palette's Explore
- * entries, which are saved by label.
+ * entity saved before paths were stored.
  */
 export interface RecentSearch {
   label: string
@@ -58,9 +60,10 @@ function isSitePath(href: string): boolean {
 
 /**
  * The recent one stored value holds, or none when it holds nothing usable. A
- * bare string is a label from LABEL_ONLY_RECENT_SEARCHES_KEY. An entry whose
- * path is present and is not a site path is dropped whole, not kept as a
- * label: its name would then be offered as something to open.
+ * bare string reads as a label under either key; it is the only shape
+ * LABEL_ONLY_RECENT_SEARCHES_KEY holds. An entry whose path is present and is
+ * not a site path is dropped whole, not kept as a label: its name would then
+ * be offered as something to open.
  */
 function recentFromStored(value: unknown): RecentSearch | undefined {
   if (typeof value === 'string') {
@@ -94,7 +97,9 @@ function readStoredRecents(): RecentSearch[] {
     return []
   }
   if (!Array.isArray(parsed)) return []
-  return parsed.flatMap(value => recentFromStored(value) ?? [])
+  return parsed
+    .flatMap(value => recentFromStored(value) ?? [])
+    .slice(0, MAX_RECENT_SEARCHES)
 }
 
 /**
@@ -168,9 +173,9 @@ export function useCommandPalette() {
   const clearRecentSearches = useCallback(() => {
     if (typeof window === 'undefined') return
     try {
-      localStorage.removeItem(RECENT_SEARCHES_KEY)
-      // Otherwise the next read falls back to it and the cleared recents
-      // come back.
+      // An empty list, not a missing key: a missing key reads as "never
+      // written" and falls back to the label-only key.
+      localStorage.setItem(RECENT_SEARCHES_KEY, '[]')
       localStorage.removeItem(LABEL_ONLY_RECENT_SEARCHES_KEY)
     } catch {
       // Ignore storage errors

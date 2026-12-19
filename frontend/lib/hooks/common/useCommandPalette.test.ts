@@ -198,6 +198,17 @@ describe('useCommandPalette', () => {
         ])
       })
 
+      it('are not read after a clear, even if an older tab writes more', () => {
+        localStorage.setItem(LABEL_ONLY_KEY, JSON.stringify(labelOnly))
+        const { result } = renderHook(() => useCommandPalette())
+        act(() => {
+          result.current.clearRecentSearches()
+        })
+        localStorage.setItem(LABEL_ONLY_KEY, JSON.stringify(['Venues']))
+
+        expect(result.current.getRecentSearches()).toEqual([])
+      })
+
       it('do not come back after the recents are cleared', () => {
         localStorage.setItem(LABEL_ONLY_KEY, JSON.stringify(labelOnly))
         const { result } = renderHook(() => useCommandPalette())
@@ -208,7 +219,7 @@ describe('useCommandPalette', () => {
         })
 
         expect(result.current.getRecentSearches()).toEqual([])
-        expect(localStorage.getItem(RECENTS_KEY)).toBeNull()
+        expect(storedRecents()).toEqual([])
         expect(localStorage.getItem(LABEL_ONLY_KEY)).toBeNull()
       })
 
@@ -311,6 +322,16 @@ describe('useCommandPalette', () => {
         expect(result.current.getRecentSearches()).toEqual([])
       }
     )
+
+    it('reads no more than 5 recents from a longer stored list', () => {
+      const labels = ['A', 'B', 'C', 'D', 'E', 'F', 'G']
+      localStorage.setItem(RECENTS_KEY, JSON.stringify(labels.map(label => ({ label }))))
+      const { result } = renderHook(() => useCommandPalette())
+
+      expect(result.current.getRecentSearches()).toEqual(
+        labels.slice(0, 5).map(label => ({ label }))
+      )
+    })
 
     it('should limit to 5 recent searches', () => {
       const { result } = renderHook(() => useCommandPalette())
