@@ -1,0 +1,257 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import type { NavShortcutsDocument } from '@/components/layout/nav/navShortcuts'
+import { BottomBarCard } from './BottomBarCard'
+import { answerAsServer, cachedShortcuts, renderEditor, savedRequests } from '@/test/navShortcutsEditor'
+
+const apiRequest = vi.fn()
+vi.mock('@/lib/api', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  apiRequest: (...args: unknown[]) => apiRequest(...args),
+}))
+vi.mock('@/features/auth/hooks/useAuth', async () => ({
+  useProfile: (await import('@/test/navShortcutsEditor')).useCachedProfile,
+}))
+vi.mock('@/lib/context/AuthContext', async () => ({
+  useAuthContext: (await import('@/test/navShortcutsEditor')).useEditorViewer,
+}))
+
+const FAILURE = 'Could not save your change. The bar is back to how it was.'
+const TOP_LIST = ['home', 'atlas']
+
+/** The names of the three tabs a person chooses, in bar order. */
+function chosenTabs(): string[] {
+  return screen
+    .getAllByRole('button', { name: /^Change / })
+    .map(button => button.getAttribute('aria-label')!.replace('Change ', ''))
+}
+
+const button = (name: string) => screen.getByRole('button', { name })
+
+/** Open the list of pages for one tab. */
+async function openListFor(user: ReturnType<typeof userEvent.setup>, tab: string) {
+  await user.click(button(`Change ${tab}`))
+  return screen.findByRole('dialog', { name: 'Choose a tab' })
+}
+
+/** A row of the open list, by the page it names. */
+function row(list: HTMLElement, page: string) {
+  return within(list).getByRole('button', { name: new RegExp(`^${page}\\b`) })
+}
+
+beforeEach(() => {
+  apiRequest.mockReset()
+  apiRequest.mockImplementation(answerAsServer)
+})
+
+describe('BottomBarCard', () => {
+  it('draws the bar: Home and Account fixed, the three tabs between them as buttons', () => {
+    renderEditor(<BottomBarCard />, null)
+
+    const bar = screen.getByRole('group', { name: 'Bottom bar' })
+    expect(within(bar).getByText('Home, always first')).toBeInTheDocument()
+    expect(within(bar).getByText('Account, always last')).toBeInTheDocument()
+    expect(chosenTabs()).toEqual(['Shows', 'Library', 'Browse'])
+    // Home and Account are not controls: nothing changes, moves or removes them.
+    expect(within(bar).queryByRole('button', { name: /Home|Account/ })).toBeNull()
+  })
+
+  it('shows the tabs the account stores', () => {
+    renderEditor(<BottomBarCard />, { version: 1, bottom_bar: ['atlas', 'browse', 'radio'] })
+    expect(chosenTabs()).toEqual(['Atlas', 'Browse', 'Radio'])
+  })
+
+  it('disables the arrows at the ends of the bar rather than removing them', () => {
+    renderEditor(<BottomBarCard />, null)
+
+    expect(button('Move Shows left')).toBeDisabled()
+    expect(button('Move Shows right')).toBeEnabled()
+    expect(button('Move Library left')).toBeEnabled()
+    expect(button('Move Browse right')).toBeDisabled()
+  })
+
+  it('moves a tab, saves the new order, and says where the tab went', async () => {
+    const user = userEvent.setup()
+    renderEditor(<BottomBarCard />, null)
+
+    await user.click(button('Move Shows right'))
+
+    await waitFor(() => expect(chosenTabs()).toEqual(['Library', 'Shows', 'Browse']))
+    expect(savedRequests(apiRequest)).toEqual([
+      { method: 'PUT', document: { version: 1, bottom_bar: ['library', 'shows', 'browse'] } },
+    ])
+    expect(screen.getByText('Shows moved right, now 2 of 3.')).toBeInTheDocument()
+    // The same arrow of the same tab, so a second press moves it again.
+    expect(button('Move Shows right')).toHaveFocus()
+    expect(await screen.findByText('Saved')).toBeInTheDocument()
+  })
+
+  it('gives focus to the other arrow when a tab reaches the end of the bar', async () => {
+    const user = userEvent.setup()
+    renderEditor(<BottomBarCard />, null)
+
+    await user.click(button('Move Library right'))
+
+    await waitFor(() => expect(chosenTabs()).toEqual(['Shows', 'Browse', 'Library']))
+    expect(button('Move Library right')).toBeDisabled()
+    expect(button('Move Library left')).toHaveFocus()
+  })
+
+  it('changes a tab to a page that is not on the bar', async () => {
+    const user = userEvent.setup()
+    renderEditor(<BottomBarCard />, null)
+
+    const list = await openListFor(user, 'Library')
+    await user.click(row(list, 'Atlas'))
+
+    await waitFor(() => expect(chosenTabs()).toEqual(['Shows', 'Atlas', 'Browse']))
+    expect(savedRequests(apiRequest)).toEqual([
+      { method: 'PUT', document: { version: 1, bottom_bar: ['shows', 'atlas', 'browse'] } },
+    ])
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    // Focus comes back to the tab that changed, under its new name.
+    await waitFor(() => expect(button('Change Atlas')).toHaveFocus())
+    expect(await screen.findByText('Saved')).toBeInTheDocument()
+  })
+
+  it('swaps the two tabs when the page picked is already on the bar', async () => {
+    const user = userEvent.setup()
+    renderEditor(<BottomBarCard />, null)
+
+    const list = await openListFor(user, 'Shows')
+    expect(within(list).getByText('Picking one that is already on your bar swaps the two.')).toBeInTheDocument()
+    await user.click(row(list, 'Browse'))
+
+    await waitFor(() => expect(chosenTabs()).toEqual(['Browse', 'Library', 'Shows']))
+    expect(savedRequests(apiRequest)).toEqual([
+      { method: 'PUT', document: { version: 1, bottom_bar: ['browse', 'library', 'shows'] } },
+    ])
+  })
+
+  it('marks the tab being changed and tags the pages already on the bar', async () => {
+    const user = userEvent.setup()
+    renderEditor(<BottomBarCard />, null)
+
+    const list = await openListFor(user, 'Library')
+
+    expect(row(list, 'Library')).toHaveAttribute('aria-current', 'true')
+    expect(row(list, 'Library')).not.toHaveTextContent('On your bar')
+    expect(row(list, 'Shows')).toHaveTextContent('On your bar')
+    expect(row(list, 'Shows')).not.toHaveAttribute('aria-current')
+    expect(row(list, 'Atlas')).not.toHaveTextContent('On your bar')
+    // Browse leads the list, named for what it holds.
+    expect(row(list, 'Browse')).toHaveTextContent('All pages')
+    expect(row(list, 'Browse')).toHaveTextContent('On your bar')
+    // A row is spoken as its parts, apart: read from its content they run
+    // together ("ShowsOn your bar").
+    expect(row(list, 'Library')).toHaveAccessibleName('Library')
+    expect(row(list, 'Shows')).toHaveAccessibleName('Shows, On your bar')
+    expect(row(list, 'Browse')).toHaveAccessibleName('Browse, All pages, On your bar')
+    // Home leads every bar already, so it is not a choice.
+    expect(within(list).queryByRole('button', { name: /^Home\b/ })).toBeNull()
+  })
+
+  it('saves nothing when the page picked is the one the tab already shows', async () => {
+    const user = userEvent.setup()
+    renderEditor(<BottomBarCard />, null)
+
+    const list = await openListFor(user, 'Shows')
+    await user.click(row(list, 'Shows'))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(apiRequest).not.toHaveBeenCalled()
+    expect(chosenTabs()).toEqual(['Shows', 'Library', 'Browse'])
+  })
+
+  it('says where Browse stays, only in the list for the Browse tab', async () => {
+    const user = userEvent.setup()
+    renderEditor(<BottomBarCard />, null)
+    const line = 'Browse stays one tap away in your Account tab.'
+
+    const forBrowse = await openListFor(user, 'Browse')
+    expect(within(forBrowse).getByText(line)).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    const forShows = await openListFor(user, 'Shows')
+    expect(within(forShows).queryByText(line)).toBeNull()
+  })
+
+  it('keeps the top bar list the account stores in what it saves', async () => {
+    const user = userEvent.setup()
+    renderEditor(<BottomBarCard />, { version: 1, top_bar: TOP_LIST })
+
+    await user.click(button('Move Shows right'))
+
+    await waitFor(() => expect(apiRequest).toHaveBeenCalledTimes(1))
+    expect(savedRequests(apiRequest)[0]).toEqual({
+      method: 'PUT',
+      document: { version: 1, bottom_bar: ['library', 'shows', 'browse'], top_bar: TOP_LIST },
+    })
+  })
+
+  describe('Reset to default', () => {
+    it('is disabled while the account stores no bottom bar list', () => {
+      renderEditor(<BottomBarCard />, { version: 1, top_bar: TOP_LIST })
+      expect(button('Reset to default')).toBeDisabled()
+    })
+
+    it('drops the bottom bar list and keeps the top bar list', async () => {
+      const user = userEvent.setup()
+      const stored: NavShortcutsDocument = {
+        version: 1,
+        bottom_bar: ['atlas', 'browse', 'radio'],
+        top_bar: TOP_LIST,
+      }
+      renderEditor(<BottomBarCard />, stored)
+
+      await user.click(button('Reset to default'))
+
+      await waitFor(() => expect(chosenTabs()).toEqual(['Shows', 'Library', 'Browse']))
+      expect(savedRequests(apiRequest)).toEqual([
+        { method: 'PUT', document: { version: 1, top_bar: TOP_LIST } },
+      ])
+      // Reset has nothing left to reset, so focus moves on to the bar.
+      await waitFor(() => expect(button('Reset to default')).toBeDisabled())
+      expect(button('Change Shows')).toHaveFocus()
+    })
+
+    it('deletes the stored document when the bottom bar list was all it held', async () => {
+      const user = userEvent.setup()
+      const { client } = renderEditor(<BottomBarCard />, {
+        version: 1,
+        bottom_bar: ['atlas', 'browse', 'radio'],
+      })
+
+      await user.click(button('Reset to default'))
+
+      await waitFor(() => expect(chosenTabs()).toEqual(['Shows', 'Library', 'Browse']))
+      expect(savedRequests(apiRequest)).toEqual([{ method: 'DELETE', document: undefined }])
+      expect(cachedShortcuts(client)).toBeNull()
+    })
+  })
+
+  it('puts the bar back and says so when a save fails', async () => {
+    const user = userEvent.setup()
+    apiRequest.mockRejectedValueOnce(new Error('offline'))
+    renderEditor(<BottomBarCard />, null)
+
+    await user.click(button('Move Shows right'))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(FAILURE)
+    expect(chosenTabs()).toEqual(['Shows', 'Library', 'Browse'])
+    expect(screen.queryByText('Saved')).toBeNull()
+
+    // The next save that works clears the failure.
+    await user.click(button('Move Shows right'))
+    expect(await screen.findByText('Saved')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('changes nothing until the profile has been read', () => {
+    renderEditor(<BottomBarCard />, undefined)
+
+    for (const control of screen.getAllByRole('button')) expect(control).toBeDisabled()
+  })
+})

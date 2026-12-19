@@ -228,6 +228,67 @@ const DEFAULT_NAV_SHORTCUTS: Readonly<Record<NavViewer, NavShortcuts>> = {
   },
 }
 
+/** One of the two lists an account stores: the phone's bottom bar tabs, or the desktop top bar's links. */
+export type NavShortcutsBar = 'bottom_bar' | 'top_bar'
+
+const BAR_EDITOR_ANCHOR: Readonly<Record<NavShortcutsBar, string>> = {
+  bottom_bar: 'bottom-bar',
+  top_bar: 'top-bar',
+}
+
+/**
+ * The fragment of the Appearance settings page that holds a bar's editor. The
+ * editor's card carries it as its id.
+ */
+export function barEditorAnchor(bar: NavShortcutsBar): string {
+  return BAR_EDITOR_ANCHOR[bar]
+}
+
+/** Where a person changes a bar: its editor on the Appearance settings page. */
+export function barEditorHref(bar: NavShortcutsBar): string {
+  return `/settings/appearance#${BAR_EDITOR_ANCHOR[bar]}`
+}
+
+/**
+ * The list an account stores for one bar, or undefined when it stores none.
+ * A document of another version stores nothing this build reads, and a list
+ * that is not distinct ids is no list: the server would refuse it back.
+ */
+export function storedBarIds(
+  stored: NavShortcutsDocument | null | undefined,
+  bar: NavShortcutsBar
+): readonly string[] | undefined {
+  if (stored == null || typeof stored !== 'object') return undefined
+  if (stored.version !== NAV_SHORTCUTS_VERSION) return undefined
+  return distinctIds(stored[bar])
+}
+
+/**
+ * The document to store once one bar's list is `ids`, or null when that
+ * leaves the account no list at all: the stored document is then deleted.
+ * `ids` of null takes the bar back to its default by dropping its list, not
+ * by storing a copy of the default, so a later change of the defaults still
+ * reaches the person.
+ *
+ * The other bar's list is carried over exactly as stored, whether or not this
+ * build can show it: a write replaces the whole document, and a page this
+ * build does not know may be one a newer build stored.
+ */
+export function navShortcutsWithBar(
+  stored: NavShortcutsDocument | null | undefined,
+  bar: NavShortcutsBar,
+  ids: readonly string[] | null
+): NavShortcutsDocument | null {
+  const other: NavShortcutsBar = bar === 'bottom_bar' ? 'top_bar' : 'bottom_bar'
+  const otherIds = storedBarIds(stored, other)
+  if (!ids && !otherIds) return null
+  return {
+    version: NAV_SHORTCUTS_VERSION,
+    ...(ids && { [bar]: [...ids] }),
+    ...(otherIds && { [other]: [...otherIds] }),
+  }
+}
+
 /**
  * The bars for a viewer and the document their account stores, if any.
  *

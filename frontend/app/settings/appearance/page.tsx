@@ -3,10 +3,12 @@
 /**
  * /settings/appearance: user-facing appearance preferences.
  *
- * Hosts the navigation-style switch: top bar (default) or left sidebar.
+ * Hosts the navigation-style switch (top bar, the default, or left sidebar)
+ * and the editors of a person's own bars: the bottom bar's below `xl`, the
+ * top bar's from `xl`, each shown where its bar is on screen.
  *
  * This page is auth-gated, so only authenticated users reach it. How a change
- * propagates for them:
+ * of navigation style propagates for them:
  *   1. The switch flips at once from a local optimistic override, with no wait
  *      on the network. The layout itself does not move yet.
  *   2. The choice is PATCHed to the account (`nav_mode`), which is what
@@ -36,6 +38,8 @@ import { InlineErrorBanner } from '@/components/shared'
 import { parseNavMode, setNavMode, type NavMode } from '@/lib/nav-mode'
 import { replayOnHydrate } from '@/lib/hydration/clickReplay'
 import { useAutoDismissBanner } from '@/lib/hooks/common'
+import { BottomBarCard } from '@/features/settings/nav-shortcuts/BottomBarCard'
+import { TopBarCard } from '@/features/settings/nav-shortcuts/TopBarCard'
 
 // How long the "saved ✓" confirmation stays up after a nav-mode save.
 const SAVED_DISMISS_MS = 3000
@@ -117,47 +121,54 @@ export default function AppearanceSettingsPage() {
         </p>
       </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">Navigation style</CardTitle>
-          <CardDescription>
-            Choose where the primary navigation lives. Your choice is saved to
-            your account and follows you across devices. The side navigation
-            shows on screens 1280px and wider. Smaller screens keep the bottom
-            bar.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex items-center justify-between gap-4">
-            <div className="space-y-0.5">
-              <Label htmlFor="nav-mode-switch">Side navigation</Label>
-              <p className="text-sm text-muted-foreground">
-                Use a left sidebar for navigation instead of the top bar.
-              </p>
+      {/* A gap, not margins between siblings: each bar editor is hidden at
+          the widths its bar is not shown at, and a hidden card must leave
+          no space behind. */}
+      <div className="flex flex-col gap-6">
+        <BottomBarCard />
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-lg">Navigation style</CardTitle>
+            <CardDescription>
+              Choose where the primary navigation lives. Your choice is saved to
+              your account and follows you across devices. The side navigation
+              shows on screens 1280px and wider. Smaller screens keep the bottom
+              bar.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="flex items-center justify-between gap-4">
+              <div className="space-y-0.5">
+                <Label htmlFor="nav-mode-switch">Side navigation</Label>
+                <p className="text-sm text-muted-foreground">
+                  Use a left sidebar for navigation instead of the top bar.
+                </p>
+              </div>
+              <Switch
+                {...replayOnHydrate}
+                id="nav-mode-switch"
+                checked={mode === 'side'}
+                onCheckedChange={handleChange}
+                disabled={updateProfile.isPending}
+                aria-label="Use side navigation"
+              />
             </div>
-            <Switch
-              {...replayOnHydrate}
-              id="nav-mode-switch"
-              checked={mode === 'side'}
-              onCheckedChange={handleChange}
-              disabled={updateProfile.isPending}
-              aria-label="Use side navigation"
-            />
-          </div>
 
-          {error && <InlineErrorBanner>{error}</InlineErrorBanner>}
+            {error && <InlineErrorBanner>{error}</InlineErrorBanner>}
 
-          {saved && !error && (
-            <p
-              role="status"
-              className="flex items-center gap-1 text-sm text-green-600 dark:text-green-400"
-            >
-              <Check className="h-4 w-4" aria-hidden="true" />
-              Saved
-            </p>
-          )}
-        </CardContent>
-      </Card>
+            {saved && !error && (
+              <p
+                role="status"
+                className="flex items-center gap-1 text-sm text-green-600 dark:text-green-400"
+              >
+                <Check className="h-4 w-4" aria-hidden="true" />
+                Saved
+              </p>
+            )}
+          </CardContent>
+        </Card>
+        <TopBarCard sideNavigation={mode === 'side'} />
+      </div>
     </div>
   )
 }

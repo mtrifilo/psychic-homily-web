@@ -36,6 +36,13 @@ vi.mock('@/features/auth', () => ({
   }),
 }))
 
+// The bar editors read the profile. None has been read here, so they draw
+// the default bars and save nothing. A stub and not a query: a query leaves
+// its cache timer behind on unmount, which the timer test below counts.
+vi.mock('@/features/auth/hooks/useAuth', () => ({
+  useProfile: () => ({ data: undefined }),
+}))
+
 describe('AppearanceSettingsPage', () => {
   beforeEach(() => {
     mockRedirect.mockClear()
@@ -134,6 +141,25 @@ describe('AppearanceSettingsPage', () => {
     await waitFor(() =>
       expect(document.documentElement.getAttribute(NAV_MODE_ATTRIBUTE)).toBe('side')
     )
+  })
+
+  it('holds the editor of each bar, on either side of the navigation style', () => {
+    renderWithProviders(<AppearanceSettingsPage />)
+    const titles = screen
+      .getAllByText(/^(Bottom bar|Navigation style|Top bar)$/)
+      .map(title => title.textContent)
+    expect(titles).toEqual(['Bottom bar', 'Navigation style', 'Top bar'])
+  })
+
+  it('tells the top bar editor when the side navigation is on', async () => {
+    const line = 'Side navigation is on, so these links are hidden for now.'
+    const user = userEvent.setup()
+    renderWithProviders(<AppearanceSettingsPage />)
+    expect(screen.queryByText(line)).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('switch'))
+
+    expect(screen.getByText(line)).toBeInTheDocument()
   })
 
   it('says where the side navigation shows', () => {

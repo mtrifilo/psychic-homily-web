@@ -6,7 +6,7 @@ import { useLinkStatus } from 'next/link'
 import { usePathname } from 'next/navigation'
 import { AUTH_LINK_REL, AUTH_PATH, buildAuthHref } from '@/lib/auth-href'
 import {
-  ChevronRight, ExternalLink, LayoutGrid, LogIn, LogOut, Moon, Sun, User,
+  ChevronRight, ExternalLink, LogIn, LogOut, Moon, Pencil, Sun, User,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -25,12 +25,12 @@ import { useUnreadNotificationCount } from '@/features/notifications/hooks'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import { useCookieConsent } from '@/lib/context/CookieConsentContext'
 import {
-  NOTIFICATIONS_HREF, PROFILE_CLAIM_HREF, accountNavItems, activeNavHref,
-  composeBrowseSheet, isNavActive, legalSheetRows, sheetLinkClassName,
+  BROWSE_LABEL, BrowseIcon, NOTIFICATIONS_HREF, PROFILE_CLAIM_HREF, accountNavItems,
+  activeNavHref, composeBrowseSheet, isNavActive, legalSheetRows, sheetLinkClassName,
   navGroupLabelClassName, visibleNavItems,
 } from './navData'
 import type { BrowseSheet, NavDestination, NavGroup, NavLink } from './navData'
-import { bottomBarHome, bottomBarHrefs } from './navShortcuts'
+import { barEditorHref, bottomBarHome, bottomBarHrefs } from './navShortcuts'
 import { useNavShortcuts } from './useNavShortcuts'
 
 // The persistent mobile bottom tab bar (PSY-1020, Figma Navigation 540:8 —
@@ -118,7 +118,7 @@ function TabPendingSpinner() {
 // last word that partly fits a line, not only a word wider than the cell, so
 // it would turn "Show / Submissions" into "Show Sub- / missions" on the
 // widths where the name wraps cleanly between its words.
-function TabLabel({ children }: { children: string }) {
+export function TabLabel({ children }: { children: string }) {
   return (
     <span className="line-clamp-2 max-w-full py-px text-center leading-[14px] wrap-anywhere">
       {children}
@@ -318,12 +318,13 @@ function SheetTab({
   )
 }
 
-// Browse is one thing under one name and icon wherever it is reached from:
-// its tab on the bar, or its row in the Account sheet.
-const BROWSE_LABEL = 'Browse'
-const BrowseIcon = LayoutGrid
 const BROWSE_SHEET_DESCRIPTION =
   'All destinations: catalog, curation, scenes, contribute, and editorial links.'
+
+// The rows under the sheet's last divider: things the sheet does, not places
+// it lists.
+const sheetUtilityRowClassName =
+  'flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm font-medium text-foreground/70 transition-colors hover:bg-accent/50 hover:text-accent-foreground'
 
 function BrowseSheetBody({
   groups,
@@ -365,14 +366,25 @@ function BrowseSheetBody({
       {/* Icon tracks the ACTION like the label does (Sun + "Light mode" in
           dark), not the current state — an icon meaning "you are in dark"
           beside a label meaning "switch to light" reads as two controls. */}
-      <button
-        onClick={toggleTheme}
-        className="flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm font-medium text-foreground/70 transition-colors hover:bg-accent/50 hover:text-accent-foreground"
-      >
+      <button onClick={toggleTheme} className={sheetUtilityRowClassName}>
         <Sun className="hidden size-4 dark:block" aria-hidden />
         <Moon className="size-4 dark:hidden" aria-hidden />
         {themeLabel}
       </button>
+      {/* Only an account has tabs of its own to choose. No prefetch: the
+          sheet is opened to go somewhere else far more often than here. */}
+      {user && (
+        <SheetClose asChild>
+          <ChromeLink
+            href={barEditorHref('bottom_bar')}
+            prefetch={false}
+            className={sheetUtilityRowClassName}
+          >
+            <Pencil className="size-4" aria-hidden />
+            Customize bottom bar
+          </ChromeLink>
+        </SheetClose>
+      )}
     </>
   )
 }

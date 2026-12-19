@@ -11,10 +11,12 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ prefetch: () => {} }),
 }))
 
-// Anonymous viewer by default — BrowseMenu gates any authOnly/adminOnly
-// entries through visibleNavItems (none exist in browseGroups today).
+// Anonymous viewer by default. BrowseMenu gates any authOnly/adminOnly
+// entries through visibleNavItems (none exist in browseGroups today), and
+// its last row on there being an account.
+let mockUser: { email: string } | null = null
 vi.mock('@/lib/context/AuthContext', () => ({
-  useAuthContext: () => ({ isAuthenticated: false, user: null }),
+  useAuthContext: () => ({ isAuthenticated: mockUser !== null, user: mockUser }),
 }))
 
 // What the default top bar shows, read from the defaults themselves: all
@@ -34,6 +36,38 @@ describe('BrowseMenu', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockPathname = '/'
+    mockUser = null
+  })
+
+  // Product Designs XakQQ0nYGqnt77PrHKO9IE, board 2421:7718.
+  describe('the row that opens the top bar editor', () => {
+    it('ends a signed-in viewer\'s menu, under the columns', async () => {
+      mockUser = { email: 'viewer@example.test' }
+      const user = userEvent.setup()
+      render(<BrowseMenu shownBarHrefs={DEFAULT_BAR} />)
+      await user.click(browseTrigger())
+      await screen.findByRole('menuitem', { name: 'Artists' })
+
+      const rows = screen.getAllByRole('menuitem')
+      const last = rows[rows.length - 1]
+      expect(last).toHaveAccessibleName('Customize top bar')
+      expect(last).toHaveAttribute('href', '/settings/appearance#top-bar')
+      // Not a page of any column: the columns are what they were.
+      expect(last.closest('[role="group"]')).toBeNull()
+      expect(screen.getAllByRole('group').map(group => group.firstElementChild?.textContent)).toEqual([
+        'Catalog', 'Curation', 'Scenes',
+      ])
+    })
+
+    it('is not offered to a visitor, who has no links of their own to choose', async () => {
+      const user = userEvent.setup()
+      render(<BrowseMenu shownBarHrefs={DEFAULT_BAR} />)
+      await user.click(browseTrigger())
+      await screen.findByRole('menuitem', { name: 'Artists' })
+
+      expect(screen.queryByRole('menuitem', { name: 'Customize top bar' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('separator')).not.toBeInTheDocument()
+    })
   })
 
   it('opens on click and renders the three scent-rich column headers', async () => {

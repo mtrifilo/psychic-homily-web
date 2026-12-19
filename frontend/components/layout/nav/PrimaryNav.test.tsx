@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { PrimaryNav } from './PrimaryNav'
 import { PRIMARY_NAV_DISPLAY, displayUtilities } from '@/test/layoutContracts'
 import { PROFILE_VIEWER_ID, setStoredNavShortcuts } from '@/test/mocks/authProfile'
+import { useTopBarLinksClipped } from './topBarFit'
 
 let mockPathname = '/'
 vi.mock('next/navigation', () => ({
@@ -385,6 +386,48 @@ describe('PrimaryNav', () => {
       } finally {
         offsetTop.mockRestore()
       }
+    })
+
+    // The top bar's editor, elsewhere on the page, says so while links are
+    // clipped. The bar is the one that knows.
+    describe('what it tells the top bar editor', () => {
+      function Reader() {
+        return <output>{useTopBarLinksClipped() ? 'clipped' : 'all fit'}</output>
+      }
+
+      it('says nothing is clipped while every link fits', () => {
+        render(
+          <>
+            <PrimaryNav />
+            <Reader />
+          </>
+        )
+        expect(screen.getByRole('status')).toHaveTextContent('all fit')
+      })
+
+      it('says links are clipped while some are, and stops once the bar has left the page', () => {
+        mockAuth.mockReturnValue(signedIn)
+        setStoredNavShortcuts({ version: 1, top_bar: ['home', 'shows', 'show_submissions'] })
+        const offsetTop = vi
+          .spyOn(HTMLElement.prototype, 'offsetTop', 'get')
+          .mockImplementation(function (this: HTMLElement) {
+            return this.textContent === 'Show Submissions' ? 40 : 0
+          })
+        try {
+          const { rerender } = render(
+            <>
+              <PrimaryNav />
+              <Reader />
+            </>
+          )
+          expect(screen.getByRole('status')).toHaveTextContent('clipped')
+
+          rerender(<Reader />)
+          expect(screen.getByRole('status')).toHaveTextContent('all fit')
+        } finally {
+          offsetTop.mockRestore()
+        }
+      })
     })
   })
 })
