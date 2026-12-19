@@ -12,6 +12,7 @@ vi.mock('@sentry/nextjs', () => ({
 
 import { FIRST_SCREEN_REVALIDATE_SECONDS, fetchListPayload } from './fetchListPayload'
 import { resetServerFetchReportThrottleForTests } from '@/lib/ssr/reportServerFetchFailure'
+import { fetchFailed } from '@/test/fetchFailed'
 
 // Each test starts with every route's report window open.
 beforeEach(() => {
@@ -240,10 +241,7 @@ describe('fetchListPayload', () => {
   })
 
   describe('a read that dies on a stale keep-alive connection', () => {
-    const connectionReset = () =>
-      new TypeError('fetch failed', {
-        cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }),
-      })
+    const connectionReset = () => fetchFailed('ECONNRESET')
 
     it('is sent again once, and the second answer is the payload, with nothing reported', async () => {
       const body = { venues: [{ slug: 'the-rebel-lounge' }], total: 1 }

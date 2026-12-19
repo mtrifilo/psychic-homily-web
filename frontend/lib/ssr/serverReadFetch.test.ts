@@ -1,13 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
+import { fetchFailed } from '@/test/fetchFailed'
 import { serverReadFetch } from './serverReadFetch'
 
 const URL_ = 'https://api.example.test/artists/the-rebel-lounge'
-
-/** The shape Node's fetch (undici) throws for a socket-level failure. */
-function fetchFailed(code: string): TypeError {
-  const cause = Object.assign(new Error(`read ${code}`), { code })
-  return new TypeError('fetch failed', { cause })
-}
 
 const ok = () => new Response('{}', { status: 200 })
 
@@ -113,12 +108,10 @@ describe('serverReadFetch', () => {
     await serverReadFetch(URL_, init, fetchImpl)
 
     expect(fetchImpl.mock.calls[0][1]).toBe(init)
-    expect(fetchImpl.mock.calls[1][1]).toEqual(init)
+    expect(fetchImpl.mock.calls[1][1]).toEqual({ ...init, signal })
     expect(fetchImpl.mock.calls[1][1].signal).toBe(signal)
   })
 
-  // Next memoizes an unsignalled GET per render, rejections included; only a
-  // signal opts the retry out of being handed the first attempt's rejection.
   it('gives the retry a live signal when the caller passed none', async () => {
     const init = { headers: { 'X-Test': '1' }, next: { revalidate: 60 } }
     const fetchImpl = vi

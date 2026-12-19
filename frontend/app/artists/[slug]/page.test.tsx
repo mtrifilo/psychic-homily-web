@@ -11,6 +11,7 @@ import {
 } from '@tanstack/react-query'
 import { okResponse, errorResponse, jsonBodyResponse } from '@/lib/seo/test-helpers'
 import { findElements } from '@/test/elementTree'
+import { fetchFailed } from '@/test/fetchFailed'
 import {
   ANONYMOUS_VIEWER,
   SAVE_CONTROL_VIEWERS,
@@ -269,18 +270,18 @@ describe('artists/[slug] generateMetadata', () => {
   })
 
   describe('when the artist read dies on a stale keep-alive connection', () => {
-    const connectionReset = () =>
-      new TypeError('fetch failed', {
-        cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }),
-      })
+    const connectionReset = () => fetchFailed('ECONNRESET')
     const artistReads = () =>
       fetchMock.mock.calls.filter(call => !String(call[0]).includes('/shows?'))
 
     it("sends the read again and titles the page with the artist's name", async () => {
-      let resets = 1
+      let reset = false
       stubMetadataReads({
         artist: () => {
-          if (resets-- > 0) throw connectionReset()
+          if (!reset) {
+            reset = true
+            throw connectionReset()
+          }
           return okResponse(buildArtist({ id: ARTIST_ID, stats: STATS }))
         },
       })

@@ -1,6 +1,7 @@
 /**
  * The options a server read may pass: those of `fetch`, minus a body, with the
- * method narrowed to the two that are safe to send twice.
+ * method narrowed to GET and HEAD, the two a retry may send twice without the
+ * caller knowing.
  */
 export type ServerReadInit = Omit<RequestInit, 'method' | 'body'> & {
   method?: 'GET' | 'HEAD'
@@ -46,16 +47,12 @@ function isStaleConnectionFailure(error: unknown): boolean {
  * the first request the API (and its rate limiter) counts.
  *
  * Contract:
- * - Resolves with the first Response either attempt produces, whatever its
- *   status. A 429, a 404 or a 5xx is an answer and is never retried.
- * - Retries only when the first attempt throws a stale-connection failure (see
- *   STALE_CONNECTION_CODES), never on any other error, and at most once.
+ * - Any Response is returned as is: a 429, a 404 or a 5xx is an answer, and
+ *   only a thrown stale-connection failure is retried, at most once.
  * - Both attempts share `init.signal`, so a timeout budget covers the pair and a
  *   retry never extends it; an already-aborted signal is not retried.
  * - Rejects with the SECOND attempt's error when both fail, so a caller that
  *   reports its catch reports the read once.
- * - GET and HEAD only (the type forbids a body), because only an idempotent read
- *   may be sent twice without the caller knowing.
  *
  * The retry always carries a signal, even when the caller passed none. Next's
  * fetch memoizes an unsignalled GET per render by URL and headers, rejections
