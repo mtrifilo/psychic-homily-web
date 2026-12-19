@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from 'vitest'
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { NextRequest } from 'next/server'
 import * as Sentry from '@sentry/nextjs'
 import { BANDCAMP_UNREACHABLE_HEADER } from '@/lib/bandcamp'
@@ -154,20 +154,30 @@ describe('GET /api/bandcamp/album-id', () => {
 
   describe("Bandcamp's challenge page", () => {
     const URL_CHALLENGED = 'https://x.bandcamp.com/track/leyenda'
+    const NO_ID_PAGE = '<html>nothing</html>'
 
-    function challengedFetch() {
-      return vi
-        .spyOn(globalThis, 'fetch')
-        .mockImplementation(async () => new Response(CHALLENGE_PAGE, { status: 200 }))
+    // Answers every fetch with the given pages in turn, the last one repeating.
+    function pageFetch(...pages: string[]) {
+      let call = 0
+      return vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+        const html = pages[Math.min(call++, pages.length - 1)]
+        return new Response(html, { status: 200 })
+      })
     }
 
+    let info: ReturnType<typeof vi.spyOn>
+
+    beforeEach(() => {
+      info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    })
+
     afterEach(() => {
+      info.mockRestore()
       vi.unstubAllEnvs()
     })
 
     it('answers 404 with a 5 minute cache header the CDN reads, and logs one line', async () => {
-      fetchSpy = challengedFetch()
-      const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+      fetchSpy = pageFetch(CHALLENGE_PAGE)
 
       const res = await GET(getRequest(URL_CHALLENGED))
 
@@ -183,30 +193,25 @@ describe('GET /api/bandcamp/album-id', () => {
       })
       // One fetch: a challenge is never retried.
       expect(fetchSpy).toHaveBeenCalledTimes(1)
-      info.mockRestore()
     })
 
     it.each([['preview'], ['development'], [undefined]])(
       'sends nothing to Sentry when VERCEL_ENV is %s',
       async (vercelEnv) => {
         vi.stubEnv('VERCEL_ENV', vercelEnv)
-        fetchSpy = challengedFetch()
-        const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+        fetchSpy = pageFetch(CHALLENGE_PAGE)
 
         const res = await GET(getRequest(URL_CHALLENGED))
 
         expect(res.status).toBe(404)
         expect(Sentry.captureMessage).not.toHaveBeenCalled()
         expect(Sentry.captureException).not.toHaveBeenCalled()
-        info.mockRestore()
       }
     )
 
     // The report latch is module state, so each test here loads a fresh copy
     // of the route and of its mocked Sentry, and drops both afterwards.
     describe('in production', () => {
-      const HOUR_MS = 60 * 60 * 1000
-
       async function loadFreshRoute() {
         vi.resetModules()
         const route = await import('./route')
@@ -214,17 +219,19 @@ describe('GET /api/bandcamp/album-id', () => {
         return { GET: route.GET, captureMessage: vi.mocked(sentry.captureMessage) }
       }
 
+      beforeEach(() => {
+        vi.stubEnv('VERCEL_ENV', 'production')
+      })
+
       afterEach(() => {
         vi.useRealTimers()
         vi.resetModules()
       })
 
       it('reports once, then not again inside the hour, then once after it', async () => {
-        vi.stubEnv('VERCEL_ENV', 'production')
         vi.useFakeTimers({ toFake: ['Date'] })
         vi.setSystemTime(new Date('2026-12-19T16:00:00Z'))
-        fetchSpy = challengedFetch()
-        const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+        fetchSpy = pageFetch(CHALLENGE_PAGE)
         const { GET: freshGET, captureMessage } = await loadFreshRoute()
 
         const first = await freshGET(getRequest(URL_CHALLENGED))
@@ -241,40 +248,37 @@ describe('GET /api/bandcamp/album-id', () => {
         expect(inside.status).toBe(404)
         expect(captureMessage).toHaveBeenCalledTimes(1)
 
-        vi.setSystemTime(new Date(Date.parse('2026-12-19T16:00:00Z') + HOUR_MS))
+        vi.setSystemTime(new Date('2026-12-19T17:00:00Z'))
         const after = await freshGET(getRequest(URL_CHALLENGED))
         expect(after.status).toBe(404)
         expect(captureMessage).toHaveBeenCalledTimes(2)
 
         // Every challenged resolve is logged, reported or not.
         expect(info).toHaveBeenCalledTimes(3)
-        info.mockRestore()
       })
 
-      it('reports the first challenge a fresh server instance sees', async () => {
-        vi.stubEnv('VERCEL_ENV', 'production')
-        fetchSpy = challengedFetch()
-        const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+      it('reports again when the clock steps back past the last report', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(new Date('2026-12-19T16:00:00Z'))
+        fetchSpy = pageFetch(CHALLENGE_PAGE)
         const { GET: freshGET, captureMessage } = await loadFreshRoute()
 
         await freshGET(getRequest(URL_CHALLENGED))
+        vi.setSystemTime(new Date('2026-12-19T15:30:00Z'))
+        await freshGET(getRequest(URL_CHALLENGED))
 
-        expect(captureMessage).toHaveBeenCalledTimes(1)
-        info.mockRestore()
+        expect(captureMessage).toHaveBeenCalledTimes(2)
       })
 
-      it('still reports every unrecognised page with no embed id', async () => {
-        vi.stubEnv('VERCEL_ENV', 'production')
-        fetchSpy = vi
-          .spyOn(globalThis, 'fetch')
-          .mockImplementation(async () => new Response('<html>nothing</html>', { status: 200 }))
+      it('still reports an unrecognised page with no embed id while the latch is closed', async () => {
+        fetchSpy = pageFetch(CHALLENGE_PAGE, NO_ID_PAGE)
         const { GET: freshGET, captureMessage } = await loadFreshRoute()
 
-        const first = await freshGET(getRequest('https://x.bandcamp.com/album/empty'))
-        const second = await freshGET(getRequest('https://x.bandcamp.com/album/empty'))
+        await freshGET(getRequest(URL_CHALLENGED))
+        const unrecognised = await freshGET(getRequest('https://x.bandcamp.com/album/empty'))
 
-        expect(first.status).toBe(404)
-        expect(second.headers.get('Cache-Control')).toBeNull()
+        expect(unrecognised.status).toBe(404)
+        expect(unrecognised.headers.get('Cache-Control')).toBeNull()
         expect(captureMessage).toHaveBeenCalledTimes(2)
         expect(captureMessage).toHaveBeenLastCalledWith(
           'Bandcamp embed resolve failed: Could not extract embed ID from Bandcamp page',

@@ -224,8 +224,7 @@ const CHALLENGE_PAGE_TITLE = 'Client Challenge'
 const TITLE_RE = /<title(?:\s[^>]*)?>([\s\S]*?)<\/title>/i
 
 function isChallengePage(html: string): boolean {
-  const title = html.match(TITLE_RE)
-  return title !== null && title[1].trim() === CHALLENGE_PAGE_TITLE
+  return html.match(TITLE_RE)?.[1].trim() === CHALLENGE_PAGE_TITLE
 }
 
 // The message undici gives the `cause` of a fetch refused by
