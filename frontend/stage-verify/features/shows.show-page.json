@@ -26,7 +26,7 @@
     { "action": "expect", "check": "text", "target": { "testId": "show-lead-line" }, "matches": "^\\d{1,2}(:\\d{2})?(AM|PM) at The Rebel Lounge$" },
     { "action": "expect", "check": "visible", "target": { "testId": "venue-location" } },
     { "action": "expect", "check": "visible", "target": { "role": "group", "name": "THIS SHOW", "exact": true } },
-    { "action": "expect", "check": "visible", "target": { "role": "button", "nameMatches": "^Save show", "within": { "role": "group", "name": "THIS SHOW", "exact": true } } },
+    { "action": "expect", "check": "visible", "target": { "role": "button", "nameMatches": "^Sign in to save", "within": { "role": "group", "name": "THIS SHOW", "exact": true } } },
     { "action": "expect", "check": "visible", "target": { "role": "group", "name": "THE VENUE", "exact": true } },
     { "action": "expect", "check": "visible", "target": { "role": "link", "nameMatches": "^Directions to The Rebel Lounge", "within": { "role": "group", "name": "THE VENUE", "exact": true } } },
     { "action": "expect", "check": "visible", "target": { "text": "ON THIS TOUR", "exact": true, "within": { "role": "navigation", "nameMatches": "^Gig timeline" } } },

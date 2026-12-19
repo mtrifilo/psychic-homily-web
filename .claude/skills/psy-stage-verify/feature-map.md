@@ -356,7 +356,7 @@ Notes: Checks the card of an account with no calendar link, which is the stage t
 - `expect text of testId="show-lead-line" ~/^\d{1,2}(:\d{2})?(AM|PM) at The Rebel Lounge$/`
 - `expect visible testId="venue-location"`
 - `expect visible role=group name="THIS SHOW"`
-- `expect visible within(role=group name="THIS SHOW") role=button name~/^Save show/`
+- `expect visible within(role=group name="THIS SHOW") role=button name~/^Sign in to save/`
 - `expect visible role=group name="THE VENUE"`
 - `expect visible within(role=group name="THE VENUE") role=link name~/^Directions to The Rebel Lounge/`
 - `expect visible within(role=navigation name~/^Gig timeline/) text="ON THIS TOUR"`
