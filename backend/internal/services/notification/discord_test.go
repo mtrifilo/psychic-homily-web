@@ -342,6 +342,13 @@ func TestNoticeFieldNames(t *testing.T) {
 		{"new radio shows", func(svc *DiscordService, _ *fakeClock) {
 			svc.NotifyNewRadioShows("WFMU", []string{"Three Chord Monte"})
 		}, []string{"Shows"}},
+		{"sentry problem", func(svc *DiscordService, _ *fakeClock) {
+			svc.NotifySentryProblem(SentryProblem{Kind: SentryProblemNew, ProjectSlug: "go-http", ShortID: "GO-HTTP-8",
+				Level: "error", EventsLastHour: 3, Permalink: "https://psychic-homily.sentry.io/issues/1/"})
+		}, []string{"Project", "Sentry ID", "Level", "Seen", "Open in Sentry"}},
+		{"sentry could not be read", func(svc *DiscordService, _ *fakeClock) {
+			svc.NotifySentryUnreadable("401", time.Date(2026, 12, 19, 16, 21, 0, 0, time.UTC))
+		}, []string{"Status", "Since"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
