@@ -123,7 +123,7 @@ func (s *RadioSyncSuite) TestEscalateShowFetchFailureStreaks() {
 
 	// Retired is the remediation for a permanently gone external_id; it must quiesce
 	// the alert even with is_active still true and the streak frozen at or above the
-	// threshold (the fetch loop no longer requests the show, so nothing resets it).
+	// threshold (no automatic fetch requests a retired show, so nothing resets its streak).
 	retired := s.seedActiveShow(healthy.ID, "esc-retired", nil)
 	s.setShowStreak(retired.ID, threshold)
 	s.Require().NoError(s.db.Model(&catalogm.RadioShow{}).Where("id = ?", retired.ID).

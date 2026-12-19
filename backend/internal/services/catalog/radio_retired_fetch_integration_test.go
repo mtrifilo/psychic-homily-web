@@ -156,6 +156,85 @@ func (s *RadioSyncSuite) TestBackfillSweep_SkipsRetiredShow() {
 		"the backfill sweep requests the active and dormant shows, never the retired one")
 }
 
+// The backfill sweep re-checks each listed show before its run, so a show retired
+// while the sweep is under way (after the candidate list was built) is not requested,
+// and the skip opens no sync run.
+func (s *RadioSyncSuite) TestBackfillSweep_ShowRetiredMidSweep_NotFetched() {
+	now := time.Now()
+	airDate := now.Format("2006-01-02")
+	start, end := now.Add(-3*time.Hour), now.Add(-1*time.Hour)
+
+	st := s.seedBackfillStation()
+	// Candidates are processed in show-id order, so first runs before second.
+	firstID := s.seedFetchableShowInState(st.ID, "sweep-first", catalogm.RadioLifecycleActive)
+	secondID := s.seedFetchableShowInState(st.ID, "sweep-second", catalogm.RadioLifecycleActive)
+	s.seedEpisodeFor(firstID, "sweep-first-ep", airDate, catalogm.RadioPlaylistStatePending, 0, &start, &end, now)
+	s.seedEpisodeFor(secondID, "sweep-second-ep", airDate, catalogm.RadioPlaylistStatePending, 0, &start, &end, now)
+
+	var fetched []string
+	s.svc.playlistProviderFactory = func(string) (RadioPlaylistProvider, error) {
+		return &mockPlaylistProvider{
+			fetchNewEpisodesFn: func(ext string, _, _ time.Time) ([]RadioEpisodeImport, error) {
+				fetched = append(fetched, ext)
+				if ext == "sweep-first" {
+					// An admin retires the second show while the first one's run is in flight.
+					s.Require().NoError(s.db.Model(&catalogm.RadioShow{}).Where("id = ?", secondID).
+						Update("lifecycle_state", catalogm.RadioLifecycleRetired).Error)
+				}
+				return nil, nil
+			},
+		}, nil
+	}
+	defer func() { s.svc.playlistProviderFactory = nil }()
+
+	fetchSvc := &RadioFetchService{radioService: s.svc, logger: testLogger(), stopCh: make(chan struct{})}
+	r := fetchSvc.runBackfillSweep(7 * 24 * time.Hour)
+
+	s.Equal([]string{"sweep-first"}, fetched, "the show retired mid-sweep is not requested")
+	s.Equal(2, r.processed)
+	s.Equal(1, r.retired)
+	s.Equal(0, r.skipped, "a retired skip is not counted as a retry-next-cycle skip")
+	var secondRuns int64
+	s.Require().NoError(s.db.Model(&catalogm.RadioSyncRun{}).Where("show_id = ?", secondID).Count(&secondRuns).Error)
+	s.EqualValues(0, secondRuns, "the skip opens no sync run")
+}
+
+// The airing feed never matches a retired show: an airing carrying its external id
+// creates no row anywhere (not on the retired show, which nothing automatic would
+// fill, and not on a live show sharing its name, since the id match is definitive),
+// while a retired row sharing a live show's name does not make an id-less name match
+// ambiguous.
+func (s *RadioSyncSuite) TestAiringIngest_SkipsRetiredShow() {
+	now := airingTestNow()
+	starts, ends := now.Add(-30*time.Minute), now.Add(90*time.Minute)
+
+	st := s.seedStation(catalogm.PlaylistSourceKEXP)
+	retiredID := s.seedFetchableShowInState(st.ID, "airing-retired", catalogm.RadioLifecycleRetired)
+	activeID := s.seedFetchableShowInState(st.ID, "airing-active", catalogm.RadioLifecycleActive)
+	s.Require().NoError(s.db.Model(&catalogm.RadioShow{}).Where("station_id = ?", st.ID).
+		Update("name", "Shared Name").Error)
+
+	mock := &mockAiringProvider{airings: []RadioAiring{
+		airingFor("airing-retired", "ep-retired", "Shared Name", starts, ends),
+		airingFor("unknown-ext", "ep-by-name", "Shared Name", starts, ends),
+	}}
+	s.svc.playlistProviderFactory = func(string) (RadioPlaylistProvider, error) { return mock, nil }
+	defer func() { s.svc.playlistProviderFactory = nil }()
+
+	res := s.svc.IngestCurrentAirings(now)
+	s.Equal(1, res.RowsCreated, "only the id-less, name-matched airing creates a row")
+
+	var retiredIDAiring int64
+	s.Require().NoError(s.db.Model(&catalogm.RadioEpisode{}).Where("external_id = ?", "ep-retired").Count(&retiredIDAiring).Error)
+	s.EqualValues(0, retiredIDAiring, "a retired show's airing lands on no show, retired or live")
+	var retiredEps int64
+	s.Require().NoError(s.db.Model(&catalogm.RadioEpisode{}).Where("show_id = ?", retiredID).Count(&retiredEps).Error)
+	s.EqualValues(0, retiredEps, "no airing row is created on a retired show")
+	var byName catalogm.RadioEpisode
+	s.Require().NoError(s.db.Where("external_id = ?", "ep-by-name").First(&byName).Error)
+	s.Equal(activeID, byName.ShowID, "the retired row does not make the name match ambiguous")
+}
+
 // An admin's per-show backfill is an explicit request for that show, so it still
 // reaches a retired show's provider (the route loads the show by id; no lifecycle gate).
 func (s *RadioSyncSuite) TestManualBackfill_StillFetchesRetiredShow() {

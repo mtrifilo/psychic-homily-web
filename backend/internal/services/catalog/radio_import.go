@@ -486,11 +486,30 @@ func radioWatermarkEntity(model interface{}) string {
 // from their provider without an admin asking for that specific show. Retired is the
 // manual "ended for ever" state, so every automatic fetch selection composes this
 // scope (a station fetch counts as automatic whatever its trigger: it sweeps the
-// station, it does not name a show). Dormant shows stay in. An admin's per-show
-// backfill loads its show by id and must not compose it. The query must have
-// radio_shows in its FROM or JOIN.
+// station, it does not name a show); the airing-feed show match excludes retired
+// shows too (matchAiringShow), since only an automatic fetch would fill its rows.
+// Dormant shows stay in. An admin's per-show backfill loads its show by id and must
+// not compose it. The automatic backfill sweep re-checks each listed show with
+// showIsRetired before its run; the station fetch loads its show list once per run,
+// so a show retired during a run can still be requested once by that run. The query
+// must have radio_shows in its FROM or JOIN.
 func excludeRetiredShows(q *gorm.DB) *gorm.DB {
 	return q.Where("radio_shows.lifecycle_state <> ?", catalogm.RadioLifecycleRetired)
+}
+
+// showIsRetired reports whether one show is retired, for an automatic run listed
+// before it executes. A failed lookup (or a missing row) reports false, so the run
+// proceeds and its own show load surfaces the problem.
+func (s *RadioService) showIsRetired(showID uint) bool {
+	var n int64
+	if err := s.db.Model(&catalogm.RadioShow{}).
+		Where("id = ? AND lifecycle_state = ?", showID, catalogm.RadioLifecycleRetired).
+		Count(&n).Error; err != nil {
+		slog.Default().Warn("radio: retired-show check failed; proceeding with the run",
+			"show_id", showID, "error", err)
+		return false
+	}
+	return n > 0
 }
 
 // FetchNewEpisodes does an incremental fetch of every active, non-retired show on the
