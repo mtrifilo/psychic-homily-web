@@ -1,5 +1,5 @@
 import { test, expect } from '../fixtures'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { USER_COUNT, userAuthFileForWorker } from '../global-setup'
 import {
   lookupWorkerUserId,
@@ -173,6 +173,31 @@ function layoutWritten(page: Page, method: 'PUT' | 'DELETE') {
       response.request().method() === method &&
       response.ok()
   )
+}
+
+/** Resolves once the signed-in home has settled: the venues section has left
+ *  its one loading state, for its map or for nothing (an area with no rooms
+ *  to map). Opening Customize before then races that change of state, which
+ *  moves everything below the section. Waits on the section's own marker, so
+ *  it also holds while the section is hidden (nothing to wait for). */
+async function homeSettled(page: Page) {
+  await expect(
+    page.getByRole('button', { name: /customize home/i })
+  ).toHaveCount(1)
+  await expect(
+    page.locator('[data-testid="home-nearby-venues"][data-state="loading"]')
+  ).toHaveCount(0, { timeout: 10_000 })
+}
+
+/** Unchecks a Customize row that is checked. The row flips a moment AFTER the
+ *  click: the optimistic write first waits out any profile read in flight.
+ *  Playwright's own `uncheck()` re-reads the box straight after clicking and
+ *  throws if it has not changed yet, so the wait here is a retrying
+ *  assertion instead. */
+async function uncheckRow(row: Locator) {
+  await expect(row).toBeChecked()
+  await row.click()
+  await expect(row).not.toBeChecked()
 }
 
 test.describe('Homepage (signed in)', () => {
@@ -444,16 +469,18 @@ test.describe('Homepage (signed in)', () => {
     await expect(customize).toHaveText('Customize home →')
     await expect(page.getByText(/your layout/i)).toHaveCount(0)
 
+    await homeSettled(page)
     await customize.click()
     // Asserted, not assumed. If a previous run left this worker's user
     // customized, fail HERE naming the reason, rather than three assertions
     // later in a way that reads as a product bug.
-    await expect(sectionRows).toHaveCount(5)
+    await expect(sectionRows).toHaveCount(6)
     await expect(sectionRows.nth(0)).toContainText('Your upcoming shows')
     await expect(sectionRows.nth(1)).toContainText('From your library')
     await expect(sectionRows.nth(2)).toContainText('Shows near you this week')
-    await expect(sectionRows.nth(3)).toContainText('Latest radio shows')
-    await expect(sectionRows.nth(4)).toContainText('Scene graph')
+    await expect(sectionRows.nth(3)).toContainText('Venues near you')
+    await expect(sectionRows.nth(4)).toContainText('Latest radio shows')
+    await expect(sectionRows.nth(5)).toContainText('Scene graph')
     await expect(
       page.getByRole('button', { name: 'Reset to default' })
     ).toBeDisabled()
@@ -468,8 +495,7 @@ test.describe('Homepage (signed in)', () => {
 
     // Hide it: the section goes, and the row says so.
     const hideWritten = layoutWrite('PUT')
-    await radioRow.uncheck()
-    await expect(radioRow).not.toBeChecked()
+    await uncheckRow(radioRow)
     await expect(radioHeading).toHaveCount(0)
     await hideWritten
 
@@ -477,17 +503,18 @@ test.describe('Homepage (signed in)', () => {
     // radio row rather than a re-sort.
     const moveWritten = layoutWrite('PUT')
     await page.getByRole('button', { name: 'Move Scene graph up' }).click()
-    await expect(sectionRows.nth(3)).toContainText('Scene graph')
+    await expect(sectionRows.nth(4)).toContainText('Scene graph')
     await moveWritten
 
     // Persisted on the account, not in this tab.
     await page.reload()
     await expect(radioHeading).toHaveCount(0)
+    await homeSettled(page)
     await customize.click()
     await expect(
       page.getByRole('checkbox', { name: 'Latest radio shows' })
     ).not.toBeChecked()
-    await expect(sectionRows.nth(3)).toContainText('Scene graph')
+    await expect(sectionRows.nth(4)).toContainText('Scene graph')
 
     // Back to the shipped layout, so the rest of this worker's specs see the
     // page they were written against.
@@ -531,10 +558,11 @@ test.describe('Homepage (signed in)', () => {
     await expect(discoverIn(savedModule)).toHaveCount(0)
 
     const hideWritten = layoutWritten(page, 'PUT')
+    await homeSettled(page)
     await page.getByRole('button', { name: /customize home/i }).click()
-    await page
-      .getByRole('checkbox', { name: 'Shows near you this week' })
-      .uncheck()
+    await uncheckRow(
+      page.getByRole('checkbox', { name: 'Shows near you this week' })
+    )
     await expect(nearby).toHaveCount(0)
     await expect(discoverIn(savedModule)).toBeVisible()
     await hideWritten
@@ -556,7 +584,7 @@ test.describe('Homepage (signed in)', () => {
   }) => {
     const hide = async (name: string) => {
       const written = layoutWritten(page, 'PUT')
-      await page.getByRole('checkbox', { name }).uncheck()
+      await uncheckRow(page.getByRole('checkbox', { name }))
       await written
     }
 
@@ -570,6 +598,7 @@ test.describe('Homepage (signed in)', () => {
       pageEnd.getByRole('link', { name: /all upcoming shows/i })
     ).toHaveCount(0)
 
+    await homeSettled(page)
     await customize.click()
     await expect(page.getByRole('list', { name: 'Home sections' })).toBeVisible()
 
@@ -586,6 +615,7 @@ test.describe('Homepage (signed in)', () => {
     ).toHaveCount(1)
 
     await hide('From your library')
+    await hide('Venues near you')
     await hide('Latest radio shows')
     await hide('Scene graph')
     await expect(page.getByText('You have hidden every section.')).toBeVisible()
@@ -619,11 +649,22 @@ test.describe('Homepage (signed in)', () => {
     await page.goto('/')
 
     const customize = page.getByRole('button', { name: /customize home/i })
-    await customize.evaluate(node => {
-      node.scrollIntoView({ block: 'start' })
-      // Clear the sticky top bar so the link sits just under it.
-      window.scrollBy(0, -80)
-    })
+    const placeLinkUnderTopBar = () =>
+      customize.evaluate(node => {
+        node.scrollIntoView({ block: 'start' })
+        // Clear the sticky top bar so the link sits just under it.
+        window.scrollBy(0, -80)
+      })
+    await homeSettled(page)
+    // The scene graph section above the link mounts as it nears the viewport,
+    // which this scroll brings about, and pushes the link down. Clicked while
+    // it moves, Playwright re-scrolls the link elsewhere on its retry, so let
+    // the section land and place the link again before the click.
+    await placeLinkUnderTopBar()
+    await expect(
+      page.getByRole('region', { name: /scene graph/i })
+    ).toBeVisible()
+    await placeLinkUnderTopBar()
     await customize.click()
 
     const popover = page.getByRole('dialog', { name: 'Customize home' })

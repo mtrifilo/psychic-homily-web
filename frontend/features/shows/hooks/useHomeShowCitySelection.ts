@@ -56,9 +56,20 @@ export interface HomeShowCitySelection {
   favoriteCities: CityState[]
   effectiveCities: CityState[]
   source: HomeShowCitySource
-  /** True while the IP-geo tier is still deciding. A surface whose copy names
-   *  the city should hold rather than paint a city it may be about to swap. */
+  /** True while the viewer's identity is unknown or an eligible viewer's
+   *  IP-geo read has not answered. It does NOT cover the favorites read or
+   *  the cities-with-shows read still in flight; a surface that must not
+   *  paint a city it may be about to swap waits on `isSettled` instead. */
   isResolving: boolean
+  /** True once every source of `effectiveCities` has answered once: the
+   *  viewer picked, favorites named a city, or the viewer's identity and the
+   *  favorites read have answered, the geo tier has decided (`isResolving`
+   *  false: answered, timed out, or not eligible) and the cities-with-shows
+   *  read has answered (a failed read counts as an answer, so this cannot
+   *  hang on an error). Before that a later answer may still name a city or swap it. It
+   *  is not a latch: a later change (favorites cleared, the city counts
+   *  refetched) can move `effectiveCities` again. */
+  isSettled: boolean
   /** The IP-geo city to explain in the "from your location" affordance, or null
    *  when there is nothing to explain. Carries the city rather than a flag so
    *  the consumer needs no non-null assertion to render it. */
@@ -71,7 +82,8 @@ export function useHomeShowCitySelection({
   resolveCityForCopy = false,
 }: HomeShowCitySelectionOptions = {}): HomeShowCitySelection {
   const { authStatus } = useAuthContext()
-  const { data: profileData } = useProfile()
+  const profileQuery = useProfile()
+  const profileData = profileQuery.data
   // The favorites are known once the profile read has answered. For an
   // authenticated viewer that read can lag `authStatus` (a passkey sign-in
   // sets the user before its refetch lands), and geo must not run ahead of it.
@@ -86,7 +98,9 @@ export function useHomeShowCitySelection({
     return prefs.favorite_cities
   }, [profileData?.user?.preferences])
 
-  const { data: citiesData } = useShowCities()
+  const showCitiesQuery = useShowCities()
+  const citiesData = showCitiesQuery.data
+  const citiesAnswered = showCitiesQuery.isSuccess || showCitiesQuery.isError
 
   const cities: CityWithCount[] = useMemo(
     () =>
@@ -148,6 +162,16 @@ export function useHomeShowCitySelection({
   }, [userSelection, favoriteCities, appliedGeoDefault, liveliestCity])
   const effectiveCities = resolved.cities
   const source = resolved.source
+  // Stated here rather than read through `isResolving`, which covers a pending
+  // identity only as a side effect of how geo decides its eligibility.
+  const favoritesAnswered =
+    authStatus === 'anonymous' ||
+    (authStatus === 'authenticated' &&
+      (profileData !== undefined || profileQuery.isError))
+  const isSettled =
+    userSelection !== null ||
+    favoriteCities.length > 0 ||
+    (favoritesAnswered && !isResolving && citiesAnswered)
 
   const onFilterChange = useCallback(
     (nextCities: CityState[]) => {
@@ -167,6 +191,7 @@ export function useHomeShowCitySelection({
       effectiveCities,
       source,
       isResolving,
+      isSettled,
       geoAffordanceCity: shouldShowGeoAffordance(
         appliedGeoDefault,
         effectiveCities
@@ -186,6 +211,7 @@ export function useHomeShowCitySelection({
       effectiveCities,
       source,
       isResolving,
+      isSettled,
       appliedGeoDefault,
       onFilterChange,
     ]

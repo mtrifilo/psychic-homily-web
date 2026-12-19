@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { TopBar } from './TopBar'
 import type { AuthStatus } from '@/lib/context/AuthContext'
 import { makeAuthFixture, type MockAuthContextValue } from '@/test/authFixture'
+import { PROFILE_VIEWER_ID, setStoredNavShortcuts } from '@/test/mocks/authProfile'
 
 let mockPathname = '/'
 vi.mock('next/navigation', () => ({
@@ -20,6 +21,7 @@ vi.mock('next/image', () => ({
 
 const mockLogout = vi.fn()
 type MockUser = {
+  id?: string
   email: string
   username?: string
   first_name?: string
@@ -44,6 +46,10 @@ vi.mock('@/lib/context/AuthContext', () => ({
 // mode-toggle.test.tsx. TopBar's test only needs one settled theme to click in.
 const mockTheme = 'dark'
 const mockSetTheme = vi.fn()
+// The profile query, for the one thing the bars read from it: the account's
+// stored nav shortcuts.
+vi.mock('@/features/auth/hooks/useAuth', () => import('@/test/mocks/authProfile'))
+
 vi.mock('next-themes', () => ({
   useTheme: () => ({ theme: mockTheme, resolvedTheme: mockTheme, setTheme: mockSetTheme }),
 }))
@@ -63,6 +69,7 @@ describe('TopBar', () => {
     vi.clearAllMocks()
     mockPathname = '/'
     mockAuthContext.mockReturnValue(authFixture())
+    setStoredNavShortcuts(undefined)
   })
 
   describe('brand', () => {
@@ -176,13 +183,75 @@ describe('TopBar', () => {
       expect(screen.getByRole('button', { name: 'Contribute' })).toBeInTheDocument()
     })
 
-    it('omits the primary nav in the slim (side-nav) variant — nav lives in the sidebar', () => {
-      render(<TopBar variant="slim" />)
-      expect(screen.queryByRole('link', { name: 'Home' })).not.toBeInTheDocument()
-      expect(screen.queryByRole('link', { name: 'Graph' })).not.toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: 'Browse the catalog' })).not.toBeInTheDocument()
-      // Brand + search stay in the slim bar.
-      expect(screen.getByRole('link', { name: 'Psychic Homily, home' })).toBeInTheDocument()
+    // The bar has one markup for both nav layouts: the primary nav is always
+    // in it and hides itself by CSS in the side layout (PrimaryNav.test.tsx
+    // pins the classes).
+    it('holds the primary nav landmark', () => {
+      render(<TopBar />)
+      const bar = screen.getByRole('banner')
+      expect(within(bar).getByRole('navigation', { name: 'Primary' })).toBeInTheDocument()
+    })
+  })
+
+  // Which of the two width rules the bar is under is CSS only, and jsdom
+  // loads none, so it is read off the classes. The browser spec
+  // (nav-shortcuts-bars) measures both rules laid out.
+  describe('which links may drop', () => {
+    const signInAsProfileViewer = () =>
+      mockAuthContext.mockReturnValue(
+        authFixture({
+          user: { id: PROFILE_VIEWER_ID, email: 'test@test.com', is_admin: false },
+          authStatus: 'authenticated',
+        })
+      )
+    const widthClasses = (container: HTMLElement) => {
+      const search = container.querySelector('[role="search"]') as HTMLElement
+      const linkGroup = screen.getByRole('navigation', { name: 'Primary' })
+        .parentElement as HTMLElement
+      return {
+        search: search.className.split(/\s+/),
+        linkGroup: linkGroup.className.split(/\s+/),
+      }
+    }
+
+    it('never narrows the default links: the search field has no floor to stop at', () => {
+      signInAsProfileViewer()
+      const { container } = render(<TopBar />)
+      const { search, linkGroup } = widthClasses(container)
+      expect(search).toContain('xl:w-[320px]')
+      expect(search).not.toContain('xl:min-w-[160px]')
+      expect(linkGroup).toContain('shrink-0')
+      expect(linkGroup).not.toContain('xl:shrink')
+    })
+
+    it("keeps a saved copy of the default links on the default rule", () => {
+      signInAsProfileViewer()
+      setStoredNavShortcuts({
+        version: 1,
+        top_bar: ['home', 'shows', 'radio', 'artists', 'graph', 'atlas'],
+      })
+      const { container } = render(<TopBar />)
+      const { search, linkGroup } = widthClasses(container)
+      expect(search).toContain('xl:w-[320px]')
+      expect(linkGroup).not.toContain('xl:shrink')
+    })
+
+    it("lets a person's own links narrow once the search field is at its floor", () => {
+      signInAsProfileViewer()
+      setStoredNavShortcuts({ version: 1, top_bar: ['atlas', 'shows'] })
+      const { container } = render(<TopBar />)
+      const { search, linkGroup } = widthClasses(container)
+      expect(search).toContain('xl:min-w-[160px]')
+      expect(search).not.toContain('xl:w-[320px]')
+      expect(linkGroup).toContain('xl:shrink')
+    })
+
+    it('keeps a signed-out viewer on the default rule whatever a stale profile stores', () => {
+      setStoredNavShortcuts({ version: 1, top_bar: ['atlas', 'shows'] })
+      const { container } = render(<TopBar />)
+      const { search, linkGroup } = widthClasses(container)
+      expect(search).toContain('xl:w-[320px]')
+      expect(linkGroup).not.toContain('xl:shrink')
     })
   })
 

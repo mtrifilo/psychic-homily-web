@@ -40,6 +40,7 @@ import { PostHogIdentify } from '@/components/layout/PostHogIdentify'
 import { AppShell } from '@/components/layout/AppShell'
 import { AuthHydrator } from '@/components/layout/AuthHydrator'
 import { ClickReplayScript } from '@/components/layout/ClickReplayScript'
+import { PrePaintScript } from '@/components/layout/PrePaintScript'
 import { CookieConsentProvider } from '@/lib/context/CookieConsentContext'
 import { JsonLd } from '@/components/seo/JsonLd'
 import { generateOrganizationSchema } from '@/lib/seo/jsonld'
@@ -93,6 +94,9 @@ export default function RootLayout({
         {/* First script in the document: it must already be listening during
             the window where controls are painted but not yet interactive. */}
         <ClickReplayScript />
+        {/* In <head> so it has run before the body is parsed: the nav layout
+            is chosen before first paint. */}
+        <PrePaintScript />
         <link rel="preconnect" href="https://api.psychichomily.com" crossOrigin="anonymous" />
         <link rel="dns-prefetch" href="//api.psychichomily.com" />
         <link rel="dns-prefetch" href="//open.spotify.com" />

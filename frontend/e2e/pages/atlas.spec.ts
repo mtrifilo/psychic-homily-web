@@ -13,6 +13,7 @@ import {
   waitForMap,
   waitForMapSize,
 } from '../helpers/atlas'
+import { rememberNavLayout, sideNavRail } from '../helpers/nav-layout'
 
 /**
  * `/atlas?city=City,ST` (PSY-2079): the Atlas's one URL entry point.
@@ -240,8 +241,9 @@ test.describe('Atlas light globe outlines and place labels', () => {
  * One rule, pane width under 900px, picks the phone or the desktop Atlas: the
  * sheet layout, the light globe and the collapsed Genres chip together, or the
  * rail, the night-earth raster and the open key together. The viewport plays
- * no part, so a 900 to 1023px viewport is the desktop Atlas, and a 1024px
- * viewport whose side nav leaves the pane under 900px is the phone Atlas.
+ * no part, so a 900 to 1023px viewport is the desktop Atlas. The side nav
+ * rail displays only from 1280px, where the pane it leaves is still over
+ * 900px, so no nav layout narrows the pane into the phone Atlas.
  */
 test.describe('Atlas phone or desktop by pane width', () => {
   /** Which globe look the live map shows, read off its two surfaces. */
@@ -279,23 +281,41 @@ test.describe('Atlas phone or desktop by pane width', () => {
     })
   }
 
-  test.describe('at a 1024px viewport with the side nav', () => {
+  test.describe('at a 1024px viewport with the side nav chosen', () => {
     test.use({ viewport: { width: 1024, height: 900 } })
 
-    test('is the phone Atlas on the narrower pane: the light globe, the chip and the sheets', async ({
+    test('is the desktop Atlas on the whole viewport: the rail does not display below 1280px', async ({
       page,
       baseURL,
     }) => {
-      await page.context().addCookies([{ name: 'nav_mode', value: 'side', url: baseURL! }])
+      await rememberNavLayout(page, baseURL, 'side')
       await stubAtlas(page)
       await page.goto('/atlas')
       await waitForMap(page)
-      expect(await atlasPaneWidth(page)).toBeLessThan(900)
-      expect(await globeLook(page)).toBe('light')
-      await expect(page.getByRole('button', { name: 'Genres' })).toHaveAttribute('aria-expanded', 'false')
-      await jumpToPhoenix(page, 12.5)
-      await expect(page.getByTestId('atlas-venue-sheet')).toBeVisible({ timeout: 30_000 })
-      await expect(page.getByTestId('atlas-venue-rail')).toHaveCount(0)
+      await expect(sideNavRail(page)).toBeHidden()
+      expect(await atlasPaneWidth(page)).toBe(1024)
+      await expectDesktopAtlas(page)
+    })
+  })
+
+  test.describe('at a 1280px viewport with the side nav chosen', () => {
+    test.use({ viewport: { width: 1280, height: 900 } })
+
+    test('is the desktop Atlas beside the rail: the pane it leaves is still over 900px', async ({
+      page,
+      baseURL,
+    }) => {
+      await rememberNavLayout(page, baseURL, 'side')
+      await stubAtlas(page)
+      await page.goto('/atlas')
+      await waitForMap(page)
+      await expect(sideNavRail(page)).toBeVisible()
+      const railWidth = await sideNavRail(page).evaluate((el) => el.getBoundingClientRect().width)
+      expect(railWidth).toBeGreaterThan(0)
+      const paneWidth = await atlasPaneWidth(page)
+      expect(paneWidth).toBe(1280 - railWidth)
+      expect(paneWidth).toBeGreaterThanOrEqual(900)
+      await expectDesktopAtlas(page)
     })
   })
 })

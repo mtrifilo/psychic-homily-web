@@ -3,12 +3,14 @@
 // a feature working with data stage does not otherwise have.
 //
 // It writes only rows owned by the two stage test accounts and catalogue rows
-// it creates and marks itself: a test venue (and annex), test artists and
-// their shows, all named "PSY Stage Test ...". clean removes exactly those,
-// and refuses if any row it did not create points at them. It reads stage's
-// database address from Railway at run time, keeps it in memory, and refuses
-// unless Railway describes stage and the database is not production's
-// (internal/stageguard).
+// it creates and marks itself (data_source "stage_seed"): a test venue (and
+// annex) and test artists named "PSY Stage Test ...", and their shows. A
+// scenario may store its shows untitled, as real listings are, so a show is
+// found by its marker or its bill, never by its title. clean removes exactly
+// those rows, and refuses if any row it did not create points at them. It
+// reads stage's database address from Railway at run time, keeps it in
+// memory, and refuses unless Railway describes stage and the database is not
+// production's (internal/stageguard).
 //
 // The rows stay on stage until someone cleans them, and a stage-to-production
 // database restore copies them like any other stage row. Run clean --all

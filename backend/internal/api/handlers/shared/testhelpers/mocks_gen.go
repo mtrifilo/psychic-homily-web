@@ -530,7 +530,7 @@ type MockAuthService struct {
 	CompleteOAuthLinkByEmailFn func(*contracts.OAuthLinkTokenClaims) (*contracts.OAuthLinkCompletion, error)
 	PasswordResetAccountFn     func(*contracts.PasswordResetTokenClaims) (*authm.User, error)
 	CompletePasswordResetFn    func(*contracts.PasswordResetTokenClaims, string) (*contracts.PasswordResetCompletion, error)
-	CompleteOAuthSignupFn      func(*contracts.OAuthPendingSignup, *contracts.OAuthSignupConsent, *string) (*authm.User, string, error)
+	CompleteOAuthSignupFn      func(*contracts.OAuthPendingSignup, *contracts.OAuthSignupConsent, *string) (*contracts.OAuthSignupCompletion, error)
 	CompleteOAuthLinkFn        func(http.ResponseWriter, *http.Request, string, uint, *time.Time) (*authm.User, error)
 	GetUserProfileFn           func(uint) (*authm.User, error)
 	GetSignInFactorsFn         func(*authm.User) (contracts.SignInFactors, error)
@@ -612,11 +612,11 @@ func (m *MockAuthService) CompletePasswordReset(claims *contracts.PasswordResetT
 	}
 	return nil, nil
 }
-func (m *MockAuthService) CompleteOAuthSignup(signup *contracts.OAuthPendingSignup, consent *contracts.OAuthSignupConsent, displayName *string) (*authm.User, string, error) {
+func (m *MockAuthService) CompleteOAuthSignup(signup *contracts.OAuthPendingSignup, consent *contracts.OAuthSignupConsent, displayName *string) (*contracts.OAuthSignupCompletion, error) {
 	if m.CompleteOAuthSignupFn != nil {
 		return m.CompleteOAuthSignupFn(signup, consent, displayName)
 	}
-	return nil, "", nil
+	return nil, nil
 }
 func (m *MockAuthService) CompleteOAuthLink(w http.ResponseWriter, r *http.Request, provider string, userID uint, sessionsValidAfter *time.Time) (*authm.User, error) {
 	if m.CompleteOAuthLinkFn != nil {
@@ -1531,13 +1531,13 @@ func (m *MockDataSyncService) ImportData(req contracts.DataImportRequest) (*cont
 
 type MockDiscordService struct {
 	IsConfiguredFn           func() bool
-	NotifyNewUserFn          func(*authm.User)
-	NotifyNewShowFn          func(*contracts.ShowResponse, string)
-	NotifyShowStatusChangeFn func(string, uint, string, string, string)
+	NotifyNewUserFn          func(uint)
+	NotifyNewShowFn          func(*contracts.ShowResponse)
+	NotifyShowStatusChangeFn func(string, uint, string, string)
 	NotifyShowApprovedFn     func(*contracts.ShowResponse)
 	NotifyShowRejectedFn     func(*contracts.ShowResponse, string)
-	NotifyShowReportFn       func(*communitym.ShowReport, string)
-	NotifyNewVenueFn         func(uint, string, string, string, *string, string)
+	NotifyShowReportFn       func(contracts.ShowReportNotice)
+	NotifyNewVenueFn         func(uint, string, string, string, *string)
 	NotifyNewRadioShowsFn    func(string, []string)
 }
 
@@ -1547,19 +1547,19 @@ func (m *MockDiscordService) IsConfigured() bool {
 	}
 	return false
 }
-func (m *MockDiscordService) NotifyNewUser(user *authm.User) {
+func (m *MockDiscordService) NotifyNewUser(userID uint) {
 	if m.NotifyNewUserFn != nil {
-		m.NotifyNewUserFn(user)
+		m.NotifyNewUserFn(userID)
 	}
 }
-func (m *MockDiscordService) NotifyNewShow(show *contracts.ShowResponse, submitterEmail string) {
+func (m *MockDiscordService) NotifyNewShow(show *contracts.ShowResponse) {
 	if m.NotifyNewShowFn != nil {
-		m.NotifyNewShowFn(show, submitterEmail)
+		m.NotifyNewShowFn(show)
 	}
 }
-func (m *MockDiscordService) NotifyShowStatusChange(showTitle string, showID uint, oldStatus string, newStatus string, actorEmail string) {
+func (m *MockDiscordService) NotifyShowStatusChange(showTitle string, showID uint, oldStatus string, newStatus string) {
 	if m.NotifyShowStatusChangeFn != nil {
-		m.NotifyShowStatusChangeFn(showTitle, showID, oldStatus, newStatus, actorEmail)
+		m.NotifyShowStatusChangeFn(showTitle, showID, oldStatus, newStatus)
 	}
 }
 func (m *MockDiscordService) NotifyShowApproved(show *contracts.ShowResponse) {
@@ -1572,14 +1572,14 @@ func (m *MockDiscordService) NotifyShowRejected(show *contracts.ShowResponse, re
 		m.NotifyShowRejectedFn(show, reason)
 	}
 }
-func (m *MockDiscordService) NotifyShowReport(report *communitym.ShowReport, reporterEmail string) {
+func (m *MockDiscordService) NotifyShowReport(report contracts.ShowReportNotice) {
 	if m.NotifyShowReportFn != nil {
-		m.NotifyShowReportFn(report, reporterEmail)
+		m.NotifyShowReportFn(report)
 	}
 }
-func (m *MockDiscordService) NotifyNewVenue(venueID uint, venueName string, city string, state string, address *string, submitterEmail string) {
+func (m *MockDiscordService) NotifyNewVenue(venueID uint, venueName string, city string, state string, address *string) {
 	if m.NotifyNewVenueFn != nil {
-		m.NotifyNewVenueFn(venueID, venueName, city, state, address, submitterEmail)
+		m.NotifyNewVenueFn(venueID, venueName, city, state, address)
 	}
 }
 func (m *MockDiscordService) NotifyNewRadioShows(stationName string, newShowNames []string) {
@@ -4308,7 +4308,7 @@ func (m *MockTagService) PruneDownvotedTags() (int64, error) {
 type MockUserService struct {
 	ListUsersFn                           func(int, int, contracts.AdminUserFilters) ([]*contracts.AdminUserResponse, int64, error)
 	FindOrCreateUserWithConsentFn         func(goth.User, string, *contracts.OAuthSignupConsent) (*authm.User, error)
-	FindOrCreateUserFromOAuthIdentityFn   func(contracts.OAuthIdentity, *contracts.OAuthSignupConsent, *string) (*authm.User, error)
+	FindOrCreateUserFromOAuthIdentityFn   func(contracts.OAuthIdentity, *contracts.OAuthSignupConsent, *string) (*authm.User, bool, error)
 	LinkOAuthAccountToUserFn              func(uint, *time.Time, goth.User, string) (*authm.User, error)
 	AuthenticateUserWithPasswordFn        func(string, string) (*authm.User, error)
 	CreateUserWithPasswordWithLegalFn     func(string, string, string, string, contracts.LegalAcceptance) (*authm.User, error)
@@ -4344,6 +4344,8 @@ type MockUserService struct {
 	SetChartDefaultsFn                    func(uint, *authm.ChartDefaults) error
 	SetHomeLayoutFn                       func(uint, *authm.HomeLayout) (*authm.HomeLayout, error)
 	ClearHomeLayoutFn                     func(uint) error
+	SetNavShortcutsFn                     func(uint, *authm.NavShortcuts) (*authm.NavShortcuts, error)
+	ClearNavShortcutsFn                   func(uint) error
 	DismissFirstSaveHintFn                func(uint) (time.Time, error)
 	SetNameplatePreferencesFn             func(uint, authm.NameplatePreferencesUpdate) (authm.NameplatePreferences, error)
 	SetShowRemindersFn                    func(uint, bool) error
@@ -4373,11 +4375,11 @@ func (m *MockUserService) FindOrCreateUserWithConsent(gothUser goth.User, provid
 	}
 	return nil, nil
 }
-func (m *MockUserService) FindOrCreateUserFromOAuthIdentity(identity contracts.OAuthIdentity, consent *contracts.OAuthSignupConsent, displayName *string) (*authm.User, error) {
+func (m *MockUserService) FindOrCreateUserFromOAuthIdentity(identity contracts.OAuthIdentity, consent *contracts.OAuthSignupConsent, displayName *string) (*authm.User, bool, error) {
 	if m.FindOrCreateUserFromOAuthIdentityFn != nil {
 		return m.FindOrCreateUserFromOAuthIdentityFn(identity, consent, displayName)
 	}
-	return nil, nil
+	return nil, false, nil
 }
 func (m *MockUserService) LinkOAuthAccountToUser(userID uint, sessionsValidAfter *time.Time, gothUser goth.User, provider string) (*authm.User, error) {
 	if m.LinkOAuthAccountToUserFn != nil {
@@ -4586,6 +4588,18 @@ func (m *MockUserService) SetHomeLayout(userID uint, layout *authm.HomeLayout) (
 func (m *MockUserService) ClearHomeLayout(userID uint) error {
 	if m.ClearHomeLayoutFn != nil {
 		return m.ClearHomeLayoutFn(userID)
+	}
+	return nil
+}
+func (m *MockUserService) SetNavShortcuts(userID uint, shortcuts *authm.NavShortcuts) (*authm.NavShortcuts, error) {
+	if m.SetNavShortcutsFn != nil {
+		return m.SetNavShortcutsFn(userID, shortcuts)
+	}
+	return nil, nil
+}
+func (m *MockUserService) ClearNavShortcuts(userID uint) error {
+	if m.ClearNavShortcutsFn != nil {
+		return m.ClearNavShortcutsFn(userID)
 	}
 	return nil
 }

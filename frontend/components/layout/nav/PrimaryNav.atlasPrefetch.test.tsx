@@ -12,6 +12,10 @@ vi.mock('@/lib/context/AuthContext', () => ({
   useAuthContext: () => ({ isAuthenticated: false, user: null }),
 }))
 
+// The profile query, for the one thing the bars read from it: the account's
+// stored nav shortcuts.
+vi.mock('@/features/auth/hooks/useAuth', () => import('@/test/mocks/authProfile'))
+
 // A plain anchor that surfaces the prefetch prop the link was rendered with.
 vi.mock('next/link', () => import('@/test/mocks/nextLink'))
 

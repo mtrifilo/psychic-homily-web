@@ -196,6 +196,9 @@ type NotificationLogEntry struct {
 
 // AlertShowItem is one show in a coalesced alert's list.
 //
+// Title is the name a reader knows the show by, never empty: its own title, or
+// for a show without one (nearly every show) the acts on its bill.
+//
 // URL is absolute and same-origin-relativized by the frontend before use, like
 // AlertShowURL: a full navigation would cancel the row's mark-read request.
 type AlertShowItem struct {

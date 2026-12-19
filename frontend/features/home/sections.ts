@@ -87,6 +87,14 @@ export const HOME_SECTIONS: readonly HomeSectionDefinition[] = [
     defaultVisible: true,
   },
   {
+    id: 'nearby_venues',
+    title: 'Venues near you',
+    description: 'A map of the rooms in your city. Tap a dot to see what is on.',
+    defaultVisible: true,
+    // Self-hides when the viewer's area has no rooms.
+    mayRenderNothing: true,
+  },
+  {
     id: 'radio_shows',
     title: 'Latest radio shows',
     description: 'Live freeform stations and what they are playing.',

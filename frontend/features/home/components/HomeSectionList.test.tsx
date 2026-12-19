@@ -48,8 +48,8 @@ describe('HomeSectionList', () => {
     render(<HomeSectionList />)
 
     const rows = screen.getAllByRole('listitem')
-    // The Customize list has five rows; the stats section is not one of them.
-    expect(rows).toHaveLength(5)
+    // The Customize list has six rows; the stats section is not one of them.
+    expect(rows).toHaveLength(6)
     HOME_SECTIONS.forEach((section, index) => {
       expect(within(rows[index]).getByText(section.title)).toBeInTheDocument()
       expect(
@@ -86,8 +86,9 @@ describe('HomeSectionList', () => {
       sections: [
         { id: 'saved_shows', visible: true },
         { id: 'library_updates', visible: true },
-        { id: 'radio_shows', visible: true },
         { id: 'nearby_shows', visible: true },
+        { id: 'radio_shows', visible: true },
+        { id: 'nearby_venues', visible: true },
         { id: 'city_graph', visible: true },
       ],
     })
@@ -104,7 +105,7 @@ describe('HomeSectionList', () => {
     const regions = screen.getAllByRole('status')
     expect(regions).toHaveLength(1)
     expect(regions[0]).toHaveTextContent(
-      'Latest radio shows moved up, now 3 of 5.'
+      'Latest radio shows moved up, now 4 of 6.'
     )
   })
 
@@ -171,7 +172,7 @@ describe('HomeSectionList', () => {
     rerender(<HomeSectionList />)
 
     const rows = screen.getAllByRole('listitem')
-    expect(within(rows[3]).getByText('hidden')).toBeInTheDocument()
+    expect(within(rows[4]).getByText('hidden')).toBeInTheDocument()
     expect(
       screen.getByRole('checkbox', { name: 'Latest radio shows' })
     ).not.toBeChecked()

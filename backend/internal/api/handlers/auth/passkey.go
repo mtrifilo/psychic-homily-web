@@ -27,17 +27,19 @@ type PasskeyHandler struct {
 	// signup. Passkey-first accounts are created with email_verified=false
 	// (webauthn.go FinishSignupRegistrationWithLegal), exactly like password
 	// registration, so they need the same link in their inbox.
-	emailService contracts.EmailServiceInterface
-	config       *config.Config
+	emailService   contracts.EmailServiceInterface
+	discordService contracts.DiscordServiceInterface
+	config         *config.Config
 }
 
 // NewPasskeyHandler creates a new passkey handler
-func NewPasskeyHandler(webauthnService contracts.WebAuthnServiceInterface, jwtService contracts.JWTServiceInterface, userService contracts.UserServiceInterface, emailService contracts.EmailServiceInterface, cfg *config.Config) *PasskeyHandler {
+func NewPasskeyHandler(webauthnService contracts.WebAuthnServiceInterface, jwtService contracts.JWTServiceInterface, userService contracts.UserServiceInterface, emailService contracts.EmailServiceInterface, discordService contracts.DiscordServiceInterface, cfg *config.Config) *PasskeyHandler {
 	return &PasskeyHandler{
 		webauthnService: webauthnService,
 		jwtService:      jwtService,
 		userService:     userService,
 		emailService:    emailService,
+		discordService:  discordService,
 		config:          cfg,
 	}
 }
@@ -813,6 +815,11 @@ func (h *PasskeyHandler) FinishSignupHandler(ctx context.Context, input *FinishS
 		"user_id", user.ID,
 		"email_hash", logger.HashEmail(email),
 	)
+
+	// FinishSignupRegistrationWithLegal returns an account only by inserting
+	// it, so every success here is a new account. A sign-up answered with an
+	// error above announces nothing, even when its account was inserted.
+	h.discordService.NotifyNewUser(user.ID)
 
 	// Same rationale as password registration: the account is created
 	// unverified and show submission is gated on email_verified, so the

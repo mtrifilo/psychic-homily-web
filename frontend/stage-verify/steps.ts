@@ -8,7 +8,7 @@ import { sitePathProblem } from './targets'
  * option is how a check passes without checking anything.
  */
 
-export const ROLES = ['visitor', 'user', 'admin'] as const
+export const ROLES = ['visitor', 'user', 'admin', 'user2', 'unverified'] as const
 export type Role = (typeof ROLES)[number]
 export const RoleSchema = z.enum(ROLES)
 

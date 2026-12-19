@@ -387,7 +387,7 @@ func (b *VenueAddressBackfill) runPagePhase(ctx context.Context, c *addressCandi
 		row.Notes = append(row.Notes, "street geocode failed; the sweep retries it: "+gerr.Error())
 	case !ok:
 		row.Geocode = GeocodeMiss
-		row.Notes = append(row.Notes, "street geocode found no match; a miss memo is stored with the address")
+		row.Notes = append(row.Notes, "street geocode found no match; the sweep geocodes the address again after apply")
 	default:
 		row.Geocode = GeocodeHit
 		row.Precision = geoRes.Precision

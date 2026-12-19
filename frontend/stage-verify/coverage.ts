@@ -4,7 +4,8 @@
  * (what git prints).
  *
  * A pull request is user-facing when at least one path it changes is: it
- * changes frontend pages, features or shared components, or a backend
+ * changes frontend pages, features, shared components or shared hooks and
+ * utilities, or a backend
  * response or email. The rule is data (USER_FACING) so the generated feature
  * map prints exactly the rule the commands apply.
  */
@@ -76,26 +77,28 @@ export const USER_FACING: UserFacingRule = {
     { glob: 'frontend/app/**', why: 'pages, layouts, route handlers and the global stylesheet' },
     { glob: 'frontend/features/**', why: 'feature components, hooks and copy' },
     { glob: 'frontend/components/**', why: 'shared components' },
+    { glob: 'frontend/lib/**', why: 'shared hooks, utilities and API clients the pages and features run' },
     { glob: 'backend/internal/api/handlers/**', why: 'request handlers build every response' },
     { glob: 'backend/internal/api/routes/**', why: 'which endpoints exist and who may call them' },
     { glob: 'backend/internal/services/contracts/**', why: 'the response and service types handlers return' },
     { glob: 'backend/internal/services/notification/**', why: 'every alert and digest email (templates, subjects, links) and the inbox rows the notifications API returns' },
     { glob: 'backend/internal/services/auth/email_outbox.go', why: 'account emails (verification, sign-in, calendar steps)' },
+    { glob: 'backend/internal/services/shared/show_display_title.go', why: 'the name every show line reads as in the inbox rows and digest emails' },
   ],
   exclude: [
     { glob: '**/*.{test,spec}.{ts,tsx,mts,js,mjs}', why: 'tests' },
     { glob: '**/*_test.go', why: 'tests' },
     { glob: '**/{__tests__,__mocks__,testhelpers,testdata}/**', why: 'test helpers and data' },
-    { glob: '**/*.{testutil,fixtures}.{ts,tsx}', why: 'test helpers' },
+    { glob: 'frontend/lib/**/testing/**', why: 'test helpers' },
+    { glob: '**/{*.testutil,*.fixtures,test-helpers}.{ts,tsx}', why: 'test helpers' },
     { glob: '**/*Fixtures.{ts,tsx}', why: 'test fixtures' },
     { glob: '**/{mocks_gen,gen_mocks}.go', why: 'generated mocks' },
     { glob: '**/*.stories.{ts,tsx}', why: 'stories' },
   ],
   leftOut: [
-    { paths: 'frontend/lib/**', why: 'shared hooks, utilities and API clients: not named by the owner\'s rule (pages, features, shared components); whether to count them is an open question' },
     { paths: 'frontend/types/api.d.ts', why: 'generated from the backend\'s API; the handler and contract paths of the same change already count, and counting it too would list it as uncovered on every such pull request' },
     { paths: 'frontend/{proxy.ts,next.config.ts,content/**,public/**}', why: 'redirects, build config, blog content and static files' },
-    { paths: 'backend/internal/services/** (other than contracts, notification and the auth email outbox)', why: 'business logic behind the handlers, sweeps and enrichment; too broad to mean "a response changed"' },
+    { paths: 'backend/internal/services/** (other than contracts, notification, the auth email outbox and the show display title)', why: 'business logic behind the handlers, sweeps and enrichment; too broad to mean "a response changed"' },
     { paths: 'backend/{internal/models,db/migrations,cmd}/**', why: 'storage and command-line tools' },
     { paths: 'frontend/{stage-verify,e2e,e2e-hydration,scripts,test}/**, docs, CI, ios/, .claude/', why: 'tooling, tests and documents' },
   ],

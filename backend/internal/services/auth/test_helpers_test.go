@@ -23,8 +23,8 @@ func (n *nilDBUserService) FindOrCreateUserWithConsent(gothUser goth.User, provi
 	return nil, fmt.Errorf("database not initialized")
 }
 
-func (n *nilDBUserService) FindOrCreateUserFromOAuthIdentity(identity contracts.OAuthIdentity, consent *contracts.OAuthSignupConsent, displayName *string) (*authm.User, error) {
-	return nil, fmt.Errorf("database not initialized")
+func (n *nilDBUserService) FindOrCreateUserFromOAuthIdentity(identity contracts.OAuthIdentity, consent *contracts.OAuthSignupConsent, displayName *string) (*authm.User, bool, error) {
+	return nil, false, fmt.Errorf("database not initialized")
 }
 
 func (n *nilDBUserService) LinkOAuthAccountToUser(userID uint, sessionsValidAfter *time.Time, gothUser goth.User, provider string) (*authm.User, error) {
@@ -159,6 +159,17 @@ func (n *nilDBUserService) SetHomeLayout(
 }
 
 func (n *nilDBUserService) ClearHomeLayout(userID uint) error {
+	return fmt.Errorf("database not initialized")
+}
+
+func (n *nilDBUserService) SetNavShortcuts(
+	userID uint,
+	shortcuts *authm.NavShortcuts,
+) (*authm.NavShortcuts, error) {
+	return nil, fmt.Errorf("database not initialized")
+}
+
+func (n *nilDBUserService) ClearNavShortcuts(userID uint) error {
 	return fmt.Errorf("database not initialized")
 }
 

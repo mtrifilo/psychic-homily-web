@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"os"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -359,26 +358,13 @@ func (s *SceneDigestService) artistURL(slug string, id uint) string {
 	return fmt.Sprintf("%s/artists/%d", s.frontendURL, id)
 }
 
-// sceneShowDisplayTitle mirrors the FE showDisplayTitle convention (PSY-1328):
-// title → capped bill → "Untitled Show". Backend-side for the digest email.
+// sceneDigestBillCap is how many acts an untitled show's line names before
+// counting the rest.
+const sceneDigestBillCap = 3
+
+// sceneShowDisplayTitle names a show in the digest email.
 func sceneShowDisplayTitle(title string, artistNames []string) string {
-	if t := strings.TrimSpace(title); t != "" {
-		return t
-	}
-	names := make([]string, 0, len(artistNames))
-	for _, n := range artistNames {
-		if t := strings.TrimSpace(n); t != "" {
-			names = append(names, t)
-		}
-	}
-	if len(names) == 0 {
-		return "Untitled Show"
-	}
-	const maxNames = 3
-	if len(names) > maxNames {
-		return fmt.Sprintf("%s +%d more", strings.Join(names[:maxNames], ", "), len(names)-maxNames)
-	}
-	return strings.Join(names, ", ")
+	return shared.ShowDisplayTitle(title, artistNames, sceneDigestBillCap)
 }
 
 // formatDigestDate turns an ISO date-only string (YYYY-MM-DD) into "Mon, Jan 2".

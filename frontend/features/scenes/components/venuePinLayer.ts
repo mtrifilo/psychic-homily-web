@@ -9,7 +9,7 @@
  * way); the layer's placement, `minzoom` and source id are the caller's too.
  */
 
-import type { CircleLayerSpecification } from 'maplibre-gl'
+import type { CircleLayerSpecification, ExpressionSpecification } from 'maplibre-gl'
 import {
   DOT_HOVER_RADIUS_SCALE,
   type MarkerRamp,
@@ -79,6 +79,18 @@ export function venuePinFeatures(
       geometry: { type: 'Point', coordinates: [pin.lng, pin.lat] },
     })),
   }
+}
+
+/**
+ * How faded a room with nothing booked draws, on a surface that mutes quiet
+ * rooms: a reader scanning for somewhere to go tonight should not have to
+ * tell them apart by radius alone.
+ */
+export const VENUE_PIN_QUIET_OPACITY = 0.45
+
+/** An opacity expression that fades a quiet room (the `isQuiet` property). */
+export function venuePinQuietFade(): ExpressionSpecification {
+  return ['case', ['get', 'isQuiet'], VENUE_PIN_QUIET_OPACITY, 1]
 }
 
 // A dark rim, not the globe dots' cream one: on a street basemap a light halo

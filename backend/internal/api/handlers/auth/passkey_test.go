@@ -24,7 +24,7 @@ import (
 // ============================================================================
 
 func testPasskeyHandler() *PasskeyHandler {
-	return NewPasskeyHandler(nil, nil, nil, nil, testConfig())
+	return NewPasskeyHandler(nil, nil, nil, nil, nil, testConfig())
 }
 
 // malformedCredentialJSON is a credential body the WebAuthn parser rejects.
@@ -32,9 +32,10 @@ var malformedCredentialJSON = json.RawMessage(`{"id":"","type":"","response":{"c
 
 // testPasskeyHandlerWithMocks builds a handler whose email service is present
 // but unconfigured (MockEmailService.IsConfigured defaults to false), so the
-// signup verification send short-circuits without touching the mock.
+// signup verification send short-circuits without touching the mock, and
+// whose Discord service records nothing.
 func testPasskeyHandlerWithMocks(wa *testhelpers.MockWebAuthnService, jwt *testhelpers.MockJWTService, us *testhelpers.MockUserService) *PasskeyHandler {
-	return NewPasskeyHandler(wa, jwt, us, &testhelpers.MockEmailService{}, testConfig())
+	return NewPasskeyHandler(wa, jwt, us, &testhelpers.MockEmailService{}, &testhelpers.MockDiscordService{}, testConfig())
 }
 
 // requireServiceUnavailableError asserts a handler answered with the
@@ -680,7 +681,7 @@ func TestBeginSignupHandler_RefusesBrowserCarryingMarker(t *testing.T) {
 		t.Run(fmt.Sprintf("secure=%v", secure), func(t *testing.T) {
 			cfg := testConfig()
 			cfg.Session.Secure = secure
-			h := NewPasskeyHandler(nil, nil, nil, nil, cfg)
+			h := NewPasskeyHandler(nil, nil, nil, nil, nil, cfg)
 			input := beginSignupRequestWithConsent()
 			input.Body.DateOfBirth = signupconsent.AdultDateOfBirth
 			if secure {

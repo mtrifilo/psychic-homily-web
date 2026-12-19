@@ -2,9 +2,8 @@ package notification
 
 import (
 	"encoding/json"
-	"io"
-	"net/http"
-	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,43 +23,29 @@ func stringPtr(s string) *string { return &s }
 // HELPERS
 // =============================================================================
 
-func setupDiscordTest(t *testing.T) (*DiscordService, chan []byte, *httptest.Server) {
+// setupDiscordTest is a configured service posting to a fake Discord that
+// answers 204 to everything, on a fake clock.
+func setupDiscordTest(t *testing.T) (*DiscordService, chan []byte, *fakeClock) {
 	t.Helper()
-	payloads := make(chan []byte, 10)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		payloads <- body
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	t.Cleanup(server.Close)
-	service := &DiscordService{
-		webhookURL:  server.URL,
-		enabled:     true,
-		frontendURL: "http://localhost:3000",
-		httpClient:  server.Client(),
-	}
-	return service, payloads, server
+	h := newDiscordHarness(t, noContent)
+	return h.svc, h.payloads, h.clock
 }
 
+// waitForPayload returns the next request body the fake Discord received.
 func waitForPayload(t *testing.T, ch chan []byte) []byte {
 	t.Helper()
-	select {
-	case payload := <-ch:
-		return payload
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for webhook payload")
-		return nil
-	}
+	return recvWithin(t, ch, "webhook payload")
 }
 
-func assertNoPayload(t *testing.T, ch chan []byte) {
+// assertNoPayload asserts the service took no notice at all: nothing queued,
+// no sender started, nothing held and so no burst timer armed. A notice is
+// offered or held on the caller's goroutine, so this needs no waiting.
+func assertNoPayload(t *testing.T, svc *DiscordService) {
 	t.Helper()
-	select {
-	case <-ch:
-		t.Fatal("unexpected webhook payload received")
-	case <-time.After(200 * time.Millisecond):
-		// OK — no payload expected
-	}
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	assert.Nil(t, svc.sender, "no sender was started")
+	assert.Zero(t, svc.held.count, "no show is held")
 }
 
 func parseWebhookPayload(t *testing.T, raw []byte) DiscordWebhookPayload {
@@ -163,41 +148,6 @@ func TestHashEmail(t *testing.T) {
 	}
 }
 
-// buildUserName is a thin wrapper over the canonical shared.ResolveUserName
-// chain (username → first/last → email-prefix), substituting the Discord-only
-// "Not provided" label for the chain's anonymous sentinel. Fixtures set ID: 1
-// because the canonical resolver short-circuits ID-0 users to anonymous, and
-// in production every user reaching this path comes from the DB with a real ID.
-func TestBuildUserName(t *testing.T) {
-	tests := []struct {
-		name string
-		user *authm.User
-		want string
-	}{
-		// Canonical chain: username wins over first/last and over email.
-		{"prefers username", &authm.User{ID: 1, Username: stringPtr("dj_cool"), FirstName: stringPtr("John"), LastName: stringPtr("Doe"), Email: stringPtr("john@example.com")}, "dj_cool"},
-		{"full name when no username", &authm.User{ID: 1, FirstName: stringPtr("John"), LastName: stringPtr("Doe")}, "John Doe"},
-		{"first only", &authm.User{ID: 1, FirstName: stringPtr("Jane")}, "Jane"},
-		// Email is only ever shown as its local-part (never the full address).
-		{"email prefix, not full email", &authm.User{ID: 1, Email: stringPtr("solo@example.com")}, "solo"},
-		// Chain bottoms out → Discord-specific terminal label.
-		{"neither", &authm.User{ID: 1}, "Not provided"},
-		{"empty strings", &authm.User{ID: 1, FirstName: stringPtr(""), LastName: stringPtr("")}, "Not provided"},
-		{"nil user", nil, "Not provided"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := buildUserName(tt.user)
-			assert.Equal(t, tt.want, got)
-			// Regression guard for PSY-760: a raw email address must never
-			// surface as the display string outside the canonical chain.
-			if tt.user != nil && tt.user.Email != nil {
-				assert.NotContains(t, got, "@", "buildUserName must not leak a raw email")
-			}
-		})
-	}
-}
-
 func TestBuildVenueList(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -241,17 +191,17 @@ func TestBuildArtistList(t *testing.T) {
 }
 
 // =============================================================================
-// sendWebhook
+// Sending
 // =============================================================================
 
-func TestSendWebhook_Success(t *testing.T) {
+func TestSend_Success(t *testing.T) {
 	svc, payloads, _ := setupDiscordTest(t)
 
 	embed := DiscordEmbed{
 		Title: "Test Embed",
 		Color: ColorBlue,
 	}
-	svc.sendWebhook(embed)
+	svc.enqueue(discordNotice{kind: kindNewUser, embed: embed})
 
 	raw := waitForPayload(t, payloads)
 	payload := parseWebhookPayload(t, raw)
@@ -260,34 +210,7 @@ func TestSendWebhook_Success(t *testing.T) {
 	assert.Equal(t, ColorBlue, payload.Embeds[0].Color)
 }
 
-func TestSendWebhook_ServerError(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	t.Cleanup(server.Close)
-	svc := &DiscordService{
-		webhookURL:  server.URL,
-		enabled:     true,
-		frontendURL: "http://localhost:3000",
-		httpClient:  server.Client(),
-	}
-
-	// Should not panic
-	svc.sendWebhook(DiscordEmbed{Title: "Error Test"})
-}
-
-func TestSendWebhook_InvalidURL(t *testing.T) {
-	svc := &DiscordService{
-		webhookURL: "://invalid",
-		enabled:    true,
-		httpClient: &http.Client{Timeout: 1 * time.Second},
-	}
-
-	// Should not panic
-	svc.sendWebhook(DiscordEmbed{Title: "Bad URL"})
-}
-
-func TestSendWebhook_PayloadStructure(t *testing.T) {
+func TestSend_PayloadStructure(t *testing.T) {
 	svc, payloads, _ := setupDiscordTest(t)
 
 	embed := DiscordEmbed{
@@ -299,7 +222,7 @@ func TestSendWebhook_PayloadStructure(t *testing.T) {
 		},
 		Timestamp: "2026-01-15T12:00:00Z",
 	}
-	svc.sendWebhook(embed)
+	svc.enqueue(discordNotice{kind: kindNewUser, embed: embed})
 
 	raw := waitForPayload(t, payloads)
 	payload := parseWebhookPayload(t, raw)
@@ -319,78 +242,126 @@ func TestSendWebhook_PayloadStructure(t *testing.T) {
 // Notification Methods
 // =============================================================================
 
-func TestNotifyNewUser_Success(t *testing.T) {
+// The new-account notice names the account by its ID and carries nothing
+// else: the whole request body is compared, so no other key can ride along.
+func TestNotifyNewUser_SendsTheIDAlone(t *testing.T) {
 	svc, payloads, _ := setupDiscordTest(t)
-	email := "user@example.com"
-	user := &authm.User{
-		ID:        42,
-		Email:     &email,
-		FirstName: stringPtr("Jane"),
-		LastName:  stringPtr("Doe"),
-	}
 
-	svc.NotifyNewUser(user)
+	svc.NotifyNewUser(42)
 
 	raw := waitForPayload(t, payloads)
 	payload := parseWebhookPayload(t, raw)
 	require.Len(t, payload.Embeds, 1)
-	assert.Equal(t, "New User Registration", payload.Embeds[0].Title)
-	assert.Equal(t, ColorGreen, payload.Embeds[0].Color)
-
-	// Check fields
-	fields := payload.Embeds[0].Fields
-	assert.Equal(t, "42", fields[0].Value) // User ID
-	assert.Equal(t, "us***@example.com", fields[1].Value)
-	assert.Equal(t, "Jane Doe", fields[2].Value)
+	stamp := payload.Embeds[0].Timestamp
+	_, err := time.Parse(time.RFC3339, stamp)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"embeds":[{
+		"title":"New User Registration",
+		"color":`+strconv.Itoa(ColorGreen)+`,
+		"fields":[{"name":"User ID","value":"42","inline":true}],
+		"timestamp":"`+stamp+`"
+	}]}`, string(raw))
 }
 
 func TestNotifyNewUser_NotConfigured(t *testing.T) {
 	svc := &DiscordService{enabled: false}
-	payloads := make(chan []byte, 1)
 
-	email := "test@test.com"
-	svc.NotifyNewUser(&authm.User{Email: &email})
-	assertNoPayload(t, payloads)
+	svc.NotifyNewUser(1)
+	assertNoPayload(t, svc)
 }
 
-func TestNotifyNewUser_NilUser(t *testing.T) {
-	svc, payloads, _ := setupDiscordTest(t)
+// accountMarker is in every name and address of the accounts the notice
+// fixtures carry, so a notice body that quotes any of them is caught.
+const accountMarker = "zyxmarker"
 
-	svc.NotifyNewUser(nil)
-	assertNoPayload(t, payloads)
+func markedAccount(role string) *authm.User {
+	email := accountMarker + "-" + role + "@example.com"
+	first, last, username := accountMarker+"First", accountMarker+"Last", accountMarker+role
+	return &authm.User{ID: 501, Email: &email, FirstName: &first, LastName: &last, Username: &username}
 }
 
-// PSY-760: a username-less, name-less signup now resolves through the canonical
-// chain's email-prefix step (the local-part only — never the full address). This
-// replaced the old "Not provided" output for users that have an email on file.
-func TestNotifyNewUser_NoName_FallsBackToEmailPrefix(t *testing.T) {
-	svc, payloads, _ := setupDiscordTest(t)
-	email := "anon@example.com"
-	user := &authm.User{ID: 1, Email: &email}
-
-	svc.NotifyNewUser(user)
-
-	raw := waitForPayload(t, payloads)
-	payload := parseWebhookPayload(t, raw)
-	nameField := payload.Embeds[0].Fields[2]
-	assert.Equal(t, "Name", nameField.Name)
-	assert.Equal(t, "anon", nameField.Value)
-	assert.NotContains(t, nameField.Value, "@", "Discord embed must not leak a raw email")
+// creditedShow is show with its submitter's public credit filled in.
+func creditedShow(show *contracts.ShowResponse) *contracts.ShowResponse {
+	id := uint(501)
+	name, username := accountMarker+"First "+accountMarker+"Last", accountMarker+"submitter"
+	show.SubmittedBy, show.SubmittedByName, show.SubmittedByUsername = &id, &name, &username
+	return show
 }
 
-// "Not provided" is still the terminal label when the canonical chain bottoms
-// out entirely (no username, no name, no usable email).
-func TestNotifyNewUser_NoIdentifiers_NotProvided(t *testing.T) {
-	svc, payloads, _ := setupDiscordTest(t)
-	user := &authm.User{ID: 1}
+// Every notice kind's field names, in order, and a whole request body that
+// carries no name or address of an account its arguments relate to. Privacy
+// section 4.6 describes what these notices contain.
+func TestNoticeFieldNames(t *testing.T) {
+	details := "Doors moved to 9"
+	address := "123 Main St"
 
-	svc.NotifyNewUser(user)
+	cases := []struct {
+		name string
+		send func(svc *DiscordService, clk *fakeClock)
+		want []string
+	}{
+		{"new account", func(svc *DiscordService, _ *fakeClock) {
+			svc.NotifyNewUser(1)
+		}, []string{"User ID"}},
+		{"new show posted alone", func(svc *DiscordService, clk *fakeClock) {
+			svc.NotifyNewShow(creditedShow(approvedShow(1, "Band")))
+			clk.Advance(showBurstQuietWindow)
+		}, []string{"Show ID", "Status", "Venue(s)", "Artist(s)"}},
+		{"new pending show", func(svc *DiscordService, _ *fakeClock) {
+			svc.NotifyNewShow(creditedShow(pendingShow(2)))
+		}, []string{"Show ID", "Status", "Venue(s)", "Artist(s)", "Actions"}},
+		{"burst summary", func(svc *DiscordService, clk *fakeClock) {
+			svc.NotifyNewShow(creditedShow(approvedShow(3, "Band")))
+			svc.NotifyNewShow(creditedShow(approvedShow(4, "Band")))
+			clk.Advance(showBurstQuietWindow)
+		}, nil},
+		{"show status change to pending", func(svc *DiscordService, _ *fakeClock) {
+			svc.NotifyShowStatusChange("Show 5", 5, "approved", "pending")
+		}, []string{"Show ID", "Actions"}},
+		{"show status change to another status", func(svc *DiscordService, _ *fakeClock) {
+			svc.NotifyShowStatusChange("Show 5", 5, "pending", "private")
+		}, []string{"Show ID"}},
+		{"show approved", func(svc *DiscordService, _ *fakeClock) {
+			svc.NotifyShowApproved(creditedShow(approvedShow(6, "Band")))
+		}, []string{"Show ID", "Event Date", "Venue(s)", "Actions"}},
+		{"show rejected", func(svc *DiscordService, _ *fakeClock) {
+			svc.NotifyShowRejected(creditedShow(approvedShow(7, "Band")), "Duplicate")
+		}, []string{"Show ID", "Event Date", "Venue(s)", "Actions"}},
+		{"show report with details", func(svc *DiscordService, _ *fakeClock) {
+			svc.NotifyShowReport(inaccurateReport(&details))
+		}, []string{"Report Type", "Show", "Event Date", "Details", "Actions"}},
+		{"show report without details", func(svc *DiscordService, _ *fakeClock) {
+			svc.NotifyShowReport(inaccurateReport(nil))
+		}, []string{"Report Type", "Show", "Event Date", "Actions"}},
+		{"new venue with address", func(svc *DiscordService, _ *fakeClock) {
+			svc.NotifyNewVenue(8, "New Club", "Phoenix", "AZ", &address)
+		}, []string{"Venue ID", "Location", "Address", "Actions"}},
+		{"new venue without address", func(svc *DiscordService, _ *fakeClock) {
+			svc.NotifyNewVenue(8, "New Club", "Phoenix", "AZ", nil)
+		}, []string{"Venue ID", "Location", "Actions"}},
+		{"new radio shows", func(svc *DiscordService, _ *fakeClock) {
+			svc.NotifyNewRadioShows("WFMU", []string{"Three Chord Monte"})
+		}, []string{"Shows"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, payloads, clk := setupDiscordTest(t)
 
-	raw := waitForPayload(t, payloads)
-	payload := parseWebhookPayload(t, raw)
-	nameField := payload.Embeds[0].Fields[2]
-	assert.Equal(t, "Name", nameField.Name)
-	assert.Equal(t, "Not provided", nameField.Value)
+			tc.send(svc, clk)
+
+			raw := waitForPayload(t, payloads)
+			payload := parseWebhookPayload(t, raw)
+			require.Len(t, payload.Embeds, 1)
+			var names []string
+			for _, f := range payload.Embeds[0].Fields {
+				names = append(names, f.Name)
+			}
+			assert.Equal(t, tc.want, names)
+			body := strings.ToLower(string(raw))
+			assert.NotContains(t, body, accountMarker)
+			assert.NotContains(t, body, "@example.com")
+		})
+	}
 }
 
 func TestNotifyNewShow_Success(t *testing.T) {
@@ -405,7 +376,7 @@ func TestNotifyNewShow_Success(t *testing.T) {
 		Artists:   []contracts.ArtistResponse{{Name: "The Band", IsHeadliner: &headliner}},
 	}
 
-	svc.NotifyNewShow(show, "submitter@test.com")
+	svc.NotifyNewShow(show)
 
 	raw := waitForPayload(t, payloads)
 	payload := parseWebhookPayload(t, raw)
@@ -430,14 +401,15 @@ func TestNotifyNewShow_UnresolvedZoneWithholdsTheClock(t *testing.T) {
 	at := time.Date(2026, 7, 16, 3, 0, 0, 0, time.UTC)
 
 	t.Run("zone the site cannot name", func(t *testing.T) {
-		svc, payloads, _ := setupDiscordTest(t)
+		svc, payloads, clk := setupDiscordTest(t)
 		svc.NotifyNewShow(&contracts.ShowResponse{
 			ID:        11,
 			Title:     "Windmill Night",
 			EventDate: at,
 			Status:    "approved",
 			Venues:    []contracts.VenueResponse{{Name: "The Windmill", City: "London", State: "England"}},
-		}, "submitter@test.com")
+		})
+		clk.Advance(showBurstQuietWindow)
 
 		payload := parseWebhookPayload(t, waitForPayload(t, payloads))
 		require.Len(t, payload.Embeds, 1)
@@ -445,14 +417,15 @@ func TestNotifyNewShow_UnresolvedZoneWithholdsTheClock(t *testing.T) {
 	})
 
 	t.Run("state map still names one", func(t *testing.T) {
-		svc, payloads, _ := setupDiscordTest(t)
+		svc, payloads, clk := setupDiscordTest(t)
 		svc.NotifyNewShow(&contracts.ShowResponse{
 			ID:        12,
 			Title:     "Rebel Night",
 			EventDate: at,
 			Status:    "approved",
 			Venues:    []contracts.VenueResponse{{Name: "The Rebel Lounge", City: "Phoenix", State: "AZ"}},
-		}, "submitter@test.com")
+		})
+		clk.Advance(showBurstQuietWindow)
 
 		payload := parseWebhookPayload(t, waitForPayload(t, payloads))
 		require.Len(t, payload.Embeds, 1)
@@ -462,17 +435,16 @@ func TestNotifyNewShow_UnresolvedZoneWithholdsTheClock(t *testing.T) {
 
 func TestNotifyNewShow_NotConfigured(t *testing.T) {
 	svc := &DiscordService{enabled: false}
-	payloads := make(chan []byte, 1)
 
-	svc.NotifyNewShow(&contracts.ShowResponse{}, "test@test.com")
-	assertNoPayload(t, payloads)
+	svc.NotifyNewShow(&contracts.ShowResponse{})
+	assertNoPayload(t, svc)
 }
 
 func TestNotifyNewShow_NilShow(t *testing.T) {
-	svc, payloads, _ := setupDiscordTest(t)
+	svc, _, _ := setupDiscordTest(t)
 
-	svc.NotifyNewShow(nil, "test@test.com")
-	assertNoPayload(t, payloads)
+	svc.NotifyNewShow(nil)
+	assertNoPayload(t, svc)
 }
 
 func TestNotifyShowApproved_Success(t *testing.T) {
@@ -494,17 +466,16 @@ func TestNotifyShowApproved_Success(t *testing.T) {
 
 func TestNotifyShowApproved_NotConfigured(t *testing.T) {
 	svc := &DiscordService{enabled: false}
-	payloads := make(chan []byte, 1)
 
 	svc.NotifyShowApproved(&contracts.ShowResponse{})
-	assertNoPayload(t, payloads)
+	assertNoPayload(t, svc)
 }
 
 func TestNotifyShowApproved_NilShow(t *testing.T) {
-	svc, payloads, _ := setupDiscordTest(t)
+	svc, _, _ := setupDiscordTest(t)
 
 	svc.NotifyShowApproved(nil)
-	assertNoPayload(t, payloads)
+	assertNoPayload(t, svc)
 }
 
 func TestNotifyShowRejected_Success(t *testing.T) {
@@ -527,23 +498,22 @@ func TestNotifyShowRejected_Success(t *testing.T) {
 
 func TestNotifyShowRejected_NotConfigured(t *testing.T) {
 	svc := &DiscordService{enabled: false}
-	payloads := make(chan []byte, 1)
 
 	svc.NotifyShowRejected(&contracts.ShowResponse{}, "reason")
-	assertNoPayload(t, payloads)
+	assertNoPayload(t, svc)
 }
 
 func TestNotifyShowRejected_NilShow(t *testing.T) {
-	svc, payloads, _ := setupDiscordTest(t)
+	svc, _, _ := setupDiscordTest(t)
 
 	svc.NotifyShowRejected(nil, "reason")
-	assertNoPayload(t, payloads)
+	assertNoPayload(t, svc)
 }
 
 func TestNotifyShowStatusChange_Success(t *testing.T) {
 	svc, payloads, _ := setupDiscordTest(t)
 
-	svc.NotifyShowStatusChange("Test Show", 5, "approved", "pending", "admin@test.com")
+	svc.NotifyShowStatusChange("Test Show", 5, "approved", "pending")
 
 	raw := waitForPayload(t, payloads)
 	payload := parseWebhookPayload(t, raw)
@@ -562,16 +532,15 @@ func TestNotifyShowStatusChange_Success(t *testing.T) {
 
 func TestNotifyShowStatusChange_NotConfigured(t *testing.T) {
 	svc := &DiscordService{enabled: false}
-	payloads := make(chan []byte, 1)
 
-	svc.NotifyShowStatusChange("Test", 1, "a", "b", "x@y.com")
-	assertNoPayload(t, payloads)
+	svc.NotifyShowStatusChange("Test", 1, "a", "b")
+	assertNoPayload(t, svc)
 }
 
 func TestNotifyShowStatusChange_NonPendingNoActions(t *testing.T) {
 	svc, payloads, _ := setupDiscordTest(t)
 
-	svc.NotifyShowStatusChange("Test Show", 5, "pending", "approved", "admin@test.com")
+	svc.NotifyShowStatusChange("Test Show", 5, "pending", "approved")
 
 	raw := waitForPayload(t, payloads)
 	payload := parseWebhookPayload(t, raw)
@@ -580,20 +549,29 @@ func TestNotifyShowStatusChange_NonPendingNoActions(t *testing.T) {
 	}
 }
 
-func TestNotifyShowReport_Success(t *testing.T) {
-	svc, payloads, _ := setupDiscordTest(t)
-	details := "Wrong date listed"
+// inaccurateReport is the notice for an "inaccurate" report of show 99,
+// "Reported Show", built from a report row whose reporter and reviewer are
+// marked accounts.
+func inaccurateReport(details *string) contracts.ShowReportNotice {
 	report := &communitym.ShowReport{
 		ReportType: communitym.ShowReportTypeInaccurate,
-		Details:    &details,
+		Details:    details,
 		Show: catalogm.Show{
 			Title:     "Reported Show",
 			EventDate: time.Date(2026, 10, 1, 20, 0, 0, 0, time.UTC),
 		},
+		Reporter: markedAccount("reporter"),
+		Reviewer: markedAccount("reviewer"),
 	}
 	report.Show.ID = 99
+	return contracts.NewShowReportNotice(report)
+}
 
-	svc.NotifyShowReport(report, "reporter@test.com")
+func TestNotifyShowReport_Success(t *testing.T) {
+	svc, payloads, _ := setupDiscordTest(t)
+	details := "Wrong date listed"
+
+	svc.NotifyShowReport(inaccurateReport(&details))
 
 	raw := waitForPayload(t, payloads)
 	payload := parseWebhookPayload(t, raw)
@@ -615,49 +593,32 @@ func TestNotifyShowReport_Success(t *testing.T) {
 
 func TestNotifyShowReport_NotConfigured(t *testing.T) {
 	svc := &DiscordService{enabled: false}
-	payloads := make(chan []byte, 1)
 
-	svc.NotifyShowReport(&communitym.ShowReport{}, "x@y.com")
-	assertNoPayload(t, payloads)
-}
-
-func TestNotifyShowReport_NilReport(t *testing.T) {
-	svc, payloads, _ := setupDiscordTest(t)
-
-	svc.NotifyShowReport(nil, "x@y.com")
-	assertNoPayload(t, payloads)
+	svc.NotifyShowReport(contracts.ShowReportNotice{})
+	assertNoPayload(t, svc)
 }
 
 func TestNotifyShowReport_LongDetails(t *testing.T) {
 	svc, payloads, _ := setupDiscordTest(t)
-	longDetails := ""
-	for i := 0; i < 250; i++ {
-		longDetails += "x"
-	}
-	report := &communitym.ShowReport{
+	longDetails := strings.Repeat("x", 250)
+
+	svc.NotifyShowReport(contracts.ShowReportNotice{
 		ReportType: communitym.ShowReportTypeCancelled,
 		Details:    &longDetails,
-		Show:       catalogm.Show{Title: "Test"},
-	}
-	report.Show.ID = 1
-
-	svc.NotifyShowReport(report, "r@t.com")
+		ShowID:     1,
+		ShowTitle:  "Test",
+	})
 
 	raw := waitForPayload(t, payloads)
 	payload := parseWebhookPayload(t, raw)
-	for _, f := range payload.Embeds[0].Fields {
-		if f.Name == "Details" {
-			assert.Len(t, f.Value, 200) // 197 chars + "..."
-			assert.True(t, f.Value[len(f.Value)-3:] == "...")
-		}
-	}
+	assert.Equal(t, strings.Repeat("x", 197)+"...", fieldValue(payload.Embeds[0], "Details"))
 }
 
 func TestNotifyNewVenue_Success(t *testing.T) {
 	svc, payloads, _ := setupDiscordTest(t)
 	addr := "123 Main St"
 
-	svc.NotifyNewVenue(50, "New Club", "Phoenix", "AZ", &addr, "sub@test.com")
+	svc.NotifyNewVenue(50, "New Club", "Phoenix", "AZ", &addr)
 
 	raw := waitForPayload(t, payloads)
 	payload := parseWebhookPayload(t, raw)
@@ -680,16 +641,15 @@ func TestNotifyNewVenue_Success(t *testing.T) {
 
 func TestNotifyNewVenue_NotConfigured(t *testing.T) {
 	svc := &DiscordService{enabled: false}
-	payloads := make(chan []byte, 1)
 
-	svc.NotifyNewVenue(1, "V", "C", "S", nil, "x@y.com")
-	assertNoPayload(t, payloads)
+	svc.NotifyNewVenue(1, "V", "C", "S", nil)
+	assertNoPayload(t, svc)
 }
 
 func TestNotifyNewVenue_NoAddress(t *testing.T) {
 	svc, payloads, _ := setupDiscordTest(t)
 
-	svc.NotifyNewVenue(50, "No Addr Club", "Phoenix", "AZ", nil, "sub@test.com")
+	svc.NotifyNewVenue(50, "No Addr Club", "Phoenix", "AZ", nil)
 
 	raw := waitForPayload(t, payloads)
 	payload := parseWebhookPayload(t, raw)
@@ -701,7 +661,7 @@ func TestNotifyNewVenue_NoAddress(t *testing.T) {
 func TestNotifyNewVenue_CityOnly(t *testing.T) {
 	svc, payloads, _ := setupDiscordTest(t)
 
-	svc.NotifyNewVenue(50, "City Club", "Phoenix", "", nil, "sub@test.com")
+	svc.NotifyNewVenue(50, "City Club", "Phoenix", "", nil)
 
 	raw := waitForPayload(t, payloads)
 	payload := parseWebhookPayload(t, raw)
@@ -736,17 +696,18 @@ func TestNotifyNewRadioShows_Success(t *testing.T) {
 }
 
 func TestNotifyNewRadioShows_EmptyList(t *testing.T) {
-	svc, payloads, _ := setupDiscordTest(t)
+	svc, _, _ := setupDiscordTest(t)
 
 	svc.NotifyNewRadioShows("WFMU", []string{})
 
-	assertNoPayload(t, payloads)
+	assertNoPayload(t, svc)
 }
 
 func TestNotifyNewRadioShows_NotConfigured(t *testing.T) {
 	svc := &DiscordService{enabled: false}
 
 	svc.NotifyNewRadioShows("WFMU", []string{"Show A"})
+	assertNoPayload(t, svc)
 }
 
 func TestNotifyNewRadioShows_CapsAtTwentyFive(t *testing.T) {
@@ -771,7 +732,7 @@ func TestNotifyNewRadioShows_CapsAtTwentyFive(t *testing.T) {
 // an 8 PM Central show (stored as 01:00Z the next day) must render in venue-local
 // time, not the raw UTC instant ("Jul 10, 2026 1:00 AM").
 func TestNotifyNewShow_RendersEventTimeInVenueTimezone(t *testing.T) {
-	svc, payloads, _ := setupDiscordTest(t)
+	svc, payloads, clk := setupDiscordTest(t)
 	chicago := "America/Chicago"
 	show := &contracts.ShowResponse{
 		ID:        68,
@@ -784,7 +745,8 @@ func TestNotifyNewShow_RendersEventTimeInVenueTimezone(t *testing.T) {
 		Venues: []contracts.VenueResponse{{Name: "Gremlin", City: "McAllen", State: "NY", Timezone: &chicago}},
 	}
 
-	svc.NotifyNewShow(show, "submitter@test.com")
+	svc.NotifyNewShow(show)
+	clk.Advance(showBurstQuietWindow)
 
 	raw := waitForPayload(t, payloads)
 	payload := parseWebhookPayload(t, raw)

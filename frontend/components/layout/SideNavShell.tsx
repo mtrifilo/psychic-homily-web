@@ -10,12 +10,12 @@ import { useLocalStorageEnum } from '@/lib/hooks/common/useLocalStorageEnum'
 // `admin-sidebar-collapsed` so the two collapse states are independent.
 const COLLAPSE_STATES = ['expanded', 'collapsed'] as const
 
-// PSY-1116: the side-nav composition. Rendered by AppShell only when the
-// nav-mode cookie resolves to 'side' — it revives the pre-PSY-1013
-// SidebarLayout shape (the global left Sidebar to the left of the content
-// column). Client-side because the Sidebar's collapse state is local + browser
-// persisted; `children` is the server-rendered page subtree passed through as a
-// prop.
+// The row under the top bar: the global side rail to the left of the content
+// column. AppShell renders it for every visitor in both nav layouts; the rail
+// decides by CSS whether it displays (see Sidebar), and when it does not the
+// content column has the whole row. Client-side because the rail's collapse
+// state is local + browser persisted; `children` is the server-rendered page
+// subtree passed through as a prop.
 export function SideNavShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
   const [collapseState, setCollapseState] = useLocalStorageEnum(
@@ -29,10 +29,10 @@ export function SideNavShell({ children }: { children: React.ReactNode }) {
     [collapsed, setCollapseState]
   )
 
-  // The admin area renders its OWN always-on rail (AdminSidebar, PSY-1114), so
-  // suppress the global public sidebar under /admin — otherwise side-nav mode
-  // would stack two left rails. usePathname() strips the ?tab= query, so this
-  // still matches the /admin tab-shell and its sub-routes.
+  // The admin area renders its OWN always-on rail (AdminSidebar), so
+  // the global public sidebar is left out under /admin; otherwise the side
+  // layout would stack two left rails. usePathname() strips the ?tab= query,
+  // so this still matches the /admin tab-shell and its sub-routes.
   const showGlobalSidebar = !pathname.startsWith('/admin')
 
   return (

@@ -77,7 +77,7 @@ func setupAuthRoutes(rc RouteContext) {
 	// under-age refusal marker, named by cookies, and is metered by the
 	// public-read limiter alone. The /auth page's Create account tab reads it
 	// too, for the marker.
-	oauthSignupHandler := authh.NewOAuthSignupHandler(rc.SC.Auth, rc.Cfg)
+	oauthSignupHandler := authh.NewOAuthSignupHandler(rc.SC.Auth, rc.SC.Discord, rc.Cfg)
 	huma.Get(rc.API, authh.OAuthPendingSignupRoute, oauthSignupHandler.PendingSignupHandler)
 	huma.Post(rateLimitedAuthGroup, authh.OAuthFinishSignupRoute, oauthSignupHandler.FinishSignupHandler)
 
@@ -324,6 +324,10 @@ func setupProtectedAuthRoutes(rc RouteContext) {
 	// rides in the /auth/profile preferences payload the client already loads.
 	huma.Put(rc.Protected, "/auth/preferences/home-layout", userPrefsHandler.SetHomeLayoutHandler)
 	huma.Delete(rc.Protected, "/auth/preferences/home-layout", userPrefsHandler.ClearHomeLayoutHandler)
+	// The person's chosen bottom bar tabs and top bar links. No GET, for the
+	// same reason as home-layout: the document rides in /auth/profile.
+	huma.Put(rc.Protected, "/auth/preferences/nav-shortcuts", userPrefsHandler.SetNavShortcutsHandler)
+	huma.Delete(rc.Protected, "/auth/preferences/nav-shortcuts", userPrefsHandler.ClearNavShortcutsHandler)
 	// One-way stamp for the one-time first-save hint; the value rides in the
 	// /auth/profile preferences payload.
 	huma.Put(rc.Protected, "/auth/preferences/first-save-hint", userPrefsHandler.DismissFirstSaveHintHandler)
@@ -379,7 +383,7 @@ func setupPasskeyRoutes(rc RouteContext) {
 		return
 	}
 
-	passkeyHandler := authh.NewPasskeyHandler(rc.SC.WebAuthn, rc.SC.JWT, rc.SC.User, rc.SC.Email, rc.Cfg)
+	passkeyHandler := authh.NewPasskeyHandler(rc.SC.WebAuthn, rc.SC.JWT, rc.SC.User, rc.SC.Email, rc.SC.Discord, rc.Cfg)
 
 	// Passkey sign-in and the sign-up finish share one per-IP budget, more
 	// lenient than the auth one because a WebAuthn flow is several requests.

@@ -55,8 +55,9 @@
  * Human-readable slugs are kept, because knowing WHICH endpoint family is
  * amplifying is the entire signal and those slugs are public identifiers on
  * every page of the site. No request or response bodies, no headers, and no
- * full URLs are attached, so the server `beforeSend` header scrub in
- * `sentry.server.config.ts` has nothing of ours left to filter.
+ * full URLs are attached, so a header scrub has nothing of ours left to
+ * filter (the server and edge scrub in `lib/sentry-scrub.ts`; the browser
+ * Sentry setup has none).
  *
  * SCRUBBING THE SDK'S OWN BREADCRUMBS TOO. Scrubbing only what this module
  * builds would have been theatre. Sentry's default `breadcrumbsIntegration`

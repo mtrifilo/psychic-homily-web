@@ -101,15 +101,13 @@ func (s *VenueService) applyGeocoding(db *gorm.DB, v *catalogm.Venue) {
 }
 
 // streetGeocodeTimeout caps ONE inline street-geocode for a venue, including
-// time waiting on the shared 1 req/s Nominatim limiter and retries — and, since
-// PSY-1609, covering up to TWO sequential lookups: the address as stored, then
-// the abbreviation-expanded form if that missed.
+// time waiting on the shared 1 req/s Nominatim limiter and retries, across
+// every rung of geocodeStreetAddress's ladder (at most three lookups).
 //
-// Deliberately NOT raised to accommodate the second lookup: this runs on the
+// Deliberately NOT raised to accommodate the later rungs: this runs on the
 // venue write path, so the budget is what a user waits, not what the geocoder
-// would like. geocodeExpandingAbbreviations instead declines the retry when too
-// little of the budget remains, which keeps a clean miss memoizable rather than
-// letting it decay into an un-memoized timeout.
+// would like. geocodeStreetAddress instead declines a further lookup when too
+// little of the budget remains (fallbackBudgetError).
 const streetGeocodeTimeout = 15 * time.Second
 
 // streetGeocodeQuery builds the Nominatim query — and, via Key(), the
@@ -150,18 +148,43 @@ func streetGeocodeQuery(v *catalogm.Venue) geo.AddressQuery {
 // Two DISTINCT predicates govern the street-geocode columns — don't conflate
 // them:
 //
-//   - streetGeocodeAttempted: "this exact address key was already looked up"
-//     (hit OR recorded miss). Writers use it to skip redundant network calls;
-//     a clean miss records the key with NULL coords (miss memo) so unresolvable
-//     addresses aren't re-queried forever.
+//   - streetGeocodeAttempted: "this exact address key was already looked up
+//     under the current rules" (a hit, OR a miss memo carrying the current
+//     geo.StreetLookupRulesVersion). Writers use it to skip redundant network calls;
+//     a clean miss records streetGeocodeMissMemo(key) with NULL coords so
+//     unresolvable addresses aren't re-queried forever.
 //   - streetGeocodeFresh: "there is a servable HIT for the current key" —
 //     attempted AND coordinates present. The API read gate uses this; a miss
 //     memo or a stale key never serves coordinates.
 
+// streetGeocodeMissMemo is the geocoded_address value a clean miss of key
+// stores. It carries geo.StreetLookupRulesVersion, so a memo recorded under
+// older lookup rules reads as not attempted and the sweep retries that venue
+// once; a miss under the current rules is memoized again and skipped from
+// then on. A hit carries no version: it is served until its address changes.
+//
+// A memo written before versioning existed is the bare key with NULL
+// coordinates, which also reads as not attempted.
+func streetGeocodeMissMemo(key string) string {
+	return "miss " + geo.StreetLookupRulesVersion + " | " + key
+}
+
 // streetGeocodeAttempted reports whether the venue's CURRENT address key has
-// already been geocoded (successfully or as a recorded miss).
+// already been geocoded: a hit stored under it, or a miss recorded under it
+// with the current rules.
 func streetGeocodeAttempted(v *catalogm.Venue) bool {
-	return v.GeocodedAddress != nil && *v.GeocodedAddress == streetGeocodeQuery(v).Key()
+	if v.GeocodedAddress == nil {
+		return false
+	}
+	key := streetGeocodeQuery(v).Key()
+	switch *v.GeocodedAddress {
+	case streetGeocodeMissMemo(key):
+		return true
+	case key:
+		// Without coordinates this is a miss memo from before versioning.
+		return v.StreetLatitude != nil && v.StreetLongitude != nil
+	}
+	return false
 }
 
 // streetGeocodeFresh reports whether the venue's stored street coordinates
@@ -169,8 +192,11 @@ func streetGeocodeAttempted(v *catalogm.Venue) bool {
 // exists — never looked up, a recorded miss, or the address changed through a
 // path that doesn't re-geocode inline (e.g. a contribution edit). Stale
 // coordinates must never be served.
+//
+// Compares against the bare key rather than going through
+// streetGeocodeAttempted, so no miss-memo encoding can ever serve coordinates.
 func streetGeocodeFresh(v *catalogm.Venue) bool {
-	return streetGeocodeAttempted(v) &&
+	return v.GeocodedAddress != nil && *v.GeocodedAddress == streetGeocodeQuery(v).Key() &&
 		v.StreetLatitude != nil && v.StreetLongitude != nil
 }
 
@@ -202,11 +228,11 @@ func (s *VenueService) applyStreetGeocoding(v *catalogm.Venue) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), streetGeocodeTimeout)
 	defer cancel()
-	// Same stored-address-then-expanded path the sweep uses, and it must stay
-	// that way: a venue created through this inline path would otherwise memoize
-	// a miss, which the sweep then skips by design — so the abbreviation fix
-	// would silently never reach it.
-	res, ok, err := geocodeExpandingAbbreviations(ctx, s.addressGeocoder, q, derefString(v.Address))
+	// Same lookup ladder the sweep uses, and it must stay that way: a venue
+	// created through this inline path would otherwise memoize a miss under the
+	// current rules, which the sweep then skips by design, so a fallback the
+	// sweep has would silently never reach it.
+	res, ok, err := geocodeStreetAddress(ctx, s.addressGeocoder, q, derefString(v.Address))
 	if err != nil {
 		// Deliberately NOT logging the address — unverified submissions may be
 		// private home addresses, and app logs have broader access/retention
@@ -216,7 +242,8 @@ func (s *VenueService) applyStreetGeocoding(v *catalogm.Venue) {
 		return
 	}
 	if !ok {
-		v.GeocodedAddress = &key // miss memo: don't re-query this exact key
+		memo := streetGeocodeMissMemo(key) // don't re-query this key under these rules
+		v.GeocodedAddress = &memo
 		return
 	}
 	v.StreetLatitude = &res.Latitude

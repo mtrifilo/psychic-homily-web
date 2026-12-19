@@ -104,11 +104,7 @@ func (h *ShowReportHandler) ReportShowHandler(ctx context.Context, req *ReportSh
 	// Send Discord notification
 	reportModel, _ := h.showReportService.GetReportByID(report.ID)
 	if reportModel != nil {
-		reporterEmail := ""
-		if user.Email != nil {
-			reporterEmail = *user.Email
-		}
-		h.discordService.NotifyShowReport(reportModel, reporterEmail)
+		h.discordService.NotifyShowReport(contracts.NewShowReportNotice(reportModel))
 	}
 
 	return &ReportShowResponse{Body: *report}, nil

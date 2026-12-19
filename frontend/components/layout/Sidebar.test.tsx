@@ -2,6 +2,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Sidebar } from './Sidebar'
+import {
+  XL_BOTTOM_BAND,
+  SIDE_NAV_RAIL_DISPLAY,
+  displayUtilities,
+} from '@/test/layoutContracts'
 
 const mockPathname = vi.fn(() => '/shows')
 vi.mock('next/navigation', () => ({
@@ -42,6 +47,35 @@ describe('Sidebar', () => {
       isLoading: false,
       logout: vi.fn(),
     })
+  })
+
+  // The layout switch is CSS only, and jsdom loads none, so the classes are
+  // the contract: hidden by default, displayed from `xl` in the side layout.
+  it.each([false, true])(
+    'displays only from xl and only in the side layout (collapsed: %s)',
+    collapsed => {
+      const { container } = render(
+        <Sidebar collapsed={collapsed} onToggleCollapse={onToggleCollapse} />
+      )
+      const rail = container.querySelector('aside') as HTMLElement
+      expect(displayUtilities(rail)).toEqual(SIDE_NAV_RAIL_DISPLAY)
+    }
+  )
+
+  // At `xl` the cookie banner is fixed to the viewport's bottom edge above the
+  // rail, so the rail must end where the banner begins or its Collapse button
+  // sits under it. The height subtracts the band AppShell reserves as its
+  // `xl` bottom padding, and has no narrower variant because the rail never
+  // displays below `xl`.
+  it('ends above the home-indicator inset or the cookie banner, whichever is taller', () => {
+    const { container } = render(
+      <Sidebar collapsed={false} onToggleCollapse={onToggleCollapse} />
+    )
+    const rail = container.querySelector('aside') as HTMLElement
+    const heights = rail.className.split(/\s+/).filter(c => /(^|:)h-\[/.test(c))
+    expect(heights).toEqual([
+      `h-[calc(100vh-var(--topbar-height)-${XL_BOTTOM_BAND})]`,
+    ])
   })
 
   it('renders group headers when expanded', () => {

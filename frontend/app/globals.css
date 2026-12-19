@@ -26,6 +26,24 @@
  * browsers reject as invalid. */
 @custom-variant artist-phone (@media (not (min-width: 40rem)) and (not (min-width: 640px)));
 
+/* The desktop nav layout a visitor chose (lib/nav-mode.ts). Every page's HTML
+ * holds both layouts; `data-nav-mode="side"` on <html> chooses the side rail
+ * and no attribute means the top bar. The server never knows the choice (the
+ * pre-paint script sets the attribute in the browser, before first paint), so
+ * markup must not be rendered differently by it: style by these variants.
+ *
+ * They follow the CHOICE, which holds at every width, phones included. The
+ * chosen layout is on screen only from `xl`: below that the bottom tab bar is
+ * the nav in both. So every use carries `xl:` (or wider) in front, and
+ * lib/navLayoutVariants.lint.test.ts fails one that does not.
+ *
+ * `:where()` keeps both variants at zero added specificity, so each behaves
+ * like any other single-class utility. An element that switches on the layout
+ * starts from a base utility and names the one case it displays in
+ * (`hidden xl:nav-side:flex`), so no two variant rules ever compete. */
+@custom-variant nav-side (&:where([data-nav-mode="side"] *));
+@custom-variant nav-top (&:where(:root:not([data-nav-mode="side"]) *));
+
 /* PSY-646 design system tokens — sourced from Figma file isfHz0oyFK1ALX19IRGg51
  * Light mode = "newsprint" (warm paper background, ink text, burnt-orange primary)
  * Dark mode = "vinyl record shop" (warm darks, faded-poster accents)
@@ -497,12 +515,54 @@
     0 0 4px var(--background);
 }
 
-/* The /venues mini Atlas pane is narrower than the credit pill's shared
- * max-width, so the required OpenStreetMap credit would run past the pane's
- * edge. Bound it to its container and let it wrap. Out-specifies the rule
- * above through the container's own class. */
+/* A small rooms map (RoomsMapCanvas, e.g. the /venues pane) is narrower than
+ * the credit pill's shared max-width, so the required OpenStreetMap credit
+ * would run past the map's edge. Bound it to its container and let it wrap.
+ * Out-specifies the rule above through the container's own class. */
 .ph-mini-atlas.maplibregl-map .maplibregl-ctrl.maplibregl-ctrl-attrib {
   max-width: 100%;
+}
+
+/* The required OpenStreetMap credit stays readable above MapLibre's
+ * cooperative-gesture overlay (z-index 99999), which dims the rest of a rooms
+ * map. These z-indexes must not reach the page's top bar, tab bar or
+ * popovers: each rooms map's box is its own stacking context (`isolate` on
+ * the /venues pane box and the home map's root). */
+.ph-mini-atlas.maplibregl-map .maplibregl-ctrl-bottom-left {
+  z-index: 100000;
+}
+
+/* The home "Venues near you" map's zoom buttons draw at 32px inside a 44px
+ * touch target: the stretched ::after is the target. It grows outward only,
+ * so neither button's target reaches over the other's face. */
+[data-home-venues-map] .maplibregl-map .maplibregl-ctrl-group button {
+  position: relative;
+  width: 32px;
+  height: 32px;
+}
+[data-home-venues-map] .maplibregl-map .maplibregl-ctrl-group button::after {
+  content: '';
+  position: absolute;
+  inset: 0 -6px;
+}
+[data-home-venues-map] .maplibregl-map .maplibregl-ctrl-group button:first-child::after {
+  top: -6px;
+}
+[data-home-venues-map] .maplibregl-map .maplibregl-ctrl-group button:last-child::after {
+  bottom: -6px;
+}
+/* The zoom buttons take the app theme with the streets under them: the card
+ * colour, the border token, and in dark the icons (black SVGs) inverted. */
+[data-home-venues-map] .maplibregl-map .maplibregl-ctrl-group {
+  background: var(--card);
+  border: 1px solid var(--border);
+  box-shadow: none;
+}
+[data-home-venues-map] .maplibregl-map .maplibregl-ctrl-group button + button {
+  border-top-color: var(--border);
+}
+.dark [data-home-venues-map] .maplibregl-map .maplibregl-ctrl-icon {
+  filter: invert(0.9);
 }
 
 /* The Atlas sheet layout (panes under 900px) puts the credit top-left, under
@@ -510,8 +570,8 @@
  * same [data-atlas-credit] element from ATLAS_TOP_CREDIT_OFFSET_PX in
  * cityView.ts. Bottom sheets own the bottom edge there and stop
  * ATLAS_SHEET_TOP_INSET_PX from the top, below the credit. The bound is the
- * viewport's, which is the pane's width with the top nav; with the side nav
- * the pane is narrower and the credit fits only while its text does. */
+ * viewport's, which is the pane's width in this layout: the side nav rail
+ * displays only from 1280px, where the pane stays over 900px. */
 [data-atlas-credit='top']
   .maplibregl-map
   .maplibregl-ctrl-top-left

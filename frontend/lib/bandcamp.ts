@@ -8,6 +8,8 @@
 // the path type on a 404, and reads the canonical embed descriptor so both
 // albums and standalone tracks can be embedded.
 
+import { isTimeoutError } from '@/lib/errors/abortErrors'
+
 const BANDCAMP_FETCH_HEADERS = {
   'User-Agent': 'Mozilla/5.0 (compatible; MusicEmbed/1.0)',
 }
@@ -134,9 +136,45 @@ export function bandcampEmbedSrc(opts: {
   return `https://bandcamp.com/EmbeddedPlayer/${parts.join('/')}/`
 }
 
+/**
+ * Why a Bandcamp page fetch ended with no HTTP status to report.
+ *
+ * - `url-refused`: the host allow-list refused the URL, so no request was made.
+ * - `redirect-refused`: Bandcamp answered with a redirect, which is never
+ *   followed.
+ * - `timeout`: no complete answer inside the fetch timeout.
+ * - `network`: the connection itself failed (DNS, reset, TLS and the like).
+ * - `unknown`: the fetch threw something none of the above describes.
+ */
+export type BandcampFetchFailureCause =
+  | 'url-refused'
+  | 'redirect-refused'
+  | 'timeout'
+  | 'network'
+  | 'unknown'
+
+/**
+ * Response header the album-id route sets, carrying a
+ * {@link BandcampFetchFailureCause}, on the 502 it answers when Bandcamp could
+ * not be reached. The route has already reported that failure, so its presence
+ * tells the browser not to report the same failure a second time, and it tells
+ * this 502 apart from one the hosting platform produced on its own.
+ */
+export const BANDCAMP_UNREACHABLE_HEADER = 'X-Bandcamp-Unreachable'
+
 export type ResolveBandcampResult =
   | { ok: true; embed: BandcampEmbed }
-  | { ok: false; status: number | null; error: string }
+  | {
+      ok: false
+      status: number
+      // True only when Bandcamp answered 404 for the URL and for its
+      // album/track sibling, or the URL has no sibling to try. Any other
+      // failure, a 404 whose sibling failed some other way included, has not
+      // shown the URL to be dead.
+      deadLink: boolean
+      error: string
+    }
+  | (BandcampFetchFailure & { error: string })
 
 // Swap /album/<slug> <-> /track/<slug>. Returns null when the URL has neither
 // segment (e.g. a bare profile URL), so callers don't retry meaninglessly.
@@ -174,12 +212,66 @@ export function parseBandcampEmbedId(
   return null
 }
 
-async function fetchBandcampPage(
-  url: string
-): Promise<{ ok: true; html: string } | { ok: false; status: number | null }> {
+// The message undici gives the `cause` of a fetch refused by
+// `redirect: 'error'`. Internal wording, not an API: it only labels the cause
+// in reports, and if it changes, a refused redirect is labelled `network`
+// while the refusal itself is unaffected.
+const UNDICI_REDIRECT_REFUSED_MESSAGE = 'unexpected redirect'
+
+type BandcampFetchFailure = {
+  ok: false
+  status: null
+  cause: BandcampFetchFailureCause
+  // For `network`, the code (for example `ENOTFOUND`) or else the message of
+  // the error's `cause`; for `unknown`, the thrown error's name. Lets a report
+  // say more than the cause class.
+  causeDetail?: string
+}
+
+type BandcampPage =
+  | { ok: true; html: string }
+  | { ok: false; status: number }
+  | BandcampFetchFailure
+
+/**
+ * Names what a page fetch threw. Matches the shapes Node's fetch (undici)
+ * throws: the timeout signal rejects with a `TimeoutError`, and every
+ * transport failure is a `TypeError('fetch failed')` whose `cause` holds the
+ * real error, with `redirect: 'error'` reporting itself there as the message
+ * `unexpected redirect`.
+ */
+function classifyFetchFailure(error: unknown): BandcampFetchFailure {
+  const failure = (
+    cause: BandcampFetchFailureCause,
+    causeDetail?: string
+  ): BandcampFetchFailure => ({ ok: false, status: null, cause, causeDetail })
+
+  if (isTimeoutError(error)) return failure('timeout')
+
+  const thrown = (error ?? {}) as { name?: unknown; cause?: unknown }
+  if (thrown.cause instanceof Error) {
+    const inner = thrown.cause as Error & { code?: unknown }
+    if (inner.message === UNDICI_REDIRECT_REFUSED_MESSAGE) {
+      return failure('redirect-refused')
+    }
+    return failure(
+      'network',
+      typeof inner.code === 'string' ? inner.code : inner.message
+    )
+  }
+
+  return failure(
+    'unknown',
+    typeof thrown.name === 'string' ? thrown.name : undefined
+  )
+}
+
+async function fetchBandcampPage(url: string): Promise<BandcampPage> {
   // Defensive chokepoint: every fetch (input URL and the swapped sibling) goes
   // through here, so the SSRF host check can't be bypassed by a caller.
-  if (!isAllowedBandcampUrl(url)) return { ok: false, status: null }
+  if (!isAllowedBandcampUrl(url)) {
+    return { ok: false, status: null, cause: 'url-refused' }
+  }
   try {
     const response = await fetch(url, {
       headers: BANDCAMP_FETCH_HEADERS,
@@ -194,19 +286,22 @@ async function fetchBandcampPage(
     })
     if (!response.ok) return { ok: false, status: response.status }
     return { ok: true, html: await response.text() }
-  } catch {
-    return { ok: false, status: null }
+  } catch (error) {
+    return classifyFetchFailure(error)
   }
 }
 
 // Fetch a Bandcamp album/track URL and resolve it to an embeddable descriptor.
 // On a 404 for an /album/ or /track/ URL, retries the sibling path type once
-// before giving up.
+// before giving up; a sibling that does not resolve leaves the input's 404 as
+// the answer.
 export async function resolveBandcampEmbed(
   inputUrl: string
 ): Promise<ResolveBandcampResult> {
   let resolvedUrl = inputUrl
   let page = await fetchBandcampPage(inputUrl)
+  // Stays true when there is no sibling to try.
+  let siblingConfirmsDead = true
 
   if (!page.ok && page.status === 404) {
     const sibling = swapAlbumTrackPath(inputUrl)
@@ -215,18 +310,21 @@ export async function resolveBandcampEmbed(
       if (siblingPage.ok) {
         resolvedUrl = sibling
         page = siblingPage
+      } else {
+        siblingConfirmsDead = siblingPage.status === 404
       }
     }
   }
 
   if (!page.ok) {
+    if (page.status === null) {
+      return { ...page, error: 'Failed to fetch Bandcamp page' }
+    }
     return {
       ok: false,
       status: page.status,
-      error:
-        page.status === null
-          ? 'Failed to fetch Bandcamp page'
-          : `Failed to fetch Bandcamp page: ${page.status}`,
+      deadLink: page.status === 404 && siblingConfirmsDead,
+      error: `Failed to fetch Bandcamp page: ${page.status}`,
     }
   }
 
@@ -235,6 +333,7 @@ export async function resolveBandcampEmbed(
     return {
       ok: false,
       status: 200,
+      deadLink: false,
       error: 'Could not extract embed ID from Bandcamp page',
     }
   }

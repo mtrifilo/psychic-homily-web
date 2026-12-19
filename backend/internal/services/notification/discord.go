@@ -1,18 +1,19 @@
 package notification
 
 import (
-	"bytes"
-	"context"
-	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/getsentry/sentry-go"
 
 	"psychic-homily-backend/internal/config"
-	authm "psychic-homily-backend/internal/models/auth"
+	catalogm "psychic-homily-backend/internal/models/catalog"
 	communitym "psychic-homily-backend/internal/models/community"
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/shared"
@@ -97,12 +98,39 @@ type DiscordWebhookPayload struct {
 	Embeds []DiscordEmbed `json:"embeds"`
 }
 
-// DiscordService handles sending notifications to Discord via webhooks
+// DiscordService handles sending notifications to Discord via webhooks.
+//
+// A service that is not configured never starts its sender, arms no timer and
+// holds nothing. A configured one starts its sender on its first notice; see
+// discord_sender.go for how notices are held, queued and sent.
 type DiscordService struct {
 	webhookURL  string
 	enabled     bool
 	frontendURL string
 	httpClient  *http.Client
+	clock       discordClock
+	// logger and newHub fall back to slog.Default and the current Sentry
+	// client when nil.
+	logger *slog.Logger
+	newHub func() *sentry.Hub
+	// observe, when set, is called with every notice's outcome.
+	observe func(noticeOutcome)
+
+	// mu guards everything below it.
+	mu   sync.Mutex
+	held heldShows
+	// burstSeq numbers the held burst; a burst timer acts only on its own.
+	burstSeq uint64
+	// sender is nil until the first notice is offered.
+	sender      *senderHandle
+	closed      bool
+	dropped     int64
+	dropEpisode bool
+
+	// abandonedNotices and abandonedShows count what the shutdown deadline
+	// cut off.
+	abandonedNotices atomic.Int64
+	abandonedShows   atomic.Int64
 }
 
 // NewDiscordService creates a new Discord notification service
@@ -112,8 +140,13 @@ func NewDiscordService(cfg *config.Config) *DiscordService {
 		enabled:     cfg.Discord.Enabled,
 		frontendURL: cfg.Email.FrontendURL, // Reuse frontend URL from email config
 		httpClient: &http.Client{
-			Timeout: 10 * time.Second,
+			Timeout: webhookAttemptTimeout,
+			// A redirect is answered, not followed: following one would send
+			// the webhook URL, secret token and all, to the redirect's host
+			// in the Referer header.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
+		clock: wallClock{},
 	}
 }
 
@@ -122,35 +155,29 @@ func (s *DiscordService) IsConfigured() bool {
 	return s.enabled && s.webhookURL != ""
 }
 
-// NotifyNewUser sends a notification when a new user registers
-func (s *DiscordService) NotifyNewUser(user *authm.User) {
-	if !s.IsConfigured() || user == nil {
+// NotifyNewUser sends a notification when a new account is created. The
+// notice names the account by its ID only.
+func (s *DiscordService) NotifyNewUser(userID uint) {
+	if !s.IsConfigured() {
 		return
 	}
-
-	email := ""
-	if user.Email != nil {
-		email = HashEmail(*user.Email)
-	}
-
-	name := buildUserName(user)
 
 	embed := DiscordEmbed{
 		Title:     "New User Registration",
 		Color:     ColorGreen,
 		Timestamp: time.Now().UTC().Format(time.RFC3339),
 		Fields: []DiscordEmbedField{
-			{Name: "User ID", Value: fmt.Sprintf("%d", user.ID), Inline: true},
-			{Name: "Email", Value: email, Inline: true},
-			{Name: "Name", Value: name, Inline: true},
+			{Name: "User ID", Value: fmt.Sprintf("%d", userID), Inline: true},
 		},
 	}
 
-	shared.GoSafe(context.Background(), "discord_webhook", func() { s.sendWebhook(embed) })
+	s.enqueue(discordNotice{kind: kindNewUser, embed: embed})
 }
 
-// NotifyNewShow sends a notification when a new show is submitted
-func (s *DiscordService) NotifyNewShow(show *contracts.ShowResponse, submitterEmail string) {
+// NotifyNewShow sends a notification when a new show is submitted. A pending
+// show is sent at once with its review link; any other show is held and sent
+// with the rest of its burst.
+func (s *DiscordService) NotifyNewShow(show *contracts.ShowResponse) {
 	if !s.IsConfigured() || show == nil {
 		return
 	}
@@ -161,37 +188,54 @@ func (s *DiscordService) NotifyNewShow(show *contracts.ShowResponse, submitterEm
 	fields := []DiscordEmbedField{
 		{Name: "Show ID", Value: fmt.Sprintf("%d", show.ID), Inline: true},
 		{Name: "Status", Value: show.Status, Inline: true},
-		{Name: "Submitter", Value: HashEmail(submitterEmail), Inline: true},
 		{Name: "Venue(s)", Value: venues, Inline: false},
 		{Name: "Artist(s)", Value: artists, Inline: false},
 	}
 
-	// Add action links for pending shows
-	if show.Status == "pending" {
+	pending := show.Status == string(catalogm.ShowStatusPending)
+	if pending {
 		actions := fmt.Sprintf("[Review Pending Shows](%s/admin)", s.frontendURL)
 		fields = append(fields, DiscordEmbedField{Name: "Actions", Value: actions, Inline: false})
 	}
 
+	when := discordShowDateTime(show)
 	embed := DiscordEmbed{
 		Title:       fmt.Sprintf("New Show: %s", show.Title),
-		Description: fmt.Sprintf("Event Date: %s", discordShowDateTime(show)),
+		Description: fmt.Sprintf("Event Date: %s", when),
 		Color:       ColorBlue,
 		Timestamp:   time.Now().UTC().Format(time.RFC3339),
 		Fields:      fields,
 	}
 
-	shared.GoSafe(context.Background(), "discord_webhook", func() { s.sendWebhook(embed) })
+	if pending {
+		s.enqueue(discordNotice{kind: kindNewShow, embed: embed, shows: 1})
+		return
+	}
+	s.hold(embed, showSummaryLine(artists, venues, when))
+}
+
+// showSummaryLine is one show's line in a burst summary. Control characters
+// and the Unicode line and paragraph separators become spaces, so a name
+// cannot start a line of its own, and the line is at most
+// showSummaryLineMaxRunes runes, the ellipsis truncateRunes appends included.
+func showSummaryLine(artists, venues, when string) string {
+	line := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp) {
+			return ' '
+		}
+		return r
+	}, fmt.Sprintf("%s at %s, %s", artists, venues, when))
+	return truncateRunes(line, showSummaryLineMaxRunes-1)
 }
 
 // NotifyShowStatusChange sends a notification when a show's status changes
-func (s *DiscordService) NotifyShowStatusChange(showTitle string, showID uint, oldStatus, newStatus, actorEmail string) {
+func (s *DiscordService) NotifyShowStatusChange(showTitle string, showID uint, oldStatus, newStatus string) {
 	if !s.IsConfigured() {
 		return
 	}
 
 	fields := []DiscordEmbedField{
 		{Name: "Show ID", Value: fmt.Sprintf("%d", showID), Inline: true},
-		{Name: "Changed By", Value: HashEmail(actorEmail), Inline: true},
 	}
 
 	// Add action links based on new status
@@ -208,7 +252,7 @@ func (s *DiscordService) NotifyShowStatusChange(showTitle string, showID uint, o
 		Fields:      fields,
 	}
 
-	shared.GoSafe(context.Background(), "discord_webhook", func() { s.sendWebhook(embed) })
+	s.enqueue(discordNotice{kind: kindShowStatusChange, embed: embed})
 }
 
 // NotifyShowApproved sends a notification when an admin approves a show
@@ -232,7 +276,7 @@ func (s *DiscordService) NotifyShowApproved(show *contracts.ShowResponse) {
 		},
 	}
 
-	shared.GoSafe(context.Background(), "discord_webhook", func() { s.sendWebhook(embed) })
+	s.enqueue(discordNotice{kind: kindShowApproved, embed: embed})
 }
 
 // NotifyShowRejected sends a notification when an admin rejects a show
@@ -257,12 +301,12 @@ func (s *DiscordService) NotifyShowRejected(show *contracts.ShowResponse, reason
 		},
 	}
 
-	shared.GoSafe(context.Background(), "discord_webhook", func() { s.sendWebhook(embed) })
+	s.enqueue(discordNotice{kind: kindShowRejected, embed: embed})
 }
 
 // NotifyShowReport sends a notification when a user reports a show issue
-func (s *DiscordService) NotifyShowReport(report *communitym.ShowReport, reporterEmail string) {
-	if !s.IsConfigured() || report == nil {
+func (s *DiscordService) NotifyShowReport(report contracts.ShowReportNotice) {
+	if !s.IsConfigured() {
 		return
 	}
 
@@ -279,14 +323,14 @@ func (s *DiscordService) NotifyShowReport(report *communitym.ShowReport, reporte
 
 	showTitle := "Unknown Show"
 	eventDate := "Unknown Date"
-	if report.Show.ID != 0 {
-		showTitle = report.Show.Title
-		// Date only, so the show row's own state is enough: the report model
-		// carries no venue and a date read on the fallback is still the best
-		// available answer. The layout is the shared one so every Discord post
-		// prints a date the same way.
-		eventDate = report.Show.EventDate.
-			In(utils.EventLocation(nil, derefString(report.Show.State))).
+	if report.ShowID != 0 {
+		showTitle = report.ShowTitle
+		// Date only, so the show row's own state is enough: the report carries
+		// no venue and a date read on the fallback is still the best available
+		// answer. The layout is the shared one so every Discord post prints a
+		// date the same way.
+		eventDate = report.EventDate.
+			In(utils.EventLocation(nil, derefString(report.ShowState))).
 			Format(discordShowDateLayout)
 	}
 
@@ -294,7 +338,6 @@ func (s *DiscordService) NotifyShowReport(report *communitym.ShowReport, reporte
 		{Name: "Report Type", Value: reportTypeDisplay, Inline: true},
 		{Name: "Show", Value: showTitle, Inline: true},
 		{Name: "Event Date", Value: eventDate, Inline: true},
-		{Name: "Reporter", Value: HashEmail(reporterEmail), Inline: true},
 	}
 
 	// Add details if provided
@@ -317,11 +360,11 @@ func (s *DiscordService) NotifyShowReport(report *communitym.ShowReport, reporte
 		Fields:    fields,
 	}
 
-	shared.GoSafe(context.Background(), "discord_webhook", func() { s.sendWebhook(embed) })
+	s.enqueue(discordNotice{kind: kindShowReport, embed: embed})
 }
 
 // NotifyNewVenue sends a notification when a new unverified venue is created
-func (s *DiscordService) NotifyNewVenue(venueID uint, venueName, city, state string, address *string, submitterEmail string) {
+func (s *DiscordService) NotifyNewVenue(venueID uint, venueName, city, state string, address *string) {
 	if !s.IsConfigured() {
 		return
 	}
@@ -334,7 +377,6 @@ func (s *DiscordService) NotifyNewVenue(venueID uint, venueName, city, state str
 	fields := []DiscordEmbedField{
 		{Name: "Venue ID", Value: fmt.Sprintf("%d", venueID), Inline: true},
 		{Name: "Location", Value: location, Inline: true},
-		{Name: "Submitted By", Value: HashEmail(submitterEmail), Inline: true},
 	}
 
 	if address != nil && *address != "" {
@@ -353,7 +395,7 @@ func (s *DiscordService) NotifyNewVenue(venueID uint, venueName, city, state str
 		Fields:      fields,
 	}
 
-	shared.GoSafe(context.Background(), "discord_webhook", func() { s.sendWebhook(embed) })
+	s.enqueue(discordNotice{kind: kindNewVenue, embed: embed})
 }
 
 // NotifyNewRadioShows sends a notification when the periodic discover loop
@@ -384,43 +426,7 @@ func (s *DiscordService) NotifyNewRadioShows(stationName string, newShowNames []
 		},
 	}
 
-	shared.GoSafe(context.Background(), "discord_webhook", func() { s.sendWebhook(embed) })
-}
-
-// sendWebhook sends an embed to the Discord webhook (fire-and-forget)
-func (s *DiscordService) sendWebhook(embed DiscordEmbed) {
-	payload := DiscordWebhookPayload{
-		Embeds: []DiscordEmbed{embed},
-	}
-
-	jsonPayload, err := json.Marshal(payload)
-	if err != nil {
-		sentry.CaptureException(fmt.Errorf("discord webhook marshal failed: %w", err))
-		return
-	}
-
-	resp, err := s.httpClient.Post(s.webhookURL, "application/json", bytes.NewBuffer(jsonPayload))
-	if err != nil {
-		// Redact before capture: the webhook URL carries a secret token in its
-		// path, and net/http's *url.Error embeds the full URL in its message.
-		redacted := utils.RedactErrorURL(err)
-		sentry.WithScope(func(scope *sentry.Scope) {
-			scope.SetTag("service", "discord")
-			scope.SetExtra("embed_title", embed.Title)
-			sentry.CaptureException(fmt.Errorf("discord webhook failed: %w", redacted))
-		})
-		return
-	}
-	defer resp.Body.Close() //nolint:errcheck // deferred Close; nothing actionable on failure
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		sentry.WithScope(func(scope *sentry.Scope) {
-			scope.SetTag("service", "discord")
-			scope.SetExtra("status_code", resp.StatusCode)
-			scope.SetExtra("embed_title", embed.Title)
-			sentry.CaptureMessage(fmt.Sprintf("Discord webhook returned %d", resp.StatusCode))
-		})
-	}
+	s.enqueue(discordNotice{kind: kindNewRadioShows, embed: embed})
 }
 
 // HashEmail masks an email for privacy (e.g., "jo***@example.com")
@@ -442,20 +448,6 @@ func HashEmail(email string) string {
 	}
 
 	return local[:2] + "***@" + domain
-}
-
-// buildUserName builds a display name from user fields.
-//
-// Thin wrapper over the canonical shared.ResolveUserName chain (username →
-// first/last → email-prefix → anonymous). The only Discord-specific twist is
-// the terminal label: where the canonical chain yields its anonymous sentinel,
-// this surface shows "Not provided" to match the embed's other empty-field copy.
-func buildUserName(user *authm.User) string {
-	name := shared.ResolveUserName(user)
-	if name == shared.AnonymousUserName {
-		return "Not provided"
-	}
-	return name
 }
 
 // buildVenueList builds a comma-separated list of venue names

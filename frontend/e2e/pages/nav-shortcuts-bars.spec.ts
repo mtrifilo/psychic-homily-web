@@ -1,0 +1,428 @@
+import { type APIResponse, type Page } from '@playwright/test'
+import { test, expect } from '../fixtures'
+import { bottomTabBar, primaryNav } from '../helpers/nav-layout'
+
+/**
+ * The two bars show the tabs and links a signed-in person saved.
+ *
+ * What only a browser can check: that the server's own HTML carries the
+ * chosen bars when the server could read the viewer's profile, as it can
+ * here (nothing is remembered in the browser, so there is no second source
+ * to fall back on), that a long tab name wraps inside the fixed bottom bar
+ * instead of widening it, that a saved top bar gives up search width before
+ * it gives up a link and then drops whole links off the end, and that the
+ * default top bar never drops one.
+ *
+ * The stored lists belong to the worker's seeded user and the fixture reset
+ * leaves preferences alone, so every test clears them when it ends.
+ */
+const NAV_SHORTCUTS_API = '/api/auth/preferences/nav-shortcuts'
+
+/** The search field's floor: what it narrows to before a link is dropped. */
+const SEARCH_MIN_WIDTH = 160
+
+/** Room for sub-pixel layout: a measured width can land a fraction short. */
+const SUBPIXEL = 0.5
+
+async function expectOk(response: APIResponse, what: string) {
+  expect(response.status(), `${what}: ${await response.text()}`).toBe(200)
+}
+
+async function saveNavShortcuts(
+  page: Page,
+  lists: { bottom_bar?: string[]; top_bar?: string[] }
+) {
+  await expectOk(
+    await page.request.put(NAV_SHORTCUTS_API, { data: { version: 1, ...lists } }),
+    'saving nav shortcuts'
+  )
+}
+
+/**
+ * The hrefs of the anchors inside one nav of the server's HTML, in document
+ * order. Read from the response body, not the DOM: this is what the server
+ * sent, before any script ran.
+ */
+async function serverNavHrefs(page: Page, path: string, navLabel: string) {
+  const response = await page.request.get(path)
+  await expectOk(response, `GET ${path}`)
+  const html = await response.text()
+  const start = html.indexOf(`aria-label="${navLabel}"`)
+  expect(start, `no "${navLabel}" nav in the server HTML`).toBeGreaterThan(-1)
+  const nav = html.slice(start, html.indexOf('</nav>', start))
+  return [...nav.matchAll(/<a\b[^>]*\shref="([^"]+)"/g)].map(match => match[1])
+}
+
+/**
+ * The bottom bar's box and each of its five cells, as laid out. A cell's
+ * label is its own last child: the Account cell's icon wrapper ends in a
+ * span too (the unread badge), so the label is not looked up by descent.
+ */
+async function measureBottomBar(page: Page) {
+  return bottomTabBar(page).evaluate(nav => {
+    const lineCount = (el: Element) => {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      return new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size
+    }
+    const barRect = nav.getBoundingClientRect()
+    const cells = [...nav.querySelectorAll(':scope > div > *')]
+    return {
+      barLeft: barRect.left,
+      barRight: barRect.right,
+      barBottom: barRect.bottom,
+      barHeight: barRect.height,
+      viewportWidth: document.documentElement.clientWidth,
+      viewportHeight: window.innerHeight,
+      pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      cells: cells.map(cell => {
+        const rect = cell.getBoundingClientRect()
+        const label = cell.querySelector(':scope > span:last-child')!
+        const labelRect = label.getBoundingClientRect()
+        return {
+          name: label.textContent,
+          width: rect.width,
+          lines: lineCount(label),
+          labelInsideCell:
+            labelRect.left >= rect.left - 0.5 &&
+            labelRect.right <= rect.right + 0.5 &&
+            labelRect.bottom <= rect.bottom + 0.5,
+          // The label clips what does not fit it, so a word running past
+          // the tab would still sit inside the label's box. Its scroll
+          // width is what shows one.
+          labelSidewaysOverflow: label.scrollWidth - label.clientWidth,
+          contentOverflow: cell.scrollHeight - cell.clientHeight,
+        }
+      }),
+    }
+  })
+}
+
+test.describe('bars from saved nav shortcuts', () => {
+  test.afterEach(async ({ authenticatedPage: page }) => {
+    await expectOk(await page.request.delete(NAV_SHORTCUTS_API), 'clearing nav shortcuts')
+  })
+
+  test('the bottom bar shows the saved tabs, and a long name wraps inside it', async ({
+    authenticatedPage: page,
+  }) => {
+    // Browse is off this bar, and "Show Submissions" is wider than a tab.
+    await saveNavShortcuts(page, { bottom_bar: ['atlas', 'show_submissions', 'radio'] })
+    await page.setViewportSize({ width: 390, height: 844 })
+
+    expect(await serverNavHrefs(page, '/shows', 'Mobile navigation')).toEqual([
+      '/',
+      '/atlas',
+      '/contribute/submissions',
+      '/radio',
+    ])
+
+    await page.goto('/shows')
+    const bar = bottomTabBar(page)
+    await expect(bar).toBeVisible({ timeout: 15_000 })
+    await expect(bar.getByRole('link')).toHaveText(['Home', 'Atlas', 'Show Submissions', 'Radio'])
+    await expect(bar.getByRole('button', { name: 'Browse' })).toHaveCount(0)
+
+    const measured = await measureBottomBar(page)
+
+    // The bar is where it always is: pinned to the bottom edge, 56px of tabs
+    // under a 1px border, on a page no wider than the phone.
+    expect(measured.barBottom).toBe(measured.viewportHeight)
+    expect(measured.barHeight).toBe(57)
+    expect(measured.pageOverflow).toBeLessThanOrEqual(0)
+
+    // Five equal tabs; no name leaves its own tab.
+    expect(measured.cells.map(cell => cell.name)).toEqual([
+      'Home', 'Atlas', 'Show Submissions', 'Radio', 'Account',
+    ])
+    for (const cell of measured.cells) {
+      expect(cell.width, cell.name ?? '').toBe(78)
+      expect(cell.labelInsideCell, `${cell.name} runs out of its tab`).toBe(true)
+      expect(cell.labelSidewaysOverflow, `${cell.name} is cut off sideways`).toBeLessThanOrEqual(0)
+      expect(cell.contentOverflow, `${cell.name} overflows its tab`).toBeLessThanOrEqual(0)
+    }
+    const lines = Object.fromEntries(measured.cells.map(cell => [cell.name, cell.lines]))
+    expect(lines).toEqual({ Home: 1, Atlas: 1, 'Show Submissions': 2, Radio: 1, Account: 1 })
+  })
+
+  // A narrower phone has narrower tabs, down to where one word of a name is
+  // wider than its tab. That word breaks wherever it must, and a name that
+  // would need a third line is cut at two, so what is held here is the bar's
+  // box: it spans the phone, keeps its height and its five equal tabs, and
+  // no name leaves its own tab or is cut off sideways. The page above the
+  // bar is not held: /shows has content of its own wider than a 320px phone.
+  for (const width of [360, 320]) {
+    test(`the bottom bar keeps its shape at ${width}px with a long name on it`, async ({
+      authenticatedPage: page,
+    }) => {
+      await saveNavShortcuts(page, { bottom_bar: ['leaderboard', 'show_submissions', 'my_submissions'] })
+      await page.setViewportSize({ width, height: 740 })
+      await page.goto('/shows')
+      await expect(bottomTabBar(page)).toBeVisible({ timeout: 15_000 })
+      await page.evaluate(() => document.fonts.ready.then(() => undefined))
+
+      const measured = await measureBottomBar(page)
+      expect(measured.viewportWidth).toBe(width)
+      expect(measured.barLeft).toBe(0)
+      expect(measured.barRight).toBe(width)
+      expect(measured.barBottom).toBe(measured.viewportHeight)
+      expect(measured.barHeight).toBe(57)
+      expect(measured.cells.map(cell => cell.name)).toEqual([
+        'Home', 'Leaderboard', 'Show Submissions', 'My Submissions', 'Account',
+      ])
+      for (const cell of measured.cells) {
+        expect(cell.width, cell.name ?? '').toBe(width / 5)
+        expect(cell.labelInsideCell, `${cell.name} runs out of its tab`).toBe(true)
+        expect(cell.labelSidewaysOverflow, `${cell.name} is cut off sideways`).toBeLessThanOrEqual(0)
+        expect(cell.contentOverflow, `${cell.name} overflows its tab`).toBeLessThanOrEqual(0)
+      }
+    })
+  }
+
+  test('with Browse off the bar, the Account sheet opens the Browse list', async ({
+    authenticatedPage: page,
+  }) => {
+    await saveNavShortcuts(page, { bottom_bar: ['shows', 'atlas', 'radio'] })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/shows')
+
+    const bar = bottomTabBar(page)
+    await expect(bar).toBeVisible({ timeout: 15_000 })
+    await bar.getByRole('button', { name: /^Account/ }).click()
+
+    const account = page.getByRole('dialog', { name: 'Account' })
+    await expect(account.getByRole('link', { name: 'Notifications' })).toBeVisible()
+    await account.getByRole('button', { name: 'Browse' }).click()
+
+    // The same sheet, now the Browse list: renamed, the account rows gone,
+    // with focus still inside it. (Dialogs are matched by name throughout:
+    // the cookie banner is a dialog too.)
+    const browse = page.getByRole('dialog', { name: 'Browse' })
+    await expect(browse.getByRole('link', { name: 'Festivals' })).toBeVisible()
+    await expect(account).toHaveCount(0)
+    await expect(browse.getByRole('link', { name: 'Notifications' })).toHaveCount(0)
+    expect(
+      await page.evaluate(() => document.activeElement?.closest('[role="dialog"]') !== null)
+    ).toBe(true)
+    // Library and Graph have no tab on this bar and no menu of their own.
+    await expect(browse.getByRole('link', { name: 'Library' })).toBeVisible()
+    await expect(browse.getByRole('link', { name: 'Graph' })).toBeVisible()
+
+    await browse.getByRole('link', { name: 'Festivals' }).click()
+    await expect(page).toHaveURL(/\/festivals$/)
+    await expect(browse).toHaveCount(0)
+    await expect(account).toHaveCount(0)
+  })
+
+  test('the top bar shows the saved links before the two menus', async ({
+    authenticatedPage: page,
+  }) => {
+    await saveNavShortcuts(page, { top_bar: ['atlas', 'shows', 'show_submissions'] })
+    await page.setViewportSize({ width: 1440, height: 900 })
+
+    expect(await serverNavHrefs(page, '/shows', 'Primary')).toEqual([
+      '/atlas',
+      '/shows',
+      '/contribute/submissions',
+    ])
+
+    await page.goto('/shows')
+    const nav = primaryNav(page)
+    await expect(nav).toBeVisible({ timeout: 15_000 })
+    await expect(nav.getByRole('link')).toHaveText(['Atlas', 'Shows', 'Show Submissions'])
+    await expect(nav.getByRole('link', { name: 'Shows' })).toHaveAttribute('aria-current', 'page')
+    await expect(nav.getByRole('button', { name: 'Browse the catalog' })).toBeVisible()
+    await expect(nav.getByRole('button', { name: 'Contribute' })).toBeVisible()
+  })
+
+  /** The top bar's links, its search field and its last control, as laid out. */
+  async function measureTopBar(page: Page) {
+    return page.evaluate(() => {
+      const header = document.querySelector('header')!
+      const nav = header.querySelector('nav[aria-label="Primary"]')!
+      const hittable = (el: Element) => {
+        const rect = el.getBoundingClientRect()
+        const hit = document.elementFromPoint(
+          rect.left + rect.width / 2,
+          rect.top + rect.height / 2
+        )
+        return hit !== null && el.contains(hit)
+      }
+      const firstLink = nav.querySelector('a')
+      const firstLineTop = firstLink?.getBoundingClientRect().top ?? 0
+      const menus = [...nav.querySelectorAll('button')]
+      const userMenu = header.querySelector('button[aria-label="User menu"]')!
+      return {
+        links: [...nav.querySelectorAll('a')].map(link => {
+          const rect = link.getBoundingClientRect()
+          return {
+            label: link.textContent,
+            inert: link.inert,
+            onTheBar: Math.abs(rect.top - firstLineTop) < 1,
+            hittable: hittable(link),
+            right: rect.right,
+          }
+        }),
+        firstMenuLeft: menus[0].getBoundingClientRect().left,
+        menusHittable: menus.every(hittable),
+        searchWidth: header.querySelector('[role="search"]')!.getBoundingClientRect().width,
+        userMenuRight: userMenu.getBoundingClientRect().right,
+        userMenuHittable: hittable(userMenu),
+        headerOverflow: header.scrollWidth - header.clientWidth,
+      }
+    })
+  }
+
+  // 1280 is where the links first appear and the row is tightest. The default
+  // six must all fit there, with search above its floor: the rule that lets a
+  // long list drop a link must not cost the default bar one.
+  test('the default links all fit at 1280', async ({ authenticatedPage: page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.goto('/shows')
+    await expect(primaryNav(page)).toBeVisible({ timeout: 15_000 })
+
+    const bar = await measureTopBar(page)
+    expect(bar.links.map(link => link.label)).toEqual([
+      'Home', 'Shows', 'Radio', 'Artists', 'Graph', 'Atlas',
+    ])
+    for (const link of bar.links) {
+      expect(link.onTheBar && link.hittable && !link.inert, `${link.label} is not on the bar`).toBe(
+        true
+      )
+    }
+    expect(bar.searchWidth).toBeGreaterThan(SEARCH_MIN_WIDTH)
+    expect(bar.headerOverflow).toBeLessThanOrEqual(0)
+  })
+
+  // Text made larger without the window (a browser's text-only zoom) asks
+  // more of the row than its width was planned for. The default links are
+  // never the part that gives: the search field goes below the floor a saved
+  // list would stop it at, and all six links stay. Chromium has no text-only
+  // zoom, so the nav's own type is enlarged in its place.
+  test('the default links all stay when their text is enlarged', async ({
+    authenticatedPage: page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.goto('/shows')
+    await expect(primaryNav(page)).toBeVisible({ timeout: 15_000 })
+    await page.addStyleTag({
+      content:
+        'nav[aria-label="Primary"], nav[aria-label="Primary"] :is(div, a, button) { font-size: 19px !important; }',
+    })
+    await page.evaluate(() => document.fonts.ready.then(() => undefined))
+
+    const bar = await measureTopBar(page)
+    expect(bar.links.map(link => link.label)).toEqual([
+      'Home', 'Shows', 'Radio', 'Artists', 'Graph', 'Atlas',
+    ])
+    for (const link of bar.links) {
+      expect(link.onTheBar && link.hittable && !link.inert, `${link.label} is not on the bar`).toBe(
+        true
+      )
+    }
+    expect(bar.searchWidth, 'the text was not enlarged enough to test the rule').toBeLessThan(
+      SEARCH_MIN_WIDTH
+    )
+    expect(bar.menusHittable).toBe(true)
+    expect(bar.userMenuHittable).toBe(true)
+    expect(bar.headerOverflow).toBeLessThanOrEqual(0)
+  })
+
+  // A link is semibold on its own page and medium everywhere else, and its
+  // box is the semibold width either way. Opening a page therefore cannot
+  // move the links after it, or push the last one off a full bar.
+  test('a top bar link is as wide on its own page as off it', async ({
+    authenticatedPage: page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    const showsLinkOn = async (path: string) => {
+      await page.goto(path)
+      const link = primaryNav(page).getByRole('link', { name: 'Shows' })
+      await expect(link).toBeVisible({ timeout: 15_000 })
+      await page.evaluate(() => document.fonts.ready.then(() => undefined))
+      return link.evaluate(el => ({
+        width: el.getBoundingClientRect().width,
+        weight: getComputedStyle(el).fontWeight,
+      }))
+    }
+
+    const onItsPage = await showsLinkOn('/shows')
+    const offItsPage = await showsLinkOn('/radio')
+    expect([onItsPage.weight, offItsPage.weight]).toEqual(['600', '500'])
+    expect(onItsPage.width).toBeCloseTo(offItsPage.width, 1)
+  })
+
+  for (const width of [1280, 1440]) {
+    test(`six long links at ${width}: search narrows to its floor, then links drop off the end`, async ({
+      authenticatedPage: page,
+    }) => {
+      await saveNavShortcuts(page, {
+        top_bar: [
+          'show_submissions', 'my_submissions', 'submit_show',
+          'leaderboard', 'collections', 'festivals',
+        ],
+      })
+      await page.setViewportSize({ width, height: 800 })
+      await page.goto('/shows')
+      await expect(primaryNav(page)).toBeVisible({ timeout: 15_000 })
+      // Where the line breaks depends on the web font, and the dropped links
+      // go inert once the browser has measured the row.
+      await page.evaluate(() => document.fonts.ready.then(() => undefined))
+      await expect(primaryNav(page).locator('a[inert]').first()).toBeAttached()
+
+      // A re-wrap reaches the layout one render before it reaches the links,
+      // so the row is read again until the two agree.
+      let bar!: Awaited<ReturnType<typeof measureTopBar>>
+      await expect(async () => {
+        bar = await measureTopBar(page)
+        for (const link of bar.links) {
+          expect(link.inert, `${link.label} is mid re-wrap`).toBe(!link.onTheBar)
+        }
+      }).toPass({ timeout: 5_000 })
+
+      // Whole links, off the end: the bar shows a leading run, and each link
+      // is either fully there or fully gone (not shown, not clickable, not in
+      // the tab order).
+      const shown = bar.links.filter(link => link.onTheBar)
+      const dropped = bar.links.filter(link => !link.onTheBar)
+      expect(shown.length, 'no link fits').toBeGreaterThan(0)
+      expect(dropped.length, 'nothing was dropped; pick longer names').toBeGreaterThan(0)
+      expect(bar.links.slice(0, shown.length)).toEqual(shown)
+      for (const link of shown) {
+        expect(link.hittable && !link.inert, `${link.label} is shown but unusable`).toBe(true)
+      }
+      for (const link of dropped) {
+        expect(!link.hittable && link.inert, `${link.label} is dropped but still reachable`).toBe(
+          true
+        )
+      }
+
+      // The search field gave way first, and stopped at its floor.
+      expect(bar.searchWidth).toBeGreaterThanOrEqual(SEARCH_MIN_WIDTH - SUBPIXEL)
+      expect(bar.searchWidth).toBeLessThanOrEqual(SEARCH_MIN_WIDTH + SUBPIXEL)
+
+      // Nothing runs into anything else or off the window.
+      expect(bar.firstMenuLeft).toBeGreaterThanOrEqual(shown[shown.length - 1].right)
+      expect(bar.menusHittable).toBe(true)
+      expect(bar.userMenuHittable).toBe(true)
+      expect(bar.userMenuRight).toBeLessThanOrEqual(width)
+      expect(bar.headerOverflow).toBeLessThanOrEqual(0)
+
+      // The clip is not a scroll container, so nothing (a focus, a find in
+      // page) can bring the dropped line into view in place of the first.
+      expect(
+        await primaryNav(page).evaluate(nav => {
+          const list = nav.firstElementChild!
+          list.scrollTop = 100
+          return list.scrollTop
+        })
+      ).toBe(0)
+
+      // Festivals is a Browse menu page, so dropped from the bar it is still
+      // one click away there. (A page neither menu lists has no such second
+      // home: see PrimaryNav.)
+      await primaryNav(page).getByRole('button', { name: 'Browse the catalog' }).click()
+      await expect(page.getByRole('menuitem', { name: 'Festivals' })).toBeVisible()
+    })
+  }
+})

@@ -1,8 +1,7 @@
 // Package stageguard is the one place that decides whether a command is
-// pointed at stage and whether an account is one of the two stage test
-// accounts. Every command that reads or writes stage on an agent's behalf
-// resolves its target and its accounts here, so the rules cannot drift
-// between commands.
+// pointed at stage and whether an account is one of the stage test accounts.
+// Every command that reads or writes stage on an agent's behalf resolves its
+// target and its accounts here, so the rules cannot drift between commands.
 package stageguard
 
 import (
@@ -10,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os/exec"
 	"strconv"
@@ -40,6 +40,11 @@ const (
 	// refused on any port: a Railway proxy host is shared, and refusing too
 	// much fails closed.
 	productionDatabaseHost = "shuttle.proxy.rlwy.net"
+
+	// StageAPIOrigin is stage's public API, the only API a command calls.
+	// Stage's backend derives the same origin from StageFrontendURL
+	// (config.ResolveBackendOrigin), which a test asserts.
+	StageAPIOrigin = "https://stage.api.psychichomily.com"
 )
 
 // Railway service names in the stage environment. Service names differ
@@ -139,6 +144,23 @@ func checkNotProduction(databaseURL string) error {
 	return nil
 }
 
+// CheckAPIOrigin allows exactly two kinds of API origin: StageAPIOrigin, the
+// only one a command calls, and a bare http origin on a loopback address,
+// which only a test's local server has. Everything else is refused, whatever
+// domain it names.
+func CheckAPIOrigin(origin string) error {
+	if origin == StageAPIOrigin {
+		return nil
+	}
+	u, err := url.Parse(origin)
+	if err == nil && u.Scheme == "http" && u.User == nil && u.Path == "" && u.RawQuery == "" && u.Fragment == "" && !u.ForceQuery {
+		if ip := net.ParseIP(u.Hostname()); ip != nil && ip.IsLoopback() {
+			return nil
+		}
+	}
+	return fmt.Errorf("refusing: the API origin is not stage's (%s)", StageAPIOrigin)
+}
+
 // dialTarget is the one host and port the driver will dial for a database
 // URL, read with the driver's own parser. The URL's authority is not enough:
 // pgx honours a host in the query string over it, and a comma-separated host
@@ -196,6 +218,17 @@ type Stage struct {
 // SigningKey is the stage backend's token signing key.
 func (s Stage) SigningKey() string {
 	return s.backend[config.EnvJWTSecretKey]
+}
+
+// APIOrigin is the API origin a command may call on this stage: StageAPIOrigin,
+// and only when stage's backend resolves its own public origin to it from the
+// variables it reads (config.ResolveBackendOrigin).
+func (s Stage) APIOrigin() (string, error) {
+	resolved := config.ResolveBackendOrigin(s.Target.FrontendURL, s.backend[config.EnvBackendPublicURL], "")
+	if resolved != StageAPIOrigin {
+		return "", fmt.Errorf("refusing: the stage backend resolves its API origin to %q, not %s", resolved, StageAPIOrigin)
+	}
+	return StageAPIOrigin, CheckAPIOrigin(StageAPIOrigin)
 }
 
 // Resolve reads both services' variables and checks the target they describe.

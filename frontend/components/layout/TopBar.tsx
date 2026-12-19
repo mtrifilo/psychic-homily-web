@@ -11,6 +11,8 @@ import { useAuthContext } from '@/lib/context/AuthContext'
 import { cn } from '@/lib/utils'
 import { useThemeToggle } from './mode-toggle'
 import { PrimaryNav } from './nav/PrimaryNav'
+import { isDefaultTopBar } from './nav/navShortcuts'
+import { useNavShortcuts } from './nav/useNavShortcuts'
 import { SearchTrigger } from './nav/SearchTrigger'
 import { UserMenu } from './nav/UserMenu'
 
@@ -47,9 +49,9 @@ const glitchFilter = (
 // are each elaborated by their own follow-up tickets (Radio became a plain
 // /radio link in PSY-1057); this file just assembles the seams.
 //
-// `variant` (PSY-1116): in side-nav mode the global nav lives in the left
-// Sidebar, so the top bar drops its PrimaryNav and becomes a slim brand +
-// search + theme + account bar. 'full' (default) is the top-nav-mode chrome.
+// The bar's markup is the same in both nav layouts. In side mode the global nav
+// lives in the rail, and PrimaryNav hides itself by CSS (see PrimaryNav), which
+// leaves a slim brand + search + theme + account bar.
 //
 // The signed-in Home tab's masthead: below `sm`, where the bar has no text
 // wordmark, on `/` for a viewer settled as signed in, the dot-field wordmark
@@ -59,12 +61,15 @@ const glitchFilter = (
 // settled auth signal as BottomTabBar, which AuthHydrator seeds before the
 // shell renders, so the server HTML already carries the right brand and
 // hydration does not swap it.
-export function TopBar({ variant = 'full' }: { variant?: 'full' | 'slim' } = {}) {
+export function TopBar() {
   const { toggle: toggleTheme } = useThemeToggle()
   const pathname = usePathname()
   const { user, authStatus } = useAuthContext()
   const showsHomeWordmark =
     pathname === '/' && authStatus === 'authenticated' && user !== null
+  // Only a bar of a person's own links may lose one to a narrow row. See the
+  // width note on the right group.
+  const linksMayDrop = !isDefaultTopBar(useNavShortcuts().topBar)
 
   return (
     <>
@@ -72,13 +77,20 @@ export function TopBar({ variant = 'full' }: { variant?: 'full' | 'slim' } = {})
 
       <header className="sticky top-0 z-50 flex h-[var(--topbar-height)] w-full items-center justify-between border-b border-border/50 bg-background/95 px-4 backdrop-blur-sm supports-[backdrop-filter]:bg-background/60 sm:px-6">
         {/* Left: brand + primary nav.
-            `shrink-0`: the brand and the nav labels are the bar's fixed frame.
-            Left to itself the group would absorb part of any width shortfall by
-            wrapping the wordmark onto two lines (measured at 1280px before
-            PSY-1638) — and it still would not free enough room. The search
-            field on the right is the designated slack absorber instead. */}
-        <div className="flex shrink-0 items-center gap-3 xl:gap-[30px]">
-          <ChromeLink href="/" aria-label="Psychic Homily, home" className="flex items-center gap-2 transition-opacity hover:opacity-80">
+            `shrink-0`: the brand and the default nav links are the bar's
+            fixed frame. Left to itself the group would absorb part of any
+            width shortfall by wrapping the wordmark onto two lines (measured
+            at 1280px), and the brand keeps its own `shrink-0` for that
+            reason. With a person's own links the group may narrow from
+            `xl`, and what narrows inside it is PrimaryNav's link list, after
+            the search field: see the width note on the right group. */}
+        <div
+          className={cn(
+            'flex shrink-0 items-center gap-3 xl:gap-[30px]',
+            linksMayDrop && 'xl:min-w-0 xl:shrink'
+          )}
+        >
+          <ChromeLink href="/" aria-label="Psychic Homily, home" className="flex shrink-0 items-center gap-2 transition-opacity hover:opacity-80">
             {/* Below a 390px viewport the mark narrows (the ink re-fits)
                 rather than push the 36px search target past the bar's right
                 padding: 100vw less the two 16px paddings, the search target
@@ -125,7 +137,7 @@ export function TopBar({ variant = 'full' }: { variant?: 'full' | 'slim' } = {})
               Psychic Homily
             </span>
           </ChromeLink>
-          {variant === 'full' && <PrimaryNav />}
+          <PrimaryNav />
         </div>
 
         {/* Right: search + theme + account.
@@ -140,11 +152,37 @@ export function TopBar({ variant = 'full' }: { variant?: 'full' | 'slim' } = {})
             The search field is the one element here with an arbitrary width, so
             it is the one that gives: the two `min-w-0`s below let the flex
             algorithm take the shortfall out of the only item that still has a
-            shrink factor. It keeps its full 220/320px whenever the row fits and
-            narrows (label truncates, ⌘K hint stays) when it does not — so
-            adding a nav item now costs search width rather than pushing the
-            account cluster off-screen again. */}
-        <div className="flex min-w-0 items-center gap-[14px]">
+            shrink factor. It keeps its full 220/320px whenever the row fits
+            and narrows (label truncates, ⌘K hint stays) when it does not.
+
+            That is the whole rule for the default links, at every width: they
+            never drop. Shows, Radio, Graph and Atlas have no other link in
+            this bar, and every viewer who has not chosen links of their own
+            sees these, so the field gives up all the width it has before
+            anything else moves. Text enlarged without the window (a browser's text-only
+            zoom) is what asks that of it at `xl` and up.
+
+            Any other list (`linksMayDrop`) is a person's own choice of
+            links and may hold long names, so from `xl`, where the links join the
+            row, the order in which things give is fixed instead: the search
+            field first, down to a 160px floor, and only then the links,
+            which drop off the end one whole link at a time (see
+            PrimaryNav). It is the flex algorithm that orders it, not a pair
+            of shrink factors, which would narrow both at once and cost a link
+            the moment the row was a pixel short. This group grows from
+            nothing into whatever the left group leaves (`flex-1`), and its
+            automatic minimum (`min-w-auto`) is its fixed controls plus the
+            field's floor, so the left group is asked to narrow only when
+            this one cannot. The field takes that width up to 320px. Its
+            `w-0` is what makes the floor exact: a box with a set width
+            contributes that width, not its label's, to this group's
+            minimum. */}
+        <div
+          className={cn(
+            'flex min-w-0 items-center gap-[14px]',
+            linksMayDrop && 'xl:min-w-auto xl:flex-1 xl:justify-end'
+          )}
+        >
           {/* ONE search trigger at every width (PSY-1818): the box is 36px —
               an icon tap target — below `sm` and the full field above it, and
               SearchTrigger adapts its own chrome to fit. The `sm` here and the
@@ -152,7 +190,13 @@ export function TopBar({ variant = 'full' }: { variant?: 'full' | 'slim' } = {})
               documents what breaks if they diverge. `shrink-0` below `sm`
               because a 36px icon has nothing to give; at `sm`+ it goes back to
               being the row's designated slack absorber per the note above. */}
-          <div role="search" className="w-9 min-w-0 shrink-0 sm:w-[220px] sm:shrink xl:w-[320px]">
+          <div
+            role="search"
+            className={cn(
+              'w-9 min-w-0 shrink-0 sm:w-[220px] sm:shrink',
+              linksMayDrop ? 'xl:w-0 xl:max-w-[320px] xl:min-w-[160px] xl:grow' : 'xl:w-[320px]'
+            )}
+          >
             <SearchTrigger />
           </div>
 

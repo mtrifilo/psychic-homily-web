@@ -2,7 +2,7 @@
 
 Generated from `frontend/stage-verify/features/*.json` by `cd frontend && bun stage-verify/cli.ts map`. Do not edit this page: change the entries and run `map` again (a unit test fails while the two differ). The manual is `SKILL.md` in this folder.
 
-9 features in 5 areas. Run one with `bun stage-verify/cli.ts entry <name> --target stage --out <dir>`; `affected` lists the entries a set of changed paths calls for.
+11 features in 6 areas. Run one with `bun stage-verify/cli.ts entry <name> --target stage --out <dir>`; `affected` lists the entries a set of changed paths calls for.
 
 Each step is written the way the driver reports it. `{seed.<key>}` is a value from the seed scenario's result line, filled in when the entry runs.
 
@@ -36,9 +36,41 @@ Each step is written the way the driver reports it. `{seed.<key>}` is a value fr
 3. `expect visible text="Sign in to your account"`
 4. `expect absent role=heading name="Admin Console"`
 
-**Covers** `frontend/app/admin/**`, `frontend/features/admin/**`
+**Covers** `frontend/app/admin/**`, `frontend/features/admin/**`, `frontend/lib/auth-href.ts`, `frontend/lib/hooks/common/useAuthRouteGuard.ts`
 
 Notes: A signed-in non-admin sees Access Denied for a moment and is sent home; a visitor is sent to sign in.
+
+## home
+
+### Venues near you, on the signed-in home
+
+`home.nearby-venues` · roles: user · refused for: visitor · seed: none · widths: 1440, 390
+
+**How to reach it**
+
+1. `goto /`
+2. `expect visible role=heading name~/^Shows/`
+3. `scroll testId="home-nearby-venues"`
+
+**What is checked** (every role, theme and width)
+
+- `expect visible within(testId="home-nearby-venues") role=heading name~/^Venues/`
+- `expect visible within(testId="home-nearby-venues") text~/\d+ rooms? · \d+ with shows coming up/`
+- `expect visible testId="nearby-venues-map"`
+- `expect visible within(testId="home-nearby-venues") role=link name~/^All venues in /`
+- `expect visible within(testId="home-nearby-venues") role=button name~/^Change city, now /`
+- `expect visible within(testId="home-nearby-venues") role=link name~/ in the Atlas/`
+- `screenshot section`
+
+**Refused for visitor** (at 1440)
+
+1. `goto /`
+2. `expect visible role=link name="login / sign-up"`
+3. `expect absent testId="home-nearby-venues"`
+
+**Covers** `frontend/features/home/components/nearby-venues/**`, `frontend/features/home/nearbyVenues.ts`, `frontend/features/home/sections.ts`, `frontend/features/scenes/components/RoomsMapCanvas.tsx`, `frontend/features/scenes/components/roomsMapStyle.ts`, `frontend/features/scenes/components/roomsMapReveal.ts`, `frontend/features/scenes/components/venuePinLayer.ts`
+
+Notes: The section's city comes from the account's favourites, else its location: on 2026-12-15 the stage user resolved its city from the driver's location, and that metro held 9 rooms on stage (7 street-placed, 1 booked). A city with no rooms renders no section, so a run from elsewhere can fail the first check for want of rooms, not for a defect. The subline check proves the area's rooms were read; the driver cannot click a point on the map, so the card, the tooltip and the pan are checked by hand. A headless run has no WebGL, so the box may show the map-unavailable state, which this entry accepts: a canvas defect that throws on mount shows the same state, and only a headed run (--headed) proves the map draws.
 
 ## library
 
@@ -62,7 +94,7 @@ Notes: A signed-in non-admin sees Access Denied for a moment and is sent home; a
 2. `expect url path=/auth`
 3. `expect visible text="Sign in to your account"`
 
-**Covers** `frontend/app/library/calendar/**`, `frontend/features/collections/components/saved-shows-calendar/CalendarStepsPage.tsx`, `frontend/features/collections/components/saved-shows-calendar/calendarStepsPageCopy.ts`, `frontend/features/collections/components/saved-shows-calendar/useCalendarStepsPage.ts`, `frontend/features/collections/lib/calendarDevice.ts`, `backend/internal/api/handlers/engagement/calendar_steps.go`
+**Covers** `frontend/app/library/calendar/**`, `frontend/features/collections/components/saved-shows-calendar/CalendarStepsPage.tsx`, `frontend/features/collections/components/saved-shows-calendar/calendarStepsPageCopy.ts`, `frontend/features/collections/components/saved-shows-calendar/useCalendarStepsPage.ts`, `frontend/features/collections/lib/calendarDevice.ts`, `frontend/lib/auth-href.ts`, `frontend/lib/hooks/common/useAuthRouteGuard.ts`, `frontend/lib/hooks/common/useHydrated.ts`, `backend/internal/api/handlers/engagement/calendar_steps.go`
 
 Notes: Checks the state of an account with no calendar link, which is the stage test user's. Never click Add to calendar: it makes the private link (a write) and the page then shows its address, a credential in a screenshot. If the test user ever has a link, this entry fails at the button check; read the screenshots before publishing anything.
 
@@ -108,7 +140,7 @@ Notes: Checks the state of an account with no calendar link, which is the stage 
 2. `expect url path=/auth`
 3. `expect visible text="Sign in to your account"`
 
-**Covers** `frontend/app/library/page.tsx`, `frontend/features/library/**`, `frontend/features/home/components/SavedShowsModule.tsx`, `frontend/features/collections/components/saved-shows-calendar/SavedShowsCalendarLink.tsx`, `frontend/features/collections/components/saved-shows-calendar/calendarPanelArrival.ts`, `frontend/components/shared/SaveButton.tsx`, `backend/internal/api/handlers/engagement/saved_show.go`, `backend/internal/api/routes/saved_shows.go`
+**Covers** `frontend/app/library/page.tsx`, `frontend/features/library/**`, `frontend/features/home/components/SavedShowsModule.tsx`, `frontend/features/collections/components/saved-shows-calendar/SavedShowsCalendarLink.tsx`, `frontend/features/collections/components/saved-shows-calendar/calendarPanelArrival.ts`, `frontend/components/shared/SaveButton.tsx`, `frontend/lib/auth-href.ts`, `frontend/lib/hooks/common/useAuthRouteGuard.ts`, `frontend/lib/hooks/common/useUrlHash.ts`, `backend/internal/api/handlers/engagement/saved_show.go`, `backend/internal/api/routes/saved_shows.go`
 
 Notes: Never click [ Add to calendar ]: opening the panel makes the account's private calendar link when it has none (a write) and shows its address, which is a credential in a screenshot. The arrival fragment #calendar-feed only focuses the link and is removed from the address. The test user's saved shows come from every seeded instance, so the checks look for this instance's venue among them.
 
@@ -127,17 +159,17 @@ Notes: Never click [ Add to calendar ]: opening the panel makes the account's pr
 
 - `expect visible within(role=dialog) role=link name="PSY Stage Test Venue {seed.instance}"`
 - `expect text of within(role=dialog) role=listitem has(role=link name="PSY Stage Test Venue {seed.instance}") ~/added \d+ new shows/`
-- `expect count of within(within(role=dialog) role=listitem has(role=link name="PSY Stage Test Venue {seed.instance}")) role=link name~/PSY Stage Test Show \(venue-alert {seed.instance}\)/ = 5`
+- `expect count of within(within(role=dialog) role=listitem has(role=link name="PSY Stage Test Venue {seed.instance}")) role=link name~/PSY Stage Test Artist {seed.instance}-venue-alert-\d/ = 5`
 - `expect aria-expanded of within(within(role=dialog) role=listitem has(role=link name="PSY Stage Test Venue {seed.instance}")) role=button name~/^\[Show all \d+\]$/ = "false"`
 - `screenshot row-collapsed`
 - `click within(within(role=dialog) role=listitem has(role=link name="PSY Stage Test Venue {seed.instance}")) role=button name~/^\[Show all \d+\]$/`
 - `expect aria-expanded of within(within(role=dialog) role=listitem has(role=link name="PSY Stage Test Venue {seed.instance}")) role=button name="[Show fewer]" = "true"`
-- `expect count of within(within(role=dialog) role=listitem has(role=link name="PSY Stage Test Venue {seed.instance}")) role=link name~/PSY Stage Test Show \(venue-alert {seed.instance}\)/ >= 6`
+- `expect count of within(within(role=dialog) role=listitem has(role=link name="PSY Stage Test Venue {seed.instance}")) role=link name~/PSY Stage Test Artist {seed.instance}-venue-alert-\d/ >= 6`
 - `screenshot row-expanded`
 
-**Covers** `frontend/features/notifications/components/NotificationBell.tsx`, `frontend/features/notifications/components/NotificationList.tsx`, `frontend/features/notifications/types.ts`, `frontend/components/layout/nav/UserMenu.tsx`, `backend/internal/api/handlers/notification/**`, `backend/internal/services/contracts/notification*.go`, `backend/internal/services/notification/filter_service.go`, `backend/internal/services/notification/venue_follow_notify.go`
+**Covers** `frontend/features/notifications/components/NotificationBell.tsx`, `frontend/features/notifications/components/NotificationList.tsx`, `frontend/features/notifications/types.ts`, `frontend/components/layout/nav/UserMenu.tsx`, `frontend/lib/hydration/clickReplay.ts`, `frontend/lib/utils/timeUtils.ts`, `backend/internal/api/handlers/notification/**`, `backend/internal/services/contracts/notification*.go`, `backend/internal/services/notification/filter_service.go`, `backend/internal/services/notification/venue_follow_notify.go`, `backend/internal/services/shared/show_display_title.go`
 
-Notes: The bell is hidden below the sm breakpoint, so the entry runs at 1440 only (the phone reaches the inbox through the Account tab). Opening the bell and the [Show all N] control mark nothing read; the venue and show links in the row do, so the entry never follows them. Needs an alert with more than five upcoming shows (the default seed has eleven).
+Notes: The bell is hidden below the sm breakpoint, so the entry runs at 1440 only (the phone reaches the inbox through the Account tab). Opening the bell and the [Show all N] control mark nothing read; the venue and show links in the row do, so the entry never follows them. Needs an alert with more than five upcoming shows (the default seed has eleven). The seeded shows have no title, as real listings do not, so each line is matched by the act on its bill: a line that shows a date and no name fails the count.
 
 ### A venue alert: the home "From your library" line opens the inbox at the alert with its show list open
 
@@ -159,17 +191,18 @@ Notes: The bell is hidden below the sm breakpoint, so the entry runs at 1440 onl
 2. `expect url path=/notifications hash~/^#notification-\d+$/`
 3. `expect focused css="li[tabindex='-1']"`
 4. `expect aria-expanded of within(css="li[tabindex='-1']") role=button name~/^\[Show / = "true"`
-5. `screenshot arrival-open`
-6. `click within(css="li[tabindex='-1']") role=button name~/^\[Show /`
-7. `expect aria-expanded of within(css="li[tabindex='-1']") role=button name~/^\[Show / = "false"`
-8. `back`
-9. `expect url path=/`
-10. `expect visible role=region name="From your library"`
-11. `click within(role=region name="From your library") css="a[href^='/notifications#notification-']" has(text="PSY Stage Test Venue {seed.instance} · new shows")`
-12. `expect url path=/notifications hash~/^#notification-\d+$/`
-13. `expect focused css="li[tabindex='-1']"`
-14. `expect aria-expanded of within(css="li[tabindex='-1']") role=button name~/^\[Show / = "true"`
-15. `screenshot arrival-again`
+5. `expect count of within(css="li[tabindex='-1']") role=link name~/PSY Stage Test Artist {seed.instance}-venue-alert-\d/ >= 6`
+6. `screenshot arrival-open`
+7. `click within(css="li[tabindex='-1']") role=button name~/^\[Show /`
+8. `expect aria-expanded of within(css="li[tabindex='-1']") role=button name~/^\[Show / = "false"`
+9. `back`
+10. `expect url path=/`
+11. `expect visible role=region name="From your library"`
+12. `click within(role=region name="From your library") css="a[href^='/notifications#notification-']" has(text="PSY Stage Test Venue {seed.instance} · new shows")`
+13. `expect url path=/notifications hash~/^#notification-\d+$/`
+14. `expect focused css="li[tabindex='-1']"`
+15. `expect aria-expanded of within(css="li[tabindex='-1']") role=button name~/^\[Show / = "true"`
+16. `screenshot arrival-again`
 
 **Transition `leave-and-back-keeps-state`** (after reaching it; once, first theme, 390)
 
@@ -187,11 +220,35 @@ Notes: The bell is hidden below the sm breakpoint, so the entry runs at 1440 onl
 12. `expect aria-expanded of within(css="li[tabindex='-1']") role=button name~/^\[Show / = "false"`
 13. `screenshot back-keeps-collapsed`
 
-**Covers** `frontend/app/page.tsx`, `frontend/app/notifications/**`, `frontend/features/home/components/LibraryUpdates.tsx`, `frontend/features/notifications/**`, `backend/internal/api/handlers/notification/**`, `backend/internal/services/contracts/notification*.go`, `backend/internal/services/notification/filter_service.go`, `backend/internal/services/notification/venue_follow_notify.go`
+**Covers** `frontend/app/page.tsx`, `frontend/app/notifications/**`, `frontend/features/home/components/LibraryUpdates.tsx`, `frontend/features/notifications/**`, `frontend/lib/hooks/common/useAuthRouteGuard.ts`, `frontend/lib/hooks/common/useUrlHash.ts`, `backend/internal/api/handlers/notification/**`, `backend/internal/services/contracts/notification*.go`, `backend/internal/services/notification/filter_service.go`, `backend/internal/services/notification/venue_follow_notify.go`, `backend/internal/services/shared/show_display_title.go`
 
-Notes: Needs an alert with more than five shows, so its row has the [Show ...] control. The arrival row is the one the inbox gives tabindex -1. The first transition runs at 1440; the second at 390, where one alert already makes the inbox taller than the window, so the scroll check has a position to keep (a saved scrollY of 0 fails the check), and it leaves through the phone tab bar.
+Notes: Needs an alert with more than five shows, so its row has the [Show ...] control. The arrival row is the one the inbox gives tabindex -1. The seeded shows have no title, as real listings do not, so the open list is matched by the act on each line's bill. The first transition runs at 1440; the second at 390, where one alert already makes the inbox taller than the window, so the scroll check has a position to keep (a saved scrollY of 0 fails the check), and it leaves through the phone tab bar.
 
 ## settings
+
+### Account settings for an unverified address: the Unverified badge and the resend control
+
+`settings.account-unverified` · roles: unverified · seed: none · widths: 1440, 390
+
+**How to reach it**
+
+1. `goto /settings`
+2. `expect visible role=heading name="Settings"`
+3. `click within(role=region name="Account") role=link name="Manage in profile settings"`
+
+**What is checked** (every role, theme and width)
+
+- `expect url path=/profile`
+- `expect visible role=heading name="Edit profile & settings"`
+- `expect visible text="Your sign-in email"`
+- `expect visible text="Unverified"`
+- `expect visible role=button name="Resend verification"`
+- `expect absent text="Verified"`
+- `screenshot account`
+
+**Covers** `frontend/app/settings/**`, `frontend/features/settings/**`, `frontend/app/profile/**`, `frontend/features/auth/components/settings/**`, `frontend/features/auth/components/verification-resend.tsx`, `frontend/features/auth/hooks/useVerificationResendCooldown.ts`
+
+Notes: Needs the unverified test account on the target: on stage, create it once from backend/ with go run ./cmd/stage-sign-in-link create --role unverified --confirm (the sign-in refusal names that command when it is missing). Runs as that account, which the driver refuses unless the profile reports an unverified address. Never click Resend verification: it sends stage mail to the account. If the address was verified by mistake, restore it with backend/cmd/stage-sign-in-link create --role unverified --confirm. The page shows the account's address; the driver masks it in every screenshot and video.
 
 ### Account settings: the sign-in email, from the Settings hub
 
@@ -217,7 +274,7 @@ Notes: Needs an alert with more than five shows, so its row has the [Show ...] c
 2. `expect url path=/auth`
 3. `expect visible text="Sign in to your account"`
 
-**Covers** `frontend/app/settings/**`, `frontend/features/settings/**`, `frontend/app/profile/**`, `frontend/features/auth/components/settings/**`
+**Covers** `frontend/app/settings/**`, `frontend/features/settings/**`, `frontend/app/profile/**`, `frontend/features/auth/components/settings/**`, `frontend/lib/auth-href.ts`, `frontend/lib/hooks/common/useAuthRouteGuard.ts`
 
 Notes: The page shows the account's address; the driver masks it in every screenshot and video.
 
@@ -276,7 +333,7 @@ Notes: The page shows the account's address; the driver masks it in every screen
 2. `expect url path=/auth`
 3. `expect visible text="Sign in to your account"`
 
-**Covers** `frontend/features/collections/components/saved-shows-calendar/SettingsCalendar*.tsx`, `frontend/features/collections/components/saved-shows-calendar/settingsCalendarCopy.ts`, `frontend/features/collections/components/saved-shows-calendar/useSettingsCalendar.ts`, `frontend/features/auth/components/settings/**`, `frontend/features/settings/**`, `frontend/app/settings/page.tsx`, `frontend/app/profile/**`, `backend/internal/api/handlers/engagement/calendar.go`, `backend/internal/api/handlers/engagement/saved_shows_calendar.go`, `backend/internal/api/routes/calendar.go`
+**Covers** `frontend/features/collections/components/saved-shows-calendar/SettingsCalendar*.tsx`, `frontend/features/collections/components/saved-shows-calendar/settingsCalendarCopy.ts`, `frontend/features/collections/components/saved-shows-calendar/useSettingsCalendar.ts`, `frontend/features/collections/lib/calendarDevice.ts`, `frontend/features/auth/components/settings/**`, `frontend/features/settings/**`, `frontend/app/settings/page.tsx`, `frontend/app/profile/**`, `frontend/lib/auth-href.ts`, `frontend/lib/hooks/common/useAuthRouteGuard.ts`, `frontend/lib/hooks/common/useHydrated.ts`, `frontend/lib/hooks/common/useUrlHash.ts`, `backend/internal/api/handlers/engagement/calendar.go`, `backend/internal/api/handlers/engagement/saved_shows_calendar.go`, `backend/internal/api/routes/calendar.go`
 
 Notes: Checks the card of an account with no calendar link, which is the stage test user's. Never click Add to calendar, New link or Turn off: each writes, and with a link the card shows its addresses, credentials in a screenshot. If the test user ever has a link, this entry fails at the no-calendar line; read the screenshots before publishing anything.
 
@@ -324,7 +381,7 @@ Notes: Checks the card of an account with no calendar link, which is the stage t
 6. `expect count of text="New" = 0`
 7. `screenshot no-fragment`
 
-**Covers** `frontend/app/venues/**`, `frontend/features/venues/**`, `frontend/features/shows/components/ShowBill.tsx`, `backend/internal/api/handlers/catalog/venue.go`, `backend/internal/api/routes/venues.go`, `backend/internal/services/contracts/catalog.go`, `backend/internal/services/notification/venue_follow_notify.go`
+**Covers** `frontend/app/venues/**`, `frontend/features/venues/**`, `frontend/features/shows/components/ShowBill.tsx`, `frontend/lib/hooks/common/useUrlHash.ts`, `frontend/lib/utils/timeUtils.ts`, `backend/internal/api/handlers/catalog/venue.go`, `backend/internal/api/routes/venues.go`, `backend/internal/services/contracts/catalog.go`, `backend/internal/services/notification/venue_follow_notify.go`
 
 Notes: The address an alert email's button and the inbox row's venue link carry (#added-<venue-local day>). Every visitor sees the same marks, so the visitor run is the email reader and the user run the signed-in reader. The page is reached by URL because following the inbox row's link would mark the alert read, a write the check must not make.
 
@@ -345,6 +402,14 @@ Notes: The address an alert email's button and the inbox row's venue link carry 
 - `expect visible role=button name~/^Follow/`
 - `screenshot page`
 
+**Transition `city-directory-map`** (after reaching it; once, first theme, 1440)
+
+1. `goto /venues?cities=Phoenix%2CAZ`
+2. `expect visible role=heading name~/^Venues in Phoenix/`
+3. `expect visible testId="venue-mini-atlas"`
+4. `expect visible within(testId="venue-mini-atlas") role=link name~/in the Atlas/`
+5. `screenshot city-directory-map`
+
 **Transition `leave-and-back`** (after reaching it; once, first theme, first width)
 
 1. `click within(role=navigation name="Breadcrumb") role=link name="Venues"`
@@ -357,9 +422,9 @@ Notes: The address an alert email's button and the inbox row's venue link carry 
 8. `expect url path=/venues`
 9. `expect visible role=heading name~/^Venues/`
 
-**Covers** `frontend/app/venues/**`, `frontend/features/venues/**`, `backend/internal/api/handlers/catalog/venue.go`
+**Covers** `frontend/app/venues/**`, `frontend/features/venues/**`, `frontend/features/scenes/components/RoomsMapCanvas.tsx`, `frontend/features/scenes/components/roomsMapStyle.ts`, `backend/internal/api/handlers/catalog/venue.go`
 
-Notes: Valley Bar is a catalogue venue on stage with past shows and no upcoming ones; the Upcoming heading shows either way.
+Notes: Valley Bar is a catalogue venue on stage with past shows and no upcoming ones; the Upcoming heading shows either way. The city-directory-map transition opens the /venues pane (1280 and up) that draws its rooms through RoomsMapCanvas; a headless run has no WebGL, so the pane may hold the map-unavailable state, which still proves the pane and its boundary.
 
 ## Which changes are user-facing
 
@@ -370,27 +435,29 @@ A pull request is user-facing, and gets a stage check after it merges, when it c
 | `frontend/app/**` | pages, layouts, route handlers and the global stylesheet |
 | `frontend/features/**` | feature components, hooks and copy |
 | `frontend/components/**` | shared components |
+| `frontend/lib/**` | shared hooks, utilities and API clients the pages and features run |
 | `backend/internal/api/handlers/**` | request handlers build every response |
 | `backend/internal/api/routes/**` | which endpoints exist and who may call them |
 | `backend/internal/services/contracts/**` | the response and service types handlers return |
 | `backend/internal/services/notification/**` | every alert and digest email (templates, subjects, links) and the inbox rows the notifications API returns |
 | `backend/internal/services/auth/email_outbox.go` | account emails (verification, sign-in, calendar steps) |
+| `backend/internal/services/shared/show_display_title.go` | the name every show line reads as in the inbox rows and digest emails |
 
 | Excluded | Why |
 | --- | --- |
 | `**/*.{test,spec}.{ts,tsx,mts,js,mjs}` | tests |
 | `**/*_test.go` | tests |
 | `**/{__tests__,__mocks__,testhelpers,testdata}/**` | test helpers and data |
-| `**/*.{testutil,fixtures}.{ts,tsx}` | test helpers |
+| `frontend/lib/**/testing/**` | test helpers |
+| `**/{*.testutil,*.fixtures,test-helpers}.{ts,tsx}` | test helpers |
 | `**/*Fixtures.{ts,tsx}` | test fixtures |
 | `**/{mocks_gen,gen_mocks}.go` | generated mocks |
 | `**/*.stories.{ts,tsx}` | stories |
 
 Deliberately not counted:
 
-- `frontend/lib/**`: shared hooks, utilities and API clients: not named by the owner's rule (pages, features, shared components); whether to count them is an open question.
 - `frontend/types/api.d.ts`: generated from the backend's API; the handler and contract paths of the same change already count, and counting it too would list it as uncovered on every such pull request.
 - `frontend/{proxy.ts,next.config.ts,content/**,public/**}`: redirects, build config, blog content and static files.
-- `backend/internal/services/** (other than contracts, notification and the auth email outbox)`: business logic behind the handlers, sweeps and enrichment; too broad to mean "a response changed".
+- `backend/internal/services/** (other than contracts, notification, the auth email outbox and the show display title)`: business logic behind the handlers, sweeps and enrichment; too broad to mean "a response changed".
 - `backend/{internal/models,db/migrations,cmd}/**`: storage and command-line tools.
 - `frontend/{stage-verify,e2e,e2e-hydration,scripts,test}/**, docs, CI, ios/, .claude/`: tooling, tests and documents.

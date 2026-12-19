@@ -48,12 +48,25 @@ func TestOptions_RefuseBeforeReadingRailway(t *testing.T) {
 	}
 	for name, args := range cases {
 		t.Run(name, func(t *testing.T) {
-			err := run(args, &bytes.Buffer{}, &bytes.Buffer{}, failingVariables(t), failingOpener(t))
+			err := run(args, &bytes.Buffer{}, &bytes.Buffer{}, offline(t, failingVariables(t), failingOpener(t)))
 			assert.Error(t, err)
 		})
 	}
 	_, err := parseOptions([]string{"--role", "admin", "--dry-run"}, &bytes.Buffer{})
 	assert.NoError(t, err, "a dry run needs no output")
+}
+
+// offline is an environment whose sign-up must never be called.
+func offline(t *testing.T, variables stageguard.VariableSource, opener stageguard.DatabaseOpener) environment {
+	return environment{
+		variables:    variables,
+		openDatabase: opener,
+		register: func(string, string) error {
+			t.Fatal("the sign-up must not be called")
+			return nil
+		},
+		now: func() time.Time { return testNow },
+	}
 }
 
 func failingVariables(t *testing.T) stageguard.VariableSource {
@@ -120,7 +133,7 @@ func TestRun_RefusesProductionBeforeOpeningDatabase(t *testing.T) {
 			backend, database := stageVariables()
 			mutate(backend, database)
 			var stdout, stderr bytes.Buffer
-			err := run([]string{"--role", "admin", "--stdout"}, &stdout, &stderr, fakeVariables(backend, database), failingOpener(t))
+			err := run([]string{"--role", "admin", "--stdout"}, &stdout, &stderr, offline(t, fakeVariables(backend, database), failingOpener(t)))
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "refusing")
 			for _, secret := range []string{testSigningKey, testDBPassword} {
@@ -137,7 +150,7 @@ func TestRun_ScrubsSecretsFromErrors(t *testing.T) {
 	opener := func(string) (*gorm.DB, error) {
 		return nil, errors.New("dial " + stageTestDBURL + " and " + backendTestDBURL + " with key " + testSigningKey)
 	}
-	err := run([]string{"--role", "user", "--dry-run"}, &bytes.Buffer{}, &bytes.Buffer{}, fakeVariables(backend, database), opener)
+	err := run([]string{"--role", "user", "--dry-run"}, &bytes.Buffer{}, &bytes.Buffer{}, offline(t, fakeVariables(backend, database), opener))
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), testSigningKey)
 	assert.NotContains(t, err.Error(), testDBPassword)

@@ -1,10 +1,11 @@
 import { describe, it, expect } from 'vitest'
 import { Bell, Library } from 'lucide-react'
 import {
-  MOBILE_NAV_VIEWERS, PROFILE_CLAIM_HREF, accountNavItems, buildDestinationIndex, mobileNavFor,
+  NAV_VIEWERS, PROFILE_CLAIM_HREF, accountNavItems, activeNavHref, buildDestinationIndex,
+  composeBrowseSheet,
   navDestination, profileHref, sidebarAccountItems, sidebarGroups, visibleNavItems,
 } from './navData'
-import type { MobileNavViewer } from './navData'
+import type { NavViewer } from './navData'
 
 describe('profileHref', () => {
   it('deep-links to the public identity view when the user has a username', () => {
@@ -47,38 +48,82 @@ describe('accountNavItems', () => {
   })
 })
 
-describe('mobileNavFor', () => {
-  const labels = (viewer: MobileNavViewer) =>
-    mobileNavFor(viewer).primaryTabs.map(t => t.label)
-  const discover = (viewer: MobileNavViewer) =>
-    mobileNavFor(viewer).browseSheetGroups.find(g => g.label === 'Discover')!.items.map(i => i.label)
+describe('composeBrowseSheet', () => {
+  const discover = (viewer: NavViewer, barHrefs: string[]) =>
+    composeBrowseSheet(viewer, new Set(barHrefs))
+      .groups.find(g => g.label === 'Discover')!
+      .items.map(i => i.label)
 
-  // Product Designs P1a (2076:26 / 2077:22): Library takes Radio's tab once
-  // signed in; everyone else keeps the bar as it was.
-  it('gives a signed-in viewer Library in the third tab and everyone else Radio', () => {
-    expect(labels('signed-in')).toEqual(['Home', 'Shows', 'Library'])
-    expect(labels('signed-out')).toEqual(['Home', 'Shows', 'Radio'])
-    expect(mobileNavFor('signed-in').primaryTabs[2].href).toBe('/library')
+  // The default bars: a signed-in viewer's Library tab takes the place Radio
+  // holds for a visitor, so Radio leads that viewer's Discover group.
+  it('lists in Discover whichever of its destinations the bar does not hold', () => {
+    expect(discover('signed-in', ['/', '/shows', '/library'])).toEqual(['Radio', 'Graph', 'Atlas'])
+    expect(discover('signed-out', ['/', '/shows', '/radio'])).toEqual(['Graph', 'Atlas'])
   })
 
-  it('leads the Discover group with Radio only for the viewer whose bar dropped it', () => {
-    expect(discover('signed-in')).toEqual(['Radio', 'Graph', 'Atlas'])
-    expect(discover('signed-out')).toEqual(['Graph', 'Atlas'])
+  it('follows a bar a person filled themselves', () => {
+    expect(discover('signed-in', ['/', '/atlas', '/radio', '/tags'])).toEqual([
+      'Shows', 'Library', 'Graph',
+    ])
   })
 
-  it('never lists a destination in both the bar and the Browse sheet', () => {
-    for (const viewer of MOBILE_NAV_VIEWERS) {
-      const { primaryTabs, browseSheetHrefs } = mobileNavFor(viewer)
-      for (const tab of primaryTabs) expect(browseSheetHrefs, viewer).not.toContain(tab.href)
-    }
+  // Library needs an account.
+  it('lists Library only for a signed-in viewer', () => {
+    expect(discover('signed-in', ['/'])).toContain('Library')
+    expect(discover('signed-out', ['/'])).not.toContain('Library')
   })
 
-  it('resolves every tab through the canonical tables', () => {
-    for (const viewer of MOBILE_NAV_VIEWERS) {
-      for (const tab of mobileNavFor(viewer).primaryTabs) {
-        expect(tab).toEqual(navDestination(tab.href))
+  // The reachability rule behind every bar a person can build: a page with no
+  // menu of its own is on the bar or in the sheet, never in neither.
+  it('never leaves a Discover destination in neither the bar nor the sheet', () => {
+    const all = composeBrowseSheet('signed-in', new Set()).groups[0].items.map(i => i.href)
+    for (const onBar of all) {
+      const { hrefs } = composeBrowseSheet('signed-in', new Set(['/', onBar]))
+      for (const href of all) {
+        expect(href === onBar || hrefs.includes(href), `${href} with ${onBar} on the bar`).toBe(true)
       }
     }
+  })
+
+  it('lists the menu groups whole, whatever the bar holds', () => {
+    const { groups } = composeBrowseSheet('signed-in', new Set(['/', '/artists', '/tags', '/blog']))
+    const labels = (group: string) => groups.find(g => g.label === group)!.items.map(i => i.label)
+    expect(labels('Catalog')).toContain('Artists')
+    expect(labels('Curation')).toContain('Tags')
+    expect(labels('Editorial')).toContain('Blog')
+  })
+
+  it('renders a destination two menus share once, under the first group that claims it', () => {
+    const { groups } = composeBrowseSheet('signed-in', new Set())
+    const owners = groups.filter(g => g.items.some(i => i.href === '/community/leaderboard'))
+    expect(owners.map(g => g.label)).toEqual(['Curation'])
+  })
+
+  it('leaves external links out of the routes that light the Browse tab', () => {
+    const { groups, hrefs } = composeBrowseSheet('signed-out', new Set())
+    expect(groups.flatMap(g => g.items).some(i => i.external)).toBe(true)
+    expect(hrefs.every(href => href.startsWith('/'))).toBe(true)
+  })
+})
+
+describe('activeNavHref', () => {
+  it('picks the link the path sits at or under', () => {
+    expect(activeNavHref('/shows/123', ['/', '/shows', '/radio'])).toBe('/shows')
+    expect(activeNavHref('/', ['/', '/shows'])).toBe('/')
+  })
+
+  // A bar a person filled can hold a page and a page beneath it.
+  it('picks the nearest link when two both hold the path, in either order', () => {
+    expect(activeNavHref('/shows/submit', ['/shows', '/shows/submit'])).toBe('/shows/submit')
+    expect(activeNavHref('/shows/submit', ['/shows/submit', '/shows'])).toBe('/shows/submit')
+    expect(activeNavHref('/scenes/phoenix-az', ['/scenes', '/scenes/phoenix-az'])).toBe('/scenes/phoenix-az')
+    expect(activeNavHref('/shows/123', ['/shows', '/shows/submit'])).toBe('/shows')
+  })
+
+  it('picks none for a path no link holds, and Home only for the home page', () => {
+    expect(activeNavHref('/help', ['/', '/shows'])).toBeUndefined()
+    expect(activeNavHref('/showsomething', ['/shows'])).toBeUndefined()
+    expect(activeNavHref('/shows', [])).toBeUndefined()
   })
 })
 
@@ -173,8 +218,10 @@ describe('composition integrity', () => {
       ...sidebarGroups.map(g => g.items),
       sidebarAccountItems(null),
       accountNavItems(null),
-      ...MOBILE_NAV_VIEWERS.flatMap(viewer =>
-        mobileNavFor(viewer).browseSheetGroups.filter(g => g.label !== 'Scenes').map(g => g.items)
+      ...NAV_VIEWERS.flatMap(viewer =>
+        composeBrowseSheet(viewer, new Set())
+          .groups.filter(g => g.label !== 'Scenes')
+          .map(g => g.items)
       ),
     ]
     for (const items of blocks) {

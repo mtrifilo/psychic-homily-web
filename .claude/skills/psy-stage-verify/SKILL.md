@@ -1,6 +1,6 @@
 ---
 name: psy-stage-verify
-description: Check a page or a feature on STAGE (stage.psychichomily.com) as a visitor, the stage test user or the stage test admin, light and dark, desktop and phone, and keep the proof (screenshots, optional video, a facts file), with one committed driver instead of a throwaway script. Use when an agent must verify a user-facing change on stage, run the stage check after a user-facing merge (post-merge) or the promote gate, seed test data on stage, look at a signed-in or admin page (notifications, library, settings, the calendar panel, admin), run or write a feature-map entry, read stage's emails to the test accounts, or attach stage evidence to a PR. Covers the driver's commands, the step vocabulary, the feature entry format and the generated feature map, which entries a change calls for, seeding, the post-merge procedure, reading the evidence, publishing it on a release, redaction, stage email, the two test accounts, the 15-minute link rule and the Vercel bypass. Stage or a local dispatch stack only; never production.
+description: Check a page or a feature on STAGE (stage.psychichomily.com) as a visitor or one of the stage test accounts (user, user2, an unverified user, admin), light and dark, desktop and phone, and keep the proof (screenshots, optional video, a facts file), with one committed driver instead of a throwaway script. Use when an agent must verify a user-facing change on stage, run the stage check after a user-facing merge (post-merge) or the promote gate, seed test data on stage, look at a signed-in or admin page (notifications, library, settings, the calendar panel, admin), check what a person with an unverified address sees, run or write a feature-map entry, read stage's emails to the test accounts, create a test account or end its sessions, or attach stage evidence to a PR. Covers the driver's commands, the step vocabulary, the feature entry format and the generated feature map, which entries a change calls for, seeding, the post-merge procedure, reading the evidence, publishing it on a release, redaction, stage email, the test accounts and their create and revoke commands, the 15-minute link rule and the Vercel bypass. Stage or a local dispatch stack only; never production.
 ---
 
 # psy-stage-verify: look at stage like a visitor, a user and an admin
@@ -33,7 +33,7 @@ zsh -c 'source ~/.zshrc >/dev/null 2>&1; printf %s "$VERCEL_PROTECTION_BYPASS"' 
 
 The examples below leave that prefix out for brevity; every stage command needs it. The driver removes `DEBUG`, `DEBUG_FILE` and `PWDEBUG` from its environment before Playwright loads (and says so): Playwright's debug logs bypass the driver's redaction and would print the sign-in link and cookies.
 
-For `user` and `admin` the driver mints a sign-in link with `backend/cmd/stage-sign-in-link` (below). That needs the Railway CLI, which resolves the stage link from any worktree under the repo root (no `railway link` needed), and a `backend/` whose code matches the commit stage runs; pass another checkout's backend with `--backend-dir` if yours does not.
+For every signed-in role the driver mints a sign-in link with `backend/cmd/stage-sign-in-link` (below). That needs the Railway CLI, which resolves the stage link from any worktree under the repo root (no `railway link` needed), and a `backend/` whose code matches the commit stage runs; pass another checkout's backend with `--backend-dir` if yours does not.
 
 ## The driver
 
@@ -58,7 +58,7 @@ bun stage-verify/cli.ts promote-gate origin/production..origin/main     # merged
 | Option | Meaning |
 | --- | --- |
 | `--target stage\|local` | Required. `local` reads `<worktree>/dispatch-stack/.env` (see Local stacks). |
-| `--role` | `visitor`, `user`, `admin`; repeat for several. For `entry` it narrows the entry's roles. |
+| `--role` | `visitor`, `user`, `admin`, `user2`, `unverified` (see The test accounts); repeat for several. For `entry` it narrows the entry's roles. |
 | `--out DIR` | Required for runs. Absolute, new or empty, outside every git checkout (use your scratchpad). |
 | `--themes light,dark` / `--viewports 1440,390` | Narrow the matrix (default: both of each). |
 | `--video` | A `.webm` per run. Review it before publishing (Redaction). |
@@ -117,7 +117,7 @@ Rules that keep a check from passing on nothing:
 
 Every run also ends with invariants, kept apart from the steps in the facts: not challenged by the Vercel firewall; the page settled as the run's role; the last full page load answered 2xx; no client-side navigation the page made answered an error (link prefetches and 429s do not count); no page request carried the bypass header; the page never navigated to production; the end screenshot was taken.
 
-**Which session a page has.** The driver never reads signed-in state from the server's HTML or the first frame: a session may be resolved in the browser after hydration. After each run's first page load it waits (up to 15 s) for a settled signal: an enabled `User menu` button for `user` and `admin`, the `login / sign-up` link for a visitor (attached, so it works at 390 where the top bar hides the cluster). A missing signal fails the run's "settled" invariant with a message naming the signal. The choice of signal lives in one place, `frontend/stage-verify/sessionSignal.ts`; change it there when the product changes how it shows a session.
+**Which session a page has.** The driver never reads signed-in state from the server's HTML or the first frame: a session may be resolved in the browser after hydration. After each run's first page load it waits (up to 15 s) for a settled signal: an enabled `User menu` button for every signed-in role, the `login / sign-up` link for a visitor (attached, so it works at 390 where the top bar hides the cluster). A missing signal fails the run's "settled" invariant with a message naming the signal. The choice of signal lives in one place, `frontend/stage-verify/sessionSignal.ts`; change it there when the product changes how it shows a session.
 
 **Vercel firewall.** A document answered `429` with `x-vercel-mitigated: challenge` fails the run as "challenged by the Vercel firewall" and stops the command (exit 2); nothing is retried. Report it to the owner with the facts file. Never change the user agent, spoof a browser or touch the firewall rules to get past it.
 
@@ -186,7 +186,7 @@ To write an entry: open the page with `shoot` first and read `landmarks` and the
 
 `affected` takes repository-relative changed paths, or `--range A..B` (every path any commit in the range touched; a rename counts as its old and its new path, a deletion counts), and prints the entries to run with the paths each covers, then every user-facing changed path no entry covers, then how many paths are not user-facing. Only user-facing paths select entries, so a change to tests alone runs nothing; a path two entries cover runs both.
 
-A path is user-facing when it matches `frontend/app/**`, `frontend/features/**`, `frontend/components/**`, `backend/internal/api/handlers/**`, `backend/internal/api/routes/**`, `backend/internal/services/contracts/**`, `backend/internal/services/notification/**` (every alert and digest email, and the inbox rows the API returns) or `backend/internal/services/auth/email_outbox.go`, and is not a test, test helper or fixture, test data, generated mock or story. The rule is `USER_FACING` in `frontend/stage-verify/coverage.ts`; the feature map page prints it with what is deliberately left out (`frontend/lib/**` among them, an open question for the owner).
+A path is user-facing when it matches `frontend/app/**`, `frontend/features/**`, `frontend/components/**`, `frontend/lib/**` (shared hooks, utilities and API clients), `backend/internal/api/handlers/**`, `backend/internal/api/routes/**`, `backend/internal/services/contracts/**`, `backend/internal/services/notification/**` (every alert and digest email, and the inbox rows the API returns) or `backend/internal/services/auth/email_outbox.go`, and is not a test, test helper or fixture, test data, generated mock or story. The rule is `USER_FACING` in `frontend/stage-verify/coverage.ts`; the feature map page prints it with what is deliberately left out. An entry covers a `frontend/lib` module only when one of its checks asserts something that module produces (a fragment arrival, the sign-in gate opening or refusing, a date or line of copy the check counts or reads), not merely because a page the entry visits imports it. App-wide plumbing such as the API client, the query client and the auth context is therefore covered by no entry, and most of `frontend/lib` reports as uncovered (PARTIAL after merge) until someone checks it by hand or an entry is written for it.
 
 An uncovered user-facing path means nobody has written down how a user reaches what it changed: check it by hand with `shoot` or `steps`, and add an entry (or a `covers` glob) in the same or a follow-up PR.
 
@@ -218,7 +218,7 @@ go run ./cmd/stage-seed clean --instance b --confirm
   result scenario=saved-shows instance=a dry_run=false venue_id=168 venue_slug=... saved=1520,... other_saves=0
   ```
 - **Re-running.** Re-running a scenario puts it back exactly: drifted rows are restored, and the alert is unread again. Running it with different flags (or on another day, since `--day` defaults to today) converges to the new state.
-- **Where to look.** Sign in as the test user. The alert is in the bell and on `/notifications`. The venue page is `/venues/<venue_slug>`, and with the alert-day fragment `/venues/<venue_slug>#added-<day>`. The test rows are unverified and named `PSY Stage Test ...`; they appear in stage's show lists for Tucson, and never in the venue directory or on scene pages. Every instance's rows belong to the same test user, so the inbox and the library show all seeded instances at once; entries pick their own by `{seed.instance}`.
+- **Where to look.** Sign in as the test user. The alert is in the bell and on `/notifications`. The venue page is `/venues/<venue_slug>`, and with the alert-day fragment `/venues/<venue_slug>#added-<day>`. The test venue and artists are unverified and named `PSY Stage Test ...`. The `venue-alert` scenario's upcoming shows have no title, as real listings do not, so each reads as the test artist on its bill; find a seeded show by `data_source = 'stage_seed'`, never by its title. The rows appear in stage's show lists for Tucson, and never in the venue directory or on scene pages. Every instance's rows belong to the same test user, so the inbox and the library show all seeded instances at once; entries pick their own by `{seed.instance}`.
 - **When clean refuses.** `clean` refuses and deletes nothing if anything it did not create points at its rows, for example a follow added by hand as another account; the message names the table, so remove that row first. A clean can also roll back if a row naming a test row was written while it ran; run it again. `venue-alert` owns all alert state of its instance's main venue, so another scenario must not write the batch or alerts there.
 - **Before a stage-to-production database restore**, every seeded row must be gone (a restore would copy them to production, where `stage-seed` cannot reach): `go run ./cmd/stage-seed clean --all` (dry run) must print `clean: no tool rows in scope`. The full gate belongs to `psy-deploy-prod`'s restore section.
 
@@ -285,26 +285,65 @@ Embed `https://github.com/<owner>/<repo>/releases/download/<tag>/<file>` URLs on
 ## Redaction: what must never be published
 
 - The bypass value, a sign-in link or its token, a session cookie, a database URL, a signing key. The driver never prints them: the bypass goes into one request to `https://stage.psychichomily.com/robots.txt` (see The Vercel bypass); the link is read from a private scratch file that is deleted at once, used in a context that records nothing, and registered with the redactor; every string in the facts file and on stdout is redacted (registered secrets, addresses in plain, `%40` or HTML-entity form, credential-like query values, anything shaped like a JWT).
-- Any email address. The two accounts are the owner's mailbox; refer to them by role or tag. Every page the driver records carries a mask that covers addresses in text and form fields with grey boxes, redrawn every frame while anything animates; each screenshot also finishes animations first and adds Playwright's own mask over every element whose text holds an address.
+- Any email address. The test accounts are the owner's mailbox; refer to them by role or tag. Every page the driver records carries a mask that covers addresses in text and form fields with grey boxes, redrawn every frame while anything animates; each screenshot also finishes animations first and adds Playwright's own mask over every element whose text holds an address.
 - A private calendar address (`/feeds/<key>/saved-shows.ics`, `webcal://` with it, or a Google or Outlook subscribe link carrying it percent-encoded; the key is `phcal_` and 64 hex characters): anyone holding it reads the account's saved shows and follows. The redactor replaces the key in text with `<key>` in every one of those forms; a screenshot of a card or panel showing an address cannot be redacted, so never publish one (the stage test user had no calendar link on 2026-12-12, and no entry makes one).
-- Before publishing, check: `grep -rlE "@[A-Za-z0-9-]+\.[A-Za-z]{2,}|%40|eyJ[A-Za-z0-9_-]{20,}|protection-bypass=|/feeds/[A-Za-z0-9_-]{8,}|phcal_[0-9a-f]{8,}" <out>` prints nothing; you have read every PNG; for a video, look at EVERY frame on pages that show an account (`ffmpeg -i x.webm -vf "crop=W:H:X:Y,tile=3x10" -frames:v 1 /abs/sheet.png` on the region that holds the address; sampling at a lower rate can miss a frame). If anything leaks, do not publish; if a link leaked anywhere, stop and report it so the owner can sign that account out everywhere.
+- Before publishing, check: `grep -rlE "@[A-Za-z0-9-]+\.[A-Za-z]{2,}|%40|eyJ[A-Za-z0-9_-]{20,}|protection-bypass=|/feeds/[A-Za-z0-9_-]{8,}|phcal_[0-9a-f]{8,}" <out>` prints nothing; you have read every PNG; for a video, look at EVERY frame on pages that show an account (`ffmpeg -i x.webm -vf "crop=W:H:X:Y,tile=3x10" -frames:v 1 /abs/sheet.png` on the region that holds the address; sampling at a lower rate can miss a frame). If anything leaks, do not publish; if a link leaked anywhere, stop and report it to the owner, and run `revoke` for that account as The test accounts describes.
 
 ## What stays with the owner
 
 Real phones and tablets, a real Google sign-in, signed-in checks on production, reading the owner's mailbox beyond the test accounts' plus-addresses, and any judgement of taste. The driver emulates a 390 px phone in Chromium; it is not a device.
 
-## The two accounts
+## The test accounts
 
-| Role | Recognised by | Admin |
-| --- | --- | --- |
-| `admin` | the one admin-flagged account whose address ends with the `+psy-stage-admin@` tag | yes |
-| `user` | the same mailbox as the admin account, with the `+psy-stage-user@` tag | no |
+| Role | Recognised by | Admin | Address must be | Made by |
+| --- | --- | --- | --- | --- |
+| `admin` | the one admin-flagged account whose address ends with the `+psy-stage-admin@` tag (the anchor) | yes | verified | hand |
+| `user` | the anchor's mailbox with the `+psy-stage-user@` tag | no | verified | hand |
+| `user2` | the anchor's mailbox with the `+psy-stage-user2@` tag | no | verified | `create` |
+| `unverified` | the anchor's mailbox with the `+psy-stage-unverified@` tag | no | **unverified** | `create` |
 
-Both are plus-addresses of the owner's mailbox, so stage's emails to them reach the owner. Never write the full address anywhere (PR, ticket, comment, commit, screenshot); refer to an account by its role or tag. Agents may write test data on stage only through these two accounts.
+All four are plus-addresses of the owner's mailbox, so stage's emails to them reach the owner. Never write the full address anywhere (PR, ticket, comment, commit, screenshot); refer to an account by its role or tag. Agents may write test data on stage only through these accounts. The rules live in one table, `testAccounts` in `backend/internal/stageguard/accounts.go`; the driver's copy of the admin, verified and creatable columns is `ROLE_ACCOUNTS` in `frontend/stage-verify/signin.ts`, and a driver test fails when the two differ.
+
+What each is for: `user2` is a second ordinary person, for a flow where one person's action reaches another (a reply, a follow, a notification someone else caused). `unverified` shows what a signed-in person whose address is not verified sees (the Settings badge, the submission gate); `settings.account-unverified` is its entry. A sign-in link does not verify an address (the magic-link handler never writes `email_verified`; only the verification confirm does), so signing in as `unverified` keeps it unverified.
+
+Tier: stage's test accounts are `new_user` (the accounts `create` registers get the default tier, and `user` and `admin` were `new_user` on 2026-12-13), so a comment or reply posted by `user`, `user2` or `unverified` waits in moderation and notifies no one; `admin`'s posts are visible and notify at once, because the admin flag skips moderation. A local stack's seeded `user` and `user2` (`e2e-user`, `e2e-user-1`) are `contributor`, so the same flow behaves differently there. Check a flow that one account's post drives against that before reporting a defect. Rows `user2` or `unverified` leave on `stage-seed` rows (a follow, a save, a reply on a seeded show or venue) make `stage-seed clean` refuse, because it owns only `user` and `admin` rows; undo them through the product first.
 
 The accounts live in stage's `users` table, so a stage-to-production data restore would copy them; whoever runs one decides what happens to them.
 
-After signing in, the driver reads the profile and refuses to run if the account's admin flag does not match the role.
+After signing in, the driver reads the profile and refuses to run if the account's admin flag or verified state does not match the role.
+
+### Create an account: `create`
+
+From `backend/`, like the sign-in command. A dry run unless `--confirm`; it never touches `user` or `admin` and never sets the admin flag.
+
+```bash
+go run ./cmd/stage-sign-in-link create --role user2                 # dry run: says what it would do
+go run ./cmd/stage-sign-in-link create --role user2 --confirm
+go run ./cmd/stage-sign-in-link create --role unverified --confirm
+```
+
+- No account yet: it signs one up through stage's own `POST https://stage.api.psychichomily.com/auth/register` (a random password that is never kept, the adult date-of-birth fixture, this checkout's terms and privacy versions), so the account is unverified and stage emails it a verification link. The account signs in only by link.
+- `unverified` with a verified address (someone followed its email, or a test verified it): `--confirm` sets `email_verified` back to false in one guarded single-row update. The driver and the sign-in command both refuse the role in that state and name this command.
+- `user2` registered but unverified: it says so and writes nothing. Only when the next bullet allows it, verify it by following the product's verification email: find the message with the Stage email search (recipient filter on the `+psy-stage-user2@` address only), and follow its link with the driver as a visitor, passing the steps through process substitution so no file holds the token (`--file <(printf '%s' '[{"action":"goto","path":"/verify-email?token=..."},{"action":"expect","check":"visible","target":{"textMatches":"Email confirmed"}}]')`). The token is a credential: never write it into a file, a comment or a log. The link works for 24 hours; if the mail is lost or expired, ask the owner to request a sign-in link for that address on stage's sign-in page, which answers an unverified account with a fresh verification email. The owner then follows that email, or tells you in so many words to follow it.
+- Follow a verification email only for an account `create` registered in front of you (its output said `Registered by this run.` minutes before the mail arrived), or when the owner has told you to follow that one. Stage accepts public sign-ups, so an existing account `create` did not register in front of you (`Existing account: registered <time>, not by this run.`) is used only when its id and registered time match the record below, or the owner says so; otherwise, verified or not, do not verify or use it: tell the owner. If `create --confirm` fails after it started the sign-up, nobody can tell whose account now exists: do not verify or use it, and tell the owner. `create` and the sign-in command refuse outright an account that holds a passkey or a connected provider, which `create` never makes.
+- **Record of the accounts `create` made.** `unverified`: id 6, registered 2026-12-13T06:39:53Z, unverified. `user2`: id 7, registered 2026-12-13T06:39:59Z, verified the same day through its own verification email. Update this record whenever `create` registers one again.
+- Otherwise it reports the account as it is and writes nothing, so a second run is always safe.
+
+### End every session an account holds: `revoke`
+
+```bash
+go run ./cmd/stage-sign-in-link revoke --role user                  # dry run
+go run ./cmd/stage-sign-in-link revoke --role user --confirm
+go run ./cmd/stage-sign-in-link revoke --all --confirm              # every test account that exists
+```
+
+It ends every session the account holds (browser sessions and CLI tokens, through the product's own `RevokeAllSessions`) and prints role, id and the new `sessions_valid_after`, after the transaction commits; a refusal for any account writes nothing. A link minted afterwards works as before. `--all` skips a role whose account does not exist yet.
+
+What it does not end, and it says so when it runs:
+- **A sign-in link minted before it.** The link still signs in, and starts a new full-length session, until it expires (at most 15 minutes after it was minted; revoke prints the latest such time). After a leaked link, run `revoke` now and again once that time has passed.
+- **API tokens, calendar feeds, passkeys and connected providers.** A leaked session could have added one before the revoke. Report every leak of a link or a session cookie to the owner as well; `revoke` contains the sessions, it does not close the incident.
+
+Run it after any suspected leak of a sign-in link or a session cookie (as above), and at each promote.
 
 ## Get a sign-in link by hand
 
@@ -315,9 +354,9 @@ go run ./cmd/stage-sign-in-link --role user --dry-run                    # targe
 go run ./cmd/stage-sign-in-link --role user --out /abs/scratchpad/link.txt # mode-600 file
 ```
 
-The command reads stage's signing key and database address from Railway at run time and keeps them in memory. It refuses unless Railway describes stage, the backend's database is the database it reads, and that database's host is not production's; it mints only for the two accounts above (verified, active, with the admin flag matching the role). `--stdout` exists for a human at a terminal; an agent never uses it, because tool output is kept in the transcript and the token carries the account's address.
+The command reads stage's signing key and database address from Railway at run time and keeps them in memory. It refuses unless Railway describes stage, the backend's database is the database it reads, and that database's host is not production's; it mints only for the accounts above, each active and in its role's state (admin flag and verified address as the table says). `--stdout` exists for a human at a terminal; an agent never uses it, because tool output is kept in the transcript and the token carries the account's address.
 
-**The link is a credential for 15 minutes.** It is not single-use: anyone holding it can sign in as that account, as many times as they like, until it expires, and each sign-in starts a full-length session that outlives the link. Never paste it into a PR, ticket, comment, chat or log, never print it in a transcript, and `rm` the file when done. If one leaks, stop and report it so the owner can sign that account out everywhere.
+**The link is a credential for 15 minutes.** It is not single-use: anyone holding it can sign in as that account, as many times as they like, until it expires, and each sign-in starts a full-length session that outlives the link. Never paste it into a PR, ticket, comment, chat or log, never print it in a transcript, and `rm` the file when done. If one leaks, stop and report it to the owner, run `revoke --role <role> --confirm`, and run it again once the link's expiry has passed (the revoke section says why).
 
 ## The Vercel bypass
 
@@ -325,23 +364,24 @@ The command reads stage's signing key and database address from Railway at run t
 
 ## Local stacks
 
-`--target local` reads `<worktree>/dispatch-stack/.env` written by `bash scripts/dispatch/stack-up.sh <worktree> --mode=isolated` (heavy: use the lock; never ports 3000, 8080 or 5433 by hand). Every URL in it must be on localhost. `visitor` works on an isolated or shared stack; `user` and `admin` need an isolated one and `psql` on the PATH: the driver looks up the seeded `e2e-user` and `e2e-admin` accounts in the stack's database and signs a link with the stack's known test secret. Tear the stack down with `stack-down.sh` afterwards.
+`--target local` reads `<worktree>/dispatch-stack/.env` written by `bash scripts/dispatch/stack-up.sh <worktree> --mode=isolated` (heavy: use the lock; never ports 3000, 8080 or 5433 by hand). Every URL in it must be on localhost. `visitor` works on an isolated or shared stack; the signed-in roles need an isolated one and `psql` on the PATH: the driver looks up the seeded account for the role (`e2e-user`, `e2e-admin`, `e2e-user-1` for `user2`, `e2e-unverified` for `unverified`; `LOCAL_ACCOUNTS` in `signin.ts`) in the stack's database and signs a link with the stack's known test secret. Tear the stack down with `stack-down.sh` afterwards.
 
 ## Stage email: the test accounts' mail
 
-Stage sends real email (Resend is configured on the stage backend). Both test accounts are plus-addresses of the owner's mailbox, so stage's mail to them lands there, and the Gmail connector can read it. The owner's rule (2026-12-06): agents read stage's email through the connector, searching ONLY for mail sent to the two test addresses.
+Stage sends real email (Resend is configured on the stage backend). The test accounts are plus-addresses of the owner's mailbox, so stage's mail to them lands there, and the Gmail connector can read it. The owner's rule (2026-12-06): agents read stage's email through the connector, searching ONLY for mail sent to the test addresses.
 
-**Finding a message.** Search with a recipient filter on the two plus-addresses and a time window, nothing broader:
+**Finding a message.** Search with a recipient filter on the plus-addresses you need (one or more of the four tags) and a time window, nothing broader:
 
 ```
 to:<mailbox>+psy-stage-user@<domain> OR to:<mailbox>+psy-stage-admin@<domain> newer_than:1d
+to:<mailbox>+psy-stage-user2@<domain> newer_than:1h
 ```
 
 `<mailbox>@<domain>` is the mailbox the Gmail connector is signed in to. Type the full addresses only into the search call; never write them into a file, a command, a comment, a PR, a ticket, a commit or a log (refer to the accounts by role or tag). Narrow the window to the minutes around the action that sent the mail (`after:`/`before:` take epoch seconds). Read sender, subject and date from the search results first; open a body only when the check needs it. On 2026-12-12 this search (with `newer_than:14d`) returned exactly the two account-verification emails of 2026-12-06 and nothing else.
 
-**A body is a transcript entry.** Reading a message puts every link in it into the session transcript. A sign-in link, a verification link or a password-reset link is a credential for as long as it is valid; an alert email's unsubscribe link carries a token that acts for the account. Never copy one into a file, comment or command, never open it outside the driver, and if one reaches anything that is kept or shared, stop and report it so the owner can sign that account out everywhere.
+**A body is a transcript entry.** Reading a message puts every link in it into the session transcript. A sign-in link, a verification link or a password-reset link is a credential for as long as it is valid; an alert email's unsubscribe link carries a token that acts for the account. Never copy one into a file or comment, never open it outside the driver (the one exception is verifying `user2`, through the driver by process substitution, as The test accounts describes), and if one reaches anything that is kept or shared, stop and report it to the owner and run `revoke` for that account.
 
-**Following the primary link.** When the link is an ordinary site link (a venue page with `#added-<day>`, a show), take its PATH and fragment only, and run it with `steps` (a `goto` of that path, then the checks) or the matching entry. A sign-in or verification link is not followed by hand: the driver's own sign-in covers signing in.
+**Following the primary link.** When the link is an ordinary site link (a venue page with `#added-<day>`, a show), take its PATH and fragment only, and run it with `steps` (a `goto` of that path, then the checks) or the matching entry. A sign-in link is not followed by hand: the driver's own sign-in covers signing in. A verification link is followed only to verify `user2` (see The test accounts), with the driver as a visitor, never in any other browser or with any other tool.
 
 **What to record as evidence:** which account (by role or tag), the sender, the subject, the received time in UTC, the primary link's path and fragment (never a host with a query, never a token), and the driver run that followed it. Never a screenshot of the mail itself, and never a body pasted into a PR.
 

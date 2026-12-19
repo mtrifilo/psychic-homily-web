@@ -51,6 +51,8 @@ var requiredSchemaColumns = []requiredColumn{
 	// not just the home-layout one.
 	{Table: "user_preferences", Column: "home_layout"},
 	// Same table, same reason as home_layout.
+	{Table: "user_preferences", Column: "nav_shortcuts"},
+	// Same table, same reason as home_layout.
 	{Table: "user_preferences", Column: "first_save_hint_dismissed_at"},
 	// Same table, same reason as home_layout.
 	{Table: "user_preferences", Column: "nameplate_motion"},
@@ -137,9 +139,9 @@ var requiredSchemaColumns = []requiredColumn{
 	// transaction that makes it, so absent DDL fails every New link.
 	{Table: "calendar_link_mint_counts", Column: "mint_count"},
 	// Every show, venue and artist merge writes the loser's slug here in its
-	// transaction, and a show, venue or artist existence probe whose slug
-	// misses reads it, so absent DDL fails every merge and answers every such
-	// miss with a 500.
+	// transaction, and an existence probe of a family that keeps former slugs
+	// reads it when its slug misses, so absent DDL fails every merge and
+	// answers every such miss with a 500.
 	{Table: "entity_former_slugs", Column: "former_slug"},
 	{Table: "entity_former_slugs", Column: "entity_id"},
 	// Typed entries: exactly the columns whose type a timestamp-named

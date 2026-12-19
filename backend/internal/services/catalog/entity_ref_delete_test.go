@@ -219,6 +219,9 @@ func TestMergeableIsNarrowerThanValid(t *testing.T) {
 		); err == nil {
 			t.Errorf("repointEditHistory accepted %s, which has no merge", entity)
 		}
+		if err := recordMergedAwaySlug(unusableTx(), entity, 1, 2); err == nil {
+			t.Errorf("recordMergedAwaySlug accepted %s, which has no merge", entity)
+		}
 	}
 }
 

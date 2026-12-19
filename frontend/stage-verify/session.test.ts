@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   buildInvariants,
@@ -7,6 +9,8 @@ import {
   roleProblem,
   type Observations,
 } from './session'
+import { LOCAL_ACCOUNTS, ROLE_ACCOUNTS } from './signin'
+import { ROLES } from './steps'
 
 describe('isClientNavigationError', () => {
   it('counts a failed navigation payload and nothing the steps did not ask for', () => {
@@ -61,16 +65,69 @@ describe('buildInvariants', () => {
 })
 
 describe('roleProblem', () => {
-  it('accepts the admin flag that matches the role', () => {
-    expect(roleProblem('user', { status: 200, admin: false })).toBeNull()
-    expect(roleProblem('admin', { status: 200, admin: true })).toBeNull()
+  const verified = { status: 200, emailVerified: true }
+
+  it('accepts the flags that match each role', () => {
+    expect(roleProblem('user', { ...verified, admin: false })).toBeNull()
+    expect(roleProblem('admin', { ...verified, admin: true })).toBeNull()
+    expect(roleProblem('user2', { ...verified, admin: false })).toBeNull()
+    expect(roleProblem('unverified', { status: 200, admin: false, emailVerified: false })).toBeNull()
   })
 
   it('refuses the wrong admin flag, a missing flag and a failed read', () => {
-    expect(roleProblem('user', { status: 200, admin: true })).toMatch(/is_admin=true/)
-    expect(roleProblem('admin', { status: 200, admin: false })).toMatch(/is_admin=false/)
-    expect(roleProblem('user', { status: 200, admin: null })).toMatch(/without an admin flag/)
-    expect(roleProblem('admin', { status: 401, admin: true })).toMatch(/answered 401/)
+    expect(roleProblem('user', { ...verified, admin: true })).toMatch(/is_admin=true/)
+    expect(roleProblem('user2', { ...verified, admin: true })).toMatch(/is_admin=true/)
+    expect(roleProblem('unverified', { status: 200, admin: true, emailVerified: false })).toMatch(/is_admin=true/)
+    expect(roleProblem('admin', { ...verified, admin: false })).toMatch(/is_admin=false/)
+    expect(roleProblem('user', { ...verified, admin: null })).toMatch(/without its admin and email_verified flags/)
+    expect(roleProblem('admin', { status: 401, admin: true, emailVerified: true })).toMatch(/answered 401/)
+    expect(roleProblem('user', { status: 200, admin: false, emailVerified: null })).toMatch(/without its admin and email_verified flags/)
+  })
+
+  it('refuses the unverified role when the profile reports a verified address, naming the restore', () => {
+    const problem = roleProblem('unverified', { ...verified, admin: false })
+    expect(problem).toMatch(/email_verified=true, but the role requires email_verified=false/)
+    expect(problem).toContain('create --role unverified --confirm')
+  })
+
+  it('refuses a verified role whose address is unverified', () => {
+    const user2 = roleProblem('user2', { status: 200, admin: false, emailVerified: false })
+    expect(user2).toMatch(/email_verified=false/)
+    expect(user2).toContain('only if create registered it in front of you')
+    for (const [role, admin] of [['user', false], ['admin', true]] as const) {
+      const problem = roleProblem(role, { status: 200, admin, emailVerified: false })
+      expect(problem).toMatch(/email_verified=false/)
+      expect(problem).toContain('tell the owner')
+      expect(problem).not.toContain('verification email')
+    }
+  })
+})
+
+describe('the signed-in roles', () => {
+  it('has an expected account state and a local account for every signed-in role', () => {
+    const signedIn = ROLES.filter(r => r !== 'visitor')
+    expect(Object.keys(ROLE_ACCOUNTS).sort()).toEqual([...signedIn].sort())
+    expect(Object.keys(LOCAL_ACCOUNTS).sort()).toEqual([...signedIn].sort())
+    expect(new Set(Object.values(LOCAL_ACCOUNTS)).size).toBe(signedIn.length)
+    expect(ROLE_ACCOUNTS.unverified).toEqual({ admin: false, emailVerified: false, creatable: true })
+  })
+
+  // The driver's role table must say what the backend's says
+  // (backend/internal/stageguard/accounts.go, testAccounts), or the driver
+  // would refuse an account the backend minted for, or accept one it should
+  // refuse.
+  it('matches the backend role table', () => {
+    const source = readFileSync(resolve(__dirname, '../../backend/internal/stageguard/accounts.go'), 'utf8')
+    const names = new Map([...source.matchAll(/^\s*(Role\w+)\s*=\s*"([a-z0-9]+)"/gm)].map(m => [m[1], m[2]]))
+    names.set('anchorRole', names.get(source.match(/^const anchorRole = (Role\w+)/m)?.[1] ?? '') ?? '')
+    const backend = new Map(
+      [...source.matchAll(/^\s*(\w+):\s*\{Tag: "[^"]+", Admin: (true|false), Verified: (true|false)(?:, Creatable: (true|false))?\}/gm)].map(m => [
+        names.get(m[1]),
+        { admin: m[2] === 'true', emailVerified: m[3] === 'true', creatable: m[4] === 'true' },
+      ])
+    )
+    expect(backend.size).toBe(Object.keys(ROLE_ACCOUNTS).length)
+    for (const [role, want] of Object.entries(ROLE_ACCOUNTS)) expect(backend.get(role), role).toEqual(want)
   })
 })
 

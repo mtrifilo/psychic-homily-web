@@ -68,9 +68,9 @@ export function miniAtlasPins(
   return pins
 }
 
-/** The box that holds every pin, or null when there is nothing to hold. */
+/** The box that holds every point, or null when there is nothing to hold. */
 export function miniAtlasBounds(
-  pins: readonly MiniAtlasPin[],
+  pins: readonly { lng: number; lat: number }[],
 ): MiniAtlasBounds | null {
   if (pins.length === 0) return null
   let west = pins[0].lng

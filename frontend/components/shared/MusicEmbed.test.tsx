@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { screen, waitFor } from '@testing-library/react'
 import { renderToString } from 'react-dom/server'
 import { QueryClientProvider } from '@tanstack/react-query'
+import * as Sentry from '@sentry/nextjs'
+import { BANDCAMP_UNREACHABLE_HEADER } from '@/lib/bandcamp'
 // MusicEmbed resolves its Bandcamp embed via TanStack Query (PSY-1102), so it
 // must render inside a QueryClientProvider. `renderWithProviders` (re-exported
 // as `render`) wraps each render in a fresh client with retries disabled, which
@@ -277,6 +279,71 @@ describe('MusicEmbed', () => {
 
     await waitFor(() => {
       expect(screen.getByTitle('Test Artist on Spotify')).toBeInTheDocument()
+    })
+  })
+
+  describe('reporting a failed resolve', () => {
+    const ALBUM_URL = 'https://band.bandcamp.com/album/test'
+
+    function routeAnswer(status: number, headers: Record<string, string> = {}) {
+      return new Response(JSON.stringify({ error: 'x' }), { status, headers })
+    }
+
+    it('sends no event for the route 502 that says Bandcamp was unreachable', async () => {
+      vi.spyOn(global, 'fetch').mockResolvedValueOnce(
+        routeAnswer(502, { [BANDCAMP_UNREACHABLE_HEADER]: 'timeout' })
+      )
+
+      render(<MusicEmbed bandcampAlbumUrl={ALBUM_URL} artistName="Test Artist" />)
+
+      await screen.findByText('Listen to Test Artist on Bandcamp')
+      expect(Sentry.captureException).not.toHaveBeenCalled()
+    })
+
+    // Transient for retry purposes, as a 500 is: the failure is not cached as
+    // an answer, so the next mount resolves again.
+    it('resolves again on the next mount after that 502', async () => {
+      const fetchSpy = vi
+        .spyOn(global, 'fetch')
+        .mockResolvedValueOnce(
+          routeAnswer(502, { [BANDCAMP_UNREACHABLE_HEADER]: 'network' })
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ kind: 'album', id: '4242' }), { status: 200 })
+        )
+      const queryClient = createTestQueryClient()
+
+      const first = render(
+        <MusicEmbed bandcampAlbumUrl={ALBUM_URL} artistName="Test Artist" />,
+        { queryClient }
+      )
+      await screen.findByText('Listen to Test Artist on Bandcamp')
+      first.unmount()
+
+      render(<MusicEmbed bandcampAlbumUrl={ALBUM_URL} artistName="Test Artist" />, {
+        queryClient,
+      })
+
+      expect(await screen.findByTitle('Test Artist on Bandcamp')).toBeInTheDocument()
+      expect(fetchSpy).toHaveBeenCalledTimes(2)
+    })
+
+    it.each([
+      ['a 500', routeAnswer(500)],
+      ['a 502 without the route header', routeAnswer(502)],
+      ['a 503', routeAnswer(503)],
+    ])('still reports %s at error level', async (_label, response) => {
+      vi.spyOn(global, 'fetch').mockResolvedValueOnce(response)
+
+      render(<MusicEmbed bandcampAlbumUrl={ALBUM_URL} artistName="Test Artist" />)
+
+      await waitFor(() => {
+        expect(Sentry.captureException).toHaveBeenCalledTimes(1)
+      })
+      expect(Sentry.captureException).toHaveBeenCalledWith(
+        expect.any(Error),
+        expect.objectContaining({ level: 'error' })
+      )
     })
   })
 

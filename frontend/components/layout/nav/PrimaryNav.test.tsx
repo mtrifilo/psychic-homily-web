@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { PrimaryNav } from './PrimaryNav'
+import { PRIMARY_NAV_DISPLAY, displayUtilities } from '@/test/layoutContracts'
+import { PROFILE_VIEWER_ID, setStoredNavShortcuts } from '@/test/mocks/authProfile'
 
 let mockPathname = '/'
 vi.mock('next/navigation', () => ({
@@ -10,25 +12,47 @@ vi.mock('next/navigation', () => ({
 }))
 
 // Mirrors the real AuthContext contract: user is non-null exactly when
-// authenticated (visibleNavItems keys authOnly off user presence).
+// authenticated (visibleNavItems keys authOnly off user presence), and
+// authStatus is 'authenticated' exactly then (the links key off it).
 type MockAuth = {
   isAuthenticated: boolean
-  user?: { email: string; is_admin: boolean } | null
+  authStatus: 'authenticated' | 'anonymous' | 'pending'
+  user: { id: string; email: string; is_admin: boolean } | null
 }
-const authedUser = { email: 'test@test.com', is_admin: false }
-const mockAuth = vi.fn<() => MockAuth>(() => ({
-  isAuthenticated: false,
-  user: null,
-}))
+// The account the stand-in profile names, as the context and the profile are
+// for one session.
+const authedUser = { id: PROFILE_VIEWER_ID, email: 'test@test.com', is_admin: false }
+const signedOut: MockAuth = { isAuthenticated: false, authStatus: 'anonymous', user: null }
+const signedIn: MockAuth = { isAuthenticated: true, authStatus: 'authenticated', user: authedUser }
+const mockAuth = vi.fn<() => MockAuth>(() => signedOut)
 vi.mock('@/lib/context/AuthContext', () => ({
   useAuthContext: () => mockAuth(),
 }))
+
+// The profile query, for the one thing the nav reads from it: the account's
+// stored links. Each test states the document it exercises.
+vi.mock('@/features/auth/hooks/useAuth', () => import('@/test/mocks/authProfile'))
+
+/** The top bar's links, in bar order: every anchor before the two menus. */
+function barLinks(): HTMLAnchorElement[] {
+  const nav = screen.getByRole('navigation', { name: 'Primary' })
+  return Array.from(nav.querySelectorAll('a'))
+}
 
 describe('PrimaryNav', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockPathname = '/'
-    mockAuth.mockReturnValue({ isAuthenticated: false })
+    mockAuth.mockReturnValue(signedOut)
+    setStoredNavShortcuts(undefined)
+  })
+
+  // The layout switch is CSS only, and jsdom loads none, so the classes are
+  // the contract: hidden by default, displayed from `xl` in the top bar layout.
+  it('displays only from xl and only in the top bar layout', () => {
+    render(<PrimaryNav />)
+    const nav = screen.getByRole('navigation', { name: 'Primary' })
+    expect(displayUtilities(nav)).toEqual(PRIMARY_NAV_DISPLAY)
   })
 
   it('renders the explicit primary destinations with correct hrefs', () => {
@@ -104,7 +128,7 @@ describe('PrimaryNav', () => {
   })
 
   it('shows the auth-only Contribute item when signed in', async () => {
-    mockAuth.mockReturnValue({ isAuthenticated: true, user: authedUser })
+    mockAuth.mockReturnValue(signedIn)
     const user = userEvent.setup()
     render(<PrimaryNav />)
     await user.click(screen.getByRole('button', { name: 'Contribute' }))
@@ -138,5 +162,113 @@ describe('PrimaryNav', () => {
     expect(substack).toHaveAttribute('href', 'https://psychichomily.substack.com/')
     expect(substack).toHaveAttribute('target', '_blank')
     expect(substack).toHaveAttribute('rel', 'noopener noreferrer')
+  })
+
+  // Product Designs XakQQ0nYGqnt77PrHKO9IE, boards 2420:7066 and 2420:7203.
+  describe('chosen links', () => {
+    it('shows a signed-in person their own links, in their order, before the two menus', () => {
+      mockAuth.mockReturnValue(signedIn)
+      setStoredNavShortcuts({ version: 1, top_bar: ['atlas', 'show_submissions', 'home'] })
+      render(<PrimaryNav />)
+      expect(barLinks().map(a => a.textContent)).toEqual(['Atlas', 'Show Submissions', 'Home'])
+      expect(screen.getByRole('link', { name: 'Show Submissions' })).toHaveAttribute(
+        'href',
+        '/contribute/submissions'
+      )
+      const nav = screen.getByRole('navigation', { name: 'Primary' })
+      const order = Array.from(nav.querySelectorAll('a, button')).map(el => el.textContent)
+      expect(order.slice(-2)).toEqual(['Browse', 'Contribute'])
+    })
+
+    // All six are the person's, Home included: the wordmark still goes home.
+    it('lets Home leave the bar', () => {
+      mockAuth.mockReturnValue(signedIn)
+      setStoredNavShortcuts({ version: 1, top_bar: ['shows', 'atlas'] })
+      render(<PrimaryNav />)
+      expect(screen.queryByRole('link', { name: 'Home' })).not.toBeInTheDocument()
+    })
+
+    it('renders the two menus alone when the person chose no links', () => {
+      mockAuth.mockReturnValue(signedIn)
+      setStoredNavShortcuts({ version: 1, top_bar: [] })
+      render(<PrimaryNav />)
+      expect(barLinks()).toEqual([])
+      expect(screen.getByRole('button', { name: 'Browse the catalog' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Contribute' })).toBeInTheDocument()
+    })
+
+    it.each<[string, MockAuth]>([
+      ['signed out', signedOut],
+      ['unsettled', { isAuthenticated: false, authStatus: 'pending', user: null }],
+    ])('keeps the default links for a %s viewer', (_viewer, auth) => {
+      mockAuth.mockReturnValue(auth)
+      setStoredNavShortcuts({ version: 1, top_bar: ['tags'] })
+      render(<PrimaryNav />)
+      expect(barLinks().map(a => a.textContent)).toEqual([
+        'Home', 'Shows', 'Radio', 'Artists', 'Graph', 'Atlas',
+      ])
+    })
+
+    // After a sign-in to another account whose profile read failed, the
+    // profile query still holds the previous account's payload.
+    it('ignores links stored for a different account than the one signed in', () => {
+      mockAuth.mockReturnValue(signedIn)
+      setStoredNavShortcuts({ version: 1, top_bar: ['atlas'] }, '8')
+      render(<PrimaryNav />)
+      expect(barLinks().map(a => a.textContent)).toEqual([
+        'Home', 'Shows', 'Radio', 'Artists', 'Graph', 'Atlas',
+      ])
+    })
+
+    it('keeps the default links when a stored link is one this build does not know', () => {
+      mockAuth.mockReturnValue(signedIn)
+      setStoredNavShortcuts({ version: 1, top_bar: ['atlas', 'no_such_page'] })
+      render(<PrimaryNav />)
+      expect(barLinks().map(a => a.textContent)).toEqual([
+        'Home', 'Shows', 'Radio', 'Artists', 'Graph', 'Atlas',
+      ])
+    })
+
+    // A bar a person filled can hold a page and a page beneath it.
+    it('marks only the nearest link when the bar holds a page and a page beneath it', () => {
+      mockAuth.mockReturnValue(signedIn)
+      setStoredNavShortcuts({ version: 1, top_bar: ['shows', 'submit_show', 'scenes', 'scene_phoenix_az'] })
+      mockPathname = '/scenes/phoenix-az'
+      render(<PrimaryNav />)
+      const current = barLinks().filter(a => a.getAttribute('aria-current') === 'page')
+      expect(current.map(a => a.getAttribute('href'))).toEqual(['/scenes/phoenix-az'])
+    })
+
+    // jsdom lays nothing out: every link sits at offsetTop 0, so none has
+    // wrapped. The wrapped case is the stubbed-offset test below.
+    it('leaves every link reachable when all of them fit', () => {
+      render(<PrimaryNav />)
+      for (const link of barLinks()) expect(link).not.toHaveAttribute('inert')
+    })
+
+    // A link the bar has no room for wraps below the one line the list shows,
+    // where it is clipped. It must leave the tab order and the accessibility
+    // tree with it.
+    it('makes the links that wrapped off the bar inert, and only those', () => {
+      mockAuth.mockReturnValue(signedIn)
+      setStoredNavShortcuts({
+        version: 1,
+        top_bar: ['home', 'shows', 'show_submissions', 'my_submissions'],
+      })
+      const wrapped = new Set(['Show Submissions', 'My Submissions'])
+      const offsetTop = vi
+        .spyOn(HTMLElement.prototype, 'offsetTop', 'get')
+        .mockImplementation(function (this: HTMLElement) {
+          return wrapped.has(this.textContent ?? '') ? 40 : 0
+        })
+      try {
+        render(<PrimaryNav />)
+        expect(barLinks().filter(a => a.hasAttribute('inert')).map(a => a.textContent)).toEqual([
+          'Show Submissions', 'My Submissions',
+        ])
+      } finally {
+        offsetTop.mockRestore()
+      }
+    })
   })
 })

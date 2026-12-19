@@ -184,7 +184,7 @@ func (h *AppleAuthHandler) AppleCallbackHandler(ctx context.Context, input *Appl
 
 	// Notify Discord for new users (check if user was just created by checking created_at)
 	if time.Since(user.CreatedAt) < 10*time.Second {
-		h.discordService.NotifyNewUser(user)
+		h.discordService.NotifyNewUser(user.ID)
 	}
 
 	resp.Body.Success = true

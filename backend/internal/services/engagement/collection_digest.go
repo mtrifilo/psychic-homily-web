@@ -580,11 +580,11 @@ func digestEntityPathAndTable(entityType string) (string, string) {
 // collection rather than merely rendering it on a page.
 //
 // It keeps its own terminal, though. "a contributor" is this channel's empty
-// state, the way the Discord embed says "Not provided": prose in an email needs
-// a subject, so a withheld credit becomes a placeholder here rather than
-// vanishing the way a byline does. Asked of Renderable() rather than by
-// comparing the resolved string against a sentinel — a user whose display name
-// really is "Anonymous" would otherwise be demoted to the empty state.
+// state: prose in an email needs a subject, so a withheld credit becomes a
+// placeholder here rather than vanishing the way a byline does. Asked of
+// Renderable() rather than by comparing the resolved string against a
+// sentinel: a user whose display name really is "Anonymous" would otherwise be
+// demoted to the empty state.
 func digestDisplayName(user *authm.User) string {
 	credit := shared.ResolvePublicContributorCredit(user)
 	if !credit.Renderable() {

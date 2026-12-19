@@ -15,6 +15,20 @@ const run = promisify(execFile)
 export type SignedInRole = Exclude<Role, 'visitor'>
 
 /**
+ * What the signed-in profile must report for each role, and whether a command
+ * makes the account. It mirrors the role table in
+ * backend/internal/stageguard/accounts.go (a test compares them),
+ * which refuses to mint for an account in any other state; checking the
+ * profile as well catches an account that changed after its link was minted.
+ */
+export const ROLE_ACCOUNTS: Record<SignedInRole, { admin: boolean; emailVerified: boolean; creatable: boolean }> = {
+  user: { admin: false, emailVerified: true, creatable: false },
+  admin: { admin: true, emailVerified: true, creatable: false },
+  user2: { admin: false, emailVerified: true, creatable: true },
+  unverified: { admin: false, emailVerified: false, creatable: true },
+}
+
+/**
  * Writes a stage sign-in link for role to outFile (an absolute path). The
  * signal stops it when the command's deadline passes, so no link is minted
  * for a run that is already over.
@@ -93,17 +107,22 @@ export async function stageSignInLink(role: SignedInRole, mint: Minter, redactor
  */
 export const DISPATCH_JWT_SECRET = 'dispatch-jwt-secret-key-for-testing-only'
 
-/** The seeded accounts of a dispatch stack (frontend/e2e/setup-db.sh). */
+/**
+ * The seeded accounts of a dispatch stack (frontend/e2e/setup-db.sh), each in
+ * its role's ROLE_ACCOUNTS state.
+ */
 export const LOCAL_ACCOUNTS: Record<SignedInRole, string> = {
   user: 'e2e-user@test.local',
   admin: 'e2e-admin@test.local',
+  user2: 'e2e-user-1@test.local',
+  unverified: 'e2e-unverified@test.local',
 }
 
 type UserIdLookup = (postgresUrl: string, email: string) => Promise<number>
 
 const psqlUserId: UserIdLookup = async (postgresUrl, email) => {
   try {
-    // email is one of the two constants above, never input.
+    // email is one of the LOCAL_ACCOUNTS constants above, never input.
     const { stdout } = await run('psql', [postgresUrl, '-tAc', `SELECT id FROM users WHERE email = '${email}'`], { timeout: 20_000 })
     return Number.parseInt(stdout.trim(), 10)
   } catch {

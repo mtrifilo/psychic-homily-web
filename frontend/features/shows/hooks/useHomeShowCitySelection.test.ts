@@ -7,22 +7,29 @@ let mockAuthStatus: AuthStatus = 'anonymous'
 let mockProfileData: unknown = undefined
 let mockGeo: { city: string; state: string } | null = null
 let mockIsResolving = false
+let mockCitiesAnswered = true
+let mockCitiesFailed = false
+let mockProfileFailed = false
 const geoParams = vi.fn()
 
 vi.mock('@/lib/context/AuthContext', () => ({
   useAuthContext: () => ({ authStatus: mockAuthStatus }),
 }))
 vi.mock('@/features/auth', () => ({
-  useProfile: () => ({ data: mockProfileData }),
+  useProfile: () => ({ data: mockProfileData, isError: mockProfileFailed }),
 }))
 vi.mock('./useShows', () => ({
   useShowCities: () => ({
-    data: {
-      cities: [
-        { city: 'Phoenix', state: 'AZ', show_count: 9 },
-        { city: 'Tucson', state: 'AZ', show_count: 2 },
-      ],
-    },
+    data: mockCitiesAnswered
+      ? {
+          cities: [
+            { city: 'Phoenix', state: 'AZ', show_count: 9 },
+            { city: 'Tucson', state: 'AZ', show_count: 2 },
+          ],
+        }
+      : undefined,
+    isSuccess: mockCitiesAnswered,
+    isError: mockCitiesFailed,
   }),
 }))
 vi.mock('@/components/filters/useGeoDefaultCity', () => ({
@@ -48,6 +55,9 @@ beforeEach(() => {
   mockProfileData = undefined
   mockGeo = null
   mockIsResolving = false
+  mockCitiesAnswered = true
+  mockCitiesFailed = false
+  mockProfileFailed = false
   geoParams.mockClear()
 })
 
@@ -141,5 +151,71 @@ describe('useHomeShowCitySelection geo gating', () => {
     expect(geoParams).toHaveBeenLastCalledWith(
       expect.objectContaining({ favoritesSettled: false })
     )
+  })
+})
+
+describe('useHomeShowCitySelection isSettled', () => {
+  const useNaming = () => useHomeShowCitySelection({ resolveCityForCopy: true })
+
+  it('is unsettled while the cities with shows have not answered', () => {
+    mockCitiesAnswered = false
+    expect(renderHook(useNaming).result.current.isSettled).toBe(false)
+  })
+
+  it('is unsettled while geo is still deciding', () => {
+    mockIsResolving = true
+    expect(renderHook(useNaming).result.current.isSettled).toBe(false)
+  })
+
+  it('is unsettled while the profile is in flight, even with a liveliest city to show', () => {
+    mockAuthStatus = 'authenticated'
+    mockProfileData = undefined
+    const { result } = renderHook(useNaming)
+    // Favorites may yet arrive and replace it.
+    expect(result.current.source).toBe('liveliest')
+    expect(result.current.isSettled).toBe(false)
+  })
+
+  it('is unsettled while the viewer identity is unknown, whatever geo reports', () => {
+    mockAuthStatus = 'pending'
+    mockIsResolving = false
+    expect(renderHook(useNaming).result.current.isSettled).toBe(false)
+  })
+
+  it('counts a failed read as an answer, so it cannot hang on an error', () => {
+    mockCitiesAnswered = false
+    mockCitiesFailed = true
+    const cities = renderHook(useNaming).result.current
+    expect(cities.isSettled).toBe(true)
+    expect(cities.source).toBe('none')
+
+    mockCitiesAnswered = true
+    mockCitiesFailed = false
+    mockAuthStatus = 'authenticated'
+    mockProfileData = undefined
+    mockProfileFailed = true
+    const profile = renderHook(useNaming).result.current
+    expect(profile.isSettled).toBe(true)
+    expect(profile.source).toBe('liveliest')
+  })
+
+  it('settles once every source has answered, a city or none', () => {
+    expect(renderHook(useNaming).result.current.isSettled).toBe(true)
+    expect(renderHook(() => useHomeShowCitySelection()).result.current.isSettled).toBe(true)
+  })
+
+  it('settles at once on a favorite or on the viewer pick', () => {
+    mockAuthStatus = 'authenticated'
+    mockProfileData = { user: { preferences: { favorite_cities: [phoenix] } } }
+    mockCitiesAnswered = false
+    const { result } = renderHook(useNaming)
+    expect(result.current.isSettled).toBe(true)
+
+    mockProfileData = { user: { preferences: {} } }
+    mockIsResolving = true
+    const picked = renderHook(useNaming)
+    expect(picked.result.current.isSettled).toBe(false)
+    act(() => picked.result.current.onFilterChange([tucson]))
+    expect(picked.result.current.isSettled).toBe(true)
   })
 })
