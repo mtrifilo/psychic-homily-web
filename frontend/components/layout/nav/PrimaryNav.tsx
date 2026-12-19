@@ -1,6 +1,6 @@
 'use client'
 
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChromeLink } from '@/components/layout/nav/ChromeLink'
 import { usePathname } from 'next/navigation'
 import { cn } from '@/lib/utils'
@@ -77,18 +77,23 @@ const ACTIVE_WIDTH_RESERVE =
 // line, which the list clips. Links drop from the end, whole (Product Designs
 // XakQQ0nYGqnt77PrHKO9IE, boards 2420:7066 and 2420:7203).
 //
-// A dropped link is still in the Browse or Contribute menu only if that menu
-// lists its page. Neither menu lists Home, Shows, Radio, Library, Graph or
-// Atlas: the logo goes home and the account menu holds Library, but Shows,
-// Radio, Graph or Atlas, dropped here or left off a saved list, has no other
-// link in this bar. The default links hold all four and are what every viewer
-// who has not chosen their own sees, which is why they are kept out of the
-// drop rule.
+// A page whose link dropped, or that a person left off their list, is still
+// one click from this bar. The Browse and Contribute menus list most pages,
+// the logo goes home and the account menu holds Library. Shows, Radio, Graph
+// and Atlas are in neither menu's own tables, so the Browse menu is told
+// which links the bar is showing and lists whichever of those four it is not
+// (see BrowseMenu).
 export function PrimaryNav() {
   const pathname = usePathname()
   const { topBar } = useNavShortcuts()
   const activeHref = activeNavHref(pathname, topBar.map(link => link.destination.href))
   const { listRef, fitting } = useFirstLineCount(topBar)
+  // The links on the bar's one line. A link past `fitting` is clipped, so the
+  // bar is not showing it.
+  const shownHrefs = useMemo(
+    () => new Set(topBar.slice(0, fitting).map(link => link.destination.href)),
+    [topBar, fitting]
+  )
 
   return (
     <nav aria-label="Primary" className="hidden min-w-0 items-center gap-[22px] xl:nav-top:flex">
@@ -130,7 +135,7 @@ export function PrimaryNav() {
           })}
         </div>
       )}
-      <BrowseMenu />
+      <BrowseMenu barShows={shownHrefs} />
       <ContributeMenu />
     </nav>
   )

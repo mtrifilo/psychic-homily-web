@@ -11,8 +11,9 @@ import { CLIENT_NAVIGATION_TIMEOUT_MS, warmRoutes } from '../helpers/navigation'
  * here (nothing is remembered in the browser, so there is no second source
  * to fall back on), that a long tab name wraps inside the fixed bottom bar
  * instead of widening it, that a saved top bar gives up search width before
- * it gives up a link and then drops whole links off the end, and that the
- * default top bar never drops one.
+ * it gives up a link and then drops whole links off the end, that the
+ * default top bar never drops one, and that the Browse menu lists Shows,
+ * Radio, Graph or Atlas while the bar is not showing it.
  *
  * The stored lists belong to the worker's seeded user and the fixture reset
  * leaves preferences alone, so every test clears them when it ends.
@@ -117,11 +118,11 @@ async function measureBottomBar(page: Page) {
 }
 
 test.describe('bars from saved nav shortcuts', () => {
-  // Every test opens /shows, and the Browse list's Festivals row reaches
-  // /festivals by client navigation, whose URL wait would otherwise take the
-  // route's first compile.
+  // Every test opens /shows. The Browse list's Festivals row and the Browse
+  // menu's Radio row reach their pages by client navigation, whose URL wait
+  // would otherwise take the route's first compile.
   test.beforeAll(async ({ browser }, testInfo) => {
-    await warmRoutes(browser, testInfo, ['/shows', '/festivals'])
+    await warmRoutes(browser, testInfo, ['/shows', '/festivals', '/radio'])
   })
 
   test.afterEach(async ({ authenticatedPage: page }) => {
@@ -270,6 +271,66 @@ test.describe('bars from saved nav shortcuts', () => {
     await expect(nav.getByRole('button', { name: 'Contribute' })).toBeVisible()
   })
 
+  /** The pages only a bar links to, in the order the Discover column lists them. */
+  const DISCOVER_PAGES = ['Shows', 'Radio', 'Graph', 'Atlas']
+
+  /** Opens the Browse menu and reads its columns: each heading and its rows. */
+  async function openBrowseMenu(page: Page) {
+    await primaryNav(page).getByRole('button', { name: 'Browse the catalog' }).click()
+    const menu = page.getByRole('menu')
+    await expect(menu.getByRole('menuitem', { name: 'Artists' })).toBeVisible()
+    return menu.evaluate(el =>
+      [...el.querySelectorAll('[role="group"]')].map(column => ({
+        heading: column.firstElementChild?.textContent ?? '',
+        rows: [...column.querySelectorAll('[role="menuitem"]')].map(row => row.textContent ?? ''),
+      }))
+    )
+  }
+
+  // Neither menu's own tables hold Shows, Radio, Graph or Atlas, so the Browse
+  // menu gains a Discover column for whichever of them the bar is not showing
+  // (Product Designs XakQQ0nYGqnt77PrHKO9IE, boards 2447:1170 and 2448:1184).
+  test('the Browse menu lists the pages a saved top bar leaves off', async ({
+    authenticatedPage: page,
+  }) => {
+    await saveNavShortcuts(page, { top_bar: ['atlas', 'shows', 'show_submissions'] })
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/shows')
+    await expect(primaryNav(page)).toBeVisible({ timeout: 15_000 })
+
+    const columns = await openBrowseMenu(page)
+    expect(columns.map(column => column.heading)).toEqual([
+      'Discover', 'Catalog', 'Curation', 'Scenes',
+    ])
+    expect(columns[0].rows).toEqual(['Radio', 'Graph'])
+
+    // A Discover row is a link like any other row, and on its page the menu
+    // that lists it is the one lit: no link on the bar leads there.
+    await page.getByRole('menuitem', { name: 'Radio' }).click()
+    await expect(page).toHaveURL(/\/radio$/, { timeout: CLIENT_NAVIGATION_TIMEOUT_MS })
+    const nav = primaryNav(page)
+    await expect(nav.getByRole('button', { name: 'Browse the catalog' })).toHaveCSS(
+      'font-weight',
+      '600'
+    )
+    await expect(nav.locator('a[aria-current="page"]')).toHaveCount(0)
+  })
+
+  test('the Browse menu has no Discover column for the default links', async ({
+    authenticatedPage: page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/shows')
+    await expect(primaryNav(page)).toBeVisible({ timeout: 15_000 })
+
+    const columns = await openBrowseMenu(page)
+    expect(columns.map(column => column.heading)).toEqual(['Catalog', 'Curation', 'Scenes'])
+    await expect(primaryNav(page).getByRole('button', { name: 'Browse the catalog' })).toHaveCSS(
+      'font-weight',
+      '500'
+    )
+  })
+
   /** The top bar's links, its search field and its last control, as laid out. */
   async function measureTopBar(page: Page) {
     return page.evaluate(() => {
@@ -306,6 +367,28 @@ test.describe('bars from saved nav shortcuts', () => {
         headerOverflow: header.scrollWidth - header.clientWidth,
       }
     })
+  }
+
+  /**
+   * The top bar of a list too long for the window, read once its dropped
+   * links are marked.
+   */
+  async function measureSettledTopBar(page: Page) {
+    // Where the line breaks depends on the web font, and the dropped links
+    // go inert once the browser has measured the row.
+    await page.evaluate(() => document.fonts.ready.then(() => undefined))
+    await expect(primaryNav(page).locator('a[inert]').first()).toBeAttached()
+
+    // A re-wrap reaches the layout one render before it reaches the links,
+    // so the row is read again until the two agree.
+    let bar!: Awaited<ReturnType<typeof measureTopBar>>
+    await expect(async () => {
+      bar = await measureTopBar(page)
+      for (const link of bar.links) {
+        expect(link.inert, `${link.label} is mid re-wrap`).toBe(!link.onTheBar)
+      }
+    }).toPass({ timeout: 5_000 })
+    return bar
   }
 
   // 1280 is where the links first appear and the row is tightest. The default
@@ -400,20 +483,7 @@ test.describe('bars from saved nav shortcuts', () => {
       await page.setViewportSize({ width, height: 800 })
       await page.goto('/shows')
       await expect(primaryNav(page)).toBeVisible({ timeout: 15_000 })
-      // Where the line breaks depends on the web font, and the dropped links
-      // go inert once the browser has measured the row.
-      await page.evaluate(() => document.fonts.ready.then(() => undefined))
-      await expect(primaryNav(page).locator('a[inert]').first()).toBeAttached()
-
-      // A re-wrap reaches the layout one render before it reaches the links,
-      // so the row is read again until the two agree.
-      let bar!: Awaited<ReturnType<typeof measureTopBar>>
-      await expect(async () => {
-        bar = await measureTopBar(page)
-        for (const link of bar.links) {
-          expect(link.inert, `${link.label} is mid re-wrap`).toBe(!link.onTheBar)
-        }
-      }).toPass({ timeout: 5_000 })
+      const bar = await measureSettledTopBar(page)
 
       // Whole links, off the end: the bar shows a leading run, and each link
       // is either fully there or fully gone (not shown, not clickable, not in
@@ -454,10 +524,50 @@ test.describe('bars from saved nav shortcuts', () => {
       ).toBe(0)
 
       // Festivals is a Browse menu page, so dropped from the bar it is still
-      // one click away there. (A page neither menu lists has no such second
-      // home: see PrimaryNav.)
+      // one click away there.
       await primaryNav(page).getByRole('button', { name: 'Browse the catalog' }).click()
       await expect(page.getByRole('menuitem', { name: 'Festivals' })).toBeVisible()
     })
   }
+
+  // A link on the saved list that the window has no room for is not on the
+  // bar either, so the Browse menu lists it for as long as it is dropped.
+  test('the Browse menu lists a page whose link dropped off the end of the bar', async ({
+    authenticatedPage: page,
+  }) => {
+    await saveNavShortcuts(page, {
+      top_bar: [
+        'shows', 'show_submissions', 'my_submissions',
+        'submit_show', 'graph', 'radio',
+      ],
+    })
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.goto('/shows')
+    await expect(primaryNav(page)).toBeVisible({ timeout: 15_000 })
+
+    const bar = await measureSettledTopBar(page)
+    const shown = bar.links.filter(link => link.onTheBar).map(link => link.label)
+    const dropped = bar.links.filter(link => !link.onTheBar).map(link => link.label)
+    // The list is built so that the window decides something: Shows leads it
+    // and stays, Graph and Radio end it and drop.
+    expect(shown, 'Shows was dropped; shorten the list').toContain('Shows')
+    expect(dropped, 'Graph and Radio both fit; pick longer names').toEqual(
+      expect.arrayContaining(['Graph', 'Radio'])
+    )
+
+    const columns = await openBrowseMenu(page)
+    expect(columns[0]).toEqual({
+      heading: 'Discover',
+      // Radio and Graph are dropped, Atlas was never on the list.
+      rows: DISCOVER_PAGES.filter(name => !shown.includes(name)),
+    })
+    expect(columns[0].rows).toEqual(['Radio', 'Graph', 'Atlas'])
+
+    // With room for every link the two come back to the bar and leave the
+    // column, which keeps the page the list never had.
+    await page.keyboard.press('Escape')
+    await page.setViewportSize({ width: 1920, height: 800 })
+    await expect(primaryNav(page).locator('a[inert]')).toHaveCount(0)
+    expect((await openBrowseMenu(page))[0]).toEqual({ heading: 'Discover', rows: ['Atlas'] })
+  })
 })

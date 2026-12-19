@@ -239,6 +239,76 @@ describe('PrimaryNav', () => {
       expect(current.map(a => a.getAttribute('href'))).toEqual(['/scenes/phoenix-az'])
     })
 
+    // Shows, Radio, Graph and Atlas are in neither menu's own tables, so the
+    // Browse menu lists the ones the bar is not showing.
+    describe('pages off the bar', () => {
+      /** The Browse menu's Discover rows, or none when it has no such column. */
+      async function discoverRows(user: ReturnType<typeof userEvent.setup>) {
+        await user.click(screen.getByRole('button', { name: 'Browse the catalog' }))
+        await screen.findByRole('menuitem', { name: 'Artists' })
+        const column = screen
+          .getAllByRole('group')
+          .find(group => group.firstElementChild?.textContent === 'Discover')
+        return Array.from(column?.querySelectorAll('[role="menuitem"]') ?? []).map(
+          row => row.textContent
+        )
+      }
+
+      it('adds no Discover column for the default links', async () => {
+        render(<PrimaryNav />)
+        expect(await discoverRows(userEvent.setup())).toEqual([])
+      })
+
+      it('lists in Browse the pages a person left off their links', async () => {
+        mockAuth.mockReturnValue(signedIn)
+        setStoredNavShortcuts({ version: 1, top_bar: ['atlas', 'tags', 'shows'] })
+        render(<PrimaryNav />)
+        expect(await discoverRows(userEvent.setup())).toEqual(['Radio', 'Graph'])
+      })
+
+      it('lists all four when a person chose no links', async () => {
+        mockAuth.mockReturnValue(signedIn)
+        setStoredNavShortcuts({ version: 1, top_bar: [] })
+        render(<PrimaryNav />)
+        expect(await discoverRows(userEvent.setup())).toEqual([
+          'Shows', 'Radio', 'Graph', 'Atlas',
+        ])
+      })
+
+      // A link clipped off the end of a narrow bar is not shown, whatever the
+      // saved list says.
+      it('lists a page whose link wrapped off the bar', async () => {
+        mockAuth.mockReturnValue(signedIn)
+        setStoredNavShortcuts({
+          version: 1,
+          top_bar: ['shows', 'radio', 'show_submissions', 'graph', 'atlas'],
+        })
+        const wrapped = new Set(['Graph', 'Atlas'])
+        const offsetTop = vi
+          .spyOn(HTMLElement.prototype, 'offsetTop', 'get')
+          .mockImplementation(function (this: HTMLElement) {
+            return wrapped.has(this.textContent ?? '') ? 40 : 0
+          })
+        try {
+          render(<PrimaryNav />)
+          expect(await discoverRows(userEvent.setup())).toEqual(['Graph', 'Atlas'])
+        } finally {
+          offsetTop.mockRestore()
+        }
+      })
+
+      it('lights Browse, and no link, on a page that is only in its Discover column', () => {
+        mockAuth.mockReturnValue(signedIn)
+        setStoredNavShortcuts({ version: 1, top_bar: ['home', 'atlas'] })
+        mockPathname = '/shows'
+        render(<PrimaryNav />)
+        expect(barLinks().filter(a => a.hasAttribute('aria-current'))).toEqual([])
+        expect(screen.getByRole('button', { name: 'Browse the catalog' }).className).toContain(
+          'font-semibold'
+        )
+      })
+    })
+
     // jsdom lays nothing out: every link sits at offsetTop 0, so none has
     // wrapped. The wrapped case is the stubbed-offset test below.
     it('leaves every link reachable when all of them fit', () => {

@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { Bell, Library } from 'lucide-react'
 import {
-  NAV_VIEWERS, PROFILE_CLAIM_HREF, accountNavItems, activeNavHref, buildDestinationIndex,
-  composeBrowseSheet,
+  NAV_VIEWERS, PROFILE_CLAIM_HREF, accountNavItems, activeNavHref, browseMenuDiscoverItems,
+  buildDestinationIndex, composeBrowseSheet,
   navDestination, profileHref, sidebarAccountItems, sidebarGroups, visibleNavItems,
 } from './navData'
 import type { NavViewer } from './navData'
@@ -103,6 +103,29 @@ describe('composeBrowseSheet', () => {
     const { groups, hrefs } = composeBrowseSheet('signed-out', new Set())
     expect(groups.flatMap(g => g.items).some(i => i.external)).toBe(true)
     expect(hrefs.every(href => href.startsWith('/'))).toBe(true)
+  })
+})
+
+describe('browseMenuDiscoverItems', () => {
+  const discover = (shownHrefs: string[]) =>
+    browseMenuDiscoverItems(new Set(shownHrefs)).map(item => item.label)
+
+  it('is empty for a bar showing the default links', () => {
+    expect(discover(['/', '/shows', '/radio', '/artists', '/graph', '/atlas'])).toEqual([])
+  })
+
+  it('lists whichever of the four the bar is not showing, in their own order', () => {
+    expect(discover(['/atlas', '/tags', '/shows'])).toEqual(['Radio', 'Graph'])
+    expect(discover(['/graph'])).toEqual(['Shows', 'Radio', 'Atlas'])
+  })
+
+  it('lists all four for a bar with no links', () => {
+    expect(discover([])).toEqual(['Shows', 'Radio', 'Graph', 'Atlas'])
+  })
+
+  // A page beneath one of the four is its own link, not that page.
+  it('does not take a page beneath one of the four for the page itself', () => {
+    expect(discover(['/shows/submit', '/radio', '/graph', '/atlas'])).toEqual(['Shows'])
   })
 })
 

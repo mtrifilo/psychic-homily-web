@@ -465,14 +465,39 @@ export interface BrowseSheet {
 }
 
 /**
- * Destinations no menu table carries, so on a phone only a bar tab or the
- * Browse sheet's Discover group can reach them. Home is not among them: it
- * leads every bottom bar. Library needs an account, so only a signed-in
- * viewer's sheet can list it.
+ * The four pages neither desktop menu lists. A bar is the only place that
+ * links to one of them, so wherever a bar may leave one out, a Discover group
+ * lists it instead: the phone's Browse sheet (composeBrowseSheet) and the
+ * desktop Browse menu (browseMenuDiscoverItems).
+ */
+const barOnlyDestinations: ReadonlyArray<NavDestination> = [
+  showsItem, radioItem, graphItem, atlasItem,
+]
+
+/**
+ * What the phone Browse sheet's Discover group draws from. Home is not among
+ * them: it leads every bottom bar. Library needs an account, so only a
+ * signed-in viewer's sheet can list it.
  */
 const discoverDestinations: Record<NavViewer, ReadonlyArray<NavDestination>> = {
-  'signed-out': [showsItem, radioItem, graphItem, atlasItem],
+  'signed-out': barOnlyDestinations,
   'signed-in': [showsItem, radioItem, navDestination('/library'), graphItem, atlasItem],
+}
+
+/**
+ * The desktop Browse menu's Discover column for a top bar that is showing
+ * links to `shownHrefs`: whichever of Shows, Radio, Graph and Atlas it is
+ * not, in that order. So each of the four is on the bar or one click from it,
+ * whatever links a person chose and however many of them fit the window.
+ * Empty when the bar shows all four, as the default links do.
+ *
+ * Library is not offered here as it is on the phone: the account menu beside
+ * the bar holds it at every width the bar exists.
+ */
+export function browseMenuDiscoverItems(
+  shownHrefs: ReadonlySet<string>
+): NavDestination[] {
+  return barOnlyDestinations.filter(destination => !shownHrefs.has(destination.href))
 }
 
 /**

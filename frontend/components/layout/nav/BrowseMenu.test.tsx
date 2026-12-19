@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { BrowseMenu } from './BrowseMenu'
 import { browseGroups } from './navData'
@@ -16,6 +16,10 @@ vi.mock('@/lib/context/AuthContext', () => ({
   useAuthContext: () => ({ isAuthenticated: false, user: null }),
 }))
 
+// What the default top bar shows: all four pages the Discover column can
+// list, so the menu has its three columns.
+const DEFAULT_BAR = new Set(['/', '/shows', '/radio', '/artists', '/graph', '/atlas'])
+
 // Must stay in lockstep with useHoverIntentMenu.ts open/close delays.
 const OPEN_DELAY_MS = 50
 const CLOSE_DELAY_MS = 200
@@ -31,7 +35,7 @@ describe('BrowseMenu', () => {
 
   it('opens on click and renders the three scent-rich column headers', async () => {
     const user = userEvent.setup()
-    render(<BrowseMenu />)
+    render(<BrowseMenu barShows={DEFAULT_BAR} />)
     await user.click(screen.getByRole('button', { name: 'Browse the catalog' }))
     // Column headers carry no role; assert their text is present once open.
     expect(await screen.findByText('Catalog')).toBeInTheDocument()
@@ -39,9 +43,70 @@ describe('BrowseMenu', () => {
     expect(screen.getByText('Scenes')).toBeInTheDocument()
   })
 
+  // Product Designs XakQQ0nYGqnt77PrHKO9IE, boards 2447:1170 and 2448:1184.
+  describe('Discover column', () => {
+    /** The menu's column headings, in column order. */
+    const columnHeadings = () =>
+      screen.getAllByRole('group').map(group => group.firstElementChild?.textContent)
+
+    it('is absent while the bar shows Shows, Radio, Graph and Atlas', async () => {
+      const user = userEvent.setup()
+      render(<BrowseMenu barShows={DEFAULT_BAR} />)
+      await user.click(browseTrigger())
+      await screen.findByRole('menuitem', { name: 'Artists' })
+      expect(columnHeadings()).toEqual(['Catalog', 'Curation', 'Scenes'])
+      for (const name of ['Shows', 'Radio', 'Graph', 'Atlas']) {
+        expect(screen.queryByRole('menuitem', { name })).not.toBeInTheDocument()
+      }
+    })
+
+    it('leads the menu with the pages the bar is not showing, as links', async () => {
+      const user = userEvent.setup()
+      render(<BrowseMenu barShows={new Set(['/atlas', '/shows', '/tags'])} />)
+      await user.click(browseTrigger())
+      await screen.findByRole('menuitem', { name: 'Artists' })
+
+      expect(columnHeadings()).toEqual(['Discover', 'Catalog', 'Curation', 'Scenes'])
+      const discover = screen.getAllByRole('group')[0]
+      const rows = Array.from(discover.querySelectorAll('[role="menuitem"]'))
+      expect(rows.map(row => [row.textContent, row.getAttribute('href')])).toEqual([
+        ['Radio', '/radio'],
+        ['Graph', '/graph'],
+      ])
+      expect(screen.queryByRole('menuitem', { name: 'Shows' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('menuitem', { name: 'Atlas' })).not.toBeInTheDocument()
+    })
+
+    // The keyboard walks the columns in document order: opening the menu
+    // from the keyboard lands on the first Discover row, and the arrow goes
+    // on into Catalog.
+    it('puts its rows first in the keyboard order', async () => {
+      const user = userEvent.setup()
+      render(<BrowseMenu barShows={new Set(['/shows', '/radio', '/graph'])} />)
+      browseTrigger().focus()
+      await user.keyboard('{Enter}')
+      const atlas = await screen.findByRole('menuitem', { name: 'Atlas' })
+      await waitFor(() => expect(atlas).toHaveFocus())
+      await user.keyboard('{ArrowDown}')
+      expect(screen.getByRole('menuitem', { name: 'Artists' })).toHaveFocus()
+    })
+
+    it('lights the trigger on a page the column lists', () => {
+      mockPathname = '/radio/wfmu'
+      render(<BrowseMenu barShows={new Set(['/shows'])} />)
+      expect(browseTrigger().className).toContain('font-semibold')
+    })
+
+    it('leaves the trigger unlit on a page the bar still shows', () => {
+      mockPathname = '/radio/wfmu'
+      render(<BrowseMenu barShows={DEFAULT_BAR} />)
+      expect(browseTrigger().className).not.toContain('font-semibold')
+    })
+  })
+
   it('every catalog + curation item is a real link to its route', async () => {
     const user = userEvent.setup()
-    render(<BrowseMenu />)
+    render(<BrowseMenu barShows={DEFAULT_BAR} />)
     await user.click(screen.getByRole('button', { name: 'Browse the catalog' }))
 
     const cases: Array<[string, string]> = [
@@ -62,7 +127,7 @@ describe('BrowseMenu', () => {
 
   it('renders Browse → Scenes shortcuts from navData (href wiring)', async () => {
     const user = userEvent.setup()
-    render(<BrowseMenu />)
+    render(<BrowseMenu barShows={DEFAULT_BAR} />)
     await user.click(screen.getByRole('button', { name: 'Browse the catalog' }))
 
     // Wiring only — HTTP 200 resolution was verified manually against stage
@@ -86,7 +151,7 @@ describe('BrowseMenu', () => {
 
   it('opens via keyboard (Enter on the focused trigger) — APG menu pattern', async () => {
     const user = userEvent.setup()
-    render(<BrowseMenu />)
+    render(<BrowseMenu barShows={DEFAULT_BAR} />)
     const triggerEl = screen.getByRole('button', { name: 'Browse the catalog' })
     triggerEl.focus()
     await user.keyboard('{Enter}')
@@ -95,7 +160,7 @@ describe('BrowseMenu', () => {
 
   it('Escape closes the menu and returns focus to the trigger', async () => {
     const user = userEvent.setup()
-    render(<BrowseMenu />)
+    render(<BrowseMenu barShows={DEFAULT_BAR} />)
     const triggerEl = screen.getByRole('button', { name: 'Browse the catalog' })
     await user.click(triggerEl)
     expect(await screen.findByRole('menuitem', { name: 'Artists' })).toBeInTheDocument()
@@ -107,11 +172,11 @@ describe('BrowseMenu', () => {
 
   it('marks the trigger active when on a destination route', () => {
     mockPathname = '/venues'
-    render(<BrowseMenu />)
-    // navItemClassName applies the active (foreground) treatment; assert the
-    // active class is present so the trigger reads as selected.
+    render(<BrowseMenu barShows={DEFAULT_BAR} />)
+    // navItemClassName sets the active weight. (The foreground colour is no
+    // test: an inactive item names it too, for hover.)
     expect(screen.getByRole('button', { name: 'Browse the catalog' }).className).toContain(
-      'text-foreground'
+      'font-semibold'
     )
   })
 
@@ -127,7 +192,7 @@ describe('BrowseMenu', () => {
     })
 
     it('opens after the open delay, not before', () => {
-      render(<BrowseMenu />)
+      render(<BrowseMenu barShows={DEFAULT_BAR} />)
       fireEvent.pointerEnter(browseTrigger())
 
       act(() => {
@@ -142,7 +207,7 @@ describe('BrowseMenu', () => {
     })
 
     it('closes after the close delay when leaving the trigger without entering the panel', () => {
-      render(<BrowseMenu />)
+      render(<BrowseMenu barShows={DEFAULT_BAR} />)
       fireEvent.pointerEnter(browseTrigger())
       act(() => {
         vi.advanceTimersByTime(OPEN_DELAY_MS)
@@ -162,7 +227,7 @@ describe('BrowseMenu', () => {
     })
 
     it('cancels a pending close when the pointer enters the panel (diagonal-travel grace)', () => {
-      render(<BrowseMenu />)
+      render(<BrowseMenu barShows={DEFAULT_BAR} />)
       fireEvent.pointerEnter(browseTrigger())
       act(() => {
         vi.advanceTimersByTime(OPEN_DELAY_MS)
@@ -180,7 +245,7 @@ describe('BrowseMenu', () => {
 
     it('clears a pending open timer on unmount (no state update after unmount)', () => {
       const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout')
-      const { unmount } = render(<BrowseMenu />)
+      const { unmount } = render(<BrowseMenu barShows={DEFAULT_BAR} />)
       fireEvent.pointerEnter(browseTrigger())
       // Unmount effect must clearTimeout the pending open so setOpen never fires.
       const clearsBeforeUnmount = clearTimeoutSpy.mock.calls.length

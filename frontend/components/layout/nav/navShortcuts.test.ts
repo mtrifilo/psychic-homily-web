@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
-  NAV_VIEWERS, browseGroups, composeBrowseSheet, contributeItems, editorialItems,
-  navDestination, visibleNavItems,
+  NAV_VIEWERS, accountNavItems, browseGroups, browseMenuDiscoverItems, composeBrowseSheet,
+  contributeItems, editorialItems, navDestination, visibleNavItems,
 } from './navData'
 import {
   BOTTOM_BAR_SLOT_COUNT, BROWSE_SHORTCUT_ID, SHORTCUT_PAGE_IDS, TOP_BAR_MAX_LINKS,
@@ -88,6 +88,27 @@ describe('what a bar can hold', () => {
     }
     expect(topBarLink(BROWSE_SHORTCUT_ID)).toBeUndefined()
     expect(topBarLink('no_such_page')).toBeUndefined()
+  })
+
+  // The desktop counterpart of the phone's rule: a page a person leaves off
+  // their top bar is still one click from it. The logo goes home, the account
+  // menu and the two menus list their own pages, and the Browse menu's
+  // Discover column takes the rest. A page added to the catalog with no such
+  // second link fails here.
+  it('leaves every page a link from the top bar when the bar holds none of them', () => {
+    const fromTheBar = new Set(
+      [
+        navDestination('/'),
+        ...accountNavItems(null),
+        ...browseGroups.flatMap(g => g.items),
+        ...contributeItems,
+        ...editorialItems,
+        ...browseMenuDiscoverItems(new Set()),
+      ].map(item => item.href)
+    )
+    for (const id of SHORTCUT_PAGE_IDS) {
+      expect(fromTheBar.has(shortcutDestination(id)!.href), id).toBe(true)
+    }
   })
 
   // A bar as shown has to be savable as a list of ids, its defaults included,

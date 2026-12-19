@@ -14,8 +14,8 @@ import {
 import { cn } from '@/lib/utils'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import {
-  browseGroups, browseHrefs, isNavActive, navGroupLabelClassName,
-  navItemClassName, visibleNavItems,
+  browseGroups, browseHrefs, browseMenuDiscoverItems, isNavActive,
+  navGroupLabelClassName, navItemClassName, visibleNavItems,
 } from './navData'
 import { useHoverIntentMenu } from './useHoverIntentMenu'
 
@@ -26,13 +26,30 @@ import { useHoverIntentMenu } from './useHoverIntentMenu'
 // the mock is intentionally DEFERRED for v1 — there is no recently-added /
 // trending data source yet.
 //
+// A Discover column leads the three when the top bar is not showing every one
+// of Shows, Radio, Graph and Atlas, and lists the ones it is not (Product
+// Designs XakQQ0nYGqnt77PrHKO9IE, boards 2447:1170 and 2448:1184). `barShows`
+// is the hrefs of the links the bar is showing right now: a link a person
+// left off their list is not among them, and neither is one clipped off the
+// end of a narrow bar. With all four on the bar there is no column, so the
+// default links leave the menu at its three.
+//
 // NN/G hover-intent (open on hover) is layered on via `useHoverIntentMenu`,
 // shared with ContributeMenu so the two menus behave identically. The hook
 // requires `modal={false}` below — see its docblock for the rationale.
-export function BrowseMenu() {
+export function BrowseMenu({ barShows }: { barShows: ReadonlySet<string> }) {
   const pathname = usePathname()
   const { user } = useAuthContext()
-  const active = browseHrefs.some(href => isNavActive(pathname, href))
+  const discoverItems = browseMenuDiscoverItems(barShows)
+  const groups =
+    discoverItems.length > 0
+      ? [{ label: 'Discover', items: discoverItems }, ...browseGroups]
+      : browseGroups
+  // The trigger stands for every page its menu lists, the Discover column's
+  // included: a page that left the bar for this menu lights it.
+  const active = [...discoverItems.map(item => item.href), ...browseHrefs].some(href =>
+    isNavActive(pathname, href)
+  )
 
   const { open, onOpenChange, triggerHoverProps, contentHoverProps } = useHoverIntentMenu()
 
@@ -52,7 +69,7 @@ export function BrowseMenu() {
         className="flex w-auto gap-12 rounded-[10px] border-border p-0 px-7 py-6 shadow-[0px_2px_8px_0px_rgba(0,0,0,0.08)] duration-100"
         {...contentHoverProps}
       >
-        {browseGroups.map(group => (
+        {groups.map(group => (
           <DropdownMenuGroup key={group.label} className="flex flex-col gap-3">
             <DropdownMenuLabel className={cn('px-0 py-0', navGroupLabelClassName)}>
               {group.label}
