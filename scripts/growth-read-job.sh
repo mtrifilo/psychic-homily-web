@@ -62,7 +62,7 @@
 #
 # Usage:
 #   scripts/growth-read-job.sh install [--weekday DAY] [--time HH:MM] [--repo DIR] [--out DIR]
-#   scripts/growth-read-job.sh status [--repo DIR]
+#   scripts/growth-read-job.sh status
 #   scripts/growth-read-job.sh uninstall [--repo DIR]
 #
 #   --weekday DAY  mon..sun, or 0-7 as launchd counts (0 and 7 are Sunday).
@@ -78,7 +78,7 @@
 # a run is in progress. uninstall removes everything install created and the
 # job's leftovers in the state directory; it keeps the log, which is a record.
 # None of the three reads a credential. Requires bash and git; status and
-# uninstall read the plist with plutil, or python3 where plutil is absent.
+# uninstall read the plist with plutil.
 # `fire` and `read-step` are run by the bootstrap, not by hand.
 
 set -u
@@ -109,7 +109,7 @@ Run the growth read weekly on this Mac.
 
 Usage:
   scripts/growth-read-job.sh install [--weekday DAY] [--time HH:MM] [--repo DIR] [--out DIR]
-  scripts/growth-read-job.sh status [--repo DIR]
+  scripts/growth-read-job.sh status
   scripts/growth-read-job.sh uninstall [--repo DIR]
 
   --weekday DAY  mon..sun, or 0-7 (0 and 7 are Sunday). Default: thu.
@@ -120,10 +120,18 @@ Usage:
 USAGE
 }
 
-state_dir() { printf '%s\n' "$HOME/Library/Application Support/psychic-homily-growth-read"; }
-plist_path() { printf '%s\n' "$HOME/Library/LaunchAgents/$LABEL.plist"; }
-service_target() { printf 'gui/%s/%s\n' "$(id -u)" "$LABEL"; }
-is_loaded() { launchctl print "$(service_target)" >/dev/null 2>&1; }
+STATE_DIR="$HOME/Library/Application Support/psychic-homily-growth-read"
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+SERVICE="gui/$(id -u)/$LABEL"
+SOURCE_BOOTSTRAP="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/growth-read-job-bootstrap.sh"
+
+is_loaded() { launchctl print "$SERVICE" >/dev/null 2>&1; }
+
+# canonical_state: the state directory with symlinks resolved, as git records
+# the job's worktree paths; unchanged when it does not exist.
+canonical_state() {
+  if [ -d "$STATE_DIR" ]; then (cd "$STATE_DIR" && pwd -P); else printf '%s\n' "$STATE_DIR"; fi
+}
 
 quiet_git() {
   # Hooks and automatic maintenance stay off for everything this job does in
@@ -144,7 +152,7 @@ main_checkout() {
 resolve_repo() {
   local given="$1" top common gitdir
   if [ -z "$given" ]; then
-    main_checkout "$(dirname "${BASH_SOURCE[0]}")" || die "could not find the main checkout; pass --repo"
+    main_checkout "$(dirname "$SOURCE_BOOTSTRAP")" || die "could not find the main checkout; pass --repo"
     return
   fi
   [ -d "$given" ] || die "--repo is not a directory: $given"
@@ -194,42 +202,36 @@ weekday_name() {
 # A live run holds the lock; see the bootstrap.
 run_in_progress() {
   local holder
-  holder="$(readlink "$(state_dir)/lock" 2>/dev/null)" || return 1
+  holder="$(readlink "$STATE_DIR/lock" 2>/dev/null)" || return 1
   kill -0 "${holder%% *}" 2>/dev/null
 }
 
 # job_worktrees <repo> <state>: the worktrees this job created and has not
 # removed. Provably the job's: detached, and under its own state directory,
-# which nothing else writes. Prints "<path> <exists|missing>" per worktree.
+# which nothing else writes. Prints one path per line.
 job_worktrees() {
   local repo="$1" root="$2/worktrees" line path="" detached=0
-  local -a found=()
   while IFS= read -r line; do
     case "$line" in
       "worktree "*) path="${line#worktree }"; detached=0 ;;
       detached) detached=1 ;;
       "")
         if [ "$detached" = 1 ]; then
-          case "$path" in "$root"/*) found+=("$path") ;; esac
+          case "$path" in "$root"/*) printf '%s\n' "$path" ;; esac
         fi
         path=""
         ;;
     esac
   done < <(quiet_git "$repo" worktree list --porcelain 2>/dev/null; echo)
-  for path in ${found[@]+"${found[@]}"}; do
-    if [ -d "$path" ]; then echo "$path exists"; else echo "$path missing"; fi
-  done
 }
 
 # remove_job_worktrees <repo> <state>: plain `git worktree remove` of each,
 # never --force. A registration whose directory is gone is left for git's own
 # pruning. Prints each one it could not remove and returns non-zero then.
 remove_job_worktrees() {
-  local line path state stuck=0
-  while IFS= read -r line; do
-    path="${line% *}"
-    state="${line##* }"
-    [ "$state" = exists ] || continue
+  local path stuck=0
+  while IFS= read -r path; do
+    [ -d "$path" ] || continue
     if ! quiet_git "$1" worktree remove "$path" >/dev/null 2>&1; then
       echo "$path"
       stuck=1
@@ -326,38 +328,34 @@ cmd_install() {
     die "the output directory is inside a linked worktree, which will be removed: $out"
   fi
 
-  local source_bootstrap state plist
-  source_bootstrap="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/growth-read-job-bootstrap.sh"
-  [ -f "$source_bootstrap" ] || die "the bootstrap is missing beside this script: $source_bootstrap"
-  state="$(state_dir)"
-  plist="$(plist_path)"
-  run_in_progress && die "a run is in progress (the lock in $state is held); install again when it has finished"
-
-  mkdir -p "$state" "$(dirname "$plist")" || die "could not create $state or $(dirname "$plist")"
-  chmod 700 "$state"
-  state="$(cd "$state" && pwd -P)"
-  # Staged then renamed, so a half-written copy is never what launchd runs.
-  cp "$source_bootstrap" "$state/bootstrap.sh.new" && chmod 700 "$state/bootstrap.sh.new" \
-    && mv -f "$state/bootstrap.sh.new" "$state/bootstrap.sh" || die "could not write $state/bootstrap.sh"
-
-  local path
+  [ -f "$SOURCE_BOOTSTRAP" ] || die "the bootstrap is missing beside this script: $SOURCE_BOOTSTRAP"
+  run_in_progress && die "a run is in progress (the lock in $STATE_DIR is held); install again when it has finished"
+  local state path
+  state="$(canonical_state)"
   for path in "$state" "$repo" "$out"; do
     plain_path "$path" || die "this path holds a character the plist would need escaped (& < > or a control character): $path"
   done
-  write_plist "$plist.new" "$state" "$repo" "$out" "$day" "$hour" "$minute" || die "could not write the plist"
-  mv -f "$plist.new" "$plist" || die "could not write $plist"
+
+  mkdir -p "$STATE_DIR" "$(dirname "$PLIST")" || die "could not create $STATE_DIR or $(dirname "$PLIST")"
+  chmod 700 "$STATE_DIR"
+  state="$(canonical_state)"
+  # Staged then renamed, so a half-written copy is never what launchd runs.
+  cp "$SOURCE_BOOTSTRAP" "$state/bootstrap.sh.new" && chmod 700 "$state/bootstrap.sh.new" \
+    && mv -f "$state/bootstrap.sh.new" "$state/bootstrap.sh" || die "could not write $state/bootstrap.sh"
+  write_plist "$PLIST.new" "$state" "$repo" "$out" "$day" "$hour" "$minute" || die "could not write the plist"
+  mv -f "$PLIST.new" "$PLIST" || die "could not write $PLIST"
 
   # Reloading is how launchd picks up a changed plist.
   if is_loaded; then
-    launchctl bootout "$(service_target)" >/dev/null 2>&1 || die "could not unload the running definition of $LABEL"
+    launchctl bootout "$SERVICE" >/dev/null 2>&1 || die "could not unload the running definition of $LABEL"
   fi
-  launchctl bootstrap "gui/$(id -u)" "$plist" || die "launchctl bootstrap failed for $plist"
+  launchctl bootstrap "gui/$(id -u)" "$PLIST" || die "launchctl bootstrap failed for $PLIST"
 
   cat <<DONE
 growth-read-job: installed.
-  wrote $plist
-  wrote $state/bootstrap.sh (a copy of $source_bootstrap)
-  loaded $(service_target)
+  wrote $PLIST
+  wrote $state/bootstrap.sh (a copy of $SOURCE_BOOTSTRAP)
+  loaded $SERVICE
   runs $(weekday_name "$day") at $(printf '%02d:%02d' "$hour" "$minute") local time
   repo $repo
   log  $out/$LOG_NAME
@@ -367,61 +365,37 @@ DONE
 # --- status ----------------------------------------------------------------
 
 # plist_get <keypath>: one value from the installed plist, such as
-# ProgramArguments.2 or StartCalendarInterval.Hour. plutil where it exists
-# (macOS), python3's plistlib elsewhere.
-plist_get() {
-  if command -v plutil >/dev/null 2>&1; then
-    plutil -extract "$1" raw -o - "$(plist_path)" 2>/dev/null
-  else
-    python3 - "$(plist_path)" "$1" <<'READ' 2>/dev/null
-import plistlib, sys
-with open(sys.argv[1], "rb") as handle:
-    value = plistlib.load(handle)
-for part in sys.argv[2].split("."):
-    value = value[int(part)] if isinstance(value, list) else value[part]
-print(value)
-READ
-  fi
-}
+# ProgramArguments.2 or StartCalendarInterval.Hour.
+plist_get() { plutil -extract "$1" raw -o - "$PLIST" 2>/dev/null; }
 
 cmd_status() {
-  local repo_arg=""
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --repo) [ $# -ge 2 ] && [ -n "$2" ] || die "--repo requires a value"; repo_arg="$2"; shift 2 ;;
-      -h|--help) usage; exit 0 ;;
-      *) die "unknown argument for status: $1" ;;
-    esac
-  done
-  local plist state repo out day hour minute
-  plist="$(plist_path)"
-  state="$(state_dir)"
-  [ ! -d "$state" ] || state="$(cd "$state" && pwd -P)"
-  if [ ! -f "$plist" ]; then
-    echo "growth-read-job: not installed (no $plist)."
-    is_loaded && echo "  but $(service_target) is loaded; run uninstall to unload it"
+  case "${1:-}" in
+    -h|--help) usage; exit 0 ;;
+    ?*) die "status takes no arguments" ;;
+  esac
+  local state repo out day hour minute launchd
+  state="$(canonical_state)"
+  if [ ! -f "$PLIST" ]; then
+    echo "growth-read-job: not installed (no $PLIST)."
+    is_loaded && echo "  but $SERVICE is loaded; run uninstall to unload it"
     return 0
   fi
   day="$(plist_get StartCalendarInterval.Weekday)" && hour="$(plist_get StartCalendarInterval.Hour)" \
     && minute="$(plist_get StartCalendarInterval.Minute)" && repo="$(plist_get ProgramArguments.2)" \
-    && out="$(plist_get ProgramArguments.3)" || die "could not read $plist (it needs plutil or python3)"
-  [ -z "$repo_arg" ] || repo="$repo_arg"
+    && out="$(plist_get ProgramArguments.3)" || die "could not read $PLIST with plutil"
 
-  echo "growth-read-job: installed at $plist"
-  if is_loaded; then
-    echo "  loaded: yes ($(service_target))"
-    launchctl print "$(service_target)" 2>/dev/null \
-      | grep -E '^[[:space:]]*(state|runs|last exit code) = ' | sed 's/^[[:space:]]*/  launchd: /'
+  echo "growth-read-job: installed at $PLIST"
+  if launchd="$(launchctl print "$SERVICE" 2>/dev/null)"; then
+    echo "  loaded: yes ($SERVICE)"
+    printf '%s\n' "$launchd" | grep -E '^[[:space:]]*(state|runs|last exit code) = ' | sed 's/^[[:space:]]*/  launchd: /'
   else
     echo "  loaded: NO; run install again to load it"
   fi
   echo "  schedule: $(weekday_name "$day") at $(printf '%02d:%02d' "$hour" "$minute") local time (launchd does not report the next firing)"
   echo "  repo: $repo"
-  local source_bootstrap
-  source_bootstrap="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/growth-read-job-bootstrap.sh"
   if [ ! -f "$state/bootstrap.sh" ]; then
     echo "  bootstrap: MISSING ($state/bootstrap.sh); run install again"
-  elif [ -f "$source_bootstrap" ] && ! cmp -s "$source_bootstrap" "$state/bootstrap.sh"; then
+  elif [ -f "$SOURCE_BOOTSTRAP" ] && ! cmp -s "$SOURCE_BOOTSTRAP" "$state/bootstrap.sh"; then
     echo "  bootstrap: differs from this checkout's copy; run install from a checkout at origin/main"
   else
     echo "  bootstrap: $state/bootstrap.sh"
@@ -452,24 +426,22 @@ cmd_uninstall() {
       *) die "unknown argument for uninstall: $1" ;;
     esac
   done
-  local plist state
-  plist="$(plist_path)"
-  state="$(state_dir)"
-  if [ -z "$repo" ] && [ -f "$plist" ]; then
+  if [ -z "$repo" ] && [ -f "$PLIST" ]; then
     repo="$(plist_get ProgramArguments.2)"
   fi
   repo="$(resolve_repo "$repo")" || exit 1
 
   if is_loaded; then
-    launchctl bootout "$(service_target)" >/dev/null 2>&1 || die "could not unload $(service_target)"
-    echo "growth-read-job: unloaded $(service_target)"
+    launchctl bootout "$SERVICE" >/dev/null 2>&1 || die "could not unload $SERVICE"
+    echo "growth-read-job: unloaded $SERVICE"
   fi
-  if [ -e "$plist" ]; then
-    rm -f "$plist" || die "could not remove $plist"
-    echo "growth-read-job: removed $plist"
+  if [ -e "$PLIST" ]; then
+    rm -f "$PLIST" || die "could not remove $PLIST"
+    echo "growth-read-job: removed $PLIST"
   fi
-  [ -d "$state" ] || { echo "growth-read-job: nothing else to remove"; return 0; }
-  state="$(cd "$state" && pwd -P)"
+  [ -d "$STATE_DIR" ] || { echo "growth-read-job: nothing else to remove"; return 0; }
+  local state
+  state="$(canonical_state)"
 
   local stuck
   stuck="$(remove_job_worktrees "$repo" "$state")"
@@ -494,6 +466,8 @@ cmd_fire() {
   local repo="$1" out="$2" state="$3" commit="$4" started="$5" log="$6"
   local short="${commit:0:12}" worktree run status
 
+  # The same line format as the bootstrap's log_line, which logs the runs
+  # that never reach this function.
   entry() { printf '%s commit=%s %s\n' "$started" "$short" "$1" >>"$log"; }
   failed() {
     entry "outcome=failed reason=$1"
@@ -525,43 +499,41 @@ cmd_fire() {
   local removed="yes"
   quiet_git "$repo" worktree remove "$worktree" >/dev/null 2>&1 || removed="no"
 
-  local path="" outcome
+  # The read prints its path last for exits 0, 3 and 4; a path that is not a
+  # read in the output directory means the status came from somewhere else.
+  local path="" named="" outcome failed=no
   [ -f "$run/stdout" ] && path="$(tail -n 1 "$run/stdout")"
   case "$path" in
-    "$out"/growth-read-*.md) [ -f "$path" ] || path="" ;;
-    *) path="" ;;
+    "$out"/growth-read-*.md) [ -f "$path" ] && named=yes ;;
   esac
 
-  if [ "$status" -eq 0 ] && [ -n "$path" ]; then
-    outcome="outcome=wrote path=$path"
-  elif [ "$status" -eq "$READ_EXISTS" ] && [ -n "$path" ]; then
-    outcome="outcome=already-exists path=$path"
-  elif [ "$status" -eq "$READ_REFUSED_A_DOC" ] && [ -n "$path" ]; then
-    outcome="outcome=failed reason=the read was written but refused a snapshot doc; its reason is below and in the read path=$path"
-  elif [ "$status" -eq 0 ] || [ "$status" -eq "$READ_EXISTS" ] || [ "$status" -eq "$READ_REFUSED_A_DOC" ]; then
-    outcome="outcome=failed reason=the read exited $status without naming a read in $out"
-  elif [ ! -f "$run/stderr" ]; then
-    outcome="outcome=failed reason=the login shell did not start the read (exit $status)"
-  else
-    outcome="outcome=failed reason=the read exited $status; the end of its error output is below"
-  fi
+  case "$status:$named" in
+    0:yes) outcome="outcome=wrote path=$path" ;;
+    "$READ_EXISTS:yes") outcome="outcome=already-exists path=$path" ;;
+    "$READ_REFUSED_A_DOC:yes")
+      failed=yes
+      outcome="outcome=failed reason=the read was written but refused a snapshot doc; its reason is below and in the read path=$path" ;;
+    0:|"$READ_EXISTS:"|"$READ_REFUSED_A_DOC:")
+      failed=yes
+      outcome="outcome=failed reason=the read exited $status without naming a read in $out" ;;
+    *)
+      failed=yes
+      if [ -f "$run/stderr" ]; then
+        outcome="outcome=failed reason=the read exited $status; the end of its error output is below"
+      else
+        outcome="outcome=failed reason=the login shell did not start the read (exit $status)"
+      fi ;;
+  esac
   if [ "$removed" = no ]; then
     outcome="$outcome; and the run's worktree would not come off without --force: $worktree"
   fi
   entry "$outcome"
-
-  case "$outcome" in
-    outcome=failed*)
-      if [ -s "$run/stderr" ]; then
-        tail -n "$FAILURE_LINES" "$run/stderr" | LC_ALL=C tr -d '\000-\010\013-\037\177' \
-          | cut -c 1-300 | sed 's/^/    | /' >>"$log"
-      fi
-      rm -rf "$run"
-      exit "$FAILED_AND_LOGGED"
-      ;;
-  esac
+  if [ "$failed" = yes ] && [ -s "$run/stderr" ]; then
+    tail -n "$FAILURE_LINES" "$run/stderr" | LC_ALL=C tr -d '\000-\010\013-\037\177' \
+      | cut -c 1-300 | sed 's/^/    | /' >>"$log"
+  fi
   rm -rf "$run"
-  [ "$removed" = yes ] || exit "$FAILED_AND_LOGGED"
+  [ "$failed" = no ] && [ "$removed" = yes ] || exit "$FAILED_AND_LOGGED"
   exit 0
 }
 
@@ -590,6 +562,5 @@ case "${1:-}" in
   fire) shift; umask 077; cmd_fire "$@" ;;
   read-step) shift; umask 077; cmd_read_step "$@" ;;
   -h|--help) usage ;;
-  "") usage >&2; exit 1 ;;
   *) usage >&2; exit 1 ;;
 esac

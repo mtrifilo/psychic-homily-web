@@ -11,7 +11,7 @@
 # On each firing it:
 #   1. takes the run lock (a symlink in the state directory naming the holder's
 #      pid and start time), or logs a skip when a live run holds it;
-#   2. runs `git fetch origin` in the repo, so the job never runs stale code;
+#   2. fetches origin's main in the repo, so the job never runs stale code;
 #   3. reads scripts/growth-read-job.sh at the fetched origin/main from the
 #      object store (never from the repo's working tree) and runs its `fire`;
 #   4. posts the failure notification when the job asks for it (exit 10), or
@@ -60,7 +60,8 @@ LOCK="$STATE_DIR/lock"
 NOTICE="The weekly growth read failed. See $LOG"
 
 log_line() {
-  # The log is the record of every run; when it cannot be written the line
+  # The same line format as the job's own entries (see its `fire`). The log is
+  # the record of every run; when it cannot be written the line
   # goes to stderr, which the LaunchAgent sends to the state directory.
   printf '%s %s\n' "$STARTED" "$1" >>"$LOG" 2>/dev/null || printf '%s %s\n' "$STARTED" "$1" >&2
 }
@@ -113,7 +114,8 @@ trap 'rm -f "$LOCK"' EXIT
 cd "$STATE_DIR" || fail "could not enter the state directory $STATE_DIR"
 quiet_git() { git -c core.hooksPath=/dev/null -c gc.auto=0 -c maintenance.auto=false -C "$REPO" "$@"; }
 
-if ! GIT_TERMINAL_PROMPT=0 quiet_git fetch --quiet origin >/dev/null 2>&1; then
+# Only main, into its remote-tracking ref, whatever the repo's own refspecs.
+if ! GIT_TERMINAL_PROMPT=0 quiet_git fetch --quiet origin '+refs/heads/main:refs/remotes/origin/main' >/dev/null 2>&1; then
   fail "git fetch origin failed in $REPO (no network, or the remote refused); nothing ran, so no stale code ran. Run git fetch origin there by hand to see why"
 fi
 COMMIT_FULL="$(quiet_git rev-parse --verify --quiet 'refs/remotes/origin/main^{commit}')" \

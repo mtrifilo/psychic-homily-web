@@ -33,8 +33,7 @@
 #   bash scripts/growth-read-job_test.sh
 #
 # Needs bash, git and python3. No macOS tool is required: where plutil is
-# present it lints and reads the plist, and elsewhere python3's plistlib
-# reads it. It touches nothing outside its own mktemp -d and
+# absent (Linux) a stand-in built on python3's plistlib takes its place. It touches nothing outside its own mktemp -d and
 # needs no network and no credential.
 
 set -uo pipefail
@@ -113,6 +112,30 @@ command="$2"
 shift 2
 exec bash -c "$command" "$@"
 STUB
+# plutil is macOS-only; elsewhere a plistlib stand-in answers the three forms
+# the job and this test use.
+if ! command -v plutil >/dev/null 2>&1; then
+  cat >"$BIN/plutil" <<'STUB'
+#!/usr/bin/env python3
+import json, plistlib, sys
+args = sys.argv[1:]
+if args[:1] == ["-extract"] and args[2:5] == ["raw", "-o", "-"] and len(args) == 6:
+    try:
+        value = plistlib.load(open(args[5], "rb"))
+        for part in args[1].split("."):
+            value = value[int(part)] if isinstance(value, list) else value[part]
+    except Exception:
+        sys.exit(1)
+    print(value)
+elif args[:4] == ["-convert", "json", "-o", "-"] and len(args) == 5:
+    print(json.dumps(plistlib.load(open(args[4], "rb"))))
+elif args[:1] == ["-lint"] and len(args) == 2:
+    plistlib.load(open(args[1], "rb"))
+else:
+    sys.exit("stub plutil: unexpected arguments: " + " ".join(args))
+STUB
+  chmod +x "$BIN/plutil"
+fi
 chmod +x "$BIN/launchctl" "$BIN/osascript" "$BIN/zsh"
 export PATH="$BIN:$PATH"
 [ "$(command -v launchctl)" = "$BIN/launchctl" ] || { echo "the launchctl stub is not first on PATH"; exit 1; }
@@ -300,18 +323,9 @@ expect_no_secret_anywhere() {
   fi
 }
 
-plist_json() {
-  # The plist as JSON: plutil where it exists (macOS), plistlib elsewhere.
-  if command -v plutil >/dev/null 2>&1; then
-    plutil -convert json -o - "$PLIST"
-  else
-    python3 -c 'import json, plistlib, sys; print(json.dumps(plistlib.load(open(sys.argv[1], "rb"))))' "$PLIST"
-  fi
-}
-
 plist_check() {
   # plist_check <weekday> <hour> <minute>
-  plist_json >"$TMP/plist.json" || { echo "the plist does not parse"; return; }
+  plutil -convert json -o - "$PLIST" >"$TMP/plist.json" || { echo "the plist does not parse"; return; }
   python3 - "$TMP/plist.json" "$STATE" "$MAIN" "$OUT" "$JOB_PATH" "$LABEL" "$@" <<'PY'
 import json, sys
 path, state, repo, out, job_path, label, day, hour, minute = sys.argv[1:10]
@@ -349,9 +363,7 @@ status=$?
 [ "$status" -eq 0 ] || fail "install failed ($status): $out_text"
 problems="$(plist_check 4 10 0)"
 [ -z "$problems" ] || fail "plist: $problems"
-if command -v plutil >/dev/null 2>&1; then
-  plutil -lint "$PLIST" >/dev/null || fail "plutil -lint rejects the plist"
-fi
+plutil -lint "$PLIST" >/dev/null || fail "plutil -lint rejects the plist"
 cmp -s "$BOOTSTRAP_SOURCE" "$STATE/bootstrap.sh" || fail "the installed bootstrap is not a copy of the repo's"
 grep -Fq "VERCEL" "$PLIST" && fail "the plist mentions VERCEL"
 expect_no_secret_anywhere
