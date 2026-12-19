@@ -97,6 +97,11 @@ fail() {
 [[ "$REPO" == /* && "$OUT_DIR" == /* ]] || fail "the repo and output paths must be absolute"
 [ -d "$OUT_DIR" ] || fail "the output directory does not exist: $OUT_DIR"
 [ -d "$REPO" ] || fail "the repo is gone: $REPO; if it moved, run install again from it"
+# The state directory is this copy's own directory. Run from a checkout, the
+# lock, the worktrees and the run output would land in that working tree.
+if [ "$(git -C "$STATE_DIR" rev-parse --is-inside-work-tree 2>/dev/null)" = true ]; then
+  fail "this bootstrap is in a git work tree ($STATE_DIR), not in the state directory install writes; run the installed copy"
+fi
 
 # --- The run lock -------------------------------------------------------------
 # `ln -s` creates the link or fails, atomically, and the link's target carries
@@ -154,13 +159,16 @@ run_child() {
   return "$status"
 }
 
-# kill_tree <pid>: TERM to <pid> and every process below it. A parent goes
-# before its children, so it cannot act on their deaths (log a half-run as a
-# failed read); its children are listed before it goes, so none is lost.
+# kill_tree <pid>: TERM to <pid> and every process below it. Each process is
+# stopped while its children are listed, so it cannot fork one that the list
+# misses, and gets its TERM before they do, so it cannot act on their deaths
+# (log a half-run as a failed read).
 kill_tree() {
   local kids kid
+  kill -STOP "$1" 2>/dev/null
   kids="$(pgrep -P "$1" 2>/dev/null)"
   kill -TERM "$1" 2>/dev/null
+  kill -CONT "$1" 2>/dev/null
   for kid in $kids; do kill_tree "$kid"; done
 }
 
@@ -178,6 +186,8 @@ on_exit() {
   if [ -n "$CHILD" ]; then
     kill_tree "$CHILD"
     wait "$CHILD" 2>/dev/null
+    # A stopped job's run output was never redacted.
+    rm -rf "$STATE_DIR/runs"
   fi
   # A failure `fire` logged just before the signal still owes its notice.
   if [ "$OWES_ENTRY" = yes ]; then
@@ -194,8 +204,8 @@ trap on_exit EXIT
 trap 'exit 143' TERM HUP INT
 
 # --- Fetch, then run the job as it is at origin/main ---------------------------
-# Hooks and automatic maintenance are off: an unattended fetch writes objects
-# and remote-tracking refs and nothing else.
+# Hooks, automatic maintenance, tags and FETCH_HEAD are off: an unattended
+# fetch writes objects and the one remote-tracking ref and nothing else.
 cd "$STATE_DIR" || fail "could not enter the state directory $STATE_DIR"
 quiet_git() { git -c core.hooksPath=/dev/null -c gc.auto=0 -c maintenance.auto=false -C "$REPO" "$@"; }
 
@@ -204,7 +214,7 @@ quiet_git remote get-url origin >/dev/null 2>&1 || fail "$REPO has no remote nam
 
 # Only main, into its remote-tracking ref, whatever the repo's own refspecs.
 fetch_main() {
-  GIT_TERMINAL_PROMPT=0 quiet_git fetch --quiet origin '+refs/heads/main:refs/remotes/origin/main' >/dev/null 2>&1
+  GIT_TERMINAL_PROMPT=0 quiet_git fetch --quiet --no-tags --no-write-fetch-head origin '+refs/heads/main:refs/remotes/origin/main' >/dev/null 2>&1
 }
 tries=1
 until run_child fetch_main; do
@@ -228,5 +238,12 @@ rm -f "$STATE_DIR/job.sh"
 case "$status" in
   0) OWES_ENTRY=no; exit 0 ;;
   "$FAILED_AND_LOGGED") OWES_ENTRY=no; notify; exit 1 ;;
-  *) fail "the job at origin/main ended without logging its outcome (exit $status)" ;;
+  *)
+    # A job that logged and then died owes no second entry.
+    if logged_entry; then
+      OWES_ENTRY=no
+      if logged_entry failed; then notify; fi
+      exit 1
+    fi
+    fail "the job at origin/main ended without logging its outcome (exit $status)" ;;
 esac

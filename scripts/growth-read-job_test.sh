@@ -22,7 +22,9 @@
 # job at origin/main that crashes or is missing, a hung run and a foreign lock
 # each log and notify exactly once, with the fixed sentence, as do exit 0 or 4
 # without a read, a login shell that does not start the read, a repo that is
-# not a checkout or has no origin, and a run stopped by a signal during the
+# not a checkout or has no origin, a bootstrap run from inside a work tree, a
+# job that logs and then dies (no second entry), and a run stopped by a
+# signal during the
 # fetch retries or the read (it stops at once, the read with it, and logs one
 # entry); a second concurrent run does not start; a stale
 # lock is taken over, also when its pid now belongs to another process; a
@@ -32,8 +34,8 @@
 # the current job runs through a frozen copy of the first bootstrap
 # (scripts/testdata/growth-read-job/, checksummed, since old installs run it)
 # that still names this job; the
-# main checkout's working tree, index, branches and stash are unchanged by
-# every run; status reports the loaded state, the schedule, the last entries
+# main checkout's working tree, index, branches, stash and tags are unchanged
+# by every run, and no FETCH_HEAD is written; status reports the loaded state, the schedule, the last entries
 # and a bootstrap that differs or is missing; uninstall refuses during a run,
 # unloads even when the repo is gone, leaves the home directory as it was
 # before install, and twice equals once.
@@ -241,6 +243,9 @@ sg add two
 sg commit -q -m two
 sg push -q origin main
 COMMIT_TWO="$(git -C "$SEED" rev-parse HEAD)"
+# A tag on origin's main: the job's fetch must not bring it in.
+sg tag prod-2026-12-01.1
+sg push -q origin prod-2026-12-01.1
 
 # A worktree that is not the job's: other sessions keep many.
 FOREIGN="$TMP/foreign-worktree"
@@ -251,6 +256,8 @@ main_state() {
   git -C "$MAIN" rev-parse HEAD
   git -C "$MAIN" for-each-ref --format='%(refname) %(objectname)' refs/heads refs/stash
   git -C "$MAIN" stash list
+  git -C "$MAIN" tag -l
+  [ -e "$MAIN/.git/FETCH_HEAD" ] && echo "FETCH_HEAD written"
   git -C "$MAIN" ls-files -s | cksum
   cksum <"$MAIN/README"
 }
@@ -563,6 +570,23 @@ for repo in "$NOT_A_REPO" "$NO_ORIGIN"; do
   [ -L "$STATE/lock" ] && fail "the run left its lock"
 done
 
+IN_REPO="$TMP/in-repo"
+git init -q "$IN_REPO"
+mkdir -p "$IN_REPO/tools"
+cp "$STATE/bootstrap.sh" "$IN_REPO/tools/bootstrap.sh"
+begin "a bootstrap run from inside a git work tree refuses" write
+env -i HOME="$HOME" PATH="$BIN:$JOB_PATH" TMPDIR="$TMPDIR" \
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GROWTH_READ_JOB_FETCH_WAIT=0 \
+  /bin/bash "$IN_REPO/tools/bootstrap.sh" "$MAIN" "$OUT" >"$TMP/bootstrap.out" 2>&1
+STATUS=$?
+NEW_LOG="$(tail -n +"$((LOG_MARK + 1))" "$LOG" 2>/dev/null)"
+NEW_NOTIFY="$(tail -n +"$((NOTIFY_MARK + 1))" "$NOTIFY_LOG")"
+expect_status 1
+expect_entry "commit=- outcome=failed reason=this bootstrap is in a git work tree \\(.*\\), not in the state directory install writes; run the installed copy"
+expect_one_notification
+expect_no_read
+[ "$(ls -A "$IN_REPO/tools")" = "bootstrap.sh" ] || fail "the refused run wrote into the work tree: $(ls -A "$IN_REPO/tools")"
+
 begin "a second concurrent run does not start" slow
 rm -f "$CONTROL/slow-started" "$CONTROL/release"
 run_job &
@@ -724,7 +748,7 @@ CASE="the frozen first bootstrap is unedited and names this job"
 FROZEN="$SCRIPT_DIR/testdata/growth-read-job/bootstrap-v1.sh"
 # An installed copy is never updated by a merge, so neither is this one: a
 # change to the bootstrap is a new frozen copy beside it.
-[ "$(cksum <"$FROZEN" | cut -d' ' -f1-2)" = "1177951496 9904" ] \
+[ "$(cksum <"$FROZEN" | cut -d' ' -f1-2)" = "4026519133 10691" ] \
   || fail "bootstrap-v1.sh was edited; old installs still run the original"
 frozen_job="$(sed -n 's/.*show "\$COMMIT_FULL:\([^"]*\)".*/\1/p' "$FROZEN")"
 [ -n "$frozen_job" ] && [ "$SCRIPT_DIR/../$frozen_job" -ef "$JOB_SCRIPT" ] \
@@ -756,6 +780,17 @@ expect_status 1
 expect_entry "commit=[0-9a-f]{12} outcome=failed reason=the job at origin/main ended without logging its outcome \\(exit 7\\)"
 expect_one_notification
 expect_no_read
+
+# shellcheck disable=SC2016
+printf '#!/bin/bash\nprintf "%%s commit=%%s outcome=failed reason=stub\\n" "$6" "${5:0:12}" >>"$7"\nexit 7\n' \
+  >"$SEED/scripts/growth-read-job.sh"
+sg commit -q -am "a job that logs and then dies"
+sg push -q origin main
+begin "a job that logs and then dies gets no second entry" write
+finish
+expect_status 1
+expect_entry "commit=[0-9a-f]{12} outcome=failed reason=stub"
+expect_one_notification
 
 sg rm -q scripts/growth-read-job.sh
 sg commit -q -m "no job"

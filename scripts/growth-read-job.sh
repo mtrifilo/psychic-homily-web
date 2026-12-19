@@ -53,7 +53,7 @@
 # up to FAILURE_LINES indented "    | " lines of the read's own error output,
 # with ASCII control characters removed and VERCEL_API_KEY's value replaced; no
 # other value is scrubbed, and the log holds no environment dump. To list runs,
-# grep for " outcome=".
+# grep -E for ENTRY_PATTERN below (an error line can contain " outcome=").
 #
 #   wrote           the read was written; path= names it.
 #   already-exists  this window's read was already there (a session ran it, or
@@ -104,6 +104,8 @@ set -u
 
 LABEL="local.psychic-homily.growth-read"
 LOG_NAME="growth-read-job.log"
+# An entry line, never a "note:" line or an indented error line.
+ENTRY_PATTERN='^[0-9TZ:-]+ commit=[0-9a-f-]+ outcome='
 FAILURE_LINES=15
 # Part of the frozen contract above; installed bootstraps hold the same value.
 FAILED_AND_LOGGED=10
@@ -434,9 +436,9 @@ cmd_status() {
   if [ -f "$out/$LOG_NAME" ]; then
     # Entries first, so a long failure detail cannot push them out of view.
     local last_entry
-    last_entry="$(grep -n ' outcome=' "$out/$LOG_NAME" | tail -n 1 | cut -d: -f1)"
+    last_entry="$(grep -nE "$ENTRY_PATTERN" "$out/$LOG_NAME" | tail -n 1 | cut -d: -f1)"
     echo "  last entries:"
-    grep ' outcome=' "$out/$LOG_NAME" | tail -n 5 | sed 's/^/    /'
+    grep -E "$ENTRY_PATTERN" "$out/$LOG_NAME" | tail -n 5 | sed 's/^/    /'
     if [ -n "$last_entry" ] && [ "$(sed -n "$((last_entry + 1))p" "$out/$LOG_NAME")" ]; then
       echo "  lines after the last entry:"
       tail -n "+$((last_entry + 1))" "$out/$LOG_NAME" | sed 's/^/    /'
@@ -517,6 +519,9 @@ cmd_fire() {
   }
   [ -d "$out" ] && [ -w "$out" ] || exit 1
   [[ "$state" == /* ]] && [ -d "$state" ] || exit 1
+  if [ "$(git -C "$state" rev-parse --is-inside-work-tree 2>/dev/null)" = true ]; then
+    fail_run "the state directory $state is in a git work tree; run the installed bootstrap"
+  fi
 
   local stuck
   if ! stuck="$(remove_job_worktrees "$repo" "$state")"; then
