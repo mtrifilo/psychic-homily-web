@@ -311,12 +311,22 @@ describe('SceneMapCanvas: a selected label holds the focus against hover', () =>
     expect(released.onRenderFramePost).not.toBe(held.onRenderFramePost)
   })
 
-  // The hovered name is the library's own tooltip: with no `nodeLabel` prop it
-  // reads each node's `name`, on every hover, whatever the lit set is. Passing a
-  // `nodeLabel` would make the name depend on whatever that accessor reads.
-  it('leaves the hover name to the library default, so a held hover still names any node', () => {
+  // The hovered name is the library's own tooltip: while pointer interaction is
+  // on, it shows `nodeLabel` for the node under the pointer on every hover,
+  // whatever the lit set is. With no `nodeLabel` prop the library reads the
+  // node's `name` field, which is the `?? 'name'` below.
+  it('gives the hover tooltip every node’s name while a label holds', () => {
     renderCanvas(MATADOR)
     hover(3)
-    expect(forceGraphProps).not.toHaveProperty('nodeLabel')
+    expect(forceGraphProps.enablePointerInteraction).not.toBe(false)
+    const tooltipFor = (id: number): string => {
+      const label = forceGraphProps.nodeLabel ?? 'name'
+      const n = mapNode(id)
+      return typeof label === 'function' ? String(label(n)) : String(n[label as keyof typeof n])
+    }
+    // Outside the held group, another label, and inside the group.
+    expect(tooltipFor(3)).toContain('Gamma')
+    expect(tooltipFor(SECOND_LABEL)).toContain('Second Label')
+    expect(tooltipFor(1)).toContain('Alpha')
   })
 })
