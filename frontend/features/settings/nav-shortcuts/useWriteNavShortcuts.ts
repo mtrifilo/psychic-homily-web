@@ -124,9 +124,10 @@ function profileReadIsOut(queryClient: QueryClient): boolean {
  * waits on those reads (the question a 401 asks about who is signed in, the
  * read after a profile edit), and its answer has to be from after the save.
  *
- * Not once the entry holds no profile, or another account's. A save can
- * outlive its session, and the reads are then the next session's: its first
- * one, dropped, would leave it with no answer about who is signed in.
+ * None of it once the entry holds no profile, or another account's. A save
+ * can outlive its session, and the entry and its reads are then the next
+ * session's: its first read, dropped, would leave it with no answer about
+ * who is signed in.
  */
 function settleCache(
   queryClient: QueryClient,
@@ -134,11 +135,13 @@ function settleCache(
   document: NavShortcutsDocument | null
 ) {
   if (context.issue !== issuedWrites) return
+  // Checked before the write, not left to it: a write of even the same
+  // payload marks an entry freshly read and clears its error.
+  const cached = queryClient.getQueryData(queryKeys.auth.profile)
+  if (cached === undefined || readProfileViewerId(cached) !== context.viewerId) return
   queryClient.setQueryData(queryKeys.auth.profile, (old: unknown) =>
     settleProfilePreference(old, context.viewerId, NAV_SHORTCUTS_KEY, document)
   )
-  const cached = queryClient.getQueryData(queryKeys.auth.profile)
-  if (cached === undefined || readProfileViewerId(cached) !== context.viewerId) return
   const { run } = context
   if (!run.owesProfileRead && !profileReadIsOut(queryClient)) return
   run.owesProfileRead = false

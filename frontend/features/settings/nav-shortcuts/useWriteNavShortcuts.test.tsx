@@ -434,6 +434,34 @@ describe('useWriteNavShortcuts', () => {
     expect(client.getQueryData(queryKeys.auth.profile)).toEqual(itsLatest)
   })
 
+  // Writing an entry, even with what it already holds, marks it freshly read
+  // and clears its error. The next account's entry may be saying that its
+  // own read failed.
+  it('does not write to another account\'s profile entry when a save outlives its session', async () => {
+    const save = heldSave()
+    holdSaves(save)
+    const { client, write } = setup(ORIGINAL)
+    write(FIRST)
+    await savesSent(1)
+
+    const nextAccount = { success: true, user: { id: 8, preferences: { nav_shortcuts: null } } }
+    act(() => client.setQueryData(queryKeys.auth.profile, nextAccount))
+    await client
+      .fetchQuery({
+        queryKey: queryKeys.auth.profile,
+        queryFn: () => Promise.reject(new Error('401')),
+        staleTime: 0,
+      })
+      .catch(() => undefined)
+    expect(client.getQueryState(queryKeys.auth.profile)?.status).toBe('error')
+
+    await act(async () => save.succeed(FIRST))
+    await waitFor(() => expect(client.isMutating()).toBe(0))
+
+    expect(client.getQueryState(queryKeys.auth.profile)?.status).toBe('error')
+    expect(client.getQueryData(queryKeys.auth.profile)).toEqual(nextAccount)
+  })
+
   // The tab can come to show another account with no sign-out here to clear
   // the queue: a sign-in in another tab, then a profile refetch in this one.
   it('does not send a save that waited in line once the tab and the session are another account\'s', async () => {
