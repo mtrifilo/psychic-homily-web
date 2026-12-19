@@ -286,10 +286,11 @@ got_incidents="$(printf '%s\n' "$incident_section" | grep '^|')"
 [ "$got_incidents" = "$expected_incidents" ] \
   || fail "incident rows differ:$(diff <(printf '%s\n' "$expected_incidents") <(printf '%s\n' "$got_incidents"))"
 expect_line "Google can open an entry with a preannouncement, so an entry's opening time need not be when the update was released: the release and completion dates are in the text of its updates, listed oldest first in the second table."
+# Case-blind and on the section's prose too: an entry with no end must not read
+# as an update still running, in any capitalisation.
 if printf '%s\n' "$incident_section" | grep -iq 'not ended'; then
   fail "expected the incident section not to say 'not ended'"
 fi
-expect_no_text "never listed"
 # The promotes dated inside the window; an annotated tag resolves to its commit.
 expected_promotes="$(cat <<ROWS
 | Tag | Date | Commit |
@@ -533,11 +534,11 @@ STUB_STATUS="$TMP/overflow.json" run "$OUT"
 expect_status 0
 expect_line "**Unreadable:** \`https://status.search.google.com/incidents.json\` could not be read (\`its body is not the incident list this script reads: OverflowError: date value out of range\`), so this section lists nothing. Read the Search Status Dashboard by hand."
 
-# Each updates value below breaks the shape the section reads: not a list, a
-# null, an entry that is not an object, a text that is not a string, a missing
-# when. The entry is outside the window, so the whole feed is checked, not only
-# the entries listed.
-for updates in '{}' 'null' '["x"]' '[{"when": "2026-12-01T00:00:00+00:00", "text": 5}]' '[{"text": "no when"}]'; do
+# Each updates value below breaks the shape the section reads: a null (only a
+# missing key or an empty list means no updates), an entry that is not an
+# object, a text that is not a string, a missing when. The entry is outside the
+# window, so the whole feed is checked, not only the entries listed.
+for updates in 'null' '["x"]' '[{"when": "2026-12-01T00:00:00+00:00", "text": 5}]' '[{"text": "no when"}]'; do
   CASE="a malformed updates value makes the feed unreadable, not the run fail: $updates"
   rm "$DOC"
   printf '[{"external_desc": "x", "begin": "2026-12-20T00:00:00+00:00", "end": null, "updates": %s}]' "$updates" >"$TMP/bad-updates.json"

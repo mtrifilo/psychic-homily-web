@@ -679,14 +679,20 @@ def update_text_cell(text):
     return cell_code(text[:UPDATE_TEXT_LIMIT]) + f" (cut; {len(text)} characters in all)"
 
 
+def stamp(moment):
+    return f"{moment:%Y-%m-%d %H:%M}"
+
+
 def update_history(item):
-    """An entry's updates, oldest first, as (when, status, text)."""
+    """An entry's updates, oldest first, as (when, status or None, text)."""
     updates = item.get("updates", [])
     if not isinstance(updates, list) or not all(
             isinstance(u, dict) and isinstance(u.get("when"), str) and isinstance(u.get("text"), str)
             for u in updates):
         raise ValueError("an entry's updates are not a list of objects with string when and text")
-    return sorted(((parse_time(u["when"]), u.get("status"), u["text"]) for u in updates), key=lambda u: u[0])
+    history = ((parse_time(u["when"]), u.get("status") if isinstance(u.get("status"), str) else None, u["text"])
+               for u in updates)
+    return sorted(history, key=lambda u: u[0])
 
 
 incidents = None
@@ -703,7 +709,8 @@ if feed_state == "ok":
                 raise ValueError("an entry lacks external_desc, begin or end")
             begin = parse_time(item["begin"])
             end = parse_time(item["end"]) if item.get("end") else None
-            incidents.append((begin, end, item["external_desc"], update_history(item)))
+            incidents.append({"begin": begin, "end": end, "name": item["external_desc"],
+                              "history": update_history(item)})
     # Anything the feed's content can raise (bad JSON, bad dates, dates out of
     # range, deep nesting) makes it unreadable, never a failed run.
     except Exception as exc:
@@ -715,7 +722,8 @@ if incidents is None:
 else:
     start = datetime.datetime.fromisoformat(since + "T00:00:00+00:00")
     stop = datetime.datetime.fromisoformat(until + "T00:00:00+00:00") + datetime.timedelta(days=1)
-    overlapping = sorted((i for i in incidents if i[0] < stop and (i[1] is None or i[1] >= start)), key=lambda i: i[0])
+    overlapping = sorted((i for i in incidents if i["begin"] < stop and (i["end"] is None or i["end"] >= start)),
+                         key=lambda i: i["begin"])
     emit(f"From `{feed_url}`, read {today}; times are UTC.")
     emit("")
     if not overlapping:
@@ -727,17 +735,17 @@ else:
         emit("")
         emit("| Incident | Entry opened | Entry closed |")
         emit("| --- | --- | --- |")
-        for begin, end, name, _ in overlapping:
-            emit(f"| {cell_code(name)} | {begin:%Y-%m-%d %H:%M} | {end.strftime('%Y-%m-%d %H:%M') if end else 'no end recorded'} |")
+        for i in overlapping:
+            emit(f"| {cell_code(i['name'])} | {stamp(i['begin'])} | {stamp(i['end']) if i['end'] else 'no end recorded'} |")
         emit("")
         emit("| Incident | Update | Status | Text |")
         emit("| --- | --- | --- | --- |")
-        for _, _, name, history in overlapping:
-            if not history:
-                emit(f"| {cell_code(name)} |  |  | no updates are listed |")
-            for when, status, text in history:
-                status_cell = cell_code(status) if isinstance(status, str) else "none given"
-                emit(f"| {cell_code(name)} | {when:%Y-%m-%d %H:%M} | {status_cell} | {update_text_cell(text)} |")
+        for i in overlapping:
+            name = cell_code(i["name"])
+            if not i["history"]:
+                emit(f"| {name} |  |  | no updates are listed |")
+            for when, status, text in i["history"]:
+                emit(f"| {name} | {stamp(when)} | {cell_code(status) if status else 'none given'} | {update_text_cell(text)} |")
 emit("")
 
 # --- Production promotes -----------------------------------------------------
