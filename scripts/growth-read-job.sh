@@ -4,9 +4,9 @@
 #
 # WHY THIS EXISTS
 # ---------------
-# Vercel serves only a trailing window of analytics, so a week nobody captured
-# in time is gone, and each read used to wait for someone to remember it. This
-# installs a per-user LaunchAgent that runs scripts/growth-read.sh once a week
+# Vercel serves only a trailing window of analytics, so a week not captured
+# before Vercel drops it is lost, whoever forgets to ask. This installs a
+# per-user LaunchAgent that runs scripts/growth-read.sh once a week
 # and leaves a log entry for every run beside the records, with a desktop
 # notification when a run fails.
 #
@@ -19,13 +19,25 @@
 # header). On each firing it takes the run lock, fetches origin in the repo,
 # and runs this file's `fire` as it is at the fetched origin/main, read from
 # the object store. So a change to what the job does takes effect at its next
-# run after the merge; only a change to the bootstrap or to the schedule needs
-# a reinstall. Nothing installed points into the repo's working tree or into
-# any worktree.
+# run after the merge; a change to the bootstrap or to the schedule needs a
+# reinstall. Nothing installed points into the repo's working tree or into any
+# worktree.
+#
+# THE FROZEN CONTRACT: installed bootstraps, including old ones, run this file
+# by its path, scripts/growth-read-job.sh at origin/main, as
+#   bash job.sh fire <repo> <out> <state> <commit> <started> <log>
+# and read its exit status: 0 when it logged the run and nothing more is owed,
+# FAILED_AND_LOGGED (10) when it logged a failure and the notification is owed,
+# anything else as a crash they log and notify themselves. Log lines start
+# with <started>. Renaming this file, the `fire` verb or its arguments, or
+# changing those statuses, breaks every installed job until it is reinstalled;
+# the self-test runs `fire` through a frozen copy of the first bootstrap
+# (scripts/testdata/growth-read-job/) to catch that.
 #
 # `fire` removes any worktree an earlier run of this job left behind (only
-# detached worktrees under the job's own state directory, which nothing else
-# uses), adds a detached worktree there at the fetched commit, runs
+# detached worktrees named run-<UTC>-<pid> under the job's own state
+# directory, which nothing else uses), adds a detached worktree there at the
+# fetched commit, runs
 # scripts/growth-read.sh from it in the user's login shell with ~/.zshrc
 # sourced (where VERCEL_API_KEY lives; the Search Console credential is the
 # gcloud Application Default Credential in the home directory), removes the
@@ -33,23 +45,28 @@
 #
 # THE LOG
 # -------
-# <out-dir>/growth-read-job.log, one line per run:
-#   <UTC start> commit=<12 hex> outcome=<wrote|already-exists|skipped|failed> ...
-# A failure is followed by up to FAILURE_LINES lines of the read's own error
-# output, indented, with control characters removed and VERCEL_API_KEY's value
-# replaced. The log holds no environment and no credential.
+# <out-dir>/growth-read-job.log. Every run writes exactly one entry line:
+#   <UTC start> commit=<12 hex, or - before a commit is known> outcome=<outcome> ...
+# and may add, with the same start time, "note: ..." lines (a stale lock taken
+# over, a notification that could not be posted). A failed entry is followed by
+# up to FAILURE_LINES indented "    | " lines of the read's own error output,
+# with ASCII control characters removed and VERCEL_API_KEY's value replaced; no
+# other value is scrubbed, and the log holds no environment dump. To list runs,
+# grep for " outcome=".
 #
 #   wrote           the read was written; path= names it.
 #   already-exists  this window's read was already there (a session ran it, or
 #                   the job fired twice); nothing was written. Not a failure.
 #   skipped         a live run held the lock.
-#   failed          reason= says why; the notification was posted.
+#   failed          reason= says why; the notification was posted. A path= in
+#                   a failed entry means the read was written anyway.
 #
-# Failures: a failed fetch (nothing runs, so no stale code runs), a missing or
-# expired credential or a failing snapshot script (the read exits non-zero), a
-# snapshot doc the read refused (it writes the read and exits 4), a worktree
-# the job could not add or remove, and a run that still holds the lock after a
-# day.
+# Failures: a failed fetch, after retries (nothing runs, so no stale code
+# runs); a missing or expired credential or a failing snapshot script (the
+# read exits non-zero); a snapshot doc of this window that the read refused (it
+# writes the read and exits 4); a worktree the job could not add or remove; a
+# run interrupted by a shutdown, logout or uninstall; a run that still holds
+# the lock after a day; and a missing repo or output directory.
 #
 # KNOWN LIMITS
 # ------------
@@ -78,14 +95,15 @@
 # a run is in progress. uninstall removes everything install created and the
 # job's leftovers in the state directory; it keeps the log, which is a record.
 # None of the three reads a credential. Requires bash and git; status and
-# uninstall read the plist with plutil.
-# `fire` and `read-step` are run by the bootstrap, not by hand.
+# uninstall read the plist with plutil. `fire` is run by the bootstrap, and
+# `read-step` by `fire`, inside the login shell, from the run's worktree.
 
 set -u
 
 LABEL="local.psychic-homily.growth-read"
 LOG_NAME="growth-read-job.log"
 FAILURE_LINES=15
+# Part of the frozen contract above; installed bootstraps hold the same value.
 FAILED_AND_LOGGED=10
 # growth-read.sh's exit statuses for a read that already exists, and for a
 # read written with a snapshot doc it refused; see its header.
@@ -199,16 +217,20 @@ weekday_name() {
   esac
 }
 
-# A live run holds the lock; see the bootstrap.
+# A live run holds the lock: its holder is a running bootstrap, by the same
+# test the bootstrap applies.
 run_in_progress() {
-  local holder
+  local holder pid command
   holder="$(readlink "$STATE_DIR/lock" 2>/dev/null)" || return 1
-  kill -0 "${holder%% *}" 2>/dev/null
+  pid="${holder%% *}"
+  kill -0 "$pid" 2>/dev/null || return 1
+  command="$(ps -o command= -p "$pid" 2>/dev/null)" || return 0
+  case "$command" in *bootstrap.sh*) return 0 ;; *) return 1 ;; esac
 }
 
 # job_worktrees <repo> <state>: the worktrees this job created and has not
-# removed. Provably the job's: detached, and under its own state directory,
-# which nothing else writes. Prints one path per line.
+# removed. Provably the job's: detached, named as `fire` names them, and under
+# its own state directory, which nothing else writes. One path per line.
 job_worktrees() {
   local repo="$1" root="$2/worktrees" line path="" detached=0
   while IFS= read -r line; do
@@ -217,7 +239,7 @@ job_worktrees() {
       detached) detached=1 ;;
       "")
         if [ "$detached" = 1 ]; then
-          case "$path" in "$root"/*) printf '%s\n' "$path" ;; esac
+          case "$path" in "$root"/run-[0-9]*T[0-9]*Z-[0-9]*) printf '%s\n' "$path" ;; esac
         fi
         path=""
         ;;
@@ -426,11 +448,18 @@ cmd_uninstall() {
       *) die "unknown argument for uninstall: $1" ;;
     esac
   done
+  # Unloading would kill a run mid-read and leave its worktree and log entry
+  # unwritten; install refuses for the same reason.
+  run_in_progress && die "a run is in progress (the lock in $STATE_DIR is held); uninstall again when it has finished"
+  # Read before the plist goes. A plist that exists but cannot be read gives
+  # no repo, and the job's worktrees are then reported, not guessed at.
+  local repo_known=yes
   if [ -z "$repo" ] && [ -f "$PLIST" ]; then
-    repo="$(plist_get ProgramArguments.2)"
+    repo="$(plist_get ProgramArguments.2)" || repo_known=no
   fi
-  repo="$(resolve_repo "$repo")" || exit 1
 
+  # The job is unloaded and its plist removed whatever state the repo is in,
+  # so a moved or deleted checkout cannot leave it firing.
   if is_loaded; then
     launchctl bootout "$SERVICE" >/dev/null 2>&1 || die "could not unload $SERVICE"
     echo "growth-read-job: unloaded $SERVICE"
@@ -440,11 +469,13 @@ cmd_uninstall() {
     echo "growth-read-job: removed $PLIST"
   fi
   [ -d "$STATE_DIR" ] || { echo "growth-read-job: nothing else to remove"; return 0; }
-  local state
+  local state stuck=""
   state="$(canonical_state)"
-
-  local stuck
-  stuck="$(remove_job_worktrees "$repo" "$state")"
+  if [ "$repo_known" = yes ] && repo="$(resolve_repo "$repo" 2>/dev/null)"; then
+    stuck="$(remove_job_worktrees "$repo" "$state")"
+  else
+    echo "growth-read-job: could not tell which repo the job used, so its worktrees (if any) were left; pass --repo" >&2
+  fi
   rm -f "$state/bootstrap.sh" "$state/bootstrap.sh.new" "$state/job.sh" "$state/launchd-output.log" "$state/lock"
   rm -rf "$state/runs"
   rmdir "$state/worktrees" 2>/dev/null
@@ -460,6 +491,8 @@ cmd_uninstall() {
 }
 
 # --- fire: one run, from the bootstrap ----------------------------------------
+# Its arguments and exit statuses are the frozen contract in the header: old
+# installed bootstraps call it exactly this way.
 
 cmd_fire() {
   [ $# -eq 6 ] || die "fire takes <repo> <out> <state> <commit> <started> <log>"
@@ -469,7 +502,7 @@ cmd_fire() {
   # The same line format as the bootstrap's log_line, which logs the runs
   # that never reach this function.
   entry() { printf '%s commit=%s %s\n' "$started" "$short" "$1" >>"$log"; }
-  failed() {
+  fail_run() {
     entry "outcome=failed reason=$1"
     exit "$FAILED_AND_LOGGED"
   }
@@ -477,23 +510,23 @@ cmd_fire() {
 
   local stuck
   if ! stuck="$(remove_job_worktrees "$repo" "$state")"; then
-    failed "a worktree left by an earlier run would not come off without --force: $(printf '%s' "$stuck" | tr '\n' ' '); look inside it, then git worktree remove it"
+    fail_run "a worktree left by an earlier run would not come off without --force: $(printf '%s' "$stuck" | tr '\n' ' '); look inside it, then git worktree remove it"
   fi
 
-  mkdir -p "$state/worktrees" "$state/runs" || failed "could not create the job's directories in $state"
+  mkdir -p "$state/worktrees" "$state/runs" || fail_run "could not create the job's directories in $state"
   worktree="$state/worktrees/run-$(date -u +%Y%m%dT%H%M%SZ)-$$"
   run="$state/runs/run-$$"
   rm -rf "$run"
-  mkdir "$run" || failed "could not create $run"
+  mkdir "$run" || fail_run "could not create $run"
   quiet_git "$repo" worktree add --detach --quiet "$worktree" "$commit" >/dev/null 2>&1 \
-    || { rm -rf "$run"; failed "could not add a worktree at $short"; }
+    || { rm -rf "$run"; fail_run "could not add a worktree at $short"; }
 
   # The login shell sets up the user's PATH and, through ~/.zshrc, the
   # credentials, exactly as a session gets them. Paths go in as arguments,
   # never into the command text.
   # shellcheck disable=SC2016
   zsh -lc 'source ~/.zshrc >/dev/null 2>&1; exec bash "$1" read-step "$2" "$3" "$4"' \
-    zsh "$worktree/scripts/growth-read-job.sh" "$worktree" "$out" "$run" </dev/null >/dev/null 2>&1
+    zsh "$worktree/scripts/growth-read-job.sh" "$worktree" "$out" "$run" </dev/null >/dev/null 2>"$run/shell-stderr"
   status=$?
 
   local removed="yes"
@@ -501,7 +534,7 @@ cmd_fire() {
 
   # The read prints its path last for exits 0, 3 and 4; a path that is not a
   # read in the output directory means the status came from somewhere else.
-  local path="" named="" outcome failed=no
+  local path="" named="" outcome owes_notice=no detail="$run/stderr"
   [ -f "$run/stdout" ] && path="$(tail -n 1 "$run/stdout")"
   case "$path" in
     "$out"/growth-read-*.md) [ -f "$path" ] && named=yes ;;
@@ -511,29 +544,36 @@ cmd_fire() {
     0:yes) outcome="outcome=wrote path=$path" ;;
     "$READ_EXISTS:yes") outcome="outcome=already-exists path=$path" ;;
     "$READ_REFUSED_A_DOC:yes")
-      failed=yes
+      owes_notice=yes
       outcome="outcome=failed reason=the read was written but refused a snapshot doc; its reason is below and in the read path=$path" ;;
     0:|"$READ_EXISTS:"|"$READ_REFUSED_A_DOC:")
-      failed=yes
+      owes_notice=yes
       outcome="outcome=failed reason=the read exited $status without naming a read in $out" ;;
     *)
-      failed=yes
+      owes_notice=yes
       if [ -f "$run/stderr" ]; then
         outcome="outcome=failed reason=the read exited $status; the end of its error output is below"
       else
-        outcome="outcome=failed reason=the login shell did not start the read (exit $status)"
+        outcome="outcome=failed reason=the login shell did not start the read (exit $status); the end of its error output is below"
+        detail="$run/shell-stderr"
       fi ;;
   esac
+  # A worktree left behind blocks the next run, so it is a failure whatever
+  # the read did; the read's own outcome stays in the entry.
   if [ "$removed" = no ]; then
-    outcome="$outcome; and the run's worktree would not come off without --force: $worktree"
+    case "$outcome" in
+      outcome=failed*) outcome="$outcome; and the run's worktree would not come off without --force: $worktree" ;;
+      *) outcome="outcome=failed reason=the run's worktree would not come off without --force: $worktree; look inside it, then git worktree remove it; the read itself: ${outcome#outcome=}" ;;
+    esac
+    owes_notice=yes
   fi
   entry "$outcome"
-  if [ "$failed" = yes ] && [ -s "$run/stderr" ]; then
-    tail -n "$FAILURE_LINES" "$run/stderr" | LC_ALL=C tr -d '\000-\010\013-\037\177' \
+  if [ "$owes_notice" = yes ] && [ -s "$detail" ]; then
+    tail -n "$FAILURE_LINES" "$detail" | LC_ALL=C tr -d '\000-\010\013-\037\177' \
       | cut -c 1-300 | sed 's/^/    | /' >>"$log"
   fi
   rm -rf "$run"
-  [ "$failed" = no ] && [ "$removed" = yes ] || exit "$FAILED_AND_LOGGED"
+  [ "$owes_notice" = no ] || exit "$FAILED_AND_LOGGED"
   exit 0
 }
 

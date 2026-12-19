@@ -51,8 +51,9 @@
 # Exit status: 0 when the read was written; 3 when this window's read already
 # exists (nothing written; the last line on stdout is its path), which a
 # scheduled run treats as done, not failed; 4 when the read was written but a
-# snapshot doc was refused (the read says which and why; the last line on
-# stdout is its path); 1 on any other failure.
+# snapshot doc of this window was refused (the read says which and why; the
+# last line on stdout is its path; a refused doc of the previous window only
+# warns); 1 on any other failure.
 #
 # Requires: bash, curl, git, python3; plus whatever the snapshot scripts need
 # when a snapshot doc is not already in --out (the gcloud Application Default
@@ -408,7 +409,10 @@ def load(reader, name, start, end):
         return {"state": "ok", "name": name, "data": reader(path, start, end)}
     except Refused as exc:
         print(f"growth-read: WARNING: {name} was not read: {exc}", file=sys.stderr)
-        open(os.environ["REFUSED_MARK"], "a").close()
+        # Only this window's docs: a refused doc of the previous window
+        # costs the comparison, not this window's figures.
+        if (start, end) == (since, until):
+            open(os.environ["REFUSED_MARK"], "a").close()
         return {"state": "refused", "name": name, "reason": str(exc)}
 
 

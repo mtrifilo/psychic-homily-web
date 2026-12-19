@@ -15,7 +15,7 @@
 # --until; a full run that writes both snapshot docs with explicit dates and
 # no --force; reuse of existing snapshot docs; refusal to overwrite the read
 # (exit 3, its path on stdout); a refused snapshot doc (the read written, exit
-# 4);
+# 4, but 0 when the refused doc is the previous window's);
 # the weekly join (impression-weighted position, partial weeks, the ratio at,
 # just under and just over the mark, days present in only one series, a week
 # that is not complete left unmarked, the window mark); a previous window
@@ -374,6 +374,17 @@ $(for monday in 2026-10-19 2026-10-26 2026-11-02; do
 done)
 $CURRENT_ROWS"
 expect_line "| google.com-referred visitor-days, left-out segments removed (quote this one) | 56 | 391 |"
+
+CASE="a refused doc of the previous window warns and still exits 0"
+OUT="$TMP/refused-previous"
+standard_docs "$OUT"
+cp "$FIXTURES/gsc-snapshot-2026-10-12_2026-11-08.md" "$FIXTURES/traffic-snapshot-2026-10-12_2026-11-08.md" "$OUT/"
+printf '\n## Daily series\n' >>"$OUT/gsc-snapshot-2026-10-12_2026-11-08.md"
+run "$OUT"
+expect_status 0
+read_doc "$OUT" 2026-11-09 2026-12-06
+[ "$OUTPUT" = "$DOC" ] || fail "expected stdout to name the read written, got: $OUTPUT"
+expect_stderr "WARNING: gsc-snapshot-2026-10-12_2026-11-08.md was not read: it does not have exactly one ## Daily series heading"
 
 CASE="a snapshot script that fails stops the run before any read is written"
 OUT="$TMP/snapshot-fails"

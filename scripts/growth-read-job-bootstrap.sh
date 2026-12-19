@@ -27,10 +27,15 @@
 #   <out-dir>  Where the read and the snapshot docs go, and the log
 #              growth-read-job.log beside them.
 #
-# The interface with `fire` is fixed, because this copy outlives any change to
-# the repo: `bash job.sh fire <repo> <out> <state> <commit> <started> <log>`,
-# exit 0 when it logged the run and nothing more is owed, exit 10 when it
-# logged a failure and the notification is owed.
+# The interface with `fire` is frozen, because an installed copy of this file
+# outlives every later change to the repo: it reads scripts/growth-read-job.sh
+# at origin/main and runs
+#   bash job.sh fire <repo> <out> <state> <commit> <started> <log>
+# expecting exit 0 when the job logged the run and nothing more is owed, and
+# exit 10 when it logged a failure and the notification is owed. Both halves
+# write log lines as "<started> <text>". The job's header states the same
+# contract, and its self-test runs the current job through a frozen copy of
+# this file (scripts/testdata/growth-read-job/).
 #
 # It holds no secret and reads none: credentials are the job's business, at
 # run time, in the user's own login shell.
@@ -42,6 +47,11 @@ FAILED_AND_LOGGED=10
 # A lock older than this whose holder is still alive is reported as a hung run
 # rather than skipped quietly week after week.
 HUNG_AFTER_SECONDS=86400
+# A run that came due during sleep fires on wake, often before the network is
+# back, so the fetch is retried before the run counts as failed. The self-test
+# shortens the wait.
+FETCH_TRIES=6
+FETCH_WAIT_SECONDS="${GROWTH_READ_JOB_FETCH_WAIT:-30}"
 
 STARTED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 COMMIT="-"
@@ -81,11 +91,22 @@ fail() {
 
 [[ "$REPO" == /* && "$OUT_DIR" == /* ]] || fail "the repo and output paths must be absolute"
 [ -d "$OUT_DIR" ] || fail "the output directory does not exist: $OUT_DIR"
+[ -d "$REPO" ] || fail "the repo is gone: $REPO; if it moved, run install again from it"
 
 # --- The run lock -------------------------------------------------------------
 # `ln -s` creates the link or fails, atomically, and the link's target carries
 # the holder, so there is no moment when a lock exists without its owner.
 take_lock() { ln -s "$$ $(date +%s)" "$LOCK" 2>/dev/null; }
+
+# is_live_run <pid>: whether <pid> is a running bootstrap. After a crash and a
+# reboot the pid can belong to an unrelated process; when ps cannot tell, the
+# holder is taken to be live, which errs towards skipping.
+is_live_run() {
+  local command
+  kill -0 "$1" 2>/dev/null || return 1
+  command="$(ps -o command= -p "$1" 2>/dev/null)" || return 0
+  case "$command" in *bootstrap.sh*) return 0 ;; *) return 1 ;; esac
+}
 
 if ! take_lock; then
   holder="$(readlink "$LOCK" 2>/dev/null)"
@@ -94,9 +115,9 @@ if ! take_lock; then
   case "$holder_pid$holder_since" in
     ''|*[!0-9]*) fail "the run lock at $LOCK is not one this job wrote; remove it by hand after checking" ;;
   esac
-  if kill -0 "$holder_pid" 2>/dev/null; then
+  if is_live_run "$holder_pid"; then
     if [ $(( $(date +%s) - holder_since )) -gt "$HUNG_AFTER_SECONDS" ]; then
-      fail "the run started by pid $holder_pid more than a day ago still holds the lock"
+      fail "the run started by pid $holder_pid more than a day ago still holds the lock; stop that process (ps -p $holder_pid) if it is stuck, and its lock goes with it"
     fi
     log_line "commit=- outcome=skipped reason=the run started by pid $holder_pid is still going"
     exit 0
@@ -106,7 +127,21 @@ if ! take_lock; then
   take_lock || fail "could not take the run lock at $LOCK"
   log_line "note: took over the run lock left by pid $holder_pid, which is no longer running"
 fi
-trap 'rm -f "$LOCK"' EXIT
+
+# A shutdown, logout or uninstall mid-run ends the job with a signal before it
+# can log. Bash runs a signal trap once the job's processes have ended (launchd
+# signals them all), and exiting from it runs the EXIT trap, which logs and
+# notifies the interrupted run.
+IN_FIRE=no
+on_exit() {
+  if [ "$IN_FIRE" = yes ]; then
+    log_line "commit=$COMMIT outcome=failed reason=the run was interrupted (a shutdown, logout or uninstall) before it logged"
+    notify
+  fi
+  rm -f "$LOCK"
+}
+trap on_exit EXIT
+trap 'exit 143' TERM HUP INT
 
 # --- Fetch, then run the job as it is at origin/main ---------------------------
 # Hooks and automatic maintenance are off: an unattended fetch writes objects
@@ -115,17 +150,27 @@ cd "$STATE_DIR" || fail "could not enter the state directory $STATE_DIR"
 quiet_git() { git -c core.hooksPath=/dev/null -c gc.auto=0 -c maintenance.auto=false -C "$REPO" "$@"; }
 
 # Only main, into its remote-tracking ref, whatever the repo's own refspecs.
-if ! GIT_TERMINAL_PROMPT=0 quiet_git fetch --quiet origin '+refs/heads/main:refs/remotes/origin/main' >/dev/null 2>&1; then
-  fail "git fetch origin failed in $REPO (no network, or the remote refused); nothing ran, so no stale code ran. Run git fetch origin there by hand to see why"
-fi
+fetch_main() {
+  GIT_TERMINAL_PROMPT=0 quiet_git fetch --quiet origin '+refs/heads/main:refs/remotes/origin/main' >/dev/null 2>&1
+}
+tries=1
+until fetch_main; do
+  if [ "$tries" -ge "$FETCH_TRIES" ]; then
+    fail "git fetch origin failed $tries times in $REPO (no network, the remote or SSH authentication refused, or another fetch held the ref); nothing ran, so no stale code ran. Run git fetch origin there by hand to see why"
+  fi
+  tries=$((tries + 1))
+  sleep "$FETCH_WAIT_SECONDS"
+done
 COMMIT_FULL="$(quiet_git rev-parse --verify --quiet 'refs/remotes/origin/main^{commit}')" \
   || fail "origin/main does not resolve in $REPO after the fetch"
 COMMIT="${COMMIT_FULL:0:12}"
 quiet_git show "$COMMIT_FULL:scripts/growth-read-job.sh" >"$STATE_DIR/job.sh" 2>/dev/null \
   || fail "scripts/growth-read-job.sh is not in origin/main"
 
+IN_FIRE=yes
 bash "$STATE_DIR/job.sh" fire "$REPO" "$OUT_DIR" "$STATE_DIR" "$COMMIT_FULL" "$STARTED" "$LOG"
 status=$?
+IN_FIRE=no
 rm -f "$STATE_DIR/job.sh"
 case "$status" in
   0) exit 0 ;;

@@ -20,14 +20,20 @@
 # refused snapshot doc, a failing read (its secret redacted and its control
 # characters removed from the log), a missing credential, a failed fetch, a
 # job at origin/main that crashes or is missing, a hung run and a foreign lock
-# each log and notify exactly once, with the fixed sentence; a second
-# concurrent run does not start; a stale lock is taken over; a leftover
-# worktree of the job's is removed, one that will not come off is reported and
-# left, and worktrees that are not the job's are never touched; a run whose
-# worktree will not come off says so; the main checkout's working tree, index,
-# branches and stash are unchanged by every run; status reports the loaded
-# state, the schedule and the last entries; uninstall leaves the home
-# directory as it was before install, and twice equals once.
+# each log and notify exactly once, with the fixed sentence, as do exit 0 or 4
+# without a read, a login shell that does not start the read, and a run
+# interrupted by a signal; a second concurrent run does not start; a stale
+# lock is taken over, also when its pid now belongs to another process; a
+# leftover worktree of the job's is removed, one that will not come off is
+# reported and left, and worktrees that are not the job's (another name, or on
+# a branch) are never touched; a run whose worktree will not come off fails;
+# the current job runs through a frozen copy of the first bootstrap
+# (scripts/testdata/growth-read-job/, never edited: old installs run it); the
+# main checkout's working tree, index, branches and stash are unchanged by
+# every run; status reports the loaded state, the schedule, the last entries
+# and a bootstrap that differs or is missing; uninstall refuses during a run,
+# unloads even when the repo is gone, leaves the home directory as it was
+# before install, and twice equals once.
 #
 # Runs in CI (Migration Lint) and locally:
 #   bash scripts/growth-read-job_test.sh
@@ -104,13 +110,15 @@ out=""
 for arg in "\$@"; do out="\$out\$arg ¦ "; done
 printf '%s\n' "\$out" >>"$NOTIFY_LOG"
 STUB
-cat >"$BIN/zsh" <<'STUB'
+cat >"$BIN/zsh" <<STUB
 #!/usr/bin/env bash
-# Stands in for `zsh -lc COMMAND NAME ARGS...`.
-[ "$1" = "-lc" ] || { echo "stub zsh: unexpected arguments: $*" >&2; exit 9; }
-command="$2"
+# Stands in for \`zsh -lc COMMAND NAME ARGS...\`; $CONTROL/zsh-broken makes the
+# login shell fail before it runs anything.
+if [ -e "$CONTROL/zsh-broken" ]; then echo "stub zsh: a broken login profile" >&2; exit 1; fi
+[ "\$1" = "-lc" ] || { echo "stub zsh: unexpected arguments: \$*" >&2; exit 9; }
+command="\$2"
 shift 2
-exec bash -c "$command" "$@"
+exec bash -c "\$command" "\$@"
 STUB
 # plutil is macOS-only; elsewhere a plistlib stand-in answers the three forms
 # the job and this test use.
@@ -186,6 +194,8 @@ case "\$(cat "\$control/mode")" in
   write) write_doc ;;
   exists) echo "growth-read: \$doc already exists" >&2; echo "\$doc"; exit 3 ;;
   exit3-no-read) echo "growth-read: something else" >&2; exit 3 ;;
+  exit0-no-read) exit 0 ;;
+  exit4-no-read) exit 4 ;;
   refused) echo "growth-read: WARNING: gsc-snapshot-x.md was not read: invented reason" >&2; write_doc; exit 4 ;;
   fail)
     printf 'gsc-snapshot: an API answered with %s in it\n' "\$VERCEL_API_KEY" >&2
@@ -247,8 +257,9 @@ MAIN_BEFORE="$(main_state)"
 
 run_job() {
   # The installed bootstrap, from a bare environment, as launchd starts it.
+  # GROWTH_READ_JOB_FETCH_WAIT=0 keeps the fetch retries from sleeping.
   env -i HOME="$HOME" PATH="$BIN:$JOB_PATH" TMPDIR="$TMPDIR" \
-    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GROWTH_READ_JOB_FETCH_WAIT=0 \
     /bin/bash "$STATE/bootstrap.sh" "$MAIN" "$OUT" >"$TMP/bootstrap.out" 2>&1
 }
 
@@ -446,6 +457,26 @@ expect_entry "commit=${COMMIT_TWO:0:12} outcome=failed reason=the read exited 3 
 expect_one_notification
 expect_clean_after_run
 
+for mode in exit0-no-read exit4-no-read; do
+  begin "$mode is a failure" "$mode"
+  finish
+  expect_status 1
+  expect_entry "commit=${COMMIT_TWO:0:12} outcome=failed reason=the read exited ${mode:4:1} without naming a read in $OUT"
+  expect_one_notification
+  expect_clean_after_run
+done
+
+touch "$CONTROL/zsh-broken"
+begin "a login shell that does not start the read logs its error and notifies" write
+finish
+expect_status 1
+expect_entry "commit=${COMMIT_TWO:0:12} outcome=failed reason=the login shell did not start the read \\(exit 1\\); the end of its error output is below"
+expect_log_text "    | stub zsh: a broken login profile"
+expect_one_notification
+expect_no_read
+expect_clean_after_run
+rm -f "$CONTROL/zsh-broken"
+
 rm -f "$OUT/$DOC_NAME"
 begin "a refused snapshot doc logs and notifies" refused
 finish
@@ -482,7 +513,7 @@ mv "$ORIGIN" "$ORIGIN.away"
 begin "a failed fetch logs, notifies and runs nothing" write
 finish
 expect_status 1
-expect_entry "commit=- outcome=failed reason=git fetch origin failed in $MAIN .*"
+expect_entry "commit=- outcome=failed reason=git fetch origin failed 6 times in $MAIN .*"
 expect_one_notification
 expect_no_read
 expect_clean_after_run
@@ -508,23 +539,44 @@ printf '%s\n' "$NEW_LOG" | grep -Eq "commit=${COMMIT_TWO:0:12} outcome=wrote pat
 expect_clean_after_run
 rm -f "$OUT/$DOC_NAME"
 
-sleep 600 &
+# A process whose command line names the bootstrap, as a live run's does.
+bash -c 'while :; do sleep 1; done' bootstrap.sh &
 live=$!
 BACKGROUND+=("$live")
 ln -s "$live $(( $(date +%s) - 2 * 86400 ))" "$STATE/lock"
 begin "a run that holds the lock after a day is reported" write
 finish
 expect_status 1
-expect_entry "commit=- outcome=failed reason=the run started by pid $live more than a day ago still holds the lock"
+expect_entry "commit=- outcome=failed reason=the run started by pid $live more than a day ago still holds the lock; stop that process .*"
 expect_one_notification
 expect_no_read
 readlink "$STATE/lock" | grep -Eq "^$live [0-9]+\$" || fail "the hung run's lock was changed"
 CASE="install refuses while a run holds the lock"
 bash "$JOB_SCRIPT" install --repo "$MAIN" >"$TMP/out" 2>&1 && fail "expected a refusal"
 grep -Fq "a run is in progress" "$TMP/out" || fail "expected the reason, got: $(cat "$TMP/out")"
+CASE="uninstall refuses while a run holds the lock"
+bash "$JOB_SCRIPT" uninstall >"$TMP/out" 2>&1 && fail "expected a refusal"
+grep -Fq "a run is in progress" "$TMP/out" || fail "expected the reason, got: $(cat "$TMP/out")"
+[ -e "$PLIST" ] || fail "a refused uninstall removed the plist"
 kill "$live" 2>/dev/null
 wait "$live" 2>/dev/null
 rm -f "$STATE/lock"
+
+# After a crash and a reboot the lock's pid can belong to another process.
+sleep 600 &
+other=$!
+BACKGROUND+=("$other")
+ln -s "$other $(( $(date +%s) - 2 * 86400 ))" "$STATE/lock"
+begin "a lock whose pid is now another process is stale" write
+finish
+expect_status 0
+expect_entry "commit=${COMMIT_TWO:0:12} outcome=wrote path=$OUT/$DOC_NAME"
+expect_log_text "note: took over the run lock left by pid $other, which is no longer running"
+expect_quiet
+expect_clean_after_run
+kill "$other" 2>/dev/null
+wait "$other" 2>/dev/null
+rm -f "$OUT/$DOC_NAME"
 
 bash -c 'exit 0' &
 dead=$!
@@ -550,41 +602,88 @@ expect_no_read
 rm -f "$STATE/lock"
 
 mkdir -p "$STATE/worktrees"
-mg worktree add --detach "$STATE/worktrees/run-crashed" "$COMMIT_TWO"
-mg worktree add -b lookalike "$STATE/worktrees/on-a-branch" "$COMMIT_TWO"
-begin "a worktree left by a crashed run is removed; one that is not the job's is not" write
+CRASHED="$STATE/worktrees/run-20261203T100000Z-4101"
+mg worktree add --detach "$CRASHED" "$COMMIT_TWO"
+mg worktree add -b lookalike "$STATE/worktrees/run-20261203T100000Z-4102" "$COMMIT_TWO"
+mg worktree add --detach "$STATE/worktrees/someone-else" "$COMMIT_TWO"
+begin "a worktree left by a crashed run is removed; ones that are not the job's are not" write
 finish
 expect_status 0
 expect_entry "commit=${COMMIT_TWO:0:12} outcome=wrote path=$OUT/$DOC_NAME"
 expect_quiet
-[ -e "$STATE/worktrees/run-crashed" ] && fail "the crashed run's worktree is still there"
-git -C "$MAIN" worktree list --porcelain | grep -Fxq "worktree $STATE/worktrees/on-a-branch" \
-  || fail "a worktree on a branch (not the job's) was removed"
-mg worktree remove "$STATE/worktrees/on-a-branch"
+[ -e "$CRASHED" ] && fail "the crashed run's worktree is still there"
+for kept in run-20261203T100000Z-4102 someone-else; do
+  git -C "$MAIN" worktree list --porcelain | grep -Fxq "worktree $STATE/worktrees/$kept" \
+    || fail "a worktree that is not the job's was removed: $kept"
+  mg worktree remove "$STATE/worktrees/$kept"
+done
 mg branch -D lookalike
 expect_clean_after_run
 rm -f "$OUT/$DOC_NAME"
 
-mg worktree add --detach "$STATE/worktrees/run-littered" "$COMMIT_TWO"
-touch "$STATE/worktrees/run-littered/someone-was-here"
+LITTERED="$STATE/worktrees/run-20261203T100000Z-4103"
+mg worktree add --detach "$LITTERED" "$COMMIT_TWO"
+touch "$LITTERED/someone-was-here"
 begin "a leftover worktree that will not come off is reported and left" write
 finish
 expect_status 1
-expect_entry "commit=${COMMIT_TWO:0:12} outcome=failed reason=a worktree left by an earlier run would not come off without --force: $STATE/worktrees/run-littered; look inside it, then git worktree remove it"
+expect_entry "commit=${COMMIT_TWO:0:12} outcome=failed reason=a worktree left by an earlier run would not come off without --force: $LITTERED; look inside it, then git worktree remove it"
 expect_one_notification
 expect_no_read
-[ -e "$STATE/worktrees/run-littered/someone-was-here" ] || fail "the leftover worktree was removed by force"
-git -C "$MAIN" worktree remove --force "$STATE/worktrees/run-littered" >/dev/null 2>&1
+[ -e "$LITTERED/someone-was-here" ] || fail "the leftover worktree was removed by force"
+git -C "$MAIN" worktree remove --force "$LITTERED" >/dev/null 2>&1
 
-begin "a run whose own worktree will not come off says so" litter
+begin "a run whose own worktree will not come off fails, and says what the read did" litter
 finish
 expect_status 1
-expect_entry "commit=${COMMIT_TWO:0:12} outcome=wrote path=$OUT/$DOC_NAME; and the run's worktree would not come off without --force: $STATE/worktrees/run-[0-9TZ]+-[0-9]+"
+expect_entry "commit=${COMMIT_TWO:0:12} outcome=failed reason=the run's worktree would not come off without --force: $STATE/worktrees/run-[0-9TZ]+-[0-9]+; look inside it, then git worktree remove it; the read itself: wrote path=$OUT/$DOC_NAME"
 expect_one_notification
 for left in "$STATE"/worktrees/run-*; do
   [ -e "$left/litter" ] || fail "the littered worktree is not the one left: $left"
   git -C "$MAIN" worktree remove --force "$left" >/dev/null 2>&1
 done
+rm -f "$OUT/$DOC_NAME"
+
+begin "a run interrupted by a signal logs and notifies" slow
+rm -f "$CONTROL/slow-started" "$CONTROL/release"
+# exec, so that $! is the bootstrap itself and the signal reaches it.
+(exec env -i HOME="$HOME" PATH="$BIN:$JOB_PATH" TMPDIR="$TMPDIR" \
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GROWTH_READ_JOB_FETCH_WAIT=0 \
+  /bin/bash "$STATE/bootstrap.sh" "$MAIN" "$OUT" >"$TMP/bootstrap.out" 2>&1) &
+interrupted=$!
+BACKGROUND+=("$interrupted")
+for _ in $(seq 1 300); do [ -e "$CONTROL/slow-started" ] && break; sleep 0.1; done
+[ -e "$CONTROL/slow-started" ] || fail "the run never started its read"
+kill -TERM "$interrupted"
+# Only the bootstrap got the signal here, where launchd signals the whole job,
+# so the job carries on: release it, and the bootstrap's trap runs once it
+# has ended.
+touch "$CONTROL/release"
+wait "$interrupted" 2>/dev/null
+NEW_LOG="$(tail -n +"$((LOG_MARK + 1))" "$LOG")"
+NEW_NOTIFY="$(tail -n +"$((NOTIFY_MARK + 1))" "$NOTIFY_LOG")"
+printf '%s\n' "$NEW_LOG" | grep -Fq "commit=${COMMIT_TWO:0:12} outcome=failed reason=the run was interrupted (a shutdown, logout or uninstall) before it logged" \
+  || fail "the interrupted run was not logged: $NEW_LOG"
+expect_one_notification
+[ -L "$STATE/lock" ] && fail "the interrupted run left its lock"
+rm -f "$OUT/$DOC_NAME"
+for _ in $(seq 1 100); do [ -z "$(ls -A "$STATE/runs" 2>/dev/null)" ] && break; sleep 0.1; done
+
+CASE="the current job runs through the frozen first bootstrap"
+cp "$STATE/bootstrap.sh" "$TMP/bootstrap.current"
+cp "$SCRIPT_DIR/testdata/growth-read-job/bootstrap-v1.sh" "$STATE/bootstrap.sh"
+begin "the current job runs through the frozen first bootstrap" write
+finish
+expect_status 0
+expect_entry "commit=${COMMIT_TWO:0:12} outcome=wrote path=$OUT/$DOC_NAME"
+expect_quiet
+expect_clean_after_run
+begin "the frozen first bootstrap still gets the failure notice owed" fail
+finish
+expect_status 1
+expect_entry "commit=${COMMIT_TWO:0:12} outcome=failed reason=the read exited 1; the end of its error output is below"
+expect_one_notification
+cp "$TMP/bootstrap.current" "$STATE/bootstrap.sh"
 rm -f "$OUT/$DOC_NAME"
 
 printf '#!/bin/bash\nexit 7\n' >"$SEED/scripts/growth-read-job.sh"
@@ -640,6 +739,16 @@ out_text="$(bash "$JOB_SCRIPT" status 2>&1)"
 printf '%s\n' "$out_text" | grep -Fq "loaded: NO" || fail "status did not say the job is not loaded: $out_text"
 touch "$LOADED_MARK"
 
+CASE="status when the installed bootstrap differs or is missing"
+cp "$STATE/bootstrap.sh" "$TMP/bootstrap.current"
+printf '# changed\n' >>"$STATE/bootstrap.sh"
+out_text="$(bash "$JOB_SCRIPT" status 2>&1)"
+printf '%s\n' "$out_text" | grep -Fq "bootstrap: differs from this checkout's copy" || fail "status missed a changed bootstrap: $out_text"
+rm -f "$STATE/bootstrap.sh"
+out_text="$(bash "$JOB_SCRIPT" status 2>&1)"
+printf '%s\n' "$out_text" | grep -Fq "bootstrap: MISSING" || fail "status missed a missing bootstrap: $out_text"
+cp "$TMP/bootstrap.current" "$STATE/bootstrap.sh"
+
 # ---------------------------------------------------------------- uninstall
 
 CASE="uninstall removes everything install created and keeps the log"
@@ -662,15 +771,29 @@ printf '%s\n' "$out_text" | grep -Fq "not installed" || fail "status did not say
 CASE="uninstall keeps a job worktree that will not come off, and says so"
 bash "$JOB_SCRIPT" install --repo "$MAIN" >/dev/null 2>&1 || fail "install failed"
 mkdir -p "$STATE/worktrees"
-mg worktree add --detach "$STATE/worktrees/run-kept" "$COMMIT_TWO"
-touch "$STATE/worktrees/run-kept/someone-was-here"
+mg worktree add --detach "$STATE/worktrees/run-20261203T100000Z-4104" "$COMMIT_TWO"
+touch "$STATE/worktrees/run-20261203T100000Z-4104/someone-was-here"
 bash "$JOB_SCRIPT" uninstall >"$TMP/out" 2>&1 && fail "expected uninstall to report the worktree"
-grep -Fq "a worktree git would not remove without --force: $STATE/worktrees/run-kept" "$TMP/out" \
+grep -Fq "a worktree git would not remove without --force: $STATE/worktrees/run-20261203T100000Z-4104" "$TMP/out" \
   || fail "uninstall did not name the worktree: $(cat "$TMP/out")"
-[ -e "$STATE/worktrees/run-kept/someone-was-here" ] || fail "uninstall removed the worktree by force"
+[ -e "$STATE/worktrees/run-20261203T100000Z-4104/someone-was-here" ] || fail "uninstall removed the worktree by force"
 [ -e "$PLIST" ] && fail "uninstall left the plist"
 [ -e "$STATE/bootstrap.sh" ] && fail "uninstall left the bootstrap"
 [ "$(main_state)" = "$MAIN_BEFORE" ] || fail "the main checkout changed"
+git -C "$MAIN" worktree remove --force "$STATE/worktrees/run-20261203T100000Z-4104" >/dev/null 2>&1
+rm -rf "$STATE"
+
+CASE="uninstall unloads the job even when its repo is gone"
+GONE="$TMP/gone"
+git clone -q "$ORIGIN" "$GONE" && mkdir -p "$GONE/docs/research"
+bash "$JOB_SCRIPT" install --repo "$GONE" >/dev/null 2>&1 || fail "install failed"
+rm -rf "$GONE"
+: >"$LAUNCHCTL_LOG"
+bash "$JOB_SCRIPT" uninstall >"$TMP/out" 2>&1
+grep -Fxq "launchctl bootout gui/$(id -u)/$LABEL" "$LAUNCHCTL_LOG" || fail "uninstall did not unload the job: $(cat "$TMP/out")"
+[ -e "$PLIST" ] && fail "uninstall left the plist: $(cat "$TMP/out")"
+grep -Fq "could not tell which repo the job used" "$TMP/out" || fail "uninstall did not say it skipped the worktrees: $(cat "$TMP/out")"
+[ "$(home_listing)" = "$HOME_BEFORE_INSTALL" ] || fail "the home directory differs from before install"
 
 # ---------------------------------------------------------------- result
 
