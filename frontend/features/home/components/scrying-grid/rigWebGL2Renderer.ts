@@ -236,7 +236,9 @@ export function createWebGL2RigRenderer(onContextLost: () => void): RigRenderer 
 
 function releaseContext(gl: WebGL2RenderingContext | null): void {
   try {
-    gl?.getExtension('WEBGL_lose_context')?.loseContext()
+    // A context the browser already took back (WebKit evicts the oldest past
+    // its limit) logs INVALID_OPERATION if asked to lose it again.
+    if (gl && !gl.isContextLost()) gl.getExtension('WEBGL_lose_context')?.loseContext()
   } catch {
     // Already lost or not a real context: nothing to release.
   }
