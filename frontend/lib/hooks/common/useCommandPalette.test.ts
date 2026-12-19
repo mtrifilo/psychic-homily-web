@@ -387,6 +387,25 @@ describe('useCommandPalette', () => {
       expect(result.current.getRecentSearches()).toEqual([])
     })
 
+    it('leaves no recents behind when the clear cannot write', () => {
+      const { result } = renderHook(() => useCommandPalette())
+      act(() => {
+        result.current.addRecentSearch({ label: 'Low', href: '/artists/low' })
+      })
+      const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new DOMException('full', 'QuotaExceededError')
+      })
+      try {
+        act(() => {
+          result.current.clearRecentSearches()
+        })
+      } finally {
+        setItem.mockRestore()
+      }
+
+      expect(result.current.getRecentSearches()).toEqual([])
+    })
+
   })
 
   describe('cleanup', () => {
