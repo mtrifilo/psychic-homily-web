@@ -319,13 +319,25 @@ const entityTypeLabels: Record<EntitySearchResult['entityType'], string> = {
   tag: 'Tags',
 }
 
-// Editorial group headings (Figma 539:5): sentence-case 12px bold
-// labels that mirror ContributeMenu's group labels. Applied per-group so
-// tailwind-merge resolves it against CommandGroup's default heading styles on
-// the same element (deterministic; padding + muted color come from those
-// defaults). The shared CommandGroup primitive stays untouched for CityFilters.
-const groupClassName =
-  '[&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-bold'
+// Group headings (Figma 2487:1257): sentence-case 12px bold labels in the
+// foreground colour, so they do not share a colour with the row details.
+// Applied per-group so tailwind-merge resolves it against CommandGroup's
+// default heading styles on the same element (deterministic; padding comes
+// from those defaults). The shared CommandGroup primitive stays untouched for
+// CityFilters.
+const groupHeadingClassName =
+  '[&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-bold [&_[cmdk-group-heading]]:text-foreground'
+
+// A rule above every group that has a visible group before it. cmdk hides a
+// group whose rows are all filtered out with the `hidden` attribute, so which
+// group is first on screen is known only to the DOM: the sibling selector
+// skips hidden groups, which a rule chosen by render order could not. The
+// rule carries the grouping, so it is `separator` (3:1 against the panel in
+// both themes), not the fainter `border`.
+const groupRuleClassName =
+  '[&:is([cmdk-group]:not([hidden])~*)]:mt-1 [&:is([cmdk-group]:not([hidden])~*)]:border-t [&:is([cmdk-group]:not([hidden])~*)]:border-separator [&:is([cmdk-group]:not([hidden])~*)]:pt-2'
+
+const groupClassName = `${groupHeadingClassName} ${groupRuleClassName}`
 
 export function CommandPalette() {
   const router = useRouter()

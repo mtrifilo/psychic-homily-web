@@ -1134,3 +1134,92 @@ describe('CommandPalette — admin routes derived from nav SSOT (PSY-934)', () =
     }
   })
 })
+
+// Every group takes its heading colour and its rule from one shared class
+// list. A group rendered without it would keep gray headings and get no rule
+// above it, and nothing else here would notice.
+describe('CommandPalette: every group shares the group styling', () => {
+  const PLACEHOLDER = 'Search entities or go to page...'
+
+  const openPalette = () =>
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true })
+      )
+    })
+
+  const groups = () => Array.from(document.querySelectorAll('[cmdk-group]'))
+
+  const headings = () =>
+    groups().map(group => group.querySelector('[cmdk-group-heading]')?.textContent)
+
+  const expectOneSharedStyling = () => {
+    const classLists = new Set(groups().map(group => group.className))
+    expect(classLists.size).toBe(1)
+    const [classList] = classLists
+    expect(classList).toContain('[&_[cmdk-group-heading]]:text-foreground')
+    expect(classList).toContain('border-separator')
+  }
+
+  // An admin on an artist page sees every group the palette can render.
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.clear()
+    mockAuthContext.user = { id: '1', email: 'admin@example.com', is_admin: true }
+    mockAuthContext.isAuthenticated = true
+    mockPathname = '/artists/sunn-o'
+    mockEntitySearchResult = {
+      data: emptyEntityData,
+      isSearching: false,
+      totalResults: 0,
+      isFetching: false,
+      searchError: false,
+    }
+  })
+
+  it('styles Recent, Explore, Pages and Admin alike before a search', () => {
+    localStorage.setItem('command-palette-recent', JSON.stringify(['Sunn O)))']))
+    renderWithProviders(<CommandPalette />)
+
+    openPalette()
+
+    expect(headings()).toEqual(['Recent', 'Explore', 'Pages', 'Admin'])
+    expectOneSharedStyling()
+  })
+
+  it('styles every entity group like the rest during a search', async () => {
+    const user = userEvent.setup()
+    const result = (entityType: string, name: string) => ({
+      id: 7,
+      slug: 'sunn',
+      name,
+      subtitle: null,
+      entityType,
+      href: `/${entityType}s/sunn`,
+    })
+    mockEntitySearchResult = {
+      data: {
+        artists: [result('artist', 'Sunn artist')],
+        venues: [result('venue', 'Sunn venue')],
+        shows: [],
+        releases: [result('release', 'Sunn release')],
+        labels: [result('label', 'Sunn label')],
+        festivals: [result('festival', 'Sunn festival')],
+        tags: [result('tag', 'Sunn tag')],
+      },
+      isSearching: false,
+      totalResults: 6,
+      isFetching: false,
+      searchError: false,
+    }
+    renderWithProviders(<CommandPalette />)
+
+    openPalette()
+    await user.type(screen.getByPlaceholderText(PLACEHOLDER), 'sunn')
+
+    expect(headings()).toEqual(
+      expect.arrayContaining(['Artists', 'Venues', 'Releases', 'Labels', 'Festivals', 'Tags'])
+    )
+    expectOneSharedStyling()
+  })
+})
