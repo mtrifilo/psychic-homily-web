@@ -7,7 +7,7 @@ import {
   Card, CardContent, CardDescription, CardHeader, CardTitle,
 } from '@/components/ui/card'
 import { cn } from '@/lib/utils'
-import { TabLabel } from '@/components/layout/nav/BottomTabBar'
+import { TabLabel, tabBodyClassName } from '@/components/layout/nav/BottomTabBar'
 import { BROWSE_LABEL, BrowseIcon } from '@/components/layout/nav/navData'
 import {
   BROWSE_SHORTCUT_ID, barEditorAnchor, bottomBarHome, shortcutDestination,
@@ -18,12 +18,15 @@ import {
 import { BarEditorFooter, MoveButton } from './barControls'
 import { ShortcutList } from './ShortcutList'
 import { bottomBarChoiceGroups } from './shortcutChoices'
-import { barControl, useBarEditor } from './useBarEditor'
+import { useBarEditor } from './useBarEditor'
 
-// A tab of the model: the bar's own icon size, gap and label (TabLabel), so
-// the model reads as the bar it changes.
-const TAB_BOX_CLASS =
-  'flex min-h-[58px] w-full flex-col items-center justify-center gap-1 px-0.5 py-1 text-xs font-medium'
+// A tab of the model is laid out as a tab of the bar is, and is no shorter
+// than one (the bar's height less its top rule). It grows to the tallest tab
+// beside it, so the arrows and locks under the tabs stay in one row.
+const TAB_BOX_CLASS = cn(
+  tabBodyClassName,
+  'min-h-[calc(var(--bottom-tab-bar-height)-1px)] w-full grow'
+)
 
 /** What a tab shows for an id the bar holds: a page, or the Browse sheet. */
 function tabOf(id: string): { label: string; icon: LucideIcon | undefined } {
@@ -50,8 +53,6 @@ export function BottomBarCard() {
   const anchorRef = useAnchorScroll(anchor)
   const titleId = useId()
   const editor = useBarEditor('bottom_bar', tabLabel)
-  const { ids, isReady, list } = editor
-  const last = ids.length - 1
 
   return (
     <div className="xl:hidden">
@@ -71,30 +72,27 @@ export function BottomBarCard() {
         </CardHeader>
         {/* The model runs the card's full width, between two rules, as the bar
             runs the screen's. Home and Account take only the room they need,
-            which leaves each of the three tabs at least a real tab's width on
-            a 390px phone, so a long name wraps here as it does on the bar. */}
+            which leaves the label of each of the three tabs a real tab's width
+            on a 390px phone, so a long name wraps here as it does on the bar. */}
         <div
           role="group"
           aria-labelledby={titleId}
-          className="flex gap-1.5 border-y border-border px-2 py-3"
+          className="flex gap-1 border-y border-border px-1 py-3"
         >
           <FixedTab
             icon={bottomBarHome.icon}
             label={bottomBarHome.label}
             spokenName="Home, always first"
           />
-          {ids.map((id, index) => {
+          {editor.ids.map((id, index) => {
             const { label, icon: Icon } = tabOf(id)
             return (
               // Keyed by place, not by page: the button that opened the
               // list has to be the same element when the list closes.
               <div key={index} className="flex min-w-0 flex-1 flex-col items-center gap-1">
                 <button
-                  ref={editor.controlRef(barControl.change(index))}
                   type="button"
-                  onClick={() => editor.openList(index)}
-                  disabled={!isReady}
-                  aria-label={`Change ${label}`}
+                  {...editor.changeButton(index)}
                   className={cn(
                     TAB_BOX_CLASS,
                     'rounded-md border border-dashed border-muted-foreground/70 text-foreground transition-colors outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50'
@@ -104,20 +102,8 @@ export function BottomBarCard() {
                   <TabLabel>{label}</TabLabel>
                 </button>
                 <div className="flex">
-                  <MoveButton
-                    ref={editor.controlRef(barControl.move(index, 'left'))}
-                    direction="left"
-                    name={label}
-                    disabled={!isReady || index === 0}
-                    onClick={() => editor.move(index, 'left')}
-                  />
-                  <MoveButton
-                    ref={editor.controlRef(barControl.move(index, 'right'))}
-                    direction="right"
-                    name={label}
-                    disabled={!isReady || index === last}
-                    onClick={() => editor.move(index, 'right')}
-                  />
+                  <MoveButton {...editor.moveButton(index, 'left')} />
+                  <MoveButton {...editor.moveButton(index, 'right')} />
                 </div>
               </div>
             )
@@ -128,13 +114,7 @@ export function BottomBarCard() {
           <p className="text-sm text-muted-foreground">
             Tap a tab to change it. The arrows move it left or right.
           </p>
-          <BarEditorFooter
-            canReset={isReady && editor.canReset}
-            onReset={editor.reset}
-            saved={editor.saved}
-            failed={editor.failed}
-            announcement={editor.announcement}
-          />
+          <BarEditorFooter {...editor.footerProps} />
         </CardContent>
       </Card>
       <p className="mt-3 text-xs text-muted-foreground">
@@ -142,15 +122,10 @@ export function BottomBarCard() {
       </p>
       <ShortcutList
         surface="sheet"
-        open={list.open}
-        onClose={editor.closeList}
         title="Choose a tab"
         groups={CHOICE_GROUPS}
         offersBrowse
-        barIds={list.barIds}
-        currentId={list.currentId}
-        onChoose={editor.choose}
-        onCloseAutoFocus={editor.onListCloseAutoFocus}
+        {...editor.listProps}
       />
     </div>
   )
@@ -169,7 +144,9 @@ function FixedTab({
 }) {
   return (
     <div className="flex shrink-0 flex-col items-center gap-1 text-muted-foreground">
-      <div className={TAB_BOX_CLASS}>
+      {/* The side padding stands in for the width a tab has on the bar: a
+          fixed tab here is only as wide as its name. */}
+      <div className={cn(TAB_BOX_CLASS, 'px-0.5')}>
         {Icon && <Icon className="size-5" aria-hidden />}
         <span aria-hidden className="contents">
           <TabLabel>{label}</TabLabel>

@@ -264,6 +264,18 @@ export function storedBarIds(
 }
 
 /**
+ * Whether a change may be built on what the account stores. Not before the
+ * stored document has been read (`undefined`), and not on a document of
+ * another version: a write replaces the whole document, in this build's
+ * version, and would drop whatever the build that wrote it stored there.
+ */
+export function canEditNavShortcuts(stored: NavShortcutsDocument | null | undefined): boolean {
+  if (stored === undefined) return false
+  if (stored === null || typeof stored !== 'object') return true
+  return stored.version === NAV_SHORTCUTS_VERSION
+}
+
+/**
  * The document to store once one bar's list is `ids`, or null when that
  * leaves the account no list at all: the stored document is then deleted.
  * `ids` of null takes the bar back to its default by dropping its list, not

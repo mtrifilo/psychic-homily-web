@@ -30,6 +30,7 @@ import {
   navGroupLabelClassName, visibleNavItems,
 } from './navData'
 import type { BrowseSheet, NavDestination, NavGroup, NavLink } from './navData'
+import { keepFocusTakenElsewhere } from './closeAutoFocus'
 import { barEditorHref, bottomBarHome, bottomBarHrefs } from './navShortcuts'
 import { useNavShortcuts } from './useNavShortcuts'
 
@@ -88,9 +89,17 @@ import { useNavShortcuts } from './useNavShortcuts'
 const pendingTabClassName =
   'has-[[data-tab-pending]]:text-link group-has-[[data-tab-pending]]/tabbar:not-has-[[data-tab-pending]]:text-muted-foreground'
 
+/**
+ * How a tab lays out its icon and label, whatever the tab is: a link or a
+ * sheet's trigger on the bar, a button or a fixed tab in the bar's editor.
+ */
+export const tabBodyClassName =
+  'flex flex-col items-center justify-center gap-1 text-xs font-medium'
+
 function tabClassName(active: boolean): string {
   return cn(
-    'flex h-full flex-col items-center justify-center gap-1 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50',
+    tabBodyClassName,
+    'h-full outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50',
     active ? 'text-link' : 'text-muted-foreground hover:text-foreground',
     pendingTabClassName
   )
@@ -299,6 +308,7 @@ function SheetTab({
       </SheetTrigger>
       <SheetContent
         side="bottom"
+        onCloseAutoFocus={keepFocusTakenElsewhere}
         // The home-indicator inset comes from sheet.tsx's shared `bottom`
         // variant; only the landscape gutters are this sheet's own business.
         className="max-h-[80dvh] gap-0 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"

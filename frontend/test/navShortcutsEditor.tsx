@@ -48,14 +48,17 @@ export function clientStoring(stored: NavShortcutsDocument | null | undefined): 
   return client
 }
 
+/** A wrapper that gives what it renders `client`. A wrapper, so a rerender keeps the client. */
+export function withClient(client: QueryClient) {
+  return function ClientProvider({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  }
+}
+
 /** Render an editor for an account that stores `stored`. */
 export function renderEditor(ui: ReactElement, stored: NavShortcutsDocument | null | undefined) {
   const client = clientStoring(stored)
-  // A wrapper, so a rerender keeps the client.
-  const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>{children}</QueryClientProvider>
-  )
-  return { client, ...render(ui, { wrapper }) }
+  return { client, ...render(ui, { wrapper: withClient(client) }) }
 }
 
 /** The document the profile cache holds now. */

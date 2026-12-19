@@ -195,6 +195,70 @@ describe('TopBarCard', () => {
     expect(screen.queryByText(SIDE_NAVIGATION)).toBeNull()
   })
 
+  it('changes nothing until the profile has been read', () => {
+    renderEditor(<TopBarCard sideNavigation={false} />, undefined)
+
+    expect(links()).toEqual(DEFAULT_LINKS)
+    for (const control of screen.getAllByRole('button')) expect(control).toBeDisabled()
+  })
+
+  it('changes nothing while the account stores a document of another version', () => {
+    renderEditor(<TopBarCard sideNavigation={false} />, { version: 2, top_bar: ['home', 'atlas'] })
+
+    expect(links()).toEqual(DEFAULT_LINKS)
+    for (const control of screen.getAllByRole('button')) expect(control).toBeDisabled()
+  })
+
+  it('gives focus back to the link when its list is closed without a choice', async () => {
+    const user = userEvent.setup()
+    renderEditor(<TopBarCard sideNavigation={false} />, null)
+
+    await user.click(button('Change Shows'))
+    await openList()
+    await user.keyboard('{Escape}')
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(button('Change Shows')).toHaveFocus())
+    expect(apiRequest).not.toHaveBeenCalled()
+  })
+
+  it('gives focus back to "Add a link" when its list is closed without a choice', async () => {
+    const user = userEvent.setup()
+    renderEditor(<TopBarCard sideNavigation={false} />, { version: 1, top_bar: ['home', 'atlas'] })
+
+    await user.click(button('Add a link'))
+    await user.click(within(await openList()).getByRole('button', { name: 'Close' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(button('Add a link')).toHaveFocus())
+    expect(apiRequest).not.toHaveBeenCalled()
+  })
+
+  // After the first click the x under the pointer belongs to the link that
+  // took this one's place: a second click there would remove that one too.
+  it('removes one link for a double-click on its remove button', async () => {
+    const user = userEvent.setup()
+    renderEditor(<TopBarCard sideNavigation={false} />, null)
+
+    await user.dblClick(button('Remove Radio'))
+
+    await waitFor(() => expect(links()).toEqual(['Home', 'Shows', 'Artists', 'Graph', 'Atlas']))
+    await waitFor(() => expect(screen.getByText('Saved')).toBeInTheDocument())
+    expect(savedRequests(apiRequest)).toHaveLength(1)
+  })
+
+  it('removes a link for each press of the keyboard, however fast', async () => {
+    const user = userEvent.setup()
+    renderEditor(<TopBarCard sideNavigation={false} />, null)
+
+    button('Remove Radio').focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(button('Remove Artists')).toHaveFocus())
+    await user.keyboard('{Enter}')
+
+    await waitFor(() => expect(links()).toEqual(['Home', 'Shows', 'Graph', 'Atlas']))
+  })
+
   it('says links are left off only while the bar is clipping some', () => {
     renderEditor(<TopBarCard sideNavigation={false} />, null)
     expect(screen.queryByText(CLIPPED)).toBeNull()

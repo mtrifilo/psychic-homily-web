@@ -19,6 +19,7 @@ import {
   activeNavHref, composeBrowseMenu, contributeHrefs, navGroupLabelClassName,
   navItemClassName, visibleNavItems,
 } from './navData'
+import { keepFocusTakenElsewhere } from './closeAutoFocus'
 import { barEditorHref } from './navShortcuts'
 import { useHoverIntentMenu } from './useHoverIntentMenu'
 
@@ -75,6 +76,7 @@ export function BrowseMenu({ shownBarHrefs }: { shownBarHrefs: ReadonlySet<strin
       <DropdownMenuContent
         align="start"
         sideOffset={10}
+        onCloseAutoFocus={keepFocusTakenElsewhere}
         className="w-auto rounded-[10px] border-border p-0 px-7 py-6 shadow-[0px_2px_8px_0px_rgba(0,0,0,0.08)] duration-100"
         {...contentHoverProps}
       >

@@ -2,7 +2,9 @@
 
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useAutoDismissBanner } from '@/lib/hooks/common'
-import { navShortcutsWithBar, storedBarIds } from '@/components/layout/nav/navShortcuts'
+import {
+  TOP_BAR_MAX_LINKS, canEditNavShortcuts, navShortcutsWithBar, storedBarIds,
+} from '@/components/layout/nav/navShortcuts'
 import type { NavShortcutsBar } from '@/components/layout/nav/navShortcuts'
 import { useNavShortcuts } from '@/components/layout/nav/useNavShortcuts'
 import { useWriteNavShortcuts } from './useWriteNavShortcuts'
@@ -12,8 +14,9 @@ import type { MoveDirection } from './barEdits'
 // How long "Saved" stays up, the same as the Navigation style card's.
 const SAVED_DISMISS_MS = 3000
 
-/** The slot whose list of pages is open: one of the bar's own, or the new one "Add a link" makes. */
-export type OpenSlot = number | 'add'
+// The slot whose list of pages is open: one of the bar's own, or the new one
+// "Add a link" makes.
+type OpenSlot = number | 'add'
 
 // The list of pages, and the bar as it stood when the list opened. The list
 // shows that bar, not the live one: it is still on screen while it closes
@@ -24,13 +27,15 @@ interface ListState {
   barIds: readonly string[]
 }
 
-/** Names for a bar's controls, so focus can be sent to one by what it does. */
-export const barControl = {
+// Names for a bar's controls, so focus can be sent to one by what it does.
+const control = {
   change: (index: number) => `change:${index}`,
   move: (index: number, direction: MoveDirection) => `move:${index}:${direction}`,
   remove: (index: number) => `remove:${index}`,
   add: 'add',
 } as const
+
+const opener = (slot: OpenSlot) => (slot === 'add' ? control.add : control.change(slot))
 
 // Where focus goes once a change shows, and what has to be true first: the
 // bar holding exactly these ids, or (after a reset, whose result this hook
@@ -47,19 +52,31 @@ const idsKey = (ids: readonly string[]) => ids.join(' ')
  * One bar's editor: the bar as the person sees it, and the changes they can
  * make to it. Every change saves by itself.
  *
+ * A card draws the bar from `ids` and spreads the props this returns onto its
+ * controls, the list of pages and the footer. Which control is disabled when,
+ * what each is called aloud and where focus goes after a change are decided
+ * here once, for both bars.
+ *
  * The bar is read from the same profile cache entry the real bar reads, and a
  * save writes there first, so the card and the real bar change together and a
  * failed save puts both back.
+ *
+ * The bar edited is the bar shown. An account can store a list this build
+ * cannot show (it names a page this build does not know), and the bar shown
+ * is then the default: a change stores the changed default in that list's
+ * place, and Reset drops the list.
  */
 export function useBarEditor(bar: NavShortcutsBar, labelOf: (id: string) => string) {
   const shortcuts = useNavShortcuts()
   const entries = bar === 'bottom_bar' ? shortcuts.bottomBar : shortcuts.topBar
   const ids = useMemo(() => entries.map(entry => entry.id), [entries])
-  // A save sends the whole document, built from the stored one. Until the
-  // profile has answered for this viewer there is no stored document to build
-  // from, and a save would store the defaults over lists the account holds.
-  const isReady = shortcuts.stored !== undefined
-  const canReset = storedBarIds(shortcuts.stored, bar) !== undefined
+  // A save sends the whole document, built from the stored one. Until there
+  // is a stored document this build can build on, a save would store the
+  // defaults over lists the account holds.
+  const isReady = canEditNavShortcuts(shortcuts.stored)
+  const canReset = isReady && storedBarIds(shortcuts.stored, bar) !== undefined
+  // Only the top bar grows: the bottom bar always holds its three tabs.
+  const isFull = bar === 'top_bar' && ids.length >= TOP_BAR_MAX_LINKS
 
   const write = useWriteNavShortcuts()
   const {
@@ -84,17 +101,19 @@ export function useBarEditor(bar: NavShortcutsBar, labelOf: (id: string) => stri
     []
   )
 
+  /** Whether focus was sent: false when none of the controls can take it yet. */
   const sendPendingFocus = useCallback(() => {
     const pending = pendingFocus.current
-    if (!pending) return
+    if (!pending) return false
     for (const key of pending.controls) {
-      const control = controls.current.get(key)
-      if (control && !(control as HTMLButtonElement).disabled) {
-        control.focus()
+      const target = controls.current.get(key)
+      if (target && !(target as HTMLButtonElement).disabled) {
+        target.focus()
         pendingFocus.current = null
-        return
+        return true
       }
     }
+    return false
   }, [])
 
   // Focus follows a change once the bar shows it. The control it goes to can
@@ -116,28 +135,36 @@ export function useBarEditor(bar: NavShortcutsBar, labelOf: (id: string) => stri
     })
   }
 
+  const openList = (slot: OpenSlot) => {
+    if (!isReady || (slot === 'add' && isFull)) return
+    setList({ open: true, slot, barIds: ids })
+  }
+
   /** Put `id` in the open slot and close the list. The slot's own page changes nothing. */
   const choose = (id: string) => {
     if (!list.open || !isReady) return
     const { slot } = list
-    if (slot === 'add' && ids.includes(id)) return
+    if (slot === 'add' && (isFull || ids.includes(id))) return
     const next = slot === 'add' ? [...ids, id] : withSlotChanged(ids, slot, id)
     setList(current => ({ ...current, open: false }))
     if (idsKey(next) === shownIds) return
     listLeaving.current = true
-    save(next, [barControl.change(slot === 'add' ? next.length - 1 : slot)])
+    save(next, [control.change(slot === 'add' ? next.length - 1 : slot)])
   }
 
   /**
-   * For the list's `onCloseAutoFocus`. After a choice, focus goes to the slot
-   * that changed, not back to whatever opened the list: "Add a link" opened it
-   * for a new link, and at six links it is disabled.
+   * The list has no trigger of its own for focus to return to, so every close
+   * sends focus from here. After a choice it goes to the slot that changed:
+   * "Add a link" opened the list for a new link, and at six links it is
+   * disabled. Closed any other way, it goes back to the control that opened
+   * the list.
    */
   const onListCloseAutoFocus = (event: Event) => {
-    if (!listLeaving.current) return
-    listLeaving.current = false
     event.preventDefault()
-    sendPendingFocus()
+    const chosen = listLeaving.current
+    listLeaving.current = false
+    if (chosen && sendPendingFocus()) return
+    controls.current.get(opener(list.slot))?.focus()
   }
 
   const move = (index: number, direction: MoveDirection) => {
@@ -149,46 +176,73 @@ export function useBarEditor(bar: NavShortcutsBar, labelOf: (id: string) => stri
     setAnnouncement(`${labelOf(ids[index])} moved ${direction}, now ${to + 1} of ${next.length}.`)
     // The same arrow of the same tab, so a second press moves it again; at
     // the end of the bar that arrow is disabled and the other one takes it.
-    save(next, [barControl.move(to, direction), barControl.move(to, back)])
+    save(next, [control.move(to, direction), control.move(to, back)])
   }
 
   const remove = (index: number) => {
     if (!isReady) return
     const next = withSlotRemoved(ids, index)
-    save(
-      next,
-      next.length > 0 ? [barControl.remove(Math.min(index, next.length - 1))] : [barControl.add]
-    )
+    save(next, next.length > 0 ? [control.remove(Math.min(index, next.length - 1))] : [control.add])
   }
 
   /** Take the bar back to its default: its stored list is dropped, not replaced by a copy of the default. */
   const reset = () => {
-    if (!isReady) return
+    if (!canReset) return
     // Reset is disabled once nothing is stored, so focus cannot stay on it.
-    save(null, [barControl.change(0), barControl.add])
+    save(null, [control.change(0), control.add])
   }
 
   return {
+    /** The bar as shown, by id, in order. */
     ids,
-    isReady,
-    canReset,
-    list: {
+    /** Whether the bar holds as many links as it can. */
+    isFull,
+    /** For the button that is the slot at `index`: it opens the list of pages for that slot. */
+    changeButton: (index: number) => ({
+      ref: controlRef(control.change(index)),
+      onClick: () => openList(index),
+      disabled: !isReady,
+      'aria-label': `Change ${labelOf(ids[index])}`,
+    }),
+    /** For a `MoveButton` under the slot at `index`. */
+    moveButton: (index: number, direction: MoveDirection) => ({
+      ref: controlRef(control.move(index, direction)),
+      direction,
+      name: labelOf(ids[index]),
+      disabled: !isReady || index === (direction === 'left' ? 0 : ids.length - 1),
+      onClick: () => move(index, direction),
+    }),
+    /** For the `RemoveButton` under the slot at `index`. */
+    removeButton: (index: number) => ({
+      ref: controlRef(control.remove(index)),
+      name: labelOf(ids[index]),
+      disabled: !isReady,
+      onClick: () => remove(index),
+    }),
+    /** For the button that adds a slot. */
+    addButton: {
+      ref: controlRef(control.add),
+      onClick: () => openList('add'),
+      disabled: !isReady || isFull,
+    },
+    /** For the `ShortcutList`. */
+    listProps: {
       open: list.open,
+      onClose: () => setList(current => ({ ...current, open: false })),
       /** The bar as it stood when the list opened. */
       barIds: list.barIds,
       /** What the slot being changed held when the list opened, or null when the list adds a link. */
       currentId: list.slot === 'add' ? null : (list.barIds[list.slot] ?? null),
+      onChoose: choose,
+      onCloseAutoFocus: onListCloseAutoFocus,
     },
-    openList: (slot: OpenSlot) => setList({ open: true, slot, barIds: ids }),
-    closeList: () => setList(current => ({ ...current, open: false })),
-    choose,
-    onListCloseAutoFocus,
-    move,
-    remove,
-    reset,
-    saved: saved === true,
-    failed: write.isError,
-    announcement,
-    controlRef,
+    /** For the `BarEditorFooter`. */
+    footerProps: {
+      canReset,
+      onReset: reset,
+      saved: saved === true,
+      failed: write.isError,
+      announcement,
+    },
   }
 }

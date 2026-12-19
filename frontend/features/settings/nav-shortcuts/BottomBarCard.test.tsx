@@ -254,4 +254,82 @@ describe('BottomBarCard', () => {
 
     for (const control of screen.getAllByRole('button')) expect(control).toBeDisabled()
   })
+
+  it('changes nothing while the account stores a document of another version', () => {
+    renderEditor(<BottomBarCard />, { version: 2, bottom_bar: ['atlas', 'browse', 'radio'] })
+
+    expect(chosenTabs()).toEqual(['Shows', 'Library', 'Browse'])
+    for (const control of screen.getAllByRole('button')) expect(control).toBeDisabled()
+  })
+
+  // A list naming a page this build does not know is not shown: the bar is
+  // the default. What is edited is what is shown.
+  it('replaces a stored list it cannot show with the changed default, and offers Reset for it', async () => {
+    const user = userEvent.setup()
+    renderEditor(<BottomBarCard />, {
+      version: 1,
+      bottom_bar: ['atlas', 'a_page_from_later', 'browse'],
+      top_bar: TOP_LIST,
+    })
+    expect(chosenTabs()).toEqual(['Shows', 'Library', 'Browse'])
+    expect(button('Reset to default')).toBeEnabled()
+
+    await user.click(button('Move Shows right'))
+
+    await waitFor(() => expect(chosenTabs()).toEqual(['Library', 'Shows', 'Browse']))
+    expect(savedRequests(apiRequest)).toEqual([
+      {
+        method: 'PUT',
+        document: { version: 1, bottom_bar: ['library', 'shows', 'browse'], top_bar: TOP_LIST },
+      },
+    ])
+  })
+
+  it('gives focus back to the tab when its list is closed without a choice', async () => {
+    const user = userEvent.setup()
+    renderEditor(<BottomBarCard />, null)
+
+    await openListFor(user, 'Library')
+    await user.keyboard('{Escape}')
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(button('Change Library')).toHaveFocus())
+    expect(apiRequest).not.toHaveBeenCalled()
+  })
+
+  it('gives focus back to the tab when the page picked is the one it already shows', async () => {
+    const user = userEvent.setup()
+    renderEditor(<BottomBarCard />, null)
+
+    await user.click(row(await openListFor(user, 'Library'), 'Library'))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(button('Change Library')).toHaveFocus())
+  })
+
+  // After the first click the arrow under the pointer belongs to the tab that
+  // took this one's place: a second click there would move that one back.
+  it('moves a tab once for a double-click on its arrow', async () => {
+    const user = userEvent.setup()
+    renderEditor(<BottomBarCard />, null)
+
+    await user.dblClick(button('Move Shows right'))
+
+    await waitFor(() => expect(chosenTabs()).toEqual(['Library', 'Shows', 'Browse']))
+    await waitFor(() => expect(screen.getByText('Saved')).toBeInTheDocument())
+    expect(savedRequests(apiRequest)).toHaveLength(1)
+  })
+
+  it('says Saved in a status region that was on the page before the save', async () => {
+    const user = userEvent.setup()
+    renderEditor(<BottomBarCard />, null)
+    const regions = screen.getAllByRole('status')
+    expect(regions.map(region => region.textContent)).toEqual(['', ''])
+
+    await user.click(button('Move Shows right'))
+
+    await waitFor(() => expect(regions[0]).toHaveTextContent('Saved'))
+    expect(regions[1]).toHaveTextContent('Shows moved right, now 2 of 3.')
+    expect(screen.getAllByRole('status')).toEqual(regions)
+  })
 })

@@ -8,9 +8,10 @@ import { CLIENT_NAVIGATION_TIMEOUT_MS, warmRoutes } from '../helpers/navigation'
  * A signed-in person changes a bar from Settings, Appearance.
  *
  * What only a browser can check: that the way in from each Browse surface
- * lands on its card, that the list of pages gives focus back to the tab or
- * link that changed, that the real bar follows the change before any reload,
- * and that the account still holds the change after one.
+ * lands on its card and leaves focus there once the surface has closed, that
+ * the list of pages gives focus back to the tab or link it was opened for,
+ * that the real bar follows the change before any reload, and that the
+ * account still holds the change after one.
  *
  * The stored lists belong to the worker's seeded user and the fixture reset
  * leaves preferences alone, so every test clears them when it ends.
@@ -71,8 +72,17 @@ test.describe('nav shortcuts editor', () => {
     await expect(page.locator('#top-bar')).toBeHidden()
 
     const model = card.getByRole('group', { name: 'Bottom bar' })
-    await model.getByRole('button', { name: 'Change Library' }).click()
     const list = page.getByRole('dialog', { name: 'Choose a tab' })
+
+    // Closed without a choice, the list gives focus back to the tab it was
+    // opened for.
+    await model.getByRole('button', { name: 'Change Library' }).click()
+    await expect(list).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(list).toHaveCount(0)
+    await expect(model.getByRole('button', { name: 'Change Library' })).toBeFocused()
+
+    await model.getByRole('button', { name: 'Change Library' }).click()
     await expect(list.getByRole('button', { name: 'Library' })).toHaveAttribute(
       'aria-current',
       'true'

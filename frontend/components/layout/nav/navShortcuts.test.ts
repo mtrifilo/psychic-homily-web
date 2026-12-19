@@ -5,8 +5,8 @@ import {
 } from './navData'
 import {
   BOTTOM_BAR_SLOT_COUNT, BROWSE_SHORTCUT_ID, SHORTCUT_PAGE_IDS, TOP_BAR_MAX_LINKS,
-  barEditorAnchor, barEditorHref, bottomBarHome, bottomBarHrefs, bottomBarSlot, isDefaultTopBar,
-  navShortcutsWithBar, resolveNavShortcuts, shortcutDestination, storedBarIds, topBarLink,
+  barEditorAnchor, barEditorHref, bottomBarHome, bottomBarHrefs, bottomBarSlot, canEditNavShortcuts,
+  isDefaultTopBar, navShortcutsWithBar, resolveNavShortcuts, shortcutDestination, storedBarIds, topBarLink,
 } from './navShortcuts'
 import type { NavShortcuts, NavShortcutsDocument } from './navShortcuts'
 
@@ -344,6 +344,22 @@ describe('storedBarIds', () => {
     expect(storedBarIds({ ...stored, version: 2 }, 'top_bar')).toBeUndefined()
     expect(storedBarIds({ version: 1, top_bar: ['tags', 'tags'] }, 'top_bar')).toBeUndefined()
     expect(storedBarIds('not a document' as unknown as NavShortcutsDocument, 'top_bar')).toBeUndefined()
+  })
+})
+
+describe('canEditNavShortcuts', () => {
+  it('is false until the stored document has been read', () => {
+    expect(canEditNavShortcuts(undefined)).toBe(false)
+  })
+
+  it('is true for an account that stores nothing, or a document of the version this build reads', () => {
+    expect(canEditNavShortcuts(null)).toBe(true)
+    expect(canEditNavShortcuts({ version: 1 })).toBe(true)
+    expect(canEditNavShortcuts({ version: 1, top_bar: ['home', 'a_page_from_later'] })).toBe(true)
+  })
+
+  it('is false for a document of another version, which a write would replace whole', () => {
+    expect(canEditNavShortcuts({ version: 2, top_bar: ['home'] })).toBe(false)
   })
 })
 

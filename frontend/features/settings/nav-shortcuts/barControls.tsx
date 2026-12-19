@@ -14,6 +14,17 @@ const TOOL_BUTTON_CLASS =
 type ControlRef = (node: HTMLElement | null) => void
 
 /**
+ * A double-click acts once. After the first click the tool under the pointer
+ * belongs to the tab or link that took this one's place, so a second click
+ * there would move or remove that one. `detail` counts the clicks of one
+ * multi-click and is 0 for a keyboard press, which is never held back.
+ */
+const oncePerMultiClick = (act: () => void) => (event: React.MouseEvent) => {
+  if (event.detail > 1) return
+  act()
+}
+
+/**
  * One of the two arrows under a tab or link. At the end of the bar it is
  * disabled, not removed: a control that disappears moves the ones beside it
  * and takes the focus that was on it.
@@ -38,7 +49,7 @@ export function MoveButton({
       type="button"
       variant="ghost"
       size="sm"
-      onClick={onClick}
+      onClick={oncePerMultiClick(onClick)}
       disabled={disabled}
       aria-label={`Move ${name} ${direction}`}
       className={TOOL_BUTTON_CLASS}
@@ -66,7 +77,7 @@ export function RemoveButton({
       type="button"
       variant="ghost"
       size="sm"
-      onClick={onClick}
+      onClick={oncePerMultiClick(onClick)}
       disabled={disabled}
       aria-label={`Remove ${name}`}
       className={TOOL_BUTTON_CLASS}
@@ -112,18 +123,21 @@ export function BarEditorFooter({
         >
           Reset to default
         </Button>
-        {saved && !failed && (
-          <p
-            role="status"
-            className="flex items-center gap-1 text-sm text-green-600 dark:text-green-400"
-          >
-            <Check className="h-4 w-4" aria-hidden="true" />
-            Saved
-          </p>
-        )}
+        {/* Both status regions are always mounted, and filled when there is
+            something to say: a region added together with its text is not
+            reliably announced. */}
+        <p
+          role="status"
+          className="flex items-center gap-1 text-sm text-green-600 dark:text-green-400"
+        >
+          {saved && !failed && (
+            <>
+              <Check className="h-4 w-4" aria-hidden="true" />
+              Saved
+            </>
+          )}
+        </p>
       </div>
-      {/* Always mounted: a status region added together with its text is not
-          reliably announced. */}
       <span className="sr-only" role="status">
         {announcement}
       </span>

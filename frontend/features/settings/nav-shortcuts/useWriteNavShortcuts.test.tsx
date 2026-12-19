@@ -49,11 +49,9 @@ async function twoWritesInFlight() {
   await waitFor(() => expect(cachedShortcuts(client)).toEqual(FIRST))
   write(SECOND)
   await waitFor(() => expect(cachedShortcuts(client)).toEqual(SECOND))
-  return { client, first, second }
+  return { client, write, first, second }
 }
 
-// The hook keeps its counts at module scope, so every test here answers every
-// request it starts: a write left unsettled would be counted by the next test.
 beforeEach(() => {
   apiRequest.mockReset()
   apiRequest.mockImplementation(answerAsServer)
@@ -151,5 +149,34 @@ describe('useWriteNavShortcuts', () => {
 
     await waitFor(() => expect(client.isMutating()).toBe(0))
     expect(client.getQueryData(queryKeys.auth.profile)).toEqual(nextAccount)
+  })
+
+  // A sign-out clears the caches with the second write still queued behind
+  // the first, and a queued write that is cleared never settles.
+  it.each([
+    { accountId: 7, who: 'the same account, signed in again' },
+    { accountId: 8, who: 'another account' },
+  ])('goes back to what the account stores when a write fails after a sign-out left one queued: $who', async ({ accountId }) => {
+    const { client, write, first, second } = await twoWritesInFlight()
+    const nowStored: NavShortcutsDocument = { version: 1, top_bar: ['home', 'atlas'] }
+
+    act(() => client.clear())
+    act(() =>
+      client.setQueryData(queryKeys.auth.profile, {
+        success: true,
+        user: { id: accountId, preferences: { nav_shortcuts: nowStored } },
+      })
+    )
+    // The request of the session that ended answers late.
+    await act(async () => first.succeed(FIRST))
+    expect(cachedShortcuts(client)).toEqual(nowStored)
+
+    // The queued write was never sent, so the next request is the new write's.
+    write({ version: 1, top_bar: ['home'] })
+    await waitFor(() => expect(apiRequest).toHaveBeenCalledTimes(2))
+    await act(async () => second.fail())
+
+    await waitFor(() => expect(client.isMutating()).toBe(0))
+    expect(cachedShortcuts(client)).toEqual(nowStored)
   })
 })

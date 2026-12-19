@@ -882,6 +882,32 @@ describe('BottomTabBar', () => {
         await screen.findByRole('button', { name: 'Light mode' })
         expect(screen.queryByRole('link', { name: 'Customize bottom bar' })).not.toBeInTheDocument()
       })
+
+      // The card the row leads to takes focus on arrival, and the sheet
+      // hands focus back to its tab a moment after it has left the page.
+      it('leaves focus with what took it while the sheet closed, and gives it back to the tab otherwise', async () => {
+        authedAs({ email: 'user@test.com', is_admin: false })
+        const user = userEvent.setup()
+        render(<BottomTabBar />)
+        const tab = screen.getByRole('button', { name: 'Browse' })
+        const destination = document.createElement('div')
+        destination.tabIndex = -1
+        document.body.append(destination)
+
+        await user.click(tab)
+        const sheet = await screen.findByRole('dialog', { name: 'Browse' })
+        fireEvent.click(within(sheet).getByRole('link', { name: 'Customize bottom bar' }))
+        destination.focus()
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+        await act(() => new Promise(resolve => setTimeout(resolve, 0)))
+        expect(destination).toHaveFocus()
+
+        await user.click(tab)
+        await screen.findByRole('dialog', { name: 'Browse' })
+        await user.keyboard('{Escape}')
+        await waitFor(() => expect(tab).toHaveFocus())
+        destination.remove()
+      })
     })
   })
 

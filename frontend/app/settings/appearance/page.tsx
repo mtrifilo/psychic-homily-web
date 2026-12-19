@@ -167,7 +167,10 @@ export default function AppearanceSettingsPage() {
             )}
           </CardContent>
         </Card>
-        <TopBarCard sideNavigation={mode === 'side'} />
+        {/* Only while the account and the switch agree. Between a toggle and
+            its save the layout on screen is still the old one, and the card
+            must not say otherwise. */}
+        <TopBarCard sideNavigation={accountMode === 'side' && mode === 'side'} />
       </div>
     </div>
   )

@@ -68,6 +68,30 @@ describe('BrowseMenu', () => {
       expect(screen.queryByRole('menuitem', { name: 'Customize top bar' })).not.toBeInTheDocument()
       expect(screen.queryByRole('separator')).not.toBeInTheDocument()
     })
+
+    // The card the row leads to takes focus on arrival, and the menu hands
+    // focus back to its trigger a moment after it has left the page.
+    it('leaves focus with what took it while the menu closed, and gives it back to the trigger otherwise', async () => {
+      mockUser = { email: 'viewer@example.test' }
+      const user = userEvent.setup()
+      render(<BrowseMenu shownBarHrefs={DEFAULT_BAR} />)
+      const destination = document.createElement('div')
+      destination.tabIndex = -1
+      document.body.append(destination)
+
+      await user.click(browseTrigger())
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Customize top bar' }))
+      destination.focus()
+      await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument())
+      await act(() => new Promise(resolve => setTimeout(resolve, 0)))
+      expect(destination).toHaveFocus()
+
+      await user.click(browseTrigger())
+      await screen.findByRole('menuitem', { name: 'Artists' })
+      await user.keyboard('{Escape}')
+      await waitFor(() => expect(browseTrigger()).toHaveFocus())
+      destination.remove()
+    })
   })
 
   it('opens on click and renders the three scent-rich column headers', async () => {
