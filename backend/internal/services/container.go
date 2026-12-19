@@ -24,6 +24,7 @@ import (
 	"psychic-homily-backend/internal/services/pagerefresh"
 	"psychic-homily-backend/internal/services/pipeline"
 	"psychic-homily-backend/internal/services/ratelimit"
+	"psychic-homily-backend/internal/services/sentrywatch"
 	"psychic-homily-backend/internal/services/shared"
 	"psychic-homily-backend/internal/services/sourceregistry"
 	usersvc "psychic-homily-backend/internal/services/user"
@@ -152,6 +153,10 @@ type ServiceContainer struct {
 	// pages re-render. Always built; without usable settings it stands down
 	// and only expires and prunes the queue.
 	PageRefresh *pagerefresh.Sender
+	// SentryWatch posts Discord notices for new, returning and spiking Sentry
+	// problems. Nil when it is off, with the reason in SentryWatchOffReason.
+	SentryWatch          *sentrywatch.Watcher
+	SentryWatchOffReason string
 }
 
 // NewServiceContainer creates all services once. WebAuthn failure is non-fatal
@@ -327,6 +332,7 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 
 	sitemapSvc := catalog.NewSitemapService(database)
 	indexNow, indexNowOffReason := indexnow.New(database, sitemapSvc, cfg.Email.FrontendURL)
+	sentryWatch, sentryWatchOffReason := sentrywatch.New(database, discord)
 
 	// PSY-1190: a trusted/community pending edit that sets an artist's
 	// social.bandcamp applies via a direct UPDATE in ApprovePendingEdit, bypassing
@@ -438,5 +444,7 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 		IndexNow:               indexNow,
 		IndexNowOffReason:      indexNowOffReason,
 		PageRefresh:            pagerefresh.New(database),
+		SentryWatch:            sentryWatch,
+		SentryWatchOffReason:   sentryWatchOffReason,
 	}
 }
