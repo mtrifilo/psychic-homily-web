@@ -98,6 +98,11 @@ const (
 
 	// Personal calendar and follows feeds
 	EnvCalendarRetiredLinkNoticeEnabled = "CALENDAR_RETIRED_LINK_NOTICE_ENABLED"
+
+	// Hidden features: built, switched off until there is demand. The
+	// frontend reads NEXT_PUBLIC_ variables of the same names.
+	EnvDiscussionsEnabled = "DISCUSSIONS_ENABLED"
+	EnvFieldNotesEnabled  = "FIELD_NOTES_ENABLED"
 )
 
 // Config holds all configuration for the application
@@ -121,6 +126,19 @@ type Config struct {
 	Spotify        SpotifyConfig
 	Discogs        DiscogsConfig
 	Calendar       CalendarConfig
+	Features       FeaturesConfig
+}
+
+// FeaturesConfig holds the switches for features that are built but hidden.
+// Each is off unless its variable is set to a true value, so a deploy that
+// never heard of a switch hides its feature. Off means the feature's public
+// read and write routes answer 404; its admin moderation routes stay.
+type FeaturesConfig struct {
+	// Discussions is the comment thread on entity pages.
+	Discussions bool
+	// FieldNotes is show reviews, listed on the show, its venue and the
+	// author's profile.
+	FieldNotes bool
 }
 
 // CalendarConfig holds configuration for the personal calendar and follows
@@ -450,6 +468,10 @@ func Load() (*Config, error) {
 		},
 		Calendar: CalendarConfig{
 			RetiredLinkNoticeEnabled: getEnvAsBool(EnvCalendarRetiredLinkNoticeEnabled, false),
+		},
+		Features: FeaturesConfig{
+			Discussions: getEnvAsBool(EnvDiscussionsEnabled, false),
+			FieldNotes:  getEnvAsBool(EnvFieldNotesEnabled, false),
 		},
 	}
 	cfg.sessionLifetimeErr = sessionHoursErr

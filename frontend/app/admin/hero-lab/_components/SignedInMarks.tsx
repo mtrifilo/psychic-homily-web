@@ -30,15 +30,14 @@ import {
   ScryingGridWordmark,
   type WordmarkRigHandle,
 } from '@/features/home/components/scrying-grid/ScryingGridWordmark'
+import { WORDMARK_ONE_LINE } from '@/features/home/components/scrying-grid/wordmarkPresets'
+import { LAB_BUTTON_CLASS } from '../_lib/constants'
 import {
-  WORDMARK_ONE_LINE,
-  WORDMARK_PRESETS,
-} from '@/features/home/components/scrying-grid/wordmarkPresets'
-
-function presetCaption(name: keyof typeof WORDMARK_PRESETS): string {
-  const preset = WORDMARK_PRESETS[name]
-  return `gapFactor ${preset.gapFactor} · bloom ${preset.bloom ? 'on (dark)' : 'off'}`
-}
+  presetCaption,
+  RIG_RENDERER_KINDS,
+  RIG_RENDERER_LABELS,
+  rigStatsCaption,
+} from '../_lib/markCaptions'
 
 export function SignedInMarks() {
   const [run, setRun] = useState(0)
@@ -129,9 +128,6 @@ const INTERVAL_SLIDERS = [
   { index: 1, label: 'Strike interval to' },
 ] as const
 
-const LAB_BUTTON_CLASS =
-  'rounded-md border border-border bg-card px-3 py-1.5 font-data text-xs text-foreground transition-colors hover:border-primary hover:text-link'
-
 const RIG_SIZES = [
   { id: '1084x100', label: '1084x100', className: 'mx-auto max-w-full' },
   {
@@ -141,18 +137,14 @@ const RIG_SIZES = [
   },
 ]
 
-const RIG_RENDERERS: { kind: RigRendererKind; label: string }[] = [
-  { kind: 'webgl2', label: 'WebGL2' },
-  { kind: 'canvas2d', label: 'Canvas 2D' },
-]
+const RIG_RENDERERS: { kind: RigRendererKind; label: string }[] = RIG_RENDERER_KINDS.map(kind => ({
+  kind,
+  label: RIG_RENDERER_LABELS[kind],
+}))
 
 const RIG_BOXES = RIG_SIZES.flatMap(size =>
   RIG_RENDERERS.map(renderer => ({ ...size, renderer })),
 )
-
-function rendererLabel(kind: RigRendererKind): string {
-  return RIG_RENDERERS.find(renderer => renderer.kind === kind)?.label ?? kind
-}
 
 /** How long a simulated fresh load keeps the loading frame before the engine
  *  lands: a fast connection, a slow one, and slow enough to watch. */
@@ -371,15 +363,13 @@ function NameplateRig() {
       </div>
 
       {RIG_BOXES.map((box, index) => {
-        const stat = stats[index]
+        const caption = rigStatsCaption(stats[index])
         const label = `Rig · ${box.label} · ${box.renderer.label}`
         return (
           <div key={label} className="mt-8" data-rig-box={`${box.id}-${box.renderer.kind}`}>
             <h4 className="font-data text-xs uppercase text-muted-foreground">
               {label}
-              {stat && stat.cells > 0 && stat.renderer
-                ? ` · ${stat.cells.toLocaleString()} cells · draw ${stat.drawMs.toFixed(2)} ms · drawn by ${rendererLabel(stat.renderer)}`
-                : ''}
+              {caption ? ` · ${caption}` : ''}
             </h4>
             {/* The mock bar: its bottom edge is where a down strike starts. */}
             <div

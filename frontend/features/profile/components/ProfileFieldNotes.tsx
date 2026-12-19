@@ -17,6 +17,9 @@ interface ProfileFieldNotesProps {
  * privacy gate (notes are already public on each show page); only the master
  * profile-visibility gate applies server-side. No star rating by design
  * (2026-06-09 decision).
+ *
+ * Mount only behind `fieldNotesEnabled()` (lib/featureSwitches): while the
+ * switch is off the API answers 404.
  */
 // Collapsed row budget per the design board's notes density.
 const COLLAPSED_COUNT = 5

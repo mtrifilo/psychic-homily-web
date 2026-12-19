@@ -238,6 +238,24 @@ describe('FestivalDetail', () => {
     expect(screen.getByTestId('festival-lineup')).toHaveTextContent('Lineup (1)')
   })
 
+  it('mounts the comment thread only while discussions are switched on', () => {
+    mockUseFestival.mockReturnValue({ data: makeFestival(), isLoading: false, error: null })
+    mockUseFestivalArtists.mockReturnValue({ data: { artists: [] }, isLoading: false })
+
+    const { unmount } = renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+    expect(screen.getByTestId('comment-thread')).toBeInTheDocument()
+    unmount()
+
+    vi.stubEnv('NEXT_PUBLIC_DISCUSSIONS_ENABLED', '')
+    try {
+      renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+      expect(screen.getByTestId('revision-history')).toBeInTheDocument()
+      expect(screen.queryByTestId('comment-thread')).toBeNull()
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   // The website column is read through the same gate SocialLinks applies to it,
   // which is what makes a scheme-less value absolute instead of a relative href
   // resolving under /festivals/.

@@ -97,6 +97,7 @@ import { useRouter } from 'next/navigation'
 import type { ApiError } from '@/lib/api'
 import { formatRelativeTime } from '@/lib/formatRelativeTime'
 import { CommentThread } from '@/features/comments'
+import { discussionsEnabled } from '@/lib/featureSwitches'
 import { EntityTagList } from '@/features/tags'
 import { ReportEntityDialog } from '@/features/contributions'
 
@@ -112,6 +113,9 @@ const ANCHOR_SECTIONS: AnchorSection[] = [
   { id: 'tags', label: 'Tags' },
   { id: 'discussion', label: 'Discussion' },
 ]
+const ANCHOR_SECTIONS_WITHOUT_DISCUSSION = ANCHOR_SECTIONS.filter(
+  section => section.id !== 'discussion',
+)
 
 export function CollectionDetail({ slug }: CollectionDetailProps) {
   const router = useRouter()
@@ -766,7 +770,9 @@ export function CollectionDetail({ slug }: CollectionDetailProps) {
       {/* PSY-892 D1: sticky anchor nav — jump links for the page's three
           long-form sections (Items · Tags · Discussion). Pins below the site
           TopBar; the active link tracks scroll position. */}
-      <CollectionAnchorNav sections={ANCHOR_SECTIONS} />
+      <CollectionAnchorNav
+        sections={discussionsEnabled() ? ANCHOR_SECTIONS : ANCHOR_SECTIONS_WITHOUT_DISCUSSION}
+      />
 
       {/* PSY-555 (was PSY-366): collection graph (toggleable). Renders
           only when the user clicks "Explore graph" in the ⋯ overflow menu.
@@ -804,9 +810,11 @@ export function CollectionDetail({ slug }: CollectionDetailProps) {
 
       {/* Discussion — stays at the page bottom (PSY-892 D2); the anchor nav
           provides the jump-to affordance. */}
-      <div id="discussion" className={ANCHOR_SECTION_SCROLL_MT}>
-        <CommentThread entityType="collection" entityId={collection.id} />
-      </div>
+      {discussionsEnabled() && (
+        <div id="discussion" className={ANCHOR_SECTION_SCROLL_MT}>
+          <CommentThread entityType="collection" entityId={collection.id} />
+        </div>
+      )}
 
       {/* Mounted only when `canReport` so we don't ship the dialog tree
           to viewers who can't open it. `entityTypeLabel="collection"`

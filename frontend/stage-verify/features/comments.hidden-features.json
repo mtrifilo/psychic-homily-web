@@ -1,0 +1,27 @@
+{
+  "name": "comments.hidden-features",
+  "title": "Field notes and discussions stay hidden while their switches are off",
+  "roles": ["visitor", "user"],
+  "seed": null,
+  "covers": [
+    "frontend/lib/featureSwitches.ts",
+    "frontend/features/comments/**",
+    "frontend/features/shows/components/ShowDetail.tsx",
+    "backend/internal/api/routes/feature_gates.go",
+    "backend/internal/api/routes/comments.go"
+  ],
+  "reach": [{ "action": "goto", "path": "/shows/2026-11-01-squirrel-flower-at-valley-bar" }],
+  "checks": [
+    { "action": "expect", "check": "visible", "target": { "role": "heading", "nameMatches": "Squirrel Flower", "nth": 0 } },
+    { "action": "expect", "check": "visible", "target": { "testId": "show-provenance-footer" } },
+    { "action": "expect", "check": "absent", "target": { "testId": "field-notes-section" } },
+    { "action": "expect", "check": "absent", "target": { "testId": "comment-thread" } },
+    { "action": "screenshot", "name": "show" },
+    { "action": "goto", "path": "/venues/valley-bar-phoenix-az" },
+    { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "Valley Bar", "exact": true } },
+    { "action": "expect", "check": "absent", "target": { "testId": "comment-thread" } },
+    { "action": "expect", "check": "visible", "target": { "text": "Past shows", "exact": true } },
+    { "action": "screenshot", "name": "venue" }
+  ],
+  "notes": "Stage runs with NEXT_PUBLIC_DISCUSSIONS_ENABLED and NEXT_PUBLIC_FIELD_NOTES_ENABLED unset (and the backend's DISCUSSIONS_ENABLED and FIELD_NOTES_ENABLED), so both features are off: no field notes and no Discussion on a past show, which is where a field note could be written, and no Discussion on a venue. If the owner turns a switch on for stage, this entry fails by design: change or retire it then. The show is a catalogue show at Valley Bar (past, so field notes would be open on it). An isolated local stack turns both switches on unless stack-up.sh runs with --hidden-features-off; a shared stack follows the dev backend's DISCUSSIONS_ENABLED and FIELD_NOTES_ENABLED."
+}

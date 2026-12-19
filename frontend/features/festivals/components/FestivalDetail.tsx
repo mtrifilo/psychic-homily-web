@@ -46,6 +46,7 @@ import {
 import { useIsAuthenticated } from '@/features/auth'
 import { EntityEditDrawer, EntitySaveSuccessBanner, useEntitySaveSuccessBanner, AttributionLine, ReportEntityDialog } from '@/features/contributions'
 import { CommentThread } from '@/features/comments'
+import { discussionsEnabled } from '@/lib/featureSwitches'
 import { EntityTagList, AddTagDialog } from '@/features/tags'
 import { useQueryClient } from '@tanstack/react-query'
 import { refetchAfterMutation } from '@/lib/refetchAfterMutation'
@@ -424,7 +425,7 @@ export function FestivalDetail({ idOrSlug }: FestivalDetailProps) {
         entityId={festival.id}
         isAdmin={!!user?.is_admin}
       />
-      <CommentThread entityType="festival" entityId={festival.id} />
+      {discussionsEnabled() && <CommentThread entityType="festival" entityId={festival.id} />}
     </EntityDetailContainer>
 
     {festival && isAuthenticated && (

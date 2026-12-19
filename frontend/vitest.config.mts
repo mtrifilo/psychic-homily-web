@@ -30,6 +30,11 @@ export default defineConfig({
       // MSW handlers in test/mocks/handlers.ts use this same base URL
       // to intercept requests at the network level.
       NEXT_PUBLIC_API_URL: 'http://localhost:8080',
+      // Both hidden-feature switches (lib/featureSwitches.ts) are ON in tests,
+      // so the suites keep exercising the code that production hides. A test
+      // of the off state turns one off with vi.stubEnv.
+      NEXT_PUBLIC_DISCUSSIONS_ENABLED: 'true',
+      NEXT_PUBLIC_FIELD_NOTES_ENABLED: 'true',
     },
     setupFiles: ['./test/appRouterLink.ts', './test/setup.ts'],
     include: ['**/*.test.{ts,tsx}'],
