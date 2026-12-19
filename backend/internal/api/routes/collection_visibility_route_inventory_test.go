@@ -206,6 +206,7 @@ var collectionAddressableRoutes = map[string]collectionRouteDisposition{
 	// Polymorphic routes a collection cannot reach.
 	"GET /revisions/{entity_type}/{entity_id}":                  collectionNotAddressable,
 	"GET /admin/pending-edits/entity/{entity_type}/{entity_id}": collectionNotAddressable,
+	"GET /admin/sources/{entity_type}/{entity_id}":              collectionNotAddressable,
 	"HEAD /entities/{entity_type}/{entity_id}/exists":           collectionNotAddressable,
 	"GET /{entity_type}/{entity_id}/follow/alerts":              collectionNotAddressable,
 	"PATCH /{entity_type}/{entity_id}/follow/alerts":            collectionNotAddressable,

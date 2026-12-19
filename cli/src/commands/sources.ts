@@ -1,6 +1,7 @@
 import { APIClient } from "../lib/api";
 import type { EnvironmentConfig } from "../lib/types";
 import * as display from "../lib/display";
+import { printable, printableJSON } from "../lib/radio";
 
 /** API representation of a source-config registry row (mirrors the backend). */
 export interface SourceConfigInfo {
@@ -11,11 +12,29 @@ export interface SourceConfigInfo {
   last_refreshed_at: string | null;
   last_content_hash: string | null;
   consecutive_failures: number;
+  fetch_kind: string | null;
+  fetch_config: Record<string, unknown> | null;
+  recipe_checked_at: string | null;
+  last_failure_reason: string | null;
   created_at: string;
   updated_at: string;
 }
 
 const ENTITY_TYPES = ["venue", "label"];
+
+/**
+ * The shape rule for a fetch kind, the same one the backend enforces. Which
+ * kinds exist is not fixed here: any kind of this shape is accepted, because
+ * kinds change as feeds are measured.
+ */
+const FETCH_KIND_PATTERN = /^[a-z0-9_-]+$/;
+export const MAX_FETCH_KIND_LENGTH = 64;
+
+/** Largest fetch config the backend accepts, in bytes of the JSON sent. */
+export const MAX_FETCH_CONFIG_BYTES = 16 * 1024;
+
+/** Longest failure reason the backend accepts, in characters after trimming. */
+export const MAX_FAILURE_REASON_LENGTH = 1000;
 
 export interface StaleOptions {
   limit?: string | number;
@@ -35,6 +54,66 @@ export function parseEntity(entityType: string, entityId: string): { entityType:
     throw new Error(`entity_id must be a positive integer, got "${entityId}"`);
   }
   return { entityType, entityId: id };
+}
+
+/** Throw unless `kind` is a non-empty lower-case kind of a-z, 0-9, _ and -. */
+export function validateFetchKind(kind: string): string {
+  if (kind.length > MAX_FETCH_KIND_LENGTH) {
+    throw new Error(`--kind is longer than ${MAX_FETCH_KIND_LENGTH} characters`);
+  }
+  if (!FETCH_KIND_PATTERN.test(kind)) {
+    throw new Error(`--kind must be non-empty and use only a-z, 0-9, _ and -, got "${printable(kind)}"`);
+  }
+  return kind;
+}
+
+/**
+ * Parse the text of a --config-file. It must be one JSON object no larger than
+ * MAX_FETCH_CONFIG_BYTES once serialized, which is the form the request body
+ * carries. Errors never quote the config.
+ */
+export function parseFetchConfig(text: string): Record<string, unknown> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error("--config-file is not valid JSON");
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("--config-file must hold a JSON object");
+  }
+  const size = Buffer.byteLength(JSON.stringify(parsed), "utf8");
+  if (size > MAX_FETCH_CONFIG_BYTES) {
+    throw new Error(`--config-file is ${size} bytes as JSON; the limit is ${MAX_FETCH_CONFIG_BYTES}`);
+  }
+  return parsed as Record<string, unknown>;
+}
+
+/** Trim a failure reason; a blank one is no reason. Throws when too long. */
+export function normalizeFailureReason(reason: string | undefined): string | undefined {
+  const trimmed = reason?.trim();
+  if (!trimmed) return undefined;
+  if ([...trimmed].length > MAX_FAILURE_REASON_LENGTH) {
+    throw new Error(`--reason is longer than ${MAX_FAILURE_REASON_LENGTH} characters`);
+  }
+  return trimmed;
+}
+
+/** Table rows for `ph sources stale`, header first. Server text is made printable. */
+export function staleRows(sources: SourceConfigInfo[]): string[][] {
+  const rows: string[][] = [["TYPE", "ID", "LAST REFRESHED", "FAILS", "KIND", "SOURCE URL", "LAST FAILURE"]];
+  for (const s of sources) {
+    rows.push([
+      s.entity_type,
+      String(s.entity_id),
+      s.last_refreshed_at ? s.last_refreshed_at.slice(0, 10) : "never",
+      String(s.consecutive_failures),
+      printable(s.fetch_kind ?? "-"),
+      printable((s.source_url ?? "").slice(0, 60)),
+      printable((s.last_failure_reason ?? "").slice(0, 60)),
+    ]);
+  }
+  return rows;
 }
 
 // --- Testable cores (take a client) ---
@@ -74,6 +153,46 @@ export async function recordRefresh(
   return client.post<SourceConfigInfo>("/admin/sources/refresh", body);
 }
 
+/** Fetch one registered source with its recipe and failure state. */
+export async function getSource(client: APIClient, entityType: string, entityId: string): Promise<SourceConfigInfo> {
+  const { entityType: t, entityId: id } = parseEntity(entityType, entityId);
+  return client.get<SourceConfigInfo>(`/admin/sources/${t}/${id}`);
+}
+
+/**
+ * Replace a source's whole fetch recipe. Without a config the stored config
+ * becomes null. The backend stamps recipe_checked_at.
+ */
+export async function setRecipe(
+  client: APIClient,
+  entityType: string,
+  entityId: string,
+  kind: string,
+  config?: Record<string, unknown>,
+): Promise<SourceConfigInfo> {
+  const { entityType: t, entityId: id } = parseEntity(entityType, entityId);
+  const body: Record<string, unknown> = { entity_type: t, entity_id: id, fetch_kind: validateFetchKind(kind) };
+  if (config !== undefined) body.fetch_config = config;
+  return client.put<SourceConfigInfo>("/admin/sources/recipe", body);
+}
+
+/**
+ * Record a failed refresh: raises consecutive_failures and stores the reason.
+ * Without a reason the backend clears any older one.
+ */
+export async function recordFailure(
+  client: APIClient,
+  entityType: string,
+  entityId: string,
+  reason?: string,
+): Promise<SourceConfigInfo> {
+  const { entityType: t, entityId: id } = parseEntity(entityType, entityId);
+  const body: Record<string, unknown> = { entity_type: t, entity_id: id };
+  const normalized = normalizeFailureReason(reason);
+  if (normalized !== undefined) body.reason = normalized;
+  return client.post<SourceConfigInfo>("/admin/sources/failure", body);
+}
+
 // --- CLI wrappers (build the client, render, exit on error) ---
 
 function fail(err: unknown): never {
@@ -89,17 +208,7 @@ export async function runSourcesStale(env: EnvironmentConfig, opts: StaleOptions
       display.info("No source configs registered.");
       return;
     }
-    const rows: string[][] = [["TYPE", "ID", "LAST REFRESHED", "FAILS", "SOURCE URL"]];
-    for (const s of sources) {
-      rows.push([
-        s.entity_type,
-        String(s.entity_id),
-        s.last_refreshed_at ? s.last_refreshed_at.slice(0, 10) : "never",
-        String(s.consecutive_failures),
-        (s.source_url ?? "").slice(0, 60),
-      ]);
-    }
-    display.table(rows);
+    display.table(staleRows(sources));
     display.info(`${sources.length} source(s), stalest first`);
   } catch (err) {
     fail(err);
@@ -131,6 +240,72 @@ export async function runSourcesRefresh(
   try {
     const out = await recordRefresh(client, entityType, entityId, opts.contentHash);
     display.success(`Stamped refresh for ${out.entity_type} ${out.entity_id} (failures reset)`);
+  } catch (err) {
+    fail(err);
+  }
+}
+
+export async function runSourcesShow(
+  entityType: string,
+  entityId: string,
+  env: EnvironmentConfig,
+  opts: { json?: boolean },
+): Promise<void> {
+  const client = new APIClient(env);
+  try {
+    const s = await getSource(client, entityType, entityId);
+    if (opts.json) {
+      process.stdout.write(`${printableJSON(s)}\n`);
+      return;
+    }
+    display.header(`${s.entity_type} ${s.entity_id}`);
+    display.kv("source url", printable(s.source_url ?? "-"));
+    display.kv("last refreshed", s.last_refreshed_at ?? "never");
+    display.kv("failures", String(s.consecutive_failures));
+    display.kv("last failure", printable(s.last_failure_reason ?? "-"));
+    display.kv("fetch kind", printable(s.fetch_kind ?? "-"));
+    display.kv("recipe checked", s.recipe_checked_at ?? "never");
+    display.kv("fetch config", s.fetch_config ? printableJSON(s.fetch_config) : "-");
+  } catch (err) {
+    fail(err);
+  }
+}
+
+export async function runSourcesRecipe(
+  entityType: string,
+  entityId: string,
+  env: EnvironmentConfig,
+  opts: { kind: string; configFile?: string },
+): Promise<void> {
+  const client = new APIClient(env);
+  try {
+    let config: Record<string, unknown> | undefined;
+    if (opts.configFile) {
+      const file = Bun.file(opts.configFile);
+      if (!(await file.exists())) throw new Error(`--config-file not found: ${opts.configFile}`);
+      config = parseFetchConfig(await file.text());
+    }
+    const out = await setRecipe(client, entityType, entityId, opts.kind, config);
+    display.success(
+      `Set recipe for ${out.entity_type} ${out.entity_id}: ${printable(out.fetch_kind ?? "")}${out.fetch_config ? " with config" : ", no config"}`,
+    );
+  } catch (err) {
+    fail(err);
+  }
+}
+
+export async function runSourcesFail(
+  entityType: string,
+  entityId: string,
+  env: EnvironmentConfig,
+  opts: { reason?: string },
+): Promise<void> {
+  const client = new APIClient(env);
+  try {
+    const out = await recordFailure(client, entityType, entityId, opts.reason);
+    display.success(
+      `Recorded failure for ${out.entity_type} ${out.entity_id} (${out.consecutive_failures} in a row)`,
+    );
   } catch (err) {
     fail(err);
   }

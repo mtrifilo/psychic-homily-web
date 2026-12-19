@@ -7,9 +7,14 @@
 package sourceregistry
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -17,6 +22,27 @@ import (
 	"psychic-homily-backend/db"
 	adminm "psychic-homily-backend/internal/models/admin"
 )
+
+// Bounds on the fetch recipe and failure reason. They are enforced here, at
+// the API boundary, rather than by CHECK constraints, so they have one home.
+const (
+	// MaxFetchKindLength is the longest fetch_kind accepted, in bytes.
+	MaxFetchKindLength = 64
+	// MaxFetchConfigBytes is the largest fetch_config accepted, measured on
+	// the JSON as sent.
+	MaxFetchConfigBytes = 16 * 1024
+	// MaxFailureReasonLength is the longest failure reason accepted, in
+	// characters, after surrounding whitespace is trimmed.
+	MaxFailureReasonLength = 1000
+)
+
+// fetchKindPattern is the only shape rule on fetch_kind. The set of known
+// kinds is deliberately not checked here: it lives in the ph CLI.
+var fetchKindPattern = regexp.MustCompile(`^[a-z0-9_-]+$`)
+
+// ErrInvalidInput marks a request the caller must change before retrying, as
+// opposed to a storage failure.
+var ErrInvalidInput = errors.New("invalid input")
 
 // SourceConfigService manages source-config registry rows.
 type SourceConfigService struct {
@@ -70,7 +96,9 @@ func IsRegistered(database *gorm.DB, entityType string, entityID uint) (bool, er
 }
 
 // CreateOrUpdate upserts a source config keyed by (entity_type, entity_id),
-// updating the source URL when the row already exists.
+// updating the source URL when the row already exists. The conflict update
+// names only source_url, so re-registering a source never touches its fetch
+// recipe, failure state or refresh stamps.
 func (s *SourceConfigService) CreateOrUpdate(cfg *adminm.SourceConfig) (*adminm.SourceConfig, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
@@ -95,7 +123,8 @@ func (s *SourceConfigService) CreateOrUpdate(cfg *adminm.SourceConfig) (*adminm.
 }
 
 // RecordRefresh stamps a successful refresh: sets last_refreshed_at to now,
-// resets consecutive_failures, and updates the content hash when provided.
+// resets consecutive_failures, clears last_failure_reason, and updates the
+// content hash when provided.
 // Errors if the entity has no registered source config.
 func (s *SourceConfigService) RecordRefresh(entityType string, entityID uint, contentHash *string) error {
 	if s.db == nil {
@@ -106,6 +135,7 @@ func (s *SourceConfigService) RecordRefresh(entityType string, entityID uint, co
 	updates := map[string]interface{}{
 		"last_refreshed_at":    now,
 		"consecutive_failures": 0,
+		"last_failure_reason":  nil,
 		"updated_at":           now,
 	}
 	if contentHash != nil {
@@ -127,16 +157,25 @@ func (s *SourceConfigService) RecordRefresh(entityType string, entityID uint, co
 }
 
 // IncrementFailures increments the consecutive_failures counter after a failed
-// refresh. Errors if the entity has no registered source config.
-func (s *SourceConfigService) IncrementFailures(entityType string, entityID uint) error {
+// refresh and stores reason as last_failure_reason. The stored reason always
+// belongs to the latest failure: a nil or blank reason clears an older one
+// rather than leaving it to describe a failure it did not cause. Errors if the
+// entity has no registered source config.
+func (s *SourceConfigService) IncrementFailures(entityType string, entityID uint, reason *string) error {
 	if s.db == nil {
 		return fmt.Errorf("database not initialized")
+	}
+
+	normalized, err := normalizeFailureReason(reason)
+	if err != nil {
+		return err
 	}
 
 	result := s.db.Model(&adminm.SourceConfig{}).
 		Where("entity_type = ? AND entity_id = ?", entityType, entityID).
 		Updates(map[string]interface{}{
 			"consecutive_failures": gorm.Expr("consecutive_failures + 1"),
+			"last_failure_reason":  normalized,
 			"updated_at":           time.Now(),
 		})
 
@@ -148,6 +187,93 @@ func (s *SourceConfigService) IncrementFailures(entityType string, entityID uint
 	}
 
 	return nil
+}
+
+// SetRecipe replaces the fetch recipe of a registered source: fetch_kind,
+// fetch_config (nil or JSON null stores NULL) and recipe_checked_at, which is
+// stamped now on every write because writing a recipe is confirming it.
+// Errors wrapping ErrInvalidInput for a malformed kind or config, and errors
+// if the entity has no registered source config.
+func (s *SourceConfigService) SetRecipe(entityType string, entityID uint, kind string, config *json.RawMessage) error {
+	if s.db == nil {
+		return fmt.Errorf("database not initialized")
+	}
+	if err := validateFetchKind(kind); err != nil {
+		return err
+	}
+	stored, err := normalizeFetchConfig(config)
+	if err != nil {
+		return err
+	}
+
+	now := time.Now()
+	result := s.db.Model(&adminm.SourceConfig{}).
+		Where("entity_type = ? AND entity_id = ?", entityType, entityID).
+		Updates(map[string]interface{}{
+			"fetch_kind":        kind,
+			"fetch_config":      stored,
+			"recipe_checked_at": now,
+			"updated_at":        now,
+		})
+
+	if result.Error != nil {
+		return fmt.Errorf("failed to set fetch recipe: %w", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return fmt.Errorf("source config not found for %s %d", entityType, entityID)
+	}
+
+	return nil
+}
+
+func validateFetchKind(kind string) error {
+	if len(kind) > MaxFetchKindLength {
+		return fmt.Errorf("%w: fetch_kind is longer than %d characters", ErrInvalidInput, MaxFetchKindLength)
+	}
+	if !fetchKindPattern.MatchString(kind) {
+		return fmt.Errorf("%w: fetch_kind must be non-empty and use only a-z, 0-9, _ and -", ErrInvalidInput)
+	}
+	return nil
+}
+
+// normalizeFetchConfig returns the config to store, or nil for NULL. Its
+// errors never quote the config, which may hold a value that should not reach
+// logs.
+func normalizeFetchConfig(config *json.RawMessage) (*json.RawMessage, error) {
+	if config == nil {
+		return nil, nil
+	}
+	if len(*config) > MaxFetchConfigBytes {
+		return nil, fmt.Errorf("%w: fetch_config is larger than %d bytes", ErrInvalidInput, MaxFetchConfigBytes)
+	}
+	trimmed := bytes.TrimSpace(*config)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil, nil
+	}
+	var object map[string]json.RawMessage
+	if trimmed[0] != '{' || json.Unmarshal(trimmed, &object) != nil {
+		return nil, fmt.Errorf("%w: fetch_config must be a JSON object", ErrInvalidInput)
+	}
+	stored := json.RawMessage(trimmed)
+	return &stored, nil
+}
+
+// normalizeFailureReason trims the reason and returns nil for a blank one.
+func normalizeFailureReason(reason *string) (*string, error) {
+	if reason == nil {
+		return nil, nil
+	}
+	trimmed := strings.TrimSpace(*reason)
+	if trimmed == "" {
+		return nil, nil
+	}
+	if utf8.RuneCountInString(trimmed) > MaxFailureReasonLength {
+		return nil, fmt.Errorf("%w: reason is longer than %d characters", ErrInvalidInput, MaxFailureReasonLength)
+	}
+	if strings.ContainsRune(trimmed, 0) {
+		return nil, fmt.Errorf("%w: reason must not contain a NUL character", ErrInvalidInput)
+	}
+	return &trimmed, nil
 }
 
 // ListStale returns source configs ordered stalest-first (never-refreshed rows

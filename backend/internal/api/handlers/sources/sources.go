@@ -5,6 +5,7 @@ package sources
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -33,8 +34,14 @@ type SourceConfigInfo struct {
 	LastRefreshedAt     *time.Time `json:"last_refreshed_at"`
 	LastContentHash     *string    `json:"last_content_hash"`
 	ConsecutiveFailures int        `json:"consecutive_failures"`
-	CreatedAt           time.Time  `json:"created_at"`
-	UpdatedAt           time.Time  `json:"updated_at"`
+	// FetchKind, FetchConfig and RecipeCheckedAt are the fetch recipe; all
+	// three are null until a recipe is set.
+	FetchKind         *string          `json:"fetch_kind" doc:"How the source is fetched; known kinds are listed by the ph CLI"`
+	FetchConfig       *json.RawMessage `json:"fetch_config" doc:"JSON object with the settings for fetch_kind"`
+	RecipeCheckedAt   *time.Time       `json:"recipe_checked_at" doc:"When the recipe was last written"`
+	LastFailureReason *string          `json:"last_failure_reason" doc:"Reason given with the most recent failed refresh; cleared by a successful refresh"`
+	CreatedAt         time.Time        `json:"created_at"`
+	UpdatedAt         time.Time        `json:"updated_at"`
 }
 
 func toInfo(c *adminm.SourceConfig) SourceConfigInfo {
@@ -46,6 +53,10 @@ func toInfo(c *adminm.SourceConfig) SourceConfigInfo {
 		LastRefreshedAt:     c.LastRefreshedAt,
 		LastContentHash:     c.LastContentHash,
 		ConsecutiveFailures: c.ConsecutiveFailures,
+		FetchKind:           c.FetchKind,
+		FetchConfig:         c.FetchConfig,
+		RecipeCheckedAt:     c.RecipeCheckedAt,
+		LastFailureReason:   c.LastFailureReason,
 		CreatedAt:           c.CreatedAt,
 		UpdatedAt:           c.UpdatedAt,
 	}
@@ -84,6 +95,33 @@ func (h *SourceHandler) ListStaleHandler(ctx context.Context, req *ListStaleSour
 	return resp, nil
 }
 
+// --- Get one ---
+
+// GetSourceRequest is the Huma request for GET /admin/sources/{entity_type}/{entity_id}.
+type GetSourceRequest struct {
+	EntityType string `path:"entity_type" enum:"venue,label" doc:"Entity kind"`
+	EntityID   uint   `path:"entity_id" doc:"ID of the venue or label"`
+}
+
+// GetSourceResponse is the Huma response for GET /admin/sources/{entity_type}/{entity_id}.
+type GetSourceResponse struct {
+	Body SourceConfigInfo
+}
+
+// GetHandler handles GET /admin/sources/{entity_type}/{entity_id}: one source
+// with its fetch recipe and failure state.
+func (h *SourceHandler) GetHandler(ctx context.Context, req *GetSourceRequest) (*GetSourceResponse, error) {
+	cfg, err := h.svc.GetByEntity(req.EntityType, req.EntityID)
+	if err != nil {
+		logger.FromContext(ctx).Error("source_lookup_failed", "entity_type", req.EntityType, "entity_id", req.EntityID, "error", err.Error())
+		return nil, huma.Error500InternalServerError("Failed to load source config")
+	}
+	if cfg == nil {
+		return nil, huma.Error404NotFound("Source config not registered for this entity")
+	}
+	return &GetSourceResponse{Body: toInfo(cfg)}, nil
+}
+
 // --- Register (upsert) ---
 
 // RegisterSourceRequest is the Huma request for PUT /admin/sources.
@@ -101,6 +139,8 @@ type RegisterSourceResponse struct {
 }
 
 // RegisterHandler handles PUT /admin/sources — register or update a source.
+// It sets only the source URL: the fetch recipe has its own route, so
+// registering again with just a URL keeps any recipe already stored.
 func (h *SourceHandler) RegisterHandler(ctx context.Context, req *RegisterSourceRequest) (*RegisterSourceResponse, error) {
 	out, err := h.svc.CreateOrUpdate(&adminm.SourceConfig{
 		EntityType: req.Body.EntityType,
@@ -111,6 +151,36 @@ func (h *SourceHandler) RegisterHandler(ctx context.Context, req *RegisterSource
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
 	return &RegisterSourceResponse{Body: toInfo(out)}, nil
+}
+
+// --- Set fetch recipe ---
+
+// SetRecipeRequest is the Huma request for PUT /admin/sources/recipe.
+type SetRecipeRequest struct {
+	Body struct {
+		EntityType  string           `json:"entity_type" enum:"venue,label" doc:"Entity kind"`
+		EntityID    uint             `json:"entity_id" doc:"ID of the venue or label"`
+		FetchKind   string           `json:"fetch_kind" doc:"How the source is fetched: 1 to 64 characters of a-z, 0-9, _ and -"`
+		FetchConfig *json.RawMessage `json:"fetch_config,omitempty" required:"false" doc:"JSON object (at most 16 KiB) with the settings for fetch_kind. May hold a value the venue's public page gives every browser; never a private credential. Omitted or null stores none."`
+	}
+}
+
+// SetRecipeResponse is the Huma response for PUT /admin/sources/recipe.
+type SetRecipeResponse struct {
+	Body SourceConfigInfo
+}
+
+// SetRecipeHandler handles PUT /admin/sources/recipe: replace a registered
+// source's whole fetch recipe and stamp recipe_checked_at. The config is never
+// logged.
+func (h *SourceHandler) SetRecipeHandler(ctx context.Context, req *SetRecipeRequest) (*SetRecipeResponse, error) {
+	out, err := h.mutate(ctx, req.Body.EntityType, req.Body.EntityID, func() error {
+		return h.svc.SetRecipe(req.Body.EntityType, req.Body.EntityID, req.Body.FetchKind, req.Body.FetchConfig)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &SetRecipeResponse{Body: toInfo(out)}, nil
 }
 
 // --- Record refresh ---
@@ -145,8 +215,9 @@ func (h *SourceHandler) RefreshHandler(ctx context.Context, req *RefreshSourceRe
 // FailSourceRequest is the Huma request for POST /admin/sources/failure.
 type FailSourceRequest struct {
 	Body struct {
-		EntityType string `json:"entity_type" enum:"venue,label" doc:"Entity kind"`
-		EntityID   uint   `json:"entity_id" doc:"ID of the venue or label"`
+		EntityType string  `json:"entity_type" enum:"venue,label" doc:"Entity kind"`
+		EntityID   uint    `json:"entity_id" doc:"ID of the venue or label"`
+		Reason     *string `json:"reason,omitempty" required:"false" doc:"Why the refresh failed, at most 1000 characters. Stored as last_failure_reason; omitted or blank clears an older reason."`
 	}
 }
 
@@ -158,7 +229,7 @@ type FailSourceResponse struct {
 // FailHandler handles POST /admin/sources/failure — record a failed refresh.
 func (h *SourceHandler) FailHandler(ctx context.Context, req *FailSourceRequest) (*FailSourceResponse, error) {
 	out, err := h.mutate(ctx, req.Body.EntityType, req.Body.EntityID, func() error {
-		return h.svc.IncrementFailures(req.Body.EntityType, req.Body.EntityID)
+		return h.svc.IncrementFailures(req.Body.EntityType, req.Body.EntityID, req.Body.Reason)
 	})
 	if err != nil {
 		return nil, err

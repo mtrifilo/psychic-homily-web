@@ -1,6 +1,9 @@
 package sourceregistry
 
 import (
+	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -129,7 +132,7 @@ func (s *SourceConfigIntegrationTestSuite) TestIsRegistered_RowOfThatTypeAndID()
 func (s *SourceConfigIntegrationTestSuite) TestRecordRefresh_StampsAndResetsFailures() {
 	_, err := s.svc.CreateOrUpdate(&adminm.SourceConfig{EntityType: adminm.SourceEntityLabel, EntityID: 2, SourceURL: ptr("https://x.com")})
 	s.Require().NoError(err)
-	s.Require().NoError(s.svc.IncrementFailures(adminm.SourceEntityLabel, 2))
+	s.Require().NoError(s.svc.IncrementFailures(adminm.SourceEntityLabel, 2, nil))
 
 	err = s.svc.RecordRefresh(adminm.SourceEntityLabel, 2, ptr("deadbeef"))
 	s.NoError(err)
@@ -153,8 +156,8 @@ func (s *SourceConfigIntegrationTestSuite) TestRecordRefresh_ErrorsWhenMissing()
 func (s *SourceConfigIntegrationTestSuite) TestIncrementFailures_Bumps() {
 	_, err := s.svc.CreateOrUpdate(&adminm.SourceConfig{EntityType: adminm.SourceEntityVenue, EntityID: 3})
 	s.Require().NoError(err)
-	s.Require().NoError(s.svc.IncrementFailures(adminm.SourceEntityVenue, 3))
-	s.Require().NoError(s.svc.IncrementFailures(adminm.SourceEntityVenue, 3))
+	s.Require().NoError(s.svc.IncrementFailures(adminm.SourceEntityVenue, 3, nil))
+	s.Require().NoError(s.svc.IncrementFailures(adminm.SourceEntityVenue, 3, nil))
 
 	out, err := s.svc.GetByEntity(adminm.SourceEntityVenue, 3)
 	s.NoError(err)
@@ -163,7 +166,7 @@ func (s *SourceConfigIntegrationTestSuite) TestIncrementFailures_Bumps() {
 }
 
 func (s *SourceConfigIntegrationTestSuite) TestIncrementFailures_ErrorsWhenMissing() {
-	err := s.svc.IncrementFailures(adminm.SourceEntityVenue, 999)
+	err := s.svc.IncrementFailures(adminm.SourceEntityVenue, 999, nil)
 	s.Error(err)
 }
 
@@ -210,11 +213,175 @@ func (s *SourceConfigIntegrationTestSuite) TestListStale_ExcludesCircuitBroken()
 	_, err := s.svc.CreateOrUpdate(&adminm.SourceConfig{EntityType: adminm.SourceEntityLabel, EntityID: 2})
 	s.Require().NoError(err)
 	for i := 0; i < 5; i++ {
-		s.Require().NoError(s.svc.IncrementFailures(adminm.SourceEntityLabel, 2))
+		s.Require().NoError(s.svc.IncrementFailures(adminm.SourceEntityLabel, 2, nil))
 	}
 
 	out, err := s.svc.ListStale(0, 5)
 	s.NoError(err)
 	s.Require().Len(out, 1)
 	s.Equal(uint(1), out[0].EntityID)
+}
+
+// --- Fetch recipe ---
+
+func raw(s string) *json.RawMessage {
+	m := json.RawMessage(s)
+	return &m
+}
+
+func (s *SourceConfigIntegrationTestSuite) register(entityType string, id uint, url string) {
+	_, err := s.svc.CreateOrUpdate(&adminm.SourceConfig{EntityType: entityType, EntityID: id, SourceURL: ptr(url)})
+	s.Require().NoError(err)
+}
+
+func (s *SourceConfigIntegrationTestSuite) TestSetRecipe_StoredAndReadBack() {
+	s.register(adminm.SourceEntityVenue, 10, "https://venue.example.com/calendar")
+	before := time.Now().Add(-time.Second)
+
+	s.Require().NoError(s.svc.SetRecipe(adminm.SourceEntityVenue, 10, "test_kind_a", raw(`{"path": "/api/events", "rooms": {"main": 10}}`)))
+
+	out, err := s.svc.GetByEntity(adminm.SourceEntityVenue, 10)
+	s.Require().NoError(err)
+	s.Require().NotNil(out)
+	s.Require().NotNil(out.FetchKind)
+	s.Equal("test_kind_a", *out.FetchKind)
+	s.Require().NotNil(out.FetchConfig)
+	s.JSONEq(`{"path": "/api/events", "rooms": {"main": 10}}`, string(*out.FetchConfig))
+	s.Require().NotNil(out.RecipeCheckedAt)
+	s.True(out.RecipeCheckedAt.After(before))
+
+	listed, err := s.svc.ListStale(0, 0)
+	s.Require().NoError(err)
+	s.Require().Len(listed, 1)
+	s.Require().NotNil(listed[0].FetchKind)
+	s.Equal("test_kind_a", *listed[0].FetchKind)
+}
+
+// A recipe write replaces the whole recipe: no config stores NULL.
+func (s *SourceConfigIntegrationTestSuite) TestSetRecipe_ReplacesWholeRecipe() {
+	s.register(adminm.SourceEntityVenue, 11, "https://venue.example.com")
+	s.Require().NoError(s.svc.SetRecipe(adminm.SourceEntityVenue, 11, "test_kind_a", raw(`{"a": 1}`)))
+	s.Require().NoError(s.svc.SetRecipe(adminm.SourceEntityVenue, 11, "test_kind_b", nil))
+
+	out, err := s.svc.GetByEntity(adminm.SourceEntityVenue, 11)
+	s.Require().NoError(err)
+	s.Require().NotNil(out)
+	s.Equal("test_kind_b", *out.FetchKind)
+	s.Nil(out.FetchConfig)
+
+	s.Require().NoError(s.svc.SetRecipe(adminm.SourceEntityVenue, 11, "test_kind_b", raw(`null`)))
+	out, err = s.svc.GetByEntity(adminm.SourceEntityVenue, 11)
+	s.Require().NoError(err)
+	s.Nil(out.FetchConfig)
+}
+
+func (s *SourceConfigIntegrationTestSuite) TestCreateOrUpdate_ReRegisterKeepsRecipeAndFailureState() {
+	s.register(adminm.SourceEntityVenue, 12, "https://venue.example.com")
+	s.Require().NoError(s.svc.SetRecipe(adminm.SourceEntityVenue, 12, "test_kind_a", raw(`{"a": 1}`)))
+	s.Require().NoError(s.svc.IncrementFailures(adminm.SourceEntityVenue, 12, ptr("timeout")))
+
+	s.register(adminm.SourceEntityVenue, 12, "https://venue.example.com")
+
+	out, err := s.svc.GetByEntity(adminm.SourceEntityVenue, 12)
+	s.Require().NoError(err)
+	s.Require().NotNil(out)
+	s.Require().NotNil(out.FetchKind)
+	s.Equal("test_kind_a", *out.FetchKind)
+	s.Require().NotNil(out.FetchConfig)
+	s.JSONEq(`{"a": 1}`, string(*out.FetchConfig))
+	s.NotNil(out.RecipeCheckedAt)
+	s.Equal(1, out.ConsecutiveFailures)
+	s.Require().NotNil(out.LastFailureReason)
+	s.Equal("timeout", *out.LastFailureReason)
+}
+
+func (s *SourceConfigIntegrationTestSuite) TestSetRecipe_RejectsBadKind() {
+	s.register(adminm.SourceEntityVenue, 13, "https://venue.example.com")
+	for _, kind := range []string{"", "Ticketmaster", "has space", "dots.not.ok", strings.Repeat("a", MaxFetchKindLength+1)} {
+		err := s.svc.SetRecipe(adminm.SourceEntityVenue, 13, kind, nil)
+		s.Require().Error(err, "kind %q", kind)
+		s.True(errors.Is(err, ErrInvalidInput), "kind %q", kind)
+	}
+	s.NoError(s.svc.SetRecipe(adminm.SourceEntityVenue, 13, strings.Repeat("a", MaxFetchKindLength), nil))
+}
+
+func (s *SourceConfigIntegrationTestSuite) TestSetRecipe_RejectsConfigThatIsNotAnObject() {
+	s.register(adminm.SourceEntityVenue, 14, "https://venue.example.com")
+	for _, cfg := range []string{`[1, 2]`, `"text"`, `42`, `true`, `{"unclosed": `} {
+		err := s.svc.SetRecipe(adminm.SourceEntityVenue, 14, "test_kind_a", raw(cfg))
+		s.Require().Error(err, "config %s", cfg)
+		s.True(errors.Is(err, ErrInvalidInput), "config %s", cfg)
+	}
+
+	out, err := s.svc.GetByEntity(adminm.SourceEntityVenue, 14)
+	s.Require().NoError(err)
+	s.Nil(out.FetchKind, "a rejected recipe writes nothing")
+}
+
+func (s *SourceConfigIntegrationTestSuite) TestSetRecipe_BoundsConfigSize() {
+	s.register(adminm.SourceEntityVenue, 15, "https://venue.example.com")
+	// {"k":"<pad>"} is 8 bytes of framing plus the padding.
+	atBound := `{"k":"` + strings.Repeat("x", MaxFetchConfigBytes-8) + `"}`
+	s.Require().Len(atBound, MaxFetchConfigBytes)
+	s.NoError(s.svc.SetRecipe(adminm.SourceEntityVenue, 15, "test_kind_a", raw(atBound)))
+
+	overBound := `{"k":"` + strings.Repeat("x", MaxFetchConfigBytes-7) + `"}`
+	err := s.svc.SetRecipe(adminm.SourceEntityVenue, 15, "test_kind_a", raw(overBound))
+	s.Require().Error(err)
+	s.True(errors.Is(err, ErrInvalidInput))
+	s.NotContains(err.Error(), "xxxx", "errors never quote the config")
+}
+
+func (s *SourceConfigIntegrationTestSuite) TestSetRecipe_ErrorsWhenMissing() {
+	err := s.svc.SetRecipe(adminm.SourceEntityVenue, 999, "test_kind_b", nil)
+	s.Require().Error(err)
+	s.False(errors.Is(err, ErrInvalidInput))
+}
+
+// --- Failure reason ---
+
+func (s *SourceConfigIntegrationTestSuite) TestIncrementFailures_StoresLatestReason() {
+	s.register(adminm.SourceEntityVenue, 20, "https://venue.example.com")
+
+	s.Require().NoError(s.svc.IncrementFailures(adminm.SourceEntityVenue, 20, ptr("  HTTP 403 from the calendar  ")))
+	out, err := s.svc.GetByEntity(adminm.SourceEntityVenue, 20)
+	s.Require().NoError(err)
+	s.Equal(1, out.ConsecutiveFailures)
+	s.Require().NotNil(out.LastFailureReason)
+	s.Equal("HTTP 403 from the calendar", *out.LastFailureReason)
+
+	// A later failure without a reason clears the older one.
+	s.Require().NoError(s.svc.IncrementFailures(adminm.SourceEntityVenue, 20, ptr("   ")))
+	out, err = s.svc.GetByEntity(adminm.SourceEntityVenue, 20)
+	s.Require().NoError(err)
+	s.Equal(2, out.ConsecutiveFailures)
+	s.Nil(out.LastFailureReason)
+}
+
+func (s *SourceConfigIntegrationTestSuite) TestIncrementFailures_RejectsOverlongReason() {
+	s.register(adminm.SourceEntityVenue, 21, "https://venue.example.com")
+	s.NoError(s.svc.IncrementFailures(adminm.SourceEntityVenue, 21, ptr(strings.Repeat("é", MaxFailureReasonLength))))
+
+	err := s.svc.IncrementFailures(adminm.SourceEntityVenue, 21, ptr(strings.Repeat("é", MaxFailureReasonLength+1)))
+	s.Require().Error(err)
+	s.True(errors.Is(err, ErrInvalidInput))
+
+	out, err := s.svc.GetByEntity(adminm.SourceEntityVenue, 21)
+	s.Require().NoError(err)
+	s.Equal(1, out.ConsecutiveFailures, "a rejected failure is not counted")
+}
+
+func (s *SourceConfigIntegrationTestSuite) TestRecordRefresh_ClearsFailureCountAndReason() {
+	s.register(adminm.SourceEntityLabel, 22, "https://label.example.com")
+	s.Require().NoError(s.svc.SetRecipe(adminm.SourceEntityLabel, 22, "test_kind_b", nil))
+	s.Require().NoError(s.svc.IncrementFailures(adminm.SourceEntityLabel, 22, ptr("page moved")))
+
+	s.Require().NoError(s.svc.RecordRefresh(adminm.SourceEntityLabel, 22, nil))
+
+	out, err := s.svc.GetByEntity(adminm.SourceEntityLabel, 22)
+	s.Require().NoError(err)
+	s.Equal(0, out.ConsecutiveFailures)
+	s.Nil(out.LastFailureReason)
+	s.Require().NotNil(out.FetchKind, "a refresh keeps the recipe")
+	s.Equal("test_kind_b", *out.FetchKind)
 }
