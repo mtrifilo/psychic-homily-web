@@ -102,7 +102,7 @@ COPY layout/fa2-layout.mjs ./
 # watches these FROM lines, so a republished tag (an Alpine patch) or a new Node
 # patch arrives as a PR instead of never arriving. Three checks stand behind it,
 # all runnable locally, all described in their own headers:
-#   scripts/check_node_base_pin.sh       shape of the pin (Backend Tests, required)
+#   scripts/check_node_base_pin.sh       shape of the pin (Migration Lint, blocking)
 #   scripts/check_node_base_manifest.sh  digest is a multi-arch manifest list
 #   .github/workflows/backend-image.yml  the image still builds, before Railway
 #

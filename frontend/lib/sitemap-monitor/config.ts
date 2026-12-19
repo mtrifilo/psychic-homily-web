@@ -57,6 +57,12 @@ export interface MonitorConfig {
   discordWebhookUrl: string
   /** Sent as `x-vercel-protection-bypass`, for checking an SSO-gated preview. */
   vercelBypassToken: string
+  /**
+   * The monitor's own key, sent as `FIREWALL_KEY_HEADER` (fetch.ts) to the
+   * target origin only, so a firewall Bypass rule matching it lets the monitor
+   * past the bot check. Empty means not set, and then no header is sent.
+   */
+  firewallKey: string
   /** Pause before the single retry of a transport failure or 5xx. */
   retryDelayMs: number
   /** Post to Discord even when the check passes. Used to prove the webhook works. */
@@ -64,6 +70,15 @@ export interface MonitorConfig {
 }
 
 export type Env = Record<string, string | undefined>
+
+/**
+ * Environment variable holding `firewallKey`. The workflow's env key and the
+ * Actions secret it reads carry this same name.
+ */
+export const FIREWALL_KEY_ENV = 'SITEMAP_MONITOR_FIREWALL_KEY'
+
+/** Visible ASCII, no whitespace: printable characters that fetch sends unchanged. */
+const HEADER_SAFE = /^[\x21-\x7e]+$/
 
 function readString(env: Env, key: string, fallback: string): string {
   const raw = env[key]
@@ -100,6 +115,23 @@ function readBoolean(env: Env, key: string, fallback: boolean): boolean {
   throw new Error(`${key} must be true or false, got ${JSON.stringify(raw)}`)
 }
 
+/**
+ * A secret sent as a request header. Empty means not set.
+ *
+ * Restricted to visible ASCII so the value a firewall rule matches is
+ * unambiguous, and because fetch rejects some other characters (a newline,
+ * NUL, anything above U+00FF) with an error that quotes the value, and
+ * per-request failure text reaches the Actions log and the Discord alert. This
+ * error, which reaches them too, names the setting and never the value.
+ */
+function readHeaderSecret(env: Env, key: string): string {
+  const value = readString(env, key, '')
+  if (value !== '' && !HEADER_SAFE.test(value)) {
+    throw new Error(`${key} must be visible ASCII with no spaces (value not shown)`)
+  }
+  return value
+}
+
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 
 /**
@@ -111,8 +143,9 @@ const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
  * shard URLs from `origin` alone, so the two halves would disagree about what
  * they were checking.
  *
- * Requires https off-localhost because the Vercel bypass token rides on these
- * requests as a header, and plaintext would expose it to anything on the path.
+ * Requires https off-localhost because the Vercel bypass token and the
+ * firewall key ride on these requests as headers, and plaintext would expose
+ * them to anything on the path.
  */
 function normalizeOrigin(value: string, key: string): string {
   let url: URL
@@ -193,6 +226,7 @@ export function resolveConfig(env: Env): MonitorConfig {
     }),
     discordWebhookUrl: readString(env, 'DISCORD_WEBHOOK_URL', ''),
     vercelBypassToken: readString(env, 'VERCEL_PROTECTION_BYPASS', ''),
+    firewallKey: readHeaderSecret(env, FIREWALL_KEY_ENV),
     notifyOnSuccess: readBoolean(env, 'SITEMAP_MONITOR_NOTIFY_ON_SUCCESS', false),
   }
 }

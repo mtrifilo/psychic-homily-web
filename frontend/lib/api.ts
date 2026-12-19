@@ -100,6 +100,9 @@ export const API_ENDPOINTS = {
     // PSY-386 / PSY-2104: signed-in home section order + visibility. PUT takes
     // the whole document; DELETE restores the shipped default.
     HOME_LAYOUT: `${API_BASE_URL}/auth/preferences/home-layout`,
+    // The signed-in home nameplate's motion and pause-button switches. PATCH
+    // takes either or both fields.
+    NAMEPLATE_PREFERENCES: `${API_BASE_URL}/auth/preferences/nameplate`,
     // The viewer's bottom bar tabs and top bar links. PUT takes the whole
     // document; DELETE restores both bars' defaults.
     NAV_SHORTCUTS: `${API_BASE_URL}/auth/preferences/nav-shortcuts`,
