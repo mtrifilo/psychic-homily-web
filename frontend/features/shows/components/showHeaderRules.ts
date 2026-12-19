@@ -154,9 +154,9 @@ export function venueAddressParts(
   }
   const city = venue.city?.trim()
   if (city && addressEndsWith(address, city)) {
-    // The state goes after the city only when nothing follows the city: a
-    // ZIP already closes the line, and `Phoenix 85003, AZ` is the wrong
-    // postal order, so that address is printed as stored.
+    // The state goes after the city only when no ZIP follows the city: a ZIP
+    // closes the postal line, and `Phoenix 85003, AZ` is the wrong order, so
+    // that address is printed as stored (the state is then not named).
     const endsWithZip = withoutZip(foldPlace(address)) !== foldPlace(address)
     return { address, cityState: endsWithZip ? null : venue.state?.trim() || null }
   }
