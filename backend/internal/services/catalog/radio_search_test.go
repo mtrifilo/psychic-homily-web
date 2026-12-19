@@ -30,6 +30,10 @@ func TestNormalizeRadioSearchQuery(t *testing.T) {
 		{"ke", "ke", true},
 		{"  ken  ", "ken", true},
 		{"日本", "日本", true},
+		{"\x00\x00", "\x00\x00", false}, // NUL: Postgres rejects it as text
+		{"ke\x00n", "ke\x00n", false},   // NUL inside an otherwise searchable term
+		{"\xff\xfe", "\xff\xfe", false}, // invalid UTF-8
+		{"ken\xff", "ken\xff", false},   // invalid UTF-8 after valid letters
 	}
 	for _, c := range cases {
 		term, ok := normalizeRadioSearchQuery(c.in)
@@ -64,11 +68,12 @@ func TestRadioSearchMatchRankSQL_BindsThreeValues(t *testing.T) {
 	}
 }
 
-// A short query answers before the database is consulted, so a nil db is not
-// an error for it; a searchable query on a nil db is.
+// A short query, or one Postgres would reject as text, answers before the
+// database is consulted, so a nil db is not an error for it; a searchable
+// query on a nil db is.
 func TestSearchRadio_ShortQueryNeedsNoDatabase(t *testing.T) {
 	svc := &RadioService{db: nil}
-	for _, q := range []string{"", "k", "   ", "日"} {
+	for _, q := range []string{"", "k", "   ", "日", "\x00\x00", "\xff\xfe"} {
 		resp, err := svc.SearchRadio(q, 5)
 		if err != nil {
 			t.Fatalf("SearchRadio(%q): unexpected error %v", q, err)
@@ -410,9 +415,9 @@ func (suite *RadioServiceIntegrationTestSuite) TestSearchRadio_ShortQueriesRetur
 	suite.seedSearchShow(st.ID, "K", nil, catalogm.RadioLifecycleActive)
 	suite.seedSearchShow(st.ID, "日", nil, catalogm.RadioLifecycleActive)
 
-	for _, q := range []string{"", "k", "   ", " k ", "日"} {
+	for _, q := range []string{"", "k", "   ", " k ", "日", "\x00\x00", "K\x00", "\xff\xfe"} {
 		resp, err := suite.radioService.SearchRadio(q, 5)
-		suite.Require().NoError(err)
+		suite.Require().NoError(err, "q=%q", q)
 		suite.NotNil(resp.Stations)
 		suite.NotNil(resp.Shows)
 		suite.Empty(resp.Stations, "q=%q", q)

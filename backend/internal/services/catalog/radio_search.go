@@ -8,6 +8,7 @@ import (
 
 	"gorm.io/gorm/clause"
 
+	authm "psychic-homily-backend/internal/models/auth"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/shared"
@@ -67,10 +68,15 @@ func (t radioSearchTerms) matchRankArgs() []interface{} {
 	return []interface{}{t.term, t.prefix, t.substring}
 }
 
-// normalizeRadioSearchQuery trims the query and reports whether it is long
-// enough to search.
+// normalizeRadioSearchQuery trims the query and reports whether it can search:
+// long enough, and text Postgres accepts. A NUL byte or invalid UTF-8 would
+// fail the query with an encoding error, and no name can hold one, so such a
+// query is answered like a short one.
 func normalizeRadioSearchQuery(query string) (string, bool) {
 	term := strings.TrimSpace(query)
+	if authm.PostgresRejectsText(term) {
+		return term, false
+	}
 	return term, utf8.RuneCountInString(term) >= RadioSearchMinQueryRunes
 }
 
