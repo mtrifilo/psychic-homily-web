@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -24,9 +25,9 @@ const (
 	// interval is the time between reads.
 	interval = 5 * time.Minute
 
-	// runTimeout bounds one cycle's reads and writes: at most
-	// maxRequestsPerCycle requests of requestTimeout each would exceed it, and
-	// a cycle cut off by it is a failed read.
+	// runTimeout bounds one cycle's reads and writes. The sum of the page caps
+	// below, at requestTimeout each, would exceed it; a cycle cut off by it is
+	// a failed read.
 	runTimeout = 3 * time.Minute
 
 	// runLease is how long a cycle's claim on the loop stays valid; it
@@ -43,13 +44,19 @@ const (
 )
 
 // Page caps: the most pages each read takes in one cycle. A cycle makes at
-// most maxRequestsPerCycle requests and usually three.
+// most their sum in requests, and usually three.
 const (
-	countPages          = 2
-	freshPages          = 3
-	regressedPages      = 3
-	activePages         = 2
-	maxRequestsPerCycle = countPages + freshPages + regressedPages + activePages
+	countPages     = 2
+	freshPages     = 3
+	regressedPages = 3
+	activePages    = 2
+)
+
+// The Status field of the "could not be read" notice when the read got no
+// HTTP status to show.
+const (
+	unreadableStatusNoAnswer   = "no answer"
+	unreadableStatusUnreadable = "unreadable answer"
 )
 
 // noticeSender sends the watch's notices. notification.DiscordService
@@ -82,9 +89,9 @@ type Watcher struct {
 	stopCh chan struct{}
 	wg     sync.WaitGroup
 
-	// mu guards retryAt, the earliest time the next read may start after a
-	// 429.
-	mu      sync.Mutex
+	// retryAt is the earliest time the next read may start after a 429. Only
+	// the loop's goroutine reads or writes it: RunScheduledLoop runs one
+	// cycle at a time.
 	retryAt time.Time
 }
 
@@ -211,7 +218,7 @@ func (w *Watcher) runCycle(ctx context.Context) {
 // "could not be read" notice when it starts a run of failures.
 func (w *Watcher) run(ctx context.Context) (cycleStats, error) {
 	var stats cycleStats
-	if wait := w.retryWaitLeft(); wait > 0 {
+	if wait := w.retryAt.Sub(w.clock.Now()); wait > 0 {
 		if wait > interval {
 			stats.skipped = true
 			return stats, nil
@@ -229,6 +236,7 @@ func (w *Watcher) run(ctx context.Context) (cycleStats, error) {
 	s := &session{c: w.client}
 	snap, err := read(runCtx, s)
 	stats.requests = s.requests
+	stats.invalidRows = snap.invalidRows
 	if err != nil {
 		if ctx.Err() != nil {
 			// Shutdown, not a failed read.
@@ -249,27 +257,13 @@ func (w *Watcher) run(ctx context.Context) (cycleStats, error) {
 	return stats, err
 }
 
-// retryWaitLeft is how long until a 429's retry time, zero when it has
-// passed.
-func (w *Watcher) retryWaitLeft() time.Duration {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.retryAt.Sub(w.clock.Now())
-}
-
 // readFailed records a failed read: it keeps a 429's retry time and claims
 // the "could not be read" notice, sending it when this read starts a run of
 // failures. It reports whether it sent the notice.
 func (w *Watcher) readFailed(ctx context.Context, err error) bool {
-	status := noticeStatusNoAnswer
 	var re *readError
-	if errors.As(err, &re) {
-		status = re.noticeStatus()
-		if re.retryAfter > 0 {
-			w.mu.Lock()
-			w.retryAt = w.clock.Now().Add(re.retryAfter)
-			w.mu.Unlock()
-		}
+	if errors.As(err, &re) && re.retryAfter > 0 {
+		w.retryAt = w.clock.Now().Add(re.retryAfter)
 	}
 	bctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), bookkeepingTimeout)
 	defer cancel()
@@ -280,37 +274,59 @@ func (w *Watcher) readFailed(ctx context.Context, err error) bool {
 		return false
 	}
 	if claimed {
-		w.notices.NotifySentryUnreadable(status, dbTime(now))
+		w.notices.NotifySentryUnreadable(unreadableStatus(err), dbTime(now))
 	}
 	return claimed
 }
 
-// snapshot is one cycle's read of Sentry.
+// unreadableStatus is the Status field of the "could not be read" notice: the
+// HTTP status as digits, or one of the two fixed values when there was none.
+func unreadableStatus(err error) string {
+	var re *readError
+	switch {
+	case !errors.As(err, &re):
+		return unreadableStatusNoAnswer
+	case re.status != 0:
+		return strconv.Itoa(re.status)
+	case re.answered:
+		return unreadableStatusUnreadable
+	default:
+		return unreadableStatusNoAnswer
+	}
+}
+
+// snapshot is one cycle's read of Sentry, its issue rows validated.
 type snapshot struct {
 	// counts is each issue's trailing-hour event count by short ID.
 	counts    map[string]int
-	fresh     []issue
-	regressed []issue
+	fresh     []problem
+	regressed []problem
 	// regressedComplete is true when regressed is the whole list.
 	regressedComplete bool
-	active            []issue
+	active            []problem
+	// invalidRows counts the rows in scope that failed validation.
+	invalidRows int
 }
 
 // read makes the cycle's requests: the counts, the fresh and regressed
 // issues, and the issues active in the last hour only when a spiking issue is
 // in neither list. Any failed request fails the read.
 func read(ctx context.Context, s *session) (snapshot, error) {
-	var snap snapshot
+	snap := snapshot{}
 	var err error
 	if snap.counts, err = s.counts(ctx, countPages); err != nil {
 		return snap, err
 	}
-	if snap.fresh, _, err = s.issues(ctx, freshQuery, "24h", "new", freshPages, nil); err != nil {
+	rows, _, err := s.issues(ctx, freshQuery, "24h", "new", freshPages, nil)
+	if err != nil {
 		return snap, err
 	}
-	if snap.regressed, snap.regressedComplete, err = s.issues(ctx, regressedQuery, "14d", "date", regressedPages, nil); err != nil {
+	snap.fresh = snap.validate(rows)
+	rows, snap.regressedComplete, err = s.issues(ctx, regressedQuery, "14d", "date", regressedPages, nil)
+	if err != nil {
 		return snap, err
 	}
+	snap.regressed = snap.validate(rows)
 
 	missing := map[string]bool{}
 	for shortID, n := range snap.counts {
@@ -318,10 +334,8 @@ func read(ctx context.Context, s *session) (snapshot, error) {
 			missing[shortID] = true
 		}
 	}
-	for _, list := range [][]issue{snap.fresh, snap.regressed} {
-		for _, row := range list {
-			delete(missing, row.ShortID)
-		}
+	for _, p := range slices.Concat(snap.fresh, snap.regressed) {
+		delete(missing, p.shortID)
 	}
 	if len(missing) == 0 {
 		return snap, nil
@@ -335,8 +349,12 @@ func read(ctx context.Context, s *session) (snapshot, error) {
 		}
 		return left <= 0
 	}
-	snap.active, _, err = s.issues(ctx, activeQuery, "1h", "date", activePages, foundAll)
-	return snap, err
+	rows, _, err = s.issues(ctx, activeQuery, "1h", "date", activePages, foundAll)
+	if err != nil {
+		return snap, err
+	}
+	snap.active = snap.validate(rows)
+	return snap, nil
 }
 
 // The shapes an issue row's identifiers must have before any of them reaches
@@ -360,27 +378,33 @@ type problem struct {
 	permalink string
 }
 
-// validate returns row as a problem when it is an unresolved issue at a
-// level that counts and every identifier has its expected shape.
-func validate(row issue) (problem, bool) {
-	id, err := strconv.ParseInt(row.ID, 10, 64)
-	if err != nil || id <= 0 || row.Status != "unresolved" || !problemLevels[row.Level] ||
-		!shortIDPattern.MatchString(row.ShortID) || !slugPattern.MatchString(row.Project.Slug) {
-		return problem{}, false
+// validate returns the rows that are unresolved issues at a level that
+// counts with every identifier in its expected shape, and counts the rows in
+// that scope it refused.
+func (snap *snapshot) validate(rows []issue) []problem {
+	out := make([]problem, 0, len(rows))
+	for _, row := range rows {
+		if row.Status != "unresolved" || !problemLevels[row.Level] {
+			continue
+		}
+		id, idErr := strconv.ParseInt(row.ID, 10, 64)
+		firstSeen, timeErr := time.Parse(time.RFC3339Nano, row.FirstSeen)
+		if idErr != nil || id <= 0 || timeErr != nil ||
+			!shortIDPattern.MatchString(row.ShortID) || !slugPattern.MatchString(row.Project.Slug) {
+			snap.invalidRows++
+			continue
+		}
+		out = append(out, problem{
+			id:        id,
+			shortID:   row.ShortID,
+			project:   row.Project.Slug,
+			level:     row.Level,
+			substatus: row.Substatus,
+			firstSeen: firstSeen,
+			permalink: row.Permalink,
+		})
 	}
-	firstSeen, err := time.Parse(time.RFC3339Nano, row.FirstSeen)
-	if err != nil {
-		return problem{}, false
-	}
-	return problem{
-		id:        id,
-		shortID:   row.ShortID,
-		project:   row.Project.Slug,
-		level:     row.Level,
-		substatus: row.Substatus,
-		firstSeen: firstSeen,
-		permalink: row.Permalink,
-	}, true
+	return out
 }
 
 // announce claims and sends what one successful read calls for, in order:
@@ -393,50 +417,47 @@ func (w *Watcher) announce(ctx context.Context, snap snapshot, readStart time.Ti
 	}
 	stats.firstRead = !baseline
 	now := w.clock.Now()
-	valid := func(rows []issue) []problem {
-		out := make([]problem, 0, len(rows))
-		for _, row := range rows {
-			if p, ok := validate(row); ok {
-				out = append(out, p)
-			} else if problemLevels[row.Level] && row.Status == "unresolved" {
-				stats.invalidRows++
-			}
-		}
-		return out
+	if err := w.announceNew(ctx, snap, now, stats); err != nil {
+		return err
 	}
-	send := func(kind notification.SentryProblemKind, p problem) {
-		w.notices.NotifySentryProblem(notification.SentryProblem{
-			Kind:           kind,
-			ProjectSlug:    p.project,
-			ShortID:        p.shortID,
-			Level:          p.level,
-			EventsLastHour: snap.counts[p.shortID],
-			Permalink:      p.permalink,
-		})
+	if err := w.announceBack(ctx, snap, baseline, now, readStart, stats); err != nil {
+		return err
 	}
+	if err := w.announceSpikes(ctx, snap, now, stats); err != nil {
+		return err
+	}
+	if !baseline {
+		return w.store.recordBaseline(ctx, now)
+	}
+	return nil
+}
 
-	fresh := valid(snap.fresh)
-	for _, p := range fresh {
-		if now.Sub(p.firstSeen) > newWindow {
-			if err := w.store.recordWithoutNotice(ctx, p.id, now); err != nil {
-				return err
-			}
-			stats.recorded++
-			continue
-		}
-		claimed, err := w.store.claimNew(ctx, p.id, now)
+// announceNew sends a "new" notice for each fresh issue first seen within
+// newWindow that no reader has recorded, and records older ones without one.
+func (w *Watcher) announceNew(ctx context.Context, snap snapshot, now time.Time, stats *cycleStats) error {
+	for _, p := range snap.fresh {
+		announce := now.Sub(p.firstSeen) <= newWindow
+		claimed, err := w.store.recordIssue(ctx, p.id, now, announce)
 		if err != nil {
 			return err
 		}
-		if claimed {
-			send(notification.SentryProblemNew, p)
+		switch {
+		case !announce:
+			stats.recorded++
+		case claimed:
+			w.send(notification.SentryProblemNew, p, snap)
 			stats.newNotices++
 		}
 	}
+	return nil
+}
 
-	regressed := valid(snap.regressed)
-	stillRegressed := make([]int64, 0, len(regressed))
-	for _, p := range regressed {
+// announceBack sends a "back" notice for each regressed issue not already
+// marked regressed, or only marks it when there is no baseline yet, then
+// clears the marks of issues a complete list no longer holds.
+func (w *Watcher) announceBack(ctx context.Context, snap snapshot, baseline bool, now, readStart time.Time, stats *cycleStats) error {
+	stillRegressed := make([]int64, 0, len(snap.regressed))
+	for _, p := range snap.regressed {
 		if p.substatus != "regressed" {
 			continue
 		}
@@ -453,18 +474,24 @@ func (w *Watcher) announce(ctx context.Context, snap snapshot, readStart time.Ti
 			return err
 		}
 		if claimed {
-			send(notification.SentryProblemBack, p)
+			w.send(notification.SentryProblemBack, p, snap)
 			stats.backNotices++
 		}
 	}
-	if snap.regressedComplete {
-		if stats.cleared, err = w.store.clearRegressed(ctx, stillRegressed, readStart); err != nil {
-			return err
-		}
+	if !snap.regressedComplete {
+		return nil
 	}
+	var err error
+	stats.cleared, err = w.store.clearRegressed(ctx, stillRegressed, readStart)
+	return err
+}
 
+// announceSpikes sends a "spiking" notice for each issue read this cycle with
+// more than spikeThreshold events in the trailing hour, when the store allows
+// one.
+func (w *Watcher) announceSpikes(ctx context.Context, snap snapshot, now time.Time, stats *cycleStats) error {
 	seen := map[int64]bool{}
-	for _, p := range append(append(fresh, regressed...), valid(snap.active)...) {
+	for _, p := range slices.Concat(snap.fresh, snap.regressed, snap.active) {
 		if seen[p.id] || snap.counts[p.shortID] <= spikeThreshold {
 			continue
 		}
@@ -474,13 +501,22 @@ func (w *Watcher) announce(ctx context.Context, snap snapshot, readStart time.Ti
 			return err
 		}
 		if claimed {
-			send(notification.SentryProblemSpiking, p)
+			w.send(notification.SentryProblemSpiking, p, snap)
 			stats.spikes++
 		}
 	}
-
-	if !baseline {
-		return w.store.recordBaseline(ctx, now)
-	}
 	return nil
+}
+
+// send sends one problem notice, built from the problem's identifiers and its
+// trailing-hour count.
+func (w *Watcher) send(kind notification.SentryProblemKind, p problem, snap snapshot) {
+	w.notices.NotifySentryProblem(notification.SentryProblem{
+		Kind:           kind,
+		ProjectSlug:    p.project,
+		ShortID:        p.shortID,
+		Level:          p.level,
+		EventsLastHour: snap.counts[p.shortID],
+		Permalink:      p.permalink,
+	})
 }

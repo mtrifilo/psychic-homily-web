@@ -16,6 +16,8 @@ SET LOCAL lock_timeout = '5s';
 CREATE TABLE sentry_issue_notices (
     -- Sentry's issue id.
     issue_id BIGINT PRIMARY KEY,
+    -- When a reader first wrote the row. No rule reads it; it is there for
+    -- someone reading the table.
     recorded_at TIMESTAMPTZ NOT NULL,
     -- When the "new" notice was claimed. NULL for an issue recorded without
     -- one (first seen before the watch could announce it).

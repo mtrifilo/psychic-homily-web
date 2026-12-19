@@ -52,20 +52,18 @@ func (s store) recordBaseline(ctx context.Context, at time.Time) error {
 	return err
 }
 
-// claimNew claims an issue's one "new" notice: true only for the caller that
-// first records the issue.
-func (s store) claimNew(ctx context.Context, issueID int64, at time.Time) (bool, error) {
+// recordIssue records an issue the first time any reader sees it, and
+// returns true only for that reader. With announce set, the row records that
+// reader's claim on the issue's one "new" notice.
+func (s store) recordIssue(ctx context.Context, issueID int64, at time.Time, announce bool) (bool, error) {
 	at = dbTime(at)
+	var newNoticeAt *time.Time
+	if announce {
+		newNoticeAt = &at
+	}
 	n, err := s.exec(ctx, `INSERT INTO sentry_issue_notices (issue_id, recorded_at, new_notice_at)
-		VALUES (?, ?, ?) ON CONFLICT (issue_id) DO NOTHING`, issueID, at, at)
+		VALUES (?, ?, ?) ON CONFLICT (issue_id) DO NOTHING`, issueID, at, newNoticeAt)
 	return n == 1, err
-}
-
-// recordWithoutNotice records an issue no notice will announce as new.
-func (s store) recordWithoutNotice(ctx context.Context, issueID int64, at time.Time) error {
-	_, err := s.exec(ctx, `INSERT INTO sentry_issue_notices (issue_id, recorded_at)
-		VALUES (?, ?) ON CONFLICT (issue_id) DO NOTHING`, issueID, dbTime(at))
-	return err
 }
 
 // claimBack claims the "back" notice of an issue's current regression: true

@@ -105,25 +105,6 @@ func (e *readError) Error() string {
 	return e.reason
 }
 
-// The Status field's values when a read got no HTTP status to show.
-const (
-	noticeStatusNoAnswer   = "no answer"
-	noticeStatusUnreadable = "unreadable answer"
-)
-
-// noticeStatus is the value of the "could not be read" notice's Status
-// field: the HTTP status as digits, or one of the two fixed values above.
-func (e *readError) noticeStatus() string {
-	switch {
-	case e.status != 0:
-		return strconv.Itoa(e.status)
-	case e.answered:
-		return noticeStatusUnreadable
-	default:
-		return noticeStatusNoAnswer
-	}
-}
-
 // client reads Sentry's API with one token, from one base URL.
 type client struct {
 	http  *http.Client
@@ -279,26 +260,26 @@ func (s *session) get(ctx context.Context, path string, q url.Values, out any) (
 // X-Sentry-Rate-Limit-Reset epoch second Sentry documents on every answer.
 // It is clamped to [0, maxRetryWait].
 func retryWait(h http.Header, now time.Time) time.Duration {
-	if f, err := strconv.ParseFloat(strings.TrimSpace(h.Get("Retry-After")), 64); err == nil && validSeconds(f) {
-		return clampWait(time.Duration(math.Min(f, maxRetryWait.Seconds()) * float64(time.Second)))
+	if f, ok := headerSeconds(h, "Retry-After"); ok {
+		return waitFromSeconds(f)
 	}
-	if f, err := strconv.ParseFloat(strings.TrimSpace(h.Get("X-Sentry-Rate-Limit-Reset")), 64); err == nil && validSeconds(f) {
-		secs := math.Min(f-float64(now.Unix()), maxRetryWait.Seconds())
-		return clampWait(time.Duration(secs * float64(time.Second)))
+	if f, ok := headerSeconds(h, "X-Sentry-Rate-Limit-Reset"); ok {
+		return waitFromSeconds(f - float64(now.Unix()))
 	}
 	return 0
 }
 
-func validSeconds(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) && f >= 0 }
+// headerSeconds reads a header holding a non-negative number of seconds.
+func headerSeconds(h http.Header, name string) (float64, bool) {
+	f, err := strconv.ParseFloat(strings.TrimSpace(h.Get(name)), 64)
+	return f, err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) && f >= 0
+}
 
-func clampWait(d time.Duration) time.Duration {
-	if d < 0 {
-		return 0
-	}
-	if d > maxRetryWait {
-		return maxRetryWait
-	}
-	return d
+// waitFromSeconds converts seconds to a wait clamped to [0, maxRetryWait],
+// which also keeps it inside a Duration's range.
+func waitFromSeconds(f float64) time.Duration {
+	f = math.Max(0, math.Min(f, maxRetryWait.Seconds()))
+	return time.Duration(f * float64(time.Second))
 }
 
 // cursorAttr is a Link entry's cursor attribute. The value is limited to the

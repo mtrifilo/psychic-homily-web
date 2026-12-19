@@ -77,8 +77,8 @@ func TestNew_OffUnlessProductionWithAToken(t *testing.T) {
 	assert.Equal(t, "https://sentry.io", w.client.base)
 }
 
-// The boot lines: one when the watch is off, naming why, and one when it
-// starts. Neither carries the token.
+// The boot line of a watch that is off names why and never carries the
+// token.
 func TestBootLines(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, nil))

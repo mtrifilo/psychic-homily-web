@@ -70,7 +70,6 @@ type recordedRequest struct {
 // standIn is a local stand-in for Sentry's API: it serves the issue lists by
 // the query they ask for and the events table, and records every request.
 type standIn struct {
-	t      *testing.T
 	server *httptest.Server
 
 	mu        sync.Mutex
@@ -87,7 +86,7 @@ type standIn struct {
 
 func newStandIn(t *testing.T) *standIn {
 	t.Helper()
-	s := &standIn{t: t, counts: map[string]int{}}
+	s := &standIn{counts: map[string]int{}}
 	s.server = httptest.NewServer(http.HandlerFunc(s.serve))
 	t.Cleanup(s.server.Close)
 	return s

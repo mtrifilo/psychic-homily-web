@@ -17,8 +17,6 @@ import (
 
 var clientTestNow = time.Date(2026, 12, 19, 16, 21, 0, 123456789, time.UTC)
 
-func strconvFormat(n int64) string { return strconv.FormatInt(n, 10) }
-
 func testSession(base string) *session {
 	return &session{c: newClient(base, testToken, func() time.Time { return clientTestNow })}
 }
@@ -126,7 +124,7 @@ func TestGet_FailedReads(t *testing.T) {
 			var re *readError
 			require.ErrorAs(t, err, &re)
 			assert.Equal(t, tc.want, err.Error())
-			assert.Equal(t, tc.status, re.noticeStatus())
+			assert.Equal(t, tc.status, unreadableStatus(err))
 		})
 	}
 }
@@ -139,7 +137,7 @@ func TestNoticeStatus_NoAnswer(t *testing.T) {
 	var re *readError
 	require.ErrorAs(t, err, &re)
 	assert.Equal(t, "no answer", err.Error())
-	assert.Equal(t, "no answer", re.noticeStatus())
+	assert.Equal(t, "no answer", unreadableStatus(err))
 }
 
 func TestGet_TimeoutIsAFailedRead(t *testing.T) {
@@ -154,7 +152,7 @@ func TestGet_TimeoutIsAFailedRead(t *testing.T) {
 	var re *readError
 	require.ErrorAs(t, err, &re)
 	assert.Equal(t, "no answer within 15s", err.Error())
-	assert.Equal(t, "no answer", re.noticeStatus())
+	assert.Equal(t, "no answer", unreadableStatus(err))
 }
 
 // A cancelled context ends a request in flight and is returned as itself,
@@ -189,7 +187,7 @@ func TestRetryWait(t *testing.T) {
 		}
 		return out
 	}
-	epoch := func(d time.Duration) string { return strconvFormat(clientTestNow.Add(d).Unix()) }
+	epoch := func(d time.Duration) string { return strconv.FormatInt(clientTestNow.Add(d).Unix(), 10) }
 	cases := []struct {
 		name   string
 		header http.Header
@@ -245,7 +243,7 @@ func TestIssues_PagesByCursorUpToTheCap(t *testing.T) {
 	var cursors []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cursors = append(cursors, r.URL.Query().Get("cursor"))
-		next := "0:" + strconvFormat(int64(len(cursors)*100)) + ":0"
+		next := "0:" + strconv.Itoa(len(cursors)*100) + ":0"
 		w.Header().Set("Link", `<`+other.URL+`/?cursor=`+next+`>; rel="next"; results="true"; cursor="`+next+`"`)
 		_, _ = w.Write([]byte(`[{"id":"1","shortId":"GO-HTTP-1"}]`))
 	}))

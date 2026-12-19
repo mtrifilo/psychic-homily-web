@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -256,7 +257,11 @@ func (s *WatcherSuite) TestNoSpikeWithinAnHourOfItsOwnNotice() {
 
 	back := goIssue("4100000012", "GO-HTTP-C", 30*24*time.Hour)
 	back.Substatus = "regressed"
-	s.si.set(func(si *standIn) { si.fresh = nil; si.regressed = []standInIssue{back}; si.counts = map[string]int{"GO-HTTP-C": 90} })
+	s.si.set(func(si *standIn) {
+		si.fresh = nil
+		si.regressed = []standInIssue{back}
+		si.counts = map[string]int{"GO-HTTP-C": 90}
+	})
 	s.mustCycle(nil)
 	p, _ = s.sent.take()
 	s.Equal([]notification.SentryProblem{problemOf(notification.SentryProblemBack, back, 90)}, p, "the back notice only")
@@ -367,7 +372,7 @@ func (s *WatcherSuite) TestFailedReadsAnnounceOncePerRun() {
 		s.Error(err)
 		s.True(stats.failure)
 		_, u := s.sent.take()
-		s.Equal([]string{itoa(status) + " since " + s.clock.Now().UTC().Truncate(time.Microsecond).Format(time.RFC3339)}, u)
+		s.Equal([]string{strconv.Itoa(status) + " since " + dbTime(s.clock.Now()).Format(time.RFC3339)}, u)
 
 		s.clock.Advance(interval)
 		stats, err = s.cycle(nil)
@@ -388,7 +393,7 @@ func (s *WatcherSuite) TestFailedReadsAnnounceOncePerRun() {
 	s.Error(err)
 	_, u := s.sent.take()
 	s.Require().Len(u, 1)
-	s.Equal("unreadable answer since "+s.clock.Now().UTC().Truncate(time.Microsecond).Format(time.RFC3339), u[0])
+	s.Equal("unreadable answer since "+dbTime(s.clock.Now()).Format(time.RFC3339), u[0])
 }
 
 // A read that gets no answer in time sends the notice with Status "no
@@ -405,7 +410,7 @@ func (s *WatcherSuite) TestTimedOutReadAnnouncesNoAnswer() {
 	s.Error(err)
 	p, u := s.sent.take()
 	s.Empty(p)
-	s.Equal([]string{"no answer since " + s.clock.Now().UTC().Truncate(time.Microsecond).Format(time.RFC3339)}, u)
+	s.Equal([]string{"no answer since " + dbTime(s.clock.Now()).Format(time.RFC3339)}, u)
 }
 
 // A failed read stops neither the server nor the notices: the cycle returns,
@@ -417,7 +422,11 @@ func (s *WatcherSuite) TestFailureThenRecovery() {
 	s.Error(err)
 
 	fresh := goIssue("4100000050", "GO-HTTP-Z", time.Minute)
-	s.si.set(func(si *standIn) { si.fail = nil; si.fresh = []standInIssue{fresh}; si.counts = map[string]int{"GO-HTTP-Z": 5} })
+	s.si.set(func(si *standIn) {
+		si.fail = nil
+		si.fresh = []standInIssue{fresh}
+		si.counts = map[string]int{"GO-HTTP-Z": 5}
+	})
 	s.clock.Advance(interval)
 	s.mustCycle(nil)
 	p, u := s.sent.take()
@@ -502,5 +511,3 @@ func (s *WatcherSuite) TestStopEndsARequestInFlight() {
 	_, u := s.sent.take()
 	s.Empty(u, "a shutdown is not a failed read")
 }
-
-func itoa(n int) string { return strconvFormat(int64(n)) }
