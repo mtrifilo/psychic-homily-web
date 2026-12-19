@@ -172,6 +172,7 @@ const routes: RouteItem[] = [
   {
     label: 'Custom alerts',
     href: '/settings/notification-filters',
+    formerLabels: ['Notification Filters'],
     // Keeps the retired vocabulary as keywords: someone who learned the old
     // name still needs to find the page by typing it.
     keywords: ['custom alerts', 'notification filters', 'notify', 'filters', 'alerts', 'subscribe', 'show alerts'],
@@ -195,6 +196,7 @@ const routes: RouteItem[] = [
     // every authed user without needing the username here (PSY-1045).
     label: 'Profile',
     href: '/users/me',
+    formerLabels: ['My Profile'],
     keywords: ['my profile', 'profile', 'public profile', 'identity', 'me'],
     requireAuth: true,
   },
@@ -438,7 +440,7 @@ export function CommandPalette() {
   }, [user?.is_admin])
 
   // Every save also drops the Explore entries an earlier version stored, so
-  // none holds one of the five places.
+  // none takes a place among the recents.
   const saveRecent = useCallback(
     (recent: RecentSearch, isSameEntry: (stored: RecentSearch) => boolean) =>
       addRecentSearch(

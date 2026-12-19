@@ -22,8 +22,9 @@ const MAX_RECENT_SEARCHES = 5
  * A page is its label alone: the palette's route table resolves the label, so
  * the recent follows the page when it is renamed or moved. An entity carries
  * the site path of its page as `href`, because nothing else can name it. A
- * recent with no `href` that names no page is a name and nothing more: an
- * entity saved before paths were stored.
+ * recent with no `href` that names no page is a name and nothing more, and
+ * what it stands for is the palette's to decide: an entity saved before paths
+ * were stored, or a label the palette no longer keeps as a recent.
  */
 export interface RecentSearch {
   label: string
@@ -173,10 +174,13 @@ export function useCommandPalette() {
   const clearRecentSearches = useCallback(() => {
     if (typeof window === 'undefined') return
     try {
+      // Both lists go first, because removing cannot run out of room: if the
+      // write below fails, nothing is left to read.
+      localStorage.removeItem(LABEL_ONLY_RECENT_SEARCHES_KEY)
+      localStorage.removeItem(RECENT_SEARCHES_KEY)
       // An empty list, not a missing key: a missing key reads as "never
       // written" and falls back to the label-only key.
       localStorage.setItem(RECENT_SEARCHES_KEY, '[]')
-      localStorage.removeItem(LABEL_ONLY_RECENT_SEARCHES_KEY)
     } catch {
       // Ignore storage errors
     }

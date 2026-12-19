@@ -198,6 +198,23 @@ describe('useCommandPalette', () => {
         ])
       })
 
+      it('do not come back when the clear cannot write', () => {
+        localStorage.setItem(LABEL_ONLY_KEY, JSON.stringify(labelOnly))
+        const { result } = renderHook(() => useCommandPalette())
+        const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+          throw new DOMException('full', 'QuotaExceededError')
+        })
+        try {
+          act(() => {
+            result.current.clearRecentSearches()
+          })
+        } finally {
+          setItem.mockRestore()
+        }
+
+        expect(result.current.getRecentSearches()).toEqual([])
+      })
+
       it('are not read after a clear, even if an older tab writes more', () => {
         localStorage.setItem(LABEL_ONLY_KEY, JSON.stringify(labelOnly))
         const { result } = renderHook(() => useCommandPalette())

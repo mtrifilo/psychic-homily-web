@@ -177,6 +177,33 @@ describe('CommandPalette', () => {
     expect(screen.getByRole('option', { name: 'Library/library' })).toBeInTheDocument()
   })
 
+  it.each([
+    ['My Profile', 'Profile/users/me', '/users/me', 'Profile'],
+    [
+      'Notification Filters',
+      'Custom alerts/settings/notification-filters',
+      '/settings/notification-filters',
+      'Custom alerts',
+    ],
+  ])('opens the page a recent saved as %j now names', async (former, row, href, label) => {
+    mockAuthContext.user = { id: '1', email: 'test@test.com' }
+    mockAuthContext.isAuthenticated = true
+    localStorage.setItem('command-palette-recent', JSON.stringify([former]))
+    const user = userEvent.setup()
+    renderWithProviders(<CommandPalette />)
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true })
+      )
+    })
+
+    const recentGroup = screen.getByRole('group', { name: 'Recent' })
+    await user.click(within(recentGroup).getByRole('option', { name: row }))
+
+    expect(mockPush).toHaveBeenCalledWith(href)
+    expect(JSON.parse(localStorage.getItem('command-palette-recent-v2')!)).toEqual([{ label }])
+  })
+
   // A page's recent is stored as its label, so one saved before the rename
   // must still read as the route's current label, appear once beside a newer
   // recent of the same route, and navigate.
