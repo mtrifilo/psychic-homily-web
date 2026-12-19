@@ -30,16 +30,14 @@ interface ShowActionsProps {
 
 /**
  * ShowDetail-specific ADMIN/OWNER action cluster: edit, delete, and the
- * status toggle row (Mark Sold Out / Mark Cancelled).
+ * status toggles (Mark Sold Out / Mark Cancelled). Moderation chrome only:
+ * the public verbs are the header's THIS SHOW row (ShowActionRows) and the
+ * provenance line's [Report issue].
  *
- * The public verbs that used to live here — save, collect, share, report —
- * moved with the mock (PSY-1686): save/collect/share into the header's THIS
- * SHOW row (ShowActionRows), report into ShowProvenanceLine. What remains is
- * moderation chrome, rendered as the header's ADMIN row.
- *
- * This is not `EntityHeader.actions` because the admin status toggles form a
- * sub-row that would not fit into `EntityHeader`'s single flex-row slot
- * without either cramming or wrapping awkwardly.
+ * Returned as two sibling groups (edit/delete, then the toggles) so the
+ * CALLER lays them out. The show header's ADMIN row sets them on one
+ * wrapping line after its label, as the option B frame draws all four
+ * buttons; at a narrow width the toggles wrap under edit/delete as a group.
  */
 export function ShowActions({
   show,

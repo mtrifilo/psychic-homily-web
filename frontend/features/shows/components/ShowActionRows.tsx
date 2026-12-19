@@ -66,9 +66,9 @@ interface ShowActionRowsProps {
  * {@link showActionRows} decides which verb goes in which row; this component
  * maps each verb to its control.
  *
- * The calendar/save coupling is unchanged in kind and still adjacent:
- * `ShowAddToCalendar` saves the show as a side effect and dedupes against
- * `SaveButton` through the shared query key. Keep them in the same row.
+ * Calendar and Save share a row: `ShowAddToCalendar` saves the show as a side
+ * effect and dedupes against `SaveButton` through the shared query key, so a
+ * reader sees the saved state change beside the verb that changed it.
  *
  * PAST REGISTER: the forward-looking verbs drop out and the archive verbs
  * stay. Neither refusal is written here; each lives beside the thing it
@@ -192,7 +192,18 @@ function ShowAction({
           className={ACTION_TARGET_CLASS}
         />
       )
+    default:
+      return unhandledAction(id)
   }
+}
+
+/**
+ * Makes a verb added to the rules but not here a type error instead of a
+ * control that silently renders nothing.
+ */
+function unhandledAction(id: never): null {
+  void id
+  return null
 }
 
 function VenueAction({
@@ -216,7 +227,11 @@ function VenueAction({
           // Names both the venue and the destination app: "[Directions ↗]"
           // alone is ambiguous out of context, and which app it hands you to
           // is something BracketLink's generic suffix cannot say.
-          ariaLabel={`Directions to ${venue.name} on Google Maps`}
+          ariaLabel={
+            venue.name.trim()
+              ? `Directions to ${venue.name} on Google Maps`
+              : 'Directions on Google Maps'
+          }
           className={ACTION_TARGET_CLASS}
         />
       )
@@ -241,6 +256,8 @@ function VenueAction({
     }
     case 'scene':
       return <ShowSceneOnwardLink show={show} />
+    default:
+      return unhandledAction(id)
   }
 }
 

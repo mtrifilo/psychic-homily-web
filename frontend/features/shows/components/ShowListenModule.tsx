@@ -1,6 +1,5 @@
 'use client'
 
-import { useMemo } from 'react'
 import Link from 'next/link'
 import {
   BANDCAMP_EMBED_MAX_WIDTH_PX,
@@ -11,14 +10,18 @@ import {
   SocialLinks,
 } from '@/components/shared'
 import { MiddotSegments } from './MiddotSegments'
-import { listenCardsForBill, type ListenCard } from './showListenCards'
+import type { ListenCard } from './showListenCards'
 import { basedInPhrase, billHometown } from '../utils'
 import type { ShowLifecycleState } from '@/lib/utils/showTiming'
-import type { ArtistResponse } from '../types'
 
 interface ShowListenModuleProps {
-  /** The show's bill, in any order — the module sorts by bill position. */
-  artists: ArtistResponse[]
+  /**
+   * `listenCardsForBill(show.artists)`, derived by the CALLER: the show header
+   * decides from the same list whether it has a right column at all, so the
+   * column and this module read one value and cannot disagree about whether
+   * there is a player to show.
+   */
+  cards: ListenCard[]
   /**
    * Server-computed. Selects the section HEADING's register only; the cards
    * and their players are identical in every state.
@@ -73,19 +76,9 @@ function listenModuleTitle(lifecycle: ShowLifecycleState): string {
  * own destinations, which is a different thing from the page's player. See
  * {@link ShowListenCard} for where they sit and what that costs in height.
  */
-export function ShowListenModule({
-  artists,
-  lifecycle,
-}: ShowListenModuleProps) {
-  // Memoized for prop identity rather than for the arithmetic: the cards are
-  // fresh objects on every ShowDetail re-render (an edit toggle, a save banner,
-  // an admin status mutation), and a card that changes identity every render
-  // cannot be handed to a memoized child later. Same reason ShowCard memoizes
-  // its `splitBill` call.
-  const cards = useMemo(() => listenCardsForBill(artists), [artists])
-
+export function ShowListenModule({ cards, lifecycle }: ShowListenModuleProps) {
   // No cards, no header. `listenCardsForBill` mirrors MusicEmbed's own
-  // resolution contract precisely so this can be trusted — see its docblock.
+  // resolution contract precisely so this can be trusted; see its docblock.
   if (cards.length === 0) return null
 
   return (

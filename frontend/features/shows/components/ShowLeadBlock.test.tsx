@@ -82,17 +82,32 @@ describe('venueFactSegments', () => {
 
   // Same copy rules as the status stripe: venue-local clock register, and the
   // line hangs off doors; see doorsMusicFactSegment.
-  it('renders announced doors and music venue-local in the stripe register', () => {
+  it('renders announced doors and a later music time venue-local in the stripe register', () => {
     const venue = makeVenue()
     const segments = venueFactSegments(
       showAt(venue, {
-        // 7 PM / 8 PM Aug 12 in Chicago.
+        // 7 PM / 9 PM Aug 12 in Chicago; the show itself starts at 8 PM.
+        doors_at: '2026-08-13T00:00:00Z',
+        music_at: '2026-08-13T02:00:00Z',
+      }),
+      venue
+    )
+    expect(segments).toContain('DOORS 7PM / MUSIC 9PM')
+  })
+
+  // The header states the start time once, on its lead line; a MUSIC time at
+  // the start instant would print it a second time four lines down.
+  it('drops a MUSIC time equal to the start time and keeps doors', () => {
+    const venue = makeVenue()
+    const segments = venueFactSegments(
+      showAt(venue, {
         doors_at: '2026-08-13T00:00:00Z',
         music_at: '2026-08-13T01:00:00Z',
       }),
       venue
     )
-    expect(segments).toContain('DOORS 7PM / MUSIC 8PM')
+    expect(segments).toContain('DOORS 7PM')
+    expect(segments.join(' ')).not.toContain('MUSIC')
   })
 
   it('renders doors alone when only doors is announced', () => {

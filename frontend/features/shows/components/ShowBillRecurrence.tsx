@@ -1,18 +1,20 @@
 import { MiddotSegments } from './MiddotSegments'
 import { ShowHeaderGroup } from './ShowHeaderGroup'
-import { billRecurrenceSegments } from './showTimelineCopy'
-import type { RecurrenceBillArtist } from './showTimelineCopy'
-import type { ShowTimelineRecurrence } from '../types'
-
-export type { RecurrenceBillArtist }
+import type { RecurrenceSegment } from './showTimelineCopy'
 
 export interface ShowBillRecurrenceProps {
-  recurrence: ShowTimelineRecurrence[]
-  /** The bill as rendered above, the source of every name in this group. */
-  artists: RecurrenceBillArtist[]
   /**
-   * The venue's `More shows in {city} →`, closing the group. Rendered only
-   * when the group renders; the caller moves it to THE VENUE row otherwise.
+   * `billRecurrenceSegments(timeline.recurrence, bill)`, derived by the
+   * CALLER: the show header also decides from the same list where the scene
+   * link goes and whether its history block renders, so both read one value.
+   * That function owns which acts get a line and whether the group is worth
+   * printing at all, including the all-local rule.
+   */
+  segments: RecurrenceSegment[]
+  /**
+   * The venue's `More shows in {city} →`, closing the group, or null. The
+   * caller passes it only when there is a scene to link, and moves it to THE
+   * VENUE row when this group does not render.
    */
   onward?: React.ReactNode
 }
@@ -25,17 +27,9 @@ export interface ShowBillRecurrenceProps {
  *   Califone · hometown show
  *   More shows in Chicago →
  *
- * SELF-HIDING, label included, when the archive has nothing to say.
- * `billRecurrenceSegments` owns which acts get a line and whether the group is
- * worth printing at all, including the all-local rule; this component only
- * renders what it returns.
+ * Renders nothing, label included, for an empty list.
  */
-export function ShowBillRecurrence({
-  recurrence,
-  artists,
-  onward,
-}: ShowBillRecurrenceProps) {
-  const segments = billRecurrenceSegments(recurrence, artists)
+export function ShowBillRecurrence({ segments, onward }: ShowBillRecurrenceProps) {
   if (segments.length === 0) return null
 
   return (

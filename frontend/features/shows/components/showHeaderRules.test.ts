@@ -105,7 +105,9 @@ describe('venueAddressParts', () => {
     ['prints them once when the address ends with them and a ZIP', { address: '717 S Central Ave, Phoenix, AZ 85003' }, { address: '717 S Central Ave, Phoenix, AZ 85003', cityState: null }],
     ['prints them once when the address ends with them, no ZIP', { address: '717 S Central Ave, Phoenix, AZ' }, { address: '717 S Central Ave, Phoenix, AZ', cityState: null }],
     ['compares without case or comma spacing', { address: '717 S Central Ave PHOENIX AZ 85003-1234' }, { address: '717 S Central Ave PHOENIX AZ 85003-1234', cityState: null }],
-    ['still appends when only the city is in the address', { address: '717 S Central Ave, Phoenix' }, { address: '717 S Central Ave, Phoenix', cityState: 'Phoenix, AZ' }],
+    ['appends only the state when the address already ends with the city', { address: '717 S Central Ave, Phoenix' }, { address: '717 S Central Ave, Phoenix', cityState: 'AZ' }],
+    ['ignores periods in the city', { address: '1 Market St, St Louis, MO 63101', city: 'St. Louis', state: 'MO' }, { address: '1 Market St, St Louis, MO 63101', cityState: null }],
+    ['allows a US country name after the ZIP', { address: '717 S Central Ave, Phoenix, AZ 85003, USA' }, { address: '717 S Central Ave, Phoenix, AZ 85003, USA', cityState: null }],
     // A suffix on a word boundary, not a substring: a street can contain the
     // place's words without being the place.
     ['still appends when the words are part of the street', { address: '100 Phoenix, AZ Rd' }, { address: '100 Phoenix, AZ Rd', cityState: 'Phoenix, AZ' }],
@@ -166,6 +168,9 @@ describe('showActionRows', () => {
     ['an unverified venue offers no directions', { venues: [makeVenue({ verified: false })] }, null, false,
       { show: ['save', 'calendar', 'collection', 'share'], venue: ['follow', 'more-at'] }],
     ['a slug-less venue has no more-at link', { venues: [makeVenue({ slug: '' })] }, null, false,
+      { show: ['save', 'calendar', 'collection', 'share'], venue: ['directions', 'follow'] }],
+    // `More at →` with nothing between the words and the arrow names nothing.
+    ['a venue with a blank name has no more-at link', { venues: [makeVenue({ name: '  ' })] }, null, false,
       { show: ['save', 'calendar', 'collection', 'share'], venue: ['directions', 'follow'] }],
     ['the scene closes the venue row when history has no LAST TIME HERE', { scene }, null, false,
       { show: ['save', 'calendar', 'collection', 'share'], venue: ['directions', 'follow', 'more-at', 'scene'] }],

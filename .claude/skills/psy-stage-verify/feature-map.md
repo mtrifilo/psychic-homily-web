@@ -357,7 +357,9 @@ Notes: Checks the card of an account with no calendar link, which is the stage t
 - `expect visible role=group name="THE VENUE"`
 - `expect visible within(role=group name="THE VENUE") role=link name~/^Directions to The Rebel Lounge/`
 - `expect visible within(role=navigation name~/^Gig timeline/) text="ON THIS TOUR"`
+- `expect text of testId="show-header-details" ~/at The Rebel Lounge[\s\S]*THIS SHOW[\s\S]*THE VENUE[\s\S]*ON THIS TOUR/`
 - `expect visible within(testId="show-header-aside") role=heading name="Listen"`
+- `expect class of testId="show-header-grid" ~/lg:grid-cols-\[minmax\(0,540px\)_minmax\(0,1fr\)\]/`
 - `expect absent testId="show-admin-row"`
 - `screenshot tour-and-players`
 - `goto /shows/2026-08-03-richard-maxwell-at-the-rebel-lounge`
@@ -371,7 +373,7 @@ Notes: Checks the card of an account with no calendar link, which is the stage t
 
 **Covers** `frontend/features/shows/components/ShowDetail.tsx`, `frontend/features/shows/components/Show{Header,HeaderGroup,LeadBlock,ActionRows,TicketRow,VenueModule}.tsx`, `frontend/features/shows/components/ShowActions.tsx`, `frontend/features/shows/components/ShowAddToCalendar.tsx`, `frontend/features/shows/components/ShowGigTimeline.tsx`, `frontend/features/shows/components/ShowBillRecurrence.tsx`, `frontend/features/shows/components/ShowListenModule.tsx`, `frontend/features/shows/components/ShowFlyerPlate.tsx`, `frontend/features/shows/components/showHeaderRules.ts`, `frontend/features/shows/components/showTicketLine.ts`, `frontend/features/shows/components/showTimelineCopy.ts`, `frontend/features/shows/components/showStatusStripeCopy.ts`, `frontend/features/shows/showRails.ts`, `frontend/components/shared/AddToCollectionButton.tsx`, `frontend/lib/utils/showTiming.ts`
 
-Notes: Two past catalogue shows at The Rebel Lounge on stage, both verified-venue: The Body (headliner with a previous and a next date, so ON THIS TOUR renders, and two acts with players, so the right column renders; a past show, so the listen heading is the bare Listen) and Richard Maxwell (two acts with a prior Phoenix date, so LAST TIME HERE renders with the scene link closing it; no tour neighbour and no player, so no ON THIS TOUR and no right column). Past shows, so the data does not move with the calendar; a stage database restore could change it. The admin row is not checked here (visitor only). The 1440 screenshot is what shows the right column beside the details; no check can read layout position.
+Notes: Two past catalogue shows at The Rebel Lounge on stage, both verified-venue: The Body (headliner with a previous and a next date, so ON THIS TOUR renders, and two acts with players, so the right column renders; a past show, so the listen heading is the bare Listen) and Richard Maxwell (two acts with a prior Phoenix date, so LAST TIME HERE renders with the scene link closing it; no tour neighbour and no player, so no ON THIS TOUR and no right column). Past shows, so the data does not move with the calendar; a stage database restore could change it. The admin row is not checked here (visitor only). The order check reads the details column's text (lead line, then THIS SHOW, THE VENUE, ON THIS TOUR); the right column check reads the grid's two-column class, which the driver can see at every width, while only the 1440 screenshot shows the column actually beside the details (no step reads layout position). The covers glob keeps the names ShowTicketRow and ShowVenueModule, deleted when this header was rebuilt, so the merge that deleted them counts as covered.
 
 ## venues
 

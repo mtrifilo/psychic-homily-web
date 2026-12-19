@@ -258,10 +258,6 @@ export function ShowDetail({
             NOT extended to shows. */}
         <EntitySaveSuccessBanner visible={saveBanner.isVisible} />
 
-        {/* The listen module is in the header's right column, beside the
-            details on a wide screen and after them on a phone; see
-            ShowHeader. */}
-
         {/* SLOT: the rails row, "also tonight in this metro" beside "more at
             this venue". It is the page's next click, so it is the first of the
             page's modules under the header, before In Collections and Field

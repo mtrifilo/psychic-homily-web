@@ -1,7 +1,29 @@
 import { describe, it, expect } from 'vitest'
 import { render, screen } from '@testing-library/react'
-import { ShowBillRecurrence } from './ShowBillRecurrence'
+import { ShowBillRecurrence as Recurrence } from './ShowBillRecurrence'
+import { billRecurrenceSegments } from './showTimelineCopy'
 import type { ShowTimelineEntry, ShowTimelineRecurrence } from '../types'
+
+/**
+ * The group as the show header mounts it: the lines derived by the caller
+ * from the archive read and the bill.
+ */
+function ShowBillRecurrence({
+  recurrence,
+  artists,
+  onward,
+}: {
+  recurrence: ShowTimelineRecurrence[]
+  artists: { id: number; name: string }[]
+  onward?: React.ReactNode
+}) {
+  return (
+    <Recurrence
+      segments={billRecurrenceSegments(recurrence, artists)}
+      onward={onward}
+    />
+  )
+}
 
 const artists = [
   { id: 1, name: 'Modest Mouse' },

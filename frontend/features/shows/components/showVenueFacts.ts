@@ -31,9 +31,21 @@ function ageFactSegment(
   return `${governing} (event override; house default ${house})`
 }
 
+/** Whether two stored instants name the same moment; false if either is unreadable. */
+function isSameInstant(
+  a: string | null | undefined,
+  b: string | null | undefined
+): boolean {
+  if (!a || !b) return false
+  const left = Date.parse(a)
+  const right = Date.parse(b)
+  return !Number.isNaN(left) && left === right
+}
+
 /**
  * The facts a reader plans around, as ordered segments for one
- * middot-separated line: `CAP ~3,600 · 17+ · DOORS 7PM / MUSIC 8PM`.
+ * middot-separated line: `CAP ~3,600 · 17+ · DOORS 7PM`, or
+ * `DOORS 7PM / MUSIC 9PM` when the music starts later than the show's start.
  *
  * Every segment degrades to omission (locked mock: no placeholders), and the
  * caller renders nothing when no segment survives. Capacity is prefixed `~`
@@ -57,7 +69,13 @@ export function venueFactSegments(
   const timing = showTimingInput(show)
   const times = doorsMusicFactSegment({
     doorsAt: show.doors_at,
-    musicAt: show.music_at,
+    // The header states the start time ONCE, on the lead line above this
+    // one. A MUSIC time at that same instant would be the start time printed
+    // a second time, so it is dropped here; a MUSIC time that differs from
+    // the start is a fact the lead line does not state, and stays.
+    musicAt: isSameInstant(show.music_at, show.event_date)
+      ? null
+      : show.music_at,
     state: timing.state,
     timezone: timing.timezone,
   })

@@ -118,10 +118,12 @@ function formatStripeTime(instant: number, timeZone: string): string {
  * middot separates FACTS (capacity · age · times), and doors/music are two
  * halves of one fact.
  *
- * Yes, this means DOORS can print twice on one page — the stripe states it
- * as status, the venue facts line as a fact sheet. That repetition is the
- * locked mock's, which renders both, and it is why the two MUST share this
- * module: twice is the design, twice-in-two-registers would be the bug.
+ * Yes, this means DOORS can print twice on one page: the stripe states it as
+ * status, the venue facts line as a fact sheet. That repetition is the locked
+ * mock's, which renders both, and it is why the two MUST share this module:
+ * twice is the design, twice-in-two-registers would be the bug. The facts
+ * line's caller drops a MUSIC time equal to the start time, which the header
+ * states once on its lead line.
  */
 export function doorsMusicFactSegment(
   input: Pick<ShowStatusStripeInput, 'doorsAt' | 'musicAt' | 'state' | 'timezone'>

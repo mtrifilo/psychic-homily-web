@@ -12,8 +12,9 @@ import type { ShowResponse, VenueResponse } from '../types'
  *
  * The header reads in one order at every width: information first (the bill,
  * when and where, what it costs), then actions in two labelled rows, then
- * history. A rule here decides WHETHER a part renders and what it holds; the
- * components decide only how it looks.
+ * history. A rule here decides which parts the header lays out and in what
+ * order; a control may still refuse on its own terms beside the thing it
+ * governs (the calendar verb on a past show, Share without a way to share).
  */
 
 /**
@@ -61,38 +62,41 @@ export function showLeadLine(show: ShowResponse): ShowLeadLine | null {
 /** The address line under the lead line, as the two slots it prints. */
 export interface VenueAddressParts {
   address: string | null
-  /** Null when absent, or when the address already ends with it. */
+  /**
+   * What follows the address: `Phoenix, AZ`, the state alone when the address
+   * already ends with the city, or null when it ends with both or there is
+   * nothing to add.
+   */
   cityState: string | null
 }
 
 /**
- * Lower case, with every run of commas and spaces folded to one space and a
- * trailing US ZIP removed, so `Phoenix, AZ 85003` and `phoenix az` compare
- * equal. Only for comparing; never printed.
+ * Lower case, with every run of commas, periods and spaces folded to one
+ * space, then a trailing US country name and a trailing US ZIP removed, so
+ * `St. Louis, MO 63101, USA` and `st louis mo` compare equal. Only for
+ * comparing; never printed.
  */
 function comparablePlace(text: string): string {
   return text
     .toLowerCase()
-    .replace(/[\s,]+/g, ' ')
+    .replace(/[\s,.]+/g, ' ')
     .trim()
+    .replace(/ (usa|us|united states)$/, '')
     .replace(/ \d{5}(-\d{4})?$/, '')
 }
 
 /**
- * Whether a stored street address already ends with the venue's city and
- * state, a trailing ZIP allowed. Ingested addresses often carry the whole
- * postal line, and appending the city and state to one printed
- * `717 S Central Ave, Phoenix, AZ 85003, Phoenix, AZ`.
- *
- * A word-boundary suffix, not a substring: `Mesa, AZ` inside
- * `100 Mesa, AZ Rd` is part of a street, not the place.
+ * Whether `address` ends with `place` on a word boundary, after both are made
+ * comparable. A suffix, not a substring: `Mesa, AZ` inside `100 Mesa, AZ Rd`
+ * is part of a street, not the place.
  */
-function addressEndsWithPlace(address: string, cityState: string): boolean {
+function addressEndsWith(address: string, place: string): boolean {
   const comparableAddress = comparablePlace(address)
-  const comparableCityState = comparablePlace(cityState)
+  const comparableTail = comparablePlace(place)
+  if (!comparableTail) return false
   return (
-    comparableAddress === comparableCityState ||
-    comparableAddress.endsWith(` ${comparableCityState}`)
+    comparableAddress === comparableTail ||
+    comparableAddress.endsWith(` ${comparableTail}`)
   )
 }
 
@@ -112,6 +116,12 @@ function venueCityState(venue: VenueResponse): string | null {
  * The venue's address line, printing the city and state once, or null when
  * there is nothing to print.
  *
+ * Ingested addresses often carry the whole postal line, and appending the
+ * city and state to one printed `717 S Central Ave, Phoenix, AZ 85003,
+ * Phoenix, AZ`. So: an address that already ends with the city and state
+ * (a ZIP or a US country name after them allowed) gets nothing appended; one
+ * that ends with the city alone gets the state only; any other gets both.
+ *
  * The address is trimmed once: the API can hand back a whitespace-only value,
  * which would otherwise pass a truthiness check and print a stray comma. An
  * unverified venue's street address arrives redacted server-side, and the line
@@ -123,8 +133,13 @@ export function venueAddressParts(
   const address = venue.address?.trim() || null
   const cityState = venueCityState(venue)
   if (!address && !cityState) return null
-  if (address && cityState && addressEndsWithPlace(address, cityState)) {
+  if (!address || !cityState) return { address, cityState }
+  if (addressEndsWith(address, cityState)) {
     return { address, cityState: null }
+  }
+  const city = venue.city?.trim()
+  if (city && addressEndsWith(address, city)) {
+    return { address, cityState: venue.state?.trim() || null }
   }
   return { address, cityState }
 }
@@ -184,9 +199,10 @@ export interface ShowHistoryGroups {
  * line has a line to print. Both are false while the archive read is in
  * flight, so neither label paints ahead of what it labels.
  *
- * The same conditions each module self-hides on; stated here as well because
- * the header has to know before rendering them, to place the scene link and
- * to drop the history block's spacing when both are absent.
+ * The header reads this before rendering either group, to place the scene
+ * link and to drop the history block's spacing when both are absent. It
+ * hands each group the same inputs it judged here (the neighbours, the
+ * lines), so a group cannot render where this says it is absent.
  */
 export function showHistoryGroups({
   hasPreviousOrNext,
@@ -226,9 +242,12 @@ export interface ShowActionRows {
  *
  * THE VENUE: Directions, Follow venue, More at {venue}, then the venue's scene
  * when the history below has no LAST TIME HERE group to carry it. The scene
- * link closes that group when the group renders; without it, the link stays
- * in the row it sat in before history had a group of its own, rather than
- * vanishing from the page for every show the archive knows nothing about.
+ * link closes that group when the group renders; without it, the link is the
+ * venue row's last item, so it is on the page for every show the archive
+ * knows nothing about, and on it exactly once.
+ *
+ * `More at {venue}` needs a name to say as well as a slug to link: a blank
+ * venue name is a modelled case, and `More at →` names nothing.
  */
 export function showActionRows({
   show,
@@ -252,7 +271,9 @@ export function showActionRows({
   const venueRow: VenueActionId[] = []
   if (venueDirectionsUrl(venue)) venueRow.push('directions')
   venueRow.push('follow')
-  if (entityHref('/venues', venue.slug)) venueRow.push('more-at')
+  if (venue.name.trim() && entityHref('/venues', venue.slug)) {
+    venueRow.push('more-at')
+  }
   if (!sceneInHistory && showSceneLink(show)) venueRow.push('scene')
   return { show: showRow, venue: venueRow }
 }

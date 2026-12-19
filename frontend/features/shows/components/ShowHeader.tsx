@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, useCallback, useState } from 'react'
+import { Fragment, useCallback, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
@@ -14,7 +14,11 @@ import { ShowListenModule } from './ShowListenModule'
 import { listenCardsForBill } from './showListenCards'
 import { saysSoldOut } from './showSaleState'
 import { showTicketOffer } from './showTicketLine'
-import { showHeaderHasAside, showHistoryGroups } from './showHeaderRules'
+import {
+  showHeaderHasAside,
+  showHistoryGroups,
+  showSceneLink,
+} from './showHeaderRules'
 import { ShowBillRecurrence } from './ShowBillRecurrence'
 import { ShowGigTimeline } from './ShowGigTimeline'
 import { flyerImageSrc, sourceVenueName } from './showFlyer'
@@ -319,27 +323,37 @@ export function ShowHeader({
   // words nor the bracket can argue with the stripe.
   const offer = showTicketOffer(show, lifecycle)
 
-  // The same gate the listen module hides itself on, so the column rule and
-  // the module cannot disagree about whether there is a player to show.
-  const hasPlayers = listenCardsForBill(show.artists).length > 0
+  // Derived ONCE and handed down: the right column exists only when there is
+  // a player or a flyer, and the listen module renders exactly these cards,
+  // so the column and the module read one value. Memoised for the cards'
+  // identity across the page's re-renders (an edit toggle, a save banner).
+  const listenCards = useMemo(
+    () => listenCardsForBill(show.artists),
+    [show.artists]
+  )
   const hasAside = showHeaderHasAside({
     hasFlyer: flyerSrc !== null,
-    hasPlayers,
+    hasPlayers: listenCards.length > 0,
   })
 
-  // The same conditions the two history modules self-hide on, read here as
-  // well because the scene link's home and the history block's spacing turn on
-  // them before either module renders.
+  // The same one-derivation rule for history: the LAST TIME HERE lines decide
+  // where the scene link goes and whether the history block renders, and the
+  // group renders exactly these lines.
+  const recurrenceLines = billRecurrenceSegments(
+    timeline?.recurrence ?? [],
+    artists
+  )
   const history = showHistoryGroups({
     hasPreviousOrNext: Boolean(timeline?.previous || timeline?.next),
-    recurrenceLineCount: billRecurrenceSegments(
-      timeline?.recurrence ?? [],
-      artists
-    ).length,
+    recurrenceLineCount: recurrenceLines.length,
   })
+  // The scene link closes LAST TIME HERE when that group renders, and
+  // otherwise sits in THE VENUE row; one boolean feeds both places.
+  const sceneInHistory = history.lastTimeHere && showSceneLink(show) !== null
 
   return (
     <div
+      data-testid="show-header-grid"
       className={cn(
         'grid grid-cols-1 gap-y-6',
         // The right column EXISTS ONLY WHEN THERE IS SOMETHING TO PUT IN IT.
@@ -353,7 +367,7 @@ export function ShowHeader({
         hasAside && 'lg:grid-cols-[minmax(0,540px)_minmax(0,1fr)] lg:gap-x-16'
       )}
     >
-      <div className="min-w-0">
+      <div className="min-w-0" data-testid="show-header-details">
         {/* SLOT: header block. Date, bill, sold-out flag. */}
         <div className="flex items-center gap-2 mb-2">
           {/* A DATE AND NOTHING ELSE. The zone here may be the fallback
@@ -501,7 +515,7 @@ export function ShowHeader({
           show={show}
           lifecycle={lifecycle}
           offer={offer}
-          sceneInHistory={history.lastTimeHere}
+          sceneInHistory={sceneInHistory}
         />
 
         {/* SLOT: attendance. Going / interested / "I was there" counts land
@@ -523,11 +537,8 @@ export function ShowHeader({
               headlinerName={spineHeadlinerName}
             />
             <ShowBillRecurrence
-              recurrence={timeline?.recurrence ?? []}
-              artists={artists}
-              onward={
-                history.lastTimeHere ? <ShowSceneOnwardLink show={show} /> : null
-              }
+              segments={recurrenceLines}
+              onward={sceneInHistory ? <ShowSceneOnwardLink show={show} /> : null}
             />
           </div>
         )}
@@ -574,8 +585,7 @@ export function ShowHeader({
               onError={handleFlyerError}
             />
           )}
-          {/* Self-hiding on the same gate as `hasPlayers` above. */}
-          <ShowListenModule artists={show.artists} lifecycle={lifecycle} />
+          <ShowListenModule cards={listenCards} lifecycle={lifecycle} />
         </div>
       )}
     </div>

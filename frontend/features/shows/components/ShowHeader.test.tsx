@@ -621,14 +621,15 @@ describe('ShowHeader layout', () => {
         />
       )
 
-      // Exact, not a substring: the facts line's times also contain "5AM",
-      // and a loose matcher would pass on that alone even if the lead line's
-      // start time stopped rendering.
+      // The start time once, on the lead line: the fixture's MUSIC time is the
+      // start instant, so the facts line keeps DOORS and drops MUSIC rather
+      // than printing the hour a second time.
       expect(screen.getByText('5AM')).toBeInTheDocument()
       expect(screen.getByTestId('show-lead-line')).toHaveTextContent(
         '5AM at The Venue'
       )
-      expect(screen.getByText('DOORS 4AM / MUSIC 5AM')).toBeInTheDocument()
+      expect(screen.getByText('DOORS 4AM')).toBeInTheDocument()
+      expect(screen.queryByText(/MUSIC/)).toBeNull()
     })
   })
 })
@@ -1216,6 +1217,22 @@ describe('ShowHeader history groups', () => {
     expect(
       screen.getByRole('group', { name: 'THE VENUE' })
     ).toContainElement(inVenueRow[0])
+  })
+
+  // With no scene there is no link to close the group with, and nothing may
+  // stand in for it: the last child is the last act's line.
+  it('ends LAST TIME HERE on its last line when the venue has no scene', () => {
+    render(
+      <ShowHeader
+        lifecycle="upcoming"
+        show={billedShow}
+        timeline={makeTimeline()}
+      />
+    )
+
+    const group = screen.getByTestId('show-bill-recurrence')
+    const lines = screen.getAllByTestId('bill-recurrence-line')
+    expect(group.lastElementChild).toBe(lines[lines.length - 1])
   })
 
   // The spine follows ONE act. On a co-headline bill the heading names several,

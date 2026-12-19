@@ -30,7 +30,9 @@
     { "action": "expect", "check": "visible", "target": { "role": "group", "name": "THE VENUE", "exact": true } },
     { "action": "expect", "check": "visible", "target": { "role": "link", "nameMatches": "^Directions to The Rebel Lounge", "within": { "role": "group", "name": "THE VENUE", "exact": true } } },
     { "action": "expect", "check": "visible", "target": { "text": "ON THIS TOUR", "exact": true, "within": { "role": "navigation", "nameMatches": "^Gig timeline" } } },
+    { "action": "expect", "check": "text", "target": { "testId": "show-header-details" }, "matches": "at The Rebel Lounge[\\s\\S]*THIS SHOW[\\s\\S]*THE VENUE[\\s\\S]*ON THIS TOUR" },
     { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "Listen", "exact": true, "within": { "testId": "show-header-aside" } } },
+    { "action": "expect", "check": "attribute", "target": { "testId": "show-header-grid" }, "name": "class", "matches": "lg:grid-cols-\\[minmax\\(0,540px\\)_minmax\\(0,1fr\\)\\]" },
     { "action": "expect", "check": "absent", "target": { "testId": "show-admin-row" } },
     { "action": "screenshot", "name": "tour-and-players" },
     { "action": "goto", "path": "/shows/2026-08-03-richard-maxwell-at-the-rebel-lounge" },
@@ -42,5 +44,5 @@
     { "action": "expect", "check": "absent", "target": { "testId": "show-header-aside" } },
     { "action": "screenshot", "name": "last-time-here" }
   ],
-  "notes": "Two past catalogue shows at The Rebel Lounge on stage, both verified-venue: The Body (headliner with a previous and a next date, so ON THIS TOUR renders, and two acts with players, so the right column renders; a past show, so the listen heading is the bare Listen) and Richard Maxwell (two acts with a prior Phoenix date, so LAST TIME HERE renders with the scene link closing it; no tour neighbour and no player, so no ON THIS TOUR and no right column). Past shows, so the data does not move with the calendar; a stage database restore could change it. The admin row is not checked here (visitor only). The 1440 screenshot is what shows the right column beside the details; no check can read layout position."
+  "notes": "Two past catalogue shows at The Rebel Lounge on stage, both verified-venue: The Body (headliner with a previous and a next date, so ON THIS TOUR renders, and two acts with players, so the right column renders; a past show, so the listen heading is the bare Listen) and Richard Maxwell (two acts with a prior Phoenix date, so LAST TIME HERE renders with the scene link closing it; no tour neighbour and no player, so no ON THIS TOUR and no right column). Past shows, so the data does not move with the calendar; a stage database restore could change it. The admin row is not checked here (visitor only). The order check reads the details column's text (lead line, then THIS SHOW, THE VENUE, ON THIS TOUR); the right column check reads the grid's two-column class, which the driver can see at every width, while only the 1440 screenshot shows the column actually beside the details (no step reads layout position). The covers glob keeps the names ShowTicketRow and ShowVenueModule, deleted when this header was rebuilt, so the merge that deleted them counts as covered."
 }
