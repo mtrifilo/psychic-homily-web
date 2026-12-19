@@ -20,13 +20,13 @@ import {
 } from './navData'
 import { useHoverIntentMenu } from './useHoverIntentMenu'
 
-// Browse ▾ — the wide mega-menu per Figma `455:5`: three fixed columns
+// Browse ▾: the wide mega-menu per Figma `455:5`, three fixed columns
 // (Catalog / Curation / Scenes), led by a Discover column when the top bar is
 // not showing every page that column can list. Built on Radix DropdownMenu so
 // it keeps the W3C APG menu pattern for free: arrow-key roving focus across
 // `menuitem`s, type-ahead, and Escape closing + returning focus to the
 // trigger. The Fresh / Trending rail in the mock is intentionally DEFERRED for
-// v1 — there is no recently-added / trending data source yet.
+// v1: there is no recently-added / trending data source yet.
 //
 // The Discover column lists whichever of Shows, Radio, Graph and Atlas the
 // top bar is not showing (Product Designs XakQQ0nYGqnt77PrHKO9IE, boards
@@ -47,7 +47,7 @@ export function BrowseMenu({ shownBarHrefs }: { shownBarHrefs: ReadonlySet<strin
   // included: a page that left the bar for this menu lights it. A page can
   // sit under one of this menu's pages and belong to the Contribute menu
   // (Submit a Show, under Shows), so the nearer of the two menus' pages
-  // decides, and only that menu's trigger is lit. A page both menus list
+  // decides whether this trigger is lit. A page both menus list
   // (Leaderboard) lights both.
   const nearestHref = activeNavHref(pathname, [...menu.hrefs, ...contributeHrefs])
   const active = nearestHref !== undefined && menu.hrefs.includes(nearestHref)
