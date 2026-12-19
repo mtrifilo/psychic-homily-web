@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import { cn } from '@/lib/utils'
+import { ShowHeaderGroup } from './ShowHeaderGroup'
 import {
   timelineCurrentPlaceLabel,
   timelineDateLabel,
@@ -10,6 +11,29 @@ import {
 import type { ShowTimelineEntry } from '../types'
 
 /**
+ * A stop's date and place as one dateline: `OCT 31 2026 · THE NILE THEATER,
+ * MESA`. The middot is decoration, so it is `aria-hidden` and the spaces
+ * around it are real text nodes outside it; a stop with no place on record is
+ * the date alone, with no separator left dangling.
+ */
+function StopLabel({ date, place }: { date: string; place: string }) {
+  return (
+    <>
+      <span>{date}</span>
+      {place && (
+        <>
+          {' '}
+          <span aria-hidden="true" className="text-muted-foreground/60">
+            &middot;
+          </span>{' '}
+          <span>{place}</span>
+        </>
+      )}
+    </>
+  )
+}
+
+/**
  * One dated stop on the spine: its date, where it was, and a link to it.
  *
  * Unlinked without a `show_slug`. The column is nullable and the backend sends
@@ -17,9 +41,9 @@ import type { ShowTimelineEntry } from '../types'
  * an unguarded href would take the reader off the page instead of failing
  * visibly.
  *
- * The place is inside the link, not beside it: the whole "AUG 9 METRO, CHICAGO"
- * group names one show, and splitting it would put two adjacent tab stops on
- * one fact.
+ * The place is inside the link, not beside it: the whole "AUG 9 · METRO,
+ * CHICAGO" group names one show, and splitting it would put two adjacent tab
+ * stops on one fact.
  */
 function SpineStop({
   entry,
@@ -33,11 +57,6 @@ function SpineStop({
   direction: 'Previous show' | 'Next show'
   className?: string
 }) {
-  const place = timelinePlaceLabel(entry)
-  const label = [timelineDateLabel(entry, subjectYear), place]
-    .filter(Boolean)
-    .join(' ')
-
   const content = (
     <>
       {/* The space is its own text node OUTSIDE the span, matching the sr-only
@@ -45,7 +64,10 @@ function SpineStop({
           node, so a trailing space inside the span is dropped and the direction
           runs into the date. */}
       <span className="sr-only">{direction}:</span>{' '}
-      {label}
+      <StopLabel
+        date={timelineDateLabel(entry, subjectYear)}
+        place={timelinePlaceLabel(entry)}
+      />
     </>
   )
 
@@ -91,25 +113,29 @@ export interface ShowGigTimelineProps {
 }
 
 /**
- * The headliner's adjacent dates as one banded line under the bill:
- * `< AUG 9 METRO, CHICAGO  |  AUG 12 SALT SHED  |  AUG 14 ROYAL OAK, MI >`.
+ * The headliner's adjacent dates as the ON THIS TOUR group of the header's
+ * history, one stop per line:
+ *
+ *   ← AUG 9 · METRO, CHICAGO
+ *   ▸ AUG 12 · SALT SHED
+ *   AUG 14 · ROYAL OAK, MI →
  *
  * The module turns the page from a leaf into a corridor, and after the show it
  * is the tour's archive spine, so it renders in every lifecycle state.
  *
- * SELF-HIDING when there is no neighbour in either direction. The marker for
- * the current date is not content: the reader is already on it, and the date
- * is in the heading block a line above.
+ * SELF-HIDING, label included, when there is no neighbour in either
+ * direction. The marker for the current date is not content on its own: the
+ * reader is already on it, and the date is in the heading block above.
  *
  * The arrows and the marker are `aria-hidden` decoration. Direction is
  * announced by each stop's own screen-reader prefix instead, because "left
  * arrow" is not a direction in a document and the glyphs would otherwise be
  * the only thing distinguishing two dates.
  *
- * ONE ROW only at `lg`, where three place names fit across the reading column.
- * Narrower than that it stacks to previous-then-next and drops the marker for
- * the date the reader is already on, rather than clipping the row or reflowing
- * three ragged fragments that no longer read as a route.
+ * STACKED at every width, the current stop between its neighbours. The group
+ * sits in the details column beside its label, which is too narrow for three
+ * place names across; stacked, the marked current stop is what places each
+ * neighbour before or after this show.
  */
 export function ShowGigTimeline({
   current,
@@ -120,76 +146,63 @@ export function ShowGigTimeline({
   if (!previous && !next) return null
 
   const currentYear = timelineYear(current)
-  // Compared against its own year, so this stop never carries one. The
-  // neighbours are what the year rule exists for.
-  const currentLabel = [
-    timelineDateLabel(current, currentYear),
-    timelineCurrentPlaceLabel(current),
-  ]
-    .filter(Boolean)
-    .join(' ')
 
   return (
-    <nav
-      aria-label={
+    <ShowHeaderGroup
+      label="ON THIS TOUR"
+      landmarkLabel={
         headlinerName ? `Gig timeline for ${headlinerName}` : 'Gig timeline'
       }
       data-testid="show-gig-timeline"
-      className="mt-4 border-y border-border/60 py-2"
     >
-      <div className="flex flex-col gap-y-1 font-data text-xs tracking-wider lg:flex-row lg:items-baseline lg:justify-between lg:gap-x-6">
+      <div className="mt-1.5 flex flex-col gap-y-1 font-data text-xs tracking-wider sm:mt-0">
         {/* The arrow is INSIDE the guard. Rendered unconditionally it becomes a
             glyph pointing at nothing whenever a direction has no date, which is
-            the majority state for `next` on a past show, and below `lg` it gets
-            a line of its own. */}
-        <span className="flex items-baseline gap-x-2">
-          {previous && (
-            <>
-              <span aria-hidden="true" className="text-muted-foreground/60">
-                &larr;
-              </span>
-              <SpineStop
-                entry={previous}
-                subjectYear={currentYear}
-                direction="Previous show"
-              />
-            </>
-          )}
-        </span>
+            the majority state for `next` on a past show. */}
+        {previous && (
+          <span className="flex items-baseline gap-x-2">
+            <span aria-hidden="true" className="text-muted-foreground/60">
+              &larr;
+            </span>
+            <SpineStop
+              entry={previous}
+              subjectYear={currentYear}
+              direction="Previous show"
+            />
+          </span>
+        )}
 
         {/* The date the reader is on. Not a link, and marked with a caret
-            rather than styled as one, so the row states its own position in
-            the route.
-
-            Dropped below the width that fits three stops on one line. Stacked,
-            it is a third row restating a date the heading two lines above
-            already carries, and the two stops the reader CANNOT see from here
-            are what the module is for. */}
-        <span className="hidden items-baseline gap-x-2 font-semibold text-foreground lg:flex">
+            rather than styled as one, so the list states its own position in
+            the route. Compared against its own year, so it never carries one. */}
+        <span
+          data-testid="gig-timeline-current"
+          className="flex items-baseline gap-x-2 font-semibold text-foreground"
+        >
           <span aria-hidden="true" className="text-primary">
             &#9656;
           </span>
-          <span>{currentLabel}</span>
+          <span>
+            <StopLabel
+              date={timelineDateLabel(current, currentYear)}
+              place={timelineCurrentPlaceLabel(current)}
+            />
+          </span>
         </span>
 
-        {/* `justify-end` only once the row is horizontal: stacked, a
-            right-aligned line under a left-aligned one reads as two unrelated
-            fragments rather than one route. */}
-        <span className="flex items-baseline gap-x-2 lg:justify-end">
-          {next && (
-            <>
-              <SpineStop
-                entry={next}
-                subjectYear={currentYear}
-                direction="Next show"
-              />
-              <span aria-hidden="true" className="text-muted-foreground/60">
-                &rarr;
-              </span>
-            </>
-          )}
-        </span>
+        {next && (
+          <span className="flex items-baseline gap-x-2">
+            <SpineStop
+              entry={next}
+              subjectYear={currentYear}
+              direction="Next show"
+            />
+            <span aria-hidden="true" className="text-muted-foreground/60">
+              &rarr;
+            </span>
+          </span>
+        )}
       </div>
-    </nav>
+    </ShowHeaderGroup>
   )
 }

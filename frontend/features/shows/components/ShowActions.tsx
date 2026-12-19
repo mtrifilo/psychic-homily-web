@@ -33,9 +33,9 @@ interface ShowActionsProps {
  * status toggle row (Mark Sold Out / Mark Cancelled).
  *
  * The public verbs that used to live here — save, collect, share, report —
- * moved with the mock (PSY-1686): save/collect/share into ShowTicketRow's
- * bracket row, report into ShowProvenanceLine. What remains is moderation
- * chrome the mock does not draw, kept in the slot under the ticket module.
+ * moved with the mock (PSY-1686): save/collect/share into the header's THIS
+ * SHOW row (ShowActionRows), report into ShowProvenanceLine. What remains is
+ * moderation chrome, rendered as the header's ADMIN row.
  *
  * This is not `EntityHeader.actions` because the admin status toggles form a
  * sub-row that would not fit into `EntityHeader`'s single flex-row slot

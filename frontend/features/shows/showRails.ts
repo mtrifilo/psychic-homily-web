@@ -323,7 +323,7 @@ export function buildAlsoTonightRail(
  * beyond the fetched page — which requires `total` to exceed the page size,
  * where `hasMore` is already true by a wide margin.
  *
- * Note this rail's `[See all]` and `ShowVenueModule`'s `More at {venue} →`
+ * Note this rail's `[See all]` and the header's `More at {venue} →`
  * point at the same venue page and sit about a screen apart. The mock draws
  * the module's link but NO bracket on either rail (node `1241:7` holds only a
  * heading and rows), so this one is an addition the ticket permits rather than
@@ -695,7 +695,7 @@ export interface RailRowData {
  * (`8PM`, and `7:30PM` on the half hour), the bill, the room, the price through
  * the site's shared `formatPrice`, and the age. The age is the show's own
  * requirement where it has one and the room's house policy otherwise, through
- * the same `governingAgeRequirement` the venue module's facts line reads. That
+ * the same `governingAgeRequirement` the header's venue facts line reads. That
  * shares the RULE, not a subject: the rail never lists the show being read, so
  * the two never describe one show. What it buys is that a reader who opens a
  * rail row is not told which half governs by a different rule on arrival.

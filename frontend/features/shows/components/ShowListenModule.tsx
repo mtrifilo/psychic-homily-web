@@ -89,7 +89,7 @@ export function ShowListenModule({
   if (cards.length === 0) return null
 
   return (
-    <section className="mb-8" data-testid="show-listen-module">
+    <section data-testid="show-listen-module">
       <SectionHeader
         title={listenModuleTitle(lifecycle)}
         as="h2"
@@ -251,7 +251,8 @@ function listenVerbs({ artist, source, buyHref }: ListenCard) {
           ariaLabel={`Buy ${artist.name} on ${source}`}
           // BracketLink's own floor is 14px; this line is the 12px data-face meta
           // line, and one oversized bracket mid-line reads as a mistake. Same
-          // adjustment ShowTicketRow makes in the other direction.
+          // adjustment the header's THIS SHOW row makes to [Save] in the other
+          // direction.
           className="text-xs"
         />
       )}

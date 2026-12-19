@@ -1,19 +1,24 @@
 'use client'
 
-import { Fragment, useCallback, useState } from 'react'
+import { Fragment, useCallback, useId, useState } from 'react'
 import Link from 'next/link'
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
 import { ENTITY_LINK_CLASS } from '@/components/shared/entityLink'
 import { showPageDate } from '../showPageDate'
 import { ShowFlyerPlate } from './ShowFlyerPlate'
-import { ShowTicketRow } from './ShowTicketRow'
+import { ShowLeadBlock } from './ShowLeadBlock'
+import { ShowActionRows, ShowSceneOnwardLink } from './ShowActionRows'
+import { SHOW_HEADER_LABEL_CLASS } from './ShowHeaderGroup'
+import { ShowListenModule } from './ShowListenModule'
+import { listenCardsForBill } from './showListenCards'
 import { saysSoldOut } from './showSaleState'
-import { ShowVenueModule } from './ShowVenueModule'
+import { showTicketOffer } from './showTicketLine'
+import { showHeaderHasAside, showHistoryGroups } from './showHeaderRules'
 import { ShowBillRecurrence } from './ShowBillRecurrence'
 import { ShowGigTimeline } from './ShowGigTimeline'
 import { flyerImageSrc, sourceVenueName } from './showFlyer'
-import type { TimelineStop } from './showTimelineCopy'
+import { billRecurrenceSegments, type TimelineStop } from './showTimelineCopy'
 import {
   basedInPhrase,
   billHometown,
@@ -174,21 +179,22 @@ function BillHometown({
 interface ShowHeaderProps {
   show: ShowResponse
   /**
-   * Server-computed lifecycle, threaded to the ticket row so the sale-state
-   * claim can respect the archive (ON SALE is present tense). Same value the
-   * status stripe above this header renders from.
+   * Server-computed lifecycle, threaded to the status line so the sale-state
+   * claim can respect the archive (ON SALE is present tense), and to the
+   * verbs and the listen heading that change register after the show. Same
+   * value the status stripe above this header renders from.
    */
   lifecycle: ShowLifecycleState
   /**
    * The ADMIN/OWNER moderation cluster (edit, delete, status flags),
-   * rendered at the foot of the ticket block at every width. The caller
-   * gates it — pass `undefined` for public viewers so the slot reserves no
-   * margin. The public verbs (buy, calendar, save, collect, share) live
-   * inside {@link ShowTicketRow}, not here.
+   * rendered as the last row of the details column behind a small ADMIN
+   * label. The caller gates it: pass `undefined` for public viewers so the
+   * row, its label and its rule reserve nothing. The public verbs (buy, save,
+   * calendar, collect, share) live in {@link ShowActionRows}, not here.
    */
   actions?: React.ReactNode
   /**
-   * The archive read behind the two corridor modules, fetched by the CALLER.
+   * The archive read behind the two history groups, fetched by the CALLER.
    *
    * A prop rather than a hook here for the same reason `lifecycle` is one: this
    * component's contract is "given a show, render it", and a network dependency
@@ -196,7 +202,8 @@ interface ShowHeaderProps {
    * test, need a query client to render a bill.
    *
    * Undefined while it is in flight, or when the caller does not fetch it at
-   * all. Both modules self-hide on it, so the header is complete without it.
+   * all. Both groups self-hide on it, label included, so the header is
+   * complete without it.
    */
   timeline?: ShowTimelineResponse
 }
@@ -204,20 +211,23 @@ interface ShowHeaderProps {
 /**
  * ShowDetail-specific header block. Owns the bill-position artist rendering
  * (headliners as h1, support as "w/ ..." row) and the date + sold-out badge
- * row directly; composes the venue block from {@link ShowVenueModule}
- * (name + address, facts line, venue verbs) and the how-much line + public
- * action row from {@link ShowTicketRow}; ends with the description
- * paragraph.
+ * row directly, and composes everything under the bill from its own modules.
  *
- * Laid out as the mock's two columns WHEN THERE IS A FLYER: the plate on the
- * left, and on the right the module slots in reading order (header block,
- * venue, ticket and actions, attendance). A show with no usable flyer drops
- * the left column entirely and the typeset content takes the full width. The
- * grid is a response to the data, not a fixed frame. The slots are marked in
- * the markup because their ORDER is the design decision; what goes inside each
- * one is still being filled in wave by wave, and a later wave should have
- * somewhere obvious to put its module rather than choosing a new position for
- * it.
+ * THE ORDER, at every width: the bill; when and where and what it costs
+ * ({@link ShowLeadBlock}); the description; every action, in two labelled
+ * rows ({@link ShowActionRows}); history (ON THIS TOUR, LAST TIME HERE); the
+ * admin row. Information first, then actions, then history, so no link sits
+ * between two blocks of information and a first-time reader gets the facts
+ * of the night before anything asks them to act. The slots are marked in the
+ * markup because their ORDER is the design decision.
+ *
+ * TWO COLUMNS from `lg` WHEN THERE IS SOMETHING FOR THE RIGHT ONE: the flyer
+ * at the top and the players under it. A show with neither has no right
+ * column and the details take the full width. Below `lg` the right column
+ * follows the details, so a phone reads bill, facts, actions, history, then
+ * the poster, then the players. `lg` is the narrowest width where a 540px
+ * details column and the right column both fit without the action rows or
+ * the players wrapping awkwardly.
  *
  * This intentionally diverges from the generic `EntityHeader` — the bill
  * position semantics (`set_type`) and the co-primary venue entity don't
@@ -231,8 +241,9 @@ export function ShowHeader({
   timeline,
 }: ShowHeaderProps) {
   // A flyer URL that 404s, or points at a host that blocks hotlinking, is the
-  // same situation as no flyer at all, so it collapses the column the same
-  // way rather than leaving a broken-image glyph in a reserved gutter.
+  // same situation as no flyer at all, so it drops the plate the same way
+  // (and the right column with it when there is no player) rather than
+  // leaving a broken-image glyph in a reserved space.
   //
   // The failed URL is stored, not a boolean: an admin can fix `image_url` from
   // the edit drawer on this very page, and the live query then re-renders this
@@ -242,11 +253,11 @@ export function ShowHeader({
   // since recovered. Refreshing fixes that, and it is not worth a set.
   const [failedFlyerSrc, setFailedFlyerSrc] = useState<string | null>(null)
   const candidateFlyerSrc = flyerImageSrc(show)
-  // ONE value, not a boolean plus a URL. The grid template below and the plate
+  // ONE value, not a boolean plus a URL. The column rule below and the plate
   // at the foot of this component have to agree about whether there is a
   // flyer; two expressions that must stay in step is an invariant somebody
   // eventually breaks, and the failure mode is a two-column desktop layout
-  // with an empty left column.
+  // with an empty right column.
   const flyerSrc =
     candidateFlyerSrc !== failedFlyerSrc ? candidateFlyerSrc : null
   // Memoised as ordinary prop hygiene, not a correctness requirement: the
@@ -302,21 +313,44 @@ export function ShowHeader({
     artists.find(artist => artist.id === timeline?.headliner_artist_id)?.name ??
     effectiveHeadliners[0]?.name
 
+  // ONE offer for the whole header: the status line names the vendor when the
+  // anchor is withheld, and the THIS SHOW row renders the anchor when it is
+  // not. Null for cancelled, sold-out and past shows, so neither the sale-state
+  // words nor the bracket can argue with the stripe.
+  const offer = showTicketOffer(show, lifecycle)
+
+  // The same gate the listen module hides itself on, so the column rule and
+  // the module cannot disagree about whether there is a player to show.
+  const hasPlayers = listenCardsForBill(show.artists).length > 0
+  const hasAside = showHeaderHasAside({
+    hasFlyer: flyerSrc !== null,
+    hasPlayers,
+  })
+
+  // The same conditions the two history modules self-hide on, read here as
+  // well because the scene link's home and the history block's spacing turn on
+  // them before either module renders.
+  const history = showHistoryGroups({
+    hasPreviousOrNext: Boolean(timeline?.previous || timeline?.next),
+    recurrenceLineCount: billRecurrenceSegments(
+      timeline?.recurrence ?? [],
+      artists
+    ).length,
+  })
+
   return (
     <div
       className={cn(
-        'grid grid-cols-1 gap-6',
-        // SLOT: flyer plate. The second column EXISTS ONLY WHEN THERE IS A
-        // FLYER. A show with no image collapses to one full-width column
-        // rather than reserving a gutter for a placeholder. The earlier
-        // always-on plate promised an image that was never coming, and every
-        // flyerless show paid a column of whitespace for it.
+        'grid grid-cols-1 gap-y-6',
+        // The right column EXISTS ONLY WHEN THERE IS SOMETHING TO PUT IN IT.
+        // A show with no flyer and no player keeps one full-width column
+        // rather than reserving a gutter for a placeholder that promises an
+        // image or a player that is never coming.
         //
-        // EXACTLY TWO CHILDREN by construction: the content column and the
-        // plate. A third direct child would be auto-placed into row 2 of the
-        // narrow first track, under the flyer. New modules go INSIDE the
-        // content div below, not beside it.
-        flyerSrc && 'md:grid-cols-[minmax(0,18rem)_minmax(0,1fr)] md:gap-8'
+        // EXACTLY TWO CHILDREN by construction: the details column and the
+        // right column. A third direct child would be auto-placed into a
+        // second row under the details. New modules go INSIDE one of the two.
+        hasAside && 'lg:grid-cols-[minmax(0,540px)_minmax(0,1fr)] lg:gap-x-16'
       )}
     >
       <div className="min-w-0">
@@ -325,9 +359,9 @@ export function ShowHeader({
           {/* A DATE AND NOTHING ELSE. The zone here may be the fallback
               (`FALLBACK_SHOW_TIMEZONE` in `lib/utils/timeUtils`, which carries
               why that day is still the best available answer), so this line
-              builds nothing hour-level on it: the start time lives in
-              `ShowTicketRow` and refuses on a guessed zone, as the stripe above
-              does for DOORS / MUSIC / TONIGHT.
+              builds nothing hour-level on it: the start time lives on the lead
+              line under the bill and refuses on a guessed zone, as the stripe
+              above does for DOORS / MUSIC / TONIGHT.
 
               A guessed day is MARKED `~`. `features/shows/showPageDate` carries
               which renders mark and which do not: the gig timeline spine below
@@ -337,10 +371,10 @@ export function ShowHeader({
             {showPageDate(show.event_date, timing.state, timing.timezone)}
           </span>
           {/* Through the shared derivation, not `show.is_sold_out` directly.
-              This page states SOLD OUT twice — here and in the ticket row
+              This page states SOLD OUT twice — here and on the status line
               below — and a present-tense claim guarded in only one of them is
               a claim the other still makes: the badge would sit above a
-              ticket line that has withdrawn it, or above a CANCELLED stripe.
+              status line that has withdrawn it, or above a CANCELLED stripe.
               The flag is the input; whether it may be SAID is
               `saysSoldOut`'s. */}
           {saysSoldOut(show, lifecycle) && (
@@ -364,9 +398,9 @@ export function ShowHeader({
             and separators are aria-hidden, so the announced name is
             "Modest Mouse Epic Issaquah, WA". */}
         {/* `break-words`: a label or band name can be one long unbroken token
-            (a URL-ish name, a 200-character joke name), and in an 18rem-wide
-            reading column an unbreakable token would push the whole line past
-            the viewport. */}
+            (a URL-ish name, a 200-character joke name), and in a 540px details
+            column or a phone's width an unbreakable token would push the whole
+            line past the viewport. */}
         <h1 className="text-2xl md:text-3xl font-bold leading-8 md:leading-9 break-words">
           {effectiveHeadliners.map((artist, index) => (
             <span key={artist.id}>
@@ -451,83 +485,112 @@ export function ShowHeader({
           </div>
         )}
 
-        {/* SLOT: corridor modules. Both read the same archive fetch and both
-            self-hide, in the mock's order: what this city knows about the acts
-            first, still in the bill's register, then the headliner's route as
-            a banded rule that closes the bill block off from the venue.
+        {/* SLOT: when, where, what it costs. The lead line, the address, the
+            facts line and the ticket status line; see ShowLeadBlock. */}
+        <ShowLeadBlock show={show} lifecycle={lifecycle} offer={offer} />
 
-            Inside the bill's own slot rather than the venue module's because
-            they are statements ABOUT the bill: one names its acts, the other
-            follows its lead act. */}
-        <ShowBillRecurrence
-          recurrence={timeline?.recurrence ?? []}
-          artists={artists}
-        />
-        <ShowGigTimeline
-          current={currentStop}
-          previous={timeline?.previous ?? null}
-          next={timeline?.next ?? null}
-          headlinerName={spineHeadlinerName}
-        />
-
-        {/* SLOT: venue module. The co-primary entity's block, ABOVE the
-            ticket module (locked scan order: who → where/when → how much →
-            social). Name + address, facts line, venue verbs — see
-            ShowVenueModule. Self-hides for a venue-less show. */}
-        <ShowVenueModule show={show} />
-
-        {/* SLOT: ticket and action block. The what-it-costs line and every
-            verb a reader can act on, together in one band under the venue, as
-            the mock has them (PSY-1686). The remaining `actions` cluster is
-            admin/owner chrome (edit, delete, status flags) — the public verbs
-            live inside ShowTicketRow's bracket row. */}
-        <div className="mt-4 border-t border-border/60 pt-4">
-          <ShowTicketRow show={show} lifecycle={lifecycle} />
-
-          {actions && (
-            <div className="mt-3 flex flex-col items-start gap-2">{actions}</div>
-          )}
-        </div>
-
-        {/* SLOT: attendance. Going / interested / "I was there" counts land
-            here, under the actions and above the description. Deliberately
-            empty: the counts are designed but not built, and reserving visible
-            blank space for them would read as a broken module. Nothing enforces
-            this position, so treat it as the intent it is, not a guarantee. */}
-
-        {/* Description */}
+        {/* The show's own description is information, so it reads with the
+            facts above and before anything asks the reader to act. */}
         {show.description && (
           <p className="mt-4 text-muted-foreground">{show.description}</p>
         )}
+
+        {/* SLOT: actions. Every public verb, in the THIS SHOW and THE VENUE
+            rows; see ShowActionRows. */}
+        <ShowActionRows
+          show={show}
+          lifecycle={lifecycle}
+          offer={offer}
+          sceneInHistory={history.lastTimeHere}
+        />
+
+        {/* SLOT: attendance. Going / interested / "I was there" counts land
+            here, under the actions and above the history. Deliberately empty:
+            the counts are designed but not built, and reserving visible blank
+            space for them would read as a broken module. Nothing enforces this
+            position, so treat it as the intent it is, not a guarantee. */}
+
+        {/* SLOT: history. Both groups read the same archive fetch and both
+            self-hide with their labels: the headliner's route first, then what
+            this place already knows about each act. Last in the public column
+            because it is where the reader goes next, not what the night is. */}
+        {(history.onThisTour || history.lastTimeHere) && (
+          <div className="mt-4 flex flex-col gap-2.5 sm:gap-3">
+            <ShowGigTimeline
+              current={currentStop}
+              previous={timeline?.previous ?? null}
+              next={timeline?.next ?? null}
+              headlinerName={spineHeadlinerName}
+            />
+            <ShowBillRecurrence
+              recurrence={timeline?.recurrence ?? []}
+              artists={artists}
+              onward={
+                history.lastTimeHere ? <ShowSceneOnwardLink show={show} /> : null
+              }
+            />
+          </div>
+        )}
+
+        {actions && <ShowAdminRow>{actions}</ShowAdminRow>}
       </div>
 
-      {/* The plate is LAST in the document and first in the desktop grid.
-          Reading order is the reason, and it goes both ways. On a phone the
-          columns stack, and a full-width flyer at the top pushed the date, the
-          bill and the venue clean off the first screen, which is the opposite
-          of what somebody checking a show on their phone came for; here the
-          typeset facts come first and the poster follows them. For a screen
-          reader, at every width, the bill is the content and the flyer is the
-          supplement, which is the order they are now announced in.
-
-          `md:order-first` puts it back in the left column at desktop, where
-          the mock has it. */}
-      {flyerSrc && (
-        <ShowFlyerPlate
-          // Deliberately NOT keyed on the URL, matching CollectionCoverImage.
-          // The plate's pre-attach ref is identity-stable, so it cannot re-read
-          // a reused node whose state still describes the previous image, and
-          // a later failure is caught by `onError`, which React attaches at
-          // element creation. Keying would only cost the browser's seamless
-          // swap: it keeps painting the current flyer until the replacement
-          // has fully loaded, instead of blanking the column for the length of
-          // a third-party fetch every time an admin fixes an `image_url`.
-          src={flyerSrc}
-          credit={sourceVenueName(show)}
-          onError={handleFlyerError}
-          className="md:order-first"
-        />
+      {/* SLOT: the right column, the flyer at the top and the players under
+          it. LAST in the document at every width, and the reason goes both
+          ways. On a phone the columns stack, and a full-width flyer at the top
+          pushed the date, the bill and the venue clean off the first screen,
+          which is the opposite of what somebody checking a show on their phone
+          came for; here the typeset facts come first and the poster follows
+          them. For a screen reader, at every width, the bill is the content
+          and the flyer and players are the supplement, which is the order they
+          are announced in. */}
+      {hasAside && (
+        <div
+          data-testid="show-header-aside"
+          className="flex min-w-0 flex-col gap-6"
+        >
+          {flyerSrc && (
+            <ShowFlyerPlate
+              // Deliberately NOT keyed on the URL, matching
+              // CollectionCoverImage. The plate's pre-attach ref is
+              // identity-stable, so it cannot re-read a reused node whose
+              // state still describes the previous image, and a later failure
+              // is caught by `onError`, which React attaches at element
+              // creation. Keying would only cost the browser's seamless swap:
+              // it keeps painting the current flyer until the replacement has
+              // fully loaded, instead of blanking the column for the length of
+              // a third-party fetch every time an admin fixes an `image_url`.
+              src={flyerSrc}
+              credit={sourceVenueName(show)}
+              onError={handleFlyerError}
+            />
+          )}
+          {/* Self-hiding on the same gate as `hasPlayers` above. */}
+          <ShowListenModule artists={show.artists} lifecycle={lifecycle} />
+        </div>
       )}
+    </div>
+  )
+}
+
+/**
+ * The admin and owner controls, the last row of the details column behind a
+ * small ADMIN label. Rendered only when the caller passes controls, so nothing
+ * reserves space for them for any other viewer.
+ */
+function ShowAdminRow({ children }: { children: React.ReactNode }) {
+  const labelId = useId()
+  return (
+    <div
+      role="group"
+      aria-labelledby={labelId}
+      data-testid="show-admin-row"
+      className="mt-4 flex flex-wrap items-center gap-2 border-t border-border/60 pt-3"
+    >
+      <span id={labelId} className={SHOW_HEADER_LABEL_CLASS}>
+        ADMIN
+      </span>
+      {children}
     </div>
   )
 }

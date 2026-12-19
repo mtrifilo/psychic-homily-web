@@ -34,32 +34,49 @@ function makeEntry(
   }
 }
 
-/** The rendered line as one string, which is how the reader receives it. */
-function lineText(): string {
-  return screen.getByTestId('show-bill-recurrence').textContent ?? ''
+/** Each act's line as one string, which is how the reader receives it. */
+function lines(): string[] {
+  return screen
+    .getAllByTestId('bill-recurrence-line')
+    .map(line => line.textContent ?? '')
 }
 
 describe('ShowBillRecurrence', () => {
-  it('renders nothing when the archive has nothing to say', () => {
+  it('renders nothing, label included, when the archive has nothing to say', () => {
     const { container } = render(
       <ShowBillRecurrence recurrence={[]} artists={artists} />
     )
 
     expect(container).toBeEmptyDOMElement()
     expect(screen.queryByTestId('show-bill-recurrence')).not.toBeInTheDocument()
+    expect(screen.queryByText('LAST TIME HERE')).not.toBeInTheDocument()
   })
 
-  it('states when and where an act last played this city', () => {
+  it('labels its group LAST TIME HERE', () => {
     render(<ShowBillRecurrence recurrence={[makeEntry()]} artists={artists} />)
 
-    expect(lineText()).toBe(
-      'Modest Mouse last played Chicago: Nov 2023, Aragon Ballroom'
-    )
+    expect(
+      screen.getByRole('group', { name: 'LAST TIME HERE' })
+    ).toBeInTheDocument()
+  })
+
+  it('states where and when an act last played this city', () => {
+    render(<ShowBillRecurrence recurrence={[makeEntry()]} artists={artists} />)
+
+    expect(lines()).toEqual(['Modest Mouse · Chicago, Nov 2023, Aragon Ballroom'])
+  })
+
+  // The separator between the name and the detail is decoration; the spaces
+  // around it are real text, so the two are not announced run together.
+  it('hides the middot from assistive tech', () => {
+    render(<ShowBillRecurrence recurrence={[makeEntry()]} artists={artists} />)
+
+    expect(screen.getByText('·')).toHaveAttribute('aria-hidden', 'true')
   })
 
   // "Califone last played Chicago" is true of every Chicago band and says
   // nothing; living here is the fact worth stating. The touring act rides
-  // along because a line of nothing but hometown clauses does not render.
+  // along because a group of nothing but hometown lines does not render.
   it('states the hometown claim instead of a prior date when both are known', () => {
     render(
       <ShowBillRecurrence
@@ -71,8 +88,8 @@ describe('ShowBillRecurrence', () => {
       />
     )
 
-    expect(lineText()).toContain('Califone: hometown show')
-    expect(lineText()).not.toContain('Califone last played')
+    expect(lines()).toContain('Califone · hometown show')
+    expect(lines().join('\n')).not.toContain('Califone · Chicago')
   })
 
   it('states the hometown claim for an act with no prior date on record', () => {
@@ -86,10 +103,10 @@ describe('ShowBillRecurrence', () => {
       />
     )
 
-    expect(lineText()).toContain('Califone: hometown show')
+    expect(lines()).toContain('Califone · hometown show')
   })
 
-  // An all-local bill has no recurrence story: the line would repeat one
+  // An all-local bill has no recurrence story: the group would repeat one
   // phrase per act, and the bill above it already labels each act's hometown.
   it('renders nothing when every act on the bill is a hometown act', () => {
     const { container } = render(
@@ -106,7 +123,7 @@ describe('ShowBillRecurrence', () => {
     expect(screen.queryByTestId('show-bill-recurrence')).not.toBeInTheDocument()
   })
 
-  it('joins two acts with a middot and names both', () => {
+  it('gives each act its own line, in bill order', () => {
     render(
       <ShowBillRecurrence
         recurrence={[
@@ -117,13 +134,14 @@ describe('ShowBillRecurrence', () => {
       />
     )
 
-    expect(lineText()).toBe(
-      'Modest Mouse last played Chicago: Nov 2023, Aragon Ballroom · Califone: hometown show'
-    )
+    expect(lines()).toEqual([
+      'Modest Mouse · Chicago, Nov 2023, Aragon Ballroom',
+      'Califone · hometown show',
+    ])
   })
 
   // Names come from the bill, so an entry the bill cannot name is dropped
-  // rather than rendered nameless or left holding a separator.
+  // rather than rendered nameless.
   it('drops an entry for an act that is not on the bill', () => {
     render(
       <ShowBillRecurrence
@@ -136,10 +154,7 @@ describe('ShowBillRecurrence', () => {
       />
     )
 
-    expect(lineText()).toBe(
-      'Modest Mouse last played Chicago: Nov 2023, Aragon Ballroom'
-    )
-    expect(lineText()).not.toContain('·')
+    expect(lines()).toEqual(['Modest Mouse · Chicago, Nov 2023, Aragon Ballroom'])
   })
 
   it('renders nothing when no entry names an act on the bill', () => {
@@ -154,7 +169,7 @@ describe('ShowBillRecurrence', () => {
   })
 
   // An act with neither a hometown claim nor a prior date contributes no
-  // segment at all.
+  // line at all.
   it('drops an entry with no hometown claim and no prior date', () => {
     const { container } = render(
       <ShowBillRecurrence
@@ -177,13 +192,10 @@ describe('ShowBillRecurrence', () => {
       />
     )
 
-    expect(lineText()).toBe(
-      'Modest Mouse last played Evanston: Nov 2023, Aragon Ballroom'
-    )
-    expect(lineText()).not.toContain('last played Chicago')
+    expect(lines()).toEqual(['Modest Mouse · Evanston, Nov 2023, Aragon Ballroom'])
   })
 
-  it('drops the city clause without a dangling space for a place-less room', () => {
+  it('drops the city without a dangling comma for a place-less room', () => {
     render(
       <ShowBillRecurrence
         recurrence={[makeEntry({ last_played: makeStop({ city: '' }) })]}
@@ -191,12 +203,25 @@ describe('ShowBillRecurrence', () => {
       />
     )
 
-    expect(lineText()).toBe(
-      'Modest Mouse last played Nov 2023, Aragon Ballroom'
+    expect(lines()).toEqual(['Modest Mouse · Nov 2023, Aragon Ballroom'])
+    expect(lines()[0]).not.toMatch(/ {2}|· ,/)
+  })
+
+  // The venue's scene link closes the group when the caller hands it over,
+  // after every act's line.
+  it('closes the group with the onward link after the lines', () => {
+    render(
+      <ShowBillRecurrence
+        recurrence={[makeEntry()]}
+        artists={artists}
+        onward={<a href="/scenes/chicago-il">More shows in Chicago</a>}
+      />
     )
-    // The clause is dropped whole: no space left where the city was, and no
-    // colon left standing on its own.
-    expect(lineText()).not.toMatch(/ {2}/)
-    expect(lineText()).not.toContain('played :')
+
+    const onward = screen.getByRole('link', { name: 'More shows in Chicago' })
+    const [line] = screen.getAllByTestId('bill-recurrence-line')
+    expect(
+      line.compareDocumentPosition(onward) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
   })
 })

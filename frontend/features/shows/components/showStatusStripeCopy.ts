@@ -103,7 +103,7 @@ function formatStripeTime(instant: number, timeZone: string): string {
 }
 
 /**
- * The venue module's announced-times fragment: "DOORS 7PM / MUSIC 8PM",
+ * The venue facts line's announced-times fragment: "DOORS 7PM / MUSIC 8PM",
  * "DOORS 7PM", or null when nothing is printable.
  *
  * Lives here, beside the stripe's copy, because it is the SAME statement the
@@ -119,7 +119,7 @@ function formatStripeTime(instant: number, timeZone: string): string {
  * halves of one fact.
  *
  * Yes, this means DOORS can print twice on one page — the stripe states it
- * as status, the venue module as a fact sheet. That repetition is the
+ * as status, the venue facts line as a fact sheet. That repetition is the
  * locked mock's, which renders both, and it is why the two MUST share this
  * module: twice is the design, twice-in-two-registers would be the bug.
  */

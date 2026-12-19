@@ -60,11 +60,15 @@ vi.mock('@/components/shared/FollowButton', () => ({
 // See ShowDetail.test: the `@/features/notifications` mock here served only
 // ShowVenueModule's retired [Notify me] bracket (PSY-1905).
 
+// The player is a third-party iframe behind a query; the listen module's own
+// cards are covered in ShowListenModule.test, and these tests only need to know
+// whether the right column holds one.
 vi.mock('@/components/shared', async importOriginal => ({
   ...(await importOriginal<typeof import('@/components/shared')>()),
   AddToCollectionButton: () => (
     <button data-testid="add-to-collection">[Add to collection]</button>
   ),
+  MusicEmbed: () => <div data-testid="music-embed" />,
 }))
 
 import { ShowHeader } from './ShowHeader'
@@ -119,14 +123,32 @@ function supportLineText(): string {
   return marker.parentElement?.textContent ?? ''
 }
 
-/** The grid that decides whether the flyer column exists at all. */
+/** The grid that decides whether the right column exists at all. */
 function layoutGrid(): HTMLElement {
   const grid = screen.getByRole('heading', { level: 1 }).closest('.grid')
   if (!grid) throw new Error('layout grid not found')
   return grid as HTMLElement
 }
 
-const TWO_COLUMN_CLASS = 'md:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]'
+const TWO_COLUMN_CLASS = 'lg:grid-cols-[minmax(0,540px)_minmax(0,1fr)]'
+
+/** A bill act with a Spotify artist page, which is enough for a player card. */
+function playableArtist(overrides: Partial<ArtistResponse> = {}): ArtistResponse {
+  return makeArtist({
+    socials: { spotify: 'https://open.spotify.com/artist/1a2b3c4d5e6f7g8h9i0jkl' },
+    ...overrides,
+  })
+}
+
+/** Each element opens after the one before it in the document. */
+function expectInDocumentOrder(elements: Element[]) {
+  for (let i = 1; i < elements.length; i++) {
+    expect(
+      elements[i - 1].compareDocumentPosition(elements[i]) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+  }
+}
 
 describe('ShowHeader SOLD OUT badge', () => {
   // `getAllByText`, because an upcoming sold-out show says SOLD OUT TWICE:
@@ -195,16 +217,17 @@ describe('ShowHeader date register', () => {
 })
 
 describe('ShowHeader layout', () => {
-  // The locked decision: no flyer means no reserved gutter. The earlier
-  // always-on placeholder promised an image that was never coming.
-  it('collapses to one full-width column when the show has no flyer', () => {
+  // With no flyer and no player there is nothing for a right column to hold,
+  // and the details keep the full width rather than sharing it with a gutter.
+  it('keeps one full-width column with neither a flyer nor a player', () => {
     render(<ShowHeader lifecycle="upcoming" show={makeShow({ image_url: null })} />)
 
     expect(screen.queryByTestId('show-flyer-plate')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('show-header-aside')).not.toBeInTheDocument()
     expect(layoutGrid()).not.toHaveClass(TWO_COLUMN_CLASS)
   })
 
-  it('renders the flyer beside the bill when the show has one', () => {
+  it('renders the flyer in the right column when the show has one', () => {
     render(
       <ShowHeader
         lifecycle="upcoming"
@@ -216,26 +239,85 @@ describe('ShowHeader layout', () => {
       'src',
       'https://flyers.example/poster.jpg'
     )
+    expect(screen.getByTestId('show-header-aside')).toContainElement(
+      screen.getByTestId('show-flyer-plate')
+    )
     expect(layoutGrid()).toHaveClass(TWO_COLUMN_CLASS)
   })
 
-  // The plate is last in the DOM so a phone gets the bill before the poster
-  // and a screen reader hears the content before the supplement. Desktop puts
-  // it back in the mock's left column with `order`, not with markup order.
-  it('reads after the bill in the document and renders left of it on desktop', () => {
+  // The owner's option B: the players sit beside the details on a wide
+  // screen, so a show with a player and no flyer still has a right column.
+  it('puts the players in the right column when the show has no flyer', () => {
     render(
       <ShowHeader
         lifecycle="upcoming"
-        show={makeShow({ image_url: 'https://flyers.example/poster.jpg' })}
+        show={makeShow({ image_url: null, artists: [playableArtist()] })}
       />
     )
 
-    const plate = screen.getByTestId('show-flyer-plate')
-    expect(plate).toHaveClass('md:order-first')
-    expect(
-      screen.getByRole('heading', { level: 1 }).compareDocumentPosition(plate) &
-        Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy()
+    expect(screen.getByTestId('show-header-aside')).toContainElement(
+      screen.getByTestId('show-listen-module')
+    )
+    expect(screen.queryByTestId('show-flyer-plate')).not.toBeInTheDocument()
+    expect(layoutGrid()).toHaveClass(TWO_COLUMN_CLASS)
+  })
+
+  // The owner's call: the flyer at the top of the right column, then
+  // "Listen / Before you go".
+  it('stacks the flyer above the players in the right column', () => {
+    render(
+      <ShowHeader
+        lifecycle="upcoming"
+        show={makeShow({
+          image_url: 'https://flyers.example/poster.jpg',
+          artists: [playableArtist()],
+        })}
+      />
+    )
+
+    expectInDocumentOrder([
+      screen.getByTestId('show-flyer-plate'),
+      screen.getByRole('heading', { level: 2, name: 'Listen / Before you go' }),
+    ])
+  })
+
+  // The right column is LAST in the DOM so a phone gets the bill, the facts,
+  // the actions and the history before the poster and the players, and a
+  // screen reader hears the content before the supplement.
+  it('reads after the whole details column in the document', () => {
+    render(
+      <ShowHeader
+        lifecycle="upcoming"
+        show={makeShow({
+          image_url: 'https://flyers.example/poster.jpg',
+          artists: [playableArtist()],
+        })}
+        timeline={{
+          headliner_artist_id: 1,
+          previous: {
+            show_id: 9,
+            show_slug: 'earlier',
+            event_date: '2026-08-01T03:00:00Z',
+            timezone: 'America/Phoenix',
+            venue_name: 'Earlier Room',
+            venue_slug: 'earlier-room',
+            city: 'Mesa',
+            state: 'AZ',
+          },
+          next: null,
+          recurrence: [],
+        }}
+        actions={<button type="button">Edit</button>}
+      />
+    )
+
+    expectInDocumentOrder([
+      screen.getByRole('heading', { level: 1 }),
+      screen.getByTestId('show-action-rows'),
+      screen.getByTestId('show-gig-timeline'),
+      screen.getByTestId('show-admin-row'),
+      screen.getByTestId('show-header-aside'),
+    ])
   })
 
   // The backend stores `image_url` untrimmed, so the padded form genuinely
@@ -510,10 +592,9 @@ describe('ShowHeader layout', () => {
       render(<ShowHeader lifecycle="upcoming" show={berlinShow()} />)
 
       // The fallback zone is at most a day out on a date but hours out on a
-      // clock, so the page declines to print a clock at all: the ticket row's
-      // start time and the venue module's DOORS / MUSIC line both refuse on the
-      // same test one level down (`startTimeFactSegment`,
-      // `doorsMusicFactSegment`).
+      // clock, so the page declines to print a clock at all: the lead line's
+      // start time and the facts line's DOORS / MUSIC both refuse on the same
+      // test one level down (`startTimeFactSegment`, `doorsMusicFactSegment`).
       //
       // Case-SENSITIVE. The clock register is uppercase ("8PM"), and a
       // case-insensitive match would fire on a date abutting any bill entry
@@ -540,10 +621,13 @@ describe('ShowHeader layout', () => {
         />
       )
 
-      // Exact, not a substring: the venue module's times line also contains
-      // "5AM", and a loose matcher would pass on that alone even if the ticket
-      // row's start time stopped rendering.
+      // Exact, not a substring: the facts line's times also contain "5AM",
+      // and a loose matcher would pass on that alone even if the lead line's
+      // start time stopped rendering.
       expect(screen.getByText('5AM')).toBeInTheDocument()
+      expect(screen.getByTestId('show-lead-line')).toHaveTextContent(
+        '5AM at The Venue'
+      )
       expect(screen.getByText('DOORS 4AM / MUSIC 5AM')).toBeInTheDocument()
     })
   })
@@ -995,7 +1079,7 @@ describe('ShowHeader bill rendering', () => {
   })
 })
 
-describe('ShowHeader corridor modules', () => {
+describe('ShowHeader history groups', () => {
   const billedShow = makeShow({
     artists: [
       makeArtist({
@@ -1047,14 +1131,7 @@ describe('ShowHeader corridor modules', () => {
     )
   }
 
-  /** The `w/` grid, which is the block both modules must render after. */
-  function supportBlock(): HTMLElement {
-    const block = screen.getByText('w/').parentElement
-    if (!block) throw new Error('support block not found')
-    return block
-  }
-
-  it('renders both corridor modules for a populated timeline', () => {
+  it('renders both history groups, labelled, for a populated timeline', () => {
     render(
       <ShowHeader
         lifecycle="upcoming"
@@ -1065,11 +1142,13 @@ describe('ShowHeader corridor modules', () => {
 
     expect(screen.getByTestId('show-bill-recurrence')).toBeInTheDocument()
     expect(screen.getByTestId('show-gig-timeline')).toBeInTheDocument()
+    expect(screen.getByText('ON THIS TOUR')).toBeInTheDocument()
+    expect(screen.getByText('LAST TIME HERE')).toBeInTheDocument()
   })
 
-  // Both modules are statements ABOUT the bill, so they close the bill block
-  // off rather than opening the venue's.
-  it('places both modules after the support line and before the venue module', () => {
+  // History comes AFTER the information and the actions: the owner's order is
+  // information first, then actions, then history. ON THIS TOUR leads it.
+  it('places history after the action rows, the tour before last time here', () => {
     render(
       <ShowHeader
         lifecycle="upcoming"
@@ -1078,14 +1157,65 @@ describe('ShowHeader corridor modules', () => {
       />
     )
 
-    const support = supportBlock()
-    const recurrence = screen.getByTestId('show-bill-recurrence')
+    const actions = screen.getByTestId('show-action-rows')
     const spine = screen.getByTestId('show-gig-timeline')
-    const venue = screen.getByTestId('show-venue-module')
+    const recurrence = screen.getByTestId('show-bill-recurrence')
 
-    expect(precedes(support, recurrence)).toBe(true)
-    expect(precedes(recurrence, spine)).toBe(true)
-    expect(precedes(spine, venue)).toBe(true)
+    expect(precedes(screen.getByTestId('show-lead-line'), actions)).toBe(true)
+    expect(precedes(actions, spine)).toBe(true)
+    expect(precedes(spine, recurrence)).toBe(true)
+  })
+
+  // A label hides with its content: with only a tour neighbour, LAST TIME
+  // HERE is absent label and all, and the reverse.
+  it('hides each history label with its own content', () => {
+    const { rerender } = render(
+      <ShowHeader
+        lifecycle="upcoming"
+        show={billedShow}
+        timeline={makeTimeline({ recurrence: [] })}
+      />
+    )
+    expect(screen.getByText('ON THIS TOUR')).toBeInTheDocument()
+    expect(screen.queryByText('LAST TIME HERE')).not.toBeInTheDocument()
+
+    rerender(
+      <ShowHeader
+        lifecycle="upcoming"
+        show={billedShow}
+        timeline={makeTimeline({ previous: null, next: null })}
+      />
+    )
+    expect(screen.queryByText('ON THIS TOUR')).not.toBeInTheDocument()
+    expect(screen.getByText('LAST TIME HERE')).toBeInTheDocument()
+  })
+
+  // The scene link closes LAST TIME HERE when that group renders, and stays
+  // in THE VENUE row when it does not, so it is on the page exactly once.
+  it('puts More shows in {city} under LAST TIME HERE, or in THE VENUE row without it', () => {
+    const withScene = {
+      ...billedShow,
+      scene: { slug: 'chicago-il', city: 'Chicago', state: 'IL' },
+    }
+    const { rerender } = render(
+      <ShowHeader
+        lifecycle="upcoming"
+        show={withScene}
+        timeline={makeTimeline()}
+      />
+    )
+    const inHistory = screen.getAllByRole('link', { name: /More shows in Chicago/ })
+    expect(inHistory).toHaveLength(1)
+    expect(screen.getByTestId('show-bill-recurrence')).toContainElement(
+      inHistory[0]
+    )
+
+    rerender(<ShowHeader lifecycle="upcoming" show={withScene} />)
+    const inVenueRow = screen.getAllByRole('link', { name: /More shows in Chicago/ })
+    expect(inVenueRow).toHaveLength(1)
+    expect(
+      screen.getByRole('group', { name: 'THE VENUE' })
+    ).toContainElement(inVenueRow[0])
   })
 
   // The spine follows ONE act. On a co-headline bill the heading names several,
@@ -1123,12 +1253,15 @@ describe('ShowHeader corridor modules', () => {
   })
 
   // The caller may not fetch the archive at all, and it is in flight on the
-  // first paint of every page that does. The header is complete without it.
-  it('renders neither module when there is no timeline', () => {
+  // first paint of every page that does. The header is complete without it,
+  // and no label paints ahead of what it labels.
+  it('renders neither group nor label when there is no timeline', () => {
     render(<ShowHeader lifecycle="upcoming" show={billedShow} />)
 
     expect(screen.queryByTestId('show-bill-recurrence')).not.toBeInTheDocument()
     expect(screen.queryByTestId('show-gig-timeline')).not.toBeInTheDocument()
+    expect(screen.queryByText('ON THIS TOUR')).not.toBeInTheDocument()
+    expect(screen.queryByText('LAST TIME HERE')).not.toBeInTheDocument()
   })
 
   // The marker is dated on the room's clock, the same one the date line above
@@ -1156,7 +1289,121 @@ describe('ShowHeader corridor modules', () => {
       <ShowHeader lifecycle="upcoming" show={show} timeline={makeTimeline()} />
     )
 
-    expect(screen.getByText('AUG 15 THE VENUE')).toBeInTheDocument()
+    expect(screen.getByTestId('gig-timeline-current')).toHaveTextContent(
+      'AUG 15 · THE VENUE'
+    )
     expect(screen.queryByText(/AUG 16/)).not.toBeInTheDocument()
+  })
+})
+
+describe('ShowHeader information before actions', () => {
+  // 8 PM Aug 14 in Phoenix, in the venue's own zone.
+  const phoenixShow = (overrides: Partial<ShowResponse> = {}) =>
+    makeShow({
+      event_date: '2026-08-15T03:00:00Z',
+      venues: [
+        {
+          id: 1,
+          slug: 'the-venue',
+          name: 'The Venue',
+          address: '717 S Central Ave, Phoenix, AZ 85003',
+          city: 'Phoenix',
+          state: 'AZ',
+          timezone: 'America/Phoenix',
+          verified: true,
+        },
+      ],
+      ...overrides,
+    })
+
+  it('reads the time and the venue as one lead line under the bill', () => {
+    render(<ShowHeader lifecycle="upcoming" show={phoenixShow()} />)
+
+    expect(screen.getByTestId('show-lead-line')).toHaveTextContent(
+      '8PM at The Venue'
+    )
+  })
+
+  // The hour is said once in the header block: on the lead line, not again on
+  // the status line.
+  it('states the start time once in the header', () => {
+    render(
+      <ShowHeader
+        lifecycle="upcoming"
+        show={phoenixShow({ price: 25, ticket_url: 'https://tix.example/1' })}
+      />
+    )
+
+    expect(screen.getAllByText(/\b8PM\b/)).toHaveLength(1)
+    expect(screen.getByTestId('ticket-line')).toHaveTextContent(
+      'ON SALE · $25 · tix.example'
+    )
+  })
+
+  it('prints the address with the city and state once', () => {
+    render(<ShowHeader lifecycle="upcoming" show={phoenixShow()} />)
+
+    expect(screen.getByTestId('venue-location').textContent).toBe(
+      '717 S Central Ave, Phoenix, AZ 85003'
+    )
+  })
+
+  // The description is information, so it reads with the facts and before
+  // anything asks the reader to act.
+  it('places the description after the status line and before the actions', () => {
+    render(
+      <ShowHeader
+        lifecycle="upcoming"
+        show={phoenixShow({ price: 25, description: 'An early all-ages set.' })}
+      />
+    )
+
+    expectInDocumentOrder([
+      screen.getByTestId('ticket-line'),
+      screen.getByText('An early all-ages set.'),
+      screen.getByTestId('show-action-rows'),
+    ])
+  })
+
+  // No link sits between two blocks of information: every verb is inside one
+  // of the two labelled rows, and the rows follow the information block.
+  it('puts every public verb inside the THIS SHOW or THE VENUE row', () => {
+    render(<ShowHeader lifecycle="upcoming" show={phoenixShow()} />)
+
+    const thisShow = screen.getByRole('group', { name: 'THIS SHOW' })
+    const theVenue = screen.getByRole('group', { name: 'THE VENUE' })
+    expect(thisShow).toContainElement(screen.getByText('Save'))
+    expect(thisShow).toContainElement(screen.getByText('Add to calendar'))
+    expect(thisShow).toContainElement(screen.getByTestId('add-to-collection'))
+    expect(theVenue).toContainElement(screen.getByTestId('follow-venue'))
+    expect(theVenue).toContainElement(
+      screen.getByRole('link', { name: /More at The Venue/ })
+    )
+    expect(
+      screen
+        .getByTestId('show-lead-block')
+        .querySelectorAll('button, a:not([href^="/venues/"])')
+    ).toHaveLength(0)
+  })
+
+  // The moderation controls are the last row of the details column, behind a
+  // small label, and reserve nothing for anybody else.
+  it('renders the ADMIN row only when the caller passes controls', () => {
+    const { rerender } = render(
+      <ShowHeader lifecycle="upcoming" show={phoenixShow()} />
+    )
+    expect(screen.queryByTestId('show-admin-row')).not.toBeInTheDocument()
+    expect(screen.queryByText('ADMIN')).not.toBeInTheDocument()
+
+    rerender(
+      <ShowHeader
+        lifecycle="upcoming"
+        show={phoenixShow()}
+        actions={<button type="button">Edit</button>}
+      />
+    )
+    const admin = screen.getByRole('group', { name: 'ADMIN' })
+    expect(admin).toContainElement(screen.getByRole('button', { name: 'Edit' }))
+    expectInDocumentOrder([screen.getByTestId('show-action-rows'), admin])
   })
 })
