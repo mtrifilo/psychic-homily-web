@@ -21,8 +21,10 @@
 # captures from earlier script versions; a traffic doc captured before the
 # left-out-segments split; a snapshot script that fails; snapshot docs of an
 # unrecognised shape (some refusal paths, not all); the incident feed
-# (overlap rules, offsets, not-ended entries, unreachable, an error status,
-# garbled); and the promotes (in window, none in window, unreadable).
+# (overlap rules, offsets, entries with no end, each entry's updates oldest
+# first, no updates, a long update text cut, unreachable, an error status,
+# garbled, malformed updates); and the promotes (in window, none in window,
+# unreadable).
 #
 # Runs in CI (Migration Lint) and locally:
 #   bash scripts/growth-read_test.sh
@@ -253,22 +255,41 @@ expect_line "| Pages per visit, left-out segments removed | 1.00 | 1.05 |"
 expect_line "| Left-out-removed visitor-days per click (days in both series) | 1.00 | 1.55 (over 26 days) |"
 expect_line "| Ratio above 1.5 |  | **above 1.5** |"
 expect_line "Filters, 2026-11-09 → 2026-12-06: all segments \`referrerHostname eq 'google.com'\`; left-out segments removed \`referrerHostname eq 'google.com' and osName ne 'GNU/Linux'\`."
-# The incidents that overlap the window, in begin order, in UTC, each name in
-# a code span so feed text cannot become a link, markup or a table cell.
+# The incidents that overlap the window, in opening order, in UTC, then each
+# one's updates oldest first; every feed text is in a code span so it cannot
+# become a link, markup or a table cell, and a long update text is cut.
 expected_incidents="$(cat <<'ROWS'
-| Incident | Begin | End |
+| Incident | Entry opened | Entry closed |
 | --- | --- | --- |
 | `Ends on the first day` | 2026-11-01 08:00 | 2026-11-09 00:30 |
+| `Preannounced, released, completed` | 2026-11-10 16:00 | 2026-11-30 09:00 |
 | `Offset times convert to UTC` | 2026-11-15 12:00 | 2026-11-15 17:00 |
-| `Not ended, no end key` | 2026-11-20 15:00 | not ended |
+| `No end key, preannounced only` | 2026-11-20 15:00 | no end recorded |
 | `Markup [stays](https://example.invalid/) 'inert' <b>here</b>` | 2026-11-21 00:00 | 2026-11-21 01:00 |
-| `Not ended, null end` | 2026-11-24 15:00 | not ended |
+| `Null end, empty updates` | 2026-11-24 15:00 | no end recorded |
 | `Starts on the last day \| with a pipe` | 2026-12-06 23:30 | 2026-12-09 10:00 |
+| Incident | Update | Status | Text |
+| --- | --- | --- | --- |
+| `Ends on the first day` | 2026-11-01 08:10 | none given | `This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text run` (cut; 266 characters in all) |
+| `Preannounced, released, completed` | 2026-11-10 16:05 | `SERVICE_INFORMATION` | `Preannounced the invented update.` |
+| `Preannounced, released, completed` | 2026-11-18 12:00 | `SERVICE_INFORMATION` | `Released the invented update on November 16, 2026.` |
+| `Preannounced, released, completed` | 2026-11-30 09:00 | `AVAILABLE` | `The rollout was complete as of November 30, 2026.` |
+| `Offset times convert to UTC` | 2026-11-15 16:30 | `AVAILABLE` | `Times with an offset are listed in UTC.` |
+| `No end key, preannounced only` | 2026-11-20 15:01 | `SERVICE_INFORMATION` | `Preannounced the invented update; it will be released in the coming weeks.` |
+| `Markup [stays](https://example.invalid/) 'inert' <b>here</b>` | 2026-11-21 00:20 | `SERVICE_DISRUPTION` | `A pipe \| a 'backtick' [a link](https://example.invalid/) <https://example.invalid/auto> <b>bold</b> and a second line` |
+| `Null end, empty updates` |  |  | no updates are listed |
+| `Starts on the last day \| with a pipe` |  |  | no updates are listed |
 ROWS
 )"
-got_incidents="$(awk '/^## Google Search Status/{on=1; next} /^## /{on=0} on && /^\|/' "$DOC")"
+incident_section="$(awk '/^## Google Search Status/{on=1; next} /^## /{on=0} on' "$DOC")"
+got_incidents="$(printf '%s\n' "$incident_section" | grep '^|')"
 [ "$got_incidents" = "$expected_incidents" ] \
   || fail "incident rows differ:$(diff <(printf '%s\n' "$expected_incidents") <(printf '%s\n' "$got_incidents"))"
+expect_line "Google can open an entry with a preannouncement, so an entry's opening time need not be when the update was released: the release and completion dates are in the text of its updates, listed oldest first in the second table."
+if printf '%s\n' "$incident_section" | grep -iq 'not ended'; then
+  fail "expected the incident section not to say 'not ended'"
+fi
+expect_no_text "never listed"
 # The promotes dated inside the window; an annotated tag resolves to its commit.
 expected_promotes="$(cat <<ROWS
 | Tag | Date | Commit |
@@ -511,6 +532,27 @@ printf '[{"external_desc": "x", "begin": "0001-01-01T00:30:00+01:00", "end": nul
 STUB_STATUS="$TMP/overflow.json" run "$OUT"
 expect_status 0
 expect_line "**Unreadable:** \`https://status.search.google.com/incidents.json\` could not be read (\`its body is not the incident list this script reads: OverflowError: date value out of range\`), so this section lists nothing. Read the Search Status Dashboard by hand."
+
+# Each updates value below breaks the shape the section reads: not a list, a
+# null, an entry that is not an object, a text that is not a string, a missing
+# when. The entry is outside the window, so the whole feed is checked, not only
+# the entries listed.
+for updates in '{}' 'null' '["x"]' '[{"when": "2026-12-01T00:00:00+00:00", "text": 5}]' '[{"text": "no when"}]'; do
+  CASE="a malformed updates value makes the feed unreadable, not the run fail: $updates"
+  rm "$DOC"
+  printf '[{"external_desc": "x", "begin": "2026-12-20T00:00:00+00:00", "end": null, "updates": %s}]' "$updates" >"$TMP/bad-updates.json"
+  STUB_STATUS="$TMP/bad-updates.json" run "$OUT"
+  expect_status 0
+  expect_line "**Unreadable:** \`https://status.search.google.com/incidents.json\` could not be read (\`its body is not the incident list this script reads: ValueError: an entry's updates are not a list of objects with string when and text\`), so this section lists nothing. Read the Search Status Dashboard by hand."
+  expect_no_text "| Incident |"
+done
+
+CASE="an update time without an offset makes the feed unreadable"
+rm "$DOC"
+printf '[{"external_desc": "x", "begin": "2026-11-20T00:00:00+00:00", "end": null, "updates": [{"when": "2026-11-20T01:00:00", "text": "t"}]}]' >"$TMP/naive-update.json"
+STUB_STATUS="$TMP/naive-update.json" run "$OUT"
+expect_status 0
+expect_line "**Unreadable:** \`https://status.search.google.com/incidents.json\` could not be read (\`its body is not the incident list this script reads: ValueError: no offset\`), so this section lists nothing. Read the Search Status Dashboard by hand."
 
 CASE="no promote in the window"
 rm "$DOC"

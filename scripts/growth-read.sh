@@ -668,6 +668,27 @@ def cell_code(text):
     return code(clean(text)).replace("|", "\\|")
 
 
+# Update texts run to several hundred characters; the cut keeps the table
+# readable, and the mark says the text continues on the dashboard.
+UPDATE_TEXT_LIMIT = 200
+
+
+def update_text_cell(text):
+    if len(text) <= UPDATE_TEXT_LIMIT:
+        return cell_code(text)
+    return cell_code(text[:UPDATE_TEXT_LIMIT]) + f" (cut; {len(text)} characters in all)"
+
+
+def update_history(item):
+    """An entry's updates, oldest first, as (when, status, text)."""
+    updates = item.get("updates", [])
+    if not isinstance(updates, list) or not all(
+            isinstance(u, dict) and isinstance(u.get("when"), str) and isinstance(u.get("text"), str)
+            for u in updates):
+        raise ValueError("an entry's updates are not a list of objects with string when and text")
+    return sorted(((parse_time(u["when"]), u.get("status"), u["text"]) for u in updates), key=lambda u: u[0])
+
+
 incidents = None
 if feed_state == "ok":
     try:
@@ -682,7 +703,7 @@ if feed_state == "ok":
                 raise ValueError("an entry lacks external_desc, begin or end")
             begin = parse_time(item["begin"])
             end = parse_time(item["end"]) if item.get("end") else None
-            incidents.append((begin, end, item["external_desc"]))
+            incidents.append((begin, end, item["external_desc"], update_history(item)))
     # Anything the feed's content can raise (bad JSON, bad dates, dates out of
     # range, deep nesting) makes it unreadable, never a failed run.
     except Exception as exc:
@@ -700,10 +721,23 @@ else:
     if not overlapping:
         emit(f"The feed was read and none of its {len(incidents)} incidents overlaps this window.")
     else:
-        emit("| Incident | Begin | End |")
+        emit("Google can open an entry with a preannouncement, so an entry's opening time need not be when the update "
+             "was released: the release and completion dates are in the text of its updates, listed oldest first in the "
+             "second table.")
+        emit("")
+        emit("| Incident | Entry opened | Entry closed |")
         emit("| --- | --- | --- |")
-        for begin, end, name in overlapping:
-            emit(f"| {cell_code(name)} | {begin:%Y-%m-%d %H:%M} | {end.strftime('%Y-%m-%d %H:%M') if end else 'not ended'} |")
+        for begin, end, name, _ in overlapping:
+            emit(f"| {cell_code(name)} | {begin:%Y-%m-%d %H:%M} | {end.strftime('%Y-%m-%d %H:%M') if end else 'no end recorded'} |")
+        emit("")
+        emit("| Incident | Update | Status | Text |")
+        emit("| --- | --- | --- | --- |")
+        for _, _, name, history in overlapping:
+            if not history:
+                emit(f"| {cell_code(name)} |  |  | no updates are listed |")
+            for when, status, text in history:
+                status_cell = cell_code(status) if isinstance(status, str) else "none given"
+                emit(f"| {cell_code(name)} | {when:%Y-%m-%d %H:%M} | {status_cell} | {update_text_cell(text)} |")
 emit("")
 
 # --- Production promotes -----------------------------------------------------
