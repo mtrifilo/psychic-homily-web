@@ -38,16 +38,22 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      # Full history: the rule compares merge bases and ancestry, and the base
-      # branch's current tip comes from the fetched origin/main.
+      # Every commit and tree, since the rule compares merge bases and
+      # ancestry and reads the base branch's current tip from origin/main, but
+      # no blobs up front: git fetches the few the two diffs read on demand,
+      # anonymously, which works because the repository is public. The work
+      # tree holds only the check script.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: scripts/check_pr_test_record.sh
+          sparse-checkout-cone-mode: false
           persist-credentials: false
 
       # The base branch's copy when it has one. The pull request's own copy is
       # used only while the base has none, which is true only for the pull
-      # request that adds the script.
+      # request that adds the script; the fallback can go once it has merged.
       - name: Take the check script from the base branch
         env:
           BASE_REF: origin/${{ github.base_ref }}

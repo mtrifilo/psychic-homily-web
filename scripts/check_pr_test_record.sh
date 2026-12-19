@@ -66,9 +66,8 @@ problem() {
   fi
 }
 
-# Fail-closed exit for a broken assumption about the clone or the inputs,
-# which no edit to the description can fix.
-broken() {
+# Report and stop: the checks after a failure depend on what failed.
+fail_now() {
   problem "$1"
   exit 1
 }
@@ -84,16 +83,16 @@ esac
 head_sha="${PR_HEAD_SHA:-}"
 base_ref="${PR_BASE_REF:-}"
 if ! [[ "$head_sha" =~ ^[0-9a-f]{40}$ ]]; then
-  broken "PR_HEAD_SHA is not a full commit hash, so the check cannot run; the workflow must pass the pull request's head SHA."
+  fail_now "PR_HEAD_SHA is not a full commit hash, so the check cannot run; the workflow must pass the pull request's head SHA."
 fi
 if [ -z "$base_ref" ]; then
-  broken "PR_BASE_REF is empty, so the check cannot run; the workflow must pass the base branch ref, such as origin/main."
+  fail_now "PR_BASE_REF is empty, so the check cannot run; the workflow must pass the base branch ref, such as origin/main."
 fi
 if ! git cat-file -e "${head_sha}^{commit}" 2>/dev/null; then
-  broken "Head commit $head_sha is not in this clone; re-run the job, and if it fails again check that the checkout fetches full history."
+  fail_now "Head commit $head_sha is not in this clone; re-run the job, and if it fails again check that the checkout fetches full history."
 fi
 if ! base_tip="$(git rev-parse --verify --quiet "${base_ref}^{commit}")"; then
-  broken "Base ref $base_ref is not in this clone; re-run the job, and if it fails again check that the checkout fetches all branches."
+  fail_now "Base ref $base_ref is not in this clone; re-run the job, and if it fails again check that the checkout fetches all branches."
 fi
 
 # --- 1. the description's form ------------------------------------------------
@@ -165,7 +164,7 @@ tested_full="$(git rev-parse --verify --quiet "${tested}^{commit}" 2>/dev/null |
 case "$tested_full" in
   "$tested"*) ;;
   *)
-    broken "Tested commit $tested does not resolve to one commit in this repository; give its full 40-character hash, and if you rebased or force-pushed since testing, re-run your tests on the new head and name that."
+    fail_now "Tested commit $tested does not resolve to one commit in this repository; give its full 40-character hash, and if you rebased or force-pushed since testing, re-run your tests on the new head and name that."
     ;;
 esac
 
@@ -178,11 +177,13 @@ if [ "$tested_full" = "$head_sha" ]; then
 fi
 
 if ! git merge-base --is-ancestor "$tested_full" "$head_sha"; then
-  broken "Tested commit $tested_short is not in this pull request's history (head $head_short); name the commit your local tests ran on, and after a rebase or force-push re-run them on the new head and name that."
+  fail_now "Tested commit $tested_short is not in this pull request's history (head $head_short); name the commit your local tests ran on, and after a rebase or force-push re-run them on the new head and name that."
 fi
 
+# The comparison below would fail this too (its own change is empty); this
+# branch exists for the clearer message.
 if git merge-base --is-ancestor "$tested_full" "$base_tip"; then
-  broken "Tested commit $tested_short is a commit of the base branch, not of this pull request; name the commit on this pull request's branch that your local tests ran on."
+  fail_now "Tested commit $tested_short is a commit of the base branch, not of this pull request; name the commit on this pull request's branch that your local tests ran on."
 fi
 
 # own_change <commit>: a hash of the pull request's own change at <commit>,
@@ -200,12 +201,12 @@ own_change() {
 }
 
 if ! tested_change="$(own_change "$tested_full")" || ! head_change="$(own_change "$head_sha")"; then
-  broken "git could not compute the pull request's change against $base_ref; re-run the job, and if it fails again read the git error above this line."
+  fail_now "git could not compute the pull request's change against $base_ref; re-run the job, and if it fails again read the git error above this line."
 fi
 
 if [ "$tested_change" != "$head_change" ]; then
-  problem "The pull request's own change at head $head_short differs from its change at Tested commit $tested_short, so a later commit changed its files; re-run your local tests on the head and update the 'Tested commit:' line to name it."
-  exit 1
+  fail_now "The pull request's own change at head $head_short differs from its change at Tested commit $tested_short, so a later commit changed its files; re-run your local tests on the head and update the 'Tested commit:' line to name it."
+
 fi
 
 echo "OK: the description's Tested commit $tested_short is in the head's history, and the pull request's own change there matches the head $head_short."

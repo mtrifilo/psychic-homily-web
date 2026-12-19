@@ -127,9 +127,9 @@ jobs:
       - name: Self-test the PR test record gate
         run: bash scripts/check_pr_test_record_test.sh
 
-      # Sub-second. Backend Tests runs the same two steps because it consumes
-      # the printed version; they are here too because this job blocks a merge
-      # and that one only reports, and a bad pin must block.
+      # Sub-second. Backend Tests validates the pin too, on its way to the
+      # version it consumes, but it only reports; a bad pin must block a merge,
+      # so the gate also runs here.
       - name: Self-test the Node base-pin gate
         run: bash scripts/check_node_base_pin_test.sh
 
@@ -591,7 +591,7 @@ jobs:
 
   # PSY-1679: the one-name verdict for the shards. Status contexts are matched
   # BY NAME, by branch protection when this check is required and by whoever
-  # reads a PR's checks before merging when it only reports, as it does now.
+  # reads a PR's checks before merging when it only reports.
   # Sharding alone would have renamed it to "Frontend Unit Shard 1/4" etc., and
   # a required context that never reports again makes every PR unmergeable.
   #
@@ -645,11 +645,10 @@ jobs:
         working-directory: ./frontend
         run: bun run lint
 
-  # tsc --noEmit over the frontend, a check that blocks a merge. Its own job
-  # rather than a step of Frontend Lint so the two run side by side: in one job
-  # they ran back to back (tsc ~34s, then eslint ~74s, PR #2541). Each job
-  # installs its own dependencies, uncached, which costs less than the serial
-  # wait. Branch protection matches the check by this name.
+  # tsc --noEmit over the frontend. Its own job rather than a step of Frontend
+  # Lint so the two run side by side instead of back to back; each installs
+  # its own dependencies, uncached, which costs less than the serial wait.
+  # Branch protection matches the check by this name.
   frontend-typecheck:
     name: Frontend Typecheck
     runs-on: ubuntu-24.04
@@ -1083,9 +1082,8 @@ jobs:
   # PSY-411: post-merge CI failures on `main` used to silently go
   # unnoticed — the 000071 duplicate-migration collision lived on main
   # for 7 hours before anyone saw it. Branch protection gates a PR only on
-  # the fast checks (lint, typecheck, drift, migration, CLI, image build,
-  # the PR test record); the test jobs report on a PR without blocking its
-  # merge, and the full E2E suite (sharded) only
+  # the fast checks it lists; the test jobs report on a PR without blocking
+  # its merge, and the full E2E suite (sharded) only
   # runs post-merge per PSY-446's smoke/full split. So a test failure can
   # first appear here, and a merge-commit failure doesn't block anything
   # and doesn't page anyone without this job.
