@@ -8,11 +8,14 @@ import {
   allRoomsToggleLabel,
   NEARBY_VENUES_LIST_ROWS,
   busiestRooms,
+  chooseVenueCity,
   claimsProximity,
   initialVenueCity,
   nearbyVenuesHeading,
   nearbyVenuesMapSummary,
+  nearbyVenuesRead,
   nearbyVenuesSubline,
+  shownVenueCity,
   nextShowLine,
   openingBounds,
   placeRooms,
@@ -46,6 +49,108 @@ describe('initialVenueCity', () => {
     ['several favourites: the first in stored order', [{ city: 'Tucson', state: 'AZ' }, PHOENIX], { city: 'Tucson', state: 'AZ' }],
   ] as const)('%s', (_name, cities, expected) => {
     expect(initialVenueCity(cities)).toEqual(expected)
+  })
+})
+
+describe('chooseVenueCity', () => {
+  const TUCSON = { city: 'Tucson', state: 'AZ' }
+  const MESA = { city: 'Mesa', state: 'AZ' }
+  const shownPhoenix = { city: PHOENIX, source: 'favorites' } as const
+  type Case = [
+    name: string,
+    input: Parameters<typeof chooseVenueCity>[0],
+    expected: ReturnType<typeof chooseVenueCity>,
+  ]
+  it.each<Case>([
+    [
+      'first load, unsettled: pending, reading no city yet',
+      { pickedCity: null, effectiveCities: [PHOENIX], source: 'liveliest', isSettled: false, shown: null },
+      { city: PHOENIX, source: 'liveliest', pending: true },
+    ],
+    [
+      'first load, settled',
+      { pickedCity: null, effectiveCities: [PHOENIX], source: 'favorites', isSettled: true, shown: null },
+      { city: PHOENIX, source: 'favorites', pending: false },
+    ],
+    [
+      'first load, settled on no city',
+      { pickedCity: null, effectiveCities: [], source: 'none', isSettled: true, shown: null },
+      { city: null, source: 'none', pending: false },
+    ],
+    [
+      'shown, then unsettled on no city (favorites cleared, geo pending): keeps the shown city and its source',
+      { pickedCity: null, effectiveCities: [], source: 'none', isSettled: false, shown: shownPhoenix },
+      { city: PHOENIX, source: 'favorites', pending: false },
+    ],
+    [
+      'shown, then unsettled on another city: keeps the shown city',
+      { pickedCity: null, effectiveCities: [TUCSON], source: 'liveliest', isSettled: false, shown: shownPhoenix },
+      { city: PHOENIX, source: 'favorites', pending: false },
+    ],
+    [
+      'shown, then settled on the same city: the settled source',
+      { pickedCity: null, effectiveCities: [PHOENIX], source: 'geo', isSettled: true, shown: shownPhoenix },
+      { city: PHOENIX, source: 'geo', pending: false },
+    ],
+    [
+      'shown, then settled on another city: moves on, not pending',
+      { pickedCity: null, effectiveCities: [TUCSON], source: 'geo', isSettled: true, shown: shownPhoenix },
+      { city: TUCSON, source: 'geo', pending: false },
+    ],
+    [
+      'shown, then settled on no city: no city, as on a first load',
+      { pickedCity: null, effectiveCities: [], source: 'none', isSettled: true, shown: shownPhoenix },
+      { city: null, source: 'none', pending: false },
+    ],
+    [
+      'a pick here wins over an unsettled selection and a shown city',
+      { pickedCity: MESA, effectiveCities: [TUCSON], source: 'liveliest', isSettled: false, shown: shownPhoenix },
+      { city: MESA, source: 'liveliest', pending: false },
+    ],
+  ])('%s', (_name, input, expected) => {
+    expect(chooseVenueCity(input)).toEqual(expected)
+  })
+})
+
+describe('shownVenueCity', () => {
+  const shownPhoenix = { city: PHOENIX, source: 'favorites' } as const
+  it.each([
+    ['nothing on screen, nothing held', null, null, null],
+    ['a map arrives', null, shownPhoenix, shownPhoenix],
+    ['the map leaves (another city loading, or nothing)', shownPhoenix, null, null],
+    ['another city’s map', shownPhoenix, { city: { city: 'Tucson', state: 'AZ' }, source: 'geo' }, { city: { city: 'Tucson', state: 'AZ' }, source: 'geo' }],
+    ['the same city, named by another source', shownPhoenix, { city: PHOENIX, source: 'geo' }, { city: PHOENIX, source: 'geo' }],
+  ] as const)('%s', (_name, current, onScreen, expected) => {
+    expect(shownVenueCity(current, onScreen)).toEqual(expected)
+  })
+
+  it('returns the held value itself when nothing changed, so the caller sets no state', () => {
+    // A distinct object for the same city: equal by key, not by identity.
+    expect(shownVenueCity(shownPhoenix, { city: { ...PHOENIX }, source: 'favorites' })).toBe(shownPhoenix)
+  })
+})
+
+describe('nearbyVenuesRead', () => {
+  const venues = [room({ name: 'Crescent Ballroom' })]
+  type Case = [
+    name: string,
+    input: Parameters<typeof nearbyVenuesRead>[0],
+    expected: ReturnType<typeof nearbyVenuesRead>,
+  ]
+  it.each<Case>([
+    ['in flight', { pending: false, venues: undefined, isPlaceholderData: false, isError: false }, { state: 'loading' }],
+    ['the rooms', { pending: false, venues, isPlaceholderData: false, isError: false }, { state: 'rooms', venues }],
+    [
+      'a failed refetch keeps the rooms already read',
+      { pending: false, venues, isPlaceholderData: false, isError: true },
+      { state: 'rooms', venues },
+    ],
+    ['a first read that failed', { pending: false, venues: undefined, isPlaceholderData: false, isError: true }, { state: 'failed' }],
+    ['another city’s rooms, kept as a placeholder', { pending: false, venues, isPlaceholderData: true, isError: false }, { state: 'loading' }],
+    ['rooms the cache holds for a pending city', { pending: true, venues, isPlaceholderData: false, isError: false }, { state: 'loading' }],
+    ['an error the cache holds for a pending city', { pending: true, venues: undefined, isPlaceholderData: false, isError: true }, { state: 'loading' }],
+  ])('%s', (_name, input, expected) => {
+    expect(nearbyVenuesRead(input)).toEqual(expected)
   })
 })
 
