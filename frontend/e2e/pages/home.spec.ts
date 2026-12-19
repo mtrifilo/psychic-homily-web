@@ -359,14 +359,16 @@ test.describe('Homepage (signed in)', () => {
         const flat = el.querySelector<HTMLCanvasElement>(':scope > canvas')
         return {
           webgl2: !!context && !context.isContextLost() && gl!.width > 0,
-          flatWidth: flat?.width ?? 0,
+          // The rig places its canvas past the box, above it; the loading
+          // frame sits at the box with no offset.
+          flatTop: flat ? parseFloat(flat.style.top) || 0 : 0,
         }
       })
       if (hasWebGL2) {
         expect(drawn.webgl2, 'no live WebGL2 canvas in the nameplate').toBe(true)
       } else {
         expect(drawn.webgl2).toBe(false)
-        expect(drawn.flatWidth, 'the Canvas 2D fallback drew nothing').toBeGreaterThan(0)
+        expect(drawn.flatTop, 'the rig never took the Canvas 2D canvas over').toBeLessThan(0)
       }
     }).toPass({ timeout: 15_000 })
   })

@@ -76,7 +76,7 @@ describe('useNameplatePreferences', () => {
 })
 
 describe('useSaveNameplateMotion', () => {
-  it('lets only the last press settle the cache, whatever order the answers come in', async () => {
+  it('sends presses one at a time, in press order, and settles on the last', async () => {
     const queryClient = client(payload(7))
     const first = deferredPatch()
     const second = deferredPatch()
@@ -86,13 +86,57 @@ describe('useSaveNameplateMotion', () => {
 
     await act(async () => result.current.mutate(false))
     await act(async () => result.current.mutate(true))
+    // Both applied at once, one request out.
     expect(storedMotion(queryClient)).toBe(true)
+    expect(apiRequest).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(apiRequest.mock.calls[0][1].body)).toEqual({ nameplate_motion: false })
+
+    await act(async () => first().resolve(false))
+    // The first answer does not settle over the later press.
+    expect(storedMotion(queryClient)).toBe(true)
+    expect(apiRequest).toHaveBeenCalledTimes(2)
+    expect(JSON.parse(apiRequest.mock.calls[1][1].body)).toEqual({ nameplate_motion: true })
 
     await act(async () => second().resolve(true))
-    // The earlier press answers last, and fails: it must not roll back over
-    // the later one.
-    await act(async () => first().reject())
     expect(storedMotion(queryClient)).toBe(true)
+  })
+
+  it('restores the value stored before both presses when both fail, and refetches', async () => {
+    const queryClient = client(payload(7))
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    const first = deferredPatch()
+    const second = deferredPatch()
+    const { result } = renderHook(() => useSaveNameplateMotion(), {
+      wrapper: createWrapperWithClient(queryClient),
+    })
+
+    await act(async () => result.current.mutate(false))
+    await act(async () => result.current.mutate(true))
+    invalidate.mockClear()
+    await act(async () => first().reject())
+    await act(async () => second().reject())
+    // Nothing was stored, not the first press's optimistic false.
+    expect(
+      (queryClient.getQueryData(queryKeys.auth.profile) as ReturnType<typeof payload>).user
+    ).toEqual({ id: 7, preferences: { nameplate_motion: null } })
+    expect(storedMotion(queryClient)).toBe(true)
+    // The first press might have been stored before the second failed.
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.auth.profile })
+  })
+
+  it('rolls back a lone failed press without a refetch', async () => {
+    const queryClient = client(payload(7))
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    const patch = deferredPatch()
+    const { result } = renderHook(() => useSaveNameplateMotion(), {
+      wrapper: createWrapperWithClient(queryClient),
+    })
+
+    await act(async () => result.current.mutate(false))
+    invalidate.mockClear()
+    await act(async () => patch().reject())
+    expect(storedMotion(queryClient)).toBe(true)
+    expect(invalidate).not.toHaveBeenCalled()
   })
 
   it('restores the exact stored value when the only write fails', async () => {

@@ -300,7 +300,7 @@ export function ScryingGridWordmark({
   }, [wantsRigEngine, labLoadEngine])
   // `rig`: what this mark's canvas last showed, across runs of the field's
   // effect. The rig takes over from a frame it did not draw without a jump
-  // (see begin).
+  // (RigDriver.arrive, in rigDriver.ts).
   const rigShown = useRef<RigShown>('nothing')
   // `rig`: where a WebGL2 renderer's canvas goes. React renders it empty.
   const glSlotRef = useRef<HTMLSpanElement>(null)
@@ -941,7 +941,7 @@ export function ScryingGridWordmark({
         aria-hidden
         className={cn(
           'pointer-events-none absolute',
-          // rig: placed and sized past the box by rebuildRig (at the box
+          // rig: placed and sized past the box by RigDriver.rebuild (at the box
           // while its engine loads); the base styles' `max-width: 100%`
           // would squeeze it back into the box. Zero-sized until built, so
           // an unbuilt canvas takes no room.
