@@ -64,6 +64,8 @@ const emptyEntityData: MockedEntitySearchData = {
 }
 let mockEntitySearchResult: {
   data: MockedEntitySearchData
+  /** Radio rows (stations, then shows). Left out, the palette gets none. */
+  radio?: unknown[]
   isSearching: boolean
   totalResults: number
   isFetching: boolean
@@ -80,7 +82,7 @@ let mockEntitySearchResult: {
   searchError: false,
 }
 vi.mock('@/lib/hooks/common/useEntitySearch', () => ({
-  useEntitySearch: () => mockEntitySearchResult,
+  useEntitySearch: () => ({ radio: [], ...mockEntitySearchResult }),
   // PSY-725: consumers import the canonical banner copy from the same
   // module. Re-export the literal here so the mock fully replaces the real
   // module without forcing tests to assert against a stub value.
@@ -1221,5 +1223,195 @@ describe('CommandPalette: every group shares the group styling', () => {
       expect.arrayContaining(['Artists', 'Venues', 'Releases', 'Labels', 'Festivals', 'Tags'])
     )
     expectOneSharedStyling()
+  })
+})
+
+describe('CommandPalette: radio results', () => {
+  const PLACEHOLDER = 'Search entities or go to page...'
+
+  const openPalette = () =>
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true })
+      )
+    })
+
+  const station = (id: number, name: string, href: string) => ({
+    kind: 'station',
+    id,
+    name,
+    hostName: null,
+    subtitle: 'Station · Jersey City, NJ',
+    href,
+  })
+
+  const show = (
+    id: number,
+    name: string,
+    extra: { hostName?: string; subtitle?: string } = {}
+  ) => ({
+    kind: 'show',
+    id,
+    name,
+    hostName: null,
+    subtitle: 'WFMU',
+    href: `/radio/wfmu/show-${id}`,
+    ...extra,
+  })
+
+  const seedSearch = (radio: unknown[], data = emptyEntityData) => {
+    mockEntitySearchResult = {
+      data,
+      radio,
+      isSearching: false,
+      totalResults: radio.length,
+      isFetching: false,
+      searchError: false,
+    }
+  }
+
+  const search = async (text: string) => {
+    const user = userEvent.setup()
+    renderWithProviders(<CommandPalette />)
+    openPalette()
+    await user.type(screen.getByPlaceholderText(PLACEHOLDER), text)
+    return user
+  }
+
+  const headings = () =>
+    Array.from(document.querySelectorAll('[cmdk-group-heading]')).map(
+      heading => heading.textContent
+    )
+
+  /** The names of the Radio group's rows, top to bottom. */
+  const radioRowNames = () => {
+    const radioHeading = Array.from(
+      document.querySelectorAll('[cmdk-group-heading]')
+    ).find(heading => heading.textContent === 'Radio')
+    const group = radioHeading?.closest('[cmdk-group]') as HTMLElement
+    return within(group)
+      .getAllByRole('option')
+      .map(option => option.querySelector('span')?.firstChild?.textContent)
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.clear()
+    mockAuthContext.user = null
+    mockAuthContext.isAuthenticated = false
+    mockPathname = '/'
+  })
+
+  it('puts the Radio group third, under Venues', async () => {
+    const result = (entityType: string) => ({
+      id: 7,
+      slug: 'sunn',
+      name: `Sunn ${entityType}`,
+      subtitle: null,
+      entityType,
+      href: `/${entityType}s/sunn`,
+    })
+    seedSearch([show(1, 'Sunn radio')], {
+      artists: [result('artist')],
+      venues: [result('venue')],
+      shows: [],
+      releases: [result('release')],
+      labels: [result('label')],
+      festivals: [result('festival')],
+      tags: [result('tag')],
+    })
+
+    await search('sunn')
+
+    expect(headings().slice(0, 7)).toEqual([
+      'Artists',
+      'Venues',
+      'Radio',
+      'Releases',
+      'Labels',
+      'Festivals',
+      'Tags',
+    ])
+  })
+
+  // cmdk's own score would put "Ken" (the name ends at the match) above
+  // "Barbie and Ken"; the palette keeps the order the endpoint ranked.
+  it('keeps stations above shows and the shows in the order given', async () => {
+    seedSearch([
+      station(8, 'Ken Radio', '/radio/ken-radio'),
+      show(1, 'Barbie and Ken'),
+      show(2, 'Ken'),
+    ])
+
+    await search('ken')
+
+    expect(radioRowNames()).toEqual(['Ken Radio', 'Barbie and Ken', 'Ken'])
+  })
+
+  it('keeps a show found by its host alone, with the host and the station', async () => {
+    seedSearch([
+      show(1, 'Wake', { hostName: 'Clay Pigeon' }),
+      show(2, 'The Dusty Show', { hostName: 'Clay Pigeon', subtitle: 'Inactive · WFMU' }),
+    ])
+
+    await search('clay')
+
+    const wake = screen.getByRole('option', { name: /^Wake/ })
+    expect(within(wake).getByText('w/ Clay Pigeon')).toBeInTheDocument()
+    expect(within(wake).getByText('WFMU')).toBeInTheDocument()
+    const dusty = screen.getByRole('option', { name: /^The Dusty Show/ })
+    expect(within(dusty).getByText('Inactive · WFMU')).toBeInTheDocument()
+  })
+
+  // The host is the last thing a row can match, so nothing follows it for a
+  // typed space to match.
+  it('keeps a show found by its host when a space is typed after the name', async () => {
+    seedSearch([show(1, 'Wake', { hostName: 'Clay Pigeon' })])
+
+    await search('clay pigeon ')
+
+    expect(screen.getByRole('option', { name: /^Wake/ })).toBeInTheDocument()
+  })
+
+  it('shows no host credit for a show without one', async () => {
+    seedSearch([show(1, 'Sydney')])
+
+    await search('sydney')
+
+    const row = screen.getByRole('option', { name: /^Sydney/ })
+    expect(row).not.toHaveTextContent('w/')
+  })
+
+  // The rows on screen belong to the last finished search until the next one
+  // answers, so one that no longer matches what is typed has to go.
+  it('drops a radio row that no longer matches what is typed', async () => {
+    seedSearch([show(1, 'Wake', { hostName: 'Clay Pigeon' })])
+
+    await search('zzz')
+
+    expect(screen.queryByRole('option', { name: /^Wake/ })).not.toBeInTheDocument()
+  })
+
+  it("opens a station's page", async () => {
+    seedSearch([station(8, 'WFMU', '/radio/wfmu')])
+
+    const user = await search('wfmu')
+    await user.click(screen.getByRole('option', { name: /^WFMU/ }))
+
+    expect(mockPush).toHaveBeenCalledWith('/radio/wfmu')
+  })
+
+  it("opens a show's page and offers it again under Recent", async () => {
+    seedSearch([show(21, 'Wake', { hostName: 'Clay Pigeon' })])
+
+    const user = await search('wake')
+    await user.click(screen.getByRole('option', { name: /^Wake/ }))
+    expect(mockPush).toHaveBeenLastCalledWith('/radio/wfmu/show-21')
+
+    mockPush.mockClear()
+    openPalette()
+    await user.click(screen.getByRole('option', { name: 'Wake' }))
+
+    expect(mockPush).toHaveBeenLastCalledWith('/radio/wfmu/show-21')
   })
 })

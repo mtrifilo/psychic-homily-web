@@ -49,6 +49,8 @@ export const radioEndpoints = {
   RECENT_EPISODES: `${API_BASE_URL}/radio/episodes/recent`,
   // PSY-1053: schedule-derived ON NOW / UP NEXT guide
   GUIDE: `${API_BASE_URL}/radio/guide`,
+  // Stations by name, shows by name or host name; read by the site search
+  SEARCH: `${API_BASE_URL}/radio/search`,
 } as const
 
 // ============================================================================

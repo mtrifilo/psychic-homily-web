@@ -584,3 +584,224 @@ describe('useEntitySearch', () => {
     expect(mockApiRequest).not.toHaveBeenCalled()
   })
 })
+
+describe('useEntitySearch: radio', () => {
+  const wfmu = {
+    id: 8,
+    slug: 'wfmu',
+    name: 'WFMU',
+    city: 'Jersey City',
+    state: 'NJ',
+    logo_url: null,
+    broadcast_type: 'both',
+    frequency_mhz: 91.1,
+    network: { slug: 'wfmu', name: 'WFMU', is_flagship: true },
+  }
+  const wake = {
+    id: 21,
+    slug: 'wake',
+    name: 'Wake',
+    host_name: 'Clay Pigeon',
+    station_id: 8,
+    station_slug: 'wfmu',
+    station_name: 'WFMU',
+    lifecycle_state: 'active',
+    episode_count: 40,
+    latest_air_date: '2026-12-18',
+    image_url: null,
+  }
+
+  /** Every entity endpoint answers empty; the radio endpoint answers `radio`. */
+  function answerRadio(radio: unknown) {
+    mockApiRequest.mockImplementation((url: string) =>
+      Promise.resolve(
+        url.includes('/radio/search')
+          ? radio
+          : { artists: [], venues: [], shows: [], releases: [], labels: [], festivals: [], tags: [], count: 0 }
+      )
+    )
+  }
+
+  function searchRadio(query: string) {
+    return renderHook(() => useEntitySearch({ query, includeRadio: true }), {
+      wrapper: createWrapper(),
+    })
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('does not ask for radio unless told to', async () => {
+    answerRadio({ stations: [wfmu], shows: [wake] })
+
+    const { result } = renderHook(() => useEntitySearch({ query: 'wfmu' }), {
+      wrapper: createWrapper(),
+    })
+
+    await waitFor(() => {
+      expect(mockApiRequest).toHaveBeenCalledTimes(7)
+    })
+    expect(mockApiRequest).not.toHaveBeenCalledWith(
+      expect.stringContaining('/radio/search')
+    )
+    expect(result.current.radio).toEqual([])
+    expect(result.current.totalResults).toBe(0)
+  })
+
+  it('asks for five rows a list and puts stations above shows', async () => {
+    answerRadio({ stations: [wfmu], shows: [wake] })
+
+    const { result } = searchRadio('wfmu')
+
+    await waitFor(() => {
+      expect(result.current.radio).toHaveLength(2)
+    })
+    expect(mockApiRequest).toHaveBeenCalledTimes(8)
+    expect(mockApiRequest).toHaveBeenCalledWith(
+      expect.stringContaining('/radio/search?q=wfmu&limit=5')
+    )
+    expect(result.current.radio).toEqual([
+      {
+        kind: 'station',
+        id: 8,
+        name: 'WFMU',
+        hostName: null,
+        subtitle: 'Station · Jersey City, NJ',
+        href: '/radio/wfmu',
+      },
+      {
+        kind: 'show',
+        id: 21,
+        name: 'Wake',
+        hostName: 'Clay Pigeon',
+        subtitle: 'WFMU',
+        href: '/radio/wfmu/wake',
+      },
+    ])
+    expect(result.current.totalResults).toBe(2)
+  })
+
+  it('keeps the order the endpoint ranked the shows in', async () => {
+    answerRadio({
+      stations: [],
+      shows: [
+        { ...wake, id: 1, slug: 'barbie-and-ken', name: 'Barbie and Ken' },
+        { ...wake, id: 2, slug: 'ken', name: 'Ken' },
+      ],
+    })
+
+    const { result } = searchRadio('ken')
+
+    await waitFor(() => {
+      expect(result.current.radio).toHaveLength(2)
+    })
+    expect(result.current.radio.map(row => row.name)).toEqual([
+      'Barbie and Ken',
+      'Ken',
+    ])
+  })
+
+  it.each([
+    ['a station with no network', { ...wfmu, slug: 'nts-radio', name: 'NTS Radio', city: 'London', state: null, network: null }, 'Station · London', '/radio/nts-radio'],
+    ['a station with no place stored', { ...wfmu, slug: 'kexp', name: 'KEXP', city: null, state: null, network: null }, 'Station', '/radio/kexp'],
+    [
+      "a network's channel that is not its flagship",
+      { ...wfmu, slug: 'wfmu-drummer', name: 'Give the Drummer Radio', network: { slug: 'wfmu', name: 'WFMU', is_flagship: false } },
+      'Channel · WFMU',
+      '/radio/wfmu/channel/drummer',
+    ],
+  ])('describes %s', async (_case, station, subtitle, href) => {
+    answerRadio({ stations: [station], shows: [] })
+
+    const { result } = searchRadio('radio')
+
+    await waitFor(() => {
+      expect(result.current.radio).toHaveLength(1)
+    })
+    expect(result.current.radio[0]).toMatchObject({ kind: 'station', subtitle, href })
+  })
+
+  it.each([
+    ['dormant', 'Inactive · WFMU'],
+    ['retired', 'Inactive · WFMU'],
+    ['active', 'WFMU'],
+  ])('marks a %s show as "%s"', async (lifecycle_state, subtitle) => {
+    answerRadio({ stations: [], shows: [{ ...wake, lifecycle_state }] })
+
+    const { result } = searchRadio('wake')
+
+    await waitFor(() => {
+      expect(result.current.radio).toHaveLength(1)
+    })
+    expect(result.current.radio[0].subtitle).toBe(subtitle)
+  })
+
+  it.each([[null], [''], ['   ']])('treats the host %j as no host', async host_name => {
+    answerRadio({ stations: [], shows: [{ ...wake, host_name }] })
+
+    const { result } = searchRadio('wake')
+
+    await waitFor(() => {
+      expect(result.current.radio).toHaveLength(1)
+    })
+    expect(result.current.radio[0].hostName).toBeNull()
+  })
+
+  it('reads null lists as empty', async () => {
+    answerRadio({ stations: null, shows: null })
+
+    const { result } = searchRadio('wake')
+
+    await waitFor(() => {
+      expect(mockApiRequest).toHaveBeenCalledTimes(8)
+    })
+    expect(result.current.radio).toEqual([])
+    expect(result.current.searchError).toBe(false)
+  })
+
+  it('keeps the other results when only the radio request fails', async () => {
+    mockApiRequest.mockImplementation((url: string) => {
+      if (url.includes('/radio/search')) return Promise.reject(new Error('down'))
+      if (url.includes('/artists/search')) {
+        return Promise.resolve({ artists: [{ id: 1, slug: 'wake', name: 'Wake' }], count: 1 })
+      }
+      return Promise.resolve({ venues: [], shows: [], releases: [], labels: [], festivals: [], tags: [], count: 0 })
+    })
+
+    const { result } = searchRadio('wake')
+
+    await waitFor(() => {
+      expect(result.current.data.artists).toHaveLength(1)
+    })
+    expect(result.current.radio).toEqual([])
+    expect(result.current.searchError).toBe(false)
+  })
+
+  it('does not call it an outage when radio alone answers', async () => {
+    mockApiRequest.mockImplementation((url: string) =>
+      url.includes('/radio/search')
+        ? Promise.resolve({ stations: [wfmu], shows: [] })
+        : Promise.reject(new Error('down'))
+    )
+
+    const { result } = searchRadio('wfmu')
+
+    await waitFor(() => {
+      expect(result.current.radio).toHaveLength(1)
+    })
+    expect(result.current.searchError).toBe(false)
+  })
+
+  it('calls it an outage when all eight requests fail', async () => {
+    mockApiRequest.mockImplementation(() => Promise.reject(new Error('down')))
+
+    const { result } = searchRadio('wfmu')
+
+    await waitFor(() => {
+      expect(result.current.searchError).toBe(true)
+    })
+    expect(mockApiRequest).toHaveBeenCalledTimes(8)
+    expect(result.current.radio).toEqual([])
+  })
+})

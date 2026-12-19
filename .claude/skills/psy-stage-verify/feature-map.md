@@ -2,7 +2,7 @@
 
 Generated from `frontend/stage-verify/features/*.json` by `cd frontend && bun stage-verify/cli.ts map`. Do not edit this page: change the entries and run `map` again (a unit test fails while the two differ). The manual is `SKILL.md` in this folder.
 
-14 features in 8 areas. Run one with `bun stage-verify/cli.ts entry <name> --target stage --out <dir>`; `affected` lists the entries a set of changed paths calls for.
+15 features in 9 areas. Run one with `bun stage-verify/cli.ts entry <name> --target stage --out <dir>`; `affected` lists the entries a set of changed paths calls for.
 
 Each step is written the way the driver reports it. `{seed.<key>}` is a value from the seed scenario's result line, filled in when the entry runs.
 
@@ -299,6 +299,56 @@ Notes: The bell is hidden below the sm breakpoint, so the entry runs at 1440 onl
 **Covers** `frontend/app/page.tsx`, `frontend/app/notifications/**`, `frontend/features/home/components/LibraryUpdates.tsx`, `frontend/features/notifications/**`, `frontend/lib/hooks/common/useAuthRouteGuard.ts`, `frontend/lib/hooks/common/useUrlHash.ts`, `backend/internal/api/handlers/notification/**`, `backend/internal/services/contracts/notification*.go`, `backend/internal/services/notification/filter_service.go`, `backend/internal/services/notification/venue_follow_notify.go`, `backend/internal/services/shared/show_display_title.go`
 
 Notes: Needs an alert with more than five shows, so its row has the [Show ...] control. The arrival row is the one the inbox gives tabindex -1. The seeded shows have no title, as real listings do not, so the open list is matched by the act on each line's bill. The first transition runs at 1440; the second at 390, where one alert already makes the inbox taller than the window, so the scroll check has a position to keep (a saved scrollY of 0 fails the check), and it leaves through the phone tab bar.
+
+## search
+
+### The search palette (Cmd+K)
+
+`search.palette` · roles: visitor · seed: none · widths: 1440, 390
+
+**How to reach it**
+
+1. `goto /privacy`
+2. `press Control+k`
+3. `expect visible role=dialog name="Command palette"`
+
+**What is checked** (every role, theme and width)
+
+- `type css="input[placeholder='Search entities or go to page...']"`
+- `expect visible role=option name~/^Wake\s+w/ Clay Pigeon/`
+- `expect text of role=option name~/^Wake\s+w/ Clay Pigeon/ ~/WFMU$/`
+- `expect visible css="[cmdk-group-heading]:text-is(\"Radio\")"`
+- `expect visible role=option name~/^The Dusty Show\s+w/ Clay Pigeon\s*Inactive · WFMU$/`
+- `scroll role=option name~/^The Dusty Show\s+w/ Clay Pigeon\s*Inactive · WFMU$/`
+- `screenshot radio-shows`
+
+**Transition `station-row-opens-the-station`** (after reaching it; once, first theme, 1440)
+
+1. `type css="input[placeholder='Search entities or go to page...']"`
+2. `expect visible role=option name~/^WFMU\s*Station · Jersey City, NJ$/`
+3. `screenshot station-row`
+4. `click role=option name~/^WFMU\s*Station · Jersey City, NJ$/`
+5. `expect url path=/radio/wfmu`
+6. `expect visible role=heading name="WFMU"`
+
+**Transition `show-opens-and-comes-back-as-a-recent`** (after reaching it; once, first theme, 390)
+
+1. `type css="input[placeholder='Search entities or go to page...']"`
+2. `expect visible role=option name~/^Sydney\s*WFMU$/`
+3. `click role=option name~/^Sydney\s*WFMU$/`
+4. `expect url path=/radio/wfmu/sydney`
+5. `expect visible role=heading name="Sydney"`
+6. `goto /privacy`
+7. `press Control+k`
+8. `expect visible role=option name="Sydney"`
+9. `screenshot recent-row`
+10. `click role=option name="Sydney"`
+11. `expect url path=/radio/wfmu/sydney`
+12. `expect visible role=heading name="Sydney"`
+
+**Covers** `frontend/components/layout/CommandPalette.tsx`, `frontend/lib/hooks/common/useCommandPalette.ts`, `frontend/lib/hooks/common/useEntitySearch.ts`, `backend/internal/api/handlers/catalog/radio_search.go`, `backend/internal/services/contracts/radio_search.go`
+
+Notes: Stage catalogue data, read 2026-12-19: WFMU's show Wake is hosted by Clay Pigeon and in service; The Dusty Show has the same host and is dormant, so its row reads Inactive; WFMU is a station in Jersey City, NJ; one radio show is named Sydney. Typing clay finds Wake and The Dusty Show by their host alone, which proves both the host search and that the palette keeps such rows. The palette opens with the keyboard shortcut because the top bar's search control differs by width. Each search sends eight requests and the command makes six searches (one in each of the four runs of the checks, one in each transition); anonymous reads are limited to 100 a minute per address, so if stage answers 429 narrow the run with --themes and --viewports. The second transition leaves a recent in the browser's own storage; each run has its own browser context, so nothing carries over.
 
 ## settings
 
