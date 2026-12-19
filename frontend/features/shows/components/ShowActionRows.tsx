@@ -9,6 +9,7 @@ import {
 } from '@/components/shared'
 import { FollowButton } from '@/components/shared/FollowButton'
 import { cn } from '@/lib/utils'
+import { entityHref } from '@/lib/entity-slug'
 import { showDisplayTitle } from '@/lib/utils/showDisplayTitle'
 import { ShowAddToCalendar } from './ShowAddToCalendar'
 import { ShowHeaderGroup } from './ShowHeaderGroup'
@@ -233,18 +234,31 @@ function VenueAction({
           className={ACTION_TARGET_CLASS}
         />
       )
-    case 'more-at':
-      if (!venue.slug) return null
-      return (
-        <Link href={`/venues/${venue.slug}`} className={ONWARD_LINK_CLASS}>
-          <span>
-            More at {venue.name} <span aria-hidden="true">&rarr;</span>
-          </span>
-        </Link>
-      )
+    case 'more-at': {
+      const href = entityHref('/venues', venue.slug)
+      if (!href) return null
+      return <OnwardLink href={href}>More at {venue.name}</OnwardLink>
+    }
     case 'scene':
       return <ShowSceneOnwardLink show={show} />
   }
+}
+
+/** A quiet onward link with its decorative arrow: `More at {venue} →`. */
+function OnwardLink({
+  href,
+  children,
+}: {
+  href: string
+  children: React.ReactNode
+}) {
+  return (
+    <Link href={href} className={ONWARD_LINK_CLASS}>
+      <span>
+        {children} <span aria-hidden="true">&rarr;</span>
+      </span>
+    </Link>
+  )
 }
 
 /**
@@ -255,11 +269,5 @@ function VenueAction({
 export function ShowSceneOnwardLink({ show }: { show: ShowResponse }) {
   const scene = showSceneLink(show)
   if (!scene) return null
-  return (
-    <Link href={scene.href} className={ONWARD_LINK_CLASS}>
-      <span>
-        More shows in {scene.city} <span aria-hidden="true">&rarr;</span>
-      </span>
-    </Link>
-  )
+  return <OnwardLink href={scene.href}>More shows in {scene.city}</OnwardLink>
 }

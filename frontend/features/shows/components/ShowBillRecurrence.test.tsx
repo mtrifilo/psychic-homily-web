@@ -214,11 +214,11 @@ describe('ShowBillRecurrence', () => {
       <ShowBillRecurrence
         recurrence={[makeEntry()]}
         artists={artists}
-        onward={<a href="/scenes/chicago-il">More shows in Chicago</a>}
+        onward={<button type="button">More shows in Chicago</button>}
       />
     )
 
-    const onward = screen.getByRole('link', { name: 'More shows in Chicago' })
+    const onward = screen.getByRole('button', { name: 'More shows in Chicago' })
     const [line] = screen.getAllByTestId('bill-recurrence-line')
     expect(
       line.compareDocumentPosition(onward) & Node.DOCUMENT_POSITION_FOLLOWING

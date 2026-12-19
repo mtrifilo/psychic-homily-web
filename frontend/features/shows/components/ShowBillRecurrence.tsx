@@ -1,3 +1,4 @@
+import { MiddotSegments } from './MiddotSegments'
 import { ShowHeaderGroup } from './ShowHeaderGroup'
 import { billRecurrenceSegments } from './showTimelineCopy'
 import type { RecurrenceBillArtist } from './showTimelineCopy'
@@ -43,18 +44,20 @@ export function ShowBillRecurrence({
         data-testid="show-bill-recurrence"
         className="mt-1.5 flex flex-col items-start gap-y-1 text-sm text-muted-foreground sm:mt-0"
       >
+        {/* MiddotSegments owns the separator's accessibility treatment, so the
+            name and the detail are never announced run together. */}
         {segments.map(segment => (
-          <span key={segment.id} data-testid="bill-recurrence-line">
-            <span className="text-foreground">{segment.name}</span>
-            {/* The middot is decoration and hidden; the spaces around it are
-                real text nodes OUTSIDE the hidden span, so the name and the
-                detail are not announced run together. */}
-            {' '}
-            <span aria-hidden="true" className="text-muted-foreground/60">
-              &middot;
-            </span>{' '}
-            <span>{segment.detail}</span>
-          </span>
+          <MiddotSegments
+            key={segment.id}
+            data-testid="bill-recurrence-line"
+            segments={[
+              <span key="name" className="text-foreground">
+                {segment.name}
+              </span>,
+              segment.detail,
+            ]}
+            keys={['name', 'detail']}
+          />
         ))}
         {onward && <span className="mt-1 sm:mt-0.5">{onward}</span>}
       </div>

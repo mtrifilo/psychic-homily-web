@@ -37,7 +37,7 @@ function makeShow(overrides: Partial<ShowResponse> = {}): ShowResponse {
   }
 }
 
-/** A show whose only venue is `venue` — the shape the module reads. */
+/** A show whose only venue is `venue`, the shape the block reads. */
 function showAt(
   venue: VenueResponse,
   overrides: Partial<ShowResponse> = {}
@@ -81,7 +81,7 @@ describe('venueFactSegments', () => {
   })
 
   // Same copy rules as the status stripe: venue-local clock register, and the
-  // line hangs off doors — see doorsMusicFactSegment.
+  // line hangs off doors; see doorsMusicFactSegment.
   it('renders announced doors and music venue-local in the stripe register', () => {
     const venue = makeVenue()
     const segments = venueFactSegments(

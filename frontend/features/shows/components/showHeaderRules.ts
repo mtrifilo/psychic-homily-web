@@ -252,7 +252,7 @@ export function showActionRows({
   const venueRow: VenueActionId[] = []
   if (venueDirectionsUrl(venue)) venueRow.push('directions')
   venueRow.push('follow')
-  if (venue.slug) venueRow.push('more-at')
+  if (entityHref('/venues', venue.slug)) venueRow.push('more-at')
   if (!sceneInHistory && showSceneLink(show)) venueRow.push('scene')
   return { show: showRow, venue: venueRow }
 }

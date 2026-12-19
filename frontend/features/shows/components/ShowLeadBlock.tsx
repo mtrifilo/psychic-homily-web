@@ -2,6 +2,7 @@
 
 import Link from 'next/link'
 import { cn } from '@/lib/utils'
+import { entityHref } from '@/lib/entity-slug'
 import { ENTITY_LINK_CLASS } from '@/components/shared/entityLink'
 import { MiddotSegments } from './MiddotSegments'
 import { venueFactSegments } from './showVenueFacts'
@@ -112,12 +113,13 @@ export function ShowLeadBlock({ show, lifecycle, offer }: ShowLeadBlockProps) {
  * `/venues/` is the directory, not this room.
  */
 function LeadVenueName({ venue }: { venue: VenueResponse }) {
-  if (!venue.slug) {
+  const href = entityHref('/venues', venue.slug)
+  if (!href) {
     return <span className="text-link">{venue.name}</span>
   }
   return (
     <Link
-      href={`/venues/${venue.slug}`}
+      href={href}
       // The line's own weight: the venue is half of one statement here, not a
       // name set apart from it.
       className={cn(ENTITY_LINK_CLASS.accent, 'font-semibold')}

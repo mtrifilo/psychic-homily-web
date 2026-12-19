@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import { cn } from '@/lib/utils'
+import { MiddotSeparator } from './MiddotSegments'
 import { ShowHeaderGroup } from './ShowHeaderGroup'
 import {
   timelineCurrentPlaceLabel,
@@ -12,9 +13,9 @@ import type { ShowTimelineEntry } from '../types'
 
 /**
  * A stop's date and place as one dateline: `OCT 31 2026 · THE NILE THEATER,
- * MESA`. The middot is decoration, so it is `aria-hidden` and the spaces
- * around it are real text nodes outside it; a stop with no place on record is
- * the date alone, with no separator left dangling.
+ * MESA`. A stop with no place on record is the date alone, with no separator
+ * left dangling. Hand-joined with {@link MiddotSeparator} rather than
+ * `MiddotSegments`, because it sits inside a link where a `div` cannot.
  */
 function StopLabel({ date, place }: { date: string; place: string }) {
   return (
@@ -22,10 +23,7 @@ function StopLabel({ date, place }: { date: string; place: string }) {
       <span>{date}</span>
       {place && (
         <>
-          {' '}
-          <span aria-hidden="true" className="text-muted-foreground/60">
-            &middot;
-          </span>{' '}
+          <MiddotSeparator />
           <span>{place}</span>
         </>
       )}

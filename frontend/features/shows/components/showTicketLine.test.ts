@@ -156,7 +156,7 @@ describe('ticketLineSegments', () => {
   })
 
   // The backend stores the field untrimmed and ingest skips the validator,
-  // so a whitespace-only url is storable — and is not somewhere to buy.
+  // so a whitespace-only url is storable, and is not somewhere to buy.
   it('never claims ON SALE on a whitespace-only ticket url', () => {
     expect(
       ticketLineSegments(makeShow({ ticket_url: '   ' }), 'upcoming')

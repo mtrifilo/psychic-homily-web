@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, useCallback, useId, useState } from 'react'
+import { Fragment, useCallback, useState } from 'react'
 import Link from 'next/link'
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
@@ -9,7 +9,7 @@ import { showPageDate } from '../showPageDate'
 import { ShowFlyerPlate } from './ShowFlyerPlate'
 import { ShowLeadBlock } from './ShowLeadBlock'
 import { ShowActionRows, ShowSceneOnwardLink } from './ShowActionRows'
-import { SHOW_HEADER_LABEL_CLASS } from './ShowHeaderGroup'
+import { ShowHeaderGroup } from './ShowHeaderGroup'
 import { ShowListenModule } from './ShowListenModule'
 import { listenCardsForBill } from './showListenCards'
 import { saysSoldOut } from './showSaleState'
@@ -282,7 +282,7 @@ export function ShowHeader({
   const { headliners: effectiveHeadliners, support: effectiveSupport } =
     splitBill(artists)
 
-  // One derivation, used by every module below. `||` rather than `??`, because
+  // The spine's own place label. `||` rather than `??`, because
   // venues.city is free text and a blank string is as absent as a null here.
   const showCity = venue?.city?.trim() || show.city?.trim() || ''
   // The show's own stop on its spine, formatted by the same rules as its
@@ -371,8 +371,8 @@ export function ShowHeader({
             {showPageDate(show.event_date, timing.state, timing.timezone)}
           </span>
           {/* Through the shared derivation, not `show.is_sold_out` directly.
-              This page states SOLD OUT twice — here and on the status line
-              below — and a present-tense claim guarded in only one of them is
+              This page states SOLD OUT twice, here and on the status line
+              below, and a present-tense claim guarded in only one of them is
               a claim the other still makes: the badge would sit above a
               status line that has withdrawn it, or above a CANCELLED stripe.
               The flag is the input; whether it may be SAID is
@@ -532,7 +532,16 @@ export function ShowHeader({
           </div>
         )}
 
-        {actions && <ShowAdminRow>{actions}</ShowAdminRow>}
+        {/* SLOT: admin. The moderation controls, the last row of the details
+            column; rendered only when the caller passes controls, so nothing
+            reserves space for them for any other viewer. */}
+        {actions && (
+          <div className="mt-4 border-t border-border/60 pt-3">
+            <ShowHeaderGroup label="ADMIN" inline data-testid="show-admin-row">
+              {actions}
+            </ShowHeaderGroup>
+          </div>
+        )}
       </div>
 
       {/* SLOT: the right column, the flyer at the top and the players under
@@ -569,28 +578,6 @@ export function ShowHeader({
           <ShowListenModule artists={show.artists} lifecycle={lifecycle} />
         </div>
       )}
-    </div>
-  )
-}
-
-/**
- * The admin and owner controls, the last row of the details column behind a
- * small ADMIN label. Rendered only when the caller passes controls, so nothing
- * reserves space for them for any other viewer.
- */
-function ShowAdminRow({ children }: { children: React.ReactNode }) {
-  const labelId = useId()
-  return (
-    <div
-      role="group"
-      aria-labelledby={labelId}
-      data-testid="show-admin-row"
-      className="mt-4 flex flex-wrap items-center gap-2 border-t border-border/60 pt-3"
-    >
-      <span id={labelId} className={SHOW_HEADER_LABEL_CLASS}>
-        ADMIN
-      </span>
-      {children}
     </div>
   )
 }

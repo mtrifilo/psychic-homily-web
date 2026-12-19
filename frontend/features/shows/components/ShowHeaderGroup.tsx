@@ -1,15 +1,6 @@
 'use client'
 
 import { useId } from 'react'
-import { cn } from '@/lib/utils'
-
-/**
- * The small uppercase label of a show header group: THIS SHOW, THE VENUE,
- * ON THIS TOUR, LAST TIME HERE, ADMIN. Exported for the admin row, which sets
- * the same label inline rather than in a column.
- */
-export const SHOW_HEADER_LABEL_CLASS =
-  'text-xs tracking-widest text-muted-foreground'
 
 interface ShowHeaderGroupProps {
   /** Printed as written: the labels are capitals in the copy, not in CSS. */
@@ -22,13 +13,17 @@ interface ShowHeaderGroupProps {
    * short label can.
    */
   landmarkLabel?: string
-  className?: string
+  /**
+   * The label and its content on one wrapping line at every width, as the
+   * admin row draws them, instead of a label column.
+   */
+  inline?: boolean
   'data-testid'?: string
 }
 
 /**
- * One labelled group of the show page header: a short label, then its
- * content.
+ * One labelled group of the show page header: a short label (THIS SHOW,
+ * THE VENUE, ON THIS TOUR, LAST TIME HERE, ADMIN), then its content.
  *
  * The label names the group for assistive tech (`role="group"` with
  * `aria-labelledby`) and is NOT a heading: the page's headings are the bill
@@ -45,16 +40,15 @@ export function ShowHeaderGroup({
   label,
   children,
   landmarkLabel,
-  className,
+  inline = false,
   'data-testid': testId,
 }: ShowHeaderGroupProps) {
   const labelId = useId()
-  const layout = cn(
-    'flex flex-col sm:grid sm:grid-cols-[5.75rem_minmax(0,1fr)] sm:items-baseline sm:gap-x-3',
-    className
-  )
+  const layout = inline
+    ? 'flex flex-wrap items-center gap-2'
+    : 'flex flex-col sm:grid sm:grid-cols-[5.75rem_minmax(0,1fr)] sm:items-baseline sm:gap-x-3'
   const labelElement = (
-    <span id={labelId} className={SHOW_HEADER_LABEL_CLASS}>
+    <span id={labelId} className="text-xs tracking-widest text-muted-foreground">
       {label}
     </span>
   )
