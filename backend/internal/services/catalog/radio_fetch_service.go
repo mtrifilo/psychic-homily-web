@@ -1488,15 +1488,17 @@ func (s *RadioFetchService) runBackfillCycle() {
 		"shows_processed", r.processed,
 		"shows_completed", r.completed,
 		"shows_skipped", r.skipped,
+		"shows_skipped_retired", r.retired,
 		"episodes_imported", r.episodes,
 		"plays_matched", r.plays,
 		"duration", time.Since(cycleStart),
 	)
 }
 
-// backfillSweepResult tallies one backfill sweep.
+// backfillSweepResult tallies one backfill sweep. skipped counts runs to retry next
+// cycle (lock held or breaker open); retired counts shows retired after listing.
 type backfillSweepResult struct {
-	processed, completed, skipped, episodes, plays int
+	processed, completed, skipped, retired, episodes, plays int
 }
 
 // runBackfillSweep re-fetches playlists for aired incomplete episodes within lookback,
@@ -1527,6 +1529,13 @@ func (s *RadioFetchService) runBackfillSweep(lookback time.Duration) backfillSwe
 		}
 
 		r.processed++
+		// Re-checked here, before any run opens: the candidates were listed before a
+		// sequential, rate-limited sweep, and a show retired since must not be requested.
+		// Skipping before RunStationSync keeps the skip off the run log and station health.
+		if s.radioService.showIsRetired(c.ShowID) {
+			r.retired++
+			continue
+		}
 		res := s.runAutoBackfillShow(c.StationID, c.ShowID, c.Since, c.Until)
 		if res == nil {
 			continue // pre-open failure, already logged
