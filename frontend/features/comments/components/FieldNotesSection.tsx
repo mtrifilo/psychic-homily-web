@@ -54,6 +54,10 @@ interface FieldNotesSectionProps {
   isCancelled: boolean
 }
 
+/**
+ * Mount only behind `fieldNotesEnabled()` (lib/featureSwitches): while the
+ * switch is off the API answers 404, and this would read as a show with none.
+ */
 export function FieldNotesSection({
   showId,
   showDate,

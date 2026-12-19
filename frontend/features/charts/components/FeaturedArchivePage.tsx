@@ -20,6 +20,7 @@
 import Link from 'next/link'
 import { Library } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { discussionsEnabled } from '@/lib/featureSwitches'
 import { UserAttribution } from '@/components/shared'
 import { CollectionCoverImage } from '@/features/collections/components/CollectionCoverImage'
 import { useFeaturedCollectionHistory } from '../hooks'
@@ -138,9 +139,11 @@ function LeadCard({ run }: { run: FeaturedCollectionRun }) {
               />{' '}
               · {itemLabel(run.item_count)} · {leadFeaturedLabel(run)}
             </p>
-            <Link href={discussHref(run.slug)} className={discussLinkClass}>
-              discuss →
-            </Link>
+            {discussionsEnabled() && (
+              <Link href={discussHref(run.slug)} className={discussLinkClass}>
+                discuss →
+              </Link>
+            )}
           </div>
         </div>
       </div>
@@ -178,9 +181,11 @@ function LedgerRow({ run }: { run: FeaturedCollectionRun }) {
             : ''}
         </p>
       </div>
-      <Link href={discussHref(run.slug)} className={discussLinkClass}>
-        discuss →
-      </Link>
+      {discussionsEnabled() && (
+        <Link href={discussHref(run.slug)} className={discussLinkClass}>
+          discuss →
+        </Link>
+      )}
     </div>
   )
 }

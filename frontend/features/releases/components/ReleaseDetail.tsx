@@ -38,6 +38,7 @@ import { AsHeardOn } from '@/features/radio'
 import { EntityCollections } from '@/features/collections'
 import { EntityChartRankBadge } from '@/features/charts'
 import { CommentThread } from '@/features/comments'
+import { discussionsEnabled } from '@/lib/featureSwitches'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { queryKeys } from '@/lib/queryClient'
@@ -427,7 +428,7 @@ export function ReleaseDetail({ idOrSlug }: ReleaseDetailProps) {
           gutter + max-width so they align with the rest of the page (PSY-1026). */}
       <EntityDetailContainer>
         <RevisionHistory entityType="release" entityId={release.id} />
-        <CommentThread entityType="release" entityId={release.id} />
+        {discussionsEnabled() && <CommentThread entityType="release" entityId={release.id} />}
       </EntityDetailContainer>
 
       {/* Edit Drawer (all authenticated users) */}

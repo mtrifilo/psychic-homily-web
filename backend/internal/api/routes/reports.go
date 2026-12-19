@@ -96,7 +96,8 @@ func setupEntityReportRoutes(rc RouteContext) {
 	// must keep them: merging the budgets would halve the effective allowance for
 	// a user who legitimately reports a show and then an artist.
 	huma.Post(entityReportGroup, "/shows/{entity_id}/entity-report", entityReportHandler.ReportShowHandler)
-	huma.Post(entityReportGroup, "/comments/{entity_id}/report", entityReportHandler.ReportCommentHandler)
+	huma.Post(entityReportGroup, "/comments/{entity_id}/report", entityReportHandler.ReportCommentHandler,
+		newFeatureGates(rc).commentThread("entity_id", commentReportNotFoundDetail))
 	// PSY-357: report a collection. EntityID is the numeric collection ID
 	// (the slug-based detail endpoints elsewhere are unrelated — this
 	// stays on the generic /{type}/{id}/report shape so the moderation

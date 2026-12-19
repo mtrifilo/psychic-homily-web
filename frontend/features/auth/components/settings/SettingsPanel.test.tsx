@@ -240,6 +240,18 @@ describe('SettingsPanel', () => {
     expect(screen.getByTestId('reply-permission-settings')).toBeInTheDocument()
   })
 
+  it('leaves out the reply permission card while no comment feature is on', () => {
+    vi.stubEnv('NEXT_PUBLIC_DISCUSSIONS_ENABLED', '')
+    vi.stubEnv('NEXT_PUBLIC_FIELD_NOTES_ENABLED', '')
+    try {
+      renderWithProviders(<SettingsPanel />)
+      expect(screen.getByTestId('notification-settings')).toBeInTheDocument()
+      expect(screen.queryByTestId('reply-permission-settings')).toBeNull()
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   // The Sessions card's, the password reset's and the panel's "Manage in
   // Settings" links land here.
   it('renders one calendar card on its Settings fragment', () => {

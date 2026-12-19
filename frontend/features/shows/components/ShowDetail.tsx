@@ -17,6 +17,7 @@ import { EntityCollections } from '@/features/collections'
 import { EntityChartRankBadge, useChartEntityRank } from '@/features/charts'
 import { EntityTagList } from '@/features/tags'
 import { CommentThread, FieldNotesSection } from '@/features/comments'
+import { discussionsEnabled, fieldNotesEnabled } from '@/lib/featureSwitches'
 import {
   EntityEditDrawer,
   EntitySaveSuccessBanner,
@@ -277,20 +278,22 @@ export function ShowDetail({
         </section>
 
         {/* Field Notes */}
-        <section className="mb-8">
-          {/* `lifecycle` picks the empty state's TENSE only; the form's own
-              gate stays on the start instant, where the API's boundary is.
-              The two differ for the whole evening of a show, which is why
-              the section needs both rather than re-deriving one from the
-              other. */}
-          <FieldNotesSection
-            showId={show.id}
-            showDate={show.event_date}
-            lifecycle={lifecycle}
-            isCancelled={show.is_cancelled}
-            artists={artists.map(a => ({ id: a.id, name: a.name }))}
-          />
-        </section>
+        {fieldNotesEnabled() && (
+          <section className="mb-8">
+            {/* `lifecycle` picks the empty state's TENSE only; the form's own
+                gate stays on the start instant, where the API's boundary is.
+                The two differ for the whole evening of a show, which is why
+                the section needs both rather than re-deriving one from the
+                other. */}
+            <FieldNotesSection
+              showId={show.id}
+              showDate={show.event_date}
+              lifecycle={lifecycle}
+              isCancelled={show.is_cancelled}
+              artists={artists.map(a => ({ id: a.id, name: a.name }))}
+            />
+          </section>
+        )}
 
         {/* Tags and provenance footer. Both were in the header slot, above the
             fold, competing with the bill for the first thing a reader sees.
@@ -342,7 +345,7 @@ export function ShowDetail({
           accordion shows direct-save revisions only. */}
       <EntityDetailContainer>
         <RevisionHistory entityType="show" entityId={show.id} isAdmin={isAdmin} />
-        <CommentThread entityType="show" entityId={show.id} />
+        {discussionsEnabled() && <CommentThread entityType="show" entityId={show.id} />}
       </EntityDetailContainer>
 
       {/* Edit Drawer (PSY-563). Admin/owner gated via canEditShow.
