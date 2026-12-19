@@ -57,7 +57,7 @@ describe('hidden-feature mount inventory', () => {
   // keys all come from features/comments, by static or dynamic import), the
   // profile's field-notes list and hook, the reply permission setting, and
   // links to the sections' anchors.
-  const MOUNT = /(?:from\s+|import\()\s*['"](?:@\/features|(?:\.\.\/)+)comments\b|<(ProfileFieldNotes|FieldNotesTeaser|ReplyPermissionSettings)\b|useUserFieldNotes\(|[Rr]eply permission|#discussion\b|#field-notes\b/
+  const MOUNT = /(?:from\s+|import\()\s*['"](?:@\/features\/|(?:\.\.\/)+)comments\b|<(ProfileFieldNotes|FieldNotesTeaser|ReplyPermissionSettings)\b|useUserFieldNotes\(|[Rr]eply permission|#discussion\b|#field-notes\b/
   // Files allowed to use the feature without reading a switch, each with why.
   const DEFINITIONS = [
     // The feature itself, and the switches.
@@ -87,7 +87,20 @@ describe('hidden-feature mount inventory', () => {
       .filter(file => !DEFINITIONS.some(prefix => file.startsWith(prefix)))
       .filter(file => MOUNT.test(readFileSync(join(FRONTEND, file), 'utf8')))
 
-    expect(mounting.length).toBeGreaterThan(5)
+    // Known mounts, one per kind of marker, so a pattern that stops matching
+    // fails here instead of passing on an empty list.
+    expect(mounting).toEqual(
+      expect.arrayContaining([
+        'features/shows/components/ShowDetail.tsx',
+        'features/venues/components/VenueDetail.tsx',
+        'features/collections/components/CollectionDetail.tsx',
+        'features/scenes/components/VenuePanel.tsx',
+        'features/profile/components/PublicProfile.tsx',
+        'features/auth/components/settings/SettingsPanel.tsx',
+        'features/settings/sections.ts',
+        'features/charts/components/FeaturedCollectionCard.tsx',
+      ]),
+    )
     const ungated = mounting.filter(
       file => !readFileSync(join(FRONTEND, file), 'utf8').includes("from '@/lib/featureSwitches'"),
     )
