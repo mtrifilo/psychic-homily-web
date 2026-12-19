@@ -22,6 +22,7 @@
      {"when": "2026-11-15T08:30:00-08:00", "status": "SERVICE_INFORMATION", "text": "Listed second at the same time, so the older."}]},
   {"id": "j", "begin": "2026-11-26T00:00:00+00:00", "end": "2026-11-27T00:00:00+00:00", "external_desc": "A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on.", "service_name": "Ranking",
    "updates": [
+     {"when": "2026-11-26T03:00:00+00:00", "status": "SERVICE_INFORMATION_SERVICE_INFORMATION_SERVICE_INFORMATION_SERVICE_INFORMATION_SERVICE_INFORMATION_SERVICE_INFORMATION_SERVICE_INFORMATION_SERVICE_INFORMATION_SERVICE_INFORMATION_SERVICE_INFORMATION_SERVICE_INFORMATION_", "text": "A status past the cut."},
      {"when": "2026-11-26T02:00:00+00:00", "status": "", "text": "An empty status."},
      {"when": "2026-11-26T01:00:00+00:00", "status": 7, "text": "A status that is not a string."}]},
   {"id": "k", "begin": "2026-12-01T16:00:00+00:00", "end": "2026-12-03T09:00:00+00:00", "external_desc": "Released with no date in its text", "service_name": "Ranking",

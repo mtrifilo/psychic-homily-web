@@ -256,7 +256,7 @@ expect_line "| Left-out-removed visitor-days per click (days in both series) | 1
 expect_line "| Ratio above 1.5 |  | **above 1.5** |"
 expect_line "Filters, 2026-11-09 → 2026-12-06: all segments \`referrerHostname eq 'google.com'\`; left-out segments removed \`referrerHostname eq 'google.com' and osName ne 'GNU/Linux'\`."
 # The whole incident section, blank lines included, so the two tables stay
-# two: the entries in opening order, in UTC, then each one's updates oldest
+# two: the entries in order of stated start, in UTC, then each one's updates oldest
 # first (two at the same time in the feed's reverse order). Every feed string
 # is in a code span so it cannot become a link, markup or a table cell, and a
 # long one is cut in the updates table. Read with `read`, not inside $(...):
@@ -264,9 +264,9 @@ expect_line "Filters, 2026-11-09 → 2026-12-06: all segments \`referrerHostname
 IFS= read -r -d '' expected_incidents <<'ROWS'
 From `https://status.search.google.com/incidents.json`, read 2026-12-12; times are UTC.
 
-Google can open an entry with a preannouncement and can post an update days after the date it reports, so an entry's opening time need not be its release: the release and completion dates are in its updates, listed oldest first in the second table, either as a date in an update's text, quoted from the feed, or, where the text names none, as the update's posting time, the only time the feed gives for it.
+An entry's first update can be a preannouncement, and Google can post an update days after the date it reports, so an entry's stated start need not be its release: once Google has posted them, the release and completion dates are in its updates, quoted from the feed and listed oldest first in the second table, as a date an update's text names or, where a release update's text names none, as that update's posting time; an entry whose updates hold only a preannouncement has posted no release yet.
 
-| Incident | Entry opened | Entry closed |
+| Incident | Stated start | Stated end |
 | --- | --- | --- |
 | `Ends on the first day` | 2026-11-01 08:00 | 2026-11-09 00:30 |
 | `Preannounced, released, completed` | 2026-11-10 16:00 | 2026-11-30 09:00 |
@@ -291,6 +291,7 @@ Google can open an entry with a preannouncement and can post an update days afte
 | `Null end, empty updates` |  |  | no updates are listed |
 | `A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long e` (cut; 223 characters in all; the full text is on the Search Status Dashboard) | 2026-11-26 01:00 | status of an unknown type | `A status that is not a string.` |
 | `A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long e` (cut; 223 characters in all; the full text is on the Search Status Dashboard) | 2026-11-26 02:00 | none given | `An empty status.` |
+| `A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long e` (cut; 223 characters in all; the full text is on the Search Status Dashboard) | 2026-11-26 03:00 | `SERVICE_INFORMATION_SERVICE_INFORMATION_SERVICE_INFORMATION_SERVICE_INFORMATION_SERVICE_INFORMATION_SERVICE_INFORMATION_SERVICE_INFORMATION_SERVICE_INFORMATION_SERVICE_INFORMATION_SERVICE_INFORMATION_` (cut; 220 characters in all; the full text is on the Search Status Dashboard) | `A status past the cut.` |
 | `Released with no date in its text` | 2026-12-01 16:02 | `SERVICE_INFORMATION` | `Released the invented update <https://example.invalid/>, which applies globally.` |
 | `Released with no date in its text` | 2026-12-03 09:00 | `AVAILABLE` | `The rollout was complete as of December 3, 2026.` |
 | `Starts on the last day \| with a pipe` |  |  | no updates are listed |

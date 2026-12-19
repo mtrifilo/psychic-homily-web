@@ -746,12 +746,13 @@ else:
     if not overlapping:
         emit(f"The feed was read and none of its {len(incidents)} incidents overlaps this window.")
     else:
-        emit("Google can open an entry with a preannouncement and can post an update days after the date it reports, "
-             "so an entry's opening time need not be its release: the release and completion dates are in its updates, "
-             "listed oldest first in the second table, either as a date in an update's text, quoted from the feed, or, "
-             "where the text names none, as the update's posting time, the only time the feed gives for it.")
+        emit("An entry's first update can be a preannouncement, and Google can post an update days after the date it "
+             "reports, so an entry's stated start need not be its release: once Google has posted them, the release and completion "
+             "dates are in its updates, quoted from the feed and listed oldest first in the second table, as a date an "
+             "update's text names or, where a release update's text names none, as that update's posting time; an entry "
+             "whose updates hold only a preannouncement has posted no release yet.")
         emit("")
-        emit("| Incident | Entry opened | Entry closed |")
+        emit("| Incident | Stated start | Stated end |")
         emit("| --- | --- | --- |")
         for i in overlapping:
             emit(f"| {cell_code(i['name'])} | {stamp(i['begin'])} | {stamp(i['end']) if i['end'] else 'no end recorded'} |")
