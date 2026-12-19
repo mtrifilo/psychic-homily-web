@@ -276,6 +276,12 @@ describe('main', () => {
       return [...lines, ...bodies]
     }
 
+    function expectNeverPrinted(spy: ReturnType<typeof stubWorld>, lines: string[]): void {
+      for (const text of everythingPrinted(spy, lines)) {
+        expect(text).not.toContain(SENTINEL)
+      }
+    }
+
     // A failing run reaches the most print sites at once: the drift and
     // freshness failures, the unreachable-sample lines, and the Discord alert.
     // The probes answer 404 so the unreachable list is printed too.
@@ -296,12 +302,9 @@ describe('main', () => {
       for (const [, init] of probes) {
         expect((init as RequestInit).headers).toMatchObject({ [FIREWALL_KEY_HEADER]: SENTINEL })
       }
-      const printed = everythingPrinted(spy, lines)
-      expect(printed.some(text => text.includes('unreachable:'))).toBe(true)
+      expect(everythingPrinted(spy, lines).some(text => text.includes('unreachable:'))).toBe(true)
       expect(webhookPosts(spy)).toHaveLength(1)
-      for (const text of printed) {
-        expect(text).not.toContain(SENTINEL)
-      }
+      expectNeverPrinted(spy, lines)
     })
 
     it('on a check that could not run', async () => {
@@ -312,9 +315,7 @@ describe('main', () => {
 
       expect(code).toBe(2)
       expect(webhookPosts(spy)).toHaveLength(1)
-      for (const text of everythingPrinted(spy, lines)) {
-        expect(text).not.toContain(SENTINEL)
-      }
+      expectNeverPrinted(spy, lines)
     })
 
     // A key a header cannot carry stops the run at configuration, and the
@@ -330,9 +331,7 @@ describe('main', () => {
 
       expect(code).toBe(2)
       expect(postedEmbed(spy).description).toContain(FIREWALL_KEY_ENV)
-      for (const text of everythingPrinted(spy, lines)) {
-        expect(text).not.toContain(SENTINEL)
-      }
+      expectNeverPrinted(spy, lines)
     })
   })
 })

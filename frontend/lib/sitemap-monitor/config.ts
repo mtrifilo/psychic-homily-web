@@ -115,11 +115,10 @@ function readBoolean(env: Env, key: string, fallback: boolean): boolean {
 /**
  * A secret sent as a request header. Empty means not set.
  *
- * The error never contains the value, unlike the other readers: it is a
- * secret, and this message reaches the Actions log and the Discord alert.
  * Validated here because fetch rejects a header value carrying a control or
- * non-ASCII character with an error that quotes the value, and that error
- * would reach the same log and alert through the per-request failure text.
+ * non-ASCII character with an error that quotes the value, and per-request
+ * failure text reaches the Actions log and the Discord alert. This error, which
+ * reaches them too, names the setting and never the value.
  */
 function readHeaderSecret(env: Env, key: string): string {
   const value = readString(env, key, '')

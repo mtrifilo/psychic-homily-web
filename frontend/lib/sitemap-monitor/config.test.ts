@@ -124,14 +124,10 @@ describe('resolveConfig', () => {
       ['an inner newline', 'test-key\nnot-a-secret'],
       ['a non-ASCII character', 'test-key-not-a-secr\u00e9t'],
     ])('rejects a key with %s without echoing it', (_label, raw) => {
-      let message = ''
-      try {
-        resolveConfig({ [FIREWALL_KEY_ENV]: raw })
-      } catch (error) {
-        message = (error as Error).message
-      }
-      expect(message).toMatch(new RegExp(`${FIREWALL_KEY_ENV} must be visible ASCII`))
-      expect(message).not.toContain('not-a-secr')
+      // An Error argument makes toThrow compare the whole message for equality.
+      expect(() => resolveConfig({ [FIREWALL_KEY_ENV]: raw })).toThrow(
+        new Error(`${FIREWALL_KEY_ENV} must be visible ASCII with no spaces (value not shown)`)
+      )
     })
   })
 })

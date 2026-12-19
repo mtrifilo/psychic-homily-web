@@ -90,6 +90,7 @@ function headersFor(url: string, config: MonitorConfig): Record<string, string> 
   // A plain UA: some edges serve bot-flavoured responses to the default fetch
   // agent, which would make the monitor measure something no crawler sees.
   const value: Record<string, string> = { 'user-agent': USER_AGENT }
+  // With no secret set there is nothing to scope, so the URL is not parsed.
   if (!config.vercelBypassToken && !config.firewallKey) return value
   if (new URL(url).origin !== new URL(config.target).origin) return value
   if (config.vercelBypassToken) {
