@@ -142,7 +142,7 @@ export default function PrivacyPolicyPage() {
 
             <h3 className="text-lg font-medium mt-4 mb-2">4.6 Discord Notifications</h3>
             <p className="text-foreground/90 leading-relaxed">
-              I use a Discord webhook to send myself notices about new accounts, show submissions, reports, new venues and errors the site runs into. A notice contains internal ID numbers and what was submitted (show, venue or report details). An error notice contains only the error&apos;s ID number in my error tracker and how often it happened. It does not contain the name or email address on your account.
+              I use a Discord webhook to send myself notices about new accounts, show submissions, reports, new venues and errors the site runs into. A notice contains internal ID numbers and what was submitted (show, venue or report details). An error notice contains the error&apos;s ID in my error tracker, the part of the site it came from, its severity, how often it happened and a link to it in the tracker. It does not contain the name or email address on your account.
             </p>
 
             <h3 className="text-lg font-medium mt-4 mb-2">4.7 I Do NOT Sell Your Data</h3>

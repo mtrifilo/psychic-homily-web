@@ -37,7 +37,7 @@ describe('PrivacyPolicyPage (app/privacy)', () => {
     render(<PrivacyPolicyPage />)
     const heading = screen.getByRole('heading', { name: '4.6 Discord Notifications' })
     expect(heading.nextElementSibling?.textContent).toBe(
-      "I use a Discord webhook to send myself notices about new accounts, show submissions, reports, new venues and errors the site runs into. A notice contains internal ID numbers and what was submitted (show, venue or report details). An error notice contains only the error's ID number in my error tracker and how often it happened. It does not contain the name or email address on your account."
+      "I use a Discord webhook to send myself notices about new accounts, show submissions, reports, new venues and errors the site runs into. A notice contains internal ID numbers and what was submitted (show, venue or report details). An error notice contains the error's ID in my error tracker, the part of the site it came from, its severity, how often it happened and a link to it in the tracker. It does not contain the name or email address on your account."
     )
   })
 
