@@ -251,11 +251,14 @@ describe('billRecurrenceSegments', () => {
     return { artist_id, is_hometown: true, last_played: null }
   }
 
+  /** Each line as the reader receives it: the name, a middot, the detail. */
   function texts(
     recurrence: ShowTimelineRecurrence[],
     bill = artists
   ): string[] {
-    return billRecurrenceSegments(recurrence, bill).map(segment => segment.text)
+    return billRecurrenceSegments(recurrence, bill).map(
+      segment => `${segment.name} · ${segment.detail}`
+    )
   }
 
   it('says nothing about a bill the archive has nothing on', () => {
@@ -274,9 +277,9 @@ describe('billRecurrenceSegments', () => {
 
   it('keeps the hometown clauses once one act has a prior date here', () => {
     expect(texts([priorDate(1), hometown(2), hometown(3)])).toEqual([
-      'Modest Mouse last played Chicago: Nov 2023, Aragon Ballroom',
-      'Califone: hometown show',
-      'Ocotillo Lights: hometown show',
+      'Modest Mouse · Chicago, Nov 2023, Aragon Ballroom',
+      'Califone · hometown show',
+      'Ocotillo Lights · hometown show',
     ])
   })
 
@@ -284,9 +287,9 @@ describe('billRecurrenceSegments', () => {
   // acts around it have a story for.
   it('keeps a single hometown clause among acts with prior dates', () => {
     expect(texts([priorDate(1), hometown(2), priorDate(3)])).toEqual([
-      'Modest Mouse last played Chicago: Nov 2023, Aragon Ballroom',
-      'Califone: hometown show',
-      'Ocotillo Lights last played Chicago: Nov 2023, Aragon Ballroom',
+      'Modest Mouse · Chicago, Nov 2023, Aragon Ballroom',
+      'Califone · hometown show',
+      'Ocotillo Lights · Chicago, Nov 2023, Aragon Ballroom',
     ])
   })
 
@@ -308,7 +311,7 @@ describe('billRecurrenceSegments', () => {
 
   it('drops an entry for an act that is not on the bill', () => {
     expect(texts([priorDate(404), priorDate(1)])).toEqual([
-      'Modest Mouse last played Chicago: Nov 2023, Aragon Ballroom',
+      'Modest Mouse · Chicago, Nov 2023, Aragon Ballroom',
     ])
   })
 })

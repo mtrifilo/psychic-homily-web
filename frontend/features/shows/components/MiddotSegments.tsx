@@ -28,6 +28,24 @@ interface MiddotSegmentsProps {
 }
 
 /**
+ * The separator between two facts: a hidden middot with REAL spaces on both
+ * sides, outside the hidden span. Remove the spaces and a screen reader
+ * announces the neighbours run together ("8:00 PMON SALE"); put them inside
+ * the hidden span and they are removed with it. For a line that cannot be a
+ * `div` of its own (inside a link), use this between the parts by hand.
+ */
+export function MiddotSeparator() {
+  return (
+    <>
+      {' '}
+      <span aria-hidden="true" className="text-muted-foreground/60">
+        &middot;
+      </span>{' '}
+    </>
+  )
+}
+
+/**
  * A middot-separated fact line: `CAP ~3,600 · 17+ · DOORS 7PM`.
  *
  * One renderer for the venue facts line, the ticket line, and the provenance
@@ -48,14 +66,7 @@ export function MiddotSegments({
     <div data-testid={testId} className={className}>
       {segments.map((segment, index) => (
         <Fragment key={keys?.[index] ?? `segment-${index}`}>
-          {index > 0 && (
-            <>
-              {' '}
-              <span aria-hidden="true" className="text-muted-foreground/60">
-                &middot;
-              </span>{' '}
-            </>
-          )}
+          {index > 0 && <MiddotSeparator />}
           {/* String segments get their own span so each fact is one element
               (addressable, non-breaking within itself); element segments
               already are one. */}

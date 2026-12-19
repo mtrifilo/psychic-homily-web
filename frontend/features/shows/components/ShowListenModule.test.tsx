@@ -1,7 +1,23 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
-import { ShowListenModule } from './ShowListenModule'
+import { ShowListenModule as ListenModule } from './ShowListenModule'
+import { listenCardsForBill } from './showListenCards'
+import type { ShowLifecycleState } from '@/lib/utils/showTiming'
 import type { ArtistResponse } from '../types'
+
+/**
+ * The module as the show header mounts it: the cards derived from the bill by
+ * the caller. Takes the bill so each test reads as "this bill renders that".
+ */
+function ShowListenModule({
+  artists,
+  lifecycle,
+}: {
+  artists: ArtistResponse[]
+  lifecycle: ShowLifecycleState
+}) {
+  return <ListenModule cards={listenCardsForBill(artists)} lifecycle={lifecycle} />
+}
 
 // The player itself is a third-party iframe with its own resolve query; this
 // suite is about the chrome the module owns around it. Mocked at the leaf

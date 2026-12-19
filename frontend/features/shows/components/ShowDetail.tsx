@@ -24,7 +24,6 @@ import {
 } from '@/features/contributions'
 import { DeleteShowDialog } from './DeleteShowDialog'
 import { ShowHeader } from './ShowHeader'
-import { ShowListenModule } from './ShowListenModule'
 import { ShowActions } from './ShowActions'
 import { ShowCrewAttribution } from './ShowCrewAttribution'
 import { ShowProvenanceLine } from './ShowProvenanceLine'
@@ -96,7 +95,7 @@ export function ShowDetail({
     { enabled: !!show?.id }
   )
 
-  // The corridor modules' archive read, owned here rather than inside
+  // The history groups' archive read, owned here rather than inside
   // ShowHeader so that component stays renderable without a query client. Its
   // own query rather than a field on the show payload, so the two facts cost
   // nothing on the surfaces that read a show without rendering this page
@@ -230,9 +229,8 @@ export function ShowDetail({
             actions={
               // Gated HERE and only here (ShowActions carries no internal
               // guard): the cluster is admin/owner-only, and handing
-              // ShowHeader an element that renders null would still reserve
-              // the slot's margin under the ticket row for every public
-              // viewer.
+              // ShowHeader an element that renders null would still paint the
+              // ADMIN row's label and rule for every public viewer.
               canModerate ? (
                 <ShowActions
                   show={show}
@@ -260,21 +258,11 @@ export function ShowDetail({
             NOT extended to shows. */}
         <EntitySaveSuccessBanner visible={saveBanner.isVisible} />
 
-        {/* SLOT: listen module. Self-hiding, so no guard here.
-
-            The card states the act's hometown and carries its social links
-            alongside the player, against the mock, which draws neither (owner
-            decision, 2026-08-30). What the module changed from the block it
-            replaced is the gate and the chrome, not the facts stated. */}
-        <ShowListenModule artists={artists} lifecycle={lifecycle} />
-
         {/* SLOT: the rails row, "also tonight in this metro" beside "more at
-            this venue". It is the page's next click, so it sits as high as the
-            listen module allows: directly after it and before In Collections
-            and Field Notes, and the first of the page's modules when the listen
-            module hides itself. Renders nothing at all when neither rail has
-            rows, so a quiet night and a room with no other dates cost this page
-            no space. */}
+            this venue". It is the page's next click, so it is the first of the
+            page's modules under the header, before In Collections and Field
+            Notes. Renders nothing at all when neither rail has rows, so a quiet
+            night and a room with no other dates cost this page no space. */}
         <ShowDiscoveryRails
           show={show}
           lifecycle={lifecycle}

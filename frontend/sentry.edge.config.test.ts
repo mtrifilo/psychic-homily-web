@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import * as Sentry from '@sentry/nextjs'
 import { scrubSecretHeaders } from './lib/sentry-scrub'
 import './sentry.edge.config'
@@ -11,5 +11,36 @@ describe('sentry.edge.config', () => {
   it('scrubs errors and transactions with the shared scrubber', () => {
     expect(options?.beforeSend).toBe(scrubSecretHeaders)
     expect(options?.beforeSendTransaction).toBe(scrubSecretHeaders)
+  })
+
+  describe('environment', () => {
+    afterEach(() => {
+      vi.unstubAllEnvs()
+    })
+
+    // NODE_ENV is production in every Vercel build, so the label must come
+    // from the deployment variables, not from the build mode. The browser's
+    // NEXT_PUBLIC_ names are set to values that map to `production`, a
+    // label no row expects, to show this runtime never reads them. The full
+    // mapping is covered in lib/sentry-environment.test.ts.
+    it.each([
+      ['preview', 'main', 'stage'],
+      [undefined, undefined, 'development'],
+    ] as const)(
+      'labels VERCEL_ENV=%s on branch %s as %s',
+      async (vercelEnv, gitBranch, expected) => {
+        vi.stubEnv('NODE_ENV', 'production')
+        vi.stubEnv('VERCEL_ENV', vercelEnv)
+        vi.stubEnv('VERCEL_GIT_COMMIT_REF', gitBranch)
+        vi.stubEnv('NEXT_PUBLIC_VERCEL_ENV', 'production')
+        vi.stubEnv('NEXT_PUBLIC_VERCEL_GIT_COMMIT_REF', 'unrelated-branch')
+
+        vi.resetModules()
+        await import('./sentry.edge.config')
+
+        const reloaded = vi.mocked(Sentry.init).mock.calls.at(-1)?.[0]
+        expect(reloaded?.environment).toBe(expected)
+      }
+    )
   })
 })

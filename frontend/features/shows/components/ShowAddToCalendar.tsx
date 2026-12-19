@@ -101,20 +101,21 @@ export function showGoogleCalendarUrl(show: ShowResponse): string {
 interface ShowAddToCalendarProps {
   show: ShowResponse
   /**
-   * Server-computed, threaded from the route through ShowTicketRow. A PROP
+   * Server-computed, threaded from the route through ShowActionRows. A PROP
    * and never derived here: this is a client component, so a local
    * `getShowLifecycleState` would read the READER's clock at the venue's day
    * boundary and could disagree with the stripe rendered above it in the
    * same HTML.
    */
   lifecycle: ShowLifecycleState
+  /** Applied to the bracket trigger, for the caller's row layout. */
+  className?: string
 }
 
 /**
  * "[Add to calendar]" popover for one show: a Google Calendar template link
- * and a one-shot .ics download. Lives in the ticket module's verb row (the
- * locked show mock's placement — see ShowTicketRow's docstring for the
- * supersession of the earlier meta-row convention).
+ * and a one-shot .ics download. Lives in the show page header's THIS SHOW
+ * row (see ShowActionRows), beside the save verb it couples with.
  *
  * Renders NOTHING for a past show. The refusal lives here rather than in a
  * caller's JSX so that every mount inherits it: an appointment booked for a
@@ -139,6 +140,7 @@ interface ShowAddToCalendarProps {
 export function ShowAddToCalendar({
   show,
   lifecycle,
+  className,
 }: ShowAddToCalendarProps) {
   const [open, setOpen] = useState(false)
   const [alsoSave, setAlsoSave] = useState(true)
@@ -179,7 +181,11 @@ export function ShowAddToCalendar({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <BracketLink label="Add to calendar" active={open} />
+        <BracketLink
+          label="Add to calendar"
+          active={open}
+          className={className}
+        />
       </PopoverTrigger>
       <PopoverContent className="w-72 p-4" align="start">
         {isAuthenticated && !isSaved && (

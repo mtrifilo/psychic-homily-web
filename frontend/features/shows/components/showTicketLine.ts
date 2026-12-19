@@ -1,5 +1,3 @@
-import { showTimingInput } from '../utils'
-import { startTimeFactSegment } from './showStatusStripeCopy'
 import { saysSoldOut } from './showSaleState'
 import { showIsArchived } from '@/lib/utils/showTiming'
 import { formatPrice } from '@/lib/utils/formatters'
@@ -186,8 +184,8 @@ function hasTicketCommerce(show: ShowResponse): boolean {
  * belong in the shared predicate, never here — a condition added to this
  * wrapper applies to one line and silently not to the rest.
  *
- * NO condition on the venue timezone, which looks wrong beside
- * {@link startTimeFactSegment} above: that one refuses to print an hour on a
+ * NO condition on the venue timezone, which looks wrong beside the lead
+ * line's start time (`showStartTime`): that one refuses to print an hour on a
  * guessed zone, because a confidently wrong hour is worse than none. The rule
  * does not transfer. A guessed zone ruins an hour but still yields a date, and
  * the stripe prints its past state from the same guess — testing it here would
@@ -205,16 +203,12 @@ function saysPastRegister(
 }
 
 /**
- * The ticket line's segments: `8PM · ON SALE · $35`, middot-joined by the
- * component.
+ * The ticket status line's segments: `ON SALE · $35 · Eventbrite`,
+ * middot-joined by the component.
  *
- * The start time leads (user decision): for the common show with no
- * announced doors/music the stripe prints a date alone, and this line is
- * then the only clock on the page — the mock's bare `ON SALE · $35 ADV`
- * assumed times the data mostly does not have yet. It renders through the
- * stripe's register and refusal rules ({@link startTimeFactSegment}): the
- * page has ONE clock spelling, and a venue whose timezone is a guess gets no
- * confidently-wrong hour here either.
+ * NO start time. The hour belongs to the lead line above this one
+ * (`8PM at {venue}`, see `showStartTime` in ./showHeaderRules), so the header
+ * states it once; this line carries what getting in costs and where.
  *
  * The sale state must never argue with the stripe, so its guards mirror the
  * stripe's own precedence. `SOLD OUT` and `ON SALE` are PRESENT TENSE, so a
@@ -250,31 +244,22 @@ function saysPastRegister(
  * state with nothing to offer.
  *
  * `offer` is REQUIRED, and required rather than defaulted so the caller
- * cannot end up with two of them: the vendor name here and the anchor beside
- * it are mutually exclusive, and a second derivation would agree only by
- * coincidence. It must be {@link showTicketOffer} of the same show and
- * lifecycle; nothing here can check that.
+ * cannot end up with two of them: the vendor name here and the Buy Tickets
+ * anchor in the THIS SHOW row are mutually exclusive, and a second derivation
+ * would agree only by coincidence. It must be {@link showTicketOffer} of the
+ * same show and lifecycle; nothing here can check that.
  *
- * The age segment is a venue-less fallback: the venue module's facts line
- * owns the age fact, but a show with no venue row never mounts that module,
- * and losing "21+" from the page is a fact a reader plans around (the old
- * meta row printed it unconditionally).
+ * The age segment is a venue-less fallback: the venue facts line owns the
+ * age fact, but a show with no venue row prints no facts line, and losing
+ * "21+" from the page is a fact a reader plans around (the old meta row
+ * printed it unconditionally).
  */
 export function ticketLineSegments(
   show: ShowResponse,
   lifecycle: ShowLifecycleState,
   offer: TicketOffer | null
 ): string[] {
-  const timing = showTimingInput(show)
   const segments: string[] = []
-  const startTime = startTimeFactSegment({
-    eventDate: show.event_date,
-    state: timing.state,
-    timezone: timing.timezone,
-  })
-  if (startTime) {
-    segments.push(startTime)
-  }
   if (saysSoldOut(show, lifecycle)) {
     segments.push('SOLD OUT')
   } else if (offer) {

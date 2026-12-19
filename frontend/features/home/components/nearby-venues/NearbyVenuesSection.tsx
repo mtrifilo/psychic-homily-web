@@ -12,14 +12,17 @@ import { cn } from '@/lib/utils'
 import { HOME_ACCENT_LINK_CLASS } from '../HomeCityShowsLink'
 import {
   NEARBY_VENUES_FETCH_LIMIT,
+  type ShownVenueCity,
   allRoomRows,
   busiestRooms,
-  initialVenueCity,
+  chooseVenueCity,
   nearbyVenuesHeading,
   nearbyVenuesMapSummary,
+  nearbyVenuesRead,
   nearbyVenuesSubline,
   openingBounds,
   placeRooms,
+  shownVenueCity,
   venueMarks,
   venuesDirectoryHref,
 } from '../../nearbyVenues'
@@ -34,26 +37,33 @@ const HEADING_ID = 'home-nearby-venues-heading'
  * room, a card on tap or click, and from desktop width the five busiest rooms
  * beside it.
  *
- * The city starts as the home's city selection resolves it (see
- * initialVenueCity), and the section's own control changes it for this
+ * The city follows the home's city selection, held once its map is shown
+ * (see chooseVenueCity), and the section's own control changes it for this
  * section only. The heading claims "near you" only for a city the viewer
  * chose, follows or is in; a guessed city is named instead.
  *
  * Renders nothing when the area has no rooms, when nothing resolved a city,
- * or when the read fails. Without the canvas, every room the section read (the
- * whole metro) is reached through the list behind the button after the map;
- * "All venues in <City>" lists the named city's rooms only.
+ * or when a read fails before any rooms arrived; a failed refetch keeps what
+ * is on screen (see nearbyVenuesRead). Without the canvas, every room the
+ * section read (the whole metro) is reached through the list behind the
+ * button after the map; "All venues in <City>" lists the named city's rooms
+ * only.
  */
 export function NearbyVenuesSection({ id }: { id: string }) {
   const selection = useHomeShowCitySelection({ resolveCityForCopy: true })
-  const { cities, effectiveCities, source, isSettled } = selection
+  const { cities, effectiveCities, isSettled } = selection
   const [pickedCity, setPickedCity] = useState<CityState | null>(null)
-  const city = pickedCity ?? initialVenueCity(effectiveCities)
-  // Until the selection settles, a later answer (favorites, geo, the cities
-  // with shows) may still name a city or swap it, so the section holds its one
-  // loading state and reads no city's rooms: a load goes loading to map, or
-  // loading to nothing, never through a second loading state.
-  const cityPending = pickedCity === null && !isSettled
+  // The last city whose map this section showed. State, not derived: the
+  // shared selection is not a latch, and holding the shown city is this
+  // section's rule alone, so the Shows section is unaffected.
+  const [shown, setShown] = useState<ShownVenueCity | null>(null)
+  // Memoized so the React Compiler can tell the choice is never mutated;
+  // without it the compiler cannot preserve the memos below and skips the
+  // whole component.
+  const { city, source, pending: cityPending } = useMemo(
+    () => chooseVenueCity({ pickedCity, effectiveCities, source: selection.source, isSettled, shown }),
+    [pickedCity, effectiveCities, selection.source, isSettled, shown],
+  )
 
   const query = useVenues({
     city: city?.city,
@@ -63,9 +73,13 @@ export function NearbyVenuesSection({ id }: { id: string }) {
     limit: NEARBY_VENUES_FETCH_LIMIT,
     enabled: city !== null && !cityPending,
   })
-  // Another city's rooms, kept while this city's load, are not this city's;
-  // nor are rooms the cache already holds for a city that may yet be swapped.
-  const venues = cityPending || query.isPlaceholderData ? undefined : query.data?.venues
+  const read = nearbyVenuesRead({
+    pending: cityPending,
+    venues: query.data?.venues,
+    isPlaceholderData: query.isPlaceholderData,
+    isError: query.isError,
+  })
+  const venues = read.state === 'rooms' ? read.venues : undefined
   const placed = useMemo(() => placeRooms(venues ?? []), [venues])
   const marks = useMemo(() => venueMarks(placed), [placed])
   const bounds = useMemo(() => openingBounds(placed), [placed])
@@ -81,12 +95,17 @@ export function NearbyVenuesSection({ id }: { id: string }) {
   )
   const [hoveredMarkId, setHoveredMarkId] = useState<number | null>(null)
 
-  // A cached error, like cached rooms, belongs to a city that may yet be swapped.
-  if (!cityPending && query.isError) return null
-  if (!city && !cityPending) return null
   // The city and its rooms, once both are known; null while loading.
   const ready = city && venues ? { city, venues } : null
-  if (ready && placed.length === 0) return null
+  const mapShown = ready !== null && placed.length > 0
+  // Record what is on screen during render, before any early return, so the
+  // latch holds from the very next render and lets go of a city it has left.
+  const nextShown = shownVenueCity(shown, mapShown ? { city: ready.city, source } : null)
+  if (nextShown !== shown) setShown(nextShown)
+
+  if (read.state === 'failed') return null
+  if (!city && !cityPending) return null
+  if (ready && !mapShown) return null
 
   const pickedHere = pickedCity !== null
   // The city the section names: the one whose rooms are on screen, or the
