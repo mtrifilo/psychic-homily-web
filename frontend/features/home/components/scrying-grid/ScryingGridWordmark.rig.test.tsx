@@ -785,6 +785,38 @@ describe("ScryingGridWordmark motion='rig'", () => {
       expect(handle.current?.readStats().cells).toBe(100)
     })
 
+    it('asks for no engine while the mark has no box, and loads it once the box appears', () => {
+      const pending = deferredLoad()
+      const box = vi.mocked(HTMLElement.prototype.getBoundingClientRect)
+      const shown = box()
+      box.mockReturnValue({ width: 0, height: 0, left: 0, top: 0, right: 0, bottom: 0 } as DOMRect)
+      const observers: ResizeObserverCallback[] = []
+      const original = window.ResizeObserver
+      window.ResizeObserver = class {
+        constructor(callback: ResizeObserverCallback) {
+          observers.push(callback)
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      } as unknown as typeof ResizeObserver
+      try {
+        render(<Rig />)
+        act(() => {
+          for (const report of observers) report([], {} as ResizeObserver)
+        })
+        expect(pending.load).not.toHaveBeenCalled()
+
+        box.mockReturnValue(shown)
+        act(() => {
+          for (const report of observers) report([], {} as ResizeObserver)
+        })
+        expect(pending.load).toHaveBeenCalledTimes(1)
+      } finally {
+        window.ResizeObserver = original
+      }
+    })
+
     it('stays on the resting frame when the engine fails to load, and reports it only to the console', async () => {
       const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
       const pending = deferredLoad()

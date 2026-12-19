@@ -98,6 +98,7 @@ const FORBIDDEN_ON_ATLAS: ReadonlyArray<readonly [label: string, matches: Matche
  *  loaded on demand, only where a rig shows. */
 const RIG_ENGINE_MODULES = [
   'features/home/components/scrying-grid/rigEngine.ts',
+  'features/home/components/scrying-grid/rigDriver.ts',
   'features/home/components/scrying-grid/rigField.ts',
   'features/home/components/scrying-grid/rigLook.ts',
   'features/home/components/scrying-grid/rigRender.ts',
