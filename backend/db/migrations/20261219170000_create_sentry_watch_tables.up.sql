@@ -23,8 +23,9 @@ CREATE TABLE sentry_issue_notices (
     -- one (first seen before the watch could announce it).
     new_notice_at TIMESTAMPTZ,
     -- Set when the watch first sees the issue in its current regressed state,
-    -- with or without a notice; cleared once a complete read of the regressed
-    -- issues no longer lists it. NULL means a regression seen next is new.
+    -- with or without a notice; cleared once a read of the regressed issues
+    -- that came whole in one answer no longer lists it. NULL means a
+    -- regression seen next is new.
     regressed_seen_at TIMESTAMPTZ,
     -- When the last "back" notice was claimed.
     back_notice_at TIMESTAMPTZ,

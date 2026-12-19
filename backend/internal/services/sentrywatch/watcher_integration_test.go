@@ -208,7 +208,7 @@ func (s *WatcherSuite) TestIncompleteRegressedListClearsNothing() {
 	_, err := st.claimBack(context.Background(), 4100000007, suiteNow.Add(-time.Hour))
 	s.Require().NoError(err)
 
-	snap := snapshot{counts: map[string]int{}, regressedComplete: false}
+	snap := snapshot{counts: map[string]int{}, regressedWhole: false}
 	var stats cycleStats
 	s.Require().NoError(s.watcher().announce(context.Background(), snap, suiteNow, &stats))
 	s.Zero(stats.cleared)
@@ -279,46 +279,100 @@ func (s *WatcherSuite) TestNoSpikeWithinAnHourOfItsOwnNotice() {
 // Cap per cycle
 // ──────────────────────────────────────────────
 
-// A cycle claims at most maxProblemNoticesPerCycle problem notices, new
-// first, then back, then spiking; the rest stay unclaimed and the next cycle
-// sends them.
-func (s *WatcherSuite) TestProblemNoticesPerCycleAreCapped() {
-	s.baseline()
-	var fresh []standInIssue
+// freshIssues returns n issues first seen a minute ago, each with one event in
+// the last hour, numbered from first.
+func freshIssues(first, n int) ([]standInIssue, map[string]int) {
+	var issues []standInIssue
 	counts := map[string]int{}
-	for i := range maxProblemNoticesPerCycle - 1 {
+	for i := first; i < first+n; i++ {
 		shortID := "GO-HTTP-F" + strconv.Itoa(i)
-		fresh = append(fresh, goIssue(strconv.Itoa(4100000100+i), shortID, time.Minute))
+		issues = append(issues, goIssue(strconv.Itoa(4100000100+i), shortID, time.Minute))
 		counts[shortID] = 1
 	}
+	return issues, counts
+}
+
+// A cycle claims at most maxProblemNoticesPerCycle problem notices, new
+// first, then back, then spiking. What it leaves stays unclaimed, with
+// nothing written for it, and the next cycle sends it.
+func (s *WatcherSuite) TestProblemNoticesPerCycleAreCapped() {
 	back := goIssue("4100000200", "GO-HTTP-BK", 30*24*time.Hour)
 	back.Substatus = "regressed"
 	spiking := goIssue("4100000201", "GO-HTTP-SP", 30*24*time.Hour)
-	counts["GO-HTTP-BK"] = 2
-	counts["GO-HTTP-SP"] = 30
-	s.si.set(func(si *standIn) {
-		si.fresh = fresh
-		si.regressed = []standInIssue{back}
-		si.active = []standInIssue{spiking}
-		si.counts = counts
+
+	s.Run("new", func() {
+		s.SetupTest()
+		s.baseline()
+		fresh, counts := freshIssues(0, maxProblemNoticesPerCycle+2)
+		s.si.set(func(si *standIn) { si.fresh = fresh; si.counts = counts })
+
+		stats := s.mustCycle(nil)
+		p, _ := s.sent.take()
+		s.Len(p, maxProblemNoticesPerCycle)
+		s.True(stats.capReached)
+		var rows int64
+		s.Require().NoError(s.db.Raw(`SELECT count(*) FROM sentry_issue_notices`).Scan(&rows).Error)
+		s.EqualValues(maxProblemNoticesPerCycle, rows, "the two left over have no row")
+
+		stats = s.mustCycle(nil)
+		p, _ = s.sent.take()
+		s.Equal([]notification.SentryProblem{
+			problemOf(notification.SentryProblemNew, fresh[maxProblemNoticesPerCycle], 1),
+			problemOf(notification.SentryProblemNew, fresh[maxProblemNoticesPerCycle+1], 1),
+		}, p)
+		s.False(stats.capReached)
 	})
 
-	stats := s.mustCycle(nil)
-	p, _ := s.sent.take()
-	s.Len(p, maxProblemNoticesPerCycle)
-	s.Equal(maxProblemNoticesPerCycle-1, stats.newNotices)
-	s.Equal(1, stats.backNotices)
-	s.Zero(stats.spikes)
-	s.Equal(1, stats.deferred, "the spike waits for the next cycle")
+	s.Run("back", func() {
+		s.SetupTest()
+		s.baseline()
+		fresh, counts := freshIssues(0, maxProblemNoticesPerCycle)
+		counts["GO-HTTP-BK"] = 2
+		s.si.set(func(si *standIn) { si.fresh = fresh; si.regressed = []standInIssue{back}; si.counts = counts })
 
-	stats = s.mustCycle(nil)
-	p, _ = s.sent.take()
-	s.Equal([]notification.SentryProblem{problemOf(notification.SentryProblemSpiking, spiking, 30)}, p)
-	s.Zero(stats.deferred)
+		stats := s.mustCycle(nil)
+		p, _ := s.sent.take()
+		s.Len(p, maxProblemNoticesPerCycle)
+		s.Zero(stats.backNotices)
+		s.True(stats.capReached)
+		var marked int64
+		s.Require().NoError(s.db.Raw(`SELECT count(*) FROM sentry_issue_notices WHERE issue_id = 4100000200`).Scan(&marked).Error)
+		s.Zero(marked, "the regression left over is not marked")
 
-	s.mustCycle(nil)
-	p, _ = s.sent.take()
-	s.Empty(p, "nothing is sent twice")
+		s.mustCycle(nil)
+		p, _ = s.sent.take()
+		s.Equal([]notification.SentryProblem{problemOf(notification.SentryProblemBack, back, 2)}, p)
+	})
+
+	s.Run("spiking", func() {
+		s.SetupTest()
+		s.baseline()
+		fresh, counts := freshIssues(0, maxProblemNoticesPerCycle-1)
+		counts["GO-HTTP-BK"] = 2
+		counts["GO-HTTP-SP"] = 30
+		s.si.set(func(si *standIn) {
+			si.fresh = fresh
+			si.regressed = []standInIssue{back}
+			si.active = []standInIssue{spiking}
+			si.counts = counts
+		})
+
+		stats := s.mustCycle(nil)
+		p, _ := s.sent.take()
+		s.Len(p, maxProblemNoticesPerCycle)
+		s.Equal(1, stats.backNotices)
+		s.Zero(stats.spikes)
+		s.True(stats.capReached)
+
+		stats = s.mustCycle(nil)
+		p, _ = s.sent.take()
+		s.Equal([]notification.SentryProblem{problemOf(notification.SentryProblemSpiking, spiking, 30)}, p)
+		s.False(stats.capReached)
+
+		s.mustCycle(nil)
+		p, _ = s.sent.take()
+		s.Empty(p, "nothing is sent twice")
+	})
 }
 
 // ──────────────────────────────────────────────

@@ -93,9 +93,9 @@ func (s store) markRegressedWithoutNotice(ctx context.Context, issueID int64, at
 }
 
 // clearRegressed unmarks every issue marked before readStart that is not in
-// stillRegressed, the complete list of regressed issues a read that began at
-// readStart returned. A mark set after readStart is newer than that list and
-// is kept.
+// stillRegressed, the whole list of regressed issues, in one answer, that a
+// read begun at readStart returned. A mark set after readStart is newer than
+// that list and is kept.
 func (s store) clearRegressed(ctx context.Context, stillRegressed []int64, readStart time.Time) (int64, error) {
 	if len(stillRegressed) == 0 {
 		return s.exec(ctx, `UPDATE sentry_issue_notices SET regressed_seen_at = NULL

@@ -293,6 +293,40 @@ func TestIssues_ActiveReadStopsOnceAllAreListed(t *testing.T) {
 	assert.Len(t, rows, 3)
 }
 
+// A regressed list counts as whole, so marks may be cleared, only when it came
+// in one answer; read over two pages it does not, even when the last page
+// ends the list.
+func TestRead_RegressedListIsWholeOnlyInOneAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		pages int
+		whole bool
+	}{{"one page", 1, true}, {"two pages", 2, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			var regressedServed int
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == eventsPath {
+					_, _ = w.Write([]byte(`{"data":[]}`))
+					return
+				}
+				if r.URL.Query().Get("query") == regressedQuery {
+					regressedServed++
+					if regressedServed < tc.pages {
+						w.Header().Set("Link", `<https://x/>; rel="next"; results="true"; cursor="0:100:0"`)
+					}
+				}
+				_, _ = w.Write([]byte(`[]`))
+			}))
+			defer srv.Close()
+
+			snap, err := read(context.Background(), testSession(srv.URL))
+			require.NoError(t, err)
+			assert.Equal(t, tc.pages, regressedServed)
+			assert.Equal(t, tc.whole, snap.regressedWhole)
+		})
+	}
+}
+
 // The read's requests end well inside runTimeout, and a cycle's longest run,
 // its wait for a 429's retry time included, inside its lease.
 func TestCycleTimingBounds(t *testing.T) {

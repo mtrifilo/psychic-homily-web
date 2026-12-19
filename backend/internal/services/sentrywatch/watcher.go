@@ -190,9 +190,10 @@ type cycleStats struct {
 	newNotices  int
 	backNotices int
 	spikes      int
-	// deferred counts the notices left unclaimed for a later cycle by
-	// maxProblemNoticesPerCycle.
-	deferred              int
+	// capReached is a cycle that stopped claiming at
+	// maxProblemNoticesPerCycle; the candidates it did not check are checked
+	// again next cycle.
+	capReached            bool
 	unreadableNoticeSent  bool
 	recordedWithoutNotice int
 	cleared               int64
@@ -212,12 +213,12 @@ func (st cycleStats) notices() int {
 }
 
 // budgetLeft reports whether this cycle may claim another problem notice,
-// counting a refusal as deferred.
+// and records a refusal.
 func (st *cycleStats) budgetLeft() bool {
 	if st.problemNotices() < maxProblemNoticesPerCycle {
 		return true
 	}
-	st.deferred++
+	st.capReached = true
 	return false
 }
 
@@ -231,7 +232,7 @@ func (w *Watcher) runCycle(ctx context.Context) {
 		"new", stats.newNotices,
 		"back", stats.backNotices,
 		"spiking", stats.spikes,
-		"deferred", stats.deferred,
+		"notice_cap_reached", stats.capReached,
 		"unreadable_notice", stats.unreadableNoticeSent,
 		"recorded_without_notice", stats.recordedWithoutNotice,
 		"regressed_cleared", stats.cleared,
@@ -242,7 +243,7 @@ func (w *Watcher) runCycle(ctx context.Context) {
 	switch {
 	case err != nil:
 		shared.LogCycleFailure(w.logger, "sentry problem watch: cycle failed", err, attrs...)
-	case stats.notices() > 0 || stats.deferred > 0 || stats.firstRead || stats.skipped || stats.invalidRows > 0:
+	case stats.notices() > 0 || stats.capReached || stats.firstRead || stats.skipped || stats.invalidRows > 0:
 		w.logger.Info("sentry problem watch: cycle complete", attrs...)
 	default:
 		w.logger.Debug("sentry problem watch: cycle complete", attrs...)
@@ -335,9 +336,10 @@ type snapshot struct {
 	counts    map[string]int
 	fresh     []problem
 	regressed []problem
-	// regressedComplete is true when regressed is the whole list.
-	regressedComplete bool
-	active            []problem
+	// regressedWhole is true when the whole regressed list came in one
+	// answer; see read.
+	regressedWhole bool
+	active         []problem
 	// invalidRows counts the rows in scope that failed validation.
 	invalidRows int
 }
@@ -356,16 +358,18 @@ func read(ctx context.Context, s *session) (snapshot, error) {
 		return snap, err
 	}
 	snap.fresh = snap.validate(rows)
-	// A list read as complete must hold every regressed issue, or
-	// clearRegressed would drop a mark that still applies and the regression
-	// would be announced again. Sentry's cursor carries the last row's sort
-	// value, so the regressed list is sorted by first seen, which never
-	// changes: sorted by last seen, an issue getting events mid-read would
-	// jump to a page already read and be missed.
-	rows, snap.regressedComplete, err = s.issues(ctx, regressedQuery, "14d", "new", regressedPages, nil)
+	// Marks are cleared only from a regressed list that came whole in one
+	// answer. A list read over several pages can miss an issue whose sort
+	// value changed between them, since Sentry's cursor carries the last
+	// row's sort value, and clearing a mark that still applies would announce
+	// its regression again. Sorting by first seen, which moves less than last
+	// seen, makes a paged read hold more of the list but is not relied on.
+	requestsBefore := s.requests
+	rows, complete, err := s.issues(ctx, regressedQuery, "14d", "new", regressedPages, nil)
 	if err != nil {
 		return snap, err
 	}
+	snap.regressedWhole = complete && s.requests-requestsBefore == 1
 	snap.regressed = snap.validate(rows)
 
 	missing := map[string]bool{}
@@ -503,7 +507,7 @@ func (w *Watcher) announceNew(ctx context.Context, snap snapshot, now time.Time,
 
 // announceBack sends a "back" notice for each regressed issue not already
 // marked regressed, or only marks it when there is no baseline yet, then
-// clears the marks of issues a complete list no longer holds.
+// clears the marks of issues a list read whole no longer holds.
 func (w *Watcher) announceBack(ctx context.Context, snap snapshot, baseline bool, now, readStart time.Time, stats *cycleStats) error {
 	stillRegressed := make([]int64, 0, len(snap.regressed))
 	for _, p := range snap.regressed {
@@ -530,7 +534,7 @@ func (w *Watcher) announceBack(ctx context.Context, snap snapshot, baseline bool
 			stats.backNotices++
 		}
 	}
-	if !snap.regressedComplete {
+	if !snap.regressedWhole {
 		return nil
 	}
 	var err error
