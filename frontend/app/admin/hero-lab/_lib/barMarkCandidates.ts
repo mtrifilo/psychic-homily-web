@@ -13,24 +13,33 @@ import type { RigTuning } from '@/features/home/components/scrying-grid/rigTunin
  *  motion research, its sources linked there. Agent docs, kept out of git. */
 export const BAR_MARK_RESEARCH_RECORD = 'docs/research/signed-in-nameplate-motion-2026-12/README.md'
 
-/** The phone bar is 56px tall (TopBar's `--topbar-height`) and centres the
- *  30px mark, so its top edge is 13px above the mark: where a down strike
- *  starts. */
+/** The phone bar is 56px tall (TopBar's `--topbar-height`) with a 1px bottom
+ *  border, and centres the 30px mark in the 55px above it: its top edge is
+ *  12.5px above the mark, which a down strike's origin rounds to 13. */
 export const BAR_TOP_ABOVE_MARK = 13
+
+/** A rig's canvas reaches 0.75 of the box's height below it (the wordmark's
+ *  RIG_VERTICAL_ROOM: 22.5px for the 30px mark), and the bar's bottom edge
+ *  is 13.5px below the mark (12.5px of centring and the border), so the
+ *  canvas spills 9px below the bar; measured so in Chromium at 390. Nothing
+ *  clips it. */
+export const RIG_CANVAS_BELOW_BAR_PX = 9
 
 /** The tuning has no "off" for timed strikes; an interval longer than any
  *  visit stands in for it (the field schedules nothing sooner). */
 const NO_TIMED_STRIKES: readonly [number, number] = [1e12, 1e12]
 
 /**
- * `arrival-only` is stopped (the rig's still frame, the loop ended) this long
- * after the later of its arrival and the last tap. Measured by stepping the
- * rig simulation at this size (a grid of cells at the bar's pitch standing in
- * for the letters), 200 seeds at 60 Hz: the last visible change (a cell above
- * 0.05 heat, moved half a CSS px, the chase still fading, or a bolt) is at
- * 3.62 to 3.72 s; the hottest cell at 4.8 s holds 0.011 to 0.012 heat, about
- * a 1% change in its brightness when it snaps to the still frame. Under five
- * seconds, WCAG 2.2.2's limit.
+ * `arrival-only` is stopped (the rig's still frame, the loop ended) once it
+ * has run this long since the later of its arrival and the last tap. From
+ * stepping the rig simulation at this width, 200 seeds at 60 Hz, with an
+ * 800-point grid at the bar's pitch standing in for the 466 letter cells: the
+ * last visible change (a cell above 0.05 heat, moved half a CSS px, the chase
+ * still fading, or a bolt) is at 3.62 to 3.72 s, the same for a chase from
+ * faint cells and one over lit cells; the hottest cell at 4.8 s holds 0.011 to
+ * 0.012 heat, about a 1% change in its brightness when it snaps to the still
+ * frame. Under five seconds, WCAG 2.2.2's limit. Not measured on the letters
+ * themselves.
  */
 export const ARRIVAL_ONLY_STOP_MS = 4800
 
@@ -52,6 +61,8 @@ export interface BarMarkCandidate {
   /** Shows the sketched pause control in the bar, which narrows the mark. */
   pauseControl: boolean
   does: string
+  /** What this study shows that the product would not, and why. */
+  labLimits: string
   basis: string
   wcag: string
   cost: string
@@ -65,9 +76,11 @@ export const BAR_MARK_CANDIDATES: readonly BarMarkCandidate[] = [
     stopsAfterArrival: false,
     pauseControl: false,
     does:
-      'What phones show today: the dots rise from faint over 1.2 s once per tab, then the loop stops on the still frame. A touch lights the dots under the finger; they settle within a second of letting go.',
+      'What phones show today. Opening the app, or a reload, shows the still frame with no rise. Arriving at home from another page in the app, the dots rise from faint over 1.2 s, once per tab, then the loop stops on the still frame. A touch lights the dots under the finger; they settle within a second of letting go.',
+    labLimits:
+      'This study always plays the in-app arrival, the rise out of a blank box, because it mounts the mark in the browser each time; it never shows the cold load, which has no rise.',
     basis:
-      'Shipped (TopBar, motion "settle"): the signed-in home\'s written motion budget, one intro of at most 1.5 s on arrival, then static (research record, section 1).',
+      'Shipped today: TopBar runs motion "settle", from the signed-in home\'s written motion budget, one intro of at most 1.5 s on arrival, then static (research record, section 1). The owner reversed that budget for the nameplate on 2026-12-06 (section 8) and sent phones to this study (section 10); no ruling yet covers the bar mark.',
     wcag:
       'No pause control needed. The arrival ends in 1.2 s, inside the five seconds; a touch is the person acting on the mark.',
     cost:
@@ -81,11 +94,13 @@ export const BAR_MARK_CANDIDATES: readonly BarMarkCandidate[] = [
     stopsAfterArrival: true,
     pauseControl: false,
     does:
-      'The rig once per tab: the chase runs left to right, one strike runs along the letters, the light decays, then the mark is still and its loop ends. No breath, no timed strikes. A tap during the arrival strikes down there; once still, a tap does nothing.',
+      'The rig once per tab: the chase runs left to right, one strike runs along the letters, the light decays, then the mark is still and its loop ends. No breath, no timed strikes. A tap strikes down there.',
+    labLimits:
+      'Here the arrival is the in-app one, the engine already loaded: the chase rises from faint cells. Opening the app, the product would show the still frame first, then, once the engine has loaded, the chase over the lit cells (research record, sections 13 and 14); it lasts as long. In the product the chase plays once per tab; Replay arrival plays it again. Once still, this study ends the loop with the wordmark\'s paused setting, which also makes taps do nothing: a limit of the lab, not part of the candidate. The owner\'s ruling for the nameplate is that paused stops what starts by itself while hover light and click strikes still respond (research record, section 10).',
     basis:
       'WCAG 2.2.2 leaves out motion that ends within five seconds. Andi Watson, lighting designer and the wordmark\'s art direction: "transform the stage for a moment and then return to stillness" (research record, section 4). The rig\'s arrival is the approved one; using it alone in the bar is speculative.',
     wcag:
-      'No pause control needed: it starts by itself but ends within five seconds. Visible change ends by 3.7 s (rig simulation at this size, 200 seeds); this sketch ends the loop at 4.8 s.',
+      'No pause control needed: it starts by itself but ends within five seconds. Visible change ends by 3.7 s in a simulation of the rig at this width (200 seeds, the same for the in-app chase and the cold-load one), with an 800-point grid standing in for the 466 letter cells, so not on the letters themselves; this sketch ends the loop at 4.8 s.',
     cost:
       'Once still, no frames: main thread 1.9 to 2.5%, the page floor. Arrival: main thread 5.1 to 5.5% busy with WebGL2, 8.9 to 13.6% with Canvas 2D; browser CPU 10 to 14 points (WebGL2), 25 to 29 (Canvas 2D). Draw 0.01 to 0.02 ms a frame (WebGL2), 0.21 to 0.39 ms (Canvas 2D). 466 cells.',
   },
@@ -97,7 +112,9 @@ export const BAR_MARK_CANDIDATES: readonly BarMarkCandidate[] = [
     stopsAfterArrival: false,
     pauseControl: true,
     does:
-      'The approved nameplate rig at 306x30: the arrival chase, a slow breath at rest, and a strike every 5 to 10 s that lights and knocks the cells it passes. Down strikes start at the bar\'s top edge, 13 px above the mark. A tap strikes down there.',
+      'The approved nameplate rig at 306x30: the arrival chase, a slow breath at rest, and a strike every 5 to 10 s that lights and knocks the cells it passes. Down strikes start at the bar\'s top edge, about 13 px above the mark. A tap strikes down there.',
+    labLimits:
+      'Here the arrival is the in-app one, the engine already loaded: the chase rises from faint cells. Opening the app, the product would show the still frame first, then, once the engine has loaded, the chase over the lit cells, with the glow and the breath rising over 1.2 s (research record, sections 13 and 14). In the product the chase plays once per tab; Replay arrival plays it again. Paused here, a tap does nothing, because the study pauses with the wordmark\'s paused setting, which also stops taps: a limit of the lab. The owner\'s ruling for the nameplate is that paused stops what starts by itself while hover light and click strikes still respond (research record, section 10).',
     basis:
       'The owner-approved nameplate configuration (2026-12-06, research record, section 8), unchanged. Running it in a sticky bar is speculative: motion distracts most during a reading task (Bartram, Ware and Calvert 2003, research record, section 4).',
     wcag:
@@ -114,6 +131,8 @@ export const BAR_MARK_CANDIDATES: readonly BarMarkCandidate[] = [
     pauseControl: true,
     does:
       'The arrival chase and its strike, then only the slow breath, in place, for as long as the page is open. No timed strikes. A tap strikes down there.',
+    labLimits:
+      'Here the arrival is the in-app one, the engine already loaded: the chase rises from faint cells. Opening the app, the product would show the still frame first, then, once the engine has loaded, the chase over the lit cells, with the glow and the breath rising over 1.2 s (research record, sections 13 and 14). In the product the chase plays once per tab; Replay arrival plays it again. Paused here, a tap does nothing, because the study pauses with the wordmark\'s paused setting, which also stops taps: a limit of the lab. The owner\'s ruling for the nameplate is that paused stops what starts by itself while hover light and click strikes still respond (research record, section 10).',
     basis:
       'Bartram, Ware and Calvert 2003: change in place distracts least, motion that travels away distracts most (research record, section 4). The breath is the approved value; using it without strikes is speculative.',
     wcag:

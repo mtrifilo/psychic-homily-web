@@ -36,6 +36,7 @@ import {
   BAR_MARK_CANDIDATES,
   BAR_MARK_COST_METHOD,
   BAR_MARK_RESEARCH_RECORD,
+  RIG_CANVAS_BELOW_BAR_PX,
   type BarMarkCandidate,
   type BarMarkCandidateId,
 } from '../_lib/barMarkCandidates'
@@ -105,7 +106,10 @@ export function BarMarkStudy({
           automatically, lasts more than five seconds and is shown beside other content; content
           that ends within five seconds is outside it. &quot;Research record&quot; below is{' '}
           {BAR_MARK_RESEARCH_RECORD}. Reduced motion here follows the device setting only; the lab&apos;s
-          reduced-motion toggle does not reach this study.
+          reduced-motion toggle does not reach this study. Nothing clips a rig&apos;s canvas, here or on
+          the real bar: it reaches about {RIG_CANVAS_BELOW_BAR_PX} px below the bar, so light near the
+          bar&apos;s lower edge draws over the text beneath it. What shows there in these mocks is that
+          spill.
         </p>
         <p className="mt-2 max-w-3xl font-data text-xs leading-relaxed text-muted-foreground">
           {BAR_MARK_COST_METHOD} Each rig candidate also shows its live draw time under its mock, so
@@ -237,8 +241,9 @@ function CandidateMock({
         </h3>
         <div className="flex flex-wrap gap-2">
           {canPause && !pauseInBar && (
-            // The lab's own pause while the sketched control is not drawn.
-            <button type="button" aria-pressed={paused} className={LAB_BUTTON_CLASS} onClick={togglePaused}>
+            // The lab's own pause while the sketched control is not drawn. Its
+            // label names the action, so it carries no pressed state.
+            <button type="button" className={LAB_BUTTON_CLASS} onClick={togglePaused}>
               {paused ? 'Play' : 'Pause'}
             </button>
           )}
@@ -314,6 +319,7 @@ function CandidateMock({
 
         <dl className="max-w-xl space-y-3 font-data text-xs leading-relaxed">
           <CaptionRow term="What it does">{candidate.does}</CaptionRow>
+          <CaptionRow term="In this study">{candidate.labLimits}</CaptionRow>
           <CaptionRow term="Basis">{candidate.basis}</CaptionRow>
           <CaptionRow term="Pause control">{candidate.wcag}</CaptionRow>
           <CaptionRow term="Measured cost">{candidate.cost}</CaptionRow>

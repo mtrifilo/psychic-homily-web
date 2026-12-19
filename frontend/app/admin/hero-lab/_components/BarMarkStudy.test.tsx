@@ -7,16 +7,23 @@ import { BarMarkStudy } from './BarMarkStudy'
 const BAR_WIDTH = 'max-w-[calc(100cqw-5.25rem)]'
 const BAR_WIDTH_WITH_PAUSE = 'max-w-[calc(100cqw-7.5rem)]'
 
-const forgetSettleIntroPlayed = vi.hoisted(() => vi.fn())
+/** What the stub wordmark and the forget did, in order. */
+const events = vi.hoisted(() => [] as string[])
+const forgetSettleIntroPlayed = vi.hoisted(() => vi.fn(() => events.push('forget')))
 const reducedMotion = vi.hoisted(() => ({ value: false }))
 
 vi.mock('@/features/home/components/scrying-grid/ScryingGridWordmark', async () => {
-  const { useContext } = await import('react')
+  const { useContext, useLayoutEffect } = await import('react')
   const { RigLabOverridesContext } = await import('@/features/home/components/scrying-grid/rigLabOverrides')
   return {
     forgetSettleIntroPlayed,
     ScryingGridWordmark: function WordmarkStub(props: Record<string, unknown>) {
       const { renderer } = useContext(RigLabOverridesContext)
+      // The real mark decides whether to play its arrival in its layout
+      // effect at mount.
+      useLayoutEffect(() => {
+        events.push('mark begins')
+      }, [])
       return (
         <div
           data-testid="wordmark"
@@ -59,21 +66,37 @@ function trackIntersections() {
       return []
     }
   } as unknown as typeof IntersectionObserver
+  const report = (container: Element, isIntersecting: boolean) => {
+    act(() => {
+      for (const observer of [...observers]) {
+        if (observer.element && container.contains(observer.element)) {
+          observer.callback([{ isIntersecting } as IntersectionObserverEntry], {} as IntersectionObserver)
+        }
+      }
+    })
+  }
   return {
     /** Brings into view every observed element inside `container`. */
     show(container: Element) {
-      act(() => {
-        for (const observer of [...observers]) {
-          if (observer.element && container.contains(observer.element)) {
-            observer.callback([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver)
-          }
-        }
-      })
+      report(container, true)
+    },
+    /** Reports every observed element inside `container` out of view, as a
+     *  real observer's first report does for an element off screen. */
+    hide(container: Element) {
+      report(container, false)
     },
     restore() {
       window.IntersectionObserver = original
     },
   }
+}
+
+/** Sets whether the tab is hidden and tells the page, as the browser does. */
+function setTabHidden(hidden: boolean) {
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden })
+  act(() => {
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
 }
 
 /** Lets the mocked engine load resolve. */
@@ -94,10 +117,13 @@ describe('BarMarkStudy', () => {
 
   beforeEach(() => {
     reducedMotion.value = false
+    events.length = 0
     intersections = trackIntersections()
   })
 
   afterEach(() => {
+    // The own property shadows jsdom's getter on Document.prototype.
+    delete (document as { hidden?: boolean }).hidden
     intersections.restore()
     vi.useRealTimers()
   })
@@ -107,7 +133,7 @@ describe('BarMarkStudy', () => {
     for (const candidate of BAR_MARK_CANDIDATES) {
       const block = within(candidateBlock(candidate.id))
       expect(block.getByRole('heading', { level: 3 })).toHaveTextContent(candidate.name)
-      for (const term of ['What it does', 'Basis', 'Pause control', 'Measured cost']) {
+      for (const term of ['What it does', 'In this study', 'Basis', 'Pause control', 'Measured cost']) {
         expect(block.getByText(term)).toBeInTheDocument()
       }
     }
@@ -195,6 +221,8 @@ describe('BarMarkStudy', () => {
     render(<BarMarkStudy only="arrival-only" />)
     intersections.show(candidateBlock('arrival-only'))
     await engineLanded()
+    // The mounted mark's first report: off screen.
+    intersections.hide(candidateBlock('arrival-only'))
     const mark = () => screen.getByTestId('wordmark')
 
     act(() => {
@@ -211,6 +239,62 @@ describe('BarMarkStudy', () => {
       vi.advanceTimersByTime(1)
     })
     expect(mark()).toHaveAttribute('data-paused', 'true')
+  })
+
+  it('does not count time arrival-only spends in a hidden tab toward its stop', async () => {
+    vi.useFakeTimers()
+    render(<BarMarkStudy only="arrival-only" />)
+    await arrive('arrival-only')
+    const mark = () => screen.getByTestId('wordmark')
+
+    setTabHidden(true)
+    act(() => {
+      vi.advanceTimersByTime(ARRIVAL_ONLY_STOP_MS * 3)
+    })
+    expect(mark()).toHaveAttribute('data-paused', 'false')
+
+    setTabHidden(false)
+    act(() => {
+      vi.advanceTimersByTime(ARRIVAL_ONLY_STOP_MS - 1)
+    })
+    expect(mark()).toHaveAttribute('data-paused', 'false')
+    act(() => {
+      vi.advanceTimersByTime(1)
+    })
+    expect(mark()).toHaveAttribute('data-paused', 'true')
+  })
+
+  it('adds up arrival-only\'s time in view across spells out of view', async () => {
+    vi.useFakeTimers()
+    render(<BarMarkStudy only="arrival-only" />)
+    await arrive('arrival-only')
+    const mark = () => screen.getByTestId('wordmark')
+
+    act(() => {
+      vi.advanceTimersByTime(3000)
+    })
+    intersections.hide(candidateBlock('arrival-only'))
+    act(() => {
+      vi.advanceTimersByTime(10_000)
+    })
+    intersections.show(candidateBlock('arrival-only'))
+    act(() => {
+      vi.advanceTimersByTime(ARRIVAL_ONLY_STOP_MS - 3000 - 1)
+    })
+    expect(mark()).toHaveAttribute('data-paused', 'false')
+    act(() => {
+      vi.advanceTimersByTime(1)
+    })
+    expect(mark()).toHaveAttribute('data-paused', 'true')
+  })
+
+  it('forgets the played arrival just before the mark begins, on mount and on replay', async () => {
+    render(<BarMarkStudy only="arrival-only" />)
+    await arrive('arrival-only')
+    expect(events).toEqual(['forget', 'mark begins'])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Replay arrival' }))
+    expect(events).toEqual(['forget', 'mark begins', 'forget', 'mark begins'])
   })
 
   it('replays arrival-only from the start after it has stilled', async () => {
