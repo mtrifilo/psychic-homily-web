@@ -11,26 +11,28 @@
 #   * a `## Test plan` section holding at least one checked `- [x]` item. The
 #     section runs to the next level-1 or level-2 heading.
 # Matching ignores case. CR line endings (GitHub's web editor sends CRLF) are
-# dropped first, and lines inside ``` or ~~~ code fences are skipped, so an
-# example in a fence is neither a record, a checked item nor a heading.
+# dropped first. Lines GitHub does not show as text are skipped, so an example
+# there is neither a record, a checked item nor a heading: lines inside a
+# fenced code block (opened by 3 or more backticks or tildes, at most 3 spaces
+# in, closed by a run of the same character at least as long), and lines
+# inside an HTML comment that starts a line.
 #
-# The record passes when the named commit T is the head H, or when T is in
-# H's history and H's tree is exactly T's own change replayed onto H's merge
-# base: the tree `git merge-tree` writes with base mb(T), ours T and theirs
-# mb(H), where mb(C) is the merge base of C and the base branch. A merge from
-# the base branch that leaves the pull request's own lines alone reproduces
-# H's tree, so an honest record survives it. Any other change since T, a
-# later commit or a merge resolution that touched the pull request's lines,
-# does not, and a replay conflict counts as a difference. Whole trees are
-# compared, so a moved line, a re-indent, a mode change and a submodule
-# pointer all count. Attributes are read from the empty tree, so a pull
-# request's .gitattributes cannot choose a merge driver for the replay. Needs
-# a git with `merge-tree --merge-base` and `--attr-source`.
+# The record passes when the named commit T is the head H, or when every
+# commit on H's first-parent line after T is a clean merge from the base
+# branch: two parents, the second already in the base branch, and a tree equal
+# to the one `git merge-tree` writes for those parents. That is the shape
+# GitHub's Update branch button and `git merge origin/main` leave, and it
+# leaves the pull request's own change as tested. Anything else since T fails:
+# an ordinary commit, a merge whose tree differs from the clean merge (a
+# conflict resolution or an edit made in the merge), or a merge of a branch
+# that is not in the base. Each merge is checked as it happened, not replayed
+# in one step, because merging is not associative. Attributes are read from
+# the empty tree, so a pull request's .gitattributes cannot choose a merge
+# driver. Needs a git with `merge-tree --write-tree` and `--attr-source`.
 #
 # The base side is the base branch's current tip, not the event's base SHA:
-# that SHA can predate a merge from the base already in the head, and a merge
-# base computed against it would count the merged commits as the pull
-# request's own change.
+# that SHA can predate a merge from the base already in the head, and that
+# merge's second parent would then wrongly read as not in the base.
 #
 # A commit outside the head's history fails, so after a rebase or a squash the
 # author re-runs the tests on the new head and names it.
@@ -102,7 +104,9 @@ body="${body//$'\r'/}"
 
 heading_re='^[[:space:]]{0,3}#{1,2}([[:space:]]|$)'
 test_plan_re='^[[:space:]]{0,3}##[[:space:]]+test[[:space:]]+plan[[:space:]]*:?[[:space:]]*$'
-fence_re='^[[:space:]]{0,3}(```|~~~)'
+fence_open_re='^[[:space:]]{0,3}(`{3,}|~{3,})(.*)$'
+fence_close_re='^[[:space:]]{0,3}(`{3,}|~{3,})[[:space:]]*$'
+comment_open_re='^[[:space:]]*<!--'
 checked_re='^[[:space:]]*[-*+][[:space:]]+\[x\]([[:space:]]|$)'
 record_start_re='^[[:space:]]*([-*+][[:space:]]+)?tested[[:space:]]+commit:'
 record_re='^[[:space:]]*([-*+][[:space:]]+)?tested[[:space:]]+commit:[[:space:]]*(`?)([0-9a-f]{7,40})(`?)[[:space:]]*$'
@@ -110,18 +114,39 @@ record_re='^[[:space:]]*([-*+][[:space:]]+)?tested[[:space:]]+commit:[[:space:]]
 record_lines=0
 malformed_lines=0
 tested=""
-in_fence=0
+fence=""
+in_comment=0
 in_test_plan=0
 saw_test_plan=0
 checked_items=0
 
 shopt -s nocasematch
 while IFS= read -r line || [ -n "$line" ]; do
-  if [[ "$line" =~ $fence_re ]]; then
-    in_fence=$((1 - in_fence))
+  # fence holds the opening run while inside a fenced block. A closing run is
+  # the same character, at least as long; a backtick run followed by more
+  # backticks on the line is inline code, not a fence.
+  if [ -n "$fence" ]; then
+    if [[ "$line" =~ $fence_close_re ]] && [ "${BASH_REMATCH[1]:0:1}" = "${fence:0:1}" ] \
+      && [ "${#BASH_REMATCH[1]}" -ge "${#fence}" ]; then
+      fence=""
+    fi
     continue
   fi
-  if [ "$in_fence" -eq 1 ]; then
+  if [[ "$line" =~ $fence_open_re ]]; then
+    case "${BASH_REMATCH[1]}:${BASH_REMATCH[2]}" in
+      '`'*:*'`'*) ;;
+      *)
+        fence="${BASH_REMATCH[1]}"
+        continue
+        ;;
+    esac
+  fi
+  if [ "$in_comment" -eq 1 ]; then
+    case "$line" in *'-->'*) in_comment=0 ;; esac
+    continue
+  fi
+  if [[ "$line" =~ $comment_open_re ]]; then
+    case "$line" in *'-->'*) ;; *) in_comment=1 ;; esac
     continue
   fi
   if [[ "$line" =~ $heading_re ]]; then
@@ -190,29 +215,44 @@ if ! git merge-base --is-ancestor "$tested_full" "$head_sha"; then
   fail_now "Tested commit $tested_short is not in this pull request's history (head $head_short); name the commit your local tests ran on, and after a rebase or force-push re-run them on the new head and name that."
 fi
 
-# The comparison below would fail this too (its own change is empty); this
-# branch exists for the clearer message.
+# The walk below would fail this too; this branch exists for the clearer
+# message.
 if git merge-base --is-ancestor "$tested_full" "$base_tip"; then
   fail_now "Tested commit $tested_short is a commit of the base branch, not of this pull request; name the commit on this pull request's branch that your local tests ran on."
 fi
 
-# The replay the header describes. merge-tree exits 1 on a conflict, which is
-# a difference; any higher code is a git failure.
-if ! tested_base="$(git merge-base "$tested_full" "$base_tip")" \
-  || ! head_base="$(git merge-base "$head_sha" "$base_tip")"; then
-  fail_now "Tested commit $tested_short or head $head_short shares no history with $base_ref; check that the pull request targets the right base branch, then re-run the job."
-fi
+# Every commit after T on the head's first-parent line must be a clean merge
+# from the base branch; see the header. rev-list lists them newest first, and
+# the oldest one's first parent must be T itself. The checks above leave no
+# known history that breaks only that last condition; it stays as a guard.
 empty_tree="$(git hash-object -t tree /dev/null)"
-replay_status=0
-replayed="$(git --attr-source="$empty_tree" -c merge.renormalize=false \
-  merge-tree --write-tree --no-messages --merge-base="$tested_base" \
-  "$tested_full" "$head_base")" || replay_status=$?
-if [ "$replay_status" -gt 1 ]; then
-  fail_now "git could not replay the pull request's change at Tested commit $tested_short onto $base_ref; re-run the job, and if it fails again read the git error above this line."
+if ! after_tested="$(git rev-list --first-parent "${tested_full}..${head_sha}")"; then
+  fail_now "git could not list the commits after Tested commit $tested_short; re-run the job, and if it fails again read the git error above this line."
 fi
-
-if [ "$replay_status" -ne 0 ] || [ "${replayed%%$'\n'*}" != "$(git rev-parse "${head_sha}^{tree}")" ]; then
-  fail_now "Head $head_short is not Tested commit $tested_short plus merges from $base_ref, because the pull request's own files changed since, in a later commit or in a merge that touched them; re-run your local tests on the head and update the 'Tested commit:' line to name it."
+first_parent=""
+while IFS= read -r commit; do
+  [ -n "$commit" ] || continue
+  commit_short="$(git rev-parse --short "$commit")"
+  read -r _ parent_one parent_two extra_parents <<<"$(git rev-list --parents -n 1 "$commit")"
+  if [ -z "$parent_two" ] || [ -n "$extra_parents" ]; then
+    fail_now "Commit $commit_short, after Tested commit $tested_short, is not a merge from $base_ref, so the pull request changed since the test run; re-run your local tests on the head $head_short and update the 'Tested commit:' line to name it."
+  fi
+  first_parent="$parent_one"
+  if ! git merge-base --is-ancestor "$parent_two" "$base_tip"; then
+    fail_now "Merge $commit_short, after Tested commit $tested_short, brings in commits that are not on $base_ref; re-run your local tests on the head $head_short and update the 'Tested commit:' line to name it."
+  fi
+  merge_status=0
+  clean_tree="$(git --attr-source="$empty_tree" -c merge.renormalize=false \
+    merge-tree --write-tree --no-messages "$parent_one" "$parent_two")" || merge_status=$?
+  if [ "$merge_status" -gt 1 ]; then
+    fail_now "git could not re-create merge $commit_short; re-run the job, and if it fails again read the git error above this line."
+  fi
+  if [ "$merge_status" -ne 0 ] || [ "${clean_tree%%$'\n'*}" != "$(git rev-parse "${commit}^{tree}")" ]; then
+    fail_now "Merge $commit_short, after Tested commit $tested_short, is not a clean merge of $base_ref (it resolved a conflict or carries an edit); re-run your local tests on the head $head_short and update the 'Tested commit:' line to name it."
+  fi
+done <<<"$after_tested"
+if [ "$first_parent" != "$tested_full" ]; then
+  fail_now "Tested commit $tested_short is not on the head's first-parent line, so the head is not that commit plus merges from $base_ref; re-run your local tests on the head $head_short and update the 'Tested commit:' line to name it."
 fi
 
 echo "OK: the description's Tested commit $tested_short is in the head's history, and the head $head_short is that commit plus merges from $base_ref."
