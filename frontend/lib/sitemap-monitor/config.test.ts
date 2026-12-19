@@ -120,9 +120,16 @@ describe('resolveConfig', () => {
     // Latin-1 letter, but rejects a newline with an error that quotes the value,
     // which would reach the Actions log and the Discord alert. The message here
     // names the setting and never the value.
+    it('accepts visible ASCII punctuation as well as letters and digits', () => {
+      const punctuated = 'test-key_not.a~secret!#$%&*+/=?^`|{}[]:;"<>,@\\\''
+      expect(resolveConfig({ [FIREWALL_KEY_ENV]: punctuated }).firewallKey).toBe(punctuated)
+    })
+
     it.each([
       ['an inner space', 'test-key not-a-secret'],
+      ['an inner tab', 'test-key\tnot-a-secret'],
       ['an inner newline', 'test-key\nnot-a-secret'],
+      ['a DEL character', 'test-key\u007fnot-a-secret'],
       ['a non-ASCII character', 'test-key-not-a-secr\u00e9t'],
     ])('rejects a key with %s without echoing it', (_label, raw) => {
       // An Error argument makes toThrow compare the whole message for equality.

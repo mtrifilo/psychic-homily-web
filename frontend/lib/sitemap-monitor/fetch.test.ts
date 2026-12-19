@@ -672,7 +672,34 @@ describe('request headers', () => {
 
   // Target, then a foreign host, then back to the target: the foreign hop
   // carries neither secret and the hop back carries both again, which is what
-  // shows the decision is made per hop rather than once per URL.
+  // shows the decision is made per hop rather than once per URL. Each secret
+  // set alone follows the same rule.
+  it.each([
+    ['the Vercel token alone', { VERCEL_PROTECTION_BYPASS: TOKEN }, { 'x-vercel-protection-bypass': TOKEN }],
+    ['the key alone', { [FIREWALL_KEY_ENV]: KEY }, { [FIREWALL_KEY_HEADER]: KEY }],
+  ])('drops %s on a hop to another origin and restores it on the way back', async (_label, secrets, sent) => {
+    const FOREIGN = 'https://elsewhere.test'
+    const hops: Record<string, () => Response> = {
+      [`${STAGE}/shows/a`]: () =>
+        new Response(null, { status: 302, headers: { location: `${FOREIGN}/shows/a` } }),
+      [`${FOREIGN}/shows/a`]: () =>
+        new Response(null, { status: 307, headers: { location: `${STAGE}/shows/b` } }),
+      [`${STAGE}/shows/b`]: () => new Response('ok'),
+    }
+    const spy = vi.fn(
+      async (url: string) => hops[url]?.() ?? new Response('missing', { status: 404 })
+    )
+    vi.stubGlobal('fetch', spy)
+
+    await sampleUrls([`${STAGE}/shows/a`], testConfig({ SITEMAP_MONITOR_TARGET: STAGE, ...secrets }))
+
+    expect(headersSent(spy)).toEqual([
+      [`${STAGE}/shows/a`, { ...PLAIN, ...sent }],
+      [`${FOREIGN}/shows/a`, PLAIN],
+      [`${STAGE}/shows/b`, { ...PLAIN, ...sent }],
+    ])
+  })
+
   it('drops both secrets on a hop to another origin and restores them on the way back', async () => {
     const FOREIGN = 'https://elsewhere.test'
     const hops: Record<string, () => Response> = {
