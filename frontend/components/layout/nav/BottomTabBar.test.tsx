@@ -458,14 +458,76 @@ describe('BottomTabBar', () => {
       render(<BottomTabBar />)
       for (const name of ['Show Submissions', 'Leaderboard']) {
         const label = within(screen.getByRole('link', { name })).getByText(name)
-        expect(label.className).toContain('line-clamp-2')
-        expect(label.className).toContain('wrap-anywhere')
+        const classes = label.className.split(/\s+/)
+        // From 390px: the clamp box, where a word too wide for its tab breaks.
+        expect(classes).toContain('min-[390px]:line-clamp-2')
+        expect(classes).toContain('min-[390px]:wrap-anywhere')
         // Hyphenation would also split a name that wraps cleanly between
         // its words, in browsers the test Chromium cannot stand in for.
         expect(label.className).not.toContain('hyphens-auto')
       }
       const browse = within(screen.getByRole('button', { name: 'Browse' })).getByText('Browse')
-      expect(browse.className).toContain('line-clamp-2')
+      expect(browse.className.split(/\s+/)).toContain('min-[390px]:line-clamp-2')
+    })
+
+    // Under 390px a tab is narrower than some single words. What the browser
+    // spec measures comes from these classes: the word-breaking rule and the
+    // clamp box stop below 390px, where the label is a plain block two lines
+    // tall that ends a too-wide word in an ellipsis.
+    it('under 390px keeps words whole and ends a too-wide word in an ellipsis', () => {
+      signedIn()
+      setStoredNavShortcuts({ version: 1, bottom_bar: ['show_submissions', 'leaderboard', 'browse'] })
+      render(<BottomTabBar />)
+      const labels = [
+        within(screen.getByRole('link', { name: 'Show Submissions' })).getByText('Show Submissions'),
+        within(screen.getByRole('link', { name: 'Leaderboard' })).getByText('Leaderboard'),
+        within(screen.getByRole('button', { name: 'Browse' })).getByText('Browse'),
+        within(screen.getByRole('link', { name: 'Home' })).getByText('Home'),
+      ]
+      for (const label of labels) {
+        const classes = label.className.split(/\s+/)
+        expect(classes).toEqual(
+          expect.arrayContaining([
+            'max-[390px]:block',
+            'max-[390px]:max-h-[30px]',
+            'max-[390px]:overflow-hidden',
+            'max-[390px]:text-ellipsis',
+          ])
+        )
+        // Unprefixed, either would apply under 390px too and split a word.
+        expect(classes).not.toContain('wrap-anywhere')
+        expect(classes).not.toContain('line-clamp-2')
+      }
+    })
+
+    it('under 390px tightens only a name with a word of ten letters or more', () => {
+      signedIn()
+      setStoredNavShortcuts({ version: 1, bottom_bar: ['show_submissions', 'collections', 'shows'] })
+      render(<BottomTabBar />)
+      const tightened = (role: 'link' | 'button', name: string) =>
+        within(screen.getByRole(role, { name }))
+          .getByText(name)
+          .className.split(/\s+/)
+          .includes('max-[390px]:tracking-[-0.04em]')
+      // "Submissions" and "Collections" have eleven letters.
+      expect(tightened('link', 'Show Submissions')).toBe(true)
+      expect(tightened('link', 'Collections')).toBe(true)
+      expect(tightened('link', 'Shows')).toBe(false)
+      expect(tightened('link', 'Home')).toBe(false)
+      expect(tightened('button', 'Account')).toBe(false)
+    })
+
+    // "Contribute" has exactly ten letters: the shortest word that sets its
+    // name tighter.
+    it('counts a word of exactly ten letters as long', () => {
+      signedIn()
+      setStoredNavShortcuts({ version: 1, bottom_bar: ['contribute', 'festivals', 'shows'] })
+      render(<BottomTabBar />)
+      const classesOf = (name: string) =>
+        within(screen.getByRole('link', { name })).getByText(name).className.split(/\s+/)
+      expect(classesOf('Contribute hub')).toContain('max-[390px]:tracking-[-0.04em]')
+      // "Festivals" has nine.
+      expect(classesOf('Festivals')).not.toContain('max-[390px]:tracking-[-0.04em]')
     })
   })
 
