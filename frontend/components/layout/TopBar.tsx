@@ -156,11 +156,12 @@ export function TopBar() {
             and narrows (label truncates, ⌘K hint stays) when it does not.
 
             That is the whole rule for the default links, at every width: they
-            never drop. Shows, Radio, Graph and Atlas have no other link in
-            this bar, and every viewer who has not chosen links of their own
-            sees these, so the field gives up all the width it has before
-            anything else moves. Text enlarged without the window (a browser's text-only
-            zoom) is what asks that of it at `xl` and up.
+            never drop. They are the bar of every viewer who has not chosen
+            links of their own, and a dropped link is the answer to a list a
+            person filled with longer names, not to this one, so the field
+            gives up all the width it has before anything else moves. Text
+            enlarged without the window (a browser's text-only zoom) is what
+            asks that of it at `xl` and up.
 
             Any other list (`linksMayDrop`) is a person's own choice of
             links and may hold long names, so from `xl`, where the links join the

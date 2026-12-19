@@ -1006,7 +1006,10 @@ describe('ShowDetail', () => {
         error: null,
       })
       render(<ShowDetail showId="1" lifecycle="upcoming" renderedAt={DETAIL_RENDERED_AT} />)
-      expect(screen.getByTestId('show-listen-module')).toBeInTheDocument()
+      // In the header, beside the details on a wide screen (option B).
+      expect(screen.getByTestId('header-slot')).toContainElement(
+        screen.getByTestId('show-listen-module')
+      )
       expect(screen.getByText('Listen / Before you go')).toBeInTheDocument()
       expect(screen.getByTestId('music-embed')).toBeInTheDocument()
     })
@@ -1027,11 +1030,11 @@ describe('ShowDetail', () => {
     })
   })
 
-  // The rails row is the page's second click, so its slot is the claim: directly
-  // under the listen module, above In Collections and Field Notes, in every
-  // lifecycle. The listen module hides itself on a bill with nothing to play,
-  // and the rails must then take its place rather than drift below the
-  // modules that follow it.
+  // The rails row is the page's next click, so its slot is the claim: the
+  // first of the page's modules under the header, above In Collections and
+  // Field Notes, in every lifecycle. The listen module lives in the header's
+  // right column, so it always reads before the rails, and whether it renders
+  // must not move the rails.
   describe('module order', () => {
     function expectInDocumentOrder(elements: HTMLElement[]) {
       for (let i = 1; i < elements.length; i++) {
@@ -1061,8 +1064,10 @@ describe('ShowDetail', () => {
           screen.getByTestId('field-notes-section'),
           screen.getByTestId('show-provenance-footer'),
         ])
-        // Adjacent, not merely after: nothing may slide in between.
-        expect(rails.previousElementSibling).toBe(listen)
+        // The players are the header's, not the content slot's, and nothing
+        // may slide in above the rails there.
+        expect(screen.getByTestId('header-slot')).toContainElement(listen)
+        expect(screen.getByTestId('content-slot').firstElementChild).toBe(rails)
       }
     )
 

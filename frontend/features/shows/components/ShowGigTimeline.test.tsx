@@ -26,7 +26,7 @@ const RIGHT_ARROW = '→'
  * The show being read, as a stop on its own spine. The module formats it with
  * the same helpers it formats the neighbours with, so this is raw payload
  * rather than pre-built label strings: 9:00 PM Aug 12 in Chicago renders as
- * `AUG 12 SALT SHED`, and its year is what the neighbours' dates are compared
+ * `AUG 12 · SALT SHED`, and its year is what the neighbours' dates are compared
  * against.
  *
  * Accessible-name assertions below match the direction prefix with `\s*` rather
@@ -120,21 +120,71 @@ describe('ShowGigTimeline', () => {
     expect(screen.queryAllByRole('link')).toHaveLength(0)
     expect(container.querySelector('a[href="/shows/"]')).toBeNull()
     expect(container.querySelector('a[href="/shows"]')).toBeNull()
-    expect(container.textContent).toContain('AUG 9 METRO, CHICAGO')
+    expect(container.textContent).toContain('AUG 9 · METRO, CHICAGO')
   })
 
   // The marker names the room and nothing else: the city is what tells two
-  // neighbours apart, and the venue module below already carries the address.
+  // neighbours apart, and the lead line above already carries the address.
   it('renders the current date and room as text, never as a link', () => {
     render(
       <ShowGigTimeline current={current} previous={makeEntry()} next={null} />
     )
 
-    const marker = screen.getByText('AUG 12 SALT SHED')
+    const marker = screen.getByTestId('gig-timeline-current')
+    expect(marker).toHaveTextContent('AUG 12 · SALT SHED')
     expect(marker.closest('a')).toBeNull()
+    expect(marker.querySelector('a')).toBeNull()
+  })
+
+  // The group is labelled for what it is; the landmark keeps its longer name.
+  it('labels the group ON THIS TOUR', () => {
+    render(
+      <ShowGigTimeline current={current} previous={makeEntry()} next={null} />
+    )
+
     expect(
-      screen.queryByRole('link', { name: /AUG 12 SALT SHED/ })
-    ).not.toBeInTheDocument()
+      screen.getByRole('navigation', { name: 'Gig timeline' })
+    ).toHaveTextContent(/^ON THIS TOUR/)
+  })
+
+  // Stacked at every width: the current stop sits between its neighbours, so
+  // it is never hidden at one breakpoint and shown at another.
+  it('lists previous, current, next in that order with the current stop always shown', () => {
+    render(
+      <ShowGigTimeline
+        current={current}
+        previous={makeEntry()}
+        next={makeEntry({
+          show_id: 3,
+          show_slug: 'royal-oak-aug-14',
+          event_date: '2025-08-15T02:00:00Z',
+          venue_name: '',
+          city: 'Royal Oak',
+          state: 'MI',
+        })}
+      />
+    )
+
+    const [previous, next] = screen.getAllByRole('link')
+    const marker = screen.getByTestId('gig-timeline-current')
+    expect(marker.className).not.toMatch(/(^|\s)hidden(\s|$)/)
+    expect(
+      previous.compareDocumentPosition(marker) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+    expect(
+      marker.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+  })
+
+  // The separator between date and place is decoration.
+  it('hides the middot between date and place from assistive tech', () => {
+    render(
+      <ShowGigTimeline current={current} previous={makeEntry()} next={null} />
+    )
+
+    for (const dot of screen.getAllByText('·')) {
+      expect(dot).toHaveAttribute('aria-hidden', 'true')
+    }
   })
 
   // The arrows are aria-hidden decoration, so the direction has to be in the
@@ -245,7 +295,9 @@ describe('ShowGigTimeline', () => {
         />
       )
 
-      expect(screen.getByText(/~AUG 12 THE WINDMILL/)).toBeInTheDocument()
+      expect(screen.getByTestId('gig-timeline-current')).toHaveTextContent(
+        '~AUG 12 · THE WINDMILL'
+      )
       // The neighbour keeps its own answer; the marking is not a page mode.
       expect(
         screen.getByRole('link', { name: /Previous show:\s*AUG 9 METRO, CHICAGO/ })
@@ -261,7 +313,9 @@ describe('ShowGigTimeline', () => {
         />
       )
 
-      expect(screen.getByText(/AUG 12 SALT SHED/)).toBeInTheDocument()
+      expect(screen.getByTestId('gig-timeline-current')).toHaveTextContent(
+        'AUG 12 · SALT SHED'
+      )
       expect(screen.queryByText(/~AUG 12/)).not.toBeInTheDocument()
     })
 
