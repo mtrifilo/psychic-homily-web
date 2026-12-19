@@ -2800,7 +2800,6 @@ type MockRadioService struct {
 	ListShowsFn                   func(uint, string) ([]*contracts.RadioShowListResponse, error)
 	UpdateShowFn                  func(uint, *contracts.UpdateRadioShowRequest) (*contracts.RadioShowDetailResponse, error)
 	DeleteShowFn                  func(uint) error
-	SearchRadioFn                 func(string, int) (*contracts.RadioSearchResponse, error)
 	GetEpisodesFn                 func(uint, int, int) ([]*contracts.RadioEpisodeResponse, int64, error)
 	GetEpisodeByShowAndDateFn     func(uint, string) (*contracts.RadioEpisodeDetailResponse, error)
 	GetEpisodeDetailFn            func(uint) (*contracts.RadioEpisodeDetailResponse, error)
@@ -2916,12 +2915,6 @@ func (m *MockRadioService) DeleteShow(showID uint) error {
 		return m.DeleteShowFn(showID)
 	}
 	return nil
-}
-func (m *MockRadioService) SearchRadio(query string, limit int) (*contracts.RadioSearchResponse, error) {
-	if m.SearchRadioFn != nil {
-		return m.SearchRadioFn(query, limit)
-	}
-	return nil, nil
 }
 func (m *MockRadioService) GetEpisodes(showID uint, limit int, offset int) ([]*contracts.RadioEpisodeResponse, int64, error) {
 	if m.GetEpisodesFn != nil {

@@ -25,8 +25,10 @@ func NewRadioSearchHandler(searcher RadioSearcher) *RadioSearchHandler {
 
 // SearchRadioRequest is the query and the per-list limit. q is optional: a
 // missing, blank or one-character q answers two empty lists rather than an
-// error, because the search box asks as the visitor types. The limit bounds
-// mirror the service's RadioSearchDefaultLimit and RadioSearchMaxLimit.
+// error, because the search box asks as the visitor types. The tags repeat the
+// service's RadioSearchDefaultLimit, RadioSearchMaxLimit and
+// RadioSearchMinQueryRunes; TestSearchRadioRequestTagsMatchServiceBounds keeps
+// them in step.
 type SearchRadioRequest struct {
 	Query string `query:"q" required:"false" maxLength:"200" doc:"Search text, trimmed; fewer than 2 characters returns empty lists" example:"sydney"`
 	Limit int    `query:"limit" required:"false" default:"5" minimum:"1" maximum:"20" doc:"Max results in EACH list (default 5)" example:"5"`

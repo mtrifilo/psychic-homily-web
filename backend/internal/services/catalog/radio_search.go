@@ -40,12 +40,21 @@ func radioSearchMatchRankSQL(column string) string {
 	END`, column)
 }
 
-// radioShowSearchOrderSQL is the single definition of the show ranking, over
-// the columns searchShows computes: service state (active, dormant, retired),
-// then shows with a visible aired episode before shows without, then match
-// quality, then the most recently aired, then name and id so the order is
-// fully determined. The LIMIT applies to this order.
-const radioShowSearchOrderSQL = `lifecycle_rank, aired_rank, match_rank, latest_air_date DESC NULLS LAST, name ASC, id ASC`
+// The show ranking is these three rank expressions plus radioShowSearchOrderSQL,
+// which sorts searchShows' columns by them: service state, then shows with a
+// visible aired episode before shows without, then match quality
+// (radioSearchMatchRankSQL), then the most recently aired, then name and id so
+// the order is fully determined. The LIMIT applies to this order. Changing the
+// ranking means editing only this block.
+var radioShowLifecycleRankSQL = fmt.Sprintf(
+	`CASE rsh.lifecycle_state WHEN '%s' THEN 0 WHEN '%s' THEN 1 WHEN '%s' THEN 2 ELSE 3 END`,
+	catalogm.RadioLifecycleActive, catalogm.RadioLifecycleDormant, catalogm.RadioLifecycleRetired,
+)
+
+const (
+	radioShowAiredRankSQL   = `CASE WHEN latest.air_date IS NULL THEN 1 ELSE 0 END`
+	radioShowSearchOrderSQL = `lifecycle_rank, aired_rank, match_rank, latest_air_date DESC NULLS LAST, name ASC, id ASC`
+)
 
 // radioSearchTerms holds one trimmed query and the LIKE patterns built from
 // it. Wildcards in the query are escaped, so % and _ match literally.
@@ -181,8 +190,8 @@ FROM (
 	SELECT rsh.id, rsh.slug, rsh.name, rsh.host_name, rsh.image_url, rsh.lifecycle_state,
 		rst.id AS station_id, rst.slug AS station_slug, rst.name AS station_name,
 		latest.air_date AS latest_air_date,
-		CASE rsh.lifecycle_state WHEN ? THEN 0 WHEN ? THEN 1 WHEN ? THEN 2 ELSE 3 END AS lifecycle_rank,
-		CASE WHEN latest.air_date IS NULL THEN 1 ELSE 0 END AS aired_rank,
+		%s AS lifecycle_rank,
+		%s AS aired_rank,
 		%s AS match_rank
 	FROM radio_shows rsh
 	JOIN radio_stations rst ON rst.id = rsh.station_id
@@ -198,15 +207,16 @@ FROM (
 ) ranked
 ORDER BY %s
 LIMIT ?`,
-		radioSearchMatchRankSQL("rsh.name"),
+		radioShowLifecycleRankSQL, radioShowAiredRankSQL, radioSearchMatchRankSQL("rsh.name"),
 		stationTimezoneJoinSQL,
 		stationLocalAiredDateBoundSQL("re."), airedEpisodeVisibleSQL("re."),
 		episodeLatestFirstOrderSQL("re."),
 		radioShowSearchOrderSQL,
 	)
 
-	args := []interface{}{catalogm.RadioLifecycleActive, catalogm.RadioLifecycleDormant, catalogm.RadioLifecycleRetired}
-	args = append(args, terms.matchRankArgs()...)
+	// Binds in placeholder order: the match rank, the date bound and the
+	// visibility gate (one "now" each), the two WHERE patterns, the limit.
+	args := terms.matchRankArgs()
 	args = append(args, now, now, terms.substring, terms.substring, limit)
 
 	type row struct {

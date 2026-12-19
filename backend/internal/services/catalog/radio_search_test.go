@@ -127,10 +127,12 @@ func (suite *RadioServiceIntegrationTestSuite) seedSearchShow(stationID uint, na
 	return show
 }
 
-// seedNotYetAiredEpisode seeds a today-dated episode whose window opens later,
-// the shape the visibility gate excludes.
-func (suite *RadioServiceIntegrationTestSuite) seedNotYetAiredEpisode(showID uint) {
-	today, err := suite.radioService.stationLocalToday(nil)
+// seedNotYetAiredEpisode seeds an episode dated the station's local today
+// whose window opens later: it passes the date bound, so only the visibility
+// gate excludes it. stationTimezone must be the show's station's zone (nil for
+// a station with none), or the date bound may exclude it first.
+func (suite *RadioServiceIntegrationTestSuite) seedNotYetAiredEpisode(showID uint, stationTimezone *string) {
+	today, err := suite.radioService.stationLocalToday(stationTimezone)
 	suite.Require().NoError(err)
 	starts := time.Now().UTC().Add(2 * time.Hour)
 	ends := starts.Add(time.Hour)
@@ -229,7 +231,7 @@ func (suite *RadioServiceIntegrationTestSuite) seedRankingFixture() []string {
 	withEpisode("Kenwood Archive", nil, catalogm.RadioLifecycleDormant, 1)
 	// Only a not-yet-aired episode: ranks as "without".
 	future := suite.seedSearchShow(st.ID, "Kenji Future", nil, catalogm.RadioLifecycleActive)
-	suite.seedNotYetAiredEpisode(future.ID)
+	suite.seedNotYetAiredEpisode(future.ID, st.Timezone)
 	without("KEN", catalogm.RadioLifecycleActive)
 	withEpisode("Morning Mix", strPtr("Ken Smith"), catalogm.RadioLifecycleActive, 1)
 	withEpisode("Barbie and Ken", nil, catalogm.RadioLifecycleActive, 30)
@@ -291,10 +293,10 @@ func (suite *RadioServiceIntegrationTestSuite) TestSearchRadio_LimitCutsRankedLi
 func (suite *RadioServiceIntegrationTestSuite) TestSearchRadio_NotYetAiredOnlyCountsAsWithoutEpisodes() {
 	st := suite.seedSearchStation("Pulse Station", "pulse-station", nil, nil, false)
 	future := suite.seedSearchShow(st.ID, "Pulse Future", nil, catalogm.RadioLifecycleActive)
-	suite.seedNotYetAiredEpisode(future.ID)
+	suite.seedNotYetAiredEpisode(future.ID, st.Timezone)
 	past := suite.seedSearchShow(st.ID, "Pulse Past", nil, catalogm.RadioLifecycleActive)
 	suite.createAiredEpisode(past.ID, suite.airDateDaysAgo(2))
-	suite.seedNotYetAiredEpisode(past.ID)
+	suite.seedNotYetAiredEpisode(past.ID, st.Timezone)
 
 	resp, err := suite.radioService.SearchRadio("pulse", 5)
 	suite.Require().NoError(err)
@@ -407,6 +409,24 @@ func (suite *RadioServiceIntegrationTestSuite) TestSearchRadio_WildcardsMatchLit
 	resp, err = suite.radioService.SearchRadio("a_b", 5)
 	suite.Require().NoError(err)
 	suite.Equal([]string{"DJ a_b"}, showNames(resp.Shows))
+}
+
+// The match-quality rank escapes wildcards too: "axb a_b" contains the literal
+// "a_b" but does not start with it, so the real prefix match outranks it even
+// though "axb a_b" aired more recently. An unescaped prefix pattern would
+// rank both as "starts with" and let recency flip them.
+func (suite *RadioServiceIntegrationTestSuite) TestSearchRadio_WildcardsLiteralInMatchRank() {
+	st := suite.seedSearchStation("a_b FM", "a-b-fm", nil, nil, false)
+	suite.seedSearchStation("axb FM", "axb-fm", nil, nil, false)
+	prefix := suite.seedSearchShow(st.ID, "a_b first", nil, catalogm.RadioLifecycleActive)
+	suite.createAiredEpisode(prefix.ID, suite.airDateDaysAgo(10))
+	contains := suite.seedSearchShow(st.ID, "axb a_b", nil, catalogm.RadioLifecycleActive)
+	suite.createAiredEpisode(contains.ID, suite.airDateDaysAgo(1))
+
+	resp, err := suite.radioService.SearchRadio("a_b", 5)
+	suite.Require().NoError(err)
+	suite.Equal([]string{"a_b first", "axb a_b"}, showNames(resp.Shows))
+	suite.Equal([]string{"a_b FM"}, stationNames(resp.Stations))
 }
 
 // With rows that WOULD match, a too-short query still returns nothing.

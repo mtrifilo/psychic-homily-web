@@ -3,13 +3,17 @@ package catalog
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/humatest"
 
+	"psychic-homily-backend/internal/services/catalog"
 	"psychic-homily-backend/internal/services/contracts"
 )
 
@@ -57,8 +61,8 @@ func TestSearchRadioRoute_MissingQueryIsOK(t *testing.T) {
 	if searcher.lastQuery != "" {
 		t.Errorf("query passed = %q, want empty", searcher.lastQuery)
 	}
-	if searcher.lastLimit != 5 {
-		t.Errorf("limit passed = %d, want the default 5", searcher.lastLimit)
+	if searcher.lastLimit != catalog.RadioSearchDefaultLimit {
+		t.Errorf("limit passed = %d, want the default %d", searcher.lastLimit, catalog.RadioSearchDefaultLimit)
 	}
 	var body map[string]json.RawMessage
 	if err := json.Unmarshal(resp.Body.Bytes(), &body); err != nil {
@@ -81,16 +85,40 @@ func TestSearchRadioRoute_PassesQueryUntrimmed(t *testing.T) {
 	}
 }
 
+// The request's tags are literals (Huma reads them as strings), so they are
+// checked against the service constants they must agree with: a tag left
+// behind when a constant moves would make the API reject or silently clamp
+// limits the service accepts, and misdescribe the minimum query length.
+func TestSearchRadioRequestTagsMatchServiceBounds(t *testing.T) {
+	requestType := reflect.TypeOf(SearchRadioRequest{})
+	limit, _ := requestType.FieldByName("Limit")
+	if got, want := limit.Tag.Get("default"), strconv.Itoa(catalog.RadioSearchDefaultLimit); got != want {
+		t.Errorf("limit default tag = %s, want %s (catalog.RadioSearchDefaultLimit)", got, want)
+	}
+	if got, want := limit.Tag.Get("maximum"), strconv.Itoa(catalog.RadioSearchMaxLimit); got != want {
+		t.Errorf("limit maximum tag = %s, want %s (catalog.RadioSearchMaxLimit)", got, want)
+	}
+	if got := limit.Tag.Get("minimum"); got != "1" {
+		t.Errorf("limit minimum tag = %s, want 1", got)
+	}
+	query, _ := requestType.FieldByName("Query")
+	wantDoc := fmt.Sprintf("fewer than %d characters", catalog.RadioSearchMinQueryRunes)
+	if doc := query.Tag.Get("doc"); !strings.Contains(doc, wantDoc) {
+		t.Errorf("q doc tag = %q, want it to say %q (catalog.RadioSearchMinQueryRunes)", doc, wantDoc)
+	}
+}
+
 func TestSearchRadioRoute_Bounds(t *testing.T) {
+	limitPath := func(n int) string { return "/radio/search?q=ken&limit=" + strconv.Itoa(n) }
 	cases := []struct {
 		path string
 		want int
 	}{
-		{"/radio/search?q=ken&limit=0", http.StatusUnprocessableEntity},
-		{"/radio/search?q=ken&limit=21", http.StatusUnprocessableEntity},
+		{limitPath(0), http.StatusUnprocessableEntity},
+		{limitPath(catalog.RadioSearchMaxLimit + 1), http.StatusUnprocessableEntity},
 		{"/radio/search?q=ken&limit=abc", http.StatusUnprocessableEntity},
-		{"/radio/search?q=ken&limit=1", http.StatusOK},
-		{"/radio/search?q=ken&limit=20", http.StatusOK},
+		{limitPath(1), http.StatusOK},
+		{limitPath(catalog.RadioSearchMaxLimit), http.StatusOK},
 		{"/radio/search?q=" + strings.Repeat("a", 200), http.StatusOK},
 		{"/radio/search?q=" + strings.Repeat("a", 201), http.StatusUnprocessableEntity},
 	}
