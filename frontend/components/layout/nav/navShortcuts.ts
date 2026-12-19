@@ -194,7 +194,7 @@ function topBarOf(ids: readonly ShortcutPageId[]): TopBarLink[] {
 }
 
 // The top bar every viewer starts with. Shows is the site's own ground; Graph
-// and Atlas are the two discovery surfaces no menu carries.
+// and Atlas are the two discovery surfaces no menu table carries.
 const DEFAULT_TOP_BAR = topBarOf(['home', 'shows', 'radio', 'artists', 'graph', 'atlas'])
 
 /**

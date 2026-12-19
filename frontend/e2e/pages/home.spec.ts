@@ -5,6 +5,7 @@ import {
   lookupWorkerUserId,
   resetTestFixtures,
 } from '../fixtures/test-fixtures-reset'
+import { CLIENT_NAVIGATION_TIMEOUT_MS, warmRoutes } from '../helpers/navigation'
 
 // The homepage has two server-picked viewer variants (PSY-2103). These are the
 // ANONYMOUS one; the signed-in variant has its own describe below.
@@ -213,6 +214,13 @@ test.describe('Homepage (signed in)', () => {
     const authFile = userAuthFileForWorker(testInfo.workerIndex % USER_COUNT)
     await resetTestFixtures(await lookupWorkerUserId(authFile))
   })
+
+  // The relocated Discover row reaches /artists by client navigation, whose
+  // URL wait would otherwise take the route's first compile.
+  test.beforeAll(async ({ browser }, testInfo) => {
+    await warmRoutes(browser, testInfo, ['/artists'])
+  })
+
   test('replaces the hero with the saved-shows module', async ({
     authenticatedPage,
     cleanBetweenRetries: _cleanup,
@@ -570,7 +578,9 @@ test.describe('Homepage (signed in)', () => {
 
     // The relocated row is the same five working links.
     await discoverIn(savedModule).getByRole('link', { name: 'Artists' }).click()
-    await expect(page).toHaveURL(/\/artists$/)
+    await expect(page).toHaveURL(/\/artists$/, {
+      timeout: CLIENT_NAVIGATION_TIMEOUT_MS,
+    })
   })
 
   // Hiding both carriers sends the city link and the Discover row to the

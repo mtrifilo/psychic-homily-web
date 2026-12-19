@@ -1,6 +1,7 @@
 import { type APIResponse, type Page } from '@playwright/test'
 import { test, expect } from '../fixtures'
 import { bottomTabBar, primaryNav } from '../helpers/nav-layout'
+import { CLIENT_NAVIGATION_TIMEOUT_MS, warmRoutes } from '../helpers/navigation'
 
 /**
  * The two bars show the tabs and links a signed-in person saved.
@@ -10,8 +11,9 @@ import { bottomTabBar, primaryNav } from '../helpers/nav-layout'
  * here (nothing is remembered in the browser, so there is no second source
  * to fall back on), that a long tab name wraps inside the fixed bottom bar
  * instead of widening it, that a saved top bar gives up search width before
- * it gives up a link and then drops whole links off the end, and that the
- * default top bar never drops one.
+ * it gives up a link and then drops whole links off the end, that the
+ * default top bar never drops one, and that the Browse menu lists Shows,
+ * Radio, Graph or Atlas while the bar is not showing it.
  *
  * The stored lists belong to the worker's seeded user and the fixture reset
  * leaves preferences alone, so every test clears them when it ends.
@@ -21,7 +23,10 @@ const NAV_SHORTCUTS_API = '/api/auth/preferences/nav-shortcuts'
 /** The search field's floor: what it narrows to before a link is dropped. */
 const SEARCH_MIN_WIDTH = 160
 
-/** Room for sub-pixel layout: a measured width can land a fraction short. */
+/**
+ * Room for sub-pixel layout: a measured width or edge can land a fraction
+ * either side of where it is laid out.
+ */
 const SUBPIXEL = 0.5
 
 async function expectOk(response: APIResponse, what: string) {
@@ -60,11 +65,14 @@ async function serverNavHrefs(page: Page, path: string, navLabel: string) {
  */
 async function measureBottomBar(page: Page) {
   return bottomTabBar(page).evaluate(nav => {
-    const lineCount = (el: Element) => {
+    // One box for each run of the label's text on a line.
+    const textRects = (el: Element) => {
       const range = document.createRange()
       range.selectNodeContents(el)
-      return new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size
+      return [...range.getClientRects()]
     }
+    const lineCount = (el: Element) =>
+      new Set(textRects(el).map(rect => Math.round(rect.top))).size
     const barRect = nav.getBoundingClientRect()
     const cells = [...nav.querySelectorAll(':scope > div > *')]
     return {
@@ -87,10 +95,21 @@ async function measureBottomBar(page: Page) {
             labelRect.left >= rect.left - 0.5 &&
             labelRect.right <= rect.right + 0.5 &&
             labelRect.bottom <= rect.bottom + 0.5,
-          // The label clips what does not fit it, so a word running past
-          // the tab would still sit inside the label's box. Its scroll
-          // width is what shows one.
-          labelSidewaysOverflow: label.scrollWidth - label.clientWidth,
+          // The label is never wider than its tab, so a word running past
+          // the tab leaves the label's box inside it and labelInsideCell
+          // still passes. The text's own boxes show such a word: how far
+          // the furthest of them reaches past the label, left or right.
+          textSidewaysOverflow: Math.max(
+            0,
+            ...textRects(label).map(rect =>
+              Math.max(labelRect.left - rect.left, rect.right - labelRect.right)
+            )
+          ),
+          // What the label crops sideways, words or not. Besides a word
+          // running past the tab, this counts the ellipsis of a name cut at
+          // two lines: Chromium adds it without centring the line again, so
+          // the label can crop a pixel or two off it at the tab's edge.
+          labelScrollOverflow: label.scrollWidth - label.clientWidth,
           contentOverflow: cell.scrollHeight - cell.clientHeight,
         }
       }),
@@ -99,6 +118,13 @@ async function measureBottomBar(page: Page) {
 }
 
 test.describe('bars from saved nav shortcuts', () => {
+  // Every test opens /shows. The Browse list's Festivals row and the Browse
+  // menu's Radio row reach their pages by client navigation, whose URL wait
+  // would otherwise take the route's first compile.
+  test.beforeAll(async ({ browser }, testInfo) => {
+    await warmRoutes(browser, testInfo, ['/shows', '/festivals', '/radio'])
+  })
+
   test.afterEach(async ({ authenticatedPage: page }) => {
     await expectOk(await page.request.delete(NAV_SHORTCUTS_API), 'clearing nav shortcuts')
   })
@@ -131,16 +157,21 @@ test.describe('bars from saved nav shortcuts', () => {
     expect(measured.barHeight).toBe(57)
     expect(measured.pageOverflow).toBeLessThanOrEqual(0)
 
-    // Five equal tabs; no name leaves its own tab.
+    // Five equal tabs; no name leaves its own tab, and no name is cut at
+    // this width, so nothing of one is cropped sideways either.
     expect(measured.cells.map(cell => cell.name)).toEqual([
       'Home', 'Atlas', 'Show Submissions', 'Radio', 'Account',
     ])
     for (const cell of measured.cells) {
       expect(cell.width, cell.name ?? '').toBe(78)
       expect(cell.labelInsideCell, `${cell.name} runs out of its tab`).toBe(true)
-      expect(cell.labelSidewaysOverflow, `${cell.name} is cut off sideways`).toBeLessThanOrEqual(0)
+      expect(cell.textSidewaysOverflow, `a word of ${cell.name} runs past its tab`).toBeLessThanOrEqual(SUBPIXEL)
+      expect(cell.labelScrollOverflow, `${cell.name} is cropped sideways`).toBeLessThanOrEqual(0)
       expect(cell.contentOverflow, `${cell.name} overflows its tab`).toBeLessThanOrEqual(0)
     }
+    // Every word of these names fits a 78px tab in macOS Chromium and in
+    // Linux Chromium ("Submissions", the widest, by about 2px in Linux), so
+    // each name breaks only between its words.
     const lines = Object.fromEntries(measured.cells.map(cell => [cell.name, cell.lines]))
     expect(lines).toEqual({ Home: 1, Atlas: 1, 'Show Submissions': 2, Radio: 1, Account: 1 })
   })
@@ -149,8 +180,13 @@ test.describe('bars from saved nav shortcuts', () => {
   // wider than its tab. That word breaks wherever it must, and a name that
   // would need a third line is cut at two, so what is held here is the bar's
   // box: it spans the phone, keeps its height and its five equal tabs, and
-  // no name leaves its own tab or is cut off sideways. The page above the
-  // bar is not held: /shows has content of its own wider than a 320px phone.
+  // no name leaves its own tab and no word of one runs past it. Not held at
+  // these widths: which names break (text is set a few percent wider in
+  // Linux Chromium than in macOS Chromium, so a word that fits a tab in one
+  // can break in the other), the ellipsis of a name cut at two lines (the
+  // label can crop a pixel or two off it, see measureBottomBar), and the
+  // page above the bar (/shows has content of its own wider than a 320px
+  // phone).
   for (const width of [360, 320]) {
     test(`the bottom bar keeps its shape at ${width}px with a long name on it`, async ({
       authenticatedPage: page,
@@ -173,7 +209,7 @@ test.describe('bars from saved nav shortcuts', () => {
       for (const cell of measured.cells) {
         expect(cell.width, cell.name ?? '').toBe(width / 5)
         expect(cell.labelInsideCell, `${cell.name} runs out of its tab`).toBe(true)
-        expect(cell.labelSidewaysOverflow, `${cell.name} is cut off sideways`).toBeLessThanOrEqual(0)
+        expect(cell.textSidewaysOverflow, `a word of ${cell.name} runs past its tab`).toBeLessThanOrEqual(SUBPIXEL)
         expect(cell.contentOverflow, `${cell.name} overflows its tab`).toBeLessThanOrEqual(0)
       }
     })
@@ -209,7 +245,7 @@ test.describe('bars from saved nav shortcuts', () => {
     await expect(browse.getByRole('link', { name: 'Graph' })).toBeVisible()
 
     await browse.getByRole('link', { name: 'Festivals' }).click()
-    await expect(page).toHaveURL(/\/festivals$/)
+    await expect(page).toHaveURL(/\/festivals$/, { timeout: CLIENT_NAVIGATION_TIMEOUT_MS })
     await expect(browse).toHaveCount(0)
     await expect(account).toHaveCount(0)
   })
@@ -233,6 +269,63 @@ test.describe('bars from saved nav shortcuts', () => {
     await expect(nav.getByRole('link', { name: 'Shows' })).toHaveAttribute('aria-current', 'page')
     await expect(nav.getByRole('button', { name: 'Browse the catalog' })).toBeVisible()
     await expect(nav.getByRole('button', { name: 'Contribute' })).toBeVisible()
+  })
+
+  /** The pages only a bar links to, in the order the Discover column lists them. */
+  const DISCOVER_PAGES = ['Shows', 'Radio', 'Graph', 'Atlas']
+
+  /** Opens the Browse menu and reads its columns: each heading and its rows. */
+  async function openBrowseMenu(page: Page) {
+    await primaryNav(page).getByRole('button', { name: 'Browse the catalog' }).click()
+    const menu = page.getByRole('menu')
+    await expect(menu.getByRole('menuitem', { name: 'Artists' })).toBeVisible()
+    return menu.evaluate(el =>
+      [...el.querySelectorAll('[role="group"]')].map(column => ({
+        heading: column.firstElementChild?.textContent ?? '',
+        rows: [...column.querySelectorAll('[role="menuitem"]')].map(row => row.textContent ?? ''),
+      }))
+    )
+  }
+
+  // Neither menu's own tables hold Shows, Radio, Graph or Atlas, so the Browse
+  // menu gains a Discover column for whichever of them the bar is not showing
+  // (Product Designs XakQQ0nYGqnt77PrHKO9IE, boards 2447:1170 and 2448:1184).
+  test('the Browse menu lists the pages a saved top bar leaves off', async ({
+    authenticatedPage: page,
+  }) => {
+    await saveNavShortcuts(page, { top_bar: ['atlas', 'shows', 'show_submissions'] })
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/shows')
+    await expect(primaryNav(page)).toBeVisible({ timeout: 15_000 })
+
+    const columns = await openBrowseMenu(page)
+    expect(columns.map(column => column.heading)).toEqual([
+      'Discover', 'Catalog', 'Curation', 'Scenes',
+    ])
+    expect(columns[0].rows).toEqual(['Radio', 'Graph'])
+
+    // A Discover row is a link like any other row, and on its page the menu
+    // that lists it is the one lit.
+    await page.getByRole('menuitem', { name: 'Radio' }).click()
+    await expect(page).toHaveURL(/\/radio$/, { timeout: CLIENT_NAVIGATION_TIMEOUT_MS })
+    await expect(
+      primaryNav(page).getByRole('button', { name: 'Browse the catalog' })
+    ).toHaveCSS('font-weight', '600')
+  })
+
+  test('the Browse menu has no Discover column for the default links', async ({
+    authenticatedPage: page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/shows')
+    await expect(primaryNav(page)).toBeVisible({ timeout: 15_000 })
+
+    const columns = await openBrowseMenu(page)
+    expect(columns.map(column => column.heading)).toEqual(['Catalog', 'Curation', 'Scenes'])
+    await expect(primaryNav(page).getByRole('button', { name: 'Browse the catalog' })).toHaveCSS(
+      'font-weight',
+      '500'
+    )
   })
 
   /** The top bar's links, its search field and its last control, as laid out. */
@@ -271,6 +364,31 @@ test.describe('bars from saved nav shortcuts', () => {
         headerOverflow: header.scrollWidth - header.clientWidth,
       }
     })
+  }
+
+  /**
+   * The top bar of a list too long for the window, read once its dropped
+   * links are marked.
+   */
+  async function measureSettledTopBar(page: Page) {
+    // Where the line breaks depends on the web font, and the dropped links
+    // go inert once the browser has measured the row.
+    await page.evaluate(() => document.fonts.ready.then(() => undefined))
+    await expect(
+      primaryNav(page).locator('a[inert]').first(),
+      'no link dropped off the bar; the list is too short for this window'
+    ).toBeAttached()
+
+    // A re-wrap reaches the layout one render before it reaches the links,
+    // so the row is read again until the two agree.
+    let bar!: Awaited<ReturnType<typeof measureTopBar>>
+    await expect(async () => {
+      bar = await measureTopBar(page)
+      for (const link of bar.links) {
+        expect(link.inert, `${link.label} is mid re-wrap`).toBe(!link.onTheBar)
+      }
+    }).toPass({ timeout: 5_000 })
+    return bar
   }
 
   // 1280 is where the links first appear and the row is tightest. The default
@@ -365,20 +483,7 @@ test.describe('bars from saved nav shortcuts', () => {
       await page.setViewportSize({ width, height: 800 })
       await page.goto('/shows')
       await expect(primaryNav(page)).toBeVisible({ timeout: 15_000 })
-      // Where the line breaks depends on the web font, and the dropped links
-      // go inert once the browser has measured the row.
-      await page.evaluate(() => document.fonts.ready.then(() => undefined))
-      await expect(primaryNav(page).locator('a[inert]').first()).toBeAttached()
-
-      // A re-wrap reaches the layout one render before it reaches the links,
-      // so the row is read again until the two agree.
-      let bar!: Awaited<ReturnType<typeof measureTopBar>>
-      await expect(async () => {
-        bar = await measureTopBar(page)
-        for (const link of bar.links) {
-          expect(link.inert, `${link.label} is mid re-wrap`).toBe(!link.onTheBar)
-        }
-      }).toPass({ timeout: 5_000 })
+      const bar = await measureSettledTopBar(page)
 
       // Whole links, off the end: the bar shows a leading run, and each link
       // is either fully there or fully gone (not shown, not clickable, not in
@@ -419,10 +524,61 @@ test.describe('bars from saved nav shortcuts', () => {
       ).toBe(0)
 
       // Festivals is a Browse menu page, so dropped from the bar it is still
-      // one click away there. (A page neither menu lists has no such second
-      // home: see PrimaryNav.)
+      // one click away there.
       await primaryNav(page).getByRole('button', { name: 'Browse the catalog' }).click()
       await expect(page.getByRole('menuitem', { name: 'Festivals' })).toBeVisible()
     })
   }
+
+  // A link on the saved list that the window has no room for is not on the
+  // bar either, so the Browse menu lists it for as long as it is dropped.
+  test('the Browse menu lists a page whose link dropped off the end of the bar', async ({
+    authenticatedPage: page,
+  }) => {
+    await saveNavShortcuts(page, {
+      top_bar: [
+        'shows', 'show_submissions', 'my_submissions',
+        'submit_show', 'graph', 'radio',
+      ],
+    })
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.goto('/shows')
+    await expect(primaryNav(page)).toBeVisible({ timeout: 15_000 })
+
+    const bar = await measureSettledTopBar(page)
+    const shown = bar.links.filter(link => link.onTheBar).map(link => link.label)
+    const dropped = bar.links.filter(link => !link.onTheBar).map(link => link.label)
+    // The list is built so that the window decides something: Shows leads it
+    // and stays, Graph and Radio end it and drop.
+    expect(shown, 'Shows was dropped; shorten the list').toContain('Shows')
+    expect(dropped, 'Graph and Radio both fit; pick longer names').toEqual(
+      expect.arrayContaining(['Graph', 'Radio'])
+    )
+
+    const columns = await openBrowseMenu(page)
+    expect(columns[0]).toEqual({
+      heading: 'Discover',
+      // Radio and Graph are dropped, Atlas was never on the list.
+      rows: DISCOVER_PAGES.filter(name => !shown.includes(name)),
+    })
+    expect(columns[0].rows).toEqual(['Radio', 'Graph', 'Atlas'])
+
+    // On the page of a dropped link the bar has no link to light: Browse,
+    // which lists the page while its link is dropped, is the one lit.
+    await page.keyboard.press('Escape')
+    await page.goto('/radio')
+    const nav = primaryNav(page)
+    const browse = nav.getByRole('button', { name: 'Browse the catalog' })
+    await expect(browse).toHaveCSS('font-weight', '600', { timeout: 15_000 })
+    await expect(nav.locator('a[aria-current="page"]')).toHaveCount(0)
+
+    // With room for every link the two come back to the bar and leave the
+    // column, which keeps the page the list never had. The Radio link is lit
+    // again and Browse is not.
+    await page.setViewportSize({ width: 1920, height: 800 })
+    await expect(nav.locator('a[inert]')).toHaveCount(0)
+    await expect(nav.getByRole('link', { name: 'Radio' })).toHaveAttribute('aria-current', 'page')
+    await expect(browse).toHaveCSS('font-weight', '500')
+    expect((await openBrowseMenu(page))[0]).toEqual({ heading: 'Discover', rows: ['Atlas'] })
+  })
 })

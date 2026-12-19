@@ -42,6 +42,8 @@ interface AddToCollectionButtonProps {
    */
   variant?: 'default' | 'ghost' | 'outline' | 'bracket'
   size?: 'sm' | 'default' | 'icon'
+  /** Applied to the `bracket` variant's link only, for the caller's row layout. */
+  className?: string
 }
 
 type SubmitError = { collectionId: number; message: string }
@@ -94,6 +96,7 @@ export function AddToCollectionButton({
   entityName,
   variant = 'ghost',
   size = 'sm',
+  className,
 }: AddToCollectionButtonProps) {
   // Every hook below this comment must be called UNCONDITIONALLY, BEFORE
   // any early return. Placing `useState` after the `!isAuthenticated`
@@ -299,6 +302,7 @@ export function AddToCollectionButton({
         // already-signed-in viewer to /auth.
         disabled={authStatus === 'pending'}
         onClick={handlePublicBracketClick}
+        className={className}
       />
     )
   }
@@ -604,6 +608,7 @@ export function AddToCollectionButton({
             label="Add to collection"
             title={`Add "${entityName}" to a collection`}
             aria-label="Add to Collection"
+            className={className}
           />
         ) : (
           <Button
