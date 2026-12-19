@@ -86,10 +86,12 @@ Notes: Stage runs with NEXT_PUBLIC_DISCUSSIONS_ENABLED and NEXT_PUBLIC_FIELD_NOT
 - `click role=button name="Pause animation"`
 - `expect visible role=button name="Play animation"`
 - `screenshot paused`
+- `wait 2500ms`
 - `goto /`
 - `expect visible role=button name="Play animation"`
 - `click role=button name="Play animation"`
 - `expect visible role=button name="Pause animation"`
+- `wait 2500ms`
 - `goto /`
 - `expect visible role=button name="Pause animation"`
 
@@ -111,7 +113,7 @@ Notes: Stage runs with NEXT_PUBLIC_DISCUSSIONS_ENABLED and NEXT_PUBLIC_FIELD_NOT
 
 **Covers** `frontend/features/home/components/HomeNameplate.tsx`, `frontend/features/home/components/HomeNameplateRig.tsx`, `frontend/features/home/components/NameplatePauseButton.tsx`, `frontend/features/home/hooks/useNameplatePreferences.ts`, `frontend/features/home/nameplatePreferences.ts`, `frontend/features/home/components/scrying-grid/**`
 
-Notes: The checks press the button twice and reload after each press: the reload is the proof that each press was saved to the account and read back (a failed save keeps the page paused but the reload shows the stored value), and the account ends where it started (moving). If the second press fails to save, the account stays paused: the next run then fails its first check on Play animation, and pressing Play once by hand puts it back. A stage account that hid the button in Settings fails the first check for that reason, not for a defect. The driver cannot see motion: whether the letters breathe, strike or stand still, the arrival chase, hover light and click strikes are checked by hand, headed, since a headless run may have no WebGL2 and draws the Canvas 2D fallback. Reduced motion is not emulated here; that state (no button, still mark) is covered by unit tests and the PR's screenshots. From sm only: on a phone the top bar carries the mark and there is no button.
+Notes: The checks press the button twice and reload after each press: the reload is the proof that each press was saved to the account and read back (a failed save keeps the page paused but the reload shows the stored value), and the account ends where it started (moving). Each reload comes 2.5 s after its press: the page repaints from the press before the request answers and shows no sign that the save was confirmed, and a reload cancels a request still in flight. If the second press fails to save, the account stays paused: the next run then fails its first check, which expects Pause animation, and pressing Play once by hand puts it back. A stage account that hid the button in Settings fails the first check for that reason, not for a defect. The driver cannot see motion: whether the letters breathe, strike or stand still, the arrival chase, hover light and click strikes are checked by hand, headed, since a headless run may have no WebGL2 and draws the Canvas 2D fallback. Reduced motion is not emulated here; that state (no button, still mark) is covered by unit tests and the PR's screenshots. From sm only: on a phone the top bar carries the mark and there is no button.
 
 ### Venues near you, on the signed-in home
 
