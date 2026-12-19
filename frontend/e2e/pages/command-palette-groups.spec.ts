@@ -1,5 +1,10 @@
 import { test } from '../fixtures/error-detection'
 import { expect, type Locator, type Page } from '@playwright/test'
+import {
+  groupHeaded,
+  openCommandPalette,
+  PALETTE_SEARCH_PLACEHOLDER,
+} from '../helpers/command-palette'
 import { SEEDED_DETAIL_PATHS, warmRoutes } from '../helpers/navigation'
 
 /**
@@ -21,16 +26,10 @@ function tokenColour(page: Page, token: string): Promise<string> {
   }, token)
 }
 
-/** The group, the element that carries the rule, under exactly this heading. */
-function groupHeaded(palette: Locator, heading: string): Locator {
-  return palette.locator('[cmdk-group]').filter({
-    has: palette
-      .page()
-      .locator(`[cmdk-group-heading]:text-is(${JSON.stringify(heading)})`),
-  })
-}
-
-/** What a group's top edge is drawn with: the rule and the space around it. */
+/**
+ * What a group's top edge is drawn with: the rule and the space around it.
+ * The group element is the one that carries the rule.
+ */
 function topEdge(group: Locator) {
   return group.evaluate(el => {
     const style = getComputedStyle(el)
@@ -55,17 +54,7 @@ test.describe('Search palette groups', () => {
   test('a rule sits above every visible group but the first', async ({ page }) => {
     // On an artist page the palette opens with two groups: Explore, then Pages.
     await page.goto(SEEDED_DETAIL_PATHS.artist)
-    // Matched by name: the cookie banner is a dialog too, and it would pass
-    // for the palette while the palette is still closed.
-    const palette = page.getByRole('dialog', { name: 'Command palette' })
-    // The trigger's click handler exists only once the page has hydrated, so a
-    // click before that is dropped. An open palette covers the trigger, hence
-    // no second click once it shows.
-    const trigger = page.getByRole('button', { name: 'Search shows, artists, labels' })
-    await expect(async () => {
-      if (!(await palette.isVisible())) await trigger.click({ timeout: 1_000 })
-      await expect(palette).toBeVisible({ timeout: 1_000 })
-    }).toPass({ timeout: 15_000 })
+    const palette = await openCommandPalette(page)
 
     const explore = groupHeaded(palette, 'Explore')
     const pages = groupHeaded(palette, 'Pages')
@@ -87,7 +76,7 @@ test.describe('Search palette groups', () => {
     // "ca" matches the seeded artist and some pages (Charts among them), and
     // nothing on the Explore row: the hidden Explore group sits between two
     // visible groups, and the rule above Pages looks past it.
-    const search = palette.getByPlaceholder('Search entities or go to page...')
+    const search = palette.getByPlaceholder(PALETTE_SEARCH_PLACEHOLDER)
     const artists = groupHeaded(palette, 'Artists')
     await search.fill('ca')
     await expect(artists).toBeVisible()
