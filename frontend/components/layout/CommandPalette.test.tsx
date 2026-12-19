@@ -3,7 +3,6 @@ import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest'
 import { screen, act, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithProviders } from '@/test/utils'
-import { defaultFilter } from 'cmdk'
 import { CommandPalette, adminRoutes } from './CommandPalette'
 import { isValidTab, adminNavGroups, adminTabHref } from './adminNav'
 
@@ -15,6 +14,20 @@ beforeAll(() => {
 // Mock next/navigation
 const mockPush = vi.fn()
 let mockPathname = '/'
+// cmdk itself, with its own filter wrapped to remember the score it gave each
+// row value it was last asked about. Nothing about cmdk's behaviour changes.
+const cmdkOwnScores = vi.hoisted(() => new Map<string, number>())
+
+vi.mock('cmdk', async importOriginal => {
+  const cmdk = await importOriginal<typeof import('cmdk')>()
+  const defaultFilter: typeof cmdk.defaultFilter = (value, search, keywords) => {
+    const score = cmdk.defaultFilter(value, search, keywords)
+    cmdkOwnScores.set(value, score)
+    return score
+  }
+  return { ...cmdk, defaultFilter }
+})
+
 vi.mock('next/navigation', () => ({
   useRouter: () => ({
     push: mockPush,
@@ -1284,19 +1297,38 @@ describe('CommandPalette: radio results', () => {
       heading => heading.textContent
     )
 
-  /** The names of the Radio group's rows, top to bottom. */
-  const radioRowNames = () => {
+  /** The Radio group's rows, top to bottom. */
+  const radioRows = () => {
     const radioHeading = Array.from(
       document.querySelectorAll('[cmdk-group-heading]')
     ).find(heading => heading.textContent === 'Radio')
     const group = radioHeading?.closest('[cmdk-group]') as HTMLElement
-    return within(group)
-      .getAllByRole('option')
-      .map(option => option.querySelector('span')?.firstChild?.textContent)
+    return within(group).getAllByRole('option')
+  }
+
+  const rowName = (row: HTMLElement) =>
+    row.querySelector('span')?.firstChild?.textContent
+
+  /** The names of the Radio group's rows, top to bottom. */
+  const radioRowNames = () => radioRows().map(rowName)
+
+  /**
+   * The score cmdk's own filter gave a rendered radio row for what was last
+   * typed. It is the score of what the palette really handed cmdk for that
+   * row (its value and keywords), not of a string rebuilt here.
+   */
+  const cmdkOwnScore = (name: string) => {
+    const row = radioRows().find(candidate => rowName(candidate) === name)
+    const score = cmdkOwnScores.get(row?.getAttribute('data-value') ?? '')
+    if (score === undefined) {
+      throw new Error(`cmdk was not asked to score a radio row named "${name}"`)
+    }
+    return score
   }
 
   beforeEach(() => {
     vi.clearAllMocks()
+    cmdkOwnScores.clear()
     localStorage.clear()
     mockAuthContext.user = null
     mockAuthContext.isAuthenticated = false
@@ -1336,26 +1368,28 @@ describe('CommandPalette: radio results', () => {
   })
 
   // The two order tests below only guard anything while cmdk, left to itself,
-  // would put the second name above the first. This states that premise, so a
-  // cmdk release that scores differently fails here and not silently.
-  const expectCmdkAloneToReverse = (first: string, second: string, typed: string) =>
-    expect(defaultFilter(second, typed)).toBeGreaterThan(defaultFilter(first, typed))
+  // would put the second row above the first. This states that premise on the
+  // scores cmdk gave the rendered rows, so a cmdk release that scores
+  // differently, or a change to what the palette hands cmdk for a row, fails
+  // here and not silently.
+  const expectCmdkAloneToReverse = (first: string, second: string) =>
+    expect(cmdkOwnScore(second)).toBeGreaterThan(cmdkOwnScore(first))
 
   it('keeps stations above shows', async () => {
-    expectCmdkAloneToReverse('Ken Radio', 'Ken', 'ken')
     seedSearch([station(8, 'Ken Radio', '/radio/ken-radio'), show(2, 'Ken')])
 
     await search('ken')
 
+    expectCmdkAloneToReverse('Ken Radio', 'Ken')
     expect(radioRowNames()).toEqual(['Ken Radio', 'Ken'])
   })
 
   it('keeps shows in the order the search ranked them', async () => {
-    expectCmdkAloneToReverse('Kentucky Fried', 'Ken', 'ken')
     seedSearch([show(1, 'Kentucky Fried'), show(2, 'Ken')])
 
     await search('ken')
 
+    expectCmdkAloneToReverse('Kentucky Fried', 'Ken')
     expect(radioRowNames()).toEqual(['Kentucky Fried', 'Ken'])
   })
 
