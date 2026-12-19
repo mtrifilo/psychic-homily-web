@@ -659,39 +659,56 @@ def parse_time(value):
 
 def clean(text):
     """Third-party text as one line of a code span: no control or invisible characters."""
-    return re.sub(r"[\x00-\x1f\x7f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]", " ", text)
+    return re.sub(r"[\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f"
+                  r"\ufeff\ufff9-\ufffb\U000e0000-\U000e007f]", " ", text)
 
 
 def cell_code(text):
     # Inside a table a pipe ends the cell even within a code span, unless
-    # escaped; GFM removes the escape when it renders the span.
-    return code(clean(text)).replace("|", "\\|")
+    # escaped; GFM removes the escape when it renders the span. A backslash
+    # already before the pipe would pair with the escape's backslash in some
+    # renderers and leave the pipe live, so a space parts them.
+    return re.sub(r"\\(?=\|)", r"\\ ", code(clean(text))).replace("|", "\\|")
 
 
-# Update texts run to several hundred characters; the cut keeps the table
-# readable, and the mark says the text continues on the dashboard.
-UPDATE_TEXT_LIMIT = 200
+# Every feed string in the updates table is cut, so the doc's size stays in
+# step with the feed's even though an entry's name repeats on each of its rows.
+# An update's text is the point of the table, so its cut sits above every text
+# the feed has carried (547 characters at the longest when this was set); the
+# name and the status are labels and get the shorter cut.
+UPDATE_TEXT_LIMIT = 600
+UPDATE_LABEL_LIMIT = 200
 
 
-def update_text_cell(text):
-    if len(text) <= UPDATE_TEXT_LIMIT:
+def cut_cell(text, limit=UPDATE_LABEL_LIMIT):
+    if len(text) <= limit:
         return cell_code(text)
-    return cell_code(text[:UPDATE_TEXT_LIMIT]) + f" (cut; {len(text)} characters in all)"
+    return (cell_code(text[:limit])
+            + f" (cut; {len(text)} characters in all; the full text is on the Search Status Dashboard)")
 
 
 def stamp(moment):
     return f"{moment:%Y-%m-%d %H:%M}"
 
 
+def status_cell(status):
+    # Status is not part of the shape the section requires, so a status of an
+    # unknown type is reported as such rather than as one Google did not give.
+    if status is None or status == "":
+        return "none given"
+    return cut_cell(status) if isinstance(status, str) else "status of an unknown type"
+
+
 def update_history(item):
-    """An entry's updates, oldest first, as (when, status or None, text)."""
+    """An entry's updates, oldest first, as (when, status as given, text)."""
     updates = item.get("updates", [])
     if not isinstance(updates, list) or not all(
             isinstance(u, dict) and isinstance(u.get("when"), str) and isinstance(u.get("text"), str)
             for u in updates):
         raise ValueError("an entry's updates are not a list of objects with string when and text")
-    history = ((parse_time(u["when"]), u.get("status") if isinstance(u.get("status"), str) else None, u["text"])
-               for u in updates)
+    # The feed lists updates newest first; reversing before the stable sort
+    # keeps two updates with the same time oldest first too.
+    history = ((parse_time(u["when"]), u.get("status"), u["text"]) for u in reversed(updates))
     return sorted(history, key=lambda u: u[0])
 
 
@@ -730,22 +747,22 @@ else:
         emit(f"The feed was read and none of its {len(incidents)} incidents overlaps this window.")
     else:
         emit("Google can open an entry with a preannouncement, so an entry's opening time need not be when the update "
-             "was released: the release and completion dates are in the text of its updates, listed oldest first in the "
-             "second table.")
+             "was released, and an update can be posted days after the date it reports: the release and completion dates are "
+             "in the text of its updates, quoted from the feed and listed oldest first in the second table.")
         emit("")
         emit("| Incident | Entry opened | Entry closed |")
         emit("| --- | --- | --- |")
         for i in overlapping:
             emit(f"| {cell_code(i['name'])} | {stamp(i['begin'])} | {stamp(i['end']) if i['end'] else 'no end recorded'} |")
         emit("")
-        emit("| Incident | Update | Status | Text |")
+        emit("| Incident | Update posted | Status | Text |")
         emit("| --- | --- | --- | --- |")
         for i in overlapping:
-            name = cell_code(i["name"])
+            name = cut_cell(i["name"])
             if not i["history"]:
                 emit(f"| {name} |  |  | no updates are listed |")
             for when, status, text in i["history"]:
-                emit(f"| {name} | {stamp(when)} | {cell_code(status) if status else 'none given'} | {update_text_cell(text)} |")
+                emit(f"| {name} | {stamp(when)} | {status_cell(status)} | {cut_cell(text, UPDATE_TEXT_LIMIT)} |")
 emit("")
 
 # --- Production promotes -----------------------------------------------------

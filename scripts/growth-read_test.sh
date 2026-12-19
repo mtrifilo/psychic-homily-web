@@ -255,10 +255,17 @@ expect_line "| Pages per visit, left-out segments removed | 1.00 | 1.05 |"
 expect_line "| Left-out-removed visitor-days per click (days in both series) | 1.00 | 1.55 (over 26 days) |"
 expect_line "| Ratio above 1.5 |  | **above 1.5** |"
 expect_line "Filters, 2026-11-09 → 2026-12-06: all segments \`referrerHostname eq 'google.com'\`; left-out segments removed \`referrerHostname eq 'google.com' and osName ne 'GNU/Linux'\`."
-# The incidents that overlap the window, in opening order, in UTC, then each
-# one's updates oldest first; every feed text is in a code span so it cannot
-# become a link, markup or a table cell, and a long update text is cut.
-expected_incidents="$(cat <<'ROWS'
+# The whole incident section, blank lines included, so the two tables stay
+# two: the entries in opening order, in UTC, then each one's updates oldest
+# first (two at the same time in the feed's reverse order). Every feed string
+# is in a code span so it cannot become a link, markup or a table cell, and a
+# long one is cut in the updates table. Read with `read`, not inside $(...):
+# bash 3.2 mis-parses an apostrophe in a heredoc inside a command substitution.
+IFS= read -r -d '' expected_incidents <<'ROWS'
+From `https://status.search.google.com/incidents.json`, read 2026-12-12; times are UTC.
+
+Google can open an entry with a preannouncement, so an entry's opening time need not be when the update was released, and an update can be posted days after the date it reports: the release and completion dates are in the text of its updates, quoted from the feed and listed oldest first in the second table.
+
 | Incident | Entry opened | Entry closed |
 | --- | --- | --- |
 | `Ends on the first day` | 2026-11-01 08:00 | 2026-11-09 00:30 |
@@ -267,27 +274,32 @@ expected_incidents="$(cat <<'ROWS'
 | `No end key, preannounced only` | 2026-11-20 15:00 | no end recorded |
 | `Markup [stays](https://example.invalid/) 'inert' <b>here</b>` | 2026-11-21 00:00 | 2026-11-21 01:00 |
 | `Null end, empty updates` | 2026-11-24 15:00 | no end recorded |
+| `A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on.` | 2026-11-26 00:00 | 2026-11-27 00:00 |
 | `Starts on the last day \| with a pipe` | 2026-12-06 23:30 | 2026-12-09 10:00 |
-| Incident | Update | Status | Text |
+
+| Incident | Update posted | Status | Text |
 | --- | --- | --- | --- |
-| `Ends on the first day` | 2026-11-01 08:10 | none given | `This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text run` (cut; 266 characters in all) |
+| `Ends on the first day` | 2026-11-01 08:10 | none given | `This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text runs pa` (cut; 662 characters in all; the full text is on the Search Status Dashboard) |
 | `Preannounced, released, completed` | 2026-11-10 16:05 | `SERVICE_INFORMATION` | `Preannounced the invented update.` |
 | `Preannounced, released, completed` | 2026-11-18 12:00 | `SERVICE_INFORMATION` | `Released the invented update on November 16, 2026.` |
 | `Preannounced, released, completed` | 2026-11-30 09:00 | `AVAILABLE` | `The rollout was complete as of November 30, 2026.` |
-| `Offset times convert to UTC` | 2026-11-15 16:30 | `AVAILABLE` | `Times with an offset are listed in UTC.` |
-| `No end key, preannounced only` | 2026-11-20 15:01 | `SERVICE_INFORMATION` | `Preannounced the invented update; it will be released in the coming weeks.` |
-| `Markup [stays](https://example.invalid/) 'inert' <b>here</b>` | 2026-11-21 00:20 | `SERVICE_DISRUPTION` | `A pipe \| a 'backtick' [a link](https://example.invalid/) <https://example.invalid/auto> <b>bold</b> and a second line` |
+| `Offset times convert to UTC` | 2026-11-15 16:30 | `SERVICE_INFORMATION` | `Listed second at the same time, so the older.` |
+| `Offset times convert to UTC` | 2026-11-15 16:30 | `AVAILABLE` | `Times with an offset are listed in UTC; listed first at the same time, so the newer.` |
+| `No end key, preannounced only` | 2026-11-20 15:01 | `SERVICE_INFORMATION` | `Preannounced the invented update, which changes how invented pages are ranked for invented questions. It applies to every invented location and language. This update is scheduled to be released in the coming weeks, and its rollout may take up to two weeks to complete once it starts.` |
+| `Markup [stays](https://example.invalid/) 'inert' <b>here</b>` | 2026-11-21 00:20 | `SERVICE_DISRUPTION` | `A pipe \| a 'backtick' [a link](https://example.invalid/) <https://example.invalid/auto> <b>bold</b> and a second line, C:\ \| a path,   a C1 control,   a tag` |
 | `Null end, empty updates` |  |  | no updates are listed |
+| `A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long e` (cut; 223 characters in all; the full text is on the Search Status Dashboard) | 2026-11-26 01:00 | status of an unknown type | `A status that is not a string.` |
+| `A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long e` (cut; 223 characters in all; the full text is on the Search Status Dashboard) | 2026-11-26 02:00 | none given | `An empty status.` |
 | `Starts on the last day \| with a pipe` |  |  | no updates are listed |
 ROWS
-)"
+expected_incidents="${expected_incidents%$'\n'}"
 incident_section="$(awk '/^## Google Search Status/{on=1; next} /^## /{on=0} on' "$DOC")"
-got_incidents="$(printf '%s\n' "$incident_section" | grep '^|')"
+got_incidents="$(printf '%s\n' "$incident_section" | sed '1{/^$/d;}')"
 [ "$got_incidents" = "$expected_incidents" ] \
-  || fail "incident rows differ:$(diff <(printf '%s\n' "$expected_incidents") <(printf '%s\n' "$got_incidents"))"
-expect_line "Google can open an entry with a preannouncement, so an entry's opening time need not be when the update was released: the release and completion dates are in the text of its updates, listed oldest first in the second table."
+  || fail "incident section differs:$(diff <(printf '%s\n' "$expected_incidents") <(printf '%s\n' "$got_incidents"))"
 # Case-blind and on the section's prose too: an entry with no end must not read
-# as an update still running, in any capitalisation.
+# as an update still running, in any capitalisation. The fixture's own texts
+# avoid the phrase so that only the script's words are tested.
 if printf '%s\n' "$incident_section" | grep -iq 'not ended'; then
   fail "expected the incident section not to say 'not ended'"
 fi
