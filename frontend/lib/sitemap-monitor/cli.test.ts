@@ -15,7 +15,8 @@ import {
   SHOW_SHARD_IDS,
   SITEMAP_FAMILIES,
 } from '@/app/sitemap-shards'
-import type { Env } from './config'
+import { FIREWALL_KEY_ENV, type Env } from './config'
+import { FIREWALL_KEY_HEADER } from './fetch'
 import { main } from './cli'
 
 const WEBHOOK = 'https://discord.example/api/webhooks/1/secret-token'
@@ -248,5 +249,101 @@ describe('main', () => {
     for (const line of errors) {
       expect(line).not.toContain('secret-token')
     }
+  })
+
+  /**
+   * The firewall key is a secret, and every line this prints lands in a public
+   * Actions log or the alerts channel. Each run below captures everything
+   * written to the console and every Discord body and looks for the key in
+   * any of it.
+   */
+  describe('never prints the firewall key', () => {
+    const SENTINEL = 'test-key-not-a-secret-sentinel'
+
+    function captureConsole(): string[] {
+      const lines: string[] = []
+      const record = (...args: unknown[]) => {
+        lines.push(args.map(String).join(' '))
+      }
+      for (const method of ['log', 'error', 'warn', 'info', 'debug'] as const) {
+        vi.spyOn(console, method).mockImplementation(record)
+      }
+      return lines
+    }
+
+    function everythingPrinted(spy: ReturnType<typeof stubWorld>, lines: string[]): string[] {
+      const bodies = webhookPosts(spy).map(([, init]) => String((init as RequestInit).body))
+      return [...lines, ...bodies]
+    }
+
+    function expectNeverPrinted(spy: ReturnType<typeof stubWorld>, lines: string[]): void {
+      for (const text of everythingPrinted(spy, lines)) {
+        expect(text).not.toContain(SENTINEL)
+      }
+    }
+
+    // A failing run reaches the most print sites at once: the drift and
+    // freshness failures, the unreachable-sample lines, and the Discord alert.
+    // The probes answer 404 so the unreachable list is printed too.
+    it('on a failing check that sent it', async () => {
+      const spy = stubWorld({ shows: FUTURE_SHOWS.slice(0, 2), apiShows: 400 })
+      const serve = spy.getMockImplementation()!
+      spy.mockImplementation(async (url: string, init?: RequestInit) =>
+        url.startsWith(`${TARGET}/shows/`) ? new Response('gone', { status: 404 }) : serve(url, init)
+      )
+      const lines = captureConsole()
+
+      const code = await main(env({ DISCORD_WEBHOOK_URL: WEBHOOK, [FIREWALL_KEY_ENV]: SENTINEL }), NOW)
+
+      expect(code).toBe(1)
+      // Not vacuous: the key was in play on the requests this run made.
+      const probes = spy.mock.calls.filter(([url]) => String(url).startsWith(`${TARGET}/shows/`))
+      expect(probes.length).toBeGreaterThan(0)
+      for (const [, init] of probes) {
+        expect((init as RequestInit).headers).toMatchObject({ [FIREWALL_KEY_HEADER]: SENTINEL })
+      }
+      expect(everythingPrinted(spy, lines).some(text => text.includes('unreachable:'))).toBe(true)
+      expect(webhookPosts(spy)).toHaveLength(1)
+      expectNeverPrinted(spy, lines)
+    })
+
+    // The crash comes from the target, so the failing requests carried the key
+    // and their error text is what reaches the crash alert.
+    it('on a check that could not run after sending it', async () => {
+      const spy = stubWorld()
+      const serve = spy.getMockImplementation()!
+      spy.mockImplementation(async (url: string, init?: RequestInit) =>
+        url === `${TARGET}/sitemap-index` ? new Response('down', { status: 503 }) : serve(url, init)
+      )
+      const lines = captureConsole()
+
+      const code = await main(env({ DISCORD_WEBHOOK_URL: WEBHOOK, [FIREWALL_KEY_ENV]: SENTINEL }), NOW)
+
+      expect(code).toBe(2)
+      const entryCalls = spy.mock.calls.filter(([url]) => url === `${TARGET}/sitemap-index`)
+      expect(entryCalls.length).toBeGreaterThan(0)
+      for (const [, init] of entryCalls) {
+        expect((init as RequestInit).headers).toMatchObject({ [FIREWALL_KEY_HEADER]: SENTINEL })
+      }
+      expect(postedEmbed(spy).title).toBe('Sitemap freshness check could not run')
+      expect(postedEmbed(spy).description).toContain('503')
+      expectNeverPrinted(spy, lines)
+    })
+
+    // A key a header cannot carry stops the run at configuration, and the
+    // configuration error names the setting without its value.
+    it('on a key that a request header cannot carry', async () => {
+      const spy = stubWorld()
+      const lines = captureConsole()
+
+      const code = await main(
+        env({ DISCORD_WEBHOOK_URL: WEBHOOK, [FIREWALL_KEY_ENV]: `${SENTINEL} with a space` }),
+        NOW
+      )
+
+      expect(code).toBe(2)
+      expect(postedEmbed(spy).description).toContain(FIREWALL_KEY_ENV)
+      expectNeverPrinted(spy, lines)
+    })
   })
 })

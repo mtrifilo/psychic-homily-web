@@ -38,8 +38,8 @@ export interface SitemapObservation {
    * Every `<loc>` seen, rebased onto the target origin and grouped by bucket.
    *
    * Rebased for the same reason the shard URLs are, plus a second one: these
-   * get fetched WITH the Vercel bypass header, so a `<loc>` naming a foreign
-   * host would send that secret to it. Storing them target-anchored makes the
+   * get fetched WITH the secret headers (`headersFor`), so a `<loc>` naming a
+   * foreign host would send those secrets to it. Storing them target-anchored makes the
    * off-origin case unrepresentable rather than merely unlikely.
    *
    * Grouped rather than flat so the reachability sample can be STRATIFIED. The
@@ -65,30 +65,45 @@ function emptyCounts(): Record<Family, number> {
   return Object.fromEntries(SITEMAP_FAMILIES.map(f => [f, 0])) as Record<Family, number>
 }
 
-/** How many hops to follow. The real chain is at most one (apex → www). */
+/**
+ * How many hops to follow. A redirect between the apex and `www` hosts is one
+ * hop; the limit leaves headroom for more without letting a loop run long.
+ */
 const MAX_REDIRECTS = 5
 
 /** Bodies larger than this are a compromised or wedged origin, not a sitemap. */
 const MAX_BODY_BYTES = 128 * 1024 * 1024
 
 /**
+ * Request header carrying `config.firewallKey`. A firewall Bypass rule outside
+ * this repository matches this exact name, and lib/sentry-scrub.ts lists it.
+ */
+export const FIREWALL_KEY_HEADER = 'x-sitemap-monitor-key'
+
+/**
  * Headers for one request.
  *
- * The bypass token is attached ONLY when the request is going to the target
- * origin itself. It is a Vercel deployment-protection secret granting read
- * access to every SSO-gated preview, and the Fetch spec strips only
+ * Both secrets are attached ONLY when the request is going to the target
+ * origin itself. The bypass token is a Vercel deployment-protection secret
+ * granting read access to every SSO-gated preview; the firewall key lets its
+ * holder past the bot check. The Fetch spec strips only
  * `Authorization`/`Cookie`/`Proxy-Authorization` across a cross-origin
- * redirect — a custom header like this one would be re-sent to whatever host
- * the redirect names. Scoping it here rather than at the call site means no
- * future caller can leak it by forgetting.
+ * redirect, so a custom header like these would be re-sent to whatever host
+ * the redirect names. Scoping them here rather than at the call site means no
+ * future caller can leak them by forgetting.
  */
 function headersFor(url: string, config: MonitorConfig): Record<string, string> {
   // A plain UA: some edges serve bot-flavoured responses to the default fetch
   // agent, which would make the monitor measure something no crawler sees.
   const value: Record<string, string> = { 'user-agent': USER_AGENT }
-  const targetOrigin = new URL(config.target).origin
-  if (config.vercelBypassToken && new URL(url).origin === targetOrigin) {
+  // With no secret set there is nothing to scope, so the URL is not parsed.
+  if (!config.vercelBypassToken && !config.firewallKey) return value
+  if (new URL(url).origin !== new URL(config.target).origin) return value
+  if (config.vercelBypassToken) {
     value['x-vercel-protection-bypass'] = config.vercelBypassToken
+  }
+  if (config.firewallKey) {
+    value[FIREWALL_KEY_HEADER] = config.firewallKey
   }
   return value
 }
@@ -101,10 +116,10 @@ function isRedirect(status: number): boolean {
  * GET a URL, following redirects MANUALLY so each hop re-derives its own
  * headers, and returning the final response whatever its status.
  *
- * Manual rather than `redirect: 'follow'` because production legitimately
- * redirects the apex to `www`, and the automatic follow would carry the bypass
- * token across that origin change. Following by hand is what lets `headersFor`
- * decide per hop.
+ * Manual rather than `redirect: 'follow'` because one of production's apex and
+ * `www` hosts redirects to the other, and the automatic follow would carry the
+ * secret headers across that origin change. Following by hand is what lets
+ * `headersFor` decide per hop.
  *
  * Non-2xx is NOT an error here: the reachability probe needs the status code
  * itself (a 404 is the finding, not an exception). `fetchDocument` applies the
@@ -256,7 +271,7 @@ export function rebaseOnTarget(loc: string, target: string): string {
   // pathname of `//evil.com/a.xml`, which URL resolution treats as
   // SCHEME-RELATIVE — `new URL('//evil.com/a', 'https://target')` yields
   // `https://evil.com/a`, walking the anchor straight off the target origin
-  // and taking the bypass header with it.
+  // and taking the secret headers with it.
   rebased.pathname = source.pathname
   rebased.search = source.search
 
@@ -648,7 +663,8 @@ async function fetchShardCount(
   config: MonitorConfig
 ): Promise<number> {
   const url = `${config.apiBase}/sitemap/entries?family=${encodeURIComponent(shardId)}`
-  // No bypass header: the API is a separate origin and never SSO-gated.
+  // Its own headers, not `headersFor`: the API is a separate origin, so it
+  // never receives either secret.
   const body: unknown = await withRetry(async () => {
     const response = await fetch(url, {
       headers: { 'user-agent': USER_AGENT },
@@ -692,17 +708,16 @@ async function fetchShardCount(
  * Probe sampled URLs, catching the inverse failure: a sitemap that is the right
  * size but advertises URLs that 404.
  *
- * Redirects are followed and the FINAL status is what counts. The sitemap
- * emits apex-host URLs (`https://psychichomily.com/...`) while the site is
- * served from `www`, so every entry legitimately redirects once; asserting on
- * the first hop would fail every sample.
+ * Redirects are followed and the FINAL status is what counts. A sitemap URL
+ * can legitimately redirect (between the apex and `www` hosts, for one), and
+ * asserting on the first hop would fail such a sample.
  *
  * Every URL is re-anchored to the target origin before the request, so the
- * bypass header cannot be sent to a host named by the fetched document.
+ * secret headers cannot be sent to a host named by the fetched document.
  * `walkSitemap` already rebases; this is the enforcing boundary, and it fails
  * the sample rather than silently probing elsewhere. Even if the target itself
- * redirected off-origin, `headersFor` re-derives per hop, so the token is
- * dropped on the foreign hop rather than following it.
+ * redirected off-origin, `headersFor` re-derives per hop, so the secret headers
+ * are dropped on the foreign hop rather than following it.
  */
 export async function sampleUrls(
   urls: readonly string[],

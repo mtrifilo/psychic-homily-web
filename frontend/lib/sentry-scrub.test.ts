@@ -1,17 +1,20 @@
 import { describe, it, expect } from 'vitest'
 import { SECRET_HEADER } from './internal-revalidate'
 import { scrubSecretHeaders } from './sentry-scrub'
+import { FIREWALL_KEY_HEADER } from './sitemap-monitor/fetch'
 
 const BYPASS_VALUE = 'made-up-bypass-value'
+const MONITOR_KEY_VALUE = 'made-up-monitor-key'
 const SESSION_VALUE = 'made-up-session-token'
 const VERCEL_JWT_VALUE = 'made-up-vercel-jwt'
-const SECRET_VALUES = [BYPASS_VALUE, SESSION_VALUE, VERCEL_JWT_VALUE]
+const SECRET_VALUES = [BYPASS_VALUE, MONITOR_KEY_VALUE, SESSION_VALUE, VERCEL_JWT_VALUE]
 
 function requestHeaders(): Record<string, string> {
   return {
     host: 'localhost:3000',
     'user-agent': 'curl/8',
     'x-vercel-protection-bypass': BYPASS_VALUE,
+    'x-sitemap-monitor-key': MONITOR_KEY_VALUE,
     'x-internal-secret': 'made-up-internal-secret',
     authorization: 'Bearer made-up-token',
     cookie: `auth_token=${SESSION_VALUE}; _vercel_jwt=${VERCEL_JWT_VALUE}; theme=dark`,
@@ -26,6 +29,7 @@ const SCRUBBED_REQUEST_HEADERS = {
   host: 'localhost:3000',
   'user-agent': 'curl/8',
   'x-vercel-protection-bypass': '[Filtered]',
+  'x-sitemap-monitor-key': '[Filtered]',
   'x-internal-secret': '[Filtered]',
   authorization: '[Filtered]',
   cookie: '[Filtered]',
@@ -64,6 +68,7 @@ function nodeTransaction() {
           'http.request.header.host': 'localhost:3000',
           'http.request.header.user_agent': 'curl/8',
           'http.request.header.x_vercel_protection_bypass': BYPASS_VALUE,
+          'http.request.header.x_sitemap_monitor_key': '[Filtered]',
           'http.request.header.x_internal_secret': '[Filtered]',
           'http.request.header.authorization': '[Filtered]',
           'http.request.header.cookie.auth_token': '[Filtered]',
@@ -100,6 +105,7 @@ describe('scrubSecretHeaders', () => {
       'http.request.header.host': 'localhost:3000',
       'http.request.header.user_agent': 'curl/8',
       'http.request.header.x_vercel_protection_bypass': '[Filtered]',
+      'http.request.header.x_sitemap_monitor_key': '[Filtered]',
       'http.request.header.x_internal_secret': '[Filtered]',
       'http.request.header.authorization': '[Filtered]',
       'http.request.header.cookie.auth_token': '[Filtered]',
@@ -125,6 +131,46 @@ describe('scrubSecretHeaders', () => {
     const event = { request: { headers: { [SECRET_HEADER]: 'made-up-internal-secret' } } }
 
     expect(scrubSecretHeaders(event).request.headers).toEqual({ [SECRET_HEADER]: '[Filtered]' })
+  })
+
+  it('filters the header the sitemap monitor sends its firewall key in', () => {
+    const event = { request: { headers: { [FIREWALL_KEY_HEADER]: MONITOR_KEY_VALUE } } }
+
+    expect(scrubSecretHeaders(event).request.headers).toEqual({
+      [FIREWALL_KEY_HEADER]: '[Filtered]',
+    })
+  })
+
+  // The span attributes here carry the raw value, unlike the SDK-redacted
+  // fixture above, so the filtering asserted is this module's own.
+  it('filters the sitemap monitor key header in any case or dash spelling, in both places', () => {
+    const event = {
+      request: {
+        headers: {
+          'X-Sitemap-Monitor-Key': MONITOR_KEY_VALUE,
+          x_sitemap_monitor_key: MONITOR_KEY_VALUE,
+        },
+      },
+      contexts: {
+        trace: {
+          data: {
+            'http.request.header.x_sitemap_monitor_key': MONITOR_KEY_VALUE,
+            'HTTP.Request.Header.X-Sitemap-Monitor-Key': MONITOR_KEY_VALUE,
+          } as Record<string, unknown>,
+        },
+      },
+    }
+
+    scrubSecretHeaders(event)
+
+    expect(event.request.headers).toEqual({
+      'X-Sitemap-Monitor-Key': '[Filtered]',
+      x_sitemap_monitor_key: '[Filtered]',
+    })
+    expect(event.contexts.trace.data).toEqual({
+      'http.request.header.x_sitemap_monitor_key': '[Filtered]',
+      'HTTP.Request.Header.X-Sitemap-Monitor-Key': '[Filtered]',
+    })
   })
 
   it('passes an event with request headers but no request.cookies through', () => {

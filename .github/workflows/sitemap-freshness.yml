@@ -29,6 +29,9 @@ name: Sitemap Freshness
 #   Settings → Secrets and variables → Actions
 #     Secret   DISCORD_WEBHOOK_URL   → the alerts channel webhook, same channel
 #                                      the backend's DISCORD_WEBHOOK_URL posts to
+#     Secret   SITEMAP_MONITOR_FIREWALL_KEY (optional) → the value the firewall
+#                                      Bypass rule matches; rotate both together;
+#                                      see the check step
 #     Variables (all optional, override the code defaults):
 #       SITEMAP_MONITOR_TARGET, SITEMAP_MONITOR_API_BASE,
 #       SITEMAP_MONITOR_DRIFT_RATIO, SITEMAP_MONITOR_DRIFT_FLOOR,
@@ -52,7 +55,9 @@ on:
         # dispatch this workflow point it at a host they control and receive the
         # bypass token in the request headers — secret exfiltration as a
         # supported feature, no PR and no review required. The origins are
-        # resolved from this enum in the step below.
+        # resolved from this enum in the step below. The same holds for
+        # SITEMAP_MONITOR_FIREWALL_KEY, which every run that is not stage
+        # holds and sends to its target.
         description: Which deployment to check
         required: false
         default: production
@@ -172,4 +177,22 @@ jobs:
           # blast radius if anything else in the job is compromised.
           VERCEL_PROTECTION_BYPASS: >-
             ${{ inputs.environment == 'stage' && secrets.VERCEL_PROTECTION_BYPASS || '' }}
+          # The monitor's own key, sent only to the target origin as the
+          # x-sitemap-monitor-key header. A firewall Bypass rule matching it
+          # lets the monitor's requests through the bot check on this
+          # project's own site. It is not a Vercel credential and grants
+          # nothing beyond what that rule allows, so, unlike Vercel's token
+          # above, the scheduled run may hold it. It helps only when the
+          # target is the origin that serves without a redirect: a hop to any
+          # other origin, the apex or www included, drops it.
+          #
+          # Held on every run that is not stage (the inverse of the target's
+          # `== 'stage'` test), where the target is vars.SITEMAP_MONITOR_TARGET
+          # or, when that is empty, the code default, so whoever can edit
+          # repository variables decides where the key goes. That covers the
+          # scheduled run, where `inputs` is empty and inputs.environment is
+          # null, and a manual production run; a stage run gets ''. An unset
+          # secret is also '', and then no header is sent.
+          SITEMAP_MONITOR_FIREWALL_KEY: >-
+            ${{ inputs.environment != 'stage' && secrets.SITEMAP_MONITOR_FIREWALL_KEY || '' }}
         run: bun run sitemap:check
