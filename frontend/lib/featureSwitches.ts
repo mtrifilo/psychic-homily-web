@@ -11,10 +11,13 @@
  * `Features`) and answers 404 on the feature's public routes when off; set
  * both sides together, or the page and the API disagree.
  *
- * Where the value comes from: Next inlines every literal
- * `process.env.NEXT_PUBLIC_*` read into the server AND the client bundles at
- * BUILD time. So the server render and the hydrating client always agree, and
- * changing a variable takes a rebuild (a redeploy), not a restart. Each read
+ * Where the value comes from: Next inlines a literal `process.env.NEXT_PUBLIC_*`
+ * read into the server AND the client bundles at BUILD time, but only for a
+ * variable that is set at build. Set, both renders agree and a change takes a
+ * rebuild (a redeploy), not a restart. Unset at build, the client reads
+ * undefined (off) while the server reads its runtime environment, so a
+ * variable must never be set at runtime alone: hydration would disagree. On
+ * Vercel build and runtime share one environment per deployment. Each read
  * below must stay a literal member access; Next does not inline a computed one.
  * Reading inside a function rather than at module load lets tests flip a
  * switch with `vi.stubEnv`; in a build the body is the inlined constant.

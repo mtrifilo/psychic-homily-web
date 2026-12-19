@@ -65,7 +65,7 @@ Notes: A signed-in non-admin sees Access Denied for a moment and is sent home; a
 
 **Covers** `frontend/lib/featureSwitches.ts`, `frontend/features/comments/**`, `frontend/features/shows/components/ShowDetail.tsx`, `backend/internal/api/routes/feature_gates.go`, `backend/internal/api/routes/comments.go`
 
-Notes: Stage runs with NEXT_PUBLIC_DISCUSSIONS_ENABLED and NEXT_PUBLIC_FIELD_NOTES_ENABLED unset (and the backend's DISCUSSIONS_ENABLED and FIELD_NOTES_ENABLED), so both features are off: no field notes and no Discussion on a past show, which is where a field note could be written, and no Discussion on a venue. If the owner turns a switch on for stage, this entry fails by design: change or retire it then. The show is a catalogue show at Valley Bar (past, so field notes would be open on it). A local stack turns both switches on unless stack-up.sh runs with --hidden-features-off.
+Notes: Stage runs with NEXT_PUBLIC_DISCUSSIONS_ENABLED and NEXT_PUBLIC_FIELD_NOTES_ENABLED unset (and the backend's DISCUSSIONS_ENABLED and FIELD_NOTES_ENABLED), so both features are off: no field notes and no Discussion on a past show, which is where a field note could be written, and no Discussion on a venue. If the owner turns a switch on for stage, this entry fails by design: change or retire it then. The show is a catalogue show at Valley Bar (past, so field notes would be open on it). An isolated local stack turns both switches on unless stack-up.sh runs with --hidden-features-off; a shared stack follows the dev backend's DISCUSSIONS_ENABLED and FIELD_NOTES_ENABLED.
 
 ## home
 

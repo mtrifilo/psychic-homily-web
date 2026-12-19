@@ -53,13 +53,26 @@ describe('feature switches', () => {
 // switch wraps every mount, which the per-page tests cover.
 describe('hidden-feature mount inventory', () => {
   const FRONTEND = join(__dirname, '..')
-  const MOUNT = /<(CommentThread|FieldNotesSection|ProfileFieldNotes|FieldNotesTeaser|ReplyPermissionSettings)\b|useVenueFieldNotes\(|useUserFieldNotes\(|#discussion\b|#field-notes\b/
-  // Where the features themselves live: the components and hooks that are
-  // mounted, not the pages that mount them.
+  // Any use of the comments feature (its components, hooks, endpoints and
+  // keys all come from features/comments, by static or dynamic import), the
+  // profile's field-notes list and hook, the reply permission setting, and
+  // links to the sections' anchors.
+  const MOUNT = /(?:from\s+|import\()\s*['"](?:@\/features|(?:\.\.\/)+)comments\b|<(ProfileFieldNotes|FieldNotesTeaser|ReplyPermissionSettings)\b|useUserFieldNotes\(|[Rr]eply permission|#discussion\b|#field-notes\b/
+  // Files allowed to use the feature without reading a switch, each with why.
   const DEFINITIONS = [
+    // The feature itself, and the switches.
     'features/comments/',
+    'lib/featureSwitches.ts',
+    // Define the profile list and its hook; PublicProfile gates the mount.
     'features/auth/hooks/useContributorProfile.ts',
     'features/profile/components/ProfileFieldNotes.tsx',
+    // Defines the settings card; SettingsPanel gates the mount.
+    'features/auth/components/settings/reply-permission-settings.tsx',
+    // Admin moderation stays while a feature is hidden.
+    'app/admin/',
+    'lib/hooks/admin/',
+    // Query keys only, for cache invalidation; issues no request.
+    'lib/queryClient.ts',
   ]
 
   function sourceFiles(dir: string): string[] {

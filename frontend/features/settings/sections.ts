@@ -18,6 +18,7 @@ import {
   ALERTS_AREA_HREF,
   CUSTOM_ALERTS_HREF,
 } from '@/components/shared/followAlertChoices'
+import { anyCommentsEnabled } from '@/lib/featureSwitches'
 
 /**
  * Every fragment the hub answers to. `alertsArea` is not a section of its own:
@@ -82,6 +83,9 @@ export interface SettingsLinkRow {
   /** A fragment inside the hub that lands on this row rather than on its
    *  section. */
   anchor?: SettingsAnchor
+  /** The row's setting governs comments, so the hub lists it only while a
+   *  comment feature is switched on (lib/featureSwitches). */
+  requiresComments?: true
 }
 
 /** The live show / hide / reorder list for the signed-in home page. */
@@ -143,6 +147,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
         kind: 'link',
         covers: ['Default reply permission'],
         ...PROFILE_SETTINGS,
+        requiresComments: true,
       },
     ],
   },
@@ -224,11 +229,21 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
 ]
 
 /**
- * How many settings a section holds, as its rows name them: each name a link
- * row covers, plus one for each row that is a setting in itself.
+ * The rows the hub shows now. Read at render, not at module load, because the
+ * feature switches are read per call (see lib/featureSwitches).
+ */
+export function settingsSectionRows(section: SettingsSection): readonly SettingsRow[] {
+  return section.rows.filter(
+    row => row.kind !== 'link' || !row.requiresComments || anyCommentsEnabled()
+  )
+}
+
+/**
+ * How many settings a section holds, as its shown rows name them: each name a
+ * link row covers, plus one for each row that is a setting in itself.
  */
 export function settingsSectionCount(section: SettingsSection): number {
-  return section.rows.reduce(
+  return settingsSectionRows(section).reduce(
     (total, row) => total + (row.kind === 'link' ? row.covers.length : 1),
     0
   )
