@@ -165,6 +165,19 @@ describe('GET /api/bandcamp/album-id', () => {
       })
     }
 
+    // The report latch is module state, so a test that reads Sentry loads a
+    // fresh copy of the route and of its mocked Sentry; afterEach drops both.
+    async function loadFreshRoute() {
+      vi.resetModules()
+      const route = await import('./route')
+      const sentry = await import('@sentry/nextjs')
+      return {
+        GET: route.GET,
+        captureMessage: vi.mocked(sentry.captureMessage),
+        captureException: vi.mocked(sentry.captureException),
+      }
+    }
+
     let info: ReturnType<typeof vi.spyOn>
 
     beforeEach(() => {
@@ -174,6 +187,8 @@ describe('GET /api/bandcamp/album-id', () => {
     afterEach(() => {
       info.mockRestore()
       vi.unstubAllEnvs()
+      vi.useRealTimers()
+      vi.resetModules()
     })
 
     it('answers 404 with a 5 minute cache header the CDN reads, and logs one line', async () => {
@@ -200,32 +215,19 @@ describe('GET /api/bandcamp/album-id', () => {
       async (vercelEnv) => {
         vi.stubEnv('VERCEL_ENV', vercelEnv)
         fetchSpy = pageFetch(CHALLENGE_PAGE)
+        const { GET: freshGET, captureMessage, captureException } = await loadFreshRoute()
 
-        const res = await GET(getRequest(URL_CHALLENGED))
+        const res = await freshGET(getRequest(URL_CHALLENGED))
 
         expect(res.status).toBe(404)
-        expect(Sentry.captureMessage).not.toHaveBeenCalled()
-        expect(Sentry.captureException).not.toHaveBeenCalled()
+        expect(captureMessage).not.toHaveBeenCalled()
+        expect(captureException).not.toHaveBeenCalled()
       }
     )
 
-    // The report latch is module state, so each test here loads a fresh copy
-    // of the route and of its mocked Sentry, and drops both afterwards.
     describe('in production', () => {
-      async function loadFreshRoute() {
-        vi.resetModules()
-        const route = await import('./route')
-        const sentry = await import('@sentry/nextjs')
-        return { GET: route.GET, captureMessage: vi.mocked(sentry.captureMessage) }
-      }
-
       beforeEach(() => {
         vi.stubEnv('VERCEL_ENV', 'production')
-      })
-
-      afterEach(() => {
-        vi.useRealTimers()
-        vi.resetModules()
       })
 
       it('reports once, then not again inside the hour, then once after it', async () => {

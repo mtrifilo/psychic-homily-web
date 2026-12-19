@@ -24,9 +24,12 @@ const CHALLENGE_CACHE_CONTROL = 'public, max-age=300, s-maxage=300'
 const CHALLENGE_REPORT_INTERVAL_MS = 60 * 60 * 1000
 let lastChallengeReportAt = -Infinity
 
-// The message is constant, with the URL in `extra`, so every report groups
-// into one Sentry issue.
+// Sent from production only; stage and preview log the challenge and send
+// nothing. The message is constant, with the URL in `extra`, so every report
+// groups into one Sentry issue.
 function reportChallenge(url: string) {
+  // VERCEL_ENV, not NODE_ENV: NODE_ENV is 'production' on every Vercel
+  // deployment, stage and preview included, so it cannot tell them apart.
   if (process.env.VERCEL_ENV !== 'production') return
   const now = Date.now()
   const sinceLastReport = now - lastChallengeReportAt
