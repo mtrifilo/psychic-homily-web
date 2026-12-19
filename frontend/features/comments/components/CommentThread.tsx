@@ -33,6 +33,10 @@ const sortLabels: Record<SortOption, string> = {
   top: 'Top',
 }
 
+/**
+ * Mount only behind `discussionsEnabled()` (lib/featureSwitches): while the
+ * switch is off the API answers 404, and this would read as an empty thread.
+ */
 export function CommentThread({ entityType, entityId }: CommentThreadProps) {
   const { isAuthenticated } = useAuthContext()
   const [sort, setSort] = useState<SortOption>('best')

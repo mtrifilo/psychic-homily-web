@@ -50,6 +50,15 @@
 #   --secure            SESSION_SECURE=true, so auth cookies carry Secure.
 #                       Chromium stores and sends Secure cookies on
 #                       http://localhost.
+#   --hidden-features-off
+#                       Leave the discussions and field-notes switches off,
+#                       as production and stage do. Env equivalent:
+#                       STACK_HIDDEN_FEATURES=0. An isolated stack turns them
+#                       on by default (backend DISCUSSIONS_ENABLED and
+#                       FIELD_NOTES_ENABLED, frontend NEXT_PUBLIC_*), so the
+#                       hidden code stays reachable for tests and repro.
+#                       Shared mode cannot set the dev backend's switches; it
+#                       probes them and starts the frontend to match.
 #
 #   The isolated backend always gets FRONTEND_URL and WEBAUTHN_RP_ORIGINS set
 #   to the stack's own frontend origin, so OAuth results, link-token mints and
@@ -69,7 +78,7 @@ WORKTREE_PATH="${1:?Required: worktree path (e.g. /path/to/.claude/worktrees/age
 shift
 
 usage() {
-  echo "Usage: $0 <worktree-path> --mode={none,shared,isolated} [--backend-only] [--auth-rate-limits] [--secure]" >&2
+  echo "Usage: $0 <worktree-path> --mode={none,shared,isolated} [--backend-only] [--auth-rate-limits] [--secure] [--hidden-features-off]" >&2
   exit 64
 }
 
@@ -77,12 +86,14 @@ MODE=""
 BACKEND_ONLY=0
 AUTH_RATE_LIMITS="${STACK_AUTH_RATE_LIMITS:-0}"
 SESSION_SECURE_ON=0
+HIDDEN_FEATURES="${STACK_HIDDEN_FEATURES:-1}"
 for arg in "$@"; do
   case "$arg" in
     --mode=none|--mode=shared|--mode=isolated) MODE="${arg#--mode=}" ;;
     --backend-only) BACKEND_ONLY=1 ;;
     --auth-rate-limits) AUTH_RATE_LIMITS=1 ;;
     --secure) SESSION_SECURE_ON=1 ;;
+    --hidden-features-off) HIDDEN_FEATURES=0 ;;
     *) usage ;;
   esac
 done
@@ -96,6 +107,11 @@ case "$AUTH_RATE_LIMITS" in
   *) echo "STACK_AUTH_RATE_LIMITS must be 0 or 1." >&2; exit 64 ;;
 esac
 if [ "$SESSION_SECURE_ON" = 1 ]; then SESSION_SECURE_VALUE=true; else SESSION_SECURE_VALUE=false; fi
+case "$HIDDEN_FEATURES" in
+  1) HIDDEN_FEATURES_VALUE=true ;;
+  0) HIDDEN_FEATURES_VALUE=false ;;
+  *) echo "STACK_HIDDEN_FEATURES must be 0 or 1." >&2; exit 64 ;;
+esac
 
 # Set explicitly rather than left to the backend's non-production defaults, so
 # a value inherited from the caller's shell or a backend .env file cannot point the
@@ -105,8 +121,8 @@ STACK_WEBAUTHN_RP_ID=localhost
 STACK_WEBAUTHN_RP_NAME="Psychic Homily (dispatch stack)"
 
 refuse_isolated_options() {
-  if [ "$BACKEND_ONLY" = 1 ] || [ "$AUTH_RATE_LIMITS" = 1 ] || [ "$SESSION_SECURE_ON" = 1 ]; then
-    echo "--backend-only, --auth-rate-limits and --secure configure a stack this script starts; $1. Use --mode=isolated." >&2
+  if [ "$BACKEND_ONLY" = 1 ] || [ "$AUTH_RATE_LIMITS" = 1 ] || [ "$SESSION_SECURE_ON" = 1 ] || [ "$HIDDEN_FEATURES" = 0 ]; then
+    echo "--backend-only, --auth-rate-limits, --secure and --hidden-features-off configure a stack this script starts; $1. Use --mode=isolated." >&2
     exit 64
   fi
 }
@@ -139,6 +155,16 @@ wait_for_url() {
   done
 }
 
+# dev_backend_switch prints true or false for one hidden feature of the dev
+# backend: a switched-off feature's routes answer the gate's exact 404 detail
+# "Not found" (backend/internal/api/routes/feature_gates.go), and a handler
+# that runs answers anything else.
+dev_backend_switch() {
+  local detail
+  detail=$(curl -sS --max-time 2 "http://localhost:8080$1" 2>/dev/null | jq -r '.detail? // empty' 2>/dev/null || true)
+  if [ "$detail" = "Not found" ]; then echo false; else echo true; fi
+}
+
 dev_backend_up() {
   # The /health handler always returns 200 — even when the database is down
   # the body reports status:"unhealthy". Parse the body so we don't pick a
@@ -168,6 +194,11 @@ if [ "$MODE" = "shared" ]; then
   else
     refuse_isolated_options "shared mode reuses the dev backend at :8080"
     log "Dev backend at :8080 is up. Allocating frontend port."
+    # The frontend follows the dev backend's switches, so the page never shows
+    # a feature whose routes answer 404.
+    SHARED_DISCUSSIONS="$(dev_backend_switch /entities/show/0/comments)"
+    SHARED_FIELD_NOTES="$(dev_backend_switch /shows/0/field-notes)"
+    log "Dev backend switches: discussions=$SHARED_DISCUSSIONS field_notes=$SHARED_FIELD_NOTES (set DISCUSSIONS_ENABLED / FIELD_NOTES_ENABLED in its env to change them)."
     FRONTEND_PORT="$(free_port)"
     log "Starting frontend on :$FRONTEND_PORT..."
     cd "$WORKTREE_PATH/frontend"
@@ -178,6 +209,8 @@ if [ "$MODE" = "shared" ]; then
     # through the same-origin /api proxy. NEXT_PUBLIC_OAUTH_BACKEND_URL is
     # left unset for the same reason: its fallback is that same :8080.
     nohup env BACKEND_URL="http://localhost:8080" \
+      NEXT_PUBLIC_DISCUSSIONS_ENABLED="$SHARED_DISCUSSIONS" \
+      NEXT_PUBLIC_FIELD_NOTES_ENABLED="$SHARED_FIELD_NOTES" \
       bun run dev --port "$FRONTEND_PORT" \
       </dev/null >"$STACK_DIR/frontend.log" 2>&1 &
     echo $! > "$STACK_DIR/frontend.pid"
@@ -194,6 +227,8 @@ STACK_BACKEND_URL=http://localhost:8080
 STACK_FRONTEND_PORT=$FRONTEND_PORT
 STACK_FRONTEND_URL=http://localhost:$FRONTEND_PORT
 BACKEND_URL=http://localhost:8080
+NEXT_PUBLIC_DISCUSSIONS_ENABLED=$SHARED_DISCUSSIONS
+NEXT_PUBLIC_FIELD_NOTES_ENABLED=$SHARED_FIELD_NOTES
 EOF
 
     log "Waiting for frontend at http://localhost:$FRONTEND_PORT..."
@@ -249,6 +284,8 @@ nohup env \
   ENVIRONMENT=test \
   ENABLE_TEST_FIXTURES=1 \
   DISCORD_NOTIFICATIONS_ENABLED=false \
+  DISCUSSIONS_ENABLED="$HIDDEN_FEATURES_VALUE" \
+  FIELD_NOTES_ENABLED="$HIDDEN_FEATURES_VALUE" \
   DISABLE_RADIO_FETCH=1 \
   DISABLE_AUTO_PROMOTION=1 \
   DISABLE_ENRICHMENT_WORKER=1 \
@@ -295,12 +332,15 @@ STACK_FRONTEND_PORT=$FRONTEND_PORT
 STACK_BACKEND_ONLY=$BACKEND_ONLY
 STACK_AUTH_RATE_LIMITS=$AUTH_RATE_LIMITS
 STACK_SESSION_SECURE=$SESSION_SECURE_ON
+STACK_HIDDEN_FEATURES=$HIDDEN_FEATURES
 STACK_WEBAUTHN_RP_ID=$STACK_WEBAUTHN_RP_ID
 STACK_WEBAUTHN_RP_NAME="$STACK_WEBAUTHN_RP_NAME"
 STACK_WEBAUTHN_RP_ORIGINS=$STACK_FRONTEND_URL
 BACKEND_URL=$STACK_BACKEND_URL
 NEXT_PUBLIC_API_URL=$STACK_FRONTEND_URL/api
 NEXT_PUBLIC_OAUTH_BACKEND_URL=$STACK_BACKEND_URL
+NEXT_PUBLIC_DISCUSSIONS_ENABLED=$HIDDEN_FEATURES_VALUE
+NEXT_PUBLIC_FIELD_NOTES_ENABLED=$HIDDEN_FEATURES_VALUE
 EOF
 
 if [ "$BACKEND_ONLY" = 1 ]; then
@@ -319,6 +359,8 @@ cd "$WORKTREE_PATH/frontend"
 # deliberately bypasses the proxy. See the header (PSY-1649).
 nohup env NEXT_PUBLIC_API_URL="$STACK_FRONTEND_URL/api" \
   NEXT_PUBLIC_OAUTH_BACKEND_URL="$STACK_BACKEND_URL" \
+  NEXT_PUBLIC_DISCUSSIONS_ENABLED="$HIDDEN_FEATURES_VALUE" \
+  NEXT_PUBLIC_FIELD_NOTES_ENABLED="$HIDDEN_FEATURES_VALUE" \
   BACKEND_URL="$STACK_BACKEND_URL" \
   bun run dev --port "$FRONTEND_PORT" \
   </dev/null >"$STACK_DIR/frontend.log" 2>&1 &

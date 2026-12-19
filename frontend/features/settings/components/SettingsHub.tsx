@@ -11,6 +11,7 @@ import { HomeLayoutSettingsList } from '@/features/auth/components/settings/home
 import { SETTINGS_ANCHOR_SCROLL_MT } from '@/features/auth/components/settings/useAnchorScroll'
 import {
   SETTINGS_SECTIONS,
+  settingsSectionRows,
   type SettingsLinkRow,
   type SettingsRow,
   type SettingsSection,
@@ -80,7 +81,7 @@ function SettingsSectionView({ section }: { section: SettingsSection }) {
           <p className="mt-1 text-sm text-muted-foreground">{section.blurb}</p>
         )}
       </header>
-      {section.rows.map((row, index) => (
+      {settingsSectionRows(section).map((row, index) => (
         <SettingsRowView key={index} row={row} />
       ))}
     </section>

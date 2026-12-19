@@ -24,7 +24,7 @@ func setupContributorProfileRoutes(rc RouteContext) {
 	huma.Get(optionalAuthGroup, "/users/{username}/rankings", profileHandler.GetPercentileRankingsHandler)
 	// PSY-1046: public profile list surfaces (privacy-gated per field)
 	huma.Get(optionalAuthGroup, "/users/{username}/following", profileHandler.GetUserFollowingHandler)
-	huma.Get(optionalAuthGroup, "/users/{username}/field-notes", profileHandler.GetUserFieldNotesHandler)
+	huma.Get(optionalAuthGroup, "/users/{username}/field-notes", profileHandler.GetUserFieldNotesHandler, newFeatureGates(rc).fieldNotes())
 
 	// Protected endpoints for authenticated user's own profile
 	huma.Get(rc.Protected, "/auth/profile/contributor", profileHandler.GetOwnProfileHandler)

@@ -476,6 +476,30 @@ func (s *CommentService) GetComment(commentID uint) (*contracts.CommentResponse,
 	return commentToResponse(&comment), nil
 }
 
+// ThreadKind reports the kind of the thread a comment belongs to: its root's
+// kind. A reply under a field note is stored as kind 'comment', so the row's
+// own kind does not say which feature it is part of; the root's does. found is
+// false when no comment has that id.
+func (s *CommentService) ThreadKind(commentID uint) (kind engagementm.CommentKind, found bool, err error) {
+	if s.db == nil {
+		return "", false, errors.New("database not initialized")
+	}
+
+	var kinds []engagementm.CommentKind
+	err = s.db.Raw(
+		`SELECT root.kind FROM comments c
+		   JOIN comments root ON root.id = COALESCE(c.root_id, c.id)
+		  WHERE c.id = ?`, commentID).
+		Scan(&kinds).Error
+	if err != nil {
+		return "", false, fmt.Errorf("failed to read comment thread kind: %w", err)
+	}
+	if len(kinds) == 0 {
+		return "", false, nil
+	}
+	return kinds[0], true, nil
+}
+
 // ListCommentsForEntity returns paginated top-level comments for an entity with sort options.
 func (s *CommentService) ListCommentsForEntity(entityType string, entityID uint, filters contracts.CommentListFilters) (*contracts.CommentListResponse, error) {
 	if s.db == nil {

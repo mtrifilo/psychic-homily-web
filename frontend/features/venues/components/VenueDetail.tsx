@@ -17,6 +17,7 @@ import { SocialLinks, RevisionHistory, FollowButton, Breadcrumb, TagPill, Entity
 import { EntityCollections } from '@/features/collections'
 import { EntityChartRankBadge } from '@/features/charts'
 import { CommentThread } from '@/features/comments'
+import { discussionsEnabled } from '@/lib/featureSwitches'
 import { EntityTagList, AddTagDialog } from '@/features/tags'
 import { FollowAlertsReveal } from '@/components/shared/FollowAlertsReveal'
 import { VenueLocationCard } from './VenueLocationCard'
@@ -416,7 +417,7 @@ export function VenueDetail({ venueId, initialPastYears }: VenueDetailProps) {
         entityId={venue.id}
         isAdmin={!!user?.is_admin}
       />
-      <CommentThread entityType="venue" entityId={venue.id} />
+      {discussionsEnabled() && <CommentThread entityType="venue" entityId={venue.id} />}
 
       {/* Edit Drawer (all authenticated users) */}
       {venue && isAuthenticated && (

@@ -1,4 +1,5 @@
 import type { UserTier } from '@/features/auth'
+import { anyCommentsEnabled } from '@/lib/featureSwitches'
 
 export interface TierRequirement {
   /** Stable id matching backend AdvancementRequirement.requirement */
@@ -11,6 +12,8 @@ export interface TierInfo {
   label: string
   summary: string
   permissions: string[]
+  /** Listed after `permissions` only while a comment feature is switched on. */
+  commentPermissions?: string[]
   // Requirements to ADVANCE to this tier (empty for new_user).
   // Sourced from backend/internal/services/admin/auto_promotion.go constants.
   advancementFrom?: UserTier
@@ -31,8 +34,8 @@ export const TIERS: TierInfo[] = [
       'Vote on tags and content',
       'Submit shows for review',
       'Propose edits to existing entities (held for review)',
-      'Comment and post field notes (held for review)',
     ],
+    commentPermissions: ['Comment and post field notes (held for review)'],
   },
   {
     tier: 'contributor',
@@ -42,8 +45,8 @@ export const TIERS: TierInfo[] = [
     permissions: [
       'All New User permissions',
       'Create new tags directly from the Add Tag dialog',
-      'Comments and field notes publish immediately',
     ],
+    commentPermissions: ['Comments and field notes publish immediately'],
     advancementFrom: 'new_user',
     advancementRequirements: [
       { id: 'approved_edits', text: '5 approved edits' },
@@ -85,6 +88,12 @@ export const TIERS: TierInfo[] = [
     ],
   },
 ]
+
+/** What a tier can do, as the help page lists it. */
+export function tierPermissions(tier: TierInfo): string[] {
+  if (!anyCommentsEnabled() || !tier.commentPermissions) return tier.permissions
+  return [...tier.permissions, ...tier.commentPermissions]
+}
 
 export function getTierInfo(tier: UserTier): TierInfo {
   return TIERS.find(t => t.tier === tier) ?? TIERS[0]

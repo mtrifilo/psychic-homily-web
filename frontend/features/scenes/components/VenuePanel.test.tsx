@@ -755,6 +755,21 @@ describe('VenuePanel field notes teaser', () => {
     ).toHaveTextContent('Renata')
   })
 
+  it('neither asks for nor shows field notes while the switch is off', () => {
+    vi.stubEnv('NEXT_PUBLIC_FIELD_NOTES_ENABLED', '')
+    try {
+      withNotes([note()], 3)
+      mockUseVenueFieldNotes.mockClear()
+      renderPanel()
+
+      expect(screen.getByRole('heading', { name: 'Hotel Vegas' })).toBeInTheDocument()
+      expect(screen.queryByTestId('venue-panel-field-notes')).toBeNull()
+      expect(mockUseVenueFieldNotes).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('states the venue-wide note count as plain text, never a link', () => {
     withNotes([note()], 3)
     renderPanel()
