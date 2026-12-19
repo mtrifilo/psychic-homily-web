@@ -30,7 +30,7 @@ export const TOP_BAR_MAX_LINKS = 6
 export const BROWSE_SHORTCUT_ID = 'browse'
 
 /** Home's id. The bottom bar always leads with Home, so its three slots cannot hold it again. */
-const HOME_SHORTCUT_ID = 'home'
+export const HOME_SHORTCUT_ID = 'home'
 
 /**
  * Every page a person can put on a bar, by its stored id: the in-site pages
@@ -250,6 +250,17 @@ export function barEditorHref(bar: NavShortcutsBar): string {
 }
 
 /**
+ * The stored document when this build reads it, or undefined when there is
+ * none to read: nothing is stored, or what is stored is of another version.
+ */
+function readableDocument(
+  stored: NavShortcutsDocument | null | undefined
+): NavShortcutsDocument | undefined {
+  if (stored == null || typeof stored !== 'object') return undefined
+  return stored.version === NAV_SHORTCUTS_VERSION ? stored : undefined
+}
+
+/**
  * The list an account stores for one bar, or undefined when it stores none.
  * A document of another version stores nothing this build reads, and a list
  * that is not distinct ids is no list: the server would refuse it back.
@@ -258,9 +269,8 @@ export function storedBarIds(
   stored: NavShortcutsDocument | null | undefined,
   bar: NavShortcutsBar
 ): readonly string[] | undefined {
-  if (stored == null || typeof stored !== 'object') return undefined
-  if (stored.version !== NAV_SHORTCUTS_VERSION) return undefined
-  return distinctIds(stored[bar])
+  const document = readableDocument(stored)
+  return document && distinctIds(document[bar])
 }
 
 /**
@@ -272,7 +282,7 @@ export function storedBarIds(
 export function canEditNavShortcuts(stored: NavShortcutsDocument | null | undefined): boolean {
   if (stored === undefined) return false
   if (stored === null || typeof stored !== 'object') return true
-  return stored.version === NAV_SHORTCUTS_VERSION
+  return readableDocument(stored) !== undefined
 }
 
 /**
@@ -319,11 +329,11 @@ export function resolveNavShortcuts(
   stored: NavShortcutsDocument | null | undefined
 ): NavShortcuts {
   const defaults = DEFAULT_NAV_SHORTCUTS[viewer]
-  if (viewer !== 'signed-in' || stored == null) return defaults
-  if (typeof stored !== 'object' || stored.version !== NAV_SHORTCUTS_VERSION) return defaults
+  const document = viewer === 'signed-in' ? readableDocument(stored) : undefined
+  if (!document) return defaults
 
-  const bottomBar = bottomBarFromStored(stored.bottom_bar)
-  const topBar = topBarFromStored(stored.top_bar)
+  const bottomBar = bottomBarFromStored(document.bottom_bar)
+  const topBar = topBarFromStored(document.top_bar)
   if (!bottomBar && !topBar) return defaults
   return {
     bottomBar: bottomBar ?? defaults.bottomBar,

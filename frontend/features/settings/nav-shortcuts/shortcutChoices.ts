@@ -1,7 +1,8 @@
 import { composeBrowseSheet } from '@/components/layout/nav/navData'
 import type { NavDestination } from '@/components/layout/nav/navData'
 import {
-  SHORTCUT_PAGE_IDS, bottomBarHome, bottomBarSlot, shortcutDestination, topBarLink,
+  HOME_SHORTCUT_ID, SHORTCUT_PAGE_IDS, bottomBarHome, bottomBarSlot, shortcutDestination,
+  topBarLink,
 } from '@/components/layout/nav/navShortcuts'
 
 /** One page a person can put on a bar. */
@@ -60,6 +61,6 @@ export function bottomBarChoiceGroups(): ShortcutChoiceGroup[] {
  */
 export function topBarChoiceGroups(): ShortcutChoiceGroup[] {
   const [first, ...rest] = menuChoiceGroups()
-  const home = { id: idByHref.get(bottomBarHome.href) ?? '', destination: bottomBarHome }
+  const home = { id: HOME_SHORTCUT_ID, destination: bottomBarHome }
   return offering([{ ...first, choices: [home, ...first.choices] }, ...rest], topBarLink)
 }
