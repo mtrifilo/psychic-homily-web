@@ -334,6 +334,43 @@ test.describe('Homepage (signed in)', () => {
     await expect(brand.locator('img')).toBeVisible()
   })
 
+  // The unit fake cannot compile GLSL. The WebGL2 canvas joins the mark only
+  // once every program has compiled and linked, and a failure is logged with
+  // console.error outside production, which the error fixture fails on.
+  test('draws the nameplate rig with WebGL2 where it can, with its pause button', async ({
+    authenticatedPage: page,
+  }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/')
+    // CI's Chromium has WebGL2 (the Atlas spec asserts it); a local headless
+    // shell may not, and then the rig must draw with Canvas 2D instead.
+    const hasWebGL2 = await page.evaluate(
+      () => !!document.createElement('canvas').getContext('webgl2')
+    )
+    testInfo.annotations.push({ type: 'renderer', description: hasWebGL2 ? 'webgl2' : 'canvas2d' })
+    const mark = page.getByRole('main').getByRole('img', { name: 'Psychic Homily' })
+    await expect(page.getByRole('button', { name: 'Pause animation', exact: true })).toBeVisible({
+      timeout: 15_000,
+    })
+    await expect(async () => {
+      const drawn = await mark.evaluate(el => {
+        const gl = el.querySelector<HTMLCanvasElement>('span[aria-hidden] > canvas')
+        const context = gl?.getContext('webgl2')
+        const flat = el.querySelector<HTMLCanvasElement>(':scope > canvas')
+        return {
+          webgl2: !!context && !context.isContextLost() && gl!.width > 0,
+          flatWidth: flat?.width ?? 0,
+        }
+      })
+      if (hasWebGL2) {
+        expect(drawn.webgl2, 'no live WebGL2 canvas in the nameplate').toBe(true)
+      } else {
+        expect(drawn.webgl2).toBe(false)
+        expect(drawn.flatWidth, 'the Canvas 2D fallback drew nothing').toBeGreaterThan(0)
+      }
+    }).toPass({ timeout: 15_000 })
+  })
+
   // AC3 (second half) and AC4: the save loop this ticket exists to close.
   // Saving from the nearby list must move the row into the module with no
   // reload, and unsaving from the module must send it back and reach /library.
