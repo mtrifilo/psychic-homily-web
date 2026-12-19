@@ -36,27 +36,25 @@ const HEADING_ID = 'home-nearby-venues-heading'
  * room, a card on tap or click, and from desktop width the five busiest rooms
  * beside it.
  *
- * The city starts as the home's city selection resolves it (see
- * initialVenueCity), and the section's own control changes it for this
+ * The city follows the home's city selection, held once its map is shown
+ * (see chooseVenueCity), and the section's own control changes it for this
  * section only. The heading claims "near you" only for a city the viewer
  * chose, follows or is in; a guessed city is named instead.
  *
  * Renders nothing when the area has no rooms, when nothing resolved a city,
  * or when a read fails before any rooms arrived; a failed refetch keeps what
- * is on screen (see nearbyVenuesRead). Once a city's map is shown, churn in
- * the home's city selection does not take it back to loading (see
- * chooseVenueCity). Without the canvas, every room the section read (the
- * whole metro) is reached through the list behind the button after the map;
- * "All venues in <City>" lists the named city's rooms only.
+ * is on screen (see nearbyVenuesRead). Without the canvas, every room the
+ * section read (the whole metro) is reached through the list behind the
+ * button after the map; "All venues in <City>" lists the named city's rooms
+ * only.
  */
 export function NearbyVenuesSection({ id }: { id: string }) {
   const selection = useHomeShowCitySelection({ resolveCityForCopy: true })
   const { cities, effectiveCities, isSettled } = selection
   const [pickedCity, setPickedCity] = useState<CityState | null>(null)
   // The last city whose map this section showed. State, not derived: the
-  // shared selection is not a latch (clearing favorites or a recovering
-  // profile read unsettles it), and holding the shown city across that churn
-  // is this section's rule alone, so the Shows section is unaffected.
+  // shared selection is not a latch, and holding the shown city is this
+  // section's rule alone, so the Shows section is unaffected.
   const [shown, setShown] = useState<ShownVenueCity | null>(null)
   // Memoized so the React Compiler can tell the choice is never mutated;
   // without it the compiler cannot preserve the memos below and skips the
@@ -101,8 +99,8 @@ export function NearbyVenuesSection({ id }: { id: string }) {
   // The city and its rooms, once both are known; null while loading.
   const ready = city && venues ? { city, venues } : null
   if (ready && placed.length === 0) return null
-  // Record the city now on screen, adjusting state during render rather than
-  // in an effect so the latch holds from the very next render.
+  // Record the city now on screen, during render, so the latch holds from the
+  // very next render.
   if (ready && (!shown || cityKey(shown.city) !== cityKey(ready.city) || shown.source !== source)) {
     setShown({ city: ready.city, source })
   }
