@@ -71,24 +71,32 @@ const MAX_REDIRECTS = 5
 /** Bodies larger than this are a compromised or wedged origin, not a sitemap. */
 const MAX_BODY_BYTES = 128 * 1024 * 1024
 
+/** Request header carrying `config.firewallKey`; a firewall Bypass rule matches it. */
+export const FIREWALL_KEY_HEADER = 'x-sitemap-monitor-key'
+
 /**
  * Headers for one request.
  *
- * The bypass token is attached ONLY when the request is going to the target
- * origin itself. It is a Vercel deployment-protection secret granting read
- * access to every SSO-gated preview, and the Fetch spec strips only
+ * Both secrets are attached ONLY when the request is going to the target
+ * origin itself. The bypass token is a Vercel deployment-protection secret
+ * granting read access to every SSO-gated preview; the firewall key lets its
+ * holder past the bot check. The Fetch spec strips only
  * `Authorization`/`Cookie`/`Proxy-Authorization` across a cross-origin
- * redirect — a custom header like this one would be re-sent to whatever host
- * the redirect names. Scoping it here rather than at the call site means no
- * future caller can leak it by forgetting.
+ * redirect, so a custom header like these would be re-sent to whatever host
+ * the redirect names. Scoping them here rather than at the call site means no
+ * future caller can leak them by forgetting.
  */
 function headersFor(url: string, config: MonitorConfig): Record<string, string> {
   // A plain UA: some edges serve bot-flavoured responses to the default fetch
   // agent, which would make the monitor measure something no crawler sees.
   const value: Record<string, string> = { 'user-agent': USER_AGENT }
-  const targetOrigin = new URL(config.target).origin
-  if (config.vercelBypassToken && new URL(url).origin === targetOrigin) {
+  if (!config.vercelBypassToken && !config.firewallKey) return value
+  if (new URL(url).origin !== new URL(config.target).origin) return value
+  if (config.vercelBypassToken) {
     value['x-vercel-protection-bypass'] = config.vercelBypassToken
+  }
+  if (config.firewallKey) {
+    value[FIREWALL_KEY_HEADER] = config.firewallKey
   }
   return value
 }

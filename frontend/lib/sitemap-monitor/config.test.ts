@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { resolveConfig } from './config'
+import { FIREWALL_KEY_ENV, resolveConfig } from './config'
 
 describe('resolveConfig', () => {
   it('defaults to production with conservative thresholds', () => {
@@ -71,7 +71,7 @@ describe('resolveConfig', () => {
     expect(() => resolveConfig({ SITEMAP_MONITOR_SAMPLE_SIZE: '0' })).toThrow(/between 1 and/)
   })
 
-  // The bypass token rides on these requests as a header.
+  // The bypass token and the firewall key ride on these requests as headers.
   it('requires https off localhost', () => {
     expect(() => resolveConfig({ SITEMAP_MONITOR_TARGET: 'http://psychichomily.com' })).toThrow(
       /must use https off localhost/
@@ -102,5 +102,36 @@ describe('resolveConfig', () => {
     expect(() => resolveConfig({ SITEMAP_MONITOR_TARGET: 'ftp://psychichomily.com' })).toThrow(
       /must be an http\(s\) URL/
     )
+  })
+
+  describe('firewall key', () => {
+    it('is empty, meaning not set, when unset or blank', () => {
+      expect(resolveConfig({}).firewallKey).toBe('')
+      expect(resolveConfig({ [FIREWALL_KEY_ENV]: '   ' }).firewallKey).toBe('')
+    })
+
+    it('is read from the environment and trimmed', () => {
+      expect(resolveConfig({ [FIREWALL_KEY_ENV]: '  test-key-not-a-secret\n' }).firewallKey).toBe(
+        'test-key-not-a-secret'
+      )
+    })
+
+    // fetch rejects these with an error that quotes the value, and that error
+    // would reach the Actions log and the Discord alert. Rejected here instead,
+    // with a message that names the setting and never the value.
+    it.each([
+      ['an inner space', 'test-key not-a-secret'],
+      ['an inner newline', 'test-key\nnot-a-secret'],
+      ['a non-ASCII character', 'test-key-not-a-secr\u00e9t'],
+    ])('rejects a key with %s without echoing it', (_label, raw) => {
+      let message = ''
+      try {
+        resolveConfig({ [FIREWALL_KEY_ENV]: raw })
+      } catch (error) {
+        message = (error as Error).message
+      }
+      expect(message).toMatch(new RegExp(`${FIREWALL_KEY_ENV} must be visible ASCII`))
+      expect(message).not.toContain('not-a-secr')
+    })
   })
 })

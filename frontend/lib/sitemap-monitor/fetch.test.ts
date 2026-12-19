@@ -9,8 +9,9 @@ import {
   shardIdsFor,
   SITEMAP_FAMILIES,
 } from '@/app/sitemap-shards'
-import { resolveConfig } from './config'
+import { FIREWALL_KEY_ENV, resolveConfig } from './config'
 import {
+  FIREWALL_KEY_HEADER,
   fetchExpectedCounts,
   rebaseOnTarget,
   sampleUrls,
@@ -602,5 +603,125 @@ describe('sampleUrls', () => {
     expect(result.ok).toBe(false)
     expect(result.error).toMatch(/off-target origin/)
     expect(spy).not.toHaveBeenCalled()
+  })
+})
+
+/**
+ * Which headers each request carries. The two secrets go to the target origin
+ * only, decided again on every redirect hop, so a hop to another host carries
+ * neither; and with neither secret set the request is exactly a plain fetch
+ * with the monitor's user agent.
+ */
+describe('request headers', () => {
+  const TARGET = 'https://psychichomily.com'
+  const KEY = 'test-key-not-a-secret'
+  const TOKEN = 'test-token-not-a-secret'
+  const PLAIN = { 'user-agent': 'psychic-homily-sitemap-monitor' }
+
+  function headersSent(spy: ReturnType<typeof vi.fn>): Array<[string, unknown]> {
+    return spy.mock.calls.map(([url, init]) => [
+      String(url),
+      (init as RequestInit | undefined)?.headers,
+    ])
+  }
+
+  it.each([
+    ['unset', {}],
+    ['blank', { [FIREWALL_KEY_ENV]: '  ' }],
+  ])('sends only the user agent when the key is %s and no token is set', async (_label, env) => {
+    const spy = vi.fn(async () => new Response('ok'))
+    vi.stubGlobal('fetch', spy)
+
+    await sampleUrls([`${TARGET}/shows/a`], testConfig(env))
+
+    expect(headersSent(spy)).toEqual([[`${TARGET}/shows/a`, PLAIN]])
+  })
+
+  it('sends the Vercel token alone on a stage-shaped config without the key', async () => {
+    const spy = vi.fn(async () => new Response('ok'))
+    vi.stubGlobal('fetch', spy)
+
+    await sampleUrls(
+      [`${STAGE}/shows/a`],
+      testConfig({ SITEMAP_MONITOR_TARGET: STAGE, VERCEL_PROTECTION_BYPASS: TOKEN })
+    )
+
+    expect(headersSent(spy)).toEqual([
+      [`${STAGE}/shows/a`, { ...PLAIN, 'x-vercel-protection-bypass': TOKEN }],
+    ])
+  })
+
+  it('sends the key to the target origin', async () => {
+    const spy = vi.fn(async () => new Response('ok'))
+    vi.stubGlobal('fetch', spy)
+
+    await sampleUrls([`${TARGET}/shows/a`], testConfig({ [FIREWALL_KEY_ENV]: KEY }))
+
+    expect(headersSent(spy)).toEqual([
+      [`${TARGET}/shows/a`, { ...PLAIN, [FIREWALL_KEY_HEADER]: KEY }],
+    ])
+  })
+
+  // Target, then a foreign host, then back to the target: the foreign hop
+  // carries neither secret and the hop back carries both again, which is what
+  // shows the decision is made per hop rather than once per URL.
+  it('drops both secrets on a hop to another origin and restores them on the way back', async () => {
+    const FOREIGN = 'https://elsewhere.test'
+    const hops: Record<string, () => Response> = {
+      [`${STAGE}/shows/a`]: () =>
+        new Response(null, { status: 302, headers: { location: `${FOREIGN}/shows/a` } }),
+      [`${FOREIGN}/shows/a`]: () =>
+        new Response(null, { status: 307, headers: { location: `${STAGE}/shows/b` } }),
+      [`${STAGE}/shows/b`]: () => new Response('ok'),
+    }
+    const spy = vi.fn(
+      async (url: string) => hops[url]?.() ?? new Response('missing', { status: 404 })
+    )
+    vi.stubGlobal('fetch', spy)
+
+    const [result] = await sampleUrls(
+      [`${STAGE}/shows/a`],
+      testConfig({
+        SITEMAP_MONITOR_TARGET: STAGE,
+        VERCEL_PROTECTION_BYPASS: TOKEN,
+        [FIREWALL_KEY_ENV]: KEY,
+      })
+    )
+
+    const both = { ...PLAIN, 'x-vercel-protection-bypass': TOKEN, [FIREWALL_KEY_HEADER]: KEY }
+    expect(result.status).toBe(200)
+    expect(headersSent(spy)).toEqual([
+      [`${STAGE}/shows/a`, both],
+      [`${FOREIGN}/shows/a`, PLAIN],
+      [`${STAGE}/shows/b`, both],
+    ])
+  })
+
+  // The sitemap documents are on the target; the count feed is on the API
+  // origin and never carries either secret.
+  it('sends the key with every sitemap document and never to the API', async () => {
+    const spy = vi.fn(async (url: string) => {
+      if (url.endsWith('/sitemap-index')) return xmlResponse(index(ALL_IDS))
+      if (url.startsWith(TARGET)) return xmlResponse(urlset([]))
+      return new Response(JSON.stringify(Object.fromEntries(SITEMAP_FAMILIES.map(f => [f, []]))))
+    })
+    vi.stubGlobal('fetch', spy)
+    const config = testConfig({ [FIREWALL_KEY_ENV]: KEY })
+
+    await walkSitemap(config)
+    await fetchExpectedCounts(config)
+
+    const sent = headersSent(spy)
+    const toTarget = sent.filter(([url]) => new URL(url).origin === TARGET)
+    const toApi = sent.filter(([url]) => new URL(url).origin === config.apiBase)
+    expect(toTarget).toHaveLength(ALL_IDS.length + 1)
+    expect(toApi.length).toBeGreaterThan(0)
+    expect(toTarget.length + toApi.length).toBe(sent.length)
+    for (const [, headers] of toTarget) {
+      expect(headers).toEqual({ ...PLAIN, [FIREWALL_KEY_HEADER]: KEY })
+    }
+    for (const [, headers] of toApi) {
+      expect(headers).toEqual(PLAIN)
+    }
   })
 })

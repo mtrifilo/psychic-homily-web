@@ -29,6 +29,8 @@ name: Sitemap Freshness
 #   Settings → Secrets and variables → Actions
 #     Secret   DISCORD_WEBHOOK_URL   → the alerts channel webhook, same channel
 #                                      the backend's DISCORD_WEBHOOK_URL posts to
+#     Secret   SITEMAP_MONITOR_FIREWALL_KEY (optional) → the value the firewall
+#                                      Bypass rule matches; see the check step
 #     Variables (all optional, override the code defaults):
 #       SITEMAP_MONITOR_TARGET, SITEMAP_MONITOR_API_BASE,
 #       SITEMAP_MONITOR_DRIFT_RATIO, SITEMAP_MONITOR_DRIFT_FLOOR,
@@ -172,4 +174,18 @@ jobs:
           # blast radius if anything else in the job is compromised.
           VERCEL_PROTECTION_BYPASS: >-
             ${{ inputs.environment == 'stage' && secrets.VERCEL_PROTECTION_BYPASS || '' }}
+          # The monitor's own key, sent only to the target origin as the
+          # x-sitemap-monitor-key header. A firewall Bypass rule matching it
+          # lets the monitor's requests through the bot check on this
+          # project's own site. It is not a Vercel credential and opens
+          # nothing beyond that rule, so, unlike Vercel's token above, the
+          # scheduled run may hold it.
+          #
+          # Held exactly when the target above resolves to production (the
+          # inverse of its `== 'stage'` test): the scheduled run, where
+          # `inputs` is empty and inputs.environment is null, and a manual
+          # production run get the secret; a stage run gets ''. An unset
+          # secret is also '', and then no header is sent.
+          SITEMAP_MONITOR_FIREWALL_KEY: >-
+            ${{ inputs.environment != 'stage' && secrets.SITEMAP_MONITOR_FIREWALL_KEY || '' }}
         run: bun run sitemap:check
