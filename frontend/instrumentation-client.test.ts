@@ -49,8 +49,8 @@ describe('instrumentation-client.ts', () => {
 
   // NODE_ENV is production in every Vercel build, so the label must come
   // from the NEXT_PUBLIC_ deployment variables, not from the build mode. The
-  // server-side names are set to a conflicting value to show the browser
-  // never reads them. The full mapping is covered in
+  // server-side names are set to values that map to `production`, a label
+  // no row expects, to show the browser never reads them. The full mapping is covered in
   // lib/sentry-environment.test.ts.
   it.each([
     ['preview', 'main', 'stage'],
@@ -61,7 +61,7 @@ describe('instrumentation-client.ts', () => {
       vi.stubEnv('NODE_ENV', 'production')
       vi.stubEnv('NEXT_PUBLIC_VERCEL_ENV', vercelEnv)
       vi.stubEnv('NEXT_PUBLIC_VERCEL_GIT_COMMIT_REF', gitBranch)
-      vi.stubEnv('VERCEL_ENV', 'development')
+      vi.stubEnv('VERCEL_ENV', 'production')
       vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'unrelated-branch')
 
       await loadInstrumentationClient()

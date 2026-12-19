@@ -46,6 +46,11 @@ export function serverSentryEnvironment(): SentryEnvironment {
  * bundle only where it is written as a literal `process.env.NAME` member
  * access, so these two reads must stay literal: a computed key or a
  * destructured `process.env` reads `undefined` in the browser.
+ *
+ * Vercel sets these two names in its builds only while the project's
+ * "Automatically expose System Environment Variables" setting is on; without
+ * them every browser event, the live site's included, is labelled
+ * `development`.
  */
 export function browserSentryEnvironment(): SentryEnvironment {
   return labelDeployment(
