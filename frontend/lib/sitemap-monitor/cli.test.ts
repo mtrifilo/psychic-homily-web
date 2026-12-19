@@ -307,14 +307,26 @@ describe('main', () => {
       expectNeverPrinted(spy, lines)
     })
 
-    it('on a check that could not run', async () => {
-      const spy = stubWorld({ apiDown: true })
+    // The crash comes from the target, so the failing requests carried the key
+    // and their error text is what reaches the crash alert.
+    it('on a check that could not run after sending it', async () => {
+      const spy = stubWorld()
+      const serve = spy.getMockImplementation()!
+      spy.mockImplementation(async (url: string, init?: RequestInit) =>
+        url === `${TARGET}/sitemap-index` ? new Response('down', { status: 503 }) : serve(url, init)
+      )
       const lines = captureConsole()
 
       const code = await main(env({ DISCORD_WEBHOOK_URL: WEBHOOK, [FIREWALL_KEY_ENV]: SENTINEL }), NOW)
 
       expect(code).toBe(2)
-      expect(webhookPosts(spy)).toHaveLength(1)
+      const entryCalls = spy.mock.calls.filter(([url]) => url === `${TARGET}/sitemap-index`)
+      expect(entryCalls.length).toBeGreaterThan(0)
+      for (const [, init] of entryCalls) {
+        expect((init as RequestInit).headers).toMatchObject({ [FIREWALL_KEY_HEADER]: SENTINEL })
+      }
+      expect(postedEmbed(spy).title).toBe('Sitemap freshness check could not run')
+      expect(postedEmbed(spy).description).toContain('503')
       expectNeverPrinted(spy, lines)
     })
 

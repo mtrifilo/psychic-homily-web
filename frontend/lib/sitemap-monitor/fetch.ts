@@ -38,8 +38,8 @@ export interface SitemapObservation {
    * Every `<loc>` seen, rebased onto the target origin and grouped by bucket.
    *
    * Rebased for the same reason the shard URLs are, plus a second one: these
-   * get fetched WITH the Vercel bypass header, so a `<loc>` naming a foreign
-   * host would send that secret to it. Storing them target-anchored makes the
+   * get fetched WITH the secret headers (`headersFor`), so a `<loc>` naming a
+   * foreign host would send those secrets to it. Storing them target-anchored makes the
    * off-origin case unrepresentable rather than merely unlikely.
    *
    * Grouped rather than flat so the reachability sample can be STRATIFIED. The
@@ -65,7 +65,10 @@ function emptyCounts(): Record<Family, number> {
   return Object.fromEntries(SITEMAP_FAMILIES.map(f => [f, 0])) as Record<Family, number>
 }
 
-/** How many hops to follow. A hop between the apex and `www` hosts is one. */
+/**
+ * How many hops to follow. A redirect between the apex and `www` hosts is one
+ * hop; the limit leaves headroom for more without letting a loop run long.
+ */
 const MAX_REDIRECTS = 5
 
 /** Bodies larger than this are a compromised or wedged origin, not a sitemap. */
@@ -268,7 +271,7 @@ export function rebaseOnTarget(loc: string, target: string): string {
   // pathname of `//evil.com/a.xml`, which URL resolution treats as
   // SCHEME-RELATIVE — `new URL('//evil.com/a', 'https://target')` yields
   // `https://evil.com/a`, walking the anchor straight off the target origin
-  // and taking the bypass header with it.
+  // and taking the secret headers with it.
   rebased.pathname = source.pathname
   rebased.search = source.search
 
@@ -660,7 +663,8 @@ async function fetchShardCount(
   config: MonitorConfig
 ): Promise<number> {
   const url = `${config.apiBase}/sitemap/entries?family=${encodeURIComponent(shardId)}`
-  // No bypass header: the API is a separate origin and never SSO-gated.
+  // Its own headers, not `headersFor`: the API is a separate origin, so it
+  // never receives either secret.
   const body: unknown = await withRetry(async () => {
     const response = await fetch(url, {
       headers: { 'user-agent': USER_AGENT },
@@ -709,7 +713,7 @@ async function fetchShardCount(
  * asserting on the first hop would fail such a sample.
  *
  * Every URL is re-anchored to the target origin before the request, so the
- * bypass header cannot be sent to a host named by the fetched document.
+ * secret headers cannot be sent to a host named by the fetched document.
  * `walkSitemap` already rebases; this is the enforcing boundary, and it fails
  * the sample rather than silently probing elsewhere. Even if the target itself
  * redirected off-origin, `headersFor` re-derives per hop, so the secret headers
