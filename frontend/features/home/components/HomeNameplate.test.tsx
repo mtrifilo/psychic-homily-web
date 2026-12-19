@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { act, render, screen } from '@testing-library/react'
+import { act, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient } from '@tanstack/react-query'
+import { renderWithProviders } from '@/test/utils'
 import { queryKeys } from '@/lib/queryClient'
 import { installMatchMedia } from '@/test/mocks/matchMedia'
 import { resolveNameplatePreferences } from '../nameplatePreferences'
@@ -54,11 +55,7 @@ function client(payload?: unknown) {
 }
 
 function renderNameplate(queryClient: QueryClient) {
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <HomeNameplate />
-    </QueryClientProvider>
-  )
+  return renderWithProviders(<HomeNameplate />, { queryClient })
 }
 
 const wordmark = () => screen.getByTestId('wordmark')
@@ -110,8 +107,8 @@ describe('HomeNameplate', () => {
     expect(wordmark()).toHaveAttribute('data-lines', '["PSYCHIC HOMILY"]')
     // 56px at a 640 viewport, 100px from 1429 (the board's 1440 included).
     expect(wordmark()).toHaveClass('h-[clamp(56px,7vw,100px)]', 'max-w-full')
-    // Bolts start at the top bar's bottom edge, the pt-8 above the box.
-    expect(wordmark().parentElement).toHaveClass('pt-8')
+    // Bolts start at the top bar's bottom edge: the gap above the box.
+    expect(wordmark().parentElement).toHaveStyle({ paddingTop: '32px' })
     expect(wordmark()).toHaveAttribute('data-tuning', JSON.stringify({ strikeOriginAbove: 32 }))
     expect(wordmark().parentElement).toContainElement(screen.getByTestId('dateline-long'))
     // The long line may wrap just above sm; its second row is reserved.

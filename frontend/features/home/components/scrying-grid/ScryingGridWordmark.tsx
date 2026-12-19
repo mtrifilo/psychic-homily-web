@@ -258,6 +258,10 @@ export function ScryingGridWordmark({
   const rigEngine =
     motion === 'rig' ? (engineLoaded ?? (labLoadEngine ? null : loadedRigEngine())) : null
   const wantsRigEngine = motion === 'rig' && rigEngine === null
+  // What the field effect runs as the rig: the engine once loaded and not
+  // held. Derived here so the effect re-runs once, when the rig can take
+  // over, not again for whichever of the two arrived first.
+  const activeRigEngine = rigHeld ? null : rigEngine
   // Requested once the mark has a box: a mark hidden at this breakpoint (the
   // nameplate on a phone) shows no rig, so it loads none.
   useEffect(() => {
@@ -336,9 +340,7 @@ export function ScryingGridWordmark({
     const reduced =
       reducedMotion || window.matchMedia(REDUCED_MOTION_QUERY).matches
     const settle = motion === 'settle'
-    // The rig's engine in `rig` mode once it has loaded and is not held; null
-    // otherwise.
-    const rig = rigHeld ? null : rigEngine
+    const rig = activeRigEngine
     // `rig` before its engine has loaded, or while held, draws `rest`'s
     // static frame through the shared path below. The effect runs again as
     // the rig once the engine arrives and the hold ends.
@@ -440,6 +442,7 @@ export function ScryingGridWordmark({
           resume: () => resume(),
           stopLoop: () => stopLoop(),
           requestResize: () => onResize(),
+          remeasure: () => rebuild(),
           onDrawn: () => recordRigShown('rig'),
         })
       : null
@@ -645,8 +648,9 @@ export function ScryingGridWordmark({
     const frame = (now: number) => {
       if (disposed || !running) return
       if (rigDriver) {
-        if (rigDriver.frame(now, pointer, radius)) raf = requestAnimationFrame(frame)
-        else stopLoop()
+        rigDriver.frame(now, pointer, radius)
+        // The driver may have stopped the loop (a paused field gone quiet).
+        if (running) raf = requestAnimationFrame(frame)
         return
       }
       if (settle) {
@@ -876,8 +880,7 @@ export function ScryingGridWordmark({
     motion,
     layout,
     fallbackIsFirstPaint,
-    rigEngine,
-    rigHeld,
+    activeRigEngine,
     preferredRenderer,
   ])
 

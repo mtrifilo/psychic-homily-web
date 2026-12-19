@@ -12,11 +12,11 @@ import { WORDMARK_ONE_LINE } from './scrying-grid/wordmarkPresets'
  *  convention's auto-dismiss window (SaveButton's). */
 const SAVE_ERROR_DISMISS_MS = 3000
 
-/** Bolts start at the top bar's bottom edge: the wordmark box sits this far
- *  below it in both nav layouts, because neither `main` nor the home column
- *  pads its top and HomeNameplate's `pt-8` is the whole gap. Change the two
- *  together. */
-const RIG_TUNING_ON_THE_PAGE = { strikeOriginAbove: 32 }
+/** The gap above the wordmark box, which is also where bolts start: the top
+ *  bar's bottom edge, in both nav layouts, because neither `main` nor the
+ *  home column pads its top. */
+const GAP_ABOVE_MARK_PX = 32
+const RIG_TUNING_ON_THE_PAGE = { strikeOriginAbove: GAP_ABOVE_MARK_PX }
 
 /**
  * The signed-in nameplate from `sm` up: the wordmark as the rig, the dateline
@@ -61,7 +61,8 @@ export function HomeNameplateRig({ dateline }: { dateline: ReactNode }) {
   }
 
   return (
-    <>
+    // display:none below sm, so a phone's mark has no box and loads no rig.
+    <div className="hidden sm:block" style={{ paddingTop: GAP_ABOVE_MARK_PX }}>
       <ScryingGridWordmark
         preset="nameplate"
         lines={WORDMARK_ONE_LINE}
@@ -84,6 +85,6 @@ export function HomeNameplateRig({ dateline }: { dateline: ReactNode }) {
           />
         ) : null}
       </div>
-    </>
+    </div>
   )
 }

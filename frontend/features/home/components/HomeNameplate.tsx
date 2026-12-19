@@ -30,17 +30,14 @@ export function HomeNameplate() {
   return (
     <div className="pb-5 sm:pb-8">
       <HomeDateline form="short" className="pt-3 max-[429px]:min-h-11 sm:hidden" />
-      {/* pt-8 is the rig's strike origin too (HomeNameplateRig). */}
-      <div className="hidden pt-8 sm:block">
-        <HomeNameplateRig
-          dateline={
-            <HomeDateline
-              form="long"
-              className="mt-3.5 text-center max-[669px]:min-h-9"
-            />
-          }
-        />
-      </div>
+      <HomeNameplateRig
+        dateline={
+          <HomeDateline
+            form="long"
+            className="mt-3.5 text-center max-[669px]:min-h-9"
+          />
+        }
+      />
     </div>
   )
 }

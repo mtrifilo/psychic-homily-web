@@ -21,6 +21,7 @@ import {
   startChase,
   stepRigField,
   type RigField,
+  type RigPointer as RigFieldPointer,
 } from './rigField'
 import { createCanvas2DRigRenderer } from './rigRender'
 import type { RigFrame, RigPalette, RigRenderer, RigRendererKind } from './rigRenderer'
@@ -49,11 +50,8 @@ const REST_FRAME_SLACK_MS = 2
  *  motion's), or the rig's own. */
 export type RigShown = 'nothing' | 'other-frame' | 'rig'
 
-export interface RigPointer {
-  x: number
-  y: number
-  active: boolean
-}
+/** The pointer as the wordmark tracks it; the driver adds the reach. */
+export type RigPointer = Omit<RigFieldPointer, 'reach'>
 
 /** What the wordmark gives a driver. Fixed for the driver's life unless a
  *  method says otherwise. */
@@ -85,6 +83,9 @@ export interface RigHost {
   stopLoop(): void
   /** Re-measures as a resize would, on the next animation frame. */
   requestResize(): void
+  /** Measures the box now and rebuilds through `RigDriver.rebuild` if it
+   *  has one; the wordmark owns what counts as a box. */
+  remeasure(): 'ready' | 'unchanged' | 'no-box' | 'empty'
   /** Called after every frame the rig draws. */
   onDrawn(): void
 }
@@ -123,9 +124,9 @@ export interface RigDriver extends RigControl {
   needsFrames(pointerActive: boolean): boolean
   /** The loop (re)started: its first frame advances nothing. */
   loopStarted(): void
-  /** One loop frame. False: the driver stopped the loop (a paused field gone
-   *  quiet, left on the resting frame). */
-  frame(now: number, pointer: RigPointer, reach: number): boolean
+  /** One loop frame. May stop the loop (a paused field gone quiet, left on
+   *  the resting frame). */
+  frame(now: number, pointer: RigPointer, reach: number): void
   /** A click or tap at `x` (device px from the box's left edge): a strike
    *  down there, paused or not, within the strike gap. */
   strikeAt(x: number): void
@@ -179,8 +180,9 @@ export function createRigDriver(host: RigHost): RigDriver {
   // has no loop and no listeners at all.
   const selfStill = () => reduced || paused
   // The breath is the one motion drawn from the tuning, so a paused field
-  // draws and steps with it at zero.
-  const activeTuning = () => (paused ? { ...tuning, breathAmplitude: 0 } : tuning)
+  // draws and steps with it at zero. Rebuilt only when the tuning changes.
+  let breathless: RigTuning = { ...tuning, breathAmplitude: 0 }
+  const activeTuning = () => (paused ? breathless : tuning)
 
   const prepare = () => {
     if (field) renderer.prepare({ field, dpr, baseDot, palette })
@@ -311,10 +313,16 @@ export function createRigDriver(host: RigHost): RigDriver {
       rect.left !== roomFor.left ||
       rect.right !== roomFor.right ||
       document.documentElement.clientWidth !== roomFor.viewportWidth
-    if (!stale || rect.width < 8 || rect.height < 8) return
-    if (rebuild(rect, Math.round(rect.width * dpr), Math.round(rect.height * dpr), false) === 'ready') {
-      dirty = true
-    }
+    if (stale && host.remeasure() === 'ready') dirty = true
+  }
+
+  // Every cell home and cold, the loop stopped, the resting frame drawn.
+  const settleAtRest = (atRest: RigField) => {
+    host.stopLoop()
+    restRigField(atRest)
+    draw(true)
+    // After the stop: a still rig's rise draws on frames of its own.
+    continueRise()
   }
 
   return {
@@ -346,7 +354,7 @@ export function createRigDriver(host: RigHost): RigDriver {
       lastFrameAt = null
     },
     frame(now, pointer, reach) {
-      if (!field) return true
+      if (!field) return
       // Recorded by the chase's first frame, as settle's intro is.
       if (chaseUnrecorded) {
         chaseUnrecorded = false
@@ -364,7 +372,7 @@ export function createRigDriver(host: RigHost): RigDriver {
         now - lastFrameAt <
           1000 / Math.max(MIN_REST_FRAME_RATE, tuning.restFrameRate) - REST_FRAME_SLACK_MS
       ) {
-        return true
+        return
       }
       // The first frame after a (re)start advances nothing, so a pause is
       // never billed to a strike or the chase.
@@ -378,18 +386,14 @@ export function createRigDriver(host: RigHost): RigDriver {
       // Paused, the loop runs only while the pointer or a strike moves
       // something; once the field is quiet it stops on the resting frame.
       if (paused && restQuiet && !pointer.active) {
-        host.stopLoop()
-        restRigField(field)
-        draw(true)
-        continueRise()
-        return false
+        settleAtRest(field)
+        return
       }
       // With the breath off, a quiet field would redraw the same frame.
       if (dirty || active.breathAmplitude !== 0 || !restQuiet || riseStart !== null) {
         dirty = false
         draw(false)
       }
-      return true
     },
     strikeAt(x) {
       if (!field || reduced) return
@@ -406,10 +410,7 @@ export function createRigDriver(host: RigHost): RigDriver {
       paused = nowPaused
       if (!field) return
       if (nowPaused) {
-        host.stopLoop()
-        restRigField(field)
-        draw(true)
-        continueRise()
+        settleAtRest(field)
       } else {
         scheduleNextStrike(field, tuning)
         host.resume()
@@ -422,6 +423,7 @@ export function createRigDriver(host: RigHost): RigDriver {
     retune(overrides) {
       const previous = tuning
       tuning = resolveRigTuning(overrides)
+      breathless = { ...tuning, breathAmplitude: 0 }
       dirty = true
       // The canvas's top room is sized from the strike origin.
       if (tuning.strikeOriginAbove !== previous.strikeOriginAbove) host.requestResize()
