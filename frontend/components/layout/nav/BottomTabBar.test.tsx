@@ -520,6 +520,18 @@ describe('BottomTabBar', () => {
       expect(within(browse).getByText('Catalog')).toBeInTheDocument()
     })
 
+    // With Browse off the bar this list is the only Browse list there is, so
+    // the way to the bar's editor is here too.
+    it('carries the row that opens the bottom bar editor', async () => {
+      const { user, sheet } = await openAccountWithoutBrowseTab()
+      await user.click(within(sheet).getByRole('button', { name: 'Browse' }))
+      const browse = await screen.findByRole('dialog', { name: 'Browse' })
+      expect(within(browse).getByRole('link', { name: 'Customize bottom bar' })).toHaveAttribute(
+        'href',
+        '/settings/appearance#bottom-bar'
+      )
+    })
+
     it('keeps the Account tab as the one that is open, and closes on a destination', async () => {
       const { user, sheet } = await openAccountWithoutBrowseTab()
       await user.click(within(sheet).getByRole('button', { name: 'Browse' }))
@@ -839,6 +851,63 @@ describe('BottomTabBar', () => {
       await user.click(screen.getByRole('button', { name: 'Browse' }))
       await user.click(await screen.findByRole('button', { name: 'Light mode' }))
       expect(mockSetTheme).toHaveBeenCalledWith('light')
+    })
+
+    // Product Designs XakQQ0nYGqnt77PrHKO9IE, board 2419:6993.
+    describe('the row that opens the bottom bar editor', () => {
+      it('ends a signed-in viewer\'s sheet, and closes the sheet when followed', async () => {
+        authedAs({ email: 'user@test.com', is_admin: false })
+        const user = userEvent.setup()
+        render(<BottomTabBar />)
+        await user.click(screen.getByRole('button', { name: 'Browse' }))
+        const sheet = await screen.findByRole('dialog', { name: 'Browse' })
+
+        const links = within(sheet).getAllByRole('link')
+        const row = links[links.length - 1]
+        expect(row).toHaveAccessibleName('Customize bottom bar')
+        expect(row).toHaveAttribute('href', '/settings/appearance#bottom-bar')
+        // Under the theme row: something the sheet does, after the places it lists.
+        expect(within(sheet).getByRole('button', { name: 'Light mode' }).nextElementSibling).toBe(row)
+        // Opened to go somewhere else far more often than here.
+        expect(row).toHaveAttribute('data-prefetch', 'false')
+
+        await user.click(row)
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      })
+
+      it('is not offered to a visitor, who has no tabs of their own to choose', async () => {
+        const user = userEvent.setup()
+        render(<BottomTabBar />)
+        await user.click(screen.getByRole('button', { name: 'Browse' }))
+        await screen.findByRole('button', { name: 'Light mode' })
+        expect(screen.queryByRole('link', { name: 'Customize bottom bar' })).not.toBeInTheDocument()
+      })
+
+      // The card the row leads to takes focus on arrival, and the sheet
+      // hands focus back to its tab a moment after it has left the page.
+      it('leaves focus with what took it while the sheet closed, and gives it back to the tab otherwise', async () => {
+        authedAs({ email: 'user@test.com', is_admin: false })
+        const user = userEvent.setup()
+        render(<BottomTabBar />)
+        const tab = screen.getByRole('button', { name: 'Browse' })
+        const destination = document.createElement('div')
+        destination.tabIndex = -1
+        document.body.append(destination)
+
+        await user.click(tab)
+        const sheet = await screen.findByRole('dialog', { name: 'Browse' })
+        fireEvent.click(within(sheet).getByRole('link', { name: 'Customize bottom bar' }))
+        destination.focus()
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+        await act(() => new Promise(resolve => setTimeout(resolve, 0)))
+        expect(destination).toHaveFocus()
+
+        await user.click(tab)
+        await screen.findByRole('dialog', { name: 'Browse' })
+        await user.keyboard('{Escape}')
+        await waitFor(() => expect(tab).toHaveFocus())
+        destination.remove()
+      })
     })
   })
 

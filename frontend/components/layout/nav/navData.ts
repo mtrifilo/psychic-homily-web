@@ -2,7 +2,7 @@ import {
   Mic2, MapPin, Disc3, Tag, Tent, LayoutList, TrendingUp, Tags, Globe, Trophy,
   MessageSquarePlus, Music, Send, ClipboardList, HeartHandshake, BookOpen, Headphones, Newspaper,
   Map as MapIcon, Home, Calendar, Radio, Orbit, Bell, Library, UserCircle, Settings,
-  Palette, Shield,
+  Palette, Shield, LayoutGrid,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -475,6 +475,13 @@ export interface BrowseSheet {
 const pagesWithoutMenuTable: ReadonlyArray<NavDestination> = [
   showsItem, radioItem, graphItem, atlasItem,
 ]
+
+// The bottom bar's Browse tab opens a sheet and is not a page, so no
+// destination table carries its name or icon. Browse is one thing under one
+// name and icon wherever it shows: its tab, its row in the Account sheet,
+// and the bottom bar's editor.
+export const BROWSE_LABEL = 'Browse'
+export const BrowseIcon: LucideIcon = LayoutGrid
 
 /** The heading of the group that lists pages a bar is not showing. */
 const DISCOVER_GROUP_LABEL = 'Discover'

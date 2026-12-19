@@ -1,12 +1,13 @@
 'use client'
 
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChromeLink } from '@/components/layout/nav/ChromeLink'
 import { usePathname } from 'next/navigation'
 import { cn } from '@/lib/utils'
 import { BrowseMenu } from './BrowseMenu'
 import { ContributeMenu } from './ContributeMenu'
 import { NAV_ITEM_TEXT_SIZE, activeNavHref, navItemClassName } from './navData'
+import { setTopBarLinksClipped } from './topBarFit'
 import { useNavShortcuts } from './useNavShortcuts'
 
 /**
@@ -87,6 +88,13 @@ export function PrimaryNav() {
   const pathname = usePathname()
   const { topBar } = useNavShortcuts()
   const { listRef, fitting } = useFirstLineCount(topBar)
+  // The top bar's editor says so while links are clipped. A bar that has left
+  // the page clips nothing.
+  const clipped = fitting < topBar.length
+  useEffect(() => {
+    setTopBarLinksClipped(clipped)
+    return () => setTopBarLinksClipped(false)
+  }, [clipped])
   // The links on the bar's one line. A link past `fitting` is clipped, so the
   // bar is not showing it: it is not the lit link, and the Browse menu lists
   // its page if no menu table does.

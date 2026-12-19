@@ -36,6 +36,13 @@ vi.mock('@/features/auth', () => ({
   }),
 }))
 
+// The bar editors read the profile. None has been read here, so they draw
+// the default bars and save nothing. A stub and not a query: a query leaves
+// its cache timer behind on unmount, which the timer test below counts.
+vi.mock('@/features/auth/hooks/useAuth', () => ({
+  useProfile: () => ({ data: undefined }),
+}))
+
 describe('AppearanceSettingsPage', () => {
   beforeEach(() => {
     mockRedirect.mockClear()
@@ -134,6 +141,36 @@ describe('AppearanceSettingsPage', () => {
     await waitFor(() =>
       expect(document.documentElement.getAttribute(NAV_MODE_ATTRIBUTE)).toBe('side')
     )
+  })
+
+  it('holds the editor of each bar, on either side of the navigation style', () => {
+    renderWithProviders(<AppearanceSettingsPage />)
+    const titles = screen
+      .getAllByText(/^(Bottom bar|Navigation style|Top bar)$/)
+      .map(title => title.textContent)
+    expect(titles).toEqual(['Bottom bar', 'Navigation style', 'Top bar'])
+  })
+
+  it('tells the top bar editor the side navigation is on only while the account and the switch both say so', async () => {
+    const line = 'Side navigation is on, so these links are hidden for now.'
+    const user = userEvent.setup()
+    const { rerender } = renderWithProviders(<AppearanceSettingsPage />)
+    expect(screen.queryByText(line)).not.toBeInTheDocument()
+
+    // Switched on and not yet the account's: the layout has not moved.
+    await user.click(screen.getByRole('switch'))
+    expect(screen.getByRole('switch')).toBeChecked()
+    expect(screen.queryByText(line)).not.toBeInTheDocument()
+
+    // The account has taken the choice.
+    mockAuthState = { ...mockAuthState, user: { nav_mode: 'side' } }
+    rerender(<AppearanceSettingsPage />)
+    expect(screen.getByText(line)).toBeInTheDocument()
+
+    // Switched off: the line goes with the switch, ahead of the save.
+    await user.click(screen.getByRole('switch'))
+    expect(screen.getByRole('switch')).not.toBeChecked()
+    expect(screen.queryByText(line)).not.toBeInTheDocument()
   })
 
   it('says where the side navigation shows', () => {

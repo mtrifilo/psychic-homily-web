@@ -6,11 +6,18 @@ import { useProfile } from '@/features/auth/hooks/useAuth'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import type { NavViewer } from './navData'
 import { resolveNavShortcuts } from './navShortcuts'
-import type { NavShortcuts } from './navShortcuts'
+import type { NavShortcuts, NavShortcutsDocument } from './navShortcuts'
 
 /** A viewer's bars, and which viewer the bars were resolved for. */
 export interface ViewerNavShortcuts extends NavShortcuts {
   viewer: NavViewer
+  /**
+   * The document the viewer's account stores: null when it stores none, and
+   * undefined until the profile of the viewer the context names has been
+   * read. A write replaces the whole document, so nothing may be saved while
+   * this is undefined: the lists the account holds are not known yet.
+   */
+  stored: NavShortcutsDocument | null | undefined
 }
 
 /**
@@ -43,11 +50,11 @@ export function useNavShortcuts(): ViewerNavShortcuts {
   // Bars are read only from the payload of the viewer the context names.
   // Preferences hang off `user.preferences`, not off the user.
   const stored = isSameUserId(profile?.user?.id, user?.id)
-    ? profile?.user?.preferences?.nav_shortcuts
+    ? (profile?.user?.preferences?.nav_shortcuts ?? null)
     : undefined
 
   return useMemo(
-    () => ({ viewer, ...resolveNavShortcuts(viewer, stored) }),
+    () => ({ viewer, stored, ...resolveNavShortcuts(viewer, stored) }),
     [viewer, stored]
   )
 }

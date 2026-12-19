@@ -31,6 +31,7 @@ const FRONTEND = path.resolve(__dirname, '..')
 
 const ALLOWED: Record<string, { tokens: string[]; reason: string }> = {
   'features/home/components/HomeSectionList.tsx': { tokens: ['hover:text-primary'], reason: 'icon-only reorder button hover' },
+  'features/settings/nav-shortcuts/barControls.tsx': { tokens: ['hover:text-primary'], reason: 'icon-only move and remove button hover' },
   'features/scenes/components/GlobeCanvas.tsx': { tokens: ['hover:text-primary'], reason: 'aria-hidden chevron glyph button hover' },
   'features/shows/components/DayGroupedShowRow.tsx': { tokens: ['hover:text-primary'], reason: 'icon-only details button hover' },
   'features/shows/components/ShowCard.tsx': { tokens: ['hover:text-primary', 'hover:text-primary'], reason: 'icon-only details button hover' },

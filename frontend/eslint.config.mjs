@@ -135,6 +135,7 @@ const eslintConfig = defineConfig([
       "features/labels/components/LabelDetail.tsx",
       "features/releases/components/ReleaseDetail.tsx",
       "features/scenes/components/SceneNotifyModeToggle.tsx",
+      "features/settings/nav-shortcuts/useWriteNavShortcuts.ts",
       "features/shows/components/ShowDetail.tsx",
       "features/shows/components/ShowSubmissionsConsole.tsx",
       "features/tags/admin/useAdminTags.ts",

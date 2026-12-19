@@ -11,10 +11,12 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ prefetch: () => {} }),
 }))
 
-// Anonymous viewer by default — BrowseMenu gates any authOnly/adminOnly
-// entries through visibleNavItems (none exist in browseGroups today).
+// Anonymous viewer by default. BrowseMenu gates any authOnly/adminOnly
+// entries through visibleNavItems (none exist in browseGroups today), and
+// its last row on there being an account.
+let mockUser: { email: string } | null = null
 vi.mock('@/lib/context/AuthContext', () => ({
-  useAuthContext: () => ({ isAuthenticated: false, user: null }),
+  useAuthContext: () => ({ isAuthenticated: mockUser !== null, user: mockUser }),
 }))
 
 // What the default top bar shows, read from the defaults themselves: all
@@ -34,6 +36,62 @@ describe('BrowseMenu', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockPathname = '/'
+    mockUser = null
+  })
+
+  // Product Designs XakQQ0nYGqnt77PrHKO9IE, board 2421:7718.
+  describe('the row that opens the top bar editor', () => {
+    it('ends a signed-in viewer\'s menu, under the columns', async () => {
+      mockUser = { email: 'viewer@example.test' }
+      const user = userEvent.setup()
+      render(<BrowseMenu shownBarHrefs={DEFAULT_BAR} />)
+      await user.click(browseTrigger())
+      await screen.findByRole('menuitem', { name: 'Artists' })
+
+      const rows = screen.getAllByRole('menuitem')
+      const last = rows[rows.length - 1]
+      expect(last).toHaveAccessibleName('Customize top bar')
+      expect(last).toHaveAttribute('href', '/settings/appearance#top-bar')
+      // Not a page of any column: the columns are what they were.
+      expect(last.closest('[role="group"]')).toBeNull()
+      expect(screen.getAllByRole('group').map(group => group.firstElementChild?.textContent)).toEqual([
+        'Catalog', 'Curation', 'Scenes',
+      ])
+    })
+
+    it('is not offered to a visitor, who has no links of their own to choose', async () => {
+      const user = userEvent.setup()
+      render(<BrowseMenu shownBarHrefs={DEFAULT_BAR} />)
+      await user.click(browseTrigger())
+      await screen.findByRole('menuitem', { name: 'Artists' })
+
+      expect(screen.queryByRole('menuitem', { name: 'Customize top bar' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('separator')).not.toBeInTheDocument()
+    })
+
+    // The card the row leads to takes focus on arrival, and the menu hands
+    // focus back to its trigger a moment after it has left the page.
+    it('leaves focus with what took it while the menu closed, and gives it back to the trigger otherwise', async () => {
+      mockUser = { email: 'viewer@example.test' }
+      const user = userEvent.setup()
+      render(<BrowseMenu shownBarHrefs={DEFAULT_BAR} />)
+      const destination = document.createElement('div')
+      destination.tabIndex = -1
+      document.body.append(destination)
+
+      await user.click(browseTrigger())
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Customize top bar' }))
+      destination.focus()
+      await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument())
+      await act(() => new Promise(resolve => setTimeout(resolve, 0)))
+      expect(destination).toHaveFocus()
+
+      await user.click(browseTrigger())
+      await screen.findByRole('menuitem', { name: 'Artists' })
+      await user.keyboard('{Escape}')
+      await waitFor(() => expect(browseTrigger()).toHaveFocus())
+      destination.remove()
+    })
   })
 
   it('opens on click and renders the three scent-rich column headers', async () => {
@@ -173,6 +231,38 @@ describe('BrowseMenu', () => {
     triggerEl.focus()
     await user.keyboard('{Enter}')
     expect(await screen.findByRole('menuitem', { name: 'Artists' })).toBeInTheDocument()
+  })
+
+  // The menu is not modal, so a click elsewhere closes it and leaves focus
+  // where the click put it. The menu remembers such a close only until its
+  // content has left the page, so the next close from the keyboard still
+  // gives focus back to the trigger.
+  it('gives focus back to the trigger on Escape after an earlier close by a click elsewhere', async () => {
+    const user = userEvent.setup()
+    render(
+      <>
+        <BrowseMenu shownBarHrefs={DEFAULT_BAR} />
+        <input aria-label="Search" />
+      </>
+    )
+    const search = screen.getByRole('textbox', { name: 'Search' })
+
+    await user.click(browseTrigger())
+    await screen.findByRole('menuitem', { name: 'Artists' })
+    await user.click(search)
+    await waitFor(() => expect(menuOpen()).toBe(false))
+    // The hand-back runs a task after the menu has left the page.
+    await act(() => new Promise(resolve => setTimeout(resolve, 0)))
+    expect(search).toHaveFocus()
+
+    browseTrigger().focus()
+    await user.keyboard('{Enter}')
+    await screen.findByRole('menuitem', { name: 'Artists' })
+    // Focus has to be in the menu for its return to mean anything.
+    await waitFor(() => expect(browseTrigger()).not.toHaveFocus())
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(menuOpen()).toBe(false))
+    await waitFor(() => expect(browseTrigger()).toHaveFocus())
   })
 
   it('Escape closes the menu and returns focus to the trigger', async () => {

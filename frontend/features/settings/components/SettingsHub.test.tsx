@@ -69,7 +69,7 @@ describe('SettingsHub', () => {
     const account = within(rail).getByRole('link', { name: /^Account/ })
     expect(account).toHaveTextContent('Account6(6 settings)')
     const appearance = within(rail).getByRole('link', { name: /^Appearance/ })
-    expect(appearance).toHaveTextContent('Appearance1(1 setting)')
+    expect(appearance).toHaveTextContent('Appearance3(3 settings)')
   })
 
   it('lists the reply permission row, and counts it, while a comment feature is on', () => {

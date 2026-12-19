@@ -5,8 +5,8 @@ import {
 } from './navData'
 import {
   BOTTOM_BAR_SLOT_COUNT, BROWSE_SHORTCUT_ID, SHORTCUT_PAGE_IDS, TOP_BAR_MAX_LINKS,
-  bottomBarHome, bottomBarHrefs, bottomBarSlot, isDefaultTopBar, resolveNavShortcuts,
-  shortcutDestination, topBarLink,
+  barEditorAnchor, barEditorHref, bottomBarHome, bottomBarHrefs, bottomBarSlot, canEditNavShortcuts,
+  isDefaultTopBar, navShortcutsWithBar, resolveNavShortcuts, shortcutDestination, storedBarIds, topBarLink,
 } from './navShortcuts'
 import type { NavShortcuts, NavShortcutsDocument } from './navShortcuts'
 
@@ -312,5 +312,124 @@ describe('resolveNavShortcuts for a signed-in viewer', () => {
     const top_bar = ['tags', 'charts', 'labels', 'venues', 'blog', 'dj_sets']
     expect(top_bar).toHaveLength(TOP_BAR_MAX_LINKS)
     expect(signedIn({ version: 1, top_bar }).topBar).toHaveLength(TOP_BAR_MAX_LINKS)
+  })
+})
+
+describe('storedBarIds', () => {
+  const stored = { version: 1, bottom_bar: ['atlas', 'radio', 'browse'], top_bar: ['tags', 'home'] }
+
+  it('is the list the account stores for that bar, in stored order', () => {
+    expect(storedBarIds(stored, 'bottom_bar')).toEqual(['atlas', 'radio', 'browse'])
+    expect(storedBarIds(stored, 'top_bar')).toEqual(['tags', 'home'])
+  })
+
+  it('is undefined for a bar the account stores no list for', () => {
+    expect(storedBarIds(null, 'top_bar')).toBeUndefined()
+    expect(storedBarIds(undefined, 'top_bar')).toBeUndefined()
+    expect(storedBarIds({ version: 1, bottom_bar: stored.bottom_bar }, 'top_bar')).toBeUndefined()
+    expect(storedBarIds({ version: 1, top_bar: null }, 'top_bar')).toBeUndefined()
+  })
+
+  it('reads an empty top list as a list: a choice of no links', () => {
+    expect(storedBarIds({ version: 1, top_bar: [] }, 'top_bar')).toEqual([])
+  })
+
+  it('is the stored list even when this build cannot show it', () => {
+    expect(storedBarIds({ version: 1, top_bar: ['a_page_from_later'] }, 'top_bar')).toEqual([
+      'a_page_from_later',
+    ])
+  })
+
+  it('is undefined for a document of another version, and for a list that repeats an id', () => {
+    expect(storedBarIds({ ...stored, version: 2 }, 'top_bar')).toBeUndefined()
+    expect(storedBarIds({ version: 1, top_bar: ['tags', 'tags'] }, 'top_bar')).toBeUndefined()
+    expect(storedBarIds('not a document' as unknown as NavShortcutsDocument, 'top_bar')).toBeUndefined()
+  })
+})
+
+describe('canEditNavShortcuts', () => {
+  it('is false until the stored document has been read', () => {
+    expect(canEditNavShortcuts(undefined)).toBe(false)
+  })
+
+  it('is true for an account that stores nothing, or a document of the version this build reads', () => {
+    expect(canEditNavShortcuts(null)).toBe(true)
+    expect(canEditNavShortcuts({ version: 1 })).toBe(true)
+    expect(canEditNavShortcuts({ version: 1, top_bar: ['home', 'a_page_from_later'] })).toBe(true)
+  })
+
+  it('is false for a document of another version, which a write would replace whole', () => {
+    expect(canEditNavShortcuts({ version: 2, top_bar: ['home'] })).toBe(false)
+  })
+})
+
+describe('navShortcutsWithBar', () => {
+  it('stores the bar and carries the other bar over as stored', () => {
+    const stored = { version: 1, bottom_bar: ['atlas', 'radio', 'browse'], top_bar: ['tags'] }
+    expect(navShortcutsWithBar(stored, 'top_bar', ['home', 'graph'])).toEqual({
+      version: 1,
+      bottom_bar: ['atlas', 'radio', 'browse'],
+      top_bar: ['home', 'graph'],
+    })
+    expect(navShortcutsWithBar(stored, 'bottom_bar', ['shows', 'library', 'atlas'])).toEqual({
+      version: 1,
+      bottom_bar: ['shows', 'library', 'atlas'],
+      top_bar: ['tags'],
+    })
+  })
+
+  it('names only the bar it was given when the account stored nothing', () => {
+    expect(navShortcutsWithBar(null, 'top_bar', ['home'])).toEqual({ version: 1, top_bar: ['home'] })
+    expect(navShortcutsWithBar(undefined, 'bottom_bar', ['shows', 'library', 'atlas'])).toEqual({
+      version: 1,
+      bottom_bar: ['shows', 'library', 'atlas'],
+    })
+  })
+
+  // The default is not copied into the document: a later change of the
+  // defaults has to reach a person who reset their bar.
+  it('drops a bar taken back to its default, and keeps the other', () => {
+    const stored = { version: 1, bottom_bar: ['atlas', 'radio', 'browse'], top_bar: ['tags'] }
+    expect(navShortcutsWithBar(stored, 'bottom_bar', null)).toEqual({ version: 1, top_bar: ['tags'] })
+    expect(navShortcutsWithBar(stored, 'top_bar', null)).toEqual({
+      version: 1,
+      bottom_bar: ['atlas', 'radio', 'browse'],
+    })
+  })
+
+  it('is null, the stored document deleted, when no list is left', () => {
+    expect(navShortcutsWithBar({ version: 1, top_bar: ['tags'] }, 'top_bar', null)).toBeNull()
+    expect(navShortcutsWithBar(null, 'bottom_bar', null)).toBeNull()
+  })
+
+  it('stores an empty top list as a list, not as the default', () => {
+    expect(navShortcutsWithBar(null, 'top_bar', [])).toEqual({ version: 1, top_bar: [] })
+  })
+
+  // A write replaces the whole document, so a page a newer build stored on
+  // the other bar must survive a save from this one.
+  it('carries over a list of the other bar that this build cannot show', () => {
+    const stored = { version: 1, bottom_bar: ['atlas', 'a_page_from_later', 'browse'] }
+    expect(navShortcutsWithBar(stored, 'top_bar', ['home'])).toEqual({
+      version: 1,
+      bottom_bar: ['atlas', 'a_page_from_later', 'browse'],
+      top_bar: ['home'],
+    })
+  })
+
+  it('hands back lists of its own, not the ones it was given', () => {
+    const stored = { version: 1, bottom_bar: ['atlas', 'radio', 'browse'] }
+    const ids = ['home']
+    const next = navShortcutsWithBar(stored, 'top_bar', ids)
+    expect(next?.top_bar).not.toBe(ids)
+    expect(next?.bottom_bar).not.toBe(stored.bottom_bar)
+  })
+})
+
+describe('the way to a bar editor', () => {
+  it('is the Appearance settings page, at the fragment the editor card carries as its id', () => {
+    expect(barEditorHref('bottom_bar')).toBe(`/settings/appearance#${barEditorAnchor('bottom_bar')}`)
+    expect(barEditorHref('top_bar')).toBe(`/settings/appearance#${barEditorAnchor('top_bar')}`)
+    expect(barEditorAnchor('bottom_bar')).not.toBe(barEditorAnchor('top_bar'))
   })
 })

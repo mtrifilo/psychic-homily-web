@@ -103,6 +103,9 @@ export const API_ENDPOINTS = {
     // The signed-in home nameplate's motion and pause-button switches. PATCH
     // takes either or both fields.
     NAMEPLATE_PREFERENCES: `${API_BASE_URL}/auth/preferences/nameplate`,
+    // The viewer's bottom bar tabs and top bar links. PUT takes the whole
+    // document; DELETE restores both bars' defaults.
+    NAV_SHORTCUTS: `${API_BASE_URL}/auth/preferences/nav-shortcuts`,
     // One-way stamp: the viewer dismissed the one-time first-save hint.
     FIRST_SAVE_HINT: `${API_BASE_URL}/auth/preferences/first-save-hint`,
     SHOW_REMINDERS: `${API_BASE_URL}/auth/preferences/show-reminders`,
