@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  NAV_VIEWERS, accountNavItems, browseGroups, browseMenuDiscoverItems, composeBrowseSheet,
+  NAV_VIEWERS, accountNavItems, browseGroups, composeBrowseMenu, composeBrowseSheet,
   contributeItems, editorialItems, navDestination, visibleNavItems,
 } from './navData'
 import {
@@ -100,10 +100,9 @@ describe('what a bar can hold', () => {
       [
         navDestination('/'),
         ...accountNavItems(null),
-        ...browseGroups.flatMap(g => g.items),
+        ...composeBrowseMenu(new Set()).groups.flatMap(g => g.items),
         ...contributeItems,
         ...editorialItems,
-        ...browseMenuDiscoverItems(new Set()),
       ].map(item => item.href)
     )
     for (const id of SHORTCUT_PAGE_IDS) {

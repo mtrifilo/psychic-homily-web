@@ -86,14 +86,15 @@ const ACTIVE_WIDTH_RESERVE =
 export function PrimaryNav() {
   const pathname = usePathname()
   const { topBar } = useNavShortcuts()
-  const activeHref = activeNavHref(pathname, topBar.map(link => link.destination.href))
   const { listRef, fitting } = useFirstLineCount(topBar)
   // The links on the bar's one line. A link past `fitting` is clipped, so the
-  // bar is not showing it.
+  // bar is not showing it: it is not the lit link, and the Browse menu lists
+  // its page if no menu table does.
   const shownHrefs = useMemo(
     () => new Set(topBar.slice(0, fitting).map(link => link.destination.href)),
     [topBar, fitting]
   )
+  const activeHref = activeNavHref(pathname, shownHrefs)
 
   return (
     <nav aria-label="Primary" className="hidden min-w-0 items-center gap-[22px] xl:nav-top:flex">
@@ -135,7 +136,7 @@ export function PrimaryNav() {
           })}
         </div>
       )}
-      <BrowseMenu barShows={shownHrefs} />
+      <BrowseMenu shownBarHrefs={shownHrefs} />
       <ContributeMenu />
     </nav>
   )

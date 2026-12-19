@@ -305,15 +305,12 @@ test.describe('bars from saved nav shortcuts', () => {
     expect(columns[0].rows).toEqual(['Radio', 'Graph'])
 
     // A Discover row is a link like any other row, and on its page the menu
-    // that lists it is the one lit: no link on the bar leads there.
+    // that lists it is the one lit.
     await page.getByRole('menuitem', { name: 'Radio' }).click()
     await expect(page).toHaveURL(/\/radio$/, { timeout: CLIENT_NAVIGATION_TIMEOUT_MS })
-    const nav = primaryNav(page)
-    await expect(nav.getByRole('button', { name: 'Browse the catalog' })).toHaveCSS(
-      'font-weight',
-      '600'
-    )
-    await expect(nav.locator('a[aria-current="page"]')).toHaveCount(0)
+    await expect(
+      primaryNav(page).getByRole('button', { name: 'Browse the catalog' })
+    ).toHaveCSS('font-weight', '600')
   })
 
   test('the Browse menu has no Discover column for the default links', async ({
@@ -563,11 +560,22 @@ test.describe('bars from saved nav shortcuts', () => {
     })
     expect(columns[0].rows).toEqual(['Radio', 'Graph', 'Atlas'])
 
-    // With room for every link the two come back to the bar and leave the
-    // column, which keeps the page the list never had.
+    // On the page of a dropped link the bar has no link to light: Browse,
+    // which lists the page while its link is dropped, is the one lit.
     await page.keyboard.press('Escape')
+    await page.goto('/radio')
+    const nav = primaryNav(page)
+    const browse = nav.getByRole('button', { name: 'Browse the catalog' })
+    await expect(browse).toHaveCSS('font-weight', '600', { timeout: 15_000 })
+    await expect(nav.locator('a[aria-current="page"]')).toHaveCount(0)
+
+    // With room for every link the two come back to the bar and leave the
+    // column, which keeps the page the list never had. The Radio link is lit
+    // again and Browse is not.
     await page.setViewportSize({ width: 1920, height: 800 })
-    await expect(primaryNav(page).locator('a[inert]')).toHaveCount(0)
+    await expect(nav.locator('a[inert]')).toHaveCount(0)
+    await expect(nav.getByRole('link', { name: 'Radio' })).toHaveAttribute('aria-current', 'page')
+    await expect(browse).toHaveCSS('font-weight', '500')
     expect((await openBrowseMenu(page))[0]).toEqual({ heading: 'Discover', rows: ['Atlas'] })
   })
 })

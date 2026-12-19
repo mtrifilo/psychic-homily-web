@@ -297,15 +297,61 @@ describe('PrimaryNav', () => {
         }
       })
 
-      it('lights Browse, and no link, on a page that is only in its Discover column', () => {
+      it('lights Browse on a page that is only in its Discover column', () => {
         mockAuth.mockReturnValue(signedIn)
         setStoredNavShortcuts({ version: 1, top_bar: ['home', 'atlas'] })
         mockPathname = '/shows'
         render(<PrimaryNav />)
-        expect(barLinks().filter(a => a.hasAttribute('aria-current'))).toEqual([])
         expect(screen.getByRole('button', { name: 'Browse the catalog' }).className).toContain(
           'font-semibold'
         )
+      })
+
+      // A clipped link is not on the bar: it is not the lit link, and Browse,
+      // which lists its page while it is clipped, is.
+      it('lights Browse, and no link, on the page of a link that wrapped off the bar', () => {
+        mockAuth.mockReturnValue(signedIn)
+        setStoredNavShortcuts({
+          version: 1,
+          top_bar: ['shows', 'radio', 'show_submissions', 'graph', 'atlas'],
+        })
+        mockPathname = '/graph'
+        const wrapped = new Set(['Graph', 'Atlas'])
+        const offsetTop = vi
+          .spyOn(HTMLElement.prototype, 'offsetTop', 'get')
+          .mockImplementation(function (this: HTMLElement) {
+            return wrapped.has(this.textContent ?? '') ? 40 : 0
+          })
+        try {
+          render(<PrimaryNav />)
+          expect(barLinks().filter(a => a.hasAttribute('aria-current'))).toEqual([])
+          expect(screen.getByRole('button', { name: 'Browse the catalog' }).className).toContain(
+            'font-semibold'
+          )
+        } finally {
+          offsetTop.mockRestore()
+        }
+      })
+
+      // The lit link is the nearest one the bar is showing: with Submit a
+      // Show clipped, its page lights Shows, the page above it.
+      it('lights the nearest link that is showing when a nearer one wrapped off the bar', () => {
+        mockAuth.mockReturnValue(signedIn)
+        setStoredNavShortcuts({ version: 1, top_bar: ['shows', 'radio', 'submit_show'] })
+        mockPathname = '/shows/submit'
+        const offsetTop = vi
+          .spyOn(HTMLElement.prototype, 'offsetTop', 'get')
+          .mockImplementation(function (this: HTMLElement) {
+            return this.textContent === 'Submit a Show' ? 40 : 0
+          })
+        try {
+          render(<PrimaryNav />)
+          expect(
+            barLinks().filter(a => a.getAttribute('aria-current') === 'page').map(a => a.textContent)
+          ).toEqual(['Shows'])
+        } finally {
+          offsetTop.mockRestore()
+        }
       })
     })
 
