@@ -319,13 +319,25 @@ const entityTypeLabels: Record<EntitySearchResult['entityType'], string> = {
   tag: 'Tags',
 }
 
-// Editorial group headings (Figma 539:5): sentence-case 12px bold
-// labels that mirror ContributeMenu's group labels. Applied per-group so
-// tailwind-merge resolves it against CommandGroup's default heading styles on
-// the same element (deterministic; padding + muted color come from those
-// defaults). The shared CommandGroup primitive stays untouched for CityFilters.
-const groupClassName =
-  '[&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-bold'
+// Group headings (Figma 2487:1257): sentence-case 12px bold labels in the
+// foreground colour, so they do not share a colour with the row details.
+// Applied per-group so tailwind-merge resolves it against CommandGroup's
+// default heading styles on the same element (deterministic; padding comes
+// from those defaults). The shared CommandGroup primitive stays untouched for
+// CityFilters.
+const groupHeadingClassName =
+  '[&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-bold [&_[cmdk-group-heading]]:text-foreground'
+
+// A rule above every group that has a visible group before it (the
+// `after-visible-group` variant, app/globals.css). 8px of space on each side
+// of the rule: above it, the previous group's bottom padding (CommandGroup's
+// `p-1`) plus `mt-1`; below it, `pt-2` in place of `p-1`'s top padding. The
+// rule carries the grouping, so it is `separator` (3:1 against the panel in
+// both themes), not the fainter `border`.
+const groupRuleClassName =
+  'after-visible-group:mt-1 after-visible-group:border-t after-visible-group:border-separator after-visible-group:pt-2'
+
+const groupClassName = `${groupHeadingClassName} ${groupRuleClassName}`
 
 export function CommandPalette() {
   const router = useRouter()
