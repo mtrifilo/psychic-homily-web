@@ -1158,7 +1158,7 @@ describe('CommandPalette: every group shares the group styling', () => {
     expect(classLists.size).toBe(1)
     const [classList] = classLists
     expect(classList).toContain('[&_[cmdk-group-heading]]:text-foreground')
-    expect(classList).toContain('border-separator')
+    expect(classList).toContain('after-visible-group:border-separator')
   }
 
   // An admin on an artist page sees every group the palette can render.
@@ -1178,7 +1178,7 @@ describe('CommandPalette: every group shares the group styling', () => {
   })
 
   it('styles Recent, Explore, Pages and Admin alike before a search', () => {
-    localStorage.setItem('command-palette-recent', JSON.stringify(['Sunn O)))']))
+    localStorage.setItem('command-palette-recent-v2', JSON.stringify([{ label: 'Shows' }]))
     renderWithProviders(<CommandPalette />)
 
     openPalette()

@@ -5,8 +5,8 @@ import { SEEDED_DETAIL_PATHS, warmRoutes } from '../helpers/navigation'
 /**
  * The search palette draws a rule above every group that has a visible group
  * before it. Which group is first on screen depends on cmdk hiding the groups
- * a search empties, so the rule is placed by a CSS sibling selector, and only
- * a browser can say where it lands.
+ * a search empties, so the rule is placed by a CSS variant that reads cmdk's
+ * `hidden` attribute, and only a browser can say where it lands.
  */
 
 /** The colour a design token resolves to, in the browser's own notation. */
@@ -30,9 +30,22 @@ function groupHeaded(palette: Locator, heading: string): Locator {
   })
 }
 
-function ruleWidth(group: Locator): Promise<string> {
-  return group.evaluate(el => getComputedStyle(el).borderTopWidth)
+/** What a group's top edge is drawn with: the rule and the space around it. */
+function topEdge(group: Locator) {
+  return group.evaluate(el => {
+    const style = getComputedStyle(el)
+    return {
+      rule: style.borderTopWidth,
+      spaceAbove: style.marginTop,
+      spaceBelow: style.paddingTop,
+    }
+  })
 }
+
+const NO_RULE = { rule: '0px', spaceAbove: '0px', spaceBelow: '4px' }
+// 8px on each side of the rule: 4px of margin under the previous group's 4px
+// of bottom padding, then 8px of padding before the heading.
+const RULE = { rule: '1px', spaceAbove: '4px', spaceBelow: '8px' }
 
 test.describe('Search palette groups', () => {
   test.beforeAll(async ({ browser }, testInfo) => {
@@ -59,8 +72,9 @@ test.describe('Search palette groups', () => {
     await expect(explore).toBeVisible()
     await expect(pages).toBeVisible()
 
-    expect(await ruleWidth(explore)).toBe('0px')
-    expect(await ruleWidth(pages)).toBe('1px')
+    expect(await topEdge(explore)).toEqual(NO_RULE)
+    expect(await topEdge(pages)).toEqual(RULE)
+    expect(await explore.evaluate(el => getComputedStyle(el).paddingBottom)).toBe('4px')
     expect(await pages.evaluate(el => getComputedStyle(el).borderTopColor)).toBe(
       await tokenColour(page, '--separator')
     )
@@ -70,11 +84,24 @@ test.describe('Search palette groups', () => {
         .evaluate(el => getComputedStyle(el).color)
     ).toBe(await tokenColour(page, '--foreground'))
 
-    // A search that matches a page and nothing on the Explore row: cmdk hides
-    // the Explore group, and Pages, now first on screen, has no rule.
-    await palette.getByPlaceholder('Search entities or go to page...').fill('leaderboard')
+    // "ca" matches the seeded artist and a page, and nothing on the Explore
+    // row: the hidden Explore group sits between two visible groups, and the
+    // rule above Pages looks past it.
+    const search = palette.getByPlaceholder('Search entities or go to page...')
+    const artists = groupHeaded(palette, 'Artists')
+    await search.fill('ca')
+    await expect(artists).toBeVisible()
     await expect(explore).toBeHidden()
     await expect(pages).toBeVisible()
-    await expect.poll(() => ruleWidth(pages)).toBe('0px')
+    await expect.poll(() => topEdge(artists)).toEqual(NO_RULE)
+    await expect.poll(() => topEdge(pages)).toEqual(RULE)
+
+    // "leaderboard" matches a page and nothing else: Pages is the only group
+    // on screen, so it is the first, and has no rule.
+    await search.fill('leaderboard')
+    await expect(artists).toBeHidden()
+    await expect(explore).toBeHidden()
+    await expect(pages).toBeVisible()
+    await expect.poll(() => topEdge(pages)).toEqual(NO_RULE)
   })
 })
