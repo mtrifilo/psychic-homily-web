@@ -15,6 +15,7 @@ import {
   nearbyVenuesMapSummary,
   nearbyVenuesRead,
   nearbyVenuesSubline,
+  shownVenueCity,
   nextShowLine,
   openingBounds,
   placeRooms,
@@ -97,9 +98,9 @@ describe('chooseVenueCity', () => {
       { city: TUCSON, source: 'geo', pending: false },
     ],
     [
-      'shown, then settled on no city: keeps the shown city',
+      'shown, then settled on no city: no city, as on a first load',
       { pickedCity: null, effectiveCities: [], source: 'none', isSettled: true, shown: shownPhoenix },
-      { city: PHOENIX, source: 'favorites', pending: false },
+      { city: null, source: 'none', pending: false },
     ],
     [
       'a pick here wins over an unsettled selection and a shown city',
@@ -108,6 +109,24 @@ describe('chooseVenueCity', () => {
     ],
   ])('%s', (_name, input, expected) => {
     expect(chooseVenueCity(input)).toEqual(expected)
+  })
+})
+
+describe('shownVenueCity', () => {
+  const shownPhoenix = { city: PHOENIX, source: 'favorites' } as const
+  it.each([
+    ['nothing on screen, nothing held', null, null, null],
+    ['a map arrives', null, shownPhoenix, shownPhoenix],
+    ['the map leaves (another city loading, or nothing)', shownPhoenix, null, null],
+    ['another city’s map', shownPhoenix, { city: { city: 'Tucson', state: 'AZ' }, source: 'geo' }, { city: { city: 'Tucson', state: 'AZ' }, source: 'geo' }],
+    ['the same city, named by another source', shownPhoenix, { city: PHOENIX, source: 'geo' }, { city: PHOENIX, source: 'geo' }],
+  ] as const)('%s', (_name, current, onScreen, expected) => {
+    expect(shownVenueCity(current, onScreen)).toEqual(expected)
+  })
+
+  it('returns the held value itself when nothing changed, so the caller sets no state', () => {
+    // A distinct object for the same city: equal by key, not by identity.
+    expect(shownVenueCity(shownPhoenix, { city: { ...PHOENIX }, source: 'favorites' })).toBe(shownPhoenix)
   })
 })
 

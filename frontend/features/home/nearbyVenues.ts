@@ -9,7 +9,7 @@
  */
 
 import type { CityState } from '@/components/filters/CityFilters'
-import { buildCitiesParam, cityLabel } from '@/components/filters/cityParams'
+import { buildCitiesParam, cityKey, cityLabel } from '@/components/filters/cityParams'
 import {
   CITY_VENUE_FETCH_LIMIT,
   formatNextShowDate,
@@ -50,11 +50,11 @@ export const NEARBY_VENUES_LIST_ROWS = 5
 // ── City ──────────────────────────────────────────────────────────────────
 
 /**
- * The city the section opens on: the first of the cities the home's city
- * selection resolves for this section (the viewer's favourites in stored
- * order, else their location, else the liveliest city; never the Shows
- * section's pick, which is that section's own state). One city, because a
- * map of rooms is one metro. Null when nothing resolved.
+ * The city the home's city selection names for this section now: the first
+ * of the cities it resolves (the viewer's favourites in stored order, else
+ * their location, else the liveliest city; never the Shows section's pick,
+ * which is that section's own state). One city, because a map of rooms is
+ * one metro. Null when nothing resolved.
  */
 export function initialVenueCity(
   effectiveCities: readonly CityState[],
@@ -85,9 +85,10 @@ export interface VenueCityChoice {
  *
  * A load goes loading to map, or loading to nothing, never through a second
  * loading state: until the selection settles the section reads no city, and
- * once it has shown a city's map it keeps that city, and the source that
- * named it, while the selection is unsettled or names no city. Only a settled
- * selection naming a different city, or the viewer's own pick, moves it on.
+ * while a city's map is on screen (`shown`, see shownVenueCity) an unsettled
+ * selection keeps that city and the source that named it, so the heading
+ * holds too. A settled selection moves it on, and the viewer's own pick
+ * always wins.
  */
 export function chooseVenueCity({
   pickedCity,
@@ -103,9 +104,28 @@ export function chooseVenueCity({
   shown: ShownVenueCity | null
 }): VenueCityChoice {
   if (pickedCity) return { city: pickedCity, source, pending: false }
-  const selected = initialVenueCity(effectiveCities)
-  if (shown && (!isSettled || selected === null)) return { ...shown, pending: false }
-  return { city: selected, source, pending: !isSettled }
+  if (shown && !isSettled) return { ...shown, pending: false }
+  return { city: initialVenueCity(effectiveCities), source, pending: !isSettled }
+}
+
+/**
+ * What the section holds as `shown` after a render: the city whose map is on
+ * screen, with the source that named it, or null when no map is (loading
+ * another city, or nothing). Returns `current` itself when that already
+ * matches, so the caller sets state only on a real change. Tracking exactly
+ * what is on screen keeps the latch from bringing back a city the section has
+ * already left.
+ */
+export function shownVenueCity(
+  current: ShownVenueCity | null,
+  onScreen: ShownVenueCity | null,
+): ShownVenueCity | null {
+  if (onScreen === null) return null
+  const unchanged =
+    current !== null &&
+    cityKey(current.city) === cityKey(onScreen.city) &&
+    current.source === onScreen.source
+  return unchanged ? current : onScreen
 }
 
 /** What the section has of its city's rooms. */

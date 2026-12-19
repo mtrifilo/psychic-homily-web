@@ -22,6 +22,7 @@ import {
   nearbyVenuesSubline,
   openingBounds,
   placeRooms,
+  shownVenueCity,
   venueMarks,
   venuesDirectoryHref,
 } from '../../nearbyVenues'
@@ -94,16 +95,17 @@ export function NearbyVenuesSection({ id }: { id: string }) {
   )
   const [hoveredMarkId, setHoveredMarkId] = useState<number | null>(null)
 
-  if (read.state === 'failed') return null
-  if (!city && !cityPending) return null
   // The city and its rooms, once both are known; null while loading.
   const ready = city && venues ? { city, venues } : null
-  if (ready && placed.length === 0) return null
-  // Record the city now on screen, during render, so the latch holds from the
-  // very next render.
-  if (ready && (!shown || cityKey(shown.city) !== cityKey(ready.city) || shown.source !== source)) {
-    setShown({ city: ready.city, source })
-  }
+  const mapShown = ready !== null && placed.length > 0
+  // Record what is on screen during render, before any early return, so the
+  // latch holds from the very next render and lets go of a city it has left.
+  const nextShown = shownVenueCity(shown, mapShown ? { city: ready.city, source } : null)
+  if (nextShown !== shown) setShown(nextShown)
+
+  if (read.state === 'failed') return null
+  if (!city && !cityPending) return null
+  if (ready && !mapShown) return null
 
   const pickedHere = pickedCity !== null
   // The city the section names: the one whose rooms are on screen, or the
