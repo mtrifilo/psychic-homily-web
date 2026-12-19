@@ -116,6 +116,21 @@ describe('NotificationInboxPage', () => {
       ).toBeInTheDocument()
     })
 
+    it('drops comment replies and mentions while no comment feature is on', () => {
+      vi.stubEnv('NEXT_PUBLIC_DISCUSSIONS_ENABLED', '')
+      vi.stubEnv('NEXT_PUBLIC_FIELD_NOTES_ENABLED', '')
+      try {
+        render(<NotificationInboxPage />)
+        expect(
+          screen.getByText(
+            /^Shows from artists and scenes you follow, and matches from your custom alerts\.$/
+          )
+        ).toBeInTheDocument()
+      } finally {
+        vi.unstubAllEnvs()
+      }
+    })
+
     it('no longer lists custom alerts as the only source of show matches', () => {
       render(<NotificationInboxPage />)
 

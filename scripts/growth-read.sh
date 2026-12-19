@@ -681,13 +681,57 @@ def parse_time(value):
 
 def clean(text):
     """Third-party text as one line of a code span: no control or invisible characters."""
-    return re.sub(r"[\x00-\x1f\x7f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]", " ", text)
+    return re.sub(r"[\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f"
+                  r"\ud800-\udfff\ufeff\ufff9-\ufffb\U000e0000-\U000e007f]", " ", text)
 
 
 def cell_code(text):
     # Inside a table a pipe ends the cell even within a code span, unless
-    # escaped; GFM removes the escape when it renders the span.
-    return code(clean(text)).replace("|", "\\|")
+    # escaped; GFM removes the escape when it renders the span. A backslash
+    # already before the pipe would pair with the escape's backslash in some
+    # renderers and leave the pipe live, so a space parts them.
+    return re.sub(r"\\(?=\|)", r"\\ ", code(clean(text))).replace("|", "\\|")
+
+
+# Every feed string in the updates table is cut, so the doc's size stays in
+# step with the feed's even though an entry's name repeats on each of its rows.
+# An update's text is the point of the table, so its cut sits above every text
+# the feed has carried (547 characters at the longest when this was set); the
+# name and the status are labels and get the shorter cut.
+UPDATE_TEXT_LIMIT = 600
+UPDATE_LABEL_LIMIT = 200
+
+
+def cut_cell(text, limit=UPDATE_LABEL_LIMIT):
+    if len(text) <= limit:
+        return cell_code(text)
+    return (cell_code(text[:limit])
+            + f" (cut; {len(text)} characters in all; the full text is on the Search Status Dashboard)")
+
+
+def stamp(moment):
+    return f"{moment:%Y-%m-%d %H:%M}"
+
+
+def status_cell(status):
+    # Status is not part of the shape the section requires, so a status of an
+    # unknown type is reported as such rather than as one Google did not give.
+    if status is None or status == "":
+        return "none given"
+    return cut_cell(status) if isinstance(status, str) else "status of an unknown type"
+
+
+def update_history(item):
+    """An entry's updates, oldest first, as (when, status as given, text)."""
+    updates = item.get("updates", [])
+    if not isinstance(updates, list) or not all(
+            isinstance(u, dict) and isinstance(u.get("when"), str) and isinstance(u.get("text"), str)
+            for u in updates):
+        raise ValueError("an entry's updates are not a list of objects with string when and text")
+    # The feed lists updates newest first; reversing before the stable sort
+    # keeps two updates with the same time oldest first too.
+    history = ((parse_time(u["when"]), u.get("status"), u["text"]) for u in reversed(updates))
+    return sorted(history, key=lambda u: u[0])
 
 
 incidents = None
@@ -704,7 +748,8 @@ if feed_state == "ok":
                 raise ValueError("an entry lacks external_desc, begin or end")
             begin = parse_time(item["begin"])
             end = parse_time(item["end"]) if item.get("end") else None
-            incidents.append((begin, end, item["external_desc"]))
+            incidents.append({"begin": begin, "end": end, "name": item["external_desc"],
+                              "history": update_history(item)})
     # Anything the feed's content can raise (bad JSON, bad dates, dates out of
     # range, deep nesting) makes it unreadable, never a failed run.
     except Exception as exc:
@@ -716,16 +761,32 @@ if incidents is None:
 else:
     start = datetime.datetime.fromisoformat(since + "T00:00:00+00:00")
     stop = datetime.datetime.fromisoformat(until + "T00:00:00+00:00") + datetime.timedelta(days=1)
-    overlapping = sorted((i for i in incidents if i[0] < stop and (i[1] is None or i[1] >= start)), key=lambda i: i[0])
+    overlapping = sorted((i for i in incidents if i["begin"] < stop and (i["end"] is None or i["end"] >= start)),
+                         key=lambda i: i["begin"])
     emit(f"From `{feed_url}`, read {today}; times are UTC.")
     emit("")
     if not overlapping:
         emit(f"The feed was read and none of its {len(incidents)} incidents overlaps this window.")
     else:
-        emit("| Incident | Begin | End |")
+        emit("An entry's first update can be a preannouncement, and Google can post an update days after the date it "
+             "reports, so an entry's stated start need not be its release: once Google has posted them, the release and completion "
+             "dates are in its updates, quoted from the feed and listed oldest first in the second table, as a date an "
+             "update's text names or, where a release update's text names none, as that update's posting time; an entry "
+             "whose updates hold only a preannouncement has posted no release yet.")
+        emit("")
+        emit("| Incident | Stated start | Stated end |")
         emit("| --- | --- | --- |")
-        for begin, end, name in overlapping:
-            emit(f"| {cell_code(name)} | {begin:%Y-%m-%d %H:%M} | {end.strftime('%Y-%m-%d %H:%M') if end else 'not ended'} |")
+        for i in overlapping:
+            emit(f"| {cell_code(i['name'])} | {stamp(i['begin'])} | {stamp(i['end']) if i['end'] else 'no end recorded'} |")
+        emit("")
+        emit("| Incident | Update posted | Status | Text |")
+        emit("| --- | --- | --- | --- |")
+        for i in overlapping:
+            name = cut_cell(i["name"])
+            if not i["history"]:
+                emit(f"| {name} |  |  | no updates are listed |")
+            for when, status, text in i["history"]:
+                emit(f"| {name} | {stamp(when)} | {status_cell(status)} | {cut_cell(text, UPDATE_TEXT_LIMIT)} |")
 emit("")
 
 # --- Production promotes -----------------------------------------------------

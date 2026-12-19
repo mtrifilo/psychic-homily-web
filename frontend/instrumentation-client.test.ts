@@ -34,6 +34,7 @@ describe('instrumentation-client.ts', () => {
   it('initializes Sentry once with the DSN and environment from env vars', async () => {
     vi.stubEnv('NEXT_PUBLIC_SENTRY_DSN', 'https://example@o0.ingest.sentry.io/0')
     vi.stubEnv('NODE_ENV', 'production')
+    vi.stubEnv('NEXT_PUBLIC_VERCEL_ENV', 'production')
 
     await loadInstrumentationClient()
 
@@ -45,6 +46,30 @@ describe('instrumentation-client.ts', () => {
       debug: false,
     })
   })
+
+  // NODE_ENV is production in every Vercel build, so the label must come
+  // from the NEXT_PUBLIC_ deployment variables, not from the build mode. The
+  // server-side names are set to values that map to `production`, a label
+  // no row expects, to show the browser never reads them. The full mapping
+  // is covered in lib/sentry-environment.test.ts.
+  it.each([
+    ['preview', 'main', 'stage'],
+    [undefined, undefined, 'development'],
+  ] as const)(
+    'labels NEXT_PUBLIC_VERCEL_ENV=%s on branch %s as %s',
+    async (vercelEnv, gitBranch, expected) => {
+      vi.stubEnv('NODE_ENV', 'production')
+      vi.stubEnv('NEXT_PUBLIC_VERCEL_ENV', vercelEnv)
+      vi.stubEnv('NEXT_PUBLIC_VERCEL_GIT_COMMIT_REF', gitBranch)
+      vi.stubEnv('VERCEL_ENV', 'production')
+      vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'unrelated-branch')
+
+      await loadInstrumentationClient()
+
+      const config = vi.mocked(Sentry.init).mock.calls[0][0]
+      expect(config.environment).toBe(expected)
+    }
+  )
 
   it('does NOT eagerly include replay in the init integrations (lazy-attached)', async () => {
     vi.stubEnv('NODE_ENV', 'production')

@@ -80,6 +80,32 @@ describe('FeaturedArchivePage', () => {
     expect(screen.queryByText('Previously featured')).not.toBeInTheDocument()
   })
 
+  it('leaves out every discuss → while discussions are switched off', () => {
+    vi.stubEnv('NEXT_PUBLIC_DISCUSSIONS_ENABLED', '')
+    try {
+      mockHistory.mockReturnValue(
+        success([
+          run(),
+          run({
+            run_id: 2,
+            collection_id: 11,
+            title: 'Winter Basement Tapes',
+            slug: 'winter-basement-tapes',
+            featured_at: '2026-04-12T00:00:00Z',
+            unfeatured_at: '2026-05-30T00:00:00Z',
+          }),
+        ])
+      )
+
+      render(<FeaturedArchivePage />)
+
+      expect(screen.getByText('Winter Basement Tapes')).toBeInTheDocument()
+      expect(screen.queryByRole('link', { name: 'discuss →' })).toBeNull()
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('renders closed runs as a newest-first ledger with a run count', () => {
     mockHistory.mockReturnValue(
       success([

@@ -986,6 +986,29 @@ describe('PublicProfile', () => {
     ).toBeTruthy()
   })
 
+  // ProfileFieldNotes owns the field-notes query, so not mounting it is what
+  // keeps the profile from asking for them.
+  it('leaves out the field notes section while field notes are switched off', () => {
+    vi.stubEnv('NEXT_PUBLIC_FIELD_NOTES_ENABLED', '')
+    try {
+      mockUsePublicProfile.mockReturnValue({
+        data: makeProfile({ bio: 'Desert-scene lifer.' }),
+        isLoading: false,
+        error: null,
+      })
+      mockUseUserPublicCollections.mockReturnValue({
+        data: { collections: [], total: 2 },
+      })
+
+      renderWithProviders(<PublicProfile username="alice" />)
+
+      expect(screen.getByTestId('profile-collections')).toBeInTheDocument()
+      expect(screen.queryByTestId('profile-field-notes')).toBeNull()
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('shows the Get started checklist to the owner of an empty profile', () => {
     mockUser = { username: 'alice' }
     mockUsePublicProfile.mockReturnValue({

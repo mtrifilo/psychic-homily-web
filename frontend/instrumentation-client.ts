@@ -1,5 +1,6 @@
 import * as Sentry from '@sentry/nextjs'
 import { toTelemetryPath } from './lib/rate-limit-telemetry'
+import { browserSentryEnvironment } from './lib/sentry-environment'
 
 const isProduction = process.env.NODE_ENV === 'production'
 
@@ -34,8 +35,8 @@ function scrubBreadcrumbUrls(
 Sentry.init({
   dsn: process.env.NEXT_PUBLIC_SENTRY_DSN,
 
-  // Environment for filtering in Sentry dashboard
-  environment: process.env.NODE_ENV,
+  // Names the deployment: production, stage, preview or development
+  environment: browserSentryEnvironment(),
 
   beforeBreadcrumb: scrubBreadcrumbUrls,
 

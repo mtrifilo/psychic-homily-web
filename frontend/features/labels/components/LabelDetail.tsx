@@ -22,6 +22,7 @@ import {
 } from '@/components/shared'
 import { EntityCollections } from '@/features/collections'
 import { CommentThread } from '@/features/comments'
+import { discussionsEnabled } from '@/lib/featureSwitches'
 import { EntityTagList, AddTagDialog } from '@/features/tags'
 import { NotifyMeButton } from '@/features/notifications'
 import { useIsAuthenticated } from '@/features/auth'
@@ -363,7 +364,7 @@ export function LabelDetail({ idOrSlug }: LabelDetailProps) {
         gutter + max-width so they align with the rest of the page (PSY-1026). */}
     <EntityDetailContainer>
       <RevisionHistory entityType="label" entityId={label.id} />
-      <CommentThread entityType="label" entityId={label.id} />
+      {discussionsEnabled() && <CommentThread entityType="label" entityId={label.id} />}
     </EntityDetailContainer>
 
     {/* Edit Drawer (all authenticated users) */}

@@ -322,6 +322,19 @@ describe('LabelDetail', () => {
       expect(screen.getByTestId('revision-history')).toBeInTheDocument()
     })
 
+    // CommentThread owns the comment query, so not mounting it is what keeps
+    // the page from asking for comments.
+    it('mounts no comment thread while discussions are switched off', () => {
+      vi.stubEnv('NEXT_PUBLIC_DISCUSSIONS_ENABLED', '')
+      try {
+        renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
+        expect(screen.getByTestId('revision-history')).toBeInTheDocument()
+        expect(screen.queryByTestId('comment-thread')).toBeNull()
+      } finally {
+        vi.unstubAllEnvs()
+      }
+    })
+
     it('renders the About section when a description is present', () => {
       mockUseLabel.mockReturnValue({
         data: makeLabel({ description: 'A storied Seattle label.' }),

@@ -1,11 +1,12 @@
 import * as Sentry from '@sentry/nextjs'
 import { scrubSecretHeaders } from './lib/sentry-scrub'
+import { serverSentryEnvironment } from './lib/sentry-environment'
 
 Sentry.init({
   dsn: process.env.NEXT_PUBLIC_SENTRY_DSN,
 
-  // Environment for filtering in Sentry dashboard
-  environment: process.env.NODE_ENV,
+  // Names the deployment: production, stage, preview or development
+  environment: serverSentryEnvironment(),
 
   // Adjust tracing sample rate for production
   // Disable tracing in development to reduce noise

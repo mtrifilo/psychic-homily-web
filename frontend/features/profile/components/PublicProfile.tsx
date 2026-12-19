@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Lock, Pencil } from 'lucide-react'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import { useAutoDismissBanner } from '@/lib/hooks/common'
+import { fieldNotesEnabled } from '@/lib/featureSwitches'
 import { SectionHeader } from '@/components/shared/SectionHeader'
 import { UserTierBadge } from './UserTierBadge'
 import { GetStartedChecklist } from './GetStartedChecklist'
@@ -366,7 +367,7 @@ export function PublicProfile({ username }: PublicProfileProps) {
 
               <ProfileCollections username={username} isOwner={isOwner} />
 
-              <ProfileFieldNotes username={username} />
+              {fieldNotesEnabled() && <ProfileFieldNotes username={username} />}
 
               {/* Recent activity (contribution timeline) was removed per the
                   2026-06-10 source-of-truth decision — it appears on no

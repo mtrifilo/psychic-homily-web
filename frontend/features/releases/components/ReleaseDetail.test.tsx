@@ -403,6 +403,17 @@ describe('ReleaseDetail', () => {
       expect(screen.getByText('Comments for release 1')).toBeInTheDocument()
     })
 
+    it('mounts no comment thread while discussions are switched off', () => {
+      vi.stubEnv('NEXT_PUBLIC_DISCUSSIONS_ENABLED', '')
+      try {
+        render(<ReleaseDetail idOrSlug="in-rainbows" />)
+        expect(screen.getByText('Radio plays: release/in-rainbows')).toBeInTheDocument()
+        expect(screen.queryByText('Comments for release 1')).toBeNull()
+      } finally {
+        vi.unstubAllEnvs()
+      }
+    })
+
     it('does not render edit affordances for anonymous users', () => {
       render(<ReleaseDetail idOrSlug="in-rainbows" />)
       expect(screen.queryByText('Edit')).not.toBeInTheDocument()
