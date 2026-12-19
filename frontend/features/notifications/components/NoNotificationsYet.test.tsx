@@ -23,6 +23,21 @@ describe('NoNotificationsYet', () => {
       expect(screen.getByText('Find something to follow:')).toBeInTheDocument()
     })
 
+    it('names only show alerts while no comment feature is on', () => {
+      vi.stubEnv('NEXT_PUBLIC_DISCUSSIONS_ENABLED', '')
+      vi.stubEnv('NEXT_PUBLIC_FIELD_NOTES_ENABLED', '')
+      try {
+        render(<NoNotificationsYet variant="page" />)
+        expect(
+          screen.getByText(
+            'New shows from the artists, venues and scenes you follow land here.'
+          )
+        ).toBeInTheDocument()
+      } finally {
+        vi.unstubAllEnvs()
+      }
+    })
+
     it.each(DESTINATIONS)('links [%s] to %s', (label, href) => {
       render(<NoNotificationsYet variant="page" />)
 

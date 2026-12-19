@@ -1,6 +1,6 @@
 import { Metadata } from 'next'
 import Link from 'next/link'
-import { TIERS } from '@/lib/tiers'
+import { TIERS, tierPermissions } from '@/lib/tiers'
 
 export const metadata: Metadata = {
   title: 'Contributor Tiers | Psychic Homily',
@@ -38,7 +38,7 @@ export default function TiersHelpPage() {
                 What you can do
               </h3>
               <ul className="list-disc pl-5 space-y-1 mb-4 text-sm">
-                {tier.permissions.map(perm => (
+                {tierPermissions(tier).map(perm => (
                   <li key={perm}>{perm}</li>
                 ))}
               </ul>

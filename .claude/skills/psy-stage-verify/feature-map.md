@@ -40,6 +40,33 @@ Each step is written the way the driver reports it. `{seed.<key>}` is a value fr
 
 Notes: A signed-in non-admin sees Access Denied for a moment and is sent home; a visitor is sent to sign in.
 
+## comments
+
+### Field notes and discussions stay hidden while their switches are off
+
+`comments.hidden-features` · roles: visitor, user · seed: none · widths: 1440, 390
+
+**How to reach it**
+
+1. `goto /shows/2026-11-01-squirrel-flower-at-valley-bar`
+
+**What is checked** (every role, theme and width)
+
+- `expect visible role=heading name~/Squirrel Flower/ nth=0`
+- `expect visible testId="show-provenance-footer"`
+- `expect absent testId="field-notes-section"`
+- `expect absent testId="comment-thread"`
+- `screenshot show`
+- `goto /venues/valley-bar-phoenix-az`
+- `expect visible role=heading name="Valley Bar"`
+- `expect absent testId="comment-thread"`
+- `expect visible text="Past shows"`
+- `screenshot venue`
+
+**Covers** `frontend/lib/featureSwitches.ts`, `frontend/features/comments/**`, `frontend/features/shows/components/ShowDetail.tsx`, `backend/internal/api/routes/feature_gates.go`, `backend/internal/api/routes/comments.go`
+
+Notes: Stage runs with NEXT_PUBLIC_DISCUSSIONS_ENABLED and NEXT_PUBLIC_FIELD_NOTES_ENABLED unset (and the backend's DISCUSSIONS_ENABLED and FIELD_NOTES_ENABLED), so both features are off: no field notes and no Discussion on a past show, which is where a field note could be written, and no Discussion on a venue. If the owner turns a switch on for stage, this entry fails by design: change or retire it then. The show is a catalogue show at Valley Bar (past, so field notes would be open on it). A local stack turns both switches on unless stack-up.sh runs with --hidden-features-off.
+
 ## home
 
 ### Venues near you, on the signed-in home

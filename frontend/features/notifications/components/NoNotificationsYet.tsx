@@ -13,6 +13,7 @@
  */
 
 import { BracketLink } from '@/components/shared/BracketLink'
+import { anyCommentsEnabled } from '@/lib/featureSwitches'
 
 /** Directories whose entity pages carry a Follow control. */
 const FOLLOW_DESTINATIONS = [
@@ -68,8 +69,8 @@ export function NoNotificationsYet({
         Nothing has arrived yet.
       </p>
       <p className="text-sm text-muted-foreground">
-        New shows from the artists, venues and scenes you follow land here,
-        along with replies to your comments and mentions.
+        New shows from the artists, venues and scenes you follow land here
+        {anyCommentsEnabled() ? ', along with replies to your comments and mentions.' : '.'}
       </p>
       <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1.5">
         <span className="text-[13px] leading-[18px] text-muted-foreground">

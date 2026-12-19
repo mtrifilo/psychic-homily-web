@@ -64,6 +64,11 @@ export default defineConfig({
     // effect when Playwright is the one starting the dev server.
     env: {
       NEXT_PUBLIC_OAUTH_BACKEND_URL: BACKEND_BASE_URL,
+      // The hidden-feature switches are ON here (production and stage leave
+      // them unset, so off) so the comment and field-note specs keep running.
+      // The backend half is in e2e/global-setup.ts.
+      NEXT_PUBLIC_DISCUSSIONS_ENABLED: 'true',
+      NEXT_PUBLIC_FIELD_NOTES_ENABLED: 'true',
     },
   },
 })

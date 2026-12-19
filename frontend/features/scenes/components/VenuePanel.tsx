@@ -21,6 +21,7 @@ import { FollowButton } from '@/components/shared/FollowButton'
 import { UserAttribution } from '@/components/shared/UserAttribution'
 import { useVenueFieldNotes } from '@/features/comments/hooks'
 import { pickFieldNoteForTeaser } from '@/features/comments/teaser'
+import { fieldNotesEnabled } from '@/lib/featureSwitches'
 import { dedupVenueShows } from '@/features/shows/utils'
 import { formatVenueConfirmError, useVenueConfirm } from '@/features/venues/hooks/useVenueConfirm'
 import { useVenueShows } from '@/features/venues/hooks/useVenues'
@@ -373,7 +374,7 @@ export function VenuePanel({
         </>
       )}
 
-      <FieldNotesTeaser venue={venue} />
+      {fieldNotesEnabled() && <FieldNotesTeaser venue={venue} />}
     </>
   )
   const isSheet = presentation === 'sheet'

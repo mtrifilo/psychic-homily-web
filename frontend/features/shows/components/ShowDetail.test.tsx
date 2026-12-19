@@ -642,6 +642,32 @@ describe('ShowDetail', () => {
       expect(screen.getByTestId('field-notes-section')).toBeInTheDocument()
       expect(screen.getByTestId('comment-thread')).toBeInTheDocument()
     })
+
+    // The sections own their queries, so not mounting them is what keeps the
+    // page from asking for field notes or comments.
+    it('mounts neither Field Notes nor the Discussion while their switches are off', () => {
+      vi.stubEnv('NEXT_PUBLIC_DISCUSSIONS_ENABLED', '')
+      vi.stubEnv('NEXT_PUBLIC_FIELD_NOTES_ENABLED', '')
+      try {
+        render(<ShowDetail showId="1" lifecycle="upcoming" renderedAt={DETAIL_RENDERED_AT} />)
+        expect(screen.getByTestId('entity-collections')).toBeInTheDocument()
+        expect(screen.queryByTestId('field-notes-section')).toBeNull()
+        expect(screen.queryByTestId('comment-thread')).toBeNull()
+      } finally {
+        vi.unstubAllEnvs()
+      }
+    })
+
+    it('gates each section on its own switch', () => {
+      vi.stubEnv('NEXT_PUBLIC_DISCUSSIONS_ENABLED', '')
+      try {
+        render(<ShowDetail showId="1" lifecycle="upcoming" renderedAt={DETAIL_RENDERED_AT} />)
+        expect(screen.getByTestId('field-notes-section')).toBeInTheDocument()
+        expect(screen.queryByTestId('comment-thread')).toBeNull()
+      } finally {
+        vi.unstubAllEnvs()
+      }
+    })
   })
 
   describe('cancelled show', () => {

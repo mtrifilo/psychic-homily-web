@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { Library } from 'lucide-react'
 import { UserAttribution } from '@/components/shared'
+import { discussionsEnabled } from '@/lib/featureSwitches'
 import { CollectionCoverImage } from '@/features/collections/components/CollectionCoverImage'
 import { useFeaturedCollection, useFeaturedCollectionHistory } from '../hooks'
 import type { FeaturedCollectionRun } from '../types'
@@ -114,12 +115,14 @@ export function FeaturedCollectionCard() {
               {countLabel(run.subscriber_count, 'subscriber')} ·{' '}
               {featuredDateLabel(run)}
             </p>
-            <Link
-              href={`${collectionHref}#discussion`}
-              className="shrink-0 text-xs text-link hover:underline focus-visible:underline focus-visible:outline-none"
-            >
-              discuss →
-            </Link>
+            {discussionsEnabled() && (
+              <Link
+                href={`${collectionHref}#discussion`}
+                className="shrink-0 text-xs text-link hover:underline focus-visible:underline focus-visible:outline-none"
+              >
+                discuss →
+              </Link>
+            )}
           </div>
         </div>
       </div>
