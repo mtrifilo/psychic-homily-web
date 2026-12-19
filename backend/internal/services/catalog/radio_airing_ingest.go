@@ -27,7 +27,7 @@ package catalog
 // polled by yet another loop.
 //
 // Airing feeds never mint radio_shows: an airing that matches no existing
-// active show (external id, then unambiguous exact name) is skipped — show
+// active, non-retired show (external id, then unambiguous exact name) is skipped; show
 // creation stays with the discover cycle's create-on-first policy.
 
 import (
@@ -150,16 +150,24 @@ func (s *RadioService) ingestAiring(stationID uint, airing RadioAiring, now time
 // matchAiringShow resolves an airing to the station's radio_shows row using the
 // same tiers as the live now-playing match (matchStationShow): provider
 // external id first (strongest), then unambiguous case-insensitive exact name.
-// Only active shows qualify — the population the sweep itself fetches. Zero or
-// multiple matches → nil (never guess, never create).
+// Only active, non-retired shows qualify, the population the sweep itself fetches:
+// a row created for a retired show would never have its playlist fetched. An
+// external-id hit on a retired show is still definitive (nil, no name fallback), so
+// a retired show's airing is never re-routed by name onto another show; the name
+// tier ignores retired rows, so they cannot make a live show's name ambiguous. Zero
+// or multiple matches → nil (never guess, never create).
 func (s *RadioService) matchAiringShow(stationID uint, externalID, name string) *catalogm.RadioShow {
 	if externalID != "" {
-		if show := s.findSingleShowRow("station_id = ? AND is_active = TRUE AND external_id = ?", stationID, externalID); show != nil {
+		if show := s.findSingleShowRow(s.db.Where("station_id = ? AND is_active = TRUE AND external_id = ?", stationID, externalID)); show != nil {
+			if show.LifecycleState == catalogm.RadioLifecycleRetired {
+				return nil
+			}
 			return show
 		}
 	}
 	if name != "" {
-		if show := s.findSingleShowRow("station_id = ? AND is_active = TRUE AND LOWER(name) = LOWER(?)", stationID, name); show != nil {
+		if show := s.findSingleShowRow(s.db.Scopes(excludeRetiredShows).
+			Where("station_id = ? AND is_active = TRUE AND LOWER(name) = LOWER(?)", stationID, name)); show != nil {
 			// The name tier feeds a WRITE path (episode creation), unlike the
 			// read-only now-playing match it mirrors — log it so a persistent
 			// name collision misattributing airings is discoverable.
@@ -172,11 +180,11 @@ func (s *RadioService) matchAiringShow(stationID uint, externalID, name string) 
 	return nil
 }
 
-// findSingleShowRow returns the show iff the condition matches exactly one row
-// (the model-row sibling of findSingleShow, which returns a contract ref).
-func (s *RadioService) findSingleShowRow(query string, args ...interface{}) *catalogm.RadioShow {
+// findSingleShowRow returns the show iff the query matches exactly one row (the
+// model-row sibling of findSingleShow, which returns a contract ref).
+func (s *RadioService) findSingleShowRow(query *gorm.DB) *catalogm.RadioShow {
 	var shows []catalogm.RadioShow
-	if err := s.db.Where(query, args...).Limit(2).Find(&shows).Error; err != nil {
+	if err := query.Limit(2).Find(&shows).Error; err != nil {
 		slog.Warn("radio airing ingest: show match lookup failed", "error", err)
 		return nil
 	}
