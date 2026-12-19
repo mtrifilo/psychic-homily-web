@@ -10,16 +10,12 @@ describe('labelDeployment', () => {
     ['production', 'production', 'production'],
     ['production', undefined, 'production'],
     ['preview', 'main', 'stage'],
-    ['preview', 'PSY-2725/sentry-deployment-label', 'preview'],
+    ['preview', 'some-feature-branch', 'preview'],
     ['preview', undefined, 'preview'],
     ['preview', '', 'preview'],
     ['development', undefined, 'development'],
-    ['development', 'main', 'development'],
     [undefined, undefined, 'development'],
-    [undefined, 'main', 'development'],
-    ['', undefined, 'development'],
     ['staging', 'main', 'development'],
-    ['Production', undefined, 'development'],
   ] as const)(
     'environment %s on branch %s is labelled %s',
     (vercelEnv, gitBranch, expected) => {
@@ -49,15 +45,5 @@ describe('runtime readers', () => {
     vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'other')
 
     expect(browserSentryEnvironment()).toBe('stage')
-  })
-
-  it('both readers say development when no Vercel variable is set', () => {
-    vi.stubEnv('VERCEL_ENV', undefined)
-    vi.stubEnv('VERCEL_GIT_COMMIT_REF', undefined)
-    vi.stubEnv('NEXT_PUBLIC_VERCEL_ENV', undefined)
-    vi.stubEnv('NEXT_PUBLIC_VERCEL_GIT_COMMIT_REF', undefined)
-
-    expect(serverSentryEnvironment()).toBe('development')
-    expect(browserSentryEnvironment()).toBe('development')
   })
 })

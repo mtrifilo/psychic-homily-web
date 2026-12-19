@@ -19,11 +19,10 @@ describe('sentry.edge.config', () => {
     })
 
     // NODE_ENV is production in every Vercel build, so the label must come
-    // from the deployment variables, not from the build mode.
+    // from the deployment variables, not from the build mode. The full
+    // mapping is covered in lib/sentry-environment.test.ts.
     it.each([
-      ['production', 'production', 'production'],
       ['preview', 'main', 'stage'],
-      ['preview', 'some-feature-branch', 'preview'],
       [undefined, undefined, 'development'],
     ] as const)(
       'labels VERCEL_ENV=%s on branch %s as %s',

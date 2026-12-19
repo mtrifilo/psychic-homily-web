@@ -50,11 +50,10 @@ describe('instrumentation-client.ts', () => {
   // NODE_ENV is production in every Vercel build, so the label must come
   // from the NEXT_PUBLIC_ deployment variables, not from the build mode. The
   // server-side names are set to a conflicting value to show the browser
-  // never reads them.
+  // never reads them. The full mapping is covered in
+  // lib/sentry-environment.test.ts.
   it.each([
-    ['production', 'production', 'production'],
     ['preview', 'main', 'stage'],
-    ['preview', 'some-feature-branch', 'preview'],
     [undefined, undefined, 'development'],
   ] as const)(
     'labels NEXT_PUBLIC_VERCEL_ENV=%s on branch %s as %s',
