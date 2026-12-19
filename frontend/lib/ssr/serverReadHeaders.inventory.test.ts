@@ -7,10 +7,11 @@ import { describe, expect, it } from 'vitest'
  * on each of its fetches, or is named below with the reason it must not.
  *
  * A module counts as a server-side backend reader when it is not a client
- * module (`'use client'`), calls `fetch` (or an injected `fetchImpl`), and
- * addresses the backend (`API_BASE_URL`, `BACKEND_URL`, an endpoint table, a
- * spec's `buildUrl`, or a URL handed to a `fetchImpl` helper). It must call
- * `serverReadHeaders()` at least as often as it calls fetch. That is a textual
+ * module (`'use client'`), makes a request (`FETCH_CALL`: `fetch`, an injected
+ * `fetchImpl`, or `serverReadFetch`), and addresses the backend
+ * (`API_BASE_URL`, `BACKEND_URL`, an endpoint table, a spec's `buildUrl`, or a
+ * URL handed to a `fetchImpl` helper). It must call `serverReadHeaders()` at
+ * least as often as it makes a request. That is a textual
  * check: it catches a forgotten module or a new fetch in a known one, not a
  * header built and then dropped, which the per-caller tests cover.
  */
@@ -47,6 +48,8 @@ function isServerBackendReader(source: string): boolean {
   const head = source.split('\n').slice(0, 5).join('\n')
   if (/['"]use client['"]/.test(head)) return false
   if (count(source, FETCH_CALL) === 0) return false
+  // A serverReadFetch call is a backend read by definition, whatever the URL.
+  if (/\bserverReadFetch\(/.test(source)) return true
   return /API_BASE_URL|BACKEND_URL|Endpoints\b|buildUrl|fetchImpl/.test(source)
 }
 

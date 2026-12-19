@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { Children, isValidElement, type ReactElement } from 'react'
 import * as Sentry from '@sentry/nextjs'
 import { okResponse, errorResponse } from '@/lib/seo/test-helpers'
+import { fetchFailed } from '@/test/fetchFailed'
 import { JsonLd } from '@/components/seo/JsonLd'
 
 // `notFound()` in Next.js throws a control-flow error to halt rendering. We
@@ -839,6 +840,36 @@ describe('getShow error reporting (via the page body)', () => {
       })
     )
     expect(Sentry.captureMessage).not.toHaveBeenCalled()
+  })
+
+  it('sends a show read that died on a stale connection again and titles the page from it', async () => {
+    fetchMock
+      .mockRejectedValueOnce(fetchFailed('ECONNRESET'))
+      .mockResolvedValueOnce(okResponse(buildShow()))
+
+    const meta = await generateMetadata({ params: Promise.resolve({ slug: 'test-show' }) })
+
+    expect(meta.title).not.toBe('Show')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(Sentry.captureException).not.toHaveBeenCalled()
+  })
+
+  it('404s and reports once when both show reads die on a stale connection', async () => {
+    const second = fetchFailed('ECONNRESET')
+    fetchMock
+      .mockRejectedValueOnce(fetchFailed('ECONNRESET'))
+      .mockRejectedValueOnce(second)
+
+    await expect(
+      ShowPage({ params: Promise.resolve({ slug: 'flaky' }) })
+    ).rejects.toThrow(NOT_FOUND_SENTINEL)
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(Sentry.captureException).toHaveBeenCalledTimes(1)
+    expect(Sentry.captureException).toHaveBeenCalledWith(
+      second,
+      expect.objectContaining({ tags: { service: 'show-page' } })
+    )
   })
 
   it('captures a 5xx in generateMetadata as well (both call sites share getShow)', async () => {

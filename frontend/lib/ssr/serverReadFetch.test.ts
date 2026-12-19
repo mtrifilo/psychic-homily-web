@@ -107,12 +107,30 @@ describe('serverReadFetch', () => {
 
     await serverReadFetch(URL_, init, fetchImpl)
 
-    expect(fetchImpl.mock.calls[0][1]).toBe(init)
-    expect(fetchImpl.mock.calls[1][1]).toEqual({ ...init, signal })
+    expect(fetchImpl.mock.calls[0][1]).toEqual(init)
+    expect(fetchImpl.mock.calls[1][1]).toEqual({ ...init, keepalive: true })
     expect(fetchImpl.mock.calls[1][1].signal).toBe(signal)
   })
 
-  it('gives the retry a live signal when the caller passed none', async () => {
+  // Next's patched fetch runs `delete init.next` on the object it is handed
+  // during static generation.
+  it('keeps the cache config on the retry when the first attempt mutated its options', async () => {
+    const init = { headers: { 'X-Test': '1' }, next: { revalidate: 60 } }
+    const fetchImpl = vi
+      .fn()
+      .mockImplementationOnce(async (_url: string, firstInit: RequestInit & { next?: unknown }) => {
+        delete firstInit.next
+        throw fetchFailed('ECONNRESET')
+      })
+      .mockResolvedValueOnce(ok())
+
+    await serverReadFetch(URL_, init, fetchImpl)
+
+    expect(init.next).toEqual({ revalidate: 60 })
+    expect(fetchImpl.mock.calls[1][1].next).toEqual({ revalidate: 60 })
+  })
+
+  it("marks only the retry keepalive, so Next's per-render fetch memo cannot replay the first attempt's rejection", async () => {
     const init = { headers: { 'X-Test': '1' }, next: { revalidate: 60 } }
     const fetchImpl = vi
       .fn()
@@ -121,12 +139,8 @@ describe('serverReadFetch', () => {
 
     await serverReadFetch(URL_, init, fetchImpl)
 
-    expect(fetchImpl.mock.calls[0][1]).toBe(init)
-    expect(fetchImpl.mock.calls[0][1]).not.toHaveProperty('signal')
-    const retryInit = fetchImpl.mock.calls[1][1]
-    expect(retryInit).toMatchObject(init)
-    expect(retryInit.signal).toBeInstanceOf(AbortSignal)
-    expect(retryInit.signal.aborted).toBe(false)
+    expect(fetchImpl.mock.calls[0][1]).not.toHaveProperty('keepalive')
+    expect(fetchImpl.mock.calls[1][1].keepalive).toBe(true)
   })
 
   it('uses the global fetch when no implementation is passed', async () => {

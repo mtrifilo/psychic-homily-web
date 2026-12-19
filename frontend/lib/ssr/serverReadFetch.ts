@@ -37,14 +37,18 @@ function isStaleConnectionFailure(error: unknown): boolean {
 }
 
 /**
- * `fetch` for a server-side read of the backend, sent a second time, once, when
- * the first attempt dies on a stale keep-alive connection.
+ * `fetch` for a server-side GET or HEAD of the backend, sent a second time,
+ * once, when the first attempt dies on a stale keep-alive connection. It adds
+ * no headers: the caller still passes the server-read headers.
  *
- * Why: the API's edge closes an HTTP/1.1 connection after 60 idle seconds,
- * while a suspended function instance runs no timers, so the pool's own 4s idle
- * close never fires and the next read after a long enough pause can be written
- * onto a dead socket. That read never reaches the API, so the second attempt is
- * the first request the API (and its rate limiter) counts.
+ * Why: Railway's edge closes an idle HTTP/1.1 connection after 60 seconds (its
+ * public networking limits), and the backend sends no keep-alive hint, so
+ * undici keeps an idle socket for its default 4 seconds. A suspended function
+ * instance runs no timers, so that close can be skipped and the next read
+ * after a long pause written onto a socket the edge has closed. A retry is free
+ * against the backend's rate limiter only when the dead socket fails before
+ * the request reaches the API; a connection cut after the API received it
+ * makes the retry a second counted read, which one retry bounds at one.
  *
  * Contract:
  * - Any Response is returned as is: a 429, a 404 or a 5xx is an answer, and
@@ -54,12 +58,19 @@ function isStaleConnectionFailure(error: unknown): boolean {
  * - Rejects with the SECOND attempt's error when both fail, so a caller that
  *   reports its catch reports the read once.
  *
- * The retry always carries a signal, even when the caller passed none. Next's
- * fetch memoizes an unsignalled GET per render by URL and headers, rejections
- * included, so an unsignalled retry would be handed the first attempt's
- * rejection without touching the network; a signal is that memo's documented
- * opt-out. The Data Cache key ignores the signal, so the retry reads and fills
- * the same entry.
+ * Each attempt gets its own copy of `init`, because Next's patched fetch
+ * deletes `next` from the object it is handed during static generation; a
+ * retry built from the mutated original would lose its cache config and, under
+ * `cacheComponents`, hang instead of fetching.
+ *
+ * The retry sets `keepalive`, which Node's fetch ignores outside a browser.
+ * Next's per-render fetch memo (`createDedupeFetch` in
+ * next/dist/server/lib/dedupe-fetch.js) stores rejections too, and it skips a
+ * request that has a signal or `keepalive`; Next strips the signal on a stale
+ * Data Cache refresh but passes `keepalive` through, so only `keepalive` keeps
+ * the retry from being handed the first attempt's rejection on every path.
+ * Neither field is part of the Data Cache key, so the retry reads and fills
+ * the same entry. Recheck both facts when upgrading Next.
  *
  * `fetchImpl` is a test seam; production always uses the global `fetch`.
  */
@@ -69,12 +80,9 @@ export async function serverReadFetch(
   fetchImpl: typeof fetch = fetch,
 ): Promise<Response> {
   try {
-    return await fetchImpl(url, init)
+    return await fetchImpl(url, { ...init })
   } catch (error) {
     if (!isStaleConnectionFailure(error) || init.signal?.aborted) throw error
-    return fetchImpl(url, {
-      ...init,
-      signal: init.signal ?? new AbortController().signal,
-    })
+    return fetchImpl(url, { ...init, keepalive: true })
   }
 }

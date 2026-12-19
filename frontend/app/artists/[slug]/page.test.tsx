@@ -1111,6 +1111,28 @@ describe('artists/[slug] server read', () => {
     )
   })
 
+  it('renders the artist, not the not-found page, when the artist read died on a stale connection once', async () => {
+    let reset = false
+    fetchMock.mockImplementation(async (url: string) => {
+      if (!String(url).endsWith('/artists/headliner-band')) return errorResponse(404)
+      if (!reset) {
+        reset = true
+        throw fetchFailed('ECONNRESET')
+      }
+      return okResponse(buildArtist({ id: ARTIST_ID }))
+    })
+
+    await expect(
+      ArtistPage({ params: Promise.resolve({ slug: 'headliner-band' }) })
+    ).resolves.toBeTruthy()
+
+    const artistReads = fetchMock.mock.calls.filter(call =>
+      String(call[0]).endsWith('/artists/headliner-band')
+    )
+    expect(artistReads).toHaveLength(2)
+    expect(Sentry.captureException).not.toHaveBeenCalled()
+  })
+
   it('reports a 5xx', async () => {
     fetchMock.mockImplementation(async () => errorResponse(500))
 
