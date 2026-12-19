@@ -20,7 +20,7 @@ describe('sentry.server.config', () => {
 
     // NODE_ENV is production in every Vercel build, so the label must come
     // from the deployment variables, not from the build mode. The browser's
-    // NEXT_PUBLIC_ names are set to a value that maps to `production`, a
+    // NEXT_PUBLIC_ names are set to values that map to `production`, a
     // label no row expects, to show this runtime never reads them. The full
     // mapping is covered in lib/sentry-environment.test.ts.
     it.each([
@@ -33,6 +33,7 @@ describe('sentry.server.config', () => {
         vi.stubEnv('VERCEL_ENV', vercelEnv)
         vi.stubEnv('VERCEL_GIT_COMMIT_REF', gitBranch)
         vi.stubEnv('NEXT_PUBLIC_VERCEL_ENV', 'production')
+        vi.stubEnv('NEXT_PUBLIC_VERCEL_GIT_COMMIT_REF', 'unrelated-branch')
 
         vi.resetModules()
         await import('./sentry.server.config')
