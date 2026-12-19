@@ -32,11 +32,9 @@
 # file list cannot express -- a Go source change that builds under `go test` but
 # breaks the image.
 #
-# It is currently NOT in branch protection's required set (Backend Tests,
-# Frontend Unit Tests, E2E Smoke (PR), Frontend Lint), so today it reports and
-# goes red without blocking. Because there is no path filter, adding "Backend
-# Image Build" to that set is a safe, code-free change whenever the gate should
-# start blocking merges.
+# Whether it blocks a merge is set in branch protection, not here. Because
+# there is no path filter, "Backend Image Build" can be in the required set
+# safely, and adding or removing it is a code-free change.
 #
 #   >>> If you ever reintroduce a `paths:` filter here, you MUST first remove
 #   >>> this check from branch protection. Required plus path-filtered is the
@@ -47,8 +45,8 @@ on:
   pull_request:
     branches: [main]
   # Post-merge too. Two PRs can each be green alone and break the image together
-  # (a Dockerfile change on one, a lockfile change on the other), and while this
-  # check is not required a red PR run can also simply be merged past. This leg
+  # (a Dockerfile change on one, a lockfile change on the other), and a red PR
+  # run can be merged past whenever this check is not required. This leg
   # catches both, and the notify-image-failure job below is what makes it a
   # backstop rather than a red square nobody is subscribed to.
   push:
