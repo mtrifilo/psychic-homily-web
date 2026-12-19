@@ -17,6 +17,7 @@ import { MagneticLetters } from './MagneticLetters'
 import { ScryingPool } from './ScryingPool'
 import { DustDissolve } from './DustDissolve'
 import { SignedInMarks } from './SignedInMarks'
+import { BarMarkStudy } from './BarMarkStudy'
 import { useReducedMotion } from '@/lib/hooks/common/useReducedMotion'
 
 const STAGES: StageMeta[] = [
@@ -136,6 +137,8 @@ export function HeroLab() {
       </header>
 
       <SignedInMarks />
+
+      <BarMarkStudy />
 
       {STAGES.map((s) => (
         <StageFrame key={s.id} meta={s}>
