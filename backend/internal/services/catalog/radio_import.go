@@ -483,26 +483,23 @@ func radioWatermarkEntity(model interface{}) string {
 }
 
 // excludeRetiredShows narrows a radio_shows query to the shows that may be requested
-// from their provider without an admin asking for that show. Retired is the manual
-// "ended for ever" state (the janitor never sets or clears it), so the station fetch
-// (scheduled or manual: a station fetch is a sweep of the station, not a request for
-// one show), the slot-fetch work lists and the post-air backfill sweeps all compose
-// this scope, and so does the per-show failure-streak escalation, since a show that
-// is never fetched has no live streak to report. Dormant shows stay in. An admin's
-// per-show backfill loads its show by id without this scope, so it still reaches a
-// retired show. The query must have radio_shows in its FROM or JOIN.
+// from their provider without an admin asking for that specific show. Retired is the
+// manual "ended for ever" state, so every automatic fetch selection composes this
+// scope (a station fetch counts as automatic whatever its trigger: it sweeps the
+// station, it does not name a show). Dormant shows stay in. An admin's per-show
+// backfill loads its show by id and must not compose it. The query must have
+// radio_shows in its FROM or JOIN.
 func excludeRetiredShows(q *gorm.DB) *gorm.DB {
 	return q.Where("radio_shows.lifecycle_state <> ?", catalogm.RadioLifecycleRetired)
 }
 
 // FetchNewEpisodes does an incremental fetch of every active, non-retired show on the
-// station (excludeRetiredShows), each since its OWN last_playlist_fetch_at watermark
-// (PSY-1272), floored so infrequent shows
-// aren't skipped (PSY-1230; see fetchSince). Each show advances its own watermark on
-// success; the station watermark is the total-station roll-up (the PSY-1269 outage signal).
-// This exported wrapper runs with SCHEDULED-run semantics (failure streaks are
-// maintained); executeSyncMode passes the run's real trigger to fetchNewEpisodes so a
-// manual admin retry can never inflate a streak (PSY-1274).
+// station (excludeRetiredShows), each since its OWN last_playlist_fetch_at watermark,
+// floored so infrequent shows aren't skipped (see fetchSince). Each show advances its
+// own watermark on success; the station watermark is the total-station roll-up (the
+// sustained-outage signal). This exported wrapper runs with SCHEDULED-run semantics
+// (failure streaks are maintained); executeSyncMode passes the run's real trigger to
+// fetchNewEpisodes so a manual admin retry can never inflate a streak.
 func (s *RadioService) FetchNewEpisodes(stationID uint) (*contracts.RadioImportResult, error) {
 	return s.fetchNewEpisodes(stationID, catalogm.RadioSyncRunTriggerScheduled, nil)
 }
@@ -1003,8 +1000,7 @@ type BackfillCandidate struct {
 // never reject an episode the predicate would accept. That is why terminality is absent
 // from it: the give-up deadline is per-episode and time-derived, not expressible as a
 // column test. The one show-level condition, excludeRetiredShows, is outside that
-// contract by design: the sweep is an automatic provider fetch, so a retired show is
-// never a candidate, while an admin's per-show backfill of it still re-fetches. Results
+// contract by design (the sweep is an automatic fetch). Results
 // are grouped by show — one [min, max] air-date window each — and ordered by show id
 // for deterministic processing.
 //

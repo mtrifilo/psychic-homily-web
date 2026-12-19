@@ -2,8 +2,6 @@ package catalog
 
 import (
 	"context"
-	"fmt"
-	"log/slog"
 	"time"
 
 	catalogm "psychic-homily-backend/internal/models/catalog"
@@ -16,29 +14,40 @@ import (
 // reaches a retired show. Suite: RadioSyncSuite (radio_sync_integration_test.go,
 // Postgres testcontainer).
 
+var allRadioLifecycleStates = []string{
+	catalogm.RadioLifecycleActive, catalogm.RadioLifecycleDormant, catalogm.RadioLifecycleRetired,
+}
+
 // seedFetchableShowInState seeds an is_active=true show with an external id in the
 // given lifecycle state: the shape of a show an admin retired without touching the
 // legacy is_active flag.
-func (s *RadioSyncSuite) seedFetchableShowInState(stationID uint, ext, state string) catalogm.RadioShow {
-	show := s.seedActiveShow(stationID, ext, nil)
-	s.Require().NoError(s.db.Model(&catalogm.RadioShow{}).Where("id = ?", show.ID).
-		Update("lifecycle_state", state).Error)
-	show.LifecycleState = state
-	return show
+func (s *RadioSyncSuite) seedFetchableShowInState(stationID uint, ext, state string) uint {
+	show := catalogm.RadioShow{
+		StationID: stationID, Name: ext, Slug: ext, ExternalID: &ext,
+		IsActive: true, LifecycleState: state,
+	}
+	s.Require().NoError(s.db.Create(&show).Error)
+	return show.ID
 }
 
-// recordShowFetches installs a provider that records every show external id passed to
-// FetchNewEpisodes and answers failExt with a provider error (the renamed-show 404).
-// Returns a pointer to the recorded ids; the caller resets the factory.
-func (s *RadioSyncSuite) recordShowFetches(failExt string) *[]string {
+// seedShowPerState seeds one fetchable show per lifecycle state, external id
+// prefix+state, and returns state -> show id.
+func (s *RadioSyncSuite) seedShowPerState(stationID uint, prefix string) map[string]uint {
+	ids := make(map[string]uint, len(allRadioLifecycleStates))
+	for _, state := range allRadioLifecycleStates {
+		ids[state] = s.seedFetchableShowInState(stationID, prefix+state, state)
+	}
+	return ids
+}
+
+// recordShowFetches installs a provider whose FetchNewEpisodes records each show
+// external id it is asked for and returns no episodes. The caller resets the factory.
+func (s *RadioSyncSuite) recordShowFetches() *[]string {
 	fetched := &[]string{}
 	s.svc.playlistProviderFactory = func(string) (RadioPlaylistProvider, error) {
 		return &mockPlaylistProvider{
 			fetchNewEpisodesFn: func(ext string, _, _ time.Time) ([]RadioEpisodeImport, error) {
 				*fetched = append(*fetched, ext)
-				if ext == failExt {
-					return nil, fmt.Errorf("404 external id gone")
-				}
 				return nil, nil
 			},
 		}, nil
@@ -48,17 +57,16 @@ func (s *RadioSyncSuite) recordShowFetches(failExt string) *[]string {
 
 // The scheduled fetch loop (runFetchCycle, the real loop body) requests the active and
 // the dormant show and never the retired one, so the retired show's failure streak stays
-// frozen instead of climbing every cycle. A manual station fetch has the same population
-// (the trigger changes only the streak bookkeeping), and a show-scoped fetch aimed at a
-// retired show makes no provider request at all.
+// frozen. A manual station fetch has the same population (the trigger changes only the
+// streak bookkeeping), and a show-scoped fetch aimed at a retired show makes no provider
+// request at all.
 func (s *RadioSyncSuite) TestFetchCycle_SkipsRetiredShow() {
 	st := s.seedStation(catalogm.PlaylistSourceNTS)
-	active := s.seedFetchableShowInState(st.ID, "fetch-active", catalogm.RadioLifecycleActive)
-	dormant := s.seedFetchableShowInState(st.ID, "fetch-dormant", catalogm.RadioLifecycleDormant)
-	retired := s.seedFetchableShowInState(st.ID, "fetch-retired", catalogm.RadioLifecycleRetired)
-	s.setShowStreak(retired.ID, 140)
+	ids := s.seedShowPerState(st.ID, "fetch-")
+	retiredID := ids[catalogm.RadioLifecycleRetired]
+	s.setShowStreak(retiredID, 140)
 
-	fetched := s.recordShowFetches("fetch-retired")
+	fetched := s.recordShowFetches()
 	defer func() { s.svc.playlistProviderFactory = nil }()
 
 	fs := &RadioFetchService{radioService: s.svc, logger: testLogger(), stopCh: make(chan struct{})}
@@ -66,9 +74,7 @@ func (s *RadioSyncSuite) TestFetchCycle_SkipsRetiredShow() {
 
 	s.ElementsMatch([]string{"fetch-active", "fetch-dormant"}, *fetched,
 		"the scheduled sweep requests the active and dormant shows, never the retired one")
-	s.Equal(140, s.streakOf(retired.ID), "a retired show is not fetched, so its streak does not climb")
-	s.Equal(0, s.streakOf(active.ID))
-	s.Equal(0, s.streakOf(dormant.ID))
+	s.Equal(140, s.streakOf(retiredID), "a retired show is not fetched, so its streak is untouched")
 
 	*fetched = nil
 	_, err := s.svc.RunStationSync(context.Background(), st.ID, RunStationSyncOpts{
@@ -81,7 +87,7 @@ func (s *RadioSyncSuite) TestFetchCycle_SkipsRetiredShow() {
 	*fetched = nil
 	_, err = s.svc.RunStationSync(context.Background(), st.ID, RunStationSyncOpts{
 		Mode: catalogm.RadioSyncRunTypeFetch, Trigger: catalogm.RadioSyncRunTriggerScheduled,
-		ShowID: &retired.ID,
+		ShowID: &retiredID,
 	})
 	s.Require().NoError(err)
 	s.Empty(*fetched, "a show-scoped scheduled fetch never requests a retired show")
@@ -97,12 +103,10 @@ func (s *RadioSyncSuite) TestSlotWorkLists_ExcludeRetiredShow() {
 	liveS, liveE := now.Add(-30*time.Minute), now.Add(30*time.Minute)
 
 	st := s.seedStation(catalogm.PlaylistSourceNTS)
-	ids := map[string]uint{}
-	for _, state := range []string{catalogm.RadioLifecycleActive, catalogm.RadioLifecycleDormant, catalogm.RadioLifecycleRetired} {
-		show := s.seedFetchableShowInState(st.ID, "slot-"+state, state)
-		s.setShowSchedule(show.ID, 5, "10:00", "13:00")
-		s.seedEpisodeFor(show.ID, "slot-ep-"+state, "2026-07-03", catalogm.RadioPlaylistStatePending, 0, &liveS, &liveE, now)
-		ids[state] = show.ID
+	ids := s.seedShowPerState(st.ID, "slot-")
+	for state, id := range ids {
+		s.setShowSchedule(id, 5, "10:00", "13:00")
+		s.seedEpisodeFor(id, "slot-ep-"+state, "2026-07-03", catalogm.RadioPlaylistStatePending, 0, &liveS, &liveE, now)
 	}
 	want := []uint{ids[catalogm.RadioLifecycleActive], ids[catalogm.RadioLifecycleDormant]}
 
@@ -124,11 +128,9 @@ func (s *RadioSyncSuite) TestBackfillSweep_SkipsRetiredShow() {
 	start, end := now.Add(-3*time.Hour), now.Add(-1*time.Hour)
 
 	st := s.seedBackfillStation()
-	ids := map[string]uint{}
-	for _, state := range []string{catalogm.RadioLifecycleActive, catalogm.RadioLifecycleDormant, catalogm.RadioLifecycleRetired} {
-		show := s.seedFetchableShowInState(st.ID, "backfill-"+state, state)
-		s.seedEpisodeFor(show.ID, "backfill-ep-"+state, airDate, catalogm.RadioPlaylistStatePending, 0, &start, &end, now)
-		ids[state] = show.ID
+	ids := s.seedShowPerState(st.ID, "backfill-")
+	for state, id := range ids {
+		s.seedEpisodeFor(id, "backfill-ep-"+state, airDate, catalogm.RadioPlaylistStatePending, 0, &start, &end, now)
 	}
 
 	candidates, err := s.svc.ListBackfillCandidates(7*24*time.Hour, now)
@@ -140,12 +142,12 @@ func (s *RadioSyncSuite) TestBackfillSweep_SkipsRetiredShow() {
 	s.ElementsMatch([]uint{ids[catalogm.RadioLifecycleActive], ids[catalogm.RadioLifecycleDormant]}, got,
 		"a retired show is never a backfill candidate")
 
-	fetched := s.recordShowFetches("")
+	fetched := s.recordShowFetches()
 	defer func() { s.svc.playlistProviderFactory = nil }()
 	fetchSvc := &RadioFetchService{
 		radioService:         s.svc,
 		stopCh:               make(chan struct{}),
-		logger:               slog.Default(),
+		logger:               testLogger(),
 		backfillInterval:     time.Hour,
 		backfillLookbackDays: 7,
 	}
@@ -158,9 +160,9 @@ func (s *RadioSyncSuite) TestBackfillSweep_SkipsRetiredShow() {
 // reaches a retired show's provider (the route loads the show by id; no lifecycle gate).
 func (s *RadioSyncSuite) TestManualBackfill_StillFetchesRetiredShow() {
 	st := s.seedStation(catalogm.PlaylistSourceNTS)
-	retired := s.seedFetchableShowInState(st.ID, "manual-retired", catalogm.RadioLifecycleRetired)
+	retiredID := s.seedFetchableShowInState(st.ID, "manual-retired", catalogm.RadioLifecycleRetired)
 
-	fetched := s.recordShowFetches("")
+	fetched := s.recordShowFetches()
 	defer func() { s.svc.playlistProviderFactory = nil }()
 
 	since := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
@@ -168,7 +170,7 @@ func (s *RadioSyncSuite) TestManualBackfill_StillFetchesRetiredShow() {
 	_, err := s.svc.RunStationSync(context.Background(), st.ID, RunStationSyncOpts{
 		Mode:        catalogm.RadioSyncRunTypeBackfill,
 		Trigger:     catalogm.RadioSyncRunTriggerManual,
-		ShowID:      &retired.ID,
+		ShowID:      &retiredID,
 		WindowStart: &since,
 		WindowEnd:   &until,
 	})

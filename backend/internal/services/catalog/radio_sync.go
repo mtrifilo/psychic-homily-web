@@ -1223,11 +1223,10 @@ const radioShowFetchOutageCategory = "show_fetch_outage"
 // station outage would trip every sibling's streak before the station counts as
 // unhealthy, producing exactly the per-show storm this guard exists to prevent.
 //
-// Retired shows are excluded (excludeRetiredShows): retiring is the remediation for
-// a permanently gone external_id, and the fetch loop never requests a retired show,
-// so its counter is frozen at whatever streak it had when it was retired and must not
-// keep escalating. Escalations group per (show, radioShowFetchOutageCategory).
-// Returns the number escalated.
+// Retired shows are excluded (excludeRetiredShows): retiring is the remediation for a
+// permanently gone external_id, and a retired show is never fetched, so its streak is
+// frozen and must not keep escalating. Escalations group per
+// (show, radioShowFetchOutageCategory). Returns the number escalated.
 func (s *RadioService) EscalateShowFetchFailureStreaks(streakThreshold int, healthyWindow time.Duration, now time.Time) (int, error) {
 	if s.db == nil {
 		return 0, fmt.Errorf("database not initialized")
