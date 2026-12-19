@@ -35,6 +35,7 @@ import (
 	"psychic-homily-backend/internal/services/indexnow"
 	"psychic-homily-backend/internal/services/notification"
 	"psychic-homily-backend/internal/services/pagerefresh"
+	"psychic-homily-backend/internal/services/sentrywatch"
 	servicesshared "psychic-homily-backend/internal/services/shared"
 )
 
@@ -346,6 +347,7 @@ func main() {
 		sweepHealthCheckCancel       context.CancelFunc
 		indexNowCancel               context.CancelFunc
 		pageRefreshCancel            context.CancelFunc
+		sentryWatchCancel            context.CancelFunc
 	)
 
 	// Start account cleanup service (background job for permanent deletion)
@@ -674,15 +676,27 @@ func main() {
 		sc.PageRefresh.Start(pageRefreshCtx)
 	}
 
+	// Start the Sentry problem watch: reads Sentry every 5 minutes and posts a
+	// Discord notice for a new, returning or spiking problem. It runs only
+	// with ENVIRONMENT=production, SENTRY_READ_TOKEN set and Discord notices
+	// configured; otherwise it logs one line saying why and reads nothing.
+	if sc.SentryWatch == nil {
+		sentrywatch.LogOff(slog.Default(), sc.SentryWatchOffReason)
+	} else {
+		var sentryWatchCtx context.Context
+		sentryWatchCtx, sentryWatchCancel = context.WithCancel(context.Background())
+		sc.SentryWatch.Start(sentryWatchCtx)
+	}
+
 	// Start sweep health check (PSY-1612: reports background loops that have
 	// stopped running). Default ON — this is the monitoring that would have caught
 	// PSY-1606's seven silently-dead sweeps in days instead of weeks, so it should
 	// require a deliberate act to switch off, never an omission.
 	//
 	// It watches every loop started above that keeps run state: those with an
-	// interval of an hour or more, and the IndexNow pinger and the page refresh
-	// sender, which opt in with an explicit store. Other shorter loops keep no
-	// run state, so they are outside its coverage.
+	// interval of an hour or more, and the IndexNow pinger, the page refresh
+	// sender and the Sentry problem watch, which opt in with an explicit store.
+	// Other shorter loops keep no run state, so they are outside its coverage.
 	//
 	// Switching a sweep off with its DISABLE_*/ENABLE_* flag does NOT silence it
 	// immediately if it has run in this environment before: the row survives with
@@ -773,6 +787,7 @@ func main() {
 			backgroundService{name: "sweep_health_check", cancel: sweepHealthCheckCancel, stop: sc.SweepHealthCheck.Stop},
 			backgroundService{name: indexnow.LoopName, cancel: indexNowCancel, stop: sc.IndexNow.Stop},
 			backgroundService{name: pagerefresh.LoopName, cancel: pageRefreshCancel, stop: sc.PageRefresh.Stop},
+			backgroundService{name: sentrywatch.LoopName, cancel: sentryWatchCancel, stop: sc.SentryWatch.Stop},
 		),
 		stopTimeout:                 backgroundStopTimeout,
 		shutdownHTTP:                srv.Shutdown,
