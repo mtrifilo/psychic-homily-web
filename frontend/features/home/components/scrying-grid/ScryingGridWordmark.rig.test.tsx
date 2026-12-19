@@ -156,6 +156,7 @@ function setDocumentHidden(hidden: boolean) {
 
 function Rig(props: {
   paused?: boolean
+  rigHeld?: boolean
   rigRef?: Ref<WordmarkRigHandle>
   rigTuning?: Partial<RigTuning>
 }) {
@@ -827,6 +828,39 @@ describe("ScryingGridWordmark motion='rig'", () => {
       expect(handle.current?.readStats().cells).toBe(0)
       await act(async () => land(engine))
       expect(handle.current?.readStats().cells).toBe(100)
+    })
+
+    it('holds the still loading frame, inert, while held, even with the engine loaded', () => {
+      const { container } = render(<Rig rigHeld />)
+      expectRestingFrameAtTheBox(container.querySelector('canvas')!)
+      fireEvent.click(screen.getByRole('img'), { clientX: 300, clientY: 50 })
+      fireEvent.pointerMove(screen.getByRole('img'), { clientX: 300, clientY: 50 })
+      clock.advance(5000)
+      expect(clock.pending).toBe(0)
+      expect(FAKE_CTX.stroke).not.toHaveBeenCalled()
+      expect(window.sessionStorage.getItem(SETTLE_INTRO_PLAYED_KEY)).toBeNull()
+    })
+
+    it('takes over from the held frame with the chase due once released, over the lit cells', async () => {
+      const view = render(<Rig rigHeld />)
+      // The answer arrives in a later task, after the held frame is on screen.
+      await act(async () => {})
+      view.rerender(<Rig />)
+      // Over lit cells: nothing dims below the resting frame.
+      expect(lastDrawnAlpha()).toBeGreaterThan(0.5)
+      clock.advance(16)
+      expect(window.sessionStorage.getItem(SETTLE_INTRO_PLAYED_KEY)).not.toBeNull()
+      expect(clock.pending).toBe(1)
+    })
+
+    it('released paused, plays no chase and starts no loop', async () => {
+      const view = render(<Rig rigHeld />)
+      await act(async () => {})
+      view.rerender(<Rig paused />)
+      clock.advance(5000)
+      expect(clock.pending).toBe(0)
+      expect(window.sessionStorage.getItem(SETTLE_INTRO_PLAYED_KEY)).toBeNull()
+      expect(lastDrawnAlpha()).toBeGreaterThan(0.85)
     })
 
     it('asks for no engine while the mark has no box, and loads it once the box appears', () => {

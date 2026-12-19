@@ -134,6 +134,7 @@ export function ScryingGridWordmark({
   gapFactor = preset ? WORDMARK_PRESETS[preset].gapFactor : 6,
   spotlight = 'cells',
   paused = false,
+  rigHeld = false,
   rigTuning,
   rigRef,
 }: {
@@ -182,6 +183,12 @@ export function ScryingGridWordmark({
    *  still lights the cells it passes and a click still strikes, and once
    *  they have died down the field is still again. */
   paused?: boolean
+  /** `rig` only: show the still loading frame, with no loop and no pointer
+   *  listeners, and do not let the rig take over until this is false, for a
+   *  caller that does not yet know whether the rig may move. The engine
+   *  still loads meanwhile. The takeover is then the one from the loading
+   *  frame: a due chase plays over the lit cells, or the glow fades in. */
+  rigHeld?: boolean
   /** `rig` only: overrides of the approved RIG_TUNING. A change applies
    *  without rebuilding the field; a new strike interval reschedules the
    *  next strike. */
@@ -329,11 +336,12 @@ export function ScryingGridWordmark({
     const reduced =
       reducedMotion || window.matchMedia(REDUCED_MOTION_QUERY).matches
     const settle = motion === 'settle'
-    // The rig's engine in `rig` mode once it has loaded; null otherwise.
-    const rig = rigEngine
-    // `rig` before its engine has loaded draws `rest`'s static frame through
-    // the shared path below. The effect runs again as the rig once the engine
-    // arrives.
+    // The rig's engine in `rig` mode once it has loaded and is not held; null
+    // otherwise.
+    const rig = rigHeld ? null : rigEngine
+    // `rig` before its engine has loaded, or while held, draws `rest`'s
+    // static frame through the shared path below. The effect runs again as
+    // the rig once the engine arrives and the hold ends.
     const rigPending = motion === 'rig' && rig === null
     // Fixed for this run: no loop and no pointer listeners. `paused` is not
     // here: it changes without a re-run, and reaches the rig's driver live.
@@ -869,6 +877,7 @@ export function ScryingGridWordmark({
     layout,
     fallbackIsFirstPaint,
     rigEngine,
+    rigHeld,
     preferredRenderer,
   ])
 
