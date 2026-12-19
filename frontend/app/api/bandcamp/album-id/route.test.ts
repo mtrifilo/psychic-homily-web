@@ -152,6 +152,138 @@ describe('GET /api/bandcamp/album-id', () => {
     )
   })
 
+  describe("Bandcamp's challenge page", () => {
+    const URL_CHALLENGED = 'https://x.bandcamp.com/track/leyenda'
+
+    function challengedFetch() {
+      return vi
+        .spyOn(globalThis, 'fetch')
+        .mockImplementation(async () => new Response(CHALLENGE_PAGE, { status: 200 }))
+    }
+
+    afterEach(() => {
+      vi.unstubAllEnvs()
+    })
+
+    it('answers 404 with a 5 minute cache header the CDN reads, and logs one line', async () => {
+      fetchSpy = challengedFetch()
+      const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+
+      const res = await GET(getRequest(URL_CHALLENGED))
+
+      expect(res.status).toBe(404)
+      expect(res.headers.get('Cache-Control')).toBe('public, max-age=300, s-maxage=300')
+      expect(res.headers.has(BANDCAMP_UNREACHABLE_HEADER)).toBe(false)
+      expect(await res.json()).toEqual({
+        error: 'Could not extract embed ID from Bandcamp page',
+      })
+      expect(info).toHaveBeenCalledTimes(1)
+      expect(info).toHaveBeenCalledWith('bandcamp_embed_challenged', {
+        url: URL_CHALLENGED,
+      })
+      // One fetch: a challenge is never retried.
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+      info.mockRestore()
+    })
+
+    it.each([['preview'], ['development'], [undefined]])(
+      'sends nothing to Sentry when VERCEL_ENV is %s',
+      async (vercelEnv) => {
+        vi.stubEnv('VERCEL_ENV', vercelEnv)
+        fetchSpy = challengedFetch()
+        const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+
+        const res = await GET(getRequest(URL_CHALLENGED))
+
+        expect(res.status).toBe(404)
+        expect(Sentry.captureMessage).not.toHaveBeenCalled()
+        expect(Sentry.captureException).not.toHaveBeenCalled()
+        info.mockRestore()
+      }
+    )
+
+    // The report latch is module state, so each test here loads a fresh copy
+    // of the route and of its mocked Sentry, and drops both afterwards.
+    describe('in production', () => {
+      const HOUR_MS = 60 * 60 * 1000
+
+      async function loadFreshRoute() {
+        vi.resetModules()
+        const route = await import('./route')
+        const sentry = await import('@sentry/nextjs')
+        return { GET: route.GET, captureMessage: vi.mocked(sentry.captureMessage) }
+      }
+
+      afterEach(() => {
+        vi.useRealTimers()
+        vi.resetModules()
+      })
+
+      it('reports once, then not again inside the hour, then once after it', async () => {
+        vi.stubEnv('VERCEL_ENV', 'production')
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(new Date('2026-12-19T16:00:00Z'))
+        fetchSpy = challengedFetch()
+        const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+        const { GET: freshGET, captureMessage } = await loadFreshRoute()
+
+        const first = await freshGET(getRequest(URL_CHALLENGED))
+        expect(first.status).toBe(404)
+        expect(captureMessage).toHaveBeenCalledTimes(1)
+        expect(captureMessage).toHaveBeenCalledWith('Bandcamp embed resolve challenged', {
+          level: 'warning',
+          tags: { service: 'bandcamp-scraper', cause: 'challenge' },
+          extra: { url: URL_CHALLENGED },
+        })
+
+        vi.setSystemTime(new Date('2026-12-19T16:59:59Z'))
+        const inside = await freshGET(getRequest('https://y.bandcamp.com/album/other'))
+        expect(inside.status).toBe(404)
+        expect(captureMessage).toHaveBeenCalledTimes(1)
+
+        vi.setSystemTime(new Date(Date.parse('2026-12-19T16:00:00Z') + HOUR_MS))
+        const after = await freshGET(getRequest(URL_CHALLENGED))
+        expect(after.status).toBe(404)
+        expect(captureMessage).toHaveBeenCalledTimes(2)
+
+        // Every challenged resolve is logged, reported or not.
+        expect(info).toHaveBeenCalledTimes(3)
+        info.mockRestore()
+      })
+
+      it('reports the first challenge a fresh server instance sees', async () => {
+        vi.stubEnv('VERCEL_ENV', 'production')
+        fetchSpy = challengedFetch()
+        const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+        const { GET: freshGET, captureMessage } = await loadFreshRoute()
+
+        await freshGET(getRequest(URL_CHALLENGED))
+
+        expect(captureMessage).toHaveBeenCalledTimes(1)
+        info.mockRestore()
+      })
+
+      it('still reports every unrecognised page with no embed id', async () => {
+        vi.stubEnv('VERCEL_ENV', 'production')
+        fetchSpy = vi
+          .spyOn(globalThis, 'fetch')
+          .mockImplementation(async () => new Response('<html>nothing</html>', { status: 200 }))
+        const { GET: freshGET, captureMessage } = await loadFreshRoute()
+
+        const first = await freshGET(getRequest('https://x.bandcamp.com/album/empty'))
+        const second = await freshGET(getRequest('https://x.bandcamp.com/album/empty'))
+
+        expect(first.status).toBe(404)
+        expect(second.headers.get('Cache-Control')).toBeNull()
+        expect(captureMessage).toHaveBeenCalledTimes(2)
+        expect(captureMessage).toHaveBeenLastCalledWith(
+          'Bandcamp embed resolve failed: Could not extract embed ID from Bandcamp page',
+          expect.objectContaining({ level: 'warning' })
+        )
+      })
+    })
+  })
+
   describe('a fetch that throws', () => {
     it.each([
       ['timeout', timeoutError(), undefined],
@@ -218,6 +350,11 @@ describe('GET /api/bandcamp/album-id', () => {
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 })
+
+// A stand-in for Bandcamp's challenge page carrying the two things the
+// resolver reads: no embed id, and the challenge title.
+const CHALLENGE_PAGE =
+  '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Client Challenge</title></head><body></body></html>'
 
 // The shape Node's fetch rejects with when its AbortSignal.timeout fires.
 function timeoutError(): Error {

@@ -293,6 +293,7 @@ describe('resolveBandcampEmbed', () => {
       ok: false,
       status: 404,
       deadLink: true,
+      challenged: false,
       error: 'Failed to fetch Bandcamp page: 404',
     })
   })
@@ -317,6 +318,7 @@ describe('resolveBandcampEmbed', () => {
       ok: false,
       status: 503,
       deadLink: false,
+      challenged: false,
       error: 'Failed to fetch Bandcamp page: 503',
     })
     expect(spy).toHaveBeenCalledTimes(1)
@@ -394,6 +396,7 @@ describe('resolveBandcampEmbed', () => {
         ok: false,
         status: 404,
         deadLink: false,
+        challenged: false,
         error: 'Failed to fetch Bandcamp page: 404',
       })
     }
@@ -406,6 +409,7 @@ describe('resolveBandcampEmbed', () => {
       ok: false,
       status: 404,
       deadLink: true,
+      challenged: false,
       error: 'Failed to fetch Bandcamp page: 404',
     })
     expect(spy).toHaveBeenCalledTimes(1)
@@ -420,7 +424,55 @@ describe('resolveBandcampEmbed', () => {
       ok: false,
       status: 200,
       deadLink: false,
+      challenged: false,
       error: 'Could not extract embed ID from Bandcamp page',
+    })
+  })
+
+  describe("Bandcamp's challenge page", () => {
+    it.each([
+      ['the exact title', '<html><head><title>Client Challenge</title></head></html>'],
+      [
+        'the title padded with whitespace and newlines',
+        '<html><head><title>\n  Client Challenge \n</title></head></html>',
+      ],
+      ['a title tag with attributes', '<title lang="en">Client Challenge</title>'],
+    ])('is recognised by %s when the page has no embed id', async (_label, html) => {
+      const spy = mockFetchSequence({ ok: true, html })
+      const result = await resolveBandcampEmbed('https://x.bandcamp.com/track/leyenda')
+      expect(result).toEqual({
+        ok: false,
+        status: 200,
+        deadLink: false,
+        challenged: true,
+        error: 'Could not extract embed ID from Bandcamp page',
+      })
+      // No retry: the one fetch is the whole resolve.
+      expect(spy).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([
+      ['another title', '<html><head><title>Leyenda | Soroche</title></head></html>'],
+      ['no title at all', '<html><body>nothing</body></html>'],
+      ['a title that only contains the words', '<title>Client Challenge passed</title>'],
+      ['a title in another case', '<title>client challenge</title>'],
+      ['the words outside the title', '<title>x</title><h1>Client Challenge</h1>'],
+    ])('is not recognised on a page with no embed id and %s', async (_label, html) => {
+      mockFetchSequence({ ok: true, html })
+      const result = await resolveBandcampEmbed('https://x.bandcamp.com/track/leyenda')
+      expect(result).toMatchObject({ ok: false, status: 200, challenged: false })
+    })
+
+    it('never classes a page carrying an embed id as challenged', async () => {
+      mockFetchSequence({
+        ok: true,
+        html: `<title>Client Challenge</title>${TRACK_HTML}`,
+      })
+      const result = await resolveBandcampEmbed('https://x.bandcamp.com/track/leyenda')
+      expect(result).toMatchObject({
+        ok: true,
+        embed: { kind: 'track', id: '2445352951' },
+      })
     })
   })
 })
