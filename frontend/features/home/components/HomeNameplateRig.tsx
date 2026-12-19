@@ -1,9 +1,14 @@
 'use client'
 
 import { useState, type ReactNode } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useAutoDismissBanner } from '@/lib/hooks/common/useAutoDismissBanner'
 import { useReducedMotion } from '@/lib/hooks/common/useReducedMotion'
-import { useNameplatePreferences, useSaveNameplateMotion } from '../hooks/useNameplatePreferences'
+import {
+  readUnconfirmedMotion,
+  useNameplatePreferences,
+  useSaveNameplateMotion,
+} from '../hooks/useNameplatePreferences'
 import { NameplatePauseButton } from './NameplatePauseButton'
 import { ScryingGridWordmark } from './scrying-grid/ScryingGridWordmark'
 import { WORDMARK_ONE_LINE } from './scrying-grid/wordmarkPresets'
@@ -18,12 +23,6 @@ const SAVE_ERROR_DISMISS_MS = 3000
 const GAP_ABOVE_MARK_PX = 32
 const RIG_TUNING_ON_THE_PAGE = { strikeOriginAbove: GAP_ABOVE_MARK_PX }
 
-/** The last press in this tab, kept across remounts of the home: a save that
- *  fails after the person left and came back rolls the cache back, and must
- *  still not restart motion they paused. Keyed to the viewer, so another
- *  account signing in here starts from its own preference. */
-let lastPressInTab: { viewerId: unknown; motion: boolean } | null = null
-
 /**
  * The signed-in nameplate from `sm` up: the wordmark as the rig, the dateline
  * the caller renders, and the hairline with the pause button on its right
@@ -34,9 +33,9 @@ let lastPressInTab: { viewerId: unknown; motion: boolean } | null = null
  * answered, the wordmark holds its still frame and no button shows, so
  * someone who paused never sees it move on load and then stop.
  *
- * A press applies at once, for every visit to the home in this tab, and is
- * saved to the account. A failed save says so under the button and leaves the
- * page as the person set it: it never restarts motion they paused.
+ * A press applies at once and is saved to the account. A failed save says so
+ * under the button and leaves the page as the person set it: it never
+ * restarts motion they paused, on this visit or a later one in the tab.
  *
  * Under reduced motion the wordmark is still and the button is not drawn: by
  * CSS before hydration, and not rendered once the hook knows. The button is
@@ -46,11 +45,11 @@ let lastPressInTab: { viewerId: unknown; motion: boolean } | null = null
 export function HomeNameplateRig({ dateline }: { dateline: ReactNode }) {
   const preferences = useNameplatePreferences()
   const reducedMotion = useReducedMotion()
-  // This tab's choice once the person has pressed the button; null until
-  // then, when the account's preference rules.
-  const [pressed, setPressed] = useState(lastPressInTab)
-  const viewerId = preferences.known ? preferences.viewerId : undefined
-  const pageChoice = pressed && pressed.viewerId === viewerId ? pressed.motion : null
+  // This visit's choice once the person has pressed the button; null until
+  // then, when the account's preference rules. A visit that opens while an
+  // earlier press is unconfirmed or failed starts from that press.
+  const queryClient = useQueryClient()
+  const [pageChoice, setPageChoice] = useState(() => readUnconfirmedMotion(queryClient))
   const saveMotion = useSaveNameplateMotion()
   const {
     value: saveFailed,
@@ -63,8 +62,7 @@ export function HomeNameplateRig({ dateline }: { dateline: ReactNode }) {
 
   const toggle = () => {
     const next = !running
-    lastPressInTab = { viewerId, motion: next }
-    setPressed(lastPressInTab)
+    setPageChoice(next)
     clearSaveFailed()
     saveMotion.mutate(next, { onError: () => showSaveFailed(true) })
   }

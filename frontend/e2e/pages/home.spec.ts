@@ -365,7 +365,8 @@ test.describe('Homepage (signed in)', () => {
           for (let i = 3; i < pixels.length; i += 4) if (pixels[i] > 0) inkedPixels++
         }
         return {
-          // The text stands in until the rig has drawn; then it hides.
+          // The text hides at the first frame drawn, the loading frame's
+          // included, so this alone proves nothing about the rig.
           fallback: opacity(el.querySelector('[data-hero-fallback]')),
           webgl2: !!context && !context.isContextLost() && gl!.width > 0,
           glLayer: opacity(gl?.parentElement),
@@ -387,6 +388,20 @@ test.describe('Homepage (signed in)', () => {
         expect(drawn.inkedPixels, 'the Canvas 2D rig drew nothing').toBeGreaterThan(0)
       }
     }).toPass({ timeout: 15_000 })
+    if (hasWebGL2) {
+      // GL pixels cannot be read back (the drawing buffer is not preserved),
+      // so compare the mark with its GL layer shown and hidden. The 2D canvas
+      // is emptied once WebGL2 takes over: a GL layer that drew nothing
+      // changes nothing.
+      const glLayer = mark.locator('span[aria-hidden]:has(> canvas)')
+      await expect(async () => {
+        const shown = await mark.screenshot()
+        await glLayer.evaluate(el => (el.style.visibility = 'hidden'))
+        const hidden = await mark.screenshot()
+        await glLayer.evaluate(el => (el.style.visibility = ''))
+        expect(shown.equals(hidden), 'the WebGL2 rig drew nothing').toBe(false)
+      }).toPass({ timeout: 10_000 })
+    }
   })
 
   // AC3 (second half) and AC4: the save loop this ticket exists to close.

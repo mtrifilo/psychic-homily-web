@@ -16,7 +16,11 @@ vi.mock('@/features/auth/hooks/useAuth', () => ({
   useProfile: () => ({ data: profile }),
 }))
 
-import { useNameplatePreferences, useSaveNameplateMotion } from './useNameplatePreferences'
+import {
+  readUnconfirmedMotion,
+  useNameplatePreferences,
+  useSaveNameplateMotion,
+} from './useNameplatePreferences'
 
 function payload(id: number, preferences?: Record<string, unknown>) {
   return { success: true, user: { id, ...(preferences ? { preferences } : {}) } }
@@ -67,16 +71,11 @@ describe('useNameplatePreferences', () => {
 
     profile = payload(7)
     rerender()
-    expect(result.current).toEqual({ known: true, viewerId: 7, motion: true, pauseButton: true })
+    expect(result.current).toEqual({ known: true, motion: true, pauseButton: true })
 
     profile = payload(7, { nameplate_motion: false, nameplate_pause_button: false })
     rerender()
-    expect(result.current).toEqual({
-      known: true,
-      viewerId: 7,
-      motion: false,
-      pauseButton: false,
-    })
+    expect(result.current).toEqual({ known: true, motion: false, pauseButton: false })
   })
 })
 
@@ -152,6 +151,29 @@ describe('useSaveNameplateMotion', () => {
       (queryClient.getQueryData(queryKeys.auth.profile) as ReturnType<typeof payload>).user
     ).toEqual({ id: 8, preferences: { nameplate_motion: false } })
     expect(invalidate).not.toHaveBeenCalled()
+  })
+
+  it('reports the last press as unconfirmed while it is pending or after it failed, not once it succeeded', async () => {
+    const queryClient = client(payload(7))
+    const { result } = renderHook(() => useSaveNameplateMotion(), {
+      wrapper: createWrapperWithClient(queryClient),
+    })
+    expect(readUnconfirmedMotion(queryClient)).toBeNull()
+
+    const saved = deferredPatch()
+    await act(async () => result.current.mutate(false))
+    expect(readUnconfirmedMotion(queryClient)).toBe(false)
+    await act(async () => saved().resolve(false))
+    expect(readUnconfirmedMotion(queryClient)).toBeNull()
+
+    const failed = deferredPatch()
+    await act(async () => result.current.mutate(true))
+    await act(async () => failed().reject())
+    expect(readUnconfirmedMotion(queryClient)).toBe(true)
+
+    // Sign-out's clear takes it with the viewer.
+    act(() => queryClient.clear())
+    expect(readUnconfirmedMotion(queryClient)).toBeNull()
   })
 
   it('rolls back a lone failed press without a refetch', async () => {

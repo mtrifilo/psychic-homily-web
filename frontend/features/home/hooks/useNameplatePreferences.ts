@@ -1,6 +1,6 @@
 'use client'
 
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { apiRequest, API_ENDPOINTS } from '@/lib/api'
 import { refetchAfterMutation } from '@/lib/refetchAfterMutation'
 import { queryKeys } from '@/lib/queryClient'
@@ -38,12 +38,25 @@ const MOTION_WRITES = ['nameplate-motion']
  * read as on), so this gates on the payload naming a user first.
  */
 export function useNameplatePreferences():
-  | ({ known: true; viewerId: unknown } & ResolvedNameplatePreferences)
+  | ({ known: true } & ResolvedNameplatePreferences)
   | { known: false } {
   const { data } = useProfile()
   const profile = data as ProfileWithNameplatePreferences | undefined
   if (!profile?.user) return { known: false }
-  return { known: true, viewerId: readProfileViewerId(profile), ...resolveNameplatePreferences(profile) }
+  return { known: true, ...resolveNameplatePreferences(profile) }
+}
+
+/**
+ * The motion this tab last asked for that the account has not confirmed: the
+ * last write is still pending or failed. Null once it succeeded, when the
+ * profile holds it and the account rules again. Read from the mutation cache
+ * so it outlives the home unmounting mid-save, and so sign-out's clear drops
+ * it with the viewer.
+ */
+export function readUnconfirmedMotion(queryClient: QueryClient): boolean | null {
+  const last = queryClient.getMutationCache().findAll({ mutationKey: MOTION_WRITES }).at(-1)
+  if (!last || (last.state.status !== 'pending' && last.state.status !== 'error')) return null
+  return typeof last.state.variables === 'boolean' ? last.state.variables : null
 }
 
 /**
@@ -79,6 +92,10 @@ export function useSaveNameplateMotion() {
   >({
     mutationKey: MOTION_WRITES,
     scope: { id: 'nameplate-motion' },
+    // A failed write is kept for the tab: dropping it would let the next
+    // visit read the rolled-back profile and restart motion the person
+    // paused (readUnconfirmedMotion).
+    gcTime: Infinity,
     mutationFn: (motion: boolean) =>
       apiRequest<SetNameplatePreferencesResponse>(API_ENDPOINTS.AUTH.NAMEPLATE_PREFERENCES, {
         method: 'PATCH',
