@@ -25,13 +25,19 @@ const (
 	// interval is the time between reads.
 	interval = 5 * time.Minute
 
-	// runTimeout bounds one cycle's reads and writes. The sum of the page caps
-	// below, at requestTimeout each, would exceed it; a cycle cut off by it is
-	// a failed read.
+	// runTimeout bounds one cycle's read and the writes that follow it. The
+	// read alone ends sooner: it makes at most maxRequestsPerCycle requests of
+	// at most requestTimeout each.
 	runTimeout = 3 * time.Minute
 
-	// runLease is how long a cycle's claim on the loop stays valid; it
-	// exceeds runTimeout plus the longest wait for a 429's retry time.
+	// maxInCycleRetryWait is the longest a cycle waits for a 429's retry time
+	// before reading; a later retry time skips the cycle instead.
+	maxInCycleRetryWait = interval
+
+	// runLease is how long a cycle's claim on the loop stays valid, so no
+	// other instance starts a cycle while this one may still run. It exceeds
+	// maxInCycleRetryWait plus runTimeout plus bookkeepingTimeout, a cycle's
+	// longest run.
 	runLease = 10 * time.Minute
 
 	// bookkeepingTimeout bounds the writes that record a failed read. They
@@ -41,15 +47,27 @@ const (
 
 	// spikeThreshold is the trailing-hour event count a spike must exceed.
 	spikeThreshold = 25
+
+	// maxProblemNoticesPerCycle caps the problem notices one cycle claims.
+	// The rest stay unclaimed, so a later cycle claims each one that still
+	// calls for a notice. Every notice kind shares the Discord sender's queue,
+	// which drops what it cannot hold, and a claim is spent before its notice
+	// is queued: without the cap one burst of problems would lose its own
+	// notices and push out every other kind's.
+	maxProblemNoticesPerCycle = 10
 )
 
-// Page caps: the most pages each read takes in one cycle. A cycle makes at
-// most their sum in requests, and usually three.
+// Page caps: the most pages each read takes in one cycle. A cycle reads one
+// page each of the counts, fresh and regressed lists when each fits on one
+// page, and the active list only when an issue over spikeThreshold is in
+// neither of the other two (an archived issue is counted but listed in
+// neither, so a noisy archived issue adds the active read to every cycle).
 const (
-	countPages     = 2
-	freshPages     = 3
-	regressedPages = 3
-	activePages    = 2
+	countPages          = 2
+	freshPages          = 3
+	regressedPages      = 3
+	activePages         = 2
+	maxRequestsPerCycle = countPages + freshPages + regressedPages + activePages
 )
 
 // The Status field of the "could not be read" notice when the read got no
@@ -172,22 +190,40 @@ type cycleStats struct {
 	newNotices  int
 	backNotices int
 	spikes      int
-	failure     bool
-	recorded    int
-	cleared     int64
-	invalidRows int
+	// deferred counts the notices left unclaimed for a later cycle by
+	// maxProblemNoticesPerCycle.
+	deferred              int
+	unreadableNoticeSent  bool
+	recordedWithoutNotice int
+	cleared               int64
+	invalidRows           int
+}
+
+func (st cycleStats) problemNotices() int {
+	return st.newNotices + st.backNotices + st.spikes
 }
 
 func (st cycleStats) notices() int {
-	n := st.newNotices + st.backNotices + st.spikes
-	if st.failure {
+	n := st.problemNotices()
+	if st.unreadableNoticeSent {
 		n++
 	}
 	return n
 }
 
+// budgetLeft reports whether this cycle may claim another problem notice,
+// counting a refusal as deferred.
+func (st *cycleStats) budgetLeft() bool {
+	if st.problemNotices() < maxProblemNoticesPerCycle {
+		return true
+	}
+	st.deferred++
+	return false
+}
+
 // runCycle runs one cycle and writes one log line and the run row. The row's
-// count is the notices sent; a failed read reports an error.
+// count is the notices queued; a failed read reports an error. Delivery is the
+// Discord sender's, which logs each notice's outcome.
 func (w *Watcher) runCycle(ctx context.Context) {
 	stats, err := w.run(ctx)
 	attrs := []any{
@@ -195,8 +231,9 @@ func (w *Watcher) runCycle(ctx context.Context) {
 		"new", stats.newNotices,
 		"back", stats.backNotices,
 		"spiking", stats.spikes,
-		"unreadable_notice", stats.failure,
-		"recorded_without_notice", stats.recorded,
+		"deferred", stats.deferred,
+		"unreadable_notice", stats.unreadableNoticeSent,
+		"recorded_without_notice", stats.recordedWithoutNotice,
 		"regressed_cleared", stats.cleared,
 		"invalid_rows", stats.invalidRows,
 		"first_read", stats.firstRead,
@@ -205,7 +242,7 @@ func (w *Watcher) runCycle(ctx context.Context) {
 	switch {
 	case err != nil:
 		shared.LogCycleFailure(w.logger, "sentry problem watch: cycle failed", err, attrs...)
-	case stats.notices() > 0 || stats.firstRead || stats.skipped || stats.invalidRows > 0:
+	case stats.notices() > 0 || stats.deferred > 0 || stats.firstRead || stats.skipped || stats.invalidRows > 0:
 		w.logger.Info("sentry problem watch: cycle complete", attrs...)
 	default:
 		w.logger.Debug("sentry problem watch: cycle complete", attrs...)
@@ -219,7 +256,7 @@ func (w *Watcher) runCycle(ctx context.Context) {
 func (w *Watcher) run(ctx context.Context) (cycleStats, error) {
 	var stats cycleStats
 	if wait := w.retryAt.Sub(w.clock.Now()); wait > 0 {
-		if wait > interval {
+		if wait > maxInCycleRetryWait {
 			stats.skipped = true
 			return stats, nil
 		}
@@ -242,10 +279,7 @@ func (w *Watcher) run(ctx context.Context) (cycleStats, error) {
 			// Shutdown, not a failed read.
 			return stats, ctx.Err()
 		}
-		if runCtx.Err() != nil {
-			err = &readError{reason: "timed out after " + runTimeout.String()}
-		}
-		stats.failure = w.readFailed(ctx, err)
+		stats.unreadableNoticeSent = w.readFailed(ctx, err)
 		return stats, err
 	}
 	if reopened, err := w.store.clearFailure(runCtx); err != nil {
@@ -322,7 +356,13 @@ func read(ctx context.Context, s *session) (snapshot, error) {
 		return snap, err
 	}
 	snap.fresh = snap.validate(rows)
-	rows, snap.regressedComplete, err = s.issues(ctx, regressedQuery, "14d", "date", regressedPages, nil)
+	// A list read as complete must hold every regressed issue, or
+	// clearRegressed would drop a mark that still applies and the regression
+	// would be announced again. Sentry's cursor carries the last row's sort
+	// value, so the regressed list is sorted by first seen, which never
+	// changes: sorted by last seen, an issue getting events mid-read would
+	// jump to a page already read and be missed.
+	rows, snap.regressedComplete, err = s.issues(ctx, regressedQuery, "14d", "new", regressedPages, nil)
 	if err != nil {
 		return snap, err
 	}
@@ -340,21 +380,26 @@ func read(ctx context.Context, s *session) (snapshot, error) {
 	if len(missing) == 0 {
 		return snap, nil
 	}
-	foundAll := func(rows []issue) bool {
-		left := len(missing)
-		for _, row := range rows {
-			if missing[row.ShortID] {
-				left--
-			}
-		}
-		return left <= 0
-	}
-	rows, _, err = s.issues(ctx, activeQuery, "1h", "date", activePages, foundAll)
+	rows, _, err = s.issues(ctx, activeQuery, "1h", "date", activePages, allListed(missing))
 	if err != nil {
 		return snap, err
 	}
 	snap.active = snap.validate(rows)
 	return snap, nil
+}
+
+// allListed returns an early stop for a paged read: true once the rows read so
+// far list every short ID in wanted. A row listed twice counts once.
+func allListed(wanted map[string]bool) func([]issue) bool {
+	return func(rows []issue) bool {
+		found := map[string]bool{}
+		for _, row := range rows {
+			if wanted[row.ShortID] {
+				found[row.ShortID] = true
+			}
+		}
+		return len(found) == len(wanted)
+	}
 }
 
 // The shapes an issue row's identifiers must have before any of them reaches
@@ -409,7 +454,8 @@ func (snap *snapshot) validate(rows []issue) []problem {
 
 // announce claims and sends what one successful read calls for, in order:
 // new problems, problems back, spikes, then the baseline when this was the
-// first successful read.
+// first successful read. Problem notices stop at maxProblemNoticesPerCycle;
+// what is left stays unclaimed for later cycles.
 func (w *Watcher) announce(ctx context.Context, snap snapshot, readStart time.Time, stats *cycleStats) error {
 	baseline, err := w.store.hasBaseline(ctx)
 	if err != nil {
@@ -437,13 +483,16 @@ func (w *Watcher) announce(ctx context.Context, snap snapshot, readStart time.Ti
 func (w *Watcher) announceNew(ctx context.Context, snap snapshot, now time.Time, stats *cycleStats) error {
 	for _, p := range snap.fresh {
 		announce := now.Sub(p.firstSeen) <= newWindow
+		if announce && !stats.budgetLeft() {
+			continue
+		}
 		claimed, err := w.store.recordIssue(ctx, p.id, now, announce)
 		if err != nil {
 			return err
 		}
 		switch {
 		case !announce:
-			stats.recorded++
+			stats.recordedWithoutNotice++
 		case claimed:
 			w.send(notification.SentryProblemNew, p, snap)
 			stats.newNotices++
@@ -466,7 +515,10 @@ func (w *Watcher) announceBack(ctx context.Context, snap snapshot, baseline bool
 			if err := w.store.markRegressedWithoutNotice(ctx, p.id, now); err != nil {
 				return err
 			}
-			stats.recorded++
+			stats.recordedWithoutNotice++
+			continue
+		}
+		if !stats.budgetLeft() {
 			continue
 		}
 		claimed, err := w.store.claimBack(ctx, p.id, now)
@@ -496,6 +548,9 @@ func (w *Watcher) announceSpikes(ctx context.Context, snap snapshot, now time.Ti
 			continue
 		}
 		seen[p.id] = true
+		if !stats.budgetLeft() {
+			continue
+		}
 		claimed, err := w.store.claimSpike(ctx, p.id, now)
 		if err != nil {
 			return err

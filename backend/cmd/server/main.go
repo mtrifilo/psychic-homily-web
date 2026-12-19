@@ -694,9 +694,9 @@ func main() {
 	// require a deliberate act to switch off, never an omission.
 	//
 	// It watches every loop started above that keeps run state: those with an
-	// interval of an hour or more, and the IndexNow pinger and the page refresh
-	// sender, which opt in with an explicit store. Other shorter loops keep no
-	// run state, so they are outside its coverage.
+	// interval of an hour or more, and the IndexNow pinger, the page refresh
+	// sender and the Sentry problem watch, which opt in with an explicit store.
+	// Other shorter loops keep no run state, so they are outside its coverage.
 	//
 	// Switching a sweep off with its DISABLE_*/ENABLE_* flag does NOT silence it
 	// immediately if it has run in this environment before: the row survives with

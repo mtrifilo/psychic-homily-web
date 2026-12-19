@@ -80,8 +80,9 @@ type standIn struct {
 	// fail, when set, answers every request.
 	fail     func(w http.ResponseWriter)
 	requests []recordedRequest
-	// beforeCounts, when set, runs before the events table is answered.
-	beforeCounts func()
+	// beforeActive, when set, runs before the active list is answered, the
+	// last request of a read that makes it.
+	beforeActive func()
 }
 
 func newStandIn(t *testing.T) *standIn {
@@ -107,14 +108,14 @@ func (s *standIn) recorded() []recordedRequest {
 func (s *standIn) serve(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.requests = append(s.requests, recordedRequest{Method: r.Method, Path: r.URL.Path, Query: r.URL.Query(), Auth: r.Header.Get("Authorization")})
-	fail, before := s.fail, s.beforeCounts
+	fail, before := s.fail, s.beforeActive
 	s.mu.Unlock()
 
 	if fail != nil {
 		fail(w)
 		return
 	}
-	if r.URL.Path == eventsPath && before != nil {
+	if r.URL.Query().Get("query") == activeQuery && before != nil {
 		before()
 	}
 

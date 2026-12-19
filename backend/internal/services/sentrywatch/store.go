@@ -23,6 +23,9 @@ const (
 // store is the watch's memory in sentry_issue_notices and sentry_watch_state.
 // Every claim is one statement whose row count is 1 for exactly one caller,
 // however many readers run it at once; only that caller sends the notice.
+// The claim commits before the notice is queued, so a notice is sent at most
+// once: one lost after its claim (a crash, a full send queue, Discord refusing
+// it) is never retried, because a duplicate is the worse failure.
 // Every time it writes is the caller's, truncated to the database's
 // microsecond precision.
 type store struct{ db *gorm.DB }

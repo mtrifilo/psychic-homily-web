@@ -57,7 +57,7 @@ func TestRead_RequestsAreTheDocumentedGETs(t *testing.T) {
 	}
 	for i, want := range []map[string][]string{
 		issuesQuery("is:unresolved level:[fatal,error,warning] firstSeen:-24h", "24h", "new"),
-		issuesQuery("is:unresolved is:regressed level:[fatal,error,warning]", "14d", "date"),
+		issuesQuery("is:unresolved is:regressed level:[fatal,error,warning]", "14d", "new"),
 		issuesQuery("is:unresolved level:[fatal,error,warning] lastSeen:-1h", "1h", "date"),
 	} {
 		assert.Equal(t, "/api/0/organizations/psychic-homily/issues/", reqs[i+1].Path)
@@ -263,9 +263,41 @@ func TestIssues_LastPageIsComplete(t *testing.T) {
 		_, _ = w.Write([]byte(`[]`))
 	}))
 	defer srv.Close()
-	_, complete, err := testSession(srv.URL).issues(context.Background(), regressedQuery, "14d", "date", 3, nil)
+	_, complete, err := testSession(srv.URL).issues(context.Background(), regressedQuery, "14d", "new", 3, nil)
 	require.NoError(t, err)
 	assert.True(t, complete)
+}
+
+// The active read stops at the first page that, with the pages before it,
+// lists every issue it looks for; a row listed twice counts once.
+func TestIssues_ActiveReadStopsOnceAllAreListed(t *testing.T) {
+	pages := [][]string{{"GO-HTTP-A", "GO-HTTP-A"}, {"GO-HTTP-B"}, {"GO-HTTP-C"}}
+	var served int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		page := pages[served]
+		served++
+		next := "0:" + strconv.Itoa(served*100) + ":0"
+		w.Header().Set("Link", `<https://x/>; rel="next"; results="true"; cursor="`+next+`"`)
+		rows := make([]string, 0, len(page))
+		for _, shortID := range page {
+			rows = append(rows, `{"id":"1","shortId":"`+shortID+`"}`)
+		}
+		_, _ = w.Write([]byte("[" + strings.Join(rows, ",") + "]"))
+	}))
+	defer srv.Close()
+
+	wanted := map[string]bool{"GO-HTTP-A": true, "GO-HTTP-B": true}
+	rows, _, err := testSession(srv.URL).issues(context.Background(), activeQuery, "1h", "date", 3, allListed(wanted))
+	require.NoError(t, err)
+	assert.Equal(t, 2, served, "the duplicate on page 1 does not stop the read; page 2 completes it")
+	assert.Len(t, rows, 3)
+}
+
+// The read's requests end well inside runTimeout, and a cycle's longest run,
+// its wait for a 429's retry time included, inside its lease.
+func TestCycleTimingBounds(t *testing.T) {
+	assert.Less(t, time.Duration(maxRequestsPerCycle)*requestTimeout, runTimeout)
+	assert.Greater(t, runLease, maxInCycleRetryWait+runTimeout+bookkeepingTimeout)
 }
 
 func TestEventCount(t *testing.T) {

@@ -114,25 +114,33 @@ func (s *WatcherSuite) TestNewProblemIsAnnouncedOnce() {
 	s.Empty(p, "a second cycle, by a new watcher as after a restart, sends nothing")
 }
 
-// With an empty table, an issue first seen more than 24 hours ago is
-// recorded without a notice, as is every regression the first read finds;
-// an issue first seen within 24 hours is still announced.
+// With an empty table, an issue first seen more than 24 hours ago gets no
+// "new" notice and every regression the first read finds is recorded without
+// a "back" notice; an issue first seen within 24 hours is still announced.
+// The fresh query asks Sentry for the last 24 hours only, so the old issue in
+// the fresh list stands for a wider answer than asked: the watch's own window
+// still holds. Spikes follow their own rules from the first read on.
 func (s *WatcherSuite) TestFirstRunDoesNotFlood() {
 	old := goIssue("4100000002", "GO-HTTP-2", 72*time.Hour)
 	recent := goIssue("4100000003", "GO-HTTP-3", time.Hour)
 	regressed := goIssue("4100000004", "GO-HTTP-4", 30*24*time.Hour)
 	regressed.Substatus = "regressed"
+	oldSpiking := goIssue("4100000005", "GO-HTTP-5", 30*24*time.Hour)
 	s.si.set(func(si *standIn) {
 		si.fresh = []standInIssue{old, recent}
 		si.regressed = []standInIssue{regressed}
-		si.counts = map[string]int{"GO-HTTP-3": 2}
+		si.active = []standInIssue{oldSpiking}
+		si.counts = map[string]int{"GO-HTTP-3": 2, "GO-HTTP-5": 40}
 	})
 
 	stats := s.mustCycle(nil)
 	p, _ := s.sent.take()
-	s.Equal([]notification.SentryProblem{problemOf(notification.SentryProblemNew, recent, 2)}, p)
+	s.Equal([]notification.SentryProblem{
+		problemOf(notification.SentryProblemNew, recent, 2),
+		problemOf(notification.SentryProblemSpiking, oldSpiking, 40),
+	}, p)
 	s.True(stats.firstRead)
-	s.Equal(2, stats.recorded)
+	s.Equal(2, stats.recordedWithoutNotice)
 
 	var rows int64
 	s.Require().NoError(s.db.Raw(`SELECT count(*) FROM sentry_issue_notices WHERE issue_id IN (4100000002, 4100000004)`).Scan(&rows).Error)
@@ -268,12 +276,58 @@ func (s *WatcherSuite) TestNoSpikeWithinAnHourOfItsOwnNotice() {
 }
 
 // ──────────────────────────────────────────────
+// Cap per cycle
+// ──────────────────────────────────────────────
+
+// A cycle claims at most maxProblemNoticesPerCycle problem notices, new
+// first, then back, then spiking; the rest stay unclaimed and the next cycle
+// sends them.
+func (s *WatcherSuite) TestProblemNoticesPerCycleAreCapped() {
+	s.baseline()
+	var fresh []standInIssue
+	counts := map[string]int{}
+	for i := range maxProblemNoticesPerCycle - 1 {
+		shortID := "GO-HTTP-F" + strconv.Itoa(i)
+		fresh = append(fresh, goIssue(strconv.Itoa(4100000100+i), shortID, time.Minute))
+		counts[shortID] = 1
+	}
+	back := goIssue("4100000200", "GO-HTTP-BK", 30*24*time.Hour)
+	back.Substatus = "regressed"
+	spiking := goIssue("4100000201", "GO-HTTP-SP", 30*24*time.Hour)
+	counts["GO-HTTP-BK"] = 2
+	counts["GO-HTTP-SP"] = 30
+	s.si.set(func(si *standIn) {
+		si.fresh = fresh
+		si.regressed = []standInIssue{back}
+		si.active = []standInIssue{spiking}
+		si.counts = counts
+	})
+
+	stats := s.mustCycle(nil)
+	p, _ := s.sent.take()
+	s.Len(p, maxProblemNoticesPerCycle)
+	s.Equal(maxProblemNoticesPerCycle-1, stats.newNotices)
+	s.Equal(1, stats.backNotices)
+	s.Zero(stats.spikes)
+	s.Equal(1, stats.deferred, "the spike waits for the next cycle")
+
+	stats = s.mustCycle(nil)
+	p, _ = s.sent.take()
+	s.Equal([]notification.SentryProblem{problemOf(notification.SentryProblemSpiking, spiking, 30)}, p)
+	s.Zero(stats.deferred)
+
+	s.mustCycle(nil)
+	p, _ = s.sent.take()
+	s.Empty(p, "nothing is sent twice")
+}
+
+// ──────────────────────────────────────────────
 // Exactly once
 // ──────────────────────────────────────────────
 
 // Two cycles that read at the same time, as two instances during a deploy
-// would, send each notice once: both finish their reads before either
-// claims.
+// would, send each notice once. Both wait at their reads' last request, so
+// neither has claimed anything when both go on to claim.
 func (s *WatcherSuite) TestTwoConcurrentCyclesSendEachNoticeOnce() {
 	for round := 0; round < 10; round++ {
 		s.SetupTest()
@@ -290,7 +344,7 @@ func (s *WatcherSuite) TestTwoConcurrentCyclesSendEachNoticeOnce() {
 			si.regressed = []standInIssue{back}
 			si.active = []standInIssue{spiking}
 			si.counts = map[string]int{"GO-HTTP-N": 3, "GO-HTTP-R": 4, "GO-HTTP-S": 50}
-			si.beforeCounts = func() { arrived.Done(); arrived.Wait() }
+			si.beforeActive = func() { arrived.Done(); arrived.Wait() }
 		})
 
 		var wg sync.WaitGroup
@@ -370,14 +424,14 @@ func (s *WatcherSuite) TestFailedReadsAnnounceOncePerRun() {
 		s.si.set(func(si *standIn) { si.fail = func(w http.ResponseWriter) { w.WriteHeader(status) } })
 		stats, err := s.cycle(nil)
 		s.Error(err)
-		s.True(stats.failure)
+		s.True(stats.unreadableNoticeSent)
 		_, u := s.sent.take()
 		s.Equal([]string{strconv.Itoa(status) + " since " + dbTime(s.clock.Now()).Format(time.RFC3339)}, u)
 
 		s.clock.Advance(interval)
 		stats, err = s.cycle(nil)
 		s.Error(err)
-		s.False(stats.failure)
+		s.False(stats.unreadableNoticeSent)
 		_, u = s.sent.take()
 		s.Empty(u, "no second notice until a read succeeds")
 
