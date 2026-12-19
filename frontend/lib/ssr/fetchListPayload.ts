@@ -11,6 +11,7 @@ import {
   listQueryParamNames,
   reportServerFetchFailure,
 } from '@/lib/ssr/reportServerFetchFailure'
+import { serverReadFetch } from '@/lib/ssr/serverReadFetch'
 import { serverReadHeaders } from '@/lib/ssr/serverReadHeaders'
 
 /**
@@ -158,11 +159,15 @@ export async function fetchListPayload<T>({
   fetchImpl = fetch,
 }: FetchListPayloadOptions<T>): Promise<T | null> {
   try {
-    const res = await fetchImpl(url, {
-      headers: serverReadHeaders(),
-      next: { revalidate: revalidateSeconds },
-      signal: createBuildTimeApiSignal(timeoutMs),
-    })
+    const res = await serverReadFetch(
+      url,
+      {
+        headers: serverReadHeaders(),
+        next: { revalidate: revalidateSeconds },
+        signal: createBuildTimeApiSignal(timeoutMs),
+      },
+      fetchImpl,
+    )
 
     if (res.status === 404 && notFoundPayload !== undefined) {
       return notFoundPayload

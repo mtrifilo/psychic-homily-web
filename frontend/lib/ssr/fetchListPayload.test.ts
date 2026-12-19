@@ -12,6 +12,7 @@ vi.mock('@sentry/nextjs', () => ({
 
 import { FIRST_SCREEN_REVALIDATE_SECONDS, fetchListPayload } from './fetchListPayload'
 import { resetServerFetchReportThrottleForTests } from '@/lib/ssr/reportServerFetchFailure'
+import { fetchFailed } from '@/test/fetchFailed'
 
 // Each test starts with every route's report window open.
 beforeEach(() => {
@@ -237,6 +238,39 @@ describe('fetchListPayload', () => {
 
     await expect(call(fetchImpl)).resolves.toBeNull()
     expect(captureException).toHaveBeenCalled()
+  })
+
+  describe('a read that dies on a stale keep-alive connection', () => {
+    const connectionReset = () => fetchFailed('ECONNRESET')
+
+    it('is sent again once, and the second answer is the payload, with nothing reported', async () => {
+      const body = { venues: [{ slug: 'the-rebel-lounge' }], total: 1 }
+      const fetchImpl = vi
+        .fn()
+        .mockRejectedValueOnce(connectionReset())
+        .mockResolvedValueOnce(jsonResponse(body))
+
+      await expect(call(fetchImpl)).resolves.toEqual(body)
+      expect(fetchImpl).toHaveBeenCalledTimes(2)
+      expect(captureException).not.toHaveBeenCalled()
+      expect(captureMessage).not.toHaveBeenCalled()
+    })
+
+    it('returns null and is reported ONCE when the second attempt fails too', async () => {
+      const second = connectionReset()
+      const fetchImpl = vi
+        .fn()
+        .mockRejectedValueOnce(connectionReset())
+        .mockRejectedValueOnce(second)
+
+      await expect(call(fetchImpl)).resolves.toBeNull()
+      expect(fetchImpl).toHaveBeenCalledTimes(2)
+      expect(captureException).toHaveBeenCalledTimes(1)
+      expect(captureException).toHaveBeenCalledWith(
+        second,
+        expect.objectContaining({ tags: { service: 'venues-first-screen' } }),
+      )
+    })
   })
 
   // A shape-drifted 200 must not reach the query cache. For venues and scenes

@@ -33,6 +33,7 @@ import { SITE_URL } from '@/lib/seo/siteMetadata'
 import { getShowLifecycleState, hasShowStarted } from '@/lib/utils/showTiming'
 import { API_BASE_URL } from '@/lib/api-base'
 import { reportServerFetchFailure } from '@/lib/ssr/reportServerFetchFailure'
+import { serverReadFetch } from '@/lib/ssr/serverReadFetch'
 import { serverReadHeaders } from '@/lib/ssr/serverReadHeaders'
 import { queryKeys } from '@/lib/queryClient'
 import { prefetchEntities } from '@/lib/query-hydration'
@@ -61,7 +62,7 @@ interface ShowPageProps {
  */
 const getShow = cache(async (slug: string): Promise<ShowResponse | null> => {
   try {
-    const res = await fetch(`${API_BASE_URL}/shows/${encodeURIComponent(slug)}`, {
+    const res = await serverReadFetch(`${API_BASE_URL}/shows/${encodeURIComponent(slug)}`, {
       headers: serverReadHeaders(),
       next: { revalidate: 3600 },
     })
@@ -112,7 +113,7 @@ async function getShowTimeline(
   slug: string,
 ): Promise<ShowTimelineResponse | null> {
   try {
-    const res = await fetch(
+    const res = await serverReadFetch(
       `${API_BASE_URL}/shows/${encodeURIComponent(slug)}/timeline`,
       { headers: serverReadHeaders(), next: { revalidate: 3600 } },
     )
