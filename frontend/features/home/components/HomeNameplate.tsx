@@ -1,8 +1,5 @@
 import { HomeDateline } from './HomeDateline'
-import { ScryingGridWordmark } from './scrying-grid/ScryingGridWordmark'
-// From the isomorphic module, not the client one: this file also renders on
-// the server.
-import { WORDMARK_ONE_LINE } from './scrying-grid/wordmarkPresets'
+import { HomeNameplateRig } from './HomeNameplateRig'
 
 /**
  * The signed-in home's masthead, above the sections (Product Designs Home,
@@ -11,10 +8,11 @@ import { WORDMARK_ONE_LINE } from './scrying-grid/wordmarkPresets'
  * Below `sm` the top bar carries the wordmark (TopBar's `sm:hidden` mark is
  * the other half of this file's `sm` split; change them together), so this is
  * the short dateline alone. From `sm` it is the one-line wordmark at nameplate
- * size, scaled to the content column (100px tall from a 1429px viewport), the
- * long dateline centred beneath, and a hairline. It scrolls with the page; it
- * is not sticky. The wordmark is decorative here (`heading={false}`): the
- * page's h1 is the runtime's.
+ * size, scaled to the content column (100px tall from a 1429px viewport), as
+ * the rig with its pause button (HomeNameplateRig), the long dateline centred
+ * beneath, and a hairline. It scrolls with the page; it is not sticky. The
+ * wordmark is decorative here: the page's h1 is the runtime's. Below `sm` the
+ * rig's box is display:none, so a phone loads no rig code.
  *
  * Isomorphic: renders under the server's SignedInHome and under the client
  * fallback alike.
@@ -32,19 +30,16 @@ export function HomeNameplate() {
   return (
     <div className="pb-5 sm:pb-8">
       <HomeDateline form="short" className="pt-3 max-[429px]:min-h-11 sm:hidden" />
+      {/* pt-8 is the rig's strike origin too (HomeNameplateRig). */}
       <div className="hidden pt-8 sm:block">
-        <ScryingGridWordmark
-          preset="nameplate"
-          lines={WORDMARK_ONE_LINE}
-          heading={false}
-          motion="settle"
-          className="mx-auto h-[clamp(56px,7vw,100px)] max-w-full"
+        <HomeNameplateRig
+          dateline={
+            <HomeDateline
+              form="long"
+              className="mt-3.5 text-center max-[669px]:min-h-9"
+            />
+          }
         />
-        <HomeDateline
-          form="long"
-          className="mt-3.5 text-center max-[669px]:min-h-9"
-        />
-        <div aria-hidden className="mt-4 h-px w-full bg-border" />
       </div>
     </div>
   )
