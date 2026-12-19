@@ -84,9 +84,9 @@ test.describe('Search palette groups', () => {
         .evaluate(el => getComputedStyle(el).color)
     ).toBe(await tokenColour(page, '--foreground'))
 
-    // "ca" matches the seeded artist and a page, and nothing on the Explore
-    // row: the hidden Explore group sits between two visible groups, and the
-    // rule above Pages looks past it.
+    // "ca" matches the seeded artist and some pages (Charts among them), and
+    // nothing on the Explore row: the hidden Explore group sits between two
+    // visible groups, and the rule above Pages looks past it.
     const search = palette.getByPlaceholder('Search entities or go to page...')
     const artists = groupHeaded(palette, 'Artists')
     await search.fill('ca')
@@ -96,8 +96,8 @@ test.describe('Search palette groups', () => {
     await expect.poll(() => topEdge(artists)).toEqual(NO_RULE)
     await expect.poll(() => topEdge(pages)).toEqual(RULE)
 
-    // "leaderboard" matches a page and nothing else: Pages is the only group
-    // on screen, so it is the first, and has no rule.
+    // "leaderboard" matches pages only (Leaderboard, and Charts by keyword):
+    // Pages is the only group on screen, so it is the first, and has no rule.
     await search.fill('leaderboard')
     await expect(artists).toBeHidden()
     await expect(explore).toBeHidden()
