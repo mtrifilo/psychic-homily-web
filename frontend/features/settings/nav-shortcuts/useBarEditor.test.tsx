@@ -17,10 +17,15 @@ vi.mock('@/lib/context/AuthContext', async () => ({
 }))
 
 function editorFor(stored: NavShortcutsDocument | null | undefined) {
+  const client = clientStoring(stored)
   const { result } = renderHook(() => useBarEditor('top_bar', id => id), {
-    wrapper: withClient(clientStoring(stored)),
+    wrapper: withClient(client),
   })
-  return result
+  // A save joins the mutation cache in the same tick as the press that
+  // starts it. Its requests go out later, so a count of requests taken right
+  // after a press would be 0 whether a save was started or not.
+  const savesStarted = () => client.getMutationCache().getAll().length
+  return { editor: result, savesStarted }
 }
 
 beforeEach(() => {
@@ -35,7 +40,7 @@ describe('useBarEditor', () => {
     { stored: undefined, when: 'the profile has not been read' },
     { stored: { version: 2, top_bar: ['home'] }, when: 'the stored document is of another version' },
   ])('saves nothing and opens no list while $when', ({ stored }) => {
-    const editor = editorFor(stored)
+    const { editor, savesStarted } = editorFor(stored)
 
     act(() => {
       editor.current.moveButton(0, 'right').onClick()
@@ -49,11 +54,11 @@ describe('useBarEditor', () => {
     expect(editor.current.footerProps.canReset).toBe(false)
     expect(editor.current.listProps.open).toBe(false)
     act(() => editor.current.listProps.onChoose('venues'))
-    expect(apiRequest).not.toHaveBeenCalled()
+    expect(savesStarted()).toBe(0)
   })
 
   it('opens no list for a seventh link', () => {
-    const editor = editorFor(null)
+    const { editor } = editorFor(null)
     expect(editor.current.ids).toHaveLength(6)
     expect(editor.current.isFull).toBe(true)
 
@@ -63,10 +68,10 @@ describe('useBarEditor', () => {
   })
 
   it('does not reset a bar the account stores no list for', () => {
-    const editor = editorFor({ version: 1, bottom_bar: ['atlas', 'browse', 'radio'] })
+    const { editor, savesStarted } = editorFor({ version: 1, bottom_bar: ['atlas', 'browse', 'radio'] })
 
     act(() => editor.current.footerProps.onReset())
 
-    expect(apiRequest).not.toHaveBeenCalled()
+    expect(savesStarted()).toBe(0)
   })
 })

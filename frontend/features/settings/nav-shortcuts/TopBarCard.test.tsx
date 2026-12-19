@@ -3,7 +3,12 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { setTopBarLinksClipped } from '@/components/layout/nav/topBarFit'
 import { TopBarCard } from './TopBarCard'
-import { answerAsServer, renderEditor, savedRequests } from '@/test/navShortcutsEditor'
+import {
+  answerAsServer,
+  cachedShortcuts,
+  renderEditor,
+  savedRequests,
+} from '@/test/navShortcutsEditor'
 
 const apiRequest = vi.fn()
 vi.mock('@/lib/api', async importOriginal => ({
@@ -232,6 +237,36 @@ describe('TopBarCard', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     await waitFor(() => expect(button('Add a link')).toHaveFocus())
     expect(apiRequest).not.toHaveBeenCalled()
+  })
+
+  // A failed save put back under the open list leaves six links again, so
+  // "Add a link", which opened the list, is disabled and cannot take focus.
+  it('gives focus to the first link when the bar is full again under an open "Add a link" list', async () => {
+    const user = userEvent.setup()
+    const { client } = renderEditor(<TopBarCard sideNavigation={false} />, null)
+    let refuse!: () => void
+    const heldSave = new Promise((_resolve, reject) => {
+      refuse = () => reject(new Error('refused'))
+    })
+    apiRequest.mockImplementation((endpoint: string, options: { method: string; body?: string }) =>
+      options.method === 'GET' ? answerAsServer(endpoint, options) : heldSave
+    )
+
+    // Five links show at once, so "Add a link" opens its list.
+    await user.click(button('Remove Atlas'))
+    await waitFor(() => expect(button('Add a link')).toBeEnabled())
+    await user.click(button('Add a link'))
+    const list = await openList()
+    await waitFor(() => expect(savedRequests(apiRequest)).toHaveLength(1))
+    await act(async () => refuse())
+    await waitFor(() => expect(cachedShortcuts(client)).toBeNull())
+
+    await user.click(row(list, 'Venues'))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(links()).toEqual(DEFAULT_LINKS)
+    expect(savedRequests(apiRequest)).toHaveLength(1)
+    await waitFor(() => expect(button('Change Home')).toHaveFocus())
   })
 
   // After the first click the x under the pointer belongs to the link that

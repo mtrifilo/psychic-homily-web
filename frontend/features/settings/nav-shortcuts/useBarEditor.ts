@@ -101,20 +101,25 @@ export function useBarEditor(bar: NavShortcutsBar, labelOf: (id: string) => stri
     []
   )
 
-  /** Whether focus was sent: false when none of the controls can take it yet. */
-  const sendPendingFocus = useCallback(() => {
-    const pending = pendingFocus.current
-    if (!pending) return false
-    for (const key of pending.controls) {
+  /** Focuses the first of `keys` whose control is on the card and enabled. False when none is. */
+  const focusFirstEnabled = useCallback((keys: readonly string[]) => {
+    for (const key of keys) {
       const target = controls.current.get(key)
       if (target && !(target as HTMLButtonElement).disabled) {
         target.focus()
-        pendingFocus.current = null
         return true
       }
     }
     return false
   }, [])
+
+  /** Whether focus was sent: false when none of the controls can take it yet. */
+  const sendPendingFocus = useCallback(() => {
+    const pending = pendingFocus.current
+    if (!pending || !focusFirstEnabled(pending.controls)) return false
+    pendingFocus.current = null
+    return true
+  }, [focusFirstEnabled])
 
   // Focus follows a change once the bar shows it. The control it goes to can
   // be disabled or absent until then (the arrow of a tab moved to the end,
@@ -172,15 +177,16 @@ export function useBarEditor(bar: NavShortcutsBar, labelOf: (id: string) => stri
    * sends focus from here. After a choice it goes to the slot that changed:
    * "Add a link" opened the list for a new link, and at six links it is
    * disabled. Closed any other way, it goes back to the control that opened
-   * the list, or to "Add a link" when the link that opened it is gone.
+   * the list. A bar put back under an open list can leave that control gone
+   * (its link removed) or disabled ("Add a link" at six links again): focus
+   * then goes to "Add a link", or to the first link, whichever can take it.
    */
   const onListCloseAutoFocus = (event: Event) => {
     event.preventDefault()
     const chosen = listLeaving.current
     listLeaving.current = false
     if (chosen && sendPendingFocus()) return
-    const back = controls.current.get(opener(list.slot)) ?? controls.current.get(control.add)
-    back?.focus()
+    focusFirstEnabled([opener(list.slot), control.add, control.change(0)])
   }
 
   const move = (index: number, direction: MoveDirection) => {

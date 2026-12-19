@@ -1,5 +1,6 @@
 'use client'
 
+import { useCallback } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiRequest, API_ENDPOINTS } from '@/lib/api'
 import { queryKeys } from '@/lib/queryClient'
@@ -24,6 +25,21 @@ const NAV_SHORTCUTS_MUTATION_KEY = ['auth', 'preferences', NAV_SHORTCUTS_KEY] as
 export interface NavShortcutsBarChange {
   bar: NavShortcutsBar
   ids: readonly string[] | null
+}
+
+/**
+ * A change, and the account whose bar it was made on. A save can wait in line
+ * behind another one, and when its turn comes it must still go to that
+ * account, whichever account the tab shows by then.
+ */
+interface IssuedChange extends NavShortcutsBarChange {
+  viewerId: unknown
+}
+
+/** What a bar's editor gets: the save, and whether its last save failed. */
+export interface NavShortcutsWrite {
+  mutate: (change: NavShortcutsBarChange, options?: { onSuccess?: () => void }) => void
+  isError: boolean
 }
 
 // Shared by every observer of the mutation. Each bar's card holds one, and
@@ -70,14 +86,14 @@ interface WriteContext {
  * Read past the query cache: a profile fetched into the cache would paint the
  * bar as stored over the change the person has just made.
  *
- * Refused, so nothing is saved, when the session has become another
- * account's since this tab read its profile, and when the document is of
- * another version, which this build would overwrite.
+ * Refused, so nothing is saved, when the session is not the account the
+ * change was made on (`viewerId`), and when the document is of another
+ * version, which this build would overwrite.
  */
 async function readHeldNavShortcuts(viewerId: unknown): Promise<NavShortcutsDocument | null> {
   const profile = await apiRequest<unknown>(API_ENDPOINTS.AUTH.PROFILE, { method: 'GET' })
   if (!isSameUserId(readProfileViewerId(profile) as UserIdLike, viewerId as UserIdLike)) {
-    throw new Error('The session is not the account this tab shows')
+    throw new Error('The session is not the account the change was made on')
   }
   const held = readProfilePreference<NavShortcutsDocument>(profile, NAV_SHORTCUTS_KEY)
   if (!canEditNavShortcuts(held)) {
@@ -116,21 +132,25 @@ async function readHeldNavShortcuts(viewerId: unknown): Promise<NavShortcutsDocu
  * failure back to that write's own starting document). A change to how either
  * settles should be weighed against the other.
  */
-export function useWriteNavShortcuts() {
+export function useWriteNavShortcuts(): NavShortcutsWrite {
   const queryClient = useQueryClient()
 
-  return useMutation<NavShortcutsResponse, Error, NavShortcutsBarChange, WriteContext>({
+  const { mutate: issue, isError } = useMutation<
+    NavShortcutsResponse,
+    Error,
+    IssuedChange,
+    WriteContext
+  >({
     mutationKey: NAV_SHORTCUTS_MUTATION_KEY,
     scope: { id: NAV_SHORTCUTS_KEY },
-    mutationFn: async ({ bar, ids }: NavShortcutsBarChange) => {
-      const viewerId = readProfileViewerId(queryClient.getQueryData(queryKeys.auth.profile))
+    mutationFn: async ({ bar, ids, viewerId }: IssuedChange) => {
       const document = navShortcutsWithBar(await readHeldNavShortcuts(viewerId), bar, ids)
       return apiRequest<NavShortcutsResponse>(
         API_ENDPOINTS.AUTH.NAV_SHORTCUTS,
         document ? { method: 'PUT', body: JSON.stringify(document) } : { method: 'DELETE' }
       )
     },
-    onMutate: async ({ bar, ids }: NavShortcutsBarChange) => {
+    onMutate: async ({ bar, ids }: IssuedChange) => {
       await queryClient.cancelQueries({ queryKey: queryKeys.auth.profile })
       const cached = queryClient.getQueryData(queryKeys.auth.profile)
       const viewerId = readProfileViewerId(cached)
@@ -193,4 +213,14 @@ export function useWriteNavShortcuts() {
       })
     },
   })
+
+  const mutate = useCallback<NavShortcutsWrite['mutate']>(
+    (change, options) => {
+      const viewerId = readProfileViewerId(queryClient.getQueryData(queryKeys.auth.profile))
+      issue({ ...change, viewerId }, options)
+    },
+    [issue, queryClient]
+  )
+
+  return { mutate, isError }
 }

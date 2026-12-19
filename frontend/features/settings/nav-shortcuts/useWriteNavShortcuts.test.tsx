@@ -242,6 +242,23 @@ describe('useWriteNavShortcuts', () => {
     expect(client.getQueryData(queryKeys.auth.profile)).toEqual(nextAccount)
   })
 
+  // The tab can come to show another account with no sign-out here to clear
+  // the queue: a sign-in in another tab, then a profile refetch in this one.
+  it('does not send a save that waited in line once the tab and the session are another account\'s', async () => {
+    const { client, first } = await twoWritesInFlight()
+    await savesSent(1)
+    const nextAccount = { success: true, user: { id: 8, preferences: { nav_shortcuts: null } } }
+    act(() => client.setQueryData(queryKeys.auth.profile, nextAccount))
+    sessionBecomes(8)
+    savedOnAnotherDevice(null)
+
+    await act(async () => first.succeed(FIRST))
+
+    await waitFor(() => expect(client.isMutating()).toBe(0))
+    expect(savedRequests(apiRequest)).toHaveLength(1)
+    expect(client.getQueryData(queryKeys.auth.profile)).toEqual(nextAccount)
+  })
+
   // A sign-out clears the caches with the second write still queued behind
   // the first, and a queued write that is cleared never settles.
   it.each([
