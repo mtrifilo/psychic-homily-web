@@ -102,6 +102,10 @@ const (
 	kindShowReport       noticeKind = "show_report"
 	kindNewVenue         noticeKind = "new_venue"
 	kindNewRadioShows    noticeKind = "new_radio_shows"
+	kindSentryNew        noticeKind = "sentry_problem_new"
+	kindSentryBack       noticeKind = "sentry_problem_back"
+	kindSentrySpiking    noticeKind = "sentry_problem_spiking"
+	kindSentryUnreadable noticeKind = "sentry_unreadable"
 )
 
 // The four ways a notice ends. Every accepted or refused notice ends in
