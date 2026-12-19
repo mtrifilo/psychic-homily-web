@@ -2,6 +2,7 @@
 
 import { useCallback } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import type { QueryClient } from '@tanstack/react-query'
 import { apiRequest, API_ENDPOINTS } from '@/lib/api'
 import { queryKeys } from '@/lib/queryClient'
 import {
@@ -103,6 +104,37 @@ async function readHeldNavShortcuts(viewerId: unknown): Promise<NavShortcutsDocu
 }
 
 /**
+ * Write what a settled save leaves the account holding into the profile
+ * cache, when that save is the last one issued.
+ *
+ * A profile read can start while a save is out (a page mounting, the session
+ * poll), be answered from before the save, and arrive after it. Landing on
+ * the settled entry it would put the old bar back and leave the entry
+ * looking fresh. So a read in flight is dropped first; the next one starts
+ * after the save and reads what it stored.
+ *
+ * Only while the entry still holds the account the change was made on. A
+ * save can outlive its session, and the entry is then the next session's:
+ * its first read, dropped, would leave that session with no answer about who
+ * is signed in.
+ */
+async function settleCache(
+  queryClient: QueryClient,
+  context: WriteContext,
+  document: NavShortcutsDocument | null
+) {
+  if (context.issue !== issuedWrites) return
+  const cached = queryClient.getQueryData(queryKeys.auth.profile)
+  if (cached === undefined || readProfileViewerId(cached) !== context.viewerId) return
+  await queryClient.cancelQueries({ queryKey: queryKeys.auth.profile })
+  // A change made while the read was being dropped is the last write now.
+  if (context.issue !== issuedWrites) return
+  queryClient.setQueryData(queryKeys.auth.profile, (old: unknown) =>
+    settleProfilePreference(old, context.viewerId, NAV_SHORTCUTS_KEY, document)
+  )
+}
+
+/**
  * Save one bar's list, optimistically.
  *
  * Both bars read the document from the profile cache, so writing it there is
@@ -125,7 +157,9 @@ async function readHeldNavShortcuts(viewerId: unknown): Promise<NavShortcutsDocu
  *   earlier response would undo a change the person has already seen applied.
  *   When that last write fails, the cache goes back to what the server last
  *   confirmed, not to the optimistic document of a write that failed before
- *   it.
+ *   it. The same goes for marking the entry stale: marked while a later save
+ *   is out, it would have the next page to mount read the profile from
+ *   before that save.
  *
  * `useWriteHomeLayout` writes another profile preference the same optimistic
  * way and settles overlapping writes by a rule of its own (no scope, each
@@ -188,25 +222,21 @@ export function useWriteNavShortcuts(): NavShortcutsWrite {
       )
       return { issue: ++issuedWrites, viewerId, run }
     },
-    onSuccess: (response: NavShortcutsResponse, _change, context) => {
+    onSuccess: async (response: NavShortcutsResponse, _change, context) => {
       if (!context) return
       const stored = response.nav_shortcuts ?? null
       context.run.document = stored
-      if (context.issue !== issuedWrites) return
-      queryClient.setQueryData(queryKeys.auth.profile, (old: unknown) =>
-        settleProfilePreference(old, context.viewerId, NAV_SHORTCUTS_KEY, stored)
-      )
+      await settleCache(queryClient, context, stored)
     },
-    onError: (_error: Error, _change, context) => {
+    onError: async (_error: Error, _change, context) => {
+      if (!context) return
+      await settleCache(queryClient, context, context.run.document)
+    },
+    onSettled: (_response, _error, _change, context) => {
       if (!context || context.issue !== issuedWrites) return
-      queryClient.setQueryData(queryKeys.auth.profile, (old: unknown) =>
-        settleProfilePreference(old, context.viewerId, NAV_SHORTCUTS_KEY, context.run.document)
-      )
-    },
-    onSettled: () => {
       // Marked stale, not refetched: the entry is already reconciled, and the
       // next natural read re-validates it.
-      // eslint-disable-next-line no-restricted-syntax -- refetchType none starts no fetch, and onMutate cancelled the one in flight when the write began
+      // eslint-disable-next-line no-restricted-syntax -- refetchType none starts no fetch, and settleCache has just dropped any read in flight
       queryClient.invalidateQueries({
         queryKey: queryKeys.auth.profile,
         refetchType: 'none',

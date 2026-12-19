@@ -233,6 +233,36 @@ describe('BrowseMenu', () => {
     expect(await screen.findByRole('menuitem', { name: 'Artists' })).toBeInTheDocument()
   })
 
+  // The menu is not modal, so a click elsewhere closes it and leaves focus
+  // where the click put it. The menu remembers such a close only until its
+  // content has left the page, so the next close from the keyboard still
+  // gives focus back to the trigger.
+  it('gives focus back to the trigger on Escape after an earlier close by a click elsewhere', async () => {
+    const user = userEvent.setup()
+    render(
+      <>
+        <BrowseMenu shownBarHrefs={DEFAULT_BAR} />
+        <input aria-label="Search" />
+      </>
+    )
+    const search = screen.getByRole('textbox', { name: 'Search' })
+
+    await user.click(browseTrigger())
+    await screen.findByRole('menuitem', { name: 'Artists' })
+    await user.click(search)
+    await waitFor(() => expect(menuOpen()).toBe(false))
+    // The hand-back runs a task after the menu has left the page.
+    await act(() => new Promise(resolve => setTimeout(resolve, 0)))
+    expect(search).toHaveFocus()
+
+    browseTrigger().focus()
+    await user.keyboard('{Enter}')
+    await screen.findByRole('menuitem', { name: 'Artists' })
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(menuOpen()).toBe(false))
+    await waitFor(() => expect(browseTrigger()).toHaveFocus())
+  })
+
   it('Escape closes the menu and returns focus to the trigger', async () => {
     const user = userEvent.setup()
     render(<BrowseMenu shownBarHrefs={DEFAULT_BAR} />)
