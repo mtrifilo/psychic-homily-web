@@ -48,6 +48,13 @@
 # one: delete it to regenerate (the snapshot docs are reused). The last line
 # on stdout is the path written.
 #
+# Exit status: 0 when the read was written; 3 when this window's read already
+# exists (nothing written; the last line on stdout is its path), which a
+# scheduled run treats as done, not failed; 4 when the read was written but a
+# snapshot doc of this window was refused (the read says which and why; the
+# last line on stdout is its path; a refused doc of the previous window only
+# warns); 1 on any other failure.
+#
 # Requires: bash, curl, git, python3; plus whatever the snapshot scripts need
 # when a snapshot doc is not already in --out (the gcloud Application Default
 # Credential, and VERCEL_API_KEY in the environment).
@@ -61,6 +68,10 @@ set -euo pipefail
 RATIO_MARK="1.5"
 
 STATUS_FEED_URL="https://status.search.google.com/incidents.json"
+
+# Exit statuses a caller can act on without reading messages; see the header.
+EXIT_READ_EXISTS=3
+EXIT_DOC_REFUSED=4
 
 SINCE=""
 UNTIL=""
@@ -87,6 +98,13 @@ Without --since and --until the window is the four most recent complete
 Monday-to-Sunday weeks whose Sunday is at least three days before today (UTC).
 Writes growth-read-<since>_<until>.md and refuses to overwrite it.
 USAGE
+}
+
+# read_exists <message>: stop because this window's read is already there.
+read_exists() {
+  printf 'growth-read: %s\n' "$1" >&2
+  printf '%s\n' "$OUT_DIR/$DOC_NAME"
+  exit "$EXIT_READ_EXISTS"
 }
 
 usage_and_exit() {
@@ -193,7 +211,7 @@ fi
 # Early so a mistaken re-run costs no API calls; the publication step's
 # `mv -n` is what closes the overwrite race.
 [ -e "$OUT_DIR/$DOC_NAME" ] \
-  && die "$OUT_DIR/$DOC_NAME already exists; read it, or delete it to regenerate"
+  && read_exists "$OUT_DIR/$DOC_NAME already exists; read it, or delete it to regenerate"
 
 mkdir -p "$OUT_DIR" || die "could not create output directory: $OUT_DIR"
 
@@ -237,7 +255,7 @@ if ! GIT_TERMINAL_PROMPT=0 git -C "$REPO_ROOT" ls-remote --tags origin 'refs/tag
   TAGS_STATE="git ls-remote origin failed ($(head -n 1 "$WORK_DIR/tags-error"))"
 fi
 
-python3 - "$OUT_DIR" "$SINCE" "$UNTIL" "$PREV_SINCE" "$PREV_UNTIL" \
+REFUSED_MARK="$WORK_DIR/refused" python3 - "$OUT_DIR" "$SINCE" "$UNTIL" "$PREV_SINCE" "$PREV_UNTIL" \
   "$STANDARD_SINCE" "$STANDARD_UNTIL" "$TODAY" "$RATIO_MARK" \
   "$STATUS_FEED_URL" "$WORK_DIR/incidents.json" "$FEED_STATE" "$WORK_DIR/tags" "$TAGS_STATE" \
   >"$WORK_DIR/$DOC_NAME" <<'PY' || die "could not render the growth read"
@@ -391,6 +409,10 @@ def load(reader, name, start, end):
         return {"state": "ok", "name": name, "data": reader(path, start, end)}
     except Refused as exc:
         print(f"growth-read: WARNING: {name} was not read: {exc}", file=sys.stderr)
+        # Only this window's docs: a refused doc of the previous window
+        # costs the comparison, not this window's figures.
+        if (start, end) == (since, until):
+            open(os.environ["REFUSED_MARK"], "a").close()
         return {"state": "refused", "name": name, "reason": str(exc)}
 
 
@@ -822,7 +844,9 @@ PY
 # `mv -n` never overwrites, so a read that appeared mid-run stays as it was and
 # the staged copy left behind is detected.
 mv -n "$WORK_DIR/$DOC_NAME" "$OUT_DIR/$DOC_NAME" || die "could not write the read to $OUT_DIR"
-[ -e "$WORK_DIR/$DOC_NAME" ] && die "$OUT_DIR/$DOC_NAME appeared during the run; refusing to overwrite it"
+[ -e "$WORK_DIR/$DOC_NAME" ] && read_exists "$OUT_DIR/$DOC_NAME appeared during the run; refusing to overwrite it"
 
 echo "growth-read: wrote ${OUT_DIR}/${DOC_NAME}" >&2
 echo "${OUT_DIR}/${DOC_NAME}"
+[ -e "$WORK_DIR/refused" ] && exit "$EXIT_DOC_REFUSED"
+exit 0
