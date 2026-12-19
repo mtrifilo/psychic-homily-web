@@ -73,6 +73,22 @@ async function measureBottomBar(page: Page) {
     }
     const lineCount = (el: Element) =>
       new Set(textRects(el).map(rect => Math.round(rect.top))).size
+    // How many of the label's words are set on more than one line. A word
+    // the label clips still has its whole box here, on its one line.
+    const splitWords = (el: Element) => {
+      const text = el.firstChild
+      if (!text || text.nodeType !== Node.TEXT_NODE) return 0
+      let split = 0
+      for (const word of (text.textContent ?? '').matchAll(/\S+/g)) {
+        const start = word.index ?? 0
+        const range = document.createRange()
+        range.setStart(text, start)
+        range.setEnd(text, start + word[0].length)
+        const tops = new Set([...range.getClientRects()].map(rect => Math.round(rect.top)))
+        if (tops.size > 1) split++
+      }
+      return split
+    }
     const barRect = nav.getBoundingClientRect()
     const cells = [...nav.querySelectorAll(':scope > div > *')]
     return {
@@ -87,10 +103,16 @@ async function measureBottomBar(page: Page) {
         const rect = cell.getBoundingClientRect()
         const label = cell.querySelector(':scope > span:last-child')!
         const labelRect = label.getBoundingClientRect()
+        const labelStyle = getComputedStyle(label)
         return {
           name: label.textContent,
           width: rect.width,
           lines: lineCount(label),
+          splitWords: splitWords(label),
+          labelHeight: labelRect.height,
+          letterSpacing: labelStyle.letterSpacing,
+          textOverflow: labelStyle.textOverflow,
+          overflowX: labelStyle.overflowX,
           labelInsideCell:
             labelRect.left >= rect.left - 0.5 &&
             labelRect.right <= rect.right + 0.5 &&
@@ -174,24 +196,29 @@ test.describe('bars from saved nav shortcuts', () => {
     // each name breaks only between its words.
     const lines = Object.fromEntries(measured.cells.map(cell => [cell.name, cell.lines]))
     expect(lines).toEqual({ Home: 1, Atlas: 1, 'Show Submissions': 2, Radio: 1, Account: 1 })
+    // The tighter setting of long names starts below this width.
+    for (const cell of measured.cells) {
+      expect(cell.letterSpacing, `${cell.name} is set tighter at 390px`).toBe('normal')
+    }
   })
 
   // A narrower phone has narrower tabs, down to where one word of a name is
-  // wider than its tab. That word breaks wherever it must, and a name that
-  // would need a third line is cut at two, so what is held here is the bar's
-  // box: it spans the phone, keeps its height and its five equal tabs, and
-  // no name leaves its own tab and no word of one runs past it. Not held at
-  // these widths: which names break (text is set a few percent wider in
-  // Linux Chromium than in macOS Chromium, so a word that fits a tab in one
-  // can break in the other), the ellipsis of a name cut at two lines (the
-  // label can crop a pixel or two off it, see measureBottomBar), and the
-  // page above the bar (/shows has content of its own wider than a 320px
-  // phone).
+  // wider than its tab. Under 390px a name with a word of ten letters or
+  // more is set tighter, no word is split across lines, and a word still
+  // too wide is clipped by its label, which ends it in an ellipsis. Held
+  // here: the bar's box (it spans the phone, keeps its height and its five
+  // equal tabs), no name leaves its own tab or stands taller than two lines,
+  // no word is split, and which names are set tighter. Not held at these
+  // widths: which words are cut (text is set a few percent wider in Linux
+  // Chromium than in macOS Chromium, so a word that fits a tab in one is cut
+  // in the other), the ellipsis glyph itself (what is held is the rule that
+  // draws it), and the page above the bar (/shows has content of its own
+  // wider than a 320px phone).
   for (const width of [360, 320]) {
-    test(`the bottom bar keeps its shape at ${width}px with a long name on it`, async ({
+    test(`the bottom bar keeps its shape and whole words at ${width}px with long names on it`, async ({
       authenticatedPage: page,
     }) => {
-      await saveNavShortcuts(page, { bottom_bar: ['leaderboard', 'show_submissions', 'my_submissions'] })
+      await saveNavShortcuts(page, { bottom_bar: ['leaderboard', 'show_submissions', 'shows'] })
       await page.setViewportSize({ width, height: 740 })
       await page.goto('/shows')
       await expect(bottomTabBar(page)).toBeVisible({ timeout: 15_000 })
@@ -204,14 +231,31 @@ test.describe('bars from saved nav shortcuts', () => {
       expect(measured.barBottom).toBe(measured.viewportHeight)
       expect(measured.barHeight).toBe(57)
       expect(measured.cells.map(cell => cell.name)).toEqual([
-        'Home', 'Leaderboard', 'Show Submissions', 'My Submissions', 'Account',
+        'Home', 'Leaderboard', 'Show Submissions', 'Shows', 'Account',
       ])
       for (const cell of measured.cells) {
         expect(cell.width, cell.name ?? '').toBe(width / 5)
         expect(cell.labelInsideCell, `${cell.name} runs out of its tab`).toBe(true)
-        expect(cell.textSidewaysOverflow, `a word of ${cell.name} runs past its tab`).toBeLessThanOrEqual(SUBPIXEL)
+        expect(cell.splitWords, `a word of ${cell.name} is split across lines`).toBe(0)
+        // Two 14px lines and a pixel of padding above and below.
+        expect(cell.labelHeight, `${cell.name} stands taller than two lines`).toBeLessThanOrEqual(30)
+        // A word wider than the label is clipped by it and ends in an
+        // ellipsis; it does not paint over the next tab.
+        expect(cell.overflowX, `${cell.name} does not clip a wide word`).toBe('hidden')
+        expect(cell.textOverflow, `${cell.name} has no ellipsis rule`).toBe('ellipsis')
         expect(cell.contentOverflow, `${cell.name} overflows its tab`).toBeLessThanOrEqual(0)
       }
+      // -0.04em of the 12px label. Only the names with a long word.
+      const spacing = Object.fromEntries(measured.cells.map(cell => [cell.name, cell.letterSpacing]))
+      expect(spacing).toEqual({
+        Home: 'normal',
+        Leaderboard: '-0.48px',
+        'Show Submissions': '-0.48px',
+        Shows: 'normal',
+        Account: 'normal',
+      })
+      // "Show" and "Submissions" each keep a line of their own.
+      expect(measured.cells.find(cell => cell.name === 'Show Submissions')?.lines).toBe(2)
     })
   }
 
