@@ -3,7 +3,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useAutoDismissBanner } from '@/lib/hooks/common'
 import {
-  TOP_BAR_MAX_LINKS, canEditNavShortcuts, navShortcutsWithBar, storedBarIds,
+  TOP_BAR_MAX_LINKS, canEditNavShortcuts, storedBarIds,
 } from '@/components/layout/nav/navShortcuts'
 import type { NavShortcutsBar } from '@/components/layout/nav/navShortcuts'
 import { useNavShortcuts } from '@/components/layout/nav/useNavShortcuts'
@@ -70,9 +70,9 @@ export function useBarEditor(bar: NavShortcutsBar, labelOf: (id: string) => stri
   const shortcuts = useNavShortcuts()
   const entries = bar === 'bottom_bar' ? shortcuts.bottomBar : shortcuts.topBar
   const ids = useMemo(() => entries.map(entry => entry.id), [entries])
-  // A save sends the whole document, built from the stored one. Until there
-  // is a stored document this build can build on, a save would store the
-  // defaults over lists the account holds.
+  // Until the stored document has been read the bar shown is the default,
+  // and a change to it would be saved over the list the account holds. A
+  // document of another version is one a save from this build would replace.
   const isReady = canEditNavShortcuts(shortcuts.stored)
   const canReset = isReady && storedBarIds(shortcuts.stored, bar) !== undefined
   // Only the top bar grows: the bottom bar always holds its three tabs.
@@ -127,12 +127,17 @@ export function useBarEditor(bar: NavShortcutsBar, labelOf: (id: string) => stri
     if (shown) sendPendingFocus()
   }, [shownIds, canReset, sendPendingFocus])
 
-  const save = (next: readonly string[] | null, focus: string[]) => {
+  /**
+   * Save the bar as `next` and say `said` aloud. Every change replaces what
+   * was said last, with nothing when it has nothing to say: a status region
+   * speaks only when its text changes, and the same move made again after a
+   * change that said nothing would otherwise be silent.
+   */
+  const save = (next: readonly string[] | null, focus: string[], said = '') => {
     pendingFocus.current = { until: next ? { ids: idsKey(next) } : 'reset', controls: focus }
     clearSaved()
-    write.mutate(navShortcutsWithBar(shortcuts.stored, bar, next), {
-      onSuccess: () => showSaved(true),
-    })
+    setAnnouncement(said)
+    write.mutate({ bar, ids: next }, { onSuccess: () => showSaved(true) })
   }
 
   const openList = (slot: OpenSlot) => {
@@ -140,13 +145,23 @@ export function useBarEditor(bar: NavShortcutsBar, labelOf: (id: string) => stri
     setList({ open: true, slot, barIds: ids })
   }
 
+  const closeList = () => setList(current => ({ ...current, open: false }))
+
   /** Put `id` in the open slot and close the list. The slot's own page changes nothing. */
   const choose = (id: string) => {
     if (!list.open || !isReady) return
+    // The list shows the bar as it stood when it opened, and a choice is a
+    // change to that bar. A failed save put back while the list was open
+    // leaves another bar on the card, where the slot can hold another page or
+    // be gone: the choice is dropped, not applied to a bar it was not made on.
+    if (idsKey(list.barIds) !== shownIds) {
+      closeList()
+      return
+    }
     const { slot } = list
     if (slot === 'add' && (isFull || ids.includes(id))) return
     const next = slot === 'add' ? [...ids, id] : withSlotChanged(ids, slot, id)
-    setList(current => ({ ...current, open: false }))
+    closeList()
     if (idsKey(next) === shownIds) return
     listLeaving.current = true
     save(next, [control.change(slot === 'add' ? next.length - 1 : slot)])
@@ -157,14 +172,15 @@ export function useBarEditor(bar: NavShortcutsBar, labelOf: (id: string) => stri
    * sends focus from here. After a choice it goes to the slot that changed:
    * "Add a link" opened the list for a new link, and at six links it is
    * disabled. Closed any other way, it goes back to the control that opened
-   * the list.
+   * the list, or to "Add a link" when the link that opened it is gone.
    */
   const onListCloseAutoFocus = (event: Event) => {
     event.preventDefault()
     const chosen = listLeaving.current
     listLeaving.current = false
     if (chosen && sendPendingFocus()) return
-    controls.current.get(opener(list.slot))?.focus()
+    const back = controls.current.get(opener(list.slot)) ?? controls.current.get(control.add)
+    back?.focus()
   }
 
   const move = (index: number, direction: MoveDirection) => {
@@ -173,10 +189,13 @@ export function useBarEditor(bar: NavShortcutsBar, labelOf: (id: string) => stri
     const to = next.indexOf(ids[index])
     if (to === index) return
     const back: MoveDirection = direction === 'left' ? 'right' : 'left'
-    setAnnouncement(`${labelOf(ids[index])} moved ${direction}, now ${to + 1} of ${next.length}.`)
     // The same arrow of the same tab, so a second press moves it again; at
     // the end of the bar that arrow is disabled and the other one takes it.
-    save(next, [control.move(to, direction), control.move(to, back)])
+    save(
+      next,
+      [control.move(to, direction), control.move(to, back)],
+      `${labelOf(ids[index])} moved ${direction}, now ${to + 1} of ${next.length}.`
+    )
   }
 
   const remove = (index: number) => {
@@ -228,7 +247,7 @@ export function useBarEditor(bar: NavShortcutsBar, labelOf: (id: string) => stri
     /** For the `ShortcutList`. */
     listProps: {
       open: list.open,
-      onClose: () => setList(current => ({ ...current, open: false })),
+      onClose: closeList,
       /** The bar as it stood when the list opened. */
       barIds: list.barIds,
       /** What the slot being changed held when the list opened, or null when the list adds a link. */
@@ -242,7 +261,8 @@ export function useBarEditor(bar: NavShortcutsBar, labelOf: (id: string) => stri
       onReset: reset,
       saved: saved === true,
       failed: write.isError,
-      announcement,
+      // A move that was put back is not a move to keep announced.
+      announcement: write.isError ? '' : announcement,
     },
   }
 }

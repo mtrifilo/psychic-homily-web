@@ -9,13 +9,22 @@ import {
   settleProfilePreference,
   withProfilePreference,
 } from '@/features/auth/hooks/profilePreferenceCache'
-import type { NavShortcutsDocument } from '@/components/layout/nav/navShortcuts'
+import { isSameUserId } from '@/features/auth/authUser'
+import type { UserIdLike } from '@/features/auth/authUser'
+import { canEditNavShortcuts, navShortcutsWithBar } from '@/components/layout/nav/navShortcuts'
+import type { NavShortcutsBar, NavShortcutsDocument } from '@/components/layout/nav/navShortcuts'
 import type { components } from '@/types/api'
 
 type NavShortcutsResponse = components['schemas']['NavShortcutsResponseBody']
 
 const NAV_SHORTCUTS_KEY = 'nav_shortcuts'
 const NAV_SHORTCUTS_MUTATION_KEY = ['auth', 'preferences', NAV_SHORTCUTS_KEY] as const
+
+/** One bar's new list. `ids` of null takes the bar back to its default. */
+export interface NavShortcutsBarChange {
+  bar: NavShortcutsBar
+  ids: readonly string[] | null
+}
 
 // Shared by every observer of the mutation. Each bar's card holds one, and
 // both write the one document, so state kept per card would let one card's
@@ -49,20 +58,53 @@ interface WriteContext {
 }
 
 /**
- * Write the whole stored document, optimistically. `null` deletes it, which
- * puts both bars back on their defaults.
+ * The document the account holds now, read from the server and not from this
+ * tab's cache.
+ *
+ * The server replaces the whole document on a save, so a save of one bar
+ * carries the other bar's list too. This tab's copy of that list is as old as
+ * its last profile read, which in a tab left open is hours, and the other bar
+ * is the one the person sets on their other device. Sent from the cache, a
+ * save here would put that bar back to what this tab last saw.
+ *
+ * Read past the query cache: a profile fetched into the cache would paint the
+ * bar as stored over the change the person has just made.
+ *
+ * Refused, so nothing is saved, when the session has become another
+ * account's since this tab read its profile, and when the document is of
+ * another version, which this build would overwrite.
+ */
+async function readHeldNavShortcuts(viewerId: unknown): Promise<NavShortcutsDocument | null> {
+  const profile = await apiRequest<unknown>(API_ENDPOINTS.AUTH.PROFILE, { method: 'GET' })
+  if (!isSameUserId(readProfileViewerId(profile) as UserIdLike, viewerId as UserIdLike)) {
+    throw new Error('The session is not the account this tab shows')
+  }
+  const held = readProfilePreference<NavShortcutsDocument>(profile, NAV_SHORTCUTS_KEY)
+  if (!canEditNavShortcuts(held)) {
+    throw new Error('The account holds nav shortcuts of another version')
+  }
+  return held
+}
+
+/**
+ * Save one bar's list, optimistically.
  *
  * Both bars read the document from the profile cache, so writing it there is
  * the live preview: the real bar changes at once and the request confirms it.
+ *
+ * The request carries both bars: the changed one as the person sees it, and
+ * the other as the account holds it when the request goes out
+ * (`readHeldNavShortcuts`), at the cost of one profile read per save. With no
+ * list left for either bar, the stored document is deleted.
  *
  * Moving a tab two places is two writes, so writes overlap in ordinary use.
  * Two rules keep overlapping writes honest:
  *
  * - The requests go out one at a time, in the order the changes were made
- *   (the mutation scope). Each carries the whole document, so the server ends
- *   on the last change the person made, never on an earlier one that arrived
- *   late. The scope holds back the request only: the cache is written as each
- *   change is made.
+ *   (the mutation scope). Each carries the bar's whole list, so the server
+ *   ends on the last change the person made, never on an earlier one that
+ *   arrived late. The scope holds back the request only: the cache is written
+ *   as each change is made.
  * - Only the last write issued may touch the cache when it settles. An
  *   earlier response would undo a change the person has already seen applied.
  *   When that last write fails, the cache goes back to what the server last
@@ -77,15 +119,18 @@ interface WriteContext {
 export function useWriteNavShortcuts() {
   const queryClient = useQueryClient()
 
-  return useMutation<NavShortcutsResponse, Error, NavShortcutsDocument | null, WriteContext>({
+  return useMutation<NavShortcutsResponse, Error, NavShortcutsBarChange, WriteContext>({
     mutationKey: NAV_SHORTCUTS_MUTATION_KEY,
     scope: { id: NAV_SHORTCUTS_KEY },
-    mutationFn: (document: NavShortcutsDocument | null) =>
-      apiRequest<NavShortcutsResponse>(
+    mutationFn: async ({ bar, ids }: NavShortcutsBarChange) => {
+      const viewerId = readProfileViewerId(queryClient.getQueryData(queryKeys.auth.profile))
+      const document = navShortcutsWithBar(await readHeldNavShortcuts(viewerId), bar, ids)
+      return apiRequest<NavShortcutsResponse>(
         API_ENDPOINTS.AUTH.NAV_SHORTCUTS,
         document ? { method: 'PUT', body: JSON.stringify(document) } : { method: 'DELETE' }
-      ),
-    onMutate: async (document: NavShortcutsDocument | null) => {
+      )
+    },
+    onMutate: async ({ bar, ids }: NavShortcutsBarChange) => {
       await queryClient.cancelQueries({ queryKey: queryKeys.auth.profile })
       const cached = queryClient.getQueryData(queryKeys.auth.profile)
       const viewerId = readProfileViewerId(cached)
@@ -111,11 +156,19 @@ export function useWriteNavShortcuts() {
       }
       for (const write of pending) run.writes.add(write)
       queryClient.setQueryData(queryKeys.auth.profile, (old: unknown) =>
-        withProfilePreference(old, NAV_SHORTCUTS_KEY, document)
+        withProfilePreference(
+          old,
+          NAV_SHORTCUTS_KEY,
+          navShortcutsWithBar(
+            readProfilePreference<NavShortcutsDocument>(old, NAV_SHORTCUTS_KEY),
+            bar,
+            ids
+          )
+        )
       )
       return { issue: ++issuedWrites, viewerId, run }
     },
-    onSuccess: (response: NavShortcutsResponse, _document, context) => {
+    onSuccess: (response: NavShortcutsResponse, _change, context) => {
       if (!context) return
       const stored = response.nav_shortcuts ?? null
       context.run.document = stored
@@ -124,7 +177,7 @@ export function useWriteNavShortcuts() {
         settleProfilePreference(old, context.viewerId, NAV_SHORTCUTS_KEY, stored)
       )
     },
-    onError: (_error: Error, _document, context) => {
+    onError: (_error: Error, _change, context) => {
       if (!context || context.issue !== issuedWrites) return
       queryClient.setQueryData(queryKeys.auth.profile, (old: unknown) =>
         settleProfilePreference(old, context.viewerId, NAV_SHORTCUTS_KEY, context.run.document)

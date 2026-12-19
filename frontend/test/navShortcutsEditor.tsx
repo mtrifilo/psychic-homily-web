@@ -17,6 +17,32 @@ import type { NavShortcutsDocument } from '@/components/layout/nav/navShortcuts'
 /** The account the cached profile names, as the auth context spells an id. */
 const VIEWER_ID = '7'
 
+// The account as the server holds it, which `answerAsServer` answers from.
+// `clientStoring` starts it level with the profile the tab has cached.
+const server: {
+  viewerId: number
+  stored: NavShortcutsDocument | null
+  refusesNextSave: boolean
+} = { viewerId: Number(VIEWER_ID), stored: null, refusesNextSave: false }
+
+/**
+ * Change what the account holds on the server without this tab hearing of
+ * it, as a save from the person's other device does.
+ */
+export function savedOnAnotherDevice(stored: NavShortcutsDocument | null) {
+  server.stored = stored
+}
+
+/** Make the session the server sees another account's, as a sign-in in another tab does. */
+export function sessionBecomes(viewerId: number) {
+  server.viewerId = viewerId
+}
+
+/** Make the next save fail, as a request that does not get through does. The read before it still answers. */
+export function refuseNextSave() {
+  server.refusesNextSave = true
+}
+
 /** The auth context of the settled signed-in viewer the cached profile names. */
 export function useEditorViewer() {
   return { user: { id: VIEWER_ID }, authStatus: 'authenticated' as const }
@@ -39,6 +65,9 @@ export function clientStoring(stored: NavShortcutsDocument | null | undefined): 
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
+  server.viewerId = Number(VIEWER_ID)
+  server.stored = stored ?? null
+  server.refusesNextSave = false
   if (stored !== undefined) {
     client.setQueryData(queryKeys.auth.profile, {
       success: true,
@@ -69,25 +98,43 @@ export function cachedShortcuts(client: QueryClient): unknown {
   return profile?.user?.preferences?.nav_shortcuts
 }
 
-/** One request to the shortcuts endpoint, as a suite's `apiRequest` mock saw it. */
+/** One save, as a suite's `apiRequest` mock saw it. */
 export interface SavedRequest {
   method: string
   document: unknown
 }
 
-/** The requests a suite's `apiRequest` mock has seen, oldest first. */
+/** The saves a suite's `apiRequest` mock has seen, oldest first. The profile read before each is left out. */
 export function savedRequests(apiRequest: { mock: { calls: unknown[][] } }): SavedRequest[] {
-  return apiRequest.mock.calls.map(([, options]) => {
-    const { method, body } = options as { method: string; body?: string }
-    return { method, document: body === undefined ? undefined : JSON.parse(body) }
-  })
+  return apiRequest.mock.calls
+    .map(([, options]) => options as { method: string; body?: string })
+    .filter(({ method }) => method !== 'GET')
+    .map(({ method, body }) => ({
+      method,
+      document: body === undefined ? undefined : JSON.parse(body),
+    }))
 }
 
-/** An `apiRequest` that answers as the endpoint does: a PUT echoes the stored document, a DELETE stores none. */
+/**
+ * An `apiRequest` that answers as the server does. A GET is the profile read:
+ * it answers with the account as the server holds it. A PUT stores the
+ * document and echoes it, and a DELETE stores none.
+ */
 export async function answerAsServer(_endpoint: string, options: { method: string; body?: string }) {
+  if (options.method === 'GET') {
+    return {
+      success: true,
+      user: { id: server.viewerId, preferences: { nav_shortcuts: server.stored } },
+    }
+  }
+  if (server.refusesNextSave) {
+    server.refusesNextSave = false
+    throw new Error('refused')
+  }
+  server.stored = options.method === 'PUT' ? JSON.parse(options.body ?? 'null') : null
   return {
     success: true,
     message: 'ok',
-    ...(options.method === 'PUT' ? { nav_shortcuts: JSON.parse(options.body ?? 'null') } : {}),
+    ...(server.stored ? { nav_shortcuts: server.stored } : {}),
   }
 }
