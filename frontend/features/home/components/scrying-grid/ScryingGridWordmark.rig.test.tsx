@@ -376,6 +376,57 @@ describe("ScryingGridWordmark motion='rig'", () => {
       clock.advance(20_000)
       expect(FAKE_CTX.stroke).not.toHaveBeenCalled()
     })
+
+    // The pointer keeps a paused rig's loop running, so the field steps and
+    // draws: the only window in which a timed strike or the breath could leak.
+    it('fires no timed strike while the pointer keeps its loop running', () => {
+      window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')
+      render(<Rig paused />)
+      fireEvent.pointerMove(screen.getByRole('img'), { clientX: 1030, clientY: 50 })
+      // Three times the longest strike interval (10 s).
+      clock.advance(30_000)
+      expect(clock.pending).toBe(1)
+      expect(FAKE_CTX.stroke).not.toHaveBeenCalled()
+    })
+
+    it('draws a cell out of the pointer reach at its resting size while the pointer keeps its loop running', () => {
+      window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')
+      render(<Rig paused />)
+      // The first cell (x 40), far outside the pointer's 120 px reach at x 1030.
+      const radiiAtFirstCell = () =>
+        FAKE_CTX.arc.mock.calls.filter(call => call[0] === 40).map(call => call[2] as number)
+      const resting = radiiAtFirstCell()
+      expect(resting).toHaveLength(1)
+      FAKE_CTX.arc.mockClear()
+
+      fireEvent.pointerMove(screen.getByRole('img'), { clientX: 1030, clientY: 50 })
+      clock.advance(3000)
+      const hovered = radiiAtFirstCell()
+      expect(hovered.length).toBeGreaterThan(100)
+      expect(new Set(hovered)).toEqual(new Set(resting))
+    })
+
+    it('times the next strike from the release, not from a schedule that fell due while paused', () => {
+      window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')
+      const view = render(<Rig paused />)
+      const mark = screen.getByRole('img')
+      // The pointer runs the field's clock past the first scheduled strike
+      // (at most 10 s from mount).
+      fireEvent.pointerMove(mark, { clientX: 1030, clientY: 50 })
+      clock.advance(12_000)
+      fireEvent.pointerLeave(mark)
+      clock.advance(5000)
+      expect(clock.pending).toBe(0)
+      FAKE_CTX.stroke.mockClear()
+
+      view.rerender(<Rig paused={false} />)
+      expect(clock.pending).toBe(1)
+      // The interval is 5 to 10 s from the release.
+      clock.advance(4500)
+      expect(FAKE_CTX.stroke).not.toHaveBeenCalled()
+      clock.advance(6000)
+      expect(FAKE_CTX.stroke).toHaveBeenCalled()
+    })
   })
 
   it('strikes from its handle, and not while paused', () => {
@@ -449,6 +500,31 @@ describe("ScryingGridWordmark motion='rig'", () => {
     // Dark: the halo is drawn under the cells.
     expect(FAKE_CTX.drawImage).toHaveBeenCalled()
   })
+
+  for (const still of ['paused', 'reduced motion'] as const) {
+    it(`redraws a ${still} rig once in the new palette on a theme flip, and starts no loop`, async () => {
+      window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')
+      if (still === 'reduced motion') matchMedia.set(REDUCED_MOTION_QUERY, true)
+      render(<Rig paused={still === 'paused'} />)
+      expect(clock.pending).toBe(0)
+      const halo = recordHaloAlphas()
+      const drawn = FAKE_CTX.clearRect.mock.calls.length
+
+      await act(async () => {
+        document.documentElement.classList.add('dark')
+      })
+      expect(FAKE_CTX.clearRect.mock.calls.length).toBe(drawn + 1)
+      // Dark's resting frame: the full halo, the cells at 0.32 + 0.68 x 0.72.
+      expect(halo).toHaveLength(1)
+      expect(halo[0]).toBeCloseTo(0.5, 5)
+      expect(lastDrawnAlpha()).toBeCloseTo(0.8096, 4)
+      expect(clock.pending).toBe(0)
+
+      clock.advance(5000)
+      expect(clock.pending).toBe(0)
+      expect(FAKE_CTX.clearRect.mock.calls.length).toBe(drawn + 1)
+    })
+  }
 
   it('runs no rig in a settle or rest mark once the page has loaded the engine', () => {
     window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')

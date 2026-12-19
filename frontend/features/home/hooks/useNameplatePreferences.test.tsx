@@ -1,6 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, renderHook } from '@testing-library/react'
-import { QueryClient } from '@tanstack/react-query'
+import { QueryClient, defaultScheduler, notifyManager } from '@tanstack/react-query'
 import { createWrapperWithClient } from '@/test/utils'
 import { queryKeys } from '@/lib/queryClient'
 import { resolveNameplatePreferences } from '../nameplatePreferences'
@@ -17,9 +17,9 @@ vi.mock('@/features/auth/hooks/useAuth', () => ({
 }))
 
 import {
-  readUnconfirmedMotion,
   useNameplatePreferences,
   useSaveNameplateMotion,
+  useUnconfirmedMotion,
 } from './useNameplatePreferences'
 
 function payload(id: number, preferences?: Record<string, unknown>) {
@@ -71,11 +71,16 @@ describe('useNameplatePreferences', () => {
 
     profile = payload(7)
     rerender()
-    expect(result.current).toEqual({ known: true, motion: true, pauseButton: true })
+    expect(result.current).toEqual({ known: true, viewerId: 7, motion: true, pauseButton: true })
 
     profile = payload(7, { nameplate_motion: false, nameplate_pause_button: false })
     rerender()
-    expect(result.current).toEqual({ known: true, motion: false, pauseButton: false })
+    expect(result.current).toEqual({
+      known: true,
+      viewerId: 7,
+      motion: false,
+      pauseButton: false,
+    })
   })
 })
 
@@ -153,27 +158,72 @@ describe('useSaveNameplateMotion', () => {
     expect(invalidate).not.toHaveBeenCalled()
   })
 
-  it('reports the last press as unconfirmed while it is pending or after it failed, not once it succeeded', async () => {
-    const queryClient = client(payload(7))
-    const { result } = renderHook(() => useSaveNameplateMotion(), {
-      wrapper: createWrapperWithClient(queryClient),
+  describe('the unconfirmed press', () => {
+    // Mutation-state notifications run in the same task, so each read below
+    // sees the write's current status.
+    beforeEach(() => notifyManager.setScheduler(callback => callback()))
+    afterEach(() => notifyManager.setScheduler(defaultScheduler))
+
+    function renderBoth(queryClient: QueryClient, viewerId: unknown) {
+      return renderHook(
+        () => ({ save: useSaveNameplateMotion(), unconfirmed: useUnconfirmedMotion(viewerId) }),
+        { wrapper: createWrapperWithClient(queryClient) }
+      )
+    }
+
+    it('is the last press while it is pending or after it failed, not once it succeeded', async () => {
+      const queryClient = client(payload(7))
+      const { result } = renderBoth(queryClient, 7)
+      expect(result.current.unconfirmed).toBeNull()
+
+      const saved = deferredPatch()
+      await act(async () => result.current.save.mutate(false))
+      expect(result.current.unconfirmed).toBe(false)
+      await act(async () => saved().resolve(false))
+      expect(result.current.unconfirmed).toBeNull()
+
+      const failed = deferredPatch()
+      await act(async () => result.current.save.mutate(true))
+      await act(async () => failed().reject())
+      expect(result.current.unconfirmed).toBe(true)
+
+      // Sign-out's clear takes it with the viewer. A mounted reader keeps
+      // its last answer (the cache announces the removals before it empties);
+      // sign-out unmounts the signed-in home, so the next reader is fresh.
+      act(() => queryClient.clear())
+      expect(renderBoth(queryClient, 7).result.current.unconfirmed).toBeNull()
     })
-    expect(readUnconfirmedMotion(queryClient)).toBeNull()
 
-    const saved = deferredPatch()
-    await act(async () => result.current.mutate(false))
-    expect(readUnconfirmedMotion(queryClient)).toBe(false)
-    await act(async () => saved().resolve(false))
-    expect(readUnconfirmedMotion(queryClient)).toBeNull()
+    it('belongs to the viewer who pressed', async () => {
+      const queryClient = client(payload(7))
+      const failed = deferredPatch()
+      const { result } = renderBoth(queryClient, 7)
+      await act(async () => result.current.save.mutate(false))
+      await act(async () => failed().reject())
+      expect(result.current.unconfirmed).toBe(false)
 
-    const failed = deferredPatch()
-    await act(async () => result.current.mutate(true))
-    await act(async () => failed().reject())
-    expect(readUnconfirmedMotion(queryClient)).toBe(true)
+      const other = renderBoth(queryClient, 8)
+      expect(other.result.current.unconfirmed).toBeNull()
+    })
 
-    // Sign-out's clear takes it with the viewer.
-    act(() => queryClient.clear())
-    expect(readUnconfirmedMotion(queryClient)).toBeNull()
+    it('outlives the default mutation lifetime once the home has unmounted', async () => {
+      vi.useFakeTimers()
+      try {
+        const queryClient = client(payload(7))
+        const failed = deferredPatch()
+        const pressing = renderBoth(queryClient, 7)
+        await act(async () => pressing.result.current.save.mutate(false))
+        await act(async () => failed().reject())
+        pressing.unmount()
+        // Past the five minutes a settled mutation is kept by default.
+        act(() => vi.advanceTimersByTime(30 * 60_000))
+
+        const later = renderBoth(queryClient, 7)
+        expect(later.result.current.unconfirmed).toBe(false)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
   })
 
   it('rolls back a lone failed press without a refetch', async () => {
@@ -217,5 +267,39 @@ describe('useSaveNameplateMotion', () => {
     queryClient.setQueryData(queryKeys.auth.profile, payload(8))
     await act(async () => patch().resolve(false))
     expect(queryClient.getQueryData(queryKeys.auth.profile)).toEqual(payload(8))
+  })
+
+  it('leaves another viewer’s profile alone when a failed write rolls back', async () => {
+    const queryClient = client(payload(7))
+    const patch = deferredPatch()
+    const { result } = renderHook(() => useSaveNameplateMotion(), {
+      wrapper: createWrapperWithClient(queryClient),
+    })
+
+    await act(async () => result.current.mutate(false))
+    queryClient.setQueryData(queryKeys.auth.profile, payload(8, { nameplate_motion: false }))
+    await act(async () => patch().reject())
+    expect(queryClient.getQueryData(queryKeys.auth.profile)).toEqual(
+      payload(8, { nameplate_motion: false })
+    )
+  })
+
+  it('ignores the failure of a press a later one has replaced', async () => {
+    const queryClient = client(payload(7))
+    const first = deferredPatch()
+    // The later two stay unanswered.
+    deferredPatch()
+    deferredPatch()
+    const { result } = renderHook(() => useSaveNameplateMotion(), {
+      wrapper: createWrapperWithClient(queryClient),
+    })
+
+    await act(async () => result.current.mutate(false))
+    await act(async () => result.current.mutate(true))
+    await act(async () => result.current.mutate(false))
+    expect(storedMotion(queryClient)).toBe(false)
+    // The first answers first (writes run in order); the last press stands.
+    await act(async () => first().reject())
+    expect(storedMotion(queryClient)).toBe(false)
   })
 })

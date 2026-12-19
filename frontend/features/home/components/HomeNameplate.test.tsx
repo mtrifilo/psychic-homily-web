@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient } from '@tanstack/react-query'
+import { QueryClient, defaultScheduler, notifyManager } from '@tanstack/react-query'
 import { renderWithProviders } from '@/test/utils'
 import { queryKeys } from '@/lib/queryClient'
 import { installMatchMedia } from '@/test/mocks/matchMedia'
@@ -40,9 +40,29 @@ const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
 
 /** The profile payload as the backend sends it: an account that never
  *  stored a preference has no `preferences` object at all. */
-function profile(preferences?: Record<string, unknown>) {
-  return { success: true, user: { id: 7, ...(preferences ? { preferences } : {}) } }
+function profile(preferences?: Record<string, unknown>, id = 7) {
+  return { success: true, user: { id, ...(preferences ? { preferences } : {}) } }
 }
+
+/** A PATCH that answers when the test says; every other request waits. */
+function holdSaves() {
+  const saves: { resolve: () => void; reject: (error?: unknown) => void }[] = []
+  apiRequest.mockImplementation((_endpoint: string, options?: { method?: string; body?: string }) =>
+    options?.method === 'PATCH'
+      ? new Promise((resolve, reject) => {
+          const body = JSON.parse(options.body ?? '{}')
+          saves.push({
+            resolve: () => resolve({ success: true, nameplate_pause_button: true, ...body }),
+            reject: (error = new Error('Service unavailable')) => reject(error),
+          })
+        })
+      : new Promise(() => {})
+  )
+  return saves
+}
+
+const motionInCache = (queryClient: QueryClient) =>
+  resolveNameplatePreferences(queryClient.getQueryData(queryKeys.auth.profile)).motion
 
 /** Kept with no observer: the shared test client's `gcTime: 0` would drop
  *  the entry an optimistic write lands in. */
@@ -86,6 +106,7 @@ describe('HomeNameplate', () => {
 
   afterEach(() => {
     matchMedia.restore()
+    notifyManager.setScheduler(defaultScheduler)
   })
 
   // jsdom applies no stylesheet: the breakpoint classes are the contract.
@@ -215,28 +236,108 @@ describe('HomeNameplate', () => {
   })
 
   it('keeps the pause when the save fails after the home was left and opened again', async () => {
+    // Query notifications run in the same task, so the assertions below see
+    // what the component renders once the rollback has reached it.
+    notifyManager.setScheduler(callback => callback())
     const user = userEvent.setup()
-    let failSave!: () => void
-    apiRequest.mockImplementation(
-      () =>
-        new Promise((_resolve, reject) => {
-          failSave = () => reject(new Error('Service unavailable'))
-        })
-    )
+    const saves = holdSaves()
     const queryClient = client(profile())
     const first = renderNameplate(queryClient)
     await user.click(screen.getByRole('button', { name: 'Pause animation' }))
     first.unmount()
 
     renderNameplate(queryClient)
-    await act(async () => failSave())
+    await act(async () => saves[0].reject())
     // The cache is back at the stored value, which is on...
-    expect(
-      resolveNameplatePreferences(queryClient.getQueryData(queryKeys.auth.profile)).motion
-    ).toBe(true)
+    expect(motionInCache(queryClient)).toBe(true)
     // ...and the motion the person paused stays paused.
     expect(wordmark()).toHaveAttribute('data-paused', 'true')
     expect(screen.getByRole('button', { name: 'Play animation' })).toBeInTheDocument()
+  })
+
+  it('does not carry a failed press over to another account signing in on the same tab', async () => {
+    notifyManager.setScheduler(callback => callback())
+    const user = userEvent.setup()
+    const saves = holdSaves()
+    const queryClient = client(profile())
+    const first = renderNameplate(queryClient)
+    await user.click(screen.getByRole('button', { name: 'Pause animation' }))
+    // The first viewer's session had ended: the save answers 401.
+    await act(async () => saves[0].reject(Object.assign(new Error('Unauthorized'), { status: 401 })))
+    first.unmount()
+
+    // Sign-in replaces the profile; it does not clear the mutation cache.
+    queryClient.setQueryData(queryKeys.auth.profile, profile(undefined, 8))
+    renderNameplate(queryClient)
+    expect(wordmark()).toHaveAttribute('data-paused', 'false')
+    expect(screen.getByRole('button', { name: 'Pause animation' })).toBeInTheDocument()
+  })
+
+  it('drops this visit\'s press when another account takes over the profile', async () => {
+    notifyManager.setScheduler(callback => callback())
+    const user = userEvent.setup()
+    const saves = holdSaves()
+    const queryClient = client(profile())
+    renderNameplate(queryClient)
+    await user.click(screen.getByRole('button', { name: 'Pause animation' }))
+    await act(async () => saves[0].reject())
+    expect(wordmark()).toHaveAttribute('data-paused', 'true')
+
+    act(() => {
+      queryClient.setQueryData(queryKeys.auth.profile, profile(undefined, 8))
+    })
+    expect(wordmark()).toHaveAttribute('data-paused', 'false')
+  })
+
+  it('follows the account once the save is confirmed, on the same visit', async () => {
+    notifyManager.setScheduler(callback => callback())
+    const user = userEvent.setup()
+    const saves = holdSaves()
+    const queryClient = client(profile())
+    renderNameplate(queryClient)
+    await user.click(screen.getByRole('button', { name: 'Pause animation' }))
+    await act(async () => saves[0].resolve())
+    expect(wordmark()).toHaveAttribute('data-paused', 'true')
+
+    // Played again in another tab, and the profile has caught up.
+    act(() => {
+      queryClient.setQueryData(queryKeys.auth.profile, profile({ nameplate_motion: true }))
+    })
+    expect(wordmark()).toHaveAttribute('data-paused', 'false')
+  })
+
+  it('keeps an unconfirmed press over the account while its save is in flight', async () => {
+    notifyManager.setScheduler(callback => callback())
+    const user = userEvent.setup()
+    holdSaves()
+    const queryClient = client(profile())
+    renderNameplate(queryClient)
+    await user.click(screen.getByRole('button', { name: 'Pause animation' }))
+
+    // A profile read that predates the press lands meanwhile.
+    act(() => {
+      queryClient.setQueryData(queryKeys.auth.profile, profile({ nameplate_motion: true }))
+    })
+    expect(wordmark()).toHaveAttribute('data-paused', 'true')
+  })
+
+  it('toggles from what the page shows, not from what the account stores', async () => {
+    notifyManager.setScheduler(callback => callback())
+    const user = userEvent.setup()
+    const saves = holdSaves()
+    const queryClient = client(profile())
+    renderNameplate(queryClient)
+    await user.click(screen.getByRole('button', { name: 'Pause animation' }))
+    await act(async () => saves[0].reject())
+    // Shown paused; the account still stores on.
+    expect(motionInCache(queryClient)).toBe(true)
+
+    await user.click(screen.getByRole('button', { name: 'Play animation' }))
+    expect(apiRequest).toHaveBeenLastCalledWith(
+      expect.stringMatching(/\/auth\/preferences\/nameplate$/),
+      { method: 'PATCH', body: JSON.stringify({ nameplate_motion: true }) }
+    )
+    expect(wordmark()).toHaveAttribute('data-paused', 'false')
   })
 
   it('follows the account on a later visit once the save went through', async () => {

@@ -1,6 +1,6 @@
 'use client'
 
-import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { useMutation, useMutationState, useQueryClient } from '@tanstack/react-query'
 import { apiRequest, API_ENDPOINTS } from '@/lib/api'
 import { refetchAfterMutation } from '@/lib/refetchAfterMutation'
 import { queryKeys } from '@/lib/queryClient'
@@ -38,25 +38,48 @@ const MOTION_WRITES = ['nameplate-motion']
  * read as on), so this gates on the payload naming a user first.
  */
 export function useNameplatePreferences():
-  | ({ known: true } & ResolvedNameplatePreferences)
+  | ({ known: true; viewerId: unknown } & ResolvedNameplatePreferences)
   | { known: false } {
   const { data } = useProfile()
   const profile = data as ProfileWithNameplatePreferences | undefined
   if (!profile?.user) return { known: false }
-  return { known: true, ...resolveNameplatePreferences(profile) }
+  return {
+    known: true,
+    viewerId: readProfileViewerId(profile),
+    ...resolveNameplatePreferences(profile),
+  }
+}
+
+type MotionWriteContext = {
+  issue: number
+  previous: boolean | null
+  overlapped: boolean
+  /** The viewer whose profile the press was made against. */
+  viewerId: unknown
 }
 
 /**
- * The motion this tab last asked for that the account has not confirmed: the
- * last write is still pending or failed. Null once it succeeded, when the
- * profile holds it and the account rules again. Read from the mutation cache
- * so it outlives the home unmounting mid-save, and so sign-out's clear drops
- * it with the viewer.
+ * The motion this viewer last asked for that the account has not confirmed:
+ * the tab's last motion write is still pending or failed, and was made by
+ * this viewer. Null once it succeeded, when the profile holds it and the
+ * account rules again, and null for a press another viewer made in this tab
+ * (sign-in does not clear the mutation cache). Read from the mutation cache,
+ * so it outlives the home unmounting mid-save. Sign-out's clear empties it
+ * for the next reader; a reader mounted through the clear keeps its last
+ * answer until the next write, which the viewer check covers.
  */
-export function readUnconfirmedMotion(queryClient: QueryClient): boolean | null {
-  const last = queryClient.getMutationCache().findAll({ mutationKey: MOTION_WRITES }).at(-1)
-  if (!last || (last.state.status !== 'pending' && last.state.status !== 'error')) return null
-  return typeof last.state.variables === 'boolean' ? last.state.variables : null
+export function useUnconfirmedMotion(viewerId: unknown): boolean | null {
+  const last = useMutationState({
+    filters: { mutationKey: MOTION_WRITES },
+    select: mutation => ({
+      status: mutation.state.status,
+      motion: mutation.state.variables,
+      viewerId: (mutation.state.context as MotionWriteContext | undefined)?.viewerId,
+    }),
+  }).at(-1)
+  if (!last || (last.status !== 'pending' && last.status !== 'error')) return null
+  if (last.viewerId === undefined || last.viewerId !== viewerId) return null
+  return typeof last.motion === 'boolean' ? last.motion : null
 }
 
 /**
@@ -88,13 +111,13 @@ export function useSaveNameplateMotion() {
     SetNameplatePreferencesResponse,
     Error,
     boolean,
-    { issue: number; previous: boolean | null; overlapped: boolean; viewerId: unknown }
+    MotionWriteContext
   >({
     mutationKey: MOTION_WRITES,
     scope: { id: 'nameplate-motion' },
     // A failed write is kept for the tab: dropping it would let the next
     // visit read the rolled-back profile and restart motion the person
-    // paused (readUnconfirmedMotion).
+    // paused (useUnconfirmedMotion).
     gcTime: Infinity,
     mutationFn: (motion: boolean) =>
       apiRequest<SetNameplatePreferencesResponse>(API_ENDPOINTS.AUTH.NAMEPLATE_PREFERENCES, {
