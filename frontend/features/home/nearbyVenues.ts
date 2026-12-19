@@ -62,6 +62,84 @@ export function initialVenueCity(
   return effectiveCities[0] ?? null
 }
 
+/** A city whose map the section has shown, with the source that named it. */
+export interface ShownVenueCity {
+  city: CityState
+  source: HomeShowCitySource
+}
+
+/** The city the section reads and names this render. */
+export interface VenueCityChoice {
+  city: CityState | null
+  source: HomeShowCitySource
+  /**
+   * True while a later answer may still name or swap the city and no map is
+   * held: the section stays in its one loading state and reads no rooms.
+   */
+  pending: boolean
+}
+
+/**
+ * Which city the section reads and names, given the viewer's pick in this
+ * section, the home's city selection, and the last city whose map it showed.
+ *
+ * A load goes loading to map, or loading to nothing, never through a second
+ * loading state: until the selection settles the section reads no city, and
+ * once it has shown a city's map it keeps that city, and the source that
+ * named it, while the selection is unsettled or names no city. Only a settled
+ * selection naming a different city, or the viewer's own pick, moves it on.
+ */
+export function chooseVenueCity({
+  pickedCity,
+  effectiveCities,
+  source,
+  isSettled,
+  shown,
+}: {
+  pickedCity: CityState | null
+  effectiveCities: readonly CityState[]
+  source: HomeShowCitySource
+  isSettled: boolean
+  shown: ShownVenueCity | null
+}): VenueCityChoice {
+  if (pickedCity) return { city: pickedCity, source, pending: false }
+  const selected = initialVenueCity(effectiveCities)
+  if (shown && (!isSettled || selected === null)) return { ...shown, pending: false }
+  return { city: selected, source, pending: !isSettled }
+}
+
+/** What the section has of its city's rooms. */
+export type NearbyVenuesRead =
+  | { state: 'loading' }
+  | { state: 'failed' }
+  | { state: 'rooms'; venues: VenueWithShowCount[] }
+
+/**
+ * The section's view of its venues read.
+ *
+ * Rooms or an error the cache holds for a pending city are not that city's
+ * yet, and placeholder rooms are another city's: both are loading. A failed
+ * refetch keeps the rooms already read for the same city (React Query keeps
+ * `data` and sets `isError`), so the viewer sees nothing change; only a read
+ * that failed with no rooms at all is a failure.
+ */
+export function nearbyVenuesRead({
+  pending,
+  venues,
+  isPlaceholderData,
+  isError,
+}: {
+  pending: boolean
+  venues: VenueWithShowCount[] | undefined
+  isPlaceholderData: boolean
+  isError: boolean
+}): NearbyVenuesRead {
+  if (pending || isPlaceholderData) return { state: 'loading' }
+  if (venues) return { state: 'rooms', venues }
+  if (isError) return { state: 'failed' }
+  return { state: 'loading' }
+}
+
 /**
  * Whether the heading may claim the city is near the viewer: only when the
  * viewer chose it, follows it, or is in it. A city this section's own control

@@ -60,6 +60,8 @@ Notes: A signed-in non-admin sees Access Denied for a moment and is sent home; a
 - `expect visible within(testId="home-nearby-venues") role=link name~/^All venues in /`
 - `expect visible within(testId="home-nearby-venues") role=button name~/^Change city, now /`
 - `expect visible within(testId="home-nearby-venues") role=link name~/ in the Atlas/`
+- `expect visible within(testId="nearby-venues-map") css="canvas.maplibregl-canvas, [data-testid='nearby-venues-map-unavailable']"`
+- `expect absent within(testId="nearby-venues-map") css=".animate-pulse"`
 - `screenshot section`
 
 **Refused for visitor** (at 1440)
@@ -70,7 +72,7 @@ Notes: A signed-in non-admin sees Access Denied for a moment and is sent home; a
 
 **Covers** `frontend/features/home/components/nearby-venues/**`, `frontend/features/home/nearbyVenues.ts`, `frontend/features/home/sections.ts`, `frontend/features/scenes/components/RoomsMapCanvas.tsx`, `frontend/features/scenes/components/roomsMapStyle.ts`, `frontend/features/scenes/components/roomsMapReveal.ts`, `frontend/features/scenes/components/venuePinLayer.ts`
 
-Notes: The section's city comes from the account's favourites, else its location: on 2026-12-15 the stage user resolved its city from the driver's location, and that metro held 9 rooms on stage (7 street-placed, 1 booked). A city with no rooms renders no section, so a run from elsewhere can fail the first check for want of rooms, not for a defect. The subline check proves the area's rooms were read; the driver cannot click a point on the map, so the card, the tooltip and the pan are checked by hand. A headless run has no WebGL, so the box may show the map-unavailable state, which this entry accepts: a canvas defect that throws on mount shows the same state, and only a headed run (--headed) proves the map draws.
+Notes: The section's city comes from the account's favourites, else its location: on 2026-12-15 the stage user resolved its city from the driver's location, and that metro held 9 rooms on stage (7 street-placed, 1 booked). A city with no rooms renders no section, so a run from elsewhere can fail the first check for want of rooms, not for a defect. The subline check proves the area's rooms were read. Before the section screenshot the entry waits for the map pane to leave its placeholder: a MapLibre canvas or the unavailable state is in the pane, and the pane's skeleton (lifted once the style has painted) is gone. The driver cannot click a point on the map, so the card, the tooltip and the pan are checked by hand. A headless run has no WebGL, so the box may show the map-unavailable state, which this entry accepts: a canvas defect that throws on mount shows the same state, and only a headed run (--headed) proves the map draws.
 
 ## library
 
