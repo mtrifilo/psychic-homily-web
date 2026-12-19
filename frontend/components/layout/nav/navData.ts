@@ -472,7 +472,7 @@ export interface BrowseSheet {
  * (composeBrowseMenu). A page added to a menu table must leave this list, or
  * the desktop menu would list it twice.
  */
-const menulessPages: ReadonlyArray<NavDestination> = [
+const pagesWithoutMenuTable: ReadonlyArray<NavDestination> = [
   showsItem, radioItem, graphItem, atlasItem,
 ]
 
@@ -480,12 +480,13 @@ const menulessPages: ReadonlyArray<NavDestination> = [
 const DISCOVER_GROUP_LABEL = 'Discover'
 
 /**
- * What the phone Browse sheet's Discover group draws from: every menuless
- * page for both viewers. Home is not among them: it leads every bottom bar.
+ * What the phone Browse sheet's Discover group draws from: every page
+ * without a menu table, for both viewers. Home is not among them: it leads
+ * every bottom bar.
  * Library needs an account, so only a signed-in viewer's sheet can list it.
  */
 const discoverDestinations: Record<NavViewer, ReadonlyArray<NavDestination>> = {
-  'signed-out': menulessPages,
+  'signed-out': pagesWithoutMenuTable,
   'signed-in': [showsItem, radioItem, navDestination('/library'), graphItem, atlasItem],
 }
 
@@ -500,16 +501,17 @@ export interface BrowseMenuContents {
 /**
  * The desktop Browse menu for a top bar that is showing links to
  * `shownBarHrefs`: the Catalog, Curation and Scenes tables, led by a Discover
- * column of whichever menuless pages the bar is not showing, in their own
- * order. So each of those pages is on the bar or one click from it, whatever
- * links a person chose and however many of them fit the window. There is no
- * Discover column when the bar shows all of them, as the default links do.
+ * column of whichever pages without a menu table the bar is not showing, in
+ * their own order. So each of those pages is on the bar or one click from
+ * it, whatever links a person chose and however many of them fit the window.
+ * There is no Discover column when the bar shows all of them, as the default
+ * links do.
  *
  * Library is not offered here as it is on the phone: the account menu beside
  * the bar holds it at every width the bar exists.
  */
 export function composeBrowseMenu(shownBarHrefs: ReadonlySet<string>): BrowseMenuContents {
-  const discover = menulessPages.filter(page => !shownBarHrefs.has(page.href))
+  const discover = pagesWithoutMenuTable.filter(page => !shownBarHrefs.has(page.href))
   const groups =
     discover.length > 0
       ? [{ label: DISCOVER_GROUP_LABEL, items: discover }, ...browseGroups]

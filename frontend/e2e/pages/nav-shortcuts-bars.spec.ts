@@ -374,7 +374,10 @@ test.describe('bars from saved nav shortcuts', () => {
     // Where the line breaks depends on the web font, and the dropped links
     // go inert once the browser has measured the row.
     await page.evaluate(() => document.fonts.ready.then(() => undefined))
-    await expect(primaryNav(page).locator('a[inert]').first()).toBeAttached()
+    await expect(
+      primaryNav(page).locator('a[inert]').first(),
+      'no link dropped off the bar; the list is too short for this window'
+    ).toBeAttached()
 
     // A re-wrap reaches the layout one render before it reaches the links,
     // so the row is read again until the two agree.
