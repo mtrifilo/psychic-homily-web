@@ -100,6 +100,9 @@ export const API_ENDPOINTS = {
     // PSY-386 / PSY-2104: signed-in home section order + visibility. PUT takes
     // the whole document; DELETE restores the shipped default.
     HOME_LAYOUT: `${API_BASE_URL}/auth/preferences/home-layout`,
+    // The signed-in home nameplate's motion and pause-button switches. PATCH
+    // takes either or both fields.
+    NAMEPLATE_PREFERENCES: `${API_BASE_URL}/auth/preferences/nameplate`,
     // One-way stamp: the viewer dismissed the one-time first-save hint.
     FIRST_SAVE_HINT: `${API_BASE_URL}/auth/preferences/first-save-hint`,
     SHOW_REMINDERS: `${API_BASE_URL}/auth/preferences/show-reminders`,

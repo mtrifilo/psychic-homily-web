@@ -25,6 +25,10 @@ const ALLOWED = new Map<string, string>([
     'features/auth/hooks/useAuth.ts',
     'declares the fields on the hand-written profile type',
   ],
+  [
+    'features/home/hooks/useNameplatePreferences.ts',
+    'the PATCH body, the optimistic cache write, and the raw value a failed write restores; it never decides on or off from it',
+  ],
 ])
 
 const FIELD = /\bnameplate_(?:motion|pause_button)\b/

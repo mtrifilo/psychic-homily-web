@@ -67,7 +67,9 @@ const FAKE_CTX = {
 // jsdom has no WebGL2: a canvas asking for it gets null unless a test sets
 // `create`, which then makes its context.
 const webgl = {
-  create: null as null | ((canvas: HTMLCanvasElement) => WebGL2RenderingContext | null),
+  create: null as
+    | null
+    | ((canvas: HTMLCanvasElement, attributes?: WebGLContextAttributes) => WebGL2RenderingContext | null),
 }
 
 /** The canvas's halo draws (the frame's, placed above and left of the box)
@@ -156,6 +158,7 @@ function setDocumentHidden(hidden: boolean) {
 
 function Rig(props: {
   paused?: boolean
+  rigHeld?: boolean
   rigRef?: Ref<WordmarkRigHandle>
   rigTuning?: Partial<RigTuning>
 }) {
@@ -190,9 +193,10 @@ describe("ScryingGridWordmark motion='rig'", () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
       this: HTMLCanvasElement,
       type: string,
+      attributes?: WebGLContextAttributes,
     ) {
       if (type === '2d') return FAKE_CTX
-      return type === 'webgl2' && webgl.create ? webgl.create(this) : null
+      return type === 'webgl2' && webgl.create ? webgl.create(this, attributes) : null
     } as unknown as HTMLCanvasElement['getContext'])
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
       width: 1084,
@@ -315,19 +319,114 @@ describe("ScryingGridWordmark motion='rig'", () => {
     expect(FAKE_CTX.stroke).toHaveBeenCalled()
   })
 
-  it('strikes on a click, and not while paused', () => {
+  it('strikes on a click', () => {
     window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')
-    const view = render(<Rig paused />)
-    fireEvent.click(screen.getByRole('img'), { clientX: 300, clientY: 50 })
-    clock.advance(300)
-    expect(FAKE_CTX.stroke).not.toHaveBeenCalled()
-
-    view.rerender(<Rig paused={false} />)
+    render(<Rig />)
     clock.advance(100)
     expect(FAKE_CTX.stroke).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('img'), { clientX: 300, clientY: 50 })
     clock.advance(100)
     expect(FAKE_CTX.stroke).toHaveBeenCalled()
+  })
+
+  describe('while paused', () => {
+    it('plays no chase, breathes not and strikes nothing by itself', () => {
+      render(<Rig paused />)
+      expect(lastDrawnAlpha()).toBeGreaterThan(0.85)
+      expect(clock.pending).toBe(0)
+      clock.advance(30_000)
+      expect(clock.pending).toBe(0)
+      expect(FAKE_CTX.stroke).not.toHaveBeenCalled()
+      expect(window.sessionStorage.getItem(SETTLE_INTRO_PLAYED_KEY)).toBeNull()
+    })
+
+    it('lights the cells under the pointer, then is still again once it leaves', () => {
+      window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')
+      render(<Rig paused />)
+      const resting = FAKE_CTX.fillStyle
+      const mark = screen.getByRole('img')
+
+      // Over the last cell drawn (x 1030).
+      fireEvent.pointerMove(mark, { clientX: 1030, clientY: 50 })
+      expect(clock.pending).toBe(1)
+      clock.advance(200)
+      expect(FAKE_CTX.fillStyle).not.toBe(resting)
+
+      fireEvent.pointerLeave(mark)
+      clock.advance(5000)
+      expect(clock.pending).toBe(0)
+      expect(FAKE_CTX.fillStyle).toBe(resting)
+      const drawn = FAKE_CTX.clearRect.mock.calls.length
+      clock.advance(20_000)
+      expect(FAKE_CTX.clearRect.mock.calls.length).toBe(drawn)
+      expect(FAKE_CTX.stroke).not.toHaveBeenCalled()
+    })
+
+    it('strikes on a click, then stops its loop on the resting frame', () => {
+      window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')
+      render(<Rig paused />)
+      fireEvent.click(screen.getByRole('img'), { clientX: 300, clientY: 50 })
+      clock.advance(100)
+      expect(FAKE_CTX.stroke).toHaveBeenCalled()
+
+      clock.advance(5000)
+      expect(clock.pending).toBe(0)
+      expect(lastDrawnAlpha()).toBeGreaterThan(0.85)
+      FAKE_CTX.stroke.mockClear()
+      clock.advance(20_000)
+      expect(FAKE_CTX.stroke).not.toHaveBeenCalled()
+    })
+
+    // The pointer keeps a paused rig's loop running, so the field steps and
+    // draws: the only window in which a timed strike or the breath could leak.
+    it('fires no timed strike while the pointer keeps its loop running', () => {
+      window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')
+      render(<Rig paused />)
+      fireEvent.pointerMove(screen.getByRole('img'), { clientX: 1030, clientY: 50 })
+      // Three times the longest strike interval (10 s).
+      clock.advance(30_000)
+      expect(clock.pending).toBe(1)
+      expect(FAKE_CTX.stroke).not.toHaveBeenCalled()
+    })
+
+    it('draws a cell out of the pointer reach at its resting size while the pointer keeps its loop running', () => {
+      window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')
+      render(<Rig paused />)
+      // The first cell (x 40), far outside the pointer's 120 px reach at x 1030.
+      const radiiAtFirstCell = () =>
+        FAKE_CTX.arc.mock.calls.filter(call => call[0] === 40).map(call => call[2] as number)
+      const resting = radiiAtFirstCell()
+      expect(resting).toHaveLength(1)
+      FAKE_CTX.arc.mockClear()
+
+      fireEvent.pointerMove(screen.getByRole('img'), { clientX: 1030, clientY: 50 })
+      clock.advance(3000)
+      const hovered = radiiAtFirstCell()
+      expect(hovered.length).toBeGreaterThan(100)
+      expect(new Set(hovered)).toEqual(new Set(resting))
+    })
+
+    it('times the next strike from the release, not from a schedule that fell due while paused', () => {
+      window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')
+      const view = render(<Rig paused />)
+      const mark = screen.getByRole('img')
+      // The pointer runs the field's clock past the first scheduled strike
+      // (at most 10 s from mount).
+      fireEvent.pointerMove(mark, { clientX: 1030, clientY: 50 })
+      clock.advance(12_000)
+      fireEvent.pointerLeave(mark)
+      clock.advance(5000)
+      expect(clock.pending).toBe(0)
+      FAKE_CTX.stroke.mockClear()
+
+      view.rerender(<Rig paused={false} />)
+      expect(clock.pending).toBe(1)
+      // The interval is 5 to 10 s from the release.
+      clock.advance(4500)
+      expect(FAKE_CTX.stroke).not.toHaveBeenCalled()
+      clock.advance(6000)
+      expect(FAKE_CTX.stroke).toHaveBeenCalled()
+    })
   })
 
   it('strikes from its handle, and not while paused', () => {
@@ -401,6 +500,31 @@ describe("ScryingGridWordmark motion='rig'", () => {
     // Dark: the halo is drawn under the cells.
     expect(FAKE_CTX.drawImage).toHaveBeenCalled()
   })
+
+  for (const still of ['paused', 'reduced motion'] as const) {
+    it(`redraws a ${still} rig once in the new palette on a theme flip, and starts no loop`, async () => {
+      window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')
+      if (still === 'reduced motion') matchMedia.set(REDUCED_MOTION_QUERY, true)
+      render(<Rig paused={still === 'paused'} />)
+      expect(clock.pending).toBe(0)
+      const halo = recordHaloAlphas()
+      const drawn = FAKE_CTX.clearRect.mock.calls.length
+
+      await act(async () => {
+        document.documentElement.classList.add('dark')
+      })
+      expect(FAKE_CTX.clearRect.mock.calls.length).toBe(drawn + 1)
+      // Dark's resting frame: the full halo, the cells at 0.32 + 0.68 x 0.72.
+      expect(halo).toHaveLength(1)
+      expect(halo[0]).toBeCloseTo(0.5, 5)
+      expect(lastDrawnAlpha()).toBeCloseTo(0.8096, 4)
+      expect(clock.pending).toBe(0)
+
+      clock.advance(5000)
+      expect(clock.pending).toBe(0)
+      expect(FAKE_CTX.clearRect.mock.calls.length).toBe(drawn + 1)
+    })
+  }
 
   it('runs no rig in a settle or rest mark once the page has loaded the engine', () => {
     window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')
@@ -479,6 +603,24 @@ describe("ScryingGridWordmark motion='rig'", () => {
       expect(handle.current?.readStats().renderer).toBe('canvas2d')
       expect(canvases(container)).toHaveLength(1)
       expect(FAKE_CTX.arc).toHaveBeenCalled()
+    })
+
+    it('draws with Canvas 2D, silently, where the browser would run WebGL2 only in software', () => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      // A browser refuses a context that asks to fail on a major performance
+      // caveat when only its software rasterizer could serve it.
+      webgl.create = (canvas, attributes) => {
+        if (attributes?.failIfMajorPerformanceCaveat) return null
+        const fake = createFakeWebGL2(canvas)
+        fakes.push(fake)
+        return fake.context
+      }
+      const handle = createRef<WordmarkRigHandle>()
+      const { container } = render(<Rig rigRef={handle} />)
+      expect(handle.current?.readStats().renderer).toBe('canvas2d')
+      expect(canvases(container)).toHaveLength(1)
+      expect(FAKE_CTX.arc).toHaveBeenCalled()
+      expect(logged).not.toHaveBeenCalled()
     })
 
     it('draws with Canvas 2D when creating the WebGL2 context throws, and logs why outside production', () => {
@@ -783,6 +925,71 @@ describe("ScryingGridWordmark motion='rig'", () => {
       expect(handle.current?.readStats().cells).toBe(0)
       await act(async () => land(engine))
       expect(handle.current?.readStats().cells).toBe(100)
+    })
+
+    it('holds the still loading frame, inert, while held, even with the engine loaded', () => {
+      const { container } = render(<Rig rigHeld />)
+      expectRestingFrameAtTheBox(container.querySelector('canvas')!)
+      fireEvent.click(screen.getByRole('img'), { clientX: 300, clientY: 50 })
+      fireEvent.pointerMove(screen.getByRole('img'), { clientX: 300, clientY: 50 })
+      clock.advance(5000)
+      expect(clock.pending).toBe(0)
+      expect(FAKE_CTX.stroke).not.toHaveBeenCalled()
+      expect(window.sessionStorage.getItem(SETTLE_INTRO_PLAYED_KEY)).toBeNull()
+    })
+
+    it('takes over from the held frame with the chase due once released, over the lit cells', async () => {
+      const view = render(<Rig rigHeld />)
+      // The answer arrives in a later task, after the held frame is on screen.
+      await act(async () => {})
+      view.rerender(<Rig />)
+      // Over lit cells: nothing dims below the resting frame.
+      expect(lastDrawnAlpha()).toBeGreaterThan(0.5)
+      clock.advance(16)
+      expect(window.sessionStorage.getItem(SETTLE_INTRO_PLAYED_KEY)).not.toBeNull()
+      expect(clock.pending).toBe(1)
+    })
+
+    it('released paused, plays no chase and starts no loop', async () => {
+      const view = render(<Rig rigHeld />)
+      await act(async () => {})
+      view.rerender(<Rig paused />)
+      clock.advance(5000)
+      expect(clock.pending).toBe(0)
+      expect(window.sessionStorage.getItem(SETTLE_INTRO_PLAYED_KEY)).toBeNull()
+      expect(lastDrawnAlpha()).toBeGreaterThan(0.85)
+    })
+
+    it('asks for no engine while the mark has no box, and loads it once the box appears', () => {
+      const pending = deferredLoad()
+      const box = vi.mocked(HTMLElement.prototype.getBoundingClientRect)
+      const shown = box()
+      box.mockReturnValue({ width: 0, height: 0, left: 0, top: 0, right: 0, bottom: 0 } as DOMRect)
+      const observers: ResizeObserverCallback[] = []
+      const original = window.ResizeObserver
+      window.ResizeObserver = class {
+        constructor(callback: ResizeObserverCallback) {
+          observers.push(callback)
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      } as unknown as typeof ResizeObserver
+      try {
+        render(<Rig />)
+        act(() => {
+          for (const report of observers) report([], {} as ResizeObserver)
+        })
+        expect(pending.load).not.toHaveBeenCalled()
+
+        box.mockReturnValue(shown)
+        act(() => {
+          for (const report of observers) report([], {} as ResizeObserver)
+        })
+        expect(pending.load).toHaveBeenCalledTimes(1)
+      } finally {
+        window.ResizeObserver = original
+      }
     })
 
     it('stays on the resting frame when the engine fails to load, and reports it only to the console', async () => {

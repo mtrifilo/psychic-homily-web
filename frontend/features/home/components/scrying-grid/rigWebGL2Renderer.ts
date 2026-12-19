@@ -63,6 +63,10 @@ const CONTEXT_ATTRIBUTES: WebGLContextAttributes = {
   depth: false,
   stencil: false,
   preserveDrawingBuffer: false,
+  // Software GL spends about a second of main thread on this rig's mount
+  // where Canvas 2D spends about a tenth of that: the browser refuses the
+  // context instead, and Canvas 2D draws.
+  failIfMajorPerformanceCaveat: true,
 }
 
 /** Floats per disc instance: x, y, radius, unused, then r, g, b (0..1) and alpha. */
@@ -236,7 +240,9 @@ export function createWebGL2RigRenderer(onContextLost: () => void): RigRenderer 
 
 function releaseContext(gl: WebGL2RenderingContext | null): void {
   try {
-    gl?.getExtension('WEBGL_lose_context')?.loseContext()
+    // A context the browser already took back (WebKit evicts the oldest past
+    // its limit) logs INVALID_OPERATION if asked to lose it again.
+    if (gl && !gl.isContextLost()) gl.getExtension('WEBGL_lose_context')?.loseContext()
   } catch {
     // Already lost or not a real context: nothing to release.
   }
