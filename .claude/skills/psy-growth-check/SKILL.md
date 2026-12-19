@@ -35,6 +35,32 @@ git -C "$REPO" worktree remove "$WT"     # after the read
 - The read also fetches the Search Status incident feed and the `prod-*` tags on origin. A source it cannot read is reported as unreadable in its section, never as an empty list; read that source by hand and say so in the record.
 - **Never pass `--force` by habit** when running a snapshot script by hand. Both refuse to overwrite an existing window because the records are gitignored and exist only on this machine; `gsc-snapshot.sh` overwrites in place, taking the hand-filled Interpretation and Page indexing sections and the zero-click TSV with it. If a window already exists, read it instead. Re-run with `--force` only when the existing doc's Interpretation section is still the empty placeholder and you have said so in your notes.
 - Run it in the background and read the docs after; the two snapshots take a few minutes.
+- If the weekly job (section 1a) has already written this window's read, the wrapper says the read exists, exits 3 and prints its path: read that one. An exit of 4 means it wrote the read but refused a snapshot doc; the read and its stderr say which and why.
+
+## 1a. The weekly job: what runs without a session
+
+A LaunchAgent on the owner's Mac runs `scripts/growth-read.sh` every week (default Thursday 10:00 local), so the snapshots are captured while Vercel still serves them even when nobody asks. `scripts/growth-read-job.sh`'s header is the reference: what is installed where, what a run does, the log format, the exit statuses and the known limits.
+
+- **Automatic:** the Search Console and Vercel snapshots over the standard window and the joined `growth-read-<since>_<until>.md`, written into the main checkout's `docs/research` from a throwaway worktree at origin/main. Each run is the code at origin/main that day; a merge changes the job without a reinstall.
+- **Still a session's work:** the Search Console browser reads (section 4), the URL Inspection sample (section 3), PostHog (section 5), the accounts read on the owner's word (section 5a), the interpretation of every doc, the dated record and the memory update (section 6). The job never runs `accounts-snapshot.sh`, never reads the production database and never opens a browser.
+- **Start every growth read with the log:** `docs/research/growth-read-job.log` in the main checkout. Each run writes one entry line (UTC start, `commit=` the commit it ran or `-`, `outcome=` `wrote`, `already-exists`, `skipped` or `failed`, and `path=` or `reason=`); `note:` lines and indented `    | ` error lines can follow it. List the runs since the last record with `grep -E '^[0-9TZ:-]+ commit=[0-9a-f-]+ outcome=' docs/research/growth-read-job.log | tail -n 8` (anchored, because an error line can contain ` outcome=`), read any failure's indented lines, and say in the record which weekly reads exist since the last record and whether any run failed.
+- **After a failure notice** ("The weekly growth read failed. See ... growth-read-job.log"): read the last entry and the lines under it, then by its reason:
+  - *git fetch origin failed*: no network, the remote refused, or SSH authentication failed (the remote is an SSH URL; the job uses the owner's SSH agent and keychain). Nothing ran. Run `git fetch origin` in the main checkout by hand to see which.
+  - *a gcloud login message*: the Application Default Credential is missing or expired; the owner logs in again with the commands `gsc-snapshot.sh` prints. Do not revoke the ADC after a manual read while the job is installed.
+  - *`VERCEL_API_KEY is not set`*: `~/.zshrc` no longer exports it to `zsh -lc 'source ~/.zshrc'`; the owner restores it there. Never put a credential anywhere new to make the job work.
+  - *refused a snapshot doc* (a `path=` is logged): the read was written with "not read" cells for this window; compare the refused doc with its script's current template. Nothing is missing.
+  - *worktree would not come off*: something wrote inside the job's own worktree; look inside it, then a plain `git worktree remove` (never `--force` before looking).
+  - *still holds the lock*: a run has been going for more than a day. Check it with `ps -p <pid> -o command=`; if it is stuck, `kill <pid>` stops it, logs it as interrupted and frees the lock. *not one this job wrote*: look at the `lock` link in `~/Library/Application Support/psychic-homily-growth-read/` before removing it.
+  - *interrupted*, *ended without logging its outcome*, *not in origin/main*, *the repo is gone*, *is not a git checkout*, *has no remote named origin* or *output directory does not exist*: read the reason, fix the cause (a reinstall from origin/main after a moved repo or a changed job interface), and run `status`.
+  - Then, only when no `path=` was logged, capture the missed window by hand with section 1's recipe, passing the missed window's `--since` and `--until` if the standard window has moved on, for as long as Vercel still serves those days.
+- **Install, check, remove** (from a throwaway worktree at origin/main, as in section 1; none of the three needs a credential):
+  ```bash
+  bash "$WT/scripts/growth-read-job.sh" install      # --weekday mon..sun and --time HH:MM to change the schedule; idempotent
+  bash "$WT/scripts/growth-read-job.sh" status       # loaded or not, the schedule, the last log entries
+  bash "$WT/scripts/growth-read-job.sh" uninstall    # removes the plist and the state directory; keeps the log
+  ```
+  Re-run install after a change to `scripts/growth-read-job-bootstrap.sh` or to change the schedule; `status` says when the installed bootstrap differs from the checkout's.
+- **Known limits:** it runs only while the Mac is on and the owner is logged in (a run that came due during sleep runs on wake; one that came due while the Mac was shut down does not); the records still live on this one machine. A run that fires on wake retries its fetch for a few minutes before it counts as failed. Whether a notification posted from a LaunchAgent reaches the screen depends on the Mac's notification settings; `status` and the log are the record either way.
 
 ## 2. What to read in the three docs
 

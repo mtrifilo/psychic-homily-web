@@ -13,7 +13,9 @@
 # Cases: the standard window on each weekday around the three-day boundary;
 # an explicit window (partial weeks, the not-standard note); --since without
 # --until; a full run that writes both snapshot docs with explicit dates and
-# no --force; reuse of existing snapshot docs; refusal to overwrite the read;
+# no --force; reuse of existing snapshot docs; refusal to overwrite the read
+# (exit 3, its path on stdout); a refused snapshot doc (the read written, exit
+# 4, but 0 when the refused doc is the previous window's);
 # the weekly join (impression-weighted position, partial weeks, the ratio at,
 # just under and just over the mark, days present in only one series, a week
 # that is not complete left unmarked, the window mark); a previous window
@@ -213,7 +215,9 @@ for pinned in \
   CASE="standard window with today pinned to $weekday $day"
   touch "$WINDOW_OUT/growth-read-${want_since}_${want_until}.md"
   STUB_TODAY="$day" run "$WINDOW_OUT"
-  expect_status 1
+  expect_status 3
+  [ "$OUTPUT" = "$WINDOW_OUT/growth-read-${want_since}_${want_until}.md" ] \
+    || fail "expected stdout to name the existing read, got: $OUTPUT"
   expect_stderr "growth-read: window ${want_since} → ${want_until} (the standard window on ${day})"
   expect_stderr "already exists"
   [ -s "$STUB_LOG" ] && fail "expected no request, got: $(cat "$STUB_LOG")"
@@ -339,7 +343,8 @@ $CURRENT_ROWS"
 CASE="an existing read is not overwritten"
 read_sum="$(cksum <"$DOC")"
 run "$OUT"
-expect_status 1
+expect_status 3
+[ "$OUTPUT" = "$DOC" ] || fail "expected stdout to name the existing read, got: $OUTPUT"
 expect_stderr "already exists"
 [ "$(cksum <"$DOC")" = "$read_sum" ] || fail "the read changed"
 expect_shim_log ""
@@ -408,6 +413,17 @@ done)
 $CURRENT_ROWS"
 expect_line "| google.com-referred visitor-days, left-out segments removed (quote this one) | 56 | 391 |"
 
+CASE="a refused doc of the previous window warns and still exits 0"
+OUT="$TMP/refused-previous"
+standard_docs "$OUT"
+cp "$FIXTURES/gsc-snapshot-2026-10-12_2026-11-08.md" "$FIXTURES/traffic-snapshot-2026-10-12_2026-11-08.md" "$OUT/"
+printf '\n## Daily series\n' >>"$OUT/gsc-snapshot-2026-10-12_2026-11-08.md"
+run "$OUT"
+expect_status 0
+read_doc "$OUT" 2026-11-09 2026-12-06
+[ "$OUTPUT" = "$DOC" ] || fail "expected stdout to name the read written, got: $OUTPUT"
+expect_stderr "WARNING: gsc-snapshot-2026-10-12_2026-11-08.md was not read: it does not have exactly one ## Daily series heading"
+
 CASE="a snapshot script that fails stops the run before any read is written"
 OUT="$TMP/snapshot-fails"
 SHIM_FAIL=traffic-snapshot.sh run "$OUT"
@@ -430,8 +446,10 @@ assert text.count(old) == 1
 open(path, "w").write(text.replace(old, "**Window:** 2026-11-10 → 2026-12-06"))
 PY
 run "$OUT"
-expect_status 0
+expect_status 4
 read_doc "$OUT" 2026-11-09 2026-12-06
+[ "$OUTPUT" = "$DOC" ] || fail "expected stdout to name the read written, got: $OUTPUT"
+[ -e "$DOC" ] || fail "expected the read to be written despite the refused doc"
 expect_stderr "traffic-snapshot-2026-11-09_2026-12-06.md was not read: its Window line does not match its filename"
 
 CASE="a snapshot doc of an unrecognised shape is not read"
@@ -439,7 +457,7 @@ OUT="$TMP/unrecognised"
 standard_docs "$OUT"
 printf '\n## Daily series\n' >>"$OUT/gsc-snapshot-2026-11-09_2026-12-06.md"
 run "$OUT"
-expect_status 0
+expect_status 4
 read_doc "$OUT" 2026-11-09 2026-12-06
 expect_stderr "WARNING: gsc-snapshot-2026-11-09_2026-12-06.md was not read: it does not have exactly one ## Daily series heading"
 expect_line "**\`gsc-snapshot-2026-11-09_2026-12-06.md\` was found but not read (it does not have exactly one ## Daily series heading),** so its figures below say \"not read\"."
@@ -457,7 +475,7 @@ head, _, tail = text.partition("### Daily, left-out segments removed")
 open(path, "w").write(head + "### Daily, left-out segments removed" + tail.replace("| 2026-11-09 | 3 | 6 |", "| 2026-11-09 | 4 | 6 |", 1))
 PY
 run "$OUT"
-expect_status 0
+expect_status 4
 read_doc "$OUT" 2026-11-09 2026-12-06
 expect_line "| 2026-11-16 | this | 100 | 3500 | 2.86% | 8.0 | not read | not read | not read | not read | not read | not read |  |"
 expect_line "| google.com-referred visitor-days, left-out segments removed (quote this one) | not read |"
@@ -626,7 +644,7 @@ for heading in ("### By operating system", "### Daily, left-out segments removed
 open(path, "w").write(text)
 PY
 run "$OUT"
-expect_status 0
+expect_status 4
 read_doc "$OUT" 2026-11-09 2026-12-06
 expect_stderr "traffic-snapshot-2026-11-09_2026-12-06.md was not read: it carries left-out-segments lines without their headings"
 expect_no_text "no split in this capture"
