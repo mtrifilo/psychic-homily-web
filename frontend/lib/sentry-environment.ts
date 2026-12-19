@@ -3,8 +3,7 @@
  * the deployment rather than the build mode: `NODE_ENV` is `production` in
  * every Vercel build, stage and pull request previews included.
  *
- * `production`, `stage` and `development` are the labels the backend
- * reports. `preview` is a pull request deployment. Stage is the preview
+ * `preview` is a pull request deployment. Stage is the preview
  * deployment of the `main` branch; a preview whose branch is unknown is
  * labelled `preview`, never `stage` or `production`, so an unproven
  * deployment can never pass for the live site.
