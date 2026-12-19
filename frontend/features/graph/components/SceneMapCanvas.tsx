@@ -318,13 +318,20 @@ export function SceneMapCanvas({
   )
   const adjacency = useMemo(() => buildAdjacency(map.edges), [map])
 
-  // Hover previews over the open hub panel, and a stale hover falls back to the
-  // panel's node rather than releasing the dim — the shared PSY-1478 grammar.
+  // An open hub panel HOLDS the focus: while its hub is on the map, the lit set
+  // is that hub's neighbourhood whatever the pointer is on, and hover only
+  // shows the library's name tooltip. This reverses the shared hover-preview
+  // order on purpose. The map's nodes cover nearly the whole canvas, so the
+  // pointer is almost always on some node and a preview would replace the
+  // selection the moment it moved. With no hub selected (or a selected id no
+  // longer on the map) hover sets the lit set. `hoveredId` is tracked either
+  // way, so releasing the panel with the pointer on a node lights that node's
+  // neighbourhood at once.
   const focusedIds = useMemo(
     () =>
       resolveFocusForeground(
         adjacency,
-        [hoveredId, selectedHubId],
+        [selectedHubId, hoveredId],
         null,
         id => nodeIds.has(id),
       ),
