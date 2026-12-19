@@ -63,6 +63,10 @@ const CONTEXT_ATTRIBUTES: WebGLContextAttributes = {
   depth: false,
   stencil: false,
   preserveDrawingBuffer: false,
+  // Software GL spends about a second of main thread on this rig's mount
+  // where Canvas 2D spends about a tenth of that: the browser refuses the
+  // context instead, and Canvas 2D draws.
+  failIfMajorPerformanceCaveat: true,
 }
 
 /** Floats per disc instance: x, y, radius, unused, then r, g, b (0..1) and alpha. */

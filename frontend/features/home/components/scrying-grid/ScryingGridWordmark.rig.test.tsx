@@ -67,7 +67,9 @@ const FAKE_CTX = {
 // jsdom has no WebGL2: a canvas asking for it gets null unless a test sets
 // `create`, which then makes its context.
 const webgl = {
-  create: null as null | ((canvas: HTMLCanvasElement) => WebGL2RenderingContext | null),
+  create: null as
+    | null
+    | ((canvas: HTMLCanvasElement, attributes?: WebGLContextAttributes) => WebGL2RenderingContext | null),
 }
 
 /** The canvas's halo draws (the frame's, placed above and left of the box)
@@ -191,9 +193,10 @@ describe("ScryingGridWordmark motion='rig'", () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
       this: HTMLCanvasElement,
       type: string,
+      attributes?: WebGLContextAttributes,
     ) {
       if (type === '2d') return FAKE_CTX
-      return type === 'webgl2' && webgl.create ? webgl.create(this) : null
+      return type === 'webgl2' && webgl.create ? webgl.create(this, attributes) : null
     } as unknown as HTMLCanvasElement['getContext'])
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
       width: 1084,
@@ -524,6 +527,24 @@ describe("ScryingGridWordmark motion='rig'", () => {
       expect(handle.current?.readStats().renderer).toBe('canvas2d')
       expect(canvases(container)).toHaveLength(1)
       expect(FAKE_CTX.arc).toHaveBeenCalled()
+    })
+
+    it('draws with Canvas 2D, silently, where the browser would run WebGL2 only in software', () => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      // A browser refuses a context that asks to fail on a major performance
+      // caveat when only its software rasterizer could serve it.
+      webgl.create = (canvas, attributes) => {
+        if (attributes?.failIfMajorPerformanceCaveat) return null
+        const fake = createFakeWebGL2(canvas)
+        fakes.push(fake)
+        return fake.context
+      }
+      const handle = createRef<WordmarkRigHandle>()
+      const { container } = render(<Rig rigRef={handle} />)
+      expect(handle.current?.readStats().renderer).toBe('canvas2d')
+      expect(canvases(container)).toHaveLength(1)
+      expect(FAKE_CTX.arc).toHaveBeenCalled()
+      expect(logged).not.toHaveBeenCalled()
     })
 
     it('draws with Canvas 2D when creating the WebGL2 context throws, and logs why outside production', () => {
