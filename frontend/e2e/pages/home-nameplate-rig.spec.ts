@@ -11,13 +11,24 @@ import type { Page } from '@playwright/test'
  * renderer drew, so a fallback can never pass for the renderer under test.
  * Headless Chromium offers WebGL2 only through SwiftShader (as in
  * atlas.spec.ts), and launch options can only be set for a whole file.
+ *
+ * The WebGL2 case must not leave the nameplate moving: SwiftShader renders
+ * every frame on the CPU, and a nameplate that redraws without end starves
+ * a CI runner (this browser and the workers beside it) until waits and the
+ * test's own limit run out. Under reduced motion the rig compiles the same
+ * programs and draws its resting frame through them once, with no loop.
  */
 test.use({
   launchOptions: { args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] },
   viewport: { width: 1440, height: 900 },
 })
 
-async function expectNameplateRigDrawnWith(page: Page, renderer: 'webgl2' | 'canvas2d') {
+async function expectNameplateRigDrawnWith(
+  page: Page,
+  renderer: 'webgl2' | 'canvas2d',
+  motion: 'moving' | 'still'
+) {
+  if (motion === 'still') await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/')
   const offered = await page.evaluate(
     () => !!document.createElement('canvas').getContext('webgl2')
@@ -26,9 +37,8 @@ async function expectNameplateRigDrawnWith(page: Page, renderer: 'webgl2' | 'can
     renderer === 'webgl2'
   )
   const mark = page.getByRole('main').getByRole('img', { name: 'Psychic Homily' })
-  await expect(page.getByRole('button', { name: 'Pause animation', exact: true })).toBeVisible({
-    timeout: 15_000,
-  })
+  const pauseButton = page.getByRole('button', { name: 'Pause animation', exact: true })
+  if (motion === 'moving') await expect(pauseButton).toBeVisible({ timeout: 15_000 })
   await expect(async () => {
     const drawn = await mark.evaluate((el, readFlatPixels) => {
       const opacity = (node: Element | null | undefined) =>
@@ -79,16 +89,18 @@ async function expectNameplateRigDrawnWith(page: Page, renderer: 'webgl2' | 'can
       expect(shown.equals(hidden), 'the WebGL2 rig drew nothing').toBe(false)
     }).toPass({ timeout: 10_000 })
   }
+  // Reduced motion draws no button: a button here means the page is moving.
+  if (motion === 'still') await expect(pauseButton).toBeHidden()
 }
 
 test.describe('Homepage nameplate rig (signed in)', () => {
   // In the PR smoke suite: nothing else compiles the rig's shaders in a real
   // browser before a change merges (the unit fake cannot).
   test(
-    'draws with WebGL2 where the browser offers it, with its pause button',
+    'draws its still frame with WebGL2 where the browser offers it',
     { tag: '@smoke' },
     async ({ authenticatedPage: page }) => {
-      await expectNameplateRigDrawnWith(page, 'webgl2')
+      await expectNameplateRigDrawnWith(page, 'webgl2', 'still')
     }
   )
 
@@ -105,6 +117,6 @@ test.describe('Homepage nameplate rig (signed in)', () => {
         return type === 'webgl2' ? null : getContext.call(this, type, ...(rest as []))
       } as HTMLCanvasElement['getContext']
     })
-    await expectNameplateRigDrawnWith(page, 'canvas2d')
+    await expectNameplateRigDrawnWith(page, 'canvas2d', 'moving')
   })
 })
