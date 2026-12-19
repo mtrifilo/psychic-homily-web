@@ -5777,6 +5777,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/radio/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get radio search */
+        get: operations["get-radio-search"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/radio/stats": {
         parameters: {
             query?: never;
@@ -13937,6 +13954,41 @@ export interface components {
             release_year: number | null;
             rotation_status: string | null;
             track_title: string | null;
+        };
+        RadioSearchResponse: {
+            /** @description Shows whose name or host name contains the query, ranked by service state, then a visible aired episode, then match quality, then recency */
+            shows: components["schemas"]["RadioSearchShow"][] | null;
+            /** @description Stations whose name contains the query, best match first */
+            stations: components["schemas"]["RadioSearchStation"][] | null;
+        };
+        RadioSearchShow: {
+            /** Format: int64 */
+            episode_count: number;
+            host_name: string | null;
+            /** Format: int64 */
+            id: number;
+            image_url: string | null;
+            latest_air_date: string | null;
+            lifecycle_state: string;
+            name: string;
+            slug: string;
+            /** Format: int64 */
+            station_id: number;
+            station_name: string;
+            station_slug: string;
+        };
+        RadioSearchStation: {
+            broadcast_type: string;
+            city: string | null;
+            /** Format: double */
+            frequency_mhz: number | null;
+            /** Format: int64 */
+            id: number;
+            logo_url: string | null;
+            name: string;
+            network: components["schemas"]["RadioNetworkInfo"];
+            slug: string;
+            state: string | null;
         };
         RadioShowDetailResponse: {
             archive_url: string | null;
@@ -31041,6 +31093,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GetRadioNewReleaseRadarResponseBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-radio-search": {
+        parameters: {
+            query?: {
+                /**
+                 * @description Search text, trimmed; fewer than 2 characters returns empty lists
+                 * @example sydney
+                 */
+                q?: string;
+                /**
+                 * @description Max results in EACH list (default 5)
+                 * @example 5
+                 */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RadioSearchResponse"];
                 };
             };
             /** @description Error */
