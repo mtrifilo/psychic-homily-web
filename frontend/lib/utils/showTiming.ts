@@ -224,7 +224,7 @@ export function showIsArchived(
  * `timezone` and a state outside the US map is judged on
  * `FALLBACK_SHOW_TIMEZONE` (UTC-7, no DST), so for a room east of it the
  * boundary lands late by that room's own offset plus seven hours: eight hours
- * for Berlin in winter, nine in summer. `ShowTicketRow` gates ON SALE and the
+ * for Berlin in winter, nine in summer. `showTicketLine` gates ON SALE and the
  * ticket bracket on `lifecycle !== 'past'`, so those keep standing for that
  * window after the show's own day ended.
  *

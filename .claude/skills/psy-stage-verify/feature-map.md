@@ -2,7 +2,7 @@
 
 Generated from `frontend/stage-verify/features/*.json` by `cd frontend && bun stage-verify/cli.ts map`. Do not edit this page: change the entries and run `map` again (a unit test fails while the two differ). The manual is `SKILL.md` in this folder.
 
-11 features in 6 areas. Run one with `bun stage-verify/cli.ts entry <name> --target stage --out <dir>`; `affected` lists the entries a set of changed paths calls for.
+12 features in 7 areas. Run one with `bun stage-verify/cli.ts entry <name> --target stage --out <dir>`; `affected` lists the entries a set of changed paths calls for.
 
 Each step is written the way the driver reports it. `{seed.<key>}` is a value from the seed scenario's result line, filled in when the entry runs.
 
@@ -336,6 +336,44 @@ Notes: The page shows the account's address; the driver masks it in every screen
 **Covers** `frontend/features/collections/components/saved-shows-calendar/SettingsCalendar*.tsx`, `frontend/features/collections/components/saved-shows-calendar/settingsCalendarCopy.ts`, `frontend/features/collections/components/saved-shows-calendar/useSettingsCalendar.ts`, `frontend/features/collections/lib/calendarDevice.ts`, `frontend/features/auth/components/settings/**`, `frontend/features/settings/**`, `frontend/app/settings/page.tsx`, `frontend/app/profile/**`, `frontend/lib/auth-href.ts`, `frontend/lib/hooks/common/useAuthRouteGuard.ts`, `frontend/lib/hooks/common/useHydrated.ts`, `frontend/lib/hooks/common/useUrlHash.ts`, `backend/internal/api/handlers/engagement/calendar.go`, `backend/internal/api/handlers/engagement/saved_shows_calendar.go`, `backend/internal/api/routes/calendar.go`
 
 Notes: Checks the card of an account with no calendar link, which is the stage test user's. Never click Add to calendar, New link or Turn off: each writes, and with a link the card shows its addresses, credentials in a screenshot. If the test user ever has a link, this entry fails at the no-calendar line; read the screenshots before publishing anything.
+
+## shows
+
+### A show's page: the header (time and venue line, action rows, history, players)
+
+`shows.show-page` · roles: visitor · seed: none · widths: 1440, 390
+
+**How to reach it**
+
+1. `goto /shows/2026-07-28-the-body-at-the-rebel-lounge`
+
+**What is checked** (every role, theme and width)
+
+- `expect visible role=heading name~/^The Body/`
+- `expect text of testId="show-lead-line" ~/^\d{1,2}(:\d{2})?(AM|PM) at The Rebel Lounge$/`
+- `expect visible testId="venue-location"`
+- `expect visible role=group name="THIS SHOW"`
+- `expect visible within(role=group name="THIS SHOW") role=button name~/^Sign in to save/`
+- `expect visible role=group name="THE VENUE"`
+- `expect visible within(role=group name="THE VENUE") role=link name~/^Directions to The Rebel Lounge/`
+- `expect visible within(role=navigation name~/^Gig timeline/) text="ON THIS TOUR"`
+- `expect text of testId="show-header-details" ~/at The Rebel Lounge[\s\S]*THIS SHOW[\s\S]*THE VENUE[\s\S]*ON THIS TOUR/`
+- `expect visible within(testId="show-header-aside") role=heading name="Listen"`
+- `expect class of testId="show-header-grid" ~/lg:grid-cols-\[minmax\(0,540px\)_minmax\(0,1fr\)\]/`
+- `expect absent testId="show-admin-row"`
+- `screenshot tour-and-players`
+- `goto /shows/2026-08-03-richard-maxwell-at-the-rebel-lounge`
+- `expect visible role=heading name~/^Richard Maxwell/`
+- `expect visible role=group name="LAST TIME HERE"`
+- `expect count of testId="bill-recurrence-line" >= 1`
+- `expect visible within(role=group name="LAST TIME HERE") role=link name~/^More shows in Phoenix/`
+- `expect absent text="ON THIS TOUR"`
+- `expect absent testId="show-header-aside"`
+- `screenshot last-time-here`
+
+**Covers** `frontend/features/shows/components/ShowDetail.tsx`, `frontend/features/shows/components/Show{Header,HeaderGroup,LeadBlock,ActionRows,TicketRow,VenueModule}.tsx`, `frontend/features/shows/components/ShowActions.tsx`, `frontend/features/shows/components/ShowAddToCalendar.tsx`, `frontend/features/shows/components/ShowGigTimeline.tsx`, `frontend/features/shows/components/ShowBillRecurrence.tsx`, `frontend/features/shows/components/ShowListenModule.tsx`, `frontend/features/shows/components/ShowFlyerPlate.tsx`, `frontend/features/shows/components/showHeaderRules.ts`, `frontend/features/shows/components/showTicketLine.ts`, `frontend/features/shows/components/showTimelineCopy.ts`, `frontend/features/shows/components/showStatusStripeCopy.ts`, `frontend/features/shows/showRails.ts`, `frontend/components/shared/AddToCollectionButton.tsx`, `frontend/lib/utils/showTiming.ts`
+
+Notes: Two past catalogue shows at The Rebel Lounge on stage, both verified-venue: The Body (headliner with a previous and a next date, so ON THIS TOUR renders, and two acts with players, so the right column renders; a past show, so the listen heading is the bare Listen) and Richard Maxwell (two acts with a prior Phoenix date, so LAST TIME HERE renders with the scene link closing it; no tour neighbour and no player, so no ON THIS TOUR and no right column). Past shows, so the data does not move with the calendar; a stage database restore could change it. The admin row is not checked here (visitor only). The order check reads the details column's text (lead line, then THIS SHOW, THE VENUE, ON THIS TOUR); the right column check reads the grid's two-column class, which the driver can see at every width, while only the 1440 screenshot shows the column actually beside the details (no step reads layout position). The covers glob keeps the names ShowTicketRow and ShowVenueModule, deleted when this header was rebuilt, so the merge that deleted them counts as covered.
 
 ## venues
 

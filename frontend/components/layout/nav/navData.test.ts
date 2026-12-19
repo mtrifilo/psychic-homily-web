@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { Bell, Library } from 'lucide-react'
 import {
-  NAV_VIEWERS, PROFILE_CLAIM_HREF, accountNavItems, activeNavHref, buildDestinationIndex,
-  composeBrowseSheet,
+  NAV_VIEWERS, PROFILE_CLAIM_HREF, accountNavItems, activeNavHref, browseGroups,
+  buildDestinationIndex, composeBrowseMenu, composeBrowseSheet, contributeItems, editorialItems,
   navDestination, profileHref, sidebarAccountItems, sidebarGroups, visibleNavItems,
 } from './navData'
 import type { NavViewer } from './navData'
@@ -103,6 +103,66 @@ describe('composeBrowseSheet', () => {
     const { groups, hrefs } = composeBrowseSheet('signed-out', new Set())
     expect(groups.flatMap(g => g.items).some(i => i.external)).toBe(true)
     expect(hrefs.every(href => href.startsWith('/'))).toBe(true)
+  })
+})
+
+describe('composeBrowseMenu', () => {
+  const TABLE_HEADINGS = ['Catalog', 'Curation', 'Scenes']
+  const headings = (shownBarHrefs: string[]) =>
+    composeBrowseMenu(new Set(shownBarHrefs)).groups.map(group => group.label)
+  // The Discover column's rows, or none when the menu has no such column.
+  const discover = (shownBarHrefs: string[]) => {
+    const [first] = composeBrowseMenu(new Set(shownBarHrefs)).groups
+    return first.label === 'Discover' ? first.items.map(item => item.label) : []
+  }
+
+  it('is the three tables alone for a bar showing Shows, Radio, Graph and Atlas', () => {
+    expect(headings(['/shows', '/radio', '/artists', '/graph', '/atlas'])).toEqual(TABLE_HEADINGS)
+  })
+
+  it('leads with a Discover column of whichever of the four the bar is not showing, in their own order', () => {
+    expect(headings(['/atlas', '/tags', '/shows'])).toEqual(['Discover', ...TABLE_HEADINGS])
+    expect(discover(['/atlas', '/tags', '/shows'])).toEqual(['Radio', 'Graph'])
+    expect(discover(['/graph'])).toEqual(['Shows', 'Radio', 'Atlas'])
+  })
+
+  it('lists all four for a bar with no links', () => {
+    expect(discover([])).toEqual(['Shows', 'Radio', 'Graph', 'Atlas'])
+  })
+
+  // A page beneath one of the four is its own link, not that page.
+  it('does not take a page beneath one of the four for the page itself', () => {
+    expect(discover(['/shows/submit', '/radio', '/graph', '/atlas'])).toEqual(['Shows'])
+  })
+
+  it('names every page it lists as one the trigger stands for', () => {
+    const menu = composeBrowseMenu(new Set(['/shows']))
+    expect(menu.hrefs).toEqual(menu.groups.flatMap(group => group.items.map(item => item.href)))
+    expect(menu.hrefs).toContain('/radio')
+    expect(menu.hrefs).not.toContain('/shows')
+  })
+
+  // The column takes the pages no table lists. A page in both would be listed
+  // twice in the menu, and the nearest-menu rule for the trigger would have
+  // two answers.
+  it('puts no page in its Discover column that a menu table lists', () => {
+    const tableHrefs = new Set(
+      [...browseGroups.flatMap(group => group.items), ...contributeItems, ...editorialItems].map(
+        item => item.href
+      )
+    )
+    const [column] = composeBrowseMenu(new Set()).groups
+    expect(column.items.filter(item => tableHrefs.has(item.href))).toEqual([])
+  })
+
+  // One rule on both devices: a page the desktop column can list, the phone
+  // sheet's Discover group can list too, for either viewer.
+  it.each(NAV_VIEWERS)('lists no page the %s phone sheet leaves out', viewer => {
+    const [column] = composeBrowseMenu(new Set()).groups
+    const [sheetGroup] = composeBrowseSheet(viewer, new Set()).groups
+    const sheetHrefs = sheetGroup.items.map(item => item.href)
+    expect(sheetGroup.label).toBe(column.label)
+    for (const item of column.items) expect(sheetHrefs, item.label).toContain(item.href)
   })
 })
 
