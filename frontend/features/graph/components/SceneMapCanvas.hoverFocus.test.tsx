@@ -4,7 +4,6 @@ import { act } from '@testing-library/react'
 import { renderWithProviders } from '@/test/utils'
 import { makeFakeCtx } from '@/test/canvasCtx'
 import { BACKGROUND_ALPHA } from '@/components/graph/graphFocus'
-import { alphaToHex } from '@/components/graph/graphPalette'
 
 import type { SceneMap, SceneMapNode } from '../sceneMap'
 
@@ -33,7 +32,13 @@ vi.mock('@/components/graph/graphLabels', async importOriginal => {
   return { ...actual, renderGraphLabels }
 })
 
-import { SceneMapCanvas } from './SceneMapCanvas'
+import {
+  DIMMED_EDGE_ALPHA_HEX,
+  EDGE_ALPHA_HEX,
+  FOCUSED_EDGE_ALPHA_HEX,
+  SPOKE_ALPHA_HEX,
+  SceneMapCanvas,
+} from './SceneMapCanvas'
 
 const MATADOR = 900001
 const SECOND_LABEL = 900002
@@ -93,13 +98,11 @@ const mapNode = (id: number) => {
 }
 
 
-// Edge ink is a 6-hex colour plus a 2-hex alpha pair. These pairs mirror the
-// canvas's own edge alphas: one for an edge inside the lit set, one for an edge
-// outside it, and the two resting alphas (similarity, spoke). They must stay
-// distinct, or a dimmed edge could read as a resting one.
-const FOCUSED_INK = 'cc'
-const DIMMED_INK = alphaToHex(BACKGROUND_ALPHA / 2)
-const RESTING_INK = ['2e', '4d']
+// Edge ink is a 6-hex colour plus the canvas's 2-hex alpha pair for the edge's
+// state: inside the lit set, outside it, or resting (similarity, spoke).
+const FOCUSED_INK = FOCUSED_EDGE_ALPHA_HEX
+const DIMMED_INK = DIMMED_EDGE_ALPHA_HEX
+const RESTING_INK = [EDGE_ALPHA_HEX, SPOKE_ALPHA_HEX]
 
 type Ink = 'focused' | 'dimmed' | 'resting'
 
@@ -112,12 +115,13 @@ function inkOf(source: number, target: number): Ink {
   if (pair === FOCUSED_INK) return 'focused'
   if (pair === DIMMED_INK) return 'dimmed'
   if (RESTING_INK.includes(pair)) return 'resting'
-  throw new Error(`unexpected edge ink ${color}: the canvas's edge alphas changed`)
+  throw new Error(`unexpected edge ink ${color}`)
 }
 
-/** The alpha an artist dot is painted at. */
+/** The alpha a node (artist dot or label hub square) is painted at. */
 function dotAlpha(id: number): number {
-  const ctx = makeFakeCtx()
+  // The hub square needs `rect`, which the shared stub does not carry.
+  const ctx = Object.assign(makeFakeCtx(), { rect() {} })
   forceGraphProps.nodeCanvasObject(mapNode(id), ctx as unknown as CanvasRenderingContext2D)
   return ctx.alphas[0]
 }
@@ -157,7 +161,7 @@ type Edge = [number, number]
 
 /**
  * What every paint path reads for one lit set: the link colour of edges inside
- * and outside it, the alpha of dots inside and outside it, and the exact names
+ * and outside it, the alpha of nodes inside and outside it, and the exact names
  * the label pass draws.
  */
 function expectLit(lit: {
@@ -177,8 +181,8 @@ function expectLit(lit: {
 const MATADOR_GROUP_LIT = {
   focusedEdges: [[MATADOR, 1], [MATADOR, 2], [1, 2]] as Edge[],
   dimmedEdges: [[2, 3], [3, 4], [SECOND_LABEL, 4], [SECOND_LABEL, 5]] as Edge[],
-  litDots: [1, 2],
-  darkDots: [3, 4, 5],
+  litDots: [1, 2, MATADOR],
+  darkDots: [3, 4, 5, SECOND_LABEL],
   names: ['Alpha', 'Beta', 'Matador Records'],
 }
 
@@ -186,21 +190,21 @@ const GAMMA_NEIGHBOURHOOD_LIT = {
   focusedEdges: [[2, 3], [3, 4]] as Edge[],
   dimmedEdges: [[MATADOR, 1], [MATADOR, 2], [1, 2], [SECOND_LABEL, 4], [SECOND_LABEL, 5]] as Edge[],
   litDots: [2, 3, 4],
-  darkDots: [1, 5],
+  darkDots: [1, 5, MATADOR, SECOND_LABEL],
   names: ['Beta', 'Delta', 'Gamma'],
 }
 
 const SECOND_LABEL_GROUP_LIT = {
   focusedEdges: [[SECOND_LABEL, 4], [SECOND_LABEL, 5]] as Edge[],
   dimmedEdges: [[MATADOR, 1], [MATADOR, 2], [1, 2], [2, 3], [3, 4]] as Edge[],
-  litDots: [4, 5],
-  darkDots: [1, 2, 3],
+  litDots: [4, 5, SECOND_LABEL],
+  darkDots: [1, 2, 3, MATADOR],
   names: ['Delta', 'Epsilon', 'Second Label'],
 }
 
 function expectResting() {
   for (const e of MAP.edges) expect(inkOf(e.source, e.target), `edge ${e.source}-${e.target}`).toBe('resting')
-  for (const id of [1, 2, 3, 4, 5]) expect(dotAlpha(id), `dot ${id}`).toBe(1)
+  for (const n of MAP.nodes) expect(dotAlpha(n.id), `dot ${n.id}`).toBe(1)
   expect(drawnNames()).toEqual(MAP.nodes.map(n => n.name).sort())
 }
 
@@ -212,7 +216,9 @@ describe('SceneMapCanvas: a selected label holds the focus against hover', () =>
     vi.clearAllMocks()
   })
 
-  it('reads four distinct edge inks, so no edge state can pass for another', () => {
+  // The ink classifier below is only sound while the canvas's four edge alphas
+  // differ: a dimmed edge must never be able to pass for a resting one.
+  it('draws four distinct edge inks, so no edge state can pass for another', () => {
     expect(new Set([FOCUSED_INK, DIMMED_INK, ...RESTING_INK]).size).toBe(4)
   })
 
@@ -220,8 +226,9 @@ describe('SceneMapCanvas: a selected label holds the focus against hover', () =>
     renderCanvas(MATADOR)
     expectLit(MATADOR_GROUP_LIT)
 
-    // Outside the group, inside it, another label, then off every node.
-    for (const id of [3, 2, 4, SECOND_LABEL, null]) {
+    // Outside the group, inside it, the selected label itself, another label,
+    // then off every node.
+    for (const id of [3, 2, MATADOR, 4, SECOND_LABEL, null]) {
       hover(id)
       expectLit(MATADOR_GROUP_LIT)
     }
@@ -272,8 +279,10 @@ describe('SceneMapCanvas: a selected label holds the focus against hover', () =>
     expectLit(GAMMA_NEIGHBOURHOOD_LIT)
   })
 
-  // The library repaints an auto-paused canvas when a paint callback's identity
-  // changes, so identity is what decides whether a hover costs a frame.
+  // The library repaints an auto-paused canvas when `nodeCanvasObject` or
+  // `linkColor` changes identity, so those two decide whether a hover costs a
+  // frame. The frame hooks do not trigger a repaint; they are pinned so a held
+  // hover cannot leave them closing over a stale lit set either.
   it('hands the canvas the same paint callbacks for hovers that cannot change the lit set', () => {
     const { select } = renderCanvas(MATADOR)
     const paint = () => ({
@@ -300,5 +309,14 @@ describe('SceneMapCanvas: a selected label holds the focus against hover', () =>
     expect(released.nodeCanvasObject).not.toBe(held.nodeCanvasObject)
     expect(released.linkColor).not.toBe(held.linkColor)
     expect(released.onRenderFramePost).not.toBe(held.onRenderFramePost)
+  })
+
+  // The hovered name is the library's own tooltip: with no `nodeLabel` prop it
+  // reads each node's `name`, on every hover, whatever the lit set is. Passing a
+  // `nodeLabel` would make the name depend on whatever that accessor reads.
+  it('leaves the hover name to the library default, so a held hover still names any node', () => {
+    renderCanvas(MATADOR)
+    hover(3)
+    expect(forceGraphProps).not.toHaveProperty('nodeLabel')
   })
 })

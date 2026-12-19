@@ -15,7 +15,8 @@
  * It reuses the shared vocabulary modules rather than either canvas component:
  * `graphPalette` (theme-resolved colors), `graphLabels` (tier ladder + halo
  * recipe), `graphMarkers` (hub square, upcoming-show dot), `graphFocus` (the
- * hover neighbourhood + dim grammar). What is local is only what is genuinely
+ * hover neighbourhood + dim grammar, though here an open hub panel holds the
+ * focus against hover; see `focusedIds`). What is local is only what is genuinely
  * new: precomputed hull polygons, data-face region captions, and the grid label cull
  * that keeps a catalog-sized candidate set off the per-frame path.
  */
@@ -141,11 +142,11 @@ const HULL_STROKE_ALPHA = 0.55
 const HULL_STROKE_WIDTH_PX = 1.5
 
 /** Edge ink at rest. Backbone edges are structure, not content: barely there. */
-const EDGE_ALPHA_HEX = '2e'
-const SPOKE_ALPHA_HEX = '4d'
-/** Edge ink inside a hovered neighbourhood, and outside it. */
-const FOCUSED_EDGE_ALPHA_HEX = 'cc'
-const DIMMED_EDGE_ALPHA_HEX = alphaToHex(BACKGROUND_ALPHA / 2)
+export const EDGE_ALPHA_HEX = '2e'
+export const SPOKE_ALPHA_HEX = '4d'
+/** Edge ink inside the lit set, and outside it. */
+export const FOCUSED_EDGE_ALPHA_HEX = 'cc'
+export const DIMMED_EDGE_ALPHA_HEX = alphaToHex(BACKGROUND_ALPHA / 2)
 
 /** Region caption size in SCREEN px — counter-scaled by zoom at draw time. */
 const REGION_CAPTION_FONT_SIZE = 11
@@ -318,28 +319,32 @@ export function SceneMapCanvas({
   )
   const adjacency = useMemo(() => buildAdjacency(map.edges), [map])
 
-  // An open hub panel HOLDS the focus: while its hub is on the map, the lit set
-  // is that hub's neighbourhood and hover only shows the library's name
-  // tooltip. This surface reverses the shared hover-preview order because its
-  // nodes cover nearly the whole canvas, so a preview would replace the
-  // selection the moment the pointer moved. `hoveredId` is still tracked, so
-  // releasing the panel with the pointer on a node lights that node's
-  // neighbourhood at once.
+  // ONE anchor lights the map, and `selectionHolds` picks it: an open hub
+  // panel whose hub is on the map HOLDS the focus, and hover then only shows
+  // the library's name tooltip (the default `nodeLabel`, which reads `name`).
+  // This departs from the shared rule, where hover previews over a selection,
+  // because this map's nodes cover nearly the whole canvas: a preview would
+  // replace the selection the moment the pointer moved.
   //
-  // Hover is left out of the memo while the panel holds, so a pointer move that
-  // cannot change the lit set keeps every paint callback's identity and costs
-  // the auto-paused canvas no repaint.
+  // While the panel holds, hover is not a memo input at all, so a pointer move
+  // keeps every paint callback's identity and the auto-paused canvas does not
+  // repaint an unchanged frame.
+  //
+  // `hoveredId` is still tracked, so closing the panel lights the neighbourhood
+  // of the last node the library reported under the pointer, or rests the map
+  // if it reported none. The library sends no hover-out when the pointer leaves
+  // its canvas, so that node can be one the pointer has since left.
   const selectionHolds = selectedHubId != null && nodeIds.has(selectedHubId)
-  const focusHoverId = selectionHolds ? null : hoveredId
+  const focusAnchorId = selectionHolds ? selectedHubId : hoveredId
   const focusedIds = useMemo(
     () =>
       resolveFocusForeground(
         adjacency,
-        [selectedHubId, focusHoverId],
+        [focusAnchorId],
         null,
         id => nodeIds.has(id),
       ),
-    [adjacency, focusHoverId, selectedHubId, nodeIds],
+    [adjacency, focusAnchorId, nodeIds],
   )
 
   const tierStyles = useMemo(
