@@ -1,6 +1,7 @@
 import { type APIResponse, type Page } from '@playwright/test'
 import { test, expect } from '../fixtures'
 import { bottomTabBar, primaryNav } from '../helpers/nav-layout'
+import { CLIENT_NAVIGATION_TIMEOUT_MS, warmRoutes } from '../helpers/navigation'
 
 /**
  * The two bars show the tabs and links a signed-in person saved.
@@ -21,7 +22,10 @@ const NAV_SHORTCUTS_API = '/api/auth/preferences/nav-shortcuts'
 /** The search field's floor: what it narrows to before a link is dropped. */
 const SEARCH_MIN_WIDTH = 160
 
-/** Room for sub-pixel layout: a measured width can land a fraction short. */
+/**
+ * Room for sub-pixel layout: a measured width or edge can land a fraction
+ * either side of where it is laid out.
+ */
 const SUBPIXEL = 0.5
 
 async function expectOk(response: APIResponse, what: string) {
@@ -60,11 +64,14 @@ async function serverNavHrefs(page: Page, path: string, navLabel: string) {
  */
 async function measureBottomBar(page: Page) {
   return bottomTabBar(page).evaluate(nav => {
-    const lineCount = (el: Element) => {
+    // One box for each run of the label's text on a line.
+    const textRects = (el: Element) => {
       const range = document.createRange()
       range.selectNodeContents(el)
-      return new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size
+      return [...range.getClientRects()]
     }
+    const lineCount = (el: Element) =>
+      new Set(textRects(el).map(rect => Math.round(rect.top))).size
     const barRect = nav.getBoundingClientRect()
     const cells = [...nav.querySelectorAll(':scope > div > *')]
     return {
@@ -87,10 +94,21 @@ async function measureBottomBar(page: Page) {
             labelRect.left >= rect.left - 0.5 &&
             labelRect.right <= rect.right + 0.5 &&
             labelRect.bottom <= rect.bottom + 0.5,
-          // The label clips what does not fit it, so a word running past
-          // the tab would still sit inside the label's box. Its scroll
-          // width is what shows one.
-          labelSidewaysOverflow: label.scrollWidth - label.clientWidth,
+          // The label is never wider than its tab, so a word running past
+          // the tab leaves the label's box inside it and labelInsideCell
+          // still passes. The text's own boxes show such a word: how far
+          // the furthest of them reaches past the label, left or right.
+          textSidewaysOverflow: Math.max(
+            0,
+            ...textRects(label).map(rect =>
+              Math.max(labelRect.left - rect.left, rect.right - labelRect.right)
+            )
+          ),
+          // What the label crops sideways, words or not. Besides a word
+          // running past the tab, this counts the ellipsis of a name cut at
+          // two lines: Chromium adds it without centring the line again, so
+          // the label can crop a pixel or two off it at the tab's edge.
+          labelScrollOverflow: label.scrollWidth - label.clientWidth,
           contentOverflow: cell.scrollHeight - cell.clientHeight,
         }
       }),
@@ -99,6 +117,13 @@ async function measureBottomBar(page: Page) {
 }
 
 test.describe('bars from saved nav shortcuts', () => {
+  // Every test opens /shows, and the Browse list's Festivals row reaches
+  // /festivals by client navigation, whose URL wait would otherwise take the
+  // route's first compile.
+  test.beforeAll(async ({ browser }, testInfo) => {
+    await warmRoutes(browser, testInfo, ['/shows', '/festivals'])
+  })
+
   test.afterEach(async ({ authenticatedPage: page }) => {
     await expectOk(await page.request.delete(NAV_SHORTCUTS_API), 'clearing nav shortcuts')
   })
@@ -131,16 +156,21 @@ test.describe('bars from saved nav shortcuts', () => {
     expect(measured.barHeight).toBe(57)
     expect(measured.pageOverflow).toBeLessThanOrEqual(0)
 
-    // Five equal tabs; no name leaves its own tab.
+    // Five equal tabs; no name leaves its own tab, and no name is cut at
+    // this width, so nothing of one is cropped sideways either.
     expect(measured.cells.map(cell => cell.name)).toEqual([
       'Home', 'Atlas', 'Show Submissions', 'Radio', 'Account',
     ])
     for (const cell of measured.cells) {
       expect(cell.width, cell.name ?? '').toBe(78)
       expect(cell.labelInsideCell, `${cell.name} runs out of its tab`).toBe(true)
-      expect(cell.labelSidewaysOverflow, `${cell.name} is cut off sideways`).toBeLessThanOrEqual(0)
+      expect(cell.textSidewaysOverflow, `a word of ${cell.name} runs past its tab`).toBeLessThanOrEqual(SUBPIXEL)
+      expect(cell.labelScrollOverflow, `${cell.name} is cropped sideways`).toBeLessThanOrEqual(0)
       expect(cell.contentOverflow, `${cell.name} overflows its tab`).toBeLessThanOrEqual(0)
     }
+    // Every word of these names fits a 78px tab in macOS Chromium and in
+    // Linux Chromium ("Submissions", the widest, by about 2px in Linux), so
+    // each name breaks only between its words.
     const lines = Object.fromEntries(measured.cells.map(cell => [cell.name, cell.lines]))
     expect(lines).toEqual({ Home: 1, Atlas: 1, 'Show Submissions': 2, Radio: 1, Account: 1 })
   })
@@ -149,8 +179,13 @@ test.describe('bars from saved nav shortcuts', () => {
   // wider than its tab. That word breaks wherever it must, and a name that
   // would need a third line is cut at two, so what is held here is the bar's
   // box: it spans the phone, keeps its height and its five equal tabs, and
-  // no name leaves its own tab or is cut off sideways. The page above the
-  // bar is not held: /shows has content of its own wider than a 320px phone.
+  // no name leaves its own tab and no word of one runs past it. Not held at
+  // these widths: which names break (text is set a few percent wider in
+  // Linux Chromium than in macOS Chromium, so a word that fits a tab in one
+  // can break in the other), the ellipsis of a name cut at two lines (the
+  // label can crop a pixel or two off it, see measureBottomBar), and the
+  // page above the bar (/shows has content of its own wider than a 320px
+  // phone).
   for (const width of [360, 320]) {
     test(`the bottom bar keeps its shape at ${width}px with a long name on it`, async ({
       authenticatedPage: page,
@@ -173,7 +208,7 @@ test.describe('bars from saved nav shortcuts', () => {
       for (const cell of measured.cells) {
         expect(cell.width, cell.name ?? '').toBe(width / 5)
         expect(cell.labelInsideCell, `${cell.name} runs out of its tab`).toBe(true)
-        expect(cell.labelSidewaysOverflow, `${cell.name} is cut off sideways`).toBeLessThanOrEqual(0)
+        expect(cell.textSidewaysOverflow, `a word of ${cell.name} runs past its tab`).toBeLessThanOrEqual(SUBPIXEL)
         expect(cell.contentOverflow, `${cell.name} overflows its tab`).toBeLessThanOrEqual(0)
       }
     })
@@ -209,7 +244,7 @@ test.describe('bars from saved nav shortcuts', () => {
     await expect(browse.getByRole('link', { name: 'Graph' })).toBeVisible()
 
     await browse.getByRole('link', { name: 'Festivals' }).click()
-    await expect(page).toHaveURL(/\/festivals$/)
+    await expect(page).toHaveURL(/\/festivals$/, { timeout: CLIENT_NAVIGATION_TIMEOUT_MS })
     await expect(browse).toHaveCount(0)
     await expect(account).toHaveCount(0)
   })
