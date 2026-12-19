@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   anyCommentsEnabled,
@@ -42,6 +44,41 @@ describe('feature switches', () => {
     expect(anyCommentsEnabled()).toBe(true)
     setSwitches('true', '')
     expect(anyCommentsEnabled()).toBe(true)
+  })
+})
+
+// A mount of a hidden feature outside the files that read a switch would show
+// the feature in production, where its routes answer 404. This catches a new
+// mount that forgot the gate; it cannot tell whether a file that does read a
+// switch wraps every mount, which the per-page tests cover.
+describe('hidden-feature mount inventory', () => {
+  const FRONTEND = join(__dirname, '..')
+  const MOUNT = /<(CommentThread|FieldNotesSection|ProfileFieldNotes|FieldNotesTeaser|ReplyPermissionSettings)\b|useVenueFieldNotes\(|useUserFieldNotes\(|#discussion\b|#field-notes\b/
+  // Where the features themselves live: the components and hooks that are
+  // mounted, not the pages that mount them.
+  const DEFINITIONS = [
+    'features/comments/',
+    'features/auth/hooks/useContributorProfile.ts',
+    'features/profile/components/ProfileFieldNotes.tsx',
+  ]
+
+  function sourceFiles(dir: string): string[] {
+    return readdirSync(join(FRONTEND, dir), { recursive: true, encoding: 'utf8' })
+      .map(file => `${dir}/${file}`)
+      .filter(file => /\.tsx?$/.test(file) && !/\.(test|spec)\.tsx?$/.test(file))
+  }
+
+  it('finds every mount in a file that reads a feature switch', () => {
+    const mounting = ['app', 'components', 'features', 'lib']
+      .flatMap(sourceFiles)
+      .filter(file => !DEFINITIONS.some(prefix => file.startsWith(prefix)))
+      .filter(file => MOUNT.test(readFileSync(join(FRONTEND, file), 'utf8')))
+
+    expect(mounting.length).toBeGreaterThan(5)
+    const ungated = mounting.filter(
+      file => !readFileSync(join(FRONTEND, file), 'utf8').includes("from '@/lib/featureSwitches'"),
+    )
+    expect(ungated).toEqual([])
   })
 })
 

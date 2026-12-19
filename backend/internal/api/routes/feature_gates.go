@@ -54,15 +54,17 @@ const (
 
 // discussions gates an operation that belongs to the discussion feature only.
 func (g featureGates) discussions() func(*huma.Operation) {
-	return g.whole(hiddenFeatureDiscussions, g.features.Discussions)
+	return g.gateWholeFeature(hiddenFeatureDiscussions, g.features.Discussions)
 }
 
 // fieldNotes gates an operation that belongs to the field-note feature only.
 func (g featureGates) fieldNotes() func(*huma.Operation) {
-	return g.whole(hiddenFeatureFieldNotes, g.features.FieldNotes)
+	return g.gateWholeFeature(hiddenFeatureFieldNotes, g.features.FieldNotes)
 }
 
-func (g featureGates) whole(feature string, enabled bool) func(*huma.Operation) {
+// gateWholeFeature refuses every request to the operation while enabled is
+// false.
+func (g featureGates) gateWholeFeature(feature string, enabled bool) func(*huma.Operation) {
 	return func(op *huma.Operation) {
 		markHiddenFeature(op, feature)
 		if !enabled {
@@ -87,12 +89,17 @@ const featureOffMessage = "Not found"
 
 // commentThread gates an operation addressed by a comment id, which can name a
 // discussion comment or a field note (or a reply under either). With both
-// switches off it is refused outright; with exactly one on, the comment's
-// thread decides, and a comment of the hidden feature gets notFoundDetail(id),
-// which must be the detail the handler gives a comment id nobody has used, so
-// the gate does not tell a hidden comment from a missing one. An id the gate
-// cannot parse or cannot find goes on to the handler, which answers it as it
-// always has.
+// switches off it is refused outright. With exactly one on, the comment's
+// thread decides: a comment of the hidden feature gets notFoundDetail(id),
+// which must be the detail the route's handler gives a comment id nobody has
+// used. An id the gate cannot parse or cannot find goes on to the handler,
+// which answers it as it always has.
+//
+// Known limit of the one-switch state: the gate answers before Huma validates
+// the body and before the handler's own checks, so a malformed write to a
+// hidden comment gets 404 where a missing comment gets 400 or 422. That tells
+// an id of the hidden feature apart from an unused one (never its content).
+// Closing it means refusing inside the handlers' comment loads instead.
 func (g featureGates) commentThread(idParam string, notFoundDetail func(commentID uint64) string) func(*huma.Operation) {
 	discussions, fieldNotes := g.features.Discussions, g.features.FieldNotes
 	return func(op *huma.Operation) {
@@ -138,6 +145,12 @@ func (g featureGates) refuse(ctx huma.Context, detail string) {
 // (shared.MapCommentError of ErrCommentNotFound).
 func commentNotFoundDetail(uint64) string {
 	return apperrors.ErrCommentNotFound().Message
+}
+
+// commentThreadNotFoundDetail is what the thread route answers for a missing
+// root (shared.MapCommentError of ErrCommentThreadRootNotFound).
+func commentThreadNotFoundDetail(uint64) string {
+	return apperrors.ErrCommentThreadRootNotFound().Message
 }
 
 // commentReportNotFoundDetail is what the comment report route answers for a

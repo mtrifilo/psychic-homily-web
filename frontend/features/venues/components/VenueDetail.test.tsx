@@ -464,6 +464,22 @@ describe('VenueDetail', () => {
       expect(screen.getByTestId('revision-history')).toBeInTheDocument()
     })
 
+    it('mounts the comment thread while discussions are switched on', () => {
+      render(<VenueDetail venueId="1" />)
+      expect(screen.getByTestId('comment-thread')).toBeInTheDocument()
+    })
+
+    it('mounts no comment thread while discussions are switched off', () => {
+      vi.stubEnv('NEXT_PUBLIC_DISCUSSIONS_ENABLED', '')
+      try {
+        render(<VenueDetail venueId="1" />)
+        expect(screen.getByTestId('revision-history')).toBeInTheDocument()
+        expect(screen.queryByTestId('comment-thread')).toBeNull()
+      } finally {
+        vi.unstubAllEnvs()
+      }
+    })
+
     it('shows verified badge when venue is verified', () => {
       mockUseVenue.mockReturnValue({
         data: makeVenue({ verified: true }),

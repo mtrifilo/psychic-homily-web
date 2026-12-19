@@ -22,10 +22,12 @@ import (
 	engagementm "psychic-homily-backend/internal/models/engagement"
 )
 
-// hiddenFeatureRouteShape matches every path that reads or writes comments,
-// field notes or comment subscriptions. A new route of that shape must be
-// gated or listed in hiddenFeatureUngatedRoutes with its reason.
-var hiddenFeatureRouteShape = regexp.MustCompile(`comment|field-notes|^/entities/\{entity_type\}/\{entity_id\}/(subscribe|mark-read)`)
+// hiddenFeatureRouteShape matches, by path spelling, the routes that read or
+// write comments, field notes, comment subscriptions or their preferences. A
+// new route of that shape must be gated or listed in hiddenFeatureUngatedRoutes
+// with its reason; a route of the family spelled otherwise is not seen, so
+// name new ones after what they serve.
+var hiddenFeatureRouteShape = regexp.MustCompile(`comment|field-notes|reply-permission|mention|^/entities/\{entity_type\}/\{entity_id\}/(subscribe|mark-read)`)
 
 // hiddenFeatureUngatedRoutes stay reachable while both features are off.
 var hiddenFeatureUngatedRoutes = map[string]string{
@@ -36,9 +38,11 @@ var hiddenFeatureUngatedRoutes = map[string]string{
 	"POST /admin/comments/{comment_id}/approve":   "moderation",
 	"POST /admin/comments/{comment_id}/reject":    "moderation",
 	"GET /admin/comments/{comment_id}/edits":      "moderation",
-	"PATCH /auth/preferences/comment-notifications": "a preference on the account, writes no comment",
+	"PATCH /auth/preferences/comment-notifications":    "a preference on the account, writes no comment",
+	"PATCH /auth/preferences/default-reply-permission": "a preference on the account, writes no comment",
 	// An unsubscribe link already sent by email must keep working.
 	"POST /unsubscribe/comment-subscription": "unsubscribe link in sent email",
+	"POST /unsubscribe/mention":              "unsubscribe link in sent email",
 }
 
 // Every route of the comment and field-note shape is either gated (carries
@@ -244,6 +248,8 @@ func TestCommentNotFoundDetailsMatchTheHandlers(t *testing.T) {
 		handler error
 	}{
 		{"comment routes", commentNotFoundDetail(5), handlershared.MapCommentError(apperrors.ErrCommentNotFound())},
+		{"vote routes", commentNotFoundDetail(5), handlershared.MapCommentVoteError(apperrors.ErrCommentVoteCommentNotFound())},
+		{"thread route", commentThreadNotFoundDetail(5), handlershared.MapCommentError(apperrors.ErrCommentThreadRootNotFound())},
 		{"comment report route", commentReportNotFoundDetail(5),
 			handlershared.MapEntityReportError(apperrors.ErrEntityReportEntityNotFound("comment", 5))},
 	}

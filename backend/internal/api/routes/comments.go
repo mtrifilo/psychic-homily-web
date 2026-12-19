@@ -15,23 +15,24 @@ func setupCommentRoutes(rc RouteContext) {
 	commentHandler := engagementh.NewCommentHandler(rc.SC.Comment, rc.SC.Comment, rc.SC.CommentVote, rc.SC.AuditLog, rc.SC.ShowVisibility)
 	commentAdminHandler := engagementh.NewCommentAdminHandler(rc.SC.Comment, rc.SC.AuditLog)
 	gates := newFeatureGates(rc)
-	discussions := gates.discussions()
-	thread := gates.commentThread("comment_id", commentNotFoundDetail)
+	discussionsGate := gates.discussions()
+	threadGate := gates.commentThread("comment_id", commentNotFoundDetail)
 
 	// Public: list comments, get comment, get thread
 	optionalAuthGroup := huma.NewGroup(rc.API, "")
 	optionalAuthGroup.UseMiddleware(middleware.OptionalHumaJWTMiddleware(rc.SC.JWT))
-	huma.Get(optionalAuthGroup, "/entities/{entity_type}/{entity_id}/comments", commentHandler.ListCommentsHandler, discussions)
-	huma.Get(optionalAuthGroup, "/comments/{comment_id}", commentHandler.GetCommentHandler, thread)
-	huma.Get(optionalAuthGroup, "/comments/{comment_id}/thread", commentHandler.GetThreadHandler, thread)
+	huma.Get(optionalAuthGroup, "/entities/{entity_type}/{entity_id}/comments", commentHandler.ListCommentsHandler, discussionsGate)
+	huma.Get(optionalAuthGroup, "/comments/{comment_id}", commentHandler.GetCommentHandler, threadGate)
+	huma.Get(optionalAuthGroup, "/comments/{comment_id}/thread", commentHandler.GetThreadHandler,
+		gates.commentThread("comment_id", commentThreadNotFoundDetail))
 
 	// Protected: create, reply, update, delete
-	huma.Post(rc.Protected, "/entities/{entity_type}/{entity_id}/comments", commentHandler.CreateCommentHandler, discussions)
-	huma.Post(rc.Protected, "/comments/{comment_id}/replies", commentHandler.CreateReplyHandler, thread)
-	huma.Put(rc.Protected, "/comments/{comment_id}", commentHandler.UpdateCommentHandler, thread)
-	huma.Delete(rc.Protected, "/comments/{comment_id}", commentHandler.DeleteCommentHandler, thread)
+	huma.Post(rc.Protected, "/entities/{entity_type}/{entity_id}/comments", commentHandler.CreateCommentHandler, discussionsGate)
+	huma.Post(rc.Protected, "/comments/{comment_id}/replies", commentHandler.CreateReplyHandler, threadGate)
+	huma.Put(rc.Protected, "/comments/{comment_id}", commentHandler.UpdateCommentHandler, threadGate)
+	huma.Delete(rc.Protected, "/comments/{comment_id}", commentHandler.DeleteCommentHandler, threadGate)
 	// PSY-296: owner-only reply-permission toggle.
-	huma.Put(rc.Protected, "/comments/{comment_id}/reply-permission", commentHandler.UpdateReplyPermissionHandler, thread)
+	huma.Put(rc.Protected, "/comments/{comment_id}/reply-permission", commentHandler.UpdateReplyPermissionHandler, threadGate)
 
 	// Admin: comment moderation (PSY-423: rc.Admin enforces auth + IsAdmin).
 	// Not feature-gated: moderation stays available while a feature is hidden.
@@ -49,40 +50,40 @@ func setupCommentRoutes(rc RouteContext) {
 // setupCommentVoteRoutes configures comment voting endpoints.
 func setupCommentVoteRoutes(rc RouteContext) {
 	commentVoteHandler := engagementh.NewCommentVoteHandler(rc.SC.CommentVote, rc.SC.Comment, rc.SC.ShowVisibility)
-	thread := newFeatureGates(rc).commentThread("comment_id", commentNotFoundDetail)
+	threadGate := newFeatureGates(rc).commentThread("comment_id", commentNotFoundDetail)
 
 	// Protected: vote and unvote on comments
-	huma.Post(rc.Protected, "/comments/{comment_id}/vote", commentVoteHandler.VoteCommentHandler, thread)
-	huma.Delete(rc.Protected, "/comments/{comment_id}/vote", commentVoteHandler.UnvoteCommentHandler, thread)
+	huma.Post(rc.Protected, "/comments/{comment_id}/vote", commentVoteHandler.VoteCommentHandler, threadGate)
+	huma.Delete(rc.Protected, "/comments/{comment_id}/vote", commentVoteHandler.UnvoteCommentHandler, threadGate)
 }
 
 // setupCommentSubscriptionRoutes configures comment subscription and unread tracking endpoints.
 func setupCommentSubscriptionRoutes(rc RouteContext) {
 	subHandler := engagementh.NewCommentSubscriptionHandler(rc.SC.CommentSubscription, rc.SC.AuditLog, rc.SC.ShowVisibility)
-	discussions := newFeatureGates(rc).discussions()
+	discussionsGate := newFeatureGates(rc).discussions()
 
 	// Protected: subscribe, unsubscribe, check status, mark read
-	huma.Post(rc.Protected, "/entities/{entity_type}/{entity_id}/subscribe", subHandler.SubscribeHandler, discussions)
-	huma.Delete(rc.Protected, "/entities/{entity_type}/{entity_id}/subscribe", subHandler.UnsubscribeHandler, discussions)
-	huma.Get(rc.Protected, "/entities/{entity_type}/{entity_id}/subscribe/status", subHandler.SubscriptionStatusHandler, discussions)
-	huma.Post(rc.Protected, "/entities/{entity_type}/{entity_id}/mark-read", subHandler.MarkReadHandler, discussions)
+	huma.Post(rc.Protected, "/entities/{entity_type}/{entity_id}/subscribe", subHandler.SubscribeHandler, discussionsGate)
+	huma.Delete(rc.Protected, "/entities/{entity_type}/{entity_id}/subscribe", subHandler.UnsubscribeHandler, discussionsGate)
+	huma.Get(rc.Protected, "/entities/{entity_type}/{entity_id}/subscribe/status", subHandler.SubscriptionStatusHandler, discussionsGate)
+	huma.Post(rc.Protected, "/entities/{entity_type}/{entity_id}/mark-read", subHandler.MarkReadHandler, discussionsGate)
 
 	// Protected, self-scoped: the user's watching list (PSY Watching tab)
-	huma.Get(rc.Protected, "/me/comment-subscriptions", subHandler.ListSubscriptionsHandler, discussions)
+	huma.Get(rc.Protected, "/me/comment-subscriptions", subHandler.ListSubscriptionsHandler, discussionsGate)
 }
 
 // setupFieldNoteRoutes configures field note endpoints on shows.
 func setupFieldNoteRoutes(rc RouteContext) {
 	fieldNoteHandler := engagementh.NewFieldNoteHandler(rc.SC.Comment, rc.SC.Comment, rc.SC.AuditLog, rc.SC.ShowVisibility)
-	fieldNotes := newFeatureGates(rc).fieldNotes()
+	fieldNotesGate := newFeatureGates(rc).fieldNotes()
 
 	// Public: list field notes for a show
 	optionalAuthGroup := huma.NewGroup(rc.API, "")
 	optionalAuthGroup.UseMiddleware(middleware.OptionalHumaJWTMiddleware(rc.SC.JWT))
-	huma.Get(optionalAuthGroup, "/shows/{show_id}/field-notes", fieldNoteHandler.ListFieldNotesHandler, fieldNotes)
+	huma.Get(optionalAuthGroup, "/shows/{show_id}/field-notes", fieldNoteHandler.ListFieldNotesHandler, fieldNotesGate)
 
 	// Protected: create field note
-	huma.Post(rc.Protected, "/shows/{show_id}/field-notes", fieldNoteHandler.CreateFieldNoteHandler, fieldNotes)
+	huma.Post(rc.Protected, "/shows/{show_id}/field-notes", fieldNoteHandler.CreateFieldNoteHandler, fieldNotesGate)
 
 	// PSY-1590: the venue rollup — the notes written about shows held at a
 	// venue. Registered on rc.API rather than the optional-auth group above
@@ -94,5 +95,5 @@ func setupFieldNoteRoutes(rc RouteContext) {
 	// differently-named parameter at this position would not create a second
 	// route, it would silently rename the parameter for whichever registration
 	// lost (see the calendar.ics note in venues.go).
-	huma.Get(rc.API, "/venues/{venue_id}/field-notes", fieldNoteHandler.ListVenueFieldNotesHandler, fieldNotes)
+	huma.Get(rc.API, "/venues/{venue_id}/field-notes", fieldNoteHandler.ListVenueFieldNotesHandler, fieldNotesGate)
 }

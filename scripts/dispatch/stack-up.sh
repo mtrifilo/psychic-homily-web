@@ -53,10 +53,12 @@
 #   --hidden-features-off
 #                       Leave the discussions and field-notes switches off,
 #                       as production and stage do. Env equivalent:
-#                       STACK_HIDDEN_FEATURES=0. Every stack turns them on by
-#                       default (backend DISCUSSIONS_ENABLED and
+#                       STACK_HIDDEN_FEATURES=0. An isolated stack turns them
+#                       on by default (backend DISCUSSIONS_ENABLED and
 #                       FIELD_NOTES_ENABLED, frontend NEXT_PUBLIC_*), so the
 #                       hidden code stays reachable for tests and repro.
+#                       Shared mode cannot set the dev backend's switches; it
+#                       probes them and starts the frontend to match.
 #
 #   The isolated backend always gets FRONTEND_URL and WEBAUTHN_RP_ORIGINS set
 #   to the stack's own frontend origin, so OAuth results, link-token mints and
@@ -153,6 +155,16 @@ wait_for_url() {
   done
 }
 
+# dev_backend_switch prints true or false for one hidden feature of the dev
+# backend: a switched-off feature's routes answer the gate's exact 404 detail
+# "Not found" (backend/internal/api/routes/feature_gates.go), and a handler
+# that runs answers anything else.
+dev_backend_switch() {
+  local detail
+  detail=$(curl -sS --max-time 2 "http://localhost:8080$1" 2>/dev/null | jq -r '.detail? // empty' 2>/dev/null || true)
+  if [ "$detail" = "Not found" ]; then echo false; else echo true; fi
+}
+
 dev_backend_up() {
   # The /health handler always returns 200 — even when the database is down
   # the body reports status:"unhealthy". Parse the body so we don't pick a
@@ -182,6 +194,11 @@ if [ "$MODE" = "shared" ]; then
   else
     refuse_isolated_options "shared mode reuses the dev backend at :8080"
     log "Dev backend at :8080 is up. Allocating frontend port."
+    # The frontend follows the dev backend's switches, so the page never shows
+    # a feature whose routes answer 404.
+    SHARED_DISCUSSIONS="$(dev_backend_switch /entities/show/0/comments)"
+    SHARED_FIELD_NOTES="$(dev_backend_switch /shows/0/field-notes)"
+    log "Dev backend switches: discussions=$SHARED_DISCUSSIONS field_notes=$SHARED_FIELD_NOTES (set DISCUSSIONS_ENABLED / FIELD_NOTES_ENABLED in its env to change them)."
     FRONTEND_PORT="$(free_port)"
     log "Starting frontend on :$FRONTEND_PORT..."
     cd "$WORKTREE_PATH/frontend"
@@ -192,8 +209,8 @@ if [ "$MODE" = "shared" ]; then
     # through the same-origin /api proxy. NEXT_PUBLIC_OAUTH_BACKEND_URL is
     # left unset for the same reason: its fallback is that same :8080.
     nohup env BACKEND_URL="http://localhost:8080" \
-      NEXT_PUBLIC_DISCUSSIONS_ENABLED=true \
-      NEXT_PUBLIC_FIELD_NOTES_ENABLED=true \
+      NEXT_PUBLIC_DISCUSSIONS_ENABLED="$SHARED_DISCUSSIONS" \
+      NEXT_PUBLIC_FIELD_NOTES_ENABLED="$SHARED_FIELD_NOTES" \
       bun run dev --port "$FRONTEND_PORT" \
       </dev/null >"$STACK_DIR/frontend.log" 2>&1 &
     echo $! > "$STACK_DIR/frontend.pid"
@@ -210,6 +227,8 @@ STACK_BACKEND_URL=http://localhost:8080
 STACK_FRONTEND_PORT=$FRONTEND_PORT
 STACK_FRONTEND_URL=http://localhost:$FRONTEND_PORT
 BACKEND_URL=http://localhost:8080
+NEXT_PUBLIC_DISCUSSIONS_ENABLED=$SHARED_DISCUSSIONS
+NEXT_PUBLIC_FIELD_NOTES_ENABLED=$SHARED_FIELD_NOTES
 EOF
 
     log "Waiting for frontend at http://localhost:$FRONTEND_PORT..."
