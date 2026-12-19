@@ -127,6 +127,6 @@ Report back per rule 12.
 - **An agent's report can misstate its own verdict.** One wrote "Saboteur passed with LOW findings" before the result existed; it was BLOCK. Treat "passed" as a claim until the PR comment shows the findings.
 - **The PreToolUse hook keys on the session cwd and gates the WHOLE Bash command**, so agents open PRs from their worktree root with `gh pr create` as a standalone command; a marker write or ticket creation batched into the same command never runs (memory `pattern_pretooluse_hook_gates_whole_command`).
 - **Scratchpad is shared across parallel sessions.** Ticket-scoped and loop-scoped filenames only.
-- **Merging with CI pending** happens; classify main's tip run per job afterwards and post the precondition measurement the merge skipped.
+- **Merging with test jobs pending** is allowed by `psy-dispatch` rule 12, which also says who watches main's run afterwards and clears a red main; post any precondition measurement the merge skipped.
 - **Screenshots**: the classifier may refuse `gh release create` inside an agent; the orchestrator can run it.
 - **GOCACHE and worktrees fill the disk** over a multi-day loop; `go clean -cache` mid-run kills Docker. Sweep merged worktrees between waves (memory `pattern_worktree_disk_accumulation`).
