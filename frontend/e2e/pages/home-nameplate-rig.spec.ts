@@ -12,33 +12,84 @@ import type { Page } from '@playwright/test'
  * Headless Chromium offers WebGL2 only through SwiftShader (as in
  * atlas.spec.ts), and launch options can only be set for a whole file.
  *
- * The WebGL2 case must not leave the nameplate moving: SwiftShader renders
+ * The WebGL2 case must not leave the nameplate redrawing: SwiftShader renders
  * every frame on the CPU, and a nameplate that redraws without end starves
  * a CI runner (this browser and the workers beside it) until waits and the
- * test's own limit run out. Under reduced motion the rig compiles the same
- * programs and draws its resting frame through them once, with no loop.
+ * test's own limit run out. So that case runs under reduced motion, where
+ * the rig still compiles and links every program and draws its resting
+ * frame with no loop, and it fails if another draw call follows. The bolt
+ * draw never runs in a still frame and the glow draw needs the dark theme
+ * and a hot cell: no case here covers either.
  */
 test.use({
   launchOptions: { args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] },
   viewport: { width: 1440, height: 900 },
 })
 
-async function expectNameplateRigDrawnWith(
-  page: Page,
-  renderer: 'webgl2' | 'canvas2d',
-  motion: 'moving' | 'still'
-) {
-  if (motion === 'still') await page.emulateMedia({ reducedMotion: 'reduce' })
+type DrawCallCount = { webgl2DrawCalls: number }
+
+// About half a second at 60 frames a second. Counted in frames, not time, so
+// that a starved runner, whose frames come slowly, watches for longer.
+const REST_WATCH_FRAMES = 30
+
+/** Counts every WebGL2 draw call the page makes, from its first script on. */
+async function countWebGL2DrawCalls(page: Page) {
+  await page.addInitScript(() => {
+    const count = window as unknown as DrawCallCount
+    count.webgl2DrawCalls = 0
+    const gl = WebGL2RenderingContext.prototype as unknown as Record<
+      string,
+      (...args: unknown[]) => unknown
+    >
+    for (const name of [
+      'drawArrays',
+      'drawArraysInstanced',
+      'drawElements',
+      'drawElementsInstanced',
+      'drawRangeElements',
+    ]) {
+      const draw = gl[name]
+      gl[name] = function (this: unknown, ...args: unknown[]) {
+        count.webgl2DrawCalls++
+        return draw.apply(this, args)
+      }
+    }
+  })
+}
+
+/** The draw calls made so far, and how many more come over the next frames. */
+function watchWebGL2DrawCalls(page: Page, frames: number) {
+  return page.evaluate(async frameCount => {
+    const count = window as unknown as DrawCallCount
+    const before = count.webgl2DrawCalls
+    for (let i = 0; i < frameCount; i++) await new Promise(requestAnimationFrame)
+    return { before, during: count.webgl2DrawCalls - before }
+  }, frames)
+}
+
+async function expectNameplateRigDrawnWith(page: Page, renderer: 'webgl2' | 'canvas2d') {
+  // Only the WebGL2 case is drawn at rest: see the note above.
+  const atRest = renderer === 'webgl2'
+  if (atRest) {
+    await countWebGL2DrawCalls(page)
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+  }
   await page.goto('/')
-  const offered = await page.evaluate(
-    () => !!document.createElement('canvas').getContext('webgl2')
-  )
-  expect(offered, 'the browser does not offer the WebGL2 support this case pins').toBe(
+  const pinned = await page.evaluate(() => ({
+    webgl2: !!document.createElement('canvas').getContext('webgl2'),
+    reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
+  }))
+  expect(pinned.webgl2, 'the browser does not offer the WebGL2 support this case pins').toBe(
     renderer === 'webgl2'
+  )
+  expect(pinned.reducedMotion, 'the page does not see the motion setting this case pins').toBe(
+    atRest
   )
   const mark = page.getByRole('main').getByRole('img', { name: 'Psychic Homily' })
   const pauseButton = page.getByRole('button', { name: 'Pause animation', exact: true })
-  if (motion === 'moving') await expect(pauseButton).toBeVisible({ timeout: 15_000 })
+  // The button and the rig both wait for the account's preferences. Reduced
+  // motion draws no button, so at rest the wait below covers that one too.
+  if (!atRest) await expect(pauseButton).toBeVisible({ timeout: 15_000 })
   await expect(async () => {
     const drawn = await mark.evaluate((el, readFlatPixels) => {
       const opacity = (node: Element | null | undefined) =>
@@ -74,23 +125,32 @@ async function expectNameplateRigDrawnWith(
       expect(drawn.flatLayer).toBe('1')
       expect(drawn.inkedPixels, 'the Canvas 2D rig drew nothing').toBeGreaterThan(0)
     }
-  }).toPass({ timeout: 15_000 })
-  if (renderer === 'webgl2') {
-    // GL pixels cannot be read back (the drawing buffer is not preserved),
-    // so compare the mark with its GL layer shown and hidden. The 2D canvas
-    // is emptied once WebGL2 takes over: a GL layer that drew nothing
-    // changes nothing.
-    const glLayer = mark.locator('span[aria-hidden]:has(> canvas)')
-    await expect(async () => {
-      const shown = await mark.screenshot()
-      await glLayer.evaluate(el => (el.style.visibility = 'hidden'))
-      const hidden = await mark.screenshot()
-      await glLayer.evaluate(el => (el.style.visibility = ''))
-      expect(shown.equals(hidden), 'the WebGL2 rig drew nothing').toBe(false)
-    }).toPass({ timeout: 10_000 })
-  }
-  // Reduced motion draws no button: a button here means the page is moving.
-  if (motion === 'still') await expect(pauseButton).toBeHidden()
+  }).toPass({ timeout: atRest ? 25_000 : 15_000 })
+  if (!atRest) return
+  // A redraw costs the runner whether or not the picture changes, so this
+  // counts draw calls: two equal screenshots would pass a loop that repaints
+  // the same frame, and a hidden pause button only says the page saw reduced
+  // motion. A late one-off redraw (a resize) passes on the retry; a loop draws
+  // inside every watch.
+  await expect(async () => {
+    const drawCalls = await watchWebGL2DrawCalls(page, REST_WATCH_FRAMES)
+    expect(drawCalls.before, 'the rig made no WebGL2 draw call').toBeGreaterThan(0)
+    expect(drawCalls.during, 'the nameplate kept redrawing at rest').toBe(0)
+  }).toPass({ timeout: 10_000 })
+  // GL pixels cannot be read back (the drawing buffer is not preserved),
+  // so compare the mark with its GL layer shown and hidden. The 2D canvas
+  // is emptied once WebGL2 takes over: a GL layer that drew nothing
+  // changes nothing.
+  const glLayer = mark.locator('span[aria-hidden]:has(> canvas)')
+  await expect(async () => {
+    const shown = await mark.screenshot()
+    await glLayer.evaluate(el => (el.style.visibility = 'hidden'))
+    const hidden = await mark.screenshot()
+    await glLayer.evaluate(el => (el.style.visibility = ''))
+    expect(shown.equals(hidden), 'the WebGL2 rig drew nothing').toBe(false)
+  }).toPass({ timeout: 10_000 })
+  // Reduced motion draws no button.
+  await expect(pauseButton).toBeHidden()
 }
 
 test.describe('Homepage nameplate rig (signed in)', () => {
@@ -100,7 +160,7 @@ test.describe('Homepage nameplate rig (signed in)', () => {
     'draws its still frame with WebGL2 where the browser offers it',
     { tag: '@smoke' },
     async ({ authenticatedPage: page }) => {
-      await expectNameplateRigDrawnWith(page, 'webgl2', 'still')
+      await expectNameplateRigDrawnWith(page, 'webgl2')
     }
   )
 
@@ -117,6 +177,6 @@ test.describe('Homepage nameplate rig (signed in)', () => {
         return type === 'webgl2' ? null : getContext.call(this, type, ...(rest as []))
       } as HTMLCanvasElement['getContext']
     })
-    await expectNameplateRigDrawnWith(page, 'canvas2d', 'moving')
+    await expectNameplateRigDrawnWith(page, 'canvas2d')
   })
 })
