@@ -70,11 +70,12 @@ export function ShowFlyerPlate({
         alt=""
         data-testid="show-flyer-image"
         onError={onError}
-        // The plate is last in the document and only moves left at `md`, so on
-        // a phone it is genuinely below the fold. Lazy means a reader who
-        // bounces before scrolling never hands their IP to the third-party
-        // host at all. In the desktop two-column layout the plate is in the
-        // viewport, so the browser fetches it immediately and nothing is lost.
+        // The plate follows the details in the document and only moves beside
+        // them at `lg`, so on a phone it is genuinely below the fold. Lazy
+        // means a reader who bounces before scrolling never hands their IP to
+        // the third-party host at all. In the desktop two-column layout the
+        // plate tops the right column in the viewport, so the browser fetches
+        // it immediately and nothing is lost.
         //
         // No `referrerPolicy` here on purpose: the document already sends
         // `Referrer-Policy: strict-origin-when-cross-origin` (next.config.ts),

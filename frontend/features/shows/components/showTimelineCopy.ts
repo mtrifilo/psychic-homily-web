@@ -123,8 +123,9 @@ export function timelinePlaceLabel(stop: StopPlace): string {
  * and nothing else.
  *
  * No city, unlike the neighbours. The city is what distinguishes one stop on a
- * route from another, and for this stop the reader has the venue module a few
- * lines below carrying the full address. The locked mock states it this way.
+ * route from another, and for this stop the reader has the lead line and the
+ * address above it carrying the full place. The locked mock states it this
+ * way.
  *
  * A room with no name on record still needs to say where it is, so it falls
  * through to the neighbour rule.
@@ -143,12 +144,12 @@ export function timelineCurrentPlaceLabel(stop: StopPlace): string {
  *
  * UNMARKED, unlike the spine. A month is a weaker claim than a day: the
  * fallback's reading of a date can name the wrong day, but only a set within
- * the last hours of a month can land it in the wrong month, and this line reads
- * as prose rather than as a dateline. The header's decided marking list does
- * not reach it.
+ * the last hours of a month can land it in the wrong month, and these lines
+ * read as prose rather than as a dateline. The header's decided marking list
+ * does not reach them.
  *
- * Sentence case, unlike the spine: this line sits directly under the bill in
- * the same register as the band names above it.
+ * Sentence case, unlike the spine: each line leads with a band name in the
+ * bill's register, and the detail after it reads in the same case.
  */
 export function lastPlayedLabel(
   stop: StopDate & Pick<TimelineStop, 'venue_name'>,
@@ -158,44 +159,50 @@ export function lastPlayedLabel(
   return venue ? `${month}, ${venue}` : month
 }
 
-/** The bill fields the last-played line needs: a name to say, keyed by id. */
+/** The bill fields the LAST TIME HERE lines need: a name to say, keyed by id. */
 export interface RecurrenceBillArtist {
   id: number
   name: string
 }
 
-/** One act's clause on the last-played line, keyed for a stable render list. */
+/**
+ * One act's line in LAST TIME HERE, keyed for a stable render list:
+ * `Modest Mouse · Chicago, Nov 2023, Aragon Ballroom`. The name and the detail
+ * are separate fields because they are printed in different registers, the
+ * name in the bill's and the detail muted after a decorative middot.
+ */
 export interface RecurrenceSegment {
   id: number
-  text: string
+  name: string
+  detail: string
 }
 
 /**
- * The last-played line's clauses, in bill order, or NONE when the line has no
- * recurrence story to tell.
+ * The LAST TIME HERE lines, one per act in bill order, or NONE when the group
+ * has no recurrence story to tell.
  *
- * Every act on the line is one of two kinds. A PRIOR-DATE clause says when and
- * where an act last played this place. A HOMETOWN clause says the act lives
- * here, and WINS over a prior date: "Califone last played Chicago" is true of
- * every Chicago band and says nothing, so living here is the fact stated.
+ * Every act in the group is one of two kinds. A PRIOR-DATE line says where and
+ * when an act last played this place. A HOMETOWN line says the act lives here,
+ * and WINS over a prior date: "Califone last played Chicago" is true of every
+ * Chicago band and says nothing, so living here is the fact stated.
  *
- * ALL-LOCAL BILLS RENDER NOTHING. A line whose every clause is a hometown
- * clause repeats one phrase per act and adds nothing to the bill above it,
- * which already carries a hometown label on each of those acts. A prior date is
- * the recurrence story this module exists to tell, so ONE prior-date clause is
- * what turns the line on, and the hometown clauses then ride along beside it.
+ * ALL-LOCAL BILLS RENDER NOTHING. A group whose every line is a hometown line
+ * repeats one phrase per act and adds nothing to the bill above it, which
+ * already carries a hometown label on each of those acts. A prior date is the
+ * recurrence story this group exists to tell, so ONE prior-date line is what
+ * turns the group on, and the hometown lines then ride along beside it.
  *
- * The test runs over the clauses that would RENDER, not over the bill. An act
- * that contributes no clause is neither local nor touring here: an act with no
+ * The test runs over the lines that would RENDER, not over the bill. An act
+ * that contributes no line is neither local nor touring here: an act with no
  * hometown claim and no prior date on record, and an entry naming an act the
- * bill cannot name, are both invisible to this line and so cannot turn it on.
+ * bill cannot name, are both invisible to this group and so cannot turn it on.
  *
  * The city named is the one on the ENTRY, never the show's own. The backend
  * matches prior dates across a whole metro, so an entry can name a neighbouring
  * city, and naming the show's city would claim a date in a city the act did not
  * play.
  *
- * Names come from the BILL, so this line and the heading above it cannot
+ * Names come from the BILL, so these lines and the heading above them cannot
  * disagree about what an act is called.
  */
 export function billRecurrenceSegments(
@@ -209,27 +216,24 @@ export function billRecurrenceSegments(
     if (!name) return []
     if (entry.is_hometown) {
       return [
-        { id: entry.artist_id, text: `${name}: hometown show`, hometown: true },
+        { id: entry.artist_id, name, detail: 'hometown show', hometown: true },
       ]
     }
     if (!entry.last_played) return []
-    // A room with no city on record leaves the sentence no place to name, so it
-    // states what it still has: when, and which room. The colon goes with the
-    // city, because a colon introduces the place clause and reads as a
-    // rendering fault standing on its own.
+    // A room with no city on record leaves the line no place to name, so it
+    // states what it still has: when, and which room.
     const city = entry.last_played.city?.trim()
     const when = lastPlayedLabel(entry.last_played)
     return [
       {
         id: entry.artist_id,
-        text: city
-          ? `${name} last played ${city}: ${when}`
-          : `${name} last played ${when}`,
+        name,
+        detail: city ? `${city}, ${when}` : when,
         hometown: false,
       },
     ]
   })
 
   if (!clauses.some(clause => !clause.hometown)) return []
-  return clauses.map(({ id, text }) => ({ id, text }))
+  return clauses.map(({ id, name, detail }) => ({ id, name, detail }))
 }
