@@ -176,9 +176,9 @@ export default function NotificationInboxPage() {
               in this inbox, so an inventory that lists only custom alerts now
               omits the follow-driven alert type that works. */}
           <p className="mt-1 text-sm text-muted-foreground">
-            {anyCommentsEnabled() ? 'Comment replies, mentions, shows' : 'Shows'}{' '}
-            from artists and scenes you follow, and matches from your custom
-            alerts.
+            {anyCommentsEnabled()
+              ? 'Comment replies, mentions, shows from artists and scenes you follow, and matches from your custom alerts.'
+              : 'Shows from artists and scenes you follow, and matches from your custom alerts.'}
           </p>
         </div>
         <BracketLink

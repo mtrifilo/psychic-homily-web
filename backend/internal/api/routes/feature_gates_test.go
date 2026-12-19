@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -15,7 +16,9 @@ import (
 	"github.com/danielgtaylor/huma/v2/humatest"
 	"github.com/go-chi/chi/v5"
 
+	handlershared "psychic-homily-backend/internal/api/handlers/shared"
 	"psychic-homily-backend/internal/config"
+	apperrors "psychic-homily-backend/internal/errors"
 	engagementm "psychic-homily-backend/internal/models/engagement"
 )
 
@@ -77,7 +80,8 @@ func TestHiddenFeatureRouteInventory(t *testing.T) {
 			t.Errorf("hiddenFeatureUngatedRoutes lists %s, which is not registered", key)
 		}
 	}
-	// The ticket's own list: these must be among the gated routes.
+	// The routes each feature is known by must be among the gated ones, so a
+	// shape regexp that stops matching the family fails here.
 	for _, key := range []string{
 		"GET /entities/{entity_type}/{entity_id}/comments",
 		"POST /entities/{entity_type}/{entity_id}/comments",
@@ -88,12 +92,9 @@ func TestHiddenFeatureRouteInventory(t *testing.T) {
 		"GET /venues/{venue_id}/field-notes",
 		"GET /users/{username}/field-notes",
 	} {
-		if !contains(gated, key) {
+		if !slices.Contains(gated, key) {
 			t.Errorf("%s is not gated", key)
 		}
-	}
-	if len(gated) < 20 {
-		t.Errorf("only %d gated routes found; the shape regexp no longer matches the family", len(gated))
 	}
 }
 
@@ -108,15 +109,6 @@ func pathOperations(item *huma.PathItem) map[string]*huma.Operation {
 		}
 	}
 	return ops
-}
-
-func contains(list []string, want string) bool {
-	for _, s := range list {
-		if s == want {
-			return true
-		}
-	}
-	return false
 }
 
 // With both switches off the public reads answer the gate's 404; with both on
@@ -194,6 +186,10 @@ func TestCommentThreadGate(t *testing.T) {
 	reached := result{http.StatusOK, ""}
 	hidden := result{http.StatusNotFound, "comment not found"}
 	off := result{http.StatusNotFound, featureOffMessage}
+	both := config.FeaturesConfig{Discussions: true, FieldNotes: true}
+	none := config.FeaturesConfig{}
+	discussionsOnly := config.FeaturesConfig{Discussions: true}
+	fieldNotesOnly := config.FeaturesConfig{FieldNotes: true}
 
 	cases := []struct {
 		name     string
@@ -201,17 +197,17 @@ func TestCommentThreadGate(t *testing.T) {
 		id       string
 		want     result
 	}{
-		{"both on, comment", config.FeaturesConfig{Discussions: true, FieldNotes: true}, "1", reached},
-		{"both on, field note", config.FeaturesConfig{Discussions: true, FieldNotes: true}, "2", reached},
-		{"both off, comment", config.FeaturesConfig{}, "1", off},
-		{"both off, missing", config.FeaturesConfig{}, "7", off},
-		{"discussions only, comment", config.FeaturesConfig{Discussions: true}, "1", reached},
-		{"discussions only, field note", config.FeaturesConfig{Discussions: true}, "2", hidden},
-		{"field notes only, comment", config.FeaturesConfig{FieldNotes: true}, "1", hidden},
-		{"field notes only, field note", config.FeaturesConfig{FieldNotes: true}, "2", reached},
-		{"one on, missing id goes to the handler", config.FeaturesConfig{FieldNotes: true}, "7", reached},
-		{"one on, unparsable id goes to the handler", config.FeaturesConfig{FieldNotes: true}, "x", reached},
-		{"one on, lookup failure", config.FeaturesConfig{FieldNotes: true}, "99", result{http.StatusInternalServerError, "Failed to fetch comment"}},
+		{"both on, comment", both, "1", reached},
+		{"both on, field note", both, "2", reached},
+		{"both off, comment", none, "1", off},
+		{"both off, missing", none, "7", off},
+		{"discussions only, comment", discussionsOnly, "1", reached},
+		{"discussions only, field note", discussionsOnly, "2", hidden},
+		{"field notes only, comment", fieldNotesOnly, "1", hidden},
+		{"field notes only, field note", fieldNotesOnly, "2", reached},
+		{"one on, missing id goes to the handler", fieldNotesOnly, "7", reached},
+		{"one on, unparsable id goes to the handler", fieldNotesOnly, "x", reached},
+		{"one on, lookup failure", fieldNotesOnly, "99", result{http.StatusInternalServerError, "Failed to fetch comment"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -219,8 +215,8 @@ func TestCommentThreadGate(t *testing.T) {
 			gates := featureGates{api: api, features: c.features, threads: threads}
 			huma.Get(api, "/comments/{comment_id}", func(context.Context, *struct {
 				CommentID string `path:"comment_id"`
-			}) (*struct{}, error) {
-				return &struct{}{}, nil
+			}) (*struct{ Body string }, error) {
+				return &struct{ Body string }{Body: "reached"}, nil
 			}, gates.commentThread("comment_id", commentNotFoundDetail))
 
 			req := httptest.NewRequest(http.MethodGet, "/comments/"+c.id, nil)
@@ -228,11 +224,8 @@ func TestCommentThreadGate(t *testing.T) {
 			api.Adapter().ServeHTTP(w, req)
 
 			got := result{w.Code, ""}
-			if w.Code != http.StatusOK && w.Code != http.StatusNoContent {
+			if w.Code >= http.StatusBadRequest {
 				got.detail = errorDetail(t, w.Body.Bytes())
-			}
-			if got.status == http.StatusNoContent {
-				got.status = http.StatusOK
 			}
 			if got != c.want {
 				t.Errorf("GET /comments/%s = %+v (%s), want %+v", c.id, got, strings.TrimSpace(w.Body.String()), c.want)
@@ -241,10 +234,30 @@ func TestCommentThreadGate(t *testing.T) {
 	}
 }
 
-// The detail a hidden comment gets is the one the report route gives a
-// comment id nobody has used, so the gate is no existence oracle there either.
-func TestCommentReportNotFoundDetailMatchesTheService(t *testing.T) {
-	if got, want := commentReportNotFoundDetail(5), "entity not found: comment 5"; got != want {
-		t.Errorf("commentReportNotFoundDetail(5) = %q, want %q", got, want)
+// A hidden comment must get the detail the handlers give a comment id nobody
+// has used, or the gate tells the two apart. The handlers build that answer
+// through the shared mappers, so the gate's copies are checked against them.
+func TestCommentNotFoundDetailsMatchTheHandlers(t *testing.T) {
+	cases := []struct {
+		name    string
+		gate    string
+		handler error
+	}{
+		{"comment routes", commentNotFoundDetail(5), handlershared.MapCommentError(apperrors.ErrCommentNotFound())},
+		{"comment report route", commentReportNotFoundDetail(5),
+			handlershared.MapEntityReportError(apperrors.ErrEntityReportEntityNotFound("comment", 5))},
+	}
+	for _, c := range cases {
+		body, err := json.Marshal(c.handler)
+		if err != nil {
+			t.Fatalf("%s: marshal handler error: %v", c.name, err)
+		}
+		var status huma.StatusError
+		if !errors.As(c.handler, &status) || status.GetStatus() != http.StatusNotFound {
+			t.Errorf("%s: handler answers %v, want a 404", c.name, c.handler)
+		}
+		if got := errorDetail(t, body); got != c.gate {
+			t.Errorf("%s: gate detail %q, handler detail %q", c.name, c.gate, got)
+		}
 	}
 }
