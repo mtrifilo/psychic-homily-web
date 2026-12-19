@@ -360,6 +360,10 @@ interface RenderLink {
   detail?: Record<string, unknown>
 }
 
+// The library's hover tip on every node is its name. The library writes this
+// string into the page as HTML, so the name is escaped here.
+const nodeLabel = (node: RenderNode) => escapeHtml(node.name)
+
 // ──────────────────────────────────────────────
 // Public component
 // ──────────────────────────────────────────────
@@ -1617,13 +1621,6 @@ export function ForceGraphView({
   // behind the connection. Untyped links get no tooltip.
   const linkLabel = useCallback(
     (link: RenderLink) => (link.type ? buildLinkLabel(link) : ''),
-    []
-  )
-
-  // The library's hover tip on every node: its name. The library writes this
-  // string into the page as HTML, so the name is escaped here.
-  const nodeLabel = useCallback(
-    (node: RenderNode) => escapeHtml(node.name),
     []
   )
 

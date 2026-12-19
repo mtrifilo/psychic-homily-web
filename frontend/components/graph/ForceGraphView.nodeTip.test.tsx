@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { renderWithProviders } from '@/test/utils'
 
@@ -30,21 +30,12 @@ const nodes: GraphNode[] = [
   { id: 4, name: MARKUP, slug: 'markup-records', upcoming_show_count: 0, entity_type: LABEL_HUB_ENTITY_TYPE },
 ]
 
-// A node in the shape the library hands the accessor (post-normalisation).
-const renderNode = (node: GraphNode) => ({
-  ...node,
-  cluster_id: 'other',
-  is_isolate: false,
-  x: 0,
-  y: 0,
-})
-
 // The string the library hands its tooltip for a node: the `nodeLabel`
 // accessor (a function is called, a string names a field, the default is
 // `name`) applied to the node.
 function libraryTip(node: GraphNode): string {
   const label = forceGraphProps.nodeLabel ?? 'name'
-  const n = renderNode(node) as Record<string, unknown>
+  const n = node as unknown as Record<string, unknown>
   return String(typeof label === 'function' ? label(n) : n[label])
 }
 
@@ -68,9 +59,6 @@ describe('ForceGraphView node hover tip', () => {
         onNodeClick={() => {}}
       />,
     )
-  })
-  afterEach(() => {
-    vi.clearAllMocks()
   })
 
   it('hands the library no markup for a name that contains markup', () => {

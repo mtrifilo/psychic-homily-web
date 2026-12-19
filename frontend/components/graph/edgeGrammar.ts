@@ -251,11 +251,9 @@ export interface EdgeTooltipLink {
 // JSONB or `score` field. If the data shape doesn't carry the field we'd ideally show,
 // we fall back to a description that uses what's available — never fabricate a number.
 //
-// The returned string is HTML-escaped, and this is the trust boundary: the library
-// writes link labels into the page as HTML, and the text interpolates
-// community-contributed entity names (label_names, festival_names), so a label named
-// `<img onerror=...>` would execute on hover. Escaping the whole string is safe: the
-// static copy contains no intentional markup.
+// The returned string is HTML-escaped (see escapeHtml): it interpolates
+// community-contributed names (label_names, festival_names), and escaping the whole
+// string is safe because the static copy contains no intentional markup.
 //
 // Exported for unit testing the format of each edge type's tooltip string.
 export function buildLinkLabel(link: EdgeTooltipLink): string {

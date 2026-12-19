@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { renderWithProviders } from '@/test/utils'
 import type { ArtistGraph } from '../types'
@@ -59,10 +59,6 @@ function shown(html: string) {
 }
 
 describe('ArtistGraphVisualization node hover tip', () => {
-  afterEach(() => {
-    vi.clearAllMocks()
-  })
-
   it('hands the library no markup for a centre name that contains markup', () => {
     renderGraph(MARKUP)
     const tip = libraryTip(1)

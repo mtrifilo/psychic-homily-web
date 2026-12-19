@@ -111,6 +111,10 @@ interface MapLink {
   revealAt: number
 }
 
+// The library's hover tip on every node is its name. The library writes this
+// string into the page as HTML, so the name is escaped here.
+const nodeLabel = (node: MapNode) => escapeHtml(node.name)
+
 /**
  * Artist dot radius, a little under ForceGraphView's NODE_RADIUS of 8: a
  * whole-catalog map fits at a much lower zoom than an ego graph, so the dots
@@ -322,7 +326,7 @@ export function SceneMapCanvas({
 
   // ONE anchor lights the map, and `selectionHolds` picks it: an open hub
   // panel whose hub is on the map HOLDS the focus, and hover then only shows
-  // the library's name tooltip (`nodeLabel` below, the escaped `name`).
+  // the library's name tooltip (`nodeLabel`, the escaped `name`).
   // This departs from the shared rule, where hover previews over a selection,
   // because this map's nodes cover nearly the whole canvas: a preview would
   // replace the selection the moment the pointer moved.
@@ -784,10 +788,6 @@ export function SceneMapCanvas({
   const handleNodeHover = useCallback((node: MapNode | null) => {
     setHoveredId(node?.id ?? null)
   }, [])
-
-  // The library's hover tip on every node: its name. The library writes this
-  // string into the page as HTML, so the name is escaped here.
-  const nodeLabel = useCallback((node: MapNode) => escapeHtml(node.name), [])
 
   // The one camera move on this surface: fit the whole map once the canvas is
   // attached. Instant (duration 0) — a map that flies in from an arbitrary

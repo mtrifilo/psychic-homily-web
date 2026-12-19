@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { renderWithProviders } from '@/test/utils'
 
@@ -90,9 +90,6 @@ describe('SceneMapCanvas node hover tip', () => {
         ariaLabel="test map"
       />,
     )
-  })
-  afterEach(() => {
-    vi.clearAllMocks()
   })
 
   it('hands the library no markup for an artist or label name that contains markup', () => {
