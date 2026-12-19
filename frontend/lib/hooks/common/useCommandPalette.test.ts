@@ -74,8 +74,12 @@ describe('useCommandPalette', () => {
   })
 
   describe('recent searches', () => {
-    const storedRecents = (): unknown =>
-      JSON.parse(localStorage.getItem('command-palette-recent') ?? 'null')
+    const RECENTS_KEY = 'command-palette-recent-v2'
+    // The key every earlier version of the app reads and rewrites as strings.
+    const LABEL_ONLY_KEY = 'command-palette-recent'
+    const storedUnder = (key: string): unknown =>
+      JSON.parse(localStorage.getItem(key) ?? 'null')
+    const storedRecents = (): unknown => storedUnder(RECENTS_KEY)
 
     it('should return empty array when no recent searches', () => {
       const { result } = renderHook(() => useCommandPalette())
@@ -106,8 +110,8 @@ describe('useCommandPalette', () => {
 
     it('drops stored entries the caller names as the same destination', () => {
       localStorage.setItem(
-        'command-palette-recent',
-        JSON.stringify(['My Library', 'A', 'B', 'C', 'D'])
+        RECENTS_KEY,
+        JSON.stringify(['My Library', 'A', 'B', 'C', 'D'].map(label => ({ label })))
       )
       const { result } = renderHook(() => useCommandPalette())
 
@@ -123,17 +127,104 @@ describe('useCommandPalette', () => {
       )
     })
 
-    it.each([['{}'], ['5'], ['true'], ['[null, "Shows", 3, "  ", ["Shows"]]']])(
-      'reads stored %s as only its usable entries',
-      stored => {
-        localStorage.setItem('command-palette-recent', stored)
+    describe.each([
+      ['the current key', RECENTS_KEY],
+      ['the label-only key', LABEL_ONLY_KEY],
+    ])('under %s', (_which, key) => {
+      it.each([
+        ['{}'],
+        ['5'],
+        ['true'],
+        ['[null, "Shows", 3, "  ", ["Shows"]]'],
+        ['not-valid-json'],
+      ])('reads stored %s as only its usable entries', stored => {
+        localStorage.setItem(key, stored)
         const { result } = renderHook(() => useCommandPalette())
         const expected = stored.startsWith('[') ? [{ label: 'Shows' }] : []
         expect(result.current.getRecentSearches()).toEqual(expected)
-      }
-    )
+      })
 
-    it('keeps an entity with its path, and a page as its bare label', () => {
+      it('replaces text it cannot read at the next save', () => {
+        localStorage.setItem(key, 'not-valid-json')
+        const { result } = renderHook(() => useCommandPalette())
+
+        act(() => {
+          result.current.addRecentSearch({ label: 'Shows' })
+        })
+
+        expect(result.current.getRecentSearches()).toEqual([{ label: 'Shows' }])
+      })
+    })
+
+    describe('recents saved before paths were stored', () => {
+      const labelOnly = ['Emma Ruth Rundle', 'Shows']
+
+      it('are read while nothing has been saved since', () => {
+        localStorage.setItem(LABEL_ONLY_KEY, JSON.stringify(labelOnly))
+        const { result } = renderHook(() => useCommandPalette())
+
+        expect(result.current.getRecentSearches()).toEqual([
+          { label: 'Emma Ruth Rundle' },
+          { label: 'Shows' },
+        ])
+      })
+
+      it('are carried into the first save, and their own list is left as it was', () => {
+        localStorage.setItem(LABEL_ONLY_KEY, JSON.stringify(labelOnly))
+        const { result } = renderHook(() => useCommandPalette())
+
+        act(() => {
+          result.current.addRecentSearch({ label: 'Low', href: '/artists/low' })
+        })
+
+        expect(storedRecents()).toEqual([
+          { label: 'Low', href: '/artists/low' },
+          { label: 'Emma Ruth Rundle' },
+          { label: 'Shows' },
+        ])
+        // An older tab still reads this list, and reads only strings.
+        expect(storedUnder(LABEL_ONLY_KEY)).toEqual(labelOnly)
+      })
+
+      it('are not read once anything has been saved, even if an older tab writes more', () => {
+        const { result } = renderHook(() => useCommandPalette())
+        act(() => {
+          result.current.addRecentSearch({ label: 'Low', href: '/artists/low' })
+        })
+        localStorage.setItem(LABEL_ONLY_KEY, JSON.stringify(['Venues']))
+
+        expect(result.current.getRecentSearches()).toEqual([
+          { label: 'Low', href: '/artists/low' },
+        ])
+      })
+
+      it('do not come back after the recents are cleared', () => {
+        localStorage.setItem(LABEL_ONLY_KEY, JSON.stringify(labelOnly))
+        const { result } = renderHook(() => useCommandPalette())
+
+        act(() => {
+          result.current.addRecentSearch({ label: 'Low', href: '/artists/low' })
+          result.current.clearRecentSearches()
+        })
+
+        expect(result.current.getRecentSearches()).toEqual([])
+        expect(localStorage.getItem(RECENTS_KEY)).toBeNull()
+        expect(localStorage.getItem(LABEL_ONLY_KEY)).toBeNull()
+      })
+
+      it('are cleared when they are all there is', () => {
+        localStorage.setItem(LABEL_ONLY_KEY, JSON.stringify(labelOnly))
+        const { result } = renderHook(() => useCommandPalette())
+
+        act(() => {
+          result.current.clearRecentSearches()
+        })
+
+        expect(result.current.getRecentSearches()).toEqual([])
+      })
+    })
+
+    it('keeps an entity with its path, and a page as its label alone', () => {
       const { result } = renderHook(() => useCommandPalette())
 
       act(() => {
@@ -145,11 +236,11 @@ describe('useCommandPalette', () => {
         { label: 'Sunn O)))', href: '/artists/sunn-o' },
         { label: 'Shows' },
       ])
-      // A page stays the bare string every earlier version of the app reads.
       expect(storedRecents()).toEqual([
         { label: 'Sunn O)))', href: '/artists/sunn-o' },
-        'Shows',
+        { label: 'Shows' },
       ])
+      expect(localStorage.getItem(LABEL_ONLY_KEY)).toBeNull()
     })
 
     it('treats one path as one entry, whatever it is called', () => {
@@ -192,10 +283,10 @@ describe('useCommandPalette', () => {
       ['a path with no leading slash', 'artists/x'],
       ['an empty path', ''],
       ['a path that is not text', 5],
-      ['no path at all', undefined],
+      ['an empty value where a path would be', null],
     ])('drops a stored entry whose path is %s', (_what, href) => {
       localStorage.setItem(
-        'command-palette-recent',
+        RECENTS_KEY,
         JSON.stringify([
           { label: 'Bad', href },
           { label: 'Good', href: '/artists/good?tab=shows#graph' },
@@ -212,8 +303,8 @@ describe('useCommandPalette', () => {
       'drops a stored entry whose label is %j',
       label => {
         localStorage.setItem(
-          'command-palette-recent',
-          JSON.stringify([{ label, href: '/artists/x' }])
+          RECENTS_KEY,
+          JSON.stringify([{ label, href: '/artists/x' }, { label }])
         )
         const { result } = renderHook(() => useCommandPalette())
 
@@ -258,11 +349,6 @@ describe('useCommandPalette', () => {
       expect(result.current.getRecentSearches()).toEqual([])
     })
 
-    it('should handle corrupted localStorage gracefully', () => {
-      localStorage.setItem('command-palette-recent', 'not-valid-json')
-      const { result } = renderHook(() => useCommandPalette())
-      expect(result.current.getRecentSearches()).toEqual([])
-    })
   })
 
   describe('cleanup', () => {

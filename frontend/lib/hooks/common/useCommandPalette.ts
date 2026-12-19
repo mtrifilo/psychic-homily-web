@@ -2,7 +2,15 @@
 
 import { useState, useEffect, useCallback } from 'react'
 
-const RECENT_SEARCHES_KEY = 'command-palette-recent'
+const RECENT_SEARCHES_KEY = 'command-palette-recent-v2'
+/**
+ * Where recents lived when each was a bare label. Read while
+ * RECENT_SEARCHES_KEY has never been written, and never written: a tab still
+ * running an older copy of this app reads and rewrites this key as a list of
+ * strings, so it must not meet an entry of another shape here, and what it
+ * writes must not replace entries it cannot hold.
+ */
+const LABEL_ONLY_RECENT_SEARCHES_KEY = 'command-palette-recent'
 const MAX_RECENT_SEARCHES = 5
 
 /**
@@ -48,7 +56,12 @@ function isSitePath(href: string): boolean {
   }
 }
 
-/** The recent one stored value holds, or none when it holds nothing usable. */
+/**
+ * The recent one stored value holds, or none when it holds nothing usable. A
+ * bare string is a label from LABEL_ONLY_RECENT_SEARCHES_KEY. An entry whose
+ * path is present and is not a site path is dropped whole, not kept as a
+ * label: its name would then be offered as something to open.
+ */
 function recentFromStored(value: unknown): RecentSearch | undefined {
   if (typeof value === 'string') {
     return value.trim() ? { label: value } : undefined
@@ -56,30 +69,30 @@ function recentFromStored(value: unknown): RecentSearch | undefined {
   if (typeof value !== 'object' || value === null) return undefined
   const { label, href } = value as { label?: unknown; href?: unknown }
   if (typeof label !== 'string' || !label.trim()) return undefined
+  if (href === undefined) return { label }
   if (typeof href !== 'string' || !isSitePath(href)) return undefined
   return { label, href }
 }
 
 /**
- * A recent without a path is stored as its bare label, the only shape recents
- * had before paths were stored, so an older copy of this app in another tab
- * still reads it.
- */
-function toStored(recent: RecentSearch): string | RecentSearch {
-  return recent.href === undefined
-    ? recent.label
-    : { label: recent.label, href: recent.href }
-}
-
-/**
  * The stored recents, or none. Storage is outside this app's control (an
- * extension or a hand edit can leave any JSON there), so an entry that is not
- * a recent this app could have written reads as no recent, never reaching
- * render or navigation.
+ * extension or a hand edit can leave anything there), so a value that is not
+ * a list reads as no recents, and an entry that is not a recent this app
+ * could have written reads as no recent, never reaching render or
+ * navigation. Unreadable text reads as no recents too, not as an error, so
+ * the next recent saved replaces it.
  */
 function readStoredRecents(): RecentSearch[] {
-  const stored = localStorage.getItem(RECENT_SEARCHES_KEY)
-  const parsed: unknown = stored ? JSON.parse(stored) : []
+  const stored =
+    localStorage.getItem(RECENT_SEARCHES_KEY) ??
+    localStorage.getItem(LABEL_ONLY_RECENT_SEARCHES_KEY)
+  if (!stored) return []
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(stored)
+  } catch {
+    return []
+  }
   if (!Array.isArray(parsed)) return []
   return parsed.flatMap(value => recentFromStored(value) ?? [])
 }
@@ -144,10 +157,7 @@ export function useCommandPalette() {
           stored => recentSearchKey(stored) !== addedKey && !isSameEntry?.(stored)
         )
         const updated = [added, ...kept].slice(0, MAX_RECENT_SEARCHES)
-        localStorage.setItem(
-          RECENT_SEARCHES_KEY,
-          JSON.stringify(updated.map(toStored))
-        )
+        localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(updated))
       } catch {
         // Ignore storage errors
       }
@@ -159,6 +169,9 @@ export function useCommandPalette() {
     if (typeof window === 'undefined') return
     try {
       localStorage.removeItem(RECENT_SEARCHES_KEY)
+      // Otherwise the next read falls back to it and the cleared recents
+      // come back.
+      localStorage.removeItem(LABEL_ONLY_RECENT_SEARCHES_KEY)
     } catch {
       // Ignore storage errors
     }

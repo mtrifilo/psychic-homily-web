@@ -177,9 +177,9 @@ describe('CommandPalette', () => {
     expect(screen.getByRole('option', { name: 'Library/library' })).toBeInTheDocument()
   })
 
-  // Recents are stored as labels, so one saved before the rename must still
-  // read as the route's current label, appear once beside a newer recent of
-  // the same route, and navigate.
+  // A page's recent is stored as its label, so one saved before the rename
+  // must still read as the route's current label, appear once beside a newer
+  // recent of the same route, and navigate.
   it('resolves a recent saved under a former label to the renamed route', async () => {
     mockAuthContext.user = { id: '1', email: 'test@test.com' }
     mockAuthContext.isAuthenticated = true
@@ -199,7 +199,9 @@ describe('CommandPalette', () => {
     expect(mockPush).toHaveBeenCalledWith('/library')
     // Selecting it retires the former label from storage, so it stops
     // holding one of the recents slots.
-    expect(JSON.parse(localStorage.getItem('command-palette-recent')!)).toEqual(['Library'])
+    expect(JSON.parse(localStorage.getItem('command-palette-recent-v2')!)).toEqual([
+      { label: 'Library' },
+    ])
   })
 
   it('should not have a standalone "Collection" entry (merged into Library)', async () => {
@@ -561,10 +563,17 @@ describe('CommandPalette: a recent opens what it names', () => {
   }
 
   const seedRecents = (recents: unknown[]) =>
-    localStorage.setItem('command-palette-recent', JSON.stringify(recents))
+    localStorage.setItem('command-palette-recent-v2', JSON.stringify(recents))
+
+  // Recents as every earlier version of the app stored them: names only.
+  const seedLabelOnlyRecents = (labels: string[]) =>
+    localStorage.setItem('command-palette-recent', JSON.stringify(labels))
 
   const storedRecents = (): unknown =>
-    JSON.parse(localStorage.getItem('command-palette-recent')!)
+    JSON.parse(localStorage.getItem('command-palette-recent-v2') ?? 'null')
+
+  const storedLabelOnlyRecents = (): unknown =>
+    JSON.parse(localStorage.getItem('command-palette-recent') ?? 'null')
 
   const recentGroup = () => screen.getByRole('group', { name: 'Recent' })
 
@@ -621,7 +630,7 @@ describe('CommandPalette: a recent opens what it names', () => {
     'searches for %j when a recent holds its name and no path',
     async name => {
       const user = userEvent.setup()
-      seedRecents([name])
+      seedLabelOnlyRecents([name])
       renderWithProviders(<CommandPalette />)
 
       openPalette()
@@ -632,13 +641,29 @@ describe('CommandPalette: a recent opens what it names', () => {
       expect(input).toHaveFocus()
       expect(screen.getByRole('dialog')).toBeInTheDocument()
       expect(mockPush).not.toHaveBeenCalled()
-      expect(storedRecents()).toEqual([name])
+      // Nothing was picked, so nothing is saved.
+      expect(storedRecents()).toBeNull()
+      expect(storedLabelOnlyRecents()).toEqual([name])
     }
   )
 
+  it('searches for a name carried over without a path', async () => {
+    const user = userEvent.setup()
+    seedRecents([{ label: 'Emma Ruth Rundle' }, { label: 'Low', href: '/artists/low' }])
+    renderWithProviders(<CommandPalette />)
+
+    openPalette()
+    await user.click(
+      within(recentGroup()).getByRole('option', { name: 'Emma Ruth Rundle' })
+    )
+
+    expect(screen.getByPlaceholderText(PLACEHOLDER)).toHaveValue('Emma Ruth Rundle')
+    expect(mockPush).not.toHaveBeenCalled()
+  })
+
   it('replaces a name stored without a path once its result is picked', async () => {
     const user = userEvent.setup()
-    seedRecents(['Emma Ruth Rundle', 'Shows'])
+    seedLabelOnlyRecents(['Emma Ruth Rundle', 'Shows'])
     seedResult('artists', 'Emma Ruth Rundle', '/artists/emma-ruth-rundle')
     renderWithProviders(<CommandPalette />)
 
@@ -655,8 +680,10 @@ describe('CommandPalette: a recent opens what it names', () => {
     expect(mockPush).toHaveBeenCalledWith('/artists/emma-ruth-rundle')
     expect(storedRecents()).toEqual([
       { label: 'Emma Ruth Rundle', href: '/artists/emma-ruth-rundle' },
-      'Shows',
+      { label: 'Shows' },
     ])
+    // An older tab still reads this list, and reads only strings.
+    expect(storedLabelOnlyRecents()).toEqual(['Emma Ruth Rundle', 'Shows'])
   })
 
   it('keeps an artist and a venue of one name as two recents, each opening its own page', async () => {
@@ -703,10 +730,11 @@ describe('CommandPalette: a recent opens what it names', () => {
   describe('an entity that shares a page label', () => {
     // A band called Shows, beside the Shows page.
     const entity = { label: 'Shows', href: '/artists/shows' }
+    const page = { label: 'Shows' }
 
     it('opens the entity from its own recent and leaves the page recent alone', async () => {
       const user = userEvent.setup()
-      seedRecents(['Shows', entity])
+      seedRecents([page, entity])
       renderWithProviders(<CommandPalette />)
 
       openPalette()
@@ -717,12 +745,12 @@ describe('CommandPalette: a recent opens what it names', () => {
       await user.click(within(recentGroup()).getByRole('option', { name: 'Shows' }))
 
       expect(mockPush).toHaveBeenCalledWith('/artists/shows')
-      expect(storedRecents()).toEqual([entity, 'Shows'])
+      expect(storedRecents()).toEqual([entity, page])
     })
 
     it('opens the page from its recent and leaves the entity recent alone', async () => {
       const user = userEvent.setup()
-      seedRecents([entity, 'Shows'])
+      seedRecents([entity, page])
       renderWithProviders(<CommandPalette />)
 
       openPalette()
@@ -731,12 +759,12 @@ describe('CommandPalette: a recent opens what it names', () => {
       )
 
       expect(mockPush).toHaveBeenCalledWith('/shows')
-      expect(storedRecents()).toEqual(['Shows', entity])
+      expect(storedRecents()).toEqual([page, entity])
     })
 
     it('keeps the page recent when the entity is picked from results', async () => {
       const user = userEvent.setup()
-      seedRecents(['Shows'])
+      seedRecents([page])
       seedResult('artists', 'Shows', '/artists/shows')
       renderWithProviders(<CommandPalette />)
 
@@ -749,7 +777,7 @@ describe('CommandPalette: a recent opens what it names', () => {
       )
 
       expect(mockPush).toHaveBeenCalledWith('/artists/shows')
-      expect(storedRecents()).toEqual([entity, 'Shows'])
+      expect(storedRecents()).toEqual([entity, page])
     })
   })
 })
