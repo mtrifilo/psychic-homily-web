@@ -177,9 +177,36 @@ describe('CommandPalette', () => {
     expect(screen.getByRole('option', { name: 'Library/library' })).toBeInTheDocument()
   })
 
-  // Recents are stored as labels, so one saved before the rename must still
-  // read as the route's current label, appear once beside a newer recent of
-  // the same route, and navigate.
+  it.each([
+    ['My Profile', 'Profile/users/me', '/users/me', 'Profile'],
+    [
+      'Notification Filters',
+      'Custom alerts/settings/notification-filters',
+      '/settings/notification-filters',
+      'Custom alerts',
+    ],
+  ])('opens the page a recent saved as %j now names', async (former, row, href, label) => {
+    mockAuthContext.user = { id: '1', email: 'test@test.com' }
+    mockAuthContext.isAuthenticated = true
+    localStorage.setItem('command-palette-recent', JSON.stringify([former]))
+    const user = userEvent.setup()
+    renderWithProviders(<CommandPalette />)
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true })
+      )
+    })
+
+    const recentGroup = screen.getByRole('group', { name: 'Recent' })
+    await user.click(within(recentGroup).getByRole('option', { name: row }))
+
+    expect(mockPush).toHaveBeenCalledWith(href)
+    expect(JSON.parse(localStorage.getItem('command-palette-recent-v2')!)).toEqual([{ label }])
+  })
+
+  // A page's recent is stored as its label, so one saved before the rename
+  // must still read as the route's current label, appear once beside a newer
+  // recent of the same route, and navigate.
   it('resolves a recent saved under a former label to the renamed route', async () => {
     mockAuthContext.user = { id: '1', email: 'test@test.com' }
     mockAuthContext.isAuthenticated = true
@@ -199,7 +226,9 @@ describe('CommandPalette', () => {
     expect(mockPush).toHaveBeenCalledWith('/library')
     // Selecting it retires the former label from storage, so it stops
     // holding one of the recents slots.
-    expect(JSON.parse(localStorage.getItem('command-palette-recent')!)).toEqual(['Library'])
+    expect(JSON.parse(localStorage.getItem('command-palette-recent-v2')!)).toEqual([
+      { label: 'Library' },
+    ])
   })
 
   it('should not have a standalone "Collection" entry (merged into Library)', async () => {
@@ -523,6 +552,355 @@ describe('CommandPalette', () => {
     expect(document.querySelector('.animate-spin')).toBeInTheDocument()
     // Clear button is suppressed while searching; spinner replaces it.
     expect(screen.queryByRole('button', { name: 'Clear search' })).not.toBeInTheDocument()
+  })
+})
+
+describe('CommandPalette: a recent opens what it names', () => {
+  const PLACEHOLDER = 'Search entities or go to page...'
+
+  type EntityGroup = Exclude<keyof MockedEntitySearchData, 'shows'>
+
+  const openPalette = () =>
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true })
+      )
+    })
+
+  const seedResult = (group: EntityGroup, name: string, href: string) => {
+    mockEntitySearchResult = {
+      data: {
+        ...emptyEntityData,
+        [group]: [
+          {
+            id: 7,
+            slug: href.split('/').pop(),
+            name,
+            subtitle: null,
+            entityType: group.slice(0, -1),
+            href,
+          },
+        ],
+      },
+      isSearching: false,
+      totalResults: 1,
+      isFetching: false,
+      searchError: false,
+    }
+  }
+
+  const seedRecents = (recents: unknown[]) =>
+    localStorage.setItem('command-palette-recent-v2', JSON.stringify(recents))
+
+  // Recents as every earlier version of the app stored them: names only.
+  const seedLabelOnlyRecents = (labels: string[]) =>
+    localStorage.setItem('command-palette-recent', JSON.stringify(labels))
+
+  const storedRecents = (): unknown =>
+    JSON.parse(localStorage.getItem('command-palette-recent-v2') ?? 'null')
+
+  const storedLabelOnlyRecents = (): unknown =>
+    JSON.parse(localStorage.getItem('command-palette-recent') ?? 'null')
+
+  const recentGroup = () => screen.getByRole('group', { name: 'Recent' })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.clear()
+    mockAuthContext.user = null
+    mockAuthContext.isAuthenticated = false
+    mockPathname = '/'
+    mockEntitySearchResult = {
+      data: emptyEntityData,
+      isSearching: false,
+      totalResults: 0,
+      isFetching: false,
+      searchError: false,
+    }
+  })
+
+  it.each<[EntityGroup, string, string]>([
+    ['artists', 'Sunn O)))', '/artists/sunn-o'],
+    ['venues', 'The Rebel Lounge', '/venues/the-rebel-lounge-phoenix-az'],
+    ['releases', 'Monoliths & Dimensions', '/releases/monoliths-dimensions'],
+    ['labels', 'Southern Lord', '/labels/southern-lord'],
+    ['festivals', 'Roadburn 2027', '/festivals/roadburn-2027'],
+    ['tags', 'drone', '/tags/drone'],
+  ])(
+    'reopens a result picked from %s when its recent is clicked',
+    async (group, name, href) => {
+      const user = userEvent.setup()
+      seedResult(group, name, href)
+      renderWithProviders(<CommandPalette />)
+
+      openPalette()
+      await user.type(screen.getByPlaceholderText(PLACEHOLDER), name.slice(0, 3))
+      await user.click(screen.getByText(name))
+
+      expect(mockPush).toHaveBeenCalledTimes(1)
+      expect(storedRecents()).toEqual([{ label: name, href }])
+
+      openPalette()
+      const recent = within(recentGroup()).getByRole('option', { name })
+      // The row is the name and nothing else: no path beside it.
+      expect(recent.textContent).toBe(name)
+      await user.click(recent)
+
+      expect(mockPush).toHaveBeenCalledTimes(2)
+      expect(mockPush).toHaveBeenLastCalledWith(href)
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    }
+  )
+
+  it('searches for an entity saved before paths were stored', async () => {
+    const user = userEvent.setup()
+    const name = 'Emma Ruth Rundle'
+    seedLabelOnlyRecents([name])
+    renderWithProviders(<CommandPalette />)
+
+    openPalette()
+    await user.click(within(recentGroup()).getByRole('option', { name }))
+
+    const input = screen.getByPlaceholderText(PLACEHOLDER)
+    expect(input).toHaveValue(name)
+    expect(input).toHaveFocus()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(mockPush).not.toHaveBeenCalled()
+    // Nothing was picked, so nothing is saved.
+    expect(storedRecents()).toBeNull()
+    expect(storedLabelOnlyRecents()).toEqual([name])
+  })
+
+  it('searches for a name carried over without a path', async () => {
+    const user = userEvent.setup()
+    seedRecents([{ label: 'Emma Ruth Rundle' }, { label: 'Low', href: '/artists/low' }])
+    renderWithProviders(<CommandPalette />)
+
+    openPalette()
+    await user.click(
+      within(recentGroup()).getByRole('option', { name: 'Emma Ruth Rundle' })
+    )
+
+    expect(screen.getByPlaceholderText(PLACEHOLDER)).toHaveValue('Emma Ruth Rundle')
+    expect(mockPush).not.toHaveBeenCalled()
+  })
+
+  it('replaces a name stored without a path once its result is picked', async () => {
+    const user = userEvent.setup()
+    seedLabelOnlyRecents(['Emma Ruth Rundle', 'Shows'])
+    seedResult('artists', 'Emma Ruth Rundle', '/artists/emma-ruth-rundle')
+    renderWithProviders(<CommandPalette />)
+
+    openPalette()
+    await user.click(
+      within(recentGroup()).getByRole('option', { name: 'Emma Ruth Rundle' })
+    )
+    await user.click(
+      within(screen.getByRole('group', { name: 'Artists' })).getByRole('option', {
+        name: 'Emma Ruth Rundle',
+      })
+    )
+
+    expect(mockPush).toHaveBeenCalledWith('/artists/emma-ruth-rundle')
+    expect(storedRecents()).toEqual([
+      { label: 'Emma Ruth Rundle', href: '/artists/emma-ruth-rundle' },
+      { label: 'Shows' },
+    ])
+    // An older tab still reads this list, and reads only strings.
+    expect(storedLabelOnlyRecents()).toEqual(['Emma Ruth Rundle', 'Shows'])
+  })
+
+  // An Explore entry's label ("this artist") names the page it is offered on,
+  // so it cannot say where a recent would lead.
+  describe('an Explore entry is not a recent', () => {
+    const EXPLORE_ARTIST = 'Explore graph for this artist'
+
+    it('opens a picked Explore entry and saves nothing', async () => {
+      const user = userEvent.setup()
+      mockPathname = '/artists/sunn-o'
+      seedRecents([{ label: 'Shows' }])
+      renderWithProviders(<CommandPalette />)
+
+      openPalette()
+      await user.click(
+        within(screen.getByRole('group', { name: 'Explore' })).getByRole('option')
+      )
+
+      expect(mockPush).toHaveBeenCalledWith('/artists/sunn-o#graph')
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(storedRecents()).toEqual([{ label: 'Shows' }])
+      expect(storedLabelOnlyRecents()).toBeNull()
+    })
+
+    it.each<[string, () => void]>([
+      ['a name', () => seedLabelOnlyRecents([EXPLORE_ARTIST, 'Shows'])],
+      [
+        'a label under the current key',
+        () => seedRecents([{ label: 'Explore graph for this station' }, { label: 'Shows' }]),
+      ],
+    ])('leaves out one saved earlier as %s', (_shape, seed) => {
+      seed()
+      renderWithProviders(<CommandPalette />)
+
+      openPalette()
+
+      const names = within(recentGroup())
+        .getAllByRole('option')
+        .map(option => option.textContent)
+      expect(names.filter(name => name?.startsWith('Explore'))).toEqual([])
+      expect(names).toContain('Shows/shows')
+    })
+
+    it('shows no Recent group when Explore entries are all that was saved', () => {
+      seedLabelOnlyRecents([EXPLORE_ARTIST, 'Explore graph for this venue'])
+      renderWithProviders(<CommandPalette />)
+
+      openPalette()
+
+      expect(screen.queryByRole('group', { name: 'Recent' })).not.toBeInTheDocument()
+    })
+
+    it('drops one saved earlier when an entity is picked', async () => {
+      const user = userEvent.setup()
+      seedRecents([{ label: EXPLORE_ARTIST }, { label: 'Shows' }])
+      seedResult('artists', 'Low', '/artists/low')
+      renderWithProviders(<CommandPalette />)
+
+      openPalette()
+      await user.type(screen.getByPlaceholderText(PLACEHOLDER), 'Low')
+      await user.click(
+        within(screen.getByRole('group', { name: 'Artists' })).getByRole('option', {
+          name: 'Low',
+        })
+      )
+
+      expect(storedRecents()).toEqual([
+        { label: 'Low', href: '/artists/low' },
+        { label: 'Shows' },
+      ])
+    })
+
+    it('drops one saved earlier when a page is picked', async () => {
+      const user = userEvent.setup()
+      seedRecents([{ label: EXPLORE_ARTIST }, { label: 'Low', href: '/artists/low' }])
+      renderWithProviders(<CommandPalette />)
+
+      openPalette()
+      await user.type(screen.getByPlaceholderText(PLACEHOLDER), 'venues')
+      await user.click(screen.getByRole('option', { name: 'Venues/venues' }))
+
+      expect(mockPush).toHaveBeenCalledWith('/venues')
+      expect(storedRecents()).toEqual([
+        { label: 'Venues' },
+        { label: 'Low', href: '/artists/low' },
+      ])
+    })
+
+    it('keeps an entity whose name is an Explore label', () => {
+      seedRecents([{ label: EXPLORE_ARTIST, href: '/releases/explore-graph-for-this-artist' }])
+      renderWithProviders(<CommandPalette />)
+
+      openPalette()
+
+      expect(
+        within(recentGroup()).getByRole('option', { name: EXPLORE_ARTIST })
+      ).toBeInTheDocument()
+    })
+  })
+
+  it('keeps an artist and a venue of one name as two recents, each opening its own page', async () => {
+    const user = userEvent.setup()
+    seedRecents([
+      { label: 'Low', href: '/artists/low' },
+      { label: 'Low', href: '/venues/low' },
+    ])
+    renderWithProviders(<CommandPalette />)
+
+    openPalette()
+    let rows = within(recentGroup()).getAllByRole('option', { name: 'Low' })
+    expect(rows).toHaveLength(2)
+    await user.click(rows[1])
+    expect(mockPush).toHaveBeenLastCalledWith('/venues/low')
+
+    // The one just opened moved to the front; the other is still there.
+    openPalette()
+    rows = within(recentGroup()).getAllByRole('option', { name: 'Low' })
+    expect(rows).toHaveLength(2)
+    await user.click(rows[1])
+    expect(mockPush).toHaveBeenLastCalledWith('/artists/low')
+  })
+
+  it('never shows or opens a stored entry whose path leaves the site', async () => {
+    const user = userEvent.setup()
+    seedRecents([
+      { label: 'Elsewhere', href: '//evil.example/artists/x' },
+      { label: 'Good', href: '/artists/good' },
+    ])
+    renderWithProviders(<CommandPalette />)
+
+    openPalette()
+    expect(screen.queryByText('Elsewhere')).not.toBeInTheDocument()
+    const rows = within(recentGroup()).getAllByRole('option')
+    // The entity recent, then the clear action.
+    expect(rows).toHaveLength(2)
+    await user.click(rows[0])
+
+    expect(mockPush).toHaveBeenCalledTimes(1)
+    expect(mockPush).toHaveBeenCalledWith('/artists/good')
+  })
+
+  describe('an entity that shares a page label', () => {
+    // A band called Shows, beside the Shows page.
+    const entity = { label: 'Shows', href: '/artists/shows' }
+    const page = { label: 'Shows' }
+
+    it('opens the entity from its own recent and leaves the page recent alone', async () => {
+      const user = userEvent.setup()
+      seedRecents([page, entity])
+      renderWithProviders(<CommandPalette />)
+
+      openPalette()
+      // The page row reads "Shows/shows"; the entity row is the bare name.
+      expect(
+        within(recentGroup()).getByRole('option', { name: 'Shows/shows' })
+      ).toBeInTheDocument()
+      await user.click(within(recentGroup()).getByRole('option', { name: 'Shows' }))
+
+      expect(mockPush).toHaveBeenCalledWith('/artists/shows')
+      expect(storedRecents()).toEqual([entity, page])
+    })
+
+    it('opens the page from its recent and leaves the entity recent alone', async () => {
+      const user = userEvent.setup()
+      seedRecents([entity, page])
+      renderWithProviders(<CommandPalette />)
+
+      openPalette()
+      await user.click(
+        within(recentGroup()).getByRole('option', { name: 'Shows/shows' })
+      )
+
+      expect(mockPush).toHaveBeenCalledWith('/shows')
+      expect(storedRecents()).toEqual([page, entity])
+    })
+
+    it('keeps the page recent when the entity is picked from results', async () => {
+      const user = userEvent.setup()
+      seedRecents([page])
+      seedResult('artists', 'Shows', '/artists/shows')
+      renderWithProviders(<CommandPalette />)
+
+      openPalette()
+      await user.type(screen.getByPlaceholderText(PLACEHOLDER), 'sho')
+      await user.click(
+        within(screen.getByRole('group', { name: 'Artists' })).getByRole('option', {
+          name: 'Shows',
+        })
+      )
+
+      expect(mockPush).toHaveBeenCalledWith('/artists/shows')
+      expect(storedRecents()).toEqual([entity, page])
+    })
   })
 })
 

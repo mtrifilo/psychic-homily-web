@@ -48,6 +48,13 @@
 # one: delete it to regenerate (the snapshot docs are reused). The last line
 # on stdout is the path written.
 #
+# Exit status: 0 when the read was written; 3 when this window's read already
+# exists (nothing written; the last line on stdout is its path), which a
+# scheduled run treats as done, not failed; 4 when the read was written but a
+# snapshot doc of this window was refused (the read says which and why; the
+# last line on stdout is its path; a refused doc of the previous window only
+# warns); 1 on any other failure.
+#
 # Requires: bash, curl, git, python3; plus whatever the snapshot scripts need
 # when a snapshot doc is not already in --out (the gcloud Application Default
 # Credential, and VERCEL_API_KEY in the environment).
@@ -61,6 +68,10 @@ set -euo pipefail
 RATIO_MARK="1.5"
 
 STATUS_FEED_URL="https://status.search.google.com/incidents.json"
+
+# Exit statuses a caller can act on without reading messages; see the header.
+EXIT_READ_EXISTS=3
+EXIT_DOC_REFUSED=4
 
 SINCE=""
 UNTIL=""
@@ -87,6 +98,13 @@ Without --since and --until the window is the four most recent complete
 Monday-to-Sunday weeks whose Sunday is at least three days before today (UTC).
 Writes growth-read-<since>_<until>.md and refuses to overwrite it.
 USAGE
+}
+
+# read_exists <message>: stop because this window's read is already there.
+read_exists() {
+  printf 'growth-read: %s\n' "$1" >&2
+  printf '%s\n' "$OUT_DIR/$DOC_NAME"
+  exit "$EXIT_READ_EXISTS"
 }
 
 usage_and_exit() {
@@ -193,7 +211,7 @@ fi
 # Early so a mistaken re-run costs no API calls; the publication step's
 # `mv -n` is what closes the overwrite race.
 [ -e "$OUT_DIR/$DOC_NAME" ] \
-  && die "$OUT_DIR/$DOC_NAME already exists; read it, or delete it to regenerate"
+  && read_exists "$OUT_DIR/$DOC_NAME already exists; read it, or delete it to regenerate"
 
 mkdir -p "$OUT_DIR" || die "could not create output directory: $OUT_DIR"
 
@@ -237,7 +255,7 @@ if ! GIT_TERMINAL_PROMPT=0 git -C "$REPO_ROOT" ls-remote --tags origin 'refs/tag
   TAGS_STATE="git ls-remote origin failed ($(head -n 1 "$WORK_DIR/tags-error"))"
 fi
 
-python3 - "$OUT_DIR" "$SINCE" "$UNTIL" "$PREV_SINCE" "$PREV_UNTIL" \
+REFUSED_MARK="$WORK_DIR/refused" python3 - "$OUT_DIR" "$SINCE" "$UNTIL" "$PREV_SINCE" "$PREV_UNTIL" \
   "$STANDARD_SINCE" "$STANDARD_UNTIL" "$TODAY" "$RATIO_MARK" \
   "$STATUS_FEED_URL" "$WORK_DIR/incidents.json" "$FEED_STATE" "$WORK_DIR/tags" "$TAGS_STATE" \
   >"$WORK_DIR/$DOC_NAME" <<'PY' || die "could not render the growth read"
@@ -391,6 +409,10 @@ def load(reader, name, start, end):
         return {"state": "ok", "name": name, "data": reader(path, start, end)}
     except Refused as exc:
         print(f"growth-read: WARNING: {name} was not read: {exc}", file=sys.stderr)
+        # Only this window's docs: a refused doc of the previous window
+        # costs the comparison, not this window's figures.
+        if (start, end) == (since, until):
+            open(os.environ["REFUSED_MARK"], "a").close()
         return {"state": "refused", "name": name, "reason": str(exc)}
 
 
@@ -659,13 +681,57 @@ def parse_time(value):
 
 def clean(text):
     """Third-party text as one line of a code span: no control or invisible characters."""
-    return re.sub(r"[\x00-\x1f\x7f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]", " ", text)
+    return re.sub(r"[\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f"
+                  r"\ud800-\udfff\ufeff\ufff9-\ufffb\U000e0000-\U000e007f]", " ", text)
 
 
 def cell_code(text):
     # Inside a table a pipe ends the cell even within a code span, unless
-    # escaped; GFM removes the escape when it renders the span.
-    return code(clean(text)).replace("|", "\\|")
+    # escaped; GFM removes the escape when it renders the span. A backslash
+    # already before the pipe would pair with the escape's backslash in some
+    # renderers and leave the pipe live, so a space parts them.
+    return re.sub(r"\\(?=\|)", r"\\ ", code(clean(text))).replace("|", "\\|")
+
+
+# Every feed string in the updates table is cut, so the doc's size stays in
+# step with the feed's even though an entry's name repeats on each of its rows.
+# An update's text is the point of the table, so its cut sits above every text
+# the feed has carried (547 characters at the longest when this was set); the
+# name and the status are labels and get the shorter cut.
+UPDATE_TEXT_LIMIT = 600
+UPDATE_LABEL_LIMIT = 200
+
+
+def cut_cell(text, limit=UPDATE_LABEL_LIMIT):
+    if len(text) <= limit:
+        return cell_code(text)
+    return (cell_code(text[:limit])
+            + f" (cut; {len(text)} characters in all; the full text is on the Search Status Dashboard)")
+
+
+def stamp(moment):
+    return f"{moment:%Y-%m-%d %H:%M}"
+
+
+def status_cell(status):
+    # Status is not part of the shape the section requires, so a status of an
+    # unknown type is reported as such rather than as one Google did not give.
+    if status is None or status == "":
+        return "none given"
+    return cut_cell(status) if isinstance(status, str) else "status of an unknown type"
+
+
+def update_history(item):
+    """An entry's updates, oldest first, as (when, status as given, text)."""
+    updates = item.get("updates", [])
+    if not isinstance(updates, list) or not all(
+            isinstance(u, dict) and isinstance(u.get("when"), str) and isinstance(u.get("text"), str)
+            for u in updates):
+        raise ValueError("an entry's updates are not a list of objects with string when and text")
+    # The feed lists updates newest first; reversing before the stable sort
+    # keeps two updates with the same time oldest first too.
+    history = ((parse_time(u["when"]), u.get("status"), u["text"]) for u in reversed(updates))
+    return sorted(history, key=lambda u: u[0])
 
 
 incidents = None
@@ -682,7 +748,8 @@ if feed_state == "ok":
                 raise ValueError("an entry lacks external_desc, begin or end")
             begin = parse_time(item["begin"])
             end = parse_time(item["end"]) if item.get("end") else None
-            incidents.append((begin, end, item["external_desc"]))
+            incidents.append({"begin": begin, "end": end, "name": item["external_desc"],
+                              "history": update_history(item)})
     # Anything the feed's content can raise (bad JSON, bad dates, dates out of
     # range, deep nesting) makes it unreadable, never a failed run.
     except Exception as exc:
@@ -694,16 +761,32 @@ if incidents is None:
 else:
     start = datetime.datetime.fromisoformat(since + "T00:00:00+00:00")
     stop = datetime.datetime.fromisoformat(until + "T00:00:00+00:00") + datetime.timedelta(days=1)
-    overlapping = sorted((i for i in incidents if i[0] < stop and (i[1] is None or i[1] >= start)), key=lambda i: i[0])
+    overlapping = sorted((i for i in incidents if i["begin"] < stop and (i["end"] is None or i["end"] >= start)),
+                         key=lambda i: i["begin"])
     emit(f"From `{feed_url}`, read {today}; times are UTC.")
     emit("")
     if not overlapping:
         emit(f"The feed was read and none of its {len(incidents)} incidents overlaps this window.")
     else:
-        emit("| Incident | Begin | End |")
+        emit("An entry's first update can be a preannouncement, and Google can post an update days after the date it "
+             "reports, so an entry's stated start need not be its release: once Google has posted them, the release and completion "
+             "dates are in its updates, quoted from the feed and listed oldest first in the second table, as a date an "
+             "update's text names or, where a release update's text names none, as that update's posting time; an entry "
+             "whose updates hold only a preannouncement has posted no release yet.")
+        emit("")
+        emit("| Incident | Stated start | Stated end |")
         emit("| --- | --- | --- |")
-        for begin, end, name in overlapping:
-            emit(f"| {cell_code(name)} | {begin:%Y-%m-%d %H:%M} | {end.strftime('%Y-%m-%d %H:%M') if end else 'not ended'} |")
+        for i in overlapping:
+            emit(f"| {cell_code(i['name'])} | {stamp(i['begin'])} | {stamp(i['end']) if i['end'] else 'no end recorded'} |")
+        emit("")
+        emit("| Incident | Update posted | Status | Text |")
+        emit("| --- | --- | --- | --- |")
+        for i in overlapping:
+            name = cut_cell(i["name"])
+            if not i["history"]:
+                emit(f"| {name} |  |  | no updates are listed |")
+            for when, status, text in i["history"]:
+                emit(f"| {name} | {stamp(when)} | {status_cell(status)} | {cut_cell(text, UPDATE_TEXT_LIMIT)} |")
 emit("")
 
 # --- Production promotes -----------------------------------------------------
@@ -761,7 +844,9 @@ PY
 # `mv -n` never overwrites, so a read that appeared mid-run stays as it was and
 # the staged copy left behind is detected.
 mv -n "$WORK_DIR/$DOC_NAME" "$OUT_DIR/$DOC_NAME" || die "could not write the read to $OUT_DIR"
-[ -e "$WORK_DIR/$DOC_NAME" ] && die "$OUT_DIR/$DOC_NAME appeared during the run; refusing to overwrite it"
+[ -e "$WORK_DIR/$DOC_NAME" ] && read_exists "$OUT_DIR/$DOC_NAME appeared during the run; refusing to overwrite it"
 
 echo "growth-read: wrote ${OUT_DIR}/${DOC_NAME}" >&2
 echo "${OUT_DIR}/${DOC_NAME}"
+[ -e "$WORK_DIR/refused" ] && exit "$EXIT_DOC_REFUSED"
+exit 0

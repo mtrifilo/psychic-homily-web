@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { useRouter, usePathname } from 'next/navigation'
 import { Command as CommandPrimitive } from 'cmdk'
 import {
@@ -19,7 +19,11 @@ import { Search, Clock, X, Loader2 } from 'lucide-react'
 import { adminNavGroups, adminTabHref } from '@/components/layout/adminNav'
 import type { AdminTab } from '@/components/layout/adminNav'
 import { useAuthContext } from '@/lib/context/AuthContext'
-import { useCommandPalette } from '@/lib/hooks/common/useCommandPalette'
+import {
+  useCommandPalette,
+  recentSearchKey,
+} from '@/lib/hooks/common/useCommandPalette'
+import type { RecentSearch } from '@/lib/hooks/common/useCommandPalette'
 import {
   useEntitySearch,
   ENTITY_SEARCH_UNAVAILABLE_MESSAGE,
@@ -36,8 +40,8 @@ interface RouteItem {
   requireAuth?: boolean
   requireAdmin?: boolean
   /**
-   * Labels this route was saved under before a rename. Recents are stored as
-   * labels, so a recent under a former label still resolves to the route.
+   * Labels this route was saved under before a rename. A page's recent is
+   * stored as its label, so one under a former label still resolves here.
    */
   formerLabels?: string[]
 }
@@ -168,6 +172,7 @@ const routes: RouteItem[] = [
   {
     label: 'Custom alerts',
     href: '/settings/notification-filters',
+    formerLabels: ['Notification Filters'],
     // Keeps the retired vocabulary as keywords: someone who learned the old
     // name still needs to find the page by typing it.
     keywords: ['custom alerts', 'notification filters', 'notify', 'filters', 'alerts', 'subscribe', 'show alerts'],
@@ -191,6 +196,7 @@ const routes: RouteItem[] = [
     // every authed user without needing the username here (PSY-1045).
     label: 'Profile',
     href: '/users/me',
+    formerLabels: ['My Profile'],
     keywords: ['my profile', 'profile', 'public profile', 'identity', 'me'],
     requireAuth: true,
   },
@@ -255,13 +261,51 @@ function routeForRecent(label: string): RouteItem | undefined {
 }
 
 /**
- * Recents as the palette shows them: a route's recent under a former label
- * reads as its current label, and a route recent under both appears once, in
- * its most recent position. Labels that name no route (entity names) pass
- * through unchanged.
+ * The page a recent names. Only a recent without a path can name one: an
+ * entity that shares a page's label (a band called Shows) is not that page.
  */
-function withCurrentRouteLabels(recents: string[]): string[] {
-  return [...new Set(recents.map(label => routeForRecent(label)?.label ?? label))]
+function pageOfRecent(recent: RecentSearch): RouteItem | undefined {
+  return recent.href === undefined ? routeForRecent(recent.label) : undefined
+}
+
+/**
+ * Labels of the Explore group's entries. Each names the page it is offered
+ * on ("this artist"), not a destination, so it means nothing as a recent:
+ * picking one saves nothing, and one saved by an earlier version of the
+ * palette is neither shown nor kept.
+ */
+const EXPLORE_GRAPH_LABELS = {
+  artist: 'Explore graph for this artist',
+  collection: 'Explore graph for this collection',
+  scene: 'Explore graph for this scene',
+  venue: 'Explore graph for this venue',
+  station: 'Explore graph for this station',
+} as const
+
+const exploreGraphLabels: ReadonlySet<string> = new Set(
+  Object.values(EXPLORE_GRAPH_LABELS)
+)
+
+function isExploreEntryRecent(recent: RecentSearch): boolean {
+  return recent.href === undefined && exploreGraphLabels.has(recent.label)
+}
+
+/**
+ * Recents as the palette shows them: a page's recent under a former label
+ * reads as its current label, and a page recent under both appears once, in
+ * its most recent position. An Explore entry saved as a recent is left out.
+ * Every other recent passes through unchanged.
+ */
+function recentsAsShown(recents: RecentSearch[]): RecentSearch[] {
+  const shown = new Map<string, RecentSearch>()
+  for (const recent of recents) {
+    if (isExploreEntryRecent(recent)) continue
+    const page = pageOfRecent(recent)
+    const current = page ? { label: page.label } : recent
+    const key = recentSearchKey(current)
+    if (!shown.has(key)) shown.set(key, current)
+  }
+  return [...shown.values()]
 }
 
 /** Map entity type to display label for grouping */
@@ -295,8 +339,9 @@ export function CommandPalette() {
     clearRecentSearches,
   } = useCommandPalette()
 
-  const [recentSearches, setRecentSearches] = useState<string[]>([])
+  const [recentSearches, setRecentSearches] = useState<RecentSearch[]>([])
   const [search, setSearch] = useState('')
+  const inputRef = useRef<HTMLInputElement>(null)
 
   // Entity search — only active when palette is open and query is 2+ chars.
   // PSY-372: `totalResults` from the hook now includes shows (which the
@@ -319,7 +364,7 @@ export function CommandPalette() {
   if (open !== prevOpen) {
     setPrevOpen(open)
     if (open) {
-      setRecentSearches(withCurrentRouteLabels(getRecentSearches()))
+      setRecentSearches(recentsAsShown(getRecentSearches()))
       setSearch('')
     }
   }
@@ -342,7 +387,7 @@ export function CommandPalette() {
     const artistMatch = pathname.match(/^\/artists\/([^/]+)/)
     if (artistMatch && artistMatch[1] !== '') {
       items.push({
-        label: 'Explore graph for this artist',
+        label: EXPLORE_GRAPH_LABELS.artist,
         href: `/artists/${artistMatch[1]}${GRAPH_HASH}`,
         keywords: ['graph', 'explore', 'network', 'visualize', 'related', 'similar'],
       })
@@ -350,7 +395,7 @@ export function CommandPalette() {
     const collectionMatch = pathname.match(/^\/collections\/([^/]+)/)
     if (collectionMatch && collectionMatch[1] !== '') {
       items.push({
-        label: 'Explore graph for this collection',
+        label: EXPLORE_GRAPH_LABELS.collection,
         href: `/collections/${collectionMatch[1]}${GRAPH_HASH}`,
         keywords: ['graph', 'explore', 'network', 'visualize'],
       })
@@ -358,7 +403,7 @@ export function CommandPalette() {
     const sceneMatch = pathname.match(/^\/scenes\/([^/]+)/)
     if (sceneMatch && sceneMatch[1] !== '') {
       items.push({
-        label: 'Explore graph for this scene',
+        label: EXPLORE_GRAPH_LABELS.scene,
         href: `/scenes/${sceneMatch[1]}${GRAPH_HASH}`,
         keywords: ['graph', 'explore', 'network', 'visualize'],
       })
@@ -366,7 +411,7 @@ export function CommandPalette() {
     const venueMatch = pathname.match(/^\/venues\/([^/]+)/)
     if (venueMatch && venueMatch[1] !== '') {
       items.push({
-        label: 'Explore graph for this venue',
+        label: EXPLORE_GRAPH_LABELS.venue,
         href: `/venues/${venueMatch[1]}${GRAPH_HASH}`,
         keywords: ['graph', 'explore', 'network', 'visualize', 'co-bill'],
       })
@@ -381,7 +426,7 @@ export function CommandPalette() {
       !['playlists', 'new-releases'].includes(stationMatch[2])
     ) {
       items.push({
-        label: 'Explore graph for this station',
+        label: EXPLORE_GRAPH_LABELS.station,
         href: `${stationMatch[1]}${GRAPH_HASH}`,
         keywords: ['graph', 'explore', 'network', 'visualize', 'airplay', 'radio'],
       })
@@ -394,32 +439,74 @@ export function CommandPalette() {
     return adminRoutes
   }, [user?.is_admin])
 
-  const handleSelect = useCallback(
+  // Every save also drops the Explore entries an earlier version stored, so
+  // none takes a place among the recents.
+  const saveRecent = useCallback(
+    (recent: RecentSearch, isSameEntry: (stored: RecentSearch) => boolean) =>
+      addRecentSearch(
+        recent,
+        stored => isExploreEntryRecent(stored) || isSameEntry(stored)
+      ),
+    [addRecentSearch]
+  )
+
+  const openPage = useCallback(
     (href: string, label: string) => {
-      addRecentSearch(label, stored => routeForRecent(stored)?.href === href)
+      saveRecent({ label }, stored => pageOfRecent(stored)?.href === href)
       setOpen(false)
       router.push(href)
     },
-    [router, setOpen, addRecentSearch]
+    [router, setOpen, saveRecent]
+  )
+
+  const openContextualRoute = useCallback(
+    (href: string) => {
+      setOpen(false)
+      router.push(href)
+    },
+    [router, setOpen]
+  )
+
+  const openEntity = useCallback(
+    (name: string, href: string) => {
+      const label = name.trim()
+      // A recent of the same name with no path, naming no page, is this
+      // entity as it was saved before paths were stored.
+      saveRecent(
+        { label, href },
+        stored =>
+          stored.href === undefined &&
+          stored.label === label &&
+          !pageOfRecent(stored)
+      )
+      setOpen(false)
+      router.push(href)
+    },
+    [router, setOpen, saveRecent]
   )
 
   const handleEntitySelect = useCallback(
-    (result: EntitySearchResult) => {
-      addRecentSearch(result.name)
-      setOpen(false)
-      router.push(result.href)
-    },
-    [router, setOpen, addRecentSearch]
+    (result: EntitySearchResult) => openEntity(result.name, result.href),
+    [openEntity]
   )
 
   const handleRecentSelect = useCallback(
-    (label: string) => {
-      const route = routeForRecent(label)
-      if (route) {
-        handleSelect(route.href, route.label)
+    (recent: RecentSearch) => {
+      if (recent.href !== undefined) {
+        openEntity(recent.label, recent.href)
+        return
       }
+      const page = pageOfRecent(recent)
+      if (page) {
+        openPage(page.href, page.label)
+        return
+      }
+      // A name with no path and no page is an entity saved before paths were
+      // stored: the name is all there is to go on, so search for it.
+      setSearch(recent.label)
+      inputRef.current?.focus()
     },
-    [handleSelect]
+    [openEntity, openPage]
   )
 
   const handleClearRecent = useCallback(() => {
@@ -457,6 +544,7 @@ export function CommandPalette() {
       <div className="flex items-center border-b border-border/50 px-3">
         <Search className="mr-2 h-4 w-4 shrink-0 opacity-50" />
         <CommandPrimitive.Input
+          ref={inputRef}
           placeholder="Search entities or go to page..."
           className="flex h-11 w-full bg-transparent py-3 text-[15px] outline-none placeholder:text-muted-foreground"
           value={search}
@@ -497,21 +585,22 @@ export function CommandPalette() {
 
         {showRecent && (
           <CommandGroup className={groupClassName} heading="Recent">
-            {recentSearches.map(label => {
-              const route = routeForRecent(label)
+            {recentSearches.map(recent => {
+              const page = pageOfRecent(recent)
+              const key = recentSearchKey(recent)
               return (
                 <CommandItem
-                  key={`recent-${label}`}
-                  value={`recent-${label}`}
-                  onSelect={() => handleRecentSelect(label)}
+                  key={key}
+                  value={`recent-${key}`}
+                  onSelect={() => handleRecentSelect(recent)}
                   className="gap-3 rounded-sm px-2 py-2.5 text-[15px]"
-                  keywords={[label]}
+                  keywords={[recent.label]}
                 >
                   <Clock className="h-4 w-4 text-muted-foreground" />
-                  <span>{label}</span>
-                  {route && (
+                  <span>{recent.label}</span>
+                  {page && (
                     <span className="ml-auto font-data text-xs text-muted-foreground">
-                      {route.href}
+                      {page.href}
                     </span>
                   )}
                 </CommandItem>
@@ -573,7 +662,7 @@ export function CommandPalette() {
               <CommandItem
                 key={route.href}
                 value={route.label}
-                onSelect={() => handleSelect(route.href, route.label)}
+                onSelect={() => openContextualRoute(route.href)}
                 keywords={route.keywords}
                 className="gap-3 rounded-sm px-2 py-2.5 text-[15px]"
               >
@@ -591,7 +680,7 @@ export function CommandPalette() {
             <CommandItem
               key={route.href}
               value={route.label}
-              onSelect={() => handleSelect(route.href, route.label)}
+              onSelect={() => openPage(route.href, route.label)}
               keywords={route.keywords}
               className="gap-3 rounded-sm px-2 py-2.5 text-[15px]"
             >
@@ -609,7 +698,7 @@ export function CommandPalette() {
               <CommandItem
                 key={route.href}
                 value={route.label}
-                onSelect={() => handleSelect(route.href, route.label)}
+                onSelect={() => openPage(route.href, route.label)}
                 keywords={route.keywords}
                 className="gap-3 rounded-sm px-2 py-2.5 text-[15px]"
               >

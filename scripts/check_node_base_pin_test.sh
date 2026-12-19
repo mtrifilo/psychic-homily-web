@@ -5,7 +5,7 @@
 # into a throwaway tree, mutates it into the shapes the gate has to get right,
 # and asserts both the exit code and the actionable part of the message.
 #
-# Runs in CI (Backend Tests) and locally:
+# Runs in CI (Migration Lint and Backend Tests) and locally:
 #   bash scripts/check_node_base_pin_test.sh
 #
 # This gate carries more weight than a normal lint step: CI's own Node version

@@ -53,6 +53,8 @@ For each `[x]` item in the draft PR body's `## Test plan` section, check the ses
 
 For each `[x]` without sufficient evidence: flag with the specific gap (e.g. `[x] verified unauth state — but no agent-browser screenshot found in session`). Recommend downgrading to `[ ]` and re-doing the verification.
 
+The `Tested commit: <sha>` line: the session log shows the listed commands ran with that commit checked out, and no commit to the PR's own files came after it. Flag a missing line, or one naming a commit older than the last code change, as blocking.
+
 Special case: `[x] Manual repro: <some-description>` items that depend on bracket variants or behavior visible only with auth — flag explicitly if no auth-state screenshot was taken. The PSY-658 → PSY-663 miss was exactly this shape (auth-only `[Add to collection]` was assumed to render for unauth; never visually checked).
 
 ### Agent 2 — Diff vs claim coverage gap
@@ -166,6 +168,7 @@ Your job: scan the `## Test plan` section. For each `[x]` item, check the sessio
 | `[x] Manual repro: <description>` | at least one agent-browser navigation + screenshot in the session |
 | `[x] Manual repro: unauth + auth states` | TWO navigations + screenshots; flag if only one |
 | `[x] Manual repro: rich + sparse data` | TWO distinct entity slugs navigated; flag if only one |
+| `Tested commit: <sha>` line | the commands ran with that commit checked out and no commit to the PR's own files followed it; a missing line is blocking |
 
 Report findings as:
 - **Blocking**: claim with no evidence → action recommendation
