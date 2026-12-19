@@ -315,19 +315,63 @@ describe("ScryingGridWordmark motion='rig'", () => {
     expect(FAKE_CTX.stroke).toHaveBeenCalled()
   })
 
-  it('strikes on a click, and not while paused', () => {
+  it('strikes on a click', () => {
     window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')
-    const view = render(<Rig paused />)
-    fireEvent.click(screen.getByRole('img'), { clientX: 300, clientY: 50 })
-    clock.advance(300)
-    expect(FAKE_CTX.stroke).not.toHaveBeenCalled()
-
-    view.rerender(<Rig paused={false} />)
+    render(<Rig />)
     clock.advance(100)
     expect(FAKE_CTX.stroke).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('img'), { clientX: 300, clientY: 50 })
     clock.advance(100)
     expect(FAKE_CTX.stroke).toHaveBeenCalled()
+  })
+
+  describe('while paused', () => {
+    it('plays no chase, breathes not and strikes nothing by itself', () => {
+      render(<Rig paused />)
+      expect(lastDrawnAlpha()).toBeGreaterThan(0.85)
+      expect(clock.pending).toBe(0)
+      clock.advance(30_000)
+      expect(clock.pending).toBe(0)
+      expect(FAKE_CTX.stroke).not.toHaveBeenCalled()
+      expect(window.sessionStorage.getItem(SETTLE_INTRO_PLAYED_KEY)).toBeNull()
+    })
+
+    it('lights the cells under the pointer, then is still again once it leaves', () => {
+      window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')
+      render(<Rig paused />)
+      const resting = FAKE_CTX.fillStyle
+      const mark = screen.getByRole('img')
+
+      // Over the last cell drawn (x 1030).
+      fireEvent.pointerMove(mark, { clientX: 1030, clientY: 50 })
+      expect(clock.pending).toBe(1)
+      clock.advance(200)
+      expect(FAKE_CTX.fillStyle).not.toBe(resting)
+
+      fireEvent.pointerLeave(mark)
+      clock.advance(5000)
+      expect(clock.pending).toBe(0)
+      expect(FAKE_CTX.fillStyle).toBe(resting)
+      const drawn = FAKE_CTX.clearRect.mock.calls.length
+      clock.advance(20_000)
+      expect(FAKE_CTX.clearRect.mock.calls.length).toBe(drawn)
+      expect(FAKE_CTX.stroke).not.toHaveBeenCalled()
+    })
+
+    it('strikes on a click, then stops its loop on the resting frame', () => {
+      window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')
+      render(<Rig paused />)
+      fireEvent.click(screen.getByRole('img'), { clientX: 300, clientY: 50 })
+      clock.advance(100)
+      expect(FAKE_CTX.stroke).toHaveBeenCalled()
+
+      clock.advance(5000)
+      expect(clock.pending).toBe(0)
+      expect(lastDrawnAlpha()).toBeGreaterThan(0.85)
+      FAKE_CTX.stroke.mockClear()
+      clock.advance(20_000)
+      expect(FAKE_CTX.stroke).not.toHaveBeenCalled()
+    })
   })
 
   it('strikes from its handle, and not while paused', () => {

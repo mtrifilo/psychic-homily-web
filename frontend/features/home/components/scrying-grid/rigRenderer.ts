@@ -37,7 +37,8 @@ export interface RigFrame {
   offsetX: number
   offsetY: number
   tuning: RigTuning
-  /** Paused or reduced motion: the resting frame, no bolts. */
+  /** The resting frame, no bolts: reduced motion, or a field with nothing
+   *  moving (a paused one between interactions). */
   still: boolean
   /** Scales the resting glow (0..1): below 1 only while the rig takes over
    *  from a frame drawn without it. */

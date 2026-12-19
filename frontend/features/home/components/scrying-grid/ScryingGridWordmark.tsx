@@ -164,8 +164,9 @@ export function ScryingGridWordmark({
    *   strikes down at that x. The canvas reaches past the box (not past the
    *   viewport) so bolts are not cut off. Runs while on screen in a visible
    *   tab, at a lower rate (RigTuning's `restFrameRate`) while only the
-   *   breath moves; `paused` and reduced motion give the static resting
-   *   frame. Drawn with WebGL2, or Canvas 2D where WebGL2 cannot run or its
+   *   breath moves. `paused` stops what starts by itself (see the prop);
+   *   reduced motion gives the static resting frame and ignores the
+   *   pointer. Drawn with WebGL2, or Canvas 2D where WebGL2 cannot run or its
    *   context is lost. Its engine (rigEngine.ts) loads on demand, once the
    *   mark has a box (a mark hidden at this breakpoint loads none). Until it
    *   has loaded in the page, or if it fails to, the mark shows `rest`'s
@@ -176,7 +177,10 @@ export function ScryingGridWordmark({
    *   `takeoverRiseMs`.
    */
   motion?: 'rest' | 'settle' | 'rig'
-  /** `rig` only: the static resting frame, the loop stopped, clicks inert. */
+  /** `rig` only: nothing moves by itself (no breath, no timed strike, no
+   *  arrival chase); the resting frame, with the loop stopped. The pointer
+   *  still lights the cells it passes and a click still strikes, and once
+   *  they have died down the field is still again. */
   paused?: boolean
   /** `rig` only: overrides of the approved RIG_TUNING. A change applies
    *  without rebuilding the field; a new strike interval reschedules the
@@ -765,7 +769,6 @@ export function ScryingGridWordmark({
     }
 
     const onMove = (e: PointerEvent) => {
-      if (rigDriver?.ignoresPointer()) return
       const rect = container.getBoundingClientRect()
       pointer.x = (e.clientX - rect.left) * dpr
       pointer.y = (e.clientY - rect.top) * dpr
@@ -773,8 +776,9 @@ export function ScryingGridWordmark({
       if (settle) {
         releasing = false
         releaseStart = null
-        resume()
       }
+      // A settle field, or a paused rig, has stopped its loop at rest.
+      if (settle || rigDriver) resume()
     }
     const onLeave = () => {
       pointer.active = false

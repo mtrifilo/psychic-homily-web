@@ -70,6 +70,7 @@ export interface RigHost {
   baseDot: number
   /** Reduced motion: the resting frame, no loop. */
   reduced: boolean
+  /** Nothing starts by itself (see RigControl.setPaused). */
   paused: boolean
   palette: RigPalette
   /** Overrides of RIG_TUNING. */
@@ -91,11 +92,12 @@ export interface RigHost {
 /** Hero Lab's handle, and the wordmark's prop changes, reach the field
  *  through these. */
 export interface RigControl {
-  /** Still: every cell home and cold, no bolt, the loop stopped. On release
-   *  the strike timer starts over from now. */
+  /** Paused: at once every cell home and cold, no bolt, the loop stopped;
+   *  then nothing starts by itself until release, when the strike timer
+   *  starts over from now. */
   setPaused(paused: boolean): void
-  /** Fires one strike now, as the timer would. Does nothing while still or
-   *  within the strike gap. */
+  /** Fires one strike now, as the timer would. Does nothing while paused,
+   *  under reduced motion or within the strike gap. */
   strikeNow(): void
   readStats(): { cells: number; drawMs: number; renderer: RigRendererKind | null }
   retune(overrides: Partial<RigTuning> | undefined): void
@@ -121,12 +123,12 @@ export interface RigDriver extends RigControl {
   needsFrames(pointerActive: boolean): boolean
   /** The loop (re)started: its first frame advances nothing. */
   loopStarted(): void
-  /** One loop frame. False: the loop should stop. */
+  /** One loop frame. False: the driver stopped the loop (a paused field gone
+   *  quiet, left on the resting frame). */
   frame(now: number, pointer: RigPointer, reach: number): boolean
-  /** A click or tap at `x` (device px from the box's left edge). */
+  /** A click or tap at `x` (device px from the box's left edge): a strike
+   *  down there, paused or not, within the strike gap. */
   strikeAt(x: number): void
-  /** Whether pointer moves and clicks are ignored. */
-  ignoresPointer(): boolean
   setPalette(palette: RigPalette): void
   dispose(): void
 }
@@ -172,7 +174,13 @@ export function createRigDriver(host: RigHost): RigDriver {
   // for; the box can move without resizing (a sidebar opening).
   let roomFor = { left: NaN, right: NaN, viewportWidth: NaN }
 
-  const still = () => reduced || paused
+  // Nothing starts by itself: no breath, no timed strike, no chase. Paused,
+  // the pointer still lights cells and a click still strikes; reduced motion
+  // has no loop and no listeners at all.
+  const selfStill = () => reduced || paused
+  // The breath is the one motion drawn from the tuning, so a paused field
+  // draws and steps with it at zero.
+  const activeTuning = () => (paused ? { ...tuning, breathAmplitude: 0 } : tuning)
 
   const prepare = () => {
     if (field) renderer.prepare({ field, dpr, baseDot, palette })
@@ -190,11 +198,12 @@ export function createRigDriver(host: RigHost): RigDriver {
     if (!field) return
     const started = performance.now()
     const rise = takeoverRise(started)
+    const active = activeTuning()
     rigFrame.offsetX = offsetX
     rigFrame.offsetY = offsetY
     rigFrame.tuning =
-      rise < 1 ? { ...tuning, breathAmplitude: tuning.breathAmplitude * rise } : tuning
-    rigFrame.still = isStatic || still()
+      rise < 1 ? { ...active, breathAmplitude: active.breathAmplitude * rise } : active
+    rigFrame.still = isStatic || reduced
     rigFrame.glowLevel = rise
     renderer.draw(rigFrame)
     host.onDrawn()
@@ -208,7 +217,7 @@ export function createRigDriver(host: RigHost): RigDriver {
     if (takeoverRise(performance.now()) < 1) riseRaf = requestAnimationFrame(riseTick)
   }
   const continueRise = () => {
-    if (riseStart !== null && still() && !host.isRunning() && riseRaf === 0) {
+    if (riseStart !== null && selfStill() && !host.isRunning() && riseRaf === 0) {
       riseRaf = requestAnimationFrame(riseTick)
     }
   }
@@ -318,17 +327,21 @@ export function createRigDriver(host: RigHost): RigDriver {
       // faint ones. A re-run over its own frame plays none.
       if (!field || shown === 'rig') return
       const fresh = firstPaint && shown === 'nothing'
-      if (!still() && !settleIntroPlayed()) {
+      if (!selfStill() && !settleIntroPlayed()) {
         startChase(field, fresh ? 'faint' : 'lit')
         chaseUnrecorded = true
       }
       // That frame has no halo and no breath: they rise instead of appearing
       // at once. Light and still, the two frames are the same.
-      if (!fresh && (palette.isDark || !still())) riseStart = performance.now()
+      if (!fresh && (palette.isDark || !selfStill())) riseStart = performance.now()
     },
     draw,
     continueRise,
-    needsFrames: () => !still(),
+    needsFrames(pointerActive) {
+      if (reduced) return false
+      if (!paused) return true
+      return pointerActive || (field !== null && !rigFieldIsQuiet(field))
+    },
     loopStarted() {
       lastFrameAt = null
     },
@@ -359,19 +372,31 @@ export function createRigDriver(host: RigHost): RigDriver {
       lastFrameAt = now
       // Resizing the canvas clears it.
       rebuildIfRoomStale()
-      stepRigField(field, elapsed, tuning, { ...pointer, reach })
+      const active = activeTuning()
+      stepRigField(field, elapsed, active, { ...pointer, reach }, { timedStrikes: !paused })
       restQuiet = rigFieldIsQuiet(field)
+      // Paused, the loop runs only while the pointer or a strike moves
+      // something; once the field is quiet it stops on the resting frame.
+      if (paused && restQuiet && !pointer.active) {
+        host.stopLoop()
+        restRigField(field)
+        draw(true)
+        continueRise()
+        return false
+      }
       // With the breath off, a quiet field would redraw the same frame.
-      if (dirty || tuning.breathAmplitude !== 0 || !restQuiet || riseStart !== null) {
+      if (dirty || active.breathAmplitude !== 0 || !restQuiet || riseStart !== null) {
         dirty = false
         draw(false)
       }
       return true
     },
     strikeAt(x) {
-      if (field && !still()) requestRigStrike(field, tuning, x)
+      if (!field || reduced) return
+      requestRigStrike(field, tuning, x)
+      // A paused field's loop is stopped until something moves.
+      host.resume()
     },
-    ignoresPointer: () => paused,
     setPalette(next) {
       palette = next
       prepare()
@@ -391,7 +416,7 @@ export function createRigDriver(host: RigHost): RigDriver {
       }
     },
     strikeNow() {
-      if (field && !still()) requestRigStrike(field, tuning)
+      if (field && !selfStill()) requestRigStrike(field, tuning)
     },
     readStats: () => ({ cells: field?.cells.length ?? 0, drawMs, renderer: renderer.kind }),
     retune(overrides) {
