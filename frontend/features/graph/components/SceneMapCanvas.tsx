@@ -319,23 +319,27 @@ export function SceneMapCanvas({
   const adjacency = useMemo(() => buildAdjacency(map.edges), [map])
 
   // An open hub panel HOLDS the focus: while its hub is on the map, the lit set
-  // is that hub's neighbourhood whatever the pointer is on, and hover only
-  // shows the library's name tooltip. This reverses the shared hover-preview
-  // order on purpose. The map's nodes cover nearly the whole canvas, so the
-  // pointer is almost always on some node and a preview would replace the
-  // selection the moment it moved. With no hub selected (or a selected id no
-  // longer on the map) hover sets the lit set. `hoveredId` is tracked either
-  // way, so releasing the panel with the pointer on a node lights that node's
+  // is that hub's neighbourhood and hover only shows the library's name
+  // tooltip. This surface reverses the shared hover-preview order because its
+  // nodes cover nearly the whole canvas, so a preview would replace the
+  // selection the moment the pointer moved. `hoveredId` is still tracked, so
+  // releasing the panel with the pointer on a node lights that node's
   // neighbourhood at once.
+  //
+  // Hover is left out of the memo while the panel holds, so a pointer move that
+  // cannot change the lit set keeps every paint callback's identity and costs
+  // the auto-paused canvas no repaint.
+  const selectionHolds = selectedHubId != null && nodeIds.has(selectedHubId)
+  const focusHoverId = selectionHolds ? null : hoveredId
   const focusedIds = useMemo(
     () =>
       resolveFocusForeground(
         adjacency,
-        [selectedHubId, hoveredId],
+        [selectedHubId, focusHoverId],
         null,
         id => nodeIds.has(id),
       ),
-    [adjacency, hoveredId, selectedHubId, nodeIds],
+    [adjacency, focusHoverId, selectedHubId, nodeIds],
   )
 
   const tierStyles = useMemo(

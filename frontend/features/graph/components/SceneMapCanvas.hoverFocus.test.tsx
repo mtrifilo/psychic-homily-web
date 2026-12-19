@@ -92,9 +92,11 @@ const mapNode = (id: number) => {
   return { ...n, fx: n.x, fy: n.y, revealAt: 0 }
 }
 
+
 // Edge ink is a 6-hex colour plus a 2-hex alpha pair. These pairs mirror the
 // canvas's own edge alphas: one for an edge inside the lit set, one for an edge
-// outside it, and the two resting alphas (similarity, spoke).
+// outside it, and the two resting alphas (similarity, spoke). They must stay
+// distinct, or a dimmed edge could read as a resting one.
 const FOCUSED_INK = 'cc'
 const DIMMED_INK = alphaToHex(BACKGROUND_ALPHA / 2)
 const RESTING_INK = ['2e', '4d']
@@ -110,12 +112,7 @@ function inkOf(source: number, target: number): Ink {
   if (pair === FOCUSED_INK) return 'focused'
   if (pair === DIMMED_INK) return 'dimmed'
   if (RESTING_INK.includes(pair)) return 'resting'
-  throw new Error(`unexpected edge ink ${color}`)
-}
-
-/** Every edge's ink, keyed "source-target". */
-function allInks(): Record<string, Ink> {
-  return Object.fromEntries(MAP.edges.map(e => [`${e.source}-${e.target}`, inkOf(e.source, e.target)]))
+  throw new Error(`unexpected edge ink ${color}: the canvas's edge alphas changed`)
 }
 
 /** The alpha an artist dot is painted at. */
@@ -156,35 +153,54 @@ function renderCanvas(selectedHubId: number | null) {
   return { select: (id: number | null) => view.rerender(canvas(id)) }
 }
 
-const MATADOR_GROUP_NAMES = ['Alpha', 'Beta', 'Matador Records']
+type Edge = [number, number]
 
-/** What every paint path reads while Matador's group is lit. */
-function expectMatadorGroupLit() {
-  expect(inkOf(MATADOR, 1)).toBe('focused')
-  expect(inkOf(1, 2)).toBe('focused')
-  expect(inkOf(2, 3)).toBe('dimmed')
-  expect(inkOf(3, 4)).toBe('dimmed')
-  expect(dotAlpha(1)).toBe(1)
-  expect(dotAlpha(2)).toBe(1)
-  expect(dotAlpha(3)).toBe(BACKGROUND_ALPHA)
-  expect(dotAlpha(4)).toBe(BACKGROUND_ALPHA)
-  expect(drawnNames()).toEqual(MATADOR_GROUP_NAMES)
+/**
+ * What every paint path reads for one lit set: the link colour of edges inside
+ * and outside it, the alpha of dots inside and outside it, and the exact names
+ * the label pass draws.
+ */
+function expectLit(lit: {
+  focusedEdges: Edge[]
+  dimmedEdges: Edge[]
+  litDots: number[]
+  darkDots: number[]
+  names: string[]
+}) {
+  for (const [s, t] of lit.focusedEdges) expect(inkOf(s, t), `edge ${s}-${t}`).toBe('focused')
+  for (const [s, t] of lit.dimmedEdges) expect(inkOf(s, t), `edge ${s}-${t}`).toBe('dimmed')
+  for (const id of lit.litDots) expect(dotAlpha(id), `dot ${id}`).toBe(1)
+  for (const id of lit.darkDots) expect(dotAlpha(id), `dot ${id}`).toBe(BACKGROUND_ALPHA)
+  expect(drawnNames()).toEqual(lit.names)
 }
 
-/** What every paint path reads while Gamma's neighbourhood is lit. */
-function expectGammaNeighbourhoodLit() {
-  expect(inkOf(2, 3)).toBe('focused')
-  expect(inkOf(3, 4)).toBe('focused')
-  expect(inkOf(MATADOR, 1)).toBe('dimmed')
-  expect(inkOf(1, 2)).toBe('dimmed')
-  expect(dotAlpha(3)).toBe(1)
-  expect(dotAlpha(1)).toBe(BACKGROUND_ALPHA)
-  expect(drawnNames()).toEqual(['Beta', 'Delta', 'Gamma'])
+const MATADOR_GROUP_LIT = {
+  focusedEdges: [[MATADOR, 1], [MATADOR, 2], [1, 2]] as Edge[],
+  dimmedEdges: [[2, 3], [3, 4], [SECOND_LABEL, 4], [SECOND_LABEL, 5]] as Edge[],
+  litDots: [1, 2],
+  darkDots: [3, 4, 5],
+  names: ['Alpha', 'Beta', 'Matador Records'],
+}
+
+const GAMMA_NEIGHBOURHOOD_LIT = {
+  focusedEdges: [[2, 3], [3, 4]] as Edge[],
+  dimmedEdges: [[MATADOR, 1], [MATADOR, 2], [1, 2], [SECOND_LABEL, 4], [SECOND_LABEL, 5]] as Edge[],
+  litDots: [2, 3, 4],
+  darkDots: [1, 5],
+  names: ['Beta', 'Delta', 'Gamma'],
+}
+
+const SECOND_LABEL_GROUP_LIT = {
+  focusedEdges: [[SECOND_LABEL, 4], [SECOND_LABEL, 5]] as Edge[],
+  dimmedEdges: [[MATADOR, 1], [MATADOR, 2], [1, 2], [2, 3], [3, 4]] as Edge[],
+  litDots: [4, 5],
+  darkDots: [1, 2, 3],
+  names: ['Delta', 'Epsilon', 'Second Label'],
 }
 
 function expectResting() {
-  expect(Object.values(allInks()).every(ink => ink === 'resting')).toBe(true)
-  expect([1, 2, 3, 4, 5].map(dotAlpha)).toEqual([1, 1, 1, 1, 1])
+  for (const e of MAP.edges) expect(inkOf(e.source, e.target), `edge ${e.source}-${e.target}`).toBe('resting')
+  for (const id of [1, 2, 3, 4, 5]) expect(dotAlpha(id), `dot ${id}`).toBe(1)
   expect(drawnNames()).toEqual(MAP.nodes.map(n => n.name).sort())
 }
 
@@ -196,22 +212,18 @@ describe('SceneMapCanvas: a selected label holds the focus against hover', () =>
     vi.clearAllMocks()
   })
 
-  it('keeps the selected label’s group lit while the pointer is on a node outside it', () => {
-    renderCanvas(MATADOR)
-    expectMatadorGroupLit()
-
-    hover(3)
-    expectMatadorGroupLit()
+  it('reads four distinct edge inks, so no edge state can pass for another', () => {
+    expect(new Set([FOCUSED_INK, DIMMED_INK, ...RESTING_INK]).size).toBe(4)
   })
 
-  it('keeps the group lit across hovers inside it, outside it and off every node', () => {
+  it('keeps the selected label’s group lit whatever node the pointer is on, and off every node', () => {
     renderCanvas(MATADOR)
-    const held = allInks()
+    expectLit(MATADOR_GROUP_LIT)
 
-    for (const id of [2, 4, SECOND_LABEL, null]) {
+    // Outside the group, inside it, another label, then off every node.
+    for (const id of [3, 2, 4, SECOND_LABEL, null]) {
       hover(id)
-      expect(allInks()).toEqual(held)
-      expect(drawnNames()).toEqual(MATADOR_GROUP_NAMES)
+      expectLit(MATADOR_GROUP_LIT)
     }
   })
 
@@ -220,7 +232,7 @@ describe('SceneMapCanvas: a selected label holds the focus against hover', () =>
     expectResting()
 
     hover(3)
-    expectGammaNeighbourhoodLit()
+    expectLit(GAMMA_NEIGHBOURHOOD_LIT)
 
     hover(null)
     expectResting()
@@ -229,11 +241,11 @@ describe('SceneMapCanvas: a selected label holds the focus against hover', () =>
   it('lights the hovered node’s neighbourhood the moment the selection is released', () => {
     const { select } = renderCanvas(MATADOR)
     hover(3)
-    expectMatadorGroupLit()
+    expectLit(MATADOR_GROUP_LIT)
 
     // No further pointer event: the hover was tracked while the label held.
     select(null)
-    expectGammaNeighbourhoodLit()
+    expectLit(GAMMA_NEIGHBOURHOOD_LIT)
   })
 
   it('returns to the resting map when the selection is released with nothing hovered', () => {
@@ -249,13 +261,7 @@ describe('SceneMapCanvas: a selected label holds the focus against hover', () =>
     hover(3)
 
     select(SECOND_LABEL)
-    expect(inkOf(SECOND_LABEL, 4)).toBe('focused')
-    expect(inkOf(SECOND_LABEL, 5)).toBe('focused')
-    expect(inkOf(MATADOR, 1)).toBe('dimmed')
-    expect(inkOf(2, 3)).toBe('dimmed')
-    expect(dotAlpha(5)).toBe(1)
-    expect(dotAlpha(3)).toBe(BACKGROUND_ALPHA)
-    expect(drawnNames()).toEqual(['Delta', 'Epsilon', 'Second Label'])
+    expectLit(SECOND_LABEL_GROUP_LIT)
   })
 
   it('ignores a selected id that is not on the map: hover rules, and no hover rests', () => {
@@ -263,6 +269,36 @@ describe('SceneMapCanvas: a selected label holds the focus against hover', () =>
     expectResting()
 
     hover(3)
-    expectGammaNeighbourhoodLit()
+    expectLit(GAMMA_NEIGHBOURHOOD_LIT)
+  })
+
+  // The library repaints an auto-paused canvas when a paint callback's identity
+  // changes, so identity is what decides whether a hover costs a frame.
+  it('hands the canvas the same paint callbacks for hovers that cannot change the lit set', () => {
+    const { select } = renderCanvas(MATADOR)
+    const paint = () => ({
+      nodeCanvasObject: forceGraphProps.nodeCanvasObject,
+      linkColor: forceGraphProps.linkColor,
+      onRenderFramePost: forceGraphProps.onRenderFramePost,
+      onRenderFramePre: forceGraphProps.onRenderFramePre,
+    })
+    const held = paint()
+
+    for (const id of [3, 2, null]) {
+      hover(id)
+      const now = paint()
+      for (const key of Object.keys(held) as Array<keyof typeof held>) {
+        expect(now[key], `${key} after hovering ${id}`).toBe(held[key])
+      }
+    }
+
+    // Releasing the selection changes the lit set, so the canvas is handed new
+    // callbacks and repaints.
+    hover(3)
+    select(null)
+    const released = paint()
+    expect(released.nodeCanvasObject).not.toBe(held.nodeCanvasObject)
+    expect(released.linkColor).not.toBe(held.linkColor)
+    expect(released.onRenderFramePost).not.toBe(held.onRenderFramePost)
   })
 })
