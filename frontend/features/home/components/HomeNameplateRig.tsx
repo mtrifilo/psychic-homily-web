@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { useAutoDismissBanner } from '@/lib/hooks/common/useAutoDismissBanner'
 import { useReducedMotion } from '@/lib/hooks/common/useReducedMotion'
 import {
@@ -32,11 +32,15 @@ const RIG_TUNING_ON_THE_PAGE = { strikeOriginAbove: GAP_ABOVE_MARK_PX }
  * answered, the wordmark holds its still frame and no button shows, so
  * someone who paused never sees it move on load and then stop.
  *
- * A press applies at once and is saved to the account. Once the save is
- * confirmed the account rules again, so a later change made elsewhere shows.
- * A failed save says so under the button and leaves the page as the person
- * set it: it never restarts motion they paused, on this visit or a later one
- * in the tab, and it never carries over to another viewer.
+ * A press is saved to the account and shows while that save is pending or
+ * failed. Once the save is confirmed the account rules again, so a later
+ * change made elsewhere shows. A failed save says so under the button and
+ * leaves the page as the person set it: it never restarts motion they
+ * paused, on this visit or a later one in the tab, and it never carries over
+ * to another viewer. The page keeps no copy of a press. The save's own
+ * record is the only one: a copy cleared by the save's callback would
+ * outlive a save that settles while a navigation has the home hidden, when
+ * no callback fires.
  *
  * Under reduced motion the wordmark is still and the button is not drawn: by
  * CSS before hydration, and not rendered once the hook knows. The button is
@@ -46,13 +50,7 @@ const RIG_TUNING_ON_THE_PAGE = { strikeOriginAbove: GAP_ABOVE_MARK_PX }
 export function HomeNameplateRig({ dateline }: { dateline: ReactNode }) {
   const preferences = useNameplatePreferences()
   const reducedMotion = useReducedMotion()
-  const viewerId = preferences.known ? preferences.viewerId : undefined
-  // A press on this visit, kept until its save is confirmed. It paints at
-  // once, before the mutation cache reports the write.
-  const [press, setPress] = useState<{ motion: boolean; viewerId: unknown } | null>(null)
-  // A press from an earlier visit in this tab whose save is pending or failed.
-  const carriedOver = useUnconfirmedMotion(viewerId)
-  const pressedHere = press && press.viewerId === viewerId ? press.motion : null
+  const unconfirmed = useUnconfirmedMotion(preferences.known ? preferences.viewerId : undefined)
   const saveMotion = useSaveNameplateMotion()
   const {
     value: saveFailed,
@@ -60,18 +58,13 @@ export function HomeNameplateRig({ dateline }: { dateline: ReactNode }) {
     clear: clearSaveFailed,
   } = useAutoDismissBanner<true>(SAVE_ERROR_DISMISS_MS)
 
-  const running = preferences.known && (pressedHere ?? carriedOver ?? preferences.motion)
+  const running = preferences.known && (unconfirmed ?? preferences.motion)
   const showButton = preferences.known && preferences.pauseButton && !reducedMotion
 
   const toggle = () => {
-    const next = !running
-    setPress({ motion: next, viewerId })
     clearSaveFailed()
-    // Per-call callbacks fire for this visit's latest press only.
-    saveMotion.mutate(next, {
-      onSuccess: () => setPress(null),
-      onError: () => showSaveFailed(true),
-    })
+    // The per-call callback fires for this visit's latest press only.
+    saveMotion.mutate(!running, { onError: () => showSaveFailed(true) })
   }
 
   return (

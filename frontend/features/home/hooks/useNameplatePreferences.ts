@@ -1,6 +1,12 @@
 'use client'
 
-import { useMutation, useMutationState, useQueryClient } from '@tanstack/react-query'
+import { useCallback, useSyncExternalStore } from 'react'
+import {
+  notifyManager,
+  useMutation,
+  useQueryClient,
+  type MutationCache,
+} from '@tanstack/react-query'
 import { apiRequest, API_ENDPOINTS } from '@/lib/api'
 import { refetchAfterMutation } from '@/lib/refetchAfterMutation'
 import { queryKeys } from '@/lib/queryClient'
@@ -58,28 +64,44 @@ type MotionWriteContext = {
   viewerId: unknown
 }
 
+/** Null unless the tab's last motion write is pending or failed and names
+ *  this viewer. */
+function readUnconfirmedMotion(mutationCache: MutationCache, viewerId: unknown): boolean | null {
+  const last = mutationCache.findAll({ mutationKey: MOTION_WRITES }).at(-1)
+  if (!last) return null
+  const { status, variables, context } = last.state
+  if (status !== 'pending' && status !== 'error') return null
+  const writer = (context as MotionWriteContext | undefined)?.viewerId
+  if (writer === undefined || writer !== viewerId) return null
+  return typeof variables === 'boolean' ? variables : null
+}
+
 /**
  * The motion this viewer last asked for that the account has not confirmed:
  * the tab's last motion write is still pending or failed, and was made by
  * this viewer. Null once it succeeded, when the profile holds it and the
  * account rules again, and null for a press another viewer made in this tab
- * (sign-in does not clear the mutation cache). Read from the mutation cache,
- * so it outlives the home unmounting mid-save. Sign-out's clear empties it
- * for the next reader; a reader mounted through the clear keeps its last
- * answer until the next write, which the viewer check covers.
+ * (sign-in does not clear the mutation cache).
+ *
+ * Every render reads the mutation cache as it is, never a remembered answer,
+ * so the result is right however the reader spent the write's lifetime:
+ * unmounted mid-save, or hidden by a navigation. Next keeps a page the
+ * person left mounted in a hidden Activity, which unsubscribes it; a
+ * snapshot taken while subscribed (useMutationState's) would still say
+ * pending when the page shows again. Sign-out's clear empties the cache for
+ * the next read.
  */
 export function useUnconfirmedMotion(viewerId: unknown): boolean | null {
-  const last = useMutationState({
-    filters: { mutationKey: MOTION_WRITES },
-    select: mutation => ({
-      status: mutation.state.status,
-      motion: mutation.state.variables,
-      viewerId: (mutation.state.context as MotionWriteContext | undefined)?.viewerId,
-    }),
-  }).at(-1)
-  if (!last || (last.status !== 'pending' && last.status !== 'error')) return null
-  if (last.viewerId === undefined || last.viewerId !== viewerId) return null
-  return typeof last.motion === 'boolean' ? last.motion : null
+  const mutationCache = useQueryClient().getMutationCache()
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => mutationCache.subscribe(notifyManager.batchCalls(onStoreChange)),
+    [mutationCache]
+  )
+  return useSyncExternalStore(
+    subscribe,
+    () => readUnconfirmedMotion(mutationCache, viewerId),
+    () => null
+  )
 }
 
 /**
@@ -97,8 +119,8 @@ let storedBeforeWrites: boolean | null = null
  * optimistically, so any other surface reading the profile agrees at once.
  * Requests go one at a time, in press order, so the server stores the last
  * press: two in flight together could commit in either order. The page
- * paints from its own choice, not from this cache, so the queue costs no
- * visible delay.
+ * paints the last press from the mutation cache (useUnconfirmedMotion), not
+ * from the profile, so the queue costs no visible delay.
  * When the last write issued fails, the cache goes back to the value stored
  * before its run of overlapping writes; if writes overlapped, an earlier one
  * may have been stored, so the profile is also refetched. The caller decides

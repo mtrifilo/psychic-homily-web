@@ -1,5 +1,6 @@
+import { Activity } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { act, renderHook } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { QueryClient, defaultScheduler, notifyManager } from '@tanstack/react-query'
 import { createWrapperWithClient } from '@/test/utils'
 import { queryKeys } from '@/lib/queryClient'
@@ -204,6 +205,39 @@ describe('useSaveNameplateMotion', () => {
 
       const other = renderBoth(queryClient, 8)
       expect(other.result.current.unconfirmed).toBeNull()
+    })
+
+    // A navigation hides a page without unmounting it: the reader stops
+    // hearing the mutation cache, then is shown again with no event to hear.
+    // Both elements keep their identity, so showing re-renders nothing, and
+    // the presser sits outside the hidden part, so no remount of it reports
+    // to the cache either.
+    it('is read again when a hidden reader is shown, though the write settled unheard', async () => {
+      const queryClient = client(payload(7))
+      const saved = deferredPatch()
+      function Presser() {
+        const save = useSaveNameplateMotion()
+        return <button onClick={() => save.mutate(false)}>Pause</button>
+      }
+      function Reader() {
+        return <output>{String(useUnconfirmedMotion(7))}</output>
+      }
+      const presser = <Presser />
+      const reader = <Reader />
+      const page = (mode: 'visible' | 'hidden') => (
+        <>
+          {presser}
+          <Activity mode={mode}>{reader}</Activity>
+        </>
+      )
+      const view = render(page('visible'), { wrapper: createWrapperWithClient(queryClient) })
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Pause' })))
+      expect(screen.getByRole('status')).toHaveTextContent('false')
+
+      view.rerender(page('hidden'))
+      await act(async () => saved().resolve(false))
+      view.rerender(page('visible'))
+      expect(screen.getByRole('status')).toHaveTextContent('null')
     })
 
     it('outlives the default mutation lifetime once the home has unmounted', async () => {

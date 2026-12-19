@@ -1,5 +1,6 @@
+import { Activity } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { act, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, defaultScheduler, notifyManager } from '@tanstack/react-query'
 import { renderWithProviders } from '@/test/utils'
@@ -352,5 +353,109 @@ describe('HomeNameplate', () => {
     queryClient.setQueryData(queryKeys.auth.profile, profile({ nameplate_motion: true }))
     renderNameplate(queryClient)
     expect(wordmark()).toHaveAttribute('data-paused', 'false')
+  })
+
+  it('takes the failure bubble down after 3 seconds', async () => {
+    vi.useFakeTimers()
+    try {
+      notifyManager.setScheduler(callback => callback())
+      const saves = holdSaves()
+      renderNameplate(client(profile()))
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Pause animation' }))
+      })
+      await act(async () => saves[0].reject())
+      expect(screen.getByRole('alert')).toBeInTheDocument()
+
+      act(() => vi.advanceTimersByTime(2999))
+      expect(screen.getByRole('alert')).toBeInTheDocument()
+      act(() => vi.advanceTimersByTime(1))
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // Next keeps a page the person navigated away from mounted but hidden
+  // (cacheComponents): its state survives, its effects are torn down, and
+  // they run again when the person comes back. The page element is the same
+  // one throughout, as it is there, so coming back re-renders nothing by
+  // itself.
+  describe('when a navigation hides the home and shows it again', () => {
+    function renderLeavable(queryClient: QueryClient) {
+      const page = <HomeNameplate />
+      const routed = (mode: 'visible' | 'hidden') => <Activity mode={mode}>{page}</Activity>
+      const view = renderWithProviders(routed('visible'), { queryClient })
+      return {
+        leave: () => view.rerender(routed('hidden')),
+        comeBack: () => view.rerender(routed('visible')),
+      }
+    }
+
+    /** Played again elsewhere, and the profile has caught up. */
+    const accountNowPlays = (queryClient: QueryClient) =>
+      act(() => {
+        queryClient.setQueryData(queryKeys.auth.profile, profile({ nameplate_motion: true }))
+      })
+
+    beforeEach(() => notifyManager.setScheduler(callback => callback()))
+
+    it('follows the account after a save that was confirmed while it was hidden', async () => {
+      const user = userEvent.setup()
+      const saves = holdSaves()
+      const queryClient = client(profile())
+      const home = renderLeavable(queryClient)
+      await user.click(screen.getByRole('button', { name: 'Pause animation' }))
+      home.leave()
+      await act(async () => saves[0].resolve())
+      home.comeBack()
+      expect(wordmark()).toHaveAttribute('data-paused', 'true')
+
+      accountNowPlays(queryClient)
+      expect(wordmark()).toHaveAttribute('data-paused', 'false')
+    })
+
+    it('follows the account after a save that was confirmed once it was shown again', async () => {
+      const user = userEvent.setup()
+      const saves = holdSaves()
+      const queryClient = client(profile())
+      const home = renderLeavable(queryClient)
+      await user.click(screen.getByRole('button', { name: 'Pause animation' }))
+      home.leave()
+      home.comeBack()
+      await act(async () => saves[0].resolve())
+      expect(wordmark()).toHaveAttribute('data-paused', 'true')
+
+      accountNowPlays(queryClient)
+      expect(wordmark()).toHaveAttribute('data-paused', 'false')
+    })
+
+    it('shows what the account stores when another surface changed it while it was hidden', async () => {
+      const user = userEvent.setup()
+      const saves = holdSaves()
+      const queryClient = client(profile())
+      const home = renderLeavable(queryClient)
+      await user.click(screen.getByRole('button', { name: 'Pause animation' }))
+      home.leave()
+      await act(async () => saves[0].resolve())
+      accountNowPlays(queryClient)
+      home.comeBack()
+      expect(wordmark()).toHaveAttribute('data-paused', 'false')
+      expect(screen.getByRole('button', { name: 'Pause animation' })).toBeInTheDocument()
+    })
+
+    it('keeps the pause when the save fails while it is hidden', async () => {
+      const user = userEvent.setup()
+      const saves = holdSaves()
+      const queryClient = client(profile())
+      const home = renderLeavable(queryClient)
+      await user.click(screen.getByRole('button', { name: 'Pause animation' }))
+      home.leave()
+      await act(async () => saves[0].reject())
+      home.comeBack()
+      expect(motionInCache(queryClient)).toBe(true)
+      expect(wordmark()).toHaveAttribute('data-paused', 'true')
+      expect(screen.getByRole('button', { name: 'Play animation' })).toBeInTheDocument()
+    })
   })
 })
