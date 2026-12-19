@@ -258,6 +258,8 @@ describe('BrowseMenu', () => {
     browseTrigger().focus()
     await user.keyboard('{Enter}')
     await screen.findByRole('menuitem', { name: 'Artists' })
+    // Focus has to be in the menu for its return to mean anything.
+    await waitFor(() => expect(browseTrigger()).not.toHaveFocus())
     await user.keyboard('{Escape}')
     await waitFor(() => expect(menuOpen()).toBe(false))
     await waitFor(() => expect(browseTrigger()).toHaveFocus())

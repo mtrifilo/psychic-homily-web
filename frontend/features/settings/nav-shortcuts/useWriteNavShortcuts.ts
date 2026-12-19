@@ -5,6 +5,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
 import { apiRequest, API_ENDPOINTS } from '@/lib/api'
 import { queryKeys } from '@/lib/queryClient'
+import { refetchAfterMutation } from '@/lib/refetchAfterMutation'
 import {
   readProfilePreference,
   readProfileViewerId,
@@ -65,6 +66,8 @@ interface WriteRun {
   viewerId: unknown
   document: NavShortcutsDocument | null
   writes: WeakSet<object>
+  /** One of the writes dropped a profile read as it began, and none has been made since. */
+  owesProfileRead: boolean
 }
 let currentRun: WriteRun | undefined
 
@@ -103,35 +106,43 @@ async function readHeldNavShortcuts(viewerId: unknown): Promise<NavShortcutsDocu
   return held
 }
 
+/** Whether a read of the profile has been asked for and not yet answered. */
+function profileReadIsOut(queryClient: QueryClient): boolean {
+  const profile = queryClient.getQueryState(queryKeys.auth.profile)
+  return profile !== undefined && profile.fetchStatus !== 'idle'
+}
+
 /**
  * Write what a settled save leaves the account holding into the profile
- * cache, when that save is the last one issued.
+ * cache, when that save is the last one issued, then make good the profile
+ * reads the saves got in the way of.
  *
- * A profile read can start while a save is out (a page mounting, the session
- * poll), be answered from before the save, and arrive after it. Landing on
- * the settled entry it would put the old bar back and leave the entry
- * looking fresh. So a read in flight is dropped first; the next one starts
- * after the save and reads what it stored.
+ * A read dropped as a write began (`onMutate`) is made again. So is a read
+ * that is out now: it may have been answered from before the save, and
+ * landing on the settled entry it would put the old bar back and leave the
+ * entry looking fresh. Made again, not only dropped, because other code
+ * waits on those reads (the question a 401 asks about who is signed in, the
+ * read after a profile edit), and its answer has to be from after the save.
  *
- * Only while the entry still holds the account the change was made on. A
- * save can outlive its session, and the entry is then the next session's:
- * its first read, dropped, would leave that session with no answer about who
- * is signed in.
+ * Not once the entry holds no profile, or another account's. A save can
+ * outlive its session, and the reads are then the next session's: its first
+ * one, dropped, would leave it with no answer about who is signed in.
  */
-async function settleCache(
+function settleCache(
   queryClient: QueryClient,
   context: WriteContext,
   document: NavShortcutsDocument | null
 ) {
   if (context.issue !== issuedWrites) return
-  const cached = queryClient.getQueryData(queryKeys.auth.profile)
-  if (cached === undefined || readProfileViewerId(cached) !== context.viewerId) return
-  await queryClient.cancelQueries({ queryKey: queryKeys.auth.profile })
-  // A change made while the read was being dropped is the last write now.
-  if (context.issue !== issuedWrites) return
   queryClient.setQueryData(queryKeys.auth.profile, (old: unknown) =>
     settleProfilePreference(old, context.viewerId, NAV_SHORTCUTS_KEY, document)
   )
+  const cached = queryClient.getQueryData(queryKeys.auth.profile)
+  if (cached === undefined || readProfileViewerId(cached) !== context.viewerId) return
+  const { run } = context
+  if (!run.owesProfileRead && !profileReadIsOut(queryClient)) return
+  run.owesProfileRead = false
+  void refetchAfterMutation(queryClient, queryKeys.auth.profile)
 }
 
 /**
@@ -157,9 +168,9 @@ async function settleCache(
  *   earlier response would undo a change the person has already seen applied.
  *   When that last write fails, the cache goes back to what the server last
  *   confirmed, not to the optimistic document of a write that failed before
- *   it. The same goes for marking the entry stale: marked while a later save
- *   is out, it would have the next page to mount read the profile from
- *   before that save.
+ *   it. The same goes for marking the entry stale and for reading the
+ *   profile again (`settleCache`): either one while a later save is out
+ *   would bring in the profile from before that save.
  *
  * `useWriteHomeLayout` writes another profile preference the same optimistic
  * way and settles overlapping writes by a rule of its own (no scope, each
@@ -185,6 +196,9 @@ export function useWriteNavShortcuts(): NavShortcutsWrite {
       )
     },
     onMutate: async ({ bar, ids }: IssuedChange) => {
+      // A read still out would paint the bar as stored over this change. It
+      // is dropped here and made again once the saves have settled.
+      const dropsProfileRead = profileReadIsOut(queryClient)
       await queryClient.cancelQueries({ queryKey: queryKeys.auth.profile })
       const cached = queryClient.getQueryData(queryKeys.auth.profile)
       const viewerId = readProfileViewerId(cached)
@@ -205,10 +219,12 @@ export function useWriteNavShortcuts(): NavShortcutsWrite {
           viewerId,
           document: readProfilePreference<NavShortcutsDocument>(cached, NAV_SHORTCUTS_KEY),
           writes: new WeakSet(),
+          owesProfileRead: false,
         }
         currentRun = run
       }
       for (const write of pending) run.writes.add(write)
+      run.owesProfileRead ||= dropsProfileRead
       queryClient.setQueryData(queryKeys.auth.profile, (old: unknown) =>
         withProfilePreference(
           old,
@@ -222,21 +238,21 @@ export function useWriteNavShortcuts(): NavShortcutsWrite {
       )
       return { issue: ++issuedWrites, viewerId, run }
     },
-    onSuccess: async (response: NavShortcutsResponse, _change, context) => {
+    onSuccess: (response: NavShortcutsResponse, _change, context) => {
       if (!context) return
       const stored = response.nav_shortcuts ?? null
       context.run.document = stored
-      await settleCache(queryClient, context, stored)
+      settleCache(queryClient, context, stored)
     },
-    onError: async (_error: Error, _change, context) => {
+    onError: (_error: Error, _change, context) => {
       if (!context) return
-      await settleCache(queryClient, context, context.run.document)
+      settleCache(queryClient, context, context.run.document)
     },
     onSettled: (_response, _error, _change, context) => {
       if (!context || context.issue !== issuedWrites) return
       // Marked stale, not refetched: the entry is already reconciled, and the
       // next natural read re-validates it.
-      // eslint-disable-next-line no-restricted-syntax -- refetchType none starts no fetch, and settleCache has just dropped any read in flight
+      // eslint-disable-next-line no-restricted-syntax -- refetchType none starts no fetch, and settleCache has just replaced any read that was out with one from after the save
       queryClient.invalidateQueries({
         queryKey: queryKeys.auth.profile,
         refetchType: 'none',

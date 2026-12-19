@@ -1,13 +1,15 @@
 import type { ReactNode } from 'react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { act, renderHook, waitFor } from '@testing-library/react'
-import { QueryClientProvider } from '@tanstack/react-query'
+import { QueryClientProvider, useQuery } from '@tanstack/react-query'
+import type { QueryClient } from '@tanstack/react-query'
 import { queryKeys } from '@/lib/queryClient'
 import type { NavShortcutsDocument } from '@/components/layout/nav/navShortcuts'
 import { useWriteNavShortcuts } from './useWriteNavShortcuts'
 import type { NavShortcutsBarChange } from './useWriteNavShortcuts'
 import {
   answerAsServer, cachedShortcuts, clientStoring, savedOnAnotherDevice, savedRequests, sessionBecomes,
+  withClient,
 } from '@/test/navShortcutsEditor'
 
 const apiRequest = vi.fn()
@@ -159,75 +161,124 @@ describe('useWriteNavShortcuts', () => {
     expect(cachedShortcuts(client)).toEqual(SECOND)
   })
 
-  // A save replaces the whole document, and the bar not being changed is the
-  // one the person sets on their other device.
-  // A page mounting or the session poll can read the profile while a save is
-  // out. The server answers that read from before the save, and the answer
-  // can arrive after the save has settled.
-  describe('a profile read that starts during a save', () => {
-    const PROFILE_BEFORE_THE_SAVE = {
+  // Every page shows the profile, so in the app its query has an observer and
+  // asks the server when told to. The tab in these tests has one too.
+  describe('profile reads a save gets in the way of', () => {
+    /** A profile as the server answers it: the bar it holds, and a name to tell one answer from another. */
+    const profileHolding = (document: NavShortcutsDocument | null, name: string) => ({
       success: true,
-      user: { id: 7, preferences: { nav_shortcuts: ORIGINAL } },
-    }
-
-    /**
-     * A read of the profile, started now. `answer` gives it the server's
-     * answer and waits long enough for that answer to reach the cache if it
-     * is going to.
-     */
-    function startProfileRead(client: ReturnType<typeof setup>['client']) {
-      let resolve!: (profile: unknown) => void
-      const answered = new Promise(done => {
-        resolve = done
-      })
-      // A read that is dropped settles too, with what the cache held.
-      const settled = client
-        .fetchQuery({ queryKey: queryKeys.auth.profile, queryFn: () => answered, staleTime: 0 })
-        .catch(() => undefined)
-      const answer = async (profile: unknown) => {
-        resolve(profile)
-        await settled
-        await act(() => new Promise(done => setTimeout(done, 0)))
-      }
-      return { answer }
-    }
-
-    it('does not put the old bar back when it answers after the save', async () => {
-      const save = heldSave()
-      holdSaves(save)
-      const { client, write } = setup(ORIGINAL)
-
-      write(FIRST)
-      await savesSent(1)
-      const read = startProfileRead(client)
-      await act(async () => save.succeed(FIRST))
-      await waitFor(() => expect(client.isMutating()).toBe(0))
-      await read.answer(PROFILE_BEFORE_THE_SAVE)
-
-      expect(cachedShortcuts(client)).toEqual(FIRST)
-      // The next natural read re-validates the entry.
-      expect(client.getQueryState(queryKeys.auth.profile)?.isInvalidated).toBe(true)
+      user: { id: 7, first_name: name, preferences: { nav_shortcuts: document } },
     })
 
-    it('does not put the unsaved bar back when it answers after a save that failed', async () => {
+    const cachedName = (client: QueryClient) =>
+      (client.getQueryData(queryKeys.auth.profile) as { user?: { first_name?: string } })?.user
+        ?.first_name
+
+    /** An answer the test gives by hand. */
+    function heldAnswer() {
+      let give!: (profile: unknown) => void
+      const promise = new Promise(resolve => {
+        give = resolve
+      })
+      return { promise, give }
+    }
+
+    /** The hook on a page that shows the profile. The page's reads are answered by `answers`, oldest first. */
+    function setupOnAPage(...answers: Array<() => Promise<unknown>>) {
+      const readProfile = vi.fn(() => {
+        const answer = answers.shift()
+        return answer ? answer() : Promise.reject(new Error('a profile read the test did not expect'))
+      })
+      const client = clientStoring(ORIGINAL)
+      const { result } = renderHook(
+        () => {
+          useQuery({ queryKey: queryKeys.auth.profile, queryFn: readProfile, staleTime: Infinity })
+          return useWriteNavShortcuts()
+        },
+        { wrapper: withClient(client) }
+      )
+      const write = (document: NavShortcutsDocument) =>
+        act(() => result.current.mutate({ bar: 'bottom_bar', ids: document.bottom_bar ?? null }))
+      /** Ask for the profile, as a page mounting, the session poll or a profile edit does. */
+      const askForProfile = () => {
+        void client.refetchQueries({ queryKey: queryKeys.auth.profile })
+      }
+      return { client, write, askForProfile, readProfile }
+    }
+
+    // The server answers a read that is out during a save from before the
+    // save, and the answer can arrive after the save has settled.
+    it('makes a read again that is out when the save settles, so its old answer cannot put the bar back', async () => {
       const save = heldSave()
       holdSaves(save)
-      const { client, write } = setup(ORIGINAL)
+      const fromBeforeTheSave = heldAnswer()
+      const { client, write, askForProfile, readProfile } = setupOnAPage(
+        () => fromBeforeTheSave.promise,
+        async () => profileHolding(FIRST, 'after the save')
+      )
 
       write(FIRST)
       await savesSent(1)
-      const read = startProfileRead(client)
-      await act(async () => save.fail())
+      askForProfile()
+      await waitFor(() => expect(readProfile).toHaveBeenCalledTimes(1))
+      await act(async () => save.succeed(FIRST))
       await waitFor(() => expect(client.isMutating()).toBe(0))
-      // What the tab showed while the save was out, which the account never held.
-      await read.answer({ success: true, user: { id: 7, preferences: { nav_shortcuts: FIRST } } })
+      await act(async () => fromBeforeTheSave.give(profileHolding(ORIGINAL, 'before the save')))
 
-      expect(cachedShortcuts(client)).toEqual(ORIGINAL)
+      await waitFor(() => expect(cachedName(client)).toBe('after the save'))
+      expect(cachedShortcuts(client)).toEqual(FIRST)
+    })
+
+    // A read out when a change begins would paint the bar as stored over the
+    // change, so the change drops it. Whoever asked for it still needs the
+    // answer: a profile edit waits on that read to show the new name.
+    it('makes a read again that the change dropped when it began', async () => {
+      const save = heldSave()
+      holdSaves(save)
+      const dropped = heldAnswer()
+      const { client, write, askForProfile, readProfile } = setupOnAPage(
+        () => dropped.promise,
+        async () => profileHolding(FIRST, 'after the save')
+      )
+
+      askForProfile()
+      await waitFor(() => expect(readProfile).toHaveBeenCalledTimes(1))
+      write(FIRST)
+      await savesSent(1)
+      // Not while the save is out: that answer would be from before it.
+      expect(readProfile).toHaveBeenCalledTimes(1)
+      await act(async () => save.succeed(FIRST))
+
+      await waitFor(() => expect(cachedName(client)).toBe('after the save'))
+      expect(cachedShortcuts(client)).toEqual(FIRST)
+    })
+
+    // lib/queryClient.ts answers a save refused for a dead session by asking
+    // who is signed in, before the save's own handlers run. The tab here is
+    // given the same reply. A network answer never arrives sooner than the
+    // next task, so the question is still out when the save settles.
+    it('still learns the session has ended from a save that was refused for it', async () => {
+      const save = heldSave()
+      holdSaves(save)
+      const refused = () =>
+        new Promise((_resolve, reject) => setTimeout(() => reject(new Error('401')), 0))
+      const { client, write } = setupOnAPage(refused, refused)
+      client.getMutationCache().config.onError = () => {
+        void client.invalidateQueries({ queryKey: queryKeys.auth.profile })
+      }
+
+      write(FIRST)
+      await savesSent(1)
+      await act(async () => save.fail())
+
+      await waitFor(() =>
+        expect(client.getQueryState(queryKeys.auth.profile)?.status).toBe('error')
+      )
     })
 
     // An earlier save settling must not make the profile look due for a read
     // while a later one is still out: a page mounting then would start one.
-    it('is not invited by an earlier save while a later one is out', async () => {
+    it('are not invited by an earlier save while a later one is out', async () => {
       const { client, first, second } = await twoWritesInFlight()
 
       await act(async () => first.succeed(FIRST))
@@ -241,6 +292,8 @@ describe('useWriteNavShortcuts', () => {
     })
   })
 
+  // A save replaces the whole document, and the bar not being changed is the
+  // one the person sets on their other device.
   describe('the bar that is not being changed', () => {
     const fromAnotherDevice = ['atlas', 'browse', 'radio']
 
@@ -322,9 +375,9 @@ describe('useWriteNavShortcuts', () => {
     expect(client.getQueryData(queryKeys.auth.profile)).toEqual(nextAccount)
   })
 
-  // Dropping a profile read is for this account's entry only. After a
-  // sign-out the entry is the next session's, and its first read, dropped,
-  // would leave that session with no answer about who is signed in.
+  // A save that outlives its session leaves the next session's profile reads
+  // alone. Dropped, the first read after a sign-out would leave that session
+  // with no answer about who is signed in.
   it('leaves the next session\'s first profile read alone when a save outlives its session', async () => {
     const save = heldSave()
     holdSaves(save)
@@ -350,6 +403,35 @@ describe('useWriteNavShortcuts', () => {
 
     await expect(read).resolves.toEqual(nextAccount)
     expect(client.getQueryData(queryKeys.auth.profile)).toEqual(nextAccount)
+  })
+
+  // The same when the tab already shows the next account: a read of its
+  // profile that is out keeps its answer.
+  it('leaves a read of another account\'s profile alone when a save outlives its session', async () => {
+    const save = heldSave()
+    holdSaves(save)
+    const { client, write } = setup(ORIGINAL)
+    write(FIRST)
+    await savesSent(1)
+
+    const nextAccount = { success: true, user: { id: 8, preferences: { nav_shortcuts: null } } }
+    const itsLatest = { success: true, user: { id: 8, preferences: { nav_shortcuts: SECOND } } }
+    act(() => client.setQueryData(queryKeys.auth.profile, nextAccount))
+    let answer!: (profile: unknown) => void
+    const read = client.fetchQuery({
+      queryKey: queryKeys.auth.profile,
+      queryFn: () =>
+        new Promise(resolve => {
+          answer = resolve
+        }),
+      staleTime: 0,
+    })
+    await act(async () => save.succeed(FIRST))
+    await waitFor(() => expect(client.isMutating()).toBe(0))
+    answer(itsLatest)
+
+    await expect(read).resolves.toEqual(itsLatest)
+    expect(client.getQueryData(queryKeys.auth.profile)).toEqual(itsLatest)
   })
 
   // The tab can come to show another account with no sign-out here to clear
