@@ -4,6 +4,7 @@ import { act } from '@testing-library/react'
 import { renderWithProviders } from '@/test/utils'
 import { makeFakeCtx } from '@/test/canvasCtx'
 import { BACKGROUND_ALPHA } from '@/components/graph/graphFocus'
+import { libraryNodeTip } from '@/components/graph/test-helpers'
 
 import type { SceneMap, SceneMapNode } from '../sceneMap'
 
@@ -315,17 +316,12 @@ describe('SceneMapCanvas: a selected label holds the focus against hover', () =>
   // on, it shows `nodeLabel` for the node under the pointer on every hover,
   // whatever the lit set is. The canvas's `nodeLabel` returns the HTML-escaped
   // name, which equals `name` here because no fixture name holds a character
-  // that escaping changes; `?? 'name'` is the library's default.
+  // that escaping changes.
   it('gives the hover tooltip every node’s name while a label holds', () => {
     renderCanvas(MATADOR)
     hover(3)
     expect(forceGraphProps.enablePointerInteraction).not.toBe(false)
-    const tooltipFor = (id: number): string => {
-      const label = forceGraphProps.nodeLabel ?? 'name'
-      const n = mapNode(id)
-      return typeof label === 'function' ? String(label(n)) : String(n[label as keyof typeof n])
-    }
     // Every node: inside the held group, outside it, the held label and the other.
-    for (const n of MAP.nodes) expect(tooltipFor(n.id), `node ${n.id}`).toBe(n.name)
+    for (const n of MAP.nodes) expect(libraryNodeTip(forceGraphProps, n.id), `node ${n.id}`).toBe(n.name)
   })
 })

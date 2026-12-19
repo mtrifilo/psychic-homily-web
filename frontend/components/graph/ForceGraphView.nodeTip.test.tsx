@@ -60,7 +60,7 @@ const links: GraphLink[] = [
   { source_id: MARKUP_LABEL, target_id: 1, type: LABEL_HUB_SPOKE_EDGE_TYPE },
 ]
 
-const libraryTip = (id: number) => libraryNodeTip(h.props.value, id)
+const nodeTip = (id: number) => libraryNodeTip(h.props.value, id)
 
 describe('ForceGraphView node hover tip', () => {
   beforeEach(() => {
@@ -82,19 +82,19 @@ describe('ForceGraphView node hover tip', () => {
 
   it('hands the library no markup for an artist or label name that contains markup', () => {
     for (const id of [1, MARKUP_LABEL]) {
-      const tip = libraryTip(id)
+      const tip = nodeTip(id)
       expect(tip, `node ${id}`).not.toMatch(/[<>]/)
       expect(parsedAsHtml(tip), `node ${id}`).toEqual({ text: MARKUP, elements: 0 })
     }
   })
 
   it('shows a name with an ampersand unchanged', () => {
-    const tip = libraryTip(2)
+    const tip = nodeTip(2)
     expect(tip).toBe('Belle &amp; Sebastian')
     expect(parsedAsHtml(tip).text).toBe(AMPERSAND)
   })
 
   it('shows a name stored with a literal entity as typed', () => {
-    expect(parsedAsHtml(libraryTip(3)).text).toBe(ENTITY)
+    expect(parsedAsHtml(nodeTip(3)).text).toBe(ENTITY)
   })
 })

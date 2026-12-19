@@ -11,9 +11,22 @@
  */
 
 /**
- * The string the library hands its tooltip for the node with `id`, given the
- * props a test's stub captured from the canvas (`nodeLabel` and the `graphData`
- * nodes the canvas passed). The empty string is the library's "no tip".
+ * The string the library hands its tooltip for `obj` (a node or a link), given
+ * the canvas's `nodeLabel` or `linkLabel` prop as `accessor` (undefined when the
+ * canvas sets none). The empty string is the library's "no tip".
+ */
+export function libraryTip(accessor: unknown, obj: object): string {
+  const label = accessor ?? 'name'
+  const value =
+    typeof label === 'function'
+      ? (label as (o: unknown) => unknown)(obj)
+      : (obj as Record<string, unknown>)[String(label)]
+  return value ? String(value) : ''
+}
+
+/**
+ * The tip for the node with `id`, read off the props a test's stub captured
+ * from the canvas: its `nodeLabel` and the `graphData` nodes it passed.
  */
 export function libraryNodeTip(
   props: { nodeLabel?: unknown; graphData: { nodes: ReadonlyArray<{ id: number }> } },
@@ -21,12 +34,7 @@ export function libraryNodeTip(
 ): string {
   const node = props.graphData.nodes.find(n => n.id === id)
   if (!node) throw new Error(`node ${id} is not in the graphData handed to the library`)
-  const label = props.nodeLabel ?? 'name'
-  const value =
-    typeof label === 'function'
-      ? (label as (n: unknown) => unknown)(node)
-      : (node as unknown as Record<string, unknown>)[String(label)]
-  return value ? String(value) : ''
+  return libraryTip(props.nodeLabel, node)
 }
 
 /**

@@ -43,33 +43,33 @@ function renderGraph(centerName: string) {
   )
 }
 
-const libraryTip = (id: number) => libraryNodeTip(forceGraphProps, id)
+const nodeTip = (id: number) => libraryNodeTip(forceGraphProps, id)
 
 describe('ArtistGraphVisualization node hover tip', () => {
   it('hands the library no markup for a centre name that contains markup', () => {
     renderGraph(MARKUP)
-    const tip = libraryTip(1)
+    const tip = nodeTip(1)
     expect(tip).not.toMatch(/[<>]/)
     expect(parsedAsHtml(tip)).toEqual({ text: MARKUP, elements: 0 })
   })
 
   it('shows a centre name with an ampersand unchanged', () => {
     renderGraph('Belle & Sebastian')
-    const tip = libraryTip(1)
+    const tip = nodeTip(1)
     expect(tip).toBe('Belle &amp; Sebastian')
     expect(parsedAsHtml(tip).text).toBe('Belle & Sebastian')
   })
 
   it('shows a centre name stored with a literal entity as typed', () => {
     renderGraph('She&#x27;s Green')
-    expect(parsedAsHtml(libraryTip(1)).text).toBe('She&#x27;s Green')
+    expect(parsedAsHtml(nodeTip(1)).text).toBe('She&#x27;s Green')
   })
 
   // A satellite's name lives in the graph's own tooltip, so the library shows
   // none: the empty string is the library's "no tip".
   it('gives the library an empty tip for every other node', () => {
     renderGraph('Matador Records')
-    expect(libraryTip(1)).toBe('Matador Records')
-    expect(libraryTip(2)).toBe('')
+    expect(nodeTip(1)).toBe('Matador Records')
+    expect(nodeTip(2)).toBe('')
   })
 })

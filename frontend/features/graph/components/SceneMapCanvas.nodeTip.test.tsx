@@ -19,7 +19,7 @@ vi.mock('next/dynamic', () => ({
     },
 }))
 
-import { libraryNodeTip, parsedAsHtml } from '@/components/graph/test-helpers'
+import { libraryNodeTip, libraryTip, parsedAsHtml } from '@/components/graph/test-helpers'
 
 import { SceneMapCanvas } from './SceneMapCanvas'
 
@@ -61,7 +61,7 @@ const MAP: SceneMap = {
   epoch: new Date('2020-01-01T00:00:00Z'),
 }
 
-const libraryTip = (id: number) => libraryNodeTip(forceGraphProps, id)
+const nodeTip = (id: number) => libraryNodeTip(forceGraphProps, id)
 
 describe('SceneMapCanvas node hover tip', () => {
   beforeEach(() => {
@@ -81,28 +81,26 @@ describe('SceneMapCanvas node hover tip', () => {
 
   it('hands the library no markup for an artist or label name that contains markup', () => {
     for (const id of [1, MARKUP_LABEL]) {
-      const tip = libraryTip(id)
+      const tip = nodeTip(id)
       expect(tip, `node ${id}`).not.toMatch(/[<>]/)
       expect(parsedAsHtml(tip), `node ${id}`).toEqual({ text: MARKUP, elements: 0 })
     }
   })
 
   it('shows a name with an ampersand unchanged', () => {
-    const tip = libraryTip(2)
+    const tip = nodeTip(2)
     expect(tip).toBe('Belle &amp; Sebastian')
     expect(parsedAsHtml(tip).text).toBe(AMPERSAND)
   })
 
   it('shows a name stored with a literal entity as typed', () => {
-    expect(parsedAsHtml(libraryTip(3)).text).toBe(ENTITY)
+    expect(parsedAsHtml(nodeTip(3)).text).toBe(ENTITY)
   })
 
   // The library's default link tip reads a link's `name` field, so a link that
   // ever carried one must still produce no tip.
   it('gives the library no link tip, even for a link carrying a name', () => {
     const link = { ...forceGraphProps.graphData.links[0], name: MARKUP }
-    const label = forceGraphProps.linkLabel ?? 'name'
-    const tip = typeof label === 'function' ? label(link) : link[label]
-    expect(tip || '').toBe('')
+    expect(libraryTip(forceGraphProps.linkLabel, link)).toBe('')
   })
 })
