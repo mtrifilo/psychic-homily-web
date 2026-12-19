@@ -264,7 +264,7 @@ expect_line "Filters, 2026-11-09 → 2026-12-06: all segments \`referrerHostname
 IFS= read -r -d '' expected_incidents <<'ROWS'
 From `https://status.search.google.com/incidents.json`, read 2026-12-12; times are UTC.
 
-Google can open an entry with a preannouncement, so an entry's opening time need not be when the update was released, and an update can be posted days after the date it reports: the release and completion dates are in the text of its updates, quoted from the feed and listed oldest first in the second table.
+Google can open an entry with a preannouncement and can post an update days after the date it reports, so an entry's opening time need not be its release: the release and completion dates are in its updates, listed oldest first in the second table, either as a date in an update's text, quoted from the feed, or, where the text names none, as the update's posting time, the only time the feed gives for it.
 
 | Incident | Entry opened | Entry closed |
 | --- | --- | --- |
@@ -275,6 +275,7 @@ Google can open an entry with a preannouncement, so an entry's opening time need
 | `Markup [stays](https://example.invalid/) 'inert' <b>here</b>` | 2026-11-21 00:00 | 2026-11-21 01:00 |
 | `Null end, empty updates` | 2026-11-24 15:00 | no end recorded |
 | `A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on.` | 2026-11-26 00:00 | 2026-11-27 00:00 |
+| `Released with no date in its text` | 2026-12-01 16:00 | 2026-12-03 09:00 |
 | `Starts on the last day \| with a pipe` | 2026-12-06 23:30 | 2026-12-09 10:00 |
 
 | Incident | Update posted | Status | Text |
@@ -286,10 +287,12 @@ Google can open an entry with a preannouncement, so an entry's opening time need
 | `Offset times convert to UTC` | 2026-11-15 16:30 | `SERVICE_INFORMATION` | `Listed second at the same time, so the older.` |
 | `Offset times convert to UTC` | 2026-11-15 16:30 | `AVAILABLE` | `Times with an offset are listed in UTC; listed first at the same time, so the newer.` |
 | `No end key, preannounced only` | 2026-11-20 15:01 | `SERVICE_INFORMATION` | `Preannounced the invented update, which changes how invented pages are ranked for invented questions. It applies to every invented location and language. This update is scheduled to be released in the coming weeks, and its rollout may take up to two weeks to complete once it starts.` |
-| `Markup [stays](https://example.invalid/) 'inert' <b>here</b>` | 2026-11-21 00:20 | `SERVICE_DISRUPTION` | `A pipe \| a 'backtick' [a link](https://example.invalid/) <https://example.invalid/auto> <b>bold</b> and a second line, C:\ \| a path,   a C1 control,   a tag` |
+| `Markup [stays](https://example.invalid/) 'inert' <b>here</b>` | 2026-11-21 00:20 | `SERVICE_DISRUPTION` | `A pipe \| a 'backtick' [a link](https://example.invalid/) <https://example.invalid/auto> <b>bold</b> and a second line, C:\ \| a path,   a C1 control,   a tag,   a lone surrogate` |
 | `Null end, empty updates` |  |  | no updates are listed |
 | `A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long e` (cut; 223 characters in all; the full text is on the Search Status Dashboard) | 2026-11-26 01:00 | status of an unknown type | `A status that is not a string.` |
 | `A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long e` (cut; 223 characters in all; the full text is on the Search Status Dashboard) | 2026-11-26 02:00 | none given | `An empty status.` |
+| `Released with no date in its text` | 2026-12-01 16:02 | `SERVICE_INFORMATION` | `Released the invented update <https://example.invalid/>, which applies globally.` |
+| `Released with no date in its text` | 2026-12-03 09:00 | `AVAILABLE` | `The rollout was complete as of December 3, 2026.` |
 | `Starts on the last day \| with a pipe` |  |  | no updates are listed |
 ROWS
 expected_incidents="${expected_incidents%$'\n'}"

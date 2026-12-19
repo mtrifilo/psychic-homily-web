@@ -660,7 +660,7 @@ def parse_time(value):
 def clean(text):
     """Third-party text as one line of a code span: no control or invisible characters."""
     return re.sub(r"[\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f"
-                  r"\ufeff\ufff9-\ufffb\U000e0000-\U000e007f]", " ", text)
+                  r"\ud800-\udfff\ufeff\ufff9-\ufffb\U000e0000-\U000e007f]", " ", text)
 
 
 def cell_code(text):
@@ -746,9 +746,10 @@ else:
     if not overlapping:
         emit(f"The feed was read and none of its {len(incidents)} incidents overlaps this window.")
     else:
-        emit("Google can open an entry with a preannouncement, so an entry's opening time need not be when the update "
-             "was released, and an update can be posted days after the date it reports: the release and completion dates are "
-             "in the text of its updates, quoted from the feed and listed oldest first in the second table.")
+        emit("Google can open an entry with a preannouncement and can post an update days after the date it reports, "
+             "so an entry's opening time need not be its release: the release and completion dates are in its updates, "
+             "listed oldest first in the second table, either as a date in an update's text, quoted from the feed, or, "
+             "where the text names none, as the update's posting time, the only time the feed gives for it.")
         emit("")
         emit("| Incident | Entry opened | Entry closed |")
         emit("| --- | --- | --- |")
