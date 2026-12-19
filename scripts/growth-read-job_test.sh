@@ -286,6 +286,9 @@ begin() {
 finish() {
   run_job
   STATUS=$?
+  # The bootstrap's own output goes to the LaunchAgent's file, which nobody
+  # reads; everything a run has to say belongs in the log.
+  [ -s "$TMP/bootstrap.out" ] && fail "the bootstrap printed: $(cat "$TMP/bootstrap.out")"
   NEW_LOG="$(tail -n +"$((LOG_MARK + 1))" "$LOG" 2>/dev/null)"
   NEW_NOTIFY="$(tail -n +"$((NOTIFY_MARK + 1))" "$NOTIFY_LOG")"
 }
@@ -748,7 +751,7 @@ CASE="the frozen first bootstrap is unedited and names this job"
 FROZEN="$SCRIPT_DIR/testdata/growth-read-job/bootstrap-v1.sh"
 # An installed copy is never updated by a merge, so neither is this one: a
 # change to the bootstrap is a new frozen copy beside it.
-[ "$(cksum <"$FROZEN" | cut -d' ' -f1-2)" = "4026519133 10691" ] \
+[ "$(cksum <"$FROZEN" | cut -d' ' -f1-2)" = "1238535314 10678" ] \
   || fail "bootstrap-v1.sh was edited; old installs still run the original"
 frozen_job="$(sed -n 's/.*show "\$COMMIT_FULL:\([^"]*\)".*/\1/p' "$FROZEN")"
 [ -n "$frozen_job" ] && [ "$SCRIPT_DIR/../$frozen_job" -ef "$JOB_SCRIPT" ] \

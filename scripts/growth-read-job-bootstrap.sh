@@ -230,8 +230,8 @@ COMMIT="${COMMIT_FULL:0:12}"
 quiet_git show "$COMMIT_FULL:scripts/growth-read-job.sh" >"$STATE_DIR/job.sh" 2>/dev/null \
   || fail "scripts/growth-read-job.sh is not in origin/main"
 
-LOG_BYTES_BEFORE_FIRE="$(wc -c <"$LOG" 2>/dev/null | tr -d ' ')"
-LOG_BYTES_BEFORE_FIRE="${LOG_BYTES_BEFORE_FIRE:-0}"
+LOG_BYTES_BEFORE_FIRE=0
+if [ -f "$LOG" ]; then LOG_BYTES_BEFORE_FIRE="$(wc -c <"$LOG" | tr -d ' ')"; fi
 run_child bash "$STATE_DIR/job.sh" fire "$REPO" "$OUT_DIR" "$STATE_DIR" "$COMMIT_FULL" "$STARTED" "$LOG"
 status=$?
 rm -f "$STATE_DIR/job.sh"
