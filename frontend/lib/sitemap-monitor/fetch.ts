@@ -65,13 +65,16 @@ function emptyCounts(): Record<Family, number> {
   return Object.fromEntries(SITEMAP_FAMILIES.map(f => [f, 0])) as Record<Family, number>
 }
 
-/** How many hops to follow. The real chain is at most one (apex → www). */
+/** How many hops to follow. A hop between the apex and `www` hosts is one. */
 const MAX_REDIRECTS = 5
 
 /** Bodies larger than this are a compromised or wedged origin, not a sitemap. */
 const MAX_BODY_BYTES = 128 * 1024 * 1024
 
-/** Request header carrying `config.firewallKey`; a firewall Bypass rule matches it. */
+/**
+ * Request header carrying `config.firewallKey`. A firewall Bypass rule outside
+ * this repository matches this exact name, and lib/sentry-scrub.ts lists it.
+ */
 export const FIREWALL_KEY_HEADER = 'x-sitemap-monitor-key'
 
 /**
@@ -110,10 +113,10 @@ function isRedirect(status: number): boolean {
  * GET a URL, following redirects MANUALLY so each hop re-derives its own
  * headers, and returning the final response whatever its status.
  *
- * Manual rather than `redirect: 'follow'` because production legitimately
- * redirects the apex to `www`, and the automatic follow would carry the bypass
- * token across that origin change. Following by hand is what lets `headersFor`
- * decide per hop.
+ * Manual rather than `redirect: 'follow'` because one of production's apex and
+ * `www` hosts redirects to the other, and the automatic follow would carry the
+ * secret headers across that origin change. Following by hand is what lets
+ * `headersFor` decide per hop.
  *
  * Non-2xx is NOT an error here: the reachability probe needs the status code
  * itself (a 404 is the finding, not an exception). `fetchDocument` applies the
@@ -701,17 +704,16 @@ async function fetchShardCount(
  * Probe sampled URLs, catching the inverse failure: a sitemap that is the right
  * size but advertises URLs that 404.
  *
- * Redirects are followed and the FINAL status is what counts. The sitemap
- * emits apex-host URLs (`https://psychichomily.com/...`) while the site is
- * served from `www`, so every entry legitimately redirects once; asserting on
- * the first hop would fail every sample.
+ * Redirects are followed and the FINAL status is what counts. A sitemap URL
+ * can legitimately redirect (between the apex and `www` hosts, for one), and
+ * asserting on the first hop would fail such a sample.
  *
  * Every URL is re-anchored to the target origin before the request, so the
  * bypass header cannot be sent to a host named by the fetched document.
  * `walkSitemap` already rebases; this is the enforcing boundary, and it fails
  * the sample rather than silently probing elsewhere. Even if the target itself
- * redirected off-origin, `headersFor` re-derives per hop, so the token is
- * dropped on the foreign hop rather than following it.
+ * redirected off-origin, `headersFor` re-derives per hop, so the secret headers
+ * are dropped on the foreign hop rather than following it.
  */
 export async function sampleUrls(
   urls: readonly string[],

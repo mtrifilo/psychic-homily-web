@@ -625,6 +625,14 @@ describe('request headers', () => {
     ])
   }
 
+  // Both names are matched outside this module: the env name by the workflow's
+  // env key and the Actions secret, the header name by the firewall Bypass rule
+  // and lib/sentry-scrub.ts. Renaming either means changing those too.
+  it('keeps the names the workflow and the firewall rule match', () => {
+    expect(FIREWALL_KEY_ENV).toBe('SITEMAP_MONITOR_FIREWALL_KEY')
+    expect(FIREWALL_KEY_HEADER).toBe('x-sitemap-monitor-key')
+  })
+
   it.each([
     ['unset', {}],
     ['blank', { [FIREWALL_KEY_ENV]: '  ' }],

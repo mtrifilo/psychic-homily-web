@@ -71,10 +71,13 @@ export interface MonitorConfig {
 
 export type Env = Record<string, string | undefined>
 
-/** Environment variable, and Actions secret, holding `firewallKey`. */
+/**
+ * Environment variable holding `firewallKey`. The workflow's env key and the
+ * Actions secret it reads carry this same name.
+ */
 export const FIREWALL_KEY_ENV = 'SITEMAP_MONITOR_FIREWALL_KEY'
 
-/** Visible ASCII only: every character a request header carries verbatim. */
+/** Visible ASCII, no whitespace: printable characters that fetch sends unchanged. */
 const HEADER_SAFE = /^[\x21-\x7e]+$/
 
 function readString(env: Env, key: string, fallback: string): string {
@@ -115,10 +118,11 @@ function readBoolean(env: Env, key: string, fallback: boolean): boolean {
 /**
  * A secret sent as a request header. Empty means not set.
  *
- * Validated here because fetch rejects a header value carrying a control or
- * non-ASCII character with an error that quotes the value, and per-request
- * failure text reaches the Actions log and the Discord alert. This error, which
- * reaches them too, names the setting and never the value.
+ * Restricted to visible ASCII so the value a firewall rule matches is
+ * unambiguous, and because fetch rejects some other characters (a newline,
+ * NUL, anything above U+00FF) with an error that quotes the value, and
+ * per-request failure text reaches the Actions log and the Discord alert. This
+ * error, which reaches them too, names the setting and never the value.
  */
 function readHeaderSecret(env: Env, key: string): string {
   const value = readString(env, key, '')

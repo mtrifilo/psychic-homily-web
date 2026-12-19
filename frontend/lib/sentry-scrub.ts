@@ -33,6 +33,14 @@
  * backend's page refresh sender (from PAGE_REFRESH_VERCEL_BYPASS) on every
  * revalidate request, and stage-check tooling (from VERCEL_PROTECTION_BYPASS).
  *
+ * `x-sitemap-monitor-key` carries the sitemap monitor's firewall key, which
+ * lets a request past the firewall's bot check on the production site. The
+ * monitor (lib/sitemap-monitor, from SITEMAP_MONITOR_FIREWALL_KEY) sends it on
+ * every request to its target on its production runs, the daily scheduled one
+ * included, and those that reach a server function report to Sentry like any
+ * visitor's, so this scrub is load-bearing. The SDK's name-fragment redaction covers the
+ * span attribute but not `request.headers`.
+ *
  * `cookie` carries the session token (`auth_token`) of every signed-in
  * visitor, and on a protected deployment the cookie Vercel sets in exchange
  * for the bypass secret.
@@ -58,8 +66,18 @@ interface ScrubbableEvent {
 
 const FILTERED = '[Filtered]'
 
+// Literals, not imports: this module stays import-free for the edge bundle.
+// sentry-scrub.test.ts pins the two names defined elsewhere in this repo, the
+// revalidate secret header and the sitemap monitor's key header, to their
+// constants.
 const SECRET_HEADERS = new Set(
-  ['x-internal-secret', 'authorization', 'x-vercel-protection-bypass', 'cookie'].map(normalizeKey)
+  [
+    'x-internal-secret',
+    'authorization',
+    'x-vercel-protection-bypass',
+    'x-sitemap-monitor-key',
+    'cookie',
+  ].map(normalizeKey)
 )
 
 const HEADER_ATTRIBUTE_PREFIX = 'http.request.header.'

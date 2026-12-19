@@ -116,9 +116,10 @@ describe('resolveConfig', () => {
       )
     })
 
-    // fetch rejects these with an error that quotes the value, and that error
-    // would reach the Actions log and the Discord alert. Rejected here instead,
-    // with a message that names the setting and never the value.
+    // Only visible ASCII is accepted. fetch itself sends an inner space or a
+    // Latin-1 letter, but rejects a newline with an error that quotes the value,
+    // which would reach the Actions log and the Discord alert. The message here
+    // names the setting and never the value.
     it.each([
       ['an inner space', 'test-key not-a-secret'],
       ['an inner newline', 'test-key\nnot-a-secret'],
