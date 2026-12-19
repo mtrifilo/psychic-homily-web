@@ -14,8 +14,9 @@ import { warmRoutes } from '../helpers/navigation'
  * the two together say which rows a search leaves on screen.
  */
 
-// A WFMU channel and a WFMU show share the word "drummer"; the show's host,
-// Doug Schulkind, is named nowhere else in the seed.
+// A WFMU channel and a WFMU show share the word "drummer". The show's host,
+// Doug Schulkind, is in no other station name, show name or host, which are
+// the three fields the radio search matches.
 const CHANNEL_ROW = /^Give the Drummer Radio\s*Channel · WFMU$/
 const SHOW_ROW = /^Give The Drummer Some\s+w\/ Doug Schulkind\s*WFMU$/
 const SHOW_NAME = 'Give The Drummer Some'

@@ -321,8 +321,8 @@ interface FetchEntitySearchResult {
  * Helper: turn a settled promise result into either the resolved value
  * (so it flows through the existing mapper code unchanged) or the fallback
  * shape when the request rejected. We deliberately don't surface per-request
- * errors — partial failure resilience is intentional. The only signal we
- * preserve is the rejected-count tally, used to detect the all-fail case.
+ * errors: partial failure resilience is intentional. The only signal kept
+ * is whether every request rejected.
  */
 function settledValue<T>(settled: PromiseSettledResult<T>, fallback: T): T {
   return settled.status === 'fulfilled' ? settled.value : fallback
@@ -505,8 +505,9 @@ export function useEntitySearch(
     placeholderData: EMPTY_FETCH_RESULT,
   })
 
-  // Flatten the internal envelope so the public `data` keeps its existing
-  // EntitySearchResults shape; only `searchError` is new.
+  // `data` has the EntitySearchResults shape and nothing else. `radio` and
+  // `searchError` are returned beside it, so a consumer that reads every list
+  // in `data` (the pickers) never meets a radio row.
   const data = result.data?.results ?? EMPTY_RESULTS
   const radio = result.data?.radio ?? EMPTY_RADIO
   const searchError = result.data?.allFailed ?? false

@@ -331,7 +331,7 @@ Notes: Needs an alert with more than five shows, so its row has the [Show ...] c
 5. `expect url path=/radio/wfmu`
 6. `expect visible role=heading name="WFMU"`
 
-**Transition `show-opens-and-comes-back-as-a-recent`** (after reaching it; once, first theme, 390)
+**Transition `recent-click-enter-and-clear`** (after reaching it; once, first theme, 390)
 
 1. `type css="input[placeholder='Search entities or go to page...']"`
 2. `expect visible role=option name~/^Sydney\s*WFMU$/`
@@ -345,10 +345,25 @@ Notes: Needs an alert with more than five shows, so its row has the [Show ...] c
 10. `click role=option name="Sydney"`
 11. `expect url path=/radio/wfmu/sydney`
 12. `expect visible role=heading name="Sydney"`
+13. `goto /privacy`
+14. `press Control+k`
+15. `expect visible role=option name="Sydney"`
+16. `press Enter`
+17. `expect url path=/radio/wfmu/sydney`
+18. `expect visible role=heading name="Sydney"`
+19. `goto /privacy`
+20. `press Control+k`
+21. `expect visible role=option name="Sydney"`
+22. `click role=option name="Clear recent searches"`
+23. `expect visible role=option name~/^Shows/`
+24. `expect absent role=option name="Sydney"`
+25. `expect absent role=option name="Clear recent searches"`
+26. `screenshot after-clear`
+27. `expect visible role=option name~/^Shows/`
 
-**Covers** `frontend/components/layout/CommandPalette.tsx`, `frontend/lib/hooks/common/useCommandPalette.ts`, `frontend/lib/hooks/common/useEntitySearch.ts`, `backend/internal/api/handlers/catalog/radio_search.go`, `backend/internal/services/contracts/radio_search.go`
+**Covers** `frontend/components/layout/CommandPalette.tsx`, `frontend/components/ui/command.tsx`, `frontend/lib/hooks/common/useCommandPalette.ts`, `frontend/lib/hooks/common/useEntitySearch.ts`, `backend/internal/api/handlers/catalog/radio_search.go`, `backend/internal/services/contracts/radio_search.go`
 
-Notes: Stage catalogue data, read 2026-12-19: WFMU's show Wake is hosted by Clay Pigeon and in service; The Dusty Show has the same host and is dormant, so its row reads Inactive; WFMU is a station in Jersey City, NJ; one radio show is named Sydney. Typing clay finds Wake and The Dusty Show by their host alone, which proves both the host search and that the palette keeps such rows. The palette opens with the keyboard shortcut because the top bar's search control differs by width. Each search sends eight requests and the command makes six searches (one in each of the four runs of the checks, one in each transition); anonymous reads are limited to 100 a minute per address, so if stage answers 429 narrow the run with --themes and --viewports. The second transition leaves a recent in the browser's own storage; each run has its own browser context, so nothing carries over.
+Notes: Stage catalogue data, read 2026-12-19: WFMU's show Wake is hosted by Clay Pigeon and in service; The Dusty Show has the same host and is dormant, so its row reads Inactive; WFMU is a station in Jersey City, NJ; one radio show is named Sydney. A nightly job moves WFMU shows between active and dormant by whether they are on the station's schedule grid, so when the Wake or Inactive check fails, read both shows' lifecycle_state on stage before reporting a defect. Typing clay finds Wake and The Dusty Show by their host alone, which proves both the host search and that the palette keeps such rows. The palette opens with the keyboard shortcut because the top bar's search control differs by width. The second transition picks a show, opens its recent by click and with Enter (the recent is the first row of a just-opened palette, so it is the selected one), then clears the recents. The recent lives in the browser's own storage and each run has its own browser context, so nothing is written to stage and nothing carries over. Each search sends eight requests and the command makes six searches (one in each of the four runs of the checks, one in each transition); anonymous reads are limited to 100 a minute per address, so if stage answers 429 narrow the run with --themes and --viewports. Not opened by this entry: the other users of the shared command primitives in components/ui/command.tsx (the Atlas search, the city filters, the two home city controls), and the radio pages' own data; frontend/features/radio/api.ts is left out of covers because this entry reads one endpoint of the many it lists.
 
 ## settings
 

@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest'
 import { screen, act, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithProviders } from '@/test/utils'
+import { defaultFilter } from 'cmdk'
 import { CommandPalette, adminRoutes } from './CommandPalette'
 import { isValidTab, adminNavGroups, adminTabHref } from './adminNav'
 
@@ -1334,18 +1335,28 @@ describe('CommandPalette: radio results', () => {
     ])
   })
 
-  // cmdk's own score would put "Ken" (the name ends at the match) above
-  // "Barbie and Ken"; the palette keeps the order the endpoint ranked.
-  it('keeps stations above shows and the shows in the order given', async () => {
-    seedSearch([
-      station(8, 'Ken Radio', '/radio/ken-radio'),
-      show(1, 'Barbie and Ken'),
-      show(2, 'Ken'),
-    ])
+  // The two order tests below only guard anything while cmdk, left to itself,
+  // would put the second name above the first. This states that premise, so a
+  // cmdk release that scores differently fails here and not silently.
+  const expectCmdkAloneToReverse = (first: string, second: string, typed: string) =>
+    expect(defaultFilter(second, typed)).toBeGreaterThan(defaultFilter(first, typed))
+
+  it('keeps stations above shows', async () => {
+    expectCmdkAloneToReverse('Ken Radio', 'Ken', 'ken')
+    seedSearch([station(8, 'Ken Radio', '/radio/ken-radio'), show(2, 'Ken')])
 
     await search('ken')
 
-    expect(radioRowNames()).toEqual(['Ken Radio', 'Barbie and Ken', 'Ken'])
+    expect(radioRowNames()).toEqual(['Ken Radio', 'Ken'])
+  })
+
+  it('keeps shows in the order the search ranked them', async () => {
+    expectCmdkAloneToReverse('Kentucky Fried', 'Ken', 'ken')
+    seedSearch([show(1, 'Kentucky Fried'), show(2, 'Ken')])
+
+    await search('ken')
+
+    expect(radioRowNames()).toEqual(['Kentucky Fried', 'Ken'])
   })
 
   it('keeps a show found by its host alone, with the host and the station', async () => {
