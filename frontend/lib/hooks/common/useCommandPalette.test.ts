@@ -74,6 +74,9 @@ describe('useCommandPalette', () => {
   })
 
   describe('recent searches', () => {
+    const storedRecents = (): unknown =>
+      JSON.parse(localStorage.getItem('command-palette-recent') ?? 'null')
+
     it('should return empty array when no recent searches', () => {
       const { result } = renderHook(() => useCommandPalette())
       expect(result.current.getRecentSearches()).toEqual([])
@@ -83,22 +86,22 @@ describe('useCommandPalette', () => {
       const { result } = renderHook(() => useCommandPalette())
 
       act(() => {
-        result.current.addRecentSearch('Shows')
+        result.current.addRecentSearch({ label: 'Shows' })
       })
-      expect(result.current.getRecentSearches()).toEqual(['Shows'])
+      expect(result.current.getRecentSearches()).toEqual([{ label: 'Shows' }])
     })
 
     it('should deduplicate recent searches and move to front', () => {
       const { result } = renderHook(() => useCommandPalette())
 
       act(() => {
-        result.current.addRecentSearch('Shows')
-        result.current.addRecentSearch('Artists')
-        result.current.addRecentSearch('Shows')
+        result.current.addRecentSearch({ label: 'Shows' })
+        result.current.addRecentSearch({ label: 'Artists' })
+        result.current.addRecentSearch({ label: 'Shows' })
       })
 
       const recent = result.current.getRecentSearches()
-      expect(recent).toEqual(['Shows', 'Artists'])
+      expect(recent).toEqual([{ label: 'Shows' }, { label: 'Artists' }])
     })
 
     it('drops stored entries the caller names as the same destination', () => {
@@ -109,19 +112,112 @@ describe('useCommandPalette', () => {
       const { result } = renderHook(() => useCommandPalette())
 
       act(() => {
-        result.current.addRecentSearch('Library', stored => stored === 'My Library')
+        result.current.addRecentSearch(
+          { label: 'Library' },
+          stored => stored.label === 'My Library'
+        )
       })
 
-      expect(result.current.getRecentSearches()).toEqual(['Library', 'A', 'B', 'C', 'D'])
+      expect(result.current.getRecentSearches()).toEqual(
+        ['Library', 'A', 'B', 'C', 'D'].map(label => ({ label }))
+      )
     })
 
-    it.each([['{}'], ['5'], ['true'], ['[null, "Shows", 3]']])(
-      'reads stored %s as only its string entries',
+    it.each([['{}'], ['5'], ['true'], ['[null, "Shows", 3, "  ", ["Shows"]]']])(
+      'reads stored %s as only its usable entries',
       stored => {
         localStorage.setItem('command-palette-recent', stored)
         const { result } = renderHook(() => useCommandPalette())
-        const expected = stored.startsWith('[') ? ['Shows'] : []
+        const expected = stored.startsWith('[') ? [{ label: 'Shows' }] : []
         expect(result.current.getRecentSearches()).toEqual(expected)
+      }
+    )
+
+    it('keeps an entity with its path, and a page as its bare label', () => {
+      const { result } = renderHook(() => useCommandPalette())
+
+      act(() => {
+        result.current.addRecentSearch({ label: 'Shows' })
+        result.current.addRecentSearch({ label: 'Sunn O)))', href: '/artists/sunn-o' })
+      })
+
+      expect(result.current.getRecentSearches()).toEqual([
+        { label: 'Sunn O)))', href: '/artists/sunn-o' },
+        { label: 'Shows' },
+      ])
+      // A page stays the bare string every earlier version of the app reads.
+      expect(storedRecents()).toEqual([
+        { label: 'Sunn O)))', href: '/artists/sunn-o' },
+        'Shows',
+      ])
+    })
+
+    it('treats one path as one entry, whatever it is called', () => {
+      const { result } = renderHook(() => useCommandPalette())
+
+      act(() => {
+        result.current.addRecentSearch({ label: 'Old Name', href: '/artists/one' })
+        result.current.addRecentSearch({ label: 'Shows' })
+        result.current.addRecentSearch({ label: 'New Name', href: '/artists/one' })
+      })
+
+      expect(result.current.getRecentSearches()).toEqual([
+        { label: 'New Name', href: '/artists/one' },
+        { label: 'Shows' },
+      ])
+    })
+
+    it('keeps two paths, and a bare label, that share a name as separate entries', () => {
+      const { result } = renderHook(() => useCommandPalette())
+
+      act(() => {
+        result.current.addRecentSearch({ label: 'Low' })
+        result.current.addRecentSearch({ label: 'Low', href: '/venues/low' })
+        result.current.addRecentSearch({ label: 'Low', href: '/artists/low' })
+      })
+
+      expect(result.current.getRecentSearches()).toEqual([
+        { label: 'Low', href: '/artists/low' },
+        { label: 'Low', href: '/venues/low' },
+        { label: 'Low' },
+      ])
+    })
+
+    it.each([
+      ['a protocol-relative address', '//evil.example/artists/x'],
+      ['a backslash the browser reads as a slash', '/\\evil.example/x'],
+      ['a tab the browser drops', '/\t/evil.example/x'],
+      ['an absolute address', 'https://evil.example/artists/x'],
+      ['a script address', 'javascript:alert(1)'],
+      ['a path with no leading slash', 'artists/x'],
+      ['an empty path', ''],
+      ['a path that is not text', 5],
+      ['no path at all', undefined],
+    ])('drops a stored entry whose path is %s', (_what, href) => {
+      localStorage.setItem(
+        'command-palette-recent',
+        JSON.stringify([
+          { label: 'Bad', href },
+          { label: 'Good', href: '/artists/good?tab=shows#graph' },
+        ])
+      )
+      const { result } = renderHook(() => useCommandPalette())
+
+      expect(result.current.getRecentSearches()).toEqual([
+        { label: 'Good', href: '/artists/good?tab=shows#graph' },
+      ])
+    })
+
+    it.each([[5], [null], [''], ['   ']])(
+      'drops a stored entry whose label is %j',
+      label => {
+        localStorage.setItem(
+          'command-palette-recent',
+          JSON.stringify([{ label, href: '/artists/x' }])
+        )
+        const { result } = renderHook(() => useCommandPalette())
+
+        expect(result.current.getRecentSearches()).toEqual([])
       }
     )
 
@@ -129,26 +225,23 @@ describe('useCommandPalette', () => {
       const { result } = renderHook(() => useCommandPalette())
 
       act(() => {
-        result.current.addRecentSearch('A')
-        result.current.addRecentSearch('B')
-        result.current.addRecentSearch('C')
-        result.current.addRecentSearch('D')
-        result.current.addRecentSearch('E')
-        result.current.addRecentSearch('F')
+        for (const label of ['A', 'B', 'C', 'D', 'E', 'F']) {
+          result.current.addRecentSearch({ label })
+        }
       })
 
       const recent = result.current.getRecentSearches()
       expect(recent).toHaveLength(5)
-      expect(recent[0]).toBe('F')
-      expect(recent).not.toContain('A')
+      expect(recent[0]).toEqual({ label: 'F' })
+      expect(recent).not.toContainEqual({ label: 'A' })
     })
 
     it('should not add empty/whitespace searches', () => {
       const { result } = renderHook(() => useCommandPalette())
 
       act(() => {
-        result.current.addRecentSearch('')
-        result.current.addRecentSearch('   ')
+        result.current.addRecentSearch({ label: '' })
+        result.current.addRecentSearch({ label: '   ', href: '/artists/x' })
       })
       expect(result.current.getRecentSearches()).toEqual([])
     })
@@ -157,8 +250,8 @@ describe('useCommandPalette', () => {
       const { result } = renderHook(() => useCommandPalette())
 
       act(() => {
-        result.current.addRecentSearch('Shows')
-        result.current.addRecentSearch('Artists')
+        result.current.addRecentSearch({ label: 'Shows' })
+        result.current.addRecentSearch({ label: 'Artists' })
         result.current.clearRecentSearches()
       })
 
