@@ -268,6 +268,45 @@ describe('artists/[slug] generateMetadata', () => {
     expect((meta.openGraph as { type?: string })?.type).toBe('website')
   })
 
+  describe('when the artist read dies on a stale keep-alive connection', () => {
+    const connectionReset = () =>
+      new TypeError('fetch failed', {
+        cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }),
+      })
+    const artistReads = () =>
+      fetchMock.mock.calls.filter(call => !String(call[0]).includes('/shows?'))
+
+    it("sends the read again and titles the page with the artist's name", async () => {
+      let resets = 1
+      stubMetadataReads({
+        artist: () => {
+          if (resets-- > 0) throw connectionReset()
+          return okResponse(buildArtist({ id: ARTIST_ID, stats: STATS }))
+        },
+      })
+
+      expect((await metadataFor()).title).toBe('Headliner Band · Phoenix, AZ')
+      expect(artistReads()).toHaveLength(2)
+      expect(Sentry.captureException).not.toHaveBeenCalled()
+    })
+
+    it('falls back to the "Artist" title and reports once when the second read fails too', async () => {
+      stubMetadataReads({
+        artist: () => {
+          throw connectionReset()
+        },
+      })
+
+      expect((await metadataFor()).title).toBe('Artist')
+      expect(artistReads()).toHaveLength(2)
+      expect(Sentry.captureException).toHaveBeenCalledTimes(1)
+      expect(Sentry.captureException).toHaveBeenCalledWith(
+        expect.any(TypeError),
+        expect.objectContaining({ tags: { service: 'artist-page' } }),
+      )
+    })
+  })
+
   it('falls back to the "Artist" title when the artist is missing', async () => {
     stubMetadataReads({ artist: () => errorResponse(404), upcoming: () => errorResponse(404) })
 

@@ -22,7 +22,15 @@ const EXEMPT: Record<string, string> = {
   'lib/admin-artist-route.ts': 'PATCH, which the exemption never covers',
   'lib/ai-extraction-throttle.ts': 'POST, which the exemption never covers',
   'lib/api.ts': 'the browser request helper (credentials: include); server reads do not use it',
+  'lib/ssr/serverReadFetch.ts':
+    'a transport wrapper that sends the headers its caller passes; each caller is counted here by its serverReadFetch( call',
 }
+
+/**
+ * A request this inventory counts: a direct `fetch`, an injected `fetchImpl`,
+ * or `serverReadFetch`, which sends whatever headers its caller hands it.
+ */
+const FETCH_CALL = /\b(?:fetch|fetchImpl|serverReadFetch)\(/g
 
 const ROOT = join(__dirname, '..', '..')
 const SCANNED = ['app', 'lib', 'features', 'components', 'proxy.ts']
@@ -38,7 +46,7 @@ function sourceFiles(path: string): string[] {
 function isServerBackendReader(source: string): boolean {
   const head = source.split('\n').slice(0, 5).join('\n')
   if (/['"]use client['"]/.test(head)) return false
-  if (!/\bfetch(Impl)?\(/.test(source)) return false
+  if (count(source, FETCH_CALL) === 0) return false
   return /API_BASE_URL|BACKEND_URL|Endpoints\b|buildUrl|fetchImpl/.test(source)
 }
 
@@ -72,7 +80,7 @@ describe('server-read secret inventory', () => {
         expect(source).not.toContain('serverReadHeaders(')
         return
       }
-      const fetches = count(source, /\bfetch(Impl)?\(/g)
+      const fetches = count(source, FETCH_CALL)
       expect(count(source, /serverReadHeaders\(/g)).toBeGreaterThanOrEqual(fetches)
     }
   )

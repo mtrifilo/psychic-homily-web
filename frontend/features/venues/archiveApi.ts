@@ -11,6 +11,7 @@ import * as Sentry from '@sentry/nextjs'
 import { createBuildTimeApiSignal } from '@/lib/build-time-api'
 import { FIRST_SCREEN_FETCH_TIMEOUT_MS } from '@/lib/ssr/fetchListPayload'
 import { reportServerFetchFailure } from '@/lib/ssr/reportServerFetchFailure'
+import { serverReadFetch } from '@/lib/ssr/serverReadFetch'
 import { serverReadHeaders } from '@/lib/ssr/serverReadHeaders'
 import { venueEndpoints, VENUE_PAST_SHOWS_PAGE_LIMIT } from './api'
 import type {
@@ -81,7 +82,7 @@ async function readArchiveJson<T>(
   timeoutMs?: number
 ): Promise<ArchiveRead<T>> {
   try {
-    const res = await fetch(url, {
+    const res = await serverReadFetch(url, {
       headers: serverReadHeaders(),
       next: { revalidate: ARCHIVE_REVALIDATE_SECONDS },
       ...(timeoutMs === undefined

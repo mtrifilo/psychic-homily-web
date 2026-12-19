@@ -239,6 +239,42 @@ describe('fetchListPayload', () => {
     expect(captureException).toHaveBeenCalled()
   })
 
+  describe('a read that dies on a stale keep-alive connection', () => {
+    const connectionReset = () =>
+      new TypeError('fetch failed', {
+        cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }),
+      })
+
+    it('is sent again once, and the second answer is the payload, with nothing reported', async () => {
+      const body = { venues: [{ slug: 'the-rebel-lounge' }], total: 1 }
+      const fetchImpl = vi
+        .fn()
+        .mockRejectedValueOnce(connectionReset())
+        .mockResolvedValueOnce(jsonResponse(body))
+
+      await expect(call(fetchImpl)).resolves.toEqual(body)
+      expect(fetchImpl).toHaveBeenCalledTimes(2)
+      expect(captureException).not.toHaveBeenCalled()
+      expect(captureMessage).not.toHaveBeenCalled()
+    })
+
+    it('returns null and is reported ONCE when the second attempt fails too', async () => {
+      const second = connectionReset()
+      const fetchImpl = vi
+        .fn()
+        .mockRejectedValueOnce(connectionReset())
+        .mockRejectedValueOnce(second)
+
+      await expect(call(fetchImpl)).resolves.toBeNull()
+      expect(fetchImpl).toHaveBeenCalledTimes(2)
+      expect(captureException).toHaveBeenCalledTimes(1)
+      expect(captureException).toHaveBeenCalledWith(
+        second,
+        expect.objectContaining({ tags: { service: 'venues-first-screen' } }),
+      )
+    })
+  })
+
   // A shape-drifted 200 must not reach the query cache. For venues and scenes
   // it would render as the empty state; for shows it is worse, because
   // `ShowList` reads `data?.pagination.has_more` and a seeded object without
