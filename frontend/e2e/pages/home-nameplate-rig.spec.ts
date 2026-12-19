@@ -1,11 +1,11 @@
 import { test, expect } from '../fixtures'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 
 /**
  * The signed-in nameplate rig, drawn by a real browser. The unit fake cannot
  * compile GLSL: the WebGL2 canvas joins the mark only once every program has
- * compiled and linked, and a failure is logged with console.error outside
- * production, which the error fixture fails on.
+ * compiled and linked, so a shader that does not build leaves the rig on
+ * Canvas 2D and fails the WebGL2 case.
  *
  * Each case pins whether the browser offers WebGL2 and fails if the other
  * renderer drew, so a fallback can never pass for the renderer under test.
@@ -17,29 +17,35 @@ import type { Page } from '@playwright/test'
  * a CI runner (this browser and the workers beside it) until waits and the
  * test's own limit run out. So that case runs under reduced motion, where
  * the rig still compiles and links every program and draws its resting
- * frame with no loop, and it fails if another draw call follows. The bolt
- * draw never runs in a still frame and the glow draw needs the dark theme
- * and a hot cell: no case here covers either.
+ * frame with no loop, and it fails if another draw call follows. Only the
+ * cell draw runs there: bolts need motion, and the halo, its blur and the
+ * glow need the dark theme (the glow a hot cell too). No case here draws
+ * them.
  */
 test.use({
   launchOptions: { args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] },
   viewport: { width: 1440, height: 900 },
 })
 
-type DrawCallCount = { webgl2DrawCalls: number }
+type DrawCallCounts = { webgl2DrawCalls: WeakMap<object, number> }
 
 // About half a second at 60 frames a second. Counted in frames, not time, so
 // that a starved runner, whose frames come slowly, watches for longer.
 const REST_WATCH_FRAMES = 30
 
-/** Counts every WebGL2 draw call the page makes, from its first script on. */
+/**
+ * Counts the WebGL2 draw calls made on each canvas, from the page's first
+ * script on. Per canvas, because the nameplate is not the only WebGL2 canvas
+ * the home page can hold: its venue map draws with WebGL2 too.
+ */
 async function countWebGL2DrawCalls(page: Page) {
   await page.addInitScript(() => {
-    const count = window as unknown as DrawCallCount
-    count.webgl2DrawCalls = 0
+    const counts = new WeakMap<object, number>()
+    const host = window as unknown as DrawCallCounts
+    host.webgl2DrawCalls = counts
     const gl = WebGL2RenderingContext.prototype as unknown as Record<
       string,
-      (...args: unknown[]) => unknown
+      (this: { canvas: object }, ...args: unknown[]) => unknown
     >
     for (const name of [
       'drawArrays',
@@ -49,21 +55,29 @@ async function countWebGL2DrawCalls(page: Page) {
       'drawRangeElements',
     ]) {
       const draw = gl[name]
-      gl[name] = function (this: unknown, ...args: unknown[]) {
-        count.webgl2DrawCalls++
+      gl[name] = function (...args) {
+        counts.set(this.canvas, (counts.get(this.canvas) ?? 0) + 1)
         return draw.apply(this, args)
       }
     }
   })
 }
 
-/** The draw calls made so far, and how many more come over the next frames. */
-function watchWebGL2DrawCalls(page: Page, frames: number) {
-  return page.evaluate(async frameCount => {
-    const count = window as unknown as DrawCallCount
-    const before = count.webgl2DrawCalls
+/**
+ * The draw calls made on the mark's own GL canvas so far, and how many more
+ * come over the next frames.
+ */
+function watchMarkDrawCalls(mark: Locator, frames: number) {
+  return mark.evaluate(async (el, frameCount) => {
+    const counts = (window as unknown as DrawCallCounts).webgl2DrawCalls
+    // Found again at each read: the rig may have replaced its canvas.
+    const read = () => {
+      const canvas = el.querySelector('span[aria-hidden] > canvas')
+      return (canvas && counts.get(canvas)) ?? 0
+    }
+    const before = read()
     for (let i = 0; i < frameCount; i++) await new Promise(requestAnimationFrame)
-    return { before, during: count.webgl2DrawCalls - before }
+    return { before, during: read() - before }
   }, frames)
 }
 
@@ -133,7 +147,7 @@ async function expectNameplateRigDrawnWith(page: Page, renderer: 'webgl2' | 'can
   // motion. A late one-off redraw (a resize) passes on the retry; a loop draws
   // inside every watch.
   await expect(async () => {
-    const drawCalls = await watchWebGL2DrawCalls(page, REST_WATCH_FRAMES)
+    const drawCalls = await watchMarkDrawCalls(mark, REST_WATCH_FRAMES)
     expect(drawCalls.before, 'the rig made no WebGL2 draw call').toBeGreaterThan(0)
     expect(drawCalls.during, 'the nameplate kept redrawing at rest').toBe(0)
   }).toPass({ timeout: 10_000 })
