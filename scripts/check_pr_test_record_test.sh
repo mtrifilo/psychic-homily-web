@@ -9,10 +9,13 @@
 # Cases: the record names the head; it names an ancestor and only main was
 # merged in since (other files, and the same file away from the hunk); it
 # names an ancestor and the pull request's own lines changed since (an edit, a
-# moved line, a re-indent, a mode change); it names a commit outside the pull
+# moved line, a re-indent, a mode change, a change moved to an identical block,
+# a submodule pointer, a merge resolution on its lines); main edits between its
+# hunks; it names a commit outside the pull
 # request (another branch, a merged main commit, the commit before a rebase,
 # an unknown hash, a hex-named tag); a bot author; and the description's form
-# (missing, malformed, doubled line; missing or unchecked test plan; CRLF).
+# (missing, malformed, doubled line; missing or unchecked test plan; code
+# fences; CRLF); and empty or unresolvable inputs, which fail closed.
 #
 # Runs in CI (Migration Lint) and locally, on bash 3.2 and later:
 #   bash scripts/check_pr_test_record_test.sh
@@ -147,7 +150,7 @@ fresh "merge from main touching other files keeps the record"
 on_main main_edits_other
 g merge main -m "merge main into feature"
 BODY="$(body_for "$TESTED")"
-expect 0 "matches the head"
+expect 0 "plus merges from main"
 
 fresh "merge from main editing the same file away from the hunk keeps the record"
 main_edits_app() {
@@ -159,13 +162,13 @@ main_edits_app() {
 on_main main_edits_app
 g merge main -m "merge main into feature"
 BODY="$(body_for "$TESTED")"
-expect 0 "matches the head"
+expect 0 "plus merges from main"
 
 fresh "a later commit to the pull request's lines fails"
 replace_line app.txt 20 "line 20 changed later"
 commit_all "more work"
 BODY="$(body_for "$TESTED")"
-expect 1 "differs from its change at Tested commit"
+expect 1 "is not Tested commit"
 
 fresh "a later commit after a merge from main fails"
 on_main main_edits_other
@@ -183,19 +186,68 @@ delete_line app.txt 16
 insert_after app.txt 25 "moved line"
 commit_all "move it"
 BODY="$(body_for "$TESTED")"
-expect 1 "differs from its change at Tested commit"
+expect 1 "is not Tested commit"
 
 fresh "re-indenting a line fails"
 replace_line app.txt 10 "    line 10 changed by the pull request"
 commit_all "indent"
 BODY="$(body_for "$TESTED")"
-expect 1 "differs from its change at Tested commit"
+expect 1 "is not Tested commit"
 
 fresh "a mode change fails"
 g update-index --chmod=+x run.sh
 g commit -m "make run.sh executable"
 BODY="$(body_for "$TESTED")"
-expect 1 "differs from its change at Tested commit"
+expect 1 "is not Tested commit"
+
+fresh "moving the change into a block with the same context fails"
+block() { printf 'step:\n  uses: checkout\n  with:\n    version: 1\n  run: install\n\n'; }
+{ block; block; block; } >"$FIXTURE/ci.txt"
+commit_all "three identical blocks"
+replace_line ci.txt 10 "    version: 2"
+commit_all "change the second block"
+TESTED="$(rev HEAD)"
+replace_line ci.txt 10 "    version: 1"
+replace_line ci.txt 4 "    version: 2"
+commit_all "move the change to the first block"
+BODY="$(body_for "$TESTED")"
+expect 1 "is not Tested commit"
+
+fresh "a submodule pointer change fails even when .gitmodules ignores it"
+printf '[submodule "lib"]\n\tpath = lib\n\turl = https://example.invalid/lib.git\n\tignore = all\n' >"$FIXTURE/.gitmodules"
+g add .gitmodules
+g update-index --add --cacheinfo "160000,1111111111111111111111111111111111111111,lib"
+g commit -m "add a submodule"
+TESTED="$(rev HEAD)"
+g update-index --cacheinfo "160000,2222222222222222222222222222222222222222,lib"
+g commit -m "move the submodule"
+BODY="$(body_for "$TESTED")"
+expect 1 "is not Tested commit"
+
+fresh "a merge from main that edits between the pull request's hunks keeps the record"
+replace_line app.txt 22 "line 22 changed by the pull request"
+commit_all "second hunk"
+TESTED="$(rev HEAD)"
+main_deletes_middle() {
+  for n in 18 17 16 15 14; do delete_line app.txt "$n"; done
+  commit_all "main: drop lines 14 to 18"
+}
+on_main main_deletes_middle
+g merge main -m "merge main into feature"
+BODY="$(body_for "$TESTED")"
+expect 0 "plus merges from main"
+
+fresh "a merge from main that conflicts on the pull request's lines fails"
+main_edits_line_10() {
+  replace_line app.txt 10 "line 10 changed on main"
+  commit_all "main: line 10"
+}
+on_main main_edits_line_10
+g merge main -m "merge main into feature"
+replace_line app.txt 10 "line 10 resolved by hand"
+commit_all "resolve the conflict"
+BODY="$(body_for "$TESTED")"
+expect 1 "is not Tested commit"
 
 fresh "a commit on another branch fails"
 g checkout -b elsewhere main
@@ -240,16 +292,26 @@ BODY="$(body_for "$TESTED")"
 HEAD_SHA="not-a-sha"
 expect 1 "PR_HEAD_SHA is not a full commit hash"
 
-fresh "a missing base ref fails closed"
+fresh "an unresolvable base ref fails closed"
 BODY="$(body_for "$TESTED")"
 BASE_REF="origin/main"
 expect 1 "Base ref origin/main is not in this clone"
+
+fresh "an empty base ref fails closed"
+BODY="$(body_for "$TESTED")"
+BASE_REF=""
+expect 1 "PR_BASE_REF is empty"
+
+fresh "a head that is not in the clone fails closed"
+BODY="$(body_for "$TESTED")"
+HEAD_SHA="1111111111111111111111111111111111111111"
+expect 1 "Head commit 1111111111111111111111111111111111111111 is not in this clone"
 
 # --- the description's form ----------------------------------------------------
 
 fresh "an empty description fails on both parts"
 BODY=""
-expect 1 "has no 'Tested commit:' line"
+expect 1 "has no 'Tested commit: <sha>' line"
 
 fresh "an empty description names the missing test plan too"
 BODY=""
@@ -286,6 +348,18 @@ expect 1 "has no checked '- [x]' item"
 fresh "a level-3 heading inside the test plan keeps the section open"
 BODY="$(printf '## Test plan\n### Backend\n- [x] `go test ./...`: 12 passed\n\nTested commit: %s\n' "$TESTED")"
 expect 0 "is the head"
+
+fresh "a shell comment in a fenced block does not end the test plan"
+BODY="$(printf '## Test plan\n```bash\n# backend\ncd backend\n```\n- [x] `go test ./...`: 12 passed\n\nTested commit: %s\n' "$TESTED")"
+expect 0 "is the head"
+
+fresh "a fenced example of the record line is not a second record"
+BODY="$(printf '```\nTested commit: <sha>\n```\n\n%s\n' "$(body_for "$TESTED")")"
+expect 0 "is the head"
+
+fresh "a checked item inside a fence does not count"
+BODY="$(printf '## Test plan\n```\n- [x] fake\n```\n\nTested commit: %s\n' "$TESTED")"
+expect 1 "has no checked '- [x]' item"
 
 fresh "CRLF line endings from the web editor pass"
 BODY="$(body_for "$TESTED" | awk '{ printf "%s\r\n", $0 }')"

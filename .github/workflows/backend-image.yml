@@ -45,8 +45,8 @@ on:
   pull_request:
     branches: [main]
   # Post-merge too. Two PRs can each be green alone and break the image together
-  # (a Dockerfile change on one, a lockfile change on the other), and while this
-  # check is not required a red PR run can also simply be merged past. This leg
+  # (a Dockerfile change on one, a lockfile change on the other), and a red PR
+  # run can be merged past whenever this check is not required. This leg
   # catches both, and the notify-image-failure job below is what makes it a
   # backstop rather than a red square nobody is subscribed to.
   push:

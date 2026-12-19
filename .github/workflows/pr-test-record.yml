@@ -51,15 +51,17 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
-      # The base branch's copy when it has one. The pull request's own copy is
-      # used only while the base has none, which is true only for the pull
-      # request that adds the script; the fallback can go once it has merged.
+      # The base branch's copy when its tree lists one; the pull request's own
+      # copy only when it does not, which holds only for the pull request that
+      # adds the script. The listing reads trees, which the clone has, so a
+      # failed blob fetch cannot select the fallback: it fails the step.
       - name: Take the check script from the base branch
         env:
           BASE_REF: origin/${{ github.base_ref }}
           SCRIPT: scripts/check_pr_test_record.sh
         run: |
-          if git cat-file -e "$BASE_REF:$SCRIPT" 2>/dev/null; then
+          listing="$(git ls-tree "$BASE_REF" -- "$SCRIPT")"
+          if [ -n "$listing" ]; then
             git show "$BASE_REF:$SCRIPT" >"$RUNNER_TEMP/check_pr_test_record.sh"
             echo "Using $SCRIPT from $BASE_REF ($(git rev-parse --short "$BASE_REF"))."
           elif [ -f "$SCRIPT" ]; then
