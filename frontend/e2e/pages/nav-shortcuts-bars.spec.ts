@@ -74,10 +74,14 @@ async function measureBottomBar(page: Page) {
     const lineCount = (el: Element) =>
       new Set(textRects(el).map(rect => Math.round(rect.top))).size
     // How many of the label's words are set on more than one line. A word
-    // the label clips still has its whole box here, on its one line.
+    // the label clips still has its whole box here, on its one line. A label
+    // that is not one run of text cannot be measured this way, and that is an
+    // error, not zero split words.
     const splitWords = (el: Element) => {
       const text = el.firstChild
-      if (!text || text.nodeType !== Node.TEXT_NODE) return 0
+      if (!text || text.nodeType !== Node.TEXT_NODE || el.childNodes.length !== 1) {
+        throw new Error(`a tab label is not one text node: ${el.outerHTML.slice(0, 160)}`)
+      }
       let split = 0
       for (const word of (text.textContent ?? '').matchAll(/\S+/g)) {
         const start = word.index ?? 0
@@ -109,7 +113,6 @@ async function measureBottomBar(page: Page) {
           width: rect.width,
           lines: lineCount(label),
           splitWords: splitWords(label),
-          labelHeight: labelRect.height,
           letterSpacing: labelStyle.letterSpacing,
           textOverflow: labelStyle.textOverflow,
           overflowX: labelStyle.overflowX,
@@ -207,56 +210,75 @@ test.describe('bars from saved nav shortcuts', () => {
   // more is set tighter, no word is split across lines, and a word still
   // too wide is clipped by its label, which ends it in an ellipsis. Held
   // here: the bar's box (it spans the phone, keeps its height and its five
-  // equal tabs), no name leaves its own tab or stands taller than two lines,
+  // equal tabs), no name leaves its own tab or is set on more than two lines,
   // no word is split, and which names are set tighter. Not held at these
   // widths: which words are cut (text is set a few percent wider in Linux
   // Chromium than in macOS Chromium, so a word that fits a tab in one is cut
   // in the other), the ellipsis glyph itself (what is held is the rule that
   // draws it), and the page above the bar (/shows has content of its own
   // wider than a 320px phone).
-  for (const width of [360, 320]) {
-    test(`the bottom bar keeps its shape and whole words at ${width}px with long names on it`, async ({
-      authenticatedPage: page,
-    }) => {
-      await saveNavShortcuts(page, { bottom_bar: ['leaderboard', 'show_submissions', 'shows'] })
-      await page.setViewportSize({ width, height: 740 })
-      await page.goto('/shows')
-      await expect(bottomTabBar(page)).toBeVisible({ timeout: 15_000 })
-      await page.evaluate(() => document.fonts.ready.then(() => undefined))
-
-      const measured = await measureBottomBar(page)
-      expect(measured.viewportWidth).toBe(width)
-      expect(measured.barLeft).toBe(0)
-      expect(measured.barRight).toBe(width)
-      expect(measured.barBottom).toBe(measured.viewportHeight)
-      expect(measured.barHeight).toBe(57)
-      expect(measured.cells.map(cell => cell.name)).toEqual([
-        'Home', 'Leaderboard', 'Show Submissions', 'Shows', 'Account',
-      ])
-      for (const cell of measured.cells) {
-        expect(cell.width, cell.name ?? '').toBe(width / 5)
-        expect(cell.labelInsideCell, `${cell.name} runs out of its tab`).toBe(true)
-        expect(cell.splitWords, `a word of ${cell.name} is split across lines`).toBe(0)
-        // Two 14px lines and a pixel of padding above and below.
-        expect(cell.labelHeight, `${cell.name} stands taller than two lines`).toBeLessThanOrEqual(30)
-        // A word wider than the label is clipped by it and ends in an
-        // ellipsis; it does not paint over the next tab.
-        expect(cell.overflowX, `${cell.name} does not clip a wide word`).toBe('hidden')
-        expect(cell.textOverflow, `${cell.name} has no ellipsis rule`).toBe('ellipsis')
-        expect(cell.contentOverflow, `${cell.name} overflows its tab`).toBeLessThanOrEqual(0)
-      }
-      // -0.04em of the 12px label. Only the names with a long word.
-      const spacing = Object.fromEntries(measured.cells.map(cell => [cell.name, cell.letterSpacing]))
-      expect(spacing).toEqual({
-        Home: 'normal',
-        Leaderboard: '-0.48px',
-        'Show Submissions': '-0.48px',
-        Shows: 'normal',
-        Account: 'normal',
-      })
+  //
+  // The two bars hold the five names that have a word of ten letters or more
+  // and "Submit a Show", the one name of three words.
+  const NARROW_BARS = [
+    {
+      ids: ['leaderboard', 'show_submissions', 'submit_show'],
+      names: ['Leaderboard', 'Show Submissions', 'Submit a Show'],
+      tighter: ['Leaderboard', 'Show Submissions'],
       // "Show" and "Submissions" each keep a line of their own.
-      expect(measured.cells.find(cell => cell.name === 'Show Submissions')?.lines).toBe(2)
-    })
+      twoLines: 'Show Submissions',
+    },
+    {
+      ids: ['collections', 'my_submissions', 'contribute'],
+      names: ['Collections', 'My Submissions', 'Contribute hub'],
+      tighter: ['Collections', 'My Submissions', 'Contribute hub'],
+      twoLines: 'My Submissions',
+    },
+  ]
+  for (const width of [360, 320]) {
+    for (const narrowBar of NARROW_BARS) {
+      test(`the bottom bar keeps its shape and whole words at ${width}px with ${narrowBar.names.join(', ')}`, async ({
+        authenticatedPage: page,
+      }) => {
+        await saveNavShortcuts(page, { bottom_bar: narrowBar.ids })
+        await page.setViewportSize({ width, height: 740 })
+        await page.goto('/shows')
+        await expect(bottomTabBar(page)).toBeVisible({ timeout: 15_000 })
+        await page.evaluate(() => document.fonts.ready.then(() => undefined))
+
+        const measured = await measureBottomBar(page)
+        expect(measured.viewportWidth).toBe(width)
+        expect(measured.barLeft).toBe(0)
+        expect(measured.barRight).toBe(width)
+        expect(measured.barBottom).toBe(measured.viewportHeight)
+        expect(measured.barHeight).toBe(57)
+        expect(measured.cells.map(cell => cell.name)).toEqual(['Home', ...narrowBar.names, 'Account'])
+        for (const cell of measured.cells) {
+          expect(cell.width, cell.name ?? '').toBe(width / 5)
+          expect(cell.labelInsideCell, `${cell.name} runs out of its tab`).toBe(true)
+          expect(cell.splitWords, `a word of ${cell.name} is split across lines`).toBe(0)
+          // Counted from the text's own boxes, which a clipped line still
+          // has: a third line would be cropped by the label with no ellipsis.
+          expect(cell.lines, `${cell.name} is set on more than two lines`).toBeLessThanOrEqual(2)
+          // A word wider than the label is clipped by it and ends in an
+          // ellipsis; it does not paint over the next tab.
+          expect(cell.overflowX, `${cell.name} does not clip a wide word`).toBe('hidden')
+          expect(cell.textOverflow, `${cell.name} has no ellipsis rule`).toBe('ellipsis')
+          expect(cell.contentOverflow, `${cell.name} overflows its tab`).toBeLessThanOrEqual(0)
+        }
+        // -0.04em of the 12px label. Only the names with a long word.
+        const spacing = Object.fromEntries(measured.cells.map(cell => [cell.name, cell.letterSpacing]))
+        expect(spacing).toEqual(
+          Object.fromEntries(
+            ['Home', ...narrowBar.names, 'Account'].map(name => [
+              name,
+              narrowBar.tighter.includes(name) ? '-0.48px' : 'normal',
+            ])
+          )
+        )
+        expect(measured.cells.find(cell => cell.name === narrowBar.twoLines)?.lines).toBe(2)
+      })
+    }
   }
 
   test('with Browse off the bar, the Account sheet opens the Browse list', async ({

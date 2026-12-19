@@ -141,6 +141,10 @@ function hasLongWord(name: string): boolean {
 // would crop the second line. A third line would be cropped with no
 // ellipsis, and no name a tab can hold needs one once its words are whole.
 //
+// The two sets of rules meet at 390px: `min-[390px]:` is 390px and wider,
+// `max-[390px]:` is anything narrower. Change both widths together, or the
+// widths between them get both sets or neither.
+//
 // No `hyphens-auto`: a browser with a hyphenation dictionary hyphenates the
 // last word that partly fits a line, not only a word wider than the cell, so
 // it would turn "Show / Submissions" into "Show Sub- / missions" on the
