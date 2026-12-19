@@ -337,8 +337,8 @@ expect 1 "PR_HEAD_SHA is not a full commit hash"
 
 fresh "an unresolvable base ref fails closed"
 BODY="$(body_for "$TESTED")"
-BASE_REF="origin/main"
-expect 1 "Base ref origin/main is not in this clone"
+BASE_REF="refs/remotes/origin/main"
+expect 1 "Base ref refs/remotes/origin/main is not in this clone"
 
 fresh "an empty base ref fails closed"
 BODY="$(body_for "$TESTED")"
@@ -418,6 +418,10 @@ expect 0 "is the head"
 
 fresh "an HTML comment hides a record and checked items"
 BODY="$(printf '## Test plan\n<!--\n- [x] template example\nTested commit: %s\n-->\n- [ ] not run\n' "$TESTED")"
+expect 1 "has no checked '- [x]' item"
+
+fresh "a fence line inside an HTML comment does not open a fence"
+BODY="$(printf '## Test plan\n<!--\n```\n-->\n```\n-->\n- [x] fake: ok\nTested commit: %s\n```\n' "$TESTED")"
 expect 1 "has no checked '- [x]' item"
 
 fresh "CRLF line endings from the web editor pass"

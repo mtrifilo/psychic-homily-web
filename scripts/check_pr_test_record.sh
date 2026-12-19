@@ -45,7 +45,9 @@
 #   PR_BODY       the description (may be empty)
 #   PR_AUTHOR     the author's login
 #   PR_HEAD_SHA   the head commit, full 40-character hash
-#   PR_BASE_REF   the base branch's current tip, as a ref or hash (origin/main)
+#   PR_BASE_REF   the base branch's current tip, as a full ref or hash
+#                 (refs/remotes/origin/main: a short name could resolve to a
+#                 tag of the same name)
 #
 # git runs in the current directory, which must be a clone holding both sides
 # and their full history. No description text is ever echoed back, so a
@@ -89,7 +91,7 @@ if ! [[ "$head_sha" =~ ^[0-9a-f]{40}$ ]]; then
   fail_now "PR_HEAD_SHA is not a full commit hash, so the check cannot run; the workflow must pass the pull request's head SHA."
 fi
 if [ -z "$base_ref" ]; then
-  fail_now "PR_BASE_REF is empty, so the check cannot run; the workflow must pass the base branch ref, such as origin/main."
+  fail_now "PR_BASE_REF is empty, so the check cannot run; the workflow must pass the base branch ref, such as refs/remotes/origin/main."
 fi
 if ! git cat-file -e "${head_sha}^{commit}" 2>/dev/null; then
   fail_now "Head commit $head_sha is not in this clone; re-run the job, and if it fails again check that the checkout fetches full history."
@@ -122,14 +124,24 @@ checked_items=0
 
 shopt -s nocasematch
 while IFS= read -r line || [ -n "$line" ]; do
-  # fence holds the opening run while inside a fenced block. A closing run is
-  # the same character, at least as long; a backtick run followed by more
-  # backticks on the line is inline code, not a fence.
+  # A comment ends at the first line holding -->, with no fences inside it,
+  # as GitHub renders one, so the comment state is checked first. fence holds
+  # the opening run while inside a fenced block: a closing run is the same
+  # character, at least as long, and a backtick run followed by more backticks
+  # on the line is inline code, not a fence.
+  if [ "$in_comment" -eq 1 ]; then
+    case "$line" in *'-->'*) in_comment=0 ;; esac
+    continue
+  fi
   if [ -n "$fence" ]; then
     if [[ "$line" =~ $fence_close_re ]] && [ "${BASH_REMATCH[1]:0:1}" = "${fence:0:1}" ] \
       && [ "${#BASH_REMATCH[1]}" -ge "${#fence}" ]; then
       fence=""
     fi
+    continue
+  fi
+  if [[ "$line" =~ $comment_open_re ]]; then
+    case "$line" in *'-->'*) ;; *) in_comment=1 ;; esac
     continue
   fi
   if [[ "$line" =~ $fence_open_re ]]; then
@@ -140,14 +152,6 @@ while IFS= read -r line || [ -n "$line" ]; do
         continue
         ;;
     esac
-  fi
-  if [ "$in_comment" -eq 1 ]; then
-    case "$line" in *'-->'*) in_comment=0 ;; esac
-    continue
-  fi
-  if [[ "$line" =~ $comment_open_re ]]; then
-    case "$line" in *'-->'*) ;; *) in_comment=1 ;; esac
-    continue
   fi
   if [[ "$line" =~ $heading_re ]]; then
     if [[ "$line" =~ $test_plan_re ]]; then

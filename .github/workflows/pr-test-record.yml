@@ -38,11 +38,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      # Every commit and tree, since the rule compares merge bases and
-      # ancestry and reads the base branch's current tip from origin/main, but
-      # no blobs up front: git fetches the few the two diffs read on demand,
-      # anonymously, which works because the repository is public. The work
-      # tree holds only the check script.
+      # Every commit and tree, since the rule walks ancestry and reads the base
+      # branch's current tip from origin/main, but no blobs up front: git
+      # fetches the few that re-creating each merge after the tested commit
+      # reads, on demand and anonymously, which works because the repository
+      # is public. The work tree holds only the check script.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -56,8 +56,10 @@ jobs:
       # adds the script. The listing reads trees, which the clone has, so a
       # failed blob fetch cannot select the fallback: it fails the step.
       - name: Take the check script from the base branch
+        # Full ref names: a tag named origin/main would otherwise win over the
+        # remote-tracking branch, since the checkout fetches tags.
         env:
-          BASE_REF: origin/${{ github.base_ref }}
+          BASE_REF: refs/remotes/origin/${{ github.base_ref }}
           SCRIPT: scripts/check_pr_test_record.sh
         run: |
           listing="$(git ls-tree "$BASE_REF" -- "$SCRIPT")"
@@ -77,5 +79,5 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_BASE_REF: origin/${{ github.base_ref }}
+          PR_BASE_REF: refs/remotes/origin/${{ github.base_ref }}
         run: bash "$RUNNER_TEMP/check_pr_test_record.sh"
