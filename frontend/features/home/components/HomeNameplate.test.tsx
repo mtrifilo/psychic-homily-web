@@ -39,9 +39,11 @@ import { HomeNameplate } from './HomeNameplate'
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
 
 /** The profile payload as the backend sends it: an account that never
- *  stored a preference has no `preferences` object at all. */
-function profile(preferences?: Record<string, unknown>) {
-  return { success: true, user: { id: 7, ...(preferences ? { preferences } : {}) } }
+ *  stored a preference has no `preferences` object at all. A test that
+ *  presses the button names its own viewer: the tab's last press outlives a
+ *  render, keyed by viewer. */
+function profile(preferences?: Record<string, unknown>, id = 7) {
+  return { success: true, user: { id, ...(preferences ? { preferences } : {}) } }
 }
 
 /** Kept with no observer: the shared test client's `gcTime: 0` would drop
@@ -172,7 +174,7 @@ describe('HomeNameplate', () => {
 
   it('pauses and plays from the keyboard, saving each choice to the account', async () => {
     const user = userEvent.setup()
-    const queryClient = client(profile())
+    const queryClient = client(profile(undefined, 8))
     renderNameplate(queryClient)
 
     await user.tab()
@@ -200,7 +202,7 @@ describe('HomeNameplate', () => {
   it('keeps a pause the account did not take, and says so under the button', async () => {
     const user = userEvent.setup()
     apiRequest.mockImplementation(() => Promise.reject(new Error('Service unavailable')))
-    const queryClient = client(profile())
+    const queryClient = client(profile(undefined, 9))
     renderNameplate(queryClient)
 
     await user.click(screen.getByRole('button', { name: 'Pause animation' }))
@@ -212,5 +214,40 @@ describe('HomeNameplate', () => {
     expect(
       resolveNameplatePreferences(queryClient.getQueryData(queryKeys.auth.profile)).motion
     ).toBe(true)
+  })
+
+  it('keeps the pause when the save fails after the home was left and opened again', async () => {
+    const user = userEvent.setup()
+    let failSave!: () => void
+    apiRequest.mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => {
+          failSave = () => reject(new Error('Service unavailable'))
+        })
+    )
+    const queryClient = client(profile(undefined, 10))
+    const first = renderNameplate(queryClient)
+    await user.click(screen.getByRole('button', { name: 'Pause animation' }))
+    first.unmount()
+
+    renderNameplate(queryClient)
+    await act(async () => failSave())
+    // The cache is back at the stored value, which is on...
+    expect(
+      resolveNameplatePreferences(queryClient.getQueryData(queryKeys.auth.profile)).motion
+    ).toBe(true)
+    // ...and the motion the person paused stays paused.
+    expect(wordmark()).toHaveAttribute('data-paused', 'true')
+    expect(screen.getByRole('button', { name: 'Play animation' })).toBeInTheDocument()
+  })
+
+  it('lets another account in the same tab start from its own preference', async () => {
+    const user = userEvent.setup()
+    const first = renderNameplate(client(profile(undefined, 11)))
+    await user.click(screen.getByRole('button', { name: 'Pause animation' }))
+    first.unmount()
+
+    renderNameplate(client(profile(undefined, 12)))
+    expect(wordmark()).toHaveAttribute('data-paused', 'false')
   })
 })

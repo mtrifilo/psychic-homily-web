@@ -25,6 +25,10 @@ type SetNameplatePreferencesResponse =
 /** The stored field this module writes. Named here only for the PATCH body
  *  and the cache entry; every read goes through resolveNameplatePreferences. */
 const MOTION_FIELD = 'nameplate_motion'
+/** Names motion writes in the mutation cache, so overlap is read from there:
+ *  clearing the cache at sign-out drops queued writes that never settle, and
+ *  a counter of our own would count them forever. */
+const MOTION_WRITES = ['nameplate-motion']
 
 /**
  * The viewer's nameplate preferences, or `known: false` until a profile that
@@ -34,12 +38,12 @@ const MOTION_FIELD = 'nameplate_motion'
  * read as on), so this gates on the payload naming a user first.
  */
 export function useNameplatePreferences():
-  | ({ known: true } & ResolvedNameplatePreferences)
+  | ({ known: true; viewerId: unknown } & ResolvedNameplatePreferences)
   | { known: false } {
   const { data } = useProfile()
   const profile = data as ProfileWithNameplatePreferences | undefined
   if (!profile?.user) return { known: false }
-  return { known: true, ...resolveNameplatePreferences(profile) }
+  return { known: true, viewerId: readProfileViewerId(profile), ...resolveNameplatePreferences(profile) }
 }
 
 /**
@@ -47,8 +51,6 @@ export function useNameplatePreferences():
  * settle the cache (two presses in flight is ordinary for a toggle).
  */
 let issuedWrites = 0
-/** Writes issued and not yet settled. */
-let writesInFlight = 0
 /** The raw stored value when the current run of overlapping writes began:
  *  what a failure restores. A later write's own snapshot would be an earlier
  *  write's optimistic value, never stored. */
@@ -75,6 +77,7 @@ export function useSaveNameplateMotion() {
     boolean,
     { issue: number; previous: boolean | null; overlapped: boolean; viewerId: unknown }
   >({
+    mutationKey: MOTION_WRITES,
     scope: { id: 'nameplate-motion' },
     mutationFn: (motion: boolean) =>
       apiRequest<SetNameplatePreferencesResponse>(API_ENDPOINTS.AUTH.NAMEPLATE_PREFERENCES, {
@@ -86,9 +89,9 @@ export function useSaveNameplateMotion() {
       const cached = queryClient.getQueryData(queryKeys.auth.profile)
       // The raw stored value, null included, so a rollback restores exactly
       // what was stored (an absent value and null both resolve to on).
-      const overlapped = writesInFlight > 0
+      // This write is already pending in the cache, so a second one overlaps.
+      const overlapped = queryClient.isMutating({ mutationKey: MOTION_WRITES }) > 1
       if (!overlapped) storedBeforeWrites = readProfilePreference<boolean>(cached, MOTION_FIELD)
-      writesInFlight += 1
       const context = {
         issue: ++issuedWrites,
         previous: storedBeforeWrites,
@@ -112,9 +115,6 @@ export function useSaveNameplateMotion() {
         settleProfilePreference(old, context.viewerId, MOTION_FIELD, context.previous)
       )
       if (context.overlapped) void refetchAfterMutation(queryClient, queryKeys.auth.profile)
-    },
-    onSettled: (_response, _error, _motion, context) => {
-      if (context) writesInFlight -= 1
     },
   })
 }

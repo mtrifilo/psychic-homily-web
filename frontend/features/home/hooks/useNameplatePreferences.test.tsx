@@ -67,11 +67,16 @@ describe('useNameplatePreferences', () => {
 
     profile = payload(7)
     rerender()
-    expect(result.current).toEqual({ known: true, motion: true, pauseButton: true })
+    expect(result.current).toEqual({ known: true, viewerId: 7, motion: true, pauseButton: true })
 
     profile = payload(7, { nameplate_motion: false, nameplate_pause_button: false })
     rerender()
-    expect(result.current).toEqual({ known: true, motion: false, pauseButton: false })
+    expect(result.current).toEqual({
+      known: true,
+      viewerId: 7,
+      motion: false,
+      pauseButton: false,
+    })
   })
 })
 
@@ -122,6 +127,31 @@ describe('useSaveNameplateMotion', () => {
     expect(storedMotion(queryClient)).toBe(true)
     // The first press might have been stored before the second failed.
     expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.auth.profile })
+  })
+
+  it('treats a press after a cache clear as alone, though a write queued before it never settles', async () => {
+    const queryClient = client(payload(7))
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    const first = deferredPatch()
+    const { result } = renderHook(() => useSaveNameplateMotion(), {
+      wrapper: createWrapperWithClient(queryClient),
+    })
+
+    await act(async () => result.current.mutate(false))
+    // Queued behind the first; sign-out's clear drops it before it is sent.
+    await act(async () => result.current.mutate(true))
+    act(() => queryClient.clear())
+    await act(async () => first().resolve(false))
+
+    queryClient.setQueryData(queryKeys.auth.profile, payload(8, { nameplate_motion: false }))
+    const lone = deferredPatch()
+    await act(async () => result.current.mutate(true))
+    invalidate.mockClear()
+    await act(async () => lone().reject())
+    expect(
+      (queryClient.getQueryData(queryKeys.auth.profile) as ReturnType<typeof payload>).user
+    ).toEqual({ id: 8, preferences: { nameplate_motion: false } })
+    expect(invalidate).not.toHaveBeenCalled()
   })
 
   it('rolls back a lone failed press without a refetch', async () => {

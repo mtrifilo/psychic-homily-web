@@ -353,22 +353,38 @@ test.describe('Homepage (signed in)', () => {
       timeout: 15_000,
     })
     await expect(async () => {
-      const drawn = await mark.evaluate(el => {
+      const drawn = await mark.evaluate((el, webgl2Expected) => {
+        const opacity = (node: Element | null | undefined) =>
+          node ? getComputedStyle(node).opacity : 'missing'
         const gl = el.querySelector<HTMLCanvasElement>('span[aria-hidden] > canvas')
         const context = gl?.getContext('webgl2')
         const flat = el.querySelector<HTMLCanvasElement>(':scope > canvas')
+        let inkedPixels = 0
+        if (!webgl2Expected && flat && flat.width > 0 && flat.height > 0) {
+          const pixels = flat.getContext('2d')!.getImageData(0, 0, flat.width, flat.height).data
+          for (let i = 3; i < pixels.length; i += 4) if (pixels[i] > 0) inkedPixels++
+        }
         return {
+          // The text stands in until the rig has drawn; then it hides.
+          fallback: opacity(el.querySelector('[data-hero-fallback]')),
           webgl2: !!context && !context.isContextLost() && gl!.width > 0,
+          glLayer: opacity(gl?.parentElement),
           // The rig places its canvas past the box, above it; the loading
           // frame sits at the box with no offset.
           flatTop: flat ? parseFloat(flat.style.top) || 0 : 0,
+          flatLayer: opacity(flat),
+          inkedPixels,
         }
-      })
+      }, hasWebGL2)
+      expect(drawn.fallback, 'the text fallback is still showing').toBe('0')
       if (hasWebGL2) {
         expect(drawn.webgl2, 'no live WebGL2 canvas in the nameplate').toBe(true)
+        expect(drawn.glLayer).toBe('1')
       } else {
         expect(drawn.webgl2).toBe(false)
         expect(drawn.flatTop, 'the rig never took the Canvas 2D canvas over').toBeLessThan(0)
+        expect(drawn.flatLayer).toBe('1')
+        expect(drawn.inkedPixels, 'the Canvas 2D rig drew nothing').toBeGreaterThan(0)
       }
     }).toPass({ timeout: 15_000 })
   })
