@@ -35,6 +35,24 @@ git -C "$REPO" worktree remove "$WT"     # after the read
 - The read also fetches the Search Status incident feed and the `prod-*` tags on origin. A source it cannot read is reported as unreadable in its section, never as an empty list; read that source by hand and say so in the record.
 - **Never pass `--force` by habit** when running a snapshot script by hand. Both refuse to overwrite an existing window because the records are gitignored and exist only on this machine; `gsc-snapshot.sh` overwrites in place, taking the hand-filled Interpretation and Page indexing sections and the zero-click TSV with it. If a window already exists, read it instead. Re-run with `--force` only when the existing doc's Interpretation section is still the empty placeholder and you have said so in your notes.
 - Run it in the background and read the docs after; the two snapshots take a few minutes.
+- If the weekly job (section 1a) has already written this window's read, the wrapper says the read exists, exits 3 and prints its path: read that one. An exit of 4 means it wrote the read but refused a snapshot doc; the read and its stderr say which and why.
+
+## 1a. The weekly job: what runs without a session
+
+A LaunchAgent on the owner's Mac runs `scripts/growth-read.sh` every week (default Thursday 10:00 local), so the snapshots are captured while Vercel still serves them even when nobody asks. `scripts/growth-read-job.sh`'s header is the reference: what is installed where, what a run does, the log format, the exit statuses and the known limits.
+
+- **Automatic:** the Search Console and Vercel snapshots over the standard window and the joined `growth-read-<since>_<until>.md`, written into the main checkout's `docs/research` from a throwaway worktree at origin/main. Each run is the code at origin/main that day; a merge changes the job without a reinstall.
+- **Still a session's work:** the Search Console browser reads (section 4), the URL Inspection sample (section 3), PostHog (section 5), the accounts read on the owner's word (section 5a), the interpretation of every doc, the dated record and the memory update (section 6). The job never runs `accounts-snapshot.sh`, never reads the production database and never opens a browser.
+- **Start every growth read with the log:** `docs/research/growth-read-job.log` in the main checkout, one line per run (UTC start, the commit it ran, `wrote`, `already-exists`, `skipped` or `failed`, and the path or the reason). Read its last entries first (`tail -n 20`), and say in the record which weekly reads exist since the last record and whether any run failed.
+- **After a failure notice** ("The weekly growth read failed. See ... growth-read-job.log"): read the log's last entry and the indented lines under it. A failed fetch means no network or a refused remote; nothing ran. A credential failure (a gcloud login message, or `VERCEL_API_KEY is not set`) needs the owner to log in again (section 1's commands); never put a credential anywhere new to make the job work. A refused snapshot doc means the read was written with "not read" cells: compare the doc against its script's current template. A worktree that "would not come off" means something wrote inside the job's own worktree: look inside it before a plain `git worktree remove`. Then capture the missed window by hand with section 1's recipe, passing the missed window's `--since` and `--until` if the standard window has moved on, for as long as Vercel still serves those days.
+- **Install, check, remove** (from a throwaway worktree at origin/main, as in section 1; none of the three needs a credential):
+  ```bash
+  bash "$WT/scripts/growth-read-job.sh" install      # --weekday mon..sun and --time HH:MM to change the schedule; idempotent
+  bash "$WT/scripts/growth-read-job.sh" status       # loaded or not, the schedule, the last log entries
+  bash "$WT/scripts/growth-read-job.sh" uninstall    # removes the plist and the state directory; keeps the log
+  ```
+  Re-run install after a change to `scripts/growth-read-job-bootstrap.sh` or to change the schedule; `status` says when the installed bootstrap differs from the checkout's.
+- **Known limits:** it runs only while the Mac is on and the owner is logged in (a run that came due during sleep runs on wake; one that came due while the Mac was shut down does not); the records still live on this one machine.
 
 ## 2. What to read in the three docs
 

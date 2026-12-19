@@ -1,0 +1,669 @@
+#!/usr/bin/env bash
+# scripts/growth-read-job_test.sh
+#
+# Self-test for scripts/growth-read-job.sh and its bootstrap,
+# scripts/growth-read-job-bootstrap.sh. Everything happens under one mktemp -d
+# standing in for the home directory and the repository: a bare "origin", a
+# seed clone that pushes to it, and a "main checkout" cloned from it whose
+# working tree is stale and dirty, with a local branch and a stash entry.
+# Stub launchctl, osascript and zsh come first on PATH (the zsh stub runs its
+# -c command under bash, so ~/.zshrc is sourced the same way), and origin's
+# scripts/growth-read.sh is a stub whose behaviour a control file picks. Runs
+# start the installed bootstrap from a bare environment, as launchd does.
+#
+# Cases: install writes a valid plist with the chosen weekday and time, the
+# bootstrap copy and nothing secret, and loads it; install twice equals once;
+# bad options and a linked-worktree repo or output directory are refused, as
+# is install during a run; a successful run runs origin/main's code from a
+# throwaway worktree with the credential sourced, logs and does not notify; an
+# existing read is a quiet success, and exit 3 without a read is not; a
+# refused snapshot doc, a failing read (its secret redacted and its control
+# characters removed from the log), a missing credential, a failed fetch, a
+# job at origin/main that crashes or is missing, a hung run and a foreign lock
+# each log and notify exactly once, with the fixed sentence; a second
+# concurrent run does not start; a stale lock is taken over; a leftover
+# worktree of the job's is removed, one that will not come off is reported and
+# left, and worktrees that are not the job's are never touched; a run whose
+# worktree will not come off says so; the main checkout's working tree, index,
+# branches and stash are unchanged by every run; status reports the loaded
+# state, the schedule and the last entries; uninstall leaves the home
+# directory as it was before install, and twice equals once.
+#
+# Runs in CI (Migration Lint) and locally:
+#   bash scripts/growth-read-job_test.sh
+#
+# Needs bash, git and python3. No macOS tool is required: where plutil is
+# present it lints and reads the plist, and elsewhere python3's plistlib
+# reads it. It touches nothing outside its own mktemp -d and
+# needs no network and no credential.
+
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+JOB_SCRIPT="$SCRIPT_DIR/growth-read-job.sh"
+BOOTSTRAP_SOURCE="$SCRIPT_DIR/growth-read-job-bootstrap.sh"
+
+TMP="$(cd "$(mktemp -d)" && pwd -P)" || exit 1
+[ -d "$TMP" ] || exit 1
+BACKGROUND=()
+cleanup() {
+  local pid
+  for pid in ${BACKGROUND[@]+"${BACKGROUND[@]}"}; do kill "$pid" 2>/dev/null; done
+  rm -rf "$TMP"
+}
+trap cleanup EXIT
+
+FAILURES=0
+CASE=""
+
+fail() {
+  FAILURES=$((FAILURES + 1))
+  echo "FAIL [$CASE]: $*"
+}
+
+export GIT_CONFIG_GLOBAL=/dev/null
+export GIT_CONFIG_NOSYSTEM=1
+export HOME="$TMP/home"
+export TMPDIR="$TMP/tmpdir"
+mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Application Support" "$TMPDIR"
+
+SECRET="stub-key-Zq7x-not-real"
+JOB_PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+LABEL="local.psychic-homily.growth-read"
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+STATE="$HOME/Library/Application Support/psychic-homily-growth-read"
+CONTROL="$TMP/control"
+LAUNCHCTL_LOG="$TMP/launchctl.log"
+NOTIFY_LOG="$TMP/notify.log"
+LOADED_MARK="$TMP/loaded"
+mkdir -p "$CONTROL"
+: >"$LAUNCHCTL_LOG"
+: >"$NOTIFY_LOG"
+
+# --- Stubs ---------------------------------------------------------------------
+# Paths are written into the stubs, because a run starts from an empty
+# environment.
+
+BIN="$TMP/bin"
+mkdir -p "$BIN"
+cat >"$BIN/launchctl" <<STUB
+#!/usr/bin/env bash
+echo "launchctl \$*" >>"$LAUNCHCTL_LOG"
+case "\$1" in
+  print)
+    [ -e "$LOADED_MARK" ] || exit 113
+    printf '%s = {\n\tstate = not running\n\truns = 2\n\tlast exit code = 0\n}\n' "\$2" ;;
+  bootstrap) touch "$LOADED_MARK" ;;
+  bootout) [ -e "$LOADED_MARK" ] || exit 3; rm -f "$LOADED_MARK" ;;
+  *) exit 64 ;;
+esac
+STUB
+cat >"$BIN/osascript" <<STUB
+#!/usr/bin/env bash
+# One line per call: the arguments, separated by " ¦ ".
+out=""
+for arg in "\$@"; do out="\$out\$arg ¦ "; done
+printf '%s\n' "\$out" >>"$NOTIFY_LOG"
+STUB
+cat >"$BIN/zsh" <<'STUB'
+#!/usr/bin/env bash
+# Stands in for `zsh -lc COMMAND NAME ARGS...`.
+[ "$1" = "-lc" ] || { echo "stub zsh: unexpected arguments: $*" >&2; exit 9; }
+command="$2"
+shift 2
+exec bash -c "$command" "$@"
+STUB
+chmod +x "$BIN/launchctl" "$BIN/osascript" "$BIN/zsh"
+export PATH="$BIN:$PATH"
+[ "$(command -v launchctl)" = "$BIN/launchctl" ] || { echo "the launchctl stub is not first on PATH"; exit 1; }
+[ "$(command -v osascript)" = "$BIN/osascript" ] || { echo "the osascript stub is not first on PATH"; exit 1; }
+
+write_zshrc() {
+  if [ "$1" = with-key ]; then
+    printf "export VERCEL_API_KEY='%s'\n" "$SECRET" >"$HOME/.zshrc"
+  else
+    printf '# no key here\n' >"$HOME/.zshrc"
+  fi
+}
+write_zshrc with-key
+
+# --- Repositories ----------------------------------------------------------------
+
+ORIGIN="$TMP/origin.git"
+SEED="$TMP/seed"
+MAIN="$TMP/main"
+OUT="$MAIN/docs/research"
+LOG="$OUT/growth-read-job.log"
+DOC_NAME="growth-read-2026-11-23_2026-12-20.md"
+
+sg() { git -C "$SEED" -c user.name=t -c user.email=t@example.invalid "$@" >/dev/null 2>&1; }
+mg() { git -C "$MAIN" -c user.name=t -c user.email=t@example.invalid "$@" >/dev/null 2>&1; }
+
+# The stub read: reports how it was run, then behaves as $CONTROL/mode says.
+write_stub_read() {
+  cat >"$1" <<STUB
+#!/usr/bin/env bash
+control="$CONTROL"
+[ "\$1" = "--out" ] || exit 64
+out="\$2"
+doc="\$out/$DOC_NAME"
+echo run >>"\$control/read-calls"
+{
+  echo "head=\$(git -C "\$(dirname "\$0")" rev-parse HEAD)"
+  echo "script=\$0"
+  echo "key=\${VERCEL_API_KEY:-unset}"
+} >"\$control/last-read"
+write_doc() {
+  [ -n "\${VERCEL_API_KEY:-}" ] || { echo "traffic-snapshot: VERCEL_API_KEY is not set (try: source ~/.zshrc)" >&2; exit 1; }
+  echo "# read" >"\$doc"
+  echo "growth-read: wrote \$doc" >&2
+  echo "\$doc"
+}
+case "\$(cat "\$control/mode")" in
+  write) write_doc ;;
+  exists) echo "growth-read: \$doc already exists" >&2; echo "\$doc"; exit 3 ;;
+  exit3-no-read) echo "growth-read: something else" >&2; exit 3 ;;
+  refused) echo "growth-read: WARNING: gsc-snapshot-x.md was not read: invented reason" >&2; write_doc; exit 4 ;;
+  fail)
+    printf 'gsc-snapshot: an API answered with %s in it\n' "\$VERCEL_API_KEY" >&2
+    printf 'feed text \033]0;retitled\007 with escapes\n' >&2
+    echo "growth-read: gsc-snapshot.sh failed; its message is above" >&2
+    exit 1 ;;
+  slow) touch "\$control/slow-started"; while [ ! -e "\$control/release" ]; do sleep 0.1; done; write_doc ;;
+  litter) write_doc; touch "\$(dirname "\$0")/../litter" ;;
+  *) exit 65 ;;
+esac
+STUB
+}
+
+git init -q --bare -b main "$ORIGIN"
+git init -q -b main "$SEED"
+mkdir -p "$SEED/scripts"
+printf 'docs/\n' >"$SEED/.gitignore"
+printf 'tracked\n' >"$SEED/README"
+cp "$JOB_SCRIPT" "$SEED/scripts/growth-read-job.sh"
+write_stub_read "$SEED/scripts/growth-read.sh"
+sg add -A
+sg commit -q -m one
+sg remote add origin "$ORIGIN"
+sg push -q origin main
+
+git clone -q "$ORIGIN" "$MAIN" || { echo "could not clone the main checkout"; exit 1; }
+mkdir -p "$OUT"
+mg branch owner-branch
+printf 'stashed\n' >>"$MAIN/README"
+mg stash push -m owner-stash
+printf 'dirty\n' >>"$MAIN/README"
+printf 'untracked\n' >"$MAIN/owner-notes.txt"
+printf 'staged\n' >"$MAIN/staged.txt"
+mg add staged.txt
+
+# origin/main moves past the main checkout, so a run that used the working
+# tree would run the old commit.
+printf 'two\n' >"$SEED/two"
+sg add two
+sg commit -q -m two
+sg push -q origin main
+COMMIT_TWO="$(git -C "$SEED" rev-parse HEAD)"
+
+# A worktree that is not the job's: other sessions keep many.
+FOREIGN="$TMP/foreign-worktree"
+mg worktree add --detach "$FOREIGN"
+
+main_state() {
+  git -C "$MAIN" status --porcelain=v1 --untracked-files=all
+  git -C "$MAIN" rev-parse HEAD
+  git -C "$MAIN" for-each-ref --format='%(refname) %(objectname)' refs/heads refs/stash
+  git -C "$MAIN" stash list
+  git -C "$MAIN" ls-files -s | cksum
+  cksum <"$MAIN/README"
+}
+MAIN_BEFORE="$(main_state)"
+
+# --- Helpers -------------------------------------------------------------------
+
+run_job() {
+  # The installed bootstrap, from a bare environment, as launchd starts it.
+  env -i HOME="$HOME" PATH="$BIN:$JOB_PATH" TMPDIR="$TMPDIR" \
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+    /bin/bash "$STATE/bootstrap.sh" "$MAIN" "$OUT" >"$TMP/bootstrap.out" 2>&1
+}
+
+begin() {
+  # begin <case> <mode>: mark the log and the notifications, set the mode
+  CASE="$1"
+  echo "$2" >"$CONTROL/mode"
+  LOG_MARK=0
+  [ -f "$LOG" ] && LOG_MARK="$(wc -l <"$LOG" | tr -d ' ')"
+  NOTIFY_MARK="$(wc -l <"$NOTIFY_LOG" | tr -d ' ')"
+  rm -f "$CONTROL/last-read" "$CONTROL/read-calls"
+}
+
+finish() {
+  run_job
+  STATUS=$?
+  NEW_LOG="$(tail -n +"$((LOG_MARK + 1))" "$LOG" 2>/dev/null)"
+  NEW_NOTIFY="$(tail -n +"$((NOTIFY_MARK + 1))" "$NOTIFY_LOG")"
+}
+
+expect_status() {
+  [ "$STATUS" -eq "$1" ] || fail "expected exit $1, got $STATUS; bootstrap output: $(cat "$TMP/bootstrap.out")"
+}
+
+expect_entry() {
+  # expect_entry <regex>: the run's first log line matches
+  local first
+  first="$(printf '%s\n' "$NEW_LOG" | grep -v '^    | ' | grep -v ' note: ' | head -n 1)"
+  printf '%s\n' "$first" | grep -Eq -- "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z $1\$" \
+    || fail "expected the log entry to match: $1
+got:
+$NEW_LOG"
+  [ "$(printf '%s\n' "$NEW_LOG" | grep -v '^    | ' | grep -vc ' note: ')" -eq 1 ] \
+    || fail "expected exactly one entry for the run, got:
+$NEW_LOG"
+}
+
+expect_log_text() {
+  printf '%s\n' "$NEW_LOG" | grep -Fq -- "$1" || fail "expected the log to contain: $1; got: $NEW_LOG"
+}
+
+expect_quiet() {
+  [ -z "$NEW_NOTIFY" ] || fail "expected no notification, got: $NEW_NOTIFY"
+}
+
+expect_one_notification() {
+  local lines
+  lines="$(printf '%s' "$NEW_NOTIFY" | grep -c .)"
+  [ "$lines" -eq 1 ] || fail "expected one notification, got $lines: $NEW_NOTIFY"
+  printf '%s\n' "$NEW_NOTIFY" | grep -Fq "display notification (item 1 of argv) with title \"Psychic Homily growth read\" ¦ -e ¦ end run ¦ The weekly growth read failed. See $LOG ¦ " \
+    || fail "expected the fixed sentence naming the log, got: $NEW_NOTIFY"
+}
+
+expect_no_read() {
+  [ ! -e "$CONTROL/read-calls" ] || fail "expected the read not to run"
+}
+
+expect_clean_after_run() {
+  local listed
+  listed="$(git -C "$MAIN" worktree list --porcelain | grep '^worktree ')"
+  printf '%s\n' "$listed" | grep -Fq "worktree $STATE/" && fail "a job worktree is still registered: $listed"
+  printf '%s\n' "$listed" | grep -Fxq "worktree $FOREIGN" || fail "the foreign worktree is gone"
+  [ -e "$STATE/lock" ] || [ -L "$STATE/lock" ] && fail "the run lock was left behind"
+  [ -e "$STATE/job.sh" ] && fail "the extracted job script was left behind"
+  [ -z "$(ls -A "$STATE/runs" 2>/dev/null)" ] || fail "a run directory was left behind"
+  [ "$(main_state)" = "$MAIN_BEFORE" ] || fail "the main checkout changed:$(diff <(printf '%s\n' "$MAIN_BEFORE") <(main_state))"
+}
+
+expect_no_secret_anywhere() {
+  if grep -rFq -- "$SECRET" "$OUT" "$STATE" "$NOTIFY_LOG" "$PLIST" 2>/dev/null; then
+    fail "the credential reached the log, the state directory, a notification or the plist"
+  fi
+}
+
+plist_json() {
+  # The plist as JSON: plutil where it exists (macOS), plistlib elsewhere.
+  if command -v plutil >/dev/null 2>&1; then
+    plutil -convert json -o - "$PLIST"
+  else
+    python3 -c 'import json, plistlib, sys; print(json.dumps(plistlib.load(open(sys.argv[1], "rb"))))' "$PLIST"
+  fi
+}
+
+plist_check() {
+  # plist_check <weekday> <hour> <minute>
+  plist_json >"$TMP/plist.json" || { echo "the plist does not parse"; return; }
+  python3 - "$TMP/plist.json" "$STATE" "$MAIN" "$OUT" "$JOB_PATH" "$LABEL" "$@" <<'PY'
+import json, sys
+path, state, repo, out, job_path, label, day, hour, minute = sys.argv[1:10]
+with open(path) as handle:
+    job = json.load(handle)
+problems = []
+def want(key, value):
+    if job.get(key) != value:
+        problems.append(f"{key} is {job.get(key)!r}, expected {value!r}")
+want("Label", label)
+want("ProgramArguments", ["/bin/bash", state + "/bootstrap.sh", repo, out])
+want("StartCalendarInterval", {"Weekday": int(day), "Hour": int(hour), "Minute": int(minute)})
+want("EnvironmentVariables", {"PATH": job_path})
+want("RunAtLoad", False)
+extra = set(job) - {"Label", "ProgramArguments", "StartCalendarInterval", "EnvironmentVariables",
+                    "StandardOutPath", "StandardErrorPath", "ProcessType", "RunAtLoad"}
+if extra:
+    problems.append(f"unexpected keys {sorted(extra)}")
+for key in ("StandardOutPath", "StandardErrorPath"):
+    if not job.get(key, "").startswith(state + "/"):
+        problems.append(f"{key} is outside the state directory")
+print("\n".join(problems))
+PY
+}
+
+home_listing() { (cd "$HOME" && find . | LC_ALL=C sort); }
+
+# ---------------------------------------------------------------- install
+
+HOME_BEFORE_INSTALL="$(home_listing)"
+
+CASE="install with the defaults"
+out_text="$(VERCEL_API_KEY="$SECRET" bash "$JOB_SCRIPT" install --repo "$MAIN" 2>&1)"
+status=$?
+[ "$status" -eq 0 ] || fail "install failed ($status): $out_text"
+problems="$(plist_check 4 10 0)"
+[ -z "$problems" ] || fail "plist: $problems"
+if command -v plutil >/dev/null 2>&1; then
+  plutil -lint "$PLIST" >/dev/null || fail "plutil -lint rejects the plist"
+fi
+cmp -s "$BOOTSTRAP_SOURCE" "$STATE/bootstrap.sh" || fail "the installed bootstrap is not a copy of the repo's"
+grep -Fq "VERCEL" "$PLIST" && fail "the plist mentions VERCEL"
+expect_no_secret_anywhere
+printf '%s\n' "$out_text" | grep -Fxq "  wrote $PLIST" || fail "install did not say it wrote the plist: $out_text"
+printf '%s\n' "$out_text" | grep -Fq "  wrote $STATE/bootstrap.sh" || fail "install did not say it wrote the bootstrap: $out_text"
+printf '%s\n' "$out_text" | grep -Fq "runs Thursday at 10:00 local time" || fail "install did not state the schedule: $out_text"
+grep -Fxq "launchctl bootstrap gui/$(id -u) $PLIST" "$LAUNCHCTL_LOG" || fail "install did not bootstrap the plist: $(cat "$LAUNCHCTL_LOG")"
+
+CASE="install twice is the same as once"
+listing_once="$(home_listing)"
+plist_once="$(cksum <"$PLIST")"
+: >"$LAUNCHCTL_LOG"
+bash "$JOB_SCRIPT" install --repo "$MAIN" >/dev/null 2>&1 || fail "the second install failed"
+[ "$(home_listing)" = "$listing_once" ] || fail "the second install changed the files"
+[ "$(cksum <"$PLIST")" = "$plist_once" ] || fail "the second install changed the plist"
+[ "$(cat "$LAUNCHCTL_LOG")" = "launchctl print gui/$(id -u)/$LABEL
+launchctl bootout gui/$(id -u)/$LABEL
+launchctl bootstrap gui/$(id -u) $PLIST" ] || fail "expected a reload, got: $(cat "$LAUNCHCTL_LOG")"
+
+CASE="install with another weekday and time"
+bash "$JOB_SCRIPT" install --repo "$MAIN" --weekday Mon --time 07:05 >/dev/null 2>&1 || fail "install failed"
+problems="$(plist_check 1 7 5)"
+[ -z "$problems" ] || fail "plist: $problems"
+bash "$JOB_SCRIPT" install --repo "$MAIN" --weekday 7 --time 23:59 >/dev/null 2>&1 || fail "install failed"
+problems="$(plist_check 0 23 59)"
+[ -z "$problems" ] || fail "plist: $problems"
+
+for bad in "--weekday funday" "--time 24:00" "--time 7:5" "--time 10" "--weekday"; do
+  CASE="install refuses $bad"
+  plist_sum="$(cksum <"$PLIST")"
+  # shellcheck disable=SC2086 # each case is an option and its value
+  bash "$JOB_SCRIPT" install --repo "$MAIN" $bad >/dev/null 2>&1 && fail "expected a refusal"
+  [ "$(cksum <"$PLIST")" = "$plist_sum" ] || fail "a refused install changed the plist"
+done
+
+CASE="install refuses a linked worktree as the repo"
+bash "$JOB_SCRIPT" install --repo "$FOREIGN" >"$TMP/out" 2>&1 && fail "expected a refusal"
+grep -Fq "linked worktree" "$TMP/out" || fail "expected the reason, got: $(cat "$TMP/out")"
+
+CASE="install refuses an output directory inside a linked worktree"
+mkdir -p "$FOREIGN/docs/research"
+bash "$JOB_SCRIPT" install --repo "$MAIN" --out "$FOREIGN/docs/research" >"$TMP/out" 2>&1 && fail "expected a refusal"
+grep -Fq "inside a linked worktree" "$TMP/out" || fail "expected the reason, got: $(cat "$TMP/out")"
+rm -rf "$FOREIGN/docs"
+
+CASE="install refuses a missing output directory"
+bash "$JOB_SCRIPT" install --repo "$MAIN" --out "$TMP/nowhere" >/dev/null 2>&1 && fail "expected a refusal"
+[ -e "$TMP/nowhere" ] && fail "a refused install created the directory"
+
+CASE="install with the defaults again"
+bash "$JOB_SCRIPT" install --repo "$MAIN" >/dev/null 2>&1 || fail "install failed"
+problems="$(plist_check 4 10 0)"
+[ -z "$problems" ] || fail "plist: $problems"
+
+# ---------------------------------------------------------------- runs
+
+begin "a successful run logs and does not notify" write
+finish
+expect_status 0
+expect_entry "commit=${COMMIT_TWO:0:12} outcome=wrote path=$OUT/$DOC_NAME"
+expect_quiet
+[ -f "$OUT/$DOC_NAME" ] || fail "the read was not written"
+grep -Fxq "head=$COMMIT_TWO" "$CONTROL/last-read" || fail "the read did not run origin/main's commit: $(cat "$CONTROL/last-read")"
+grep -Fq "script=$STATE/worktrees/" "$CONTROL/last-read" || fail "the read did not run from the job's worktree: $(cat "$CONTROL/last-read")"
+grep -Fxq "key=$SECRET" "$CONTROL/last-read" || fail "the read did not get the credential from ~/.zshrc"
+expect_clean_after_run
+expect_no_secret_anywhere
+
+begin "this window's read already existing is a quiet success" exists
+finish
+expect_status 0
+expect_entry "commit=${COMMIT_TWO:0:12} outcome=already-exists path=$OUT/$DOC_NAME"
+expect_quiet
+expect_clean_after_run
+
+begin "exit 3 without naming an existing read is a failure" exit3-no-read
+finish
+expect_status 1
+expect_entry "commit=${COMMIT_TWO:0:12} outcome=failed reason=the read exited 3 without naming a read in $OUT"
+expect_one_notification
+expect_clean_after_run
+
+rm -f "$OUT/$DOC_NAME"
+begin "a refused snapshot doc logs and notifies" refused
+finish
+expect_status 1
+expect_entry "commit=${COMMIT_TWO:0:12} outcome=failed reason=the read was written but refused a snapshot doc; its reason is below and in the read path=$OUT/$DOC_NAME"
+expect_log_text "    | growth-read: WARNING: gsc-snapshot-x.md was not read: invented reason"
+expect_one_notification
+expect_clean_after_run
+rm -f "$OUT/$DOC_NAME"
+
+begin "a failing read logs its error output, redacted, and notifies" fail
+finish
+expect_status 1
+expect_entry "commit=${COMMIT_TWO:0:12} outcome=failed reason=the read exited 1; the end of its error output is below"
+expect_log_text "    | gsc-snapshot: an API answered with [VERCEL_API_KEY] in it"
+expect_log_text "    | growth-read: gsc-snapshot.sh failed; its message is above"
+LC_ALL=C grep -q "$(printf '[\033\007]')" "$LOG" && fail "a control character reached the log"
+printf '%s\n' "$NEW_NOTIFY" | grep -Fq "gsc-snapshot" && fail "error text reached the notification"
+expect_one_notification
+expect_clean_after_run
+expect_no_secret_anywhere
+
+write_zshrc without-key
+begin "a missing credential logs and notifies" write
+finish
+expect_status 1
+expect_entry "commit=${COMMIT_TWO:0:12} outcome=failed reason=the read exited 1; the end of its error output is below"
+expect_log_text "    | traffic-snapshot: VERCEL_API_KEY is not set (try: source ~/.zshrc)"
+expect_one_notification
+expect_clean_after_run
+write_zshrc with-key
+
+mv "$ORIGIN" "$ORIGIN.away"
+begin "a failed fetch logs, notifies and runs nothing" write
+finish
+expect_status 1
+expect_entry "commit=- outcome=failed reason=git fetch origin failed in $MAIN .*"
+expect_one_notification
+expect_no_read
+expect_clean_after_run
+mv "$ORIGIN.away" "$ORIGIN"
+
+begin "a second concurrent run does not start" slow
+rm -f "$CONTROL/slow-started" "$CONTROL/release"
+run_job &
+first=$!
+BACKGROUND+=("$first")
+for _ in $(seq 1 300); do [ -e "$CONTROL/slow-started" ] && break; sleep 0.1; done
+[ -e "$CONTROL/slow-started" ] || fail "the first run never started its read"
+finish
+expect_status 0
+expect_entry "commit=- outcome=skipped reason=the run started by pid [0-9]+ is still going"
+expect_quiet
+[ "$(grep -c . "$CONTROL/read-calls")" -eq 1 ] || fail "the read ran more than once"
+touch "$CONTROL/release"
+wait "$first" || fail "the first run failed"
+NEW_LOG="$(tail -n +"$((LOG_MARK + 1))" "$LOG")"
+printf '%s\n' "$NEW_LOG" | grep -Eq "commit=${COMMIT_TWO:0:12} outcome=wrote path=" \
+  || fail "the first run did not log its read: $NEW_LOG"
+expect_clean_after_run
+rm -f "$OUT/$DOC_NAME"
+
+sleep 600 &
+live=$!
+BACKGROUND+=("$live")
+ln -s "$live $(( $(date +%s) - 2 * 86400 ))" "$STATE/lock"
+begin "a run that holds the lock after a day is reported" write
+finish
+expect_status 1
+expect_entry "commit=- outcome=failed reason=the run started by pid $live more than a day ago still holds the lock"
+expect_one_notification
+expect_no_read
+readlink "$STATE/lock" | grep -Eq "^$live [0-9]+\$" || fail "the hung run's lock was changed"
+CASE="install refuses while a run holds the lock"
+bash "$JOB_SCRIPT" install --repo "$MAIN" >"$TMP/out" 2>&1 && fail "expected a refusal"
+grep -Fq "a run is in progress" "$TMP/out" || fail "expected the reason, got: $(cat "$TMP/out")"
+kill "$live" 2>/dev/null
+wait "$live" 2>/dev/null
+rm -f "$STATE/lock"
+
+bash -c 'exit 0' &
+dead=$!
+wait "$dead"
+ln -s "$dead $(date +%s)" "$STATE/lock"
+begin "a stale lock is taken over" write
+finish
+expect_status 0
+expect_entry "commit=${COMMIT_TWO:0:12} outcome=wrote path=$OUT/$DOC_NAME"
+expect_log_text "note: took over the run lock left by pid $dead, which is no longer running"
+expect_quiet
+expect_clean_after_run
+rm -f "$OUT/$DOC_NAME"
+
+ln -s "not a lock of ours" "$STATE/lock"
+begin "a lock the job did not write is reported, not removed" write
+finish
+expect_status 1
+expect_entry "commit=- outcome=failed reason=the run lock at $STATE/lock is not one this job wrote; remove it by hand after checking"
+expect_one_notification
+expect_no_read
+[ "$(readlink "$STATE/lock")" = "not a lock of ours" ] || fail "the foreign lock was changed"
+rm -f "$STATE/lock"
+
+mkdir -p "$STATE/worktrees"
+mg worktree add --detach "$STATE/worktrees/run-crashed" "$COMMIT_TWO"
+mg worktree add -b lookalike "$STATE/worktrees/on-a-branch" "$COMMIT_TWO"
+begin "a worktree left by a crashed run is removed; one that is not the job's is not" write
+finish
+expect_status 0
+expect_entry "commit=${COMMIT_TWO:0:12} outcome=wrote path=$OUT/$DOC_NAME"
+expect_quiet
+[ -e "$STATE/worktrees/run-crashed" ] && fail "the crashed run's worktree is still there"
+git -C "$MAIN" worktree list --porcelain | grep -Fxq "worktree $STATE/worktrees/on-a-branch" \
+  || fail "a worktree on a branch (not the job's) was removed"
+mg worktree remove "$STATE/worktrees/on-a-branch"
+mg branch -D lookalike
+expect_clean_after_run
+rm -f "$OUT/$DOC_NAME"
+
+mg worktree add --detach "$STATE/worktrees/run-littered" "$COMMIT_TWO"
+touch "$STATE/worktrees/run-littered/someone-was-here"
+begin "a leftover worktree that will not come off is reported and left" write
+finish
+expect_status 1
+expect_entry "commit=${COMMIT_TWO:0:12} outcome=failed reason=a worktree left by an earlier run would not come off without --force: $STATE/worktrees/run-littered; look inside it, then git worktree remove it"
+expect_one_notification
+expect_no_read
+[ -e "$STATE/worktrees/run-littered/someone-was-here" ] || fail "the leftover worktree was removed by force"
+git -C "$MAIN" worktree remove --force "$STATE/worktrees/run-littered" >/dev/null 2>&1
+
+begin "a run whose own worktree will not come off says so" litter
+finish
+expect_status 1
+expect_entry "commit=${COMMIT_TWO:0:12} outcome=wrote path=$OUT/$DOC_NAME; and the run's worktree would not come off without --force: $STATE/worktrees/run-[0-9TZ]+-[0-9]+"
+expect_one_notification
+for left in "$STATE"/worktrees/run-*; do
+  [ -e "$left/litter" ] || fail "the littered worktree is not the one left: $left"
+  git -C "$MAIN" worktree remove --force "$left" >/dev/null 2>&1
+done
+rm -f "$OUT/$DOC_NAME"
+
+printf '#!/bin/bash\nexit 7\n' >"$SEED/scripts/growth-read-job.sh"
+sg commit -q -am "a broken job"
+sg push -q origin main
+begin "a job at origin/main that crashes is reported by the bootstrap" write
+finish
+expect_status 1
+expect_entry "commit=[0-9a-f]{12} outcome=failed reason=the job at origin/main ended without logging its outcome \\(exit 7\\)"
+expect_one_notification
+expect_no_read
+
+sg rm -q scripts/growth-read-job.sh
+sg commit -q -m "no job"
+sg push -q origin main
+begin "a job missing from origin/main is reported" write
+finish
+expect_status 1
+expect_entry "commit=[0-9a-f]{12} outcome=failed reason=scripts/growth-read-job.sh is not in origin/main"
+expect_one_notification
+expect_no_read
+
+cp "$JOB_SCRIPT" "$SEED/scripts/growth-read-job.sh"
+sg add scripts/growth-read-job.sh
+sg commit -q -m "the job again"
+sg push -q origin main
+COMMIT_LAST="$(git -C "$SEED" rev-parse HEAD)"
+begin "a merge reaches the next run without a reinstall" write
+finish
+expect_status 0
+expect_entry "commit=${COMMIT_LAST:0:12} outcome=wrote path=$OUT/$DOC_NAME"
+grep -Fxq "head=$COMMIT_LAST" "$CONTROL/last-read" || fail "the read did not run the newest origin/main"
+expect_clean_after_run
+
+CASE="the main checkout is unchanged after every run"
+[ "$(main_state)" = "$MAIN_BEFORE" ] || fail "the main checkout changed"
+expect_no_secret_anywhere
+
+# ---------------------------------------------------------------- status
+
+CASE="status while loaded"
+out_text="$(bash "$JOB_SCRIPT" status 2>&1)"
+for want in "loaded: yes (gui/$(id -u)/$LABEL)" "launchd: state = not running" "schedule: Thursday at 10:00 local time" \
+  "repo: $MAIN" "bootstrap: $STATE/bootstrap.sh" "log: $LOG" "last entries:" "$(tail -n 1 "$LOG")"; do
+  printf '%s\n' "$out_text" | grep -Fq -- "$want" || fail "status lacks: $want
+got:
+$out_text"
+done
+
+CASE="status when unloaded"
+rm -f "$LOADED_MARK"
+out_text="$(bash "$JOB_SCRIPT" status 2>&1)"
+printf '%s\n' "$out_text" | grep -Fq "loaded: NO" || fail "status did not say the job is not loaded: $out_text"
+touch "$LOADED_MARK"
+
+# ---------------------------------------------------------------- uninstall
+
+CASE="uninstall removes everything install created and keeps the log"
+: >"$LAUNCHCTL_LOG"
+bash "$JOB_SCRIPT" uninstall >"$TMP/out" 2>&1 || fail "uninstall failed: $(cat "$TMP/out")"
+grep -Fxq "launchctl bootout gui/$(id -u)/$LABEL" "$LAUNCHCTL_LOG" || fail "uninstall did not unload the job"
+[ "$(home_listing)" = "$HOME_BEFORE_INSTALL" ] \
+  || fail "the home directory differs from before install:$(diff <(printf '%s\n' "$HOME_BEFORE_INSTALL") <(home_listing))"
+[ -f "$LOG" ] || fail "uninstall removed the log"
+git -C "$MAIN" worktree list --porcelain | grep -Fq "worktree $STATE" && fail "a job worktree is still registered"
+
+CASE="uninstall twice is the same as once"
+bash "$JOB_SCRIPT" uninstall --repo "$MAIN" >"$TMP/out" 2>&1 || fail "the second uninstall failed: $(cat "$TMP/out")"
+[ "$(home_listing)" = "$HOME_BEFORE_INSTALL" ] || fail "the second uninstall changed the home directory"
+
+CASE="status when not installed"
+out_text="$(bash "$JOB_SCRIPT" status 2>&1)"
+printf '%s\n' "$out_text" | grep -Fq "not installed" || fail "status did not say the job is not installed: $out_text"
+
+CASE="uninstall keeps a job worktree that will not come off, and says so"
+bash "$JOB_SCRIPT" install --repo "$MAIN" >/dev/null 2>&1 || fail "install failed"
+mkdir -p "$STATE/worktrees"
+mg worktree add --detach "$STATE/worktrees/run-kept" "$COMMIT_TWO"
+touch "$STATE/worktrees/run-kept/someone-was-here"
+bash "$JOB_SCRIPT" uninstall >"$TMP/out" 2>&1 && fail "expected uninstall to report the worktree"
+grep -Fq "a worktree git would not remove without --force: $STATE/worktrees/run-kept" "$TMP/out" \
+  || fail "uninstall did not name the worktree: $(cat "$TMP/out")"
+[ -e "$STATE/worktrees/run-kept/someone-was-here" ] || fail "uninstall removed the worktree by force"
+[ -e "$PLIST" ] && fail "uninstall left the plist"
+[ -e "$STATE/bootstrap.sh" ] && fail "uninstall left the bootstrap"
+[ "$(main_state)" = "$MAIN_BEFORE" ] || fail "the main checkout changed"
+
+# ---------------------------------------------------------------- result
+
+if [ "$FAILURES" -gt 0 ]; then
+  echo "growth-read-job_test: $FAILURES failure(s)"
+  exit 1
+fi
+echo "growth-read-job_test: all cases passed"
