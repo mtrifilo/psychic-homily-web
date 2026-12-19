@@ -33,6 +33,7 @@ import {
 import dynamic from 'next/dynamic'
 import type { ForceGraphMethods, ForceGraphProps } from 'react-force-graph-2d'
 
+import { escapeHtml } from '@/components/graph/escapeHtml'
 import { LABEL_HUB_HALF_EXTENT } from '@/components/graph/labelHub'
 import {
   drawLabelHubMarker,
@@ -321,7 +322,7 @@ export function SceneMapCanvas({
 
   // ONE anchor lights the map, and `selectionHolds` picks it: an open hub
   // panel whose hub is on the map HOLDS the focus, and hover then only shows
-  // the library's name tooltip (the default `nodeLabel`, which reads `name`).
+  // the library's name tooltip (`nodeLabel` below, the escaped `name`).
   // This departs from the shared rule, where hover previews over a selection,
   // because this map's nodes cover nearly the whole canvas: a preview would
   // replace the selection the moment the pointer moved.
@@ -784,6 +785,10 @@ export function SceneMapCanvas({
     setHoveredId(node?.id ?? null)
   }, [])
 
+  // The library's hover tip on every node: its name. The library writes this
+  // string into the page as HTML, so the name is escaped here.
+  const nodeLabel = useCallback((node: MapNode) => escapeHtml(node.name), [])
+
   // The one camera move on this surface: fit the whole map once the canvas is
   // attached. Instant (duration 0) — a map that flies in from an arbitrary
   // engine scale is motion for its own sake, and the layout is already final.
@@ -826,6 +831,7 @@ export function SceneMapCanvas({
         nodePointerAreaPaint={nodePointerAreaPaint}
         onNodeClick={handleNodeClick}
         onNodeHover={handleNodeHover}
+        nodeLabel={nodeLabel}
         onBackgroundClick={onBackgroundClick}
         linkSource="source"
         linkTarget="target"

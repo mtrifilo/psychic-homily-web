@@ -273,6 +273,17 @@ describe('buildLinkLabel (PSY-362 edge tooltip text)', () => {
         })
       ).toBe('1 shared festival: Rock &amp; Roll Fest')
     })
+
+    // Each metacharacter is escaped exactly once: an entity-looking name is
+    // escaped as typed rather than passed through or escaped twice.
+    it('escapes every metacharacter in a label name exactly once', () => {
+      expect(
+        buildLinkLabel({
+          type: 'shared_label',
+          detail: { shared_count: 1, label_names: `Belle & Sebastian's "Jeepster" She&#x27;s` },
+        })
+      ).toBe('Both on Belle &amp; Sebastian&#39;s &quot;Jeepster&quot; She&amp;#x27;s')
+    })
   })
 })
 
