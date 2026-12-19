@@ -177,9 +177,11 @@ describe('ShowLeadBlock', () => {
     it('sets the time in proportional numerals', () => {
       renderBlock(makeShow())
 
-      expect(
-        screen.getByTestId('show-lead-line').querySelector('.tabular-nums')
-      ).toBeNull()
+      // On the time, on the line, or on anything around the line: tabular
+      // figures on an ancestor would widen the venue's punctuation too.
+      const line = screen.getByTestId('show-lead-line')
+      expect(line.querySelector('.tabular-nums')).toBeNull()
+      expect(line.closest('.tabular-nums')).toBeNull()
     })
 
     it('is the time alone for a venue-less show', () => {
