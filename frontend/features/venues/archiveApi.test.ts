@@ -8,6 +8,7 @@ vi.mock('@sentry/nextjs', () => ({
 import * as Sentry from '@sentry/nextjs'
 import { getVenue } from './archiveApi'
 import { resetServerFetchReportThrottleForTests } from '@/lib/ssr/reportServerFetchFailure'
+import { fetchFailed } from '@/test/fetchFailed'
 
 // Each test starts with every route's report window open.
 beforeEach(() => {
@@ -56,5 +57,26 @@ describe('getVenue failure reporting', () => {
       'venue-page: API returned 503',
       expect.anything()
     )
+  })
+
+  it('sends a read that died on a stale connection again and answers with the venue', async () => {
+    const venue = { id: 7, slug: 'the-rebel-lounge', name: 'The Rebel Lounge' }
+    fetchMock
+      .mockRejectedValueOnce(fetchFailed('ECONNRESET'))
+      .mockResolvedValueOnce(new Response(JSON.stringify(venue), { status: 200 }))
+
+    await expect(getVenue('the-rebel-lounge')).resolves.toEqual({ status: 'ok', data: venue })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(Sentry.captureException).not.toHaveBeenCalled()
+  })
+
+  it('answers unavailable and reports once when the second read fails too', async () => {
+    fetchMock
+      .mockRejectedValueOnce(fetchFailed('ECONNRESET'))
+      .mockRejectedValueOnce(fetchFailed('ECONNRESET'))
+
+    await expect(getVenue('reset-twice-venue')).resolves.toEqual({ status: 'unavailable' })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(Sentry.captureException).toHaveBeenCalledTimes(1)
   })
 })

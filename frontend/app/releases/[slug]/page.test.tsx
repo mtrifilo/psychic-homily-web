@@ -17,8 +17,17 @@ vi.mock('next/navigation', () => ({
 // These tests CALL `ReleasePage()` and walk the returned element tree; nothing
 // is rendered, so the lazily imported ReleaseDetail never loads.
 
+// Spied rather than replaced, so a failed read's report can be counted.
+vi.mock('@sentry/nextjs', async importOriginal => ({
+  ...(await importOriginal<typeof import('@sentry/nextjs')>()),
+  captureMessage: vi.fn(),
+  captureException: vi.fn(),
+}))
+
+import * as Sentry from '@sentry/nextjs'
 import ReleasePage, { generateMetadata } from './page'
 import { resetServerFetchReportThrottleForTests } from '@/lib/ssr/reportServerFetchFailure'
+import { fetchFailed } from '@/test/fetchFailed'
 
 function buildRelease(overrides: Record<string, unknown> = {}) {
   return {
@@ -205,6 +214,29 @@ describe('releases/[slug] page JSON-LD', () => {
         url: `${SITE_URL}/releases/eyes-shut`,
       },
     ])
+  })
+
+  it('renders the release, not the not-found page, when the first read died on a stale connection', async () => {
+    fetchMock
+      .mockRejectedValueOnce(fetchFailed('ECONNRESET'))
+      .mockResolvedValueOnce(okResponse(buildRelease()))
+
+    const page = await ReleasePage({ params: Promise.resolve({ slug: 'eyes-shut' }) })
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(albumSchemasIn(page)).toHaveLength(1)
+  })
+
+  it('halts with notFound() and reports once when both reads die on a stale connection', async () => {
+    fetchMock
+      .mockRejectedValueOnce(fetchFailed('ECONNRESET'))
+      .mockRejectedValueOnce(fetchFailed('ECONNRESET'))
+
+    await expect(
+      ReleasePage({ params: Promise.resolve({ slug: 'eyes-shut' }) })
+    ).rejects.toThrow(NOT_FOUND_SENTINEL)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(Sentry.captureException).toHaveBeenCalledTimes(1)
   })
 
   it('halts with notFound() before any JSON-LD when the release is not found', async () => {

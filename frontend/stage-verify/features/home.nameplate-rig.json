@@ -23,10 +23,12 @@
     { "action": "click", "target": { "role": "button", "name": "Pause animation", "exact": true } },
     { "action": "expect", "check": "visible", "target": { "role": "button", "name": "Play animation", "exact": true } },
     { "action": "screenshot", "name": "paused" },
+    { "action": "wait", "ms": 2500 },
     { "action": "goto", "path": "/" },
     { "action": "expect", "check": "visible", "target": { "role": "button", "name": "Play animation", "exact": true }, "timeoutMs": 15000 },
     { "action": "click", "target": { "role": "button", "name": "Play animation", "exact": true } },
     { "action": "expect", "check": "visible", "target": { "role": "button", "name": "Pause animation", "exact": true } },
+    { "action": "wait", "ms": 2500 },
     { "action": "goto", "path": "/" },
     { "action": "expect", "check": "visible", "target": { "role": "button", "name": "Pause animation", "exact": true }, "timeoutMs": 15000 }
   ],
@@ -54,5 +56,5 @@
       ]
     }
   ],
-  "notes": "The checks press the button twice and reload after each press: the reload is the proof that each press was saved to the account and read back (a failed save keeps the page paused but the reload shows the stored value), and the account ends where it started (moving). If the second press fails to save, the account stays paused: the next run then fails its first check on Play animation, and pressing Play once by hand puts it back. A stage account that hid the button in Settings fails the first check for that reason, not for a defect. The driver cannot see motion: whether the letters breathe, strike or stand still, the arrival chase, hover light and click strikes are checked by hand, headed, since a headless run may have no WebGL2 and draws the Canvas 2D fallback. Reduced motion is not emulated here; that state (no button, still mark) is covered by unit tests and the PR's screenshots. From sm only: on a phone the top bar carries the mark and there is no button."
+  "notes": "The checks press the button twice and reload after each press: the reload is the proof that each press was saved to the account and read back (a failed save keeps the page paused but the reload shows the stored value), and the account ends where it started (moving). Each reload waits after its press, and the step says for how long. The page repaints from the press at once and shows nothing when the save is confirmed, so there is nothing to expect, and a reload that comes before the request has reached the server drops the press: on stage on 2026-12-19 an immediate reload lost it and a reload 300 ms later kept it (one sample each). The server finishes a write it has received even when the browser has gone, so the wait covers the sending, not the answer. Its length is several times that one sample, not a measured bound. If the second press fails to save, the account stays paused: the next run then fails its first check, which expects Pause animation, and pressing Play once by hand puts it back. A stage account that hid the button in Settings fails the first check for that reason, not for a defect. The driver cannot see motion: whether the letters breathe, strike or stand still, the arrival chase, hover light and click strikes are checked by hand, headed, since a headless run may have no WebGL2 and draws the Canvas 2D fallback. Reduced motion is not emulated here; that state (no button, still mark) is covered by unit tests and the PR's screenshots. From sm only: on a phone the top bar carries the mark and there is no button."
 }
