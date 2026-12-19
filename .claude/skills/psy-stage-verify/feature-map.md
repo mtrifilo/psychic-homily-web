@@ -2,7 +2,7 @@
 
 Generated from `frontend/stage-verify/features/*.json` by `cd frontend && bun stage-verify/cli.ts map`. Do not edit this page: change the entries and run `map` again (a unit test fails while the two differ). The manual is `SKILL.md` in this folder.
 
-13 features in 8 areas. Run one with `bun stage-verify/cli.ts entry <name> --target stage --out <dir>`; `affected` lists the entries a set of changed paths calls for.
+14 features in 8 areas. Run one with `bun stage-verify/cli.ts entry <name> --target stage --out <dir>`; `affected` lists the entries a set of changed paths calls for.
 
 Each step is written the way the driver reports it. `{seed.<key>}` is a value from the seed scenario's result line, filled in when the entry runs.
 
@@ -68,6 +68,51 @@ Notes: A signed-in non-admin sees Access Denied for a moment and is sent home; a
 Notes: Stage runs with NEXT_PUBLIC_DISCUSSIONS_ENABLED and NEXT_PUBLIC_FIELD_NOTES_ENABLED unset (and the backend's DISCUSSIONS_ENABLED and FIELD_NOTES_ENABLED), so both features are off: no field notes and no Discussion on a past show, which is where a field note could be written, and no Discussion on a venue. If the owner turns a switch on for stage, this entry fails by design: change or retire it then. The show is a catalogue show at Valley Bar (past, so field notes would be open on it). An isolated local stack turns both switches on unless stack-up.sh runs with --hidden-features-off; a shared stack follows the dev backend's DISCUSSIONS_ENABLED and FIELD_NOTES_ENABLED.
 
 ## home
+
+### The signed-in home nameplate as the rig, with its pause button
+
+`home.nameplate-rig` · roles: user · refused for: visitor · seed: none · widths: 1440 only
+
+**How to reach it**
+
+1. `goto /`
+2. `expect visible within(role=main) role=img name="Psychic Homily"`
+
+**What is checked** (every role, theme and width)
+
+- `expect visible role=button name="Pause animation"`
+- `expect aria-pressed of role=button name="Pause animation" missing`
+- `screenshot running`
+- `click role=button name="Pause animation"`
+- `expect visible role=button name="Play animation"`
+- `expect absent within(role=main) role=alert`
+- `screenshot paused`
+- `goto /`
+- `expect visible role=button name="Play animation"`
+- `click role=button name="Play animation"`
+- `expect visible role=button name="Pause animation"`
+- `goto /`
+- `expect visible role=button name="Pause animation"`
+
+**Transition `leave-and-back`** (after reaching it; once, first theme, first width)
+
+1. `goto /shows`
+2. `expect url path=/shows`
+3. `expect visible role=main`
+4. `expect absent role=button name="Pause animation"`
+5. `back`
+6. `expect visible role=button name="Pause animation"`
+
+**Refused for visitor**
+
+1. `goto /`
+2. `expect visible role=link name="login / sign-up"`
+3. `expect absent role=button name="Pause animation"`
+4. `expect absent role=button name="Play animation"`
+
+**Covers** `frontend/features/home/components/HomeNameplate.tsx`, `frontend/features/home/components/HomeNameplateRig.tsx`, `frontend/features/home/components/NameplatePauseButton.tsx`, `frontend/features/home/hooks/useNameplatePreferences.ts`, `frontend/features/home/nameplatePreferences.ts`, `frontend/features/home/components/scrying-grid/**`
+
+Notes: The checks press the button twice and reload after each press, so they prove the choice is saved to the account and read back, and they leave the account where it started (moving). If the second press fails to save, the account stays paused: the next run then fails its first check on Play animation, and pressing Play once by hand puts it back. A stage account that hid the button in Settings fails the first check for that reason, not for a defect. The driver cannot see motion: whether the letters breathe, strike or stand still, the arrival chase, hover light and click strikes are checked by hand, headed, since a headless run may have no WebGL2 and draws the Canvas 2D fallback. Reduced motion is not emulated here; that state (no button, still mark) is covered by unit tests and the PR's screenshots. From sm only: on a phone the top bar carries the mark and there is no button.
 
 ### Venues near you, on the signed-in home
 

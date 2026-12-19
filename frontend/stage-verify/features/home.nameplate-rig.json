@@ -1,0 +1,59 @@
+{
+  "name": "home.nameplate-rig",
+  "title": "The signed-in home nameplate as the rig, with its pause button",
+  "roles": ["user"],
+  "seed": null,
+  "covers": [
+    "frontend/features/home/components/HomeNameplate.tsx",
+    "frontend/features/home/components/HomeNameplateRig.tsx",
+    "frontend/features/home/components/NameplatePauseButton.tsx",
+    "frontend/features/home/hooks/useNameplatePreferences.ts",
+    "frontend/features/home/nameplatePreferences.ts",
+    "frontend/features/home/components/scrying-grid/**"
+  ],
+  "viewports": [1440],
+  "reach": [
+    { "action": "goto", "path": "/" },
+    { "action": "expect", "check": "visible", "target": { "role": "img", "name": "Psychic Homily", "within": { "role": "main" } }, "timeoutMs": 15000 }
+  ],
+  "checks": [
+    { "action": "expect", "check": "visible", "target": { "role": "button", "name": "Pause animation", "exact": true }, "timeoutMs": 15000 },
+    { "action": "expect", "check": "attribute", "target": { "role": "button", "name": "Pause animation", "exact": true }, "name": "aria-pressed", "missing": true },
+    { "action": "screenshot", "name": "running" },
+    { "action": "click", "target": { "role": "button", "name": "Pause animation", "exact": true } },
+    { "action": "expect", "check": "visible", "target": { "role": "button", "name": "Play animation", "exact": true } },
+    { "action": "expect", "check": "absent", "target": { "role": "alert", "within": { "role": "main" } }, "timeoutMs": 5000 },
+    { "action": "screenshot", "name": "paused" },
+    { "action": "goto", "path": "/" },
+    { "action": "expect", "check": "visible", "target": { "role": "button", "name": "Play animation", "exact": true }, "timeoutMs": 15000 },
+    { "action": "click", "target": { "role": "button", "name": "Play animation", "exact": true } },
+    { "action": "expect", "check": "visible", "target": { "role": "button", "name": "Pause animation", "exact": true } },
+    { "action": "goto", "path": "/" },
+    { "action": "expect", "check": "visible", "target": { "role": "button", "name": "Pause animation", "exact": true }, "timeoutMs": 15000 }
+  ],
+  "transitions": [
+    {
+      "name": "leave-and-back",
+      "steps": [
+        { "action": "goto", "path": "/shows" },
+        { "action": "expect", "check": "url", "path": "/shows" },
+        { "action": "expect", "check": "visible", "target": { "role": "main" }, "timeoutMs": 15000 },
+        { "action": "expect", "check": "absent", "target": { "role": "button", "name": "Pause animation", "exact": true } },
+        { "action": "back" },
+        { "action": "expect", "check": "visible", "target": { "role": "button", "name": "Pause animation", "exact": true }, "timeoutMs": 15000 }
+      ]
+    }
+  ],
+  "refusedFor": [
+    {
+      "roles": ["visitor"],
+      "steps": [
+        { "action": "goto", "path": "/" },
+        { "action": "expect", "check": "visible", "target": { "role": "link", "name": "login / sign-up", "exact": true } },
+        { "action": "expect", "check": "absent", "target": { "role": "button", "name": "Pause animation", "exact": true } },
+        { "action": "expect", "check": "absent", "target": { "role": "button", "name": "Play animation", "exact": true } }
+      ]
+    }
+  ],
+  "notes": "The checks press the button twice and reload after each press, so they prove the choice is saved to the account and read back, and they leave the account where it started (moving). If the second press fails to save, the account stays paused: the next run then fails its first check on Play animation, and pressing Play once by hand puts it back. A stage account that hid the button in Settings fails the first check for that reason, not for a defect. The driver cannot see motion: whether the letters breathe, strike or stand still, the arrival chase, hover light and click strikes are checked by hand, headed, since a headless run may have no WebGL2 and draws the Canvas 2D fallback. Reduced motion is not emulated here; that state (no button, still mark) is covered by unit tests and the PR's screenshots. From sm only: on a phone the top bar carries the mark and there is no button."
+}
