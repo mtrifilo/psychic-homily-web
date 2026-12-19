@@ -72,6 +72,34 @@ describe('SettingsHub', () => {
     expect(appearance).toHaveTextContent('Appearance1(1 setting)')
   })
 
+  it('lists the reply permission row, and counts it, while a comment feature is on', () => {
+    renderWithProviders(<SettingsHub />)
+    const rail = screen.getByRole('navigation', { name: 'Settings sections' })
+    expect(within(rail).getByRole('link', { name: /^Public profile/ })).toHaveTextContent(
+      'Public profile4(4 settings)'
+    )
+    expect(screen.getByRole('region', { name: 'Public profile' })).toHaveTextContent(
+      'Default reply permission'
+    )
+  })
+
+  it('leaves out the reply permission row while both comment switches are off', () => {
+    vi.stubEnv('NEXT_PUBLIC_DISCUSSIONS_ENABLED', '')
+    vi.stubEnv('NEXT_PUBLIC_FIELD_NOTES_ENABLED', '')
+    try {
+      renderWithProviders(<SettingsHub />)
+      const rail = screen.getByRole('navigation', { name: 'Settings sections' })
+      expect(within(rail).getByRole('link', { name: /^Public profile/ })).toHaveTextContent(
+        'Public profile3(3 settings)'
+      )
+      const profile = screen.getByRole('region', { name: 'Public profile' })
+      expect(profile).toHaveTextContent('Who sees what')
+      expect(profile).not.toHaveTextContent('Default reply permission')
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('renders every jump target as a titled section carrying its anchor', () => {
     renderWithProviders(<SettingsHub />)
 

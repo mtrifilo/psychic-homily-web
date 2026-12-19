@@ -96,6 +96,9 @@ func testConfig() *config.Config {
 		OAuth: config.OAuthConfig{
 			SecretKey: "test-oauth-secret-key-32-chars",
 		},
+		// Both hidden features on, so the route suites keep reaching the
+		// comment and field-note routes. feature_gates_test.go covers off.
+		Features: config.FeaturesConfig{Discussions: true, FieldNotes: true},
 	}
 }
 

@@ -210,6 +210,11 @@ function startBackend(): ChildProcess {
       SESSION_SECURE: 'false',
       SESSION_SAME_SITE: 'lax',
       DISCORD_NOTIFICATIONS_ENABLED: 'false',
+      // The hidden-feature switches, ON so the comment and field-note specs
+      // reach their routes (unset means off, which is production and stage).
+      // The frontend half is in playwright.config.ts.
+      DISCUSSIONS_ENABLED: 'true',
+      FIELD_NOTES_ENABLED: 'true',
       // Disable all scheduled background services for E2E (see PSY-433).
       // These cause log spam, nondeterministic DB state, and wasted CPU during
       // tests. Defaults (flag unset) still start everything for local dev.

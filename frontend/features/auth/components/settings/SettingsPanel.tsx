@@ -40,6 +40,7 @@ import { SettingsCalendarCard } from '@/features/collections/components/saved-sh
 import { CALENDAR_FEED_SETTINGS_ANCHOR } from './calendar-feed-anchor'
 import { SETTINGS_ANCHOR_SCROLL_MT, useAnchorScroll } from './useAnchorScroll'
 import { useAutoDismissBanner } from '@/lib/hooks/common'
+import { anyCommentsEnabled } from '@/lib/featureSwitches'
 import { CredentialErrorMessage } from '@/components/shared/CredentialErrorMessage'
 
 // How long the "copied ✓" confirmation stays up after copying the CLI token.
@@ -207,7 +208,7 @@ export function SettingsPanel() {
         className={SETTINGS_ANCHOR_SCROLL_MT}
       />
 
-      <ReplyPermissionSettings />
+      {anyCommentsEnabled() && <ReplyPermissionSettings />}
 
       <OAuthAccounts />
 

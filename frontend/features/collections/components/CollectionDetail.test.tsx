@@ -2530,6 +2530,20 @@ describe('CollectionDetail', () => {
         ).not.toHaveAttribute('aria-current')
       })
 
+      it('drops the Discussion link and section while discussions are switched off', () => {
+        vi.stubEnv('NEXT_PUBLIC_DISCUSSIONS_ENABLED', '')
+        try {
+          render(<CollectionDetail slug="test-collection" />)
+          const nav = screen.getByTestId('collection-anchor-nav')
+          expect(within(nav).getByTestId('anchor-nav-tags')).toBeInTheDocument()
+          expect(within(nav).queryByTestId('anchor-nav-discussion')).toBeNull()
+          expect(screen.queryByTestId('comment-thread')).toBeNull()
+          expect(document.getElementById('discussion')).toBeNull()
+        } finally {
+          vi.unstubAllEnvs()
+        }
+      })
+
       it('clicking a jump link marks it active', async () => {
         const user = userEvent.setup()
         render(<CollectionDetail slug="test-collection" />)
