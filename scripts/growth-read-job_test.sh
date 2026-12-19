@@ -21,14 +21,17 @@
 # characters removed from the log), a missing credential, a failed fetch, a
 # job at origin/main that crashes or is missing, a hung run and a foreign lock
 # each log and notify exactly once, with the fixed sentence, as do exit 0 or 4
-# without a read, a login shell that does not start the read, and a run
-# interrupted by a signal; a second concurrent run does not start; a stale
+# without a read, a login shell that does not start the read, a repo that is
+# not a checkout or has no origin, and a run stopped by a signal during the
+# fetch retries or the read (it stops at once, the read with it, and logs one
+# entry); a second concurrent run does not start; a stale
 # lock is taken over, also when its pid now belongs to another process; a
 # leftover worktree of the job's is removed, one that will not come off is
 # reported and left, and worktrees that are not the job's (another name, or on
 # a branch) are never touched; a run whose worktree will not come off fails;
 # the current job runs through a frozen copy of the first bootstrap
-# (scripts/testdata/growth-read-job/, never edited: old installs run it); the
+# (scripts/testdata/growth-read-job/, checksummed, since old installs run it)
+# that still names this job; the
 # main checkout's working tree, index, branches and stash are unchanged by
 # every run; status reports the loaded state, the schedule, the last entries
 # and a bootstrap that differs or is missing; uninstall refuses during a run,
@@ -517,7 +520,48 @@ expect_entry "commit=- outcome=failed reason=git fetch origin failed 6 times in 
 expect_one_notification
 expect_no_read
 expect_clean_after_run
+
+begin "a signal during the fetch retries logs, notifies and stops at once" write
+started_at=$SECONDS
+(exec env -i HOME="$HOME" PATH="$BIN:$JOB_PATH" TMPDIR="$TMPDIR" \
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GROWTH_READ_JOB_FETCH_WAIT=30 \
+  /bin/bash "$STATE/bootstrap.sh" "$MAIN" "$OUT" >"$TMP/bootstrap.out" 2>&1) &
+waiting=$!
+BACKGROUND+=("$waiting")
+for _ in $(seq 1 100); do pgrep -P "$waiting" -f 'sleep 30' >/dev/null 2>&1 && break; sleep 0.1; done
+kill -TERM "$waiting"
+wait "$waiting" 2>/dev/null
+[ $((SECONDS - started_at)) -lt 25 ] || fail "the run did not stop until its retry wait ended"
+NEW_LOG="$(tail -n +"$((LOG_MARK + 1))" "$LOG" 2>/dev/null)"
+NEW_NOTIFY="$(tail -n +"$((NOTIFY_MARK + 1))" "$NOTIFY_LOG")"
+expect_entry "commit=- outcome=failed reason=the run was interrupted \\(a shutdown, logout, uninstall or kill\\) before it logged"
+expect_one_notification
+expect_no_read
+[ -L "$STATE/lock" ] && fail "the interrupted run left its lock"
 mv "$ORIGIN.away" "$ORIGIN"
+
+NOT_A_REPO="$TMP/not-a-repo"
+NO_ORIGIN="$TMP/no-origin"
+mkdir -p "$NOT_A_REPO"
+git init -q "$NO_ORIGIN"
+for repo in "$NOT_A_REPO" "$NO_ORIGIN"; do
+  begin "a repo that cannot fetch is named as such, without retries: $repo" write
+  env -i HOME="$HOME" PATH="$BIN:$JOB_PATH" TMPDIR="$TMPDIR" \
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_CEILING_DIRECTORIES="$TMP" GROWTH_READ_JOB_FETCH_WAIT=30 \
+    /bin/bash "$STATE/bootstrap.sh" "$repo" "$OUT" >"$TMP/bootstrap.out" 2>&1
+  STATUS=$?
+  NEW_LOG="$(tail -n +"$((LOG_MARK + 1))" "$LOG" 2>/dev/null)"
+  NEW_NOTIFY="$(tail -n +"$((NOTIFY_MARK + 1))" "$NOTIFY_LOG")"
+  expect_status 1
+  if [ "$repo" = "$NOT_A_REPO" ]; then
+    expect_entry "commit=- outcome=failed reason=$repo is not a git checkout; run install again from the main checkout"
+  else
+    expect_entry "commit=- outcome=failed reason=$repo has no remote named origin"
+  fi
+  expect_one_notification
+  expect_no_read
+  [ -L "$STATE/lock" ] && fail "the run left its lock"
+done
 
 begin "a second concurrent run does not start" slow
 rm -f "$CONTROL/slow-started" "$CONTROL/release"
@@ -547,7 +591,7 @@ ln -s "$live $(( $(date +%s) - 2 * 86400 ))" "$STATE/lock"
 begin "a run that holds the lock after a day is reported" write
 finish
 expect_status 1
-expect_entry "commit=- outcome=failed reason=the run started by pid $live more than a day ago still holds the lock; stop that process .*"
+expect_entry "commit=- outcome=failed reason=the run started by pid $live more than a day ago still holds the lock; if it is stuck, stop it with kill $live, .*"
 expect_one_notification
 expect_no_read
 readlink "$STATE/lock" | grep -Eq "^$live [0-9]+\$" || fail "the hung run's lock was changed"
@@ -644,7 +688,7 @@ for left in "$STATE"/worktrees/run-*; do
 done
 rm -f "$OUT/$DOC_NAME"
 
-begin "a run interrupted by a signal logs and notifies" slow
+begin "a run stopped by a signal during the read logs once, notifies and stops the read" slow
 rm -f "$CONTROL/slow-started" "$CONTROL/release"
 # exec, so that $! is the bootstrap itself and the signal reaches it.
 (exec env -i HOME="$HOME" PATH="$BIN:$JOB_PATH" TMPDIR="$TMPDIR" \
@@ -654,24 +698,41 @@ interrupted=$!
 BACKGROUND+=("$interrupted")
 for _ in $(seq 1 300); do [ -e "$CONTROL/slow-started" ] && break; sleep 0.1; done
 [ -e "$CONTROL/slow-started" ] || fail "the run never started its read"
+# Only the bootstrap gets the signal, as from `kill <pid>`. Should the read
+# outlive it, the release below lets it finish, and the doc it writes shows it.
+bash -c 'sleep 20; touch "$1"' watchdog "$CONTROL/release" >/dev/null 2>&1 &
+watchdog=$!
+BACKGROUND+=("$watchdog")
 kill -TERM "$interrupted"
-# Only the bootstrap got the signal here, where launchd signals the whole job,
-# so the job carries on: release it, and the bootstrap's trap runs once it
-# has ended.
-touch "$CONTROL/release"
 wait "$interrupted" 2>/dev/null
+touch "$CONTROL/release"
+pkill -P "$watchdog" 2>/dev/null
+kill "$watchdog" 2>/dev/null
+wait "$watchdog" 2>/dev/null
+sleep 1
 NEW_LOG="$(tail -n +"$((LOG_MARK + 1))" "$LOG")"
 NEW_NOTIFY="$(tail -n +"$((NOTIFY_MARK + 1))" "$NOTIFY_LOG")"
-printf '%s\n' "$NEW_LOG" | grep -Fq "commit=${COMMIT_TWO:0:12} outcome=failed reason=the run was interrupted (a shutdown, logout or uninstall) before it logged" \
-  || fail "the interrupted run was not logged: $NEW_LOG"
+expect_entry "commit=${COMMIT_TWO:0:12} outcome=failed reason=the run was interrupted \\(a shutdown, logout, uninstall or kill\\) before it logged"
 expect_one_notification
+[ -e "$OUT/$DOC_NAME" ] && fail "the read carried on after the run was stopped"
 [ -L "$STATE/lock" ] && fail "the interrupted run left its lock"
 rm -f "$OUT/$DOC_NAME"
-for _ in $(seq 1 100); do [ -z "$(ls -A "$STATE/runs" 2>/dev/null)" ] && break; sleep 0.1; done
+
+# The stopped run's worktree and run directory are left; the next run clears
+# them.
+CASE="the frozen first bootstrap is unedited and names this job"
+FROZEN="$SCRIPT_DIR/testdata/growth-read-job/bootstrap-v1.sh"
+# An installed copy is never updated by a merge, so neither is this one: a
+# change to the bootstrap is a new frozen copy beside it.
+[ "$(cksum <"$FROZEN" | cut -d' ' -f1-2)" = "1177951496 9904" ] \
+  || fail "bootstrap-v1.sh was edited; old installs still run the original"
+frozen_job="$(sed -n 's/.*show "\$COMMIT_FULL:\([^"]*\)".*/\1/p' "$FROZEN")"
+[ -n "$frozen_job" ] && [ "$SCRIPT_DIR/../$frozen_job" -ef "$JOB_SCRIPT" ] \
+  || fail "the frozen bootstrap runs '$frozen_job', which is not this job; old installs would not find it"
 
 CASE="the current job runs through the frozen first bootstrap"
 cp "$STATE/bootstrap.sh" "$TMP/bootstrap.current"
-cp "$SCRIPT_DIR/testdata/growth-read-job/bootstrap-v1.sh" "$STATE/bootstrap.sh"
+cp "$FROZEN" "$STATE/bootstrap.sh"
 begin "the current job runs through the frozen first bootstrap" write
 finish
 expect_status 0

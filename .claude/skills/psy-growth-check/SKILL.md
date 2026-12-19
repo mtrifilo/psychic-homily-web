@@ -50,8 +50,8 @@ A LaunchAgent on the owner's Mac runs `scripts/growth-read.sh` every week (defau
   - *`VERCEL_API_KEY is not set`*: `~/.zshrc` no longer exports it to `zsh -lc 'source ~/.zshrc'`; the owner restores it there. Never put a credential anywhere new to make the job work.
   - *refused a snapshot doc* (a `path=` is logged): the read was written with "not read" cells for this window; compare the refused doc with its script's current template. Nothing is missing.
   - *worktree would not come off*: something wrote inside the job's own worktree; look inside it, then a plain `git worktree remove` (never `--force` before looking).
-  - *still holds the lock*: check the pid with `ps -p <pid> -o command=`; if it is not the job's `bootstrap.sh`, remove the `lock` link in `~/Library/Application Support/psychic-homily-growth-read/`. *not one this job wrote*: look at that link before removing it.
-  - *interrupted*, *ended without logging its outcome*, *not in origin/main*, *the repo is gone* or *output directory does not exist*: read the reason, fix the cause (a reinstall from origin/main after a moved repo or a changed job interface), and run `status`.
+  - *still holds the lock*: a run has been going for more than a day. Check it with `ps -p <pid> -o command=`; if it is stuck, `kill <pid>` stops it, logs it as interrupted and frees the lock. *not one this job wrote*: look at the `lock` link in `~/Library/Application Support/psychic-homily-growth-read/` before removing it.
+  - *interrupted*, *ended without logging its outcome*, *not in origin/main*, *the repo is gone*, *is not a git checkout*, *has no remote named origin* or *output directory does not exist*: read the reason, fix the cause (a reinstall from origin/main after a moved repo or a changed job interface), and run `status`.
   - Then, only when no `path=` was logged, capture the missed window by hand with section 1's recipe, passing the missed window's `--since` and `--until` if the standard window has moved on, for as long as Vercel still serves those days.
 - **Install, check, remove** (from a throwaway worktree at origin/main, as in section 1; none of the three needs a credential):
   ```bash

@@ -83,7 +83,12 @@ notify() {
     || log_line "note: the failure notification could not be posted"
 }
 
+# Every run that gets past the lock owes the log exactly one entry: `fail`
+# writes it here, `fire` writes it in the job, and the EXIT trap writes it for
+# a run that ended any other way.
+OWES_ENTRY=no
 fail() {
+  OWES_ENTRY=no
   log_line "commit=$COMMIT outcome=failed reason=$1"
   notify
   exit 1
@@ -117,7 +122,7 @@ if ! take_lock; then
   esac
   if is_live_run "$holder_pid"; then
     if [ $(( $(date +%s) - holder_since )) -gt "$HUNG_AFTER_SECONDS" ]; then
-      fail "the run started by pid $holder_pid more than a day ago still holds the lock; stop that process (ps -p $holder_pid) if it is stuck, and its lock goes with it"
+      fail "the run started by pid $holder_pid more than a day ago still holds the lock; if it is stuck, stop it with kill $holder_pid, which logs it as interrupted and frees the lock"
     fi
     log_line "commit=- outcome=skipped reason=the run started by pid $holder_pid is still going"
     exit 0
@@ -128,15 +133,60 @@ if ! take_lock; then
   log_line "note: took over the run lock left by pid $holder_pid, which is no longer running"
 fi
 
-# A shutdown, logout or uninstall mid-run ends the job with a signal before it
-# can log. Bash runs a signal trap once the job's processes have ended (launchd
-# signals them all), and exiting from it runs the EXIT trap, which logs and
-# notifies the interrupted run.
-IN_FIRE=no
+# A shutdown, logout, uninstall or `kill` mid-run ends the run with a signal.
+# Each long step runs as a background child that the script waits on, because
+# bash runs a trap only between commands: `wait` returns at once on a signal,
+# where a foreground child (a hung fetch or read) would hold the trap back
+# until it ended. The EXIT trap then stops the child's whole process tree and,
+# when the run has not logged its entry yet, logs it as interrupted and
+# notifies.
+OWES_ENTRY=yes
+CHILD=
+
+# run_child <command...>: runs it in the background and waits for it.
+run_child() {
+  local status
+  "$@" &
+  CHILD=$!
+  wait "$CHILD"
+  status=$?
+  CHILD=
+  return "$status"
+}
+
+# kill_tree <pid>: TERM to <pid> and every process below it. A parent goes
+# before its children, so it cannot act on their deaths (log a half-run as a
+# failed read); its children are listed before it goes, so none is lost.
+kill_tree() {
+  local kids kid
+  kids="$(pgrep -P "$1" 2>/dev/null)"
+  kill -TERM "$1" 2>/dev/null
+  for kid in $kids; do kill_tree "$kid"; done
+}
+
+# logged_entry: whether `fire` wrote this run's entry, looking only at what was
+# appended after it started (an earlier run can share the start second and the
+# commit). Before `fire` starts there is none to find.
+LOG_BYTES_BEFORE_FIRE=
+logged_entry() {
+  [ -n "$LOG_BYTES_BEFORE_FIRE" ] \
+    && tail -c "+$((LOG_BYTES_BEFORE_FIRE + 1))" "$LOG" 2>/dev/null | grep -q "^$STARTED commit=$COMMIT outcome=${1:-}"
+}
+
 on_exit() {
-  if [ "$IN_FIRE" = yes ]; then
-    log_line "commit=$COMMIT outcome=failed reason=the run was interrupted (a shutdown, logout or uninstall) before it logged"
-    notify
+  trap '' TERM HUP INT
+  if [ -n "$CHILD" ]; then
+    kill_tree "$CHILD"
+    wait "$CHILD" 2>/dev/null
+  fi
+  # A failure `fire` logged just before the signal still owes its notice.
+  if [ "$OWES_ENTRY" = yes ]; then
+    if ! logged_entry; then
+      log_line "commit=$COMMIT outcome=failed reason=the run was interrupted (a shutdown, logout, uninstall or kill) before it logged"
+      notify
+    elif logged_entry failed; then
+      notify
+    fi
   fi
   rm -f "$LOCK"
 }
@@ -149,17 +199,20 @@ trap 'exit 143' TERM HUP INT
 cd "$STATE_DIR" || fail "could not enter the state directory $STATE_DIR"
 quiet_git() { git -c core.hooksPath=/dev/null -c gc.auto=0 -c maintenance.auto=false -C "$REPO" "$@"; }
 
+quiet_git rev-parse --git-dir >/dev/null 2>&1 || fail "$REPO is not a git checkout; run install again from the main checkout"
+quiet_git remote get-url origin >/dev/null 2>&1 || fail "$REPO has no remote named origin"
+
 # Only main, into its remote-tracking ref, whatever the repo's own refspecs.
 fetch_main() {
   GIT_TERMINAL_PROMPT=0 quiet_git fetch --quiet origin '+refs/heads/main:refs/remotes/origin/main' >/dev/null 2>&1
 }
 tries=1
-until fetch_main; do
+until run_child fetch_main; do
   if [ "$tries" -ge "$FETCH_TRIES" ]; then
     fail "git fetch origin failed $tries times in $REPO (no network, the remote or SSH authentication refused, or another fetch held the ref); nothing ran, so no stale code ran. Run git fetch origin there by hand to see why"
   fi
   tries=$((tries + 1))
-  sleep "$FETCH_WAIT_SECONDS"
+  run_child sleep "$FETCH_WAIT_SECONDS"
 done
 COMMIT_FULL="$(quiet_git rev-parse --verify --quiet 'refs/remotes/origin/main^{commit}')" \
   || fail "origin/main does not resolve in $REPO after the fetch"
@@ -167,13 +220,13 @@ COMMIT="${COMMIT_FULL:0:12}"
 quiet_git show "$COMMIT_FULL:scripts/growth-read-job.sh" >"$STATE_DIR/job.sh" 2>/dev/null \
   || fail "scripts/growth-read-job.sh is not in origin/main"
 
-IN_FIRE=yes
-bash "$STATE_DIR/job.sh" fire "$REPO" "$OUT_DIR" "$STATE_DIR" "$COMMIT_FULL" "$STARTED" "$LOG"
+LOG_BYTES_BEFORE_FIRE="$(wc -c <"$LOG" 2>/dev/null | tr -d ' ')"
+LOG_BYTES_BEFORE_FIRE="${LOG_BYTES_BEFORE_FIRE:-0}"
+run_child bash "$STATE_DIR/job.sh" fire "$REPO" "$OUT_DIR" "$STATE_DIR" "$COMMIT_FULL" "$STARTED" "$LOG"
 status=$?
-IN_FIRE=no
 rm -f "$STATE_DIR/job.sh"
 case "$status" in
-  0) exit 0 ;;
-  "$FAILED_AND_LOGGED") notify; exit 1 ;;
+  0) OWES_ENTRY=no; exit 0 ;;
+  "$FAILED_AND_LOGGED") OWES_ENTRY=no; notify; exit 1 ;;
   *) fail "the job at origin/main ended without logging its outcome (exit $status)" ;;
 esac

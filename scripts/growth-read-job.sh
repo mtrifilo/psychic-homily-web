@@ -45,7 +45,8 @@
 #
 # THE LOG
 # -------
-# <out-dir>/growth-read-job.log. Every run writes exactly one entry line:
+# <out-dir>/growth-read-job.log. Every run writes exactly one entry line (only
+# a SIGKILL or a power loss mid-run leaves none):
 #   <UTC start> commit=<12 hex, or - before a commit is known> outcome=<outcome> ...
 # and may add, with the same start time, "note: ..." lines (a stale lock taken
 # over, a notification that could not be posted). A failed entry is followed by
@@ -65,8 +66,9 @@
 # runs); a missing or expired credential or a failing snapshot script (the
 # read exits non-zero); a snapshot doc of this window that the read refused (it
 # writes the read and exits 4); a worktree the job could not add or remove; a
-# run interrupted by a shutdown, logout or uninstall; a run that still holds
-# the lock after a day; and a missing repo or output directory.
+# run interrupted by a shutdown, logout, uninstall or kill; a run that still
+# holds the lock after a day; and a repo that is missing, is not a checkout or
+# has no origin, or a missing output directory.
 #
 # KNOWN LIMITS
 # ------------
@@ -430,8 +432,15 @@ cmd_status() {
   fi
   echo "  log: $out/$LOG_NAME"
   if [ -f "$out/$LOG_NAME" ]; then
+    # Entries first, so a long failure detail cannot push them out of view.
+    local last_entry
+    last_entry="$(grep -n ' outcome=' "$out/$LOG_NAME" | tail -n 1 | cut -d: -f1)"
     echo "  last entries:"
-    tail -n 10 "$out/$LOG_NAME" | sed 's/^/    /'
+    grep ' outcome=' "$out/$LOG_NAME" | tail -n 5 | sed 's/^/    /'
+    if [ -n "$last_entry" ] && [ "$(sed -n "$((last_entry + 1))p" "$out/$LOG_NAME")" ]; then
+      echo "  lines after the last entry:"
+      tail -n "+$((last_entry + 1))" "$out/$LOG_NAME" | sed 's/^/    /'
+    fi
   else
     echo "  no run has logged yet"
   fi
@@ -507,16 +516,19 @@ cmd_fire() {
     exit "$FAILED_AND_LOGGED"
   }
   [ -d "$out" ] && [ -w "$out" ] || exit 1
+  [[ "$state" == /* ]] && [ -d "$state" ] || exit 1
 
   local stuck
   if ! stuck="$(remove_job_worktrees "$repo" "$state")"; then
     fail_run "a worktree left by an earlier run would not come off without --force: $(printf '%s' "$stuck" | tr '\n' ' '); look inside it, then git worktree remove it"
   fi
 
+  # Runs never overlap, so anything under runs/ is a stopped run's, and its
+  # output was never redacted.
+  rm -rf "$state/runs"
   mkdir -p "$state/worktrees" "$state/runs" || fail_run "could not create the job's directories in $state"
   worktree="$state/worktrees/run-$(date -u +%Y%m%dT%H%M%SZ)-$$"
   run="$state/runs/run-$$"
-  rm -rf "$run"
   mkdir "$run" || fail_run "could not create $run"
   quiet_git "$repo" worktree add --detach --quiet "$worktree" "$commit" >/dev/null 2>&1 \
     || { rm -rf "$run"; fail_run "could not add a worktree at $short"; }

@@ -1063,6 +1063,6 @@ if [ -n "$STOP_REASON" ]; then
   exit 2
 fi
 if [ "$MODE" != "fixture" ]; then
-  echo "gsc-inspect-sample: to drop the ADC credential until the next run: gcloud auth application-default revoke" >&2
+  echo "gsc-inspect-sample: the weekly growth read job needs this ADC credential; revoke it (gcloud auth application-default revoke) only where that job is not installed" >&2
 fi
 echo "${OUT_DIR}/${DOC_NAME}"
