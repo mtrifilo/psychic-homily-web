@@ -324,9 +324,7 @@ describe('SceneMapCanvas: a selected label holds the focus against hover', () =>
       const n = mapNode(id)
       return typeof label === 'function' ? String(label(n)) : String(n[label as keyof typeof n])
     }
-    // Outside the held group, another label, and inside the group.
-    expect(tooltipFor(3)).toContain('Gamma')
-    expect(tooltipFor(SECOND_LABEL)).toContain('Second Label')
-    expect(tooltipFor(1)).toContain('Alpha')
+    // Every node: inside the held group, outside it, the held label and the other.
+    for (const n of MAP.nodes) expect(tooltipFor(n.id), `node ${n.id}`).toBe(n.name)
   })
 })
