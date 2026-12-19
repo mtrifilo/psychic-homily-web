@@ -72,7 +72,9 @@ export function venueFactSegments(
     // The header states the start time ONCE, on the lead line above this
     // one. A MUSIC time at that same instant would be the start time printed
     // a second time, so it is dropped here; a MUSIC time that differs from
-    // the start is a fact the lead line does not state, and stays.
+    // the start is a fact the lead line does not state, and stays. DOORS is
+    // kept even at the start instant: it is a different statement (when the
+    // room opens), and dropping it would take the MUSIC half with it.
     musicAt: isSameInstant(show.music_at, show.event_date)
       ? null
       : show.music_at,

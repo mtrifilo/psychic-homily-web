@@ -107,7 +107,11 @@ describe('venueAddressParts', () => {
     ['compares without case or comma spacing', { address: '717 S Central Ave PHOENIX AZ 85003-1234' }, { address: '717 S Central Ave PHOENIX AZ 85003-1234', cityState: null }],
     ['appends only the state when the address already ends with the city', { address: '717 S Central Ave, Phoenix' }, { address: '717 S Central Ave, Phoenix', cityState: 'AZ' }],
     ['ignores periods in the city', { address: '1 Market St, St Louis, MO 63101', city: 'St. Louis', state: 'MO' }, { address: '1 Market St, St Louis, MO 63101', cityState: null }],
-    ['allows a US country name after the ZIP', { address: '717 S Central Ave, Phoenix, AZ 85003, USA' }, { address: '717 S Central Ave, Phoenix, AZ 85003, USA', cityState: null }],
+    ['joins dotted abbreviations (D.C.)', { address: '740 Water St SW, Washington, D.C. 20024', city: 'Washington', state: 'DC' }, { address: '740 Water St SW, Washington, D.C. 20024', cityState: null }],
+    ['allows a dotted U.S.A. after the ZIP', { address: '717 S Central Ave, Phoenix, AZ 85003, U.S.A.' }, { address: '717 S Central Ave, Phoenix, AZ 85003, U.S.A.', cityState: null }],
+    // `Phoenix 85003, AZ` would be the wrong postal order.
+    ['appends nothing when a ZIP follows the city without a state', { address: '717 S Central Ave, Phoenix 85003' }, { address: '717 S Central Ave, Phoenix 85003', cityState: null }],
+    ['allows a US country name after the ZIP',{ address: '717 S Central Ave, Phoenix, AZ 85003, USA' }, { address: '717 S Central Ave, Phoenix, AZ 85003, USA', cityState: null }],
     // A suffix on a word boundary, not a substring: a street can contain the
     // place's words without being the place.
     ['still appends when the words are part of the street', { address: '100 Phoenix, AZ Rd' }, { address: '100 Phoenix, AZ Rd', cityState: 'Phoenix, AZ' }],

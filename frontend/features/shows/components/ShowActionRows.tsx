@@ -132,10 +132,10 @@ function ShowAction({
     case 'buy':
       if (!offer?.linked) return null
       return (
-        // Keeps the pre-existing announced name: the ↗ is a VISUAL outbound
+        // The announced name is "Buy tickets": the ↗ is a VISUAL outbound
         // marker, and letting it into the accessible name has a screen reader
-        // read "north east arrow" right before the suffix says the same thing
-        // in words. Only the new-tab claim moved to BracketLink.
+        // read "north east arrow" right before BracketLink's new-tab suffix
+        // says the same thing in words.
         <BracketLink
           label="Buy Tickets ↗"
           href={offer.href}

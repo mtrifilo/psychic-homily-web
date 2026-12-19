@@ -77,12 +77,26 @@ export interface VenueAddressParts {
  * comparing; never printed.
  */
 function comparablePlace(text: string): string {
+  return withoutZip(foldPlace(text))
+}
+
+/**
+ * The comparison fold before the ZIP is removed: lower case, dotted
+ * abbreviations joined (`D.C.` and `dc`, `U.S.A.` and `usa` compare equal),
+ * commas, periods and spaces folded to one space, a trailing US country name
+ * removed.
+ */
+function foldPlace(text: string): string {
   return text
     .toLowerCase()
+    .replace(/\b([a-z])\.(?=[a-z]\b)/g, '$1')
     .replace(/[\s,.]+/g, ' ')
     .trim()
     .replace(/ (usa|us|united states)$/, '')
-    .replace(/ \d{5}(-\d{4})?$/, '')
+}
+
+function withoutZip(folded: string): string {
+  return folded.replace(/ \d{5}(-\d{4})?$/, '')
 }
 
 /**
@@ -120,7 +134,8 @@ function venueCityState(venue: VenueResponse): string | null {
  * city and state to one printed `717 S Central Ave, Phoenix, AZ 85003,
  * Phoenix, AZ`. So: an address that already ends with the city and state
  * (a ZIP or a US country name after them allowed) gets nothing appended; one
- * that ends with the city alone gets the state only; any other gets both.
+ * that ends with the city alone gets the state only, unless a ZIP follows
+ * the city; any other gets both.
  *
  * The address is trimmed once: the API can hand back a whitespace-only value,
  * which would otherwise pass a truthiness check and print a stray comma. An
@@ -139,7 +154,11 @@ export function venueAddressParts(
   }
   const city = venue.city?.trim()
   if (city && addressEndsWith(address, city)) {
-    return { address, cityState: venue.state?.trim() || null }
+    // The state goes after the city only when nothing follows the city: a
+    // ZIP already closes the line, and `Phoenix 85003, AZ` is the wrong
+    // postal order, so that address is printed as stored.
+    const endsWithZip = withoutZip(foldPlace(address)) !== foldPlace(address)
+    return { address, cityState: endsWithZip ? null : venue.state?.trim() || null }
   }
   return { address, cityState }
 }
