@@ -123,6 +123,18 @@ describe('FeaturedCollectionCard', () => {
     expect(historyEnabled).toBe(true)
   })
 
+  it('leaves out discuss → while discussions are switched off', () => {
+    vi.stubEnv('NEXT_PUBLIC_DISCUSSIONS_ENABLED', '')
+    try {
+      featured = makeRun()
+      render(<FeaturedCollectionCard />)
+      expect(screen.getByRole('link', { name: 'Desert Psych Comp' })).toBeInTheDocument()
+      expect(screen.queryByRole('link', { name: 'discuss →' })).toBeNull()
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('renders estimated starts as "featured before <date>"', () => {
     featured = makeRun({ featured_at_estimated: true })
     render(<FeaturedCollectionCard />)

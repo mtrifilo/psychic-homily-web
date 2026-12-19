@@ -48,6 +48,12 @@ func TestCommentService_NilDB(t *testing.T) {
 		assert.Contains(t, err.Error(), "database not initialized")
 	})
 
+	t.Run("ThreadKind_NilDB", func(t *testing.T) {
+		_, _, err := svc.ThreadKind(1)
+		assert.Error(t, err)
+		assert.Contains(t, err.Error(), "database not initialized")
+	})
+
 	t.Run("GetThread_NilDB", func(t *testing.T) {
 		_, err := svc.GetThread(1)
 		assert.Error(t, err)
@@ -2417,4 +2423,36 @@ func (suite *CommentServiceIntegrationTestSuite) TestListFieldNotesForVenue_Tota
 	suite.Require().Len(result.Notes, 1)
 	suite.Equal("first", result.Notes[0].Body)
 	suite.True(result.HasMore)
+}
+
+// ThreadKind answers with the thread ROOT's kind: a reply under a field note
+// is stored as kind 'comment' and still belongs to the field-note feature.
+func (suite *CommentServiceIntegrationTestSuite) TestThreadKind() {
+	user := suite.createTestUser()
+	showID := suite.createTestShow("thread-kind")
+
+	discussion := suite.insertComment(user.ID, "show", showID, "a discussion comment", nil, nil, 0)
+	fieldNote := suite.insertComment(user.ID, "show", showID, "a field note", nil, nil, 0)
+	suite.Require().NoError(suite.db.Model(fieldNote).Update("kind", engagementm.CommentKindFieldNote).Error)
+	reply := suite.insertComment(user.ID, "show", showID, "a reply", &fieldNote.ID, &fieldNote.ID, 1)
+	suite.Require().Equal(engagementm.CommentKindComment, reply.Kind)
+
+	cases := []struct {
+		id   uint
+		want engagementm.CommentKind
+	}{
+		{discussion.ID, engagementm.CommentKindComment},
+		{fieldNote.ID, engagementm.CommentKindFieldNote},
+		{reply.ID, engagementm.CommentKindFieldNote},
+	}
+	for _, c := range cases {
+		kind, found, err := suite.commentService.ThreadKind(c.id)
+		suite.Require().NoError(err)
+		suite.True(found, "comment %d", c.id)
+		suite.Equal(c.want, kind, "comment %d", c.id)
+	}
+
+	_, found, err := suite.commentService.ThreadKind(reply.ID + 1000)
+	suite.Require().NoError(err)
+	suite.False(found)
 }

@@ -9,10 +9,12 @@
  * list they already hold: no rows at all means this component.
  *
  * Every sentence names delivery the inbox receives: follow-driven show alerts
- * for artists, venues and scenes, plus comment replies and mentions.
+ * for artists, venues and scenes, plus comment replies and mentions while a
+ * comment feature is switched on.
  */
 
 import { BracketLink } from '@/components/shared/BracketLink'
+import { anyCommentsEnabled } from '@/lib/featureSwitches'
 
 /** Directories whose entity pages carry a Follow control. */
 const FOLLOW_DESTINATIONS = [
@@ -68,8 +70,9 @@ export function NoNotificationsYet({
         Nothing has arrived yet.
       </p>
       <p className="text-sm text-muted-foreground">
-        New shows from the artists, venues and scenes you follow land here,
-        along with replies to your comments and mentions.
+        {anyCommentsEnabled()
+          ? 'New shows from the artists, venues and scenes you follow land here, along with replies to your comments and mentions.'
+          : 'New shows from the artists, venues and scenes you follow land here.'}
       </p>
       <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1.5">
         <span className="text-[13px] leading-[18px] text-muted-foreground">

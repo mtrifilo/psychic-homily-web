@@ -115,6 +115,12 @@ jobs:
       - name: Self-test the growth read wrapper
         run: bash scripts/growth-read_test.sh
 
+      # Seconds, no network or credential: launchctl, osascript and zsh are
+      # stubs, origin is a local bare repo, and the plist is read with
+      # plistlib (plutil is macOS-only). The self-test's header lists the cases.
+      - name: Self-test the weekly growth read job
+        run: bash scripts/growth-read-job_test.sh
+
       # PSY-1708 (stage outage 2026-08-02): two parallel branches stamped their
       # migrations in author-time order but merged in the reverse order.
       # golang-migrate silently skips any migration at or below the current

@@ -368,9 +368,10 @@ QUEUE_PATH="$WORK_DIR/$QUEUE_NAME"
 # suffice has NOT been verified, so the auth guidance below suggests the
 # narrow scope first and the broad one only as a fallback — whichever works,
 # record the outcome here and close this open question. The login command
-# OVERWRITES the machine-wide ADC file every Google client library reads; the
-# success path prints the revoke command for dropping the credential between
-# monthly runs.
+# OVERWRITES the machine-wide ADC file every Google client library reads. The
+# weekly growth read job (scripts/growth-read-job.sh) needs that credential to
+# stay, so the success path names the revoke command only for a machine
+# without the job.
 print_auth_help() {
   printf 'gsc-snapshot: (re)authenticate with (narrow read-only scope — try this first):\n' >&2
   printf 'gsc-snapshot:   gcloud auth application-default login --scopes=https://www.googleapis.com/auth/webmasters.readonly\n' >&2
@@ -1261,5 +1262,5 @@ fi
 publish_staged "$DOC_PATH" "$DOC_NAME" "snapshot"
 
 echo "gsc-snapshot: wrote ${OUT_DIR}/${DOC_NAME}" >&2
-echo "gsc-snapshot: to drop the ADC credential until the next run: gcloud auth application-default revoke" >&2
+echo "gsc-snapshot: the weekly growth read job needs this ADC credential; revoke it (gcloud auth application-default revoke) only where that job is not installed" >&2
 echo "${OUT_DIR}/${DOC_NAME}"

@@ -172,6 +172,10 @@ export type ResolveBandcampResult =
       // failure, a 404 whose sibling failed some other way included, has not
       // shown the URL to be dead.
       deadLink: boolean
+      // True only when the page loaded with no embed id and is Bandcamp's
+      // bot-challenge page (see isChallengePage), served in place of the real
+      // page. Says nothing about whether the URL itself is live.
+      challenged: boolean
       error: string
     }
   | (BandcampFetchFailure & { error: string })
@@ -210,6 +214,17 @@ export function parseBandcampEmbedId(
   if (track) return { kind: 'track', id: track[1] }
 
   return null
+}
+
+// Bandcamp answers some callers with a bot-challenge page, status 200, in place
+// of the real page. It is recognised by its trimmed `<title>` text matching
+// exactly, so a page whose title differs in any way is an ordinary page with no
+// embed id.
+const CHALLENGE_PAGE_TITLE = 'Client Challenge'
+const TITLE_RE = /<title(?:\s[^>]*)?>([\s\S]*?)<\/title>/i
+
+function isChallengePage(html: string): boolean {
+  return html.match(TITLE_RE)?.[1].trim() === CHALLENGE_PAGE_TITLE
 }
 
 // The message undici gives the `cause` of a fetch refused by
@@ -324,16 +339,20 @@ export async function resolveBandcampEmbed(
       ok: false,
       status: page.status,
       deadLink: page.status === 404 && siblingConfirmsDead,
+      challenged: false,
       error: `Failed to fetch Bandcamp page: ${page.status}`,
     }
   }
 
+  // The id parse runs first, so a page carrying an embed id is never classed
+  // as a challenge page whatever its title.
   const parsed = parseBandcampEmbedId(page.html)
   if (!parsed) {
     return {
       ok: false,
       status: 200,
       deadLink: false,
+      challenged: isChallengePage(page.html),
       error: 'Could not extract embed ID from Bandcamp page',
     }
   }

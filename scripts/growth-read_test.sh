@@ -13,7 +13,9 @@
 # Cases: the standard window on each weekday around the three-day boundary;
 # an explicit window (partial weeks, the not-standard note); --since without
 # --until; a full run that writes both snapshot docs with explicit dates and
-# no --force; reuse of existing snapshot docs; refusal to overwrite the read;
+# no --force; reuse of existing snapshot docs; refusal to overwrite the read
+# (exit 3, its path on stdout); a refused snapshot doc (the read written, exit
+# 4, but 0 when the refused doc is the previous window's);
 # the weekly join (impression-weighted position, partial weeks, the ratio at,
 # just under and just over the mark, days present in only one series, a week
 # that is not complete left unmarked, the window mark); a previous window
@@ -21,8 +23,10 @@
 # captures from earlier script versions; a traffic doc captured before the
 # left-out-segments split; a snapshot script that fails; snapshot docs of an
 # unrecognised shape (some refusal paths, not all); the incident feed
-# (overlap rules, offsets, not-ended entries, unreachable, an error status,
-# garbled); and the promotes (in window, none in window, unreadable).
+# (overlap rules, offsets, entries with no end, each entry's updates oldest
+# first, no updates, a long update text cut, unreachable, an error status,
+# garbled, malformed updates); and the promotes (in window, none in window,
+# unreadable).
 #
 # Runs in CI (Migration Lint) and locally:
 #   bash scripts/growth-read_test.sh
@@ -211,7 +215,9 @@ for pinned in \
   CASE="standard window with today pinned to $weekday $day"
   touch "$WINDOW_OUT/growth-read-${want_since}_${want_until}.md"
   STUB_TODAY="$day" run "$WINDOW_OUT"
-  expect_status 1
+  expect_status 3
+  [ "$OUTPUT" = "$WINDOW_OUT/growth-read-${want_since}_${want_until}.md" ] \
+    || fail "expected stdout to name the existing read, got: $OUTPUT"
   expect_stderr "growth-read: window ${want_since} → ${want_until} (the standard window on ${day})"
   expect_stderr "already exists"
   [ -s "$STUB_LOG" ] && fail "expected no request, got: $(cat "$STUB_LOG")"
@@ -253,22 +259,58 @@ expect_line "| Pages per visit, left-out segments removed | 1.00 | 1.05 |"
 expect_line "| Left-out-removed visitor-days per click (days in both series) | 1.00 | 1.55 (over 26 days) |"
 expect_line "| Ratio above 1.5 |  | **above 1.5** |"
 expect_line "Filters, 2026-11-09 → 2026-12-06: all segments \`referrerHostname eq 'google.com'\`; left-out segments removed \`referrerHostname eq 'google.com' and osName ne 'GNU/Linux'\`."
-# The incidents that overlap the window, in begin order, in UTC, each name in
-# a code span so feed text cannot become a link, markup or a table cell.
-expected_incidents="$(cat <<'ROWS'
-| Incident | Begin | End |
+# The whole incident section, blank lines included, so the two tables stay
+# two: the entries in order of stated start, in UTC, then each one's updates oldest
+# first (two at the same time in the feed's reverse order). Every feed string
+# is in a code span so it cannot become a link, markup or a table cell, and a
+# long one is cut in the updates table. Read with `read`, not inside $(...):
+# bash 3.2 mis-parses an apostrophe in a heredoc inside a command substitution.
+IFS= read -r -d '' expected_incidents <<'ROWS'
+From `https://status.search.google.com/incidents.json`, read 2026-12-12; times are UTC.
+
+An entry's first update can be a preannouncement, and Google can post an update days after the date it reports, so an entry's stated start need not be its release: once Google has posted them, the release and completion dates are in its updates, quoted from the feed and listed oldest first in the second table, as a date an update's text names or, where a release update's text names none, as that update's posting time; an entry whose updates hold only a preannouncement has posted no release yet.
+
+| Incident | Stated start | Stated end |
 | --- | --- | --- |
 | `Ends on the first day` | 2026-11-01 08:00 | 2026-11-09 00:30 |
+| `Preannounced, released, completed` | 2026-11-10 16:00 | 2026-11-30 09:00 |
 | `Offset times convert to UTC` | 2026-11-15 12:00 | 2026-11-15 17:00 |
-| `Not ended, no end key` | 2026-11-20 15:00 | not ended |
+| `No end key, preannounced only` | 2026-11-20 15:00 | no end recorded |
 | `Markup [stays](https://example.invalid/) 'inert' <b>here</b>` | 2026-11-21 00:00 | 2026-11-21 01:00 |
-| `Not ended, null end` | 2026-11-24 15:00 | not ended |
+| `Null end, empty updates` | 2026-11-24 15:00 | no end recorded |
+| `A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on.` | 2026-11-26 00:00 | 2026-11-27 00:00 |
+| `Released with no date in its text` | 2026-12-01 16:00 | 2026-12-03 09:00 |
 | `Starts on the last day \| with a pipe` | 2026-12-06 23:30 | 2026-12-09 10:00 |
+
+| Incident | Update posted | Status | Text |
+| --- | --- | --- | --- |
+| `Ends on the first day` | 2026-11-01 08:10 | none given | `This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text runs past the cut. This update text runs pa` (cut; 662 characters in all; the full text is on the Search Status Dashboard) |
+| `Preannounced, released, completed` | 2026-11-10 16:05 | `SERVICE_INFORMATION` | `Preannounced the invented update.` |
+| `Preannounced, released, completed` | 2026-11-18 12:00 | `SERVICE_INFORMATION` | `Released the invented update on November 16, 2026.` |
+| `Preannounced, released, completed` | 2026-11-30 09:00 | `AVAILABLE` | `The rollout was complete as of November 30, 2026.` |
+| `Offset times convert to UTC` | 2026-11-15 16:30 | `SERVICE_INFORMATION` | `Listed second at the same time, so the older.` |
+| `Offset times convert to UTC` | 2026-11-15 16:30 | `AVAILABLE` | `Times with an offset are listed in UTC; listed first at the same time, so the newer.` |
+| `No end key, preannounced only` | 2026-11-20 15:01 | `SERVICE_INFORMATION` | `Preannounced the invented update, which changes how invented pages are ranked for invented questions. It applies to every invented location and language. This update is scheduled to be released in the coming weeks, and its rollout may take up to two weeks to complete once it starts.` |
+| `Markup [stays](https://example.invalid/) 'inert' <b>here</b>` | 2026-11-21 00:20 | `SERVICE_DISRUPTION` | `A pipe \| a 'backtick' [a link](https://example.invalid/) <https://example.invalid/auto> <b>bold</b> and a second line, C:\ \| a path,   a C1 control,   a tag,   a lone surrogate` |
+| `Null end, empty updates` |  |  | no updates are listed |
+| `A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long e` (cut; 223 characters in all; the full text is on the Search Status Dashboard) | 2026-11-26 01:00 | status of an unknown type | `A status that is not a string.` |
+| `A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long e` (cut; 223 characters in all; the full text is on the Search Status Dashboard) | 2026-11-26 02:00 | none given | `An empty status.` |
+| `A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long entry name that runs on. A long e` (cut; 223 characters in all; the full text is on the Search Status Dashboard) | 2026-11-26 03:00 | `SERVICE_INFORMATION_SERVICE_INFORMATION_SERVICE_INFORMATION_SERVICE_INFORMATION_SERVICE_INFORMATION_SERVICE_INFORMATION_SERVICE_INFORMATION_SERVICE_INFORMATION_SERVICE_INFORMATION_SERVICE_INFORMATION_` (cut; 220 characters in all; the full text is on the Search Status Dashboard) | `A status past the cut.` |
+| `Released with no date in its text` | 2026-12-01 16:02 | `SERVICE_INFORMATION` | `Released the invented update <https://example.invalid/>, which applies globally.` |
+| `Released with no date in its text` | 2026-12-03 09:00 | `AVAILABLE` | `The rollout was complete as of December 3, 2026.` |
+| `Starts on the last day \| with a pipe` |  |  | no updates are listed |
 ROWS
-)"
-got_incidents="$(awk '/^## Google Search Status/{on=1; next} /^## /{on=0} on && /^\|/' "$DOC")"
+expected_incidents="${expected_incidents%$'\n'}"
+incident_section="$(awk '/^## Google Search Status/{on=1; next} /^## /{on=0} on' "$DOC")"
+got_incidents="$(printf '%s\n' "$incident_section" | sed '1{/^$/d;}')"
 [ "$got_incidents" = "$expected_incidents" ] \
-  || fail "incident rows differ:$(diff <(printf '%s\n' "$expected_incidents") <(printf '%s\n' "$got_incidents"))"
+  || fail "incident section differs:$(diff <(printf '%s\n' "$expected_incidents") <(printf '%s\n' "$got_incidents"))"
+# Case-blind and on the section's prose too: an entry with no end must not read
+# as an update still running, in any capitalisation. The fixture's own texts
+# avoid the phrase so that only the script's words are tested.
+if printf '%s\n' "$incident_section" | grep -iq 'not ended'; then
+  fail "expected the incident section not to say 'not ended'"
+fi
 # The promotes dated inside the window; an annotated tag resolves to its commit.
 expected_promotes="$(cat <<ROWS
 | Tag | Date | Commit |
@@ -301,7 +343,8 @@ $CURRENT_ROWS"
 CASE="an existing read is not overwritten"
 read_sum="$(cksum <"$DOC")"
 run "$OUT"
-expect_status 1
+expect_status 3
+[ "$OUTPUT" = "$DOC" ] || fail "expected stdout to name the existing read, got: $OUTPUT"
 expect_stderr "already exists"
 [ "$(cksum <"$DOC")" = "$read_sum" ] || fail "the read changed"
 expect_shim_log ""
@@ -370,6 +413,17 @@ done)
 $CURRENT_ROWS"
 expect_line "| google.com-referred visitor-days, left-out segments removed (quote this one) | 56 | 391 |"
 
+CASE="a refused doc of the previous window warns and still exits 0"
+OUT="$TMP/refused-previous"
+standard_docs "$OUT"
+cp "$FIXTURES/gsc-snapshot-2026-10-12_2026-11-08.md" "$FIXTURES/traffic-snapshot-2026-10-12_2026-11-08.md" "$OUT/"
+printf '\n## Daily series\n' >>"$OUT/gsc-snapshot-2026-10-12_2026-11-08.md"
+run "$OUT"
+expect_status 0
+read_doc "$OUT" 2026-11-09 2026-12-06
+[ "$OUTPUT" = "$DOC" ] || fail "expected stdout to name the read written, got: $OUTPUT"
+expect_stderr "WARNING: gsc-snapshot-2026-10-12_2026-11-08.md was not read: it does not have exactly one ## Daily series heading"
+
 CASE="a snapshot script that fails stops the run before any read is written"
 OUT="$TMP/snapshot-fails"
 SHIM_FAIL=traffic-snapshot.sh run "$OUT"
@@ -392,8 +446,10 @@ assert text.count(old) == 1
 open(path, "w").write(text.replace(old, "**Window:** 2026-11-10 → 2026-12-06"))
 PY
 run "$OUT"
-expect_status 0
+expect_status 4
 read_doc "$OUT" 2026-11-09 2026-12-06
+[ "$OUTPUT" = "$DOC" ] || fail "expected stdout to name the read written, got: $OUTPUT"
+[ -e "$DOC" ] || fail "expected the read to be written despite the refused doc"
 expect_stderr "traffic-snapshot-2026-11-09_2026-12-06.md was not read: its Window line does not match its filename"
 
 CASE="a snapshot doc of an unrecognised shape is not read"
@@ -401,7 +457,7 @@ OUT="$TMP/unrecognised"
 standard_docs "$OUT"
 printf '\n## Daily series\n' >>"$OUT/gsc-snapshot-2026-11-09_2026-12-06.md"
 run "$OUT"
-expect_status 0
+expect_status 4
 read_doc "$OUT" 2026-11-09 2026-12-06
 expect_stderr "WARNING: gsc-snapshot-2026-11-09_2026-12-06.md was not read: it does not have exactly one ## Daily series heading"
 expect_line "**\`gsc-snapshot-2026-11-09_2026-12-06.md\` was found but not read (it does not have exactly one ## Daily series heading),** so its figures below say \"not read\"."
@@ -419,7 +475,7 @@ head, _, tail = text.partition("### Daily, left-out segments removed")
 open(path, "w").write(head + "### Daily, left-out segments removed" + tail.replace("| 2026-11-09 | 3 | 6 |", "| 2026-11-09 | 4 | 6 |", 1))
 PY
 run "$OUT"
-expect_status 0
+expect_status 4
 read_doc "$OUT" 2026-11-09 2026-12-06
 expect_line "| 2026-11-16 | this | 100 | 3500 | 2.86% | 8.0 | not read | not read | not read | not read | not read | not read |  |"
 expect_line "| google.com-referred visitor-days, left-out segments removed (quote this one) | not read |"
@@ -512,6 +568,27 @@ STUB_STATUS="$TMP/overflow.json" run "$OUT"
 expect_status 0
 expect_line "**Unreadable:** \`https://status.search.google.com/incidents.json\` could not be read (\`its body is not the incident list this script reads: OverflowError: date value out of range\`), so this section lists nothing. Read the Search Status Dashboard by hand."
 
+# Each updates value below breaks the shape the section reads: a null (only a
+# missing key or an empty list means no updates), an entry that is not an
+# object, a text that is not a string, a missing when. The entry is outside the
+# window, so the whole feed is checked, not only the entries listed.
+for updates in 'null' '["x"]' '[{"when": "2026-12-01T00:00:00+00:00", "text": 5}]' '[{"text": "no when"}]'; do
+  CASE="a malformed updates value makes the feed unreadable, not the run fail: $updates"
+  rm "$DOC"
+  printf '[{"external_desc": "x", "begin": "2026-12-20T00:00:00+00:00", "end": null, "updates": %s}]' "$updates" >"$TMP/bad-updates.json"
+  STUB_STATUS="$TMP/bad-updates.json" run "$OUT"
+  expect_status 0
+  expect_line "**Unreadable:** \`https://status.search.google.com/incidents.json\` could not be read (\`its body is not the incident list this script reads: ValueError: an entry's updates are not a list of objects with string when and text\`), so this section lists nothing. Read the Search Status Dashboard by hand."
+  expect_no_text "| Incident |"
+done
+
+CASE="an update time without an offset makes the feed unreadable"
+rm "$DOC"
+printf '[{"external_desc": "x", "begin": "2026-11-20T00:00:00+00:00", "end": null, "updates": [{"when": "2026-11-20T01:00:00", "text": "t"}]}]' >"$TMP/naive-update.json"
+STUB_STATUS="$TMP/naive-update.json" run "$OUT"
+expect_status 0
+expect_line "**Unreadable:** \`https://status.search.google.com/incidents.json\` could not be read (\`its body is not the incident list this script reads: ValueError: no offset\`), so this section lists nothing. Read the Search Status Dashboard by hand."
+
 CASE="no promote in the window"
 rm "$DOC"
 g remote set-url origin "$TMP/quiet.git"
@@ -567,7 +644,7 @@ for heading in ("### By operating system", "### Daily, left-out segments removed
 open(path, "w").write(text)
 PY
 run "$OUT"
-expect_status 0
+expect_status 4
 read_doc "$OUT" 2026-11-09 2026-12-06
 expect_stderr "traffic-snapshot-2026-11-09_2026-12-06.md was not read: it carries left-out-segments lines without their headings"
 expect_no_text "no split in this capture"
