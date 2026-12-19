@@ -9,7 +9,7 @@
  */
 
 import type { CityState } from '@/components/filters/CityFilters'
-import { buildCitiesParam, cityLabel } from '@/components/filters/cityParams'
+import { buildCitiesParam, cityKey, cityLabel } from '@/components/filters/cityParams'
 import {
   CITY_VENUE_FETCH_LIMIT,
   formatNextShowDate,
@@ -50,16 +50,114 @@ export const NEARBY_VENUES_LIST_ROWS = 5
 // ── City ──────────────────────────────────────────────────────────────────
 
 /**
- * The city the section opens on: the first of the cities the home's city
- * selection resolves for this section (the viewer's favourites in stored
- * order, else their location, else the liveliest city; never the Shows
- * section's pick, which is that section's own state). One city, because a
- * map of rooms is one metro. Null when nothing resolved.
+ * The city the home's city selection names for this section now: the first
+ * of the cities it resolves (the viewer's favourites in stored order, else
+ * their location, else the liveliest city; never the Shows section's pick,
+ * which is that section's own state). One city, because a map of rooms is
+ * one metro. Null when nothing resolved.
  */
 export function initialVenueCity(
   effectiveCities: readonly CityState[],
 ): CityState | null {
   return effectiveCities[0] ?? null
+}
+
+/** A city whose map the section has shown, with the source that named it. */
+export interface ShownVenueCity {
+  city: CityState
+  source: HomeShowCitySource
+}
+
+/** The city the section reads and names this render. */
+export interface VenueCityChoice {
+  city: CityState | null
+  source: HomeShowCitySource
+  /**
+   * True while a later answer may still name or swap the city and no map is
+   * held: the section stays in its one loading state and reads no rooms.
+   */
+  pending: boolean
+}
+
+/**
+ * Which city the section reads and names, given the viewer's pick in this
+ * section, the home's city selection, and the last city whose map it showed.
+ *
+ * A load goes loading to map, or loading to nothing, never through a second
+ * loading state: until the selection settles the section reads no city, and
+ * while a city's map is on screen (`shown`, see shownVenueCity) an unsettled
+ * selection keeps that city and the source that named it, so the heading
+ * holds too. A settled selection moves it on, and the viewer's own pick
+ * always wins.
+ */
+export function chooseVenueCity({
+  pickedCity,
+  effectiveCities,
+  source,
+  isSettled,
+  shown,
+}: {
+  pickedCity: CityState | null
+  effectiveCities: readonly CityState[]
+  source: HomeShowCitySource
+  isSettled: boolean
+  shown: ShownVenueCity | null
+}): VenueCityChoice {
+  if (pickedCity) return { city: pickedCity, source, pending: false }
+  if (shown && !isSettled) return { ...shown, pending: false }
+  return { city: initialVenueCity(effectiveCities), source, pending: !isSettled }
+}
+
+/**
+ * What the section holds as `shown` after a render: the city whose map is on
+ * screen, with the source that named it, or null when no map is (loading
+ * another city, or nothing). Returns `current` itself when that already
+ * matches, so the caller sets state only on a real change. Tracking exactly
+ * what is on screen keeps the latch from bringing back a city the section has
+ * already left.
+ */
+export function shownVenueCity(
+  current: ShownVenueCity | null,
+  onScreen: ShownVenueCity | null,
+): ShownVenueCity | null {
+  if (onScreen === null) return null
+  const unchanged =
+    current !== null &&
+    cityKey(current.city) === cityKey(onScreen.city) &&
+    current.source === onScreen.source
+  return unchanged ? current : onScreen
+}
+
+/** What the section has of its city's rooms. */
+export type NearbyVenuesRead =
+  | { state: 'loading' }
+  | { state: 'failed' }
+  | { state: 'rooms'; venues: VenueWithShowCount[] }
+
+/**
+ * The section's view of its venues read.
+ *
+ * Rooms or an error the cache holds for a pending city are not that city's
+ * yet, and placeholder rooms are another city's: both are loading. A failed
+ * refetch keeps the rooms already read for the same city (React Query keeps
+ * `data` and sets `isError`), so the viewer sees nothing change; only a read
+ * that failed with no rooms at all is a failure.
+ */
+export function nearbyVenuesRead({
+  pending,
+  venues,
+  isPlaceholderData,
+  isError,
+}: {
+  pending: boolean
+  venues: VenueWithShowCount[] | undefined
+  isPlaceholderData: boolean
+  isError: boolean
+}): NearbyVenuesRead {
+  if (pending || isPlaceholderData) return { state: 'loading' }
+  if (venues) return { state: 'rooms', venues }
+  if (isError) return { state: 'failed' }
+  return { state: 'loading' }
 }
 
 /**
