@@ -60,9 +60,10 @@ export function ShowLeadBlock({ show, lifecycle, offer }: ShowLeadBlockProps) {
           data-testid="show-lead-line"
           className="text-xl font-semibold break-words"
         >
-          {lead.startTime && (
-            <span className="tabular-nums">{lead.startTime}</span>
-          )}
+          {/* Proportional numerals: the line is set in the body face, whose
+              tabular figures also widen the colon, so "7:30PM" would print as
+              "7 : 30PM". Nothing here lines up in a column. */}
+          {lead.startTime && <span>{lead.startTime}</span>}
           {/* "at" is real text, not decoration: it is the word that makes the
               line read as one statement, aloud as on screen. The spaces are
               their own text nodes so the words never run together. */}

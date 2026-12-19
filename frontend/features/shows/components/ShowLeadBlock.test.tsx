@@ -172,6 +172,16 @@ describe('ShowLeadBlock', () => {
       )
     })
 
+    // The body face's tabular figures widen the colon ("7 : 30PM"), and no
+    // other number sits above or below this one to line up with.
+    it('sets the time in proportional numerals', () => {
+      renderBlock(makeShow())
+
+      expect(
+        screen.getByTestId('show-lead-line').querySelector('.tabular-nums')
+      ).toBeNull()
+    })
+
     it('is the time alone for a venue-less show', () => {
       renderBlock(makeShow({ venues: [], state: 'IL' }))
 
