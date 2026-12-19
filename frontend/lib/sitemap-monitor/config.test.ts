@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { resolveConfig } from './config'
+import { FIREWALL_KEY_ENV, resolveConfig } from './config'
 
 describe('resolveConfig', () => {
   it('defaults to production with conservative thresholds', () => {
@@ -71,7 +71,7 @@ describe('resolveConfig', () => {
     expect(() => resolveConfig({ SITEMAP_MONITOR_SAMPLE_SIZE: '0' })).toThrow(/between 1 and/)
   })
 
-  // The bypass token rides on these requests as a header.
+  // The bypass token and the firewall key ride on these requests as headers.
   it('requires https off localhost', () => {
     expect(() => resolveConfig({ SITEMAP_MONITOR_TARGET: 'http://psychichomily.com' })).toThrow(
       /must use https off localhost/
@@ -102,5 +102,40 @@ describe('resolveConfig', () => {
     expect(() => resolveConfig({ SITEMAP_MONITOR_TARGET: 'ftp://psychichomily.com' })).toThrow(
       /must be an http\(s\) URL/
     )
+  })
+
+  describe('firewall key', () => {
+    it('is empty, meaning not set, when unset or blank', () => {
+      expect(resolveConfig({}).firewallKey).toBe('')
+      expect(resolveConfig({ [FIREWALL_KEY_ENV]: '   ' }).firewallKey).toBe('')
+    })
+
+    it('is read from the environment and trimmed', () => {
+      expect(resolveConfig({ [FIREWALL_KEY_ENV]: '  test-key-not-a-secret\n' }).firewallKey).toBe(
+        'test-key-not-a-secret'
+      )
+    })
+
+    // Only visible ASCII is accepted. fetch itself sends an inner space or a
+    // Latin-1 letter, but rejects a newline with an error that quotes the value,
+    // which would reach the Actions log and the Discord alert. The message here
+    // names the setting and never the value.
+    it('accepts visible ASCII punctuation as well as letters and digits', () => {
+      const punctuated = 'test-key_not.a~secret!#$%&*+/=?^`|{}[]:;"<>,@\\\''
+      expect(resolveConfig({ [FIREWALL_KEY_ENV]: punctuated }).firewallKey).toBe(punctuated)
+    })
+
+    it.each([
+      ['an inner space', 'test-key not-a-secret'],
+      ['an inner tab', 'test-key\tnot-a-secret'],
+      ['an inner newline', 'test-key\nnot-a-secret'],
+      ['a DEL character', 'test-key\u007fnot-a-secret'],
+      ['a non-ASCII character', 'test-key-not-a-secr\u00e9t'],
+    ])('rejects a key with %s without echoing it', (_label, raw) => {
+      // An Error argument makes toThrow compare the whole message for equality.
+      expect(() => resolveConfig({ [FIREWALL_KEY_ENV]: raw })).toThrow(
+        new Error(`${FIREWALL_KEY_ENV} must be visible ASCII with no spaces (value not shown)`)
+      )
+    })
   })
 })
