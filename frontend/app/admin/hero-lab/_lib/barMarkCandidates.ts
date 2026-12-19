@@ -45,7 +45,7 @@ export const ARRIVAL_ONLY_STOP_MS = 4800
 
 /** How every candidate's `cost` was measured; the study shows it once. */
 export const BAR_MARK_COST_METHOD =
-  'Costs: measured on 2026-12-12 in headless Chromium on an Apple M5 Mac (WebGL2 through ANGLE on Metal, confirmed by each mark\'s "drawn by" line), at a 390x844 phone viewport, every mark at 306 px, three runs (dark twice, light once); ranges are across the runs. Not on a phone. Arrival: the 5 s after "Replay arrival". Whole visit: the 20 s after that. Main thread: the share of time the page\'s main thread was busy at 4x CPU slowdown. Browser CPU: all of Chromium\'s processes, no slowdown, in points of one core above the same run\'s page with nothing moving (39 to 46 points there, so a few points either way are noise). Draw: the rig\'s own time per frame, from its stats line. requestAnimationFrame ran at 120 per second.'
+  'Costs: measured on 2026-12-19 in headless Chromium on an Apple M5 Mac (WebGL2 through ANGLE on Metal, confirmed by each mark\'s "drawn by" line), at a 390x844 phone viewport, every mark at 306 px, with the mock\'s bar 200 px down the screen, clear of the page\'s own top bar. Three runs (dark twice, light once); ranges are across the runs. Not on a phone. Nothing else on the page moved: no CSS animations, and the page\'s own logo, which runs an endless animated filter, had that filter switched off, as the signed-in home on phones shows the wordmark there instead. With the filter on, the floor was 7.5 to 11.1% of the main thread and about 35 points of browser CPU, too noisy to tell the candidates apart. Arrival: the 5 s after "Replay arrival". Steady: a 20 s window starting 9 s after it. Main thread: the share of time the page\'s main thread was busy at 4x CPU slowdown. Browser CPU: all of Chromium\'s processes, no slowdown, in points of one core above the same run\'s page with nothing of the study moving (2.6 to 3.4 points there). Draw: the rig\'s running average time per frame, read once at the end of a window, at 4x slowdown. requestAnimationFrame ran at 120 per second. Under a rig candidate the lab\'s stats line changes at most twice a second.'
 
 export type BarMarkCandidateId = 'as-is' | 'arrival-only' | 'rig' | 'breath'
 
@@ -84,7 +84,7 @@ export const BAR_MARK_CANDIDATES: readonly BarMarkCandidate[] = [
     wcag:
       'No pause control needed. The arrival ends in 1.2 s, inside the five seconds; a touch is the person acting on the mark.',
     cost:
-      'Once still, no frames at all: main thread 2.0 to 2.3% busy, the page floor. Arrival: 6.7 to 6.9% (the remount included), frames at 30 per second; browser CPU 0 to 7 points. Drawn with Canvas 2D.',
+      'Not on a phone (method above). Once still, no frames at all: main thread 1.1 to 1.8% busy, the page floor. Arrival (the in-app rise): 5.1 to 7.3%, the remount included: about 1.2 s of frames at 120 a second (145 to 146 frames), then none; browser CPU 6 to 7 points. Drawn with Canvas 2D.',
   },
   {
     id: 'arrival-only',
@@ -102,7 +102,7 @@ export const BAR_MARK_CANDIDATES: readonly BarMarkCandidate[] = [
     wcag:
       'No pause control needed: it starts by itself but ends within five seconds. Visible change ends by 3.7 s in a simulation of the rig at this width (200 seeds, the same for the in-app chase and the cold-load one), with an 800-point grid standing in for the 466 letter cells, so not on the letters themselves; this sketch ends the loop at 4.8 s.',
     cost:
-      'Once still, no frames: main thread 1.9 to 2.5%, the page floor. Arrival: main thread 5.1 to 5.5% busy with WebGL2, 8.9 to 13.6% with Canvas 2D; browser CPU 10 to 14 points (WebGL2), 25 to 29 (Canvas 2D). Draw 0.01 to 0.02 ms a frame (WebGL2), 0.21 to 0.39 ms (Canvas 2D). 466 cells.',
+      'Not on a phone (method above). Arrival: main thread 6.1 to 11.1% busy with WebGL2, 9.7 to 18.2% with Canvas 2D; browser CPU 15 to 25 points (WebGL2), 18 to 36 (Canvas 2D); 579 frames, the loop\'s 4.8 s at 120 a second. Then no frames: main thread 0.8 to 1.9%, the page floor. Draw 0.03 to 0.15 ms a frame (WebGL2), 0.28 to 0.73 ms (Canvas 2D), read after the loop had stopped, so the average of its last frames. 466 cells.',
   },
   {
     id: 'rig',
@@ -120,7 +120,7 @@ export const BAR_MARK_CANDIDATES: readonly BarMarkCandidate[] = [
     wcag:
       'Pause control needed: it starts by itself, runs for as long as the page is open (a sticky bar never scrolls away, so the loop never stops on its own) and sits beside the page. Sketched as a 24 px icon button after the mark ("Pause control: in the bar" above), which narrows the mark from 306 to 270 px at 390. Other places it could sit: beside search (the same narrowing), a row under the bar that scrolls away, or Settings only.',
     cost:
-      'Whole visit: main thread 3.3 to 3.7% busy with WebGL2, 10.8 to 13.6% with Canvas 2D (floor 2.0 to 2.3%); browser CPU 17 to 21 points (WebGL2), 26 to 33 (Canvas 2D). Draw 0.04 to 0.17 ms a frame (WebGL2), 0.71 to 1.02 ms (Canvas 2D); the slowest frame at 4x took 4.8 to 8.1 ms (WebGL2), 10.4 to 12.8 ms (Canvas 2D). 466 cells.',
+      'Not on a phone (method above). Steady, for as long as the page is open: main thread 3.4 to 5.5% busy with WebGL2, 13.3 to 16.7% with Canvas 2D (floor 1.1 to 1.8%); browser CPU 13 to 29 points (WebGL2), 18 to 34 (Canvas 2D). Draw 0.05 to 0.16 ms a frame (WebGL2), 1.24 to 1.35 ms (Canvas 2D); the slowest frame at 4x took 2.2 to 5.5 ms (WebGL2), 11.9 to 16.1 ms (Canvas 2D). Arrival: main thread 5.1 to 8.7% (WebGL2), 17.2 to 28.0% (Canvas 2D). 466 cells.',
   },
   {
     id: 'breath',
@@ -138,6 +138,6 @@ export const BAR_MARK_CANDIDATES: readonly BarMarkCandidate[] = [
     wcag:
       'Pause control needed under the safe reading: the breath starts by itself and never ends (research record, section 7). It could sit where the whole rig\'s could.',
     cost:
-      'Whole visit: main thread 2.4 to 2.9% busy with WebGL2, 5.5 to 6.3% with Canvas 2D (floor 2.0 to 2.3%); browser CPU 10 to 17 points (WebGL2), 13 to 20 (Canvas 2D). Draw 0.05 to 0.09 ms a frame (WebGL2), 0.89 to 1.05 ms (Canvas 2D). Its arrival costs what the whole rig\'s does. 466 cells.',
+      'Not on a phone (method above). Steady, for as long as the page is open: main thread 2.2 to 4.0% busy with WebGL2, 5.8 to 9.0% with Canvas 2D (floor 1.1 to 1.8%); browser CPU 5 to 11 points (WebGL2), 7 to 14 (Canvas 2D). Draw 0.04 to 0.14 ms a frame (WebGL2), 0.85 to 1.25 ms (Canvas 2D). Arrival: main thread 4.7 to 9.2% (WebGL2), 17.5 to 26.6% (Canvas 2D), as the whole rig\'s. 466 cells.',
   },
 ]
