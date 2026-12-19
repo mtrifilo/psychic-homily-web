@@ -7,7 +7,7 @@ import ts from 'typescript'
  * Keeps named modules out of the scripts every route loads before it is
  * interactive (the root layout's client graph) and out of what `/atlas` loads
  * before its map (that graph plus the Atlas page's). Also keeps the wordmark's
- * rig engine out of the graph of each wordmark mount that shows no rig.
+ * rig engine out of the static graph of each wordmark mount, rig or not.
  *
  * Turbopack ships every `'use client'` module a route's server tree can reach
  * through static imports and re-exports, and it does not tree-shake a
@@ -98,6 +98,7 @@ const FORBIDDEN_ON_ATLAS: ReadonlyArray<readonly [label: string, matches: Matche
  *  loaded on demand, only where a rig shows. */
 const RIG_ENGINE_MODULES = [
   'features/home/components/scrying-grid/rigEngine.ts',
+  'features/home/components/scrying-grid/rigDriver.ts',
   'features/home/components/scrying-grid/rigField.ts',
   'features/home/components/scrying-grid/rigLook.ts',
   'features/home/components/scrying-grid/rigRender.ts',
@@ -109,9 +110,11 @@ const RIG_ENGINE_MODULES = [
 const BOLT_GEOMETRY = 'features/home/components/scrying-grid/boltGeometry.ts'
 const WORDMARK = 'features/home/components/scrying-grid/ScryingGridWordmark.tsx'
 
-/** Mount the wordmark and show no rig. A new mount that shows no rig belongs
- *  here, so its graph is checked too. */
-const WORDMARK_MOUNTS_WITHOUT_RIG = [
+/** Mount the wordmark. One that shows no rig must not carry the engine; one
+ *  that shows a rig (the signed-in nameplate) loads it on demand, so neither
+ *  may reach it statically. A new mount belongs here, so its graph is checked
+ *  too. */
+const WORDMARK_MOUNTS = [
   'components/layout/TopBar.tsx',
   'features/home/components/HomeHero.tsx',
   'features/home/components/HomeNameplate.tsx',
@@ -336,8 +339,8 @@ describe('the client graph every route loads', () => {
   }
 })
 
-describe('the wordmark mounts that show no rig', () => {
-  for (const mount of WORDMARK_MOUNTS_WITHOUT_RIG) {
+describe('the wordmark mounts', () => {
+  for (const mount of WORDMARK_MOUNTS) {
     it(`${mount} does not reach the rig engine`, () => {
       const graph = clientGraph([mount])
       expect(graph.client.has(WORDMARK), `${mount} should reach the wordmark`).toBe(true)

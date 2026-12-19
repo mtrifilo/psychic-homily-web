@@ -2,10 +2,10 @@
  * The interface both of the rig's drawing layers satisfy: WebGL2
  * (rigWebGL2Renderer.ts, tried first) and Canvas 2D (rigRender.ts, the
  * fallback). Types only, so the wordmark can name them without loading the
- * rig; rigEngine.ts chooses and builds a renderer.
+ * rig; rigDriver.ts chooses and builds a renderer.
  *
- * The component owns the canvas's size and place in the page; a renderer
- * draws a field into whatever size the canvas has.
+ * The driver owns the canvas's size and place in the page; a renderer draws
+ * a field into whatever size the canvas has.
  */
 
 import type { RGB } from './sampleWordmark'
@@ -37,7 +37,8 @@ export interface RigFrame {
   offsetX: number
   offsetY: number
   tuning: RigTuning
-  /** Paused or reduced motion: the resting frame, no bolts. */
+  /** The resting frame, no bolts: reduced motion, or a field with nothing
+   *  moving (a paused one between interactions). */
   still: boolean
   /** Scales the resting glow (0..1): below 1 only while the rig takes over
    *  from a frame drawn without it. */

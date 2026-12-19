@@ -383,14 +383,18 @@ export function carryRigClock(from: RigField, to: RigField): void {
 /**
  * Advances the field by `elapsedMs`: the chase and its closing strike, the
  * strike schedule, each cell's queued heat and knock, its heat, the pointer's
- * pull and the spring home. Not called while the field is still (paused or
- * reduced motion).
+ * pull and the spring home. Not called under reduced motion.
+ *
+ * `timedStrikes: false` (paused) fires nothing from the schedule and leaves it
+ * as it is; whoever releases the pause schedules the next strike afresh.
+ * Strikes already launched, and requested ones, still run.
  */
 export function stepRigField(
   field: RigField,
   elapsedMs: number,
   tuning: RigTuning,
   pointer: RigPointer | null,
+  { timedStrikes = true }: { timedStrikes?: boolean } = {},
 ): void {
   const dt = Math.min(MAX_STEP_MS, Math.max(0, elapsedMs))
   field.time += dt
@@ -404,7 +408,7 @@ export function stepRigField(
     field.closingStrikeDue = false
     strikeAlong(field, tuning)
   }
-  if (now >= field.nextStrikeAt) {
+  if (timedStrikes && now >= field.nextStrikeAt) {
     // The arrival owns its strikes: the timer does not take the gap from
     // the closing strike.
     if (field.chaseStart === null && !field.closingStrikeDue) strikeEither(field, tuning)
@@ -492,8 +496,9 @@ export function createRigCellLook(): RigCellLook {
 }
 
 /**
- * Writes into `out` how `cell` is drawn now. `still` (paused, reduced
- * motion) gives the resting frame: home, REST_BRIGHTNESS, cold, full opacity.
+ * Writes into `out` how `cell` is drawn now. `still` (reduced motion, or a
+ * field with nothing moving) gives the resting frame: home, REST_BRIGHTNESS,
+ * cold, full opacity.
  */
 export function lookRigCell(
   field: RigField,
