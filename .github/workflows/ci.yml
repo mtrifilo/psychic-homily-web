@@ -121,6 +121,21 @@ jobs:
       - name: Self-test the weekly growth read job
         run: bash scripts/growth-read-job_test.sh
 
+      # Seconds, no network: throwaway git repositories in a temp dir. The
+      # PR Test Record workflow runs the base branch's copy of the script;
+      # this tests the copy on this branch.
+      - name: Self-test the PR test record gate
+        run: bash scripts/check_pr_test_record_test.sh
+
+      # Sub-second. Backend Tests validates the pin too, on its way to the
+      # version it consumes, but it only reports; a bad pin must block a merge,
+      # so the gate also runs here.
+      - name: Self-test the Node base-pin gate
+        run: bash scripts/check_node_base_pin_test.sh
+
+      - name: Check the Node base pin in backend/Dockerfile
+        run: bash scripts/check_node_base_pin.sh
+
       # PSY-1708 (stage outage 2026-08-02): two parallel branches stamped their
       # migrations in author-time order but merged in the reverse order.
       # golang-migrate silently skips any migration at or below the current
@@ -301,10 +316,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # PSY-1742. This job is a REQUIRED check that runs on every PR, which
-      # makes it the right place for the two sub-second gates below: the pin is
-      # validated before any runner minutes are spent, and a bad pin blocks the
-      # merge rather than producing a note nobody reads.
+      # PSY-1742. The pin is validated before any runner minutes are spent on
+      # the suite. This job reports on a PR without blocking its merge, so
+      # Migration Lint runs the same gate where a bad pin blocks the merge.
       - name: Self-test the Node base-pin gate
         run: bash scripts/check_node_base_pin_test.sh
 
@@ -531,10 +545,9 @@ jobs:
   # listen, the Sentry mock, the matchMedia / IntersectionObserver /
   # ResizeObserver stubs). That overhead parallelises almost linearly.
   #
-  # Typecheck deliberately does NOT live here any more — it moved to
-  # frontend-lint so it runs once instead of four times. It had to land on
-  # another REQUIRED check, not a new job, or a type error would silently stop
-  # blocking merges.
+  # Typecheck deliberately does NOT live here: it is the Frontend Typecheck job,
+  # so it runs once instead of four times, and it is a check that blocks a
+  # merge, which the unit tests are not.
   frontend-unit-shards:
     name: Frontend Unit Shard ${{ matrix.shardIndex }}/${{ matrix.shardTotal }}
     runs-on: ubuntu-24.04
@@ -576,26 +589,26 @@ jobs:
           working-directory: ./frontend
           token: ${{ secrets.CODECOV_TOKEN }}
 
-  # PSY-1679: the required-check shim. `Frontend Unit Tests` is a REQUIRED status
-  # check on main, and required contexts are matched BY NAME. Sharding alone would
-  # have renamed it to "Frontend Unit Shard 1/4" etc., the required context would
-  # never report again, and every PR would silently become unmergeable.
+  # PSY-1679: the one-name verdict for the shards. Status contexts are matched
+  # BY NAME, by branch protection when this check is required and by whoever
+  # reads a PR's checks before merging when it only reports.
+  # Sharding alone would have renamed it to "Frontend Unit Shard 1/4" etc., and
+  # a required context that never reports again makes every PR unmergeable.
   #
   # So this job keeps the name verbatim and just reports the matrix's verdict.
   # `needs` on a matrix job aggregates: `success` only if every shard succeeded.
   # `!cancelled()` runs this job when a shard failed. Without a status function
-  # a failed shard would SKIP it, and a skipped job reports as passing on a
-  # required check, so a red shard could merge. It is not `always()` because in
-  # a cancelled run (a superseded PR head) this job would still wait for a
-  # runner, holding the run open while the newer run in the concurrency group
-  # stays pending. In a cancelled run this check is marked cancelled without
-  # taking a runner, and a cancelled required check blocks the merge.
+  # a failed shard would SKIP it, and a skipped job reports as passing, so a red
+  # shard would read as green. It is not `always()` because in a cancelled run
+  # (a superseded PR head) this job would still wait for a runner, holding the
+  # run open while the newer run in the concurrency group stays pending. In a
+  # cancelled run this check is marked cancelled without taking a runner.
   frontend-unit-tests:
     name: Frontend Unit Tests
     runs-on: ubuntu-24.04
     needs: [frontend-unit-shards]
     if: ${{ !cancelled() }}
-    # No checkout, no install, no API call, so no scope. Safe on a required
+    # No checkout, no install, no API call, so no scope. Safe on a status
     # check: the check-run comes from the Actions service, not this token.
     permissions: {}
     steps:
@@ -628,21 +641,31 @@ jobs:
         working-directory: ./frontend
         run: bun install --frozen-lockfile
 
-      # PSY-1679: typecheck moved here from frontend-unit-tests when that job was
-      # sharded 4x — running it in the matrix would have run it four times for
-      # one answer. It landed HERE specifically because `Frontend Lint` is also a
-      # REQUIRED check: parking it in a new non-required job would have run it
-      # while quietly no longer blocking a merge on a type error.
-      #
-      # It runs BEFORE lint because tsc is the stricter gate and the faster
-      # signal (~33s), so a type error fails the job without waiting on eslint.
-      - name: Typecheck (tsc --noEmit)
-        working-directory: ./frontend
-        run: bun run typecheck
-
       - name: Lint (eslint)
         working-directory: ./frontend
         run: bun run lint
+
+  # tsc --noEmit over the frontend. Its own job rather than a step of Frontend
+  # Lint so the two run side by side instead of back to back; each installs
+  # its own dependencies, uncached, which costs less than the serial wait.
+  # Branch protection matches the check by this name.
+  frontend-typecheck:
+    name: Frontend Typecheck
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Install dependencies
+        working-directory: ./frontend
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck (tsc --noEmit)
+        working-directory: ./frontend
+        run: bun run typecheck
 
   cli-tests:
     name: CLI Tests
@@ -1058,10 +1081,12 @@ jobs:
 
   # PSY-411: post-merge CI failures on `main` used to silently go
   # unnoticed — the 000071 duplicate-migration collision lived on main
-  # for 7 hours before anyone saw it. Branch protection gates PR-branch
-  # CI, but the full E2E suite (sharded) only runs post-merge per
-  # PSY-446's smoke/full split, so a merge-commit failure doesn't block
-  # anything and doesn't page anyone.
+  # for 7 hours before anyone saw it. Branch protection gates a PR only on
+  # the fast checks it lists; the test jobs report on a PR without blocking
+  # its merge, and the full E2E suite (sharded) only
+  # runs post-merge per PSY-446's smoke/full split. So a test failure can
+  # first appear here, and a merge-commit failure doesn't block anything
+  # and doesn't page anyone without this job.
   #
   # This job files a GitHub issue on any main-branch CI failure.
   # Dedupes against the commit SHA so rerun storms don't spam. No
@@ -1081,7 +1106,7 @@ jobs:
     # an `if:`, e2e-tests has no needs and shares this job's push+main gate,
     # and e2e-report skips only under the same `!cancelled()` guard this
     # job carries, so the two skip together. Scoped to main-branch pushes.
-    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && (needs.migration-lint.result == 'failure' || needs.migration-reversibility.result == 'failure' || needs.backend-tests.result != 'success' || needs.backend-lint.result == 'failure' || needs.mocks-gen-check.result == 'failure' || needs.api-types-check.result == 'failure' || needs.frontend-unit-tests.result == 'failure' || needs.frontend-lint.result == 'failure' || needs.cli-tests.result == 'failure' || needs.e2e-tests.result != 'success' || needs.e2e-report.result != 'success') }}
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && (needs.migration-lint.result == 'failure' || needs.migration-reversibility.result == 'failure' || needs.backend-tests.result != 'success' || needs.backend-lint.result == 'failure' || needs.mocks-gen-check.result == 'failure' || needs.api-types-check.result == 'failure' || needs.frontend-unit-tests.result == 'failure' || needs.frontend-lint.result == 'failure' || needs.frontend-typecheck.result == 'failure' || needs.cli-tests.result == 'failure' || needs.e2e-tests.result != 'success' || needs.e2e-report.result != 'success') }}
     needs:
       - migration-lint
       - migration-reversibility
@@ -1092,6 +1117,7 @@ jobs:
       - api-types-check
       - frontend-unit-tests
       - frontend-lint
+      - frontend-typecheck
       - e2e-tests
       - e2e-report
     runs-on: ubuntu-24.04
@@ -1115,6 +1141,7 @@ jobs:
           RES_API_TYPES_CHECK: ${{ needs.api-types-check.result }}
           RES_FRONTEND_UNIT: ${{ needs.frontend-unit-tests.result }}
           RES_FRONTEND_LINT: ${{ needs.frontend-lint.result }}
+          RES_FRONTEND_TYPECHECK: ${{ needs.frontend-typecheck.result }}
           RES_E2E_TESTS: ${{ needs.e2e-tests.result }}
           RES_E2E_REPORT: ${{ needs.e2e-report.result }}
         with:
@@ -1146,6 +1173,7 @@ jobs:
               'API Types Drift': process.env.RES_API_TYPES_CHECK,
               'Frontend Unit Tests': process.env.RES_FRONTEND_UNIT,
               'Frontend Lint': process.env.RES_FRONTEND_LINT,
+              'Frontend Typecheck': process.env.RES_FRONTEND_TYPECHECK,
               'E2E Tests (sharded)': process.env.RES_E2E_TESTS,
               'E2E Merged Report': process.env.RES_E2E_REPORT,
             }
