@@ -4,10 +4,10 @@ import { renderWithProviders } from '@/test/utils'
 
 // The graph library writes a node's hover tip into the page as HTML. jsdom
 // cannot run the library, so it is replaced by a stub that records the props it
-// is handed, and the tests resolve the tip exactly as the library does, on the
-// node objects the view hands it. The view holds its nodes back from the
-// library until a canvas exists, so the stub renders one and exposes the
-// graph methods the view calls once it does.
+// is handed, and the tests resolve the tip as the library does (see
+// `test-helpers`) on the node objects the view hands it. The view holds its
+// nodes back from the library until a canvas exists, so the stub renders one
+// and exposes the graph methods the view calls once it does.
 const h = vi.hoisted(() => ({
   graph: {
     pauseAnimation: vi.fn(),
@@ -42,6 +42,7 @@ vi.mock('next/dynamic', async () => {
 
 import { ForceGraphView, type GraphLink, type GraphNode } from './ForceGraphView'
 import { LABEL_HUB_ENTITY_TYPE, LABEL_HUB_SPOKE_EDGE_TYPE } from './labelHub'
+import { libraryNodeTip, parsedAsHtml } from './test-helpers'
 
 const MARKUP = '<img src=x onerror=alert(1)>'
 const AMPERSAND = 'Belle & Sebastian'
@@ -59,23 +60,7 @@ const links: GraphLink[] = [
   { source_id: MARKUP_LABEL, target_id: 1, type: LABEL_HUB_SPOKE_EDGE_TYPE },
 ]
 
-// The string the library hands its tooltip for a node: the `nodeLabel`
-// accessor (a function is called, a string names a field, the default is
-// `name`) applied to the node object the view passed in `graphData`.
-function libraryTip(id: number): string {
-  const props = h.props.value
-  const label = props.nodeLabel ?? 'name'
-  const n = props.graphData.nodes.find((d: { id: number }) => d.id === id)
-  return String(typeof label === 'function' ? label(n) : n[label])
-}
-
-// What the tooltip shows once that string is written as HTML. A template
-// parses inertly: nothing in it loads or runs.
-function shown(html: string) {
-  const template = document.createElement('template')
-  template.innerHTML = html
-  return { text: template.content.textContent, elements: template.content.children.length }
-}
+const libraryTip = (id: number) => libraryNodeTip(h.props.value, id)
 
 describe('ForceGraphView node hover tip', () => {
   beforeEach(() => {
@@ -99,17 +84,17 @@ describe('ForceGraphView node hover tip', () => {
     for (const id of [1, MARKUP_LABEL]) {
       const tip = libraryTip(id)
       expect(tip, `node ${id}`).not.toMatch(/[<>]/)
-      expect(shown(tip), `node ${id}`).toEqual({ text: MARKUP, elements: 0 })
+      expect(parsedAsHtml(tip), `node ${id}`).toEqual({ text: MARKUP, elements: 0 })
     }
   })
 
   it('shows a name with an ampersand unchanged', () => {
     const tip = libraryTip(2)
     expect(tip).toBe('Belle &amp; Sebastian')
-    expect(shown(tip).text).toBe(AMPERSAND)
+    expect(parsedAsHtml(tip).text).toBe(AMPERSAND)
   })
 
   it('shows a name stored with a literal entity as typed', () => {
-    expect(shown(libraryTip(3)).text).toBe(ENTITY)
+    expect(parsedAsHtml(libraryTip(3)).text).toBe(ENTITY)
   })
 })

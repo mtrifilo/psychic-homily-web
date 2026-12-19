@@ -313,8 +313,9 @@ describe('SceneMapCanvas: a selected label holds the focus against hover', () =>
 
   // The hovered name is the library's own tooltip: while pointer interaction is
   // on, it shows `nodeLabel` for the node under the pointer on every hover,
-  // whatever the lit set is. With no `nodeLabel` prop the library reads the
-  // node's `name` field, which is the `?? 'name'` below.
+  // whatever the lit set is. The canvas's `nodeLabel` returns the HTML-escaped
+  // name, which equals `name` here because no fixture name holds a character
+  // that escaping changes; `?? 'name'` is the library's default.
   it('gives the hover tooltip every node’s name while a label holds', () => {
     renderCanvas(MATADOR)
     hover(3)

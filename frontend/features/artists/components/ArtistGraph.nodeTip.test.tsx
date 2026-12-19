@@ -5,8 +5,8 @@ import type { ArtistGraph } from '../types'
 
 // The graph library writes a node's hover tip into the page as HTML. jsdom
 // cannot run the library, so it is replaced by a stub that records the props it
-// is handed, and the tests resolve the tip exactly as the library does, on the
-// node objects the graph hands it.
+// is handed, and the tests resolve the tip as the library does (see
+// `test-helpers`) on the node objects the graph hands it.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let forceGraphProps: any = null
 
@@ -17,6 +17,8 @@ vi.mock('next/dynamic', () => ({
       return <div data-testid="force-graph" />
     },
 }))
+
+import { libraryNodeTip, parsedAsHtml } from '@/components/graph/test-helpers'
 
 import { ArtistGraphVisualization } from './ArtistGraph'
 
@@ -41,41 +43,26 @@ function renderGraph(centerName: string) {
   )
 }
 
-// The string the library hands its tooltip for a node: the `nodeLabel`
-// accessor (a function is called, a string names a field, the default is
-// `name`) applied to the node object the graph passed in `graphData`.
-function libraryTip(id: number): string {
-  const label = forceGraphProps.nodeLabel ?? 'name'
-  const n = forceGraphProps.graphData.nodes.find((d: { id: number }) => d.id === id)
-  return String(typeof label === 'function' ? label(n) : n[label])
-}
-
-// What the tooltip shows once that string is written as HTML. A template
-// parses inertly: nothing in it loads or runs.
-function shown(html: string) {
-  const template = document.createElement('template')
-  template.innerHTML = html
-  return { text: template.content.textContent, elements: template.content.children.length }
-}
+const libraryTip = (id: number) => libraryNodeTip(forceGraphProps, id)
 
 describe('ArtistGraphVisualization node hover tip', () => {
   it('hands the library no markup for a centre name that contains markup', () => {
     renderGraph(MARKUP)
     const tip = libraryTip(1)
     expect(tip).not.toMatch(/[<>]/)
-    expect(shown(tip)).toEqual({ text: MARKUP, elements: 0 })
+    expect(parsedAsHtml(tip)).toEqual({ text: MARKUP, elements: 0 })
   })
 
   it('shows a centre name with an ampersand unchanged', () => {
     renderGraph('Belle & Sebastian')
     const tip = libraryTip(1)
     expect(tip).toBe('Belle &amp; Sebastian')
-    expect(shown(tip).text).toBe('Belle & Sebastian')
+    expect(parsedAsHtml(tip).text).toBe('Belle & Sebastian')
   })
 
   it('shows a centre name stored with a literal entity as typed', () => {
     renderGraph('She&#x27;s Green')
-    expect(shown(libraryTip(1)).text).toBe('She&#x27;s Green')
+    expect(parsedAsHtml(libraryTip(1)).text).toBe('She&#x27;s Green')
   })
 
   // A satellite's name lives in the graph's own tooltip, so the library shows

@@ -362,7 +362,7 @@ interface RenderLink {
 
 // The library's hover tip on every node is its name. The library writes this
 // string into the page as HTML, so the name is escaped here.
-const nodeLabel = (node: RenderNode) => escapeHtml(node.name)
+const escapedNameTip = (node: RenderNode) => escapeHtml(node.name)
 
 // ──────────────────────────────────────────────
 // Public component
@@ -1711,7 +1711,7 @@ export function ForceGraphView({
         }}
         onNodeClick={handleNodeClickInternal}
         onNodeHover={handleNodeHover}
-        nodeLabel={nodeLabel}
+        nodeLabel={escapedNameTip}
         // Wheel-zoom moves the node under a stationary pointer without re-firing
         // onNodeHover, stranding the tooltip at a stale screen position — dismiss
         // it on zoom (re-hover re-anchors it). Matches ArtistGraph (PSY-1217).

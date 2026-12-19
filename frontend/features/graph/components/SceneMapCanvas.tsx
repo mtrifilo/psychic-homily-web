@@ -113,7 +113,11 @@ interface MapLink {
 
 // The library's hover tip on every node is its name. The library writes this
 // string into the page as HTML, so the name is escaped here.
-const nodeLabel = (node: MapNode) => escapeHtml(node.name)
+const escapedNameTip = (node: MapNode) => escapeHtml(node.name)
+
+// Links carry no tip. Set explicitly because the library's default reads a
+// link's `name` field and writes it into the page unescaped.
+const noLinkTip = () => ''
 
 /**
  * Artist dot radius, a little under ForceGraphView's NODE_RADIUS of 8: a
@@ -326,7 +330,7 @@ export function SceneMapCanvas({
 
   // ONE anchor lights the map, and `selectionHolds` picks it: an open hub
   // panel whose hub is on the map HOLDS the focus, and hover then only shows
-  // the library's name tooltip (`nodeLabel`, the escaped `name`).
+  // the library's name tooltip (`escapedNameTip`).
   // This departs from the shared rule, where hover previews over a selection,
   // because this map's nodes cover nearly the whole canvas: a preview would
   // replace the selection the moment the pointer moved.
@@ -831,13 +835,14 @@ export function SceneMapCanvas({
         nodePointerAreaPaint={nodePointerAreaPaint}
         onNodeClick={handleNodeClick}
         onNodeHover={handleNodeHover}
-        nodeLabel={nodeLabel}
+        nodeLabel={escapedNameTip}
         onBackgroundClick={onBackgroundClick}
         linkSource="source"
         linkTarget="target"
         linkColor={linkColor}
         linkVisibility={linkVisibility}
         linkWidth={1.5}
+        linkLabel={noLinkTip}
         // THE ONE THING THAT MAKES A RUN ANIMATE. With auto-pause on (the
         // default) the canvas repaints only when something React-visible
         // changes or the visitor pans — and the replay's clock is deliberately

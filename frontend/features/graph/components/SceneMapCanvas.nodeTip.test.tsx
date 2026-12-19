@@ -6,8 +6,8 @@ import type { SceneMap, SceneMapNode } from '../sceneMap'
 
 // The graph library writes a node's hover tip into the page as HTML. jsdom
 // cannot run the library, so it is replaced by a stub that records the props it
-// is handed, and the tests resolve the tip exactly as the library does, on the
-// node objects the canvas hands it.
+// is handed, and the tests resolve the tip as the library does (see
+// `test-helpers`) on the node objects the canvas hands it.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let forceGraphProps: any = null
 
@@ -18,6 +18,8 @@ vi.mock('next/dynamic', () => ({
       return <div data-testid="force-graph" />
     },
 }))
+
+import { libraryNodeTip, parsedAsHtml } from '@/components/graph/test-helpers'
 
 import { SceneMapCanvas } from './SceneMapCanvas'
 
@@ -59,22 +61,7 @@ const MAP: SceneMap = {
   epoch: new Date('2020-01-01T00:00:00Z'),
 }
 
-// The string the library hands its tooltip for a node: the `nodeLabel`
-// accessor (a function is called, a string names a field, the default is
-// `name`) applied to the node object the canvas passed in `graphData`.
-function libraryTip(id: number): string {
-  const label = forceGraphProps.nodeLabel ?? 'name'
-  const n = forceGraphProps.graphData.nodes.find((d: { id: number }) => d.id === id)
-  return String(typeof label === 'function' ? label(n) : n[label])
-}
-
-// What the tooltip shows once that string is written as HTML. A template
-// parses inertly: nothing in it loads or runs.
-function shown(html: string) {
-  const template = document.createElement('template')
-  template.innerHTML = html
-  return { text: template.content.textContent, elements: template.content.children.length }
-}
+const libraryTip = (id: number) => libraryNodeTip(forceGraphProps, id)
 
 describe('SceneMapCanvas node hover tip', () => {
   beforeEach(() => {
@@ -96,17 +83,26 @@ describe('SceneMapCanvas node hover tip', () => {
     for (const id of [1, MARKUP_LABEL]) {
       const tip = libraryTip(id)
       expect(tip, `node ${id}`).not.toMatch(/[<>]/)
-      expect(shown(tip), `node ${id}`).toEqual({ text: MARKUP, elements: 0 })
+      expect(parsedAsHtml(tip), `node ${id}`).toEqual({ text: MARKUP, elements: 0 })
     }
   })
 
   it('shows a name with an ampersand unchanged', () => {
     const tip = libraryTip(2)
     expect(tip).toBe('Belle &amp; Sebastian')
-    expect(shown(tip).text).toBe(AMPERSAND)
+    expect(parsedAsHtml(tip).text).toBe(AMPERSAND)
   })
 
   it('shows a name stored with a literal entity as typed', () => {
-    expect(shown(libraryTip(3)).text).toBe(ENTITY)
+    expect(parsedAsHtml(libraryTip(3)).text).toBe(ENTITY)
+  })
+
+  // The library's default link tip reads a link's `name` field, so a link that
+  // ever carried one must still produce no tip.
+  it('gives the library no link tip, even for a link carrying a name', () => {
+    const link = { ...forceGraphProps.graphData.links[0], name: MARKUP }
+    const label = forceGraphProps.linkLabel ?? 'name'
+    const tip = typeof label === 'function' ? label(link) : link[label]
+    expect(tip || '').toBe('')
   })
 })

@@ -6,7 +6,9 @@
  * `nodeLabel` and `linkLabel`) write any string they are given into the page
  * as HTML, and the names they show are contributor-editable. Every string
  * handed to those props passes through here, once: escaping an already
- * escaped string would show its entities as literal text.
+ * escaped string would show its entities as literal text. A canvas sets both
+ * props, because when either is unset the library reads the object's `name`
+ * field and writes it unescaped.
  */
 export function escapeHtml(s: string): string {
   return s

@@ -1,15 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { escapeHtml } from './escapeHtml'
-
-// What a browser shows once a string is written into the page as HTML, the way
-// the graph library's hover tip writes it. A template parses inertly: nothing
-// in it loads or runs.
-function parsedAsHtml(html: string) {
-  const template = document.createElement('template')
-  template.innerHTML = html
-  return { text: template.content.textContent, elements: template.content.children.length }
-}
+import { parsedAsHtml } from './test-helpers'
 
 describe('escapeHtml', () => {
   it('turns each of the five metacharacters into its entity', () => {
