@@ -268,7 +268,11 @@ describe('GET /api/bandcamp/album-id', () => {
         await freshGET(getRequest(URL_CHALLENGED))
         vi.setSystemTime(new Date('2026-12-19T15:30:00Z'))
         await freshGET(getRequest(URL_CHALLENGED))
+        expect(captureMessage).toHaveBeenCalledTimes(2)
 
+        // That report restarts the hour from the stepped-back time.
+        vi.setSystemTime(new Date('2026-12-19T16:00:00Z'))
+        await freshGET(getRequest(URL_CHALLENGED))
         expect(captureMessage).toHaveBeenCalledTimes(2)
       })
 

@@ -437,6 +437,7 @@ describe('resolveBandcampEmbed', () => {
         '<html><head><title>\n  Client Challenge \n</title></head></html>',
       ],
       ['a title tag with attributes', '<title lang="en">Client Challenge</title>'],
+      ['an upper-case title tag', '<TITLE>Client Challenge</TITLE>'],
     ])('is recognised by %s when the page has no embed id', async (_label, html) => {
       const spy = mockFetchSequence({ ok: true, html })
       const result = await resolveBandcampEmbed('https://x.bandcamp.com/track/leyenda')
@@ -457,10 +458,21 @@ describe('resolveBandcampEmbed', () => {
       ['a title that only contains the words', '<title>Client Challenge passed</title>'],
       ['a title in another case', '<title>client challenge</title>'],
       ['the words outside the title', '<title>x</title><h1>Client Challenge</h1>'],
+      ['the words only in a second title', '<title>x</title><title>Client Challenge</title>'],
     ])('is not recognised on a page with no embed id and %s', async (_label, html) => {
       mockFetchSequence({ ok: true, html })
       const result = await resolveBandcampEmbed('https://x.bandcamp.com/track/leyenda')
       expect(result).toMatchObject({ ok: false, status: 200, challenged: false })
+    })
+
+    it('is recognised when the album/track sibling of a 404 serves it', async () => {
+      const spy = mockFetchSequence(
+        { ok: false, status: 404 },
+        { ok: true, html: '<title>Client Challenge</title>' }
+      )
+      const result = await resolveBandcampEmbed('https://x.bandcamp.com/album/leyenda')
+      expect(result).toMatchObject({ ok: false, status: 200, deadLink: false, challenged: true })
+      expect(spy).toHaveBeenCalledTimes(2)
     })
 
     it('never classes a page carrying an embed id as challenged', async () => {
