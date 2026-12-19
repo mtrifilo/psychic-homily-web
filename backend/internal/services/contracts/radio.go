@@ -954,6 +954,9 @@ type RadioServiceInterface interface {
 	UpdateShow(showID uint, req *UpdateRadioShowRequest) (*RadioShowDetailResponse, error)
 	DeleteShow(showID uint) error
 
+	// Search
+	SearchRadio(query string, limit int) (*RadioSearchResponse, error)
+
 	// Episodes
 	GetEpisodes(showID uint, limit, offset int) ([]*RadioEpisodeResponse, int64, error)
 	GetEpisodeByShowAndDate(showID uint, airDate string) (*RadioEpisodeDetailResponse, error)
