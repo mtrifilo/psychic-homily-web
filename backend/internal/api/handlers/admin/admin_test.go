@@ -961,9 +961,10 @@ type importDiscordPosts struct {
 }
 
 // importAnnouncingHandler returns a handler whose imports succeed with a show
-// on a new unverified venue and which records every Discord post, so a token
-// import can be shown to post nothing at all. AdminShowHandler holds no
-// saved-show service, so an import cannot add a show to anyone's list.
+// on a new unverified venue and which records every Discord post. The import
+// handlers send no new-venue notice today; the venue fixture makes the
+// API-token cases fail if one is added without the token gate. AdminShowHandler
+// holds no saved-show service, so an import cannot add a show to anyone's list.
 func importAnnouncingHandler(posts *importDiscordPosts) *AdminShowHandler {
 	return adminShowHandler(func(ah *AdminShowHandler) {
 		ah.showImportService = &testhelpers.MockShowImportService{

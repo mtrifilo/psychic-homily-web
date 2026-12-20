@@ -120,8 +120,12 @@ func TestCreateShowHandler_SessionAnnouncesAndAutoSaves(t *testing.T) {
 func TestCreateShowHandler_SessionAutoSaveFailureStillSucceeds(t *testing.T) {
 	var effects createShowSideEffects
 	h := newCreateShowSideEffectsHandler(&effects)
+	saveAttempts := 0
 	h.savedShowService = &testhelpers.MockSavedShowService{
-		SaveShowFn: func(uint, uint) error { return errors.New("db down") },
+		SaveShowFn: func(uint, uint) error {
+			saveAttempts++
+			return errors.New("db down")
+		},
 	}
 	ctx := testhelpers.CtxWithSession(&authm.User{ID: 9, EmailVerified: true}, time.Now())
 
@@ -131,6 +135,9 @@ func TestCreateShowHandler_SessionAutoSaveFailureStillSucceeds(t *testing.T) {
 	}
 	if resp.Body.ID != 77 {
 		t.Errorf("expected the created show in the response, got ID=%d", resp.Body.ID)
+	}
+	if saveAttempts != 1 {
+		t.Errorf("expected one SaveShow attempt, got %d", saveAttempts)
 	}
 }
 
