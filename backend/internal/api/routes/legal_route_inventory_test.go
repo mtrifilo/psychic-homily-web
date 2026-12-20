@@ -18,7 +18,8 @@ import (
 // is TestLegalVersionsIsPublicThroughRouter.
 var legalRouteDispositions = map[string]string{
 	"GET " + systemh.LegalVersionsRoute: "rc.API, no session required, identical for every caller; " +
-		"metered only by the global public-read limiter when ENABLE_PUBLIC_READ_RATE_LIMITS is on",
+		"metered only by the global public-read limiter when ENABLE_PUBLIC_READ_RATE_LIMITS is on, " +
+		"on its sign-in read bucket when anonymous (signInReadRoutes)",
 }
 
 func TestEveryLegalRouteHasADisposition(t *testing.T) {

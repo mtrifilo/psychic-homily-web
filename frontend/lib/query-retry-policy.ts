@@ -17,9 +17,9 @@
  * rest, one rate-limited response turned a page block into a permanent failure
  * ("Failed to load discography") that only a manual reload could clear, even
  * though the budget refilled seconds later. An anonymous entity page fans out
- * into roughly fifteen parallel reads against a shared 100/min per-IP budget,
- * so clipping that budget mid-page is an ordinary event, not an exceptional
- * one.
+ * into roughly fifteen parallel reads against a per-IP budget that everyone
+ * signed out behind one address shares, so clipping that budget mid-page is an
+ * ordinary event, not an exceptional one.
  *
  * This module is deliberately PURE: no timers, no Sentry, no module state. It
  * hands React Query two functions and lets React Query own the waiting, so
