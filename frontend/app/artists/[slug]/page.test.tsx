@@ -11,6 +11,7 @@ import {
 } from '@tanstack/react-query'
 import { okResponse, errorResponse, jsonBodyResponse } from '@/lib/seo/test-helpers'
 import { findElements } from '@/test/elementTree'
+import { fetchFailed } from '@/test/fetchFailed'
 import {
   ANONYMOUS_VIEWER,
   SAVE_CONTROL_VIEWERS,
@@ -266,6 +267,45 @@ describe('artists/[slug] generateMetadata', () => {
     expect(meta.openGraph?.description).toBe(meta.description)
     expect(meta.openGraph?.url).toBe('/artists/headliner-band')
     expect((meta.openGraph as { type?: string })?.type).toBe('website')
+  })
+
+  describe('when the artist read dies on a stale keep-alive connection', () => {
+    const connectionReset = () => fetchFailed('ECONNRESET')
+    const artistReads = () =>
+      fetchMock.mock.calls.filter(call => !String(call[0]).includes('/shows?'))
+
+    it("sends the read again and titles the page with the artist's name", async () => {
+      let reset = false
+      stubMetadataReads({
+        artist: () => {
+          if (!reset) {
+            reset = true
+            throw connectionReset()
+          }
+          return okResponse(buildArtist({ id: ARTIST_ID, stats: STATS }))
+        },
+      })
+
+      expect((await metadataFor()).title).toBe('Headliner Band · Phoenix, AZ')
+      expect(artistReads()).toHaveLength(2)
+      expect(Sentry.captureException).not.toHaveBeenCalled()
+    })
+
+    it('falls back to the "Artist" title and reports once when the second read fails too', async () => {
+      stubMetadataReads({
+        artist: () => {
+          throw connectionReset()
+        },
+      })
+
+      expect((await metadataFor()).title).toBe('Artist')
+      expect(artistReads()).toHaveLength(2)
+      expect(Sentry.captureException).toHaveBeenCalledTimes(1)
+      expect(Sentry.captureException).toHaveBeenCalledWith(
+        expect.any(TypeError),
+        expect.objectContaining({ tags: { service: 'artist-page' } }),
+      )
+    })
   })
 
   it('falls back to the "Artist" title when the artist is missing', async () => {
@@ -1069,6 +1109,28 @@ describe('artists/[slug] server read', () => {
         },
       })
     )
+  })
+
+  it('renders the artist, not the not-found page, when the artist read died on a stale connection once', async () => {
+    let reset = false
+    fetchMock.mockImplementation(async (url: string) => {
+      if (!String(url).endsWith('/artists/headliner-band')) return errorResponse(404)
+      if (!reset) {
+        reset = true
+        throw fetchFailed('ECONNRESET')
+      }
+      return okResponse(buildArtist({ id: ARTIST_ID }))
+    })
+
+    await expect(
+      ArtistPage({ params: Promise.resolve({ slug: 'headliner-band' }) })
+    ).resolves.toBeTruthy()
+
+    const artistReads = fetchMock.mock.calls.filter(call =>
+      String(call[0]).endsWith('/artists/headliner-band')
+    )
+    expect(artistReads).toHaveLength(2)
+    expect(Sentry.captureException).not.toHaveBeenCalled()
   })
 
   it('reports a 5xx', async () => {

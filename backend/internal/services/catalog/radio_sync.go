@@ -1223,10 +1223,9 @@ const radioShowFetchOutageCategory = "show_fetch_outage"
 // station outage would trip every sibling's streak before the station counts as
 // unhealthy, producing exactly the per-show storm this guard exists to prevent.
 //
-// retired shows are excluded: retiring IS the documented remediation for a
-// permanently-gone external_id (PSY-1152), so it must quiesce this alert (the
-// fetch loop still selects on the legacy is_active flag and would otherwise keep
-// failing/escalating a retired show forever). Escalations group per
+// Retired shows are excluded (excludeRetiredShows): retiring is the remediation for a
+// permanently gone external_id, and a retired show is never fetched, so its streak is
+// frozen and must not keep escalating. Escalations group per
 // (show, radioShowFetchOutageCategory). Returns the number escalated.
 func (s *RadioService) EscalateShowFetchFailureStreaks(streakThreshold int, healthyWindow time.Duration, now time.Time) (int, error) {
 	if s.db == nil {
@@ -1237,7 +1236,7 @@ func (s *RadioService) EscalateShowFetchFailureStreaks(streakThreshold int, heal
 	err := s.db.
 		Joins("JOIN radio_stations ON radio_stations.id = radio_shows.station_id").
 		Where("radio_shows.is_active = TRUE AND radio_shows.external_id IS NOT NULL AND radio_shows.external_id != ''").
-		Where("radio_shows.lifecycle_state != ?", catalogm.RadioLifecycleRetired).
+		Scopes(excludeRetiredShows).
 		Where("radio_shows.consecutive_fetch_failures >= ?", streakThreshold).
 		Where("radio_stations.is_active = TRUE AND radio_stations.playlist_source IS NOT NULL AND radio_stations.playlist_source != '' AND radio_stations.playlist_source != ?", catalogm.PlaylistSourceManual).
 		// Healthy-station guard: NULL station watermark (never fetched) is excluded by

@@ -44,6 +44,15 @@
 @custom-variant nav-side (&:where([data-nav-mode="side"] *));
 @custom-variant nav-top (&:where(:root:not([data-nav-mode="side"]) *));
 
+/* A cmdk group that has a visible group before it: where the search palette
+ * draws its rule between groups (CommandPalette's groupRuleClassName). cmdk
+ * hides a group whose rows a search filters out by setting `hidden` on the
+ * group, and the variant reads that attribute, so nothing in React has to
+ * mirror cmdk's filtering. `~`, not `+`: a hidden group can sit between two
+ * visible ones. `:is()`, not `:where()`: the added specificity is what lets a
+ * utility under this variant outrank the group's own base utilities. */
+@custom-variant after-visible-group (&:is([cmdk-group]:not([hidden]) ~ *));
+
 /* PSY-646 design system tokens — sourced from Figma file isfHz0oyFK1ALX19IRGg51
  * Light mode = "newsprint" (warm paper background, ink text, burnt-orange primary)
  * Dark mode = "vinyl record shop" (warm darks, faded-poster accents)

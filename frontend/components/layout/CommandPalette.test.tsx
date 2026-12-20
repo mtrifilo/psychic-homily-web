@@ -14,6 +14,20 @@ beforeAll(() => {
 // Mock next/navigation
 const mockPush = vi.fn()
 let mockPathname = '/'
+// cmdk itself, with its own filter wrapped to remember the score it gave each
+// row value it was last asked about. Nothing about cmdk's behaviour changes.
+const cmdkOwnScores = vi.hoisted(() => new Map<string, number>())
+
+vi.mock('cmdk', async importOriginal => {
+  const cmdk = await importOriginal<typeof import('cmdk')>()
+  const defaultFilter: typeof cmdk.defaultFilter = (value, search, keywords) => {
+    const score = cmdk.defaultFilter(value, search, keywords)
+    cmdkOwnScores.set(value, score)
+    return score
+  }
+  return { ...cmdk, defaultFilter }
+})
+
 vi.mock('next/navigation', () => ({
   useRouter: () => ({
     push: mockPush,
@@ -64,6 +78,8 @@ const emptyEntityData: MockedEntitySearchData = {
 }
 let mockEntitySearchResult: {
   data: MockedEntitySearchData
+  /** Radio rows (stations, then shows). Left out, the palette gets none. */
+  radio?: unknown[]
   isSearching: boolean
   totalResults: number
   isFetching: boolean
@@ -80,7 +96,7 @@ let mockEntitySearchResult: {
   searchError: false,
 }
 vi.mock('@/lib/hooks/common/useEntitySearch', () => ({
-  useEntitySearch: () => mockEntitySearchResult,
+  useEntitySearch: () => ({ radio: [], ...mockEntitySearchResult }),
   // PSY-725: consumers import the canonical banner copy from the same
   // module. Re-export the literal here so the mock fully replaces the real
   // module without forcing tests to assert against a stub value.
@@ -1132,5 +1148,315 @@ describe('CommandPalette — admin routes derived from nav SSOT (PSY-934)', () =
       expect(route.label.startsWith('Admin: ')).toBe(true)
       expect(route.keywords).toContain('admin')
     }
+  })
+})
+
+// Every group takes its heading colour and its rule from one shared class
+// list. A group rendered without it would keep gray headings and get no rule
+// above it, and nothing else here would notice.
+describe('CommandPalette: every group shares the group styling', () => {
+  const PLACEHOLDER = 'Search entities or go to page...'
+
+  const openPalette = () =>
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true })
+      )
+    })
+
+  const groups = () => Array.from(document.querySelectorAll('[cmdk-group]'))
+
+  const headings = () =>
+    groups().map(group => group.querySelector('[cmdk-group-heading]')?.textContent)
+
+  const expectOneSharedStyling = () => {
+    const classLists = new Set(groups().map(group => group.className))
+    expect(classLists.size).toBe(1)
+    const [classList] = classLists
+    expect(classList).toContain('[&_[cmdk-group-heading]]:text-foreground')
+    expect(classList).toContain('after-visible-group:border-separator')
+  }
+
+  // An admin on an artist page sees every group the palette can render.
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.clear()
+    mockAuthContext.user = { id: '1', email: 'admin@example.com', is_admin: true }
+    mockAuthContext.isAuthenticated = true
+    mockPathname = '/artists/sunn-o'
+    mockEntitySearchResult = {
+      data: emptyEntityData,
+      isSearching: false,
+      totalResults: 0,
+      isFetching: false,
+      searchError: false,
+    }
+  })
+
+  it('styles Recent, Explore, Pages and Admin alike before a search', () => {
+    localStorage.setItem('command-palette-recent-v2', JSON.stringify([{ label: 'Shows' }]))
+    renderWithProviders(<CommandPalette />)
+
+    openPalette()
+
+    expect(headings()).toEqual(['Recent', 'Explore', 'Pages', 'Admin'])
+    expectOneSharedStyling()
+  })
+
+  it('styles every entity group like the rest during a search', async () => {
+    const user = userEvent.setup()
+    const result = (entityType: string, name: string) => ({
+      id: 7,
+      slug: 'sunn',
+      name,
+      subtitle: null,
+      entityType,
+      href: `/${entityType}s/sunn`,
+    })
+    mockEntitySearchResult = {
+      data: {
+        artists: [result('artist', 'Sunn artist')],
+        venues: [result('venue', 'Sunn venue')],
+        shows: [],
+        releases: [result('release', 'Sunn release')],
+        labels: [result('label', 'Sunn label')],
+        festivals: [result('festival', 'Sunn festival')],
+        tags: [result('tag', 'Sunn tag')],
+      },
+      isSearching: false,
+      totalResults: 6,
+      isFetching: false,
+      searchError: false,
+    }
+    renderWithProviders(<CommandPalette />)
+
+    openPalette()
+    await user.type(screen.getByPlaceholderText(PLACEHOLDER), 'sunn')
+
+    expect(headings()).toEqual(
+      expect.arrayContaining(['Artists', 'Venues', 'Releases', 'Labels', 'Festivals', 'Tags'])
+    )
+    expectOneSharedStyling()
+  })
+})
+
+describe('CommandPalette: radio results', () => {
+  const PLACEHOLDER = 'Search entities or go to page...'
+
+  const openPalette = () =>
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true })
+      )
+    })
+
+  const station = (id: number, name: string, href: string) => ({
+    kind: 'station',
+    id,
+    name,
+    hostName: null,
+    subtitle: 'Station · Jersey City, NJ',
+    href,
+  })
+
+  const show = (
+    id: number,
+    name: string,
+    extra: { hostName?: string; subtitle?: string } = {}
+  ) => ({
+    kind: 'show',
+    id,
+    name,
+    hostName: null,
+    subtitle: 'WFMU',
+    href: `/radio/wfmu/show-${id}`,
+    ...extra,
+  })
+
+  const seedSearch = (radio: unknown[], data = emptyEntityData) => {
+    mockEntitySearchResult = {
+      data,
+      radio,
+      isSearching: false,
+      totalResults: radio.length,
+      isFetching: false,
+      searchError: false,
+    }
+  }
+
+  const search = async (text: string) => {
+    const user = userEvent.setup()
+    renderWithProviders(<CommandPalette />)
+    openPalette()
+    await user.type(screen.getByPlaceholderText(PLACEHOLDER), text)
+    return user
+  }
+
+  const headings = () =>
+    Array.from(document.querySelectorAll('[cmdk-group-heading]')).map(
+      heading => heading.textContent
+    )
+
+  /** The Radio group's rows, top to bottom. */
+  const radioRows = () => {
+    const radioHeading = Array.from(
+      document.querySelectorAll('[cmdk-group-heading]')
+    ).find(heading => heading.textContent === 'Radio')
+    const group = radioHeading?.closest('[cmdk-group]') as HTMLElement
+    return within(group).getAllByRole('option')
+  }
+
+  const rowName = (row: HTMLElement) =>
+    row.querySelector('span')?.firstChild?.textContent
+
+  /** The names of the Radio group's rows, top to bottom. */
+  const radioRowNames = () => radioRows().map(rowName)
+
+  /**
+   * The score cmdk's own filter gave a rendered radio row for what was last
+   * typed. It is the score of what the palette really handed cmdk for that
+   * row (its value and keywords), not of a string rebuilt here.
+   */
+  const cmdkOwnScore = (name: string) => {
+    const row = radioRows().find(candidate => rowName(candidate) === name)
+    const score = cmdkOwnScores.get(row?.getAttribute('data-value') ?? '')
+    if (score === undefined) {
+      throw new Error(`cmdk was not asked to score a radio row named "${name}"`)
+    }
+    return score
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    cmdkOwnScores.clear()
+    localStorage.clear()
+    mockAuthContext.user = null
+    mockAuthContext.isAuthenticated = false
+    mockPathname = '/'
+  })
+
+  it('puts the Radio group third, under Venues', async () => {
+    const result = (entityType: string) => ({
+      id: 7,
+      slug: 'sunn',
+      name: `Sunn ${entityType}`,
+      subtitle: null,
+      entityType,
+      href: `/${entityType}s/sunn`,
+    })
+    seedSearch([show(1, 'Sunn radio')], {
+      artists: [result('artist')],
+      venues: [result('venue')],
+      shows: [],
+      releases: [result('release')],
+      labels: [result('label')],
+      festivals: [result('festival')],
+      tags: [result('tag')],
+    })
+
+    await search('sunn')
+
+    expect(headings().slice(0, 7)).toEqual([
+      'Artists',
+      'Venues',
+      'Radio',
+      'Releases',
+      'Labels',
+      'Festivals',
+      'Tags',
+    ])
+  })
+
+  // The two order tests below only guard anything while cmdk, left to itself,
+  // would put the second row above the first. This states that premise on the
+  // scores cmdk gave the rendered rows, so a cmdk release that scores
+  // differently, or a change to what the palette hands cmdk for a row, fails
+  // here and not silently.
+  const expectCmdkAloneToReverse = (first: string, second: string) =>
+    expect(cmdkOwnScore(second)).toBeGreaterThan(cmdkOwnScore(first))
+
+  it('keeps stations above shows', async () => {
+    seedSearch([station(8, 'Ken Radio', '/radio/ken-radio'), show(2, 'Ken')])
+
+    await search('ken')
+
+    expectCmdkAloneToReverse('Ken Radio', 'Ken')
+    expect(radioRowNames()).toEqual(['Ken Radio', 'Ken'])
+  })
+
+  it('keeps shows in the order the search ranked them', async () => {
+    seedSearch([show(1, 'Kentucky Fried'), show(2, 'Ken')])
+
+    await search('ken')
+
+    expectCmdkAloneToReverse('Kentucky Fried', 'Ken')
+    expect(radioRowNames()).toEqual(['Kentucky Fried', 'Ken'])
+  })
+
+  it('keeps a show found by its host alone, with the host and the station', async () => {
+    seedSearch([
+      show(1, 'Wake', { hostName: 'Clay Pigeon' }),
+      show(2, 'The Dusty Show', { hostName: 'Clay Pigeon', subtitle: 'Inactive · WFMU' }),
+    ])
+
+    await search('clay')
+
+    const wake = screen.getByRole('option', { name: /^Wake/ })
+    expect(within(wake).getByText('w/ Clay Pigeon')).toBeInTheDocument()
+    expect(within(wake).getByText('WFMU')).toBeInTheDocument()
+    const dusty = screen.getByRole('option', { name: /^The Dusty Show/ })
+    expect(within(dusty).getByText('Inactive · WFMU')).toBeInTheDocument()
+  })
+
+  // The host is the last thing a row can match, so nothing follows it for a
+  // typed space to match.
+  it('keeps a show found by its host when a space is typed after the name', async () => {
+    seedSearch([show(1, 'Wake', { hostName: 'Clay Pigeon' })])
+
+    await search('clay pigeon ')
+
+    expect(screen.getByRole('option', { name: /^Wake/ })).toBeInTheDocument()
+  })
+
+  it('shows no host credit for a show without one', async () => {
+    seedSearch([show(1, 'Sydney')])
+
+    await search('sydney')
+
+    const row = screen.getByRole('option', { name: /^Sydney/ })
+    expect(row).not.toHaveTextContent('w/')
+  })
+
+  // The rows on screen belong to the last finished search until the next one
+  // answers, so one that no longer matches what is typed has to go.
+  it('drops a radio row that no longer matches what is typed', async () => {
+    seedSearch([show(1, 'Wake', { hostName: 'Clay Pigeon' })])
+
+    await search('zzz')
+
+    expect(screen.queryByRole('option', { name: /^Wake/ })).not.toBeInTheDocument()
+  })
+
+  it("opens a station's page", async () => {
+    seedSearch([station(8, 'WFMU', '/radio/wfmu')])
+
+    const user = await search('wfmu')
+    await user.click(screen.getByRole('option', { name: /^WFMU/ }))
+
+    expect(mockPush).toHaveBeenCalledWith('/radio/wfmu')
+  })
+
+  it("opens a show's page and offers it again under Recent", async () => {
+    seedSearch([show(21, 'Wake', { hostName: 'Clay Pigeon' })])
+
+    const user = await search('wake')
+    await user.click(screen.getByRole('option', { name: /^Wake/ }))
+    expect(mockPush).toHaveBeenLastCalledWith('/radio/wfmu/show-21')
+
+    mockPush.mockClear()
+    openPalette()
+    await user.click(screen.getByRole('option', { name: 'Wake' }))
+
+    expect(mockPush).toHaveBeenLastCalledWith('/radio/wfmu/show-21')
   })
 })

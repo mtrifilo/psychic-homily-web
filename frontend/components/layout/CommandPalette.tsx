@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { useRouter, usePathname } from 'next/navigation'
-import { Command as CommandPrimitive } from 'cmdk'
+import { Command as CommandPrimitive, defaultFilter } from 'cmdk'
 import {
   CommandDialog,
   CommandEmpty,
@@ -28,7 +28,10 @@ import {
   useEntitySearch,
   ENTITY_SEARCH_UNAVAILABLE_MESSAGE,
 } from '@/lib/hooks/common/useEntitySearch'
-import type { EntitySearchResult } from '@/lib/hooks/common/useEntitySearch'
+import type {
+  EntitySearchResult,
+  RadioSearchResult,
+} from '@/lib/hooks/common/useEntitySearch'
 import { GRAPH_HASH } from '@/lib/hooks/common/useUrlHash'
 import { TagOfficialIndicator } from '@/features/tags/components/TagOfficialIndicator'
 import { InlineErrorBanner } from '@/components/shared/InlineErrorBanner'
@@ -308,24 +311,69 @@ function recentsAsShown(recents: RecentSearch[]): RecentSearch[] {
   return [...shown.values()]
 }
 
-/** Map entity type to display label for grouping */
-const entityTypeLabels: Record<EntitySearchResult['entityType'], string> = {
-  artist: 'Artists',
-  venue: 'Venues',
-  show: 'Shows',
-  release: 'Releases',
-  label: 'Labels',
-  festival: 'Festivals',
-  tag: 'Tags',
+/**
+ * The groups a search can show, in display order (Figma 2478:1256), each with
+ * its heading. Shows have no group: the palette offers them only through the
+ * Shows page.
+ */
+const SEARCH_GROUPS = [
+  { type: 'artist', heading: 'Artists' },
+  { type: 'venue', heading: 'Venues' },
+  { type: 'radio', heading: 'Radio' },
+  { type: 'release', heading: 'Releases' },
+  { type: 'label', heading: 'Labels' },
+  { type: 'festival', heading: 'Festivals' },
+  { type: 'tag', heading: 'Tags' },
+] as const
+
+type EntityGroupType = Exclude<(typeof SEARCH_GROUPS)[number]['type'], 'radio'>
+
+type SearchGroup =
+  | { type: 'radio'; heading: string; rows: RadioSearchResult[] }
+  | { type: EntityGroupType; heading: string; rows: EntitySearchResult[] }
+
+// What marks a row as a radio row to `scoreRow`: no other row's value starts
+// with it.
+const RADIO_ROW_VALUE_PREFIX = 'radio-'
+
+const radioRowValue = (row: RadioSearchResult) =>
+  `${RADIO_ROW_VALUE_PREFIX}${row.kind}-${row.id}-${row.name}`
+
+/**
+ * cmdk scores every row against what is typed, hides the rows that score 0 and
+ * sorts each group's rows by score.
+ *
+ * The spaces around what is typed are left out, as they are from the search
+ * request: cmdk matches a space only against a space, so one typed after the
+ * last word a row can match would hide a row the search returned.
+ *
+ * Radio rows arrive ranked by the search endpoint, so every radio row that
+ * still matches scores the same, and the group keeps the order it was given.
+ */
+const scoreRow: typeof defaultFilter = (value, search, keywords) => {
+  const score = defaultFilter(value, search.trim(), keywords)
+  return score > 0 && value.startsWith(RADIO_ROW_VALUE_PREFIX) ? 1 : score
 }
 
-// Editorial group headings (Figma 539:5): sentence-case 12px bold
-// labels that mirror ContributeMenu's group labels. Applied per-group so
-// tailwind-merge resolves it against CommandGroup's default heading styles on
-// the same element (deterministic; padding + muted color come from those
-// defaults). The shared CommandGroup primitive stays untouched for CityFilters.
-const groupClassName =
-  '[&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-bold'
+// Group headings (Figma 2487:1257): sentence-case 12px bold labels in the
+// foreground colour, so they do not share a colour with the row details.
+// Applied per-group so tailwind-merge resolves it against CommandGroup's
+// default heading styles on the same element (deterministic; padding comes
+// from those defaults). The shared CommandGroup primitive stays untouched for
+// CityFilters.
+const groupHeadingClassName =
+  '[&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-bold [&_[cmdk-group-heading]]:text-foreground'
+
+// A rule above every group that has a visible group before it (the
+// `after-visible-group` variant, app/globals.css). 8px of space on each side
+// of the rule: above it, the previous group's bottom padding (CommandGroup's
+// `p-1`) plus `mt-1`; below it, `pt-2` in place of `p-1`'s top padding. The
+// rule carries the grouping, so it is `separator` (3:1 against the panel in
+// both themes), not the fainter `border`.
+const groupRuleClassName =
+  'after-visible-group:mt-1 after-visible-group:border-t after-visible-group:border-separator after-visible-group:pt-2'
+
+const groupClassName = `${groupHeadingClassName} ${groupRuleClassName}`
 
 export function CommandPalette() {
   const router = useRouter()
@@ -350,9 +398,15 @@ export function CommandPalette() {
   // visible groups below instead of using the hook's total directly.
   // `searchError` is true only when every backing endpoint failed in the
   // latest fetch — distinct from "no results" so we can swap copy.
-  const { data: entityResults, isSearching, searchError } = useEntitySearch({
+  const {
+    data: entityResults,
+    radio: radioResults,
+    isSearching,
+    searchError,
+  } = useEntitySearch({
     query: search,
     enabled: open,
+    includeRadio: true,
   })
 
   // Re-seed recent searches and clear the query each time the palette opens.
@@ -517,30 +571,28 @@ export function CommandPalette() {
   const showRecent = !search && recentSearches.length > 0
   const showEntityResults = search.trim().length >= 2
 
-  // Collect entity result groups that have results, in display order.
-  // PSY-372: `show` is intentionally excluded — the palette does not surface
-  // shows beyond the static `/shows` route entry. Show results from the
-  // shared hook are simply ignored here.
-  const entityGroups = useMemo(() => {
-    if (!entityResults) return []
-    const types = ['artist', 'venue', 'release', 'label', 'festival', 'tag'] as const
-    const groups: { type: EntitySearchResult['entityType']; results: EntitySearchResult[] }[] = []
-    for (const type of types) {
-      const key = `${type}s` as keyof typeof entityResults
-      const results = entityResults[key]
-      if (results && results.length > 0) {
-        groups.push({ type, results })
+  // The groups that have rows, in display order.
+  const searchGroups = useMemo(() => {
+    const groups: SearchGroup[] = []
+    for (const { type, heading } of SEARCH_GROUPS) {
+      if (type === 'radio') {
+        if (radioResults.length > 0) {
+          groups.push({ type, heading, rows: radioResults })
+        }
+        continue
       }
+      const rows = entityResults[`${type}s`]
+      if (rows.length > 0) groups.push({ type, heading, rows })
     }
     return groups
-  }, [entityResults])
+  }, [entityResults, radioResults])
 
   // Derived from the visible groups so excluded entity types (shows) don't
   // flip the empty-state copy when they're the only thing that matched.
-  const hasEntityResults = entityGroups.length > 0
+  const hasEntityResults = searchGroups.length > 0
 
   return (
-    <CommandDialog open={open} onOpenChange={setOpen}>
+    <CommandDialog open={open} onOpenChange={setOpen} filter={scoreRow}>
       <div className="flex items-center border-b border-border/50 px-3">
         <Search className="mr-2 h-4 w-4 shrink-0 opacity-50" />
         <CommandPrimitive.Input
@@ -622,37 +674,69 @@ export function CommandPalette() {
           </CommandGroup>
         )}
 
-        {/* Entity search results — shown when user types 2+ characters.
-            PSY-1019: name flush-left, subtitle right-aligned per Figma 539:5
-            (the href is gone — the subtitle is the scent, the row navigates). */}
-        {showEntityResults && entityGroups.map(({ type, results }) => {
-          const groupLabel = entityTypeLabels[type]
-          return (
-            <CommandGroup key={type} className={groupClassName} heading={groupLabel}>
-              {results.map(result => (
-                <CommandItem
-                  key={`entity-${type}-${result.id}`}
-                  value={`entity-${type}-${result.id}-${result.name}`}
-                  onSelect={() => handleEntitySelect(result)}
-                  className="gap-3 rounded-sm px-2 py-2.5 text-[15px]"
-                  keywords={[result.name]}
-                >
-                  <span className="inline-flex min-w-0 items-center gap-1.5">
-                    <span className="truncate">{result.name}</span>
-                    {result.entityType === 'tag' && result.isOfficial && (
-                      <TagOfficialIndicator size="sm" tagName={result.name} />
-                    )}
-                  </span>
-                  {result.subtitle && (
-                    <span className="ml-auto shrink-0 text-[13px] text-muted-foreground">
-                      {result.subtitle}
+        {/* Search results, shown once two characters are typed: the name
+            flush left, what tells the row apart at the right (Figma 539:5).
+            The row opens its page. */}
+        {showEntityResults && searchGroups.map(group => (
+          <CommandGroup
+            key={group.type}
+            className={groupClassName}
+            heading={group.heading}
+          >
+            {group.type === 'radio'
+              ? group.rows.map(row => (
+                  <CommandItem
+                    key={`${row.kind}-${row.id}`}
+                    value={radioRowValue(row)}
+                    onSelect={() => openEntity(row.name, row.href)}
+                    className="gap-3 rounded-sm px-2 py-2.5 text-[15px]"
+                    // The host is a keyword so that cmdk keeps a show found
+                    // by its host's name alone.
+                    keywords={row.hostName ? [row.name, row.hostName] : [row.name]}
+                  >
+                    {/* One run, cut at its end: on a narrow screen the host
+                        goes before the show's name does (Figma 2478:1256).
+                        The space is real text, so the name and the host are
+                        two words to a screen reader as well. */}
+                    <span className="min-w-0 truncate">
+                      {row.name}
+                      {row.hostName && (
+                        <>
+                          {' '}
+                          <span className="ml-1 text-[13px] text-muted-foreground">
+                            w/ {row.hostName}
+                          </span>
+                        </>
+                      )}
                     </span>
-                  )}
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          )
-        })}
+                    <span className="ml-auto shrink-0 text-[13px] text-muted-foreground">
+                      {row.subtitle}
+                    </span>
+                  </CommandItem>
+                ))
+              : group.rows.map(result => (
+                  <CommandItem
+                    key={`entity-${group.type}-${result.id}`}
+                    value={`entity-${group.type}-${result.id}-${result.name}`}
+                    onSelect={() => handleEntitySelect(result)}
+                    className="gap-3 rounded-sm px-2 py-2.5 text-[15px]"
+                    keywords={[result.name]}
+                  >
+                    <span className="inline-flex min-w-0 items-center gap-1.5">
+                      <span className="truncate">{result.name}</span>
+                      {result.entityType === 'tag' && result.isOfficial && (
+                        <TagOfficialIndicator size="sm" tagName={result.name} />
+                      )}
+                    </span>
+                    {result.subtitle && (
+                      <span className="ml-auto shrink-0 text-[13px] text-muted-foreground">
+                        {result.subtitle}
+                      </span>
+                    )}
+                  </CommandItem>
+                ))}
+          </CommandGroup>
+        ))}
 
         {/* PSY-366: context-aware graph entry points. Only rendered when the
             palette opens on an entity page that has a graph view. */}

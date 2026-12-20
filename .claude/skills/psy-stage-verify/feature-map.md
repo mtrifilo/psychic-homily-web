@@ -2,7 +2,7 @@
 
 Generated from `frontend/stage-verify/features/*.json` by `cd frontend && bun stage-verify/cli.ts map`. Do not edit this page: change the entries and run `map` again (a unit test fails while the two differ). The manual is `SKILL.md` in this folder.
 
-14 features in 8 areas. Run one with `bun stage-verify/cli.ts entry <name> --target stage --out <dir>`; `affected` lists the entries a set of changed paths calls for.
+15 features in 9 areas. Run one with `bun stage-verify/cli.ts entry <name> --target stage --out <dir>`; `affected` lists the entries a set of changed paths calls for.
 
 Each step is written the way the driver reports it. `{seed.<key>}` is a value from the seed scenario's result line, filled in when the entry runs.
 
@@ -86,10 +86,12 @@ Notes: Stage runs with NEXT_PUBLIC_DISCUSSIONS_ENABLED and NEXT_PUBLIC_FIELD_NOT
 - `click role=button name="Pause animation"`
 - `expect visible role=button name="Play animation"`
 - `screenshot paused`
+- `wait 2500ms`
 - `goto /`
 - `expect visible role=button name="Play animation"`
 - `click role=button name="Play animation"`
 - `expect visible role=button name="Pause animation"`
+- `wait 2500ms`
 - `goto /`
 - `expect visible role=button name="Pause animation"`
 
@@ -111,7 +113,7 @@ Notes: Stage runs with NEXT_PUBLIC_DISCUSSIONS_ENABLED and NEXT_PUBLIC_FIELD_NOT
 
 **Covers** `frontend/features/home/components/HomeNameplate.tsx`, `frontend/features/home/components/HomeNameplateRig.tsx`, `frontend/features/home/components/NameplatePauseButton.tsx`, `frontend/features/home/hooks/useNameplatePreferences.ts`, `frontend/features/home/nameplatePreferences.ts`, `frontend/features/home/components/scrying-grid/**`
 
-Notes: The checks press the button twice and reload after each press: the reload is the proof that each press was saved to the account and read back (a failed save keeps the page paused but the reload shows the stored value), and the account ends where it started (moving). If the second press fails to save, the account stays paused: the next run then fails its first check on Play animation, and pressing Play once by hand puts it back. A stage account that hid the button in Settings fails the first check for that reason, not for a defect. The driver cannot see motion: whether the letters breathe, strike or stand still, the arrival chase, hover light and click strikes are checked by hand, headed, since a headless run may have no WebGL2 and draws the Canvas 2D fallback. Reduced motion is not emulated here; that state (no button, still mark) is covered by unit tests and the PR's screenshots. From sm only: on a phone the top bar carries the mark and there is no button.
+Notes: The checks press the button twice and reload after each press: the reload is the proof that each press was saved to the account and read back (a failed save keeps the page paused but the reload shows the stored value), and the account ends where it started (moving). Each reload waits after its press, and the step says for how long. The page repaints from the press at once and shows nothing when the save is confirmed, so there is nothing to expect, and a reload that comes before the request has reached the server drops the press: on stage on 2026-12-19 an immediate reload lost it and a reload 300 ms later kept it (one sample each). The server finishes a write it has received even when the browser has gone, so the wait covers the sending, not the answer. Its length is several times that one sample, not a measured bound. If the second press fails to save, the account stays paused: the next run then fails its first check, which expects Pause animation, and pressing Play once by hand puts it back. A stage account that hid the button in Settings fails the first check for that reason, not for a defect. The driver cannot see motion: whether the letters breathe, strike or stand still, the arrival chase, hover light and click strikes are checked by hand, headed, since a headless run may have no WebGL2 and draws the Canvas 2D fallback. Reduced motion is not emulated here; that state (no button, still mark) is covered by unit tests and the PR's screenshots. From sm only: on a phone the top bar carries the mark and there is no button.
 
 ### Venues near you, on the signed-in home
 
@@ -297,6 +299,71 @@ Notes: The bell is hidden below the sm breakpoint, so the entry runs at 1440 onl
 **Covers** `frontend/app/page.tsx`, `frontend/app/notifications/**`, `frontend/features/home/components/LibraryUpdates.tsx`, `frontend/features/notifications/**`, `frontend/lib/hooks/common/useAuthRouteGuard.ts`, `frontend/lib/hooks/common/useUrlHash.ts`, `backend/internal/api/handlers/notification/**`, `backend/internal/services/contracts/notification*.go`, `backend/internal/services/notification/filter_service.go`, `backend/internal/services/notification/venue_follow_notify.go`, `backend/internal/services/shared/show_display_title.go`
 
 Notes: Needs an alert with more than five shows, so its row has the [Show ...] control. The arrival row is the one the inbox gives tabindex -1. The seeded shows have no title, as real listings do not, so the open list is matched by the act on each line's bill. The first transition runs at 1440; the second at 390, where one alert already makes the inbox taller than the window, so the scroll check has a position to keep (a saved scrollY of 0 fails the check), and it leaves through the phone tab bar.
+
+## search
+
+### The search palette (Cmd+K)
+
+`search.palette` · roles: visitor · seed: none · widths: 1440, 390
+
+**How to reach it**
+
+1. `goto /privacy`
+2. `press Control+k`
+3. `expect visible role=dialog name="Command palette"`
+
+**What is checked** (every role, theme and width)
+
+- `type css="input[placeholder='Search entities or go to page...']"`
+- `expect visible role=option name~/^Wake\s+w/ Clay Pigeon/`
+- `expect text of role=option name~/^Wake\s+w/ Clay Pigeon/ ~/WFMU$/`
+- `expect visible css="[cmdk-group-heading]:text-is(\"Radio\")"`
+- `expect visible role=option name~/^The Dusty Show\s+w/ Clay Pigeon\s*Inactive · WFMU$/`
+- `scroll role=option name~/^The Dusty Show\s+w/ Clay Pigeon\s*Inactive · WFMU$/`
+- `screenshot radio-shows`
+
+**Transition `station-row-opens-the-station`** (after reaching it; once, first theme, 1440)
+
+1. `type css="input[placeholder='Search entities or go to page...']"`
+2. `expect visible role=option name~/^WFMU\s*Station · Jersey City, NJ$/`
+3. `screenshot station-row`
+4. `click role=option name~/^WFMU\s*Station · Jersey City, NJ$/`
+5. `expect url path=/radio/wfmu`
+6. `expect visible role=heading name="WFMU"`
+
+**Transition `recent-click-enter-and-clear`** (after reaching it; once, first theme, 390)
+
+1. `type css="input[placeholder='Search entities or go to page...']"`
+2. `expect visible role=option name~/^Sydney\s*WFMU$/`
+3. `click role=option name~/^Sydney\s*WFMU$/`
+4. `expect url path=/radio/wfmu/sydney`
+5. `expect visible role=heading name="Sydney"`
+6. `goto /privacy`
+7. `press Control+k`
+8. `expect visible role=option name="Sydney"`
+9. `screenshot recent-row`
+10. `click role=option name="Sydney"`
+11. `expect url path=/radio/wfmu/sydney`
+12. `expect visible role=heading name="Sydney"`
+13. `goto /privacy`
+14. `press Control+k`
+15. `expect visible role=option name="Sydney"`
+16. `press Enter`
+17. `expect url path=/radio/wfmu/sydney`
+18. `expect visible role=heading name="Sydney"`
+19. `goto /privacy`
+20. `press Control+k`
+21. `expect visible role=option name="Sydney"`
+22. `click role=option name="Clear recent searches"`
+23. `expect visible role=option name~/^Shows/`
+24. `expect absent role=option name="Sydney"`
+25. `expect absent role=option name="Clear recent searches"`
+26. `screenshot after-clear`
+27. `expect visible role=option name~/^Shows/`
+
+**Covers** `frontend/components/layout/CommandPalette.tsx`, `frontend/components/ui/command.tsx`, `frontend/lib/hooks/common/useCommandPalette.ts`, `frontend/lib/hooks/common/useEntitySearch.ts`, `backend/internal/api/handlers/catalog/radio_search.go`, `backend/internal/services/contracts/radio_search.go`
+
+Notes: Stage catalogue data, read 2026-12-19: WFMU's show Wake is hosted by Clay Pigeon and in service; The Dusty Show has the same host and is dormant, so its row reads Inactive; WFMU is a station in Jersey City, NJ; one radio show is named Sydney. A nightly job moves WFMU shows between active and dormant by whether they are on the station's schedule grid, so when the Inactive check fails, read The Dusty Show's lifecycle_state on stage before reporting a defect (the Wake check passes in either state, because an inactive Wake's row still ends in WFMU). Typing clay finds Wake and The Dusty Show by their host alone, which proves both the host search and that the palette keeps such rows. The palette opens with the keyboard shortcut because the top bar's search control differs by width. The second transition picks a show, opens its recent by click and with Enter (the recent is the first row of a just-opened palette, so it is the selected one), then clears the recents. The recent lives in the browser's own storage and each run has its own browser context, so nothing is written to stage and nothing carries over. Each search sends eight requests and the command makes six searches (one in each of the four runs of the checks, one in each transition); anonymous reads are limited to 100 a minute per address, so if stage answers 429 narrow the run with --themes and --viewports. Not opened by this entry: the other users of the shared command primitives in components/ui/command.tsx (the Atlas search, the city filters, the two home city controls), and the radio pages' own data; frontend/features/radio/api.ts is left out of covers because this entry reads one endpoint of the many it lists.
 
 ## settings
 

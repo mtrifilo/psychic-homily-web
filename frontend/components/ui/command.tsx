@@ -50,12 +50,17 @@ Command.displayName = CommandPrimitive.displayName
 // is NOT set here: CommandGroup's own defaults + the palette's per-group
 // groupClassName (CommandPalette.tsx) are the single source, merged on one
 // element so there's no cross-element CSS-order ambiguity.
-function CommandDialog({ children, ...props }: DialogProps) {
+function CommandDialog({
+  children,
+  filter,
+  ...props
+}: DialogProps &
+  Pick<React.ComponentPropsWithoutRef<typeof CommandPrimitive>, 'filter'>) {
   return (
     <Dialog {...props}>
       <DialogContent className="overflow-hidden p-0 sm:max-w-[min(656px,calc(100vw-2rem))] [&>button:last-child]:hidden">
         <DialogTitle className="sr-only">Command palette</DialogTitle>
-        <Command>{children}</Command>
+        <Command filter={filter}>{children}</Command>
       </DialogContent>
     </Dialog>
   )

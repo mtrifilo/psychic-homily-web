@@ -482,13 +482,43 @@ func radioWatermarkEntity(model interface{}) string {
 	}
 }
 
-// FetchNewEpisodes does an incremental fetch of every active show on the station, each
-// since its OWN last_playlist_fetch_at watermark (PSY-1272), floored so infrequent shows
-// aren't skipped (PSY-1230; see fetchSince). Each show advances its own watermark on
-// success; the station watermark is the total-station roll-up (the PSY-1269 outage signal).
-// This exported wrapper runs with SCHEDULED-run semantics (failure streaks are
-// maintained); executeSyncMode passes the run's real trigger to fetchNewEpisodes so a
-// manual admin retry can never inflate a streak (PSY-1274).
+// excludeRetiredShows narrows a radio_shows query to the shows that may be requested
+// from their provider without an admin asking for that specific show. Retired is the
+// manual "ended for ever" state, so every automatic fetch selection composes this
+// scope (a station fetch counts as automatic whatever its trigger: it sweeps the
+// station, it does not name a show); the airing-feed show match excludes retired
+// shows too (matchAiringShow), since only an automatic fetch would fill its rows.
+// Dormant shows stay in. An admin's per-show backfill loads its show by id and must
+// not compose it. The automatic backfill sweep re-checks each listed show with
+// showIsRetired before its run; the station fetch loads its show list once per run,
+// so a show retired during a run can still be requested once by that run. The query
+// must have radio_shows in its FROM or JOIN.
+func excludeRetiredShows(q *gorm.DB) *gorm.DB {
+	return q.Where("radio_shows.lifecycle_state <> ?", catalogm.RadioLifecycleRetired)
+}
+
+// showIsRetired reports whether one show is retired, for an automatic run listed
+// before it executes. A failed lookup (or a missing row) reports false, so the run
+// proceeds and its own show load surfaces the problem.
+func (s *RadioService) showIsRetired(showID uint) bool {
+	var n int64
+	if err := s.db.Model(&catalogm.RadioShow{}).
+		Where("id = ? AND lifecycle_state = ?", showID, catalogm.RadioLifecycleRetired).
+		Count(&n).Error; err != nil {
+		slog.Default().Warn("radio: retired-show check failed; proceeding with the run",
+			"show_id", showID, "error", err)
+		return false
+	}
+	return n > 0
+}
+
+// FetchNewEpisodes does an incremental fetch of every active, non-retired show on the
+// station (excludeRetiredShows), each since its OWN last_playlist_fetch_at watermark,
+// floored so infrequent shows aren't skipped (see fetchSince). Each show advances its
+// own watermark on success; the station watermark is the total-station roll-up (the
+// sustained-outage signal). This exported wrapper runs with SCHEDULED-run semantics
+// (failure streaks are maintained); executeSyncMode passes the run's real trigger to
+// fetchNewEpisodes so a manual admin retry can never inflate a streak.
 func (s *RadioService) FetchNewEpisodes(stationID uint) (*contracts.RadioImportResult, error) {
 	return s.fetchNewEpisodes(stationID, catalogm.RadioSyncRunTriggerScheduled, nil)
 }
@@ -538,9 +568,9 @@ func (s *RadioService) fetchNewEpisodes(stationID uint, trigger string, onlyShow
 
 	result := &contracts.RadioImportResult{}
 
-	// Get active shows for this station
 	var shows []catalogm.RadioShow
-	if err := s.db.Where("station_id = ? AND is_active = ?", stationID, true).Find(&shows).Error; err != nil {
+	if err := s.db.Scopes(excludeRetiredShows).
+		Where("station_id = ? AND is_active = ?", stationID, true).Find(&shows).Error; err != nil {
 		return nil, fmt.Errorf("loading shows: %w", err)
 	}
 
@@ -620,8 +650,8 @@ func (s *RadioService) fetchNewEpisodes(stationID uint, trigger string, onlyShow
 	// per-show recovery is the per-show watermarks above (PSY-1272). last_playlist_fetch_at
 	// is a "last successful progress" watermark, NOT "last attempt" — attempt history
 	// lives in radio_sync_runs. A SCOPED run advances it only off a real attempt: its
-	// "nothing fetchable" case (the target show deactivated between scheduling and
-	// running) says nothing about station health, unlike the sweep's genuinely-empty
+	// "nothing fetchable" case (the target show deactivated or retired between scheduling
+	// and running) says nothing about station health, unlike the sweep's genuinely-empty
 	// station, so it must not refresh the outage signal.
 	if onlyShowID == nil || stationFetchAttempts > 0 {
 		s.advanceLastFetch(stationID, stationFetchAttempts, stationFetchSuccesses, stationEpisodesReturned, result.EpisodesImported)
@@ -984,10 +1014,12 @@ type BackfillCandidate struct {
 //
 // A coarse SQL filter narrows the scan; PlanPlaylistFetch decides per row, so the
 // sweep selection and the in-flight re-fetch decision (importEpisode) can never
-// diverge. Every SQL condition except the lookback is one the predicate also enforces,
-// so within the lookback the SQL is a strict SUPERSET — it must never reject a row the
-// predicate would accept. That is why terminality is absent from it: the give-up
-// deadline is per-episode and time-derived, not expressible as a column test. Results
+// diverge. Every episode-level SQL condition except the lookback is one the predicate
+// also enforces, so within the lookback the SQL is a strict SUPERSET of it: it must
+// never reject an episode the predicate would accept. That is why terminality is absent
+// from it: the give-up deadline is per-episode and time-derived, not expressible as a
+// column test. The one show-level condition, excludeRetiredShows, is outside that
+// contract by design (the sweep is an automatic fetch). Results
 // are grouped by show — one [min, max] air-date window each — and ordered by show id
 // for deterministic processing.
 //
@@ -1018,6 +1050,7 @@ func (s *RadioService) ListBackfillCandidates(lookback time.Duration, now time.T
 			"radio_episodes.starts_at, radio_episodes.ends_at, radio_episodes.playlist_state, "+
 			"radio_episodes.playlist_fetch_attempts, radio_episodes.playlist_backfill_attempted_at").
 		Joins("JOIN radio_shows ON radio_shows.id = radio_episodes.show_id").
+		Scopes(excludeRetiredShows).
 		// 'unavailable' is NOT excluded here: it is a label, not the terminal signal.
 		// The give-up deadline in PlanPlaylistFetch is, and it is applied per row below.
 		Where("radio_episodes.playlist_state <> ?", catalogm.RadioPlaylistStateComplete).

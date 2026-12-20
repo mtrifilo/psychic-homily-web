@@ -1,0 +1,76 @@
+{
+  "name": "search.palette",
+  "title": "The search palette (Cmd+K)",
+  "roles": ["visitor"],
+  "seed": null,
+  "covers": [
+    "frontend/components/layout/CommandPalette.tsx",
+    "frontend/components/ui/command.tsx",
+    "frontend/lib/hooks/common/useCommandPalette.ts",
+    "frontend/lib/hooks/common/useEntitySearch.ts",
+    "backend/internal/api/handlers/catalog/radio_search.go",
+    "backend/internal/services/contracts/radio_search.go"
+  ],
+  "reach": [
+    { "action": "goto", "path": "/privacy" },
+    { "action": "press", "key": "Control+k" },
+    { "action": "expect", "check": "visible", "target": { "role": "dialog", "name": "Command palette", "exact": true } }
+  ],
+  "checks": [
+    { "action": "type", "target": { "css": "input[placeholder='Search entities or go to page...']" }, "text": "clay" },
+    { "action": "expect", "check": "visible", "target": { "role": "option", "nameMatches": "^Wake\\s+w/ Clay Pigeon" }, "timeoutMs": 15000 },
+    { "action": "expect", "check": "text", "target": { "role": "option", "nameMatches": "^Wake\\s+w/ Clay Pigeon" }, "matches": "WFMU$" },
+    { "action": "expect", "check": "visible", "target": { "css": "[cmdk-group-heading]:text-is(\"Radio\")" } },
+    { "action": "expect", "check": "visible", "target": { "role": "option", "nameMatches": "^The Dusty Show\\s+w/ Clay Pigeon\\s*Inactive · WFMU$" } },
+    { "action": "scroll", "target": { "role": "option", "nameMatches": "^The Dusty Show\\s+w/ Clay Pigeon\\s*Inactive · WFMU$" } },
+    { "action": "screenshot", "name": "radio-shows" }
+  ],
+  "transitions": [
+    {
+      "name": "station-row-opens-the-station",
+      "viewport": 1440,
+      "steps": [
+        { "action": "type", "target": { "css": "input[placeholder='Search entities or go to page...']" }, "text": "wfmu" },
+        { "action": "expect", "check": "visible", "target": { "role": "option", "nameMatches": "^WFMU\\s*Station · Jersey City, NJ$" }, "timeoutMs": 15000 },
+        { "action": "screenshot", "name": "station-row" },
+        { "action": "click", "target": { "role": "option", "nameMatches": "^WFMU\\s*Station · Jersey City, NJ$" } },
+        { "action": "expect", "check": "url", "path": "/radio/wfmu", "timeoutMs": 20000 },
+        { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "WFMU", "exact": true }, "timeoutMs": 20000 }
+      ]
+    },
+    {
+      "name": "recent-click-enter-and-clear",
+      "viewport": 390,
+      "steps": [
+        { "action": "type", "target": { "css": "input[placeholder='Search entities or go to page...']" }, "text": "sydney" },
+        { "action": "expect", "check": "visible", "target": { "role": "option", "nameMatches": "^Sydney\\s*WFMU$" }, "timeoutMs": 15000 },
+        { "action": "click", "target": { "role": "option", "nameMatches": "^Sydney\\s*WFMU$" } },
+        { "action": "expect", "check": "url", "path": "/radio/wfmu/sydney", "timeoutMs": 20000 },
+        { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "Sydney", "exact": true }, "timeoutMs": 20000 },
+        { "action": "goto", "path": "/privacy" },
+        { "action": "press", "key": "Control+k" },
+        { "action": "expect", "check": "visible", "target": { "role": "option", "name": "Sydney", "exact": true } },
+        { "action": "screenshot", "name": "recent-row" },
+        { "action": "click", "target": { "role": "option", "name": "Sydney", "exact": true } },
+        { "action": "expect", "check": "url", "path": "/radio/wfmu/sydney", "timeoutMs": 20000 },
+        { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "Sydney", "exact": true }, "timeoutMs": 20000 },
+        { "action": "goto", "path": "/privacy" },
+        { "action": "press", "key": "Control+k" },
+        { "action": "expect", "check": "visible", "target": { "role": "option", "name": "Sydney", "exact": true } },
+        { "action": "press", "key": "Enter" },
+        { "action": "expect", "check": "url", "path": "/radio/wfmu/sydney", "timeoutMs": 20000 },
+        { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "Sydney", "exact": true }, "timeoutMs": 20000 },
+        { "action": "goto", "path": "/privacy" },
+        { "action": "press", "key": "Control+k" },
+        { "action": "expect", "check": "visible", "target": { "role": "option", "name": "Sydney", "exact": true } },
+        { "action": "click", "target": { "role": "option", "name": "Clear recent searches", "exact": true } },
+        { "action": "expect", "check": "visible", "target": { "role": "option", "nameMatches": "^Shows" } },
+        { "action": "expect", "check": "absent", "target": { "role": "option", "name": "Sydney", "exact": true } },
+        { "action": "expect", "check": "absent", "target": { "role": "option", "name": "Clear recent searches", "exact": true } },
+        { "action": "screenshot", "name": "after-clear" },
+        { "action": "expect", "check": "visible", "target": { "role": "option", "nameMatches": "^Shows" } }
+      ]
+    }
+  ],
+  "notes": "Stage catalogue data, read 2026-12-19: WFMU's show Wake is hosted by Clay Pigeon and in service; The Dusty Show has the same host and is dormant, so its row reads Inactive; WFMU is a station in Jersey City, NJ; one radio show is named Sydney. A nightly job moves WFMU shows between active and dormant by whether they are on the station's schedule grid, so when the Inactive check fails, read The Dusty Show's lifecycle_state on stage before reporting a defect (the Wake check passes in either state, because an inactive Wake's row still ends in WFMU). Typing clay finds Wake and The Dusty Show by their host alone, which proves both the host search and that the palette keeps such rows. The palette opens with the keyboard shortcut because the top bar's search control differs by width. The second transition picks a show, opens its recent by click and with Enter (the recent is the first row of a just-opened palette, so it is the selected one), then clears the recents. The recent lives in the browser's own storage and each run has its own browser context, so nothing is written to stage and nothing carries over. Each search sends eight requests and the command makes six searches (one in each of the four runs of the checks, one in each transition); anonymous reads are limited to 100 a minute per address, so if stage answers 429 narrow the run with --themes and --viewports. Not opened by this entry: the other users of the shared command primitives in components/ui/command.tsx (the Atlas search, the city filters, the two home city controls), and the radio pages' own data; frontend/features/radio/api.ts is left out of covers because this entry reads one endpoint of the many it lists."
+}

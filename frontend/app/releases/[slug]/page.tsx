@@ -18,6 +18,7 @@ import { generateMusicAlbumSchema } from '@/lib/seo/jsonld'
 import { releaseSnippet } from '@/lib/seo/entitySnippets'
 import { API_BASE_URL } from '@/lib/api-base'
 import { reportServerFetchFailure } from '@/lib/ssr/reportServerFetchFailure'
+import { serverReadFetch } from '@/lib/ssr/serverReadFetch'
 import { serverReadHeaders } from '@/lib/ssr/serverReadHeaders'
 import { queryKeys } from '@/lib/queryClient'
 import { prefetchEntity } from '@/lib/query-hydration'
@@ -46,7 +47,7 @@ interface ReleasePageProps {
  */
 const getRelease = cache(async (slug: string): Promise<ReleaseDetailData | null> => {
   try {
-    const res = await fetch(`${API_BASE_URL}/releases/${encodeURIComponent(slug)}`, {
+    const res = await serverReadFetch(`${API_BASE_URL}/releases/${encodeURIComponent(slug)}`, {
       headers: serverReadHeaders(),
       next: { revalidate: 3600 },
     })

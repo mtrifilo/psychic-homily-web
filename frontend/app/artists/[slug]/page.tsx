@@ -30,6 +30,7 @@ import {
 } from '@/lib/seo/entitySnippets'
 import { API_BASE_URL } from '@/lib/api-base'
 import { reportServerFetchFailure } from '@/lib/ssr/reportServerFetchFailure'
+import { serverReadFetch } from '@/lib/ssr/serverReadFetch'
 import { serverReadHeaders } from '@/lib/ssr/serverReadHeaders'
 import { queryKeys } from '@/lib/queryClient'
 import {
@@ -67,7 +68,7 @@ interface ArtistPageProps {
  */
 const getArtist = cache(async (slug: string): Promise<Artist | null> => {
   try {
-    const res = await fetch(`${API_BASE_URL}/artists/${encodeURIComponent(slug)}`, {
+    const res = await serverReadFetch(`${API_BASE_URL}/artists/${encodeURIComponent(slug)}`, {
       headers: serverReadHeaders(),
       next: { revalidate: 3600 },
     })

@@ -9,6 +9,9 @@ import { releaseEndpoints } from '@/features/releases/api'
 import { labelEndpoints } from '@/features/labels/api'
 import { festivalEndpoints } from '@/features/festivals/api'
 import { showEndpoints } from '@/features/shows/api'
+import { radioEndpoints } from '@/features/radio/api'
+import { getStationDetailUrl } from '@/features/radio/types'
+import type { components } from '@/types/api'
 
 // ============================================================================
 // Types
@@ -38,6 +41,26 @@ export interface EntitySearchResults {
   festivals: EntitySearchResult[]
   tags: EntitySearchResult[]
 }
+
+/**
+ * A radio row of the site search: a station, or a show found by its name or
+ * by its host's name. Kept apart from `EntitySearchResults` so the pickers,
+ * which read every list in that shape, cannot come to offer radio rows.
+ */
+export interface RadioSearchResult {
+  kind: 'station' | 'show'
+  id: number
+  name: string
+  /** A show's host. Null for a station and for a show with no host stored. */
+  hostName: string | null
+  /** What tells this row from one of the same name: the place, the network or the station. */
+  subtitle: string
+  href: string
+}
+
+type RadioSearchResponse = components['schemas']['RadioSearchResponse']
+type RadioSearchStationItem = components['schemas']['RadioSearchStation']
+type RadioSearchShowItem = components['schemas']['RadioSearchShow']
 
 // Response shapes from the backend search endpoints
 interface ArtistSearchItem {
@@ -226,12 +249,58 @@ function mapTag(t: TagSearchItem): EntitySearchResult {
   }
 }
 
+function mapRadioStation(station: RadioSearchStationItem): RadioSearchResult {
+  // The generated type has `network` always present; the API sends null for a
+  // station that belongs to no network.
+  const network: RadioSearchStationItem['network'] | null = station.network ?? null
+  const isChannel = network !== null && !network.is_flagship
+  const place =
+    station.city && station.state
+      ? `${station.city}, ${station.state}`
+      : station.city || station.state || null
+
+  let subtitle = 'Station'
+  if (isChannel) subtitle = `Channel · ${network.name}`
+  else if (place) subtitle = `Station · ${place}`
+
+  return {
+    kind: 'station',
+    id: station.id,
+    name: station.name,
+    hostName: null,
+    subtitle,
+    href: getStationDetailUrl(station.slug, network),
+  }
+}
+
+function mapRadioShow(show: RadioSearchShowItem): RadioSearchResult {
+  // The station directory's rule: dormant and retired shows are both inactive.
+  const isInactive = show.lifecycle_state !== 'active'
+  return {
+    kind: 'show',
+    id: show.id,
+    name: show.name,
+    hostName: show.host_name?.trim() || null,
+    subtitle: isInactive ? `Inactive · ${show.station_name}` : show.station_name,
+    href: `/radio/${show.station_slug}/${show.slug}`,
+  }
+}
+
 // ============================================================================
 // Query function
 // ============================================================================
 
 const MAX_RESULTS_PER_TYPE = 5
-const TOTAL_ENDPOINTS = 7
+
+const EMPTY_RADIO_RESPONSE: RadioSearchResponse = { stations: [], shows: [] }
+
+export interface EntitySearchOptions {
+  /**
+   * Also search radio stations and shows (one more request). Off unless asked
+   * for: the collection and request pickers have no radio items to offer.
+   */
+  includeRadio?: boolean
+}
 
 /**
  * Internal shape returned by `fetchEntitySearch`. Carries the mapped results
@@ -243,6 +312,8 @@ const TOTAL_ENDPOINTS = 7
  */
 interface FetchEntitySearchResult {
   results: EntitySearchResults
+  /** Stations first, then shows, each in the order the endpoint ranked them. Empty unless radio was asked for. */
+  radio: RadioSearchResult[]
   allFailed: boolean
 }
 
@@ -250,8 +321,8 @@ interface FetchEntitySearchResult {
  * Helper: turn a settled promise result into either the resolved value
  * (so it flows through the existing mapper code unchanged) or the fallback
  * shape when the request rejected. We deliberately don't surface per-request
- * errors — partial failure resilience is intentional. The only signal we
- * preserve is the rejected-count tally, used to detect the all-fail case.
+ * errors: partial failure resilience is intentional. The only signal kept
+ * is whether every request rejected.
  */
 function settledValue<T>(settled: PromiseSettledResult<T>, fallback: T): T {
   return settled.status === 'fulfilled' ? settled.value : fallback
@@ -265,8 +336,22 @@ function settledValue<T>(settled: PromiseSettledResult<T>, fallback: T): T {
  * `useEntitySearch` hook is still the canonical surface for an interactive
  * single search box; this is the underlying query for batch/per-line use.
  */
-export async function fetchEntitySearch(query: string): Promise<FetchEntitySearchResult> {
+export async function fetchEntitySearch(
+  query: string,
+  { includeRadio = false }: EntitySearchOptions = {}
+): Promise<FetchEntitySearchResult> {
   const encoded = encodeURIComponent(query)
+
+  // Started before the entity requests are awaited, so it runs alongside them.
+  // The endpoint cuts each of its two lists to `limit`, so the cap on shows is
+  // set here and not left to the endpoint's default.
+  const radioRequest = includeRadio
+    ? Promise.allSettled([
+        apiRequest<RadioSearchResponse>(
+          `${radioEndpoints.SEARCH}?q=${encoded}&limit=${MAX_RESULTS_PER_TYPE}`
+        ),
+      ])
+    : null
 
   // Fire all requests in parallel via allSettled so we can tally rejections
   // without losing the partial-failure resilience that .catch(() => …) on
@@ -296,9 +381,10 @@ export async function fetchEntitySearch(query: string): Promise<FetchEntitySearc
       `${API_ENDPOINTS.TAGS.SEARCH}?q=${encoded}`
     ),
   ])
+  const radioS = radioRequest ? (await radioRequest)[0] : null
 
-  const rejectedCount = settled.filter(s => s.status === 'rejected').length
-  const allFailed = rejectedCount === TOTAL_ENDPOINTS
+  const requests = radioS ? [...settled, radioS] : settled
+  const allFailed = requests.every(s => s.status === 'rejected')
 
   const [artistsS, venuesS, showsS, releasesS, labelsS, festivalsS, tagsS] = settled
   const artists = settledValue(artistsS, { artists: [], count: 0 })
@@ -308,6 +394,9 @@ export async function fetchEntitySearch(query: string): Promise<FetchEntitySearc
   const labels = settledValue(labelsS, { labels: [], count: 0 })
   const festivals = settledValue(festivalsS, { festivals: [], count: 0 })
   const tags = settledValue(tagsS, { tags: [] })
+  const radio = radioS
+    ? settledValue(radioS, EMPTY_RADIO_RESPONSE)
+    : EMPTY_RADIO_RESPONSE
 
   return {
     results: {
@@ -319,6 +408,10 @@ export async function fetchEntitySearch(query: string): Promise<FetchEntitySearc
       festivals: (festivals.festivals || []).slice(0, MAX_RESULTS_PER_TYPE).map(mapFestival),
       tags: (tags.tags || []).slice(0, MAX_RESULTS_PER_TYPE).map(mapTag),
     },
+    radio: [
+      ...(radio.stations ?? []).map(mapRadioStation),
+      ...(radio.shows ?? []).map(mapRadioShow),
+    ],
     allFailed,
   }
 }
@@ -358,8 +451,11 @@ const EMPTY_RESULTS: EntitySearchResults = {
   tags: [],
 }
 
+const EMPTY_RADIO: RadioSearchResult[] = []
+
 const EMPTY_FETCH_RESULT: FetchEntitySearchResult = {
   results: EMPTY_RESULTS,
+  radio: EMPTY_RADIO,
   allFailed: false,
 }
 
@@ -378,35 +474,42 @@ export const ENTITY_SEARCH_UNAVAILABLE_MESSAGE =
  * "Add Items" search panel and the Cmd+K command palette.
  *
  * Returns results grouped by entity type, limited to 5 per type, plus a
- * `searchError` flag that's true only when ALL 7 endpoints rejected in
- * the latest fetch. Consumers render `ENTITY_SEARCH_UNAVAILABLE_MESSAGE`
- * when the flag flips — otherwise a total backend outage looks identical
+ * `searchError` flag that's true only when every request of the latest
+ * fetch rejected. Consumers render `ENTITY_SEARCH_UNAVAILABLE_MESSAGE`
+ * when the flag flips; otherwise a total backend outage looks identical
  * to "no matches" and users retype indefinitely against a dead backend.
+ *
+ * With `includeRadio`, `radio` holds the matching stations and shows and
+ * `totalResults` counts them; without it `radio` is empty.
  *
  * Debounces input by default (300ms) and requires at least 2 characters.
  */
-export function useEntitySearch(options: {
-  query: string
-  enabled?: boolean
-  debounceMs?: number
-}) {
-  const { query, enabled = true, debounceMs = 300 } = options
+export function useEntitySearch(
+  options: {
+    query: string
+    enabled?: boolean
+    debounceMs?: number
+  } & EntitySearchOptions
+) {
+  const { query, enabled = true, debounceMs = 300, includeRadio = false } = options
   const [debouncedQuery] = useDebounce(query.trim(), debounceMs)
 
   const isQueryLongEnough = debouncedQuery.length >= 2
 
   const result = useQuery({
-    queryKey: ['entity-search', debouncedQuery],
-    queryFn: () => fetchEntitySearch(debouncedQuery),
+    queryKey: ['entity-search', debouncedQuery, { includeRadio }],
+    queryFn: () => fetchEntitySearch(debouncedQuery, { includeRadio }),
     enabled: enabled && isQueryLongEnough,
     staleTime: 5 * 60 * 1000,
     gcTime: 30 * 60 * 1000,
     placeholderData: EMPTY_FETCH_RESULT,
   })
 
-  // Flatten the internal envelope so the public `data` keeps its existing
-  // EntitySearchResults shape; only `searchError` is new.
+  // `data` has the EntitySearchResults shape and nothing else. `radio` and
+  // `searchError` are returned beside it, so a consumer that reads every list
+  // in `data` (the pickers) never meets a radio row.
   const data = result.data?.results ?? EMPTY_RESULTS
+  const radio = result.data?.radio ?? EMPTY_RADIO
   const searchError = result.data?.allFailed ?? false
 
   const totalResults =
@@ -416,11 +519,13 @@ export function useEntitySearch(options: {
     data.releases.length +
     data.labels.length +
     data.festivals.length +
-    data.tags.length
+    data.tags.length +
+    radio.length
 
   return {
     ...result,
     data,
+    radio,
     totalResults,
     isSearching: isQueryLongEnough && result.isFetching,
     searchError,

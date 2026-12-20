@@ -7,10 +7,11 @@ import { describe, expect, it } from 'vitest'
  * on each of its fetches, or is named below with the reason it must not.
  *
  * A module counts as a server-side backend reader when it is not a client
- * module (`'use client'`), calls `fetch` (or an injected `fetchImpl`), and
- * addresses the backend (`API_BASE_URL`, `BACKEND_URL`, an endpoint table, a
- * spec's `buildUrl`, or a URL handed to a `fetchImpl` helper). It must call
- * `serverReadHeaders()` at least as often as it calls fetch. That is a textual
+ * module (`'use client'`), makes a request (`FETCH_CALL`: `fetch`, an injected
+ * `fetchImpl`, or `serverReadFetch`), and addresses the backend
+ * (`API_BASE_URL`, `BACKEND_URL`, an endpoint table, a spec's `buildUrl`, or a
+ * URL handed to a `fetchImpl` helper). It must call `serverReadHeaders()` at
+ * least as often as it makes a request. That is a textual
  * check: it catches a forgotten module or a new fetch in a known one, not a
  * header built and then dropped, which the per-caller tests cover.
  */
@@ -22,7 +23,15 @@ const EXEMPT: Record<string, string> = {
   'lib/admin-artist-route.ts': 'PATCH, which the exemption never covers',
   'lib/ai-extraction-throttle.ts': 'POST, which the exemption never covers',
   'lib/api.ts': 'the browser request helper (credentials: include); server reads do not use it',
+  'lib/ssr/serverReadFetch.ts':
+    'a transport wrapper that sends the headers its caller passes; each caller is counted here by its serverReadFetch( call',
 }
+
+/**
+ * A request this inventory counts: a direct `fetch`, an injected `fetchImpl`,
+ * or `serverReadFetch`, which sends whatever headers its caller hands it.
+ */
+const FETCH_CALL = /\b(?:fetch|fetchImpl|serverReadFetch)\(/g
 
 const ROOT = join(__dirname, '..', '..')
 const SCANNED = ['app', 'lib', 'features', 'components', 'proxy.ts']
@@ -38,7 +47,9 @@ function sourceFiles(path: string): string[] {
 function isServerBackendReader(source: string): boolean {
   const head = source.split('\n').slice(0, 5).join('\n')
   if (/['"]use client['"]/.test(head)) return false
-  if (!/\bfetch(Impl)?\(/.test(source)) return false
+  if (count(source, FETCH_CALL) === 0) return false
+  // A serverReadFetch call is a backend read by definition, whatever the URL.
+  if (/\bserverReadFetch\(/.test(source)) return true
   return /API_BASE_URL|BACKEND_URL|Endpoints\b|buildUrl|fetchImpl/.test(source)
 }
 
@@ -72,7 +83,7 @@ describe('server-read secret inventory', () => {
         expect(source).not.toContain('serverReadHeaders(')
         return
       }
-      const fetches = count(source, /\bfetch(Impl)?\(/g)
+      const fetches = count(source, FETCH_CALL)
       expect(count(source, /serverReadHeaders\(/g)).toBeGreaterThanOrEqual(fetches)
     }
   )
