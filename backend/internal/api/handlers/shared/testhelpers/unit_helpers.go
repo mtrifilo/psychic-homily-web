@@ -155,9 +155,11 @@ func AssertHumaErrorWithDetail(t *testing.T, err error, expectedStatus int, expe
 }
 
 // CtxWithUser returns a context with the given user attached at
-// middleware.UserContextKey. Mirrors what the auth middleware does in
-// production so handler unit tests can simulate authenticated requests
-// without spinning up the middleware stack.
+// middleware.UserContextKey and nothing else, so handler unit tests can
+// simulate an authenticated request without the middleware stack. It plants
+// no credential type: a handler that asks whether the principal is a session
+// reads false, the API-token answer. Use CtxWithSession or CtxWithAPIToken
+// when the test is about which credential the caller presented.
 func CtxWithUser(user *authm.User) context.Context {
 	return context.WithValue(context.Background(), middleware.UserContextKey, user)
 }

@@ -75,12 +75,10 @@ func newCreateShowSideEffectsHandler(effects *createShowSideEffects) *ShowHandle
 	return NewShowHandler(showService, nil, nil, saved, discord, nil, nil, testhelpers.AllShowsVisible())
 }
 
-// testhelpers.CtxWithUser carries no session flag, which is the context the
-// JWT middleware builds for an API-token (phk_) principal.
 func TestCreateShowHandler_APITokenNeitherAnnouncesNorAutoSaves(t *testing.T) {
 	var effects createShowSideEffects
 	h := newCreateShowSideEffectsHandler(&effects)
-	ctx := testhelpers.CtxWithUser(&authm.User{ID: 9, IsAdmin: true, EmailVerified: true})
+	ctx := testhelpers.CtxWithAPIToken(&authm.User{ID: 9, IsAdmin: true, EmailVerified: true})
 
 	resp, err := h.CreateShowHandler(ctx, &CreateShowRequest{})
 	if err != nil {

@@ -79,15 +79,14 @@ func (s *ShowHandlerIntegrationSuite) TestCreateShow_Success() {
 }
 
 // The auto-save lands in saved_shows for a session submitter and not for an
-// API-token principal (testhelpers.CtxWithUser carries no session flag, as the
-// JWT middleware builds it for a phk_ token).
+// API-token principal.
 func (s *ShowHandlerIntegrationSuite) TestCreateShow_AutoSavesOnlyForASession() {
 	cases := []struct {
 		name      string
 		ctx       func(*authm.User) context.Context
 		wantSaved bool
 	}{
-		{"api token", testhelpers.CtxWithUser, false},
+		{"api token", testhelpers.CtxWithAPIToken, false},
 		{"session", func(u *authm.User) context.Context { return testhelpers.CtxWithSession(u, time.Now()) }, true},
 	}
 	for _, tc := range cases {

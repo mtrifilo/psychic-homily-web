@@ -961,9 +961,9 @@ type importDiscordPosts struct {
 }
 
 // importAnnouncingHandler returns a handler whose imports succeed with a show
-// on a new unverified venue, so a new-venue notice has a reason to fire, and
-// which records every Discord post. AdminShowHandler holds no saved-show
-// service, so an import cannot add a show to anyone's list.
+// on a new unverified venue and which records every Discord post, so a token
+// import can be shown to post nothing at all. AdminShowHandler holds no
+// saved-show service, so an import cannot add a show to anyone's list.
 func importAnnouncingHandler(posts *importDiscordPosts) *AdminShowHandler {
 	return adminShowHandler(func(ah *AdminShowHandler) {
 		ah.showImportService = &testhelpers.MockShowImportService{
@@ -986,20 +986,25 @@ func importAnnouncingHandler(posts *importDiscordPosts) *AdminShowHandler {
 	})
 }
 
-// sessionAdminCtx is adminCtx as the JWT middleware builds it for a session
-// rather than for an API token.
+// sessionAdminCtx and tokenAdminCtx are the admin principal as the JWT
+// middleware builds it for a session and for an API token.
 func sessionAdminCtx() context.Context {
 	return testhelpers.CtxWithSession(&authm.User{ID: 1, IsAdmin: true}, time.Now())
+}
+
+func tokenAdminCtx() context.Context {
+	return testhelpers.CtxWithAPIToken(&authm.User{ID: 1, IsAdmin: true})
 }
 
 func TestImportShowConfirmHandler_AnnouncesOnlyForASession(t *testing.T) {
 	cases := []struct {
 		name      string
 		ctx       context.Context
+		apiToken  bool
 		wantShows int
 	}{
-		{"api token", adminCtx(), 0},
-		{"session", sessionAdminCtx(), 1},
+		{"api token", tokenAdminCtx(), true, 0},
+		{"session", sessionAdminCtx(), false, 1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1013,8 +1018,8 @@ func TestImportShowConfirmHandler_AnnouncesOnlyForASession(t *testing.T) {
 			if len(posts.shows) != tc.wantShows {
 				t.Errorf("NotifyNewShow called %d times, want %d", len(posts.shows), tc.wantShows)
 			}
-			if len(posts.venues) != 0 {
-				t.Errorf("NotifyNewVenue called for an import: %v", posts.venues)
+			if tc.apiToken && len(posts.venues) != 0 {
+				t.Errorf("NotifyNewVenue called for an API-token import: %v", posts.venues)
 			}
 		})
 	}
@@ -1024,10 +1029,11 @@ func TestBulkImportConfirmHandler_AnnouncesOnlyForASession(t *testing.T) {
 	cases := []struct {
 		name      string
 		ctx       context.Context
+		apiToken  bool
 		wantShows int
 	}{
-		{"api token", adminCtx(), 0},
-		{"session", sessionAdminCtx(), 2},
+		{"api token", tokenAdminCtx(), true, 0},
+		{"session", sessionAdminCtx(), false, 2},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1048,8 +1054,8 @@ func TestBulkImportConfirmHandler_AnnouncesOnlyForASession(t *testing.T) {
 			if len(posts.shows) != tc.wantShows {
 				t.Errorf("NotifyNewShow called %d times, want %d", len(posts.shows), tc.wantShows)
 			}
-			if len(posts.venues) != 0 {
-				t.Errorf("NotifyNewVenue called for an import: %v", posts.venues)
+			if tc.apiToken && len(posts.venues) != 0 {
+				t.Errorf("NotifyNewVenue called for an API-token import: %v", posts.venues)
 			}
 		})
 	}

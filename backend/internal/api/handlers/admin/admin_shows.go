@@ -604,13 +604,18 @@ func (h *AdminShowHandler) ImportShowConfirmHandler(ctx context.Context, req *Im
 		"request_id", requestID,
 	)
 
-	// An API-token principal is an import client and is never announced; only
-	// a session import posts to Discord.
-	if middleware.IsSessionCredentialFromContext(ctx) {
+	if announcesImportedShows(ctx) {
 		h.discordService.NotifyNewShow(show)
 	}
 
 	return &ImportShowConfirmResponse{Body: *show}, nil
+}
+
+// announcesImportedShows reports whether an import's new shows are posted to
+// Discord: only for a session. A show created with an API token is never
+// announced, wherever it is created.
+func announcesImportedShows(ctx context.Context) bool {
+	return middleware.IsSessionCredentialFromContext(ctx)
 }
 
 // ============================================================================
@@ -925,9 +930,7 @@ func (h *AdminShowHandler) BulkImportConfirmHandler(ctx context.Context, req *Bu
 		"admin_id", user.ID,
 	)
 
-	// An API-token principal is an import client and is never announced; only
-	// a session import posts to Discord.
-	announceImported := middleware.IsSessionCredentialFromContext(ctx)
+	announceImported := announcesImportedShows(ctx)
 
 	// Import each show
 	results := make([]BulkImportResult, 0, len(req.Body.Shows))
