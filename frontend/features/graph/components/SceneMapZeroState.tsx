@@ -77,6 +77,10 @@ export function SceneMapZeroState({
   replay,
 }: SceneMapZeroStateProps) {
   const [selectedHub, setSelectedHub] = useState<SceneMapNode | null>(null)
+  const canOpenHubGraph = useMemo(
+    () => selectedHub !== null && hasLabelGraph(map, selectedHub),
+    [map, selectedHub],
+  )
 
   // NO REPLAY BELOW THE CANVAS BREAKPOINT (locked scope edge). Sub-640px keeps
   // the PSY-1472 teaser idiom: there is no map down there, so there is nothing
@@ -176,7 +180,7 @@ export function SceneMapZeroState({
             text: `${selectedHub.degree} ${selectedHub.degree === 1 ? 'artist' : 'artists'} on the map`,
           }}
           action={
-            hasLabelGraph(map, selectedHub) ? (
+            canOpenHubGraph ? (
               // `replace`, like every re-root on this page: the trail is the
               // page's back affordance, not the browser's history.
               <Link

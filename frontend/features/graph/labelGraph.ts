@@ -49,27 +49,28 @@ export function buildLabelGraph(map: SceneMap, slug: string): LabelGraph | null 
   const hub = findLabelHub(map, slug)
   if (!hub) return null
 
-  const nodesById = new Map<number, SceneMapNode>()
-  for (const node of map.nodes) nodesById.set(node.id, node)
+  const artists = rosterOf(map, hub)
+  if (artists.length < LABEL_GRAPH_MIN_ARTISTS) return null
 
-  const artistIds = new Set<number>()
-  for (const edge of map.edges) {
-    const otherId = edge.source === hub.id ? edge.target : edge.target === hub.id ? edge.source : null
-    if (otherId === null) continue
-    if (nodesById.get(otherId)?.kind === 'artist') artistIds.add(otherId)
-  }
-  if (artistIds.size < LABEL_GRAPH_MIN_ARTISTS) return null
-
+  const artistIds = new Set(artists.map(artist => artist.id))
   const ties = map.edges.filter(edge => artistIds.has(edge.source) && artistIds.has(edge.target))
-  const artists = [...artistIds]
-    .map(id => nodesById.get(id)!)
-    .sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name))
+  artists.sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name))
   return { hub, artists, ties }
 }
 
 /** Whether the map can draw this hub's own graph. */
 export function hasLabelGraph(map: SceneMap, hub: SceneMapNode): boolean {
-  return hub.kind === 'label' && buildLabelGraph(map, hub.slug) !== null
+  return hub.kind === 'label' && rosterOf(map, hub).length >= LABEL_GRAPH_MIN_ARTISTS
+}
+
+/** The artists at the other end of the hub's edges, in map order. */
+function rosterOf(map: SceneMap, hub: SceneMapNode): SceneMapNode[] {
+  const neighbourIds = new Set<number>()
+  for (const edge of map.edges) {
+    if (edge.source === hub.id) neighbourIds.add(edge.target)
+    else if (edge.target === hub.id) neighbourIds.add(edge.source)
+  }
+  return map.nodes.filter(node => node.kind === 'artist' && neighbourIds.has(node.id))
 }
 
 /**
