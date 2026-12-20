@@ -1,6 +1,6 @@
 import { test, expect } from '../fixtures'
 import type { Locator, Page } from '@playwright/test'
-import { CLIENT_NAVIGATION_TIMEOUT_MS } from '../helpers/navigation'
+import { CLIENT_NAVIGATION_TIMEOUT_MS, warmRoutes } from '../helpers/navigation'
 import {
   countWebGL2DrawCalls,
   pinCanvas2D,
@@ -34,9 +34,9 @@ test.use({
   isMobile: true,
 })
 
-// In order, in one worker: every case here draws the mark on the CPU, so only
-// one of them at a time loads the shard. The project config runs files fully
-// parallel.
+// In order, in one worker: the cases that draw the mark draw it on the CPU
+// (Canvas 2D, or WebGL2 through SwiftShader), so only one of them at a time
+// loads the shard. The project config runs files fully parallel.
 test.describe.configure({ mode: 'default' })
 
 const NAMEPLATE_PREFERENCES_API = '/api/auth/preferences/nameplate'
@@ -197,7 +197,9 @@ async function tapMarkAndFollow(mark: Locator) {
   const writes = () => page.evaluate(() => (window as unknown as HistoryWrites).historyWrites)
   const before = await writes()
   await mark.tap({ position: { x: 100, y: 15 } })
-  await expect.poll(writes, { message: 'the home link did not follow the tap' }).toBeGreaterThan(before)
+  await expect
+    .poll(writes, { message: 'the home link did not follow the tap', timeout: CLIENT_NAVIGATION_TIMEOUT_MS })
+    .toBeGreaterThan(before)
   await expect(page).toHaveURL(/\/$/)
 }
 
@@ -209,6 +211,12 @@ async function setMotion(page: Page, motion: boolean) {
 }
 
 test.describe('Phone bar mark (signed in, 390)', () => {
+  // The arrival case leaves home for /shows: compiled here, under this hook's
+  // budget, not inside that hop's URL wait.
+  test.beforeAll(async ({ browser }, testInfo) => {
+    await warmRoutes(browser, testInfo, ['/shows'])
+  })
+
   test('draws its still frame with WebGL2 at rest, with no control in the bar, and a tap does not strike', async ({
     authenticatedPage: page,
   }) => {
@@ -256,7 +264,7 @@ test.describe('Phone bar mark (signed in, 390)', () => {
     authenticatedPage: page,
   }) => {
     // About 17 s of fixed watching (the 11 s rest watch, the two arrival
-    // watches) on top of three page loads, one a first compile of /shows.
+    // watches) on top of three page loads.
     test.slow()
     const mark = await openCanvas2DMark(page)
 
@@ -325,7 +333,7 @@ test.describe('Phone bar mark (signed in, 390)', () => {
       expect(await page.evaluate(key => sessionStorage.getItem(key), INTRO_PLAYED_KEY)).toBeNull()
 
       await tapMarkAndFollow(mark)
-      await expect.poll(async () => (await readFlatCanvas(mark)).strokes).toBeGreaterThan(0)
+      await expect.poll(async () => (await readFlatCanvas(mark)).strokes, { timeout: 10_000 }).toBeGreaterThan(0)
     })
   })
 
