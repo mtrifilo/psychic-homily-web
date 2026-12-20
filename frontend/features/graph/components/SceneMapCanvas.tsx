@@ -425,11 +425,12 @@ export function SceneMapCanvas({
       // provides one: `paintNodes` saves once before the loop, but the default
       // `nodeCanvasObjectMode` is 'replace', whose branch restores INSIDE the
       // loop, so the first node empties the stack and every later restore is a
-      // no-op. The real reason is narrower: this callback resets the one piece
-      // of ctx state every node sets (globalAlpha) unconditionally below, and
-      // the one transform it applies is balanced by its own save/restore.
-      // Anything else added here (setLineDash, shadowBlur, textAlign, filter)
-      // WILL leak into the label pass and the next frame.
+      // no-op. The real reason is narrower: globalAlpha is reset unconditionally
+      // below, the one transform is balanced by its own save/restore, and the
+      // rest of what is left behind (fillStyle, and the label square's
+      // lineWidth and strokeStyle) is set afresh by every later paint that
+      // reads it. Anything else added here (setLineDash, shadowBlur, textAlign,
+      // filter) WILL leak into the label pass and the next frame.
       let alpha = !focusedIds || focusedIds.has(node.id) ? 1 : BACKGROUND_ALPHA
 
       // ── The reveal ─────────────────────────────────────────────────────
