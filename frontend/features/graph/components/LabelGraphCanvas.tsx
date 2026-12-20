@@ -74,6 +74,7 @@ export function LabelGraphCanvas({
       onNodeClick={handleNodeClick}
       onBackgroundClick={onBackgroundClick}
       focusNodeId={focusNodeId}
+      labelRosterStyle
     />
   )
 }

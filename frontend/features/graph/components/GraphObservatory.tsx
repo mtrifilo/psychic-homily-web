@@ -400,7 +400,10 @@ function Trail({
   )
 }
 
-/** One row of the connections list: an artist, with its home when known. */
+/**
+ * One row of the connections list: an artist, with its home in the right
+ * column. A list without homes (`showsHome` false) leaves that column empty.
+ */
 interface GraphListRow extends GraphAnchor {
   city?: string
   state?: string
@@ -411,11 +414,13 @@ function AccessibleGraphList({
   nodes,
   onSelect,
   collapsible = false,
+  showsHome = true,
 }: {
   centerName: string
   nodes: readonly GraphListRow[]
   onSelect: (node: GraphListRow, trigger: HTMLButtonElement) => void
   collapsible?: boolean
+  showsHome?: boolean
 }) {
   const list = (
     <ul className="mt-3 divide-y divide-border/50" aria-label={`Artists connected to ${centerName}`}>
@@ -427,9 +432,11 @@ function AccessibleGraphList({
             className="flex w-full items-center justify-between gap-3 py-3 text-left hover:text-link"
           >
             <span className="font-medium">{node.name}</span>
-            <span className="text-xs text-muted-foreground">
-              {[node.city, node.state].filter(Boolean).join(', ') || 'Artist'}
-            </span>
+            {showsHome && (
+              <span className="text-xs text-muted-foreground">
+                {[node.city, node.state].filter(Boolean).join(', ') || 'Artist'}
+              </span>
+            )}
           </button>
         </li>
       ))}
@@ -1320,6 +1327,7 @@ export function GraphObservatory() {
                       centerName={labelGraph.hub.name}
                       nodes={labelGraph.artists}
                       onSelect={handleListSelect}
+                      showsHome={false}
                     />
                   )}
                   {isCanvasUsable && (
@@ -1327,6 +1335,7 @@ export function GraphObservatory() {
                       centerName={labelGraph.hub.name}
                       nodes={labelGraph.artists}
                       onSelect={handleListSelect}
+                      showsHome={false}
                       collapsible
                     />
                   )}

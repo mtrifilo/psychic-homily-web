@@ -118,11 +118,12 @@ export interface LabelGraphView {
  * Each artist keeps its whole-map neighbourhood: one cluster per community,
  * coloured by the same `sceneMapColorIndex` the whole map uses, so an artist
  * is the same colour on both. The hub carries no cluster, as on every graph.
+ * Drawn in the view's label-roster style, a cluster only colours its nodes.
  *
  * Spokes take the shared label-hub edge type, which the view needs to lay out
- * the ring and to keep the hub. Ties between artists carry no type: the map
- * does not know why two artists are tied, and an untyped link draws plain and
- * shows no tip.
+ * the ring and to keep the hub; the roster style draws them faint, with no
+ * tip. Ties between artists carry no type: the map does not know why two
+ * artists are tied, and an untyped link draws plain and shows no tip.
  *
  * `upcoming_show_count` is 0 on every node: the map knows only whether an
  * artist has an upcoming show, not how many, and the view prints the number.
@@ -174,7 +175,6 @@ export function toLabelGraphView(
       source_id: graph.hub.id,
       target_id: artist.id,
       type: LABEL_HUB_SPOKE_EDGE_TYPE,
-      detail: { label_name: graph.hub.name },
     })),
     ...graph.ties.map(tie => ({
       source_id: tie.source,

@@ -117,13 +117,12 @@ describe('LabelGraphCanvas node hover tip', () => {
     }
   })
 
-  it('shows no tip on a tie between two artists, and an escaped one on a spoke', () => {
+  it('shows no tip on a tie between two artists or on a line from the label', () => {
     const { graphData, linkLabel } = h.props.value
     const tie = graphData.links.find((link: { type: string }) => link.type === '')
     const spoke = graphData.links.find((link: { type: string }) => link.type === 'on_label')
     expect(linkLabel(tie)).toBe('')
-    expect(linkLabel(spoke)).not.toMatch(/[<>]/)
-    expect(parsedAsHtml(linkLabel(spoke))).toEqual({ text: `On ${MARKUP} & Co`, elements: 0 })
+    expect(linkLabel(spoke)).toBe('')
   })
 
   it('shows a name with an ampersand unchanged', () => {

@@ -223,6 +223,17 @@ const ISOLATE_RADIUS = 5
 // but the padding stays as measured).
 const ZOOM_FIT_PADDING_PX = 40
 
+// A label roster's spokes take the whole map's faint backbone-line
+// treatment: the muted foreground at these alphas, at this width.
+const ROSTER_SPOKE_REST_ALPHA_HEX = '2e'
+const ROSTER_SPOKE_FOCUSED_ALPHA_HEX = 'cc'
+const ROSTER_SPOKE_DIMMED_ALPHA_HEX = alphaToHex(BACKGROUND_ALPHA / 2)
+const ROSTER_SPOKE_WIDTH = 1.5
+const NO_LINE_DASH: number[] = []
+
+// A colour-only cluster set lays out with no centroids at all.
+const NO_CENTROIDS = new Map<string, { x: number; y: number }>()
+
 const HULL_FADE_START = 1.0
 const HULL_FADE_END = 1.6
 const HULL_FILL_ALPHA_MAX = 0.12
@@ -487,6 +498,13 @@ export interface ForceGraphViewProps {
    * hover cannot recover a suppressed name.
    */
   showIsolateShelfLabel?: boolean
+  /**
+   * The presentation of a label's own graph, off by default. Clusters only
+   * colour their nodes: no pull toward a centroid ring and no hulls, so the
+   * label hub stays in the middle of its roster. The hub's spokes draw as
+   * faint grey lines with no hover tip. Every other link is unchanged.
+   */
+  labelRosterStyle?: boolean
 }
 
 export interface GraphNodeLabelStyle {
@@ -523,6 +541,7 @@ export function ForceGraphView({
   onBackgroundClick,
   focusNodeId = null,
   showIsolateShelfLabel = false,
+  labelRosterStyle = false,
 }: ForceGraphViewProps) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const graphRef = useRef<any>(null)
@@ -661,11 +680,12 @@ export function ForceGraphView({
   // Cluster centroids steer non-isolate nodes via forceX/forceY; the isolate
   // shelf parks artists with no edges along the bottom margin.
   const centroids = useMemo(() => {
+    if (labelRosterStyle) return NO_CENTROIDS
     const visibleClusterIDs = clusters
       .filter(c => !hiddenClusterIDs || !hiddenClusterIDs.has(c.id))
       .map(c => c.id)
     return computeCentroids(visibleClusterIDs, containerWidth, graphHeight)
-  }, [clusters, hiddenClusterIDs, containerWidth, graphHeight])
+  }, [clusters, hiddenClusterIDs, containerWidth, graphHeight, labelRosterStyle])
 
   // Labeled isolate shelf (PSY-1454): geometry shared with the pinning effect
   // below, and the caption's {N} — the isolates ACTUALLY rendered after the
@@ -1482,6 +1502,7 @@ export function ForceGraphView({
         return // eslint-disable-next-line @typescript-eslint/no-explicit-any
       ;(ctx as any).__forceGraphHullPainted = true
 
+      if (labelRosterStyle) return
       if (globalScale >= HULL_FADE_END) return
 
       const fadeT = Math.max(
@@ -1539,7 +1560,7 @@ export function ForceGraphView({
         }
       }
     },
-    [renderData.nodes, clustersByID, palette, focusedIds]
+    [renderData.nodes, clustersByID, palette, focusedIds, labelRosterStyle]
   )
 
   // Reset the per-frame hull-painted flag at the start of each render pass,
@@ -1567,12 +1588,34 @@ export function ForceGraphView({
     [showIsolateShelfLabel, renderedIsolateCount, palette, shelfGeometry]
   )
 
+  // In the label-roster style a spoke leaves the typed-edge grammar below and
+  // draws as a faint solid line with no tip; every other link keeps it.
+  const rosterSpokeColors = useMemo(
+    () => ({
+      rest: withHexAlpha(palette.mutedForeground, ROSTER_SPOKE_REST_ALPHA_HEX),
+      focused: withHexAlpha(palette.mutedForeground, ROSTER_SPOKE_FOCUSED_ALPHA_HEX),
+      dimmed: withHexAlpha(palette.mutedForeground, ROSTER_SPOKE_DIMMED_ALPHA_HEX),
+    }),
+    [palette.mutedForeground]
+  )
+  const isRosterSpoke = useCallback(
+    (link: RenderLink) => labelRosterStyle && link.type === LABEL_HUB_SPOKE_EDGE_TYPE,
+    [labelRosterStyle]
+  )
+
   // ── PSY-1083: typed-edge grammar ──
   // Links that carry a `type` speak the shared grammar (per-type color,
   // dash, magnitude width, tooltip). Untyped links keep the pre-PSY-1083
   // monochrome styling so payloads without types regress nothing.
   const linkColor = useCallback(
     (link: RenderLink) => {
+      if (isRosterSpoke(link)) {
+        if (!focusedIds) return rosterSpokeColors.rest
+        const inFocus =
+          focusedIds.has(endpointId(link.source)) &&
+          focusedIds.has(endpointId(link.target))
+        return inFocus ? rosterSpokeColors.focused : rosterSpokeColors.dimmed
+      }
       // Hover-focus (PSY-1225): a link is foreground only when BOTH its endpoints are in the
       // foreground set — those keep their resting full color so the focused neighborhood's
       // edges stay crisp; every other link fades to the background alpha. Typed links fade
@@ -1602,26 +1645,27 @@ export function ForceGraphView({
       // applies to its cross-connections.
       return link.is_cross_cluster ? withHexAlpha(color, '66') : color
     },
-    [palette, focusedIds]
+    [palette, focusedIds, isRosterSpoke, rosterSpokeColors]
   )
 
   const linkWidth = useCallback((link: RenderLink) => {
+    if (isRosterSpoke(link)) return ROSTER_SPOKE_WIDTH
     if (!link.type) return link.is_cross_cluster ? 0.6 : 1.1
     return edgeWidth(link.type, link.score)
-  }, [])
+  }, [isRosterSpoke])
 
   // force-graph's native linkLineDash (PSY-1079 spike: cheap, no custom
   // canvas renderer needed). edgeLineDash('') returns [] = solid.
   const linkLineDash = useCallback(
-    (link: RenderLink) => edgeLineDash(link.type),
-    []
+    (link: RenderLink) => (isRosterSpoke(link) ? NO_LINE_DASH : edgeLineDash(link.type)),
+    [isRosterSpoke]
   )
 
   // PSY-362-style hover tooltip on typed edges, surfacing the raw signal
-  // behind the connection. Untyped links get no tooltip.
+  // behind the connection. Untyped links and roster spokes get no tooltip.
   const linkLabel = useCallback(
-    (link: RenderLink) => (link.type ? buildLinkLabel(link) : ''),
-    []
+    (link: RenderLink) => (link.type && !isRosterSpoke(link) ? buildLinkLabel(link) : ''),
+    [isRosterSpoke]
   )
 
   // Self-heal a stranded solo (code-review finding): if the soloed type's

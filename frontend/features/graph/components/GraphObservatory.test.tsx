@@ -1010,9 +1010,9 @@ describe('GraphObservatory', () => {
       expect(screen.queryByLabelText(/Label graph for/)).not.toBeInTheDocument()
       const list = screen.getByRole('list', { name: 'Artists connected to Matador Records' })
       expect(within(list).getAllByRole('button').map(row => row.textContent)).toEqual([
-        'DinersArtist',
-        'Playboy ManbabyArtist',
-        'Fake FruitArtist',
+        'Diners',
+        'Playboy Manbaby',
+        'Fake Fruit',
       ])
       // The label's card heads the list, and stays while an artist is open.
       expect(screen.getByRole('region', { name: 'About Matador Records' })).toHaveTextContent(
