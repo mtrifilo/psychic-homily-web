@@ -51,9 +51,8 @@ export interface ImageHeader {
  * a renderer. That is a materially larger attack surface than a raster header,
  * for a format essentially no gig flyer uses. Do not "fix" this by adding it.
  *
- * Kept dependency-free: this is imported into an edge bundle, where OG failures
- * surface at DEPLOY time rather than at build, so an image-parsing library is
- * exactly the kind of weight not worth carrying for three format headers.
+ * Kept dependency-free: an image-parsing library is not worth carrying into
+ * every share-card route for three format headers.
  */
 export function readImageHeader(bytes: Uint8Array): ImageHeader | null {
   return readPng(bytes) ?? readGif(bytes) ?? readJpeg(bytes)

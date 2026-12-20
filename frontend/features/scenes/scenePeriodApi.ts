@@ -3,9 +3,8 @@
  * and nothing else.
  *
  * A leaf module by design, importing only leaf helpers: the weekly share card
- * renders on the edge runtime, and reaching this through a page module
- * would drag the page view and its JSON-LD helpers into that bundle for no
- * reason.
+ * imports it, and reaching this through a page module would drag the page view
+ * and its JSON-LD helpers into that card's bundle for no reason.
  *
  * The two-phase freshness probe below is the subtlest thing in this feature,
  * and it rests on an observation about a specific Next version. It lives here,

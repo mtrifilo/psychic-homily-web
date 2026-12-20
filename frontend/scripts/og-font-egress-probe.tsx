@@ -23,10 +23,9 @@ const read = (f: string) => {
   return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
 }
 
-// Mirrors fetchBrandFonts() in lib/og/brand.ts exactly -- same files, same
-// family names, same weights, same order. Rebuilt here rather than imported
-// because the module loads its assets through `fetch(new URL(..., import.meta.url))`,
-// which is a bundler affordance that does not resolve outside a Next build.
+// Mirrors readBrandFonts() in lib/og/brandFonts.ts exactly -- same files, same
+// family names, same weights, same order. Rebuilt here so `--no-fallback` can
+// drop the coverage face, which the real loader never does on purpose.
 const brandOnly = process.argv.includes('--no-fallback')
 
 const fonts = [
@@ -74,7 +73,7 @@ const COVERED: Array<[string, string]> = [
 const UNCOVERED: Array<[string, string]> = [
   ['CJK', '東京'],
   ['Hangul', '서울'],
-  // Dropped to fit the 1 MiB edge limit, not by preference.
+  // Dropped to fit the 1 MiB Edge limit the cards were built under, not by preference.
   ['Vietnamese', 'Đà Nẵng'],
   ['Emoji', 'Chicago 🔥'],
 ]

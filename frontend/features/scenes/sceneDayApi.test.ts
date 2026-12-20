@@ -268,8 +268,7 @@ describe('fetchSceneDay', () => {
 
   // `date` is checked for shape and not for the day route's year bounds: the
   // route already applies those to the segment it serves, and importing the
-  // bounded rule here would pull the day formatting stack into the edge-runtime
-  // share card.
+  // bounded rule here would pull the day formatting stack into the share card.
   it('serves a well-formed date outside the day route year bounds', async () => {
     fetchMock.mockResolvedValue(jsonResponse(day({ date: '1998-07-31' })))
 

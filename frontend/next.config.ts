@@ -217,6 +217,8 @@ const nextConfig: NextConfig = {
   //     the timer or an on-demand `revalidatePath` busts it (see
   //     `lib/proxy-revalidation.ts`, which works with no `cacheTag`).
   cacheComponents: true,
+  // Keeps the pre-16.5 prefetch behaviour on purpose; adopting `true` is a separate, measured change.
+  partialPrefetching: false,
   experimental: {
     // Renders `app/global-not-found.tsx` for a URL that matches no route. The
     // root layout cannot: its session read leaves the prerendered 404 a

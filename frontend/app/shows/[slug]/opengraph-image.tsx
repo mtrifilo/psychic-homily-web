@@ -48,7 +48,6 @@ import {
   venueOverflows,
 } from '@/features/shows/showOgLayout'
 
-export const runtime = 'edge'
 export const alt = 'Show details'
 export const size = OG_SIZE
 export const contentType = OG_CONTENT_TYPE
@@ -454,8 +453,8 @@ function renderCard(
               style={{
                 display: 'flex',
                 fontFamily: OG_FONT_FAMILY.sans,
-                // 400, not the design's Medium: the edge bundle carries no
-                // 500 instance (see the WEIGHTS note in `lib/og/brand.ts`), and
+                // 400, not the design's Medium: no 500 instance ships (see
+                // the WEIGHTS note in `lib/og/brand.ts`), and
                 // `fitVenueSize` measures this line against the 400 table.
                 fontWeight: 400,
                 fontSize: venueSize,
