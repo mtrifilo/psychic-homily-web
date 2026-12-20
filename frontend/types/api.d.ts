@@ -15643,7 +15643,7 @@ export interface components {
              * @enum {string}
              */
             entity_type: "venue" | "label";
-            /** @description JSON object (at most 16 KiB) with the settings for fetch_kind. May hold a value the venue's public page gives every browser; never a private credential. Omitted or null stores none. */
+            /** @description JSON object (at most 16 KiB) with the settings for fetch_kind. Numbers must be written without an exponent. May hold a value the venue's public page gives every browser; never a private credential. Omitted or null stores none. */
             fetch_config?: unknown;
             /** @description How the source is fetched: 1 to 64 characters of a-z, 0-9, _ and - */
             fetch_kind: string;
