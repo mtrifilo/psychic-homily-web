@@ -161,7 +161,8 @@ export function ScryingGridWordmark({
    * - `rig`: the cells as a lighting rig (rigField.ts): a slow in-place
    *   breath at rest, a left-to-right chase on arrival (gated as `settle`'s
    *   intro is, and sharing its once-per-tab record), and strikes on a timer
-   *   that light and knock the cells they pass, then decay. A click or tap
+   *   that light and knock the cells they pass, then decay (a tuning with
+   *   `timedStrikes: false` has no timer). A click or tap
    *   strikes down at that x. The canvas reaches past the box (not past the
    *   viewport) so bolts are not cut off. Runs while on screen in a visible
    *   tab, at a lower rate (RigTuning's `restFrameRate`) while only the

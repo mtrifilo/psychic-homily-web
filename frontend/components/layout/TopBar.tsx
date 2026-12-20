@@ -1,12 +1,13 @@
 'use client'
 
+import { useState } from 'react'
+import dynamic from 'next/dynamic'
 import Image from 'next/image'
 import { usePathname } from 'next/navigation'
 import { ChromeLink } from '@/components/layout/nav/ChromeLink'
+import { CanvasSectionErrorBoundary } from '@/components/shared/CanvasSectionErrorBoundary'
 import { Moon, Sun } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { ScryingGridWordmark } from '@/features/home/components/scrying-grid/ScryingGridWordmark'
-import { WORDMARK_ONE_LINE } from '@/features/home/components/scrying-grid/wordmarkPresets'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import { cn } from '@/lib/utils'
 import { useThemeToggle } from './mode-toggle'
@@ -36,6 +37,18 @@ const glitchFilter = (
   </svg>
 )
 
+// The signed-in Home tab's mark (see TopBar's note). A separate chunk, so
+// the scripts every route loads carry none of the wordmark, its rig or the
+// account preferences it reads: the chunk is fetched only where the mark
+// renders, and the server render of such a page preloads it. Its own
+// Suspense boundary (the `loading` fallback, which draws nothing) keeps a
+// pending fetch from suspending anything around the bar. A failed fetch
+// throws to the error boundary around it, and the bar shows the eye instead.
+const HomeBarMark = dynamic(
+  () => import('@/features/home/components/HomeBarMark').then(module => module.HomeBarMark),
+  { loading: () => null }
+)
+
 // The global top bar (PSY-1013) — the primary navigation chrome that replaces
 // the retired left sidebar. It is a thin shell that composes:
 //   • brand (clickable logo, left-aligned) + explicit labelled PrimaryNav
@@ -55,7 +68,7 @@ const glitchFilter = (
 //
 // The signed-in Home tab's masthead: below `sm`, where the bar has no text
 // wordmark, on `/` for a viewer settled as signed in, the dot-field wordmark
-// takes the eye's cell. From `sm` this bar is as shipped and HomeNameplate
+// (HomeBarMark, the rig) takes the eye's cell. From `sm` this bar is as shipped and HomeNameplate
 // shows the wordmark instead; the two files' `sm` classes are one contract, so
 // change them together. It reads the same
 // settled auth signal as BottomTabBar, which AuthHydrator seeds before the
@@ -65,8 +78,11 @@ export function TopBar() {
   const { toggle: toggleTheme } = useThemeToggle()
   const pathname = usePathname()
   const { user, authStatus } = useAuthContext()
+  // Latched for the life of the bar: next/dynamic caches a failed import, so
+  // rendering the mark again would only throw again.
+  const [barMarkFailed, setBarMarkFailed] = useState(false)
   const showsHomeWordmark =
-    pathname === '/' && authStatus === 'authenticated' && user !== null
+    pathname === '/' && authStatus === 'authenticated' && user !== null && !barMarkFailed
   // Only a bar of a person's own links may lose one to a narrow row. See the
   // width note on the right group.
   const linksMayDrop = !isDefaultTopBar(useNavShortcuts().topBar)
@@ -96,13 +112,9 @@ export function TopBar() {
                 padding: 100vw less the two 16px paddings, the search target
                 and a 16px gap. Nothing else shares the row below `sm`. */}
             {showsHomeWordmark && (
-              <ScryingGridWordmark
-                preset="bar"
-                lines={WORDMARK_ONE_LINE}
-                heading={false}
-                motion="settle"
-                className="max-w-[calc(100vw-5.25rem)] sm:hidden"
-              />
+              <CanvasSectionErrorBoundary sentryTag="home-bar-mark" onError={() => setBarMarkFailed(true)}>
+                <HomeBarMark className="max-w-[calc(100vw-5.25rem)] sm:hidden" />
+              </CanvasSectionErrorBoundary>
             )}
             <div
               className={cn(
