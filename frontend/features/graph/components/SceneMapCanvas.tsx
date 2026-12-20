@@ -76,12 +76,7 @@ import {
   type SceneMapLabelCandidate,
   type WorldBounds,
 } from '../sceneMapLabels'
-import {
-  ARTIST_DOT_DIAMETER,
-  LABEL_SQUARE_WIDTH,
-  markerMapRadius,
-  sceneMapMarkerRadii,
-} from '../sceneMapMarkerSize'
+import { createMapRadiiCache, sceneMapMarkerRadii } from '../sceneMapMarkerSize'
 
 // Same generic-erasure cast the ego graph uses: `next/dynamic` strips
 // react-force-graph-2d's generic parameters, so the callback props would fall
@@ -134,6 +129,14 @@ const noLinkTip = () => ''
  * live radius, so it keeps the same proportion to its dot at every zoom.
  */
 const UPCOMING_SHOW_REFERENCE_RADIUS = 7
+
+/**
+ * Half the width of the halo stroke the shared label-square marker draws, in
+ * map units. The stroke is the background colour and straddles the square's
+ * edge, so the square's path is drawn this far outside its size and the
+ * visible fill is exactly the size the rule gives.
+ */
+const LABEL_HUB_HALO_HALF_WIDTH = 0.5
 
 /**
  * Ramp slot for the label family, matching the `--chart-6` the ego palette
@@ -247,6 +250,7 @@ export function SceneMapCanvas({
   // A ref, not state: it is written in the same task as the fit, before the
   // library paints the fitted frame, and only paint callbacks read it.
   const openingZoomRef = useRef<number | null>(null)
+  const [mapRadiiAt] = useState(createMapRadiiCache)
 
   // The dynamic chunk can attach the canvas AFTER the first render (cold mount),
   // so the initial fit has to depend on the attachment rather than on mount —
@@ -368,8 +372,8 @@ export function SceneMapCanvas({
   const labelCandidates = useMemo(() => {
     const candidates: SceneMapLabelCandidate[] = []
     for (const node of map.nodes) {
-      const tier = nameStyles.get(node.id)
-      if (!tier) continue
+      const style = nameStyles.get(node.id)
+      if (!style) continue
       const isHub = node.kind === 'label'
       candidates.push({
         id: node.id,
@@ -379,8 +383,8 @@ export function SceneMapCanvas({
         // The name only. A hub's home line would be drawn at the shared
         // caption ratio, under the 12 px floor; the hub's panel states it.
         text: truncateLabel(node.name),
-        fontSize: tier.fontSize,
-        fontWeight: tier.fontWeight,
+        fontSize: style.fontSize,
+        fontWeight: style.fontWeight,
         // Rank 0 is the most central node, and `renderGraphLabels` keeps the
         // HIGHER priority on a collision, so the rank is inverted here.
         //
@@ -434,8 +438,8 @@ export function SceneMapCanvas({
       // fixed-layout design exists to preserve, and there is no simulation here
       // that could move one.
       const frame = liveReplay ? liveReplay.readFrame() : null
-      const openingZoom = openingZoomRef.current
-      let radius = markerMapRadius(ARTIST_DOT_DIAMETER, globalScale, openingZoom)
+      const markerRadii = mapRadiiAt(globalScale, openingZoomRef.current)
+      let radius = markerRadii.artist
       let fill = fillById.get(node.id) ?? palette.otherCluster
       if (frame?.active && timeline) {
         if (node.kind === 'label') {
@@ -474,7 +478,7 @@ export function SceneMapCanvas({
           ctx,
           node.x,
           node.y,
-          markerMapRadius(LABEL_SQUARE_WIDTH, globalScale, openingZoom),
+          markerRadii.label + LABEL_HUB_HALO_HALF_WIDTH,
           fill,
           palette.labelHalo,
         )
@@ -498,6 +502,7 @@ export function SceneMapCanvas({
       ctx.globalAlpha = 1
     },
     [
+      mapRadiiAt,
       fillById,
       palette.labelHalo,
       palette.otherCluster,
@@ -519,19 +524,18 @@ export function SceneMapCanvas({
   // at the opening view, and the tip would name the wrong one.
   const nodePointerAreaPaint = useCallback(
     (node: MapNode, color: string, ctx: CanvasRenderingContext2D, globalScale: number) => {
-      const openingZoom = openingZoomRef.current
+      const markerRadii = mapRadiiAt(globalScale, openingZoomRef.current)
       ctx.beginPath()
       if (node.kind === 'label') {
-        const half = markerMapRadius(LABEL_SQUARE_WIDTH, globalScale, openingZoom)
+        const half = markerRadii.label
         ctx.rect(node.x - half, node.y - half, half * 2, half * 2)
       } else {
-        const radius = markerMapRadius(ARTIST_DOT_DIAMETER, globalScale, openingZoom)
-        ctx.arc(node.x, node.y, radius, 0, Math.PI * 2)
+        ctx.arc(node.x, node.y, markerRadii.artist, 0, Math.PI * 2)
       }
       ctx.fillStyle = color
       ctx.fill()
     },
-    [],
+    [mapRadiiAt],
   )
 
   // ── Labels ─────────────────────────────────────────────────────────────

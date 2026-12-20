@@ -147,11 +147,23 @@ function drawnDotDiameter(id: number, zoom: number): number {
   return recorded.arcs[0] * 2 * zoom
 }
 
-/** Screen px width of the label square the canvas draws at `zoom`. */
-function drawnSquareWidth(zoom: number): number {
+/**
+ * The label square the canvas draws at `zoom`, as the VISIBLE fill in map
+ * units: the shared marker strokes its path with a 1-map-unit halo in the
+ * background colour, centred on the edge, so half of it covers the fill.
+ */
+function drawnSquareFill(zoom: number): [number, number, number, number] {
   const { ctx, recorded } = recordingCtx()
   forceGraphProps.nodeCanvasObject(mapNode(LABEL), ctx, zoom)
-  return recorded.rects[0][2] * zoom
+  // The halo width this helper subtracts; it fails here if the shared marker's changes.
+  expect(ctx.lineWidth).toBe(1)
+  const [x, y, w, h] = recorded.rects[0]
+  return [x + 0.5, y + 0.5, w - 1, h - 1]
+}
+
+/** Screen px width of the label square's visible fill at `zoom`. */
+function drawnSquareWidth(zoom: number): number {
+  return drawnSquareFill(zoom)[2] * zoom
 }
 
 function hitArea(id: number, zoom: number): Recorded {
@@ -191,16 +203,11 @@ describe('SceneMapCanvas: markers sized from the opening view', () => {
     vi.clearAllMocks()
   })
 
-  it('fits once the canvas attaches and sizes against the zoom the fit landed on', () => {
-    renderCanvas()
-    expect(camera.zoomToFit).toHaveBeenCalled()
-    // The camera reports 1 before the fit and the opening zoom after it; 6 px
-    // at the opening zoom proves the zoom was read after the fit.
-    expect(drawnDotDiameter(1, OPENING_ZOOM)).toBeCloseTo(6, 6)
-  })
-
   it('draws an artist dot 6 px wide at the opening view and 9 px at three times it', () => {
     renderCanvas()
+    expect(camera.zoomToFit).toHaveBeenCalled()
+    // The camera reports 1 before the fit and the opening zoom after it, so
+    // 6 px here also proves the opening zoom was read after the fit.
     expect(drawnDotDiameter(1, OPENING_ZOOM)).toBeCloseTo(6, 6)
     expect(drawnDotDiameter(1, 3 * OPENING_ZOOM)).toBeCloseTo(9, 6)
   })
@@ -218,9 +225,9 @@ describe('SceneMapCanvas: markers sized from the opening view', () => {
       forceGraphProps.nodeCanvasObject(mapNode(1), ctx, zoom)
       expect(hitArea(1, zoom).arcs, `artist at ${zoom}`).toEqual([drawn.arcs[0]])
 
-      const square = recordingCtx()
-      forceGraphProps.nodeCanvasObject(mapNode(LABEL), square.ctx, zoom)
-      expect(hitArea(LABEL, zoom).rects, `label at ${zoom}`).toEqual([square.recorded.rects[0]])
+      const [hit] = hitArea(LABEL, zoom).rects
+      const fill = drawnSquareFill(zoom)
+      for (let i = 0; i < 4; i += 1) expect(hit[i], `label at ${zoom}`).toBeCloseTo(fill[i], 9)
     }
   })
 

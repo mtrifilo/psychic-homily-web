@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   ARTIST_DOT_DIAMETER,
   LABEL_SQUARE_WIDTH,
-  markerMapRadius,
+  createMapRadiiCache,
   markerScreenSize,
   sceneMapMarkerRadii,
 } from './sceneMapMarkerSize'
@@ -62,12 +62,24 @@ describe('markerScreenSize', () => {
   })
 })
 
-describe('markerMapRadius', () => {
-  it('converts half the screen size into map units at the zoom', () => {
+describe('createMapRadiiCache', () => {
+  it('converts both screen radii into map units at the zoom', () => {
+    const mapRadiiAt = createMapRadiiCache()
     // 3 px at the opening zoom is 3 / 0.41 map units; 4.5 px at three times it.
-    expect(markerMapRadius(ARTIST_DOT_DIAMETER, K0, K0)).toBeCloseTo(3 / K0, 9)
-    expect(markerMapRadius(ARTIST_DOT_DIAMETER, 3 * K0, K0)).toBeCloseTo(4.5 / (3 * K0), 9)
-    expect(markerMapRadius(LABEL_SQUARE_WIDTH, 3 * K0, K0) * 3 * K0).toBeCloseTo(8, 9)
+    expect(mapRadiiAt(K0, K0).artist).toBeCloseTo(3 / K0, 9)
+    expect(mapRadiiAt(K0, K0).label).toBeCloseTo(6 / K0, 9)
+    const zoomed = mapRadiiAt(3 * K0, K0)
+    expect(zoomed.artist * 3 * K0).toBeCloseTo(4.5, 9)
+    expect(zoomed.label * 3 * K0).toBeCloseTo(8, 9)
+  })
+
+  it('hands back the same answer for every node at one zoom, and a new one when either zoom changes', () => {
+    const mapRadiiAt = createMapRadiiCache()
+    const first = mapRadiiAt(K0, K0)
+    expect(mapRadiiAt(K0, K0)).toBe(first)
+    expect(mapRadiiAt(2 * K0, K0)).not.toBe(first)
+    const refit = mapRadiiAt(2 * K0, 2 * K0)
+    expect(refit.artist * 2 * K0).toBeCloseTo(3, 9)
   })
 })
 

@@ -12,26 +12,21 @@
  * answer for one zoom.
  */
 
-/** A marker's on-screen size at the opening view and at three times its zoom. */
+/** A marker's on-screen size at the opening view, and how fast it grows. */
 export interface MarkerSizeRule {
   readonly atOpeningPx: number
-  readonly atThreeTimesPx: number
-  /** The curve's exponent: the one that passes through both points. */
+  /** The exponent of the curve through the opening and three-times points. */
   readonly exponent: number
 }
 
 function markerSizeRule(atOpeningPx: number, atThreeTimesPx: number): MarkerSizeRule {
-  return {
-    atOpeningPx,
-    atThreeTimesPx,
-    exponent: Math.log(atThreeTimesPx / atOpeningPx) / Math.log(3),
-  }
+  return { atOpeningPx, exponent: Math.log(atThreeTimesPx / atOpeningPx) / Math.log(3) }
 }
 
-/** Artist dot DIAMETER. */
+/** Artist dot DIAMETER: 6 px at the opening view, 9 px at three times its zoom. */
 export const ARTIST_DOT_DIAMETER = markerSizeRule(6, 9)
 
-/** Label square WIDTH. */
+/** Label square WIDTH: 12 px at the opening view, 16 px at three times its zoom. */
 export const LABEL_SQUARE_WIDTH = markerSizeRule(12, 16)
 
 /**
@@ -49,27 +44,13 @@ export function markerScreenSize(
   return rule.atOpeningPx * (zoom / openingZoom) ** rule.exponent
 }
 
-/**
- * Half a marker's on-screen size, in MAP units at `zoom`: the radius a dot is
- * drawn at, or the half-width of a square, on a canvas already in map space.
- */
-export function markerMapRadius(
-  rule: MarkerSizeRule,
-  zoom: number,
-  openingZoom: number | null,
-): number {
-  return markerScreenSize(rule, zoom, openingZoom) / 2 / zoom
-}
-
-/**
- * The two marker radii in SCREEN px at one zoom: an artist dot's radius and a
- * label square's half-width.
- */
+/** An artist dot's radius and a label square's half-width, in one unit. */
 export interface SceneMapMarkerRadii {
   artist: number
   label: number
 }
 
+/** Both marker radii in SCREEN px at one zoom. */
 export function sceneMapMarkerRadii(
   zoom: number,
   openingZoom: number | null,
@@ -77,5 +58,29 @@ export function sceneMapMarkerRadii(
   return {
     artist: markerScreenSize(ARTIST_DOT_DIAMETER, zoom, openingZoom) / 2,
     label: markerScreenSize(LABEL_SQUARE_WIDTH, zoom, openingZoom) / 2,
+  }
+}
+
+/**
+ * Both marker radii in MAP units at one zoom, for a canvas already in map
+ * space. Every node in a frame is painted at the same zoom, so the returned
+ * function recomputes only when the zoom or the opening zoom changes and
+ * otherwise hands back the same object.
+ */
+export function createMapRadiiCache(): (
+  zoom: number,
+  openingZoom: number | null,
+) => SceneMapMarkerRadii {
+  let cachedZoom = Number.NaN
+  let cachedOpeningZoom: number | null = null
+  let radii: SceneMapMarkerRadii = { artist: 0, label: 0 }
+  return (zoom, openingZoom) => {
+    if (zoom !== cachedZoom || openingZoom !== cachedOpeningZoom) {
+      const screen = sceneMapMarkerRadii(zoom, openingZoom)
+      radii = { artist: screen.artist / zoom, label: screen.label / zoom }
+      cachedZoom = zoom
+      cachedOpeningZoom = openingZoom
+    }
+    return radii
   }
 }
