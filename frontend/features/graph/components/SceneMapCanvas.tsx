@@ -13,12 +13,17 @@
  * cost at 5k nodes / 20k edges is drawing, not simulating).
  *
  * It reuses the shared vocabulary modules rather than either canvas component:
- * `graphPalette` (theme-resolved colors), `graphLabels` (tier ladder + halo
+ * `graphPalette` (theme-resolved colors), `graphLabels` (collision pass + halo
  * recipe), `graphMarkers` (hub square, upcoming-show dot), `graphFocus` (the
  * hover neighbourhood + dim grammar, though here an open hub panel holds the
  * focus against hover; see `focusedIds`). What is local is only what is genuinely
- * new: precomputed hull polygons, data-face region captions, and the grid label cull
- * that keeps a catalog-sized candidate set off the per-frame path.
+ * new: markers sized in screen px from the opening view (`sceneMapMarkerSize`),
+ * the map's own name sizes, and the grid label cull that keeps a catalog-sized
+ * candidate set off the per-frame path (`sceneMapLabels`).
+ *
+ * The canvas draws dots, label squares, lines and names, nothing else: the
+ * snapshot's regions colour the dots and feed the list under the map, and are
+ * neither outlined nor captioned here.
  */
 
 import {
@@ -34,13 +39,11 @@ import dynamic from 'next/dynamic'
 import type { ForceGraphMethods, ForceGraphProps } from 'react-force-graph-2d'
 
 import { escapeHtml } from '@/components/graph/escapeHtml'
-import { LABEL_HUB_HALF_EXTENT } from '@/components/graph/labelHub'
 import {
   drawLabelHubMarker,
   drawUpcomingShowDot,
 } from '@/components/graph/graphMarkers'
 import {
-  TOOL_LABEL_TIERS,
   renderGraphLabels,
   truncateLabel,
 } from '@/components/graph/graphLabels'
@@ -69,10 +72,16 @@ import {
 import type { SceneReplayFrame } from '../useSceneReplay'
 import {
   selectSceneMapLabels,
-  sceneMapLabelTiers,
+  sceneMapNameStyles,
   type SceneMapLabelCandidate,
   type WorldBounds,
 } from '../sceneMapLabels'
+import {
+  ARTIST_DOT_DIAMETER,
+  LABEL_SQUARE_WIDTH,
+  markerMapRadius,
+  sceneMapMarkerRadii,
+} from '../sceneMapMarkerSize'
 
 // Same generic-erasure cast the ego graph uses: `next/dynamic` strips
 // react-force-graph-2d's generic parameters, so the callback props would fall
@@ -120,35 +129,17 @@ const escapedNameTip = (node: MapNode) => escapeHtml(node.name)
 const noLinkTip = () => ''
 
 /**
- * Artist dot radius, a little under ForceGraphView's NODE_RADIUS of 8: a
- * whole-catalog map fits at a much lower zoom than an ego graph, so the dots
- * have to leave room for each other at the density the fitted view produces.
+ * The artist dot radius, in map units, that the shared upcoming-show marker's
+ * map-unit geometry is drawn against. The marker is scaled from it to the dot's
+ * live radius, so it keeps the same proportion to its dot at every zoom.
  */
-const ARTIST_RADIUS = 7
-/** Hub half-extent, from the shared PSY-1530 geometry. */
-const HUB_HALF_EXTENT = LABEL_HUB_HALF_EXTENT
+const UPCOMING_SHOW_REFERENCE_RADIUS = 7
 
 /**
  * Ramp slot for the label family, matching the `--chart-6` the ego palette
  * locks to labels so the app keeps one color language.
  */
 const LABEL_HUB_COLOR_INDEX = 5
-
-/**
- * Hull fill alpha at rest. Lower than ForceGraphView's 0.12 on purpose: this
- * map draws every region at once rather than a handful of clusters, so washes
- * that read as "a region" individually stack into a bruise collectively. Light
- * mode gets a further reduction — the newsprint background is much closer in
- * luminance to a tinted wash than the dark theme's near-black, so the same
- * alpha reads roughly twice as loud there (re-checked on both themes per the
- * locked design).
- */
-const HULL_FILL_ALPHA_DARK = 0.14
-const HULL_FILL_ALPHA_LIGHT = 0.09
-/** Hull outline alpha, well above the fill so the boundary carries the shape. */
-const HULL_STROKE_ALPHA = 0.55
-/** Hull outline width in SCREEN px — counter-scaled at draw time. */
-const HULL_STROKE_WIDTH_PX = 1.5
 
 /** Edge ink at rest. Backbone edges are structure, not content: barely there. */
 export const EDGE_ALPHA_HEX = '2e'
@@ -157,9 +148,11 @@ export const SPOKE_ALPHA_HEX = '4d'
 export const FOCUSED_EDGE_ALPHA_HEX = 'cc'
 export const DIMMED_EDGE_ALPHA_HEX = alphaToHex(BACKGROUND_ALPHA / 2)
 
-/** Region caption size in SCREEN px — counter-scaled by zoom at draw time. */
-const REGION_CAPTION_FONT_SIZE = 11
-const REGION_CAPTION_ALPHA = 0.75
+/**
+ * Line width in SCREEN px. The library divides it by the zoom, so a line is
+ * this wide at every zoom.
+ */
+export const LINK_WIDTH_PX = 1
 
 /**
  * Priority a label hub gets over an artist when they contend for a grid cell.
@@ -250,6 +243,10 @@ export function SceneMapCanvas({
   const palette = useGraphPalette()
   const graphRef = useRef<ForceGraphMethods<MapNode, MapLink> | null>(null)
   const [hoveredId, setHoveredId] = useState<number | null>(null)
+  // The zoom the latest fit landed on: every marker is sized relative to it.
+  // A ref, not state: it is written in the same task as the fit, before the
+  // library paints the fitted frame, and only paint callbacks read it.
+  const openingZoomRef = useRef<number | null>(null)
 
   // The dynamic chunk can attach the canvas AFTER the first render (cold mount),
   // so the initial fit has to depend on the attachment rather than on mount —
@@ -356,10 +353,7 @@ export function SceneMapCanvas({
     [adjacency, focusAnchorId, nodeIds],
   )
 
-  const tierStyles = useMemo(
-    () => sceneMapLabelTiers(map.nodes, TOOL_LABEL_TIERS),
-    [map],
-  )
+  const nameStyles = useMemo(() => sceneMapNameStyles(map.nodes), [map])
 
   // Everything about a label that does NOT depend on zoom or hover, computed
   // once per snapshot and pre-sorted by priority.
@@ -374,36 +368,26 @@ export function SceneMapCanvas({
   const labelCandidates = useMemo(() => {
     const candidates: SceneMapLabelCandidate[] = []
     for (const node of map.nodes) {
-      const tier = tierStyles.get(node.id)
+      const tier = nameStyles.get(node.id)
       if (!tier) continue
       const isHub = node.kind === 'label'
       candidates.push({
         id: node.id,
         x: node.x,
         y: node.y,
-        radius: isHub ? HUB_HALF_EXTENT : ARTIST_RADIUS,
+        marker: node.kind,
+        // The name only. A hub's home line would be drawn at the shared
+        // caption ratio, under the 12 px floor; the hub's panel states it.
         text: truncateLabel(node.name),
-        // The hub's home, when its label has any of city/state/country on file
-        // (PSY-1736, PSY-1792). `homeCaption` is hub-scoped and already
-        // composed by `buildSceneMap`, so neither an `isHub` test nor the
-        // location rule belongs here. Truncated on the same ruler as the name,
-        // so a long caption cannot widen a hub's collision box past what a
-        // name may claim.
-        caption: node.homeCaption ? truncateLabel(node.homeCaption) : undefined,
         fontSize: tier.fontSize,
         fontWeight: tier.fontWeight,
         // Rank 0 is the most central node, and `renderGraphLabels` keeps the
-        // HIGHER priority on a collision, so the rank has to be inverted here
-        // exactly as it is for the tier ladder.
+        // HIGHER priority on a collision, so the rank is inverted here.
         //
-        // A hub gets a large boost rather than `force`. Forcing meant every
-        // hub in the catalog drew through every collision at the fitted zoom —
-        // hundreds of label names stacked on each other, and suppressing the
-        // artist names underneath, which is the exact pile-up the shared label
-        // module exists to end. The boost still wins a hub its cell against any
-        // artist; it just cannot win the same cell twice.
+        // A hub gets a large boost rather than `force`, so labels are placed
+        // first without drawing through each other: the boost wins a hub its
+        // cell against any artist, but cannot win the same cell twice.
         priority: isHub ? HUB_LABEL_PRIORITY_BOOST - node.rank : -node.rank,
-        force: false,
         // A hub's name belongs to the map's orientation layer, which the growth
         // replay clears along with the hub squares themselves.
         isDecoration: isHub,
@@ -417,92 +401,12 @@ export function SceneMapCanvas({
     // flicker between neighbours.
     candidates.sort((a, b) => b.priority - a.priority || a.id - b.id)
     return candidates
-  }, [map, tierStyles, timeline])
+  }, [map, nameStyles, timeline])
 
-  // The labels that are not up for culling: every label hub, and every named
-  // region. Both go through `renderGraphLabels` with the artist names so their
-  // boxes are RESERVED — a separate text pass would draw them and reserve
-  // nothing, and an artist name landing on top of a region name is exactly the
-  // pile-up that module exists to prevent.
-  //
-  // A hub is the visual anchor of a whole roster, so an unlabelled one is an
-  // unexplained square; a region that has a name must show it. The captions'
-  // low alpha is what keeps them behind the artist names rather than competing.
-  const forcedCandidates = useMemo(() => {
-    const forced: SceneMapLabelCandidate[] = []
-    for (const region of map.regions) {
-      if (!region.captionAnchor) continue
-      forced.push({
-        // Region ids are made negative so they cannot collide with a node id.
-        // Nothing resolves a caption BY id — `selectSceneMapLabels` exempts
-        // forced candidates from the focus filter precisely because a region
-        // is not a node and has no focus state to look up.
-        id: -1 - region.community,
-        x: region.captionAnchor[0],
-        y: region.captionAnchor[1],
-        radius: 0,
-        text: region.label,
-        fontSize: REGION_CAPTION_FONT_SIZE,
-        fontWeight: 400,
-        priority: Number.POSITIVE_INFINITY,
-        force: true,
-        // Every forced candidate is orientation by definition, so the replay's
-        // label policy treats captions exactly as it treats hub names.
-        isDecoration: true,
-        fontFamily: palette.dataFontFamily,
-        alpha: REGION_CAPTION_ALPHA,
-        memberCount: region.memberCount,
-      })
-    }
-    // Sorted so the per-frame ceiling truncates the TAIL: the biggest regions
-    // are the ones a visitor most needs named.
-    forced.sort((a, b) => (b.memberCount ?? 0) - (a.memberCount ?? 0) || a.id - b.id)
-    return forced
-  }, [map, palette.dataFontFamily])
-
-  // Hull paint styles, resolved per theme and focus state rather than per
-  // frame: the alpha only ever takes two values, so recomputing a colour
-  // string per region per frame is pure garbage.
-  //
-  // Light mode takes a lower fill — the newsprint background sits far closer
-  // in luminance to a tinted wash than the dark theme's near-black, so the same
-  // alpha reads roughly twice as loud there.
-  const hullStyles = useMemo(() => {
-    const focusFactor = focusedIds ? BACKGROUND_ALPHA : 1
-    const fillAlpha =
-      (palette.isDark ? HULL_FILL_ALPHA_DARK : HULL_FILL_ALPHA_LIGHT) * focusFactor
-    const strokeAlpha = HULL_STROKE_ALPHA * focusFactor
-    return map.regions
-      .filter(region => region.hull.length >= 3)
-      .map(region => {
-        const base = clusterColor(
-          palette,
-          sceneMapColorIndex(region.community, palette.chart.length),
-        )
-        return {
-          hull: region.hull,
-          fill: withHexAlpha(base, alphaToHex(fillAlpha)),
-          stroke: withHexAlpha(base, alphaToHex(strokeAlpha)),
-        }
-      })
-  }, [map, palette, focusedIds])
-
-  // ── Hulls ──────────────────────────────────────────────────────────────
-  //
-  // Drawn from `onRenderFramePre`, which runs before the links and nodes with
-  // the ctx already in graph coordinates. ForceGraphView reaches the same layer
-  // through a `linkCanvasObject` guarded by a once-per-frame flag on the ctx,
-  // because it needs d3-polygon to COMPUTE a hull from live node positions.
-  // Here the polygons arrive precomputed, so the pre-frame hook does the job
-  // directly with no per-link dispatch and no flag to reset.
-  // The one place the replay's frame is read for the decoration layer. Kept as a
-  // helper rather than repeated in four callbacks so "is the furniture visible"
-  // has a single answer per frame.
-  //
   // ONE value answers "is a run in flight", and every paint callback below reads
-  // just this. The two props are separate for a reason — `timeline` has to be
+  // just this. The two props are separate for a reason: `timeline` has to be
   // available at REST so `graphData` bakes reveal positions once per snapshot
-  // rather than re-digesting a 5k-node graph at the moment a run starts — but
+  // rather than re-digesting a 5k-node graph at the moment a run starts. But
   // nothing downstream should have to re-derive the conjunction, and the invalid
   // combination (`isReplayActive` with no `replay`) stops being expressible.
   //
@@ -510,72 +414,32 @@ export function SceneMapCanvas({
   // its start and its end: see `nodeCanvasObject`.
   const liveReplay = isReplayActive ? replay : null
 
-  const readDecorationAlpha = useCallback(() => {
-    if (!liveReplay) return 1
-    const frame = liveReplay.readFrame()
-    return frame.active ? frame.decorationAlpha : 1
-  }, [liveReplay])
-
-  const handleRenderFramePre = useCallback(
-    (ctx: CanvasRenderingContext2D, globalScale: number) => {
-      // Hulls belong to the at-rest map: a region outline around three dots
-      // that have not arrived yet is a promise the replay has not kept. They
-      // crossfade out on entry and back in on settle.
-      const decorationAlpha = readDecorationAlpha()
-      if (decorationAlpha <= 0) return
-      // The library does NOT wrap the pre-frame hook in save/restore (it calls
-      // it bare, before tickFrame), so anything set here would otherwise leak
-      // into the link and node passes that follow. Same self-contained
-      // save/restore contract `drawIsolateShelfBand` already keeps.
-      ctx.save()
-      // Multiplies whatever the fill and stroke colours already carry, so the
-      // focus-dim and the replay crossfade compose instead of fighting.
-      if (decorationAlpha < 1) ctx.globalAlpha = decorationAlpha
-      // Counter-scaled so the boundary is a constant hairline at any zoom. A
-      // graph-space width would vanish at the fitted whole-map view, which is
-      // the ONE view the region outlines exist for.
-      ctx.lineWidth = HULL_STROKE_WIDTH_PX / globalScale
-      for (const style of hullStyles) {
-        ctx.beginPath()
-        ctx.moveTo(style.hull[0][0], style.hull[0][1])
-        for (let i = 1; i < style.hull.length; i += 1) {
-          ctx.lineTo(style.hull[i][0], style.hull[i][1])
-        }
-        ctx.closePath()
-        ctx.fillStyle = style.fill
-        ctx.fill()
-        ctx.strokeStyle = style.stroke
-        ctx.stroke()
-      }
-      ctx.restore()
-    },
-    [hullStyles, readDecorationAlpha],
-  )
-
   // ── Nodes ──────────────────────────────────────────────────────────────
   const nodeCanvasObject = useCallback(
-    (node: MapNode, ctx: CanvasRenderingContext2D) => {
-      // No save/restore per node, and NOT because the library provides one:
-      // `paintNodes` saves once before the loop, but the default
+    (node: MapNode, ctx: CanvasRenderingContext2D, globalScale: number) => {
+      // No save/restore around the whole body, and NOT because the library
+      // provides one: `paintNodes` saves once before the loop, but the default
       // `nodeCanvasObjectMode` is 'replace', whose branch restores INSIDE the
-      // loop — so the first node empties the stack and every later restore is a
-      // no-op. The real reason is narrower: this callback touches exactly one
-      // piece of ctx state, and resets it unconditionally below. Anything else
-      // added here (setLineDash, shadowBlur, textAlign, filter) WILL leak into
-      // the label pass and the next frame, so wrap the body if that changes.
+      // loop, so the first node empties the stack and every later restore is a
+      // no-op. The real reason is narrower: this callback resets the one piece
+      // of ctx state every node sets (globalAlpha) unconditionally below, and
+      // the one transform it applies is balanced by its own save/restore.
+      // Anything else added here (setLineDash, shadowBlur, textAlign, filter)
+      // WILL leak into the label pass and the next frame.
       let alpha = !focusedIds || focusedIds.has(node.id) ? 1 : BACKGROUND_ALPHA
 
       // ── The reveal ─────────────────────────────────────────────────────
       // Alpha and RADIUS only. The position is read from the snapshot exactly
-      // as it is at rest — a dot that moved would break the mental map the
+      // as it is at rest: a dot that moved would break the mental map the
       // fixed-layout design exists to preserve, and there is no simulation here
       // that could move one.
       const frame = liveReplay ? liveReplay.readFrame() : null
-      let radius = ARTIST_RADIUS
+      const openingZoom = openingZoomRef.current
+      let radius = markerMapRadius(ARTIST_DOT_DIAMETER, globalScale, openingZoom)
       let fill = fillById.get(node.id) ?? palette.otherCluster
       if (frame?.active && timeline) {
         if (node.kind === 'label') {
-          // Hubs are orientation, not arrivals: they leave with the hulls.
+          // Hubs are orientation, not arrivals: they fade with the label names.
           if (frame.decorationAlpha <= 0) return
           alpha *= frame.decorationAlpha
         } else {
@@ -597,7 +461,7 @@ export function SceneMapCanvas({
             fill = palette.primary
             scale *= 1 + REPLAY_PULSE_SCALE_BOOST * (1 - pulseAge / timeline.pulseProgress)
           }
-          radius = ARTIST_RADIUS * scale
+          radius *= scale
         }
       }
 
@@ -605,12 +469,12 @@ export function SceneMapCanvas({
 
       if (node.kind === 'label') {
         // Hubs take the label family's own hue from the shared ramp; SHAPE, not
-        // hue, is what separates them from artists (PSY-1530).
+        // hue, is what separates them from artists.
         drawLabelHubMarker(
           ctx,
           node.x,
           node.y,
-          HUB_HALF_EXTENT,
+          markerMapRadius(LABEL_SQUARE_WIDTH, globalScale, openingZoom),
           fill,
           palette.labelHalo,
         )
@@ -620,7 +484,14 @@ export function SceneMapCanvas({
         ctx.fillStyle = fill
         ctx.fill()
         if (node.hasUpcomingShow) {
-          drawUpcomingShowDot(ctx, node.x, node.y, radius)
+          // The shared marker's size and inset are map units, so it is drawn
+          // against its reference radius and scaled to this dot.
+          const markerScale = radius / UPCOMING_SHOW_REFERENCE_RADIUS
+          ctx.save()
+          ctx.translate(node.x, node.y)
+          ctx.scale(markerScale, markerScale)
+          drawUpcomingShowDot(ctx, 0, 0, UPCOMING_SHOW_REFERENCE_RADIUS)
+          ctx.restore()
         }
       }
 
@@ -643,21 +514,19 @@ export function SceneMapCanvas({
     ],
   )
 
+  // The hit area is exactly the marker at rest, at the zoom the shadow canvas is
+  // painted at. A bigger invisible target would overlap the neighbours of a dot
+  // at the opening view, and the tip would name the wrong one.
   const nodePointerAreaPaint = useCallback(
-    (node: MapNode, color: string, ctx: CanvasRenderingContext2D) => {
+    (node: MapNode, color: string, ctx: CanvasRenderingContext2D, globalScale: number) => {
+      const openingZoom = openingZoomRef.current
       ctx.beginPath()
       if (node.kind === 'label') {
-        ctx.rect(
-          node.x - HUB_HALF_EXTENT,
-          node.y - HUB_HALF_EXTENT,
-          HUB_HALF_EXTENT * 2,
-          HUB_HALF_EXTENT * 2,
-        )
+        const half = markerMapRadius(LABEL_SQUARE_WIDTH, globalScale, openingZoom)
+        ctx.rect(node.x - half, node.y - half, half * 2, half * 2)
       } else {
-        // A hit area wider than the dot: at fitted zoom a 5-unit artist dot is
-        // a couple of screen px, and the map's whole point is that a visitor
-        // can start anywhere on it.
-        ctx.arc(node.x, node.y, ARTIST_RADIUS * 2, 0, Math.PI * 2)
+        const radius = markerMapRadius(ARTIST_DOT_DIAMETER, globalScale, openingZoom)
+        ctx.arc(node.x, node.y, radius, 0, Math.PI * 2)
       }
       ctx.fillStyle = color
       ctx.fill()
@@ -665,23 +534,18 @@ export function SceneMapCanvas({
     [],
   )
 
-  // ── Labels + region captions ───────────────────────────────────────────
-  //
-  // Region captions and node names go through ONE pass, so a region name and
-  // an artist name can never be drawn over each other — a second text pass
-  // would reserve no collision box, which is the pile-up `graphLabels` exists
-  // to prevent.
+  // ── Labels ─────────────────────────────────────────────────────────────
   //
   // Labels are ALWAYS ON here. The zoom gate every other surface applies would
   // blank the map entirely, because a fitted whole-catalog view sits far below
-  // it — this map's labels ARE its content, not a hover reward.
+  // it: this map's labels ARE its content, not a hover reward.
   const handleRenderFramePost = useCallback(
     (ctx: CanvasRenderingContext2D, globalScale: number) => {
       // The replay's label policy, resolved ONCE PER FRAME rather than per label.
-      // Region captions and hub names crossfade with the orientation layer they
-      // belong to; an artist's name arrives with its own dot, which is what makes
-      // a run readable. Both read numbers already on the candidate, so the inner
-      // loop does arithmetic and no lookups.
+      // Hub names crossfade with the hub squares; an artist's name arrives with
+      // its own dot, which is what makes a run readable. Both read numbers
+      // already on the candidate, so the inner loop does arithmetic and no
+      // lookups.
       const frame = liveReplay?.readFrame()
       const alphaFor =
         frame?.active && timeline
@@ -695,15 +559,15 @@ export function SceneMapCanvas({
         palette,
         selectSceneMapLabels(
           labelCandidates,
-          forcedCandidates,
           globalScale,
+          sceneMapMarkerRadii(globalScale, openingZoomRef.current),
           focusedIds,
           visibleWorldBounds(ctx),
           alphaFor,
         ),
       )
     },
-    [labelCandidates, forcedCandidates, palette, focusedIds, liveReplay, timeline],
+    [labelCandidates, palette, focusedIds, liveReplay, timeline],
   )
 
   // ── Links ──────────────────────────────────────────────────────────────
@@ -801,9 +665,16 @@ export function SceneMapCanvas({
   // the effect runs once against a null ref and the map keeps the engine's own
   // scale (the PSY-1548 gotcha). Calling zoomToFit is a DOM side effect, which
   // is what an effect is for.
+  //
+  // The fit's zoom is the opening view every marker is sized against. With a
+  // zero duration the library applies the zoom synchronously, so it is read
+  // back here, before the fitted frame is painted.
   useEffect(() => {
     if (!canvasReady) return
-    graphRef.current?.zoomToFit(0, ZOOM_FIT_PADDING)
+    const graph = graphRef.current
+    if (!graph) return
+    graph.zoomToFit(0, ZOOM_FIT_PADDING)
+    openingZoomRef.current = graph.zoom()
   }, [canvasReady, map, containerWidth, height])
 
   // A run needs the library's animation loop to actually be running. It normally
@@ -841,7 +712,7 @@ export function SceneMapCanvas({
         linkTarget="target"
         linkColor={linkColor}
         linkVisibility={linkVisibility}
-        linkWidth={1.5}
+        linkWidth={LINK_WIDTH_PX}
         linkLabel={noLinkTip}
         // THE ONE THING THAT MAKES A RUN ANIMATE. With auto-pause on (the
         // default) the canvas repaints only when something React-visible
@@ -850,7 +721,6 @@ export function SceneMapCanvas({
         // switched back on the moment a run ends, because at rest a
         // continuously redrawing whole-catalog canvas is a battery bug.
         autoPauseRedraw={liveReplay === null}
-        onRenderFramePre={handleRenderFramePre}
         onRenderFramePost={handleRenderFramePost}
         // ZERO client simulation — the whole point of the nightly snapshot.
         // Every node is pinned, so even a stray tick could not move anything,
