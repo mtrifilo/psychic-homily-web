@@ -324,15 +324,7 @@ func (suite *RadioSyncManualIntegrationTestSuite) TestTriggerShowBackfill_OneDay
 	resp, err := suite.radioService.TriggerShowBackfill(show.ID, "2026-06-15", "2026-06-15")
 	suite.Require().NoError(err)
 
-	var final *contracts.RadioSyncRunResponse
-	suite.Require().Eventually(func() bool {
-		r, e := suite.radioService.GetSyncRun(resp.ID)
-		if e != nil {
-			return false
-		}
-		final = r
-		return r.Status != catalogm.RadioSyncRunStatusRunning
-	}, 5*time.Second, 20*time.Millisecond, "the backfill run should finish in the background")
+	final := suite.awaitFinishedRun(resp.ID)
 	suite.Equal(catalogm.RadioSyncRunStatusSuccess, final.Status)
 	suite.Equal(1, final.EpisodesImported)
 	suite.Equal(1, final.PlaysImported)
@@ -340,7 +332,7 @@ func (suite *RadioSyncManualIntegrationTestSuite) TestTriggerShowBackfill_OneDay
 
 	var externalIDs []string
 	suite.Require().NoError(suite.db.Model(&catalogm.RadioEpisode{}).
-		Where("show_id = ?", show.ID).Pluck("external_id", &externalIDs).Error)
+		Where("show_id = ?", show.ID).Order("external_id").Pluck("external_id", &externalIDs).Error)
 	suite.Equal([]string{"admin-window/evening"}, externalIDs)
 }
 

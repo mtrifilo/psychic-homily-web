@@ -567,23 +567,23 @@ func (s *RadioSyncSuite) TestBackfillCycle_HealsAiredIncompleteEpisode() {
 // providerFetchBounds must cover every instant a provider can date D, in every UTC
 // offset, for both ends of a window.
 func TestProviderFetchBounds_CoverEveryOffsetOfTheWindowDates(t *testing.T) {
-	first := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
-	last := time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC)
-	fetchSince, fetchUntil := providerFetchBounds(first, last)
+	eastmost := time.FixedZone("UTC+14", 14*60*60)
+	westmost := time.FixedZone("UTC-12", -12*60*60)
+	for _, w := range []struct{ firstDay, lastDay int }{{18, 19}, {19, 19}} {
+		first := time.Date(2026, 12, w.firstDay, 0, 0, 0, 0, time.UTC)
+		last := time.Date(2026, 12, w.lastDay, 0, 0, 0, 0, time.UTC)
+		fetchSince, fetchUntil := providerFetchBounds(first, last)
 
-	earliest := time.Date(2026, 12, 18, 0, 0, 0, 0, time.FixedZone("UTC+14", 14*60*60))
-	latest := time.Date(2026, 12, 19, 23, 59, 59, 0, time.FixedZone("UTC-12", -12*60*60))
-	if earliest.Before(fetchSince) {
-		t.Errorf("fetchSince %s is after %s, the first instant dated %s at UTC+14", fetchSince, earliest, first.Format("2006-01-02"))
-	}
-	if !latest.Before(fetchUntil) {
-		t.Errorf("fetchUntil %s is not after %s, the last instant dated %s at UTC-12", fetchUntil, latest, last.Format("2006-01-02"))
-	}
-
-	// A one-day window is covered the same way.
-	oneSince, oneUntil := providerFetchBounds(last, last)
-	if !oneSince.Before(time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)) || !oneUntil.After(time.Date(2026, 12, 20, 11, 59, 59, 0, time.UTC)) {
-		t.Errorf("one-day window [%s, %s] does not cover the 19th in every offset", oneSince, oneUntil)
+		earliest := time.Date(2026, 12, w.firstDay, 0, 0, 0, 0, eastmost)
+		latest := time.Date(2026, 12, w.lastDay, 23, 59, 59, 999999999, westmost)
+		if earliest.Before(fetchSince) {
+			t.Errorf("window [%d, %d]: fetchSince %s is after %s, the first instant dated the %d at UTC+14",
+				w.firstDay, w.lastDay, fetchSince, earliest, w.firstDay)
+		}
+		if !latest.Before(fetchUntil) {
+			t.Errorf("window [%d, %d]: fetchUntil %s is not after %s, the last instant dated the %d at UTC-12",
+				w.firstDay, w.lastDay, fetchUntil, latest, w.lastDay)
+		}
 	}
 }
 
@@ -607,6 +607,24 @@ func (c *callRecorder) sorted() []string {
 	sort.Strings(out)
 	return out
 }
+
+// listingRecorder wraps a provider and records the external id of every episode its
+// FetchNewEpisodes returns, which is what the provider listed before the air-date
+// filter runs.
+type listingRecorder struct {
+	RadioPlaylistProvider
+	listed *callRecorder
+}
+
+func (l listingRecorder) FetchNewEpisodes(showExternalID string, since, until time.Time) ([]RadioEpisodeImport, error) {
+	episodes, err := l.RadioPlaylistProvider.FetchNewEpisodes(showExternalID, since, until)
+	for _, ep := range episodes {
+		l.listed.add(ep.ExternalID)
+	}
+	return episodes, err
+}
+
+func (l listingRecorder) Close() { closeProvider(l.RadioPlaylistProvider) }
 
 type fakeNTSEpisode struct {
 	alias     string
@@ -756,7 +774,8 @@ func (s *RadioSyncSuite) episodeExternalIDs(showID uint) []string {
 // The hourly sweep's one-day window [D, D] lists every episode NTS dates D: one
 // broadcast at 20:00 UTC on D, and one at 00:30 London summer time on D, which is
 // 23:30 UTC the day before. The episodes NTS dates the day before and the day after
-// are dropped by the air-date filter, so no row is created for either.
+// fall inside the widened provider bounds and are dropped by the air-date filter, so
+// no row is created for either.
 func (s *RadioSyncSuite) TestBackfillSweep_NTSOneDayWindowListsTheWholeDay() {
 	now := time.Now()
 	day := backfillTestDay(now)
@@ -779,13 +798,16 @@ func (s *RadioSyncSuite) TestBackfillSweep_NTSOneDayWindowListsTheWholeDay() {
 		{alias: "day-before", broadcast: day.AddDate(0, 0, -1).Add(12 * time.Hour).Format(time.RFC3339)},
 	})
 	defer server.Close()
+	listed := &callRecorder{}
 	s.svc.playlistProviderFactory = func(string) (RadioPlaylistProvider, error) {
-		return NewNTSProviderWithClient(server.Client(), server.URL), nil
+		return listingRecorder{NewNTSProviderWithClient(server.Client(), server.URL), listed}, nil
 	}
 	defer func() { s.svc.playlistProviderFactory = nil }()
 
 	s.runBackfillSweepNow()
 
+	s.Equal([]string{"nts-window/day-before", "nts-window/early", "nts-window/evening", "nts-window/next-day"},
+		listed.sorted(), "the provider lists the neighbouring days too; the air-date filter drops them")
 	s.Equal([]string{"early", "evening"}, tracklists.sorted(),
 		"exactly the two episodes NTS dates D have their tracklist fetched")
 	s.Equal(catalogm.RadioPlaylistStateComplete, s.reloadEpisode(eveningEp.ID).PlaylistState)
@@ -797,7 +819,8 @@ func (s *RadioSyncSuite) TestBackfillSweep_NTSOneDayWindowListsTheWholeDay() {
 // The hourly sweep's one-day window [D, D] lists every broadcast KEXP dates D (KEXP
 // serves Pacific offsets): one at 20:00 UTC on D, and one at 20:00 Pacific on D,
 // which is 04:00 UTC the day after. The broadcasts KEXP dates the day before and the
-// day after are dropped by the air-date filter, so no row is created for either.
+// day after fall inside the widened provider bounds and are dropped by the air-date
+// filter, so no row is created for either.
 func (s *RadioSyncSuite) TestBackfillSweep_KEXPOneDayWindowListsTheWholeDay() {
 	now := time.Now()
 	day := backfillTestDay(now)
@@ -817,16 +840,19 @@ func (s *RadioSyncSuite) TestBackfillSweep_KEXPOneDayWindowListsTheWholeDay() {
 		{id: 5000, start: day.AddDate(0, 0, -1).Add(20 * time.Hour)},
 		{id: 5001, start: middayPacific},
 		{id: 5002, start: eveningPacific},
-		{id: 5003, start: day.AddDate(0, 0, 1).Add(20 * time.Hour)},
+		{id: 5003, start: day.AddDate(0, 0, 1).Add(9 * time.Hour)}, // 01:00 Pacific on D+1, inside the widened bound
 	})
 	defer server.Close()
+	listed := &callRecorder{}
 	s.svc.playlistProviderFactory = func(string) (RadioPlaylistProvider, error) {
-		return NewKEXPProviderWithClient(server.Client(), server.URL), nil
+		return listingRecorder{NewKEXPProviderWithClient(server.Client(), server.URL), listed}, nil
 	}
 	defer func() { s.svc.playlistProviderFactory = nil }()
 
 	s.runBackfillSweepNow()
 
+	s.Equal([]string{"5000", "5001", "5002", "5003"}, listed.sorted(),
+		"the provider lists the neighbouring days too; the air-date filter drops them")
 	s.Equal([]string{"5001", "5002"}, details.sorted(),
 		"exactly the two broadcasts KEXP dates D have their playlist fetched")
 	s.Equal(catalogm.RadioPlaylistStateComplete, s.reloadEpisode(middayEp.ID).PlaylistState)
@@ -905,7 +931,7 @@ func (s *RadioSyncSuite) TestBackfillRun_WFMUOneDayWindowImportsOnlyThatDate() {
 // provider did not list, so the next sweep skips them instead of re-selecting the
 // show every hour. Only the memo moves (state and attempt count are untouched), only
 // episodes the sweep would select are stamped, and the listed candidate is fetched
-// and recorded as before.
+// and its attempt recorded by recordPlaylistOutcome.
 func (s *RadioSyncSuite) TestBackfillRun_StampsCooldownOnUnlistedCandidates() {
 	now := time.Now()
 	day := backfillTestDay(now)
@@ -955,7 +981,7 @@ func (s *RadioSyncSuite) TestBackfillRun_StampsCooldownOnUnlistedCandidates() {
 	s.Equal([]string{"listed"}, fetched.sorted())
 
 	gotListed := s.reloadEpisode(listed.ID)
-	s.Equal(1, gotListed.PlaylistFetchAttempts, "the listed candidate's empty fetch burns one attempt, as before")
+	s.Equal(1, gotListed.PlaylistFetchAttempts, "the listed candidate's empty fetch burns one attempt")
 	s.Require().NotNil(gotListed.PlaylistBackfillAttemptedAt)
 
 	gotUnlisted := s.reloadEpisode(unlisted.ID)

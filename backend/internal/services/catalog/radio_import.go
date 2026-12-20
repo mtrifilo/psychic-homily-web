@@ -888,18 +888,15 @@ func episodeInWindow(ep RadioEpisodeImport, since, until time.Time) bool {
 	return !epDate.Before(since) && !epDate.After(until)
 }
 
-// providerUTCOffsetMargin is wider than any UTC offset in use (UTC-12 to UTC+14).
-const providerUTCOffsetMargin = 24 * time.Hour
-
 // providerFetchBounds turns an air-date window [since, until] (UTC-midnight dates)
 // into the instant range a provider's FetchNewEpisodes is asked for. Each provider
 // dates an episode in its own offset (NTS London time, KEXP Pacific time, WFMU a bare
 // date), so the episodes dated D start anywhere from D 00:00 at UTC+14 to D 23:59 at
-// UTC-12. Widening the start of since and the end of until by more than any offset
-// lists every episode dated inside the window; episodeInWindow then keeps exactly
-// those, dropping the neighbouring days the margin also lists.
+// UTC-12, which ends RadioAirDateZoneSlack after D's UTC midnight. Widening both
+// bounds by that slack lists every episode dated inside the window; episodeInWindow
+// then keeps exactly those, dropping the neighbouring days the slack also lists.
 func providerFetchBounds(since, until time.Time) (fetchSince, fetchUntil time.Time) {
-	return since.Add(-providerUTCOffsetMargin), until.AddDate(0, 0, 1).Add(providerUTCOffsetMargin)
+	return since.Add(-catalogm.RadioAirDateZoneSlack), until.Add(catalogm.RadioAirDateZoneSlack)
 }
 
 // rosterToImport maps the contracts-layer roster carrier back to the catalog import shape.
