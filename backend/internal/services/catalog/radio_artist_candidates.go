@@ -453,6 +453,8 @@ func (r *RadioCandidatesReader) inSnapshot(ctx context.Context, fn func(tx *gorm
 // carry RadioPlayExcludedSQL one or more times, which inflates their cost
 // estimates past the JIT thresholds; an evidence statement reads only the
 // selected candidates' plays, so compiling it costs far more than running it.
+// db.Connect already starts sessions with jit off; this holds the listing to
+// it even when the DSN turns jit on for the session.
 func boundRadioCandidateListing(tx *gorm.DB) error {
 	if err := tx.Exec(fmt.Sprintf("SET LOCAL statement_timeout = %d", radioCandidateListingTimeout.Milliseconds())).Error; err != nil {
 		return fmt.Errorf("bounding the listing: %w", err)

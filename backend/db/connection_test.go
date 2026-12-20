@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -189,19 +190,20 @@ func TestWithJITOff(t *testing.T) {
 		})
 	}
 
-	// Connect composes both defaults over the configured DSN, so every setting
-	// the DSN already carries must reach pgx as it did before.
-	t.Run("the composed DSN leaves every other setting as pgx read it", func(t *testing.T) {
+	// Every setting the configured DSN already carries reaches pgx from the
+	// DSN Connect opens as it did before.
+	t.Run("the DSN Connect opens leaves every other setting as pgx read it", func(t *testing.T) {
 		t.Setenv("PGCONNECT_TIMEOUT", "")
 		for _, dsn := range []string{
 			"postgres://u:p@db:6543/app?sslmode=disable&application_name=api&connect_timeout=3&statement_timeout=5000",
 			"postgres://u:p@db/app?sslmode=require&search_path=public",
 			"host=db port=6543 user=u password='a jit=on b' dbname=app sslmode=disable application_name=api connect_timeout=3",
 			"host=db user=app dbname=",
+			"",
 		} {
 			before, err := pgconn.ParseConfig(dsn)
 			require.NoError(t, err)
-			after, err := pgconn.ParseConfig(withJITOff(withDefaultConnectTimeout(dsn, connectTimeout)))
+			after, err := pgconn.ParseConfig(connectDSN(dsn, connectTimeout))
 			require.NoError(t, err)
 
 			require.Equal(t, before.Host, after.Host, dsn)
@@ -214,7 +216,7 @@ func TestWithJITOff(t *testing.T) {
 			require.Equal(t, "off", after.RuntimeParams["jit"], dsn)
 			delete(after.RuntimeParams, "jit")
 			require.Equal(t, before.RuntimeParams, after.RuntimeParams, dsn)
-			if before.ConnectTimeout != 0 {
+			if before.ConnectTimeout != 0 || strings.TrimSpace(dsn) == "" {
 				require.Equal(t, before.ConnectTimeout, after.ConnectTimeout, dsn)
 			}
 		}
@@ -355,14 +357,25 @@ func TestConnectSessionsRunWithJITOff(t *testing.T) {
 	defer td.Cleanup()
 
 	ctx := context.Background()
-	var serverDefault string
-	require.NoError(t, td.DB.Raw("SHOW jit").Scan(&serverDefault).Error)
-	require.Equal(t, "on", serverDefault, "a server that already defaults jit off would prove nothing")
-
 	host, err := td.Container.Host(ctx)
 	require.NoError(t, err)
 	port, err := td.Container.MappedPort(ctx, "5432")
 	require.NoError(t, err)
+
+	// A session opened without withJITOff shows the server's own default.
+	bare, err := pgconn.Connect(ctx, fmt.Sprintf("host=%s port=%s user=test_user password=test_password dbname=test_db sslmode=disable", host, port.Port()))
+	require.NoError(t, err)
+	shown, err := bare.Exec(ctx, "SHOW jit").ReadAll()
+	require.NoError(t, bare.Close(ctx))
+	require.NoError(t, err)
+	require.Len(t, shown, 1)
+	require.Len(t, shown[0].Rows, 1)
+	require.Equal(t, "on", string(shown[0].Rows[0][0]), "a server whose own default is jit off would prove nothing")
+
+	// Integration tests run their sessions as production does.
+	var testutilJIT string
+	require.NoError(t, td.DB.Raw("SHOW jit").Scan(&testutilJIT).Error)
+	require.Equal(t, "off", testutilJIT)
 
 	for name, dsn := range map[string]string{
 		"url":           fmt.Sprintf("postgres://test_user:test_password@%s:%s/test_db?sslmode=disable&application_name=jit-check", host, port.Port()),

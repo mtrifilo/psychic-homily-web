@@ -57,7 +57,7 @@ func connectWithin(cfg *config.Config, bound time.Duration) error {
 	//
 	// GORM's automatic ping is unbounded, so it is off and pingWithin runs a
 	// bounded one instead.
-	dsn := withJITOff(withDefaultConnectTimeout(cfg.Database.URL, bound))
+	dsn := connectDSN(cfg.Database.URL, bound)
 	gormDB, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
 		Logger:               newGormLogger(os.Stdout, cfg.Server.LogLevel == "debug"),
 		TranslateError:       true,
@@ -93,6 +93,14 @@ func connectWithin(cfg *config.Config, bound time.Duration) error {
 	log.Printf("✅ Database connected successfully (pool: max_open=%d max_idle=%d conn_max_lifetime=%s; connect_timeout=%s)",
 		cfg.Database.MaxOpenConns, cfg.Database.MaxIdleConns, cfg.Database.ConnMaxLifetime, describeBound(dialBound))
 	return nil
+}
+
+// connectDSN is the DSN Connect opens: the configured one with the
+// connect_timeout and jit defaults added. The timeout default must see the
+// configured DSN itself, since it leaves a blank one blank, and withJITOff
+// never returns a blank one.
+func connectDSN(configured string, bound time.Duration) string {
+	return withJITOff(withDefaultConnectTimeout(configured, bound))
 }
 
 // withDefaultConnectTimeout returns dsn with connect_timeout set to bound,

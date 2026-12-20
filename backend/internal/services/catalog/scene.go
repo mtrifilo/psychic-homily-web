@@ -806,10 +806,10 @@ func (s *SceneService) sceneGenreCounts() (map[string][]contracts.GenreCount, er
 // so the lateral fires once per (verified venue x approved show ever) row. The
 // growth axis is lifetime show volume, not upcoming volume.
 //
-// COST on postgres:18 at 8000 approved shows: 20-21 ms warm. Most of it is JIT
-// compiling the zone expansions, not the lateral, which costs 0.002 ms per row,
-// so the lever is shrinking the rendered expression rather than reordering the
-// joins.
+// COST on postgres:18 at 8000 approved shows, measured with jit on: 20-21 ms
+// warm, most of it JIT compiling the zone expansions; the lateral costs 0.002
+// ms per row. Backend sessions run with jit off (db.Connect), so that compile
+// cost is not paid on the request path; re-measure with jit off before tuning.
 var sceneDirectoryCountsSQL = `
 		SELECT ` + sceneGroupIdentitySQL + `,
 		       COUNT(DISTINCT v.id) AS venue_count,
