@@ -2,7 +2,6 @@ import { OG_CONTENT_TYPE, OG_SIZE } from '@/lib/og/brand'
 import { renderSceneWeekOgCard } from '@/features/scenes/sceneWeekOgCard'
 import { SCENE_WEEK_OG_ALT } from '@/features/scenes/sceneWeekOgLayout'
 
-export const runtime = 'edge'
 export const alt = SCENE_WEEK_OG_ALT
 export const size = OG_SIZE
 export const contentType = OG_CONTENT_TYPE
@@ -21,9 +20,9 @@ interface ImageProps {
  * week. This route stays because the card is legitimately addressable on its
  * own, matching `/scenes/{slug}/week/opengraph-image`.
  *
- * Reuses `renderSceneWeekOgCard` (locked P5). Do not add fonts: the OG edge
- * family sits close to Vercel's 1MB cap (budget in `lib/og/brand.ts`). Do not import via a barrel
- * that pulls `lib/og/response` into a non-OG route.
+ * Reuses `renderSceneWeekOgCard` (locked P5). Fonts come from
+ * `lib/og/brandFonts.ts`; coverage decisions are in `lib/og/brand.ts`. Do not
+ * import via a barrel that pulls `lib/og/response` into a non-OG route.
  */
 export default async function Image({ params }: ImageProps) {
   const { slug } = await params

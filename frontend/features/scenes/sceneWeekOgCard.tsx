@@ -157,8 +157,8 @@ export async function renderSceneWeekOgCard(
             style={{
               display: 'flex',
               fontFamily: OG_FONT_FAMILY.sans,
-              // 400, not the design's Medium: the edge bundle carries no 500
-              // instance (see the WEIGHTS note in `lib/og/brand.ts`).
+              // 400, not the design's Medium: no 500 instance ships (see the
+              // WEIGHTS note in `lib/og/brand.ts`).
               fontWeight: 400,
               fontSize: COUNT_SIZE,
               color: OG_COLORS.foreground,

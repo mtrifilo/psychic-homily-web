@@ -73,9 +73,9 @@
  * keeps `kern`, because its pairs shape the display-size headlines; the wider
  * space after such a word in body and headline runs is accepted there.
  *
- * WEIGHTS: Schibsted Grotesk ships at 700 and 400 only. A 500 instance costs
- * every OG function in this family another ~23.8 KB brotli, and the largest of
- * them has no room for it (see the budget below), so the two runs the design
+ * WEIGHTS: Schibsted Grotesk ships at 700 and 400 only. A 500 instance (about
+ * 23.8 KB brotli) did not fit the Edge size limit these cards were built under
+ * (see SIZE below), and it has not been added since, so the two runs the design
  * sets in Medium (the show card's venue line and the weekly card's count line)
  * request 400, and the venue line is measured as 400. A visible but deliberate degradation:
  * those two lines draw lighter than the design sets them. Satori resolves an
@@ -93,8 +93,9 @@
  * WHAT HAPPENS TO TEXT OUTSIDE THE SUBSET  (read this before re-subsetting)
  * ---------------------------------------------------------------------------
  *
- * Satori resolves each grapheme against EVERY face in the `fonts` array below —
- * the requested family first, then every other family, in registration order.
+ * Satori resolves each grapheme against EVERY face in the `fonts` array that
+ * `brandFonts.ts` builds: the requested family first, then every other family,
+ * in registration order.
  * Only when no supplied face has the glyph does it call its asset loader, and
  * that loader fetches a typeface from **Google Fonts at render time**:
  *
@@ -123,37 +124,19 @@
  * purely to be found by the cross-family search described above.
  *
  * ---------------------------------------------------------------------------
- * THE BINDING CONSTRAINT IS A 1 MiB VERCEL EDGE FUNCTION LIMIT — NOT TASTE
+ * SIZE: THE SUBSET WAS CUT TO A 1 MiB EDGE LIMIT THAT NO LONGER APPLIES
  * ---------------------------------------------------------------------------
  *
- * Every OG route in this family is an Edge Function (six of them, each carrying
- * its own copy of these fonts), and Vercel caps a deployed Edge Function at
- * 1 MiB on this plan. The build succeeds locally either way; it is the DEPLOY
- * that is rejected, so nothing in `next build` will warn you.
+ * Every OG route in this family runs on the Node runtime (Cache Components
+ * refuses a `runtime` export, and Node is the default), so the 1 MiB Vercel Edge
+ * Function cap that shaped these files does not bind them. The faces are read
+ * from disk per server process by `brandFonts.ts`, not inlined into a bundle.
  *
- * Measured from `vercel build`'s `.vercel/output` (the metric that matches
- * Vercel's reported number is raw `index.js` + brotli-compressed assets) on
- * the largest function, `shows/[slug]/opengraph-image`:
- *
- *     index.js                                     946 KB   raw, counted UNCOMPRESSED
- *     brand faces (Schibsted 700 + 400, Golos)      59 KB   brotli
- *     the coverage fallback below (29 KB raw)       13 KB   brotli
- *     @vercel/og's own fallback face                15 KB   brotli
- *     ---------------------------------------------------
- *     shipped                                       0.986 MiB  (1,033,936 B)
- *
- * So the largest route sits at ~98.6% of the limit: about 14 KiB of brotli
- * headroom for everything. Measured against that, a Schibsted Grotesk 500
- * instance adds 23.8 KB (1.009 MiB) and a Hanken Grotesk 700 instance for
- * headlines adds 15.1 KB (1,049,046 B, 470 B over); neither fits. The
- * fallback below at two weights across whole Unicode blocks (242 KB raw)
- * measures 1.067 MiB, which Vercel rejects at deploy.
- *
- * That is why the subset below is cut to living-language ranges rather than whole
- * Unicode blocks, and why only ONE weight ships. Before widening anything here,
- * re-measure, and be aware that most of the 946 KB is next/og's satori + resvg
- * glue plus the globally-injected Sentry/OpenTelemetry edge SDK (about half the
- * module graph), neither of which this file controls.
+ * The coverage below, and the single fallback weight, were sized to fit that
+ * cap, with about 14 KiB of brotli headroom on the largest route when it was
+ * measured on the Edge bundle. They are kept exactly as shipped: widening them is
+ * now a choice about file size and first-render read time, not a deploy
+ * failure, and should be measured and made on its own.
  *
  * Measured against production data (4,941 artists, 237 venues, 4,119 upcoming
  * shows, 26 scenes = 25,333 card-bound strings): 10 strings — 0.039% — contained
@@ -181,15 +164,16 @@
  *
  * NOT COVERED — these STILL reach Google / jsDelivr at render time:
  *   CJK, Hangul, Arabic, Hebrew, Devanagari, Thai and every other script.
- *     A usable CJK face is megabytes; it cannot ride in an edge bundle at all,
- *     let alone in the ~14 KiB this route family has spare. Closing this needs a
- *     different architecture (satori + resvg directly, or patching next's
- *     vendored loader), which is deliberately deferred.
+ *     A usable CJK face is megabytes, which the Edge limit ruled out. On Node
+ *     it is a file-size and first-render cost rather than a hard limit, and
+ *     covering every other script still needs a different architecture
+ *     (satori + resvg directly, or patching next's vendored loader), which is
+ *     deliberately deferred.
  *   Vietnamese (Latin Ext Additional, U+1E00-1EFF).
  *     Genuinely a Latin script and a real gap — `Đà Nẵng` renders `Đ` and `à`
- *     from the brand face but fetches `ẵ`. It is excluded only because the block
- *     costs 27 KB raw on its own, which does not fit under the limit above. This
- *     is the cheapest thing to add back if the limit ever rises.
+ *     from the brand face but fetches `ẵ`. It was excluded only because the
+ *     block costs 27 KB raw on its own, which did not fit the Edge limit (see
+ *     SIZE above). It is the cheapest gap to close now that the limit is gone.
  *   Decorative symbols — stars, crosses, dingbats, arrows, card suits.
  *     Noto Sans genuinely has none of these (verified against the shipped
  *     bytes: zero glyphs in Misc Symbols, Dingbats or Arrows), so asking for
@@ -204,9 +188,10 @@
  *
  * WEIGHT: only 400 ships. Satori picks the nearest weight within a family, so a
  * non-Latin headline — which the card sets at 700 — is drawn at regular weight.
- * A visible but deliberate degradation: the second weight cost 121 KB raw and
- * the budget above has no room for it, and this face covers 0% of current
- * production rows, so it buys appearance on text that does not exist yet.
+ * A visible but deliberate degradation: the second weight cost 121 KB raw,
+ * which the Edge limit (see SIZE above) could not hold, and this face covers 0%
+ * of current production rows, so it buys appearance on text that does not
+ * exist yet.
  *
  * Out-of-subset text is NOT stripped or transliterated: mangling a real place
  * name to protect the render is a worse failure than the fetch it avoids.
@@ -236,12 +221,11 @@
  * The ranges are enumerated per living language rather than as whole blocks, and
  * that precision is what buys the size. Whole-block equivalents cost roughly:
  * Greek U+0370-03FF 15 KB, Cyrillic U+0400-04FF+Supplement 38 KB, Latin Ext-B
- * U+0180-024F 25 KB, Latin Ext Additional 27 KB, against about 14 KiB of
- * brotli headroom for the largest route. Hence the enumeration.
+ * U+0180-024F 25 KB, Latin Ext Additional 27 KB, against the about 14 KiB of
+ * brotli headroom the Edge limit left (see SIZE above). Hence the enumeration.
  *
  * The fallback deliberately carries NO Latin: the brand faces are searched
- * first and always win there, so Latin glyphs in this file would be dead bytes
- * on a route that has no bytes to spare.
+ * first and always win there, so Latin glyphs in this file would be dead bytes.
  *
  * `textFit.fonts.test.ts` asserts this coverage against the shipped bytes, so a
  * re-subset that silently drops a script fails the suite instead of quietly
@@ -296,21 +280,6 @@ export const OG_FONT_FAMILY = {
 } as const
 
 /**
- * Family name of the script-coverage fallback.
- *
- * Deliberately NOT part of `OG_FONT_FAMILY`: nothing should ever set this as a
- * `fontFamily`. It is registered only so Satori's cross-family glyph search can
- * find it, which is what keeps a non-Latin name from becoming a Google Fonts
- * request mid-render.
- *
- * Setting it as a `fontFamily` would be actively wrong rather than merely
- * redundant — this face carries no Latin at all, so a card that named it would
- * resolve its ordinary text through the fallback chain instead of directly, and
- * every layout budget in `textFit.ts` is keyed to a `SansFace` that this is not.
- */
-const OG_FALLBACK_FAMILY = 'PH Fallback'
-
-/**
  * Satori's font descriptor. Declared locally rather than imported because
  * `next/og` does not re-export it.
  */
@@ -319,117 +288,4 @@ export interface OgFont {
   data: ArrayBuffer
   weight: 400 | 700
   style: 'normal'
-}
-
-/**
- * Cached across requests in the same isolate, and deliberately cached as ONE
- * ARRAY rather than as separate buffers.
- *
- * Satori memoizes its parsed font loader in a `WeakMap` keyed on the identity
- * of the array it is handed. Building a fresh array per render therefore misses
- * that cache every single time and re-parses every face, measured at
- * roughly 8–15% of render time, plus ~150KB of buffer churn per request. The
- * same trick is what `@vercel/og` itself uses for its fallback font.
- */
-let fontsPromise: Promise<BrandFontSet> | undefined
-
-/**
- * The loaded faces, plus whether script coverage is complete.
- *
- * The two groups fail differently and must not be conflated. Losing a BRAND
- * face is a layout problem — every fit budget on a card is computed from
- * the brand faces' metrics, so the card may overrun. Losing the FALLBACK is a privacy
- * and consistency problem — the card still lays out correctly, but any
- * non-Latin text silently goes back to being fetched from Google mid-render,
- * which is the exact behaviour this module exists to prevent.
- */
-export interface BrandFontSet {
-  fonts: OgFont[]
-  /** True when the script-coverage fallback could not be loaded. */
-  fallbackMissing: boolean
-}
-
-/**
- * Load the three brand faces and the script-coverage fallback.
- *
- * `new URL(..., import.meta.url)` is what makes the bundler treat the `.ttf`
- * files as route assets, so these must stay static relative literals — a
- * computed path would silently fail to bundle and the card would fall back to
- * Satori's default font at runtime.
- */
-export function loadBrandFonts(): Promise<BrandFontSet> {
-  // A rejected promise must not be retained: pinning it would strand every
-  // later request in this isolate on the off-brand fallback card, which is the
-  // opposite of what the failure path is for.
-  fontsPromise ??= fetchBrandFonts().catch(error => {
-    fontsPromise = undefined
-    throw error
-  })
-  return fontsPromise
-}
-
-/**
- * Fetch one font asset, failing loudly on anything that is not a real font.
- *
- * `arrayBuffer()` resolves perfectly happily on a 404 or 500 body, which would
- * hand Satori an error page as a typeface — and because the loader memoizes on
- * success, those garbage bytes would be pinned for the life of the isolate and
- * every later render would fail inside the PNG stream, after the 200 response
- * had already been sent. Better to reject here so the fallback path can run.
- */
-async function fetchFont(url: URL): Promise<ArrayBuffer> {
-  const res = await fetch(url)
-  if (!res.ok) {
-    throw new Error(`OG font asset ${url.pathname} responded ${res.status}`)
-  }
-  const data = await res.arrayBuffer()
-  // Every TrueType/OpenType file opens with one of these sfnt version tags.
-  const tag = new DataView(data).getUint32(0)
-  if (tag !== 0x00010000 && tag !== 0x4f54544f && tag !== 0x74727565) {
-    throw new Error(`OG font asset ${url.pathname} is not a font (tag ${tag.toString(16)})`)
-  }
-  return data
-}
-
-async function fetchBrandFonts(): Promise<BrandFontSet> {
-  // The brand faces are REQUIRED: every fit budget on a card is derived from
-  // their metrics, so a card without them is measured against the wrong numbers.
-  // Losing one is worth failing the whole load for.
-  const brand = Promise.all([
-    fetchFont(new URL('./fonts/SchibstedGrotesk-Bold.ttf', import.meta.url)),
-    fetchFont(new URL('./fonts/SchibstedGrotesk-Regular.ttf', import.meta.url)),
-    fetchFont(new URL('./fonts/GolosText-Regular.ttf', import.meta.url)),
-  ])
-
-  // The fallback is ADDITIVE — it only ever adds glyph coverage — so it must not
-  // be able to take the brand faces down with it. Sharing one `Promise.all`
-  // would mean a bad fallback asset dropped every face and rendered every card,
-  // Latin included, in Satori's default typeface: strictly worse than the
-  // coverage gap it was trying to report.
-  const fallback = fetchFont(
-    new URL('./fonts/NotoSans-Regular.ttf', import.meta.url)
-  ).catch(() => null)
-
-  const [[bold, regular, data], fallbackFace] = await Promise.all([brand, fallback])
-
-  // Order matters: Satori searches the requested family first and then every
-  // other family in THIS order, so the brand faces must precede the fallback.
-  // Nothing depends on it TODAY — the fallback carries no Latin, so there is no
-  // glyph both could serve — but that is a property of the current subset, not
-  // of the design. Anyone who widens the fallback to overlap Latin would
-  // otherwise silently start drawing brand text in Noto Sans.
-  const fonts: OgFont[] = [
-    { name: OG_FONT_FAMILY.sans, data: bold, weight: 700, style: 'normal' },
-    { name: OG_FONT_FAMILY.sans, data: regular, weight: 400, style: 'normal' },
-    { name: OG_FONT_FAMILY.data, data, weight: 400, style: 'normal' },
-  ]
-
-  // Registered at 400 only. Satori resolves weight WITHIN a family, so this one
-  // face answers every request against it — including the 700 the card sets on
-  // its headline, which is drawn at regular weight. See the WEIGHT note above.
-  if (fallbackFace) {
-    fonts.push({ name: OG_FALLBACK_FAMILY, data: fallbackFace, weight: 400, style: 'normal' })
-  }
-
-  return { fonts, fallbackMissing: fallbackFace === null }
 }

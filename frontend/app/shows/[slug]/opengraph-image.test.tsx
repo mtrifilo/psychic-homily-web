@@ -88,12 +88,18 @@ function crc32(buf: Buffer): number {
   return ~c >>> 0
 }
 
-/** Serves the show JSON on the API host and `flyer` on anything else. */
+/**
+ * Serves the show JSON on the API host and `flyer` on anything else, except
+ * `data:` URLs: `next/og` loads Satori's layout wasm through the global `fetch`
+ * from one, and answering it with the flyer would hand the wasm compiler a PNG.
+ */
 function stubBackend(show: object, flyer?: Uint8Array | { status: number }) {
+  const realFetch = globalThis.fetch
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (input: string | URL | Request) => {
+    vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input)
+      if (url.startsWith('data:')) return realFetch(input as RequestInfo, init)
       if (url.includes('/shows/')) {
         return new Response(JSON.stringify(show), {
           status: 200,
@@ -305,9 +311,8 @@ describe('the show OG route', () => {
 
 /**
  * Asserted RELATIVE to a flyer-less render rather than against literal seconds:
- * the brand fonts are route assets that do not resolve under vitest, so every
- * card here is `degraded` and already on the short window. The invariant these
- * protect is the classification, not the number.
+ * the windows belong to `settled.ts` and `response.tsx`, which test them. The
+ * invariant these protect is the classification, not the number.
  */
 describe('how long a card may be cached', () => {
   const flyerShow = { ...BASE_SHOW, image_url: 'https://cdn.example.com/flyer.png' }

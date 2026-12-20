@@ -44,8 +44,8 @@ const MAX_BYTES = 3 * 1024 * 1024
 /**
  * Decoded-pixel cap — the limit the byte cap cannot express.
  *
- * MEASURED, not estimated. The arithmetic answer — 4 bytes per pixel, so 12MP
- * is ~48MB against the edge runtime's 128MB — is wrong by about 5×, because it
+ * MEASURED, not estimated. The arithmetic answer (4 bytes per pixel, so 12MP
+ * is ~48MB against the Edge runtime's 128MB) is wrong by about 5×, because it
  * counts only the RGBA decode and ignores what `@vercel/og` allocates around
  * it: the base64 string it builds internally, the `atob` copy, and resvg's
  * resample intermediate. Rendering real PNGs through this exact bundle and
@@ -56,8 +56,10 @@ const MAX_BYTES = 3 * 1024 * 1024
  *     3464×3464  (12.0MP)  →  +272MB
  *
  * So a 12MP cap admits an attacker-chosen ~2MB file that asks for nearly twice
- * the entire function budget, and an OOM is a platform kill — it goes past
- * every `catch` and every fail-open path this module is built around.
+ * the 128MB Edge budget this cap was sized against, and an OOM is a platform
+ * kill: it goes past every `catch` and every fail-open path this module is
+ * built around. The cards now run as Node functions, whose memory limit is a
+ * Vercel project setting rather than 128MB; the cap is kept as sized.
  *
  * 4MP is the largest cap with headroom, and it still clears what the feature is
  * for: the measured 960×1387 Commons poster (1.33MP) and the 1080×1350
@@ -124,7 +126,9 @@ const MAX_REDIRECTS = 3
  * The gap that remains in BOTH layers is DNS rebinding: a host is checked as a
  * literal here, and the write-time resolve happens once, before the answer can
  * change. Closing it needs resolve-then-pin (hand the fetcher the vetted IP,
- * not the name), which the edge runtime cannot do — it exposes no resolver.
+ * not the name), which this module does not do. The Edge runtime had no
+ * resolver; the Node runtime these cards now run on does, so this is an open
+ * choice rather than a platform limit.
  * What bounds the damage is that the useful half of an SSRF is shut: the
  * response is only ever rendered as an image, and anything that is not a
  * parseable PNG, JPEG or GIF is dropped before it reaches the renderer, so
@@ -244,7 +248,7 @@ function isFetchableImageUrl(raw: string): URL | null {
  * is not baked in for a day — but `rejected` outcomes are not blips. An `http:`
  * URL (which the backend accepts and this module does not), a WebP flyer, a
  * 5MP scan: those are permanent facts about the row. Treating them as transient
- * would re-render that show's card every 60 seconds forever, booting the edge
+ * would re-render that show's card every 60 seconds forever, invoking the
  * function and re-instantiating the resvg wasm each time — exactly the cost
  * `ogCacheControl` exists to avoid.
  */

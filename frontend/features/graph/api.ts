@@ -28,7 +28,7 @@ export const graphEndpoints = {
  * server fetch reads it to decide not to page Sentry. It lives HERE, in the
  * framework-free endpoint module both already import, rather than in either of
  * them: the client hook is `'use client'`, so importing it from the server fetch
- * would drag React Query into an OG edge bundle to learn one number.
+ * would drag React Query into the OG card's bundle to learn one number.
  */
 export const GRAPH_OVERVIEW_NOT_BUILT_STATUS = 503
 

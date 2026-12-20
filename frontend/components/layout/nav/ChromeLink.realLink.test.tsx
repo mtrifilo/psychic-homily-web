@@ -28,6 +28,7 @@ const router = {
   replace: vi.fn(),
   prefetch: vi.fn(),
   hmrRefresh: vi.fn(),
+  bfcacheId: 'test',
 }
 
 async function load() {

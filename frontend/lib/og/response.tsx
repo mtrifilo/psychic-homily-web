@@ -1,12 +1,7 @@
 import { ImageResponse } from 'next/og'
 import * as Sentry from '@sentry/nextjs'
-import {
-  OG_COLORS,
-  OG_FONT_FAMILY,
-  OG_SIZE,
-  loadBrandFonts,
-  type OgFont,
-} from './brand'
+import { OG_COLORS, OG_FONT_FAMILY, OG_SIZE, type OgFont } from './brand'
+import { loadBrandFonts } from './brandFonts'
 
 /**
  * A font load that may have degraded.
@@ -27,7 +22,7 @@ export interface BrandFontsResult {
  * A broken font asset fails on EVERY request, and the loader deliberately does
  * not retain the rejection, so without these a persistent failure converts
  * request volume 1:1 into Sentry events — burning the quota exactly when the
- * signal matters. One report per isolate is enough to raise the alarm.
+ * signal matters. One report per server process is enough to raise the alarm.
  *
  * The fallback gets its own latch because it is a different incident: the cards
  * still look right, so nothing about the output would reveal that every
@@ -80,7 +75,7 @@ export async function loadBrandFontsOrDefault(): Promise<BrandFontsResult> {
  * single unfurl. `next/og` builds its own outer response and overwrites
  * `@vercel/og`'s long-lived default with `public, max-age=0, must-revalidate`,
  * so the CDN is forbidden from serving a stored copy. Every Bluesky, Discord,
- * Slack or iMessage preview then boots the edge function, instantiates the
+ * Slack or iMessage preview then invokes the function, instantiates the
  * ~1.4MB resvg wasm, re-runs Satori layout and re-encodes a 1200×630 PNG.
  *
  * Caching the DATA fetch (`next: { revalidate }`) only saves the API round

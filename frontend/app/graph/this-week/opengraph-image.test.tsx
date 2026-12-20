@@ -17,6 +17,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
  */
 
 import { OG_COLORS } from '@/lib/og/brand'
+import { GRAPH_OVERVIEW_REVALIDATE } from '@/features/graph/graphOverviewApi'
 import {
   countNonBackgroundPixels,
   countPixelsNear,
@@ -96,7 +97,7 @@ function overviewFixture(overrides: Record<string, unknown> = {}) {
   }
 }
 
-/** Serves `body` on the overview endpoint, and the font assets from disk. */
+/** Serves `body` on the overview endpoint; anything else reaches the real fetch. */
 function stubBackend(body: unknown, status = 200) {
   const realFetch = globalThis.fetch
   vi.stubGlobal(
@@ -110,7 +111,7 @@ function stubBackend(body: unknown, status = 200) {
           headers: { 'content-type': 'application/json' },
         })
       }
-      // The brand fonts are route assets read through `fetch(new URL(...))`.
+      // `next/og` loads Satori's layout wasm through `fetch` from a `data:` URL.
       return realFetch(input as RequestInfo, init)
     })
   )
@@ -199,16 +200,33 @@ describe('graph this-week OG card', () => {
   })
 
   it('sets a CDN cache window at all — next/og would otherwise forbid one', async () => {
-    // Held to the SHORT window here, and that is correct rather than a bug: the
-    // brand `.ttf` files are route assets that vitest cannot serve, so every card
-    // rendered under this suite is `degraded` and takes the fallback window by
-    // design. What this asserts is the part the environment cannot fake —
     // `next/og` overwrites its own long-lived default with
     // `max-age=0, must-revalidate` unless a caller passes a header, so without
-    // `ogCacheControl` every single unfurl would re-run the edge function.
+    // `ogCacheControl` every single unfurl would re-run the function. The brand
+    // faces load here, so the card takes the snapshot's own window.
     const { res } = await render(overviewFixture())
     expect(res.headers.get('cache-control')).toBe(
-      'public, max-age=0, s-maxage=60, stale-while-revalidate=60'
+      `public, max-age=0, s-maxage=${GRAPH_OVERVIEW_REVALIDATE}, stale-while-revalidate=${GRAPH_OVERVIEW_REVALIDATE}`
     )
+  })
+
+  it('holds a card drawn without the brand faces to the short window', async () => {
+    // Its fit budgets were measured against faces it did not get, so it must
+    // not be cached for the snapshot's full hour.
+    vi.doMock('node:fs/promises', async importOriginal => {
+      const actual = await importOriginal<typeof import('node:fs/promises')>()
+      const mocked = { ...actual, readFile: () => Promise.reject(new Error('ENOENT')) }
+      return { ...mocked, default: mocked }
+    })
+    try {
+      const { res, bytes } = await render(overviewFixture())
+      expect(res.status).toBe(200)
+      expect(isPng(bytes)).toBe(true)
+      expect(res.headers.get('cache-control')).toBe(
+        'public, max-age=0, s-maxage=60, stale-while-revalidate=60'
+      )
+    } finally {
+      vi.doUnmock('node:fs/promises')
+    }
   })
 })

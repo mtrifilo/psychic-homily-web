@@ -4,7 +4,6 @@ import { renderSceneWeekOgCard } from '@/features/scenes/sceneWeekOgCard'
 import { SCENE_WEEK_OG_ALT } from '@/features/scenes/sceneWeekOgLayout'
 import { looksLikeISOWeek } from '@/features/scenes/sceneWeek'
 
-export const runtime = 'edge'
 export const alt = SCENE_WEEK_OG_ALT
 export const size = OG_SIZE
 export const contentType = OG_CONTENT_TYPE

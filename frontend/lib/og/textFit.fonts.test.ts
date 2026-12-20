@@ -219,11 +219,11 @@ describe('subset coverage', () => {
     }
   })
 
-  it('keeps the brand faces inside the edge budget they ship in', () => {
-    // Every OG route is an Edge Function under a 1 MiB cap that `next build`
-    // does not enforce, and the largest deploys with about 14 KiB of brotli
-    // headroom. The brand faces are the biggest assets in it; brotli is what
-    // the deployed size counts. A third Schibsted weight (~23.8 KB) fails here.
+  it('keeps the brand faces inside the budget they were sized to', () => {
+    // Sized for a 1 MiB Edge Function cap the cards no longer run under (they
+    // are Node functions now; see SIZE in `lib/og/brand.ts`). The budget is
+    // kept so that growing the faces is a deliberate, measured change rather
+    // than drift. A third Schibsted weight (~23.8 KB brotli) fails here.
     const brotli = BRAND_FACES.reduce(
       (sum, path) =>
         sum +
@@ -255,7 +255,7 @@ describe('fallback face script coverage', () => {
    * One representative per LIVING language the cards promise to render offline.
    *
    * Named by language rather than by Unicode block on purpose: the subset is
-   * enumerated per language to fit the 1 MiB edge limit, so "the Cyrillic block"
+   * enumerated per language (sized for a 1 MiB Edge limit), so "the Cyrillic block"
    * is not the unit that ships and testing it as one would misdescribe what is
    * guaranteed. Ukrainian `ґ` and Romanian `ș` sit outside the base blocks and
    * are exactly the characters a block-shaped subset would have dropped.
@@ -291,12 +291,10 @@ describe('fallback face script coverage', () => {
     }
   })
 
-  it('stays within the byte budget the 1 MiB edge limit leaves it', () => {
-    // Not style policing. These routes are Edge Functions and the largest
-    // deploys at ~0.986 of a 1 MiB cap, with about 14 KiB of brotli headroom,
-    // a limit `next build` does not enforce, so it fails at DEPLOY.
-    // A re-subset that quietly grows this file is the most likely way to break
-    // the deploy, and this is the only place that would catch it first.
+  it('stays within the byte budget it was sized to', () => {
+    // Sized for a 1 MiB Edge Function cap the cards no longer run under (see
+    // SIZE in `lib/og/brand.ts`). Kept so a re-subset that grows this file is
+    // a deliberate, measured change rather than a quiet one.
     const bytes = readFileSync(`${FONTS}/NotoSans-Regular.ttf`).byteLength
     expect(bytes).toBeLessThan(40_000)
   })
@@ -315,7 +313,7 @@ describe('fallback face script coverage', () => {
   })
 
   it('ships exactly one fallback weight, as the budget requires', () => {
-    // A second weight cost 121 KB raw and pushed the function over the limit.
+    // A second weight cost 121 KB raw, over the Edge limit the subset was sized for.
     // If someone adds one back, the size guard above should be the thing that
     // fails -- but assert the count too, so the reason is legible.
     expect(FALLBACKS).toHaveLength(1)
@@ -323,7 +321,7 @@ describe('fallback face script coverage', () => {
 
   it('carries no Latin, so the brand face always wins there', () => {
     // Satori searches the requested family first, but a fallback carrying Latin
-    // would still be dead weight in an edge bundle — and would mask a genuine
+    // would still be dead weight, and would mask a genuine
     // regression in a brand subset behind a Noto Sans glyph.
     for (const path of FALLBACKS) {
       const font = parseFont(path)

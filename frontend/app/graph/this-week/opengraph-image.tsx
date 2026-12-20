@@ -2,7 +2,6 @@ import { OG_CONTENT_TYPE, OG_SIZE } from '@/lib/og/brand'
 import { renderGraphWeekOgCard } from '@/features/graph/graphWeekOgCard'
 import { GRAPH_WEEK_OG_ALT } from '@/features/graph/graphWeekOgLayout'
 
-export const runtime = 'edge'
 export const alt = GRAPH_WEEK_OG_ALT
 export const size = OG_SIZE
 export const contentType = OG_CONTENT_TYPE

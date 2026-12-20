@@ -26,7 +26,7 @@ const OVERVIEW_STALE_TIME = 60 * 60 * 1000
 /**
  * Re-exported so the surfaces that already import this hook keep one import.
  * The constant itself lives in `features/graph/api.ts`, which the server-side
- * fetch can reach without dragging React Query into an OG edge bundle.
+ * fetch can reach without dragging React Query into the OG card's bundle.
  */
 export { GRAPH_OVERVIEW_NOT_BUILT_STATUS }
 

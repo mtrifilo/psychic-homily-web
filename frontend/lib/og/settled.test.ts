@@ -7,13 +7,11 @@ import { ogCacheControl } from './response'
  *
  * `ogCacheControl` is imported from `response` only to show what a settled
  * classification commits the CDN to; the rule itself deliberately lives apart
- * from that module, which two Edge Function routes import. See `settled.ts`.
+ * from that module, which the scene card routes import. See `settled.ts`.
  *
- * The route cannot assert this itself: the brand fonts are route assets that do
- * not resolve under vitest, so every card rendered there is `degraded` and takes
- * the short window before the settled/live branch is reached (see
- * `app/shows/[slug]/opengraph-image.test.tsx`). Reverting the route's rule
- * breaks these.
+ * The route's own tests assert cache windows only relative to each other (see
+ * `app/shows/[slug]/opengraph-image.test.tsx`), so the settled/live rule is
+ * pinned here. Reverting the route's rule breaks these.
  */
 
 const PHOENIX_8PM = {
