@@ -6,6 +6,7 @@ import {
   useMutation,
   useQueryClient,
   type MutationCache,
+  type QueryClient,
 } from '@tanstack/react-query'
 import { apiRequest, API_ENDPOINTS } from '@/lib/api'
 import { refetchAfterMutation } from '@/lib/refetchAfterMutation'
@@ -13,6 +14,7 @@ import { queryKeys } from '@/lib/queryClient'
 // Concrete module path, not the `@/features/auth` barrel (see useHomeLayout).
 import { useProfile } from '@/features/auth/hooks/useAuth'
 import {
+  profileReadIsOut,
   readProfilePreference,
   readProfileViewerId,
   settleProfilePreference,
@@ -101,6 +103,10 @@ function readUnconfirmedWrite(
   return { value: variables, failed: status === 'error' }
 }
 
+/** What a mutation-cache reader last heard, once a removal has made it
+ *  unknown: the next event tells the reader whatever it then reads. */
+const UNKNOWN = Symbol('unknown')
+
 /**
  * A primitive derived from the mutation cache, read on every render and on
  * every change to the cache, never a remembered answer, so it is right
@@ -112,9 +118,11 @@ function readUnconfirmedWrite(
  *
  * The cache announces every event of every mutation in the app, among them
  * each render of each useMutation; the reader is told only when its value
- * changed, so none of those schedules work for nothing. `read` must be
- * stable for as long as its inputs are, or the reader resubscribes on every
- * render.
+ * changed, so none of those schedules work for nothing. A removal is always
+ * told: the cache's clear announces each removal before it empties, so a
+ * value read at that moment would still see every write, and the reader is
+ * asked again once the announcement batch has run. `read` must be stable for
+ * as long as its inputs are, or the reader resubscribes on every render.
  */
 function useMutationCacheRead<T extends boolean | null>(
   read: (mutationCache: MutationCache) => T,
@@ -124,8 +132,13 @@ function useMutationCacheRead<T extends boolean | null>(
   const subscribe = useCallback(
     (onStoreChange: () => void) => {
       const announce = notifyManager.batchCalls(onStoreChange)
-      let heard = read(mutationCache)
-      return mutationCache.subscribe(() => {
+      let heard: T | typeof UNKNOWN = read(mutationCache)
+      return mutationCache.subscribe(event => {
+        if (event.type === 'removed') {
+          heard = UNKNOWN
+          announce()
+          return
+        }
         const now = read(mutationCache)
         if (Object.is(now, heard)) return
         heard = now
@@ -200,11 +213,18 @@ export function useShownNameplatePreferences():
  * toggle). `storedBefore` is the raw stored value when the current run of
  * overlapping writes began, which is what a failure restores: a later
  * write's own snapshot would be an earlier write's optimistic value, never
- * stored.
+ * stored. `owesProfileRead` is set when a write dropped a profile read that
+ * was out as it began; the last write to settle makes it again.
  */
 const writeRuns = Object.fromEntries(
-  PREFERENCES.map(preference => [preference, { issued: 0, storedBefore: null }])
-) as Record<NameplatePreference, { issued: number; storedBefore: boolean | null }>
+  PREFERENCES.map(preference => [
+    preference,
+    { issued: 0, storedBefore: null, owesProfileRead: false },
+  ])
+) as Record<
+  NameplatePreference,
+  { issued: number; storedBefore: boolean | null; owesProfileRead: boolean }
+>
 
 /**
  * Saves one nameplate preference to the account, optimistically, so any
@@ -214,9 +234,8 @@ const writeRuns = Object.fromEntries(
  * the last change from the mutation cache (useShownNameplatePreferences),
  * not from the profile, so the queue costs no visible delay.
  * When the last write issued fails, the cache goes back to the value stored
- * before its run of overlapping writes; if writes overlapped, an earlier one
- * may have been stored, so the profile is also refetched. The caller decides
- * what the page shows meanwhile.
+ * before its run of overlapping writes (settleWrite). The caller decides what
+ * the page shows meanwhile.
  */
 export function useSaveNameplatePreference(preference: NameplatePreference) {
   const queryClient = useQueryClient()
@@ -241,6 +260,7 @@ export function useSaveNameplatePreference(preference: NameplatePreference) {
         body: JSON.stringify({ [field]: value }),
       }),
     onMutate: async (value: boolean) => {
+      run.owesProfileRead ||= profileReadIsOut(queryClient)
       await queryClient.cancelQueries({ queryKey: queryKeys.auth.profile })
       const cached = queryClient.getQueryData(queryKeys.auth.profile)
       // The raw stored value, null included, so a rollback restores exactly
@@ -260,17 +280,45 @@ export function useSaveNameplatePreference(preference: NameplatePreference) {
       return context
     },
     onSuccess: (response, _value, context) => {
-      if (!context || context.issue !== run.issued) return
-      queryClient.setQueryData(queryKeys.auth.profile, (old: unknown) =>
-        settleProfilePreference(old, context.viewerId, field, response[field])
-      )
+      if (context) settleWrite(queryClient, preference, context, response[field], false)
     },
+    // Overlapping writes may have stored an earlier one before this failed,
+    // so the account is read again rather than trusted to hold `previous`.
     onError: (_error, _value, context) => {
-      if (!context || context.issue !== run.issued) return
-      queryClient.setQueryData(queryKeys.auth.profile, (old: unknown) =>
-        settleProfilePreference(old, context.viewerId, field, context.previous)
-      )
-      if (context.overlapped) void refetchAfterMutation(queryClient, queryKeys.auth.profile)
+      if (context) settleWrite(queryClient, preference, context, context.previous, context.overlapped)
     },
   })
+}
+
+/**
+ * Writes what a settled write leaves the account holding into the profile
+ * cache, when it is the last write of its preference issued, then reads the
+ * profile again when the cache may still disagree with the account: a read
+ * was dropped as a write began, or a read is out now (answered from before
+ * the save, it would land over the settled value, and a surface showing the
+ * account after a confirmed save would show the old one), or `readAgain`.
+ * Other code waits on those reads, such as the read after a profile edit on
+ * the same page, so a dropped one is made again, not only forgotten.
+ *
+ * None of it once the entry holds no profile, or another account's: a save
+ * can outlive its session, and the entry and its reads are then the next
+ * session's.
+ */
+function settleWrite(
+  queryClient: QueryClient,
+  preference: NameplatePreference,
+  context: PreferenceWriteContext,
+  value: boolean | null,
+  readAgain: boolean
+) {
+  const run = writeRuns[preference]
+  if (context.issue !== run.issued) return
+  const cached = queryClient.getQueryData(queryKeys.auth.profile)
+  if (cached === undefined || readProfileViewerId(cached) !== context.viewerId) return
+  queryClient.setQueryData(queryKeys.auth.profile, (old: unknown) =>
+    settleProfilePreference(old, context.viewerId, STORED[preference].field, value)
+  )
+  if (!readAgain && !run.owesProfileRead && !profileReadIsOut(queryClient)) return
+  run.owesProfileRead = false
+  void refetchAfterMutation(queryClient, queryKeys.auth.profile)
 }

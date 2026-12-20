@@ -51,23 +51,21 @@ export function HomeNameplateRig({ dateline }: { dateline: ReactNode }) {
   const preferences = useShownNameplatePreferences()
   const reducedMotion = useReducedMotion()
   const saveMotion = useSaveNameplatePreference('motion')
-  // The bubble under the button speaks for this visit's last press only and
-  // leaves after a few seconds, so it is not the lasting `saveFailed` the
-  // Settings card shows: a failure kept from an earlier visit, or from a
-  // change made in Settings, keeps its effect here without a bubble.
+  // The bubble speaks for this visit's last press only; a failure kept from
+  // elsewhere keeps its effect here without one.
   const {
-    value: saveFailed,
-    show: showSaveFailed,
-    clear: clearSaveFailed,
+    value: pressFailed,
+    show: showPressFailed,
+    clear: clearPressFailed,
   } = useAutoDismissBanner<true>(SAVE_ERROR_DISMISS_MS)
 
   const running = preferences.known && preferences.motion
   const showButton = preferences.known && preferences.pauseButton && !reducedMotion
 
   const toggle = () => {
-    clearSaveFailed()
+    clearPressFailed()
     // The per-call callback fires for this visit's latest press only.
-    saveMotion.mutate(!running, { onError: () => showSaveFailed(true) })
+    saveMotion.mutate(!running, { onError: () => showPressFailed(true) })
   }
 
   return (
@@ -90,7 +88,7 @@ export function HomeNameplateRig({ dateline }: { dateline: ReactNode }) {
           <NameplatePauseButton
             running={running}
             onToggle={toggle}
-            saveFailed={saveFailed !== null}
+            saveFailed={pressFailed !== null}
             className="absolute right-0 top-1/2 -translate-y-1/2 motion-reduce:hidden"
           />
         ) : null}

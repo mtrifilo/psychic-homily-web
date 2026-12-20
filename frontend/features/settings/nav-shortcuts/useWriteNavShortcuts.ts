@@ -7,6 +7,7 @@ import { apiRequest, API_ENDPOINTS } from '@/lib/api'
 import { queryKeys } from '@/lib/queryClient'
 import { refetchAfterMutation } from '@/lib/refetchAfterMutation'
 import {
+  profileReadIsOut,
   readProfilePreference,
   readProfileViewerId,
   settleProfilePreference,
@@ -104,12 +105,6 @@ async function readHeldNavShortcuts(viewerId: unknown): Promise<NavShortcutsDocu
     throw new Error('The account holds nav shortcuts of another version')
   }
   return held
-}
-
-/** Whether a read of the profile has been asked for and not yet answered. */
-function profileReadIsOut(queryClient: QueryClient): boolean {
-  const profile = queryClient.getQueryState(queryKeys.auth.profile)
-  return profile !== undefined && profile.fetchStatus !== 'idle'
 }
 
 /**

@@ -189,11 +189,54 @@ describe('useSaveNameplatePreference for motion', () => {
       await act(async () => failed().reject())
       expect(result.current.unconfirmed).toBe(true)
 
-      // Sign-out's clear takes it with the viewer. A mounted reader keeps
-      // its last answer (the cache announces the removals before it empties);
-      // sign-out unmounts the signed-in home, so the next reader is fresh.
+      // Sign-out's clear takes it with the viewer, for a mounted reader too:
+      // the cache announces each removal before it empties.
       act(() => queryClient.clear())
+      expect(result.current.unconfirmed).toBeNull()
       expect(renderBoth(queryClient, 7).result.current.unconfirmed).toBeNull()
+    })
+
+    // A reader on its own re-renders only when the mutation cache tells it,
+    // so this is what checks that it is told of each change of value.
+    it('tells a reader with nothing else to re-render it of each change, and of a clear', async () => {
+      const queryClient = client(payload(7))
+      const saved = deferredPatch()
+      const failed = deferredPatch()
+      function Presser() {
+        const save = useSaveNameplatePreference('motion')
+        return (
+          <>
+            <button onClick={() => save.mutate(false)}>Pause</button>
+            <button onClick={() => save.mutate(true)}>Play</button>
+          </>
+        )
+      }
+      function Reader() {
+        return <output>{String(useUnconfirmedNameplatePreference('motion', 7))}</output>
+      }
+      const presser = <Presser />
+      const reader = <Reader />
+      render(
+        <>
+          {presser}
+          {reader}
+        </>,
+        { wrapper: createWrapperWithClient(queryClient) }
+      )
+      const shown = () => screen.getByRole('status')
+      expect(shown()).toHaveTextContent('null')
+
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Pause' })))
+      expect(shown()).toHaveTextContent('false')
+      await act(async () => saved().resolve(false))
+      expect(shown()).toHaveTextContent('null')
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Play' })))
+      expect(shown()).toHaveTextContent('true')
+      await act(async () => failed().reject())
+      expect(shown()).toHaveTextContent('true')
+
+      act(() => queryClient.getMutationCache().clear())
+      expect(shown()).toHaveTextContent('null')
     })
 
     it('belongs to the viewer who pressed', async () => {
@@ -336,6 +379,65 @@ describe('useSaveNameplatePreference for motion', () => {
     // The first answers first (writes run in order); the last press stands.
     await act(async () => first().reject())
     expect(storedMotion(queryClient)).toBe(false)
+  })
+
+  describe('profile reads around a save', () => {
+    /** Starts a read of the profile that answers when the test says. */
+    function profileRead(queryClient: QueryClient) {
+      let answer!: (data: unknown) => void
+      void queryClient.prefetchQuery({
+        queryKey: queryKeys.auth.profile,
+        queryFn: () => new Promise(resolve => (answer = resolve)),
+      })
+      return (data: unknown) => answer(data)
+    }
+
+    it('reads nothing again after a lone save with no read out', async () => {
+      const queryClient = client(payload(7))
+      const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+      const patch = deferredPatch()
+      const { result } = renderHook(() => useSaveNameplatePreference('motion'), {
+        wrapper: createWrapperWithClient(queryClient),
+      })
+
+      await act(async () => result.current.mutate(false))
+      await act(async () => patch().resolve(false))
+      expect(invalidate).not.toHaveBeenCalled()
+    })
+
+    // Another write on the page, such as the navigation style's, waits on a
+    // read the save cancelled as it began.
+    it('makes again a read it dropped as it began', async () => {
+      const queryClient = client(payload(7))
+      const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+      profileRead(queryClient)
+      const patch = deferredPatch()
+      const { result } = renderHook(() => useSaveNameplatePreference('motion'), {
+        wrapper: createWrapperWithClient(queryClient),
+      })
+
+      await act(async () => result.current.mutate(false))
+      expect(invalidate).not.toHaveBeenCalled()
+      await act(async () => patch().resolve(false))
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.auth.profile })
+      expect(storedMotion(queryClient)).toBe(false)
+    })
+
+    it('drops a read out as it settles, so an answer from before the save cannot land over it', async () => {
+      const queryClient = client(payload(7))
+      const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+      const patch = deferredPatch()
+      const { result } = renderHook(() => useSaveNameplatePreference('motion'), {
+        wrapper: createWrapperWithClient(queryClient),
+      })
+
+      await act(async () => result.current.mutate(false))
+      const stale = profileRead(queryClient)
+      await act(async () => patch().resolve(false))
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.auth.profile })
+      await act(async () => stale(payload(7, { nameplate_motion: true })))
+      expect(storedMotion(queryClient)).toBe(false)
+    })
   })
 })
 

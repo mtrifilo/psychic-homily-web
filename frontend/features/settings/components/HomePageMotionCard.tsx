@@ -57,10 +57,11 @@ const SWITCHES: readonly {
  * caches, so a save that settles while a navigation has the page hidden, when
  * no per-call callback fires, still shows correctly.
  *
- * The switches stay enabled while a save is in flight: the saves go one at a
- * time, in the order the changes were made. They are disabled only until the
- * profile has named the viewer, as a change made before then would be saved
- * against a profile the card has not read.
+ * The switches stay enabled while a save is in flight: each switch's saves go
+ * one at a time, in the order its changes were made, and the two switches save
+ * independently, as each save names only its own field. They are disabled
+ * only until the profile has named the viewer, as a change made before then
+ * would be saved against a profile the card has not read.
  *
  * The reduced-motion line depends on a media query the server cannot read,
  * so it shows only once the client has read it, and no space is kept for it.
