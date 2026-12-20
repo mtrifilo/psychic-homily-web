@@ -25,16 +25,36 @@ import {
   type ResolvedNameplatePreferences,
 } from '../nameplatePreferences'
 
+type SetNameplatePreferencesRequest =
+  components['schemas']['SetNameplatePreferencesRequestBody']
 type SetNameplatePreferencesResponse =
   components['schemas']['SetNameplatePreferencesResponseBody']
 
-/** The stored field this module writes. Named here only for the PATCH body
- *  and the cache entry; every read goes through resolveNameplatePreferences. */
-const MOTION_FIELD = 'nameplate_motion'
-/** Names motion writes in the mutation cache, so overlap is read from there:
- *  clearing the cache at sign-out drops queued writes that never settle, and
- *  a counter of our own would count them forever. */
-const MOTION_WRITES = ['nameplate-motion']
+/** One of the nameplate preferences, by the resolver's name for it. */
+export type NameplatePreference = keyof ResolvedNameplatePreferences
+
+/**
+ * Per preference: the stored field, named here only for the PATCH body and
+ * the cache entry (every read goes through resolveNameplatePreferences), and
+ * the key its writes carry in the mutation cache. Overlap and the unconfirmed
+ * value are read from that cache: clearing it at sign-out drops queued writes
+ * that never settle, and a counter of our own would count them forever.
+ *
+ * Each preference queues its own writes. The PATCH names only the field it
+ * changes, so writes to the two never race over one stored value.
+ */
+const STORED = {
+  motion: { field: 'nameplate_motion', writes: ['nameplate-motion'] },
+  pauseButton: { field: 'nameplate_pause_button', writes: ['nameplate-pause-button'] },
+} as const satisfies Record<
+  NameplatePreference,
+  {
+    field: keyof SetNameplatePreferencesRequest & keyof SetNameplatePreferencesResponse
+    writes: readonly [string]
+  }
+>
+
+const PREFERENCES = Object.keys(STORED) as NameplatePreference[]
 
 /**
  * The viewer's nameplate preferences, or `known: false` until a profile that
@@ -56,125 +76,192 @@ export function useNameplatePreferences():
   }
 }
 
-type MotionWriteContext = {
+type PreferenceWriteContext = {
   issue: number
   previous: boolean | null
   overlapped: boolean
-  /** The viewer whose profile the press was made against. */
+  /** The viewer whose profile the change was made against. */
   viewerId: unknown
 }
 
-/** Null unless the tab's last motion write is pending or failed and names
- *  this viewer. */
-function readUnconfirmedMotion(mutationCache: MutationCache, viewerId: unknown): boolean | null {
-  const last = mutationCache.findAll({ mutationKey: MOTION_WRITES }).at(-1)
+/** The tab's last write of `preference` while it is pending or failed and
+ *  names this viewer; null otherwise. */
+function readUnconfirmedWrite(
+  mutationCache: MutationCache,
+  preference: NameplatePreference,
+  viewerId: unknown
+): { value: boolean; failed: boolean } | null {
+  const last = mutationCache.findAll({ mutationKey: STORED[preference].writes }).at(-1)
   if (!last) return null
   const { status, variables, context } = last.state
   if (status !== 'pending' && status !== 'error') return null
-  const writer = (context as MotionWriteContext | undefined)?.viewerId
+  const writer = (context as PreferenceWriteContext | undefined)?.viewerId
   if (writer === undefined || writer !== viewerId) return null
-  return typeof variables === 'boolean' ? variables : null
+  if (typeof variables !== 'boolean') return null
+  return { value: variables, failed: status === 'error' }
 }
 
 /**
- * The motion this viewer last asked for that the account has not confirmed:
- * the tab's last motion write is still pending or failed, and was made by
- * this viewer. Null once it succeeded, when the profile holds it and the
- * account rules again, and null for a press another viewer made in this tab
- * (sign-in does not clear the mutation cache).
- *
- * Every render reads the mutation cache as it is, never a remembered answer,
- * so the result is right however the reader spent the write's lifetime:
- * unmounted mid-save, or hidden by a navigation. Next keeps a page the
- * person left mounted in a hidden Activity, which unsubscribes it; a
- * snapshot taken while subscribed (useMutationState's) would still say
- * pending when the page shows again. Sign-out's clear empties the cache for
- * the next read.
+ * A primitive derived from the mutation cache, read on every render and on
+ * every change to the cache, never a remembered answer, so it is right
+ * however the reader spent a write's lifetime: unmounted mid-save, or hidden
+ * by a navigation. Next keeps a page the person left mounted in a hidden
+ * Activity, which unsubscribes it; a snapshot taken while subscribed
+ * (useMutationState's) would still say pending when the page shows again.
+ * Sign-out's clear empties the cache for the next read.
  */
-export function useUnconfirmedMotion(viewerId: unknown): boolean | null {
+function useMutationCacheRead<T extends boolean | null>(
+  read: (mutationCache: MutationCache) => T,
+  serverValue: T
+): T {
   const mutationCache = useQueryClient().getMutationCache()
   const subscribe = useCallback(
-    (onStoreChange: () => void) => mutationCache.subscribe(notifyManager.batchCalls(onStoreChange)),
+    (onStoreChange: () => void) => {
+      const announce = notifyManager.batchCalls(onStoreChange)
+      // Only a write added, removed or changed can change what is read here.
+      // Every render of a useMutation announces its options, and hearing
+      // those would schedule a notification per render for nothing.
+      return mutationCache.subscribe(event => {
+        if (event.type === 'added' || event.type === 'removed' || event.type === 'updated') {
+          announce()
+        }
+      })
+    },
     [mutationCache]
   )
   return useSyncExternalStore(
     subscribe,
-    () => readUnconfirmedMotion(mutationCache, viewerId),
-    () => null
+    () => read(mutationCache),
+    () => serverValue
   )
 }
 
 /**
- * Issue order for motion writes, module scoped: only the last one issued may
- * settle the cache (two presses in flight is ordinary for a toggle).
+ * The value of `preference` this viewer last chose that the account has not
+ * confirmed: the tab's last write of it is still pending or failed, and was
+ * made by this viewer. Null once it succeeded, when the profile holds it and
+ * the account rules again, and null for a change another viewer made in this
+ * tab (sign-in does not clear the mutation cache).
  */
-let issuedWrites = 0
-/** The raw stored value when the current run of overlapping writes began:
- *  what a failure restores. A later write's own snapshot would be an earlier
- *  write's optimistic value, never stored. */
-let storedBeforeWrites: boolean | null = null
+export function useUnconfirmedNameplatePreference(
+  preference: NameplatePreference,
+  viewerId: unknown
+): boolean | null {
+  return useMutationCacheRead(
+    mutationCache => readUnconfirmedWrite(mutationCache, preference, viewerId)?.value ?? null,
+    null
+  )
+}
 
 /**
- * Saves whether the nameplate animates by itself to the account,
- * optimistically, so any other surface reading the profile agrees at once.
- * Requests go one at a time, in press order, so the server stores the last
- * press: two in flight together could commit in either order. The page
- * paints the last press from the mutation cache (useUnconfirmedMotion), not
- * from the profile, so the queue costs no visible delay.
+ * The nameplate preferences as every surface shows them: for each, the
+ * viewer's unconfirmed choice if there is one, else the account's. The home
+ * and the Settings card both read this, so they cannot disagree while a save
+ * is pending or after one failed.
+ *
+ * `saveFailed` is true while either shown value is a choice whose save
+ * failed. It ends when that preference is changed again (a new write starts)
+ * or the tab reloads, and it never names another viewer's write.
+ */
+export function useShownNameplatePreferences():
+  | ({ known: true; saveFailed: boolean } & ResolvedNameplatePreferences)
+  | { known: false } {
+  const preferences = useNameplatePreferences()
+  const viewerId = preferences.known ? preferences.viewerId : undefined
+  const motion = useUnconfirmedNameplatePreference('motion', viewerId)
+  const pauseButton = useUnconfirmedNameplatePreference('pauseButton', viewerId)
+  const saveFailed = useMutationCacheRead(
+    mutationCache =>
+      PREFERENCES.some(
+        preference => readUnconfirmedWrite(mutationCache, preference, viewerId)?.failed === true
+      ),
+    false
+  )
+  if (!preferences.known) return { known: false }
+  return {
+    known: true,
+    motion: motion ?? preferences.motion,
+    pauseButton: pauseButton ?? preferences.pauseButton,
+    saveFailed,
+  }
+}
+
+/**
+ * Per preference, module scoped. `issued` orders its writes: only the last
+ * one issued may settle the cache (two changes in flight is ordinary for a
+ * toggle). `storedBefore` is the raw stored value when the current run of
+ * overlapping writes began, which is what a failure restores: a later
+ * write's own snapshot would be an earlier write's optimistic value, never
+ * stored.
+ */
+const writeRuns: Record<NameplatePreference, { issued: number; storedBefore: boolean | null }> = {
+  motion: { issued: 0, storedBefore: null },
+  pauseButton: { issued: 0, storedBefore: null },
+}
+
+/**
+ * Saves one nameplate preference to the account, optimistically, so any
+ * other surface reading the profile agrees at once. Requests go one at a
+ * time, in the order the changes were made, so the server stores the last
+ * one: two in flight together could commit in either order. Surfaces paint
+ * the last change from the mutation cache (useShownNameplatePreferences),
+ * not from the profile, so the queue costs no visible delay.
  * When the last write issued fails, the cache goes back to the value stored
  * before its run of overlapping writes; if writes overlapped, an earlier one
  * may have been stored, so the profile is also refetched. The caller decides
  * what the page shows meanwhile.
  */
-export function useSaveNameplateMotion() {
+export function useSaveNameplatePreference(preference: NameplatePreference) {
   const queryClient = useQueryClient()
+  const { field, writes } = STORED[preference]
+  const run = writeRuns[preference]
 
   return useMutation<
     SetNameplatePreferencesResponse,
     Error,
     boolean,
-    MotionWriteContext
+    PreferenceWriteContext
   >({
-    mutationKey: MOTION_WRITES,
-    scope: { id: 'nameplate-motion' },
+    mutationKey: writes,
+    scope: { id: writes[0] },
     // A failed write is kept for the tab: dropping it would let the next
-    // visit read the rolled-back profile and restart motion the person
-    // paused (useUnconfirmedMotion).
+    // visit read the rolled-back profile and undo the person's choice
+    // (restart motion they paused, show a button they hid).
     gcTime: Infinity,
-    mutationFn: (motion: boolean) =>
+    mutationFn: (value: boolean) =>
       apiRequest<SetNameplatePreferencesResponse>(API_ENDPOINTS.AUTH.NAMEPLATE_PREFERENCES, {
         method: 'PATCH',
-        body: JSON.stringify({ [MOTION_FIELD]: motion }),
+        body: JSON.stringify({ [field]: value }),
       }),
-    onMutate: async (motion: boolean) => {
+    onMutate: async (value: boolean) => {
       await queryClient.cancelQueries({ queryKey: queryKeys.auth.profile })
       const cached = queryClient.getQueryData(queryKeys.auth.profile)
       // The raw stored value, null included, so a rollback restores exactly
       // what was stored (an absent value and null both resolve to on).
       // This write is already pending in the cache, so a second one overlaps.
-      const overlapped = queryClient.isMutating({ mutationKey: MOTION_WRITES }) > 1
-      if (!overlapped) storedBeforeWrites = readProfilePreference<boolean>(cached, MOTION_FIELD)
+      const overlapped = queryClient.isMutating({ mutationKey: writes }) > 1
+      if (!overlapped) run.storedBefore = readProfilePreference<boolean>(cached, field)
       const context = {
-        issue: ++issuedWrites,
-        previous: storedBeforeWrites,
+        issue: ++run.issued,
+        previous: run.storedBefore,
         overlapped,
         viewerId: readProfileViewerId(cached),
       }
       queryClient.setQueryData(queryKeys.auth.profile, (old: unknown) =>
-        withProfilePreference(old, MOTION_FIELD, motion)
+        withProfilePreference(old, field, value)
       )
       return context
     },
-    onSuccess: (response, _motion, context) => {
-      if (!context || context.issue !== issuedWrites) return
+    onSuccess: (response, _value, context) => {
+      if (!context || context.issue !== run.issued) return
       queryClient.setQueryData(queryKeys.auth.profile, (old: unknown) =>
-        settleProfilePreference(old, context.viewerId, MOTION_FIELD, response.nameplate_motion)
+        settleProfilePreference(old, context.viewerId, field, response[field])
       )
     },
-    onError: (_error, _motion, context) => {
-      if (!context || context.issue !== issuedWrites) return
+    onError: (_error, _value, context) => {
+      if (!context || context.issue !== run.issued) return
       queryClient.setQueryData(queryKeys.auth.profile, (old: unknown) =>
-        settleProfilePreference(old, context.viewerId, MOTION_FIELD, context.previous)
+        settleProfilePreference(old, context.viewerId, field, context.previous)
       )
       if (context.overlapped) void refetchAfterMutation(queryClient, queryKeys.auth.profile)
     },

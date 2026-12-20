@@ -43,6 +43,9 @@ vi.mock('@/features/auth/hooks/useAuth', () => ({
   useProfile: () => ({ data: undefined }),
 }))
 
+// The page holds more than one switch; these tests drive the navigation one.
+const navSwitch = () => screen.getByRole('switch', { name: 'Use side navigation' })
+
 describe('AppearanceSettingsPage', () => {
   beforeEach(() => {
     mockRedirect.mockClear()
@@ -82,25 +85,25 @@ describe('AppearanceSettingsPage', () => {
       user: { nav_mode: 'side' },
     }
     renderWithProviders(<AppearanceSettingsPage />)
-    expect(screen.getByRole('switch')).toBeChecked()
+    expect(navSwitch()).toBeChecked()
   })
 
   it('seeds the switch from the saved account preference (top → unchecked)', () => {
     renderWithProviders(<AppearanceSettingsPage />)
-    expect(screen.getByRole('switch')).not.toBeChecked()
+    expect(navSwitch()).not.toBeChecked()
   })
 
   it('toggling on saves nav_mode=side, then moves the layout and writes the cookie', async () => {
     const user = userEvent.setup()
     renderWithProviders(<AppearanceSettingsPage />)
 
-    await user.click(screen.getByRole('switch'))
+    await user.click(navSwitch())
 
     expect(mockMutateAsync).toHaveBeenCalledWith({ nav_mode: 'side' })
     expect(await screen.findByText('Saved')).toBeInTheDocument()
     expect(document.documentElement.getAttribute(NAV_MODE_ATTRIBUTE)).toBe('side')
     expect(document.cookie).toContain('nav_mode=side')
-    expect(screen.getByRole('switch')).toBeChecked()
+    expect(navSwitch()).toBeChecked()
   })
 
   it('toggling off returns the layout to the top bar and rewrites the cookie', async () => {
@@ -110,7 +113,7 @@ describe('AppearanceSettingsPage', () => {
     const user = userEvent.setup()
     renderWithProviders(<AppearanceSettingsPage />)
 
-    await user.click(screen.getByRole('switch'))
+    await user.click(navSwitch())
 
     expect(mockMutateAsync).toHaveBeenCalledWith({ nav_mode: 'top' })
     expect(await screen.findByText('Saved')).toBeInTheDocument()
@@ -131,9 +134,9 @@ describe('AppearanceSettingsPage', () => {
     const user = userEvent.setup()
     renderWithProviders(<AppearanceSettingsPage />)
 
-    await user.click(screen.getByRole('switch'))
+    await user.click(navSwitch())
 
-    expect(screen.getByRole('switch')).toBeChecked()
+    expect(navSwitch()).toBeChecked()
     expect(document.documentElement.hasAttribute(NAV_MODE_ATTRIBUTE)).toBe(false)
     expect(document.cookie).not.toContain('nav_mode=side')
 
@@ -143,12 +146,12 @@ describe('AppearanceSettingsPage', () => {
     )
   })
 
-  it('holds the editor of each bar, on either side of the navigation style', () => {
+  it('holds the editor of each bar, on either side of the navigation style, and home page motion last', () => {
     renderWithProviders(<AppearanceSettingsPage />)
     const titles = screen
-      .getAllByText(/^(Bottom bar|Navigation style|Top bar)$/)
+      .getAllByText(/^(Bottom bar|Navigation style|Top bar|Home page motion)$/)
       .map(title => title.textContent)
-    expect(titles).toEqual(['Bottom bar', 'Navigation style', 'Top bar'])
+    expect(titles).toEqual(['Bottom bar', 'Navigation style', 'Top bar', 'Home page motion'])
   })
 
   it('tells the top bar editor the side navigation is on only while the account and the switch both say so', async () => {
@@ -158,8 +161,8 @@ describe('AppearanceSettingsPage', () => {
     expect(screen.queryByText(line)).not.toBeInTheDocument()
 
     // Switched on and not yet the account's: the layout has not moved.
-    await user.click(screen.getByRole('switch'))
-    expect(screen.getByRole('switch')).toBeChecked()
+    await user.click(navSwitch())
+    expect(navSwitch()).toBeChecked()
     expect(screen.queryByText(line)).not.toBeInTheDocument()
 
     // The account has taken the choice.
@@ -168,8 +171,8 @@ describe('AppearanceSettingsPage', () => {
     expect(screen.getByText(line)).toBeInTheDocument()
 
     // Switched off: the line goes with the switch, ahead of the save.
-    await user.click(screen.getByRole('switch'))
-    expect(screen.getByRole('switch')).not.toBeChecked()
+    await user.click(navSwitch())
+    expect(navSwitch()).not.toBeChecked()
     expect(screen.queryByText(line)).not.toBeInTheDocument()
   })
 
@@ -187,7 +190,7 @@ describe('AppearanceSettingsPage', () => {
     const user = userEvent.setup()
     renderWithProviders(<AppearanceSettingsPage />)
 
-    const toggle = screen.getByRole('switch')
+    const toggle = navSwitch()
     await user.click(toggle)
 
     await waitFor(() => expect(toggle).not.toBeChecked())
@@ -201,7 +204,7 @@ describe('AppearanceSettingsPage', () => {
 
   it('follows the saved account preference when it changes (cross-device / refetch re-seed)', () => {
     const { rerender } = renderWithProviders(<AppearanceSettingsPage />)
-    expect(screen.getByRole('switch')).not.toBeChecked() // account 'top'
+    expect(navSwitch()).not.toBeChecked() // account 'top'
 
     // The saved preference changes underneath (another device, or a profile
     // refetch) — the control must follow account-as-source-of-truth.
@@ -211,7 +214,7 @@ describe('AppearanceSettingsPage', () => {
     }
     rerender(<AppearanceSettingsPage />)
 
-    expect(screen.getByRole('switch')).toBeChecked()
+    expect(navSwitch()).toBeChecked()
   })
 
   it('keeps the in-flight optimistic choice when an unrelated profile refetch arrives', async () => {
@@ -225,8 +228,8 @@ describe('AppearanceSettingsPage', () => {
     const user = userEvent.setup()
     const { rerender } = renderWithProviders(<AppearanceSettingsPage />)
 
-    await user.click(screen.getByRole('switch'))
-    expect(screen.getByRole('switch')).toBeChecked() // optimistic 'side'
+    await user.click(navSwitch())
+    expect(navSwitch()).toBeChecked() // optimistic 'side'
 
     // An unrelated profile refetch lands (same nav_mode, new object reference).
     // Because the control derives from `optimistic ?? accountMode` (value-keyed,
@@ -236,7 +239,7 @@ describe('AppearanceSettingsPage', () => {
       user: { nav_mode: 'top' },
     }
     rerender(<AppearanceSettingsPage />)
-    expect(screen.getByRole('switch')).toBeChecked()
+    expect(navSwitch()).toBeChecked()
 
     // Let the save resolve so its post-success work flushes inside the test.
     resolveSave({ success: true })
@@ -248,22 +251,22 @@ describe('AppearanceSettingsPage', () => {
     const { rerender } = renderWithProviders(<AppearanceSettingsPage />)
 
     // Toggle on → optimistic 'side' (account still 'top' in the static mock).
-    await user.click(screen.getByRole('switch'))
-    expect(screen.getByRole('switch')).toBeChecked()
+    await user.click(navSwitch())
+    expect(navSwitch()).toBeChecked()
 
     // The PATCH's profile refetch lands: account is now 'side'. The
     // adjust-during-render clear should drop the override (accountMode ===
     // optimistic), leaving the control driven purely by the account.
     mockAuthState = { ...mockAuthState, user: { nav_mode: 'side' } }
     rerender(<AppearanceSettingsPage />)
-    expect(screen.getByRole('switch')).toBeChecked()
+    expect(navSwitch()).toBeChecked()
 
     // Prove the override is GONE, not merely shadowing the same value: flip the
     // account back to 'top'. The control follows ONLY if the override was
     // cleared — a lingering 'side' override would keep it checked.
     mockAuthState = { ...mockAuthState, user: { nav_mode: 'top' } }
     rerender(<AppearanceSettingsPage />)
-    expect(screen.getByRole('switch')).not.toBeChecked()
+    expect(navSwitch()).not.toBeChecked()
   })
 
   // The "Saved" confirmation used to arm an untracked `setTimeout`, so it still
@@ -279,7 +282,7 @@ describe('AppearanceSettingsPage', () => {
       // The timer is armed in the awaited mutation's continuation, so the click
       // has to be flushed inside act() before the timer exists.
       await act(async () => {
-        fireEvent.click(screen.getByRole('switch'))
+        fireEvent.click(navSwitch())
       })
       expect(vi.getTimerCount()).toBeGreaterThan(0)
 

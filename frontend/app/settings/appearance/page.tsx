@@ -3,9 +3,10 @@
 /**
  * /settings/appearance: user-facing appearance preferences.
  *
- * Hosts the navigation-style switch (top bar, the default, or left sidebar)
- * and the editors of a person's own bars: the bottom bar's below `xl`, the
- * top bar's from `xl`, each shown where its bar is on screen.
+ * Hosts the navigation-style switch (top bar, the default, or left sidebar),
+ * the editors of a person's own bars (the bottom bar's below `xl`, the top
+ * bar's from `xl`, each shown where its bar is on screen), and the home
+ * nameplate's motion preferences.
  *
  * This page is auth-gated, so only authenticated users reach it. How a change
  * of navigation style propagates for them:
@@ -40,6 +41,7 @@ import { replayOnHydrate } from '@/lib/hydration/clickReplay'
 import { useAutoDismissBanner } from '@/lib/hooks/common'
 import { BottomBarCard } from '@/features/settings/nav-shortcuts/BottomBarCard'
 import { TopBarCard } from '@/features/settings/nav-shortcuts/TopBarCard'
+import { HomePageMotionCard } from '@/features/settings/components/HomePageMotionCard'
 
 // How long the "saved ✓" confirmation stays up after a nav-mode save.
 const SAVED_DISMISS_MS = 3000
@@ -171,6 +173,7 @@ export default function AppearanceSettingsPage() {
             its save the layout on screen is still the old one, and the card
             must not say otherwise. */}
         <TopBarCard sideNavigation={accountMode === 'side' && mode === 'side'} />
+        <HomePageMotionCard />
       </div>
     </div>
   )

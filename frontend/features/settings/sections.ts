@@ -194,7 +194,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     rows: [
       {
         kind: 'link',
-        covers: ['Navigation style', 'Bottom bar', 'Top bar'],
+        covers: ['Navigation style', 'Bottom bar', 'Top bar', 'Home page motion'],
         ...APPEARANCE_SETTINGS,
       },
     ],
