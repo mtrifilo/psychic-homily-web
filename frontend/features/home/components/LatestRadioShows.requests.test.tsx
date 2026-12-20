@@ -63,22 +63,27 @@ function recordRadioRequests() {
   )
 }
 
-/** Gives a request that was going to fire time to reach MSW. The cache check
- *  in radioQueries is the timing-independent half of each "no request" test. */
+/** Gives a request that was going to fire time to reach MSW. Each "no
+ *  request" check pairs it with expectRadioQueriesIdle, which does not wait. */
 async function settle() {
   await act(async () => {
     await new Promise(resolve => setTimeout(resolve, 50))
   })
 }
 
-/** Every radio query the section registered: each must sit idle, never
- *  having fetched, until the section nears the viewport. Read from the cache,
- *  so it does not depend on how long a request takes to reach MSW. */
-function radioQueries(queryClient: QueryClient) {
-  return queryClient
+/** Asserts the section registered its six radio queries and none has
+ *  fetched or is fetching. Read from the cache, so unlike the MSW request log
+ *  it does not depend on how long a request takes to arrive. */
+function expectRadioQueriesIdle(queryClient: QueryClient) {
+  const queries = queryClient
     .getQueryCache()
     .getAll()
     .filter(query => query.queryKey[0] === 'radio-stations')
+  expect(queries).toHaveLength(6)
+  for (const query of queries) {
+    expect(query.state.fetchStatus).toBe('idle')
+    expect(query.state.dataUpdatedAt).toBe(0)
+  }
 }
 
 const EXPECTED_REQUESTS = [
@@ -112,13 +117,9 @@ describe.each<LatestRadioShowsVariant>(['cards', 'rows'])(
         <LatestRadioShows variant={variant} />
       )
 
-      const queries = radioQueries(queryClient)
-      expect(queries).toHaveLength(6)
-      for (const query of queries) {
-        expect(query.state.fetchStatus).toBe('idle')
-        expect(query.state.dataUpdatedAt).toBe(0)
-      }
+      expectRadioQueriesIdle(queryClient)
       await settle()
+      expectRadioQueriesIdle(queryClient)
       expect(requests).toEqual([])
 
       // The whole section, heading included, is what nears the viewport.
@@ -137,16 +138,22 @@ describe.each<LatestRadioShowsVariant>(['cards', 'rows'])(
     })
 
     it('makes no station request for a non-intersecting observer entry', async () => {
-      renderWithProviders(<LatestRadioShows variant={variant} />)
+      const { queryClient } = renderWithProviders(
+        <LatestRadioShows variant={variant} />
+      )
       intersect(false)
+      expectRadioQueriesIdle(queryClient)
       await settle()
-
+      expectRadioQueriesIdle(queryClient)
       expect(requests).toEqual([])
     })
 
     it('makes the six station requests once it nears the viewport and fills the shell in', async () => {
-      renderWithProviders(<LatestRadioShows variant={variant} />)
+      const { queryClient } = renderWithProviders(
+        <LatestRadioShows variant={variant} />
+      )
       await settle()
+      expectRadioQueriesIdle(queryClient)
       expect(requests).toEqual([])
 
       intersect(true)
