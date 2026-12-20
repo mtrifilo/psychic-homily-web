@@ -561,6 +561,31 @@ export interface RadioNowPlaying {
   episode_ends_at: string | null
 }
 
+/** Outcome of a station lookup, or of one half of a station preview. */
+export type RadioStationPreviewStatus =
+  components['schemas']['RadioStationPreview']['status']
+
+/**
+ * One station in GET /radio/station-previews. Hand-written because the
+ * generated type marks `latest_episode` and `now_playing` present, while the
+ * server sends null whenever the matching status is not `ok`, and also sends
+ * a null `latest_episode` with status `ok` for a station with no aired
+ * episode. When `status` is not `ok`, both half statuses repeat it.
+ */
+export interface RadioStationPreview {
+  slug: string
+  status: RadioStationPreviewStatus
+  latest_episode: RadioStationEpisodeRow | null
+  latest_episode_status: RadioStationPreviewStatus
+  now_playing: RadioNowPlaying | null
+  now_playing_status: RadioStationPreviewStatus
+}
+
+/** GET /radio/station-previews: one entry per requested slug, in order. */
+export interface RadioStationPreviewsResponse {
+  stations: RadioStationPreview[] | null
+}
+
 /**
  * GET /radio-stations/{slug}/graph (PSY-1299; backend shipped in PSY-1295).
  *
