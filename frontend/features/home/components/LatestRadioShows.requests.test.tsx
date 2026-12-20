@@ -257,6 +257,31 @@ describe.each<LatestRadioShowsVariant>(['cards', 'rows'])(
       expect(screen.queryByText(/timeout|error/i)).toBeNull()
     })
 
+    it('ignores data a station or half carries with a status other than ok', async () => {
+      answerPreviews([
+        okEntry('kexp', {
+          latest_episode: episode('Stale Episode'),
+          latest_episode_status: 'error',
+          now_playing: nowPlaying(true),
+          now_playing_status: 'timeout',
+        }),
+        okEntry('wfmu', {
+          status: 'timeout',
+          latest_episode: episode('Strength Through Failure'),
+          now_playing: nowPlaying(true),
+        }),
+        okEntry('nts-radio', { latest_episode: episode('Late Junction') }),
+      ])
+      renderWithProviders(<LatestRadioShows variant={variant} />)
+      intersect(true)
+
+      await screen.findByRole('link', { name: /Late Junction/ })
+      for (const station of ['KEXP', 'WFMU']) {
+        expect(stationLink(station)).not.toHaveAccessibleName(/live now|latest/i)
+      }
+      expect(screen.queryByText(/Stale Episode|Strength Through Failure/)).toBeNull()
+    })
+
     it('renders a station with no aired episode (null with status ok) as its shell', async () => {
       renderWithKexp(
         okEntry('kexp', { latest_episode: null, now_playing: nowPlaying(true) })

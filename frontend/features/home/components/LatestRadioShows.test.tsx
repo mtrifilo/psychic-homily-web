@@ -308,11 +308,9 @@ describe('LatestRadioShows', () => {
 
   it('lists no more stations than one previews request accepts', () => {
     render(<LatestRadioShows variant="cards" />)
+    expect(useStationPreviews).toHaveBeenCalled()
     for (const [slugs] of useStationPreviews.mock.calls) {
       expect(slugs.length).toBeLessThanOrEqual(MAX_STATION_PREVIEW_SLUGS)
     }
-    // A reminder, not a link to the server: the constant mirrors the server's
-    // cap, and raising it here alone would not raise the server's.
-    expect(MAX_STATION_PREVIEW_SLUGS).toBe(3)
   })
 })

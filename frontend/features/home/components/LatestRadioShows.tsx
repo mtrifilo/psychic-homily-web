@@ -85,8 +85,8 @@ const ARTIST_PREVIEW_CAP = 3
  */
 export type LatestRadioShowsVariant = 'cards' | 'rows'
 
-/** What a card or row shows from a station's preview. */
-interface StationPreview {
+/** What a card or row shows from a station's preview entry. */
+interface StationDisplay {
   showName: string | undefined
   artists: string[]
   live: boolean
@@ -95,15 +95,17 @@ interface StationPreview {
 /**
  * Reads one station's entry, shared by both forms so the card and the row
  * cannot disagree on what is live or what aired last. A half is read only
- * when its status is `ok` (a failed station repeats its status in both
- * halves); anything else is treated as no data. Names are trimmed and blank
- * ones dropped: a blank name would print nothing, and in a card it would also
+ * when the station and that half are `ok`; anything else is treated as no
+ * data, whatever the entry carries. Names are trimmed and blank ones
+ * dropped: a blank name would print nothing, and in a card it would also
  * collapse the line held for it.
  */
-function toStationPreview(entry: RadioStationPreview | undefined): StationPreview {
+function toStationDisplay(entry: RadioStationPreview | undefined): StationDisplay {
+  const stationOk = entry?.status === 'ok'
   const latest =
-    entry?.latest_episode_status === 'ok' ? entry.latest_episode : null
-  const nowPlaying = entry?.now_playing_status === 'ok' ? entry.now_playing : null
+    stationOk && entry.latest_episode_status === 'ok' ? entry.latest_episode : null
+  const nowPlaying =
+    stationOk && entry.now_playing_status === 'ok' ? entry.now_playing : null
 
   const showName = latest?.show_name?.trim() || undefined
   const artists = (latest?.artist_preview ?? [])
@@ -115,13 +117,13 @@ function toStationPreview(entry: RadioStationPreview | undefined): StationPrevie
   return { showName, artists, live }
 }
 
-interface StationPreviewProps {
+interface StationDisplayProps {
   editorial: StationEditorial
-  preview: StationPreview
+  display: StationDisplay
 }
 
-function StationCard({ editorial, preview }: StationPreviewProps) {
-  const { showName, artists, live } = preview
+function StationCard({ editorial, display }: StationDisplayProps) {
+  const { showName, artists, live } = display
 
   // aria-label REPLACES the accessible name computed from the card's content.
   // It opens with the card's first visible line (station · city), then the
@@ -190,8 +192,8 @@ function StationCard({ editorial, preview }: StationPreviewProps) {
  * truncate with a set line height, so the row's height does not depend on its
  * data.
  */
-function StationRow({ editorial, preview }: StationPreviewProps) {
-  const { showName, artists, live } = preview
+function StationRow({ editorial, display }: StationDisplayProps) {
+  const { showName, artists, live } = display
   const title = showName
     ? `${editorial.station} · ${showName}`
     : editorial.station
@@ -251,8 +253,8 @@ export function LatestRadioShows({
   // the heading is within the hook's margin of the viewport.
   const { containerRef, isMounted: nearViewport } = useLazyGraphMount()
   const { data } = useStationPreviews(STATION_SLUGS, { enabled: nearViewport })
-  const previewFor = (slug: string) =>
-    toStationPreview(data?.stations?.find(entry => entry.slug === slug))
+  const displayFor = (slug: string) =>
+    toStationDisplay(data?.stations?.find(entry => entry.slug === slug))
   return (
     <section
       ref={containerRef}
@@ -284,7 +286,7 @@ export function LatestRadioShows({
             <li key={editorial.slug} className="border-b border-border">
               <StationRow
                 editorial={editorial}
-                preview={previewFor(editorial.slug)}
+                display={displayFor(editorial.slug)}
               />
             </li>
           ))}
@@ -295,7 +297,7 @@ export function LatestRadioShows({
             <StationCard
               key={editorial.slug}
               editorial={editorial}
-              preview={previewFor(editorial.slug)}
+              display={displayFor(editorial.slug)}
             />
           ))}
         </div>
