@@ -48,9 +48,8 @@ interface StationEditorial {
 // here on any station-slug migration.
 //
 // At most MAX_STATION_PREVIEW_SLUGS stations (features/radio/api.ts): the
-// whole list goes in one previews request, and the server refuses a longer
-// list outright, which would leave every station on its editorial shell.
-export const STATIONS: ReadonlyArray<StationEditorial> = [
+// whole list goes in one previews request.
+const STATIONS: ReadonlyArray<StationEditorial> = [
   {
     station: 'KEXP',
     slug: 'kexp',
@@ -93,20 +92,18 @@ interface StationPreview {
   live: boolean
 }
 
-const NO_PREVIEW: StationPreview = { showName: undefined, artists: [], live: false }
-
 /**
  * Reads one station's entry, shared by both forms so the card and the row
  * cannot disagree on what is live or what aired last. A half is read only
- * when the station and that half are `ok`; anything else is treated as no
- * data. Names are trimmed and blank ones dropped: a blank name would print
- * nothing, and in a card it would also collapse the line held for it.
+ * when its status is `ok` (a failed station repeats its status in both
+ * halves); anything else is treated as no data. Names are trimmed and blank
+ * ones dropped: a blank name would print nothing, and in a card it would also
+ * collapse the line held for it.
  */
 function toStationPreview(entry: RadioStationPreview | undefined): StationPreview {
-  if (entry?.status !== 'ok') return NO_PREVIEW
   const latest =
-    entry.latest_episode_status === 'ok' ? entry.latest_episode : null
-  const nowPlaying = entry.now_playing_status === 'ok' ? entry.now_playing : null
+    entry?.latest_episode_status === 'ok' ? entry.latest_episode : null
+  const nowPlaying = entry?.now_playing_status === 'ok' ? entry.now_playing : null
 
   const showName = latest?.show_name?.trim() || undefined
   const artists = (latest?.artist_preview ?? [])

@@ -5,6 +5,11 @@ import { server } from '@/test/mocks/server'
 import { TEST_API_BASE } from '@/test/mocks/handlers'
 import type { QueryClient } from '@tanstack/react-query'
 import { renderWithProviders } from '@/test/utils'
+import type {
+  RadioNowPlaying,
+  RadioStationEpisodeRow,
+  RadioStationPreview,
+} from '@/features/radio/types'
 import { LatestRadioShows, type LatestRadioShowsVariant } from './LatestRadioShows'
 
 // Network-level: the real previews hook runs against MSW, so a request counted
@@ -42,62 +47,65 @@ function intersect(isIntersecting: boolean) {
 // replaced by plain assignment and restored after each test.
 const OriginalIO = window.IntersectionObserver
 
-/** Every radio request the section made, path and query. Any radio path is
- *  recorded, so a stray per-station request would show up here too. */
+/** Every previews request the section made, path and query. The fetch spy in
+ *  the one-request test catches any other request. */
 let requests: string[] = []
 
-type Entry = Record<string, unknown>
+// Fixtures carry only the fields the section reads.
+const nowPlaying = (on_air: boolean) => ({ on_air }) as RadioNowPlaying
 
-// Only the fields the section reads.
-function okEntry(slug: string, overrides: Entry = {}): Entry {
+const episode = (show_name: string, artists: string[] = []) =>
+  ({
+    show_name,
+    artist_preview: artists.map(artist_name => ({
+      artist_name,
+      artist_id: null,
+      artist_slug: null,
+    })),
+  }) as RadioStationEpisodeRow
+
+function okEntry(
+  slug: string,
+  overrides: Partial<RadioStationPreview> = {}
+): RadioStationPreview {
   return {
     slug,
     status: 'ok',
     latest_episode: null,
     latest_episode_status: 'ok',
-    now_playing: { on_air: false },
+    now_playing: nowPlaying(false),
     now_playing_status: 'ok',
     ...overrides,
   }
 }
 
-function failedEntry(slug: string, status: string): Entry {
-  return {
-    slug,
+/** A station the server could not look up: both halves repeat its status. */
+function failedEntry(
+  slug: string,
+  status: RadioStationPreview['status']
+): RadioStationPreview {
+  return okEntry(slug, {
     status,
-    latest_episode: null,
     latest_episode_status: status,
     now_playing: null,
     now_playing_status: status,
-  }
+  })
 }
 
-const episode = (show_name: string, artists: string[] = []) => ({
-  show_name,
-  artist_preview: artists.map(artist_name => ({
-    artist_name,
-    artist_id: null,
-    artist_slug: null,
-  })),
-})
-
 /** KEXP on air with no episode, WFMU with an episode, NTS off air. */
-const DEFAULT_ENTRIES: Entry[] = [
-  okEntry('kexp', { now_playing: { on_air: true } }),
+const DEFAULT_ENTRIES: RadioStationPreview[] = [
+  okEntry('kexp', { now_playing: nowPlaying(true) }),
   okEntry('wfmu', { latest_episode: episode('Strength Through Failure') }),
   okEntry('nts-radio'),
 ]
 
-function recordRadioRequests(entries: Entry[] = DEFAULT_ENTRIES) {
+/** Answers the previews read with `entries`; the last call wins. */
+function answerPreviews(entries: RadioStationPreview[]) {
   server.use(
     http.get(`${TEST_API_BASE}/radio/station-previews`, ({ request }) => {
       const url = new URL(request.url)
       requests.push(url.pathname + url.search)
       return HttpResponse.json({ stations: entries })
-    }),
-    http.get(`${TEST_API_BASE}/radio-stations/*`, ({ request }) => {
-      requests.push(new URL(request.url).pathname)
-      return HttpResponse.json({}, { status: 500 })
     })
   )
 }
@@ -146,6 +154,7 @@ describe.each<LatestRadioShowsVariant>(['cards', 'rows'])(
       requests = []
       window.IntersectionObserver =
         ControllableIO as unknown as typeof IntersectionObserver
+      answerPreviews(DEFAULT_ENTRIES)
     })
 
     afterEach(() => {
@@ -153,8 +162,15 @@ describe.each<LatestRadioShowsVariant>(['cards', 'rows'])(
       vi.restoreAllMocks()
     })
 
+    /** Renders the section near the viewport with KEXP answering `kexp` and
+     *  the other stations their defaults. */
+    function renderWithKexp(kexp: RadioStationPreview) {
+      answerPreviews([kexp, DEFAULT_ENTRIES[1], DEFAULT_ENTRIES[2]])
+      renderWithProviders(<LatestRadioShows variant={variant} />)
+      intersect(true)
+    }
+
     it('makes no station request before the section nears the viewport, but renders the shell', async () => {
-      recordRadioRequests()
       const { queryClient } = renderWithProviders(
         <LatestRadioShows variant={variant} />
       )
@@ -180,7 +196,6 @@ describe.each<LatestRadioShowsVariant>(['cards', 'rows'])(
     })
 
     it('makes no station request for a non-intersecting observer entry', async () => {
-      recordRadioRequests()
       const { queryClient } = renderWithProviders(
         <LatestRadioShows variant={variant} />
       )
@@ -192,9 +207,7 @@ describe.each<LatestRadioShowsVariant>(['cards', 'rows'])(
     })
 
     it('makes one request for every station once it nears the viewport and fills the shell in', async () => {
-      recordRadioRequests()
-      // Counts every fetch, radio or not, so nothing the section starts is
-      // missed by the MSW log's path filters.
+      // Counts every fetch, radio or not, not just previews requests.
       const fetchSpy = vi.spyOn(globalThis, 'fetch')
       const { queryClient } = renderWithProviders(
         <LatestRadioShows variant={variant} />
@@ -218,13 +231,7 @@ describe.each<LatestRadioShowsVariant>(['cards', 'rows'])(
     })
 
     it('renders a not_found station as its editorial shell, and the others normally', async () => {
-      recordRadioRequests([
-        failedEntry('kexp', 'not_found'),
-        DEFAULT_ENTRIES[1],
-        DEFAULT_ENTRIES[2],
-      ])
-      renderWithProviders(<LatestRadioShows variant={variant} />)
-      intersect(true)
+      renderWithKexp(failedEntry('kexp', 'not_found'))
 
       await screen.findByRole('link', { name: /Strength Through Failure/ })
       const kexp = stationLink('KEXP')
@@ -235,17 +242,13 @@ describe.each<LatestRadioShowsVariant>(['cards', 'rows'])(
     })
 
     it('still shows the episode when only now-playing timed out, with no live mark', async () => {
-      recordRadioRequests([
+      renderWithKexp(
         okEntry('kexp', {
           latest_episode: episode('Early', ['Stereolab']),
           now_playing: null,
           now_playing_status: 'timeout',
-        }),
-        DEFAULT_ENTRIES[1],
-        DEFAULT_ENTRIES[2],
-      ])
-      renderWithProviders(<LatestRadioShows variant={variant} />)
-      intersect(true)
+        })
+      )
 
       const kexp = await screen.findByRole('link', { name: /^KEXP\b.*Early/ })
       expect(kexp).toHaveTextContent('Early')
@@ -255,13 +258,9 @@ describe.each<LatestRadioShowsVariant>(['cards', 'rows'])(
     })
 
     it('renders a station with no aired episode (null with status ok) as its shell', async () => {
-      recordRadioRequests([
-        okEntry('kexp', { latest_episode: null, now_playing: { on_air: true } }),
-        DEFAULT_ENTRIES[1],
-        DEFAULT_ENTRIES[2],
-      ])
-      renderWithProviders(<LatestRadioShows variant={variant} />)
-      intersect(true)
+      renderWithKexp(
+        okEntry('kexp', { latest_episode: null, now_playing: nowPlaying(true) })
+      )
 
       const kexp = await screen.findByRole('link', { name: /^KEXP\b.*live now/ })
       expect(kexp).not.toHaveAccessibleName(/latest/i)

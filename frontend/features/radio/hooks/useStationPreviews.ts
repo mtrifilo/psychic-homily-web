@@ -7,10 +7,9 @@ import type { RadioStationPreviewsResponse } from '../types'
 
 /**
  * Several stations' latest aired episode and now-playing payload in one
- * request. At most MAX_STATION_PREVIEW_SLUGS slugs: the server refuses a
- * longer list as a whole. A station that cannot be read answers inside the
- * 200 with its own status, so one slow or unknown station never fails the
- * others.
+ * request, for at most MAX_STATION_PREVIEW_SLUGS slugs. A station that cannot
+ * be read answers inside the 200 with its own status, so one slow or unknown
+ * station never fails the others.
  *
  * staleTime matches useStationNowPlaying: the response carries the live
  * state, which is the half that goes stale first, so the live dot is no older

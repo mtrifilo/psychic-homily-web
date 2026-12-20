@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import { MAX_STATION_PREVIEW_SLUGS } from '@/features/radio/api'
-import { LatestRadioShows, STATIONS } from './LatestRadioShows'
+import type { RadioStationPreview } from '@/features/radio/types'
+import { LatestRadioShows } from './LatestRadioShows'
 
 vi.mock('next/link', () => ({
   default: ({ href, children, ...props }: { href: string; children: React.ReactNode; [key: string]: unknown }) => (
@@ -31,18 +32,20 @@ function mockPreviews({
   episode?: (slug: string) => ReturnType<typeof episodeRow> | null
   onAir?: (slug: string) => boolean
 }) {
-  useStationPreviews.mockReturnValue({
-    data: {
-      stations: SLUGS.map(slug => ({
-        slug,
-        status: 'ok',
-        latest_episode: episode(slug),
-        latest_episode_status: 'ok',
-        now_playing: onAir ? { on_air: onAir(slug) } : null,
-        now_playing_status: onAir ? 'ok' : 'error',
-      })),
-    },
-  })
+  const stations = SLUGS.map(
+    (slug): RadioStationPreview => ({
+      slug,
+      status: 'ok',
+      latest_episode: episode(slug),
+      latest_episode_status: 'ok',
+      // Only the field the section reads.
+      now_playing: onAir
+        ? ({ on_air: onAir(slug) } as RadioStationPreview['now_playing'])
+        : null,
+      now_playing_status: onAir ? 'ok' : 'error',
+    })
+  )
+  useStationPreviews.mockReturnValue({ data: { stations } })
 }
 
 const wfmuEpisodeOnly = (slug: string) => (slug === 'wfmu' ? episodeRow() : null)
@@ -298,20 +301,18 @@ describe('LatestRadioShows', () => {
     })
   })
 
-  it('lists no more stations than one previews request accepts', () => {
-    // The server refuses a longer slug list as a whole, which would leave
-    // every station on its editorial shell.
-    expect(STATIONS.length).toBeLessThanOrEqual(MAX_STATION_PREVIEW_SLUGS)
-    // The constant mirrors the server's cap; raising it here alone would not
-    // raise the server's.
-    expect(MAX_STATION_PREVIEW_SLUGS).toBe(3)
-  })
-
   it('reads every station through one previews call, held back until near the viewport', () => {
     render(<LatestRadioShows variant="cards" />)
     expect(useStationPreviews).toHaveBeenCalledWith(SLUGS, { enabled: false })
+  })
+
+  it('lists no more stations than one previews request accepts', () => {
+    render(<LatestRadioShows variant="cards" />)
     for (const [slugs] of useStationPreviews.mock.calls) {
-      expect(slugs).toEqual(STATIONS.map(station => station.slug))
+      expect(slugs.length).toBeLessThanOrEqual(MAX_STATION_PREVIEW_SLUGS)
     }
+    // A reminder, not a link to the server: the constant mirrors the server's
+    // cap, and raising it here alone would not raise the server's.
+    expect(MAX_STATION_PREVIEW_SLUGS).toBe(3)
   })
 })
