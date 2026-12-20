@@ -38,7 +38,8 @@ const connectTimeout = bootSchemaReadTimeout
 // by connectTimeout. Every pool connection's dial and startup is bounded, per
 // address tried, by connect_timeout on the DSN, which is connectTimeout unless
 // the DSN or PGCONNECT_TIMEOUT sets its own. A server that accepts TCP and
-// never answers therefore refuses boot instead of stalling it.
+// never answers therefore refuses boot instead of stalling it. Every pool
+// connection's session runs with jit off unless the DSN sets jit (withJITOff).
 func Connect(cfg *config.Config) error {
 	return connectWithin(cfg, connectTimeout)
 }
@@ -55,7 +56,7 @@ func connectWithin(cfg *config.Config, bound time.Duration) error {
 	//
 	// GORM's automatic ping is unbounded, so it is off and pingWithin runs a
 	// bounded one instead.
-	dsn := withDefaultConnectTimeout(cfg.Database.URL, bound)
+	dsn := withJITOff(withDefaultConnectTimeout(cfg.Database.URL, bound))
 	gormDB, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
 		Logger:               newGormLogger(os.Stdout, cfg.Server.LogLevel == "debug"),
 		TranslateError:       true,
@@ -94,17 +95,40 @@ func connectWithin(cfg *config.Config, bound time.Duration) error {
 }
 
 // withDefaultConnectTimeout returns dsn with connect_timeout set to bound,
-// unless dsn or PGCONNECT_TIMEOUT already sets one, which is kept. It accepts
-// both DSN forms pgx does: a postgres:// or postgresql:// URL, and
-// keyword/value. A blank dsn is returned as it is, so pgx reads it as it would
-// without the bound. The setting is whole seconds, rounded up, since
-// connect_timeout=0 is no bound at all.
+// unless dsn or PGCONNECT_TIMEOUT already sets one, which is kept. A blank dsn
+// is returned as it is, so pgx reads it as it would without the bound. The
+// setting is whole seconds, rounded up, since connect_timeout=0 is no bound at
+// all.
 func withDefaultConnectTimeout(dsn string, bound time.Duration) string {
 	if os.Getenv("PGCONNECT_TIMEOUT") != "" || strings.TrimSpace(dsn) == "" {
 		return dsn
 	}
 	seconds := max(int(math.Ceil(bound.Seconds())), 1)
-	setting := "connect_timeout=" + strconv.Itoa(seconds)
+	return withDefaultSetting(dsn, "connect_timeout", strconv.Itoa(seconds))
+}
+
+// withJITOff returns dsn with jit=off, unless dsn sets jit itself, which is
+// kept. pgx sends a DSN key it does not consume as a startup parameter, so
+// every connection of the pool begins its session with JIT off, at no extra
+// round trip, and the setting holds on any database the backend reaches,
+// whatever that database's own setting.
+//
+// JIT is off because the catalog listing queries plan far above
+// jit_above_cost, and on production LLVM compilation was most of their run
+// time (seconds per request against a few hundred milliseconds without it,
+// same plan). A startup parameter needs a direct connection to Postgres or a
+// pooler that forwards it: a pooler that rejects unknown startup parameters
+// refuses every connection.
+func withJITOff(dsn string) string {
+	return withDefaultSetting(dsn, "jit", "off")
+}
+
+// withDefaultSetting returns dsn with key set to value, unless dsn already
+// sets key, which is kept. It accepts both DSN forms pgx does: a postgres://
+// or postgresql:// URL, and keyword/value; key and value must need no quoting
+// or escaping in either form.
+func withDefaultSetting(dsn, key, value string) string {
+	setting := key + "=" + value
 
 	if !strings.HasPrefix(dsn, "postgres://") && !strings.HasPrefix(dsn, "postgresql://") {
 		// pgx keeps the last value of a repeated keyword, so a leading setting
@@ -116,7 +140,7 @@ func withDefaultConnectTimeout(dsn string, bound time.Duration) string {
 
 	beforeFragment, fragment, hasFragment := strings.Cut(dsn, "#")
 	_, query, hasQuery := strings.Cut(beforeFragment, "?")
-	if values, _ := url.ParseQuery(query); values.Has("connect_timeout") {
+	if values, _ := url.ParseQuery(query); values.Has(key) {
 		return dsn
 	}
 	separator := "?"
@@ -126,11 +150,11 @@ func withDefaultConnectTimeout(dsn string, bound time.Duration) string {
 			separator = ""
 		}
 	}
-	withTimeout := beforeFragment + separator + setting
+	withSetting := beforeFragment + separator + setting
 	if hasFragment {
-		withTimeout += "#" + fragment
+		withSetting += "#" + fragment
 	}
-	return withTimeout
+	return withSetting
 }
 
 // effectiveConnectTimeout is the connect timeout pgx applies to dsn, with
