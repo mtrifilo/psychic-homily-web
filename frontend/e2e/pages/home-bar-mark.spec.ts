@@ -1,5 +1,6 @@
 import { test, expect } from '../fixtures'
 import type { Locator, Page } from '@playwright/test'
+import { CLIENT_NAVIGATION_TIMEOUT_MS } from '../helpers/navigation'
 import {
   countWebGL2DrawCalls,
   pinCanvas2D,
@@ -32,6 +33,11 @@ test.use({
   hasTouch: true,
   isMobile: true,
 })
+
+// In order, in one worker: every case here draws the mark on the CPU, so only
+// one of them at a time loads the shard. The project config runs files fully
+// parallel.
+test.describe.configure({ mode: 'default' })
 
 const NAMEPLATE_PREFERENCES_API = '/api/auth/preferences/nameplate'
 const INTRO_PLAYED_KEY = 'ph-wordmark-intro-played'
@@ -95,26 +101,39 @@ async function canvasCallsOver(mark: Locator, ms: number) {
   return { strokes: after.strokes - before.strokes, clears: after.clears - before.clears }
 }
 
-/** From now, for two seconds, records the time of each frame in which the
- *  mark's current Canvas 2D canvas drew a stroke. A remount would leave
- *  this canvas, so its record would stop. */
+/** How long a stroke record runs on after its first stroke frame: longer
+ *  than a bolt lives (520 to 780 ms). */
+const STROKE_RECORD_MS = 2000
+/** How long a stroke record waits for its first stroke frame before it
+ *  stops: longer than a tap has taken to land on a loaded CI shard (5.5 s). */
+const STROKE_RECORD_WAIT_MS = 20_000
+
+/** From now, records the time of each frame in which the mark's current
+ *  Canvas 2D canvas drew a stroke, until STROKE_RECORD_MS after the first.
+ *  Timed from the strike, not from this call, so a tap that is slow to land
+ *  still falls inside it. A remount would leave this canvas, so its record
+ *  would stop. */
 async function recordStrokeFrames(mark: Locator) {
-  await mark.evaluate(el => {
-    const host = window as unknown as Canvas2DCalls & StrokeFrames
-    const canvas = el.querySelector(':scope > canvas')!
-    const frames: number[] = []
-    host.strokeFrames = frames
-    let seen = host.strokes.get(canvas) ?? 0
-    const start = performance.now()
-    const tick = () => {
-      const now = performance.now()
-      const count = host.strokes.get(canvas) ?? 0
-      if (count > seen) frames.push(now)
-      seen = count
-      if (now - start < 2000) requestAnimationFrame(tick)
-    }
-    requestAnimationFrame(tick)
-  })
+  await mark.evaluate(
+    (el, { recordMs, waitMs }) => {
+      const host = window as unknown as Canvas2DCalls & StrokeFrames
+      const canvas = el.querySelector(':scope > canvas')!
+      const frames: number[] = []
+      host.strokeFrames = frames
+      let seen = host.strokes.get(canvas) ?? 0
+      const start = performance.now()
+      const tick = () => {
+        const now = performance.now()
+        const count = host.strokes.get(canvas) ?? 0
+        if (count > seen) frames.push(now)
+        seen = count
+        const until = frames.length === 0 ? start + waitMs : frames[0] + recordMs
+        if (now < until) requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+    },
+    { recordMs: STROKE_RECORD_MS, waitMs: STROKE_RECORD_WAIT_MS },
+  )
 }
 
 /** How long the recorded strokes went on, from the first stroke frame to
@@ -269,10 +288,10 @@ test.describe('Phone bar mark (signed in, 390)', () => {
 
     // Leaving home and coming back plays no second arrival.
     await page.getByRole('navigation', { name: 'Mobile navigation' }).getByRole('link', { name: 'Shows' }).click()
-    await expect(page).toHaveURL(/\/shows/)
+    await expect(page).toHaveURL(/\/shows/, { timeout: CLIENT_NAVIGATION_TIMEOUT_MS })
     await expect(mark).toHaveCount(0)
     await homeLink(page).click()
-    await expect(page).toHaveURL(/\/$/)
+    await expect(page).toHaveURL(/\/$/, { timeout: CLIENT_NAVIGATION_TIMEOUT_MS })
     // The mark is new, so its canvas's count is every stroke since it mounted.
     await expectCanvas2DRig(mark)
     await page.waitForTimeout(ARRIVAL_WATCH_MS)
@@ -294,6 +313,9 @@ test.describe('Phone bar mark (signed in, 390)', () => {
     })
 
     test('is still, and a tap still strikes and follows the link', async ({ authenticatedPage: page }) => {
+      // The body takes about 12 s on a loaded CI shard, and closing that
+      // shard's browser contexts has taken longer than the default 30 s left.
+      test.slow()
       await setMotion(page, false)
       const mark = await openCanvas2DMark(page)
       await page.waitForTimeout(300)
