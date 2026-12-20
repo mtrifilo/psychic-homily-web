@@ -1,0 +1,49 @@
+{
+  "name": "home.phone-bar-mark",
+  "title": "The signed-in home's mark in the phone top bar, as the rig",
+  "roles": ["user"],
+  "seed": null,
+  "covers": [
+    "frontend/components/layout/TopBar.tsx",
+    "frontend/features/home/components/HomeBarMark.tsx",
+    "frontend/features/home/hooks/useNameplatePreferences.ts",
+    "frontend/features/home/nameplatePreferences.ts",
+    "frontend/features/home/components/scrying-grid/**"
+  ],
+  "viewports": [390],
+  "reach": [
+    { "action": "goto", "path": "/" },
+    { "action": "expect", "check": "visible", "target": { "role": "img", "name": "Psychic Homily", "within": { "role": "link", "name": "Psychic Homily, home", "exact": true } }, "timeoutMs": 15000 }
+  ],
+  "checks": [
+    { "action": "expect", "check": "attribute", "target": { "role": "link", "name": "Psychic Homily, home", "exact": true }, "name": "href", "equals": "/" },
+    { "action": "expect", "check": "absent", "target": { "role": "button", "name": "Pause animation", "exact": true } },
+    { "action": "expect", "check": "absent", "target": { "role": "button", "name": "Play animation", "exact": true } },
+    { "action": "screenshot", "name": "bar" }
+  ],
+  "transitions": [
+    {
+      "name": "leave-and-back",
+      "viewport": 390,
+      "steps": [
+        { "action": "goto", "path": "/shows" },
+        { "action": "expect", "check": "url", "path": "/shows" },
+        { "action": "expect", "check": "visible", "target": { "role": "main" }, "timeoutMs": 15000 },
+        { "action": "expect", "check": "absent", "target": { "role": "img", "name": "Psychic Homily", "within": { "role": "link", "name": "Psychic Homily, home", "exact": true } } },
+        { "action": "back" },
+        { "action": "expect", "check": "visible", "target": { "role": "img", "name": "Psychic Homily", "within": { "role": "link", "name": "Psychic Homily, home", "exact": true } }, "timeoutMs": 15000 }
+      ]
+    }
+  ],
+  "refusedFor": [
+    {
+      "roles": ["visitor"],
+      "steps": [
+        { "action": "goto", "path": "/" },
+        { "action": "expect", "check": "visible", "target": { "role": "link", "name": "Psychic Homily, home", "exact": true } },
+        { "action": "expect", "check": "absent", "target": { "role": "img", "name": "Psychic Homily", "within": { "role": "link", "name": "Psychic Homily, home", "exact": true } } }
+      ]
+    }
+  ],
+  "notes": "Phones only: from sm the bar is as shipped and the nameplate carries the rig (home.nameplate-rig). The driver cannot see motion, so it checks what it can: signed in on / at 390 the bar's home link holds the mark, the link goes home, and no pause or play control shows anywhere on the page; a visitor's bar holds no mark. Checked by hand, headed (a headless run may have no WebGL2 and draws the Canvas 2D fallback): the arrival chase and its strike once per tab, then only the breath with no strike over a minute; a tap strikes where it lands and the page stays on home; leaving home and coming back, and a reload, play no second arrival; with motion off in Settings (the Home page motion card) the mark is still and a tap still strikes; under reduced motion the mark is still and a tap does not strike. It changes no account state. The account must have motion on for the hand checks of the breath; the driver's checks pass either way."
+}

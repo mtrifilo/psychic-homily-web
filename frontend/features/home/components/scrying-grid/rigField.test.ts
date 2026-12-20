@@ -21,7 +21,7 @@ import { seededRandom } from '@/test/seededRandom'
 
 const REACH = RIG_TUNING.couplingReach
 /** No timed strike during a test unless it asks for one. */
-const NO_TIMER = { ...RIG_TUNING, strikeIntervalMs: [1e9, 1e9] as const }
+const NO_TIMER = { ...RIG_TUNING, timedStrikes: false }
 
 /** A field in the 1084x100 box at 1 px per CSS px (unit 1): a row of cells on
  *  y = 50, plus cells off the row at the given distances. */
@@ -274,7 +274,7 @@ describe('rig field arrival and timer', () => {
     expect(field.nextStrikeAt - field.time).toBeGreaterThanOrEqual(5000 - 32)
   })
 
-  it('fires no timed strike with timed strikes off, while a requested one still runs', () => {
+  it('fires no timed strike while paused and keeps the schedule, while a requested one still runs', () => {
     const tuning = resolveRigTuning({ strikeIntervalMs: [5000, 5000] })
     const field = createRigField({
       points: [{ x: 10, y: 10 }],
@@ -286,13 +286,37 @@ describe('rig field arrival and timer', () => {
     })
     const due = field.nextStrikeAt
     while (field.time < due + 2000) {
-      stepRigField(field, 16, tuning, null, { timedStrikes: false })
+      stepRigField(field, 16, tuning, null, { paused: true })
     }
     expect(field.bolts).toHaveLength(0)
     expect(field.nextStrikeAt).toBe(due)
 
     expect(requestRigStrike(field, tuning, 10)).not.toBeNull()
-    stepRigField(field, 16, tuning, null, { timedStrikes: false })
+    stepRigField(field, 16, tuning, null, { paused: true })
+    expect(field.bolts).toHaveLength(1)
+  })
+
+  it('schedules no strike in a tuning without timed strikes, while the closing strike and a requested one still run', () => {
+    const tuning = resolveRigTuning({ timedStrikes: false, strikeIntervalMs: [1000, 1000] })
+    const field = createRigField({
+      points: [{ x: 10, y: 10 }],
+      width: 1084,
+      height: 100,
+      pxPerCss: 1,
+      tuning,
+      random: seededRandom(9),
+    })
+    expect(field.nextStrikeAt).toBe(Infinity)
+    startChase(field)
+    while (field.time < CHASE_MS + 40) stepRigField(field, 16, tuning, null)
+    expect(field.bolts).toHaveLength(1)
+    const closingStrikeAt = field.lastStrikeAt
+    while (field.time < 120_000) stepRigField(field, 16, tuning, null)
+    expect(field.lastStrikeAt).toBe(closingStrikeAt)
+    expect(field.nextStrikeAt).toBe(Infinity)
+
+    expect(requestRigStrike(field, tuning, 10)).not.toBeNull()
+    stepRigField(field, 16, tuning, null)
     expect(field.bolts).toHaveLength(1)
   })
 
