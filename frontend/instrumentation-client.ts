@@ -4,6 +4,11 @@ import { browserSentryEnvironment } from './lib/sentry-environment'
 
 const isProduction = process.env.NODE_ENV === 'production'
 
+// Session Replay runs only on the live site. NODE_ENV is production in every
+// Vercel build, stage and pull request previews included, so the deployment
+// label decides; replays from those builds would spend the same small quota.
+const recordsReplays = browserSentryEnvironment() === 'production'
+
 /**
  * Strip query strings from the SDK's automatic HTTP breadcrumbs.
  *
@@ -48,11 +53,11 @@ Sentry.init({
   debug: false,
 
   // Session Replay sampling (read by the lazily-attached replay integration
-  // below). Production only; 0 in dev. Ordinary sessions stay low because the
-  // free plan allows 50 replays per period and much traffic is bots; every
-  // session with an error is still recorded.
-  replaysSessionSampleRate: isProduction ? 0.02 : 0,
-  replaysOnErrorSampleRate: isProduction ? 1.0 : 0,
+  // below). Live site only. Ordinary sessions stay low because the free plan
+  // allows 50 replays per period and much traffic is bots; sessions with an
+  // error are recorded at 100% once replay has attached.
+  replaysSessionSampleRate: recordsReplays ? 0.02 : 0,
+  replaysOnErrorSampleRate: recordsReplays ? 1.0 : 0,
 
   // replayIntegration is intentionally NOT eager here (PSY-1091): statically
   // including it pulls @sentry-internal/replay (~45KB) + its init into every
@@ -60,13 +65,13 @@ Sentry.init({
   // /explore's TTI. It is attached lazily after interactivity below.
 })
 
-// Attach Session Replay after the page is interactive, production only (sampling
-// is 0 in dev, so there's nothing to capture). The dynamic import lands replay
+// Attach Session Replay after the page is interactive, live site only (sampling
+// is 0 everywhere else, so there's nothing to capture). The dynamic import lands replay
 // in a self-hosted lazy chunk (off the eager critical path) — see
 // ./instrumentation-replay for why this is a local import, not the Sentry CDN
 // lazyLoadIntegration path. Tradeoff: replay attaches a beat late, so an error
 // in the very first moments of a session may lack a replay.
-if (isProduction && typeof window !== 'undefined') {
+if (recordsReplays && typeof window !== 'undefined') {
   const attachReplay = () => {
     void import('./instrumentation-replay')
       .then(m => m.attachReplay())
