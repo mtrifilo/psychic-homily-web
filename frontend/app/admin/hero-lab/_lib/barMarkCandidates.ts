@@ -1,7 +1,9 @@
 /**
  * Hero Lab: the candidate behaviours for the phone bar mark (306x30, the
- * `bar` preset) that the bar-mark study sketches. A sketch, not a choice: the
- * owner picks from these, and none of them is mounted outside the lab.
+ * `bar` preset) that the bar-mark study sketches. Sketches for comparison:
+ * the bar ships HomeBarMark.tsx, the `breath` behaviour without a control and
+ * with its strike origin measured from the laid-out bar, not the constant
+ * below.
  *
  * Plain data and rig tuning only: no engine code, so the lab page loads the
  * rig the way a page does, through the wordmark.
@@ -24,10 +26,6 @@ export const BAR_TOP_ABOVE_MARK = 13
  *  canvas spills 9px below the bar; measured so in Chromium at 390. Nothing
  *  clips it. */
 export const RIG_CANVAS_BELOW_BAR_PX = 9
-
-/** The tuning has no "off" for timed strikes; an interval longer than any
- *  visit stands in for it (the field schedules nothing sooner). */
-const NO_TIMED_STRIKES: readonly [number, number] = [1e12, 1e12]
 
 /**
  * `arrival-only` is stopped (the rig's still frame, the loop ended) once it
@@ -90,7 +88,7 @@ export const BAR_MARK_CANDIDATES: readonly BarMarkCandidate[] = [
     id: 'arrival-only',
     name: 'Arrival only',
     motion: 'rig',
-    rigTuning: { breathAmplitude: 0, strikeIntervalMs: NO_TIMED_STRIKES, strikeOriginAbove: BAR_TOP_ABOVE_MARK },
+    rigTuning: { breathAmplitude: 0, timedStrikes: false, strikeOriginAbove: BAR_TOP_ABOVE_MARK },
     stopsAfterArrival: true,
     pauseControl: false,
     does:
@@ -126,7 +124,7 @@ export const BAR_MARK_CANDIDATES: readonly BarMarkCandidate[] = [
     id: 'breath',
     name: 'Arrival, then breath only',
     motion: 'rig',
-    rigTuning: { strikeIntervalMs: NO_TIMED_STRIKES, strikeOriginAbove: BAR_TOP_ABOVE_MARK },
+    rigTuning: { timedStrikes: false, strikeOriginAbove: BAR_TOP_ABOVE_MARK },
     stopsAfterArrival: false,
     pauseControl: true,
     does:

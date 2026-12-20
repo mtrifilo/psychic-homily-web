@@ -69,7 +69,8 @@ export function HomeNameplateRig({ dateline }: { dateline: ReactNode }) {
   }
 
   return (
-    // display:none below sm, so a phone's mark has no box and loads no rig.
+    // display:none below sm: this mark has no box there and loads no rig
+    // (the bar's mark is the phone's).
     <div className="hidden sm:block" style={{ paddingTop: GAP_ABOVE_MARK_PX }}>
       <ScryingGridWordmark
         preset="nameplate"
