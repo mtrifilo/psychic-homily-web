@@ -95,12 +95,19 @@ describe('error-detection ignore patterns', () => {
 
 /**
  * Under `next dev` (the server Playwright starts) the same components load
- * debug builds from va.vercel-scripts.com. These are the requestfailed
- * messages verbatim from a CI run where that third-party request was blocked.
+ * debug builds from va.vercel-scripts.com. The requestfailed messages are
+ * verbatim from a CI run where that third-party request was blocked. The
+ * console form has not been captured; it is the shape the fixture builds by
+ * appending the resource URL from `location()` in parentheses, asserted so the
+ * pattern keeps accepting a URL that ends at ")".
  */
 const VERCEL_DEV_DEBUG_SCRIPT_FAILURES = [
+  // requestfailed, captured
   'GET https://va.vercel-scripts.com/v1/script.debug.js - net::ERR_BLOCKED_BY_ORB',
   'GET https://va.vercel-scripts.com/v1/speed-insights/script.debug.js - net::ERR_BLOCKED_BY_ORB',
+  // console.error, as the fixture formats it
+  'Failed to load resource: net::ERR_BLOCKED_BY_ORB (https://va.vercel-scripts.com/v1/script.debug.js)',
+  'Failed to load resource: net::ERR_BLOCKED_BY_ORB (https://va.vercel-scripts.com/v1/speed-insights/script.debug.js)',
 ]
 
 describe('error-detection ignore patterns for the dev server debug scripts', () => {

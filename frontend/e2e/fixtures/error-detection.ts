@@ -18,9 +18,9 @@ import { test as base, expect } from '@playwright/test'
  * default `page`. A test that drives only an auth fixture's page leaves the
  * watcher on a blank page, where its end-of-test assertion passes trivially.
  *
- * The ignore list below covers both the dev server that E2E runs against and
- * a production build, so that arming the gate in more specs is not also a
- * debugging session.
+ * The Vercel Analytics and Speed Insights entries below cover both the dev
+ * server that E2E runs against and a production build. Other noise a newly
+ * armed spec meets under `next dev` is not yet known.
  */
 
 // Patterns to ignore (expected in normal operation).
