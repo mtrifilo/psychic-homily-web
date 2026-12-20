@@ -14,10 +14,11 @@
  *
  * It reuses the shared vocabulary modules rather than either canvas component:
  * `graphPalette` (theme-resolved colors), `graphLabels` (collision pass + halo
- * recipe), `graphMarkers` (hub square, upcoming-show dot), `graphFocus` (the
+ * recipe), `graphMarkers` (upcoming-show dot), `graphFocus` (the
  * hover neighbourhood + dim grammar, though here an open hub panel holds the
  * focus against hover; see `focusedIds`). What is local is only what is genuinely
  * new: markers sized in screen px from the opening view (`sceneMapMarkerSize`),
+ * a label square drawn at the shared marker's proportions at that size,
  * the map's own name sizes, and the grid label cull that keeps a catalog-sized
  * candidate set off the per-frame path (`sceneMapLabels`).
  *
@@ -39,10 +40,8 @@ import dynamic from 'next/dynamic'
 import type { ForceGraphMethods, ForceGraphProps } from 'react-force-graph-2d'
 
 import { escapeHtml } from '@/components/graph/escapeHtml'
-import {
-  drawLabelHubMarker,
-  drawUpcomingShowDot,
-} from '@/components/graph/graphMarkers'
+import { LABEL_HUB_HALF_EXTENT } from '@/components/graph/labelHub'
+import { drawUpcomingShowDot } from '@/components/graph/graphMarkers'
 import {
   renderGraphLabels,
   truncateLabel,
@@ -130,13 +129,54 @@ const noLinkTip = () => ''
  */
 const UPCOMING_SHOW_REFERENCE_RADIUS = 7
 
+/** Screen px a hit area extends past its drawn marker; see `nodePointerAreaPaint`. */
+export const HIT_AREA_PAD_PX = 1
+
 /**
- * Half the width of the halo stroke the shared label-square marker draws, in
- * map units. The stroke is the background colour and straddles the square's
- * edge, so the square's path is drawn this far outside its size and the
- * visible fill is exactly the size the rule gives.
+ * A label square's halo width and corner radius, as fractions of its visible
+ * half-width and its path width: the proportions of the shared label-square
+ * marker (a 1-unit halo on an 11-unit half-extent, corners at 0.28 of the
+ * width). The shared marker strokes a fixed map unit, which would swamp a
+ * square sized in screen px at a deep zoom, so this canvas draws its own
+ * square at the same proportions at every size.
  */
-const LABEL_HUB_HALO_HALF_WIDTH = 0.5
+const LABEL_SQUARE_HALO_RATIO = 1 / LABEL_HUB_HALF_EXTENT
+const LABEL_SQUARE_CORNER_RATIO = 0.28
+
+/**
+ * A label square whose visible fill is `half` either side of its centre. The
+ * halo is the background colour and straddles the path, so the path sits half
+ * a halo outside the fill. Caller owns globalAlpha.
+ */
+function drawLabelSquare(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  half: number,
+  fill: string,
+  halo: string,
+): void {
+  const haloWidth = half * LABEL_SQUARE_HALO_RATIO
+  const pathHalf = half + haloWidth / 2
+  ctx.beginPath()
+  // jsdom's partial 2D context has no roundRect.
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(
+      x - pathHalf,
+      y - pathHalf,
+      pathHalf * 2,
+      pathHalf * 2,
+      pathHalf * 2 * LABEL_SQUARE_CORNER_RATIO,
+    )
+  } else {
+    ctx.rect(x - pathHalf, y - pathHalf, pathHalf * 2, pathHalf * 2)
+  }
+  ctx.fillStyle = fill
+  ctx.fill()
+  ctx.lineWidth = haloWidth
+  ctx.strokeStyle = halo
+  ctx.stroke()
+}
 
 /**
  * Ramp slot for the label family, matching the `--chart-6` the ego palette
@@ -475,14 +515,7 @@ export function SceneMapCanvas({
       if (node.kind === 'label') {
         // Hubs take the label family's own hue from the shared ramp; SHAPE, not
         // hue, is what separates them from artists.
-        drawLabelHubMarker(
-          ctx,
-          node.x,
-          node.y,
-          markerRadii.label + LABEL_HUB_HALO_HALF_WIDTH,
-          fill,
-          palette.labelHalo,
-        )
+        drawLabelSquare(ctx, node.x, node.y, markerRadii.label, fill, palette.labelHalo)
       } else {
         ctx.beginPath()
         ctx.arc(node.x, node.y, radius, 0, Math.PI * 2)
@@ -520,18 +553,22 @@ export function SceneMapCanvas({
     ],
   )
 
-  // The hit area is exactly the marker at rest, at the zoom the shadow canvas is
-  // painted at. A bigger invisible target would overlap the neighbours of a dot
-  // at the opening view, and the tip would name the wrong one.
+  // The hit area is the marker at rest plus one screen px, at the zoom the
+  // shadow canvas is painted at. A bigger invisible target would overlap the
+  // neighbours of a dot at the opening view, and the tip would name the wrong
+  // one. The pixel is the pad the library gives its own nodes: the shadow
+  // canvas's anti-aliased rim pixels carry blended colours that match no node,
+  // so without it the visible edge of a marker could not be pointed at.
   const nodePointerAreaPaint = useCallback(
     (node: MapNode, color: string, ctx: CanvasRenderingContext2D, globalScale: number) => {
       const markerRadii = mapRadiiAt(globalScale, openingZoomRef.current)
+      const pad = HIT_AREA_PAD_PX / globalScale
       ctx.beginPath()
       if (node.kind === 'label') {
-        const half = markerRadii.label
+        const half = markerRadii.label + pad
         ctx.rect(node.x - half, node.y - half, half * 2, half * 2)
       } else {
-        ctx.arc(node.x, node.y, markerRadii.artist, 0, Math.PI * 2)
+        ctx.arc(node.x, node.y, markerRadii.artist + pad, 0, Math.PI * 2)
       }
       ctx.fillStyle = color
       ctx.fill()

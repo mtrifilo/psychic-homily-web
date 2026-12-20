@@ -42,7 +42,7 @@ vi.mock('@/components/graph/graphLabels', async importOriginal => {
   return { ...actual, renderGraphLabels }
 })
 
-import { SceneMapCanvas, type SceneMapReplay } from './SceneMapCanvas'
+import { HIT_AREA_PAD_PX, SceneMapCanvas, type SceneMapReplay } from './SceneMapCanvas'
 
 const LABEL = 900001
 
@@ -149,16 +149,19 @@ function drawnDotDiameter(id: number, zoom: number): number {
 
 /**
  * The label square the canvas draws at `zoom`, as the VISIBLE fill in map
- * units: the shared marker strokes its path with a 1-map-unit halo in the
- * background colour, centred on the edge, so half of it covers the fill.
+ * units, and its halo width: the halo is the background colour, centred on the
+ * path, so half of it covers the fill.
  */
-function drawnSquareFill(zoom: number): [number, number, number, number] {
+function drawnSquare(zoom: number): { fill: [number, number, number, number]; halo: number } {
   const { ctx, recorded } = recordingCtx()
   forceGraphProps.nodeCanvasObject(mapNode(LABEL), ctx, zoom)
-  // The halo width this helper subtracts; it fails here if the shared marker's changes.
-  expect(ctx.lineWidth).toBe(1)
+  const halo = ctx.lineWidth
   const [x, y, w, h] = recorded.rects[0]
-  return [x + 0.5, y + 0.5, w - 1, h - 1]
+  return { fill: [x + halo / 2, y + halo / 2, w - halo, h - halo], halo }
+}
+
+function drawnSquareFill(zoom: number): [number, number, number, number] {
+  return drawnSquare(zoom).fill
 }
 
 /** Screen px width of the label square's visible fill at `zoom`. */
@@ -218,16 +221,27 @@ describe('SceneMapCanvas: markers sized from the opening view', () => {
     expect(drawnSquareWidth(3 * OPENING_ZOOM)).toBeCloseTo(16, 6)
   })
 
-  it('makes the hit area exactly the drawn marker, at both zooms', () => {
+  it('keeps the label square’s halo in proportion to the square at every zoom', () => {
+    renderCanvas()
+    for (const zoom of [OPENING_ZOOM, 3 * OPENING_ZOOM, 12]) {
+      const { fill, halo } = drawnSquare(zoom)
+      // The shared marker's proportion: a 1-unit halo on an 11-unit half-width.
+      expect(halo / (fill[2] / 2), `at ${zoom}`).toBeCloseTo(1 / 11, 9)
+    }
+  })
+
+  it('makes the hit area the drawn marker plus one screen px, at both zooms', () => {
     renderCanvas()
     for (const zoom of [OPENING_ZOOM, 3 * OPENING_ZOOM]) {
       const { ctx, recorded: drawn } = recordingCtx()
       forceGraphProps.nodeCanvasObject(mapNode(1), ctx, zoom)
-      expect(hitArea(1, zoom).arcs, `artist at ${zoom}`).toEqual([drawn.arcs[0]])
+      const [hitRadius] = hitArea(1, zoom).arcs
+      expect((hitRadius - drawn.arcs[0]) * zoom, `artist at ${zoom}`).toBeCloseTo(HIT_AREA_PAD_PX, 9)
 
       const [hit] = hitArea(LABEL, zoom).rects
       const fill = drawnSquareFill(zoom)
-      for (let i = 0; i < 4; i += 1) expect(hit[i], `label at ${zoom}`).toBeCloseTo(fill[i], 9)
+      expect((fill[0] - hit[0]) * zoom, `label left at ${zoom}`).toBeCloseTo(HIT_AREA_PAD_PX, 9)
+      expect((hit[2] - fill[2]) * zoom, `label width at ${zoom}`).toBeCloseTo(2 * HIT_AREA_PAD_PX, 9)
     }
   })
 

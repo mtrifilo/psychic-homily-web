@@ -37,7 +37,7 @@ export interface SceneMapLabelNode {
   rank: number
 }
 
-/** Every label's name. Labels are placed before any artist. */
+/** The name style every label takes, whatever its rank. */
 export const SCENE_MAP_LABEL_NAME_STYLE: GraphLabelTierStyle = { fontSize: 13, fontWeight: 600 }
 
 /**
