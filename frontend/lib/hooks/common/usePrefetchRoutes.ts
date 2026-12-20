@@ -9,19 +9,19 @@ import {
 } from '@/features/shows/api'
 
 /**
- * Prefetches the /shows first screen during browser idle time. Called from
- * the homepage, so the step to /shows feels instant (served from the TanStack
- * Query cache).
+ * Warms the /shows rows (page 1 of the calendar) and its city facet during
+ * browser idle time. Called from the homepage. It does not warm the month
+ * histogram, so the route's fallback still shows its skeleton on arrival; what
+ * it buys is that these two entries are already in the cache there.
  *
  * Keep it to /shows: every home load pays for each read here, visitors and
- * bots who never leave the home included.
+ * bots who never leave the home included. The facet entry is the one the home
+ * list already reads, so on the home it costs no request of its own.
  *
- * The two show entries reuse the `*_FIRST_SCREEN_*` constants rather than
- * rebuilding a key here, so this prefetch provably warms the entry an arriving
- * `/shows` reads instead of one that merely hashes the same today. It could not
- * before PSY-1678: this hook keyed on the viewer's real zone while `/shows`
- * first rendered against a canonical one, so the prefetch was a near-guaranteed
- * miss on arrival. Removing the timezone left one canonical answer for both.
+ * Both entries reuse the `*_FIRST_SCREEN_*` constants rather than rebuilding a
+ * key here, so this prefetch provably warms the entries an arriving `/shows`
+ * reads. A viewer-specific key, such as one carrying the timezone, would warm
+ * an entry that page never reads.
  */
 export function usePrefetchRoutes() {
   const queryClient = useQueryClient()

@@ -92,7 +92,7 @@ describe('usePrefetchRoutes', () => {
   // arrival (a viewer-specific key, such as one carrying the timezone, would
   // warm an entry that page never reads). The set is pinned exactly because
   // every home load pays for each read.
-  it('pre-loads only the /shows first screen, under its first-screen keys', () => {
+  it('pre-loads only the /shows rows and city facet, under their first-screen keys', () => {
     window.requestIdleCallback = vi.fn((cb: IdleRequestCallback) => {
       cb({ didTimeout: false, timeRemaining: () => 50 })
       return 1

@@ -117,7 +117,7 @@ export function HomeShowListView({
   const rowsAreUnrefreshedSeed =
     data !== undefined && dataUpdatedAt === 0 && !isPlaceholderData
 
-  // Prefetch the /shows first screen during idle time
+  // Prefetch the /shows rows and city facet during idle time
   usePrefetchRoutes()
 
   const fetchedShows = useMemo(() => data?.shows ?? [], [data?.shows])
