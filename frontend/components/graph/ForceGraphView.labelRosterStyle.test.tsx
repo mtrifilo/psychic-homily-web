@@ -199,7 +199,7 @@ describe('ForceGraphView label-roster style', () => {
       const { linkColor, linkLineDash, linkLabel, linkWidth } = h.props.value
       expect(linkColor(spoke())).toBe(`${MUTED}2e`)
       expect(linkLineDash(spoke())).toEqual([])
-      expect(linkWidth(spoke())).toBe(1.5)
+      expect(linkWidth(spoke())).toBe(1)
       expect(linkLabel(spoke())).toBe('')
     })
 

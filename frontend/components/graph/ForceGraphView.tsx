@@ -226,11 +226,11 @@ const ZOOM_FIT_PADDING_PX = 40
 // A label roster's spokes take the whole map's faint backbone-line
 // treatment: the muted foreground at these alphas, at this width. The values
 // match SceneMapCanvas's EDGE_ALPHA_HEX, FOCUSED_EDGE_ALPHA_HEX,
-// DIMMED_EDGE_ALPHA_HEX and linkWidth; a change to one belongs in both.
+// DIMMED_EDGE_ALPHA_HEX and LINK_WIDTH_PX; a change to one belongs in both.
 const ROSTER_SPOKE_REST_ALPHA_HEX = '2e'
 const ROSTER_SPOKE_FOCUSED_ALPHA_HEX = 'cc'
 const ROSTER_SPOKE_DIMMED_ALPHA_HEX = alphaToHex(BACKGROUND_ALPHA / 2)
-const ROSTER_SPOKE_WIDTH = 1.5
+const ROSTER_SPOKE_WIDTH = 1
 const NO_LINE_DASH: number[] = []
 
 // A colour-only cluster set lays out with no centroids at all.

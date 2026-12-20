@@ -171,7 +171,7 @@ describe('LabelGraphCanvas lines from the label', () => {
   it('draws them in the whole map’s faint backbone ink, at rest and around a selection', () => {
     render(null)
     expect(h.props.value.linkColor(spokeTo(3))).toBe(`${MUTED}${EDGE_ALPHA_HEX}`)
-    expect(h.props.value.linkWidth(spokeTo(3))).toBe(1.5)
+    expect(h.props.value.linkWidth(spokeTo(3))).toBe(1)
 
     render(1)
     // Artist 1 and the hub are in the selection's neighbourhood; artist 3 is not.
