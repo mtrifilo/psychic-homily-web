@@ -386,8 +386,9 @@ func TestPublicReadRateLimiter_PersonalFeedPathsExempt(t *testing.T) {
 }
 
 // PSY-1373: an authenticated user is routed to the per-USER cap
-// (PublicReadUserRequestsPerMinute), which is higher than the anonymous per-IP
-// cap — so it passes well past the anonymous limit instead of 429-ing at it.
+// (PublicReadUserRequestsPerMinute), not the anonymous per-IP bucket: with the
+// address's anonymous bucket spent, the user still gets the full per-user cap
+// from it, and is refused only past that cap.
 func TestPublicReadRateLimiter_AuthenticatedUsesPerUserCap(t *testing.T) {
 	cfg := &config.Config{JWT: config.JWTConfig{SecretKey: "test-secret-key-for-routes-unit-32c", Expiry: 24}}
 	jwtService := auth.NewJWTService(nil, cfg, usersvc.NewUserService(nil))
@@ -402,17 +403,35 @@ func TestPublicReadRateLimiter_AuthenticatedUsesPerUserCap(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	// Send more requests than the anonymous cap would allow; all pass because the
-	// authenticated user is on the higher per-user bucket, not the per-IP one.
-	for i := 0; i < middleware.APIRequestsPerMinute+50; i++ {
+	const sharedIP = "7.7.7.11:100"
+	serve := func(authorization string) int {
 		req := httptest.NewRequest(http.MethodGet, "/artists/1/graph-card", nil)
-		req.Header.Set("Authorization", "Bearer "+token)
-		req.RemoteAddr = "7.7.7.11:100"
+		if authorization != "" {
+			req.Header.Set("Authorization", authorization)
+		}
+		req.RemoteAddr = sharedIP
 		rr := httptest.NewRecorder()
 		handler.ServeHTTP(rr, req)
-		if rr.Code != http.StatusOK {
-			t.Fatalf("authenticated request %d (past anon cap): status = %d, want 200 (per-user cap is higher)", i, rr.Code)
+		return rr.Code
+	}
+
+	// Spend the address's anonymous bucket first.
+	for i := 0; i < middleware.APIRequestsPerMinute; i++ {
+		if code := serve(""); code != http.StatusOK {
+			t.Fatalf("anonymous read %d within the cap: status = %d, want 200", i, code)
 		}
+	}
+	if code := serve(""); code != http.StatusTooManyRequests {
+		t.Fatalf("anonymous read past the cap: status = %d, want 429", code)
+	}
+
+	for i := 0; i < middleware.PublicReadUserRequestsPerMinute; i++ {
+		if code := serve("Bearer " + token); code != http.StatusOK {
+			t.Fatalf("authenticated request %d with the anonymous bucket spent: status = %d, want 200 (per-user bucket)", i, code)
+		}
+	}
+	if code := serve("Bearer " + token); code != http.StatusTooManyRequests {
+		t.Errorf("authenticated request past the per-user cap: status = %d, want 429", code)
 	}
 }
 
@@ -484,8 +503,11 @@ func TestPublicReadRateLimiter_ForgedAPITokenHitsAnonCap(t *testing.T) {
 }
 
 func TestPublicReadRateLimiter_CapsUnchanged(t *testing.T) {
-	if middleware.APIRequestsPerMinute != 100 {
-		t.Errorf("APIRequestsPerMinute = %d, want 100", middleware.APIRequestsPerMinute)
+	if middleware.APIRequestsPerMinute != 300 {
+		t.Errorf("APIRequestsPerMinute = %d, want 300", middleware.APIRequestsPerMinute)
+	}
+	if middleware.SignInReadRequestsPerMinute != 60 {
+		t.Errorf("SignInReadRequestsPerMinute = %d, want 60", middleware.SignInReadRequestsPerMinute)
 	}
 	if middleware.PublicReadUserRequestsPerMinute != 300 {
 		t.Errorf("PublicReadUserRequestsPerMinute = %d, want 300", middleware.PublicReadUserRequestsPerMinute)

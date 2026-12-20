@@ -65,9 +65,28 @@ const (
 	// no other budget.
 	AppleSignInRequestsPerMinute = 20
 
-	// APIRequestsPerMinute is the rate limit for general API endpoints
-	// Provides basic protection against abuse
-	APIRequestsPerMinute = 100
+	// APIRequestsPerMinute is the per-IP rate limit for anonymous public reads
+	// (RateLimitPublicReadAnonymousEndpoints). Everyone signed out behind one
+	// address shares this bucket: a household, an office, or a mobile carrier's
+	// NAT. One home page load makes about 15 to 19 requests straight to the API,
+	// so this admits roughly fifteen to twenty page loads a minute from one
+	// address, enough for a few people browsing at once while still bounding a
+	// scraper. It matches the per-user cap a signed-in account gets
+	// (PublicReadUserRequestsPerMinute), so signing in never lowers a person's
+	// read budget.
+	APIRequestsPerMinute = 300
+
+	// SignInReadRequestsPerMinute is the per-IP rate limit for the reads a
+	// signed-out browser makes while signing in or signing up
+	// (RateLimitSignInReads). These reads meter on this bucket instead of the
+	// anonymous browsing one, so browsing from an address can never refuse a
+	// sign-in from it. A sign-in page load makes one to three of these reads,
+	// plus a refetch each time the tab regains focus, so one device stays under
+	// about ten a minute even while switching to a mailbox and back; sixty
+	// admits several devices behind one address signing in during the same
+	// minute, while holding a script that hammers one of these routes to one
+	// request a second.
+	SignInReadRequestsPerMinute = 60
 
 	// ShowCreateRequestsPerHour is the rate limit for show creation
 	// Prevents flooding the admin approval queue
@@ -90,10 +109,11 @@ const (
 	TagVoteRequestsPerMinute = 30
 
 	// PublicReadUserRequestsPerMinute is the per-USER rate limit for authenticated
-	// public reads (PSY-1373). Higher than the anonymous per-IP limit
-	// (APIRequestsPerMinute) — a logged-in user power-browsing the graph shouldn't
-	// hit it — but finite, so one throwaway signup can't scrape unmetered. Keyed
-	// by user id, so shared-IP logged-in users each get their own bucket.
+	// public reads (PSY-1373). High enough that a logged-in user power-browsing
+	// the graph shouldn't hit it, but finite, so one throwaway signup can't scrape
+	// unmetered. Keyed by user id, so shared-IP logged-in users each get their own
+	// bucket, which the anonymous per-IP limit (APIRequestsPerMinute, the same
+	// number) cannot offer.
 	PublicReadUserRequestsPerMinute = 300
 
 	// PublicReadAuthenticatedIPCeilingPerMinute is a COARSE per-IP backstop applied
@@ -135,6 +155,26 @@ func publicReadAnonymousLimiter(sample func() bool) func(http.Handler) http.Hand
 	return limiterSpec{
 		name:   LimiterPublicReadAnonymous,
 		limit:  APIRequestsPerMinute,
+		window: time.Minute,
+		key:    KeyByClientIP,
+	}.sampledHandler(authStateAnonymous, sample)
+}
+
+// RateLimitSignInReads is the per-IP limiter for the reads a signed-out browser
+// makes while signing in: SignInReadRequestsPerMinute per KeyByClientIP bucket,
+// on a counter of its own, so the anonymous browsing bucket and this one never
+// spend each other. Which requests reach it is decided by the caller (the
+// public-read limiter in the routes package, which owns the route list). It
+// logs a sample of the requests it allows (allowedReadSampleRate) with
+// auth_state=anonymous.
+func RateLimitSignInReads() func(http.Handler) http.Handler {
+	return signInReadLimiter(sampleAt(allowedReadSampleRate))
+}
+
+func signInReadLimiter(sample func() bool) func(http.Handler) http.Handler {
+	return limiterSpec{
+		name:   LimiterSignInRead,
+		limit:  SignInReadRequestsPerMinute,
 		window: time.Minute,
 		key:    KeyByClientIP,
 	}.sampledHandler(authStateAnonymous, sample)
@@ -330,6 +370,9 @@ func publicReadIPCeilingLimiter(sample func() bool) func(http.Handler) http.Hand
 // (userLimiter, higher cap) additionally guarded by a coarse per-IP ceiling
 // (ipCeilingLimiter, PSY-1378); a validated phk_ API token (PSY-1814) → no
 // public-read limiter at all; anonymous → a per-IP bucket (anonLimiter).
+// anonLimiter may itself pick between per-IP buckets by route, as
+// routes.PublicReadRateLimiter does to keep sign-in reads off the browsing
+// bucket; every other state is decided here before any route is consulted.
 //
 // PSY-1373: this replaces the old full bypass for authenticated users. A full
 // bypass meant one throwaway signup defeated the anti-scraping limit entirely
@@ -364,7 +407,8 @@ func publicReadIPCeilingLimiter(sample func() bool) func(http.Handler) http.Hand
 // Failed validation falls through to anonLimiter, so the DB lookup runs BEFORE
 // the per-IP cap. That order is load-bearing: validating after the limiter
 // would increment the anonymous bucket for real ingest tokens (PSY-1814 AC).
-// Forged-prefix floods can therefore generate hashed lookups beyond 100/min;
+// Forged-prefix floods can therefore generate hashed lookups beyond the
+// anonymous cap;
 // a per-IP pre-cap on validation would re-starve ingest on a shared IP.
 //
 // AGGREGATE PER-IP BOUND (PSY-1378): the per-user cap bounds a SINGLE account. On

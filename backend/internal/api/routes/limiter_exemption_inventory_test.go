@@ -31,6 +31,28 @@ func TestInfraExemptPathsAreServed(t *testing.T) {
 	}
 }
 
+// Every sign-in read must be served on GET by the built router. A renamed
+// sign-in route otherwise leaves the list naming a path nothing answers while
+// the new path meters on the anonymous browsing budget, where browsing can
+// refuse it.
+func TestSignInReadRoutesAreServed(t *testing.T) {
+	routes := chiRoutes(t, newTestRouter(t))
+
+	served := map[string]bool{}
+	for _, pattern := range routes[http.MethodGet] {
+		served[pattern] = true
+	}
+	for _, path := range signInReadRoutes {
+		if !served[path] {
+			t.Errorf("signInReadRoutes names %q but the router serves no GET %q", path, path)
+		}
+		if strings.Contains(path, "{") {
+			t.Errorf("signInReadRoutes names %q, a template: matching is exact, so it would match only "+
+				"the literal placeholder", path)
+		}
+	}
+}
+
 // Every route the router serves under /feeds/ must be a declared personal-feed
 // template, and every template must be served. A new /feeds/ route that is not a
 // token-authenticated feed does not belong under that prefix; one that is needs
