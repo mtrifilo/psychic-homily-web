@@ -117,8 +117,8 @@ describe('settingsSectionCount', () => {
       'public-profile': 4,
       'home-page': 3,
       alerts: 4,
-      // Navigation style, and the editor of each bar.
-      appearance: 3,
+      // Navigation style, the editor of each bar, and home page motion.
+      appearance: 4,
       feeds: 2,
       privacy: 2,
     })

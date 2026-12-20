@@ -2,7 +2,7 @@
 
 Generated from `frontend/stage-verify/features/*.json` by `cd frontend && bun stage-verify/cli.ts map`. Do not edit this page: change the entries and run `map` again (a unit test fails while the two differ). The manual is `SKILL.md` in this folder.
 
-15 features in 9 areas. Run one with `bun stage-verify/cli.ts entry <name> --target stage --out <dir>`; `affected` lists the entries a set of changed paths calls for.
+16 features in 9 areas. Run one with `bun stage-verify/cli.ts entry <name> --target stage --out <dir>`; `affected` lists the entries a set of changed paths calls for.
 
 Each step is written the way the driver reports it. `{seed.<key>}` is a value from the seed scenario's result line, filled in when the entry runs.
 
@@ -477,6 +477,57 @@ Notes: The page shows the account's address; the driver masks it in every screen
 **Covers** `frontend/features/collections/components/saved-shows-calendar/SettingsCalendar*.tsx`, `frontend/features/collections/components/saved-shows-calendar/settingsCalendarCopy.ts`, `frontend/features/collections/components/saved-shows-calendar/useSettingsCalendar.ts`, `frontend/features/collections/lib/calendarDevice.ts`, `frontend/features/auth/components/settings/**`, `frontend/features/settings/**`, `frontend/app/settings/page.tsx`, `frontend/app/profile/**`, `frontend/lib/auth-href.ts`, `frontend/lib/hooks/common/useAuthRouteGuard.ts`, `frontend/lib/hooks/common/useHydrated.ts`, `frontend/lib/hooks/common/useUrlHash.ts`, `backend/internal/api/handlers/engagement/calendar.go`, `backend/internal/api/handlers/engagement/saved_shows_calendar.go`, `backend/internal/api/routes/calendar.go`
 
 Notes: Checks the card of an account with no calendar link, which is the stage test user's. Never click Add to calendar, New link or Turn off: each writes, and with a link the card shows its addresses, credentials in a screenshot. If the test user ever has a link, this entry fails at the no-calendar line; read the screenshots before publishing anything.
+
+### Settings: the Home page motion card, from the Settings hub's Appearance section
+
+`settings.nameplate-motion` · roles: user · refused for: visitor · seed: none · widths: 1440, 390
+
+**How to reach it**
+
+1. `goto /settings`
+2. `expect visible role=region name="Appearance"`
+3. `click within(role=region name="Appearance") role=link name="Manage in appearance settings"`
+
+**What is checked** (every role, theme and width)
+
+- `expect url path=/settings/appearance`
+- `expect visible text="Home page motion"`
+- `expect aria-checked of role=switch name="Animate the nameplate" = "true"`
+- `expect aria-checked of role=switch name="Show the pause button" = "true"`
+- `scroll text="Home page motion"`
+- `screenshot both-on`
+- `click role=switch name="Animate the nameplate"`
+- `expect aria-checked of role=switch name="Animate the nameplate" = "false"`
+- `expect visible text="Saved"`
+- `screenshot motion-off-saved`
+- `goto /settings/appearance`
+- `expect aria-checked of role=switch name="Animate the nameplate" = "false"`
+- `click role=switch name="Animate the nameplate"`
+- `expect aria-checked of role=switch name="Animate the nameplate" = "true"`
+- `expect visible text="Saved"`
+- `goto /settings/appearance`
+- `expect aria-checked of role=switch name="Animate the nameplate" = "true"`
+- `click role=switch name="Show the pause button"`
+- `expect aria-checked of role=switch name="Show the pause button" = "false"`
+- `expect visible text="Saved"`
+- `goto /settings/appearance`
+- `expect aria-checked of role=switch name="Show the pause button" = "false"`
+- `click role=switch name="Show the pause button"`
+- `expect aria-checked of role=switch name="Show the pause button" = "true"`
+- `expect visible text="Saved"`
+- `goto /settings/appearance`
+- `expect aria-checked of role=switch name="Show the pause button" = "true"`
+- `expect aria-checked of role=switch name="Animate the nameplate" = "true"`
+
+**Refused for visitor**
+
+1. `goto /settings/appearance`
+2. `expect url path=/auth`
+3. `expect visible text="Sign in to your account"`
+
+**Covers** `frontend/features/settings/components/HomePageMotionCard.tsx`, `frontend/app/settings/appearance/page.tsx`, `frontend/features/home/hooks/useNameplatePreferences.ts`, `frontend/features/home/nameplatePreferences.ts`
+
+Notes: Each switch is turned off and on again, and each change is read back by reloading the page. A switch repaints before its save answers, so a change is not proven until the card shows Saved, which only a save the account accepted can show (it clears on the next change and stays up for 3 s); each reload waits for it. The run leaves the account as it found it, both switches on, and starts by checking that. A run that stops part way can leave the account with motion off or the pause button hidden: the next run then fails its first check here, and home.nameplate-rig fails its first check (it expects Pause animation). To put it right, sign in as the user account on stage, open Settings, Appearance, and turn both Home page motion switches on (or press Play on the home nameplate for motion). A failed save keeps the switch where it was put, with the box Failed to save to your account under the switches; that state needs a blocked request and is covered by unit tests and the PR's screenshots, not here. The reduced-motion line is not emulated here either. The card is last on the page, after Top bar.
 
 ## shows
 

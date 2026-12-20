@@ -36,6 +36,7 @@ vi.mock('@/lib/api', async importOriginal => ({
 }))
 
 import { HomeNameplate } from './HomeNameplate'
+import { useSaveNameplatePreference } from '../hooks/useNameplatePreferences'
 
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
 
@@ -456,6 +457,76 @@ describe('HomeNameplate', () => {
       expect(motionInCache(queryClient)).toBe(true)
       expect(wordmark()).toHaveAttribute('data-paused', 'true')
       expect(screen.getByRole('button', { name: 'Play animation' })).toBeInTheDocument()
+    })
+  })
+
+  // The Settings card saves through the same hooks; a choice it could not
+  // save is kept for the tab, and the home must show that choice too.
+  describe('after a change made in Settings', () => {
+    function SettingsSwitches() {
+      const saveMotion = useSaveNameplatePreference('motion')
+      const savePauseButton = useSaveNameplatePreference('pauseButton')
+      return (
+        <>
+          <button onClick={() => saveMotion.mutate(false)}>Turn motion off</button>
+          <button onClick={() => savePauseButton.mutate(false)}>Hide the button</button>
+          <button onClick={() => savePauseButton.mutate(true)}>Show the button</button>
+        </>
+      )
+    }
+
+    function renderWithSettings(queryClient: QueryClient) {
+      const settings = <SettingsSwitches />
+      const home = <HomeNameplate />
+      return renderWithProviders(
+        <>
+          {settings}
+          {home}
+        </>,
+        { queryClient }
+      )
+    }
+
+    beforeEach(() => notifyManager.setScheduler(callback => callback()))
+
+    it('keeps a motion-off whose save failed: a still nameplate and the play button', async () => {
+      const user = userEvent.setup()
+      const saves = holdSaves()
+      const queryClient = client(profile())
+      renderWithSettings(queryClient)
+      await user.click(screen.getByRole('button', { name: 'Turn motion off' }))
+      await act(async () => saves[0].reject())
+
+      expect(motionInCache(queryClient)).toBe(true)
+      expect(wordmark()).toHaveAttribute('data-paused', 'true')
+      expect(screen.getByRole('button', { name: 'Play animation' })).toBeInTheDocument()
+    })
+
+    it('keeps a hide whose save failed: no button', async () => {
+      const user = userEvent.setup()
+      const saves = holdSaves()
+      const queryClient = client(profile())
+      renderWithSettings(queryClient)
+      await user.click(screen.getByRole('button', { name: 'Hide the button' }))
+      expect(screen.queryByRole('button', { name: 'Pause animation' })).not.toBeInTheDocument()
+      await act(async () => saves[0].reject())
+
+      expect(
+        resolveNameplatePreferences(queryClient.getQueryData(queryKeys.auth.profile)).pauseButton
+      ).toBe(true)
+      expect(screen.queryByRole('button', { name: 'Pause animation' })).not.toBeInTheDocument()
+      // Hiding the button does not pause the motion.
+      expect(wordmark()).toHaveAttribute('data-paused', 'false')
+    })
+
+    it('brings the button back when it is shown again', async () => {
+      const user = userEvent.setup()
+      const queryClient = client(profile({ nameplate_pause_button: false }))
+      renderWithSettings(queryClient)
+      expect(screen.queryByRole('button', { name: 'Pause animation' })).not.toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'Show the button' }))
+      expect(await screen.findByRole('button', { name: 'Pause animation' })).toBeInTheDocument()
     })
   })
 })
