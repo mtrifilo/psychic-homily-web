@@ -110,12 +110,12 @@ interface UseUpcomingShowsOptions extends ShowListFilterOptions {
   cursor?: string
   limit?: number
   /**
-   * While true, rows already cached under this key (a server seed) are served
-   * as they are, with no request, however stale. A key with nothing cached is
-   * still fetched at once, so a caller never holds an empty list. When this
-   * turns false a stale entry revalidates once.
+   * While true, an entry that still carries a server seed's `updatedAt: 0`
+   * stamp (see `seedFirstScreen`) is served as it is, with no request. Any
+   * other entry, an empty one included, fetches as usual. When this turns
+   * false the seed revalidates once.
    */
-  holdCachedRows?: boolean
+  holdUnrefreshedSeed?: boolean
 }
 
 interface UseShowsCalendarOptions extends ShowListFilterOptions {
@@ -156,7 +156,7 @@ export const useUpcomingShows = (options: UseUpcomingShowsOptions = {}) => {
     cities,
     tags,
     tagMatch,
-    holdCachedRows = false,
+    holdUnrefreshedSeed = false,
   } = options
 
   const params = new URLSearchParams()
@@ -184,7 +184,10 @@ export const useUpcomingShows = (options: UseUpcomingShowsOptions = {}) => {
     },
     staleTime: 5 * 60 * 1000, // 5 minutes
     placeholderData: keepPreviousData, // Keep old data visible while fetching
-    enabled: query => !holdCachedRows || query.state.data === undefined,
+    enabled: ({ state }) =>
+      !holdUnrefreshedSeed ||
+      state.data === undefined ||
+      state.dataUpdatedAt !== 0,
   })
 }
 

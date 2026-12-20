@@ -69,16 +69,6 @@ interface HomeShowListViewProps {
    * still render at every width.
    */
   hideCityFiltersBelowMd?: boolean
-  /**
-   * Ask the API only once the city selection has settled. Rows already cached
-   * (the anonymous home's server seed) paint meanwhile, the list is asked for
-   * once for the settled city, and the save-count batch waits for the rows
-   * that answer it. Without this, a seeded unfiltered list is revalidated and
-   * batched on mount and then again when the IP-geo city replaces it. With
-   * nothing cached the list still fetches at once. Off for a list with no
-   * seed, which would gain nothing and see its hearts arrive later.
-   */
-  refreshAfterCitySettles?: boolean
 }
 
 /**
@@ -98,7 +88,6 @@ export function HomeShowListView({
   excludedLabel,
   layout = 'cards',
   hideCityFiltersBelowMd = false,
-  refreshAfterCitySettles = false,
 }: HomeShowListViewProps) {
   const { user, isAuthenticated } = useAuthContext()
   const isAdmin = user?.is_admin ?? false
@@ -114,20 +103,21 @@ export function HomeShowListView({
   } = selection
 
   const limit = excludeSaved ? rows + HOME_SHOW_EXCLUSION_HEADROOM : rows
-  const waitingForCity = refreshAfterCitySettles && !isSettled
 
+  // A server seed is held until the city settles: the city may move the list
+  // off the seeded key, and revalidating first would ask for it twice.
   const { data, dataUpdatedAt, isLoading, isFetching, isPlaceholderData, error } =
     useUpcomingShows({
       limit,
       cities: effectiveCities.length > 0 ? effectiveCities : undefined,
-      holdCachedRows: waitingForCity,
+      holdUnrefreshedSeed: !isSettled,
     })
   // Rows served from a server seed that no browser read has replaced yet:
   // `seedFirstScreen` stamps a seed `dataUpdatedAt: 0`, and any successful fetch
-  // restamps it. Such an entry revalidates on its first commit, and neither
-  // that refresh nor its failure should dim or replace rows the server already
-  // painted. Rows held over from a previous key are excluded: they do not
-  // answer this one.
+  // restamps it. Such an entry revalidates once the city has settled, and
+  // neither that refresh nor its failure should dim or replace rows the server
+  // already painted. Rows held over from a previous key are excluded: they do
+  // not answer this one.
   const rowsAreUnrefreshedSeed =
     data !== undefined && dataUpdatedAt === 0 && !isPlaceholderData
 
@@ -160,11 +150,15 @@ export function HomeShowListView({
     () => fetchedShows.map(show => show.id),
     [fetchedShows]
   )
-  // While the settled city's rows are still on their way, the rows on screen
-  // are about to be replaced, and a batch keyed on them would be thrown away.
-  // A failed refresh ends the fetch too, so the seeded rows then get theirs.
+  // A list that opened on a seed batches the rows the settled city keeps, not
+  // the seed rows a fetch is about to replace: that batch would be thrown
+  // away. A failed refresh ends the fetch, so the seed rows then get theirs.
+  // A list with no seed batches whatever it shows. Read once, at mount.
+  const [openedOnSeed] = useState(rowsAreUnrefreshedSeed)
   const rowsAwaitReplacement =
-    refreshAfterCitySettles && (waitingForCity || isFetching)
+    openedOnSeed &&
+    (!isSettled ||
+      (isFetching && (rowsAreUnrefreshedSeed || isPlaceholderData)))
   const { data: saveCounts, fetchStatus: batchFetchStatus } =
     useShowSaveCountBatch(
       fetchedIds,

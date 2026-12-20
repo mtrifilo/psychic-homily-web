@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, render, screen, waitFor } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
 import type { ShowResponse } from '../types'
+import { clientWithAppDefaults, deferred } from '@/test/inflightOrdering'
 
 vi.mock('@/lib/context/AuthContext', async () => {
   const { deriveMockAuthSignals } = await import('@/test/authFixture')
@@ -60,9 +60,7 @@ import {
   HOME_UPCOMING_FIRST_SCREEN_KEY,
   SHOW_CITIES_FIRST_SCREEN_KEY,
 } from '../api'
-import { useHomeShowCitySelection } from '../hooks/useHomeShowCitySelection'
 import { HomeShowList } from './HomeShowList'
-import { HomeShowListView } from './HomeShowListView'
 
 function makeShow(id: number, city: string): ShowResponse {
   return {
@@ -122,8 +120,7 @@ function spyOnRequests(
   { listFails = false }: { listFails?: boolean } = {}
 ) {
   const requests: string[] = []
-  let answerGeo: (body: unknown) => void = () => {}
-  let failGeo: (error: unknown) => void = () => {}
+  const heldGeo = deferred<Response>()
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = new URL(String(input), 'http://localhost')
     const method = init?.method ?? 'GET'
@@ -132,10 +129,7 @@ function spyOnRequests(
     if (url.pathname === '/api/geo') {
       if (geo.kind === 'answers') return json({ geo: geo.geo })
       if (geo.kind === 'fails') throw new TypeError('Failed to fetch')
-      return new Promise<Response>((resolve, reject) => {
-        answerGeo = answer => resolve(json(answer))
-        failGeo = reject
-      })
+      return heldGeo.promise
     }
     if (url.pathname.endsWith('/shows/upcoming')) {
       if (listFails) return json({ message: 'unavailable' }, 503)
@@ -163,20 +157,20 @@ function spyOnRequests(
     lists: () => matching('GET /shows/upcoming'),
     batches: () => matching('POST /shows/saves/batch'),
     answerGeo: (answer: unknown) =>
-      act(async () => {
-        answerGeo(answer)
-      }),
+      act(async () => heldGeo.resolve(json(answer))),
     timeOutGeo: () =>
-      act(async () => {
-        failGeo(new DOMException('The operation timed out.', 'TimeoutError'))
-      }),
+      act(async () =>
+        heldGeo.reject(
+          new DOMException('The operation timed out.', 'TimeoutError')
+        )
+      ),
   }
 }
 
-function renderWithClient(ui: ReactNode, { seeded }: { seeded: boolean }) {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  })
+type RequestSpy = ReturnType<typeof spyOnRequests>
+
+function renderHomeList({ seeded }: { seeded: boolean }) {
+  const queryClient = clientWithAppDefaults()
   if (seeded) {
     // What `seedFirstScreen` writes for the anonymous home, `updatedAt: 0`
     // included, so this is what a hydrating browser starts from.
@@ -189,17 +183,24 @@ function renderWithClient(ui: ReactNode, { seeded }: { seeded: boolean }) {
       updatedAt: 0,
     })
   }
-  const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+  render(
+    <QueryClientProvider client={queryClient}>
+      <HomeShowList />
+    </QueryClientProvider>
   )
-  return render(ui, { wrapper })
+  return queryClient
 }
 
-/** Lets every in-flight request and the renders it causes finish. */
-async function settle() {
-  await act(async () => {
-    await new Promise(resolve => setTimeout(resolve, 50))
-  })
+/** Waits until no query is in flight, then lets the renders that follow land. */
+async function settle(queryClient: QueryClient) {
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+  await act(async () => {})
+}
+
+/** Waits for the one batch a load should make, then for everything to settle. */
+async function afterTheBatch(api: RequestSpy, queryClient: QueryClient) {
+  await waitFor(() => expect(api.batches()).toHaveLength(1))
+  await settle(queryClient)
 }
 
 function expectSeededRowsPainted() {
@@ -218,34 +219,49 @@ describe('HomeShowList requests on a signed-out load', () => {
     window.sessionStorage.clear()
   })
 
-  it('paints the seed and asks for neither rows nor hearts until the city settles', async () => {
-    const api = spyOnRequests({ kind: 'deferred' })
-    renderWithClient(<HomeShowList />, { seeded: true })
+  it.each([
+    [
+      'geo slow, then a city',
+      (api: RequestSpy) => api.answerGeo({ geo: OMAHA }),
+      OMAHA_LIST,
+      OMAHA_BATCH,
+      11,
+    ],
+    [
+      'geo slow until its deadline',
+      (api: RequestSpy) => api.timeOutGeo(),
+      UNFILTERED_LIST,
+      SEEDED_BATCH,
+      1,
+    ],
+  ] as const)(
+    '%s: the seed paints and nothing is asked until the city settles, then one list call and one batch call',
+    async (_case, settleGeo, list, batch, firstRowId) => {
+      const api = spyOnRequests({ kind: 'deferred' })
+      const queryClient = renderHomeList({ seeded: true })
 
-    expectSeededRowsPainted()
-    expect(document.querySelector('.animate-spin')).toBeNull()
-    await settle()
+      expectSeededRowsPainted()
+      expect(document.querySelector('.animate-spin')).toBeNull()
+      await settle(queryClient)
+      expect(api.requests).toContain('GET /api/geo')
+      expect(api.lists()).toEqual([])
+      expect(api.batches()).toEqual([])
+      expect(screen.getByTestId('show-card-1')).toHaveAttribute(
+        'data-save',
+        'pending'
+      )
 
-    expect(api.requests).toContain('GET /api/geo')
-    expect(api.lists()).toEqual([])
-    expect(api.batches()).toEqual([])
-    expectSeededRowsPainted()
-    expect(screen.getByTestId('show-card-1')).toHaveAttribute(
-      'data-save',
-      'pending'
-    )
+      await settleGeo(api)
+      await afterTheBatch(api, queryClient)
 
-    await api.answerGeo({ geo: OMAHA })
-    await waitFor(() => expect(api.batches()).toHaveLength(1))
-    await settle()
-
-    expect(api.lists()).toEqual([OMAHA_LIST])
-    expect(api.batches()).toEqual([OMAHA_BATCH])
-    expect(screen.getByTestId('show-card-11')).toHaveAttribute(
-      'data-save',
-      'ready'
-    )
-  })
+      expect(api.lists()).toEqual([list])
+      expect(api.batches()).toEqual([batch])
+      expect(screen.getByTestId(`show-card-${firstRowId}`)).toHaveAttribute(
+        'data-save',
+        'ready'
+      )
+    }
+  )
 
   it.each([
     ['city found', { kind: 'answers', geo: OMAHA }, OMAHA_LIST, OMAHA_BATCH],
@@ -255,41 +271,23 @@ describe('HomeShowList requests on a signed-out load', () => {
     '%s: one list call and one batch call',
     async (_case, geo, list, batch) => {
       const api = spyOnRequests(geo)
-      renderWithClient(<HomeShowList />, { seeded: true })
+      const queryClient = renderHomeList({ seeded: true })
 
       expectSeededRowsPainted()
-      await waitFor(() => expect(api.batches()).toHaveLength(1))
-      await settle()
+      await afterTheBatch(api, queryClient)
 
       expect(api.lists()).toEqual([list])
       expect(api.batches()).toEqual([batch])
     }
   )
 
-  it('geo slow until its deadline: the seed paints, then one list call and one batch call', async () => {
-    const api = spyOnRequests({ kind: 'deferred' })
-    renderWithClient(<HomeShowList />, { seeded: true })
-    await settle()
-    expect(api.lists()).toEqual([])
-    expectSeededRowsPainted()
-
-    await api.timeOutGeo()
-    await waitFor(() => expect(api.batches()).toHaveLength(1))
-    await settle()
-
-    expect(api.lists()).toEqual([UNFILTERED_LIST])
-    expect(api.batches()).toEqual([SEEDED_BATCH])
-    expectSeededRowsPainted()
-  })
-
   it('a failed refresh keeps the seeded rows and still fetches their hearts', async () => {
     const api = spyOnRequests(
       { kind: 'answers', geo: null },
       { listFails: true }
     )
-    renderWithClient(<HomeShowList />, { seeded: true })
-    await waitFor(() => expect(api.batches()).toHaveLength(1))
-    await settle()
+    const queryClient = renderHomeList({ seeded: true })
+    await afterTheBatch(api, queryClient)
 
     expect(api.lists()).toEqual([UNFILTERED_LIST])
     expect(api.batches()).toEqual([SEEDED_BATCH])
@@ -297,33 +295,17 @@ describe('HomeShowList requests on a signed-out load', () => {
     expect(screen.queryByText('Unable to load shows.')).toBeNull()
   })
 
-  it('with no seed it fetches the rows at once rather than waiting on geo', async () => {
+  // The path the signed-in nearby list takes too: no seed, so nothing waits.
+  it('with no seed, the rows and their hearts are fetched at once, as before', async () => {
     const api = spyOnRequests({ kind: 'deferred' })
-    renderWithClient(<HomeShowList />, { seeded: false })
+    const queryClient = renderHomeList({ seeded: false })
+    await afterTheBatch(api, queryClient)
 
-    await waitFor(() =>
-      expect(screen.getByTestId('show-card-1')).toBeInTheDocument()
+    expect(api.lists()).toEqual([UNFILTERED_LIST])
+    expect(api.batches()).toEqual([SEEDED_BATCH])
+    expect(screen.getByTestId('show-card-1')).toHaveAttribute(
+      'data-save',
+      'ready'
     )
-    expect(api.lists()).toEqual([UNFILTERED_LIST])
-    // The hearts still wait for the rows the settled city will keep.
-    expect(api.batches()).toEqual([])
-
-    await api.timeOutGeo()
-    await waitFor(() => expect(api.batches()).toHaveLength(1))
-    await settle()
-    expect(api.batches()).toEqual([SEEDED_BATCH])
-  })
-
-  it('a list that does not opt in revalidates and batches on mount, as before', async () => {
-    function UnheldList() {
-      return <HomeShowListView selection={useHomeShowCitySelection()} />
-    }
-    const api = spyOnRequests({ kind: 'deferred' })
-    renderWithClient(<UnheldList />, { seeded: true })
-    await waitFor(() => expect(api.batches()).toHaveLength(1))
-    await settle()
-
-    expect(api.lists()).toEqual([UNFILTERED_LIST])
-    expect(api.batches()).toEqual([SEEDED_BATCH])
   })
 })

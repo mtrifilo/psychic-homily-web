@@ -486,47 +486,71 @@ describe('HomeShowListView waiting for the city', () => {
   const unsettled = { ...baseSelection, isSettled: false, isResolving: true }
   const listOptions = () => mockUseUpcomingShows.mock.lastCall?.[0]
   const batchEnabled = () => mockUseShowSaveCountBatch.mock.lastCall?.[3]
+  const listResult = ({
+    dataUpdatedAt,
+    isFetching = false,
+    isPlaceholderData = false,
+  }: {
+    dataUpdatedAt: number
+    isFetching?: boolean
+    isPlaceholderData?: boolean
+  }) =>
+    mockUseUpcomingShows.mockReturnValue({
+      data: { shows },
+      dataUpdatedAt,
+      isLoading: false,
+      isFetching,
+      isPlaceholderData,
+      error: null,
+    })
 
-  // The signed-in nearby list renders this view without the opt-in: its rows
-  // and hearts must not wait on geo.
-  it('without the opt-in, neither the rows nor the batch wait for the city', () => {
-    render(<HomeShowListView selection={unsettled} layout="rows" />)
+  it('asks the list hook to hold a seed only until the city settles', () => {
+    listResult({ dataUpdatedAt: 0 })
+    const { rerender } = render(<HomeShowListView selection={unsettled} />)
+    expect(listOptions()).toMatchObject({ holdUnrefreshedSeed: true })
 
-    expect(listOptions()).toMatchObject({ holdCachedRows: false })
+    rerender(<HomeShowListView selection={baseSelection} />)
+    expect(listOptions()).toMatchObject({ holdUnrefreshedSeed: false })
+  })
+
+  // The signed-in nearby list has no seed: its hearts must not wait on geo or
+  // on a key change.
+  it('a list that did not open on a seed never holds its batch', () => {
+    listResult({ dataUpdatedAt: 1_000 })
+    const { rerender } = render(
+      <HomeShowListView selection={unsettled} layout="rows" />
+    )
+    expect(batchEnabled()).toBe(true)
+
+    listResult({ dataUpdatedAt: 1_000, isFetching: true, isPlaceholderData: true })
+    rerender(<HomeShowListView selection={baseSelection} layout="rows" />)
     expect(batchEnabled()).toBe(true)
   })
 
-  it('with the opt-in, holds the cached rows and the batch until the city settles', () => {
-    render(<HomeShowListView selection={unsettled} refreshAfterCitySettles />)
+  it('a list that opened on a seed paints it and holds its batch until the city settles', () => {
+    listResult({ dataUpdatedAt: 0 })
+    render(<HomeShowListView selection={unsettled} />)
 
-    expect(listOptions()).toMatchObject({ holdCachedRows: true })
     expect(batchEnabled()).toBe(false)
-    // The held rows still paint.
     expect(screen.getAllByTestId('show-card')).toHaveLength(2)
   })
 
-  it('once settled, the batch waits only while the settled rows are in flight', () => {
-    mockUseUpcomingShows.mockReturnValue({
-      data: { shows },
-      isLoading: false,
-      isFetching: true,
-      error: null,
-    })
-    const { rerender } = render(
-      <HomeShowListView selection={baseSelection} refreshAfterCitySettles />
-    )
-    expect(listOptions()).toMatchObject({ holdCachedRows: false })
+  it('once settled, a seeded list batches the rows that replace the seed, and later refreshes do not hold it', () => {
+    listResult({ dataUpdatedAt: 0, isFetching: true })
+    const { rerender } = render(<HomeShowListView selection={baseSelection} />)
     expect(batchEnabled()).toBe(false)
 
-    mockUseUpcomingShows.mockReturnValue({
-      data: { shows },
-      isLoading: false,
-      isFetching: false,
-      error: null,
-    })
-    rerender(
-      <HomeShowListView selection={baseSelection} refreshAfterCitySettles />
-    )
+    // The city moved the list to another key: the seed rows are held over.
+    listResult({ dataUpdatedAt: 0, isFetching: true, isPlaceholderData: true })
+    rerender(<HomeShowListView selection={baseSelection} />)
+    expect(batchEnabled()).toBe(false)
+
+    listResult({ dataUpdatedAt: 5_000 })
+    rerender(<HomeShowListView selection={baseSelection} />)
+    expect(batchEnabled()).toBe(true)
+
+    listResult({ dataUpdatedAt: 5_000, isFetching: true })
+    rerender(<HomeShowListView selection={baseSelection} />)
     expect(batchEnabled()).toBe(true)
   })
 })
