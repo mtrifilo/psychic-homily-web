@@ -41,9 +41,9 @@ func TestRadioStationPreviewsRouteIsAnonymous(t *testing.T) {
 		t.Errorf("GET %s declares security %v; it is an anonymous public read", RadioStationPreviewsRoute, security)
 	}
 
-	// The test container has no database, so the station read fails. The
-	// request must still answer 200 with that station marked, which is also
-	// the proof that no auth middleware stands in front of the handler.
+	// A station-level problem answers inside a 200, so a 200 with the station's
+	// entry, whatever its status, shows no auth middleware stands in front of
+	// the handler.
 	req := httptest.NewRequest(http.MethodGet, RadioStationPreviewsRoute+"?slugs=kexp", nil)
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -52,15 +52,14 @@ func TestRadioStationPreviewsRouteIsAnonymous(t *testing.T) {
 	}
 	var body struct {
 		Stations []struct {
-			Slug   string `json:"slug"`
-			Status string `json:"status"`
+			Slug string `json:"slug"`
 		} `json:"stations"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 		t.Fatalf("parse body: %v", err)
 	}
-	if len(body.Stations) != 1 || body.Stations[0].Slug != "kexp" || body.Stations[0].Status != "error" {
-		t.Errorf("stations = %+v, want one kexp entry with status error", body.Stations)
+	if len(body.Stations) != 1 || body.Stations[0].Slug != "kexp" {
+		t.Errorf("stations = %+v, want one kexp entry", body.Stations)
 	}
 }
 

@@ -13,14 +13,11 @@ import (
 	apperrors "psychic-homily-backend/internal/errors"
 	"psychic-homily-backend/internal/logger"
 	"psychic-homily-backend/internal/services/contracts"
+	servicesshared "psychic-homily-backend/internal/services/shared"
 )
 
 // GET /radio/station-previews answers, for a short list of station slugs, each
 // station's newest aired episode and its now-playing payload in one request.
-//
-// Each station answers on its own: an unknown slug, a failed read, or a read
-// still running when the wait bound passes marks that station (or that half of
-// it) and never fails the request or holds the other stations.
 
 const (
 	// maxStationPreviewSlugs is the number of stations the home's radio section
@@ -53,9 +50,13 @@ const (
 	stationPreviewStatusTimeout  = "timeout"
 )
 
-// errStationPreviewWaitOver marks a read abandoned because the wait bound
-// passed or the client went away.
-var errStationPreviewWaitOver = errors.New("station preview wait bound passed")
+var (
+	// errStationPreviewWaitOver marks a read abandoned because the wait bound
+	// passed or the client went away.
+	errStationPreviewWaitOver = errors.New("station preview wait bound passed")
+	// errStationPreviewReadPanicked is the result of a read that panicked.
+	errStationPreviewReadPanicked = errors.New("station preview read panicked")
+)
 
 // RadioStationPreviewReader is what the station previews endpoint reads.
 type RadioStationPreviewReader interface {
@@ -103,8 +104,10 @@ type GetRadioStationPreviewsResponse struct {
 }
 
 // GetRadioStationPreviewsHandler handles GET /radio/station-previews. Only a
-// malformed slug list fails the request (422); every station-level problem is
-// reported in that station's entry with a 200.
+// malformed slug list fails the request (422). Each station answers on its
+// own: an unknown slug, a failed read, or a read still running when the wait
+// bound passes marks that station (or that half of it) in a 200 and never
+// holds the other stations.
 func (h *RadioStationPreviewsHandler) GetRadioStationPreviewsHandler(ctx context.Context, req *GetRadioStationPreviewsRequest) (*GetRadioStationPreviewsResponse, error) {
 	slugs, err := parseStationPreviewSlugs(req.Slugs)
 	if err != nil {
@@ -156,78 +159,72 @@ func parseStationPreviewSlugs(raw string) ([]string, error) {
 	return slugs, nil
 }
 
-// previewStation resolves one slug, then reads its two halves side by side so
-// a slow provider behind now-playing does not hold the episode back.
+// previewStation resolves one slug, then starts its two halves together so a
+// slow provider behind now-playing does not hold the episode back. Both waits
+// share ctx's deadline, so awaiting them one after the other costs nothing.
 func (h *RadioStationPreviewsHandler) previewStation(ctx context.Context, slug string) RadioStationPreview {
-	stationID, err := awaitBounded(ctx, func() (uint, error) {
+	stationID, err := awaitRead(ctx, startRead(func() (uint, error) {
 		return h.reader.ResolveStationIDBySlug(slug)
-	})
+	}))
 	if err != nil {
 		status := classifyStationPreviewError(err)
 		logStationPreviewFailure(ctx, slug, "resolve", status, err)
 		return RadioStationPreview{Slug: slug, Status: status, LatestEpisodeStatus: status, NowPlayingStatus: status}
 	}
 
+	episodesRead := startRead(func() ([]*contracts.RadioStationEpisodeRow, error) {
+		rows, _, err := h.reader.GetStationEpisodes(stationID, 1, 0)
+		return rows, err
+	})
+	nowPlayingRead := startRead(func() (*contracts.RadioNowPlayingResponse, error) {
+		return h.reader.GetStationNowPlaying(stationID)
+	})
+
 	preview := RadioStationPreview{Slug: slug, Status: stationPreviewStatusOK}
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		episodes, err := awaitBounded(ctx, func() ([]*contracts.RadioStationEpisodeRow, error) {
-			rows, _, err := h.reader.GetStationEpisodes(stationID, 1, 0)
-			return rows, err
-		})
-		preview.LatestEpisodeStatus = classifyStationPreviewError(err)
-		if err != nil {
-			logStationPreviewFailure(ctx, slug, "latest_episode", preview.LatestEpisodeStatus, err)
-			return
-		}
-		if len(episodes) > 0 {
-			preview.LatestEpisode = episodes[0]
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		nowPlaying, err := awaitBounded(ctx, func() (*contracts.RadioNowPlayingResponse, error) {
-			return h.reader.GetStationNowPlaying(stationID)
-		})
-		preview.NowPlayingStatus = classifyStationPreviewError(err)
-		if err != nil {
-			logStationPreviewFailure(ctx, slug, "now_playing", preview.NowPlayingStatus, err)
-			return
-		}
-		preview.NowPlaying = nowPlaying
-	}()
-	wg.Wait()
+	episodes, err := awaitRead(ctx, episodesRead)
+	preview.LatestEpisodeStatus = classifyStationPreviewError(err)
+	if err != nil {
+		logStationPreviewFailure(ctx, slug, "latest_episode", preview.LatestEpisodeStatus, err)
+	} else if len(episodes) > 0 {
+		preview.LatestEpisode = episodes[0]
+	}
+
+	preview.NowPlaying, err = awaitRead(ctx, nowPlayingRead)
+	preview.NowPlayingStatus = classifyStationPreviewError(err)
+	if err != nil {
+		logStationPreviewFailure(ctx, slug, "now_playing", preview.NowPlayingStatus, err)
+	}
 	return preview
 }
 
-// awaitBounded runs read on its own goroutine and waits for it until ctx is
-// done, then returns errStationPreviewWaitOver. The service reads take no
-// context, so an abandoned read cannot be cancelled: it runs to completion on
-// its goroutine and its result is dropped. The channel is buffered so that
-// goroutine never blocks on a send nobody receives. A panic in read becomes an
-// error, because a panic on a goroutine the request did not start would crash
-// the process past the recover middleware.
-func awaitBounded[T any](ctx context.Context, read func() (T, error)) (T, error) {
-	type outcome struct {
-		value T
-		err   error
-	}
-	done := make(chan outcome, 1)
-	go func() {
-		var out outcome
-		defer func() {
-			if p := recover(); p != nil {
-				out = outcome{err: fmt.Errorf("station preview read panicked: %v", p)}
-			}
-			done <- out
-		}()
-		out.value, out.err = read()
-	}()
+// stationPreviewRead is one read's result, delivered once on its channel.
+type stationPreviewRead[T any] struct {
+	value T
+	err   error
+}
 
+// startRead runs read on its own goroutine and returns the channel its result
+// arrives on. The channel is buffered, so a read nobody waits for any more
+// still finishes without blocking. The service reads take no context and
+// cannot be cancelled; an abandoned read runs to completion and its result is
+// dropped. GoSafe contains a panic (and reports it with its stack); the
+// deferred send still delivers errStationPreviewReadPanicked, so the caller
+// answers "error" at once instead of waiting out the bound.
+func startRead[T any](read func() (T, error)) <-chan stationPreviewRead[T] {
+	done := make(chan stationPreviewRead[T], 1)
+	servicesshared.GoSafe(context.Background(), "radio_station_preview_read", func() {
+		out := stationPreviewRead[T]{err: errStationPreviewReadPanicked}
+		defer func() { done <- out }()
+		out.value, out.err = read()
+	})
+	return done
+}
+
+// awaitRead waits for a started read until ctx is done, then returns
+// errStationPreviewWaitOver.
+func awaitRead[T any](ctx context.Context, read <-chan stationPreviewRead[T]) (T, error) {
 	select {
-	case out := <-done:
+	case out := <-read:
 		return out.value, out.err
 	case <-ctx.Done():
 		var zero T
