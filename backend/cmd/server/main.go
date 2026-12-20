@@ -268,8 +268,8 @@ func main() {
 	// it to a live token.
 	//
 	// PSY-1362/1373/1814: rate-limit public-READ traffic (GET/HEAD) by auth state —
-	// anonymous per-IP (300/min, with sign-in reads on a 60/min per-IP bucket of
-	// their own), authenticated per-USER (300/min, so shared-IP
+	// anonymous per-IP (300/min, with sign-in reads on a per-IP bucket of their
+	// own, the same size), authenticated per-USER (300/min, so shared-IP
 	// logged-in users don't collide), validated phk_ API tokens exempt (ingest
 	// search must not share the anonymous bucket). Mounted here — after sc
 	// (needs sc.JWT + sc.APIToken), before SetupRoutes (chi middleware must be

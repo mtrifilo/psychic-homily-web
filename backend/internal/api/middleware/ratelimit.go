@@ -87,8 +87,9 @@ const (
 	// Real use sits far below it. A sign-in page load makes one to three of
 	// these reads; none refetches when the tab regains focus; the pending-link
 	// read retries at most twice on failure; and the legal versions are cached
-	// in the browser for five minutes. A script hammering one route is still
-	// held to five requests a second, on routes that answer constants or check
+	// in the browser for five minutes. A script hammering these routes is still
+	// bounded per address per minute (httprate admits the minute's budget as a
+	// burst, not smoothed per second), on routes that answer constants or check
 	// a signed cookie before any database read.
 	//
 	// None of the auth budgets fits: they meter writes (a password guess, an
@@ -391,7 +392,7 @@ func publicReadIPCeilingLimiter(sample func() bool) func(http.Handler) http.Hand
 // SECURITY: only APITokenService.ValidateToken (hashes, DB lookup,
 // revoked/expired/inactive checks), injected as validateAPIToken, exempts a
 // request from the anonymous bucket. A forged phk_ prefix grants neither a
-// higher cap nor a bypass on these public reads, which have no downstream
+// per-user bucket nor a bypass on these public reads, which have no downstream
 // authentication to catch it. The callback is invoked only when the
 // Authorization header carries the phk_ prefix, so a visitor GET never hits the
 // database here. Admin session JWTs still route to the per-user 300/min bucket,
