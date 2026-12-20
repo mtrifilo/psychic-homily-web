@@ -329,6 +329,43 @@ describe("ScryingGridWordmark motion='rig'", () => {
     expect(FAKE_CTX.stroke).toHaveBeenCalled()
   })
 
+  describe('with timed strikes off', () => {
+    const NO_TIMED_STRIKES = { timedStrikes: false, strikeIntervalMs: [1000, 1000] as const }
+
+    it('plays the chase and its strike, then only breathes: no strike in the next minute', () => {
+      render(<Rig rigTuning={NO_TIMED_STRIKES} />)
+      clock.advance(1300)
+      expect(FAKE_CTX.stroke).toHaveBeenCalled()
+      // The closing strike's bolt has died away well within two seconds.
+      clock.advance(2000)
+      FAKE_CTX.stroke.mockClear()
+      clock.advance(60_000)
+      expect(FAKE_CTX.stroke).not.toHaveBeenCalled()
+      // The breath keeps the loop running.
+      expect(clock.pending).toBe(1)
+    })
+
+    it('still strikes on a click', () => {
+      window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')
+      render(<Rig rigTuning={NO_TIMED_STRIKES} />)
+      clock.advance(5000)
+      expect(FAKE_CTX.stroke).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('img'), { clientX: 300, clientY: 50 })
+      clock.advance(100)
+      expect(FAKE_CTX.stroke).toHaveBeenCalled()
+    })
+
+    it('starts striking on its timer once timed strikes are turned on', () => {
+      window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')
+      const view = render(<Rig rigTuning={NO_TIMED_STRIKES} />)
+      clock.advance(5000)
+      expect(FAKE_CTX.stroke).not.toHaveBeenCalled()
+      view.rerender(<Rig rigTuning={{ ...NO_TIMED_STRIKES, timedStrikes: true }} />)
+      clock.advance(1100)
+      expect(FAKE_CTX.stroke).toHaveBeenCalled()
+    })
+  })
+
   describe('while paused', () => {
     it('plays no chase, breathes not and strikes nothing by itself', () => {
       render(<Rig paused />)

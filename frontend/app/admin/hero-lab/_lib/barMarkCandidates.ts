@@ -25,10 +25,6 @@ export const BAR_TOP_ABOVE_MARK = 13
  *  clips it. */
 export const RIG_CANVAS_BELOW_BAR_PX = 9
 
-/** The tuning has no "off" for timed strikes; an interval longer than any
- *  visit stands in for it (the field schedules nothing sooner). */
-const NO_TIMED_STRIKES: readonly [number, number] = [1e12, 1e12]
-
 /**
  * `arrival-only` is stopped (the rig's still frame, the loop ended) once it
  * has run this long since the later of its arrival and the last tap. From
@@ -90,7 +86,7 @@ export const BAR_MARK_CANDIDATES: readonly BarMarkCandidate[] = [
     id: 'arrival-only',
     name: 'Arrival only',
     motion: 'rig',
-    rigTuning: { breathAmplitude: 0, strikeIntervalMs: NO_TIMED_STRIKES, strikeOriginAbove: BAR_TOP_ABOVE_MARK },
+    rigTuning: { breathAmplitude: 0, timedStrikes: false, strikeOriginAbove: BAR_TOP_ABOVE_MARK },
     stopsAfterArrival: true,
     pauseControl: false,
     does:
@@ -126,7 +122,7 @@ export const BAR_MARK_CANDIDATES: readonly BarMarkCandidate[] = [
     id: 'breath',
     name: 'Arrival, then breath only',
     motion: 'rig',
-    rigTuning: { strikeIntervalMs: NO_TIMED_STRIKES, strikeOriginAbove: BAR_TOP_ABOVE_MARK },
+    rigTuning: { timedStrikes: false, strikeOriginAbove: BAR_TOP_ABOVE_MARK },
     stopsAfterArrival: false,
     pauseControl: true,
     does:

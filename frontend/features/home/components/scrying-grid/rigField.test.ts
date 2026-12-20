@@ -296,6 +296,30 @@ describe('rig field arrival and timer', () => {
     expect(field.bolts).toHaveLength(1)
   })
 
+  it('schedules no strike in a tuning without timed strikes, while the closing strike and a requested one still run', () => {
+    const tuning = resolveRigTuning({ timedStrikes: false, strikeIntervalMs: [1000, 1000] })
+    const field = createRigField({
+      points: [{ x: 10, y: 10 }],
+      width: 1084,
+      height: 100,
+      pxPerCss: 1,
+      tuning,
+      random: seededRandom(9),
+    })
+    expect(field.nextStrikeAt).toBe(Infinity)
+    startChase(field)
+    while (field.time < CHASE_MS + 40) stepRigField(field, 16, tuning, null)
+    expect(field.bolts).toHaveLength(1)
+    const closingStrikeAt = field.lastStrikeAt
+    while (field.time < 120_000) stepRigField(field, 16, tuning, null)
+    expect(field.lastStrikeAt).toBe(closingStrikeAt)
+    expect(field.nextStrikeAt).toBe(Infinity)
+
+    expect(requestRigStrike(field, tuning, 10)).not.toBeNull()
+    stepRigField(field, 16, tuning, null)
+    expect(field.bolts).toHaveLength(1)
+  })
+
   it('never strikes more than once a second, whatever the tuning asks', () => {
     const tuning = resolveRigTuning({ strikeIntervalMs: [0, 10] })
     const field = createRigField({

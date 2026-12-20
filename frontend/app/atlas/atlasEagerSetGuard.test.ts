@@ -116,6 +116,7 @@ const WORDMARK = 'features/home/components/scrying-grid/ScryingGridWordmark.tsx'
  *  too. */
 const WORDMARK_MOUNTS = [
   'components/layout/TopBar.tsx',
+  'features/home/components/HomeBarMark.tsx',
   'features/home/components/HomeHero.tsx',
   'features/home/components/HomeNameplate.tsx',
   'app/admin/hero-lab/smoke/page.tsx',

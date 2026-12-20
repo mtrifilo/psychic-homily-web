@@ -54,6 +54,14 @@ vi.mock('next-themes', () => ({
   useTheme: () => ({ theme: mockTheme, resolvedTheme: mockTheme, setTheme: mockSetTheme }),
 }))
 
+// The mark is a chunk of its own, covered by HomeBarMark.test.tsx; this suite
+// checks only where the bar puts it and the width rule it gives it.
+vi.mock('@/features/home/components/HomeBarMark', () => ({
+  HomeBarMark: ({ className }: { className?: string }) => (
+    <div role="img" aria-label="Psychic Homily" data-testid="home-bar-mark" className={className} />
+  ),
+}))
+
 vi.mock('@/features/notifications/components/NotificationBell', () => ({
   NotificationBell: () => <button data-testid="notification-bell">Bell</button>,
 }))
@@ -89,13 +97,15 @@ describe('TopBar', () => {
     // jsdom applies no stylesheet: the breakpoint classes are the contract.
     const eyeCell = (brand: HTMLElement) => brand.querySelector('img')!.parentElement!
 
-    it('puts the dot wordmark in the eye cell below sm on the signed-in Home tab, and keeps the bar as shipped from sm', () => {
+    it('puts the dot wordmark in the eye cell below sm on the signed-in Home tab, and keeps the bar as shipped from sm', async () => {
       mockAuthContext.mockReturnValue(signedIn())
       render(<TopBar />)
 
       const brand = screen.getByRole('link', { name: 'Psychic Homily, home' })
-      const wordmark = within(brand).getByRole('img', { name: 'Psychic Homily' })
-      expect(wordmark).toHaveClass('h-[30px]', 'w-[306px]', 'sm:hidden')
+      const wordmark = await within(brand).findByRole('img', { name: 'Psychic Homily' })
+      expect(wordmark).toHaveAttribute('data-testid', 'home-bar-mark')
+      // Below a 390px viewport the mark narrows rather than push search out.
+      expect(wordmark).toHaveClass('max-w-[calc(100vw-5.25rem)]', 'sm:hidden')
       expect(eyeCell(brand)).toHaveClass('hidden', 'sm:block')
       expect(within(brand).getByText('Psychic Homily')).toHaveClass('hidden', 'sm:inline')
       expect(within(brand).queryByRole('heading')).not.toBeInTheDocument()

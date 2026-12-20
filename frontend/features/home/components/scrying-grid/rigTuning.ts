@@ -10,7 +10,11 @@ export const RIG_TUNED_BOX_HEIGHT = 100
 export interface RigTuning {
   /** Peak swing of the resting breath around REST_BRIGHTNESS. 0 is still. */
   breathAmplitude: number
-  /** A strike fires after a uniformly random wait in [min, max] ms. */
+  /** Strikes fire by themselves, on the timer below. False: the only strikes
+   *  are the arrival chase's closing one and those a click or tap asks for. */
+  timedStrikes: boolean
+  /** With `timedStrikes`, a strike fires after a uniformly random wait in
+   *  [min, max] ms. */
   strikeIntervalMs: readonly [number, number]
   /** How far from an along strike's main path a cell is lit and knocked, in
    *  tuned px. A down strike reaches DOWN_REACH_RATIO times as far. */
@@ -45,6 +49,7 @@ export const DISPLAY_FRAME_RATE = Number.POSITIVE_INFINITY
  *  for a mount that measures the distance to the bar above it. */
 export const RIG_TUNING: RigTuning = {
   breathAmplitude: 0.085,
+  timedStrikes: true,
   strikeIntervalMs: [5000, 10000],
   couplingReach: 46,
   knockStrength: 1.1,
@@ -58,6 +63,7 @@ export const RIG_TUNING: RigTuning = {
 export function resolveRigTuning(overrides?: Partial<RigTuning>): RigTuning {
   return {
     breathAmplitude: overrides?.breathAmplitude ?? RIG_TUNING.breathAmplitude,
+    timedStrikes: overrides?.timedStrikes ?? RIG_TUNING.timedStrikes,
     strikeIntervalMs: overrides?.strikeIntervalMs ?? RIG_TUNING.strikeIntervalMs,
     couplingReach: overrides?.couplingReach ?? RIG_TUNING.couplingReach,
     knockStrength: overrides?.knockStrength ?? RIG_TUNING.knockStrength,

@@ -188,8 +188,13 @@ function clamp01(value: number): number {
   return value < 0 ? 0 : value > 1 ? 1 : value
 }
 
-/** Sets the next strike a fresh random interval from now. */
+/** Sets the next strike a fresh random interval from now, or never when the
+ *  tuning has no timed strikes. */
 export function scheduleNextStrike(field: RigField, tuning: RigTuning): void {
+  if (!tuning.timedStrikes) {
+    field.nextStrikeAt = Infinity
+    return
+  }
   const [a, b] = tuning.strikeIntervalMs
   const min = Math.max(MIN_STRIKE_INTERVAL_MS, Math.min(a, b))
   const max = Math.max(min, a, b)
