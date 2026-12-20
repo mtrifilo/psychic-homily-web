@@ -9,21 +9,18 @@ import { test as base, expect } from '@playwright/test'
  *
  * Filters out known acceptable errors.
  *
- * STATUS: this gate is DORMANT — today it can fail nothing.
+ * WHEN IT IS ARMED: Playwright builds a fixture only when something
+ * destructures it, and the listeners below attach to the default `page`
+ * fixture. The auth fixtures in ./auth.ts (`authenticatedPage`, `adminPage`)
+ * destructure `errors`, but they drive a page they open themselves via
+ * `browser.newContext()`, which is a different Page object. So the gate sees
+ * real traffic only in a test that builds this fixture AND navigates the
+ * default `page`. A test that drives only an auth fixture's page leaves the
+ * watcher on a blank page, where its end-of-test assertion passes trivially.
  *
- * Playwright builds a fixture only when something destructures it, and no
- * spec destructures `errors`. The auth fixtures in ./auth.ts
- * (`authenticatedPage`, `adminPage`) do destructure it, but they drive a page
- * they open themselves via `browser.newContext()`, whereas the listeners
- * below attach to the default `page` fixture — a different Page object that
- * those tests never navigate. The watcher therefore observes a blank page and
- * its end-of-test assertion passes trivially.
- *
- * Read this as a net that is rigged but not yet hung. Arming it means having
- * a spec destructure `errors` alongside the page it actually drives; moving
- * CI E2E onto a production build is the change that makes that worth doing.
- * Until then, the ignore list below is maintained ahead of need, so that
- * arming the gate is not also a debugging session.
+ * The ignore list below covers both the dev server that E2E runs against and
+ * a production build, so that arming the gate in more specs is not also a
+ * debugging session.
  */
 
 // Patterns to ignore (expected in normal operation).
@@ -36,13 +33,21 @@ const IGNORED_PATTERNS = [
   /\/api\/auth\/profile.*401/, // Auth check on unauthenticated pages
   /verify-email\/confirm/, // Expected errors when testing invalid verification tokens
   /magic-link\/verify/, // Expected errors when testing invalid magic link tokens
-  // Vercel Analytics and Speed Insights inject their client scripts only in
-  // production builds, and only Vercel's edge serves those paths — so they
-  // 404 on any other host (local `next start`, self-hosted). Each one emits
-  // both a "Refused to execute script" console error and a "Failed to load
-  // resource" one. `/_vercel/` is reserved by the platform and no application
-  // route lives under it, so this cannot mask a failure of our own code.
+  // Vercel Analytics and Speed Insights choose their client script by
+  // NODE_ENV. A production build loads it from `/_vercel/`, which only
+  // Vercel's edge serves, so it 404s on any other host (local `next start`,
+  // self-hosted). Each one emits both a "Refused to execute script" console
+  // error and a "Failed to load resource" one. `/_vercel/` is reserved by the
+  // platform and no application route lives under it, so this cannot mask a
+  // failure of our own code.
   /\/_vercel\//,
+  // Under `next dev`, which Playwright's webServer runs, the same two
+  // components load `script.debug.js` from va.vercel-scripts.com instead, and
+  // that third-party request can fail in CI (net::ERR_BLOCKED_BY_ORB) for
+  // reasons outside the app. The URL must start at a delimiter with that exact
+  // host and one of the two debug paths, so a URL that only names the host in
+  // its own path or query still reports.
+  /(?:^|[\s('"])https:\/\/va\.vercel-scripts\.com\/v1\/(?:speed-insights\/)?script\.debug\.js(?=$|[\s)'"?#])/,
 ]
 
 export function shouldIgnore(message: string): boolean {

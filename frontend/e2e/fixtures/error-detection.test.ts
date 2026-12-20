@@ -4,12 +4,12 @@ import { shouldIgnore } from './error-detection'
 /**
  * These strings are captured verbatim from a local production build
  * (`next build` && `next start`) loading `/`, `/shows` and `/artists`. A dev
- * server does not emit them: the analytics scripts are injected only in
- * production output, and only Vercel's edge serves `/_vercel/`, so every
+ * server does not emit them: only a production build loads the analytics
+ * scripts from `/_vercel/`, and only Vercel's edge serves that path, so every
  * other host 404s them.
  *
  * Each script produces a pair of console errors, and only one of the two
- * carries the URL in its text — the other one is a bare "Failed to load
+ * carries the URL in its text; the other one is a bare "Failed to load
  * resource" whose URL the fixture appends from `location()`. Both forms are
  * asserted here, because a pattern that matched only the chatty one would
  * still leave the gate red.
@@ -88,6 +88,77 @@ describe('error-detection ignore patterns', () => {
     expect(
       shouldIgnore(
         'Failed to load resource: the server responded with a status of 404 (Not Found) (http://localhost:3000/blog/vercel-migration)',
+      ),
+    ).toBe(false)
+  })
+})
+
+/**
+ * Under `next dev` (the server Playwright starts) the same components load
+ * debug builds from va.vercel-scripts.com. These are the requestfailed
+ * messages verbatim from a CI run where that third-party request was blocked.
+ */
+const VERCEL_DEV_DEBUG_SCRIPT_FAILURES = [
+  'GET https://va.vercel-scripts.com/v1/script.debug.js - net::ERR_BLOCKED_BY_ORB',
+  'GET https://va.vercel-scripts.com/v1/speed-insights/script.debug.js - net::ERR_BLOCKED_BY_ORB',
+]
+
+describe('error-detection ignore patterns for the dev server debug scripts', () => {
+  it.each(VERCEL_DEV_DEBUG_SCRIPT_FAILURES)('ignores %s', (message) => {
+    expect(shouldIgnore(message)).toBe(true)
+  })
+
+  it('still reports the same failure from another host', () => {
+    expect(
+      shouldIgnore(
+        'GET https://cdn.example.com/v1/script.debug.js - net::ERR_BLOCKED_BY_ORB',
+      ),
+    ).toBe(false)
+  })
+
+  it('still reports a URL that names the host only in its path', () => {
+    expect(
+      shouldIgnore(
+        'GET https://cdn.example.com/va.vercel-scripts.com/v1/script.debug.js - net::ERR_BLOCKED_BY_ORB',
+      ),
+    ).toBe(false)
+    expect(
+      shouldIgnore(
+        'GET https://cdn.example.com/https://va.vercel-scripts.com/v1/script.debug.js - net::ERR_BLOCKED_BY_ORB',
+      ),
+    ).toBe(false)
+  })
+
+  it('still reports a URL that names the host only in its query', () => {
+    expect(
+      shouldIgnore(
+        'GET https://cdn.example.com/load?src=https://va.vercel-scripts.com/v1/script.debug.js - net::ERR_BLOCKED_BY_ORB',
+      ),
+    ).toBe(false)
+    expect(
+      shouldIgnore(
+        'GET http://localhost:3000/api/proxy?u=va.vercel-scripts.com/v1/speed-insights/script.debug.js - net::ERR_FAILED',
+      ),
+    ).toBe(false)
+  })
+
+  it('still reports a lookalike host that only begins with the real one', () => {
+    expect(
+      shouldIgnore(
+        'GET https://va.vercel-scripts.com.example.net/v1/script.debug.js - net::ERR_BLOCKED_BY_ORB',
+      ),
+    ).toBe(false)
+    expect(
+      shouldIgnore(
+        'GET https://va.vercel-scripts.com@example.net/v1/script.debug.js - net::ERR_BLOCKED_BY_ORB',
+      ),
+    ).toBe(false)
+  })
+
+  it('still reports a different file on the same host', () => {
+    expect(
+      shouldIgnore(
+        'GET https://va.vercel-scripts.com/v1/script.debug.js.map.evil - net::ERR_FAILED',
       ),
     ).toBe(false)
   })
