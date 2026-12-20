@@ -975,15 +975,15 @@ func (s *RadioService) importShowEpisodesWithProgress(
 		}
 	}
 
-	if err := s.stampUnlistedBackfillCandidates(show.ID, sinceTime, untilTime, filtered, time.Now()); err != nil {
-		slog.Error("radio backfill: stamping unlisted candidates", "show_id", show.ID, "error", err)
-	}
-
 	if episodesFoundFn != nil {
 		episodesFoundFn(len(filtered))
 	}
 
 	result := &contracts.RadioImportResult{}
+
+	if err := s.stampUnlistedBackfillCandidates(show.ID, sinceTime, untilTime, episodes, time.Now()); err != nil {
+		recordImportError(result, categorizeRunError(err), fmt.Sprintf("stamp unlisted backfill candidates: %v", err), nil)
+	}
 
 	for _, ep := range filtered {
 		epResult, importErr := s.importEpisode(show.ID, ep, provider)
@@ -1145,7 +1145,8 @@ func (r backfillCandidateRow) postAirBackfillAirDate(now time.Time) (time.Time, 
 }
 
 // stampUnlistedBackfillCandidates writes the post-air cooldown memo on the show's
-// backfill candidates dated inside [since, until] that are not in listed, so a
+// backfill candidates dated inside [since, until] whose external_id is nowhere in
+// listed (the provider's whole listing, before the air-date filter), so a
 // candidate the provider does not list cools down like an attempted one instead of
 // being re-selected by every sweep. Only playlist_backfill_attempted_at moves: the
 // attempt counter, the playlist state and the give-up deadline are untouched.

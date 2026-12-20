@@ -951,15 +951,18 @@ func (s *RadioSyncSuite) TestBackfillRun_StampsCooldownOnUnlistedCandidates() {
 	exhausted := s.seedEpisodeFor(show.ID, "exhausted", dayStr, catalogm.RadioPlaylistStatePending,
 		catalogm.RadioBackfillMaxAttempts, &start, &end, now)
 	outside := s.seedEpisodeFor(show.ID, "outside", nextDayStr, catalogm.RadioPlaylistStatePending, 0, &nextStart, &nextEnd, now)
+	// Stored as D, listed by the provider as D+1: the air-date filter drops it from
+	// the import, but the provider did list it, so it is not stamped.
+	redated := s.seedEpisodeFor(show.ID, "redated", dayStr, catalogm.RadioPlaylistStatePending, 0, &start, &end, now)
 
 	fetched := &callRecorder{}
 	s.svc.playlistProviderFactory = func(string) (RadioPlaylistProvider, error) {
 		return &mockPlaylistProvider{
 			fetchNewEpisodesFn: func(string, time.Time, time.Time) ([]RadioEpisodeImport, error) {
-				return []RadioEpisodeImport{{
-					ExternalID: "listed", ShowExternalID: "ext-stamp", AirDate: dayStr,
-					StartsAt: &start, EndsAt: &end,
-				}}, nil
+				return []RadioEpisodeImport{
+					{ExternalID: "listed", ShowExternalID: "ext-stamp", AirDate: dayStr, StartsAt: &start, EndsAt: &end},
+					{ExternalID: "redated", ShowExternalID: "ext-stamp", AirDate: nextDayStr, StartsAt: &nextStart, EndsAt: &nextEnd},
+				}, nil
 			},
 			fetchPlaylistFn: func(ext string) ([]RadioPlayImport, error) {
 				fetched.add(ext)
@@ -999,7 +1002,11 @@ func (s *RadioSyncSuite) TestBackfillRun_StampsCooldownOnUnlistedCandidates() {
 	s.Nil(gotExhausted.PlaylistBackfillAttemptedAt, "an exhausted episode is not a candidate")
 	s.Equal(catalogm.RadioBackfillMaxAttempts, gotExhausted.PlaylistFetchAttempts)
 	s.Nil(s.reloadEpisode(outside.ID).PlaylistBackfillAttemptedAt, "an episode outside the run's window is untouched")
+	s.Nil(s.reloadEpisode(redated.ID).PlaylistBackfillAttemptedAt, "an episode the provider listed under another date is not stamped")
 
+	// The redated episode stays selectable on D; removing it leaves the next window
+	// showing only what the stamp did.
+	s.Require().NoError(s.db.Delete(&catalogm.RadioEpisode{}, redated.ID).Error)
 	candidates, err := s.svc.ListBackfillCandidates(7*24*time.Hour, time.Now())
 	s.Require().NoError(err)
 	s.Require().Len(candidates, 1, "the show stays a candidate only through the episode outside the run's window")
