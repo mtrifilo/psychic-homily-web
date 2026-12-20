@@ -11,19 +11,21 @@ type PreviewStatus = RadioStationPreview['status']
  *  the server keeps reading past its wait bound, so asking again can succeed. */
 const isTransient = (status: PreviewStatus) => status === 'timeout' || status === 'error'
 
-/** How long after a transient answer the one follow-up read waits. The
+/** How long after a transient answer the one follow-up request waits. The
  *  server's wait bound is 4 s and the read it abandoned keeps filling its
  *  cache, so a few seconds later the answer is usually there. */
 export const STATION_PREVIEWS_REREAD_MS = 5_000
 
 /**
- * Merges a new response over the cached one: a half that now answers
- * `timeout` or `error` keeps its last `ok` value, so a slow refetch never
- * blanks a card that was showing data. `not_found` and `ok` always win.
- * When a station's lookup was transient its halves copy that status, so the
- * station is restored to `ok` along with whichever halves were `ok` before.
+ * Merges a new response over the cached one: a latest episode that now
+ * answers `timeout` or `error` keeps its last `ok` value, so a slow refetch
+ * does not blank a show name the card was showing (an aired episode does not
+ * stop being the latest because a read was slow). A station whose lookup was
+ * transient is restored to `ok` for that half. Now-playing is never carried:
+ * the live mark claims only what the newest response says. `not_found` and
+ * `ok` always win.
  */
-export function keepLastGoodHalves(
+export function keepLastAiredEpisode(
   previous: RadioStationPreviewsResponse | undefined,
   next: RadioStationPreviewsResponse
 ): RadioStationPreviewsResponse {
@@ -33,26 +35,21 @@ export function keepLastGoodHalves(
     ...next,
     stations: next.stations.map(entry => {
       const prior = before.get(entry.slug)
-      if (prior?.status !== 'ok') return entry
-      if (entry.status !== 'ok' && !isTransient(entry.status)) return entry
-      const keepEpisode =
-        isTransient(entry.latest_episode_status) &&
-        prior.latest_episode_status === 'ok'
-      const keepNowPlaying =
-        isTransient(entry.now_playing_status) && prior.now_playing_status === 'ok'
+      if (prior?.status !== 'ok' || prior.latest_episode_status !== 'ok') return entry
+      if (!isTransient(entry.status) && entry.status !== 'ok') return entry
+      if (!isTransient(entry.latest_episode_status)) return entry
       return {
         ...entry,
         status: 'ok',
-        latest_episode: keepEpisode ? prior.latest_episode : entry.latest_episode,
-        latest_episode_status: keepEpisode ? 'ok' : entry.latest_episode_status,
-        now_playing: keepNowPlaying ? prior.now_playing : entry.now_playing,
-        now_playing_status: keepNowPlaying ? 'ok' : entry.now_playing_status,
+        latest_episode: prior.latest_episode,
+        latest_episode_status: 'ok',
       }
     }),
   }
 }
 
-function hasTransientAnswer(data: RadioStationPreviewsResponse | undefined) {
+/** True when any station or half answered `timeout` or `error`. */
+export function hasTransientAnswer(data: RadioStationPreviewsResponse | undefined) {
   return (data?.stations ?? []).some(
     entry =>
       isTransient(entry.status) ||
@@ -61,17 +58,34 @@ function hasTransientAnswer(data: RadioStationPreviewsResponse | undefined) {
   )
 }
 
+function wait(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(resolve, ms)
+    signal.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer)
+        reject(signal.reason)
+      },
+      { once: true }
+    )
+  })
+}
+
 /**
  * Several stations' latest aired episode and now-playing payload in one
  * request, for at most MAX_STATION_PREVIEW_SLUGS distinct slugs. A station
  * that cannot be read answers inside the 200 with its own status, so one slow
- * or unknown station never fails the others. Because a transient station
- * answer is a successful response, React Query's error retries never see it:
- * the first response is re-read once after STATION_PREVIEWS_REREAD_MS when
- * any station or half answered `timeout` or `error`, and later responses
- * keep the last good half (keepLastGoodHalves).
+ * or unknown station never fails the others.
  *
- * staleTime is 60 s, as in useStationNowPlaying: the live dot is the half
+ * Because a transient station answer is a successful response, React Query's
+ * error retries never see it. Each read therefore asks at most twice: when an
+ * answer has a `timeout` or `error`, it is shown at once and asked for again
+ * after STATION_PREVIEWS_REREAD_MS. A failed second request keeps the first
+ * answer and is not retried, so a struggling server gets one extra request,
+ * never a loop.
+ *
+ * staleTime is 60 s, as in useStationNowPlaying: the live mark is the half
  * that goes stale first. The cost is that the episode half, which
  * useStationEpisodes keeps for 5 min, is re-read as often.
  *
@@ -91,24 +105,30 @@ export function useStationPreviews(
   }
   const queryClient = useQueryClient()
   const queryKey = radioQueryKeys.stationPreviews(slugs)
-  const slugList = slugs.map(encodeURIComponent).join(',')
+  const url = `${radioEndpoints.STATION_PREVIEWS}?slugs=${slugs
+    .map(encodeURIComponent)
+    .join(',')}`
   return useQuery({
     queryKey,
-    queryFn: async () => {
-      const next = await apiRequest<RadioStationPreviewsResponse>(
-        `${radioEndpoints.STATION_PREVIEWS}?slugs=${slugList}`,
-        { method: 'GET' }
-      )
-      return keepLastGoodHalves(
+    queryFn: async ({ signal }) => {
+      const read = () =>
+        apiRequest<RadioStationPreviewsResponse>(url, { method: 'GET', signal })
+      const first = keepLastAiredEpisode(
         queryClient.getQueryData<RadioStationPreviewsResponse>(queryKey),
-        next
+        await read()
       )
+      if (!hasTransientAnswer(first)) return first
+
+      queryClient.setQueryData(queryKey, first)
+      await wait(STATION_PREVIEWS_REREAD_MS, signal)
+      try {
+        return keepLastAiredEpisode(first, await read())
+      } catch (error) {
+        if (signal.aborted) throw error
+        return first
+      }
     },
     enabled: enabled && slugs.length > 0,
     staleTime: 60 * 1000,
-    refetchInterval: query =>
-      query.state.dataUpdateCount === 1 && hasTransientAnswer(query.state.data)
-        ? STATION_PREVIEWS_REREAD_MS
-        : false,
   })
 }

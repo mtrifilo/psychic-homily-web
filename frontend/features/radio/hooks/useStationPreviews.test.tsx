@@ -2,7 +2,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { createWrapper } from '@/test/utils'
 import { radioQueryKeys } from '../api'
-import type { RadioNowPlaying, RadioStationPreview } from '../types'
+import type {
+  RadioNowPlaying,
+  RadioStationEpisodeRow,
+  RadioStationPreview,
+} from '../types'
 
 const mockApiRequest = vi.fn()
 vi.mock('@/lib/api', () => ({
@@ -10,7 +14,7 @@ vi.mock('@/lib/api', () => ({
 }))
 
 import {
-  keepLastGoodHalves,
+  keepLastAiredEpisode,
   STATION_PREVIEWS_REREAD_MS,
   useStationPreviews,
 } from './useStationPreviews'
@@ -55,8 +59,8 @@ describe('useStationPreviews', () => {
         status: 'ok',
         latest_episode: null,
         latest_episode_status: 'ok',
-        now_playing: null,
-        now_playing_status: 'timeout',
+        now_playing: onAir,
+        now_playing_status: 'ok',
       })),
     }
     mockApiRequest.mockResolvedValueOnce(mockResponse)
@@ -69,7 +73,7 @@ describe('useStationPreviews', () => {
     expect(mockApiRequest).toHaveBeenCalledTimes(1)
     expect(mockApiRequest).toHaveBeenCalledWith(
       `${BASE}/radio/station-previews?slugs=kexp,wfmu,nts-radio`,
-      { method: 'GET' }
+      expect.objectContaining({ method: 'GET' })
     )
     expect(result.current.data).toEqual(mockResponse)
   })
@@ -122,29 +126,7 @@ describe('useStationPreviews', () => {
     consoleError.mockRestore()
   })
 
-  it('keeps the last good half when a refetch answers timeout', async () => {
-    mockApiRequest.mockResolvedValueOnce({ stations: [entry()] })
-    const { result } = renderHook(() => useStationPreviews(['kexp']), {
-      wrapper: createWrapper(),
-    })
-    await waitFor(() => expect(result.current.isSuccess).toBe(true))
-
-    mockApiRequest.mockResolvedValueOnce({ stations: [timedOutNowPlaying] })
-    // The refetch resolves with the cached result; the hook's own re-render
-    // can land a tick later.
-    let refetched: Awaited<ReturnType<typeof result.current.refetch>> | undefined
-    await act(async () => {
-      refetched = await result.current.refetch()
-    })
-
-    expect(mockApiRequest).toHaveBeenCalledTimes(2)
-    expect(refetched?.data?.stations?.[0]).toMatchObject({
-      now_playing: onAir,
-      now_playing_status: 'ok',
-    })
-  })
-
-  describe('re-reading after a transient answer', () => {
+  describe('asking again after a transient answer', () => {
     beforeEach(() => {
       vi.useFakeTimers({ shouldAdvanceTime: true })
     })
@@ -152,27 +134,94 @@ describe('useStationPreviews', () => {
       vi.useRealTimers()
     })
 
-    it('re-reads once when the first answer has a timed-out half, then stops', async () => {
-      mockApiRequest.mockResolvedValue({ stations: [timedOutNowPlaying] })
-      const { result } = renderHook(() => useStationPreviews(['kexp']), {
-        wrapper: createWrapper(),
+    /** Renders the hook for KEXP. Every field the assertions use is read
+     *  during render: React Query re-renders only for fields a render read. */
+    function renderKexp() {
+      return renderHook(
+        () => {
+          const query = useStationPreviews(['kexp'])
+          return {
+            query,
+            kexp: query.data?.stations?.[0],
+            fetchStatus: query.fetchStatus,
+            isError: query.isError,
+          }
+        },
+        { wrapper: createWrapper() }
+      )
+    }
+
+    const advance = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms)
       })
-      await waitFor(() => expect(result.current.isSuccess).toBe(true))
+
+    it('shows the first answer at once, asks once more, then stops', async () => {
+      mockApiRequest
+        .mockResolvedValueOnce({ stations: [timedOutNowPlaying] })
+        .mockResolvedValueOnce({ stations: [entry()] })
+      const { result } = renderKexp()
+
+      await waitFor(() => expect(result.current.kexp?.now_playing_status).toBe('timeout'))
+      expect(result.current.fetchStatus).toBe('fetching')
       expect(mockApiRequest).toHaveBeenCalledTimes(1)
 
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(STATION_PREVIEWS_REREAD_MS)
-      })
+      await advance(STATION_PREVIEWS_REREAD_MS)
+      await waitFor(() => expect(result.current.kexp?.now_playing).toEqual(onAir))
       expect(mockApiRequest).toHaveBeenCalledTimes(2)
+      expect(result.current.fetchStatus).toBe('idle')
 
-      // Still timing out: no further re-read until something refetches.
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(STATION_PREVIEWS_REREAD_MS * 3)
-      })
+      await advance(STATION_PREVIEWS_REREAD_MS * 3)
       expect(mockApiRequest).toHaveBeenCalledTimes(2)
     })
 
-    it('does not re-read when every answer is ok or not_found', async () => {
+    it('asks only once more when the second answer is still transient', async () => {
+      mockApiRequest.mockResolvedValue({ stations: [timedOutNowPlaying] })
+      const { result } = renderKexp()
+      await waitFor(() => expect(result.current.kexp).toBeDefined())
+
+      await advance(STATION_PREVIEWS_REREAD_MS)
+      await waitFor(() => expect(result.current.fetchStatus).toBe('idle'))
+      await advance(STATION_PREVIEWS_REREAD_MS * 3)
+      expect(mockApiRequest).toHaveBeenCalledTimes(2)
+    })
+
+    it('keeps the first answer, and asks no more, when the second request fails', async () => {
+      const unavailable = Object.assign(new Error('Service Unavailable'), { status: 503 })
+      mockApiRequest
+        .mockResolvedValueOnce({ stations: [timedOutNowPlaying] })
+        .mockRejectedValue(unavailable)
+      const { result } = renderKexp()
+      await waitFor(() => expect(result.current.kexp).toBeDefined())
+
+      await advance(STATION_PREVIEWS_REREAD_MS)
+      await waitFor(() => expect(result.current.fetchStatus).toBe('idle'))
+      expect(result.current.isError).toBe(false)
+      expect(result.current.kexp).toEqual(timedOutNowPlaying)
+
+      await advance(STATION_PREVIEWS_REREAD_MS * 3)
+      expect(mockApiRequest).toHaveBeenCalledTimes(2)
+    })
+
+    it('asks again on a refetch that answers transient, not only on the first read', async () => {
+      mockApiRequest
+        .mockResolvedValueOnce({ stations: [entry()] })
+        .mockResolvedValueOnce({ stations: [timedOutNowPlaying] })
+        .mockResolvedValueOnce({ stations: [entry()] })
+      const { result } = renderKexp()
+      await waitFor(() => expect(result.current.kexp?.now_playing).toEqual(onAir))
+
+      act(() => {
+        void result.current.query.refetch()
+      })
+      // A timed-out now-playing is not carried: no live mark from an old answer.
+      await waitFor(() => expect(result.current.kexp?.now_playing).toBeNull())
+      await advance(STATION_PREVIEWS_REREAD_MS)
+      await waitFor(() => expect(result.current.kexp?.now_playing).toEqual(onAir))
+      expect(mockApiRequest).toHaveBeenCalledTimes(3)
+    })
+
+    it('does not ask again when every answer is ok or not_found', async () => {
       mockApiRequest.mockResolvedValue({
         stations: [
           entry(),
@@ -190,24 +239,22 @@ describe('useStationPreviews', () => {
       })
       await waitFor(() => expect(result.current.isSuccess).toBe(true))
 
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(STATION_PREVIEWS_REREAD_MS * 2)
-      })
+      await advance(STATION_PREVIEWS_REREAD_MS * 2)
       expect(mockApiRequest).toHaveBeenCalledTimes(1)
     })
   })
 })
 
-describe('keepLastGoodHalves', () => {
+describe('keepLastAiredEpisode', () => {
+  const oldEpisode = { show_name: 'Old' } as RadioStationEpisodeRow
+
   it('returns the new response when nothing is cached', () => {
     const next = { stations: [timedOutNowPlaying] }
-    expect(keepLastGoodHalves(undefined, next)).toBe(next)
+    expect(keepLastAiredEpisode(undefined, next)).toBe(next)
   })
 
-  it('keeps an ok half over a timeout or error, and takes every other answer', () => {
-    const previous = {
-      stations: [entry({ latest_episode: { show_name: 'Old' } as never })],
-    }
+  it('keeps an ok episode over a timeout or error, but never carries now-playing', () => {
+    const previous = { stations: [entry({ latest_episode: oldEpisode })] }
     const next = {
       stations: [
         entry({
@@ -218,24 +265,35 @@ describe('keepLastGoodHalves', () => {
         }),
       ],
     }
-    expect(keepLastGoodHalves(previous, next).stations?.[0]).toEqual(previous.stations[0])
-
-    const newer = { stations: [entry({ now_playing: { on_air: false } as RadioNowPlaying })] }
-    expect(keepLastGoodHalves(previous, newer).stations?.[0].now_playing).toEqual({
-      on_air: false,
-    })
+    expect(keepLastAiredEpisode(previous, next).stations?.[0]).toEqual(
+      entry({
+        latest_episode: oldEpisode,
+        now_playing: null,
+        now_playing_status: 'timeout',
+      })
+    )
   })
 
-  it('restores a station whose lookup timed out, but trusts not_found', () => {
-    const previous = { stations: [entry()] }
+  it('takes a new ok answer, including a null episode', () => {
+    const previous = { stations: [entry({ latest_episode: oldEpisode })] }
+    const next = { stations: [entry({ latest_episode: null })] }
+    expect(keepLastAiredEpisode(previous, next).stations?.[0].latest_episode).toBeNull()
+  })
+
+  it('restores the episode of a station whose lookup timed out, but trusts not_found', () => {
+    const previous = { stations: [entry({ latest_episode: oldEpisode })] }
     const timedOut = entry({
       status: 'timeout',
       latest_episode_status: 'timeout',
       now_playing: null,
       now_playing_status: 'timeout',
     })
-    expect(keepLastGoodHalves(previous, { stations: [timedOut] }).stations?.[0]).toEqual(
-      previous.stations[0]
+    expect(keepLastAiredEpisode(previous, { stations: [timedOut] }).stations?.[0]).toEqual(
+      entry({
+        latest_episode: oldEpisode,
+        now_playing: null,
+        now_playing_status: 'timeout',
+      })
     )
 
     const gone = entry({
@@ -244,14 +302,21 @@ describe('keepLastGoodHalves', () => {
       now_playing: null,
       now_playing_status: 'not_found',
     })
-    expect(keepLastGoodHalves(previous, { stations: [gone] }).stations?.[0]).toEqual(gone)
+    expect(keepLastAiredEpisode(previous, { stations: [gone] }).stations?.[0]).toEqual(gone)
   })
 
-  it('keeps nothing from a station that was not ok before', () => {
+  it('keeps nothing from a station whose episode was not ok before', () => {
     const previous = {
-      stations: [entry({ status: 'error', latest_episode_status: 'error', now_playing: null, now_playing_status: 'error' })],
+      stations: [
+        entry({
+          status: 'error',
+          latest_episode_status: 'error',
+          now_playing: null,
+          now_playing_status: 'error',
+        }),
+      ],
     }
-    const next = { stations: [timedOutNowPlaying] }
-    expect(keepLastGoodHalves(previous, next).stations?.[0]).toEqual(timedOutNowPlaying)
+    const next = { stations: [entry({ latest_episode_status: 'timeout' })] }
+    expect(keepLastAiredEpisode(previous, next).stations?.[0]).toEqual(next.stations[0])
   })
 })
