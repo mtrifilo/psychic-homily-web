@@ -130,7 +130,8 @@ var personalFeedRouteTemplates = []string{
 // the router does not serve, and TestEveryAuthRouteHasARateLimitDisposition
 // with TestPublicAuthReadsAreSignInReads makes a new signed-out GET under
 // /auth/ choose a budget. Nothing sweeps for a sign-in read outside /auth/
-// (as /legal/versions is), so one added there must be added here by hand.
+// (as /legal/versions is), so TestSignInReadRoutesAreExactlyTheSignInPagesReads
+// pins the whole list by literal path, and a new one is added in both places.
 var signInReadRoutes = []string{
 	systemh.LegalVersionsRoute,
 	authh.OAuthPendingSignupRoute,
@@ -241,7 +242,7 @@ func PublicReadRateLimiter(jwtService *auth.JWTService, validateAPIToken, valida
 	} else {
 		slog.Default().Info(ServerReadExemptionStartupEvent, "enabled", serverRead.Enabled())
 	}
-	anonymous := meterRoutesApart(
+	anonymous := limitByRoute(
 		middleware.RateLimitSignInReads(),                  // anonymous sign-in read → its own per-IP bucket
 		middleware.RateLimitPublicReadAnonymousEndpoints(), // any other anonymous read → per-IP browsing bucket
 		signInReadRoutes...,
@@ -361,15 +362,15 @@ func routingPathIn(paths ...string) func(*http.Request) bool {
 	return func(r *http.Request) bool { return set[routingPath(r)] }
 }
 
-// meterRoutesApart sends a request routingPathIn paths to apart, and every
-// other request to rest. Each limiter keeps its own counter, so the two never
-// spend each other.
-func meterRoutesApart(apart, rest func(http.Handler) http.Handler, paths ...string) func(http.Handler) http.Handler {
+// limitByRoute meters a request routingPathIn paths on listed, and every other
+// request on others. Each limiter keeps its own counter, so the two never spend
+// each other, and each request reaches exactly one of them.
+func limitByRoute(listed, others func(http.Handler) http.Handler, paths ...string) func(http.Handler) http.Handler {
 	in := routingPathIn(paths...)
-	apartOnly := limitWhen(apart, in)
-	restOnly := limitWhen(rest, func(r *http.Request) bool { return !in(r) })
+	listedOnly := limitWhen(listed, in)
+	othersOnly := limitWhen(others, func(r *http.Request) bool { return !in(r) })
 	return func(next http.Handler) http.Handler {
-		return apartOnly(restOnly(next))
+		return listedOnly(othersOnly(next))
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"psychic-homily-backend/internal/api/middleware"
@@ -12,6 +13,21 @@ import (
 	"psychic-homily-backend/internal/services/auth"
 	usersvc "psychic-homily-backend/internal/services/user"
 )
+
+// The other tests here loop over signInReadRoutes, so they prove only that its
+// members behave. This pins WHICH routes are members, written as the literal
+// paths the frontend's sign-in pages fetch, so dropping one (/legal/versions is
+// outside /auth/, where no sweep can see it) fails here.
+func TestSignInReadRoutesAreExactlyTheSignInPagesReads(t *testing.T) {
+	want := []string{"/legal/versions", "/auth/oauth/pending-signup", "/auth/oauth/pending-link"}
+	got := slices.Clone(signInReadRoutes)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("signInReadRoutes = %v, want %v: a route the signed-out sign-in pages read belongs here, "+
+			"and nothing a browsing page reads for its content does", got, want)
+	}
+}
 
 // signInReadTestBrowsingPath is an ordinary anonymous browsing read, the kind a
 // home or entity page makes, used to spend the browsing bucket.
@@ -140,7 +156,10 @@ func TestSignInReadsKeepAuthStateRouting(t *testing.T) {
 		for i, caller := range callers {
 			handler := newHandler()
 			ip := fmt.Sprintf("203.0.113.%d:1", 30+i)
-			for j := 0; j <= middleware.SignInReadRequestsPerMinute; j++ {
+			// A full sign-in bucket's worth: had these spent it, the anonymous
+			// read below would be refused. Not one more, so the session caller
+			// stays within its own per-user cap.
+			for j := 0; j < middleware.SignInReadRequestsPerMinute; j++ {
 				path := signInReadRoutes[j%len(signInReadRoutes)]
 				if code := getFromWith(handler, path, ip, caller.set); code != http.StatusOK {
 					t.Fatalf("%s sign-in read %d (%s): status = %d, want 200", caller.name, j, path, code)

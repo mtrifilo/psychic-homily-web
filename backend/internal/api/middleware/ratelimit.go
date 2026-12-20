@@ -78,14 +78,24 @@ const (
 
 	// SignInReadRequestsPerMinute is the per-IP rate limit for the reads a
 	// signed-out browser makes while signing in or signing up
-	// (RateLimitSignInReads). The size rests on frontend behaviour, so it is
-	// worth rechecking when the sign-in pages change: a sign-in page load makes
-	// one to three of these reads, plus a refetch each time the tab regains
-	// focus, so one device stays under about ten a minute even while switching
-	// to a mailbox and back. Sixty admits several devices behind one address
-	// signing in during the same minute, while holding a script that hammers
-	// one of these routes to one request a second.
-	SignInReadRequestsPerMinute = 60
+	// (RateLimitSignInReads). It is a separate counter of the same size as the
+	// anonymous browsing bucket, never smaller: these reads once shared that
+	// bucket, and a smaller one of their own would let a busy shared address, or
+	// anyone on it sending these reads on purpose, refuse a sign-in more easily
+	// than they could refuse browsing.
+	//
+	// Real use sits far below it. A sign-in page load makes one to three of
+	// these reads; none refetches when the tab regains focus; the pending-link
+	// read retries at most twice on failure; and the legal versions are cached
+	// in the browser for five minutes. A script hammering one route is still
+	// held to five requests a second, on routes that answer constants or check
+	// a signed cookie before any database read.
+	//
+	// None of the auth budgets fits: they meter writes (a password guess, an
+	// email send) at a few a minute, so sharing one would let page loads spend
+	// password attempts, and the OAuth redirect budget refuses by redirect, not
+	// with the JSON these fetches read.
+	SignInReadRequestsPerMinute = APIRequestsPerMinute
 
 	// ShowCreateRequestsPerHour is the rate limit for show creation
 	// Prevents flooding the admin approval queue
@@ -364,7 +374,7 @@ func publicReadIPCeilingLimiter(sample func() bool) func(http.Handler) http.Hand
 
 // RateLimitPublicReadsByAuthState routes each request to the right limiter:
 // authenticated (a cryptographically-verified session JWT) → a per-USER bucket
-// (userLimiter, higher cap) additionally guarded by a coarse per-IP ceiling
+// (userLimiter, keyed per user) additionally guarded by a coarse per-IP ceiling
 // (ipCeilingLimiter, PSY-1378); a validated phk_ API token (PSY-1814) → no
 // public-read limiter at all; anonymous → a per-IP bucket (anonLimiter).
 // anonLimiter may itself pick between per-IP buckets by route; every other

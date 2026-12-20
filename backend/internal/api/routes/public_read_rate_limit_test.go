@@ -484,14 +484,27 @@ func TestPublicReadRateLimiter_CapsUnchanged(t *testing.T) {
 	if middleware.APIRequestsPerMinute != 300 {
 		t.Errorf("APIRequestsPerMinute = %d, want 300", middleware.APIRequestsPerMinute)
 	}
-	if middleware.SignInReadRequestsPerMinute != 60 {
-		t.Errorf("SignInReadRequestsPerMinute = %d, want 60", middleware.SignInReadRequestsPerMinute)
+	if middleware.SignInReadRequestsPerMinute != 300 {
+		t.Errorf("SignInReadRequestsPerMinute = %d, want 300", middleware.SignInReadRequestsPerMinute)
 	}
 	if middleware.PublicReadUserRequestsPerMinute != 300 {
 		t.Errorf("PublicReadUserRequestsPerMinute = %d, want 300", middleware.PublicReadUserRequestsPerMinute)
 	}
 	if middleware.PublicReadAuthenticatedIPCeilingPerMinute != 1000 {
 		t.Errorf("PublicReadAuthenticatedIPCeilingPerMinute = %d, want 1000", middleware.PublicReadAuthenticatedIPCeilingPerMinute)
+	}
+}
+
+// The literals above can be retuned; these relations are the rules the sizes
+// exist to keep, so they hold whatever the numbers become.
+func TestPublicReadRateLimiter_CapRelations(t *testing.T) {
+	if middleware.APIRequestsPerMinute > middleware.PublicReadUserRequestsPerMinute {
+		t.Errorf("APIRequestsPerMinute (%d) > PublicReadUserRequestsPerMinute (%d): signing in would lower "+
+			"a person's read budget", middleware.APIRequestsPerMinute, middleware.PublicReadUserRequestsPerMinute)
+	}
+	if middleware.SignInReadRequestsPerMinute < middleware.APIRequestsPerMinute {
+		t.Errorf("SignInReadRequestsPerMinute (%d) < APIRequestsPerMinute (%d): a sign-in would be easier to "+
+			"refuse from a shared address than browsing is", middleware.SignInReadRequestsPerMinute, middleware.APIRequestsPerMinute)
 	}
 }
 
