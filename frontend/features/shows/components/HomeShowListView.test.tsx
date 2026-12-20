@@ -193,7 +193,12 @@ describe('HomeShowListView', () => {
     expect(screen.getByText('Not saved')).toBeInTheDocument()
     // The batch is keyed on every FETCHED row, so the exclusion is exact for
     // the page without a second read.
-    expect(mockUseShowSaveCountBatch).toHaveBeenCalledWith([1, 2], true, '42')
+    expect(mockUseShowSaveCountBatch).toHaveBeenCalledWith(
+      [1, 2],
+      true,
+      '42',
+      true
+    )
   })
 
   it('over-fetches by a constant headroom so the query key cannot churn', () => {
@@ -474,5 +479,98 @@ describe('HomeShowListView refresh states', () => {
     render(<HomeShowListView selection={selection} />)
 
     expect(rowsWrapper()).toHaveClass('opacity-60')
+  })
+})
+
+describe('HomeShowListView waiting for the city', () => {
+  const unsettled = { ...baseSelection, isSettled: false, isResolving: true }
+  const listOptions = () => mockUseUpcomingShows.mock.lastCall?.[0]
+  const batchEnabled = () => mockUseShowSaveCountBatch.mock.lastCall?.[3]
+  const listResult = ({
+    dataUpdatedAt,
+    isFetching = false,
+    isPlaceholderData = false,
+    failureCount = 0,
+  }: {
+    dataUpdatedAt: number
+    isFetching?: boolean
+    isPlaceholderData?: boolean
+    failureCount?: number
+  }) =>
+    mockUseUpcomingShows.mockReturnValue({
+      data: { shows },
+      dataUpdatedAt,
+      isLoading: false,
+      isFetching,
+      isPlaceholderData,
+      failureCount,
+      error: null,
+    })
+
+  it('asks the list hook to hold a seed only until the city settles', () => {
+    listResult({ dataUpdatedAt: 0 })
+    const { rerender } = render(<HomeShowListView selection={unsettled} />)
+    expect(listOptions()).toMatchObject({ holdUnrefreshedSeed: true })
+
+    rerender(<HomeShowListView selection={baseSelection} />)
+    expect(listOptions()).toMatchObject({ holdUnrefreshedSeed: false })
+  })
+
+  // The signed-in nearby list has no seed: its hearts must not wait on geo or
+  // on a key change.
+  it('a list that did not open on a seed never holds its batch', () => {
+    listResult({ dataUpdatedAt: 1_000 })
+    const { rerender } = render(
+      <HomeShowListView selection={unsettled} layout="rows" />
+    )
+    expect(batchEnabled()).toBe(true)
+
+    listResult({ dataUpdatedAt: 1_000, isFetching: true, isPlaceholderData: true })
+    rerender(<HomeShowListView selection={baseSelection} layout="rows" />)
+    expect(batchEnabled()).toBe(true)
+  })
+
+  it('a list that opened on a seed paints it and holds its batch until the city settles', () => {
+    listResult({ dataUpdatedAt: 0 })
+    render(<HomeShowListView selection={unsettled} />)
+
+    expect(batchEnabled()).toBe(false)
+    expect(screen.getAllByTestId('show-card')).toHaveLength(2)
+  })
+
+  it('settled on the seeded key, a seeded list batches the seed rows while they revalidate', () => {
+    listResult({ dataUpdatedAt: 0, isFetching: true })
+    render(<HomeShowListView selection={baseSelection} />)
+
+    expect(batchEnabled()).toBe(true)
+  })
+
+  it('when the city moved the key, a seeded list waits for the first answer, and neither a failure nor a later refresh holds it', () => {
+    listResult({ dataUpdatedAt: 0 })
+    const { rerender } = render(<HomeShowListView selection={unsettled} />)
+    expect(batchEnabled()).toBe(false)
+
+    // The held-over seed rows are about to be replaced.
+    listResult({ dataUpdatedAt: 0, isFetching: true, isPlaceholderData: true })
+    rerender(<HomeShowListView selection={baseSelection} />)
+    expect(batchEnabled()).toBe(false)
+
+    // A failed first attempt: the retries must not keep the hearts empty.
+    listResult({
+      dataUpdatedAt: 0,
+      isFetching: true,
+      isPlaceholderData: true,
+      failureCount: 1,
+    })
+    rerender(<HomeShowListView selection={baseSelection} />)
+    expect(batchEnabled()).toBe(true)
+
+    listResult({ dataUpdatedAt: 5_000 })
+    rerender(<HomeShowListView selection={baseSelection} />)
+    expect(batchEnabled()).toBe(true)
+
+    listResult({ dataUpdatedAt: 5_000, isFetching: true })
+    rerender(<HomeShowListView selection={baseSelection} />)
+    expect(batchEnabled()).toBe(true)
   })
 })
