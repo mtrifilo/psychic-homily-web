@@ -165,7 +165,7 @@ type SetRecipeRequest struct {
 		EntityType  string           `json:"entity_type" enum:"venue,label" doc:"Entity kind"`
 		EntityID    uint             `json:"entity_id" doc:"ID of the venue or label"`
 		FetchKind   string           `json:"fetch_kind" pattern:"^[a-z0-9_-]+$" maxLength:"64" doc:"How the source is fetched: 1 to 64 characters of a-z, 0-9, _ and -"`
-		FetchConfig *json.RawMessage `json:"fetch_config,omitempty" required:"false" doc:"JSON object (at most 16 KiB) with the settings for fetch_kind. May hold a value the venue's public page gives every browser; never a private credential. Omitted or null stores none."`
+		FetchConfig *json.RawMessage `json:"fetch_config,omitempty" required:"false" doc:"JSON object (at most 16 KiB) with the settings for fetch_kind. Numbers must be written without an exponent. May hold a value the venue's public page gives every browser; never a private credential. Omitted or null stores none."`
 	}
 }
 
