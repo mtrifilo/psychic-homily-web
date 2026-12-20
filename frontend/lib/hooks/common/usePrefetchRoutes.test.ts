@@ -6,7 +6,9 @@ import { usePrefetchRoutes } from './usePrefetchRoutes'
 // `/shows` reads rather than a sibling that merely hashes the same today.
 import {
   SHOW_CITIES_FIRST_SCREEN_KEY,
+  SHOW_CITIES_FIRST_SCREEN_URL,
   SHOWS_CALENDAR_FIRST_SCREEN_KEY,
+  SHOWS_CALENDAR_FIRST_SCREEN_URL,
 } from '@/features/shows/api'
 
 // Mock TanStack Query
@@ -18,21 +20,9 @@ vi.mock('@tanstack/react-query', () => ({
 }))
 
 // Mock API
+const mockApiRequest = vi.fn()
 vi.mock('../../api', () => ({
-  apiRequest: vi.fn(),
-  API_ENDPOINTS: {
-    SHOWS: { UPCOMING: '/api/shows/upcoming', CITIES: '/api/shows/cities' },
-    VENUES: { LIST: '/api/venues', CITIES: '/api/venues/cities' },
-  },
-}))
-
-vi.mock('../../queryClient', () => ({
-  queryKeys: {
-    venues: {
-      list: (params: unknown) => ['venues', 'list', params],
-      cities: ['venues', 'cities'],
-    },
-  },
+  apiRequest: (...args: unknown[]) => mockApiRequest(...args),
 }))
 
 describe('usePrefetchRoutes', () => {
@@ -114,6 +104,31 @@ describe('usePrefetchRoutes', () => {
     const keys = mockPrefetchQuery.mock.calls.map(c => c[0].queryKey)
     expect(keys).toContainEqual(SHOWS_CALENDAR_FIRST_SCREEN_KEY)
     expect(keys).toContainEqual(SHOW_CITIES_FIRST_SCREEN_KEY)
+
+    unmount()
+  })
+
+  // Every home load pays for each read here, so the set is pinned exactly:
+  // the /shows first screen and nothing else (no /venues reads).
+  it('pre-loads only the /shows first screen', () => {
+    window.requestIdleCallback = vi.fn((cb: IdleRequestCallback) => {
+      cb({ didTimeout: false, timeRemaining: () => 50 })
+      return 1
+    })
+    window.cancelIdleCallback = vi.fn()
+
+    const { unmount } = renderHook(() => usePrefetchRoutes())
+
+    const calls = mockPrefetchQuery.mock.calls.map(c => c[0])
+    expect(calls.map(c => c.queryKey)).toEqual([
+      SHOWS_CALENDAR_FIRST_SCREEN_KEY,
+      SHOW_CITIES_FIRST_SCREEN_KEY,
+    ])
+    for (const call of calls) call.queryFn()
+    expect(mockApiRequest.mock.calls.map(c => c[0])).toEqual([
+      SHOWS_CALENDAR_FIRST_SCREEN_URL,
+      SHOW_CITIES_FIRST_SCREEN_URL,
+    ])
 
     unmount()
   })

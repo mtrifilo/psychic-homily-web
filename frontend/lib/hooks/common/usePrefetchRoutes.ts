@@ -1,7 +1,6 @@
 import { useEffect } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { apiRequest, API_ENDPOINTS } from '../../api'
-import { queryKeys } from '../../queryClient'
+import { apiRequest } from '../../api'
 import {
   SHOW_CITIES_FIRST_SCREEN_KEY,
   SHOW_CITIES_FIRST_SCREEN_URL,
@@ -10,9 +9,14 @@ import {
 } from '@/features/shows/api'
 
 /**
- * Prefetches data for /shows and /venues pages during browser idle time.
- * Called from the homepage after initial data loads, so these navigations
- * feel instant (served from TanStack Query cache).
+ * Prefetches the /shows first screen during browser idle time. Called from
+ * the homepage, so the step to /shows feels instant (served from the TanStack
+ * Query cache).
+ *
+ * Keep it to /shows: every home load pays for each read here, visitors and
+ * bots who never leave the home included. /venues needs none: the server
+ * seeds the city facet its first paint waits on, and its rows follow the
+ * visitor's city, which resolves in the browser.
  *
  * The two show entries reuse the `*_FIRST_SCREEN_*` constants rather than
  * rebuilding a key here, so this prefetch provably warms the entry an arriving
@@ -38,21 +42,6 @@ export function usePrefetchRoutes() {
         queryKey: SHOW_CITIES_FIRST_SCREEN_KEY,
         queryFn: () => apiRequest(SHOW_CITIES_FIRST_SCREEN_URL),
         staleTime: 5 * 60 * 1000,
-      })
-
-      // Venues page: initial list (limit=50, offset=0)
-      queryClient.prefetchQuery({
-        queryKey: queryKeys.venues.list({ limit: 50, offset: 0 }),
-        queryFn: () =>
-          apiRequest(`${API_ENDPOINTS.VENUES.LIST}?limit=50`),
-        staleTime: 5 * 60 * 1000,
-      })
-
-      // Venues page: city filters
-      queryClient.prefetchQuery({
-        queryKey: queryKeys.venues.cities,
-        queryFn: () => apiRequest(API_ENDPOINTS.VENUES.CITIES),
-        staleTime: 10 * 60 * 1000,
       })
     }
 
