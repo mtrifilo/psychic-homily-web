@@ -964,6 +964,13 @@ func (s *RadioSyncSuite) TestBackfillRun_StampsCooldownOnUnlistedCandidates() {
 	// Stored as D, listed by the provider as D+1: a candidate in the window, so it is
 	// fetched under its listing like any listed candidate.
 	redated := s.seedEpisodeFor(show.ID, "redated", dayStr, catalogm.RadioPlaylistStatePending, 0, &start, &end, now)
+	// A candidate with no external_id can never be listed, so it is always stamped.
+	noExternalID := catalogm.RadioEpisode{
+		ShowID: show.ID, AirDate: dayStr, StartsAt: &start, EndsAt: &end,
+		PlaylistState: catalogm.RadioPlaylistStatePending, PlaylistFetchAttempts: 1,
+		Status: catalogm.ComputeEpisodeStatus(&start, &end, catalogm.RadioPlaylistStatePending, now),
+	}
+	s.Require().NoError(s.db.Create(&noExternalID).Error)
 
 	fetched := &callRecorder{}
 	s.svc.playlistProviderFactory = func(string) (RadioPlaylistProvider, error) {
@@ -1002,6 +1009,10 @@ func (s *RadioSyncSuite) TestBackfillRun_StampsCooldownOnUnlistedCandidates() {
 	s.WithinDuration(time.Now(), *gotUnlisted.PlaylistBackfillAttemptedAt, time.Minute)
 	s.Equal(2, gotUnlisted.PlaylistFetchAttempts, "stamping never burns an attempt")
 	s.Equal(catalogm.RadioPlaylistStatePartial, gotUnlisted.PlaylistState, "stamping never moves the state")
+
+	gotNoExternalID := s.reloadEpisode(noExternalID.ID)
+	s.Require().NotNil(gotNoExternalID.PlaylistBackfillAttemptedAt, "a candidate with no external_id gets the cooldown memo")
+	s.Equal(1, gotNoExternalID.PlaylistFetchAttempts)
 
 	gotCooling := s.reloadEpisode(cooling.ID)
 	s.Require().NotNil(gotCooling.PlaylistBackfillAttemptedAt)
