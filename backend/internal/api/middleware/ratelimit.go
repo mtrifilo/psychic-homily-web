@@ -78,14 +78,13 @@ const (
 
 	// SignInReadRequestsPerMinute is the per-IP rate limit for the reads a
 	// signed-out browser makes while signing in or signing up
-	// (RateLimitSignInReads). These reads meter on this bucket instead of the
-	// anonymous browsing one, so browsing from an address can never refuse a
-	// sign-in from it. A sign-in page load makes one to three of these reads,
-	// plus a refetch each time the tab regains focus, so one device stays under
-	// about ten a minute even while switching to a mailbox and back; sixty
-	// admits several devices behind one address signing in during the same
-	// minute, while holding a script that hammers one of these routes to one
-	// request a second.
+	// (RateLimitSignInReads). The size rests on frontend behaviour, so it is
+	// worth rechecking when the sign-in pages change: a sign-in page load makes
+	// one to three of these reads, plus a refetch each time the tab regains
+	// focus, so one device stays under about ten a minute even while switching
+	// to a mailbox and back. Sixty admits several devices behind one address
+	// signing in during the same minute, while holding a script that hammers
+	// one of these routes to one request a second.
 	SignInReadRequestsPerMinute = 60
 
 	// ShowCreateRequestsPerHour is the rate limit for show creation
@@ -162,11 +161,9 @@ func publicReadAnonymousLimiter(sample func() bool) func(http.Handler) http.Hand
 
 // RateLimitSignInReads is the per-IP limiter for the reads a signed-out browser
 // makes while signing in: SignInReadRequestsPerMinute per KeyByClientIP bucket,
-// on a counter of its own, so the anonymous browsing bucket and this one never
-// spend each other. Which requests reach it is decided by the caller (the
-// public-read limiter in the routes package, which owns the route list). It
-// logs a sample of the requests it allows (allowedReadSampleRate) with
-// auth_state=anonymous.
+// on a counter of its own, so it and the anonymous browsing bucket never spend
+// each other. The caller decides which requests reach it. It logs a sample of
+// the requests it allows (allowedReadSampleRate) with auth_state=anonymous.
 func RateLimitSignInReads() func(http.Handler) http.Handler {
 	return signInReadLimiter(sampleAt(allowedReadSampleRate))
 }
@@ -370,9 +367,8 @@ func publicReadIPCeilingLimiter(sample func() bool) func(http.Handler) http.Hand
 // (userLimiter, higher cap) additionally guarded by a coarse per-IP ceiling
 // (ipCeilingLimiter, PSY-1378); a validated phk_ API token (PSY-1814) → no
 // public-read limiter at all; anonymous → a per-IP bucket (anonLimiter).
-// anonLimiter may itself pick between per-IP buckets by route, as
-// routes.PublicReadRateLimiter does to keep sign-in reads off the browsing
-// bucket; every other state is decided here before any route is consulted.
+// anonLimiter may itself pick between per-IP buckets by route; every other
+// state is decided here before any route is consulted.
 //
 // PSY-1373: this replaces the old full bypass for authenticated users. A full
 // bypass meant one throwaway signup defeated the anti-scraping limit entirely

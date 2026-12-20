@@ -398,39 +398,17 @@ func TestPublicReadRateLimiter_AuthenticatedUsesPerUserCap(t *testing.T) {
 		t.Fatalf("CreateToken: %v", err)
 	}
 
-	mw := PublicReadRateLimiter(jwtService, nil, nil, enableEnv)
-	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-
+	handler := PublicReadRateLimiter(jwtService, nil, nil, enableEnv)(okRoutesHandler())
 	const sharedIP = "7.7.7.11:100"
-	serve := func(authorization string) int {
-		req := httptest.NewRequest(http.MethodGet, "/artists/1/graph-card", nil)
-		if authorization != "" {
-			req.Header.Set("Authorization", authorization)
-		}
-		req.RemoteAddr = sharedIP
-		rr := httptest.NewRecorder()
-		handler.ServeHTTP(rr, req)
-		return rr.Code
-	}
+	exhaustBrowsingBucket(t, handler, sharedIP)
 
-	// Spend the address's anonymous bucket first.
-	for i := 0; i < middleware.APIRequestsPerMinute; i++ {
-		if code := serve(""); code != http.StatusOK {
-			t.Fatalf("anonymous read %d within the cap: status = %d, want 200", i, code)
-		}
-	}
-	if code := serve(""); code != http.StatusTooManyRequests {
-		t.Fatalf("anonymous read past the cap: status = %d, want 429", code)
-	}
-
+	withSession := func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+token) }
 	for i := 0; i < middleware.PublicReadUserRequestsPerMinute; i++ {
-		if code := serve("Bearer " + token); code != http.StatusOK {
+		if code := getFromWith(handler, "/artists/1/graph-card", sharedIP, withSession); code != http.StatusOK {
 			t.Fatalf("authenticated request %d with the anonymous bucket spent: status = %d, want 200 (per-user bucket)", i, code)
 		}
 	}
-	if code := serve("Bearer " + token); code != http.StatusTooManyRequests {
+	if code := getFromWith(handler, "/artists/1/graph-card", sharedIP, withSession); code != http.StatusTooManyRequests {
 		t.Errorf("authenticated request past the per-user cap: status = %d, want 429", code)
 	}
 }

@@ -129,7 +129,8 @@ var personalFeedRouteTemplates = []string{
 // construction. TestSignInReadRoutesAreServed fails when an entry names a path
 // the router does not serve, and TestEveryAuthRouteHasARateLimitDisposition
 // with TestPublicAuthReadsAreSignInReads makes a new signed-out GET under
-// /auth/ choose a budget.
+// /auth/ choose a budget. Nothing sweeps for a sign-in read outside /auth/
+// (as /legal/versions is), so one added there must be added here by hand.
 var signInReadRoutes = []string{
 	systemh.LegalVersionsRoute,
 	authh.OAuthPendingSignupRoute,
@@ -207,9 +208,9 @@ func validatedFeedToken(validate func(string) bool, path string) bool {
 }
 
 // PublicReadRateLimiter returns the chi middleware that throttles public-READ
-// traffic (GET/HEAD): anonymous requests to middleware.APIRequestsPerMinute (300)
+// traffic (GET/HEAD): anonymous requests to middleware.APIRequestsPerMinute
 // per IP, except that an anonymous read of one of signInReadRoutes meters on its
-// own per-IP bucket instead (middleware.SignInReadRequestsPerMinute, 60), and
+// own per-IP bucket instead (middleware.SignInReadRequestsPerMinute), and
 // authenticated requests to middleware.PublicReadUserRequestsPerMinute
 // (300) per USER (PSY-1373 — a finite per-user cap instead of a full bypass, so a
 // throwaway signup can't scrape unmetered while shared-IP logged-in users stay
@@ -349,37 +350,34 @@ func limitReadMethodsOnly(limiter func(http.Handler) http.Handler) func(http.Han
 	})
 }
 
-// meterRoutesApart sends a request whose routingPath equals one of paths to
-// apart, and every other request to rest. Each limiter keeps its own counter,
-// so the two never spend each other. Any other spelling of one of paths meters
-// on rest.
-func meterRoutesApart(apart, rest func(http.Handler) http.Handler, paths ...string) func(http.Handler) http.Handler {
-	routed := make(map[string]bool, len(paths))
+// routingPathIn reports whether a request's routingPath EQUALS one of paths.
+// It is the one exact-path matcher the path-scoped wrappers here share, so any
+// other spelling of a listed path is never treated as that path.
+func routingPathIn(paths ...string) func(*http.Request) bool {
+	set := make(map[string]bool, len(paths))
 	for _, p := range paths {
-		routed[p] = true
+		set[p] = true
 	}
+	return func(r *http.Request) bool { return set[routingPath(r)] }
+}
+
+// meterRoutesApart sends a request routingPathIn paths to apart, and every
+// other request to rest. Each limiter keeps its own counter, so the two never
+// spend each other.
+func meterRoutesApart(apart, rest func(http.Handler) http.Handler, paths ...string) func(http.Handler) http.Handler {
+	in := routingPathIn(paths...)
+	apartOnly := limitWhen(apart, in)
+	restOnly := limitWhen(rest, func(r *http.Request) bool { return !in(r) })
 	return func(next http.Handler) http.Handler {
-		apartHandler := apart(next)
-		restHandler := rest(next)
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if routed[routingPath(r)] {
-				apartHandler.ServeHTTP(w, r)
-				return
-			}
-			restHandler.ServeHTTP(w, r)
-		})
+		return apartOnly(restOnly(next))
 	}
 }
 
-// skipRateLimitForPaths wraps a limiter so a request whose routingPath equals
-// one of paths bypasses it entirely. Any other spelling of an exempt path is
-// metered as whatever the request otherwise is.
+// skipRateLimitForPaths wraps a limiter so a request routingPathIn paths
+// bypasses it entirely; any other request is metered as it otherwise is.
 func skipRateLimitForPaths(limiter func(http.Handler) http.Handler, paths ...string) func(http.Handler) http.Handler {
-	exempt := make(map[string]bool, len(paths))
-	for _, p := range paths {
-		exempt[p] = true
-	}
-	return limitWhen(limiter, func(r *http.Request) bool { return !exempt[routingPath(r)] })
+	in := routingPathIn(paths...)
+	return limitWhen(limiter, func(r *http.Request) bool { return !in(r) })
 }
 
 // skipRateLimitForValidatedFeedToken wraps a limiter so a personal-feed request
