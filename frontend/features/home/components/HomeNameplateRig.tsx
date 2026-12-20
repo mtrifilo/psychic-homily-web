@@ -51,6 +51,10 @@ export function HomeNameplateRig({ dateline }: { dateline: ReactNode }) {
   const preferences = useShownNameplatePreferences()
   const reducedMotion = useReducedMotion()
   const saveMotion = useSaveNameplatePreference('motion')
+  // The bubble under the button speaks for this visit's last press only and
+  // leaves after a few seconds, so it is not the lasting `saveFailed` the
+  // Settings card shows: a failure kept from an earlier visit, or from a
+  // change made in Settings, keeps its effect here without a bubble.
   const {
     value: saveFailed,
     show: showSaveFailed,

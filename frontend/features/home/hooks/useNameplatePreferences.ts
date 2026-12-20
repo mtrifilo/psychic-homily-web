@@ -44,13 +44,13 @@ export type NameplatePreference = keyof ResolvedNameplatePreferences
  * changes, so writes to the two never race over one stored value.
  */
 const STORED = {
-  motion: { field: 'nameplate_motion', writes: ['nameplate-motion'] },
-  pauseButton: { field: 'nameplate_pause_button', writes: ['nameplate-pause-button'] },
+  motion: { field: 'nameplate_motion', key: 'nameplate-motion' },
+  pauseButton: { field: 'nameplate_pause_button', key: 'nameplate-pause-button' },
 } as const satisfies Record<
   NameplatePreference,
   {
     field: keyof SetNameplatePreferencesRequest & keyof SetNameplatePreferencesResponse
-    writes: readonly [string]
+    key: string
   }
 >
 
@@ -91,7 +91,7 @@ function readUnconfirmedWrite(
   preference: NameplatePreference,
   viewerId: unknown
 ): { value: boolean; failed: boolean } | null {
-  const last = mutationCache.findAll({ mutationKey: STORED[preference].writes }).at(-1)
+  const last = mutationCache.findAll({ mutationKey: [STORED[preference].key] }).at(-1)
   if (!last) return null
   const { status, variables, context } = last.state
   if (status !== 'pending' && status !== 'error') return null
@@ -109,6 +109,12 @@ function readUnconfirmedWrite(
  * Activity, which unsubscribes it; a snapshot taken while subscribed
  * (useMutationState's) would still say pending when the page shows again.
  * Sign-out's clear empties the cache for the next read.
+ *
+ * The cache announces every event of every mutation in the app, among them
+ * each render of each useMutation; the reader is told only when its value
+ * changed, so none of those schedules work for nothing. `read` must be
+ * stable for as long as its inputs are, or the reader resubscribes on every
+ * render.
  */
 function useMutationCacheRead<T extends boolean | null>(
   read: (mutationCache: MutationCache) => T,
@@ -118,16 +124,15 @@ function useMutationCacheRead<T extends boolean | null>(
   const subscribe = useCallback(
     (onStoreChange: () => void) => {
       const announce = notifyManager.batchCalls(onStoreChange)
-      // Only a write added, removed or changed can change what is read here.
-      // Every render of a useMutation announces its options, and hearing
-      // those would schedule a notification per render for nothing.
-      return mutationCache.subscribe(event => {
-        if (event.type === 'added' || event.type === 'removed' || event.type === 'updated') {
-          announce()
-        }
+      let heard = read(mutationCache)
+      return mutationCache.subscribe(() => {
+        const now = read(mutationCache)
+        if (Object.is(now, heard)) return
+        heard = now
+        announce()
       })
     },
-    [mutationCache]
+    [mutationCache, read]
   )
   return useSyncExternalStore(
     subscribe,
@@ -147,10 +152,12 @@ export function useUnconfirmedNameplatePreference(
   preference: NameplatePreference,
   viewerId: unknown
 ): boolean | null {
-  return useMutationCacheRead(
-    mutationCache => readUnconfirmedWrite(mutationCache, preference, viewerId)?.value ?? null,
-    null
+  const read = useCallback(
+    (mutationCache: MutationCache) =>
+      readUnconfirmedWrite(mutationCache, preference, viewerId)?.value ?? null,
+    [preference, viewerId]
   )
+  return useMutationCacheRead(read, null)
 }
 
 /**
@@ -170,13 +177,14 @@ export function useShownNameplatePreferences():
   const viewerId = preferences.known ? preferences.viewerId : undefined
   const motion = useUnconfirmedNameplatePreference('motion', viewerId)
   const pauseButton = useUnconfirmedNameplatePreference('pauseButton', viewerId)
-  const saveFailed = useMutationCacheRead(
-    mutationCache =>
+  const readSaveFailed = useCallback(
+    (mutationCache: MutationCache) =>
       PREFERENCES.some(
         preference => readUnconfirmedWrite(mutationCache, preference, viewerId)?.failed === true
       ),
-    false
+    [viewerId]
   )
+  const saveFailed = useMutationCacheRead(readSaveFailed, false)
   if (!preferences.known) return { known: false }
   return {
     known: true,
@@ -194,10 +202,9 @@ export function useShownNameplatePreferences():
  * write's own snapshot would be an earlier write's optimistic value, never
  * stored.
  */
-const writeRuns: Record<NameplatePreference, { issued: number; storedBefore: boolean | null }> = {
-  motion: { issued: 0, storedBefore: null },
-  pauseButton: { issued: 0, storedBefore: null },
-}
+const writeRuns = Object.fromEntries(
+  PREFERENCES.map(preference => [preference, { issued: 0, storedBefore: null }])
+) as Record<NameplatePreference, { issued: number; storedBefore: boolean | null }>
 
 /**
  * Saves one nameplate preference to the account, optimistically, so any
@@ -213,7 +220,7 @@ const writeRuns: Record<NameplatePreference, { issued: number; storedBefore: boo
  */
 export function useSaveNameplatePreference(preference: NameplatePreference) {
   const queryClient = useQueryClient()
-  const { field, writes } = STORED[preference]
+  const { field, key } = STORED[preference]
   const run = writeRuns[preference]
 
   return useMutation<
@@ -222,8 +229,8 @@ export function useSaveNameplatePreference(preference: NameplatePreference) {
     boolean,
     PreferenceWriteContext
   >({
-    mutationKey: writes,
-    scope: { id: writes[0] },
+    mutationKey: [key],
+    scope: { id: key },
     // A failed write is kept for the tab: dropping it would let the next
     // visit read the rolled-back profile and undo the person's choice
     // (restart motion they paused, show a button they hid).
@@ -239,7 +246,7 @@ export function useSaveNameplatePreference(preference: NameplatePreference) {
       // The raw stored value, null included, so a rollback restores exactly
       // what was stored (an absent value and null both resolve to on).
       // This write is already pending in the cache, so a second one overlaps.
-      const overlapped = queryClient.isMutating({ mutationKey: writes }) > 1
+      const overlapped = queryClient.isMutating({ mutationKey: [key] }) > 1
       if (!overlapped) run.storedBefore = readProfilePreference<boolean>(cached, field)
       const context = {
         issue: ++run.issued,
