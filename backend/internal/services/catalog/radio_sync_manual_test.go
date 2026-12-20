@@ -300,6 +300,50 @@ func (suite *RadioSyncManualIntegrationTestSuite) TestTriggerShowBackfill_OpensR
 	suite.Equal(1, final.PlaysImported)
 }
 
+// The admin show backfill runs the shared backfill path, so a one-day window [D, D]
+// imports the NTS episode broadcast at 20:00 UTC on D and nothing NTS dates the day
+// after.
+func (suite *RadioSyncManualIntegrationTestSuite) TestTriggerShowBackfill_OneDayWindowListsTheWholeDay() {
+	src := catalogm.PlaylistSourceNTS
+	station := &catalogm.RadioStation{Name: "Admin Window Station", BroadcastType: "both", PlaylistSource: &src}
+	suite.Require().NoError(suite.db.Create(station).Error)
+	showExt := "admin-window"
+	show := &catalogm.RadioShow{StationID: station.ID, Name: "Admin Window Show", ExternalID: &showExt}
+	suite.Require().NoError(suite.db.Create(show).Error)
+
+	server, tracklists := newFakeNTSServer(showExt, []fakeNTSEpisode{
+		{alias: "next-day", broadcast: "2026-06-16T10:00:00+00:00"},
+		{alias: "evening", broadcast: "2026-06-15T20:00:00+00:00"},
+	})
+	defer server.Close()
+	suite.radioService.playlistProviderFactory = func(string) (RadioPlaylistProvider, error) {
+		return NewNTSProviderWithClient(server.Client(), server.URL), nil
+	}
+	defer func() { suite.radioService.playlistProviderFactory = nil }()
+
+	resp, err := suite.radioService.TriggerShowBackfill(show.ID, "2026-06-15", "2026-06-15")
+	suite.Require().NoError(err)
+
+	var final *contracts.RadioSyncRunResponse
+	suite.Require().Eventually(func() bool {
+		r, e := suite.radioService.GetSyncRun(resp.ID)
+		if e != nil {
+			return false
+		}
+		final = r
+		return r.Status != catalogm.RadioSyncRunStatusRunning
+	}, 5*time.Second, 20*time.Millisecond, "the backfill run should finish in the background")
+	suite.Equal(catalogm.RadioSyncRunStatusSuccess, final.Status)
+	suite.Equal(1, final.EpisodesImported)
+	suite.Equal(1, final.PlaysImported)
+	suite.Equal([]string{"evening"}, tracklists.sorted())
+
+	var externalIDs []string
+	suite.Require().NoError(suite.db.Model(&catalogm.RadioEpisode{}).
+		Where("show_id = ?", show.ID).Pluck("external_id", &externalIDs).Error)
+	suite.Equal([]string{"admin-window/evening"}, externalIDs)
+}
+
 // rematchTriggerCeiling bounds how long a trigger may take to return while the
 // rematch work is held back. The trigger's own path is a few queries, none of
 // them on radio_plays, so a passing run returns in milliseconds; only a trigger

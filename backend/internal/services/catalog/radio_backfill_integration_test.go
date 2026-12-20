@@ -1,8 +1,16 @@
 package catalog
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -550,4 +558,425 @@ func (s *RadioSyncSuite) TestBackfillCycle_HealsAiredIncompleteEpisode() {
 	s.Equal(catalogm.RadioPlaylistStateComplete, got.PlaylistState)
 	s.Equal(catalogm.RadioEpisodeStatusArchived, got.Status)
 	s.Positive(got.PlayCount)
+}
+
+// =============================================================================
+// Backfill window bounds, against provider fakes
+// =============================================================================
+
+// providerFetchBounds must cover every instant a provider can date D, in every UTC
+// offset, for both ends of a window.
+func TestProviderFetchBounds_CoverEveryOffsetOfTheWindowDates(t *testing.T) {
+	first := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
+	last := time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC)
+	fetchSince, fetchUntil := providerFetchBounds(first, last)
+
+	earliest := time.Date(2026, 12, 18, 0, 0, 0, 0, time.FixedZone("UTC+14", 14*60*60))
+	latest := time.Date(2026, 12, 19, 23, 59, 59, 0, time.FixedZone("UTC-12", -12*60*60))
+	if earliest.Before(fetchSince) {
+		t.Errorf("fetchSince %s is after %s, the first instant dated %s at UTC+14", fetchSince, earliest, first.Format("2006-01-02"))
+	}
+	if !latest.Before(fetchUntil) {
+		t.Errorf("fetchUntil %s is not after %s, the last instant dated %s at UTC-12", fetchUntil, latest, last.Format("2006-01-02"))
+	}
+
+	// A one-day window is covered the same way.
+	oneSince, oneUntil := providerFetchBounds(last, last)
+	if !oneSince.Before(time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)) || !oneUntil.After(time.Date(2026, 12, 20, 11, 59, 59, 0, time.UTC)) {
+		t.Errorf("one-day window [%s, %s] does not cover the 19th in every offset", oneSince, oneUntil)
+	}
+}
+
+// callRecorder collects the ids a fake provider server was asked for. The server's
+// handlers run on their own goroutines, hence the lock.
+type callRecorder struct {
+	mu  sync.Mutex
+	ids []string
+}
+
+func (c *callRecorder) add(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ids = append(c.ids, id)
+}
+
+func (c *callRecorder) sorted() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := append([]string{}, c.ids...)
+	sort.Strings(out)
+	return out
+}
+
+type fakeNTSEpisode struct {
+	alias     string
+	broadcast string // RFC3339, in the offset NTS serves it
+}
+
+// newFakeNTSServer serves one NTS show: its episode list on a single page (NTS does
+// no server-side date filtering, so the provider's own window filter runs exactly as
+// against the real API) and a one-track tracklist for every episode. The recorder
+// collects the episode aliases whose tracklist was requested.
+func newFakeNTSServer(showAlias string, episodes []fakeNTSEpisode) (*httptest.Server, *callRecorder) {
+	tracklists := &callRecorder{}
+	listPath := "/v2/shows/" + showAlias + "/episodes"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == listPath:
+			results := make([]map[string]any, 0, len(episodes))
+			for _, ep := range episodes {
+				results = append(results, map[string]any{
+					"name": ep.alias, "episode_alias": ep.alias, "broadcast": ep.broadcast,
+				})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"results": results})
+		case strings.HasPrefix(r.URL.Path, listPath+"/") && strings.HasSuffix(r.URL.Path, "/tracklist"):
+			alias := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, listPath+"/"), "/tracklist")
+			tracklists.add(alias)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"results": []map[string]any{{"artist": "Artist " + alias, "title": "Track " + alias}},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	return server, tracklists
+}
+
+type fakeKEXPBroadcast struct {
+	id    int
+	start time.Time // served in KEXP's Pacific offset
+}
+
+// newFakeKEXPServer serves the KEXP endpoints a backfill touches. The broadcast list
+// applies start_time_after and start_time_before server-side as inclusive bounds, so
+// the provider gets back exactly the window it asked for; a broadcast's detail carries
+// a two-hour window; the plays endpoint returns one trackplay inside the requested
+// window. The recorder collects the broadcast ids whose detail (FetchPlaylist's first
+// request) was requested.
+func newFakeKEXPServer(programID int, broadcasts []fakeKEXPBroadcast) (*httptest.Server, *callRecorder) {
+	details := &callRecorder{}
+	pacific := time.FixedZone("PST", -8*60*60)
+	show := func(b fakeKEXPBroadcast) map[string]any {
+		return map[string]any{
+			"id": b.id, "program": programID, "program_name": "Window Program",
+			"start_time": b.start.In(pacific).Format(time.RFC3339),
+			"end_time":   b.start.Add(2 * time.Hour).In(pacific).Format(time.RFC3339),
+		}
+	}
+	queryTime := func(r *http.Request, key string) (time.Time, bool) {
+		v := r.URL.Query().Get(key)
+		if v == "" {
+			return time.Time{}, false
+		}
+		t, err := time.Parse(time.RFC3339, v)
+		return t, err == nil
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/v2/shows/":
+			after, hasAfter := queryTime(r, "start_time_after")
+			before, hasBefore := queryTime(r, "start_time_before")
+			results := []map[string]any{}
+			for _, b := range broadcasts {
+				if hasAfter && b.start.Before(after) {
+					continue
+				}
+				if hasBefore && b.start.After(before) {
+					continue
+				}
+				results = append(results, show(b))
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"next": nil, "results": results})
+		case strings.HasPrefix(r.URL.Path, "/v2/shows/"):
+			idStr := strings.Trim(strings.TrimPrefix(r.URL.Path, "/v2/shows/"), "/")
+			id, err := strconv.Atoi(idStr)
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			for _, b := range broadcasts {
+				if b.id == id {
+					details.add(idStr)
+					_ = json.NewEncoder(w).Encode(show(b))
+					return
+				}
+			}
+			http.NotFound(w, r)
+		case r.URL.Path == "/v2/plays/":
+			after, ok := queryTime(r, "airdate_after")
+			if !ok {
+				http.Error(w, "airdate_after required", http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"next": nil,
+				"results": []map[string]any{{
+					"id": after.Unix(), "play_type": "trackplay",
+					"airdate": after.Add(5 * time.Minute).Format(time.RFC3339),
+					"artist":  "Window Artist", "song": "Window Song",
+				}},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	return server, details
+}
+
+// backfillTestDay is the one-day window the provider-fake tests back-fill: the UTC
+// date two days before now. The day before it, the day itself and the day after it
+// have all fully aired whenever the suite runs, and an episode on it is inside both
+// the 7-day sweep lookback and the give-up deadline.
+func backfillTestDay(now time.Time) time.Time {
+	d := now.UTC().AddDate(0, 0, -2)
+	return time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, time.UTC)
+}
+
+func (s *RadioSyncSuite) runBackfillSweepNow() {
+	fetchSvc := &RadioFetchService{
+		radioService:         s.svc,
+		stopCh:               make(chan struct{}),
+		logger:               slog.Default(),
+		backfillInterval:     time.Hour,
+		backfillLookbackDays: 7,
+	}
+	fetchSvc.RunBackfillCycleNow()
+}
+
+func (s *RadioSyncSuite) episodeExternalIDs(showID uint) []string {
+	var ids []string
+	s.Require().NoError(s.db.Model(&catalogm.RadioEpisode{}).
+		Where("show_id = ?", showID).Order("external_id").Pluck("external_id", &ids).Error)
+	return ids
+}
+
+// The hourly sweep's one-day window [D, D] lists every episode NTS dates D: one
+// broadcast at 20:00 UTC on D, and one at 00:30 London summer time on D, which is
+// 23:30 UTC the day before. The episodes NTS dates the day before and the day after
+// are dropped by the air-date filter, so no row is created for either.
+func (s *RadioSyncSuite) TestBackfillSweep_NTSOneDayWindowListsTheWholeDay() {
+	now := time.Now()
+	day := backfillTestDay(now)
+	dayStr := day.Format("2006-01-02")
+	evening := day.Add(20 * time.Hour)
+	earlyLondon := day.Add(-30 * time.Minute)
+	london := time.FixedZone("BST", 60*60)
+
+	st := s.seedStation(catalogm.PlaylistSourceNTS)
+	show := s.seedShowFor(st.ID, "NTS Window Show", "nts-window-show", "nts-window")
+	eveningEp := s.seedEpisodeFor(show.ID, "nts-window/evening", dayStr,
+		catalogm.RadioPlaylistStatePending, 0, &evening, nil, now)
+	earlyEp := s.seedEpisodeFor(show.ID, "nts-window/early", dayStr,
+		catalogm.RadioPlaylistStatePending, 0, &earlyLondon, nil, now)
+
+	server, tracklists := newFakeNTSServer("nts-window", []fakeNTSEpisode{
+		{alias: "next-day", broadcast: day.AddDate(0, 0, 1).Add(10 * time.Hour).Format(time.RFC3339)},
+		{alias: "evening", broadcast: evening.Format(time.RFC3339)},
+		{alias: "early", broadcast: earlyLondon.In(london).Format(time.RFC3339)},
+		{alias: "day-before", broadcast: day.AddDate(0, 0, -1).Add(12 * time.Hour).Format(time.RFC3339)},
+	})
+	defer server.Close()
+	s.svc.playlistProviderFactory = func(string) (RadioPlaylistProvider, error) {
+		return NewNTSProviderWithClient(server.Client(), server.URL), nil
+	}
+	defer func() { s.svc.playlistProviderFactory = nil }()
+
+	s.runBackfillSweepNow()
+
+	s.Equal([]string{"early", "evening"}, tracklists.sorted(),
+		"exactly the two episodes NTS dates D have their tracklist fetched")
+	s.Equal(catalogm.RadioPlaylistStateComplete, s.reloadEpisode(eveningEp.ID).PlaylistState)
+	s.Equal(catalogm.RadioPlaylistStateComplete, s.reloadEpisode(earlyEp.ID).PlaylistState)
+	s.Equal([]string{"nts-window/early", "nts-window/evening"}, s.episodeExternalIDs(show.ID),
+		"the episodes dated the day before and the day after create no rows")
+}
+
+// The hourly sweep's one-day window [D, D] lists every broadcast KEXP dates D (KEXP
+// serves Pacific offsets): one at 20:00 UTC on D, and one at 20:00 Pacific on D,
+// which is 04:00 UTC the day after. The broadcasts KEXP dates the day before and the
+// day after are dropped by the air-date filter, so no row is created for either.
+func (s *RadioSyncSuite) TestBackfillSweep_KEXPOneDayWindowListsTheWholeDay() {
+	now := time.Now()
+	day := backfillTestDay(now)
+	dayStr := day.Format("2006-01-02")
+	middayPacific := day.Add(20 * time.Hour)
+	eveningPacific := day.Add(28 * time.Hour)
+	middayEnd, eveningEnd := middayPacific.Add(2*time.Hour), eveningPacific.Add(2*time.Hour)
+
+	st := s.seedStation(catalogm.PlaylistSourceKEXP)
+	show := s.seedShowFor(st.ID, "KEXP Window Show", "kexp-window-show", "42")
+	middayEp := s.seedEpisodeFor(show.ID, "5001", dayStr,
+		catalogm.RadioPlaylistStatePending, 0, &middayPacific, &middayEnd, now)
+	eveningEp := s.seedEpisodeFor(show.ID, "5002", dayStr,
+		catalogm.RadioPlaylistStatePending, 0, &eveningPacific, &eveningEnd, now)
+
+	server, details := newFakeKEXPServer(42, []fakeKEXPBroadcast{
+		{id: 5000, start: day.AddDate(0, 0, -1).Add(20 * time.Hour)},
+		{id: 5001, start: middayPacific},
+		{id: 5002, start: eveningPacific},
+		{id: 5003, start: day.AddDate(0, 0, 1).Add(20 * time.Hour)},
+	})
+	defer server.Close()
+	s.svc.playlistProviderFactory = func(string) (RadioPlaylistProvider, error) {
+		return NewKEXPProviderWithClient(server.Client(), server.URL), nil
+	}
+	defer func() { s.svc.playlistProviderFactory = nil }()
+
+	s.runBackfillSweepNow()
+
+	s.Equal([]string{"5001", "5002"}, details.sorted(),
+		"exactly the two broadcasts KEXP dates D have their playlist fetched")
+	s.Equal(catalogm.RadioPlaylistStateComplete, s.reloadEpisode(middayEp.ID).PlaylistState)
+	s.Equal(catalogm.RadioPlaylistStateComplete, s.reloadEpisode(eveningEp.ID).PlaylistState)
+	s.Equal([]string{"5001", "5002"}, s.episodeExternalIDs(show.ID),
+		"the broadcasts dated the day before and the day after create no rows")
+}
+
+// wfmuArchiveThreeDaysHTML lists one WFMU episode on each of three consecutive dates.
+const wfmuArchiveThreeDaysHTML = `
+<div class="showlist">
+<ul>
+<li>
+<span class="KDBFavIcon KDBepisode" id="KDBepisode-300003"><a href="#">x</a></span>
+June 28, 2026:
+<b></b>
+<a href="/playlists/shows/300003">See the playlist</a>
+<br>
+<li>
+<span class="KDBFavIcon KDBepisode" id="KDBepisode-300002"><a href="#">x</a></span>
+June 27, 2026:
+<b></b>
+<a href="/playlists/shows/300002">See the playlist</a>
+<br>
+<li>
+<span class="KDBFavIcon KDBepisode" id="KDBepisode-300001"><a href="#">x</a></span>
+June 26, 2026:
+<b></b>
+<a href="/playlists/shows/300001">See the playlist</a>
+<br>
+</ul>
+</div>`
+
+// WFMU dates an episode with a bare date and compares it inclusively, so a one-day
+// backfill window [D, D] imports the episode dated D and nothing from the day before
+// or the day after.
+func (s *RadioSyncSuite) TestBackfillRun_WFMUOneDayWindowImportsOnlyThatDate() {
+	st := s.seedStation(catalogm.PlaylistSourceWFMU)
+	show := s.seedShowFor(st.ID, "WFMU Window Show", "wfmu-window-show", "WD")
+
+	playlists := &callRecorder{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/playlists/WD":
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = fmt.Fprint(w, wfmuArchiveThreeDaysHTML)
+		case strings.HasPrefix(r.URL.Path, "/playlists/shows/"):
+			playlists.add(strings.TrimPrefix(r.URL.Path, "/playlists/shows/"))
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = fmt.Fprint(w, "<html><body></body></html>")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	s.svc.playlistProviderFactory = func(string) (RadioPlaylistProvider, error) {
+		return NewWFMUProviderWithClient(server.Client(), server.URL), nil
+	}
+	defer func() { s.svc.playlistProviderFactory = nil }()
+
+	day := time.Date(2026, 6, 27, 0, 0, 0, 0, time.UTC)
+	_, err := s.svc.RunStationSync(context.Background(), st.ID, RunStationSyncOpts{
+		Mode:        catalogm.RadioSyncRunTypeBackfill,
+		Trigger:     catalogm.RadioSyncRunTriggerManual,
+		ShowID:      &show.ID,
+		WindowStart: &day,
+		WindowEnd:   &day,
+	})
+	s.Require().NoError(err)
+
+	s.Equal([]string{"300002"}, playlists.sorted(), "only the episode dated D is fetched")
+	s.Equal([]string{"300002"}, s.episodeExternalIDs(show.ID), "only the episode dated D gets a row")
+}
+
+// A backfill run stamps the cooldown memo on the candidates in its window that the
+// provider did not list, so the next sweep skips them instead of re-selecting the
+// show every hour. Only the memo moves (state and attempt count are untouched), only
+// episodes the sweep would select are stamped, and the listed candidate is fetched
+// and recorded as before.
+func (s *RadioSyncSuite) TestBackfillRun_StampsCooldownOnUnlistedCandidates() {
+	now := time.Now()
+	day := backfillTestDay(now)
+	dayStr := day.Format("2006-01-02")
+	nextDayStr := day.AddDate(0, 0, 1).Format("2006-01-02")
+	start, end := day.Add(20*time.Hour), day.Add(22*time.Hour)
+	nextStart, nextEnd := start.AddDate(0, 0, 1), end.AddDate(0, 0, 1)
+	coolingSince := now.Add(-time.Hour).Truncate(time.Microsecond)
+
+	st := s.seedBackfillStation()
+	show := s.seedShowFor(st.ID, "Stamp Show", "stamp-show", "ext-stamp")
+	listed := s.seedEpisodeFor(show.ID, "listed", dayStr, catalogm.RadioPlaylistStatePending, 0, &start, &end, now)
+	unlisted := s.seedEpisodeFor(show.ID, "unlisted", dayStr, catalogm.RadioPlaylistStatePartial, 2, &start, &end, now)
+	cooling := s.seedEpisodeFor(show.ID, "cooling", dayStr, catalogm.RadioPlaylistStatePending, 1, &start, &end, now)
+	s.Require().NoError(s.db.Model(&cooling).Update("playlist_backfill_attempted_at", coolingSince).Error)
+	complete := s.seedEpisodeFor(show.ID, "complete", dayStr, catalogm.RadioPlaylistStateComplete, 0, &start, &end, now)
+	exhausted := s.seedEpisodeFor(show.ID, "exhausted", dayStr, catalogm.RadioPlaylistStatePending,
+		catalogm.RadioBackfillMaxAttempts, &start, &end, now)
+	outside := s.seedEpisodeFor(show.ID, "outside", nextDayStr, catalogm.RadioPlaylistStatePending, 0, &nextStart, &nextEnd, now)
+
+	fetched := &callRecorder{}
+	s.svc.playlistProviderFactory = func(string) (RadioPlaylistProvider, error) {
+		return &mockPlaylistProvider{
+			fetchNewEpisodesFn: func(string, time.Time, time.Time) ([]RadioEpisodeImport, error) {
+				return []RadioEpisodeImport{{
+					ExternalID: "listed", ShowExternalID: "ext-stamp", AirDate: dayStr,
+					StartsAt: &start, EndsAt: &end,
+				}}, nil
+			},
+			fetchPlaylistFn: func(ext string) ([]RadioPlayImport, error) {
+				fetched.add(ext)
+				return nil, nil
+			},
+		}, nil
+	}
+	defer func() { s.svc.playlistProviderFactory = nil }()
+
+	res, err := s.svc.RunStationSync(context.Background(), st.ID, RunStationSyncOpts{
+		Mode:        catalogm.RadioSyncRunTypeBackfill,
+		Trigger:     catalogm.RadioSyncRunTriggerAutoBackfill,
+		ShowID:      &show.ID,
+		WindowStart: &day,
+		WindowEnd:   &day,
+	})
+	s.Require().NoError(err)
+	s.Equal(catalogm.RadioSyncRunStatusSuccess, res.Status)
+	s.Equal([]string{"listed"}, fetched.sorted())
+
+	gotListed := s.reloadEpisode(listed.ID)
+	s.Equal(1, gotListed.PlaylistFetchAttempts, "the listed candidate's empty fetch burns one attempt, as before")
+	s.Require().NotNil(gotListed.PlaylistBackfillAttemptedAt)
+
+	gotUnlisted := s.reloadEpisode(unlisted.ID)
+	s.Require().NotNil(gotUnlisted.PlaylistBackfillAttemptedAt, "an unlisted candidate gets the cooldown memo")
+	s.WithinDuration(time.Now(), *gotUnlisted.PlaylistBackfillAttemptedAt, time.Minute)
+	s.Equal(2, gotUnlisted.PlaylistFetchAttempts, "stamping never burns an attempt")
+	s.Equal(catalogm.RadioPlaylistStatePartial, gotUnlisted.PlaylistState, "stamping never moves the state")
+
+	gotCooling := s.reloadEpisode(cooling.ID)
+	s.Require().NotNil(gotCooling.PlaylistBackfillAttemptedAt)
+	s.WithinDuration(coolingSince, *gotCooling.PlaylistBackfillAttemptedAt, time.Millisecond,
+		"an episode already cooling down is not a candidate, so its memo is not pushed forward")
+	s.Nil(s.reloadEpisode(complete.ID).PlaylistBackfillAttemptedAt, "a complete episode is not a candidate")
+	gotExhausted := s.reloadEpisode(exhausted.ID)
+	s.Nil(gotExhausted.PlaylistBackfillAttemptedAt, "an exhausted episode is not a candidate")
+	s.Equal(catalogm.RadioBackfillMaxAttempts, gotExhausted.PlaylistFetchAttempts)
+	s.Nil(s.reloadEpisode(outside.ID).PlaylistBackfillAttemptedAt, "an episode outside the run's window is untouched")
+
+	candidates, err := s.svc.ListBackfillCandidates(7*24*time.Hour, time.Now())
+	s.Require().NoError(err)
+	s.Require().Len(candidates, 1, "the show stays a candidate only through the episode outside the run's window")
+	s.Equal(nextDayStr, candidates[0].Since.Format("2006-01-02"), "the stamped day drops out of the next window")
+	s.Equal(nextDayStr, candidates[0].Until.Format("2006-01-02"))
 }
