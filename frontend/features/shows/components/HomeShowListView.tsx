@@ -69,6 +69,16 @@ interface HomeShowListViewProps {
    * still render at every width.
    */
   hideCityFiltersBelowMd?: boolean
+  /**
+   * Ask the API only once the city selection has settled. Rows already cached
+   * (the anonymous home's server seed) paint meanwhile, the list is asked for
+   * once for the settled city, and the save-count batch waits for the rows
+   * that answer it. Without this, a seeded unfiltered list is revalidated and
+   * batched on mount and then again when the IP-geo city replaces it. With
+   * nothing cached the list still fetches at once. Off for a list with no
+   * seed, which would gain nothing and see its hearts arrive later.
+   */
+  refreshAfterCitySettles?: boolean
 }
 
 /**
@@ -88,6 +98,7 @@ export function HomeShowListView({
   excludedLabel,
   layout = 'cards',
   hideCityFiltersBelowMd = false,
+  refreshAfterCitySettles = false,
 }: HomeShowListViewProps) {
   const { user, isAuthenticated } = useAuthContext()
   const isAdmin = user?.is_admin ?? false
@@ -99,14 +110,17 @@ export function HomeShowListView({
     geoAffordanceCity,
     selectionDiffersFromFavorites,
     onFilterChange,
+    isSettled,
   } = selection
 
   const limit = excludeSaved ? rows + HOME_SHOW_EXCLUSION_HEADROOM : rows
+  const waitingForCity = refreshAfterCitySettles && !isSettled
 
   const { data, dataUpdatedAt, isLoading, isFetching, isPlaceholderData, error } =
     useUpcomingShows({
       limit,
       cities: effectiveCities.length > 0 ? effectiveCities : undefined,
+      holdCachedRows: waitingForCity,
     })
   // Rows served from a server seed that no browser read has replaced yet:
   // `seedFirstScreen` stamps a seed `dataUpdatedAt: 0`, and any successful fetch
@@ -146,8 +160,18 @@ export function HomeShowListView({
     () => fetchedShows.map(show => show.id),
     [fetchedShows]
   )
+  // While the settled city's rows are still on their way, the rows on screen
+  // are about to be replaced, and a batch keyed on them would be thrown away.
+  // A failed refresh ends the fetch too, so the seeded rows then get theirs.
+  const rowsAwaitReplacement =
+    refreshAfterCitySettles && (waitingForCity || isFetching)
   const { data: saveCounts, fetchStatus: batchFetchStatus } =
-    useShowSaveCountBatch(fetchedIds, isAuthenticated, user?.id)
+    useShowSaveCountBatch(
+      fetchedIds,
+      isAuthenticated,
+      user?.id,
+      !rowsAwaitReplacement
+    )
 
   // Wait only while the batch is actually in flight. An errored or disabled
   // batch also has no data, and holding the list on those would leave the

@@ -109,6 +109,13 @@ function showListFilterKey({
 interface UseUpcomingShowsOptions extends ShowListFilterOptions {
   cursor?: string
   limit?: number
+  /**
+   * While true, rows already cached under this key (a server seed) are served
+   * as they are, with no request, however stale. A key with nothing cached is
+   * still fetched at once, so a caller never holds an empty list. When this
+   * turns false a stale entry revalidates once.
+   */
+  holdCachedRows?: boolean
 }
 
 interface UseShowsCalendarOptions extends ShowListFilterOptions {
@@ -141,7 +148,16 @@ interface UseShowsCalendarOptions extends ShowListFilterOptions {
  * A no-argument call sends NO query string at all, which is the bare endpoint.
  */
 export const useUpcomingShows = (options: UseUpcomingShowsOptions = {}) => {
-  const { cursor, limit, city, state, cities, tags, tagMatch } = options
+  const {
+    cursor,
+    limit,
+    city,
+    state,
+    cities,
+    tags,
+    tagMatch,
+    holdCachedRows = false,
+  } = options
 
   const params = new URLSearchParams()
   if (cursor) params.set('cursor', cursor)
@@ -168,6 +184,7 @@ export const useUpcomingShows = (options: UseUpcomingShowsOptions = {}) => {
     },
     staleTime: 5 * 60 * 1000, // 5 minutes
     placeholderData: keepPreviousData, // Keep old data visible while fetching
+    enabled: query => !holdCachedRows || query.state.data === undefined,
   })
 }
 

@@ -13,5 +13,7 @@ import { useHomeShowCitySelection } from '../hooks/useHomeShowCitySelection'
  */
 export function HomeShowList() {
   const selection = useHomeShowCitySelection()
-  return <HomeShowListView selection={selection} />
+  // This list is the one the server seeds, so it can paint while the city
+  // settles instead of asking twice.
+  return <HomeShowListView selection={selection} refreshAfterCitySettles />
 }

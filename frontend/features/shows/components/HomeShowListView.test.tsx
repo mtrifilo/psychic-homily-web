@@ -193,7 +193,12 @@ describe('HomeShowListView', () => {
     expect(screen.getByText('Not saved')).toBeInTheDocument()
     // The batch is keyed on every FETCHED row, so the exclusion is exact for
     // the page without a second read.
-    expect(mockUseShowSaveCountBatch).toHaveBeenCalledWith([1, 2], true, '42')
+    expect(mockUseShowSaveCountBatch).toHaveBeenCalledWith(
+      [1, 2],
+      true,
+      '42',
+      true
+    )
   })
 
   it('over-fetches by a constant headroom so the query key cannot churn', () => {
@@ -474,5 +479,54 @@ describe('HomeShowListView refresh states', () => {
     render(<HomeShowListView selection={selection} />)
 
     expect(rowsWrapper()).toHaveClass('opacity-60')
+  })
+})
+
+describe('HomeShowListView waiting for the city', () => {
+  const unsettled = { ...baseSelection, isSettled: false, isResolving: true }
+  const listOptions = () => mockUseUpcomingShows.mock.lastCall?.[0]
+  const batchEnabled = () => mockUseShowSaveCountBatch.mock.lastCall?.[3]
+
+  // The signed-in nearby list renders this view without the opt-in: its rows
+  // and hearts must not wait on geo.
+  it('without the opt-in, neither the rows nor the batch wait for the city', () => {
+    render(<HomeShowListView selection={unsettled} layout="rows" />)
+
+    expect(listOptions()).toMatchObject({ holdCachedRows: false })
+    expect(batchEnabled()).toBe(true)
+  })
+
+  it('with the opt-in, holds the cached rows and the batch until the city settles', () => {
+    render(<HomeShowListView selection={unsettled} refreshAfterCitySettles />)
+
+    expect(listOptions()).toMatchObject({ holdCachedRows: true })
+    expect(batchEnabled()).toBe(false)
+    // The held rows still paint.
+    expect(screen.getAllByTestId('show-card')).toHaveLength(2)
+  })
+
+  it('once settled, the batch waits only while the settled rows are in flight', () => {
+    mockUseUpcomingShows.mockReturnValue({
+      data: { shows },
+      isLoading: false,
+      isFetching: true,
+      error: null,
+    })
+    const { rerender } = render(
+      <HomeShowListView selection={baseSelection} refreshAfterCitySettles />
+    )
+    expect(listOptions()).toMatchObject({ holdCachedRows: false })
+    expect(batchEnabled()).toBe(false)
+
+    mockUseUpcomingShows.mockReturnValue({
+      data: { shows },
+      isLoading: false,
+      isFetching: false,
+      error: null,
+    })
+    rerender(
+      <HomeShowListView selection={baseSelection} refreshAfterCitySettles />
+    )
+    expect(batchEnabled()).toBe(true)
   })
 })
