@@ -37,7 +37,7 @@ type SourceConfigInfo struct {
 	ConsecutiveFailures int        `json:"consecutive_failures"`
 	// FetchKind, FetchConfig and RecipeCheckedAt are the fetch recipe; all
 	// three are null until a recipe is set.
-	FetchKind         *string          `json:"fetch_kind" doc:"How the source is fetched; known kinds are listed by the ph CLI"`
+	FetchKind         *string          `json:"fetch_kind" doc:"How the source is fetched, in a-z, 0-9, _ and -"`
 	FetchConfig       *json.RawMessage `json:"fetch_config" doc:"JSON object with the settings for fetch_kind"`
 	RecipeCheckedAt   *time.Time       `json:"recipe_checked_at" doc:"When the recipe was last written"`
 	LastFailureReason *string          `json:"last_failure_reason" doc:"Reason given with the most recent failed refresh; cleared by a successful refresh"`
@@ -161,7 +161,7 @@ type SetRecipeRequest struct {
 	Body struct {
 		EntityType  string           `json:"entity_type" enum:"venue,label" doc:"Entity kind"`
 		EntityID    uint             `json:"entity_id" doc:"ID of the venue or label"`
-		FetchKind   string           `json:"fetch_kind" doc:"How the source is fetched: 1 to 64 characters of a-z, 0-9, _ and -"`
+		FetchKind   string           `json:"fetch_kind" pattern:"^[a-z0-9_-]+$" maxLength:"64" doc:"How the source is fetched: 1 to 64 characters of a-z, 0-9, _ and -"`
 		FetchConfig *json.RawMessage `json:"fetch_config,omitempty" required:"false" doc:"JSON object (at most 16 KiB) with the settings for fetch_kind. May hold a value the venue's public page gives every browser; never a private credential. Omitted or null stores none."`
 	}
 }

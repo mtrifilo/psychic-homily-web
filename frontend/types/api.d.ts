@@ -15984,7 +15984,7 @@ export interface components {
             entity_type: string;
             /** @description JSON object with the settings for fetch_kind */
             fetch_config: unknown;
-            /** @description How the source is fetched; known kinds are listed by the ph CLI */
+            /** @description How the source is fetched, in a-z, 0-9, _ and - */
             fetch_kind: string | null;
             /** Format: int64 */
             id: number;

@@ -2,8 +2,8 @@
 -- refresh failed, on its source_configs row.
 --
 -- fetch_kind names the fetch method in lower case (a-z, 0-9, _ and -). It is
--- free text here on purpose: the list of known kinds lives in the ph CLI and
--- changes as feeds are measured, so no CHECK constraint pins it.
+-- free text here on purpose: kinds will change as feeds are measured, so no
+-- CHECK constraint pins it, and no list of known kinds is kept anywhere yet.
 --
 -- fetch_config is a JSON object whose shape depends on fetch_kind. It is
 -- opaque to the server, which checks only that it is an object and bounds its

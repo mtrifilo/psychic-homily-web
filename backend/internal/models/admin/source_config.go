@@ -22,11 +22,12 @@ const (
 //
 // FetchKind, FetchConfig and RecipeCheckedAt are the fetch recipe: how the
 // source is really fetched, which can differ from the public SourceURL.
-// FetchKind is free text whose known values live in the ph CLI. FetchConfig is
-// a JSON object opaque to the server; it may hold a value the venue's public
-// page hands to every browser, and must never hold a private credential, so
-// its contents are never logged. LastFailureReason belongs to the most recent
-// failed refresh and is cleared by a successful one.
+// FetchKind is free text of the shape a-z, 0-9, _ and -; no list of known
+// kinds is kept. FetchConfig is a JSON object opaque to the server; it may
+// hold a value the venue's public page hands to every browser, and must never
+// hold a private credential. Its contents are never logged: the write that
+// stores it runs with SQL logging silenced. LastFailureReason belongs to the
+// most recent failed refresh and is cleared by a successful one.
 type SourceConfig struct {
 	ID                  uint             `json:"id" gorm:"primaryKey"`
 	EntityType          string           `json:"entity_type" gorm:"column:entity_type;not null;uniqueIndex:idx_source_configs_entity"`

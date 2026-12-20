@@ -2,6 +2,12 @@ import type { EnvironmentConfig } from "./types";
 import { dim, gray, cyan, yellow } from "./ansi";
 import { recordMutationResponse } from "./revalidate";
 
+/**
+ * A JSON.parse reviver. The optional third argument carries the source text of
+ * a primitive, which lets a reviver keep a number's exact digits.
+ */
+export type JSONReviver = (key: string, value: unknown, context?: { source?: string }) => unknown;
+
 export class APIError extends Error {
   constructor(
     public status: number,
@@ -28,9 +34,9 @@ export class APIClient {
   }
 
   /** Make an authenticated GET request. */
-  async get<T>(path: string, params?: Record<string, string>): Promise<T> {
+  async get<T>(path: string, params?: Record<string, string>, reviver?: JSONReviver): Promise<T> {
     const url = this.buildUrl(path, params);
-    return this.request<T>("GET", url);
+    return this.request<T>("GET", url, undefined, reviver);
   }
 
   /** Make an authenticated POST request. */
@@ -157,6 +163,7 @@ export class APIClient {
     method: string,
     url: string,
     body?: unknown,
+    reviver?: JSONReviver,
   ): Promise<T> {
     const headers: Record<string, string> = {
       Authorization: `Bearer ${this.token}`,
@@ -216,7 +223,7 @@ export class APIClient {
 
     let parsed: T;
     try {
-      parsed = JSON.parse(text) as T;
+      parsed = JSON.parse(text, reviver) as T;
     } catch {
       return {} as T;
     }

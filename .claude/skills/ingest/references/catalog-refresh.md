@@ -51,4 +51,4 @@ bun run src/entry.ts --env <env> sources recipe venue <id> --kind <kind> --confi
 bun run src/entry.ts --env <env> sources show venue <id>
 ```
 
-`--kind` is lower case (`a-z0-9_-`). The config file is one JSON object, at most 16 KiB. It may hold a key the venue's public page hands to every browser; never a private credential. Setting a recipe replaces the whole recipe and stamps it as checked. Re-registering a source keeps its recipe.
+`--kind` is lower case (`a-z0-9_-`); no list of known kinds is kept yet, so name it for how the fetch works. `--config-file` is required: one JSON object, at most 16 KiB (`{}` when the kind needs no settings). It may hold a key the venue's public page hands to every browser; never a private credential. Setting a recipe replaces the whole recipe and stamps it as checked. Re-registering a source keeps its recipe.

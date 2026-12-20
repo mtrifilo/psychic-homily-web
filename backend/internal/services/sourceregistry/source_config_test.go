@@ -1,14 +1,17 @@
 package sourceregistry
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"log"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/suite"
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 
 	adminm "psychic-homily-backend/internal/models/admin"
 	"psychic-homily-backend/internal/testutil"
@@ -396,6 +399,10 @@ func (s *SourceConfigIntegrationTestSuite) TestSetRecipe_RejectsConfigJsonbWould
 		"NUL in a nested array": `{"k": [{"n": "\u0000"}]}`,
 		"invalid UTF-8":         "{\"k\": \"\xff\"}",
 		"trailing data":         `{"k": 1} {"j": 2}`,
+		"exponent too small":    `{"n": 1e-20000}`,
+		"exponent too large":    `{"n": 1e999999}`,
+		"exponent just over":    `{"n": [1.5E65]}`,
+		"exponent overflows":    `{"n": 1e99999999999999999999}`,
 	}
 	for name, cfg := range cases {
 		err := s.svc.SetRecipe(adminm.SourceEntityVenue, 16, "test_kind_a", raw(cfg))
@@ -421,4 +428,36 @@ func (s *SourceConfigIntegrationTestSuite) TestWrites_NotFoundIsErrSourceNotFoun
 	s.True(errors.Is(s.svc.SetRecipe(adminm.SourceEntityVenue, 998, "test_kind_a", nil), ErrSourceNotFound))
 	s.True(errors.Is(s.svc.IncrementFailures(adminm.SourceEntityVenue, 998, nil), ErrSourceNotFound))
 	s.True(errors.Is(s.svc.RecordRefresh(adminm.SourceEntityVenue, 998, nil), ErrSourceNotFound))
+}
+
+func (s *SourceConfigIntegrationTestSuite) TestSetRecipe_AcceptsExponentsAtTheBound() {
+	s.register(adminm.SourceEntityVenue, 18, "https://venue.example.com")
+	s.NoError(s.svc.SetRecipe(adminm.SourceEntityVenue, 18, "test_kind_a", raw(`{"a": 1e64, "b": 2.5E-64, "c": 1e+3}`)))
+}
+
+// U+2028 is 3 bytes in and 6 bytes once encoded, so a config under the bound
+// as sent can be over it as stored.
+func (s *SourceConfigIntegrationTestSuite) TestSetRecipe_BoundsConfigSizeOnceEncoded() {
+	s.register(adminm.SourceEntityVenue, 19, "https://venue.example.com")
+	cfg := `{"k":"` + strings.Repeat("\u2028", 3000) + `"}`
+	s.Require().Less(len(cfg), MaxFetchConfigBytes)
+
+	err := s.svc.SetRecipe(adminm.SourceEntityVenue, 19, "test_kind_a", raw(cfg))
+	s.Require().Error(err)
+	s.True(errors.Is(err, ErrInvalidInput))
+}
+
+// The SQL logger prints statements with their values filled in; the recipe
+// write must not hand it the config, even at the level that logs everything.
+func (s *SourceConfigIntegrationTestSuite) TestSetRecipe_ConfigNeverReachesTheSQLLogger() {
+	var logged bytes.Buffer
+	verbose := gormlogger.New(log.New(&logged, "", 0), gormlogger.Config{LogLevel: gormlogger.Info})
+	svc := NewSourceConfigService(s.db.Session(&gorm.Session{Logger: verbose}))
+
+	_, err := svc.CreateOrUpdate(&adminm.SourceConfig{EntityType: adminm.SourceEntityVenue, EntityID: 23, SourceURL: ptr("https://venue.example.com")})
+	s.Require().NoError(err)
+	s.Require().Contains(logged.String(), "source_configs", "the logger in this test must be logging statements")
+
+	s.Require().NoError(svc.SetRecipe(adminm.SourceEntityVenue, 23, "test_kind_a", raw(`{"page_key": "never-log-this-value"}`)))
+	s.NotContains(logged.String(), "never-log-this-value")
 }

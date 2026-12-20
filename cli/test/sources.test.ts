@@ -11,6 +11,8 @@ import {
   parseFetchConfig,
   normalizeFailureReason,
   staleRows,
+  keepExactNumbers,
+  readFetchConfigFile,
   MAX_FETCH_CONFIG_BYTES,
   MAX_FETCH_KIND_LENGTH,
   MAX_FAILURE_REASON_LENGTH,
@@ -224,7 +226,7 @@ describe("getSource", () => {
 
     const out = await getSource(client, "venue", "7");
 
-    expect(getFn).toHaveBeenCalledWith("/admin/sources/venue/7");
+    expect(getFn).toHaveBeenCalledWith("/admin/sources/venue/7", undefined, keepExactNumbers);
     expect(out.fetch_kind).toBe("some_kind");
     expect(out.fetch_config).toEqual({ a: 1 });
   });
@@ -333,5 +335,52 @@ describe("staleRows", () => {
     const rows = staleRows([sample({ last_failure_reason: "bad\u001b[2Jreason", fetch_kind: "k\u202e" })]);
     expect(rows[1][6]).not.toContain("\u001b");
     expect(rows[1][4]).not.toContain("\u202e");
+  });
+});
+
+describe("exact numbers in a fetch config", () => {
+  const big = "12345678901234567890";
+
+  test("parseFetchConfig keeps digits a double cannot hold", () => {
+    const config = parseFetchConfig(`{"id": ${big}, "f": 0.1000000000000000000001, "n": 7, "e": 1e5}`);
+    expect(JSON.stringify(config)).toBe(`{"id":${big},"f":0.1000000000000000000001,"n":7,"e":1e5}`);
+    expect(config.n).toBe(7);
+  });
+
+  test("setRecipe sends the original digits", async () => {
+    const putFn = mock(() => Promise.resolve(sample()));
+    const client = createMockClient({ put: putFn });
+
+    await setRecipe(client, "venue", "7", "some_kind", parseFetchConfig(`{"id": ${big}}`));
+
+    const [, body] = (putFn.mock.calls[0] as unknown as [string, unknown]);
+    expect(JSON.stringify(body)).toContain(`"fetch_config":{"id":${big}}`);
+  });
+
+  test("keepExactNumbers leaves ordinary numbers as numbers", () => {
+    const row = JSON.parse(`{"consecutive_failures": 2, "fetch_config": {"id": ${big}}}`, keepExactNumbers as never);
+    expect(row.consecutive_failures).toBe(2);
+    expect(JSON.stringify(row.fetch_config)).toBe(`{"id":${big}}`);
+  });
+});
+
+describe("readFetchConfigFile", () => {
+  test("refuses an empty path instead of storing no config", async () => {
+    await expect(readFetchConfigFile("")).rejects.toThrow(/--config-file is empty/);
+    await expect(readFetchConfigFile("  ")).rejects.toThrow(/--config-file is empty/);
+  });
+
+  test("refuses a missing file", async () => {
+    await expect(readFetchConfigFile("/nonexistent/dir/recipe.json")).rejects.toThrow(/not found/);
+  });
+
+  test("reads and parses an existing file", async () => {
+    const path = `${process.env.TMPDIR ?? "/tmp"}/ph-sources-recipe-${process.pid}.json`;
+    await Bun.write(path, '{"a": 1}');
+    try {
+      expect(await readFetchConfigFile(path)).toEqual({ a: 1 });
+    } finally {
+      await Bun.file(path).delete();
+    }
   });
 });

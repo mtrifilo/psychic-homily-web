@@ -1,4 +1,4 @@
-import { APIClient } from "../lib/api";
+import { APIClient, type JSONReviver } from "../lib/api";
 import type { EnvironmentConfig } from "../lib/types";
 import * as display from "../lib/display";
 import { printable, printableJSON } from "../lib/radio";
@@ -22,10 +22,12 @@ export interface SourceConfigInfo {
 
 const ENTITY_TYPES = ["venue", "label"];
 
-/**
- * The shape rule for a fetch kind, the same one the backend enforces. Which
- * kinds exist is not fixed here: any kind of this shape is accepted, because
- * kinds change as feeds are measured.
+/*
+ * The kind shape and the three bounds below mirror the backend's
+ * (backend/internal/services/sourceregistry/source_config.go), so a bad value
+ * is refused before it is sent: change both together. No list of known kinds
+ * is kept: any kind of this shape is accepted, because kinds change as feeds
+ * are measured.
  */
 const FETCH_KIND_PATTERN = /^[a-z0-9_-]+$/;
 export const MAX_FETCH_KIND_LENGTH = 64;
@@ -35,6 +37,20 @@ export const MAX_FETCH_CONFIG_BYTES = 16 * 1024;
 
 /** Longest failure reason the backend accepts, in characters after trimming. */
 export const MAX_FAILURE_REASON_LENGTH = 1000;
+
+/**
+ * A JSON.parse reviver that keeps any number whose JavaScript value would not
+ * write back as the same text (an integer above 2^53, a decimal with more
+ * digits than a double holds) as raw JSON, so JSON.stringify emits its
+ * original digits. A fetch config is opaque: a feed id must reach the server,
+ * and come back from it, exactly as written.
+ */
+export const keepExactNumbers: JSONReviver = (_key, value, context) => {
+  if (typeof value === "number" && context?.source !== undefined && JSON.stringify(value) !== context.source) {
+    return (JSON as unknown as { rawJSON(text: string): unknown }).rawJSON(context.source);
+  }
+  return value;
+};
 
 export interface StaleOptions {
   limit?: string | number;
@@ -75,7 +91,7 @@ export function validateFetchKind(kind: string): string {
 export function parseFetchConfig(text: string): Record<string, unknown> {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(text);
+    parsed = JSON.parse(text, keepExactNumbers as (key: string, value: unknown) => unknown);
   } catch {
     throw new Error("--config-file is not valid JSON");
   }
@@ -87,6 +103,18 @@ export function parseFetchConfig(text: string): Record<string, unknown> {
     throw new Error(`--config-file is ${size} bytes as JSON; the limit is ${MAX_FETCH_CONFIG_BYTES}`);
   }
   return parsed as Record<string, unknown>;
+}
+
+/**
+ * Read and parse a --config-file. An empty path is refused rather than read as
+ * "no config", because a recipe write replaces the stored config and an unset
+ * shell variable must not erase it.
+ */
+export async function readFetchConfigFile(path: string): Promise<Record<string, unknown>> {
+  if (path.trim() === "") throw new Error("--config-file is empty");
+  const file = Bun.file(path);
+  if (!(await file.exists())) throw new Error(`--config-file not found: ${path}`);
+  return parseFetchConfig(await file.text());
 }
 
 /** Trim a failure reason; a blank one is no reason. Throws when too long. */
@@ -156,7 +184,7 @@ export async function recordRefresh(
 /** Fetch one registered source with its recipe and failure state. */
 export async function getSource(client: APIClient, entityType: string, entityId: string): Promise<SourceConfigInfo> {
   const { entityType: t, entityId: id } = parseEntity(entityType, entityId);
-  return client.get<SourceConfigInfo>(`/admin/sources/${t}/${id}`);
+  return client.get<SourceConfigInfo>(`/admin/sources/${t}/${id}`, undefined, keepExactNumbers);
 }
 
 /**
@@ -275,16 +303,11 @@ export async function runSourcesRecipe(
   entityType: string,
   entityId: string,
   env: EnvironmentConfig,
-  opts: { kind: string; configFile?: string },
+  opts: { kind: string; configFile: string },
 ): Promise<void> {
   const client = new APIClient(env);
   try {
-    let config: Record<string, unknown> | undefined;
-    if (opts.configFile) {
-      const file = Bun.file(opts.configFile);
-      if (!(await file.exists())) throw new Error(`--config-file not found: ${opts.configFile}`);
-      config = parseFetchConfig(await file.text());
-    }
+    const config = await readFetchConfigFile(opts.configFile);
     const out = await setRecipe(client, entityType, entityId, opts.kind, config);
     display.success(
       `Set recipe for ${out.entity_type} ${out.entity_id}: ${printable(out.fetch_kind ?? "")}${out.fetch_config ? " with config" : ", no config"}`,
