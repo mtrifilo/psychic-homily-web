@@ -55,11 +55,19 @@ vi.mock('next-themes', () => ({
 }))
 
 // The mark is a chunk of its own, covered by HomeBarMark.test.tsx; this suite
-// checks only where the bar puts it and the width rule it gives it.
+// checks only where the bar puts it, the width rule it gives it, and what the
+// bar does when the chunk fails (the mock throws, as a rejected import does).
+let mockBarMarkFails = false
 vi.mock('@/features/home/components/HomeBarMark', () => ({
-  HomeBarMark: ({ className }: { className?: string }) => (
-    <div role="img" aria-label="Psychic Homily" data-testid="home-bar-mark" className={className} />
-  ),
+  HomeBarMark: ({ className }: { className?: string }) => {
+    if (mockBarMarkFails) throw new Error('Failed to load chunk')
+    return <div role="img" aria-label="Psychic Homily" data-testid="home-bar-mark" className={className} />
+  },
+}))
+
+const mockCaptureException = vi.fn()
+vi.mock('@sentry/nextjs', () => ({
+  captureException: (...args: unknown[]) => mockCaptureException(...args),
 }))
 
 vi.mock('@/features/notifications/components/NotificationBell', () => ({
@@ -76,6 +84,7 @@ describe('TopBar', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockPathname = '/'
+    mockBarMarkFails = false
     mockAuthContext.mockReturnValue(authFixture())
     setStoredNavShortcuts(undefined)
   })
@@ -109,6 +118,22 @@ describe('TopBar', () => {
       expect(eyeCell(brand)).toHaveClass('hidden', 'sm:block')
       expect(within(brand).getByText('Psychic Homily')).toHaveClass('hidden', 'sm:inline')
       expect(within(brand).queryByRole('heading')).not.toBeInTheDocument()
+    })
+
+    it('shows the eye on the signed-in Home tab when the mark fails to load, and reports it', () => {
+      mockBarMarkFails = true
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      mockAuthContext.mockReturnValue(signedIn())
+      render(<TopBar />)
+
+      const brand = screen.getByRole('link', { name: 'Psychic Homily, home' })
+      expect(brand).toHaveAttribute('href', '/')
+      expect(within(brand).queryByRole('img', { name: 'Psychic Homily' })).not.toBeInTheDocument()
+      expect(eyeCell(brand)).not.toHaveClass('hidden')
+      expect(mockCaptureException).toHaveBeenCalledWith(expect.any(Error), {
+        tags: { section: 'home-bar-mark' },
+      })
+      vi.mocked(console.error).mockRestore()
     })
 
     it('keeps the eye on every other route for a signed-in viewer', () => {

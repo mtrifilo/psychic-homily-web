@@ -1,9 +1,11 @@
 'use client'
 
+import { useState } from 'react'
 import dynamic from 'next/dynamic'
 import Image from 'next/image'
 import { usePathname } from 'next/navigation'
 import { ChromeLink } from '@/components/layout/nav/ChromeLink'
+import { CanvasSectionErrorBoundary } from '@/components/shared/CanvasSectionErrorBoundary'
 import { Moon, Sun } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useAuthContext } from '@/lib/context/AuthContext'
@@ -40,7 +42,8 @@ const glitchFilter = (
 // account preferences it reads: the chunk is fetched only where the mark
 // renders, and the server render of such a page preloads it. Its own
 // Suspense boundary (the `loading` fallback, which draws nothing) keeps a
-// pending fetch from suspending anything around the bar.
+// pending fetch from suspending anything around the bar. A failed fetch
+// throws to the error boundary around it, and the bar shows the eye instead.
 const HomeBarMark = dynamic(
   () => import('@/features/home/components/HomeBarMark').then(module => module.HomeBarMark),
   { loading: () => null }
@@ -75,8 +78,11 @@ export function TopBar() {
   const { toggle: toggleTheme } = useThemeToggle()
   const pathname = usePathname()
   const { user, authStatus } = useAuthContext()
+  // Latched for the life of the bar: next/dynamic caches a failed import, so
+  // rendering the mark again would only throw again.
+  const [barMarkFailed, setBarMarkFailed] = useState(false)
   const showsHomeWordmark =
-    pathname === '/' && authStatus === 'authenticated' && user !== null
+    pathname === '/' && authStatus === 'authenticated' && user !== null && !barMarkFailed
   // Only a bar of a person's own links may lose one to a narrow row. See the
   // width note on the right group.
   const linksMayDrop = !isDefaultTopBar(useNavShortcuts().topBar)
@@ -106,7 +112,9 @@ export function TopBar() {
                 padding: 100vw less the two 16px paddings, the search target
                 and a 16px gap. Nothing else shares the row below `sm`. */}
             {showsHomeWordmark && (
-              <HomeBarMark className="max-w-[calc(100vw-5.25rem)] sm:hidden" />
+              <CanvasSectionErrorBoundary sentryTag="home-bar-mark" onError={() => setBarMarkFailed(true)}>
+                <HomeBarMark className="max-w-[calc(100vw-5.25rem)] sm:hidden" />
+              </CanvasSectionErrorBoundary>
             )}
             <div
               className={cn(

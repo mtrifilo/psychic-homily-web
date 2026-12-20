@@ -21,10 +21,16 @@ import {
  * its strikes as stroke calls on the mark's own canvas (bolts are the only
  * strokes the rig draws) and its redraws as clears. Launch options can only
  * be set for a whole file.
+ *
+ * Taps are touches, as on a phone: the home link takes its coarse-pointer
+ * path. Every tap is on `/`, where the link also points, so the URL cannot
+ * show that the link followed; the history writes the router makes can.
  */
 test.use({
   launchOptions: { args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] },
   viewport: { width: 390, height: 844 },
+  hasTouch: true,
+  isMobile: true,
 })
 
 const NAMEPLATE_PREFERENCES_API = '/api/auth/preferences/nameplate'
@@ -34,6 +40,7 @@ const INTRO_PLAYED_KEY = 'ph-wordmark-intro-played'
 const ARRIVAL_WATCH_MS = 2000
 
 type Canvas2DCalls = { strokes: WeakMap<object, number>; clears: WeakMap<object, number> }
+type HistoryWrites = { historyWrites: number }
 
 function homeLink(page: Page): Locator {
   return page.getByRole('banner').getByRole('link', { name: 'Psychic Homily, home' })
@@ -109,15 +116,38 @@ async function expectCanvas2DRig(mark: Locator) {
 async function openCanvas2DMark(page: Page) {
   await pinCanvas2D(page)
   await countCanvas2DCalls(page)
+  await countHistoryWrites(page)
   await page.goto('/')
   const mark = barMark(page)
   await expectCanvas2DRig(mark)
   return mark
 }
 
-/** Taps the mark left of centre, where a strike lands in the letters. */
-async function tapMark(mark: Locator) {
-  await mark.click({ position: { x: 100, y: 15 } })
+/** Counts the router's history writes (a link it follows to the URL already
+ *  shown replaces the entry), from the page's first script on. */
+async function countHistoryWrites(page: Page) {
+  await page.addInitScript(() => {
+    const host = window as unknown as HistoryWrites
+    host.historyWrites = 0
+    for (const name of ['pushState', 'replaceState'] as const) {
+      const original = history[name]
+      history[name] = function (this: History, ...args: Parameters<History['pushState']>) {
+        host.historyWrites++
+        return original.apply(this, args)
+      }
+    }
+  })
+}
+
+/** Taps the mark left of centre, where a strike lands in the letters, and
+ *  waits for the home link to have been followed. Needs countHistoryWrites. */
+async function tapMarkAndFollow(mark: Locator) {
+  const page = mark.page()
+  const writes = () => page.evaluate(() => (window as unknown as HistoryWrites).historyWrites)
+  const before = await writes()
+  await mark.tap({ position: { x: 100, y: 15 } })
+  await expect.poll(writes, { message: 'the home link did not follow the tap' }).toBeGreaterThan(before)
+  await expect(page).toHaveURL(/\/$/)
 }
 
 async function setMotion(page: Page, motion: boolean) {
@@ -132,6 +162,7 @@ test.describe('Phone bar mark (signed in, 390)', () => {
     authenticatedPage: page,
   }) => {
     await countWebGL2DrawCalls(page)
+    await countHistoryWrites(page)
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.goto('/')
     const pinned = await page.evaluate(() => ({
@@ -162,8 +193,7 @@ test.describe('Phone bar mark (signed in, 390)', () => {
     // The bar holds no control of the mark's: only search.
     await expect(page.getByRole('banner').getByRole('button', { name: /animation/i })).toHaveCount(0)
 
-    await tapMark(mark)
-    await expect(page).toHaveURL(/\/$/)
+    await tapMarkAndFollow(mark)
     const afterTap = await watchMarkDrawCalls(mark, REST_WATCH_FRAMES)
     expect(afterTap.during, 'a tap redrew the mark under reduced motion').toBe(0)
   })
@@ -191,8 +221,7 @@ test.describe('Phone bar mark (signed in, 390)', () => {
     // mark: the same-page hop neither remounts it nor cuts the strike short.
     await mark.evaluate(el => (el.dataset.probe = 'kept'))
     const strokesBeforeTap = (await readFlatCanvas(mark)).strokes
-    await tapMark(mark)
-    await expect(page).toHaveURL(/\/$/)
+    await tapMarkAndFollow(mark)
     await expect.poll(async () => (await readFlatCanvas(mark)).strokes).toBeGreaterThan(strokesBeforeTap)
     await page.waitForTimeout(150)
     expect((await canvasCallsOver(mark, 250)).strokes, 'the strike was cut short').toBeGreaterThan(0)
@@ -225,8 +254,7 @@ test.describe('Phone bar mark (signed in, 390)', () => {
       expect((await readFlatCanvas(mark)).strokes, 'a strike fired by itself with motion off').toBe(0)
       expect(await page.evaluate(key => sessionStorage.getItem(key), INTRO_PLAYED_KEY)).toBeNull()
 
-      await tapMark(mark)
-      await expect(page).toHaveURL(/\/$/)
+      await tapMarkAndFollow(mark)
       await expect.poll(async () => (await readFlatCanvas(mark)).strokes).toBeGreaterThan(0)
     } finally {
       await setMotion(page, true)
@@ -237,6 +265,9 @@ test.describe('Phone bar mark (signed in, 390)', () => {
     await page.setViewportSize({ width: 640, height: 900 })
     await page.goto('/')
     await expect(homeLink(page).locator('img')).toBeVisible()
-    await expect(barMark(page)).toBeHidden()
+    // Rendered, and hidden by the breakpoint: not merely absent.
+    const hiddenMark = homeLink(page).getByRole('img', { name: 'Psychic Homily', includeHidden: true })
+    await expect(hiddenMark).toHaveCount(1)
+    await expect(hiddenMark).toBeHidden()
   })
 })

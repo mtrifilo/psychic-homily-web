@@ -28,32 +28,41 @@ import { WORDMARK_ONE_LINE } from './scrying-grid/wordmarkPresets'
  * the laid-out bar, whose height is `--topbar-height`, rather than kept as a
  * second number that could drift from it, and the rig is held until it is
  * known. A mark with no box (hidden at this breakpoint) is measured once it
- * has one; until then it loads no rig either.
+ * has one; until then it loads no rig either. Mounted outside a `<header>`,
+ * there is no bar to measure: the rig strikes from its default origin, and
+ * development says so, rather than holding the mark still for good.
  */
 export function HomeBarMark({ className }: { className?: string }) {
   const preferences = useShownNameplatePreferences()
   const wrapperRef = useRef<HTMLSpanElement>(null)
-  const [strikeOriginAbove, setStrikeOriginAbove] = useState<number | null>(null)
+  // null until the origin is known; undefined when there is no bar to measure.
+  const [strikeOriginAbove, setStrikeOriginAbove] = useState<number | undefined | null>(null)
 
   useLayoutEffect(() => {
     const wrapper = wrapperRef.current
     const mark = wrapper?.firstElementChild
     const bar = wrapper?.closest('header')
-    if (!mark || !bar) return
     const measure = () => {
+      if (!mark || !bar) return setStrikeOriginAbove(undefined)
       const box = mark.getBoundingClientRect()
       if (box.height === 0) return
       setStrikeOriginAbove(box.top - bar.getBoundingClientRect().top)
     }
     measure()
+    if (!mark || !bar) {
+      if (process.env.NODE_ENV !== 'production') {
+        console.error('HomeBarMark: no wordmark inside a <header> to measure; striking from the default origin.')
+      }
+      return
+    }
     const boxWatch = new ResizeObserver(measure)
     boxWatch.observe(mark)
     boxWatch.observe(bar)
     return () => boxWatch.disconnect()
   }, [])
 
-  const rigTuning = useMemo<Partial<RigTuning> | undefined>(
-    () => (strikeOriginAbove === null ? undefined : { timedStrikes: false, strikeOriginAbove }),
+  const rigTuning = useMemo<Partial<RigTuning>>(
+    () => (strikeOriginAbove == null ? { timedStrikes: false } : { timedStrikes: false, strikeOriginAbove }),
     [strikeOriginAbove]
   )
   const running = preferences.known && preferences.motion

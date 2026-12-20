@@ -50,8 +50,12 @@ function client(payload?: unknown) {
 const layout = { barTop: 0, markTop: 12.5, markHeight: 30 }
 const resizeCallbacks: ResizeObserverCallback[] = []
 
-function renderMark(queryClient: QueryClient, ui = <HomeBarMark className="max-w-test sm:hidden" />) {
-  return renderWithProviders(<header>{ui}</header>, { queryClient })
+function renderMark(
+  queryClient: QueryClient,
+  { inBar = true }: { inBar?: boolean } = {},
+  ui = <HomeBarMark className="max-w-test sm:hidden" />
+) {
+  return renderWithProviders(inBar ? <header>{ui}</header> : <div>{ui}</div>, { queryClient })
 }
 
 const wordmark = () => screen.getByTestId('wordmark')
@@ -128,7 +132,7 @@ describe('HomeBarMark', () => {
     layout.markHeight = 0
     renderMark(client(profile()))
     expect(wordmark()).toHaveAttribute('data-held', 'true')
-    expect(wordmark()).toHaveAttribute('data-tuning', 'none')
+    expect(JSON.parse(wordmark().dataset.tuning!)).toEqual({ timedStrikes: false })
 
     layout.markHeight = 30
     act(() => {
@@ -136,6 +140,14 @@ describe('HomeBarMark', () => {
     })
     expect(wordmark()).toHaveAttribute('data-held', 'false')
     expect(JSON.parse(wordmark().dataset.tuning!).strikeOriginAbove).toBe(12.5)
+  })
+
+  it('outside a bar, runs from the default strike origin and says so in development', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    renderMark(client(profile()), { inBar: false })
+    expect(wordmark()).toHaveAttribute('data-held', 'false')
+    expect(JSON.parse(wordmark().dataset.tuning!)).toEqual({ timedStrikes: false })
+    expect(consoleError).toHaveBeenCalledWith(expect.stringContaining('no wordmark inside a <header>'))
   })
 
   it('holds the still frame until the profile has answered, then follows the account', async () => {
@@ -179,6 +191,7 @@ describe('HomeBarMark', () => {
     const queryClient = client(profile())
     renderMark(
       queryClient,
+      {},
       <>
         <HomeBarMark />
         <SettingsSwitch />

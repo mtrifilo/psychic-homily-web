@@ -1,7 +1,9 @@
 /**
  * Hero Lab: the candidate behaviours for the phone bar mark (306x30, the
- * `bar` preset) that the bar-mark study sketches. A sketch, not a choice: the
- * owner picks from these, and none of them is mounted outside the lab.
+ * `bar` preset) that the bar-mark study sketches. Sketches for comparison:
+ * the bar ships HomeBarMark.tsx, the `breath` behaviour without a control and
+ * with its strike origin measured from the laid-out bar, not the constant
+ * below.
  *
  * Plain data and rig tuning only: no engine code, so the lab page loads the
  * rig the way a page does, through the wordmark.

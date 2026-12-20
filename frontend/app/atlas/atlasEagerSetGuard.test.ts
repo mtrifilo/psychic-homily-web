@@ -115,7 +115,6 @@ const WORDMARK = 'features/home/components/scrying-grid/ScryingGridWordmark.tsx'
  *  may reach it statically. A new mount belongs here, so its graph is checked
  *  too. */
 const WORDMARK_MOUNTS = [
-  'components/layout/TopBar.tsx',
   'features/home/components/HomeBarMark.tsx',
   'features/home/components/HomeHero.tsx',
   'features/home/components/HomeNameplate.tsx',
@@ -128,7 +127,7 @@ const FORBIDDEN_ON_EVERY_ROUTE: ReadonlyArray<readonly [label: string, matches: 
   ['shows components', id => id.startsWith('features/shows/components/')],
   // The palette deep-imports TagOfficialIndicator; the barrels would bring TagDetail.
   ['the tags barrels', id => id === 'features/tags/index.ts' || id === 'features/tags/components/index.ts'],
-  // The top bar's wordmark loads the rig through loadRigEngine's import().
+  // The bar's mark loads the rig through loadRigEngine's import().
   ['the wordmark rig engine', id => RIG_ENGINE_MODULES.includes(id) || id === BOLT_GEOMETRY],
 ]
 
@@ -139,6 +138,8 @@ interface Edge {
   target: string
   /** Named imports of an npm package, for packages that ship primitives by name. */
   names: string[]
+  /** Reached through a server-rendered `next/dynamic` call, not an import. */
+  preloaded: boolean
 }
 
 interface ModuleInfo {
@@ -201,16 +202,16 @@ function readModule(file: string): ModuleInfo {
       specifier = statement.moduleSpecifier
     }
     if (!specifier || !ts.isStringLiteral(specifier) || NON_SOURCE.test(specifier.text)) continue
-    addEdge(info, file, specifier.text, names)
+    addEdge(info, file, specifier.text, names, false)
   }
-  for (const specifier of preloadedDynamicImports(source)) addEdge(info, file, specifier, [])
+  for (const specifier of preloadedDynamicImports(source)) addEdge(info, file, specifier, [], true)
   moduleCache.set(file, info)
   return info
 }
 
-function addEdge(info: ModuleInfo, file: string, specifier: string, names: string[]) {
+function addEdge(info: ModuleInfo, file: string, specifier: string, names: string[], preloaded: boolean) {
   const target = resolve(file, specifier)
-  if (target) info.edges.push({ target, names })
+  if (target) info.edges.push({ target, names, preloaded })
   else info.unresolved.push(specifier)
 }
 
@@ -273,7 +274,13 @@ interface Graph {
   unresolved: string[]
 }
 
-function clientGraph(entries: readonly string[]): Graph {
+/**
+ * `throughPreloaded: false` leaves out what only a server-rendered
+ * `next/dynamic` call reaches: those chunks are fetched only on a page whose
+ * server render draws the component, so they are not in the scripts every
+ * route loads.
+ */
+function clientGraph(entries: readonly string[], { throughPreloaded = true } = {}): Graph {
   const client = new Map<string, string[]>()
   const unresolved: string[] = []
   const seen = new Set<string>()
@@ -299,6 +306,7 @@ function clientGraph(entries: readonly string[]): Graph {
     const isClient = inClient || info.useClient
     if (isClient) record(relative(file), chain)
     for (const edge of info.edges) {
+      if (edge.preloaded && !throughPreloaded) continue
       const next = [...chain, relative(edge.target)]
       if (isClient && edge.target === 'npm:radix-ui') {
         for (const name of edge.names) record(`npm:radix-ui/${name}`, next)
@@ -338,6 +346,27 @@ describe('the client graph every route loads', () => {
       expect(offenders(graph, matches), `${label} is reachable from the root layout: ${HOW_TO_FIX}`).toEqual([])
     })
   }
+})
+
+describe('the scripts every route loads, without the chunks a page preloads', () => {
+  const graph = clientGraph(ROOT_ENTRIES, { throughPreloaded: false })
+
+  // The top bar is on every route, and its mark only on the signed-in home
+  // below sm: the mark, the wordmark and the preferences it reads come in the
+  // mark's own chunk.
+  it('do not contain the bar mark, the wordmark or the nameplate preferences', () => {
+    expect(graph.client.has('components/layout/TopBar.tsx'), 'the walk should reach the top bar').toBe(true)
+    expect(
+      offenders(graph, id =>
+        [
+          'features/home/components/HomeBarMark.tsx',
+          WORDMARK,
+          'features/home/hooks/useNameplatePreferences.ts',
+        ].includes(id),
+      ),
+      `load the bar mark through TopBar's next/dynamic call only`,
+    ).toEqual([])
+  })
 })
 
 describe('the wordmark mounts', () => {

@@ -274,7 +274,7 @@ describe('rig field arrival and timer', () => {
     expect(field.nextStrikeAt - field.time).toBeGreaterThanOrEqual(5000 - 32)
   })
 
-  it('fires no timed strike with timed strikes off, while a requested one still runs', () => {
+  it('fires no timed strike while paused and keeps the schedule, while a requested one still runs', () => {
     const tuning = resolveRigTuning({ strikeIntervalMs: [5000, 5000] })
     const field = createRigField({
       points: [{ x: 10, y: 10 }],
@@ -286,13 +286,13 @@ describe('rig field arrival and timer', () => {
     })
     const due = field.nextStrikeAt
     while (field.time < due + 2000) {
-      stepRigField(field, 16, tuning, null, { timedStrikes: false })
+      stepRigField(field, 16, tuning, null, { paused: true })
     }
     expect(field.bolts).toHaveLength(0)
     expect(field.nextStrikeAt).toBe(due)
 
     expect(requestRigStrike(field, tuning, 10)).not.toBeNull()
-    stepRigField(field, 16, tuning, null, { timedStrikes: false })
+    stepRigField(field, 16, tuning, null, { paused: true })
     expect(field.bolts).toHaveLength(1)
   })
 
