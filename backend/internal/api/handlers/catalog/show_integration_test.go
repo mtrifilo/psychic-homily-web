@@ -78,6 +78,41 @@ func (s *ShowHandlerIntegrationSuite) TestCreateShow_Success() {
 	s.Equal("approved", resp.Body.Status)
 }
 
+// The auto-save lands in saved_shows for a session submitter and not for an
+// API-token principal (testhelpers.CtxWithUser carries no session flag, as the
+// JWT middleware builds it for a phk_ token).
+func (s *ShowHandlerIntegrationSuite) TestCreateShow_AutoSavesOnlyForASession() {
+	cases := []struct {
+		name      string
+		ctx       func(*authm.User) context.Context
+		wantSaved bool
+	}{
+		{"api token", testhelpers.CtxWithUser, false},
+		{"session", func(u *authm.User) context.Context { return testhelpers.CtxWithSession(u, time.Now()) }, true},
+	}
+	for _, tc := range cases {
+		s.Run(tc.name, func() {
+			user := testhelpers.CreateTestUser(s.deps.DB)
+			venue := testhelpers.CreateVerifiedVenue(s.deps.DB, "Valley Bar "+tc.name, "Phoenix", "AZ")
+			title := "Saved Or Not " + tc.name
+			req := &CreateShowRequest{}
+			req.Body.Title = &title
+			req.Body.EventDate = time.Now().UTC().AddDate(0, 0, 14)
+			req.Body.City = "Phoenix"
+			req.Body.State = "AZ"
+			req.Body.Venues = []Venue{{ID: &venue.ID}}
+			req.Body.Artists = []Artist{{Name: testhelpers.StringPtr("Saved Or Not Artist " + tc.name)}}
+
+			resp, err := s.handler.CreateShowHandler(tc.ctx(user), req)
+			s.Require().NoError(err)
+
+			saved, err := s.deps.SavedShowService.IsShowSaved(user.ID, resp.Body.ID)
+			s.Require().NoError(err)
+			s.Equal(tc.wantSaved, saved)
+		})
+	}
+}
+
 func (s *ShowHandlerIntegrationSuite) TestCreateShow_AdminAutoApproved() {
 	admin := testhelpers.CreateAdminUser(s.deps.DB)
 	venue := testhelpers.CreateVerifiedVenue(s.deps.DB, "Valley Bar", "Phoenix", "AZ")

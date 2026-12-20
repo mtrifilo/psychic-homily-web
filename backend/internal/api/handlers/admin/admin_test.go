@@ -954,6 +954,107 @@ func TestImportShowConfirmHandler_Success(t *testing.T) {
 	}
 }
 
+// importDiscordPosts records what an import handler posted to Discord.
+type importDiscordPosts struct {
+	shows  []uint
+	venues []uint
+}
+
+// importAnnouncingHandler returns a handler whose imports succeed with a show
+// on a new unverified venue, so a new-venue notice has a reason to fire, and
+// which records every Discord post. AdminShowHandler holds no saved-show
+// service, so an import cannot add a show to anyone's list.
+func importAnnouncingHandler(posts *importDiscordPosts) *AdminShowHandler {
+	return adminShowHandler(func(ah *AdminShowHandler) {
+		ah.showImportService = &testhelpers.MockShowImportService{
+			ConfirmShowImportFn: func(_ []byte, _ bool) (*contracts.ShowResponse, error) {
+				isNew := true
+				return &contracts.ShowResponse{
+					ID:     100,
+					Venues: []contracts.VenueResponse{{ID: 5, Name: "New Room", City: "Phoenix", State: "AZ", IsNewVenue: &isNew}},
+				}, nil
+			},
+		}
+		ah.discordService = &testhelpers.MockDiscordService{
+			NotifyNewShowFn: func(show *contracts.ShowResponse) {
+				posts.shows = append(posts.shows, show.ID)
+			},
+			NotifyNewVenueFn: func(venueID uint, _, _, _ string, _ *string) {
+				posts.venues = append(posts.venues, venueID)
+			},
+		}
+	})
+}
+
+// sessionAdminCtx is adminCtx as the JWT middleware builds it for a session
+// rather than for an API token.
+func sessionAdminCtx() context.Context {
+	return testhelpers.CtxWithSession(&authm.User{ID: 1, IsAdmin: true}, time.Now())
+}
+
+func TestImportShowConfirmHandler_AnnouncesOnlyForASession(t *testing.T) {
+	cases := []struct {
+		name      string
+		ctx       context.Context
+		wantShows int
+	}{
+		{"api token", adminCtx(), 0},
+		{"session", sessionAdminCtx(), 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var posts importDiscordPosts
+			h := importAnnouncingHandler(&posts)
+			req := &ImportShowConfirmRequest{}
+			req.Body.Content = base64.StdEncoding.EncodeToString([]byte("# Test Show"))
+			if _, err := h.ImportShowConfirmHandler(tc.ctx, req); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if len(posts.shows) != tc.wantShows {
+				t.Errorf("NotifyNewShow called %d times, want %d", len(posts.shows), tc.wantShows)
+			}
+			if len(posts.venues) != 0 {
+				t.Errorf("NotifyNewVenue called for an import: %v", posts.venues)
+			}
+		})
+	}
+}
+
+func TestBulkImportConfirmHandler_AnnouncesOnlyForASession(t *testing.T) {
+	cases := []struct {
+		name      string
+		ctx       context.Context
+		wantShows int
+	}{
+		{"api token", adminCtx(), 0},
+		{"session", sessionAdminCtx(), 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var posts importDiscordPosts
+			h := importAnnouncingHandler(&posts)
+			req := &BulkImportConfirmRequest{}
+			req.Body.Shows = []string{
+				base64.StdEncoding.EncodeToString([]byte("# Show 1")),
+				base64.StdEncoding.EncodeToString([]byte("# Show 2")),
+			}
+			resp, err := h.BulkImportConfirmHandler(tc.ctx, req)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if resp.Body.SuccessCount != 2 {
+				t.Fatalf("expected success_count=2, got %d", resp.Body.SuccessCount)
+			}
+			if len(posts.shows) != tc.wantShows {
+				t.Errorf("NotifyNewShow called %d times, want %d", len(posts.shows), tc.wantShows)
+			}
+			if len(posts.venues) != 0 {
+				t.Errorf("NotifyNewVenue called for an import: %v", posts.venues)
+			}
+		})
+	}
+}
+
 func TestImportShowConfirmHandler_ServiceError(t *testing.T) {
 	h := adminShowHandler(func(ah *AdminShowHandler) {
 		ah.showImportService = &testhelpers.MockShowImportService{

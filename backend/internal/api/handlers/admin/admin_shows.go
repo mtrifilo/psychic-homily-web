@@ -604,8 +604,11 @@ func (h *AdminShowHandler) ImportShowConfirmHandler(ctx context.Context, req *Im
 		"request_id", requestID,
 	)
 
-	// Send Discord notification for new show
-	h.discordService.NotifyNewShow(show)
+	// An API-token principal is an import client and is never announced; only
+	// a session import posts to Discord.
+	if middleware.IsSessionCredentialFromContext(ctx) {
+		h.discordService.NotifyNewShow(show)
+	}
 
 	return &ImportShowConfirmResponse{Body: *show}, nil
 }
@@ -922,6 +925,10 @@ func (h *AdminShowHandler) BulkImportConfirmHandler(ctx context.Context, req *Bu
 		"admin_id", user.ID,
 	)
 
+	// An API-token principal is an import client and is never announced; only
+	// a session import posts to Discord.
+	announceImported := middleware.IsSessionCredentialFromContext(ctx)
+
 	// Import each show
 	results := make([]BulkImportResult, 0, len(req.Body.Shows))
 	successCount := 0
@@ -962,8 +969,9 @@ func (h *AdminShowHandler) BulkImportConfirmHandler(ctx context.Context, req *Bu
 		})
 		successCount++
 
-		// Send Discord notification for new show
-		h.discordService.NotifyNewShow(show)
+		if announceImported {
+			h.discordService.NotifyNewShow(show)
+		}
 	}
 
 	logger.FromContext(ctx).Info("admin_bulk_import_confirm_complete",

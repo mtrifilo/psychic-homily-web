@@ -664,35 +664,46 @@ func (h *ShowHandler) CreateShowHandler(ctx context.Context, req *CreateShowRequ
 		"request_id", requestID,
 	)
 
-	// Send Discord notification for new show submission
+	// Only a show a person submits through a session is announced on Discord
+	// and saved to the submitter's list. An API-token principal is an import
+	// client: announcing its shows would post one message per imported row,
+	// and saving them would fill the token account's list and inflate the
+	// public save counts.
+	if middleware.IsSessionCredentialFromContext(ctx) {
+		h.announceAndAutoSaveSubmittedShow(ctx, show, submittedByUserID)
+	}
+
+	return &CreateShowResponse{Body: *show}, nil
+}
+
+// announceAndAutoSaveSubmittedShow posts the new show, and any unverified venue
+// the submission created, to Discord, then saves the show to the submitter's
+// list. A failed save is logged and does not fail the request: the show exists.
+func (h *ShowHandler) announceAndAutoSaveSubmittedShow(ctx context.Context, show *contracts.ShowResponse, submittedByUserID *uint) {
 	h.discordService.NotifyNewShow(show)
 
-	// Notify about any newly created unverified venues
 	for _, venue := range show.Venues {
 		if shared.Deref(venue.IsNewVenue) && !venue.Verified {
 			h.discordService.NotifyNewVenue(venue.ID, venue.Name, venue.City, venue.State, venue.Address)
 		}
 	}
 
-	// Auto-save the show to the submitter's personal list
-	if submittedByUserID != nil {
-		if err := h.savedShowService.SaveShow(*submittedByUserID, show.ID); err != nil {
-			// Log but don't fail the request - show was created successfully
-			logger.FromContext(ctx).Warn("show_auto_save_failed",
-				"show_id", show.ID,
-				"user_id", *submittedByUserID,
-				"error", err.Error(),
-				"request_id", requestID,
-			)
-		} else {
-			logger.FromContext(ctx).Debug("show_auto_saved",
-				"show_id", show.ID,
-				"user_id", *submittedByUserID,
-			)
-		}
+	if submittedByUserID == nil {
+		return
 	}
-
-	return &CreateShowResponse{Body: *show}, nil
+	if err := h.savedShowService.SaveShow(*submittedByUserID, show.ID); err != nil {
+		logger.FromContext(ctx).Warn("show_auto_save_failed",
+			"show_id", show.ID,
+			"user_id", *submittedByUserID,
+			"error", err.Error(),
+			"request_id", logger.GetRequestID(ctx),
+		)
+		return
+	}
+	logger.FromContext(ctx).Debug("show_auto_saved",
+		"show_id", show.ID,
+		"user_id", *submittedByUserID,
+	)
 }
 
 // refuseShowAsMissing is the ONE answer GET /shows/{id} gives for a show the
