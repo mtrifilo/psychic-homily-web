@@ -503,7 +503,8 @@ export interface ForceGraphViewProps {
   /**
    * The presentation of a label's own graph, off by default. Clusters only
    * colour their nodes: no pull toward a centroid ring and no hulls, so the
-   * label hub stays in the middle of its roster. The hub's spokes draw as
+   * label hub stays in the middle of its roster (the recenter pull holds it
+   * there, which needs a payload with no isolates). The hub's spokes draw as
    * faint grey lines with no hover tip. Every other link is unchanged.
    */
   labelRosterStyle?: boolean
@@ -863,6 +864,8 @@ export function ForceGraphView({
     // it pulls each node toward 0 INDEPENDENTLY rather than balancing the aggregate
     // centroid, so the isolate shelf can't hijack it into the vertical blowup
     // above. Clustered / has-isolate graphs keep their own anchors and skip this.
+    // The label-roster style relies on it too: with no centroids and no
+    // isolates, this pull is what holds the label hub in the middle.
     const hasAbsoluteAnchor =
       centroids.size > 0 || renderData.nodes.some(n => n.is_isolate)
     fg.d3Force(

@@ -8,7 +8,7 @@
  * readable, and because it is the form every other entity link already uses.
  *
  * When a URL carries both params the artist wins and the Observatory drops
- * the label param: "Center here" moves from a label's graph to an artist's.
+ * the label param.
  *
  * KEEP THIS MODULE DEPENDENCY-FREE. It is imported by `features/scenes`, whose
  * chunk must not pull the Observatory (and the force-graph canvas behind it)

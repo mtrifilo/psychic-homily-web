@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { renderWithProviders } from '@/test/utils'
 
@@ -51,7 +51,11 @@ import {
   type GraphLink,
   type GraphNode,
 } from './ForceGraphView'
+import { edgeLineDash } from './edgeGrammar'
 import { LABEL_HUB_ENTITY_TYPE, LABEL_HUB_SPOKE_EDGE_TYPE } from './labelHub'
+
+// The theme's muted foreground, set on the page so the palette reads it.
+const MUTED = '#123456'
 
 const HUB = 100
 const clusters: GraphCluster[] = [
@@ -126,6 +130,10 @@ describe('ForceGraphView label-roster style', () => {
   beforeEach(() => {
     h.forces.clear()
     h.props.value = null
+    document.documentElement.style.setProperty('--muted-foreground', MUTED)
+  })
+  afterEach(() => {
+    document.documentElement.style.removeProperty('--muted-foreground')
   })
 
   describe('off (every other graph)', () => {
@@ -148,7 +156,7 @@ describe('ForceGraphView label-roster style', () => {
       const { linkColor, linkLineDash, linkLabel } = h.props.value
       expect(linkLineDash(spoke()).length).toBeGreaterThan(0)
       expect(linkLabel(spoke())).toBe('On label')
-      expect(linkColor(spoke())).not.toMatch(/2e$/i)
+      expect(linkColor(spoke()).startsWith(MUTED)).toBe(false)
     })
   })
 
@@ -189,7 +197,7 @@ describe('ForceGraphView label-roster style', () => {
 
     it('draws a spoke as a faint solid grey line with no tip', () => {
       const { linkColor, linkLineDash, linkLabel, linkWidth } = h.props.value
-      expect(linkColor(spoke())).toMatch(/2e$/i)
+      expect(linkColor(spoke())).toBe(`${MUTED}2e`)
       expect(linkLineDash(spoke())).toEqual([])
       expect(linkWidth(spoke())).toBe(1.5)
       expect(linkLabel(spoke())).toBe('')
@@ -201,7 +209,7 @@ describe('ForceGraphView label-roster style', () => {
       expect(linkWidth(tie())).toBe(1.1)
       expect(linkLabel(tie())).toBe('')
       expect(linkLabel(typed())).not.toBe('')
-      expect(linkLineDash(typed())).toEqual(linkLineDash(typed()))
+      expect(linkLineDash(typed())).toEqual(edgeLineDash('shared_bills'))
     })
   })
 })

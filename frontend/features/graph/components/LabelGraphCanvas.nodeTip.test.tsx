@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { renderWithProviders } from '@/test/utils'
 
@@ -49,6 +49,11 @@ import { libraryNodeTip, parsedAsHtml } from '@/components/graph/test-helpers'
 import type { LabelGraph } from '../labelGraph'
 import type { SceneMapNode } from '../sceneMap'
 import { LabelGraphCanvas } from './LabelGraphCanvas'
+import {
+  DIMMED_EDGE_ALPHA_HEX,
+  EDGE_ALPHA_HEX,
+  FOCUSED_EDGE_ALPHA_HEX,
+} from './SceneMapCanvas'
 
 const MARKUP = '<img src=x onerror=alert(1)>'
 const AMPERSAND = 'Belle & Sebastian'
@@ -129,5 +134,48 @@ describe('LabelGraphCanvas node hover tip', () => {
     const tip = nodeTip(2)
     expect(tip).toBe('Belle &amp; Sebastian')
     expect(parsedAsHtml(tip).text).toBe(AMPERSAND)
+  })
+})
+
+describe('LabelGraphCanvas lines from the label', () => {
+  const MUTED = '#123456'
+
+  beforeEach(() => {
+    h.props.value = null
+    document.documentElement.style.setProperty('--muted-foreground', MUTED)
+  })
+  afterEach(() => {
+    document.documentElement.style.removeProperty('--muted-foreground')
+  })
+
+  function render(focusNodeId: number | null) {
+    renderWithProviders(
+      <LabelGraphCanvas
+        graph={graph}
+        regions={[]}
+        containerWidth={1024}
+        focusNodeId={focusNodeId}
+        onSelectArtist={() => {}}
+        onSelectHub={() => {}}
+        onBackgroundClick={() => {}}
+      />,
+    )
+  }
+
+  const spokeTo = (artistId: number) =>
+    h.props.value.graphData.links.find(
+      (link: { type: string; source: number; target: number }) =>
+        link.type === 'on_label' && (link.source === artistId || link.target === artistId),
+    )
+
+  it('draws them in the whole map’s faint backbone ink, at rest and around a selection', () => {
+    render(null)
+    expect(h.props.value.linkColor(spokeTo(3))).toBe(`${MUTED}${EDGE_ALPHA_HEX}`)
+    expect(h.props.value.linkWidth(spokeTo(3))).toBe(1.5)
+
+    render(1)
+    // Artist 1 and the hub are in the selection's neighbourhood; artist 3 is not.
+    expect(h.props.value.linkColor(spokeTo(1))).toBe(`${MUTED}${FOCUSED_EDGE_ALPHA_HEX}`)
+    expect(h.props.value.linkColor(spokeTo(3))).toBe(`${MUTED}${DIMMED_EDGE_ALPHA_HEX}`)
   })
 })

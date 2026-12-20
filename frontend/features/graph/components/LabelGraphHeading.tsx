@@ -11,8 +11,6 @@
  * paused offline, the line states the map's count alone.
  */
 
-import type { Ref } from 'react'
-
 import { EntityContextPanel } from '@/components/graph/EntityContextPanel'
 import { useLabel } from '@/features/labels/hooks/useLabels'
 
@@ -22,10 +20,9 @@ export interface LabelGraphHeadingProps {
   graph: LabelGraph
   onClose: () => void
   className?: string
-  panelRef?: Ref<HTMLElement>
 }
 
-export function LabelGraphHeading({ graph, onClose, className, panelRef }: LabelGraphHeadingProps) {
+export function LabelGraphHeading({ graph, onClose, className }: LabelGraphHeadingProps) {
   const { hub, artists } = graph
   const labelQuery = useLabel({ idOrSlug: hub.slug })
   const isRosterLoading =
@@ -48,7 +45,6 @@ export function LabelGraphHeading({ graph, onClose, className, panelRef }: Label
       }
       isLoading={isRosterLoading}
       onClose={onClose}
-      panelRef={panelRef}
     />
   )
 }

@@ -826,7 +826,7 @@ describe('GraphObservatory', () => {
     })
   })
 
-  // `/graph?label=<slug>` — a label's own graph, cut from the whole map.
+  // `/graph?label=<slug>`: a label's own graph, cut from the whole map.
   describe('the ?label= graph', () => {
     function showLabelMap() {
       overviewState.data = {} as never
@@ -1000,6 +1000,24 @@ describe('GraphObservatory', () => {
       expect(screen.getByRole('region', { name: 'About Matador Records' })).toBeInTheDocument()
     })
 
+    it('leaves focus in the search box when Escape there also closes the label’s card', async () => {
+      const user = userEvent.setup()
+      showLabelMap()
+      labelParam.initial = 'matador-records'
+      renderWithProviders(<GraphObservatory />)
+
+      await screen.findByRole('region', { name: 'About Matador Records' })
+      const search = screen.getByRole('textbox', { name: 'Mock artist search' })
+      await user.click(search)
+      await user.keyboard('{Escape}')
+
+      await waitFor(() =>
+        expect(screen.queryByRole('region', { name: 'About Matador Records' })).not.toBeInTheDocument(),
+      )
+      await new Promise(resolve => window.requestAnimationFrame(resolve))
+      expect(search).toHaveFocus()
+    })
+
     it('puts the label’s card away and brings it back from the hub', async () => {
       const user = userEvent.setup()
       showLabelMap()
@@ -1062,9 +1080,9 @@ describe('GraphObservatory', () => {
         'Fake Fruit',
       ])
       // The label's card heads the list, and stays while an artist is open.
-      expect(screen.getByRole('region', { name: 'About Matador Records' })).toHaveTextContent(
-        '3 of 273 artists are on the map',
-      )
+      const card = screen.getByRole('region', { name: 'About Matador Records' })
+      expect(card).toHaveTextContent('3 of 273 artists are on the map')
+      expect(card.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
       await user.click(within(list).getByRole('button', { name: /Fake Fruit/ }))
       expect(screen.getByRole('button', { name: /Center here/i })).toBeInTheDocument()

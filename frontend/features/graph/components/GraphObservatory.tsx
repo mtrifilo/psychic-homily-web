@@ -86,7 +86,7 @@ function anchorFromArtist(artist: Artist): GraphAnchor {
   return { id: artist.id, slug: artist.slug, name: artist.name }
 }
 
-function anchorFromNode(node: GraphAnchor): GraphAnchor {
+function toAnchor(node: GraphAnchor): GraphAnchor {
   return { id: node.id, slug: node.slug, name: node.name }
 }
 
@@ -95,26 +95,26 @@ function anchorFromNode(node: GraphAnchor): GraphAnchor {
  * cut out of the whole map. Trail entries are centres too, so a jump back
  * knows which of the two graphs to draw.
  */
-interface GraphCentre extends GraphAnchor {
+interface GraphCenter extends GraphAnchor {
   kind: 'artist' | 'label'
 }
 
-function artistCentre(anchor: GraphAnchor): GraphCentre {
+function artistCenter(anchor: GraphAnchor): GraphCenter {
   return { ...anchor, kind: 'artist' }
 }
 
-function labelCentre(hub: SceneMapNode): GraphCentre {
+function labelCenter(hub: SceneMapNode): GraphCenter {
   return { id: hub.id, slug: hub.slug, name: hub.name, kind: 'label' }
 }
 
 // The shared trail helpers copy and slice the entries they are given without
 // rebuilding them, so a centre goes in and comes back out with its kind.
-function pushCentre(trail: GraphCentre[], centre: GraphCentre): GraphCentre[] {
-  return pushTrail(trail, centre) as GraphCentre[]
+function pushCenter(trail: GraphCenter[], centre: GraphCenter): GraphCenter[] {
+  return pushTrail(trail, centre) as GraphCenter[]
 }
 
-function truncateCentres(trail: GraphCentre[], index: number): GraphCentre[] {
-  return truncateTrail(trail, index) as GraphCentre[]
+function truncateCenters(trail: GraphCenter[], index: number): GraphCenter[] {
+  return truncateTrail(trail, index) as GraphCenter[]
 }
 
 /**
@@ -296,9 +296,9 @@ function TrailChip({
   onJump,
   buttonRef,
 }: {
-  entry: GraphCentre
+  entry: GraphCenter
   index: number
-  onJump: (entry: GraphCentre, index: number) => void
+  onJump: (entry: GraphCenter, index: number) => void
   buttonRef?: Ref<HTMLButtonElement>
 }) {
   return (
@@ -320,9 +320,9 @@ function Trail({
   onReset,
   resetButtonRef,
 }: {
-  trail: GraphCentre[]
+  trail: GraphCenter[]
   current: GraphAnchor
-  onJump: (entry: GraphCentre, index: number) => void
+  onJump: (entry: GraphCenter, index: number) => void
   onReset: () => void
   resetButtonRef?: Ref<HTMLButtonElement>
 }) {
@@ -333,8 +333,8 @@ function Trail({
   // truncate-then-rehop rebuilds an identical sequence.
   const [isExpanded, setIsExpanded] = useState(false)
   const firstRevealedChipRef = useRef<HTMLButtonElement>(null)
-  // Chips read their entry from `trail` by index, which keeps each centre's
-  // kind for the jump.
+  // Chips read their entry from `trail` by index so the jump receives a
+  // `GraphCenter`, the type the trail holds.
   const segments = collapseTrail(trail)
   const isCollapsed = segments.hidden.length > 0 && !isExpanded
 
@@ -402,7 +402,7 @@ function Trail({
 
 /**
  * One row of the connections list: an artist, with its home in the right
- * column. A list without homes (`showsHome` false) leaves that column empty.
+ * column. A list without homes (`showsHome` false) has no right column.
  */
 interface GraphListRow extends GraphAnchor {
   city?: string
@@ -754,8 +754,8 @@ export function GraphObservatorySkeleton() {
 
 export function GraphObservatory() {
   const { refCallback, containerWidth } = useContainerWidth()
-  const [center, setCenter] = useState<GraphCentre | null>(null)
-  const [trail, setTrail] = useState<GraphCentre[]>([])
+  const [center, setCenter] = useState<GraphCenter | null>(null)
+  const [trail, setTrail] = useState<GraphCenter[]>([])
   // Bumped on every trail mutation; keys <Trail> so its local disclosure
   // state resets (re-collapses) on any hop, jump, search, or reset. Mutate
   // trail ONLY through updateTrail below — it owns the epoch bump.
@@ -782,7 +782,7 @@ export function GraphObservatory() {
   // The single way to mutate the trail: pairs the state update with the
   // epoch bump so no future mutation site can forget the re-collapse.
   const updateTrail = useCallback(
-    (next: GraphCentre[] | ((previous: GraphCentre[]) => GraphCentre[])) => {
+    (next: GraphCenter[] | ((previous: GraphCenter[]) => GraphCenter[])) => {
       setTrail(next)
       setTrailEpoch(epoch => epoch + 1)
     },
@@ -824,14 +824,14 @@ export function GraphObservatory() {
   // an effect, is what lets the read below treat any disagreement between the
   // two as the URL having moved on its own. A slug-less centre publishes no
   // param: `?artist=` names nobody.
-  const centerOn = useCallback((next: GraphCentre | null) => {
+  const centerOn = useCallback((next: GraphCenter | null) => {
     setCenter(next)
     setIsLabelCardDismissed(false)
     void setRootSlug(next?.kind === 'artist' ? next.slug || null : null)
     void setLabelParam(next?.kind === 'label' ? next.slug || null : null)
   }, [setLabelParam, setRootSlug])
 
-  const startAt = useCallback((next: GraphCentre) => {
+  const startAt = useCallback((next: GraphCenter) => {
     centerOn(next)
     updateTrail([])
     setSelectedNode(null)
@@ -841,11 +841,11 @@ export function GraphObservatory() {
   }, [centerOn, updateTrail])
 
   const startAtArtist = useCallback(
-    (anchor: GraphAnchor) => startAt(artistCentre(anchor)),
+    (anchor: GraphAnchor) => startAt(artistCenter(anchor)),
     [startAt],
   )
 
-  // The Map of the Scene (PSY-1725). Fetched unconditionally rather than only
+  // The Map of the Scene. Fetched unconditionally rather than only
   // while the zero state is showing: a visitor who resets back to it should get
   // the map they already had, not a second load of a payload that changes once
   // a night. A label's own graph is cut out of the same map.
@@ -900,8 +900,8 @@ export function GraphObservatory() {
     if (!center || !selectedNode || selectedNode.id === center.id) return
     cancelPendingLookup()
     const shouldRestoreFocus = selectionSource === 'list'
-    updateTrail(previous => pushCentre(previous, center))
-    centerOn(artistCentre(anchorFromNode(selectedNode)))
+    updateTrail(previous => pushCenter(previous, center))
+    centerOn(artistCenter(toAnchor(selectedNode)))
     setSelectedNode(null)
     setSelectionSource(null)
     listTriggerRef.current = null
@@ -910,9 +910,9 @@ export function GraphObservatory() {
     }
   }, [cancelPendingLookup, center, centerOn, selectedNode, selectionSource, updateTrail])
 
-  const handleTrailJump = useCallback((entry: GraphCentre, index: number) => {
+  const handleTrailJump = useCallback((entry: GraphCenter, index: number) => {
     cancelPendingLookup()
-    updateTrail(previous => truncateCentres(previous, index))
+    updateTrail(previous => truncateCenters(previous, index))
     centerOn(entry)
     setSelectedNode(null)
     setSelectionSource(null)
@@ -943,7 +943,7 @@ export function GraphObservatory() {
   // the label whose own graph is on screen, and no param is the overview, in
   // both directions: `centerOn` above keeps the URL current as the visitor
   // re-roots, and this keeps the surface current when the URL moves on its
-  // own — an arrival, the card's link to a label's graph, the nav's own bare
+  // own: an arrival, the card's link to a label's graph, the nav's own bare
   // `/graph` link, the address bar, a history move.
   //
   // A slug this catalog has no artist for, or that is not a label hub on the
@@ -972,7 +972,7 @@ export function GraphObservatory() {
       // Only a loaded map can say a slug is not one of its hubs. While it
       // loads, or after it fails, the link stands, for the reason above.
       if (!sceneMap) return
-      if (wantedLabelGraph) startAt(labelCentre(wantedLabelGraph.hub))
+      if (wantedLabelGraph) startAt(labelCenter(wantedLabelGraph.hub))
       else void setLabelParam(null)
       return
     }
@@ -1055,11 +1055,15 @@ export function GraphObservatory() {
     setIsLabelCardDismissed(dismissed => !dismissed)
   }, [cancelPendingLookup, selectedNode])
 
-  // The card's close button leaves with the card, so focus moves to the
-  // trail's Reset rather than falling to the page.
+  // Focus inside the card leaves with it, so it moves to the trail's Reset
+  // rather than falling to the page. Focus elsewhere (Escape pressed in the
+  // search box also closes the card) stays where it is.
   const dismissLabelCard = useCallback(() => {
     setIsLabelCardDismissed(true)
-    window.requestAnimationFrame(() => resetButtonRef.current?.focus())
+    window.requestAnimationFrame(() => {
+      const focused = document.activeElement
+      if (focused === null || focused === document.body) resetButtonRef.current?.focus()
+    })
   }, [])
 
   // Edge click opened the ConnectionPanel — deselect the node panel so the
