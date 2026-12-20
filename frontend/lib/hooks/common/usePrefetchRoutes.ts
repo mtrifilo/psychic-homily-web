@@ -14,9 +14,7 @@ import {
  * Query cache).
  *
  * Keep it to /shows: every home load pays for each read here, visitors and
- * bots who never leave the home included. /venues needs none: the server
- * seeds the city facet its first paint waits on, and its rows follow the
- * visitor's city, which resolves in the browser.
+ * bots who never leave the home included.
  *
  * The two show entries reuse the `*_FIRST_SCREEN_*` constants rather than
  * rebuilding a key here, so this prefetch provably warms the entry an arriving

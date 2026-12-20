@@ -88,29 +88,11 @@ describe('usePrefetchRoutes', () => {
     expect(cancelSpy).toHaveBeenCalledWith(99)
   })
 
-  // The point of the prefetch, and the thing PSY-1678 made possible: the two
-  // show entries must be warmed under the SAME keys `/shows` reads on arrival.
-  // Keying them on the viewer's timezone (what this hook did before) warmed
-  // entries that page never looked at, so the prefetch was a guaranteed miss.
-  it('warms the show entries under the first-screen keys, with no timezone', () => {
-    window.requestIdleCallback = vi.fn((cb: IdleRequestCallback) => {
-      cb({ didTimeout: false, timeRemaining: () => 50 })
-      return 1
-    })
-    window.cancelIdleCallback = vi.fn()
-
-    const { unmount } = renderHook(() => usePrefetchRoutes())
-
-    const keys = mockPrefetchQuery.mock.calls.map(c => c[0].queryKey)
-    expect(keys).toContainEqual(SHOWS_CALENDAR_FIRST_SCREEN_KEY)
-    expect(keys).toContainEqual(SHOW_CITIES_FIRST_SCREEN_KEY)
-
-    unmount()
-  })
-
-  // Every home load pays for each read here, so the set is pinned exactly:
-  // the /shows first screen and nothing else (no /venues reads).
-  it('pre-loads only the /shows first screen', () => {
+  // The entries must be warmed under the SAME keys and URLs `/shows` reads on
+  // arrival (a viewer-specific key, such as one carrying the timezone, would
+  // warm an entry that page never reads). The set is pinned exactly because
+  // every home load pays for each read.
+  it('pre-loads only the /shows first screen, under its first-screen keys', () => {
     window.requestIdleCallback = vi.fn((cb: IdleRequestCallback) => {
       cb({ didTimeout: false, timeRemaining: () => 50 })
       return 1
