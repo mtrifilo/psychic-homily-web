@@ -1,6 +1,12 @@
 'use client'
 
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 // Namespace import only: maplibre-gl v6 has no default export (see
 // maplibreWorker.ts).
 import * as maplibregl from 'maplibre-gl'
@@ -171,15 +177,17 @@ export function RoomsMapCanvas({
 
   // The handlers the map binds are bound ONCE, with the map. Reading them
   // through refs keeps a new callback identity from tearing the map down.
-  // The refs are written after commit, never during render (same as
-  // GlobeCanvas); the map's handlers read them at event time, so they always
-  // call the last committed callbacks.
+  // The refs are written after commit, never during render, and in layout
+  // effects: those run before paint and before every passive effect of the
+  // same commit, so a map event and a passive effect that calls back (the
+  // coarse-pointer clear below) both see the last committed callbacks,
+  // wherever those effects are declared.
   const onHoverRef = useRef(onHover)
-  useEffect(() => {
+  useLayoutEffect(() => {
     onHoverRef.current = onHover
   }, [onHover])
   const onSelectRef = useRef(onSelect)
-  useEffect(() => {
+  useLayoutEffect(() => {
     onSelectRef.current = onSelect
   }, [onSelect])
 

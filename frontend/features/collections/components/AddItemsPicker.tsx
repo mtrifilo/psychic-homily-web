@@ -306,6 +306,31 @@ export function parsePasteLine(line: string): ParsedPasteLine {
   return { raw: trimmed, url: { entityType, slug } }
 }
 
+/** Every non-blank line of a paste, parsed, in order. */
+function parsePasteLines(paste: string): ParsedPasteLine[] {
+  return paste
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0)
+    .map((l) => parsePasteLine(l))
+}
+
+/** A paste's rows before any lookup answers: URL lines resolve as a batch
+ * (`loading`); plain-text lines are searched one by one (`searching`). */
+function startingPreviewRows(parsed: ParsedPasteLine[]): PreviewRow[] {
+  return parsed.map((p) => ({
+    raw: p.raw,
+    status: p.url ? 'loading' : 'searching',
+    item: null,
+  }))
+}
+
+/** The preview rows and the generation of the paste that stamped them. */
+interface PastePreview {
+  generation: number
+  rows: PreviewRow[]
+}
+
 // ──────────────────────────────────────────────
 // Queue-for-review (PSY-845 + PSY-997)
 // ──────────────────────────────────────────────
@@ -623,10 +648,15 @@ async function runWithConcurrency<T>(
  * concurrency / dual-resolution machinery lives behind one narrow interface
  * (Code Complete: information hiding + isolate-likely-to-change).
  *
- * Stale-response guard: each debounced change bumps `generationRef`; every
- * async continuation (URL resolve onSuccess, per-line search, queue POST)
- * checks its captured generation before committing, so an older paste's
- * in-flight responses can never overwrite a newer paste's preview.
+ * Stale-response guard: the rows live in one state value with the generation
+ * that stamped them. Each debounced change stamps the starting rows and the
+ * next generation together, during render, so no paste's rows can exist
+ * without their generation. Every async continuation (URL resolve onSuccess,
+ * per-line search, queue POST) commits through an updater that compares its
+ * captured generation with the one in state, so an older paste's in-flight
+ * responses can never overwrite a newer paste's preview. `generationRef`
+ * mirrors the committed generation for async early-outs only; the state
+ * comparison is the guard.
  */
 function usePastePreview(pasteText: string): {
   previewRows: PreviewRow[]
@@ -636,22 +666,48 @@ function usePastePreview(pasteText: string): {
 } {
   const [debouncedPaste] = useDebounce(pasteText, 400)
   const resolveMutation = useResolveCollectionItems()
-  const [previewRows, setPreviewRows] = useState<PreviewRow[]>([])
-  const generationRef = useRef(0)
+  // The paste present at mount is stamped as generation 0 by the initializer;
+  // every later paste is stamped by the render-phase check below.
+  const [preview, setPreview] = useState<PastePreview>(() => ({
+    generation: 0,
+    rows: startingPreviewRows(parsePasteLines(debouncedPaste)),
+  }))
+  const previewRows = preview.rows
+  const generationRef = useRef(preview.generation)
+
+  const [stampedPaste, setStampedPaste] = useState(debouncedPaste)
+  if (debouncedPaste !== stampedPaste) {
+    setStampedPaste(debouncedPaste)
+    setPreview((current) => ({
+      generation: current.generation + 1,
+      rows: startingPreviewRows(parsePasteLines(debouncedPaste)),
+    }))
+  }
+
+  // Apply `patch` to the rows IFF `generation` still stamped them. Every async
+  // continuation commits through here, so a stale paste can't clobber the list.
+  const updateCurrentRows = useCallback(
+    (generation: number, patch: (rows: PreviewRow[]) => PreviewRow[]) => {
+      setPreview((current) => {
+        if (current.generation !== generation) return current
+        const rows = patch(current.rows)
+        return rows === current.rows ? current : { generation, rows }
+      })
+    },
+    []
+  )
 
   // Commit a single row's update IFF the captured generation is still current.
-  // Used by every async continuation so a stale paste can't clobber the list.
   const updateRow = useCallback(
     (generation: number, index: number, next: Partial<PreviewRow>) => {
-      setPreviewRows((rows) => {
-        if (generationRef.current !== generation) return rows
+      updateCurrentRows(generation, (rows) => {
         if (index < 0 || index >= rows.length) return rows
         const copy = rows.slice()
         copy[index] = { ...copy[index], ...next }
         return copy
       })
     },
-    []
+    [updateCurrentRows]
   )
 
   // Commit many rows at once IFF the captured generation is still current. One
@@ -659,8 +715,7 @@ function usePastePreview(pasteText: string): {
   // paste stamps and then settles every row in two passes.
   const updateRows = useCallback(
     (generation: number, next: Map<number, Partial<PreviewRow>>) => {
-      setPreviewRows((rows) => {
-        if (generationRef.current !== generation) return rows
+      updateCurrentRows(generation, (rows) => {
         if (next.size === 0) return rows
         return rows.map((row, index) => {
           const patch = next.get(index)
@@ -668,7 +723,7 @@ function usePastePreview(pasteText: string): {
         })
       })
     },
-    []
+    [updateCurrentRows]
   )
 
   // File a queue-for-review request for every zero-result plain-text line of one
@@ -783,47 +838,15 @@ function usePastePreview(pasteText: string): {
     [updateRows]
   )
 
-  // Stamps a paste's starting rows from a microtask rather than the effect body,
-  // so the effect never sets state synchronously. Every continuation of this
-  // generation starts after it (a network round trip at least) and microtasks
-  // run in order, so no row update can land before the rows it patches. The
-  // generation check drops the stamp if a newer paste superseded it first, and
-  // an empty stamp over an empty list keeps the same array, so mounting with
-  // no paste schedules no render.
-  const stampRows = useCallback((generation: number, rows: PreviewRow[]) => {
-    void Promise.resolve().then(() => {
-      if (generationRef.current !== generation) return
-      setPreviewRows((current) =>
-        rows.length === 0 && current.length === 0 ? current : rows
-      )
-    })
-  }, [])
-
+  // Resolve the paste the render above stamped. `preview.generation` is read
+  // from the same render that holds the stamped rows, so every continuation
+  // below carries the generation its rows were stamped with.
   useEffect(() => {
-    const lines = debouncedPaste
-      .split('\n')
-      .map((l) => l.trim())
-      .filter((l) => l.length > 0)
+    const generation = preview.generation
+    generationRef.current = generation
 
-    generationRef.current += 1 // invalidate any in-flight continuations
-    const generation = generationRef.current
-
-    if (lines.length === 0) {
-      stampRows(generation, [])
-      return
-    }
-
-    const parsed = lines.map((l) => parsePasteLine(l))
-
-    // Initial states: URL lines → loading (batch resolve); plain-text → searching.
-    stampRows(
-      generation,
-      parsed.map((p) => ({
-        raw: p.raw,
-        status: p.url ? 'loading' : 'searching',
-        item: null,
-      }))
-    )
+    const parsed = parsePasteLines(debouncedPaste)
+    if (parsed.length === 0) return
 
     // ── URL lines: one batch round-trip (PSY-823 path, unchanged semantics) ──
     const urlEntries = parsed
@@ -939,8 +962,9 @@ function usePastePreview(pasteText: string): {
   // Promote an AMBIGUOUS row to MATCH with the user's chosen candidate.
   const pickCandidate = useCallback(
     (rowIndex: number, candidate: PreviewCandidate) => {
-      setPreviewRows((rows) => {
-        if (rowIndex < 0 || rowIndex >= rows.length) return rows
+      setPreview((current) => {
+        const rows = current.rows
+        if (rowIndex < 0 || rowIndex >= rows.length) return current
         const copy = rows.slice()
         copy[rowIndex] = {
           ...copy[rowIndex],
@@ -948,7 +972,7 @@ function usePastePreview(pasteText: string): {
           item: candidate,
           candidates: undefined,
         }
-        return copy
+        return { generation: current.generation, rows: copy }
       })
     },
     []
@@ -964,18 +988,18 @@ function usePastePreview(pasteText: string): {
   // themselves as corrections.
   const retryQueue = useCallback(
     (rowIndex: number) => {
-      const row = previewRows[rowIndex]
+      const row = preview.rows[rowIndex]
       if (!row || row.status !== 'queue_failed') return
       const key = pasteQueueKey(row.raw)
-      const entries = previewRows
+      const entries = preview.rows
         .map((r, index) => ({ raw: r.raw, index, status: r.status }))
         .filter(
           (r) => r.status === 'queue_failed' && pasteQueueKey(r.raw) === key
         )
         .map(({ raw, index }) => ({ raw, index }))
-      void fileQueueBatch(generationRef.current, entries)
+      void fileQueueBatch(preview.generation, entries)
     },
-    [previewRows, fileQueueBatch]
+    [preview, fileQueueBatch]
   )
 
   // Retract the request a queued row filed (PSY-1992). Every row that collapsed
@@ -983,18 +1007,15 @@ function usePastePreview(pasteText: string): {
   // row still reading "for review" beside a withdrawn twin would be false.
   const withdrawQueued = useCallback(
     (rowIndex: number) => {
-      const row = previewRows[rowIndex]
+      const row = preview.rows[rowIndex]
       if (!row || row.status !== 'queued' || row.requestId === undefined) return
       const requestId = row.requestId
-      const generation = generationRef.current
+      const generation = preview.generation
 
       const applyToRequest = (next: Partial<PreviewRow>) => {
-        setPreviewRows((rows) => {
-          if (generationRef.current !== generation) return rows
-          return rows.map((r) =>
-            r.requestId === requestId ? { ...r, ...next } : r
-          )
-        })
+        updateCurrentRows(generation, (rows) =>
+          rows.map((r) => (r.requestId === requestId ? { ...r, ...next } : r))
+        )
       }
 
       applyToRequest({ status: 'withdrawing', withdrawError: undefined })
@@ -1007,7 +1028,7 @@ function usePastePreview(pasteText: string): {
           })
       )
     },
-    [previewRows]
+    [preview, updateCurrentRows]
   )
 
   return { previewRows, pickCandidate, retryQueue, withdrawQueued }

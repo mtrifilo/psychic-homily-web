@@ -192,7 +192,18 @@ describe('TagHierarchyEditor', () => {
     )
     expect(screen.getAllByTestId('hierarchy-row')).toHaveLength(1)
 
-    // Same tree, fresh render: the collapse sticks.
+    // A refetch hands back a fresh array with the same root count (a tag
+    // renamed, say): the collapse sticks.
+    mockGenreHierarchy.mockReturnValue({
+      data: {
+        tags: [
+          tag({ id: 1, name: 'post-punk' }),
+          tag({ id: 2, name: 'nu-gaze', parent_id: 1 }),
+        ],
+      },
+      isLoading: false,
+      error: null,
+    })
     rerender(<TagHierarchyEditor />)
     expect(screen.getAllByTestId('hierarchy-row')).toHaveLength(1)
   })

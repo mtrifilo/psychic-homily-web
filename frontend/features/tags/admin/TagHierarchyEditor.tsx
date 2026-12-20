@@ -493,9 +493,10 @@ export function TagHierarchyEditor() {
   }, [])
 
   // Auto-expand roots on first load so admins see the structure immediately.
-  // Keyed on roots.length alone, so a re-render that preserves the same tree
-  // never re-seeds. The tracker starts at null so a tree already cached on
-  // mount is seeded on the first render.
+  // Keyed on roots.length alone: the roots are seeded again only when their
+  // count changes while nothing is expanded, so a refetch of the same tree
+  // never undoes an admin's collapse. The tracker starts at null so a tree
+  // already cached on mount is seeded on the first render.
   const [prevRootCount, setPrevRootCount] = useState<number | null>(null)
   if (roots.length !== prevRootCount) {
     setPrevRootCount(roots.length)
