@@ -75,8 +75,9 @@ func setupAuthRoutes(rc RouteContext) {
 	// finish creates an account, so it draws on the public auth budget with
 	// registration. The read only answers the caller's own pending sign-up and
 	// under-age refusal marker, named by cookies, and is metered by the
-	// public-read limiter alone. The /auth page's Create account tab reads it
-	// too, for the marker.
+	// public-read limiter alone, on its sign-in read bucket when anonymous
+	// (signInReadRoutes). The /auth page's Create account tab reads it too, for
+	// the marker.
 	oauthSignupHandler := authh.NewOAuthSignupHandler(rc.SC.Auth, rc.SC.Discord, rc.Cfg)
 	huma.Get(rc.API, authh.OAuthPendingSignupRoute, oauthSignupHandler.PendingSignupHandler)
 	huma.Post(rateLimitedAuthGroup, authh.OAuthFinishSignupRoute, oauthSignupHandler.FinishSignupHandler)
@@ -85,7 +86,8 @@ func setupAuthRoutes(rc RouteContext) {
 	// it draws on the public auth budget with /auth/magic-link/send; the
 	// password proof is /auth/login on the same budget. The read only answers
 	// the caller's own pending link, named by a cookie, and is metered by the
-	// public-read limiter alone.
+	// public-read limiter alone, on its sign-in read bucket when anonymous
+	// (signInReadRoutes).
 	oauthLinkStepHandler := authh.NewOAuthLinkStepHandler(rc.SC.Auth, rc.SC.Email, rc.SC.AuthEmailOutbox, rc.Cfg)
 	huma.Get(rc.API, authh.OAuthPendingLinkRoute, oauthLinkStepHandler.PendingLinkHandler)
 	huma.Post(rateLimitedAuthGroup, authh.OAuthLinkByEmailRoute, oauthLinkStepHandler.LinkByEmailHandler)

@@ -11,15 +11,21 @@ import type { RadioNowPlaying } from '../types'
  *
  * staleTime tracks the backend's per-station TTL cache (~90s) — refetching
  * faster would just re-read the server cache.
+ *
+ * `enabled: false` holds the request back (a caller waiting for its section
+ * to near the viewport); cached data is still returned meanwhile.
  */
-export function useStationNowPlaying(slug: string) {
+export function useStationNowPlaying(
+  slug: string,
+  { enabled = true }: { enabled?: boolean } = {}
+) {
   return useQuery({
     queryKey: radioQueryKeys.stationNowPlaying(slug),
     queryFn: () =>
       apiRequest<RadioNowPlaying>(radioEndpoints.STATION_NOW_PLAYING(slug), {
         method: 'GET',
       }),
-    enabled: slug.length > 0,
+    enabled: enabled && slug.length > 0,
     staleTime: 60 * 1000,
   })
 }

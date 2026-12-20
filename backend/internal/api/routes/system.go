@@ -42,8 +42,9 @@ func setupSystemRoutes(rc RouteContext) {
 
 	// The legal versions an account creation must send, readable at run time by
 	// a client whose build may predate them. Public and identical for every
-	// caller; it meters on the global public-read limiter like every other
-	// anonymous GET.
+	// caller; every sign-up form reads it, so an anonymous read meters on the
+	// public-read limiter's sign-in read bucket (signInReadRoutes), not the
+	// browsing one.
 	huma.Get(rc.API, systemh.LegalVersionsRoute, systemh.LegalVersionsHandler)
 
 	// Plain text for crawlers, so it is registered on the router rather than

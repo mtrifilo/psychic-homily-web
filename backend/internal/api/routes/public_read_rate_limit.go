@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	authh "psychic-homily-backend/internal/api/handlers/auth"
 	systemh "psychic-homily-backend/internal/api/handlers/system"
 	"psychic-homily-backend/internal/api/middleware"
 	"psychic-homily-backend/internal/services/auth"
@@ -24,7 +25,9 @@ import (
 //     wiring; and
 //   - it only limits READ methods (GET/HEAD) — writes keep their own dedicated
 //     limiters (auth, tag, report, show-create), so a shared read budget can't
-//     429 an unrelated anonymous write (e.g. a login after heavy browsing).
+//     429 an unrelated anonymous write (e.g. a login after heavy browsing). The
+//     reads a sign-in itself makes (signInReadRoutes) meter on a per-IP bucket
+//     of their own for the same reason.
 
 // EnablePublicReadRateLimitsEnvVar is an OPT-IN flag: the limiter is a
 // pass-through noop unless this is set to "1". Opt-in (not a default-on
@@ -107,6 +110,34 @@ var personalFeedRouteTemplates = []string{
 	legacyCalendarFeedRoute,
 }
 
+// signInReadRoutes are the GETs a signed-out browser makes on the way to a
+// session: the legal versions every sign-up form sends with its consent, the
+// pending Google sign-up the "Create your account" step and the sign-up tab
+// read, and the pending link the sign-in tab reads after a Google address
+// collides with an existing account. An ANONYMOUS read of one of these meters
+// on its own per-IP bucket (middleware.RateLimitSignInReads) instead of the
+// browsing one, so browsing from an address can never refuse a sign-in from it.
+// A session, a validated API token or the server-read secret is routed by auth
+// state exactly as on any other read.
+//
+// No browsing page reads any of these for its content, which is what keeps the
+// sign-in bucket from becoming a second browsing budget. A route belongs here
+// only on that condition.
+//
+// Matching is EXACT on the routing path, and the entries are the constants the
+// routes are registered with, so this list and the router agree by
+// construction. TestSignInReadRoutesAreServed fails when an entry names a path
+// the router does not serve, and TestEveryAuthRouteHasARateLimitDisposition
+// with TestPublicAuthReadsAreSignInReads makes a new signed-out GET under
+// /auth/ choose a budget. Nothing sweeps for a sign-in read outside /auth/
+// (as /legal/versions is), so TestSignInReadRoutesAreExactlyTheSignInPagesReads
+// pins the whole list by literal path, and a new one is added in both places.
+var signInReadRoutes = []string{
+	systemh.LegalVersionsRoute,
+	authh.OAuthPendingSignupRoute,
+	authh.OAuthPendingLinkRoute,
+}
+
 // feedRouteTokenPlaceholder is the segment a personal-feed route template puts
 // where the plaintext token goes.
 const feedRouteTokenPlaceholder = "{token}"
@@ -178,8 +209,10 @@ func validatedFeedToken(validate func(string) bool, path string) bool {
 }
 
 // PublicReadRateLimiter returns the chi middleware that throttles public-READ
-// traffic (GET/HEAD): anonymous requests to middleware.APIRequestsPerMinute (100)
-// per IP, and authenticated requests to middleware.PublicReadUserRequestsPerMinute
+// traffic (GET/HEAD): anonymous requests to middleware.APIRequestsPerMinute
+// per IP, except that an anonymous read of one of signInReadRoutes meters on its
+// own per-IP bucket instead (middleware.SignInReadRequestsPerMinute), and
+// authenticated requests to middleware.PublicReadUserRequestsPerMinute
 // (300) per USER (PSY-1373 — a finite per-user cap instead of a full bypass, so a
 // throwaway signup can't scrape unmetered while shared-IP logged-in users stay
 // un-collided), further backstopped by a coarse per-IP ceiling on authenticated
@@ -209,11 +242,16 @@ func PublicReadRateLimiter(jwtService *auth.JWTService, validateAPIToken, valida
 	} else {
 		slog.Default().Info(ServerReadExemptionStartupEvent, "enabled", serverRead.Enabled())
 	}
+	anonymous := limitByRoute(
+		middleware.RateLimitSignInReads(),                  // anonymous sign-in read → its own per-IP bucket
+		middleware.RateLimitPublicReadAnonymousEndpoints(), // any other anonymous read → per-IP browsing bucket
+		signInReadRoutes...,
+	)
 	limiter := middleware.RateLimitPublicReadsByAuthState(
 		jwtService,
 		validateAPIToken,
 		serverRead, // GET/HEAD carrying the server-read secret → its own per-IP ceiling, not the anonymous limiter
-		middleware.RateLimitPublicReadAnonymousEndpoints(),     // anonymous → per-IP
+		anonymous,
 		middleware.RateLimitPublicReadUserEndpoints(),          // authenticated → per-user
 		middleware.RateLimitPublicReadAuthenticatedIPCeiling(), // authenticated → coarse per-IP ceiling (PSY-1378)
 	)
@@ -313,15 +351,34 @@ func limitReadMethodsOnly(limiter func(http.Handler) http.Handler) func(http.Han
 	})
 }
 
-// skipRateLimitForPaths wraps a limiter so a request whose routingPath equals
-// one of paths bypasses it entirely. Any other spelling of an exempt path is
-// metered as whatever the request otherwise is.
-func skipRateLimitForPaths(limiter func(http.Handler) http.Handler, paths ...string) func(http.Handler) http.Handler {
-	exempt := make(map[string]bool, len(paths))
+// routingPathIn reports whether a request's routingPath EQUALS one of paths.
+// It is the one exact-path matcher the path-scoped wrappers here share, so any
+// other spelling of a listed path is never treated as that path.
+func routingPathIn(paths ...string) func(*http.Request) bool {
+	set := make(map[string]bool, len(paths))
 	for _, p := range paths {
-		exempt[p] = true
+		set[p] = true
 	}
-	return limitWhen(limiter, func(r *http.Request) bool { return !exempt[routingPath(r)] })
+	return func(r *http.Request) bool { return set[routingPath(r)] }
+}
+
+// limitByRoute meters a request routingPathIn paths on listed, and every other
+// request on others. Each limiter keeps its own counter, so the two never spend
+// each other, and each request reaches exactly one of them.
+func limitByRoute(listed, others func(http.Handler) http.Handler, paths ...string) func(http.Handler) http.Handler {
+	in := routingPathIn(paths...)
+	listedOnly := limitWhen(listed, in)
+	othersOnly := limitWhen(others, func(r *http.Request) bool { return !in(r) })
+	return func(next http.Handler) http.Handler {
+		return listedOnly(othersOnly(next))
+	}
+}
+
+// skipRateLimitForPaths wraps a limiter so a request routingPathIn paths
+// bypasses it entirely; any other request is metered as it otherwise is.
+func skipRateLimitForPaths(limiter func(http.Handler) http.Handler, paths ...string) func(http.Handler) http.Handler {
+	in := routingPathIn(paths...)
+	return limitWhen(limiter, func(r *http.Request) bool { return !in(r) })
 }
 
 // skipRateLimitForValidatedFeedToken wraps a limiter so a personal-feed request
