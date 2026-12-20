@@ -119,7 +119,7 @@ describe('instrumentation-client.ts', () => {
     const config = vi.mocked(Sentry.init).mock.calls[0][0]
     expect(config).toMatchObject({
       tracesSampleRate: 0.1,
-      replaysSessionSampleRate: 0.1,
+      replaysSessionSampleRate: 0.02,
       replaysOnErrorSampleRate: 1.0,
     })
   })

@@ -48,8 +48,10 @@ Sentry.init({
   debug: false,
 
   // Session Replay sampling (read by the lazily-attached replay integration
-  // below). Production only; 0 in dev.
-  replaysSessionSampleRate: isProduction ? 0.1 : 0,
+  // below). Production only; 0 in dev. Ordinary sessions stay low because the
+  // free plan allows 50 replays per period and much traffic is bots; every
+  // session with an error is still recorded.
+  replaysSessionSampleRate: isProduction ? 0.02 : 0,
   replaysOnErrorSampleRate: isProduction ? 1.0 : 0,
 
   // replayIntegration is intentionally NOT eager here (PSY-1091): statically
