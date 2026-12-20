@@ -391,8 +391,8 @@ export function carryRigClock(from: RigField, to: RigField): void {
  * pull and the spring home. Not called under reduced motion.
  *
  * `paused` fires nothing from the schedule and leaves it as it is; whoever
- * releases the pause schedules the next strike afresh. (A tuning without
- * `timedStrikes` has no schedule at all: see scheduleNextStrike.)
+ * releases the pause schedules the next strike afresh. (A tuning with
+ * `timedStrikes: false` has no schedule at all: see scheduleNextStrike.)
  * Strikes already launched, and requested ones, still run.
  */
 export function stepRigField(

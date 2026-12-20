@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { TopBar } from './TopBar'
 import type { AuthStatus } from '@/lib/context/AuthContext'
@@ -56,7 +56,7 @@ vi.mock('next-themes', () => ({
 
 // The mark is a chunk of its own, covered by HomeBarMark.test.tsx; this suite
 // checks only where the bar puts it, the width rule it gives it, and what the
-// bar does when the chunk fails (the mock throws, as a rejected import does).
+// bar does when the mark throws (as a rejected import of its chunk does).
 let mockBarMarkFails = false
 vi.mock('@/features/home/components/HomeBarMark', () => ({
   HomeBarMark: ({ className }: { className?: string }) => {
@@ -120,16 +120,17 @@ describe('TopBar', () => {
       expect(within(brand).queryByRole('heading')).not.toBeInTheDocument()
     })
 
-    it('shows the eye on the signed-in Home tab when the mark fails to load, and reports it', () => {
+    it('shows the eye on the signed-in Home tab when the mark fails to load, and reports it', async () => {
       mockBarMarkFails = true
       vi.spyOn(console, 'error').mockImplementation(() => {})
       mockAuthContext.mockReturnValue(signedIn())
       render(<TopBar />)
 
       const brand = screen.getByRole('link', { name: 'Psychic Homily, home' })
+      // The chunk may still be loading on the first render: wait for the outcome.
+      await waitFor(() => expect(eyeCell(brand)).not.toHaveClass('hidden'))
       expect(brand).toHaveAttribute('href', '/')
       expect(within(brand).queryByRole('img', { name: 'Psychic Homily' })).not.toBeInTheDocument()
-      expect(eyeCell(brand)).not.toHaveClass('hidden')
       expect(mockCaptureException).toHaveBeenCalledWith(expect.any(Error), {
         tags: { section: 'home-bar-mark' },
       })

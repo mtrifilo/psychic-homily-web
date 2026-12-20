@@ -41,6 +41,7 @@ const ARRIVAL_WATCH_MS = 2000
 
 type Canvas2DCalls = { strokes: WeakMap<object, number>; clears: WeakMap<object, number> }
 type HistoryWrites = { historyWrites: number }
+type StrokeFrames = { strokeFrames: number[] }
 
 function homeLink(page: Page): Locator {
   return page.getByRole('banner').getByRole('link', { name: 'Psychic Homily, home' })
@@ -92,6 +93,37 @@ async function canvasCallsOver(mark: Locator, ms: number) {
   await mark.page().waitForTimeout(ms)
   const after = await readFlatCanvas(mark)
   return { strokes: after.strokes - before.strokes, clears: after.clears - before.clears }
+}
+
+/** From now, for two seconds, records the time of each frame in which the
+ *  mark's current Canvas 2D canvas drew a stroke. A remount would leave
+ *  this canvas, so its record would stop. */
+async function recordStrokeFrames(mark: Locator) {
+  await mark.evaluate(el => {
+    const host = window as unknown as Canvas2DCalls & StrokeFrames
+    const canvas = el.querySelector(':scope > canvas')!
+    const frames: number[] = []
+    host.strokeFrames = frames
+    let seen = host.strokes.get(canvas) ?? 0
+    const start = performance.now()
+    const tick = () => {
+      const now = performance.now()
+      const count = host.strokes.get(canvas) ?? 0
+      if (count > seen) frames.push(now)
+      seen = count
+      if (now - start < 2000) requestAnimationFrame(tick)
+    }
+    requestAnimationFrame(tick)
+  })
+}
+
+/** How long the recorded strokes went on, from the first stroke frame to
+ *  the last. */
+function strokeSpanMs(page: Page) {
+  return page.evaluate(() => {
+    const frames = (window as unknown as StrokeFrames).strokeFrames
+    return frames.length === 0 ? 0 : frames[frames.length - 1] - frames[0]
+  })
 }
 
 /** Waits until the rig has taken the mark's Canvas 2D canvas over: it places
@@ -193,14 +225,20 @@ test.describe('Phone bar mark (signed in, 390)', () => {
     // The bar holds no control of the mark's: only search.
     await expect(page.getByRole('banner').getByRole('button', { name: /animation/i })).toHaveCount(0)
 
+    // Counted from before the tap: a strike would draw in the first frames
+    // after it, before the link has been seen to follow.
+    const beforeTap = (await watchMarkDrawCalls(mark, 0)).before
     await tapMarkAndFollow(mark)
     const afterTap = await watchMarkDrawCalls(mark, REST_WATCH_FRAMES)
-    expect(afterTap.during, 'a tap redrew the mark under reduced motion').toBe(0)
+    expect(afterTap.before + afterTap.during - beforeTap, 'a tap redrew the mark under reduced motion').toBe(0)
   })
 
   test('plays the arrival once per tab, then only breathes; a tap strikes in full and the link follows', async ({
     authenticatedPage: page,
   }) => {
+    // About 17 s of fixed watching (the 11 s rest watch, the two arrival
+    // watches) on top of three page loads, one a first compile of /shows.
+    test.slow()
     const mark = await openCanvas2DMark(page)
 
     // The arrival: the chase is recorded for the tab and ends in a strike.
@@ -219,12 +257,14 @@ test.describe('Phone bar mark (signed in, 390)', () => {
 
     // A tap strikes where it lands and the home link follows, on the same
     // mark: the same-page hop neither remounts it nor cuts the strike short.
+    // A bolt lives 520 to 780 ms, timed from the tap, not from when the
+    // link is seen to follow.
     await mark.evaluate(el => (el.dataset.probe = 'kept'))
-    const strokesBeforeTap = (await readFlatCanvas(mark)).strokes
+    await recordStrokeFrames(mark)
     await tapMarkAndFollow(mark)
-    await expect.poll(async () => (await readFlatCanvas(mark)).strokes).toBeGreaterThan(strokesBeforeTap)
-    await page.waitForTimeout(150)
-    expect((await canvasCallsOver(mark, 250)).strokes, 'the strike was cut short').toBeGreaterThan(0)
+    await expect
+      .poll(() => strokeSpanMs(page), { message: 'the strike was cut short, or never drawn' })
+      .toBeGreaterThanOrEqual(400)
     await expect(mark).toHaveAttribute('data-probe', 'kept')
 
     // Leaving home and coming back plays no second arrival.
@@ -233,20 +273,28 @@ test.describe('Phone bar mark (signed in, 390)', () => {
     await expect(mark).toHaveCount(0)
     await homeLink(page).click()
     await expect(page).toHaveURL(/\/$/)
+    // The mark is new, so its canvas's count is every stroke since it mounted.
     await expectCanvas2DRig(mark)
-    expect((await canvasCallsOver(mark, ARRIVAL_WATCH_MS)).strokes, 'the arrival played again on coming back').toBe(0)
+    await page.waitForTimeout(ARRIVAL_WATCH_MS)
+    expect((await readFlatCanvas(mark)).strokes, 'the arrival played again on coming back').toBe(0)
 
     // Nor does a fresh load in the same tab.
     await page.reload()
     await expectCanvas2DRig(mark)
-    expect((await canvasCallsOver(mark, ARRIVAL_WATCH_MS)).strokes, 'the arrival played again on a fresh load').toBe(0)
+    await page.waitForTimeout(ARRIVAL_WATCH_MS)
+    expect((await readFlatCanvas(mark)).strokes, 'the arrival played again on a fresh load').toBe(0)
   })
 
-  test('with motion off on the account, is still, and a tap still strikes and follows the link', async ({
-    authenticatedPage: page,
-  }) => {
-    await setMotion(page, false)
-    try {
+  test.describe('with motion off on the account', () => {
+    // In a hook, not a finally: a hook still runs after a timeout, while the
+    // page's request context is alive, and the worker's account is shared
+    // with the specs after this one.
+    test.afterEach(async ({ authenticatedPage: page }) => {
+      await setMotion(page, true)
+    })
+
+    test('is still, and a tap still strikes and follows the link', async ({ authenticatedPage: page }) => {
+      await setMotion(page, false)
       const mark = await openCanvas2DMark(page)
       await page.waitForTimeout(300)
       const still = await canvasCallsOver(mark, 1500)
@@ -256,9 +304,7 @@ test.describe('Phone bar mark (signed in, 390)', () => {
 
       await tapMarkAndFollow(mark)
       await expect.poll(async () => (await readFlatCanvas(mark)).strokes).toBeGreaterThan(0)
-    } finally {
-      await setMotion(page, true)
-    }
+    })
   })
 
   test('from sm the bar is as shipped: the eye, no mark', async ({ authenticatedPage: page }) => {
