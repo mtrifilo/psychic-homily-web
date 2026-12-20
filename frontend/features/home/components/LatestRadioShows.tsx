@@ -82,7 +82,9 @@ export type LatestRadioShowsVariant = 'cards' | 'rows'
 
 /**
  * One station's preview, read once and shared by both forms so the card and
- * the row cannot disagree on what is live or what aired last.
+ * the row cannot disagree on what is live or what aired last. Names are
+ * trimmed and blank ones dropped: a blank name would print nothing, and in a
+ * card it would also collapse the line held for it.
  */
 function useStationPreview(editorial: StationEditorial, enabled: boolean) {
   const { data: episodesData } = useStationEpisodes({
@@ -93,13 +95,14 @@ function useStationPreview(editorial: StationEditorial, enabled: boolean) {
   const { data: nowPlaying } = useStationNowPlaying(editorial.slug, { enabled })
 
   const latest = episodesData?.episodes?.[0]
+  const showName = latest?.show_name?.trim() || undefined
   const artists = (latest?.artist_preview ?? [])
-    .map(a => a.artist_name)
-    .filter(Boolean)
+    .map(a => a.artist_name?.trim())
+    .filter((name): name is string => Boolean(name))
     .slice(0, ARTIST_PREVIEW_CAP)
   const live = nowPlaying?.on_air === true
 
-  return { latest, artists, live }
+  return { showName, artists, live }
 }
 
 interface StationPreviewProps {
@@ -108,7 +111,7 @@ interface StationPreviewProps {
 }
 
 function StationCard({ editorial, nearViewport }: StationPreviewProps) {
-  const { latest, artists, live } = useStationPreview(editorial, nearViewport)
+  const { showName, artists, live } = useStationPreview(editorial, nearViewport)
 
   // aria-label REPLACES the accessible name computed from the card's content.
   // It opens with the card's first visible line (station · city), then the
@@ -116,7 +119,7 @@ function StationCard({ editorial, nearViewport }: StationPreviewProps) {
   const ariaLabel = [
     `${editorial.station} · ${editorial.city}`,
     live ? '— live now' : '',
-    latest ? `— latest: ${latest.show_name}` : '',
+    showName ? `— latest: ${showName}` : '',
     artists.length > 0 ? `with ${artists.join(', ')}` : '',
     '. Open the station page.',
   ]
@@ -130,15 +133,17 @@ function StationCard({ editorial, nearViewport }: StationPreviewProps) {
       aria-label={ariaLabel}
       className="flex min-w-0 flex-1 flex-col gap-[7px] rounded-xl border border-border bg-card p-[18px] transition-colors hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
     >
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-[7px]">
-          <span className="font-data text-sm font-bold text-foreground">
+      {/* One line in every state: when the live badge arrives it may truncate
+          the city but can never wrap the row and change the card's height. */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-[7px]">
+          <span className="shrink-0 font-data text-sm font-bold text-foreground">
             {editorial.station}
           </span>
-          <span className="text-xs text-muted-foreground">{editorial.city}</span>
+          <span className="truncate text-xs text-muted-foreground">{editorial.city}</span>
         </div>
         {live && (
-          <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
             <span className="text-[8px] text-primary" aria-hidden>
               ●
             </span>
@@ -152,9 +157,9 @@ function StationCard({ editorial, nearViewport }: StationPreviewProps) {
           The aria-label above carries the data for assistive tech. */}
       <p
         className="truncate text-[15px] font-semibold text-foreground"
-        data-placeholder={!latest || undefined}
+        data-placeholder={!showName || undefined}
       >
-        {latest ? latest.show_name : '\u00a0'}
+        {showName ?? '\u00a0'}
       </p>
       <p className="text-xs text-muted-foreground">{editorial.vibe}</p>
       <p
@@ -176,9 +181,9 @@ function StationCard({ editorial, nearViewport }: StationPreviewProps) {
  * data.
  */
 function StationRow({ editorial, nearViewport }: StationPreviewProps) {
-  const { latest, artists, live } = useStationPreview(editorial, nearViewport)
-  const title = latest
-    ? `${editorial.station} · ${latest.show_name}`
+  const { showName, artists, live } = useStationPreview(editorial, nearViewport)
+  const title = showName
+    ? `${editorial.station} · ${showName}`
     : editorial.station
   const detail = `${editorial.city} · ${live ? 'live now' : editorial.vibe}`
 
@@ -189,8 +194,8 @@ function StationRow({ editorial, nearViewport }: StationPreviewProps) {
   // newest imported episode, which need not be the show on air.
   const ariaLabel = [
     `${title}, ${detail}.`,
-    latest
-      ? `Latest show: ${latest.show_name}${
+    showName
+      ? `Latest show: ${showName}${
           artists.length > 0 ? ` with ${artists.join(', ')}` : ''
         }.`
       : '',
