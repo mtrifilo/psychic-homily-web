@@ -6,6 +6,7 @@ package sources
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -249,11 +250,28 @@ func (h *SourceHandler) mutate(ctx context.Context, entityType string, entityID 
 		return nil, huma.Error404NotFound("Source config not registered for this entity")
 	}
 	if err := fn(); err != nil {
-		return nil, huma.Error422UnprocessableEntity(err.Error())
+		return nil, mutationError(ctx, entityType, entityID, err)
 	}
 	updated, err := h.svc.GetByEntity(entityType, entityID)
 	if err != nil || updated == nil {
 		return nil, huma.Error500InternalServerError("Failed to reload source config")
 	}
 	return updated, nil
+}
+
+// mutationError maps a service write error to an API error: a request the
+// caller must change is a 422 with the service's message, a row deleted since
+// the existence check is a 404, and anything else is a storage failure that is
+// logged and answered with a generic 500, so no database detail reaches the
+// client.
+func mutationError(ctx context.Context, entityType string, entityID uint, err error) error {
+	switch {
+	case errors.Is(err, sourceregistry.ErrInvalidInput):
+		return huma.Error422UnprocessableEntity(err.Error())
+	case errors.Is(err, sourceregistry.ErrSourceNotFound):
+		return huma.Error404NotFound("Source config not registered for this entity")
+	default:
+		logger.FromContext(ctx).Error("source_write_failed", "entity_type", entityType, "entity_id", entityID, "error", err.Error())
+		return huma.Error500InternalServerError("Failed to update source config")
+	}
 }

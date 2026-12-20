@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"strings"
 	"time"
@@ -43,6 +44,9 @@ var fetchKindPattern = regexp.MustCompile(`^[a-z0-9_-]+$`)
 // ErrInvalidInput marks a request the caller must change before retrying, as
 // opposed to a storage failure.
 var ErrInvalidInput = errors.New("invalid input")
+
+// ErrSourceNotFound marks a write to an entity with no registered source.
+var ErrSourceNotFound = errors.New("source config not found")
 
 // SourceConfigService manages source-config registry rows.
 type SourceConfigService struct {
@@ -150,7 +154,7 @@ func (s *SourceConfigService) RecordRefresh(entityType string, entityID uint, co
 		return fmt.Errorf("failed to record refresh: %w", result.Error)
 	}
 	if result.RowsAffected == 0 {
-		return fmt.Errorf("source config not found for %s %d", entityType, entityID)
+		return fmt.Errorf("%w for %s %d", ErrSourceNotFound, entityType, entityID)
 	}
 
 	return nil
@@ -183,7 +187,7 @@ func (s *SourceConfigService) IncrementFailures(entityType string, entityID uint
 		return fmt.Errorf("failed to increment failures: %w", result.Error)
 	}
 	if result.RowsAffected == 0 {
-		return fmt.Errorf("source config not found for %s %d", entityType, entityID)
+		return fmt.Errorf("%w for %s %d", ErrSourceNotFound, entityType, entityID)
 	}
 
 	return nil
@@ -220,7 +224,7 @@ func (s *SourceConfigService) SetRecipe(entityType string, entityID uint, kind s
 		return fmt.Errorf("failed to set fetch recipe: %w", result.Error)
 	}
 	if result.RowsAffected == 0 {
-		return fmt.Errorf("source config not found for %s %d", entityType, entityID)
+		return fmt.Errorf("%w for %s %d", ErrSourceNotFound, entityType, entityID)
 	}
 
 	return nil
@@ -239,6 +243,14 @@ func validateFetchKind(kind string) error {
 // normalizeFetchConfig returns the config to store, or nil for NULL. Its
 // errors never quote the config, which may hold a value that should not reach
 // logs.
+//
+// What is stored is the config re-encoded from Go's decoding of it, not the
+// bytes as sent. Go's decoder accepts input Postgres jsonb refuses (a lone
+// surrogate escape decodes to U+FFFD), so storing the re-encoding means every
+// config that passes here is one jsonb accepts. Postgres also refuses NUL in
+// jsonb text, so a NUL in any key or string is rejected outright. Numbers keep
+// their exact digits (UseNumber) and HTML characters are not escaped, so the
+// re-encoding is never longer than the input for an accepted config.
 func normalizeFetchConfig(config *json.RawMessage) (*json.RawMessage, error) {
 	if config == nil {
 		return nil, nil
@@ -250,12 +262,50 @@ func normalizeFetchConfig(config *json.RawMessage) (*json.RawMessage, error) {
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return nil, nil
 	}
-	var object map[string]json.RawMessage
-	if trimmed[0] != '{' || json.Unmarshal(trimmed, &object) != nil {
+	if !utf8.Valid(trimmed) {
+		return nil, fmt.Errorf("%w: fetch_config is not valid UTF-8", ErrInvalidInput)
+	}
+
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	decoder.UseNumber()
+	var object map[string]any
+	if trimmed[0] != '{' || decoder.Decode(&object) != nil || decoder.Decode(&struct{}{}) != io.EOF {
 		return nil, fmt.Errorf("%w: fetch_config must be a JSON object", ErrInvalidInput)
 	}
-	stored := json.RawMessage(trimmed)
+	if containsNUL(object) {
+		return nil, fmt.Errorf("%w: fetch_config must not contain a NUL character", ErrInvalidInput)
+	}
+
+	var encoded bytes.Buffer
+	encoder := json.NewEncoder(&encoded)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(object); err != nil {
+		return nil, fmt.Errorf("failed to encode fetch_config: %w", err)
+	}
+	stored := json.RawMessage(bytes.TrimSpace(encoded.Bytes()))
 	return &stored, nil
+}
+
+// containsNUL reports whether any object key or string in a decoded JSON
+// value holds a NUL character.
+func containsNUL(value any) bool {
+	switch v := value.(type) {
+	case string:
+		return strings.ContainsRune(v, 0)
+	case map[string]any:
+		for key, child := range v {
+			if strings.ContainsRune(key, 0) || containsNUL(child) {
+				return true
+			}
+		}
+	case []any:
+		for _, child := range v {
+			if containsNUL(child) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // normalizeFailureReason trims the reason and returns nil for a blank one.

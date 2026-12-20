@@ -385,3 +385,40 @@ func (s *SourceConfigIntegrationTestSuite) TestRecordRefresh_ClearsFailureCountA
 	s.Require().NotNil(out.FetchKind, "a refresh keeps the recipe")
 	s.Equal("test_kind_b", *out.FetchKind)
 }
+
+// Every config accepted here must be one Postgres jsonb accepts, so a bad
+// config fails as invalid input rather than as a storage error.
+func (s *SourceConfigIntegrationTestSuite) TestSetRecipe_RejectsConfigJsonbWouldRefuse() {
+	s.register(adminm.SourceEntityVenue, 16, "https://venue.example.com")
+	cases := map[string]string{
+		"NUL in a value":        `{"k": "a\u0000b"}`,
+		"NUL in a key":          `{"a\u0000": 1}`,
+		"NUL in a nested array": `{"k": [{"n": "\u0000"}]}`,
+		"invalid UTF-8":         "{\"k\": \"\xff\"}",
+		"trailing data":         `{"k": 1} {"j": 2}`,
+	}
+	for name, cfg := range cases {
+		err := s.svc.SetRecipe(adminm.SourceEntityVenue, 16, "test_kind_a", raw(cfg))
+		s.Require().Error(err, name)
+		s.True(errors.Is(err, ErrInvalidInput), "%s: %v", name, err)
+	}
+}
+
+func (s *SourceConfigIntegrationTestSuite) TestSetRecipe_StoresConfigJsonbAccepts() {
+	s.register(adminm.SourceEntityVenue, 17, "https://venue.example.com")
+	// A lone surrogate escape decodes to U+FFFD; large numbers keep their digits;
+	// HTML characters are stored as themselves.
+	s.Require().NoError(s.svc.SetRecipe(adminm.SourceEntityVenue, 17, "test_kind_a",
+		raw(`{"lone": "\ud800", "big": 12345678901234567890, "html": "<a&b>"}`)))
+
+	out, err := s.svc.GetByEntity(adminm.SourceEntityVenue, 17)
+	s.Require().NoError(err)
+	s.Require().NotNil(out.FetchConfig)
+	s.JSONEq(`{"lone": "�", "big": 12345678901234567890, "html": "<a&b>"}`, string(*out.FetchConfig))
+}
+
+func (s *SourceConfigIntegrationTestSuite) TestWrites_NotFoundIsErrSourceNotFound() {
+	s.True(errors.Is(s.svc.SetRecipe(adminm.SourceEntityVenue, 998, "test_kind_a", nil), ErrSourceNotFound))
+	s.True(errors.Is(s.svc.IncrementFailures(adminm.SourceEntityVenue, 998, nil), ErrSourceNotFound))
+	s.True(errors.Is(s.svc.RecordRefresh(adminm.SourceEntityVenue, 998, nil), ErrSourceNotFound))
+}
