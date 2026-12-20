@@ -2,6 +2,7 @@
 
 import Link from 'next/link'
 import { ChevronRight } from 'lucide-react'
+import { useLazyGraphMount } from '@/components/graph/useLazyGraphMount'
 import { useStationEpisodes, useStationNowPlaying } from '@/features/radio/hooks'
 import { cn } from '@/lib/utils'
 import { HOME_ACCENT_LINK_CLASS } from './HomeCityShowsLink'
@@ -22,8 +23,12 @@ import { HOME_ACCENT_LINK_CLASS } from './HomeCityShowsLink'
  *
  * Degrades gracefully: while loading, or for a station with no imported
  * episodes yet, the card or row renders its editorial shell (call sign / city /
- * vibe) without a show line, never fictional data. Both deep-link to the
+ * vibe) without a show name, never fictional data. Both deep-link to the
  * station's own /radio tab.
+ *
+ * No station request is made until the section nears the viewport, so a visit
+ * that never scrolls here makes no radio requests; the editorial shell renders
+ * meanwhile.
  */
 
 interface StationEditorial {
@@ -77,27 +82,36 @@ export type LatestRadioShowsVariant = 'cards' | 'rows'
 
 /**
  * One station's preview, read once and shared by both forms so the card and
- * the row cannot disagree on what is live or what aired last.
+ * the row cannot disagree on what is live or what aired last. Names are
+ * trimmed and blank ones dropped: a blank name would print nothing, and in a
+ * card it would also collapse the line held for it.
  */
-function useStationPreview(editorial: StationEditorial) {
+function useStationPreview(editorial: StationEditorial, enabled: boolean) {
   const { data: episodesData } = useStationEpisodes({
     stationSlug: editorial.slug,
     limit: 1,
+    enabled,
   })
-  const { data: nowPlaying } = useStationNowPlaying(editorial.slug)
+  const { data: nowPlaying } = useStationNowPlaying(editorial.slug, { enabled })
 
   const latest = episodesData?.episodes?.[0]
+  const showName = latest?.show_name?.trim() || undefined
   const artists = (latest?.artist_preview ?? [])
-    .map(a => a.artist_name)
-    .filter(Boolean)
+    .map(a => a.artist_name?.trim())
+    .filter((name): name is string => Boolean(name))
     .slice(0, ARTIST_PREVIEW_CAP)
   const live = nowPlaying?.on_air === true
 
-  return { latest, artists, live }
+  return { showName, artists, live }
 }
 
-function StationCard({ editorial }: { editorial: StationEditorial }) {
-  const { latest, artists, live } = useStationPreview(editorial)
+interface StationPreviewProps {
+  editorial: StationEditorial
+  nearViewport: boolean
+}
+
+function StationCard({ editorial, nearViewport }: StationPreviewProps) {
+  const { showName, artists, live } = useStationPreview(editorial, nearViewport)
 
   // aria-label REPLACES the accessible name computed from the card's content.
   // It opens with the card's first visible line (station · city), then the
@@ -105,7 +119,7 @@ function StationCard({ editorial }: { editorial: StationEditorial }) {
   const ariaLabel = [
     `${editorial.station} · ${editorial.city}`,
     live ? '— live now' : '',
-    latest ? `— latest: ${latest.show_name}` : '',
+    showName ? `— latest: ${showName}` : '',
     artists.length > 0 ? `with ${artists.join(', ')}` : '',
     '. Open the station page.',
   ]
@@ -117,17 +131,19 @@ function StationCard({ editorial }: { editorial: StationEditorial }) {
     <Link
       href={`/radio/${editorial.slug}`}
       aria-label={ariaLabel}
-      className="flex min-h-[134px] flex-1 flex-col gap-[7px] rounded-xl border border-border bg-card p-[18px] transition-colors hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+      className="flex min-w-0 flex-1 flex-col gap-[7px] rounded-xl border border-border bg-card p-[18px] transition-colors hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
     >
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-[7px]">
-          <span className="font-data text-sm font-bold text-foreground">
+      {/* One line in every state: when the live badge arrives it may truncate
+          the city but can never wrap the row and change the card's height. */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-[7px]">
+          <span className="shrink-0 font-data text-sm font-bold text-foreground">
             {editorial.station}
           </span>
-          <span className="text-xs text-muted-foreground">{editorial.city}</span>
+          <span className="truncate text-xs text-muted-foreground">{editorial.city}</span>
         </div>
         {live && (
-          <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
             <span className="text-[8px] text-primary" aria-hidden>
               ●
             </span>
@@ -135,17 +151,23 @@ function StationCard({ editorial }: { editorial: StationEditorial }) {
           </span>
         )}
       </div>
-      {latest && (
-        <p className="text-[15px] font-semibold text-foreground">
-          {latest.show_name}
-        </p>
-      )}
+      {/* The card's height must not depend on its data, so nothing moves when
+          the data fills in after a scroll. Both data lines are always present
+          (a non-breaking space until there is data) and truncate to one line.
+          The aria-label above carries the data for assistive tech. */}
+      <p
+        className="truncate text-[15px] font-semibold text-foreground"
+        data-placeholder={!showName || undefined}
+      >
+        {showName ?? '\u00a0'}
+      </p>
       <p className="text-xs text-muted-foreground">{editorial.vibe}</p>
-      {artists.length > 0 && (
-        <p className="text-[13px] font-medium text-foreground">
-          {artists.join(' · ')}
-        </p>
-      )}
+      <p
+        className="truncate text-[13px] font-medium text-foreground"
+        data-placeholder={artists.length === 0 || undefined}
+      >
+        {artists.length > 0 ? artists.join(' · ') : '\u00a0'}
+      </p>
     </Link>
   )
 }
@@ -154,24 +176,26 @@ function StationCard({ editorial }: { editorial: StationEditorial }) {
  * The signed-in home's station row (Figma `v2 / Radio row` 2167:79): an 8px
  * live-dot slot, "station · latest show" over "city · live now" or, off air,
  * "city · vibe", and a trailing chevron. The dot slot holds its width when the
- * station is off air so every row's text starts on the same edge.
+ * station is off air so every row's text starts on the same edge. Both lines
+ * truncate with a set line height, so the row's height does not depend on its
+ * data.
  */
-function StationRow({ editorial }: { editorial: StationEditorial }) {
-  const { latest, artists, live } = useStationPreview(editorial)
-  const title = latest
-    ? `${editorial.station} · ${latest.show_name}`
+function StationRow({ editorial, nearViewport }: StationPreviewProps) {
+  const { showName, artists, live } = useStationPreview(editorial, nearViewport)
+  const title = showName
+    ? `${editorial.station} · ${showName}`
     : editorial.station
   const detail = `${editorial.city} · ${live ? 'live now' : editorial.vibe}`
 
   // aria-label REPLACES the accessible name computed from the row's content.
   // It opens with the row's visible text in visual order, so a speech user
   // can say what they see (WCAG 2.5.3). The "Latest show" sentence follows
-  // whenever there is an episode: line 1 sits beside "live now" but names the
-  // newest imported episode, which need not be the show on air.
+  // whenever the latest episode has a show name: line 1 sits beside "live now"
+  // but names the newest imported episode, which need not be the show on air.
   const ariaLabel = [
     `${title}, ${detail}.`,
-    latest
-      ? `Latest show: ${latest.show_name}${
+    showName
+      ? `Latest show: ${showName}${
           artists.length > 0 ? ` with ${artists.join(', ')}` : ''
         }.`
       : '',
@@ -213,8 +237,15 @@ export function LatestRadioShows({
   variant: LatestRadioShowsVariant
 }) {
   const asRows = variant === 'rows'
+  // Observes the whole section, heading included, so the requests start once
+  // the heading is within the hook's margin of the viewport.
+  const { containerRef, isMounted: nearViewport } = useLazyGraphMount()
   return (
-    <section aria-labelledby="home-radio-heading" className="flex w-full flex-col gap-4">
+    <section
+      ref={containerRef}
+      aria-labelledby="home-radio-heading"
+      className="flex w-full flex-col gap-4"
+    >
       <div className="flex items-center justify-between gap-4">
         <h2
           id="home-radio-heading"
@@ -238,14 +269,18 @@ export function LatestRadioShows({
         <ul className="border-t border-border">
           {STATIONS.map(editorial => (
             <li key={editorial.slug} className="border-b border-border">
-              <StationRow editorial={editorial} />
+              <StationRow editorial={editorial} nearViewport={nearViewport} />
             </li>
           ))}
         </ul>
       ) : (
         <div className="flex flex-col gap-4 sm:flex-row sm:items-stretch">
           {STATIONS.map(editorial => (
-            <StationCard key={editorial.slug} editorial={editorial} />
+            <StationCard
+              key={editorial.slug}
+              editorial={editorial}
+              nearViewport={nearViewport}
+            />
           ))}
         </div>
       )}
