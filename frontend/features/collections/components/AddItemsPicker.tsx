@@ -325,8 +325,10 @@ function startingPreviewRows(parsed: ParsedPasteLine[]): PreviewRow[] {
   }))
 }
 
-/** The preview rows and the generation of the paste that stamped them. */
+/** A paste, the rows stamped from it, and the generation of that stamp. Row i
+ * is line i of `parsePasteLines(paste)`. */
 interface PastePreview {
+  paste: string
   generation: number
   rows: PreviewRow[]
 }
@@ -648,16 +650,26 @@ async function runWithConcurrency<T>(
  * concurrency / dual-resolution machinery lives behind one narrow interface
  * (Code Complete: information hiding + isolate-likely-to-change).
  *
- * Stale-response guard: the rows live in one state value with the generation
- * that stamped them. Each debounced change stamps the starting rows and the
- * next generation together, during render, so no paste's rows can exist
- * without their generation. Every async continuation (URL resolve onSuccess,
- * per-line search, queue POST) commits through an updater that compares its
- * captured generation with the one in state, so an older paste's in-flight
- * responses can never overwrite a newer paste's preview. Separately, each run
- * of the resolve effect cancels the run before it on cleanup, so a re-run
- * under the same generation (a page shown again after being hidden) never
- * leaves two passes searching and filing at once.
+ * Two guards, each covering different paths:
+ *
+ * - Generation (correctness): the paste, its rows and the generation of the
+ *   stamp live in one state value, stamped during render, so rows never exist
+ *   without their paste and generation. EVERY continuation (URL resolve
+ *   callbacks, per-line search, queue POST result, retry, withdraw) commits
+ *   through `updateCurrentRows`, which drops it if the generation moved on, so
+ *   an older paste's responses can never overwrite a newer paste's preview.
+ * - Run cancellation (no duplicate work): a resolve run torn down by its
+ *   cleanup starts no further searches and never starts its queue batch. It
+ *   does not recall a POST already sent; that answer still lands through the
+ *   generation guard. The URL resolve relies on React Query firing only the
+ *   latest `mutate` call's callbacks.
+ *
+ * Showing a page again after it was hidden re-runs the resolve pass for the
+ * same generation, and that re-run is required: the hide cancelled the
+ * in-flight searches and dropped the URL callbacks, so only the re-run
+ * settles those rows. It patches over the rows as they stand rather than
+ * restamping them, so rows already settled keep their status, and their
+ * controls, until the re-run's answer for them lands.
  */
 function usePastePreview(pasteText: string): {
   previewRows: PreviewRow[]
@@ -668,17 +680,18 @@ function usePastePreview(pasteText: string): {
   const [debouncedPaste] = useDebounce(pasteText, 400)
   const resolveMutation = useResolveCollectionItems()
   // The paste present at mount is stamped as generation 0 by the initializer;
-  // every later paste is stamped by the render-phase check below.
+  // every later paste is stamped by the render-phase check below, the only
+  // place the generation moves.
   const [preview, setPreview] = useState<PastePreview>(() => ({
+    paste: debouncedPaste,
     generation: 0,
     rows: startingPreviewRows(parsePasteLines(debouncedPaste)),
   }))
   const previewRows = preview.rows
 
-  const [stampedPaste, setStampedPaste] = useState(debouncedPaste)
-  if (debouncedPaste !== stampedPaste) {
-    setStampedPaste(debouncedPaste)
+  if (debouncedPaste !== preview.paste) {
     setPreview((current) => ({
+      paste: debouncedPaste,
       generation: current.generation + 1,
       rows: startingPreviewRows(parsePasteLines(debouncedPaste)),
     }))
@@ -691,7 +704,7 @@ function usePastePreview(pasteText: string): {
       setPreview((current) => {
         if (current.generation !== generation) return current
         const rows = patch(current.rows)
-        return rows === current.rows ? current : { generation, rows }
+        return rows === current.rows ? current : { ...current, rows }
       })
     },
     []
@@ -838,14 +851,13 @@ function usePastePreview(pasteText: string): {
     [updateRows]
   )
 
-  // Resolve the paste the render above stamped. Keyed on the generation, which
-  // only the render-phase stamp moves, always together with the paste text, so
-  // every continuation below carries the generation its rows were stamped with.
-  // The cleanup marks this run cancelled before the next run starts, whether
-  // the next run is a newer paste or the same one re-run.
+  // Resolve the stamped paste. It parses `preview.paste`, not the debounced
+  // text, so row indexes always line up with the rows of this generation. The
+  // cleanup marks this run cancelled before the next run starts, whether the
+  // next run is a newer paste or the same one re-run.
   useEffect(() => {
     const generation = preview.generation
-    const parsed = parsePasteLines(debouncedPaste)
+    const parsed = parsePasteLines(preview.paste)
     if (parsed.length === 0) return
 
     let cancelled = false
@@ -959,7 +971,8 @@ function usePastePreview(pasteText: string): {
     return () => {
       cancelled = true
     }
-    // Only re-resolve when a new paste is stamped. alreadyStaged is computed at
+    // Runs for each new stamp (the generation moves only with the paste) and
+    // again whenever a hidden page is shown. alreadyStaged is computed at
     // render time off the current stagedItems prop (PastePreviewRow), so
     // staged/existing changes don't need to re-fire resolution.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -978,7 +991,7 @@ function usePastePreview(pasteText: string): {
           item: candidate,
           candidates: undefined,
         }
-        return { generation: current.generation, rows: copy }
+        return { ...current, rows: copy }
       })
     },
     []

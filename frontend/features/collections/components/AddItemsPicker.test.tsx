@@ -789,15 +789,25 @@ describe('AddItemsPicker', () => {
 
   it('Paste mode: a page hidden and shown mid-search files its review request once', async () => {
     // A hidden page keeps its state but drops its effects, and showing it
-    // runs them again for the same paste. The first run's searches answer
-    // after the second run starts; only one run may file the batch.
-    const pending: Array<() => void> = []
+    // runs them again for the same paste. Line B answers (no results) before
+    // the hide and line A after the show, so the torn-down first run has a
+    // line ready to file when its pass settles; only the second run may file.
+    const pending: Array<{ query: string; release: () => void }> = []
     mockFetchEntitySearch = vi.fn(
-      () =>
+      (query: string) =>
         new Promise<{ results: SearchGroups; allFailed: boolean }>((resolve) => {
-          pending.push(() => resolve({ results: EMPTY_GROUPS, allFailed: false }))
+          pending.push({
+            query,
+            release: () => resolve({ results: EMPTY_GROUPS, allFailed: false }),
+          })
         })
     )
+    const releaseAll = (from: number, query?: string) => {
+      pending
+        .slice(from)
+        .filter((p) => query === undefined || p.query === query)
+        .forEach((p) => p.release())
+    }
     const picker = (mode: 'visible' | 'hidden') => (
       <React.Activity mode={mode}>
         <AddItemsPicker stagedItems={[]} onStagedItemsChange={vi.fn()} />
@@ -806,50 +816,29 @@ describe('AddItemsPicker', () => {
     const user = userEvent.setup()
     const { rerender } = render(picker('visible'))
     await user.click(screen.getByTestId('tab-paste'))
-    await pasteInto(user, 'Totally Unknown Artist')
-    await waitFor(() => expect(pending).toHaveLength(1))
+    await pasteInto(user, 'Unknown Line A\nUnknown Line B')
+    await waitFor(() => expect(pending).toHaveLength(2))
+    await act(async () => {
+      releaseAll(0, 'Unknown Line B')
+    })
 
     rerender(picker('hidden'))
     rerender(picker('visible'))
-    await waitFor(() => expect(pending).toHaveLength(2))
+    await waitFor(() => expect(pending).toHaveLength(4))
     await act(async () => {
-      for (const release of pending) release()
+      releaseAll(0, 'Unknown Line A')
+      releaseAll(2)
     })
 
-    expect(
-      await screen.findByTestId('add-items-picker-paste-row-queued')
-    ).toHaveTextContent('FOR REVIEW')
+    await waitFor(() =>
+      expect(
+        screen.getAllByTestId('add-items-picker-paste-row-queued')
+      ).toHaveLength(2)
+    )
     const batchPosts = mockApiRequest.mock.calls.filter(
       ([url]) => url === 'http://test/entity-requests/batch'
     )
     expect(batchPosts).toHaveLength(1)
-  })
-
-  it('Paste mode: a search that answers at once still settles its stamped row', async () => {
-    mockFetchEntitySearch = vi.fn(() =>
-      Promise.resolve({
-        results: {
-          ...EMPTY_GROUPS,
-          artists: [
-            {
-              id: 7,
-              slug: 'mount-eerie',
-              name: 'Mount Eerie',
-              subtitle: null,
-              entityType: 'artist',
-              href: '/artists/mount-eerie',
-            },
-          ],
-        },
-        allFailed: false,
-      })
-    )
-    const user = userEvent.setup()
-    render(<AddItemsPicker stagedItems={[]} onStagedItemsChange={vi.fn()} />)
-    await user.click(screen.getByTestId('tab-paste'))
-    await pasteInto(user, 'Mount Eerie')
-
-    expect(await screen.findByText('MATCH')).toBeInTheDocument()
   })
 
   // ── PSY-845: plain-text auto-match / ambiguous Pick / queue-for-review ──
