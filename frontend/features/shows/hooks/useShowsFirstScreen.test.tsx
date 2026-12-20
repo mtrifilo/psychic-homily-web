@@ -389,7 +389,12 @@ describe('home upcoming first-screen prefetch contract', () => {
     const queryClient = createTestQueryClient()
 
     const { result } = renderHook(
-      () => useUpcomingShows({ limit: HOME_SHOW_LIMIT, cities: undefined }),
+      () =>
+        useUpcomingShows({
+          limit: HOME_SHOW_LIMIT,
+          cities: undefined,
+          holdUnrefreshedSeed: true,
+        }),
       { wrapper: createWrapperWithClient(queryClient) },
     )
 

@@ -3,6 +3,7 @@ import { act, render, screen, waitFor } from '@testing-library/react'
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
 import type { ShowResponse } from '../types'
 import { clientWithAppDefaults, deferred } from '@/test/inflightOrdering'
+import { shouldRetryQuery } from '@/lib/query-retry-policy'
 
 vi.mock('@/lib/context/AuthContext', async () => {
   const { deriveMockAuthSignals } = await import('@/test/authFixture')
@@ -169,8 +170,26 @@ function spyOnRequests(
 
 type RequestSpy = ReturnType<typeof spyOnRequests>
 
-function renderHomeList({ seeded }: { seeded: boolean }) {
+function renderHomeList({
+  seeded,
+  appRetries = false,
+}: {
+  seeded: boolean
+  /** The app's real retry policy, with a delay long enough that the retry is
+   *  still pending when the test asserts. */
+  appRetries?: boolean
+}) {
   const queryClient = clientWithAppDefaults()
+  if (appRetries) {
+    queryClient.setDefaultOptions({
+      ...queryClient.getDefaultOptions(),
+      queries: {
+        ...queryClient.getDefaultOptions().queries,
+        retry: shouldRetryQuery,
+        retryDelay: 60_000,
+      },
+    })
+  }
   if (seeded) {
     // What `seedFirstScreen` writes for the anonymous home, `updatedAt: 0`
     // included, so this is what a hydrating browser starts from.
@@ -295,8 +314,29 @@ describe('HomeShowList requests on a signed-out load', () => {
     expect(screen.queryByText('Unable to load shows.')).toBeNull()
   })
 
+  it.each([
+    ['on the seeded key', { kind: 'answers', geo: null }, UNFILTERED_LIST],
+    ['after the city moved the key', { kind: 'answers', geo: OMAHA }, OMAHA_LIST],
+  ] as const)(
+    'a refresh that fails %s does not hold the hearts through its retries',
+    async (_case, geo, list) => {
+      const api = spyOnRequests(geo, { listFails: true })
+      const queryClient = renderHomeList({ seeded: true, appRetries: true })
+
+      // The first attempt has failed and its retry is pending.
+      await waitFor(() => expect(api.batches()).toEqual([SEEDED_BATCH]))
+      expect(api.lists()).toEqual([list])
+      expect(queryClient.isFetching()).toBeGreaterThan(0)
+      expectSeededRowsPainted()
+
+      await queryClient.cancelQueries()
+    }
+  )
+
   // The path the signed-in nearby list takes too: no seed, so nothing waits.
-  it('with no seed, the rows and their hearts are fetched at once, as before', async () => {
+  // An unseeded signed-out load therefore still asks twice when geo names a
+  // city, as it did before.
+  it('with no seed, the rows and their hearts are fetched at once, and again for a city', async () => {
     const api = spyOnRequests({ kind: 'deferred' })
     const queryClient = renderHomeList({ seeded: false })
     await afterTheBatch(api, queryClient)
@@ -307,5 +347,11 @@ describe('HomeShowList requests on a signed-out load', () => {
       'data-save',
       'ready'
     )
+
+    await api.answerGeo({ geo: OMAHA })
+    await waitFor(() => expect(api.batches()).toHaveLength(2))
+    await settle(queryClient)
+    expect(api.lists()).toEqual([UNFILTERED_LIST, OMAHA_LIST])
+    expect(api.batches()).toEqual([SEEDED_BATCH, OMAHA_BATCH])
   })
 })

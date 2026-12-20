@@ -106,12 +106,19 @@ export function HomeShowListView({
 
   // A server seed is held until the city settles: the city may move the list
   // off the seeded key, and revalidating first would ask for it twice.
-  const { data, dataUpdatedAt, isLoading, isFetching, isPlaceholderData, error } =
-    useUpcomingShows({
-      limit,
-      cities: effectiveCities.length > 0 ? effectiveCities : undefined,
-      holdUnrefreshedSeed: !isSettled,
-    })
+  const {
+    data,
+    dataUpdatedAt,
+    isLoading,
+    isFetching,
+    isPlaceholderData,
+    failureCount,
+    error,
+  } = useUpcomingShows({
+    limit,
+    cities: effectiveCities.length > 0 ? effectiveCities : undefined,
+    holdUnrefreshedSeed: !isSettled,
+  })
   // Rows served from a server seed that no browser read has replaced yet:
   // `seedFirstScreen` stamps a seed `dataUpdatedAt: 0`, and any successful fetch
   // restamps it. Such an entry revalidates once the city has settled, and
@@ -150,22 +157,21 @@ export function HomeShowListView({
     () => fetchedShows.map(show => show.id),
     [fetchedShows]
   )
-  // A list that opened on a seed batches the rows the settled city keeps, not
-  // the seed rows a fetch is about to replace: that batch would be thrown
-  // away. A failed refresh ends the fetch, so the seed rows then get theirs.
-  // A list with no seed batches whatever it shows. Read once, at mount.
+  // A list that opened on a seed holds its batch until the city settles, which
+  // may move it to another key. Once settled on the seeded key it batches the
+  // seed rows at once, alongside the refresh: the hearts do not wait a round
+  // trip, at the cost of a second batch when the refresh returns different
+  // rows (the seed can be an hour old). When the city moved the key it waits
+  // for that key's first answer, because the held-over seed rows are about to
+  // go; a failed attempt releases it, so the hearts never wait out the
+  // retries. A list with no seed batches whatever it shows. Read once, at
+  // mount.
   const [openedOnSeed] = useState(rowsAreUnrefreshedSeed)
-  const rowsAwaitReplacement =
-    openedOnSeed &&
-    (!isSettled ||
-      (isFetching && (rowsAreUnrefreshedSeed || isPlaceholderData)))
+  const awaitingMovedRows =
+    isPlaceholderData && isFetching && failureCount === 0
+  const batchMayRun = !openedOnSeed || (isSettled && !awaitingMovedRows)
   const { data: saveCounts, fetchStatus: batchFetchStatus } =
-    useShowSaveCountBatch(
-      fetchedIds,
-      isAuthenticated,
-      user?.id,
-      !rowsAwaitReplacement
-    )
+    useShowSaveCountBatch(fetchedIds, isAuthenticated, user?.id, batchMayRun)
 
   // Wait only while the batch is actually in flight. An errored or disabled
   // batch also has no data, and holding the list on those would leave the
