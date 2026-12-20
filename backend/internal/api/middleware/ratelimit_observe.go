@@ -40,6 +40,7 @@ const (
 	LimiterPublicReadUser                LimiterName = "public_read_user"
 	LimiterPublicReadIPCeiling           LimiterName = "public_read_ip_ceiling"
 	LimiterPublicReadServerReadCeiling   LimiterName = "public_read_server_read_ceiling"
+	LimiterSignInRead                    LimiterName = "sign_in_read"
 	LimiterEngagementMutationBurst       LimiterName = "engagement_mutation_burst"
 	LimiterEngagementMutationSustained   LimiterName = "engagement_mutation_sustained"
 	LimiterEntityRequestBatchBurst       LimiterName = "entity_request_batch_burst"

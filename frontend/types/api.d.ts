@@ -1537,6 +1537,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/sources/recipe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put admin sources recipe */
+        put: operations["put-admin-sources-recipe"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/sources/refresh": {
         parameters: {
             query?: never;
@@ -1548,6 +1565,23 @@ export interface paths {
         put?: never;
         /** Post admin sources refresh */
         post: operations["post-admin-sources-refresh"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/sources/{entity_type}/{entity_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get admin sources by entity type by entity ID */
+        get: operations["get-admin-sources-by-entity-type-by-entity-id"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -10913,6 +10947,8 @@ export interface components {
              * @enum {string}
              */
             entity_type: "venue" | "label";
+            /** @description Why the refresh failed, at most 1000 characters. Stored as last_failure_reason; omitted or blank clears an older reason. */
+            reason?: string;
         };
         FavoriteCity: {
             city: string;
@@ -15640,6 +15676,22 @@ export interface components {
              */
             success: boolean;
         };
+        SetRecipeRequestBody: {
+            /**
+             * Format: int64
+             * @description ID of the venue or label
+             */
+            entity_id: number;
+            /**
+             * @description Entity kind
+             * @enum {string}
+             */
+            entity_type: "venue" | "label";
+            /** @description JSON object (at most 16 KiB) with the settings for fetch_kind. Numbers must be written without an exponent. May hold a value the venue's public page gives every browser; never a private credential. Omitted or null stores none. */
+            fetch_config?: unknown;
+            /** @description How the source is fetched: 1 to 64 characters of a-z, 0-9, _ and - */
+            fetch_kind: string;
+        };
         SetSceneDigestRequestBody: {
             /** @description Enable or disable the weekly followed-scenes digest email */
             enabled: boolean;
@@ -15974,11 +16026,22 @@ export interface components {
             /** Format: int64 */
             entity_id: number;
             entity_type: string;
+            /** @description JSON object with the settings for fetch_kind */
+            fetch_config: unknown;
+            /** @description How the source is fetched, in a-z, 0-9, _ and - */
+            fetch_kind: string | null;
             /** Format: int64 */
             id: number;
             last_content_hash: string | null;
+            /** @description Reason given with the most recent failed refresh; cleared by a successful refresh */
+            last_failure_reason: string | null;
             /** Format: date-time */
             last_refreshed_at: string | null;
+            /**
+             * Format: date-time
+             * @description When the recipe was last written
+             */
+            recipe_checked_at: string | null;
             source_url: string | null;
             /** Format: date-time */
             updated_at: string;
@@ -20691,6 +20754,39 @@ export interface operations {
             };
         };
     };
+    "put-admin-sources-recipe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetRecipeRequestBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceConfigInfo"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "post-admin-sources-refresh": {
         parameters: {
             query?: never;
@@ -20703,6 +20799,40 @@ export interface operations {
                 "application/json": components["schemas"]["RefreshSourceRequestBody"];
             };
         };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceConfigInfo"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-admin-sources-by-entity-type-by-entity-id": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Entity kind */
+                entity_type: "venue" | "label";
+                /** @description ID of the venue or label */
+                entity_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description OK */
             200: {

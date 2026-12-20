@@ -37,7 +37,8 @@ import (
 //     auth.go on rc.API and on the chi router is invisible to it.
 //   - It names per-route budgets only. Every GET here except the
 //     oauthRedirectRoutes also passes the globally mounted public-read limiter
-//     when ENABLE_PUBLIC_READ_RATE_LIMITS is on, which no row here records.
+//     when ENABLE_PUBLIC_READ_RATE_LIMITS is on, which no row here records
+//     except the sign-in reads, whose bucket within it is the point of the row.
 //   - It sees only the routes THIS build registers. setupPasskeyRoutes returns
 //     early when rc.SC.WebAuthn is nil, so a route added inside that
 //     block, or inside any other conditional registration, is invisible to the
@@ -62,6 +63,7 @@ var (
 	scopeProtectedNoLimit = "rc.Protected with no per-route limiter"
 	scopeAdminNoLimit     = "rc.Admin with no per-route limiter"
 	scopePublicNoLimit    = "rc.API with no per-route limiter"
+	scopeSignInRead       = fmt.Sprintf("rc.API with no per-route limiter; when anonymous, the public-read limiter's own %d/min sign-in read bucket (signInReadRoutes), not the browsing one", middleware.SignInReadRequestsPerMinute)
 	scopeLenient          = "lenientGroup: the refresh path, no per-route limiter"
 	scopeOAuthRedirect    = fmt.Sprintf("the OAuth redirect chi group: its own %d/min budget, refused by redirect, exempt from the public-read limiter", middleware.OAuthRedirectRequestsPerMinute)
 	scopeOAuthLink        = fmt.Sprintf("the OAuth redirect chi group: its own %d/min budget, refused by redirect to Settings, exempt from the public-read limiter, ahead of JWTMiddleware", middleware.OAuthRedirectRequestsPerMinute)
@@ -88,8 +90,8 @@ var authRouteRateLimitScope = map[string]string{
 	"GET /auth/account/deletion-summary": scopeProtectedNoLimit,
 	"GET /auth/account/export":           scopeProtectedNoLimit,
 	"GET /auth/oauth/accounts":           scopeProtectedNoLimit,
-	"GET /auth/oauth/pending-signup":     scopePublicNoLimit,
-	"GET /auth/oauth/pending-link":       scopePublicNoLimit,
+	"GET /auth/oauth/pending-signup":     scopeSignInRead,
+	"GET /auth/oauth/pending-link":       scopeSignInRead,
 	"GET /auth/passkey/credentials":      scopeProtectedNoLimit,
 	"GET /auth/preferences/alerts":       scopeProtectedNoLimit,
 	"GET /auth/collections":              scopeProtectedNoLimit,
@@ -228,6 +230,57 @@ func sweepAuthDispositions(routes map[string][]string) authDispositionSweep {
 	sort.Strings(sweep.unrecorded)
 	sort.Strings(sweep.stale)
 	return sweep
+}
+
+// A GET under /auth/ that answers without a session is a step on the way to
+// one, so the anonymous browsing budget must not be able to refuse it: it is
+// either an OAuth redirect (exempt from the public-read limiter, on its own
+// budget) or a sign-in read. No GET row may read scopePublicNoLimit, and the
+// sign-in read rows must be exactly the /auth/ entries of signInReadRoutes, so
+// writing a new signed-out GET down here forces adding it to that list.
+func TestPublicAuthReadsAreSignInReads(t *testing.T) {
+	// The scopes a GET under /auth/ may carry. Each says how the browsing
+	// budget is kept off it: a session is required first, or it is exempt from
+	// the public-read limiter, or it is a sign-in read.
+	allowedGETScopes := map[string]bool{
+		scopeProtectedNoLimit: true,
+		scopeAdminNoLimit:     true,
+		scopeOAuthRedirect:    true,
+		scopeOAuthLink:        true,
+		scopeSignInRead:       true,
+	}
+	dispositioned := map[string]bool{}
+	for key, scope := range authRouteRateLimitScope {
+		path, isGET := strings.CutPrefix(key, "GET ")
+		if !isGET {
+			continue
+		}
+		if !allowedGETScopes[scope] {
+			t.Errorf("%q is recorded as %q: a GET under /auth/ that answers signed out belongs in "+
+				"signInReadRoutes with scopeSignInRead, or behind a session", key, scope)
+		}
+		if scope == scopeSignInRead {
+			dispositioned[path] = true
+		}
+	}
+
+	listed := map[string]bool{}
+	for _, path := range signInReadRoutes {
+		if strings.HasPrefix(path, authInventoryPrefix) {
+			listed[path] = true
+		}
+	}
+	for path := range dispositioned {
+		if !listed[path] {
+			t.Errorf("GET %s is recorded on the sign-in read bucket but signInReadRoutes does not list it, "+
+				"so it meters on the browsing bucket", path)
+		}
+	}
+	for path := range listed {
+		if !dispositioned[path] {
+			t.Errorf("signInReadRoutes lists %s but its disposition here does not say scopeSignInRead", path)
+		}
+	}
 }
 
 // On a build whose WebAuthn service did not build, setupPasskeyRoutes
