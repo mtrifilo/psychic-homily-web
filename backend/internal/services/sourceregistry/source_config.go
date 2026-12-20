@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"io"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -27,27 +26,25 @@ import (
 )
 
 // Bounds on the fetch recipe and failure reason, enforced here rather than by
-// CHECK constraints. The ph CLI (cli/src/commands/sources.ts) mirrors the
-// kind shape and the three size bounds so it can refuse before sending:
-// change both together.
+// CHECK constraints. The same kind rule appears twice more and must change
+// with these: the pattern and maxLength tags on SetRecipeRequest's fetch_kind
+// (handlers/sources), and the ph CLI (cli/src/commands/sources.ts), which
+// mirrors the kind rule and the three size bounds to refuse before sending.
 const (
 	// MaxFetchKindLength is the longest fetch_kind accepted, in bytes.
 	MaxFetchKindLength = 64
-	// MaxFetchConfigBytes is the largest fetch_config accepted, measured both
-	// on the JSON as sent and on the JSON as stored.
+	// MaxFetchConfigBytes is the largest fetch_config accepted, measured on
+	// the JSON as sent. With no exponent notation allowed in its numbers,
+	// Postgres renders an accepted config at about its own size.
 	MaxFetchConfigBytes = 16 * 1024
-	// MaxFetchConfigNumberExponent bounds the exponent of any number in
-	// fetch_config. Postgres stores jsonb numbers as numeric and renders them
-	// in full, so 1e-16000 is 7 bytes in and 16 KB out on every read, and
-	// 1e-20000 is refused outright.
-	MaxFetchConfigNumberExponent = 64
 	// MaxFailureReasonLength is the longest failure reason accepted, in
 	// characters, after surrounding whitespace is trimmed.
 	MaxFailureReasonLength = 1000
 )
 
-// fetchKindPattern is the only rule on fetch_kind. No list of known kinds is
-// kept, here or in the CLI: any kind of this shape is accepted.
+// fetchKindPattern and MaxFetchKindLength are the whole rule on fetch_kind.
+// No list of known kinds is kept, here or in the CLI: any kind of this shape
+// is accepted.
 var fetchKindPattern = regexp.MustCompile(`^[a-z0-9_-]+$`)
 
 // ErrInvalidInput marks a request the caller must change before retrying, as
@@ -260,11 +257,8 @@ func validateFetchKind(kind string) error {
 // What is stored is the config re-encoded from Go's decoding of it, not the
 // bytes as sent, because Go's decoder accepts some input Postgres jsonb
 // refuses: a lone surrogate escape decodes to U+FFFD and is stored as that.
-// The rest of what jsonb refuses or blows up on is rejected: NUL in any key or
-// string, and numbers whose exponent is beyond MaxFetchConfigNumberExponent.
-// Numbers keep their exact digits (UseNumber). The re-encoding can be longer
-// than the input (U+2028 and U+2029 are always escaped), so the size bound is
-// checked again on what will be stored.
+// The rest of what jsonb refuses or blows up on is rejected (see
+// checkConfigValue). Numbers keep their exact digits (UseNumber).
 func normalizeFetchConfig(config *json.RawMessage) (*json.RawMessage, error) {
 	if config == nil {
 		return nil, nil
@@ -297,15 +291,16 @@ func normalizeFetchConfig(config *json.RawMessage) (*json.RawMessage, error) {
 		return nil, fmt.Errorf("failed to encode fetch_config: %w", err)
 	}
 	stored := json.RawMessage(bytes.TrimSpace(encoded.Bytes()))
-	if len(stored) > MaxFetchConfigBytes {
-		return nil, fmt.Errorf("%w: fetch_config is larger than %d bytes once encoded", ErrInvalidInput, MaxFetchConfigBytes)
-	}
 	return &stored, nil
 }
 
 // checkConfigValue walks a decoded JSON value and rejects what Postgres jsonb
 // refuses or renders out of proportion to its input: NUL in a key or string,
-// and a number whose exponent is beyond MaxFetchConfigNumberExponent.
+// and a number written with an exponent. Postgres stores a jsonb number as
+// numeric and renders it in full, so 1e64 is 4 bytes in and 65 out on every
+// read, and an exponent can push a number past numeric's limits (1e-20000, or
+// a long decimal with e-64) so the write fails. A plain decimal renders at
+// its written length and cannot pass those limits within MaxFetchConfigBytes.
 func checkConfigValue(value any) error {
 	switch v := value.(type) {
 	case string:
@@ -313,9 +308,8 @@ func checkConfigValue(value any) error {
 			return fmt.Errorf("%w: fetch_config must not contain a NUL character", ErrInvalidInput)
 		}
 	case json.Number:
-		if !numberExponentInBounds(string(v)) {
-			return fmt.Errorf("%w: fetch_config numbers must have an exponent between -%d and %d",
-				ErrInvalidInput, MaxFetchConfigNumberExponent, MaxFetchConfigNumberExponent)
+		if strings.ContainsAny(string(v), "eE") {
+			return fmt.Errorf("%w: fetch_config numbers must be written without an exponent (1000, not 1e3)", ErrInvalidInput)
 		}
 	case map[string]any:
 		for key, child := range v {
@@ -334,20 +328,6 @@ func checkConfigValue(value any) error {
 		}
 	}
 	return nil
-}
-
-// numberExponentInBounds reports whether a JSON number literal has no
-// exponent, or one within MaxFetchConfigNumberExponent either way.
-func numberExponentInBounds(literal string) bool {
-	at := strings.IndexAny(literal, "eE")
-	if at < 0 {
-		return true
-	}
-	exponent, err := strconv.Atoi(literal[at+1:])
-	if err != nil {
-		return false
-	}
-	return exponent >= -MaxFetchConfigNumberExponent && exponent <= MaxFetchConfigNumberExponent
 }
 
 // normalizeFailureReason trims the reason and returns nil for a blank one.

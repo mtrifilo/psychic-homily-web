@@ -157,6 +157,9 @@ func (h *SourceHandler) RegisterHandler(ctx context.Context, req *RegisterSource
 // --- Set fetch recipe ---
 
 // SetRecipeRequest is the Huma request for PUT /admin/sources/recipe.
+// fetch_kind's pattern and maxLength tags repeat sourceregistry's
+// fetchKindPattern and MaxFetchKindLength so the rule is in the OpenAPI
+// schema; change them together.
 type SetRecipeRequest struct {
 	Body struct {
 		EntityType  string           `json:"entity_type" enum:"venue,label" doc:"Entity kind"`

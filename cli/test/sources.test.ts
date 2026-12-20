@@ -18,7 +18,7 @@ import {
   MAX_FAILURE_REASON_LENGTH,
   type SourceConfigInfo,
 } from "../src/commands/sources";
-import type { APIClient } from "../src/lib/api";
+import { APIClient } from "../src/lib/api";
 
 function sample(overrides: Partial<SourceConfigInfo> = {}): SourceConfigInfo {
   return {
@@ -381,6 +381,28 @@ describe("readFetchConfigFile", () => {
       expect(await readFetchConfigFile(path)).toEqual({ a: 1 });
     } finally {
       await Bun.file(path).delete();
+    }
+  });
+});
+
+describe("getSource through a real APIClient", () => {
+  test("ph sources show keeps a config id's digits end to end", async () => {
+    const big = "12345678901234567890";
+    const body = `{"id":1,"entity_type":"venue","entity_id":7,"source_url":null,"last_refreshed_at":null,"last_content_hash":null,"consecutive_failures":2,"fetch_kind":"k","fetch_config":{"id":${big}},"recipe_checked_at":null,"last_failure_reason":null,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"}`;
+    const realFetch = globalThis.fetch;
+    const seen: string[] = [];
+    globalThis.fetch = (async (url: string | URL) => {
+      seen.push(String(url));
+      return new Response(body, { status: 200, headers: { "Content-Type": "application/json" } });
+    }) as typeof fetch;
+    try {
+      const client = new APIClient({ url: "http://localhost:1", token: "test-token" });
+      const out = await getSource(client, "venue", "7");
+      expect(seen).toEqual(["http://localhost:1/admin/sources/venue/7"]);
+      expect(JSON.stringify(out.fetch_config)).toBe(`{"id":${big}}`);
+      expect(out.consecutive_failures).toBe(2);
+    } finally {
+      globalThis.fetch = realFetch;
     }
   });
 });

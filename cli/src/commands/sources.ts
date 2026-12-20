@@ -24,8 +24,9 @@ const ENTITY_TYPES = ["venue", "label"];
 
 /*
  * The kind shape and the three bounds below mirror the backend's
- * (backend/internal/services/sourceregistry/source_config.go), so a bad value
- * is refused before it is sent: change both together. No list of known kinds
+ * (backend/internal/services/sourceregistry/source_config.go, and the
+ * fetch_kind tags in backend/internal/api/handlers/sources/sources.go), so a
+ * bad value is refused before it is sent: change them together. No list of known kinds
  * is kept: any kind of this shape is accepted, because kinds change as feeds
  * are measured.
  */

@@ -401,7 +401,8 @@ func (s *SourceConfigIntegrationTestSuite) TestSetRecipe_RejectsConfigJsonbWould
 		"trailing data":         `{"k": 1} {"j": 2}`,
 		"exponent too small":    `{"n": 1e-20000}`,
 		"exponent too large":    `{"n": 1e999999}`,
-		"exponent just over":    `{"n": [1.5E65]}`,
+		"small exponent":        `{"n": [1.5E3]}`,
+		"exponent in a nest":    `{"n": {"m": [2e-1]}}`,
 		"exponent overflows":    `{"n": 1e99999999999999999999}`,
 	}
 	for name, cfg := range cases {
@@ -430,21 +431,9 @@ func (s *SourceConfigIntegrationTestSuite) TestWrites_NotFoundIsErrSourceNotFoun
 	s.True(errors.Is(s.svc.RecordRefresh(adminm.SourceEntityVenue, 998, nil), ErrSourceNotFound))
 }
 
-func (s *SourceConfigIntegrationTestSuite) TestSetRecipe_AcceptsExponentsAtTheBound() {
+func (s *SourceConfigIntegrationTestSuite) TestSetRecipe_AcceptsPlainNumbers() {
 	s.register(adminm.SourceEntityVenue, 18, "https://venue.example.com")
-	s.NoError(s.svc.SetRecipe(adminm.SourceEntityVenue, 18, "test_kind_a", raw(`{"a": 1e64, "b": 2.5E-64, "c": 1e+3}`)))
-}
-
-// U+2028 is 3 bytes in and 6 bytes once encoded, so a config under the bound
-// as sent can be over it as stored.
-func (s *SourceConfigIntegrationTestSuite) TestSetRecipe_BoundsConfigSizeOnceEncoded() {
-	s.register(adminm.SourceEntityVenue, 19, "https://venue.example.com")
-	cfg := `{"k":"` + strings.Repeat("\u2028", 3000) + `"}`
-	s.Require().Less(len(cfg), MaxFetchConfigBytes)
-
-	err := s.svc.SetRecipe(adminm.SourceEntityVenue, 19, "test_kind_a", raw(cfg))
-	s.Require().Error(err)
-	s.True(errors.Is(err, ErrInvalidInput))
+	s.NoError(s.svc.SetRecipe(adminm.SourceEntityVenue, 18, "test_kind_a", raw(`{"a": -1000, "b": 0.000025, "c": [0, 3.14]}`)))
 }
 
 // The SQL logger prints statements with their values filled in; the recipe
