@@ -121,8 +121,8 @@ jobs:
     # headroom for family splits.
     #
     # TIME IS NOT THE ONLY CEILING. The run also makes one API request per
-    # entity shard plus one per sub-sharded family, against an anonymous per-IP
-    # limiter of 100 per minute where it is enabled, so a family doubling adds
+    # entity shard plus one per sub-sharded family, against the anonymous per-IP
+    # limiter (APIRequestsPerMinute, 300) where it is enabled, so a family doubling adds
     # to that number as well as to N. Check both before doubling more than one
     # family.
     timeout-minutes: 25

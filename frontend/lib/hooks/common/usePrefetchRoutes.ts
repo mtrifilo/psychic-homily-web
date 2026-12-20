@@ -1,7 +1,6 @@
 import { useEffect } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { apiRequest, API_ENDPOINTS } from '../../api'
-import { queryKeys } from '../../queryClient'
+import { apiRequest } from '../../api'
 import {
   SHOW_CITIES_FIRST_SCREEN_KEY,
   SHOW_CITIES_FIRST_SCREEN_URL,
@@ -10,16 +9,19 @@ import {
 } from '@/features/shows/api'
 
 /**
- * Prefetches data for /shows and /venues pages during browser idle time.
- * Called from the homepage after initial data loads, so these navigations
- * feel instant (served from TanStack Query cache).
+ * Warms the /shows rows (page 1 of the calendar) and its city facet during
+ * browser idle time. Called from the homepage. It does not warm the month
+ * histogram, so the route's fallback still shows its skeleton on arrival; what
+ * it buys is that these two entries are already in the cache there.
  *
- * The two show entries reuse the `*_FIRST_SCREEN_*` constants rather than
- * rebuilding a key here, so this prefetch provably warms the entry an arriving
- * `/shows` reads instead of one that merely hashes the same today. It could not
- * before PSY-1678: this hook keyed on the viewer's real zone while `/shows`
- * first rendered against a canonical one, so the prefetch was a near-guaranteed
- * miss on arrival. Removing the timezone left one canonical answer for both.
+ * Keep it to /shows: every home load pays for each read here, visitors and
+ * bots who never leave the home included. The facet entry is the one the home
+ * list already reads, so on the home it costs no request of its own.
+ *
+ * Both entries reuse the `*_FIRST_SCREEN_*` constants rather than rebuilding a
+ * key here, so this prefetch provably warms the entries an arriving `/shows`
+ * reads. A viewer-specific key, such as one carrying the timezone, would warm
+ * an entry that page never reads.
  */
 export function usePrefetchRoutes() {
   const queryClient = useQueryClient()
@@ -38,21 +40,6 @@ export function usePrefetchRoutes() {
         queryKey: SHOW_CITIES_FIRST_SCREEN_KEY,
         queryFn: () => apiRequest(SHOW_CITIES_FIRST_SCREEN_URL),
         staleTime: 5 * 60 * 1000,
-      })
-
-      // Venues page: initial list (limit=50, offset=0)
-      queryClient.prefetchQuery({
-        queryKey: queryKeys.venues.list({ limit: 50, offset: 0 }),
-        queryFn: () =>
-          apiRequest(`${API_ENDPOINTS.VENUES.LIST}?limit=50`),
-        staleTime: 5 * 60 * 1000,
-      })
-
-      // Venues page: city filters
-      queryClient.prefetchQuery({
-        queryKey: queryKeys.venues.cities,
-        queryFn: () => apiRequest(API_ENDPOINTS.VENUES.CITIES),
-        staleTime: 10 * 60 * 1000,
       })
     }
 
