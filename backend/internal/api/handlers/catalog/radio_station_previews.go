@@ -1,0 +1,265 @@
+package catalog
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	apperrors "psychic-homily-backend/internal/errors"
+	"psychic-homily-backend/internal/logger"
+	"psychic-homily-backend/internal/services/contracts"
+)
+
+// GET /radio/station-previews answers, for a short list of station slugs, each
+// station's newest aired episode and its now-playing payload in one request.
+//
+// Each station answers on its own: an unknown slug, a failed read, or a read
+// still running when the wait bound passes marks that station (or that half of
+// it) and never fails the request or holds the other stations.
+
+const (
+	// maxStationPreviewSlugs is the number of stations the home's radio section
+	// shows. A longer list is refused rather than fanned out: every station
+	// costs a slug lookup, an episode query and possibly provider calls, all on
+	// one request of the anonymous per-IP read budget.
+	maxStationPreviewSlugs = 3
+
+	// maxStationPreviewSlugLength bounds one slug. Station slugs are short
+	// words joined by hyphens; anything longer cannot name a station.
+	maxStationPreviewSlugLength = 100
+
+	// stationPreviewWaitBudget bounds how long the request waits for any one
+	// station. Each live provider HTTP call is already capped at 3s
+	// (radioLiveFetchTimeout in the catalog service), but that does not cap a
+	// station: KEXP makes two calls in sequence, database reads surround them,
+	// and a request that arrives during another request's cache fill waits for
+	// that fill. 4s lets a single-call provider use its whole call budget. A
+	// station past the bound answers "timeout"; its read keeps running and, on
+	// success, fills the now-playing cache for the next request.
+	stationPreviewWaitBudget = 4 * time.Second
+)
+
+// Outcome of one station, or of one half of it. A station that is not "ok"
+// carries the same value in both halves and no data.
+const (
+	stationPreviewStatusOK       = "ok"
+	stationPreviewStatusNotFound = "not_found"
+	stationPreviewStatusError    = "error"
+	stationPreviewStatusTimeout  = "timeout"
+)
+
+// errStationPreviewWaitOver marks a read abandoned because the wait bound
+// passed or the client went away.
+var errStationPreviewWaitOver = errors.New("station preview wait bound passed")
+
+// RadioStationPreviewReader is what the station previews endpoint reads.
+type RadioStationPreviewReader interface {
+	ResolveStationIDBySlug(slug string) (uint, error)
+	GetStationEpisodes(stationID uint, limit, offset int) ([]*contracts.RadioStationEpisodeRow, int64, error)
+	GetStationNowPlaying(stationID uint) (*contracts.RadioNowPlayingResponse, error)
+}
+
+// RadioStationPreviewsHandler serves GET /radio/station-previews.
+type RadioStationPreviewsHandler struct {
+	reader     RadioStationPreviewReader
+	waitBudget time.Duration
+}
+
+// NewRadioStationPreviewsHandler creates a RadioStationPreviewsHandler.
+func NewRadioStationPreviewsHandler(reader RadioStationPreviewReader) *RadioStationPreviewsHandler {
+	return &RadioStationPreviewsHandler{reader: reader, waitBudget: stationPreviewWaitBudget}
+}
+
+// GetRadioStationPreviewsRequest names the stations to preview. maxLength is a
+// coarse transport bound; the per-slug rules are checked in
+// parseStationPreviewSlugs.
+type GetRadioStationPreviewsRequest struct {
+	Slugs string `query:"slugs" required:"true" minLength:"1" maxLength:"512" doc:"Comma-separated station slugs: 1 to 3, no repeats. Each is matched as a slug only; a numeric ID answers not_found unless a station has that slug." example:"kexp,wfmu,nts-radio"`
+}
+
+// RadioStationPreview is one requested station's previews. LatestEpisode and
+// NowPlaying are sent as null whenever their status says so, although the
+// generated TypeScript types them as present: Huma cannot mark a struct
+// reference nullable.
+type RadioStationPreview struct {
+	Slug                string                             `json:"slug" doc:"The requested slug"`
+	Status              string                             `json:"status" enum:"ok,not_found,error,timeout" doc:"Whether the station was found within the wait bound. When not ok, both halves carry this status and no data."`
+	LatestEpisode       *contracts.RadioStationEpisodeRow  `json:"latest_episode" doc:"The station's newest aired episode. Null when latest_episode_status is not ok, or when it is ok and the station has none."`
+	LatestEpisodeStatus string                             `json:"latest_episode_status" enum:"ok,not_found,error,timeout" doc:"Outcome of the latest-episode read"`
+	NowPlaying          *contracts.RadioNowPlayingResponse `json:"now_playing" doc:"The same payload as GET /radio-stations/{slug}/now-playing. Null when now_playing_status is not ok."`
+	NowPlayingStatus    string                             `json:"now_playing_status" enum:"ok,not_found,error,timeout" doc:"Outcome of the now-playing read"`
+}
+
+// GetRadioStationPreviewsResponse carries one preview per requested slug.
+type GetRadioStationPreviewsResponse struct {
+	Body struct {
+		Stations []RadioStationPreview `json:"stations" doc:"One entry per requested slug, in request order"`
+	}
+}
+
+// GetRadioStationPreviewsHandler handles GET /radio/station-previews. Only a
+// malformed slug list fails the request (422); every station-level problem is
+// reported in that station's entry with a 200.
+func (h *RadioStationPreviewsHandler) GetRadioStationPreviewsHandler(ctx context.Context, req *GetRadioStationPreviewsRequest) (*GetRadioStationPreviewsResponse, error) {
+	slugs, err := parseStationPreviewSlugs(req.Slugs)
+	if err != nil {
+		return nil, huma.Error422UnprocessableEntity(err.Error())
+	}
+
+	waitCtx, cancel := context.WithTimeout(ctx, h.waitBudget)
+	defer cancel()
+
+	stations := make([]RadioStationPreview, len(slugs))
+	var wg sync.WaitGroup
+	for i, slug := range slugs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			stations[i] = h.previewStation(waitCtx, slug)
+		}()
+	}
+	wg.Wait()
+
+	resp := &GetRadioStationPreviewsResponse{}
+	resp.Body.Stations = stations
+	return resp, nil
+}
+
+// parseStationPreviewSlugs splits and checks the slug list: 1 to
+// maxStationPreviewSlugs non-empty slugs, none longer than
+// maxStationPreviewSlugLength, no repeats. Surrounding spaces are trimmed.
+func parseStationPreviewSlugs(raw string) ([]string, error) {
+	parts := strings.Split(raw, ",")
+	if len(parts) > maxStationPreviewSlugs {
+		return nil, fmt.Errorf("slugs names %d stations; at most %d are allowed", len(parts), maxStationPreviewSlugs)
+	}
+	slugs := make([]string, 0, len(parts))
+	seen := make(map[string]bool, len(parts))
+	for _, part := range parts {
+		slug := strings.TrimSpace(part)
+		switch {
+		case slug == "":
+			return nil, errors.New("slugs contains an empty station slug")
+		case len(slug) > maxStationPreviewSlugLength:
+			return nil, fmt.Errorf("a station slug is longer than %d characters", maxStationPreviewSlugLength)
+		case seen[slug]:
+			return nil, fmt.Errorf("station slug %q is repeated", slug)
+		}
+		seen[slug] = true
+		slugs = append(slugs, slug)
+	}
+	return slugs, nil
+}
+
+// previewStation resolves one slug, then reads its two halves side by side so
+// a slow provider behind now-playing does not hold the episode back.
+func (h *RadioStationPreviewsHandler) previewStation(ctx context.Context, slug string) RadioStationPreview {
+	stationID, err := awaitBounded(ctx, func() (uint, error) {
+		return h.reader.ResolveStationIDBySlug(slug)
+	})
+	if err != nil {
+		status := classifyStationPreviewError(err)
+		logStationPreviewFailure(ctx, slug, "resolve", status, err)
+		return RadioStationPreview{Slug: slug, Status: status, LatestEpisodeStatus: status, NowPlayingStatus: status}
+	}
+
+	preview := RadioStationPreview{Slug: slug, Status: stationPreviewStatusOK}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		episodes, err := awaitBounded(ctx, func() ([]*contracts.RadioStationEpisodeRow, error) {
+			rows, _, err := h.reader.GetStationEpisodes(stationID, 1, 0)
+			return rows, err
+		})
+		preview.LatestEpisodeStatus = classifyStationPreviewError(err)
+		if err != nil {
+			logStationPreviewFailure(ctx, slug, "latest_episode", preview.LatestEpisodeStatus, err)
+			return
+		}
+		if len(episodes) > 0 {
+			preview.LatestEpisode = episodes[0]
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		nowPlaying, err := awaitBounded(ctx, func() (*contracts.RadioNowPlayingResponse, error) {
+			return h.reader.GetStationNowPlaying(stationID)
+		})
+		preview.NowPlayingStatus = classifyStationPreviewError(err)
+		if err != nil {
+			logStationPreviewFailure(ctx, slug, "now_playing", preview.NowPlayingStatus, err)
+			return
+		}
+		preview.NowPlaying = nowPlaying
+	}()
+	wg.Wait()
+	return preview
+}
+
+// awaitBounded runs read on its own goroutine and waits for it until ctx is
+// done, then returns errStationPreviewWaitOver. The service reads take no
+// context, so an abandoned read cannot be cancelled: it runs to completion on
+// its goroutine and its result is dropped. The channel is buffered so that
+// goroutine never blocks on a send nobody receives. A panic in read becomes an
+// error, because a panic on a goroutine the request did not start would crash
+// the process past the recover middleware.
+func awaitBounded[T any](ctx context.Context, read func() (T, error)) (T, error) {
+	type outcome struct {
+		value T
+		err   error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		var out outcome
+		defer func() {
+			if p := recover(); p != nil {
+				out = outcome{err: fmt.Errorf("station preview read panicked: %v", p)}
+			}
+			done <- out
+		}()
+		out.value, out.err = read()
+	}()
+
+	select {
+	case out := <-done:
+		return out.value, out.err
+	case <-ctx.Done():
+		var zero T
+		return zero, errStationPreviewWaitOver
+	}
+}
+
+// classifyStationPreviewError maps a read's error onto a preview status.
+func classifyStationPreviewError(err error) string {
+	if err == nil {
+		return stationPreviewStatusOK
+	}
+	if errors.Is(err, errStationPreviewWaitOver) {
+		return stationPreviewStatusTimeout
+	}
+	var radioErr *apperrors.RadioError
+	if errors.As(err, &radioErr) && radioErr.Code == apperrors.CodeRadioStationNotFound {
+		return stationPreviewStatusNotFound
+	}
+	return stationPreviewStatusError
+}
+
+// logStationPreviewFailure records a station-level failure. These never
+// surface as an HTTP error status, so this line is the only trace of them.
+// An unknown slug is expected input, not a failure, and is not logged.
+func logStationPreviewFailure(ctx context.Context, slug, read, status string, err error) {
+	switch status {
+	case stationPreviewStatusTimeout:
+		logger.FromContext(ctx).Warn("radio_station_preview_timeout",
+			"station_slug", slug, "read", read)
+	case stationPreviewStatusError:
+		logger.FromContext(ctx).Error("radio_station_preview_failed",
+			"station_slug", slug, "read", read, "error", err.Error())
+	}
+}

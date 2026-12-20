@@ -5794,6 +5794,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/radio/station-previews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get radio station previews */
+        get: operations["get-radio-station-previews"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/radio/stats": {
         parameters: {
             query?: never;
@@ -11850,6 +11867,10 @@ export interface components {
              */
             total: number;
         };
+        GetRadioStationPreviewsResponseBody: {
+            /** @description One entry per requested slug, in request order */
+            stations: components["schemas"]["RadioStationPreview"][] | null;
+        };
         GetRadioStationTopArtistsResponseBody: {
             /** @description Top artists across the station's shows */
             artists: components["schemas"]["RadioTopArtistResponse"][] | null;
@@ -14201,6 +14222,29 @@ export interface components {
             sibling_stations: components["schemas"]["RadioSiblingStationResponse"][] | null;
             slug: string;
             state: string | null;
+        };
+        RadioStationPreview: {
+            /** @description The station's newest aired episode. Null when latest_episode_status is not ok, or when it is ok and the station has none. */
+            latest_episode: components["schemas"]["RadioStationEpisodeRow"];
+            /**
+             * @description Outcome of the latest-episode read
+             * @enum {string}
+             */
+            latest_episode_status: "ok" | "not_found" | "error" | "timeout";
+            /** @description The same payload as GET /radio-stations/{slug}/now-playing. Null when now_playing_status is not ok. */
+            now_playing: components["schemas"]["RadioNowPlayingResponse"];
+            /**
+             * @description Outcome of the now-playing read
+             * @enum {string}
+             */
+            now_playing_status: "ok" | "not_found" | "error" | "timeout";
+            /** @description The requested slug */
+            slug: string;
+            /**
+             * @description Whether the station was found within the wait bound. When not ok, both halves carry this status and no data.
+             * @enum {string}
+             */
+            status: "ok" | "not_found" | "error" | "timeout";
         };
         RadioStatsResponse: {
             /** Format: int64 */
@@ -31133,6 +31177,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RadioSearchResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-radio-station-previews": {
+        parameters: {
+            query: {
+                /**
+                 * @description Comma-separated station slugs: 1 to 3, no repeats. Each is matched as a slug only; a numeric ID answers not_found unless a station has that slug.
+                 * @example kexp,wfmu,nts-radio
+                 */
+                slugs: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GetRadioStationPreviewsResponseBody"];
                 };
             };
             /** @description Error */
