@@ -33,16 +33,11 @@ import {
   useArtistGraphCard,
   useFetchArtistGraph,
   type Artist,
-  type ArtistGraph,
-  type ArtistGraphNode,
-  type ArtistGraphSelection,
 } from '@/features/artists'
 import {
   collapseTrail,
   pushTrail,
-  resetTrail,
   truncateTrail,
-  type TraversalEntry,
 } from '@/components/graph/graphTraversalHistory'
 import type { ApiError } from '@/lib/api'
 import { useRandomArtistTarget } from '@/features/discovery/useRandomArtistTarget'
@@ -51,13 +46,22 @@ import { useGeoDefaultScene } from '@/lib/hooks/common/useGeoDefaultScene'
 import { useHydrated } from '@/lib/hooks/common/useHydrated'
 import { TOOL_LABEL_TIERS } from '@/components/graph/graphLabels'
 import { pickSceneEscapeHatches } from './sceneEscapeHatches'
-import { buildSceneMap } from '../sceneMap'
+import { buildLabelGraph } from '../labelGraph'
+import { buildSceneMap, type SceneMapNode } from '../sceneMap'
 import { isGraphOverviewNotBuilt, useGraphOverview } from '../hooks/useGraphOverview'
 import { useGraphStartingPoints } from '../hooks/useGraphStartingPoints'
 import { anchorFromCatalogTarget, type GraphAnchor } from '../graphAnchor'
-import { GRAPH_ROOT_PARAM, isArtistSlug } from '../graphRootLink'
+import {
+  GRAPH_LABEL_PARAM,
+  GRAPH_ROOT_PARAM,
+  isArtistSlug,
+  isLabelSlug,
+} from '../graphRootLink'
 import { pickRotationSuggestions } from '../startingSuggestions'
 import { replayStatusText, useSceneReplay, type SceneReplayController } from '../useSceneReplay'
+import { LabelGraphCanvas } from './LabelGraphCanvas'
+import { LabelGraphFooter } from './LabelGraphFooter'
+import { LabelGraphHeading } from './LabelGraphHeading'
 import { SceneMapZeroState } from './SceneMapZeroState'
 import { pickVisitorScene, sceneSlugFromPlace } from './visitorScene'
 
@@ -82,8 +86,35 @@ function anchorFromArtist(artist: Artist): GraphAnchor {
   return { id: artist.id, slug: artist.slug, name: artist.name }
 }
 
-function anchorFromNode(node: ArtistGraphSelection): GraphAnchor {
+function anchorFromNode(node: GraphAnchor): GraphAnchor {
   return { id: node.id, slug: node.slug, name: node.name }
+}
+
+/**
+ * What the surface is centred on: an artist's graph, or a label's own graph
+ * cut out of the whole map. Trail entries are centres too, so a jump back
+ * knows which of the two graphs to draw.
+ */
+interface GraphCentre extends GraphAnchor {
+  kind: 'artist' | 'label'
+}
+
+function artistCentre(anchor: GraphAnchor): GraphCentre {
+  return { ...anchor, kind: 'artist' }
+}
+
+function labelCentre(hub: SceneMapNode): GraphCentre {
+  return { id: hub.id, slug: hub.slug, name: hub.name, kind: 'label' }
+}
+
+// The shared trail helpers copy and slice the entries they are given without
+// rebuilding them, so a centre goes in and comes back out with its kind.
+function pushCentre(trail: GraphCentre[], centre: GraphCentre): GraphCentre[] {
+  return pushTrail(trail, centre) as GraphCentre[]
+}
+
+function truncateCentres(trail: GraphCentre[], index: number): GraphCentre[] {
+  return truncateTrail(trail, index) as GraphCentre[]
 }
 
 /**
@@ -265,9 +296,9 @@ function TrailChip({
   onJump,
   buttonRef,
 }: {
-  entry: TraversalEntry
+  entry: GraphCentre
   index: number
-  onJump: (entry: TraversalEntry, index: number) => void
+  onJump: (entry: GraphCentre, index: number) => void
   buttonRef?: Ref<HTMLButtonElement>
 }) {
   return (
@@ -289,9 +320,9 @@ function Trail({
   onReset,
   resetButtonRef,
 }: {
-  trail: TraversalEntry[]
+  trail: GraphCentre[]
   current: GraphAnchor
-  onJump: (entry: TraversalEntry, index: number) => void
+  onJump: (entry: GraphCentre, index: number) => void
   onReset: () => void
   resetButtonRef?: Ref<HTMLButtonElement>
 }) {
@@ -302,6 +333,8 @@ function Trail({
   // truncate-then-rehop rebuilds an identical sequence.
   const [isExpanded, setIsExpanded] = useState(false)
   const firstRevealedChipRef = useRef<HTMLButtonElement>(null)
+  // Chips read their entry from `trail` by index, which keeps each centre's
+  // kind for the jump.
   const segments = collapseTrail(trail)
   const isCollapsed = segments.hidden.length > 0 && !isExpanded
 
@@ -322,8 +355,8 @@ function Trail({
       </span>
       {isCollapsed ? (
         <>
-          {segments.leading.map(({ entry, index }) => (
-            <TrailChip key={`${entry.id}-${index}`} entry={entry} index={index} onJump={onJump} />
+          {segments.leading.map(({ index }) => (
+            <TrailChip key={`${trail[index].id}-${index}`} entry={trail[index]} index={index} onJump={onJump} />
           ))}
           <button
             type="button"
@@ -333,8 +366,8 @@ function Trail({
           >
             … {segments.hidden.length} more
           </button>
-          {segments.trailing.map(({ entry, index }) => (
-            <TrailChip key={`${entry.id}-${index}`} entry={entry} index={index} onJump={onJump} />
+          {segments.trailing.map(({ index }) => (
+            <TrailChip key={`${trail[index].id}-${index}`} entry={trail[index]} index={index} onJump={onJump} />
           ))}
         </>
       ) : (
@@ -367,18 +400,25 @@ function Trail({
   )
 }
 
+/** One row of the connections list: an artist, with its home when known. */
+interface GraphListRow extends GraphAnchor {
+  city?: string
+  state?: string
+}
+
 function AccessibleGraphList({
-  graph,
+  centerName,
+  nodes,
   onSelect,
   collapsible = false,
 }: {
-  graph: ArtistGraph
-  onSelect: (node: ArtistGraphNode, trigger: HTMLButtonElement) => void
+  centerName: string
+  nodes: readonly GraphListRow[]
+  onSelect: (node: GraphListRow, trigger: HTMLButtonElement) => void
   collapsible?: boolean
 }) {
-  const nodes = graph.nodes
   const list = (
-    <ul className="mt-3 divide-y divide-border/50" aria-label={`Artists connected to ${graph.center.name}`}>
+    <ul className="mt-3 divide-y divide-border/50" aria-label={`Artists connected to ${centerName}`}>
       {nodes.map(node => (
         <li key={node.id}>
           <button
@@ -410,7 +450,7 @@ function AccessibleGraphList({
 
   return (
     <div className="rounded-lg border border-border/50 bg-muted/10 p-4">
-      <h2 className="font-display text-xl font-medium">Connections for {graph.center.name}</h2>
+      <h2 className="font-display text-xl font-medium">Connections for {centerName}</h2>
       <p className="mt-1 text-sm text-muted-foreground">
         Choose an artist for context, then center the graph there to keep exploring.
       </p>
@@ -707,14 +747,17 @@ export function GraphObservatorySkeleton() {
 
 export function GraphObservatory() {
   const { refCallback, containerWidth } = useContainerWidth()
-  const [center, setCenter] = useState<GraphAnchor | null>(null)
-  const [trail, setTrail] = useState<TraversalEntry[]>([])
+  const [center, setCenter] = useState<GraphCentre | null>(null)
+  const [trail, setTrail] = useState<GraphCentre[]>([])
   // Bumped on every trail mutation; keys <Trail> so its local disclosure
   // state resets (re-collapses) on any hop, jump, search, or reset. Mutate
   // trail ONLY through updateTrail below — it owns the epoch bump.
   const [trailEpoch, setTrailEpoch] = useState(0)
-  const [selectedNode, setSelectedNode] = useState<ArtistGraphSelection | null>(null)
+  const [selectedNode, setSelectedNode] = useState<GraphAnchor | null>(null)
   const [selectionSource, setSelectionSource] = useState<'canvas' | 'list' | null>(null)
+  // A label's graph opens with the label's card showing; its close button and
+  // a second click on the hub put it away until the next re-root.
+  const [isLabelCardDismissed, setIsLabelCardDismissed] = useState(false)
   const [lookupError, setLookupError] = useState<string | null>(null)
   // The random rabbit hole is the ONLY async lookup left on this surface (the
   // zero state's suggestions now arrive as catalog anchors and center
@@ -732,7 +775,7 @@ export function GraphObservatory() {
   // The single way to mutate the trail: pairs the state update with the
   // epoch bump so no future mutation site can forget the re-collapse.
   const updateTrail = useCallback(
-    (next: TraversalEntry[] | ((previous: TraversalEntry[]) => TraversalEntry[])) => {
+    (next: GraphCentre[] | ((previous: GraphCentre[]) => GraphCentre[])) => {
       setTrail(next)
       setTrailEpoch(epoch => epoch + 1)
     },
@@ -740,8 +783,8 @@ export function GraphObservatory() {
   )
 
   const graphQuery = useArtistGraph({
-    artistId: center?.id ?? 0,
-    enabled: center !== null,
+    artistId: center?.kind === 'artist' ? center.id : 0,
+    enabled: center?.kind === 'artist',
   })
   const cardQuery = useArtistGraphCard({
     artistId: selectedNode?.id ?? null,
@@ -760,31 +803,50 @@ export function GraphObservatory() {
     setIsShuffleLookupPending(false)
   }, [])
 
-  // `?artist=<slug>` — the URL's name for what the map is centred on.
+  // `?artist=<slug>` and `?label=<slug>`: the URL's name for what the map is
+  // centred on. At most one is set at a time.
   //
   // `history: 'replace'`: the trail above the canvas is this surface's back
   // affordance, and one history entry per hop would put the browser's Back
   // button in competition with it.
   const [rootSlug, setRootSlug] = useQueryState(GRAPH_ROOT_PARAM, { history: 'replace' })
+  const [labelParam, setLabelParam] = useQueryState(GRAPH_LABEL_PARAM, { history: 'replace' })
 
   // The centre and the URL move together, and every re-root goes through here.
   // Publishing at the moment the centre changes, rather than mirroring it from
   // an effect, is what lets the read below treat any disagreement between the
-  // two as the URL having moved on its own. A slug-less anchor publishes no
+  // two as the URL having moved on its own. A slug-less centre publishes no
   // param: `?artist=` names nobody.
-  const centerOn = useCallback((next: GraphAnchor | null) => {
+  const centerOn = useCallback((next: GraphCentre | null) => {
     setCenter(next)
-    void setRootSlug(next?.slug || null)
-  }, [setRootSlug])
+    setIsLabelCardDismissed(false)
+    void setRootSlug(next?.kind === 'artist' ? next.slug || null : null)
+    void setLabelParam(next?.kind === 'label' ? next.slug || null : null)
+  }, [setLabelParam, setRootSlug])
 
-  const startAt = useCallback((next: GraphAnchor) => {
+  const startAt = useCallback((next: GraphCentre) => {
     centerOn(next)
-    updateTrail(resetTrail())
+    updateTrail([])
     setSelectedNode(null)
     setSelectionSource(null)
     setLookupError(null)
     listTriggerRef.current = null
   }, [centerOn, updateTrail])
+
+  const startAtArtist = useCallback(
+    (anchor: GraphAnchor) => startAt(artistCentre(anchor)),
+    [startAt],
+  )
+
+  // The Map of the Scene (PSY-1725). Fetched unconditionally rather than only
+  // while the zero state is showing: a visitor who resets back to it should get
+  // the map they already had, not a second load of a payload that changes once
+  // a night. A label's own graph is cut out of the same map.
+  const overviewQuery = useGraphOverview()
+  const sceneMap = useMemo(
+    () => (overviewQuery.data ? buildSceneMap(overviewQuery.data) : null),
+    [overviewQuery.data],
+  )
 
   // Who the URL names, or null when it names nobody. A blank `?artist=` and a
   // value that is not slug-shaped both name nobody; `isArtistSlug` is the same
@@ -792,26 +854,42 @@ export function GraphObservatory() {
   // which links are honoured.
   const linkedSlug = rootSlug !== null && isArtistSlug(rootSlug) ? rootSlug : null
   // What the URL names and the surface is not already showing.
-  const wantedSlug = linkedSlug !== null && linkedSlug !== center?.slug ? linkedSlug : null
+  const wantedSlug =
+    linkedSlug !== null && !(center?.kind === 'artist' && center.slug === linkedSlug)
+      ? linkedSlug
+      : null
   const rootLinkQuery = useArtist({
     artistId: wantedSlug ?? '',
     enabled: wantedSlug !== null,
   })
 
+  // The label the URL names, by the same rules. An artist in the URL wins over
+  // a label beside it.
+  const linkedLabelSlug =
+    linkedSlug === null && labelParam !== null && isLabelSlug(labelParam) ? labelParam : null
+  const wantedLabelSlug =
+    linkedLabelSlug !== null && !(center?.kind === 'label' && center.slug === linkedLabelSlug)
+      ? linkedLabelSlug
+      : null
+  const wantedLabelGraph = useMemo(
+    () => (wantedLabelSlug !== null && sceneMap ? buildLabelGraph(sceneMap, wantedLabelSlug) : null),
+    [sceneMap, wantedLabelSlug],
+  )
+
   const handleArtistSelect = useCallback(
     (artist: Artist) => {
       cancelPendingLookup()
-      startAt(anchorFromArtist(artist))
+      startAtArtist(anchorFromArtist(artist))
     },
-    [cancelPendingLookup, startAt],
+    [cancelPendingLookup, startAtArtist],
   )
 
   const handleCenterHere = useCallback(() => {
     if (!center || !selectedNode || selectedNode.id === center.id) return
     cancelPendingLookup()
     const shouldRestoreFocus = selectionSource === 'list'
-    updateTrail(previous => pushTrail(previous, center))
-    centerOn(anchorFromNode(selectedNode))
+    updateTrail(previous => pushCentre(previous, center))
+    centerOn(artistCentre(anchorFromNode(selectedNode)))
     setSelectedNode(null)
     setSelectionSource(null)
     listTriggerRef.current = null
@@ -820,9 +898,9 @@ export function GraphObservatory() {
     }
   }, [cancelPendingLookup, center, centerOn, selectedNode, selectionSource, updateTrail])
 
-  const handleTrailJump = useCallback((entry: TraversalEntry, index: number) => {
+  const handleTrailJump = useCallback((entry: GraphCentre, index: number) => {
     cancelPendingLookup()
-    updateTrail(previous => truncateTrail(previous, index))
+    updateTrail(previous => truncateCentres(previous, index))
     centerOn(entry)
     setSelectedNode(null)
     setSelectionSource(null)
@@ -837,7 +915,7 @@ export function GraphObservatory() {
   const clearCenter = useCallback(() => {
     cancelPendingLookup()
     centerOn(null)
-    updateTrail(resetTrail())
+    updateTrail([])
     setSelectedNode(null)
     setSelectionSource(null)
     setLookupError(null)
@@ -849,55 +927,71 @@ export function GraphObservatory() {
     window.requestAnimationFrame(() => searchInputRef.current?.focus())
   }, [clearCenter])
 
-  // Follow the URL. `?artist=<slug>` names the artist on screen and an absent
-  // param is the overview, in both directions: `centerOn` above keeps the URL
-  // current as the visitor re-roots, and this keeps the surface current when
-  // the URL moves on its own — an arrival, the nav's own bare `/graph` link,
-  // the address bar, a history move.
+  // Follow the URL. `?artist=<slug>` names the artist on screen, `?label=<slug>`
+  // the label whose own graph is on screen, and no param is the overview, in
+  // both directions: `centerOn` above keeps the URL current as the visitor
+  // re-roots, and this keeps the surface current when the URL moves on its
+  // own — an arrival, the card's link to a label's graph, the nav's own bare
+  // `/graph` link, the address bar, a history move.
   //
-  // A slug this catalog has no artist for settles to the overview rather than
-  // an error: it is still a link to the map. Dropping the param leaves the URL
-  // saying what is on screen.
+  // A slug this catalog has no artist for, or that is not a label hub on the
+  // map, settles to the overview rather than an error: it is still a link to
+  // the map. Dropping the param leaves the URL saying what is on screen.
   useEffect(() => {
-    if (wantedSlug === null) {
-      // The URL already names the centre.
-      if (linkedSlug !== null) return
-      // It names nobody. A centre WITH a slug should have been in the param, so
-      // the param's absence is a navigation to the bare path and the surface
-      // follows it. A slug-less centre publishes no param in the first place,
-      // so a missing one says nothing about it and must not clear it.
-      if (center?.slug) {
-        clearCenter()
+    // Present but unusable (blank, or not slug-shaped), or a label beside an
+    // artist: drop it, so the URL never keeps naming something the surface is
+    // not showing.
+    if (rootSlug !== null && linkedSlug === null) void setRootSlug(null)
+    if (labelParam !== null && linkedLabelSlug === null) void setLabelParam(null)
+
+    if (wantedSlug !== null) {
+      if (rootLinkQuery.data) {
+        startAtArtist(anchorFromArtist(rootLinkQuery.data))
         return
       }
-      // Present but unusable (blank, or not slug-shaped). Drop it, so the URL
-      // never keeps naming an artist the surface is not showing.
-      if (rootSlug !== null) void setRootSlug(null)
+      // Only "this catalog has no such artist" retires the link. A 500, or the
+      // per-IP limiter this project sees intermittently, is a failure of the
+      // lookup and not of the URL: dropping the param there would delete the
+      // visitor's deep link, and a reload would no longer name the artist.
+      if (rootLinkQuery.isError && isNotFound(rootLinkQuery.error)) void setRootSlug(null)
       return
     }
-    if (rootLinkQuery.data) {
-      startAt(anchorFromArtist(rootLinkQuery.data))
+    if (wantedLabelSlug !== null) {
+      // Only a loaded map can say a slug is not one of its hubs. While it
+      // loads, or after it fails, the link stands, for the reason above.
+      if (!sceneMap) return
+      if (wantedLabelGraph) startAt(labelCentre(wantedLabelGraph.hub))
+      else void setLabelParam(null)
       return
     }
-    // Only "this catalog has no such artist" retires the link. A 500, or the
-    // per-IP limiter this project sees intermittently, is a failure of the
-    // lookup and not of the URL: dropping the param there would delete the
-    // visitor's deep link, and a reload would no longer name the artist.
-    if (rootLinkQuery.isError && isNotFound(rootLinkQuery.error)) void setRootSlug(null)
+    // The URL already names the centre.
+    if (linkedSlug !== null || linkedLabelSlug !== null) return
+    // It names nobody. A centre WITH a slug should have been in a param, so
+    // the params' absence is a navigation to the bare path and the surface
+    // follows it. A slug-less centre publishes no param in the first place,
+    // so a missing one says nothing about it and must not clear it.
+    if (center?.slug) clearCenter()
   }, [
     center,
     clearCenter,
+    labelParam,
+    linkedLabelSlug,
     linkedSlug,
     rootSlug,
     rootLinkQuery.data,
     rootLinkQuery.error,
     rootLinkQuery.isError,
+    sceneMap,
+    setLabelParam,
     setRootSlug,
     startAt,
+    startAtArtist,
+    wantedLabelGraph,
+    wantedLabelSlug,
     wantedSlug,
   ])
 
-  const handleCanvasSelect = useCallback((node: ArtistGraphSelection) => {
+  const handleCanvasSelect = useCallback((node: GraphAnchor) => {
     cancelPendingLookup()
     listTriggerRef.current = null
     // Second click on the selected node deselects — "put it away", the same
@@ -909,7 +1003,7 @@ export function GraphObservatory() {
     setSelectionSource(toggleOff ? null : 'canvas')
   }, [cancelPendingLookup, selectedNode])
 
-  const handleListSelect = useCallback((node: ArtistGraphSelection, trigger: HTMLButtonElement) => {
+  const handleListSelect = useCallback((node: GraphAnchor, trigger: HTMLButtonElement) => {
     cancelPendingLookup()
     listTriggerRef.current = trigger
     setSelectedNode(node)
@@ -925,6 +1019,23 @@ export function GraphObservatory() {
       window.requestAnimationFrame(() => trigger.focus())
     }
   }, [selectionSource])
+
+  // The hub of a label's graph holds the label's card: a click on it while an
+  // artist's card is open goes back to the label's card, and a click while the
+  // label's card is open puts it away.
+  const handleLabelHubSelect = useCallback(() => {
+    cancelPendingLookup()
+    listTriggerRef.current = null
+    if (selectedNode) {
+      setSelectedNode(null)
+      setSelectionSource(null)
+      setIsLabelCardDismissed(false)
+      return
+    }
+    setIsLabelCardDismissed(dismissed => !dismissed)
+  }, [cancelPendingLookup, selectedNode])
+
+  const dismissLabelCard = useCallback(() => setIsLabelCardDismissed(true), [])
 
   // Edge click opened the ConnectionPanel — deselect the node panel so the
   // two inspectors never stack (and the edge-endpoint focus pin isn't
@@ -965,7 +1076,7 @@ export function GraphObservatory() {
         )
         if (!hasCenterLink) continue
 
-        startAt(anchor)
+        startAtArtist(anchor)
         return
       }
     } catch {
@@ -979,7 +1090,7 @@ export function GraphObservatory() {
     if (requestGeneration === lookupGeneration.current) {
       setLookupError('No rabbit hole is available right now — try again in a moment.')
     }
-  }, [fetchArtistGraph, refetchShuffle, startAt])
+  }, [fetchArtistGraph, refetchShuffle, startAtArtist])
 
   // Zero-state suggestion click (PSY-1474 F1, re-sourced in PSY-1749). Both the
   // ranked suggestions and the random fallback arrive as catalog anchors
@@ -988,18 +1099,8 @@ export function GraphObservatory() {
   // state and no error copy for this affordance.
   const handlePickSuggestion = useCallback((anchor: GraphAnchor) => {
     cancelPendingLookup()
-    startAt(anchor)
-  }, [cancelPendingLookup, startAt])
-
-  // The Map of the Scene (PSY-1725). Fetched unconditionally rather than only
-  // while the zero state is showing: a visitor who resets back to it should get
-  // the map they already had, not a second load of a payload that changes once
-  // a night.
-  const overviewQuery = useGraphOverview()
-  const sceneMap = useMemo(
-    () => (overviewQuery.data ? buildSceneMap(overviewQuery.data) : null),
-    [overviewQuery.data],
-  )
+    startAtArtist(anchor)
+  }, [cancelPendingLookup, startAtArtist])
   // Derived, not latched, and it ends at the first sign the answer is not
   // immediate — otherwise the surface can be pinned on a spinner it cannot
   // leave, with a drawable map sitting in cache behind it. Three states end it
@@ -1008,11 +1109,17 @@ export function GraphObservatory() {
   // (a 429 or 5xx retries for up to a full limiter window before `isError`).
   // The lookup keeps running through all three; if it does land, the effect
   // above still roots on it.
-  const isRootLinkPending =
+  const isArtistLinkPending =
     wantedSlug !== null &&
     !rootLinkQuery.isError &&
     rootLinkQuery.failureCount === 0 &&
     rootLinkQuery.fetchStatus !== 'paused'
+  // A label link waits only on the map. Once the map is in, a hub it names is
+  // centred by the effect above before anything else is drawn, and a slug that
+  // names no hub is dropped, which ends the wait.
+  const isLabelLinkPending =
+    wantedLabelSlug !== null && (overviewQuery.isPending || wantedLabelGraph !== null)
+  const isRootLinkPending = isArtistLinkPending || isLabelLinkPending
 
   const zeroStateView = resolveZeroStateView({
     isRootLinkPending,
@@ -1061,6 +1168,16 @@ export function GraphObservatory() {
   const isHeroMounted =
     !center && (zeroStateView === 'hero' || (zeroStateView === 'map' && !isCanvasUsable))
 
+  // The label's own graph, cut from the loaded map whenever one is centred.
+  const labelGraph = useMemo(
+    () => (center?.kind === 'label' && sceneMap ? buildLabelGraph(sceneMap, center.slug) : null),
+    [center, sceneMap],
+  )
+  // On a canvas the label's card and an artist's card share one corner, so an
+  // open artist card stands in for the label's; in the list layout the
+  // label's card heads the list and stays.
+  const isLabelCardShown = !isLabelCardDismissed && (!isCanvasUsable || selectedNode === null)
+
   const heroZeroState = (
     <ZeroStateHero
       onShuffle={handleShuffle}
@@ -1086,7 +1203,14 @@ export function GraphObservatory() {
               draw one artist's neighborhood. */}
           {(center || (sceneMap && !isRootLinkPending)) && (
             <p className="shrink-0 text-xs text-muted-foreground">
-              {center ? (
+              {labelGraph ? (
+                <>
+                  {labelGraph.hub.name} ·{' '}
+                  <span className="text-foreground">
+                    {labelGraph.artists.length.toLocaleString()} artists
+                  </span>
+                </>
+              ) : center ? (
                 <>
                   Centered on <span className="text-foreground">{center.name}</span>
                 </>
@@ -1145,12 +1269,86 @@ export function GraphObservatory() {
                 <SceneMapZeroState
                   map={sceneMap}
                   canvasWidth={isCanvasUsable ? containerWidth : null}
-                  onSelectArtist={startAt}
+                  onSelectArtist={startAtArtist}
                   replay={replay}
                 />
               </>
             )}
           </div>
+        ) : center.kind === 'label' ? (
+          <>
+            <div ref={refCallback} className={`relative p-3 ${GRAPH_BOX_MIN_HEIGHT_CLASS}`}>
+              {containerWidth === null ? (
+                <GraphLoadingBox>Mapping {center.name}…</GraphLoadingBox>
+              ) : !labelGraph || !sceneMap ? (
+                // The map this graph is cut from is gone: a later read of it
+                // could not be decoded.
+                <GraphRetryBox
+                  message="This graph couldn’t load."
+                  onRetry={() => overviewQuery.refetch()}
+                />
+              ) : (
+                <>
+                  {isLabelCardShown && (
+                    <LabelGraphHeading
+                      graph={labelGraph}
+                      className={isCanvasUsable ? 'absolute right-5 top-5 z-40' : 'mb-3'}
+                      onClose={dismissLabelCard}
+                    />
+                  )}
+                  {isCanvasUsable ? (
+                    <CanvasSectionErrorBoundary
+                      sentryTag="graph-label"
+                      fallback={(
+                        <div role="status" className={`flex items-center justify-center text-sm text-muted-foreground ${GRAPH_BOX_HEIGHT_CLASS}`}>
+                          The interactive graph is unavailable. Browse its connections below.
+                        </div>
+                      )}
+                    >
+                      <LabelGraphCanvas
+                        graph={labelGraph}
+                        regions={sceneMap.regions}
+                        containerWidth={containerWidth}
+                        focusNodeId={selectedNode?.id ?? null}
+                        onSelectArtist={handleCanvasSelect}
+                        onSelectHub={handleLabelHubSelect}
+                        onBackgroundClick={handlePanelClose}
+                      />
+                    </CanvasSectionErrorBoundary>
+                  ) : (
+                    <AccessibleGraphList
+                      centerName={labelGraph.hub.name}
+                      nodes={labelGraph.artists}
+                      onSelect={handleListSelect}
+                    />
+                  )}
+                  {isCanvasUsable && (
+                    <AccessibleGraphList
+                      centerName={labelGraph.hub.name}
+                      nodes={labelGraph.artists}
+                      onSelect={handleListSelect}
+                      collapsible
+                    />
+                  )}
+                  {selectedNode && (
+                    <ArtistContextPanel
+                      className={isCanvasUsable ? 'absolute right-5 top-5 z-40' : 'mt-3'}
+                      artistName={selectedNode.name}
+                      artistSlug={selectedNode.slug}
+                      card={cardQuery.data}
+                      isError={cardQuery.isError}
+                      onCenter={handleCenterHere}
+                      onClose={handlePanelClose}
+                      panelRef={panelRef}
+                    />
+                  )}
+                </>
+              )}
+            </div>
+            {labelGraph && sceneMap && (
+              <LabelGraphFooter graph={labelGraph} lastMapped={sceneMap.lastMapped} />
+            )}
+          </>
         ) : (
           <div ref={refCallback} className={`relative p-3 ${GRAPH_BOX_MIN_HEIGHT_CLASS}`}>
             {containerWidth === null || graphQuery.isPending ? (
@@ -1232,10 +1430,19 @@ export function GraphObservatory() {
                     />
                   </CanvasSectionErrorBoundary>
                 ) : (
-                  <AccessibleGraphList graph={graph} onSelect={handleListSelect} />
+                  <AccessibleGraphList
+                    centerName={graph.center.name}
+                    nodes={graph.nodes}
+                    onSelect={handleListSelect}
+                  />
                 )}
                 {isCanvasUsable && (
-                  <AccessibleGraphList graph={graph} onSelect={handleListSelect} collapsible />
+                  <AccessibleGraphList
+                    centerName={graph.center.name}
+                    nodes={graph.nodes}
+                    onSelect={handleListSelect}
+                    collapsible
+                  />
                 )}
                 <p id="observatory-graph-guidance" className="sr-only">
                   Select an artist node for details. Use Center here in the details panel to re-root the graph.

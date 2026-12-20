@@ -196,6 +196,49 @@ describe('SceneMapZeroState', () => {
     ).not.toBeInTheDocument()
   })
 
+  it('offers the label’s own graph just above its page when three artists are on its spokes', async () => {
+    const user = userEvent.setup()
+    const hubId = 900001
+    renderZeroState({
+      map: sceneMapFixture({
+        edges: [1, 2, 3].map(artistId => ({
+          source: artistId,
+          target: hubId,
+          kind: 'spoke' as const,
+          appear: 0,
+        })),
+      }),
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Click hub' }))
+
+    const panel = screen.getByRole('region', { name: 'About Doom Records' })
+    const links = [...panel.querySelectorAll('a')]
+    expect(links.map(link => [link.textContent, link.getAttribute('href')])).toEqual([
+      ['[ Open graph → ]', '/graph?label=doom-records'],
+      ['[ Open page → ]', '/labels/doom-records'],
+    ])
+  })
+
+  it('offers no graph for a label with fewer than three artists on the map', async () => {
+    const user = userEvent.setup()
+    renderZeroState({
+      map: sceneMapFixture({
+        edges: [1, 2].map(artistId => ({
+          source: artistId,
+          target: 900001,
+          kind: 'spoke' as const,
+          appear: 0,
+        })),
+      }),
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Click hub' }))
+
+    const panel = screen.getByRole('region', { name: 'About Doom Records' })
+    expect(panel).not.toHaveTextContent('Open graph')
+  })
+
   it('states the hub home caption in its panel', async () => {
     // The panel and the canvas caption read the SAME field (PSY-1736), so the
     // dot and the card cannot disagree about where a label is from. The field

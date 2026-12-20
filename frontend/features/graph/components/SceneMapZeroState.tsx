@@ -17,11 +17,16 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { ArrowRight, Play, Share2 } from 'lucide-react'
 
-import { EntityContextPanel } from '@/components/graph/EntityContextPanel'
+import {
+  ENTITY_PANEL_LINK_CLASS,
+  EntityContextPanel,
+} from '@/components/graph/EntityContextPanel'
 import { CanvasSectionErrorBoundary } from '@/components/shared/CanvasSectionErrorBoundary'
 import { GraphStateCard, GRAPH_BOX_HEIGHT_CLASS } from '@/components/graph/GraphStateCard'
 import { isolateShelfCaption } from '@/components/graph/isolateShelf'
 
+import { graphLabelHref } from '../graphRootLink'
+import { hasLabelGraph } from '../labelGraph'
 import { groupNodesByRegion, type SceneMap, type SceneMapNode } from '../sceneMap'
 import {
   GRAPH_WEEK_PATH,
@@ -170,6 +175,20 @@ export function SceneMapZeroState({
             kind: 'emphasis',
             text: `${selectedHub.degree} ${selectedHub.degree === 1 ? 'artist' : 'artists'} on the map`,
           }}
+          action={
+            hasLabelGraph(map, selectedHub) ? (
+              // `replace`, like every re-root on this page: the trail is the
+              // page's back affordance, not the browser's history.
+              <Link
+                href={graphLabelHref(selectedHub.slug)}
+                replace
+                scroll={false}
+                className={ENTITY_PANEL_LINK_CLASS}
+              >
+                [ Open graph → ]
+              </Link>
+            ) : null
+          }
           onClose={closeHub}
         />
       )}

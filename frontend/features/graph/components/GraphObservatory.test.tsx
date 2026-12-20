@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Ref } from 'react'
-import { act, screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { renderWithProviders } from '@/test/utils'
@@ -148,9 +148,11 @@ vi.mock('@sentry/nextjs', () => ({
   captureException: vi.fn(),
 }))
 
+const { widthState } = vi.hoisted(() => ({ widthState: { current: 1024 } }))
+
 vi.mock('@/components/graph/useContainerWidth', () => ({
   GRAPH_BREAKPOINT_PX: 640,
-  useContainerWidth: () => ({ refCallback: vi.fn(), containerWidth: 1024 }),
+  useContainerWidth: () => ({ refCallback: vi.fn(), containerWidth: widthState.current }),
 }))
 
 vi.mock('@/lib/hooks/common/useReducedMotion', () => ({
@@ -338,8 +340,107 @@ vi.mock('../hooks/useGraphOverview', () => ({
 // so a branch test can't fail on a hand-encoded base64 fixture.
 vi.mock('../sceneMap', async importOriginal => {
   const actual = await importOriginal<typeof import('../sceneMap')>()
-  return { ...actual, buildSceneMap: () => sceneMapFixture }
+  return { ...actual, buildSceneMap: () => sceneMapState.current ?? sceneMapFixture }
 })
+
+// A map with one label hub whose spokes reach three artists, two of them tied,
+// for the label-graph tests. The default fixture above has no hub.
+const { sceneMapState, labelMapFixture, labelLookup } = vi.hoisted(() => {
+  const artist = (id: number, name: string, slug: string, rank: number) => ({
+    id,
+    kind: 'artist' as const,
+    name,
+    slug,
+    x: 0,
+    y: 0,
+    community: 3,
+    degree: 2,
+    rank,
+    hasUpcomingShow: false,
+    hasPlayableAudio: false,
+    homeCaption: null,
+    appear: 0,
+  })
+  const hubId = 2_000_000_007
+  const spoke = (artistId: number) => ({ source: artistId, target: hubId, kind: 'spoke' as const, appear: 0 })
+  return {
+    sceneMapState: { current: null as unknown },
+    labelLookup: { artistCount: 273 as number | null, isPending: false },
+    labelMapFixture: {
+      nodes: [
+        artist(1, 'Diners', 'diners', 0),
+        artist(2, 'Playboy Manbaby', 'playboy-manbaby', 1),
+        artist(5, 'Fake Fruit', 'fake-fruit', 2),
+        {
+          ...artist(hubId, 'Matador Records', 'matador-records', 9),
+          kind: 'label' as const,
+          community: -1,
+          degree: 3,
+          homeCaption: 'New York, NY',
+        },
+      ],
+      edges: [
+        { source: 1, target: 2, kind: 'similarity' as const, appear: 0 },
+        spoke(1),
+        spoke(2),
+        spoke(5),
+      ],
+      regions: [],
+      artistCount: 3,
+      labelCount: 1,
+      isolateCount: 0,
+      lastMapped: new Date('2026-12-18T04:00:00Z'),
+      epoch: new Date('2020-01-01T00:00:00Z'),
+    },
+  }
+})
+
+vi.mock('@/features/labels/hooks/useLabels', () => ({
+  useLabel: ({ idOrSlug }: { idOrSlug: string }) => ({
+    data: labelLookup.isPending
+      ? undefined
+      : labelLookup.artistCount === null
+        ? undefined
+        : { slug: idOrSlug, artist_count: labelLookup.artistCount },
+    isPending: labelLookup.isPending,
+    isError: !labelLookup.isPending && labelLookup.artistCount === null,
+  }),
+}))
+
+// The label graph's canvas: buttons standing in for its dots.
+vi.mock('./LabelGraphCanvas', () => ({
+  LabelGraphCanvas: ({
+    graph,
+    onSelectArtist,
+    onSelectHub,
+    focusNodeId,
+  }: {
+    graph: { hub: { name: string }; artists: Array<{ id: number; slug: string; name: string }>; ties: unknown[] }
+    onSelectArtist: (anchor: { id: number; slug: string; name: string }) => void
+    onSelectHub: () => void
+    focusNodeId: number | null
+  }) => (
+    <div
+      aria-label={`Label graph for ${graph.hub.name}`}
+      data-artist-count={graph.artists.length}
+      data-tie-count={graph.ties.length}
+      data-focus-node-id={String(focusNodeId ?? '')}
+    >
+      {graph.artists.map(artist => (
+        <button
+          key={artist.id}
+          type="button"
+          onClick={() => onSelectArtist({ id: artist.id, slug: artist.slug, name: artist.name })}
+        >
+          Dot {artist.name}
+        </button>
+      ))}
+      <button type="button" onClick={onSelectHub}>
+        Hub {graph.hub.name}
+      </button>
+    </div>
+  ),
+}))
 
 // jsdom renders no canvas; the map's own card is covered in
 // SceneMapZeroState.test.tsx.
@@ -354,7 +455,15 @@ vi.mock('./SceneMapCanvas', () => ({
 // the URL. The mock keeps nuqs's own shape — a stateful [value, setter] pair —
 // so a write is visible to the component on the next render, exactly as the
 // real hook behaves.
-const { rootParam, setRootParam, artistLookups, artistBySlug, lookupState } = vi.hoisted(() => ({
+const {
+  rootParam,
+  setRootParam,
+  labelParam,
+  setLabelParam,
+  artistLookups,
+  artistBySlug,
+  lookupState,
+} = vi.hoisted(() => ({
   // `setExternally` stands in for everything that changes the param without
   // this surface asking: the nav's own /graph link, the address bar, a history
   // move. It is the mounted hook's own setter, so a call goes through the same
@@ -364,6 +473,12 @@ const { rootParam, setRootParam, artistLookups, artistBySlug, lookupState } = vi
     setExternally: null as ((next: string | null) => void) | null,
   },
   setRootParam: vi.fn(),
+  // The `?label=` param, mocked the same way.
+  labelParam: {
+    initial: null as string | null,
+    setExternally: null as ((next: string | null) => void) | null,
+  },
+  setLabelParam: vi.fn(),
   artistLookups: [] as string[],
   artistBySlug: new Map<string, { id: number; name: string; slug: string }>([
     ['diners', { id: 1, name: 'Diners', slug: 'diners' }],
@@ -386,18 +501,18 @@ vi.mock('nuqs', async importOriginal => {
       // The surface's own comment says a history entry per hop would fight the
       // trail. Pin it here so flipping it to 'push' fails a test rather than
       // silently changing what the Back button does.
-      if (key === 'artist' && options?.history !== 'replace') {
-        throw new Error(`the artist param must use history: 'replace', got ${options?.history}`)
+      if ((key === 'artist' || key === 'label') && options?.history !== 'replace') {
+        throw new Error(`the ${key} param must use history: 'replace', got ${options?.history}`)
       }
-      const [value, setValue] = useState<string | null>(
-        key === 'artist' ? rootParam.initial : null,
-      )
+      const param = key === 'artist' ? rootParam : key === 'label' ? labelParam : null
+      const record = key === 'artist' ? setRootParam : key === 'label' ? setLabelParam : null
+      const [value, setValue] = useState<string | null>(param ? param.initial : null)
       const set = useCallback((next: string | null) => {
-        setRootParam(next)
+        record?.(next)
         setValue(next)
         return Promise.resolve(new URLSearchParams())
-      }, [])
-      if (key === 'artist') rootParam.setExternally = setValue
+      }, [record])
+      if (param) param.setExternally = setValue
       return [value, set]
     },
   }
@@ -501,6 +616,13 @@ describe('GraphObservatory', () => {
     rootParam.initial = null
     rootParam.setExternally = null
     setRootParam.mockReset()
+    labelParam.initial = null
+    labelParam.setExternally = null
+    setLabelParam.mockReset()
+    sceneMapState.current = null
+    widthState.current = 1024
+    labelLookup.artistCount = 273
+    labelLookup.isPending = false
     artistLookups.length = 0
     lookupState.isPending = false
     lookupState.failureCount = 0
@@ -692,6 +814,226 @@ describe('GraphObservatory', () => {
 
       expect(await screen.findByRole('heading', { name: 'Explore the graph.' })).toBeInTheDocument()
       expect(setRootParam).not.toHaveBeenCalled()
+    })
+  })
+
+  // `/graph?label=<slug>` — a label's own graph, cut from the whole map.
+  describe('the ?label= graph', () => {
+    function showLabelMap() {
+      overviewState.data = {} as never
+      overviewState.isPending = false
+      overviewState.isError = false
+      overviewState.error = null
+      sceneMapState.current = labelMapFixture
+    }
+
+    it('opens on the label the URL names: the hub, its artists and the ties among them', async () => {
+      showLabelMap()
+      labelParam.initial = 'matador-records'
+      renderWithProviders(<GraphObservatory />)
+
+      const canvas = await screen.findByLabelText('Label graph for Matador Records')
+      expect(canvas).toHaveAttribute('data-artist-count', '3')
+      expect(canvas).toHaveAttribute('data-tie-count', '1')
+      expect(screen.getByText('3 artists · 1 connection between them')).toBeInTheDocument()
+      // The search row and the trail name the label.
+      expect(screen.getByText(/Matador Records ·/)).toHaveTextContent('Matador Records · 3 artists')
+      expect(screen.getByRole('navigation', { name: 'Graph traversal history' })).toHaveTextContent(
+        'Matador Records',
+      )
+      expect(setLabelParam).not.toHaveBeenCalledWith(null)
+    })
+
+    it('heads the graph with the label’s card and its count line', async () => {
+      showLabelMap()
+      labelParam.initial = 'matador-records'
+      renderWithProviders(<GraphObservatory />)
+
+      const card = await screen.findByRole('region', { name: 'About Matador Records' })
+      expect(card).toHaveTextContent('Label')
+      expect(card).toHaveTextContent('New York, NY')
+      expect(card).toHaveTextContent('3 of 273 artists are on the map')
+      // The card does not offer the graph it sits on.
+      expect(card).not.toHaveTextContent('Open graph')
+      expect(card.querySelector('a')).toHaveAttribute('href', '/labels/matador-records')
+    })
+
+    it('reads correctly when every artist on the label is on the map', async () => {
+      showLabelMap()
+      labelLookup.artistCount = 3
+      labelParam.initial = 'matador-records'
+      renderWithProviders(<GraphObservatory />)
+
+      expect(await screen.findByRole('region', { name: 'About Matador Records' })).toHaveTextContent(
+        '3 of 3 artists are on the map',
+      )
+    })
+
+    it('states the map count alone when the label record cannot be read', async () => {
+      showLabelMap()
+      labelLookup.artistCount = null
+      labelParam.initial = 'matador-records'
+      renderWithProviders(<GraphObservatory />)
+
+      expect(await screen.findByRole('region', { name: 'About Matador Records' })).toHaveTextContent(
+        '3 artists on the map',
+      )
+    })
+
+    it('drops a slug that is not a hub on the map and leaves the whole map', async () => {
+      showLabelMap()
+      labelParam.initial = 'merge-records'
+      renderWithProviders(<GraphObservatory />)
+
+      await waitFor(() => expect(setLabelParam).toHaveBeenLastCalledWith(null))
+      expect(await screen.findByText(/The whole map/)).toBeInTheDocument()
+      expect(screen.queryByLabelText(/Label graph for/)).not.toBeInTheDocument()
+    })
+
+    it.each(['../../auth/profile', 'Bad Slug', 'x?limit=1', ''])(
+      'drops a param that is not slug-shaped (%s)',
+      async value => {
+        showLabelMap()
+        labelParam.initial = value
+        renderWithProviders(<GraphObservatory />)
+
+        await waitFor(() => expect(setLabelParam).toHaveBeenLastCalledWith(null))
+        expect(screen.queryByLabelText(/Label graph for/)).not.toBeInTheDocument()
+      },
+    )
+
+    it('waits on the map, then opens the label, without flashing the whole map', () => {
+      overviewState.data = undefined
+      overviewState.isPending = true
+      overviewState.isError = false
+      overviewState.error = null
+      labelParam.initial = 'matador-records'
+      renderWithProviders(<GraphObservatory />)
+
+      expect(screen.getByText('Mapping the scene…')).toBeInTheDocument()
+      expect(screen.queryByText(/The whole map/)).not.toBeInTheDocument()
+      // Only a loaded map can say a slug is not one of its hubs.
+      expect(setLabelParam).not.toHaveBeenCalled()
+    })
+
+    it('keeps the link when the map fails to load', async () => {
+      overviewState.isError = true
+      overviewState.error = Object.assign(new Error('boom'), { status: 500 })
+      labelParam.initial = 'matador-records'
+      renderWithProviders(<GraphObservatory />)
+
+      expect(await screen.findByText('The map couldn’t load.')).toBeInTheDocument()
+      expect(setLabelParam).not.toHaveBeenCalled()
+    })
+
+    it('lets an artist in the URL win over a label beside it', async () => {
+      showLabelMap()
+      rootParam.initial = 'diners'
+      labelParam.initial = 'matador-records'
+      renderWithProviders(<GraphObservatory />)
+
+      expect(await screen.findByLabelText('Graph centered on Diners')).toBeInTheDocument()
+      await waitFor(() => expect(setLabelParam).toHaveBeenLastCalledWith(null))
+      expect(screen.queryByLabelText(/Label graph for/)).not.toBeInTheDocument()
+    })
+
+    it('opens an artist’s card in place of the label’s, and the label’s card comes back on close', async () => {
+      const user = userEvent.setup()
+      showLabelMap()
+      labelParam.initial = 'matador-records'
+      renderWithProviders(<GraphObservatory />)
+
+      await user.click(await screen.findByRole('button', { name: 'Dot Playboy Manbaby' }))
+      expect(screen.getByRole('button', { name: /Center here/i })).toBeInTheDocument()
+      expect(screen.queryByRole('region', { name: 'About Matador Records' })).not.toBeInTheDocument()
+      expect(screen.getByLabelText('Label graph for Matador Records')).toHaveAttribute(
+        'data-focus-node-id',
+        '2',
+      )
+
+      await user.click(screen.getByRole('button', { name: /Close details for Playboy Manbaby/ }))
+      expect(screen.getByRole('region', { name: 'About Matador Records' })).toBeInTheDocument()
+    })
+
+    it('puts the label’s card away and brings it back from the hub', async () => {
+      const user = userEvent.setup()
+      showLabelMap()
+      labelParam.initial = 'matador-records'
+      renderWithProviders(<GraphObservatory />)
+
+      await user.click(
+        await screen.findByRole('button', { name: /Close details for Matador Records/ }),
+      )
+      expect(screen.queryByRole('region', { name: 'About Matador Records' })).not.toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'Hub Matador Records' }))
+      expect(screen.getByRole('region', { name: 'About Matador Records' })).toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'Hub Matador Records' }))
+      expect(screen.queryByRole('region', { name: 'About Matador Records' })).not.toBeInTheDocument()
+    })
+
+    it('centres on an artist, then goes back to the label through the trail, and resets', async () => {
+      const user = userEvent.setup()
+      showLabelMap()
+      labelParam.initial = 'matador-records'
+      renderWithProviders(<GraphObservatory />)
+
+      await user.click(await screen.findByRole('button', { name: 'Dot Playboy Manbaby' }))
+      await user.click(screen.getByRole('button', { name: /Center here/i }))
+
+      expect(await screen.findByLabelText('Graph centered on Playboy Manbaby')).toBeInTheDocument()
+      await waitFor(() => expect(setRootParam).toHaveBeenLastCalledWith('playboy-manbaby'))
+      expect(setLabelParam).toHaveBeenLastCalledWith(null)
+
+      await user.click(screen.getByRole('button', { name: 'Matador Records' }))
+      expect(await screen.findByLabelText('Label graph for Matador Records')).toBeInTheDocument()
+      await waitFor(() => expect(setLabelParam).toHaveBeenLastCalledWith('matador-records'))
+      expect(setRootParam).toHaveBeenLastCalledWith(null)
+
+      await user.click(screen.getByRole('button', { name: 'Reset' }))
+      expect(await screen.findByText(/The whole map/)).toBeInTheDocument()
+      expect(setLabelParam).toHaveBeenLastCalledWith(null)
+      expect(setRootParam).toHaveBeenLastCalledWith(null)
+    })
+
+    it('shows the label’s artists as a list, not a canvas, below the canvas breakpoint', async () => {
+      const user = userEvent.setup()
+      widthState.current = 400
+      showLabelMap()
+      labelParam.initial = 'matador-records'
+      renderWithProviders(<GraphObservatory />)
+
+      expect(
+        await screen.findByRole('heading', { name: 'Connections for Matador Records' }),
+      ).toBeInTheDocument()
+      expect(screen.queryByLabelText(/Label graph for/)).not.toBeInTheDocument()
+      const list = screen.getByRole('list', { name: 'Artists connected to Matador Records' })
+      expect(within(list).getAllByRole('button').map(row => row.textContent)).toEqual([
+        'DinersArtist',
+        'Playboy ManbabyArtist',
+        'Fake FruitArtist',
+      ])
+      // The label's card heads the list, and stays while an artist is open.
+      expect(screen.getByRole('region', { name: 'About Matador Records' })).toHaveTextContent(
+        '3 of 273 artists are on the map',
+      )
+
+      await user.click(within(list).getByRole('button', { name: /Fake Fruit/ }))
+      expect(screen.getByRole('button', { name: /Center here/i })).toBeInTheDocument()
+      expect(screen.getByRole('region', { name: 'About Matador Records' })).toBeInTheDocument()
+    })
+
+    it('returns to the whole map when the param is cleared from outside', async () => {
+      showLabelMap()
+      labelParam.initial = 'matador-records'
+      renderWithProviders(<GraphObservatory />)
+      expect(await screen.findByLabelText('Label graph for Matador Records')).toBeInTheDocument()
+
+      act(() => labelParam.setExternally!(null))
+
+      expect(await screen.findByText(/The whole map/)).toBeInTheDocument()
+      expect(screen.queryByLabelText(/Label graph for/)).not.toBeInTheDocument()
     })
   })
 

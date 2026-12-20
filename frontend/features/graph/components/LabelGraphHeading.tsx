@@ -1,0 +1,51 @@
+'use client'
+
+/**
+ * The heading block of a label's own graph: the label's card, with its type,
+ * name and home, and the count line saying how much of its roster the graph
+ * shows.
+ *
+ * The count on the map comes from the graph; the roster size comes from the
+ * label's own record, which loads separately. Until it lands the card shows
+ * its loading row; if it fails, the line states the map's count alone.
+ */
+
+import type { Ref } from 'react'
+
+import { EntityContextPanel } from '@/components/graph/EntityContextPanel'
+import { useLabel } from '@/features/labels/hooks/useLabels'
+
+import { labelGraphCountLine, type LabelGraph } from '../labelGraph'
+
+export interface LabelGraphHeadingProps {
+  graph: LabelGraph
+  onClose: () => void
+  className?: string
+  panelRef?: Ref<HTMLElement>
+}
+
+export function LabelGraphHeading({ graph, onClose, className, panelRef }: LabelGraphHeadingProps) {
+  const { hub, artists } = graph
+  const labelQuery = useLabel({ idOrSlug: hub.slug })
+
+  return (
+    <EntityContextPanel
+      className={className}
+      entityType="label"
+      name={hub.name}
+      slug={hub.slug}
+      meta={hub.homeCaption}
+      primary={
+        labelQuery.isPending
+          ? null
+          : {
+              kind: 'emphasis',
+              text: labelGraphCountLine(artists.length, labelQuery.data?.artist_count),
+            }
+      }
+      isLoading={labelQuery.isPending}
+      onClose={onClose}
+      panelRef={panelRef}
+    />
+  )
+}
