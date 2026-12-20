@@ -332,14 +332,14 @@ describe("ScryingGridWordmark motion='rig'", () => {
   describe('with timed strikes off', () => {
     const NO_TIMED_STRIKES = { timedStrikes: false, strikeIntervalMs: [1000, 1000] as const }
 
-    it('plays the chase and its strike, then only breathes: no strike in the next minute', () => {
+    it('plays the chase and its strike, then only breathes: no strike in twenty intervals', () => {
       render(<Rig rigTuning={NO_TIMED_STRIKES} />)
       clock.advance(1300)
       expect(FAKE_CTX.stroke).toHaveBeenCalled()
       // The closing strike's bolt has died away well within two seconds.
       clock.advance(2000)
       FAKE_CTX.stroke.mockClear()
-      clock.advance(60_000)
+      clock.advance(20_000)
       expect(FAKE_CTX.stroke).not.toHaveBeenCalled()
       // The breath keeps the loop running.
       expect(clock.pending).toBe(1)
@@ -782,7 +782,7 @@ describe("ScryingGridWordmark motion='rig'", () => {
     it('draws at the rest rate while only the breath moves, and every frame while a strike runs', () => {
       window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')
       const handle = createRef<WordmarkRigHandle>()
-      render(<Rig rigRef={handle} rigTuning={{ restFrameRate: 30, strikeIntervalMs: [60_000, 60_000] }} />)
+      render(<Rig rigRef={handle} rigTuning={{ restFrameRate: 30, timedStrikes: false }} />)
       // The takeover rise and settling first.
       clock.advance(500)
       // A 60 Hz clock (16 ms) at a 30 fps rest rate: every second frame.
@@ -796,7 +796,7 @@ describe("ScryingGridWordmark motion='rig'", () => {
 
     it('draws every frame at rest with the rate at the display rate', () => {
       window.sessionStorage.setItem(SETTLE_INTRO_PLAYED_KEY, '1')
-      render(<Rig rigTuning={{ restFrameRate: DISPLAY_FRAME_RATE, strikeIntervalMs: [60_000, 60_000] }} />)
+      render(<Rig rigTuning={{ restFrameRate: DISPLAY_FRAME_RATE, timedStrikes: false }} />)
       clock.advance(500)
       expect(framesDrawnOver(1600)).toBe(100)
     })

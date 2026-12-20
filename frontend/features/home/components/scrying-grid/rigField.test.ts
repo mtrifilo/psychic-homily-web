@@ -21,7 +21,7 @@ import { seededRandom } from '@/test/seededRandom'
 
 const REACH = RIG_TUNING.couplingReach
 /** No timed strike during a test unless it asks for one. */
-const NO_TIMER = { ...RIG_TUNING, strikeIntervalMs: [1e9, 1e9] as const }
+const NO_TIMER = { ...RIG_TUNING, timedStrikes: false }
 
 /** A field in the 1084x100 box at 1 px per CSS px (unit 1): a row of cells on
  *  y = 50, plus cells off the row at the given distances. */

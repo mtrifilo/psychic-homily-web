@@ -68,7 +68,7 @@ export function HomeBarMark({ className }: { className?: string }) {
         heading={false}
         motion="rig"
         paused={!running}
-        rigHeld={!preferences.known || rigTuning === undefined}
+        rigHeld={!preferences.known || strikeOriginAbove === null}
         rigTuning={rigTuning}
         className={className}
       />
