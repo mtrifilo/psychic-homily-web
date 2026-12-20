@@ -7,16 +7,52 @@
 package sourceregistry
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"regexp"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	gormlogger "gorm.io/gorm/logger"
 
 	"psychic-homily-backend/db"
 	adminm "psychic-homily-backend/internal/models/admin"
 )
+
+// Bounds on the fetch recipe and failure reason, enforced here rather than by
+// CHECK constraints. The same kind rule appears twice more and must change
+// with these: the pattern and maxLength tags on SetRecipeRequest's fetch_kind
+// (handlers/sources), and the ph CLI (cli/src/commands/sources.ts), which
+// mirrors the kind rule and the three size bounds to refuse before sending.
+const (
+	// MaxFetchKindLength is the longest fetch_kind accepted, in bytes.
+	MaxFetchKindLength = 64
+	// MaxFetchConfigBytes is the largest fetch_config accepted, measured on
+	// the JSON as sent. With no exponent notation allowed in its numbers,
+	// Postgres renders an accepted config at about its own size.
+	MaxFetchConfigBytes = 16 * 1024
+	// MaxFailureReasonLength is the longest failure reason accepted, in
+	// characters, after surrounding whitespace is trimmed.
+	MaxFailureReasonLength = 1000
+)
+
+// fetchKindPattern and MaxFetchKindLength are the whole rule on fetch_kind.
+// No list of known kinds is kept, here or in the CLI: any kind of this shape
+// is accepted.
+var fetchKindPattern = regexp.MustCompile(`^[a-z0-9_-]+$`)
+
+// ErrInvalidInput marks a request the caller must change before retrying, as
+// opposed to a storage failure.
+var ErrInvalidInput = errors.New("invalid input")
+
+// ErrSourceNotFound marks a write to an entity with no registered source.
+var ErrSourceNotFound = errors.New("source config not found")
 
 // SourceConfigService manages source-config registry rows.
 type SourceConfigService struct {
@@ -70,7 +106,9 @@ func IsRegistered(database *gorm.DB, entityType string, entityID uint) (bool, er
 }
 
 // CreateOrUpdate upserts a source config keyed by (entity_type, entity_id),
-// updating the source URL when the row already exists.
+// updating the source URL when the row already exists. The conflict update
+// names only source_url, so re-registering a source never touches its fetch
+// recipe, failure state or refresh stamps.
 func (s *SourceConfigService) CreateOrUpdate(cfg *adminm.SourceConfig) (*adminm.SourceConfig, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
@@ -95,7 +133,8 @@ func (s *SourceConfigService) CreateOrUpdate(cfg *adminm.SourceConfig) (*adminm.
 }
 
 // RecordRefresh stamps a successful refresh: sets last_refreshed_at to now,
-// resets consecutive_failures, and updates the content hash when provided.
+// resets consecutive_failures, clears last_failure_reason, and updates the
+// content hash when provided.
 // Errors if the entity has no registered source config.
 func (s *SourceConfigService) RecordRefresh(entityType string, entityID uint, contentHash *string) error {
 	if s.db == nil {
@@ -106,6 +145,7 @@ func (s *SourceConfigService) RecordRefresh(entityType string, entityID uint, co
 	updates := map[string]interface{}{
 		"last_refreshed_at":    now,
 		"consecutive_failures": 0,
+		"last_failure_reason":  nil,
 		"updated_at":           now,
 	}
 	if contentHash != nil {
@@ -120,23 +160,32 @@ func (s *SourceConfigService) RecordRefresh(entityType string, entityID uint, co
 		return fmt.Errorf("failed to record refresh: %w", result.Error)
 	}
 	if result.RowsAffected == 0 {
-		return fmt.Errorf("source config not found for %s %d", entityType, entityID)
+		return fmt.Errorf("%w for %s %d", ErrSourceNotFound, entityType, entityID)
 	}
 
 	return nil
 }
 
 // IncrementFailures increments the consecutive_failures counter after a failed
-// refresh. Errors if the entity has no registered source config.
-func (s *SourceConfigService) IncrementFailures(entityType string, entityID uint) error {
+// refresh and stores reason as last_failure_reason. The stored reason always
+// belongs to the latest failure: a nil or blank reason clears an older one
+// rather than leaving it to describe a failure it did not cause. Errors if the
+// entity has no registered source config.
+func (s *SourceConfigService) IncrementFailures(entityType string, entityID uint, reason *string) error {
 	if s.db == nil {
 		return fmt.Errorf("database not initialized")
+	}
+
+	normalized, err := normalizeFailureReason(reason)
+	if err != nil {
+		return err
 	}
 
 	result := s.db.Model(&adminm.SourceConfig{}).
 		Where("entity_type = ? AND entity_id = ?", entityType, entityID).
 		Updates(map[string]interface{}{
 			"consecutive_failures": gorm.Expr("consecutive_failures + 1"),
+			"last_failure_reason":  normalized,
 			"updated_at":           time.Now(),
 		})
 
@@ -144,10 +193,159 @@ func (s *SourceConfigService) IncrementFailures(entityType string, entityID uint
 		return fmt.Errorf("failed to increment failures: %w", result.Error)
 	}
 	if result.RowsAffected == 0 {
-		return fmt.Errorf("source config not found for %s %d", entityType, entityID)
+		return fmt.Errorf("%w for %s %d", ErrSourceNotFound, entityType, entityID)
 	}
 
 	return nil
+}
+
+// SetRecipe replaces the fetch recipe of a registered source: fetch_kind,
+// fetch_config (nil or JSON null stores NULL) and recipe_checked_at, which is
+// stamped now on every write because writing a recipe is confirming it.
+// Errors wrapping ErrInvalidInput for a malformed kind or config, and errors
+// if the entity has no registered source config.
+func (s *SourceConfigService) SetRecipe(entityType string, entityID uint, kind string, config *json.RawMessage) error {
+	if s.db == nil {
+		return fmt.Errorf("database not initialized")
+	}
+	if err := validateFetchKind(kind); err != nil {
+		return err
+	}
+	stored, err := normalizeFetchConfig(config)
+	if err != nil {
+		return err
+	}
+
+	// The SQL logger prints a failed or slow statement with its values filled
+	// in, which would put the config in the logs; this statement runs with it
+	// silenced, and callers log the returned error, which never quotes it.
+	quiet := s.db.Session(&gorm.Session{Logger: s.db.Logger.LogMode(gormlogger.Silent)})
+	now := time.Now()
+	result := quiet.Model(&adminm.SourceConfig{}).
+		Where("entity_type = ? AND entity_id = ?", entityType, entityID).
+		Updates(map[string]interface{}{
+			"fetch_kind":        kind,
+			"fetch_config":      stored,
+			"recipe_checked_at": now,
+			"updated_at":        now,
+		})
+
+	if result.Error != nil {
+		return fmt.Errorf("failed to set fetch recipe: %w", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return fmt.Errorf("%w for %s %d", ErrSourceNotFound, entityType, entityID)
+	}
+
+	return nil
+}
+
+func validateFetchKind(kind string) error {
+	if len(kind) > MaxFetchKindLength {
+		return fmt.Errorf("%w: fetch_kind is longer than %d characters", ErrInvalidInput, MaxFetchKindLength)
+	}
+	if !fetchKindPattern.MatchString(kind) {
+		return fmt.Errorf("%w: fetch_kind must be non-empty and use only a-z, 0-9, _ and -", ErrInvalidInput)
+	}
+	return nil
+}
+
+// normalizeFetchConfig returns the config to store, or nil for NULL. Its
+// errors never quote the config, which may hold a value that should not reach
+// logs.
+//
+// What is stored is the config re-encoded from Go's decoding of it, not the
+// bytes as sent, because Go's decoder accepts some input Postgres jsonb
+// refuses: a lone surrogate escape decodes to U+FFFD and is stored as that.
+// The rest of what jsonb refuses or blows up on is rejected (see
+// checkConfigValue). Numbers keep their exact digits (UseNumber).
+func normalizeFetchConfig(config *json.RawMessage) (*json.RawMessage, error) {
+	if config == nil {
+		return nil, nil
+	}
+	if len(*config) > MaxFetchConfigBytes {
+		return nil, fmt.Errorf("%w: fetch_config is larger than %d bytes", ErrInvalidInput, MaxFetchConfigBytes)
+	}
+	trimmed := bytes.TrimSpace(*config)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil, nil
+	}
+	if !utf8.Valid(trimmed) {
+		return nil, fmt.Errorf("%w: fetch_config is not valid UTF-8", ErrInvalidInput)
+	}
+
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	decoder.UseNumber()
+	var object map[string]any
+	if trimmed[0] != '{' || decoder.Decode(&object) != nil || decoder.Decode(&struct{}{}) != io.EOF {
+		return nil, fmt.Errorf("%w: fetch_config must be a JSON object", ErrInvalidInput)
+	}
+	if err := checkConfigValue(object); err != nil {
+		return nil, err
+	}
+
+	var encoded bytes.Buffer
+	encoder := json.NewEncoder(&encoded)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(object); err != nil {
+		return nil, fmt.Errorf("failed to encode fetch_config: %w", err)
+	}
+	stored := json.RawMessage(bytes.TrimSpace(encoded.Bytes()))
+	return &stored, nil
+}
+
+// checkConfigValue walks a decoded JSON value and rejects what Postgres jsonb
+// refuses or renders out of proportion to its input: NUL in a key or string,
+// and a number written with an exponent. Postgres stores a jsonb number as
+// numeric and renders it in full, so 1e64 is 4 bytes in and 65 out on every
+// read, and an exponent can push a number past numeric's limits (1e-20000, or
+// a long decimal with e-64) so the write fails. A plain decimal renders at
+// its written length and cannot pass those limits within MaxFetchConfigBytes.
+func checkConfigValue(value any) error {
+	switch v := value.(type) {
+	case string:
+		if strings.ContainsRune(v, 0) {
+			return fmt.Errorf("%w: fetch_config must not contain a NUL character", ErrInvalidInput)
+		}
+	case json.Number:
+		if strings.ContainsAny(string(v), "eE") {
+			return fmt.Errorf("%w: fetch_config numbers must be written without an exponent (1000, not 1e3)", ErrInvalidInput)
+		}
+	case map[string]any:
+		for key, child := range v {
+			if strings.ContainsRune(key, 0) {
+				return fmt.Errorf("%w: fetch_config must not contain a NUL character", ErrInvalidInput)
+			}
+			if err := checkConfigValue(child); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for _, child := range v {
+			if err := checkConfigValue(child); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// normalizeFailureReason trims the reason and returns nil for a blank one.
+func normalizeFailureReason(reason *string) (*string, error) {
+	if reason == nil {
+		return nil, nil
+	}
+	trimmed := strings.TrimSpace(*reason)
+	if trimmed == "" {
+		return nil, nil
+	}
+	if utf8.RuneCountInString(trimmed) > MaxFailureReasonLength {
+		return nil, fmt.Errorf("%w: reason is longer than %d characters", ErrInvalidInput, MaxFailureReasonLength)
+	}
+	if strings.ContainsRune(trimmed, 0) {
+		return nil, fmt.Errorf("%w: reason must not contain a NUL character", ErrInvalidInput)
+	}
+	return &trimmed, nil
 }
 
 // ListStale returns source configs ordered stalest-first (never-refreshed rows
