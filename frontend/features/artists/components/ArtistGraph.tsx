@@ -6,6 +6,7 @@ import dynamic from 'next/dynamic'
 import { Loader2 } from 'lucide-react'
 import type { ForceGraphMethods, ForceGraphProps } from 'react-force-graph-2d'
 import { buildLinkLabel, edgeLineDash, edgeTypeLabel, edgeWidth } from '@/components/graph/edgeGrammar'
+import { escapeHtml } from '@/components/graph/escapeHtml'
 import { useGraphPalette, withHexAlpha } from '@/components/graph/graphPalette'
 import { drawPlayableRing, drawUpcomingShowDot } from '@/components/graph/graphMarkers'
 import { egoFamilyByNodeId, egoFamilyFill, type EgoFillFamily } from '@/components/graph/egoPalette'
@@ -1263,8 +1264,9 @@ export function ArtistGraphVisualization({
         // default native name pill for satellite nodes, so suppress the pill there
         // to avoid a redundant second tooltip. KEEP it for the center node, which
         // has no rich tooltip — otherwise hovering the center shows no name at low
-        // zoom (PSY-1215). linkLabel (edge tooltip) is kept.
-        nodeLabel={(node: GraphNode) => (node.isCenter ? node.name : '')}
+        // zoom (PSY-1215). linkLabel (edge tooltip) is kept. The library writes
+        // this string into the page as HTML, so the center's name is escaped here.
+        nodeLabel={(node: GraphNode) => (node.isCenter ? escapeHtml(node.name) : '')}
         // PSY-361 / PSY-369 spike: disable node drag to remove the tap-vs-drag ambiguity on
         // touch devices. Tap = expand (PSY-1259), long-press = tooltip (which holds re-center +
         // view-page); nothing for drag to do. Also PSY-1452 (locked grammar decision): node

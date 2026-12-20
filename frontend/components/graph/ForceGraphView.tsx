@@ -65,6 +65,7 @@ import { polygonHull } from 'd3-polygon'
 import type { ForceGraphMethods, ForceGraphProps } from 'react-force-graph-2d'
 import { useReducedMotion } from '@/lib/hooks/common/useReducedMotion'
 import { buildLinkLabel, edgeLineDash, edgeWidth } from './edgeGrammar'
+import { escapeHtml } from './escapeHtml'
 import { alphaToHex, clusterColor, useGraphPalette, withHexAlpha } from './graphPalette'
 import { graphCanvasHeight } from './GraphStateCard'
 import {
@@ -358,6 +359,10 @@ interface RenderLink {
   votes_down?: number
   detail?: Record<string, unknown>
 }
+
+// The library's hover tip on every node is its name. The library writes this
+// string into the page as HTML, so the name is escaped here.
+const escapedNameTip = (node: RenderNode) => escapeHtml(node.name)
 
 // ──────────────────────────────────────────────
 // Public component
@@ -1706,6 +1711,7 @@ export function ForceGraphView({
         }}
         onNodeClick={handleNodeClickInternal}
         onNodeHover={handleNodeHover}
+        nodeLabel={escapedNameTip}
         // Wheel-zoom moves the node under a stationary pointer without re-firing
         // onNodeHover, stranding the tooltip at a stale screen position — dismiss
         // it on zoom (re-hover re-anchors it). Matches ArtistGraph (PSY-1217).
