@@ -409,7 +409,7 @@ describe('HomeContentSlot, anonymous viewer', () => {
     expect(html.replaceAll('<!-- -->', '')).toContain('Popular:')
     expect(html.replaceAll('<!-- -->', '')).toContain('Phoenix, AZ (31)')
     expect(html).not.toContain(LOADER)
-    // A seeded entry revalidates on its first commit; that must not dim it.
+    // A seeded entry revalidates once the city settles; that must not dim it.
     expect(html).not.toContain('opacity-60')
   })
 
@@ -456,7 +456,7 @@ describe('HomeContentSlot, anonymous viewer', () => {
     expect(serverRenderList(tree)).toContain(LOADER)
   })
 
-  it('replaces the seeded rows with the live read once mounted, at full strength meanwhile', async () => {
+  it('replaces the seeded rows with the live read once the city settles, at full strength meanwhile', async () => {
     const states = boundaryStatesOf(await renderSeededList())
     upcomingFetch.mockImplementation(async () =>
       upcomingResponse([show(3, 'late-addition', 'Late Act')]),
@@ -538,7 +538,7 @@ describe('HomeContentSlot, anonymous viewer', () => {
     expect(container.innerHTML).not.toContain('href="/shows/first-show"')
   })
 
-  it('keeps the seeded rows when the mount-time refresh fails', async () => {
+  it('keeps the seeded rows when their refresh fails', async () => {
     const states = boundaryStatesOf(await renderSeededList())
     upcomingFetch.mockImplementation(async () => errorResponse(500))
 

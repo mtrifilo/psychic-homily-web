@@ -175,7 +175,7 @@ async function requestFollowing(
  * 4xx is NOT retried: a 404 on the entries feed is a real, stable answer, and
  * retrying it just doubles the time to the same verdict. 429 is the exception,
  * because it is the one 4xx that says "ask again": the API can rate-limit
- * anonymous callers per IP (APIRequestsPerMinute, 100, when
+ * anonymous callers per IP (APIRequestsPerMinute, 300, when
  * ENABLE_PUBLIC_READ_RATE_LIMITS is set) and this job asks for one document
  * plus one count per shard, so a burst that clips the limiter must cost a retry
  * rather than the whole run. The retry waits retryDelayMs, which is shorter
@@ -290,7 +290,7 @@ export function rebaseOnTarget(loc: string, target: string): string {
  * clock, and it does not have to move when the shard count does.
  *
  * It bounds CONCURRENCY, not rate. The rate is what has to clear the API's
- * anonymous per-IP limiter (APIRequestsPerMinute, 100, when
+ * anonymous per-IP limiter (APIRequestsPerMinute, 300, when
  * ENABLE_PUBLIC_READ_RATE_LIMITS is set): the count phase asks once per entity
  * shard plus once per sub-sharded family. Doubling a family's bucket count adds
  * to both that number and the document walk, which is the term to check before

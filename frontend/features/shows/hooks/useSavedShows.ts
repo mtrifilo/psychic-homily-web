@@ -172,7 +172,8 @@ export const useShowSaveCount = (
 export const useShowSaveCountBatch = (
   showIds: number[],
   isAuthenticated: boolean,
-  userId?: string
+  userId?: string,
+  enabled: boolean = true
 ) => {
   const { authStatus } = useAuthContext()
   return useQuery({
@@ -202,6 +203,7 @@ export const useShowSaveCountBatch = (
     // `data?.[id]` would break that, which is why the two safe shapes are named.
     enabled:
       showIds.length > 0 &&
+      enabled &&
       authStatus !== 'pending' &&
       (!isAuthenticated || !!userId),
     staleTime: 2 * 60 * 1000,

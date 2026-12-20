@@ -474,7 +474,7 @@ func TestRateLimitPublicReadUserEndpoints_StandaloneFailsLoud(t *testing.T) {
 
 // SECURITY (PSY-1362 CRITICAL, preserved): a forged phk_ carries no session JWT
 // and fails ValidateToken, so it is routed as ANONYMOUS (per-IP) — it does NOT
-// get the higher per-user cap or the validated-token bypass (PSY-1814).
+// get the per-user bucket or the validated-token bypass (PSY-1814).
 func TestRateLimitPublicReadsByAuthState_ForgedAPITokenIsAnonymous(t *testing.T) {
 	handler := authStateMW(newTestJWTService())(okHandler())
 

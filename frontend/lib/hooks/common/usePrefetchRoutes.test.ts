@@ -6,7 +6,9 @@ import { usePrefetchRoutes } from './usePrefetchRoutes'
 // `/shows` reads rather than a sibling that merely hashes the same today.
 import {
   SHOW_CITIES_FIRST_SCREEN_KEY,
+  SHOW_CITIES_FIRST_SCREEN_URL,
   SHOWS_CALENDAR_FIRST_SCREEN_KEY,
+  SHOWS_CALENDAR_FIRST_SCREEN_URL,
 } from '@/features/shows/api'
 
 // Mock TanStack Query
@@ -18,21 +20,9 @@ vi.mock('@tanstack/react-query', () => ({
 }))
 
 // Mock API
+const mockApiRequest = vi.fn()
 vi.mock('../../api', () => ({
-  apiRequest: vi.fn(),
-  API_ENDPOINTS: {
-    SHOWS: { UPCOMING: '/api/shows/upcoming', CITIES: '/api/shows/cities' },
-    VENUES: { LIST: '/api/venues', CITIES: '/api/venues/cities' },
-  },
-}))
-
-vi.mock('../../queryClient', () => ({
-  queryKeys: {
-    venues: {
-      list: (params: unknown) => ['venues', 'list', params],
-      cities: ['venues', 'cities'],
-    },
-  },
+  apiRequest: (...args: unknown[]) => mockApiRequest(...args),
 }))
 
 describe('usePrefetchRoutes', () => {
@@ -98,11 +88,11 @@ describe('usePrefetchRoutes', () => {
     expect(cancelSpy).toHaveBeenCalledWith(99)
   })
 
-  // The point of the prefetch, and the thing PSY-1678 made possible: the two
-  // show entries must be warmed under the SAME keys `/shows` reads on arrival.
-  // Keying them on the viewer's timezone (what this hook did before) warmed
-  // entries that page never looked at, so the prefetch was a guaranteed miss.
-  it('warms the show entries under the first-screen keys, with no timezone', () => {
+  // The entries must be warmed under the SAME keys and URLs `/shows` reads on
+  // arrival (a viewer-specific key, such as one carrying the timezone, would
+  // warm an entry that page never reads). The set is pinned exactly because
+  // every home load pays for each read.
+  it('pre-loads only the /shows rows and city facet, under their first-screen keys', () => {
     window.requestIdleCallback = vi.fn((cb: IdleRequestCallback) => {
       cb({ didTimeout: false, timeRemaining: () => 50 })
       return 1
@@ -111,9 +101,16 @@ describe('usePrefetchRoutes', () => {
 
     const { unmount } = renderHook(() => usePrefetchRoutes())
 
-    const keys = mockPrefetchQuery.mock.calls.map(c => c[0].queryKey)
-    expect(keys).toContainEqual(SHOWS_CALENDAR_FIRST_SCREEN_KEY)
-    expect(keys).toContainEqual(SHOW_CITIES_FIRST_SCREEN_KEY)
+    const calls = mockPrefetchQuery.mock.calls.map(c => c[0])
+    expect(calls.map(c => c.queryKey)).toEqual([
+      SHOWS_CALENDAR_FIRST_SCREEN_KEY,
+      SHOW_CITIES_FIRST_SCREEN_KEY,
+    ])
+    for (const call of calls) call.queryFn()
+    expect(mockApiRequest.mock.calls.map(c => c[0])).toEqual([
+      SHOWS_CALENDAR_FIRST_SCREEN_URL,
+      SHOW_CITIES_FIRST_SCREEN_URL,
+    ])
 
     unmount()
   })
