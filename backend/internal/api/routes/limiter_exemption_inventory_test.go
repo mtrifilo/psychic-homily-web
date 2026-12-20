@@ -18,15 +18,33 @@ import (
 // built router. A renamed infra route otherwise leaves the exemption naming a
 // path nothing answers while the new path meters on the anonymous budget.
 func TestInfraExemptPathsAreServed(t *testing.T) {
-	routes := chiRoutes(t, newTestRouter(t))
+	assertExactPathsServedOnGET(t, "infraPathsExemptFromRateLimit", infraPathsExemptFromRateLimit)
+}
 
+// Every sign-in read must be served on GET by the built router. A renamed
+// sign-in route otherwise leaves the list naming a path nothing answers while
+// the new path meters on the anonymous browsing budget, where browsing can
+// refuse it.
+func TestSignInReadRoutesAreServed(t *testing.T) {
+	assertExactPathsServedOnGET(t, "signInReadRoutes", signInReadRoutes)
+}
+
+// assertExactPathsServedOnGET fails for each of paths the built router does not
+// serve on GET, and for each that is a route template: the lists it checks are
+// matched EXACTLY against the routing path, so a template would match only its
+// literal placeholder.
+func assertExactPathsServedOnGET(t *testing.T, list string, paths []string) {
+	t.Helper()
 	served := map[string]bool{}
-	for _, pattern := range routes[http.MethodGet] {
+	for _, pattern := range chiRoutes(t, newTestRouter(t))[http.MethodGet] {
 		served[pattern] = true
 	}
-	for _, path := range infraPathsExemptFromRateLimit {
+	for _, path := range paths {
 		if !served[path] {
-			t.Errorf("infraPathsExemptFromRateLimit exempts %q but the router serves no GET %q", path, path)
+			t.Errorf("%s names %q but the router serves no GET %q", list, path, path)
+		}
+		if strings.Contains(path, "{") {
+			t.Errorf("%s names %q, a template: matching is exact, so it would match only the literal placeholder", list, path)
 		}
 	}
 }

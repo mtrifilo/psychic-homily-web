@@ -121,7 +121,8 @@ async function SeededHomeShowList() {
  * `seedFirstScreen`, not `prefetchEntities`, although only an anonymous viewer
  * reaches this: the payloads come out of the Data Cache and can be older than
  * the latest show change, and the stale stamp is what makes the browser re-ask
- * on mount instead of trusting them for a full `staleTime`.
+ * (once the visitor's city has settled) instead of trusting them for a full
+ * `staleTime`.
  */
 async function seedAnonymousHomeShows() {
   // Request-time only: `withoutPassedShows` reads the clock, which a
