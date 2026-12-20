@@ -125,9 +125,9 @@ verify-artist-states
 # name contains `_dump_` or `-backup-`, and there is no source directory
 # called `backups`.
 #
-# No dump is tracked today. An ignore rule has no effect on a path already in
-# the index, so if one is ever committed it enters the build context until it
-# is removed with `git rm`.
+# No dump is tracked today. These patterns keep a matching file out of the
+# build context whether or not git tracks it; taking a committed one out of
+# the repo still needs `git rm` (see the root .gitignore).
 logs/
 **/*.log
 **/backups/
