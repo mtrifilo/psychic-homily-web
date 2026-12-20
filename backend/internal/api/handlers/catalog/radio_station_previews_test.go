@@ -1,9 +1,11 @@
 package catalog
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -11,6 +13,7 @@ import (
 
 	"psychic-homily-backend/internal/api/handlers/shared/testhelpers"
 	apperrors "psychic-homily-backend/internal/errors"
+	"psychic-homily-backend/internal/logger"
 	"psychic-homily-backend/internal/services/contracts"
 )
 
@@ -166,6 +169,9 @@ func TestStationPreviews_SlugListIsCappedAndChecked(t *testing.T) {
 		"repeated slug":     "kexp,wfmu,kexp",
 		"repeat after trim": "kexp, kexp",
 		"slug too long":     strings.Repeat("a", maxStationPreviewSlugLength+1),
+		"invalid utf-8":     "kexp,\xff",
+		"nul byte":          "ke\x00xp",
+		"control character": "kexp\nwfmu",
 	}
 	for name, slugs := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -252,12 +258,48 @@ func TestStationPreviews_OneSlowStationIsBounded(t *testing.T) {
 	}
 }
 
+// The half awaited second finished long before the first half used up the
+// budget; it must still answer ok, never lose a race against the deadline.
+func TestStationPreviews_FinishedHalfIsNotReportedAsTimedOut(t *testing.T) {
+	for i := 0; i < 20; i++ {
+		reader := &fakeStationPreviewReader{episodesBy: map[uint]readMisbehaviour{1: {block: blockUntilTestEnds(t)}}}
+		got := getPreviews(t, newPreviewsHandler(reader, 20*time.Millisecond), "kexp")
+		if got[0].LatestEpisodeStatus != stationPreviewStatusTimeout {
+			t.Fatalf("run %d: slow episode half = %q, want timeout", i, got[0].LatestEpisodeStatus)
+		}
+		assertHealthyHalves(t, got[0], false, true)
+	}
+}
+
 func TestStationPreviews_SlowStationLookupIsBounded(t *testing.T) {
 	reader := &fakeStationPreviewReader{resolveBy: map[string]readMisbehaviour{"nts-radio": {block: blockUntilTestEnds(t)}}}
 	got := getPreviews(t, newPreviewsHandler(reader, 50*time.Millisecond), "kexp,nts-radio")
 
 	assertHealthy(t, got[0], "kexp")
 	assertStationFailed(t, got[1], "nts-radio", stationPreviewStatusTimeout)
+}
+
+// Only a passed deadline logs a timeout warning; a client that left does not
+// read as a slow station.
+func TestStationPreviews_TimeoutLogOnlyForPassedDeadline(t *testing.T) {
+	logged := func(ctx context.Context) string {
+		var buf bytes.Buffer
+		ctx = logger.NewContext(ctx, slog.New(slog.NewTextHandler(&buf, nil)))
+		logStationPreviewFailure(ctx, "kexp", "now_playing", stationPreviewStatusTimeout, errStationPreviewWaitOver)
+		return buf.String()
+	}
+
+	expired, cancelExpired := context.WithTimeout(context.Background(), 0)
+	defer cancelExpired()
+	if out := logged(expired); !strings.Contains(out, "radio_station_preview_timeout") {
+		t.Errorf("passed deadline logged %q, want a radio_station_preview_timeout line", out)
+	}
+
+	gone, cancelGone := context.WithCancel(context.Background())
+	cancelGone()
+	if out := logged(gone); out != "" {
+		t.Errorf("a client that left logged %q, want nothing", out)
+	}
 }
 
 // A client that goes away releases the request at once rather than at the

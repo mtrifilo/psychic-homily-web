@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -21,7 +23,9 @@ import (
 
 const (
 	// maxStationPreviewSlugs is the number of stations the home's radio section
-	// shows. A longer list is refused rather than fanned out: every station
+	// shows (STATIONS in frontend/features/home/components/LatestRadioShows.tsx);
+	// a longer list from that page fails the whole request, so the two move
+	// together. A longer list is refused rather than fanned out: every station
 	// costs a slug lookup, an episode query and possibly provider calls, all on
 	// one request of the anonymous per-IP read budget.
 	maxStationPreviewSlugs = 3
@@ -35,9 +39,11 @@ const (
 	// (radioLiveFetchTimeout in the catalog service), but that does not cap a
 	// station: KEXP makes two calls in sequence, database reads surround them,
 	// and a request that arrives during another request's cache fill waits for
-	// that fill. 4s lets a single-call provider use its whole call budget. A
-	// station past the bound answers "timeout"; its read keeps running and, on
-	// success, fills the now-playing cache for the next request.
+	// that fill. 4s lets a single-call provider use its whole call budget; a
+	// cold KEXP fetch whose two calls together pass it answers "timeout" even
+	// though the service would still succeed. A station past the bound answers
+	// "timeout"; its read keeps running and, on success, fills the now-playing
+	// cache for the next request.
 	stationPreviewWaitBudget = 4 * time.Second
 )
 
@@ -89,7 +95,7 @@ type GetRadioStationPreviewsRequest struct {
 // reference nullable.
 type RadioStationPreview struct {
 	Slug                string                             `json:"slug" doc:"The requested slug"`
-	Status              string                             `json:"status" enum:"ok,not_found,error,timeout" doc:"Whether the station was found within the wait bound. When not ok, both halves carry this status and no data."`
+	Status              string                             `json:"status" enum:"ok,not_found,error,timeout" doc:"Outcome of the station lookup: ok, not_found, error, or timeout past the wait bound. When not ok, both halves carry this status and no data; when ok, each half has its own status."`
 	LatestEpisode       *contracts.RadioStationEpisodeRow  `json:"latest_episode" doc:"The station's newest aired episode. Null when latest_episode_status is not ok, or when it is ok and the station has none."`
 	LatestEpisodeStatus string                             `json:"latest_episode_status" enum:"ok,not_found,error,timeout" doc:"Outcome of the latest-episode read"`
 	NowPlaying          *contracts.RadioNowPlayingResponse `json:"now_playing" doc:"The same payload as GET /radio-stations/{slug}/now-playing. Null when now_playing_status is not ok."`
@@ -135,7 +141,10 @@ func (h *RadioStationPreviewsHandler) GetRadioStationPreviewsHandler(ctx context
 
 // parseStationPreviewSlugs splits and checks the slug list: 1 to
 // maxStationPreviewSlugs non-empty slugs, none longer than
-// maxStationPreviewSlugLength, no repeats. Surrounding spaces are trimmed.
+// maxStationPreviewSlugLength, no repeats, each valid UTF-8 with no control
+// characters. Surrounding spaces are trimmed. The byte checks keep garbage
+// out of the database, where an invalid encoding is a query error (logged as
+// a failure) rather than a miss.
 func parseStationPreviewSlugs(raw string) ([]string, error) {
 	parts := strings.Split(raw, ",")
 	if len(parts) > maxStationPreviewSlugs {
@@ -150,8 +159,10 @@ func parseStationPreviewSlugs(raw string) ([]string, error) {
 			return nil, errors.New("slugs contains an empty station slug")
 		case len(slug) > maxStationPreviewSlugLength:
 			return nil, fmt.Errorf("a station slug is longer than %d characters", maxStationPreviewSlugLength)
+		case !utf8.ValidString(slug) || strings.IndexFunc(slug, unicode.IsControl) >= 0:
+			return nil, errors.New("a station slug contains invalid characters")
 		case seen[slug]:
-			return nil, fmt.Errorf("station slug %q is repeated", slug)
+			return nil, errors.New("a station slug is repeated")
 		}
 		seen[slug] = true
 		slugs = append(slugs, slug)
@@ -161,11 +172,17 @@ func parseStationPreviewSlugs(raw string) ([]string, error) {
 
 // previewStation resolves one slug, then starts its two halves together so a
 // slow provider behind now-playing does not hold the episode back. Both waits
-// share ctx's deadline, so awaiting them one after the other costs nothing.
+// share ctx's deadline and awaitRead prefers a delivered result, so awaiting
+// them one after the other neither adds time nor misreports a finished half.
 func (h *RadioStationPreviewsHandler) previewStation(ctx context.Context, slug string) RadioStationPreview {
 	stationID, err := awaitRead(ctx, startRead(func() (uint, error) {
 		return h.reader.ResolveStationIDBySlug(slug)
 	}))
+	if err == nil && ctx.Err() != nil {
+		// The lookup finished just as the wait ended; starting reads nobody
+		// will wait for would only add load.
+		err = errStationPreviewWaitOver
+	}
 	if err != nil {
 		status := classifyStationPreviewError(err)
 		logStationPreviewFailure(ctx, slug, "resolve", status, err)
@@ -221,8 +238,15 @@ func startRead[T any](read func() (T, error)) <-chan stationPreviewRead[T] {
 }
 
 // awaitRead waits for a started read until ctx is done, then returns
-// errStationPreviewWaitOver.
+// errStationPreviewWaitOver. A result already delivered wins over a done ctx:
+// select picks at random among ready cases, and a half that finished early
+// must not be reported as timed out because the other half used the budget.
 func awaitRead[T any](ctx context.Context, read <-chan stationPreviewRead[T]) (T, error) {
+	select {
+	case out := <-read:
+		return out.value, out.err
+	default:
+	}
 	select {
 	case out := <-read:
 		return out.value, out.err
@@ -249,10 +273,16 @@ func classifyStationPreviewError(err error) string {
 
 // logStationPreviewFailure records a station-level failure. These never
 // surface as an HTTP error status, so this line is the only trace of them.
-// An unknown slug is expected input, not a failure, and is not logged.
+// An unknown slug is expected input, not a failure, and is not logged. A wait
+// ended by the client leaving is not a slow station either: only a passed
+// deadline logs as a timeout, so the warning keeps meaning provider or
+// database slowness.
 func logStationPreviewFailure(ctx context.Context, slug, read, status string, err error) {
 	switch status {
 	case stationPreviewStatusTimeout:
+		if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return
+		}
 		logger.FromContext(ctx).Warn("radio_station_preview_timeout",
 			"station_slug", slug, "read", read)
 	case stationPreviewStatusError:

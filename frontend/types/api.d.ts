@@ -14241,7 +14241,7 @@ export interface components {
             /** @description The requested slug */
             slug: string;
             /**
-             * @description Whether the station was found within the wait bound. When not ok, both halves carry this status and no data.
+             * @description Outcome of the station lookup: ok, not_found, error, or timeout past the wait bound. When not ok, both halves carry this status and no data; when ok, each half has its own status.
              * @enum {string}
              */
             status: "ok" | "not_found" | "error" | "timeout";
