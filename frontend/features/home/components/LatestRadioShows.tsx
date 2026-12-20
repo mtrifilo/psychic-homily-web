@@ -27,10 +27,8 @@ import { HOME_ACCENT_LINK_CLASS } from './HomeCityShowsLink'
  * station's own /radio tab.
  *
  * No station request is made until the section nears the viewport, so a visit
- * that never scrolls here makes no radio requests. The editorial shell renders
- * meanwhile, and both forms hold the same height with or without data, so
- * filling in after a scroll moves nothing (layout shift is counted after
- * scrolling too).
+ * that never scrolls here makes no radio requests; the editorial shell renders
+ * meanwhile.
  */
 
 interface StationEditorial {
@@ -84,8 +82,7 @@ export type LatestRadioShowsVariant = 'cards' | 'rows'
 
 /**
  * One station's preview, read once and shared by both forms so the card and
- * the row cannot disagree on what is live or what aired last. `enabled: false`
- * makes no request; data already in the query cache is still shown.
+ * the row cannot disagree on what is live or what aired last.
  */
 function useStationPreview(editorial: StationEditorial, enabled: boolean) {
   const { data: episodesData } = useStationEpisodes({
@@ -107,18 +104,8 @@ function useStationPreview(editorial: StationEditorial, enabled: boolean) {
 
 interface StationPreviewProps {
   editorial: StationEditorial
-  /** False until the section nears the viewport; no request is made before. */
   nearViewport: boolean
 }
-
-/**
- * The card's height must not depend on its data. Each data line is one
- * truncated line with a set line height, and the min-height fits all four
- * lines: 18px padding x2 + 1px border x2 + 20 (call sign row, text-sm) +
- * 22.5 (show, 15px x 1.5) + 16 (vibe, text-xs) + 19.5 (artists, 13px x 1.5) +
- * 7px gap x3 = 137px. Changing a line's size or leading means changing this.
- */
-const CARD_MIN_HEIGHT_CLASS = 'min-h-[137px]'
 
 function StationCard({ editorial, nearViewport }: StationPreviewProps) {
   const { latest, artists, live } = useStationPreview(editorial, nearViewport)
@@ -141,10 +128,7 @@ function StationCard({ editorial, nearViewport }: StationPreviewProps) {
     <Link
       href={`/radio/${editorial.slug}`}
       aria-label={ariaLabel}
-      className={cn(
-        'flex min-w-0 flex-1 flex-col gap-[7px] rounded-xl border border-border bg-card p-[18px] transition-colors hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
-        CARD_MIN_HEIGHT_CLASS
-      )}
+      className="flex min-w-0 flex-1 flex-col gap-[7px] rounded-xl border border-border bg-card p-[18px] transition-colors hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
     >
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-[7px]">
@@ -162,22 +146,23 @@ function StationCard({ editorial, nearViewport }: StationPreviewProps) {
           </span>
         )}
       </div>
-      {/* Always present, a non-breaking space until there is a show, so the
-          vibe line below never moves: not when the show arrives, and not when
-          the station turns out to have none. The card's aria-label carries
-          the show for assistive tech. */}
+      {/* The card's height must not depend on its data, so nothing moves when
+          the data fills in after a scroll. Both data lines are always present
+          (a non-breaking space until there is data) and truncate to one line.
+          The aria-label above carries the data for assistive tech. */}
       <p
-        className="truncate text-[15px] leading-normal font-semibold text-foreground"
-        data-placeholder={latest ? undefined : true}
+        className="truncate text-[15px] font-semibold text-foreground"
+        data-placeholder={!latest || undefined}
       >
         {latest ? latest.show_name : '\u00a0'}
       </p>
       <p className="text-xs text-muted-foreground">{editorial.vibe}</p>
-      {artists.length > 0 && (
-        <p className="truncate text-[13px] leading-normal font-medium text-foreground">
-          {artists.join(' · ')}
-        </p>
-      )}
+      <p
+        className="truncate text-[13px] font-medium text-foreground"
+        data-placeholder={artists.length === 0 || undefined}
+      >
+        {artists.length > 0 ? artists.join(' · ') : '\u00a0'}
+      </p>
     </Link>
   )
 }
@@ -186,9 +171,9 @@ function StationCard({ editorial, nearViewport }: StationPreviewProps) {
  * The signed-in home's station row (Figma `v2 / Radio row` 2167:79): an 8px
  * live-dot slot, "station · latest show" over "city · live now" or, off air,
  * "city · vibe", and a trailing chevron. The dot slot holds its width when the
- * station is off air so every row's text starts on the same edge. Its height
- * is the same with or without data: both lines truncate to one line with a
- * set line height, inside `min-h-12`.
+ * station is off air so every row's text starts on the same edge. Both lines
+ * truncate with a set line height, so the row's height does not depend on its
+ * data.
  */
 function StationRow({ editorial, nearViewport }: StationPreviewProps) {
   const { latest, artists, live } = useStationPreview(editorial, nearViewport)

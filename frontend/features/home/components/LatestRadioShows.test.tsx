@@ -99,55 +99,59 @@ describe('LatestRadioShows', () => {
     expect(screen.getByText('live').closest('a')).toHaveAttribute('href', '/radio/kexp')
   })
 
-  it('keeps every data line of a card to one truncated line inside the reserved height', () => {
-    // The card's min-height is sized for four single lines, so the data can
-    // fill in after a scroll without moving anything. A wrapping data line
-    // would make the height depend on the data again.
-    useStationEpisodes.mockReturnValue({
-      data: { episodes: [episodeRow()], total: 1 },
+  describe('card height does not depend on data', () => {
+    // The data can arrive after the visitor has scrolled here, so every card
+    // must lay out the same lines, with the same classes, in every state.
+    function cardLines() {
+      return ['KEXP', 'WFMU', 'NTS'].map(station => {
+        const card = screen.getByRole('link', { name: new RegExp(`^${station} · `) })
+        return Array.from(card.querySelectorAll(':scope > p'))
+      })
+    }
+    const NBSP = '\u00a0'
+
+    it('holds both data lines with a one-line placeholder before any data', () => {
+      render(<LatestRadioShows variant="cards" />)
+      for (const [show, , artists] of cardLines()) {
+        for (const line of [show, artists]) {
+          expect(line).toHaveClass('truncate')
+          expect(line).toHaveAttribute('data-placeholder')
+          expect(line.textContent).toBe(NBSP)
+        }
+      }
     })
-    useStationNowPlaying.mockReturnValue({ data: { on_air: true } })
-    render(<LatestRadioShows variant="cards" />)
 
-    const card = screen.getByRole('link', { name: /^WFMU · Jersey City/ })
-    expect(card).toHaveClass('min-h-[137px]', 'min-w-0')
-    for (const line of [
-      screen.getAllByText('Strength Through Failure')[0],
-      screen.getAllByText('Stereolab · Broadcast · Pram')[0],
-    ]) {
-      expect(line).toHaveClass('truncate', 'leading-normal')
-    }
-  })
+    it('fills the same lines in place, keeping placeholders where a station has no data', () => {
+      const { rerender } = render(<LatestRadioShows variant="cards" />)
+      const shellClasses = cardLines().map(lines => lines.map(line => line.className))
 
-  it('holds every card’s show line with a same-box placeholder until a show arrives, whatever the read settles to', () => {
-    const { container, rerender } = render(<LatestRadioShows variant="cards" />)
+      useStationEpisodes.mockImplementation(({ stationSlug }: { stationSlug: string }) =>
+        stationSlug === 'wfmu'
+          ? { data: { episodes: [episodeRow()], total: 1 } }
+          : { data: { episodes: [], total: 0 } }
+      )
+      useStationNowPlaying.mockReturnValue({ data: { on_air: true } })
+      rerender(<LatestRadioShows variant="cards" />)
 
-    const placeholders = container.querySelectorAll('[data-placeholder]')
-    expect(placeholders).toHaveLength(3)
-    for (const placeholder of placeholders) {
-      expect(placeholder).toHaveClass('truncate', 'text-[15px]', 'leading-normal')
-      expect(placeholder.textContent).toBe(' ')
-    }
+      const filled = cardLines()
+      expect(filled.map(lines => lines.map(line => line.className))).toEqual(shellClasses)
+      const [kexp, wfmu] = filled
+      expect(wfmu[0]).toHaveTextContent('Strength Through Failure')
+      expect(wfmu[2]).toHaveTextContent('Stereolab · Broadcast · Pram')
+      expect(wfmu[0]).not.toHaveAttribute('data-placeholder')
+      expect(wfmu[2]).not.toHaveAttribute('data-placeholder')
+      expect(kexp[0].textContent).toBe(NBSP)
+      expect(kexp[2].textContent).toBe(NBSP)
+    })
 
-    useStationEpisodes.mockImplementation(({ stationSlug }: { stationSlug: string }) =>
-      stationSlug === 'wfmu'
-        ? { data: { episodes: [episodeRow()], total: 1 } }
-        : { data: { episodes: [], total: 0 } }
-    )
-    rerender(<LatestRadioShows variant="cards" />)
-
-    // The show takes the placeholder's place in the same element; stations
-    // with no episode keep the placeholder, so their vibe line stays put too.
-    expect(container.querySelectorAll('[data-placeholder]')).toHaveLength(2)
-    const show = screen.getByText('Strength Through Failure')
-    expect(show).not.toHaveAttribute('data-placeholder')
-    expect(show).toHaveClass('truncate', 'text-[15px]', 'leading-normal')
-  })
-
-  it('keeps the show placeholders when the episode read fails', () => {
-    useStationEpisodes.mockReturnValue({ data: undefined, error: new Error('404') })
-    const { container } = render(<LatestRadioShows variant="cards" />)
-    expect(container.querySelectorAll('[data-placeholder]')).toHaveLength(3)
+    it('keeps the placeholders when the episode read fails', () => {
+      useStationEpisodes.mockReturnValue({ data: undefined, error: new Error('404') })
+      render(<LatestRadioShows variant="cards" />)
+      for (const [show, , artists] of cardLines()) {
+        expect(show).toHaveAttribute('data-placeholder')
+        expect(artists).toHaveAttribute('data-placeholder')
+      }
+    })
   })
 
   it('shows no live dot while now-playing data is absent', () => {

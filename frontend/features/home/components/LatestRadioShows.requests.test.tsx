@@ -41,31 +41,14 @@ let requests: string[] = []
 function recordRadioRequests() {
   server.use(
     http.get(`${TEST_API_BASE}/radio-stations/:slug/episodes`, ({ request, params }) => {
-      requests.push(new URL(request.url).pathname + new URL(request.url).search)
-      return HttpResponse.json({
-        episodes:
-          params.slug === 'wfmu'
-            ? [
-                {
-                  id: 1,
-                  title: null,
-                  air_date: '2026-07-03',
-                  starts_at: null,
-                  ends_at: null,
-                  play_count: 12,
-                  archive_url: null,
-                  show_id: 7,
-                  show_name: 'Strength Through Failure',
-                  show_slug: 'strength-through-failure',
-                  station_id: 3,
-                  station_name: 'WFMU',
-                  station_slug: 'wfmu',
-                  artist_preview: [],
-                },
-              ]
-            : [],
-        total: params.slug === 'wfmu' ? 1 : 0,
-      })
+      const url = new URL(request.url)
+      requests.push(url.pathname + url.search)
+      // Only the fields the section reads.
+      const episodes =
+        params.slug === 'wfmu'
+          ? [{ show_name: 'Strength Through Failure', artist_preview: [] }]
+          : []
+      return HttpResponse.json({ episodes, total: episodes.length })
     }),
     http.get(`${TEST_API_BASE}/radio-stations/:slug/now-playing`, ({ request, params }) => {
       requests.push(new URL(request.url).pathname)
@@ -114,23 +97,19 @@ describe.each<LatestRadioShowsVariant>(['cards', 'rows'])(
       expect(
         screen.getByRole('heading', { name: /latest radio shows/i })
       ).toBeInTheDocument()
-      expect(screen.getByRole('link', { name: /^KEXP/ })).toHaveAttribute(
-        'href',
-        '/radio/kexp'
-      )
-      expect(screen.getByRole('link', { name: /^WFMU/ })).toHaveAttribute(
-        'href',
-        '/radio/wfmu'
-      )
-      expect(screen.getByRole('link', { name: /^NTS/ })).toHaveAttribute(
-        'href',
-        '/radio/nts-radio'
-      )
+      for (const [station, slug] of [
+        ['KEXP', 'kexp'],
+        ['WFMU', 'wfmu'],
+        ['NTS', 'nts-radio'],
+      ]) {
+        expect(
+          screen.getByRole('link', { name: new RegExp(`^${station}`) })
+        ).toHaveAttribute('href', `/radio/${slug}`)
+      }
     })
 
     it('makes no station request for a non-intersecting observer entry', async () => {
       renderWithProviders(<LatestRadioShows variant={variant} />)
-      await settle()
       intersect(false)
       await settle()
 
@@ -138,15 +117,9 @@ describe.each<LatestRadioShowsVariant>(['cards', 'rows'])(
     })
 
     it('makes the six station requests once it nears the viewport and fills the shell in', async () => {
-      const { container } = renderWithProviders(
-        <LatestRadioShows variant={variant} />
-      )
+      renderWithProviders(<LatestRadioShows variant={variant} />)
       await settle()
       expect(requests).toEqual([])
-      // Cards hold each show line's place while the read is held back.
-      expect(container.querySelectorAll('[data-placeholder]')).toHaveLength(
-        variant === 'cards' ? 3 : 0
-      )
 
       intersect(true)
 
@@ -155,10 +128,6 @@ describe.each<LatestRadioShowsVariant>(['cards', 'rows'])(
       expect(
         await screen.findByRole('link', { name: /Strength Through Failure/ })
       ).toHaveAttribute('href', '/radio/wfmu')
-      // WFMU's show fills its line; the stations with no episode keep theirs.
-      expect(container.querySelectorAll('[data-placeholder]')).toHaveLength(
-        variant === 'cards' ? 2 : 0
-      )
 
       // Mounting is one-way: a later non-intersecting entry fetches nothing
       // more and keeps the data.
