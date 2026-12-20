@@ -615,13 +615,9 @@ export function ArtistGraphVisualization({
   // activeTypes) or a resize (containerWidth) reheats/reframes the layout and pans nodes under an
   // open tooltip, stranding it at a now-stale position. Dismiss the hover on those shifts (re-hover
   // re-anchors) via the SAME render-phase "adjust state during render" pattern as the re-center
-  // reset above. Why render-phase and not an effect like ForceGraphView's dismiss: the EFFECT form
-  // trips eslint's react-hooks/set-state-in-effect (a React-Compiler rule) in THIS component, while
-  // the identical effect is clean in ForceGraphView — verified by probe (an isolated mount
-  // setState-in-effect errors here, passes there). ForceGraphView's `eslint-disable
-  // react-hooks/immutability` span (for its in-place d3-force node mutation) opts that whole
-  // component out of the compiler-based effect rules; ArtistGraph has no such span, so don't
-  // "unify" the two to effects here. graphData is memoized (on data/activeTypes — a stable useState
+  // reset above. ForceGraphView dismisses its tooltip the same way, during render, on its own
+  // layout signal; the effect form trips eslint's react-hooks/set-state-in-effect on both surfaces,
+  // so keep the two render-phase. graphData is memoized (on data/activeTypes, a stable useState
   // Set in the parent), so a referentially-new value is a real layout change, not a per-render
   // thrash (the existing adjacency/degree memos already rely on that same stability). Re-center is
   // also covered here (data → graphData), harmlessly alongside the center.id reset above.

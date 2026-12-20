@@ -740,7 +740,10 @@ describe('AddItemsPicker', () => {
   it('Paste mode: a superseded paste’s late search answer never lands on the newer rows', async () => {
     // The first paste's search is held open until the second paste's rows
     // are stamped, then answered with a single match. Row 0 of the newer
-    // paste must stay on its own lookup rather than take that match.
+    // paste must stay on its own lookup rather than take that match. The
+    // superseded run's cancellation drops this answer before it reaches the
+    // rows; the stale-resolver test above covers the generation check behind
+    // it.
     let releaseOlder: (() => void) | undefined
     mockFetchEntitySearch = vi.fn(async (query: string) => {
       if (query === 'Older Band') {
@@ -782,6 +785,44 @@ describe('AddItemsPicker', () => {
     expect(within(row).getAllByText('Newer Band').length).toBeGreaterThan(0)
     expect(within(row).queryByText('Older Band')).not.toBeInTheDocument()
     expect(screen.queryByText('MATCH')).not.toBeInTheDocument()
+  })
+
+  it('Paste mode: a page hidden and shown mid-search files its review request once', async () => {
+    // A hidden page keeps its state but drops its effects, and showing it
+    // runs them again for the same paste. The first run's searches answer
+    // after the second run starts; only one run may file the batch.
+    const pending: Array<() => void> = []
+    mockFetchEntitySearch = vi.fn(
+      () =>
+        new Promise<{ results: SearchGroups; allFailed: boolean }>((resolve) => {
+          pending.push(() => resolve({ results: EMPTY_GROUPS, allFailed: false }))
+        })
+    )
+    const picker = (mode: 'visible' | 'hidden') => (
+      <React.Activity mode={mode}>
+        <AddItemsPicker stagedItems={[]} onStagedItemsChange={vi.fn()} />
+      </React.Activity>
+    )
+    const user = userEvent.setup()
+    const { rerender } = render(picker('visible'))
+    await user.click(screen.getByTestId('tab-paste'))
+    await pasteInto(user, 'Totally Unknown Artist')
+    await waitFor(() => expect(pending).toHaveLength(1))
+
+    rerender(picker('hidden'))
+    rerender(picker('visible'))
+    await waitFor(() => expect(pending).toHaveLength(2))
+    await act(async () => {
+      for (const release of pending) release()
+    })
+
+    expect(
+      await screen.findByTestId('add-items-picker-paste-row-queued')
+    ).toHaveTextContent('FOR REVIEW')
+    const batchPosts = mockApiRequest.mock.calls.filter(
+      ([url]) => url === 'http://test/entity-requests/batch'
+    )
+    expect(batchPosts).toHaveLength(1)
   })
 
   it('Paste mode: a search that answers at once still settles its stamped row', async () => {

@@ -654,9 +654,10 @@ async function runWithConcurrency<T>(
  * without their generation. Every async continuation (URL resolve onSuccess,
  * per-line search, queue POST) commits through an updater that compares its
  * captured generation with the one in state, so an older paste's in-flight
- * responses can never overwrite a newer paste's preview. `generationRef`
- * mirrors the committed generation for async early-outs only; the state
- * comparison is the guard.
+ * responses can never overwrite a newer paste's preview. Separately, each run
+ * of the resolve effect cancels the run before it on cleanup, so a re-run
+ * under the same generation (a page shown again after being hidden) never
+ * leaves two passes searching and filing at once.
  */
 function usePastePreview(pasteText: string): {
   previewRows: PreviewRow[]
@@ -673,7 +674,6 @@ function usePastePreview(pasteText: string): {
     rows: startingPreviewRows(parsePasteLines(debouncedPaste)),
   }))
   const previewRows = preview.rows
-  const generationRef = useRef(preview.generation)
 
   const [stampedPaste, setStampedPaste] = useState(debouncedPaste)
   if (debouncedPaste !== stampedPaste) {
@@ -838,15 +838,17 @@ function usePastePreview(pasteText: string): {
     [updateRows]
   )
 
-  // Resolve the paste the render above stamped. `preview.generation` is read
-  // from the same render that holds the stamped rows, so every continuation
-  // below carries the generation its rows were stamped with.
+  // Resolve the paste the render above stamped. Keyed on the generation, which
+  // only the render-phase stamp moves, always together with the paste text, so
+  // every continuation below carries the generation its rows were stamped with.
+  // The cleanup marks this run cancelled before the next run starts, whether
+  // the next run is a newer paste or the same one re-run.
   useEffect(() => {
     const generation = preview.generation
-    generationRef.current = generation
-
     const parsed = parsePasteLines(debouncedPaste)
     if (parsed.length === 0) return
+
+    let cancelled = false
 
     // ── URL lines: one batch round-trip (PSY-823 path, unchanged semantics) ──
     const urlEntries = parsed
@@ -908,13 +910,14 @@ function usePastePreview(pasteText: string): {
         plaintextEntries,
         PLAINTEXT_SEARCH_CONCURRENCY,
         async (entry) => {
-          // Bail early if a newer paste superseded this one.
-          if (generationRef.current !== generation) return
+          // Bail early if a later run superseded this one.
+          if (cancelled) return
           let candidates: EntitySearchResult[]
           try {
             const { results } = await fetchEntitySearch(entry.raw)
             candidates = flattenEntitySearchResults(results)
           } catch {
+            if (cancelled) return
             // Search outage for this line — mark unresolved (retryable by
             // editing the paste). Don't queue: a transient failure isn't a
             // confirmed zero-result.
@@ -924,7 +927,7 @@ function usePastePreview(pasteText: string): {
             })
             return
           }
-          if (generationRef.current !== generation) return
+          if (cancelled) return
 
           if (candidates.length === 1) {
             updateRow(generation, entry.index, {
@@ -949,15 +952,18 @@ function usePastePreview(pasteText: string): {
           }
         }
       ).then(() => {
-        if (generationRef.current !== generation) return
+        if (cancelled) return
         void fileQueueBatch(generation, toQueue)
       })
     }
-    // Only re-resolve when the debounced paste text changes. alreadyStaged is
-    // computed at render time off the current stagedItems prop (PastePreviewRow),
-    // so staged/existing changes don't need to re-fire resolution.
+    return () => {
+      cancelled = true
+    }
+    // Only re-resolve when a new paste is stamped. alreadyStaged is computed at
+    // render time off the current stagedItems prop (PastePreviewRow), so
+    // staged/existing changes don't need to re-fire resolution.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debouncedPaste])
+  }, [preview.generation])
 
   // Promote an AMBIGUOUS row to MATCH with the user's chosen candidate.
   const pickCandidate = useCallback(
