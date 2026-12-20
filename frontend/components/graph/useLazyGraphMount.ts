@@ -22,8 +22,8 @@ import { useEffect, useRef, useState } from 'react'
  *
  * `rootMargin` is an effect dependency, so pass a stable value (a literal or a
  * memoized string) — an inline-computed string that changes every render would
- * tear down and recreate the observer each render. Both current callers use the
- * '200px' default.
+ * tear down and recreate the observer each render. Every current caller uses
+ * the '200px' default.
  */
 export function useLazyGraphMount(rootMargin = '200px'): {
   containerRef: React.RefObject<HTMLDivElement | null>

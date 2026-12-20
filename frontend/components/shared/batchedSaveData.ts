@@ -37,7 +37,10 @@ export type BatchedSaveData = SaveCounts | 'pending'
  * reports a disabled query as pending), so both windows correctly suppress
  * self-fetching. A disabled batch means its own gate isn't satisfied yet —
  * typically the viewer's id is still resolving — and the per-item queries are
- * gated on exactly the same thing, so nothing is lost by waiting.
+ * gated on exactly the same thing, so nothing is lost by waiting. A caller may
+ * also hold its batch while the rows it would key on are about to be replaced
+ * (the home list does, while its city settles); the hearts stay empty for that
+ * window rather than each fetching its own count.
  *
  * If the batch HAS resolved and simply has no entry for this id, the result is
  * `undefined` and the button self-fetches. That is a genuine fallback rather
