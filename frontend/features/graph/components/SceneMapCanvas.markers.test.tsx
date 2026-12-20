@@ -42,7 +42,7 @@ vi.mock('@/components/graph/graphLabels', async importOriginal => {
   return { ...actual, renderGraphLabels }
 })
 
-import { HIT_AREA_PAD_PX, SceneMapCanvas, type SceneMapReplay } from './SceneMapCanvas'
+import { ARTIST_HIT_RADIUS_RATIO, SceneMapCanvas, type SceneMapReplay } from './SceneMapCanvas'
 
 const LABEL = 900001
 
@@ -230,18 +230,22 @@ describe('SceneMapCanvas: markers sized from the opening view', () => {
     }
   })
 
-  it('makes the hit area the drawn marker plus one screen px, at both zooms', () => {
+  it('makes an artist hit circle twice the dot and a label hit square the square plus one screen px, at both zooms', () => {
     renderCanvas()
-    for (const zoom of [OPENING_ZOOM, 3 * OPENING_ZOOM]) {
+    for (const [zoom, artistHitDiameterPx] of [
+      [OPENING_ZOOM, 12],
+      [3 * OPENING_ZOOM, 18],
+    ]) {
       const { ctx, recorded: drawn } = recordingCtx()
       forceGraphProps.nodeCanvasObject(mapNode(1), ctx, zoom)
       const [hitRadius] = hitArea(1, zoom).arcs
-      expect((hitRadius - drawn.arcs[0]) * zoom, `artist at ${zoom}`).toBeCloseTo(HIT_AREA_PAD_PX, 9)
+      expect(hitRadius / drawn.arcs[0], `artist ratio at ${zoom}`).toBeCloseTo(ARTIST_HIT_RADIUS_RATIO, 9)
+      expect(2 * hitRadius * zoom, `artist diameter at ${zoom}`).toBeCloseTo(artistHitDiameterPx, 9)
 
       const [hit] = hitArea(LABEL, zoom).rects
       const fill = drawnSquareFill(zoom)
-      expect((fill[0] - hit[0]) * zoom, `label left at ${zoom}`).toBeCloseTo(HIT_AREA_PAD_PX, 9)
-      expect((hit[2] - fill[2]) * zoom, `label width at ${zoom}`).toBeCloseTo(2 * HIT_AREA_PAD_PX, 9)
+      expect((fill[0] - hit[0]) * zoom, `label left at ${zoom}`).toBeCloseTo(1, 9)
+      expect((hit[2] - fill[2]) * zoom, `label width at ${zoom}`).toBeCloseTo(2, 9)
     }
   })
 

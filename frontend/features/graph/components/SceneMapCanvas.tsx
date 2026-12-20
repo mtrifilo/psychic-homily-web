@@ -129,8 +129,11 @@ const noLinkTip = () => ''
  */
 const UPCOMING_SHOW_REFERENCE_RADIUS = 7
 
-/** Screen px a hit area extends past its drawn marker; see `nodePointerAreaPaint`. */
-export const HIT_AREA_PAD_PX = 1
+/** An artist's hit circle radius as a multiple of its drawn dot's radius. */
+export const ARTIST_HIT_RADIUS_RATIO = 2
+
+/** Screen px a label's hit square extends past its drawn square. */
+const LABEL_HIT_AREA_PAD_PX = 1
 
 /**
  * A label square's halo width and corner radius, as fractions of its visible
@@ -553,22 +556,23 @@ export function SceneMapCanvas({
     ],
   )
 
-  // The hit area is the marker at rest plus one screen px, at the zoom the
-  // shadow canvas is painted at. A bigger invisible target would overlap the
-  // neighbours of a dot at the opening view, and the tip would name the wrong
-  // one. The pixel is the pad the library gives its own nodes: the shadow
-  // canvas's anti-aliased rim pixels carry blended colours that match no node,
-  // so without it the visible edge of a marker could not be pointed at.
+  // Hit areas follow the marker at rest, at the zoom the shadow canvas is
+  // painted at. An artist's circle is twice its dot's radius, so a small dot is
+  // still easy to point at; where circles overlap, the node painted later wins.
+  // The snapshot lists every label after every artist, so a label's square is
+  // never covered by an artist's circle. A label's square is its drawn square plus one screen px, the pad the
+  // library gives its own nodes: the shadow canvas's anti-aliased rim pixels
+  // carry blended colours that match no node, so without it the visible edge
+  // of a square could not be pointed at.
   const nodePointerAreaPaint = useCallback(
     (node: MapNode, color: string, ctx: CanvasRenderingContext2D, globalScale: number) => {
       const markerRadii = mapRadiiAt(globalScale, openingZoomRef.current)
-      const pad = HIT_AREA_PAD_PX / globalScale
       ctx.beginPath()
       if (node.kind === 'label') {
-        const half = markerRadii.label + pad
+        const half = markerRadii.label + LABEL_HIT_AREA_PAD_PX / globalScale
         ctx.rect(node.x - half, node.y - half, half * 2, half * 2)
       } else {
-        ctx.arc(node.x, node.y, markerRadii.artist + pad, 0, Math.PI * 2)
+        ctx.arc(node.x, node.y, markerRadii.artist * ARTIST_HIT_RADIUS_RATIO, 0, Math.PI * 2)
       }
       ctx.fillStyle = color
       ctx.fill()
