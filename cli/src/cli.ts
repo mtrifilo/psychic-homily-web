@@ -17,7 +17,16 @@ import { SHOW_EVENT_DATE_BOUND_MONTHS } from "./lib/dateBound";
 import { runStatus } from "./commands/status";
 import { runFestivalLinkArtists, runFestivalUnlinkArtist } from "./commands/festival";
 import { runShowAddArtist, runShowRemoveArtist } from "./commands/show";
-import { runSourcesStale, runSourcesRegister, runSourcesRefresh } from "./commands/sources";
+import {
+  runSourcesStale,
+  runSourcesRegister,
+  runSourcesRefresh,
+  runSourcesShow,
+  runSourcesRecipe,
+  runSourcesFail,
+  MAX_FAILURE_REASON_LENGTH,
+  MAX_FETCH_CONFIG_BYTES,
+} from "./commands/sources";
 import {
   runRadioArtistCandidates,
   runRadioLabelCandidates,
@@ -173,6 +182,41 @@ sourcesCmd
   .action(async (entityType: string, entityId: string, opts: { contentHash?: string }) => {
     const env = await resolveEnvOrExit(program.opts().env);
     await runSourcesRefresh(entityType, entityId, env, { contentHash: opts.contentHash });
+  });
+
+sourcesCmd
+  .command("show <entity-type> <entity-id>")
+  .description("Show one source with its fetch recipe and failure state")
+  .option("--json", "Print the raw row as JSON")
+  .action(async (entityType: string, entityId: string, opts: { json?: boolean }) => {
+    const env = await resolveEnvOrExit(program.opts().env);
+    await runSourcesShow(entityType, entityId, env, { json: !!opts.json });
+  });
+
+sourcesCmd
+  .command("recipe <entity-type> <entity-id>")
+  .description("Set how a source is really fetched (replaces its whole recipe and stamps it as checked)")
+  .requiredOption("--kind <kind>", "Fetch kind: lower case, using a-z, 0-9, _ and -")
+  .requiredOption(
+    "--config-file <path>",
+    `JSON file with one object of settings for the kind, at most ${MAX_FETCH_CONFIG_BYTES / 1024} KiB ({} for none). ` +
+      "It may hold a key the venue's public page hands to every browser; it must never hold a private credential",
+  )
+  .action(async (entityType: string, entityId: string, opts: { kind: string; configFile: string }) => {
+    const env = await resolveEnvOrExit(program.opts().env);
+    await runSourcesRecipe(entityType, entityId, env, { kind: opts.kind, configFile: opts.configFile });
+  });
+
+sourcesCmd
+  .command("fail <entity-type> <entity-id>")
+  .description("Record a failed refresh (raises the failure count, stores the reason)")
+  .option(
+    "--reason <text>",
+    `Why the refresh failed, at most ${MAX_FAILURE_REASON_LENGTH} characters; without one, an older reason is cleared`,
+  )
+  .action(async (entityType: string, entityId: string, opts: { reason?: string }) => {
+    const env = await resolveEnvOrExit(program.opts().env);
+    await runSourcesFail(entityType, entityId, env, { reason: opts.reason });
   });
 
 // ─── ph festival ─────────────────────────────────────────────────────────────

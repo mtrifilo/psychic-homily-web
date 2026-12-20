@@ -13,7 +13,9 @@ func setupSourceRoutes(rc RouteContext) {
 	h := sourcesh.NewSourceHandler(rc.SC.SourceConfig)
 
 	huma.Get(rc.Admin, "/admin/sources", h.ListStaleHandler)
+	huma.Get(rc.Admin, "/admin/sources/{entity_type}/{entity_id}", h.GetHandler)
 	huma.Put(rc.Admin, "/admin/sources", h.RegisterHandler)
+	huma.Put(rc.Admin, "/admin/sources/recipe", h.SetRecipeHandler)
 	huma.Post(rc.Admin, "/admin/sources/refresh", h.RefreshHandler)
 	huma.Post(rc.Admin, "/admin/sources/failure", h.FailHandler)
 }
