@@ -23,6 +23,14 @@ func CtxWithSession(user *authm.User, authAt time.Time) context.Context {
 	return context.WithValue(CtxWithSessionAuthTime(user, authAt), middleware.SessionCredentialContextKey, true)
 }
 
+// CtxWithAPIToken is CtxWithSessionAuthTime for a principal the JWT
+// middlewares established from an API token (phk_): the session flag is
+// planted false and the authentication time is zero, as the middleware plants
+// them.
+func CtxWithAPIToken(user *authm.User) context.Context {
+	return context.WithValue(CtxWithSessionAuthTime(user, time.Time{}), middleware.SessionCredentialContextKey, false)
+}
+
 // CtxWithSessionIssuedAt is CtxWithSession for a session token minted at
 // issuedAt (middleware.SessionIssuedAtContextKey), which is how old the
 // session is for renewal.
