@@ -39,7 +39,8 @@ const connectTimeout = bootSchemaReadTimeout
 // address tried, by connect_timeout on the DSN, which is connectTimeout unless
 // the DSN or PGCONNECT_TIMEOUT sets its own. A server that accepts TCP and
 // never answers therefore refuses boot instead of stalling it. Every pool
-// connection's session runs with jit off unless the DSN sets jit (withJITOff).
+// connection's session runs with jit off unless the DSN has a jit key
+// (withJITOff).
 func Connect(cfg *config.Config) error {
 	return connectWithin(cfg, connectTimeout)
 }
@@ -107,11 +108,15 @@ func withDefaultConnectTimeout(dsn string, bound time.Duration) string {
 	return withDefaultSetting(dsn, "connect_timeout", strconv.Itoa(seconds))
 }
 
-// withJITOff returns dsn with jit=off, unless dsn sets jit itself, which is
-// kept. pgx sends a DSN key it does not consume as a startup parameter, so
-// every connection of the pool begins its session with JIT off, at no extra
-// round trip, and the setting holds on any database the backend reaches,
-// whatever that database's own setting.
+// withJITOff returns dsn with jit=off, unless dsn has a jit key of its own,
+// which is kept. Only that exact, lower-case key counts: jit set through
+// options (-c jit=...), a service file, or a key in another case still gets
+// jit=off added, and Postgres applies the added parameter over options.
+//
+// pgx sends a DSN key it does not consume as a startup parameter, so every
+// connection of the pool begins its session with JIT off, at no extra round
+// trip, and the setting holds on any database the backend reaches, whatever
+// that database's own setting.
 //
 // JIT is off because the catalog listing queries plan far above
 // jit_above_cost, and on production LLVM compilation was most of their run
