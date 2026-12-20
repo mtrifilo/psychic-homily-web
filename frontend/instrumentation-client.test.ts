@@ -45,6 +45,7 @@ describe('instrumentation-client.ts', () => {
       environment: 'production',
       debug: false,
     })
+    await vi.waitFor(() => expect(attachReplay).toHaveBeenCalled())
   })
 
   // NODE_ENV is production in every Vercel build, so the label must come
@@ -84,6 +85,7 @@ describe('instrumentation-client.ts', () => {
 
   it('lazily attaches session replay in production after idle', async () => {
     vi.stubEnv('NODE_ENV', 'production')
+    vi.stubEnv('NEXT_PUBLIC_VERCEL_ENV', 'production')
 
     await loadInstrumentationClient()
     await vi.waitFor(() => expect(attachReplay).toHaveBeenCalled())
@@ -113,16 +115,45 @@ describe('instrumentation-client.ts', () => {
 
   it('uses production sample rates in production', async () => {
     vi.stubEnv('NODE_ENV', 'production')
+    vi.stubEnv('NEXT_PUBLIC_VERCEL_ENV', 'production')
 
     await loadInstrumentationClient()
 
     const config = vi.mocked(Sentry.init).mock.calls[0][0]
     expect(config).toMatchObject({
       tracesSampleRate: 0.1,
-      replaysSessionSampleRate: 0.1,
+      replaysSessionSampleRate: 0.02,
       replaysOnErrorSampleRate: 1.0,
     })
+    // Let the lazy attach settle inside this test, so a late call cannot be
+    // counted by a later test's not-called assertion.
+    await vi.waitFor(() => expect(attachReplay).toHaveBeenCalled())
   })
+
+  // Stage and pull request previews are production builds; they must not
+  // record replays or load the replay chunk.
+  it.each([
+    ['preview', 'main'],
+    ['preview', 'some-feature-branch'],
+  ] as const)(
+    'records no replays on NEXT_PUBLIC_VERCEL_ENV=%s branch %s',
+    async (vercelEnv, gitBranch) => {
+      vi.stubEnv('NODE_ENV', 'production')
+      vi.stubEnv('NEXT_PUBLIC_VERCEL_ENV', vercelEnv)
+      vi.stubEnv('NEXT_PUBLIC_VERCEL_GIT_COMMIT_REF', gitBranch)
+
+      await loadInstrumentationClient()
+      await Promise.resolve()
+
+      const config = vi.mocked(Sentry.init).mock.calls[0][0]
+      expect(config).toMatchObject({
+        tracesSampleRate: 0.1,
+        replaysSessionSampleRate: 0,
+        replaysOnErrorSampleRate: 0,
+      })
+      expect(attachReplay).not.toHaveBeenCalled()
+    }
+  )
 
   it('exports onRouterTransitionStart bound to Sentry.captureRouterTransitionStart', async () => {
     const mod = await loadInstrumentationClient()
