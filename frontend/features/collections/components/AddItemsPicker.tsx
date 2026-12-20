@@ -783,24 +783,41 @@ function usePastePreview(pasteText: string): {
     [updateRows]
   )
 
+  // Stamps a paste's starting rows from a microtask rather than the effect body,
+  // so the effect never sets state synchronously. Every continuation of this
+  // generation starts after it (a network round trip at least) and microtasks
+  // run in order, so no row update can land before the rows it patches. The
+  // generation check drops the stamp if a newer paste superseded it first, and
+  // an empty stamp over an empty list keeps the same array, so mounting with
+  // no paste schedules no render.
+  const stampRows = useCallback((generation: number, rows: PreviewRow[]) => {
+    void Promise.resolve().then(() => {
+      if (generationRef.current !== generation) return
+      setPreviewRows((current) =>
+        rows.length === 0 && current.length === 0 ? current : rows
+      )
+    })
+  }, [])
+
   useEffect(() => {
     const lines = debouncedPaste
       .split('\n')
       .map((l) => l.trim())
       .filter((l) => l.length > 0)
+
+    generationRef.current += 1 // invalidate any in-flight continuations
+    const generation = generationRef.current
+
     if (lines.length === 0) {
-      generationRef.current += 1 // invalidate any in-flight continuations
-      setPreviewRows([])
+      stampRows(generation, [])
       return
     }
-
-    generationRef.current += 1
-    const generation = generationRef.current
 
     const parsed = lines.map((l) => parsePasteLine(l))
 
     // Initial states: URL lines → loading (batch resolve); plain-text → searching.
-    setPreviewRows(
+    stampRows(
+      generation,
       parsed.map((p) => ({
         raw: p.raw,
         status: p.url ? 'loading' : 'searching',

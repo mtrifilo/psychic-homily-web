@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Loader2, Star } from 'lucide-react'
 import { Textarea } from '@/components/ui/textarea'
 import { Input } from '@/components/ui/input'
@@ -130,35 +130,28 @@ export function FieldNoteForm({
     initialValues?.song_position != null ? String(initialValues.song_position) : ''
   )
 
-  // PSY-608: parent bumps resetSignal from mutation onSuccess. Mirrors the
-  // CommentForm pattern so a 4xx response keeps the user's draft intact.
-  // PSY-567: in edit mode, reset returns to initialValues (not blank) so
-  // a save-then-reopen cycle shows the freshly-saved state.
-  useEffect(() => {
-    if (resetSignal === undefined) return
-    if (initialValues) {
-      setBody(initialValues.body)
-      setSoundQuality(initialValues.sound_quality ?? 0)
-      setCrowdEnergy(initialValues.crowd_energy ?? 0)
-      setNotableMoments(initialValues.notable_moments ?? '')
-      setSetlistSpoiler(initialValues.setlist_spoiler ?? false)
-      setShowArtistId(initialValues.show_artist_id ?? undefined)
+  // The parent bumps resetSignal after a successful submit, so a 4xx
+  // response keeps the user's draft intact (same contract as CommentForm).
+  // In edit mode, reset returns to initialValues (not blank) so a
+  // save-then-reopen cycle shows the freshly-saved state. Only a change of
+  // resetSignal resets; initialValues is read at that moment.
+  const [prevResetSignal, setPrevResetSignal] = useState(resetSignal)
+  if (resetSignal !== prevResetSignal) {
+    setPrevResetSignal(resetSignal)
+    if (resetSignal !== undefined) {
+      setBody(initialValues?.body ?? '')
+      setSoundQuality(initialValues?.sound_quality ?? 0)
+      setCrowdEnergy(initialValues?.crowd_energy ?? 0)
+      setNotableMoments(initialValues?.notable_moments ?? '')
+      setSetlistSpoiler(initialValues?.setlist_spoiler ?? false)
+      setShowArtistId(initialValues?.show_artist_id ?? undefined)
       setSongPosition(
-        initialValues.song_position != null
+        initialValues?.song_position != null
           ? String(initialValues.song_position)
           : ''
       )
-      return
     }
-    setBody('')
-    setSoundQuality(0)
-    setCrowdEnergy(0)
-    setNotableMoments('')
-    setSetlistSpoiler(false)
-    setShowArtistId(undefined)
-    setSongPosition('')
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resetSignal])
+  }
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()

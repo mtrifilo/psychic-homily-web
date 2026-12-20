@@ -483,6 +483,44 @@ describe('ReleaseList', () => {
       vi.useRealTimers()
     }
   })
+
+  // Back/Forward, a link, or a cleared filter moves `?search=` without the
+  // box being typed in; the box must follow the URL each time.
+  it('keeps the search box in step with the search URL param', () => {
+    const { rerender } = renderWithProviders(<ReleaseList />)
+    const searchBox = screen.getByPlaceholderText(
+      'Search by title or artist...'
+    ) as HTMLInputElement
+    expect(searchBox.value).toBe('')
+
+    mockGet.mockImplementation((key: string) =>
+      key === 'search' ? 'rainbows' : null
+    )
+    rerender(<ReleaseList />)
+    expect(searchBox.value).toBe('rainbows')
+
+    mockGet.mockImplementation(() => null)
+    rerender(<ReleaseList />)
+    expect(searchBox.value).toBe('')
+  })
+
+  it('keeps a typed draft while the search URL param is unchanged', () => {
+    // Fake timers so the typed draft's search debounce never outlives the test.
+    vi.useFakeTimers()
+    try {
+      const { rerender, unmount } = renderWithProviders(<ReleaseList />)
+      const searchBox = screen.getByPlaceholderText(
+        'Search by title or artist...'
+      ) as HTMLInputElement
+      fireEvent.change(searchBox, { target: { value: 'rain' } })
+
+      rerender(<ReleaseList />)
+      expect(searchBox.value).toBe('rain')
+      unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 /**

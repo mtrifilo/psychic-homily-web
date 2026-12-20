@@ -561,11 +561,15 @@ export function ForceGraphView({
   >([])
   const nodeOverlaySyncNeededRef = useRef(true)
 
-  useEffect(() => {
+  // Dropping every overlay drops their measured positions with them, so a
+  // later overlay set never paints at a stale point before its first sync.
+  const [prevNodeOverlays, setPrevNodeOverlays] = useState(nodeOverlays)
+  if (nodeOverlays !== prevNodeOverlays) {
+    setPrevNodeOverlays(nodeOverlays)
     if (nodeOverlays.size === 0) {
       setNodeOverlayPositions(current => (current.length === 0 ? current : []))
     }
-  }, [nodeOverlays])
+  }
 
   const graphHeight = height ?? graphCanvasHeight(containerWidth)
 
@@ -692,9 +696,21 @@ export function ForceGraphView({
   // signal (ForceGraphView's in-canvas EdgeLegend + viewport here; ArtistGraph's
   // click-to-recenter there), so the triggers are deliberately NOT identical. Surfaced
   // by the PSY-1217 code-review.
-  useEffect(() => {
+  const [prevLayoutKey, setPrevLayoutKey] = useState({
+    renderData,
+    centroids,
+    containerWidth,
+    graphHeight,
+  })
+  if (
+    prevLayoutKey.renderData !== renderData ||
+    prevLayoutKey.centroids !== centroids ||
+    prevLayoutKey.containerWidth !== containerWidth ||
+    prevLayoutKey.graphHeight !== graphHeight
+  ) {
+    setPrevLayoutKey({ renderData, centroids, containerWidth, graphHeight })
     setHoveredNode(null)
-  }, [renderData, centroids, containerWidth, graphHeight])
+  }
 
   // PSY-1442/PSY-1447: the pre-settle needs the forces below configured
   // BEFORE the library runs its synchronous warmupTicks, and warmup runs in
@@ -713,6 +729,13 @@ export function ForceGraphView({
   // Configure cluster-aware d3 forces. Re-runs whenever the graph data, the
   // viewport, or the visible cluster set changes — d3-force-3d's API allows
   // swapping individual forces in place via `d3Force(name, force)`.
+  //
+  // This effect syncs React's node list into the d3 simulation, an external
+  // system that mutates the datums in place (the pin span below explains the
+  // contract). Besides flagging the writes, the immutability rule reports the
+  // effect itself as a function that mutates `renderData` after render; that
+  // report is the same d3 contract, so it is suppressed on this one line.
+  // eslint-disable-next-line react-hooks/immutability
   useLayoutEffect(() => {
     const fg = graphRef.current
     if (!fg) return
@@ -1628,11 +1651,12 @@ export function ForceGraphView({
   // last edges leave the displayable set (e.g. its carrying cluster gets
   // hidden), its legend row disappears — and with it the only control that
   // clears the solo. Drop the solo so the filter can't outlive its row.
-  useEffect(() => {
-    if (soloEdgeType && !renderData.edgeTypeCounts.has(soloEdgeType)) {
-      setSoloEdgeType(null)
-    }
-  }, [soloEdgeType, renderData.edgeTypeCounts])
+  // Adjusted during render, so the engine never receives the stranded solo's
+  // empty link set; the condition is false once the solo is cleared, so this
+  // settles in one extra render pass.
+  if (soloEdgeType && !renderData.edgeTypeCounts.has(soloEdgeType)) {
+    setSoloEdgeType(null)
+  }
 
   // PSY-1442/PSY-1447: what the ENGINE sees. The payload is held back until
   // the dynamic chunk has mounted so the first real-data warmup digest is

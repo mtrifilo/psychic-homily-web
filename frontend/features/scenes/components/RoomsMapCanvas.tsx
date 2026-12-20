@@ -171,10 +171,17 @@ export function RoomsMapCanvas({
 
   // The handlers the map binds are bound ONCE, with the map. Reading them
   // through refs keeps a new callback identity from tearing the map down.
+  // The refs are written after commit, never during render (same as
+  // GlobeCanvas); the map's handlers read them at event time, so they always
+  // call the last committed callbacks.
   const onHoverRef = useRef(onHover)
-  onHoverRef.current = onHover
+  useEffect(() => {
+    onHoverRef.current = onHover
+  }, [onHover])
   const onSelectRef = useRef(onSelect)
-  onSelectRef.current = onSelect
+  useEffect(() => {
+    onSelectRef.current = onSelect
+  }, [onSelect])
 
   // While the device's primary pointer is coarse (`pointer: coarse`), a room
   // reports no hover and leaves the cursor alone, whatever input sends the

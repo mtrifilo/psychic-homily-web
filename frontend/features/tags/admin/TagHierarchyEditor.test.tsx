@@ -165,6 +165,38 @@ describe('TagHierarchyEditor', () => {
     expect(tree).toBeInTheDocument()
   })
 
+  it('expands the roots once the tree loads, and does not re-expand after the admin collapses them', () => {
+    mockGenreHierarchy.mockReturnValue({
+      data: undefined,
+      isLoading: true,
+      error: null,
+    })
+    const { rerender } = renderWithProviders(<TagHierarchyEditor />)
+    expect(screen.queryAllByTestId('hierarchy-row')).toHaveLength(0)
+
+    mockGenreHierarchy.mockReturnValue({
+      data: {
+        tags: [
+          tag({ id: 1, name: 'post-punk' }),
+          tag({ id: 2, name: 'shoegaze', parent_id: 1 }),
+        ],
+      },
+      isLoading: false,
+      error: null,
+    })
+    rerender(<TagHierarchyEditor />)
+    expect(screen.getAllByTestId('hierarchy-row')).toHaveLength(2)
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Collapse children of post-punk' })
+    )
+    expect(screen.getAllByTestId('hierarchy-row')).toHaveLength(1)
+
+    // Same tree, fresh render: the collapse sticks.
+    rerender(<TagHierarchyEditor />)
+    expect(screen.getAllByTestId('hierarchy-row')).toHaveLength(1)
+  })
+
   it('opens the parent picker when the edit icon is clicked', async () => {
     mockGenreHierarchy.mockReturnValue({
       data: {
