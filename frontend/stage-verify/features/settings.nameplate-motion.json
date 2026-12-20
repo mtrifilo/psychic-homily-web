@@ -1,0 +1,60 @@
+{
+  "name": "settings.nameplate-motion",
+  "title": "Settings: the Home page motion card, from the Settings hub's Appearance section",
+  "roles": ["user"],
+  "seed": null,
+  "covers": [
+    "frontend/features/settings/components/HomePageMotionCard.tsx",
+    "frontend/app/settings/appearance/page.tsx",
+    "frontend/features/home/hooks/useNameplatePreferences.ts",
+    "frontend/features/home/nameplatePreferences.ts"
+  ],
+  "reach": [
+    { "action": "goto", "path": "/settings" },
+    { "action": "expect", "check": "visible", "target": { "role": "region", "name": "Appearance", "exact": true } },
+    { "action": "click", "target": { "role": "link", "name": "Manage in appearance settings", "exact": true, "within": { "role": "region", "name": "Appearance", "exact": true } } }
+  ],
+  "checks": [
+    { "action": "expect", "check": "url", "path": "/settings/appearance" },
+    { "action": "expect", "check": "visible", "target": { "text": "Home page motion", "exact": true }, "timeoutMs": 15000 },
+    { "action": "expect", "check": "attribute", "target": { "role": "switch", "name": "Animate the nameplate", "exact": true }, "name": "aria-checked", "equals": "true" },
+    { "action": "expect", "check": "attribute", "target": { "role": "switch", "name": "Show the pause button", "exact": true }, "name": "aria-checked", "equals": "true" },
+    { "action": "scroll", "target": { "text": "Home page motion", "exact": true } },
+    { "action": "screenshot", "name": "both-on" },
+
+    { "action": "click", "target": { "role": "switch", "name": "Animate the nameplate", "exact": true } },
+    { "action": "expect", "check": "attribute", "target": { "role": "switch", "name": "Animate the nameplate", "exact": true }, "name": "aria-checked", "equals": "false" },
+    { "action": "expect", "check": "visible", "target": { "text": "Saved", "exact": true }, "timeoutMs": 10000 },
+    { "action": "screenshot", "name": "motion-off-saved" },
+    { "action": "goto", "path": "/settings/appearance" },
+    { "action": "expect", "check": "attribute", "target": { "role": "switch", "name": "Animate the nameplate", "exact": true }, "name": "aria-checked", "equals": "false", "timeoutMs": 15000 },
+    { "action": "click", "target": { "role": "switch", "name": "Animate the nameplate", "exact": true } },
+    { "action": "expect", "check": "attribute", "target": { "role": "switch", "name": "Animate the nameplate", "exact": true }, "name": "aria-checked", "equals": "true" },
+    { "action": "expect", "check": "visible", "target": { "text": "Saved", "exact": true }, "timeoutMs": 10000 },
+    { "action": "goto", "path": "/settings/appearance" },
+    { "action": "expect", "check": "attribute", "target": { "role": "switch", "name": "Animate the nameplate", "exact": true }, "name": "aria-checked", "equals": "true", "timeoutMs": 15000 },
+
+    { "action": "click", "target": { "role": "switch", "name": "Show the pause button", "exact": true } },
+    { "action": "expect", "check": "attribute", "target": { "role": "switch", "name": "Show the pause button", "exact": true }, "name": "aria-checked", "equals": "false" },
+    { "action": "expect", "check": "visible", "target": { "text": "Saved", "exact": true }, "timeoutMs": 10000 },
+    { "action": "goto", "path": "/settings/appearance" },
+    { "action": "expect", "check": "attribute", "target": { "role": "switch", "name": "Show the pause button", "exact": true }, "name": "aria-checked", "equals": "false", "timeoutMs": 15000 },
+    { "action": "click", "target": { "role": "switch", "name": "Show the pause button", "exact": true } },
+    { "action": "expect", "check": "attribute", "target": { "role": "switch", "name": "Show the pause button", "exact": true }, "name": "aria-checked", "equals": "true" },
+    { "action": "expect", "check": "visible", "target": { "text": "Saved", "exact": true }, "timeoutMs": 10000 },
+    { "action": "goto", "path": "/settings/appearance" },
+    { "action": "expect", "check": "attribute", "target": { "role": "switch", "name": "Show the pause button", "exact": true }, "name": "aria-checked", "equals": "true", "timeoutMs": 15000 },
+    { "action": "expect", "check": "attribute", "target": { "role": "switch", "name": "Animate the nameplate", "exact": true }, "name": "aria-checked", "equals": "true" }
+  ],
+  "refusedFor": [
+    {
+      "roles": ["visitor"],
+      "steps": [
+        { "action": "goto", "path": "/settings/appearance" },
+        { "action": "expect", "check": "url", "path": "/auth" },
+        { "action": "expect", "check": "visible", "target": { "text": "Sign in to your account", "exact": true } }
+      ]
+    }
+  ],
+  "notes": "Each switch is turned off and on again, and each change is read back by reloading the page. A switch repaints before its save answers, so a change is not proven until the card shows Saved, which only a save the account accepted can show (it clears on the next change and stays up for 3 s); each reload waits for it. The run leaves the account as it found it, both switches on, and starts by checking that. A run that stops part way can leave the account with motion off or the pause button hidden: the next run then fails its first check here, and home.nameplate-rig fails its first check (it expects Pause animation). To put it right, sign in as the user account on stage, open Settings, Appearance, and turn both Home page motion switches on (or press Play on the home nameplate for motion). A failed save keeps the switch where it was put, with the box Failed to save to your account under the switches; that state needs a blocked request and is covered by unit tests and the PR's screenshots, not here. The reduced-motion line is not emulated here either. The card is last on the page, after Top bar."
+}

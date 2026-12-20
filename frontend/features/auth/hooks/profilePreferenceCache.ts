@@ -12,6 +12,9 @@
  * write into a different viewer's payload.
  */
 
+import type { QueryClient } from '@tanstack/react-query'
+import { queryKeys } from '@/lib/queryClient'
+
 interface CachedProfile {
   user?: {
     id?: string | number
@@ -65,4 +68,12 @@ export function withProfilePreference(
       preferences: { ...profile.user.preferences, [key]: value },
     },
   }
+}
+
+/** Whether a read of the profile has been asked for and not yet answered. A
+ *  preference write that settles while one is out has to read again: the
+ *  answer may predate the write and would land over its settled value. */
+export function profileReadIsOut(queryClient: QueryClient): boolean {
+  const profile = queryClient.getQueryState(queryKeys.auth.profile)
+  return profile !== undefined && profile.fetchStatus !== 'idle'
 }
