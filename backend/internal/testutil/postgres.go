@@ -64,7 +64,11 @@ func SetupTestPostgres(t *testing.T) *TestDatabase {
 		t.Fatalf("failed to get container port: %v", err)
 	}
 
-	dsn := fmt.Sprintf("host=%s port=%s user=test_user password=test_password dbname=test_db sslmode=disable",
+	// jit=off matches the session setting db.Connect gives every production
+	// connection, so integration tests run statements without JIT, as
+	// production does. db.Connect itself cannot be called here: package db's
+	// tests import testutil.
+	dsn := fmt.Sprintf("host=%s port=%s user=test_user password=test_password dbname=test_db sslmode=disable jit=off",
 		host, port.Port())
 
 	// Match production db.Connect: TranslateError so integration tests see the
