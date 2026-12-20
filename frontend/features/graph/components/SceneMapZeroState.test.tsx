@@ -220,6 +220,29 @@ describe('SceneMapZeroState', () => {
     ])
   })
 
+  it('offers no graph for a hub whose slug the graph link would refuse', async () => {
+    const user = userEvent.setup()
+    const map = sceneMapFixture({
+      edges: [1, 2, 3].map(artistId => ({
+        source: artistId,
+        target: 900001,
+        kind: 'spoke' as const,
+        appear: 0,
+      })),
+    })
+    renderZeroState({
+      map: {
+        ...map,
+        nodes: map.nodes.map(node => (node.id === 900001 ? { ...node, slug: 'Doom Records' } : node)),
+      },
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Click hub' }))
+
+    const panel = screen.getByRole('region', { name: 'About Doom Records' })
+    expect(panel).not.toHaveTextContent('Open graph')
+  })
+
   it('offers no graph for a label with fewer than three artists on the map', async () => {
     const user = userEvent.setup()
     renderZeroState({

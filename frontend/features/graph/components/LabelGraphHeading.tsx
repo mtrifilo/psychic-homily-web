@@ -6,8 +6,9 @@
  * shows.
  *
  * The count on the map comes from the graph; the roster size comes from the
- * label's own record, which loads separately. Until it lands the card shows
- * its loading row; if it fails, the line states the map's count alone.
+ * label's own record, which loads separately. While its first read is in
+ * flight the card shows its loading row; once that read fails, retries or is
+ * paused offline, the line states the map's count alone.
  */
 
 import type { Ref } from 'react'
@@ -27,6 +28,8 @@ export interface LabelGraphHeadingProps {
 export function LabelGraphHeading({ graph, onClose, className, panelRef }: LabelGraphHeadingProps) {
   const { hub, artists } = graph
   const labelQuery = useLabel({ idOrSlug: hub.slug })
+  const isRosterLoading =
+    labelQuery.isPending && labelQuery.failureCount === 0 && labelQuery.fetchStatus !== 'paused'
 
   return (
     <EntityContextPanel
@@ -36,14 +39,14 @@ export function LabelGraphHeading({ graph, onClose, className, panelRef }: Label
       slug={hub.slug}
       meta={hub.homeCaption}
       primary={
-        labelQuery.isPending
+        isRosterLoading
           ? null
           : {
               kind: 'emphasis',
               text: labelGraphCountLine(artists.length, labelQuery.data?.artist_count),
             }
       }
-      isLoading={labelQuery.isPending}
+      isLoading={isRosterLoading}
       onClose={onClose}
       panelRef={panelRef}
     />

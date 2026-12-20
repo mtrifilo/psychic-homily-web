@@ -25,7 +25,7 @@ import { CanvasSectionErrorBoundary } from '@/components/shared/CanvasSectionErr
 import { GraphStateCard, GRAPH_BOX_HEIGHT_CLASS } from '@/components/graph/GraphStateCard'
 import { isolateShelfCaption } from '@/components/graph/isolateShelf'
 
-import { graphLabelHref } from '../graphRootLink'
+import { graphLabelHref, isLabelSlug } from '../graphRootLink'
 import { hasLabelGraph } from '../labelGraph'
 import { groupNodesByRegion, type SceneMap, type SceneMapNode } from '../sceneMap'
 import {
@@ -78,7 +78,7 @@ export function SceneMapZeroState({
 }: SceneMapZeroStateProps) {
   const [selectedHub, setSelectedHub] = useState<SceneMapNode | null>(null)
   const canOpenHubGraph = useMemo(
-    () => selectedHub !== null && hasLabelGraph(map, selectedHub),
+    () => selectedHub !== null && isLabelSlug(selectedHub.slug) && hasLabelGraph(map, selectedHub),
     [map, selectedHub],
   )
 

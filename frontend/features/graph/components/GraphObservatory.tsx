@@ -882,6 +882,11 @@ export function GraphObservatory() {
     () => (wantedLabelSlug !== null && sceneMap ? buildLabelGraph(sceneMap, wantedLabelSlug) : null),
     [sceneMap, wantedLabelSlug],
   )
+  // The label's own graph, cut from the loaded map whenever one is centred.
+  const labelGraph = useMemo(
+    () => (center?.kind === 'label' && sceneMap ? buildLabelGraph(sceneMap, center.slug) : null),
+    [center, sceneMap],
+  )
 
   const handleArtistSelect = useCallback(
     (artist: Artist) => {
@@ -971,6 +976,13 @@ export function GraphObservatory() {
       else void setLabelParam(null)
       return
     }
+    // A centred label the loaded map no longer draws (a later snapshot dropped
+    // its hub or thinned its roster) settles to the overview, as a link to it
+    // does.
+    if (center?.kind === 'label' && sceneMap && !labelGraph) {
+      clearCenter()
+      return
+    }
     // The URL already names the centre.
     if (linkedSlug !== null || linkedLabelSlug !== null) return
     // It names nobody. A centre WITH a slug should have been in a param, so
@@ -981,6 +993,7 @@ export function GraphObservatory() {
   }, [
     center,
     clearCenter,
+    labelGraph,
     labelParam,
     linkedLabelSlug,
     linkedSlug,
@@ -1042,7 +1055,12 @@ export function GraphObservatory() {
     setIsLabelCardDismissed(dismissed => !dismissed)
   }, [cancelPendingLookup, selectedNode])
 
-  const dismissLabelCard = useCallback(() => setIsLabelCardDismissed(true), [])
+  // The card's close button leaves with the card, so focus moves to the
+  // trail's Reset rather than falling to the page.
+  const dismissLabelCard = useCallback(() => {
+    setIsLabelCardDismissed(true)
+    window.requestAnimationFrame(() => resetButtonRef.current?.focus())
+  }, [])
 
   // Edge click opened the ConnectionPanel — deselect the node panel so the
   // two inspectors never stack (and the edge-endpoint focus pin isn't
@@ -1175,11 +1193,6 @@ export function GraphObservatory() {
   const isHeroMounted =
     !center && (zeroStateView === 'hero' || (zeroStateView === 'map' && !isCanvasUsable))
 
-  // The label's own graph, cut from the loaded map whenever one is centred.
-  const labelGraph = useMemo(
-    () => (center?.kind === 'label' && sceneMap ? buildLabelGraph(sceneMap, center.slug) : null),
-    [center, sceneMap],
-  )
   // On a canvas the label's card and an artist's card share one corner, so an
   // open artist card stands in for the label's; in the list layout the
   // label's card heads the list and stays.
@@ -1287,13 +1300,17 @@ export function GraphObservatory() {
             <div ref={refCallback} className={`relative p-3 ${GRAPH_BOX_MIN_HEIGHT_CLASS}`}>
               {containerWidth === null ? (
                 <GraphLoadingBox>Mapping {center.name}…</GraphLoadingBox>
-              ) : !labelGraph || !sceneMap ? (
+              ) : !sceneMap ? (
                 // The map this graph is cut from is gone: a later read of it
                 // could not be decoded.
                 <GraphRetryBox
                   message="This graph couldn’t load."
                   onRetry={() => overviewQuery.refetch()}
                 />
+              ) : !labelGraph ? (
+                // The map no longer draws this label; the URL effect is
+                // settling to the overview.
+                <GraphLoadingBox>Mapping {center.name}…</GraphLoadingBox>
               ) : (
                 <>
                   {isLabelCardShown && (

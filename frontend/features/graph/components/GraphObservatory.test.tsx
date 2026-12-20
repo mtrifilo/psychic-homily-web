@@ -365,7 +365,12 @@ const { sceneMapState, labelMapFixture, labelLookup } = vi.hoisted(() => {
   const spoke = (artistId: number) => ({ source: artistId, target: hubId, kind: 'spoke' as const, appear: 0 })
   return {
     sceneMapState: { current: null as unknown },
-    labelLookup: { artistCount: 273 as number | null, isPending: false },
+    labelLookup: {
+      artistCount: 273 as number | null,
+      isPending: false,
+      failureCount: 0,
+      fetchStatus: 'idle' as 'idle' | 'fetching' | 'paused',
+    },
     labelMapFixture: {
       nodes: [
         artist(1, 'Diners', 'diners', 0),
@@ -404,6 +409,8 @@ vi.mock('@/features/labels/hooks/useLabels', () => ({
         : { slug: idOrSlug, artist_count: labelLookup.artistCount },
     isPending: labelLookup.isPending,
     isError: !labelLookup.isPending && labelLookup.artistCount === null,
+    failureCount: labelLookup.failureCount,
+    fetchStatus: labelLookup.fetchStatus,
   }),
 }))
 
@@ -623,6 +630,8 @@ describe('GraphObservatory', () => {
     widthState.current = 1024
     labelLookup.artistCount = 273
     labelLookup.isPending = false
+    labelLookup.failureCount = 0
+    labelLookup.fetchStatus = 'idle'
     artistLookups.length = 0
     lookupState.isPending = false
     lookupState.failureCount = 0
@@ -880,6 +889,42 @@ describe('GraphObservatory', () => {
       )
     })
 
+    it.each([
+      ['retrying after a failed read', { failureCount: 1, fetchStatus: 'fetching' as const }],
+      ['paused offline', { failureCount: 0, fetchStatus: 'paused' as const }],
+    ])('states the map count alone while the label record is %s', async (_, state) => {
+      showLabelMap()
+      labelLookup.isPending = true
+      labelLookup.failureCount = state.failureCount
+      labelLookup.fetchStatus = state.fetchStatus
+      labelParam.initial = 'matador-records'
+      renderWithProviders(<GraphObservatory />)
+
+      expect(await screen.findByRole('region', { name: 'About Matador Records' })).toHaveTextContent(
+        '3 artists on the map',
+      )
+    })
+
+    it('settles to the whole map when a later snapshot no longer draws the centred label', async () => {
+      showLabelMap()
+      labelParam.initial = 'matador-records'
+      const { rerender } = renderWithProviders(<GraphObservatory />)
+      expect(await screen.findByLabelText('Label graph for Matador Records')).toBeInTheDocument()
+
+      // A refetch brings a snapshot where the hub reaches two artists.
+      const thinned = labelMapFixture as { edges: { target: number; source: number }[] }
+      sceneMapState.current = {
+        ...labelMapFixture,
+        edges: thinned.edges.filter(edge => edge.source !== 5),
+      }
+      overviewState.data = {} as never
+      rerender(<GraphObservatory />)
+
+      await waitFor(() => expect(setLabelParam).toHaveBeenLastCalledWith(null))
+      expect(await screen.findByText(/The whole map/)).toBeInTheDocument()
+      expect(screen.queryByText('This graph couldn’t load.')).not.toBeInTheDocument()
+    })
+
     it('drops a slug that is not a hub on the map and leaves the whole map', async () => {
       showLabelMap()
       labelParam.initial = 'merge-records'
@@ -965,6 +1010,8 @@ describe('GraphObservatory', () => {
         await screen.findByRole('button', { name: /Close details for Matador Records/ }),
       )
       expect(screen.queryByRole('region', { name: 'About Matador Records' })).not.toBeInTheDocument()
+      // The close button left with the card; focus lands on the trail's Reset.
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Reset' })).toHaveFocus())
 
       await user.click(screen.getByRole('button', { name: 'Hub Matador Records' }))
       expect(screen.getByRole('region', { name: 'About Matador Records' })).toBeInTheDocument()
