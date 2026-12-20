@@ -631,6 +631,12 @@ type fakeNTSEpisode struct {
 	broadcast string // RFC3339, in the offset NTS serves it
 }
 
+// ntsListingBroadcast formats an instant the way the NTS episode listing serves
+// `broadcast`: in UTC with a +00:00 offset.
+func ntsListingBroadcast(t time.Time) string {
+	return t.UTC().Format("2006-01-02T15:04:05") + "+00:00"
+}
+
 // newFakeNTSServer serves one NTS show: its episode list on a single page (NTS does
 // no server-side date filtering, so the provider's own window filter runs exactly as
 // against the real API) and a one-track tracklist for every episode. The recorder
@@ -771,31 +777,34 @@ func (s *RadioSyncSuite) episodeExternalIDs(showID uint) []string {
 	return ids
 }
 
-// The hourly sweep's one-day window [D, D] lists every episode NTS dates D: one
-// broadcast at 20:00 UTC on D, and one at 00:30 London summer time on D, which is
-// 23:30 UTC the day before. The episodes NTS dates the day before and the day after
-// fall inside the widened provider bounds and are dropped by the air-date filter, so
-// no row is created for either.
+// The hourly sweep's one-day window [D, D] fetches every NTS candidate stored as D.
+// One broadcast at 20:00 UTC on D. One at 23:30 UTC the day before, stored as D
+// because the live-airing feed dated it in the +01:00 offset it serves in London
+// summer time (00:30 on D; the fixture applies it whatever the season),
+// while the episode listing serves the same broadcast in UTC and so dates it the day
+// before: the air-date filter alone would drop it, and the stored candidate's
+// external_id keeps it. The non-candidate episodes NTS dates the day before and the
+// day after fall inside the widened provider bounds and are dropped by the air-date
+// filter, so no row is created for either.
 func (s *RadioSyncSuite) TestBackfillSweep_NTSOneDayWindowListsTheWholeDay() {
 	now := time.Now()
 	day := backfillTestDay(now)
 	dayStr := day.Format("2006-01-02")
 	evening := day.Add(20 * time.Hour)
-	earlyLondon := day.Add(-30 * time.Minute)
-	london := time.FixedZone("BST", 60*60)
+	lateUTC := day.Add(-30 * time.Minute)
 
 	st := s.seedStation(catalogm.PlaylistSourceNTS)
 	show := s.seedShowFor(st.ID, "NTS Window Show", "nts-window-show", "nts-window")
 	eveningEp := s.seedEpisodeFor(show.ID, "nts-window/evening", dayStr,
 		catalogm.RadioPlaylistStatePending, 0, &evening, nil, now)
 	earlyEp := s.seedEpisodeFor(show.ID, "nts-window/early", dayStr,
-		catalogm.RadioPlaylistStatePending, 0, &earlyLondon, nil, now)
+		catalogm.RadioPlaylistStatePending, 0, &lateUTC, nil, now)
 
 	server, tracklists := newFakeNTSServer("nts-window", []fakeNTSEpisode{
-		{alias: "next-day", broadcast: day.AddDate(0, 0, 1).Add(10 * time.Hour).Format(time.RFC3339)},
-		{alias: "evening", broadcast: evening.Format(time.RFC3339)},
-		{alias: "early", broadcast: earlyLondon.In(london).Format(time.RFC3339)},
-		{alias: "day-before", broadcast: day.AddDate(0, 0, -1).Add(12 * time.Hour).Format(time.RFC3339)},
+		{alias: "next-day", broadcast: ntsListingBroadcast(day.AddDate(0, 0, 1).Add(10 * time.Hour))},
+		{alias: "evening", broadcast: ntsListingBroadcast(evening)},
+		{alias: "early", broadcast: ntsListingBroadcast(lateUTC)},
+		{alias: "day-before", broadcast: ntsListingBroadcast(day.AddDate(0, 0, -1).Add(12 * time.Hour))},
 	})
 	defer server.Close()
 	listed := &callRecorder{}
@@ -809,7 +818,7 @@ func (s *RadioSyncSuite) TestBackfillSweep_NTSOneDayWindowListsTheWholeDay() {
 	s.Equal([]string{"nts-window/day-before", "nts-window/early", "nts-window/evening", "nts-window/next-day"},
 		listed.sorted(), "the provider lists the neighbouring days too; the air-date filter drops them")
 	s.Equal([]string{"early", "evening"}, tracklists.sorted(),
-		"exactly the two episodes NTS dates D have their tracklist fetched")
+		"exactly the two candidates stored as D have their tracklist fetched")
 	s.Equal(catalogm.RadioPlaylistStateComplete, s.reloadEpisode(eveningEp.ID).PlaylistState)
 	s.Equal(catalogm.RadioPlaylistStateComplete, s.reloadEpisode(earlyEp.ID).PlaylistState)
 	s.Equal([]string{"nts-window/early", "nts-window/evening"}, s.episodeExternalIDs(show.ID),
@@ -930,8 +939,9 @@ func (s *RadioSyncSuite) TestBackfillRun_WFMUOneDayWindowImportsOnlyThatDate() {
 // A backfill run stamps the cooldown memo on the candidates in its window that the
 // provider did not list, so the next sweep skips them instead of re-selecting the
 // show every hour. Only the memo moves (state and attempt count are untouched), only
-// episodes the sweep would select are stamped, and the listed candidate is fetched
-// and its attempt recorded by recordPlaylistOutcome.
+// episodes the sweep would select are stamped, and each listed candidate, including
+// one the provider dates differently, is fetched and its attempt recorded by
+// recordPlaylistOutcome.
 func (s *RadioSyncSuite) TestBackfillRun_StampsCooldownOnUnlistedCandidates() {
 	now := time.Now()
 	day := backfillTestDay(now)
@@ -951,8 +961,8 @@ func (s *RadioSyncSuite) TestBackfillRun_StampsCooldownOnUnlistedCandidates() {
 	exhausted := s.seedEpisodeFor(show.ID, "exhausted", dayStr, catalogm.RadioPlaylistStatePending,
 		catalogm.RadioBackfillMaxAttempts, &start, &end, now)
 	outside := s.seedEpisodeFor(show.ID, "outside", nextDayStr, catalogm.RadioPlaylistStatePending, 0, &nextStart, &nextEnd, now)
-	// Stored as D, listed by the provider as D+1: the air-date filter drops it from
-	// the import, but the provider did list it, so it is not stamped.
+	// Stored as D, listed by the provider as D+1: a candidate in the window, so it is
+	// fetched under its listing like any listed candidate.
 	redated := s.seedEpisodeFor(show.ID, "redated", dayStr, catalogm.RadioPlaylistStatePending, 0, &start, &end, now)
 
 	fetched := &callRecorder{}
@@ -981,7 +991,7 @@ func (s *RadioSyncSuite) TestBackfillRun_StampsCooldownOnUnlistedCandidates() {
 	})
 	s.Require().NoError(err)
 	s.Equal(catalogm.RadioSyncRunStatusSuccess, res.Status)
-	s.Equal([]string{"listed"}, fetched.sorted())
+	s.Equal([]string{"listed", "redated"}, fetched.sorted())
 
 	gotListed := s.reloadEpisode(listed.ID)
 	s.Equal(1, gotListed.PlaylistFetchAttempts, "the listed candidate's empty fetch burns one attempt")
@@ -1002,11 +1012,11 @@ func (s *RadioSyncSuite) TestBackfillRun_StampsCooldownOnUnlistedCandidates() {
 	s.Nil(gotExhausted.PlaylistBackfillAttemptedAt, "an exhausted episode is not a candidate")
 	s.Equal(catalogm.RadioBackfillMaxAttempts, gotExhausted.PlaylistFetchAttempts)
 	s.Nil(s.reloadEpisode(outside.ID).PlaylistBackfillAttemptedAt, "an episode outside the run's window is untouched")
-	s.Nil(s.reloadEpisode(redated.ID).PlaylistBackfillAttemptedAt, "an episode the provider listed under another date is not stamped")
+	gotRedated := s.reloadEpisode(redated.ID)
+	s.Equal(1, gotRedated.PlaylistFetchAttempts, "a candidate listed under another date is fetched, burning its attempt")
+	s.Require().NotNil(gotRedated.PlaylistBackfillAttemptedAt)
+	s.Equal(dayStr, gotRedated.AirDate[:10], "the stored air date is kept")
 
-	// The redated episode stays selectable on D; removing it leaves the next window
-	// showing only what the stamp did.
-	s.Require().NoError(s.db.Delete(&catalogm.RadioEpisode{}, redated.ID).Error)
 	candidates, err := s.svc.ListBackfillCandidates(7*24*time.Hour, time.Now())
 	s.Require().NoError(err)
 	s.Require().Len(candidates, 1, "the show stays a candidate only through the episode outside the run's window")
