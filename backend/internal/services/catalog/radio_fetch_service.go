@@ -529,7 +529,8 @@ type radioCycleResult struct {
 
 // Each radio loop hands its cycle context only to reportRadioCycle; the cycle
 // bodies run without it. Shutdown stops a cycle through stopCh, checked between
-// stations and shows, and through runStationSyncWithShutdownCancel, which
+// stations, between shows and between the janitor's retention batches, and
+// through runStationSyncWithShutdownCancel, which
 // cancels an open station run. A kill mid-cycle can leave a sync run row
 // 'running', a schedule scrape part-applied, or the janitor's reconciles
 // part-applied.
@@ -1970,10 +1971,10 @@ func (s *RadioFetchService) runBackfillSweep(lookback time.Duration) backfillSwe
 //  6. show fetch-streak escalation: single shows in a consecutive fetch-failure
 //     streak on an otherwise healthy station.
 //
-// The database steps (1 to 3) run before the slow provider-HTTP sweep (4), so a
-// shutdown mid-sweep still leaves them done. The lifecycle reconcile, the
-// retention cut-off and both escalations measure from the one service-clock
-// instant the cycle takes at its start.
+// The reconciles and retention (1 to 3) run before the slow provider-HTTP sweep
+// (4), so a shutdown mid-sweep still leaves them done. The lifecycle reconcile,
+// the retention cut-off and both escalations measure from the one time.Now()
+// reading the cycle takes at its start.
 //
 // Any step's error fails the cycle, and the error names each failed step; every step
 // still runs. Retention stopped by shutdown is not an error, and the runs it left

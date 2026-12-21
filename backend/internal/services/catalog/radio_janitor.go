@@ -205,9 +205,10 @@ func (s *RadioService) stationIsScheduleAuthoritative(stationID uint) (bool, err
 // its started_at, whatever its status.
 const radioSyncRunRetention = 90 * 24 * time.Hour
 
-// radioSyncRunDeleteBatchSize is the most runs one DELETE statement removes. A
-// batch is one short transaction, so a stop request waits for at most one batch,
-// and its row locks and cascade into radio_sync_run_errors stay small.
+// radioSyncRunDeleteBatchSize is the most runs one DELETE statement removes.
+// Each statement is its own transaction, so a stop request waits for at most
+// the one batch in flight, and a batch's row locks cover at most this many runs
+// and their errors.
 const radioSyncRunDeleteBatchSize = 5000
 
 // deleteSyncRunsStartedBefore deletes radio_sync_runs rows whose started_at is
@@ -235,9 +236,9 @@ func (s *RadioService) deleteSyncRunsStartedBefore(cutoff time.Time, batchSize i
 		default:
 		}
 
-		// The ids come from idx_radio_sync_runs_started and are deleted through
-		// the primary key, so a batch reads only the rows it deletes, however
-		// large the table is.
+		// The ids are selected first and matched with = ANY, which lets the
+		// planner find the batch through idx_radio_sync_runs_started and delete
+		// it through the primary key instead of scanning the table.
 		res := s.db.Exec(`
 			DELETE FROM radio_sync_runs
 			WHERE id = ANY(ARRAY(
