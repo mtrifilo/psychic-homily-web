@@ -16,8 +16,9 @@
  *
  * Fields read, each from its first non-empty occurrence in a card (some
  * themes render a card's name and date twice, for phones and for desktops).
- * A field's text joins its descendants' text with spaces, without script or
- * style content:
+ * A field's text joins its descendants' text, with a space where letters or
+ * digits meet across a child element's edge and none before punctuation, and
+ * without script, style, noscript or template content:
  *  - .tw-name: the title, and the bill (the text before its subtitle, split by
  *    the shared rule, with no slots stated);
  *  - .tw-opening-act and .tw-attractions: support acts, split by the shared
@@ -38,7 +39,7 @@
 import { parseClockTime } from "../showTimes";
 import { cleanHtmlText, decodeEntities, httpUrl, isNotYetDated, positivePrice, titleBeyondAct, twelveHourClock } from "./fields";
 import { dedupeParts, readSupportLine, splitBill, textBeforeSubtitle, type BillPart } from "./lineup";
-import { FeedError, type FeedAct, type FeedAdapter, type FeedEvent, type FeedPage, type PageContext, type Recipe } from "./types";
+import { FeedError, type ContextFeedAdapter, type FeedAct, type FeedEvent, type FeedPage, type FeedPageContext, type Recipe } from "./types";
 
 const KIND = "ticketweb-list";
 
@@ -103,22 +104,21 @@ function dateShape(recipe: Recipe): DateShape {
   return shape;
 }
 
-export const ticketwebListAdapter: FeedAdapter = {
+export const ticketwebListAdapter: ContextFeedAdapter = {
   kind: KIND,
   repeatsEvents: true,
   firstUrl(recipe: Recipe): string {
     dateShape(recipe);
     return recipe.url;
   },
-  parsePage(body: string, context?: PageContext): FeedPage {
-    if (context === undefined) throw new Error(`${KIND}: parsePage needs the page context`);
+  parsePage(body: string, context: FeedPageContext): FeedPage {
     const shape = dateShape(context.recipe);
     const { cards, hasList, nextHref, laterPageLinked } = readCards(body);
     if (!hasList && cards.length === 0) throw new FeedError(`${KIND}: the page has no TicketWeb event list`);
     if (nextHref === undefined && laterPageLinked) {
       throw new FeedError(`${KIND}: the page links to a later page but has no Next link this reader follows`);
     }
-    const page: FeedPage = { events: cards.map((card) => toEvent(card, shape, context.runDate)) };
+    const page: FeedPage = { events: cards.map((card) => toEvent(card, shape, context.window.today)) };
     if (nextHref) page.nextUrl = nextHref;
     return page;
   },
@@ -148,38 +148,86 @@ interface Card {
   ticketwebId?: string;
 }
 
+/** Elements whose text is never part of a field: code, styles and fallbacks. */
+const UNREAD_TAGS = new Set(["script", "style", "noscript", "template"]);
+
+/** Marks an element edge inside a field's text until the text is joined. */
+const EDGE = "\u0001";
+
+interface Capture {
+  card: Card;
+  field: Field;
+  parts: string[];
+  skipping: number;
+}
+
 /**
  * Every card on the page, whether the plugin's list container is there, the
- * Next link, and whether the pager links a later page by any other link. An
- * element with no content (a void tag carrying a tw- class) opens no card and
- * no field.
+ * Next link, and whether the page links a later page by any other link.
+ *
+ * One element handler does all the per-element work (opening a card, opening
+ * a field, marking edges, skipping unread text) and registers at most one end
+ * handler: in Bun's HTMLRewriter a second onEndTag on an element replaces the
+ * first. An element with no content (a void tag carrying a tw- class) opens no
+ * card and no field.
  */
 function readCards(body: string): { cards: Card[]; hasList: boolean; nextHref?: string; laterPageLinked: boolean } {
   const cards: Card[] = [];
   let card: Card | undefined;
+  const open: Capture[] = [];
   let hasList = false;
   let nextHref: string | undefined;
   let otherPagerLink = false;
-  let currentPage = 1;
+  let currentPage: number | undefined;
   let highestLinkedPage = 0;
 
-  let rewriter = new HTMLRewriter()
-    .on(".tw-plugin-upcoming-event-list", {
-      element() {
-        hasList = true;
-      },
-    })
-    .on(".tw-section", {
-      element(el) {
-        if (!el.canHaveContent) return;
-        const opened: Card = { text: {} };
-        cards.push(opened);
-        card = opened;
-        el.onEndTag(() => {
-          if (card === opened) card = undefined;
+  const onElement = (el: HTMLRewriterTypes.Element) => {
+    const classes = new Set((el.getAttribute("class") ?? "").split(/\s+/).filter(Boolean));
+    if (classes.has("tw-plugin-upcoming-event-list")) hasList = true;
+    if (!el.canHaveContent) {
+      for (const capture of open) capture.parts.push(EDGE);
+      return;
+    }
+    const ends: (() => void)[] = [];
+
+    if (card === undefined && classes.has("tw-section")) {
+      const opened: Card = { text: {} };
+      cards.push(opened);
+      card = opened;
+      ends.push(() => {
+        if (card === opened) card = undefined;
+        open.length = 0;
+      });
+    } else if (card !== undefined) {
+      const outer = [...open];
+      for (const capture of outer) {
+        capture.parts.push(EDGE);
+        ends.push(() => void capture.parts.push(EDGE));
+      }
+      if (UNREAD_TAGS.has(el.tagName.toLowerCase())) {
+        for (const capture of outer) {
+          capture.skipping++;
+          ends.push(() => void capture.skipping--);
+        }
+      }
+      for (const field of FIELDS) {
+        if (!classes.has(FIELD_CLASSES[field]) || card.text[field] !== undefined || open.some((c) => c.field === field)) continue;
+        const capture: Capture = { card, field, parts: [], skipping: 0 };
+        open.push(capture);
+        ends.push(() => {
+          const text = joinFieldText(capture.parts);
+          if (!isBlankField(text)) capture.card.text[field] = text;
+          const at = open.indexOf(capture);
+          if (at !== -1) open.splice(at, 1);
         });
-      },
-    })
+      }
+    }
+
+    if (ends.length > 0) el.onEndTag(() => ends.forEach((end) => end()));
+  };
+
+  new HTMLRewriter()
+    .on("*", { element: onElement })
     .on(".tw-section .tw-name a[href]", {
       element(el) {
         if (card && card.nameHref === undefined) card.nameHref = attribute(el, "href");
@@ -202,71 +250,56 @@ function readCards(body: string): { cards: Card[]; hasList: boolean; nextHref?: 
     })
     .on(".page-numbers.current", {
       text(chunk) {
-        const n = Number(chunk.text.trim());
-        if (Number.isInteger(n) && n > 0) currentPage = n;
+        currentPage ??= pageNumberIn(chunk.text);
       },
     })
     .on("a.page-numbers[href]", {
       text(chunk) {
-        const n = Number(chunk.text.trim());
-        if (Number.isInteger(n) && n > highestLinkedPage) highestLinkedPage = n;
+        const n = pageNumberIn(chunk.text);
+        if (n !== undefined && n > highestLinkedPage) highestLinkedPage = n;
       },
-    });
-  for (const pager of [".tw-paginate", ".tm-paginate"]) {
-    rewriter = rewriter.on(`${pager} a[href]`, {
+    })
+    .on(".tw-paginate a[href], .tm-paginate a[href]", {
       element(el) {
         if (!/(?:^|\s)page-numbers(?:\s|$)/.test(el.getAttribute("class") ?? "")) otherPagerLink = true;
       },
-    });
-  }
-
-  for (const [field, className] of Object.entries(FIELD_CLASSES) as [Field, string][]) {
-    rewriter = captureField(rewriter, field, `.tw-section .${className}`, () => card);
-  }
-
-  rewriter.transform(body);
-  return { cards, hasList, nextHref, laterPageLinked: otherPagerLink || highestLinkedPage > currentPage };
-}
-
-/**
- * Capture one field's text into the open card: the first element matching
- * `selector` whose text is not blank wins. Child elements add a space at each
- * edge, so "A<br>with B" stays two words; script and style text is skipped.
- */
-function captureField(rewriter: HTMLRewriter, field: Field, selector: string, openCard: () => Card | undefined): HTMLRewriter {
-  let open: { card: Card; parts: string[]; skipping: number } | undefined;
-  const separate = (el: HTMLRewriterTypes.Element) => {
-    if (open === undefined) return;
-    const capture = open;
-    capture.parts.push(" ");
-    if (el.canHaveContent) el.onEndTag(() => void capture.parts.push(" "));
-  };
-  const skip = (el: HTMLRewriterTypes.Element) => {
-    if (open === undefined || !el.canHaveContent) return;
-    const capture = open;
-    capture.skipping++;
-    el.onEndTag(() => void capture.skipping--);
-  };
-  return rewriter
-    .on(selector, {
-      element(el) {
-        const card = openCard();
-        if (!el.canHaveContent || card === undefined || open !== undefined || card.text[field] !== undefined) return;
-        const capture = { card, parts: [] as string[], skipping: 0 };
-        open = capture;
-        el.onEndTag(() => {
-          const text = capture.parts.join("");
-          if (cleanHtmlText(text) !== "") capture.card.text[field] = text;
-          open = undefined;
-        });
-      },
+    })
+    .onDocument({
       text(chunk) {
-        if (open !== undefined && open.skipping === 0) open.parts.push(chunk.text);
+        for (const capture of open) if (capture.skipping === 0) capture.parts.push(chunk.text);
       },
     })
-    .on(`${selector} *`, { element: separate })
-    .on(`${selector} script`, { element: skip })
-    .on(`${selector} style`, { element: skip });
+    .transform(body);
+
+  return { cards, hasList, nextHref, laterPageLinked: otherPagerLink || highestLinkedPage > (currentPage ?? 1) };
+}
+
+const FIELDS = Object.keys(FIELD_CLASSES) as Field[];
+
+/**
+ * A field's text with each run of element edges made a space where letters or
+ * digits meet across it ("A<br>with B", "<span>C</span><span>D</span>"), and
+ * dropped where punctuation or space meets it ("<a>A</a>: Tour", "$25<sup>.00</sup>").
+ */
+function joinFieldText(parts: string[]): string {
+  const text = parts.join("");
+  return text.replace(/\u0001+/g, (run, at: number) => {
+    const before = text[at - 1] ?? "";
+    const after = text[at + run.length] ?? "";
+    return /[\p{L}\p{N}]/u.test(before) && /[\p{L}\p{N}]/u.test(after) ? " " : "";
+  });
+}
+
+/** A copy of a field that says nothing: empty, spaces, or the bare "@" some themes print after a date. */
+function isBlankField(text: string): boolean {
+  const cleaned = cleanHtmlText(text);
+  return cleaned === "" || cleaned === "@";
+}
+
+/** The page number a pager label states ("2", "Page 3"), or undefined. */
+function pageNumberIn(text: string): number | undefined {
+  const match = /\d+/.exec(text);
+  return match ? Number(match[0]) : undefined;
 }
 
 function attribute(el: HTMLRewriterTypes.Element, name: string): string | undefined {

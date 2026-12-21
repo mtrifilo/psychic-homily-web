@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { ticketwebListAdapter, TICKETWEB_DATE_FORMATS } from "../src/lib/feeds/ticketwebList";
 import { adapterFor, parseRecipe, readFeed, FeedError } from "../src/lib/feeds";
 import { screenEvents } from "../src/lib/feeds/screen";
-import type { FeedAdapter, FeedFetcher, PageContext, Recipe } from "../src/lib/feeds/types";
+import type { ContextFeedAdapter, FeedAdapter, FeedFetcher, FeedPageContext, FeedRun, Recipe } from "../src/lib/feeds/types";
 
 /** Synthetic pages shaped like the TicketWeb Event Discovery list. */
 function fixture(name: string): string {
@@ -15,8 +15,16 @@ const RUN_DATE = "2026-12-21";
 const PUB_URL = "https://pub.example/";
 const PUB_PAGE_2 = "https://pub.example/page/2/";
 
-function context(dateFormat: string, runDate = RUN_DATE): PageContext {
-  return { recipe: { url: PUB_URL, dateFormat }, runDate };
+const ZONE = "America/New_York";
+const BOUND_DAY = "2028-06-21";
+
+/** The run as the runner states it on the pinned run date. */
+function run(today = RUN_DATE): FeedRun {
+  return { window: { today, boundDay: BOUND_DAY }, zone: ZONE };
+}
+
+function context(dateFormat: string, runDate = RUN_DATE): FeedPageContext {
+  return { ...run(runDate), url: PUB_URL, recipe: { url: PUB_URL, dateFormat } };
 }
 
 /** One card in the plugin's list markup, with the given date text. */
@@ -109,8 +117,8 @@ describe("ticketweb-list: date formats", () => {
     const screened = screenEvents(
       ticketwebListAdapter.parsePage(page(card("Dec 20")), context("numeric-month-day")).events,
       undefined,
-      "America/New_York",
-      { today: RUN_DATE, boundDay: "2028-06-21" },
+      ZONE,
+      run().window,
     );
     expect(screened.checks[1]).toMatchObject({ name: "dates", passed: false });
   });
@@ -169,6 +177,13 @@ describe("ticketweb-list: cards", () => {
     expect(read(`<div class="tw-paginate"><span class="tw-paginate-text">Page 1</span><span class="next">Next</span></div>`).events).toHaveLength(1);
     expect(read(`<a class="prev page-numbers" href="/page/2/">Prev</a><a class="page-numbers" href="/page/2/">2</a><span class="page-numbers current">3</span>`).nextUrl).toBeUndefined();
     expect(read(`<div class="tw-paginate"><a class="next page-numbers" href="/page/2/">Next</a><a href="?x">2</a></div>`).nextUrl).toBe("/page/2/");
+    // The list's own pager comes first: a later pager's current page does not replace it.
+    expect(
+      read(
+        `<a class="page-numbers" href="/page/2/">2</a><span class="page-numbers current"><span class="screen-reader-text">Page</span> 3</span>` +
+          `<nav><a class="page-numbers" href="/blog/page/2/">2</a><span class="page-numbers current">1</span></nav>`,
+      ).nextUrl,
+    ).toBeUndefined();
   });
 
   test("a page with no list is not this shape; an empty list is a page with no events; cards outside the list are read", () => {
@@ -225,6 +240,59 @@ describe("ticketweb-list: cards", () => {
     expect(event.title).toBe("Band A with Band B");
   });
 
+  test("a field nested in another field closes, and later cards still read both", () => {
+    const events = ticketwebListAdapter.parsePage(
+      page(
+        `<div class="tw-section"><div class="tw-name">Head 1</div><span class="tw-event-date">Jan 15</span>
+          <div class="tw-attractions"><span class="tw-opening-act">Opener 1</span></div>
+          <span class="tw-event-time">9:00 pm <span class="tw-event-door-time">8:00 pm</span></span></div>`,
+        `<div class="tw-section"><div class="tw-name">Head 2</div><span class="tw-event-date">Jan 16</span>
+          <div class="tw-opening-act">Opener 2</div><span class="tw-event-door-time">7:00 pm</span></div>`,
+      ),
+      context("month-day"),
+    ).events;
+    expect(events.map((e) => [e.acts.map((a) => a.name), e.doorsAt])).toEqual([
+      [["Head 1", "Opener 1"], "8:00 PM"],
+      [["Head 2", "Opener 2"], "7:00 PM"],
+    ]);
+  });
+
+  test("a child element's edge adds no space before punctuation", () => {
+    const [event] = ticketwebListAdapter.parsePage(
+      page(`<div class="tw-section">
+        <div class="tw-name"><a href="/tm-event/a/">Band A</a>: Album Release Show</div>
+        <div class="tw-opening-act"><a>Band B</a>'s Trio</div>
+        <span class="tw-event-date">Jan 15</span>
+        <span class="tw-age-restriction">21<sup>+</sup></span>
+        <span class="tw-price">$25<sup>.50</sup></span>
+      </div>`),
+      context("month-day"),
+    ).events;
+    expect(event).toMatchObject({
+      title: "Band A: Album Release Show",
+      acts: [{ name: "Band A" }, { name: "Band B's Trio" }],
+      ageRequirement: "21+",
+      price: 25.5,
+    });
+  });
+
+  test("a bare \"@\" copy of the date gives way to a later one", () => {
+    const [event] = ticketwebListAdapter.parsePage(
+      page(`<div class="tw-section"><span class="tw-event-date">@</span><span class="tw-event-date">Jan 15 @</span></div>`),
+      context("month-day"),
+    ).events;
+    expect(event.date).toBe("2027-01-15");
+  });
+
+  test("noscript and template text in a field is not read", () => {
+    const [event] = ticketwebListAdapter.parsePage(
+      page(`<div class="tw-section"><div class="tw-name">Band X<noscript><img src="x"></noscript><template>Hidden</template></div>
+        <span class="tw-event-date">Jan 15</span></div>`),
+      context("month-day"),
+    ).events;
+    expect(event.acts).toEqual([{ name: "Band X" }]);
+  });
+
   test("TBA and the like are undated, not unreadable", () => {
     expect(days("month-day", ["TBA", "To Be Announced", "tbd"])).toEqual([null, null, null]);
   });
@@ -245,7 +313,7 @@ describe("ticketweb-list: rooms, pages and repeats", () => {
 
   test("follows the Next link, keeps the first of an event repeated by id, and the room filter drops the second room", async () => {
     const fetchText = recorded({ [PUB_URL]: fixture("ticketweb-list-page1.html"), [PUB_PAGE_2]: fixture("ticketweb-list-page2.html") });
-    const { events, pages } = await readFeed(ticketwebListAdapter, recipe, RUN_DATE, fetchText);
+    const { events, pages } = await readFeed(ticketwebListAdapter, recipe, run(), fetchText);
     expect(fetchText.calls).toEqual([PUB_URL, PUB_PAGE_2]);
     expect(pages).toBe(2);
     expect(events.map((e) => e.feedId)).toEqual([
@@ -258,7 +326,7 @@ describe("ticketweb-list: rooms, pages and repeats", () => {
     // The repeat on page 2 carries no price; the first, from page 1, is kept.
     expect(events[2].price).toBe(15.5);
 
-    const screened = screenEvents(events, recipe.roomNames, "America/New_York", { today: RUN_DATE, boundDay: "2028-06-21" });
+    const screened = screenEvents(events, recipe.roomNames, ZONE, run().window);
     expect(screened.upcoming.map((e) => e.feedId)).toEqual(["tm-event:the-glass-orchard", "tm-event:northbound-signals"]);
     expect(screened.dropped).toMatchObject({ other_room: 2, past: 1 });
     expect(screened.checks[0]).toMatchObject({ name: "room", passed: true, measured: '3 of 5 events are in room "The Pub"' });
@@ -266,15 +334,15 @@ describe("ticketweb-list: rooms, pages and repeats", () => {
 
   test("with no room_name the second room fails the room check", async () => {
     const fetchText = recorded({ [PUB_URL]: fixture("ticketweb-list-page1.html"), [PUB_PAGE_2]: fixture("ticketweb-list-page2.html") });
-    const { events } = await readFeed(ticketwebListAdapter, { url: PUB_URL, dateFormat: "month-comma-day-year" }, RUN_DATE, fetchText);
-    const screened = screenEvents(events, undefined, "America/New_York", { today: RUN_DATE, boundDay: "2028-06-21" });
+    const { events } = await readFeed(ticketwebListAdapter, { url: PUB_URL, dateFormat: "month-comma-day-year" }, run(), fetchText);
+    const screened = screenEvents(events, undefined, ZONE, run().window);
     expect(screened.checks[0]).toMatchObject({ name: "room", passed: false });
     expect(screened.checks[0].measured).toContain("the pub, little room");
   });
 
   test("one id twice on a page is kept once", async () => {
     const twice = page(card("Jan 15", "First"), card("Jan 15", "Again"));
-    const read = await readFeed(ticketwebListAdapter, { url: PUB_URL, dateFormat: "month-day" }, RUN_DATE, recorded({ [PUB_URL]: twice }));
+    const read = await readFeed(ticketwebListAdapter, { url: PUB_URL, dateFormat: "month-day" }, run(), recorded({ [PUB_URL]: twice }));
     expect(read.events.map((e) => [e.feedId, e.acts[0].name])).toEqual([["tm-event:some-band", "First"]]);
   });
 
@@ -283,7 +351,7 @@ describe("ticketweb-list: rooms, pages and repeats", () => {
       `<div class="tw-section"><div class="tw-name">Twin Show</div><span class="tw-event-date">Jan 15</span></div>`,
       `<div class="tw-section"><div class="tw-name">Twin Show</div><span class="tw-event-date">Jan 15</span></div>`,
     );
-    const read = await readFeed(ticketwebListAdapter, { url: PUB_URL, dateFormat: "month-day" }, RUN_DATE, recorded({ [PUB_URL]: noIds }));
+    const read = await readFeed(ticketwebListAdapter, { url: PUB_URL, dateFormat: "month-day" }, run(), recorded({ [PUB_URL]: noIds }));
     expect(read.events).toHaveLength(2);
 
     const plain: FeedAdapter = {
@@ -291,12 +359,12 @@ describe("ticketweb-list: rooms, pages and repeats", () => {
       firstUrl: () => PUB_URL,
       parsePage: () => ({ events: [{ date: RUN_DATE, acts: [], feedId: "1" }, { date: RUN_DATE, acts: [], feedId: "1" }] }),
     };
-    expect((await readFeed(plain, { url: PUB_URL }, RUN_DATE, recorded({ [PUB_URL]: "" }))).events).toHaveLength(2);
+    expect((await readFeed(plain, { url: PUB_URL }, run(), recorded({ [PUB_URL]: "" }))).events).toHaveLength(2);
   });
 
-  test("passes the recipe and the run date to every page", async () => {
-    const seen: (PageContext | undefined)[] = [];
-    const spy: FeedAdapter = {
+  test("the recipe's date_format reaches every page", async () => {
+    const seen: FeedPageContext[] = [];
+    const spy: ContextFeedAdapter = {
       kind: "test-spy",
       firstUrl: () => PUB_URL,
       parsePage: (_body, ctx) => {
@@ -304,7 +372,7 @@ describe("ticketweb-list: rooms, pages and repeats", () => {
         return { events: [] };
       },
     };
-    await readFeed(spy, recipe, RUN_DATE, recorded({ [PUB_URL]: "" }));
-    expect(seen).toEqual([{ recipe, runDate: RUN_DATE }]);
+    await readFeed(spy, recipe, run(), recorded({ [PUB_URL]: "" }));
+    expect(seen.map((ctx) => [ctx.recipe.dateFormat, ctx.window.today])).toEqual([["month-comma-day-year", RUN_DATE]]);
   });
 });
