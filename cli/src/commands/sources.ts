@@ -30,6 +30,11 @@ export interface SourceDetail extends SourceConfigInfo {
   last_events: StoredEvent[] | null;
 }
 
+/** Whether a row came from the read route (getSource), which alone carries last_events. */
+export function isSourceDetail(source: SourceConfigInfo): source is SourceDetail {
+  return "last_events" in source;
+}
+
 const ENTITY_TYPES = ["venue", "label"];
 
 /*

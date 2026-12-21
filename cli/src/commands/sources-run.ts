@@ -31,6 +31,7 @@ import { countCheck, screenEvents, upcomingCheck, type CheckResult, type Dropped
 import { bestVenueMatch } from "./submit-show";
 import {
   getSource,
+  isSourceDetail,
   listStale,
   parseEntity,
   recordFailure,
@@ -121,8 +122,12 @@ export function writeMode(flags: WriteFlags): WriteMode {
 }
 
 export interface SelectedSources {
-  /** Read by the source read route, so each carries its stored event list. */
-  run: SourceDetail[];
+  /**
+   * One named source is read by the source read route and carries its stored
+   * event list; --stale rows come from the list route, and checkSource reads
+   * each one's list when it checks it.
+   */
+  run: SourceConfigInfo[];
   /** Sources the script cannot check: their kind has no adapter, or they are not venues. */
   noAdapter: SourceConfigInfo[];
 }
@@ -134,9 +139,8 @@ function adapterForSource(source: SourceConfigInfo): FeedAdapter | undefined {
 
 /**
  * One source by type and id, or the N stalest venue sources whose kind has an
- * adapter, each then read by the source read route for its stored event list
- * (the list route never carries it). With --stale, noAdapter is every
- * registered source the script cannot check, whatever N is.
+ * adapter. With --stale, noAdapter is every registered source the script
+ * cannot check, whatever N is.
  */
 export async function selectSources(client: APIClient, selection: Selection): Promise<SelectedSources> {
   const single = selection.entityType !== undefined || selection.entityId !== undefined;
@@ -160,20 +164,18 @@ export async function selectSources(client: APIClient, selection: Selection): Pr
   const n = Number(selection.stale);
   if (!Number.isInteger(n) || n <= 0) throw new Error(`--stale must be a positive integer, got "${selection.stale}"`);
   const all = await listStale(client, { maxFailures: selection.maxFailures });
-  const picked: SourceConfigInfo[] = [];
+  const run: SourceConfigInfo[] = [];
   const noAdapter: SourceConfigInfo[] = [];
   for (const source of all) {
     if (!adapterForSource(source)) noAdapter.push(source);
-    else if (picked.length < n) picked.push(source);
+    else if (run.length < n) run.push(source);
   }
-  const run: SourceDetail[] = [];
-  for (const source of picked) run.push(await getSource(client, source.entity_type, String(source.entity_id)));
   return { run, noAdapter };
 }
 
 // --- One source ---
 
-function blankReport(source: SourceDetail): SourceReport {
+function blankReport(source: SourceConfigInfo): SourceReport {
   return {
     entity_type: source.entity_type,
     entity_id: source.entity_id,
@@ -246,10 +248,13 @@ function failedChecksReason(checks: CheckResult[]): string {
 }
 
 /**
- * Check one source. With a stored event list, the feed's upcoming events are
- * compared with it (see compareEvents): an event that has passed since the
- * stamp changes nothing. With none stored (the source was last stamped
- * without one), the content hash is compared, as before lists were stored.
+ * Check one source. A row from the list route carries no event list, so the
+ * source is read again by the read route once its checks pass; that read
+ * failing is this source's "error", not the run's. With a stored event list,
+ * the feed's upcoming events are compared with it (see compareEvents): an
+ * event that has passed since the stamp changes nothing. With none stored
+ * (the source was last stamped without one), the content hash is compared,
+ * as before lists were stored.
  * Outcomes:
  *  - "unchanged": the checks pass, and no event is new, changed or gone; or,
  *    with no stored list, the upcoming events hash to the stored hash or the
@@ -263,12 +268,13 @@ function failedChecksReason(checks: CheckResult[]): string {
  *    events than a stored list holds) or a failed check. "confirm" records
  *    the failure.
  *  - "error", recorded nowhere: any other failure of our own API (the venue
- *    lookup other than a 404, the venue search, the stored count, or a write).
+ *    lookup other than a 404, the venue search, the stored count, the
+ *    source's read, or a write).
  * "mark-refreshed" stamps an unchanged or changed source with its current
  * hash and event list only when that hash is the expected one, and never
  * records a failure. Writes go only to the source's own row.
  */
-export async function checkSource(source: SourceDetail, deps: RunDeps, mode: WriteMode): Promise<SourceReport> {
+export async function checkSource(source: SourceConfigInfo, deps: RunDeps, mode: WriteMode): Promise<SourceReport> {
   const report = blankReport(source);
   const label = `scripted check (${source.fetch_kind ?? "no kind"})`;
   const fail = async (reason: string): Promise<SourceReport> => {
@@ -314,17 +320,21 @@ export async function checkSource(source: SourceDetail, deps: RunDeps, mode: Wri
       throw new FeedError(`the feed has ${upcoming.length} upcoming events; a source's stored event list holds at most ${MAX_STORED_EVENTS}`);
     }
 
+    const lastStamp: SourceDetail = isSourceDetail(source)
+      ? source
+      : await getSource(deps.client, source.entity_type, String(source.entity_id));
+    report.previous_content_hash = lastStamp.last_content_hash;
     const hash = contentHash(upcoming);
     const entries = eventEntries(upcoming);
     report.content_hash = hash;
-    if (source.last_events !== null) {
+    if (lastStamp.last_events !== null) {
       report.compared_with = "event list";
-      report.event_changes = compareEvents(entries, source.last_events, today);
+      report.event_changes = compareEvents(entries, lastStamp.last_events, today);
       report.outcome = hasChanges(report.event_changes) ? "changed" : "unchanged";
     } else {
       report.compared_with = "content hash";
       // The checks passed, so an empty feed here means nothing upcoming is stored either.
-      report.outcome = upcoming.length === 0 || hash === source.last_content_hash ? "unchanged" : "changed";
+      report.outcome = upcoming.length === 0 || hash === lastStamp.last_content_hash ? "unchanged" : "changed";
     }
     if (mode.kind === "mark-refreshed" && hash !== mode.expectedHash) {
       report.reason =

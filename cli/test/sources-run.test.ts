@@ -672,7 +672,7 @@ describe("checkSource: the stored event list", () => {
     expect(world.writes).toEqual([stampOf(hash, events)]);
 
     const reread = (await selectSources(world.deps.client, { entityType: "venue", entityId: "1486" })).run[0];
-    expect(reread.last_events).toEqual(events);
+    expect((reread as SourceDetail).last_events).toEqual(events);
     const next = await checkSource(reread, world.deps, DRY_RUN);
     expect(next.outcome).toBe("unchanged");
     expect(next.compared_with).toBe("event list");
@@ -690,6 +690,29 @@ describe("checkSource: the stored event list", () => {
     const r2 = await checkSource(source({ last_events: events.slice(1) }), refused.deps, markAgainst(OTHER_HASH));
     expect(r2.stamped).toBe(false);
     expect(refused.writes).toEqual([]);
+  });
+
+  test("a row from the list route is read again for its stored list, and a failed read is only that source's error", async () => {
+    const { hash, events } = await stampedList();
+    const { last_events: _omitted, ...listRow } = source({ last_content_hash: hash, last_events: events });
+    const world = deps({ row: source({ last_content_hash: hash, last_events: events }) });
+    const r = await checkSource(listRow, world.deps, DRY_RUN);
+    expect(r.outcome).toBe("unchanged");
+    expect(r.compared_with).toBe("event list");
+    expect((world.deps.client.get as ReturnType<typeof mock>).mock.calls.map((c) => c[0])).toContain("/admin/sources/venue/1486");
+
+    const gone = deps({});
+    (gone.deps.client.get as ReturnType<typeof mock>).mockImplementation(async (path: string) => {
+      if (path === "/admin/sources/venue/1486") throw new APIError(404, undefined, "Source config not registered for this entity");
+      if (path === "/venues/search") return { venues: [{ id: AEG_VENUE.id, name: AEG_VENUE.name }] };
+      if (/^\/venues\/\d+\/shows$/.test(path)) return { total: 0 };
+      if (/^\/venues\/\d+$/.test(path)) return AEG_VENUE;
+      throw new Error(`unexpected GET ${path}`);
+    });
+    const failed = await checkSource(listRow, gone.deps, CONFIRM);
+    expect(failed.outcome).toBe("error");
+    expect(failed.reason).toContain("Source config not registered");
+    expect(gone.writes).toEqual([]);
   });
 
   test("a feed with more upcoming events than a stored list holds fails before anything is stamped", async () => {
@@ -768,9 +791,8 @@ describe("selectSources", () => {
     expect(out.run.map((s) => s.entity_id)).toEqual([3, 5]);
     expect(out.noAdapter.map((s) => s.entity_id)).toEqual([1, 2, 4]);
     expect(get).toHaveBeenCalledWith("/admin/sources", { max_failures: "5" });
-    // Each source it runs is read by the source read route, which alone carries the stored event list.
-    expect(get.mock.calls.map((c) => c[0])).toEqual(["/admin/sources", "/admin/sources/venue/3", "/admin/sources/venue/5"]);
-    expect(out.run.map((s) => s.last_events)).toEqual([null, null]);
+    // Selection reads only the list; each source's stored event list is read when it is checked.
+    expect(get.mock.calls.map((c) => c[0])).toEqual(["/admin/sources"]);
   });
 
   test("one venue source by id; a kind with no adapter is reported, not run", async () => {
