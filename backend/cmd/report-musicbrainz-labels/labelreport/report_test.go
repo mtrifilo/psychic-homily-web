@@ -408,6 +408,19 @@ func TestPrintAndJSON_NameTheArtistOrder(t *testing.T) {
 	assert.Contains(t, out.String(), "Artists covered, walked by next show: 3: browsed 0", "without its counts it still names its order")
 	assert.NotContains(t, out.String(), "walked by id")
 
+	// The rerun notes change only in next-show order with a limit.
+	byShow.Run.ArtistsFailed = []ArtistFailure{{ArtistID: 2, Error: "unexpected status code: 500"}}
+	out.Reset()
+	Print(&out, Build(byShow))
+	assert.Contains(t, out.String(), "(listed in the JSON); a rerun with the same --cache-dir sends for them again.\n", "without a limit")
+	assert.Contains(t, out.String(), "(within the limit, not reached; a rerun also retries the failed ones)")
+	byShow.Run.ArtistLimit = 3
+	out.Reset()
+	Print(&out, Build(byShow))
+	assert.Contains(t, out.String(), "(listed in the JSON); in next-show order a rerun sends for them only if they are still among its first 3 artists.\n")
+	assert.Contains(t, out.String(), "(within the limit, not reached; in next-show order a rerun may walk other artists)")
+	byShow.Run.ArtistsFailed, byShow.Run.ArtistLimit = nil, 0
+
 	noneTotal, noneCovered := 0, 0
 	byShow.Run.ArtistsWithUpcomingShow, byShow.Run.CoveredArtistsWithUpcomingShow = &noneTotal, &noneCovered
 	run = encodeRun(Build(byShow))

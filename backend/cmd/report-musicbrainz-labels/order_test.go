@@ -135,4 +135,13 @@ func TestOrderByNextShow_IsTotal(t *testing.T) {
 	}
 }
 
+// An order loadSnapshot does not know is refused before the database is
+// touched.
+func TestLoadSnapshot_RefusesAnUnknownOrder(t *testing.T) {
+	for _, order := range []string{"", "name", "next_show"} {
+		_, err := loadSnapshot(nil, order)
+		assert.ErrorContains(t, err, "unknown artist order", order)
+	}
+}
+
 func ptr[T any](v T) *T { return &v }

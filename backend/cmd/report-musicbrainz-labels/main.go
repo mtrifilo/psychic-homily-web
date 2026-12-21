@@ -22,12 +22,12 @@
 // groups and artist credits, keeping the releases of our release groups. A
 // browse longer than pipeline.ReleaseLabelBrowseMaxPages pages is reported as
 // truncated: an artist browse cut short keeps none of its releases, and a
-// release-group browse cut short keeps the pressings it walked. Each covered album no kept
-// artist browse returned gets one browse of its release group; the report
-// counts the albums taken from artist browses that may lack pressings
-// crediting only another of their artists. Every request goes through one
-// WithDeclineRetry view of a MusicBrainz client from the pipeline package,
-// at its pace.
+// release-group browse cut short keeps the pressings it walked. Each covered
+// album no kept artist browse returned gets one browse of its release group;
+// the report counts the albums taken from artist browses that may lack
+// pressings crediting only another of their artists. Every request goes
+// through one WithDeclineRetry view of a MusicBrainz client from the pipeline
+// package, at its pace.
 //
 // Every page MusicBrainz answers with HTTP 200 is saved in --cache-dir and
 // never requested again, so a rerun with the same directory sends only what
