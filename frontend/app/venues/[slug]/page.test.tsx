@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import type { ReactElement } from 'react'
+import { Suspense, isValidElement, type ReactElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import type { Root } from 'react-dom/client'
 import { act, render, waitFor } from '@testing-library/react'
@@ -84,6 +84,9 @@ import VenuePage, { generateMetadata } from './page'
 import { VenueDetail } from '@/features/venues'
 import { VenueShowsList } from '@/features/venues/components/VenueShowsList'
 import { venueUpcomingShowsUrl } from '@/features/venues/api'
+import { pageBody } from '@/test/pageBody'
+
+const VenuePageBody = pageBody(VenuePage)
 
 function buildVenue(overrides: Record<string, unknown> = {}) {
   return {
@@ -412,7 +415,7 @@ function stubVenueReads(venue: () => Response = () => okResponse(buildVenue())) 
 }
 
 async function renderPage(slug = 'the-rebel-lounge') {
-  return (await VenuePage({ params: Promise.resolve({ slug }) })) as ReactElement
+  return (await VenuePageBody({ params: Promise.resolve({ slug }) })) as ReactElement
 }
 
 /** Every dehydrated state the page hands a `HydrationBoundary`, outermost first. */
@@ -616,6 +619,59 @@ describe('VenuePage upcoming shows', () => {
       })
     },
   )
+})
+
+// The map iframe must be moved into place once while the HTML streams; both
+// boundaries are load-bearing for that (see the route's comment).
+describe('VenuePage loading boundaries', () => {
+  beforeEach(() => {
+    stubVenueReads()
+    upcomingFetchMock.mockImplementation(async () => upcomingResponse([]))
+  })
+
+  it('streams the body under one boundary whose fallback is the venue spinner', () => {
+    const route = VenuePage({ params: Promise.resolve({ slug: 'the-rebel-lounge' }) })
+
+    expect(route.type).toBe(Suspense)
+    const { fallback } = route.props as { fallback: ReactElement }
+    expect(renderToString(fallback)).toContain(LOADER)
+  })
+
+  it('gives VenueDetail its own boundary with the same spinner', async () => {
+    const route = VenuePage({ params: Promise.resolve({ slug: 'the-rebel-lounge' }) })
+    const outerFallback = (route.props as { fallback: ReactElement }).fallback
+
+    const inner = findElement(
+      await renderPage(),
+      node =>
+        node.type === Suspense &&
+        isValidElement((node.props as { children?: unknown }).children) &&
+        ((node.props as { children: ReactElement }).children.type === VenueDetail),
+    )
+
+    expect((inner.props as { fallback: ReactElement }).fallback.type).toBe(outerFallback.type)
+  })
+
+  it('returns a tree with no async server component in it', async () => {
+    // Every element-valued prop is walked, not only `children`: a component
+    // passed as a prop (a fallback, a slot) renders where it lands as well.
+    const asyncNames: string[] = []
+    const visit = (value: unknown): void => {
+      if (Array.isArray(value)) {
+        value.forEach(visit)
+        return
+      }
+      if (!isValidElement(value)) return
+      if (typeof value.type === 'function' && value.type.constructor.name === 'AsyncFunction') {
+        asyncNames.push(value.type.name)
+      }
+      Object.values(value.props as Record<string, unknown>).forEach(visit)
+    }
+
+    visit(await renderPage())
+
+    expect(asyncNames).toEqual([])
+  })
 })
 
 describe('VenuePage upcoming Save column', () => {
