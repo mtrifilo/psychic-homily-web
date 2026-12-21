@@ -32,9 +32,10 @@ function MagicLinkContent() {
   // the signed link, never from this page's URL: a plain sign-in link lands
   // where the page that asked for it was headed, and a link that connected
   // Google where the sign-in that started it was. The short delay shows the
-  // success card. A timer cleared before it fired (the page was hidden) is
-  // re-armed when the page is shown again; once it has fired it never is, or
-  // Back to this kept-mounted page would push the reader forward again.
+  // success card. The redirect replaces this page in history, so Back skips a
+  // link whose token is spent and can never land here to send it again. A
+  // timer cleared before it fired (the page was hidden) is re-armed when the
+  // page is shown again; once it has fired it never is.
   const destination =
     signIn.status === 'success' ? sanitizeReturnTo(signIn.data.return_to) : null
   const redirectedRef = useRef(false)
@@ -44,7 +45,7 @@ function MagicLinkContent() {
     }
     const redirectTimer = setTimeout(() => {
       redirectedRef.current = true
-      router.push(destination)
+      router.replace(destination)
     }, 1500)
     return () => clearTimeout(redirectTimer)
   }, [destination, router])

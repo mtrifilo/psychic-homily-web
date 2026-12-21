@@ -11,12 +11,13 @@ import {
 import MagicLinkPage from './page'
 
 const mockPush = vi.fn()
+const mockReplace = vi.fn()
 const mockSetUser = vi.fn()
 const mockVerify = vi.fn()
 
 let mockSearchParams = new URLSearchParams('token=magic-token')
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: mockPush }),
+  useRouter: () => ({ push: mockPush, replace: mockReplace }),
   useSearchParams: () => mockSearchParams,
 }))
 
@@ -41,6 +42,7 @@ const SIGNED_IN_USER = {
 describe('MagicLinkPage', () => {
   beforeEach(() => {
     mockPush.mockReset()
+    mockReplace.mockReset()
     mockSetUser.mockReset()
     mockVerify.mockReset()
     mockSearchParams = new URLSearchParams('token=magic-token')
@@ -68,7 +70,9 @@ describe('MagicLinkPage', () => {
     expect(screen.getByText('Signing you in...')).toBeInTheDocument()
   })
 
-  it('redirects after successful verification', async () => {
+  // The redirect replaces the spent link in history, so Back never returns to
+  // it and its token is never sent again.
+  it('redirects after successful verification, replacing the link page', async () => {
     vi.useFakeTimers()
     mockVerify.mockResolvedValue({ user: SIGNED_IN_USER })
 
@@ -83,7 +87,8 @@ describe('MagicLinkPage', () => {
       vi.advanceTimersByTime(1500)
     })
 
-    expect(mockPush).toHaveBeenCalledWith('/')
+    expect(mockReplace).toHaveBeenCalledWith('/')
+    expect(mockPush).not.toHaveBeenCalled()
   })
 
   // StrictMode's mount, unmount, mount runs effect cleanups after the request
@@ -102,8 +107,8 @@ describe('MagicLinkPage', () => {
     await act(async () => {
       vi.advanceTimersByTime(1500)
     })
-    expect(mockPush).toHaveBeenCalledTimes(1)
-    expect(mockPush).toHaveBeenCalledWith('/library')
+    expect(mockReplace).toHaveBeenCalledTimes(1)
+    expect(mockReplace).toHaveBeenCalledWith('/library')
   })
 
   it('lands a refused link under StrictMode', async () => {
@@ -149,7 +154,7 @@ describe('MagicLinkPage', () => {
     await act(async () => {
       vi.advanceTimersByTime(1500)
     })
-    expect(mockPush).toHaveBeenCalledWith('/')
+    expect(mockReplace).toHaveBeenCalledWith('/')
     expect(mockVerify).toHaveBeenCalledTimes(1)
   })
 
@@ -173,14 +178,14 @@ describe('MagicLinkPage', () => {
     await act(async () => {
       vi.advanceTimersByTime(3000)
     })
-    expect(mockPush).not.toHaveBeenCalled()
+    expect(mockReplace).not.toHaveBeenCalled()
 
     rerender(<Activity mode="visible">{page}</Activity>)
     await act(async () => {
       vi.advanceTimersByTime(1500)
     })
-    expect(mockPush).toHaveBeenCalledTimes(1)
-    expect(mockPush).toHaveBeenCalledWith('/library')
+    expect(mockReplace).toHaveBeenCalledTimes(1)
+    expect(mockReplace).toHaveBeenCalledWith('/library')
   })
 
   // Back to the page after its redirect shows the kept-mounted page again; it
@@ -196,7 +201,7 @@ describe('MagicLinkPage', () => {
     await act(async () => {
       vi.advanceTimersByTime(1500)
     })
-    expect(mockPush).toHaveBeenCalledTimes(1)
+    expect(mockReplace).toHaveBeenCalledTimes(1)
 
     rerender(<Activity mode="hidden">{page}</Activity>)
     rerender(<Activity mode="visible">{page}</Activity>)
@@ -204,7 +209,7 @@ describe('MagicLinkPage', () => {
       vi.advanceTimersByTime(3000)
     })
 
-    expect(mockPush).toHaveBeenCalledTimes(1)
+    expect(mockReplace).toHaveBeenCalledTimes(1)
     expect(mockVerify).toHaveBeenCalledTimes(1)
   })
 
@@ -224,7 +229,7 @@ describe('MagicLinkPage', () => {
       vi.advanceTimersByTime(1500)
     })
 
-    expect(mockPush).toHaveBeenCalledWith(expected)
+    expect(mockReplace).toHaveBeenCalledWith(expected)
   })
 
   // A plain sign-in link lands where the page that asked for it was headed,
@@ -250,7 +255,7 @@ describe('MagicLinkPage', () => {
       vi.advanceTimersByTime(1500)
     })
 
-    expect(mockPush).toHaveBeenCalledWith(expected)
+    expect(mockReplace).toHaveBeenCalledWith(expected)
   })
 
   it('renders "Link Expired" for a body-encoded INVALID_TOKEN error', async () => {
@@ -411,6 +416,6 @@ describe('MagicLinkPage', () => {
       vi.advanceTimersByTime(1500)
     })
 
-    expect(mockPush).not.toHaveBeenCalled()
+    expect(mockReplace).not.toHaveBeenCalled()
   })
 })
