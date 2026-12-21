@@ -178,7 +178,7 @@ type MusicBrainzClient struct {
 	*mbGate
 
 	client   *http.Client
-	baseURL  string // defaults to mbBaseURL; overridden in tests to point at httptest
+	baseURL  string // mbBaseURL unless set by NewMusicBrainzClientWithTransport or a test
 	minScore int
 
 	// retryDeclines makes this view wait out the back-off and send a declined
@@ -298,6 +298,23 @@ func NewMusicBrainzClient() *MusicBrainzClient {
 		baseURL:  mbBaseURL,
 		minScore: mbMinScore,
 	}
+}
+
+// MusicBrainzAPIBaseURL is the MusicBrainz API a client sends to unless given
+// another base URL.
+const MusicBrainzAPIBaseURL = mbBaseURL
+
+// NewMusicBrainzClientWithTransport returns a client with the pace, back-off,
+// timeout and User-Agent of NewMusicBrainzClient that sends every request,
+// redirects included, through transport to baseURL, or to MusicBrainz's API
+// when baseURL is empty.
+func NewMusicBrainzClientWithTransport(transport http.RoundTripper, baseURL string) *MusicBrainzClient {
+	c := NewMusicBrainzClient()
+	c.client.Transport = transport
+	if baseURL != "" {
+		c.baseURL = baseURL
+	}
+	return c
 }
 
 // WithDeclineRetry returns a view of c for work no HTTP request waits on and
