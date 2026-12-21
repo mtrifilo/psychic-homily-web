@@ -6,7 +6,7 @@
  */
 import { printable } from "../radio";
 import { readEventDate } from "../showTimes";
-import { goneEventsFoundIn, type StoredEvent } from "./eventList";
+import { storedEventsMovedTo, type StoredEvent } from "./eventList";
 import type { FeedEvent } from "./types";
 
 /**
@@ -193,19 +193,26 @@ function dateClass(e: FeedEvent, zone: string, window: DateWindow): "undated" | 
 
 /**
  * The room check, failed when listing a dropped room would bring back stored
- * events that now read as gone (goneEventsFoundIn): the room is a listed room
- * the feed renamed, or one it stopped naming, and those events have not gone.
+ * events the kept rooms no longer hold (storedEventsMovedTo): the room is a
+ * listed room the feed renamed, or one it stopped naming, and those events
+ * have not gone.
  * Each dropped room (events naming no room count as one) is tried on its own.
  * A dropped room holding no stored event, such as another venue's room on a
  * shared feed, never fails the check, nor does a listed room with no events.
  */
-export function roomMoveCheck(room: CheckResult, upcoming: FeedEvent[], otherRoomUpcoming: FeedEvent[], gone: StoredEvent[]): CheckResult {
-  if (gone.length === 0 || otherRoomUpcoming.length === 0) return room;
+export function roomMoveCheck(
+  room: CheckResult,
+  upcoming: FeedEvent[],
+  otherRoomUpcoming: FeedEvent[],
+  stored: StoredEvent[],
+  today: string,
+): CheckResult {
+  if (stored.length === 0 || otherRoomUpcoming.length === 0) return room;
   const byRoom = new Map<string, FeedEvent[]>();
   for (const e of otherRoomUpcoming) byRoom.set(roomKey(e.room), [...(byRoom.get(roomKey(e.room)) ?? []), e]);
   const moved: Array<{ room: string | undefined; count: number }> = [];
   for (const events of byRoom.values()) {
-    const count = goneEventsFoundIn(upcoming, events, gone).length;
+    const count = storedEventsMovedTo(upcoming, events, stored, today).length;
     if (count > 0) moved.push({ room: events[0].room, count });
   }
   if (moved.length === 0) return room;

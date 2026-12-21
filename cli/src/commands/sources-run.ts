@@ -25,7 +25,7 @@ import { dayInZone } from "../lib/showTimes";
 import { resolveVenueTimezone } from "../lib/timezone";
 import { adapterFor, parseRecipe, readFeed, scriptedKinds, FeedError, type FeedAdapter, type FeedFetcher } from "../lib/feeds";
 import { contentHash } from "../lib/feeds/contentHash";
-import { compareEvents, eventEntries, goneEvents, hasChanges, MAX_STORED_EVENTS, type EventChanges } from "../lib/feeds/eventList";
+import { compareEvents, eventEntries, hasChanges, MAX_STORED_EVENTS, type EventChanges } from "../lib/feeds/eventList";
 import { createFeedFetcher, shareFeedFetches } from "../lib/feeds/fetchFeed";
 import { countCheck, roomMoveCheck, screenEvents, upcomingCheck, type CheckResult, type DroppedCounts } from "../lib/feeds/screen";
 import { bestVenueMatch } from "./submit-show";
@@ -239,17 +239,6 @@ async function venueCheck(client: APIClient, venue: VenueRow): Promise<CheckResu
   return { name: "venue", passed: resolved?.id === venue.id, measured };
 }
 
-/**
- * Whether the row's last stamp is no older than its recipe. A list stamped
- * before the recipe was last written may hold a room the recipe since
- * stopped listing on purpose, so the room check does not judge by it.
- */
-function stampedUnderCurrentRecipe(row: SourceConfigInfo): boolean {
-  if (row.recipe_checked_at === null) return true;
-  if (row.last_refreshed_at === null) return false;
-  return Date.parse(row.last_refreshed_at) >= Date.parse(row.recipe_checked_at);
-}
-
 function failedChecksReason(checks: CheckResult[]): string {
   return checks
     .filter((c) => !c.passed)
@@ -260,11 +249,11 @@ function failedChecksReason(checks: CheckResult[]): string {
 /**
  * Check one source. A row with no last_events key (from the list route) is
  * read again by the read route once its checks pass, or before they are
- * judged when the room filter dropped upcoming events; that read failing is
- * this source's "error", not the run's. A stored event that would read as
- * gone but turns up in a room the recipe does not list fails the room check
- * (roomMoveCheck), so it is never reported gone, unless the recipe was
- * written after that list was stamped. A read route that still answers with
+ * judged when the room filter dropped upcoming events; that read failing
+ * once its checks pass is this source's "error", not the run's. A stored
+ * event that would read as gone but turns up in a room the recipe does not
+ * list fails the room check (roomMoveCheck), so it is never reported gone.
+ * A read route that still answers with
  * no last_events key is a server that does not store lists: the source is
  * compared by its content hash and stamped without a list, which that
  * server's refresh route would refuse. With a stored event list,
@@ -335,17 +324,21 @@ export async function checkSource(source: SourceDetail, deps: RunDeps, mode: Wri
     const readLastStamp = async (): Promise<SourceDetail> =>
       (sourceRow ??= "last_events" in source ? source : await getSource(deps.client, source.entity_type, String(source.entity_id)));
     const entries = eventEntries(upcoming);
-    // Read before the checks are judged, so the room check can name a renamed
-    // room even when the events it took away fail another check too. A failed
-    // read leaves the checks as they are; it is tried again, as this source's
-    // error, only once they pass.
+    let roomMoveJudged = false;
+    const judgeRoomMove = (row: SourceDetail): void => {
+      roomMoveJudged = true;
+      const storedList = row.last_events ?? null;
+      if (storedList === null || otherRoomUpcoming.length === 0) return;
+      report.checks = report.checks.map((c) => (c.name === "room" ? roomMoveCheck(c, upcoming, otherRoomUpcoming, storedList, today) : c));
+    };
+    // The room move is judged on the first stored list read. That read is
+    // tried before the checks are judged, so the room check can name a
+    // renamed room even when the events it took away fail another check too;
+    // if it fails, the checks are judged without the room move, and the room
+    // move is judged on the read made once they pass.
     if (otherRoomUpcoming.length > 0) {
       const row = await readLastStamp().catch(() => undefined);
-      const storedList = row && stampedUnderCurrentRecipe(row) ? (row.last_events ?? null) : null;
-      if (storedList !== null) {
-        const gone = goneEvents(entries, storedList, today);
-        report.checks = report.checks.map((c) => (c.name === "room" ? roomMoveCheck(c, upcoming, otherRoomUpcoming, gone) : c));
-      }
+      if (row !== undefined) judgeRoomMove(row);
     }
 
     if (report.checks.some((c) => !c.passed)) return await fail(failedChecksReason(report.checks));
@@ -354,6 +347,10 @@ export async function checkSource(source: SourceDetail, deps: RunDeps, mode: Wri
     }
 
     const lastStamp = await readLastStamp();
+    if (!roomMoveJudged) {
+      judgeRoomMove(lastStamp);
+      if (report.checks.some((c) => !c.passed)) return await fail(failedChecksReason(report.checks));
+    }
     const serverStoresLists = "last_events" in lastStamp;
     const storedList = lastStamp.last_events ?? null;
     report.previous_content_hash = lastStamp.last_content_hash;

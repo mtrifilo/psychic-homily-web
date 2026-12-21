@@ -158,6 +158,7 @@ function group(events: StoredEvent[]): EventChangeGroup {
  */
 export function compareEvents(current: StoredEvent[], stored: StoredEvent[], today: string): EventChanges {
   const storedByKey = new Map(stored.map((e) => [e.key, e]));
+  const currentKeys = new Set(current.map((e) => e.key));
   const added: StoredEvent[] = [];
   const changed: StoredEvent[] = [];
   for (const entry of current) {
@@ -165,33 +166,40 @@ export function compareEvents(current: StoredEvent[], stored: StoredEvent[], tod
     if (before === undefined) added.push(entry);
     else if (before.hash !== entry.hash) changed.push(entry);
   }
-  return { new: group(added), changed: group(changed), gone: group(goneEvents(current, stored, today)) };
+  const gone = stored.filter((e) => e.date >= today && !currentKeys.has(e.key));
+  return { new: group(added), changed: group(changed), gone: group(gone) };
 }
 
 /**
- * The events of `gone` that `added` accounts for: those a list keyed from
- * `current` and `added` together would hold again, under the entry of an
- * `added` event. A date-and-title key also needs the stored hash to match:
- * unrelated events on one day can share a title, while an event that only
- * changed room hashes alike, the room not being hashed.
+ * The stored events dated `today` or later that the `current` events no
+ * longer hold and the `moved` events do: what listing `moved` alongside
+ * `current` would bring back. A feed-id key is matched as compareEvents
+ * matches it, with `moved` keyed together with `current` as one read keys
+ * them. A date-and-title key is matched on its key without the "#n" suffix
+ * plus its hash, because suffixes are handed out across a whole read and
+ * shift when events leave it, and because unrelated events on one day can
+ * share a title, while an event that only changed room hashes alike (the
+ * room is not hashed). Such an event is therefore not found once anything
+ * else about it changed too.
  */
-export function goneEventsFoundIn(current: FeedEvent[], added: FeedEvent[], gone: StoredEvent[]): StoredEvent[] {
-  const addedHashes = new Set(added.map(eventHash));
-  const addedByKey = new Map(
-    eventEntries([...current, ...added])
-      .filter((e) => addedHashes.has(e.hash))
-      .map((e) => [e.key, e]),
-  );
-  return gone.filter((stored) => {
-    const entry = addedByKey.get(stored.key);
-    return entry !== undefined && (stored.key.startsWith(ID_KEY_PREFIX) || entry.hash === stored.hash);
+export function storedEventsMovedTo(current: FeedEvent[], moved: FeedEvent[], stored: StoredEvent[], today: string): StoredEvent[] {
+  const currentEntries = eventEntries(current);
+  const movedHashes = new Set(moved.map(eventHash));
+  const movedEntries = eventEntries([...current, ...moved]).filter((e) => movedHashes.has(e.hash));
+  const currentKeys = new Set(currentEntries.map((e) => e.key));
+  const movedKeys = new Set(movedEntries.map((e) => e.key));
+  const currentTitled = new Set(currentEntries.map(titledIdentity));
+  const movedTitled = new Set(movedEntries.map(titledIdentity));
+  return stored.filter((e) => {
+    if (e.date < today) return false;
+    if (e.key.startsWith(ID_KEY_PREFIX)) return !currentKeys.has(e.key) && movedKeys.has(e.key);
+    return !currentTitled.has(titledIdentity(e)) && movedTitled.has(titledIdentity(e));
   });
 }
 
-/** The stored events a comparison reads as gone: dated `today` or later, with a key `current` lacks. */
-export function goneEvents(current: StoredEvent[], stored: StoredEvent[], today: string): StoredEvent[] {
-  const currentKeys = new Set(current.map((e) => e.key));
-  return stored.filter((e) => e.date >= today && !currentKeys.has(e.key));
+/** A date-and-title keyed event's identity across reads: its key without the "#n" suffix, and its hash. */
+function titledIdentity(e: StoredEvent): string {
+  return `${e.key.replace(/#\d+$/, "")} ${e.hash}`;
 }
 
 /** Whether a comparison found anything for an agent to refresh. */

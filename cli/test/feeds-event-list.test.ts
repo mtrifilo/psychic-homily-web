@@ -6,7 +6,7 @@ import {
   eventEntries,
   EVENT_HASH_VERSION,
   eventHash,
-  goneEventsFoundIn,
+  storedEventsMovedTo,
   hasChanges,
   MAX_EVENT_KEY_LENGTH,
   MAX_EVENT_TITLE_LENGTH,
@@ -168,28 +168,45 @@ describe("compareEvents", () => {
   });
 });
 
-describe("goneEventsFoundIn", () => {
-  test("finds a gone event under another room's entry: by key alone for a feed id, by key and hash for a date and title", () => {
+describe("storedEventsMovedTo", () => {
+  const today = "2027-01-01";
+
+  test("finds a stored event the current events lost and the moved ones hold: by key for a feed id, by key and hash for a date and title", () => {
     const kept = event({ feedId: "1", title: "Kept" });
     const movedById = event({ feedId: "2", title: "Moved", room: "Inside" });
     const movedByTitle = event({ title: "Untitled Move", room: "Inside" });
     const stored = eventEntries([kept, { ...movedById, room: "Outdoor" }, { ...movedByTitle, room: "Outdoor" }]);
-    const gone = stored.filter((e) => e.title !== "Kept");
-    // The id-keyed event changed price as it moved and is still found; the date-and-title one is found while it hashes alike.
-    expect(goneEventsFoundIn([kept], [{ ...movedById, price: 30 }, movedByTitle], gone)).toEqual(gone);
-    expect(goneEventsFoundIn([kept], [{ ...movedByTitle, price: 30 }], gone)).toEqual([]);
+    const moved = stored.filter((e) => e.title !== "Kept");
+    // The id-keyed event changed price as it moved and is still found; the date-and-title one only while it hashes alike.
+    expect(storedEventsMovedTo([kept], [{ ...movedById, price: 30 }, movedByTitle], stored, today)).toEqual(moved);
+    expect(storedEventsMovedTo([kept], [{ ...movedByTitle, price: 30 }], stored, today)).toEqual([]);
+    // A stored event the current events still hold, or one already passed, is never found.
+    expect(storedEventsMovedTo([kept, { ...movedById, room: "Outdoor" }], [movedById], stored, today)).toEqual([]);
+    expect(storedEventsMovedTo([kept], [movedById, movedByTitle], stored, "2027-01-02")).toEqual([]);
   });
 
-  test("a kept event re-suffixed by an added one does not count as found", () => {
-    // Two same-titled shows one day share a date-and-title key; the second was cancelled.
+  test("another room's same-titled event that night does not stand in for a cancelled one, whichever takes the \"#2\" suffix", () => {
     const first = event({ title: "Open Mic", price: 5 });
     const cancelled = event({ title: "Open Mic", price: 6 });
     const stored = eventEntries([first, cancelled]);
-    const gone = stored.filter((e) => e.hash === eventHash(cancelled));
-    expect(gone).toHaveLength(1);
-    // Another venue's Open Mic that night keys alongside the kept one; whichever takes the "#2" suffix, the hashes differ.
     for (const price of [1, 99]) {
-      expect(goneEventsFoundIn([first], [event({ title: "Open Mic", price, room: "Elsewhere" })], gone)).toEqual([]);
+      expect(storedEventsMovedTo([first], [event({ title: "Open Mic", price, room: "Elsewhere" })], stored, today)).toEqual([]);
+    }
+  });
+
+  test("a renamed room's date-and-title event is found whichever \"#n\" suffix the stored list gave it", () => {
+    // Two listed rooms list the same title that night; the stored list suffixes them in hash order.
+    for (const [indoorPrice, outdoorPrice] of [
+      [5, 6],
+      [6, 5],
+      [1, 99],
+      [99, 1],
+    ]) {
+      const indoor = event({ title: "Fest Day 1", price: indoorPrice, room: "Indoor" });
+      const outdoor = event({ title: "Fest Day 1", price: outdoorPrice, room: "Outdoor" });
+      const stored = eventEntries([indoor, outdoor]);
+      const found = storedEventsMovedTo([indoor], [{ ...outdoor, room: "Outside" }], stored, today);
+      expect(found.map((e) => e.hash)).toEqual([eventHash(outdoor)]);
     }
   });
 });

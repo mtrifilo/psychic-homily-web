@@ -818,32 +818,50 @@ describe("checkSource: stored events in a room the recipe does not list", () => 
     expect(gone.event_changes!.gone).toEqual({ count: 1, sample: [{ date: "2027-01-15", title: "Synthetic Act 2" }] });
   });
 
-  test("a list stamped before the recipe was last written is not judged by: the recipe may have dropped a room on purpose", async () => {
+  test("a recipe written after the list was stamped still fails the check: the rename is judged whatever the recipe's age", async () => {
     const stored = await stampMohawk(MOHAWK_ROOMS, MOHAWK_EVENTS);
-    const stampedAt = (refreshed: string, recipe: string) =>
-      mohawk(MOHAWK_ROOMS, { last_events: stored, last_refreshed_at: refreshed, recipe_checked_at: recipe });
-    const after = await checkSource(stampedAt("2026-12-20T00:00:00Z", "2026-12-21T00:00:00Z"), mohawkDeps(RENAMED).deps, DRY_RUN);
-    expect(after.checks.find((c) => c.name === "room")!.passed).toBe(true);
-    expect(after.outcome).toBe("changed");
-    expect(after.event_changes!.gone.count).toBe(2);
-
-    const before = await checkSource(stampedAt("2026-12-21T00:00:00Z", "2026-12-20T00:00:00Z"), mohawkDeps(RENAMED).deps, DRY_RUN);
-    expect(before.checks.find((c) => c.name === "room")!.passed).toBe(false);
+    for (const [refreshed, recipe] of [
+      ["2026-12-20T00:00:00Z", "2026-12-21T00:00:00Z"],
+      ["2026-12-21T00:00:00Z", "2026-12-20T00:00:00Z"],
+    ]) {
+      const row = mohawk(MOHAWK_ROOMS, { last_events: stored, last_refreshed_at: refreshed, recipe_checked_at: recipe });
+      const r = await checkSource(row, mohawkDeps(RENAMED).deps, DRY_RUN);
+      expect(r.checks.find((c) => c.name === "room")!.passed).toBe(false);
+      expect(r.event_changes).toBeNull();
+    }
   });
 
-  test("a failed early read of the stored list leaves a failing source failed and recorded, as before", async () => {
+  /** A list-route row whose source read fails the first `failures` times it is asked for. */
+  function flakyRead(stored: StoredEvent[], failures: number, world: World = {}) {
     const { last_events: _omitted, ...listRow } = mohawk(MOHAWK_ROOMS);
-    const { deps: d, writes } = mohawkDeps(RENAMED, { storedUpcoming: 3 });
+    const { deps: d, writes } = mohawkDeps(RENAMED, { row: mohawk(MOHAWK_ROOMS, { last_events: stored }), ...world });
     const get = d.client.get as ReturnType<typeof mock>;
     const answer = get.getMockImplementation()!;
+    let reads = 0;
     get.mockImplementation(async (path: string, ...rest: unknown[]) => {
-      if (path === "/admin/sources/venue/166") throw new APIError(500, undefined, "read failed");
+      if (path === "/admin/sources/venue/166" && reads++ < failures) throw new APIError(500, undefined, "read failed");
       return answer(path, ...rest);
     });
+    return { listRow, deps: d, writes };
+  }
+
+  test("a failed early read of the stored list leaves a failing source failed and recorded, as before", async () => {
+    const stored = await stampMohawk(MOHAWK_ROOMS, MOHAWK_EVENTS);
+    const { listRow, deps: d, writes } = flakyRead(stored, Infinity, { storedUpcoming: 3 });
     const r = await checkSource(listRow, d, CONFIRM);
     expect(r.outcome).toBe("failed");
     expect(r.failure_recorded).toBe(true);
     expect(r.checks.filter((c) => !c.passed).map((c) => c.name)).toEqual(["count"]);
+    expect(writes.map((w) => w.path)).toEqual(["/admin/sources/failure"]);
+  });
+
+  test("when the early read fails and the later one succeeds, the room move is still judged before comparing", async () => {
+    const stored = await stampMohawk(MOHAWK_ROOMS, MOHAWK_EVENTS);
+    const { listRow, deps: d, writes } = flakyRead(stored, 1);
+    const r = await checkSource(listRow, d, CONFIRM);
+    expect(r.outcome).toBe("failed");
+    expect(r.event_changes).toBeNull();
+    expect(r.reason).toContain('room: 2 stored events now file under "Mohawk Outside"');
     expect(writes.map((w) => w.path)).toEqual(["/admin/sources/failure"]);
   });
 
