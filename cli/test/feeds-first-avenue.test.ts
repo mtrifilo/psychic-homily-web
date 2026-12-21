@@ -6,6 +6,8 @@ import { adapterFor, readFeed, scriptedKinds, FeedError, MAX_FEED_PAGES } from "
 import { shareFeedFetches } from "../src/lib/feeds/fetchFeed";
 import { screenEvents } from "../src/lib/feeds/screen";
 import { showEventDateBound } from "../src/lib/dateBound";
+import { sharedFetchPlan } from "../src/commands/sources-run";
+import type { SourceConfigInfo } from "../src/commands/sources";
 import { dayInZone } from "../src/lib/showTimes";
 import type { FeedFetcher, FeedPageContext, FeedRun } from "../src/lib/feeds/types";
 
@@ -114,6 +116,17 @@ describe("first-avenue-shows: registration and first request", () => {
     expect(firstAvenueShowsAdapter.firstUrl({ url: SHOWS_URL }, "2027-01-01")).toBe(`${SHOWS_URL}?start_date=20270101`);
   });
 
+  test("every recipe spelling of the calendar makes the same request, so the rooms share it", () => {
+    for (const url of [
+      "https://first-avenue.com/shows",
+      "https://first-avenue.com/shows/",
+      "https://first-avenue.com/shows?post_type=event&start_date=20261101",
+      "https://first-avenue.com/shows/?start_date=<YYYYMM01>#list",
+    ]) {
+      expect(firstAvenueShowsAdapter.firstUrl({ url }, "2026-12-21")).toBe(DECEMBER_URL);
+    }
+  });
+
   test("a recipe URL that is not a URL is the source's failure", () => {
     expect(() => firstAvenueShowsAdapter.firstUrl({ url: "not a url" }, "2026-12-21")).toThrow(FeedError);
   });
@@ -135,13 +148,12 @@ describe("first-avenue-shows: one month page", () => {
     ]);
   });
 
-  test("reads every field the card prints", () => {
+  test("reads every field the card prints; the last card stops at the closing month links, so the aside's badge and h5 are not its own", () => {
     expect(page.events).toEqual([
       {
         date: "2026-12-04",
         acts: [{ name: "The Paper Lanterns" }, { name: "Glass Orchard" }, { name: "Low Tide Choir" }, { name: "Marrow & Pine" }],
         room: "Turf Club",
-        ticketUrl: "https://www.axs.com/events/100001/the-paper-lanterns-tickets?skin=turfclub&src=list",
         feedId: "900101",
       },
       {
@@ -175,8 +187,7 @@ describe("first-avenue-shows: one month page", () => {
     expect(page.nextUrl).toBe(`${SHOWS_URL}?start_date=20270101`);
   });
 
-  test("a card printing another month is left to that month's own page (the fixture's Jan 1 card, post-900107)", () => {
-    expect(page.events.some((e) => e.feedId === "900107")).toBe(false);
+  test("a card printing another month, which the live pages never do, is left to that month's own page", () => {
     const january = monthPage("January 2027", [
       { id: 1, month: "Dec", day: 31, room: "Turf Club", headline: "Last Year" },
       { id: 2, month: "Jan", day: 2, room: "Turf Club", headline: "This Month" },
@@ -193,6 +204,62 @@ describe("first-avenue-shows: one month page", () => {
       { name: "Black Country, New Road" },
       { name: "Earth, Wind & Fire" },
     ]);
+  });
+
+  test("a list headline's subtitle is cut before the list is split", () => {
+    const body = monthPage("December 2026", [
+      { id: 1, month: "Dec", day: 4, room: "Turf Club", headline: "Alpha <em>and</em> Beta &#9188; Live, Loud <em>and</em> Late" },
+    ]);
+    const event = firstAvenueShowsAdapter.parsePage(body, contextFor(DECEMBER_URL)).events[0];
+    expect(event.acts).toEqual([{ name: "Alpha" }, { name: "Beta" }]);
+    expect(event.title).toBe("Alpha and Beta ⏤ Live, Loud and Late");
+  });
+
+  test("a headline's leading label presents its act and a later label ends the act's name", () => {
+    const body = monthPage("December 2026", [
+      { id: 1, month: "Dec", day: 4, room: "Turf Club", headline: "<em>Example Ballet presents</em>&nbsp;<br>Nutcracker" },
+      { id: 2, month: "Dec", day: 5, room: "Turf Club", headline: "Lead Example <em>with a little help from his friends</em>" },
+      { id: 3, month: "Dec", day: 6, room: "Turf Club", headline: "Lead Example <em>ft.</em> Example String&nbsp;Quartet" },
+    ]);
+    const events = firstAvenueShowsAdapter.parsePage(body, contextFor(DECEMBER_URL)).events;
+    expect(events.map((e) => e.acts)).toEqual([[{ name: "Nutcracker" }], [{ name: "Lead Example" }], [{ name: "Lead Example" }]]);
+    expect(events[2].title).toBe("Lead Example ft. Example String Quartet");
+  });
+
+  test("a marked \"and\" with &nbsp; inside its em still separates acts", () => {
+    const body = monthPage("December 2026", [
+      { id: 1, month: "Dec", day: 4, room: "Turf Club", headline: "Lead", support: "<em>with</em> Alpha <em>and&nbsp;</em>Beta" },
+    ]);
+    expect(firstAvenueShowsAdapter.parsePage(body, contextFor(DECEMBER_URL)).events[0].acts).toEqual([
+      { name: "Lead" },
+      { name: "Alpha" },
+      { name: "Beta" },
+    ]);
+  });
+
+  test("support labels: a plural guest label covers the rest of the list; featuring is dropped; a credit drops its piece; another label stays in the name", () => {
+    const body = monthPage("December 2026", [
+      { id: 1, month: "Dec", day: 4, room: "Turf Club", headline: "Lead", support: "<em>with special guests</em> Alpha, Beta <em>and</em> Gamma" },
+      { id: 2, month: "Dec", day: 5, room: "Turf Club", headline: "Lead", support: "<em>featuring</em> Alpha, Beta <em>and</em> Gamma" },
+      { id: 3, month: "Dec", day: 6, room: "Turf Club", headline: "Lead", support: "<em>with</em> <em>DJ</em> Shane <em>and</em> <em>visuals by</em> Example Studio" },
+    ]);
+    const [guests, featuring, dj] = firstAvenueShowsAdapter.parsePage(body, contextFor(DECEMBER_URL)).events;
+    expect(guests.acts).toEqual([
+      { name: "Lead" },
+      { name: "Alpha", setType: "special_guest" },
+      { name: "Beta", setType: "special_guest" },
+      { name: "Gamma", setType: "special_guest" },
+    ]);
+    expect(featuring.acts).toEqual([{ name: "Lead" }, { name: "Alpha" }, { name: "Beta" }, { name: "Gamma" }]);
+    expect(dj.acts).toEqual([{ name: "Lead" }, { name: "DJ Shane" }]);
+  });
+
+  test("a status badge is found whatever the order of its classes", () => {
+    const body = monthPage("December 2026", [{ id: 1, month: "Dec", day: 4, room: "Turf Club", headline: "Lead" }]).replace(
+      '<h4 class=" lg ">',
+      '<div class="badge badge-sold-out status"><span>Cancelled</span></div><h4 class=" lg ">',
+    );
+    expect(firstAvenueShowsAdapter.parsePage(body, contextFor(DECEMBER_URL)).events[0].feedExcluded).toBe("cancelled");
   });
 
   test("a marked special guest label keeps its act as a special guest; another marked label credits a non-act", () => {
@@ -290,6 +357,32 @@ describe("first-avenue-shows: the month walk", () => {
     const { pages } = await readFeed(firstAvenueShowsAdapter, { url: SHOWS_URL }, run, calendarServer());
     expect(pages).toBe(20);
     expect(pages).toBeLessThanOrEqual(MAX_FEED_PAGES);
+  });
+
+  test("the run's plan gives rooms whose recipes spell the calendar differently one shared fetcher", () => {
+    const room = (id: number, url: string): SourceConfigInfo => ({
+      id,
+      entity_type: "venue",
+      entity_id: id,
+      source_url: SHOWS_URL,
+      last_refreshed_at: null,
+      last_content_hash: null,
+      consecutive_failures: 0,
+      fetch_kind: "first-avenue-shows",
+      fetch_config: { fetch: [{ url }], room_name: `Room ${id}` },
+      recipe_checked_at: null,
+      last_failure_reason: null,
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-01T00:00:00Z",
+    });
+    const direct: FeedFetcher = async (url) => ({ body: "", url });
+    const fetcherFor = sharedFetchPlan(
+      [room(1, "https://first-avenue.com/shows/?start_date=<YYYYMM01>"), room(2, "https://first-avenue.com/shows?post_type=event")],
+      direct,
+    );
+    const first = fetcherFor(0);
+    expect(first).not.toBe(direct);
+    expect(fetcherFor(1)).toBe(first);
   });
 
   test("venues sharing the calendar fetch each month once, and each keeps only its own room", async () => {

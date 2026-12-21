@@ -3,6 +3,13 @@
  * first-avenue.com/shows/?start_date=YYYYMMDD, one server-rendered HTML page
  * a month. One calendar lists every room First Avenue books (its own clubs
  * and partner rooms), so each venue's recipe names its room in room_name.
+ * The kind names the site, not a platform: the markup and the page checks
+ * below belong to this one custom WordPress theme, which no other registered
+ * venue shares.
+ *
+ * Requests: every request is the recipe URL's origin and path (with a
+ * trailing slash) and only start_date, whatever else the recipe wrote, so all
+ * of the site's rooms make the same requests and share them in a run.
  *
  * Paging: the walk starts at the run date's month (start_date set to its
  * first day, whatever the recipe wrote there) and asks for each next month
@@ -18,33 +25,42 @@
  * Fields read from each div.show_list_item card:
  *  - id="post-<id>": the event's key in the stored event list.
  *  - .month and .day ("Dec", "1"): the day. The card states no year; it is
- *    the page month's year. A card printing another month is left out: that
- *    month's own page lists it, and reading it twice would store the show
- *    twice. The /event/YYYY-MM-<slug>/ link is not read: a rescheduled show
- *    keeps its original slug.
+ *    the page month's year, which is right only because a card printing
+ *    another month is left out (the live pages print none): that month's own
+ *    page lists it, and reading it twice would store the show twice. The
+ *    /event/YYYY-MM-<slug>/ link is not read: a rescheduled show keeps its
+ *    original slug.
  *  - .venue_name: the room. Each card prints its date and label twice (phone
  *    and desktop markup); the first is read.
- *  - the h4 headline: the title, and the bill read by the shared rule after
- *    its subtitle. First Avenue prints its subtitle dash as U+23E4.
+ *  - the h4 headline: the title, and the bill (below). First Avenue prints its
+ *    subtitle dash as U+23E4.
  *  - the h5 support line ("<em>with</em> A, B <em>and</em> C"): support acts.
  *  - a status badge reading Cancelled or Postponed: the feed's own exclusion.
  *    Its class does not say which (a cancelled show carries badge-sold-out).
- *  - the "Buy Tickets" link: the ticket URL.
+ *    This is the one field no check guards: a badge the reader stops finding
+ *    lists a cancelled show as on.
  *
  * Bill: the feed sets the "and" of a list in <em>, apart from an "and" or "&"
  * inside a name, so a marked "and" (or a trailing marked "and more!", which
  * is not an act) separates acts and makes its line a comma list. A line with
  * neither is never split at a comma ("Black Country, New Road"); a comma
  * inside a name on a list line is still split, which the markup cannot tell
- * apart. A support piece opening with its own marked label credits a non-act
- * ("<em>lights from</em> ...") and is left out, unless the label is a special
- * guest one, whose act is kept as a special guest.
+ * apart. Other words the feed marks are labels, not names:
+ *  - headline: the subtitle is cut from the whole line before it is split. A
+ *    leading label presents the act ("<em>X presents</em> Nutcracker") and is
+ *    dropped; a later one ends the act's name ("A <em>ft.</em> B" reads A).
+ *  - support line: a leading "with" is dropped. A special guest label makes
+ *    its piece and every later piece special guests. A label ending in "from"
+ *    or "by" credits a non-act ("<em>lights from</em> ...") and drops its
+ *    piece. "featuring" (or "feat.", "ft.") is dropped; any other label stays
+ *    part of the name ("<em>DJ</em> Shane").
  *
  * Not read: the h6 tagline (it mixes tour names with house marks such as
- * "Local Show"), and doors, show time, price and age, which the month page
- * does not print.
+ * "Local Show"); the "Buy Tickets" link, which the site removes once a show
+ * has passed, so reading it would change a show's hash on its own day; and
+ * doors, show time, price and age, which the month page does not print.
  */
-import { cleanHtmlText, decodeEntities, feedId, httpUrl, titleBeyondAct } from "./fields";
+import { cleanHtmlText, feedId, titleBeyondAct } from "./fields";
 import { dedupeParts, splitBill, textBeforeSubtitle, type BillPart } from "./lineup";
 import { FeedError, type ContextFeedAdapter, type FeedAct, type FeedEvent, type FeedPage, type FeedPageContext, type Recipe } from "./types";
 
@@ -74,7 +90,7 @@ interface Month {
 export const firstAvenueShowsAdapter: ContextFeedAdapter = {
   kind: KIND,
   firstUrl(recipe: Recipe, runDate: string): string {
-    return withStartDate(recipe.url, { year: Number(runDate.slice(0, 4)), month: Number(runDate.slice(5, 7)) });
+    return withStartDate(canonicalShowsUrl(recipe.url), { year: Number(runDate.slice(0, 4)), month: Number(runDate.slice(5, 7)) });
   },
   parsePage(body: string, context: FeedPageContext): FeedPage {
     const requested = requestedMonth(context.url);
@@ -98,13 +114,20 @@ export const firstAvenueShowsAdapter: ContextFeedAdapter = {
 
 // --- Months and URLs ---
 
-function withStartDate(url: string, month: Month): string {
+/** The recipe URL's origin and path, the path ending in one slash, with no query or fragment. */
+function canonicalShowsUrl(url: string): string {
   let parsed: URL;
   try {
     parsed = new URL(url);
   } catch {
     throw new FeedError(`${KIND}: the recipe URL is not a valid URL`);
   }
+  return `${parsed.origin}${parsed.pathname.replace(/\/*$/, "/")}`;
+}
+
+/** The URL with its start_date set to the month's first day; every other part is kept. */
+function withStartDate(url: string, month: Month): string {
+  const parsed = new URL(url);
   parsed.searchParams.set("start_date", firstDay(month).replaceAll("-", ""));
   return parsed.toString();
 }
@@ -185,10 +208,8 @@ function toEvent(card: Card, page: Month): FeedEvent {
   if (eventTitle) event.title = eventTitle;
   const room = htmlText(firstMatch(card.html, /<div\b[^>]*\bclass="venue_name"[^>]*>([\s\S]*?)<\/div>/i) ?? "");
   if (room) event.room = room;
-  const status = htmlText(firstMatch(card.html, /<div\b[^>]*\bclass="status badge\b[^"]*"[^>]*>([\s\S]*?)<\/div>/i) ?? "");
+  const status = htmlText(firstMatch(card.html, /<div\b[^>]*\bclass="[^"]*\bbadge\b[^"]*"[^>]*>([\s\S]*?)<\/div>/i) ?? "");
   if (/^(?:cancell?ed|postponed)$/i.test(status)) event.feedExcluded = status.toLowerCase();
-  const ticketUrl = ticketLink(card.html);
-  if (ticketUrl) event.ticketUrl = ticketUrl;
   const id = feedId(/\bid="post-(\d+)"/.exec(card.tag)?.[1]);
   if (id !== undefined) event.feedId = id;
   return event;
@@ -209,50 +230,78 @@ function cardDate(html: string, page: Month): string | null {
   return `${page.year}-${String(month).padStart(2, "0")}-${dayText.padStart(2, "0")}`;
 }
 
-function ticketLink(html: string): string | undefined {
-  for (const link of html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
-    if (!/^buy tickets$/i.test(htmlText(link[2]))) continue;
-    const href = /\bhref="([^"]*)"/i.exec(link[1])?.[1];
-    return href === undefined ? undefined : httpUrl(decodeEntities(href));
-  }
-  return undefined;
-}
-
 // --- Bill ---
 
 /** Not global: test() on a global pattern keeps state between calls; split() splits at every match regardless. */
-const MARKED_AND = /<em>\s*and\s*<\/em>/i;
-const MARKED_MORE = /<em>\s*and(?:\s|&nbsp;)+more!?\s*<\/em>/gi;
-const MARKED_WITH = /^(?:\s|&nbsp;)*<em>\s*with\s*<\/em>/i;
-const MARKED_LABEL = /^(?:\s|&nbsp;)*<em>([\s\S]*?)<\/em>/i;
+const MARKED_AND = /<em>(?:\s|&nbsp;)*and(?:\s|&nbsp;)*<\/em>/i;
+const MARKED_MORE = /<em>(?:\s|&nbsp;)*and(?:\s|&nbsp;)+more!?(?:\s|&nbsp;)*<\/em>/gi;
+const MARKED_LABEL = /<em>([\s\S]*?)<\/em>/gi;
+/** Private-use characters standing in a line's text for a marked "and" and for each end of another marked label. */
+const LIST_MARK = "";
+const LABEL_MARK = "";
+const LIST_SPLIT = /[,]/;
+const LEADING_LABEL = /^\s*([^]*)/;
 const SPECIAL_GUEST_LABEL = /^(?:with\s+)?(?:(?:&|and)\s+)?special\s+guests?\s*:?$/i;
+const CREDIT_LABEL = /\b(?:from|by)\s*:?$/i;
+const FEATURING_LABEL = /^(?:featuring|feat\.?|ft\.?)$/i;
 const SUBTITLE_DASH = /\s⏤\s/g;
 
-/** The headline's acts: each piece by the shared rule on its text before any subtitle. */
-function headlineParts(html: string): BillPart[] {
-  return billPieces(html).flatMap((piece) => splitBill(textBeforeSubtitle(htmlText(piece).replace(SUBTITLE_DASH, " – "))));
-}
-
-/** The support line's acts, each support unless it reads as a special guest. */
-function supportParts(html: string): BillPart[] {
-  return billPieces(html.replace(MARKED_WITH, ""))
-    .filter((piece) => {
-      const label = MARKED_LABEL.exec(piece);
-      return label === null || SPECIAL_GUEST_LABEL.test(htmlText(label[1]));
-    })
-    .flatMap((piece) => splitBill(htmlText(piece)))
-    .map((part) => ({ name: part.name, role: part.role === "special_guest" ? "special_guest" : "support" }));
-}
-
 /**
- * A line's pieces. A list line (one with a marked "and" or "and more!") splits
- * at each marked "and" and each comma, with the "and more!" dropped; any
- * other line is one piece.
+ * A bill line as text with its marks: each marked "and" as LIST_MARK, each
+ * other label's text between LABEL_MARKs, and whether the line is a list.
  */
-function billPieces(html: string): string[] {
-  const withoutMore = html.replace(MARKED_MORE, "");
-  if (withoutMore === html && !MARKED_AND.test(html)) return [html];
-  return withoutMore.split(MARKED_AND).flatMap((piece) => piece.split(","));
+function markedLine(html: string): { text: string; isList: boolean } {
+  const withoutMore = html.replace(MARKED_MORE, " ");
+  const isList = withoutMore !== html || MARKED_AND.test(html);
+  const marked = withoutMore
+    .split(MARKED_AND)
+    .join(` ${LIST_MARK} `)
+    .replace(MARKED_LABEL, (_whole, label: string) => ` ${LABEL_MARK}${htmlText(label)}${LABEL_MARK} `);
+  return { text: htmlText(marked), isList };
+}
+
+function listPieces(line: { text: string; isList: boolean }): string[] {
+  return line.isList ? line.text.split(LIST_SPLIT) : [line.text];
+}
+
+/** Label marks removed, their text kept. */
+function unmarked(text: string): string {
+  return text.replaceAll(LABEL_MARK, " ").replaceAll(LIST_MARK, " ");
+}
+
+/** The headline's acts, read from the line before its subtitle. */
+function headlineParts(html: string): BillPart[] {
+  const line = markedLine(html);
+  const head = textBeforeSubtitle(line.text.replace(SUBTITLE_DASH, " – "));
+  return listPieces({ text: head, isList: line.isList }).flatMap((piece) => {
+    const name = piece.replace(LEADING_LABEL, "");
+    const cut = name.indexOf(LABEL_MARK);
+    return splitBill(cut < 0 ? name : name.slice(0, cut));
+  });
+}
+
+/** The support line's acts: support, or special guests from a special guest label on. */
+function supportParts(html: string): BillPart[] {
+  const parts: BillPart[] = [];
+  let guests = false;
+  listPieces(markedLine(html)).forEach((raw, index) => {
+    let piece = raw;
+    let label = LEADING_LABEL.exec(piece);
+    if (index === 0 && label && /^with$/i.test(label[1].trim())) {
+      piece = piece.replace(LEADING_LABEL, "");
+      label = LEADING_LABEL.exec(piece);
+    }
+    if (label) {
+      const text = label[1].trim();
+      if (CREDIT_LABEL.test(text)) return;
+      if (SPECIAL_GUEST_LABEL.test(text)) guests = true;
+      if (SPECIAL_GUEST_LABEL.test(text) || FEATURING_LABEL.test(text)) piece = piece.replace(LEADING_LABEL, "");
+    }
+    for (const part of splitBill(unmarked(piece))) {
+      parts.push({ name: part.name, role: guests || part.role === "special_guest" ? "special_guest" : "support" });
+    }
+  });
+  return parts;
 }
 
 // --- Markup ---
