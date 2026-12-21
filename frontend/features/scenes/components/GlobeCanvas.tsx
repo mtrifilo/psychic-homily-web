@@ -713,7 +713,7 @@ function GlobeMap({
     return mountVenueNameLabels(mapReady, {
       venues: venues.filter((v) => !stacked.has(v.id)),
       labelElement: venueNameLabelElement,
-      stackMarkers: () => stackMarkersRef.current,
+      stackMarkers: stackMarkersRef.current,
     })
   }, [mapReady, venues, venueStacks])
 

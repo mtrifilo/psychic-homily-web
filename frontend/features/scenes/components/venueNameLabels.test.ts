@@ -149,7 +149,7 @@ describe('mountVenueNameLabels', () => {
     mountVenueNameLabels(map as unknown as maplibregl.Map, {
       venues,
       labelElement,
-      stackMarkers: () => stacks,
+      stackMarkers: stacks,
     })
 
   it('hangs each name below its pin, by the pin radius plus 3 px', () => {
@@ -162,23 +162,7 @@ describe('mountVenueNameLabels', () => {
     expect(venueNameOffsetPx(9)).toBe(13)
   })
 
-  it('keeps the busier of two names that overlap, and names both once they are apart', () => {
-    const busy = venue({ id: 1, name: 'Crescent Ballroom', upcomingShowCount: 20, lat: 33.45 })
-    const quiet = venue({ id: 2, name: 'Linger Longer', upcomingShowCount: 2, lat: 33.451 })
-    // 10 px apart: the names' 18 px lines overlap.
-    map.place(busy, 100, 110)
-    map.place(quiet, 100, 100)
-    const stop = mount([quiet, busy])
-    expect(drawnNames(map)).toEqual(['Crescent Ballroom'])
-
-    // Zoomed in: the pins are 80 px apart and the names clear each other.
-    map.place(quiet, 100, 30)
-    map.fire('moveend')
-    expect(drawnNames(map)).toEqual(['Crescent Ballroom', 'Linger Longer'])
-    stop()
-  })
-
-  it('lays out only when the camera settles, never during a move', () => {
+  it('keeps the busier of two names that overlap, and lays out again only when the camera settles', () => {
     const busy = venue({ id: 1, name: 'Crescent Ballroom', upcomingShowCount: 20, lat: 33.45 })
     const quiet = venue({ id: 2, name: 'Linger Longer', upcomingShowCount: 2, lat: 33.451 })
     map.place(busy, 100, 110)

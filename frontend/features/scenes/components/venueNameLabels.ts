@@ -1,5 +1,5 @@
 import * as maplibregl from 'maplibre-gl'
-import type { Box } from '../basemap/globePlaces'
+import { type Box, boxRelativeTo } from '../basemap/globePlaces'
 import { type VenueNameCandidate, labelledVenuePinIds } from '../cityView'
 import type { VenuePin } from './globeTypes'
 import { venuePinRadiusPx } from './venuePinLayer'
@@ -15,11 +15,11 @@ export interface VenueNameLabelOptions {
   /** Builds a name label element in the map's label style. */
   labelElement: (name: string) => HTMLElement
   /**
-   * The stack markers on the map, read at each layout. Each is anchored by
-   * its top edge (`anchor: 'top'`), and each child of its element (the badge
-   * and the label) is a box a venue name must stay clear of.
+   * The stack markers on the map. Each is anchored by its top edge
+   * (`anchor: 'top'`), and each child of its element (the badge and the
+   * label) is a box a venue name must stay clear of.
    */
-  stackMarkers: () => readonly maplibregl.Marker[]
+  stackMarkers: readonly maplibregl.Marker[]
 }
 
 interface Size {
@@ -53,10 +53,14 @@ function topAnchoredBox(
  * changed, at once and with no transition.
  *
  * A name's box is its pin's screen point plus the label's rendered size,
- * measured at each layout from a hidden copy of the label in the map
- * container, so it is in the font the label is drawn in at that moment.
- * While the web font is still loading the size is the fallback font's; once
- * it has loaded the labels are laid out again. Returns the teardown.
+ * measured from a hidden copy of the label in the map container when mounted.
+ * Sizes do not depend on the camera, so a settle reuses them. While the web
+ * font is still loading they are the fallback font's; once it has loaded they
+ * are measured again and the labels laid out again. Returns the teardown.
+ *
+ * Stack marker boxes are computed from the projection too, not read from the
+ * markers' live positions: MapLibre moves a marker into its rounded resting
+ * place in its own `moveend` listener, which may run after this one.
  */
 export function mountVenueNameLabels(
   map: maplibregl.Map,
@@ -87,7 +91,7 @@ export function mountVenueNameLabels(
 
   const stackBoxes = (): Box[] => {
     const boxes: Box[] = []
-    for (const marker of stackMarkers()) {
+    for (const marker of stackMarkers) {
       const el = marker.getElement()
       const whole = el.getBoundingClientRect()
       const lngLat = marker.getLngLat()
@@ -95,21 +99,15 @@ export function mountVenueNameLabels(
         width: whole.width,
         height: whole.height,
       })
-      for (const part of el.children) {
-        const r = part.getBoundingClientRect()
-        boxes.push({
-          left: origin.left + (r.left - whole.left),
-          top: origin.top + (r.top - whole.top),
-          right: origin.left + (r.right - whole.left),
-          bottom: origin.top + (r.bottom - whole.top),
-        })
-      }
+      // A child's place inside the element, moved to where the element rests.
+      const shift = { left: whole.left - origin.left, top: whole.top - origin.top }
+      for (const part of el.children) boxes.push(boxRelativeTo(part.getBoundingClientRect(), shift))
     }
     return boxes
   }
 
+  let sizes = measure()
   const layout = () => {
-    const sizes = measure()
     const candidates: VenueNameCandidate[] = venues.map((pin, i) => ({
       pin,
       box: topAnchoredBox(
@@ -147,7 +145,9 @@ export function mountVenueNameLabels(
   const fonts = container.ownerDocument.fonts as FontFaceSet | undefined
   if (fonts && fonts.status !== 'loaded') {
     void fonts.ready.then(() => {
-      if (!stopped) layout()
+      if (stopped) return
+      sizes = measure()
+      layout()
     })
   }
   return () => {
