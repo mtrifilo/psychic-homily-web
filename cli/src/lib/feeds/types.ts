@@ -117,6 +117,14 @@ export interface ContextFeedAdapter {
   /** Parse one page. Throws FeedError when the body is not this platform's shape. */
   parsePage(body: string, context: FeedPageContext): FeedPage;
   /**
+   * Set when the feed gives events again on later pages (some list the same
+   * events under every page URL): readFeed ends the walk, keeping none of its
+   * events, at the first page that gives no event or repeats any event an
+   * earlier page gave (the same feedId and date, or, with no feedId, the same
+   * room and hashed row).
+   */
+  readonly repeatsPages?: true;
+  /**
    * Event-level dedupe, set when the platform can list one event more than
    * once in a read (twice on a page, or again on a later page): readFeed then
    * keeps only the first event with each feedId on each date. The date is part
