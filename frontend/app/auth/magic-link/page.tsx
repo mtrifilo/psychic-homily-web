@@ -1,6 +1,6 @@
 'use client'
 
-import { Suspense, useEffect } from 'react'
+import { Suspense, useEffect, useRef } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { Loader2, CheckCircle2, AlertCircle, Mail, RotateCcw, ServerCrash } from 'lucide-react'
 import { useVerifyMagicLink } from '@/features/auth'
@@ -32,14 +32,18 @@ function MagicLinkContent() {
   // the signed link, never from this page's URL: a plain sign-in link lands
   // where the page that asked for it was headed, and a link that connected
   // Google where the sign-in that started it was. The short delay shows the
-  // success card; the timer is re-armed whenever a hidden page is shown again.
+  // success card. A timer cleared before it fired (the page was hidden) is
+  // re-armed when the page is shown again; once it has fired it never is, or
+  // Back to this kept-mounted page would push the reader forward again.
   const destination =
     signIn.status === 'success' ? sanitizeReturnTo(signIn.data.return_to) : null
+  const redirectedRef = useRef(false)
   useEffect(() => {
-    if (destination === null) {
+    if (destination === null || redirectedRef.current) {
       return
     }
     const redirectTimer = setTimeout(() => {
+      redirectedRef.current = true
       router.push(destination)
     }, 1500)
     return () => clearTimeout(redirectTimer)

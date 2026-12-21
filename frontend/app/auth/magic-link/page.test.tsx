@@ -151,6 +151,31 @@ describe('MagicLinkPage', () => {
     expect(mockVerify).toHaveBeenCalledTimes(1)
   })
 
+  // Back to the page after its redirect shows the kept-mounted page again; it
+  // must not push the reader forward a second time.
+  it('does not redirect again when the page is shown after its redirect', async () => {
+    vi.useFakeTimers()
+    mockVerify.mockResolvedValue({ success: true, user: SIGNED_IN_USER })
+    const page = <MagicLinkPage />
+    const { rerender } = renderWithProviders(
+      <Activity mode="visible">{page}</Activity>
+    )
+    await act(async () => {})
+    await act(async () => {
+      vi.advanceTimersByTime(1500)
+    })
+    expect(mockPush).toHaveBeenCalledTimes(1)
+
+    rerender(<Activity mode="hidden">{page}</Activity>)
+    rerender(<Activity mode="visible">{page}</Activity>)
+    await act(async () => {
+      vi.advanceTimersByTime(3000)
+    })
+
+    expect(mockPush).toHaveBeenCalledTimes(1)
+    expect(mockVerify).toHaveBeenCalledTimes(1)
+  })
+
   // A link that connected Google signs in and lands where the Google sign-in
   // that started it was headed; a destination that fails the sanitizer lands
   // on the root.
