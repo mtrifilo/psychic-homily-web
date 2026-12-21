@@ -1,0 +1,539 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/suite"
+	"gorm.io/gorm"
+
+	catalogm "psychic-homily-backend/internal/models/catalog"
+	"psychic-homily-backend/internal/services/catalog"
+	"psychic-homily-backend/internal/testutil"
+)
+
+// kexpPlay is one trackplay the fake KEXP API serves.
+type kexpPlay struct {
+	id     int
+	aired  string
+	filing int
+}
+
+// fakeKEXPPlays are the plays the fake API serves, with the broadcast KEXP
+// files each under. 3658007 aired after broadcast 66784 started and is filed
+// under 66783.
+var fakeKEXPPlays = []kexpPlay{
+	{3658001, "2026-05-22T08:00:00-07:00", 66783},
+	{3658004, "2026-05-22T09:48:23-07:00", 66783},
+	{3658005, "2026-05-22T09:55:10-07:00", 66783},
+	{3658007, "2026-05-22T10:00:40-07:00", 66783},
+	{3658008, "2026-05-22T10:05:12-07:00", 66784},
+	{3658009, "2026-05-22T10:09:06-07:00", 66784},
+}
+
+// failingBroadcast answers every request with a server error.
+const failingBroadcast = "66790"
+
+var fakeBroadcastStarts = map[string]string{
+	"66782": "2026-05-22T04:00:00-07:00",
+	"66783": "2026-05-22T07:01:46-07:00",
+	"66784": "2026-05-22T10:00:06-07:00",
+}
+
+// newFakeKEXP serves broadcast details without end_time and the plays whose
+// air time falls in the requested range. requests counts every request.
+func newFakeKEXP(t *testing.T, requests *int) *httptest.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v2/shows/", func(w http.ResponseWriter, r *http.Request) {
+		*requests++
+		id := strings.Trim(strings.TrimPrefix(r.URL.Path, "/v2/shows/"), "/")
+		if id == failingBroadcast {
+			http.Error(w, "boom", http.StatusInternalServerError)
+			return
+		}
+		start, ok := fakeBroadcastStarts[id]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		numericID, _ := strconv.Atoi(id)
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": numericID, "start_time": start})
+	})
+	mux.HandleFunc("/v2/plays/", func(w http.ResponseWriter, r *http.Request) {
+		*requests++
+		after, errA := time.Parse(time.RFC3339, r.URL.Query().Get("airdate_after"))
+		before, errB := time.Parse(time.RFC3339, r.URL.Query().Get("airdate_before"))
+		if errA != nil || errB != nil {
+			http.Error(w, "range required", http.StatusBadRequest)
+			return
+		}
+		results := []map[string]any{}
+		for _, p := range fakeKEXPPlays {
+			aired, _ := time.Parse(time.RFC3339, p.aired)
+			if !aired.Before(after) && aired.Before(before) {
+				results = append(results, map[string]any{
+					"id": p.id, "play_type": "trackplay", "airdate": p.aired, "show": p.filing,
+					"artist": fmt.Sprintf("Artist %d", p.id), "song": "Song",
+				})
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"next": nil, "results": results})
+	})
+	return httptest.NewServer(mux)
+}
+
+type DedupKEXPPlaysSuite struct {
+	suite.Suite
+	testDB *testutil.TestDatabase
+	db     *gorm.DB
+}
+
+func TestDedupKEXPPlaysSuite(t *testing.T) {
+	if testing.Short() {
+		t.Skip("needs a Postgres container")
+	}
+	suite.Run(t, new(DedupKEXPPlaysSuite))
+}
+
+func (s *DedupKEXPPlaysSuite) SetupSuite() {
+	s.testDB = testutil.SetupTestPostgres(s.T())
+	s.db = s.testDB.DB
+}
+
+func (s *DedupKEXPPlaysSuite) TearDownSuite() { s.testDB.Cleanup() }
+
+// SetupTest empties the radio tables, including the stations the migrations
+// seed, so each test sees only its own rows.
+func (s *DedupKEXPPlaysSuite) SetupTest() {
+	for _, tbl := range []string{"radio_plays", "radio_episodes", "radio_shows", "radio_stations", "artists"} {
+		s.Require().NoError(s.db.Exec("DELETE FROM " + tbl).Error)
+	}
+}
+
+// seeded names the rows of the scenario every test starts from.
+type seeded struct {
+	early, morning, midday, afternoon, ntsEpisode uint
+	artistX, artistY                              uint
+	// rows maps "<play id>@<episode>" to the row id.
+	rows map[string]uint
+	nts  uint
+}
+
+func (s *DedupKEXPPlaysSuite) mustTime(v string) *time.Time {
+	t, err := time.Parse(time.RFC3339, v)
+	s.Require().NoError(err)
+	return &t
+}
+
+// seed stores, on a KEXP station: P1 3658007 in morning and midday (filed
+// under morning, the clock says midday); P2 3658008 in morning and midday
+// (filed under midday); P3 3658009 in early, morning and midday; P4 3658005 in
+// morning (no match) and midday (artist X, a MusicBrainz recording id); P5
+// 3658004 with artist X in morning and artist Y in midday (a conflict); P6
+// 3658001 once; P7 3658031 in early and morning, served by no broadcast; P8
+// 3658020 in midday and afternoon, whose fetch fails; plays with no or a blank
+// provider id twice. On an NTS station: a play with provider id 3658007.
+func (s *DedupKEXPPlaysSuite) seed() seeded {
+	sd := seeded{rows: map[string]uint{}}
+	kexp := s.station("KEXP", catalogm.PlaylistSourceKEXP)
+	nts := s.station("NTS", catalogm.PlaylistSourceNTS)
+	sd.early = s.episode(s.show(kexp, "Early Show"), "66782", "2026-05-22T04:00:00-07:00")
+	sd.morning = s.episode(s.show(kexp, "The Morning Show"), "66783", "2026-05-22T07:01:46-07:00")
+	sd.midday = s.episode(s.show(kexp, "The Midday Show"), "66784", "2026-05-22T10:00:06-07:00")
+	sd.afternoon = s.episode(s.show(kexp, "The Afternoon Show"), failingBroadcast, "2026-05-22T14:00:00-07:00")
+	sd.ntsEpisode = s.episode(s.show(nts, "NTS Breakfast"), "nts-1", "2026-05-22T10:00:00-07:00")
+	sd.artistX = s.artist("Artist X")
+	sd.artistY = s.artist("Artist Y")
+
+	type copySpec struct {
+		pid      string
+		episode  uint
+		aired    string
+		artistID uint
+		mbRec    string
+	}
+	specs := []copySpec{
+		{"3658007", sd.morning, "2026-05-22T10:00:40-07:00", 0, ""},
+		{"3658007", sd.midday, "2026-05-22T10:00:40-07:00", 0, ""},
+		{"3658008", sd.morning, "2026-05-22T10:05:12-07:00", 0, ""},
+		{"3658008", sd.midday, "2026-05-22T10:05:12-07:00", 0, ""},
+		{"3658009", sd.early, "2026-05-22T10:09:06-07:00", 0, ""},
+		{"3658009", sd.morning, "2026-05-22T10:09:06-07:00", 0, ""},
+		{"3658009", sd.midday, "2026-05-22T10:09:06-07:00", 0, ""},
+		{"3658005", sd.morning, "2026-05-22T09:55:10-07:00", 0, ""},
+		{"3658005", sd.midday, "2026-05-22T09:55:10-07:00", sd.artistX, "rec-5"},
+		{"3658004", sd.morning, "2026-05-22T09:48:23-07:00", sd.artistX, ""},
+		{"3658004", sd.midday, "2026-05-22T09:48:23-07:00", sd.artistY, ""},
+		{"3658001", sd.morning, "2026-05-22T08:00:00-07:00", 0, ""},
+		{"3658031", sd.early, "2026-05-22T07:30:00-07:00", 0, ""},
+		{"3658031", sd.morning, "2026-05-22T07:30:00-07:00", 0, ""},
+		{"3658020", sd.midday, "2026-05-22T14:10:00-07:00", 0, ""},
+		{"3658020", sd.afternoon, "2026-05-22T14:10:00-07:00", 0, ""},
+	}
+	for i, c := range specs {
+		play := catalogm.RadioPlay{
+			EpisodeID: c.episode, Position: i, ArtistName: "Artist " + c.pid,
+			ProviderPlayID: &c.pid, AirTimestamp: s.mustTime(c.aired), MatchState: catalogm.RadioPlayMatchStateUnmatched,
+		}
+		if c.artistID != 0 {
+			id := c.artistID
+			play.ArtistID, play.MatchState = &id, catalogm.RadioPlayMatchStateMatched
+		}
+		if c.mbRec != "" {
+			rec := c.mbRec
+			play.MusicBrainzRecordingID = &rec
+		}
+		s.Require().NoError(s.db.Create(&play).Error)
+		sd.rows[fmt.Sprintf("%s@%d", c.pid, c.episode)] = play.ID
+	}
+	for _, ep := range []uint{sd.morning, sd.midday} {
+		s.Require().NoError(s.db.Create(&catalogm.RadioPlay{EpisodeID: ep, Position: 90, ArtistName: "Station ID", MatchState: "unmatched"}).Error)
+		blankID := ""
+		s.Require().NoError(s.db.Create(&catalogm.RadioPlay{EpisodeID: ep, Position: 91, ArtistName: "Blank id", ProviderPlayID: &blankID, MatchState: "unmatched"}).Error)
+	}
+	ntsPID := "3658007"
+	ntsPlay := catalogm.RadioPlay{EpisodeID: sd.ntsEpisode, ArtistName: "Artist 3658007", ProviderPlayID: &ntsPID, MatchState: "unmatched"}
+	s.Require().NoError(s.db.Create(&ntsPlay).Error)
+	sd.nts = ntsPlay.ID
+	// Stale counts, so the reconcile after apply is visible.
+	s.Require().NoError(s.db.Exec("UPDATE radio_episodes SET play_count = 99").Error)
+	return sd
+}
+
+func (s *DedupKEXPPlaysSuite) station(name, source string) uint {
+	src := source
+	st := catalogm.RadioStation{Name: name, Slug: "test-" + strings.ToLower(name), BroadcastType: catalogm.BroadcastTypeInternet, PlaylistSource: &src}
+	s.Require().NoError(s.db.Create(&st).Error)
+	return st.ID
+}
+
+func (s *DedupKEXPPlaysSuite) show(stationID uint, name string) uint {
+	sh := catalogm.RadioShow{StationID: stationID, Name: name, Slug: strings.ReplaceAll(strings.ToLower(name), " ", "-")}
+	s.Require().NoError(s.db.Create(&sh).Error)
+	return sh.ID
+}
+
+func (s *DedupKEXPPlaysSuite) episode(showID uint, ext, start string) uint {
+	e := catalogm.RadioEpisode{ShowID: showID, ExternalID: &ext, AirDate: "2026-05-22", StartsAt: s.mustTime(start), PlaylistState: "complete"}
+	s.Require().NoError(s.db.Create(&e).Error)
+	return e.ID
+}
+
+func (s *DedupKEXPPlaysSuite) artist(name string) uint {
+	slug := strings.ReplaceAll(strings.ToLower(name), " ", "-")
+	a := catalogm.Artist{Name: name, Slug: &slug}
+	s.Require().NoError(s.db.Create(&a).Error)
+	return a.ID
+}
+
+// tableState maps every radio_plays row id to "<episode>|<provider id>|<dedup_key>|<artist>|<match_state>|<mb recording>".
+func (s *DedupKEXPPlaysSuite) tableState() map[uint]string {
+	var rows []struct {
+		ID                     uint
+		EpisodeID              uint
+		ProviderPlayID         *string
+		DedupKey               string
+		ArtistID               *uint
+		MatchState             string
+		MusicbrainzRecordingID *string
+	}
+	s.Require().NoError(s.db.Raw(`SELECT id, episode_id, provider_play_id, dedup_key, artist_id, match_state, musicbrainz_recording_id FROM radio_plays`).Scan(&rows).Error)
+	out := map[uint]string{}
+	for _, r := range rows {
+		artist := "-"
+		if r.ArtistID != nil {
+			artist = fmt.Sprint(*r.ArtistID)
+		}
+		out[r.ID] = fmt.Sprintf("%d|%s|%s|%s|%s|%s", r.EpisodeID, derefOrEmpty(r.ProviderPlayID), r.DedupKey, artist, r.MatchState, derefOrEmpty(r.MusicbrainzRecordingID))
+	}
+	return out
+}
+
+// plan runs the plan step against the fake API and returns the plan file.
+func (s *DedupKEXPPlaysSuite) plan(dir string) (string, *planFile, string) {
+	requests := 0
+	server := newFakeKEXP(s.T(), &requests)
+	defer server.Close()
+	provider := catalog.NewKEXPProviderWithClient(server.Client(), server.URL)
+	defer provider.Close()
+
+	planPath := filepath.Join(dir, "plan.json")
+	var out bytes.Buffer
+	opts := options{outPath: planPath, cacheDir: filepath.Join(dir, "cache"), batchSize: defaultBatchSize}
+	s.Require().NoError(runPlan(s.db, provider, nil, opts, "test db", &out))
+	plan, err := readPlanFile(planPath)
+	s.Require().NoError(err)
+	return planPath, plan, out.String()
+}
+
+func (s *DedupKEXPPlaysSuite) apply(planPath string) (string, error) {
+	var out bytes.Buffer
+	err := runApply(s.db, options{confirm: true, planPath: planPath, batchSize: defaultBatchSize}, &out)
+	return out.String(), err
+}
+
+func removedRows(plan *planFile) map[uint]bool {
+	out := map[uint]bool{}
+	for _, p := range plan.Plays {
+		for _, r := range p.Removed {
+			out[r.RowID] = true
+		}
+	}
+	return out
+}
+
+func (s *DedupKEXPPlaysSuite) TestPlanThenApplyThenApplyAgain() {
+	sd := s.seed()
+	before := s.tableState()
+
+	recorder := testutil.NewSQLRecorder()
+	realDB := s.db
+	s.db = realDB.Session(&gorm.Session{Logger: recorder})
+	planPath, plan, planOut := s.plan(s.T().TempDir())
+	s.db = realDB
+	for _, stmt := range recorder.Statements() {
+		upper := strings.ToUpper(strings.TrimSpace(stmt))
+		s.False(strings.HasPrefix(upper, "INSERT") || strings.HasPrefix(upper, "UPDATE") || strings.HasPrefix(upper, "DELETE"), "the plan step writes nothing: %s", stmt)
+	}
+	s.Equal(before, s.tableState(), "the plan step changes no row")
+
+	sum := plan.Summary
+	s.Equal(15, sum.RowsInScope)
+	s.Equal(7, sum.DistinctPlays)
+	s.Equal(6, sum.RowsToRemove)
+	s.Equal(5, sum.RowsKept)
+	s.Equal(4, sum.RowsLeftAlone)
+	s.Equal(4, sum.PlaysByFiling)
+	s.Equal(1, sum.PlaysByClock)
+	s.Equal(0, sum.PlaysByTieBreak)
+	s.Equal(map[string]int{causeHolderAnsweredEmpty: 1}, sum.ClockCauses)
+	s.Equal(1, sum.FilingClockDisagree, "3658007 is filed under the morning show; the clock says midday")
+	s.Equal(moveCounts{PlaysWithMove: 1, Artist: 1, KeptRowsWithMBFill: 1, MBFills: 1}, sum.Moves)
+	s.Equal(1, sum.PlaysWithMBIDsDiffer)
+	s.Equal(1, sum.Conflicts)
+	s.Equal(map[string]int{"artist_id": 1}, sum.ConflictsByColumn)
+	s.Equal(1, sum.Undecided)
+	s.Equal(map[string]int{undecidedHolderFetchFailed: 1}, sum.UndecidedByReason)
+	s.Equal(3, sum.EpisodesLosingPlays)
+	s.Require().Len(sum.EpisodesLeftEmpty, 1)
+	s.Equal(emptyEpisode{EpisodeID: sd.early, ExternalID: "66782", ShowName: "Early Show", AirDate: "2026-05-22",
+		StartsAt: sum.EpisodesLeftEmpty[0].StartsAt, PlaysBefore: 2}, sum.EpisodesLeftEmpty[0])
+	s.Equal(fetchStats{Fetched: 4, Failed: 1}, sum.Fetch)
+	s.Contains(planOut, "Episodes left with no plays:                  1")
+
+	wantRemoved := map[uint]bool{
+		sd.rows[fmt.Sprintf("3658007@%d", sd.midday)]:  true,
+		sd.rows[fmt.Sprintf("3658008@%d", sd.morning)]: true,
+		sd.rows[fmt.Sprintf("3658009@%d", sd.early)]:   true,
+		sd.rows[fmt.Sprintf("3658009@%d", sd.morning)]: true,
+		sd.rows[fmt.Sprintf("3658005@%d", sd.midday)]:  true,
+		sd.rows[fmt.Sprintf("3658031@%d", sd.early)]:   true,
+	}
+	s.Equal(wantRemoved, removedRows(plan))
+
+	applyOut, err := s.apply(planPath)
+	s.Require().NoError(err, applyOut)
+	after := s.tableState()
+	for id := range before {
+		if wantRemoved[id] {
+			s.NotContains(after, id, "row %d is removed", id)
+			continue
+		}
+		s.Contains(after, id, "row %d is kept", id)
+	}
+	keptP4 := sd.rows[fmt.Sprintf("3658005@%d", sd.morning)]
+	s.Equal(fmt.Sprintf("%d|3658005|3658005|%d|matched|rec-5", sd.morning, sd.artistX), after[keptP4],
+		"the kept row takes the removed copy's artist with its match_state and the empty MusicBrainz id")
+	for id, state := range after {
+		if id == keptP4 {
+			continue
+		}
+		s.Equal(before[id], state, "row %d is unchanged, dedup_key included", id)
+	}
+	s.Contains(after, sd.nts, "another station's row is never touched")
+
+	var counts []struct {
+		ID        uint
+		PlayCount int
+	}
+	s.Require().NoError(s.db.Raw("SELECT id, play_count FROM radio_episodes").Scan(&counts).Error)
+	got := map[uint]int{}
+	for _, c := range counts {
+		got[c.ID] = c.PlayCount
+	}
+	s.Equal(map[uint]int{sd.early: 0, sd.morning: 7, sd.midday: 6, sd.afternoon: 1, sd.ntsEpisode: 1}, got)
+	s.Contains(applyOut, "Rows removed:                                 6")
+	s.Contains(applyOut, "radio_tracks")
+
+	again, err := s.apply(planPath)
+	s.Require().NoError(err, again)
+	s.Equal(after, s.tableState(), "applying the same plan again removes nothing")
+	s.Contains(again, "Rows removed:                                 0")
+	s.Contains(again, "Rows skipped, already gone:                   6")
+}
+
+// Two plays both kept under the morning show by KEXP's filing: 3658001's
+// removed copy carries a release marked admin and a label the kept row lacks,
+// and 3658004's kept row links the same release as its removed copy, which is
+// marked admin. Apply moves the release with its source and the label, and
+// marks the shared release admin on the kept row.
+func (s *DedupKEXPPlaysSuite) TestPlanThenApply_ReleaseLabelAndAdminMarkMove() {
+	kexp := s.station("KEXP", catalogm.PlaylistSourceKEXP)
+	morning := s.episode(s.show(kexp, "The Morning Show"), "66783", "2026-05-22T07:01:46-07:00")
+	midday := s.episode(s.show(kexp, "The Midday Show"), "66784", "2026-05-22T10:00:06-07:00")
+	releaseSlug, labelSlug := "test-release", "test-label"
+	release := catalogm.Release{Title: "Test Release", Slug: &releaseSlug}
+	s.Require().NoError(s.db.Create(&release).Error)
+	label := catalogm.Label{Name: "Test Label", Slug: &labelSlug}
+	s.Require().NoError(s.db.Create(&label).Error)
+
+	admin, matcher := catalogm.RadioPlayReleaseLinkSourceAdmin, catalogm.RadioPlayReleaseLinkSourceMatcher
+	insert := func(pid string, episode uint, aired string, releaseID, labelID *uint, source *string) uint {
+		p := pid
+		play := catalogm.RadioPlay{EpisodeID: episode, ArtistName: "A", ProviderPlayID: &p, AirTimestamp: s.mustTime(aired),
+			MatchState: "unmatched", ReleaseID: releaseID, LabelID: labelID, ReleaseLinkSource: source}
+		s.Require().NoError(s.db.Create(&play).Error)
+		return play.ID
+	}
+	movedKept := insert("3658001", morning, "2026-05-22T08:00:00-07:00", nil, nil, nil)
+	insert("3658001", midday, "2026-05-22T08:00:00-07:00", &release.ID, &label.ID, &admin)
+	markedKept := insert("3658004", morning, "2026-05-22T09:48:23-07:00", &release.ID, nil, &matcher)
+	insert("3658004", midday, "2026-05-22T09:48:23-07:00", &release.ID, nil, &admin)
+
+	planPath, plan, _ := s.plan(s.T().TempDir())
+	s.Equal(moveCounts{PlaysWithMove: 2, Release: 1, Label: 1, AdminSource: 1}, plan.Summary.Moves)
+	out, err := s.apply(planPath)
+	s.Require().NoError(err, out)
+
+	var rows []struct {
+		ID                uint
+		ReleaseID         *uint
+		LabelID           *uint
+		ReleaseLinkSource *string
+	}
+	s.Require().NoError(s.db.Raw("SELECT id, release_id, label_id, release_link_source FROM radio_plays ORDER BY id").Scan(&rows).Error)
+	s.Require().Len(rows, 2, "each play keeps one row")
+	s.Equal(movedKept, rows[0].ID)
+	s.Equal(&release.ID, rows[0].ReleaseID)
+	s.Equal(&label.ID, rows[0].LabelID)
+	s.Equal(&admin, rows[0].ReleaseLinkSource, "the release moves with its admin source")
+	s.Equal(markedKept, rows[1].ID)
+	s.Equal(&admin, rows[1].ReleaseLinkSource, "the shared release is marked admin on the kept row")
+}
+
+func (s *DedupKEXPPlaysSuite) TestPlan_RefusesAnExistingPlanFileAndResumesFromTheCache() {
+	s.seed()
+	dir := s.T().TempDir()
+	planPath, _, _ := s.plan(dir)
+
+	requests := 0
+	server := newFakeKEXP(s.T(), &requests)
+	defer server.Close()
+	provider := catalog.NewKEXPProviderWithClient(server.Client(), server.URL)
+	defer provider.Close()
+	var out bytes.Buffer
+	cacheDir := filepath.Join(dir, "cache")
+	err := runPlan(s.db, provider, nil, options{outPath: planPath, cacheDir: cacheDir, batchSize: 1}, "test db", &out)
+	s.Require().Error(err, "an existing plan file is never replaced")
+	s.Zero(requests)
+
+	second := filepath.Join(dir, "second.json")
+	s.Require().NoError(runPlan(s.db, provider, nil, options{outPath: second, cacheDir: cacheDir, batchSize: 1}, "test db", &out))
+	plan, err := readPlanFile(second)
+	s.Require().NoError(err)
+	s.Equal(fetchStats{Fetched: 1, Failed: 1, FromCache: 3}, plan.Summary.Fetch, "only the failed broadcast is asked again")
+	s.Equal(1, requests, "one detail request, for the failed broadcast only")
+}
+
+func (s *DedupKEXPPlaysSuite) TestApply_KeptRowGoneLeavesThePlayAlone() {
+	sd := s.seed()
+	planPath, _, _ := s.plan(s.T().TempDir())
+	kept := sd.rows[fmt.Sprintf("3658007@%d", sd.morning)]
+	removed := sd.rows[fmt.Sprintf("3658007@%d", sd.midday)]
+	s.Require().NoError(s.db.Exec("DELETE FROM radio_plays WHERE id = ?", kept).Error)
+
+	out, err := s.apply(planPath)
+	s.Require().NoError(err, out)
+	s.Contains(s.tableState(), removed, "the last stored copy of a play is never removed")
+	s.Contains(out, "Plays skipped, kept row gone or changed:      1")
+}
+
+func (s *DedupKEXPPlaysSuite) TestApply_RowThatGainedALinkIsKept() {
+	sd := s.seed()
+	planPath, _, _ := s.plan(s.T().TempDir())
+	removed := sd.rows[fmt.Sprintf("3658008@%d", sd.morning)]
+	s.Require().NoError(s.db.Exec("UPDATE radio_plays SET artist_id = ?, match_state = 'matched' WHERE id = ?", sd.artistY, removed).Error)
+
+	out, err := s.apply(planPath)
+	s.Require().NoError(err, out)
+	s.Contains(s.tableState(), removed)
+	s.Contains(out, "Rows skipped, would lose a match:             1")
+}
+
+func (s *DedupKEXPPlaysSuite) TestApply_MatchChangedSincePlanLeavesThePlayAlone() {
+	sd := s.seed()
+	planPath, _, _ := s.plan(s.T().TempDir())
+	kept := sd.rows[fmt.Sprintf("3658005@%d", sd.morning)]
+	removed := sd.rows[fmt.Sprintf("3658005@%d", sd.midday)]
+	s.Require().NoError(s.db.Exec("UPDATE radio_plays SET artist_id = ?, match_state = 'matched' WHERE id = ?", sd.artistY, kept).Error)
+
+	out, err := s.apply(planPath)
+	s.Require().NoError(err, out)
+	state := s.tableState()
+	s.Contains(state, removed)
+	s.Contains(state[kept], fmt.Sprintf("|%d|matched|", sd.artistY), "the kept row's own artist is not overwritten")
+	s.Contains(out, "Plays skipped, match changed since the plan:  1")
+}
+
+func (s *DedupKEXPPlaysSuite) TestApply_NeverRemovesAnotherStationsRow() {
+	sd := s.seed()
+	dir := s.T().TempDir()
+	_, plan, _ := s.plan(dir)
+	for i, p := range plan.Plays {
+		if p.ProviderPlayID == "3658007" {
+			plan.Plays[i].Removed = []rowRef{{RowID: sd.nts, EpisodeID: sd.ntsEpisode}}
+		}
+	}
+	edited := filepath.Join(dir, "edited.json")
+	s.Require().NoError(writePlanFile(edited, *plan))
+
+	out, err := s.apply(edited)
+	s.Require().NoError(err, out)
+	s.Contains(s.tableState(), sd.nts)
+	s.Contains(out, "Rows skipped, changed since the plan:         1")
+}
+
+func (s *DedupKEXPPlaysSuite) TestApply_FailedBatchStopsAndReportsCommittedWork() {
+	sd := s.seed()
+	_, plan, _ := s.plan(s.T().TempDir())
+	// The play with a match move goes last; with the UPDATE refused, its batch
+	// fails after the others commit.
+	var moving plannedPlay
+	var rest []plannedPlay
+	for _, p := range plan.Plays {
+		if p.MatchMove != nil {
+			moving = p
+		} else {
+			rest = append(rest, p)
+		}
+	}
+	plan.Plays = append(rest, moving)
+	testutil.FailUpdates(s.T(), s.db, "radio_plays")
+
+	var out bytes.Buffer
+	stats, err := applyPlan(s.db, plan, 1, &out)
+	s.Require().Error(err)
+	s.Contains(err.Error(), testutil.FailedUpdateMessage)
+	s.Equal(4, stats.BatchesCommitted)
+	s.Equal(5, stats.RowsRemoved)
+	s.Contains(s.tableState(), sd.rows[fmt.Sprintf("3658005@%d", sd.midday)], "the failed batch rolled back")
+}

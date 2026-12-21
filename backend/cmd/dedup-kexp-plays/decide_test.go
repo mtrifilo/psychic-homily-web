@@ -21,8 +21,8 @@ func at(minutes int) *time.Time {
 	return &t
 }
 
-func uptr(v uint) *uint      { return &v }
-func sptr(v string) *string  { return &v }
+func uptr(v uint) *uint     { return &v }
+func sptr(v string) *string { return &v }
 func answered(ids ...string) episodeAnswer {
 	a := episodeAnswer{Answered: true, PlayIDs: map[string]bool{}}
 	for _, id := range ids {

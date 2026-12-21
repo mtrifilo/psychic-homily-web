@@ -13,9 +13,11 @@ import (
 // applyStats counts what the apply step did. Only committed batches count.
 type applyStats struct {
 	BatchesCommitted int
-	PlaysApplied     int
-	RowsRemoved      int
-	MovesApplied     moveCounts
+	// PlaysChecked counts plays whose kept row passed its check, whether or
+	// not any of their copies was still there to remove.
+	PlaysChecked int
+	RowsRemoved  int
+	MovesApplied moveCounts
 
 	// PlaysSkippedKeptChanged counts plays whose kept row is gone or no longer
 	// the same play under the same episode on a KEXP station; none of their
@@ -36,7 +38,7 @@ type applyStats struct {
 
 func (s *applyStats) add(o applyStats) {
 	s.BatchesCommitted += o.BatchesCommitted
-	s.PlaysApplied += o.PlaysApplied
+	s.PlaysChecked += o.PlaysChecked
 	s.RowsRemoved += o.RowsRemoved
 	s.MovesApplied.PlaysWithMove += o.MovesApplied.PlaysWithMove
 	s.MovesApplied.Artist += o.MovesApplied.Artist
@@ -218,7 +220,7 @@ func applyPlay(tx *gorm.DB, p plannedPlay, stats *applyStats) error {
 		}
 		stats.RowsRemoved += len(removeIDs)
 	}
-	stats.PlaysApplied++
+	stats.PlaysChecked++
 	return nil
 }
 

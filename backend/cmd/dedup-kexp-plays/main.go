@@ -269,7 +269,7 @@ func printApplyStats(w io.Writer, s applyStats) {
 	p := func(format string, args ...any) { _, _ = fmt.Fprintf(w, format, args...) }
 	p("\n=== Apply result ===\n")
 	p("Batches committed:                            %d\n", s.BatchesCommitted)
-	p("Plays applied:                                %d\n", s.PlaysApplied)
+	p("Plays checked (kept row present):             %d\n", s.PlaysChecked)
 	p("Rows removed:                                 %d\n", s.RowsRemoved)
 	p("Kept rows given a match:                      %d (artist %d, release %d, label %d, admin mark %d, MusicBrainz ids %d on %d rows)\n",
 		s.MovesApplied.PlaysWithMove, s.MovesApplied.Artist, s.MovesApplied.Release, s.MovesApplied.Label,

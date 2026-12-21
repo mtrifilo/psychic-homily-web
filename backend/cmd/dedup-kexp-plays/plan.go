@@ -98,8 +98,8 @@ type planSummary struct {
 	// would keep another row.
 	FilingClockDisagree int `json:"plays_where_filing_and_clock_disagree"`
 
-	Moves               moveCounts `json:"matches_moved"`
-	PlaysWithMBIDsDiffer int       `json:"plays_whose_copies_differ_in_a_musicbrainz_id"`
+	Moves                moveCounts `json:"matches_moved"`
+	PlaysWithMBIDsDiffer int        `json:"plays_whose_copies_differ_in_a_musicbrainz_id"`
 
 	Conflicts         int            `json:"conflicts_left_alone"`
 	ConflictsByColumn map[string]int `json:"conflicts_by_column"`
