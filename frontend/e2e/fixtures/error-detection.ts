@@ -17,6 +17,8 @@ import { test as base, expect } from '@playwright/test'
  * real traffic only in a test that builds this fixture AND navigates the
  * default `page`. A test that drives only an auth fixture's page leaves the
  * watcher on a blank page, where its end-of-test assertion passes trivially.
+ * A spec whose every case is like that may import ./signed-in-only.ts, which
+ * builds neither this fixture nor the default page.
  *
  * The Vercel Analytics and Speed Insights entries below cover both the dev
  * server that E2E runs against and a production build. Other noise a newly

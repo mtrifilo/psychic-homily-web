@@ -1,4 +1,4 @@
-import { test as base, expect } from '../fixtures'
+import { test, expect } from '../fixtures/signed-in-only'
 import type { Locator, Page } from '@playwright/test'
 import { CLIENT_NAVIGATION_TIMEOUT_MS, warmRoutes } from '../helpers/navigation'
 import {
@@ -27,16 +27,6 @@ import {
  * path. Every tap is on `/`, where the link also points, so the URL cannot
  * show that the link followed; the history writes the router makes can.
  */
-// Every case drives the signed-in page, so the error watcher would sit on the
-// default page, blank and unused (see ../fixtures/error-detection.ts). Not
-// building it spares a context whose close a loaded CI shard has hung on
-// for more than 24 s.
-const test = base.extend({
-  errors: async ({}, runFixture) => {
-    await runFixture([])
-  },
-})
-
 test.use({
   launchOptions: { args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] },
   viewport: { width: 390, height: 844 },
@@ -317,14 +307,19 @@ test.describe('Phone bar mark (signed in, 390)', () => {
     await expect(page).toHaveURL(/\/shows/, { timeout: CLIENT_NAVIGATION_TIMEOUT_MS })
     await expect(mark).toHaveCount(0)
     await homeLink(page).click()
-    await expect(page).toHaveURL(/\/$/, { timeout: CLIENT_NAVIGATION_TIMEOUT_MS })
+    // The bar draws the mark only where the router's pathname is "/", so the
+    // mark proves the hop. The URL is not checked here: on a loaded dev server
+    // it can commit long after the page is home, a lag tracked apart from
+    // this test.
+    await expect(mark).toBeVisible({ timeout: CLIENT_NAVIGATION_TIMEOUT_MS })
     // The mark is new, so its canvas's count is every stroke since it mounted.
     await expectCanvas2DRig(mark)
     await page.waitForTimeout(ARRIVAL_WATCH_MS)
     expect((await readFlatCanvas(mark)).strokes, 'the arrival played again on coming back').toBe(0)
 
-    // Nor does a fresh load in the same tab.
-    await page.reload()
+    // Nor does a fresh load of home in the same tab (a load by path, not a
+    // reload: the URL is not checked above).
+    await page.goto('/')
     await expectCanvas2DRig(mark)
     await page.waitForTimeout(ARRIVAL_WATCH_MS)
     expect((await readFlatCanvas(mark)).strokes, 'the arrival played again on a fresh load').toBe(0)

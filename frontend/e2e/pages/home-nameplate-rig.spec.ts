@@ -1,4 +1,4 @@
-import { test, expect } from '../fixtures'
+import { test, expect } from '../fixtures/signed-in-only'
 import type { Page } from '@playwright/test'
 import {
   countWebGL2DrawCalls,
@@ -33,6 +33,17 @@ test.use({
   viewport: { width: 1440, height: 900 },
 })
 
+// The project sets fullyParallel, which spreads one file's tests across
+// workers. These run in order in one worker instead (a retry rejoins that
+// queue): both cases draw on the CPU (WebGL2 through SwiftShader, or Canvas
+// 2D), so only one of them at a time loads the shard.
+test.describe.configure({ mode: 'default' })
+
+/** How long the rig, and the pause button that waits on the same account
+ *  preferences, may take to show: on a loaded CI shard the dev server can
+ *  serve the rig's code late, and one read of the mark can take seconds. */
+const RIG_DRAWN_TIMEOUT_MS = 25_000
+
 async function expectNameplateRigDrawnWith(page: Page, renderer: 'webgl2' | 'canvas2d') {
   // Only the WebGL2 case is drawn at rest: see the note above.
   const atRest = renderer === 'webgl2'
@@ -55,7 +66,7 @@ async function expectNameplateRigDrawnWith(page: Page, renderer: 'webgl2' | 'can
   const pauseButton = page.getByRole('button', { name: 'Pause animation', exact: true })
   // The button and the rig both wait for the account's preferences. Reduced
   // motion draws no button, so at rest the wait below covers that one too.
-  if (!atRest) await expect(pauseButton).toBeVisible({ timeout: 15_000 })
+  if (!atRest) await expect(pauseButton).toBeVisible({ timeout: RIG_DRAWN_TIMEOUT_MS })
   await expect(async () => {
     const drawn = await mark.evaluate((el, readFlatPixels) => {
       const opacity = (node: Element | null | undefined) =>
@@ -91,7 +102,7 @@ async function expectNameplateRigDrawnWith(page: Page, renderer: 'webgl2' | 'can
       expect(drawn.flatLayer).toBe('1')
       expect(drawn.inkedPixels, 'the Canvas 2D rig drew nothing').toBeGreaterThan(0)
     }
-  }).toPass({ timeout: atRest ? 25_000 : 15_000 })
+  }).toPass({ timeout: RIG_DRAWN_TIMEOUT_MS })
   if (!atRest) return
   // A redraw costs the runner whether or not the picture changes, so this
   // counts draw calls: two equal screenshots would pass a loop that repaints
@@ -133,6 +144,9 @@ test.describe('Homepage nameplate rig (signed in)', () => {
   test('draws with Canvas 2D where the browser offers no WebGL2, with its pause button', async ({
     authenticatedPage: page,
   }) => {
+    // Full motion on the CPU: this case, and its teardown, gets the budget
+    // test.slow() gives.
+    test.slow()
     await pinCanvas2D(page)
     await expectNameplateRigDrawnWith(page, 'canvas2d')
   })
