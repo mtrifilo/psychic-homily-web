@@ -678,6 +678,13 @@ type RadioImportResult struct {
 	// (same order, same length) on the import path. Empty on the discover path,
 	// which keeps the free-text categorizeErrorString fallback.
 	CategorizedErrors []RadioRunError `json:"categorized_errors,omitempty"`
+
+	// ShowFetchesAttempted and ShowFetchesSucceeded count the show episode
+	// listings an incremental fetch tried through its provider and the ones
+	// that returned without error. They are read by the scheduled fetch
+	// cycles' outcome and are not serialized.
+	ShowFetchesAttempted int `json:"-"`
+	ShowFetchesSucceeded int `json:"-"`
 }
 
 // RadioRunError is one structured, pre-categorized import error (PSY-1141),
@@ -725,6 +732,10 @@ type RadioDiscoverResult struct {
 	// NewShowNames. Drives the "new shows" notification on real creations (PSY-1153).
 	CreatedShowNames []string `json:"created_show_names"`
 	Errors           []string `json:"errors,omitempty"`
+
+	// RosterFailed is true when the station's roster request failed. It is read
+	// by the scheduled discover cycle's outcome and is not serialized.
+	RosterFailed bool `json:"-"`
 }
 
 // EpisodeImportResult summarizes the result of importing a single episode's playlist.

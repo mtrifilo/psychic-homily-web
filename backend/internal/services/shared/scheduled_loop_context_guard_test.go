@@ -38,17 +38,10 @@ import (
 // If you add a site, say what a kill mid-cycle costs. Better: pass the context
 // through and remove the entry.
 var contextDiscardingLoopAllowlist = map[string]string{
-	"internal/services/admin/auto_promotion.go:AutoPromotionService.run":                          "a kill between a user's tier update and its email loses that email",
-	"internal/services/catalog/radio_fetch_service.go:RadioFetchService.runFetchLoop":             "station syncs run on context.Background(); a kill leaves the sync run row 'running'",
-	"internal/services/catalog/radio_fetch_service.go:RadioFetchService.runBackfillLoop":          "stopCh is checked between shows; a kill leaves the sync run row 'running'",
-	"internal/services/catalog/radio_fetch_service.go:RadioFetchService.runJanitorLoop":           "stopCh is checked only inside the backfill step; a kill leaves reconciles part-applied",
-	"internal/services/catalog/radio_fetch_service.go:RadioFetchService.runScheduleLoop":          "one WFMU scrape and apply; a kill can leave the schedule part-applied",
-	"internal/services/catalog/radio_fetch_service.go:RadioFetchService.runSlotFetchLoop":         "scoped syncs run on context.Background(); a kill leaves sync run rows 'running'",
-	"internal/services/catalog/radio_fetch_service.go:RadioFetchService.runSubstreamScheduleLoop": "three WFMU scrapes and applies; a kill can leave a schedule part-applied",
-	"internal/services/catalog/radio_fetch_service.go:RadioFetchService.runDiscoverLoop":          "stopCh is checked between stations; a kill can lose a new show's Discord notice",
-	"internal/services/engagement/collection_digest.go:CollectionDigestService.run":               "each send comes before its mark; a kill between them sends that digest again",
-	"internal/services/engagement/reminder.go:ReminderService.run":                                "each send comes before its mark; a kill between them sends that reminder again",
-	"internal/services/engagement/scene_digest.go:SceneDigestService.run":                         "each send comes before its mark; a kill between them sends that digest again",
+	"internal/services/admin/auto_promotion.go:AutoPromotionService.run":            "a kill between a user's tier update and its email loses that email",
+	"internal/services/engagement/collection_digest.go:CollectionDigestService.run": "each send comes before its mark; a kill between them sends that digest again",
+	"internal/services/engagement/reminder.go:ReminderService.run":                  "each send comes before its mark; a kill between them sends that reminder again",
+	"internal/services/engagement/scene_digest.go:SceneDigestService.run":           "each send comes before its mark; a kill between them sends that digest again",
 }
 
 func TestScheduledLoopCallbacksUseTheirContext(t *testing.T) {

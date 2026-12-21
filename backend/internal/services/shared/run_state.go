@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 )
@@ -126,10 +128,7 @@ func (o CycleOutcome) errorText() *string {
 	var msg string
 	switch {
 	case o.Err != nil:
-		msg = o.Err.Error()
-		if len(msg) > maxRunErrorLength {
-			msg = msg[:maxRunErrorLength]
-		}
+		msg = postgresSafeText(o.Err.Error(), maxRunErrorLength)
 	case o.Panicked:
 		msg = "cycle panicked"
 	case o.Interrupted:
@@ -138,6 +137,22 @@ func (o CycleOutcome) errorText() *string {
 		return nil
 	}
 	return &msg
+}
+
+// postgresSafeText returns s as valid UTF-8 with no NUL bytes, cut on a
+// character boundary to at most limit bytes. Postgres rejects a text value
+// that carries invalid UTF-8 or a NUL byte, and a failed write would leave the
+// run row unrecorded.
+func postgresSafeText(s string, limit int) string {
+	s = strings.ReplaceAll(strings.ToValidUTF8(s, "�"), "\x00", "")
+	if len(s) <= limit {
+		return s
+	}
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }
 
 // outcomeLabel maps a finished cycle onto the persisted vocabulary.
