@@ -166,7 +166,8 @@ func MapNotificationFilterError(err error) error {
 // Returns nil if err is not a *apperrors.ArtistError, leaving the caller free
 // to fall through to a generic 500.
 //
-// Not-found (artist or alias) → 404; name/alias collision and delete-blocked-
+// Not-found (artist, alias, relationship, or the caller's relationship vote)
+// → 404; name/alias collision and delete-blocked-
 // by-shows → 409 conflict; merge-into-self → 422 (semantic validation).
 // HasShows is 409 here — intentionally distinct from venue HasShows (422) —
 // to preserve each handler's pre-existing status contract.

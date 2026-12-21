@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"gorm.io/gorm"
@@ -22,8 +23,10 @@ type relationshipState struct {
 // can tell whether a write touched the row.
 var fixedRelationshipTime = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
-// seedRelationship inserts one artist_relationships row with a known score and
-// updated_at, and returns its canonical pair.
+// seedRelationship inserts one artist_relationships row with a chosen
+// auto_derived flag, score and a past updated_at, and returns its canonical
+// pair. Unlike insertRel it sets the flag and updated_at, which the vote tests
+// compare before and after.
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) seedRelationship(aID, bID uint, relType string, score float32, autoDerived bool) (uint, uint) {
 	src, tgt := catalogm.CanonicalOrder(aID, bID)
 	suite.Require().NoError(suite.db.Exec(
@@ -65,16 +68,24 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) votesOn(src, tgt uin
 	return byUser
 }
 
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) voteRowsTotal() int64 {
+	var n int64
+	suite.Require().NoError(suite.db.Model(&catalogm.ArtistRelationshipVote{}).Count(&n).Error)
+	return n
+}
+
 func wilson(up, down int) float32 {
 	var rel catalogm.ArtistRelationship
 	return float32(rel.WilsonScore(up, down))
 }
 
-// The refusal follows the auto_derived flag, not the type: member_of and
-// similar are user-creatable types that a computed row can also carry.
+// The refusal follows the auto_derived flag, whatever the type, so the cases
+// include user-creatable types (member_of, side_project, similar) alongside a
+// type only the derive jobs write (shared_bills).
 var computedRelationshipTypes = []string{
 	catalogm.RelationshipTypeSharedBills,
 	catalogm.RelationshipTypeMemberOf,
+	catalogm.RelationshipTypeSideProject,
 	catalogm.RelationshipTypeSimilar,
 }
 
@@ -87,6 +98,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestVote_RefusesComp
 			user := suite.createUser("voter")
 			src, tgt := suite.seedRelationship(a1, a2, relType, 0.42, true)
 			before := suite.relationshipStateOf(src, tgt, relType)
+			votesBefore := suite.voteRowsTotal()
 
 			for _, isUpvote := range []bool{true, false} {
 				err := suite.svc.Vote(a1, a2, relType, user.ID, isUpvote)
@@ -95,7 +107,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestVote_RefusesComp
 
 			suite.Assert().Equal(before, suite.relationshipStateOf(src, tgt, relType),
 				"a refused vote leaves score and updated_at untouched")
-			suite.Assert().Empty(suite.votesOn(src, tgt, relType), "a refused vote stores no vote row")
+			suite.Assert().Equal(votesBefore, suite.voteRowsTotal(), "a refused vote stores no vote row")
 		})
 	}
 }
@@ -113,6 +125,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestRemoveVote_Refus
 			// write) stays where it is: a refused removal deletes nothing.
 			suite.seedVote(src, tgt, relType, voter.ID, 1)
 			before := suite.relationshipStateOf(src, tgt, relType)
+			votesBefore := suite.voteRowsTotal()
 
 			for _, userID := range []uint{voter.ID, other.ID} {
 				err := suite.svc.RemoveVote(a1, a2, relType, userID)
@@ -123,6 +136,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestRemoveVote_Refus
 				"a refused removal leaves score and updated_at untouched")
 			suite.Assert().Equal(map[uint]int16{voter.ID: 1}, suite.votesOn(src, tgt, relType),
 				"a refused removal deletes no vote row")
+			suite.Assert().Equal(votesBefore, suite.voteRowsTotal())
 		})
 	}
 }
@@ -180,33 +194,71 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestRemoveVote_Relat
 	suite.assertArtistErrCode(err, apperrors.CodeArtistRelationshipNotFound)
 }
 
-func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestRecalculateScore_CountErrorWritesNothing() {
-	a1 := suite.createArtist("Band A")
-	a2 := suite.createArtist("Band B")
-	user := suite.createUser("voter")
-	src, tgt := suite.seedRelationship(a1, a2, catalogm.RelationshipTypeSimilar, 0.85, false)
-	suite.seedVote(src, tgt, catalogm.RelationshipTypeSimilar, user.ID, 1)
-	before := suite.relationshipStateOf(src, tgt, catalogm.RelationshipTypeSimilar)
-
-	// The injected error stops the count before it reaches the database, so the
-	// connection stays usable and an unchecked count would go on to write the
-	// zero-vote score.
+// failNthVoteCount makes the nth vote-count query (1 = upvotes, 2 = downvotes)
+// fail before it reaches the database and returns the injected error. Only
+// COUNT queries on the votes table are counted, so Vote's lookup of an existing
+// vote passes through. Stopping the query before the database keeps the
+// transaction usable, so an unchecked count would go on to write a score.
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) failNthVoteCount(n int) error {
 	injected := errors.New("injected vote count failure")
 	const callbackName = "test:fail_vote_count"
+	seen := 0
 	suite.Require().NoError(suite.db.Callback().Query().Before("gorm:query").Register(callbackName, func(db *gorm.DB) {
-		if db.Statement.Table == (catalogm.ArtistRelationshipVote{}).TableName() {
+		if _, isCount := db.Statement.Dest.(*int64); !isCount {
+			return
+		}
+		if db.Statement.Table != (catalogm.ArtistRelationshipVote{}).TableName() {
+			return
+		}
+		seen++
+		if seen == n {
 			_ = db.AddError(injected)
 		}
 	}))
-	defer func() {
-		suite.Require().NoError(suite.db.Callback().Query().Remove(callbackName))
-	}()
+	suite.T().Cleanup(func() {
+		_ = suite.db.Callback().Query().Remove(callbackName)
+	})
+	return injected
+}
 
-	err := suite.svc.recalculateScore(suite.db, src, tgt, catalogm.RelationshipTypeSimilar)
-	suite.Require().ErrorIs(err, injected)
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestVoteAndRemoveVote_CountErrorWritesNothing() {
+	ops := []struct {
+		name string
+		run  func(a1, a2, userID uint) error
+	}{
+		{"changed vote", func(a1, a2, userID uint) error {
+			return suite.svc.Vote(a1, a2, catalogm.RelationshipTypeSimilar, userID, false)
+		}},
+		{"removed vote", func(a1, a2, userID uint) error {
+			return suite.svc.RemoveVote(a1, a2, catalogm.RelationshipTypeSimilar, userID)
+		}},
+	}
+	for _, op := range ops {
+		for _, failing := range []int{1, 2} {
+			suite.Run(fmt.Sprintf("%s, count %d fails", op.name, failing), func() {
+				// Subtests share one SetupTest, so artist names are unique per case.
+				suffix := fmt.Sprintf(" %s %d", op.name, failing)
+				a1 := suite.createArtist("Band A" + suffix)
+				a2 := suite.createArtist("Band B" + suffix)
+				u1 := suite.createUser("voter1")
+				u2 := suite.createUser("voter2")
+				src, tgt := suite.seedRelationship(a1, a2, catalogm.RelationshipTypeSimilar, 0.85, false)
+				suite.seedVote(src, tgt, catalogm.RelationshipTypeSimilar, u1.ID, 1)
+				suite.seedVote(src, tgt, catalogm.RelationshipTypeSimilar, u2.ID, 1)
+				before := suite.relationshipStateOf(src, tgt, catalogm.RelationshipTypeSimilar)
 
-	suite.Assert().Equal(before, suite.relationshipStateOf(src, tgt, catalogm.RelationshipTypeSimilar),
-		"a failed count writes no score")
+				injected := suite.failNthVoteCount(failing)
+				err := op.run(a1, a2, u1.ID)
+				suite.Require().ErrorIs(err, injected)
+
+				suite.Assert().Equal(before, suite.relationshipStateOf(src, tgt, catalogm.RelationshipTypeSimilar),
+					"a failed count writes no score")
+				suite.Assert().Equal(map[uint]int16{u1.ID: 1, u2.ID: 1},
+					suite.votesOn(src, tgt, catalogm.RelationshipTypeSimilar),
+					"a failed count rolls back the vote write")
+			})
+		}
+	}
 }
 
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestRecalculateScore_RefusesComputedRelationship() {
@@ -226,8 +278,9 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestRecalculateScore
 	suite.assertArtistErrCode(err, apperrors.CodeArtistRelationshipNotFound)
 }
 
-// The derive upsert remains the writer of a computed link's score.
-func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDeriveUpsert_StillWritesComputedScore() {
+// A refused vote leaves the derive upsert as the writer of a computed link's
+// score.
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDeriveUpsert_WritesComputedScoreAfterRefusedVote() {
 	a1 := suite.createArtist("Band A")
 	a2 := suite.createArtist("Band B")
 	user := suite.createUser("voter")

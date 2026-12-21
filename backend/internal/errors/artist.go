@@ -28,14 +28,12 @@ const (
 	// non-ArtistError maps to, which would swallow the one sentence that tells
 	// the submitter how to fix the value.
 	CodeArtistInvalidField = "ARTIST_INVALID_FIELD"
-	// CodeArtistRelationshipNotFound indicates the artist pair has no
-	// connection of the kind the caller addressed: none of any type (stored or
-	// query-time) for provenance, or no stored row of the requested type for a
-	// vote.
+	// CodeArtistRelationshipNotFound indicates the artist pair has no stored
+	// or query-time connection of the kind the caller addressed.
 	CodeArtistRelationshipNotFound = "ARTIST_RELATIONSHIP_NOT_FOUND"
 	// CodeArtistRelationshipComputed indicates a vote addressed a computed
-	// (auto_derived) link. Votes are accepted only on hand-made links, because
-	// a computed link's score belongs to the job that derives it.
+	// (auto_derived) link. Votes are accepted only on hand-made links, so that
+	// a vote never writes the score the derive jobs write for computed links.
 	CodeArtistRelationshipComputed = "ARTIST_RELATIONSHIP_COMPUTED"
 	// CodeArtistRelationshipVoteNotFound indicates the caller has no vote on
 	// the link they asked to remove a vote from.
@@ -140,7 +138,7 @@ func ErrArtistRelationshipNotFound() *ArtistError {
 func ErrArtistRelationshipComputed() *ArtistError {
 	return &ArtistError{
 		Code:    CodeArtistRelationshipComputed,
-		Message: "This link is computed from the catalog and cannot be voted on",
+		Message: "This link is computed automatically and cannot be voted on",
 	}
 }
 

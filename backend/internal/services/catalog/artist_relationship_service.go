@@ -207,7 +207,8 @@ func (s *ArtistRelationshipService) DeleteRelationship(artistA, artistB uint, re
 // score, the order in which relationship deletes remove votes and then the
 // relationship, and locking the relationship row first would invert that order
 // and let a vote deadlock with a delete. recalculateScore re-checks the flag
-// in its own write instead.
+// in its own write, which is what makes the refusal hold under concurrency;
+// this check refuses before any vote row is written.
 func requireHandMadeRelationship(tx *gorm.DB, src, tgt uint, relType string) error {
 	var rel catalogm.ArtistRelationship
 	err := tx.Select("auto_derived").

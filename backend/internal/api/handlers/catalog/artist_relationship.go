@@ -312,7 +312,9 @@ func (h *ArtistRelationshipHandler) VoteHandler(ctx context.Context, req *VoteRe
 		if mapped := shared.MapArtistError(err); mapped != nil {
 			return nil, mapped
 		}
-		return nil, huma.Error500InternalServerError(fmt.Sprintf("Failed to vote: %v", err))
+		slog.Error("artist relationship vote failed",
+			"request_id", logger.GetRequestID(ctx), "error", err)
+		return nil, huma.Error500InternalServerError("Failed to vote")
 	}
 
 	return nil, nil
@@ -352,6 +354,8 @@ func (h *ArtistRelationshipHandler) RemoveVoteHandler(ctx context.Context, req *
 		if mapped := shared.MapArtistError(err); mapped != nil {
 			return nil, mapped
 		}
+		slog.Error("artist relationship vote removal failed",
+			"request_id", logger.GetRequestID(ctx), "error", err)
 		return nil, huma.Error500InternalServerError("Failed to remove vote")
 	}
 

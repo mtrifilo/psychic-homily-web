@@ -332,7 +332,30 @@ var voteErrorCases = []struct {
 	{"computed link refused", apperrors.ErrArtistRelationshipComputed(), 422},
 	{"relationship not found", apperrors.ErrArtistRelationshipNotFound(), 404},
 	{"vote not found", apperrors.ErrArtistRelationshipVoteNotFound(), 404},
-	{"infrastructure fault", fmt.Errorf("connection reset"), 500},
+	{"infrastructure fault", fmt.Errorf("pq: connection reset"), 500},
+}
+
+// TestVote_InfrastructureFaultHidesInternalText pins that a 500 from either
+// vote endpoint carries a fixed message, never the wrapped database error.
+func TestVote_InfrastructureFaultHidesInternalText(t *testing.T) {
+	internal := fmt.Errorf("failed to count upvotes: pq: relation does not exist")
+	h := NewArtistRelationshipHandler(
+		&testhelpers.MockArtistRelationshipService{
+			VoteFn:       func(uint, uint, string, uint, bool) error { return internal },
+			RemoveVoteFn: func(uint, uint, string, uint) error { return internal },
+		},
+		nil,
+	)
+	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
+
+	voteReq := &VoteRelationshipRequest{SourceID: "1", TargetID: "2"}
+	voteReq.Body.Type = "similar"
+	_, err := h.VoteHandler(ctx, voteReq)
+	testhelpers.AssertHumaErrorWithDetail(t, err, 500, "Failed to vote")
+
+	removeReq := &RemoveRelationshipVoteRequest{SourceID: "1", TargetID: "2", Type: "similar"}
+	_, err = h.RemoveVoteHandler(ctx, removeReq)
+	testhelpers.AssertHumaErrorWithDetail(t, err, 500, "Failed to remove vote")
 }
 
 func TestVote_MapsServiceErrors(t *testing.T) {
@@ -377,7 +400,7 @@ func TestRemoveVote_MapsServiceErrors(t *testing.T) {
 	}
 }
 
-func TestVoteHandlers_SucceedWithNoContent(t *testing.T) {
+func TestVoteHandlers_SucceedWhenServiceSucceeds(t *testing.T) {
 	h := NewArtistRelationshipHandler(
 		&testhelpers.MockArtistRelationshipService{
 			VoteFn:       func(uint, uint, string, uint, bool) error { return nil },
