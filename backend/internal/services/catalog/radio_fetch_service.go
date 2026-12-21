@@ -530,10 +530,9 @@ type radioCycleResult struct {
 // Each radio loop hands its cycle context only to reportRadioCycle; the cycle
 // bodies run without it. Shutdown stops a cycle through stopCh, checked between
 // stations, between shows and between the janitor's retention batches, and
-// through runStationSyncWithShutdownCancel, which
-// cancels an open station run. A kill mid-cycle can leave a sync run row
-// 'running', a schedule scrape part-applied, or the janitor's reconciles
-// part-applied.
+// through runStationSyncWithShutdownCancel, which cancels an open station run.
+// A kill mid-cycle can leave a sync run row 'running', a schedule scrape
+// part-applied, or the janitor's reconciles part-applied.
 //
 // reportRadioCycle logs a failed result and records it on the running cycle's
 // run state (a no-op outside a managed cycle). The error is dropped exactly

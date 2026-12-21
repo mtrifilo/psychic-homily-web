@@ -22,8 +22,8 @@ import (
 
 // syncRunDeleteSQL identifies the retention statement among the raw statements
 // the radio service runs. The statement-counting and stop hooks match it by
-// this text, so a count of zero means the hook no longer recognises the
-// statement.
+// this text, so a test that runs the statement and counts fewer statements
+// than it expects may be seeing a hook that no longer recognises it.
 const syncRunDeleteSQL = "DELETE FROM radio_sync_runs"
 
 // refusedDeleteMessage is the error text the refusing trigger raises.
@@ -128,7 +128,7 @@ func (s *RadioSyncSuite) countSyncRunDeletes(db *gorm.DB) func() int {
 // function that removes it. Callers defer the removal so it runs before
 // TearDownTest deletes the suite's rows.
 func (s *RadioSyncSuite) refuseSyncRunDeletes() func() {
-	s.Require().NoError(s.db.Exec(`CREATE FUNCTION test_refuse_sync_run_delete() RETURNS trigger AS $$
+	s.Require().NoError(s.db.Exec(`CREATE OR REPLACE FUNCTION test_refuse_sync_run_delete() RETURNS trigger AS $$
 		BEGIN RAISE EXCEPTION '` + refusedDeleteMessage + `'; END $$ LANGUAGE plpgsql`).Error)
 	s.Require().NoError(s.db.Exec(`CREATE TRIGGER test_refuse_sync_run_delete
 		BEFORE DELETE ON radio_sync_runs
@@ -307,13 +307,18 @@ func (s *RadioSyncSuite) TestJanitorCycle_RetentionDeleteFails_FailsNamingTheSte
 }
 
 // A stop request between batches ends the step after the batch in flight. The
-// runs not yet deleted stay for a later cycle, the log says the step stopped,
-// and the stop is not a failure.
+// batch that ran took the oldest runs, the runs not yet deleted stay for a
+// later cycle, the log says the step stopped, and the stop is not a failure.
 func (s *RadioSyncSuite) TestJanitorCycle_StopBetweenBatches_EndsWithoutFailure() {
 	s.wipeRadioTables()
 	st := s.seedStation(catalogm.PlaylistSourceKEXP)
-	old := time.Now().Truncate(time.Microsecond).Add(-radioSyncRunRetention - 24*time.Hour)
-	s.seedSyncRunBatch(st.ID, catalogm.RadioSyncRunStatusSuccess, old, 2*radioSyncRunDeleteBatchSize+7, 0)
+	now := time.Now().Truncate(time.Microsecond)
+	old := now.Add(-radioSyncRunRetention - 24*time.Hour)
+	oldest := now.Add(-radioSyncRunRetention - 48*time.Hour)
+	// The newer old runs are seeded first, so their ids are lower: an
+	// id-ordered delete would take them before the oldest.
+	s.seedSyncRunBatch(st.ID, catalogm.RadioSyncRunStatusSuccess, old, radioSyncRunDeleteBatchSize+7, 0)
+	s.seedSyncRunBatch(st.ID, catalogm.RadioSyncRunStatusSuccess, oldest, radioSyncRunDeleteBatchSize, 0)
 
 	fs, logs := s.newJanitorService()
 	deletes := s.countSyncRunDeletes(fs.radioService.db)
@@ -325,6 +330,7 @@ func (s *RadioSyncSuite) TestJanitorCycle_StopBetweenBatches_EndsWithoutFailure(
 	s.Equal(radioSyncRunDeleteBatchSize, out.rows, "only the batch in flight when the stop came")
 	s.Equal([]loggedRetention{{Deleted: radioSyncRunDeleteBatchSize, Stopped: true}}, s.loggedRetentions(logs))
 	s.Equal(1, deletes(), "no batch starts after the stop")
+	s.Zero(s.countRunsStarted(oldest), "the batch takes the oldest runs first")
 	s.Equal(int64(radioSyncRunDeleteBatchSize+7), s.countRunsStarted(old))
 }
 
