@@ -15,12 +15,11 @@ function fixture(name: string): string {
 }
 
 /** The run the runner builds for a venue in `zone` at `now`. */
-function runAt(now: string, zone: string, fetchConfig: Record<string, unknown> = {}): FeedRun {
+function runAt(now: string, zone: string): FeedRun {
   const at = new Date(now);
   return {
     window: { today: dayInZone(at.getTime(), zone), boundDay: dayInZone(showEventDateBound(at).getTime(), zone) },
     zone,
-    fetchConfig,
   };
 }
 
@@ -151,7 +150,7 @@ describe("an adapter walking month pages", () => {
   });
 });
 
-describe("an adapter reads the zone, the answered URL and its own recipe keys", () => {
+describe("an adapter reads the zone, the answered URL and the recipe", () => {
   let seen: FeedPageContext[] = [];
   /**
    * A test-only reader of a feed that states each start as epoch ms (as
@@ -177,18 +176,38 @@ describe("an adapter reads the zone, the answered URL and its own recipe keys", 
     return { body, url: answered };
   };
 
-  test("the day comes from the venue's zone; the context names the URL that answered, the recipe and the stored config", async () => {
+  test("the day comes from the venue's zone; the context names the URL that answered and the recipe", async () => {
     seen = [];
-    const config = { fetch: [{ url: requested }], date_format: "MMM d, yyyy" };
-    const recipe = { url: requested };
-    const run = runAt("2026-12-21T18:00:00Z", "America/Los_Angeles", config);
+    const recipe = { url: requested, roomNames: ["The Rabbit Box"] };
+    const run = runAt("2026-12-21T18:00:00Z", "America/Los_Angeles");
     const { events } = await readFeed(epochReader, recipe, run, redirecting);
     expect(events).toEqual([{ date: "2026-12-21", acts: [], feedId: "a1" }]);
     expect(seen).toEqual([{ ...run, recipe, url: answered }]);
-    expect(seen[0].fetchConfig.date_format).toBe("MMM d, yyyy");
 
     const utc = await readFeed(epochReader, recipe, runAt("2026-12-21T18:00:00Z", "UTC"), redirecting);
     expect(utc.events[0].date).toBe("2026-12-22");
+  });
+
+  test("each page gets its own copy: an adapter that changes its context changes nothing the runner or a later page sees", async () => {
+    const pages: FeedPageContext[] = [];
+    const meddler: ContextFeedAdapter = {
+      kind: "test-meddler",
+      firstUrl: (recipe) => recipe.url,
+      parsePage(page, context) {
+        pages.push(structuredClone(context));
+        context.window.boundDay = "2000-01-01";
+        context.recipe.roomNames?.push("Another Room");
+        return page === "1" ? { events: [], nextUrl: "?page=2" } : { events: [] };
+      },
+    };
+    const run = runAt("2026-12-21T18:00:00Z", "America/Chicago");
+    const recipe = { url: "https://venue.example/feed", roomNames: ["Main Room"] };
+    const fetcher = recorded({ "https://venue.example/feed": "1", "https://venue.example/feed?page=2": "2" });
+    await readFeed(meddler, recipe, run, fetcher);
+    expect(run.window.boundDay).toBe("2028-06-21");
+    expect(recipe.roomNames).toEqual(["Main Room"]);
+    expect(pages[1].window.boundDay).toBe("2028-06-21");
+    expect(pages[1].recipe.roomNames).toEqual(["Main Room"]);
   });
 
   test("an offset-paged feed takes its next offset from the URL that answered", async () => {

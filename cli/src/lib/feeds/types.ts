@@ -47,9 +47,11 @@ export interface FeedPage {
   events: FeedEvent[];
   /**
    * The next request, absolute or relative to the URL that answered. The
-   * runner follows it while it is given, so an adapter that pages by date (a
-   * month or an offset at a time) omits it once the next page would start on
-   * or after context.window.boundDay; MAX_FEED_PAGES is only a safety stop.
+   * runner follows it while it is given, so a paged adapter stops its own walk
+   * at context.window.boundDay: a date-paged one (a month a page) omits it once
+   * the next page would start on or after that day; an offset-paged one over a
+   * date-ordered feed omits it once this page is short or its last event falls
+   * on or after it. MAX_FEED_PAGES only stops a feed that never ends.
    */
   nextUrl?: string;
 }
@@ -75,18 +77,19 @@ export interface FeedRun {
   window: DateWindow;
   /** The venue's IANA time zone: the one the runner's date checks use. */
   zone: string;
-  /**
-   * The source's fetch_config as stored, for an adapter that reads keys of its
-   * own (a date format, say). The adapter validates what it reads: the runner
-   * checks only the keys Recipe names.
-   */
-  fetchConfig: Readonly<Record<string, unknown>>;
 }
 
-/** What the runner hands an adapter with each page's body. */
+/**
+ * What the runner hands an adapter with each page's body: a copy per page, so
+ * an adapter that changes it changes nothing the runner reads.
+ */
 export interface FeedPageContext extends FeedRun {
   /** The URL that answered this page, after redirects. */
   url: string;
+  /**
+   * The source's recipe as parseRecipe read it. A recipe key an adapter needs
+   * is a Recipe field, checked there, never read from the raw fetch_config.
+   */
   recipe: Recipe;
 }
 
@@ -98,16 +101,21 @@ export interface FeedPageContext extends FeedRun {
  */
 export interface ContextFeedAdapter {
   readonly kind: string;
-  /** The URL of the first page, given the recipe and the venue-local run date. */
+  /**
+   * The URL of the first page, given the recipe and the venue-local run date
+   * and nothing else: sharedFetchPlan groups sources that share a feed by this
+   * URL before any venue is looked up, so there is no zone or window to give.
+   * A first request that needs a recipe key reads it from a Recipe field.
+   */
   firstUrl(recipe: Recipe, runDate: string): string;
   /** Parse one page. Throws FeedError when the body is not this platform's shape. */
   parsePage(body: string, context: FeedPageContext): FeedPage;
 }
 
 /**
- * A body-only adapter: it reads each page from the body alone. It is also a
- * ContextFeedAdapter (one that ignores the context), and its parsePage may be
- * called with the body only.
+ * A body-only adapter: it reads each page from the body alone. The runner
+ * still passes the context, which it ignores; this narrower type is what lets
+ * the adapter's own tests call parsePage(body).
  */
 export interface FeedAdapter extends ContextFeedAdapter {
   parsePage(body: string): FeedPage;

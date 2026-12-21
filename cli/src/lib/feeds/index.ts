@@ -2,6 +2,7 @@
  * The adapter registry and the platform-blind feed reader. A kind is scripted
  * exactly when it has an entry here; per-venue detail is recipe data.
  */
+import { SHOW_EVENT_DATE_BOUND_MONTHS } from "../dateBound";
 import { aegJsonAdapter } from "./aegJson";
 import { isObject } from "./json";
 import { prekindleJsonAdapter } from "./prekindleJson";
@@ -22,10 +23,12 @@ export function scriptedKinds(): string[] {
 }
 
 /**
- * Most pages one source may span. A safety stop against a feed whose next
- * link never ends, not a measured threshold.
+ * Most pages one source may span: a stop against a feed whose next link never
+ * ends. It must cover the longest legitimate walk, a month a page across the
+ * run's window: the run's month, the bound's 18 months, and one more when the
+ * bound overflows a short month (Aug 31 to Mar 2). So it moves with the bound.
  */
-export const MAX_FEED_PAGES = 20;
+export const MAX_FEED_PAGES = SHOW_EVENT_DATE_BOUND_MONTHS + 2;
 
 /**
  * Read the machine fields of a stored fetch_config. Only fetch[0].url (and its
@@ -97,7 +100,8 @@ export async function readFeed(
     seen.add(url);
     const response = await fetchText(url);
     origin ??= originOf(response.url);
-    const page = adapter.parsePage(response.body, { ...run, recipe, url: response.url });
+    const context = structuredClone({ ...run, recipe, url: response.url });
+    const page = adapter.parsePage(response.body, context);
     pages++;
     events.push(...page.events);
     if (page.nextUrl !== undefined) {

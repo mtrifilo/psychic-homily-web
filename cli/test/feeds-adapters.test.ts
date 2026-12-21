@@ -14,7 +14,7 @@ function fixture(name: string): string {
 
 const TRIBE_URL = "https://www.birchmere.com/wp-json/tribe/events/v1/events?per_page=50&start_date=2026-12-20";
 /** A run on 2026-12-20 (the date these recorded pages were requested on), venue-local. */
-const RUN: FeedRun = { window: { today: "2026-12-20", boundDay: "2028-06-20" }, zone: "America/New_York", fetchConfig: {} };
+const RUN: FeedRun = { window: { today: "2026-12-20", boundDay: "2028-06-20" }, zone: "America/New_York" };
 
 /** A fetcher over recorded bodies keyed by URL; any other URL is a test bug. */
 function recorded(bodies: Record<string, string>): FeedFetcher & { calls: string[] } {

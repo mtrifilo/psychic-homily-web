@@ -303,10 +303,8 @@ export async function checkSource(source: SourceDetail, deps: RunDeps, mode: Wri
     const today = dayInZone(deps.now.getTime(), zone);
     const boundDay = dayInZone(showEventDateBound(deps.now).getTime(), zone);
     const window = { today, boundDay };
-    // parseRecipe has refused a null fetch_config by now.
-    const fetchConfig = source.fetch_config ?? {};
 
-    const { events, pages } = await readFeed(adapter, recipe, { window, zone, fetchConfig }, deps.fetchText);
+    const { events, pages } = await readFeed(adapter, recipe, { window, zone }, deps.fetchText);
     report.events_seen = events.length;
     report.checks.push({ name: "fetch", passed: true, measured: `${events.length} events on ${pages} page(s)` });
 

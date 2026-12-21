@@ -745,7 +745,7 @@ describe("sharedFetchPlan", () => {
 });
 
 describe("checkSource: what an adapter is handed", () => {
-  test("each page comes with the URL that answered, the venue's zone and window, the recipe and the stored config", async () => {
+  test("each page comes with the URL that answered, the venue's zone and window, and the parsed recipe", async () => {
     const config = { fetch: [{ url: TRIBE_URL }], room_name: "The Birchmere Music Hall", notes: "prose" };
     const page1 = fixture("tribe-events-rest-venue-1858-page1.json");
     const page2 = fixture("tribe-events-rest-venue-1858-page2.json");
@@ -760,7 +760,6 @@ describe("checkSource: what an adapter is handed", () => {
       const run = {
         window: { today: "2026-12-20", boundDay: "2028-06-20" },
         zone: "America/New_York",
-        fetchConfig: config,
         recipe: { url: TRIBE_URL, roomNames: ["The Birchmere Music Hall"] },
       };
       expect(parse.mock.calls).toEqual([
