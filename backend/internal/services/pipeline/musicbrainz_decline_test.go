@@ -436,23 +436,59 @@ func TestMusicBrainzClient_WaitingViewNotStalledByOtherViewsDeclines(t *testing.
 	assert.Len(t, d.requests(), 2)
 }
 
-// The constructors of services that run inside an HTTP request or hold queue
-// claims keep a never-waiting view of whatever client they are given, on the
-// same gate.
-func TestRequestPathServicesNeverWaitOnDeclines(t *testing.T) {
-	c := NewMusicBrainzClient()
-	retrying := c.WithDeclineRetry()
+// A Retry-After pause that begins while a waiting view waits refuses the
+// attempt without sending, so the attempt counts toward the view's bounds
+// instead of waiting again.
+func TestMusicBrainzClient_WaitingViewRefusedByANewRetryAfterPause(t *testing.T) {
+	c := newMusicBrainzTestClient("http://127.0.0.1:0")
+	c.retryAfterMax = time.Second
+	c.recordDecline(100 * time.Millisecond)
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		c.recordDecline(400 * time.Millisecond)
+	}()
 
-	discoverMB, ok := NewDiscoverMusicService(nil, retrying).mb.(*MusicBrainzClient)
-	require.True(t, ok)
-	assert.False(t, discoverMB.waitsOnDecline())
-	assert.Same(t, c.mbGate, discoverMB.mbGate)
+	start := time.Now()
+	err := c.throttle(context.Background(), true)
 
-	enrichment := NewEnrichmentService(nil, nil, "", retrying)
-	assert.False(t, enrichment.mbClient.waitsOnDecline())
-	assert.Same(t, c.mbGate, enrichment.mbClient.mbGate)
+	var declined *DeclinedError
+	require.ErrorAs(t, err, &declined)
+	assert.Equal(t, 0, declined.StatusCode, "refused without sending")
+	took := time.Since(start)
+	assert.GreaterOrEqual(t, took, 100*time.Millisecond, "the first pause was waited out")
+	assert.Less(t, took, 400*time.Millisecond, "the new pause was not waited out")
 }
 
+// A 429 is a decline like a 503: typed, it starts the back-off, and a
+// retrying view sends the request again.
+func TestMusicBrainzClient_TooManyRequestsIsADecline(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		_, _ = w.Write([]byte(mbRelsOK))
+	}))
+	defer srv.Close()
+	c := newMusicBrainzTestClient(srv.URL)
+
+	var declined *DeclinedError
+	require.ErrorAs(t, lookup(context.Background(), c), &declined)
+	assert.Equal(t, http.StatusTooManyRequests, declined.StatusCode)
+	assert.Equal(t, "0", declined.RetryAfter)
+	assert.Equal(t, 1, c.consecutiveDeclines)
+
+	calls.Store(0)
+	var stats DeclineStats
+	require.NoError(t, lookup(context.Background(), c.WithDeclineRetry().WithDeclineStats(&stats)))
+	assert.Equal(t, 1, stats.Retries)
+	assert.Equal(t, int32(2), calls.Load())
+}
+
+// A tripwire: every other test overrides these settings, so a change to one
+// must also change this test, on purpose.
 func TestNewMusicBrainzClient_ProductionDeclineSettings(t *testing.T) {
 	c := NewMusicBrainzClient()
 	assert.Equal(t, 1100*time.Millisecond, c.rateLimit)

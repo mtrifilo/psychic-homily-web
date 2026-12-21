@@ -201,9 +201,9 @@ func TestMusicBrainzClient_DefaultsWhenNotInjected(t *testing.T) {
 	enrich := NewEnrichmentService(stubDB, nil, "", nil)
 	assert.NotNil(t, enrich.mbClient, "nil client must default-construct")
 
-	// Two default-constructed services get DISTINCT clients (the pre-PSY-1208
-	// behavior preserved for standalone callers that don't opt into sharing).
-	assert.NotSame(t, discoverMB, enrich.mbClient)
+	// Two default-constructed services get DISTINCT clients, each with its own
+	// gate (standalone callers that don't opt into sharing).
+	assert.NotSame(t, discoverMB.mbGate, enrich.mbClient.mbGate)
 }
 
 // TestMusicBrainzClient_ThrottleEnforcesSpacing verifies the rate limit still

@@ -13,9 +13,9 @@ import (
 	"psychic-homily-backend/internal/services/pipeline"
 )
 
-// Enricher is the shared image-enrichment capability that BOTH triggers drive: the
-// Phase-A sweep (its background ticker) and the PSY-1247 outbox poller (its
-// on-create queue). It owns the actual provider lookups (runPhotoEnricher /
+// Enricher is the image-enrichment engine each trigger drives through its own
+// instance: the Phase-A sweep (its background ticker) and the PSY-1247 outbox poller
+// (its on-create queue). It owns the actual provider lookups (runPhotoEnricher /
 // runCoverEnricher), the no-result memo stamp (stampAttempted, used by the sweep),
 // and a view of the ONE process-wide MusicBrainz client (PSY-1208). Every view of
 // that client shares one pace and one back-off, so each trigger holds an Enricher

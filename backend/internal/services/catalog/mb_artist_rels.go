@@ -274,7 +274,8 @@ func (s *ArtistRelationshipService) deriveMusicBrainzArtistRels(ctx context.Cont
 			result.LookupsFailed++
 			// Declined lookups are reported once per pass, below. Once the pass's
 			// lookups stop retrying because they keep giving up, the pass stops:
-			// the rest would only be declined too.
+			// the rest would only be declined too. ErrMBRetriesSuspended also
+			// matches ErrMBLookupDeclined, so it is checked first.
 			if errors.Is(err, ErrMBRetriesSuspended) {
 				result.LookupsGaveUp++
 				result.LookupsNotAttempted = len(artists) - i - 1

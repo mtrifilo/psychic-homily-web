@@ -204,11 +204,12 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 	// views of the one client sharing one pace and one decline back-off. mbClient
 	// never waits on the back-off or retries: it is for work inside an HTTP
 	// request, for queue workers whose claims have a reclaim deadline, and for
-	// fire-and-forget hooks on context.Background() that a sweep backs up. A
-	// WithDeclineRetry view waits out the back-off and retries declined requests:
-	// it is for sweeps, scheduled passes and the admin-triggered relations pass.
-	// Each loop gets its own, because a view stops retrying after its own
-	// lookups keep giving up.
+	// fire-and-forget hooks on context.Background(), whose misses a sweep
+	// retries, at the latest after its re-attempt window. A WithDeclineRetry
+	// view waits out the back-off and retries declined requests: it is for
+	// sweeps and scheduled passes. Each loop gets its own, and the relations
+	// adapter takes one per pass, because a view stops retrying after its own
+	// requests keep giving up.
 	mbClient := pipeline.NewMusicBrainzClient()
 
 	// Enrichment service. The SeatGeek client ID is optional. Its worker holds

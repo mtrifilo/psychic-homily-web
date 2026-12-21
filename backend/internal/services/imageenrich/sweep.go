@@ -5,7 +5,7 @@
 // would cycle with pipeline's catalog-importing tests). Only the service container
 // depends on this package.
 //
-// Three pieces, two triggers, one engine:
+// Three pieces, two triggers, one engine type:
 //   - Enricher (enricher.go): the engine. It runs the provider lookups over a view
 //     of the ONE process-wide MusicBrainz client. Each trigger holds its own
 //     Enricher: the sweep's view waits out declines and retries, and the outbox's
@@ -29,7 +29,7 @@ import (
 )
 
 // Ongoing image-enrichment sweep (PSY-1246) — the Phase-A "safety net" of the
-// hybrid trigger model decided in PSY-1245. A slow background ticker runs the shared
+// hybrid trigger model decided in PSY-1245. A slow background ticker runs its
 // Enricher over entities that still have no image, so coverage stays current as the
 // catalog grows regardless of how an entity was added. (Phase B — prompt on-create
 // enqueue — is PSY-1247, the outbox poller.)
@@ -55,8 +55,8 @@ const (
 )
 
 // ImageEnrichmentSweep is a background ticker service (mirrors CleanupService /
-// EnrichmentWorker) that fills missing artist photos + release covers via the
-// shared Enricher.
+// EnrichmentWorker) that fills missing artist photos + release covers via its
+// Enricher.
 type ImageEnrichmentSweep struct {
 	enricher *Enricher
 	db       *gorm.DB // for selectBatch (the Enricher owns the writes)
@@ -70,8 +70,9 @@ type ImageEnrichmentSweep struct {
 	logger *slog.Logger
 }
 
-// NewImageEnrichmentSweep constructs the sweep around the shared Enricher (so its
-// MB traffic stays under the one PSY-1208 throttle).
+// NewImageEnrichmentSweep constructs the sweep around an Enricher over a
+// WithDeclineRetry view of the process-wide MB client (so its MB traffic stays
+// under the one throttle).
 func NewImageEnrichmentSweep(database *gorm.DB, enricher *Enricher) *ImageEnrichmentSweep {
 	if database == nil {
 		database = db.GetDB()

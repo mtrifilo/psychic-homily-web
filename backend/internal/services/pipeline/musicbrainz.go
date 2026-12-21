@@ -38,13 +38,14 @@ const (
 	mbCandidateLimit = 15
 
 	// Decline back-off. MusicBrainz declines a request with HTTP 503 or 429.
-	// After a decline, views from WithDeclineRetry wait for the pause before
-	// their next request; other views keep the shared pace.
+	// Before each attempt, views from WithDeclineRetry wait out the pause
+	// running then, once; other views keep the shared pace.
 	//
 	// mbDeclineBackoffBase is the pause after a first decline: about two pacing
 	// slots. The pause doubles on each decline since the last success from any
-	// view, up to mbDeclineBackoffMax, so a declined request costs a waiting
-	// view at most one 30 s wait.
+	// view, up to mbDeclineBackoffMax, so each declined attempt costs a waiting
+	// view one wait of at most backoffMax, or of at most mbRetryAfterMax when
+	// MusicBrainz sends Retry-After.
 	mbDeclineBackoffBase = 2 * time.Second
 	mbDeclineBackoffMax  = 30 * time.Second
 	// mbRetryAfterMax caps a pause MusicBrainz asks for with Retry-After, which
@@ -222,7 +223,7 @@ type mbGate struct {
 // view from WithDeclineStats. It is not safe for concurrent use: give each
 // sequential caller its own.
 type DeclineStats struct {
-	// Declines counts requests MusicBrainz declined.
+	// Declines counts attempts MusicBrainz declined.
 	Declines int
 	// Retries counts declined requests sent again.
 	Retries int
@@ -259,7 +260,7 @@ type DeclinedError struct {
 	// Until is when the pause this decline belongs to ends.
 	Until time.Time
 	// RetriesSuspended reports that the view would retry, but giveUpLimit of
-	// its lookups in a row had already given up, so it did not wait or retry.
+	// its requests in a row had already given up, so it did not wait or retry.
 	RetriesSuspended bool
 }
 
@@ -304,22 +305,12 @@ func NewMusicBrainzClient() *MusicBrainzClient {
 // shared pace, until one of its requests succeeds; its declines then carry
 // RetriesSuspended. Each call returns a view with a fresh give-up count and
 // no stats, so give each loop, or each pass, its own view; it shares pace and
-// back-off with c.
+// back-off with c. A view kept across a loop's cycles carries a suspension
+// into the next cycle, where it sends once per request until one succeeds.
 func (c *MusicBrainzClient) WithDeclineRetry() *MusicBrainzClient {
 	v := *c
 	v.retryDeclines = true
 	v.giveUps = new(atomic.Int64)
-	v.stats = nil
-	return &v
-}
-
-// neverWaiting returns a view of c that never waits on a decline back-off or
-// retries, as a client from NewMusicBrainzClient does. It shares pace and
-// back-off with c.
-func (c *MusicBrainzClient) neverWaiting() *MusicBrainzClient {
-	v := *c
-	v.retryDeclines = false
-	v.giveUps = nil
 	v.stats = nil
 	return &v
 }
@@ -743,11 +734,12 @@ func (c *MusicBrainzClient) waitsOnDecline() bool {
 // throttle blocks until this view may send one request, or returns why it may
 // not. Slots are granted at least rateLimit apart across every view of the
 // client. A waiting view first waits, honouring ctx, until the back-off
-// running when it checks ends; it waits out at most one back-off per request,
-// so declines from views that keep sending cannot keep it waiting. A waiting
-// view then waits out any pause MusicBrainz asked for with Retry-After. Any
-// other view is refused with a *DeclinedError only while such a Retry-After
-// pause is running, and otherwise keeps the pace.
+// running when it checks ends, which covers any Retry-After pause running
+// then. It waits at most once per attempt, so declines from other views cannot
+// keep it waiting: after that wait it is bound, like any other view, only by
+// a Retry-After pause, which refuses the attempt with a *DeclinedError
+// without sending. Any other view keeps the pace and is refused only during a
+// Retry-After pause.
 //
 // mu is held across the pacing wait, so a caller can block acquiring it for
 // about one rateLimit per caller queued ahead; only the wait after acquiring
@@ -757,7 +749,7 @@ func (c *MusicBrainzClient) throttle(ctx context.Context, waiting bool) error {
 	honourBackoff := waiting
 	for {
 		if until, paused := c.pauseFor(honourBackoff); paused {
-			if !waiting {
+			if !honourBackoff {
 				return &DeclinedError{Until: until}
 			}
 			if err := c.waitBackoff(ctx, until); err != nil {

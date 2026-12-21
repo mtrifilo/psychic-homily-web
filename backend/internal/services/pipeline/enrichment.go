@@ -44,8 +44,8 @@ type EnrichmentService struct {
 // NewDiscoverMusicService, so a single mutex-serialized throttle enforces a true
 // ~1 req/s across ALL MusicBrainz calls in the process (MB blocks for exceeding
 // ~1 req/s/IP). Its worker holds queue claims with a reclaim deadline across
-// MusicBrainz calls, so it keeps a view of mbClient that never waits on a
-// decline back-off, whichever view it is given.
+// MusicBrainz calls, so it must get a view that never waits on a decline
+// back-off (the client from NewMusicBrainzClient).
 func NewEnrichmentService(
 	database *gorm.DB,
 	artistService contracts.ArtistServiceInterface,
@@ -61,7 +61,7 @@ func NewEnrichmentService(
 	return &EnrichmentService{
 		db:             database,
 		artistService:  artistService,
-		mbClient:       mbClient.neverWaiting(),
+		mbClient:       mbClient,
 		sgClient:       NewSeatGeekClient(seatgeekClientID),
 		logger:         slog.Default(),
 		matchThreshold: AutoMatchThreshold,
