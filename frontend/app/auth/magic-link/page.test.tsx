@@ -179,6 +179,7 @@ describe('MagicLinkPage', () => {
       vi.advanceTimersByTime(3000)
     })
     expect(mockReplace).not.toHaveBeenCalled()
+    expect(mockPush).not.toHaveBeenCalled()
 
     rerender(<Activity mode="visible">{page}</Activity>)
     await act(async () => {
@@ -188,8 +189,8 @@ describe('MagicLinkPage', () => {
     expect(mockReplace).toHaveBeenCalledWith('/library')
   })
 
-  // Back to the page after its redirect shows the kept-mounted page again; it
-  // must not push the reader forward a second time.
+  // The page stays mounted (hidden) after its redirect; if it is ever shown
+  // again, the redirect must not fire a second time.
   it('does not redirect again when the page is shown after its redirect', async () => {
     vi.useFakeTimers()
     mockVerify.mockResolvedValue({ success: true, user: SIGNED_IN_USER })
@@ -210,6 +211,7 @@ describe('MagicLinkPage', () => {
     })
 
     expect(mockReplace).toHaveBeenCalledTimes(1)
+    expect(mockPush).not.toHaveBeenCalled()
     expect(mockVerify).toHaveBeenCalledTimes(1)
   })
 
@@ -417,5 +419,6 @@ describe('MagicLinkPage', () => {
     })
 
     expect(mockReplace).not.toHaveBeenCalled()
+    expect(mockPush).not.toHaveBeenCalled()
   })
 })
