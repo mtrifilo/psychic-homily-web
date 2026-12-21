@@ -1,78 +1,104 @@
 import { describe, expect, it } from 'vitest'
 
-import { TOOL_LABEL_TIERS } from '@/components/graph/graphLabels'
-
 import {
-  MAX_SCENE_MAP_FORCED_LABELS,
   MAX_SCENE_MAP_LABELS,
+  SCENE_MAP_ARTIST_NAME_TIERS,
+  SCENE_MAP_LABEL_NAME_STYLE,
   selectSceneMapLabels,
-  sceneMapLabelTiers,
+  sceneMapNameStyles,
   type SceneMapLabelCandidate,
+  type SceneMapLabelNode,
 } from './sceneMapLabels'
+import type { SceneMapMarkerRadii } from './sceneMapMarkerSize'
 
-describe('sceneMapLabelTiers', () => {
-  it('gives the top tier to the most central node, not the least', () => {
-    // rank 0 = most central. A direct labelTierStyles call would invert this.
-    const nodes = [
-      { id: 1, rank: 0 },
-      { id: 2, rank: 1 },
-      { id: 3, rank: 2 },
-      { id: 4, rank: 3 },
-      { id: 5, rank: 4 },
-      { id: 6, rank: 5 },
-    ]
+const TOP = { fontSize: 15, fontWeight: 600 }
+const MIDDLE = { fontSize: 12, fontWeight: 500 }
+const REST = { fontSize: 12, fontWeight: 400 }
 
-    const tiers = sceneMapLabelTiers(nodes, TOOL_LABEL_TIERS)
+function artists(count: number, firstId = 1): SceneMapLabelNode[] {
+  return Array.from({ length: count }, (_, i) => ({
+    id: firstId + i,
+    kind: 'artist' as const,
+    rank: i,
+  }))
+}
 
-    expect(tiers.get(1)).toEqual(TOOL_LABEL_TIERS[0])
-    expect(tiers.get(6)).toEqual(TOOL_LABEL_TIERS[2])
+describe('sceneMapNameStyles', () => {
+  it('names every label at 13 px, weight 600, whatever its rank', () => {
+    const styles = sceneMapNameStyles([
+      { id: 1, kind: 'label', rank: 0 },
+      { id: 2, kind: 'label', rank: 9000 },
+      ...artists(3, 10),
+    ])
+
+    expect(SCENE_MAP_LABEL_NAME_STYLE).toEqual({ fontSize: 13, fontWeight: 600 })
+    expect(styles.get(1)).toEqual(SCENE_MAP_LABEL_NAME_STYLE)
+    expect(styles.get(2)).toEqual(SCENE_MAP_LABEL_NAME_STYLE)
   })
 
-  it('does not floor rank 0 to the bottom tier', () => {
-    // The shared floor exists for zero-DEGREE isolates; here score 0 is the
-    // single most central artist on the map and must keep the top tier.
-    const nodes = [
-      { id: 10, rank: 0 },
-      { id: 11, rank: 5 },
-      { id: 12, rank: 9 },
-    ]
+  it('steps artists down by centrality: the first 12 at 15/600, up to 200 at 12/500, the rest at 12/400', () => {
+    const styles = sceneMapNameStyles(artists(250))
 
-    expect(sceneMapLabelTiers(nodes, TOOL_LABEL_TIERS).get(10)).toEqual(TOOL_LABEL_TIERS[0])
+    // Positions 0..11, 12..199, 200..249; ids are position + 1.
+    expect(styles.get(1)).toEqual(TOP)
+    expect(styles.get(12)).toEqual(TOP)
+    expect(styles.get(13)).toEqual(MIDDLE)
+    expect(styles.get(200)).toEqual(MIDDLE)
+    expect(styles.get(201)).toEqual(REST)
+    expect(styles.get(250)).toEqual(REST)
   })
 
-  it('assigns equal ranks the same tier regardless of input order', () => {
-    const ascending = sceneMapLabelTiers(
-      [
-        { id: 1, rank: 0 },
-        { id: 2, rank: 3 },
-        { id: 3, rank: 3 },
-        { id: 4, rank: 3 },
-        { id: 5, rank: 9 },
-        { id: 6, rank: 12 },
-      ],
-      TOOL_LABEL_TIERS,
-    )
-    const shuffled = sceneMapLabelTiers(
-      [
-        { id: 6, rank: 12 },
-        { id: 3, rank: 3 },
-        { id: 1, rank: 0 },
-        { id: 5, rank: 9 },
-        { id: 4, rank: 3 },
-        { id: 2, rank: 3 },
-      ],
-      TOOL_LABEL_TIERS,
-    )
+  it('counts artists only, so labels do not use up a tier', () => {
+    const labels: SceneMapLabelNode[] = Array.from({ length: 13 }, (_, i) => ({
+      id: 1000 + i,
+      kind: 'label',
+      rank: i,
+    }))
+    // The artists rank after every label, yet the most central twelve still
+    // take the top tier.
+    const styles = sceneMapNameStyles([
+      ...labels,
+      ...artists(13).map(a => ({ ...a, rank: a.rank + 13 })),
+    ])
 
-    expect(ascending.get(2)).toEqual(ascending.get(3))
-    expect(ascending.get(3)).toEqual(ascending.get(4))
-    for (const id of [1, 2, 3, 4, 5, 6]) {
-      expect(shuffled.get(id)).toEqual(ascending.get(id))
+    expect(styles.get(12)).toEqual(TOP)
+    expect(styles.get(13)).toEqual(MIDDLE)
+  })
+
+  it('ranks by rank (0 = most central), not by input order, breaking ties by id', () => {
+    const nodes: SceneMapLabelNode[] = [
+      ...artists(11, 100).map(a => ({ ...a, rank: a.rank + 10 })),
+      // Two artists share rank 50, after the eleven above: the lower id takes
+      // the twelfth top-tier place.
+      { id: 7, kind: 'artist', rank: 50 },
+      { id: 3, kind: 'artist', rank: 50 },
+      // The most central artist, listed last.
+      { id: 999, kind: 'artist', rank: 0 },
+    ]
+    const shuffled = [...nodes].reverse()
+
+    const styles = sceneMapNameStyles(nodes)
+    expect(styles.get(999)).toEqual(TOP)
+    expect(styles.get(3)).toEqual(MIDDLE)
+    expect(styles.get(7)).toEqual(MIDDLE)
+    for (const node of nodes) expect(sceneMapNameStyles(shuffled).get(node.id)).toEqual(styles.get(node.id))
+
+    // Without the most central artist, rank 50's lower id moves into the top tier.
+    const without = sceneMapNameStyles(nodes.filter(n => n.id !== 999))
+    expect(without.get(3)).toEqual(TOP)
+    expect(without.get(7)).toEqual(MIDDLE)
+  })
+
+  it('never names anything under 12 px', () => {
+    for (const tier of SCENE_MAP_ARTIST_NAME_TIERS) expect(tier.style.fontSize).toBeGreaterThanOrEqual(12)
+    expect(SCENE_MAP_LABEL_NAME_STYLE.fontSize).toBeGreaterThanOrEqual(12)
+    for (const style of sceneMapNameStyles(artists(400)).values()) {
+      expect(style.fontSize).toBeGreaterThanOrEqual(12)
     }
   })
 
   it('returns no styles for an empty map', () => {
-    expect(sceneMapLabelTiers([], TOOL_LABEL_TIERS).size).toBe(0)
+    expect(sceneMapNameStyles([]).size).toBe(0)
   })
 })
 
@@ -84,18 +110,20 @@ function candidate(
   return {
     x: 0,
     y: 0,
-    radius: 5,
+    marker: 'artist',
     text: `Node ${overrides.id}`,
     fontSize: 12,
     fontWeight: 400,
     priority: 0,
-    force: false,
     ...overrides,
   }
 }
 
 /** A viewport big enough that nothing is culled by it. */
 const WIDE_OPEN = { minX: -1e6, minY: -1e6, maxX: 1e6, maxY: 1e6 }
+
+/** Marker sizes in screen px at the opening view. */
+const RADII: SceneMapMarkerRadii = { artist: 3, label: 6 }
 
 describe('selectSceneMapLabels', () => {
   it('keeps one label per grid cell, in the caller\'s priority order', () => {
@@ -106,8 +134,8 @@ describe('selectSceneMapLabels', () => {
         candidate({ id: 2, x: 5, y: 5 }),
         candidate({ id: 3, x: 400, y: 0 }),
       ],
-      [],
       1,
+      RADII,
       null,
       WIDE_OPEN,
     )
@@ -115,42 +143,26 @@ describe('selectSceneMapLabels', () => {
     expect(specs.map(spec => spec.text)).toEqual(['Node 1', 'Node 3'])
   })
 
-  it('carries a hub caption through to the drawn spec', () => {
-    // The caption is the hub's composed home (PSY-1736, PSY-1792).
-    // `renderGraphLabels`
-    // measures it into the collision box, so dropping it here would both lose
-    // the caption and under-reserve the box it needs.
+  it('draws the name only: no second line, no forced label', () => {
     const specs = selectSceneMapLabels(
-      [
-        candidate({ id: 1, x: 0, y: 0, caption: 'Brooklyn' }),
-        candidate({ id: 2, x: 400, y: 0 }),
-      ],
-      [],
+      [candidate({ id: 1 }), candidate({ id: 2, x: 400, marker: 'label' })],
       1,
+      RADII,
       null,
       WIDE_OPEN,
     )
 
-    expect(specs.map(spec => spec.caption)).toEqual(['Brooklyn', undefined])
+    for (const spec of specs) {
+      expect(spec.caption).toBeUndefined()
+      expect(spec.force).toBeUndefined()
+    }
   })
 
-  it('draws forced labels regardless of the grid', () => {
-    const specs = selectSceneMapLabels(
-      [candidate({ id: 1, x: 0, y: 0 })],
-      [candidate({ id: 2, x: 2, y: 2, force: true })],
-      1,
-      null,
-      WIDE_OPEN,
-    )
-
-    expect(specs.map(spec => spec.text).sort()).toEqual(['Node 1', 'Node 2'])
-  })
-
-  it('drops everything outside the viewport, forced labels included', () => {
+  it('drops everything outside the viewport', () => {
     const specs = selectSceneMapLabels(
       [candidate({ id: 1, x: 5000, y: 0 })],
-      [candidate({ id: 2, x: 5000, y: 100, force: true })],
       1,
+      RADII,
       null,
       { minX: -100, minY: -100, maxX: 100, maxY: 100 },
     )
@@ -161,14 +173,14 @@ describe('selectSceneMapLabels', () => {
   it('spends the label budget on the viewport, not on the whole map', () => {
     // Off-screen candidates rank ABOVE the on-screen one. Without the viewport
     // bound they would take the budget and the visible artist would go
-    // unlabelled — the failure mode the bound exists to prevent.
+    // unlabelled: the failure mode the bound exists to prevent.
     const offscreen = Array.from({ length: MAX_SCENE_MAP_LABELS }, (_, i) =>
       candidate({ id: i + 1, x: 100_000 + i * 500, y: 0, priority: 1000 }),
     )
     const specs = selectSceneMapLabels(
       [...offscreen, candidate({ id: 9999, x: 0, y: 0, priority: -1 })],
-      [],
       1,
+      RADII,
       null,
       { minX: -100, minY: -100, maxX: 100, maxY: 100 },
     )
@@ -181,16 +193,16 @@ describe('selectSceneMapLabels', () => {
       candidate({ id: i + 1, x: i * 500, y: i * 500 }),
     )
 
-    const specs = selectSceneMapLabels(many, [], 1, null, WIDE_OPEN)
+    const specs = selectSceneMapLabels(many, 1, RADII, null, WIDE_OPEN)
 
     expect(specs).toHaveLength(MAX_SCENE_MAP_LABELS)
   })
 
-  it('narrows NODE labels to the focused neighbourhood while one is hovered', () => {
+  it('narrows labels to the focused neighbourhood while one is hovered', () => {
     const specs = selectSceneMapLabels(
       [candidate({ id: 1, x: 0, y: 0 }), candidate({ id: 2, x: 500, y: 500 })],
-      [],
       1,
+      RADII,
       new Set([1]),
       WIDE_OPEN,
     )
@@ -198,53 +210,41 @@ describe('selectSceneMapLabels', () => {
     expect(specs.map(spec => spec.text)).toEqual(['Node 1'])
   })
 
-  it('keeps region names through a hover, dimmed rather than deleted', () => {
-    // A region is not a node: its synthetic id can never be in the focused
-    // set, so filtering forced candidates by focus would delete the map's
-    // whole orientation layer the instant a cursor touched any dot.
-    const region = candidate({ id: -1, x: 900, y: 900, force: true, alpha: 0.75 })
-
-    const atRest = selectSceneMapLabels([], [region], 1, null, WIDE_OPEN)
-    const focused = selectSceneMapLabels([], [region], 1, new Set([42]), WIDE_OPEN)
-
-    expect(atRest[0].alpha).toBe(0.75)
-    expect(focused.map(spec => spec.text)).toEqual(['Node -1'])
-    expect(focused[0].alpha).toBeLessThan(0.75)
-    expect(focused[0].alpha).toBeGreaterThan(0)
-  })
-
-  it('counter-scales the font and the gap so labels hold their screen size', () => {
+  it('counter-scales the font, the marker and the gap so a name holds its screen size and place', () => {
     const [spec] = selectSceneMapLabels(
-      [candidate({ id: 1, fontSize: 12, radius: 10 })],
-      [],
+      [candidate({ id: 1, y: 100, fontSize: 12 })],
       2,
+      { artist: 4, label: 8 },
       null,
       WIDE_OPEN,
     )
 
     expect(spec.fontSize).toBe(6)
-    // radius (graph units, unscaled) + the 3px gap at zoom 2.
-    expect(spec.y).toBeCloseTo(10 + 1.5, 6)
+    // (4 px dot radius + 3 px gap) at zoom 2 = 3.5 map units below the centre.
+    expect(spec.y).toBeCloseTo(100 + 3.5, 6)
   })
 
-  it('carries a caption\'s own face and ink through to the shared pass', () => {
-    const [spec] = selectSceneMapLabels(
-      [],
-      [candidate({ id: -1, force: true, fontFamily: 'MonoFace', alpha: 0.75 })],
+  it('hangs a label\'s name below its square and an artist\'s below its dot', () => {
+    const specs = selectSceneMapLabels(
+      [
+        candidate({ id: 1, x: 0, y: 0, marker: 'artist' }),
+        candidate({ id: 2, x: 1000, y: 0, marker: 'label' }),
+      ],
       1,
+      { artist: 3, label: 6 },
       null,
       WIDE_OPEN,
     )
 
-    expect(spec.fontFamily).toBe('MonoFace')
-    expect(spec.alpha).toBe(0.75)
+    expect(specs.find(s => s.text === 'Node 1')!.y).toBeCloseTo(3 + 3, 6)
+    expect(specs.find(s => s.text === 'Node 2')!.y).toBeCloseTo(6 + 3, 6)
   })
 
   it('drops candidates with non-finite coordinates', () => {
     const specs = selectSceneMapLabels(
       [candidate({ id: 1, x: Number.NaN, y: 0 })],
-      [],
       1,
+      RADII,
       null,
       WIDE_OPEN,
     )
@@ -253,66 +253,44 @@ describe('selectSceneMapLabels', () => {
   })
 
   it('still selects when the canvas cannot report a viewport', () => {
-    const specs = selectSceneMapLabels([candidate({ id: 1 })], [], 1, null, null)
+    const specs = selectSceneMapLabels([candidate({ id: 1 })], 1, RADII, null, null)
 
     expect(specs.map(spec => spec.text)).toEqual(['Node 1'])
   })
-
-  it('caps forced labels too, so their cost tracks the screen not the catalog', () => {
-    // Region captions and hubs skip the grid. If they also skipped a ceiling,
-    // per-frame cost would grow with the catalog forever — and every one of
-    // them joins the set each other label is collision-tested against.
-    const manyForced = Array.from({ length: MAX_SCENE_MAP_FORCED_LABELS + 60 }, (_, i) =>
-      candidate({ id: i + 1, x: i, y: 0, force: true, priority: -i }),
-    )
-
-    const specs = selectSceneMapLabels([], manyForced, 1, null, WIDE_OPEN)
-
-    expect(specs).toHaveLength(MAX_SCENE_MAP_FORCED_LABELS)
-    // The ceiling truncates the TAIL — the highest-priority forced labels
-    // (region names, then the most central hubs) are the ones kept.
-    expect(specs[0].text).toBe('Node 1')
-  })
 })
 
-// ── The caller-supplied label alpha (PSY-1737's growth replay uses it) ────
+// ── The caller-supplied label alpha (the growth replay uses it) ───────────
 //
-// The module owns one MECHANISM here — an alpha at or below the floor means skip
-// the candidate and release its cell — and knows nothing about why a caller
+// The module owns one MECHANISM here (an alpha at or below the floor means skip
+// the candidate and release its cell) and knows nothing about why a caller
 // faded a label. These tests exercise the mechanism, using the replay's own
 // policy (furniture vs content) as the worked example.
 describe('selectSceneMapLabels with a caller-supplied alpha', () => {
-  const captions = [
-    candidate({ id: -1, text: 'Around Alpha', force: true, alpha: 0.75, isDecoration: true }),
-  ]
   const nodes = [
     candidate({ id: 1, x: 0, y: 0 }),
-    candidate({ id: 2, x: 500, y: 0, isDecoration: true, text: 'Doom Records' }),
+    candidate({ id: 2, x: 500, y: 0, marker: 'label', isDecoration: true, text: 'Doom Records' }),
   ]
   /** The replay's rule: furniture takes one alpha, a name takes its own. */
   const replayAlpha = (decoration: number, byId: Map<number, number> = new Map()) =>
     (c: SceneMapLabelCandidate) => (c.isDecoration ? decoration : (byId.get(c.id) ?? 1))
 
-  it('leaves every label alone when no alpha is supplied — the shipped behaviour', () => {
-    const specs = selectSceneMapLabels(nodes, captions, 1, null, WIDE_OPEN)
+  it('leaves every label alone when no alpha is supplied', () => {
+    const specs = selectSceneMapLabels(nodes, 1, RADII, null, WIDE_OPEN)
 
-    expect(specs.map(spec => spec.text)).toEqual(['Around Alpha', 'Node 1', 'Doom Records'])
-    expect(specs.find(spec => spec.text === 'Around Alpha')!.alpha).toBe(0.75)
-    expect(specs.find(spec => spec.text === 'Node 1')!.alpha).toBeUndefined()
+    expect(specs.map(spec => spec.text)).toEqual(['Node 1', 'Doom Records'])
+    for (const spec of specs) expect(spec.alpha).toBeUndefined()
   })
 
-  it('scales a label by what the caller returns, forced ones included', () => {
-    const specs = selectSceneMapLabels(nodes, captions, 1, null, WIDE_OPEN, replayAlpha(0.4))
+  it('scales a label by what the caller returns', () => {
+    const specs = selectSceneMapLabels(nodes, 1, RADII, null, WIDE_OPEN, replayAlpha(0.4))
 
-    // The caption keeps its own 0.75 ink, scaled by the layer's 0.4.
-    expect(specs.find(spec => spec.text === 'Around Alpha')!.alpha).toBeCloseTo(0.3, 10)
     expect(specs.find(spec => spec.text === 'Doom Records')!.alpha).toBeCloseTo(0.4, 10)
     // An artist name is content, not furniture: this policy leaves it alone.
     expect(specs.find(spec => spec.text === 'Node 1')!.alpha).toBeUndefined()
   })
 
   it('drops a label entirely once its alpha reaches the floor', () => {
-    const specs = selectSceneMapLabels(nodes, captions, 1, null, WIDE_OPEN, replayAlpha(0))
+    const specs = selectSceneMapLabels(nodes, 1, RADII, null, WIDE_OPEN, replayAlpha(0))
 
     // Not merely transparent: a sub-percent label still costs a text measure
     // and still reserves a collision box against names that ARE on the map.
@@ -322,8 +300,8 @@ describe('selectSceneMapLabels with a caller-supplied alpha', () => {
   it('fades one name independently of the rest', () => {
     const specs = selectSceneMapLabels(
       nodes,
-      captions,
       1,
+      RADII,
       null,
       WIDE_OPEN,
       replayAlpha(0, new Map([[1, 0.3]])),
@@ -341,11 +319,11 @@ describe('selectSceneMapLabels with a caller-supplied alpha', () => {
       candidate({ id: 11, x: 1, y: 1, priority: 5, text: 'Already here' }),
     ]
 
-    expect(selectSceneMapLabels(contenders, [], 1, null, WIDE_OPEN).map(s => s.text)).toEqual([
+    expect(selectSceneMapLabels(contenders, 1, RADII, null, WIDE_OPEN).map(s => s.text)).toEqual([
       'Not here yet',
     ])
 
-    const specs = selectSceneMapLabels(contenders, [], 1, null, WIDE_OPEN, c =>
+    const specs = selectSceneMapLabels(contenders, 1, RADII, null, WIDE_OPEN, c =>
       c.id === 10 ? 0 : 1,
     )
 
@@ -358,7 +336,7 @@ describe('selectSceneMapLabels with a caller-supplied alpha', () => {
       candidate({ id: 21, x: 400, y: 0, revealAt: 0.9, text: 'Not yet' }),
     ]
 
-    const specs = selectSceneMapLabels(withReveal, [], 1, null, WIDE_OPEN, c =>
+    const specs = selectSceneMapLabels(withReveal, 1, RADII, null, WIDE_OPEN, c =>
       c.revealAt !== undefined && c.revealAt <= 0.5 ? 1 : 0,
     )
 

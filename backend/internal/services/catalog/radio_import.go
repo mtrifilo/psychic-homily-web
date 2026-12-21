@@ -888,6 +888,19 @@ func episodeInWindow(ep RadioEpisodeImport, since, until time.Time) bool {
 	return !epDate.Before(since) && !epDate.After(until)
 }
 
+// providerFetchBounds turns an air-date window [since, until] (UTC-midnight dates)
+// into the instant range a provider's FetchNewEpisodes is asked for. A provider
+// dates an episode in the offset it serves the instant in (KEXP serves Pacific
+// time, NTS listings UTC, WFMU a bare date), so the episodes dated D start anywhere
+// from D 00:00 at UTC+14 (14h before D's UTC midnight) to D 23:59 at UTC-12, which
+// ends RadioAirDateZoneSlack after it. Both bounds widen by that slack, the larger
+// of the two, so one constant covers both ends; episodeInWindow then keeps exactly
+// the episodes dated inside the window, dropping the neighbouring days the slack
+// also lists.
+func providerFetchBounds(since, until time.Time) (fetchSince, fetchUntil time.Time) {
+	return since.Add(-catalogm.RadioAirDateZoneSlack), until.Add(catalogm.RadioAirDateZoneSlack)
+}
+
 // rosterToImport maps the contracts-layer roster carrier back to the catalog import shape.
 func rosterToImport(r contracts.RadioRosterShow) RadioShowImport {
 	return RadioShowImport{
@@ -906,7 +919,10 @@ type importProgressCallback func(episodesImported, playsImported, playsMatched i
 
 // importShowEpisodesWithProgress is the shared implementation for importing
 // episodes of a single show within a date range. It handles date parsing,
-// provider setup, episode fetching/filtering, and per-episode import.
+// provider setup, episode fetching/filtering, and per-episode import. It is the
+// backfill's import step, so it also writes the post-air cooldown memo on every
+// backfill candidate dated in the window that the provider did not list, which
+// defers those episodes' next post-air fetch by RadioPlaylistRetryCooldown.
 //
 // If progressFn is non-nil it is called after every episode with cumulative
 // stats; a true return value stops the import early. The episodesFound callback
@@ -949,16 +965,36 @@ func (s *RadioService) importShowEpisodesWithProgress(
 		return nil, fmt.Errorf("show %d has no external ID", showID)
 	}
 
-	episodes, err := provider.FetchNewEpisodes(*show.ExternalID, sinceTime, untilTime)
+	fetchSince, fetchUntil := providerFetchBounds(sinceTime, untilTime)
+	episodes, err := provider.FetchNewEpisodes(*show.ExternalID, fetchSince, fetchUntil)
 	if err != nil {
 		return nil, fmt.Errorf("fetching episodes: %w", err)
 	}
 
-	// Filter episodes by air_date within [since, until] (inclusive both ends).
-	// Providers filter coarsely; episodeInWindow is the shared precise bound.
+	result := &contracts.RadioImportResult{}
+	now := time.Now()
+
+	candidates, err := s.listWindowBackfillCandidates(show.ID, sinceTime, untilTime, now)
+	if err != nil {
+		recordImportError(result, categorizeRunError(err), fmt.Sprintf("list window backfill candidates: %v", err), nil)
+	}
+	candidateIDs := make(map[string]bool, len(candidates))
+	for _, c := range candidates {
+		if c.ExternalID != nil {
+			candidateIDs[*c.ExternalID] = true
+		}
+	}
+
+	// Keep the episodes dated inside [since, until] (inclusive both ends), plus any
+	// listed under another date whose external_id is a backfill candidate dated
+	// inside the window: one broadcast can carry different dates on different
+	// provider endpoints (NTS dates a live airing in London time and its listing in
+	// UTC), and the stored candidate is the episode this run exists to fetch.
 	var filtered []RadioEpisodeImport
+	listedIDs := make(map[string]bool, len(episodes))
 	for _, ep := range episodes {
-		if episodeInWindow(ep, sinceTime, untilTime) {
+		listedIDs[ep.ExternalID] = true
+		if episodeInWindow(ep, sinceTime, untilTime) || candidateIDs[ep.ExternalID] {
 			filtered = append(filtered, ep)
 		}
 	}
@@ -967,7 +1003,15 @@ func (s *RadioService) importShowEpisodesWithProgress(
 		episodesFoundFn(len(filtered))
 	}
 
-	result := &contracts.RadioImportResult{}
+	var unlisted []uint
+	for _, c := range candidates {
+		if c.ExternalID == nil || !listedIDs[*c.ExternalID] {
+			unlisted = append(unlisted, c.EpisodeID)
+		}
+	}
+	if err := s.stampBackfillCooldown(unlisted, now); err != nil {
+		recordImportError(result, categorizeRunError(err), fmt.Sprintf("stamp unlisted backfill candidates of show %d: %v", show.ID, err), nil)
+	}
 
 	for _, ep := range filtered {
 		epResult, importErr := s.importEpisode(show.ID, ep, provider)
@@ -1032,55 +1076,17 @@ func (s *RadioService) ListBackfillCandidates(lookback time.Duration, now time.T
 	}
 
 	cutoff := now.Add(-lookback).Format("2006-01-02")
-	cooledSince := now.Add(-catalogm.RadioPlaylistRetryCooldown)
-
-	type candidateRow struct {
-		ShowID                      uint
-		StationID                   uint
-		AirDate                     string
-		StartsAt                    *time.Time
-		EndsAt                      *time.Time
-		PlaylistState               string
-		PlaylistFetchAttempts       int
-		PlaylistBackfillAttemptedAt *time.Time
-	}
-	var rows []candidateRow
-	err := s.db.Model(&catalogm.RadioEpisode{}).
-		Select("radio_episodes.show_id, radio_shows.station_id, radio_episodes.air_date, "+
-			"radio_episodes.starts_at, radio_episodes.ends_at, radio_episodes.playlist_state, "+
-			"radio_episodes.playlist_fetch_attempts, radio_episodes.playlist_backfill_attempted_at").
-		Joins("JOIN radio_shows ON radio_shows.id = radio_episodes.show_id").
-		Scopes(excludeRetiredShows).
-		// 'unavailable' is NOT excluded here: it is a label, not the terminal signal.
-		// The give-up deadline in PlanPlaylistFetch is, and it is applied per row below.
-		Where("radio_episodes.playlist_state <> ?", catalogm.RadioPlaylistStateComplete).
-		Where("radio_episodes.playlist_fetch_attempts < ?", catalogm.RadioBackfillMaxAttempts).
-		Where("radio_episodes.air_date >= ?", cutoff).
-		Where("(radio_episodes.playlist_backfill_attempted_at IS NULL OR radio_episodes.playlist_backfill_attempted_at <= ?)", cooledSince).
-		Scan(&rows).Error
+	rows, err := s.scanBackfillCandidateRows(now, func(db *gorm.DB) *gorm.DB {
+		return db.Where("radio_episodes.air_date >= ?", cutoff)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("listing backfill candidates: %w", err)
 	}
 
 	byShow := make(map[uint]*BackfillCandidate)
 	for _, r := range rows {
-		// Parsed first: air_date both bounds a windowless episode's give-up deadline and
-		// forms the per-show re-list window below. An unparseable one can do neither, and
-		// the episode wouldn't be re-listed anyway.
-		d, perr := parseImportDate(r.AirDate)
-		if perr != nil {
-			continue
-		}
-		plan := catalogm.PlanPlaylistFetch(catalogm.PlaylistFetchFacts{
-			StartsAt:              r.StartsAt,
-			EndsAt:                r.EndsAt,
-			AirDate:               d,
-			PlaylistState:         r.PlaylistState,
-			Attempts:              r.PlaylistFetchAttempts,
-			LastBackfillAttemptAt: r.PlaylistBackfillAttemptedAt,
-		}, now)
-		// Live refreshes are the slot fetcher's job (PSY-1370), not this sweep's.
-		if !plan.Fetch || plan.LiveRefresh {
+		d, ok := r.postAirBackfillAirDate(now)
+		if !ok {
 			continue
 		}
 		c, ok := byShow[r.ShowID]
@@ -1102,6 +1108,105 @@ func (s *RadioService) ListBackfillCandidates(lookback time.Duration, now time.T
 	}
 	sort.Slice(candidates, func(i, j int) bool { return candidates[i].ShowID < candidates[j].ShowID })
 	return candidates, nil
+}
+
+// backfillCandidateRow is one episode as the post-air backfill candidate filter
+// reads it.
+type backfillCandidateRow struct {
+	EpisodeID                   uint
+	ExternalID                  *string
+	ShowID                      uint
+	StationID                   uint
+	AirDate                     string
+	StartsAt                    *time.Time
+	EndsAt                      *time.Time
+	PlaylistState               string
+	PlaylistFetchAttempts       int
+	PlaylistBackfillAttemptedAt *time.Time
+}
+
+// scanBackfillCandidateRows returns the episodes on non-retired shows that pass the
+// coarse SQL half of the backfill candidate filter, further narrowed by the caller.
+// Every condition here is one PlanPlaylistFetch also enforces, so the SQL never
+// rejects an episode the predicate would accept; postAirBackfillAirDate decides.
+func (s *RadioService) scanBackfillCandidateRows(now time.Time, narrow func(*gorm.DB) *gorm.DB) ([]backfillCandidateRow, error) {
+	cooledSince := now.Add(-catalogm.RadioPlaylistRetryCooldown)
+	var rows []backfillCandidateRow
+	err := s.db.Model(&catalogm.RadioEpisode{}).
+		Select("radio_episodes.id AS episode_id, radio_episodes.external_id, "+
+			"radio_episodes.show_id, radio_shows.station_id, radio_episodes.air_date, "+
+			"radio_episodes.starts_at, radio_episodes.ends_at, radio_episodes.playlist_state, "+
+			"radio_episodes.playlist_fetch_attempts, radio_episodes.playlist_backfill_attempted_at").
+		Joins("JOIN radio_shows ON radio_shows.id = radio_episodes.show_id").
+		Scopes(excludeRetiredShows, narrow).
+		// 'unavailable' is NOT excluded here: it is a label, not the terminal signal.
+		// The give-up deadline in PlanPlaylistFetch is, and it is applied per row.
+		Where("radio_episodes.playlist_state <> ?", catalogm.RadioPlaylistStateComplete).
+		Where("radio_episodes.playlist_fetch_attempts < ?", catalogm.RadioBackfillMaxAttempts).
+		Where("(radio_episodes.playlist_backfill_attempted_at IS NULL OR radio_episodes.playlist_backfill_attempted_at <= ?)", cooledSince).
+		Scan(&rows).Error
+	return rows, err
+}
+
+// postAirBackfillAirDate reports whether the row is a post-air backfill candidate at
+// now, and returns its parsed air date. air_date is parsed first: it both bounds a
+// windowless episode's give-up deadline and forms the per-show re-list window, so an
+// unparseable one is never a candidate. A live refresh is the slot fetcher's job, not
+// the backfill's, so a live episode is never a candidate either.
+func (r backfillCandidateRow) postAirBackfillAirDate(now time.Time) (time.Time, bool) {
+	d, err := parseImportDate(r.AirDate)
+	if err != nil {
+		return time.Time{}, false
+	}
+	plan := catalogm.PlanPlaylistFetch(catalogm.PlaylistFetchFacts{
+		StartsAt:              r.StartsAt,
+		EndsAt:                r.EndsAt,
+		AirDate:               d,
+		PlaylistState:         r.PlaylistState,
+		Attempts:              r.PlaylistFetchAttempts,
+		LastBackfillAttemptAt: r.PlaylistBackfillAttemptedAt,
+	}, now)
+	if !plan.Fetch || plan.LiveRefresh {
+		return time.Time{}, false
+	}
+	return d, true
+}
+
+// listWindowBackfillCandidates returns the show's post-air backfill candidates at
+// now whose air_date is inside [since, until], decided by the same filter and
+// predicate as ListBackfillCandidates.
+func (s *RadioService) listWindowBackfillCandidates(showID uint, since, until, now time.Time) ([]backfillCandidateRow, error) {
+	rows, err := s.scanBackfillCandidateRows(now, func(db *gorm.DB) *gorm.DB {
+		return db.Where("radio_episodes.show_id = ?", showID).
+			Where("radio_episodes.air_date BETWEEN ? AND ?", since.Format("2006-01-02"), until.Format("2006-01-02"))
+	})
+	if err != nil {
+		return nil, err
+	}
+	candidates := rows[:0]
+	for _, r := range rows {
+		if _, ok := r.postAirBackfillAirDate(now); ok {
+			candidates = append(candidates, r)
+		}
+	}
+	return candidates, nil
+}
+
+// stampBackfillCooldown writes the post-air cooldown memo on the given episodes
+// without recording a fetch attempt: for a candidate the provider did not list,
+// playlist_backfill_attempted_at is when a backfill run last looked for it, and it
+// defers the episode's next post-air fetch exactly as an attempt does. The attempt
+// counter, the playlist state and the give-up deadline are untouched.
+func (s *RadioService) stampBackfillCooldown(episodeIDs []uint, now time.Time) error {
+	if len(episodeIDs) == 0 {
+		return nil
+	}
+	if err := s.db.Model(&catalogm.RadioEpisode{}).Where("id IN ?", episodeIDs).
+		Update("playlist_backfill_attempted_at", now).Error; err != nil {
+		return err
+	}
+	slog.Info("radio backfill: cooled down unlisted candidates", "episode_ids", episodeIDs)
+	return nil
 }
 
 // =============================================================================
