@@ -40,6 +40,8 @@ interface CardSpec {
   day: number | string;
   room: string;
   headline: string;
+  /** The h5 support line's markup. */
+  support?: string;
 }
 
 /** One card, its date and venue label printed twice as the phone and desktop markup do. */
@@ -59,7 +61,8 @@ function cardHtml(card: CardSpec): string {
   return `
 <div class="show_list_item" id="post-${card.id}">${lines}${lines}
   <div class="show_name content flex-fill">
-    <h4 class=" lg "><a href="https://first-avenue.com/event/x-${card.id}/">${card.headline}</a></h4>
+    <h4 class=" lg "><a href="https://first-avenue.com/event/x-${card.id}/">${card.headline}</a></h4>${card.support === undefined ? "" : `
+    <h5>${card.support}</h5>`}
   </div>
 </div>`;
 }
@@ -121,6 +124,7 @@ describe("first-avenue-shows: one month page", () => {
 
   test("each card is one event although it prints its venue label twice; labels outside the cards are not events", () => {
     expect(page.events.map((e) => e.feedId)).toEqual(["900101", "900102", "900103", "900104", "900105", "900106"]);
+    expect(page.events).toHaveLength(6);
     expect(page.events.map((e) => e.room)).toEqual([
       "Turf Club",
       "7th St Entry",
@@ -149,7 +153,7 @@ describe("first-avenue-shows: one month page", () => {
       },
       {
         date: "2026-12-05",
-        title: "Harbor Lights Revue ⏤ A Winter Evening",
+        title: "Harbor Lights Revue \u23e4 A Winter Evening",
         acts: [{ name: "Harbor Lights Revue" }],
         room: "The Fitzgerald Theater",
         feedExcluded: "cancelled",
@@ -163,7 +167,7 @@ describe("first-avenue-shows: one month page", () => {
         feedId: "900104",
       },
       { date: "2026-12-19", acts: [{ name: "Example Merch Pop Up" }], room: "The Depot Tavern", feedId: "900105" },
-      { date: "2027-01-01", acts: [{ name: "New Year’s Day Brunch" }], room: "Amsterdam Bar & Hall", feedId: "900106" },
+      { date: "2026-12-31", acts: [{ name: "New Year\u2019s Eve Brunch" }], room: "Amsterdam Bar & Hall", feedId: "900106" },
     ]);
   });
 
@@ -171,13 +175,41 @@ describe("first-avenue-shows: one month page", () => {
     expect(page.nextUrl).toBe(`${SHOWS_URL}?start_date=20270101`);
   });
 
-  test("a card's month more than six months before the page month is next year's; more than six after, last year's", () => {
+  test("a card printing another month is left to that month's own page (the fixture's Jan 1 card, post-900107)", () => {
+    expect(page.events.some((e) => e.feedId === "900107")).toBe(false);
     const january = monthPage("January 2027", [
       { id: 1, month: "Dec", day: 31, room: "Turf Club", headline: "Last Year" },
       { id: 2, month: "Jan", day: 2, room: "Turf Club", headline: "This Month" },
     ]);
     const events = firstAvenueShowsAdapter.parsePage(january, contextFor(`${SHOWS_URL}?start_date=20270101`)).events;
-    expect(events.map((e) => e.date)).toEqual(["2026-12-31", "2027-01-02"]);
+    expect(events.map((e) => [e.feedId, e.date])).toEqual([["2", "2027-01-02"]]);
+  });
+
+  test("a line with no marked \"and\" is never split at a comma", () => {
+    const body = monthPage("December 2026", [
+      { id: 1, month: "Dec", day: 4, room: "Turf Club", headline: "Black Country, New Road", support: "<em>with</em> Earth, Wind &amp; Fire" },
+    ]);
+    expect(firstAvenueShowsAdapter.parsePage(body, contextFor(DECEMBER_URL)).events[0].acts).toEqual([
+      { name: "Black Country, New Road" },
+      { name: "Earth, Wind & Fire" },
+    ]);
+  });
+
+  test("a marked special guest label keeps its act as a special guest; another marked label credits a non-act", () => {
+    const body = monthPage("December 2026", [
+      { id: 1, month: "Dec", day: 4, room: "Turf Club", headline: "Lead", support: "<em>with special guest</em> Jane Example" },
+      {
+        id: 2,
+        month: "Dec",
+        day: 5,
+        room: "Turf Club",
+        headline: "Lead",
+        support: "<em>with</em> Opener <em>and</em> <em>special guest</em> Guest Example <em>and</em> <em>visuals by</em> Example Lights",
+      },
+    ]);
+    const [first, second] = firstAvenueShowsAdapter.parsePage(body, contextFor(DECEMBER_URL)).events;
+    expect(first.acts).toEqual([{ name: "Lead" }, { name: "Jane Example", setType: "special_guest" }]);
+    expect(second.acts).toEqual([{ name: "Lead" }, { name: "Opener" }, { name: "Guest Example", setType: "special_guest" }]);
   });
 
   test("a date that does not read as a day comes through as printed, so the runner's date check fails it; no date block is undated", () => {
@@ -212,6 +244,12 @@ describe("first-avenue-shows: a page that is not the month asked for fails", () 
     expect(() => firstAvenueShowsAdapter.parsePage(monthPage("December 2026", one, 2), contextFor(DECEMBER_URL))).toThrow(
       /says it shows 2 shows but carries 1 show cards/,
     );
+  });
+
+  test("the show list has no closing month links, so the last card's end is unknown", () => {
+    const body = monthPage("December 2026", one);
+    const unclosed = body.slice(0, body.lastIndexOf('<div class="month_pagination">')) + '<aside><div class="status badge"><span>Cancelled</span></div></aside>';
+    expect(() => firstAvenueShowsAdapter.parsePage(unclosed, contextFor(DECEMBER_URL))).toThrow(/no closing month links/);
   });
 
   test("the URL that answered names no month", () => {

@@ -18,10 +18,10 @@
  * Fields read from each div.show_list_item card:
  *  - id="post-<id>": the event's key in the stored event list.
  *  - .month and .day ("Dec", "1"): the day. The card states no year; it is
- *    the page month's year, moved to the next or previous year when the card's
- *    month is more than six months after or before the page month (a January
- *    card on a December page). The /event/YYYY-MM-<slug>/ link is not read:
- *    a rescheduled show keeps its original slug.
+ *    the page month's year. A card printing another month is left out: that
+ *    month's own page lists it, and reading it twice would store the show
+ *    twice. The /event/YYYY-MM-<slug>/ link is not read: a rescheduled show
+ *    keeps its original slug.
  *  - .venue_name: the room. Each card prints its date and label twice (phone
  *    and desktop markup); the first is read.
  *  - the h4 headline: the title, and the bill read by the shared rule after
@@ -32,10 +32,13 @@
  *  - the "Buy Tickets" link: the ticket URL.
  *
  * Bill: the feed sets the "and" of a list in <em>, apart from an "and" or "&"
- * inside a name, so a marked "and" separates acts and makes its line a comma
- * list. The h5 line is always a list (it opens with a marked "with"). A
- * trailing marked "and more!" is not an act, nor is a piece opening with its
- * own marked label ("<em>lights from</em> ..."), which credits a non-act.
+ * inside a name, so a marked "and" (or a trailing marked "and more!", which
+ * is not an act) separates acts and makes its line a comma list. A line with
+ * neither is never split at a comma ("Black Country, New Road"); a comma
+ * inside a name on a list line is still split, which the markup cannot tell
+ * apart. A support piece opening with its own marked label credits a non-act
+ * ("<em>lights from</em> ...") and is left out, unless the label is a special
+ * guest one, whose act is kept as a special guest.
  *
  * Not read: the h6 tagline (it mixes tour names with house marks such as
  * "Local Show"), and doors, show time, price and age, which the month page
@@ -85,7 +88,8 @@ export const firstAvenueShowsAdapter: ContextFeedAdapter = {
     if (cards.length !== stated.count) {
       throw new FeedError(`${KIND}: the page says it shows ${stated.count} shows but carries ${cards.length} show cards`);
     }
-    const page: FeedPage = { events: cards.map((card) => toEvent(card, requested)) };
+    const events = cards.map((card) => toEvent(card, requested)).filter((event) => !inOtherMonth(event.date, requested));
+    const page: FeedPage = { events };
     const next = followingMonth(requested);
     if (firstDay(next) < context.window.boundDay) page.nextUrl = withStartDate(context.url, next);
     return page;
@@ -131,6 +135,11 @@ function firstDay({ year, month }: Month): string {
   return `${year}-${String(month).padStart(2, "0")}-01`;
 }
 
+/** A day read as YYYY-MM-DD outside the month; an undated or unreadable date is not (the runner's checks report it). */
+function inOtherMonth(date: string | null, month: Month): boolean {
+  return date !== null && /^\d{4}-\d{2}-\d{2}$/.test(date) && !date.startsWith(firstDay(month).slice(0, 8));
+}
+
 function monthLabel({ year, month }: Month): string {
   return `${MONTH_NAMES[month - 1] ?? `month ${month}`} ${year}`;
 }
@@ -148,14 +157,16 @@ const CARD_OPEN = /<div\b[^>]*\bclass="[^"]*\bshow_list_item\b[^"]*"[^>]*>/gi;
 
 /**
  * Each card runs to the next card's start; the last one to the month links
- * that close the list, so nothing after the list is read as a card's.
+ * that close the list, so nothing after the list is read as a card's. A list
+ * with no closing month links fails rather than lend the page's sidebar to
+ * its last card.
  */
 function showCards(body: string): Card[] {
   const opens = [...body.matchAll(CARD_OPEN)];
   return opens.map((open, i) => {
     const start = open.index + open[0].length;
-    let end = i + 1 < opens.length ? opens[i + 1].index : body.indexOf("month_pagination", start);
-    if (end < 0) end = body.length;
+    const end = i + 1 < opens.length ? opens[i + 1].index : body.indexOf("month_pagination", start);
+    if (end < 0) throw new FeedError(`${KIND}: the show list has no closing month links after its last card`);
     return { tag: open[0], html: body.slice(start, end) };
   });
 }
@@ -195,9 +206,7 @@ function cardDate(html: string, page: Month): string | null {
   const dayText = htmlText(match[2]);
   const month = monthText.length >= 3 ? MONTH_NAMES.findIndex((name) => name.startsWith(monthText.toLowerCase())) + 1 : 0;
   if (month === 0 || !/^\d{1,2}$/.test(dayText)) return `${monthText} ${dayText}`.trim();
-  const offset = month - page.month;
-  const year = page.year + (offset < -6 ? 1 : offset > 6 ? -1 : 0);
-  return `${year}-${String(month).padStart(2, "0")}-${dayText.padStart(2, "0")}`;
+  return `${page.year}-${String(month).padStart(2, "0")}-${dayText.padStart(2, "0")}`;
 }
 
 function ticketLink(html: string): string | undefined {
@@ -215,29 +224,35 @@ function ticketLink(html: string): string | undefined {
 const MARKED_AND = /<em>\s*and\s*<\/em>/i;
 const MARKED_MORE = /<em>\s*and(?:\s|&nbsp;)+more!?\s*<\/em>/gi;
 const MARKED_WITH = /^(?:\s|&nbsp;)*<em>\s*with\s*<\/em>/i;
-const MARKED_LABEL_START = /^(?:\s|&nbsp;)*<em>/i;
+const MARKED_LABEL = /^(?:\s|&nbsp;)*<em>([\s\S]*?)<\/em>/i;
+const SPECIAL_GUEST_LABEL = /^(?:with\s+)?(?:(?:&|and)\s+)?special\s+guests?\s*:?$/i;
 const SUBTITLE_DASH = /\s⏤\s/g;
 
-/** The headline's acts: a list when it marks an "and", else the shared rule on the text before its subtitle. */
+/** The headline's acts: each piece by the shared rule on its text before any subtitle. */
 function headlineParts(html: string): BillPart[] {
-  const pieces = MARKED_AND.test(html) ? listPieces(html) : [html];
-  return pieces.flatMap((piece) => splitBill(textBeforeSubtitle(htmlText(piece).replace(SUBTITLE_DASH, " – "))));
+  return billPieces(html).flatMap((piece) => splitBill(textBeforeSubtitle(htmlText(piece).replace(SUBTITLE_DASH, " – "))));
 }
 
 /** The support line's acts, each support unless it reads as a special guest. */
 function supportParts(html: string): BillPart[] {
-  return listPieces(html.replace(MARKED_WITH, ""))
-    .filter((piece) => !MARKED_LABEL_START.test(piece))
+  return billPieces(html.replace(MARKED_WITH, ""))
+    .filter((piece) => {
+      const label = MARKED_LABEL.exec(piece);
+      return label === null || SPECIAL_GUEST_LABEL.test(htmlText(label[1]));
+    })
     .flatMap((piece) => splitBill(htmlText(piece)))
     .map((part) => ({ name: part.name, role: part.role === "special_guest" ? "special_guest" : "support" }));
 }
 
-/** A list line's pieces: split at each marked "and" and each comma, with a marked "and more!" dropped. */
-function listPieces(html: string): string[] {
-  return html
-    .replace(MARKED_MORE, "")
-    .split(MARKED_AND)
-    .flatMap((piece) => piece.split(","));
+/**
+ * A line's pieces. A list line (one with a marked "and" or "and more!") splits
+ * at each marked "and" and each comma, with the "and more!" dropped; any
+ * other line is one piece.
+ */
+function billPieces(html: string): string[] {
+  const withoutMore = html.replace(MARKED_MORE, "");
+  if (withoutMore === html && !MARKED_AND.test(html)) return [html];
+  return withoutMore.split(MARKED_AND).flatMap((piece) => piece.split(","));
 }
 
 // --- Markup ---
