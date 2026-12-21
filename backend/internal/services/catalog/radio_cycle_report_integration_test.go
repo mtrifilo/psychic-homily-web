@@ -264,13 +264,15 @@ func (s *RadioSyncSuite) TestFetchLoop_ShutdownAfterFailedStation_RecordsNoFailu
 
 // A total provider outage fails every show fetch while each station run
 // still lands 'partial' with no error. The cycle fails with the counts and no
-// response body, and the run rows keep their status.
+// response body, and the run rows keep their status. A station with no show to
+// fetch is not attempted, so it does not mask the outage.
 func (s *RadioSyncSuite) TestFetchLoop_ProviderOutageAtEveryStation_RecordsFailure() {
 	s.wipeRadioTables()
 	for _, src := range []string{catalogm.PlaylistSourceNTS, catalogm.PlaylistSourceKEXP} {
 		st := s.seedStation(src)
 		s.seedActiveShow(st.ID, st.Slug+"-show", nil)
 	}
+	s.seedStation(catalogm.PlaylistSourceWFMU)
 	s.svc.playlistProviderFactory = outageFactory(nil)
 	defer func() { s.svc.playlistProviderFactory = nil }()
 

@@ -540,8 +540,9 @@ type radioCycleResult struct {
 // context is done as the cycle returns: the interrupted record then keeps the
 // scheduler's own text in place of whatever error the stop left behind. A
 // cycle stopped by its stop signal alone, with its context live, reports its
-// error. The log carries the full error; the run state gets its
-// providerErrorSummary.
+// error. The log carries the cycle's error as the cycle built it; the run state
+// gets its providerErrorSummary. A sweep's error already holds only counts and
+// summaries, and each failed item's full error is in that item's own log line.
 func (s *RadioFetchService) reportRadioCycle(ctx context.Context, loop string, out radioCycleResult) {
 	var persisted error
 	if out.err != nil {
@@ -570,9 +571,10 @@ func sweepFailure(items string, attempted, failed int, detail string) error {
 	return fmt.Errorf("every attempted %s failed (%d of %d): %s", items, failed, attempted, detail)
 }
 
-// noSuccessfulShowFetch reports whether an incremental fetch asked a provider
-// for at least one show's episodes and every request failed. A fetch that
-// listed shows and found no new episodes succeeded.
+// noSuccessfulShowFetch reports whether an incremental fetch tried at least one
+// show's episode listing and every try failed, whether the provider refused it
+// or the provider rejected the show's external ID before any request. A fetch
+// that listed shows and found no new episodes succeeded.
 func noSuccessfulShowFetch(imp *contracts.RadioImportResult) bool {
 	return imp != nil && imp.ShowFetchesAttempted > 0 && imp.ShowFetchesSucceeded == 0
 }
@@ -580,26 +582,37 @@ func noSuccessfulShowFetch(imp *contracts.RadioImportResult) bool {
 // providerErrorSummary renders err for a cycle's persisted error text without a
 // provider's response body or a request URL's query: in the error's text, every
 // RadioHTTPError in its tree reads as its provider and status code, and every
-// url.Error's URL as its scheme, host and path.
+// url.Error's URL, raw or quoted as url.Error prints it, as its scheme, host
+// and path. The replacements run in one pass, longest match first, so one
+// error's text cannot hide inside another's.
 func providerErrorSummary(err error) string {
-	msg := err.Error()
+	var pairs [][2]string
 	visitErrorTree(err, func(e error) {
 		switch e := e.(type) { //nolint:errorlint // visitErrorTree hands over each wrapped error in turn
 		case *RadioHTTPError:
-			msg = strings.ReplaceAll(msg, e.Error(),
-				fmt.Sprintf("%s returned status %d", e.Provider, e.StatusCode))
+			if e == nil {
+				return
+			}
+			pairs = append(pairs, [2]string{e.Error(), fmt.Sprintf("%s returned status %d", e.Provider, e.StatusCode)})
 		case *url.Error:
-			if e.URL == "" {
+			if e == nil || e.URL == "" {
 				return
 			}
 			target := "(unparsed URL)"
 			if u, parseErr := url.Parse(e.URL); parseErr == nil {
 				target = (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}).String()
 			}
-			msg = strings.ReplaceAll(msg, e.URL, target)
+			pairs = append(pairs,
+				[2]string{strconv.Quote(e.URL), strconv.Quote(target)},
+				[2]string{e.URL, target})
 		}
 	})
-	return msg
+	slices.SortStableFunc(pairs, func(a, b [2]string) int { return len(b[0]) - len(a[0]) })
+	args := make([]string, 0, 2*len(pairs))
+	for _, p := range pairs {
+		args = append(args, p[0], p[1])
+	}
+	return strings.NewReplacer(args...).Replace(err.Error())
 }
 
 // visitErrorTree calls visit on err and on every error it wraps, through both
@@ -629,10 +642,12 @@ func lastErrorDetail(err error) string {
 }
 
 // stationRunTally counts a station sweep's runs for sweepFailure. A run that
-// returned an error failed; so did a fetch run that asked a provider for at
-// least one show's episodes with every request failing, and a discover run
-// whose roster request failed. A cancelled run is attempted and not failed.
-// Runs that were not attempted (breaker open, lock held) are not recorded.
+// returned an error failed; so did a fetch run that tried at least one show's
+// episode listing with every try failing (noSuccessfulShowFetch), and a
+// discover run whose roster request failed. A cancelled run is attempted and
+// not failed. Runs that were not attempted are not recorded: breaker open, lock
+// held, and a fetch run that returned without error having tried no show's
+// listing. A run that ended with its own error is attempted whatever it tried.
 type stationRunTally struct {
 	attempted, failed int
 	// runErrors, noShowFetch and rosterFailed split failed by cause.
@@ -657,13 +672,15 @@ func (t *stationRunTally) runCancelled() {
 }
 
 // fetchRunCompleted records a fetch run that returned without error and
-// reports whether it failed for want of any successful show fetch.
+// reports whether it failed for want of any successful show fetch. A run that
+// tried no show's listing had nothing to ask and is not attempted.
 func (t *stationRunTally) fetchRunCompleted(imp *contracts.RadioImportResult) bool {
-	t.attempted++
-	if imp != nil {
-		t.showFetchesAttempted += imp.ShowFetchesAttempted
-		t.showFetchesSucceeded += imp.ShowFetchesSucceeded
+	if imp == nil || imp.ShowFetchesAttempted == 0 {
+		return false
 	}
+	t.attempted++
+	t.showFetchesAttempted += imp.ShowFetchesAttempted
+	t.showFetchesSucceeded += imp.ShowFetchesSucceeded
 	if !noSuccessfulShowFetch(imp) {
 		return false
 	}
@@ -839,8 +856,9 @@ func (s *RadioFetchService) runSlotFetchLoop(ctx context.Context) {
 // The cycle fails when either work-list query fails (a database error with no
 // other record), or when at least one scoped fetch was attempted and every
 // attempted one failed (stationRunTally): a scoped run fails when it returns an
-// error or when its show fetch failed. Breaker-open and lock-held shows are not
-// attempted; a cancelled scoped run is attempted and not failed. The airing
+// error or when its show fetch failed. Breaker-open and lock-held shows, and a
+// scoped run that tried no show fetch, are not attempted; a cancelled scoped
+// run is attempted and not failed. The airing
 // ingest reports no error and stays log-only. Rows: shows fetched.
 func (s *RadioFetchService) runSlotFetchCycle() radioCycleResult {
 	now := time.Now()
@@ -1258,10 +1276,11 @@ func (b *retryBudget) prune() {
 //
 // The cycle fails when the station list cannot be read, or when at least one
 // station was attempted and every attempted station failed (stationRunTally): a
-// station run fails when it returns an error, or when it asked the provider for
-// at least one show's episodes and no request succeeded. A show fetch that
-// found no new episodes succeeded. Breaker-open and lock-held stations are not
-// attempted; a cancelled station run is attempted and not failed, and a sweep
+// station run fails when it returns an error, or when it tried at least one
+// show's episode listing and none succeeded. A show fetch that found no new
+// episodes succeeded. Breaker-open and lock-held stations, and a run that
+// returned without error having tried no show, are not attempted; a cancelled
+// station run is attempted and not failed, and a sweep
 // that stops on shutdown reports no error (reportRadioCycle). Rows: episodes
 // imported by stations that completed.
 func (s *RadioFetchService) runFetchCycle() radioCycleResult {

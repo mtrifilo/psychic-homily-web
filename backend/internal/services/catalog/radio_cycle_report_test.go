@@ -68,13 +68,26 @@ func TestStationRunTally(t *testing.T) {
 			t.Fatalf("failure() = %v, want nil", err)
 		}
 	})
-	t.Run("a station with no show attempted does not fail", func(t *testing.T) {
+	t.Run("a station with no show tried is not attempted", func(t *testing.T) {
 		var tally stationRunTally
 		if tally.fetchRunCompleted(noShows) || tally.fetchRunCompleted(nil) {
-			t.Fatal("a run that attempted no show fetch is not a failure")
+			t.Fatal("a run that tried no show fetch is not a failure")
 		}
-		if err := tally.failure("station fetch"); err != nil {
-			t.Fatalf("failure() = %v, want nil", err)
+		if err := tally.failure("station fetch"); err != nil || tally.attempted != 0 {
+			t.Fatalf("failure() = %v with %d attempted, want nil with 0", err, tally.attempted)
+		}
+		tally.fetchRunCompleted(noFetch)
+		err := tally.failure("station fetch")
+		want := "every attempted station fetch failed (1 of 1): 1 with no successful show fetch; show fetches 0 of 3 succeeded"
+		if err == nil || err.Error() != want {
+			t.Fatalf("a no-try station must not hide an outage: failure() = %v, want %q", err, want)
+		}
+	})
+	t.Run("a run that ended with its own error is attempted", func(t *testing.T) {
+		var tally stationRunTally
+		tally.runFailed(errors.New("listing shows: db down"))
+		if err := tally.failure("station fetch"); err == nil || tally.attempted != 1 {
+			t.Fatalf("failure() = %v with %d attempted, want an error with 1", err, tally.attempted)
 		}
 	})
 	t.Run("a cancelled run is attempted and not failed", func(t *testing.T) {
@@ -112,6 +125,13 @@ func TestProviderErrorSummary(t *testing.T) {
 		{"plain error", errors.New("db down"), "db down"},
 		{"status error drops its body", fmt.Errorf("scrape: %w", body), "scrape: KEXP API returned status 502"},
 		{"request error drops its query", query, `executing request: Get "https://api.example.test/v2/plays/": dial tcp: i/o timeout`},
+		{"an unparsable URL printed escaped drops its query", &url.Error{
+			Op: "Get", URL: "https://api.example.test/p?token=abc\x01", Err: errors.New("boom"),
+		}, `Get "(unparsed URL)": boom`},
+		{"a status error whose text prefixes another's leaves no body", errors.Join(
+			&RadioHTTPError{Provider: "NTS", StatusCode: 503},
+			&RadioHTTPError{Provider: "NTS", StatusCode: 503, Body: "<html>secret</html>"},
+		), "NTS returned status 503\nNTS returned status 503"},
 		{"joined errors are each summarized", errors.Join(fmt.Errorf("a: %w", body), query),
 			"a: KEXP API returned status 502\n" + `executing request: Get "https://api.example.test/v2/plays/": dial tcp: i/o timeout`},
 	}

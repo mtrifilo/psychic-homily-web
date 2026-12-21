@@ -680,9 +680,9 @@ type RadioImportResult struct {
 	CategorizedErrors []RadioRunError `json:"categorized_errors,omitempty"`
 
 	// ShowFetchesAttempted and ShowFetchesSucceeded count the show episode
-	// listings an incremental fetch requested and the ones that returned without
-	// error. They are read by the scheduled fetch cycles' outcome and are not
-	// serialized.
+	// listings an incremental fetch tried through its provider and the ones
+	// that returned without error. They are read by the scheduled fetch
+	// cycles' outcome and are not serialized.
 	ShowFetchesAttempted int `json:"-"`
 	ShowFetchesSucceeded int `json:"-"`
 }
