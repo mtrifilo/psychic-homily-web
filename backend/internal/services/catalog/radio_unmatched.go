@@ -419,6 +419,11 @@ func (s *RadioService) SyncAffinityToRelationships() (*contracts.SyncAffinityRes
 
 	result := &contracts.SyncAffinityResult{}
 
+	radioSource, ok := catalogm.ComputedRelationshipSource(catalogm.RelationshipTypeRadioCooccurrence)
+	if !ok {
+		return nil, fmt.Errorf("no source is defined for computed %s links", catalogm.RelationshipTypeRadioCooccurrence)
+	}
+
 	// 1. Query all affinity pairs with co_occurrence_count >= 2
 	//    (the ComputeAffinity query already filters >= 2, but be safe)
 	var affinities []catalogm.RadioArtistAffinity
@@ -476,7 +481,19 @@ func (s *RadioService) SyncAffinityToRelationships() (*contracts.SyncAffinityRes
 				// this edge) persists as NULL = not in the scene backbone.
 				BackboneSignificance: aff.BackboneSignificance,
 			}
-			if createErr := s.db.Create(rel).Error; createErr != nil {
+			createErr := s.db.Transaction(func(tx *gorm.DB) error {
+				if err := tx.Create(rel).Error; err != nil {
+					return err
+				}
+				return tx.Create(&catalogm.ArtistRelationshipAssertion{
+					SourceArtistID:   rel.SourceArtistID,
+					TargetArtistID:   rel.TargetArtistID,
+					RelationshipType: rel.RelationshipType,
+					Source:           radioSource,
+					CreatedAt:        &rel.CreatedAt,
+				}).Error
+			})
+			if createErr != nil {
 				slog.Error("radio affinity sync: failed to create relationship",
 					"source_artist_id", aff.ArtistAID,
 					"target_artist_id", aff.ArtistBID,
@@ -537,6 +554,13 @@ func (s *RadioService) SyncAffinityToRelationships() (*contracts.SyncAffinityRes
 				result.Deleted++
 			}
 		}
+	}
+
+	// 3. Every computed radio_cooccurrence link carries its radio assertion row,
+	// including a link an update above kept or one written without its row.
+	if err := assertComputedRelationships(s.db, catalogm.RelationshipTypeRadioCooccurrence); err != nil {
+		slog.Error("radio affinity sync: failed to record link sources", "error", err)
+		result.SourcesErr = fmt.Errorf("recording radio link sources: %w", err)
 	}
 
 	return result, nil

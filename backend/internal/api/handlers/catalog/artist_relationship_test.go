@@ -188,16 +188,16 @@ func TestCreateRelationship_MissingTypeKeepsRequiredMessage(t *testing.T) {
 // createRelationshipCalls records every service write the create handler makes.
 type createRelationshipCalls struct {
 	createdTypes   []string
-	createdDerived []bool
+	createdBy      []uint
 	votedTypes     []string
 }
 
 func handlerRecordingCreateCalls(calls *createRelationshipCalls) *ArtistRelationshipHandler {
 	return NewArtistRelationshipHandler(
 		&testhelpers.MockArtistRelationshipService{
-			CreateRelationshipFn: func(sourceID, targetID uint, relType string, autoDerived bool) (*catalogm.ArtistRelationship, error) {
+			CreateRelationshipFn: func(sourceID, targetID uint, relType string, assertedByUserID uint) (*catalogm.ArtistRelationship, error) {
 				calls.createdTypes = append(calls.createdTypes, relType)
-				calls.createdDerived = append(calls.createdDerived, autoDerived)
+				calls.createdBy = append(calls.createdBy, assertedByUserID)
 				return &catalogm.ArtistRelationship{}, nil
 			},
 			VoteFn: func(artistA, artistB uint, relType string, userID uint, isUpvote bool) error {
@@ -214,7 +214,7 @@ func TestCreateRelationship_UserCreatableTypesSucceed(t *testing.T) {
 		t.Run(relType, func(t *testing.T) {
 			var calls createRelationshipCalls
 			h := handlerRecordingCreateCalls(&calls)
-			ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
+			ctx := testhelpers.CtxWithUser(&authm.User{ID: 7})
 			req := &CreateRelationshipRequest{}
 			req.Body.SourceArtistID = 1
 			req.Body.TargetArtistID = 2
@@ -230,8 +230,8 @@ func TestCreateRelationship_UserCreatableTypesSucceed(t *testing.T) {
 			if len(calls.createdTypes) != 1 || calls.createdTypes[0] != relType {
 				t.Errorf("expected one create of %q, got %v", relType, calls.createdTypes)
 			}
-			if len(calls.createdDerived) != 1 || calls.createdDerived[0] {
-				t.Errorf("expected the link stored as hand-made (autoDerived false), got %v", calls.createdDerived)
+			if len(calls.createdBy) != 1 || calls.createdBy[0] != 7 {
+				t.Errorf("expected the link asserted by the acting user 7, got %v", calls.createdBy)
 			}
 			if len(calls.votedTypes) != 1 || calls.votedTypes[0] != relType {
 				t.Errorf("expected the creator's upvote on %q, got %v", relType, calls.votedTypes)

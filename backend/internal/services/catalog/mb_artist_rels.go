@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"time"
 
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	catalogm "psychic-homily-backend/internal/models/catalog"
@@ -451,6 +452,8 @@ func (s *ArtistRelationshipService) deriveMusicBrainzArtistRels(ctx context.Cont
 
 // persistDerived upserts a derived set; when reconcile is true it also sweeps
 // stale auto_derived rows of that type (PSY-1332).
+// Either way the computed rows of the type get their assertion rows in the
+// same transaction.
 func (s *ArtistRelationshipService) persistDerived(relType string, rels []catalogm.ArtistRelationship, runStart time.Time, reconcile bool) (int64, error) {
 	if reconcile {
 		return s.upsertAndReconcileDerived(relType, rels, runStart)
@@ -465,12 +468,20 @@ func (s *ArtistRelationshipService) persistDerived(relType string, rels []catalo
 		rels[i].CreatedAt = runStart
 		rels[i].UpdatedAt = runStart
 	}
-	res := s.db.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "source_artist_id"}, {Name: "target_artist_id"}, {Name: "relationship_type"}},
-		DoUpdates: clause.AssignmentColumns([]string{"score", "detail", "updated_at"}),
-	}).CreateInBatches(&rels, derivedUpsertBatchSize)
-	if res.Error != nil {
-		return 0, fmt.Errorf("%s batch upsert: %w", relType, res.Error)
+	var upserted int64
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		res := tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "source_artist_id"}, {Name: "target_artist_id"}, {Name: "relationship_type"}},
+			DoUpdates: clause.AssignmentColumns([]string{"score", "detail", "updated_at"}),
+		}).CreateInBatches(&rels, derivedUpsertBatchSize)
+		if res.Error != nil {
+			return fmt.Errorf("%s batch upsert: %w", relType, res.Error)
+		}
+		upserted = res.RowsAffected
+		return assertComputedRelationships(tx, relType)
+	})
+	if err != nil {
+		return 0, err
 	}
-	return res.RowsAffected, nil
+	return upserted, nil
 }

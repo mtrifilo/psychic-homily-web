@@ -1472,7 +1472,8 @@ func errorKindName(k errorKind) string {
 //
 // Any step's error fails the cycle, and the error names each failed step. The
 // affinity computation and the relationship sync end the cycle on failure; the
-// cycle goes on past a failed backbone, community or overview step. Rows:
+// cycle goes on past a failed backbone, community or overview step, and past a
+// sync whose links were written but whose radio sources were not. Rows:
 // artist relationship rows the sync created, updated or deleted.
 func (s *RadioFetchService) runAffinityCycle(ctx context.Context) radioCycleResult {
 	start := time.Now()
@@ -1510,6 +1511,9 @@ func (s *RadioFetchService) runAffinityCycle(ctx context.Context) radioCycleResu
 		"failed", syncResult.Failed,
 		"duration", time.Since(syncStart),
 	)
+	if syncResult.SourcesErr != nil {
+		stepErrs = append(stepErrs, fmt.Errorf("affinity-to-relationship sync: %w", syncResult.SourcesErr))
+	}
 
 	// PSY-1262: rebuild the Leiden community partition over the freshly-synced
 	// relationship graph. Non-fatal like the backbone step — on failure the

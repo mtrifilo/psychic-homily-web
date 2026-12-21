@@ -1485,8 +1485,8 @@ func (suite *ArtistServiceIntegrationTestSuite) TestGetArtist_Stats_Populated() 
 	labelB := &catalogm.Label{Name: "Label Beta"}
 	suite.Require().NoError(suite.db.Create(labelA).Error)
 	suite.Require().NoError(suite.db.Create(labelB).Error)
-	suite.Require().NoError(suite.db.Create(&catalogm.ArtistLabel{ArtistID: artist.ID, LabelID: labelA.ID}).Error)
-	suite.Require().NoError(suite.db.Create(&catalogm.ArtistLabel{ArtistID: artist.ID, LabelID: labelB.ID}).Error)
+	suite.Require().NoError(suite.db.Create(&catalogm.ArtistLabel{ArtistID: artist.ID, LabelID: labelA.ID, Source: catalogm.ConnectionFactSourceUnknown}).Error)
+	suite.Require().NoError(suite.db.Create(&catalogm.ArtistLabel{ArtistID: artist.ID, LabelID: labelB.ID, Source: catalogm.ConnectionFactSourceUnknown}).Error)
 
 	// 2 shows (past + future, both counted)
 	suite.createApprovedShowWithArtist(artist.ID, venue.ID, user.ID, time.Now().AddDate(0, -1, 0))

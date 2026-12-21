@@ -961,6 +961,10 @@ type SyncAffinityResult struct {
 	// Failed counts per-row writes that were logged and skipped; the sync
 	// continues past individual failures rather than aborting the batch.
 	Failed int `json:"failed"`
+	// SourcesErr is the failure to record the radio source rows of the synced
+	// links. The links are written either way; the caller reports it as a
+	// failed step without stopping the cycle, and the next sync records them.
+	SourcesErr error `json:"-"`
 }
 
 // ──────────────────────────────────────────────
