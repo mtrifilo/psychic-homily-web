@@ -197,7 +197,10 @@ describe("an adapter reads the zone, the answered URL and the recipe", () => {
     const pages: FeedPageContext[] = [];
     const meddler: ContextFeedAdapter = {
       kind: "test-meddler",
-      firstUrl: (recipe) => recipe.url,
+      firstUrl(recipe) {
+        recipe.roomNames?.push("From firstUrl");
+        return recipe.url;
+      },
       parsePage(page, context) {
         pages.push(structuredClone(context));
         context.window.boundDay = "2000-01-01";
