@@ -359,6 +359,33 @@ describe('mountVenueNameLabels', () => {
       expect(map.project.mock.calls.length).toBe(projected + 1)
     })
 
+    it('lays out with the sizes measured once the font has loaded', async () => {
+      let loaded = false
+      const fontSized = (name: string) => {
+        const el = document.createElement('div')
+        el.textContent = name
+        el.getBoundingClientRect = () => rect(0, 0, loaded ? 120 : 40, LINE_PX)
+        return el
+      }
+      const busy = venue({ id: 1, name: 'Crescent Ballroom', upcomingShowCount: 20, lat: 33.45 })
+      const quiet = venue({ id: 2, name: 'Linger Longer', upcomingShowCount: 2, lat: 33.451 })
+      // Side by side, 80 px apart at the same height.
+      map.place(busy, 100, 100)
+      map.place(quiet, 180, 100)
+      mountVenueNameLabels(map as unknown as maplibregl.Map, {
+        venues: [quiet, busy],
+        labelElement: fontSized,
+        stackMarkers: [],
+      })
+      expect(drawnNames(map)).toEqual(['Crescent Ballroom', 'Linger Longer'])
+      loaded = true
+      resolveReady()
+      await Promise.resolve()
+      await Promise.resolve()
+      // 120 px wide, the two names now overlap and the busier keeps its own.
+      expect(drawnNames(map)).toEqual(['Crescent Ballroom'])
+    })
+
     it('leaves a font that loads mid-gesture to the settle', async () => {
       const a = venue({ id: 1, name: 'Crescent Ballroom' })
       map.place(a, 100, 100)

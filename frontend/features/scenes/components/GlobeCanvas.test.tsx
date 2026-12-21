@@ -596,7 +596,7 @@ describe('GlobeCanvas sheet-layout seams', () => {
     const names = () =>
       [...document.querySelectorAll('[data-testid="atlas-venue-label"]')].map((el) => el.textContent)
     try {
-      const { map } = renderCanvas({
+      const { map, rerender, props } = renderCanvas({
         venues: [PINS[0], PINS[1], near],
         venueStacks: [STACK],
         onVenueStackSelect: vi.fn(),
@@ -611,6 +611,15 @@ describe('GlobeCanvas sheet-layout seams', () => {
 
       screenAt.set(`${near.lng},${near.lat}`, { x: 200, y: 340 })
       act(() => map.fire('moveend'))
+      expect(names()).toEqual(['Valley Bar'])
+
+      // Zoomed out again, then the stack goes (a filter thins its point):
+      // the removed marker no longer blocks the name, which beats the
+      // quieter venues left at that point.
+      screenAt.set(`${near.lng},${near.lat}`, { x: 202, y: 391 })
+      act(() => map.fire('moveend'))
+      expect(names()).toEqual([])
+      rerender(<GlobeCanvas {...props} venueStacks={[]} />)
       expect(names()).toEqual(['Valley Bar'])
     } finally {
       project.mockRestore()
