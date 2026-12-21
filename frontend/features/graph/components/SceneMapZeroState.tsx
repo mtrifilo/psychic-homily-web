@@ -17,12 +17,18 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { ArrowRight, Play, Share2 } from 'lucide-react'
 
-import { EntityContextPanel } from '@/components/graph/EntityContextPanel'
+import {
+  ENTITY_PANEL_LINK_CLASS,
+  EntityContextPanel,
+} from '@/components/graph/EntityContextPanel'
 import { CanvasSectionErrorBoundary } from '@/components/shared/CanvasSectionErrorBoundary'
+import { isPlainNavigationClick } from '@/components/shared/paginationChrome'
 import { GraphStateCard, GRAPH_BOX_HEIGHT_CLASS } from '@/components/graph/GraphStateCard'
 import { isolateShelfCaption } from '@/components/graph/isolateShelf'
 
+import { graphLabelHref, isLabelSlug } from '../graphRootLink'
 import { groupNodesByRegion, type SceneMap, type SceneMapNode } from '../sceneMap'
+import { findLabelHub } from '../sceneMapLabelHub'
 import {
   GRAPH_WEEK_PATH,
   formatLastMapped,
@@ -63,6 +69,20 @@ export interface SceneMapZeroStateProps {
    * the card, and unusable below the canvas breakpoint either way.
    */
   replay?: SceneReplayController
+  /**
+   * The label the address zooms the map to (`?label=`), as the host read it.
+   * Honoured only when it names a label hub on this map and there is a canvas
+   * to zoom; otherwise it is ignored here and the host decides what to drop.
+   */
+  zoomedLabelSlug?: string | null
+  /**
+   * Writes the label the map is zoomed to back to the address, or null for the
+   * whole map. The host must hand the written value back as `zoomedLabelSlug`
+   * in the same render batch; the zoom follows from that value, not from this
+   * call. Without it the card offers no way to zoom, and the host should then
+   * pass no `zoomedLabelSlug` either, since nothing here could end the zoom.
+   */
+  onZoomedLabelChange?: (slug: string | null) => void
 }
 
 export function SceneMapZeroState({
@@ -70,14 +90,43 @@ export function SceneMapZeroState({
   canvasWidth,
   onSelectArtist,
   replay,
+  zoomedLabelSlug = null,
+  onZoomedLabelChange,
 }: SceneMapZeroStateProps) {
-  const [selectedHub, setSelectedHub] = useState<SceneMapNode | null>(null)
+  // The label hub the map is zoomed to: the one the address names, when it is
+  // a label on this map and a canvas is drawn. Below the canvas breakpoint
+  // there is nothing to zoom, so the address is left alone and shows nothing.
+  const hasCanvas = canvasWidth !== null
+  const zoomedHub = useMemo(
+    () => (hasCanvas && zoomedLabelSlug !== null ? findLabelHub(map, zoomedLabelSlug) : null),
+    [hasCanvas, map, zoomedLabelSlug],
+  )
+  const zoomedHubId = zoomedHub?.id ?? null
+
+  // The open card. A zoomed label is always selected when the zoom arrives, so
+  // a direct link opens on its card and lit artists; a square click can move
+  // the selection elsewhere afterwards without moving the camera.
+  //
+  // Followed during render, not in an effect: when the zoomed hub changes (the
+  // card's link, a direct link, the address moving on its own) the selection
+  // takes it in the same render. A zoom that goes away takes its own label's
+  // card with it, and leaves a card the visitor opened on another label.
+  const [selectedHub, setSelectedHub] = useState<SceneMapNode | null>(zoomedHub)
+  // Counts presses of the card's zoom link, so a press on the label already
+  // zoomed still refits the camera (see the canvas's `zoomRequest`).
+  const [zoomRequest, setZoomRequest] = useState(0)
+  const [followedZoomedHubId, setFollowedZoomedHubId] = useState(zoomedHubId)
+  if (zoomedHubId !== followedZoomedHubId) {
+    setFollowedZoomedHubId(zoomedHubId)
+    if (zoomedHub) setSelectedHub(zoomedHub)
+    else if (selectedHub?.id === followedZoomedHubId) setSelectedHub(null)
+  }
 
   // NO REPLAY BELOW THE CANVAS BREAKPOINT (locked scope edge). Sub-640px keeps
   // the PSY-1472 teaser idiom: there is no map down there, so there is nothing
   // to watch grow. The rule lives HERE, once, beside the canvas gate it mirrors
   // — the host must not be able to disagree with it.
-  const canReplay = canvasWidth !== null && replay?.timeline != null
+  const canReplay = hasCanvas && replay?.timeline != null
   const isReplaying = canReplay && replay.isActive
   const replayTimeline = replay?.timeline ?? null
 
@@ -115,13 +164,30 @@ export function SceneMapZeroState({
     [onSelectArtist],
   )
 
-  // Second click on the open hub puts it away — the same toggle grammar the
-  // canvas selection uses everywhere else on this page.
-  const handleSelectHub = useCallback((node: SceneMapNode) => {
-    setSelectedHub(current => (current?.id === node.id ? null : node))
-  }, [])
+  // Every way the card closes (X, Escape, a background click, a second click
+  // on its square) also ends a zoom: the camera glides back to the whole map
+  // and the address drops `?label=`, so the view never stays zoomed on a label
+  // no card is showing.
+  const closeHub = useCallback(() => {
+    setSelectedHub(null)
+    if (zoomedHub) onZoomedLabelChange?.(null)
+  }, [onZoomedLabelChange, zoomedHub])
 
-  const closeHub = useCallback(() => setSelectedHub(null), [])
+  // A square click lights its label and opens its card; it never moves the
+  // camera. A second click on the open hub puts it away, the same toggle
+  // grammar the canvas selection uses everywhere else on this page.
+  //
+  // While the map is zoomed to one label, a click on ANOTHER label's square is
+  // decided here and only here: the clicked label lights and its card opens,
+  // and the camera and the address stay on the zoomed label until a card
+  // closes or the new card's own link is pressed.
+  const handleSelectHub = useCallback(
+    (node: SceneMapNode) => {
+      if (selectedHub?.id === node.id) closeHub()
+      else setSelectedHub(node)
+    },
+    [closeHub, selectedHub],
+  )
 
   return (
     <div className="relative">
@@ -141,6 +207,8 @@ export function SceneMapZeroState({
             onSelectArtist={handleSelectArtist}
             onSelectHub={handleSelectHub}
             selectedHubId={selectedHub?.id ?? null}
+            zoomedHubId={zoomedHubId}
+            zoomRequest={zoomRequest}
             onBackgroundClick={closeHub}
             ariaLabel={`A map of ${map.artistCount} connected artists in ${map.regions.length} regions.`}
             describedById={SCENE_MAP_GUIDANCE_ID}
@@ -170,6 +238,28 @@ export function SceneMapZeroState({
             kind: 'emphasis',
             text: `${selectedHub.degree} ${selectedHub.degree === 1 ? 'artist' : 'artists'} on the map`,
           }}
+          action={
+            // The link zooms the map by writing the address, and the zoom
+            // follows from `zoomedLabelSlug`. A real link underneath, so a new
+            // tab or a copied link opens the same zoomed view.
+            hasCanvas && onZoomedLabelChange && isLabelSlug(selectedHub.slug) ? (
+              // The href serves a new tab or a copied link; a plain click never
+              // navigates, so there is nothing to prefetch.
+              <Link
+                href={graphLabelHref(selectedHub.slug)}
+                prefetch={false}
+                onClick={event => {
+                  if (!isPlainNavigationClick(event)) return
+                  event.preventDefault()
+                  setZoomRequest(count => count + 1)
+                  onZoomedLabelChange(selectedHub.slug)
+                }}
+                className={ENTITY_PANEL_LINK_CLASS}
+              >
+                [ Open graph → ]
+              </Link>
+            ) : null
+          }
           onClose={closeHub}
         />
       )}

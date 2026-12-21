@@ -52,10 +52,16 @@ import { useHydrated } from '@/lib/hooks/common/useHydrated'
 import { TOOL_LABEL_TIERS } from '@/components/graph/graphLabels'
 import { pickSceneEscapeHatches } from './sceneEscapeHatches'
 import { buildSceneMap } from '../sceneMap'
+import { findLabelHub } from '../sceneMapLabelHub'
 import { isGraphOverviewNotBuilt, useGraphOverview } from '../hooks/useGraphOverview'
 import { useGraphStartingPoints } from '../hooks/useGraphStartingPoints'
 import { anchorFromCatalogTarget, type GraphAnchor } from '../graphAnchor'
-import { GRAPH_ROOT_PARAM, isArtistSlug } from '../graphRootLink'
+import {
+  GRAPH_LABEL_PARAM,
+  GRAPH_ROOT_PARAM,
+  isArtistSlug,
+  isLabelSlug,
+} from '../graphRootLink'
 import { pickRotationSuggestions } from '../startingSuggestions'
 import { replayStatusText, useSceneReplay, type SceneReplayController } from '../useSceneReplay'
 import { SceneMapZeroState } from './SceneMapZeroState'
@@ -766,6 +772,9 @@ export function GraphObservatory() {
   // affordance, and one history entry per hop would put the browser's Back
   // button in competition with it.
   const [rootSlug, setRootSlug] = useQueryState(GRAPH_ROOT_PARAM, { history: 'replace' })
+  // `?label=<slug>`: the label the whole map is zoomed to. Replace, for the
+  // same reason: zooming in and out is not a trail of pages.
+  const [labelParam, setLabelParam] = useQueryState(GRAPH_LABEL_PARAM, { history: 'replace' })
 
   // The centre and the URL move together, and every re-root goes through here.
   // Publishing at the moment the centre changes, rather than mirroring it from
@@ -1006,6 +1015,26 @@ export function GraphObservatory() {
     () => (overviewQuery.data ? buildSceneMap(overviewQuery.data) : null),
     [overviewQuery.data],
   )
+  // The label the URL zooms the whole map to, or null. Honoured whenever the
+  // whole map is on screen, which is exactly when there is no centre: a pending
+  // `?artist=` holds the map off screen, and one that roots ends the zoom
+  // below. The zero state resolves it to the map's label hub, and every write
+  // through its `onZoomedLabelChange` comes back here as this value.
+  const linkedLabelSlug =
+    center === null && labelParam !== null && isLabelSlug(labelParam) ? labelParam : null
+
+  // Drop a `?label=` that names nothing the map can zoom to, so the URL keeps
+  // saying what is on screen: one beside a centre, one that is not
+  // slug-shaped, and, once the map has loaded, one that is no label hub on it.
+  // Kept while the map is loading or unavailable, so the link still works on a
+  // reload.
+  useEffect(() => {
+    if (labelParam === null) return
+    const isSlug = isLabelSlug(labelParam)
+    const namesNoHub = isSlug && sceneMap !== null && findLabelHub(sceneMap, labelParam) === null
+    if (center !== null || !isSlug || namesNoHub) void setLabelParam(null)
+  }, [center, labelParam, sceneMap, setLabelParam])
+
   // Derived, not latched, and it ends at the first sign the answer is not
   // immediate — otherwise the surface can be pinned on a spinner it cannot
   // leave, with a drawable map sitting in cache behind it. Three states end it
@@ -1153,6 +1182,8 @@ export function GraphObservatory() {
                   canvasWidth={isCanvasUsable ? containerWidth : null}
                   onSelectArtist={startAt}
                   replay={replay}
+                  zoomedLabelSlug={linkedLabelSlug}
+                  onZoomedLabelChange={setLabelParam}
                 />
               </>
             )}

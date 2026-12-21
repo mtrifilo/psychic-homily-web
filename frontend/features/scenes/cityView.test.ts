@@ -5,6 +5,7 @@ import { altitudeForZoom } from './components/globeScale'
 import {
   CITY_VIEW_MIN_ZOOM,
   labelledVenuePinIds,
+  screenBoxesOverlap,
   cityContributionCounts,
   cityContributionSegments,
   cityDataUpdatedAt,
@@ -172,35 +173,94 @@ function pin(overrides: Partial<VenuePin> = {}): VenuePin {
   }
 }
 
+/** A screen box `width` by `height` with its top-left corner at (left, top). */
+function box(left: number, top: number, width = 60, height = 18) {
+  return { left, top, right: left + width, bottom: top + height }
+}
+
+describe('screenBoxesOverlap', () => {
+  it('is true for boxes that share area', () => {
+    expect(screenBoxesOverlap(box(0, 0), box(59, 17))).toBe(true)
+  })
+
+  it('is false for boxes that only touch, along an edge or at a corner', () => {
+    expect(screenBoxesOverlap(box(0, 0), box(60, 0))).toBe(false)
+    expect(screenBoxesOverlap(box(0, 0), box(0, 18))).toBe(false)
+    expect(screenBoxesOverlap(box(0, 0), box(60, 18))).toBe(false)
+  })
+
+  it('is false for boxes apart on either axis', () => {
+    expect(screenBoxesOverlap(box(0, 0), box(100, 0))).toBe(false)
+    expect(screenBoxesOverlap(box(0, 0), box(0, 40))).toBe(false)
+  })
+})
+
 describe('labelledVenuePinIds', () => {
-  it('labels every venue when none collide', () => {
+  it('names every venue whose boxes do not overlap, however close the pins', () => {
+    // About 20 m apart on the ground: what decides is the screen, not distance.
     const ids = labelledVenuePinIds([
-      pin({ id: 1, lat: 30.2672, lng: -97.7431 }),
-      pin({ id: 2, lat: 30.29, lng: -97.72 }),
+      { pin: pin({ id: 1, lat: 30.2672 }), box: box(0, 0) },
+      { pin: pin({ id: 2, lat: 30.2674 }), box: box(0, 18) },
     ])
     expect([...ids].sort()).toEqual([1, 2])
   })
 
-  it('labels only the busiest of venues stacked on the city centroid', () => {
-    // The exact case the centroid fallback creates: several venues, one point.
+  it('keeps the busier name when two names overlap, whatever the order given', () => {
+    const quiet = { pin: pin({ id: 1, lat: 30.2672, upcomingShowCount: 4 }), box: box(0, 0) }
+    const busy = { pin: pin({ id: 2, lat: 30.28, upcomingShowCount: 11 }), box: box(30, 5) }
+    expect([...labelledVenuePinIds([quiet, busy])]).toEqual([2])
+    expect([...labelledVenuePinIds([busy, quiet])]).toEqual([2])
+  })
+
+  it('keeps the first given of two overlapping names with the same count', () => {
+    const a = { pin: pin({ id: 1, lat: 30.2672 }), box: box(0, 0) }
+    const b = { pin: pin({ id: 2, lat: 30.28 }), box: box(30, 5) }
+    expect([...labelledVenuePinIds([a, b])]).toEqual([1])
+    expect([...labelledVenuePinIds([b, a])]).toEqual([2])
+  })
+
+  it('names only the busiest of venues at the same point, even when their boxes measure nothing', () => {
+    // Before layout a measured box can be empty, which overlaps nothing; pins
+    // at one point must still never stamp their names on top of each other.
+    const empty = { left: 10, top: 10, right: 10, bottom: 10 }
     const ids = labelledVenuePinIds([
-      pin({ id: 1, upcomingShowCount: 4 }),
-      pin({ id: 2, upcomingShowCount: 11 }),
-      pin({ id: 3, upcomingShowCount: 0 }),
+      { pin: pin({ id: 1, upcomingShowCount: 4 }), box: empty },
+      { pin: pin({ id: 2, upcomingShowCount: 11 }), box: empty },
+      { pin: pin({ id: 3, upcomingShowCount: 0 }), box: empty },
     ])
     expect([...ids]).toEqual([2])
   })
 
-  it('keeps both when a pair clears the declutter radius', () => {
-    // ~1 km apart, well outside the 200 m radius.
+  it('counts pins as one point when they share a stack key, beyond its six decimals', () => {
+    const empty = { left: 10, top: 10, right: 10, bottom: 10 }
     const ids = labelledVenuePinIds([
-      pin({ id: 1, lat: 30.2672 }),
-      pin({ id: 2, lat: 30.2762 }),
+      { pin: pin({ id: 1, lat: 33.44838, upcomingShowCount: 4 }), box: empty },
+      { pin: pin({ id: 2, lat: 33.4483800001, upcomingShowCount: 11 }), box: empty },
     ])
-    expect([...ids].sort()).toEqual([1, 2])
+    expect([...ids]).toEqual([2])
   })
 
-  it('is empty for no pins', () => {
+  it('hides a name that overlaps a stack marker, however busy the venue', () => {
+    const busy = { pin: pin({ id: 1, upcomingShowCount: 57 }), box: box(0, 0) }
+    const clear = { pin: pin({ id: 2, lat: 30.3, upcomingShowCount: 1 }), box: box(0, 100) }
+    const stackLabel = box(20, 10, 120, 18)
+    expect([...labelledVenuePinIds([busy, clear], [stackLabel])]).toEqual([2])
+  })
+
+  it('keeps a name that only touches a stack marker', () => {
+    const named = { pin: pin({ id: 1 }), box: box(0, 0) }
+    expect([...labelledVenuePinIds([named], [box(0, 18, 24, 24)])]).toEqual([1])
+  })
+
+  it('lets a name hidden by a stack free its spot for a quieter neighbour', () => {
+    // The busier name yields to the stack, so it claims nothing, and the
+    // quieter name it would have overlapped is shown.
+    const busy = { pin: pin({ id: 1, upcomingShowCount: 20 }), box: box(0, 0) }
+    const quiet = { pin: pin({ id: 2, lat: 30.3, upcomingShowCount: 2 }), box: box(-40, 5) }
+    expect([...labelledVenuePinIds([busy, quiet], [box(55, 0, 24, 24)])]).toEqual([2])
+  })
+
+  it('is empty for no venues', () => {
     expect(labelledVenuePinIds([]).size).toBe(0)
   })
 })
@@ -1107,25 +1167,6 @@ describe('venueSheetPeekLine', () => {
         stacks: [centroid, { ...centroid, key: 'c', venueIds: [6, 7] }],
       }),
     ).toBe('2 in view · 5 share 2 city centre points')
-  })
-})
-
-describe('labelledVenuePinIds with labelled points', () => {
-  const pin = (id: number, lat: number, lng: number): VenuePin => ({
-    id,
-    name: `v${id}`,
-    lat,
-    lng,
-    upcomingShowCount: 1,
-    nextShowLabel: '',
-  })
-  it('drops a pin label that would sit on a stack marker label', () => {
-    const near = pin(1, 33.4489, -112.073) // ~110 m from the point
-    const far = pin(2, 33.4943, -112.0326)
-    const ids = labelledVenuePinIds([near, far], undefined, [
-      { lat: 33.44838, lng: -112.07404 },
-    ])
-    expect([...ids]).toEqual([2])
   })
 })
 
