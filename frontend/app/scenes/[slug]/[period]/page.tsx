@@ -61,8 +61,10 @@ export default function ScenePeriodPage({ params }: PageProps) {
 async function ScenePeriodPageBody({ params }: PageProps) {
   const { slug, period } = await params
 
-  // notFound() must be called HERE, in the page component. Calling it from a
-  // helper module rendered the not-found body but left the status at HTTP 200.
+  // This notFound() renders the not-found body after the shell has streamed,
+  // so it cannot set the status: the real 404 comes from the scenes branch of
+  // `proxy.ts`, before the render. This is what a reader sees when that check
+  // fails open.
   if (looksLikeISOWeek(period)) {
     const week = await getSceneWeek(slug, period)
     if (!week) notFound()

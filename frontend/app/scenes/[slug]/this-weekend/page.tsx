@@ -53,8 +53,10 @@ export default function SceneThisWeekendPage({ params }: PageProps) {
 async function SceneThisWeekendPageBody({ params }: PageProps) {
   await connection()
   const { slug } = await params
-  // notFound() must be called HERE, in the page component. Calling it from a
-  // helper module rendered the not-found body but left the status at HTTP 200.
+  // This notFound() renders the not-found body after the shell has streamed,
+  // so it cannot set the status: the real 404 comes from the scenes branch of
+  // `proxy.ts`, before the render. This is what a reader sees when that check
+  // fails open.
   const data = await getSceneWindow(slug, 'this-weekend', getRequestNow())
   if (!data) notFound()
   return <SceneWindowContent data={data} />

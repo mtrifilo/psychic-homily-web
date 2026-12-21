@@ -49,8 +49,10 @@ export default function SceneTonightPage({ params }: PageProps) {
 
 async function SceneTonightPageBody({ params }: PageProps) {
   const { slug } = await params
-  // notFound() must be called HERE, in the page component. Calling it from a
-  // helper module rendered the not-found body but left the status at HTTP 200.
+  // This notFound() renders the not-found body after the shell has streamed,
+  // so it cannot set the status: the real 404 comes from the scenes branch of
+  // `proxy.ts`, before the render. This is what a reader sees when that check
+  // fails open.
   //
   // `undefined` passed EXPLICITLY: React.cache keys on `arguments.length`, so
   // a one-argument call here and the two-argument one inside generateMetadata
