@@ -80,10 +80,13 @@ vi.mock('@/features/venues/components/VenuePastShows', () => ({
   VenuePastShows: (): null => null,
 }))
 
-import VenuePage, { generateMetadata } from './page'
+import VenuePageRoute, { generateMetadata } from './page'
 import { VenueDetail } from '@/features/venues'
 import { VenueShowsList } from '@/features/venues/components/VenueShowsList'
 import { venueUpcomingShowsUrl } from '@/features/venues/api'
+import { pageBody } from '@/test/pageBody'
+
+const VenuePage = pageBody(VenuePageRoute)
 
 function buildVenue(overrides: Record<string, unknown> = {}) {
   return {

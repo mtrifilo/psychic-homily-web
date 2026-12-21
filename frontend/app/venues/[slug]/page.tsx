@@ -128,7 +128,27 @@ function VenueLoadingFallback() {
   )
 }
 
-export default async function VenuePage({ params }: VenuePageProps) {
+/**
+ * Everything the page renders depends on `params`, so the whole body streams
+ * under this one boundary, with the venue spinner as its fallback.
+ *
+ * Invariant: `VenuePageBody` does ALL of its awaiting (params, every read,
+ * `seedFirstScreen` and its `connection()`) before it returns, and no nested
+ * async server component sits between this boundary and the map iframe in
+ * `VenueDetail`. The venue tree then arrives as one streamed segment and is
+ * moved into place once. A segment that finishes late is moved twice, and
+ * moving an iframe reloads it, cancelling the map's first embed request. The
+ * former-slugs e2e fails on that cancelled request.
+ */
+export default function VenuePage({ params }: VenuePageProps) {
+  return (
+    <Suspense fallback={<VenueLoadingFallback />}>
+      <VenuePageBody params={params} />
+    </Suspense>
+  )
+}
+
+async function VenuePageBody({ params }: VenuePageProps) {
   const { slug } = await params
 
   if (!slug) {
@@ -224,9 +244,7 @@ export default async function VenuePage({ params }: VenuePageProps) {
       ])} />
       <HydrationBoundary state={dehydratedState}>
         <HydrationBoundary state={upcomingShowsState}>
-          <Suspense fallback={<VenueLoadingFallback />}>
-            <VenueDetail venueId={slug} initialPastYears={pastYears ?? undefined} />
-          </Suspense>
+          <VenueDetail venueId={slug} initialPastYears={pastYears ?? undefined} />
         </HydrationBoundary>
       </HydrationBoundary>
     </>
