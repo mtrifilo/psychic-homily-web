@@ -169,20 +169,34 @@ func TestCreateRelationship_MissingType(t *testing.T) {
 	testhelpers.AssertHumaError(t, err, 422)
 }
 
+func TestCreateRelationship_MissingTypeKeepsRequiredMessage(t *testing.T) {
+	var calls createRelationshipCalls
+	h := handlerRecordingCreateCalls(&calls)
+	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
+	req := &CreateRelationshipRequest{}
+	req.Body.SourceArtistID = 1
+	req.Body.TargetArtistID = 2
+
+	_, err := h.CreateRelationshipHandler(ctx, req)
+	testhelpers.AssertHumaErrorWithDetail(t, err, 422, "Relationship type is required")
+	if len(calls.createdTypes) != 0 || len(calls.votedTypes) != 0 {
+		t.Errorf("expected no writes, got creates %v and votes %v", calls.createdTypes, calls.votedTypes)
+	}
+}
+
 // createRelationshipCalls records every service write the create handler makes.
 type createRelationshipCalls struct {
-	createdTypes []string
-	votedTypes   []string
+	createdTypes   []string
+	createdDerived []bool
+	votedTypes     []string
 }
 
 func handlerRecordingCreateCalls(calls *createRelationshipCalls) *ArtistRelationshipHandler {
 	return NewArtistRelationshipHandler(
 		&testhelpers.MockArtistRelationshipService{
 			CreateRelationshipFn: func(sourceID, targetID uint, relType string, autoDerived bool) (*catalogm.ArtistRelationship, error) {
-				if autoDerived {
-					return nil, fmt.Errorf("hand-made link stored as auto-derived")
-				}
 				calls.createdTypes = append(calls.createdTypes, relType)
+				calls.createdDerived = append(calls.createdDerived, autoDerived)
 				return &catalogm.ArtistRelationship{}, nil
 			},
 			VoteFn: func(artistA, artistB uint, relType string, userID uint, isUpvote bool) error {
@@ -215,12 +229,21 @@ func TestCreateRelationship_UserCreatableTypesSucceed(t *testing.T) {
 			if len(calls.createdTypes) != 1 || calls.createdTypes[0] != relType {
 				t.Errorf("expected one create of %q, got %v", relType, calls.createdTypes)
 			}
+			if len(calls.createdDerived) != 1 || calls.createdDerived[0] {
+				t.Errorf("expected the link stored as hand-made (autoDerived false), got %v", calls.createdDerived)
+			}
+			if len(calls.votedTypes) != 1 || calls.votedTypes[0] != relType {
+				t.Errorf("expected the creator's upvote on %q, got %v", relType, calls.votedTypes)
+			}
 		})
 	}
 }
 
 func TestCreateRelationship_RejectsTypesOutsideAllowedSet(t *testing.T) {
-	for _, relType := range []string{"shared_label", "radio_cooccurrence", "shared_bills", "not_a_real_type"} {
+	for _, relType := range []string{
+		"shared_label", "radio_cooccurrence", "shared_bills", "festival_cobill",
+		"not_a_real_type", "Similar", " similar",
+	} {
 		t.Run(relType, func(t *testing.T) {
 			var calls createRelationshipCalls
 			h := handlerRecordingCreateCalls(&calls)
