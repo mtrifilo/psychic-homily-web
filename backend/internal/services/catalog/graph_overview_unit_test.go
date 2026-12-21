@@ -751,8 +751,10 @@ func TestRunGraphOverviewSnapshot_IsNonFatal(t *testing.T) {
 		logger:       testLogger(),
 	}
 
-	// Should log and return, not panic.
-	svc.runGraphOverviewSnapshot(context.Background())
+	// Should return the error, not panic.
+	if err := svc.runGraphOverviewSnapshot(context.Background()); err == nil {
+		t.Fatal("a snapshot that cannot reach the database must return its error")
+	}
 }
 
 // --- chunking ---

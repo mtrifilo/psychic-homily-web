@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"math/rand/v2"
@@ -515,6 +516,60 @@ func (s *RadioFetchService) Stop() {
 	s.logger.Info("radio fetch service stopped")
 }
 
+// cycleOutcome is what one radio cycle reports to its job's run state.
+type cycleOutcome struct {
+	// rows is the loop's row count; each cycle method names what it counts.
+	rows int
+	// err is non-nil only when the cycle's job as a whole failed, by the
+	// failure rule its cycle method states.
+	err error
+}
+
+// reportCycle logs a failed outcome and records out on the running cycle's
+// run state (a no-op outside a managed cycle). A cycle that ends while the
+// service is stopping reports its count with a nil error: shutdown cancels the
+// cycle's in-flight work, so an error then does not show the job failing, and
+// the scheduler records the cycle as interrupted with its own text.
+func (s *RadioFetchService) reportCycle(ctx context.Context, loop string, out cycleOutcome) {
+	if out.err != nil {
+		stopping := s.stopping(ctx)
+		shared.LogCycleFailure(s.logger, loop+": cycle failed", out.err,
+			"rows", out.rows, "service_stopping", stopping)
+		if stopping {
+			out.err = nil
+		}
+	}
+	shared.ReportCycle(ctx, out.rows, out.err)
+}
+
+// stopping reports whether the loop's context is done or the service's stop
+// signal has been sent.
+func (s *RadioFetchService) stopping(ctx context.Context) bool {
+	if ctx.Err() != nil {
+		return true
+	}
+	select {
+	case <-s.stopCh:
+		return true
+	default:
+		return false
+	}
+}
+
+// sweepFailure is the failure rule shared by the per-item sweeps: the sweep
+// fails when at least one item was attempted and every attempted item failed.
+// Items skipped without an attempt (breaker open, lock held, not seeded) are
+// not counted. lastErr is the last failed item's error, when there is one.
+func sweepFailure(items string, attempted, failed int, lastErr error) error {
+	if attempted == 0 || failed < attempted {
+		return nil
+	}
+	if lastErr == nil {
+		return fmt.Errorf("every attempted %s failed (%d of %d)", items, failed, attempted)
+	}
+	return fmt.Errorf("every attempted %s failed (%d of %d), last error: %w", items, failed, attempted, lastErr)
+}
+
 // runFetchLoop runs the periodic station fetch cycle. Runs once on startup.
 func (s *RadioFetchService) runFetchLoop(ctx context.Context) {
 	defer s.wg.Done()
@@ -523,8 +578,8 @@ func (s *RadioFetchService) runFetchLoop(ctx context.Context) {
 		Interval:  s.fetchInterval,
 		StopCh:    s.stopCh,
 		RunAtBoot: true,
-	}, func(_ context.Context) {
-		s.runFetchCycle()
+	}, func(cycleCtx context.Context) {
+		s.reportCycle(cycleCtx, "radio fetch", s.runFetchCycle())
 	})
 }
 
@@ -538,8 +593,8 @@ func (s *RadioFetchService) runBackfillLoop(ctx context.Context) {
 		Name:     "radio_backfill",
 		Interval: s.backfillInterval,
 		StopCh:   s.stopCh,
-	}, func(_ context.Context) {
-		s.runBackfillCycle()
+	}, func(cycleCtx context.Context) {
+		s.reportCycle(cycleCtx, "radio backfill", s.runBackfillCycle())
 	})
 }
 
@@ -559,8 +614,8 @@ func (s *RadioFetchService) runJanitorLoop(ctx context.Context) {
 		Name:     "radio_janitor",
 		Interval: s.janitorInterval,
 		StopCh:   s.stopCh,
-	}, func(_ context.Context) {
-		s.runJanitorCycle()
+	}, func(cycleCtx context.Context) {
+		s.reportCycle(cycleCtx, "radio janitor", s.runJanitorCycle())
 	})
 }
 
@@ -575,37 +630,34 @@ func (s *RadioFetchService) runScheduleLoop(ctx context.Context) {
 		Interval:  s.scheduleInterval,
 		StopCh:    s.stopCh,
 		RunAtBoot: true,
-	}, func(_ context.Context) {
-		s.runScheduleCycle()
+	}, func(cycleCtx context.Context) {
+		s.reportCycle(cycleCtx, "radio schedule", s.runScheduleCycle())
 	})
 }
 
 // runScheduleCycle scrapes wfmu.org/table and writes the parsed recurring slots onto the
 // WFMU 91.1 shows (matched by external_id). WFMU-only: the /table grid is the 91.1
-// schedule. Every failure is logged and returns — never fatal; the scheduled loop continues.
-func (s *RadioFetchService) runScheduleCycle() {
+// schedule. Any failure ends the cycle and fails it: the scrape is one job with no
+// per-item record. Rows: show schedules written.
+func (s *RadioFetchService) runScheduleCycle() cycleOutcome {
 	start := time.Now()
 	provider, err := s.radioService.getProvider(catalogm.PlaylistSourceWFMU)
 	if err != nil {
-		s.logger.Error("radio schedule: get WFMU provider failed", "error", err)
-		return
+		return cycleOutcome{err: fmt.Errorf("get WFMU provider: %w", err)}
 	}
 	defer closeProvider(provider)
 
 	sd, ok := provider.(scheduleDiscoverer)
 	if !ok {
-		s.logger.Error("radio schedule: WFMU provider does not support schedule discovery")
-		return
+		return cycleOutcome{err: errors.New("WFMU provider does not support schedule discovery")}
 	}
 	entries, skipped, err := sd.DiscoverSchedule()
 	if err != nil {
-		s.logger.Error("radio schedule: scrape failed", "error", err)
-		return
+		return cycleOutcome{err: fmt.Errorf("scrape: %w", err)}
 	}
 	matched, unmatched, cleared, err := s.radioService.ApplyWFMUSchedule(entries)
 	if err != nil {
-		s.logger.Error("radio schedule: apply failed", "error", err)
-		return
+		return cycleOutcome{err: fmt.Errorf("apply: %w", err)}
 	}
 	s.logger.Info("radio schedule cycle complete",
 		"shows_parsed", len(entries),
@@ -615,6 +667,7 @@ func (s *RadioFetchService) runScheduleCycle() {
 		"schedules_cleared", cleared,
 		"duration", time.Since(start),
 	)
+	return cycleOutcome{rows: matched}
 }
 
 // runSlotFetchLoop runs the schedule-aware slot fetch (PSY-1333).
@@ -628,8 +681,8 @@ func (s *RadioFetchService) runSlotFetchLoop(ctx context.Context) {
 		Name:     "radio_slot_fetch",
 		Interval: s.slotFetchInterval,
 		StopCh:   s.stopCh,
-	}, func(_ context.Context) {
-		s.runSlotFetchCycle()
+	}, func(cycleCtx context.Context) {
+		s.reportCycle(cycleCtx, "radio slot fetch", s.runSlotFetchCycle())
 	})
 }
 
@@ -645,7 +698,13 @@ func (s *RadioFetchService) runSlotFetchLoop(ctx context.Context) {
 // (its next boundary, the post-air backfill sweep, and the station sweep
 // all still cover it). Known debt: the admin sync-run feed has no filter
 // for the scoped rows this writes (PSY-1343).
-func (s *RadioFetchService) runSlotFetchCycle() {
+//
+// The cycle fails when either work-list query fails (a database error with no
+// other record), or when at least one scoped fetch was attempted and every
+// attempted one failed. Breaker-open and lock-held shows are not attempted; a
+// cancelled scoped run is attempted and not failed. The airing ingest reports
+// no error and stays log-only. Rows: shows fetched.
+func (s *RadioFetchService) runSlotFetchCycle() cycleOutcome {
 	now := time.Now()
 	from := s.lastSlotFetchAt
 	if from.IsZero() {
@@ -673,18 +732,18 @@ func (s *RadioFetchService) runSlotFetchCycle() {
 	// cycle stops after it rather than building the work list.
 	select {
 	case <-s.stopCh:
-		return
+		return cycleOutcome{}
 	default:
 	}
 
 	// The two work lists are independent (boundary-due shows and live-incomplete shows),
-	// so a failure in one must not starve the other — each is logged and skipped, and
-	// the cycle proceeds with whatever it did get. `due` starts empty and both merge
-	// into it. (PSY-1370: the boundary query used to hard-return on error, which would
-	// have starved live refresh too — symmetric log-and-continue instead.)
+	// so a failure in one must not starve the other: each failure is kept for the
+	// cycle's outcome, and the cycle proceeds with whatever it did get. `due` starts
+	// empty and both merge into it.
+	var listErrs []error
 	due := make(map[uint][]uint)
 	if boundary, err := s.radioService.ShowsWithSlotBoundariesIn(from, now); err != nil {
-		s.logger.Error("radio slot fetch: listing boundary-due shows failed", "error", err)
+		listErrs = append(listErrs, fmt.Errorf("listing boundary-due shows: %w", err))
 	} else {
 		mergeShowWorkLists(due, boundary)
 	}
@@ -693,18 +752,19 @@ func (s *RadioFetchService) runSlotFetchCycle() {
 	// the same per-show scoped-fetch work list, so a show that is both at a boundary and
 	// live this tick is fetched once.
 	if live, err := s.radioService.ShowsWithLiveIncompleteEpisodes(now); err != nil {
-		s.logger.Error("radio slot fetch: listing live incomplete shows failed", "error", err)
+		listErrs = append(listErrs, fmt.Errorf("listing live incomplete shows: %w", err))
 	} else {
 		mergeShowWorkLists(due, live)
 	}
 	if len(due) == 0 {
-		return
+		return cycleOutcome{err: errors.Join(listErrs...)}
 	}
 
 	// On shutdown the cycle opens no further scoped run, and the in-flight run is
 	// cancelled by its watcher (runStationSyncWithShutdownCancel), which stops the
 	// fetch at its next episode.
 	var fetched, skipped, failed, cancelled int
+	var lastErr error
 	abandoned := false
 slotLoop:
 	for stationID, showIDs := range due {
@@ -727,6 +787,7 @@ slotLoop:
 				cancelled++
 			case err != nil:
 				failed++
+				lastErr = err
 				s.logger.Warn("radio slot fetch: scoped fetch failed",
 					"station_id", stationID, "show_id", showID, "error", err)
 			case res.LockContended || res.Skipped:
@@ -741,6 +802,12 @@ slotLoop:
 		"shows_fetched", fetched, "shows_skipped", skipped, "shows_failed", failed,
 		"shows_cancelled", cancelled, "abandoned_on_shutdown", abandoned,
 		"duration", time.Since(now))
+
+	errs := listErrs
+	if err := sweepFailure("scoped show fetch", fetched+failed+cancelled, failed, lastErr); err != nil {
+		errs = append(errs, err)
+	}
+	return cycleOutcome{rows: fetched, err: errors.Join(errs...)}
 }
 
 // mergeShowWorkLists folds src into dst (both stationID → showIDs), appending only
@@ -773,8 +840,8 @@ func (s *RadioFetchService) runSubstreamScheduleLoop(ctx context.Context) {
 		Interval:  s.substreamScheduleInterval,
 		StopCh:    s.stopCh,
 		RunAtBoot: true,
-	}, func(_ context.Context) {
-		s.runSubstreamScheduleCycle()
+	}, func(cycleCtx context.Context) {
+		s.reportCycle(cycleCtx, "radio substream schedule", s.runSubstreamScheduleCycle())
 	})
 }
 
@@ -783,19 +850,25 @@ func (s *RadioFetchService) runSubstreamScheduleLoop(ctx context.Context) {
 // continues — one broken page never blocks the siblings; an unseeded station
 // (dev environments) logs quietly, not as an error. Iteration order is fixed
 // for deterministic logs.
-func (s *RadioFetchService) runSubstreamScheduleCycle() {
+//
+// The cycle fails when the WFMU provider cannot be built, or when at least one
+// sub-stream was attempted and every attempted one failed. A page whose scrape
+// succeeded for a station not seeded here is not attempted; a page whose scrape
+// failed is attempted, seeded or not. Rows: show schedules written across
+// sub-streams.
+func (s *RadioFetchService) runSubstreamScheduleCycle() cycleOutcome {
 	provider, err := s.radioService.getProvider(catalogm.PlaylistSourceWFMU)
 	if err != nil {
-		s.logger.Error("radio substream schedule: get WFMU provider failed", "error", err)
-		return
+		return cycleOutcome{err: fmt.Errorf("get WFMU provider: %w", err)}
 	}
 	defer closeProvider(provider)
 
 	sd, ok := provider.(substreamScheduleDiscoverer)
 	if !ok {
-		s.logger.Error("radio substream schedule: WFMU provider does not support sub-stream schedule discovery")
-		return
+		return cycleOutcome{err: errors.New("WFMU provider does not support sub-stream schedule discovery")}
 	}
+	var written, attempted, failed int
+	var lastErr error
 	for _, stationSlug := range slices.Sorted(maps.Keys(wfmuSubstreamSchedulePages)) {
 		pagePath := wfmuSubstreamSchedulePages[stationSlug]
 		start := time.Now()
@@ -804,12 +877,16 @@ func (s *RadioFetchService) runSubstreamScheduleCycle() {
 			s.logger.Info("radio substream schedule: station not seeded, skipped", "station", stationSlug)
 			continue
 		}
+		attempted++
 		if err != nil {
-			// This cycle runs without a context, so shutdown cannot cancel it
+			// The scrape runs without a context, so shutdown cannot cancel it
 			// and an error here is never a shutdown cancellation.
-			s.logger.Error("radio substream schedule: cycle failed", "station", stationSlug, "error", err)
+			failed++
+			lastErr = fmt.Errorf("%s: %w", stationSlug, err)
+			s.logger.Error("radio substream schedule: station failed", "station", stationSlug, "error", err)
 			continue
 		}
+		written += matched
 		s.logger.Info("radio substream schedule cycle complete",
 			"station", stationSlug,
 			"rows_skipped", skipped,
@@ -819,6 +896,7 @@ func (s *RadioFetchService) runSubstreamScheduleCycle() {
 			"duration", time.Since(start),
 		)
 	}
+	return cycleOutcome{rows: written, err: sweepFailure("sub-stream schedule scrape", attempted, failed, lastErr)}
 }
 
 // runAffinityLoop runs the periodic affinity computation.
@@ -831,7 +909,7 @@ func (s *RadioFetchService) runAffinityLoop(ctx context.Context) {
 		Interval: s.affinityInterval,
 		StopCh:   s.stopCh,
 	}, func(cycleCtx context.Context) {
-		s.runAffinityCycle(cycleCtx)
+		s.reportCycle(cycleCtx, "radio affinity", s.runAffinityCycle(cycleCtx))
 	})
 }
 
@@ -846,7 +924,7 @@ func (s *RadioFetchService) runReMatchLoop(ctx context.Context) {
 		Interval: s.rematchInterval,
 		StopCh:   s.stopCh,
 	}, func(cycleCtx context.Context) {
-		s.runReMatchCycle(cycleCtx)
+		s.reportCycle(cycleCtx, "radio re-match", s.runReMatchCycle(cycleCtx))
 	})
 }
 
@@ -859,8 +937,8 @@ func (s *RadioFetchService) runDiscoverLoop(ctx context.Context) {
 		Interval:  s.discoverInterval,
 		StopCh:    s.stopCh,
 		RunAtBoot: true,
-	}, func(_ context.Context) {
-		s.runDiscoverCycle()
+	}, func(cycleCtx context.Context) {
+		s.reportCycle(cycleCtx, "radio discover", s.runDiscoverCycle())
 	})
 }
 
@@ -1036,19 +1114,25 @@ func (b *retryBudget) prune() {
 }
 
 // runFetchCycle fetches new episodes from all active stations sequentially.
-func (s *RadioFetchService) runFetchCycle() {
+//
+// The cycle fails when the station list cannot be read, or when at least one
+// station was attempted and every attempted station failed. Breaker-open and
+// lock-held stations are not attempted; a cancelled station run is attempted
+// and not failed, so a sweep with one reports no error, and a sweep that stops
+// on shutdown reports none either (reportCycle). Rows: episodes imported by
+// stations that completed.
+func (s *RadioFetchService) runFetchCycle() cycleOutcome {
 	cycleStart := time.Now()
 	s.logger.Info("starting radio fetch cycle")
 
 	stations, err := s.radioService.GetActiveStationsWithPlaylistSource()
 	if err != nil {
-		s.logger.Error("failed to list active stations", "error", err)
-		return
+		return cycleOutcome{err: fmt.Errorf("list active stations: %w", err)}
 	}
 
 	if len(stations) == 0 {
 		s.logger.Info("no active stations with playlist source found")
-		return
+		return cycleOutcome{}
 	}
 
 	var (
@@ -1061,6 +1145,7 @@ func (s *RadioFetchService) runFetchCycle() {
 		totalSkipped   int // breaker-open or lock-contended no-ops (no fetch happened)
 		totalCancelled int // runs cancelled part way (shutdown or an operator's cancel)
 		abandoned      bool
+		lastErr        error
 	)
 
 	// Process stations sequentially to respect per-provider rate limits. The
@@ -1111,6 +1196,7 @@ fetchLoop:
 		)
 		if err != nil {
 			totalFailed++
+			lastErr = err
 			// The persistent breaker counter is owned by RunStationSync's
 			// updateStationHealth; here we classify only to label the log + tally
 			// post-retry transients (the count drives no breaker decision now).
@@ -1195,6 +1281,11 @@ fetchLoop:
 		"abandoned_on_shutdown", abandoned,
 		"duration", cycleDuration,
 	)
+
+	return cycleOutcome{
+		rows: totalEpisodes,
+		err:  sweepFailure("station fetch", totalProcessed-totalSkipped, totalFailed, lastErr),
+	}
 }
 
 // errorKindName returns a stable log key for an errorKind classification.
@@ -1210,22 +1301,29 @@ func errorKindName(k errorKind) string {
 // ctx bounds the steps that can run long enough to outlive a deploy — today
 // that is the overview snapshot's layout subprocess, which must be killed on
 // shutdown rather than left holding the container open.
-func (s *RadioFetchService) runAffinityCycle(ctx context.Context) {
+//
+// Any step's error fails the cycle, and the error names each failed step. The
+// affinity computation and the relationship sync end the cycle on failure; the
+// backbone, community and overview steps leave the previous data live and the
+// cycle goes on past them. Rows: artist relationship rows the sync created,
+// updated or deleted.
+func (s *RadioFetchService) runAffinityCycle(ctx context.Context) cycleOutcome {
 	start := time.Now()
 	s.logger.Info("starting affinity computation")
 
 	if err := s.radioService.ComputeAffinity(); err != nil {
-		s.logger.Error("affinity computation failed", "error", err)
-		return
+		return cycleOutcome{err: fmt.Errorf("affinity computation: %w", err)}
 	}
 
 	s.logger.Info("affinity computation complete", "duration", time.Since(start))
+
+	var stepErrs []error
 
 	// PSY-1261: compute the disparity-filter backbone significance over the freshly-recomputed
 	// graph and store it on radio_artist_affinity. Non-fatal — the backbone is additive metadata
 	// (no endpoint reads it yet), so a failure here must not block the relationship sync below.
 	if err := s.radioService.ComputeBackboneSignificance(); err != nil {
-		s.logger.Error("backbone significance computation failed", "error", err)
+		stepErrs = append(stepErrs, fmt.Errorf("backbone significance: %w", err))
 	}
 
 	// Sync affinity data to artist_relationships as radio_cooccurrence type
@@ -1234,8 +1332,8 @@ func (s *RadioFetchService) runAffinityCycle(ctx context.Context) {
 
 	syncResult, err := s.radioService.SyncAffinityToRelationships()
 	if err != nil {
-		s.logger.Error("affinity-to-relationship sync failed", "error", err)
-		return
+		stepErrs = append(stepErrs, fmt.Errorf("affinity-to-relationship sync: %w", err))
+		return cycleOutcome{err: errors.Join(stepErrs...)}
 	}
 
 	s.logger.Info("affinity-to-relationship sync complete",
@@ -1250,10 +1348,17 @@ func (s *RadioFetchService) runAffinityCycle(ctx context.Context) {
 	// relationship graph. Non-fatal like the backbone step — on failure the
 	// previous partition stays live (the swap is transactional).
 	if _, err := s.radioService.ComputeArtistCommunities(); err != nil {
-		s.logger.Error("artist community computation failed", "error", err)
+		stepErrs = append(stepErrs, fmt.Errorf("artist communities: %w", err))
 	}
 
-	s.runGraphOverviewSnapshot(ctx)
+	if err := s.runGraphOverviewSnapshot(ctx); err != nil {
+		stepErrs = append(stepErrs, fmt.Errorf("graph overview snapshot: %w", err))
+	}
+
+	return cycleOutcome{
+		rows: syncResult.Created + syncResult.Updated + syncResult.Deleted,
+		err:  errors.Join(stepErrs...),
+	}
 }
 
 // runGraphOverviewSnapshot rebuilds the precomputed overview map.
@@ -1262,10 +1367,11 @@ func (s *RadioFetchService) runAffinityCycle(ctx context.Context) {
 // the map's regions are that partition's communities — building the map first
 // would colour tonight's geometry with last night's colouring.
 //
-// NON-FATAL, like every other derived step in this cycle. The snapshot table is
-// append-only, so a failure anywhere leaves the previous map live and served;
-// there is no partial state to clean up and nothing downstream to abort for.
-func (s *RadioFetchService) runGraphOverviewSnapshot(ctx context.Context) {
+// NON-FATAL to the cycle's control flow, like every other derived step in this
+// cycle. The snapshot table is append-only, so a failure anywhere leaves the
+// previous map live and served; there is no partial state to clean up and
+// nothing downstream to abort for. The error is returned for the cycle's outcome.
+func (s *RadioFetchService) runGraphOverviewSnapshot(ctx context.Context) error {
 	// The layout runs in a child process, and a shutdown must take it down with
 	// us rather than orphan it. RunScheduledLoop's context already carries the
 	// service context, but the immediate-trigger entrypoint passes a background
@@ -1283,16 +1389,18 @@ func (s *RadioFetchService) runGraphOverviewSnapshot(ctx context.Context) {
 		}()
 	}
 
-	// Only the failure is logged here. ComputeGraphOverviewSnapshot already
-	// logs the full result on success, and repeating its six fields would
-	// double the nightly log volume and give the pair two places to drift.
-	if _, err := s.radioService.ComputeGraphOverviewSnapshot(cycleCtx); err != nil {
-		s.logger.Error("graph overview snapshot failed", "error", err)
-	}
+	// ComputeGraphOverviewSnapshot logs the full result on success, so only the
+	// error is passed on.
+	_, err := s.radioService.ComputeGraphOverviewSnapshot(cycleCtx)
+	return err
 }
 
 // runReMatchCycle re-matches unmatched plays against current artists.
-func (s *RadioFetchService) runReMatchCycle(ctx context.Context) {
+//
+// The cycle fails when the re-match returns an error other than its context
+// ending; a sweep abandoned on cancellation reports no error. Rows: plays
+// matched.
+func (s *RadioFetchService) runReMatchCycle(ctx context.Context) cycleOutcome {
 	start := time.Now()
 	s.logger.Info("starting re-match of unmatched plays")
 
@@ -1310,16 +1418,19 @@ func (s *RadioFetchService) runReMatchCycle(ctx context.Context) {
 
 	result, err := s.radioService.ReMatchUnmatchedChunked(cycleCtx, defaultReMatchNamePageSize, UnmatchedArtistNameFilter{}, 0)
 	if err != nil {
+		var matched int
+		if result != nil {
+			matched = result.Matched
+		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			s.logger.Info("re-match abandoned on shutdown",
 				"names_processed", result.NamesProcessed,
 				"matched", result.Matched,
 				"duration", time.Since(start),
 			)
-			return
+			return cycleOutcome{rows: matched}
 		}
-		s.logger.Error("re-match failed", "error", err)
-		return
+		return cycleOutcome{rows: matched, err: err}
 	}
 
 	s.logger.Info("re-match complete",
@@ -1329,24 +1440,29 @@ func (s *RadioFetchService) runReMatchCycle(ctx context.Context) {
 		"unmatched", result.Unmatched,
 		"duration", time.Since(start),
 	)
+	return cycleOutcome{rows: result.Matched}
 }
 
 // runDiscoverCycle calls DiscoverStationShows for every active station with a
 // playlist source. The cycle is idempotent — existing shows are no-ops; only
 // brand-new rows fire the per-station Discord notification.
-func (s *RadioFetchService) runDiscoverCycle() {
+//
+// The cycle fails by the fetch sweep's rule (runFetchCycle): the station list
+// cannot be read, or at least one station was attempted and every attempted
+// station failed, with breaker-open and lock-held stations not attempted. Rows:
+// roster shows discovered.
+func (s *RadioFetchService) runDiscoverCycle() cycleOutcome {
 	cycleStart := time.Now()
 	s.logger.Info("starting radio discover cycle")
 
 	stations, err := s.radioService.GetActiveStationsWithPlaylistSource()
 	if err != nil {
-		s.logger.Error("failed to list active stations for discover", "error", err)
-		return
+		return cycleOutcome{err: fmt.Errorf("list active stations: %w", err)}
 	}
 
 	if len(stations) == 0 {
 		s.logger.Info("no active stations with playlist source found for discover")
-		return
+		return cycleOutcome{}
 	}
 
 	var (
@@ -1357,6 +1473,7 @@ func (s *RadioFetchService) runDiscoverCycle() {
 		totalFailed     int
 		totalTransient  int
 		totalSkipped    int // breaker-open or lock-contended no-ops (no discover happened)
+		lastErr         error
 	)
 
 discoverLoop:
@@ -1402,6 +1519,7 @@ discoverLoop:
 		)
 		if err != nil {
 			totalFailed++
+			lastErr = err
 			kind := classifyError(err) // log label + transient tally only (see runFetchCycle)
 			if kind == kindTransient {
 				totalTransient++
@@ -1428,7 +1546,6 @@ discoverLoop:
 				"station_id", station.ID, "station_name", station.Name, "reason", reason)
 			continue
 		}
-
 		disc := result.Discover
 		if disc == nil {
 			continue
@@ -1467,6 +1584,11 @@ discoverLoop:
 		"transient_failures_after_retry", totalTransient,
 		"duration", time.Since(cycleStart),
 	)
+
+	return cycleOutcome{
+		rows: totalDiscovered,
+		err:  sweepFailure("station discover", totalProcessed-totalSkipped, totalFailed, lastErr),
+	}
 }
 
 // runStationSyncWithShutdownCancel runs RunStationSync with a watcher that cancels the
@@ -1509,8 +1631,9 @@ func (s *RadioFetchService) runStationSyncWithShutdownCancel(stationID uint, opt
 }
 
 // runAutoBackfillShow runs one show's auto-backfill (RunStationSync backfill) with
-// shutdown cancellation. Returns the run result, or nil on a pre-open failure (logged).
-func (s *RadioFetchService) runAutoBackfillShow(stationID, showID uint, since, until time.Time) *RunStationSyncResult {
+// shutdown cancellation. Returns the run result, or nil on a pre-open failure (logged),
+// with RunStationSync's error.
+func (s *RadioFetchService) runAutoBackfillShow(stationID, showID uint, since, until time.Time) (*RunStationSyncResult, error) {
 	res, err := s.runStationSyncWithShutdownCancel(stationID, RunStationSyncOpts{
 		Mode:        catalogm.RadioSyncRunTypeBackfill,
 		Trigger:     catalogm.RadioSyncRunTriggerAutoBackfill,
@@ -1520,12 +1643,12 @@ func (s *RadioFetchService) runAutoBackfillShow(stationID, showID uint, since, u
 	})
 	if res == nil {
 		s.logger.Warn("auto_backfill_open_failed", "show_id", showID, "error", err)
-		return nil
+		return nil, err
 	}
 	if err != nil && res.Status == catalogm.RadioSyncRunStatusFailed {
 		s.logger.Warn("auto_backfill_show_failed", "show_id", showID, "error", err)
 	}
-	return res
+	return res, err
 }
 
 // runBackfillCycle is the post-air playlist backfill sweep (PSY-1154). It finds shows
@@ -1535,7 +1658,10 @@ func (s *RadioFetchService) runAutoBackfillShow(stationID, showID uint, since, u
 // per-station lock, persistent breaker, and shutdown cancellation. Shows are processed
 // SEQUENTIALLY so a roster burst stays within the per-provider 1-req/sec rate limit, and
 // the loop bails between shows on shutdown.
-func (s *RadioFetchService) runBackfillCycle() {
+//
+// The cycle fails by the sweep's rule (backfillSweepResult.failure). Rows: episodes
+// imported.
+func (s *RadioFetchService) runBackfillCycle() cycleOutcome {
 	cycleStart := time.Now()
 	lookback := time.Duration(s.backfillLookbackDays) * 24 * time.Hour
 	r := s.runBackfillSweep(lookback)
@@ -1545,16 +1671,33 @@ func (s *RadioFetchService) runBackfillCycle() {
 		"shows_completed", r.completed,
 		"shows_skipped", r.skipped,
 		"shows_skipped_retired", r.retired,
+		"shows_failed", r.failed,
 		"episodes_imported", r.episodes,
 		"plays_matched", r.plays,
 		"duration", time.Since(cycleStart),
 	)
+	return cycleOutcome{rows: r.episodes, err: r.failure()}
 }
 
 // backfillSweepResult tallies one backfill sweep. skipped counts runs to retry next
-// cycle (lock held or breaker open); retired counts shows retired after listing.
+// cycle (lock held or breaker open); retired counts shows retired after listing;
+// failed counts shows whose run failed or could not be opened. listErr is the
+// candidate listing's error and lastErr the last failed show's error.
 type backfillSweepResult struct {
-	processed, completed, skipped, retired, episodes, plays int
+	processed, completed, skipped, retired, failed, episodes, plays int
+
+	listErr error
+	lastErr error
+}
+
+// failure is the backfill sweep's failure rule: the candidate list cannot be read,
+// or at least one show was attempted and every attempted show failed. Retired and
+// skipped shows are not attempted; a cancelled show run is attempted and not failed.
+func (r backfillSweepResult) failure() error {
+	if r.listErr != nil {
+		return fmt.Errorf("list backfill candidates: %w", r.listErr)
+	}
+	return sweepFailure("show backfill", r.processed-r.retired-r.skipped, r.failed, r.lastErr)
 }
 
 // runBackfillSweep re-fetches playlists for aired incomplete episodes within lookback,
@@ -1568,7 +1711,7 @@ func (s *RadioFetchService) runBackfillSweep(lookback time.Duration) backfillSwe
 
 	candidates, err := s.radioService.ListBackfillCandidates(lookback, time.Now())
 	if err != nil {
-		s.logger.Error("radio backfill: listing candidates failed", "error", err)
+		r.listErr = err
 		return r
 	}
 	if len(candidates) == 0 {
@@ -1592,8 +1735,10 @@ func (s *RadioFetchService) runBackfillSweep(lookback time.Duration) backfillSwe
 			r.retired++
 			continue
 		}
-		res := s.runAutoBackfillShow(c.StationID, c.ShowID, c.Since, c.Until)
+		res, err := s.runAutoBackfillShow(c.StationID, c.ShowID, c.Since, c.Until)
 		if res == nil {
+			r.failed++
+			r.lastErr = err
 			continue // pre-open failure, already logged
 		}
 		if res.LockContended || res.Skipped {
@@ -1603,6 +1748,10 @@ func (s *RadioFetchService) runBackfillSweep(lookback time.Duration) backfillSwe
 		if res.Status == catalogm.RadioSyncRunStatusCancelled {
 			s.logger.Info("radio backfill sweep abandoned on shutdown", "processed", r.processed)
 			return r
+		}
+		if res.Status == catalogm.RadioSyncRunStatusFailed {
+			r.failed++
+			r.lastErr = err
 		}
 		if imp := res.Import; imp != nil {
 			r.completed++
@@ -1624,21 +1773,30 @@ func (s *RadioFetchService) runBackfillSweep(lookback time.Duration) backfillSwe
 //
 // The fast DB reconciles (1, 2) run before the slow provider-HTTP sweep (3), so a
 // shutdown mid-sweep still leaves the reconciles done.
-func (s *RadioFetchService) runJanitorCycle() {
+//
+// Any step's error fails the cycle, and the error names each failed step; every step
+// still runs. The straggler sweep counts as failed by the backfill sweep's rule
+// (backfillSweepResult.failure). Rows: shows moved between active and dormant, plus
+// play counts corrected, plus episodes the straggler sweep imported.
+func (s *RadioFetchService) runJanitorCycle() cycleOutcome {
 	now := time.Now()
+	var stepErrs []error
 
 	promoted, demoted, err := s.radioService.ReconcileShowLifecycle(
 		time.Duration(s.janitorDormantDays)*24*time.Hour, now)
 	if err != nil {
-		s.logger.Error("radio janitor: lifecycle reconcile failed", "error", err)
+		stepErrs = append(stepErrs, fmt.Errorf("lifecycle reconcile: %w", err))
 	}
 
 	pcCorrected, err := s.radioService.ReconcilePlayCounts()
 	if err != nil {
-		s.logger.Error("radio janitor: play_count reconcile failed", "error", err)
+		stepErrs = append(stepErrs, fmt.Errorf("play_count reconcile: %w", err))
 	}
 
 	sweep := s.runBackfillSweep(time.Duration(s.janitorBackfillLookbackDays) * 24 * time.Hour)
+	if err := sweep.failure(); err != nil {
+		stepErrs = append(stepErrs, fmt.Errorf("backfill straggler sweep: %w", err))
+	}
 
 	// Escalate stations stuck in a sustained total-fetch outage (PSY-1269). A healthy
 	// run advances last_playlist_fetch_at, so a watermark stale beyond the threshold
@@ -1651,7 +1809,7 @@ func (s *RadioFetchService) runJanitorCycle() {
 	}
 	outagesEscalated, err := s.radioService.EscalateStaleFetchOutages(outageThreshold, now)
 	if err != nil {
-		s.logger.Error("radio janitor: fetch-outage escalation failed", "error", err)
+		stepErrs = append(stepErrs, fmt.Errorf("fetch-outage escalation: %w", err))
 	}
 
 	// Escalate single shows stuck in a consecutive-fetch-failure streak on an
@@ -1667,7 +1825,7 @@ func (s *RadioFetchService) runJanitorCycle() {
 	showOutagesEscalated, err := s.radioService.EscalateShowFetchFailureStreaks(
 		radioShowFetchFailureEscalationThreshold, streakWindow, now)
 	if err != nil {
-		s.logger.Error("radio janitor: show fetch-streak escalation failed", "error", err)
+		stepErrs = append(stepErrs, fmt.Errorf("show fetch-streak escalation: %w", err))
 	}
 
 	s.logger.Info("radio janitor cycle complete",
@@ -1681,36 +1839,43 @@ func (s *RadioFetchService) runJanitorCycle() {
 		"show_fetch_outages_escalated", showOutagesEscalated,
 		"duration", time.Since(now),
 	)
+	return cycleOutcome{
+		rows: promoted + demoted + pcCorrected + sweep.episodes,
+		err:  errors.Join(stepErrs...),
+	}
 }
+
+// The Run*CycleNow entrypoints run one cycle outside the scheduler, so the
+// outcome is logged and its report is a no-op.
 
 // RunFetchCycleNow triggers an immediate fetch cycle (useful for testing/admin).
 func (s *RadioFetchService) RunFetchCycleNow() {
-	s.runFetchCycle()
+	s.reportCycle(context.Background(), "radio fetch", s.runFetchCycle())
 }
 
 // RunBackfillCycleNow triggers an immediate post-air backfill sweep (useful for
 // testing/admin).
 func (s *RadioFetchService) RunBackfillCycleNow() {
-	s.runBackfillCycle()
+	s.reportCycle(context.Background(), "radio backfill", s.runBackfillCycle())
 }
 
 // RunJanitorCycleNow triggers an immediate janitor/reconcile cycle (useful for
 // testing/admin).
 func (s *RadioFetchService) RunJanitorCycleNow() {
-	s.runJanitorCycle()
+	s.reportCycle(context.Background(), "radio janitor", s.runJanitorCycle())
 }
 
 // RunAffinityCycleNow triggers an immediate affinity computation (useful for testing/admin).
 func (s *RadioFetchService) RunAffinityCycleNow() {
-	s.runAffinityCycle(context.Background())
+	s.reportCycle(context.Background(), "radio affinity", s.runAffinityCycle(context.Background()))
 }
 
 // RunReMatchCycleNow triggers an immediate re-match cycle (useful for testing/admin).
 func (s *RadioFetchService) RunReMatchCycleNow() {
-	s.runReMatchCycle(context.Background())
+	s.reportCycle(context.Background(), "radio re-match", s.runReMatchCycle(context.Background()))
 }
 
 // RunDiscoverCycleNow triggers an immediate discover cycle (useful for testing/admin).
 func (s *RadioFetchService) RunDiscoverCycleNow() {
-	s.runDiscoverCycle()
+	s.reportCycle(context.Background(), "radio discover", s.runDiscoverCycle())
 }

@@ -563,7 +563,7 @@ func (s *RadioSyncSuite) TestAutoBackfillShow_CancelsOnShutdown() {
 	var res *RunStationSyncResult
 	done := make(chan struct{})
 	go func() {
-		res = fs.runAutoBackfillShow(st.ID, show.ID, since, until)
+		res, _ = fs.runAutoBackfillShow(st.ID, show.ID, since, until)
 		close(done)
 	}()
 
