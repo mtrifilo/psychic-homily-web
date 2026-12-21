@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"psychic-homily-backend/internal/services/catalog"
+	"psychic-homily-backend/internal/services/mbadapter"
 	"psychic-homily-backend/internal/services/pipeline"
 	"psychic-homily-backend/internal/testutil"
 )
@@ -114,7 +115,7 @@ func TestBackoffWaitLimit_NightlyPass(t *testing.T) {
 		// one-second pause, and artists 3 to 6 are refused unsent during it.
 		require.Len(t, arrivals, 3, "no request during the pause")
 		afterLast := passEnd.Sub(arrivals[2])
-		t.Logf("the pass ended %v after request 3, inside its one-second pause", afterLast.Round(time.Millisecond))
+		t.Logf("the pass ended %v after request 3, inside its one-second pause", afterLast.Round(time.Microsecond))
 		assert.Less(t, afterLast, 500*time.Millisecond, "no lookup waited for the pause")
 		assert.True(t, r.BackoffWaitLimitReached)
 		assert.Equal(t, 5, r.LookupsAfterWaitLimit)
@@ -130,5 +131,27 @@ func TestBackoffWaitLimit_NightlyPass(t *testing.T) {
 		t.Logf("log: %s", warns[0])
 		assert.Contains(t, warns[0], "lookups_failed=5")
 		assert.Contains(t, warns[0], "last_retry_after=1")
+	})
+
+	t.Run("an adapter given a retrying view still never stops the pass after the limit", func(t *testing.T) {
+		mbids := []string{"mbid-rv1", "mbid-rv2", "mbid-rv3", "mbid-rv4", "mbid-rv5"}
+		p.seed(t, mbids)
+		fake := newFakeMBRelsServer(t, nil, func(int) bool { return true })
+		// One retry and a give-up limit of one: the lookups after the limit
+		// suspend that view after their first give-up.
+		mb := pipeline.NewMusicBrainzClientForTest(fake.server.URL, time.Millisecond, 10*time.Millisecond, 20*time.Millisecond, 1, 1)
+		svc := catalog.NewArtistRelationshipService(p.db)
+		svc.SetArtistRelsClient(mbadapter.NewArtistRelsAdapter(mb.WithDeclineRetry()))
+
+		r, err := svc.DeriveMusicBrainzArtistRelsWithOptions(context.Background(),
+			catalog.MusicBrainzArtistRelsOptions{BackoffWaitLimit: 5 * time.Millisecond})
+		require.NoError(t, err)
+		t.Logf("result: requests=%d lookups_failed=%d lookups_after_wait_limit=%d lookups_not_attempted=%d",
+			len(fake.requests()), r.LookupsFailed, r.LookupsAfterWaitLimit, r.LookupsNotAttempted)
+
+		assert.True(t, r.BackoffWaitLimitReached)
+		assert.Equal(t, 4, r.LookupsAfterWaitLimit)
+		assert.Equal(t, 5, r.LookupsFailed)
+		assert.Equal(t, 0, r.LookupsNotAttempted, "a suspended view's decline after the limit does not end the pass")
 	})
 }

@@ -78,11 +78,12 @@ type MBArtistRelsLookups interface {
 
 // mbArtistRelsPassBackoffWaitLimit bounds a pass's total back-off wait. Once
 // the pass has waited this long, its remaining lookups never wait: each takes
-// at most one pacing slot, so a pass waits at most about this limit on top of
-// its unretried duration. Two hours is sized from an estimate of about 1.2
-// hours of waiting for a full pass whose declines clear on the first retry,
-// which fits under it; a pass whose declines come four or five in a row would
-// otherwise wait for more than a day.
+// at most one pacing slot. So on top of its unretried duration a pass waits at
+// most this limit plus the waits of the one lookup during which the total
+// crosses it, which keeps its retries. Two hours is sized from an estimate of
+// about 1.2 hours of waiting for a full pass whose declines clear on the first
+// retry, which fits under it; a pass whose declines come four or five in a row
+// would otherwise wait for more than a day.
 const mbArtistRelsPassBackoffWaitLimit = 2 * time.Hour
 
 var (

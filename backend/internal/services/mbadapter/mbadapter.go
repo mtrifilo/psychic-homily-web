@@ -112,23 +112,25 @@ type artistRelsPass struct {
 func (a artistRelsPass) LookupArtistArtistRelations(ctx context.Context, mbid string) ([]catalog.MBArtistRel, catalog.MBLookupReport, error) {
 	var stats pipeline.DeclineStats
 	raw, err := a.retrying.WithDeclineStats(&stats).LookupArtistArtistRelations(ctx, mbid)
-	return toArtistRelsResult(raw, stats, err)
+	return toArtistRelsResult(raw, stats, err, true)
 }
 
 // LookupArtistArtistRelationsOnce makes the lookup on the plain client, which
 // never waits on a decline: it sends once at the shared pace, or, while a
-// Retry-After pause is running, refuses the lookup unsent. Either decline is
-// wrapped in catalog.ErrMBLookupDeclined.
+// Retry-After pause is running, refuses the lookup unsent. Every decline is
+// wrapped in catalog.ErrMBLookupDeclined and never in
+// catalog.ErrMBRetriesSuspended.
 func (a artistRelsPass) LookupArtistArtistRelationsOnce(ctx context.Context, mbid string) ([]catalog.MBArtistRel, catalog.MBLookupReport, error) {
 	var stats pipeline.DeclineStats
 	raw, err := a.once.WithDeclineStats(&stats).LookupArtistArtistRelations(ctx, mbid)
-	return toArtistRelsResult(raw, stats, err)
+	return toArtistRelsResult(raw, stats, err, false)
 }
 
 // toArtistRelsResult maps one lookup's outcome and decline stats to the
-// catalog types, wrapping a final decline as LookupArtistArtistRelations
-// documents.
-func toArtistRelsResult(raw []pipeline.MBArtistRelation, stats pipeline.DeclineStats, err error) ([]catalog.MBArtistRel, catalog.MBLookupReport, error) {
+// catalog types. A final decline wraps catalog.ErrMBLookupDeclined, or
+// catalog.ErrMBRetriesSuspended when canSuspend is set and the client had
+// stopped retrying.
+func toArtistRelsResult(raw []pipeline.MBArtistRelation, stats pipeline.DeclineStats, err error, canSuspend bool) ([]catalog.MBArtistRel, catalog.MBLookupReport, error) {
 	report := catalog.MBLookupReport{
 		Declines:    stats.Declines,
 		Retries:     stats.Retries,
@@ -146,7 +148,7 @@ func toArtistRelsResult(raw []pipeline.MBArtistRelation, stats pipeline.DeclineS
 	if err != nil {
 		var declined *pipeline.DeclinedError
 		switch {
-		case errors.As(err, &declined) && declined.RetriesSuspended:
+		case errors.As(err, &declined) && declined.RetriesSuspended && canSuspend:
 			err = fmt.Errorf("%w: %w", catalog.ErrMBRetriesSuspended, err)
 		case errors.As(err, &declined):
 			err = fmt.Errorf("%w: %w", catalog.ErrMBLookupDeclined, err)
