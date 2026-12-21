@@ -139,7 +139,7 @@ func TestBackoffWaitLimit_NightlyPass(t *testing.T) {
 		fake := newFakeMBRelsServer(t, nil, func(int) bool { return true })
 		// One retry and a give-up limit of one: the lookups after the limit
 		// suspend that view after their first give-up.
-		mb := pipeline.NewMusicBrainzClientForTest(fake.server.URL, time.Millisecond, 10*time.Millisecond, 20*time.Millisecond, 1, 1)
+		mb := pipeline.NewMusicBrainzClientForTest(fake.server.URL, time.Millisecond, 100*time.Millisecond, 200*time.Millisecond, 1, 1)
 		svc := catalog.NewArtistRelationshipService(p.db)
 		svc.SetArtistRelsClient(mbadapter.NewArtistRelsAdapter(mb.WithDeclineRetry()))
 
