@@ -6,6 +6,7 @@ import { Loader2, CheckCircle2, AlertCircle, Mail, RotateCcw, ServerCrash } from
 import { useVerifyMagicLink } from '@/features/auth'
 import { AccountRecoverableMessage } from '@/app/auth/_components/account-recoverable-message'
 import { useAuthContext } from '@/lib/context/AuthContext'
+import { useLinkLandingRequest } from '@/lib/hooks/common'
 import { isAccountInactive, isAccountRecoverable, isServerSideFailure } from '@/lib/errors'
 import { ACCOUNT_UNAVAILABLE_MESSAGE } from '@/lib/errors/authRefusalCopy'
 import { sanitizeReturnTo } from '@/app/auth/auth-redirect-utils'
@@ -17,41 +18,39 @@ function MagicLinkContent() {
   const searchParams = useSearchParams()
   const token = searchParams.get('token')
   const { setUser } = useAuthContext()
-  const verifyMagicLink = useVerifyMagicLink()
-  const attemptedTokenRef = useRef<string | null>(null)
-  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const { mutateAsync: verifyMagicLink } = useVerifyMagicLink()
+  const signIn = useLinkLandingRequest(token, linkToken =>
+    verifyMagicLink(linkToken).then(data => {
+      if (data.user) {
+        setUser(data.user)
+      }
+      return data
+    })
+  )
 
+  // The destination comes from the verify response alone, which reads it from
+  // the signed link, never from this page's URL: a plain sign-in link lands
+  // where the page that asked for it was headed, and a link that connected
+  // Google where the sign-in that started it was. The short delay shows the
+  // success card. Once the redirect fires it replaces this page in history,
+  // so Back skips the spent link and cannot land here to send it again. (A
+  // reload within the delay can still resend it: the token is spent when the
+  // verify succeeds, before the replace.) A timer cleared before it fired (the
+  // page was hidden) is re-armed when the page is shown again; once it has
+  // fired it never is.
+  const destination =
+    signIn.status === 'success' ? sanitizeReturnTo(signIn.data.return_to) : null
+  const redirectedRef = useRef(false)
   useEffect(() => {
-    // Attempt verification once per token value.
-    if (!token || attemptedTokenRef.current === token) {
+    if (destination === null || redirectedRef.current) {
       return
     }
-    attemptedTokenRef.current = token
-    verifyMagicLink.mutate(token, {
-      onSuccess: data => {
-        if (data.user) {
-          setUser(data.user)
-        }
-        // Redirect after short delay to show success message. The
-        // destination comes from the verify response alone, which reads it
-        // from the signed link, never from this page's URL: a plain sign-in
-        // link lands where the page that asked for it was headed, and a link
-        // that connected Google where the sign-in that started it was.
-        const destination = sanitizeReturnTo(data.return_to)
-        redirectTimerRef.current = setTimeout(() => {
-          router.push(destination)
-        }, 1500)
-      },
-    })
-  }, [token, verifyMagicLink, setUser, router])
-
-  useEffect(() => {
-    return () => {
-      if (redirectTimerRef.current) {
-        clearTimeout(redirectTimerRef.current)
-      }
-    }
-  }, [])
+    const redirectTimer = setTimeout(() => {
+      redirectedRef.current = true
+      router.replace(destination)
+    }, 1500)
+    return () => clearTimeout(redirectTimer)
+  }, [destination, router])
 
   // No token provided
   if (!token) {
@@ -77,8 +76,7 @@ function MagicLinkContent() {
     )
   }
 
-  // Loading state
-  if (verifyMagicLink.isPending || (!verifyMagicLink.isError && !verifyMagicLink.isSuccess)) {
+  if (signIn.status === 'pending') {
     return (
       <div className="flex min-h-[calc(100vh-64px)] items-center justify-center px-4 py-12">
         <Card className="w-full max-w-md border-border/50 bg-card/50 backdrop-blur-sm">
@@ -96,8 +94,7 @@ function MagicLinkContent() {
     )
   }
 
-  // Success state
-  if (verifyMagicLink.isSuccess) {
+  if (signIn.status === 'success') {
     return (
       <div className="flex min-h-[calc(100vh-64px)] items-center justify-center px-4 py-12">
         <Card className="w-full max-w-md border-border/50 bg-card/50 backdrop-blur-sm">
@@ -117,7 +114,7 @@ function MagicLinkContent() {
 
   // A deleted account that account recovery can still restore. The page's own
   // copy and link answer the code; the text the refusal carried is not shown.
-  if (isAccountRecoverable(verifyMagicLink.error)) {
+  if (isAccountRecoverable(signIn.error)) {
     return (
       <div className="flex min-h-[calc(100vh-64px)] items-center justify-center px-4 py-12">
         <Card className="w-full max-w-md border-border/50 bg-card/50 backdrop-blur-sm">
@@ -144,7 +141,7 @@ function MagicLinkContent() {
   // Server-side / transport failure (5xx mint failure post-PSY-875, or a
   // network outage). Requesting a new link won't help, so offer a retry of the
   // same token instead of the "Link Expired" request-new-link CTA.
-  if (isServerSideFailure(verifyMagicLink.error)) {
+  if (isServerSideFailure(signIn.error)) {
     return (
       <div className="flex min-h-[calc(100vh-64px)] items-center justify-center px-4 py-12">
         <Card className="w-full max-w-md border-border/50 bg-card/50 backdrop-blur-sm">
@@ -159,15 +156,7 @@ function MagicLinkContent() {
             </CardDescription>
           </CardHeader>
           <CardContent className="flex justify-center">
-            <Button
-              onClick={() => {
-                // Force a fresh verification of the same token.
-                attemptedTokenRef.current = null
-                verifyMagicLink.reset()
-              }}
-            >
-              Try Again
-            </Button>
+            <Button onClick={signIn.retry}>Try Again</Button>
           </CardContent>
         </Card>
       </div>
@@ -176,7 +165,7 @@ function MagicLinkContent() {
 
   // An account that may no longer sign in. A new link would not help, so the
   // card says so in the page's own words and offers no link.
-  if (isAccountInactive(verifyMagicLink.error)) {
+  if (isAccountInactive(signIn.error)) {
     return (
       <div className="flex min-h-[calc(100vh-64px)] items-center justify-center px-4 py-12">
         <Card className="w-full max-w-md border-border/50 bg-card/50 backdrop-blur-sm">
@@ -209,7 +198,7 @@ function MagicLinkContent() {
           </div>
           <CardTitle>Link Expired</CardTitle>
           <CardDescription>
-            {verifyMagicLink.error?.message || 'This magic link has expired or is invalid. Please request a new one.'}
+            {(signIn.error instanceof Error && signIn.error.message) || 'This magic link has expired or is invalid. Please request a new one.'}
           </CardDescription>
         </CardHeader>
         <CardContent className="flex justify-center">

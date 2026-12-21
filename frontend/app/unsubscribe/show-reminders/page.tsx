@@ -1,11 +1,11 @@
 'use client'
 
-import { Suspense, useEffect, useRef } from 'react'
+import { Suspense } from 'react'
 import { useSearchParams } from 'next/navigation'
 import Link from 'next/link'
-import { useMutation } from '@tanstack/react-query'
-import { Loader2, CheckCircle2, AlertCircle, BellOff } from 'lucide-react'
+import { Loader2, CheckCircle2, AlertCircle } from 'lucide-react'
 import { apiRequest, API_ENDPOINTS } from '@/lib/api'
+import { useLinkLandingRequest } from '@/lib/hooks/common'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 
@@ -13,22 +13,18 @@ function UnsubscribeContent() {
   const searchParams = useSearchParams()
   const uid = searchParams.get('uid')
   const sig = searchParams.get('sig')
-  const attemptedRef = useRef(false)
-
-  const unsubscribe = useMutation({
-    mutationFn: async ({ uid, sig }: { uid: string; sig: string }) => {
+  // The hook keys a landing by one string, so the link's two parts travel as
+  // a JSON pair and the request is built from that pair alone.
+  const unsubscribe = useLinkLandingRequest(
+    uid && sig ? JSON.stringify([uid, sig]) : null,
+    linkKey => {
+      const [linkUid, linkSig] = JSON.parse(linkKey) as [string, string]
       return apiRequest(API_ENDPOINTS.AUTH.UNSUBSCRIBE_SHOW_REMINDERS, {
         method: 'POST',
-        body: JSON.stringify({ uid: Number(uid), sig }),
+        body: JSON.stringify({ uid: Number(linkUid), sig: linkSig }),
       })
-    },
-  })
-
-  useEffect(() => {
-    if (!uid || !sig || attemptedRef.current) return
-    attemptedRef.current = true
-    unsubscribe.mutate({ uid, sig })
-  }, [uid, sig, unsubscribe])
+    }
+  )
 
   if (!uid || !sig) {
     return (
@@ -50,7 +46,7 @@ function UnsubscribeContent() {
     )
   }
 
-  if (unsubscribe.isPending) {
+  if (unsubscribe.status === 'pending') {
     return (
       <div className="min-h-[calc(100vh-64px)] px-4 py-8">
         <div className="mx-auto max-w-md">
@@ -70,7 +66,7 @@ function UnsubscribeContent() {
     )
   }
 
-  if (unsubscribe.isError) {
+  if (unsubscribe.status === 'error') {
     return (
       <div className="min-h-[calc(100vh-64px)] px-4 py-8">
         <div className="mx-auto max-w-md">
@@ -98,45 +94,27 @@ function UnsubscribeContent() {
     )
   }
 
-  if (unsubscribe.isSuccess) {
-    return (
-      <div className="min-h-[calc(100vh-64px)] px-4 py-8">
-        <div className="mx-auto max-w-md">
-          <Card className="border-emerald-500/20 bg-emerald-500/5">
-            <CardHeader className="text-center">
-              <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-emerald-500/10">
-                <CheckCircle2 className="h-6 w-6 text-emerald-500" />
-              </div>
-              <CardTitle>Unsubscribed</CardTitle>
-              <CardDescription>
-                You&apos;ve been unsubscribed from show reminders.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="text-center">
-              <p className="text-sm text-muted-foreground mb-4">
-                You can re-enable reminders anytime from your settings.
-              </p>
-              <Button asChild variant="outline">
-                <Link href="/profile?tab=settings">Go to Settings</Link>
-              </Button>
-            </CardContent>
-          </Card>
-        </div>
-      </div>
-    )
-  }
-
   return (
     <div className="min-h-[calc(100vh-64px)] px-4 py-8">
       <div className="mx-auto max-w-md">
-        <Card>
+        <Card className="border-emerald-500/20 bg-emerald-500/5">
           <CardHeader className="text-center">
-            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-muted">
-              <BellOff className="h-6 w-6 text-muted-foreground" />
+            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-emerald-500/10">
+              <CheckCircle2 className="h-6 w-6 text-emerald-500" />
             </div>
-            <CardTitle>Unsubscribe</CardTitle>
-            <CardDescription>Processing your request...</CardDescription>
+            <CardTitle>Unsubscribed</CardTitle>
+            <CardDescription>
+              You&apos;ve been unsubscribed from show reminders.
+            </CardDescription>
           </CardHeader>
+          <CardContent className="text-center">
+            <p className="text-sm text-muted-foreground mb-4">
+              You can re-enable reminders anytime from your settings.
+            </p>
+            <Button asChild variant="outline">
+              <Link href="/profile?tab=settings">Go to Settings</Link>
+            </Button>
+          </CardContent>
         </Card>
       </div>
     </div>

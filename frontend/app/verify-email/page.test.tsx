@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { Activity } from 'react'
+import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithProviders } from '@/test/utils'
 import { apiRequest } from '@/lib/api'
@@ -28,6 +29,12 @@ vi.mock('@/lib/api', async importOriginal => ({
 
 const mockApiRequest = vi.mocked(apiRequest)
 
+function confirmCalls() {
+  return mockApiRequest.mock.calls.filter(([path]) =>
+    String(path).includes('/auth/verify-email/confirm')
+  )
+}
+
 describe('VerifyEmailPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -53,6 +60,61 @@ describe('VerifyEmailPage', () => {
     await waitFor(() => {
       expect(mockApiRequest).toHaveBeenCalledTimes(1)
     })
+  })
+
+  // StrictMode's mount, unmount, mount runs the request effect's cleanup after
+  // the request starts. The token is single-use, so the second mount must not
+  // send it again, and the result must still reach the page. (StrictMode wraps
+  // the root through the render option: an element inside the provider
+  // wrapper does not make React double-invoke effects.)
+  it('confirms once and lands the result under StrictMode', async () => {
+    mockApiRequest.mockResolvedValue({ success: true })
+
+    renderWithProviders(<VerifyEmailPage />, { reactStrictMode: true })
+
+    expect(
+      await screen.findByRole('heading', { name: 'Welcome to the index.' })
+    ).toBeInTheDocument()
+    expect(confirmCalls()).toHaveLength(1)
+  })
+
+  it('lands a rejected token under StrictMode', async () => {
+    mockApiRequest.mockResolvedValue({ success: false, message: 'token expired' })
+
+    renderWithProviders(<VerifyEmailPage />, { reactStrictMode: true })
+
+    expect(
+      await screen.findByRole('heading', { name: 'That link has expired.' })
+    ).toBeInTheDocument()
+    expect(confirmCalls()).toHaveLength(1)
+  })
+
+  // A page the reader left stays mounted in a hidden Activity: its effects
+  // are torn down and run again when it is shown. A check that settles while
+  // hidden must still be on the page when the reader comes back.
+  it('shows a result that settled while the page was hidden', async () => {
+    let answer: (value: unknown) => void = () => {}
+    mockApiRequest.mockImplementation(
+      () => new Promise(resolve => { answer = resolve })
+    )
+    const page = <VerifyEmailPage />
+    const { rerender } = renderWithProviders(
+      <Activity mode="visible">{page}</Activity>
+    )
+    await waitFor(() => {
+      expect(confirmCalls()).toHaveLength(1)
+    })
+
+    rerender(<Activity mode="hidden">{page}</Activity>)
+    await act(async () => {
+      answer({ success: true })
+    })
+    rerender(<Activity mode="visible">{page}</Activity>)
+
+    expect(
+      await screen.findByRole('heading', { name: 'Welcome to the index.' })
+    ).toBeInTheDocument()
+    expect(confirmCalls()).toHaveLength(1)
   })
 
   it('lands a confirmed email on the radar block with ALERTS called out', async () => {

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { Activity } from 'react'
 import { renderWithProviders, waitFor, screen } from '@/test/utils'
 import { act } from '@testing-library/react'
 import { AuthError, AuthErrorCode } from '@/lib/errors'
@@ -10,13 +11,13 @@ import {
 import MagicLinkPage from './page'
 
 const mockPush = vi.fn()
+const mockReplace = vi.fn()
 const mockSetUser = vi.fn()
-const mockMutate = vi.fn()
-const mockUseVerifyMagicLink = vi.fn()
+const mockVerify = vi.fn()
 
 let mockSearchParams = new URLSearchParams('token=magic-token')
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: mockPush }),
+  useRouter: () => ({ push: mockPush, replace: mockReplace }),
   useSearchParams: () => mockSearchParams,
 }))
 
@@ -27,24 +28,26 @@ vi.mock('@/lib/context/AuthContext', () => ({
 }))
 
 vi.mock('@/features/auth', () => ({
-  useVerifyMagicLink: () => mockUseVerifyMagicLink(),
+  useVerifyMagicLink: () => ({ mutateAsync: mockVerify }),
 }))
+
+const SIGNED_IN_USER = {
+  id: 1,
+  email: 'magic@example.com',
+  first_name: 'Magic',
+  last_name: 'User',
+  is_admin: false,
+}
 
 describe('MagicLinkPage', () => {
   beforeEach(() => {
     mockPush.mockReset()
+    mockReplace.mockReset()
     mockSetUser.mockReset()
-    mockMutate.mockReset()
-    mockUseVerifyMagicLink.mockReset()
+    mockVerify.mockReset()
     mockSearchParams = new URLSearchParams('token=magic-token')
-
-    mockUseVerifyMagicLink.mockImplementation(() => ({
-      mutate: mockMutate,
-      isPending: false,
-      isError: false,
-      isSuccess: false,
-      error: null,
-    }))
+    // Unanswered unless a test answers it.
+    mockVerify.mockImplementation(() => new Promise(() => {}))
   })
 
   afterEach(() => {
@@ -55,43 +58,161 @@ describe('MagicLinkPage', () => {
     const { rerender } = renderWithProviders(<MagicLinkPage />)
 
     await waitFor(() => {
-      expect(mockMutate).toHaveBeenCalledTimes(1)
-      expect(mockMutate).toHaveBeenCalledWith('magic-token', expect.any(Object))
+      expect(mockVerify).toHaveBeenCalledTimes(1)
+      expect(mockVerify).toHaveBeenCalledWith('magic-token')
     })
 
     rerender(<MagicLinkPage />)
 
     await waitFor(() => {
-      expect(mockMutate).toHaveBeenCalledTimes(1)
+      expect(mockVerify).toHaveBeenCalledTimes(1)
     })
+    expect(screen.getByText('Signing you in...')).toBeInTheDocument()
   })
 
-  it('redirects after successful verification', async () => {
+  // The redirect replaces the spent link in history, so Back never returns to
+  // it and its token is never sent again.
+  it('redirects after successful verification, replacing the link page', async () => {
     vi.useFakeTimers()
-    mockMutate.mockImplementation(
-      (_token: string, options?: { onSuccess?: (data: unknown) => void }) => {
-        options?.onSuccess?.({
-          user: {
-            id: 1,
-            email: 'magic@example.com',
-            first_name: 'Magic',
-            last_name: 'User',
-            is_admin: false,
-          },
-        })
-      }
-    )
+    mockVerify.mockResolvedValue({ user: SIGNED_IN_USER })
 
     renderWithProviders(<MagicLinkPage />)
 
     await act(async () => {})
-    expect(mockMutate).toHaveBeenCalledTimes(1)
+    expect(mockVerify).toHaveBeenCalledTimes(1)
+    expect(mockSetUser).toHaveBeenCalledWith(SIGNED_IN_USER)
+    expect(screen.getByText('Welcome back!')).toBeInTheDocument()
 
     await act(async () => {
       vi.advanceTimersByTime(1500)
     })
 
-    expect(mockPush).toHaveBeenCalledWith('/')
+    expect(mockReplace).toHaveBeenCalledWith('/')
+    expect(mockPush).not.toHaveBeenCalled()
+  })
+
+  // StrictMode's mount, unmount, mount runs effect cleanups after the request
+  // starts. The token is single-use, so it is sent once, and the answer must
+  // still reach the page and its redirect.
+  it('signs in once and lands the result under StrictMode', async () => {
+    vi.useFakeTimers()
+    mockVerify.mockResolvedValue({ success: true, user: SIGNED_IN_USER, return_to: '/library' })
+
+    renderWithProviders(<MagicLinkPage />, { reactStrictMode: true })
+
+    await act(async () => {})
+    expect(mockVerify).toHaveBeenCalledTimes(1)
+    expect(screen.getByText('Welcome back!')).toBeInTheDocument()
+
+    await act(async () => {
+      vi.advanceTimersByTime(1500)
+    })
+    expect(mockReplace).toHaveBeenCalledTimes(1)
+    expect(mockReplace).toHaveBeenCalledWith('/library')
+  })
+
+  it('lands a refused link under StrictMode', async () => {
+    mockVerify.mockRejectedValue(
+      new AuthError('This magic link has expired or is invalid.', 'TOKEN_INVALID', {
+        status: 401,
+      })
+    )
+
+    renderWithProviders(<MagicLinkPage />, { reactStrictMode: true })
+
+    expect(await screen.findByText('Link Expired')).toBeInTheDocument()
+    expect(mockVerify).toHaveBeenCalledTimes(1)
+  })
+
+  // A page the reader left stays mounted in a hidden Activity: its effects
+  // are torn down and run again when it is shown. A sign-in that settles while
+  // hidden must still be on the page, and redirect, when it is shown again.
+  it('shows and follows a sign-in that settled while the page was hidden', async () => {
+    let answer: (value: unknown) => void = () => {}
+    mockVerify.mockImplementation(
+      () => new Promise(resolve => { answer = resolve })
+    )
+    const page = <MagicLinkPage />
+    // StrictMode also re-runs effects when a hidden Activity is shown again.
+    const { rerender } = renderWithProviders(
+      <Activity mode="visible">{page}</Activity>,
+      { reactStrictMode: true }
+    )
+    await waitFor(() => {
+      expect(mockVerify).toHaveBeenCalledTimes(1)
+    })
+
+    rerender(<Activity mode="hidden">{page}</Activity>)
+    await act(async () => {
+      answer({ success: true, user: SIGNED_IN_USER })
+    })
+    vi.useFakeTimers()
+    rerender(<Activity mode="visible">{page}</Activity>)
+
+    expect(screen.getByText('Welcome back!')).toBeInTheDocument()
+    expect(mockSetUser).toHaveBeenCalledWith(SIGNED_IN_USER)
+    await act(async () => {
+      vi.advanceTimersByTime(1500)
+    })
+    expect(mockReplace).toHaveBeenCalledWith('/')
+    expect(mockVerify).toHaveBeenCalledTimes(1)
+  })
+
+  // Leaving within the success card's delay clears the redirect timer; showing
+  // the page again re-arms it, and it fires once.
+  it('redirects once when the page is hidden before its redirect fired', async () => {
+    vi.useFakeTimers()
+    mockVerify.mockResolvedValue({ success: true, user: SIGNED_IN_USER, return_to: '/library' })
+    const page = <MagicLinkPage />
+    const { rerender } = renderWithProviders(
+      <Activity mode="visible">{page}</Activity>,
+      { reactStrictMode: true }
+    )
+    await act(async () => {})
+    expect(screen.getByText('Welcome back!')).toBeInTheDocument()
+    await act(async () => {
+      vi.advanceTimersByTime(1000)
+    })
+
+    rerender(<Activity mode="hidden">{page}</Activity>)
+    await act(async () => {
+      vi.advanceTimersByTime(3000)
+    })
+    expect(mockReplace).not.toHaveBeenCalled()
+    expect(mockPush).not.toHaveBeenCalled()
+
+    rerender(<Activity mode="visible">{page}</Activity>)
+    await act(async () => {
+      vi.advanceTimersByTime(1500)
+    })
+    expect(mockReplace).toHaveBeenCalledTimes(1)
+    expect(mockReplace).toHaveBeenCalledWith('/library')
+  })
+
+  // The page stays mounted (hidden) after its redirect; if it is ever shown
+  // again, the redirect must not fire a second time.
+  it('does not redirect again when the page is shown after its redirect', async () => {
+    vi.useFakeTimers()
+    mockVerify.mockResolvedValue({ success: true, user: SIGNED_IN_USER })
+    const page = <MagicLinkPage />
+    const { rerender } = renderWithProviders(
+      <Activity mode="visible">{page}</Activity>
+    )
+    await act(async () => {})
+    await act(async () => {
+      vi.advanceTimersByTime(1500)
+    })
+    expect(mockReplace).toHaveBeenCalledTimes(1)
+
+    rerender(<Activity mode="hidden">{page}</Activity>)
+    rerender(<Activity mode="visible">{page}</Activity>)
+    await act(async () => {
+      vi.advanceTimersByTime(3000)
+    })
+
+    expect(mockReplace).toHaveBeenCalledTimes(1)
+    expect(mockPush).not.toHaveBeenCalled()
+    expect(mockVerify).toHaveBeenCalledTimes(1)
   })
 
   // A link that connected Google signs in and lands where the Google sign-in
@@ -102,11 +223,7 @@ describe('MagicLinkPage', () => {
     ['//evil.example.com', '/'],
   ])('lands a Google-connecting link on its return_to (%s)', async (returnTo, expected) => {
     vi.useFakeTimers()
-    mockMutate.mockImplementation(
-      (_token: string, options?: { onSuccess?: (data: unknown) => void }) => {
-        options?.onSuccess?.({ success: true, user: { id: 1 }, return_to: returnTo })
-      }
-    )
+    mockVerify.mockResolvedValue({ success: true, user: { id: 1 }, return_to: returnTo })
 
     renderWithProviders(<MagicLinkPage />)
     await act(async () => {})
@@ -114,7 +231,7 @@ describe('MagicLinkPage', () => {
       vi.advanceTimersByTime(1500)
     })
 
-    expect(mockPush).toHaveBeenCalledWith(expected)
+    expect(mockReplace).toHaveBeenCalledWith(expected)
   })
 
   // A plain sign-in link lands where the page that asked for it was headed,
@@ -131,20 +248,16 @@ describe('MagicLinkPage', () => {
   ])('lands on the response destination alone (%s)', async (_name, query, returnTo, expected) => {
     vi.useFakeTimers()
     mockSearchParams = new URLSearchParams(query)
-    mockMutate.mockImplementation(
-      (_token: string, options?: { onSuccess?: (data: unknown) => void }) => {
-        options?.onSuccess?.({ success: true, user: { id: 1 }, return_to: returnTo })
-      }
-    )
+    mockVerify.mockResolvedValue({ success: true, user: { id: 1 }, return_to: returnTo })
 
     renderWithProviders(<MagicLinkPage />)
     await act(async () => {})
-    expect(mockMutate).toHaveBeenCalledWith('magic-token', expect.any(Object))
+    expect(mockVerify).toHaveBeenCalledWith('magic-token')
     await act(async () => {
       vi.advanceTimersByTime(1500)
     })
 
-    expect(mockPush).toHaveBeenCalledWith(expected)
+    expect(mockReplace).toHaveBeenCalledWith(expected)
   })
 
   it('renders "Link Expired" for a body-encoded INVALID_TOKEN error', async () => {
@@ -157,14 +270,7 @@ describe('MagicLinkPage', () => {
       'TOKEN_INVALID',
       { status: 401 }
     )
-    mockUseVerifyMagicLink.mockImplementation(() => ({
-      mutate: mockMutate,
-      reset: vi.fn(),
-      isPending: false,
-      isError: true,
-      isSuccess: false,
-      error: bodyError,
-    }))
+    mockVerify.mockRejectedValue(bodyError)
 
     renderWithProviders(<MagicLinkPage />)
 
@@ -180,14 +286,7 @@ describe('MagicLinkPage', () => {
   // Verify answers a refused account in the HTTP 200 envelope, which the hook
   // throws as an AuthError carrying the response's error_code.
   function verifyRefusedWith(error: AuthError) {
-    mockUseVerifyMagicLink.mockImplementation(() => ({
-      mutate: mockMutate,
-      reset: vi.fn(),
-      isPending: false,
-      isError: true,
-      isSuccess: false,
-      error,
-    }))
+    mockVerify.mockRejectedValue(error)
   }
 
   it('offers account recovery for ACCOUNT_RECOVERABLE, in its own words', async () => {
@@ -265,15 +364,7 @@ describe('MagicLinkPage', () => {
       new Error('HTTP 500: Internal Server Error'),
       { status: 500 }
     )
-    const mockReset = vi.fn()
-    mockUseVerifyMagicLink.mockImplementation(() => ({
-      mutate: mockMutate,
-      reset: mockReset,
-      isPending: false,
-      isError: true,
-      isSuccess: false,
-      error: serverError,
-    }))
+    mockVerify.mockRejectedValueOnce(serverError)
 
     renderWithProviders(<MagicLinkPage />)
 
@@ -289,25 +380,21 @@ describe('MagicLinkPage', () => {
       screen.queryByRole('button', { name: /back to sign in/i })
     ).not.toBeInTheDocument()
 
-    // Retry resets the mutation so the same token is re-verified.
+    // Retry sends the same token again and shows the new answer.
+    mockVerify.mockResolvedValueOnce({ success: true, user: SIGNED_IN_USER })
     await act(async () => {
       retryButton.click()
     })
-    expect(mockReset).toHaveBeenCalledTimes(1)
+    expect(mockVerify).toHaveBeenCalledTimes(2)
+    expect(mockVerify).toHaveBeenLastCalledWith('magic-token')
+    expect(await screen.findByText('Welcome back!')).toBeInTheDocument()
   })
 
   it('renders the retry pane for a status-less network failure', async () => {
     // A network outage re-throws the raw fetch error (a TypeError with no
     // `status`). That is also a "try again" situation, not "link expired".
     const networkError = new TypeError('Failed to fetch')
-    mockUseVerifyMagicLink.mockImplementation(() => ({
-      mutate: mockMutate,
-      reset: vi.fn(),
-      isPending: false,
-      isError: true,
-      isSuccess: false,
-      error: networkError,
-    }))
+    mockVerify.mockRejectedValue(networkError)
 
     renderWithProviders(<MagicLinkPage />)
 
@@ -319,30 +406,19 @@ describe('MagicLinkPage', () => {
 
   it('cleans up scheduled redirect on unmount', async () => {
     vi.useFakeTimers()
-    mockMutate.mockImplementation(
-      (_token: string, options?: { onSuccess?: (data: unknown) => void }) => {
-        options?.onSuccess?.({
-          user: {
-            id: 1,
-            email: 'magic@example.com',
-            first_name: 'Magic',
-            last_name: 'User',
-            is_admin: false,
-          },
-        })
-      }
-    )
+    mockVerify.mockResolvedValue({ user: SIGNED_IN_USER })
 
     const { unmount } = renderWithProviders(<MagicLinkPage />)
 
     await act(async () => {})
-    expect(mockMutate).toHaveBeenCalledTimes(1)
+    expect(mockVerify).toHaveBeenCalledTimes(1)
 
     unmount()
     await act(async () => {
       vi.advanceTimersByTime(1500)
     })
 
+    expect(mockReplace).not.toHaveBeenCalled()
     expect(mockPush).not.toHaveBeenCalled()
   })
 })
