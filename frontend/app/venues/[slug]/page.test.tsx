@@ -80,13 +80,13 @@ vi.mock('@/features/venues/components/VenuePastShows', () => ({
   VenuePastShows: (): null => null,
 }))
 
-import VenuePageRoute, { generateMetadata } from './page'
+import VenuePage, { generateMetadata } from './page'
 import { VenueDetail } from '@/features/venues'
 import { VenueShowsList } from '@/features/venues/components/VenueShowsList'
 import { venueUpcomingShowsUrl } from '@/features/venues/api'
 import { pageBody } from '@/test/pageBody'
 
-const VenuePage = pageBody(VenuePageRoute)
+const VenuePageBody = pageBody(VenuePage)
 
 function buildVenue(overrides: Record<string, unknown> = {}) {
   return {
@@ -415,7 +415,7 @@ function stubVenueReads(venue: () => Response = () => okResponse(buildVenue())) 
 }
 
 async function renderPage(slug = 'the-rebel-lounge') {
-  return (await VenuePage({ params: Promise.resolve({ slug }) })) as ReactElement
+  return (await VenuePageBody({ params: Promise.resolve({ slug }) })) as ReactElement
 }
 
 /** Every dehydrated state the page hands a `HydrationBoundary`, outermost first. */
@@ -630,7 +630,7 @@ describe('VenuePage loading boundaries', () => {
   })
 
   it('streams the body under one boundary whose fallback is the venue spinner', () => {
-    const route = VenuePageRoute({ params: Promise.resolve({ slug: 'the-rebel-lounge' }) })
+    const route = VenuePage({ params: Promise.resolve({ slug: 'the-rebel-lounge' }) })
 
     expect(route.type).toBe(Suspense)
     const { fallback } = route.props as { fallback: ReactElement }
@@ -638,7 +638,7 @@ describe('VenuePage loading boundaries', () => {
   })
 
   it('gives VenueDetail its own boundary with the same spinner', async () => {
-    const route = VenuePageRoute({ params: Promise.resolve({ slug: 'the-rebel-lounge' }) })
+    const route = VenuePage({ params: Promise.resolve({ slug: 'the-rebel-lounge' }) })
     const outerFallback = (route.props as { fallback: ReactElement }).fallback
 
     const inner = findElement(
@@ -650,6 +650,16 @@ describe('VenuePage loading boundaries', () => {
     )
 
     expect((inner.props as { fallback: ReactElement }).fallback.type).toBe(outerFallback.type)
+  })
+
+  it('returns a tree with no async server component in it', async () => {
+    const asyncComponents = findElements(
+      await renderPage(),
+      node =>
+        typeof node.type === 'function' && node.type.constructor.name === 'AsyncFunction',
+    )
+
+    expect(asyncComponents.map(node => (node.type as { name: string }).name)).toEqual([])
   })
 })
 

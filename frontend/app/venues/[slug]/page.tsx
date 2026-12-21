@@ -133,19 +133,22 @@ function VenueLoadingFallback() {
  *
  * The map iframe in `VenueDetail` must be moved into place exactly once while
  * the HTML streams: moving an iframe reloads it, which cancels the map's first
- * embed request (the former-slugs e2e fails on that cancelled request). A
- * streamed segment that finishes after its boundary's other content is moved
- * twice, once into its placeholder and again with its boundary.
+ * embed request, and the e2e request-failure check fails on that cancelled
+ * request. A streamed segment that finishes after its boundary's other content
+ * is moved twice, once into its placeholder and again with its boundary.
  *
- * This outer boundary keeps every request-time await inside a boundary, so a
- * client navigation shows the spinner at once and the page awaits nothing at
- * the top level. Invariant: `VenuePageBody` does ALL of its awaiting (params,
- * every read, `seedFirstScreen` and its `connection()`) before it returns, and
- * no async server component is nested between the boundaries and the map.
+ * `app/venues/loading.tsx` above this route is not enough. A page that awaits
+ * at its top level suspends inside that outer boundary, and the venue tree then
+ * streams as such a late segment: a venue with no upcoming shows had its map
+ * moved twice on every visit. Next's dev check for instant navigation also
+ * flags those top-level awaits. So this page awaits nothing, and its own
+ * boundary holds the body. Invariant: `VenuePageBody` does ALL of its awaiting
+ * (params, every read, `seedFirstScreen` and its `connection()`) before it
+ * returns, and no async server component is nested inside what it returns.
  *
  * The inner boundary around `VenueDetail` gives the map's subtree a boundary
  * of its own. Without it, a venue with upcoming shows can stream the map in a
- * nested segment that is moved twice (measured on Next 16.1).
+ * nested segment that is moved twice.
  */
 export default function VenuePage({ params }: VenuePageProps) {
   return (
