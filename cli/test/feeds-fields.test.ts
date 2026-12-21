@@ -107,10 +107,10 @@ describe("content hash", () => {
     expect(contentHash([a])).not.toBe(base);
   });
 
-  test("every FeedEvent field but the room and the feed's marks is hashed", () => {
-    // Typed as every field but the two filtered before hashing, so a field
+  test("every FeedEvent field but the room, the feed's marks and its event id is hashed", () => {
+    // Typed as every field but the three left out of the hash, so a field
     // added to FeedEvent fails typecheck here until this test covers it.
-    const full: Required<Omit<FeedEvent, "room" | "feedExcluded">> = {
+    const full: Required<Omit<FeedEvent, "room" | "feedExcluded" | "feedId">> = {
       date: "2027-01-01",
       title: "T",
       acts: [{ name: "A", setType: "headliner" }],
@@ -121,7 +121,7 @@ describe("content hash", () => {
       ticketUrl: "https://tickets.example/1",
       ageRequirement: "21+",
     };
-    const changed: Required<Omit<FeedEvent, "room" | "feedExcluded">> = {
+    const changed: Required<Omit<FeedEvent, "room" | "feedExcluded" | "feedId">> = {
       date: "2027-01-02",
       title: "U",
       acts: [{ name: "A", setType: "special_guest" }],
@@ -140,6 +140,10 @@ describe("content hash", () => {
 
   test("ignores the room and feed marks, which are filtered before hashing", () => {
     expect(contentHash([{ ...a, room: "X" }, b])).toBe(contentHash([a, b]));
+  });
+
+  test("ignores the feed's event id, which keys the stored event list instead", () => {
+    expect(contentHash([{ ...a, feedId: "123" }, b])).toBe(contentHash([a, b]));
   });
 
   test("the documented canonical form", () => {

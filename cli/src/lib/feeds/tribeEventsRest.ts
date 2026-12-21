@@ -9,14 +9,15 @@
  * Fields read: start_date (venue-local "YYYY-MM-DD HH:MM:SS": the day, and
  * music_at as the published start unless all_day), title (HTML-decoded; the
  * bill is the text before its subtitle, split by the shared rule, with no
- * slots stated except a printed "special guest") and venue.venue (the room).
+ * slots stated except a printed "special guest"), venue.venue (the room) and
+ * id (the event's key in the stored event list).
  *
  * Not read: cost and website. Recorded recipes for this kind disagree on both
  * (one venue's website field is the artist's site and its cost holds two
  * channel prices), so neither is a ticket link or a price without a
  * per-venue recipe field to say so.
  */
-import { cleanHtmlText, splitLocalDateTime, titleBeyondAct } from "./fields";
+import { cleanHtmlText, feedId, splitLocalDateTime, titleBeyondAct } from "./fields";
 import { isObject, mapFeedEvents, objectOrEmpty, parseFeedJSON } from "./json";
 import { splitBill, textBeforeSubtitle } from "./lineup";
 import { FeedError, type FeedAct, type FeedAdapter, type FeedEvent, type FeedPage, type Recipe } from "./types";
@@ -59,5 +60,7 @@ function toEvent(raw: Record<string, unknown>): FeedEvent {
   if (start.clock && raw.all_day !== true) event.musicAt = start.clock;
   const room = cleanHtmlText(objectOrEmpty(raw.venue).venue);
   if (room) event.room = room;
+  const id = feedId(raw.id);
+  if (id !== undefined) event.feedId = id;
   return event;
 }

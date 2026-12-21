@@ -7,10 +7,13 @@
  * is the published start and so music_at), name (the title when it says more
  * than the first act), performer[].name (the bill, already split by the feed,
  * in its order and with no slots stated), eventStatus (only EventScheduled is
- * kept), offers.lowPrice, offers.url (the ticket link) and location.name (the
- * room).
+ * kept), offers.lowPrice, offers.url (the ticket link), location.name (the
+ * room) and url (the event's own Prekindle page). The feed has no id field;
+ * the event number in that page's path (/event/<number>-<slug>) is the
+ * event's key in the stored event list, so a change of scheme, host or slug
+ * keeps the key. A url without a number keys by the whole url.
  */
-import { cleanText, httpUrl, positivePrice, sameName, splitLocalDateTime, titleBeyondAct } from "./fields";
+import { cleanText, feedId, httpUrl, positivePrice, sameName, splitLocalDateTime, titleBeyondAct } from "./fields";
 import { isObject, mapFeedEvents, objectOrEmpty, parseFeedJSON } from "./json";
 import { FeedError, type FeedAct, type FeedAdapter, type FeedEvent, type FeedPage } from "./types";
 
@@ -54,6 +57,8 @@ function toEvent(raw: Record<string, unknown>): FeedEvent {
   if (room) event.room = room;
   const status = statusName(raw.eventStatus);
   if (status !== SCHEDULED) event.feedExcluded = status ? `status ${status}` : "no event status";
+  const id = eventNumber(httpUrl(raw.url));
+  if (id !== undefined) event.feedId = id;
   return event;
 }
 
@@ -65,6 +70,13 @@ function performers(value: unknown): FeedAct[] {
     if (name && !acts.some((a) => sameName(a.name, name))) acts.push({ name });
   }
   return acts;
+}
+
+/** "https://www.prekindle.com/event/15185-kat-edmonson-houston" -> "15185"; the url itself when its path has no number. */
+function eventNumber(url: string | undefined): string | undefined {
+  if (url === undefined) return undefined;
+  const match = /\/event\/(\d+)(?:-|\/|$)/.exec(new URL(url).pathname);
+  return match ? match[1] : feedId(url);
 }
 
 /** "http://schema.org/EventScheduled" -> "EventScheduled". */

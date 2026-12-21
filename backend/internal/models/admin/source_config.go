@@ -1,7 +1,9 @@
 package admin
 
 import (
+	"database/sql/driver"
 	"encoding/json"
+	"fmt"
 	"time"
 )
 
@@ -40,8 +42,64 @@ type SourceConfig struct {
 	FetchConfig         *json.RawMessage `json:"fetch_config" gorm:"column:fetch_config;type:jsonb"`
 	RecipeCheckedAt     *time.Time       `json:"recipe_checked_at" gorm:"column:recipe_checked_at"`
 	LastFailureReason   *string          `json:"last_failure_reason" gorm:"column:last_failure_reason"`
-	CreatedAt           time.Time        `json:"created_at"`
-	UpdatedAt           time.Time        `json:"updated_at"`
+	// LastEvents is the event list the last refresh stamp carried, replaced
+	// whole on every stamp. Only a whole-row read (GetByEntity) loads it, and
+	// there nil means the last stamp carried none. ListStale never selects the
+	// column, so on its rows nil means "not loaded"; such a row must never be
+	// written back whole (Save), which would store NULL over the list.
+	LastEvents *SourceEvents `json:"last_events" gorm:"column:last_events;type:jsonb"`
+	CreatedAt  time.Time     `json:"created_at"`
+	UpdatedAt  time.Time     `json:"updated_at"`
 }
 
 func (SourceConfig) TableName() string { return "source_configs" }
+
+// SourceEvent is one upcoming event of a source's feed as a refresh stamp
+// recorded it. Key identifies the event across reads of the same feed; Hash
+// covers the fields an import reads, so a differing Hash under the same Key
+// is a changed event. Date is the venue-local day, YYYY-MM-DD. Title is for
+// reports only and is never compared.
+type SourceEvent struct {
+	Key   string `json:"key"`
+	Date  string `json:"date"`
+	Hash  string `json:"hash"`
+	Title string `json:"title"`
+}
+
+// SourceEvents is a source's stored event list, kept as a JSONB array.
+type SourceEvents []SourceEvent
+
+// Value encodes the list as a JSON array; a nil list is stored as [], never as
+// JSON null, so NULL in the column always means no list.
+func (e SourceEvents) Value() (driver.Value, error) {
+	if e == nil {
+		return "[]", nil
+	}
+	encoded, err := json.Marshal([]SourceEvent(e))
+	if err != nil {
+		return nil, fmt.Errorf("encode source events: %w", err)
+	}
+	return string(encoded), nil
+}
+
+// Scan decodes a JSONB array read from the column.
+func (e *SourceEvents) Scan(value any) error {
+	var raw []byte
+	switch v := value.(type) {
+	case []byte:
+		raw = v
+	case string:
+		raw = []byte(v)
+	default:
+		return fmt.Errorf("scan source events: unsupported type %T", value)
+	}
+	var decoded []SourceEvent
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return fmt.Errorf("scan source events: %w", err)
+	}
+	if decoded == nil {
+		decoded = []SourceEvent{}
+	}
+	*e = decoded
+	return nil
+}

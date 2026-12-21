@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"gorm.io/gorm"
@@ -40,6 +41,29 @@ const (
 	// MaxFailureReasonLength is the longest failure reason accepted, in
 	// characters, after surrounding whitespace is trimmed.
 	MaxFailureReasonLength = 1000
+)
+
+// Bounds on a refresh stamp's event list. With every field at its bound the
+// largest list fits within the request body limit (1 MiB, huma's default) on
+// the refresh route. The same bounds appear twice more and must change with
+// these: the tags on SourceEventInfo and RefreshSourceRequest
+// (handlers/sources), and the ph CLI (cli/src/lib/feeds/eventList.ts), which
+// keeps its keys and titles inside them and refuses a feed with too many
+// events before sending.
+const (
+	// MaxSourceEvents is the most events one stored list holds.
+	MaxSourceEvents = 1000
+	// MaxEventKeyLength is the longest event key accepted, in bytes. Keys are
+	// printable ASCII without spaces (sourceEventKeyPattern).
+	MaxEventKeyLength = 128
+	// MaxEventTitleLength is the longest event title accepted, in characters.
+	MaxEventTitleLength = 120
+)
+
+var (
+	sourceEventKeyPattern  = regexp.MustCompile(`^[!-~]+$`)
+	sourceEventHashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	sourceEventDatePattern = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
 )
 
 // fetchKindPattern and MaxFetchKindLength are the whole rule on fetch_kind.
@@ -133,12 +157,18 @@ func (s *SourceConfigService) CreateOrUpdate(cfg *adminm.SourceConfig) (*adminm.
 }
 
 // RecordRefresh stamps a successful refresh: sets last_refreshed_at to now,
-// resets consecutive_failures, clears last_failure_reason, and updates the
-// content hash when provided.
-// Errors if the entity has no registered source config.
-func (s *SourceConfigService) RecordRefresh(entityType string, entityID uint, contentHash *string) error {
+// resets consecutive_failures, clears last_failure_reason, updates the
+// content hash when provided, and replaces the stored event list with events.
+// A nil events clears the stored list, so a stored list always belongs to the
+// latest stamp; an empty one stores an empty list.
+// Errors wrapping ErrInvalidInput for an event list out of bounds, and errors
+// if the entity has no registered source config.
+func (s *SourceConfigService) RecordRefresh(entityType string, entityID uint, contentHash *string, events *[]adminm.SourceEvent) error {
 	if s.db == nil {
 		return fmt.Errorf("database not initialized")
+	}
+	if err := validateSourceEvents(events); err != nil {
+		return err
 	}
 
 	now := time.Now()
@@ -146,13 +176,22 @@ func (s *SourceConfigService) RecordRefresh(entityType string, entityID uint, co
 		"last_refreshed_at":    now,
 		"consecutive_failures": 0,
 		"last_failure_reason":  nil,
+		"last_events":          nil,
 		"updated_at":           now,
 	}
 	if contentHash != nil {
 		updates["last_content_hash"] = contentHash
 	}
+	if events != nil {
+		updates["last_events"] = adminm.SourceEvents(*events)
+	}
 
-	result := s.db.Model(&adminm.SourceConfig{}).
+	// The SQL logger prints a failed or slow statement with its values filled
+	// in, which would put up to MaxSourceEvents events of feed text in one log
+	// line; this statement runs with it silenced, and callers log the returned
+	// error, which never quotes the list.
+	quiet := s.db.Session(&gorm.Session{Logger: s.db.Logger.LogMode(gormlogger.Silent)})
+	result := quiet.Model(&adminm.SourceConfig{}).
 		Where("entity_type = ? AND entity_id = ?", entityType, entityID).
 		Updates(updates)
 
@@ -330,6 +369,47 @@ func checkConfigValue(value any) error {
 	return nil
 }
 
+// validateSourceEvents checks a stamp's event list against the bounds above:
+// at most MaxSourceEvents events with unique keys, each key printable ASCII of
+// at most MaxEventKeyLength bytes, each date a real YYYY-MM-DD day, each hash
+// 64 lowercase hex digits, and each title valid UTF-8 of at most
+// MaxEventTitleLength characters with no control character. Errors name the
+// event's position, never its text.
+func validateSourceEvents(events *[]adminm.SourceEvent) error {
+	if events == nil {
+		return nil
+	}
+	if len(*events) > MaxSourceEvents {
+		return fmt.Errorf("%w: events holds %d events; the limit is %d", ErrInvalidInput, len(*events), MaxSourceEvents)
+	}
+	seen := make(map[string]struct{}, len(*events))
+	for i, e := range *events {
+		if len(e.Key) > MaxEventKeyLength || !sourceEventKeyPattern.MatchString(e.Key) {
+			return fmt.Errorf("%w: events[%d].key must be 1 to %d printable ASCII characters with no space", ErrInvalidInput, i, MaxEventKeyLength)
+		}
+		if _, dup := seen[e.Key]; dup {
+			return fmt.Errorf("%w: events[%d].key repeats an earlier event's key", ErrInvalidInput, i)
+		}
+		seen[e.Key] = struct{}{}
+		if !sourceEventDatePattern.MatchString(e.Date) {
+			return fmt.Errorf("%w: events[%d].date must be YYYY-MM-DD", ErrInvalidInput, i)
+		}
+		if _, err := time.Parse("2006-01-02", e.Date); err != nil {
+			return fmt.Errorf("%w: events[%d].date is not a real day", ErrInvalidInput, i)
+		}
+		if !sourceEventHashPattern.MatchString(e.Hash) {
+			return fmt.Errorf("%w: events[%d].hash must be 64 lowercase hex digits", ErrInvalidInput, i)
+		}
+		if !utf8.ValidString(e.Title) || utf8.RuneCountInString(e.Title) > MaxEventTitleLength {
+			return fmt.Errorf("%w: events[%d].title must be valid UTF-8 of at most %d characters", ErrInvalidInput, i, MaxEventTitleLength)
+		}
+		if strings.IndexFunc(e.Title, unicode.IsControl) >= 0 {
+			return fmt.Errorf("%w: events[%d].title must not contain a control character", ErrInvalidInput, i)
+		}
+	}
+	return nil
+}
+
 // normalizeFailureReason trims the reason and returns nil for a blank one.
 func normalizeFailureReason(reason *string) (*string, error) {
 	if reason == nil {
@@ -351,13 +431,15 @@ func normalizeFailureReason(reason *string) (*string, error) {
 // ListStale returns source configs ordered stalest-first (never-refreshed rows
 // first, then oldest last_refreshed_at). When maxFailures > 0, rows at or over
 // that failure count are excluded (circuit-broken sources). When limit > 0, the
-// result is capped to that many rows.
+// result is capped to that many rows. LastEvents is never read here and is
+// always nil: a list of every source would otherwise carry every stored event
+// list; GetByEntity reads one.
 func (s *SourceConfigService) ListStale(limit, maxFailures int) ([]adminm.SourceConfig, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
 	}
 
-	q := s.db.Model(&adminm.SourceConfig{}).Order("last_refreshed_at ASC NULLS FIRST")
+	q := s.db.Model(&adminm.SourceConfig{}).Omit("last_events").Order("last_refreshed_at ASC NULLS FIRST")
 	if maxFailures > 0 {
 		q = q.Where("consecutive_failures < ?", maxFailures)
 	}

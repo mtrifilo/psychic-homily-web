@@ -34,6 +34,11 @@ export interface FeedEvent {
   room?: string;
   /** Why the feed itself takes the event off (inactive, cancelled), if it does. */
   feedExcluded?: string;
+  /**
+   * The feed's own identifier for the event, where the platform gives one.
+   * It keys the event in a source's stored event list; it is never imported.
+   */
+  feedId?: string;
 }
 
 /** One fetched page: its events and, for a paginated feed, the next page. */
