@@ -3,6 +3,7 @@
  * exactly when it has an entry here; per-venue detail is recipe data.
  */
 import { aegJsonAdapter } from "./aegJson";
+import { firstAvenueShowsAdapter } from "./firstAvenueShows";
 import { isObject } from "./json";
 import { prekindleJsonAdapter } from "./prekindleJson";
 import { roomKey } from "./screen";
@@ -10,7 +11,7 @@ import { ticketwebListAdapter } from "./ticketwebList";
 import { tribeEventsRestAdapter } from "./tribeEventsRest";
 import { FeedError, type ContextFeedAdapter, type FeedEvent, type FeedFetcher, type FeedRun, type Recipe } from "./types";
 
-const ADAPTERS: readonly ContextFeedAdapter[] = [aegJsonAdapter, prekindleJsonAdapter, ticketwebListAdapter, tribeEventsRestAdapter];
+const ADAPTERS: readonly ContextFeedAdapter[] = [aegJsonAdapter, firstAvenueShowsAdapter, prekindleJsonAdapter, ticketwebListAdapter, tribeEventsRestAdapter];
 
 /** The adapter for a fetch kind, or undefined when the kind is not scripted. */
 export function adapterFor(kind: string | null | undefined): ContextFeedAdapter | undefined {
