@@ -6,6 +6,11 @@ import (
 	catalogh "psychic-homily-backend/internal/api/handlers/catalog"
 )
 
+// radioStationPreviewsRoute serves several stations' latest episode and
+// now-playing in one read: an anonymous public GET on the ordinary per-IP
+// public-read budget, with no exemption.
+const radioStationPreviewsRoute = "/radio/station-previews"
+
 // setupRadioRoutes configures radio entity endpoints (stations, shows, episodes, plays).
 func setupRadioRoutes(rc RouteContext) {
 	radioHandler := catalogh.NewRadioHandler(rc.SC.Radio, rc.SC.Artist, rc.SC.Release, rc.SC.AuditLog)
@@ -38,6 +43,8 @@ func setupRadioRoutes(rc RouteContext) {
 	huma.Get(rc.API, "/radio/stats", radioHandler.GetRadioStatsHandler)
 	radioSearchHandler := catalogh.NewRadioSearchHandler(rc.SC.Radio)
 	huma.Get(rc.API, "/radio/search", radioSearchHandler.SearchRadioHandler)
+	radioStationPreviewsHandler := catalogh.NewRadioStationPreviewsHandler(rc.SC.Radio)
+	huma.Get(rc.API, radioStationPreviewsRoute, radioStationPreviewsHandler.GetRadioStationPreviewsHandler)
 
 	// Admin radio station endpoints (PSY-423: rc.Admin enforces auth + IsAdmin)
 	huma.Post(rc.Admin, "/admin/radio-stations", radioHandler.AdminCreateRadioStationHandler)

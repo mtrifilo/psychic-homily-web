@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
+import { MAX_STATION_PREVIEW_SLUGS } from '@/features/radio/api'
+import type { RadioStationPreview } from '@/features/radio/types'
 import { LatestRadioShows } from './LatestRadioShows'
 
 vi.mock('next/link', () => ({
@@ -8,17 +10,45 @@ vi.mock('next/link', () => ({
   ),
 }))
 
-const useStationEpisodes = vi.fn()
-const useStationNowPlaying = vi.fn()
+const useStationPreviews = vi.fn()
 
 // The setup file's IntersectionObserver never intersects, so the section here
-// stays short of the viewport and its reads are disabled; these mocks stand in
+// stays short of the viewport and its read is disabled; this mock stands in
 // for whatever the query cache would return. LatestRadioShows.requests.test
-// covers when the requests are made.
+// covers when the request is made and the per-station statuses.
 vi.mock('@/features/radio/hooks', () => ({
-  useStationEpisodes: (...args: unknown[]) => useStationEpisodes(...args),
-  useStationNowPlaying: (...args: unknown[]) => useStationNowPlaying(...args),
+  useStationPreviews: (...args: unknown[]) => useStationPreviews(...args),
 }))
+
+const SLUGS = ['kexp', 'wfmu', 'nts-radio']
+
+/** Answers the previews read with every station `ok`: each station's latest
+ *  episode from `episode` (none when it returns null) and, when `onAir` is
+ *  given, a now-playing payload carrying its `on_air`. */
+function mockPreviews({
+  episode = () => null,
+  onAir,
+}: {
+  episode?: (slug: string) => ReturnType<typeof episodeRow> | null
+  onAir?: (slug: string) => boolean
+}) {
+  const stations = SLUGS.map(
+    (slug): RadioStationPreview => ({
+      slug,
+      status: 'ok',
+      latest_episode: episode(slug),
+      latest_episode_status: 'ok',
+      // Only the field the section reads.
+      now_playing: onAir
+        ? ({ on_air: onAir(slug) } as RadioStationPreview['now_playing'])
+        : null,
+      now_playing_status: onAir ? 'ok' : 'error',
+    })
+  )
+  useStationPreviews.mockReturnValue({ data: { stations } })
+}
+
+const wfmuEpisodeOnly = (slug: string) => (slug === 'wfmu' ? episodeRow() : null)
 
 function episodeRow(overrides: Record<string, unknown> = {}) {
   return {
@@ -46,8 +76,7 @@ function episodeRow(overrides: Record<string, unknown> = {}) {
 }
 
 beforeEach(() => {
-  useStationEpisodes.mockReset().mockReturnValue({ data: undefined })
-  useStationNowPlaying.mockReset().mockReturnValue({ data: undefined })
+  useStationPreviews.mockReset().mockReturnValue({ data: undefined })
 })
 
 describe('LatestRadioShows', () => {
@@ -69,11 +98,7 @@ describe('LatestRadioShows', () => {
   })
 
   it("shows a station's real latest episode: show name + up to 3 preview artists", () => {
-    useStationEpisodes.mockImplementation(({ stationSlug }: { stationSlug: string }) =>
-      stationSlug === 'wfmu'
-        ? { data: { episodes: [episodeRow()], total: 1 } }
-        : { data: { episodes: [], total: 0 } }
-    )
+    mockPreviews({ episode: wfmuEpisodeOnly })
     render(<LatestRadioShows variant="cards" />)
     expect(screen.getByText('Strength Through Failure')).toBeInTheDocument()
     expect(screen.getByText('Stereolab · Broadcast · Pram')).toBeInTheDocument()
@@ -81,7 +106,7 @@ describe('LatestRadioShows', () => {
   })
 
   it('degrades gracefully with no episode data: editorial shell only, no fictional content', () => {
-    useStationEpisodes.mockReturnValue({ data: { episodes: [], total: 0 } })
+    mockPreviews({})
     render(<LatestRadioShows variant="cards" />)
     // Editorial shells render (call sign + city + vibe), nothing invented.
     expect(screen.getByText('KEXP')).toBeInTheDocument()
@@ -95,9 +120,7 @@ describe('LatestRadioShows', () => {
   })
 
   it('shows the live dot only for stations the now-playing endpoint reports on air', () => {
-    useStationNowPlaying.mockImplementation((slug: string) => ({
-      data: { on_air: slug === 'kexp' },
-    }))
+    mockPreviews({ onAir: slug => slug === 'kexp' })
     render(<LatestRadioShows variant="cards" />)
     expect(screen.getAllByText('live')).toHaveLength(1)
     expect(screen.getByText('live').closest('a')).toHaveAttribute('href', '/radio/kexp')
@@ -129,12 +152,7 @@ describe('LatestRadioShows', () => {
       const { rerender } = render(<LatestRadioShows variant="cards" />)
       const shellClasses = cardLines().map(lines => lines.map(line => line.className))
 
-      useStationEpisodes.mockImplementation(({ stationSlug }: { stationSlug: string }) =>
-        stationSlug === 'wfmu'
-          ? { data: { episodes: [episodeRow()], total: 1 } }
-          : { data: { episodes: [], total: 0 } }
-      )
-      useStationNowPlaying.mockReturnValue({ data: { on_air: true } })
+      mockPreviews({ episode: wfmuEpisodeOnly, onAir: () => true })
       rerender(<LatestRadioShows variant="cards" />)
 
       const filled = cardLines()
@@ -149,16 +167,12 @@ describe('LatestRadioShows', () => {
     })
 
     it('treats a blank show or artist name as missing, so the line keeps its placeholder', () => {
-      useStationEpisodes.mockReturnValue({
-        data: {
-          episodes: [
-            episodeRow({
-              show_name: '   ',
-              artist_preview: [{ artist_name: ' ', artist_id: null, artist_slug: null }],
-            }),
-          ],
-          total: 1,
-        },
+      mockPreviews({
+        episode: () =>
+          episodeRow({
+            show_name: '   ',
+            artist_preview: [{ artist_name: ' ', artist_id: null, artist_slug: null }],
+          }),
       })
       render(<LatestRadioShows variant="cards" />)
       for (const [show, , artists] of cardLines()) {
@@ -171,7 +185,7 @@ describe('LatestRadioShows', () => {
     })
 
     it('keeps the header on one line, so a live badge can truncate the city but not wrap it', () => {
-      useStationNowPlaying.mockReturnValue({ data: { on_air: true } })
+      mockPreviews({ onAir: () => true })
       render(<LatestRadioShows variant="cards" />)
       const card = screen.getByRole('link', { name: /^WFMU · / })
       const station = within(card).getByText('WFMU')
@@ -183,8 +197,8 @@ describe('LatestRadioShows', () => {
       expect(badge).toHaveClass('shrink-0')
     })
 
-    it('keeps the placeholders when the episode read fails', () => {
-      useStationEpisodes.mockReturnValue({ data: undefined, error: new Error('404') })
+    it('keeps the placeholders when the previews read fails', () => {
+      useStationPreviews.mockReturnValue({ data: undefined, error: new Error('500') })
       render(<LatestRadioShows variant="cards" />)
       for (const [show, , artists] of cardLines()) {
         expect(show).toHaveAttribute('data-placeholder')
@@ -198,9 +212,8 @@ describe('LatestRadioShows', () => {
     expect(screen.queryByText('live')).not.toBeInTheDocument()
   })
 
-  it('degrades to the editorial shell on a fetch ERROR (e.g. a renamed slug 404s)', () => {
-    useStationEpisodes.mockReturnValue({ data: undefined, error: new Error('404') })
-    useStationNowPlaying.mockReturnValue({ data: undefined, error: new Error('404') })
+  it('degrades to the editorial shell on a fetch ERROR (e.g. a refused slug list 422s)', () => {
+    useStationPreviews.mockReturnValue({ data: undefined, error: new Error('422') })
     render(<LatestRadioShows variant="cards" />)
     expect(screen.getByText('KEXP')).toBeInTheDocument()
     expect(screen.getByText('Eclectic host’s-choice')).toBeInTheDocument()
@@ -208,14 +221,7 @@ describe('LatestRadioShows', () => {
   })
 
   it('restates live status and artists in the accessible name (aria-label replaces content)', () => {
-    useStationEpisodes.mockImplementation(({ stationSlug }: { stationSlug: string }) =>
-      stationSlug === 'wfmu'
-        ? { data: { episodes: [episodeRow()], total: 1 } }
-        : { data: { episodes: [], total: 0 } }
-    )
-    useStationNowPlaying.mockImplementation((slug: string) => ({
-      data: { on_air: slug === 'wfmu' },
-    }))
+    mockPreviews({ episode: wfmuEpisodeOnly, onAir: slug => slug === 'wfmu' })
     render(<LatestRadioShows variant="cards" />)
     expect(
       screen.getByRole('link', {
@@ -246,14 +252,7 @@ describe('LatestRadioShows', () => {
     })
 
     it('shows "station · show" over "city · live now" with a live dot when on air', () => {
-      useStationEpisodes.mockImplementation(({ stationSlug }: { stationSlug: string }) =>
-        stationSlug === 'wfmu'
-          ? { data: { episodes: [episodeRow()], total: 1 } }
-          : { data: { episodes: [], total: 0 } }
-      )
-      useStationNowPlaying.mockImplementation((slug: string) => ({
-        data: { on_air: slug === 'wfmu' },
-      }))
+      mockPreviews({ episode: wfmuEpisodeOnly, onAir: slug => slug === 'wfmu' })
       render(<LatestRadioShows variant="rows" />)
       const wfmu = rowFor(/^WFMU · Strength Through Failure/)
       expect(wfmu).toHaveTextContent('WFMU · Strength Through Failure')
@@ -269,12 +268,10 @@ describe('LatestRadioShows', () => {
     })
 
     it('keeps the "Latest show" qualifier when the episode has no artists, and omits it with no episode', () => {
-      useStationEpisodes.mockImplementation(({ stationSlug }: { stationSlug: string }) =>
-        stationSlug === 'wfmu'
-          ? { data: { episodes: [episodeRow({ artist_preview: [] })], total: 1 } }
-          : { data: { episodes: [], total: 0 } }
-      )
-      useStationNowPlaying.mockReturnValue({ data: { on_air: true } })
+      mockPreviews({
+        episode: slug => (slug === 'wfmu' ? episodeRow({ artist_preview: [] }) : null),
+        onAir: () => true,
+      })
       render(<LatestRadioShows variant="rows" />)
       expect(rowFor(/^WFMU · Strength Through Failure/)).toHaveAccessibleName(
         'WFMU · Strength Through Failure, Jersey City · live now. Latest show: Strength Through Failure. Open the station page.'
@@ -285,7 +282,7 @@ describe('LatestRadioShows', () => {
     })
 
     it('falls back to "city · vibe" off air and the call sign alone with no episode', () => {
-      useStationEpisodes.mockReturnValue({ data: { episodes: [], total: 0 } })
+      mockPreviews({})
       render(<LatestRadioShows variant="rows" />)
       const kexp = rowFor(/^KEXP, Seattle/)
       expect(kexp).toHaveTextContent(/^KEXP\s*Seattle · Eclectic host’s-choice$/)
@@ -297,11 +294,24 @@ describe('LatestRadioShows', () => {
     })
 
     it('degrades to the editorial shell on a fetch ERROR', () => {
-      useStationEpisodes.mockReturnValue({ data: undefined, error: new Error('404') })
-      useStationNowPlaying.mockReturnValue({ data: undefined, error: new Error('404') })
+      useStationPreviews.mockReturnValue({ data: undefined, error: new Error('422') })
       render(<LatestRadioShows variant="rows" />)
       expect(rowFor(/^NTS, London/)).toHaveTextContent('London · Global, two live channels')
       expect(screen.queryByText(/live now/)).toBeNull()
     })
+  })
+
+  it('reads every station through one previews call, held back until near the viewport', () => {
+    render(<LatestRadioShows variant="cards" />)
+    expect(useStationPreviews).toHaveBeenCalledWith(SLUGS, { enabled: false })
+  })
+
+  it('lists no more stations than one previews request accepts', () => {
+    render(<LatestRadioShows variant="cards" />)
+    expect(useStationPreviews).toHaveBeenCalled()
+    for (const [slugs] of useStationPreviews.mock.calls) {
+      expect(slugs.length).toBeLessThanOrEqual(MAX_STATION_PREVIEW_SLUGS)
+      expect(new Set(slugs).size).toBe(slugs.length)
+    }
   })
 })
