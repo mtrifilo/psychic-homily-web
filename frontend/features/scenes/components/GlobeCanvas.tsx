@@ -56,7 +56,6 @@ import {
   VENUE_PIN_STROKE,
   venuePinFeatures,
   venuePinPaint,
-  venuePinRadiusPx,
 } from './venuePinLayer'
 import { readAtlasCamera, saveAtlasCamera } from './atlasCamera'
 import { circleMarkAt } from './mapTapTarget'
@@ -65,10 +64,9 @@ import { atlasMapContextRefused, watchAtlasMapHealth } from './atlasMapHealth'
 import {
   ATLAS_TOP_CREDIT_OFFSET_PX,
   CITY_VIEW_MIN_ZOOM,
-  VENUE_LABEL_DECLUTTER_KM,
-  labelledVenuePinIds,
   venuePinTooltipLines,
 } from '../cityView'
+import { STACK_MARKER_ANCHOR, mountVenueNameLabels } from './venueNameLabels'
 import {
   DOT_COLOR_BASE,
   DOT_HOVER_RADIUS_SCALE,
@@ -268,6 +266,23 @@ const EMPTY_STACKS: readonly VenueStackMarker[] = []
 
 // The stack marker's count badge diameter: at least the 24px minimum target.
 const STACK_BADGE_PX = 24
+
+/** A venue's name label, one line in the map's label style. */
+function venueNameLabelElement(name: string): HTMLDivElement {
+  const el = document.createElement('div')
+  el.textContent = name
+  el.style.cssText = [
+    'pointer-events: none',
+    'user-select: none',
+    'white-space: nowrap',
+    MAP_LABEL_INK,
+    'font-size: 12px',
+    'font-weight: 500',
+    'letter-spacing: 0.01em',
+    MAP_LABEL_HALO,
+  ].join(';')
+  return el
+}
 
 // Deterministic starfield background (data-URI SVG, module scope — client-only
 // module, so no hydration concern). Mulberry32 keeps it stable across builds.
@@ -620,50 +635,11 @@ function GlobeMap({
     venuesByIdRef.current = new Map(venues.map((v) => [v.id, v]))
   }, [venues])
 
-  // Venue name labels, as DOM markers for the same reasons the scene labels
-  // are: app font, no glyph-server dependency. Anchored below the pin so the
-  // name never covers the mark it belongs to.
-  // A stacked pin is named by its stack marker, not by one member's label, and
-  // the marker's label claims its point in the declutter.
-  const labelledVenueIds = useMemo(() => {
-    if (venueStacks.length === 0) return labelledVenuePinIds(venues)
-    const stacked = new Set(venueStacks.flatMap((s) => s.venueIds))
-    return labelledVenuePinIds(
-      venues.filter((v) => !stacked.has(v.id)),
-      VENUE_LABEL_DECLUTTER_KM,
-      venueStacks,
-    )
-  }, [venues, venueStacks])
-  useEffect(() => {
-    if (!mapReady || venues.length === 0) return
-    const markers = venues.filter((v) => labelledVenueIds.has(v.id)).map((v) => {
-      const el = document.createElement('div')
-      el.textContent = v.name
-      el.style.cssText = [
-        'pointer-events: none',
-        'user-select: none',
-        'white-space: nowrap',
-        MAP_LABEL_INK,
-        'font-size: 12px',
-        'font-weight: 500',
-        'letter-spacing: 0.01em',
-        MAP_LABEL_HALO,
-      ].join(';')
-      return new maplibregl.Marker({
-        element: el,
-        anchor: 'top',
-        offset: [0, Math.ceil(venuePinRadiusPx(v.upcomingShowCount)) + 3],
-      })
-        .setLngLat([v.lng, v.lat])
-        .addTo(mapReady)
-    })
-    return () => {
-      for (const m of markers) m.remove()
-    }
-  }, [mapReady, venues, labelledVenueIds])
-
   // Stack markers: a counted button per point where several venues pin, as a
-  // DOM marker so it is a real, focusable target in the app font.
+  // DOM marker so it is a real, focusable target in the map's font. The live
+  // markers are kept for the venue name layout, which places each marker's
+  // badge and label boxes from STACK_MARKER_ANCHOR and the marker's offset.
+  const stackMarkersRef = useRef<maplibregl.Marker[]>([])
   useEffect(() => {
     if (!mapReady || venueStacks.length === 0) return
     const markers = venueStacks.map((stack) => {
@@ -712,16 +688,35 @@ function GlobeMap({
         element: button,
         // Anchored by the top edge and lifted half a badge, so the badge's
         // centre sits on the shared point and the label hangs below it.
-        anchor: 'top',
+        anchor: STACK_MARKER_ANCHOR,
         offset: [0, -STACK_BADGE_PX / 2],
       })
         .setLngLat([stack.lng, stack.lat])
         .addTo(mapReady)
     })
+    stackMarkersRef.current = markers
     return () => {
+      stackMarkersRef.current = []
       for (const m of markers) m.remove()
     }
   }, [mapReady, venueStacks])
+
+  // Venue name labels, as DOM markers for the same reasons the scene labels
+  // are: the map's font, no glyph-server dependency. Anchored below the pin
+  // so the name never covers the mark it belongs to. A stacked pin is named
+  // by its stack marker, not by one member's label, and a name that would
+  // overlap a stack marker on screen yields to it (venueNameLabels.ts).
+  // Declared after the stack marker effect and keyed on the same stacks, so
+  // the markers it reads are the ones on the map.
+  useEffect(() => {
+    if (!mapReady || venues.length === 0) return
+    const stacked = new Set(venueStacks.flatMap((s) => s.venueIds))
+    return mountVenueNameLabels(mapReady, {
+      venues: venues.filter((v) => !stacked.has(v.id)),
+      labelElement: venueNameLabelElement,
+      stackMarkers: stackMarkersRef.current,
+    })
+  }, [mapReady, venues, venueStacks])
 
   // Attribution: the OpenStreetMap credit is a license requirement (ODbL), so
   // the control is always mounted and never compact (OSM's guidance frowns on

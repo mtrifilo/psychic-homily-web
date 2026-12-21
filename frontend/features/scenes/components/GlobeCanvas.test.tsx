@@ -216,6 +216,17 @@ const stub = vi.hoisted(() => {
       map.container.appendChild(this.element)
       return this
     }
+    getElement() {
+      return this.element
+    }
+    getLngLat() {
+      const [lng, lat] = this.lngLat ?? [0, 0]
+      return { lng, lat }
+    }
+    getOffset() {
+      const [x, y] = (this.options.offset as [number, number] | undefined) ?? [0, 0]
+      return { x, y }
+    }
     remove() {
       this.removed = true
       this.element.remove()
@@ -511,6 +522,109 @@ describe('GlobeCanvas sheet-layout seams', () => {
       zoom: 13,
       bounds: { west: -87.7, south: 41.8, east: -87.5, north: 41.95 },
     })
+  })
+
+  it('lays the venue names out again when the camera settles, never while it moves', () => {
+    const busy: VenuePin = { ...PINS[0], id: 7, name: 'Empty Bottle', lat: 41.9, upcomingShowCount: 20 }
+    const quiet: VenuePin = { ...PINS[2], id: 8, name: 'Thalia Hall', lat: 41.91, upcomingShowCount: 2 }
+    const screenAt = new Map<string, { x: number; y: number }>([
+      [`${busy.lng},${busy.lat}`, { x: 100, y: 110 }],
+      // 10 px above the busier pin: the two names overlap.
+      [`${quiet.lng},${quiet.lat}`, { x: 100, y: 100 }],
+    ])
+    const project = vi
+      .spyOn(stub.StubMap.prototype, 'project')
+      .mockImplementation(([lng, lat]: [number, number]) => screenAt.get(`${lng},${lat}`) ?? stub.state.projectedPoint)
+    // Every element measures 7 px a character by one 18 px line.
+    const rects = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        const width = (this.textContent ?? '').length * 7
+        return { x: 0, y: 0, left: 0, top: 0, width, height: 18, right: width, bottom: 18, toJSON: () => ({}) }
+      })
+    const names = () =>
+      [...document.querySelectorAll('[data-testid="atlas-venue-label"]')].map((el) => el.textContent).sort()
+    try {
+      const { map } = renderCanvas({ venues: [quiet, busy] })
+      expect(names()).toEqual(['Empty Bottle'])
+
+      // Zoomed in until the names clear each other: nothing changes mid-gesture.
+      screenAt.set(`${quiet.lng},${quiet.lat}`, { x: 100, y: 30 })
+      act(() => {
+        for (let frame = 0; frame < 30; frame++) {
+          map.fire('move')
+          map.fire('zoom')
+        }
+      })
+      expect(names()).toEqual(['Empty Bottle'])
+
+      act(() => map.fire('moveend'))
+      expect(names()).toEqual(['Empty Bottle', 'Thalia Hall'])
+    } finally {
+      project.mockRestore()
+      rects.mockRestore()
+    }
+  })
+
+  it('hides a venue name that would sit on the stack marker this canvas draws, and shows it once clear', () => {
+    const near: VenuePin = { ...PINS[2], id: 9, name: 'Valley Bar', lat: 41.881, upcomingShowCount: 57 }
+    const screenAt = new Map<string, { x: number; y: number }>([
+      [`${STACK.lng},${STACK.lat}`, { x: 200, y: 400 }],
+      // 60 px above the stack's point: the name clears the badge.
+      [`${near.lng},${near.lat}`, { x: 200, y: 340 }],
+    ])
+    const project = vi
+      .spyOn(stub.StubMap.prototype, 'project')
+      .mockImplementation(([lng, lat]: [number, number]) => screenAt.get(`${lng},${lat}`) ?? stub.state.projectedPoint)
+    // The stack button lays out as a 24 px badge over a label 2 px below it;
+    // every other element is 7 px a character by one 18 px line.
+    const box = (left: number, top: number, width: number, height: number) => ({
+      x: left, y: top, left, top, width, height, right: left + width, bottom: top + height, toJSON: () => ({}),
+    })
+    const rects = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        const textWidth = (this.textContent ?? '').length * 7
+        const stackButton = this.closest('[data-testid="atlas-venue-stack"]') as HTMLElement | null
+        if (!stackButton) return box(0, 0, textWidth, 18)
+        const labelWidth = (stackButton.lastElementChild?.textContent ?? '').length * 7
+        const width = Math.max(24, labelWidth)
+        if (this === stackButton) return box(0, 0, width, 44)
+        if (this === stackButton.firstElementChild) return box((width - 24) / 2, 0, 24, 24)
+        return box((width - labelWidth) / 2, 26, labelWidth, 18)
+      })
+    const names = () =>
+      [...document.querySelectorAll('[data-testid="atlas-venue-label"]')].map((el) => el.textContent)
+    try {
+      const { map, rerender, props } = renderCanvas({
+        venues: [PINS[0], PINS[1], near],
+        venueStacks: [STACK],
+        onVenueStackSelect: vi.fn(),
+      })
+      expect(names()).toEqual(['Valley Bar'])
+
+      // Zoomed out: the pin nearly touches the badge and its name would sit on it.
+      screenAt.set(`${near.lng},${near.lat}`, { x: 202, y: 391 })
+      act(() => map.fire('moveend'))
+      expect(names()).toEqual([])
+      expect(screen.getByRole('button', { name: STACK.label })).toBeInTheDocument()
+
+      screenAt.set(`${near.lng},${near.lat}`, { x: 200, y: 340 })
+      act(() => map.fire('moveend'))
+      expect(names()).toEqual(['Valley Bar'])
+
+      // Zoomed out again, then the stack goes (a filter thins its point):
+      // the removed marker no longer blocks the name, which beats the
+      // quieter venues left at that point.
+      screenAt.set(`${near.lng},${near.lat}`, { x: 202, y: 391 })
+      act(() => map.fire('moveend'))
+      expect(names()).toEqual([])
+      rerender(<GlobeCanvas {...props} venueStacks={[]} />)
+      expect(names()).toEqual(['Valley Bar'])
+    } finally {
+      project.mockRestore()
+      rects.mockRestore()
+    }
   })
 })
 
