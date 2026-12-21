@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"psychic-homily-backend/internal/services/catalog"
 	"psychic-homily-backend/internal/services/pipeline"
@@ -85,6 +86,8 @@ type ArtistRelsAdapter struct {
 }
 
 // NewArtistRelsAdapter wraps the shared MusicBrainz client for artist-rels.
+// client is one from pipeline.NewMusicBrainzClient, which never retries; the
+// lookups that send once use it as it is.
 func NewArtistRelsAdapter(client *pipeline.MusicBrainzClient) ArtistRelsAdapter {
 	return ArtistRelsAdapter{client: client}
 }
@@ -92,12 +95,14 @@ func NewArtistRelsAdapter(client *pipeline.MusicBrainzClient) ArtistRelsAdapter 
 // ForPass returns lookups on a fresh WithDeclineRetry view of the client, so
 // a pass's retries stop only on that pass's own give-ups.
 func (a ArtistRelsAdapter) ForPass() catalog.MBArtistRelsLookups {
-	return artistRelsPass{client: a.client.WithDeclineRetry()}
+	return artistRelsPass{retrying: a.client.WithDeclineRetry(), once: a.client}
 }
 
-// artistRelsPass is one pass's lookups over one retrying view.
+// artistRelsPass is one pass's lookups over one retrying view and the plain
+// client.
 type artistRelsPass struct {
-	client *pipeline.MusicBrainzClient
+	retrying *pipeline.MusicBrainzClient
+	once     *pipeline.MusicBrainzClient
 }
 
 // LookupArtistArtistRelations reports the client's decline handling for the
@@ -106,7 +111,42 @@ type artistRelsPass struct {
 // the pass had stopped retrying.
 func (a artistRelsPass) LookupArtistArtistRelations(ctx context.Context, mbid string) ([]catalog.MBArtistRel, catalog.MBLookupReport, error) {
 	var stats pipeline.DeclineStats
-	raw, err := a.client.WithDeclineStats(&stats).LookupArtistArtistRelations(ctx, mbid)
+	raw, err := a.retrying.WithDeclineStats(&stats).LookupArtistArtistRelations(ctx, mbid)
+	return toArtistRelsResult(raw, stats, err)
+}
+
+// LookupArtistArtistRelationsOnce sends the lookup on the plain client. When
+// the client refuses it unsent because a Retry-After pause is running, it
+// waits, honouring ctx, until that pause ends and asks once more; a refusal
+// then is a failed lookup. The wait counts as back-off wait and the second
+// ask as a retry.
+func (a artistRelsPass) LookupArtistArtistRelationsOnce(ctx context.Context, mbid string) ([]catalog.MBArtistRel, catalog.MBLookupReport, error) {
+	var stats pipeline.DeclineStats
+	client := a.once.WithDeclineStats(&stats)
+	raw, err := client.LookupArtistArtistRelations(ctx, mbid)
+	var declined *pipeline.DeclinedError
+	if errors.As(err, &declined) && declined.StatusCode == 0 {
+		start := time.Now()
+		timer := time.NewTimer(time.Until(declined.Until))
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+		}
+		timer.Stop()
+		stats.BackoffWait += time.Since(start)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return toArtistRelsResult(nil, stats, ctxErr)
+		}
+		stats.Retries++
+		raw, err = client.LookupArtistArtistRelations(ctx, mbid)
+	}
+	return toArtistRelsResult(raw, stats, err)
+}
+
+// toArtistRelsResult maps one lookup's outcome and decline stats to the
+// catalog types, wrapping a final decline as LookupArtistArtistRelations
+// documents.
+func toArtistRelsResult(raw []pipeline.MBArtistRelation, stats pipeline.DeclineStats, err error) ([]catalog.MBArtistRel, catalog.MBLookupReport, error) {
 	report := catalog.MBLookupReport{
 		Declines:    stats.Declines,
 		Retries:     stats.Retries,

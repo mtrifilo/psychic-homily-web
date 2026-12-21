@@ -94,6 +94,8 @@ func main() {
 	fmt.Printf("Declined, recovered:   %d\n", result.LookupsDeclinedRecovered)
 	fmt.Printf("Retries:               %d\n", result.LookupRetries)
 	fmt.Printf("Back-off wait:         %s\n", result.BackoffWait)
+	fmt.Printf("Wait limit reached:    %t\n", result.BackoffWaitLimitReached)
+	fmt.Printf("Lookups after limit:   %d\n", result.LookupsAfterWaitLimit)
 	fmt.Printf("Peers skipped:         %d\n", result.PeersSkipped)
 	fmt.Printf("member_of upserted:    %d\n", result.MemberOfUpserted)
 	fmt.Printf("side_project upserted: %d\n", result.SideProjectUpserted)

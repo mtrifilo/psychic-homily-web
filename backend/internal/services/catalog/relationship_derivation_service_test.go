@@ -41,6 +41,10 @@ func newBlockingMBRels() *blockingMBRels {
 
 func (f *blockingMBRels) ForPass() MBArtistRelsLookups { return f }
 
+func (f *blockingMBRels) LookupArtistArtistRelationsOnce(ctx context.Context, mbid string) ([]MBArtistRel, MBLookupReport, error) {
+	return f.LookupArtistArtistRelations(ctx, mbid)
+}
+
 func (f *blockingMBRels) LookupArtistArtistRelations(ctx context.Context, _ string) ([]MBArtistRel, MBLookupReport, error) {
 	f.calls.Add(1)
 	f.enteredOnce.Do(func() { close(f.entered) })

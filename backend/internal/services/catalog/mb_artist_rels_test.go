@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -55,6 +56,10 @@ type fakeMBRels struct {
 }
 
 func (f *fakeMBRels) ForPass() MBArtistRelsLookups { return f }
+
+func (f *fakeMBRels) LookupArtistArtistRelationsOnce(ctx context.Context, mbid string) ([]MBArtistRel, MBLookupReport, error) {
+	return f.LookupArtistArtistRelations(ctx, mbid)
+}
 
 func (f *fakeMBRels) LookupArtistArtistRelations(_ context.Context, mbid string) ([]MBArtistRel, MBLookupReport, error) {
 	if f.err != nil {
@@ -272,6 +277,10 @@ type cancellingMBRels struct {
 
 func (f *cancellingMBRels) ForPass() MBArtistRelsLookups { return f }
 
+func (f *cancellingMBRels) LookupArtistArtistRelationsOnce(ctx context.Context, mbid string) ([]MBArtistRel, MBLookupReport, error) {
+	return f.LookupArtistArtistRelations(ctx, mbid)
+}
+
 func (f *cancellingMBRels) LookupArtistArtistRelations(ctx context.Context, mbid string) ([]MBArtistRel, MBLookupReport, error) {
 	f.calls++
 	if mbid == f.cancelMBID {
@@ -292,6 +301,10 @@ type failingMBRels struct {
 
 func (f *failingMBRels) ForPass() MBArtistRelsLookups { return f }
 
+func (f *failingMBRels) LookupArtistArtistRelationsOnce(ctx context.Context, mbid string) ([]MBArtistRel, MBLookupReport, error) {
+	return f.LookupArtistArtistRelations(ctx, mbid)
+}
+
 func (f *failingMBRels) LookupArtistArtistRelations(_ context.Context, mbid string) ([]MBArtistRel, MBLookupReport, error) {
 	if f.calls != nil {
 		*f.calls++
@@ -310,6 +323,10 @@ type scriptedMBRels struct {
 }
 
 func (f *scriptedMBRels) ForPass() MBArtistRelsLookups { return f }
+
+func (f *scriptedMBRels) LookupArtistArtistRelationsOnce(ctx context.Context, mbid string) ([]MBArtistRel, MBLookupReport, error) {
+	return f.LookupArtistArtistRelations(ctx, mbid)
+}
 
 func (f *scriptedMBRels) LookupArtistArtistRelations(_ context.Context, mbid string) ([]MBArtistRel, MBLookupReport, error) {
 	f.calls = append(f.calls, mbid)
@@ -381,4 +398,130 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDeriveMusicBrain
 	var count int64
 	suite.db.Model(&catalogm.ArtistRelationship{}).Count(&count)
 	suite.Equal(int64(0), count)
+}
+
+// waitLimitMBRels answers each MBID with a fixed report and error, the same
+// on both lookups, and records which lookup each MBID went through.
+type waitLimitMBRels struct {
+	reports map[string]MBLookupReport
+	errs    map[string]error
+	calls   []string
+}
+
+func (f *waitLimitMBRels) ForPass() MBArtistRelsLookups { return f }
+
+func (f *waitLimitMBRels) LookupArtistArtistRelations(_ context.Context, mbid string) ([]MBArtistRel, MBLookupReport, error) {
+	f.calls = append(f.calls, "retrying:"+mbid)
+	return nil, f.reports[mbid], f.errs[mbid]
+}
+
+func (f *waitLimitMBRels) LookupArtistArtistRelationsOnce(_ context.Context, mbid string) ([]MBArtistRel, MBLookupReport, error) {
+	f.calls = append(f.calls, "once:"+mbid)
+	return nil, f.reports[mbid], f.errs[mbid]
+}
+
+// seedStaleMemberOf creates one artist per mbid and a stale auto-derived
+// member_of edge between the first and last, which no lookup returns.
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) seedStaleMemberOf(mbids ...string) (uint, uint) {
+	ids := make([]uint, len(mbids))
+	for i, mbid := range mbids {
+		ids[i] = suite.createArtistWithMBID(mbid, mbid)
+	}
+	src, tgt := catalogm.CanonicalOrder(ids[0], ids[len(ids)-1])
+	suite.Require().NoError(suite.db.Create(&catalogm.ArtistRelationship{
+		SourceArtistID: src, TargetArtistID: tgt,
+		RelationshipType: catalogm.RelationshipTypeMemberOf,
+		Score:            1.0, AutoDerived: true,
+		CreatedAt: time.Now().Add(-time.Hour), UpdatedAt: time.Now().Add(-time.Hour),
+	}).Error)
+	return src, tgt
+}
+
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) memberOfEdgeExists(src, tgt uint) bool {
+	var n int64
+	suite.Require().NoError(suite.db.Model(&catalogm.ArtistRelationship{}).
+		Where("source_artist_id = ? AND target_artist_id = ? AND relationship_type = ?", src, tgt, catalogm.RelationshipTypeMemberOf).
+		Count(&n).Error)
+	return n == 1
+}
+
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDeriveMusicBrainzArtistRels_WaitLimitReachedPartWay() {
+	logs := captureDefaultSlog(suite.T())
+	src, tgt := suite.seedStaleMemberOf("mbid-a", "mbid-b", "mbid-c", "mbid-d", "mbid-e")
+	declined := fmt.Errorf("%w: rate limited (HTTP 503)", ErrMBLookupDeclined)
+	client := &waitLimitMBRels{
+		reports: map[string]MBLookupReport{
+			"mbid-a": {Declines: 2, Retries: 2, BackoffWait: 4 * time.Second},
+			// The total crosses the limit during this lookup, which keeps its retries.
+			"mbid-b": {Declines: 3, Retries: 3, BackoffWait: 7 * time.Second},
+			"mbid-d": {Declines: 1},
+		},
+		errs: map[string]error{"mbid-d": declined},
+	}
+	suite.svc.SetArtistRelsClient(client)
+
+	result, err := suite.svc.DeriveMusicBrainzArtistRelsWithOptions(context.Background(),
+		MusicBrainzArtistRelsOptions{BackoffWaitLimit: 10 * time.Second})
+	suite.Require().NoError(err)
+
+	suite.Equal([]string{
+		"retrying:mbid-a", "retrying:mbid-b",
+		"once:mbid-c", "once:mbid-d", "once:mbid-e",
+	}, client.calls, "every artist is visited; lookups from the limit on are sent once")
+	suite.True(result.BackoffWaitLimitReached)
+	suite.Equal(3, result.LookupsAfterWaitLimit)
+	suite.Equal(1, result.LookupsFailed)
+	suite.Equal(1, result.LookupsGaveUp)
+	suite.Equal(0, result.LookupsNotAttempted)
+	suite.Equal(11*time.Second, result.BackoffWait)
+	suite.True(suite.memberOfEdgeExists(src, tgt), "no stale reconcile after a failed lookup")
+
+	out := logs.String()
+	suite.Equal(1, strings.Count(out, "reached its back-off wait limit"), "one line when the limit is reached")
+	suite.Contains(out, "lookups_done=2 lookups_left=3 backoff_wait=11s backoff_wait_limit=10s")
+	suite.Equal(1, strings.Count(out, "level=WARN"), "one WARN per pass")
+	suite.Contains(out, "backoff_wait_limit_reached=true lookups_after_wait_limit=3")
+}
+
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDeriveMusicBrainzArtistRels_WaitLimitNotReached() {
+	logs := captureDefaultSlog(suite.T())
+	src, tgt := suite.seedStaleMemberOf("mbid-a", "mbid-b", "mbid-c")
+	client := &waitLimitMBRels{reports: map[string]MBLookupReport{
+		"mbid-a": {Declines: 4, Retries: 4, BackoffWait: 30 * time.Minute},
+		"mbid-b": {Declines: 5, Retries: 5, BackoffWait: 89 * time.Minute},
+	}}
+	suite.svc.SetArtistRelsClient(client)
+
+	result, err := suite.svc.DeriveMusicBrainzArtistRels(context.Background())
+	suite.Require().NoError(err)
+
+	suite.Equal([]string{"retrying:mbid-a", "retrying:mbid-b", "retrying:mbid-c"}, client.calls)
+	suite.False(result.BackoffWaitLimitReached)
+	suite.Equal(0, result.LookupsAfterWaitLimit)
+	suite.Equal(0, result.LookupsFailed)
+	suite.Equal(2, result.LookupsDeclinedRecovered)
+	suite.False(suite.memberOfEdgeExists(src, tgt), "the stale reconcile ran")
+	suite.NotContains(logs.String(), "wait limit")
+}
+
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDeriveMusicBrainzArtistRels_NextPassStartsWithFullWaitAllowance() {
+	_, _ = suite.seedStaleMemberOf("mbid-a", "mbid-b", "mbid-c")
+	client := &waitLimitMBRels{reports: map[string]MBLookupReport{
+		"mbid-a": {Declines: 1, Retries: 1, BackoffWait: 2 * time.Second},
+	}}
+	suite.svc.SetArtistRelsClient(client)
+	opts := MusicBrainzArtistRelsOptions{BackoffWaitLimit: time.Second}
+
+	first, err := suite.svc.DeriveMusicBrainzArtistRelsWithOptions(context.Background(), opts)
+	suite.Require().NoError(err)
+	suite.True(first.BackoffWaitLimitReached)
+	suite.Equal([]string{"retrying:mbid-a", "once:mbid-b", "once:mbid-c"}, client.calls)
+
+	client.calls = nil
+	client.reports = nil
+	second, err := suite.svc.DeriveMusicBrainzArtistRelsWithOptions(context.Background(), opts)
+	suite.Require().NoError(err)
+	suite.False(second.BackoffWaitLimitReached)
+	suite.Equal(0, second.LookupsAfterWaitLimit)
+	suite.Equal([]string{"retrying:mbid-a", "retrying:mbid-b", "retrying:mbid-c"}, client.calls)
 }
