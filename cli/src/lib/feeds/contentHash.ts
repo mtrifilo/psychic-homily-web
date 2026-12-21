@@ -1,5 +1,5 @@
 /**
- * The content hash a scripted refresh stores as last_content_hash.
+ * The content hash a refresh stamp stores as last_content_hash.
  *
  * Canonical form, version 1: each event becomes the array
  *   [date, title, [[act name, set type], ...], doors_at, music_at, price,
@@ -18,7 +18,8 @@
  * past-date and date-bound filters), so "unchanged" means those events read
  * the same as when the source was last stamped. Because past events leave the
  * set, a feed whose earliest event has passed since the last stamp hashes as
- * changed. Every FeedEvent field but the room and the feed's own marks, which
+ * changed even when the feed itself did not change: one stored digest cannot
+ * tell an event that passed from one that was removed. Every FeedEvent field but the room and the feed's own marks, which
  * the filters read, is hashed.
  */
 import { createHash } from "node:crypto";

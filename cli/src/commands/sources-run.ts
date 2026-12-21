@@ -9,8 +9,9 @@
  * Without --confirm or --mark-refreshed it writes nothing. With --confirm an
  * unchanged source is stamped with its hash and a failing one has its failure
  * recorded; a changed source is left unstamped, so it stays stale for an
- * agent's refresh. After that refresh, --mark-refreshed stamps one source
- * with its current hash when its feed passes the checks.
+ * agent's refresh. After that refresh, --mark-refreshed <hash> stamps one
+ * source when its feed passes the checks and still hashes to the hash the
+ * agent refreshed against.
  */
 import { APIClient, APIError } from "../lib/api";
 import type { EnvironmentConfig } from "../lib/types";
@@ -40,9 +41,16 @@ export type Outcome = "unchanged" | "changed" | "failed" | "error";
 /**
  * What a run may write. "dry-run": nothing. "confirm": an unchanged source's
  * stamp or a failing source's failure record. "mark-refreshed": one source's
- * stamp with its current hash, after an agent has refreshed it.
+ * stamp after an agent has refreshed it, only while the feed still hashes to
+ * expectedHash, so a feed that changed after the agent read it, or another
+ * source's id, is never stamped as reviewed.
  */
-export type WriteMode = "dry-run" | "confirm" | "mark-refreshed";
+export type WriteMode =
+  | { kind: "dry-run" }
+  | { kind: "confirm" }
+  | { kind: "mark-refreshed"; expectedHash: string };
+
+const CONTENT_HASH_FORMAT = /^[0-9a-f]{64}$/;
 
 export interface SourceReport {
   entity_type: string;
@@ -53,7 +61,7 @@ export interface SourceReport {
   events_kept: number;
   dropped: DroppedCounts;
   checks: CheckResult[];
-  /** For "changed": the source needs an agent refresh. */
+  /** "changed": the hash differs from the stored one; unless stamped, the source needs an agent refresh. */
   outcome: Outcome;
   /** The hash stored by the last stamped refresh, which content_hash is compared with. */
   previous_content_hash: string | null;
@@ -81,16 +89,21 @@ export interface Selection {
 
 export interface WriteFlags {
   confirm?: boolean;
-  markRefreshed?: boolean;
+  /** The content hash the agent refreshed against. */
+  markRefreshed?: string;
   stale?: string;
 }
 
 /** The write mode the flags ask for. --mark-refreshed names one source and stands alone. */
 export function writeMode(flags: WriteFlags): WriteMode {
-  if (!flags.markRefreshed) return flags.confirm ? "confirm" : "dry-run";
+  if (flags.markRefreshed === undefined) return { kind: flags.confirm ? "confirm" : "dry-run" };
   if (flags.stale !== undefined) throw new Error("--mark-refreshed needs one named source, not --stale");
   if (flags.confirm) throw new Error("--mark-refreshed writes on its own; drop --confirm");
-  return "mark-refreshed";
+  const expectedHash = flags.markRefreshed.trim().toLowerCase();
+  if (!CONTENT_HASH_FORMAT.test(expectedHash)) {
+    throw new Error("--mark-refreshed takes the 64-character content hash the refresh was made against (content_hash in the run report)");
+  }
+  return { kind: "mark-refreshed", expectedHash };
 }
 
 export interface SelectedSources {
@@ -226,7 +239,8 @@ function failedChecksReason(checks: CheckResult[]): string {
  *  - "error", recorded nowhere: any other failure of our own API (the venue
  *    lookup other than a 404, the venue search, the stored count, or a write).
  * "mark-refreshed" stamps an unchanged or changed source with its current
- * hash and never records a failure. Writes go only to the source's own row.
+ * hash only when that hash is the expected one, and never records a failure.
+ * Writes go only to the source's own row.
  */
 export async function checkSource(source: SourceConfigInfo, deps: RunDeps, mode: WriteMode): Promise<SourceReport> {
   const report = blankReport(source);
@@ -234,7 +248,7 @@ export async function checkSource(source: SourceConfigInfo, deps: RunDeps, mode:
   const fail = async (reason: string): Promise<SourceReport> => {
     report.outcome = "failed";
     report.reason = truncateFailureReason(`${label}: ${reason}`);
-    if (mode === "confirm") {
+    if (mode.kind === "confirm") {
       try {
         await recordFailure(deps.client, source.entity_type, String(source.entity_id), report.reason);
         report.failure_recorded = true;
@@ -275,7 +289,10 @@ export async function checkSource(source: SourceConfigInfo, deps: RunDeps, mode:
     report.content_hash = hash;
     // The checks passed, so an empty feed here means nothing upcoming is stored either.
     report.outcome = upcoming.length === 0 || hash === source.last_content_hash ? "unchanged" : "changed";
-    const stamp = mode === "mark-refreshed" || (mode === "confirm" && report.outcome === "unchanged");
+    if (mode.kind === "mark-refreshed" && hash !== mode.expectedHash) {
+      report.reason = `the feed now hashes to ${hash}, not ${mode.expectedHash}: it changed after the refresh read it, so check the source again`;
+    }
+    const stamp = mode.kind === "confirm" ? report.outcome === "unchanged" : mode.kind === "mark-refreshed" && hash === mode.expectedHash;
     if (stamp) {
       await recordRefresh(deps.client, source.entity_type, String(source.entity_id), hash);
       report.stamped = true;
@@ -315,26 +332,27 @@ export function summarize(reports: SourceReport[], noAdapter: SourceConfigInfo[]
 /** One line for the whole run. */
 export function summaryLine(summary: RunSummary, mode: WriteMode): string {
   // A marked source has had its agent refresh already.
-  const changed = mode === "mark-refreshed" ? "changed" : "changed (needs an agent refresh)";
+  const changed = mode.kind === "mark-refreshed" ? "changed" : "changed (needs an agent refresh)";
   return (
     `${summary.sources} source(s) run: ${summary.unchanged} unchanged, ${summary.changed} ${changed}, ` +
     `${summary.failed} failed, ${summary.errors} errors; ${summary.no_adapter} registered source(s) with no adapter` +
-    (mode === "dry-run" ? ". Dry run: nothing was written" : "")
+    (mode.kind === "dry-run" ? ". Dry run: nothing was written" : "")
   );
 }
 
 function resultLine(r: SourceReport, mode: WriteMode): string {
   const reason = printable(r.reason ?? "");
-  const marked = r.stamped ? "; refresh marked with the current hash" : "";
+  if (mode.kind === "mark-refreshed" && r.outcome !== "error") {
+    if (r.stamped) return `${r.outcome === "changed" ? "changed since the last stamp" : "unchanged"}; refresh marked`;
+    return `${r.outcome}: not marked refreshed: ${reason}`;
+  }
   switch (r.outcome) {
     case "unchanged":
-      if (mode === "mark-refreshed") return `unchanged${marked}`;
-      return mode === "confirm" ? "unchanged; refresh stamped" : "unchanged (--confirm would stamp the refresh)";
+      return mode.kind === "confirm" ? "unchanged; refresh stamped" : "unchanged (--confirm would stamp the refresh)";
     case "changed":
-      return mode === "mark-refreshed" ? `changed since the last stamp${marked}` : "changed: needs an agent refresh (nothing stamped)";
+      return "changed: needs an agent refresh (nothing stamped)";
     case "failed":
-      if (mode === "mark-refreshed") return `failed: ${reason} (not marked refreshed)`;
-      return `failed: ${reason}${r.failure_recorded ? " (failure recorded)" : mode === "confirm" ? "" : " (--confirm would record it)"}`;
+      return `failed: ${reason}${r.failure_recorded ? " (failure recorded)" : mode.kind === "confirm" ? "" : " (--confirm would record it)"}`;
     case "error":
       return `error, nothing recorded: ${reason}`;
   }
@@ -373,7 +391,8 @@ function printNoAdapter(noAdapter: SourceConfigInfo[]): void {
 
 export interface RunOptions extends Selection {
   confirm?: boolean;
-  markRefreshed?: boolean;
+  /** The content hash the agent refreshed against. */
+  markRefreshed?: string;
   json?: boolean;
 }
 
@@ -400,7 +419,7 @@ export async function runSourcesRun(
 ): Promise<void> {
   const deps = makeDeps(env, opts);
   const confirm = !!opts.confirm;
-  const markRefreshed = !!opts.markRefreshed;
+  const markRefreshed = opts.markRefreshed !== undefined;
   let mode: WriteMode;
   let selected: SelectedSources;
   try {
@@ -437,5 +456,5 @@ export async function runSourcesRun(
   }
   // A failed or errored source needs a person or an agent, so the run says so.
   if (summary.failed > 0 || summary.errors > 0) process.exitCode = 1;
-  if (mode === "mark-refreshed" && !reports.some((r) => r.stamped)) process.exitCode = 1;
+  if (mode.kind === "mark-refreshed" && !reports.some((r) => r.stamped)) process.exitCode = 1;
 }

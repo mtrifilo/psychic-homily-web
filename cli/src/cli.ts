@@ -231,8 +231,9 @@ sourcesCmd
   .option("--max-failures <n>", "With --stale, pass over sources at or over this consecutive-failure count")
   .option("--confirm", "Stamp an unchanged source's refresh with its content hash, or record a failure; a changed source is not stamped")
   .option(
-    "--mark-refreshed",
-    "After an agent has refreshed this one source: stamp the refresh with the feed's current hash if the feed passes the checks",
+    "--mark-refreshed <content-hash>",
+    "After an agent has refreshed this one source against <content-hash> (content_hash in the run report): stamp the refresh " +
+      "if the feed passes the checks and still hashes to it",
   )
   .option("--json", "Print the per-source report as JSON on stdout")
   .addOption(

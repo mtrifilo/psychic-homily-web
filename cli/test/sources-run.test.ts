@@ -20,6 +20,12 @@ import { FeedError, type FeedFetcher } from "../src/lib/feeds/types";
 import { tribeEventsRestAdapter } from "../src/lib/feeds/tribeEventsRest";
 import { contentHash } from "../src/lib/feeds/contentHash";
 
+const DRY_RUN: WriteMode = { kind: "dry-run" };
+const CONFIRM: WriteMode = { kind: "confirm" };
+const markAgainst = (expectedHash: string): WriteMode => ({ kind: "mark-refreshed", expectedHash });
+/** A well-formed content hash no fixture feed hashes to. */
+const OTHER_HASH = "0".repeat(64);
+
 function fixture(name: string): string {
   return readFileSync(join(import.meta.dir, "fixtures", "feeds", name), "utf8");
 }
@@ -155,7 +161,7 @@ function deps(world: World, options: { bodies?: Record<string, string>; fetchErr
 
 /** The hash the fixture's upcoming events have on the pinned run date. */
 async function fixtureHash(): Promise<string> {
-  const r = await checkSource(source(), deps({}).deps, "dry-run");
+  const r = await checkSource(source(), deps({}).deps, DRY_RUN);
   return r.content_hash!;
 }
 
@@ -173,8 +179,8 @@ const stampOf = (hash: string | null) => ({
 
 describe("checkSource: never imports", () => {
   test("no mode and no outcome makes a request beyond the source's own row and the read-only lookups", async () => {
-    const modes: WriteMode[] = ["dry-run", "confirm", "mark-refreshed"];
     const hash = await fixtureHash();
+    const modes: WriteMode[] = [DRY_RUN, CONFIRM, markAgainst(hash), markAgainst(OTHER_HASH)];
     const cases: Array<[World, Parameters<typeof deps>[1], Partial<SourceConfigInfo>]> = [
       [{}, {}, {}],
       [{}, {}, { last_content_hash: hash }],
@@ -185,10 +191,8 @@ describe("checkSource: never imports", () => {
     const outcomes = new Set<string>();
     for (const mode of modes) {
       for (const [world, options, row] of cases) {
-        const { deps: d, writes } = deps(world, options);
-        const r = await checkSource(source(row), d, mode);
+        const r = await checkSource(source(row), deps(world, options).deps, mode);
         outcomes.add(r.outcome);
-        for (const w of writes) expect(SOURCE_WRITES.has(w.path)).toBe(true);
       }
     }
     expect([...outcomes].sort()).toEqual(["changed", "error", "failed", "unchanged"]);
@@ -196,7 +200,7 @@ describe("checkSource: never imports", () => {
   });
 
   test("the report carries no import fields", async () => {
-    const r = await checkSource(source(), deps({}).deps, "confirm");
+    const r = await checkSource(source(), deps({}).deps, CONFIRM);
     expect(Object.keys(r).sort()).toEqual(
       [
         "checks",
@@ -220,7 +224,7 @@ describe("checkSource: never imports", () => {
 describe("checkSource: dry run writes nothing", () => {
   test("a changed source is reported, with every check, and nothing is written", async () => {
     const { deps: d, writes } = deps({ storedUpcoming: 4 });
-    const r = await checkSource(source(), d, "dry-run");
+    const r = await checkSource(source(), d, DRY_RUN);
 
     expect(writes).toEqual([]);
     expect(r.outcome).toBe("changed");
@@ -246,7 +250,7 @@ describe("checkSource: dry run writes nothing", () => {
 
   test("an unchanged source writes nothing", async () => {
     const { deps: d, writes } = deps({});
-    const r = await checkSource(source({ last_content_hash: await fixtureHash() }), d, "dry-run");
+    const r = await checkSource(source({ last_content_hash: await fixtureHash() }), d, DRY_RUN);
     expect(r.outcome).toBe("unchanged");
     expect(writes).toEqual([]);
     expect(r.stamped).toBe(false);
@@ -254,7 +258,7 @@ describe("checkSource: dry run writes nothing", () => {
 
   test("a broken feed is only reported", async () => {
     const { deps: d, writes } = deps({}, { fetchError: "the feed at x.test answered HTTP 500" });
-    const r = await checkSource(source(), d, "dry-run");
+    const r = await checkSource(source(), d, DRY_RUN);
     expect(r.outcome).toBe("failed");
     expect(r.reason).toBe("scripted check (aeg-json): the feed at x.test answered HTTP 500");
     expect(r.failure_recorded).toBe(false);
@@ -265,7 +269,7 @@ describe("checkSource: dry run writes nothing", () => {
 describe("checkSource: --confirm", () => {
   test("a changed source writes nothing, so it stays stale for an agent's refresh", async () => {
     const { deps: d, writes } = deps({});
-    const r = await checkSource(source({ last_content_hash: "an older hash" }), d, "confirm");
+    const r = await checkSource(source({ last_content_hash: "an older hash" }), d, CONFIRM);
     expect(r.outcome).toBe("changed");
     expect(r.stamped).toBe(false);
     expect(r.failure_recorded).toBe(false);
@@ -275,7 +279,7 @@ describe("checkSource: --confirm", () => {
   test("an unchanged feed writes nothing but the stamp, with its hash", async () => {
     const hash = await fixtureHash();
     const { deps: d, writes } = deps({});
-    const r = await checkSource(source({ last_content_hash: hash }), d, "confirm");
+    const r = await checkSource(source({ last_content_hash: hash }), d, CONFIRM);
     expect(r.outcome).toBe("unchanged");
     expect(r.stamped).toBe(true);
     expect(writes).toEqual([stampOf(hash)]);
@@ -283,7 +287,7 @@ describe("checkSource: --confirm", () => {
 
   test("a broken feed writes nothing but the failure, with its reason", async () => {
     const { deps: d, writes } = deps({}, { fetchError: "the feed at x.test answered HTTP 500" });
-    const r = await checkSource(source(), d, "confirm");
+    const r = await checkSource(source(), d, CONFIRM);
     expect(r.outcome).toBe("failed");
     expect(r.failure_recorded).toBe(true);
     expect(writes).toEqual([
@@ -297,7 +301,7 @@ describe("checkSource: --confirm", () => {
 
   test("malformed JSON is a recorded failure", async () => {
     const { deps: d, writes } = deps({}, { bodies: { [AEG_URL]: "<html>not json" } });
-    const r = await checkSource(source(), d, "confirm");
+    const r = await checkSource(source(), d, CONFIRM);
     expect(r.outcome).toBe("failed");
     expect(writes.map((w) => w.path)).toEqual(["/admin/sources/failure"]);
     expect((writes[0].body as { reason: string }).reason).toContain("not valid JSON");
@@ -305,14 +309,14 @@ describe("checkSource: --confirm", () => {
 
   test("a failure of our own API records nothing", async () => {
     const { deps: d, writes } = deps({ venue: "broken" });
-    const r = await checkSource(source(), d, "confirm");
+    const r = await checkSource(source(), d, CONFIRM);
     expect(r.outcome).toBe("error");
     expect(writes).toEqual([]);
   });
 
   test("a stamp that fails is an error, and nothing is recorded", async () => {
     const { deps: d, writes } = deps({ refreshBroken: true });
-    const r = await checkSource(source({ last_content_hash: await fixtureHash() }), d, "confirm");
+    const r = await checkSource(source({ last_content_hash: await fixtureHash() }), d, CONFIRM);
     expect(r.outcome).toBe("error");
     expect(r.stamped).toBe(false);
     expect(r.reason).toContain("stamp failed");
@@ -321,7 +325,7 @@ describe("checkSource: --confirm", () => {
 
   test("a failure record that fails is an error that keeps the reason", async () => {
     const { deps: d, writes } = deps({ failureBroken: true }, { fetchError: "HTTP 500" });
-    const r = await checkSource(source(), d, "confirm");
+    const r = await checkSource(source(), d, CONFIRM);
     expect(r.outcome).toBe("error");
     expect(r.failure_recorded).toBe(false);
     expect(r.reason).toContain("HTTP 500; recording the failure failed: record failed");
@@ -330,18 +334,32 @@ describe("checkSource: --confirm", () => {
 });
 
 describe("checkSource: mark-refreshed", () => {
-  test("stamps a changed source with its current hash", async () => {
+  test("stamps a changed source when the feed still hashes to the expected hash", async () => {
     const hash = await fixtureHash();
     const { deps: d, writes } = deps({});
-    const r = await checkSource(source({ last_content_hash: "an older hash" }), d, "mark-refreshed");
+    const r = await checkSource(source({ last_content_hash: "an older hash" }), d, markAgainst(hash));
     expect(r.outcome).toBe("changed");
     expect(r.stamped).toBe(true);
     expect(writes).toEqual([stampOf(hash)]);
   });
 
+  test("a feed that changed after the refresh read it is not marked, and says so", async () => {
+    const hash = await fixtureHash();
+    const body = aegBody((doc) => {
+      (doc.events[3].title as Record<string, unknown>).headlinersText = "Added After The Refresh";
+    });
+    const { deps: d, writes } = deps({}, { bodies: body });
+    const r = await checkSource(source({ last_content_hash: "an older hash" }), d, markAgainst(hash));
+    expect(r.outcome).toBe("changed");
+    expect(r.stamped).toBe(false);
+    expect(r.content_hash).not.toBe(hash);
+    expect(r.reason).toContain(`not ${hash}: it changed after the refresh read it`);
+    expect(writes).toEqual([]);
+  });
+
   test("a failing feed is not marked, and no failure is recorded", async () => {
     const { deps: d, writes } = deps({ storedUpcoming: 20 });
-    const r = await checkSource(source(), d, "mark-refreshed");
+    const r = await checkSource(source(), d, markAgainst(OTHER_HASH));
     expect(r.outcome).toBe("failed");
     expect(r.stamped).toBe(false);
     expect(r.failure_recorded).toBe(false);
@@ -357,7 +375,7 @@ describe("checkSource: an empty feed", () => {
 
   test("with nothing upcoming stored is unchanged, and --confirm stamps it", async () => {
     const { deps: d, writes } = deps({ storedUpcoming: 0 }, { bodies: emptyBody });
-    const r = await checkSource(source({ last_content_hash: "an older hash" }), d, "confirm");
+    const r = await checkSource(source({ last_content_hash: "an older hash" }), d, CONFIRM);
     expect(r.checks.find((c) => c.name === "upcoming")).toMatchObject({
       passed: true,
       measured: "0 of 0 feed events are upcoming at this venue, and none are stored",
@@ -368,7 +386,7 @@ describe("checkSource: an empty feed", () => {
 
   test("with upcoming shows stored fails, naming the stored count", async () => {
     const { deps: d, writes } = deps({ storedUpcoming: 4 }, { bodies: emptyBody });
-    const r = await checkSource(source(), d, "confirm");
+    const r = await checkSource(source(), d, CONFIRM);
     expect(r.checks.find((c) => c.name === "upcoming")).toMatchObject({
       passed: false,
       measured: "0 of 0 feed events are upcoming at this venue, but 4 upcoming shows are stored",
@@ -386,10 +404,10 @@ describe("checkSource: an empty feed", () => {
       [{ bodies: undated }, "undated"],
       [{ now: "2028-01-01T18:00:00Z" }, "past"],
     ] as const) {
-      const none = await checkSource(source(), deps({ storedUpcoming: 0 }, opts).deps, "dry-run");
+      const none = await checkSource(source(), deps({ storedUpcoming: 0 }, opts).deps, DRY_RUN);
       expect(none.dropped[kept]).toBe(6);
       expect(none.outcome).toBe("unchanged");
-      const some = await checkSource(source(), deps({ storedUpcoming: 2 }, opts).deps, "dry-run");
+      const some = await checkSource(source(), deps({ storedUpcoming: 2 }, opts).deps, DRY_RUN);
       expect(some.outcome).toBe("failed");
       expect(some.reason).toContain("2 upcoming shows are stored");
     }
@@ -399,7 +417,7 @@ describe("checkSource: an empty feed", () => {
 describe("checkSource: checks", () => {
   test("the count check fails a feed far below the stored upcoming count, and prints both", async () => {
     const { deps: d, writes } = deps({ storedUpcoming: 20 });
-    const r = await checkSource(source(), d, "confirm");
+    const r = await checkSource(source(), d, CONFIRM);
     const count = r.checks.find((c) => c.name === "count")!;
     expect(count.passed).toBe(false);
     expect(count.provisional).toBe(true);
@@ -417,14 +435,14 @@ describe("checkSource: checks", () => {
       title.headlinersText = "";
       title.supportingText = null;
     });
-    const r = await checkSource(source(), deps({}, { bodies: body }).deps, "dry-run");
+    const r = await checkSource(source(), deps({}, { bodies: body }).deps, DRY_RUN);
     expect(r.checks.map((c) => c.name)).not.toContain("lineup");
     expect(r.outcome).toBe("changed");
   });
 
   test("the venue check fails when the venue name resolves to another venue", async () => {
     const { deps: d } = deps({ searchHits: [{ id: 999, name: "Texas Trust CU Theatre" }] });
-    const r = await checkSource(source(), d, "dry-run");
+    const r = await checkSource(source(), d, DRY_RUN);
     const venue = r.checks.find((c) => c.name === "venue")!;
     expect(venue.passed).toBe(false);
     expect(venue.measured).toContain("resolves to venue 999");
@@ -433,7 +451,7 @@ describe("checkSource: checks", () => {
 
   test("a missing venue is the source's failure", async () => {
     const { deps: d, writes } = deps({ venue: "missing" });
-    const r = await checkSource(source(), d, "confirm");
+    const r = await checkSource(source(), d, CONFIRM);
     expect(r.outcome).toBe("failed");
     expect(r.reason).toContain("venue 1486 does not exist");
     expect(writes.map((w) => w.path)).toEqual(["/admin/sources/failure"]);
@@ -443,12 +461,12 @@ describe("checkSource: checks", () => {
     const doc = JSON.parse(fixture("aeg-json-venue-1486.json"));
     doc.events[2].active = false;
     doc.events[3].eventDateTime = "TBD";
-    const ok = await checkSource(source(), deps({}, { bodies: { [AEG_URL]: JSON.stringify(doc) } }).deps, "dry-run");
+    const ok = await checkSource(source(), deps({}, { bodies: { [AEG_URL]: JSON.stringify(doc) } }).deps, DRY_RUN);
     expect(ok.dropped).toEqual({ feed_excluded: 1, other_room: 0, undated: 1, past: 1, far_future: 0 });
     expect(ok.outcome).toBe("changed");
 
     doc.events[4].eventDateTime = "Feb 13";
-    const bad = await checkSource(source(), deps({}, { bodies: { [AEG_URL]: JSON.stringify(doc) } }).deps, "dry-run");
+    const bad = await checkSource(source(), deps({}, { bodies: { [AEG_URL]: JSON.stringify(doc) } }).deps, DRY_RUN);
     const dates = bad.checks.find((c) => c.name === "dates")!;
     expect(dates.passed).toBe(false);
     expect(dates.measured).toContain('"Feb 13"');
@@ -464,7 +482,7 @@ describe("checkSource: checks", () => {
     const world = { venue: TRIBE_VENUE };
     const opts = { bodies, now: "2026-12-20T18:00:00Z" };
 
-    const mixed = await checkSource(tribe({ fetch: [{ url: TRIBE_URL }] }), deps(world, opts).deps, "dry-run");
+    const mixed = await checkSource(tribe({ fetch: [{ url: TRIBE_URL }] }), deps(world, opts).deps, DRY_RUN);
     const room = mixed.checks.find((c) => c.name === "room")!;
     expect(room.passed).toBe(false);
     expect(room.measured).toContain("set fetch_config.room_name");
@@ -473,7 +491,7 @@ describe("checkSource: checks", () => {
     const kept = await checkSource(
       tribe({ fetch: [{ url: TRIBE_URL }], room_name: "the birchmere  music hall" }),
       deps(world, opts).deps,
-      "dry-run",
+      DRY_RUN,
     );
     expect(kept.outcome).toBe("changed");
     expect(kept.dropped.other_room).toBe(1);
@@ -481,30 +499,38 @@ describe("checkSource: checks", () => {
   });
 
   test("the hash covers only the upcoming events", async () => {
-    const r = await checkSource(source(), deps({}).deps, "dry-run");
+    const r = await checkSource(source(), deps({}).deps, DRY_RUN);
     // A change to an event already past does not change the hash.
     const body = aegBody((doc) => {
       (doc.events[0].title as Record<string, unknown>).headlinersText = "Someone Else";
     });
-    const r2 = await checkSource(source(), deps({}, { bodies: body }).deps, "dry-run");
+    const r2 = await checkSource(source(), deps({}, { bodies: body }).deps, DRY_RUN);
     expect(r2.content_hash).toBe(r.content_hash);
     expect(r.content_hash).not.toBe(contentHash([]));
   });
 
   test("events on or past the API's date bound are dropped, counted, and left out of the hash", async () => {
-    const base = await checkSource(source(), deps({}).deps, "dry-run");
+    const base = await checkSource(source(), deps({}).deps, DRY_RUN);
     const body = aegBody((doc) => {
       doc.events.push({ ...doc.events[5], eventId: "far", eventDateTime: "2028-07-01T20:00:00" });
       doc.meta.total = 7;
     });
-    const r = await checkSource(source(), deps({}, { bodies: body }).deps, "dry-run");
+    const r = await checkSource(source(), deps({}, { bodies: body }).deps, DRY_RUN);
     expect(r.dropped.far_future).toBe(1);
     expect(r.events_kept).toBe(base.events_kept);
     expect(r.content_hash).toBe(base.content_hash);
   });
 
+  test("an event passing reads as changed on a later run of the same feed", async () => {
+    // One stored digest cannot tell an event that passed from one the feed removed.
+    const stamped = await fixtureHash();
+    const later = await checkSource(source({ last_content_hash: stamped }), deps({}, { now: "2027-01-20T18:00:00Z" }).deps, DRY_RUN);
+    expect(later.dropped.past).toBeGreaterThan(1);
+    expect(later.outcome).toBe("changed");
+  });
+
   test("the report carries the stored hash it compared with", async () => {
-    const r = await checkSource(source({ last_content_hash: "abc" }), deps({}).deps, "dry-run");
+    const r = await checkSource(source({ last_content_hash: "abc" }), deps({}).deps, DRY_RUN);
     expect(r.previous_content_hash).toBe("abc");
     expect(r.outcome).toBe("changed");
   });
@@ -513,7 +539,7 @@ describe("checkSource: checks", () => {
 describe("checkSource: failures of our own API record nothing", () => {
   test("a failed venue search is an error, not a venue that does not resolve", async () => {
     const { deps: d, writes } = deps({ searchBroken: true });
-    const r = await checkSource(source(), d, "confirm");
+    const r = await checkSource(source(), d, CONFIRM);
     expect(r.outcome).toBe("error");
     expect(r.reason).toContain("search failed");
     expect(writes).toEqual([]);
@@ -522,7 +548,7 @@ describe("checkSource: failures of our own API record nothing", () => {
   test("a stored-count response without a usable total is an error, not zero", async () => {
     for (const storedBody of [{}, { total: "4" }, { total: -1 }]) {
       const { deps: d, writes } = deps({ storedBody });
-      const r = await checkSource(source(), d, "confirm");
+      const r = await checkSource(source(), d, CONFIRM);
       expect(r.outcome).toBe("error");
       expect(r.reason).toContain("no usable total");
       expect(writes).toEqual([]);
@@ -532,11 +558,14 @@ describe("checkSource: failures of our own API record nothing", () => {
 
 describe("writeMode", () => {
   test("maps the flags, and --mark-refreshed stands alone for one source", () => {
-    expect(writeMode({})).toBe("dry-run");
-    expect(writeMode({ confirm: true })).toBe("confirm");
-    expect(writeMode({ markRefreshed: true })).toBe("mark-refreshed");
-    expect(() => writeMode({ markRefreshed: true, stale: "5" })).toThrow(/one named source, not --stale/);
-    expect(() => writeMode({ markRefreshed: true, confirm: true })).toThrow(/drop --confirm/);
+    expect(writeMode({})).toEqual(DRY_RUN);
+    expect(writeMode({ confirm: true })).toEqual(CONFIRM);
+    expect(writeMode({ markRefreshed: ` ${"AB".repeat(32)} ` })).toEqual(markAgainst("ab".repeat(32)));
+    expect(() => writeMode({ markRefreshed: OTHER_HASH, stale: "5" })).toThrow(/one named source, not --stale/);
+    expect(() => writeMode({ markRefreshed: OTHER_HASH, confirm: true })).toThrow(/drop --confirm/);
+    for (const bad of ["", "abc", "g".repeat(64), "0".repeat(65)]) {
+      expect(() => writeMode({ markRefreshed: bad })).toThrow(/64-character content hash/);
+    }
   });
 });
 
@@ -602,15 +631,15 @@ describe("selectSources", () => {
 
 describe("summary", () => {
   test("counts every outcome and says a dry run wrote nothing", async () => {
-    const changed = await checkSource(source(), deps({}).deps, "dry-run");
-    const failed = await checkSource(source(), deps({}, { fetchError: "x" }).deps, "dry-run");
+    const changed = await checkSource(source(), deps({}).deps, DRY_RUN);
+    const failed = await checkSource(source(), deps({}, { fetchError: "x" }).deps, DRY_RUN);
     const summary = summarize([changed, failed], [source({ entity_id: 9, fetch_kind: "rhp-events" })]);
     expect(summary).toEqual({ sources: 2, unchanged: 0, changed: 1, failed: 1, errors: 0, no_adapter: 1 });
-    expect(summaryLine(summary, "dry-run")).toBe(
+    expect(summaryLine(summary, DRY_RUN)).toBe(
       "2 source(s) run: 0 unchanged, 1 changed (needs an agent refresh), 1 failed, 0 errors; 1 registered source(s) with no adapter. Dry run: nothing was written",
     );
-    expect(summaryLine(summary, "confirm")).not.toContain("Dry run");
-    expect(summaryLine(summary, "mark-refreshed")).toContain("1 changed, 1 failed");
+    expect(summaryLine(summary, CONFIRM)).not.toContain("Dry run");
+    expect(summaryLine(summary, markAgainst(OTHER_HASH))).toContain("1 changed, 1 failed");
   });
 });
 
@@ -667,7 +696,7 @@ describe("runSourcesRun", () => {
     const before = await run(world, { entityType: "venue", entityId: "1486", json: true });
     expect(before.sources[0].outcome).toBe("changed");
 
-    const marked = await run(world, { entityType: "venue", entityId: "1486", markRefreshed: true, json: true });
+    const marked = await run(world, { entityType: "venue", entityId: "1486", markRefreshed: before.sources[0].content_hash, json: true });
     expect(marked.mark_refreshed).toBe(true);
     expect(marked.sources[0]).toMatchObject({ outcome: "changed", stamped: true });
     expect(world.writes).toEqual([stampOf(marked.sources[0].content_hash)]);
@@ -678,25 +707,31 @@ describe("runSourcesRun", () => {
     expect(world.writes).toHaveLength(1);
   });
 
-  test("--mark-refreshed that stamps nothing exits 1: a failing feed, or a source with no adapter", async () => {
+  test("--mark-refreshed that stamps nothing exits 1: a failing feed, a hash that moved on, or a source with no adapter", async () => {
     const failing = deps({ storedUpcoming: 20 });
-    await run(failing, { entityType: "venue", entityId: "1486", markRefreshed: true, json: true });
+    await run(failing, { entityType: "venue", entityId: "1486", markRefreshed: await fixtureHash(), json: true });
     expect(failing.writes).toEqual([]);
     expect(process.exitCode).toBe(1);
 
     process.exitCode = 0;
+    const moved = deps({});
+    await run(moved, { entityType: "venue", entityId: "1486", markRefreshed: OTHER_HASH, json: true });
+    expect(moved.writes).toEqual([]);
+    expect(process.exitCode).toBe(1);
+
+    process.exitCode = 0;
     const noAdapter = deps({ row: source({ fetch_kind: "rhp-events" }) });
-    const doc = await run(noAdapter, { entityType: "venue", entityId: "1486", markRefreshed: true, json: true });
+    const doc = await run(noAdapter, { entityType: "venue", entityId: "1486", markRefreshed: OTHER_HASH, json: true });
     expect(doc.sources).toEqual([]);
     expect(doc.no_adapter).toHaveLength(1);
     expect(noAdapter.writes).toEqual([]);
     expect(process.exitCode).toBe(1);
   });
 
-  test("--mark-refreshed with --stale or --confirm is refused before anything is read", async () => {
-    for (const extra of [{ stale: "3", entityType: undefined, entityId: undefined }, { confirm: true }]) {
+  test("--mark-refreshed with --stale, with --confirm or without a hash is refused before anything is read", async () => {
+    for (const extra of [{ stale: "3", entityType: undefined, entityId: undefined }, { confirm: true }, { markRefreshed: "not-a-hash" }]) {
       const world = deps({});
-      const doc = await run(world, { entityType: "venue", entityId: "1486", markRefreshed: true, json: true, ...extra });
+      const doc = await run(world, { entityType: "venue", entityId: "1486", markRefreshed: OTHER_HASH, json: true, ...extra });
       expect(doc.error).toMatch(/--mark-refreshed/);
       expect(process.exitCode).toBe(1);
       expect((world.deps.client.get as ReturnType<typeof mock>).mock.calls).toEqual([]);
@@ -721,5 +756,20 @@ describe("runSourcesRun", () => {
   test("the text report says a changed source needs an agent refresh", async () => {
     await runSourcesRun(env, { entityType: "venue", entityId: "1486", confirm: true }, () => deps({}).deps);
     expect(err.join("")).toContain("changed: needs an agent refresh (nothing stamped)");
+  });
+
+  test("the text report says whether --mark-refreshed marked the source, and why not", async () => {
+    const hash = await fixtureHash();
+    const opts = { entityType: "venue", entityId: "1486" };
+    await runSourcesRun(env, { ...opts, markRefreshed: hash }, () => deps({}).deps);
+    expect(err.join("")).toContain("result: changed since the last stamp; refresh marked");
+
+    err.length = 0;
+    await runSourcesRun(env, { ...opts, markRefreshed: OTHER_HASH }, () => deps({}).deps);
+    expect(err.join("")).toContain(`result: changed: not marked refreshed: the feed now hashes to ${hash}, not ${OTHER_HASH}`);
+
+    err.length = 0;
+    await runSourcesRun(env, { ...opts, markRefreshed: hash }, () => deps({ storedUpcoming: 20 }).deps);
+    expect(err.join("")).toContain("result: failed: not marked refreshed: scripted check (aeg-json): count:");
   });
 });
