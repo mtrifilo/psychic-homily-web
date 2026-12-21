@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -80,6 +81,11 @@ func (p *blockingFetchProvider) factory(string) (RadioPlaylistProvider, error) {
 	}, nil
 }
 
+// clearRadioTables empties the radio tables, including the stations the
+// migrations seed, so a test that sweeps every station sees only its own even
+// when it is the first test to run against a fresh database.
+func (s *RadioSyncSuite) clearRadioTables() { s.TearDownTest() }
+
 // allRuns returns every radio_sync_runs row, oldest first.
 func (s *RadioSyncSuite) allRuns() []catalogm.RadioSyncRun {
 	var runs []catalogm.RadioSyncRun
@@ -115,6 +121,7 @@ func (s *RadioSyncSuite) awaitReturn(done <-chan struct{}, since time.Time, what
 // show are never fetched, and the next station never opens a run. No watermark
 // moves for the interrupted station.
 func (s *RadioSyncSuite) TestFetchCycle_ShutdownMidStation_StopsBeforeNextStation() {
+	s.clearRadioTables()
 	stA := s.seedStation(catalogm.PlaylistSourceNTS)
 	stB := s.seedStation(catalogm.PlaylistSourceKEXP)
 	for _, st := range []catalogm.RadioStation{stA, stB} {
@@ -166,6 +173,7 @@ func (s *RadioSyncSuite) TestFetchCycle_ShutdownMidStation_StopsBeforeNextStatio
 // mid-episode ends the cycle once that in-flight call returns, that run ends
 // cancelled with finished_at set, and the other live show never gets a run.
 func (s *RadioSyncSuite) TestSlotFetchCycle_ShutdownMidShow_StopsBeforeNextShow() {
+	s.clearRadioTables()
 	now := time.Now()
 	start, end := now.Add(-1*time.Hour), now.Add(1*time.Hour)
 	airDate := now.Format("2006-01-02")
@@ -293,6 +301,7 @@ func (s *RadioSyncSuite) TestFetch_VolumeAnomaly_CancelledSweepsDoNotFormStreak(
 // A provider call that outlasts the server's stop budget keeps the process from
 // reaching the release; the claim then waits for its lease.
 func (s *RadioSyncSuite) TestFetchLoop_ShutdownReleasesJobClaim() {
+	s.clearRadioTables()
 	const jobName = "radio_fetch"
 	store := shared.NewGormRunStore(s.db)
 	shared.SetDefaultRunStore(store)
@@ -358,6 +367,7 @@ func (s *RadioSyncSuite) TestFetchLoop_ShutdownReleasesJobClaim() {
 // listed once, its episodes are fetched in listing order, every run ends success,
 // and both station and show watermarks advance.
 func (s *RadioSyncSuite) TestFetchCycle_NoShutdown_ImportsEveryStation() {
+	s.clearRadioTables()
 	stA := s.seedStation(catalogm.PlaylistSourceNTS)
 	stB := s.seedStation(catalogm.PlaylistSourceKEXP)
 	var showExts []string
@@ -403,4 +413,61 @@ func (s *RadioSyncSuite) TestFetchCycle_NoShutdown_ImportsEveryStation() {
 	for _, sh := range shows {
 		s.NotNil(sh.LastPlaylistFetchAt, "a finished show advances its watermark (show %s)", sh.Name)
 	}
+}
+
+// A sweep run cancelled while its provider setup is failing with a transient
+// error is final: the sweep does not retry it, so the cancel never opens a
+// second run for the same station. The cancel here comes from CancelSyncRun
+// with the service still running, so the backoff's stop check cannot be what
+// prevents the retry.
+func (s *RadioSyncSuite) TestFetchCycle_CancelledRunWithTransientError_IsNotRetried() {
+	s.clearRadioTables()
+	st := s.seedStation(catalogm.PlaylistSourceNTS)
+	s.seedActiveShow(st.ID, st.Slug+"-show-1", nil)
+
+	healthy := newBlockingFetchProvider(1)
+	close(healthy.release)
+	blocked := make(chan struct{})
+	release := make(chan struct{})
+	var factoryCalls int
+	var mu sync.Mutex
+	s.svc.playlistProviderFactory = func(source string) (RadioPlaylistProvider, error) {
+		mu.Lock()
+		factoryCalls++
+		first := factoryCalls == 1
+		mu.Unlock()
+		if first {
+			close(blocked)
+			<-release
+			return nil, fmt.Errorf("provider setup: %w", context.DeadlineExceeded)
+		}
+		return healthy.factory(source)
+	}
+	defer func() { s.svc.playlistProviderFactory = nil }()
+
+	fs := &RadioFetchService{
+		radioService:   s.svc,
+		logger:         testLogger(),
+		stopCh:         make(chan struct{}),
+		retryBackoffFn: func(int) time.Duration { return 0 },
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fs.runFetchCycle()
+	}()
+
+	<-blocked
+	runs := s.allRuns()
+	s.Require().Len(runs, 1)
+	s.Require().NoError(s.svc.CancelSyncRun(runs[0].ID))
+	close(release)
+	s.awaitReturn(done, time.Now(), "runFetchCycle")
+
+	mu.Lock()
+	defer mu.Unlock()
+	s.Equal(1, factoryCalls, "the cancelled run is not retried")
+	runs = s.allRuns()
+	s.Require().Len(runs, 1, "a cancel never leads to a fresh run for the same station")
+	s.Equal(catalogm.RadioSyncRunStatusCancelled, runs[0].Status)
 }
