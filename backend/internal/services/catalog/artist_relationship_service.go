@@ -1368,8 +1368,8 @@ const derivedUpsertBatchSize = 500
 //     deleted/unapproved shows / roster changes) — and is deleted. Without this
 //     the stored table diverges from the current derive forever. Votes on a
 //     removed edge are deleted first: the votes FK is ON DELETE NO ACTION, and
-//     the edge no longer exists (maintainer decision, PSY-1332). A removed
-//     edge's assertion rows go with it (ON DELETE CASCADE).
+//     the edge no longer exists (maintainer decision, PSY-1332).
+//     A removed edge's assertion rows go with it (ON DELETE CASCADE).
 //   - Sources: every surviving computed row of this type gets its type's
 //     assertion row if it lacks one (assertComputedRelationships). A hand-made
 //     row the upsert lands on gets none and keeps its own.

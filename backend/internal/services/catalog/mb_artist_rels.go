@@ -451,8 +451,9 @@ func (s *ArtistRelationshipService) deriveMusicBrainzArtistRels(ctx context.Cont
 }
 
 // persistDerived upserts a derived set; when reconcile is true it also sweeps
-// stale auto_derived rows of that type (PSY-1332). Either way the computed
-// rows of the type get their assertion rows in the same transaction.
+// stale auto_derived rows of that type (PSY-1332).
+// Either way the computed rows of the type get their assertion rows in the
+// same transaction.
 func (s *ArtistRelationshipService) persistDerived(relType string, rels []catalogm.ArtistRelationship, runStart time.Time, reconcile bool) (int64, error) {
 	if reconcile {
 		return s.upsertAndReconcileDerived(relType, rels, runStart)
