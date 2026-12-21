@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"time"
 
 	"psychic-homily-backend/internal/services/catalog"
 )
@@ -24,8 +25,9 @@ type playlistFetcher interface {
 // fetchStats counts the playlist fetches the plan step made.
 type fetchStats struct {
 	// Fetched counts FetchPlaylist calls made, Failed those that returned an
-	// error. Each call makes one broadcast detail request and one or more
-	// plays page requests.
+	// error. Each call makes one broadcast detail request and, when KEXP
+	// returns the broadcast with a start time, one or more plays page
+	// requests.
 	Fetched int `json:"playlist_fetches_made"`
 	Failed  int `json:"playlist_fetches_failed"`
 	// FromCache counts broadcasts answered from the cache directory.
@@ -38,36 +40,61 @@ type fetchStats struct {
 // it is safe both in the request path and as a cache file name.
 var kexpBroadcastIDPattern = regexp.MustCompile(`^[1-9][0-9]{0,17}$`)
 
+// realKEXPSource names the real KEXP API in cache entries. It is a label, not
+// a request URL: the provider owns the URL it fetches.
+const realKEXPSource = "https://api.kexp.org"
+
+// cacheSettleAfter is how long after a broadcast's start an answer is trusted
+// as final. The provider reads plays up to five and a half hours past the
+// start when KEXP gives no end time, and an episode's plays can still be
+// filed or corrected for a while after it ends; an answer fetched earlier is
+// used for its own run but never cached or reused.
+const cacheSettleAfter = 24 * time.Hour
+
 // cachedAnswer is one broadcast's successful answer as stored in the cache
 // directory, one file per broadcast id.
 type cachedAnswer struct {
-	ExternalID string   `json:"external_id"`
-	PlayIDs    []string `json:"play_ids"`
+	ExternalID string `json:"external_id"`
+	// Source is the API the answer came from: realKEXPSource or a fake API's
+	// base URL. An entry is reused only by a run asking the same source.
+	Source    string    `json:"source"`
+	FetchedAt time.Time `json:"fetched_at"`
+	PlayIDs   []string  `json:"play_ids"`
 }
 
-// answerCache stores answers that list at least one play. A re-run fetches
-// again every broadcast whose fetch failed or answered empty (a 404, a
-// broadcast with no start_time, or no plays), so a transient empty answer is
-// not kept.
+// answerCache stores answers that list at least one play and were fetched at
+// least cacheSettleAfter after the broadcast started. A re-run fetches again
+// every broadcast whose fetch failed or answered empty (a 404 on the
+// broadcast, a broadcast with no start_time, or no plays), so a transient
+// empty answer is not kept.
 type answerCache struct {
-	dir string
+	dir    string
+	source string
+	now    func() time.Time
 }
 
-func newAnswerCache(dir string) (*answerCache, error) {
+func newAnswerCache(dir, source string, now func() time.Time) (*answerCache, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("creating cache directory %s: %w", dir, err)
 	}
-	return &answerCache{dir: dir}, nil
+	return &answerCache{dir: dir, source: source, now: now}, nil
 }
 
 func (c *answerCache) path(externalID string) string {
 	return filepath.Join(c.dir, externalID+".json")
 }
 
-// load returns the cached answer for externalID. ok is false when there is no
-// usable entry; an unreadable or mismatched entry is reported in err and the
-// broadcast is fetched again.
-func (c *answerCache) load(externalID string) (ids map[string]bool, ok bool, err error) {
+// settled reports whether an answer fetched at fetchedAt for a broadcast that
+// started at startsAt is final. A broadcast with no known start never is.
+func settled(startsAt *time.Time, fetchedAt time.Time) bool {
+	return startsAt != nil && !fetchedAt.Before(startsAt.Add(cacheSettleAfter))
+}
+
+// load returns the cached answer for externalID, whose episode started at
+// startsAt. ok is false when there is no usable entry; an unreadable entry,
+// or one from another source, for another broadcast or fetched before the
+// broadcast settled, is reported in err and the broadcast is fetched again.
+func (c *answerCache) load(externalID string, startsAt *time.Time) (ids map[string]bool, ok bool, err error) {
 	raw, err := os.ReadFile(c.path(externalID))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, nil
@@ -79,8 +106,13 @@ func (c *answerCache) load(externalID string) (ids map[string]bool, ok bool, err
 	if err := json.Unmarshal(raw, &entry); err != nil {
 		return nil, false, fmt.Errorf("parsing cache entry %s: %w", c.path(externalID), err)
 	}
-	if entry.ExternalID != externalID {
+	switch {
+	case entry.ExternalID != externalID:
 		return nil, false, fmt.Errorf("cache entry %s names broadcast %q", c.path(externalID), entry.ExternalID)
+	case entry.Source != c.source:
+		return nil, false, fmt.Errorf("cache entry %s came from %q, this run asks %q", c.path(externalID), entry.Source, c.source)
+	case !settled(startsAt, entry.FetchedAt):
+		return nil, false, fmt.Errorf("cache entry %s was fetched %s, before the broadcast settled", c.path(externalID), entry.FetchedAt.Format(time.RFC3339))
 	}
 	ids = make(map[string]bool, len(entry.PlayIDs))
 	for _, id := range entry.PlayIDs {
@@ -90,9 +122,14 @@ func (c *answerCache) load(externalID string) (ids map[string]bool, ok bool, err
 }
 
 // store writes the answer through a temporary file and a rename, so an
-// interrupted run never leaves a partial entry under the final name.
-func (c *answerCache) store(externalID string, ids map[string]bool) error {
-	entry := cachedAnswer{ExternalID: externalID, PlayIDs: make([]string, 0, len(ids))}
+// interrupted run never leaves a partial entry under the final name. It
+// writes nothing for an empty answer or one fetched before the broadcast
+// settled.
+func (c *answerCache) store(externalID string, startsAt *time.Time, fetchedAt time.Time, ids map[string]bool) error {
+	if len(ids) == 0 || !settled(startsAt, fetchedAt) {
+		return nil
+	}
+	entry := cachedAnswer{ExternalID: externalID, Source: c.source, FetchedAt: fetchedAt.UTC(), PlayIDs: make([]string, 0, len(ids))}
 	for id := range ids {
 		entry.PlayIDs = append(entry.PlayIDs, id)
 	}
@@ -147,7 +184,8 @@ func fetchAnswers(episodeIDs []uint, episodes map[uint]episodeInfo, fetcher play
 			continue
 		}
 
-		ids, ok, err := cache.load(ext)
+		startsAt := episodes[id].StartsAt
+		ids, ok, err := cache.load(ext, startsAt)
 		if err != nil {
 			_, _ = fmt.Fprintf(progress, "%s: ignoring cache entry: %v\n", prefix, err)
 		}
@@ -160,6 +198,7 @@ func fetchAnswers(episodeIDs []uint, episodes map[uint]episodeInfo, fetcher play
 		}
 
 		stats.Fetched++
+		fetchedAt := cache.now()
 		plays, err := fetcher.FetchPlaylist(ext)
 		if err != nil {
 			stats.Failed++
@@ -174,10 +213,8 @@ func fetchAnswers(episodeIDs []uint, episodes map[uint]episodeInfo, fetcher play
 				ids[*p.ProviderPlayID] = true
 			}
 		}
-		if len(ids) > 0 {
-			if err := cache.store(ext, ids); err != nil {
-				return nil, stats, err
-			}
+		if err := cache.store(ext, startsAt, fetchedAt, ids); err != nil {
+			return nil, stats, err
 		}
 		a := episodeAnswer{Answered: true, PlayIDs: ids}
 		answers[id], byBroadcast[ext] = a, a

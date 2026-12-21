@@ -16,10 +16,11 @@
 // A play is left alone, and listed, when its copies carry two different
 // non-empty links in artist_id, release_id or label_id (a conflict), when any
 // holder's fetch failed or a holder has no KEXP broadcast id, or when the
-// clock cannot place it. Before a copy is removed, a link the kept row lacks
-// moves onto the kept row in the same transaction (see planMatchMove). Rows
-// are only deleted: no row is inserted or moved to another episode, no
-// dedup_key and no position is written.
+// clock cannot place it. Before a copy is removed, a link or MusicBrainz id
+// the kept row lacks is written onto the kept row in the same transaction (see
+// planMatchMove); that UPDATE of the kept row is the only write besides the
+// deletes. No row is inserted or moved to another episode, and no dedup_key
+// and no position is written.
 //
 // Usage:
 //
@@ -29,20 +30,32 @@
 //
 // The plan step reads the database in one read-only transaction, then fetches
 // each affected episode from KEXP one at a time through the importer's
-// provider, whose requests wait on its rate limiter. Each successful answer is
-// saved in --cache-dir and reused by a later run, so an interrupted plan
-// resumes; failed fetches and empty answers are not saved and are asked again.
-// The plan file names the database it was made against, every row to remove,
-// the row kept for it, and the rule that decided.
+// provider, whose requests wait on its rate limiter. Each answer that lists
+// plays for a broadcast that started at least a day earlier is saved in
+// --cache-dir with the API it came from and when, and reused by a later run
+// asking the same API, so an interrupted plan resumes; failed fetches, empty
+// answers and answers for recent broadcasts are not saved and are asked
+// again. The plan file names the database it was made against, every row to
+// remove, the row kept for it, and the rule that decided.
 //
 // The apply step refuses a plan made against another database. It removes
 // exactly the plan's rows, in batches of --batch-size plays, each batch in its
 // own transaction; it never calls KEXP and never decides anything. Each row is
-// re-checked first: a removed row must still exist as the same play under the
-// same episode, and the kept row must too, or the row (or the whole play, for
-// the kept row) is skipped and counted. A failed batch rolls back and stops
-// the run. Applying the same plan again removes nothing. Whenever a batch
-// committed, episode play counts are reconciled.
+// re-checked first, and what fails a check is skipped and counted:
+//
+//   - the kept row is gone or is no longer the same KEXP play under the same
+//     episode: the whole play is skipped;
+//   - the kept row gained a different link than the one the plan moves onto
+//     it: the whole play is skipped;
+//   - a removed row is gone: that row is skipped;
+//   - a removed row is no longer the same KEXP play under the same episode:
+//     that row is skipped;
+//   - a removed row carries a link, admin mark or MusicBrainz id the kept row
+//     would not have after the moves: that row is skipped.
+//
+// A failed batch rolls back and stops the run. Applying the same plan again
+// removes nothing. Whenever a batch committed, episode play counts are
+// reconciled.
 package main
 
 import (
@@ -176,17 +189,20 @@ func requireLoopback(raw string) error {
 func newProvider(fakeBaseURL string, counter *countingTransport) (*catalog.KEXPProvider, error) {
 	if fakeBaseURL == "" {
 		// The real API: NewKEXPProvider paces every request on its own rate
-		// limiter, as the importer does, and its client uses the default
-		// transport, which counter wraps.
+		// limiter, as the importer does. Its client sets no Transport, so it
+		// sends through http.DefaultTransport, which counter replaces; this
+		// process makes no other HTTP requests, so every counted request is
+		// one of the provider's.
 		http.DefaultTransport = counter
 		return catalog.NewKEXPProvider(), nil
 	}
 	return catalog.NewKEXPProviderWithClient(&http.Client{Timeout: 30 * time.Second, Transport: counter}, fakeBaseURL), nil
 }
 
-// countingTransport counts HTTP requests, the 404 answers among them (which
-// FetchPlaylist reads as an empty answer), and the failures (a transport error
-// or any other status than 200 and 404).
+// countingTransport counts HTTP requests, the 404 answers among them, and the
+// failures (a transport error or any other status than 200 and 404).
+// FetchPlaylist reads a 404 on the broadcast detail as an empty answer and a
+// 404 on a plays page as a failed fetch, so a 404 is counted on its own.
 type countingTransport struct {
 	base     http.RoundTripper
 	requests atomic.Int64
@@ -214,7 +230,11 @@ func runPlan(database *gorm.DB, fetcher playlistFetcher, counter *countingTransp
 	if _, err := os.Stat(opts.outPath); err == nil {
 		return fmt.Errorf("plan file %s already exists; choose a new path", opts.outPath)
 	}
-	cache, err := newAnswerCache(opts.cacheDir)
+	source := realKEXPSource
+	if opts.kexpBaseURL != "" {
+		source = opts.kexpBaseURL
+	}
+	cache, err := newAnswerCache(opts.cacheDir, source, time.Now)
 	if err != nil {
 		return err
 	}

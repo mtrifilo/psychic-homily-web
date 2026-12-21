@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -121,11 +122,12 @@ func (s *DedupKEXPPlaysSuite) SetupTest() {
 
 // seeded names the rows of the scenario every test starts from.
 type seeded struct {
-	early, morning, midday, afternoon, ntsEpisode uint
-	artistX, artistY                              uint
+	early, morning, midday, afternoon, ntsEpisode, ntsEpisode2 uint
+	artistX, artistY                                           uint
 	// rows maps "<play id>@<episode>" to the row id.
 	rows map[string]uint
-	nts  uint
+	// nts and ntsCopy store one NTS play id under two NTS episodes.
+	nts, ntsCopy uint
 }
 
 func (s *DedupKEXPPlaysSuite) mustTime(v string) *time.Time {
@@ -141,7 +143,8 @@ func (s *DedupKEXPPlaysSuite) mustTime(v string) *time.Time {
 // 3658004 with artist X in morning and artist Y in midday (a conflict); P6
 // 3658001 once; P7 3658031 in early and morning, served by no broadcast; P8
 // 3658020 in midday and afternoon, whose fetch fails; plays with no or a blank
-// provider id twice. On an NTS station: a play with provider id 3658007.
+// provider id twice. On an NTS station: provider id 3658007 under two
+// episodes, which is out of scope.
 func (s *DedupKEXPPlaysSuite) seed() seeded {
 	sd := seeded{rows: map[string]uint{}}
 	kexp := s.station("KEXP", catalogm.PlaylistSourceKEXP)
@@ -151,6 +154,7 @@ func (s *DedupKEXPPlaysSuite) seed() seeded {
 	sd.midday = s.episode(s.show(kexp, "The Midday Show"), "66784", "2026-05-22T10:00:06-07:00")
 	sd.afternoon = s.episode(s.show(kexp, "The Afternoon Show"), failingBroadcast, "2026-05-22T14:00:00-07:00")
 	sd.ntsEpisode = s.episode(s.show(nts, "NTS Breakfast"), "nts-1", "2026-05-22T10:00:00-07:00")
+	sd.ntsEpisode2 = s.episode(s.show(nts, "NTS Lunch"), "nts-2", "2026-05-22T12:00:00-07:00")
 	sd.artistX = s.artist("Artist X")
 	sd.artistY = s.artist("Artist Y")
 
@@ -204,6 +208,9 @@ func (s *DedupKEXPPlaysSuite) seed() seeded {
 	ntsPlay := catalogm.RadioPlay{EpisodeID: sd.ntsEpisode, ArtistName: "Artist 3658007", ProviderPlayID: &ntsPID, MatchState: "unmatched"}
 	s.Require().NoError(s.db.Create(&ntsPlay).Error)
 	sd.nts = ntsPlay.ID
+	ntsCopy := catalogm.RadioPlay{EpisodeID: sd.ntsEpisode2, ArtistName: "Artist 3658007", ProviderPlayID: &ntsPID, MatchState: "unmatched"}
+	s.Require().NoError(s.db.Create(&ntsCopy).Error)
+	sd.ntsCopy = ntsCopy.ID
 	// Stale counts, so the reconcile after apply is visible.
 	s.Require().NoError(s.db.Exec("UPDATE radio_episodes SET play_count = 99").Error)
 	return sd
@@ -268,7 +275,7 @@ func (s *DedupKEXPPlaysSuite) plan(dir string) (string, *planFile, string) {
 
 	planPath := filepath.Join(dir, "plan.json")
 	var out bytes.Buffer
-	opts := options{outPath: planPath, cacheDir: filepath.Join(dir, "cache"), batchSize: defaultBatchSize}
+	opts := options{outPath: planPath, cacheDir: filepath.Join(dir, "cache"), kexpBaseURL: server.URL, batchSize: defaultBatchSize}
 	s.Require().NoError(runPlan(s.db, provider, nil, opts, "test db", &out))
 	plan, err := readPlanFile(planPath)
 	s.Require().NoError(err)
@@ -381,6 +388,20 @@ func (s *DedupKEXPPlaysSuite) TestPlanThenApplyThenApplyAgain() {
 	s.Equal(emptyEpisode{EpisodeID: sd.early, ExternalID: "66782", ShowName: "Early Show", AirDate: "2026-05-22",
 		StartsAt: sum.EpisodesLeftEmpty[0].StartsAt, PlaysBefore: 2}, sum.EpisodesLeftEmpty[0])
 	s.Equal(fetchStats{Fetched: 4, Failed: 1}, sum.Fetch)
+	for _, p := range plan.Plays {
+		s.NotEqual(sd.ntsEpisode, p.Kept.EpisodeID, "another station's play is out of scope")
+		s.NotEqual(sd.ntsEpisode2, p.Kept.EpisodeID, "another station's play is out of scope")
+	}
+	for _, c := range plan.Conflicts {
+		for _, r := range c.Rows {
+			s.NotContains([]uint{sd.nts, sd.ntsCopy}, r.RowID)
+		}
+	}
+	for _, u := range plan.Undecided {
+		for _, r := range u.Rows {
+			s.NotContains([]uint{sd.nts, sd.ntsCopy}, r.RowID)
+		}
+	}
 	s.Contains(planOut, "Episodes left with no plays:                  1")
 
 	wantRemoved := map[uint]bool{
@@ -413,6 +434,7 @@ func (s *DedupKEXPPlaysSuite) TestPlanThenApplyThenApplyAgain() {
 		s.Equal(before[id], state, "row %d is unchanged, dedup_key included", id)
 	}
 	s.Contains(after, sd.nts, "another station's row is never touched")
+	s.Contains(after, sd.ntsCopy, "another station's doubled play is never touched")
 
 	var counts []struct {
 		ID        uint
@@ -423,7 +445,7 @@ func (s *DedupKEXPPlaysSuite) TestPlanThenApplyThenApplyAgain() {
 	for _, c := range counts {
 		got[c.ID] = c.PlayCount
 	}
-	s.Equal(map[uint]int{sd.early: 0, sd.morning: 7, sd.midday: 6, sd.afternoon: 1, sd.ntsEpisode: 1}, got)
+	s.Equal(map[uint]int{sd.early: 0, sd.morning: 7, sd.midday: 6, sd.afternoon: 1, sd.ntsEpisode: 1, sd.ntsEpisode2: 1}, got)
 	s.Contains(applyOut, "Rows removed:                                 6")
 	s.Contains(applyOut, "radio_tracks")
 
@@ -485,29 +507,56 @@ func (s *DedupKEXPPlaysSuite) TestPlanThenApply_ReleaseLabelAndAdminMarkMove() {
 	s.Equal(&admin, rows[1].ReleaseLinkSource, "the shared release is marked admin on the kept row")
 }
 
+// The three runs share one fake API, so its base URL, which names the cache
+// entries' source, stays the same.
 func (s *DedupKEXPPlaysSuite) TestPlan_RefusesAnExistingPlanFileAndResumesFromTheCache() {
 	s.seed()
 	dir := s.T().TempDir()
-	planPath, _, _ := s.plan(dir)
-
+	cacheDir := filepath.Join(dir, "cache")
 	requests := 0
 	server := newFakeKEXP(s.T(), &requests)
 	defer server.Close()
-	provider := catalog.NewKEXPProviderWithClient(server.Client(), server.URL)
-	defer provider.Close()
-	var out bytes.Buffer
-	cacheDir := filepath.Join(dir, "cache")
-	err := runPlan(s.db, provider, nil, options{outPath: planPath, cacheDir: cacheDir, batchSize: 1}, "test db", &out)
+	run := func(planPath string) (*countingTransport, error) {
+		counter := &countingTransport{base: http.DefaultTransport}
+		provider, err := newProvider(server.URL, counter)
+		s.Require().NoError(err)
+		defer provider.Close()
+		var out bytes.Buffer
+		return counter, runPlan(s.db, provider, counter, options{outPath: planPath, cacheDir: cacheDir, kexpBaseURL: server.URL, batchSize: 1}, "test db", &out)
+	}
+
+	first := filepath.Join(dir, "plan.json")
+	counter, err := run(first)
+	s.Require().NoError(err)
+	plan, err := readPlanFile(first)
+	s.Require().NoError(err)
+	s.Equal(7, requests)
+	s.Equal(7, plan.Summary.KEXPHTTPRequests, "every request goes through the counter")
+	s.Equal(1, plan.Summary.KEXPHTTPFailures, "the failing broadcast's detail request")
+	s.Equal(0, plan.Summary.KEXPHTTPNotFound)
+	s.Equal(int64(7), counter.requests.Load())
+
+	requests = 0
+	_, err = run(first)
 	s.Require().Error(err, "an existing plan file is never replaced")
 	s.Zero(requests)
 
 	second := filepath.Join(dir, "second.json")
-	s.Require().NoError(runPlan(s.db, provider, nil, options{outPath: second, cacheDir: cacheDir, batchSize: 1}, "test db", &out))
-	plan, err := readPlanFile(second)
+	_, err = run(second)
+	s.Require().NoError(err)
+	plan, err = readPlanFile(second)
 	s.Require().NoError(err)
 	s.Equal(fetchStats{Fetched: 2, Failed: 1, FromCache: 2}, plan.Summary.Fetch,
 		"the failed broadcast and the one that answered empty are asked again; the two that listed plays come from the cache")
 	s.Equal(3, requests, "a detail and a plays request for the empty broadcast, a detail request for the failed one")
+	s.Equal(3, plan.Summary.KEXPHTTPRequests)
+
+	raw, err := os.ReadFile(filepath.Join(cacheDir, "66783.json"))
+	s.Require().NoError(err)
+	var entry cachedAnswer
+	s.Require().NoError(json.Unmarshal(raw, &entry))
+	s.Equal(server.URL, entry.Source, "a cache entry names the API it came from")
+	s.False(entry.FetchedAt.IsZero())
 }
 
 func (s *DedupKEXPPlaysSuite) TestApply_KeptRowGoneLeavesThePlayAlone() {
