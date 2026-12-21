@@ -3,6 +3,7 @@
  * response into FeedEvents; everything after that (checks, hashing) is
  * platform-blind.
  */
+import type { DateWindow } from "./screen";
 
 /** One act on a bill, in the order the feed lists it. */
 export interface FeedAct {
@@ -44,6 +45,12 @@ export interface FeedEvent {
 /** One fetched page: its events and, for a paginated feed, the next page. */
 export interface FeedPage {
   events: FeedEvent[];
+  /**
+   * The next request, absolute or relative to the URL that answered. The
+   * runner follows it while it is given, so an adapter that pages by date (a
+   * month or an offset at a time) omits it once the next page would start on
+   * or after context.window.boundDay; MAX_FEED_PAGES is only a safety stop.
+   */
   nextUrl?: string;
 }
 
@@ -62,15 +69,47 @@ export interface Recipe {
   roomNames?: string[];
 }
 
+/** What a run knows about the source whose feed it reads: the same on every page. */
+export interface FeedRun {
+  /** The venue-local days the run covers. window.today is the run date firstUrl gets. */
+  window: DateWindow;
+  /** The venue's IANA time zone: the one the runner's date checks use. */
+  zone: string;
+  /**
+   * The source's fetch_config as stored, for an adapter that reads keys of its
+   * own (a date format, say). The adapter validates what it reads: the runner
+   * checks only the keys Recipe names.
+   */
+  fetchConfig: Readonly<Record<string, unknown>>;
+}
+
+/** What the runner hands an adapter with each page's body. */
+export interface FeedPageContext extends FeedRun {
+  /** The URL that answered this page, after redirects. */
+  url: string;
+  recipe: Recipe;
+}
+
 /**
  * One feed platform. Implementations hide every platform detail: response
- * shape, field names, pagination links and lineup conventions.
+ * shape, field names, pagination links and lineup conventions. The runner
+ * reads every adapter through this shape; one whose pages need nothing but
+ * the body is a FeedAdapter.
  */
-export interface FeedAdapter {
+export interface ContextFeedAdapter {
   readonly kind: string;
   /** The URL of the first page, given the recipe and the venue-local run date. */
   firstUrl(recipe: Recipe, runDate: string): string;
   /** Parse one page. Throws FeedError when the body is not this platform's shape. */
+  parsePage(body: string, context: FeedPageContext): FeedPage;
+}
+
+/**
+ * A body-only adapter: it reads each page from the body alone. It is also a
+ * ContextFeedAdapter (one that ignores the context), and its parsePage may be
+ * called with the body only.
+ */
+export interface FeedAdapter extends ContextFeedAdapter {
   parsePage(body: string): FeedPage;
 }
 

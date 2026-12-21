@@ -7,12 +7,12 @@ import { isObject } from "./json";
 import { prekindleJsonAdapter } from "./prekindleJson";
 import { roomKey } from "./screen";
 import { tribeEventsRestAdapter } from "./tribeEventsRest";
-import { FeedError, type FeedAdapter, type FeedEvent, type FeedFetcher, type Recipe } from "./types";
+import { FeedError, type ContextFeedAdapter, type FeedEvent, type FeedFetcher, type FeedRun, type Recipe } from "./types";
 
-const ADAPTERS: readonly FeedAdapter[] = [aegJsonAdapter, prekindleJsonAdapter, tribeEventsRestAdapter];
+const ADAPTERS: readonly ContextFeedAdapter[] = [aegJsonAdapter, prekindleJsonAdapter, tribeEventsRestAdapter];
 
 /** The adapter for a fetch kind, or undefined when the kind is not scripted. */
-export function adapterFor(kind: string | null | undefined): FeedAdapter | undefined {
+export function adapterFor(kind: string | null | undefined): ContextFeedAdapter | undefined {
   return kind ? ADAPTERS.find((a) => a.kind === kind) : undefined;
 }
 
@@ -76,18 +76,20 @@ function parseRoomNames(value: unknown): string[] {
  * Fetch and parse every page of a source. A next-page link must stay on the
  * origin that answered the first page (after its redirects, so a recipe that
  * names the bare domain of a site serving from www still pages), so a feed
- * cannot steer the fetcher to another host.
+ * cannot steer the fetcher to another host. Each page is parsed with the run,
+ * the recipe and the URL that answered it; the fetch itself is named by its
+ * URL alone, so sources sharing a fetcher still share each request.
  */
 export async function readFeed(
-  adapter: FeedAdapter,
+  adapter: ContextFeedAdapter,
   recipe: Recipe,
-  runDate: string,
+  run: FeedRun,
   fetchText: FeedFetcher,
 ): Promise<{ events: FeedEvent[]; pages: number }> {
   const seen = new Set<string>();
   const events: FeedEvent[] = [];
   let origin: string | undefined;
-  let url: string | undefined = adapter.firstUrl(recipe, runDate);
+  let url: string | undefined = adapter.firstUrl(recipe, run.window.today);
   let pages = 0;
   while (url !== undefined) {
     if (pages >= MAX_FEED_PAGES) throw new FeedError(`the feed runs past ${MAX_FEED_PAGES} pages`);
@@ -95,7 +97,7 @@ export async function readFeed(
     seen.add(url);
     const response = await fetchText(url);
     origin ??= originOf(response.url);
-    const page = adapter.parsePage(response.body);
+    const page = adapter.parsePage(response.body, { ...run, recipe, url: response.url });
     pages++;
     events.push(...page.events);
     if (page.nextUrl !== undefined) {
@@ -126,4 +128,4 @@ function resolveUrl(link: string, base: string): string {
 }
 
 export { FeedError } from "./types";
-export type { FeedAdapter, FeedEvent, FeedFetcher, FeedResponse, Recipe } from "./types";
+export type { ContextFeedAdapter, FeedAdapter, FeedEvent, FeedFetcher, FeedPageContext, FeedResponse, FeedRun, Recipe } from "./types";

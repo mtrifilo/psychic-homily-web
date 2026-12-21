@@ -18,7 +18,7 @@ import type { EnvironmentConfig } from "../src/lib/types";
 import { MIN_FEED_TO_STORED_RATIO } from "../src/lib/feeds/screen";
 import type { SourceConfigInfo, SourceDetail } from "../src/commands/sources";
 import { APIClient, APIError } from "../src/lib/api";
-import { FeedError, type FeedFetcher } from "../src/lib/feeds/types";
+import { FeedError, type ContextFeedAdapter, type FeedFetcher } from "../src/lib/feeds/types";
 import { tribeEventsRestAdapter } from "../src/lib/feeds/tribeEventsRest";
 import { prekindleJsonAdapter } from "../src/lib/feeds/prekindleJson";
 import { contentHash } from "../src/lib/feeds/contentHash";
@@ -741,6 +741,35 @@ describe("sharedFetchPlan", () => {
     expect(() => fetcherFor(0)).toThrow(/asked for source 0, expected 1 of 2/);
     fetcherFor(1);
     expect(() => fetcherFor(2)).toThrow(/asked for source 2, expected 2 of 2/);
+  });
+});
+
+describe("checkSource: what an adapter is handed", () => {
+  test("each page comes with the URL that answered, the venue's zone and window, the recipe and the stored config", async () => {
+    const config = { fetch: [{ url: TRIBE_URL }], room_name: "The Birchmere Music Hall", notes: "prose" };
+    const page1 = fixture("tribe-events-rest-venue-1858-page1.json");
+    const page2 = fixture("tribe-events-rest-venue-1858-page2.json");
+    const first = tribeEventsRestAdapter.firstUrl({ url: TRIBE_URL }, "2026-12-20");
+    const next = JSON.parse(page1).next_rest_url;
+    const world = deps({ venue: TRIBE_VENUE }, { bodies: { [first]: page1, [next]: page2 }, now: "2026-12-21T03:00:00Z" });
+    // Widened so the spy records the context the runner passes beside the body.
+    const parse = spyOn(tribeEventsRestAdapter as ContextFeedAdapter, "parsePage");
+    try {
+      await checkSource(source({ entity_id: TRIBE_VENUE.id, fetch_kind: "tribe-events-rest", fetch_config: config }), world.deps, DRY_RUN);
+      // 03:00 UTC on Dec 21 is still Dec 20 in New York.
+      const run = {
+        window: { today: "2026-12-20", boundDay: "2028-06-20" },
+        zone: "America/New_York",
+        fetchConfig: config,
+        recipe: { url: TRIBE_URL, roomNames: ["The Birchmere Music Hall"] },
+      };
+      expect(parse.mock.calls).toEqual([
+        [page1, { ...run, url: first }],
+        [page2, { ...run, url: next }],
+      ]);
+    } finally {
+      parse.mockRestore();
+    }
   });
 });
 
