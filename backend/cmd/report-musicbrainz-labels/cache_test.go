@@ -32,7 +32,7 @@ func TestPageCache_SavesAndServes(t *testing.T) {
 	dir := t.TempDir()
 	c := newTestCache(t, dir)
 	calls := 0
-	fetch := c.pages(browseByArtist, mbChelsea, countingSend(&calls, cacheTestBody, nil), false)
+	fetch := c.pages(browseByArtist, mbChelsea, countingSend(&calls, cacheTestBody, nil))
 
 	for i := 0; i < 2; i++ {
 		body, err := fetch(context.Background(), 100)
@@ -56,9 +56,9 @@ func TestPageCache_SavesOnlyDecodedSuccesses(t *testing.T) {
 	dir := t.TempDir()
 	c := newTestCache(t, dir)
 	calls := 0
-	_, err := c.pages(browseByReleaseGroup, rgChambers, countingSend(&calls, "", errors.New("unexpected status code: 500")), false)(context.Background(), 0)
+	_, err := c.pages(browseByReleaseGroup, rgChambers, countingSend(&calls, "", errors.New("unexpected status code: 500")))(context.Background(), 0)
 	assert.Error(t, err)
-	_, err = c.pages(browseByReleaseGroup, rgChambers, countingSend(&calls, "<html>busy</html>", nil), false)(context.Background(), 0)
+	_, err = c.pages(browseByReleaseGroup, rgChambers, countingSend(&calls, "<html>busy</html>", nil))(context.Background(), 0)
 	assert.Error(t, err)
 	_, statErr := os.Stat(filepath.Join(dir, browseByReleaseGroup, rgChambers, "offset-0.json"))
 	assert.True(t, os.IsNotExist(statErr))
@@ -75,7 +75,7 @@ func TestPageCache_ReplacesACorruptEntry(t *testing.T) {
 	c, err := openPageCache(dir, "http://127.0.0.1:1", &progress)
 	require.NoError(t, err)
 	calls := 0
-	body, err := c.pages(browseByArtist, mbChelsea, countingSend(&calls, cacheTestBody, nil), false)(context.Background(), 0)
+	body, err := c.pages(browseByArtist, mbChelsea, countingSend(&calls, cacheTestBody, nil))(context.Background(), 0)
 	require.NoError(t, err)
 	assert.Equal(t, cacheTestBody, string(body))
 	assert.Equal(t, 1, calls)
@@ -84,13 +84,14 @@ func TestPageCache_ReplacesACorruptEntry(t *testing.T) {
 	assert.Equal(t, cacheTestBody, string(saved))
 }
 
-// Offline, a missing page is errNotCached and nothing is sent.
-func TestPageCache_OfflineSendsNothing(t *testing.T) {
-	c := newTestCache(t, t.TempDir())
-	calls := 0
-	_, err := c.pages(browseByArtist, mbChelsea, countingSend(&calls, cacheTestBody, nil), true)(context.Background(), 0)
+// With sendNothing, a missing page is errNotCached and nothing is saved.
+func TestPageCache_SendNothingReadsOnlyTheCache(t *testing.T) {
+	dir := t.TempDir()
+	c := newTestCache(t, dir)
+	_, err := c.pages(browseByArtist, mbChelsea, sendNothing)(context.Background(), 0)
 	assert.ErrorIs(t, err, errNotCached)
-	assert.Zero(t, calls)
+	assert.Zero(t, c.Fetched)
+	assert.NoFileExists(t, c.path(browseByArtist, mbChelsea, 0))
 }
 
 // A cache directory filled from one API is refused by a run asking another,
@@ -117,7 +118,7 @@ func TestPageCache_RefusesIDsThatAreNotPathSafe(t *testing.T) {
 	c := newTestCache(t, t.TempDir())
 	calls := 0
 	for _, id := range []string{"../../etc", strings.ToUpper(mbChelsea), "", mbChelsea + "/x"} {
-		_, err := c.pages(browseByArtist, id, countingSend(&calls, cacheTestBody, nil), false)(context.Background(), 0)
+		_, err := c.pages(browseByArtist, id, countingSend(&calls, cacheTestBody, nil))(context.Background(), 0)
 		assert.Error(t, err, id)
 	}
 	assert.Zero(t, calls)
@@ -129,6 +130,6 @@ func TestPageCache_WriteFailureIsErrCacheWrite(t *testing.T) {
 	c := newTestCache(t, dir)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, browseByArtist), []byte("a file where a directory goes"), 0o644))
 	calls := 0
-	_, err := c.pages(browseByArtist, mbChelsea, countingSend(&calls, cacheTestBody, nil), false)(context.Background(), 0)
+	_, err := c.pages(browseByArtist, mbChelsea, countingSend(&calls, cacheTestBody, nil))(context.Background(), 0)
 	assert.ErrorIs(t, err, errCacheWrite)
 }

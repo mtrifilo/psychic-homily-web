@@ -3,7 +3,6 @@ package main
 import (
 	"database/sql"
 	"fmt"
-	"sort"
 	"strings"
 
 	"gorm.io/gorm"
@@ -22,10 +21,10 @@ type snapshot struct {
 	Albums map[uint]*labelreport.Album
 	// AlbumsByArtist lists each artist's albums by release id, ascending.
 	AlbumsByArtist map[uint][]uint
-	// AlbumsByReleaseGroup lists the albums carrying each release group id.
-	// More than one album may carry the same id.
-	AlbumsByReleaseGroup map[string][]uint
-	Labels               []labelreport.LabelHere
+	// ReleaseGroups holds the release group id of every album. More than one
+	// album may carry the same id.
+	ReleaseGroups map[string]bool
+	Labels        []labelreport.LabelHere
 	// AlbumsWithoutBrowsableArtist counts releases with a release group id
 	// and no credited artist carrying a MusicBrainz id.
 	AlbumsWithoutBrowsableArtist int
@@ -108,7 +107,7 @@ func loadSnapshot(database *gorm.DB) (*snapshot, error) {
 	snap := &snapshot{
 		Albums:                       map[uint]*labelreport.Album{},
 		AlbumsByArtist:               map[uint][]uint{},
-		AlbumsByReleaseGroup:         map[string][]uint{},
+		ReleaseGroups:                map[string]bool{},
 		Labels:                       labels,
 		AlbumsWithoutBrowsableArtist: int(withoutArtist),
 	}
@@ -120,7 +119,7 @@ func loadSnapshot(database *gorm.DB) (*snapshot, error) {
 		if album == nil {
 			album = &labelreport.Album{ReleaseID: c.ReleaseID, Title: c.Title, ReleaseGroupID: normalizeMBID(c.ReleaseGroupID)}
 			snap.Albums[c.ReleaseID] = album
-			snap.AlbumsByReleaseGroup[album.ReleaseGroupID] = append(snap.AlbumsByReleaseGroup[album.ReleaseGroupID], c.ReleaseID)
+			snap.ReleaseGroups[album.ReleaseGroupID] = true
 		}
 		album.ArtistIDs = append(album.ArtistIDs, c.ArtistID)
 		snap.AlbumsByArtist[c.ArtistID] = append(snap.AlbumsByArtist[c.ArtistID], c.ReleaseID)
@@ -129,9 +128,6 @@ func loadSnapshot(database *gorm.DB) (*snapshot, error) {
 		if album := snap.Albums[rl.ReleaseID]; album != nil {
 			album.LabelIDsHere = append(album.LabelIDsHere, rl.LabelID)
 		}
-	}
-	for _, ids := range snap.AlbumsByReleaseGroup {
-		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 	}
 	return snap, nil
 }

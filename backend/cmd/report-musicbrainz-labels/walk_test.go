@@ -32,13 +32,13 @@ func testSnapshot() *snapshot {
 		{ReleaseID: 30, Title: "For My Crimes", ReleaseGroupID: rgCrimes, ArtistIDs: []uint{3}},
 	}
 	snap := &snapshot{
-		Artists: artists, Albums: map[uint]*labelreport.Album{}, AlbumsByArtist: map[uint][]uint{}, AlbumsByReleaseGroup: map[string][]uint{},
+		Artists: artists, Albums: map[uint]*labelreport.Album{}, AlbumsByArtist: map[uint][]uint{}, ReleaseGroups: map[string]bool{},
 		Labels: []labelreport.LabelHere{{ID: 1, Name: "Sargent House"}},
 	}
 	for i := range albums {
 		a := &albums[i]
 		snap.Albums[a.ReleaseID] = a
-		snap.AlbumsByReleaseGroup[a.ReleaseGroupID] = append(snap.AlbumsByReleaseGroup[a.ReleaseGroupID], a.ReleaseID)
+		snap.ReleaseGroups[a.ReleaseGroupID] = true
 		for _, id := range a.ArtistIDs {
 			snap.AlbumsByArtist[id] = append(snap.AlbumsByArtist[id], a.ReleaseID)
 		}
@@ -248,7 +248,6 @@ func TestCollect_BadArtistIDAndSharedReleaseGroup(t *testing.T) {
 	twin := labelreport.Album{ReleaseID: 22, Title: "May Our Chambers Be Full (twin)", ReleaseGroupID: rgChambers, ArtistIDs: []uint{2}}
 	snap.Albums[22] = &twin
 	snap.AlbumsByArtist[2] = append(snap.AlbumsByArtist[2], 22)
-	snap.AlbumsByReleaseGroup[rgChambers] = append(snap.AlbumsByReleaseGroup[rgChambers], 22)
 
 	answers := standardAnswers(t)
 	answers[pageKey(browseByReleaseGroup, rgMarked, 0)] = pageBody(t, 2, 0, fixtureReleases(t, "marked-for-death", ""))

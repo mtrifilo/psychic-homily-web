@@ -136,7 +136,8 @@ func (s *ReportSuite) TestLoadSnapshot() {
 	s.Equal([]uint{sd.chelsea, sd.converge}, snap.Albums[sd.bloodmoon].ArtistIDs)
 	s.Equal([]uint{sd.emma}, snap.Albums[sd.chambers].ArtistIDs, "the artist with no MusicBrainz id is left out")
 	s.Equal([]uint{sd.sargent}, snap.Albums[sd.hissSpun].LabelIDsHere)
-	s.Equal([]uint{sd.chambers, sd.chambersTwin}, snap.AlbumsByReleaseGroup[rgChambers], "two albums may carry one release group id")
+	s.Equal(rgChambers, snap.Albums[sd.chambers].ReleaseGroupID, "two albums may carry one release group id")
+	s.True(snap.ReleaseGroups[rgChambers])
 	s.Equal(1, snap.AlbumsWithoutBrowsableArtist)
 	s.Equal([]labelreport.LabelHere{{ID: sd.sargent, Name: "Sargent House"}}, snap.Labels)
 }
@@ -225,7 +226,7 @@ func (s *ReportSuite) TestRun_StopWritesAPartialReportAndFails() {
 	err := runReport(context.Background(), s.db, fake.pages(), opts, "test", &out, nil)
 	s.Require().ErrorIs(err, errStopped)
 	s.Contains(out.String(), "PARTIAL REPORT: it covers 2 of 4 artists")
-	s.Contains(out.String(), "Artists done: 2; remaining: 2.")
+	s.Contains(out.String(), "Artists done: 2; browse failed: 0; invalid id: 0; remaining: 2.")
 
 	raw, err := os.ReadFile(opts.outPath)
 	s.Require().NoError(err)

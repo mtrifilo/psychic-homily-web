@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 )
 
@@ -33,7 +32,6 @@ const ReleaseLabelBrowseMaxPages = 20
 // MBLabelReleasePage is one page of a release browse with labels.
 type MBLabelReleasePage struct {
 	Count    int              `json:"release-count"`
-	Offset   int              `json:"release-offset"`
 	Releases []MBLabelRelease `json:"releases"`
 }
 
@@ -84,22 +82,10 @@ type ReleaseLabelWalk struct {
 	Releases int
 	// Count is the release count the last page reported.
 	Count int
-	// Truncated reports that ReleaseLabelBrowseMaxPages pages were walked and
-	// the last page's count says more releases remain.
+	// Truncated reports that the count says more releases remain than
+	// ReleaseLabelBrowseMaxPages pages can hold, or that that many pages were
+	// walked and the last one's count says more remain.
 	Truncated bool
-}
-
-// NewMusicBrainzClientWithTransport returns a client with the pace, back-off,
-// timeout and User-Agent of NewMusicBrainzClient that sends every request,
-// redirects included, through transport to baseURL, or to MusicBrainz's API
-// when baseURL is empty.
-func NewMusicBrainzClientWithTransport(transport http.RoundTripper, baseURL string) *MusicBrainzClient {
-	c := NewMusicBrainzClient()
-	c.client.Transport = transport
-	if baseURL != "" {
-		c.baseURL = baseURL
-	}
-	return c
 }
 
 // FetchArtistReleaseLabelPage returns the raw body of one page of the releases
@@ -144,7 +130,6 @@ func (c *MusicBrainzClient) fetchReleaseLabelPage(ctx context.Context, key, mbid
 func DecodeReleaseLabelPage(body []byte) (MBLabelReleasePage, error) {
 	var page struct {
 		Count    *int              `json:"release-count"`
-		Offset   int               `json:"release-offset"`
 		Releases *[]MBLabelRelease `json:"releases"`
 	}
 	if err := json.Unmarshal(body, &page); err != nil {
@@ -153,13 +138,15 @@ func DecodeReleaseLabelPage(body []byte) (MBLabelReleasePage, error) {
 	if page.Count == nil || page.Releases == nil {
 		return MBLabelReleasePage{}, errors.New("musicbrainz release browse response has no release-count or releases")
 	}
-	return MBLabelReleasePage{Count: *page.Count, Offset: page.Offset, Releases: *page.Releases}, nil
+	return MBLabelReleasePage{Count: *page.Count, Releases: *page.Releases}, nil
 }
 
 // WalkReleaseLabelPages pages through one release browse with labels, starting
 // at offset 0 and advancing by the number of releases each page returned,
 // until the count a page reports is reached, a page comes back empty, or
-// ReleaseLabelBrowseMaxPages pages are walked. It decodes one page at a time
+// ReleaseLabelBrowseMaxPages pages are walked. When the first page's count is
+// more than that many full pages hold, the walk is truncated at once rather
+// than fetching pages whose browse is cut anyway. It decodes one page at a time
 // and hands each page's releases to visit before fetching the next, so no
 // more than one body is held. It checks ctx before each page, and returns
 // ErrReleaseCountChanged, before visiting, for a page whose count differs
@@ -189,6 +176,9 @@ func WalkReleaseLabelPages(ctx context.Context, fetch ReleaseLabelPageFetch, vis
 		offset += len(page.Releases)
 		if len(page.Releases) == 0 || offset >= page.Count {
 			return walk, nil
+		}
+		if page.Count > ReleaseLabelBrowseMaxPages*browseReleasePageSize {
+			break
 		}
 	}
 	walk.Truncated = true

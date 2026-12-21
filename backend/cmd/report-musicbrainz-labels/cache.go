@@ -74,22 +74,24 @@ func (c *pageCache) path(kind, mbid string, offset int) string {
 	return filepath.Join(c.dir, kind, mbid, fmt.Sprintf("offset-%d.json", offset))
 }
 
+// pageSender sends for one page of a browse.
+type pageSender func(ctx context.Context, mbid string, offset int) ([]byte, error)
+
 // pages returns the page fetch for one browse: a cached page is read from
-// disk; any other page is sent for with send, unless offline, and saved when
-// it decodes. mbid must be a normalized MusicBrainz id, so it is safe as a
-// directory name.
-func (c *pageCache) pages(kind, mbid string, send func(ctx context.Context, mbid string, offset int) ([]byte, error), offline bool) pipeline.ReleaseLabelPageFetch {
-	return func(ctx context.Context, offset int) ([]byte, error) {
-		if !pipeline.IsValidMBID(mbid) || mbid != normalizeMBID(mbid) {
+// disk; any other page is sent for with send and saved when it decodes. An
+// mbid that is not a normalized MusicBrainz id, and so not safe as a
+// directory name, gets a fetch that refuses every page.
+func (c *pageCache) pages(kind, mbid string, send pageSender) pipeline.ReleaseLabelPageFetch {
+	if !pipeline.IsValidMBID(mbid) || mbid != normalizeMBID(mbid) {
+		return func(context.Context, int) ([]byte, error) {
 			return nil, fmt.Errorf("%q is not a normalized MusicBrainz id", mbid)
 		}
+	}
+	return func(ctx context.Context, offset int) ([]byte, error) {
 		path := c.path(kind, mbid, offset)
 		if body, ok := c.load(path); ok {
 			c.FromCache++
 			return body, nil
-		}
-		if offline {
-			return nil, errNotCached
 		}
 		body, err := send(ctx, mbid, offset)
 		if err != nil {

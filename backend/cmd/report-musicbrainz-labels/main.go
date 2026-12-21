@@ -61,9 +61,9 @@ import (
 	"psychic-homily-backend/internal/services/pipeline"
 )
 
-// realMusicBrainzSource names MusicBrainz's API in the cache and the report.
-// It is a label, not a request URL: the client owns the URL it fetches.
-const realMusicBrainzSource = "https://musicbrainz.org/ws/2"
+// realMusicBrainzSource names MusicBrainz's API in the cache and the report:
+// the base URL a client without one sends to.
+const realMusicBrainzSource = pipeline.MusicBrainzAPIBaseURL
 
 // errStopped reports that the run stopped before it covered what it set out
 // to; the report it wrote is partial.
@@ -283,7 +283,10 @@ func writeReportFile(path string, report labelreport.Report) error {
 	if err != nil {
 		return fmt.Errorf("creating report file %s (it must not exist): %w", path, err)
 	}
-	_, werr := f.Write(append(raw, '\n'))
+	_, werr := f.Write(raw)
+	if werr == nil {
+		_, werr = f.Write([]byte("\n"))
+	}
 	if cerr := f.Close(); werr == nil {
 		werr = cerr
 	}

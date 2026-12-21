@@ -76,8 +76,28 @@ const (
 	OddDistributorPlaceholder = "distributor placeholder: five or more digits, then Records"
 )
 
-// OddNameRules lists the odd-name rules in report order.
-var OddNameRules = []string{OddEmpty, OddBracketed, OddArtistOwnName, OddDistributorPlaceholder}
+// oddNameRules are the odd-name rules in report order. Each hit is given the
+// label and its trimmed name.
+var oddNameRules = []struct {
+	name string
+	hit  func(l *labelAgg, name string) bool
+}{
+	{OddEmpty, func(_ *labelAgg, name string) bool { return name == "" }},
+	{OddBracketed, func(_ *labelAgg, name string) bool {
+		return len(name) >= 2 && strings.HasPrefix(name, "[") && strings.HasSuffix(name, "]")
+	}},
+	{OddArtistOwnName, func(l *labelAgg, _ string) bool { return l.artistOwnName }},
+	{OddDistributorPlaceholder, func(_ *labelAgg, name string) bool { return distributorPlaceholderName.MatchString(name) }},
+}
+
+// OddNameRules lists the odd-name rule names in report order.
+var OddNameRules = func() []string {
+	names := make([]string, len(oddNameRules))
+	for i, r := range oddNameRules {
+		names[i] = r.name
+	}
+	return names
+}()
 
 // Artist is one of our artists.
 type Artist struct {
@@ -325,8 +345,10 @@ type AlbumDetail struct {
 // labelAgg gathers one label's reach while the albums are walked.
 type labelAgg struct {
 	id, name, typ, disambiguation string
-	artists                       map[uint]bool
-	albums                        map[uint]bool
+	// key is nameKey(name).
+	key     string
+	artists map[uint]bool
+	albums  map[uint]bool
 	// pressings holds the MusicBrainz release ids carrying the label, so a
 	// pressing shared by two albums of one release group counts once.
 	pressings     map[string]bool
@@ -401,6 +423,7 @@ func Build(in Input) Report {
 			if len(p.Labels) == 0 {
 				continue
 			}
+			creditNames := creditKeys(p.Credits)
 			labelled = true
 			if p.Status == OfficialStatus {
 				labelledOfficial = true
@@ -413,7 +436,7 @@ func Build(in Input) Report {
 				set[pl.LabelID] = true
 				agg := labels[pl.LabelID]
 				if agg == nil {
-					agg = &labelAgg{id: pl.LabelID, name: pl.Name, typ: pl.Type, disambiguation: pl.Disambiguation,
+					agg = &labelAgg{id: pl.LabelID, name: pl.Name, key: nameKey(pl.Name), typ: pl.Type, disambiguation: pl.Disambiguation,
 						artists: map[uint]bool{}, albums: map[uint]bool{}, pressings: map[string]bool{}}
 					labels[pl.LabelID] = agg
 				}
@@ -422,7 +445,7 @@ func Build(in Input) Report {
 				for _, id := range album.ArtistIDs {
 					agg.artists[id] = true
 				}
-				if namesArtist(pl.Name, p.Credits, ourNames) {
+				if key := nameKey(pl.Name); key != "" && (ourNames[key] || creditNames[key]) {
 					agg.artistOwnName = true
 				}
 			}
@@ -469,23 +492,16 @@ func Build(in Input) Report {
 	return r
 }
 
-// namesArtist reports whether a label's name equals a name in the pressing's
-// credit (as credited, or the artist's MusicBrainz name) or one of our
-// credited artists' names.
-func namesArtist(labelName string, credits []Credit, ourNames map[string]bool) bool {
-	key := nameKey(labelName)
-	if key == "" {
-		return false
-	}
-	if ourNames[key] {
-		return true
-	}
+// creditKeys holds the name keys of a pressing's credit: each name as
+// credited and each artist's MusicBrainz name. A label counts as an artist's
+// own name when its key is here or among our credited artists' names.
+func creditKeys(credits []Credit) map[string]bool {
+	keys := make(map[string]bool, 2*len(credits))
 	for _, c := range credits {
-		if nameKey(c.Name) == key || nameKey(c.ArtistName) == key {
-			return true
-		}
+		keys[nameKey(c.Name)] = true
+		keys[nameKey(c.ArtistName)] = true
 	}
-	return false
+	return keys
 }
 
 // setsDisagree reports whether the label sets are not all equal.
@@ -539,8 +555,8 @@ func sortedLabels(m map[string]*labelAgg) []*labelAgg {
 		if len(a.albums) != len(b.albums) {
 			return len(a.albums) > len(b.albums)
 		}
-		if ka, kb := nameKey(a.name), nameKey(b.name); ka != kb {
-			return ka < kb
+		if a.key != b.key {
+			return a.key < b.key
 		}
 		return a.id < b.id
 	})
@@ -567,7 +583,7 @@ func bandCounts(aggs []*labelAgg) []NamedCount {
 func matchNames(here []LabelHere, aggs []*labelAgg) NameMatches {
 	byName := map[string][]*labelAgg{}
 	for _, l := range aggs {
-		byName[nameKey(l.name)] = append(byName[nameKey(l.name)], l)
+		byName[l.key] = append(byName[l.key], l)
 	}
 	ours := map[string]bool{}
 	m := NameMatches{Matches: []NameMatch{}, Unmatched: []LabelHere{}}
@@ -588,7 +604,7 @@ func matchNames(here []LabelHere, aggs []*labelAgg) NameMatches {
 		m.Matches = append(m.Matches, match)
 	}
 	for _, l := range aggs {
-		if !ours[nameKey(l.name)] {
+		if !ours[l.key] {
 			m.MusicBrainzLabelsUnmatched++
 		}
 	}
@@ -596,20 +612,11 @@ func matchNames(here []LabelHere, aggs []*labelAgg) NameMatches {
 }
 
 func oddNames(aggs []*labelAgg) []OddNameGroup {
-	groups := make([]OddNameGroup, len(OddNameRules))
-	for i, rule := range OddNameRules {
-		groups[i] = OddNameGroup{Rule: rule, Labels: []LabelSummary{}}
-	}
-	for _, l := range aggs {
-		name := strings.TrimSpace(l.name)
-		hits := []bool{
-			name == "",
-			len(name) >= 2 && strings.HasPrefix(name, "[") && strings.HasSuffix(name, "]"),
-			l.artistOwnName,
-			distributorPlaceholderName.MatchString(name),
-		}
-		for i, hit := range hits {
-			if hit {
+	groups := make([]OddNameGroup, len(oddNameRules))
+	for i, rule := range oddNameRules {
+		groups[i] = OddNameGroup{Rule: rule.name, Labels: []LabelSummary{}}
+		for _, l := range aggs {
+			if rule.hit(l, strings.TrimSpace(l.name)) {
 				groups[i].Labels = append(groups[i].Labels, l.summary())
 			}
 		}

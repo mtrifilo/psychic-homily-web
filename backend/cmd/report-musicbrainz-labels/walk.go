@@ -9,14 +9,19 @@ import (
 
 	"psychic-homily-backend/cmd/report-musicbrainz-labels/labelreport"
 	"psychic-homily-backend/internal/services/pipeline"
+	"psychic-homily-backend/internal/services/shared"
 )
 
 // browsePages sends one page request of each browse kind. The command wires
 // both to one WithDeclineRetry view of the MusicBrainz client.
 type browsePages struct {
-	artist       func(ctx context.Context, mbid string, offset int) ([]byte, error)
-	releaseGroup func(ctx context.Context, mbid string, offset int) ([]byte, error)
+	artist       pageSender
+	releaseGroup pageSender
 }
+
+// sendNothing stands in for a sender once the run has stopped, so only
+// cached pages are read.
+func sendNothing(context.Context, string, int) ([]byte, error) { return nil, errNotCached }
 
 // collector walks the artists, then the albums no artist browse returned,
 // and gathers what the report is computed from.
@@ -69,8 +74,10 @@ func collect(ctx context.Context, snap *snapshot, limit int, pages browsePages, 
 		}
 		if c.browseArtist(ctx, i, len(artists), artist) {
 			covered = append(covered, artist)
-			c.run.CoveredArtistIDs = append(c.run.CoveredArtistIDs, artist.ID)
 		}
+	}
+	for _, a := range covered {
+		c.run.CoveredArtistIDs = append(c.run.CoveredArtistIDs, a.ID)
 	}
 	c.run.ArtistsRemaining = len(snap.Artists) - len(covered)
 
@@ -95,12 +102,12 @@ func (c *collector) browseArtist(ctx context.Context, i, n int, artist labelrepo
 		return true
 	}
 	var ours []pipeline.MBLabelRelease
-	walk, err := pipeline.WalkReleaseLabelPages(ctx, c.cache.pages(browseByArtist, artist.MBID, c.pages.artist, false), func(rs []pipeline.MBLabelRelease) {
+	walk, err := pipeline.WalkReleaseLabelPages(ctx, c.cache.pages(browseByArtist, artist.MBID, c.pages.artist), func(rs []pipeline.MBLabelRelease) {
 		for _, r := range rs {
 			if r.ReleaseGroup == nil {
 				continue
 			}
-			if _, isOurs := c.snap.AlbumsByReleaseGroup[normalizeMBID(r.ReleaseGroup.ID)]; isOurs {
+			if c.snap.ReleaseGroups[normalizeMBID(r.ReleaseGroup.ID)] {
 				ours = append(ours, r)
 			}
 		}
@@ -182,12 +189,12 @@ func (c *collector) browseReleaseGroup(ctx context.Context, album labelreport.Al
 		_, _ = fmt.Fprintf(c.progress, "%s: not a MusicBrainz id, not browsed\n", prefix)
 		return labelreport.AlbumLookup{Lookup: labelreport.LookupNotLookedUp}
 	}
-	walkCtx := ctx
+	walkCtx, send := ctx, c.pages.releaseGroup
 	if c.run.Stopped {
-		walkCtx = context.WithoutCancel(ctx)
+		walkCtx, send = context.WithoutCancel(ctx), sendNothing
 	}
 	set := newPressingSet()
-	_, err := pipeline.WalkReleaseLabelPages(walkCtx, c.cache.pages(browseByReleaseGroup, rg, c.pages.releaseGroup, c.run.Stopped), func(rs []pipeline.MBLabelRelease) {
+	_, err := pipeline.WalkReleaseLabelPages(walkCtx, c.cache.pages(browseByReleaseGroup, rg, send), func(rs []pipeline.MBLabelRelease) {
 		for _, r := range rs {
 			set.add(r)
 		}
@@ -239,11 +246,10 @@ func toPressing(r pipeline.MBLabelRelease) labelreport.Pressing {
 			p.EntriesWithoutLabel++
 			continue
 		}
-		pl := labelreport.PressingLabel{LabelID: li.Label.ID, Name: li.Label.Name, Type: li.Label.Type, Disambiguation: li.Label.Disambiguation}
-		if li.CatalogNumber != nil {
-			pl.CatalogNumber = *li.CatalogNumber
-		}
-		p.Labels = append(p.Labels, pl)
+		p.Labels = append(p.Labels, labelreport.PressingLabel{
+			LabelID: li.Label.ID, Name: li.Label.Name, Type: li.Label.Type, Disambiguation: li.Label.Disambiguation,
+			CatalogNumber: shared.DerefOrEmpty(li.CatalogNumber),
+		})
 	}
 	for _, ac := range r.ArtistCredit {
 		p.Credits = append(p.Credits, labelreport.Credit{Name: ac.Name, ArtistID: ac.Artist.ID, ArtistName: ac.Artist.Name})

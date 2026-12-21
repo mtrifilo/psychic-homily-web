@@ -90,7 +90,6 @@ func TestDecodeReleaseLabelPage_RealReleaseGroupBrowse(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, 5, page.Count)
-	assert.Equal(t, 0, page.Offset)
 	require.Len(t, page.Releases, 5)
 	labels := map[string]int{}
 	for _, r := range page.Releases {
@@ -212,6 +211,16 @@ func TestWalkReleaseLabelPages_TruncatesAtTheBound(t *testing.T) {
 	walk, err = WalkReleaseLabelPages(context.Background(), pagedFetch(ReleaseLabelBrowseMaxPages*2, 2, &offsets), func([]MBLabelRelease) {})
 	require.NoError(t, err)
 	assert.False(t, walk.Truncated, "exactly the bound is complete")
+}
+
+// A first page whose count is more than the bound's full pages hold ends
+// the walk at once as truncated.
+func TestWalkReleaseLabelPages_CountPastTheBoundTruncatesAfterOnePage(t *testing.T) {
+	var offsets []int
+	walk, err := WalkReleaseLabelPages(context.Background(), pagedFetch(ReleaseLabelBrowseMaxPages*browseReleasePageSize+1, browseReleasePageSize, &offsets), func([]MBLabelRelease) {})
+	require.NoError(t, err)
+	assert.Equal(t, []int{0}, offsets)
+	assert.True(t, walk.Truncated)
 }
 
 // A failed page returns the walk so far with the error; a cancelled context
