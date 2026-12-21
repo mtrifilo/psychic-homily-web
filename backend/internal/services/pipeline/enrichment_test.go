@@ -158,7 +158,7 @@ func TestMusicBrainzClient_NewClient(t *testing.T) {
 
 // TestMusicBrainzClient_SharedAcrossServices is the PSY-1208 repro: when the
 // SAME *MusicBrainzClient is injected into both DiscoverMusicService and
-// EnrichmentService, both services hold pointer-identical instances, so a single
+// EnrichmentService, both services hold views of it on one shared gate, so a single
 // mutex-serialized throttle covers ALL MusicBrainz calls in the process. Before
 // PSY-1208 each constructor called NewMusicBrainzClient() independently, giving
 // two throttles that could combine for ~2 req/s and trip MB's ~1 req/s/IP block.
@@ -179,12 +179,12 @@ func TestMusicBrainzClient_SharedAcrossServices(t *testing.T) {
 
 	// DiscoverMusicService.mb is typed as the mbSearcher interface (PSY-1191);
 	// assert it holds the same concrete *MusicBrainzClient we injected.
+	// Each holds a view of the injected client; views share one gate, which is
+	// what keeps one pace.
 	discoverMB, ok := discover.mb.(*MusicBrainzClient)
 	assert.True(t, ok, "discover.mb should be the concrete *MusicBrainzClient")
-	assert.Same(t, shared, discoverMB, "discovery must hold the injected shared client")
-	assert.Same(t, shared, enrich.mbClient, "enrichment must hold the injected shared client")
-	assert.Same(t, discoverMB, enrich.mbClient,
-		"discovery + enrichment must share ONE MusicBrainz client (pointer identity)")
+	assert.Same(t, shared.mbGate, discoverMB.mbGate, "discovery must use the injected client's gate")
+	assert.Same(t, shared.mbGate, enrich.mbClient.mbGate, "enrichment must use the injected client's gate")
 }
 
 // TestMusicBrainzClient_DefaultsWhenNotInjected verifies the standalone/test

@@ -211,7 +211,7 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 	// lookups keep giving up.
 	mbClient := pipeline.NewMusicBrainzClient()
 
-	// Enrichment service — SeatGeek client ID is optional. Its worker holds
+	// Enrichment service. The SeatGeek client ID is optional. Its worker holds
 	// enrichment_queue claims across MusicBrainz calls, so it takes mbClient.
 	seatgeekClientID := os.Getenv("SEATGEEK_CLIENT_ID")
 	enrichmentSvc := pipeline.NewEnrichmentService(database, artist, seatgeekClientID, mbClient)
@@ -299,8 +299,9 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 	shared.OnRadioArtistNameRematch = radioSvc.ScheduleRematchForArtistName
 	shared.OnRadioLabelNameRematch = radioSvc.ScheduleRematchForLabelName
 	artistRelSvc := catalog.NewArtistRelationshipService(database)
-	// The nightly pass and the admin-triggered pass run outside any request.
-	artistRelSvc.SetArtistRelsClient(mbadapter.NewArtistRelsAdapter(mbClient.WithDeclineRetry()))
+	// The nightly pass and the admin-triggered pass run outside any request;
+	// the adapter gives each pass its own retrying view.
+	artistRelSvc.SetArtistRelsClient(mbadapter.NewArtistRelsAdapter(mbClient))
 
 	// PSY-997: entity_requests creation queue + its fulfillment adapter. The
 	// fulfiller composes the catalog create services so the admin decide-approve

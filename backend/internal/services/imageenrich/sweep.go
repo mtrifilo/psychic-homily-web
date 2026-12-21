@@ -6,8 +6,10 @@
 // depends on this package.
 //
 // Three pieces, two triggers, one engine:
-//   - Enricher (enricher.go) — the shared engine: runs the provider lookups + owns
-//     the ONE MusicBrainz client (PSY-1208). Both triggers hold the same instance.
+//   - Enricher (enricher.go): the engine. It runs the provider lookups over a view
+//     of the ONE process-wide MusicBrainz client. Each trigger holds its own
+//     Enricher: the sweep's view waits out declines and retries, and the outbox's
+//     view never waits, because the outbox holds claims with a reclaim deadline.
 //   - ImageEnrichmentSweep (this file) — Phase-A trigger: a slow background ticker
 //     that sweeps still-imageless entities (backfill + safety net, PSY-1246).
 //   - ImageEnrichOutboxPoller (outbox.go) — Phase-B trigger: drains the on-create

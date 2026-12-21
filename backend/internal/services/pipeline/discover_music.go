@@ -66,7 +66,8 @@ type DiscoverMusicService struct {
 // ONE *MusicBrainzClient and passes the same instance here and to
 // NewEnrichmentService, so a single mutex-serialized throttle enforces a true
 // ~1 req/s across ALL MusicBrainz calls in the process (MB blocks for exceeding
-// ~1 req/s/IP).
+// ~1 req/s/IP). The service runs inside HTTP requests, so it keeps a view of
+// mbClient that never waits on a decline back-off, whichever view it is given.
 func NewDiscoverMusicService(database *gorm.DB, mbClient *MusicBrainzClient) *DiscoverMusicService {
 	if database == nil {
 		database = db.GetDB()
@@ -76,7 +77,7 @@ func NewDiscoverMusicService(database *gorm.DB, mbClient *MusicBrainzClient) *Di
 	}
 	s := &DiscoverMusicService{
 		db:       database,
-		mb:       mbClient,
+		mb:       mbClient.neverWaiting(),
 		liveness: NewSSRFSafeLivenessChecker(),
 	}
 	s.regionsFn = s.artistShowRegions

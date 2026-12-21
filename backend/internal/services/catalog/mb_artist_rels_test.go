@@ -54,6 +54,8 @@ type fakeMBRels struct {
 	err    error
 }
 
+func (f *fakeMBRels) ForPass() MBArtistRelsLookups { return f }
+
 func (f *fakeMBRels) LookupArtistArtistRelations(_ context.Context, mbid string) ([]MBArtistRel, MBLookupReport, error) {
 	if f.err != nil {
 		return nil, MBLookupReport{}, f.err
@@ -268,6 +270,8 @@ type cancellingMBRels struct {
 	calls       int
 }
 
+func (f *cancellingMBRels) ForPass() MBArtistRelsLookups { return f }
+
 func (f *cancellingMBRels) LookupArtistArtistRelations(ctx context.Context, mbid string) ([]MBArtistRel, MBLookupReport, error) {
 	f.calls++
 	if mbid == f.cancelMBID {
@@ -286,6 +290,8 @@ type failingMBRels struct {
 	calls    *int
 }
 
+func (f *failingMBRels) ForPass() MBArtistRelsLookups { return f }
+
 func (f *failingMBRels) LookupArtistArtistRelations(_ context.Context, mbid string) ([]MBArtistRel, MBLookupReport, error) {
 	if f.calls != nil {
 		*f.calls++
@@ -302,6 +308,8 @@ type scriptedMBRels struct {
 	errs    map[string]error
 	calls   []string
 }
+
+func (f *scriptedMBRels) ForPass() MBArtistRelsLookups { return f }
 
 func (f *scriptedMBRels) LookupArtistArtistRelations(_ context.Context, mbid string) ([]MBArtistRel, MBLookupReport, error) {
 	f.calls = append(f.calls, mbid)
@@ -342,7 +350,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDeriveMusicBrain
 		_ = suite.createArtistWithMBID(mbid, mbid)
 	}
 	client := &scriptedMBRels{errs: map[string]error{
-		"mbid-b": fmt.Errorf("%w: %w: rate limited (HTTP 503)", ErrMBLookupDeclined, ErrMBRetriesSuspended),
+		"mbid-b": fmt.Errorf("%w: rate limited (HTTP 503)", ErrMBRetriesSuspended),
 	}}
 	suite.svc.SetArtistRelsClient(client)
 

@@ -29,11 +29,12 @@ import (
 // declining with 503 every request for which decline(n) is true (n counts
 // requests from 1). It records when each request arrived.
 type fakeMBRelsServer struct {
-	server  *httptest.Server
-	mu      sync.Mutex
-	times   []time.Time
-	decline func(n int) bool
-	rels    map[string]string
+	server     *httptest.Server
+	mu         sync.Mutex
+	times      []time.Time
+	decline    func(n int) bool
+	retryAfter string
+	rels       map[string]string
 }
 
 func newFakeMBRelsServer(t *testing.T, rels map[string]string, decline func(n int) bool) *fakeMBRelsServer {
@@ -43,8 +44,12 @@ func newFakeMBRelsServer(t *testing.T, rels map[string]string, decline func(n in
 		f.mu.Lock()
 		f.times = append(f.times, time.Now())
 		declined := f.decline(len(f.times))
+		retryAfter := f.retryAfter
 		f.mu.Unlock()
 		if declined {
+			if retryAfter != "" {
+				w.Header().Set("Retry-After", retryAfter)
+			}
 			w.Header().Set("X-RateLimit-Limit", "1")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = w.Write([]byte("The MusicBrainz web server is currently busy. Please try again later."))
@@ -67,6 +72,13 @@ func (f *fakeMBRelsServer) requests() []time.Time {
 	return append([]time.Time(nil), f.times...)
 }
 
+func (f *fakeMBRelsServer) set(decline func(n int) bool, retryAfter string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.decline = decline
+	f.retryAfter = retryAfter
+}
+
 // syncBuffer is a log sink safe for concurrent writers.
 type syncBuffer struct {
 	mu  sync.Mutex
@@ -79,16 +91,26 @@ func (b *syncBuffer) Write(p []byte) (int, error) {
 	return b.buf.Write(p)
 }
 
-func (b *syncBuffer) lines(substr string) []string {
+// lines returns the logged lines containing every substr.
+func (b *syncBuffer) lines(substrs ...string) []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	var out []string
 	for _, line := range strings.Split(b.buf.String(), "\n") {
-		if strings.Contains(line, substr) {
+		matches := line != ""
+		for _, s := range substrs {
+			matches = matches && strings.Contains(line, s)
+		}
+		if matches {
 			out = append(out, line)
 		}
 	}
 	return out
+}
+
+// passWarns returns the WARN lines the artist-rels pass logged.
+func passWarns(logs *syncBuffer) []string {
+	return logs.lines("level=WARN", "musicbrainz artist-rels")
 }
 
 // captureSlog sends the default slog logger to a buffer for the test.
@@ -148,11 +170,17 @@ func (p *passFixture) staleEdgeKept(t *testing.T, first, last string) bool {
 	return n == 1
 }
 
+// newPassService wires the real adapter over mb, as the container does.
+func newPassService(db *gorm.DB, mb *pipeline.MusicBrainzClient) *catalog.ArtistRelationshipService {
+	svc := catalog.NewArtistRelationshipService(db)
+	svc.SetArtistRelsClient(mbadapter.NewArtistRelsAdapter(mb))
+	return svc
+}
+
 // runPass derives artist-rels through the real client, adapter and pass.
 func runPass(t *testing.T, db *gorm.DB, mb *pipeline.MusicBrainzClient) passOutcome {
 	t.Helper()
-	svc := catalog.NewArtistRelationshipService(db)
-	svc.SetArtistRelsClient(mbadapter.NewArtistRelsAdapter(mb))
+	svc := newPassService(db, mb)
 	start := time.Now()
 	result, err := svc.DeriveMusicBrainzArtistRels(context.Background())
 	require.NoError(t, err)
@@ -182,7 +210,7 @@ func TestDeclineBackoff_NightlyPass(t *testing.T) {
 			"mbid-b": memberOf("mbid-a"),
 		}, func(n int) bool { return n <= 3 })
 		base := 50 * time.Millisecond
-		mb := pipeline.NewMusicBrainzClientForTest(fake.server.URL, time.Millisecond, base, time.Second, 11, 3).WithDeclineRetry()
+		mb := pipeline.NewMusicBrainzClientForTest(fake.server.URL, time.Millisecond, base, time.Second, 11, 3)
 
 		out := runPass(t, p.db, mb)
 		r := out.result
@@ -205,9 +233,10 @@ func TestDeclineBackoff_NightlyPass(t *testing.T) {
 		samples := logs.lines("decline sample")
 		require.Len(t, samples, 1, "one decline sample line per pass")
 		t.Logf("log: %s", samples[0])
+		assert.Contains(t, samples[0], "status=503")
 		assert.Contains(t, samples[0], "X-Ratelimit-Limit=1")
 		assert.Contains(t, samples[0], "currently busy")
-		assert.Empty(t, logs.lines("level=WARN"), "a pass that recovered logs no WARN")
+		assert.Empty(t, passWarns(logs), "a pass that recovered logs no WARN")
 	})
 
 	t.Run("always declines: gives up, stops early, skips the reconcile", func(t *testing.T) {
@@ -215,7 +244,7 @@ func TestDeclineBackoff_NightlyPass(t *testing.T) {
 		mbids := []string{"mbid-1", "mbid-2", "mbid-3", "mbid-4", "mbid-5", "mbid-6", "mbid-7", "mbid-8"}
 		p.seed(t, mbids)
 		fake := newFakeMBRelsServer(t, nil, func(int) bool { return true })
-		mb := pipeline.NewMusicBrainzClientForTest(fake.server.URL, time.Millisecond, time.Millisecond, 4*time.Millisecond, 2, 3).WithDeclineRetry()
+		mb := pipeline.NewMusicBrainzClientForTest(fake.server.URL, time.Millisecond, time.Millisecond, 4*time.Millisecond, 2, 3)
 
 		out := runPass(t, p.db, mb)
 		r := out.result
@@ -229,7 +258,7 @@ func TestDeclineBackoff_NightlyPass(t *testing.T) {
 		assert.Less(t, out.took, 5*time.Second)
 		assert.True(t, p.staleEdgeKept(t, "mbid-1", "mbid-8"), "no stale reconcile after failed lookups")
 
-		warns := logs.lines("level=WARN")
+		warns := passWarns(logs)
 		require.Len(t, warns, 1, "one WARN per pass, none per artist")
 		t.Logf("log: %s", warns[0])
 		assert.Contains(t, warns[0], "stopped_early=true")
@@ -245,7 +274,7 @@ func TestDeclineBackoff_NightlyPass(t *testing.T) {
 		p.seed(t, mbids)
 		rnd := rand.New(rand.NewSource(2868))
 		fake := newFakeMBRelsServer(t, nil, func(int) bool { return rnd.Float64() < 0.4 })
-		mb := pipeline.NewMusicBrainzClientForTest(fake.server.URL, 0, time.Microsecond, 2*time.Microsecond, 11, 3).WithDeclineRetry()
+		mb := pipeline.NewMusicBrainzClientForTest(fake.server.URL, 0, time.Microsecond, 2*time.Microsecond, 11, 3)
 
 		r := runPass(t, p.db, mb).result
 
@@ -254,6 +283,41 @@ func TestDeclineBackoff_NightlyPass(t *testing.T) {
 		assert.Greater(t, r.LookupRetries, 10, "the fake declined a real share")
 		assert.Equal(t, 0, r.LookupsFailed)
 		assert.Equal(t, 0, r.LookupsNotAttempted)
+		assert.False(t, p.staleEdgeKept(t, mbids[0], mbids[len(mbids)-1]), "the stale reconcile ran")
+	})
+
+	t.Run("a pass that stopped early does not stop the next pass", func(t *testing.T) {
+		logs := captureSlog(t)
+		mbids := []string{"mbid-n1", "mbid-n2", "mbid-n3", "mbid-n4", "mbid-n5", "mbid-n6"}
+		p.seed(t, mbids)
+		fake := newFakeMBRelsServer(t, nil, func(int) bool { return true })
+		fake.set(func(int) bool { return true }, "0")
+		svc := newPassService(p.db, pipeline.NewMusicBrainzClientForTest(fake.server.URL, time.Millisecond, time.Millisecond, 4*time.Millisecond, 2, 3))
+
+		first, err := svc.DeriveMusicBrainzArtistRels(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, 2, first.LookupsNotAttempted, "the first pass stopped early")
+		warns := passWarns(logs)
+		require.Len(t, warns, 1)
+		assert.Contains(t, warns[0], "last_retry_after=0")
+		samples := logs.lines("decline sample")
+		require.Len(t, samples, 1)
+		assert.Contains(t, samples[0], "status=503")
+		assert.Contains(t, samples[0], "retry_after=0")
+
+		declinedOnce := false
+		fake.set(func(int) bool {
+			if declinedOnce {
+				return false
+			}
+			declinedOnce = true
+			return true
+		}, "")
+		second, err := svc.DeriveMusicBrainzArtistRels(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, 0, second.LookupsFailed, "the next pass retries its first decline")
+		assert.Equal(t, 0, second.LookupsNotAttempted)
+		assert.Equal(t, 1, second.LookupsDeclinedRecovered)
 		assert.False(t, p.staleEdgeKept(t, mbids[0], mbids[len(mbids)-1]), "the stale reconcile ran")
 	})
 }

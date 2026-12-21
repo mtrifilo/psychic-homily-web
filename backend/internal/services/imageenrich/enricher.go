@@ -20,11 +20,10 @@ import (
 // and a view of the ONE process-wide MusicBrainz client (PSY-1208). Every view of
 // that client shares one pace and one back-off, so each trigger holds an Enricher
 // over the view whose decline behaviour it needs, and neither trigger reaches into
-// the other's internals (PSY-1266 — previously the poller held a
-// *ImageEnrichmentSweep and called its unexported fields).
+// the other's internals.
 type Enricher struct {
 	db           *gorm.DB
-	mb           *pipeline.MusicBrainzClient // a view of the shared client (PSY-1208) — do not replace with a fresh client
+	mb           *pipeline.MusicBrainzClient // a view of the shared client; never a fresh client
 	discogsToken string
 	logger       *slog.Logger
 

@@ -141,7 +141,7 @@ func (s *RelationshipDerivationService) RunDerivationCycle(ctx context.Context) 
 			"lookup_retries", mbResult.LookupRetries,
 			"lookups_gave_up", mbResult.LookupsGaveUp,
 			"lookups_not_attempted", mbResult.LookupsNotAttempted,
-			"backoff_wait", mbResult.BackoffWait,
+			"backoff_wait_ms", mbResult.BackoffWait.Milliseconds(),
 			"peers_skipped", mbResult.PeersSkipped,
 		)
 	}

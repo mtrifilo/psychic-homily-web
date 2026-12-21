@@ -37,30 +37,27 @@ const (
 	// each kept candidate triggers exactly one rate-limited url-rels lookup.
 	mbCandidateLimit = 15
 
-	// Decline back-off. MusicBrainz declines (HTTP 503, or 429) requests over
-	// its per-address limit and, when busy, a share of everyone's requests, and
-	// documents no Retry-After. After a decline, views from WithDeclineRetry
-	// send nothing until the pause ends; other views keep the shared pace.
+	// Decline back-off. MusicBrainz declines a request with HTTP 503 or 429.
+	// After a decline, views from WithDeclineRetry wait for the pause before
+	// their next request; other views keep the shared pace.
 	//
 	// mbDeclineBackoffBase is the pause after a first decline: about two pacing
 	// slots. The pause doubles on each decline since the last success from any
-	// view, up to mbDeclineBackoffMax. 2 s growing to 30 s keeps a nightly pass
-	// of about 6,300 lookups near 2.7 h at 10% first-try declines and 8.4 h at
-	// 40%, under a model where pausing does not lower the decline rate; the PR
-	// records the model.
+	// view, up to mbDeclineBackoffMax, so a declined request costs a waiting
+	// view at most one 30 s wait.
 	mbDeclineBackoffBase = 2 * time.Second
 	mbDeclineBackoffMax  = 30 * time.Second
 	// mbRetryAfterMax caps a pause MusicBrainz asks for with Retry-After, which
 	// binds every view, so the longest single wait is two minutes.
 	mbRetryAfterMax = 2 * time.Minute
 	// mbDeclineRetries is how many times a view from WithDeclineRetry sends a
-	// declined request again before the lookup gives up. At 40% independent
-	// declines a lookup gives up about once in 60,000 tries, so a 6,300-lookup
-	// pass on such a night ends with no failed lookup about nine times in ten.
+	// declined request again before it gives up. At 40% independent declines
+	// a request gives up with probability 0.4^12, about once in 60,000.
 	mbDeclineRetries = 11
-	// mbGiveUpLimit is how many lookups in a row may give up on one view from
+	// mbGiveUpLimit is how many requests in a row may give up on one view from
 	// WithDeclineRetry before it stops waiting and retrying, until one of its
-	// lookups succeeds. Three give-ups in a row is about 5e-15 at 40%
+	// requests succeeds. Requests that fail for other reasons neither add to
+	// nor reset the count. Three give-ups in a row is about 5e-15 at 40%
 	// independent declines, so it marks MusicBrainz declining everything.
 	mbGiveUpLimit = 3
 
@@ -69,6 +66,8 @@ const (
 	mbDeclineSampleMaxLen = 200
 	// mbRetryAfterMaxLen bounds the Retry-After text kept for logs.
 	mbRetryAfterMaxLen = 64
+	// mbRateLimitHeadersMax bounds how many X-RateLimit headers are kept for logs.
+	mbRateLimitHeadersMax = 16
 	// mbDeclineDrainMax bounds how much of a declined body is read and discarded.
 	mbDeclineDrainMax = 4 << 10
 )
@@ -179,11 +178,12 @@ type MusicBrainzClient struct {
 
 	// retryDeclines makes this view wait out the back-off and send a declined
 	// request again, up to declineRetries times, while fewer than giveUpLimit
-	// of its lookups in a row have given up.
+	// of its requests in a row have given up.
 	retryDeclines bool
-	// giveUps counts lookups in a row on this retrying view, and on the views
-	// derived from it, that ended in a decline; a successful lookup on them
-	// resets it. Nil on a view that does not retry.
+	// giveUps counts requests in a row on this retrying view, and on the
+	// WithDeclineStats views of it, that gave up on a decline; a successful
+	// request on them resets it, and other failures leave it as it is. Nil on
+	// a view that does not retry.
 	giveUps *atomic.Int64
 	// stats, when non-nil, receives what decline handling did during this
 	// view's calls.
@@ -296,17 +296,31 @@ func NewMusicBrainzClient() *MusicBrainzClient {
 
 // WithDeclineRetry returns a view of c for work no HTTP request waits on and
 // that holds no claim with a reclaim deadline: sweeps, scheduled passes and
-// commands. The view waits, honouring ctx, until the client's back-off ends,
-// and sends a declined request again up to declineRetries times before the
-// lookup gives up with the *DeclinedError. After giveUpLimit of the view's
-// lookups in a row give up, the view behaves like c, sending once at the
-// shared pace, until one of its lookups succeeds; its declines then carry
-// RetriesSuspended. Each call returns a view with its own give-up count, so
-// give each loop its own view; it shares pace and back-off with c.
+// commands. Before each request the view waits, honouring ctx, until the
+// client's back-off ends, and it sends a declined request again up to
+// declineRetries times before giving up with the *DeclinedError. Paged
+// methods count each page as a request. After giveUpLimit of the view's
+// requests in a row give up, the view behaves like c, sending once at the
+// shared pace, until one of its requests succeeds; its declines then carry
+// RetriesSuspended. Each call returns a view with a fresh give-up count and
+// no stats, so give each loop, or each pass, its own view; it shares pace and
+// back-off with c.
 func (c *MusicBrainzClient) WithDeclineRetry() *MusicBrainzClient {
 	v := *c
 	v.retryDeclines = true
 	v.giveUps = new(atomic.Int64)
+	v.stats = nil
+	return &v
+}
+
+// neverWaiting returns a view of c that never waits on a decline back-off or
+// retries, as a client from NewMusicBrainzClient does. It shares pace and
+// back-off with c.
+func (c *MusicBrainzClient) neverWaiting() *MusicBrainzClient {
+	v := *c
+	v.retryDeclines = false
+	v.giveUps = nil
+	v.stats = nil
 	return &v
 }
 
@@ -680,14 +694,15 @@ func (c *MusicBrainzClient) BrowseReleaseURLRelations(ctx context.Context, rgMBI
 	return out, nil
 }
 
-// get performs one lookup: a GET through throttle. While this view waits on
-// declines (see waitsOnDecline), a declined request is sent again, up to
-// declineRetries times. Every other error, and every decline on any other
-// view, returns at once. On a retrying view, a lookup that ends in a decline
-// adds one to the view's give-up count and a successful one resets it.
+// get performs one request: a GET through throttle. If this view waits on
+// declines when the request starts (see waitsOnDecline), a declined request is
+// sent again, up to declineRetries times. Every other error, and every decline
+// on any other view, returns at once. On a retrying view, a request that ends
+// in a decline adds one to the view's give-up count and a successful one
+// resets it.
 func (c *MusicBrainzClient) get(ctx context.Context, url string) ([]byte, error) {
+	waiting := c.waitsOnDecline()
 	for attempt := 0; ; attempt++ {
-		waiting := c.waitsOnDecline()
 		body, err := c.attempt(ctx, url, waiting)
 		if err == nil {
 			if c.retryDeclines {
@@ -719,7 +734,7 @@ func (c *MusicBrainzClient) attempt(ctx context.Context, url string, waiting boo
 }
 
 // waitsOnDecline reports whether this view waits out the back-off and retries
-// right now: it is a retrying view and fewer than giveUpLimit of its lookups
+// right now: it is a retrying view and fewer than giveUpLimit of its requests
 // in a row have given up.
 func (c *MusicBrainzClient) waitsOnDecline() bool {
 	return c.retryDeclines && c.giveUps.Load() < int64(c.giveUpLimit)
@@ -727,27 +742,31 @@ func (c *MusicBrainzClient) waitsOnDecline() bool {
 
 // throttle blocks until this view may send one request, or returns why it may
 // not. Slots are granted at least rateLimit apart across every view of the
-// client. A waiting view first waits, honouring ctx, until the back-off ends.
-// Any other view is refused with a *DeclinedError only while a pause
-// MusicBrainz asked for with Retry-After is running, and otherwise keeps the
-// pace. No request leaves during a pause that binds its view.
+// client. A waiting view first waits, honouring ctx, until the back-off
+// running when it checks ends; it waits out at most one back-off per request,
+// so declines from views that keep sending cannot keep it waiting. A waiting
+// view then waits out any pause MusicBrainz asked for with Retry-After. Any
+// other view is refused with a *DeclinedError only while such a Retry-After
+// pause is running, and otherwise keeps the pace.
 //
 // mu is held across the pacing wait, so a caller can block acquiring it for
 // about one rateLimit per caller queued ahead; only the wait after acquiring
 // mu is ctx-cancellable. That bounded wait is the cost of one process-wide
 // pace. A back-off wait holds no lock, so it never delays any other view.
 func (c *MusicBrainzClient) throttle(ctx context.Context, waiting bool) error {
+	honourBackoff := waiting
 	for {
-		if until, paused := c.pauseFor(waiting); paused {
+		if until, paused := c.pauseFor(honourBackoff); paused {
 			if !waiting {
 				return &DeclinedError{Until: until}
 			}
 			if err := c.waitBackoff(ctx, until); err != nil {
 				return err
 			}
+			honourBackoff = false
 			continue
 		}
-		granted, err := c.claimSlot(ctx, waiting)
+		granted, err := c.claimSlot(ctx, honourBackoff)
 		if err != nil || granted {
 			return err
 		}
@@ -755,9 +774,9 @@ func (c *MusicBrainzClient) throttle(ctx context.Context, waiting bool) error {
 }
 
 // claimSlot waits for the next pacing slot and claims it, unless a pause that
-// binds this view began during the wait; then it claims nothing and reports
-// false.
-func (c *MusicBrainzClient) claimSlot(ctx context.Context, waiting bool) (bool, error) {
+// binds the caller (see pauseFor) began during the wait; then it claims
+// nothing and reports false.
+func (c *MusicBrainzClient) claimSlot(ctx context.Context, honourBackoff bool) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -770,7 +789,7 @@ func (c *MusicBrainzClient) claimSlot(ctx context.Context, waiting bool) (bool, 
 			return false, ctx.Err()
 		}
 	}
-	if _, paused := c.pauseFor(waiting); paused {
+	if _, paused := c.pauseFor(honourBackoff); paused {
 		return false, nil
 	}
 	c.lastReq = time.Now()
@@ -791,13 +810,14 @@ func (c *MusicBrainzClient) waitBackoff(ctx context.Context, until time.Time) er
 	return ctx.Err()
 }
 
-// pauseFor returns when the pause binding a view ends and whether it is still
-// running: the back-off for a waiting view, the Retry-After pause for any other.
-func (g *mbGate) pauseFor(waiting bool) (time.Time, bool) {
+// pauseFor returns when the pause binding a caller ends and whether it is
+// still running: the back-off, which never ends before the Retry-After pause,
+// when honourBackoff is set, and the Retry-After pause otherwise.
+func (g *mbGate) pauseFor(honourBackoff bool) (time.Time, bool) {
 	g.backoffMu.Lock()
 	defer g.backoffMu.Unlock()
 	until := g.retryAfterUntil
-	if waiting {
+	if honourBackoff {
 		until = g.notBefore
 	}
 	return until, time.Now().Before(until)
@@ -884,8 +904,9 @@ func (s *DeclineStats) addDecline(sample DeclineSample) {
 
 // newDeclineSample reads what a declined response said, trimmed for logs:
 // every value on one line and at most mbDeclineSampleMaxLen bytes (Retry-After
-// at most mbRetryAfterMaxLen). It reads at most mbDeclineSampleMaxLen bytes of
-// the body.
+// at most mbRetryAfterMaxLen), keeping the first mbRateLimitHeadersMax
+// X-RateLimit header names in sorted order. It reads at most
+// mbDeclineSampleMaxLen bytes of the body.
 func newDeclineSample(resp *http.Response) DeclineSample {
 	sample := DeclineSample{
 		StatusCode: resp.StatusCode,
@@ -899,6 +920,9 @@ func newDeclineSample(resp *http.Response) DeclineSample {
 		}
 	}
 	sort.Strings(names)
+	if len(names) > mbRateLimitHeadersMax {
+		names = names[:mbRateLimitHeadersMax]
+	}
 	pairs := make([]string, 0, len(names))
 	for _, name := range names {
 		value := logSafe(strings.Join(resp.Header.Values(name), ","), mbDeclineSampleMaxLen)

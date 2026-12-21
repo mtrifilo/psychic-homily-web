@@ -39,6 +39,8 @@ func newBlockingMBRels() *blockingMBRels {
 	return &blockingMBRels{entered: make(chan struct{}), release: make(chan struct{})}
 }
 
+func (f *blockingMBRels) ForPass() MBArtistRelsLookups { return f }
+
 func (f *blockingMBRels) LookupArtistArtistRelations(ctx context.Context, _ string) ([]MBArtistRel, MBLookupReport, error) {
 	f.calls.Add(1)
 	f.enteredOnce.Do(func() { close(f.entered) })

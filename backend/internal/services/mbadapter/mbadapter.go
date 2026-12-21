@@ -78,7 +78,8 @@ func (a ReleaseAdapter) SearchReleaseGroups(ctx context.Context, artist, title s
 }
 
 // ArtistRelsAdapter satisfies catalog's artist-rels client using the shared MB
-// client (PSY-1382 member_of / side_project backfill).
+// client (PSY-1382 member_of / side_project backfill). It serves only passes
+// that run outside any HTTP request, so every pass waits out declines.
 type ArtistRelsAdapter struct {
 	client *pipeline.MusicBrainzClient
 }
@@ -88,10 +89,22 @@ func NewArtistRelsAdapter(client *pipeline.MusicBrainzClient) ArtistRelsAdapter 
 	return ArtistRelsAdapter{client: client}
 }
 
+// ForPass returns lookups on a fresh WithDeclineRetry view of the client, so
+// a pass's retries stop only on that pass's own give-ups.
+func (a ArtistRelsAdapter) ForPass() catalog.MBArtistRelsLookups {
+	return artistRelsPass{client: a.client.WithDeclineRetry()}
+}
+
+// artistRelsPass is one pass's lookups over one retrying view.
+type artistRelsPass struct {
+	client *pipeline.MusicBrainzClient
+}
+
 // LookupArtistArtistRelations reports the client's decline handling for the
-// lookup. A final decline is wrapped in catalog.ErrMBLookupDeclined, and also
-// in catalog.ErrMBRetriesSuspended when the client had stopped retrying.
-func (a ArtistRelsAdapter) LookupArtistArtistRelations(ctx context.Context, mbid string) ([]catalog.MBArtistRel, catalog.MBLookupReport, error) {
+// lookup. A final decline is wrapped in catalog.ErrMBLookupDeclined, or in
+// catalog.ErrMBRetriesSuspended (which also matches ErrMBLookupDeclined) when
+// the pass had stopped retrying.
+func (a artistRelsPass) LookupArtistArtistRelations(ctx context.Context, mbid string) ([]catalog.MBArtistRel, catalog.MBLookupReport, error) {
 	var stats pipeline.DeclineStats
 	raw, err := a.client.WithDeclineStats(&stats).LookupArtistArtistRelations(ctx, mbid)
 	report := catalog.MBLookupReport{
@@ -112,7 +125,7 @@ func (a ArtistRelsAdapter) LookupArtistArtistRelations(ctx context.Context, mbid
 		var declined *pipeline.DeclinedError
 		switch {
 		case errors.As(err, &declined) && declined.RetriesSuspended:
-			err = fmt.Errorf("%w: %w: %w", catalog.ErrMBLookupDeclined, catalog.ErrMBRetriesSuspended, err)
+			err = fmt.Errorf("%w: %w", catalog.ErrMBRetriesSuspended, err)
 		case errors.As(err, &declined):
 			err = fmt.Errorf("%w: %w", catalog.ErrMBLookupDeclined, err)
 		}

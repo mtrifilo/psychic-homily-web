@@ -408,3 +408,68 @@ func TestMusicBrainzClient_NonDeclineErrorIsNotRetried(t *testing.T) {
 	assert.False(t, errors.As(err, &declined))
 	assert.Equal(t, int32(1), calls.Load())
 }
+
+// Declines from views that keep sending push the back-off forward; a waiting
+// view still sends after at most one back-off, so its lookup ends.
+func TestMusicBrainzClient_WaitingViewNotStalledByOtherViewsDeclines(t *testing.T) {
+	d := newDeclineServer(t, func(n int) bool { return n == 1 })
+	c := declineTestClient(d, 10*time.Millisecond, 50*time.Millisecond)
+
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(5 * time.Millisecond):
+				c.recordDecline(0)
+			}
+		}
+	}()
+	defer func() { close(stop); <-done }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	require.NoError(t, lookup(ctx, c.WithDeclineRetry()))
+	assert.Len(t, d.requests(), 2)
+}
+
+// The constructors of services that run inside an HTTP request or hold queue
+// claims keep a never-waiting view of whatever client they are given, on the
+// same gate.
+func TestRequestPathServicesNeverWaitOnDeclines(t *testing.T) {
+	c := NewMusicBrainzClient()
+	retrying := c.WithDeclineRetry()
+
+	discoverMB, ok := NewDiscoverMusicService(nil, retrying).mb.(*MusicBrainzClient)
+	require.True(t, ok)
+	assert.False(t, discoverMB.waitsOnDecline())
+	assert.Same(t, c.mbGate, discoverMB.mbGate)
+
+	enrichment := NewEnrichmentService(nil, nil, "", retrying)
+	assert.False(t, enrichment.mbClient.waitsOnDecline())
+	assert.Same(t, c.mbGate, enrichment.mbClient.mbGate)
+}
+
+func TestNewMusicBrainzClient_ProductionDeclineSettings(t *testing.T) {
+	c := NewMusicBrainzClient()
+	assert.Equal(t, 1100*time.Millisecond, c.rateLimit)
+	assert.Equal(t, 2*time.Second, c.backoffBase)
+	assert.Equal(t, 30*time.Second, c.backoffMax)
+	assert.Equal(t, 2*time.Minute, c.retryAfterMax)
+	assert.Equal(t, 11, c.declineRetries)
+	assert.Equal(t, 3, c.giveUpLimit)
+	assert.False(t, c.waitsOnDecline())
+	assert.True(t, c.WithDeclineRetry().waitsOnDecline())
+}
+
+func TestNewDeclineSample_KeepsAtMostTheRateLimitHeaderCap(t *testing.T) {
+	resp := &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, Body: http.NoBody}
+	for i := 0; i < 3*mbRateLimitHeadersMax; i++ {
+		resp.Header.Set("X-RateLimit-H"+strings.Repeat("x", i), "1")
+	}
+	sample := newDeclineSample(resp)
+	assert.Len(t, strings.Split(sample.RateLimitHeaders, "; "), mbRateLimitHeadersMax)
+}
