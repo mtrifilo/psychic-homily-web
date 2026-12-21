@@ -13,13 +13,17 @@ function UnsubscribeContent() {
   const searchParams = useSearchParams()
   const uid = searchParams.get('uid')
   const sig = searchParams.get('sig')
+  // The hook keys a landing by one string, so the link's two parts travel as
+  // a JSON pair and the request is built from that pair alone.
   const unsubscribe = useLinkLandingRequest(
     uid && sig ? JSON.stringify([uid, sig]) : null,
-    () =>
-      apiRequest(API_ENDPOINTS.AUTH.UNSUBSCRIBE_SHOW_REMINDERS, {
+    linkKey => {
+      const [linkUid, linkSig] = JSON.parse(linkKey) as [string, string]
+      return apiRequest(API_ENDPOINTS.AUTH.UNSUBSCRIBE_SHOW_REMINDERS, {
         method: 'POST',
-        body: JSON.stringify({ uid: Number(uid), sig }),
+        body: JSON.stringify({ uid: Number(linkUid), sig: linkSig }),
       })
+    }
   )
 
   if (!uid || !sig) {

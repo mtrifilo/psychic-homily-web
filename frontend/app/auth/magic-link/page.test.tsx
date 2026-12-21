@@ -128,8 +128,10 @@ describe('MagicLinkPage', () => {
       () => new Promise(resolve => { answer = resolve })
     )
     const page = <MagicLinkPage />
+    // StrictMode also re-runs effects when a hidden Activity is shown again.
     const { rerender } = renderWithProviders(
-      <Activity mode="visible">{page}</Activity>
+      <Activity mode="visible">{page}</Activity>,
+      { reactStrictMode: true }
     )
     await waitFor(() => {
       expect(mockVerify).toHaveBeenCalledTimes(1)
@@ -149,6 +151,36 @@ describe('MagicLinkPage', () => {
     })
     expect(mockPush).toHaveBeenCalledWith('/')
     expect(mockVerify).toHaveBeenCalledTimes(1)
+  })
+
+  // Leaving within the success card's delay clears the redirect timer; showing
+  // the page again re-arms it, and it fires once.
+  it('redirects once when the page is hidden before its redirect fired', async () => {
+    vi.useFakeTimers()
+    mockVerify.mockResolvedValue({ success: true, user: SIGNED_IN_USER, return_to: '/library' })
+    const page = <MagicLinkPage />
+    const { rerender } = renderWithProviders(
+      <Activity mode="visible">{page}</Activity>,
+      { reactStrictMode: true }
+    )
+    await act(async () => {})
+    expect(screen.getByText('Welcome back!')).toBeInTheDocument()
+    await act(async () => {
+      vi.advanceTimersByTime(1000)
+    })
+
+    rerender(<Activity mode="hidden">{page}</Activity>)
+    await act(async () => {
+      vi.advanceTimersByTime(3000)
+    })
+    expect(mockPush).not.toHaveBeenCalled()
+
+    rerender(<Activity mode="visible">{page}</Activity>)
+    await act(async () => {
+      vi.advanceTimersByTime(1500)
+    })
+    expect(mockPush).toHaveBeenCalledTimes(1)
+    expect(mockPush).toHaveBeenCalledWith('/library')
   })
 
   // Back to the page after its redirect shows the kept-mounted page again; it

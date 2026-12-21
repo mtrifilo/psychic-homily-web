@@ -36,13 +36,15 @@ describe('useLinkLandingRequest', () => {
     expect(send).toHaveBeenCalledWith('token')
   })
 
-  it('drops the answer for a key that is no longer current', async () => {
-    const first = deferred<string>()
-    const second = deferred<string>()
+  it.each([
+    ['the old answer first', ['old', 'new']],
+    ['the new answer first', ['new', 'old']],
+  ] as const)('drops the answer for a key that is no longer current (%s)', async (_name, order) => {
+    const answers = { old: deferred<string>(), new: deferred<string>() }
     const send = vi
       .fn()
-      .mockReturnValueOnce(first.promise)
-      .mockReturnValueOnce(second.promise)
+      .mockReturnValueOnce(answers.old.promise)
+      .mockReturnValueOnce(answers.new.promise)
     const { result, rerender } = renderHook(
       ({ key }) => useLinkLandingRequest(key, send),
       { initialProps: { key: 'old' } }
@@ -50,15 +52,27 @@ describe('useLinkLandingRequest', () => {
 
     rerender({ key: 'new' })
     expect(send).toHaveBeenLastCalledWith('new')
-    await act(async () => {
-      first.resolve('old answer')
-    })
-    expect(result.current.status).toBe('pending')
+    for (const which of order) {
+      await act(async () => {
+        answers[which].resolve(`${which} answer`)
+      })
+    }
+
+    expect(result.current).toMatchObject({ status: 'success', data: 'new answer' })
+  })
+
+  it('offers retry only after a failure', async () => {
+    const answer = deferred<string>()
+    const { result } = renderHook(() =>
+      useLinkLandingRequest('token', () => answer.promise)
+    )
+    expect(result.current).not.toHaveProperty('retry')
 
     await act(async () => {
-      second.resolve('new answer')
+      answer.resolve('signed-in')
     })
-    expect(result.current).toMatchObject({ status: 'success', data: 'new answer' })
+    expect(result.current).toMatchObject({ status: 'success' })
+    expect(result.current).not.toHaveProperty('retry')
   })
 
   it('sends the same key again on retry and reports the new answer', async () => {
@@ -73,7 +87,10 @@ describe('useLinkLandingRequest', () => {
     })
 
     act(() => {
-      result.current.retry()
+      const failed = result.current
+      if (failed.status === 'error') {
+        failed.retry()
+      }
     })
     expect(result.current.status).toBe('pending')
 

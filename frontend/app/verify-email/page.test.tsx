@@ -63,9 +63,10 @@ describe('VerifyEmailPage', () => {
   })
 
   // StrictMode's mount, unmount, mount runs the request effect's cleanup after
-  // the request starts. StrictMode must wrap the root (the option, not an
-  // element inside the provider wrapper) for React to double-invoke effects. The token is single-use, so the second mount must not
-  // send it again, and the result must still reach the page.
+  // the request starts. The token is single-use, so the second mount must not
+  // send it again, and the result must still reach the page. (StrictMode wraps
+  // the root through the render option: an element inside the provider
+  // wrapper does not make React double-invoke effects.)
   it('confirms once and lands the result under StrictMode', async () => {
     mockApiRequest.mockResolvedValue({ success: true })
 
