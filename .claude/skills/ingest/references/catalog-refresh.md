@@ -16,7 +16,7 @@ bun run src/entry.ts --env <env> sources run --stale 20 --max-failures 5 --confi
 bun run src/entry.ts --env <env> sources stale --limit 20 --max-failures 5
 ```
 
-`sources run` checks venue sources whose kind has an adapter. It never imports. It fetches the feed, runs the broken-feed checks (fetch, room, dates, upcoming, venue, count) and compares the upcoming events' hash with the stored one. With `--confirm`: **unchanged** is stamped, **failed** has its failure recorded, **changed** is left unstamped, so it stays stale for an agent. Without `--confirm` it writes nothing. A feed with no upcoming events is unchanged when the venue has no upcoming shows stored, and failed when it has some. Sources it cannot read (labels, kinds with no adapter) are listed as "no adapter" and stay stale.
+`sources run` checks venue sources whose kind has an adapter. It never imports. It fetches the feed, runs the broken-feed checks (fetch, room, dates, upcoming, venue, count) and compares the upcoming events' hash with the stored one. With `--confirm`: **unchanged** is stamped, **failed** has its failure recorded, **changed** is left unstamped, so it stays stale for an agent. Without `--confirm` it writes nothing. A feed with no upcoming events is unchanged when the venue has no upcoming shows stored, and failed when it has some. Sources it cannot read (labels, kinds with no adapter) are listed as "no adapter" and stay stale. Changed and failed sources stay at the top of the stale list until they are refreshed, so the next `--stale N` run checks them again first: clear them before running it again.
 
 For each row `sources stale` still lists (`TYPE ID LAST-REFRESHED FAILS KIND SOURCE-URL LAST-FAILURE`):
 
@@ -24,7 +24,7 @@ For each row `sources stale` still lists (`TYPE ID LAST-REFRESHED FAILS KIND SOU
    - `TYPE=venue` → [venue-events.md](venue-events.md)
    - `TYPE=label` → [label-roster.md](label-roster.md)
    Dry-run + QA scans, OK, `--confirm` (idempotent).
-2. **Stamp refresh:**
+2. **Stamp refresh**, only once the import in step 1 succeeded:
    ```bash
    # a venue whose kind has an adapter: stamps the feed's current hash once its checks pass,
    # so the next scripted run compares against it (exits 1 and prints why when it stamps nothing)
