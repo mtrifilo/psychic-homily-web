@@ -85,9 +85,10 @@ export function sampleWordmark(widthDev: number, heightDev: number, opts: Sample
   const canvas = document.createElement('canvas')
   canvas.width = Math.max(1, Math.round(widthDev))
   canvas.height = Math.max(1, Math.round(heightDev))
-  // One getImageData per rebuild (rare) — willReadFrequently would force a slower
-  // CPU backing store, the opposite of what a single read wants.
-  const ctx = canvas.getContext('2d')
+  // CPU-backed: this canvas is drawn once, read once and dropped. On a
+  // GPU-backed canvas, getImageData stalls the main thread on a readback from
+  // the GPU process, which took 18 s and more under software GL on a busy machine.
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
   if (!ctx) return []
 
   const pad = opts.padScale ?? 1
