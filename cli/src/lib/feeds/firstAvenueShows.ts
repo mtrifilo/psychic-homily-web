@@ -41,22 +41,26 @@
  *    guards: a badge the reader stops finding lists a cancelled show as on.
  *
  * Bill: the feed sets the "and" of a list in <em>, apart from an "and" or "&"
- * inside a name, so a marked "and" (or a trailing marked "and more!", which
- * is not an act) separates acts and makes its line a comma list. A line with
- * neither is never split at a comma ("Black Country, New Road"); a comma
- * inside a name on a list line is still split, which the markup cannot tell
- * apart. Every other marked word is a label, never part of a list split or
- * a subtitle cut:
+ * inside a name, so a marked "and" or "and more!" (not an act) separates
+ * acts. A line with one of those, or with an "and special guest(s)" label,
+ * is a list, whose commas also separate acts. Any other line is never split
+ * at a comma ("Black Country, New Road"); a comma inside a name on a list
+ * line is still split, which the markup cannot tell apart. Every other
+ * marked word is a label, never part of a list split or a subtitle cut:
  *  - "with", "featuring" (or "feat.", "ft.") and a special guest label
  *    separate acts; the acts after a special guest label are special guests.
- *  - a label with "from" or "by" in it credits a non-act ("<em>lights
- *    from</em> ...", "<em>visuals by Foo</em>"): it and the text after it up
- *    to the next list separator are dropped.
- *  - any other label: in the headline it presents the act when it leads it
- *    ("<em>X presents</em> Nutcracker", dropped) and otherwise ends the act's
- *    name ("A <em>with a little help from his friends</em>" reads A); in the
- *    support line it stays part of the name ("<em>DJ</em> Shane").
- * The headline's subtitle is cut from its text before any of this.
+ *  - in the headline, a label leading an act presents it ("<em>X
+ *    presents</em> Nutcracker") and is dropped; before the first act this
+ *    holds even for credit wording ("<em>Presented by Y</em> Foo").
+ *  - a label with "from" or "by" in it otherwise credits a non-act
+ *    ("<em>lights from</em> ...", "<em>visuals by Foo</em>"): it and the text
+ *    after it are dropped up to the next list separator or separating label.
+ *  - any other label after an act's name ends that name in the headline
+ *    ("A <em>in concert</em>" reads A), and stays part of the name in the
+ *    support line ("<em>DJ</em> Shane").
+ * The headline's subtitle is cut from its text before any of this. Each
+ * act's text is then read by the shared splitBill, so its unmarked "with",
+ * "w/" and spaced slash also separate acts.
  *
  * Not read: the h6 tagline (it mixes tour names with house marks such as
  * "Local Show"); the "Buy Tickets" link, which the site removes once a show
@@ -252,7 +256,9 @@ const GUEST_LIST_LABEL = /^(?:&|and)\s+special\s+guests?\b/i;
 const SPECIAL_GUEST_LABEL = /^(?:with\s+)?(?:(?:&|and)\s+)?special\s+guests?\s*:?$/i;
 const SEPARATOR_LABEL = /^(?:with|featuring|feat\.?|ft\.?)$/i;
 const CREDIT_LABEL = /\b(?:from|by)\b/i;
-const SUBTITLE_DASH = /\s⏤\s/g;
+const SUBTITLE_DASH = /\s\u23e4\s/g;
+/** A run trimmed against a following label can end in its subtitle's dash or colon, which the shared rule needs spaced. */
+const RUN_ENDS_IN_SUBTITLE_START = /(?:^|\s)[-\u2013\u2014\u23e4]$|:$/;
 
 /** Each text run and each label is decoded on its own, so a label's text never splits a list or starts a subtitle. */
 function billTokens(html: string): BillToken[] {
@@ -278,10 +284,17 @@ function beforeSubtitle(tokens: BillToken[]): BillToken[] {
       kept.push(token);
       continue;
     }
-    const text = token.text.replace(SUBTITLE_DASH, " – ");
+    const text = token.text.replace(SUBTITLE_DASH, " \u2013 ");
     const head = textBeforeSubtitle(text);
+    if (head !== cleanText(text)) {
+      kept.push({ kind: "text", text: head });
+      break;
+    }
+    if (token !== tokens.at(-1) && RUN_ENDS_IN_SUBTITLE_START.test(head)) {
+      kept.push({ kind: "text", text: head.replace(RUN_ENDS_IN_SUBTITLE_START, "") });
+      break;
+    }
     kept.push({ kind: "text", text: head });
-    if (head !== cleanText(text)) break;
   }
   return kept;
 }
@@ -297,7 +310,7 @@ function billParts(tokens: BillToken[], line: "headline" | "support"): BillPart[
   let name = "";
   let guests = false;
   let support = line === "support";
-  /** Set by a credit, or by a label that ends a headline act: text is dropped up to the next list separator. */
+  /** Set by a credit, or by a label that ends a headline act: text is dropped up to the next separator. */
   let dropping = false;
   const flush = () => {
     for (const part of splitBill(name)) {
@@ -318,22 +331,25 @@ function billParts(tokens: BillToken[], line: "headline" | "support"): BillPart[
         if (index > 0) nextAct();
         if (!dropping) name = `${name} ${piece}`;
       });
-    } else if (!dropping) {
-      if (CREDIT_LABEL.test(token.text)) {
-        flush();
-        dropping = true;
-      } else if (SPECIAL_GUEST_LABEL.test(token.text)) {
-        flush();
-        guests = true;
-      } else if (SEPARATOR_LABEL.test(token.text)) {
-        flush();
-        support = true;
-      } else if (line === "support") {
-        name = `${name} ${token.text}`;
-      } else if (name.trim() !== "") {
-        flush();
-        dropping = true;
-      }
+    } else if (SPECIAL_GUEST_LABEL.test(token.text)) {
+      nextAct();
+      guests = true;
+    } else if (SEPARATOR_LABEL.test(token.text)) {
+      nextAct();
+      support = true;
+    } else if (dropping) {
+      continue;
+    } else if (line === "headline" && name.trim() === "" && (parts.length === 0 || !CREDIT_LABEL.test(token.text))) {
+      // A headline label leading an act presents it; after the first act, a credit still credits.
+      continue;
+    } else if (CREDIT_LABEL.test(token.text)) {
+      flush();
+      dropping = true;
+    } else if (line === "support") {
+      name = `${name} ${token.text}`;
+    } else {
+      flush();
+      dropping = true;
     }
   }
   flush();

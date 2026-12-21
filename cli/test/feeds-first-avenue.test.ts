@@ -244,6 +244,37 @@ describe("first-avenue-shows: one month page", () => {
     expect(events[2].title).toBe("Lead Example ft. Example String Quartet");
   });
 
+  test("a later headline label with no credit wording ends the act's name", () => {
+    const body = monthPage("December 2026", [{ id: 1, month: "Dec", day: 4, room: "Turf Club", headline: "Lead Example <em>in concert</em> Extra Words" }]);
+    expect(firstAvenueShowsAdapter.parsePage(body, contextFor(DECEMBER_URL)).events[0].acts).toEqual([{ name: "Lead Example" }]);
+  });
+
+  test("a leading headline label presents its act even with credit wording; a later separator or guest label ends a credit's drop", () => {
+    const body = monthPage("December 2026", [
+      { id: 1, month: "Dec", day: 4, room: "Turf Club", headline: "<em>Presented by Example Radio</em> Foo Example" },
+      { id: 2, month: "Dec", day: 5, room: "Turf Club", headline: "Foo <em>presented by</em> Example Radio <em>with</em> Bar" },
+      { id: 3, month: "Dec", day: 6, room: "Turf Club", headline: "Lead", support: "<em>with</em> A <em>lights from</em> L <em>special guest</em> G" },
+      { id: 4, month: "Dec", day: 7, room: "Turf Club", headline: "Lead <em>ft.</em> <em>DJ</em> Example" },
+    ]);
+    const events = firstAvenueShowsAdapter.parsePage(body, contextFor(DECEMBER_URL)).events;
+    expect(events.map((e) => e.acts)).toEqual([
+      [{ name: "Foo Example" }],
+      [{ name: "Foo" }, { name: "Bar" }],
+      [{ name: "Lead" }, { name: "A" }, { name: "G", setType: "special_guest" }],
+      [{ name: "Lead" }, { name: "Example" }],
+    ]);
+  });
+
+  test("a subtitle dash or colon just before a label is cut, not kept on the act", () => {
+    const body = monthPage("December 2026", [
+      { id: 1, month: "Dec", day: 4, room: "Turf Club", headline: "Alpha &#9188; <em>An Evening of</em> Songs" },
+      { id: 2, month: "Dec", day: 5, room: "Turf Club", headline: "Alpha: <em>The Tour</em>" },
+      { id: 3, month: "Dec", day: 6, room: "Turf Club", headline: "Black Country, New Road &#9188; <em>and</em> Friends" },
+    ]);
+    const events = firstAvenueShowsAdapter.parsePage(body, contextFor(DECEMBER_URL)).events;
+    expect(events.map((e) => e.acts)).toEqual([[{ name: "Alpha" }], [{ name: "Alpha" }], [{ name: "Black Country, New Road" }]]);
+  });
+
   test("a label's own comma, colon or entity never splits a list, cuts a subtitle or eats markup", () => {
     const body = monthPage("December 2026", [
       { id: 1, month: "Dec", day: 4, room: "Turf Club", headline: "<em>Rock, Paper presents</em> Alpha <em>and</em> Beta" },
@@ -255,7 +286,7 @@ describe("first-avenue-shows: one month page", () => {
     expect(events.map((e) => e.acts.map((a) => a.name))).toEqual([["Alpha", "Beta"], ["Foo Example"], ["Bar Example"], ["Lead", "A", "B"]]);
   });
 
-  test("a credit or featuring label inside a support piece ends or separates the name", () => {
+  test("a credit or featuring label inside a support piece ends or separates the name; an and-special-guests label makes a list", () => {
     const body = monthPage("December 2026", [
       { id: 1, month: "Dec", day: 4, room: "Turf Club", headline: "Lead", support: "<em>with</em> A <em>lights from</em> Example Lights" },
       { id: 2, month: "Dec", day: 5, room: "Turf Club", headline: "Lead", support: "<em>with</em> A <em>featuring</em> B" },
@@ -307,7 +338,7 @@ describe("first-avenue-shows: one month page", () => {
     expect(firstAvenueShowsAdapter.parsePage(twoBadges, contextFor(DECEMBER_URL)).events[0].feedExcluded).toBe("cancelled");
   });
 
-  test("a marked special guest label keeps its act as a special guest; another marked label credits a non-act", () => {
+  test("a marked special guest label keeps its act as a special guest; a from/by label credits a non-act", () => {
     const body = monthPage("December 2026", [
       { id: 1, month: "Dec", day: 4, room: "Turf Club", headline: "Lead", support: "<em>with special guest</em> Jane Example" },
       {
