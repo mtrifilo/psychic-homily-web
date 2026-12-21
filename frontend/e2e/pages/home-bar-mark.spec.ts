@@ -268,6 +268,8 @@ test.describe('Phone bar mark (signed in, 390)', () => {
     authenticatedPage: page,
     browser,
   }, testInfo) => {
+    // The file's budget, plus what the hop home may take.
+    testInfo.setTimeout(testInfo.timeout + HOME_HOP_TIMEOUT_MS)
     // This case leaves home for /shows: compiled first, not inside that hop's
     // URL wait.
     await warmRoutes(browser, testInfo, ['/shows'])
@@ -319,8 +321,8 @@ test.describe('Phone bar mark (signed in, 390)', () => {
     await page.waitForTimeout(ARRIVAL_WATCH_MS)
     expect((await readFlatCanvas(mark)).strokes, 'the arrival played again on coming back').toBe(0)
 
-    // Nor does a fresh load of home in the same tab (a load by path, not a
-    // reload: the URL is not checked above).
+    // Nor does a fresh load of home in the same tab (a load by path, so this
+    // step does not depend on where the hop above left the URL).
     await page.goto('/')
     await expectCanvas2DRig(mark)
     await page.waitForTimeout(ARRIVAL_WATCH_MS)
