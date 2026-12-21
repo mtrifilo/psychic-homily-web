@@ -119,8 +119,12 @@ export function mountVenueNameLabels(
   let sizes = measure()
   const layout = () => {
     // A label measured while the container had no layout (hidden, or not
-    // yet sized) has no size; measure again until every label has one.
-    if (sizes.some((size) => size.width === 0 || size.height === 0)) sizes = measure()
+    // yet sized) has no size; measure again until every label with text has
+    // one. A blank name never has a size, so it never asks for a measure.
+    const unsized = sizes.some(
+      (size, i) => venues[i].name.trim() !== '' && (size.width === 0 || size.height === 0),
+    )
+    if (unsized) sizes = measure()
     const candidates: VenueNameCandidate[] = venues.map((pin, i) => ({
       pin,
       box: topAnchoredBox(
@@ -157,10 +161,11 @@ export function mountVenueNameLabels(
   map.on('moveend', layout)
   const fonts = container.ownerDocument.fonts as FontFaceSet | undefined
   if (fonts && fonts.status !== 'loaded') {
+    // Mid-gesture, the sizes wait for the settle's layout.
     void fonts.ready.then(() => {
       if (stopped) return
       sizes = measure()
-      layout()
+      if (!map.isMoving()) layout()
     })
   }
   return () => {

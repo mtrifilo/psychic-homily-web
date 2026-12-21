@@ -85,6 +85,10 @@ class FakeMap {
     if (!point) throw new Error(`no screen point for ${lng},${lat}`)
     return point
   })
+  moving = false
+  isMoving() {
+    return this.moving
+  }
   getContainer() {
     return this.container
   }
@@ -277,6 +281,40 @@ describe('mountVenueNameLabels', () => {
     expect(drawnNames(map)).toEqual(['Crescent Ballroom'])
   })
 
+  it('does not measure again on every settle for a blank name', () => {
+    const blank = venue({ id: 1, name: ' ' })
+    const named = venue({ id: 2, name: 'Crescent Ballroom', lat: 33.46 })
+    map.place(blank, 100, 100)
+    map.place(named, 100, 300)
+    // A blank name draws nothing, so it measures 0 by 0.
+    const build = vi.fn((name: string) => {
+      const el = labelElement(name)
+      const text = name.trim()
+      el.getBoundingClientRect = () => rect(0, 0, text.length * CHAR_PX, text ? LINE_PX : 0)
+      return el
+    })
+    mountVenueNameLabels(map as unknown as maplibregl.Map, {
+      venues: [blank, named],
+      labelElement: build,
+      stackMarkers: [],
+    })
+    const builtAtMount = build.mock.calls.length
+    map.fire('moveend')
+    map.fire('moveend')
+    expect(build.mock.calls.length).toBe(builtAtMount)
+  })
+
+  it("keeps a name that crosses another venue's dot: only names and stacks are checked", () => {
+    const upper = venue({ id: 1, name: 'Crescent Ballroom', upcomingShowCount: 2, lat: 33.46 })
+    const lower = venue({ id: 2, name: 'Valley Bar', upcomingShowCount: 20, lat: 33.45 })
+    // Upper's name spans y 110..128 and covers lower's dot at y 120; lower's
+    // name starts at y 134.
+    map.place(upper, 100, 100)
+    map.place(lower, 100, 120)
+    mount([upper, lower])
+    expect(drawnNames(map)).toEqual(['Crescent Ballroom', 'Valley Bar'])
+  })
+
   it('leaves no probe behind after measuring', () => {
     const a = venue({ id: 1, name: 'Crescent Ballroom' })
     map.place(a, 100, 100)
@@ -318,6 +356,21 @@ describe('mountVenueNameLabels', () => {
       resolveReady()
       await Promise.resolve()
       await Promise.resolve()
+      expect(map.project.mock.calls.length).toBe(projected + 1)
+    })
+
+    it('leaves a font that loads mid-gesture to the settle', async () => {
+      const a = venue({ id: 1, name: 'Crescent Ballroom' })
+      map.place(a, 100, 100)
+      mount([a])
+      const projected = map.project.mock.calls.length
+      map.moving = true
+      resolveReady()
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(map.project.mock.calls.length).toBe(projected)
+      map.moving = false
+      map.fire('moveend')
       expect(map.project.mock.calls.length).toBe(projected + 1)
     })
 

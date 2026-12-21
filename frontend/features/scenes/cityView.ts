@@ -231,14 +231,14 @@ export function labelledVenuePinIds(
     (a, b) => b.pin.upcomingShowCount - a.pin.upcomingShowCount,
   )
   const kept: VenueNameCandidate[] = []
+  const keptPoints = new Set<string>()
   for (const candidate of byActivity) {
     const { pin, box } = candidate
     if (blockers.some((b) => screenBoxesOverlap(box, b))) continue
     const point = venuePinPointKey(pin.lng, pin.lat)
-    const collides = kept.some(
-      (k) => venuePinPointKey(k.pin.lng, k.pin.lat) === point || screenBoxesOverlap(box, k.box),
-    )
-    if (!collides) kept.push(candidate)
+    if (keptPoints.has(point) || kept.some((k) => screenBoxesOverlap(box, k.box))) continue
+    kept.push(candidate)
+    keptPoints.add(point)
   }
   return new Set(kept.map((k) => k.pin.id))
 }
