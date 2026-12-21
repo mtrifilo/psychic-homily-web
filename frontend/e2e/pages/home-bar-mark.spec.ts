@@ -113,6 +113,10 @@ const STROKE_RECORD_WAIT_MS = 20_000
 /** How long a poll waits on a strike's frames: they come slowly on a loaded
  *  CI shard. */
 const STRIKE_POLL_TIMEOUT_MS = 10_000
+/** How long the client hop back to the signed-in home may take: on a loaded
+ *  CI shard the dev server has taken nearly all of
+ *  CLIENT_NAVIGATION_TIMEOUT_MS for it, and longer. */
+const HOME_HOP_TIMEOUT_MS = 30_000
 
 /** From now, records the time of each frame in which the mark's current
  *  Canvas 2D canvas drew a stroke, until STROKE_RECORD_MS after the first.
@@ -308,10 +312,8 @@ test.describe('Phone bar mark (signed in, 390)', () => {
     await expect(mark).toHaveCount(0)
     await homeLink(page).click()
     // The bar draws the mark only where the router's pathname is "/", so the
-    // mark proves the hop. The URL is not checked here: on a loaded dev server
-    // it can commit long after the page is home, a lag tracked apart from
-    // this test.
-    await expect(mark).toBeVisible({ timeout: CLIENT_NAVIGATION_TIMEOUT_MS })
+    // mark proves the hop.
+    await expect(mark).toBeVisible({ timeout: HOME_HOP_TIMEOUT_MS })
     // The mark is new, so its canvas's count is every stroke since it mounted.
     await expectCanvas2DRig(mark)
     await page.waitForTimeout(ARRIVAL_WATCH_MS)
