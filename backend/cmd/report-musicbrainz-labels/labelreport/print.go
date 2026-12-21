@@ -77,8 +77,9 @@ func Print(w io.Writer, r Report) {
 	p("   Lookup failed:               %d\n", a.Failed)
 	p("   Not looked up:               %d\n", a.NotLookedUp)
 	p("   Found by an artist browse:   %d; by an album browse: %d\n", a.FoundByArtistBrowse, a.FoundByAlbumBrowse)
-	p("     found by an artist browse, though one of its artists was not browsed whole: %d\n", a.FoundByArtistBrowseWithArtistNotBrowsedWhole)
-	p("     found by an artist browse, though it also credits an artist with no MusicBrainz id: %d\n", a.FoundByArtistBrowseCreditingArtistWithoutMBID)
+	p("     found by an artist browse, though it may lack pressings crediting only another of its artists: %d\n", a.FoundByArtistBrowseThatMayLackPressings)
+	p("       of those, one of its artists was not browsed whole: %d\n", a.FoundByArtistBrowseWithArtistNotBrowsedWhole)
+	p("       of those, it also credits an artist with no MusicBrainz id: %d\n", a.FoundByArtistBrowseCreditingArtistWithoutMBID)
 	p("   Already carrying a label here: %d\n", a.AlreadyLabelledHere)
 
 	p("\n3. Distinct MusicBrainz labels found: %d\n", r.DistinctLabels)

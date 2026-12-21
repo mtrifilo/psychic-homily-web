@@ -90,10 +90,10 @@ type seededIDs struct {
 }
 
 // seed stores the four artists and five albums the fake serves, plus: an
-// artist with no MusicBrainz id credited on May Our Chambers and on an album
-// of its own, an album with no release group id, a second album carrying May
-// Our Chambers' release group id in capitals, and Sargent House labelling
-// Hiss Spun here.
+// artist with no MusicBrainz id credited on Bloodmoon, on May Our Chambers
+// and on an album of its own, an album with no release group id, a second
+// album carrying May Our Chambers' release group id in capitals, and Sargent
+// House labelling Hiss Spun here.
 func (s *ReportSuite) seed() seededIDs {
 	var sd seededIDs
 	sd.chelsea = s.artist("Chelsea Wolfe", mbChelsea)
@@ -102,7 +102,7 @@ func (s *ReportSuite) seed() seededIDs {
 	sd.converge = s.artist("Converge", mbConverge)
 	sd.noMBID = s.artist("Thou", "")
 	sd.hissSpun = s.release("Hiss Spun", rgHissSpun, sd.chelsea)
-	sd.bloodmoon = s.release("Bloodmoon I", rgBloodmoon, sd.chelsea, sd.converge)
+	sd.bloodmoon = s.release("Bloodmoon I", rgBloodmoon, sd.chelsea, sd.converge, sd.noMBID)
 	s.release("Marked for Death", rgMarked, sd.emma)
 	sd.chambers = s.release("May Our Chambers Be Full", rgChambers, sd.emma, sd.noMBID)
 	sd.chambersTwin = s.release("May Our Chambers Be Full Twin", strings.ToUpper(rgChambers), sd.emma)
@@ -135,7 +135,8 @@ func (s *ReportSuite) TestLoadSnapshot() {
 	s.Equal([]uint{sd.chelsea, sd.converge}, snap.Albums[sd.bloodmoon].ArtistIDs)
 	s.Equal([]uint{sd.emma}, snap.Albums[sd.chambers].ArtistIDs, "the artist with no MusicBrainz id is left out")
 	s.Equal(1, snap.Albums[sd.chambers].ArtistsWithoutMBID, "and counted")
-	s.Zero(snap.Albums[sd.bloodmoon].ArtistsWithoutMBID)
+	s.Equal(1, snap.Albums[sd.bloodmoon].ArtistsWithoutMBID)
+	s.Zero(snap.Albums[sd.hissSpun].ArtistsWithoutMBID)
 	s.Equal([]uint{sd.sargent}, snap.Albums[sd.hissSpun].LabelIDsHere)
 	s.Equal(rgChambers, snap.Albums[sd.chambers].ReleaseGroupID, "two albums may carry one release group id")
 	s.True(snap.ReleaseGroups[rgChambers])
@@ -205,6 +206,9 @@ func (s *ReportSuite) TestRun_ColdThenWarmAgainstAFakeOverHTTP() {
 	s.Equal(1, cold.Run.AlbumBrowsesNeeded, "one album browse serves both albums of one release group")
 	s.Equal(4, cold.Albums.FoundByArtistBrowse)
 	s.Equal(2, cold.Albums.FoundByAlbumBrowse)
+	s.Equal(1, cold.Albums.FoundByArtistBrowseCreditingArtistWithoutMBID, "Bloodmoon credits Thou, who has no MusicBrainz id")
+	s.Zero(cold.Albums.FoundByArtistBrowseWithArtistNotBrowsedWhole)
+	s.Equal(1, cold.Albums.FoundByArtistBrowseThatMayLackPressings)
 	s.Contains(coldOut, "Nothing was written to the database.")
 	s.Contains(coldOut, "\n9. Albums whose MusicBrainz credit names more than one artist: 3")
 	s.Equal(before, s.rowCounts(), "no row changed")
@@ -285,7 +289,7 @@ func (s *ReportSuite) TestRun_StopWritesAPartialReportAndFails() {
 	err := runReport(context.Background(), s.db, fake.api(), opts, "test", &out, nil)
 	s.Require().ErrorIs(err, errStopped)
 	s.Contains(out.String(), "PARTIAL REPORT: it covers 2 of 4 artists")
-	s.Contains(out.String(), "Artists done: 2; browse failed: 0; invalid id: 0; remaining: 2; albums not looked up: 2.")
+	s.Contains(out.String(), "Artists done: 2; browse failed: 0; invalid id: 0; remaining: 2; albums not looked up: 2, of them 0 with an invalid release group id, which no run browses.")
 
 	raw, err := os.ReadFile(opts.outPath)
 	s.Require().NoError(err)

@@ -293,6 +293,9 @@ func TestCollect_ReleaseGroupPagesThatDisagreeAreFetchedAgain(t *testing.T) {
 
 // A failure to drop disagreeing pages stops the run.
 func TestCollect_FailureToDropPagesStops(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores the directory permission this test relies on")
+	}
 	dir := t.TempDir()
 	answers := standardAnswers(t)
 	answers[pageKey(browseByArtist, mbChelsea, 5)] = func() ([]byte, error) {

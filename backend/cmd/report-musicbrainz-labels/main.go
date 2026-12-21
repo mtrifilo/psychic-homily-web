@@ -14,12 +14,14 @@
 // artists by id, the first --limit of them when --limit is set, and browses
 // each artist's releases with labels, release groups and artist credits,
 // keeping the releases of our release groups. A browse longer than
-// pipeline.ReleaseLabelBrowseMaxPages pages is reported as truncated and none
-// of its releases are kept. Each covered album no kept artist browse
-// returned gets one browse of its release group; the report counts the
-// albums taken from artist browses that may lack pressings crediting only
-// another of their artists. Every request goes through one WithDeclineRetry
-// view of the shared MusicBrainz client, at its pace.
+// pipeline.ReleaseLabelBrowseMaxPages pages is reported as truncated: an
+// artist browse cut short keeps none of its releases, and a release-group
+// browse cut short keeps the pressings it walked. Each covered album no kept
+// artist browse returned gets one browse of its release group; the report
+// counts the albums taken from artist browses that may lack pressings
+// crediting only another of their artists. Every request goes through one
+// WithDeclineRetry view of a MusicBrainz client from the pipeline package,
+// at its pace.
 //
 // Every page MusicBrainz answers with HTTP 200 is saved in --cache-dir and
 // never requested again, so a rerun with the same directory sends only what
@@ -297,10 +299,10 @@ func runReport(ctx context.Context, database *gorm.DB, api musicBrainzAPI, opts 
 	}
 	_, _ = fmt.Fprintf(w, "\nReport written to %s. Nothing was written to the database.\n", opts.outPath)
 	if report.Run.Stopped {
-		_, _ = fmt.Fprintf(w, "\nSTOPPED: %s\nArtists done: %d; browse failed: %d; invalid id: %d; remaining: %d; albums not looked up: %d. The pages saved so far stay in %s.\n"+
-			"To resume, run the same command again later with the same --cache-dir; saved pages are not requested again, and the remaining and failed artists and the albums not looked up are browsed.\n",
+		_, _ = fmt.Fprintf(w, "\nSTOPPED: %s\nArtists done: %d; browse failed: %d; invalid id: %d; remaining: %d; albums not looked up: %d, of them %d with an invalid release group id, which no run browses. The pages saved so far stay in %s.\n"+
+			"To resume, run the same command again later with the same --cache-dir; saved pages are not requested again, and the remaining and failed artists and the other albums not looked up are browsed.\n",
 			report.Run.StopReason, report.Run.ArtistsDone, len(report.Run.ArtistsFailed), len(report.Run.ArtistsBadMBID),
-			report.Run.ArtistsRemaining, report.Albums.NotLookedUp, opts.cacheDir)
+			report.Run.ArtistsRemaining, report.Albums.NotLookedUp, report.Run.AlbumsWithInvalidReleaseGroupID, opts.cacheDir)
 		return errStopped
 	}
 	if report.LookupsFailed {

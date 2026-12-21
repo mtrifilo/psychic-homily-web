@@ -48,10 +48,11 @@ type pageCache struct {
 }
 
 // openPageCache creates dir if needed and checks or records its source and
-// request shape. A directory that holds anything but no SOURCE file was not
-// made by this command and is refused. The SOURCE file is created only if
-// absent, so of two runs opening a new directory at once, the second
-// compares against the first's.
+// request shape. A directory without a SOURCE file that holds anything but
+// the temporary files SOURCE is written through was not made by this
+// command and is refused. The SOURCE file is created only if absent, so of
+// two runs opening a new directory at once, the second compares against the
+// first's.
 func openPageCache(dir, source string, progress io.Writer) (*pageCache, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("creating cache directory %s: %w", dir, err)
@@ -63,8 +64,11 @@ func openPageCache(dir, source string, progress io.Writer) (*pageCache, error) {
 		if err != nil {
 			return nil, fmt.Errorf("reading cache directory %s: %w", dir, err)
 		}
-		if len(entries) > 0 {
-			return nil, fmt.Errorf("cache directory %s is not empty and has no %s file, so this command did not make it; use a new or empty --cache-dir", dir, cacheSourceFile)
+		for _, e := range entries {
+			if isSourceTemp(e.Name()) {
+				continue
+			}
+			return nil, fmt.Errorf("cache directory %s holds %q but no %s file, so this command did not make it; use a new or empty --cache-dir", dir, e.Name(), cacheSourceFile)
 		}
 	}
 	err := createFileExclusive(marker, []byte(want+"\n"))
@@ -82,6 +86,14 @@ func openPageCache(dir, source string, progress io.Writer) (*pageCache, error) {
 		return nil, fmt.Errorf("cache directory %s holds pages from %q, but this run asks %q; use another --cache-dir", dir, got, want)
 	}
 	return &pageCache{dir: dir, progress: progress}, nil
+}
+
+// isSourceTemp reports whether name is a temporary file writeThroughTemp
+// makes for the SOURCE file, which a run killed while opening the cache, or
+// one still opening it, leaves behind.
+func isSourceTemp(name string) bool {
+	ok, _ := filepath.Match(cacheSourceFile+".*.tmp", name)
+	return ok
 }
 
 // browseDir is the directory holding one browse's pages. It refuses a kind
@@ -168,12 +180,17 @@ func writeFileAtomic(path string, data []byte) error {
 	return writeThroughTemp(path, data, os.Rename)
 }
 
+// linkFile makes a hard link; tests replace it to reach the fallback in
+// createFileExclusive.
+var linkFile = os.Link
+
 // createFileExclusive writes data to path only if path does not exist, and
 // fails with fs.ErrExist otherwise. It writes through a temporary file and a
 // hard link, so path never holds a partial file; on a filesystem without hard
-// links it creates path with O_EXCL and writes it directly.
+// links it creates path with O_EXCL and writes it directly, removing it if
+// the write fails.
 func createFileExclusive(path string, data []byte) error {
-	err := writeThroughTemp(path, data, os.Link)
+	err := writeThroughTemp(path, data, linkFile)
 	if err == nil || errors.Is(err, fs.ErrExist) {
 		return err
 	}
@@ -188,6 +205,9 @@ func createFileExclusive(path string, data []byte) error {
 	_, werr := f.Write(data)
 	if cerr := f.Close(); werr == nil {
 		werr = cerr
+	}
+	if werr != nil {
+		_ = os.Remove(path)
 	}
 	return werr
 }

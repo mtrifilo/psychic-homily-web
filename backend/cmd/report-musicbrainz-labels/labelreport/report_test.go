@@ -133,6 +133,37 @@ func TestBuild_AlbumCounts(t *testing.T) {
 	assert.Equal(t, LookupNotLookedUp, r.AlbumDetail[7].Lookup, "an album with no lookup is not looked up")
 }
 
+// An album taken from the artist browses may lack pressings when one of its
+// artists was not browsed whole or has no MusicBrainz id; an album with both
+// is counted once in the total.
+func TestBuild_CountsAlbumsThatMayLackPressings(t *testing.T) {
+	in := fixtureInput()
+	in.Albums[0].ArtistsWithoutMBID = 1 // 10: no MusicBrainz id only
+	in.Albums[5].ArtistsWithoutMBID = 2 // 31: both
+	notWhole := func(id uint, artists ...uint) {
+		l := in.Lookups[id]
+		l.ArtistsNotBrowsedWhole = artists
+		in.Lookups[id] = l
+	}
+	notWhole(31, 1)
+	notWhole(30, 3)                     // 30: not browsed whole only
+	in.Albums[2].ArtistsWithoutMBID = 1 // 20: album browse, not counted
+	r := Build(in)
+	assert.Equal(t, 3, r.Albums.FoundByArtistBrowseThatMayLackPressings)
+	assert.Equal(t, 2, r.Albums.FoundByArtistBrowseWithArtistNotBrowsedWhole)
+	assert.Equal(t, 2, r.Albums.FoundByArtistBrowseCreditingArtistWithoutMBID)
+
+	var out bytes.Buffer
+	Print(&out, r)
+	for _, want := range []string{
+		"though it may lack pressings crediting only another of its artists: 3\n",
+		"of those, one of its artists was not browsed whole: 2\n",
+		"of those, it also credits an artist with no MusicBrainz id: 2\n",
+	} {
+		assert.Contains(t, out.String(), want)
+	}
+}
+
 func TestBuild_LabelsTypesAndBands(t *testing.T) {
 	r := Build(fixtureInput())
 	assert.Equal(t, 7, r.DistinctLabels)
@@ -299,12 +330,14 @@ func TestBuild_PartialWhenArtistsRemainOrStopped(t *testing.T) {
 func TestPrintAndJSON(t *testing.T) {
 	in := fixtureInput()
 	in.Run.Stopped, in.Run.StopReason, in.Run.ArtistsRemaining = true, "interrupted (Ctrl-C or SIGTERM)", 4
+	in.Run.ArtistsBeyondLimit = 5
 	r := Build(in)
 	var out bytes.Buffer
 	Print(&out, r)
 	text := out.String()
 	for _, want := range []string{
-		"PARTIAL REPORT: it covers 3 of 3 artists", "STOPPED: interrupted",
+		"PARTIAL REPORT: it covers 3 of 3 artists with a MusicBrainz id, and only their albums; 1 of those albums were not looked up.",
+		"STOPPED: interrupted", "Artists remaining:           4 ", "Artists past --limit:        5\n",
 		"\n1. Requests", "\n2. Albums of ours covered: 8", "\n3. Distinct MusicBrainz labels found: 7",
 		"\n4. Labels by how many", "\n5. Our 2 labels", "\n6. Odd names", "\n7. Albums whose pressings disagree on the label: 2",
 		"\n8. Pressings by status", "\n9. Albums whose MusicBrainz credit names more than one artist: 1",

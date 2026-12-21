@@ -124,6 +124,35 @@ func TestPageCache_RefusesAForeignDirectory(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(dir, cacheSourceFile))
 }
 
+// A SOURCE temporary file left by a run killed while opening the cache does
+// not make the directory foreign.
+func TestPageCache_AcceptsALeftoverSourceTemp(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, cacheSourceFile+".123456.tmp"), []byte("http://127.0.0.1:9\n"), 0o644))
+	_, err := openPageCache(dir, "http://127.0.0.1:9", io.Discard)
+	require.NoError(t, err)
+	assert.FileExists(t, filepath.Join(dir, cacheSourceFile))
+}
+
+// Where hard links fail, the SOURCE file is still created only once and
+// whole.
+func TestCreateFileExclusive_WithoutHardLinks(t *testing.T) {
+	orig := linkFile
+	t.Cleanup(func() { linkFile = orig })
+	linkFile = func(oldname, newname string) error {
+		return &os.LinkError{Op: "link", Old: oldname, New: newname, Err: errors.ErrUnsupported}
+	}
+	path := filepath.Join(t.TempDir(), cacheSourceFile)
+	require.NoError(t, createFileExclusive(path, []byte("first\n")))
+	assert.ErrorIs(t, createFileExclusive(path, []byte("second\n")), os.ErrExist)
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "first\n", string(raw))
+	entries, err := os.ReadDir(filepath.Dir(path))
+	require.NoError(t, err)
+	assert.Len(t, entries, 1, "no temporary file is left")
+}
+
 // forget drops one browse's pages and refuses anything outside the layout.
 func TestPageCache_Forget(t *testing.T) {
 	dir := t.TempDir()

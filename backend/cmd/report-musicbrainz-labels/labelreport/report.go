@@ -18,8 +18,8 @@ import (
 type Lookup string
 
 const (
-	// LookupArtistBrowse: a browse of one of the album's artists returned at
-	// least one of its pressings.
+	// LookupArtistBrowse: an artist browse returned at least one pressing of
+	// its release group.
 	LookupArtistBrowse Lookup = "artist_browse"
 	// LookupAlbumBrowse: no artist browse returned the album, and the browse
 	// of its release group answered; zero pressings means MusicBrainz
@@ -301,7 +301,7 @@ var definitions = Definitions{
 	OnlyBracketed:      "an album with a label whose every label name, on every pressing, is a bracketed placeholder such as [no label]",
 }
 
-// AlbumCounts is item 2 of the report.
+// AlbumCounts counts the covered albums by what their lookup found.
 type AlbumCounts struct {
 	Covered   int `json:"covered"`
 	WithLabel int `json:"with_at_least_one_label"`
@@ -313,11 +313,13 @@ type AlbumCounts struct {
 	Failed                  int `json:"lookup_failed"`
 	NotLookedUp             int `json:"not_looked_up"`
 	FoundByArtistBrowse     int `json:"found_by_artist_browse"`
-	// FoundByArtistBrowseWithArtistNotBrowsedWhole and
-	// FoundByArtistBrowseCreditingArtistWithoutMBID count albums taken from
-	// the artist browses that may lack pressings crediting only another of
-	// their artists: one whose browse was not whole, or one with no
-	// MusicBrainz id. Neither gets its own browse.
+	// FoundByArtistBrowseThatMayLackPressings counts albums taken from the
+	// artist browses that may lack pressings crediting only another of their
+	// artists: one whose browse was not whole
+	// (FoundByArtistBrowseWithArtistNotBrowsedWhole), or one with no
+	// MusicBrainz id (FoundByArtistBrowseCreditingArtistWithoutMBID). An
+	// album in both is counted once here. None gets its own browse.
+	FoundByArtistBrowseThatMayLackPressings       int `json:"found_by_artist_browse_that_may_lack_pressings"`
 	FoundByArtistBrowseWithArtistNotBrowsedWhole  int `json:"found_by_artist_browse_with_artist_not_browsed_whole"`
 	FoundByArtistBrowseCreditingArtistWithoutMBID int `json:"found_by_artist_browse_crediting_artist_without_musicbrainz_id"`
 	FoundByAlbumBrowse                            int `json:"found_by_album_browse"`
@@ -339,7 +341,7 @@ type LabelSummary struct {
 	Albums  int    `json:"albums"`
 }
 
-// NameMatches is item 5 of the report.
+// NameMatches compares our label names with the names of the labels found.
 type NameMatches struct {
 	Matches []NameMatch `json:"matches"`
 	// Unmatched are our labels whose name no MusicBrainz label found has.
@@ -361,7 +363,8 @@ type OddNameGroup struct {
 	Labels []LabelSummary `json:"labels"`
 }
 
-// Disagreement is item 7 of the report.
+// Disagreement counts the albums whose labelled pressings name different
+// labels.
 type Disagreement struct {
 	Albums                 int `json:"albums"`
 	WithOneLabelOnMajority int `json:"with_one_label_on_more_than_half"`
@@ -458,11 +461,15 @@ func Build(in Input) Report {
 			continue
 		case LookupArtistBrowse:
 			r.Albums.FoundByArtistBrowse++
-			if len(lookup.ArtistsNotBrowsedWhole) > 0 {
+			notWhole, withoutMBID := len(lookup.ArtistsNotBrowsedWhole) > 0, album.ArtistsWithoutMBID > 0
+			if notWhole {
 				r.Albums.FoundByArtistBrowseWithArtistNotBrowsedWhole++
 			}
-			if album.ArtistsWithoutMBID > 0 {
+			if withoutMBID {
 				r.Albums.FoundByArtistBrowseCreditingArtistWithoutMBID++
+			}
+			if notWhole || withoutMBID {
+				r.Albums.FoundByArtistBrowseThatMayLackPressings++
 			}
 		case LookupAlbumBrowse:
 			if len(lookup.Pressings) == 0 {

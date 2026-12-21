@@ -35,9 +35,8 @@ type snapshot struct {
 const hasValue = "btrim(coalesce(%s, '')) <> ''"
 
 var (
-	// creditedAlbumsSQL reads every credit, whatever its role (main,
-	// featured, producer, remixer, composer or dj), of an artist with a
-	// MusicBrainz id on a release with a release group id. loadSnapshot
+	// creditedAlbumsSQL reads every credit, whatever its role, of an artist
+	// with a MusicBrainz id on a release with a release group id. loadSnapshot
 	// relies on its order: rows of one artist are adjacent, and an artist's
 	// releases ascend.
 	creditedAlbumsSQL = `

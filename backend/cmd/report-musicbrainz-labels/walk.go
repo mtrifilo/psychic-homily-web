@@ -19,7 +19,7 @@ type browsePages struct {
 	releaseGroup pageSender
 }
 
-// sendNothing stands in for a sender once the run has stopped, so only
+// sendNothing is the sender walkBrowse uses when it is given none, so only
 // cached pages are read.
 func sendNothing(context.Context, string, int) ([]byte, error) { return nil, errNotCached }
 
@@ -100,15 +100,20 @@ func collect(ctx context.Context, snap *snapshot, limit int, pages browsePages, 
 }
 
 // walkBrowse walks one browse through the cache and returns the releases
-// keep accepts. When its pages disagree, as pages saved at different moments
-// can, its saved pages are dropped and it is walked once more from
-// MusicBrainz; pages that disagree are dropped whenever they are found. With
-// sendNothing, a browse whose pages disagree is left as it is and reported
-// as not cached, for a later run to send for.
-func (c *collector) walkBrowse(ctx context.Context, kind, mbid string, send pageSender, canSend bool, keep func(pipeline.MBLabelRelease) bool) (pipeline.ReleaseLabelWalk, []pipeline.MBLabelRelease, error) {
+// keep accepts. Pages missing from the cache are sent for with send; a nil
+// send reads the cache alone and sends nothing. When the pages disagree, as
+// pages saved at different moments can, and send is not nil, the browse's
+// saved pages are dropped and it is walked once more, sending for every
+// page. With a nil send the pages are left as they are and the browse is
+// reported as not cached, for a later run to send for.
+func (c *collector) walkBrowse(ctx context.Context, kind, mbid string, send pageSender, keep func(pipeline.MBLabelRelease) bool) (pipeline.ReleaseLabelWalk, []pipeline.MBLabelRelease, error) {
+	fetch := send
+	if fetch == nil {
+		fetch = sendNothing
+	}
 	walkOnce := func() (pipeline.ReleaseLabelWalk, []pipeline.MBLabelRelease, error) {
 		var kept []pipeline.MBLabelRelease
-		walk, err := pipeline.WalkReleaseLabelPages(ctx, c.cache.pages(kind, mbid, send), func(rs []pipeline.MBLabelRelease) {
+		walk, err := pipeline.WalkReleaseLabelPages(ctx, c.cache.pages(kind, mbid, fetch), func(rs []pipeline.MBLabelRelease) {
 			for _, r := range rs {
 				if keep(r) {
 					kept = append(kept, r)
@@ -121,7 +126,7 @@ func (c *collector) walkBrowse(ctx context.Context, kind, mbid string, send page
 	if !errors.Is(err, pipeline.ErrReleasePagesDisagree) {
 		return walk, kept, err
 	}
-	if !canSend {
+	if send == nil {
 		return walk, nil, fmt.Errorf("%w: %w", errNotCached, err)
 	}
 	if ferr := c.cache.forget(kind, mbid); ferr != nil {
@@ -142,7 +147,7 @@ func (c *collector) browseArtist(ctx context.Context, i, n int, artist labelrepo
 		_, _ = fmt.Fprintf(c.progress, "%s: MusicBrainz id %q is not a MusicBrainz id, not browsed\n", prefix, artist.MBID)
 		return true
 	}
-	walk, kept, err := c.walkBrowse(ctx, browseByArtist, artist.MBID, c.pages.artist, true, func(r pipeline.MBLabelRelease) bool {
+	walk, kept, err := c.walkBrowse(ctx, browseByArtist, artist.MBID, c.pages.artist, func(r pipeline.MBLabelRelease) bool {
 		return r.ReleaseGroup == nil || c.snap.ReleaseGroups[normalizeMBID(r.ReleaseGroup.ID)]
 	})
 	if err != nil {
@@ -253,10 +258,10 @@ func (c *collector) browseReleaseGroup(ctx context.Context, album labelreport.Al
 	stoppedBefore := c.run.Stopped
 	walkCtx, send := ctx, c.pages.releaseGroup
 	if stoppedBefore {
-		walkCtx, send = context.WithoutCancel(ctx), sendNothing
+		walkCtx, send = context.WithoutCancel(ctx), nil
 	}
 	set := newPressingSet()
-	walk, kept, err := c.walkBrowse(walkCtx, browseByReleaseGroup, rg, send, !stoppedBefore, func(pipeline.MBLabelRelease) bool { return true })
+	walk, kept, err := c.walkBrowse(walkCtx, browseByReleaseGroup, rg, send, func(pipeline.MBLabelRelease) bool { return true })
 	for _, r := range kept {
 		set.add(r)
 	}
