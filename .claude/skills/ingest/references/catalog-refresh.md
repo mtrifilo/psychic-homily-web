@@ -20,18 +20,18 @@ bun run src/entry.ts --env <env> sources run --stale 20 --max-failures 5 --confi
 Work from that run's report, not from a fresh `sources stale` list (which also holds sources the run did not check):
 
 - `outcome` "changed": a venue to refresh; note its `entity_id` and `content_hash`.
-- `outcome` "failed": a venue whose feed failed a check; it never carries a `content_hash`. See step 1.
+- `outcome` "failed": a venue whose feed failed a check; it never carries a `content_hash`. With `--confirm` the run has already recorded the failure (`failure_recorded: true`), so do not also run `sources fail` for it. See step 1.
 - `outcome` "error": our own API failed and nothing was recorded. Rerun that one source (`sources run venue <id> --json`); if it keeps erroring, report it rather than refreshing it.
 - `no_adapter`: every registered source the script cannot read (labels, venue kinds with no adapter), stalest first, whatever N is. Take only the first N.
 
-Changed and failed sources stay at the top of the stale list until they are refreshed, so the next `--stale N` run checks them again first: clear them before running it again.
+Changed sources stay at the top of the stale list until they are refreshed, and failed ones until they reach `--max-failures`, so the next `--stale N` run checks them again first: refresh the changed ones before running it again.
 
 For each of those sources:
 
 1. **Run matching workflow.** Read the stored recipe first (`sources show <venue|label> <id>`) and fetch the way it says instead of working it out again:
    - venue → [venue-events.md](venue-events.md)
    - label → [label-roster.md](label-roster.md)
-   Dry-run + QA scans, OK, `--confirm` (idempotent). For a failed venue, deal with the failed check first: fix what it names (`sources recipe`), or record it with `sources fail` when the feed itself is at fault. Rerun `sources run venue <id> --json` until it reports changed or unchanged with a `content_hash`, and only then import. Never import while the venue check fails: the import would match a different venue by name.
+   Dry-run + QA scans, OK, `--confirm` (idempotent). For a failed venue, deal with the failed check first. If the recipe is the cause, fix it (`sources recipe`), rerun `sources run venue <id> --json` until it reports changed or unchanged with a `content_hash`, and only then import. If a recipe cannot fix it (the feed is down or truncated, or the venue check names another venue), leave it: the failure is recorded, the source drops out after `--max-failures` runs, and it does not block the next run. Report a venue check that names another venue to the owner. Never import while the venue check fails: the import would match a different venue by name.
 2. **Stamp refresh**, only once the import in step 1 succeeded:
    ```bash
    # a venue whose kind has an adapter: stamps the refresh only if the checks pass and the upcoming
@@ -42,7 +42,7 @@ For each of those sources:
    # on failure (raises FAILS, stores the reason; a later refresh clears both):
    bun run src/entry.ts --env <env> sources fail <venue|label> <id> --reason "<why>"
    ```
-   When `--mark-refreshed` refuses because the hash moved, either the feed changed or the venue's day moved on (an event passed) since the hash was taken: rerun `sources run venue <id> --json`, compare its events with what you imported, import anything new, and mark with its `content_hash`. When it refuses on a failed check, handle it as in step 1. `sources refresh` keeps the old hash, so the next scripted run reads that venue as changed again.
+   When `--mark-refreshed` refuses because the hash moved, either the feed changed or the venue's day moved on (an event passed) since the hash was taken. The run report lists no events, so re-read the feed with the stored recipe ([venue-events.md](venue-events.md)), compare it with what you imported, import anything new, then rerun `sources run venue <id> --json` and mark with the `content_hash` it reports. When it refuses on a failed check, handle it as in step 1. `sources refresh` keeps the old hash, so the next scripted run reads that venue as changed again.
 
 ## Seeding the registry
 

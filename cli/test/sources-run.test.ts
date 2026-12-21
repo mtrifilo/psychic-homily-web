@@ -724,6 +724,7 @@ describe("runSourcesRun", () => {
     const doc = await run(noAdapter, { entityType: "venue", entityId: "1486", markRefreshed: OTHER_HASH, json: true });
     expect(doc.sources).toEqual([]);
     expect(doc.no_adapter).toHaveLength(1);
+    expect(doc.error).toContain("no adapter; stamp it with ph sources refresh");
     expect(noAdapter.writes).toEqual([]);
     expect(process.exitCode).toBe(1);
   });

@@ -293,7 +293,8 @@ export async function checkSource(source: SourceConfigInfo, deps: RunDeps, mode:
     if (mode.kind === "mark-refreshed" && hash !== mode.expectedHash) {
       report.reason =
         `the upcoming events now hash to ${hash}, not ${mode.expectedHash}: the feed changed, or the venue's day (now ${today}) ` +
-        "moved on since that hash was taken; rerun this source without --mark-refreshed, compare its events, and mark it with the new content_hash";
+        "moved on since that hash was taken; re-read the feed with its recipe, import anything new, then rerun this source " +
+        "without --mark-refreshed and mark it with the content_hash it reports";
     }
     const stamp = mode.kind === "confirm" ? report.outcome === "unchanged" : mode.kind === "mark-refreshed" && hash === mode.expectedHash;
     if (stamp) {
@@ -445,6 +446,10 @@ export async function runSourcesRun(
   }
 
   const summary = summarize(reports, selected.noAdapter);
+  const notMarkable =
+    mode.kind === "mark-refreshed" && selected.run.length === 0
+      ? "not marked: this source's kind has no adapter; stamp it with ph sources refresh"
+      : undefined;
   if (opts.json) {
     const payload = {
       confirm,
@@ -452,11 +457,13 @@ export async function runSourcesRun(
       sources: reports,
       no_adapter: selected.noAdapter.map((s) => ({ entity_type: s.entity_type, entity_id: s.entity_id, kind: s.fetch_kind })),
       summary,
+      ...(notMarkable ? { error: notMarkable } : {}),
     };
     process.stdout.write(`${printableJSON(payload)}\n`);
   } else {
     printNoAdapter(selected.noAdapter);
     display.info(summaryLine(summary, mode));
+    if (notMarkable) display.error(notMarkable);
   }
   // A failed or errored source needs a person or an agent, so the run says so.
   if (summary.failed > 0 || summary.errors > 0) process.exitCode = 1;
