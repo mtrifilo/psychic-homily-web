@@ -14,6 +14,7 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
+	apperrors "psychic-homily-backend/internal/errors"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 )
 
@@ -123,16 +124,17 @@ func (s *RadioSyncSuite) countSyncRunDeletes(db *gorm.DB) func() int {
 	}
 }
 
-// refuseSyncRunDeletes installs a trigger that makes Postgres reject every
-// delete of a radio_sync_runs row with refusedDeleteMessage, and returns the
-// function that removes it. Callers defer the removal so it runs before
-// TearDownTest deletes the suite's rows.
-func (s *RadioSyncSuite) refuseSyncRunDeletes() func() {
+// refuseSyncRunDeletes installs a trigger that makes Postgres reject the
+// delete of every radio_sync_runs row matching when, a trigger WHEN condition
+// over OLD, with refusedDeleteMessage, and returns the function that removes
+// it. Callers defer the removal so it runs before TearDownTest deletes the
+// suite's rows.
+func (s *RadioSyncSuite) refuseSyncRunDeletes(when string) func() {
 	s.Require().NoError(s.db.Exec(`CREATE OR REPLACE FUNCTION test_refuse_sync_run_delete() RETURNS trigger AS $$
 		BEGIN RAISE EXCEPTION '` + refusedDeleteMessage + `'; END $$ LANGUAGE plpgsql`).Error)
 	s.Require().NoError(s.db.Exec(`CREATE TRIGGER test_refuse_sync_run_delete
 		BEFORE DELETE ON radio_sync_runs
-		FOR EACH ROW EXECUTE FUNCTION test_refuse_sync_run_delete()`).Error)
+		FOR EACH ROW WHEN (` + when + `) EXECUTE FUNCTION test_refuse_sync_run_delete()`).Error)
 	return func() {
 		s.NoError(s.db.Exec(`DROP FUNCTION test_refuse_sync_run_delete() CASCADE`).Error)
 	}
@@ -290,7 +292,7 @@ func (s *RadioSyncSuite) TestJanitorCycle_RetentionDeleteFails_FailsNamingTheSte
 	st := s.seedStation(catalogm.PlaylistSourceKEXP)
 	old := time.Now().Truncate(time.Microsecond).Add(-radioSyncRunRetention - 24*time.Hour)
 	s.seedSyncRunBatch(st.ID, catalogm.RadioSyncRunStatusSuccess, old, 2, 1)
-	defer s.refuseSyncRunDeletes()()
+	defer s.refuseSyncRunDeletes("true")()
 
 	fs, logs := s.newJanitorService()
 	out := fs.runJanitorCycle()
@@ -302,6 +304,58 @@ func (s *RadioSyncSuite) TestJanitorCycle_RetentionDeleteFails_FailsNamingTheSte
 	s.NotContains(out.err.Error(), "play_count reconcile")
 	s.Zero(out.rows)
 	s.Equal([]loggedRetention{{Deleted: 0}}, s.loggedRetentions(logs), "the later steps still run and the cycle still logs")
+	s.Equal(int64(2), s.countRunsStarted(old))
+	s.Equal(int64(2), s.countRunErrorsStarted(old))
+}
+
+// A rematch run left marked running is the guard that refuses a new rematch.
+// Once it is older than the retention period the janitor deletes it, and a new
+// rematch is allowed again.
+func (s *RadioSyncSuite) TestJanitorCycle_DeletedOldRunningRematch_NoLongerBlocksARematch() {
+	s.wipeRadioTables()
+	startedAt := time.Now().Truncate(time.Microsecond).Add(-radioSyncRunRetention - 24*time.Hour)
+	s.Require().NoError(s.db.Create(&catalogm.RadioSyncRun{
+		RunType:   catalogm.RadioSyncRunTypeRematch,
+		Trigger:   catalogm.RadioSyncRunTriggerManual,
+		Status:    catalogm.RadioSyncRunStatusRunning,
+		StartedAt: startedAt,
+	}).Error)
+	var blocked *apperrors.RadioError
+	s.Require().ErrorAs(s.svc.assertNoRunningRematch(), &blocked)
+	s.Equal(apperrors.CodeRadioRematchAlreadyRunning, blocked.Code)
+
+	fs, _ := s.newJanitorService()
+	out := fs.runJanitorCycle()
+
+	s.Require().NoError(out.err)
+	s.Zero(s.countRunsStarted(startedAt))
+	s.NoError(s.svc.assertNoRunningRematch())
+}
+
+// A batch Postgres rejects after earlier batches committed ends the step with
+// the error and the count of the committed batches. The committed batches stay
+// deleted; the rejected one rolls back.
+func (s *RadioSyncSuite) TestDeleteSyncRunsStartedBefore_FailureAfterCommittedBatch_ReportsBoth() {
+	s.wipeRadioTables()
+	st := s.seedStation(catalogm.PlaylistSourceKEXP)
+	now := time.Now().Truncate(time.Microsecond)
+	oldest := now.Add(-radioSyncRunRetention - 48*time.Hour)
+	old := now.Add(-radioSyncRunRetention - 24*time.Hour)
+	s.seedSyncRunBatch(st.ID, catalogm.RadioSyncRunStatusSuccess, oldest, 2, 1)
+	s.seedSyncRunBatch(st.ID, catalogm.RadioSyncRunStatusFailed, old, 2, 1)
+	defer s.refuseSyncRunDeletes("OLD.status = '" + catalogm.RadioSyncRunStatusFailed + "'")()
+	svc := s.newIsolatedRadioService()
+	deletes := s.countSyncRunDeletes(svc.db)
+
+	deleted, stopped, err := svc.deleteSyncRunsStartedBefore(now.Add(-radioSyncRunRetention), 2, nil)
+
+	s.Require().Error(err)
+	s.Contains(err.Error(), refusedDeleteMessage)
+	s.False(stopped)
+	s.Equal(2, deleted, "the batch committed before the failure is counted")
+	s.Equal(2, deletes(), "the oldest batch, then the rejected one")
+	s.Zero(s.countRunsStarted(oldest))
+	s.Zero(s.countRunErrorsStarted(oldest))
 	s.Equal(int64(2), s.countRunsStarted(old))
 	s.Equal(int64(2), s.countRunErrorsStarted(old))
 }
