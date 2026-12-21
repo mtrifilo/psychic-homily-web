@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -353,4 +354,76 @@ func TestPrintAndJSON(t *testing.T) {
 	assert.Equal(t, true, back["partial"])
 	assert.Len(t, back["labels"], 7)
 	assert.Len(t, back["album_details"], 8)
+}
+
+// A report walked by id prints the first and last id and its JSON names the
+// order with no upcoming-show counts; one walked by next show prints the two
+// counts in their place and its JSON carries them.
+func TestPrintAndJSON_NameTheArtistOrder(t *testing.T) {
+	encodeRun := func(r Report) map[string]any {
+		raw, err := json.Marshal(r)
+		require.NoError(t, err)
+		var back struct {
+			Run map[string]any `json:"run"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &back))
+		return back.Run
+	}
+
+	byID := fixtureInput()
+	byID.Run.ArtistOrder = OrderByID
+	r := Build(byID)
+	var out bytes.Buffer
+	Print(&out, r)
+	assert.Contains(t, out.String(), "Artists covered, walked by id: 3 (first id 1, last id 3): browsed 0, browse failed 0, invalid id 0\n")
+	run := encodeRun(r)
+	assert.Equal(t, OrderByID, run["artist_order"])
+	assert.NotContains(t, run, "artists_with_upcoming_show")
+	assert.NotContains(t, run, "covered_artists_with_upcoming_show")
+	assert.NotContains(t, run, "next_show_ranked_at")
+	assert.NotContains(t, out.String(), "Walked in next-show order")
+
+	byShow := fixtureInput()
+	total, covered := 7, 2
+	byShow.Run.ArtistOrder = OrderByNextShow
+	byShow.Run.CoveredArtistIDs = []uint{3, 1, 2}
+	byShow.Run.ArtistsWithUpcomingShow, byShow.Run.CoveredArtistsWithUpcomingShow = &total, &covered
+	rankedAt := time.Date(2026, 12, 21, 11, 20, 5, 0, time.UTC)
+	byShow.Run.NextShowRankedAt = &rankedAt
+	r = Build(byShow)
+	out.Reset()
+	Print(&out, r)
+	assert.Contains(t, out.String(), "Walked in next-show order, ranked against the shows as of 2026-12-21T11:20:05Z (the database's time at its read).\n")
+	assert.Contains(t, out.String(), "Artists covered, walked by next show: 3 (with an upcoming show: 2 of the 7 artists that have one): browsed 0, browse failed 0, invalid id 0\n")
+	assert.NotContains(t, out.String(), "first id")
+	run = encodeRun(r)
+	assert.Equal(t, OrderByNextShow, run["artist_order"])
+	assert.InDelta(t, 7, run["artists_with_upcoming_show"], 0)
+	assert.InDelta(t, 2, run["covered_artists_with_upcoming_show"], 0)
+	assert.Equal(t, "2026-12-21T11:20:05Z", run["next_show_ranked_at"])
+
+	byShow.Run.ArtistsWithUpcomingShow, byShow.Run.CoveredArtistsWithUpcomingShow = nil, nil
+	out.Reset()
+	Print(&out, Build(byShow))
+	assert.Contains(t, out.String(), "Artists covered, walked by next show: 3: browsed 0", "without its counts it still names its order")
+	assert.NotContains(t, out.String(), "walked by id")
+
+	// The rerun notes change only in next-show order with a limit.
+	byShow.Run.ArtistsFailed = []ArtistFailure{{ArtistID: 2, Error: "unexpected status code: 500"}}
+	out.Reset()
+	Print(&out, Build(byShow))
+	assert.Contains(t, out.String(), "(listed in the JSON); a rerun with the same --cache-dir sends for them again.\n", "without a limit")
+	assert.Contains(t, out.String(), "(within the limit, not reached; a rerun also retries the failed ones)")
+	byShow.Run.ArtistLimit = 3
+	out.Reset()
+	Print(&out, Build(byShow))
+	assert.Contains(t, out.String(), "(listed in the JSON); in next-show order a rerun sends for them only if they are still among its first 3 artists.\n")
+	assert.Contains(t, out.String(), "(within the limit, not reached; in next-show order a rerun may walk other artists)")
+	byShow.Run.ArtistsFailed, byShow.Run.ArtistLimit = nil, 0
+
+	noneTotal, noneCovered := 0, 0
+	byShow.Run.ArtistsWithUpcomingShow, byShow.Run.CoveredArtistsWithUpcomingShow = &noneTotal, &noneCovered
+	run = encodeRun(Build(byShow))
+	assert.Contains(t, run, "artists_with_upcoming_show", "a count of zero is written, not left out")
+	assert.InDelta(t, 0, run["covered_artists_with_upcoming_show"], 0)
 }
