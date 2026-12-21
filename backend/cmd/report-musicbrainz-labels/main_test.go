@@ -398,4 +398,21 @@ func (s *ReportSuite) TestRun_StopWritesAPartialReportAndFails() {
 	s.True(report.Partial)
 	s.True(report.Run.Stopped)
 	s.Equal(before, s.rowCounts())
+	s.NotContains(out.String(), "In next-show order", "a stopped run by id resumes the same artists")
+}
+
+// A stopped run in next-show order with --limit says a rerun may cover other
+// artists, since it orders them by the shows of its own moment.
+func (s *ReportSuite) TestRun_StoppedNextShowRunWithLimitSaysARerunMayDiffer() {
+	sd := s.seed()
+	s.seedShows(sd)
+	dir := s.T().TempDir()
+	answers := standardAnswers(s.T())
+	answers[pageKey(browseByArtist, mbMarissa, 0)] = &pipeline.DeclinedError{DeclineSample: pipeline.DeclineSample{StatusCode: 503}, RetriesSuspended: true}
+	fake := &fakePages{answers: answers}
+	var out bytes.Buffer
+	opts := options{cacheDir: filepath.Join(dir, "c"), outPath: filepath.Join(dir, "partial.json"), limit: 3, order: labelreport.OrderByNextShow}
+	err := runReport(context.Background(), s.db, fake.api(), opts, "test", &out, nil)
+	s.Require().ErrorIs(err, errStopped)
+	s.Contains(out.String(), "In next-show order a rerun orders the artists by the shows as they stand when it runs, so its first 3 artists may differ from this run's.\n")
 }

@@ -396,6 +396,13 @@ func TestPrintAndJSON_NameTheArtistOrder(t *testing.T) {
 	assert.InDelta(t, 7, run["artists_with_upcoming_show"], 0)
 	assert.InDelta(t, 2, run["covered_artists_with_upcoming_show"], 0)
 
+	byShow.Run.ArtistsWithUpcomingShow, byShow.Run.CoveredArtistsWithUpcomingShow = nil, nil
+	out.Reset()
+	Print(&out, Build(byShow))
+	assert.Contains(t, out.String(), "Artists covered, walked by next show: 3: browsed 0", "without its counts it still names its order")
+	assert.NotContains(t, out.String(), "walked by id")
+
+	byShow.Run.ArtistsWithUpcomingShow, byShow.Run.CoveredArtistsWithUpcomingShow = &total, &covered
 	total, covered = 0, 0
 	run = encodeRun(Build(byShow))
 	assert.Contains(t, run, "artists_with_upcoming_show", "a count of zero is written, not left out")

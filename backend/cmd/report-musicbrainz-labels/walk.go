@@ -56,10 +56,9 @@ func (s *pressingSet) add(r pipeline.MBLabelRelease) {
 func newPressingSet() *pressingSet { return &pressingSet{seen: map[string]bool{}} }
 
 // collect walks the first limit artists in snapshot order (all when limit is
-// 0), then
-// browses each covered album no artist browse returned. A final decline
-// after retries were suspended, a cancelled ctx or a failed cache update
-// stops the walk: the artist being browsed is not covered, no further
+// 0), then browses each covered album no artist browse returned. A final
+// decline after retries were suspended, a cancelled ctx or a failed cache
+// update stops the walk: the artist being browsed is not covered, no further
 // request is sent, and the albums still to look up are served from the cache
 // alone.
 func collect(ctx context.Context, snap *snapshot, limit int, pages browsePages, cache *pageCache, progress io.Writer) labelreport.Input {

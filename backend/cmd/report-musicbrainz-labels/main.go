@@ -18,9 +18,9 @@
 // counts when it is approved and not cancelled, and is upcoming when dated at
 // or after the moment of the read; the shows are read in the same
 // transaction. The walk covers the first --limit artists in that order when
-// --limit is set, and browses
-// each artist's releases with labels, release groups and artist credits,
-// keeping the releases of our release groups. A browse longer than
+// --limit is set, and browses each artist's releases with labels, release
+// groups and artist credits, keeping the releases of our release groups. A
+// browse longer than
 // pipeline.ReleaseLabelBrowseMaxPages pages is reported as truncated: an
 // artist browse cut short keeps none of its releases, and a release-group
 // browse cut short keeps the pressings it walked. Each covered album no kept
@@ -319,6 +319,9 @@ func runReport(ctx context.Context, database *gorm.DB, api musicBrainzAPI, opts 
 			"To resume, run the same command again later with the same --cache-dir; saved pages are not requested again, and the remaining and failed artists and the other albums not looked up are browsed.\n",
 			report.Run.StopReason, report.Run.ArtistsDone, len(report.Run.ArtistsFailed), len(report.Run.ArtistsBadMBID),
 			report.Run.ArtistsRemaining, report.Albums.NotLookedUp, report.Run.AlbumsWithInvalidReleaseGroupID, opts.cacheDir)
+		if opts.order == labelreport.OrderByNextShow && opts.limit > 0 {
+			_, _ = fmt.Fprintf(w, "In next-show order a rerun orders the artists by the shows as they stand when it runs, so its first %d artists may differ from this run's.\n", opts.limit)
+		}
 		return errStopped
 	}
 	if report.LookupsFailed {
