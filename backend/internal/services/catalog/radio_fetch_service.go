@@ -528,8 +528,10 @@ type cycleOutcome struct {
 // reportCycle logs a failed outcome and records out on the running cycle's
 // run state (a no-op outside a managed cycle). A cycle that ends while the
 // service is stopping reports its count with a nil error: shutdown cancels the
-// cycle's in-flight work, so an error then does not show the job failing, and
-// the scheduler records the cycle as interrupted with its own text.
+// cycle's in-flight work, so an error then does not show the job failing. The
+// scheduler records such a cycle as interrupted, with its own text, only when
+// the loop's context is cancelled by the time the cycle returns; the server's
+// shutdown cancels every service's context before it calls any Stop.
 func (s *RadioFetchService) reportCycle(ctx context.Context, loop string, out cycleOutcome) {
 	if out.err != nil {
 		stopping := s.stopping(ctx)
@@ -1423,9 +1425,13 @@ func (s *RadioFetchService) runReMatchCycle(ctx context.Context) cycleOutcome {
 			matched = result.Matched
 		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			var namesProcessed int
+			if result != nil {
+				namesProcessed = result.NamesProcessed
+			}
 			s.logger.Info("re-match abandoned on shutdown",
-				"names_processed", result.NamesProcessed,
-				"matched", result.Matched,
+				"names_processed", namesProcessed,
+				"matched", matched,
 				"duration", time.Since(start),
 			)
 			return cycleOutcome{rows: matched}
@@ -1681,7 +1687,7 @@ func (s *RadioFetchService) runBackfillCycle() cycleOutcome {
 
 // backfillSweepResult tallies one backfill sweep. skipped counts runs to retry next
 // cycle (lock held or breaker open); retired counts shows retired after listing;
-// failed counts shows whose run failed or could not be opened. listErr is the
+// failed counts shows whose run returned an error or could not be opened. listErr is the
 // candidate listing's error and lastErr the last failed show's error.
 type backfillSweepResult struct {
 	processed, completed, skipped, retired, failed, episodes, plays int
@@ -1749,7 +1755,7 @@ func (s *RadioFetchService) runBackfillSweep(lookback time.Duration) backfillSwe
 			s.logger.Info("radio backfill sweep abandoned on shutdown", "processed", r.processed)
 			return r
 		}
-		if res.Status == catalogm.RadioSyncRunStatusFailed {
+		if err != nil {
 			r.failed++
 			r.lastErr = err
 		}
