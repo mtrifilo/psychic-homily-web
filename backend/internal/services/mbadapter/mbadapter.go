@@ -17,6 +17,8 @@ package mbadapter
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
 	"psychic-homily-backend/internal/services/catalog"
 	"psychic-homily-backend/internal/services/pipeline"
@@ -86,12 +88,37 @@ func NewArtistRelsAdapter(client *pipeline.MusicBrainzClient) ArtistRelsAdapter 
 	return ArtistRelsAdapter{client: client}
 }
 
-func (a ArtistRelsAdapter) LookupArtistArtistRelations(ctx context.Context, mbid string) ([]catalog.MBArtistRel, error) {
-	raw, err := a.client.LookupArtistArtistRelations(ctx, mbid)
-	if err != nil {
-		return nil, err
+// LookupArtistArtistRelations reports the client's decline handling for the
+// lookup. A final decline is wrapped in catalog.ErrMBLookupDeclined, and also
+// in catalog.ErrMBRetriesSuspended when the client had stopped retrying.
+func (a ArtistRelsAdapter) LookupArtistArtistRelations(ctx context.Context, mbid string) ([]catalog.MBArtistRel, catalog.MBLookupReport, error) {
+	var stats pipeline.DeclineStats
+	raw, err := a.client.WithDeclineStats(&stats).LookupArtistArtistRelations(ctx, mbid)
+	report := catalog.MBLookupReport{
+		Declines:    stats.Declines,
+		Retries:     stats.Retries,
+		BackoffWait: stats.BackoffWait,
+		RetryAfter:  stats.RetryAfter,
 	}
-	return ToMBArtistRels(raw), nil
+	if s := stats.Sample; s != nil {
+		report.Sample = &catalog.MBDeclineSample{
+			StatusCode:       s.StatusCode,
+			RetryAfter:       s.RetryAfter,
+			RateLimitHeaders: s.RateLimitHeaders,
+			Body:             s.Body,
+		}
+	}
+	if err != nil {
+		var declined *pipeline.DeclinedError
+		switch {
+		case errors.As(err, &declined) && declined.RetriesSuspended:
+			err = fmt.Errorf("%w: %w: %w", catalog.ErrMBLookupDeclined, catalog.ErrMBRetriesSuspended, err)
+		case errors.As(err, &declined):
+			err = fmt.Errorf("%w: %w", catalog.ErrMBLookupDeclined, err)
+		}
+		return nil, report, err
+	}
+	return ToMBArtistRels(raw), report, nil
 }
 
 // ToMBArtistRels maps pipeline artist-rels to the catalog-local type.

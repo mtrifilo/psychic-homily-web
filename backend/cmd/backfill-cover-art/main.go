@@ -86,7 +86,7 @@ func main() {
 
 	// One shared MusicBrainz client (PSY-1208), adapted to the catalog enricher's
 	// interface so the catalog package needn't depend on the pipeline package.
-	mbAdapter := mbadapter.NewReleaseAdapter(pipeline.NewMusicBrainzClient())
+	mbAdapter := mbadapter.NewReleaseAdapter(pipeline.NewMusicBrainzClient().WithDeclineRetry())
 
 	caaClient := catalog.NewCoverArtArchiveClient()
 	defer caaClient.Close()

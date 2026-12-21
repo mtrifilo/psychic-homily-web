@@ -78,7 +78,7 @@ func main() {
 	// wrong --env) is caught before any write. Credentials are redacted.
 	fmt.Printf("Target: ENVIRONMENT=%q  db=%s\n\n", os.Getenv(config.EnvEnvironment), redactDBHost(cfg.Database.URL))
 
-	report, err := enrich.VerifyArtistStates(database, geo.Default(), pipeline.NewMusicBrainzClient(), enrich.VerifyOptions{
+	report, err := enrich.VerifyArtistStates(database, geo.Default(), pipeline.NewMusicBrainzClient().WithDeclineRetry(), enrich.VerifyOptions{
 		DryRun: !confirm,
 		Limit:  limit,
 	})

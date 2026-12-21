@@ -227,7 +227,7 @@ func TestMusicBrainzClient_ThrottleEnforcesSpacing(t *testing.T) {
 	ctx := context.Background()
 
 	start := time.Now()
-	require.NoError(t, c.throttle(ctx)) // first slot is free
+	require.NoError(t, c.throttle(ctx, false)) // first slot is free
 	assert.Less(t, time.Since(start), c.rateLimit,
 		"first throttle should not block (lastReq is zero)")
 
@@ -248,7 +248,7 @@ func TestMusicBrainzClient_ThrottleEnforcesSpacing(t *testing.T) {
 	require.False(t, firstSlot.Before(start),
 		"slot record must be real wall time, not a synthetic slot")
 
-	require.NoError(t, c.throttle(ctx)) // second must wait one interval
+	require.NoError(t, c.throttle(ctx, false)) // second must wait one interval
 
 	// Both assertions are load-bearing; each catches a regression the other
 	// misses, and both were confirmed by mutating throttle():
@@ -324,7 +324,8 @@ func TestMusicBrainzClient_ThrottleSpacesConcurrentCallers(t *testing.T) {
 			defer done.Done()
 			ready.Done()
 			<-release
-			errs[i] = c.throttle(context.Background())
+			// Waiting and non-waiting views share one pace.
+			errs[i] = c.throttle(context.Background(), i%2 == 0)
 			granted[i] = time.Now()
 		}(i)
 	}
@@ -413,13 +414,13 @@ func TestMusicBrainzClient_ThrottleCancellable(t *testing.T) {
 	c.rateLimit = time.Hour // make the wait effectively unbounded
 
 	// Prime lastReq so the next throttle would block for ~rateLimit.
-	assert.NoError(t, c.throttle(context.Background()))
+	assert.NoError(t, c.throttle(context.Background(), false))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // already cancelled
 
 	start := time.Now()
-	err := c.throttle(ctx)
+	err := c.throttle(ctx, false)
 	assert.ErrorIs(t, err, context.Canceled)
 	assert.Less(t, time.Since(start), time.Second,
 		"cancelled throttle must return promptly, not wait the interval")

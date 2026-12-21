@@ -17,14 +17,14 @@ import (
 // Phase-A sweep (its background ticker) and the PSY-1247 outbox poller (its
 // on-create queue). It owns the actual provider lookups (runPhotoEnricher /
 // runCoverEnricher), the no-result memo stamp (stampAttempted, used by the sweep),
-// and — critically — the ONE process-wide MusicBrainz client (PSY-1208). The
-// container constructs exactly one Enricher and injects it into both, so the
-// single-throttle invariant lives in one place and neither trigger reaches into the
-// other's internals (PSY-1266 — previously the poller held a *ImageEnrichmentSweep
-// and called its unexported fields).
+// and a view of the ONE process-wide MusicBrainz client (PSY-1208). Every view of
+// that client shares one pace and one back-off, so each trigger holds an Enricher
+// over the view whose decline behaviour it needs, and neither trigger reaches into
+// the other's internals (PSY-1266 — previously the poller held a
+// *ImageEnrichmentSweep and called its unexported fields).
 type Enricher struct {
 	db           *gorm.DB
-	mb           *pipeline.MusicBrainzClient // shared (PSY-1208) — do not replace with a fresh client
+	mb           *pipeline.MusicBrainzClient // a view of the shared client (PSY-1208) — do not replace with a fresh client
 	discogsToken string
 	logger       *slog.Logger
 
@@ -36,7 +36,7 @@ type Enricher struct {
 	EnrichCovers func(ctx context.Context, ids []uint) error
 }
 
-// NewEnricher constructs the shared enricher. mbClient MUST be the shared
+// NewEnricher constructs an enricher. mbClient MUST be a view of the shared
 // process-wide MusicBrainz client (PSY-1208) — passing a fresh one would double the
 // MB request rate. discogsToken may be empty (CAA-only covers).
 func NewEnricher(database *gorm.DB, mbClient *pipeline.MusicBrainzClient, discogsToken string) *Enricher {

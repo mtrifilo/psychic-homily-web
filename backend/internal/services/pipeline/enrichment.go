@@ -214,7 +214,7 @@ func (s *EnrichmentService) EnrichShow(ctx context.Context, showID uint) (*contr
 		return result, nil
 	default:
 	}
-	mbResults := s.enrichMusicBrainz(show.Artists)
+	mbResults := s.enrichMusicBrainz(ctx, show.Artists)
 	result.MusicBrainz = mbResults
 	result.CompletedSteps = append(result.CompletedSteps, "musicbrainz")
 
@@ -306,7 +306,7 @@ func (s *EnrichmentService) enrichArtistMatching(artists []catalogm.Artist, show
 }
 
 // enrichMusicBrainz performs MusicBrainz lookups for unlinked artists.
-func (s *EnrichmentService) enrichMusicBrainz(artists []catalogm.Artist) []contracts.MBEnrichment {
+func (s *EnrichmentService) enrichMusicBrainz(ctx context.Context, artists []catalogm.Artist) []contracts.MBEnrichment {
 	var results []contracts.MBEnrichment
 
 	for _, artist := range artists {
@@ -331,7 +331,7 @@ func (s *EnrichmentService) enrichMusicBrainz(artists []catalogm.Artist) []contr
 		}
 
 		// Search MusicBrainz
-		mbResult, err := s.mbClient.SearchArtist(artist.Name)
+		mbResult, err := s.mbClient.SearchArtist(ctx, artist.Name)
 		if err != nil {
 			s.logger.Warn("musicbrainz lookup failed",
 				"artist", artist.Name,

@@ -72,7 +72,7 @@ func main() {
 	}
 	fmt.Println()
 
-	mb := pipeline.NewMusicBrainzClient()
+	mb := pipeline.NewMusicBrainzClient().WithDeclineRetry()
 	svc := catalog.NewArtistRelationshipService(database)
 	svc.SetArtistRelsClient(mbadapter.NewArtistRelsAdapter(mb))
 
@@ -89,6 +89,11 @@ func main() {
 
 	fmt.Printf("Artists scanned:       %d\n", result.ArtistsScanned)
 	fmt.Printf("Lookups failed:        %d\n", result.LookupsFailed)
+	fmt.Printf("  gave up (declined):  %d\n", result.LookupsGaveUp)
+	fmt.Printf("  not attempted:       %d\n", result.LookupsNotAttempted)
+	fmt.Printf("Declined, recovered:   %d\n", result.LookupsDeclinedRecovered)
+	fmt.Printf("Retries:               %d\n", result.LookupRetries)
+	fmt.Printf("Back-off wait:         %s\n", result.BackoffWait)
 	fmt.Printf("Peers skipped:         %d\n", result.PeersSkipped)
 	fmt.Printf("member_of upserted:    %d\n", result.MemberOfUpserted)
 	fmt.Printf("side_project upserted: %d\n", result.SideProjectUpserted)

@@ -166,6 +166,20 @@ type MusicBrainzArtistRelsResult struct {
 	ArtistsScanned      int   `json:"artists_scanned"`
 	LookupsFailed       int   `json:"lookups_failed"`
 	PeersSkipped        int   `json:"peers_skipped"`
+	// LookupsDeclinedRecovered counts lookups MusicBrainz declined at least
+	// once that then succeeded.
+	LookupsDeclinedRecovered int `json:"lookups_declined_recovered"`
+	// LookupRetries counts declined requests sent again, across all lookups.
+	LookupRetries int `json:"lookup_retries"`
+	// LookupsGaveUp counts lookups that failed because MusicBrainz declined
+	// every attempt; each is also in LookupsFailed.
+	LookupsGaveUp int `json:"lookups_gave_up"`
+	// LookupsNotAttempted counts artists left unlooked-up because the pass
+	// stopped once the MusicBrainz client stopped retrying.
+	LookupsNotAttempted int `json:"lookups_not_attempted"`
+	// BackoffWait is the time the pass's lookups waited for the client's
+	// back-off.
+	BackoffWait time.Duration `json:"backoff_wait"`
 }
 
 // Production thresholds for the auto-derivation steps, shared by the admin

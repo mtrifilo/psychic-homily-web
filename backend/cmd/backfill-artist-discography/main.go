@@ -78,7 +78,7 @@ func main() {
 
 	report, err := discography.BackfillArtistDiscography(
 		database,
-		pipeline.NewMusicBrainzClient(),
+		pipeline.NewMusicBrainzClient().WithDeclineRetry(),
 		catalog.NewCoverArtArchiveClient(),
 		discography.Options{
 			DryRun: !confirm,
