@@ -129,6 +129,9 @@ describe("first-avenue-shows: registration and first request", () => {
 
   test("a recipe URL that is not a URL is the source's failure", () => {
     expect(() => firstAvenueShowsAdapter.firstUrl({ url: "not a url" }, "2026-12-21")).toThrow(FeedError);
+    for (const url of ["file:///shows/", "ftp://first-avenue.com/shows/", "mailto:shows@example.com"]) {
+      expect(() => firstAvenueShowsAdapter.firstUrl({ url }, "2026-12-21")).toThrow(/not an http\(s\) URL/);
+    }
   });
 });
 
@@ -215,15 +218,55 @@ describe("first-avenue-shows: one month page", () => {
     expect(event.title).toBe("Alpha and Beta ⏤ Live, Loud and Late");
   });
 
-  test("a headline's leading label presents its act and a later label ends the act's name", () => {
+  test("a headline whose subtitle alone marks an \"and\" is not a list", () => {
+    const body = monthPage("December 2026", [
+      { id: 1, month: "Dec", day: 4, room: "Turf Club", headline: "Black Country, New Road &#9188; Songs <em>and</em> Stories Tour" },
+    ]);
+    expect(firstAvenueShowsAdapter.parsePage(body, contextFor(DECEMBER_URL)).events[0].acts).toEqual([{ name: "Black Country, New Road" }]);
+  });
+
+  test("headline labels: a leading one presents the act; with, ft. and special guest separate acts; any other later one ends the name", () => {
     const body = monthPage("December 2026", [
       { id: 1, month: "Dec", day: 4, room: "Turf Club", headline: "<em>Example Ballet presents</em>&nbsp;<br>Nutcracker" },
       { id: 2, month: "Dec", day: 5, room: "Turf Club", headline: "Lead Example <em>with a little help from his friends</em>" },
       { id: 3, month: "Dec", day: 6, room: "Turf Club", headline: "Lead Example <em>ft.</em> Example String&nbsp;Quartet" },
+      { id: 4, month: "Dec", day: 7, room: "Turf Club", headline: "Lead Example <em>with</em> the Example Orchestra" },
+      { id: 5, month: "Dec", day: 8, room: "Turf Club", headline: "Lead Example <em>and special guest</em> Guest Example" },
     ]);
     const events = firstAvenueShowsAdapter.parsePage(body, contextFor(DECEMBER_URL)).events;
-    expect(events.map((e) => e.acts)).toEqual([[{ name: "Nutcracker" }], [{ name: "Lead Example" }], [{ name: "Lead Example" }]]);
+    expect(events.map((e) => e.acts)).toEqual([
+      [{ name: "Nutcracker" }],
+      [{ name: "Lead Example" }],
+      [{ name: "Lead Example" }, { name: "Example String Quartet" }],
+      [{ name: "Lead Example" }, { name: "the Example Orchestra" }],
+      [{ name: "Lead Example" }, { name: "Guest Example", setType: "special_guest" }],
+    ]);
     expect(events[2].title).toBe("Lead Example ft. Example String Quartet");
+  });
+
+  test("a label's own comma, colon or entity never splits a list, cuts a subtitle or eats markup", () => {
+    const body = monthPage("December 2026", [
+      { id: 1, month: "Dec", day: 4, room: "Turf Club", headline: "<em>Rock, Paper presents</em> Alpha <em>and</em> Beta" },
+      { id: 2, month: "Dec", day: 5, room: "Turf Club", headline: "<em>KFAI: 90.3 presents</em> Foo Example" },
+      { id: 3, month: "Dec", day: 6, room: "Turf Club", headline: "<em>Love &lt;3 presents</em> Bar Example" },
+      { id: 4, month: "Dec", day: 7, room: "Turf Club", headline: "Lead", support: "<em>with</em> A <em>and</em> B, <em>lights from Foo, Inc.</em>" },
+    ]);
+    const events = firstAvenueShowsAdapter.parsePage(body, contextFor(DECEMBER_URL)).events;
+    expect(events.map((e) => e.acts.map((a) => a.name))).toEqual([["Alpha", "Beta"], ["Foo Example"], ["Bar Example"], ["Lead", "A", "B"]]);
+  });
+
+  test("a credit or featuring label inside a support piece ends or separates the name", () => {
+    const body = monthPage("December 2026", [
+      { id: 1, month: "Dec", day: 4, room: "Turf Club", headline: "Lead", support: "<em>with</em> A <em>lights from</em> Example Lights" },
+      { id: 2, month: "Dec", day: 5, room: "Turf Club", headline: "Lead", support: "<em>with</em> A <em>featuring</em> B" },
+      { id: 3, month: "Dec", day: 6, room: "Turf Club", headline: "Lead", support: "<em>with</em> A, B <em>and special guests</em> C" },
+    ]);
+    const events = firstAvenueShowsAdapter.parsePage(body, contextFor(DECEMBER_URL)).events;
+    expect(events.map((e) => e.acts)).toEqual([
+      [{ name: "Lead" }, { name: "A" }],
+      [{ name: "Lead" }, { name: "A" }, { name: "B" }],
+      [{ name: "Lead" }, { name: "A" }, { name: "B" }, { name: "C", setType: "special_guest" }],
+    ]);
   });
 
   test("a marked \"and\" with &nbsp; inside its em still separates acts", () => {
@@ -260,6 +303,8 @@ describe("first-avenue-shows: one month page", () => {
       '<div class="badge badge-sold-out status"><span>Cancelled</span></div><h4 class=" lg ">',
     );
     expect(firstAvenueShowsAdapter.parsePage(body, contextFor(DECEMBER_URL)).events[0].feedExcluded).toBe("cancelled");
+    const twoBadges = body.replace('<div class="badge badge-sold-out status">', '<div class="badge">On Sale Soon</div><div class="badge badge-sold-out status">');
+    expect(firstAvenueShowsAdapter.parsePage(twoBadges, contextFor(DECEMBER_URL)).events[0].feedExcluded).toBe("cancelled");
   });
 
   test("a marked special guest label keeps its act as a special guest; another marked label credits a non-act", () => {

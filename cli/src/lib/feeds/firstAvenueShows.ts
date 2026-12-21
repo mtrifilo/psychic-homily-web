@@ -36,32 +36,35 @@
  *    subtitle dash as U+23E4.
  *  - the h5 support line ("<em>with</em> A, B <em>and</em> C"): support acts.
  *  - a status badge reading Cancelled or Postponed: the feed's own exclusion.
- *    Its class does not say which (a cancelled show carries badge-sold-out).
- *    This is the one field no check guards: a badge the reader stops finding
- *    lists a cancelled show as on.
+ *    Its class does not say which (a cancelled show carries badge-sold-out),
+ *    so every badge on the card is read. This is the one field no check
+ *    guards: a badge the reader stops finding lists a cancelled show as on.
  *
  * Bill: the feed sets the "and" of a list in <em>, apart from an "and" or "&"
  * inside a name, so a marked "and" (or a trailing marked "and more!", which
  * is not an act) separates acts and makes its line a comma list. A line with
  * neither is never split at a comma ("Black Country, New Road"); a comma
  * inside a name on a list line is still split, which the markup cannot tell
- * apart. Other words the feed marks are labels, not names:
- *  - headline: the subtitle is cut from the whole line before it is split. A
- *    leading label presents the act ("<em>X presents</em> Nutcracker") and is
- *    dropped; a later one ends the act's name ("A <em>ft.</em> B" reads A).
- *  - support line: a leading "with" is dropped. A special guest label makes
- *    its piece and every later piece special guests. A label ending in "from"
- *    or "by" credits a non-act ("<em>lights from</em> ...") and drops its
- *    piece. "featuring" (or "feat.", "ft.") is dropped; any other label stays
- *    part of the name ("<em>DJ</em> Shane").
+ * apart. Every other marked word is a label, never part of a list split or
+ * a subtitle cut:
+ *  - "with", "featuring" (or "feat.", "ft.") and a special guest label
+ *    separate acts; the acts after a special guest label are special guests.
+ *  - a label with "from" or "by" in it credits a non-act ("<em>lights
+ *    from</em> ...", "<em>visuals by Foo</em>"): it and the text after it up
+ *    to the next list separator are dropped.
+ *  - any other label: in the headline it presents the act when it leads it
+ *    ("<em>X presents</em> Nutcracker", dropped) and otherwise ends the act's
+ *    name ("A <em>with a little help from his friends</em>" reads A); in the
+ *    support line it stays part of the name ("<em>DJ</em> Shane").
+ * The headline's subtitle is cut from its text before any of this.
  *
  * Not read: the h6 tagline (it mixes tour names with house marks such as
  * "Local Show"); the "Buy Tickets" link, which the site removes once a show
  * has passed, so reading it would change a show's hash on its own day; and
  * doors, show time, price and age, which the month page does not print.
  */
-import { cleanHtmlText, feedId, titleBeyondAct } from "./fields";
-import { dedupeParts, splitBill, textBeforeSubtitle, type BillPart } from "./lineup";
+import { cleanHtmlText, cleanText, feedId, titleBeyondAct } from "./fields";
+import { dedupeParts, splitBill, textBeforeSubtitle, type BillPart, type BillRole } from "./lineup";
 import { FeedError, type ContextFeedAdapter, type FeedAct, type FeedEvent, type FeedPage, type FeedPageContext, type Recipe } from "./types";
 
 const KIND = "first-avenue-shows";
@@ -122,6 +125,7 @@ function canonicalShowsUrl(url: string): string {
   } catch {
     throw new FeedError(`${KIND}: the recipe URL is not a valid URL`);
   }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") throw new FeedError(`${KIND}: the recipe URL is not an http(s) URL`);
   return `${parsed.origin}${parsed.pathname.replace(/\/*$/, "/")}`;
 }
 
@@ -198,7 +202,10 @@ function toEvent(card: Card, page: Month): FeedEvent {
   const headline = firstMatch(card.html, /<h4\b[^>]*>([\s\S]*?)<\/h4>/i) ?? "";
   const title = htmlText(headline);
   const support = firstMatch(card.html, /<h5\b[^>]*>([\s\S]*?)<\/h5>/i);
-  const parts = dedupeParts([...headlineParts(headline), ...(support === undefined ? [] : supportParts(support))]);
+  const parts = dedupeParts([
+    ...billParts(beforeSubtitle(billTokens(headline)), "headline"),
+    ...(support === undefined ? [] : billParts(billTokens(support), "support")),
+  ]);
   const acts: FeedAct[] = parts.map((part) =>
     part.role === "special_guest" ? { name: part.name, setType: "special_guest" } : { name: part.name },
   );
@@ -208,8 +215,13 @@ function toEvent(card: Card, page: Month): FeedEvent {
   if (eventTitle) event.title = eventTitle;
   const room = htmlText(firstMatch(card.html, /<div\b[^>]*\bclass="venue_name"[^>]*>([\s\S]*?)<\/div>/i) ?? "");
   if (room) event.room = room;
-  const status = htmlText(firstMatch(card.html, /<div\b[^>]*\bclass="[^"]*\bbadge\b[^"]*"[^>]*>([\s\S]*?)<\/div>/i) ?? "");
-  if (/^(?:cancell?ed|postponed)$/i.test(status)) event.feedExcluded = status.toLowerCase();
+  for (const badge of card.html.matchAll(/<div\b[^>]*\bclass="[^"]*\bbadge\b[^"]*"[^>]*>([\s\S]*?)<\/div>/gi)) {
+    const status = htmlText(badge[1]);
+    if (/^(?:cancell?ed|postponed)$/i.test(status)) {
+      event.feedExcluded = status.toLowerCase();
+      break;
+    }
+  }
   const id = feedId(/\bid="post-(\d+)"/.exec(card.tag)?.[1]);
   if (id !== undefined) event.feedId = id;
   return event;
@@ -232,75 +244,99 @@ function cardDate(html: string, page: Month): string | null {
 
 // --- Bill ---
 
-/** Not global: test() on a global pattern keeps state between calls; split() splits at every match regardless. */
-const MARKED_AND = /<em>(?:\s|&nbsp;)*and(?:\s|&nbsp;)*<\/em>/i;
-const MARKED_MORE = /<em>(?:\s|&nbsp;)*and(?:\s|&nbsp;)+more!?(?:\s|&nbsp;)*<\/em>/gi;
-const MARKED_LABEL = /<em>([\s\S]*?)<\/em>/gi;
-/** Private-use characters standing in a line's text for a marked "and" and for each end of another marked label. */
-const LIST_MARK = "";
-const LABEL_MARK = "";
-const LIST_SPLIT = /[,]/;
-const LEADING_LABEL = /^\s*([^]*)/;
+/** A bill line read as the feed marks it: text runs, its list separators and its other labels. */
+type BillToken = { kind: "text"; text: string } | { kind: "and" } | { kind: "more" } | { kind: "label"; text: string };
+
+const MARKED = /<em\b[^>]*>([\s\S]*?)<\/em>/gi;
+const GUEST_LIST_LABEL = /^(?:&|and)\s+special\s+guests?\b/i;
 const SPECIAL_GUEST_LABEL = /^(?:with\s+)?(?:(?:&|and)\s+)?special\s+guests?\s*:?$/i;
-const CREDIT_LABEL = /\b(?:from|by)\s*:?$/i;
-const FEATURING_LABEL = /^(?:featuring|feat\.?|ft\.?)$/i;
+const SEPARATOR_LABEL = /^(?:with|featuring|feat\.?|ft\.?)$/i;
+const CREDIT_LABEL = /\b(?:from|by)\b/i;
 const SUBTITLE_DASH = /\s⏤\s/g;
 
+/** Each text run and each label is decoded on its own, so a label's text never splits a list or starts a subtitle. */
+function billTokens(html: string): BillToken[] {
+  const tokens: BillToken[] = [];
+  let at = 0;
+  for (const em of html.matchAll(MARKED)) {
+    tokens.push({ kind: "text", text: htmlText(html.slice(at, em.index)) });
+    const label = htmlText(em[1]);
+    if (/^and$/i.test(label)) tokens.push({ kind: "and" });
+    else if (/^and more!?$/i.test(label)) tokens.push({ kind: "more" });
+    else tokens.push({ kind: "label", text: label });
+    at = em.index + em[0].length;
+  }
+  tokens.push({ kind: "text", text: htmlText(html.slice(at)) });
+  return tokens;
+}
+
+/** The tokens up to the first subtitle start in a text run, by the shared rule. */
+function beforeSubtitle(tokens: BillToken[]): BillToken[] {
+  const kept: BillToken[] = [];
+  for (const token of tokens) {
+    if (token.kind !== "text") {
+      kept.push(token);
+      continue;
+    }
+    const text = token.text.replace(SUBTITLE_DASH, " – ");
+    const head = textBeforeSubtitle(text);
+    kept.push({ kind: "text", text: head });
+    if (head !== cleanText(text)) break;
+  }
+  return kept;
+}
+
 /**
- * A bill line as text with its marks: each marked "and" as LIST_MARK, each
- * other label's text between LABEL_MARKs, and whether the line is a list.
+ * The acts of one bill line, by the rules in the header. A line is a list
+ * (commas in its text runs separate acts) when it has a marked "and", a
+ * marked "and more!" or an "and special guest(s)" label.
  */
-function markedLine(html: string): { text: string; isList: boolean } {
-  const withoutMore = html.replace(MARKED_MORE, " ");
-  const isList = withoutMore !== html || MARKED_AND.test(html);
-  const marked = withoutMore
-    .split(MARKED_AND)
-    .join(` ${LIST_MARK} `)
-    .replace(MARKED_LABEL, (_whole, label: string) => ` ${LABEL_MARK}${htmlText(label)}${LABEL_MARK} `);
-  return { text: htmlText(marked), isList };
-}
-
-function listPieces(line: { text: string; isList: boolean }): string[] {
-  return line.isList ? line.text.split(LIST_SPLIT) : [line.text];
-}
-
-/** Label marks removed, their text kept. */
-function unmarked(text: string): string {
-  return text.replaceAll(LABEL_MARK, " ").replaceAll(LIST_MARK, " ");
-}
-
-/** The headline's acts, read from the line before its subtitle. */
-function headlineParts(html: string): BillPart[] {
-  const line = markedLine(html);
-  const head = textBeforeSubtitle(line.text.replace(SUBTITLE_DASH, " – "));
-  return listPieces({ text: head, isList: line.isList }).flatMap((piece) => {
-    const name = piece.replace(LEADING_LABEL, "");
-    const cut = name.indexOf(LABEL_MARK);
-    return splitBill(cut < 0 ? name : name.slice(0, cut));
-  });
-}
-
-/** The support line's acts: support, or special guests from a special guest label on. */
-function supportParts(html: string): BillPart[] {
+function billParts(tokens: BillToken[], line: "headline" | "support"): BillPart[] {
+  const isList = tokens.some((t) => t.kind === "and" || t.kind === "more" || (t.kind === "label" && GUEST_LIST_LABEL.test(t.text)));
   const parts: BillPart[] = [];
+  let name = "";
   let guests = false;
-  listPieces(markedLine(html)).forEach((raw, index) => {
-    let piece = raw;
-    let label = LEADING_LABEL.exec(piece);
-    if (index === 0 && label && /^with$/i.test(label[1].trim())) {
-      piece = piece.replace(LEADING_LABEL, "");
-      label = LEADING_LABEL.exec(piece);
+  let support = line === "support";
+  /** Set by a credit, or by a label that ends a headline act: text is dropped up to the next list separator. */
+  let dropping = false;
+  const flush = () => {
+    for (const part of splitBill(name)) {
+      const role: BillRole = guests || part.role === "special_guest" ? "special_guest" : support ? "support" : part.role;
+      parts.push({ name: part.name, role });
     }
-    if (label) {
-      const text = label[1].trim();
-      if (CREDIT_LABEL.test(text)) return;
-      if (SPECIAL_GUEST_LABEL.test(text)) guests = true;
-      if (SPECIAL_GUEST_LABEL.test(text) || FEATURING_LABEL.test(text)) piece = piece.replace(LEADING_LABEL, "");
+    name = "";
+  };
+  const nextAct = () => {
+    flush();
+    dropping = false;
+  };
+  for (const token of tokens) {
+    if (token.kind === "and" || token.kind === "more") {
+      nextAct();
+    } else if (token.kind === "text") {
+      (isList ? token.text.split(",") : [token.text]).forEach((piece, index) => {
+        if (index > 0) nextAct();
+        if (!dropping) name = `${name} ${piece}`;
+      });
+    } else if (!dropping) {
+      if (CREDIT_LABEL.test(token.text)) {
+        flush();
+        dropping = true;
+      } else if (SPECIAL_GUEST_LABEL.test(token.text)) {
+        flush();
+        guests = true;
+      } else if (SEPARATOR_LABEL.test(token.text)) {
+        flush();
+        support = true;
+      } else if (line === "support") {
+        name = `${name} ${token.text}`;
+      } else if (name.trim() !== "") {
+        flush();
+        dropping = true;
+      }
     }
-    for (const part of splitBill(unmarked(piece))) {
-      parts.push({ name: part.name, role: guests || part.role === "special_guest" ? "special_guest" : "support" });
-    }
-  });
+  }
+  flush();
   return parts;
 }
 
