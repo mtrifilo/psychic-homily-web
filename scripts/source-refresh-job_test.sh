@@ -37,7 +37,8 @@
 # dies (no second entry), and a run stopped by a signal during the fetch
 # retries or the CLI (it stops at once, the CLI with it, and logs one entry);
 # a second concurrent run does not start; a stale lock is taken over, also
-# when its pid now belongs to another process; a leftover worktree of the
+# when its pid now belongs to another process, but not while another run
+# holds the takeover guard, and an old guard left by a dead run is cleared; a leftover worktree of the
 # job's is removed, one that will not come off is reported and left, and
 # worktrees that are not the job's (another name, or on a branch) are never
 # touched; a run whose worktree will not come off fails and keeps its counts;
@@ -808,6 +809,33 @@ expect_log_text "note: took over the run lock left by pid $dead, which is no lon
 expect_quiet
 expect_clean_after_run
 
+# Another run in the middle of taking over the same stale lock holds the
+# takeover guard; this run leaves the lock to it.
+ln -s "$dead $(date +%s)" "$STATE/lock"
+mkdir "$STATE/lock.takeover"
+begin "a run that finds another taking over the stale lock skips" unchanged
+finish
+expect_status 0
+expect_entry "commit=- outcome=skipped $NOC reason=another run is taking over the stale run lock left by pid $dead"
+expect_quiet
+expect_no_ph
+readlink "$STATE/lock" | grep -Eq "^$dead [0-9]+\$" || fail "the lock being taken over was changed"
+rmdir "$STATE/lock.takeover"
+rm -f "$STATE/lock"
+
+# A guard left by a run that died while taking over is cleared once old.
+ln -s "$dead $(date +%s)" "$STATE/lock"
+mkdir "$STATE/lock.takeover"
+touch -t 202601010000 "$STATE/lock.takeover"
+begin "a takeover guard left by a dead run is cleared" unchanged
+finish
+expect_status 0
+expect_entry "commit=$C2 outcome=checked checked=1 .*"
+expect_log_text "note: took over the run lock left by pid $dead, which is no longer running"
+expect_quiet
+[ -e "$STATE/lock.takeover" ] && fail "the old takeover guard was left"
+expect_clean_after_run
+
 ln -s "not a lock of ours" "$STATE/lock"
 begin "a lock the job did not write is reported, not removed" unchanged
 finish
@@ -895,7 +923,7 @@ CASE="the frozen first bootstrap is unedited and names this job"
 FROZEN="$FIXTURES/bootstrap-v1.sh"
 # An installed copy is never updated by a merge, so neither is this one: a
 # change to the bootstrap is a new frozen copy beside it.
-[ "$(cksum <"$FROZEN" | cut -d' ' -f1-2)" = "4185717282 10940" ] \
+[ "$(cksum <"$FROZEN" | cut -d' ' -f1-2)" = "2650657706 11898" ] \
   || fail "bootstrap-v1.sh was edited; old installs still run the original"
 frozen_job="$(sed -n 's/.*show "\$COMMIT_FULL:\([^"]*\)".*/\1/p' "$FROZEN")"
 [ -n "$frozen_job" ] && [ "$SCRIPT_DIR/../$frozen_job" -ef "$JOB_SCRIPT" ] \

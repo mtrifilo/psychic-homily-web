@@ -69,6 +69,8 @@ OUT_DIR="$2"
 LOG="$OUT_DIR/source-refresh-job.log"
 STATE_DIR="$(cd "$(dirname "$0")" && pwd -P)" || exit 2
 LOCK="$STATE_DIR/lock"
+TAKEOVER="$STATE_DIR/lock.takeover"
+TAKEOVER_STALE_MINUTES=10
 
 # A fixed sentence: it never carries text from git, the CLI or a third party.
 NOTICE="The scheduled source refresh failed. See $LOG"
@@ -136,9 +138,27 @@ if ! take_lock; then
     log_line "commit=- outcome=skipped $NO_COUNTS reason=the run started by pid $holder_pid is still going"
     exit 0
   fi
-  # The holder is gone (a crash, a shutdown mid-run): the lock is stale.
-  rm -f "$LOCK"
-  take_lock || fail "could not take the run lock at $LOCK"
+  # The holder is gone (a crash, a shutdown mid-run): the lock is stale. Two
+  # runs can find it stale at once, so taking it over is itself guarded:
+  # `mkdir` lets one run in, and that run removes the lock only while it still
+  # names the holder read above, so it never removes a lock another run took
+  # meanwhile. A guard older than TAKEOVER_STALE_MINUTES was left by a run
+  # that died inside these few lines, and is cleared.
+  if [ -n "$(find "$TAKEOVER" -maxdepth 0 -mmin "+$TAKEOVER_STALE_MINUTES" 2>/dev/null)" ]; then
+    rmdir "$TAKEOVER" 2>/dev/null
+  fi
+  if ! mkdir "$TAKEOVER" 2>/dev/null; then
+    log_line "commit=- outcome=skipped $NO_COUNTS reason=another run is taking over the stale run lock left by pid $holder_pid"
+    exit 0
+  fi
+  [ "$(readlink "$LOCK" 2>/dev/null)" = "$holder" ] && rm -f "$LOCK"
+  take_lock
+  took=$?
+  rmdir "$TAKEOVER" 2>/dev/null
+  if [ "$took" -ne 0 ]; then
+    log_line "commit=- outcome=skipped $NO_COUNTS reason=another run took the run lock left by pid $holder_pid first"
+    exit 0
+  fi
   log_line "note: took over the run lock left by pid $holder_pid, which is no longer running"
 fi
 

@@ -543,7 +543,7 @@ cmd_uninstall() {
   fi
   rm -f "$state/bootstrap.sh" "$state/bootstrap.sh.new" "$state/job.sh" "$state/launchd-output.log" "$state/lock"
   rm -rf "$state/runs"
-  rmdir "$state/worktrees" 2>/dev/null
+  rmdir "$state/worktrees" "$state/lock.takeover" 2>/dev/null
   if rmdir "$state" 2>/dev/null; then
     echo "source-refresh-job: removed $state"
   else
