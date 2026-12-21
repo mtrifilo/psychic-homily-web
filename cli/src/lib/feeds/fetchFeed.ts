@@ -20,9 +20,11 @@ export const FEED_TIMEOUT_MS = 30_000;
 export const MAX_FEED_BYTES = 5 * 1024 * 1024;
 export const MAX_FEED_REDIRECTS = 3;
 /**
- * Sent on every feed request. It names no person and no site. Venue sites
- * behind Cloudflare refuse a bare browser-like "Mozilla/5.0", so do not
- * switch back to one without a dry run of every scripted source.
+ * Sent on every feed request. It names no person and no site. TicketWeb list
+ * pages (ticketweb-list) behind Cloudflare answered HTTP 403 to a bare
+ * "Mozilla/5.0" (13 of 15 venues in Dec 2026) and 200 to this value. Before
+ * changing it, fetch those venues' pages with the new value, not only the
+ * sources already scripted: their recipes are re-kinded only once it works.
  */
 export const FEED_USER_AGENT = "calendar-check/1.0";
 /** Recorded recipes ask for at least this gap between requests to one host. */

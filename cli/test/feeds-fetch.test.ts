@@ -149,7 +149,7 @@ describe("createFeedFetcher", () => {
     expect(await fetchText(`${base}/ok`)).toEqual({ body: '{"events":[]}', url: `${base}/ok` });
   });
 
-  test("every request carries the neutral User-Agent", async () => {
+  test("sends FEED_USER_AGENT on the first request and on every redirect hop", async () => {
     const agents: (string | null)[] = [];
     const recordingFetch = async (url: URL, init: RequestInit): Promise<Response> => {
       agents.push(new Headers(init.headers).get("user-agent"));
@@ -157,6 +157,7 @@ describe("createFeedFetcher", () => {
     };
     const fetchRecorded = createFeedFetcher({ allowLoopback: true, sameHostGapMs: 0, fetchImpl: recordingFetch });
     await fetchRecorded(`${base}/hop`);
+    // Pinned as a literal on purpose: read FEED_USER_AGENT's doc before changing it.
     expect(agents).toEqual(["calendar-check/1.0", "calendar-check/1.0"]);
   });
 
