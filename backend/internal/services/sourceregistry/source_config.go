@@ -186,7 +186,12 @@ func (s *SourceConfigService) RecordRefresh(entityType string, entityID uint, co
 		updates["last_events"] = adminm.SourceEvents(*events)
 	}
 
-	result := s.db.Model(&adminm.SourceConfig{}).
+	// The SQL logger prints a failed or slow statement with its values filled
+	// in, which would put up to MaxSourceEvents events of feed text in one log
+	// line; this statement runs with it silenced, and callers log the returned
+	// error, which never quotes the list.
+	quiet := s.db.Session(&gorm.Session{Logger: s.db.Logger.LogMode(gormlogger.Silent)})
+	result := quiet.Model(&adminm.SourceConfig{}).
 		Where("entity_type = ? AND entity_id = ?", entityType, entityID).
 		Updates(updates)
 

@@ -11,7 +11,9 @@
  *
  * The version line is part of the hashed text: changing the canonical form
  * means changing the version, and every stored hash then reads as changed
- * once rather than matching a different form by accident. The hex digest is
+ * once rather than matching a different form by accident. eventList.ts hashes
+ * each event's canonicalRow under its own EVENT_HASH_VERSION; a change to the
+ * row changes both versions together. The hex digest is
  * 64 characters, the width of the last_content_hash column.
  *
  * Only the upcoming events are hashed (after the room, feed status,

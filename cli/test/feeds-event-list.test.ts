@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   compareEvents,
   eventEntries,
+  EVENT_HASH_VERSION,
   eventHash,
   hasChanges,
   MAX_EVENT_KEY_LENGTH,
@@ -41,14 +42,24 @@ describe("event keys per adapter", () => {
     expect(new Set(events.map((e) => e.feedId)).size).toBe(events.length);
   });
 
-  test("prekindle-json, which has no id field, keys by the event's own page URL", () => {
-    const events = prekindleJsonAdapter.parsePage(fixture("prekindle-json-venue-557.json")).events;
-    expect(events[0].feedId).toBe("http://www.prekindle.com/event/15185-kat-edmonson-houston");
-    const entries = eventEntries(events.filter((e) => e.date !== null));
-    for (const e of entries) {
-      expect(e.key).toStartWith("id:http://www.prekindle.com/event/");
-      expect(e.key).toMatch(KEY);
-    }
+  test("prekindle-json, which has no id field, keys by the event number in its page URL", () => {
+    const body = fixture("prekindle-json-venue-557.json");
+    const events = prekindleJsonAdapter.parsePage(body).events;
+    expect(events.map((e) => e.feedId)).toEqual(["15185", "56913", "98141", "46753", "71253"]);
+    for (const e of events) expect(e.feedId).toMatch(/^\d+$/);
+
+    // A change of scheme, host or slug keeps the key.
+    const doc = JSON.parse(body);
+    const list = JSON.parse(doc.html);
+    list[0].url = "https://prekindle.com/event/15185-kat-edmonson-houston-tx";
+    const moved = prekindleJsonAdapter.parsePage(JSON.stringify({ html: JSON.stringify(list) })).events;
+    expect(moved[0].feedId).toBe("15185");
+
+    // A URL with no event number keys by the whole URL.
+    list[0].url = "https://www.prekindle.com/listing/kat";
+    expect(prekindleJsonAdapter.parsePage(JSON.stringify({ html: JSON.stringify(list) })).events[0].feedId).toBe(
+      "https://www.prekindle.com/listing/kat",
+    );
   });
 });
 
@@ -60,7 +71,7 @@ describe("eventEntries", () => {
     const respelled = eventEntries([event({ title: "arvore friends" })])[0];
     expect(respelled.key).toBe(plain.key);
     expect(respelled.hash).not.toBe(plain.hash);
-    for (const id of ["has space", "é", "x".repeat(101)]) {
+    for (const id of ["has space", "é", "x".repeat(121)]) {
       expect(eventEntries([event({ feedId: id })])[0].key).toStartWith("dt:2027-01-01:");
     }
     // With no title, the acts stand in.
@@ -83,9 +94,13 @@ describe("eventEntries", () => {
   });
 
   test("keys and titles stay inside the backend's bounds", () => {
+    // The longest id kept as a key leaves room for "id:" and the longest "#n" suffix.
+    const longestId = MAX_EVENT_KEY_LENGTH - "id:".length - "#1001".length;
+    expect(eventEntries([event({ feedId: "k".repeat(longestId) })])[0].key).toBe(`id:${"k".repeat(longestId)}`);
+    expect(eventEntries([event({ feedId: "k".repeat(longestId + 1) })])[0].key).toStartWith("dt:");
     const entries = eventEntries([
-      event({ feedId: "k".repeat(100) }),
-      event({ feedId: "k".repeat(100), musicAt: "9:00 PM" }),
+      event({ feedId: "k".repeat(longestId) }),
+      event({ feedId: "k".repeat(longestId), musicAt: "9:00 PM" }),
       event({ title: "é".repeat(500) }),
     ]);
     for (const e of entries) {
@@ -94,6 +109,10 @@ describe("eventEntries", () => {
       expect([...e.title].length).toBeLessThanOrEqual(MAX_EVENT_TITLE_LENGTH);
     }
     expect(entries.find((e) => e.title.length > 100)!.title).toEndWith("...");
+  });
+
+  test("the documented event hash form", () => {
+    expect(EVENT_HASH_VERSION).toBe("ph-feed-event/v1");
   });
 
   test("the hash moves with any hashed field and ignores the feed id and room", () => {

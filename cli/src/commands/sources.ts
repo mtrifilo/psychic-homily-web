@@ -24,15 +24,11 @@ export interface SourceConfigInfo {
 /**
  * One source as its read route returns it: the row plus the event list its
  * last refresh stamp recorded, null when that stamp recorded none. The list
- * route never carries the list.
+ * route never carries the list. last_events is absent only from a server
+ * that does not store lists, whose refresh route refuses an `events` field.
  */
 export interface SourceDetail extends SourceConfigInfo {
-  last_events: StoredEvent[] | null;
-}
-
-/** Whether a row came from the read route (getSource), which alone carries last_events. */
-export function isSourceDetail(source: SourceConfigInfo): source is SourceDetail {
-  return "last_events" in source;
+  last_events?: StoredEvent[] | null;
 }
 
 const ENTITY_TYPES = ["venue", "label"];
@@ -212,15 +208,10 @@ export async function recordRefresh(
   return client.post<SourceConfigInfo>("/admin/sources/refresh", body);
 }
 
-/**
- * Fetch one registered source with its recipe, failure state and stored event
- * list. A response with no list array (a server from before lists were
- * stored) reads as no stored list.
- */
+/** Fetch one registered source with its recipe, failure state and stored event list. */
 export async function getSource(client: APIClient, entityType: string, entityId: string): Promise<SourceDetail> {
   const { entityType: t, entityId: id } = parseEntity(entityType, entityId);
-  const row = await client.get<SourceDetail>(`/admin/sources/${t}/${id}`, undefined, keepExactNumbers);
-  return { ...row, last_events: Array.isArray(row.last_events) ? row.last_events : null };
+  return client.get<SourceDetail>(`/admin/sources/${t}/${id}`, undefined, keepExactNumbers);
 }
 
 /**
@@ -325,7 +316,7 @@ export async function runSourcesShow(
     display.header(`${s.entity_type} ${s.entity_id}`);
     display.kv("source url", printable(s.source_url ?? "-"));
     display.kv("last refreshed", s.last_refreshed_at ?? "never");
-    display.kv("stored events", s.last_events === null ? "none" : String(s.last_events.length));
+    display.kv("stored events", Array.isArray(s.last_events) ? String(s.last_events.length) : "none");
     display.kv("failures", String(s.consecutive_failures));
     display.kv("last failure", printable(s.last_failure_reason ?? "-"));
     display.kv("fetch kind", printable(s.fetch_kind ?? "-"));

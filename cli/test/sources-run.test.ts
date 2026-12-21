@@ -590,6 +590,15 @@ describe("checkSource: the stored event list", () => {
     expect(writes).toEqual([]);
   });
 
+  test("a source with no stored list whose stored hash still matches reads unchanged, and --confirm stamps its first list", async () => {
+    const { hash, events } = await stampedList();
+    const { deps: d, writes } = deps({});
+    const r = await checkSource(source({ last_events: null, last_content_hash: hash }), d, CONFIRM);
+    expect(r.outcome).toBe("unchanged");
+    expect(r.compared_with).toBe("content hash");
+    expect(writes).toEqual([stampOf(hash, events)]);
+  });
+
   test("the stamped list holds every upcoming event with its feed id as key", async () => {
     const { events } = await stampedList();
     expect(events.map((e) => [e.key, e.date])).toEqual([
@@ -713,6 +722,21 @@ describe("checkSource: the stored event list", () => {
     expect(failed.outcome).toBe("error");
     expect(failed.reason).toContain("Source config not registered");
     expect(gone.writes).toEqual([]);
+  });
+
+  test("a server that does not store lists is compared by hash and stamped without a list", async () => {
+    const hash = await fixtureHash();
+    const { last_events: _omitted, ...oldServerRow } = source({ last_content_hash: hash });
+    for (const mode of [CONFIRM, markAgainst(hash)]) {
+      const world = deps({ row: oldServerRow as SourceDetail });
+      const r = await checkSource(oldServerRow, world.deps, mode);
+      expect(r.outcome).toBe("unchanged");
+      expect(r.compared_with).toBe("content hash");
+      expect(r.stamped).toBe(true);
+      expect(world.writes).toEqual([
+        { method: "POST", path: "/admin/sources/refresh", body: { entity_type: "venue", entity_id: 1486, content_hash: hash } },
+      ]);
+    }
   });
 
   test("a feed with more upcoming events than a stored list holds fails before anything is stamped", async () => {

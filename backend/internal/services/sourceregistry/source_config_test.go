@@ -576,3 +576,19 @@ func (s *SourceConfigIntegrationTestSuite) TestListStale_NeverCarriesEventLists(
 	s.Require().NotNil(rows[0].LastContentHash, "the list still reads the other columns")
 	s.Equal(eventHash('c'), *rows[0].LastContentHash)
 }
+
+// A stamp's event list is feed text up to MaxSourceEvents events long; the
+// SQL logger must not print it, even at the level that logs everything.
+func (s *SourceConfigIntegrationTestSuite) TestRecordRefresh_EventListNeverReachesTheSQLLogger() {
+	var logged bytes.Buffer
+	verbose := gormlogger.New(log.New(&logged, "", 0), gormlogger.Config{LogLevel: gormlogger.Info})
+	svc := NewSourceConfigService(s.db.Session(&gorm.Session{Logger: verbose}))
+
+	_, err := svc.CreateOrUpdate(&adminm.SourceConfig{EntityType: adminm.SourceEntityVenue, EntityID: 34, SourceURL: ptr("https://venue.example.com")})
+	s.Require().NoError(err)
+	s.Require().Contains(logged.String(), "source_configs", "the logger in this test must be logging statements")
+
+	events := []adminm.SourceEvent{{Key: "id:never-log-this-key", Date: "2027-01-01", Hash: eventHash('a'), Title: "never-log-this-title"}}
+	s.Require().NoError(svc.RecordRefresh(adminm.SourceEntityVenue, 34, ptr(eventHash('b')), &events))
+	s.NotContains(logged.String(), "never-log-this")
+}

@@ -36,11 +36,12 @@ export const EVENT_HASH_VERSION = "ph-feed-event/v1";
 const KEY_CHARACTERS = /^[!-~]+$/;
 
 /**
- * The longest feed id used in a key. With the "id:" prefix and a "#n" suffix
- * the key stays within MAX_EVENT_KEY_LENGTH; a longer id falls back to the
+ * The longest feed id used in a key: room for the "id:" prefix and the
+ * longest "#n" suffix (n at most MAX_STORED_EVENTS + 1, as suffixes skip
+ * taken keys) inside MAX_EVENT_KEY_LENGTH. A longer id falls back to the
  * date-and-title key.
  */
-const MAX_FEED_ID_LENGTH = 100;
+const MAX_FEED_ID_LENGTH = MAX_EVENT_KEY_LENGTH - "id:".length - `#${MAX_STORED_EVENTS + 1}`.length;
 
 /** How many events of each kind a report names. */
 export const CHANGE_SAMPLE_SIZE = 3;

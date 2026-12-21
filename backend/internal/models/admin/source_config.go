@@ -43,7 +43,10 @@ type SourceConfig struct {
 	RecipeCheckedAt     *time.Time       `json:"recipe_checked_at" gorm:"column:recipe_checked_at"`
 	LastFailureReason   *string          `json:"last_failure_reason" gorm:"column:last_failure_reason"`
 	// LastEvents is the event list the last refresh stamp carried, replaced
-	// whole on every stamp; nil when the last stamp carried none.
+	// whole on every stamp. Only a whole-row read (GetByEntity) loads it, and
+	// there nil means the last stamp carried none. ListStale never selects the
+	// column, so on its rows nil means "not loaded"; such a row must never be
+	// written back whole (Save), which would store NULL over the list.
 	LastEvents *SourceEvents `json:"last_events" gorm:"column:last_events;type:jsonb"`
 	CreatedAt  time.Time     `json:"created_at"`
 	UpdatedAt  time.Time     `json:"updated_at"`

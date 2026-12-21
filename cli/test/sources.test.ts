@@ -243,8 +243,8 @@ describe("getSource", () => {
     expect(getFn).toHaveBeenCalledWith("/admin/sources/venue/7", undefined, keepExactNumbers);
     expect(out.fetch_kind).toBe("some_kind");
     expect(out.fetch_config).toEqual({ a: 1 });
-    // A response without a list array reads as no stored list.
-    expect(out.last_events).toBeNull();
+    // A server that does not store lists sends no last_events key, and the CLI keeps that visible.
+    expect("last_events" in out).toBe(false);
   });
 
   test("returns the stored event list", async () => {

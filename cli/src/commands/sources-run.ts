@@ -31,7 +31,6 @@ import { countCheck, screenEvents, upcomingCheck, type CheckResult, type Dropped
 import { bestVenueMatch } from "./submit-show";
 import {
   getSource,
-  isSourceDetail,
   listStale,
   parseEntity,
   recordFailure,
@@ -248,13 +247,15 @@ function failedChecksReason(checks: CheckResult[]): string {
 }
 
 /**
- * Check one source. A row from the list route carries no event list, so the
- * source is read again by the read route once its checks pass; that read
- * failing is this source's "error", not the run's. With a stored event list,
+ * Check one source. A row with no last_events key (from the list route) is
+ * read again by the read route once its checks pass; that read failing is
+ * this source's "error", not the run's. A read route that still answers with
+ * no last_events key is a server that does not store lists: the source is
+ * compared by its content hash and stamped without a list, which that
+ * server's refresh route would refuse. With a stored event list,
  * the feed's upcoming events are compared with it (see compareEvents): an
  * event that has passed since the stamp changes nothing. With none stored
- * (the source was last stamped without one), the content hash is compared,
- * as before lists were stored.
+ * (the source was last stamped without one), the content hash is compared.
  * Outcomes:
  *  - "unchanged": the checks pass, and no event is new, changed or gone; or,
  *    with no stored list, the upcoming events hash to the stored hash or the
@@ -274,7 +275,7 @@ function failedChecksReason(checks: CheckResult[]): string {
  * hash and event list only when that hash is the expected one, and never
  * records a failure. Writes go only to the source's own row.
  */
-export async function checkSource(source: SourceConfigInfo, deps: RunDeps, mode: WriteMode): Promise<SourceReport> {
+export async function checkSource(source: SourceDetail, deps: RunDeps, mode: WriteMode): Promise<SourceReport> {
   const report = blankReport(source);
   const label = `scripted check (${source.fetch_kind ?? "no kind"})`;
   const fail = async (reason: string): Promise<SourceReport> => {
@@ -320,16 +321,17 @@ export async function checkSource(source: SourceConfigInfo, deps: RunDeps, mode:
       throw new FeedError(`the feed has ${upcoming.length} upcoming events; a source's stored event list holds at most ${MAX_STORED_EVENTS}`);
     }
 
-    const lastStamp: SourceDetail = isSourceDetail(source)
-      ? source
-      : await getSource(deps.client, source.entity_type, String(source.entity_id));
+    const lastStamp =
+      "last_events" in source ? source : await getSource(deps.client, source.entity_type, String(source.entity_id));
+    const serverStoresLists = "last_events" in lastStamp;
+    const storedList = lastStamp.last_events ?? null;
     report.previous_content_hash = lastStamp.last_content_hash;
     const hash = contentHash(upcoming);
     const entries = eventEntries(upcoming);
     report.content_hash = hash;
-    if (lastStamp.last_events !== null) {
+    if (storedList !== null) {
       report.compared_with = "event list";
-      report.event_changes = compareEvents(entries, lastStamp.last_events, today);
+      report.event_changes = compareEvents(entries, storedList, today);
       report.outcome = hasChanges(report.event_changes) ? "changed" : "unchanged";
     } else {
       report.compared_with = "content hash";
@@ -344,7 +346,7 @@ export async function checkSource(source: SourceConfigInfo, deps: RunDeps, mode:
     }
     const stamp = mode.kind === "confirm" ? report.outcome === "unchanged" : mode.kind === "mark-refreshed" && hash === mode.expectedHash;
     if (stamp) {
-      await recordRefresh(deps.client, source.entity_type, String(source.entity_id), hash, entries);
+      await recordRefresh(deps.client, source.entity_type, String(source.entity_id), hash, serverStoresLists ? entries : undefined);
       report.stamped = true;
     }
     return report;
