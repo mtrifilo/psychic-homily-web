@@ -490,12 +490,12 @@ func TestKEXPProvider_FetchPlaylist(t *testing.T) {
 		"plays request must filter by airdate_before")
 	assert.Contains(t, playsRequestQuery, "play_type=trackplay",
 		"plays request must filter to trackplay entries only")
-	// airdate_after should match the show start_time (UTC). The broadcast
-	// starts at 2026-01-15T06:00:00-08:00 which is 2026-01-15T14:00:00Z.
-	assert.Contains(t, playsRequestQuery, "airdate_after=2026-01-15T14:00:00Z")
-	// airdate_before should match the show end_time (UTC). The broadcast
-	// ends at 2026-01-15T10:00:00-08:00 which is 2026-01-15T18:00:00Z.
-	assert.Contains(t, playsRequestQuery, "airdate_before=2026-01-15T18:00:00Z")
+	// airdate_after is the show start_time (UTC) less the 10-minute lead-in.
+	// The broadcast starts at 2026-01-15T06:00:00-08:00, which is 14:00:00Z.
+	assert.Contains(t, playsRequestQuery, "airdate_after=2026-01-15T13:50:00Z")
+	// airdate_before is the show end_time (UTC) plus the 30-minute tail. The
+	// broadcast ends at 2026-01-15T10:00:00-08:00, which is 18:00:00Z.
+	assert.Contains(t, playsRequestQuery, "airdate_before=2026-01-15T18:30:00Z")
 
 	// First play
 	assert.Equal(t, 0, plays[0].Position)
@@ -554,9 +554,10 @@ func TestKEXPProvider_FetchPlaylist_NoEndTimeFallback(t *testing.T) {
 	assert.Len(t, plays, 1)
 	assert.Equal(t, "Yo La Tengo", plays[0].ArtistName)
 
-	// Without end_time, should fall back to start_time + 5h = 2026-01-15T19:00:00Z
-	assert.Contains(t, playsRequestQuery, "airdate_after=2026-01-15T14:00:00Z")
-	assert.Contains(t, playsRequestQuery, "airdate_before=2026-01-15T19:00:00Z")
+	// Without end_time the window ends at start_time + 5h = 19:00:00Z; the fetch
+	// range adds the 10-minute lead-in and the 30-minute tail.
+	assert.Contains(t, playsRequestQuery, "airdate_after=2026-01-15T13:50:00Z")
+	assert.Contains(t, playsRequestQuery, "airdate_before=2026-01-15T19:30:00Z")
 }
 
 func TestKEXPProvider_FetchPlaylist_OnlyTrackPlays(t *testing.T) {
@@ -805,7 +806,8 @@ func TestKEXPProvider_FetchPlaylist_PerpetualNextTerminates(t *testing.T) {
 func TestKEXPProvider_FetchPlaylist_StopsPastWindow(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v2/shows/8888/", func(w http.ResponseWriter, r *http.Request) {
-		// start 06:00Z, no end_time → window is [06:00Z, 11:00Z) via the 5h fallback.
+		// start 06:00Z, no end_time → window is [06:00Z, 11:00Z) via the 5h
+		// fallback; the fetch range ends at 11:30Z (the 30-minute tail).
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{
 			"id":         8888,
 			"start_time": "2026-01-15T06:00:00Z",
@@ -817,9 +819,11 @@ func TestKEXPProvider_FetchPlaylist_StopsPastWindow(t *testing.T) {
 			"results": []map[string]interface{}{
 				{"id": 1, "play_type": "trackplay", "airdate": "2026-01-15T06:30:00Z", "artist": "In Window A"},
 				{"id": 2, "play_type": "trackplay", "airdate": "2026-01-15T10:55:00Z", "artist": "In Window B"},
-				// At/after the 11:00Z window end — must be dropped.
+				// At the 11:00Z window end with no broadcast id: dropped.
 				{"id": 3, "play_type": "trackplay", "airdate": "2026-01-15T11:00:00Z", "artist": "Past Window C"},
-				{"id": 4, "play_type": "trackplay", "airdate": "2026-01-15T12:30:00Z", "artist": "Past Window D"},
+				// At the 11:30Z fetch range end, filed here: the stop drops it.
+				{"id": 5, "play_type": "trackplay", "airdate": "2026-01-15T11:30:00Z", "artist": "Past Range E", "show": 8888},
+				{"id": 4, "play_type": "trackplay", "airdate": "2026-01-15T12:30:00Z", "artist": "Past Window D", "show": 8888},
 			},
 		})
 	})
@@ -894,64 +898,36 @@ func TestKEXPProvider_FetchPlaylist_AirbreakOnlyPageContinues(t *testing.T) {
 	assert.Equal(t, 2, playsCallCount, "an airbreak-only (but non-empty) page must not terminate pagination")
 }
 
-// kexpBoundaryPlays is the recorded shape of KEXP's /v2/plays around the
-// 2026-05-22 Morning Show (broadcast 66783, start 07:01:46 PDT) to Midday Show
-// (broadcast 66784, start 10:00:06 PDT) handover. Play 3658007 airs at 10:00:40,
-// after 66784 started, and KEXP files it under 66783.
-func kexpBoundaryPlays() []map[string]interface{} {
-	play := func(id int, airdate string, show int, artist, song string) map[string]interface{} {
-		return map[string]interface{}{
-			"id": id, "play_type": "trackplay", "airdate": airdate,
-			"show": show, "show_uri": fmt.Sprintf("https://api.kexp.org/v2/shows/%d/", show),
-			"artist": artist, "song": song,
-		}
-	}
-	return []map[string]interface{}{
-		play(3658004, "2026-05-22T09:48:23-07:00", 66783, "Nick Cave & The Bad Seeds", "Red Right Hand"),
-		play(3658005, "2026-05-22T09:55:10-07:00", 66783, "The Jesus and Mary Chain", "Happy When It Rains"),
-		play(3658007, "2026-05-22T10:00:40-07:00", 66783, "Garbage", "Cities in Dust"),
-		play(3658008, "2026-05-22T10:05:12-07:00", 66784, "Boy Harsher", "Give Me a Reason"),
-		play(3658009, "2026-05-22T10:09:06-07:00", 66784, "Safe Mind", "6' Pole"),
-	}
-}
-
-// newKEXPBoundaryServer serves the two broadcasts' details without end_time
-// (as KEXP serves finished broadcasts) and every boundary play on one page.
-func newKEXPBoundaryServer(t *testing.T, playsQuery *string) *httptest.Server {
+// kexpPlayIDsAndDensePositions returns the kept plays' provider ids and asserts
+// their positions run 0..n-1 with no gap.
+func kexpPlayIDsAndDensePositions(t *testing.T, plays []RadioPlayImport) []string {
 	t.Helper()
-	mux := http.NewServeMux()
-	for id, start := range map[int]string{66783: "2026-05-22T07:01:46-07:00", 66784: "2026-05-22T10:00:06-07:00"} {
-		body := map[string]interface{}{"id": id, "start_time": start}
-		mux.HandleFunc(fmt.Sprintf("/v2/shows/%d/", id), func(w http.ResponseWriter, r *http.Request) {
-			_ = json.NewEncoder(w).Encode(body)
-		})
+	ids := make([]string, 0, len(plays))
+	for i, p := range plays {
+		require.NotNil(t, p.ProviderPlayID)
+		ids = append(ids, *p.ProviderPlayID)
+		assert.Equal(t, i, p.Position, "positions number the kept plays densely from 0")
 	}
-	mux.HandleFunc("/v2/plays/", func(w http.ResponseWriter, r *http.Request) {
-		if playsQuery != nil {
-			*playsQuery = r.URL.RawQuery
-		}
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{"next": nil, "results": kexpBoundaryPlays()})
-	})
-	return httptest.NewServer(mux)
+	return ids
 }
 
-// Both broadcasts' 5-hour fallback windows hold all five plays; each broadcast
-// keeps exactly the plays KEXP files under it, including the boundary play that
+// Both broadcasts' fetch ranges hold all five plays; each broadcast keeps
+// exactly the plays KEXP files under it, including the boundary play that
 // aired after the next broadcast started.
 func TestKEXPProvider_FetchPlaylist_KeepsOnlyPlaysFiledUnderTheBroadcast(t *testing.T) {
 	tests := []struct {
 		broadcast   string
-		wantWindow  []string
+		wantRange   []string
 		wantPlayIDs []string
 	}{
 		{
 			broadcast:   "66783",
-			wantWindow:  []string{"airdate_after=2026-05-22T14:01:46Z", "airdate_before=2026-05-22T19:01:46Z"},
+			wantRange:   []string{"airdate_after=2026-05-22T13:51:46Z", "airdate_before=2026-05-22T19:31:46Z"},
 			wantPlayIDs: []string{"3658004", "3658005", "3658007"},
 		},
 		{
 			broadcast:   "66784",
-			wantWindow:  []string{"airdate_after=2026-05-22T17:00:06Z", "airdate_before=2026-05-22T22:00:06Z"},
+			wantRange:   []string{"airdate_after=2026-05-22T16:50:06Z", "airdate_before=2026-05-22T22:30:06Z"},
 			wantPlayIDs: []string{"3658008", "3658009"},
 		},
 	}
@@ -966,24 +942,76 @@ func TestKEXPProvider_FetchPlaylist_KeepsOnlyPlaysFiledUnderTheBroadcast(t *test
 			plays, err := provider.FetchPlaylist(tt.broadcast)
 			require.NoError(t, err)
 
-			for _, w := range tt.wantWindow {
-				assert.Contains(t, playsQuery, w, "the fetch window is the 5-hour fallback")
+			for _, w := range tt.wantRange {
+				assert.Contains(t, playsQuery, w,
+					"the fetch range is the 5-hour fallback window widened by the lead-in and tail")
 			}
-			gotIDs := make([]string, 0, len(plays))
-			for i, p := range plays {
-				require.NotNil(t, p.ProviderPlayID)
-				gotIDs = append(gotIDs, *p.ProviderPlayID)
-				assert.Equal(t, i, p.Position, "positions number the kept plays densely from 0")
-			}
-			assert.Equal(t, tt.wantPlayIDs, gotIDs)
+			assert.Equal(t, tt.wantPlayIDs, kexpPlayIDsAndDensePositions(t, plays))
 		})
 	}
 }
 
-// A play record whose `show` is absent, null, zero or not a whole number is kept
-// on the time window alone; a play filed under another broadcast is still
-// dropped.
-func TestKEXPProvider_FetchPlaylist_PlayWithoutShowKeptOnWindow(t *testing.T) {
+// A play filed under the broadcast is kept anywhere in the fetch range,
+// including the lead-in before start_time and the tail after the window end; a
+// play with no broadcast id is kept only inside the broadcast window, never in
+// either margin. Covered with a served end_time and with the 5-hour fallback.
+func TestKEXPProvider_FetchPlaylist_MarginsKeepOnlyFiledPlays(t *testing.T) {
+	start := time.Date(2026, 1, 15, 6, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name    string
+		endTime string // "" serves no end_time
+		end     time.Time
+	}{
+		{name: "end_time served", endTime: "2026-01-15T08:00:00Z", end: start.Add(2 * time.Hour)},
+		{name: "fallback end", end: start.Add(kexpPlaylistWindowFallback)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			at := func(d time.Time) string { return d.Format(time.RFC3339) }
+			var playsQuery string
+			mux := http.NewServeMux()
+			mux.HandleFunc("/v2/shows/7000/", func(w http.ResponseWriter, r *http.Request) {
+				body := map[string]interface{}{"id": 7000, "start_time": at(start)}
+				if tt.endTime != "" {
+					body["end_time"] = tt.endTime
+				}
+				_ = json.NewEncoder(w).Encode(body)
+			})
+			mux.HandleFunc("/v2/plays/", func(w http.ResponseWriter, r *http.Request) {
+				playsQuery = r.URL.RawQuery
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					"next": nil,
+					"results": []map[string]interface{}{
+						{"id": 1, "play_type": "trackplay", "airdate": at(start.Add(-5 * time.Minute)), "artist": "Filed Lead-in", "show": 7000},
+						{"id": 2, "play_type": "trackplay", "airdate": at(start.Add(-4 * time.Minute)), "artist": "Unfiled Lead-in"},
+						{"id": 3, "play_type": "trackplay", "airdate": at(start.Add(10 * time.Minute)), "artist": "Unfiled In Window"},
+						{"id": 4, "play_type": "trackplay", "airdate": at(tt.end.Add(-time.Minute)), "artist": "Other Broadcast", "show": 7001},
+						{"id": 5, "play_type": "trackplay", "airdate": at(tt.end.Add(20 * time.Minute)), "artist": "Filed Tail", "show": 7000},
+						{"id": 6, "play_type": "trackplay", "airdate": at(tt.end.Add(21 * time.Minute)), "artist": "Unfiled Tail"},
+					},
+				})
+			})
+			server := httptest.NewServer(mux)
+			defer server.Close()
+			provider := NewKEXPProviderWithClient(server.Client(), server.URL)
+			defer provider.Close()
+
+			plays, err := provider.FetchPlaylist("7000")
+			require.NoError(t, err)
+
+			assert.Contains(t, playsQuery, "airdate_after="+at(start.Add(-kexpPlaylistFetchLeadIn)))
+			assert.Contains(t, playsQuery, "airdate_before="+at(tt.end.Add(kexpPlaylistFetchTail)))
+			assert.Equal(t, []string{"1", "3", "5"}, kexpPlayIDsAndDensePositions(t, plays))
+		})
+	}
+}
+
+// A play with no usable broadcast id (absent, null, zero, or a value that is
+// not a whole number) is attributed by the broadcast window: kept inside it.
+// A string or object `show` decodes to 0, so it degrades to window-only
+// attribution (here keeping a play that names another broadcast) instead of
+// failing the whole page.
+func TestKEXPProvider_FetchPlaylist_UnfiledPlaysKeptInsideWindow(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v2/shows/5150/", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{"id": 5150, "start_time": "2026-01-15T06:00:00Z"})
@@ -993,10 +1021,8 @@ func TestKEXPProvider_FetchPlaylist_PlayWithoutShowKeptOnWindow(t *testing.T) {
 			"next": nil,
 			"results": []map[string]interface{}{
 				{"id": 1, "play_type": "trackplay", "airdate": "2026-01-15T06:05:00Z", "artist": "Absent Show"},
-				{"id": 2, "play_type": "trackplay", "airdate": "2026-01-15T06:10:00Z", "artist": "Other Broadcast", "show": 5151},
 				{"id": 3, "play_type": "trackplay", "airdate": "2026-01-15T06:15:00Z", "artist": "Null Show", "show": nil},
 				{"id": 4, "play_type": "trackplay", "airdate": "2026-01-15T06:20:00Z", "artist": "Zero Show", "show": 0},
-				{"id": 5, "play_type": "trackplay", "airdate": "2026-01-15T06:25:00Z", "artist": "Filed Here", "show": 5150},
 				{"id": 6, "play_type": "trackplay", "airdate": "2026-01-15T06:30:00Z", "artist": "String Show", "show": "5151"},
 				{"id": 7, "play_type": "trackplay", "airdate": "2026-01-15T06:35:00Z", "artist": "Object Show", "show": map[string]interface{}{"id": 5151}},
 			},
@@ -1009,14 +1035,62 @@ func TestKEXPProvider_FetchPlaylist_PlayWithoutShowKeptOnWindow(t *testing.T) {
 
 	plays, err := provider.FetchPlaylist("5150")
 	require.NoError(t, err)
+	assert.Equal(t, []string{"1", "3", "4", "6", "7"}, kexpPlayIDsAndDensePositions(t, plays))
+}
 
-	var got []string
-	for i, p := range plays {
-		got = append(got, p.ArtistName)
-		assert.Equal(t, i, p.Position, "positions number the kept plays densely from 0")
-	}
-	assert.Equal(t, []string{"Absent Show", "Null Show", "Zero Show", "Filed Here", "String Show", "Object Show"}, got,
-		"a `show` that is not a whole number decodes to 0 and keeps the play on the window instead of failing the page")
+// A play filed under another broadcast is dropped even inside the broadcast
+// window, and the plays filed here keep dense positions around the gap.
+func TestKEXPProvider_FetchPlaylist_OtherBroadcastPlayDropped(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v2/shows/5150/", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"id": 5150, "start_time": "2026-01-15T06:00:00Z"})
+	})
+	mux.HandleFunc("/v2/plays/", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"next": nil,
+			"results": []map[string]interface{}{
+				{"id": 1, "play_type": "trackplay", "airdate": "2026-01-15T06:05:00Z", "artist": "Filed Here", "show": 5150},
+				{"id": 2, "play_type": "trackplay", "airdate": "2026-01-15T06:10:00Z", "artist": "Other Broadcast", "show": 5151},
+				{"id": 3, "play_type": "trackplay", "airdate": "2026-01-15T06:15:00Z", "artist": "Filed Here Too", "show": 5150},
+			},
+		})
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	provider := NewKEXPProviderWithClient(server.Client(), server.URL)
+	defer provider.Close()
+
+	plays, err := provider.FetchPlaylist("5150")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"1", "3"}, kexpPlayIDsAndDensePositions(t, plays))
+}
+
+// An episode external id that is not a number attributes every play by the
+// broadcast window alone, whatever its `show`: kept inside the window, dropped
+// in the margins.
+func TestKEXPProvider_FetchPlaylist_NonNumericEpisodeIDUsesWindow(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v2/shows/not-a-number/", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"start_time": "2026-01-15T06:00:00Z"})
+	})
+	mux.HandleFunc("/v2/plays/", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"next": nil,
+			"results": []map[string]interface{}{
+				{"id": 1, "play_type": "trackplay", "airdate": "2026-01-15T05:55:00Z", "artist": "Lead-in", "show": 42},
+				{"id": 2, "play_type": "trackplay", "airdate": "2026-01-15T06:05:00Z", "artist": "In Window", "show": 42},
+				{"id": 3, "play_type": "trackplay", "airdate": "2026-01-15T11:10:00Z", "artist": "Tail", "show": 42},
+			},
+		})
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	provider := NewKEXPProviderWithClient(server.Client(), server.URL)
+	defer provider.Close()
+
+	plays, err := provider.FetchPlaylist("not-a-number")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"2"}, kexpPlayIDsAndDensePositions(t, plays))
 }
 
 // A non-empty page holding only plays filed under another broadcast does not end

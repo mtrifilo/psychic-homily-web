@@ -6,8 +6,8 @@ import (
 	catalogm "psychic-homily-backend/internal/models/catalog"
 )
 
-// Two back-to-back KEXP broadcasts imported through the sweep's episode path:
-// both have no end_time, so each 5-hour fallback window holds the other's plays.
+// Two back-to-back KEXP broadcasts imported through importEpisode: both have no
+// end_time, so each one's fetch range holds the other's plays.
 // Every play is stored under exactly one episode, the broadcast KEXP files it
 // under, including the boundary play that aired after the second broadcast
 // started.
@@ -41,24 +41,21 @@ func (s *RadioSyncSuite) TestKEXPImport_BackToBackBroadcastsStoreEachPlayOnce() 
 	s.Require().NoError(s.db.Table("radio_plays AS p").
 		Select("p.provider_play_id, e.external_id, p.position").
 		Joins("JOIN radio_episodes e ON e.id = p.episode_id").
-		Order("p.provider_play_id").
+		Order("e.external_id, p.position").
 		Scan(&rows).Error)
 
-	episodesByPlay := map[string][]string{}
-	positionsByEpisode := map[string][]int{}
-	for _, r := range rows {
-		episodesByPlay[r.ProviderPlayID] = append(episodesByPlay[r.ProviderPlayID], r.ExternalID)
-		positionsByEpisode[r.ExternalID] = append(positionsByEpisode[r.ExternalID], r.Position)
+	type storedPlay struct {
+		playID   string
+		position int
 	}
-	s.Equal(map[string][]string{
-		"3658004": {"66783"},
-		"3658005": {"66783"},
-		"3658007": {"66783"},
-		"3658008": {"66784"},
-		"3658009": {"66784"},
-	}, episodesByPlay, "each play is stored once, under the broadcast KEXP files it under")
-	s.Equal([]int{0, 1, 2}, positionsByEpisode["66783"])
-	s.Equal([]int{0, 1}, positionsByEpisode["66784"])
+	playsByEpisode := map[string][]storedPlay{}
+	for _, r := range rows {
+		playsByEpisode[r.ExternalID] = append(playsByEpisode[r.ExternalID], storedPlay{r.ProviderPlayID, r.Position})
+	}
+	s.Equal(map[string][]storedPlay{
+		"66783": {{"3658004", 0}, {"3658005", 1}, {"3658007", 2}},
+		"66784": {{"3658008", 0}, {"3658009", 1}},
+	}, playsByEpisode, "each play is stored once, under the broadcast KEXP files it under, with dense positions")
 
 	var playCounts []int
 	s.Require().NoError(s.db.Model(&catalogm.RadioEpisode{}).

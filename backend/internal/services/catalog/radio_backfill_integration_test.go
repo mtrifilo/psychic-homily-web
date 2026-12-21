@@ -676,9 +676,10 @@ type fakeKEXPBroadcast struct {
 // newFakeKEXPServer serves the KEXP endpoints a backfill touches. The broadcast list
 // applies start_time_after and start_time_before server-side as inclusive bounds, so
 // the provider gets back exactly the window it asked for; a broadcast's detail carries
-// a two-hour window; the plays endpoint returns one trackplay inside the requested
-// window. The recorder collects the broadcast ids whose detail (FetchPlaylist's first
-// request) was requested.
+// a two-hour window; the plays endpoint returns one trackplay with no broadcast id,
+// 5 minutes after the start of the broadcast window inside the requested fetch range.
+// The recorder collects the broadcast ids whose detail (FetchPlaylist's first request)
+// was requested.
 func newFakeKEXPServer(programID int, broadcasts []fakeKEXPBroadcast) (*httptest.Server, *callRecorder) {
 	details := &callRecorder{}
 	pacific := time.FixedZone("PST", -8*60*60)
@@ -739,7 +740,7 @@ func newFakeKEXPServer(programID int, broadcasts []fakeKEXPBroadcast) (*httptest
 				"next": nil,
 				"results": []map[string]any{{
 					"id": after.Unix(), "play_type": "trackplay",
-					"airdate": after.Add(5 * time.Minute).Format(time.RFC3339),
+					"airdate": after.Add(kexpPlaylistFetchLeadIn + 5*time.Minute).Format(time.RFC3339),
 					"artist":  "Window Artist", "song": "Window Song",
 				}},
 			})
