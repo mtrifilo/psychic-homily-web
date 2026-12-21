@@ -1,6 +1,6 @@
 'use client'
 
-import { Suspense, useEffect, useRef } from 'react'
+import { Suspense } from 'react'
 import { useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { Loader2 } from 'lucide-react'
@@ -14,6 +14,7 @@ import {
   useVerificationResendState,
 } from '@/features/auth/components/verification-resend'
 import { useAuthContext } from '@/lib/context/AuthContext'
+import { useLinkLandingRequest } from '@/lib/hooks/common'
 import { AUTH_LINK_REL, buildAuthHref } from '@/lib/auth-href'
 import type { ApiError } from '@/lib/api'
 import { Button } from '@/components/ui/button'
@@ -255,35 +256,25 @@ function CheckFailedLanding({ onRetry }: { onRetry: () => void }) {
 function VerifyEmailContent() {
   const searchParams = useSearchParams()
   const token = searchParams.get('token')
-  const confirmVerification = useConfirmVerification()
-  const attemptedTokenRef = useRef<string | null>(null)
-
-  // Automatically verify once per token value.
-  useEffect(() => {
-    if (!token || attemptedTokenRef.current === token) {
-      return
-    }
-    attemptedTokenRef.current = token
-    confirmVerification.mutate(token)
-  }, [token, confirmVerification])
+  const { mutateAsync: confirmVerification } = useConfirmVerification()
+  const check = useLinkLandingRequest(token, confirmVerification)
 
   if (!token) {
     return <DeadLinkLanding reason="invalid" />
   }
 
-  if (confirmVerification.isError) {
-    return isTokenRejected(confirmVerification.error) ? (
+  if (check.status === 'error') {
+    return isTokenRejected(check.error) ? (
       <DeadLinkLanding reason="expired" />
     ) : (
-      <CheckFailedLanding onRetry={() => confirmVerification.mutate(token)} />
+      <CheckFailedLanding onRetry={check.retry} />
     )
   }
 
-  if (confirmVerification.isSuccess) {
+  if (check.status === 'success') {
     return <VerifiedLanding />
   }
 
-  // Pending, and the tick before the mutation is dispatched.
   return <CheckingLanding />
 }
 
