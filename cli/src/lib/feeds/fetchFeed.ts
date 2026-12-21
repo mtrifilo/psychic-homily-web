@@ -19,8 +19,12 @@ import { FeedError, type FeedFetcher, type FeedResponse } from "./types";
 export const FEED_TIMEOUT_MS = 30_000;
 export const MAX_FEED_BYTES = 5 * 1024 * 1024;
 export const MAX_FEED_REDIRECTS = 3;
-/** Recorded recipes note this User-Agent as accepted by these feed hosts. */
-export const FEED_USER_AGENT = "Mozilla/5.0";
+/**
+ * Sent on every feed request. It names no person and no site. Venue sites
+ * behind Cloudflare refuse a bare browser-like "Mozilla/5.0", so do not
+ * switch back to one without a dry run of every scripted source.
+ */
+export const FEED_USER_AGENT = "calendar-check/1.0";
 /** Recorded recipes ask for at least this gap between requests to one host. */
 export const SAME_HOST_GAP_MS = 1_000;
 
