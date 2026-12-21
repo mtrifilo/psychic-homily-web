@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -34,7 +35,7 @@ func testSnapshot() *snapshot {
 		{ReleaseID: 30, Title: "For My Crimes", ReleaseGroupID: rgCrimes, ArtistIDs: []uint{3}},
 	}
 	snap := &snapshot{
-		Artists: artists, Albums: map[uint]*labelreport.Album{}, AlbumsByArtist: map[uint][]uint{}, ReleaseGroups: map[string]bool{},
+		Artists: artists, Order: labelreport.OrderByID, Albums: map[uint]*labelreport.Album{}, AlbumsByArtist: map[uint][]uint{}, ReleaseGroups: map[string]bool{},
 		Labels: []labelreport.LabelHere{{ID: 1, Name: "Sargent House"}},
 	}
 	for i := range albums {
@@ -83,6 +84,9 @@ func TestCollect_MatchesByReleaseGroupAndFallsBackOnlyWhereNeeded(t *testing.T) 
 	assert.Len(t, in.Lookups[21].Pressings, 6, "every release of the browsed group belongs to it")
 
 	run := in.Run
+	assert.Equal(t, labelreport.OrderByID, run.ArtistOrder)
+	assert.Nil(t, run.ArtistsWithUpcomingShow, "the upcoming-show counts belong to the next-show order")
+	assert.Nil(t, run.CoveredArtistsWithUpcomingShow)
 	assert.Equal(t, 4, run.ArtistsDone)
 	assert.Equal(t, []uint{1, 2, 3, 4}, run.CoveredArtistIDs)
 	assert.Zero(t, run.ArtistsRemaining)
@@ -484,6 +488,38 @@ func TestCollect_PagesSavedAtDifferentMomentsAreFetchedAgain(t *testing.T) {
 	again := &fakePages{answers: map[string]any{}}
 	collect(context.Background(), testSnapshot(), 0, again.pages(), newTestCache(t, dir), io.Discard)
 	assert.Zero(t, again.askedCount(), "the pages saved now agree")
+}
+
+// In next-show order the walk follows the snapshot's order, --limit takes
+// the first artists in it, and the run counts the artists with an upcoming
+// show among all and among those covered.
+func TestCollect_NextShowOrderWalksInSnapshotOrder(t *testing.T) {
+	snap := testSnapshot()
+	snap.Order = labelreport.OrderByNextShow
+	snap.Artists = []labelreport.Artist{snap.Artists[2], snap.Artists[0], snap.Artists[3], snap.Artists[1]}
+	snap.Upcoming = map[uint]bool{3: true, 4: true}
+	fake := &fakePages{answers: standardAnswers(t)}
+	var progress bytes.Buffer
+	in := collect(context.Background(), snap, 2, fake.pages(), newTestCache(t, t.TempDir()), &progress)
+
+	assert.Equal(t, []string{"artist/" + mbMarissa + "/0", "artist/" + mbChelsea + "/0", "artist/" + mbChelsea + "/5"}, fake.asked)
+	assert.Contains(t, progress.String(), "[1/2] artist 3 ")
+	assert.Contains(t, progress.String(), "[2/2] artist 1 ")
+	run := in.Run
+	assert.Equal(t, labelreport.OrderByNextShow, run.ArtistOrder)
+	assert.Equal(t, []uint{3, 1}, run.CoveredArtistIDs)
+	assert.Equal(t, 2, run.ArtistsBeyondLimit)
+	assert.Equal(t, 4, run.ArtistsWithMBID)
+	require.NotNil(t, run.ArtistsWithUpcomingShow)
+	require.NotNil(t, run.CoveredArtistsWithUpcomingShow)
+	assert.Equal(t, 2, *run.ArtistsWithUpcomingShow)
+	assert.Equal(t, 1, *run.CoveredArtistsWithUpcomingShow, "Marissa is covered; Converge is past the limit")
+	ids := []uint{}
+	for _, a := range in.Albums {
+		ids = append(ids, a.ReleaseID)
+	}
+	assert.Equal(t, []uint{10, 11, 30}, ids, "the covered albums stay by release id")
+	assert.Equal(t, []uint{4}, in.Lookups[11].ArtistsNotBrowsedWhole, "Converge is past the limit")
 }
 
 // A run on an empty snapshot is complete, and every list in its JSON is an

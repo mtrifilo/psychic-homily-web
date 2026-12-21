@@ -55,7 +55,8 @@ func (s *pressingSet) add(r pipeline.MBLabelRelease) {
 
 func newPressingSet() *pressingSet { return &pressingSet{seen: map[string]bool{}} }
 
-// collect walks the first limit artists by id (all when limit is 0), then
+// collect walks the first limit artists in snapshot order (all when limit is
+// 0), then
 // browses each covered album no artist browse returned. A final decline
 // after retries were suspended, a cancelled ctx or a failed cache update
 // stops the walk: the artist being browsed is not covered, no further
@@ -64,6 +65,7 @@ func newPressingSet() *pressingSet { return &pressingSet{seen: map[string]bool{}
 func collect(ctx context.Context, snap *snapshot, limit int, pages browsePages, cache *pageCache, progress io.Writer) labelreport.Input {
 	c := &collector{snap: snap, pages: pages, cache: cache, progress: progress,
 		found: map[string]*pressingSet{}, browsedWhole: map[uint]bool{}}
+	c.run.ArtistOrder = snap.Order
 	c.run.ArtistLimit = limit
 	c.run.ArtistsWithMBID = len(snap.Artists)
 	c.run.AlbumsWithoutBrowsableArtist = snap.AlbumsWithoutBrowsableArtist
@@ -87,6 +89,15 @@ func collect(ctx context.Context, snap *snapshot, limit int, pages browsePages, 
 		c.run.CoveredArtistIDs = append(c.run.CoveredArtistIDs, a.ID)
 	}
 	c.run.ArtistsRemaining = len(artists) - len(covered)
+	if snap.Order == labelreport.OrderByNextShow {
+		total, coveredUpcoming := len(snap.Upcoming), 0
+		for _, a := range covered {
+			if snap.Upcoming[a.ID] {
+				coveredUpcoming++
+			}
+		}
+		c.run.ArtistsWithUpcomingShow, c.run.CoveredArtistsWithUpcomingShow = &total, &coveredUpcoming
+	}
 	c.run.ArtistsBeyondLimit = len(snap.Artists) - len(artists)
 
 	albums := c.coveredAlbums(covered)

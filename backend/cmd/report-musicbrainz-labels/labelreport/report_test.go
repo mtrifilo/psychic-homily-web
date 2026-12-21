@@ -354,3 +354,50 @@ func TestPrintAndJSON(t *testing.T) {
 	assert.Len(t, back["labels"], 7)
 	assert.Len(t, back["album_details"], 8)
 }
+
+// A report walked by id prints the first and last id and its JSON names the
+// order with no upcoming-show counts; one walked by next show prints the two
+// counts in their place and its JSON carries them.
+func TestPrintAndJSON_NameTheArtistOrder(t *testing.T) {
+	encodeRun := func(r Report) map[string]any {
+		raw, err := json.Marshal(r)
+		require.NoError(t, err)
+		var back struct {
+			Run map[string]any `json:"run"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &back))
+		return back.Run
+	}
+
+	byID := fixtureInput()
+	byID.Run.ArtistOrder = OrderByID
+	r := Build(byID)
+	var out bytes.Buffer
+	Print(&out, r)
+	assert.Contains(t, out.String(), "Artists covered, walked by id: 3 (first id 1, last id 3): browsed 0, browse failed 0, invalid id 0\n")
+	run := encodeRun(r)
+	assert.Equal(t, OrderByID, run["artist_order"])
+	assert.NotContains(t, run, "artists_with_upcoming_show")
+	assert.NotContains(t, run, "covered_artists_with_upcoming_show")
+
+	byShow := fixtureInput()
+	total, covered := 0, 0
+	byShow.Run.ArtistOrder = OrderByNextShow
+	byShow.Run.CoveredArtistIDs = []uint{3, 1, 2}
+	byShow.Run.ArtistsWithUpcomingShow, byShow.Run.CoveredArtistsWithUpcomingShow = &total, &covered
+	total, covered = 7, 2
+	r = Build(byShow)
+	out.Reset()
+	Print(&out, r)
+	assert.Contains(t, out.String(), "Artists covered, walked by next show: 3 (with an upcoming show: 2 of the 7 artists that have one): browsed 0, browse failed 0, invalid id 0\n")
+	assert.NotContains(t, out.String(), "first id")
+	run = encodeRun(r)
+	assert.Equal(t, OrderByNextShow, run["artist_order"])
+	assert.InDelta(t, 7, run["artists_with_upcoming_show"], 0)
+	assert.InDelta(t, 2, run["covered_artists_with_upcoming_show"], 0)
+
+	total, covered = 0, 0
+	run = encodeRun(Build(byShow))
+	assert.Contains(t, run, "artists_with_upcoming_show", "a count of zero is written, not left out")
+	assert.InDelta(t, 0, run["covered_artists_with_upcoming_show"], 0)
+}

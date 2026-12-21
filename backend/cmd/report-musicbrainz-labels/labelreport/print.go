@@ -40,8 +40,13 @@ func Print(w io.Writer, r Report) {
 			len(run.ArtistsFailed), run.AlbumBrowsesFailed)
 	}
 	if n := len(run.CoveredArtistIDs); n > 0 {
-		p("Artists covered, walked by id: %d (first id %d, last id %d): browsed %d, browse failed %d, invalid id %d\n",
-			n, run.CoveredArtistIDs[0], run.CoveredArtistIDs[n-1], run.ArtistsDone, len(run.ArtistsFailed), len(run.ArtistsBadMBID))
+		if run.ArtistOrder == OrderByNextShow && run.ArtistsWithUpcomingShow != nil && run.CoveredArtistsWithUpcomingShow != nil {
+			p("Artists covered, walked by next show: %d (with an upcoming show: %d of the %d artists that have one): browsed %d, browse failed %d, invalid id %d\n",
+				n, *run.CoveredArtistsWithUpcomingShow, *run.ArtistsWithUpcomingShow, run.ArtistsDone, len(run.ArtistsFailed), len(run.ArtistsBadMBID))
+		} else {
+			p("Artists covered, walked by id: %d (first id %d, last id %d): browsed %d, browse failed %d, invalid id %d\n",
+				n, run.CoveredArtistIDs[0], run.CoveredArtistIDs[n-1], run.ArtistsDone, len(run.ArtistsFailed), len(run.ArtistsBadMBID))
+		}
 		p("An album is taken from the artist browses when they returned any pressing of it; otherwise its release group is browsed.\n")
 	}
 	if run.Stopped {

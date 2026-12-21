@@ -6,12 +6,19 @@
 //
 //	go run ./cmd/report-musicbrainz-labels --cache-dir mb-label-cache --out labels.json             # every artist
 //	go run ./cmd/report-musicbrainz-labels --cache-dir mb-label-cache --out labels.json --limit 1   # the first artist by id
+//	go run ./cmd/report-musicbrainz-labels ... --order next-show --limit 1000                       # the first 1,000 by next show
 //	go run ./cmd/report-musicbrainz-labels ... --env .env.stage                                     # target a specific env
 //
 // It reads, in one read-only transaction, our releases that carry a
 // MusicBrainz release group id with their credited artists that carry a
 // MusicBrainz artist id, our labels, and our release labels. It walks those
-// artists by id, the first --limit of them when --limit is set, and browses
+// artists in --order: by id (the default), or with --order next-show those
+// with an upcoming show first, the soonest first, then those with only past
+// shows, the most recent first, then the rest by id, ties by id. A show
+// counts when it is approved and not cancelled, and is upcoming when dated at
+// or after the moment of the read; the shows are read in the same
+// transaction. The walk covers the first --limit artists in that order when
+// --limit is set, and browses
 // each artist's releases with labels, release groups and artist credits,
 // keeping the releases of our release groups. A browse longer than
 // pipeline.ReleaseLabelBrowseMaxPages pages is reported as truncated: an
@@ -113,6 +120,8 @@ type options struct {
 	cacheDir string
 	outPath  string
 	limit    int
+	// order is labelreport.OrderByID or labelreport.OrderByNextShow.
+	order string
 	// mbBaseURL is a loopback fake MusicBrainz API; empty means MusicBrainz.
 	mbBaseURL string
 }
@@ -122,7 +131,8 @@ func main() {
 	flag.StringVar(&opts.envFile, "env", "", "Path to a .env file whose values override the shell; without it, .env.development or else .env fills only unset variables")
 	flag.StringVar(&opts.cacheDir, "cache-dir", "", "Directory holding every MusicBrainz page answered, reused by a rerun (required)")
 	flag.StringVar(&opts.outPath, "out", "", "New file to receive the report as JSON (required; never overwritten)")
-	flag.IntVar(&opts.limit, "limit", 0, "Browse only the first N artists by id (0 = all)")
+	flag.IntVar(&opts.limit, "limit", 0, "Browse only the first N artists in --order (0 = all)")
+	flag.StringVar(&opts.order, "order", labelreport.OrderByID, `Order the artists are walked in: "id", or "next-show" (upcoming show soonest first, then most recent past show, then by id)`)
 	flag.StringVar(&opts.mbBaseURL, "musicbrainz-base-url", "", "Loopback base URL of a fake MusicBrainz API, for local testing only")
 	flag.Parse()
 
@@ -163,8 +173,12 @@ func main() {
 }
 
 // validateOptions rejects choices the command refuses to run with and
-// returns the options with the fake API's trailing slash removed.
+// returns the options with the fake API's trailing slash removed and an
+// empty order read as labelreport.OrderByID.
 func validateOptions(opts options) (options, error) {
+	if opts.order == "" {
+		opts.order = labelreport.OrderByID
+	}
 	switch {
 	case opts.cacheDir == "":
 		return opts, errors.New("--cache-dir <directory> is required: every page MusicBrainz answers is kept there so a rerun resumes")
@@ -172,6 +186,8 @@ func validateOptions(opts options) (options, error) {
 		return opts, errors.New("--out <new file> is required")
 	case opts.limit < 0:
 		return opts, errors.New("--limit must be 0 (all artists) or more")
+	case opts.order != labelreport.OrderByID && opts.order != labelreport.OrderByNextShow:
+		return opts, fmt.Errorf("--order must be %q or %q, got %q", labelreport.OrderByID, labelreport.OrderByNextShow, opts.order)
 	}
 	if opts.mbBaseURL != "" {
 		if err := requireLoopback(opts.mbBaseURL); err != nil {
@@ -275,7 +291,7 @@ func runReport(ctx context.Context, database *gorm.DB, api musicBrainzAPI, opts 
 	if err != nil {
 		return err
 	}
-	snap, err := loadSnapshot(database)
+	snap, err := loadSnapshot(database, opts.order)
 	if err != nil {
 		return err
 	}

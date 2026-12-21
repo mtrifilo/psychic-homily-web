@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/suite"
 	"gorm.io/gorm"
@@ -41,7 +42,7 @@ func (s *ReportSuite) SetupSuite() {
 func (s *ReportSuite) TearDownSuite() { s.testDB.Cleanup() }
 
 // countedTables are the tables whose row counts must not change.
-var countedTables = []string{"labels", "release_labels", "releases", "artist_labels", "artists", "artist_releases"}
+var countedTables = []string{"show_artists", "shows", "labels", "release_labels", "releases", "artist_labels", "artists", "artist_releases"}
 
 func (s *ReportSuite) SetupTest() {
 	for _, tbl := range countedTables {
@@ -119,9 +120,106 @@ func (s *ReportSuite) seed() seededIDs {
 	return sd
 }
 
+// show stores a show dated at billing the artists.
+func (s *ReportSuite) show(title string, at time.Time, status catalogm.ShowStatus, cancelled bool, artists ...uint) {
+	slug := strings.ReplaceAll(strings.ToLower(title), " ", "-")
+	show := catalogm.Show{Title: title, Slug: &slug, EventDate: at, Status: status}
+	s.Require().NoError(s.db.Create(&show).Error)
+	if cancelled {
+		s.Require().NoError(s.db.Model(&show).Update("is_cancelled", true).Error)
+	}
+	for _, a := range artists {
+		s.Require().NoError(s.db.Create(&catalogm.ShowArtist{ShowID: show.ID, ArtistID: a}).Error)
+	}
+}
+
+// seedShows bills the seeded artists so that, in next-show order, Converge
+// (a show in an hour) comes before Marissa Nadler (a show next week), then
+// Emma Ruth Rundle (an approved show earlier today; a cancelled, a pending,
+// a private and a rejected one ahead), then Chelsea Wolfe (a show ten days
+// ago). Thou, who has no MusicBrainz id, and Lingua Ignota, who has one but
+// no album, are billed tomorrow and are not walked.
+func (s *ReportSuite) seedShows(sd seededIDs) {
+	now := time.Now()
+	day := 24 * time.Hour
+	s.show("Converge Soon", now.Add(time.Hour), catalogm.ShowStatusApproved, false, sd.converge)
+	s.show("Marissa Next Week", now.Add(7*day), catalogm.ShowStatusApproved, false, sd.marissa)
+	s.show("Marissa Last Month", now.Add(-30*day), catalogm.ShowStatusApproved, false, sd.marissa)
+	s.show("Emma Earlier Today", now.Add(-time.Hour), catalogm.ShowStatusApproved, false, sd.emma)
+	s.show("Emma Cancelled", now.Add(day), catalogm.ShowStatusApproved, true, sd.emma)
+	s.show("Emma Pending", now.Add(2*day), catalogm.ShowStatusPending, false, sd.emma)
+	s.show("Emma Private", now.Add(3*day), catalogm.ShowStatusPrivate, false, sd.emma)
+	s.show("Emma Rejected", now.Add(4*day), catalogm.ShowStatusRejected, false, sd.emma)
+	s.show("Emma Cancelled Earlier", now.Add(-10*time.Minute), catalogm.ShowStatusApproved, true, sd.emma)
+	s.show("Chelsea Ten Days Ago", now.Add(-10*day), catalogm.ShowStatusApproved, false, sd.chelsea)
+	s.show("Thou Tomorrow", now.Add(day), catalogm.ShowStatusApproved, false, sd.noMBID)
+	lingua := s.artist("Lingua Ignota", "00000000-0000-4000-8000-0000000000a7")
+	s.show("Lingua Tomorrow", now.Add(day), catalogm.ShowStatusApproved, false, lingua)
+}
+
+// In next-show order the artists come by their next approved, uncancelled
+// show, then by their last one, and only the artists with an upcoming show
+// are marked; the same database by id is unchanged.
+func (s *ReportSuite) TestLoadSnapshot_NextShowOrder() {
+	sd := s.seed()
+	s.seedShows(sd)
+
+	snap, err := loadSnapshot(s.db, labelreport.OrderByNextShow)
+	s.Require().NoError(err)
+	ids := []uint{}
+	for _, a := range snap.Artists {
+		ids = append(ids, a.ID)
+	}
+	s.Equal([]uint{sd.converge, sd.marissa, sd.emma, sd.chelsea}, ids)
+	s.Equal(labelreport.OrderByNextShow, snap.Order)
+	s.Equal(map[uint]bool{sd.converge: true, sd.marissa: true}, snap.Upcoming,
+		"a cancelled, pending, private or rejected show is not upcoming, and artists not walked are not counted")
+	s.Equal([]uint{sd.chelsea, sd.converge}, snap.Albums[sd.bloodmoon].ArtistIDs, "an album's artists stay by id")
+	s.Len(snap.Albums, 6)
+
+	byID, err := loadSnapshot(s.db, labelreport.OrderByID)
+	s.Require().NoError(err)
+	ids = ids[:0]
+	for _, a := range byID.Artists {
+		ids = append(ids, a.ID)
+	}
+	s.Equal([]uint{sd.chelsea, sd.emma, sd.marissa, sd.converge}, ids, "shows change nothing by id")
+	s.Nil(byID.Upcoming)
+}
+
+// A run in next-show order with --limit browses the first artists in that
+// order, prints and writes the order with its counts, and changes no row.
+func (s *ReportSuite) TestRun_NextShowOrderWithLimit() {
+	sd := s.seed()
+	s.seedShows(sd)
+	before := s.rowCounts()
+	dir := s.T().TempDir()
+	fake := &fakePages{answers: standardAnswers(s.T())}
+	var out bytes.Buffer
+	opts, err := validateOptions(options{cacheDir: filepath.Join(dir, "c"), outPath: filepath.Join(dir, "next.json"), limit: 2, order: labelreport.OrderByNextShow})
+	s.Require().NoError(err)
+	s.Require().NoError(runReport(context.Background(), s.db, fake.api(), opts, "test", &out, nil), out.String())
+
+	s.Equal([]string{"artist/" + mbConverge + "/0", "artist/" + mbMarissa + "/0"}, fake.asked[:2], "Converge, then Marissa Nadler")
+	s.Contains(out.String(), "Artists covered, walked by next show: 2 (with an upcoming show: 2 of the 2 artists that have one): browsed 2, browse failed 0, invalid id 0\n")
+	raw, err := os.ReadFile(opts.outPath)
+	s.Require().NoError(err)
+	var report labelreport.Report
+	s.Require().NoError(json.Unmarshal(raw, &report))
+	s.Equal(labelreport.OrderByNextShow, report.Run.ArtistOrder)
+	s.Equal([]uint{sd.converge, sd.marissa}, report.Run.CoveredArtistIDs)
+	s.Require().NotNil(report.Run.ArtistsWithUpcomingShow)
+	s.Require().NotNil(report.Run.CoveredArtistsWithUpcomingShow)
+	s.Equal(2, *report.Run.ArtistsWithUpcomingShow)
+	s.Equal(2, *report.Run.CoveredArtistsWithUpcomingShow)
+	s.Equal(2, report.Run.ArtistsBeyondLimit)
+	s.True(report.Partial)
+	s.Equal(before, s.rowCounts(), "no row changed")
+}
+
 func (s *ReportSuite) TestLoadSnapshot() {
 	sd := s.seed()
-	snap, err := loadSnapshot(s.db)
+	snap, err := loadSnapshot(s.db, labelreport.OrderByID)
 	s.Require().NoError(err)
 
 	ids := []uint{}
@@ -129,6 +227,8 @@ func (s *ReportSuite) TestLoadSnapshot() {
 		ids = append(ids, a.ID)
 	}
 	s.Equal([]uint{sd.chelsea, sd.emma, sd.marissa, sd.converge}, ids, "artists with a MusicBrainz id, by id")
+	s.Equal(labelreport.OrderByID, snap.Order)
+	s.Nil(snap.Upcoming, "shows are read only for the next-show order")
 	s.Equal(labelreport.Artist{ID: sd.chelsea, Name: "Chelsea Wolfe", MBID: mbChelsea}, snap.Artists[0])
 	s.Equal(rgChambers, snap.Albums[sd.chambersTwin].ReleaseGroupID, "ids are compared lower-cased")
 	s.Len(snap.Albums, 6)
@@ -150,7 +250,7 @@ func (s *ReportSuite) TestLoadSnapshot() {
 func (s *ReportSuite) TestLoadSnapshot_RefusesAHandleInsideATransaction() {
 	s.seed()
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		_, err := loadSnapshot(tx)
+		_, err := loadSnapshot(tx, labelreport.OrderByNextShow)
 		return err
 	})
 	s.Require().Error(err)
