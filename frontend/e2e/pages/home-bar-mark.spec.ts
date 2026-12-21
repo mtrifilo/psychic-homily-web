@@ -39,7 +39,8 @@ test.use({
 // queue): the cases that draw the mark draw it on the CPU (Canvas 2D, or
 // WebGL2 through SwiftShader), so only one of them at a time loads the shard.
 // Each case, and its teardown, gets the budget test.slow() would give: the
-// arrival case watches for about 17 s on top of three page loads.
+// arrival case watches for about 17 s on top of two page loads and three
+// client hops, and adds its hop home's own budget (see that case).
 test.describe.configure({ mode: 'default', timeout: 90_000 })
 
 const NAMEPLATE_PREFERENCES_API = '/api/auth/preferences/nameplate'
@@ -113,9 +114,11 @@ const STROKE_RECORD_WAIT_MS = 20_000
 /** How long a poll waits on a strike's frames: they come slowly on a loaded
  *  CI shard. */
 const STRIKE_POLL_TIMEOUT_MS = 10_000
-/** How long the client hop back to the signed-in home may take: on a loaded
- *  CI shard the dev server has taken nearly all of
- *  CLIENT_NAVIGATION_TIMEOUT_MS for it, and longer. */
+/** How long the client hop from /shows back to the signed-in home may take,
+ *  read from the mark (it mounts in the commit that writes the URL): about
+ *  twice the slowest passing hop seen on a loaded CI shard's dev server
+ *  (13.7 s; failed attempts passed 15 s). Why that hop is so much slower
+ *  there than a full load of home is not known. */
 const HOME_HOP_TIMEOUT_MS = 30_000
 
 /** From now, records the time of each frame in which the mark's current
