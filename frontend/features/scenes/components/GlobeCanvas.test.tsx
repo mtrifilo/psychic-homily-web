@@ -216,6 +216,17 @@ const stub = vi.hoisted(() => {
       map.container.appendChild(this.element)
       return this
     }
+    getElement() {
+      return this.element
+    }
+    getLngLat() {
+      const [lng, lat] = this.lngLat ?? [0, 0]
+      return { lng, lat }
+    }
+    getOffset() {
+      const [x, y] = (this.options.offset as [number, number] | undefined) ?? [0, 0]
+      return { x, y }
+    }
     remove() {
       this.removed = true
       this.element.remove()
@@ -511,6 +522,48 @@ describe('GlobeCanvas sheet-layout seams', () => {
       zoom: 13,
       bounds: { west: -87.7, south: 41.8, east: -87.5, north: 41.95 },
     })
+  })
+
+  it('lays the venue names out again when the camera settles, never while it moves', () => {
+    const busy: VenuePin = { ...PINS[0], id: 7, name: 'Empty Bottle', lat: 41.9, upcomingShowCount: 20 }
+    const quiet: VenuePin = { ...PINS[2], id: 8, name: 'Thalia Hall', lat: 41.91, upcomingShowCount: 2 }
+    const screenAt = new Map<string, { x: number; y: number }>([
+      [`${busy.lng},${busy.lat}`, { x: 100, y: 110 }],
+      // 10 px above the busier pin: the two names overlap.
+      [`${quiet.lng},${quiet.lat}`, { x: 100, y: 100 }],
+    ])
+    const project = vi
+      .spyOn(stub.StubMap.prototype, 'project')
+      .mockImplementation(([lng, lat]: [number, number]) => screenAt.get(`${lng},${lat}`) ?? stub.state.projectedPoint)
+    // Every element measures 7 px a character by one 18 px line.
+    const rects = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        const width = (this.textContent ?? '').length * 7
+        return { x: 0, y: 0, left: 0, top: 0, width, height: 18, right: width, bottom: 18, toJSON: () => ({}) }
+      })
+    const names = () =>
+      [...document.querySelectorAll('[data-testid="atlas-venue-label"]')].map((el) => el.textContent).sort()
+    try {
+      const { map } = renderCanvas({ venues: [quiet, busy] })
+      expect(names()).toEqual(['Empty Bottle'])
+
+      // Zoomed in until the names clear each other: nothing changes mid-gesture.
+      screenAt.set(`${quiet.lng},${quiet.lat}`, { x: 100, y: 30 })
+      act(() => {
+        for (let frame = 0; frame < 30; frame++) {
+          map.fire('move')
+          map.fire('zoom')
+        }
+      })
+      expect(names()).toEqual(['Empty Bottle'])
+
+      act(() => map.fire('moveend'))
+      expect(names()).toEqual(['Empty Bottle', 'Thalia Hall'])
+    } finally {
+      project.mockRestore()
+      rects.mockRestore()
+    }
   })
 })
 

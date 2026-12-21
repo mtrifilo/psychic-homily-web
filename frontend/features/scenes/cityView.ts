@@ -24,6 +24,7 @@ import type {
   VenuePin,
 } from './components/globeTypes'
 import { altitudeForZoom } from './components/globeScale'
+import type { Box } from './basemap/globePlaces'
 import { parseAtlasCityParam } from './atlasCityEntry'
 import { GENRE_FAMILIES, type GenreFamily } from './genreFamilies'
 import { venuePinPosition } from './venuePinPosition'
@@ -189,46 +190,56 @@ export function resolveAtlasCityPov(
   }
 }
 
-// ── Label declutter ───────────────────────────────────────────────────────
-// The centroid fallback puts EVERY venue without a servable street geocode on
-// the exact same point, so their name labels stamp on top of each other into
-// an unreadable smear. Same problem the globe solved for adjacent metros, so
-// same solution: drop the label of the less busy of any colliding pair, keyed
-// on great-circle distance rather than screen projection (a per-frame
-// projection pass would churn the marker set every frame — the reason
-// globeScale's declutter is great-circle too).
+// ── Venue name declutter ──────────────────────────────────────────────────
+// A venue's name is hidden only when, at the current camera, its box on
+// screen would overlap something already named there: a stack marker (its
+// badge or its label), which always keeps its spot, or the name of a busier
+// venue. The test is plain intersection of the boxes as drawn, with no margin,
+// so names come back as the camera zooms in and yield as it zooms out.
 //
-// The radius is calibrated for the case that actually bites: coincident and
-// near-coincident pins. It is deliberately NOT wide enough to thin out a dense
-// but genuinely distinct downtown block — two venues 200 m apart are two marks
-// worth naming, and a wider radius would silently hide real venues.
-export const VENUE_LABEL_DECLUTTER_KM = 0.2
+// Pins at the same point always collide, whatever their boxes measure: the
+// centroid fallback puts every venue without a servable street geocode on one
+// point, and their names must never stamp on top of each other.
+//
+// The boxes are screen projections, so the caller recomputes them when the
+// camera settles, never per animation frame: a per-frame pass would churn the
+// marker set every frame.
+
+/** A venue name's candidate box on screen, at the current camera. */
+export interface VenueNameCandidate {
+  pin: Pick<VenuePin, 'id' | 'lng' | 'lat' | 'upcomingShowCount'>
+  box: Box
+}
+
+/** Whether two screen boxes overlap. Boxes that only touch do not. */
+export function screenBoxesOverlap(a: Box, b: Box): boolean {
+  return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+}
 
 /**
- * The subset of pins that keeps a name label. Busier venue wins a collision.
- * `labelledPoints` are positions already carrying a label of their own (a
- * stack marker's); a pin within the radius of one loses its name label too.
+ * The ids of the venues that keep a name label. `blockers` are the boxes of
+ * the stack markers on screen (badges and labels), which never yield. Busiest
+ * venue first, so it is the one that keeps its name in a collision; venues
+ * with the same count keep the order given.
  */
 export function labelledVenuePinIds(
-  pins: readonly VenuePin[],
-  radiusKm: number = VENUE_LABEL_DECLUTTER_KM,
-  labelledPoints: readonly { lng: number; lat: number }[] = [],
+  candidates: readonly VenueNameCandidate[],
+  blockers: readonly Box[] = [],
 ): ReadonlySet<number> {
-  const kept: { id?: number; lng: number; lat: number }[] = [...labelledPoints]
-  // Busiest first, so the venue a traveller most wants named is the one that
-  // survives a pile-up at the centroid.
-  const byActivity = [...pins].sort(
-    (a, b) => b.upcomingShowCount - a.upcomingShowCount,
+  const byActivity = [...candidates].sort(
+    (a, b) => b.pin.upcomingShowCount - a.pin.upcomingShowCount,
   )
-  for (const pin of byActivity) {
+  const kept: VenueNameCandidate[] = []
+  for (const candidate of byActivity) {
+    const { pin, box } = candidate
+    if (blockers.some((b) => screenBoxesOverlap(box, b))) continue
     const collides = kept.some(
-      (k) => haversineDistanceKm(pin.lat, pin.lng, k.lat, k.lng) <= radiusKm,
+      (k) =>
+        (k.pin.lng === pin.lng && k.pin.lat === pin.lat) || screenBoxesOverlap(box, k.box),
     )
-    if (!collides) kept.push(pin)
+    if (!collides) kept.push(candidate)
   }
-  const ids = new Set<number>()
-  for (const k of kept) if (k.id !== undefined) ids.add(k.id)
-  return ids
+  return new Set(kept.map((k) => k.pin.id))
 }
 
 // ── Metro members (PSY-1574) ──────────────────────────────────────────────
