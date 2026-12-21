@@ -57,6 +57,11 @@ const LOCAL_DATE_TIME = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}):(\d{2})(?::\d{2})?)?
 /** A feed's explicit "no date yet" (an AEG event prints eventDateTime "TBD"). */
 const NOT_YET_DATED = /^(?:tbd|tba|to be (?:announced|determined))$/i;
 
+/** Whether cleaned text is a feed's explicit "no date yet" ("TBD", "TBA", "To be announced"). */
+export function isNotYetDated(text: string): boolean {
+  return NOT_YET_DATED.test(text);
+}
+
 /**
  * Split a venue-local "YYYY-MM-DD", "YYYY-MM-DDTHH:MM[:SS]" or
  * "YYYY-MM-DD HH:MM[:SS]" into its day and its wall clock. A missing, empty

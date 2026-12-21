@@ -8,10 +8,11 @@ import { isObject } from "./json";
 import { prekindleJsonAdapter } from "./prekindleJson";
 import { rhpEventsAdapter } from "./rhpEvents";
 import { roomKey } from "./screen";
+import { ticketwebListAdapter } from "./ticketwebList";
 import { tribeEventsRestAdapter } from "./tribeEventsRest";
 import { FeedError, type ContextFeedAdapter, type FeedEvent, type FeedFetcher, type FeedRun, type Recipe } from "./types";
 
-const ADAPTERS: readonly ContextFeedAdapter[] = [aegJsonAdapter, prekindleJsonAdapter, rhpEventsAdapter, tribeEventsRestAdapter];
+const ADAPTERS: readonly ContextFeedAdapter[] = [aegJsonAdapter, prekindleJsonAdapter, rhpEventsAdapter, ticketwebListAdapter, tribeEventsRestAdapter];
 
 /** The adapter for a fetch kind, or undefined when the kind is not scripted. */
 export function adapterFor(kind: string | null | undefined): ContextFeedAdapter | undefined {
@@ -35,8 +36,8 @@ export const MAX_FEED_PAGES = 20;
 
 /**
  * Read the machine fields of a stored fetch_config. Only fetch[0].url (and its
- * method, which must be GET when given) and room_name (one name or a list of
- * names) are read; prose fields
+ * method, which must be GET when given), room_name (one name or a list of
+ * names) and date_format (a non-empty string) are read; prose fields
  * are ignored. A recipe listing more than one fetch is refused rather than
  * half-read.
  */
@@ -56,6 +57,12 @@ export function parseRecipe(config: Record<string, unknown> | null): Recipe {
   }
   const recipe: Recipe = { url: first.url.trim() };
   if (config.room_name !== undefined) recipe.roomNames = parseRoomNames(config.room_name);
+  if (config.date_format !== undefined) {
+    if (typeof config.date_format !== "string" || config.date_format.trim() === "") {
+      throw new FeedError("the recipe's date_format is not a non-empty string");
+    }
+    recipe.dateFormat = config.date_format.trim();
+  }
   return recipe;
 }
 
@@ -99,6 +106,7 @@ export async function readFeed(
 ): Promise<{ events: FeedEvent[]; pages: number }> {
   const seen = new Set<string>();
   const given = new Set<string>();
+  const seenEvents = new Set<string>();
   const events: FeedEvent[] = [];
   let origin: string | undefined;
   let url: string | undefined = adapter.firstUrl(structuredClone(recipe), run.window.today);
@@ -114,10 +122,15 @@ export async function readFeed(
     pages++;
     if (adapter.repeatsPages) {
       if (page.events.length === 0 || page.events.some((e) => given.has(givenKey(e)))) break;
-      events.push(...page.events);
       for (const e of page.events) given.add(givenKey(e));
-    } else {
-      events.push(...page.events);
+    }
+    for (const event of page.events) {
+      if (adapter.repeatsEvents && event.feedId !== undefined) {
+        const key = JSON.stringify([event.feedId, event.date]);
+        if (seenEvents.has(key)) continue;
+        seenEvents.add(key);
+      }
+      events.push(event);
     }
     if (page.nextUrl !== undefined) {
       const next = resolveUrl(page.nextUrl, response.url);
