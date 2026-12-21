@@ -6,7 +6,7 @@ import { prekindleJsonAdapter } from "../src/lib/feeds/prekindleJson";
 import { tribeEventsRestAdapter } from "../src/lib/feeds/tribeEventsRest";
 import { readFeed, MAX_FEED_PAGES } from "../src/lib/feeds";
 import { shareFeedFetches } from "../src/lib/feeds/fetchFeed";
-import { showEventDateBound } from "../src/lib/dateBound";
+import { SHOW_EVENT_DATE_BOUND_MONTHS, showEventDateBound } from "../src/lib/dateBound";
 import { dayInZone } from "../src/lib/showTimes";
 import type { ContextFeedAdapter, FeedFetcher, FeedPage, FeedPageContext, FeedRun } from "../src/lib/feeds/types";
 
@@ -122,6 +122,11 @@ describe("an adapter walking month pages", () => {
     expect(server.calls[0]).toBe(`${CALENDAR_URL}?start_date=20261221`);
     expect(server.calls.at(-1)).toBe(`${CALENDAR_URL}?start_date=20280601`);
     expect(events.at(-1)?.date).toBe("2028-06-15");
+  });
+
+  test("MAX_FEED_PAGES covers a month a page over the longest window, so a change to the date bound fails here first", () => {
+    // The run's month, the bound's months, and the month an overflowing bound reaches.
+    expect(MAX_FEED_PAGES).toBeGreaterThanOrEqual(SHOW_EVENT_DATE_BOUND_MONTHS + 2);
   });
 
   test("the longest window (the bound overflowing a short month) still fits under MAX_FEED_PAGES", async () => {

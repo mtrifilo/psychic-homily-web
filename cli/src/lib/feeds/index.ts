@@ -2,7 +2,6 @@
  * The adapter registry and the platform-blind feed reader. A kind is scripted
  * exactly when it has an entry here; per-venue detail is recipe data.
  */
-import { SHOW_EVENT_DATE_BOUND_MONTHS } from "../dateBound";
 import { aegJsonAdapter } from "./aegJson";
 import { isObject } from "./json";
 import { prekindleJsonAdapter } from "./prekindleJson";
@@ -24,11 +23,13 @@ export function scriptedKinds(): string[] {
 
 /**
  * Most pages one source may span: a stop against a feed whose next link never
- * ends. It must cover the longest legitimate walk, a month a page across the
- * run's window: the run's month, the bound's 18 months, and one more when the
- * bound overflows a short month (Aug 31 to Mar 2). So it moves with the bound.
+ * ends, and also a hard limit on a legitimate walk. It covers a month a page
+ * across the run's window (the run's month, the date bound's months, and one
+ * more when the bound overflows a short month, Aug 31 to Mar 2), which a test
+ * holds it to. A next-link or offset reader's walk is its upcoming events over
+ * its page size, so its page size must keep a venue's feed under this.
  */
-export const MAX_FEED_PAGES = SHOW_EVENT_DATE_BOUND_MONTHS + 2;
+export const MAX_FEED_PAGES = 20;
 
 /**
  * Read the machine fields of a stored fetch_config. Only fetch[0].url (and its
@@ -92,7 +93,7 @@ export async function readFeed(
   const seen = new Set<string>();
   const events: FeedEvent[] = [];
   let origin: string | undefined;
-  let url: string | undefined = adapter.firstUrl(recipe, run.window.today);
+  let url: string | undefined = adapter.firstUrl(structuredClone(recipe), run.window.today);
   let pages = 0;
   while (url !== undefined) {
     if (pages >= MAX_FEED_PAGES) throw new FeedError(`the feed runs past ${MAX_FEED_PAGES} pages`);

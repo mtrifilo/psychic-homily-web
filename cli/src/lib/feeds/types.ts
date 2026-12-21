@@ -51,7 +51,7 @@ export interface FeedPage {
    * at context.window.boundDay: a date-paged one (a month a page) omits it once
    * the next page would start on or after that day; an offset-paged one over a
    * date-ordered feed omits it once this page is short or its last event falls
-   * on or after it. MAX_FEED_PAGES only stops a feed that never ends.
+   * on or after it. MAX_FEED_PAGES caps every walk, legitimate or not.
    */
   nextUrl?: string;
 }
