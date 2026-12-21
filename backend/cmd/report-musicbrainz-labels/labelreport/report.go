@@ -43,6 +43,14 @@ const (
 	OrderByNextShow = "next-show"
 )
 
+// RerunMayWalkOtherArtists reports whether a rerun of the run, with the same
+// options, may walk other artists than it did: in OrderByNextShow order with
+// a limit, a rerun orders the artists by the shows as they stand when it
+// runs.
+func RerunMayWalkOtherArtists(run RunStats) bool {
+	return run.ArtistOrder == OrderByNextShow && run.ArtistLimit > 0
+}
+
 // Groupings and odd-name rules. They shape how the report reads and select
 // nothing; the JSON keeps every label regardless of them.
 const (
@@ -213,6 +221,10 @@ type RunStats struct {
 	// covered artists. Both are set only under OrderByNextShow.
 	ArtistsWithUpcomingShow        *int `json:"artists_with_upcoming_show,omitempty"`
 	CoveredArtistsWithUpcomingShow *int `json:"covered_artists_with_upcoming_show,omitempty"`
+	// NextShowRankedAt is the database's time at the read the next-show
+	// order ranked against: a show at or after it was upcoming. It is set
+	// only under OrderByNextShow.
+	NextShowRankedAt *time.Time `json:"next_show_ranked_at,omitempty"`
 	// CoveredArtistIDs are the artists this run reached, in walk order; the
 	// report's albums are theirs.
 	CoveredArtistIDs []uint          `json:"covered_artist_ids"`

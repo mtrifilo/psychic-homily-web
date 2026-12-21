@@ -14,11 +14,14 @@ type showDates struct {
 	next, last *time.Time
 }
 
+// upcoming reports whether the artist has an upcoming show.
+func (d showDates) upcoming() bool { return d.next != nil }
+
 // showGroup ranks an artist for orderByNextShow: an upcoming show first, then
 // only a past show, then no show.
 func (d showDates) showGroup() int {
 	switch {
-	case d.next != nil:
+	case d.upcoming():
 		return 0
 	case d.last != nil:
 		return 1

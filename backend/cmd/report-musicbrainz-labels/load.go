@@ -21,9 +21,13 @@ type snapshot struct {
 	Artists []labelreport.Artist
 	// Order is labelreport.OrderByID or labelreport.OrderByNextShow.
 	Order string
-	// Upcoming holds the artists with an upcoming show. It is read only
-	// under labelreport.OrderByNextShow and is nil otherwise.
+	// Upcoming holds the artists in Artists that have an upcoming show. It
+	// is read only under labelreport.OrderByNextShow and is nil otherwise.
 	Upcoming map[uint]bool
+	// RankedAt is the transaction's now(), the instant the next and last
+	// shows are read against. It is set only under
+	// labelreport.OrderByNextShow.
+	RankedAt time.Time
 	// Albums holds every release with a release group id that has such an
 	// artist, by release id.
 	Albums map[uint]*labelreport.Album
@@ -136,11 +140,16 @@ var snapshotTx = sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: tru
 // read unless the server reports the transaction read-only: a database
 // already inside a transaction turns this one into a savepoint that ignores
 // snapshotTx. Under labelreport.OrderByNextShow it also reads each artist's
-// next and last show and puts the artists in that order; otherwise they stay
-// by id.
+// next and last show and puts the artists in that order; under
+// labelreport.OrderByID they stay by id. Any other order is refused before
+// anything is read.
 func loadSnapshot(database *gorm.DB, order string) (*snapshot, error) {
+	if order != labelreport.OrderByID && order != labelreport.OrderByNextShow {
+		return nil, fmt.Errorf("unknown artist order %q; nothing was read", order)
+	}
 	var credits []creditRow
 	var shows []artistShowsRow
+	var rankedAt time.Time
 	var labels []labelreport.LabelHere
 	var releaseLabels []releaseLabelRow
 	var withoutMBID []releaseCountRow
@@ -169,6 +178,9 @@ func loadSnapshot(database *gorm.DB, order string) (*snapshot, error) {
 			return fmt.Errorf("counting credited artists with no MusicBrainz id: %w", err)
 		}
 		if order == labelreport.OrderByNextShow {
+			if err := tx.Raw(`SELECT now()`).Scan(&rankedAt).Error; err != nil {
+				return fmt.Errorf("reading the transaction's time: %w", err)
+			}
 			if err := tx.Raw(artistShowsSQL).Scan(&shows).Error; err != nil {
 				return fmt.Errorf("reading artists' next and last shows: %w", err)
 			}
@@ -216,9 +228,10 @@ func loadSnapshot(database *gorm.DB, order string) (*snapshot, error) {
 			dates[row.ArtistID] = showDates{next: row.NextShow, last: row.LastShow}
 		}
 		snap.Artists = orderByNextShow(snap.Artists, dates)
+		snap.RankedAt = rankedAt.UTC()
 		snap.Upcoming = map[uint]bool{}
 		for _, a := range snap.Artists {
-			if dates[a.ID].next != nil {
+			if dates[a.ID].upcoming() {
 				snap.Upcoming[a.ID] = true
 			}
 		}

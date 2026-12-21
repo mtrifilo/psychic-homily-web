@@ -96,6 +96,8 @@ func collect(ctx context.Context, snap *snapshot, limit int, pages browsePages, 
 			}
 		}
 		c.run.ArtistsWithUpcomingShow, c.run.CoveredArtistsWithUpcomingShow = &total, &coveredUpcoming
+		rankedAt := snap.RankedAt
+		c.run.NextShowRankedAt = &rankedAt
 	}
 	c.run.ArtistsBeyondLimit = len(snap.Artists) - len(artists)
 

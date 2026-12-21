@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -379,22 +380,27 @@ func TestPrintAndJSON_NameTheArtistOrder(t *testing.T) {
 	assert.Equal(t, OrderByID, run["artist_order"])
 	assert.NotContains(t, run, "artists_with_upcoming_show")
 	assert.NotContains(t, run, "covered_artists_with_upcoming_show")
+	assert.NotContains(t, run, "next_show_ranked_at")
+	assert.NotContains(t, out.String(), "Walked in next-show order")
 
 	byShow := fixtureInput()
-	total, covered := 0, 0
+	total, covered := 7, 2
 	byShow.Run.ArtistOrder = OrderByNextShow
 	byShow.Run.CoveredArtistIDs = []uint{3, 1, 2}
 	byShow.Run.ArtistsWithUpcomingShow, byShow.Run.CoveredArtistsWithUpcomingShow = &total, &covered
-	total, covered = 7, 2
+	rankedAt := time.Date(2026, 12, 21, 11, 20, 5, 0, time.UTC)
+	byShow.Run.NextShowRankedAt = &rankedAt
 	r = Build(byShow)
 	out.Reset()
 	Print(&out, r)
+	assert.Contains(t, out.String(), "Walked in next-show order, ranked against the shows as of 2026-12-21T11:20:05Z (the database's time at its read).\n")
 	assert.Contains(t, out.String(), "Artists covered, walked by next show: 3 (with an upcoming show: 2 of the 7 artists that have one): browsed 0, browse failed 0, invalid id 0\n")
 	assert.NotContains(t, out.String(), "first id")
 	run = encodeRun(r)
 	assert.Equal(t, OrderByNextShow, run["artist_order"])
 	assert.InDelta(t, 7, run["artists_with_upcoming_show"], 0)
 	assert.InDelta(t, 2, run["covered_artists_with_upcoming_show"], 0)
+	assert.Equal(t, "2026-12-21T11:20:05Z", run["next_show_ranked_at"])
 
 	byShow.Run.ArtistsWithUpcomingShow, byShow.Run.CoveredArtistsWithUpcomingShow = nil, nil
 	out.Reset()
@@ -402,8 +408,8 @@ func TestPrintAndJSON_NameTheArtistOrder(t *testing.T) {
 	assert.Contains(t, out.String(), "Artists covered, walked by next show: 3: browsed 0", "without its counts it still names its order")
 	assert.NotContains(t, out.String(), "walked by id")
 
-	byShow.Run.ArtistsWithUpcomingShow, byShow.Run.CoveredArtistsWithUpcomingShow = &total, &covered
-	total, covered = 0, 0
+	noneTotal, noneCovered := 0, 0
+	byShow.Run.ArtistsWithUpcomingShow, byShow.Run.CoveredArtistsWithUpcomingShow = &noneTotal, &noneCovered
 	run = encodeRun(Build(byShow))
 	assert.Contains(t, run, "artists_with_upcoming_show", "a count of zero is written, not left out")
 	assert.InDelta(t, 0, run["covered_artists_with_upcoming_show"], 0)

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -26,6 +27,11 @@ func printable(s string) string {
 func Print(w io.Writer, r Report) {
 	p := func(format string, args ...any) { _, _ = fmt.Fprintf(w, format, args...) }
 	run := r.Run
+	rerunSendsFailed, remainingNote := "a rerun with the same --cache-dir sends for them again", "a rerun also retries the failed ones"
+	if RerunMayWalkOtherArtists(run) {
+		rerunSendsFailed = fmt.Sprintf("in next-show order a rerun sends for them only if they are still among its first %d artists", run.ArtistLimit)
+		remainingNote = "in next-show order a rerun may walk other artists"
+	}
 
 	p("=== MusicBrainz album labels: report (nothing written to the database) ===\n")
 	p("Database:        %s\nMusicBrainz API: %s\n", run.Database, run.MusicBrainzAPI)
@@ -35,9 +41,12 @@ func Print(w io.Writer, r Report) {
 	} else {
 		p("\nReaches all %d artists with a MusicBrainz id and their albums.\n", run.ArtistsWithMBID)
 	}
+	if run.ArtistOrder == OrderByNextShow && run.NextShowRankedAt != nil {
+		p("Walked in next-show order, ranked against the shows as of %s (the database's time at its read).\n", run.NextShowRankedAt.UTC().Format(time.RFC3339))
+	}
 	if r.LookupsFailed {
-		p("LOOKUPS FAILED: %d artist browses and %d album browses failed (listed in the JSON); a rerun with the same --cache-dir sends for them again.\n",
-			len(run.ArtistsFailed), run.AlbumBrowsesFailed)
+		p("LOOKUPS FAILED: %d artist browses and %d album browses failed (listed in the JSON); %s.\n",
+			len(run.ArtistsFailed), run.AlbumBrowsesFailed, rerunSendsFailed)
 	}
 	if n := len(run.CoveredArtistIDs); n > 0 {
 		if run.ArtistOrder == OrderByNextShow {
@@ -69,7 +78,7 @@ func Print(w io.Writer, r Report) {
 	p("   Artists done:                %d (truncated at the page bound: %d)\n", run.ArtistsDone, len(run.ArtistsTruncated))
 	p("   Artist browses failed:       %d\n", len(run.ArtistsFailed))
 	p("   Artists with an invalid id:  %d\n", len(run.ArtistsBadMBID))
-	p("   Artists remaining:           %d (within the limit, not reached; a rerun also retries the failed ones)\n", run.ArtistsRemaining)
+	p("   Artists remaining:           %d (within the limit, not reached; %s)\n", run.ArtistsRemaining, remainingNote)
 	p("   Artists past --limit:        %d\n", run.ArtistsBeyondLimit)
 	p("   Releases with no release group: %d\n", run.ReleasesWithoutReleaseGroup)
 	p("   Album browses needed:        %d (done %d, failed %d, truncated %d)\n",

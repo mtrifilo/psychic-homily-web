@@ -20,10 +20,9 @@
 // transaction. The walk covers the first --limit artists in that order when
 // --limit is set, and browses each artist's releases with labels, release
 // groups and artist credits, keeping the releases of our release groups. A
-// browse longer than
-// pipeline.ReleaseLabelBrowseMaxPages pages is reported as truncated: an
-// artist browse cut short keeps none of its releases, and a release-group
-// browse cut short keeps the pressings it walked. Each covered album no kept
+// browse longer than pipeline.ReleaseLabelBrowseMaxPages pages is reported as
+// truncated: an artist browse cut short keeps none of its releases, and a
+// release-group browse cut short keeps the pressings it walked. Each covered album no kept
 // artist browse returned gets one browse of its release group; the report
 // counts the albums taken from artist browses that may lack pressings
 // crediting only another of their artists. Every request goes through one
@@ -132,7 +131,7 @@ func main() {
 	flag.StringVar(&opts.cacheDir, "cache-dir", "", "Directory holding every MusicBrainz page answered, reused by a rerun (required)")
 	flag.StringVar(&opts.outPath, "out", "", "New file to receive the report as JSON (required; never overwritten)")
 	flag.IntVar(&opts.limit, "limit", 0, "Browse only the first N artists in --order (0 = all)")
-	flag.StringVar(&opts.order, "order", labelreport.OrderByID, `Order the artists are walked in: "id", or "next-show" (upcoming show soonest first, then most recent past show, then by id)`)
+	flag.StringVar(&opts.order, "order", labelreport.OrderByID, fmt.Sprintf("Order the artists are walked in: %q, or %q (upcoming show soonest first, then most recent past show, then by id)", labelreport.OrderByID, labelreport.OrderByNextShow))
 	flag.StringVar(&opts.mbBaseURL, "musicbrainz-base-url", "", "Loopback base URL of a fake MusicBrainz API, for local testing only")
 	flag.Parse()
 
@@ -314,17 +313,21 @@ func runReport(ctx context.Context, database *gorm.DB, api musicBrainzAPI, opts 
 		return err
 	}
 	_, _ = fmt.Fprintf(w, "\nReport written to %s. Nothing was written to the database.\n", opts.outPath)
+	rerunMayWalkOthers := labelreport.RerunMayWalkOtherArtists(report.Run)
 	if report.Run.Stopped {
-		_, _ = fmt.Fprintf(w, "\nSTOPPED: %s\nArtists done: %d; browse failed: %d; invalid id: %d; remaining: %d; albums not looked up: %d, of them %d with an invalid release group id, which no run browses. The pages saved so far stay in %s.\n"+
-			"To resume, run the same command again later with the same --cache-dir; saved pages are not requested again, and the remaining and failed artists and the other albums not looked up are browsed.\n",
+		resume := "To resume, run the same command again later with the same --cache-dir; saved pages are not requested again, and the remaining and failed artists and the other albums not looked up are browsed.\n"
+		if rerunMayWalkOthers {
+			resume = fmt.Sprintf("A rerun with the same --cache-dir requests no saved page again, but in next-show order it orders the artists by the shows as they stand when it runs, so its first %d artists may differ from this run's: a remaining or failed artist may fall outside them, and others may come in.\n", opts.limit)
+		}
+		_, _ = fmt.Fprintf(w, "\nSTOPPED: %s\nArtists done: %d; browse failed: %d; invalid id: %d; remaining: %d; albums not looked up: %d, of them %d with an invalid release group id, which no run browses. The pages saved so far stay in %s.\n"+resume,
 			report.Run.StopReason, report.Run.ArtistsDone, len(report.Run.ArtistsFailed), len(report.Run.ArtistsBadMBID),
 			report.Run.ArtistsRemaining, report.Albums.NotLookedUp, report.Run.AlbumsWithInvalidReleaseGroupID, opts.cacheDir)
-		if opts.order == labelreport.OrderByNextShow && opts.limit > 0 {
-			_, _ = fmt.Fprintf(w, "In next-show order a rerun orders the artists by the shows as they stand when it runs, so its first %d artists may differ from this run's.\n", opts.limit)
-		}
 		return errStopped
 	}
 	if report.LookupsFailed {
+		if rerunMayWalkOthers {
+			return fmt.Errorf("%w (in next-show order a rerun sends for them only if they are still among its first %d artists)", errLookupsFailed, opts.limit)
+		}
 		return errLookupsFailed
 	}
 	return nil

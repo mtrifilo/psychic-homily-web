@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -87,6 +88,7 @@ func TestCollect_MatchesByReleaseGroupAndFallsBackOnlyWhereNeeded(t *testing.T) 
 	assert.Equal(t, labelreport.OrderByID, run.ArtistOrder)
 	assert.Nil(t, run.ArtistsWithUpcomingShow, "the upcoming-show counts belong to the next-show order")
 	assert.Nil(t, run.CoveredArtistsWithUpcomingShow)
+	assert.Nil(t, run.NextShowRankedAt)
 	assert.Equal(t, 4, run.ArtistsDone)
 	assert.Equal(t, []uint{1, 2, 3, 4}, run.CoveredArtistIDs)
 	assert.Zero(t, run.ArtistsRemaining)
@@ -498,6 +500,7 @@ func TestCollect_NextShowOrderWalksInSnapshotOrder(t *testing.T) {
 	snap.Order = labelreport.OrderByNextShow
 	snap.Artists = []labelreport.Artist{snap.Artists[2], snap.Artists[0], snap.Artists[3], snap.Artists[1]}
 	snap.Upcoming = map[uint]bool{3: true, 4: true}
+	snap.RankedAt = time.Date(2026, 12, 21, 11, 20, 0, 0, time.UTC)
 	fake := &fakePages{answers: standardAnswers(t)}
 	var progress bytes.Buffer
 	in := collect(context.Background(), snap, 2, fake.pages(), newTestCache(t, t.TempDir()), &progress)
@@ -514,6 +517,8 @@ func TestCollect_NextShowOrderWalksInSnapshotOrder(t *testing.T) {
 	require.NotNil(t, run.CoveredArtistsWithUpcomingShow)
 	assert.Equal(t, 2, *run.ArtistsWithUpcomingShow)
 	assert.Equal(t, 1, *run.CoveredArtistsWithUpcomingShow, "Marissa is covered; Converge is past the limit")
+	require.NotNil(t, run.NextShowRankedAt)
+	assert.Equal(t, snap.RankedAt, *run.NextShowRankedAt)
 	ids := []uint{}
 	for _, a := range in.Albums {
 		ids = append(ids, a.ReleaseID)
