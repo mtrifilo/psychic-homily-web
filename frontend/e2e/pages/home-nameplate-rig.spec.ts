@@ -33,13 +33,15 @@ test.use({
   viewport: { width: 1440, height: 900 },
 })
 
-// Each case, and its teardown, gets the budget test.slow() would give: the
-// Canvas 2D case draws in full motion on the CPU, on a shard it shares.
-test.describe.configure({ timeout: 90_000 })
+// The project sets fullyParallel, which spreads one file's tests across
+// workers. These run in order in one worker instead (a retry rejoins that
+// queue): both cases draw on the CPU (WebGL2 through SwiftShader, or Canvas
+// 2D), so only one of them at a time loads the shard.
+test.describe.configure({ mode: 'default' })
 
-/** How long the rig may take to draw: on a loaded CI shard the dev server
- *  has served the rig's code 11 s after the page loaded, and one read of the
- *  mark has taken 9 s. */
+/** How long the rig, and the pause button that waits on the same account
+ *  preferences, may take to show: on a loaded CI shard the dev server can
+ *  serve the rig's code late, and one read of the mark can take seconds. */
 const RIG_DRAWN_TIMEOUT_MS = 25_000
 
 async function expectNameplateRigDrawnWith(page: Page, renderer: 'webgl2' | 'canvas2d') {
@@ -64,7 +66,7 @@ async function expectNameplateRigDrawnWith(page: Page, renderer: 'webgl2' | 'can
   const pauseButton = page.getByRole('button', { name: 'Pause animation', exact: true })
   // The button and the rig both wait for the account's preferences. Reduced
   // motion draws no button, so at rest the wait below covers that one too.
-  if (!atRest) await expect(pauseButton).toBeVisible({ timeout: 15_000 })
+  if (!atRest) await expect(pauseButton).toBeVisible({ timeout: RIG_DRAWN_TIMEOUT_MS })
   await expect(async () => {
     const drawn = await mark.evaluate((el, readFlatPixels) => {
       const opacity = (node: Element | null | undefined) =>
@@ -142,6 +144,9 @@ test.describe('Homepage nameplate rig (signed in)', () => {
   test('draws with Canvas 2D where the browser offers no WebGL2, with its pause button', async ({
     authenticatedPage: page,
   }) => {
+    // Full motion on the CPU: this case, and its teardown, gets the budget
+    // test.slow() gives.
+    test.slow()
     await pinCanvas2D(page)
     await expectNameplateRigDrawnWith(page, 'canvas2d')
   })
