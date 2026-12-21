@@ -149,6 +149,20 @@ describe("recordRefresh", () => {
 
     expect(postFn).toHaveBeenCalledWith("/admin/sources/refresh", { entity_type: "label", entity_id: 5 });
   });
+
+  test("sends the event list when given, an empty one included", async () => {
+    const postFn = mock(() => Promise.resolve(sample()));
+    const client = createMockClient({ post: postFn });
+    const events = [{ key: "id:1", date: "2027-01-01", hash: "a".repeat(64), title: "T" }];
+
+    await recordRefresh(client, "venue", "7", "deadbeef", events);
+    await recordRefresh(client, "venue", "7", "deadbeef", []);
+
+    expect(postFn.mock.calls).toEqual([
+      ["/admin/sources/refresh", { entity_type: "venue", entity_id: 7, content_hash: "deadbeef", events }],
+      ["/admin/sources/refresh", { entity_type: "venue", entity_id: 7, content_hash: "deadbeef", events: [] }],
+    ] as unknown as typeof postFn.mock.calls);
+  });
 });
 
 describe("validateFetchKind", () => {
@@ -229,6 +243,14 @@ describe("getSource", () => {
     expect(getFn).toHaveBeenCalledWith("/admin/sources/venue/7", undefined, keepExactNumbers);
     expect(out.fetch_kind).toBe("some_kind");
     expect(out.fetch_config).toEqual({ a: 1 });
+    // A response without a list array reads as no stored list.
+    expect(out.last_events).toBeNull();
+  });
+
+  test("returns the stored event list", async () => {
+    const events = [{ key: "id:1", date: "2027-01-01", hash: "a".repeat(64), title: "T" }];
+    const client = createMockClient({ get: mock(() => Promise.resolve({ ...sample(), last_events: events })) });
+    expect((await getSource(client, "venue", "7")).last_events).toEqual(events);
   });
 
   test("rejects a bad entity before calling the API", async () => {

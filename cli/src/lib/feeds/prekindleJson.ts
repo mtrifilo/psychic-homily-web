@@ -7,10 +7,12 @@
  * is the published start and so music_at), name (the title when it says more
  * than the first act), performer[].name (the bill, already split by the feed,
  * in its order and with no slots stated), eventStatus (only EventScheduled is
- * kept), offers.lowPrice, offers.url (the ticket link) and location.name (the
- * room).
+ * kept), offers.lowPrice, offers.url (the ticket link), location.name (the
+ * room) and url (the event's own Prekindle page, which carries its event
+ * number; the feed has no separate id field, so the page URL is the event's
+ * key in the stored event list).
  */
-import { cleanText, httpUrl, positivePrice, sameName, splitLocalDateTime, titleBeyondAct } from "./fields";
+import { cleanText, feedId, httpUrl, positivePrice, sameName, splitLocalDateTime, titleBeyondAct } from "./fields";
 import { isObject, mapFeedEvents, objectOrEmpty, parseFeedJSON } from "./json";
 import { FeedError, type FeedAct, type FeedAdapter, type FeedEvent, type FeedPage } from "./types";
 
@@ -54,6 +56,8 @@ function toEvent(raw: Record<string, unknown>): FeedEvent {
   if (room) event.room = room;
   const status = statusName(raw.eventStatus);
   if (status !== SCHEDULED) event.feedExcluded = status ? `status ${status}` : "no event status";
+  const id = feedId(httpUrl(raw.url));
+  if (id !== undefined) event.feedId = id;
   return event;
 }
 

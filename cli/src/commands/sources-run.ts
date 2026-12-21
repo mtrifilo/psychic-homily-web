@@ -2,16 +2,18 @@
  * `ph sources run`: check venue sources against their stored recipe by script.
  *
  * It detects change and never imports: it never creates, edits or hides a
- * show, artist or venue. It fetches each feed, checks it, hashes its upcoming
- * events and compares that with the stored hash. The only writes it can make
- * are to the source's own row: a refresh stamp or a failure record.
+ * show, artist or venue. It fetches each feed, checks it, and compares its
+ * upcoming events with the event list the source's last stamp recorded,
+ * naming the events that are new, changed or gone. The only writes it can
+ * make are to the source's own row: a refresh stamp (the content hash and the
+ * event list) or a failure record.
  *
  * Without --confirm or --mark-refreshed it writes nothing. With --confirm an
- * unchanged source is stamped with its hash and a failing one has its failure
- * recorded; a changed source is left unstamped, so it stays stale for an
- * agent's refresh. After that refresh, --mark-refreshed <hash> stamps one
- * source when its feed passes the checks and still hashes to the hash the
- * agent refreshed against.
+ * unchanged source is stamped with its hash and event list and a failing one
+ * has its failure recorded; a changed source is left unstamped, so it stays
+ * stale for an agent's refresh. After that refresh, --mark-refreshed <hash>
+ * stamps one source, with its event list, when its feed passes the checks and
+ * still hashes to the hash the agent refreshed against.
  */
 import { APIClient, APIError } from "../lib/api";
 import type { EnvironmentConfig } from "../lib/types";
@@ -23,6 +25,7 @@ import { dayInZone } from "../lib/showTimes";
 import { resolveVenueTimezone } from "../lib/timezone";
 import { adapterFor, parseRecipe, readFeed, scriptedKinds, FeedError, type FeedAdapter, type FeedFetcher } from "../lib/feeds";
 import { contentHash } from "../lib/feeds/contentHash";
+import { compareEvents, eventEntries, hasChanges, MAX_STORED_EVENTS, type EventChanges } from "../lib/feeds/eventList";
 import { createFeedFetcher } from "../lib/feeds/fetchFeed";
 import { countCheck, screenEvents, upcomingCheck, type CheckResult, type DroppedCounts } from "../lib/feeds/screen";
 import { bestVenueMatch } from "./submit-show";
@@ -34,6 +37,7 @@ import {
   recordRefresh,
   truncateFailureReason,
   type SourceConfigInfo,
+  type SourceDetail,
 } from "./sources";
 
 export type Outcome = "unchanged" | "changed" | "failed" | "error";
@@ -62,10 +66,19 @@ export interface SourceReport {
   events_kept: number;
   dropped: DroppedCounts;
   checks: CheckResult[];
-  /** "changed": the hash differs from the stored one; unless stamped, the source needs an agent refresh. */
+  /** "changed": events are new, changed or gone since the last stamp; unless stamped, the source needs an agent refresh. */
   outcome: Outcome;
-  /** The hash stored by the last stamped refresh, which content_hash is compared with. */
+  /**
+   * What the upcoming events were compared with: the stored event list, or,
+   * for a source whose last stamp recorded none, the stored content hash.
+   * Null when the run ended before comparing.
+   */
+  compared_with: "event list" | "content hash" | null;
+  /** The comparison with the stored event list; null unless compared_with is "event list". */
+  event_changes: EventChanges | null;
+  /** The hash stored by the last stamped refresh. */
   previous_content_hash: string | null;
+  /** The fingerprint --mark-refreshed matches: the hash of the upcoming events. */
   content_hash: string | null;
   stamped: boolean;
   failure_recorded: boolean;
@@ -108,7 +121,8 @@ export function writeMode(flags: WriteFlags): WriteMode {
 }
 
 export interface SelectedSources {
-  run: SourceConfigInfo[];
+  /** Read by the source read route, so each carries its stored event list. */
+  run: SourceDetail[];
   /** Sources the script cannot check: their kind has no adapter, or they are not venues. */
   noAdapter: SourceConfigInfo[];
 }
@@ -120,8 +134,9 @@ function adapterForSource(source: SourceConfigInfo): FeedAdapter | undefined {
 
 /**
  * One source by type and id, or the N stalest venue sources whose kind has an
- * adapter. With --stale, noAdapter is every registered source the script
- * cannot check, whatever N is.
+ * adapter, each then read by the source read route for its stored event list
+ * (the list route never carries it). With --stale, noAdapter is every
+ * registered source the script cannot check, whatever N is.
  */
 export async function selectSources(client: APIClient, selection: Selection): Promise<SelectedSources> {
   const single = selection.entityType !== undefined || selection.entityId !== undefined;
@@ -145,18 +160,20 @@ export async function selectSources(client: APIClient, selection: Selection): Pr
   const n = Number(selection.stale);
   if (!Number.isInteger(n) || n <= 0) throw new Error(`--stale must be a positive integer, got "${selection.stale}"`);
   const all = await listStale(client, { maxFailures: selection.maxFailures });
-  const run: SourceConfigInfo[] = [];
+  const picked: SourceConfigInfo[] = [];
   const noAdapter: SourceConfigInfo[] = [];
   for (const source of all) {
     if (!adapterForSource(source)) noAdapter.push(source);
-    else if (run.length < n) run.push(source);
+    else if (picked.length < n) picked.push(source);
   }
+  const run: SourceDetail[] = [];
+  for (const source of picked) run.push(await getSource(client, source.entity_type, String(source.entity_id)));
   return { run, noAdapter };
 }
 
 // --- One source ---
 
-function blankReport(source: SourceConfigInfo): SourceReport {
+function blankReport(source: SourceDetail): SourceReport {
   return {
     entity_type: source.entity_type,
     entity_id: source.entity_id,
@@ -167,6 +184,8 @@ function blankReport(source: SourceConfigInfo): SourceReport {
     dropped: { feed_excluded: 0, other_room: 0, undated: 0, past: 0, far_future: 0 },
     checks: [],
     outcome: "failed",
+    compared_with: null,
+    event_changes: null,
     previous_content_hash: source.last_content_hash,
     content_hash: null,
     stamped: false,
@@ -227,23 +246,29 @@ function failedChecksReason(checks: CheckResult[]): string {
 }
 
 /**
- * Check one source. Outcomes:
- *  - "unchanged": the checks pass and the upcoming events hash to the stored
- *    hash, or the feed has no upcoming event and none is stored. "confirm"
- *    stamps the refresh with the hash.
- *  - "changed": the checks pass and the hash differs. Nothing is stamped, so
- *    the source stays stale until an agent refreshes it.
+ * Check one source. With a stored event list, the feed's upcoming events are
+ * compared with it (see compareEvents): an event that has passed since the
+ * stamp changes nothing. With none stored (the source was last stamped
+ * without one), the content hash is compared, as before lists were stored.
+ * Outcomes:
+ *  - "unchanged": the checks pass, and no event is new, changed or gone; or,
+ *    with no stored list, the upcoming events hash to the stored hash or the
+ *    feed has no upcoming event and none is stored. "confirm" stamps the
+ *    refresh with the hash and the event list.
+ *  - "changed": the checks pass and the comparison differs. Nothing is
+ *    stamped, so the source stays stale until an agent refreshes it.
  *  - "failed": a FeedError (the recipe, the feed, or the path to it,
- *    including this machine's own DNS or network, and the source's venue no
- *    longer existing, a 404 from our API) or a failed check. "confirm"
- *    records the failure.
+ *    including this machine's own DNS or network, the source's venue no
+ *    longer existing, a 404 from our API, and a feed with more upcoming
+ *    events than a stored list holds) or a failed check. "confirm" records
+ *    the failure.
  *  - "error", recorded nowhere: any other failure of our own API (the venue
  *    lookup other than a 404, the venue search, the stored count, or a write).
  * "mark-refreshed" stamps an unchanged or changed source with its current
- * hash only when that hash is the expected one, and never records a failure.
- * Writes go only to the source's own row.
+ * hash and event list only when that hash is the expected one, and never
+ * records a failure. Writes go only to the source's own row.
  */
-export async function checkSource(source: SourceConfigInfo, deps: RunDeps, mode: WriteMode): Promise<SourceReport> {
+export async function checkSource(source: SourceDetail, deps: RunDeps, mode: WriteMode): Promise<SourceReport> {
   const report = blankReport(source);
   const label = `scripted check (${source.fetch_kind ?? "no kind"})`;
   const fail = async (reason: string): Promise<SourceReport> => {
@@ -285,11 +310,22 @@ export async function checkSource(source: SourceConfigInfo, deps: RunDeps, mode:
     report.checks.push(countCheck(upcoming.length, stored));
 
     if (report.checks.some((c) => !c.passed)) return await fail(failedChecksReason(report.checks));
+    if (upcoming.length > MAX_STORED_EVENTS) {
+      throw new FeedError(`the feed has ${upcoming.length} upcoming events; a source's stored event list holds at most ${MAX_STORED_EVENTS}`);
+    }
 
     const hash = contentHash(upcoming);
+    const entries = eventEntries(upcoming);
     report.content_hash = hash;
-    // The checks passed, so an empty feed here means nothing upcoming is stored either.
-    report.outcome = upcoming.length === 0 || hash === source.last_content_hash ? "unchanged" : "changed";
+    if (source.last_events !== null) {
+      report.compared_with = "event list";
+      report.event_changes = compareEvents(entries, source.last_events, today);
+      report.outcome = hasChanges(report.event_changes) ? "changed" : "unchanged";
+    } else {
+      report.compared_with = "content hash";
+      // The checks passed, so an empty feed here means nothing upcoming is stored either.
+      report.outcome = upcoming.length === 0 || hash === source.last_content_hash ? "unchanged" : "changed";
+    }
     if (mode.kind === "mark-refreshed" && hash !== mode.expectedHash) {
       report.reason =
         `the upcoming events now hash to ${hash}, not ${mode.expectedHash}: the feed changed, or the venue's day (now ${today}) ` +
@@ -298,7 +334,7 @@ export async function checkSource(source: SourceConfigInfo, deps: RunDeps, mode:
     }
     const stamp = mode.kind === "confirm" ? report.outcome === "unchanged" : mode.kind === "mark-refreshed" && hash === mode.expectedHash;
     if (stamp) {
-      await recordRefresh(deps.client, source.entity_type, String(source.entity_id), hash);
+      await recordRefresh(deps.client, source.entity_type, String(source.entity_id), hash, entries);
       report.stamped = true;
     }
     return report;
@@ -377,7 +413,23 @@ function printReport(r: SourceReport, mode: WriteMode): void {
     else display.error(line);
   }
   if (r.content_hash) display.kv("content hash", `${r.content_hash} (stored: ${printable(r.previous_content_hash ?? "none")})`);
+  for (const line of changeLines(r)) display.kv("changes", line);
   display.kv("result", resultLine(r, mode));
+}
+
+/** What the comparison found, for the text report; empty when the run ended before comparing. */
+export function changeLines(r: SourceReport): string[] {
+  if (r.compared_with === "content hash") return ["no stored event list; compared by content hash"];
+  const c = r.event_changes;
+  if (c === null) return [];
+  const lines = [`${c.new.count} new, ${c.changed.count} changed, ${c.gone.count} gone since the last stamp`];
+  for (const [label, group] of [["new", c.new], ["changed", c.changed], ["gone", c.gone]] as const) {
+    if (group.count === 0) continue;
+    const sample = group.sample.map((e) => `${printable(e.date)} ${printable(e.title || "(no title)")}`).join("; ");
+    const more = group.count > group.sample.length ? `; and ${group.count - group.sample.length} more` : "";
+    lines.push(`  ${label}: ${sample}${more}`);
+  }
+  return lines;
 }
 
 function printNoAdapter(noAdapter: SourceConfigInfo[]): void {

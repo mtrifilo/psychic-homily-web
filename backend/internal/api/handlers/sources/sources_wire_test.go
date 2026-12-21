@@ -3,7 +3,9 @@ package sources
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -133,7 +135,63 @@ func TestSourcesWire(t *testing.T) {
 		}
 	})
 
+	t.Run("an event list stamped over the wire is returned only by the read of one source", func(t *testing.T) {
+		if got := get(t); got["last_events"] != nil {
+			t.Fatalf("a source never stamped with a list has one: %v", got["last_events"])
+		}
+		event := map[string]any{"key": "id:1518071", "date": "2026-12-26", "hash": strings.Repeat("a", 64), "title": "Kat Edmonson"}
+		resp := api.Post("/admin/sources/refresh", map[string]any{
+			"entity_type": "venue", "entity_id": 7, "content_hash": strings.Repeat("b", 64), "events": []any{event},
+		})
+		stamped := decodeSource(t, resp.Code, resp.Body.Bytes(), http.StatusOK)
+		if _, has := stamped["last_events"]; has {
+			t.Fatalf("the refresh response carries the list: %v", stamped)
+		}
+
+		one := get(t)
+		list, ok := one["last_events"].([]any)
+		if !ok || len(list) != 1 {
+			t.Fatalf("GET one last_events = %v", one["last_events"])
+		}
+		if got := list[0].(map[string]any); got["key"] != event["key"] || got["date"] != event["date"] || got["hash"] != event["hash"] || got["title"] != event["title"] {
+			t.Fatalf("GET one event = %v, want %v", got, event)
+		}
+
+		resp = api.Get("/admin/sources")
+		var rows struct {
+			Sources []map[string]any `json:"sources"`
+		}
+		if err := json.Unmarshal(resp.Body.Bytes(), &rows); err != nil || len(rows.Sources) != 1 {
+			t.Fatalf("GET list: %v, body %s", err, resp.Body.Bytes())
+		}
+		if _, has := rows.Sources[0]["last_events"]; has {
+			t.Fatalf("GET list row carries the list: %v", rows.Sources[0])
+		}
+
+		resp = api.Post("/admin/sources/refresh", map[string]any{"entity_type": "venue", "entity_id": 7, "events": []any{}})
+		decodeSource(t, resp.Code, resp.Body.Bytes(), http.StatusOK)
+		if got, ok := get(t)["last_events"].([]any); !ok || len(got) != 0 {
+			t.Fatalf("an empty list stamped over the wire reads back as %v", get(t)["last_events"])
+		}
+
+		for name, body := range map[string]map[string]any{
+			"null":    {"entity_type": "venue", "entity_id": 7, "events": nil},
+			"omitted": {"entity_type": "venue", "entity_id": 7},
+		} {
+			resp = api.Post("/admin/sources/refresh", map[string]any{"entity_type": "venue", "entity_id": 7, "events": []any{event}})
+			decodeSource(t, resp.Code, resp.Body.Bytes(), http.StatusOK)
+			resp = api.Post("/admin/sources/refresh", body)
+			decodeSource(t, resp.Code, resp.Body.Bytes(), http.StatusOK)
+			if got := get(t); got["last_events"] != nil {
+				t.Fatalf("%s: a stamp without a list left one stored: %v", name, got["last_events"])
+			}
+		}
+	})
+
 	t.Run("refusals", func(t *testing.T) {
+		stampEvents := func(events []any) int {
+			return api.Post("/admin/sources/refresh", map[string]any{"entity_type": "venue", "entity_id": 7, "events": events}).Code
+		}
 		cases := []struct {
 			name   string
 			do     func() int
@@ -149,6 +207,28 @@ func TestSourcesWire(t *testing.T) {
 			}, http.StatusUnprocessableEntity},
 			{"config that is not an object", func() int {
 				return api.Put("/admin/sources/recipe", map[string]any{"entity_type": "venue", "entity_id": 7, "fetch_kind": "k", "fetch_config": []int{1}}).Code
+			}, http.StatusUnprocessableEntity},
+			{"event with a malformed date", func() int {
+				return stampEvents([]any{map[string]any{"key": "id:1", "date": "2027-1-1", "hash": strings.Repeat("a", 64), "title": ""}})
+			}, http.StatusUnprocessableEntity},
+			{"event with a date that is not a real day", func() int {
+				return stampEvents([]any{map[string]any{"key": "id:1", "date": "2027-02-30", "hash": strings.Repeat("a", 64), "title": ""}})
+			}, http.StatusUnprocessableEntity},
+			{"event with a key outside the pattern", func() int {
+				return stampEvents([]any{map[string]any{"key": "id 1", "date": "2027-01-01", "hash": strings.Repeat("a", 64), "title": ""}})
+			}, http.StatusUnprocessableEntity},
+			{"event with a short hash", func() int {
+				return stampEvents([]any{map[string]any{"key": "id:1", "date": "2027-01-01", "hash": "abc", "title": ""}})
+			}, http.StatusUnprocessableEntity},
+			{"event with no title field", func() int {
+				return stampEvents([]any{map[string]any{"key": "id:1", "date": "2027-01-01", "hash": strings.Repeat("a", 64)}})
+			}, http.StatusUnprocessableEntity},
+			{"more events than the limit", func() int {
+				events := make([]any, sourceregistry.MaxSourceEvents+1)
+				for i := range events {
+					events[i] = map[string]any{"key": fmt.Sprintf("id:%d", i), "date": "2027-01-01", "hash": strings.Repeat("a", 64), "title": ""}
+				}
+				return stampEvents(events)
 			}, http.StatusUnprocessableEntity},
 		}
 		for _, tc := range cases {

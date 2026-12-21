@@ -104,13 +104,46 @@ type GetSourceRequest struct {
 	EntityID   uint   `path:"entity_id" doc:"ID of the venue or label"`
 }
 
+// SourceEventInfo is one event of a source's stored event list. Its tags
+// repeat sourceregistry's MaxEventKeyLength, MaxEventTitleLength and event
+// patterns so the bounds are in the OpenAPI schema; change them together.
+type SourceEventInfo struct {
+	Key   string `json:"key" minLength:"1" maxLength:"128" pattern:"^[!-~]+$" doc:"Identifies the event across reads of the same feed: 1 to 128 printable ASCII characters, no space, unique in the list"`
+	Date  string `json:"date" pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}$" doc:"The event's venue-local day, YYYY-MM-DD"`
+	Hash  string `json:"hash" pattern:"^[0-9a-f]{64}$" doc:"64 lowercase hex digits over the event's fields; differs when the event changed"`
+	Title string `json:"title" maxLength:"120" doc:"A label for reports, at most 120 characters with no control character; never compared"`
+}
+
+func toEventInfos(events adminm.SourceEvents) []SourceEventInfo {
+	out := make([]SourceEventInfo, len(events))
+	for i, e := range events {
+		out[i] = SourceEventInfo(e)
+	}
+	return out
+}
+
+func fromEventInfos(events []SourceEventInfo) []adminm.SourceEvent {
+	out := make([]adminm.SourceEvent, len(events))
+	for i, e := range events {
+		out[i] = adminm.SourceEvent(e)
+	}
+	return out
+}
+
+// SourceDetailInfo is one source-config row with the event list its last
+// refresh stamp carried. Only the read of one source returns the list.
+type SourceDetailInfo struct {
+	SourceConfigInfo
+	LastEvents *[]SourceEventInfo `json:"last_events" doc:"The upcoming events the last refresh stamp recorded; null when that stamp recorded none"`
+}
+
 // GetSourceResponse is the Huma response for GET /admin/sources/{entity_type}/{entity_id}.
 type GetSourceResponse struct {
-	Body SourceConfigInfo
+	Body SourceDetailInfo
 }
 
 // GetHandler handles GET /admin/sources/{entity_type}/{entity_id}: one source
-// with its fetch recipe and failure state.
+// with its fetch recipe, failure state and stored event list.
 func (h *SourceHandler) GetHandler(ctx context.Context, req *GetSourceRequest) (*GetSourceResponse, error) {
 	cfg, err := h.svc.GetByEntity(req.EntityType, req.EntityID)
 	if err != nil {
@@ -120,7 +153,12 @@ func (h *SourceHandler) GetHandler(ctx context.Context, req *GetSourceRequest) (
 	if cfg == nil {
 		return nil, huma.Error404NotFound("Source config not registered for this entity")
 	}
-	return &GetSourceResponse{Body: toInfo(cfg)}, nil
+	detail := SourceDetailInfo{SourceConfigInfo: toInfo(cfg)}
+	if cfg.LastEvents != nil {
+		events := toEventInfos(*cfg.LastEvents)
+		detail.LastEvents = &events
+	}
+	return &GetSourceResponse{Body: detail}, nil
 }
 
 // --- Register (upsert) ---
@@ -190,11 +228,14 @@ func (h *SourceHandler) SetRecipeHandler(ctx context.Context, req *SetRecipeRequ
 // --- Record refresh ---
 
 // RefreshSourceRequest is the Huma request for POST /admin/sources/refresh.
+// events' maxItems repeats sourceregistry's MaxSourceEvents; change them
+// together.
 type RefreshSourceRequest struct {
 	Body struct {
-		EntityType  string  `json:"entity_type" enum:"venue,label" doc:"Entity kind"`
-		EntityID    uint    `json:"entity_id" doc:"ID of the venue or label"`
-		ContentHash *string `json:"content_hash,omitempty" required:"false" doc:"Optional content hash for change detection"`
+		EntityType  string             `json:"entity_type" enum:"venue,label" doc:"Entity kind"`
+		EntityID    uint               `json:"entity_id" doc:"ID of the venue or label"`
+		ContentHash *string            `json:"content_hash,omitempty" required:"false" doc:"Optional content hash for change detection"`
+		Events      *[]SourceEventInfo `json:"events,omitempty" required:"false" maxItems:"1000" doc:"The source's upcoming events as this refresh read them, at most 1000, replacing the stored list. Omitted or null clears the stored list."`
 	}
 }
 
@@ -203,10 +244,16 @@ type RefreshSourceResponse struct {
 	Body SourceConfigInfo
 }
 
-// RefreshHandler handles POST /admin/sources/refresh — stamp a successful refresh.
+// RefreshHandler handles POST /admin/sources/refresh: stamp a successful
+// refresh and replace the stored event list. The response omits the list.
 func (h *SourceHandler) RefreshHandler(ctx context.Context, req *RefreshSourceRequest) (*RefreshSourceResponse, error) {
+	var events *[]adminm.SourceEvent
+	if req.Body.Events != nil {
+		converted := fromEventInfos(*req.Body.Events)
+		events = &converted
+	}
 	out, err := h.mutate(ctx, req.Body.EntityType, req.Body.EntityID, func() error {
-		return h.svc.RecordRefresh(req.Body.EntityType, req.Body.EntityID, req.Body.ContentHash)
+		return h.svc.RecordRefresh(req.Body.EntityType, req.Body.EntityID, req.Body.ContentHash, events)
 	})
 	if err != nil {
 		return nil, err

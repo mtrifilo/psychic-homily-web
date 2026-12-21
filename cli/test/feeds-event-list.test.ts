@@ -1,0 +1,149 @@
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  compareEvents,
+  eventEntries,
+  eventHash,
+  hasChanges,
+  MAX_EVENT_KEY_LENGTH,
+  MAX_EVENT_TITLE_LENGTH,
+  type StoredEvent,
+} from "../src/lib/feeds/eventList";
+import { aegJsonAdapter } from "../src/lib/feeds/aegJson";
+import { prekindleJsonAdapter } from "../src/lib/feeds/prekindleJson";
+import { tribeEventsRestAdapter } from "../src/lib/feeds/tribeEventsRest";
+import type { FeedEvent } from "../src/lib/feeds/types";
+
+function fixture(name: string): string {
+  return readFileSync(join(import.meta.dir, "fixtures", "feeds", name), "utf8");
+}
+
+const KEY = /^[!-~]+$/;
+
+function event(overrides: Partial<FeedEvent> = {}): FeedEvent {
+  return { date: "2027-01-01", title: "A Show", acts: [{ name: "A" }], ...overrides };
+}
+
+describe("event keys per adapter", () => {
+  test("aeg-json keys by eventId", () => {
+    const events = aegJsonAdapter.parsePage(fixture("aeg-json-venue-1486.json")).events;
+    expect(events.map((e) => e.feedId)).toEqual(["1518071", "1396781", "1704411", "1653822", "1566299", "1617107"]);
+    expect(eventEntries(events.slice(0, 1))[0].key).toBe("id:1518071");
+  });
+
+  test("tribe-events-rest keys by id", () => {
+    const events = [
+      ...tribeEventsRestAdapter.parsePage(fixture("tribe-events-rest-venue-1858-page1.json")).events,
+      ...tribeEventsRestAdapter.parsePage(fixture("tribe-events-rest-venue-1858-page2.json")).events,
+    ];
+    expect(events[0].feedId).toBe("8209");
+    expect(new Set(events.map((e) => e.feedId)).size).toBe(events.length);
+  });
+
+  test("prekindle-json, which has no id field, keys by the event's own page URL", () => {
+    const events = prekindleJsonAdapter.parsePage(fixture("prekindle-json-venue-557.json")).events;
+    expect(events[0].feedId).toBe("http://www.prekindle.com/event/15185-kat-edmonson-houston");
+    const entries = eventEntries(events.filter((e) => e.date !== null));
+    for (const e of entries) {
+      expect(e.key).toStartWith("id:http://www.prekindle.com/event/");
+      expect(e.key).toMatch(KEY);
+    }
+  });
+});
+
+describe("eventEntries", () => {
+  test("an event with no usable feed id keys by its date and normalised title", () => {
+    const plain = eventEntries([event({ title: "Árvore  &  Friends!" })])[0];
+    expect(plain.key).toMatch(/^dt:2027-01-01:[0-9a-f]{24}$/);
+    // Case, accents, punctuation and spacing do not move the key; the hash still moves.
+    const respelled = eventEntries([event({ title: "arvore friends" })])[0];
+    expect(respelled.key).toBe(plain.key);
+    expect(respelled.hash).not.toBe(plain.hash);
+    for (const id of ["has space", "é", "x".repeat(101)]) {
+      expect(eventEntries([event({ feedId: id })])[0].key).toStartWith("dt:2027-01-01:");
+    }
+    // With no title, the acts stand in.
+    const untitled = eventEntries([event({ title: undefined, acts: [{ name: "Act One" }, { name: "Act Two" }] })])[0];
+    expect(untitled.title).toBe("Act One, Act Two");
+  });
+
+  test("events sharing a key get stable suffixes that never collide with another event's key", () => {
+    const early = event({ feedId: "5", musicAt: "7:00 PM" });
+    const late = event({ feedId: "5", musicAt: "10:00 PM" });
+    const sneaky = event({ feedId: "5#2", title: "Another" });
+    const a = eventEntries([early, late, sneaky]);
+    const b = eventEntries([sneaky, late, early]);
+    expect(a).toEqual(b);
+    const keys = a.map((e) => e.key);
+    expect(new Set(keys).size).toBe(3);
+    expect(keys).toContain("id:5");
+    expect(keys).toContain("id:5#2");
+    expect(keys).toContain("id:5#3");
+  });
+
+  test("keys and titles stay inside the backend's bounds", () => {
+    const entries = eventEntries([
+      event({ feedId: "k".repeat(100) }),
+      event({ feedId: "k".repeat(100), musicAt: "9:00 PM" }),
+      event({ title: "é".repeat(500) }),
+    ]);
+    for (const e of entries) {
+      expect(e.key.length).toBeLessThanOrEqual(MAX_EVENT_KEY_LENGTH);
+      expect(e.key).toMatch(KEY);
+      expect([...e.title].length).toBeLessThanOrEqual(MAX_EVENT_TITLE_LENGTH);
+    }
+    expect(entries.find((e) => e.title.length > 100)!.title).toEndWith("...");
+  });
+
+  test("the hash moves with any hashed field and ignores the feed id and room", () => {
+    const base = eventHash(event());
+    expect(eventHash(event({ price: 20 }))).not.toBe(base);
+    expect(eventHash(event({ date: "2027-01-02" }))).not.toBe(base);
+    expect(eventHash(event({ feedId: "1", room: "Hall" }))).toBe(base);
+  });
+});
+
+describe("compareEvents", () => {
+  const stored: StoredEvent[] = [
+    { key: "id:1", date: "2026-12-20", hash: "a".repeat(64), title: "Passed" },
+    { key: "id:2", date: "2026-12-25", hash: "b".repeat(64), title: "Tonight" },
+    { key: "id:3", date: "2027-01-10", hash: "c".repeat(64), title: "Later" },
+  ];
+  const today = "2026-12-25";
+
+  test("the same upcoming events, with a passed one dropped, change nothing", () => {
+    const changes = compareEvents(stored.slice(1), stored, today);
+    expect(hasChanges(changes)).toBe(false);
+  });
+
+  test("names new, changed and gone events; a stored event today is still upcoming", () => {
+    const current: StoredEvent[] = [
+      { key: "id:3", date: "2027-01-10", hash: "d".repeat(64), title: "Later, moved doors" },
+      { key: "id:4", date: "2027-02-01", hash: "e".repeat(64), title: "Brand new" },
+    ];
+    const changes = compareEvents(current, stored, today);
+    expect(changes.new).toEqual({ count: 1, sample: [{ date: "2027-02-01", title: "Brand new" }] });
+    expect(changes.changed).toEqual({ count: 1, sample: [{ date: "2027-01-10", title: "Later, moved doors" }] });
+    expect(changes.gone).toEqual({ count: 1, sample: [{ date: "2026-12-25", title: "Tonight" }] });
+    expect(hasChanges(changes)).toBe(true);
+  });
+
+  test("a stored event that passed and is listed again on a later day is changed, not new", () => {
+    const current: StoredEvent[] = [...stored.slice(1), { key: "id:1", date: "2027-03-01", hash: "f".repeat(64), title: "Passed" }];
+    const changes = compareEvents(current, stored, today);
+    expect([changes.new.count, changes.changed.count, changes.gone.count]).toEqual([0, 1, 0]);
+  });
+
+  test("samples are the earliest few, with the full count", () => {
+    const current: StoredEvent[] = ["2027-05-01", "2027-03-01", "2027-04-01", "2027-02-01"].map((date, i) => ({
+      key: `id:n${i}`,
+      date,
+      hash: "0".repeat(64),
+      title: `T${i}`,
+    }));
+    const changes = compareEvents(current, [], today);
+    expect(changes.new.count).toBe(4);
+    expect(changes.new.sample.map((e) => e.date)).toEqual(["2027-02-01", "2027-03-01", "2027-04-01"]);
+  });
+});

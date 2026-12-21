@@ -14578,6 +14578,8 @@ export interface components {
              * @enum {string}
              */
             entity_type: "venue" | "label";
+            /** @description The source's upcoming events as this refresh read them, at most 1000, replacing the stored list. Omitted or null clears the stored list. */
+            events?: components["schemas"]["SourceEventInfo"][];
         };
         RefreshTokenResponseBody: {
             /**
@@ -16045,6 +16047,46 @@ export interface components {
             source_url: string | null;
             /** Format: date-time */
             updated_at: string;
+        };
+        SourceDetailInfo: {
+            /** Format: int64 */
+            consecutive_failures: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: int64 */
+            entity_id: number;
+            entity_type: string;
+            /** @description JSON object with the settings for fetch_kind */
+            fetch_config: unknown;
+            /** @description How the source is fetched, in a-z, 0-9, _ and - */
+            fetch_kind: string | null;
+            /** Format: int64 */
+            id: number;
+            last_content_hash: string | null;
+            /** @description The upcoming events the last refresh stamp recorded; null when that stamp recorded none */
+            last_events: components["schemas"]["SourceEventInfo"][] | null;
+            /** @description Reason given with the most recent failed refresh; cleared by a successful refresh */
+            last_failure_reason: string | null;
+            /** Format: date-time */
+            last_refreshed_at: string | null;
+            /**
+             * Format: date-time
+             * @description When the recipe was last written
+             */
+            recipe_checked_at: string | null;
+            source_url: string | null;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        SourceEventInfo: {
+            /** @description The event's venue-local day, YYYY-MM-DD */
+            date: string;
+            /** @description 64 lowercase hex digits over the event's fields; differs when the event changed */
+            hash: string;
+            /** @description Identifies the event across reads of the same feed: 1 to 128 printable ASCII characters, no space, unique in the list */
+            key: string;
+            /** @description A label for reports, at most 120 characters with no control character; never compared */
+            title: string;
         };
         StartOAuthLinkResponseBody: {
             success: boolean;
@@ -20840,7 +20882,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SourceConfigInfo"];
+                    "application/json": components["schemas"]["SourceDetailInfo"];
                 };
             };
             /** @description Error */

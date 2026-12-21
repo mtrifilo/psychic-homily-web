@@ -105,6 +105,16 @@ export function positivePrice(value: unknown): number | undefined {
   return Number.isFinite(n) && n > 0 ? n : undefined;
 }
 
+/**
+ * A feed's identifier for an event: a non-empty string (cleaned) or a
+ * non-negative integer, as text. Undefined for anything else.
+ */
+export function feedId(value: unknown): string | undefined {
+  if (typeof value === "number") return Number.isSafeInteger(value) && value >= 0 ? String(value) : undefined;
+  const text = cleanText(value);
+  return text === "" ? undefined : text;
+}
+
 /** An http(s) URL as written, or undefined. */
 export function httpUrl(value: unknown): string | undefined {
   const text = cleanText(value);

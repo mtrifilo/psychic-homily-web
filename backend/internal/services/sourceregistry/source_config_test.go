@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"strings"
 	"testing"
@@ -137,7 +138,7 @@ func (s *SourceConfigIntegrationTestSuite) TestRecordRefresh_StampsAndResetsFail
 	s.Require().NoError(err)
 	s.Require().NoError(s.svc.IncrementFailures(adminm.SourceEntityLabel, 2, nil))
 
-	err = s.svc.RecordRefresh(adminm.SourceEntityLabel, 2, ptr("deadbeef"))
+	err = s.svc.RecordRefresh(adminm.SourceEntityLabel, 2, ptr("deadbeef"), nil)
 	s.NoError(err)
 
 	out, err := s.svc.GetByEntity(adminm.SourceEntityLabel, 2)
@@ -150,7 +151,7 @@ func (s *SourceConfigIntegrationTestSuite) TestRecordRefresh_StampsAndResetsFail
 }
 
 func (s *SourceConfigIntegrationTestSuite) TestRecordRefresh_ErrorsWhenMissing() {
-	err := s.svc.RecordRefresh(adminm.SourceEntityLabel, 12345, nil)
+	err := s.svc.RecordRefresh(adminm.SourceEntityLabel, 12345, nil, nil)
 	s.Error(err)
 }
 
@@ -379,7 +380,7 @@ func (s *SourceConfigIntegrationTestSuite) TestRecordRefresh_ClearsFailureCountA
 	s.Require().NoError(s.svc.SetRecipe(adminm.SourceEntityLabel, 22, "test_kind_b", nil))
 	s.Require().NoError(s.svc.IncrementFailures(adminm.SourceEntityLabel, 22, ptr("page moved")))
 
-	s.Require().NoError(s.svc.RecordRefresh(adminm.SourceEntityLabel, 22, nil))
+	s.Require().NoError(s.svc.RecordRefresh(adminm.SourceEntityLabel, 22, nil, nil))
 
 	out, err := s.svc.GetByEntity(adminm.SourceEntityLabel, 22)
 	s.Require().NoError(err)
@@ -428,7 +429,7 @@ func (s *SourceConfigIntegrationTestSuite) TestSetRecipe_StoresConfigJsonbAccept
 func (s *SourceConfigIntegrationTestSuite) TestWrites_NotFoundIsErrSourceNotFound() {
 	s.True(errors.Is(s.svc.SetRecipe(adminm.SourceEntityVenue, 998, "test_kind_a", nil), ErrSourceNotFound))
 	s.True(errors.Is(s.svc.IncrementFailures(adminm.SourceEntityVenue, 998, nil), ErrSourceNotFound))
-	s.True(errors.Is(s.svc.RecordRefresh(adminm.SourceEntityVenue, 998, nil), ErrSourceNotFound))
+	s.True(errors.Is(s.svc.RecordRefresh(adminm.SourceEntityVenue, 998, nil, nil), ErrSourceNotFound))
 }
 
 func (s *SourceConfigIntegrationTestSuite) TestSetRecipe_AcceptsPlainNumbers() {
@@ -449,4 +450,129 @@ func (s *SourceConfigIntegrationTestSuite) TestSetRecipe_ConfigNeverReachesTheSQ
 
 	s.Require().NoError(svc.SetRecipe(adminm.SourceEntityVenue, 23, "test_kind_a", raw(`{"page_key": "never-log-this-value"}`)))
 	s.NotContains(logged.String(), "never-log-this-value")
+}
+
+// --- Stored event list ---
+
+func eventHash(c byte) string { return strings.Repeat(string(c), 64) }
+
+func sampleEvents() []adminm.SourceEvent {
+	return []adminm.SourceEvent{
+		{Key: "id:1518071", Date: "2026-12-26", Hash: eventHash('a'), Title: "Kat Edmonson: Holiday Tour"},
+		{Key: "dt:2027-01-02:0123456789abcdef01234567", Date: "2027-01-02", Hash: eventHash('b'), Title: ""},
+	}
+}
+
+func (s *SourceConfigIntegrationTestSuite) TestRecordRefresh_StoresAndReplacesEventList() {
+	s.register(adminm.SourceEntityVenue, 30, "https://venue.example.com")
+
+	first := sampleEvents()
+	s.Require().NoError(s.svc.RecordRefresh(adminm.SourceEntityVenue, 30, ptr(eventHash('c')), &first))
+	out, err := s.svc.GetByEntity(adminm.SourceEntityVenue, 30)
+	s.Require().NoError(err)
+	s.Require().NotNil(out.LastEvents)
+	s.Equal(adminm.SourceEvents(first), *out.LastEvents)
+
+	second := []adminm.SourceEvent{{Key: "id:9", Date: "2027-02-01", Hash: eventHash('d'), Title: "Later"}}
+	s.Require().NoError(s.svc.RecordRefresh(adminm.SourceEntityVenue, 30, ptr(eventHash('e')), &second))
+	out, err = s.svc.GetByEntity(adminm.SourceEntityVenue, 30)
+	s.Require().NoError(err)
+	s.Require().NotNil(out.LastEvents)
+	s.Equal(adminm.SourceEvents(second), *out.LastEvents, "a stamp replaces the whole list")
+
+	empty := []adminm.SourceEvent{}
+	s.Require().NoError(s.svc.RecordRefresh(adminm.SourceEntityVenue, 30, nil, &empty))
+	out, err = s.svc.GetByEntity(adminm.SourceEntityVenue, 30)
+	s.Require().NoError(err)
+	s.Require().NotNil(out.LastEvents, "an empty list is a stored list, not none")
+	s.Empty(*out.LastEvents)
+
+	s.Require().NoError(s.svc.RecordRefresh(adminm.SourceEntityVenue, 30, nil, nil))
+	out, err = s.svc.GetByEntity(adminm.SourceEntityVenue, 30)
+	s.Require().NoError(err)
+	s.Nil(out.LastEvents, "a stamp without a list clears the stored one")
+	s.Require().NotNil(out.LastContentHash, "a stamp without a hash keeps the stored hash")
+	s.Equal(eventHash('e'), *out.LastContentHash)
+}
+
+func (s *SourceConfigIntegrationTestSuite) TestRecordRefresh_AcceptsEventListAtItsBounds() {
+	s.register(adminm.SourceEntityVenue, 31, "https://venue.example.com")
+	events := make([]adminm.SourceEvent, MaxSourceEvents)
+	for i := range events {
+		key := fmt.Sprintf("id:%d:", i)
+		events[i] = adminm.SourceEvent{
+			Key:   key + strings.Repeat("~", MaxEventKeyLength-len(key)),
+			Date:  "2027-03-01",
+			Hash:  eventHash('f'),
+			Title: strings.Repeat("é", MaxEventTitleLength),
+		}
+	}
+	s.Require().NoError(s.svc.RecordRefresh(adminm.SourceEntityVenue, 31, nil, &events))
+	out, err := s.svc.GetByEntity(adminm.SourceEntityVenue, 31)
+	s.Require().NoError(err)
+	s.Require().NotNil(out.LastEvents)
+	s.Len(*out.LastEvents, MaxSourceEvents)
+}
+
+func (s *SourceConfigIntegrationTestSuite) TestRecordRefresh_RejectsEventListOutOfBounds() {
+	s.register(adminm.SourceEntityVenue, 32, "https://venue.example.com")
+	stored := sampleEvents()
+	s.Require().NoError(s.svc.RecordRefresh(adminm.SourceEntityVenue, 32, ptr(eventHash('c')), &stored))
+	before, err := s.svc.GetByEntity(adminm.SourceEntityVenue, 32)
+	s.Require().NoError(err)
+
+	good := adminm.SourceEvent{Key: "id:1", Date: "2027-01-01", Hash: eventHash('a'), Title: "ok"}
+	with := func(edit func(*adminm.SourceEvent)) []adminm.SourceEvent {
+		e := good
+		edit(&e)
+		return []adminm.SourceEvent{e}
+	}
+	tooMany := make([]adminm.SourceEvent, MaxSourceEvents+1)
+	for i := range tooMany {
+		tooMany[i] = adminm.SourceEvent{Key: fmt.Sprintf("id:%d", i), Date: "2027-01-01", Hash: eventHash('a')}
+	}
+	cases := map[string][]adminm.SourceEvent{
+		"too many events":       tooMany,
+		"empty key":             with(func(e *adminm.SourceEvent) { e.Key = "" }),
+		"key with a space":      with(func(e *adminm.SourceEvent) { e.Key = "id 1" }),
+		"key with non-ASCII":    with(func(e *adminm.SourceEvent) { e.Key = "id:é" }),
+		"key with a NUL":        with(func(e *adminm.SourceEvent) { e.Key = "id:\x00" }),
+		"key too long":          with(func(e *adminm.SourceEvent) { e.Key = strings.Repeat("k", MaxEventKeyLength+1) }),
+		"repeated key":          {good, good},
+		"date in another shape": with(func(e *adminm.SourceEvent) { e.Date = "01/02/2027" }),
+		"date with a time":      with(func(e *adminm.SourceEvent) { e.Date = "2027-01-01T20:00:00" }),
+		"date that is not real": with(func(e *adminm.SourceEvent) { e.Date = "2027-02-30" }),
+		"empty date":            with(func(e *adminm.SourceEvent) { e.Date = "" }),
+		"short hash":            with(func(e *adminm.SourceEvent) { e.Hash = "abc" }),
+		"upper-case hash":       with(func(e *adminm.SourceEvent) { e.Hash = strings.Repeat("A", 64) }),
+		"long hash":             with(func(e *adminm.SourceEvent) { e.Hash = strings.Repeat("a", 65) }),
+		"title too long":        with(func(e *adminm.SourceEvent) { e.Title = strings.Repeat("t", MaxEventTitleLength+1) }),
+		"title with a NUL":      with(func(e *adminm.SourceEvent) { e.Title = "a\x00b" }),
+		"title with a newline":  with(func(e *adminm.SourceEvent) { e.Title = "a\nb" }),
+		"title with a C1":       with(func(e *adminm.SourceEvent) { e.Title = "a\u009bb" }),
+		"title not UTF-8":       with(func(e *adminm.SourceEvent) { e.Title = "a\xffb" }),
+	}
+	for name, events := range cases {
+		err := s.svc.RecordRefresh(adminm.SourceEntityVenue, 32, ptr(eventHash('d')), &events)
+		s.True(errors.Is(err, ErrInvalidInput), "%s: %v", name, err)
+	}
+
+	after, err := s.svc.GetByEntity(adminm.SourceEntityVenue, 32)
+	s.Require().NoError(err)
+	s.Equal(before.LastEvents, after.LastEvents, "a refused stamp keeps the stored list")
+	s.Equal(*before.LastContentHash, *after.LastContentHash, "a refused stamp keeps the stored hash")
+	s.True(before.LastRefreshedAt.Equal(*after.LastRefreshedAt), "a refused stamp is not a refresh")
+}
+
+func (s *SourceConfigIntegrationTestSuite) TestListStale_NeverCarriesEventLists() {
+	s.register(adminm.SourceEntityVenue, 33, "https://venue.example.com")
+	events := sampleEvents()
+	s.Require().NoError(s.svc.RecordRefresh(adminm.SourceEntityVenue, 33, ptr(eventHash('c')), &events))
+
+	rows, err := s.svc.ListStale(0, 0)
+	s.Require().NoError(err)
+	s.Require().Len(rows, 1)
+	s.Nil(rows[0].LastEvents)
+	s.Require().NotNil(rows[0].LastContentHash, "the list still reads the other columns")
+	s.Equal(eventHash('c'), *rows[0].LastContentHash)
 }
