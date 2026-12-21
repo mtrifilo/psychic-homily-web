@@ -90,7 +90,10 @@ export async function warmRoutes(
  * Budget for a client navigation to a warmed route to commit its URL. The
  * commit waits for the RSC payload and the destination's client chunks; this
  * is about three times the slowest such commit seen on a loaded CI shard
- * (4.7 s, against Playwright's 5 s expect default).
+ * (4.7 s, against Playwright's 5 s expect default). A client hop from
+ * another route to the signed-in home has taken far longer there (13.7 s),
+ * so a spec that makes that hop gives it its own budget
+ * (home-bar-mark.spec.ts).
  */
 export const CLIENT_NAVIGATION_TIMEOUT_MS = 15_000
 
