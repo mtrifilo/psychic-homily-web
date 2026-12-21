@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import type { ReactElement } from 'react'
+import { Suspense, isValidElement, type ReactElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import type { Root } from 'react-dom/client'
 import { act, render, waitFor } from '@testing-library/react'
@@ -619,6 +619,38 @@ describe('VenuePage upcoming shows', () => {
       })
     },
   )
+})
+
+// The map iframe must be moved into place once while the HTML streams; both
+// boundaries are load-bearing for that (see the route's comment).
+describe('VenuePage loading boundaries', () => {
+  beforeEach(() => {
+    stubVenueReads()
+    upcomingFetchMock.mockImplementation(async () => upcomingResponse([]))
+  })
+
+  it('streams the body under one boundary whose fallback is the venue spinner', () => {
+    const route = VenuePageRoute({ params: Promise.resolve({ slug: 'the-rebel-lounge' }) })
+
+    expect(route.type).toBe(Suspense)
+    const { fallback } = route.props as { fallback: ReactElement }
+    expect(renderToString(fallback)).toContain(LOADER)
+  })
+
+  it('gives VenueDetail its own boundary with the same spinner', async () => {
+    const route = VenuePageRoute({ params: Promise.resolve({ slug: 'the-rebel-lounge' }) })
+    const outerFallback = (route.props as { fallback: ReactElement }).fallback
+
+    const inner = findElement(
+      await renderPage(),
+      node =>
+        node.type === Suspense &&
+        isValidElement((node.props as { children?: unknown }).children) &&
+        ((node.props as { children: ReactElement }).children.type === VenueDetail),
+    )
+
+    expect((inner.props as { fallback: ReactElement }).fallback.type).toBe(outerFallback.type)
+  })
 })
 
 describe('VenuePage upcoming Save column', () => {

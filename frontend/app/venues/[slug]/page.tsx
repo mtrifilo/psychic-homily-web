@@ -129,16 +129,23 @@ function VenueLoadingFallback() {
 }
 
 /**
- * Everything the page renders depends on `params`, so the whole body streams
- * under this one boundary, with the venue spinner as its fallback.
+ * Two boundaries, both with the venue spinner as fallback, and both needed.
  *
- * Invariant: `VenuePageBody` does ALL of its awaiting (params, every read,
- * `seedFirstScreen` and its `connection()`) before it returns, and no nested
- * async server component sits between this boundary and the map iframe in
- * `VenueDetail`. The venue tree then arrives as one streamed segment and is
- * moved into place once. A segment that finishes late is moved twice, and
- * moving an iframe reloads it, cancelling the map's first embed request. The
- * former-slugs e2e fails on that cancelled request.
+ * The map iframe in `VenueDetail` must be moved into place exactly once while
+ * the HTML streams: moving an iframe reloads it, which cancels the map's first
+ * embed request (the former-slugs e2e fails on that cancelled request). A
+ * streamed segment that finishes after its boundary's other content is moved
+ * twice, once into its placeholder and again with its boundary.
+ *
+ * This outer boundary keeps every request-time await inside a boundary, so a
+ * client navigation shows the spinner at once and the page awaits nothing at
+ * the top level. Invariant: `VenuePageBody` does ALL of its awaiting (params,
+ * every read, `seedFirstScreen` and its `connection()`) before it returns, and
+ * no async server component is nested between the boundaries and the map.
+ *
+ * The inner boundary around `VenueDetail` gives the map's subtree a boundary
+ * of its own. Without it, a venue with upcoming shows can stream the map in a
+ * nested segment that is moved twice (measured on Next 16.1).
  */
 export default function VenuePage({ params }: VenuePageProps) {
   return (
@@ -244,7 +251,9 @@ async function VenuePageBody({ params }: VenuePageProps) {
       ])} />
       <HydrationBoundary state={dehydratedState}>
         <HydrationBoundary state={upcomingShowsState}>
-          <VenueDetail venueId={slug} initialPastYears={pastYears ?? undefined} />
+          <Suspense fallback={<VenueLoadingFallback />}>
+            <VenueDetail venueId={slug} initialPastYears={pastYears ?? undefined} />
+          </Suspense>
         </HydrationBoundary>
       </HydrationBoundary>
     </>
