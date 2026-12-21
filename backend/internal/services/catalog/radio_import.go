@@ -520,7 +520,7 @@ func (s *RadioService) showIsRetired(showID uint) bool {
 // (failure streaks are maintained); executeSyncMode passes the run's real trigger to
 // fetchNewEpisodes so a manual admin retry can never inflate a streak.
 func (s *RadioService) FetchNewEpisodes(stationID uint) (*contracts.RadioImportResult, error) {
-	return s.fetchNewEpisodes(stationID, catalogm.RadioSyncRunTriggerScheduled, nil)
+	return s.fetchNewEpisodes(stationID, catalogm.RadioSyncRunTriggerScheduled, nil, nil)
 }
 
 // fetchNewEpisodes is FetchNewEpisodes with the sync run's trigger made explicit
@@ -543,7 +543,14 @@ func (s *RadioService) FetchNewEpisodes(stationID uint) (*contracts.RadioImportR
 // published) and still advances the show watermark ("progress" per
 // shouldAdvanceLastFetch) — safe because fetchSince floors the window in days,
 // so nothing published later inside the slot can slip past the frontier.
-func (s *RadioService) fetchNewEpisodes(stationID uint, trigger string, onlyShowID *uint) (*contracts.RadioImportResult, error) {
+//
+// cancelled, when non-nil, is asked before each show's episode listing and before
+// each episode's import. Once it reports true the fetch returns what it has
+// imported so far: the show it stopped inside gets no retraction reconcile and
+// keeps its watermark, and the station watermark is not advanced, so the next run
+// re-scans everything the stopped run did not finish. Shows finished before the
+// stop keep the watermarks they already advanced.
+func (s *RadioService) fetchNewEpisodes(stationID uint, trigger string, onlyShowID *uint, cancelled func() bool) (*contracts.RadioImportResult, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
 	}
@@ -567,6 +574,7 @@ func (s *RadioService) fetchNewEpisodes(stationID uint, trigger string, onlyShow
 	floorDays := resolveFetchLookbackFloorDays()
 
 	result := &contracts.RadioImportResult{}
+	stopped := func() bool { return cancelled != nil && cancelled() }
 
 	var shows []catalogm.RadioShow
 	if err := s.db.Scopes(excludeRetiredShows).
@@ -586,6 +594,9 @@ func (s *RadioService) fetchNewEpisodes(stationID uint, trigger string, onlyShow
 		}
 		if show.ExternalID == nil || *show.ExternalID == "" {
 			continue
+		}
+		if stopped() {
+			return result, nil
 		}
 
 		// `since` is PER SHOW (PSY-1272): a show held stale by its own prior failures
@@ -613,6 +624,9 @@ func (s *RadioService) fetchNewEpisodes(stationID uint, trigger string, onlyShow
 
 		showEpisodesImported := 0
 		for _, ep := range episodes {
+			if stopped() {
+				return result, nil
+			}
 			epResult, err := s.importEpisode(show.ID, ep, provider)
 			if err != nil {
 				ref := ep.ExternalID
