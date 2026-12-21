@@ -122,10 +122,32 @@ describe("rhp-events: the year", () => {
     expect(dates(listPage(heading("January 2027"), card("Jan 9 - Jan 10")))).toEqual(["Jan 9 - Jan 10"]);
   });
 
+  test("a card above the page's first heading (a page starting mid-month) is dated from that heading", () => {
+    expect(dates(listPage(card("Wed, Dec 30"), heading("January 2027"), card("Fri, Jan 01")))).toEqual(["2026-12-30", "2027-01-01"]);
+    expect(dates(listPage(card("Sat, Jan 23"), heading("February 2027"), card("Fri, Feb 05")))).toEqual(["2027-01-23", "2027-02-05"]);
+    // The weekday still has to fall on the inferred day.
+    expect(dates(listPage(card("Thu, Dec 30"), heading("January 2027")))).toEqual(["Thu, Dec 30"]);
+  });
+
   test("a stated year wins over the heading; no weekday is fine; no date is undated", () => {
     expect(dates(listPage(heading("December 2026"), card("Sat, Jan 09, 2027")))).toEqual(["2027-01-09"]);
     expect(dates(listPage(heading("September 2027"), card("Sept 3")))).toEqual(["2027-09-03"]);
     expect(dates(listPage(heading("January 2027"), card("")))).toEqual([null]);
+  });
+});
+
+describe("rhp-events: the event key", () => {
+  const keyed = (links: string) =>
+    rhpEventsAdapter.parsePage(listPage(heading("January 2027"), `<div class="rhp-event__single-event--list"><div id="eventDate">Sat, Jan 09</div>${links}</div>`))
+      .events[0].feedId;
+
+  test("is the detail slug from an absolute or site-relative link, else the Etix id, else none", () => {
+    expect(keyed(`<a id="eventTitle" href="https://examplehall.test/event/band-four/example-hall/">x</a>`)).toBe("band-four");
+    expect(keyed(`<a id="eventTitle" href="/event/band-four/example-hall/">x</a>`)).toBe("band-four");
+    expect(
+      keyed(`<a id="eventTitle" href="javascript:void(0)">x</a><span class="rhp-event-cta on-sale"><a href="https://www.etix.com/ticket/p/123/x">T</a></span>`),
+    ).toBe("etix:123");
+    expect(keyed(`<span class="rhp-event-cta free"><a href="javascript:void(0)">Free</a></span>`)).toBeUndefined();
   });
 });
 
@@ -187,6 +209,19 @@ describe("readFeed: events repeated across pages", () => {
     const { events, pages } = await readFeed(adapter, { url: "" }, "2026-12-20", byPage);
     expect(pages).toBe(2);
     expect(events.map((e) => e.feedId ?? "-")).toEqual(["a", "a", "-", "b", "-"]);
+  });
+
+  test("events with no id do not keep a page of repeated ids going, and are not taken from it", async () => {
+    const adapter = paged([[event("a"), event()], [event("a"), event()], [event("c")]]);
+    const { events, pages } = await readFeed(adapter, { url: "" }, "2026-12-20", byPage);
+    expect(pages).toBe(2);
+    expect(events.map((e) => e.feedId ?? "-")).toEqual(["a", "-"]);
+  });
+
+  test("an id an earlier page gave on another date is a different event and is kept", async () => {
+    const adapter = paged([[event("a")], [{ ...event("a"), date: "2027-01-10" }]]);
+    const { events } = await readFeed(adapter, { url: "" }, "2026-12-20", byPage);
+    expect(events.map((e) => e.date)).toEqual(["2027-01-09", "2027-01-10"]);
   });
 
   test("a page of only repeated ids ends the feed; an empty page does not", async () => {

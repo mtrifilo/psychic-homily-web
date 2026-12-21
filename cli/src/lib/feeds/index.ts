@@ -85,10 +85,11 @@ function parseRoomNames(value: unknown): string[] {
  * the recipe and the URL that answered it; the fetch itself is named by its
  * URL alone, so sources sharing a fetcher still share each request.
  *
- * An event whose feed id an earlier page already gave is left out, and a page
- * whose every event was left out that way ends the feed: some feeds serve the
- * same list under every page URL. Events repeated within one page, and events
- * with no feed id, are all kept.
+ * Some feeds serve the same list under every page URL. So on a later page, an
+ * event an earlier page already gave (the same feed id on the same date) is
+ * left out, and a page with events carrying feed ids, none of them new, ends
+ * the feed with nothing taken from it. Events repeated within one page, and a
+ * page's events with no feed id while it gives any new one, are all kept.
  */
 export async function readFeed(
   adapter: ContextFeedAdapter,
@@ -111,10 +112,11 @@ export async function readFeed(
     const context = structuredClone({ ...run, recipe, url: response.url });
     const page = adapter.parsePage(response.body, context);
     pages++;
-    const fresh = page.events.filter((e) => e.feedId === undefined || !givenIds.has(e.feedId));
+    const keyed = page.events.filter((e) => e.feedId !== undefined);
+    const fresh = page.events.filter((e) => e.feedId === undefined || !givenIds.has(givenKey(e)));
+    if (keyed.length > 0 && !fresh.some((e) => e.feedId !== undefined)) break;
     events.push(...fresh);
-    for (const e of fresh) if (e.feedId !== undefined) givenIds.add(e.feedId);
-    if (page.events.length > 0 && fresh.length === 0) break;
+    for (const e of fresh) if (e.feedId !== undefined) givenIds.add(givenKey(e));
     if (page.nextUrl !== undefined) {
       const next = resolveUrl(page.nextUrl, response.url);
       if (originOf(next) !== origin) throw new FeedError("the feed's next-page link leaves the feed's host");
@@ -124,6 +126,11 @@ export async function readFeed(
     }
   }
   return { events, pages };
+}
+
+/** One event as an earlier page gave it: a feed id may be shared by events on different dates. */
+function givenKey(event: FeedEvent): string {
+  return `${event.feedId}\n${event.date}`;
 }
 
 function originOf(url: string): string {

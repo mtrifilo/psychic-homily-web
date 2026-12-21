@@ -12,7 +12,8 @@
  * Fields read, per card:
  *  - #eventDate ("Sat, Jan 09", or "Sat, Jan 09, 2027"): the day. With no year
  *    stated, the year is the heading the card sits under, which must name the
- *    card's month. A stated weekday must match the day. A day that fails any
+ *    card's month (a card above the page's first heading: see cardYear). A
+ *    stated weekday must match the day. A day that fails any
  *    of these is passed on as written, so the runner's date check reports it.
  *  - .rhp-event__title--list: the title, and the bill's lead acts (the text
  *    before its subtitle, split by the shared rule).
@@ -183,9 +184,8 @@ function readMarkup(body: string): PageMarkup {
 function toEvent(card: CardMarkup, headings: string[]): FeedEvent {
   const title = cleanHtmlText(card.title);
   const acts = billActs(title, cleanHtmlText(card.subheader));
-  const heading = card.heading >= 0 ? monthHeading(cleanHtmlText(headings[card.heading])) : undefined;
-
-  const event: FeedEvent = { date: cardDay(cleanHtmlText(card.date), heading), acts };
+  const dayText = cleanHtmlText(card.date);
+  const event: FeedEvent = { date: cardDay(dayText, cardYear(dayText, card.heading, headings)), acts };
   const eventTitle = titleBeyondAct(title, acts[0]?.name);
   if (eventTitle) event.title = eventTitle;
   const times = cleanHtmlText(card.times);
@@ -257,6 +257,20 @@ function monthHeading(text: string): MonthHeading | undefined {
   return month > 0 ? { month, year: Number(match[2]) } : undefined;
 }
 
+/**
+ * The month and year a card is dated under: the heading in force above it.
+ * A card above the page's first heading (a later page that starts mid-month)
+ * takes the first heading's year when its month is not after that heading's,
+ * else the year before: the list runs in date order.
+ */
+function cardYear(dayText: string, index: number, headings: string[]): MonthHeading | undefined {
+  if (index >= 0) return monthHeading(cleanHtmlText(headings[index]));
+  const first = headings.length > 0 ? monthHeading(cleanHtmlText(headings[0])) : undefined;
+  const month = nameIndex(MONTH_NAMES, CARD_DAY.exec(dayText)?.[2] ?? "") + 1;
+  if (first === undefined || month === 0) return undefined;
+  return { month, year: month <= first.month ? first.year : first.year - 1 };
+}
+
 const CARD_DAY = /^(?:([a-z]+)\.?,?\s+)?([a-z]+)\.?\s+(\d{1,2})(?:,?\s+(\d{4}))?$/i;
 
 /**
@@ -293,10 +307,20 @@ function labelledClock(text: string, pattern: RegExp): string | undefined {
 const DETAIL_SLUG = /\/event\/([^/?#]+)/;
 const ETIX_TICKET = /^https?:\/\/(?:www\.)?etix\.com\/ticket\/[a-z]\/(\d+)/i;
 
+/** The path of an absolute or site-relative link, or "" when it is neither. */
+function linkPath(href: string): string {
+  const link = cleanHtmlText(href);
+  if (!/^(?:https?:\/\/|\/)/i.test(link)) return "";
+  try {
+    return new URL(link, "https://relative.invalid/").pathname;
+  } catch {
+    return "";
+  }
+}
+
 /** The detail page's slug, else "etix:<id>" from an Etix ticket link, else undefined. */
 function eventKey(detailUrl: string | undefined, ticketUrl: string | undefined): string | undefined {
-  const detail = detailUrl === undefined ? undefined : httpUrl(decodeEntities(detailUrl));
-  const slug = detail === undefined ? undefined : DETAIL_SLUG.exec(new URL(detail).pathname)?.[1];
+  const slug = detailUrl === undefined ? undefined : DETAIL_SLUG.exec(linkPath(detailUrl))?.[1];
   if (slug) return slug;
   const etix = ticketUrl === undefined ? undefined : ETIX_TICKET.exec(ticketUrl)?.[1];
   return etix === undefined ? undefined : `etix:${etix}`;
