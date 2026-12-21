@@ -67,12 +67,12 @@ func TestBackoffWaitLimit_NightlyPass(t *testing.T) {
 		arrivals := fake.requests()
 		logResult(t, "result", out, len(arrivals))
 
+		require.Len(t, arrivals, 11+8, "eleven requests for artists 1 and 2, then one per artist for the eight left")
 		// Artist 1 takes requests 1-5 (waits 10+20+40+80 ms) and artist 2
 		// requests 6-11 (waits 10+20+40+80+160 ms), which crosses the limit.
 		for i, want := range map[int]time.Duration{1: base, 2: 2 * base, 3: 4 * base, 4: 8 * base, 6: base, 7: 2 * base, 8: 4 * base, 9: 8 * base, 10: 16 * base} {
 			assert.GreaterOrEqual(t, arrivals[i].Sub(arrivals[i-1]), want, "request %d waited out the back-off", i+1)
 		}
-		require.Len(t, arrivals, 11+8, "eleven requests for artists 1 and 2, then one per artist for the eight left")
 		assert.True(t, r.BackoffWaitLimitReached)
 		assert.GreaterOrEqual(t, r.BackoffWait, limit)
 		assert.Equal(t, 8, r.LookupsAfterWaitLimit)

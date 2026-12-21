@@ -92,8 +92,9 @@ func NewArtistRelsAdapter(client *pipeline.MusicBrainzClient) ArtistRelsAdapter 
 	return ArtistRelsAdapter{client: client}
 }
 
-// ForPass returns lookups on a fresh WithDeclineRetry view of the client, so
-// a pass's retries stop only on that pass's own give-ups.
+// ForPass returns lookups whose retrying lookup uses a fresh WithDeclineRetry
+// view of the client, so a pass's retries stop only on that pass's own
+// give-ups, and whose send-once lookup uses the plain client.
 func (a ArtistRelsAdapter) ForPass() catalog.MBArtistRelsLookups {
 	return artistRelsPass{retrying: a.client.WithDeclineRetry(), once: a.client}
 }
