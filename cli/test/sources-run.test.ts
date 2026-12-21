@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, test, expect, mock, spyOn } from "bun:
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  changeLines,
   checkSource,
   runSourcesRun,
   selectSources,
@@ -14,11 +15,12 @@ import {
 } from "../src/commands/sources-run";
 import type { EnvironmentConfig } from "../src/lib/types";
 import { MIN_FEED_TO_STORED_RATIO } from "../src/lib/feeds/screen";
-import type { SourceConfigInfo } from "../src/commands/sources";
+import type { SourceConfigInfo, SourceDetail } from "../src/commands/sources";
 import { APIClient, APIError } from "../src/lib/api";
 import { FeedError, type FeedFetcher } from "../src/lib/feeds/types";
 import { tribeEventsRestAdapter } from "../src/lib/feeds/tribeEventsRest";
 import { contentHash } from "../src/lib/feeds/contentHash";
+import { MAX_STORED_EVENTS, type StoredEvent } from "../src/lib/feeds/eventList";
 
 const DRY_RUN: WriteMode = { kind: "dry-run" };
 const CONFIRM: WriteMode = { kind: "confirm" };
@@ -65,7 +67,7 @@ afterEach(() => {
   expect(forbidden).toEqual([]);
 });
 
-function source(overrides: Partial<SourceConfigInfo> = {}): SourceConfigInfo {
+function source(overrides: Partial<SourceDetail> = {}): SourceDetail {
   return {
     id: 1,
     entity_type: "venue",
@@ -80,6 +82,7 @@ function source(overrides: Partial<SourceConfigInfo> = {}): SourceConfigInfo {
     last_failure_reason: null,
     created_at: "2026-12-01T00:00:00Z",
     updated_at: "2026-12-01T00:00:00Z",
+    last_events: null,
     ...overrides,
   };
 }
@@ -97,8 +100,8 @@ interface World {
   refreshBroken?: boolean;
   /** POST /admin/sources/failure answers 500. */
   failureBroken?: boolean;
-  /** The source row GET /admin/sources/venue/{id} returns; a refresh stamp updates its hash. */
-  row?: SourceConfigInfo;
+  /** The source row GET /admin/sources/venue/{id} returns; a refresh stamp updates its hash and event list. */
+  row?: SourceDetail;
 }
 
 function mockClient(world: World) {
@@ -130,7 +133,8 @@ function mockClient(world: World) {
       if (world.failureBroken && path === "/admin/sources/failure") throw new APIError(500, undefined, "record failed");
       writes.push({ method: "POST", path, body });
       if (path === "/admin/sources/refresh" && world.row) {
-        world.row = { ...world.row, last_content_hash: (body as { content_hash?: string }).content_hash ?? null };
+        const stamp = body as { content_hash?: string; events?: StoredEvent[] };
+        world.row = { ...world.row, last_content_hash: stamp.content_hash ?? world.row.last_content_hash, last_events: stamp.events ?? null };
       }
       return world.row ?? source();
     }),
@@ -171,10 +175,17 @@ function aegBody(mutate: (doc: { events: Array<Record<string, unknown>>; meta: R
   return { [AEG_URL]: JSON.stringify(doc) };
 }
 
-const stampOf = (hash: string | null) => ({
+/** Take one event out of a fixture document, keeping its stated total in step. */
+function dropEvent(doc: { events: Array<Record<string, unknown>>; meta: Record<string, unknown> }, index: number): void {
+  doc.events.splice(index, 1);
+  doc.meta.total = doc.events.length;
+}
+
+/** A refresh stamp's write: the hash, and the event list (any list unless named). */
+const stampOf = (hash: string | null, events: unknown = expect.any(Array)) => ({
   method: "POST",
   path: "/admin/sources/refresh",
-  body: { entity_type: "venue", entity_id: 1486, content_hash: hash },
+  body: { entity_type: "venue", entity_id: 1486, content_hash: hash, events },
 });
 
 describe("checkSource: never imports", () => {
@@ -204,10 +215,12 @@ describe("checkSource: never imports", () => {
     expect(Object.keys(r).sort()).toEqual(
       [
         "checks",
+        "compared_with",
         "content_hash",
         "dropped",
         "entity_id",
         "entity_type",
+        "event_changes",
         "events_kept",
         "events_seen",
         "failure_recorded",
@@ -381,7 +394,7 @@ describe("checkSource: an empty feed", () => {
       measured: "0 of 0 feed events are upcoming at this venue, and none are stored",
     });
     expect(r.outcome).toBe("unchanged");
-    expect(writes).toEqual([stampOf(contentHash([]))]);
+    expect(writes).toEqual([stampOf(contentHash([]), [])]);
   });
 
   test("with upcoming shows stored fails, naming the stored count", async () => {
@@ -521,7 +534,7 @@ describe("checkSource: checks", () => {
     expect(r.content_hash).toBe(base.content_hash);
   });
 
-  test("an event passing reads as changed on a later run of the same feed", async () => {
+  test("with no stored event list, an event passing reads as changed on a later run of the same feed", async () => {
     // One stored digest cannot tell an event that passed from one the feed removed.
     const stamped = await fixtureHash();
     const later = await checkSource(source({ last_content_hash: stamped }), deps({}, { now: "2027-01-20T18:00:00Z" }).deps, DRY_RUN);
@@ -553,6 +566,214 @@ describe("checkSource: failures of our own API record nothing", () => {
       expect(r.reason).toContain("no usable total");
       expect(writes).toEqual([]);
     }
+  });
+});
+
+describe("checkSource: the stored event list", () => {
+  /** The fixture's event list as --confirm stamps it on the pinned run date. */
+  async function stampedList(): Promise<{ hash: string; events: StoredEvent[] }> {
+    // A source with nothing stored reads as changed, which --confirm leaves
+    // unstamped, so stamp it the way an agent does after its refresh.
+    const hash = await fixtureHash();
+    const marked = deps({});
+    await checkSource(source(), marked.deps, markAgainst(hash));
+    const body = marked.writes[0].body as { content_hash: string; events: StoredEvent[] };
+    return { hash: body.content_hash, events: body.events };
+  }
+
+  test("a source with no stored list reads as changed on its first run, compared by its hash", async () => {
+    const { deps: d, writes } = deps({});
+    const r = await checkSource(source({ last_events: null, last_content_hash: null }), d, CONFIRM);
+    expect(r.outcome).toBe("changed");
+    expect(r.compared_with).toBe("content hash");
+    expect(r.event_changes).toBeNull();
+    expect(writes).toEqual([]);
+  });
+
+  test("a source with no stored list whose stored hash still matches reads unchanged, and --confirm stamps its first list", async () => {
+    const { hash, events } = await stampedList();
+    const { deps: d, writes } = deps({});
+    const r = await checkSource(source({ last_events: null, last_content_hash: hash }), d, CONFIRM);
+    expect(r.outcome).toBe("unchanged");
+    expect(r.compared_with).toBe("content hash");
+    expect(writes).toEqual([stampOf(hash, events)]);
+  });
+
+  test("the stamped list holds every upcoming event with its feed id as key", async () => {
+    const { events } = await stampedList();
+    expect(events.map((e) => [e.key, e.date])).toEqual([
+      ["id:1396781", "2026-12-31"],
+      ["id:1704411", "2027-01-15"],
+      ["id:1653822", "2027-01-16"],
+      ["id:1566299", "2027-02-13"],
+      ["id:1617107", "2027-05-08"],
+    ]);
+    for (const e of events) expect(e.hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(events[1].title).toBe("Kenny G, Will Downing");
+  });
+
+  test("a show whose date passed since the stamp does not by itself make the source changed", async () => {
+    const { hash, events } = await stampedList();
+    // 2026-12-31 has passed on this run date; the feed still lists it, or has dropped it.
+    for (const body of [undefined, aegBody((doc) => dropEvent(doc, 1))]) {
+      const { deps: d, writes } = deps({}, { now: "2027-01-02T18:00:00Z", ...(body ? { bodies: body } : {}) });
+      const r = await checkSource(source({ last_content_hash: hash, last_events: events }), d, CONFIRM);
+      expect(r.outcome).toBe("unchanged");
+      expect(r.compared_with).toBe("event list");
+      expect(r.event_changes).toEqual({
+        new: { count: 0, sample: [] },
+        changed: { count: 0, sample: [] },
+        gone: { count: 0, sample: [] },
+      });
+      // The fingerprint moved with the passed event; --confirm stamps it and the list without it.
+      expect(r.content_hash).not.toBe(hash);
+      expect(writes).toEqual([stampOf(r.content_hash, events.slice(1))]);
+    }
+  });
+
+  test("a new, a changed and a gone event each read as changed, and the report names which", async () => {
+    const { hash, events } = await stampedList();
+    const run = async (body: Record<string, string>) => {
+      const { deps: d, writes } = deps({}, { bodies: body });
+      const r = await checkSource(source({ last_content_hash: hash, last_events: events }), d, CONFIRM);
+      expect(r.outcome).toBe("changed");
+      expect(writes).toEqual([]);
+      return r.event_changes!;
+    };
+
+    const added = await run(
+      aegBody((doc) => {
+        doc.events.push({ ...doc.events[2], eventId: "2000001", eventDateTime: "2027-03-03T20:00:00", title: { headlinersText: "Someone New" } });
+        doc.meta.total = 7;
+      }),
+    );
+    expect(added.new).toEqual({ count: 1, sample: [{ date: "2027-03-03", title: "Someone New" }] });
+    expect([added.changed.count, added.gone.count]).toEqual([0, 0]);
+
+    const edited = await run(aegBody((doc) => (doc.events[2].doorPriceLow = "$99.00")));
+    expect(edited.changed).toEqual({ count: 1, sample: [{ date: "2027-01-15", title: "Kenny G, Will Downing" }] });
+    expect([edited.new.count, edited.gone.count]).toEqual([0, 0]);
+
+    const removed = await run(aegBody((doc) => dropEvent(doc, 3)));
+    expect(removed.gone).toEqual({ count: 1, sample: [{ date: "2027-01-16", title: events[2].title }] });
+    expect([removed.new.count, removed.changed.count]).toEqual([0, 0]);
+
+    // A late cancellation: the feed keeps the event but marks it off.
+    const cancelled = await run(aegBody((doc) => (doc.events[5].active = false)));
+    expect(cancelled.gone).toEqual({ count: 1, sample: [{ date: "2027-05-08", title: events[4].title }] });
+  });
+
+  test("an event moved to another day under the same id reads as changed, not gone and new", async () => {
+    const { hash, events } = await stampedList();
+    const body = aegBody((doc) => (doc.events[2].eventDateTime = "2027-01-22T19:00:00"));
+    const r = await checkSource(source({ last_content_hash: hash, last_events: events }), deps({}, { bodies: body }).deps, DRY_RUN);
+    expect(r.event_changes!.changed).toEqual({ count: 1, sample: [{ date: "2027-01-22", title: "Kenny G, Will Downing" }] });
+    expect([r.event_changes!.new.count, r.event_changes!.gone.count]).toEqual([0, 0]);
+  });
+
+  test("--confirm on an unchanged source stamps the hash and the list, and the next run reads unchanged", async () => {
+    const { hash, events } = await stampedList();
+    const row = source({ last_content_hash: hash, last_events: events });
+    const world = deps({ row });
+    const r = await checkSource(row, world.deps, CONFIRM);
+    expect(r.outcome).toBe("unchanged");
+    expect(r.stamped).toBe(true);
+    expect(world.writes).toEqual([stampOf(hash, events)]);
+
+    const reread = (await selectSources(world.deps.client, { entityType: "venue", entityId: "1486" })).run[0];
+    expect((reread as SourceDetail).last_events).toEqual(events);
+    const next = await checkSource(reread, world.deps, DRY_RUN);
+    expect(next.outcome).toBe("unchanged");
+    expect(next.compared_with).toBe("event list");
+  });
+
+  test("--mark-refreshed stamps the list with the hash, and refuses both when the fingerprint moved", async () => {
+    const { hash, events } = await stampedList();
+    const marked = deps({});
+    const r = await checkSource(source({ last_content_hash: "an older hash", last_events: events.slice(1) }), marked.deps, markAgainst(hash));
+    expect(r.outcome).toBe("changed");
+    expect(r.event_changes!.new.count).toBe(1);
+    expect(marked.writes).toEqual([stampOf(hash, events)]);
+
+    const refused = deps({});
+    const r2 = await checkSource(source({ last_events: events.slice(1) }), refused.deps, markAgainst(OTHER_HASH));
+    expect(r2.stamped).toBe(false);
+    expect(refused.writes).toEqual([]);
+  });
+
+  test("a row from the list route is read again for its stored list, and a failed read is only that source's error", async () => {
+    const { hash, events } = await stampedList();
+    const { last_events: _omitted, ...listRow } = source({ last_content_hash: hash, last_events: events });
+    const world = deps({ row: source({ last_content_hash: hash, last_events: events }) });
+    const r = await checkSource(listRow, world.deps, DRY_RUN);
+    expect(r.outcome).toBe("unchanged");
+    expect(r.compared_with).toBe("event list");
+    expect((world.deps.client.get as ReturnType<typeof mock>).mock.calls.map((c) => c[0])).toContain("/admin/sources/venue/1486");
+
+    const gone = deps({});
+    (gone.deps.client.get as ReturnType<typeof mock>).mockImplementation(async (path: string) => {
+      if (path === "/admin/sources/venue/1486") throw new APIError(404, undefined, "Source config not registered for this entity");
+      if (path === "/venues/search") return { venues: [{ id: AEG_VENUE.id, name: AEG_VENUE.name }] };
+      if (/^\/venues\/\d+\/shows$/.test(path)) return { total: 0 };
+      if (/^\/venues\/\d+$/.test(path)) return AEG_VENUE;
+      throw new Error(`unexpected GET ${path}`);
+    });
+    const failed = await checkSource(listRow, gone.deps, CONFIRM);
+    expect(failed.outcome).toBe("error");
+    expect(failed.reason).toContain("Source config not registered");
+    expect(gone.writes).toEqual([]);
+  });
+
+  test("a server that does not store lists is compared by hash and stamped without a list", async () => {
+    const hash = await fixtureHash();
+    const { last_events: _omitted, ...oldServerRow } = source({ last_content_hash: hash });
+    for (const mode of [CONFIRM, markAgainst(hash)]) {
+      const world = deps({ row: oldServerRow as SourceDetail });
+      const r = await checkSource(oldServerRow, world.deps, mode);
+      expect(r.outcome).toBe("unchanged");
+      expect(r.compared_with).toBe("content hash");
+      expect(r.stamped).toBe(true);
+      expect(world.writes).toEqual([
+        { method: "POST", path: "/admin/sources/refresh", body: { entity_type: "venue", entity_id: 1486, content_hash: hash } },
+      ]);
+    }
+  });
+
+  test("a feed with more upcoming events than a stored list holds fails before anything is stamped", async () => {
+    const body = aegBody((doc) => {
+      const template = doc.events[2];
+      doc.events = Array.from({ length: MAX_STORED_EVENTS + 1 }, (_, i) => ({
+        ...template,
+        eventId: String(3000000 + i),
+        title: { headlinersText: `Act ${i}` },
+      }));
+      doc.meta.total = doc.events.length;
+    });
+    const { deps: d, writes } = deps({}, { bodies: body });
+    const r = await checkSource(source({ last_events: [] }), d, CONFIRM);
+    expect(r.outcome).toBe("failed");
+    expect(r.reason).toContain(`holds at most ${MAX_STORED_EVENTS}`);
+    expect(writes.map((w) => w.path)).toEqual(["/admin/sources/failure"]);
+  });
+
+  test("the text lines name the counts and a sample, with titles made printable", () => {
+    const report = {
+      compared_with: "event list",
+      event_changes: {
+        new: { count: 5, sample: [{ date: "2027-01-01", title: "A\u001b[31m" }, { date: "2027-01-02", title: "" }] },
+        changed: { count: 0, sample: [] },
+        gone: { count: 1, sample: [{ date: "2027-02-01", title: "C" }] },
+      },
+    } as unknown as Parameters<typeof changeLines>[0];
+    const lines = changeLines(report);
+    expect(lines[0]).toBe("5 new, 0 changed, 1 gone since the last stamp");
+    expect(lines[1]).toStartWith("  new: 2027-01-01 A");
+    expect(lines[1]).not.toContain("\u001b");
+    expect(lines[1]).toContain("2027-01-02 (no title); and 3 more");
+    expect(lines[2]).toBe("  gone: 2027-02-01 C");
+    expect(changeLines({ ...report, compared_with: "content hash", event_changes: null })).toEqual([
+      "no stored event list; compared by content hash",
+    ]);
   });
 });
 
@@ -594,6 +815,8 @@ describe("selectSources", () => {
     expect(out.run.map((s) => s.entity_id)).toEqual([3, 5]);
     expect(out.noAdapter.map((s) => s.entity_id)).toEqual([1, 2, 4]);
     expect(get).toHaveBeenCalledWith("/admin/sources", { max_failures: "5" });
+    // Selection reads only the list; each source's stored event list is read when it is checked.
+    expect(get.mock.calls.map((c) => c[0])).toEqual(["/admin/sources"]);
   });
 
   test("one venue source by id; a kind with no adapter is reported, not run", async () => {
@@ -689,6 +912,27 @@ describe("runSourcesRun", () => {
     expect(doc.summary).toEqual({ sources: 1, unchanged: 0, changed: 1, failed: 0, errors: 0, no_adapter: 0 });
     expect(process.exitCode).toBe(0);
     expect(world.writes).toEqual([]);
+  });
+
+  test("--json and the text report carry what the event list comparison found", async () => {
+    const hash = await fixtureHash();
+    const stamp = deps({ row: source() });
+    await run(stamp, { entityType: "venue", entityId: "1486", markRefreshed: hash, json: true });
+    const events = (stamp.writes[0].body as { events: StoredEvent[] }).events;
+
+    const body = aegBody((doc) => dropEvent(doc, 3));
+    const world = deps({ row: source({ last_content_hash: hash, last_events: events }) }, { bodies: body });
+    const doc = await run(world, { entityType: "venue", entityId: "1486", json: true });
+    expect(doc.sources[0]).toMatchObject({
+      outcome: "changed",
+      compared_with: "event list",
+      event_changes: { new: { count: 0 }, changed: { count: 0 }, gone: { count: 1, sample: [{ date: "2027-01-16" }] } },
+    });
+
+    err.length = 0;
+    await runSourcesRun(env, { entityType: "venue", entityId: "1486" }, () => world.deps);
+    expect(err.join("")).toContain("0 new, 0 changed, 1 gone since the last stamp");
+    expect(err.join("")).toContain("gone: 2027-01-16 ");
   });
 
   test("--mark-refreshed stamps the current hash, and a re-run then reads unchanged", async () => {

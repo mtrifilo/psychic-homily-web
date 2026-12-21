@@ -564,6 +564,7 @@ func memoMiss(memos map[uint]map[string]catalogm.VenueAddressLookup, venueID uin
 func (b *VenueAddressBackfill) loadIngestPages(ctx context.Context, ids []uint) (map[uint]string, error) {
 	var rows []adminm.SourceConfig
 	err := b.DB.WithContext(ctx).
+		Select("entity_id", "source_url").
 		Where("entity_type = ? AND entity_id IN ? AND source_url IS NOT NULL", "venue", ids).
 		Find(&rows).Error
 	if err != nil {

@@ -3,7 +3,8 @@
  * (aegwebprod.blob.core.windows.net/json/events/<site id>/events.json), the
  * feed AEG venue sites load. One document, {meta, events[]}.
  *
- * Fields read: eventDateTime (venue-local start: the day, and music_at),
+ * Fields read: eventId (the event's key in the stored event list),
+ * eventDateTime (venue-local start: the day, and music_at),
  * doorDateTime (doors_at, only on the same day), title.headlinersText and
  * title.supportingText (the bill), title.tour (the title when the headline
  * names only the act), active, age, ticketing.url, ticketPriceLow and
@@ -14,7 +15,7 @@
  * there is a headliner. The supporting line is the feed's own comma list, so
  * commas split it; a leading "with special guest(s)" makes its acts guests.
  */
-import { cleanText, httpUrl, positivePrice, splitLocalDateTime, titleBeyondAct } from "./fields";
+import { cleanText, feedId, httpUrl, positivePrice, splitLocalDateTime, titleBeyondAct } from "./fields";
 import { isObject, mapFeedEvents, objectOrEmpty, parseFeedJSON } from "./json";
 import { dedupeParts, readSupportLine, splitBill, textBeforeSubtitle, type BillPart } from "./lineup";
 import { FeedError, type FeedAct, type FeedAdapter, type FeedEvent, type FeedPage } from "./types";
@@ -62,6 +63,8 @@ function toEvent(raw: Record<string, unknown>): FeedEvent {
   const room = cleanText(objectOrEmpty(raw.venue).title);
   if (room) event.room = room;
   if (raw.active === false) event.feedExcluded = "inactive";
+  const id = feedId(raw.eventId);
+  if (id !== undefined) event.feedId = id;
   return event;
 }
 

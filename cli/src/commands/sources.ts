@@ -2,6 +2,7 @@ import { APIClient, type JSONReviver } from "../lib/api";
 import type { EnvironmentConfig } from "../lib/types";
 import * as display from "../lib/display";
 import { printable, printableJSON } from "../lib/radio";
+import type { StoredEvent } from "../lib/feeds/eventList";
 
 /** API representation of a source-config registry row (mirrors the backend). */
 export interface SourceConfigInfo {
@@ -18,6 +19,16 @@ export interface SourceConfigInfo {
   last_failure_reason: string | null;
   created_at: string;
   updated_at: string;
+}
+
+/**
+ * One source as its read route returns it: the row plus the event list its
+ * last refresh stamp recorded, null when that stamp recorded none. The list
+ * route never carries the list. last_events is absent only from a server
+ * that does not store lists, whose refresh route refuses an `events` field.
+ */
+export interface SourceDetail extends SourceConfigInfo {
+  last_events?: StoredEvent[] | null;
 }
 
 const ENTITY_TYPES = ["venue", "label"];
@@ -178,23 +189,29 @@ export async function registerSource(
   return client.put<SourceConfigInfo>("/admin/sources", body);
 }
 
-/** Stamp a successful refresh (sets last_refreshed_at, resets failures). */
+/**
+ * Stamp a successful refresh (sets last_refreshed_at, resets failures). The
+ * stamp replaces the stored event list with `events`; without them it clears
+ * the stored list, so a list never outlives the stamp that recorded it.
+ */
 export async function recordRefresh(
   client: APIClient,
   entityType: string,
   entityId: string,
   contentHash?: string,
+  events?: StoredEvent[],
 ): Promise<SourceConfigInfo> {
   const { entityType: t, entityId: id } = parseEntity(entityType, entityId);
   const body: Record<string, unknown> = { entity_type: t, entity_id: id };
   if (contentHash) body.content_hash = contentHash;
+  if (events !== undefined) body.events = events;
   return client.post<SourceConfigInfo>("/admin/sources/refresh", body);
 }
 
-/** Fetch one registered source with its recipe and failure state. */
-export async function getSource(client: APIClient, entityType: string, entityId: string): Promise<SourceConfigInfo> {
+/** Fetch one registered source with its recipe, failure state and stored event list. */
+export async function getSource(client: APIClient, entityType: string, entityId: string): Promise<SourceDetail> {
   const { entityType: t, entityId: id } = parseEntity(entityType, entityId);
-  return client.get<SourceConfigInfo>(`/admin/sources/${t}/${id}`, undefined, keepExactNumbers);
+  return client.get<SourceDetail>(`/admin/sources/${t}/${id}`, undefined, keepExactNumbers);
 }
 
 /**
@@ -277,7 +294,7 @@ export async function runSourcesRefresh(
   const client = new APIClient(env);
   try {
     const out = await recordRefresh(client, entityType, entityId, opts.contentHash);
-    display.success(`Stamped refresh for ${out.entity_type} ${out.entity_id} (failures reset)`);
+    display.success(`Stamped refresh for ${out.entity_type} ${out.entity_id} (failures reset; stored event list cleared)`);
   } catch (err) {
     fail(err);
   }
@@ -299,6 +316,7 @@ export async function runSourcesShow(
     display.header(`${s.entity_type} ${s.entity_id}`);
     display.kv("source url", printable(s.source_url ?? "-"));
     display.kv("last refreshed", s.last_refreshed_at ?? "never");
+    display.kv("stored events", Array.isArray(s.last_events) ? String(s.last_events.length) : "none");
     display.kv("failures", String(s.consecutive_failures));
     display.kv("last failure", printable(s.last_failure_reason ?? "-"));
     display.kv("fetch kind", printable(s.fetch_kind ?? "-"));
