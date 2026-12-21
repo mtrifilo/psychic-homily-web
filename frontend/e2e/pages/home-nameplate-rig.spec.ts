@@ -1,4 +1,4 @@
-import { test, expect } from '../fixtures'
+import { test, expect } from '../fixtures/signed-in-only'
 import type { Page } from '@playwright/test'
 import {
   countWebGL2DrawCalls,
@@ -32,6 +32,15 @@ test.use({
   launchOptions: { args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] },
   viewport: { width: 1440, height: 900 },
 })
+
+// Each case, and its teardown, gets the budget test.slow() would give: the
+// Canvas 2D case draws in full motion on the CPU, on a shard it shares.
+test.describe.configure({ timeout: 90_000 })
+
+/** How long the rig may take to draw: on a loaded CI shard the dev server
+ *  has served the rig's code 11 s after the page loaded, and one read of the
+ *  mark has taken 9 s. */
+const RIG_DRAWN_TIMEOUT_MS = 25_000
 
 async function expectNameplateRigDrawnWith(page: Page, renderer: 'webgl2' | 'canvas2d') {
   // Only the WebGL2 case is drawn at rest: see the note above.
@@ -91,7 +100,7 @@ async function expectNameplateRigDrawnWith(page: Page, renderer: 'webgl2' | 'can
       expect(drawn.flatLayer).toBe('1')
       expect(drawn.inkedPixels, 'the Canvas 2D rig drew nothing').toBeGreaterThan(0)
     }
-  }).toPass({ timeout: atRest ? 25_000 : 15_000 })
+  }).toPass({ timeout: RIG_DRAWN_TIMEOUT_MS })
   if (!atRest) return
   // A redraw costs the runner whether or not the picture changes, so this
   // counts draw calls: two equal screenshots would pass a loop that repaints
