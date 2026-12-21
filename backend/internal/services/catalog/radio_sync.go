@@ -229,9 +229,11 @@ func (s *RadioService) RunStationSync(ctx context.Context, stationID uint, opts 
 	// escalationError's escalate set) and only downgrades success → partial, never a failure.
 	// Show-SCOPED fetches (PSY-1333 slot fetch) are exempt: a single show's volume is
 	// nowhere near the station-sweep baseline, so every scoped run would false-flag.
-	// A fetch that stopped on a cancel imported only part of the station, so its
-	// volume is not judged either.
-	if opts.Mode == catalogm.RadioSyncRunTypeFetch && opts.ShowID == nil && out.hardErr == nil && !out.cancelled {
+	// A cancelled fetch imported only part of the station, so its volume is not
+	// judged either; the row is read again here because a cancel can land after
+	// the executor's last check.
+	if opts.Mode == catalogm.RadioSyncRunTypeFetch && opts.ShowID == nil && out.hardErr == nil &&
+		!out.cancelled && !s.isSyncRunCancelled(run.ID) {
 		if anomaly, detail := s.detectVolumeAnomaly(stationID, run.ID, out.playsImported); anomaly {
 			out.errs = append(out.errs, runError{category: catalogm.RadioSyncRunErrorEmptyUnexpected, detail: detail})
 			if out.status == catalogm.RadioSyncRunStatusSuccess {
@@ -274,7 +276,21 @@ func (s *RadioService) RunStationSync(ctx context.Context, stationID uint, opts 
 
 	if res.RowsAffected == 0 {
 		// Cancelled mid-run: the row is already terminal (cancelled, finished_at set
-		// by CancelSyncRun). Report the cancelled status and do NOT roll up health.
+		// by CancelSyncRun). Its counters still record what the run did before it
+		// stopped; status and finished_at stay as the cancel wrote them. Report the
+		// cancelled status and do NOT roll up health.
+		if err := s.db.Model(&catalogm.RadioSyncRun{}).
+			Where("id = ? AND status = ?", run.ID, catalogm.RadioSyncRunStatusCancelled).
+			Updates(map[string]any{
+				"episodes_found":    out.episodesFound,
+				"episodes_imported": out.episodesImported,
+				"plays_imported":    out.playsImported,
+				"plays_matched":     out.playsMatched,
+				"plays_unmatched":   out.playsUnmatched,
+				"updated_at":        time.Now(),
+			}).Error; err != nil {
+			slog.Warn("radio: recording a cancelled run's counters failed", "run_id", run.ID, "error", err)
+		}
 		return &RunStationSyncResult{
 			RunID:    run.ID,
 			Status:   catalogm.RadioSyncRunStatusCancelled,

@@ -698,13 +698,13 @@ func (s *RadioFetchService) runSlotFetchCycle() {
 	// cancelled by its watcher (runStationSyncWithShutdownCancel), which stops the
 	// fetch at its next episode.
 	var fetched, skipped, failed, cancelled int
+	abandoned := false
 slotLoop:
 	for stationID, showIDs := range due {
 		for _, showID := range showIDs {
 			select {
 			case <-s.stopCh:
-				s.logger.Info("radio slot fetch cycle: abandoned on shutdown",
-					"shows_fetched", fetched, "shows_skipped", skipped, "shows_failed", failed)
+				abandoned = true
 				break slotLoop
 			default:
 			}
@@ -716,14 +716,14 @@ slotLoop:
 				ShowID:  &id,
 			})
 			switch {
+			case res != nil && res.Status == catalogm.RadioSyncRunStatusCancelled:
+				cancelled++
 			case err != nil:
 				failed++
 				s.logger.Warn("radio slot fetch: scoped fetch failed",
 					"station_id", stationID, "show_id", showID, "error", err)
 			case res.LockContended || res.Skipped:
 				skipped++
-			case res.Status == catalogm.RadioSyncRunStatusCancelled:
-				cancelled++
 			default:
 				fetched++
 			}
@@ -732,7 +732,7 @@ slotLoop:
 	s.logger.Info("radio slot fetch cycle complete",
 		"window_start", from.UTC().Format(time.RFC3339),
 		"shows_fetched", fetched, "shows_skipped", skipped, "shows_failed", failed,
-		"shows_cancelled", cancelled,
+		"shows_cancelled", cancelled, "abandoned_on_shutdown", abandoned,
 		"duration", time.Since(now))
 }
 
@@ -1052,6 +1052,8 @@ func (s *RadioFetchService) runFetchCycle() {
 		totalFailed    int
 		totalTransient int
 		totalSkipped   int // breaker-open or lock-contended no-ops (no fetch happened)
+		totalCancelled int // runs cancelled part way (shutdown or an operator's cancel)
+		abandoned      bool
 	)
 
 	// Process stations sequentially to respect per-provider rate limits. The
@@ -1066,7 +1068,7 @@ fetchLoop:
 	for _, station := range stations {
 		select {
 		case <-s.stopCh:
-			s.logger.Info("radio fetch cycle: abandoned on shutdown", "processed", totalProcessed)
+			abandoned = true
 			break fetchLoop
 		default:
 		}
@@ -1083,12 +1085,18 @@ fetchLoop:
 		// updateStationHealth) — it is now the sole, authoritative breaker. The
 		// returned hard error still feeds the two-tier transient retry below
 		// (fetchStationWithRetry: Full-Jitter backoff + retry budget, PSY-1142).
+		// A cancelled run is final: its error is recorded on the run row and is not
+		// retried, so a cancel never leads to a fresh run for the same station.
 		raw, err := s.fetchStationWithRetry(station.ID, station.Name, "fetch",
 			func() (any, error) {
-				return s.runStationSyncWithShutdownCancel(station.ID, RunStationSyncOpts{
+				res, err := s.runStationSyncWithShutdownCancel(station.ID, RunStationSyncOpts{
 					Mode:    catalogm.RadioSyncRunTypeFetch,
 					Trigger: catalogm.RadioSyncRunTriggerScheduled,
 				})
+				if res != nil && res.Status == catalogm.RadioSyncRunStatusCancelled {
+					return res, nil
+				}
+				return res, err
 			},
 		)
 		if err != nil {
@@ -1128,6 +1136,7 @@ fetchLoop:
 		// its partial import is not counted as a completed station. Whether the
 		// sweep goes on is decided by the stop check at the top of the loop.
 		if result.Status == catalogm.RadioSyncRunStatusCancelled {
+			totalCancelled++
 			s.logger.Info("station fetch cancelled",
 				"station_id", station.ID, "station_name", station.Name, "run_id", result.RunID)
 			continue
@@ -1172,6 +1181,8 @@ fetchLoop:
 		// after the in-cycle retry — NOT total retries fired. A station that
 		// recovered on retry is not counted (success path resets the counter).
 		"transient_failures_after_retry", totalTransient,
+		"stations_cancelled", totalCancelled,
+		"abandoned_on_shutdown", abandoned,
 		"duration", cycleDuration,
 	)
 }

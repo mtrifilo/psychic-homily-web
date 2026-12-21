@@ -145,6 +145,7 @@ func (s *RadioSyncSuite) TestFetchCycle_ShutdownMidStation_StopsBeforeNextStatio
 	s.Require().Len(runs, 1, "the sweep opens no run for the next station")
 	s.Equal(catalogm.RadioSyncRunStatusCancelled, runs[0].Status)
 	s.Require().NotNil(runs[0].FinishedAt, "a cancelled run has finished_at set")
+	s.Equal(1, runs[0].EpisodesImported, "the cancelled row records the one episode imported before the stop")
 
 	var stations []catalogm.RadioStation
 	s.Require().NoError(s.db.Find(&stations).Error)
@@ -251,7 +252,12 @@ func (s *RadioSyncSuite) TestFetch_CancelMidRun_StopsAndSkipsVolumeGuard() {
 	s.Require().NotNil(res)
 	s.Equal(catalogm.RadioSyncRunStatusCancelled, res.Status, "the close must not overwrite the cancel")
 	s.Equal(1, playlistFetches, "the fetch stops before the episode after the cancel")
-	s.Equal(catalogm.RadioSyncRunStatusCancelled, s.statusOf(res.RunID))
+	var run catalogm.RadioSyncRun
+	s.Require().NoError(s.db.First(&run, res.RunID).Error)
+	s.Equal(catalogm.RadioSyncRunStatusCancelled, run.Status)
+	s.Require().NotNil(run.FinishedAt)
+	s.Equal(1, run.EpisodesImported, "the cancelled row records the episode imported before the stop")
+	s.Equal(1, run.PlaysImported, "the cancelled row records the plays imported before the stop")
 	s.Equal(int64(0), s.countEmptyUnexpected(res.RunID), "a cancelled fetch is not judged for volume")
 
 	var station catalogm.RadioStation
