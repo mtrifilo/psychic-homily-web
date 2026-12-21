@@ -561,11 +561,15 @@ export function ForceGraphView({
   >([])
   const nodeOverlaySyncNeededRef = useRef(true)
 
-  useEffect(() => {
+  // Dropping every overlay drops their measured positions with them, so a
+  // later overlay set never paints at a stale point before its first sync.
+  const [prevNodeOverlays, setPrevNodeOverlays] = useState(nodeOverlays)
+  if (nodeOverlays !== prevNodeOverlays) {
+    setPrevNodeOverlays(nodeOverlays)
     if (nodeOverlays.size === 0) {
       setNodeOverlayPositions(current => (current.length === 0 ? current : []))
     }
-  }, [nodeOverlays])
+  }
 
   const graphHeight = height ?? graphCanvasHeight(containerWidth)
 
@@ -684,17 +688,30 @@ export function ForceGraphView({
   // ForceGraphView explicitly reheats the simulation (d3ReheatSimulation in the
   // effect below) whenever the data, edge-type/cluster filter, or viewport changes
   // — which pans the nodes and would strand an already-open tooltip at its now-stale
-  // screen position over empty canvas or an unrelated node. Dismiss it on those same
-  // changes (same deps as the reheat effect, minus its canvasReady mount signal — no
-  // tooltip can be open before the canvas exists) so it re-anchors on the next hover.
+  // screen position over empty canvas or an unrelated node. Dismiss it during render
+  // when any of those same values changes (the reheat effect's deps, minus its
+  // canvasReady mount signal: no tooltip can be open before the canvas exists) so it
+  // re-anchors on the next hover.
   // This is the counterpart to ArtistGraph's reset-on-recenter — both dismiss when the
   // layout shifts under an open tooltip, but each keys on its OWN surface's layout
   // signal (ForceGraphView's in-canvas EdgeLegend + viewport here; ArtistGraph's
   // click-to-recenter there), so the triggers are deliberately NOT identical. Surfaced
   // by the PSY-1217 code-review.
-  useEffect(() => {
+  const [prevLayoutKey, setPrevLayoutKey] = useState({
+    renderData,
+    centroids,
+    containerWidth,
+    graphHeight,
+  })
+  if (
+    prevLayoutKey.renderData !== renderData ||
+    prevLayoutKey.centroids !== centroids ||
+    prevLayoutKey.containerWidth !== containerWidth ||
+    prevLayoutKey.graphHeight !== graphHeight
+  ) {
+    setPrevLayoutKey({ renderData, centroids, containerWidth, graphHeight })
     setHoveredNode(null)
-  }, [renderData, centroids, containerWidth, graphHeight])
+  }
 
   // PSY-1442/PSY-1447: the pre-settle needs the forces below configured
   // BEFORE the library runs its synchronous warmupTicks, and warmup runs in
@@ -713,6 +730,17 @@ export function ForceGraphView({
   // Configure cluster-aware d3 forces. Re-runs whenever the graph data, the
   // viewport, or the visible cluster set changes — d3-force-3d's API allows
   // swapping individual forces in place via `d3Force(name, force)`.
+  //
+  // This effect syncs React's node list into the d3 simulation, an external
+  // system that mutates the datums in place (the pin span below explains the
+  // contract). Besides flagging the writes, the immutability rule reports the
+  // effect function itself, on this line, as one that may modify `renderData`
+  // after render (it cites the `node.fx = null` unpin). That is the same d3
+  // contract, so the report is suppressed here. The directive covers every
+  // mutation the rule attributes to this effect: the effect may mutate only
+  // `renderData`'s node datums, and an edit that mutates anything else in it
+  // must drop the directive and re-lint.
+  // eslint-disable-next-line react-hooks/immutability
   useLayoutEffect(() => {
     const fg = graphRef.current
     if (!fg) return
@@ -1212,12 +1240,11 @@ export function ForceGraphView({
   // The hover-over-pin precedence, the stale-anchor fallbacks, and the
   // edge-pair pin all live in the shared resolveFocusForeground
   // (graphFocus.ts) so the pin grammar can't drift between this surface and
-  // ArtistGraph. Passing BOTH candidates (not the pre-collapsed
-  // focusAnchorId) matters for the interim render where renderData changed
-  // but the reset-on-renderData effect above hasn't cleared hoveredNode yet
-  // (ArtistGraph resets hover DURING render, so it has no such gap): a stale
-  // hover falls back to the pinned selection instead of flashing the graph
-  // undimmed.
+  // ArtistGraph. Both surfaces clear hover during render when their layout
+  // shifts, so a committed hover always names a rendered node; passing BOTH
+  // candidates (not the pre-collapsed focusAnchorId) is the shared fallback
+  // that keeps a hover naming a missing node from flashing the graph
+  // undimmed instead of falling back to the pinned selection.
   // (Reduced-motion note: like hover-focus, a pin change repaints via the
   // continuously-running rAF loop, so under the PSY-1226 pause the pinned
   // dim — like the hover dim and tooltip — stays inert; those users' path is
@@ -1628,11 +1655,12 @@ export function ForceGraphView({
   // last edges leave the displayable set (e.g. its carrying cluster gets
   // hidden), its legend row disappears — and with it the only control that
   // clears the solo. Drop the solo so the filter can't outlive its row.
-  useEffect(() => {
-    if (soloEdgeType && !renderData.edgeTypeCounts.has(soloEdgeType)) {
-      setSoloEdgeType(null)
-    }
-  }, [soloEdgeType, renderData.edgeTypeCounts])
+  // Adjusted during render, so the engine never receives the stranded solo's
+  // empty link set; the condition is false once the solo is cleared, so this
+  // settles in one extra render pass.
+  if (soloEdgeType && !renderData.edgeTypeCounts.has(soloEdgeType)) {
+    setSoloEdgeType(null)
+  }
 
   // PSY-1442/PSY-1447: what the ENGINE sees. The payload is held back until
   // the dynamic chunk has mounted so the first real-data warmup digest is

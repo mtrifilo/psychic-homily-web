@@ -72,10 +72,13 @@ export function ReleaseList() {
   // Local state for debounced search
   const [searchInput, setSearchInput] = useState(searchParam)
   const [yearInput, setYearInput] = useState(yearParam ?? '')
-  // Sync search input when URL changes externally
-  useEffect(() => {
+  // Sync search input when the URL's search param changes (Back/Forward, a
+  // link, clearing filters), so the box never disagrees with the list.
+  const [prevSearchParam, setPrevSearchParam] = useState(searchParam)
+  if (searchParam !== prevSearchParam) {
+    setPrevSearchParam(searchParam)
     setSearchInput(searchParam)
-  }, [searchParam])
+  }
 
   // Fetch releases
   const { data, isLoading, isFetching, isPlaceholderData, error, refetch } = useReleases({

@@ -196,6 +196,66 @@ describe('FilterForm', () => {
     expect(nameInput.value).toBe('My Filter')
   })
 
+  it('re-populates when a different filter is passed while open', () => {
+    const queryClient = createQueryClient()
+    const ui = (filter: NotificationFilter) => (
+      <QueryClientProvider client={queryClient}>
+        <FilterForm open={true} onOpenChange={mockOnOpenChange} filter={filter} />
+      </QueryClientProvider>
+    )
+    const { rerender } = render(ui(makeFilter({ id: 1, name: 'First' })))
+    const nameInput = screen.getByLabelText('Alert name') as HTMLInputElement
+    expect(nameInput.value).toBe('First')
+
+    rerender(ui(makeFilter({ id: 2, name: 'Second' })))
+    expect(
+      (screen.getByLabelText('Alert name') as HTMLInputElement).value
+    ).toBe('Second')
+  })
+
+  it('keeps edits across re-renders with the same filter, and discards them on reopen', () => {
+    const queryClient = createQueryClient()
+    const filter = makeFilter({ name: 'Saved Name' })
+    const ui = (open: boolean) => (
+      <QueryClientProvider client={queryClient}>
+        <FilterForm open={open} onOpenChange={mockOnOpenChange} filter={filter} />
+      </QueryClientProvider>
+    )
+    const { rerender } = render(ui(true))
+    fireEvent.change(screen.getByLabelText('Alert name'), {
+      target: { value: 'Unsaved edit' },
+    })
+    rerender(ui(true))
+    expect(
+      (screen.getByLabelText('Alert name') as HTMLInputElement).value
+    ).toBe('Unsaved edit')
+
+    rerender(ui(false))
+    rerender(ui(true))
+    expect(
+      (screen.getByLabelText('Alert name') as HTMLInputElement).value
+    ).toBe('Saved Name')
+  })
+
+  it('resets a create-mode draft when the dialog is reopened', () => {
+    const queryClient = createQueryClient()
+    const ui = (open: boolean) => (
+      <QueryClientProvider client={queryClient}>
+        <FilterForm open={open} onOpenChange={mockOnOpenChange} />
+      </QueryClientProvider>
+    )
+    const { rerender } = render(ui(true))
+    fireEvent.change(screen.getByLabelText('Alert name'), {
+      target: { value: 'Abandoned draft' },
+    })
+
+    rerender(ui(false))
+    rerender(ui(true))
+    expect(
+      (screen.getByLabelText('Alert name') as HTMLInputElement).value
+    ).toBe('')
+  })
+
   it('hydrates entity chips in edit mode when IDs are resolved', async () => {
     // Mock apiRequest to resolve entity IDs to names
     mockApiRequest.mockImplementation((url: string) => {

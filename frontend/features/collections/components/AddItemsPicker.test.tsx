@@ -716,10 +716,129 @@ describe('AddItemsPicker', () => {
       })
     })
 
-    // Only "Newer Artist" should render — the older handler's setPreviewRows
-    // call should have been bailed by the generation check.
+    // Only "Newer Artist" should render: the older handler's row update
+    // should have been bailed by the generation check.
     expect(screen.getByText('Newer Artist')).toBeInTheDocument()
     expect(screen.queryByText('Older Artist')).not.toBeInTheDocument()
+  })
+
+  it('Paste mode: clearing the paste clears the preview rows', async () => {
+    const user = userEvent.setup()
+    render(<AddItemsPicker stagedItems={[]} onStagedItemsChange={vi.fn()} />)
+    await user.click(screen.getByTestId('tab-paste'))
+    await pasteInto(user, 'Mount Eerie')
+    expect(
+      await screen.findByTestId('add-items-picker-paste-row')
+    ).toBeInTheDocument()
+
+    await user.clear(screen.getByTestId('add-items-picker-paste-textarea'))
+    expect(
+      screen.queryByTestId('add-items-picker-paste-row')
+    ).not.toBeInTheDocument()
+  })
+
+  it('Paste mode: a superseded paste’s late search answer never lands on the newer rows', async () => {
+    // The first paste's search is held open until the second paste's rows
+    // are stamped, then answered with a single match. Row 0 of the newer
+    // paste must stay on its own lookup rather than take that match. The
+    // superseded run's cancellation drops this answer before it reaches the
+    // rows; the stale-resolver test above covers the generation check behind
+    // it.
+    let releaseOlder: (() => void) | undefined
+    mockFetchEntitySearch = vi.fn(async (query: string) => {
+      if (query === 'Older Band') {
+        await new Promise<void>((resolve) => {
+          releaseOlder = resolve
+        })
+        return {
+          results: {
+            ...EMPTY_GROUPS,
+            artists: [
+              {
+                id: 1,
+                slug: 'older-band',
+                name: 'Older Band',
+                subtitle: null,
+                entityType: 'artist',
+                href: '/artists/older-band',
+              },
+            ],
+          },
+          allFailed: false,
+        }
+      }
+      return new Promise<never>(() => {})
+    })
+    const user = userEvent.setup()
+    render(<AddItemsPicker stagedItems={[]} onStagedItemsChange={vi.fn()} />)
+    await user.click(screen.getByTestId('tab-paste'))
+    await pasteInto(user, 'Older Band')
+    await waitFor(() => expect(releaseOlder).toBeDefined())
+
+    await user.clear(screen.getByTestId('add-items-picker-paste-textarea'))
+    await pasteInto(user, 'Newer Band')
+    await act(async () => {
+      releaseOlder?.()
+    })
+
+    const row = screen.getByTestId('add-items-picker-paste-row')
+    expect(within(row).getAllByText('Newer Band').length).toBeGreaterThan(0)
+    expect(within(row).queryByText('Older Band')).not.toBeInTheDocument()
+    expect(screen.queryByText('MATCH')).not.toBeInTheDocument()
+  })
+
+  it('Paste mode: a page hidden and shown mid-search files its review request once', async () => {
+    // A hidden page keeps its state but drops its effects, and showing it
+    // runs them again for the same paste. Line B answers (no results) before
+    // the hide and line A after the show, so the torn-down first run has a
+    // line ready to file when its pass settles; only the second run may file.
+    const pending: Array<{ query: string; release: () => void }> = []
+    mockFetchEntitySearch = vi.fn(
+      (query: string) =>
+        new Promise<{ results: SearchGroups; allFailed: boolean }>((resolve) => {
+          pending.push({
+            query,
+            release: () => resolve({ results: EMPTY_GROUPS, allFailed: false }),
+          })
+        })
+    )
+    const releaseAll = (from: number, query?: string) => {
+      pending
+        .slice(from)
+        .filter((p) => query === undefined || p.query === query)
+        .forEach((p) => p.release())
+    }
+    const picker = (mode: 'visible' | 'hidden') => (
+      <React.Activity mode={mode}>
+        <AddItemsPicker stagedItems={[]} onStagedItemsChange={vi.fn()} />
+      </React.Activity>
+    )
+    const user = userEvent.setup()
+    const { rerender } = render(picker('visible'))
+    await user.click(screen.getByTestId('tab-paste'))
+    await pasteInto(user, 'Unknown Line A\nUnknown Line B')
+    await waitFor(() => expect(pending).toHaveLength(2))
+    await act(async () => {
+      releaseAll(0, 'Unknown Line B')
+    })
+
+    rerender(picker('hidden'))
+    rerender(picker('visible'))
+    await waitFor(() => expect(pending).toHaveLength(4))
+    await act(async () => {
+      releaseAll(0, 'Unknown Line A')
+      releaseAll(2)
+    })
+
+    await waitFor(() =>
+      expect(
+        screen.getAllByTestId('add-items-picker-paste-row-queued')
+      ).toHaveLength(2)
+    )
+    const batchPosts = mockApiRequest.mock.calls.filter(
+      ([url]) => url === 'http://test/entity-requests/batch'
+    )
+    expect(batchPosts).toHaveLength(1)
   })
 
   // ── PSY-845: plain-text auto-match / ambiguous Pick / queue-for-review ──

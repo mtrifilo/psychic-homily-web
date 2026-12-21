@@ -61,6 +61,69 @@ describe('CommentForm', () => {
     expect(screen.getByTestId('comment-textarea')).toHaveValue('')
   })
 
+  it('resets the reply permission to its initial value when the parent bumps resetSignal', () => {
+    const handleSubmit = vi.fn()
+    const { rerender } = render(
+      <CommentForm
+        onSubmit={handleSubmit}
+        allowReplyPermission
+        initialReplyPermission="followers"
+        resetSignal={0}
+      />
+    )
+    fireEvent.change(screen.getByTestId('reply-permission-select'), {
+      target: { value: 'author_only' },
+    })
+    expect(screen.getByTestId('reply-permission-select')).toHaveValue(
+      'author_only'
+    )
+
+    rerender(
+      <CommentForm
+        onSubmit={handleSubmit}
+        allowReplyPermission
+        initialReplyPermission="followers"
+        resetSignal={1}
+      />
+    )
+    expect(screen.getByTestId('reply-permission-select')).toHaveValue(
+      'followers'
+    )
+  })
+
+  it('keeps the draft and chosen permission when only initialReplyPermission changes', () => {
+    const handleSubmit = vi.fn()
+    const { rerender } = render(
+      <CommentForm
+        onSubmit={handleSubmit}
+        allowReplyPermission
+        initialReplyPermission="anyone"
+        resetSignal={0}
+      />
+    )
+    fireEvent.change(screen.getByTestId('comment-textarea'), {
+      target: { value: 'Half-written reply' },
+    })
+    fireEvent.change(screen.getByTestId('reply-permission-select'), {
+      target: { value: 'author_only' },
+    })
+
+    rerender(
+      <CommentForm
+        onSubmit={handleSubmit}
+        allowReplyPermission
+        initialReplyPermission="followers"
+        resetSignal={0}
+      />
+    )
+    expect(screen.getByTestId('comment-textarea')).toHaveValue(
+      'Half-written reply'
+    )
+    expect(screen.getByTestId('reply-permission-select')).toHaveValue(
+      'author_only'
+    )
+  })
+
   it('does not clear textarea when initialBody is provided (edit mode)', () => {
     const handleSubmit = vi.fn()
     render(
