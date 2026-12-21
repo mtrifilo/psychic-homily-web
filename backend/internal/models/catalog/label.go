@@ -49,8 +49,9 @@ func (Label) TableName() string {
 
 // ArtistLabel represents the junction table between artists and labels.
 //
-// Source is required: the column has no default, so a row written without one
-// is refused. AssertedByUserID is set only when Source is editor (a CHECK
+// Every writer names a Source. The field has no default tag, so a struct left
+// with an empty Source inserts "" and the foreign key refuses it; the column's
+// DEFAULT 'unknown' applies only to SQL that leaves the column out. AssertedByUserID is set only when Source is editor (a CHECK
 // enforces it) and is never serialized. CreatedAt nil means the row was
 // recorded before sources were kept.
 type ArtistLabel struct {

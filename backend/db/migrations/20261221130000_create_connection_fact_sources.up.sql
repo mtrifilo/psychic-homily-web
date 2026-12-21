@@ -6,7 +6,8 @@
 -- that the two agree.
 --
 -- editor is a signed-in person, on the site or through the CLI; seed is one of
--- our own import commands; unknown is a fact whose source was not recorded.
+-- our own import commands; unknown is a fact whose source was not recorded;
+-- rosters is an artist link computed from label rosters, never a roster row.
 --
 -- This file creates a new table and locks nothing another session uses;
 -- lock_timeout bounds the waits it does have.
@@ -24,4 +25,5 @@ INSERT INTO connection_fact_sources (name) VALUES
     ('radio'),
     ('releases'),
     ('seed'),
-    ('unknown');
+    ('unknown'),
+    ('rosters');

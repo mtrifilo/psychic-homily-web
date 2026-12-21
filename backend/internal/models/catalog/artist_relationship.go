@@ -20,14 +20,13 @@ const (
 )
 
 // computedRelationshipSources maps each relationship type a job computes to
-// the source its computed links record. shared_label is computed from rosters,
-// which no source name describes yet, so it records unknown.
+// the source its computed links record.
 var computedRelationshipSources = map[string]string{
 	RelationshipTypeSharedBills:       ConnectionFactSourceShows,
 	RelationshipTypeRadioCooccurrence: ConnectionFactSourceRadio,
 	RelationshipTypeMemberOf:          ConnectionFactSourceMusicBrainz,
 	RelationshipTypeSideProject:       ConnectionFactSourceMusicBrainz,
-	RelationshipTypeSharedLabel:       ConnectionFactSourceUnknown,
+	RelationshipTypeSharedLabel:       ConnectionFactSourceRosters,
 }
 
 // ComputedRelationshipSource returns the source a computed link of relType

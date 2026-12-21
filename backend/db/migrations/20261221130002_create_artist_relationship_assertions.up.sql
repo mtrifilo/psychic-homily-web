@@ -55,6 +55,7 @@ SELECT
         WHEN r.relationship_type = 'shared_bills' THEN 'shows'
         WHEN r.relationship_type = 'radio_cooccurrence' THEN 'radio'
         WHEN r.relationship_type IN ('member_of', 'side_project') THEN 'musicbrainz'
+        WHEN r.relationship_type = 'shared_label' THEN 'rosters'
         ELSE 'unknown'
     END,
     r.created_at

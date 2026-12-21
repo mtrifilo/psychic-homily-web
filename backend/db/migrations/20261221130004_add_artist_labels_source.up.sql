@@ -1,10 +1,11 @@
 -- A roster row (artist_labels) records its source, the person behind it when
 -- the source is editor, and when it was written. A roster row has one source.
 --
--- source is NOT NULL with no default: every existing row reads unknown (the
--- default given in the ADD COLUMN, kept by Postgres as the value of the rows
--- that predate it), and the default is then dropped, so a new row written
--- without a source is refused.
+-- source is NOT NULL with DEFAULT 'unknown'. Every existing row reads unknown,
+-- and so does a row written without a source, which is true of it. Every writer
+-- in the code names a source; the default keeps a writer that names none, such
+-- as the previous release's code while a deploy overlaps or after a code-only
+-- rollback, working.
 --
 -- asserted_by_user_id is set only on an editor row (the CHECK); purging that
 -- account clears it and keeps the row.
@@ -32,5 +33,4 @@ ALTER TABLE artist_labels
         CHECK (asserted_by_user_id IS NULL OR source = 'editor');
 
 ALTER TABLE artist_labels
-    ALTER COLUMN source DROP DEFAULT,
     ALTER COLUMN created_at SET DEFAULT now();

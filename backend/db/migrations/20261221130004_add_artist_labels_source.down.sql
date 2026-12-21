@@ -1,4 +1,4 @@
--- Undoes 20261221130003: drops the three roster columns with their constraints.
+-- Undoes 20261221130004: drops the three roster columns with their constraints.
 -- ALTER TABLE takes an ACCESS EXCLUSIVE lock on artist_labels, and dropping the
 -- foreign keys locks users and connection_fact_sources; lock_timeout bounds
 -- each wait.

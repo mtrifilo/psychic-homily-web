@@ -50,7 +50,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestConnectionFactSo
 	var names []string
 	suite.Require().NoError(suite.db.Raw(`SELECT name FROM connection_fact_sources`).Scan(&names).Error)
 	suite.ElementsMatch(catalogm.ConnectionFactSources(), names)
-	suite.Len(names, 8)
+	suite.Len(names, 9)
 }
 
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestEveryComputedSourceIsInTheVocabulary() {
@@ -112,11 +112,20 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDatabaseRefusesA
 	suite.Require().NoError(suite.db.Exec(`DELETE FROM releases WHERE id = ?`, releaseID).Error)
 }
 
-func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDatabaseRefusesARosterRowWithNoSource() {
-	a := suite.createArtist("No Source")
+// A roster insert that names no source is recorded as unknown (the previous
+// release's code writes exactly that), while a Go writer that forgets to name
+// one is refused rather than silently recorded.
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestARosterRowWithNoSourceIsRecordedUnknown() {
+	a, b := suite.createArtist("No Source A"), suite.createArtist("No Source B")
 	label := suite.createLabel("No Source Label")
-	err := suite.db.Exec(`INSERT INTO artist_labels (artist_id, label_id) VALUES (?, ?)`, a, label).Error
-	suite.Error(err, "artist_labels.source has no default, so a row without one is refused")
+
+	suite.Require().NoError(suite.db.Exec(`INSERT INTO artist_labels (artist_id, label_id) VALUES (?, ?)`, a, label).Error)
+	var source string
+	suite.Require().NoError(suite.db.Raw(`SELECT source FROM artist_labels WHERE artist_id = ? AND label_id = ?`, a, label).Scan(&source).Error)
+	suite.Equal(catalogm.ConnectionFactSourceUnknown, source)
+
+	err := suite.db.Create(&catalogm.ArtistLabel{ArtistID: b, LabelID: label}).Error
+	suite.Error(err, "a model written with an empty Source is refused by the foreign key")
 }
 
 // ── the hand-made writer ──
@@ -181,7 +190,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDeriveSharedBill
 	suite.requireOneComputedAssertion(a1, a2, catalogm.RelationshipTypeSharedBills, catalogm.ConnectionFactSourceShows)
 }
 
-func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDeriveSharedLabels_RecordsUnknown() {
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDeriveSharedLabels_RecordsRosters() {
 	a1, a2 := suite.createArtist("Roster A"), suite.createArtist("Roster B")
 	label := suite.createLabel("Shared Roster")
 	suite.addArtistToLabel(label, a1)
@@ -189,7 +198,13 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDeriveSharedLabe
 
 	_, err := suite.svc.DeriveSharedLabels(1)
 	suite.Require().NoError(err)
-	suite.requireOneComputedAssertion(a1, a2, catalogm.RelationshipTypeSharedLabel, catalogm.ConnectionFactSourceUnknown)
+	suite.requireOneComputedAssertion(a1, a2, catalogm.RelationshipTypeSharedLabel, catalogm.ConnectionFactSourceRosters)
+
+	// rosters names the link computed from the rosters; the roster rows keep
+	// their own source.
+	var rosterSources []string
+	suite.Require().NoError(suite.db.Raw(`SELECT DISTINCT source FROM artist_labels WHERE label_id = ?`, label).Scan(&rosterSources).Error)
+	suite.Equal([]string{catalogm.ConnectionFactSourceUnknown}, rosterSources)
 }
 
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDerive_GivesAComputedLinkWithNoRowItsSource() {
@@ -202,7 +217,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDerive_GivesACom
 
 	_, err := suite.svc.DeriveSharedLabels(1)
 	suite.Require().NoError(err)
-	suite.requireOneComputedAssertion(a1, a2, catalogm.RelationshipTypeSharedLabel, catalogm.ConnectionFactSourceUnknown)
+	suite.requireOneComputedAssertion(a1, a2, catalogm.RelationshipTypeSharedLabel, catalogm.ConnectionFactSourceRosters)
 }
 
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDerive_ALinkNotRederivedLosesItsRows() {

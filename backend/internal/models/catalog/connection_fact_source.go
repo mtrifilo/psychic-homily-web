@@ -22,6 +22,9 @@ const (
 	// ConnectionFactSourceSeed is one of our own import commands.
 	ConnectionFactSourceSeed    = "seed"
 	ConnectionFactSourceUnknown = "unknown"
+	// ConnectionFactSourceRosters names an artist link computed from label
+	// rosters (artist_labels). A roster row itself never records it.
+	ConnectionFactSourceRosters = "rosters"
 )
 
 var connectionFactSources = []string{
@@ -33,6 +36,7 @@ var connectionFactSources = []string{
 	ConnectionFactSourceReleases,
 	ConnectionFactSourceSeed,
 	ConnectionFactSourceUnknown,
+	ConnectionFactSourceRosters,
 }
 
 // ConnectionFactSources returns a copy of every connection fact source name.
