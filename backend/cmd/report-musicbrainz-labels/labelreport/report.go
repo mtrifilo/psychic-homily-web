@@ -32,6 +32,25 @@ const (
 	LookupNotLookedUp Lookup = "not_looked_up"
 )
 
+// The orders the artists can be walked in, as RunStats.ArtistOrder names
+// them.
+const (
+	// OrderByID walks the artists by id.
+	OrderByID = "id"
+	// OrderByNextShow walks the artists with an upcoming show first, the
+	// soonest first; then those with only past shows, the most recent first;
+	// then the rest by id. Ties go by id.
+	OrderByNextShow = "next-show"
+)
+
+// RerunMayWalkOtherArtists reports whether a rerun of the run, with the same
+// options, may walk other artists than it did: in OrderByNextShow order with
+// a limit, a rerun orders the artists by the shows as they stand when it
+// runs.
+func RerunMayWalkOtherArtists(run RunStats) bool {
+	return run.ArtistOrder == OrderByNextShow && run.ArtistLimit > 0
+}
+
 // Groupings and odd-name rules. They shape how the report reads and select
 // nothing; the JSON keeps every label regardless of them.
 const (
@@ -190,10 +209,22 @@ type RunStats struct {
 	Declines       int   `json:"declines"`
 	Retries        int   `json:"retries"`
 
-	ArtistLimit int `json:"artist_limit"`
+	// ArtistOrder is the order the artists were walked in, OrderByID or
+	// OrderByNextShow; --limit takes the first artists in it.
+	ArtistOrder string `json:"artist_order"`
+	ArtistLimit int    `json:"artist_limit"`
 	// ArtistsWithMBID counts our artists credited on an album that carry a
 	// MusicBrainz id: the artists a full run browses.
 	ArtistsWithMBID int `json:"artists_with_musicbrainz_id"`
+	// ArtistsWithUpcomingShow counts, among ArtistsWithMBID, the artists with
+	// an upcoming show, and CoveredArtistsWithUpcomingShow those among the
+	// covered artists. Both are set only under OrderByNextShow.
+	ArtistsWithUpcomingShow        *int `json:"artists_with_upcoming_show,omitempty"`
+	CoveredArtistsWithUpcomingShow *int `json:"covered_artists_with_upcoming_show,omitempty"`
+	// NextShowRankedAt is the database's time at the read the next-show
+	// order ranked against: a show at or after it was upcoming. It is set
+	// only under OrderByNextShow.
+	NextShowRankedAt *time.Time `json:"next_show_ranked_at,omitempty"`
 	// CoveredArtistIDs are the artists this run reached, in walk order; the
 	// report's albums are theirs.
 	CoveredArtistIDs []uint          `json:"covered_artist_ids"`

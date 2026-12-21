@@ -6,22 +6,28 @@
 //
 //	go run ./cmd/report-musicbrainz-labels --cache-dir mb-label-cache --out labels.json             # every artist
 //	go run ./cmd/report-musicbrainz-labels --cache-dir mb-label-cache --out labels.json --limit 1   # the first artist by id
+//	go run ./cmd/report-musicbrainz-labels ... --order next-show --limit 1000                       # the first 1,000 by next show
 //	go run ./cmd/report-musicbrainz-labels ... --env .env.stage                                     # target a specific env
 //
 // It reads, in one read-only transaction, our releases that carry a
 // MusicBrainz release group id with their credited artists that carry a
 // MusicBrainz artist id, our labels, and our release labels. It walks those
-// artists by id, the first --limit of them when --limit is set, and browses
-// each artist's releases with labels, release groups and artist credits,
-// keeping the releases of our release groups. A browse longer than
-// pipeline.ReleaseLabelBrowseMaxPages pages is reported as truncated: an
-// artist browse cut short keeps none of its releases, and a release-group
-// browse cut short keeps the pressings it walked. Each covered album no kept
-// artist browse returned gets one browse of its release group; the report
-// counts the albums taken from artist browses that may lack pressings
-// crediting only another of their artists. Every request goes through one
-// WithDeclineRetry view of a MusicBrainz client from the pipeline package,
-// at its pace.
+// artists in --order: by id (the default), or with --order next-show those
+// with an upcoming show first, the soonest first, then those with only past
+// shows, the most recent first, then the rest by id, ties by id. A show
+// counts when it is approved and not cancelled, and is upcoming when dated at
+// or after the moment of the read; the shows are read in the same
+// transaction. The walk covers the first --limit artists in that order when
+// --limit is set, and browses each artist's releases with labels, release
+// groups and artist credits, keeping the releases of our release groups. A
+// browse longer than pipeline.ReleaseLabelBrowseMaxPages pages is reported as
+// truncated: an artist browse cut short keeps none of its releases, and a
+// release-group browse cut short keeps the pressings it walked. Each covered
+// album no kept artist browse returned gets one browse of its release group;
+// the report counts the albums taken from artist browses that may lack
+// pressings crediting only another of their artists. Every request goes
+// through one WithDeclineRetry view of a MusicBrainz client from the pipeline
+// package, at its pace.
 //
 // Every page MusicBrainz answers with HTTP 200 is saved in --cache-dir and
 // never requested again, so a rerun with the same directory sends only what
@@ -113,6 +119,8 @@ type options struct {
 	cacheDir string
 	outPath  string
 	limit    int
+	// order is labelreport.OrderByID or labelreport.OrderByNextShow.
+	order string
 	// mbBaseURL is a loopback fake MusicBrainz API; empty means MusicBrainz.
 	mbBaseURL string
 }
@@ -122,7 +130,8 @@ func main() {
 	flag.StringVar(&opts.envFile, "env", "", "Path to a .env file whose values override the shell; without it, .env.development or else .env fills only unset variables")
 	flag.StringVar(&opts.cacheDir, "cache-dir", "", "Directory holding every MusicBrainz page answered, reused by a rerun (required)")
 	flag.StringVar(&opts.outPath, "out", "", "New file to receive the report as JSON (required; never overwritten)")
-	flag.IntVar(&opts.limit, "limit", 0, "Browse only the first N artists by id (0 = all)")
+	flag.IntVar(&opts.limit, "limit", 0, "Browse only the first N artists in --order (0 = all)")
+	flag.StringVar(&opts.order, "order", labelreport.OrderByID, fmt.Sprintf("Order the artists are walked in: %q, or %q (upcoming show soonest first, then most recent past show, then by id)", labelreport.OrderByID, labelreport.OrderByNextShow))
 	flag.StringVar(&opts.mbBaseURL, "musicbrainz-base-url", "", "Loopback base URL of a fake MusicBrainz API, for local testing only")
 	flag.Parse()
 
@@ -163,8 +172,12 @@ func main() {
 }
 
 // validateOptions rejects choices the command refuses to run with and
-// returns the options with the fake API's trailing slash removed.
+// returns the options with the fake API's trailing slash removed and an
+// empty order read as labelreport.OrderByID.
 func validateOptions(opts options) (options, error) {
+	if opts.order == "" {
+		opts.order = labelreport.OrderByID
+	}
 	switch {
 	case opts.cacheDir == "":
 		return opts, errors.New("--cache-dir <directory> is required: every page MusicBrainz answers is kept there so a rerun resumes")
@@ -172,6 +185,8 @@ func validateOptions(opts options) (options, error) {
 		return opts, errors.New("--out <new file> is required")
 	case opts.limit < 0:
 		return opts, errors.New("--limit must be 0 (all artists) or more")
+	case opts.order != labelreport.OrderByID && opts.order != labelreport.OrderByNextShow:
+		return opts, fmt.Errorf("--order must be %q or %q, got %q", labelreport.OrderByID, labelreport.OrderByNextShow, opts.order)
 	}
 	if opts.mbBaseURL != "" {
 		if err := requireLoopback(opts.mbBaseURL); err != nil {
@@ -275,7 +290,7 @@ func runReport(ctx context.Context, database *gorm.DB, api musicBrainzAPI, opts 
 	if err != nil {
 		return err
 	}
-	snap, err := loadSnapshot(database)
+	snap, err := loadSnapshot(database, opts.order)
 	if err != nil {
 		return err
 	}
@@ -298,14 +313,21 @@ func runReport(ctx context.Context, database *gorm.DB, api musicBrainzAPI, opts 
 		return err
 	}
 	_, _ = fmt.Fprintf(w, "\nReport written to %s. Nothing was written to the database.\n", opts.outPath)
+	rerunMayWalkOthers := labelreport.RerunMayWalkOtherArtists(report.Run)
 	if report.Run.Stopped {
-		_, _ = fmt.Fprintf(w, "\nSTOPPED: %s\nArtists done: %d; browse failed: %d; invalid id: %d; remaining: %d; albums not looked up: %d, of them %d with an invalid release group id, which no run browses. The pages saved so far stay in %s.\n"+
-			"To resume, run the same command again later with the same --cache-dir; saved pages are not requested again, and the remaining and failed artists and the other albums not looked up are browsed.\n",
+		resume := "To resume, run the same command again later with the same --cache-dir; saved pages are not requested again, and the remaining and failed artists and the other albums not looked up are browsed.\n"
+		if rerunMayWalkOthers {
+			resume = fmt.Sprintf("A rerun with the same --cache-dir requests no saved page again, but in next-show order it orders the artists by the shows as they stand when it runs, so its first %d artists may differ from this run's: a remaining or failed artist may fall outside them, and others may come in.\n", opts.limit)
+		}
+		_, _ = fmt.Fprintf(w, "\nSTOPPED: %s\nArtists done: %d; browse failed: %d; invalid id: %d; remaining: %d; albums not looked up: %d, of them %d with an invalid release group id, which no run browses. The pages saved so far stay in %s.\n"+resume,
 			report.Run.StopReason, report.Run.ArtistsDone, len(report.Run.ArtistsFailed), len(report.Run.ArtistsBadMBID),
 			report.Run.ArtistsRemaining, report.Albums.NotLookedUp, report.Run.AlbumsWithInvalidReleaseGroupID, opts.cacheDir)
 		return errStopped
 	}
 	if report.LookupsFailed {
+		if rerunMayWalkOthers {
+			return fmt.Errorf("%w (in next-show order a rerun sends for them only if they are still among its first %d artists)", errLookupsFailed, opts.limit)
+		}
 		return errLookupsFailed
 	}
 	return nil

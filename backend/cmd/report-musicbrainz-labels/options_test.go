@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"psychic-homily-backend/cmd/report-musicbrainz-labels/labelreport"
 	"psychic-homily-backend/internal/services/pipeline"
 )
 
@@ -35,6 +36,19 @@ func TestValidateOptions(t *testing.T) {
 	} {
 		_, err := validateOptions(bad)
 		assert.Error(t, err, "%+v", bad)
+	}
+
+	got, err = validateOptions(ok)
+	require.NoError(t, err)
+	assert.Equal(t, labelreport.OrderByID, got.order, "no --order is by id")
+	for _, order := range []string{labelreport.OrderByID, labelreport.OrderByNextShow} {
+		got, err = validateOptions(options{cacheDir: "c", outPath: "o.json", order: order})
+		require.NoError(t, err, order)
+		assert.Equal(t, order, got.order)
+	}
+	for _, order := range []string{"next_show", "Next-Show", "name", " id"} {
+		_, err := validateOptions(options{cacheDir: "c", outPath: "o.json", order: order})
+		assert.ErrorContains(t, err, `--order must be "id" or "next-show"`, order)
 	}
 	for _, loopback := range []string{"http://127.0.0.1:8080", "http://localhost:1", "http://[::1]:9", "https://127.0.0.2"} {
 		assert.NoError(t, requireLoopback(loopback), loopback)
