@@ -12,8 +12,11 @@ import (
 // Shutdown behaviour of the fetch sweep and the slot fetch, against the
 // RadioSyncSuite Postgres testcontainer. Every provider here is a fake.
 
-// serverStopBudget is the deadline the server's shutdown gives each background
-// service's Stop (backgroundStopTimeout in cmd/server).
+// serverStopBudget mirrors backgroundStopTimeout in cmd/server, the deadline the
+// server's shutdown gives each background service's Stop. The shutdown tests
+// release their blocked provider call as soon as the cancel is visible, so what
+// they bound is the time from the in-flight call returning to the cycle ending;
+// a provider call that itself outlasts the budget is outside what they prove.
 const serverStopBudget = 3 * time.Second
 
 // blockingFetchProvider is a fake provider whose first playlist fetch blocks
@@ -107,10 +110,10 @@ func (s *RadioSyncSuite) awaitReturn(done <-chan struct{}, since time.Time, what
 }
 
 // A stop signal while the sweep is inside a station's first episode ends the sweep
-// inside the server's stop budget: that station's run ends cancelled with
-// finished_at set, its other episodes and its other show are never fetched, and
-// the next station never opens a run. No watermark moves for the interrupted
-// station.
+// once that in-flight provider call returns: that station's run ends cancelled
+// with finished_at set as soon as the stop lands, its other episodes and its other
+// show are never fetched, and the next station never opens a run. No watermark
+// moves for the interrupted station.
 func (s *RadioSyncSuite) TestFetchCycle_ShutdownMidStation_StopsBeforeNextStation() {
 	stA := s.seedStation(catalogm.PlaylistSourceNTS)
 	stB := s.seedStation(catalogm.PlaylistSourceKEXP)
@@ -160,8 +163,8 @@ func (s *RadioSyncSuite) TestFetchCycle_ShutdownMidStation_StopsBeforeNextStatio
 }
 
 // The same for the slot fetch: a stop while one live show's scoped fetch is
-// mid-episode ends the cycle inside the stop budget, that run ends cancelled with
-// finished_at set, and the other live show never gets a run.
+// mid-episode ends the cycle once that in-flight call returns, that run ends
+// cancelled with finished_at set, and the other live show never gets a run.
 func (s *RadioSyncSuite) TestSlotFetchCycle_ShutdownMidShow_StopsBeforeNextShow() {
 	now := time.Now()
 	start, end := now.Add(-1*time.Hour), now.Add(1*time.Hour)
@@ -265,11 +268,30 @@ func (s *RadioSyncSuite) TestFetch_CancelMidRun_StopsAndSkipsVolumeGuard() {
 	s.Nil(station.LastPlaylistFetchAt, "a cancelled fetch advances no station watermark")
 }
 
+// Cancelled sweeps are not volume observations: a station whose only recent low
+// sweeps were cancelled part way does not get a low fetch flagged, while the same
+// history written as partial does (TestFetch_VolumeAnomaly_FlagsBelowBaseline).
+func (s *RadioSyncSuite) TestFetch_VolumeAnomaly_CancelledSweepsDoNotFormStreak() {
+	st := s.seedStation(catalogm.PlaylistSourceKEXP)
+	s.seedFetchRuns(st.ID, []int{48, 50, 52, 45, 51, 49})
+	lows := make([]int, volumeAnomalyStreakRuns-1)
+	s.seedFetchRunsAt(st.ID, lows, catalogm.RadioSyncRunStatusCancelled, time.Now().Add(-2*time.Hour))
+
+	res, err := s.svc.RunStationSync(context.Background(), st.ID, RunStationSyncOpts{
+		Mode: catalogm.RadioSyncRunTypeFetch, Trigger: catalogm.RadioSyncRunTriggerScheduled,
+	})
+	s.Require().NoError(err)
+	s.Equal(catalogm.RadioSyncRunStatusSuccess, s.statusOf(res.RunID), "cancelled sweeps do not complete a low streak")
+	s.Equal(int64(0), s.countEmptyUnexpected(res.RunID))
+}
+
 // The fetch job's claim in background_service_runs is released when shutdown
 // interrupts a cycle: with the loop's context cancelled and stopCh closed in the
-// order the server's shutdown uses, the cycle returns inside the stop budget, the
-// claim is released without a completion, and the next server's start-up claim
-// for the job is granted at once instead of waiting out the lease.
+// order the server's shutdown uses, the cycle returns once the in-flight provider
+// call does, the claim is released without a completion, and the next server's
+// start-up claim for the job is granted at once instead of waiting out the lease.
+// A provider call that outlasts the server's stop budget keeps the process from
+// reaching the release; the claim then waits for its lease.
 func (s *RadioSyncSuite) TestFetchLoop_ShutdownReleasesJobClaim() {
 	const jobName = "radio_fetch"
 	store := shared.NewGormRunStore(s.db)

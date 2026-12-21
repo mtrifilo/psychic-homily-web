@@ -669,6 +669,13 @@ func (s *RadioFetchService) runSlotFetchCycle() {
 			"rows_created", airing.RowsCreated,
 			"windows_healed", airing.WindowsHealed)
 	}
+	// The airing ingest above makes its own provider requests; on shutdown the
+	// cycle stops after it rather than building the work list.
+	select {
+	case <-s.stopCh:
+		return
+	default:
+	}
 
 	// The two work lists are independent (boundary-due shows and live-incomplete shows),
 	// so a failure in one must not starve the other — each is logged and skipped, and
@@ -1063,7 +1070,10 @@ func (s *RadioFetchService) runFetchCycle() {
 	//
 	// On shutdown the sweep opens no run for a further station, and the in-flight
 	// station's run is cancelled by its watcher (runStationSyncWithShutdownCancel),
-	// which stops the fetch at its next show or episode.
+	// which stops the fetch at its next show or episode. The scheduler records the
+	// cycle as interrupted, releasing the job's claim, only when the loop's context
+	// is cancelled by the time the cycle returns; the server's shutdown cancels
+	// every service's context before it calls any Stop.
 fetchLoop:
 	for _, station := range stations {
 		select {
