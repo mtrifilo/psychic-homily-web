@@ -134,6 +134,20 @@ func (suite *RadioServiceIntegrationTestSuite) TestGetEpisodeByShowAndDate_NotYe
 		"a not-yet-started sibling must sink below an aired one with plays")
 }
 
+// A windowless sibling with stored plays beats an aired windowed sibling with
+// none; the windowed row wins only while the plays key ties.
+func (suite *RadioServiceIntegrationTestSuite) TestGetEpisodeByShowAndDate_WindowlessSiblingWithPlaysBeatsEmptyWindowed() {
+	station := suite.createStation("Sibling FM")
+	show := suite.createShow(station.ID, "Midday")
+	airDate, starts, ends := pastSlot(10)
+
+	suite.createSibling(show.ID, airDate, "windowed", starts, ends, 7)
+	popup := suite.createSibling(show.ID, airDate, "popup", nil, nil, 1)
+	suite.createPlay(popup.ID, 1, "Low")
+
+	suite.Equal(popup.ID, suite.resolveByDate(show.ID, airDate))
+}
+
 // A lone episode with no plays still resolves.
 func (suite *RadioServiceIntegrationTestSuite) TestGetEpisodeByShowAndDate_SingleEmptyEpisodeResolves() {
 	station := suite.createStation("Sibling FM")

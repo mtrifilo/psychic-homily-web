@@ -917,9 +917,11 @@ func episodeTitles(episodes []contracts.RadioAsHeardOnEpisode) []string {
 	return titles
 }
 
-// createSameDaySiblings seeds two aired episodes of one show on one day. The
-// later-starting one is the day's winner but gets the LOWER id, so id order
-// alone would pick the wrong sibling.
+// createSameDaySiblings seeds two aired episodes of one show on one day, with
+// no plays. The later-starting one is the day's winner but gets the LOWER id,
+// so id order alone would pick the wrong sibling. It stays the winner only
+// while both siblings have plays or neither does: an empty sibling loses the
+// day URL to one with plays.
 func (suite *RadioServiceIntegrationTestSuite) createSameDaySiblings(showID uint, airDate string) (winner, other *catalogm.RadioEpisode) {
 	now := time.Now().UTC()
 	earlyStart, earlyEnd := now.Add(-50*time.Hour), now.Add(-49*time.Hour)
@@ -2057,8 +2059,9 @@ func (suite *RadioServiceIntegrationTestSuite) TestGetEpisodes_SameDayAiredBeats
 }
 
 // TestGetEpisodeByShowAndDate_SameDaySiblingsResolveToListWinner pins the
-// PSY-1297 by-date resolution: with same-day siblings, the day-keyed lookup
-// returns the row the list surfaces rank first. The three-sibling insertion
+// PSY-1297 by-date resolution: with same-day siblings and no stored plays on
+// any of them, the day-keyed lookup returns the row the list surfaces rank
+// first. The three-sibling insertion
 // order is chosen so every plausible mutant fails: future is the LOWEST id
 // (an unordered First — primary-key ASC, i.e. a revert of the Order call —
 // picks it), popup is the HIGHEST id (the old air_date DESC, id DESC clause
@@ -2092,7 +2095,8 @@ func (suite *RadioServiceIntegrationTestSuite) TestGetEpisodeByShowAndDate_SameD
 		PlayCount: 7, ExternalID: extID("aired"),
 	}
 	suite.Require().NoError(suite.db.Create(aired).Error)
-	// 3rd insert (highest id): windowless pop-up with plays.
+	// 3rd insert (highest id): windowless pop-up with a play_count and no
+	// stored plays.
 	popup := &catalogm.RadioEpisode{
 		ShowID: show.ID, AirDate: airDate,
 		PlayCount: 4, ExternalID: extID("popup"),

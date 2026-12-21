@@ -886,7 +886,9 @@ func (s *RadioService) GetEpisodeByShowAndDate(showID uint, airDate string) (*co
 	// by-date winner (episodeByDateOrderSQL) rather than First's arbitrary
 	// pick. Time-varying by design: with an aired sibling and a pre-published
 	// later-today one, the same URL resolves to the aired row until the later
-	// window passes, then to the newly-aired row.
+	// window passes, then to the newly-aired row. The pick also depends on
+	// stored plays: a sibling whose window has ended with no plays yet yields
+	// the URL to a sibling with plays until its own plays are stored.
 	err := s.db.Preload("Show.Station").
 		Where("show_id = ? AND air_date = ?", showID, airDate).
 		Order(episodeByDateOrderSQL("radio_episodes")).
