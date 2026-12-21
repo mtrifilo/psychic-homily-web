@@ -9,15 +9,22 @@ export function venueNameOffsetPx(upcomingShowCount: number): number {
   return Math.ceil(venuePinRadiusPx(upcomingShowCount)) + 3
 }
 
+/**
+ * The anchor every stack marker is built with. The name layout places each
+ * stack marker's boxes from it (MapLibre has no anchor getter), so a stack
+ * marker must use this constant rather than its own literal.
+ */
+export const STACK_MARKER_ANCHOR = 'top'
+
 export interface VenueNameLabelOptions {
   /** The venues to name: every pin that no stack marker names. */
   venues: readonly VenuePin[]
   /** Builds a name label element in the map's label style. */
   labelElement: (name: string) => HTMLElement
   /**
-   * The stack markers on the map. Each is anchored by its top edge
-   * (`anchor: 'top'`), and each child of its element (the badge and the
-   * label) is a box a venue name must stay clear of.
+   * The stack markers on the map. Each is anchored by STACK_MARKER_ANCHOR,
+   * and each child of its element (the badge and the label) is a box a venue
+   * name must stay clear of.
    */
   stackMarkers: readonly maplibregl.Marker[]
 }
@@ -54,9 +61,12 @@ function topAnchoredBox(
  *
  * A name's box is its pin's screen point plus the label's rendered size,
  * measured from a hidden copy of the label in the map container when mounted.
- * Sizes do not depend on the camera, so a settle reuses them. While the web
- * font is still loading they are the fallback font's; once it has loaded they
- * are measured again and the labels laid out again. Returns the teardown.
+ * Sizes do not depend on the camera, so a settle reuses them. The labels
+ * inherit the map container's font (maplibre-gl.css sets a system stack,
+ * Helvetica Neue then Arial, on `.maplibregl-map`), so no web font download
+ * changes their size; should a font still be loading when they mount, they
+ * are measured again and laid out again once it has loaded. Returns the
+ * teardown.
  *
  * Stack marker boxes are computed from the projection too, not read from the
  * markers' live positions: MapLibre moves a marker into its rounded resting

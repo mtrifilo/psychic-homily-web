@@ -66,7 +66,7 @@ import {
   CITY_VIEW_MIN_ZOOM,
   venuePinTooltipLines,
 } from '../cityView'
-import { mountVenueNameLabels } from './venueNameLabels'
+import { STACK_MARKER_ANCHOR, mountVenueNameLabels } from './venueNameLabels'
 import {
   DOT_COLOR_BASE,
   DOT_HOVER_RADIUS_SCALE,
@@ -636,8 +636,9 @@ function GlobeMap({
   }, [venues])
 
   // Stack markers: a counted button per point where several venues pin, as a
-  // DOM marker so it is a real, focusable target in the app font. The live
-  // markers are kept for the venue name layout.
+  // DOM marker so it is a real, focusable target in the map's font. The live
+  // markers are kept for the venue name layout, which places each marker's
+  // badge and label boxes from STACK_MARKER_ANCHOR and the marker's offset.
   const stackMarkersRef = useRef<maplibregl.Marker[]>([])
   useEffect(() => {
     if (!mapReady || venueStacks.length === 0) return
@@ -687,7 +688,7 @@ function GlobeMap({
         element: button,
         // Anchored by the top edge and lifted half a badge, so the badge's
         // centre sits on the shared point and the label hangs below it.
-        anchor: 'top',
+        anchor: STACK_MARKER_ANCHOR,
         offset: [0, -STACK_BADGE_PX / 2],
       })
         .setLngLat([stack.lng, stack.lat])
@@ -701,12 +702,12 @@ function GlobeMap({
   }, [mapReady, venueStacks])
 
   // Venue name labels, as DOM markers for the same reasons the scene labels
-  // are: app font, no glyph-server dependency. Anchored below the pin so the
-  // name never covers the mark it belongs to. A stacked pin is named by its
-  // stack marker, not by one member's label, and a name that would overlap a
-  // stack marker on screen yields to it (venueNameLabels.ts). Declared after
-  // the stack marker effect and keyed on the same stacks, so the markers it
-  // reads are the ones on the map.
+  // are: the map's font, no glyph-server dependency. Anchored below the pin
+  // so the name never covers the mark it belongs to. A stacked pin is named
+  // by its stack marker, not by one member's label, and a name that would
+  // overlap a stack marker on screen yields to it (venueNameLabels.ts).
+  // Declared after the stack marker effect and keyed on the same stacks, so
+  // the markers it reads are the ones on the map.
   useEffect(() => {
     if (!mapReady || venues.length === 0) return
     const stacked = new Set(venueStacks.flatMap((s) => s.venueIds))

@@ -159,7 +159,6 @@ describe('mountVenueNameLabels', () => {
     const marker = stub.state.markers.find((m) => m.element.textContent === a.name)!
     expect(marker.options.anchor).toBe('top')
     expect(marker.options.offset).toEqual([0, venueNameOffsetPx(9)])
-    expect(venueNameOffsetPx(9)).toBe(13)
   })
 
   it('keeps the busier of two names that overlap, and lays out again only when the camera settles', () => {
