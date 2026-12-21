@@ -80,6 +80,9 @@ type moveCounts struct {
 	Label            int `json:"label_links_moved"`
 	AdminSource      int `json:"kept_releases_marked_admin"`
 	KeptRowsWithFill int `json:"kept_rows_with_a_value_filled"`
+	// KeptRowsWithMBIDFill counts kept rows with at least one MusicBrainz id
+	// filled.
+	KeptRowsWithMBIDFill int `json:"kept_rows_with_a_musicbrainz_id_filled"`
 	// Fills counts filled values by fill column.
 	Fills map[string]int `json:"values_filled_by_column"`
 }
@@ -91,6 +94,7 @@ func (c *moveCounts) add(o moveCounts) {
 	c.Label += o.Label
 	c.AdminSource += o.AdminSource
 	c.KeptRowsWithFill += o.KeptRowsWithFill
+	c.KeptRowsWithMBIDFill += o.KeptRowsWithMBIDFill
 	for col, n := range o.Fills {
 		if c.Fills == nil {
 			c.Fills = map[string]int{}
@@ -110,8 +114,11 @@ type planSummary struct {
 	PlaysByFiling   int `json:"plays_decided_by_kexp_filing"`
 	PlaysByClock    int `json:"plays_decided_by_clock"`
 	PlaysByTieBreak int `json:"plays_decided_by_lower_episode_id"`
-	// ClockCauses counts, for plays the clock decided, why filing did not.
-	ClockCauses map[string]int `json:"clock_causes"`
+	// ClockCauses counts, for plays the clock decided, why KEXP's answers did
+	// not; UndecidedClockCauses counts the same for plays the clock could not
+	// place.
+	ClockCauses          map[string]int `json:"clock_causes"`
+	UndecidedClockCauses map[string]int `json:"clock_causes_of_undecided_plays"`
 	// FilingClockDisagree counts filing-decided plays where the clock alone
 	// would keep another row.
 	FilingClockDisagree int `json:"plays_where_filing_and_clock_disagree"`
@@ -129,11 +136,17 @@ type planSummary struct {
 	// ReportOnlyDiffer counts plays whose copies differ in a column nothing
 	// moves (artist_name and the flags).
 	ReportOnlyDiffer map[string]int `json:"plays_whose_copies_differ_report_only"`
+	// LinkCompanionsDiffer counts plays whose kept row takes a link that the
+	// removed copies carry with different match_state or release_link_source.
+	LinkCompanionsDiffer map[string]int `json:"plays_whose_moved_link_companions_differ"`
 
 	Conflicts         int            `json:"conflicts_left_alone"`
 	ConflictsByColumn map[string]int `json:"conflicts_by_column"`
-	Undecided         int            `json:"undecided_left_alone"`
-	UndecidedByReason map[string]int `json:"undecided_by_reason"`
+	// ConflictsWithRecentHolder counts conflicts one of whose holders also
+	// started too recently.
+	ConflictsWithRecentHolder int            `json:"conflicts_with_a_holder_started_too_recently"`
+	Undecided                 int            `json:"undecided_left_alone"`
+	UndecidedByReason         map[string]int `json:"undecided_by_reason"`
 
 	EpisodesLosingPlays int            `json:"episodes_losing_plays"`
 	EpisodesLeftEmpty   []emptyEpisode `json:"episodes_left_with_no_plays"`
@@ -146,7 +159,8 @@ type planSummary struct {
 	Fetch fetchStats `json:"kexp"`
 	// KEXPHTTPRequests, KEXPHTTPNotFound and KEXPHTTPFailures count HTTP
 	// requests to KEXP when the command counts them at the transport. A 404 is
-	// an empty answer, not a failure.
+	// counted on its own: on a broadcast detail it is an empty answer, on a
+	// plays page the fetch fails (counted in Fetch.Failed).
 	KEXPHTTPRequests int `json:"kexp_http_requests"`
 	KEXPHTTPNotFound int `json:"kexp_http_requests_not_found"`
 	KEXPHTTPFailures int `json:"kexp_http_requests_failed"`
@@ -154,24 +168,26 @@ type planSummary struct {
 
 // planFile is the plan step's output and the apply step's only input.
 type planFile struct {
-	Command       string           `json:"command"`
-	FormatVersion int              `json:"format_version"`
-	GeneratedAt   time.Time        `json:"generated_at"`
-	Database      string           `json:"database"`
-	Summary       planSummary      `json:"summary"`
-	Plays         []plannedPlay    `json:"plays"`
-	Conflicts     []conflictEntry  `json:"conflicts"`
-	Undecided     []undecidedEntry `json:"undecided"`
+	Command       string    `json:"command"`
+	FormatVersion int       `json:"format_version"`
+	GeneratedAt   time.Time `json:"generated_at"`
+	Database      string    `json:"database"`
+	// KEXPSource names the API whose answers decided the plan: realKEXPSource
+	// or a fake API's base URL. Apply refuses a plan from a fake API.
+	KEXPSource string           `json:"kexp_source"`
+	Summary    planSummary      `json:"summary"`
+	Plays      []plannedPlay    `json:"plays"`
+	Conflicts  []conflictEntry  `json:"conflicts"`
+	Undecided  []undecidedEntry `json:"undecided"`
 }
 
 // episodesToFetch lists, in id order, the episodes holding a copy of a play
-// that is neither a conflict nor held by an episode that started too
-// recently as of now: those are left alone whatever KEXP answers.
+// that leftAloneBeforeFetch does not leave alone as of now.
 func episodesToFetch(snap *snapshot, now time.Time) []uint {
 	seen := map[uint]bool{}
 	var ids []uint
 	for _, copies := range snap.Plays {
-		if len(conflictColumns(copies)) > 0 || anyHolderTooRecent(copies, snap.Episodes, now) {
+		if leftAloneBeforeFetch(copies, snap.Episodes, now).leftAlone() {
 			continue
 		}
 		for _, c := range copies {
@@ -185,15 +201,17 @@ func episodesToFetch(snap *snapshot, now time.Time) []uint {
 	return ids
 }
 
-// buildPlan decides every doubled play as of now, the plan run's time, and
-// assembles the plan.
-func buildPlan(snap *snapshot, answers map[uint]episodeAnswer, stats fetchStats, database string, now time.Time) planFile {
+// buildPlan decides every doubled play as of now, the plan run's time, on the
+// answers from kexpSource, and assembles the plan.
+func buildPlan(snap *snapshot, answers map[uint]episodeAnswer, stats fetchStats, database, kexpSource string, now time.Time) planFile {
 	plan := planFile{
-		Command: planCommand, FormatVersion: planFormatVersion, GeneratedAt: now, Database: database,
+		Command: planCommand, FormatVersion: planFormatVersion, GeneratedAt: now, Database: database, KEXPSource: kexpSource,
 		Plays: []plannedPlay{}, Conflicts: []conflictEntry{}, Undecided: []undecidedEntry{},
 	}
 	s := &plan.Summary
 	s.ClockCauses = map[string]int{}
+	s.UndecidedClockCauses = map[string]int{}
+	s.LinkCompanionsDiffer = map[string]int{}
 	s.ConflictsByColumn = map[string]int{}
 	s.UndecidedByReason = map[string]int{}
 	s.Moves.Fills = map[string]int{}
@@ -218,6 +236,9 @@ func buildPlan(snap *snapshot, answers map[uint]episodeAnswer, stats fetchStats,
 			for _, col := range d.ConflictColumns {
 				s.ConflictsByColumn[col]++
 			}
+			if d.ConflictHolderTooRecent {
+				s.ConflictsWithRecentHolder++
+			}
 			entry := conflictEntry{StationID: d.StationID, ProviderPlayID: d.PlayID, Columns: d.ConflictColumns}
 			for _, c := range d.Copies {
 				entry.Rows = append(entry.Rows, conflictRow{RowID: c.RowID, EpisodeID: c.EpisodeID, ArtistID: c.ArtistID, ReleaseID: c.ReleaseID, LabelID: c.LabelID})
@@ -227,6 +248,9 @@ func buildPlan(snap *snapshot, answers map[uint]episodeAnswer, stats fetchStats,
 			s.Undecided++
 			s.RowsLeftAlone += len(d.Copies)
 			s.UndecidedByReason[d.UndecidedReason]++
+			if d.ClockCause != "" {
+				s.UndecidedClockCauses[d.ClockCause]++
+			}
 			entry := undecidedEntry{StationID: d.StationID, ProviderPlayID: d.PlayID, Reason: d.UndecidedReason, ClockCause: d.ClockCause}
 			for _, c := range d.Copies {
 				entry.Rows = append(entry.Rows, rowRef{RowID: c.RowID, EpisodeID: c.EpisodeID})
@@ -270,6 +294,9 @@ func buildPlan(snap *snapshot, answers map[uint]episodeAnswer, stats fetchStats,
 			for _, col := range d.Fields.KeptValueStays {
 				s.KeptValueStays[col]++
 			}
+			for _, col := range d.LinkCompanionsDiffer {
+				s.LinkCompanionsDiffer[col]++
+			}
 			for _, col := range d.Fields.ReportOnly {
 				s.ReportOnlyDiffer[col]++
 			}
@@ -311,6 +338,9 @@ func countUpdate(m keptRowUpdate) moveCounts {
 		c.Fills = map[string]int{}
 		for _, f := range m.Fills {
 			c.Fills[f.Column]++
+			if slices.Contains(mbColumns, f.Column) {
+				c.KeptRowsWithMBIDFill = 1
+			}
 		}
 	}
 	return c
@@ -363,13 +393,19 @@ func readPlanFile(path string) (*planFile, error) {
 	return &plan, nil
 }
 
-// validatePlan checks the invariants the apply step relies on: each play
-// keeps one row and removes at least one other, each row id and each
-// (play, episode) pair appears once in the whole plan, and every kept-row update
-// names one of its play's removed rows and only known columns and values.
+// validatePlan checks the invariants the apply step relies on: the plan names
+// the KEXP API that decided it; each play keeps one row and removes at least
+// one other; each row id and each (play, episode) pair appears once in the
+// whole plan; every kept-row update names one of its play's removed rows and
+// only known columns and values; and the summary's kept and removed row
+// counts are the plays' own, so the summary the owner approved describes the
+// rows apply removes.
 func validatePlan(plan *planFile) error {
 	if plan.Command != planCommand || plan.FormatVersion != planFormatVersion {
 		return fmt.Errorf("not a %s plan of format %d (command %q, format %d)", planCommand, planFormatVersion, plan.Command, plan.FormatVersion)
+	}
+	if strings.TrimSpace(plan.KEXPSource) == "" {
+		return errors.New("the plan does not name the KEXP API that decided it")
 	}
 	rowsSeen := map[uint]bool{}
 	playsSeen := map[string]bool{}
@@ -412,6 +448,11 @@ func validatePlan(plan *planFile) error {
 				return fmt.Errorf("%s: %w", where, err)
 			}
 		}
+	}
+	removedRows := len(rowsSeen) - len(plan.Plays)
+	if removedRows != plan.Summary.RowsToRemove || len(plan.Plays) != plan.Summary.RowsKept {
+		return fmt.Errorf("the summary says %d rows to remove and %d kept, but the plays name %d and %d",
+			plan.Summary.RowsToRemove, plan.Summary.RowsKept, removedRows, len(plan.Plays))
 	}
 	return nil
 }
@@ -460,20 +501,29 @@ func printSummary(w io.Writer, s planSummary) {
 	p("Rows to remove:                               %d\n", s.RowsToRemove)
 	p("Rows kept (one per decided play):             %d\n", s.RowsKept)
 	p("Rows left alone (conflicts and undecided):    %d\n", s.RowsLeftAlone)
-	p("\nDecided by KEXP's filing:                     %d\n", s.PlaysByFiling)
+	p("\nDecided by KEXP's answer (filed under that broadcast, or unfiled within its window): %d\n", s.PlaysByFiling)
+	p("  (each holder's answer lists the plays KEXP files under its broadcast, plus plays KEXP\n")
+	p("  filed under no broadcast that aired from that broadcast's start to its end: KEXP's end\n")
+	p("  time, or five hours after the start when KEXP gives none; the play stays in the one\n")
+	p("  holder whose answer lists it)\n")
 	p("  of which the clock would keep another row:  %d\n", s.FilingClockDisagree)
 	p("Decided by the clock:                         %d\n", s.PlaysByClock)
 	p("Decided by the lower episode id (same start): %d\n", s.PlaysByTieBreak)
-	p("Why filing did not decide the clock's plays:\n")
-	for _, cause := range []string{causeSeveralHoldersReturned, causeHolderAnsweredEmpty, causeNoHolderReturned} {
-		p("  %-48s %d\n", cause, s.ClockCauses[cause])
+	p("%-50s %6s %10s\n", "Why KEXP's answers named no single holder:", "clock", "undecided")
+	for _, cause := range clockCauses {
+		p("  %-48s %6d %10d\n", cause, s.ClockCauses[cause], s.UndecidedClockCauses[cause])
 	}
 	p("\nKept rows given what removed copies carry:    %d plays\n", s.Moves.PlaysWithMove)
 	p("  artist links (with match_state):            %d\n", s.Moves.Artist)
 	p("  release links (with release_link_source):   %d\n", s.Moves.Release)
 	p("  label links:                                %d\n", s.Moves.Label)
 	p("  kept releases marked admin:                 %d\n", s.Moves.AdminSource)
+	p("  moved links whose removed copies differ in:\n")
+	for _, col := range linkCompanionColumns {
+		p("    %-46s %d\n", col, s.LinkCompanionsDiffer[col])
+	}
 	p("  kept rows with an empty value filled:       %d\n", s.Moves.KeptRowsWithFill)
+	p("  kept rows with a MusicBrainz id filled:     %d\n", s.Moves.KeptRowsWithMBIDFill)
 	p("Plays whose copies differ in a MusicBrainz id: %d\n", s.PlaysWithMBIDsDiffer)
 	p("\nDecided plays by column (a difference here never stops a removal):\n")
 	p("  %-26s %8s %22s %18s\n", "column", "filled", "filled from newest of", "kept value stays")
@@ -486,9 +536,10 @@ func printSummary(w io.Writer, s planSummary) {
 		p("    %-46s %d\n", col, s.ReportOnlyDiffer[col])
 	}
 	p("\nConflicts left alone:                         %d\n", s.Conflicts)
-	for _, col := range []string{"artist_id", "release_id", "label_id"} {
+	for _, col := range linkColumns {
 		p("  differ in %-36s %d\n", col, s.ConflictsByColumn[col])
 	}
+	p("  of which a holder started too recently:     %d\n", s.ConflictsWithRecentHolder)
 	p("Undecided, left alone:                        %d\n", s.Undecided)
 	for _, reason := range undecidedReasons {
 		p("  %-48s %d\n", reason, s.UndecidedByReason[reason])

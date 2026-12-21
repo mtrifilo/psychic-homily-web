@@ -242,27 +242,50 @@ func (s *DedupKEXPPlaysSuite) artist(name string) uint {
 	return a.ID
 }
 
-// tableState maps every radio_plays row id to "<episode>|<provider id>|<dedup_key>|<artist>|<match_state>|<mb recording>".
+// tableState maps every radio_plays row id to
+// "<episode>|<provider id>|<dedup_key>|<artist>|<match_state>|<mb recording>|<position>|<release>|<label>|<release source>|<fill columns...>".
 func (s *DedupKEXPPlaysSuite) tableState() map[uint]string {
 	var rows []struct {
-		ID                     uint
-		EpisodeID              uint
-		ProviderPlayID         *string
-		DedupKey               string
-		ArtistID               *uint
-		MatchState             string
-		MusicbrainzRecordingID *string
+		ID                uint
+		EpisodeID         uint
+		ProviderPlayID    *string
+		DedupKey          string
+		ArtistID          *uint
+		MatchState        string
+		Position          int
+		ReleaseID         *uint
+		LabelID           *uint
+		ReleaseLinkSource *string
+		Fill              fillValues `gorm:"embedded"`
 	}
-	s.Require().NoError(s.db.Raw(`SELECT id, episode_id, provider_play_id, dedup_key, artist_id, match_state, musicbrainz_recording_id FROM radio_plays`).Scan(&rows).Error)
+	s.Require().NoError(s.db.Raw(`SELECT p.id, p.episode_id, p.provider_play_id, p.dedup_key, p.artist_id, p.match_state,
+		p.position, p.release_id, p.label_id, p.release_link_source, ` + fillColumnsSQL + ` FROM radio_plays p`).Scan(&rows).Error)
+	id := func(v *uint) string {
+		if v == nil {
+			return "-"
+		}
+		return fmt.Sprint(*v)
+	}
 	out := map[uint]string{}
 	for _, r := range rows {
-		artist := "-"
-		if r.ArtistID != nil {
-			artist = fmt.Sprint(*r.ArtistID)
+		fields := []string{fmt.Sprint(r.EpisodeID), derefOrEmpty(r.ProviderPlayID), r.DedupKey, id(r.ArtistID), r.MatchState,
+			derefOrEmpty(r.Fill.MusicbrainzRecordingID), fmt.Sprint(r.Position), id(r.ReleaseID), id(r.LabelID), derefOrEmpty(r.ReleaseLinkSource)}
+		for _, col := range fillColumns {
+			fields = append(fields, derefOrEmpty(r.Fill.get(col)))
 		}
-		out[r.ID] = fmt.Sprintf("%d|%s|%s|%s|%s|%s", r.EpisodeID, derefOrEmpty(r.ProviderPlayID), r.DedupKey, artist, r.MatchState, derefOrEmpty(r.MusicbrainzRecordingID))
+		out[r.ID] = strings.Join(fields, "|")
 	}
 	return out
+}
+
+// withStateFields returns a tableState value with the fields at the given
+// indexes replaced.
+func withStateFields(state string, replace map[int]string) string {
+	fields := strings.Split(state, "|")
+	for i, v := range replace {
+		fields[i] = v
+	}
+	return strings.Join(fields, "|")
 }
 
 // plan runs the plan step against the fake API and returns the plan file.
@@ -284,8 +307,33 @@ func (s *DedupKEXPPlaysSuite) plan(dir string) (string, *planFile, string) {
 
 func (s *DedupKEXPPlaysSuite) apply(planPath string) (string, error) {
 	var out bytes.Buffer
-	err := runApply(s.db, options{confirm: true, planPath: planPath, batchSize: defaultBatchSize}, "test db", &out)
+	err := runApply(s.db, options{confirm: true, planPath: planPath, batchSize: defaultBatchSize, applyFakeSourcedPlan: true}, "test db", &out)
 	return out.String(), err
+}
+
+func (s *DedupKEXPPlaysSuite) TestApply_RefusesAPlanFromAFakeKEXPAPI() {
+	s.seed()
+	planPath, plan, planOut := s.plan(s.T().TempDir())
+	s.NotEqual(realKEXPSource, plan.KEXPSource)
+	s.Contains(planOut, "KEXP API: "+plan.KEXPSource)
+	before := s.tableState()
+
+	var out bytes.Buffer
+	err := runApply(s.db, options{confirm: true, planPath: planPath, batchSize: defaultBatchSize}, "test db", &out)
+	s.Require().Error(err)
+	s.Contains(err.Error(), "not from KEXP's API")
+	s.Equal(before, s.tableState())
+}
+
+func (s *DedupKEXPPlaysSuite) TestPlanAndApply_PrintTheSameSHA256() {
+	s.seed()
+	planPath, _, planOut := s.plan(s.T().TempDir())
+	sum, err := fileSHA256(planPath)
+	s.Require().NoError(err)
+	s.Contains(planOut, "(sha256 "+sum+")")
+	out, err := s.apply(planPath)
+	s.Require().NoError(err, out)
+	s.Contains(out, "(sha256 "+sum+")")
 }
 
 func (s *DedupKEXPPlaysSuite) TestApply_RefusesAPlanMadeAgainstAnotherDatabase() {
@@ -303,7 +351,7 @@ func (s *DedupKEXPPlaysSuite) TestApply_RefusesAPlanMadeAgainstAnotherDatabase()
 func (s *DedupKEXPPlaysSuite) TestDatabaseIdentity() {
 	id, err := databaseIdentity(s.db)
 	s.Require().NoError(err)
-	s.Regexp(`^test_db \(cluster [0-9]+\)$`, id, "the test role may read the cluster's system identifier")
+	s.Regexp(`^test_db \(oid [0-9]+, cluster [0-9]+\)$`, id, "the test role may read the cluster's system identifier")
 	again, err := databaseIdentity(s.db)
 	s.Require().NoError(err)
 	s.Equal(id, again)
@@ -330,7 +378,7 @@ func (s *DedupKEXPPlaysSuite) TestApply_ReconcilesCountsAfterAPartialRun() {
 	testutil.FailUpdates(s.T(), s.db, "radio_plays")
 
 	var out bytes.Buffer
-	err := runApply(s.db, options{confirm: true, planPath: reordered, batchSize: 1}, "test db", &out)
+	err := runApply(s.db, options{confirm: true, planPath: reordered, batchSize: 1, applyFakeSourcedPlan: true}, "test db", &out)
 	s.Require().Error(err)
 	s.Contains(err.Error(), testutil.FailedUpdateMessage)
 	s.Contains(out.String(), "Batches committed:                            4")
@@ -377,7 +425,8 @@ func (s *DedupKEXPPlaysSuite) TestPlanThenApplyThenApplyAgain() {
 	s.Equal(0, sum.PlaysByTieBreak)
 	s.Equal(map[string]int{causeHolderAnsweredEmpty: 1}, sum.ClockCauses)
 	s.Equal(1, sum.FilingClockDisagree, "3658007 is filed under the morning show; the clock says midday")
-	s.Equal(moveCounts{PlaysWithMove: 1, Artist: 1, KeptRowsWithFill: 1, Fills: map[string]int{mbColumnRecording: 1}}, sum.Moves)
+	s.Equal(moveCounts{PlaysWithMove: 1, Artist: 1, KeptRowsWithFill: 1, KeptRowsWithMBIDFill: 1, Fills: map[string]int{mbColumnRecording: 1}}, sum.Moves)
+	s.Contains(planOut, "kept rows with a MusicBrainz id filled:     1")
 	s.Equal(1, sum.PlaysWithMBIDsDiffer)
 	s.Equal(1, sum.Conflicts)
 	s.Equal(map[string]int{"artist_id": 1}, sum.ConflictsByColumn)
@@ -425,8 +474,9 @@ func (s *DedupKEXPPlaysSuite) TestPlanThenApplyThenApplyAgain() {
 		s.Contains(after, id, "row %d is kept", id)
 	}
 	keptP4 := sd.rows[fmt.Sprintf("3658005@%d", sd.morning)]
-	s.Equal(fmt.Sprintf("%d|3658005|3658005|%d|matched|rec-5", sd.morning, sd.artistX), after[keptP4],
-		"the kept row takes the removed copy's artist with its match_state and the empty MusicBrainz id")
+	s.Require().True(strings.HasPrefix(before[keptP4], fmt.Sprintf("%d|3658005|3658005|-|unmatched||", sd.morning)), before[keptP4])
+	s.Equal(withStateFields(before[keptP4], map[int]string{3: fmt.Sprint(sd.artistX), 4: "matched", 5: "rec-5", 10: "rec-5"}), after[keptP4],
+		"the kept row takes the removed copy's artist with its match_state and the empty MusicBrainz id, and nothing else changes")
 	for id, state := range after {
 		if id == keptP4 {
 			continue
@@ -454,8 +504,8 @@ func (s *DedupKEXPPlaysSuite) TestPlanThenApplyThenApplyAgain() {
 	s.Equal(after, s.tableState(), "applying the same plan again removes nothing")
 	s.Contains(again, "Rows removed:                                 0")
 	s.Contains(again, "Rows skipped, already gone:                   6")
-	s.Contains(again, "Plays checked (kept row present):             5")
-	s.Contains(again, "Plays skipped, match changed since the plan:  0", "a move whose source row is gone is moot, not a change")
+	s.Contains(again, "Plays whose kept row passed its checks:       5")
+	s.Contains(again, "Plays skipped, kept row gained another link:  0", "a move whose source row is gone is moot, not a change")
 }
 
 // Two plays both kept under the morning show by KEXP's filing: 3658001's
@@ -507,8 +557,6 @@ func (s *DedupKEXPPlaysSuite) TestPlanThenApply_ReleaseLabelAndAdminMarkMove() {
 	s.Equal(&admin, rows[1].ReleaseLinkSource, "the shared release is marked admin on the kept row")
 }
 
-// The three runs share one fake API, so its base URL, which names the cache
-// entries' source, stays the same.
 // 3658009 is filed under the midday show and stored under the early, morning
 // and midday shows. The kept midday row has an album and nothing else; the
 // early copy, created first, has a DJ comment and a release year; the morning
@@ -554,7 +602,7 @@ func (s *DedupKEXPPlaysSuite) TestPlanThenApply_FillsRawFieldsFromTheNewestCopy(
 	out, err := s.apply(planPath)
 	s.Require().NoError(err, out)
 	s.Contains(out, "Rows removed:                                 2")
-	s.Contains(out, "Rows skipped, would lose a match:             0", "the fills agree with the removal guard")
+	s.Contains(out, "Rows skipped, would lose a value:             0", "the fills agree with the removal guard")
 
 	var row struct {
 		DJComment   *string
@@ -579,6 +627,8 @@ func (s *DedupKEXPPlaysSuite) TestPlan_RefusesAnExistingPlanFileAndResumesFromTh
 	dir := s.T().TempDir()
 	cacheDir := filepath.Join(dir, "cache")
 	requests := 0
+	// The three runs share one fake API, so its base URL, which names the
+	// cache entries' source, stays the same.
 	server := newFakeKEXP(s.T(), &requests)
 	defer server.Close()
 	run := func(planPath string) (*countingTransport, error) {
@@ -624,6 +674,53 @@ func (s *DedupKEXPPlaysSuite) TestPlan_RefusesAnExistingPlanFileAndResumesFromTh
 	s.False(entry.FetchedAt.IsZero())
 }
 
+func (s *DedupKEXPPlaysSuite) TestPlan_StopsOnA503AndResumesFromTheCache() {
+	s.seed()
+	dir := s.T().TempDir()
+	cacheDir := filepath.Join(dir, "cache")
+	requests := 0
+	fake := newFakeKEXP(s.T(), &requests)
+	defer fake.Close()
+	// The fifth request, the midday broadcast's detail, is answered 503: by
+	// then the early broadcast answered empty (never cached) and the morning
+	// broadcast listed plays (cached).
+	seen := 0
+	unavailable := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen++
+		if seen == 5 {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		fake.Config.Handler.ServeHTTP(w, r)
+	}))
+	defer unavailable.Close()
+	run := func(server *httptest.Server, planPath string) (string, error) {
+		counter := &countingTransport{base: http.DefaultTransport}
+		provider, err := newProvider(server.URL, counter)
+		s.Require().NoError(err)
+		defer provider.Close()
+		var out bytes.Buffer
+		err = runPlan(s.db, provider, counter, options{outPath: planPath, cacheDir: cacheDir, kexpBaseURL: server.URL, batchSize: 1}, "test db", &out)
+		return out.String(), err
+	}
+
+	planPath := filepath.Join(dir, "plan.json")
+	out, err := run(unavailable, planPath)
+	s.Require().ErrorIs(err, errKEXPBackOff)
+	s.Equal(5, seen, "no request follows the 503")
+	s.Contains(out, "No plan was written")
+	s.Contains(out, "run the same command again")
+	_, statErr := os.Stat(planPath)
+	s.True(os.IsNotExist(statErr), "a stopped run writes no plan")
+
+	// The cache names its source, so the resumed run asks the same API.
+	_, err = run(unavailable, planPath)
+	s.Require().NoError(err)
+	plan, err := readPlanFile(planPath)
+	s.Require().NoError(err)
+	s.Equal(1, plan.Summary.Fetch.FromCache, "the broadcast answered before the 503 is not asked again")
+}
+
 func (s *DedupKEXPPlaysSuite) TestApply_KeptRowGoneLeavesThePlayAlone() {
 	sd := s.seed()
 	planPath, _, _ := s.plan(s.T().TempDir())
@@ -646,7 +743,7 @@ func (s *DedupKEXPPlaysSuite) TestApply_RowThatGainedALinkIsKept() {
 	out, err := s.apply(planPath)
 	s.Require().NoError(err, out)
 	s.Contains(s.tableState(), removed)
-	s.Contains(out, "Rows skipped, would lose a match:             1")
+	s.Contains(out, "Rows skipped, would lose a link:              1")
 }
 
 func (s *DedupKEXPPlaysSuite) TestApply_MatchChangedSincePlanLeavesThePlayAlone() {
@@ -661,7 +758,7 @@ func (s *DedupKEXPPlaysSuite) TestApply_MatchChangedSincePlanLeavesThePlayAlone(
 	state := s.tableState()
 	s.Contains(state, removed)
 	s.Contains(state[kept], fmt.Sprintf("|%d|matched|", sd.artistY), "the kept row's own artist is not overwritten")
-	s.Contains(out, "Plays skipped, match changed since the plan:  1")
+	s.Contains(out, "Plays skipped, kept row gained another link:  1")
 }
 
 func (s *DedupKEXPPlaysSuite) TestApply_NeverRemovesAnotherStationsRow() {
@@ -680,6 +777,27 @@ func (s *DedupKEXPPlaysSuite) TestApply_NeverRemovesAnotherStationsRow() {
 	s.Require().NoError(err, out)
 	s.Contains(s.tableState(), sd.nts)
 	s.Contains(out, "Rows skipped, changed since the plan:         1")
+}
+
+func (s *DedupKEXPPlaysSuite) TestApply_SkipsAPlayPlannedOnAnotherStation() {
+	sd := s.seed()
+	dir := s.T().TempDir()
+	_, plan, _ := s.plan(dir)
+	// Another station that is also KEXP-sourced, so only the station check
+	// tells the stored rows from the planned ones.
+	other := s.station("KEXP Two", catalogm.PlaylistSourceKEXP)
+	for i, p := range plan.Plays {
+		if p.ProviderPlayID == "3658007" {
+			plan.Plays[i].StationID = other
+		}
+	}
+	edited := filepath.Join(dir, "edited.json")
+	s.Require().NoError(writePlanFile(edited, *plan))
+
+	out, err := s.apply(edited)
+	s.Require().NoError(err, out)
+	s.Contains(s.tableState(), sd.rows[fmt.Sprintf("3658007@%d", sd.midday)], "the stored rows' station is not the planned one")
+	s.Contains(out, "Plays skipped, kept row gone or changed:      1")
 }
 
 func (s *DedupKEXPPlaysSuite) TestApply_FailedBatchStopsAndReportsCommittedWork() {

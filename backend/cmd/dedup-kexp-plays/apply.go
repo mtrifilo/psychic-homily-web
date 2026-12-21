@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -15,27 +16,32 @@ import (
 // applyStats counts what the apply step did. Only committed batches count.
 type applyStats struct {
 	BatchesCommitted int
-	// PlaysChecked counts plays whose kept row passed its check, whether or
-	// not any of their copies was still there to remove.
+	// PlaysChecked counts plays whose kept row passed its checks and whose
+	// planned update still fits, whether or not any of their copies was still
+	// there to remove.
 	PlaysChecked int
 	RowsRemoved  int
 	MovesApplied moveCounts
 
 	// PlaysSkippedKeptChanged counts plays whose kept row is gone or no longer
-	// the same play under the same episode on a KEXP station; none of their
-	// rows is removed.
+	// the same play under the same episode on the planned KEXP station; none
+	// of their rows is removed.
 	PlaysSkippedKeptChanged int
-	// PlaysSkippedMatchChanged counts plays whose planned kept-row update no longer fits
-	// the stored rows; none of their rows is removed.
-	PlaysSkippedMatchChanged int
+	// PlaysSkippedKeptLinkChanged counts plays whose kept row now carries a
+	// different artist, release or label than the plan moves onto it; none of
+	// their rows is removed.
+	PlaysSkippedKeptLinkChanged int
 	// RowsSkippedGone counts planned removals whose row no longer exists.
 	RowsSkippedGone int
 	// RowsSkippedChanged counts planned removals whose row now holds another
-	// play, sits under another episode, or is no longer a KEXP row.
+	// play, sits under another episode or station, or is no longer a KEXP row.
 	RowsSkippedChanged int
-	// RowsSkippedWouldLoseMatch counts planned removals whose row carries a
-	// link, an admin mark, or a value in a fill column empty on the kept row.
-	RowsSkippedWouldLoseMatch int
+	// RowsSkippedWouldLoseLink counts planned removals whose row carries a
+	// link the kept row lacks or differs in, or an admin mark it lacks.
+	RowsSkippedWouldLoseLink int
+	// RowsSkippedWouldLoseValue counts planned removals whose row carries a
+	// value in a fill column that is empty on the kept row.
+	RowsSkippedWouldLoseValue int
 }
 
 func (s *applyStats) add(o applyStats) {
@@ -44,16 +50,18 @@ func (s *applyStats) add(o applyStats) {
 	s.RowsRemoved += o.RowsRemoved
 	s.MovesApplied.add(o.MovesApplied)
 	s.PlaysSkippedKeptChanged += o.PlaysSkippedKeptChanged
-	s.PlaysSkippedMatchChanged += o.PlaysSkippedMatchChanged
+	s.PlaysSkippedKeptLinkChanged += o.PlaysSkippedKeptLinkChanged
 	s.RowsSkippedGone += o.RowsSkippedGone
 	s.RowsSkippedChanged += o.RowsSkippedChanged
-	s.RowsSkippedWouldLoseMatch += o.RowsSkippedWouldLoseMatch
+	s.RowsSkippedWouldLoseLink += o.RowsSkippedWouldLoseLink
+	s.RowsSkippedWouldLoseValue += o.RowsSkippedWouldLoseValue
 }
 
 // storedRow is a planned row as it is stored now, locked for the transaction.
 type storedRow struct {
 	ID                uint
 	EpisodeID         uint
+	StationID         uint
 	ProviderPlayID    *string
 	PlaylistSource    *string
 	ArtistID          *uint
@@ -65,9 +73,9 @@ type storedRow struct {
 }
 
 // isPlayOf reports whether the stored row is still the planned KEXP play
-// under the planned episode.
-func (r storedRow) isPlayOf(ref rowRef, playID string) bool {
-	return r.EpisodeID == ref.EpisodeID &&
+// under the planned episode on the planned station.
+func (r storedRow) isPlayOf(ref rowRef, stationID uint, playID string) bool {
+	return r.EpisodeID == ref.EpisodeID && r.StationID == stationID && stationID != 0 &&
 		r.ProviderPlayID != nil && *r.ProviderPlayID == playID && playID != "" &&
 		r.PlaylistSource != nil && *r.PlaylistSource == catalogm.PlaylistSourceKEXP
 }
@@ -112,7 +120,7 @@ func applyPlay(tx *gorm.DB, p plannedPlay, stats *applyStats) error {
 	}
 	var rows []storedRow
 	if err := tx.Raw(`
-		SELECT p.id, p.episode_id, p.provider_play_id, st.playlist_source,
+		SELECT p.id, p.episode_id, sh.station_id, p.provider_play_id, st.playlist_source,
 		       p.artist_id, p.release_id, p.label_id, p.match_state, p.release_link_source,
 		       `+fillColumnsSQL+`
 		FROM radio_plays p
@@ -130,7 +138,7 @@ func applyPlay(tx *gorm.DB, p plannedPlay, stats *applyStats) error {
 	}
 
 	kept, ok := byID[p.Kept.RowID]
-	if !ok || !kept.isPlayOf(p.Kept, p.ProviderPlayID) {
+	if !ok || !kept.isPlayOf(p.Kept, p.StationID, p.ProviderPlayID) {
 		stats.PlaysSkippedKeptChanged++
 		return nil
 	}
@@ -141,26 +149,32 @@ func applyPlay(tx *gorm.DB, p plannedPlay, stats *applyStats) error {
 		switch {
 		case !ok:
 			stats.RowsSkippedGone++
-		case !r.isPlayOf(ref, p.ProviderPlayID) || r.EpisodeID == kept.EpisodeID:
+		case !r.isPlayOf(ref, p.StationID, p.ProviderPlayID) || r.EpisodeID == kept.EpisodeID:
 			stats.RowsSkippedChanged++
 		default:
 			candidates = append(candidates, r)
 		}
 	}
 
-	updates, applied, ok := moveUpdates(p.KeptRowUpdate, &kept, candidates)
-	if !ok {
-		stats.PlaysSkippedMatchChanged++
+	updates, applied, fits, err := moveUpdates(p.KeptRowUpdate, &kept, candidates)
+	if err != nil {
+		return err
+	}
+	if !fits {
+		stats.PlaysSkippedKeptLinkChanged++
 		return nil
 	}
 
 	var removeIDs []int64
 	for _, r := range candidates {
-		if wouldLoseMatch(r, kept) {
-			stats.RowsSkippedWouldLoseMatch++
-			continue
+		switch {
+		case wouldLoseLink(r, kept):
+			stats.RowsSkippedWouldLoseLink++
+		case wouldLoseValue(r, kept):
+			stats.RowsSkippedWouldLoseValue++
+		default:
+			removeIDs = append(removeIDs, int64(r.ID))
 		}
-		removeIDs = append(removeIDs, int64(r.ID))
 	}
 
 	if len(updates) > 0 {
@@ -197,15 +211,16 @@ func applyPlay(tx *gorm.DB, p plannedPlay, stats *applyStats) error {
 // carries, so it is written only while some copy about to be removed still
 // carries the planned value (the plan's from_row_id, or another copy if that
 // one is gone); otherwise there is nothing to keep and it is skipped
-// (wouldLoseMatch then guards every copy that is removed). Each is written
-// only into an empty target; a kept row already carrying a value needs
-// nothing. ok is false when the kept row now carries a different non-empty
-// artist, release or label than the plan moves: the play conflicts and is
-// left alone.
-func moveUpdates(m *keptRowUpdate, kept *storedRow, candidates []storedRow) (updates map[string]any, applied moveCounts, ok bool) {
+// (wouldLoseLink and wouldLoseValue then guard every copy that is removed).
+// Each is written only into an empty target; a kept row already carrying a
+// value needs nothing. fits is false when the kept row now carries a
+// different non-empty artist, release or label than the plan moves: the play
+// conflicts and is left alone. err is set only for a fill validatePlan
+// rejects, which a validated plan never holds.
+func moveUpdates(m *keptRowUpdate, kept *storedRow, candidates []storedRow) (updates map[string]any, applied moveCounts, fits bool, err error) {
 	updates = map[string]any{}
 	if m == nil {
-		return updates, applied, true
+		return updates, applied, true, nil
 	}
 	carries := func(has func(storedRow) bool) bool {
 		for _, r := range candidates {
@@ -227,7 +242,7 @@ func moveUpdates(m *keptRowUpdate, kept *storedRow, candidates []storedRow) (upd
 		(m.Release != nil && differs(kept.ReleaseID, m.Release.ReleaseID)) ||
 		(m.AdminSource != nil && differs(kept.ReleaseID, m.AdminSource.ReleaseID)) ||
 		(m.Label != nil && differs(kept.LabelID, m.Label.LabelID)) {
-		return nil, applied, false
+		return nil, applied, false, nil
 	}
 
 	if a := m.Artist; a != nil && kept.ArtistID == nil &&
@@ -265,14 +280,14 @@ func moveUpdates(m *keptRowUpdate, kept *storedRow, candidates []storedRow) (upd
 
 	for _, f := range m.Fills {
 		if !isFillColumn(f.Column) {
-			return nil, applied, false
+			return nil, applied, false, fmt.Errorf("the plan fills unknown column %q", f.Column)
 		}
 		if !blank(kept.Fill.get(f.Column)) || !carries(func(r storedRow) bool { return derefOrEmpty(r.Fill.get(f.Column)) == f.Value }) {
 			continue
 		}
 		value, err := fillUpdateValue(f)
 		if err != nil {
-			return nil, applied, false
+			return nil, applied, false, fmt.Errorf("the plan fills %q with %q: %w", f.Column, f.Value, err)
 		}
 		updates[f.Column] = value
 		kept.Fill.set(f.Column, f.Value)
@@ -281,8 +296,11 @@ func moveUpdates(m *keptRowUpdate, kept *storedRow, candidates []storedRow) (upd
 		}
 		applied.Fills[f.Column]++
 		applied.KeptRowsWithFill = 1
+		if slices.Contains(mbColumns, f.Column) {
+			applied.KeptRowsWithMBIDFill = 1
+		}
 	}
-	return updates, applied, true
+	return updates, applied, true, nil
 }
 
 // fillUpdateValue is the value written for a fill: release_year is an integer
@@ -294,22 +312,26 @@ func fillUpdateValue(f fieldFill) (any, error) {
 	return f.Value, nil
 }
 
-// wouldLoseMatch reports whether removing r would drop a link, an admin mark,
-// or a fill value the kept row does not carry. A non-empty value on the kept
-// row is never overwritten, so a copy that differs from it there is
-// removable; a copy holding a value where the kept row has none is not. The
-// plan fills every such empty column from the newest removed copy carrying a
-// value, so after its fills no planned copy is kept for this reason unless
-// the rows changed since the plan.
-func wouldLoseMatch(r, kept storedRow) bool {
+// wouldLoseLink reports whether removing r would drop a link the kept row
+// lacks or carries differently, or an admin mark it lacks. The plan moves
+// every such link and mark, so after the update no planned copy is kept for
+// this reason unless the rows changed since the plan.
+func wouldLoseLink(r, kept storedRow) bool {
 	for _, pair := range [][2]*uint{{r.ArtistID, kept.ArtistID}, {r.ReleaseID, kept.ReleaseID}, {r.LabelID, kept.LabelID}} {
 		if pair[0] != nil && (pair[1] == nil || *pair[0] != *pair[1]) {
 			return true
 		}
 	}
-	if r.ReleaseID != nil && isAdminSource(r.ReleaseLinkSource) && !isAdminSource(kept.ReleaseLinkSource) {
-		return true
-	}
+	return r.ReleaseID != nil && isAdminSource(r.ReleaseLinkSource) && !isAdminSource(kept.ReleaseLinkSource)
+}
+
+// wouldLoseValue reports whether removing r would drop a fill value where the
+// kept row has none. A non-empty value on the kept row is never overwritten,
+// so a copy that differs from it there is removable. The plan fills every
+// such empty column from the newest removed copy carrying a value, so after
+// its fills no planned copy is kept for this reason unless the rows changed
+// since the plan.
+func wouldLoseValue(r, kept storedRow) bool {
 	for _, col := range fillColumns {
 		if !blank(r.Fill.get(col)) && blank(kept.Fill.get(col)) {
 			return true

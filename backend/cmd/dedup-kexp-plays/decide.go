@@ -38,8 +38,10 @@ type episodeInfo struct {
 	RowsBefore int
 }
 
-// episodeAnswer is KEXP's answer for one episode. The zero value is "no
-// answer": a play is never decided on an episode whose fetch did not answer.
+// episodeAnswer is KEXP's answer for one episode: the plays FetchPlaylist
+// returns for its broadcast, which are the plays KEXP files under it plus
+// unfiled plays that aired inside its window. The zero value is "no answer":
+// a play is never decided on an episode whose fetch did not answer.
 type episodeAnswer struct {
 	Answered bool
 	// NotFetchable is set when the episode has no numeric KEXP broadcast id,
@@ -48,28 +50,43 @@ type episodeAnswer struct {
 	PlayIDs      map[string]bool
 }
 
-// Rules that decide which copy stays.
+// Rules that decide which copy stays. ruleFiling keeps the one holder whose
+// KEXP answer returns the play (filed under its broadcast, or unfiled and
+// aired inside its window).
 const (
 	ruleFiling   = "kexp_filing"
 	ruleClock    = "clock"
 	ruleTieBreak = "clock_lower_episode_id"
 )
 
-// Why KEXP's filing did not name exactly one holder, for plays the clock
+// Why KEXP's answers did not name exactly one holder, for plays the clock
 // decides or cannot place. Every holder's fetch answered in each case.
+// Several holders return a play KEXP filed under none of them that aired
+// inside more than one of their windows.
 const (
 	causeSeveralHoldersReturned = "several_holders_returned_it"
 	causeHolderAnsweredEmpty    = "no_holder_returned_it_a_holder_answered_empty"
 	causeNoHolderReturned       = "no_holder_returned_it"
 )
 
+// linkColumns are the radio_plays link columns; two different non-empty
+// values in one of them make a conflict.
+var linkColumns = []string{"artist_id", "release_id", "label_id"}
+
+// linkCompanionColumns are the columns that move with a link: match_state
+// with artist_id, release_link_source with release_id.
+var linkCompanionColumns = []string{"match_state", "release_link_source"}
+
+// clockCauses lists the clock causes in the order the summary prints them.
+var clockCauses = []string{causeSeveralHoldersReturned, causeHolderAnsweredEmpty, causeNoHolderReturned}
+
 // Why a play is left alone without being a conflict, in the order the
 // summary lists them.
 const (
 	undecidedTooRecent          = "a_holder_started_too_recently"
+	undecidedHolderHasNoStart   = "a_holder_has_no_start"
 	undecidedHolderFetchFailed  = "a_holders_fetch_failed"
 	undecidedHolderNotFetchable = "a_holder_has_no_kexp_broadcast_id"
-	undecidedHolderHasNoStart   = "a_holder_has_no_start"
 	undecidedAirTimesDisagree   = "copies_disagree_on_air_time"
 	// undecidedClockCannotPlace covers a play with no air time and one that
 	// no holder started at or before.
@@ -77,17 +94,57 @@ const (
 )
 
 var undecidedReasons = []string{
-	undecidedTooRecent, undecidedHolderFetchFailed, undecidedHolderNotFetchable,
-	undecidedHolderHasNoStart, undecidedAirTimesDisagree, undecidedClockCannotPlace,
+	undecidedTooRecent, undecidedHolderHasNoStart, undecidedHolderFetchFailed, undecidedHolderNotFetchable,
+	undecidedAirTimesDisagree, undecidedClockCannotPlace,
 }
 
 // filingSettleTime is how long after a broadcast starts KEXP's filing of its plays is treated as final: no younger answer is cached, and no play with a younger holder is decided.
 const filingSettleTime = 24 * time.Hour
 
 // startedTooRecently reports whether the episode started less than
-// filingSettleTime before now. An episode with no start is not judged here.
+// filingSettleTime before now. An episode with no start is not judged here;
+// leftAloneBeforeFetch leaves its plays alone on that ground.
 func startedTooRecently(e episodeInfo, now time.Time) bool {
 	return e.StartsAt != nil && now.Before(e.StartsAt.Add(filingSettleTime))
+}
+
+// beforeFetch is what stored data alone says about a play, before KEXP is
+// asked: whether it is left alone whatever KEXP answers, and why.
+type beforeFetch struct {
+	Kind            string
+	ConflictColumns []string
+	UndecidedReason string
+	// ConflictHolderTooRecent is set on a conflict one of whose holders also
+	// started too recently.
+	ConflictHolderTooRecent bool
+}
+
+// leftAlone reports whether the play is left alone whatever KEXP answers.
+func (b beforeFetch) leftAlone() bool { return b.Kind != "" }
+
+// leftAloneBeforeFetch applies, in order, the rules that need no KEXP answer:
+// a conflict, a holder that started too recently, a holder with no start.
+// The plan step fetches only the episodes of plays it does not leave alone,
+// and decidePlay applies the same function first, so an episode never asked
+// is never read as a failed fetch.
+func leftAloneBeforeFetch(copies []playCopy, episodes map[uint]episodeInfo, now time.Time) beforeFetch {
+	recent, noStart := false, false
+	for _, c := range copies {
+		e := episodes[c.EpisodeID]
+		recent = recent || startedTooRecently(e, now)
+		noStart = noStart || e.StartsAt == nil
+	}
+	switch cols := conflictColumns(copies); {
+	case len(cols) > 0:
+		return beforeFetch{Kind: kindConflict, ConflictColumns: cols, ConflictHolderTooRecent: recent}
+	case recent:
+		return beforeFetch{Kind: kindUndecided, UndecidedReason: undecidedTooRecent}
+	case noStart:
+		// The holder's age is unknown, so its filing cannot be shown to be
+		// final.
+		return beforeFetch{Kind: kindUndecided, UndecidedReason: undecidedHolderHasNoStart}
+	}
+	return beforeFetch{}
 }
 
 // Kinds of play decision.
@@ -170,10 +227,15 @@ type playDecision struct {
 	ClockKeptRowID uint
 
 	// Conflict plays: the link columns whose copies carry two different
-	// non-empty values.
-	ConflictColumns []string
+	// non-empty values, and whether a holder also started too recently.
+	ConflictColumns         []string
+	ConflictHolderTooRecent bool
 	// Undecided plays.
 	UndecidedReason string
+
+	// LinkCompanionsDiffer lists match_state and release_link_source when the
+	// removed copies carrying a link the kept row takes disagree on it.
+	LinkCompanionsDiffer []string
 
 	// MBIDsDiffer is set when the copies do not all carry the same value in
 	// some MusicBrainz id column (an empty value counts as a value).
@@ -195,15 +257,11 @@ func decidePlay(copies []playCopy, episodes map[uint]episodeInfo, answers map[ui
 	}
 	d.ClockKeptRowID, _, _ = clockPick(sorted, episodes)
 
-	if cols := conflictColumns(sorted); len(cols) > 0 {
-		d.Kind = kindConflict
-		d.ConflictColumns = cols
-		return d
-	}
-
-	if anyHolderTooRecent(sorted, episodes, now) {
-		d.Kind = kindUndecided
-		d.UndecidedReason = undecidedTooRecent
+	if pre := leftAloneBeforeFetch(sorted, episodes, now); pre.leftAlone() {
+		d.Kind = pre.Kind
+		d.ConflictColumns = pre.ConflictColumns
+		d.ConflictHolderTooRecent = pre.ConflictHolderTooRecent
+		d.UndecidedReason = pre.UndecidedReason
 		return d
 	}
 
@@ -272,17 +330,38 @@ func (d *playDecision) keep(kept playCopy) {
 	}
 	d.KeptRowUpdate = planKeptRowUpdate(kept, d.Removed)
 	d.Fields = compareFields(kept, d.Removed)
+	d.LinkCompanionsDiffer = linkCompanionsDiffer(d.KeptRowUpdate, d.Removed)
 }
 
-// anyHolderTooRecent reports whether some episode holding a copy started less
-// than filingSettleTime before now: KEXP may still refile its plays.
-func anyHolderTooRecent(copies []playCopy, episodes map[uint]episodeInfo, now time.Time) bool {
-	for _, c := range copies {
-		if startedTooRecently(episodes[c.EpisodeID], now) {
-			return true
+// linkCompanionsDiffer lists match_state when the kept row takes an artist
+// that removed copies carry with different match states, and
+// release_link_source when it takes a release they carry with different
+// sources.
+func linkCompanionsDiffer(m keptRowUpdate, removed []playCopy) []string {
+	var cols []string
+	if a := m.Artist; a != nil {
+		states := map[string]bool{}
+		for _, r := range removed {
+			if uintIs(r.ArtistID, a.ArtistID) {
+				states[r.MatchState] = true
+			}
+		}
+		if len(states) > 1 {
+			cols = append(cols, "match_state")
 		}
 	}
-	return false
+	if rel := m.Release; rel != nil {
+		sources := map[string]bool{}
+		for _, r := range removed {
+			if uintIs(r.ReleaseID, rel.ReleaseID) {
+				sources[derefOrEmpty(r.ReleaseLinkSource)] = true
+			}
+		}
+		if len(sources) > 1 {
+			cols = append(cols, "release_link_source")
+		}
+	}
+	return cols
 }
 
 // missingAnswerReason returns why some holder has no answer, or "" when every
@@ -308,8 +387,10 @@ func missingAnswerReason(copies []playCopy, answers map[uint]episodeAnswer) stri
 // before the play's air time, and whether two or more episodes share that
 // start (then the lower episode id is picked). When the clock cannot place the
 // play it returns 0 and the undecided reason: copies that disagree on the air
-// time, a holder with no start (it cannot be ruled out), or, for no air time
-// or no holder starting at or before it, undecidedClockCannotPlace.
+// time, a holder with no start (it cannot be ruled out; decidePlay has
+// already left such plays alone, and clockPick stays correct on its own), or,
+// for no air time or no holder starting at or before it,
+// undecidedClockCannotPlace.
 func clockPick(copies []playCopy, episodes map[uint]episodeInfo) (rowID uint, tie bool, reason string) {
 	var aired *time.Time
 	for _, c := range copies {
@@ -357,25 +438,31 @@ func clockPick(copies []playCopy, episodes map[uint]episodeInfo) (rowID uint, ti
 // whose copies carry two different non-empty values.
 func conflictColumns(copies []playCopy) []string {
 	var cols []string
-	for _, col := range []struct {
-		name string
-		get  func(playCopy) *uint
-	}{
-		{"artist_id", func(c playCopy) *uint { return c.ArtistID }},
-		{"release_id", func(c playCopy) *uint { return c.ReleaseID }},
-		{"label_id", func(c playCopy) *uint { return c.LabelID }},
-	} {
+	for _, col := range linkColumns {
 		seen := map[uint]bool{}
 		for _, c := range copies {
-			if v := col.get(c); v != nil {
+			if v := c.link(col); v != nil {
 				seen[*v] = true
 			}
 		}
 		if len(seen) > 1 {
-			cols = append(cols, col.name)
+			cols = append(cols, col)
 		}
 	}
 	return cols
+}
+
+// link returns the copy's value in a link column, nil for an unknown column.
+func (c playCopy) link(column string) *uint {
+	switch column {
+	case "artist_id":
+		return c.ArtistID
+	case "release_id":
+		return c.ReleaseID
+	case "label_id":
+		return c.LabelID
+	}
+	return nil
 }
 
 // planKeptRowUpdate computes what the kept row takes from the removed copies.

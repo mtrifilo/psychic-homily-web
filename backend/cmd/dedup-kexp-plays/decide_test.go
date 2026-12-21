@@ -104,12 +104,37 @@ func TestDecidePlay_HolderThatStartedTooRecentlyLeavesPlayAlone(t *testing.T) {
 		copies[0].ArtistID, copies[1].ArtistID = uptr(1), uptr(2)
 		d := decidePlay(copies, episodes, answers, base)
 		assert.Equal(t, kindConflict, d.Kind)
+		assert.True(t, d.ConflictHolderTooRecent)
+
+		d = decidePlay(copies, episodes, answers, planNow)
+		assert.False(t, d.ConflictHolderTooRecent)
 	})
-	t.Run("a holder with no start is not judged too recent", func(t *testing.T) {
+}
+
+func TestDecidePlay_HolderWithNoStartLeavesPlayAlone(t *testing.T) {
+	tests := []struct {
+		name    string
+		answers map[uint]episodeAnswer
+	}{
+		{"even when KEXP's answers name one holder", map[uint]episodeAnswer{1: answered("p"), 2: answered()}},
+		{"when the clock would decide", map[uint]episodeAnswer{1: answered(), 2: answered()}},
+		{"when no holder was asked", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			episodes, copies := fixture()
+			episodes[1] = episodeInfo{ID: 1, ExternalID: "101"}
+			d := decidePlay(copies, episodes, tt.answers, planNow)
+			assert.Equal(t, kindUndecided, d.Kind)
+			assert.Equal(t, undecidedHolderHasNoStart, d.UndecidedReason, "its filing cannot be shown to be final")
+			assert.Empty(t, d.Removed)
+		})
+	}
+	t.Run("a too recent holder outranks one with no start", func(t *testing.T) {
 		episodes, copies := fixture()
 		episodes[1] = episodeInfo{ID: 1, ExternalID: "101"}
-		d := decidePlay(copies, episodes, answers, planNow)
-		assert.Equal(t, kindDecided, d.Kind, "KEXP's filing decides without the start")
+		d := decidePlay(copies, episodes, nil, base)
+		assert.Equal(t, undecidedTooRecent, d.UndecidedReason)
 	})
 }
 
@@ -155,13 +180,6 @@ func TestDecidePlay_ClockCannotPlace(t *testing.T) {
 		{"no air time", func(_ map[uint]episodeInfo, c []playCopy) { c[0].AiredAt, c[1].AiredAt = nil, nil }, undecidedClockCannotPlace},
 		{"every holder starts after it", func(_ map[uint]episodeInfo, c []playCopy) { c[0].AiredAt, c[1].AiredAt = at(-5), at(-5) }, undecidedClockCannotPlace},
 		{"copies disagree on the air time", func(_ map[uint]episodeInfo, c []playCopy) { c[1].AiredAt = at(91) }, undecidedAirTimesDisagree},
-		{"one holder has no start", func(e map[uint]episodeInfo, _ []playCopy) {
-			e[1] = episodeInfo{ID: 1, ExternalID: "101"}
-		}, undecidedHolderHasNoStart},
-		{"no holder has a start", func(e map[uint]episodeInfo, _ []playCopy) {
-			e[1] = episodeInfo{ID: 1, ExternalID: "101"}
-			e[2] = episodeInfo{ID: 2, ExternalID: "102"}
-		}, undecidedHolderHasNoStart},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -173,6 +191,13 @@ func TestDecidePlay_ClockCannotPlace(t *testing.T) {
 			assert.Equal(t, causeHolderAnsweredEmpty, d.ClockCause)
 		})
 	}
+	t.Run("clockPick on its own cannot place a play with a startless holder", func(t *testing.T) {
+		episodes, copies := fixture()
+		episodes[1] = episodeInfo{ID: 1, ExternalID: "101"}
+		rowID, _, reason := clockPick(copies, episodes)
+		assert.Zero(t, rowID)
+		assert.Equal(t, undecidedHolderHasNoStart, reason)
+	})
 }
 
 func TestDecidePlay_ConflictLeftAloneWhateverKEXPSays(t *testing.T) {
@@ -282,6 +307,33 @@ func TestPlanKeptRowUpdate(t *testing.T) {
 	})
 }
 
+func TestLinkCompanionsDiffer(t *testing.T) {
+	kept := playCopy{RowID: 1, MatchState: "unmatched"}
+	t.Run("copies of the moved artist and release disagree on their companions", func(t *testing.T) {
+		removed := []playCopy{
+			{RowID: 2, ArtistID: uptr(9), MatchState: "matched", ReleaseID: uptr(5), ReleaseLinkSource: sptr("matcher")},
+			{RowID: 3, ArtistID: uptr(9), MatchState: "manual", ReleaseID: uptr(5)},
+		}
+		m := planKeptRowUpdate(kept, removed)
+		assert.Equal(t, &artistMove{FromRowID: 2, ArtistID: 9, MatchState: "matched"}, m.Artist, "the lowest row id supplies the link")
+		assert.Equal(t, []string{"match_state", "release_link_source"}, linkCompanionsDiffer(m, removed))
+	})
+	t.Run("agreeing copies, and copies without the link, do not count", func(t *testing.T) {
+		removed := []playCopy{
+			{RowID: 2, ArtistID: uptr(9), MatchState: "matched"},
+			{RowID: 3, ArtistID: uptr(9), MatchState: "matched"},
+			{RowID: 4, MatchState: "no_match"},
+		}
+		assert.Empty(t, linkCompanionsDiffer(planKeptRowUpdate(kept, removed), removed))
+	})
+	t.Run("no moved link, nothing to count", func(t *testing.T) {
+		k := kept
+		k.ArtistID, k.MatchState = uptr(9), "matched"
+		removed := []playCopy{{RowID: 2, ArtistID: uptr(9), MatchState: "matched"}, {RowID: 3, ArtistID: uptr(9), MatchState: "manual"}}
+		assert.Empty(t, linkCompanionsDiffer(planKeptRowUpdate(k, removed), removed))
+	})
+}
+
 func TestCompareFields(t *testing.T) {
 	kept := withFill(playCopy{RowID: 1, reportValues: reportValues{ArtistName: "A"}}, rawColumnLabelName, "Kept Label")
 	removed := []playCopy{
@@ -309,15 +361,18 @@ func storedWith(r storedRow, column, value string) storedRow {
 	return r
 }
 
-func TestWouldLoseMatch(t *testing.T) {
+func TestWouldLoseLinkAndValue(t *testing.T) {
 	kept := storedWith(storedRow{ArtistID: uptr(1), ReleaseID: uptr(5), ReleaseLinkSource: sptr("matcher")}, mbColumnArtist, "x")
-	assert.False(t, wouldLoseMatch(storedRow{ArtistID: uptr(1)}, kept))
-	assert.True(t, wouldLoseMatch(storedRow{ArtistID: uptr(2)}, kept), "another artist")
-	assert.True(t, wouldLoseMatch(storedRow{LabelID: uptr(3)}, kept), "a label the kept row lacks")
-	assert.True(t, wouldLoseMatch(storedRow{ReleaseID: uptr(5), ReleaseLinkSource: sptr("admin")}, kept), "the admin mark")
-	assert.False(t, wouldLoseMatch(storedWith(storedRow{}, mbColumnArtist, "y"), kept), "a set kept value is never overwritten, so a differing one is not kept")
-	assert.True(t, wouldLoseMatch(storedWith(storedRow{}, mbColumnRecording, "r"), kept), "an id the kept row has none of")
-	assert.True(t, wouldLoseMatch(storedWith(storedRow{}, rawColumnDJComment, "c"), kept), "a raw value the kept row has none of")
+	assert.False(t, wouldLoseLink(storedRow{ArtistID: uptr(1)}, kept))
+	assert.True(t, wouldLoseLink(storedRow{ArtistID: uptr(2)}, kept), "another artist")
+	assert.True(t, wouldLoseLink(storedRow{LabelID: uptr(3)}, kept), "a label the kept row lacks")
+	assert.True(t, wouldLoseLink(storedRow{ReleaseID: uptr(5), ReleaseLinkSource: sptr("admin")}, kept), "the admin mark")
+	assert.False(t, wouldLoseLink(storedWith(storedRow{}, mbColumnRecording, "r"), kept), "a fill value is not a link")
+
+	assert.False(t, wouldLoseValue(storedWith(storedRow{}, mbColumnArtist, "y"), kept), "a set kept value is never overwritten, so a differing one is not kept")
+	assert.True(t, wouldLoseValue(storedWith(storedRow{}, mbColumnRecording, "r"), kept), "an id the kept row has none of")
+	assert.True(t, wouldLoseValue(storedWith(storedRow{}, rawColumnDJComment, "c"), kept), "a raw value the kept row has none of")
+	assert.False(t, wouldLoseValue(storedRow{LabelID: uptr(3)}, kept), "a link is not a fill value")
 }
 
 func TestMoveUpdates(t *testing.T) {
@@ -333,16 +388,16 @@ func TestMoveUpdates(t *testing.T) {
 
 	t.Run("moves into empty targets", func(t *testing.T) {
 		kept := storedRow{ID: 1, MatchState: "unmatched"}
-		updates, applied, ok := moveUpdates(move, &kept, []storedRow{source})
+		updates, applied, ok := mustMoveUpdates(t, move, &kept, []storedRow{source})
 		require.True(t, ok)
 		assert.Equal(t, map[string]any{"artist_id": uint(9), "match_state": "matched", "label_id": uint(4), mbColumnRecording: "rec", rawColumnReleaseYear: 1994}, updates,
 			"release_year is written as an integer")
-		assert.Equal(t, moveCounts{Artist: 1, Label: 1, KeptRowsWithFill: 1, Fills: map[string]int{mbColumnRecording: 1, rawColumnReleaseYear: 1}}, applied)
-		assert.False(t, wouldLoseMatch(source, kept), "after the update the source copy is removable")
+		assert.Equal(t, moveCounts{Artist: 1, Label: 1, KeptRowsWithFill: 1, KeptRowsWithMBIDFill: 1, Fills: map[string]int{mbColumnRecording: 1, rawColumnReleaseYear: 1}}, applied)
+		assert.False(t, wouldLoseLink(source, kept) || wouldLoseValue(source, kept), "after the update the source copy is removable")
 	})
 	t.Run("a source row no longer being removed makes the move moot", func(t *testing.T) {
 		kept := storedRow{ID: 1, MatchState: "unmatched"}
-		updates, _, ok := moveUpdates(move, &kept, nil)
+		updates, _, ok := mustMoveUpdates(t, move, &kept, nil)
 		require.True(t, ok)
 		assert.Empty(t, updates)
 	})
@@ -350,33 +405,49 @@ func TestMoveUpdates(t *testing.T) {
 		kept := storedRow{ID: 1, MatchState: "unmatched"}
 		other := source
 		other.ID = 3
-		updates, applied, ok := moveUpdates(move, &kept, []storedRow{other})
+		updates, applied, ok := mustMoveUpdates(t, move, &kept, []storedRow{other})
 		require.True(t, ok)
 		assert.Equal(t, uint(9), updates["artist_id"])
 		assert.Equal(t, 1, applied.Artist)
-		assert.False(t, wouldLoseMatch(other, kept))
+		assert.False(t, wouldLoseLink(other, kept) || wouldLoseValue(other, kept))
 	})
 	t.Run("a source row that lost the value moves nothing", func(t *testing.T) {
 		kept := storedRow{ID: 1, MatchState: "unmatched"}
 		changed := storedRow{ID: 2, MatchState: "unmatched"}
-		updates, _, ok := moveUpdates(move, &kept, []storedRow{changed})
+		updates, _, ok := mustMoveUpdates(t, move, &kept, []storedRow{changed})
 		require.True(t, ok)
 		assert.Empty(t, updates)
 	})
 	t.Run("a kept row with another artist now conflicts", func(t *testing.T) {
 		kept := storedRow{ID: 1, ArtistID: uptr(8), MatchState: "matched"}
-		_, _, ok := moveUpdates(move, &kept, []storedRow{source})
+		_, _, ok := mustMoveUpdates(t, move, &kept, []storedRow{source})
 		assert.False(t, ok)
 	})
 	t.Run("a kept row that already carries the value needs nothing", func(t *testing.T) {
 		kept := storedWith(storedWith(storedRow{ID: 1, ArtistID: uptr(9), MatchState: "matched", LabelID: uptr(4)}, mbColumnRecording, "other"), rawColumnReleaseYear, "1993")
-		updates, _, ok := moveUpdates(move, &kept, []storedRow{source})
+		updates, _, ok := mustMoveUpdates(t, move, &kept, []storedRow{source})
 		require.True(t, ok)
 		assert.Empty(t, updates, "a set value is never overwritten")
 	})
+	t.Run("a fill a validated plan cannot hold is an error, not a skip", func(t *testing.T) {
+		for _, f := range []fieldFill{{Column: "dedup_key", Value: "x", FromRowID: 2}, {Column: rawColumnReleaseYear, Value: "199x", FromRowID: 2}} {
+			kept := storedRow{ID: 1}
+			bad := storedWith(storedRow{ID: 2}, rawColumnReleaseYear, "199x")
+			_, _, _, err := moveUpdates(&keptRowUpdate{Fills: []fieldFill{f}}, &kept, []storedRow{bad})
+			assert.Error(t, err, f.Column)
+		}
+	})
 }
 
-func TestEpisodesToFetch_SkipsConflictsAndRecentHolders(t *testing.T) {
+// mustMoveUpdates calls moveUpdates and fails the test on an error.
+func mustMoveUpdates(t *testing.T, m *keptRowUpdate, kept *storedRow, candidates []storedRow) (map[string]any, moveCounts, bool) {
+	t.Helper()
+	updates, applied, fits, err := moveUpdates(m, kept, candidates)
+	require.NoError(t, err)
+	return updates, applied, fits
+}
+
+func TestEpisodesToFetch_SkipsPlaysLeftAloneBeforeFetch(t *testing.T) {
 	episodes := map[uint]episodeInfo{
 		1: {ID: 1, StartsAt: at(0)},
 		2: {ID: 2, StartsAt: at(60)},
@@ -384,14 +455,22 @@ func TestEpisodesToFetch_SkipsConflictsAndRecentHolders(t *testing.T) {
 		4: {ID: 4, StartsAt: at(0)},
 		5: {ID: 5, StartsAt: at(0)},
 		6: {ID: 6, StartsAt: at(23 * 60)},
+		7: {ID: 7, StartsAt: at(0)},
+		8: {ID: 8},
 	}
 	snap := &snapshot{Episodes: episodes, Plays: [][]playCopy{
 		{{RowID: 1, EpisodeID: 1}, {RowID: 2, EpisodeID: 2}},
 		{{RowID: 3, EpisodeID: 3, ArtistID: uptr(1)}, {RowID: 4, EpisodeID: 4, ArtistID: uptr(2)}},
 		{{RowID: 5, EpisodeID: 5}, {RowID: 6, EpisodeID: 6}},
+		{{RowID: 7, EpisodeID: 7}, {RowID: 8, EpisodeID: 8}},
 	}}
-	assert.Equal(t, []uint{1, 2}, episodesToFetch(snap, base.Add(36*time.Hour)),
-		"episode 6 started twelve hours before the plan run, so its play is not fetched")
+	now := base.Add(36 * time.Hour)
+	assert.Equal(t, []uint{1, 2}, episodesToFetch(snap, now),
+		"a conflict, a holder that started twelve hours before the plan run, and a holder with no start are not fetched")
+	for _, copies := range snap.Plays[1:] {
+		d := decidePlay(copies, episodes, nil, now)
+		assert.NotEqual(t, undecidedHolderFetchFailed, d.UndecidedReason, "a play whose episodes were not asked is never read as a failed fetch")
+	}
 }
 
 // Both holders' answers list the play, so the clock keeps episode 2's copy.
@@ -408,7 +487,7 @@ func TestBuildPlan_CountsRowsALaterFetchMayStoreAgain(t *testing.T) {
 			e.PlaylistState = tt.state
 			episodes[1] = e
 			snap := &snapshot{Plays: [][]playCopy{copies}, Episodes: episodes}
-			plan := buildPlan(snap, map[uint]episodeAnswer{1: answered("p"), 2: answered("p")}, fetchStats{}, "db", planNow)
+			plan := buildPlan(snap, map[uint]episodeAnswer{1: answered("p"), 2: answered("p")}, fetchStats{}, "db", realKEXPSource, planNow)
 			require.Len(t, plan.Plays, 1)
 			assert.Equal(t, uint(12), plan.Plays[0].Kept.RowID)
 			assert.Equal(t, tt.want, plan.Summary.RowsRefetchMayRestore)
@@ -427,7 +506,7 @@ func TestBuildPlan_CountsFieldsAndRecentPlays(t *testing.T) {
 		{RowID: 22, EpisodeID: 4, StationID: 7, PlayID: "q", AiredAt: at(90)},
 	}
 	snap := &snapshot{Plays: [][]playCopy{copies, recent}, Episodes: episodes}
-	plan := buildPlan(snap, map[uint]episodeAnswer{1: answered("p"), 2: answered()}, fetchStats{}, "db", planNow)
+	plan := buildPlan(snap, map[uint]episodeAnswer{1: answered("p"), 2: answered()}, fetchStats{}, "db", realKEXPSource, planNow)
 
 	s := plan.Summary
 	require.Len(t, plan.Plays, 1)
@@ -438,4 +517,43 @@ func TestBuildPlan_CountsFieldsAndRecentPlays(t *testing.T) {
 	assert.Equal(t, map[string]int{undecidedTooRecent: 1}, s.UndecidedByReason)
 	require.Len(t, plan.Undecided, 1)
 	assert.Equal(t, "q", plan.Undecided[0].ProviderPlayID)
+	assert.Equal(t, realKEXPSource, plan.KEXPSource)
+}
+
+func TestBuildPlan_CountsRecentConflictsUndecidedCausesAndMBIDFills(t *testing.T) {
+	episodes, _ := fixture()
+	episodes[4] = episodeInfo{ID: 4, ExternalID: "104", StartsAt: &planNow}
+	nextRowID := uint(100)
+	play := func(id string, ep1, ep2 uint, mutate func([]playCopy)) []playCopy {
+		nextRowID += 2
+		c := []playCopy{
+			{RowID: nextRowID, EpisodeID: ep1, StationID: 7, PlayID: id, AiredAt: at(90)},
+			{RowID: nextRowID + 1, EpisodeID: ep2, StationID: 7, PlayID: id, AiredAt: at(90)},
+		}
+		if mutate != nil {
+			mutate(c)
+		}
+		return c
+	}
+	snap := &snapshot{Episodes: episodes, Plays: [][]playCopy{
+		// A conflict one of whose holders started too recently.
+		play("conflict", 1, 4, func(c []playCopy) { c[0].ArtistID, c[1].ArtistID = uptr(1), uptr(2) }),
+		// Neither answer lists it and episode 2's is empty; the clock cannot
+		// place it with no air time.
+		play("noair", 1, 2, func(c []playCopy) { c[0].AiredAt, c[1].AiredAt = nil, nil }),
+		// KEXP keeps episode 1's copy; the removed copy carries a MusicBrainz id
+		// the kept row lacks.
+		play("mb", 1, 2, func(c []playCopy) { c[1] = withFill(c[1], mbColumnRecording, "rec") }),
+	}}
+	answers := map[uint]episodeAnswer{1: answered("mb"), 2: answered()}
+	plan := buildPlan(snap, answers, fetchStats{}, "db", realKEXPSource, planNow)
+
+	s := plan.Summary
+	assert.Equal(t, 1, s.Conflicts)
+	assert.Equal(t, 1, s.ConflictsWithRecentHolder)
+	assert.Equal(t, map[string]int{undecidedClockCannotPlace: 1}, s.UndecidedByReason)
+	assert.Equal(t, map[string]int{causeHolderAnsweredEmpty: 1}, s.UndecidedClockCauses, "the clock cause is counted for an undecided play too")
+	assert.Equal(t, 1, s.Moves.KeptRowsWithMBIDFill)
+	assert.Equal(t, 1, s.Moves.KeptRowsWithFill)
+	assert.Empty(t, s.ClockCauses)
 }

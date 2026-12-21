@@ -4,10 +4,11 @@
 //
 // Which copy stays:
 //
-//  1. KEXP's filing. Every episode holding a copy is fetched from KEXP with
+//  1. KEXP's answer. Every episode holding a copy is fetched from KEXP with
 //     the provider's FetchPlaylist, which returns the plays KEXP files under
-//     that broadcast. When exactly one holder's answer returns the play, that
-//     holder keeps its row.
+//     that broadcast plus the plays KEXP filed under no broadcast that aired
+//     inside its window. When exactly one holder's answer returns the play,
+//     that holder keeps its row.
 //  2. The clock, when every holder answered but the answers name no holder or
 //     several: the copy in the episode that started most recently at or
 //     before the play's air time stays.
@@ -15,19 +16,24 @@
 //
 // A play is left alone, and listed, when its copies carry two different
 // non-empty links in artist_id, release_id or label_id (a conflict); when a
-// holder started less than filingSettleTime before the plan run; when any
-// holder's fetch failed or a holder has no KEXP broadcast id; or, for a play
-// the clock must decide, when a holder has no start, the copies disagree on
-// the air time, or the clock cannot place it. Differences in KEXP's other
-// per-row data never leave a play alone.
+// holder started less than filingSettleTime before the plan run, or has no
+// start, so its filing may still change; when any holder's fetch failed or a
+// holder has no KEXP broadcast id; or, for a play the clock must decide, when
+// the copies disagree on the air time or the clock cannot place it.
+// Differences in KEXP's other per-row data never leave a play alone.
 //
-// Before a copy is removed, the kept row takes, in the same transaction, a
-// link it lacks and every empty fill column a removed copy has a value in
-// (the MusicBrainz ids and KEXP's text fields and release year), from the
-// most recently created such copy; a non-empty value is never overwritten
-// (see planKeptRowUpdate). That UPDATE of the kept row is the only write
-// besides the deletes. No row is inserted or moved to another episode, and
-// no dedup_key and no position is written.
+// Before a copy is removed, the kept row takes, in the same transaction, what
+// it lacks (see planKeptRowUpdate). A link moves with its companion
+// (artist_id with match_state, release_id with release_link_source) from the
+// removed copy carrying it: an admin-marked release first, otherwise the
+// lowest row id; these are matcher data, not KEXP's record. Every empty fill
+// column a removed copy has a value in (the MusicBrainz ids and KEXP's text
+// fields and release year) is filled from the most recently created such
+// copy, which carries KEXP's latest record. A non-empty value is never
+// overwritten. That UPDATE of the kept row is the only write to radio_plays
+// besides the deletes, and apply then reconciles radio_episodes.play_count.
+// No row is inserted or moved to another episode, and no dedup_key and no
+// position is written.
 //
 // Usage:
 //
@@ -42,25 +48,32 @@
 // --cache-dir with the API it came from and when, and reused by a later run
 // asking the same API, so an interrupted plan resumes; failed fetches, empty
 // answers and answers for recent broadcasts are not saved and are asked
-// again. The plan file names the database it was made against, every row to
-// remove, the row kept for it, and the rule that decided.
+// again. When KEXP answers 429 or 503 the plan run stops, writes no plan, and
+// says to run the same command again later. The plan file names the database
+// it was made against, the KEXP API that answered, every row to remove, the
+// row kept for it, and the rule that decided; the plan step prints its
+// sha256.
 //
-// The apply step refuses a plan made against another database. It removes
-// exactly the plan's rows, in batches of --batch-size plays, each batch in its
-// own transaction; it never calls KEXP and never decides anything. Each row is
-// re-checked first, and what fails a check is skipped and counted:
+// The apply step refuses a plan made against another database, a plan made
+// from a fake KEXP API, and a plan whose summary row counts are not its
+// plays' own; it prints the plan's sha256 so it can be matched to the
+// approved file. It removes exactly the plan's rows, in batches of
+// --batch-size plays, each batch in its own transaction; it never calls KEXP
+// and never decides anything. Each row is re-checked first, and what fails a
+// check is skipped and counted:
 //
 //   - the kept row is gone or is no longer the same KEXP play under the same
-//     episode: the whole play is skipped;
+//     episode on the same station: the whole play is skipped;
 //   - the kept row gained a different link than the one the plan moves onto
 //     it: the whole play is skipped;
 //   - a removed row is gone: that row is skipped;
-//   - a removed row is no longer the same KEXP play under the same episode:
-//     that row is skipped;
-//   - a removed row carries a link, an admin mark, or a value in a fill column
-//     the kept row would still have empty after its update: that row is
-//     skipped. The plan fills every such column, so this happens only when
-//     the rows changed since the plan.
+//   - a removed row is no longer the same KEXP play under the same episode on
+//     the same station: that row is skipped;
+//   - a removed row carries a different link than the kept row's, a link or
+//     admin mark the kept row lacks, or a value in a fill column the kept row
+//     would still have empty after its update: that row is skipped. The plan
+//     moves or fills every such value, so this happens only when the rows
+//     changed since the plan.
 //
 // A failed batch rolls back and stops the run. Applying the same plan again
 // removes nothing. Whenever a batch committed, episode play counts are
@@ -68,6 +81,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -102,6 +117,9 @@ type options struct {
 	envFile     string
 	kexpBaseURL string
 	batchSize   int
+	// applyFakeSourcedPlan lets apply run a plan made from a fake KEXP API.
+	// No flag sets it; only tests do.
+	applyFakeSourcedPlan bool
 }
 
 func main() {
@@ -183,18 +201,36 @@ func requireLoopback(raw string) error {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
 		return fmt.Errorf("--kexp-base-url %q is not an http(s) URL", raw)
 	}
-	host := u.Hostname()
+	if host := u.Hostname(); !isLoopbackHost(host) {
+		return fmt.Errorf("--kexp-base-url must be a loopback address, got host %q", host)
+	}
+	return nil
+}
+
+func isLoopbackHost(host string) bool {
 	if host == "localhost" {
-		return nil
+		return true
 	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		return nil
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// loopbackOnly sends only requests to loopback hosts. A fake KEXP API is
+// fetched with no rate limit, so an absolute next link or a redirect it
+// returns must never reach the real API; every request a client sends,
+// redirects included, passes through its Transport.
+type loopbackOnly struct{ base http.RoundTripper }
+
+func (l loopbackOnly) RoundTrip(req *http.Request) (*http.Response, error) {
+	if !isLoopbackHost(req.URL.Hostname()) {
+		return nil, fmt.Errorf("refusing a request to %s: with --kexp-base-url only loopback hosts are reached", req.URL.Host)
 	}
-	return fmt.Errorf("--kexp-base-url must be a loopback address, got host %q", host)
+	return l.base.RoundTrip(req)
 }
 
 // newProvider returns the importer's KEXP provider, or one aimed at a local
-// fake API. Both send every request through counter.
+// fake API that reaches only loopback hosts. Both send every request they
+// make through counter.
 func newProvider(fakeBaseURL string, counter *countingTransport) (*catalog.KEXPProvider, error) {
 	if fakeBaseURL == "" {
 		// The real API: NewKEXPProvider paces every request on its own rate
@@ -205,7 +241,7 @@ func newProvider(fakeBaseURL string, counter *countingTransport) (*catalog.KEXPP
 		http.DefaultTransport = counter
 		return catalog.NewKEXPProvider(), nil
 	}
-	return catalog.NewKEXPProviderWithClient(&http.Client{Timeout: 30 * time.Second, Transport: counter}, fakeBaseURL), nil
+	return catalog.NewKEXPProviderWithClient(&http.Client{Timeout: 30 * time.Second, Transport: loopbackOnly{base: counter}}, fakeBaseURL), nil
 }
 
 // countingTransport counts HTTP requests, the 404 answers among them, and the
@@ -259,10 +295,16 @@ func runPlan(database *gorm.DB, fetcher playlistFetcher, counter *countingTransp
 		len(snap.Plays), len(snap.Episodes), len(toFetch), opts.cacheDir)
 
 	answers, stats, err := fetchAnswers(toFetch, snap.Episodes, fetcher, cache, w)
+	if errors.Is(err, errKEXPBackOff) {
+		_, _ = fmt.Fprintf(w, "\nSTOPPED: %v\nNo plan was written. The answers saved so far stay in %s.\n"+
+			"To resume, wait (an hour or more), then run the same command again; with the same --cache-dir, saved answers are not asked again.\n",
+			err, opts.cacheDir)
+		return err
+	}
 	if err != nil {
 		return err
 	}
-	plan := buildPlan(snap, answers, stats, target, now)
+	plan := buildPlan(snap, answers, stats, target, source, now)
 	if counter != nil {
 		plan.Summary.KEXPHTTPRequests = int(counter.requests.Load())
 		plan.Summary.KEXPHTTPNotFound = int(counter.notFound.Load())
@@ -271,10 +313,26 @@ func runPlan(database *gorm.DB, fetcher playlistFetcher, counter *countingTransp
 	if err := writePlanFile(opts.outPath, plan); err != nil {
 		return err
 	}
+	sum, err := fileSHA256(opts.outPath)
+	if err != nil {
+		return err
+	}
 	_, _ = fmt.Fprintln(w)
+	_, _ = fmt.Fprintf(w, "KEXP API: %s\n", plan.KEXPSource)
 	printSummary(w, plan.Summary)
-	_, _ = fmt.Fprintf(w, "\nPlan written to %s. Nothing was written to the database.\nApply it with: --confirm --plan %s\n", opts.outPath, opts.outPath)
+	_, _ = fmt.Fprintf(w, "\nPlan written to %s (sha256 %s). Nothing was written to the database.\nApply it with: --confirm --plan %s\n", opts.outPath, sum, opts.outPath)
 	return nil
+}
+
+// fileSHA256 returns the hex sha256 of a file, so the plan apply reads can be
+// matched to the plan file that was approved.
+func fileSHA256(path string) (string, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("reading %s: %w", path, err)
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 // runApply removes the rows a plan names, then reconciles episode play counts
@@ -290,8 +348,16 @@ func runApply(database *gorm.DB, opts options, target string, w io.Writer) error
 		return fmt.Errorf("plan %s was made against %q, but this run is connected to %q; make a new plan against this database (cached KEXP answers make it quick)",
 			opts.planPath, plan.Database, target)
 	}
-	_, _ = fmt.Fprintf(w, "Plan %s: generated %s against %s; %d plays, %d rows to remove\n\n",
-		opts.planPath, plan.GeneratedAt.Format(time.RFC3339), plan.Database, len(plan.Plays), plan.Summary.RowsToRemove)
+	if plan.KEXPSource != realKEXPSource && !opts.applyFakeSourcedPlan {
+		return fmt.Errorf("plan %s was decided on answers from %q, not from KEXP's API (%s); make a new plan without --kexp-base-url",
+			opts.planPath, plan.KEXPSource, realKEXPSource)
+	}
+	sum, err := fileSHA256(opts.planPath)
+	if err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(w, "Plan %s (sha256 %s)\n  generated %s against %s from KEXP API %s\n  %d plays, %d rows to remove (the plays' own count)\n\n",
+		opts.planPath, sum, plan.GeneratedAt.Format(time.RFC3339), plan.Database, plan.KEXPSource, len(plan.Plays), plan.Summary.RowsToRemove)
 
 	stats, applyErr := applyPlan(database, plan, opts.batchSize, w)
 	printApplyStats(w, stats)
@@ -321,47 +387,61 @@ func printApplyStats(w io.Writer, s applyStats) {
 	p := func(format string, args ...any) { _, _ = fmt.Fprintf(w, format, args...) }
 	p("\n=== Apply result ===\n")
 	p("Batches committed:                            %d\n", s.BatchesCommitted)
-	p("Plays checked (kept row present):             %d\n", s.PlaysChecked)
+	p("Plays whose kept row passed its checks:       %d\n", s.PlaysChecked)
 	p("Rows removed:                                 %d\n", s.RowsRemoved)
-	p("Kept rows updated:                            %d (artist %d, release %d, label %d, admin mark %d, rows with a value filled %d)\n",
+	p("Kept rows updated:                            %d (artist %d, release %d, label %d, admin mark %d, rows with a value filled %d, rows with a MusicBrainz id filled %d)\n",
 		s.MovesApplied.PlaysWithMove, s.MovesApplied.Artist, s.MovesApplied.Release, s.MovesApplied.Label,
-		s.MovesApplied.AdminSource, s.MovesApplied.KeptRowsWithFill)
+		s.MovesApplied.AdminSource, s.MovesApplied.KeptRowsWithFill, s.MovesApplied.KeptRowsWithMBIDFill)
 	for _, col := range fillColumns {
 		if n := s.MovesApplied.Fills[col]; n > 0 {
 			p("  %-44s %d filled\n", col, n)
 		}
 	}
 	p("Plays skipped, kept row gone or changed:      %d\n", s.PlaysSkippedKeptChanged)
-	p("Plays skipped, match changed since the plan:  %d\n", s.PlaysSkippedMatchChanged)
+	p("Plays skipped, kept row gained another link:  %d\n", s.PlaysSkippedKeptLinkChanged)
 	p("Rows skipped, already gone:                   %d\n", s.RowsSkippedGone)
 	p("Rows skipped, changed since the plan:         %d\n", s.RowsSkippedChanged)
-	p("Rows skipped, would lose a match:             %d\n", s.RowsSkippedWouldLoseMatch)
+	p("Rows skipped, would lose a link:              %d\n", s.RowsSkippedWouldLoseLink)
+	p("Rows skipped, would lose a value:             %d\n", s.RowsSkippedWouldLoseValue)
 }
 
 // databaseIdentity names the connected database as the server reports it,
-// with no credentials: the database name and the cluster's system identifier,
-// which a restore into another cluster does not carry, or the server address
-// when the role may not read the identifier. Apply refuses a plan whose
-// identity differs, so a plan made on one database never removes rows on
-// another.
+// with no credentials: the database name and its oid, which a drop and
+// restore under the same name does not keep, then the cluster's system
+// identifier, which a restore into another cluster does not carry, or the
+// server address and port when the role may not read the identifier. Apply
+// refuses a plan whose identity differs, so a plan made on one database never
+// removes rows on another.
 func databaseIdentity(database *gorm.DB) (string, error) {
-	var name string
-	if err := database.Raw(`SELECT current_database()`).Scan(&name).Error; err != nil {
+	var db struct {
+		Name string `gorm:"column:name"`
+		OID  string `gorm:"column:oid"`
+	}
+	if err := database.Raw(`SELECT datname AS name, oid::text AS oid FROM pg_database WHERE datname = current_database()`).Scan(&db).Error; err != nil {
 		return "", fmt.Errorf("reading the database name: %w", err)
+	}
+	if db.Name == "" || db.OID == "" {
+		return "", errors.New("reading the database name: pg_database has no row for the current database")
 	}
 	var system string
 	if err := database.Raw(`SELECT system_identifier::text FROM pg_control_system()`).Scan(&system).Error; err == nil && system != "" {
-		return fmt.Sprintf("%s (cluster %s)", name, system), nil
+		return fmt.Sprintf("%s (oid %s, cluster %s)", db.Name, db.OID, system), nil
 	}
-	var addr *string
-	if err := database.Raw(`SELECT host(inet_server_addr())`).Scan(&addr).Error; err != nil {
+	var server struct {
+		Addr *string
+		Port *int
+	}
+	if err := database.Raw(`SELECT host(inet_server_addr()) AS addr, inet_server_port() AS port`).Scan(&server).Error; err != nil {
 		return "", fmt.Errorf("reading the server address: %w", err)
 	}
 	where := "local socket"
-	if addr != nil {
-		where = *addr
+	if server.Addr != nil {
+		where = *server.Addr
+		if server.Port != nil {
+			where = fmt.Sprintf("%s:%d", where, *server.Port)
+		}
 	}
-	return fmt.Sprintf("%s at %s", name, where), nil
+	return fmt.Sprintf("%s (oid %s) at %s", db.Name, db.OID, where), nil
 }
 
 // loadEnv loads an explicit --env file over the shell's environment, or else

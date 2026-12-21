@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,7 +16,8 @@ import (
 	"psychic-homily-backend/internal/services/catalog"
 )
 
-// playlistFetcher returns the plays KEXP files under one broadcast.
+// playlistFetcher returns the plays KEXP files under one broadcast plus the
+// plays KEXP filed under no broadcast that aired inside its window.
 // *catalog.KEXPProvider implements it; each of its requests waits on the
 // provider's own rate limiter.
 type playlistFetcher interface {
@@ -34,6 +36,19 @@ type fetchStats struct {
 	FromCache int `json:"playlist_answers_from_cache"`
 	// NotFetchable counts episodes with no numeric KEXP broadcast id.
 	NotFetchable int `json:"episodes_without_kexp_broadcast_id"`
+}
+
+// errKEXPBackOff stops the plan run: KEXP answered 429 or 503, so no further
+// request is made. Answers already saved in the cache directory are reused by
+// the next run.
+var errKEXPBackOff = errors.New("KEXP answered 429 or 503; stopped asking")
+
+// kexpAsksToBackOff reports whether a fetch failed because KEXP answered 429
+// (too many requests) or 503 (unavailable).
+func kexpAsksToBackOff(err error) bool {
+	var httpErr *catalog.RadioHTTPError
+	return errors.As(err, &httpErr) &&
+		(httpErr.StatusCode == http.StatusTooManyRequests || httpErr.StatusCode == http.StatusServiceUnavailable)
 }
 
 // kexpBroadcastIDPattern is the shape of a KEXP broadcast id: digits only, so
@@ -193,6 +208,10 @@ func fetchAnswers(episodeIDs []uint, episodes map[uint]episodeInfo, fetcher play
 		stats.Fetched++
 		fetchedAt := cache.now()
 		plays, err := fetcher.FetchPlaylist(ext)
+		if err != nil && kexpAsksToBackOff(err) {
+			_, _ = fmt.Fprintf(progress, "%s (KEXP %s): KEXP ASKED US TO SLOW DOWN: %v\n", prefix, ext, err)
+			return nil, stats, fmt.Errorf("%w (episode %d, KEXP %s): %w", errKEXPBackOff, id, ext, err)
+		}
 		if err != nil {
 			stats.Failed++
 			a := episodeAnswer{}

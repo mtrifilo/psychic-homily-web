@@ -11,7 +11,8 @@ import (
 
 func validPlan() planFile {
 	return planFile{
-		Command: planCommand, FormatVersion: planFormatVersion,
+		Command: planCommand, FormatVersion: planFormatVersion, KEXPSource: realKEXPSource,
+		Summary: planSummary{RowsToRemove: 1, RowsKept: 1},
 		Plays: []plannedPlay{{
 			StationID: 1, ProviderPlayID: "p", Rule: ruleFiling,
 			Kept: rowRef{RowID: 1, EpisodeID: 10}, Removed: []rowRef{{RowID: 2, EpisodeID: 20}},
@@ -31,6 +32,12 @@ func TestValidatePlan(t *testing.T) {
 	}{
 		{"wrong command", func(p *planFile) { p.Command = "other" }},
 		{"wrong format", func(p *planFile) { p.FormatVersion = 2 }},
+		{"no KEXP source", func(p *planFile) { p.KEXPSource = " " }},
+		{"summary removes more rows than the plays", func(p *planFile) { p.Summary.RowsToRemove = 2 }},
+		{"summary removes fewer rows than the plays", func(p *planFile) {
+			p.Plays[0].Removed = append(p.Plays[0].Removed, rowRef{RowID: 5, EpisodeID: 30})
+		}},
+		{"summary keeps another number of rows", func(p *planFile) { p.Summary.RowsKept = 0 }},
 		{"no removed row", func(p *planFile) { p.Plays[0].Removed = nil }},
 		{"kept row also removed", func(p *planFile) { p.Plays[0].Removed[0].RowID = 1 }},
 		{"two rows under one episode", func(p *planFile) { p.Plays[0].Removed[0].EpisodeID = 10 }},
@@ -38,9 +45,11 @@ func TestValidatePlan(t *testing.T) {
 		{"unknown rule", func(p *planFile) { p.Plays[0].Rule = "guess" }},
 		{"row in two plays", func(p *planFile) {
 			p.Plays = append(p.Plays, plannedPlay{StationID: 1, ProviderPlayID: "q", Rule: ruleClock, Kept: rowRef{RowID: 3, EpisodeID: 10}, Removed: []rowRef{{RowID: 2, EpisodeID: 20}}})
+			p.Summary.RowsToRemove, p.Summary.RowsKept = 2, 2
 		}},
 		{"play listed twice", func(p *planFile) {
 			p.Plays = append(p.Plays, plannedPlay{StationID: 1, ProviderPlayID: "p", Rule: ruleClock, Kept: rowRef{RowID: 3, EpisodeID: 10}, Removed: []rowRef{{RowID: 4, EpisodeID: 20}}})
+			p.Summary.RowsToRemove, p.Summary.RowsKept = 2, 2
 		}},
 		{"move from the kept row", func(p *planFile) { p.Plays[0].KeptRowUpdate.Artist.FromRowID = 1 }},
 		{"unknown match_state", func(p *planFile) { p.Plays[0].KeptRowUpdate.Artist.MatchState = "maybe" }},

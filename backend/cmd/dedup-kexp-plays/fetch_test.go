@@ -175,3 +175,55 @@ func TestCountingTransport(t *testing.T) {
 	assert.Equal(t, int64(1), counter.notFound.Load())
 	assert.Equal(t, int64(2), counter.failures.Load(), "a server error and a transport error")
 }
+
+func TestFetchAnswers_StopsWhenKEXPAsksToBackOff(t *testing.T) {
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			var requests []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests = append(requests, r.URL.Path)
+				http.Error(w, "slow down", status)
+			}))
+			defer server.Close()
+			provider := catalog.NewKEXPProviderWithClient(server.Client(), server.URL)
+			defer provider.Close()
+			cache, err := newAnswerCache(t.TempDir(), server.URL, fixedClock(fetchNow))
+			require.NoError(t, err)
+			episodes := map[uint]episodeInfo{
+				1: {ID: 1, ExternalID: "101", StartsAt: &fetchStart},
+				2: {ID: 2, ExternalID: "102", StartsAt: &fetchStart},
+			}
+			var out bytes.Buffer
+			_, _, err = fetchAnswers([]uint{1, 2}, episodes, provider, cache, &out)
+			require.ErrorIs(t, err, errKEXPBackOff)
+			assert.Len(t, requests, 1, "no request follows a %d", status)
+		})
+	}
+	t.Run("another error status is a failed fetch, and the run goes on", func(t *testing.T) {
+		assert.False(t, kexpAsksToBackOff(&catalog.RadioHTTPError{Provider: "KEXP API", StatusCode: http.StatusInternalServerError}))
+		assert.False(t, kexpAsksToBackOff(errors.New("status 429")), "only the provider's typed error counts")
+	})
+}
+
+func TestLoopbackOnly_RefusesOtherHosts(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/redirect" {
+			http.Redirect(w, r, "https://api.kexp.org/v2/plays/", http.StatusFound)
+			return
+		}
+		_, _ = w.Write([]byte("{}"))
+	}))
+	defer server.Close()
+	counter := &countingTransport{base: http.DefaultTransport}
+	client := &http.Client{Transport: loopbackOnly{base: counter}}
+
+	resp, err := client.Get(server.URL + "/ok")
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+
+	_, err = client.Get(server.URL + "/redirect")
+	require.Error(t, err, "a redirect off loopback is refused")
+	_, err = client.Get("https://api.kexp.org/v2/plays/")
+	require.Error(t, err, "an absolute link off loopback is refused")
+	assert.Equal(t, int64(2), counter.requests.Load(), "refused requests are never sent")
+}
