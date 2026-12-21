@@ -521,8 +521,8 @@ describe("checkSource: checks", () => {
     });
   });
 
-  test("an rhp-events list page is read across its pages, once per event, and filtered by room", async () => {
-    const pages = ["https://examplehall.test/events/", "https://examplehall.test/events/page/2/", "https://examplehall.test/events/page/3/"];
+  test("an rhp-events list page is read once though page 2 repeats it, and filtered by room", async () => {
+    const pages = ["https://examplehall.test/events/", "https://examplehall.test/events/page/2/"];
     const bodies = Object.fromEntries(pages.map((url, i) => [url, fixture(`rhp-events-page${i + 1}.html`)]));
     const rhp = source({
       entity_id: AEG_VENUE.id,
@@ -530,9 +530,9 @@ describe("checkSource: checks", () => {
       fetch_config: { fetch: [{ url: pages[0], method: "GET" }], room_name: "Example Hall" },
     });
     const r = await checkSource(rhp, deps({ storedUpcoming: 4 }, { bodies }).deps, DRY_RUN);
-    expect(r.checks.find((c) => c.name === "fetch")?.measured).toBe("6 events on 3 page(s)");
+    expect(r.checks.find((c) => c.name === "fetch")?.measured).toBe("5 events on 2 page(s)");
     expect(r.dropped).toMatchObject({ feed_excluded: 1, other_room: 1, past: 0, undated: 0 });
-    expect(r.events_kept).toBe(4);
+    expect(r.events_kept).toBe(3);
     expect(r.checks.every((c) => c.passed)).toBe(true);
     expect(r.outcome).toBe("changed");
   });

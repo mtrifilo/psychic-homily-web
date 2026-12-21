@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { rhpEventsAdapter } from "../src/lib/feeds/rhpEvents";
 import { adapterFor, readFeed, FeedError } from "../src/lib/feeds";
-import type { FeedAdapter, FeedEvent, FeedFetcher } from "../src/lib/feeds/types";
+import type { FeedAdapter, FeedEvent, FeedFetcher, FeedRun } from "../src/lib/feeds/types";
 
 /** Synthetic pages shaped like the plugin's list page; every name, link and id is invented. */
 function fixture(name: string): string {
@@ -12,7 +12,7 @@ function fixture(name: string): string {
 
 const PAGE_1 = "https://examplehall.test/events/";
 const PAGE_2 = "https://examplehall.test/events/page/2/";
-const PAGE_3 = "https://examplehall.test/events/page/3/";
+const RUN: FeedRun = { window: { today: "2026-12-20", boundDay: "2028-06-20" }, zone: "America/New_York" };
 
 /** A fetcher over recorded bodies keyed by URL; any other URL is a test bug. */
 function recorded(bodies: Record<string, string>): FeedFetcher & { calls: string[] } {
@@ -27,19 +27,20 @@ function recorded(bodies: Record<string, string>): FeedFetcher & { calls: string
   return fn;
 }
 
-/** A list page of the given headings and cards, in document order. */
+/** A list-layout page holding the given headings and cards, in document order. */
 function listPage(...parts: string[]): string {
-  return `<html><head><style>.rhp-events-list-separator-month span{}</style></head><body>${parts.join("\n")}</body></html>`;
+  return `<html><body><div class="generalView rhp-desktop-list rhp-mobile-list">${parts.join("\n")}</div></body></html>`;
 }
 const heading = (text: string) => `<span class='rhp-events-list-separator-month d-flex'><span>${text}</span></span>`;
-const card = (date: string, title = "Some Band") =>
-  `<div class = "eventWrapper rhp-event__single-event--list"><div id="eventDate">${date}</div><h2 class="rhp-event__title--list">${title}</h2></div>`;
+const card = (date: string, inner = `<h2 class="rhp-event__title--list">Some Band</h2>`) =>
+  `<div class = "eventWrapper rhp-event__single-event--list"><div id="eventDate">${date}</div>${inner}</div>`;
 const dates = (body: string) => rhpEventsAdapter.parsePage(body).events.map((e) => e.date);
 
 describe("rhp-events: registration", () => {
   test("the adapter is registered for kind rhp-events and reads the recipe URL as written", () => {
     expect(adapterFor("rhp-events")).toBe(rhpEventsAdapter);
     expect(rhpEventsAdapter.firstUrl({ url: PAGE_1 }, "2026-12-20")).toBe(PAGE_1);
+    expect(rhpEventsAdapter.repeatsPages).toBe(true);
   });
 });
 
@@ -111,8 +112,8 @@ describe("rhp-events: the year", () => {
   });
 
   test("a day that cannot be dated is passed on as written for the date check", () => {
-    // No heading above the card.
-    expect(dates(listPage(card("Sat, Jan 09")))).toEqual(["Sat, Jan 09"]);
+    // No heading above the card on its page.
+    expect(dates(listPage(card("Sat, Jan 09"), heading("February 2027")))).toEqual(["Sat, Jan 09"]);
     // A heading for another month.
     expect(dates(listPage(heading("December 2026"), card("Sat, Jan 09")))).toEqual(["Sat, Jan 09"]);
     // A weekday that does not fall on the inferred day.
@@ -122,79 +123,72 @@ describe("rhp-events: the year", () => {
     expect(dates(listPage(heading("January 2027"), card("Jan 9 - Jan 10")))).toEqual(["Jan 9 - Jan 10"]);
   });
 
-  test("a card above the page's first heading (a page starting mid-month) is dated from that heading", () => {
-    expect(dates(listPage(card("Wed, Dec 30"), heading("January 2027"), card("Fri, Jan 01")))).toEqual(["2026-12-30", "2027-01-01"]);
-    expect(dates(listPage(card("Sat, Jan 23"), heading("February 2027"), card("Fri, Feb 05")))).toEqual(["2027-01-23", "2027-02-05"]);
-    // The weekday still has to fall on the inferred day.
-    expect(dates(listPage(card("Thu, Dec 30"), heading("January 2027")))).toEqual(["Thu, Dec 30"]);
-  });
-
-  test("a stated year wins over the heading; no weekday is fine; no date is undated", () => {
+  test("a stated year wins over the heading; no weekday, spacing around commas and parts in tags are fine; no date is undated", () => {
     expect(dates(listPage(heading("December 2026"), card("Sat, Jan 09, 2027")))).toEqual(["2027-01-09"]);
     expect(dates(listPage(heading("September 2027"), card("Sept 3")))).toEqual(["2027-09-03"]);
+    expect(dates(listPage(heading("<b>January</b>, 2027"), card("<span>Sat</span>, <span>Jan</span> <span>09</span>")))).toEqual([
+      "2027-01-09",
+    ]);
     expect(dates(listPage(heading("January 2027"), card("")))).toEqual([null]);
   });
 });
 
 describe("rhp-events: the event key", () => {
-  const keyed = (links: string) =>
-    rhpEventsAdapter.parsePage(listPage(heading("January 2027"), `<div class="rhp-event__single-event--list"><div id="eventDate">Sat, Jan 09</div>${links}</div>`))
-      .events[0].feedId;
+  const keyed = (links: string) => rhpEventsAdapter.parsePage(listPage(heading("January 2027"), card("Sat, Jan 09", links))).events[0].feedId;
 
-  test("is the detail slug from an absolute or site-relative link, else the Etix id, else none", () => {
+  test("is the detail slug from an absolute or site-relative link, else an Etix performance id, else none", () => {
     expect(keyed(`<a id="eventTitle" href="https://examplehall.test/event/band-four/example-hall/">x</a>`)).toBe("band-four");
     expect(keyed(`<a id="eventTitle" href="/event/band-four/example-hall/">x</a>`)).toBe("band-four");
-    expect(
-      keyed(`<a id="eventTitle" href="javascript:void(0)">x</a><span class="rhp-event-cta on-sale"><a href="https://www.etix.com/ticket/p/123/x">T</a></span>`),
-    ).toBe("etix:123");
+    const cta = (href: string) => `<a id="eventTitle" href="javascript:void(0)">x</a><span class="rhp-event-cta on-sale"><a href="${href}">T</a></span>`;
+    expect(keyed(cta("https://www.etix.com/ticket/p/123/x"))).toBe("etix:123");
+    // A package link spans nights, so it keys no single event.
+    expect(keyed(cta("https://www.etix.com/ticket/k/456/two-night-combo"))).toBeUndefined();
     expect(keyed(`<span class="rhp-event-cta free"><a href="javascript:void(0)">Free</a></span>`)).toBeUndefined();
   });
 });
 
 describe("rhp-events: pages it refuses or reads as empty", () => {
   test("a grid layout page is refused: its days state no year", () => {
-    const grid = `<html><body><div class="eventWrapper rhp-event__single-event--grid"><div id="eventDate">Tue, Dec 22</div></div></body></html>`;
+    const grid = `<html><body><div class="rhp-desktop-grid"><div class="eventWrapper rhp-event__single-event--grid"><div id="eventDate">Tue, Dec 22</div></div></div></body></html>`;
     expect(() => rhpEventsAdapter.parsePage(grid)).toThrow(/grid layout/);
   });
 
-  test("a page with no plugin markup (a block page, say) is refused", () => {
+  test("a page with no event list is refused: a block page, or only the plugin's sidebar widget", () => {
     expect(() => rhpEventsAdapter.parsePage("<html><body>Attention Required</body></html>")).toThrow(FeedError);
-    expect(() => rhpEventsAdapter.parsePage("<html><body>Attention Required</body></html>")).toThrow(/no Rockhouse events markup/);
+    const widgetOnly = `<html><head><style>.rhp-events-list-separator-month span{}</style></head><body><aside class="widget rhp-events-list-widget"><div id="eventDate">Mon, Jan 04</div></aside></body></html>`;
+    expect(() => rhpEventsAdapter.parsePage(widgetOnly)).toThrow(/no Rockhouse event list/);
   });
 
-  test("a plugin page with no cards has no events", () => {
+  test("a list with no cards has no events", () => {
     expect(rhpEventsAdapter.parsePage(listPage())).toEqual({ events: [] });
   });
 });
 
 describe("rhp-events: pages", () => {
-  test("follows rel=next, keeps an event repeated on a later page once, and stops at a page of only repeats", async () => {
-    const fetcher = recorded({
-      [PAGE_1]: fixture("rhp-events-page1.html"),
-      [PAGE_2]: fixture("rhp-events-page2.html"),
-      [PAGE_3]: fixture("rhp-events-page3.html"),
-    });
-    const { events, pages } = await readFeed(rhpEventsAdapter, { url: PAGE_1 }, "2026-12-20", fetcher);
-    // Page 3 repeats only band-four and links page 4, which is never fetched.
-    expect(fetcher.calls).toEqual([PAGE_1, PAGE_2, PAGE_3]);
-    expect(pages).toBe(3);
-    expect(events.map((e) => e.feedId)).toEqual([
-      "the-holiday-dance-party",
-      "band-one-new-years-eve",
-      "band-four",
-      "cancelled-act",
-      "etix:55556666",
-      "band-seven",
-    ]);
+  test("follows rel=next once, keeps each event once, and stops at the page that repeats page 1", async () => {
+    const fetcher = recorded({ [PAGE_1]: fixture("rhp-events-page1.html"), [PAGE_2]: fixture("rhp-events-page2.html") });
+    const { events, pages } = await readFeed(rhpEventsAdapter, { url: PAGE_1 }, RUN, fetcher);
+    // Page 2 repeats page 1 and links page 3, which is never fetched.
+    expect(fetcher.calls).toEqual([PAGE_1, PAGE_2]);
+    expect(pages).toBe(2);
+    expect(events.map((e) => e.feedId)).toEqual(["the-holiday-dance-party", "band-one-new-years-eve", "band-four", "cancelled-act", "etix:55556666"]);
+  });
+
+  test("a list with no cards that still links a next page is read in one request", async () => {
+    const empty = listPage().replace("<html>", `<html><head><link rel="next" href="${PAGE_2}" /></head>`);
+    const fetcher = recorded({ [PAGE_1]: empty });
+    const { events, pages } = await readFeed(rhpEventsAdapter, { url: PAGE_1 }, RUN, fetcher);
+    expect({ events, pages, calls: fetcher.calls }).toEqual({ events: [], pages: 1, calls: [PAGE_1] });
   });
 });
 
-describe("readFeed: events repeated across pages", () => {
-  const event = (feedId?: string): FeedEvent => ({ date: "2027-01-09", acts: [{ name: "A" }], ...(feedId ? { feedId } : {}) });
+describe("readFeed: an adapter whose pages repeat events (repeatsPages)", () => {
+  const event = (feedId?: string, title = "A"): FeedEvent => ({ date: "2027-01-09", acts: [{ name: title }], ...(feedId ? { feedId } : {}) });
   /** Serves the listed pages in order, each linking the next. */
-  function paged(pageEvents: FeedEvent[][]): FeedAdapter {
+  function paged(pageEvents: FeedEvent[][], repeatsPages = true): FeedAdapter {
     return {
       kind: "paged",
+      ...(repeatsPages ? { repeatsPages: true as const } : {}),
       firstUrl: () => "https://x.test/p0",
       parsePage: (body) => {
         const n = Number(body);
@@ -203,36 +197,31 @@ describe("readFeed: events repeated across pages", () => {
     };
   }
   const byPage = async (url: string) => ({ body: url.slice("https://x.test/p".length), url });
+  const ids = (events: FeedEvent[]) => events.map((e) => e.feedId ?? e.acts[0].name);
 
-  test("an id an earlier page gave is left out; repeats within one page and events with no id are kept", async () => {
-    const adapter = paged([[event("a"), event("a"), event()], [event("a"), event("b"), event()]]);
-    const { events, pages } = await readFeed(adapter, { url: "" }, "2026-12-20", byPage);
-    expect(pages).toBe(2);
-    expect(events.map((e) => e.feedId ?? "-")).toEqual(["a", "a", "-", "b", "-"]);
+  test("an event an earlier page gave is left out; repeats within one page are kept", async () => {
+    const read = await readFeed(paged([[event("a"), event("a"), event(undefined, "B")], [event("a"), event("c"), event(undefined, "B")]]), { url: "" }, RUN, byPage);
+    expect(read.pages).toBe(2);
+    expect(ids(read.events)).toEqual(["a", "a", "B", "c"]);
   });
 
-  test("events with no id do not keep a page of repeated ids going, and are not taken from it", async () => {
-    const adapter = paged([[event("a"), event()], [event("a"), event()], [event("c")]]);
-    const { events, pages } = await readFeed(adapter, { url: "" }, "2026-12-20", byPage);
-    expect(pages).toBe(2);
-    expect(events.map((e) => e.feedId ?? "-")).toEqual(["a", "-"]);
+  test("a page that adds nothing new ends the walk, whether its events have ids or not, or it is empty", async () => {
+    for (const repeat of [[event("a")], [event(undefined, "B")], []]) {
+      const first = repeat.length > 0 ? repeat : [event("a")];
+      const read = await readFeed(paged([first, repeat, [event("z")]]), { url: "" }, RUN, byPage);
+      expect(read.pages).toBe(2);
+      expect(ids(read.events)).toEqual(ids(first));
+    }
   });
 
   test("an id an earlier page gave on another date is a different event and is kept", async () => {
-    const adapter = paged([[event("a")], [{ ...event("a"), date: "2027-01-10" }]]);
-    const { events } = await readFeed(adapter, { url: "" }, "2026-12-20", byPage);
-    expect(events.map((e) => e.date)).toEqual(["2027-01-09", "2027-01-10"]);
+    const read = await readFeed(paged([[event("a")], [{ ...event("a"), date: "2027-01-10" }]]), { url: "" }, RUN, byPage);
+    expect(read.events.map((e) => e.date)).toEqual(["2027-01-09", "2027-01-10"]);
   });
 
-  test("a page of only repeated ids ends the feed; an empty page does not", async () => {
-    const repeats = paged([[event("a")], [event("a")], [event("c")]]);
-    const read = await readFeed(repeats, { url: "" }, "2026-12-20", byPage);
-    expect(read.pages).toBe(2);
-    expect(read.events.map((e) => e.feedId)).toEqual(["a"]);
-
-    const gap = paged([[event("a")], [], [event("c")]]);
-    const throughGap = await readFeed(gap, { url: "" }, "2026-12-20", byPage);
-    expect(throughGap.pages).toBe(3);
-    expect(throughGap.events.map((e) => e.feedId)).toEqual(["a", "c"]);
+  test("without the flag every page's events are kept, repeats included", async () => {
+    const read = await readFeed(paged([[event("a")], [event("a")], [event("a")]], false), { url: "" }, RUN, byPage);
+    expect(read.pages).toBe(3);
+    expect(ids(read.events)).toEqual(["a", "a", "a"]);
   });
 });

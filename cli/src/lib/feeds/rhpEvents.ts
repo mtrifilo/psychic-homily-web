@@ -7,14 +7,15 @@
  * is one event, and `.rhp-events-list-separator-month` headings ("January
  * 2027") come before the cards of each month. The grid layout states days with
  * no year and has no headings, so a page of grid cards is refused rather than
- * dated by guess.
+ * dated by guess, as is a page with neither cards nor the list container (a
+ * block page, or a page with only the plugin's sidebar widget).
  *
  * Fields read, per card:
  *  - #eventDate ("Sat, Jan 09", or "Sat, Jan 09, 2027"): the day. With no year
  *    stated, the year is the heading the card sits under, which must name the
- *    card's month (a card above the page's first heading: see cardYear). A
- *    stated weekday must match the day. A day that fails any
- *    of these is passed on as written, so the runner's date check reports it.
+ *    card's month. A stated weekday must match the day. A day that fails any
+ *    of these (a card with no heading above it on its page included) is
+ *    passed on as written, so the runner's date check reports it.
  *  - .rhp-event__title--list: the title, and the bill's lead acts (the text
  *    before its subtitle, split by the shared rule).
  *  - .rhp-event__subheader--list: support acts, split by the shared rule. It
@@ -27,11 +28,17 @@
  *    class marks the event off.
  *  - .rhpVenueContent a.venueLink title (else the venue text): the room.
  *  - The event's key in the stored event list: the slug of its detail page
- *    (/event/<slug>/...), else "etix:<id>" from an Etix ticket link.
+ *    (/event/<slug>/...), else "etix:<id>" from an Etix performance ticket
+ *    link (/ticket/p/<id>; other Etix paths are packages that span nights).
  *
- * Pagination: the page's <link rel="next">. On the recorded sites the list
- * ignores the page number (page 2 repeats page 1 under a new URL), and
- * readFeed ends a feed at a page that only repeats events it already gave.
+ * Text is decoded with the shared entity table: numeric entities (which
+ * WordPress writes for punctuation) and the table's named ones; any other
+ * named entity stays as written.
+ *
+ * Pagination: the page's <link rel="next">. On every site checked the list
+ * ignores the page number: page 2, 3, ... repeat page 1, each linking the
+ * next. The adapter sets repeatsPages, so readFeed stops at the first page
+ * that gives no new event.
  */
 import { cleanHtmlText, decodeEntities, httpUrl, positivePrice, titleBeyondAct, twelveHourClock } from "./fields";
 import { dedupeParts, readSupportLine, splitBill, textBeforeSubtitle, type BillPart } from "./lineup";
@@ -42,7 +49,7 @@ const KIND = "rhp-events";
 /** Text fields gathered from one card's markup, still HTML-encoded. */
 interface CardMarkup {
   /** Index into the page's month headings of the one in force when the card opened, or -1. */
-  heading: number;
+  headingIndex: number;
   date: string;
   title: string;
   subheader: string;
@@ -62,11 +69,14 @@ interface PageMarkup {
   headings: string[];
   cards: CardMarkup[];
   gridCards: number;
+  /** `.rhp-desktop-list` / `.rhp-mobile-list` elements: the list layout's container. */
+  listContainers: number;
   nextUrl?: string;
 }
 
 export const rhpEventsAdapter: FeedAdapter = {
   kind: KIND,
+  repeatsPages: true,
   firstUrl: (recipe) => recipe.url,
   parsePage(body: string): FeedPage {
     const markup = readMarkup(body);
@@ -74,7 +84,7 @@ export const rhpEventsAdapter: FeedAdapter = {
       if (markup.gridCards > 0) {
         throw new FeedError(`${KIND}: the page shows the grid layout, whose days state no year; only the list layout is read`);
       }
-      if (!body.includes("rhp-event")) throw new FeedError(`${KIND}: the page carries no Rockhouse events markup`);
+      if (markup.listContainers === 0) throw new FeedError(`${KIND}: the page has no Rockhouse event list`);
     }
     const page: FeedPage = { events: markup.cards.map((card) => toEvent(card, markup.headings)) };
     const next = markup.nextUrl === undefined ? "" : cleanHtmlText(markup.nextUrl);
@@ -90,7 +100,7 @@ export const rhpEventsAdapter: FeedAdapter = {
  * them apart.
  */
 function readMarkup(body: string): PageMarkup {
-  const page: PageMarkup = { headings: [], cards: [], gridCards: 0 };
+  const page: PageMarkup = { headings: [], cards: [], gridCards: 0, listContainers: 0 };
   let card: CardMarkup | undefined;
   const textInto = (field: TextField): HTMLRewriterTypes.HTMLRewriterElementContentHandlers => ({
     text(chunk) {
@@ -114,6 +124,16 @@ function readMarkup(body: string): PageMarkup {
         page.headings[page.headings.length - 1] += chunk.lastInTextNode ? `${chunk.text} ` : chunk.text;
       },
     })
+    .on(".rhp-desktop-list", {
+      element() {
+        page.listContainers++;
+      },
+    })
+    .on(".rhp-mobile-list", {
+      element() {
+        page.listContainers++;
+      },
+    })
     .on(".rhp-event__single-event--grid", {
       element() {
         page.gridCards++;
@@ -122,7 +142,7 @@ function readMarkup(body: string): PageMarkup {
     .on(".rhp-event__single-event--list", {
       element(element) {
         const opened: CardMarkup = {
-          heading: page.headings.length - 1,
+          headingIndex: page.headings.length - 1,
           date: "",
           title: "",
           subheader: "",
@@ -184,8 +204,8 @@ function readMarkup(body: string): PageMarkup {
 function toEvent(card: CardMarkup, headings: string[]): FeedEvent {
   const title = cleanHtmlText(card.title);
   const acts = billActs(title, cleanHtmlText(card.subheader));
-  const dayText = cleanHtmlText(card.date);
-  const event: FeedEvent = { date: cardDay(dayText, cardYear(dayText, card.heading, headings)), acts };
+  const heading = card.headingIndex >= 0 ? cleanHtmlText(headings[card.headingIndex]) : undefined;
+  const event: FeedEvent = { date: cardDay(cleanHtmlText(card.date), heading), acts };
   const eventTitle = titleBeyondAct(title, acts[0]?.name);
   if (eventTitle) event.title = eventTitle;
   const times = cleanHtmlText(card.times);
@@ -241,49 +261,26 @@ function nameIndex(names: string[], text: string): number {
   return key.length < 3 ? -1 : names.findIndex((name) => name.startsWith(key));
 }
 
-interface MonthHeading {
-  /** 1 to 12. */
-  month: number;
-  year: number;
+const MONTH_HEADING = /^([a-z]+)\s*,?\s+(\d{4})$/i;
+const CARD_DAY = /^(?:([a-z]+)\.?\s*,?\s+)?([a-z]+)\.?\s+(\d{1,2})(?:\s*,?\s+(\d{4}))?$/i;
+
+/** The year a month heading ("January 2027") gives a card of `month` (1 to 12): undefined unless it names that month. */
+function headingYear(heading: string | undefined, month: number): number | undefined {
+  const match = heading === undefined ? null : MONTH_HEADING.exec(heading);
+  return match && nameIndex(MONTH_NAMES, match[1]) + 1 === month ? Number(match[2]) : undefined;
 }
-
-const MONTH_HEADING = /^([a-z]+)\s+(\d{4})$/i;
-
-/** "January 2027" -> {month: 1, year: 2027}; undefined for any other text. */
-function monthHeading(text: string): MonthHeading | undefined {
-  const match = MONTH_HEADING.exec(text);
-  if (!match) return undefined;
-  const month = nameIndex(MONTH_NAMES, match[1]) + 1;
-  return month > 0 ? { month, year: Number(match[2]) } : undefined;
-}
-
-/**
- * The month and year a card is dated under: the heading in force above it.
- * A card above the page's first heading (a later page that starts mid-month)
- * takes the first heading's year when its month is not after that heading's,
- * else the year before: the list runs in date order.
- */
-function cardYear(dayText: string, index: number, headings: string[]): MonthHeading | undefined {
-  if (index >= 0) return monthHeading(cleanHtmlText(headings[index]));
-  const first = headings.length > 0 ? monthHeading(cleanHtmlText(headings[0])) : undefined;
-  const month = nameIndex(MONTH_NAMES, CARD_DAY.exec(dayText)?.[2] ?? "") + 1;
-  if (first === undefined || month === 0) return undefined;
-  return { month, year: month <= first.month ? first.year : first.year - 1 };
-}
-
-const CARD_DAY = /^(?:([a-z]+)\.?,?\s+)?([a-z]+)\.?\s+(\d{1,2})(?:,?\s+(\d{4}))?$/i;
 
 /**
  * The card's day as YYYY-MM-DD, null when the card states none, or the text as
  * written when it cannot be read as one day (see the header for the rules).
  */
-function cardDay(text: string, heading: MonthHeading | undefined): string | null {
+function cardDay(text: string, heading: string | undefined): string | null {
   if (text === "") return null;
   const match = CARD_DAY.exec(text);
   if (!match) return text;
   const month = nameIndex(MONTH_NAMES, match[2]) + 1;
   if (month === 0) return text;
-  const year = match[4] !== undefined ? Number(match[4]) : heading?.month === month ? heading.year : undefined;
+  const year = match[4] !== undefined ? Number(match[4]) : headingYear(heading, month);
   if (year === undefined) return text;
   const day = Number(match[3]);
   const at = new Date(Date.UTC(year, month - 1, day));
@@ -305,7 +302,7 @@ function labelledClock(text: string, pattern: RegExp): string | undefined {
 }
 
 const DETAIL_SLUG = /\/event\/([^/?#]+)/;
-const ETIX_TICKET = /^https?:\/\/(?:www\.)?etix\.com\/ticket\/[a-z]\/(\d+)/i;
+const ETIX_TICKET = /^https?:\/\/(?:www\.)?etix\.com\/ticket\/p\/(\d+)/i;
 
 /** The path of an absolute or site-relative link, or "" when it is neither. */
 function linkPath(href: string): string {
@@ -318,7 +315,7 @@ function linkPath(href: string): string {
   }
 }
 
-/** The detail page's slug, else "etix:<id>" from an Etix ticket link, else undefined. */
+/** The detail page's slug, else "etix:<id>" from an Etix performance link, else undefined. */
 function eventKey(detailUrl: string | undefined, ticketUrl: string | undefined): string | undefined {
   const slug = detailUrl === undefined ? undefined : DETAIL_SLUG.exec(linkPath(detailUrl))?.[1];
   if (slug) return slug;

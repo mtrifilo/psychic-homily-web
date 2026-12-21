@@ -110,6 +110,14 @@ export interface ContextFeedAdapter {
   firstUrl(recipe: Recipe, runDate: string): string;
   /** Parse one page. Throws FeedError when the body is not this platform's shape. */
   parsePage(body: string, context: FeedPageContext): FeedPage;
+  /**
+   * Set when the feed gives events again on later pages (some list the same
+   * events under every page URL): readFeed drops an event an earlier page
+   * already gave (the same feedId and date, or, with no feedId, the same room
+   * and hashed row) and ends the walk at the first page that adds nothing new,
+   * an empty page included.
+   */
+  readonly repeatsPages?: true;
 }
 
 /**

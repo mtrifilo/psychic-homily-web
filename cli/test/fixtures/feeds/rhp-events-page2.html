@@ -1,14 +1,81 @@
 <!DOCTYPE html>
-<!-- Synthetic: shaped like the Rockhouse Partners events plugin's list page; every name, link and id is invented. -->
+<!-- Synthetic: shaped like the Rockhouse Partners events plugin's list page; every name, link and id is invented. Page 2 repeats page 1, as the plugin does. -->
 <html lang="en-US">
 <head>
+<link rel="canonical" href="https://examplehall.test/events/page/2/" />
 <link rel="prev" href="https://examplehall.test/events/" />
 <link rel="next" href="https://examplehall.test/events/page/3/" />
-<style>.rhp-events-list-separator-month span{font-size: 12px;}</style>
+<style>
+.rhp-events-list-separator-month span{font-size: 12px;}
+.eventWrapper .on-sale .btn.btn-primary,.eventWrapper .sold-out .btn.btn-primary,.eventWrapper .Canceled .btn.btn-primary{font-weight: 700;}
+</style>
 </head>
 <body>
+<aside class="widget rhp-events-list-widget">
+	<div id="eventDate" class="eventMonth">Mon, Jan 04</div>
+	<h2 class="rhp-event__title--list">Sidebar Widget Event</h2>
+</aside>
 <div class="generalView rhp-desktop-list rhp-mobile-list">
-<span class='rhp-events-list-separator-month d-flex'><span>January 2027</span></span>
+<span class='rhp-events-list-separator-month d-flex'><span>December 2026</span></span><!-- Event List Wrapper -->
+<div class = "col-12 eventWrapper rhpSingleEvent py-4 px-0 rhp-event__single-event--list">
+	<div class="rhp-event-thumb">
+		<a class="url" href="https://examplehall.test/event/the-holiday-dance-party/example-back-room/exampleville/" title="The Holiday Dance Party" rel="bookmark">
+			<div class="eventDateListTop rhp-event__date--list">
+				<div id="eventDate" class = "mb-0 eventMonth singleEventDate text-uppercase ">
+	Sat, Dec 26</div>
+			</div>
+		</a>
+	</div>
+	<div class = "col-12 px-0 eventTitleDiv">
+		<a id = "eventTitle" class="url" href="https://examplehall.test/event/the-holiday-dance-party/example-back-room/exampleville/" title="The Holiday Dance Party" rel="bookmark">
+			<h2 class="font1by25 rhp-event__title--list lineHeight12">
+				The Holiday Dance Party								</h2>
+		</a>
+	</div>
+	<h4 id="evSubHead" class="eventSubHeader rhp-event__subheader--list font0by875">
+		DJ Example
+	</h4>
+	<span class = "font0by75 fontWeight500 lineHeight15 rhp-event__time-text--list">
+		Show: 9 pm											</span>
+	<div class = "col-12 eventsVenueDiv rhp-event__venue--list " id="eventVenueId-901">
+		<div class="rhpVenueContent rhp-event__venue-text--list">
+			<a class="venueLink" href="https://examplehall.test/venue/example-back-room/" title="Example Hall&#8217;s Back Room" >Example Hall&#8217;s Back Room</a>
+		</div>
+	</div>
+	<div class="col-12 rhp-event-list-cta rhp-event__cta--list mt-md-0">
+		<span id="ctaspan-5001" class="rhp-event-cta free"><a class="btn btn-primary btn-md d-block w-100" target="_self" rel="external" title="Free Show" href="javascript:void(0)" onclick="event.preventDefault();">Free Show</a></span>
+	</div>
+</div><!-- end event list wrapper -->
+<!-- Event List Wrapper -->
+<div class = "col-12 eventWrapper rhpSingleEvent py-4 px-0 rhp-event__single-event--list">
+	<div class="rhp-event-thumb">
+		<a class="url" href="https://examplehall.test/event/band-one-new-years-eve/example-hall/exampleville/" rel="bookmark">
+			<div id="eventDate" class = "mb-0 eventMonth singleEventDate text-uppercase ">
+	Thu, Dec 31</div>
+		</a>
+	</div>
+	<div class="rhp-event__tagline--list">Example Hall Presents<br>Seated show</div>
+	<a id = "eventTitle" class="url" href="https://examplehall.test/event/band-one-new-years-eve/example-hall/exampleville/" rel="bookmark">
+		<h2 class="font1by25 rhp-event__title--list">
+			Band One &#8211; New Year&#8217;s Eve Tour								</h2>
+	</a>
+	<h4 id="evSubHead" class="eventSubHeader rhp-event__subheader--list">
+		with Band Two, Band Three
+	</h4>
+	<span class = "font0by75 rhp-event__time-text--list">
+		Doors: 7 pm : Show: 8 pm											</span>
+	<div class="rhp-event__age-restriction--list">All Ages</div>
+	<div class="rhp-event__cost--list"><span class="rhp-event__cost-text--list">$16.65</span></div>
+	<div class = "col-12 eventsVenueDiv rhp-event__venue--list " id="eventVenueId-900">
+		<div class="rhpVenueContent rhp-event__venue-text--list">
+			<a class="venueLink" href="https://examplehall.test/venue/example-hall/" title="Example Hall" >Example Hall</a>
+		</div>
+	</div>
+	<div class="col-12 rhp-event-list-cta rhp-event__cta--list mt-md-0">
+		<span id="ctaspan-5002" class="rhp-event-cta on-sale"><a class="btn btn-primary btn-md d-block w-100" target="_blank" rel="external" title="Buy Tickets" href="https://www.etix.com/ticket/p/11112222/band-one-exampleville-example-hall?partner_id=100&amp;cobrand=example">Buy Tickets</a></span>
+	</div>
+</div><!-- end event list wrapper -->
+<span class='rhp-events-list-separator-month d-flex'><span>January 2027</span></span><!-- Event List Wrapper -->
 <div class = "col-12 eventWrapper rhpSingleEvent py-4 px-0 rhp-event__single-event--list">
 	<a class="url" href="https://examplehall.test/event/band-four/example-hall/exampleville/" rel="bookmark">
 		<div id="eventDate" class = "mb-0 eventMonth singleEventDate text-uppercase ">
@@ -17,20 +84,45 @@
 	<a id = "eventTitle" class="url" href="https://examplehall.test/event/band-four/example-hall/exampleville/" rel="bookmark">
 		<h2 class="rhp-event__title--list">Band Four w/ Band Five</h2>
 	</a>
+	<h4 id="evSubHead" class="eventSubHeader rhp-event__subheader--list">
+	</h4>
 	<span class = "rhp-event__time-text--list">Doors: 6:30 pm // Show: 7:30 pm</span>
-	<div class="rhpVenueContent rhp-event__venue-text--list"><a class="venueLink" href="https://examplehall.test/venue/example-hall/" title="Example Hall" >Example Hall</a></div>
-	<span id="ctaspan-5003" class="rhp-event-cta sold-out"><a class="btn btn-primary" title="Sold Out" href="https://www.etix.com/ticket/p/33334444/band-four-exampleville">Sold Out</a></span>
+	<div class="rhp-event__cost--list"><span class="rhp-event__cost-text--list">$15 - $20</span></div>
+	<div class = "col-12 eventsVenueDiv rhp-event__venue--list ">
+		<div class="rhpVenueContent rhp-event__venue-text--list">
+			<a class="venueLink" href="https://examplehall.test/venue/example-hall/" title="Example Hall" >Example Hall</a>
+		</div>
+	</div>
+	<div class="col-12 rhp-event-list-cta rhp-event__cta--list">
+		<span id="ctaspan-5003" class="rhp-event-cta sold-out"><a class="btn btn-primary" title="Sold Out" href="https://www.etix.com/ticket/p/33334444/band-four-exampleville">Sold Out</a></span>
+	</div>
 </div><!-- end event list wrapper -->
-<span class='rhp-events-list-separator-month d-flex'><span>February 2027</span></span>
+<!-- Event List Wrapper -->
 <div class = "col-12 eventWrapper rhpSingleEvent py-4 px-0 rhp-event__single-event--list">
-	<a id = "eventTitle" class="url" href="https://examplehall.test/event/band-seven/example-hall/exampleville/" rel="bookmark">
+	<a class="url" href="https://examplehall.test/event/cancelled-act/" rel="bookmark">
 		<div id="eventDate" class = "mb-0 eventMonth singleEventDate text-uppercase ">
-	Fri, Feb 05</div>
-		<h2 class="rhp-event__title--list">Band Seven</h2>
+	Fri, Jan 15</div>
 	</a>
-	<span class = "rhp-event__time-text--list">Doors: 8 pm // Show: 9 pm</span>
-	<div class="rhpVenueContent rhp-event__venue-text--list"><a class="venueLink" href="https://examplehall.test/venue/example-hall/" title="Example Hall" >Example Hall</a></div>
-	<span id="ctaspan-5006" class="rhp-event-cta on-sale"><a class="btn btn-primary" title="Buy Tickets" href="https://www.etix.com/ticket/p/77778888/band-seven-exampleville">Buy Tickets</a></span>
+	<a id = "eventTitle" class="url" href="https://examplehall.test/event/cancelled-act/" rel="bookmark">
+		<h2 class="rhp-event__title--list">Cancelled Act</h2>
+	</a>
+	<span class = "rhp-event__time-text--list">Show: 8 pm</span>
+	<div class="col-12 rhp-event-list-cta rhp-event__cta--list">
+		<span id="ctaspan-5004" class="rhp-event-cta Canceled"><a class="btn btn-primary" title="Canceled" href="javascript:void(0)">Canceled</a></span>
+	</div>
+</div><!-- end event list wrapper -->
+<!-- Event List Wrapper -->
+<div class = "col-12 eventWrapper rhpSingleEvent py-4 px-0 rhp-event__single-event--list">
+	<div id="eventDate" class = "mb-0 eventMonth singleEventDate text-uppercase ">
+	Sun, Jan 17, 2027</div>
+	<h2 class="rhp-event__title--list">Band Eight</h2>
+	<h4 id="evSubHead" class="eventSubHeader rhp-event__subheader--list">Special Guest: Band Six</h4>
+	<div class = "col-12 eventsVenueDiv rhp-event__venue--list ">
+		<div class="rhpVenueContent rhp-event__venue-text--list">Example Hall</div>
+	</div>
+	<div class="col-12 rhp-event-list-cta rhp-event__cta--list">
+		<span id="ctaspan-5005" class="rhp-event-cta on-sale"><a class="btn btn-primary" title="Buy Tickets" href="https://www.etix.com/ticket/p/55556666/band-eight-exampleville">Buy Tickets</a></span>
+	</div>
 </div><!-- end event list wrapper -->
 </div>
 </body>
