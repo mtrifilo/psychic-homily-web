@@ -353,7 +353,7 @@ describe("checkSource: mark-refreshed", () => {
     expect(r.outcome).toBe("changed");
     expect(r.stamped).toBe(false);
     expect(r.content_hash).not.toBe(hash);
-    expect(r.reason).toContain(`not ${hash}: it changed after the refresh read it`);
+    expect(r.reason).toContain(`not ${hash}: the feed changed, or the venue's day (now 2026-12-25) moved on`);
     expect(writes).toEqual([]);
   });
 
@@ -678,7 +678,7 @@ describe("runSourcesRun", () => {
     const world = deps({});
     const doc = await run(world, { entityType: "venue", entityId: "1486", json: true });
     expect(doc.confirm).toBe(false);
-    expect(doc.mark_refreshed).toBe(false);
+    expect(doc.mark_refreshed_against).toBeNull();
     expect(doc.sources).toHaveLength(1);
     expect(doc.sources[0]).toMatchObject({ entity_type: "venue", entity_id: 1486, outcome: "changed", stamped: false });
     for (const gone of ["shows_created", "shows_skipped", "show_errors", "backfill_errors", "imported"]) {
@@ -697,7 +697,7 @@ describe("runSourcesRun", () => {
     expect(before.sources[0].outcome).toBe("changed");
 
     const marked = await run(world, { entityType: "venue", entityId: "1486", markRefreshed: before.sources[0].content_hash, json: true });
-    expect(marked.mark_refreshed).toBe(true);
+    expect(marked.mark_refreshed_against).toBe(before.sources[0].content_hash);
     expect(marked.sources[0]).toMatchObject({ outcome: "changed", stamped: true });
     expect(world.writes).toEqual([stampOf(marked.sources[0].content_hash)]);
     expect(process.exitCode).toBe(0);
@@ -766,7 +766,7 @@ describe("runSourcesRun", () => {
 
     err.length = 0;
     await runSourcesRun(env, { ...opts, markRefreshed: OTHER_HASH }, () => deps({}).deps);
-    expect(err.join("")).toContain(`result: changed: not marked refreshed: the feed now hashes to ${hash}, not ${OTHER_HASH}`);
+    expect(err.join("")).toContain(`result: changed: not marked refreshed: the upcoming events now hash to ${hash}, not ${OTHER_HASH}`);
 
     err.length = 0;
     await runSourcesRun(env, { ...opts, markRefreshed: hash }, () => deps({ storedUpcoming: 20 }).deps);

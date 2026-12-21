@@ -19,7 +19,9 @@
  * the same as when the source was last stamped. Because past events leave the
  * set, a feed whose earliest event has passed since the last stamp hashes as
  * changed even when the feed itself did not change: one stored digest cannot
- * tell an event that passed from one that was removed. Every FeedEvent field but the room and the feed's own marks, which
+ * tell an event that passed from one that was removed. The far end moves too:
+ * an event enters the set on the day it falls inside the API's date bound.
+ * Every FeedEvent field but the room and the feed's own marks, which
  * the filters read, is hashed.
  */
 import { createHash } from "node:crypto";

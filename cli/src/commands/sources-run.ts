@@ -41,9 +41,10 @@ export type Outcome = "unchanged" | "changed" | "failed" | "error";
 /**
  * What a run may write. "dry-run": nothing. "confirm": an unchanged source's
  * stamp or a failing source's failure record. "mark-refreshed": one source's
- * stamp after an agent has refreshed it, only while the feed still hashes to
- * expectedHash, so a feed that changed after the agent read it, or another
- * source's id, is never stamped as reviewed.
+ * stamp after an agent has refreshed it, only while the feed's upcoming
+ * events still hash to expectedHash, so events the agent never read are not
+ * stamped as reviewed. The hash does not name the source: every empty feed
+ * hashes alike.
  */
 export type WriteMode =
   | { kind: "dry-run" }
@@ -290,7 +291,9 @@ export async function checkSource(source: SourceConfigInfo, deps: RunDeps, mode:
     // The checks passed, so an empty feed here means nothing upcoming is stored either.
     report.outcome = upcoming.length === 0 || hash === source.last_content_hash ? "unchanged" : "changed";
     if (mode.kind === "mark-refreshed" && hash !== mode.expectedHash) {
-      report.reason = `the feed now hashes to ${hash}, not ${mode.expectedHash}: it changed after the refresh read it, so check the source again`;
+      report.reason =
+        `the upcoming events now hash to ${hash}, not ${mode.expectedHash}: the feed changed, or the venue's day (now ${today}) ` +
+        "moved on since that hash was taken; rerun this source without --mark-refreshed, compare its events, and mark it with the new content_hash";
     }
     const stamp = mode.kind === "confirm" ? report.outcome === "unchanged" : mode.kind === "mark-refreshed" && hash === mode.expectedHash;
     if (stamp) {
@@ -419,7 +422,8 @@ export async function runSourcesRun(
 ): Promise<void> {
   const deps = makeDeps(env, opts);
   const confirm = !!opts.confirm;
-  const markRefreshed = opts.markRefreshed !== undefined;
+  /** The hash a --mark-refreshed run was asked to match, or null; each report's `stamped` says whether it was marked. */
+  const markRefreshedAgainst = opts.markRefreshed ?? null;
   let mode: WriteMode;
   let selected: SelectedSources;
   try {
@@ -427,7 +431,7 @@ export async function runSourcesRun(
     selected = await selectSources(deps.client, opts);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    if (opts.json) process.stdout.write(`${printableJSON({ confirm, mark_refreshed: markRefreshed, error: message })}\n`);
+    if (opts.json) process.stdout.write(`${printableJSON({ confirm, mark_refreshed_against: markRefreshedAgainst, error: message })}\n`);
     else display.error(message);
     process.exitCode = 1;
     return;
@@ -444,7 +448,7 @@ export async function runSourcesRun(
   if (opts.json) {
     const payload = {
       confirm,
-      mark_refreshed: markRefreshed,
+      mark_refreshed_against: markRefreshedAgainst,
       sources: reports,
       no_adapter: selected.noAdapter.map((s) => ({ entity_type: s.entity_type, entity_id: s.entity_id, kind: s.fetch_kind })),
       summary,
