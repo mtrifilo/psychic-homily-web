@@ -316,7 +316,7 @@ func (s *DedupKEXPPlaysSuite) TestApply_ReconcilesCountsAfterAPartialRun() {
 	var moving plannedPlay
 	var rest []plannedPlay
 	for _, p := range plan.Plays {
-		if p.MatchMove != nil {
+		if p.KeptRowUpdate != nil {
 			moving = p
 		} else {
 			rest = append(rest, p)
@@ -325,7 +325,7 @@ func (s *DedupKEXPPlaysSuite) TestApply_ReconcilesCountsAfterAPartialRun() {
 	plan.Plays = append(rest, moving)
 	reordered := filepath.Join(dir, "reordered.json")
 	s.Require().NoError(writePlanFile(reordered, *plan))
-	// The last play's match move is an UPDATE of radio_plays; refusing it
+	// The last play's kept-row update is an UPDATE of radio_plays; refusing it
 	// fails the last batch after the other four commit.
 	testutil.FailUpdates(s.T(), s.db, "radio_plays")
 
@@ -377,7 +377,7 @@ func (s *DedupKEXPPlaysSuite) TestPlanThenApplyThenApplyAgain() {
 	s.Equal(0, sum.PlaysByTieBreak)
 	s.Equal(map[string]int{causeHolderAnsweredEmpty: 1}, sum.ClockCauses)
 	s.Equal(1, sum.FilingClockDisagree, "3658007 is filed under the morning show; the clock says midday")
-	s.Equal(moveCounts{PlaysWithMove: 1, Artist: 1, KeptRowsWithMBFill: 1, MBFills: 1}, sum.Moves)
+	s.Equal(moveCounts{PlaysWithMove: 1, Artist: 1, KeptRowsWithFill: 1, Fills: map[string]int{mbColumnRecording: 1}}, sum.Moves)
 	s.Equal(1, sum.PlaysWithMBIDsDiffer)
 	s.Equal(1, sum.Conflicts)
 	s.Equal(map[string]int{"artist_id": 1}, sum.ConflictsByColumn)
@@ -487,7 +487,7 @@ func (s *DedupKEXPPlaysSuite) TestPlanThenApply_ReleaseLabelAndAdminMarkMove() {
 	insert("3658004", midday, "2026-05-22T09:48:23-07:00", &release.ID, nil, &admin)
 
 	planPath, plan, _ := s.plan(s.T().TempDir())
-	s.Equal(moveCounts{PlaysWithMove: 2, Release: 1, Label: 1, AdminSource: 1}, plan.Summary.Moves)
+	s.Equal(moveCounts{PlaysWithMove: 2, Release: 1, Label: 1, AdminSource: 1, Fills: map[string]int{}}, plan.Summary.Moves)
 	out, err := s.apply(planPath)
 	s.Require().NoError(err, out)
 
@@ -509,6 +509,71 @@ func (s *DedupKEXPPlaysSuite) TestPlanThenApply_ReleaseLabelAndAdminMarkMove() {
 
 // The three runs share one fake API, so its base URL, which names the cache
 // entries' source, stays the same.
+// 3658009 is filed under the midday show and stored under the early, morning
+// and midday shows. The kept midday row has an album and nothing else; the
+// early copy, created first, has a DJ comment and a release year; the morning
+// copy, created last, has another DJ comment, another album and a label name.
+// 3658008 is also stored under an episode that started an hour ago.
+func (s *DedupKEXPPlaysSuite) TestPlanThenApply_FillsRawFieldsFromTheNewestCopy() {
+	kexp := s.station("KEXP", catalogm.PlaylistSourceKEXP)
+	early := s.episode(s.show(kexp, "Early Show"), "66782", "2026-05-22T04:00:00-07:00")
+	morning := s.episode(s.show(kexp, "The Morning Show"), "66783", "2026-05-22T07:01:46-07:00")
+	midday := s.episode(s.show(kexp, "The Midday Show"), "66784", "2026-05-22T10:00:06-07:00")
+	recent := s.episode(s.show(kexp, "The Late Show"), "66799", time.Now().Add(-time.Hour).Format(time.RFC3339))
+
+	insert := func(pid string, episode uint, created string, fill func(*catalogm.RadioPlay)) uint {
+		p := pid
+		play := catalogm.RadioPlay{EpisodeID: episode, ArtistName: "A", ProviderPlayID: &p,
+			AirTimestamp: s.mustTime("2026-05-22T10:09:06-07:00"), MatchState: "unmatched"}
+		fill(&play)
+		s.Require().NoError(s.db.Create(&play).Error)
+		s.Require().NoError(s.db.Exec("UPDATE radio_plays SET created_at = ? WHERE id = ?", s.mustTime(created), play.ID).Error)
+		return play.ID
+	}
+	str := func(v string) *string { return &v }
+	year := 1990
+	kept := insert("3658009", midday, "2026-05-22T12:00:00Z", func(p *catalogm.RadioPlay) { p.AlbumTitle = str("Kept Album") })
+	insert("3658009", early, "2026-05-22T11:00:00Z", func(p *catalogm.RadioPlay) {
+		p.DJComment, p.ReleaseYear = str("old comment"), &year
+	})
+	insert("3658009", morning, "2026-05-22T13:00:00Z", func(p *catalogm.RadioPlay) {
+		p.DJComment, p.AlbumTitle, p.LabelName = str("new comment"), str("Other Album"), str("Some Label")
+	})
+	insert("3658008", morning, "2026-05-22T12:00:00Z", func(*catalogm.RadioPlay) {})
+	insert("3658008", recent, "2026-05-22T12:00:00Z", func(*catalogm.RadioPlay) {})
+
+	planPath, plan, _ := s.plan(s.T().TempDir())
+	sum := plan.Summary
+	s.Equal(fetchStats{Fetched: 3}, sum.Fetch, "the recent episode is not fetched")
+	s.Equal(map[string]int{undecidedTooRecent: 1}, sum.UndecidedByReason)
+	s.Equal(map[string]int{rawColumnDJComment: 1, rawColumnReleaseYear: 1, rawColumnLabelName: 1}, sum.Moves.Fills)
+	s.Equal(map[string]int{rawColumnDJComment: 1}, sum.FilledFromNewest)
+	s.Equal(map[string]int{rawColumnAlbumTitle: 1}, sum.KeptValueStays)
+	s.Equal(2, sum.RowsToRemove)
+
+	out, err := s.apply(planPath)
+	s.Require().NoError(err, out)
+	s.Contains(out, "Rows removed:                                 2")
+	s.Contains(out, "Rows skipped, would lose a match:             0", "the fills agree with the removal guard")
+
+	var row struct {
+		DJComment   *string
+		AlbumTitle  *string
+		LabelName   *string
+		ReleaseYear *int
+	}
+	s.Require().NoError(s.db.Raw("SELECT dj_comment, album_title, label_name, release_year FROM radio_plays WHERE id = ?", kept).Scan(&row).Error)
+	s.Equal("new comment", derefOrEmpty(row.DJComment), "the newest copy supplies a value the copies disagree on")
+	s.Equal("Kept Album", derefOrEmpty(row.AlbumTitle), "a kept value is never overwritten")
+	s.Equal("Some Label", derefOrEmpty(row.LabelName))
+	s.Require().NotNil(row.ReleaseYear)
+	s.Equal(1990, *row.ReleaseYear)
+
+	var remaining int64
+	s.Require().NoError(s.db.Raw("SELECT COUNT(*) FROM radio_plays WHERE provider_play_id = '3658008'").Scan(&remaining).Error)
+	s.Equal(int64(2), remaining, "a play with a holder that started too recently is left alone")
+}
+
 func (s *DedupKEXPPlaysSuite) TestPlan_RefusesAnExistingPlanFileAndResumesFromTheCache() {
 	s.seed()
 	dir := s.T().TempDir()
@@ -620,12 +685,12 @@ func (s *DedupKEXPPlaysSuite) TestApply_NeverRemovesAnotherStationsRow() {
 func (s *DedupKEXPPlaysSuite) TestApply_FailedBatchStopsAndReportsCommittedWork() {
 	sd := s.seed()
 	_, plan, _ := s.plan(s.T().TempDir())
-	// The play with a match move goes last; with the UPDATE refused, its batch
+	// The play with a kept-row update goes last; with the UPDATE refused, its batch
 	// fails after the others commit.
 	var moving plannedPlay
 	var rest []plannedPlay
 	for _, p := range plan.Plays {
-		if p.MatchMove != nil {
+		if p.KeptRowUpdate != nil {
 			moving = p
 		} else {
 			rest = append(rest, p)

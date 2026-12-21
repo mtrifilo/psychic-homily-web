@@ -15,7 +15,7 @@ func validPlan() planFile {
 		Plays: []plannedPlay{{
 			StationID: 1, ProviderPlayID: "p", Rule: ruleFiling,
 			Kept: rowRef{RowID: 1, EpisodeID: 10}, Removed: []rowRef{{RowID: 2, EpisodeID: 20}},
-			MatchMove: &matchMove{Artist: &artistMove{FromRowID: 2, ArtistID: 3, MatchState: "matched"}},
+			KeptRowUpdate: &keptRowUpdate{Artist: &artistMove{FromRowID: 2, ArtistID: 3, MatchState: "matched"}},
 		}},
 	}
 }
@@ -23,6 +23,8 @@ func validPlan() planFile {
 func TestValidatePlan(t *testing.T) {
 	p := validPlan()
 	require.NoError(t, validatePlan(&p))
+	p.Plays[0].KeptRowUpdate.Fills = []fieldFill{{Column: rawColumnReleaseYear, Value: "1994", FromRowID: 2}, {Column: rawColumnDJComment, Value: "c", FromRowID: 2}}
+	require.NoError(t, validatePlan(&p), "every fill column is accepted")
 	tests := []struct {
 		name   string
 		mutate func(*planFile)
@@ -40,15 +42,27 @@ func TestValidatePlan(t *testing.T) {
 		{"play listed twice", func(p *planFile) {
 			p.Plays = append(p.Plays, plannedPlay{StationID: 1, ProviderPlayID: "p", Rule: ruleClock, Kept: rowRef{RowID: 3, EpisodeID: 10}, Removed: []rowRef{{RowID: 4, EpisodeID: 20}}})
 		}},
-		{"move from the kept row", func(p *planFile) { p.Plays[0].MatchMove.Artist.FromRowID = 1 }},
-		{"unknown match_state", func(p *planFile) { p.Plays[0].MatchMove.Artist.MatchState = "maybe" }},
+		{"move from the kept row", func(p *planFile) { p.Plays[0].KeptRowUpdate.Artist.FromRowID = 1 }},
+		{"unknown match_state", func(p *planFile) { p.Plays[0].KeptRowUpdate.Artist.MatchState = "maybe" }},
 		{"unknown release source", func(p *planFile) {
-			p.Plays[0].MatchMove.Release = &releaseMove{FromRowID: 2, ReleaseID: 4, LinkSource: sptr("guess")}
+			p.Plays[0].KeptRowUpdate.Release = &releaseMove{FromRowID: 2, ReleaseID: 4, LinkSource: sptr("guess")}
 		}},
-		{"unknown MusicBrainz column", func(p *planFile) {
-			p.Plays[0].MatchMove.MBFills = []mbFill{{Column: "dedup_key", Value: "x", FromRowID: 2}}
+		{"unknown fill column", func(p *planFile) {
+			p.Plays[0].KeptRowUpdate.Fills = []fieldFill{{Column: "dedup_key", Value: "x", FromRowID: 2}}
 		}},
-		{"empty move", func(p *planFile) { p.Plays[0].MatchMove = &matchMove{} }},
+		{"fill from the kept row", func(p *planFile) {
+			p.Plays[0].KeptRowUpdate.Fills = []fieldFill{{Column: rawColumnDJComment, Value: "x", FromRowID: 1}}
+		}},
+		{"blank fill", func(p *planFile) {
+			p.Plays[0].KeptRowUpdate.Fills = []fieldFill{{Column: rawColumnDJComment, Value: " ", FromRowID: 2}}
+		}},
+		{"a release year that is not a number", func(p *planFile) {
+			p.Plays[0].KeptRowUpdate.Fills = []fieldFill{{Column: rawColumnReleaseYear, Value: "1994a", FromRowID: 2}}
+		}},
+		{"one column filled twice", func(p *planFile) {
+			p.Plays[0].KeptRowUpdate.Fills = []fieldFill{{Column: rawColumnAlbumTitle, Value: "a", FromRowID: 2}, {Column: rawColumnAlbumTitle, Value: "b", FromRowID: 2}}
+		}},
+		{"empty move", func(p *planFile) { p.Plays[0].KeptRowUpdate = &keptRowUpdate{} }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

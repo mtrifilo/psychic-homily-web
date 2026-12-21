@@ -14,13 +14,20 @@
 //  3. Equal starts: the copy in the episode with the lower id stays.
 //
 // A play is left alone, and listed, when its copies carry two different
-// non-empty links in artist_id, release_id or label_id (a conflict), when any
-// holder's fetch failed or a holder has no KEXP broadcast id, or when the
-// clock cannot place it. Before a copy is removed, a link or MusicBrainz id
-// the kept row lacks is written onto the kept row in the same transaction (see
-// planMatchMove); that UPDATE of the kept row is the only write besides the
-// deletes. No row is inserted or moved to another episode, and no dedup_key
-// and no position is written.
+// non-empty links in artist_id, release_id or label_id (a conflict); when a
+// holder started less than filingSettleTime before the plan run; when any
+// holder's fetch failed or a holder has no KEXP broadcast id; or, for a play
+// the clock must decide, when a holder has no start, the copies disagree on
+// the air time, or the clock cannot place it. Differences in KEXP's other
+// per-row data never leave a play alone.
+//
+// Before a copy is removed, the kept row takes, in the same transaction, a
+// link it lacks and every empty fill column a removed copy has a value in
+// (the MusicBrainz ids and KEXP's text fields and release year), from the
+// most recently created such copy; a non-empty value is never overwritten
+// (see planKeptRowUpdate). That UPDATE of the kept row is the only write
+// besides the deletes. No row is inserted or moved to another episode, and
+// no dedup_key and no position is written.
 //
 // Usage:
 //
@@ -50,8 +57,10 @@
 //   - a removed row is gone: that row is skipped;
 //   - a removed row is no longer the same KEXP play under the same episode:
 //     that row is skipped;
-//   - a removed row carries a link, admin mark or MusicBrainz id the kept row
-//     would not have after the moves: that row is skipped.
+//   - a removed row carries a link, an admin mark, or a value in a fill column
+//     the kept row would still have empty after its update: that row is
+//     skipped. The plan fills every such column, so this happens only when
+//     the rows changed since the plan.
 //
 // A failed batch rolls back and stops the run. Applying the same plan again
 // removes nothing. Whenever a batch committed, episode play counts are
@@ -238,11 +247,14 @@ func runPlan(database *gorm.DB, fetcher playlistFetcher, counter *countingTransp
 	if err != nil {
 		return err
 	}
+	// now is the plan run's time: it decides which holders started too
+	// recently, and the plan records it as generated_at.
+	now := time.Now().UTC()
 	snap, err := loadSnapshot(database)
 	if err != nil {
 		return err
 	}
-	toFetch := episodesToFetch(snap)
+	toFetch := episodesToFetch(snap, now)
 	_, _ = fmt.Fprintf(w, "Doubled plays: %d, held by %d episodes; %d episodes to ask KEXP about (cache: %s)\n\n",
 		len(snap.Plays), len(snap.Episodes), len(toFetch), opts.cacheDir)
 
@@ -250,7 +262,7 @@ func runPlan(database *gorm.DB, fetcher playlistFetcher, counter *countingTransp
 	if err != nil {
 		return err
 	}
-	plan := buildPlan(snap, answers, stats, target, time.Now().UTC())
+	plan := buildPlan(snap, answers, stats, target, now)
 	if counter != nil {
 		plan.Summary.KEXPHTTPRequests = int(counter.requests.Load())
 		plan.Summary.KEXPHTTPNotFound = int(counter.notFound.Load())
@@ -311,9 +323,14 @@ func printApplyStats(w io.Writer, s applyStats) {
 	p("Batches committed:                            %d\n", s.BatchesCommitted)
 	p("Plays checked (kept row present):             %d\n", s.PlaysChecked)
 	p("Rows removed:                                 %d\n", s.RowsRemoved)
-	p("Kept rows given a match:                      %d (artist %d, release %d, label %d, admin mark %d, MusicBrainz ids %d on %d rows)\n",
+	p("Kept rows updated:                            %d (artist %d, release %d, label %d, admin mark %d, rows with a value filled %d)\n",
 		s.MovesApplied.PlaysWithMove, s.MovesApplied.Artist, s.MovesApplied.Release, s.MovesApplied.Label,
-		s.MovesApplied.AdminSource, s.MovesApplied.MBFills, s.MovesApplied.KeptRowsWithMBFill)
+		s.MovesApplied.AdminSource, s.MovesApplied.KeptRowsWithFill)
+	for _, col := range fillColumns {
+		if n := s.MovesApplied.Fills[col]; n > 0 {
+			p("  %-44s %d filled\n", col, n)
+		}
+	}
 	p("Plays skipped, kept row gone or changed:      %d\n", s.PlaysSkippedKeptChanged)
 	p("Plays skipped, match changed since the plan:  %d\n", s.PlaysSkippedMatchChanged)
 	p("Rows skipped, already gone:                   %d\n", s.RowsSkippedGone)

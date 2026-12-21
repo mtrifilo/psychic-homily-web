@@ -44,13 +44,6 @@ var kexpBroadcastIDPattern = regexp.MustCompile(`^[1-9][0-9]{0,17}$`)
 // a request URL: the provider owns the URL it fetches.
 const realKEXPSource = "https://api.kexp.org"
 
-// cacheSettleAfter is how long after a broadcast's start an answer is trusted
-// as final. The provider reads plays up to five and a half hours past the
-// start when KEXP gives no end time, and an episode's plays can still be
-// filed or corrected for a while after it ends; an answer fetched earlier is
-// used for its own run but never cached or reused.
-const cacheSettleAfter = 24 * time.Hour
-
 // cachedAnswer is one broadcast's successful answer as stored in the cache
 // directory, one file per broadcast id.
 type cachedAnswer struct {
@@ -63,7 +56,7 @@ type cachedAnswer struct {
 }
 
 // answerCache stores answers that list at least one play and were fetched at
-// least cacheSettleAfter after the broadcast started. A re-run fetches again
+// least filingSettleTime after the broadcast started. A re-run fetches again
 // every broadcast whose fetch failed or answered empty (a 404 on the
 // broadcast, a broadcast with no start_time, or no plays), so a transient
 // empty answer is not kept.
@@ -87,7 +80,7 @@ func (c *answerCache) path(externalID string) string {
 // settled reports whether an answer fetched at fetchedAt for a broadcast that
 // started at startsAt is final. A broadcast with no known start never is.
 func settled(startsAt *time.Time, fetchedAt time.Time) bool {
-	return startsAt != nil && !fetchedAt.Before(startsAt.Add(cacheSettleAfter))
+	return startsAt != nil && !fetchedAt.Before(startsAt.Add(filingSettleTime))
 }
 
 // load returns the cached answer for externalID, whose episode started at

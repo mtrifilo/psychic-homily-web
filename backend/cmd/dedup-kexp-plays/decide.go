@@ -2,7 +2,6 @@ package main
 
 import (
 	"sort"
-	"strings"
 	"time"
 
 	catalogm "psychic-homily-backend/internal/models/catalog"
@@ -16,14 +15,14 @@ type playCopy struct {
 	StationID         uint
 	PlayID            string
 	AiredAt           *time.Time
+	CreatedAt         time.Time
 	ArtistID          *uint
 	ReleaseID         *uint
 	LabelID           *uint
 	MatchState        string
 	ReleaseLinkSource *string
-	MBRecordingID     *string
-	MBArtistID        *string
-	MBReleaseID       *string
+	fillValues
+	reportValues
 }
 
 // episodeInfo is what the plan needs to know about an episode holding a copy.
@@ -64,26 +63,38 @@ const (
 	causeNoHolderReturned       = "no_holder_returned_it"
 )
 
-// Why a play is left alone without being a conflict.
+// Why a play is left alone without being a conflict, in the order the
+// summary lists them.
 const (
+	undecidedTooRecent          = "a_holder_started_too_recently"
 	undecidedHolderFetchFailed  = "a_holders_fetch_failed"
 	undecidedHolderNotFetchable = "a_holder_has_no_kexp_broadcast_id"
-	undecidedClockCannotPlace   = "clock_cannot_place_it"
+	undecidedHolderHasNoStart   = "a_holder_has_no_start"
+	undecidedAirTimesDisagree   = "copies_disagree_on_air_time"
+	// undecidedClockCannotPlace covers a play with no air time and one that
+	// no holder started at or before.
+	undecidedClockCannotPlace = "clock_cannot_place_it"
 )
+
+var undecidedReasons = []string{
+	undecidedTooRecent, undecidedHolderFetchFailed, undecidedHolderNotFetchable,
+	undecidedHolderHasNoStart, undecidedAirTimesDisagree, undecidedClockCannotPlace,
+}
+
+// filingSettleTime is how long after a broadcast starts KEXP's filing of its plays is treated as final: no younger answer is cached, and no play with a younger holder is decided.
+const filingSettleTime = 24 * time.Hour
+
+// startedTooRecently reports whether the episode started less than
+// filingSettleTime before now. An episode with no start is not judged here.
+func startedTooRecently(e episodeInfo, now time.Time) bool {
+	return e.StartsAt != nil && now.Before(e.StartsAt.Add(filingSettleTime))
+}
 
 // Kinds of play decision.
 const (
 	kindDecided   = "decided"
 	kindConflict  = "conflict"
 	kindUndecided = "undecided"
-)
-
-// MusicBrainz id columns a kept row can have filled. The names are the SQL
-// column names; the apply step accepts only these.
-const (
-	mbColumnRecording = "musicbrainz_recording_id"
-	mbColumnArtist    = "musicbrainz_artist_id"
-	mbColumnRelease   = "musicbrainz_release_id"
 )
 
 // artistMove gives the kept row a removed copy's artist link with its
@@ -116,24 +127,25 @@ type adminSourceMove struct {
 	ReleaseID uint `json:"release_id"`
 }
 
-// mbFill fills an empty MusicBrainz id on the kept row from a removed copy.
-type mbFill struct {
+// fieldFill fills an empty fill column on the kept row from a removed copy.
+type fieldFill struct {
 	Column    string `json:"column"`
 	Value     string `json:"value"`
 	FromRowID uint   `json:"from_row_id"`
 }
 
-// matchMove is everything a play's kept row takes from its removed copies.
-type matchMove struct {
+// keptRowUpdate is everything a play's kept row takes from its removed
+// copies: their links and the fill values it lacks.
+type keptRowUpdate struct {
 	Artist      *artistMove      `json:"artist,omitempty"`
 	Release     *releaseMove     `json:"release,omitempty"`
 	Label       *labelMove       `json:"label,omitempty"`
 	AdminSource *adminSourceMove `json:"admin_source,omitempty"`
-	MBFills     []mbFill         `json:"musicbrainz_fills,omitempty"`
+	Fills       []fieldFill      `json:"fills,omitempty"`
 }
 
-func (m matchMove) empty() bool {
-	return m.Artist == nil && m.Release == nil && m.Label == nil && m.AdminSource == nil && len(m.MBFills) == 0
+func (m keptRowUpdate) empty() bool {
+	return m.Artist == nil && m.Release == nil && m.Label == nil && m.AdminSource == nil && len(m.Fills) == 0
 }
 
 // playDecision is the outcome for one doubled play.
@@ -144,10 +156,11 @@ type playDecision struct {
 	Copies    []playCopy
 
 	// Decided plays.
-	Rule      string
-	Kept      playCopy
-	Removed   []playCopy
-	MatchMove matchMove
+	Rule          string
+	Kept          playCopy
+	Removed       []playCopy
+	KeptRowUpdate keptRowUpdate
+	Fields        fieldDifferences
 
 	// ClockCause is set whenever filing did not name exactly one holder and
 	// every holder answered.
@@ -167,10 +180,11 @@ type playDecision struct {
 	MBIDsDiffer bool
 }
 
-// decidePlay applies the keep rule to one play's copies. copies holds at least
-// two rows, one per episode, all with the same station and play id. A decided
-// play keeps exactly one of its copies and removes all the others.
-func decidePlay(copies []playCopy, episodes map[uint]episodeInfo, answers map[uint]episodeAnswer) playDecision {
+// decidePlay applies the keep rule to one play's copies as of now, the plan
+// run's time. copies holds at least two rows, one per episode, all with the
+// same station and play id. A decided play keeps exactly one of its copies and
+// removes all the others.
+func decidePlay(copies []playCopy, episodes map[uint]episodeInfo, answers map[uint]episodeAnswer, now time.Time) playDecision {
 	sorted := append([]playCopy(nil), copies...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].RowID < sorted[j].RowID })
 	d := playDecision{
@@ -179,11 +193,17 @@ func decidePlay(copies []playCopy, episodes map[uint]episodeInfo, answers map[ui
 		Copies:      sorted,
 		MBIDsDiffer: mbIDsDiffer(sorted),
 	}
-	d.ClockKeptRowID, _ = clockPick(sorted, episodes)
+	d.ClockKeptRowID, _, _ = clockPick(sorted, episodes)
 
 	if cols := conflictColumns(sorted); len(cols) > 0 {
 		d.Kind = kindConflict
 		d.ConflictColumns = cols
+		return d
+	}
+
+	if anyHolderTooRecent(sorted, episodes, now) {
+		d.Kind = kindUndecided
+		d.UndecidedReason = undecidedTooRecent
 		return d
 	}
 
@@ -221,10 +241,10 @@ func decidePlay(copies []playCopy, episodes map[uint]episodeInfo, answers map[ui
 		d.ClockCause = causeNoHolderReturned
 	}
 
-	keptRowID, tie := clockPick(sorted, episodes)
+	keptRowID, tie, reason := clockPick(sorted, episodes)
 	if keptRowID == 0 {
 		d.Kind = kindUndecided
-		d.UndecidedReason = undecidedClockCannotPlace
+		d.UndecidedReason = reason
 		return d
 	}
 	d.Kind = kindDecided
@@ -240,8 +260,8 @@ func decidePlay(copies []playCopy, episodes map[uint]episodeInfo, answers map[ui
 	return d
 }
 
-// keep records kept as the surviving copy, every other copy as removed, and
-// the match the kept row takes from them.
+// keep records kept as the surviving copy, every other copy as removed, what
+// the kept row takes from them, and how their other fields differ.
 func (d *playDecision) keep(kept playCopy) {
 	d.Kept = kept
 	d.Removed = nil
@@ -250,7 +270,19 @@ func (d *playDecision) keep(kept playCopy) {
 			d.Removed = append(d.Removed, c)
 		}
 	}
-	d.MatchMove = planMatchMove(kept, d.Removed)
+	d.KeptRowUpdate = planKeptRowUpdate(kept, d.Removed)
+	d.Fields = compareFields(kept, d.Removed)
+}
+
+// anyHolderTooRecent reports whether some episode holding a copy started less
+// than filingSettleTime before now: KEXP may still refile its plays.
+func anyHolderTooRecent(copies []playCopy, episodes map[uint]episodeInfo, now time.Time) bool {
+	for _, c := range copies {
+		if startedTooRecently(episodes[c.EpisodeID], now) {
+			return true
+		}
+	}
+	return false
 }
 
 // missingAnswerReason returns why some holder has no answer, or "" when every
@@ -274,23 +306,23 @@ func missingAnswerReason(copies []playCopy, answers map[uint]episodeAnswer) stri
 
 // clockPick returns the copy in the episode that started most recently at or
 // before the play's air time, and whether two or more episodes share that
-// start (then the lower episode id is picked). It returns 0 when the clock
-// cannot place the play: no air time, copies that disagree on the air time, a
-// holder with no start (it cannot be ruled out), or no holder with a start at
-// or before it.
-func clockPick(copies []playCopy, episodes map[uint]episodeInfo) (rowID uint, tie bool) {
+// start (then the lower episode id is picked). When the clock cannot place the
+// play it returns 0 and the undecided reason: copies that disagree on the air
+// time, a holder with no start (it cannot be ruled out), or, for no air time
+// or no holder starting at or before it, undecidedClockCannotPlace.
+func clockPick(copies []playCopy, episodes map[uint]episodeInfo) (rowID uint, tie bool, reason string) {
 	var aired *time.Time
 	for _, c := range copies {
 		if c.AiredAt == nil {
 			continue
 		}
 		if aired != nil && !aired.Equal(*c.AiredAt) {
-			return 0, false
+			return 0, false, undecidedAirTimesDisagree
 		}
 		aired = c.AiredAt
 	}
 	if aired == nil {
-		return 0, false
+		return 0, false, undecidedClockCannotPlace
 	}
 
 	var best *playCopy
@@ -300,7 +332,7 @@ func clockPick(copies []playCopy, episodes map[uint]episodeInfo) (rowID uint, ti
 		c := &copies[i]
 		start := episodes[c.EpisodeID].StartsAt
 		if start == nil {
-			return 0, false
+			return 0, false, undecidedHolderHasNoStart
 		}
 		if start.After(*aired) {
 			continue
@@ -316,9 +348,9 @@ func clockPick(copies []playCopy, episodes map[uint]episodeInfo) (rowID uint, ti
 		}
 	}
 	if best == nil {
-		return 0, false
+		return 0, false, undecidedClockCannotPlace
 	}
-	return best.RowID, tie
+	return best.RowID, tie, ""
 }
 
 // conflictColumns lists the link columns (artist_id, release_id, label_id)
@@ -346,18 +378,19 @@ func conflictColumns(copies []playCopy) []string {
 	return cols
 }
 
-// planMatchMove computes what the kept row takes from the removed copies. The
-// copies carry no conflicting link (conflictColumns is empty), so each link
-// column has at most one non-empty value across them. Removed copies are in
-// row id order, and the first one carrying a value supplies it.
+// planKeptRowUpdate computes what the kept row takes from the removed copies.
+// The copies carry no conflicting link (conflictColumns is empty), so each
+// link column has at most one non-empty value across them. Removed copies are
+// in row id order, and the first one carrying a link supplies it.
 //
-// Columns move in groups, the way every writer of radio_plays sets them:
+// Links move in groups, the way every writer of radio_plays sets them:
 // artist_id with match_state, release_id with release_link_source, label_id
-// alone. A group moves only when the kept row's link is empty. The
-// MusicBrainz ids are KEXP's own data on each row, not match data: an empty one
-// on the kept row is filled, a non-empty one is never overwritten.
-func planMatchMove(kept playCopy, removed []playCopy) matchMove {
-	var m matchMove
+// alone. A group moves only when the kept row's link is empty. A fill column
+// empty on the kept row is filled from the most recently created removed copy
+// carrying a value (newerCopy), whether or not the copies agree; a non-empty
+// one is never overwritten.
+func planKeptRowUpdate(kept playCopy, removed []playCopy) keptRowUpdate {
+	var m keptRowUpdate
 	for _, r := range removed {
 		if kept.ArtistID == nil && r.ArtistID != nil && m.Artist == nil {
 			m.Artist = &artistMove{FromRowID: r.RowID, ArtistID: *r.ArtistID, MatchState: r.MatchState}
@@ -393,15 +426,19 @@ func planMatchMove(kept playCopy, removed []playCopy) matchMove {
 		m.AdminSource = &adminSourceMove{FromRowID: adminFrom.RowID, ReleaseID: *adminFrom.ReleaseID}
 	}
 
-	for _, col := range []string{mbColumnRecording, mbColumnArtist, mbColumnRelease} {
-		if !blank(mbValue(kept, col)) {
+	for _, col := range fillColumns {
+		if !blank(kept.get(col)) {
 			continue
 		}
-		for _, r := range removed {
-			if v := mbValue(r, col); !blank(v) {
-				m.MBFills = append(m.MBFills, mbFill{Column: col, Value: *v, FromRowID: r.RowID})
-				break
+		var from *playCopy
+		for i := range removed {
+			r := &removed[i]
+			if !blank(r.get(col)) && (from == nil || newerCopy(*r, *from)) {
+				from = r
 			}
+		}
+		if from != nil {
+			m.Fills = append(m.Fills, fieldFill{Column: col, Value: *from.get(col), FromRowID: from.RowID})
 		}
 	}
 	return m
@@ -410,37 +447,16 @@ func planMatchMove(kept playCopy, removed []playCopy) matchMove {
 // mbIDsDiffer reports whether the copies disagree in any MusicBrainz id
 // column, an empty value counting as a value.
 func mbIDsDiffer(copies []playCopy) bool {
-	for _, col := range []string{mbColumnRecording, mbColumnArtist, mbColumnRelease} {
-		first := normalizedMB(mbValue(copies[0], col))
+	for _, col := range mbColumns {
+		first := normalized(copies[0].get(col))
 		for _, c := range copies[1:] {
-			if normalizedMB(mbValue(c, col)) != first {
+			if normalized(c.get(col)) != first {
 				return true
 			}
 		}
 	}
 	return false
 }
-
-func mbValue(c playCopy, column string) *string {
-	switch column {
-	case mbColumnRecording:
-		return c.MBRecordingID
-	case mbColumnArtist:
-		return c.MBArtistID
-	case mbColumnRelease:
-		return c.MBReleaseID
-	}
-	return nil
-}
-
-func normalizedMB(v *string) string {
-	if v == nil {
-		return ""
-	}
-	return strings.TrimSpace(*v)
-}
-
-func blank(v *string) bool { return normalizedMB(v) == "" }
 
 func isAdminSource(s *string) bool {
 	return s != nil && *s == catalogm.RadioPlayReleaseLinkSourceAdmin

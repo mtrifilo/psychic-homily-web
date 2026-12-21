@@ -25,9 +25,10 @@ type snapshot struct {
 // scope, and neither is any other station's row.
 const doubledKEXPPlaysSQL = `
 WITH kexp_rows AS (
-	SELECT p.id, p.episode_id, sh.station_id, p.provider_play_id, p.air_timestamp,
+	SELECT p.id, p.episode_id, sh.station_id, p.provider_play_id, p.air_timestamp, p.created_at,
 	       p.artist_id, p.release_id, p.label_id, p.match_state, p.release_link_source,
-	       p.musicbrainz_recording_id, p.musicbrainz_artist_id, p.musicbrainz_release_id
+	       ` + fillColumnsSQL + `,
+	       p.artist_name, p.is_new, p.is_request, p.is_live_performance
 	FROM radio_plays p
 	JOIN radio_episodes e ON e.id = p.episode_id
 	JOIN radio_shows sh ON sh.id = e.show_id
@@ -48,19 +49,19 @@ JOIN doubled d ON d.station_id = r.station_id AND d.provider_play_id = r.provide
 ORDER BY r.station_id, r.provider_play_id, r.id`
 
 type copyRow struct {
-	ID                     uint
-	EpisodeID              uint
-	StationID              uint
-	ProviderPlayID         string
-	AirTimestamp           *time.Time
-	ArtistID               *uint
-	ReleaseID              *uint
-	LabelID                *uint
-	MatchState             string
-	ReleaseLinkSource      *string
-	MusicbrainzRecordingID *string
-	MusicbrainzArtistID    *string
-	MusicbrainzReleaseID   *string
+	ID                uint
+	EpisodeID         uint
+	StationID         uint
+	ProviderPlayID    string
+	AirTimestamp      *time.Time
+	CreatedAt         time.Time
+	ArtistID          *uint
+	ReleaseID         *uint
+	LabelID           *uint
+	MatchState        string
+	ReleaseLinkSource *string
+	Fill              fillValues   `gorm:"embedded"`
+	Report            reportValues `gorm:"embedded"`
 }
 
 type episodeRow struct {
@@ -119,9 +120,9 @@ func loadSnapshot(database *gorm.DB) (*snapshot, error) {
 	for _, r := range copies {
 		c := playCopy{
 			RowID: r.ID, EpisodeID: r.EpisodeID, StationID: r.StationID, PlayID: r.ProviderPlayID,
-			AiredAt: r.AirTimestamp, ArtistID: r.ArtistID, ReleaseID: r.ReleaseID, LabelID: r.LabelID,
+			AiredAt: r.AirTimestamp, CreatedAt: r.CreatedAt, ArtistID: r.ArtistID, ReleaseID: r.ReleaseID, LabelID: r.LabelID,
 			MatchState: r.MatchState, ReleaseLinkSource: r.ReleaseLinkSource,
-			MBRecordingID: r.MusicbrainzRecordingID, MBArtistID: r.MusicbrainzArtistID, MBReleaseID: r.MusicbrainzReleaseID,
+			fillValues: r.Fill, reportValues: r.Report,
 		}
 		if len(current) > 0 && (current[0].StationID != c.StationID || current[0].PlayID != c.PlayID) {
 			snap.Plays = append(snap.Plays, current)

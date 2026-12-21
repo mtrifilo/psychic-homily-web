@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"io"
+	"strconv"
+	"strings"
 
 	"github.com/lib/pq"
 	"gorm.io/gorm"
@@ -23,7 +25,7 @@ type applyStats struct {
 	// the same play under the same episode on a KEXP station; none of their
 	// rows is removed.
 	PlaysSkippedKeptChanged int
-	// PlaysSkippedMatchChanged counts plays whose match move no longer fits
+	// PlaysSkippedMatchChanged counts plays whose planned kept-row update no longer fits
 	// the stored rows; none of their rows is removed.
 	PlaysSkippedMatchChanged int
 	// RowsSkippedGone counts planned removals whose row no longer exists.
@@ -32,7 +34,7 @@ type applyStats struct {
 	// play, sits under another episode, or is no longer a KEXP row.
 	RowsSkippedChanged int
 	// RowsSkippedWouldLoseMatch counts planned removals whose row carries a
-	// link or MusicBrainz id the kept row does not.
+	// link, an admin mark, or a value in a fill column empty on the kept row.
 	RowsSkippedWouldLoseMatch int
 }
 
@@ -40,13 +42,7 @@ func (s *applyStats) add(o applyStats) {
 	s.BatchesCommitted += o.BatchesCommitted
 	s.PlaysChecked += o.PlaysChecked
 	s.RowsRemoved += o.RowsRemoved
-	s.MovesApplied.PlaysWithMove += o.MovesApplied.PlaysWithMove
-	s.MovesApplied.Artist += o.MovesApplied.Artist
-	s.MovesApplied.Release += o.MovesApplied.Release
-	s.MovesApplied.Label += o.MovesApplied.Label
-	s.MovesApplied.AdminSource += o.MovesApplied.AdminSource
-	s.MovesApplied.KeptRowsWithMBFill += o.MovesApplied.KeptRowsWithMBFill
-	s.MovesApplied.MBFills += o.MovesApplied.MBFills
+	s.MovesApplied.add(o.MovesApplied)
 	s.PlaysSkippedKeptChanged += o.PlaysSkippedKeptChanged
 	s.PlaysSkippedMatchChanged += o.PlaysSkippedMatchChanged
 	s.RowsSkippedGone += o.RowsSkippedGone
@@ -56,42 +52,16 @@ func (s *applyStats) add(o applyStats) {
 
 // storedRow is a planned row as it is stored now, locked for the transaction.
 type storedRow struct {
-	ID                     uint
-	EpisodeID              uint
-	ProviderPlayID         *string
-	PlaylistSource         *string
-	ArtistID               *uint
-	ReleaseID              *uint
-	LabelID                *uint
-	MatchState             string
-	ReleaseLinkSource      *string
-	MusicbrainzRecordingID *string
-	MusicbrainzArtistID    *string
-	MusicbrainzReleaseID   *string
-}
-
-func (r storedRow) mb(column string) *string {
-	switch column {
-	case mbColumnRecording:
-		return r.MusicbrainzRecordingID
-	case mbColumnArtist:
-		return r.MusicbrainzArtistID
-	case mbColumnRelease:
-		return r.MusicbrainzReleaseID
-	}
-	return nil
-}
-
-func (r *storedRow) setMB(column, value string) {
-	v := value
-	switch column {
-	case mbColumnRecording:
-		r.MusicbrainzRecordingID = &v
-	case mbColumnArtist:
-		r.MusicbrainzArtistID = &v
-	case mbColumnRelease:
-		r.MusicbrainzReleaseID = &v
-	}
+	ID                uint
+	EpisodeID         uint
+	ProviderPlayID    *string
+	PlaylistSource    *string
+	ArtistID          *uint
+	ReleaseID         *uint
+	LabelID           *uint
+	MatchState        string
+	ReleaseLinkSource *string
+	Fill              fillValues `gorm:"embedded"`
 }
 
 // isPlayOf reports whether the stored row is still the planned KEXP play
@@ -129,11 +99,12 @@ func applyPlan(database *gorm.DB, plan *planFile, batchSize int, progress io.Wri
 	return total, nil
 }
 
-// applyPlay moves the planned match onto the kept row and removes the planned
-// copies, after checking each row against what is stored now. The kept row is
-// locked and verified before anything is removed, so a play never loses its
-// last stored copy, and a copy is removed only when the kept row carries every
-// link and MusicBrainz id the copy carries.
+// applyPlay writes the planned update onto the kept row and removes the
+// planned copies, after checking each row against what is stored now. The
+// kept row is locked and verified before anything is removed, so a play never
+// loses its last stored copy, and a copy is removed only when the kept row
+// carries every link and admin mark the copy carries and a value in every fill
+// column the copy has one in.
 func applyPlay(tx *gorm.DB, p plannedPlay, stats *applyStats) error {
 	ids := []int64{int64(p.Kept.RowID)}
 	for _, r := range p.Removed {
@@ -143,7 +114,7 @@ func applyPlay(tx *gorm.DB, p plannedPlay, stats *applyStats) error {
 	if err := tx.Raw(`
 		SELECT p.id, p.episode_id, p.provider_play_id, st.playlist_source,
 		       p.artist_id, p.release_id, p.label_id, p.match_state, p.release_link_source,
-		       p.musicbrainz_recording_id, p.musicbrainz_artist_id, p.musicbrainz_release_id
+		       `+fillColumnsSQL+`
 		FROM radio_plays p
 		JOIN radio_episodes e ON e.id = p.episode_id
 		JOIN radio_shows sh ON sh.id = e.show_id
@@ -177,7 +148,7 @@ func applyPlay(tx *gorm.DB, p plannedPlay, stats *applyStats) error {
 		}
 	}
 
-	updates, applied, ok := moveUpdates(p.MatchMove, &kept, candidates)
+	updates, applied, ok := moveUpdates(p.KeptRowUpdate, &kept, candidates)
 	if !ok {
 		stats.PlaysSkippedMatchChanged++
 		return nil
@@ -195,18 +166,13 @@ func applyPlay(tx *gorm.DB, p plannedPlay, stats *applyStats) error {
 	if len(updates) > 0 {
 		res := tx.Model(&catalogm.RadioPlay{}).Where("id = ?", kept.ID).Updates(updates)
 		if res.Error != nil {
-			return fmt.Errorf("moving match onto kept row: %w", res.Error)
+			return fmt.Errorf("updating kept row: %w", res.Error)
 		}
 		if res.RowsAffected != 1 {
-			return fmt.Errorf("moving match onto kept row: %d rows updated", res.RowsAffected)
+			return fmt.Errorf("updating kept row: %d rows updated", res.RowsAffected)
 		}
-		stats.MovesApplied.PlaysWithMove++
-		stats.MovesApplied.Artist += applied.Artist
-		stats.MovesApplied.Release += applied.Release
-		stats.MovesApplied.Label += applied.Label
-		stats.MovesApplied.AdminSource += applied.AdminSource
-		stats.MovesApplied.KeptRowsWithMBFill += applied.KeptRowsWithMBFill
-		stats.MovesApplied.MBFills += applied.MBFills
+		applied.PlaysWithMove = 1
+		stats.MovesApplied.add(applied)
 	}
 
 	if len(removeIDs) > 0 {
@@ -224,19 +190,19 @@ func applyPlay(tx *gorm.DB, p plannedPlay, stats *applyStats) error {
 	return nil
 }
 
-// moveUpdates turns the planned match move into the kept row's column updates
-// and applies them to kept in memory.
+// moveUpdates turns the planned kept-row update into column updates and
+// applies them to kept in memory.
 //
-// A group exists to keep the match of a copy about to be removed, so it moves
-// only while some copy about to be removed still carries the planned value
-// (the plan's from_row_id, or another copy if that one is gone); otherwise
-// there is nothing to keep and the group is skipped (wouldLoseMatch then
-// guards every copy that is removed). A group
-// moves only into an empty target; a kept row already carrying the planned
-// value needs nothing. ok is false when the kept row now carries a different
-// non-empty artist, release or label than the plan moves: the play conflicts
-// and is left alone.
-func moveUpdates(m *matchMove, kept *storedRow, candidates []storedRow) (updates map[string]any, applied moveCounts, ok bool) {
+// A link group or a fill exists to keep what a copy about to be removed
+// carries, so it is written only while some copy about to be removed still
+// carries the planned value (the plan's from_row_id, or another copy if that
+// one is gone); otherwise there is nothing to keep and it is skipped
+// (wouldLoseMatch then guards every copy that is removed). Each is written
+// only into an empty target; a kept row already carrying a value needs
+// nothing. ok is false when the kept row now carries a different non-empty
+// artist, release or label than the plan moves: the play conflicts and is
+// left alone.
+func moveUpdates(m *keptRowUpdate, kept *storedRow, candidates []storedRow) (updates map[string]any, applied moveCounts, ok bool) {
 	updates = map[string]any{}
 	if m == nil {
 		return updates, applied, true
@@ -297,29 +263,44 @@ func moveUpdates(m *matchMove, kept *storedRow, candidates []storedRow) (updates
 		applied.Label++
 	}
 
-	for _, f := range m.MBFills {
-		if !blank(kept.mb(f.Column)) || !carries(func(r storedRow) bool { return derefOrEmpty(r.mb(f.Column)) == f.Value }) {
-			continue
-		}
-		switch f.Column {
-		case mbColumnRecording, mbColumnArtist, mbColumnRelease:
-			updates[f.Column] = f.Value
-		default:
+	for _, f := range m.Fills {
+		if !isFillColumn(f.Column) {
 			return nil, applied, false
 		}
-		kept.setMB(f.Column, f.Value)
-		applied.MBFills++
-	}
-	if applied.MBFills > 0 {
-		applied.KeptRowsWithMBFill = 1
+		if !blank(kept.Fill.get(f.Column)) || !carries(func(r storedRow) bool { return derefOrEmpty(r.Fill.get(f.Column)) == f.Value }) {
+			continue
+		}
+		value, err := fillUpdateValue(f)
+		if err != nil {
+			return nil, applied, false
+		}
+		updates[f.Column] = value
+		kept.Fill.set(f.Column, f.Value)
+		if applied.Fills == nil {
+			applied.Fills = map[string]int{}
+		}
+		applied.Fills[f.Column]++
+		applied.KeptRowsWithFill = 1
 	}
 	return updates, applied, true
 }
 
-// wouldLoseMatch reports whether removing r would drop a link, an admin mark
-// or a MusicBrainz id the kept row does not carry. A non-empty MusicBrainz id
-// on the kept row is never overwritten, so a copy that differs from it there
-// is removable; a copy holding an id where the kept row has none is not.
+// fillUpdateValue is the value written for a fill: release_year is an integer
+// column, every other fill column is text.
+func fillUpdateValue(f fieldFill) (any, error) {
+	if f.Column == rawColumnReleaseYear {
+		return strconv.Atoi(strings.TrimSpace(f.Value))
+	}
+	return f.Value, nil
+}
+
+// wouldLoseMatch reports whether removing r would drop a link, an admin mark,
+// or a fill value the kept row does not carry. A non-empty value on the kept
+// row is never overwritten, so a copy that differs from it there is
+// removable; a copy holding a value where the kept row has none is not. The
+// plan fills every such empty column from the newest removed copy carrying a
+// value, so after its fills no planned copy is kept for this reason unless
+// the rows changed since the plan.
 func wouldLoseMatch(r, kept storedRow) bool {
 	for _, pair := range [][2]*uint{{r.ArtistID, kept.ArtistID}, {r.ReleaseID, kept.ReleaseID}, {r.LabelID, kept.LabelID}} {
 		if pair[0] != nil && (pair[1] == nil || *pair[0] != *pair[1]) {
@@ -329,8 +310,8 @@ func wouldLoseMatch(r, kept storedRow) bool {
 	if r.ReleaseID != nil && isAdminSource(r.ReleaseLinkSource) && !isAdminSource(kept.ReleaseLinkSource) {
 		return true
 	}
-	for _, col := range []string{mbColumnRecording, mbColumnArtist, mbColumnRelease} {
-		if !blank(r.mb(col)) && blank(kept.mb(col)) {
+	for _, col := range fillColumns {
+		if !blank(r.Fill.get(col)) && blank(kept.Fill.get(col)) {
 			return true
 		}
 	}
