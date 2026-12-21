@@ -225,98 +225,79 @@ func applyPlay(tx *gorm.DB, p plannedPlay, stats *applyStats) error {
 }
 
 // moveUpdates turns the planned match move into the kept row's column updates
-// and applies them to kept in memory. Each group moves only while the kept
-// row's target is still empty; a kept row that already carries the same value
-// needs nothing. ok is false when the move no longer fits: its source row is
-// not among the rows to remove, the source no longer carries the planned
-// value, or the kept row now carries a different one.
+// and applies them to kept in memory.
+//
+// A group exists to keep the match of a copy about to be removed, so it moves
+// only while its source row is still among the copies to remove and still
+// carries the planned value; otherwise there is nothing to keep and the group
+// is skipped (wouldLoseMatch then guards every copy that is removed). A group
+// moves only into an empty target; a kept row already carrying the planned
+// value needs nothing. ok is false when the kept row now carries a different
+// non-empty artist, release or label than the plan moves: the play conflicts
+// and is left alone.
 func moveUpdates(m *matchMove, kept *storedRow, candidates []storedRow) (updates map[string]any, applied moveCounts, ok bool) {
 	updates = map[string]any{}
 	if m == nil {
 		return updates, applied, true
 	}
-	source := func(rowID uint) (storedRow, bool) {
+	carries := func(rowID uint, has func(storedRow) bool) bool {
 		for _, r := range candidates {
 			if r.ID == rowID {
-				return r, true
+				return has(r)
 			}
 		}
-		return storedRow{}, false
+		return false
+	}
+	differs := func(target *uint, planned uint) bool { return target != nil && *target != planned }
+	admin := catalogm.RadioPlayReleaseLinkSourceAdmin
+	markAdmin := func() {
+		updates["release_link_source"] = admin
+		kept.ReleaseLinkSource = &admin
+		applied.AdminSource++
 	}
 
-	if a := m.Artist; a != nil {
-		from, found := source(a.FromRowID)
-		if !found || !uintIs(from.ArtistID, a.ArtistID) || from.MatchState != a.MatchState {
-			return nil, applied, false
-		}
-		switch {
-		case kept.ArtistID == nil:
-			updates["artist_id"], updates["match_state"] = a.ArtistID, a.MatchState
-			kept.ArtistID, kept.MatchState = &a.ArtistID, a.MatchState
-			applied.Artist++
-		case *kept.ArtistID != a.ArtistID:
-			return nil, applied, false
-		}
+	if (m.Artist != nil && differs(kept.ArtistID, m.Artist.ArtistID)) ||
+		(m.Release != nil && differs(kept.ReleaseID, m.Release.ReleaseID)) ||
+		(m.AdminSource != nil && differs(kept.ReleaseID, m.AdminSource.ReleaseID)) ||
+		(m.Label != nil && differs(kept.LabelID, m.Label.LabelID)) {
+		return nil, applied, false
 	}
 
-	if r := m.Release; r != nil {
-		from, found := source(r.FromRowID)
-		if !found || !uintIs(from.ReleaseID, r.ReleaseID) || !stringPtrEqual(from.ReleaseLinkSource, r.LinkSource) {
-			return nil, applied, false
-		}
+	if a := m.Artist; a != nil && kept.ArtistID == nil &&
+		carries(a.FromRowID, func(r storedRow) bool { return uintIs(r.ArtistID, a.ArtistID) && r.MatchState == a.MatchState }) {
+		updates["artist_id"], updates["match_state"] = a.ArtistID, a.MatchState
+		kept.ArtistID, kept.MatchState = &a.ArtistID, a.MatchState
+		applied.Artist++
+	}
+
+	if r := m.Release; r != nil &&
+		carries(r.FromRowID, func(s storedRow) bool {
+			return uintIs(s.ReleaseID, r.ReleaseID) && stringPtrEqual(s.ReleaseLinkSource, r.LinkSource)
+		}) {
 		switch {
 		case kept.ReleaseID == nil:
 			updates["release_id"], updates["release_link_source"] = r.ReleaseID, r.LinkSource
 			kept.ReleaseID, kept.ReleaseLinkSource = &r.ReleaseID, r.LinkSource
 			applied.Release++
-		case *kept.ReleaseID != r.ReleaseID:
-			return nil, applied, false
 		case isAdminSource(r.LinkSource) && !isAdminSource(kept.ReleaseLinkSource):
-			admin := catalogm.RadioPlayReleaseLinkSourceAdmin
-			updates["release_link_source"] = admin
-			kept.ReleaseLinkSource = &admin
-			applied.AdminSource++
+			markAdmin()
 		}
 	}
 
-	if a := m.AdminSource; a != nil {
-		from, found := source(a.FromRowID)
-		if !found || !uintIs(from.ReleaseID, a.ReleaseID) || !isAdminSource(from.ReleaseLinkSource) {
-			return nil, applied, false
-		}
-		if !uintIs(kept.ReleaseID, a.ReleaseID) {
-			return nil, applied, false
-		}
-		if !isAdminSource(kept.ReleaseLinkSource) {
-			admin := catalogm.RadioPlayReleaseLinkSourceAdmin
-			updates["release_link_source"] = admin
-			kept.ReleaseLinkSource = &admin
-			applied.AdminSource++
-		}
+	if a := m.AdminSource; a != nil && uintIs(kept.ReleaseID, a.ReleaseID) && !isAdminSource(kept.ReleaseLinkSource) &&
+		carries(a.FromRowID, func(r storedRow) bool { return uintIs(r.ReleaseID, a.ReleaseID) && isAdminSource(r.ReleaseLinkSource) }) {
+		markAdmin()
 	}
 
-	if l := m.Label; l != nil {
-		from, found := source(l.FromRowID)
-		if !found || !uintIs(from.LabelID, l.LabelID) {
-			return nil, applied, false
-		}
-		switch {
-		case kept.LabelID == nil:
-			updates["label_id"] = l.LabelID
-			kept.LabelID = &l.LabelID
-			applied.Label++
-		case *kept.LabelID != l.LabelID:
-			return nil, applied, false
-		}
+	if l := m.Label; l != nil && kept.LabelID == nil &&
+		carries(l.FromRowID, func(r storedRow) bool { return uintIs(r.LabelID, l.LabelID) }) {
+		updates["label_id"] = l.LabelID
+		kept.LabelID = &l.LabelID
+		applied.Label++
 	}
 
-	filled := 0
 	for _, f := range m.MBFills {
-		from, found := source(f.FromRowID)
-		if !found || derefOrEmpty(from.mb(f.Column)) != f.Value {
-			return nil, applied, false
-		}
-		if !blank(kept.mb(f.Column)) {
+		if !blank(kept.mb(f.Column)) || !carries(f.FromRowID, func(r storedRow) bool { return derefOrEmpty(r.mb(f.Column)) == f.Value }) {
 			continue
 		}
 		switch f.Column {
@@ -326,11 +307,10 @@ func moveUpdates(m *matchMove, kept *storedRow, candidates []storedRow) (updates
 			return nil, applied, false
 		}
 		kept.setMB(f.Column, f.Value)
-		filled++
+		applied.MBFills++
 	}
-	if filled > 0 {
+	if applied.MBFills > 0 {
 		applied.KeptRowsWithMBFill = 1
-		applied.MBFills = filled
 	}
 	return updates, applied, true
 }

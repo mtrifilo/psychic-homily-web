@@ -227,6 +227,48 @@ func TestWouldLoseMatch(t *testing.T) {
 	assert.True(t, wouldLoseMatch(storedRow{MusicbrainzRecordingID: sptr("r")}, kept), "an id the kept row has none of")
 }
 
+func TestMoveUpdates(t *testing.T) {
+	move := &matchMove{
+		Artist:  &artistMove{FromRowID: 2, ArtistID: 9, MatchState: "matched"},
+		Label:   &labelMove{FromRowID: 2, LabelID: 4},
+		MBFills: []mbFill{{Column: mbColumnRecording, Value: "rec", FromRowID: 2}},
+	}
+	source := storedRow{ID: 2, ArtistID: uptr(9), MatchState: "matched", LabelID: uptr(4), MusicbrainzRecordingID: sptr("rec")}
+
+	t.Run("moves into empty targets", func(t *testing.T) {
+		kept := storedRow{ID: 1, MatchState: "unmatched"}
+		updates, applied, ok := moveUpdates(move, &kept, []storedRow{source})
+		require.True(t, ok)
+		assert.Equal(t, map[string]any{"artist_id": uint(9), "match_state": "matched", "label_id": uint(4), mbColumnRecording: "rec"}, updates)
+		assert.Equal(t, moveCounts{Artist: 1, Label: 1, KeptRowsWithMBFill: 1, MBFills: 1}, applied)
+		assert.False(t, wouldLoseMatch(source, kept), "after the move the source copy is removable")
+	})
+	t.Run("a source row no longer being removed makes the move moot", func(t *testing.T) {
+		kept := storedRow{ID: 1, MatchState: "unmatched"}
+		updates, _, ok := moveUpdates(move, &kept, nil)
+		require.True(t, ok)
+		assert.Empty(t, updates)
+	})
+	t.Run("a source row that lost the value moves nothing", func(t *testing.T) {
+		kept := storedRow{ID: 1, MatchState: "unmatched"}
+		changed := storedRow{ID: 2, MatchState: "unmatched"}
+		updates, _, ok := moveUpdates(move, &kept, []storedRow{changed})
+		require.True(t, ok)
+		assert.Empty(t, updates)
+	})
+	t.Run("a kept row with another artist now conflicts", func(t *testing.T) {
+		kept := storedRow{ID: 1, ArtistID: uptr(8), MatchState: "matched"}
+		_, _, ok := moveUpdates(move, &kept, []storedRow{source})
+		assert.False(t, ok)
+	})
+	t.Run("a kept row that already carries the value needs nothing", func(t *testing.T) {
+		kept := storedRow{ID: 1, ArtistID: uptr(9), MatchState: "matched", LabelID: uptr(4), MusicbrainzRecordingID: sptr("other")}
+		updates, _, ok := moveUpdates(move, &kept, []storedRow{source})
+		require.True(t, ok)
+		assert.Empty(t, updates, "a set MusicBrainz id is never overwritten")
+	})
+}
+
 func validPlan() planFile {
 	return planFile{
 		Command: planCommand, FormatVersion: planFormatVersion,

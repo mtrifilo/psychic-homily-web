@@ -379,6 +379,8 @@ func (s *DedupKEXPPlaysSuite) TestPlanThenApplyThenApplyAgain() {
 	s.Equal(after, s.tableState(), "applying the same plan again removes nothing")
 	s.Contains(again, "Rows removed:                                 0")
 	s.Contains(again, "Rows skipped, already gone:                   6")
+	s.Contains(again, "Plays checked (kept row present):             5")
+	s.Contains(again, "Plays skipped, match changed since the plan:  0", "a move whose source row is gone is moot, not a change")
 }
 
 // Two plays both kept under the morning show by KEXP's filing: 3658001's
