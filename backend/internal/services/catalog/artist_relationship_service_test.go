@@ -70,6 +70,23 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) createUser(name stri
 	return user
 }
 
+// editor returns the id of a new user, the person behind a hand-made link.
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) editor() uint {
+	return suite.createUser("editor").ID
+}
+
+// insertComputedLink writes a computed (auto_derived) link directly, with no
+// assertion row, the way a fixture stands in for a job's output.
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) insertComputedLink(a, b uint, relType string) error {
+	src, tgt := catalogm.CanonicalOrder(a, b)
+	return suite.db.Create(&catalogm.ArtistRelationship{
+		SourceArtistID:   src,
+		TargetArtistID:   tgt,
+		RelationshipType: relType,
+		AutoDerived:      true,
+	}).Error
+}
+
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) createShow(title string) uint {
 	slug := fmt.Sprintf("show-%d", time.Now().UnixNano())
 	show := &catalogm.Show{
@@ -96,7 +113,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) createLabel(name str
 }
 
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) addArtistToLabel(labelID, artistID uint) {
-	err := suite.db.Exec("INSERT INTO artist_labels (artist_id, label_id) VALUES (?, ?)", artistID, labelID).Error
+	err := suite.db.Exec("INSERT INTO artist_labels (artist_id, label_id, source) VALUES (?, ?, 'unknown')", artistID, labelID).Error
 	suite.Require().NoError(err)
 }
 
@@ -108,7 +125,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestCreateRelationsh
 	a1 := suite.createArtist("Band A")
 	a2 := suite.createArtist("Band B")
 
-	rel, err := suite.svc.CreateRelationship(a1, a2, "similar", false)
+	rel, err := suite.svc.CreateRelationship(a1, a2, "similar", suite.editor())
 	suite.Require().NoError(err)
 	suite.Require().NotNil(rel)
 	suite.Assert().Equal("similar", rel.RelationshipType)
@@ -120,7 +137,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestCreateRelationsh
 	a2 := suite.createArtist("Band B")
 
 	// Create with reversed order — should still use canonical
-	rel, err := suite.svc.CreateRelationship(a2, a1, "similar", false)
+	rel, err := suite.svc.CreateRelationship(a2, a1, "similar", suite.editor())
 	suite.Require().NoError(err)
 
 	src, tgt := catalogm.CanonicalOrder(a1, a2)
@@ -131,7 +148,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestCreateRelationsh
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestCreateRelationship_SelfRelationship() {
 	a1 := suite.createArtist("Band A")
 
-	_, err := suite.svc.CreateRelationship(a1, a1, "similar", false)
+	_, err := suite.svc.CreateRelationship(a1, a1, "similar", suite.editor())
 	suite.Assert().Error(err)
 	suite.Assert().Contains(err.Error(), "cannot create relationship between an artist and itself")
 }
@@ -140,10 +157,10 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestCreateRelationsh
 	a1 := suite.createArtist("Band A")
 	a2 := suite.createArtist("Band B")
 
-	_, err := suite.svc.CreateRelationship(a1, a2, "similar", false)
+	_, err := suite.svc.CreateRelationship(a1, a2, "similar", suite.editor())
 	suite.Require().NoError(err)
 
-	_, err = suite.svc.CreateRelationship(a1, a2, "similar", false)
+	_, err = suite.svc.CreateRelationship(a1, a2, "similar", suite.editor())
 	suite.Assert().Error(err)
 	suite.Assert().Contains(err.Error(), "relationship already exists")
 }
@@ -152,17 +169,17 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestCreateRelationsh
 	a1 := suite.createArtist("Band A")
 	a2 := suite.createArtist("Band B")
 
-	_, err := suite.svc.CreateRelationship(a1, a2, "similar", false)
+	_, err := suite.svc.CreateRelationship(a1, a2, "similar", suite.editor())
 	suite.Require().NoError(err)
 
-	_, err = suite.svc.CreateRelationship(a1, a2, "side_project", false)
+	_, err = suite.svc.CreateRelationship(a1, a2, "side_project", suite.editor())
 	suite.Require().NoError(err) // Different type = OK
 }
 
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestGetRelationship_Found() {
 	a1 := suite.createArtist("Band A")
 	a2 := suite.createArtist("Band B")
-	_, err := suite.svc.CreateRelationship(a1, a2, "similar", false)
+	_, err := suite.svc.CreateRelationship(a1, a2, "similar", suite.editor())
 	suite.Require().NoError(err)
 
 	rel, err := suite.svc.GetRelationship(a1, a2, "similar")
@@ -173,7 +190,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestGetRelationship_
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestGetRelationship_ReversedOrder() {
 	a1 := suite.createArtist("Band A")
 	a2 := suite.createArtist("Band B")
-	_, err := suite.svc.CreateRelationship(a1, a2, "similar", false)
+	_, err := suite.svc.CreateRelationship(a1, a2, "similar", suite.editor())
 	suite.Require().NoError(err)
 
 	// Query with reversed order — should still find it
@@ -193,9 +210,9 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestGetRelatedArtist
 	a2 := suite.createArtist("Related Band 1")
 	a3 := suite.createArtist("Related Band 2")
 
-	_, err := suite.svc.CreateRelationship(a1, a2, "similar", false)
+	_, err := suite.svc.CreateRelationship(a1, a2, "similar", suite.editor())
 	suite.Require().NoError(err)
-	_, err = suite.svc.CreateRelationship(a1, a3, "shared_bills", true)
+	err = suite.insertComputedLink(a1, a3, "shared_bills")
 	suite.Require().NoError(err)
 
 	related, err := suite.svc.GetRelatedArtists(a1, "", 30)
@@ -208,9 +225,9 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestGetRelatedArtist
 	a2 := suite.createArtist("Similar")
 	a3 := suite.createArtist("Shared")
 
-	_, err := suite.svc.CreateRelationship(a1, a2, "similar", false)
+	_, err := suite.svc.CreateRelationship(a1, a2, "similar", suite.editor())
 	suite.Require().NoError(err)
-	_, err = suite.svc.CreateRelationship(a1, a3, "shared_bills", true)
+	err = suite.insertComputedLink(a1, a3, "shared_bills")
 	suite.Require().NoError(err)
 
 	related, err := suite.svc.GetRelatedArtists(a1, "similar", 30)
@@ -222,7 +239,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestGetRelatedArtist
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDeleteRelationship() {
 	a1 := suite.createArtist("Band A")
 	a2 := suite.createArtist("Band B")
-	_, err := suite.svc.CreateRelationship(a1, a2, "similar", false)
+	_, err := suite.svc.CreateRelationship(a1, a2, "similar", suite.editor())
 	suite.Require().NoError(err)
 
 	err = suite.svc.DeleteRelationship(a1, a2, "similar")
@@ -245,7 +262,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestVote_Upvote() {
 	a1 := suite.createArtist("Band A")
 	a2 := suite.createArtist("Band B")
 	user := suite.createUser("voter")
-	_, err := suite.svc.CreateRelationship(a1, a2, "similar", false)
+	_, err := suite.svc.CreateRelationship(a1, a2, "similar", suite.editor())
 	suite.Require().NoError(err)
 
 	err = suite.svc.Vote(a1, a2, "similar", user.ID, true)
@@ -261,7 +278,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestVote_Downvote() 
 	a1 := suite.createArtist("Band A")
 	a2 := suite.createArtist("Band B")
 	user := suite.createUser("voter")
-	_, err := suite.svc.CreateRelationship(a1, a2, "similar", false)
+	_, err := suite.svc.CreateRelationship(a1, a2, "similar", suite.editor())
 	suite.Require().NoError(err)
 
 	err = suite.svc.Vote(a1, a2, "similar", user.ID, false)
@@ -275,7 +292,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestVote_ChangeDirec
 	a1 := suite.createArtist("Band A")
 	a2 := suite.createArtist("Band B")
 	user := suite.createUser("voter")
-	_, err := suite.svc.CreateRelationship(a1, a2, "similar", false)
+	_, err := suite.svc.CreateRelationship(a1, a2, "similar", suite.editor())
 	suite.Require().NoError(err)
 
 	suite.Require().NoError(suite.svc.Vote(a1, a2, "similar", user.ID, true))
@@ -296,7 +313,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestVote_ScoreUpdate
 	a2 := suite.createArtist("Band B")
 	user1 := suite.createUser("voter1")
 	user2 := suite.createUser("voter2")
-	_, err := suite.svc.CreateRelationship(a1, a2, "similar", false)
+	_, err := suite.svc.CreateRelationship(a1, a2, "similar", suite.editor())
 	suite.Require().NoError(err)
 
 	// Two upvotes
@@ -311,7 +328,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestRemoveVote() {
 	a1 := suite.createArtist("Band A")
 	a2 := suite.createArtist("Band B")
 	user := suite.createUser("voter")
-	_, err := suite.svc.CreateRelationship(a1, a2, "similar", false)
+	_, err := suite.svc.CreateRelationship(a1, a2, "similar", suite.editor())
 	suite.Require().NoError(err)
 
 	suite.Require().NoError(suite.svc.Vote(a1, a2, "similar", user.ID, true))
@@ -326,7 +343,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestGetUserVote_NotV
 	a1 := suite.createArtist("Band A")
 	a2 := suite.createArtist("Band B")
 	user := suite.createUser("voter")
-	_, err := suite.svc.CreateRelationship(a1, a2, "similar", false)
+	_, err := suite.svc.CreateRelationship(a1, a2, "similar", suite.editor())
 	suite.Require().NoError(err)
 
 	vote, err := suite.svc.GetUserVote(a1, a2, "similar", user.ID)
@@ -472,7 +489,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDeriveSharedBill
 	suite.Require().NoError(err)
 
 	// A MANUAL edge of a different type that the reconcile must never sweep.
-	manual, err := suite.svc.CreateRelationship(a1, a3, "similar", false)
+	manual, err := suite.svc.CreateRelationship(a1, a3, "similar", suite.editor())
 	suite.Require().NoError(err)
 	suite.Require().NotNil(manual)
 
@@ -615,9 +632,9 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestGetArtistGraph_B
 	a2 := suite.createArtist("Related Band 1")
 	a3 := suite.createArtist("Related Band 2")
 
-	_, err := suite.svc.CreateRelationship(a1, a2, "similar", false)
+	_, err := suite.svc.CreateRelationship(a1, a2, "similar", suite.editor())
 	suite.Require().NoError(err)
-	_, err = suite.svc.CreateRelationship(a1, a3, "shared_bills", true)
+	err = suite.insertComputedLink(a1, a3, "shared_bills")
 	suite.Require().NoError(err)
 
 	graph, err := suite.svc.GetArtistGraph(a1, nil, 0)
@@ -636,9 +653,9 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestGetArtistGraph_F
 	a2 := suite.createArtist("Similar")
 	a3 := suite.createArtist("Shared")
 
-	_, err := suite.svc.CreateRelationship(a1, a2, "similar", false)
+	_, err := suite.svc.CreateRelationship(a1, a2, "similar", suite.editor())
 	suite.Require().NoError(err)
-	_, err = suite.svc.CreateRelationship(a1, a3, "shared_bills", true)
+	err = suite.insertComputedLink(a1, a3, "shared_bills")
 	suite.Require().NoError(err)
 
 	// Only similar
@@ -655,12 +672,12 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestGetArtistGraph_C
 	a3 := suite.createArtist("Related B")
 
 	// Center connects to both
-	_, err := suite.svc.CreateRelationship(a1, a2, "similar", false)
+	_, err := suite.svc.CreateRelationship(a1, a2, "similar", suite.editor())
 	suite.Require().NoError(err)
-	_, err = suite.svc.CreateRelationship(a1, a3, "similar", false)
+	_, err = suite.svc.CreateRelationship(a1, a3, "similar", suite.editor())
 	suite.Require().NoError(err)
 	// Cross-connection between related artists
-	_, err = suite.svc.CreateRelationship(a2, a3, "shared_bills", true)
+	err = suite.insertComputedLink(a2, a3, "shared_bills")
 	suite.Require().NoError(err)
 
 	graph, err := suite.svc.GetArtistGraph(a1, nil, 0)
@@ -675,7 +692,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestGetArtistGraph_W
 	a2 := suite.createArtist("Related")
 	user := suite.createUser("voter")
 
-	_, err := suite.svc.CreateRelationship(a1, a2, "similar", false)
+	_, err := suite.svc.CreateRelationship(a1, a2, "similar", suite.editor())
 	suite.Require().NoError(err)
 	suite.Require().NoError(suite.svc.Vote(a1, a2, "similar", user.ID, true))
 
@@ -723,7 +740,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestGetArtistGraph_U
 	suite.db.Create(futureShow)
 	suite.addArtistToShow(futureShow.ID, a2)
 
-	_, err := suite.svc.CreateRelationship(a1, a2, "similar", false)
+	_, err := suite.svc.CreateRelationship(a1, a2, "similar", suite.editor())
 	suite.Require().NoError(err)
 
 	graph, err := suite.svc.GetArtistGraph(a1, nil, 0)
@@ -747,9 +764,9 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestGetArtistGraph_P
 	suite.Require().NoError(
 		suite.db.Model(&catalogm.Artist{}).Where("id = ?", a2).Update("bandcamp_embed_url", &embed).Error)
 
-	_, err := suite.svc.CreateRelationship(a1, a2, "similar", false)
+	_, err := suite.svc.CreateRelationship(a1, a2, "similar", suite.editor())
 	suite.Require().NoError(err)
-	_, err = suite.svc.CreateRelationship(a1, a3, "similar", false)
+	_, err = suite.svc.CreateRelationship(a1, a3, "similar", suite.editor())
 	suite.Require().NoError(err)
 
 	graph, err := suite.svc.GetArtistGraph(a1, nil, 0)
@@ -780,7 +797,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestGetArtistGraph_P
 		embed := c.embed
 		suite.Require().NoError(
 			suite.db.Model(&catalogm.Artist{}).Where("id = ?", id).Update("bandcamp_embed_url", &embed).Error)
-		_, err := suite.svc.CreateRelationship(center, id, "similar", false)
+		_, err := suite.svc.CreateRelationship(center, id, "similar", suite.editor())
 		suite.Require().NoError(err)
 	}
 
@@ -932,7 +949,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestGetArtistGraph_F
 
 	// Stored 'similar' relationship with a3 — should NOT appear when
 	// filter is festival_cobill only.
-	_, err := suite.svc.CreateRelationship(a1, a3, "similar", false)
+	_, err := suite.svc.CreateRelationship(a1, a3, "similar", suite.editor())
 	suite.Require().NoError(err)
 
 	graph, err := suite.svc.GetArtistGraph(a1, []string{"festival_cobill"}, 0)
@@ -962,7 +979,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestGetArtistGraph_F
 	suite.addArtistToFestival(fid, a2)
 
 	// Stored 'similar' relationship.
-	_, err := suite.svc.CreateRelationship(a1, a2, "similar", false)
+	_, err := suite.svc.CreateRelationship(a1, a2, "similar", suite.editor())
 	suite.Require().NoError(err)
 
 	// Empty types = STORED types only (PSY-954). festival_cobill is opt-in
@@ -1037,9 +1054,9 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestGetArtistGraph_F
 
 	// Center ↔ a2 and Center ↔ a3 stored similar relationships so they
 	// surface as related artists.
-	_, err := suite.svc.CreateRelationship(a1, a2, "similar", false)
+	_, err := suite.svc.CreateRelationship(a1, a2, "similar", suite.editor())
 	suite.Require().NoError(err)
-	_, err = suite.svc.CreateRelationship(a1, a3, "similar", false)
+	_, err = suite.svc.CreateRelationship(a1, a3, "similar", suite.editor())
 	suite.Require().NoError(err)
 
 	// festival_cobill is opt-in (PSY-954), so request it explicitly to get
@@ -1236,7 +1253,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestGetArtistGraph_C
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestGetRelatedArtists_VoteCounts_Batched() {
 	center := suite.createArtist("Center")
 	other := suite.createArtist("Other")
-	_, err := suite.svc.CreateRelationship(center, other, "similar", false)
+	_, err := suite.svc.CreateRelationship(center, other, "similar", suite.editor())
 	suite.Require().NoError(err)
 
 	u1 := suite.createUser("rvoter1")

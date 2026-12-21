@@ -545,7 +545,11 @@ func (h *LabelHandler) AddArtistToLabelHandler(ctx context.Context, req *AddArti
 		return nil, huma.Error422UnprocessableEntity("artist_id is required")
 	}
 
-	err = h.labelService.AddArtistToLabel(labelID, req.Body.ArtistID)
+	if user == nil {
+		return nil, huma.Error401Unauthorized("Authentication required")
+	}
+
+	err = h.labelService.AddArtistToLabel(labelID, req.Body.ArtistID, user.ID)
 	if err != nil {
 		var labelErr *apperrors.LabelError
 		if errors.As(err, &labelErr) && labelErr.Code == apperrors.CodeLabelNotFound {
@@ -618,7 +622,11 @@ func (h *LabelHandler) AddReleaseToLabelHandler(ctx context.Context, req *AddRel
 		return nil, huma.Error422UnprocessableEntity("release_id is required")
 	}
 
-	err = h.labelService.AddReleaseToLabel(labelID, req.Body.ReleaseID, req.Body.CatalogNumber, req.Body.OverwriteCatalogNumber)
+	if user == nil {
+		return nil, huma.Error401Unauthorized("Authentication required")
+	}
+
+	err = h.labelService.AddReleaseToLabel(labelID, req.Body.ReleaseID, req.Body.CatalogNumber, req.Body.OverwriteCatalogNumber, user.ID)
 	if err != nil {
 		var labelErr *apperrors.LabelError
 		if errors.As(err, &labelErr) && labelErr.Code == apperrors.CodeLabelNotFound {

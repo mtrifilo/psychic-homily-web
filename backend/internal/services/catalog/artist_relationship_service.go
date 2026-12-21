@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,14 +37,20 @@ func NewArtistRelationshipService(database *gorm.DB) *ArtistRelationshipService 
 // CRUD
 // ──────────────────────────────────────────────
 
-// CreateRelationship creates a new artist relationship with canonical ordering.
-func (s *ArtistRelationshipService) CreateRelationship(sourceID, targetID uint, relType string, autoDerived bool) (*catalogm.ArtistRelationship, error) {
+// CreateRelationship creates a hand-made artist relationship with canonical
+// ordering, asserted by the person assertedByUserID. The link and its editor
+// assertion row are written in one transaction. An existing link of the same
+// pair and type is refused and left as it is.
+func (s *ArtistRelationshipService) CreateRelationship(sourceID, targetID uint, relType string, assertedByUserID uint) (*catalogm.ArtistRelationship, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
 	}
 
 	if sourceID == targetID {
 		return nil, fmt.Errorf("cannot create relationship between an artist and itself")
+	}
+	if assertedByUserID == 0 {
+		return nil, fmt.Errorf("a hand-made relationship needs the person who asserts it")
 	}
 
 	src, tgt := catalogm.CanonicalOrder(sourceID, targetID)
@@ -60,11 +67,27 @@ func (s *ArtistRelationshipService) CreateRelationship(sourceID, targetID uint, 
 		SourceArtistID:   src,
 		TargetArtistID:   tgt,
 		RelationshipType: relType,
-		AutoDerived:      autoDerived,
+		AutoDerived:      false,
+	}
+	assertion := &catalogm.ArtistRelationshipAssertion{
+		SourceArtistID:   src,
+		TargetArtistID:   tgt,
+		RelationshipType: relType,
+		Source:           catalogm.ConnectionFactSourceEditor,
+		AssertedByUserID: &assertedByUserID,
 	}
 
-	if err := s.db.Create(rel).Error; err != nil {
-		return nil, fmt.Errorf("failed to create relationship: %w", err)
+	err = s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(rel).Error; err != nil {
+			return fmt.Errorf("failed to create relationship: %w", err)
+		}
+		if err := tx.Create(assertion).Error; err != nil {
+			return fmt.Errorf("failed to record relationship source: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	return rel, nil
@@ -1345,7 +1368,11 @@ const derivedUpsertBatchSize = 500
 //     deleted/unapproved shows / roster changes) — and is deleted. Without this
 //     the stored table diverges from the current derive forever. Votes on a
 //     removed edge are deleted first: the votes FK is ON DELETE NO ACTION, and
-//     the edge no longer exists (maintainer decision, PSY-1332).
+//     the edge no longer exists (maintainer decision, PSY-1332). A removed
+//     edge's assertion rows go with it (ON DELETE CASCADE).
+//   - Sources: every surviving computed row of this type gets its type's
+//     assertion row if it lacks one (assertComputedRelationships). A hand-made
+//     row the upsert lands on gets none and keeps its own.
 //
 // The whole thing runs in one transaction so the upsert + stale-sweep are atomic
 // (a reader never sees a half-reconciled graph; a failure leaves the prior graph
@@ -1393,12 +1420,43 @@ func (s *ArtistRelationshipService) upsertAndReconcileDerived(relType string, re
 			relType, runStart).Error; err != nil {
 			return fmt.Errorf("%s reconcile stale rows: %w", relType, err)
 		}
-		return nil
+		return assertComputedRelationships(tx, relType)
 	})
 	if err != nil {
 		return 0, err
 	}
 	return upserted, nil
+}
+
+// assertComputedRelationships gives every computed (auto_derived) link of
+// relType the assertion row of the source its type maps to, where that row is
+// missing. A hand-made link of the same type gets no computed row, so a
+// computed source sits only on a computed link. A new row's created_at is the
+// link's own created_at: when its job first computed it.
+func assertComputedRelationships(tx *gorm.DB, relType string) error {
+	source, ok := catalogm.ComputedRelationshipSource(relType)
+	if !ok {
+		return fmt.Errorf("%s: no source is defined for computed links of this type", relType)
+	}
+	if err := tx.Exec(`
+		INSERT INTO artist_relationship_assertions
+			(source_artist_id, target_artist_id, relationship_type, source, created_at)
+		SELECT r.source_artist_id, r.target_artist_id, r.relationship_type, @source, r.created_at
+		FROM artist_relationships r
+		WHERE r.relationship_type = @relType
+		  AND r.auto_derived
+		  AND NOT EXISTS (
+			SELECT 1 FROM artist_relationship_assertions a
+			WHERE a.source_artist_id = r.source_artist_id
+			  AND a.target_artist_id = r.target_artist_id
+			  AND a.relationship_type = r.relationship_type
+			  AND a.source = @source
+		  )
+		ON CONFLICT DO NOTHING`,
+		sql.Named("source", source), sql.Named("relType", relType)).Error; err != nil {
+		return fmt.Errorf("%s record link sources: %w", relType, err)
+	}
+	return nil
 }
 
 // ──────────────────────────────────────────────

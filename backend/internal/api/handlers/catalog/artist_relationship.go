@@ -249,7 +249,7 @@ func (h *ArtistRelationshipHandler) CreateRelationshipHandler(ctx context.Contex
 		))
 	}
 
-	_, err := h.relService.CreateRelationship(req.Body.SourceArtistID, req.Body.TargetArtistID, req.Body.Type, false)
+	_, err := h.relService.CreateRelationship(req.Body.SourceArtistID, req.Body.TargetArtistID, req.Body.Type, user.ID)
 	if err != nil {
 		requestID := logger.GetRequestID(ctx)
 		return nil, huma.Error500InternalServerError(

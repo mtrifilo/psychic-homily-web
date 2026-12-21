@@ -149,6 +149,25 @@ CROSS JOIN artists doll_skin
 WHERE playboy.slug = 'playboy-manbaby'
   AND doll_skin.slug = 'doll-skin'
 ON CONFLICT DO NOTHING;
+
+-- Every link carries at least one assertion row naming its source; this
+-- harness is one of our own seed commands.
+INSERT INTO artist_relationship_assertions (
+  source_artist_id,
+  target_artist_id,
+  relationship_type,
+  source
+)
+SELECT
+  LEAST(playboy.id, doll_skin.id),
+  GREATEST(playboy.id, doll_skin.id),
+  'similar',
+  'seed'
+FROM artists playboy
+CROSS JOIN artists doll_skin
+WHERE playboy.slug = 'playboy-manbaby'
+  AND doll_skin.slug = 'doll-skin'
+ON CONFLICT DO NOTHING;
 SQL
 
 echo "==> Seeding labels, releases, and linking them..."
@@ -162,13 +181,13 @@ VALUES
 ON CONFLICT DO NOTHING;
 
 -- Releases linked to seeded artists
-INSERT INTO releases (title, slug, release_type, release_year, created_at, updated_at)
+INSERT INTO releases (title, slug, release_type, release_year, data_source, created_at, updated_at)
 VALUES
-  ('Futures', 'futures', 'lp', 2004, NOW(), NOW()),
-  ('Clarity', 'clarity', 'lp', 1999, NOW(), NOW()),
-  ('Feast of the Mau Mau', 'feast-of-the-mau-mau', 'lp', 1998, NOW(), NOW()),
-  ('Knife Man', 'knife-man', 'lp', 2011, NOW(), NOW()),
-  ('Sundressed EP', 'sundressed-ep', 'ep', 2014, NOW(), NOW())
+  ('Futures', 'futures', 'lp', 2004, 'seed', NOW(), NOW()),
+  ('Clarity', 'clarity', 'lp', 1999, 'seed', NOW(), NOW()),
+  ('Feast of the Mau Mau', 'feast-of-the-mau-mau', 'lp', 1998, 'seed', NOW(), NOW()),
+  ('Knife Man', 'knife-man', 'lp', 2011, 'seed', NOW(), NOW()),
+  ('Sundressed EP', 'sundressed-ep', 'ep', 2014, 'seed', NOW(), NOW())
 ON CONFLICT DO NOTHING;
 
 -- Festival fixture (PSY-904): the festivals table is a real DB-stored entity
@@ -282,6 +301,14 @@ BEGIN
   END IF;
 END $$;
 
+-- Every album label carries at least one assertion row naming its source.
+INSERT INTO release_label_assertions (release_id, label_id, source)
+SELECT rl.release_id, rl.label_id, 'seed'
+FROM release_labels rl
+JOIN releases r ON r.id = rl.release_id
+WHERE r.slug IN ('futures', 'clarity', 'knife-man', 'sundressed-ep')
+ON CONFLICT DO NOTHING;
+
 -- Link artists to labels (artist_labels junction)
 DO $$
 DECLARE
@@ -298,16 +325,16 @@ BEGIN
   SELECT id INTO l_topshelf FROM labels WHERE slug = 'topshelf-records';
 
   IF a_jimmy IS NOT NULL AND l_runforcover IS NOT NULL THEN
-    INSERT INTO artist_labels (artist_id, label_id)
-    VALUES (a_jimmy, l_runforcover) ON CONFLICT DO NOTHING;
+    INSERT INTO artist_labels (artist_id, label_id, source)
+    VALUES (a_jimmy, l_runforcover, 'seed') ON CONFLICT DO NOTHING;
   END IF;
   IF a_ajj IS NOT NULL AND l_topshelf IS NOT NULL THEN
-    INSERT INTO artist_labels (artist_id, label_id)
-    VALUES (a_ajj, l_topshelf) ON CONFLICT DO NOTHING;
+    INSERT INTO artist_labels (artist_id, label_id, source)
+    VALUES (a_ajj, l_topshelf, 'seed') ON CONFLICT DO NOTHING;
   END IF;
   IF a_sundressed IS NOT NULL AND l_topshelf IS NOT NULL THEN
-    INSERT INTO artist_labels (artist_id, label_id)
-    VALUES (a_sundressed, l_topshelf) ON CONFLICT DO NOTHING;
+    INSERT INTO artist_labels (artist_id, label_id, source)
+    VALUES (a_sundressed, l_topshelf, 'seed') ON CONFLICT DO NOTHING;
   END IF;
 END $$;
 SQL
