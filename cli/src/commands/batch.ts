@@ -34,6 +34,8 @@ interface BatchGroupResult {
   updated: number;
   skipped: number;
   errors: number;
+  /** Existing shows whose time backfill failed; kept out of errors, which count failed creates. */
+  backfillErrors: number;
 }
 
 export interface BatchResult {
@@ -43,6 +45,7 @@ export interface BatchResult {
   totalUpdated: number;
   totalSkipped: number;
   totalErrors: number;
+  totalBackfillErrors: number;
 }
 
 // -- Parsing & Validation --
@@ -164,6 +167,7 @@ export async function processBatch(
     totalUpdated: 0,
     totalSkipped: 0,
     totalErrors: 0,
+    totalBackfillErrors: 0,
   };
 
   for (const type of PROCESSING_ORDER) {
@@ -179,6 +183,7 @@ export async function processBatch(
     result.totalUpdated += groupResult.updated;
     result.totalSkipped += groupResult.skipped;
     result.totalErrors += groupResult.errors;
+    result.totalBackfillErrors += groupResult.backfillErrors;
   }
 
   // Final summary
@@ -252,6 +257,7 @@ async function processGroup(
     updated: 0,
     skipped: 0,
     errors: 0,
+    backfillErrors: 0,
   };
 
   switch (type) {
@@ -294,6 +300,7 @@ async function processGroup(
       groupResult.created = result.created;
       groupResult.skipped = result.skipped;
       groupResult.errors = result.failed;
+      groupResult.backfillErrors = result.backfillFailed;
       break;
     }
 

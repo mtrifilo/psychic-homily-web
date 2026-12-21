@@ -1,0 +1,30 @@
+{
+ "events": [
+  {
+   "id": 8069,
+   "title": "EAGLEMANIA – EAGLES Tribute Band",
+   "start_date": "2027-03-26 19:30:00",
+   "all_day": false,
+   "website": "https://eaglemaniaband.com/",
+   "status": "publish",
+   "venue": {
+    "venue": "The Birchmere Music Hall"
+   }
+  },
+  {
+   "id": 8130,
+   "title": "The Birchmere Presents BRIAN CULBERTSON &#8220;The Midnight Tapes Tour&#8221; at the Warner Theatre!",
+   "start_date": "2027-04-08 20:00:00",
+   "all_day": false,
+   "website": "https://www.brianculbertson.com/",
+   "status": "publish",
+   "venue": {
+    "venue": "Warner Theatre"
+   }
+  }
+ ],
+ "rest_url": "https://www.birchmere.com/wp-json/tribe/events/v1/events/?page=2&per_page=50&start_date=2026-12-20 00:00:00&end_date=2028-12-21 23:59:59&status=publish",
+ "previous_rest_url": "https://www.birchmere.com/wp-json/tribe/events/v1/events/?per_page=50&start_date=2026-12-20+00%3A00%3A00&end_date=2028-12-21+23%3A59%3A59&status=publish",
+ "total": 5,
+ "total_pages": 2
+}

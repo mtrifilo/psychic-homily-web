@@ -1,4 +1,4 @@
-import { Command } from "commander";
+import { Command, Option } from "commander";
 import { version } from "../package.json";
 import { readConfig, resolveEnvironment, suggestEnvironment } from "./lib/config";
 import { APIError } from "./lib/api";
@@ -27,6 +27,7 @@ import {
   MAX_FAILURE_REASON_LENGTH,
   MAX_FETCH_CONFIG_BYTES,
 } from "./commands/sources";
+import { runSourcesRun, type RunOptions } from "./commands/sources-run";
 import {
   runRadioArtistCandidates,
   runRadioLabelCandidates,
@@ -218,6 +219,33 @@ sourcesCmd
     const env = await resolveEnvOrExit(program.opts().env);
     await runSourcesFail(entityType, entityId, env, { reason: opts.reason });
   });
+
+sourcesCmd
+  .command("run [entity-type] [entity-id]")
+  .description(
+    "Refresh venue sources from their stored recipe by script: fetch, check, hash, then dry-run the batch " +
+      "through the ph batch path. Writes nothing without --confirm. Sources whose kind has no adapter are skipped",
+  )
+  .option("--stale <n>", "Run the N stalest venue sources whose kind has an adapter (instead of one source)")
+  .option("--max-failures <n>", "With --stale, pass over sources at or over this consecutive-failure count")
+  .option(
+    "--confirm",
+    "Import a changed source's new shows and stamp the refresh with its content hash, stamp an unchanged one, or record a failure",
+  )
+  .option("--json", "Print the per-source report as JSON on stdout")
+  .addOption(
+    new Option("--allow-loopback-feeds", "Permit an http or loopback feed URL for one named source, for a feed served on this machine").hideHelp(),
+  )
+  .action(
+    async (
+      entityType: string | undefined,
+      entityId: string | undefined,
+      opts: Omit<RunOptions, "entityType" | "entityId">,
+    ) => {
+      const env = await resolveEnvOrExit(program.opts().env);
+      await runSourcesRun(env, { entityType, entityId, ...opts });
+    },
+  );
 
 // ─── ph festival ─────────────────────────────────────────────────────────────
 

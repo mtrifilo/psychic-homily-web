@@ -1,0 +1,160 @@
+{
+ "meta": {
+  "total": 6,
+  "locale": "en-US",
+  "page": 1,
+  "rows": 100
+ },
+ "events": [
+  {
+   "eventId": "1518071",
+   "active": true,
+   "age": null,
+   "eventDateTime": "2026-12-21T19:30:00",
+   "eventDateTimeZone": "America/Chicago",
+   "doorDateTime": "2026-12-21T18:30:00",
+   "ticketPriceLow": "$0",
+   "doorPriceLow": "$0",
+   "title": {
+    "headlinersText": "Mannheim Steamroller",
+    "supportingText": null,
+    "tour": null,
+    "eventTitleText": "Mannheim Steamroller"
+   },
+   "ticketing": {
+    "url": "https://www.axs.com/events/1518071/mannheim-steamroller-tickets"
+   },
+   "venue": {
+    "title": "Texas Trust CU Theatre",
+    "city": "Grand Prairie",
+    "state": "TX",
+    "timezone": "America/Chicago"
+   }
+  },
+  {
+   "eventId": "1396781",
+   "active": true,
+   "age": "12 & Over",
+   "eventDateTime": "2026-12-31T21:30:00",
+   "eventDateTimeZone": "America/Chicago",
+   "doorDateTime": "2026-12-31T20:00:00",
+   "ticketPriceLow": "$0",
+   "doorPriceLow": "$0",
+   "title": {
+    "headlinersText": "Gary Owen: No Hard Feelings Tour",
+    "supportingText": null,
+    "tour": null,
+    "eventTitleText": "Gary Owen: No Hard Feelings Tour"
+   },
+   "ticketing": {
+    "url": "https://www.axs.com/events/1396781/gary-owen-no-hard-feelings-tour-tickets"
+   },
+   "venue": {
+    "title": "Texas Trust CU Theatre",
+    "city": "Grand Prairie",
+    "state": "TX",
+    "timezone": "America/Chicago"
+   }
+  },
+  {
+   "eventId": "1704411",
+   "active": true,
+   "age": null,
+   "eventDateTime": "2027-01-15T19:00:00",
+   "eventDateTimeZone": "America/Chicago",
+   "doorDateTime": "2027-01-15T18:00:00",
+   "ticketPriceLow": "$0",
+   "doorPriceLow": "$0",
+   "title": {
+    "headlinersText": "Kenny G",
+    "supportingText": "WITH SPECIAL GUEST: Will Downing",
+    "tour": null,
+    "eventTitleText": "Kenny G"
+   },
+   "ticketing": {
+    "url": "https://www.axs.com/events/1704411/kenny-g-tickets"
+   },
+   "venue": {
+    "title": "Texas Trust CU Theatre",
+    "city": "Grand Prairie",
+    "state": "TX",
+    "timezone": "America/Chicago"
+   }
+  },
+  {
+   "eventId": "1653822",
+   "active": true,
+   "age": null,
+   "eventDateTime": "2027-01-16T20:00:00",
+   "eventDateTimeZone": "America/Chicago",
+   "doorDateTime": "2027-01-16T19:00:00",
+   "ticketPriceLow": "$0",
+   "doorPriceLow": "$0",
+   "title": {
+    "headlinersText": "R and B Winter Groove: Joe",
+    "supportingText": "Leela James, Raheem DeVaughn with special guest Anthony David",
+    "tour": null,
+    "eventTitleText": "R and B Winter Groove: Joe"
+   },
+   "ticketing": {
+    "url": "https://www.axs.com/events/1653822/r-and-b-winter-groove-joe-tickets"
+   },
+   "venue": {
+    "title": "Texas Trust CU Theatre",
+    "city": "Grand Prairie",
+    "state": "TX",
+    "timezone": "America/Chicago"
+   }
+  },
+  {
+   "eventId": "1566299",
+   "active": true,
+   "age": null,
+   "eventDateTime": "2027-02-13T19:00:00",
+   "eventDateTimeZone": "America/Chicago",
+   "doorDateTime": "2027-02-13T17:30:00",
+   "ticketPriceLow": "$0",
+   "doorPriceLow": "$0",
+   "title": {
+    "headlinersText": "TOBYMAC with Jeremy Camp, Seph Schlueter, Katy Nichole: Hits Deep Tour",
+    "supportingText": null,
+    "tour": null,
+    "eventTitleText": "TOBYMAC with Jeremy Camp, Seph Schlueter, Katy Nichole: Hits Deep Tour"
+   },
+   "ticketing": {
+    "url": "https://www.axs.com/events/1566299/tobymac-with-jeremy-camp-seph-schlueter-katy-nichole-hits-deep-tour-tickets"
+   },
+   "venue": {
+    "title": "Texas Trust CU Theatre",
+    "city": "Grand Prairie",
+    "state": "TX",
+    "timezone": "America/Chicago"
+   }
+  },
+  {
+   "eventId": "1617107",
+   "active": true,
+   "age": null,
+   "eventDateTime": "2027-05-08T20:00:00",
+   "eventDateTimeZone": "America/Chicago",
+   "doorDateTime": "2027-05-08T18:30:00",
+   "ticketPriceLow": "$0",
+   "doorPriceLow": "$0",
+   "title": {
+    "headlinersText": "A Perfect Circle with special guest THE CULT",
+    "supportingText": null,
+    "tour": null,
+    "eventTitleText": "A Perfect Circle with special guest THE CULT"
+   },
+   "ticketing": {
+    "url": "https://www.axs.com/events/1617107/a-perfect-circle-with-special-guest-the-cult-tickets"
+   },
+   "venue": {
+    "title": "Texas Trust CU Theatre",
+    "city": "Grand Prairie",
+    "state": "TX",
+    "timezone": "America/Chicago"
+   }
+  }
+ ]
+}

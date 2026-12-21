@@ -1,0 +1,159 @@
+/**
+ * The platform-blind checks and filters a scripted refresh runs on a feed's
+ * events before any write. Pure: the checks that need our API (the venue
+ * resolves, the stored count) take their measured values as arguments.
+ */
+import { printable } from "../radio";
+import { readEventDate } from "../showTimes";
+import type { FeedEvent } from "./types";
+
+/**
+ * PROVISIONAL, to be set from the shadow runs: the feed's upcoming events must
+ * number at least this share of the venue's stored upcoming shows. The stored
+ * count stands in for "the last run's count", which nothing records.
+ */
+export const MIN_FEED_TO_STORED_RATIO = 0.5;
+
+/** PROVISIONAL, to be set from the shadow runs: upcoming events allowed with no act. */
+export const MAX_EVENTS_WITHOUT_LINEUP = 0;
+
+export interface CheckResult {
+  name: string;
+  passed: boolean;
+  /** What was measured, always printed. */
+  measured: string;
+  /** The bar it was held to, when there is one. */
+  limit?: string;
+  provisional?: boolean;
+}
+
+export interface DroppedCounts {
+  feed_excluded: number;
+  other_room: number;
+  undated: number;
+  past: number;
+  /** On or past the last day the API accepts a show without its override. */
+  far_future: number;
+}
+
+export interface Screened {
+  /** The events a refresh would import, in feed order. */
+  upcoming: FeedEvent[];
+  dropped: DroppedCounts;
+  /** The room, dates, upcoming and lineup checks, in that order. */
+  checks: CheckResult[];
+}
+
+/** The days a refresh imports: from `today` up to, not including, `boundDay`. Both venue-local YYYY-MM-DD. */
+export interface ImportWindow {
+  today: string;
+  /**
+   * The venue-local day of the API's event-date bound. Events from this day on
+   * are dropped rather than handed to a batch that refuses them, so the
+   * content hash only ever covers what can be imported: a show the bound
+   * refused today is hashed in, and imported, once it falls inside.
+   */
+  boundDay: string;
+}
+
+/** Room names compared with case and spacing ignored. */
+function roomKey(room: string | undefined): string {
+  return (room ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/**
+ * Keep the recipe's room. With no room_name, a feed that files events under
+ * more than one room fails: the script cannot tell which room is this venue.
+ */
+function filterRoom(events: FeedEvent[], roomName: string | undefined): { kept: FeedEvent[]; check: CheckResult } {
+  if (roomName !== undefined) {
+    const kept = events.filter((e) => roomKey(e.room) === roomKey(roomName));
+    return {
+      kept,
+      check: { name: "room", passed: true, measured: `${kept.length} of ${events.length} events are in room "${roomName}"` },
+    };
+  }
+  const rooms = [...new Set(events.map((e) => e.room).filter((r): r is string => !!r).map(roomKey))];
+  let measured: string;
+  if (rooms.length === 0) measured = "no room named in the feed";
+  else if (rooms.length === 1) measured = "one room in the feed";
+  else measured = `the feed names ${rooms.length} rooms (${rooms.slice(0, 5).join(", ")}); set fetch_config.room_name`;
+  return { kept: events, check: { name: "room", passed: rooms.length <= 1, measured } };
+}
+
+/**
+ * Drop what the feed marks off, other rooms, undated, past and far-future
+ * events, and check the rest. Past events are dropped, not failed: feeds
+ * commonly keep tonight's and recent events listed, and those are not a broken
+ * feed. Today (venue-local) counts as upcoming. A date that does not read as a
+ * day fails. So does a feed left with no upcoming event at all: an empty
+ * feed, a renamed date field (every event undated), a renamed room, or a feed
+ * of only past events all look like that, and stamping one as refreshed would
+ * hide the breakage.
+ */
+export function screenEvents(events: FeedEvent[], roomName: string | undefined, zone: string, window: ImportWindow): Screened {
+  const listed = events.filter((e) => !e.feedExcluded);
+  const room = filterRoom(listed, roomName);
+
+  const upcoming: FeedEvent[] = [];
+  const unreadable: FeedEvent[] = [];
+  let undated = 0;
+  let past = 0;
+  let farFuture = 0;
+  for (const e of room.kept) {
+    if (e.date === null) undated++;
+    else if (readEventDate(e.date, zone)?.kind !== "day") unreadable.push(e);
+    else if (e.date < window.today) past++;
+    else if (e.date >= window.boundDay) farFuture++;
+    else upcoming.push(e);
+  }
+  const dated = room.kept.length - undated;
+
+  const noLineup = upcoming.filter((e) => e.acts.length === 0).length;
+  return {
+    upcoming,
+    dropped: {
+      feed_excluded: events.length - listed.length,
+      other_room: listed.length - room.kept.length,
+      undated,
+      past,
+      far_future: farFuture,
+    },
+    checks: [
+      room.check,
+      {
+        name: "dates",
+        passed: unreadable.length === 0,
+        measured:
+          unreadable.length === 0
+            ? `every date of ${dated} reads as a day`
+            : `${unreadable.length} of ${dated} dates do not read as a day (first: "${printable(String(unreadable[0].date)).slice(0, 40)}")`,
+      },
+      {
+        name: "upcoming",
+        passed: upcoming.length > 0,
+        measured: `${upcoming.length} of ${events.length} feed events are upcoming at this venue`,
+        limit: "at least 1",
+      },
+      {
+        name: "lineup",
+        passed: noLineup <= MAX_EVENTS_WITHOUT_LINEUP,
+        measured: `${noLineup} of ${upcoming.length} upcoming events have no act`,
+        limit: `at most ${MAX_EVENTS_WITHOUT_LINEUP}`,
+        provisional: true,
+      },
+    ],
+  };
+}
+
+/** The count check, against the venue's stored upcoming shows as the proxy. */
+export function countCheck(upcoming: number, stored: number): CheckResult {
+  const needed = stored * MIN_FEED_TO_STORED_RATIO;
+  return {
+    name: "count",
+    passed: upcoming >= needed,
+    measured: `${upcoming} upcoming in the feed; ${stored} upcoming stored (proxy for the last run)`,
+    limit: `at least ${MIN_FEED_TO_STORED_RATIO} x stored = ${needed}`,
+    provisional: true,
+  };
+}

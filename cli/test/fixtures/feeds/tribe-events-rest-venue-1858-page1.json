@@ -1,0 +1,41 @@
+{
+ "events": [
+  {
+   "id": 8209,
+   "title": "MICKY DOLENZ – 60 Years Of The Monkees",
+   "start_date": "2027-02-25 19:30:00",
+   "all_day": false,
+   "website": "https://mickydolenz.com/",
+   "status": "publish",
+   "venue": {
+    "venue": "The Birchmere Music Hall"
+   }
+  },
+  {
+   "id": 8163,
+   "title": "An Evening with TOM RUSH &#038; special guest JOHN GORKA",
+   "start_date": "2027-03-20 19:30:00",
+   "all_day": false,
+   "website": "https://www.tomrush.com/",
+   "status": "publish",
+   "venue": {
+    "venue": "The Birchmere Music Hall"
+   }
+  },
+  {
+   "id": 7819,
+   "title": "RICKY SKAGGS &#038; KENTUCKY THUNDER",
+   "start_date": "2027-01-08 19:30:00",
+   "all_day": false,
+   "website": "https://rickyskaggs.com/",
+   "status": "publish",
+   "venue": {
+    "venue": "The Birchmere Music Hall"
+   }
+  }
+ ],
+ "rest_url": "https://www.birchmere.com/wp-json/tribe/events/v1/events/?page=1&per_page=50&start_date=2026-12-20 00:00:00&end_date=2028-12-21 23:59:59&status=publish",
+ "next_rest_url": "https://www.birchmere.com/wp-json/tribe/events/v1/events/?per_page=50&start_date=2026-12-20+00%3A00%3A00&end_date=2028-12-21+23%3A59%3A59&status=publish&page=2",
+ "total": 5,
+ "total_pages": 2
+}

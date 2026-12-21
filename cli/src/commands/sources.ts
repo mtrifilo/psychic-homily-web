@@ -128,6 +128,15 @@ export function normalizeFailureReason(reason: string | undefined): string | und
   return trimmed;
 }
 
+/**
+ * A failure reason cut to MAX_FAILURE_REASON_LENGTH characters, for a reason a
+ * script composes from feed text, where refusing the whole record would lose it.
+ */
+export function truncateFailureReason(reason: string): string {
+  const chars = [...reason];
+  return chars.length <= MAX_FAILURE_REASON_LENGTH ? reason : `${chars.slice(0, MAX_FAILURE_REASON_LENGTH - 3).join("")}...`;
+}
+
 /** Table rows for `ph sources stale`, header first. Server text is made printable. */
 export function staleRows(sources: SourceConfigInfo[]): string[][] {
   const rows: string[][] = [["TYPE", "ID", "LAST REFRESHED", "FAILS", "KIND", "SOURCE URL", "LAST FAILURE"]];
