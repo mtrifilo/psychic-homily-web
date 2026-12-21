@@ -527,6 +527,13 @@ type radioCycleResult struct {
 	err error
 }
 
+// Each radio loop hands its cycle context only to reportRadioCycle; the cycle
+// bodies run without it. Shutdown stops a cycle through stopCh, checked between
+// stations and shows, and through runStationSyncWithShutdownCancel, which
+// cancels an open station run. A kill mid-cycle can leave a sync run row
+// 'running', a schedule scrape part-applied, or the janitor's reconciles
+// part-applied.
+//
 // reportRadioCycle logs a failed result and records it on the running cycle's
 // run state (a no-op outside a managed cycle). The error is dropped exactly
 // when the scheduler records the cycle as interrupted, which is when the loop's
@@ -577,7 +584,7 @@ func noSuccessfulShowFetch(imp *contracts.RadioImportResult) bool {
 func providerErrorSummary(err error) string {
 	msg := err.Error()
 	visitErrorTree(err, func(e error) {
-		switch e := e.(type) {
+		switch e := e.(type) { //nolint:errorlint // visitErrorTree hands over each wrapped error in turn
 		case *RadioHTTPError:
 			msg = strings.ReplaceAll(msg, e.Error(),
 				fmt.Sprintf("%s returned status %d", e.Provider, e.StatusCode))
@@ -602,7 +609,7 @@ func visitErrorTree(err error, visit func(error)) {
 		return
 	}
 	visit(err)
-	switch w := err.(type) {
+	switch w := err.(type) { //nolint:errorlint // this is the unwrapping itself
 	case interface{ Unwrap() error }:
 		visitErrorTree(w.Unwrap(), visit)
 	case interface{ Unwrap() []error }:

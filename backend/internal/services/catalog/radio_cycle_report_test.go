@@ -47,8 +47,10 @@ func TestStationRunTally(t *testing.T) {
 	noShows := &contracts.RadioImportResult{}
 	t.Run("every station with no successful show fetch fails", func(t *testing.T) {
 		var tally stationRunTally
-		if !tally.fetchRunCompleted(noFetch) || !tally.fetchRunCompleted(noFetch) {
-			t.Fatal("a run whose every show fetch failed counts as failed")
+		for range 2 {
+			if !tally.fetchRunCompleted(noFetch) {
+				t.Fatal("a run whose every show fetch failed counts as failed")
+			}
 		}
 		err := tally.failure("station fetch")
 		want := "every attempted station fetch failed (2 of 2): 2 with no successful show fetch; show fetches 0 of 6 succeeded"
