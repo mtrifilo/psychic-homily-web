@@ -1,7 +1,7 @@
 /**
- * Glyph sampling + color/font helpers for the Scrying Grid hero wordmark
- * (PSY-1137). Canvas2D — the same proven approach as the approved /admin/hero-lab
- * prototype, promoted to production.
+ * Glyph sampling + color/font helpers for the Scrying Grid hero wordmark.
+ * Canvas2D, grown from the /admin/hero-lab prototype; the lab's own copy
+ * (app/admin/hero-lab/_lib/canvas.ts) is not kept in step with this one.
  *
  * The wordmark is rasterized to an offscreen canvas at the container's size,
  * then its alpha channel is walked on a fixed grid to produce a point cloud
@@ -85,9 +85,11 @@ export function sampleWordmark(widthDev: number, heightDev: number, opts: Sample
   const canvas = document.createElement('canvas')
   canvas.width = Math.max(1, Math.round(widthDev))
   canvas.height = Math.max(1, Math.round(heightDev))
-  // One getImageData per rebuild (rare) — willReadFrequently would force a slower
-  // CPU backing store, the opposite of what a single read wants.
-  const ctx = canvas.getContext('2d')
+  // CPU-backed: this canvas is drawn once, read once and dropped. On a
+  // GPU-backed canvas, getImageData is a synchronous readback from the GPU
+  // process on the main thread, inside the home page's mount; under software GL,
+  // as the e2e specs run Chromium, it can freeze the page for tens of seconds.
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
   if (!ctx) return []
 
   const pad = opts.padScale ?? 1
