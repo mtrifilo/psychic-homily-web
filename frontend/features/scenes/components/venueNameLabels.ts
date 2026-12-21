@@ -108,6 +108,9 @@ export function mountVenueNameLabels(
 
   let sizes = measure()
   const layout = () => {
+    // A label measured while the container had no layout (hidden, or not
+    // yet sized) has no size; measure again until every label has one.
+    if (sizes.some((size) => size.width === 0 || size.height === 0)) sizes = measure()
     const candidates: VenueNameCandidate[] = venues.map((pin, i) => ({
       pin,
       box: topAnchoredBox(

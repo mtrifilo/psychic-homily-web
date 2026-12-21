@@ -254,6 +254,30 @@ describe('mountVenueNameLabels', () => {
     expect(stub.state.markers.filter((m) => m.element.dataset.testid === 'atlas-venue-label')).toHaveLength(1)
   })
 
+  it('measures again at the next settle a label that had no size, as in a container not yet laid out', () => {
+    let laidOut = false
+    const sizedLater = (name: string) => {
+      const el = document.createElement('div')
+      el.textContent = name
+      el.getBoundingClientRect = () => rect(0, 0, laidOut ? name.length * CHAR_PX : 0, laidOut ? LINE_PX : 0)
+      return el
+    }
+    const busy = venue({ id: 1, name: 'Crescent Ballroom', upcomingShowCount: 20, lat: 33.45 })
+    const quiet = venue({ id: 2, name: 'Linger Longer', upcomingShowCount: 2, lat: 33.451 })
+    map.place(busy, 100, 110)
+    map.place(quiet, 100, 100)
+    mountVenueNameLabels(map as unknown as maplibregl.Map, {
+      venues: [quiet, busy],
+      labelElement: sizedLater,
+      stackMarkers: [],
+    })
+    // Empty boxes overlap nothing.
+    expect(drawnNames(map)).toEqual(['Crescent Ballroom', 'Linger Longer'])
+    laidOut = true
+    map.fire('moveend')
+    expect(drawnNames(map)).toEqual(['Crescent Ballroom'])
+  })
+
   it('leaves no probe behind after measuring', () => {
     const a = venue({ id: 1, name: 'Crescent Ballroom' })
     map.place(a, 100, 100)

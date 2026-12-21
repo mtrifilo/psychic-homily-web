@@ -231,6 +231,15 @@ describe('labelledVenuePinIds', () => {
     expect([...ids]).toEqual([2])
   })
 
+  it('counts pins as one point when they share a stack key, beyond its six decimals', () => {
+    const empty = { left: 10, top: 10, right: 10, bottom: 10 }
+    const ids = labelledVenuePinIds([
+      { pin: pin({ id: 1, lat: 33.44838, upcomingShowCount: 4 }), box: empty },
+      { pin: pin({ id: 2, lat: 33.4483800001, upcomingShowCount: 11 }), box: empty },
+    ])
+    expect([...ids]).toEqual([2])
+  })
+
   it('hides a name that overlaps a stack marker, however busy the venue', () => {
     const busy = { pin: pin({ id: 1, upcomingShowCount: 57 }), box: box(0, 0) }
     const clear = { pin: pin({ id: 2, lat: 30.3, upcomingShowCount: 1 }), box: box(0, 100) }

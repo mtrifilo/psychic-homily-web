@@ -197,9 +197,10 @@ export function resolveAtlasCityPov(
 // venue. The test is plain intersection of the boxes as drawn, with no margin,
 // so names come back as the camera zooms in and yield as it zooms out.
 //
-// Pins at the same point always collide, whatever their boxes measure: the
-// centroid fallback puts every venue without a servable street geocode on one
-// point, and their names must never stamp on top of each other.
+// Pins at the same point (the same venuePinPointKey, the key stacks group
+// by) always collide, whatever their boxes measure: the centroid fallback
+// puts every venue without a servable street geocode on one point, and their
+// names must never stamp on top of each other.
 //
 // The boxes are screen projections, so the caller recomputes them when the
 // camera settles, never per animation frame: a per-frame pass would churn the
@@ -233,9 +234,9 @@ export function labelledVenuePinIds(
   for (const candidate of byActivity) {
     const { pin, box } = candidate
     if (blockers.some((b) => screenBoxesOverlap(box, b))) continue
+    const point = venuePinPointKey(pin.lng, pin.lat)
     const collides = kept.some(
-      (k) =>
-        (k.pin.lng === pin.lng && k.pin.lat === pin.lat) || screenBoxesOverlap(box, k.box),
+      (k) => venuePinPointKey(k.pin.lng, k.pin.lat) === point || screenBoxesOverlap(box, k.box),
     )
     if (!collides) kept.push(candidate)
   }
