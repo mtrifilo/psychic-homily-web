@@ -212,7 +212,7 @@ describe("squarespace-events: rooms, titles and acts", () => {
       "SATURDAY 12.26",
       "2026-12-26",
     ];
-    const notOnlyDates = ["December 26 with The Larks", "Friday Night Live", "Sat Dec 26 8pm", "June", "The Mays", "Band 1999"];
+    const notOnlyDates = ["December 26 with The Larks", "Friday Night Live", "Sat Dec 26 8pm", "June", "The Mays", "Band 1999", "13.5", "50/50", "24/7", "Dec 99", "June 44"];
     const events = parse(
       "America/Los_Angeles",
       withUpcoming([...onlyDates, ...notOnlyDates].map((title, i) => ({ id: `t${i}`, title, startDate: 1798344000000 }))),
@@ -221,21 +221,31 @@ describe("squarespace-events: rooms, titles and acts", () => {
     notOnlyDates.forEach((title, i) => expect({ title, read: events[onlyDates.length + i].acts.length > 0 }).toEqual({ title, read: true }));
   });
 
-  test("a date before a subtitle names no act either, and a bill edit in its excerpt still reads as changed", () => {
+  test("a date before a subtitle names no act; its whole title, then the excerpt, is its title", () => {
+    const event = (title: string, excerpt?: string) =>
+      parse("America/Los_Angeles", withUpcoming([{ id: "s1", title, startDate: 1798344000000, excerpt }]))[0];
+    expect(event("Saturday, December 26, 2026 - SOLD OUT")).toMatchObject({ acts: [], title: "Saturday, December 26, 2026 - SOLD OUT" });
+    expect(event("Fri 12/26 - The Larks w/ The Owls")).toMatchObject({ acts: [], title: "Fri 12/26 - The Larks w/ The Owls" });
+    expect(event("Fri 12/26 - The Larks w/ The Owls", "<p>Doors at 6</p>")).toMatchObject({
+      acts: [],
+      title: "Fri 12/26 - The Larks w/ The Owls / Doors at 6",
+    });
+    expect(event("Dec 26: Holiday Show \u2013 All Ages")).toMatchObject({ acts: [], title: "Dec 26: Holiday Show \u2013 All Ages" });
+    expect([...event(`Dec 26: ${"Band ".repeat(30)}`, `<p>${"x".repeat(100)}</p>`).title!].length).toBe(200);
+  });
+
+  test("a bill edit in a date-before-subtitle title or in its excerpt reads as changed", () => {
     const today = "2026-12-21";
-    const titles = ["Saturday, December 26, 2026 - SOLD OUT", "Dec 26: Holiday Show", "Saturday, December 26, 2026 \u2013 All Ages"];
-    const read = (excerpt: string) =>
-      eventEntries(
-        parse(
-          "America/Los_Angeles",
-          withUpcoming(titles.map((title, i) => ({ id: `s${i}`, title, startDate: 1798344000000, excerpt }))),
-        ),
-      );
-    const events = parse(
-      "America/Los_Angeles",
-      withUpcoming(titles.map((title, i) => ({ id: `s${i}`, title, startDate: 1798344000000, excerpt: "<p>Band One</p>" }))),
-    );
-    expect(events.map((e) => [e.acts, e.title])).toEqual(titles.map(() => [[], "Band One"]));
-    expect(compareEvents(read("<p>Band Two</p>"), read("<p>Band One</p>"), today).changed.count).toBe(titles.length);
+    const entries = (title: string, excerpt?: string) =>
+      eventEntries(parse("America/Los_Angeles", withUpcoming([{ id: "s1", title, startDate: 1798344000000, excerpt }])));
+    const stored = entries("Fri 12/26 - The Larks w/ The Owls", "<p>Doors at 6</p>");
+    for (const [title, excerpt] of [
+      ["Fri 12/26 - The Larks w/ The Wrens", "<p>Doors at 6</p>"],
+      ["Fri 12/26 - The Larks w/ The Owls - CANCELLED", "<p>Doors at 6</p>"],
+      ["Fri 12/26 - The Larks w/ The Owls", "<p>Doors at 7</p>"],
+    ]) {
+      expect({ title, excerpt, changed: compareEvents(entries(title, excerpt), stored, today).changed.count }).toEqual({ title, excerpt, changed: 1 });
+    }
+    expect(compareEvents(entries("Fri 12/26 - The Larks w/ The Owls", "<p>Doors at 6</p>"), stored, today).changed.count).toBe(0);
   });
 });

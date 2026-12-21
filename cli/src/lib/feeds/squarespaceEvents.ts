@@ -14,12 +14,11 @@
  * (HTML-decoded; the bill is the text before its subtitle, split by the
  * shared rule) and location.addressTitle (the room).
  *
- * A title that is a date and nothing else, or a date before a subtitle
- * ("Saturday, December 26, 2026", as one venue titles every night), names no
+ * A title that is a date and nothing else ("Saturday, December 26, 2026",
+ * as one venue titles every night), or a date before a subtitle, names no
  * act: the event keeps its day from startDate and is read with no acts, so it
- * is counted, not dropped. Its title is the excerpt as plain text (where such
- * a venue writes the bill), so an edit to the bill changes the event's hash;
- * acts are never read from it.
+ * is counted, not dropped. Its title is the text a bill edit would change
+ * (see datedTitle), so such an edit changes the event's hash.
  *
  * Not read: fullUrl (FeedEvent has no event-page field, and the page is the
  * venue's own, not a ticket link), body (free-text HTML with ticket links),
@@ -59,9 +58,9 @@ function toEvent(raw: Record<string, unknown>, zone: string): FeedEvent {
   const title = cleanHtmlText(raw.title);
   const event: FeedEvent = { date: start.day, acts: [] };
   if (start.clock) event.musicAt = start.clock;
-  if (isDateTitle(title)) {
-    const excerpt = excerptTitle(raw.excerpt);
-    if (excerpt) event.title = excerpt;
+  const dated = datedTitle(title, plainText(raw.excerpt));
+  if (dated !== null) {
+    if (dated) event.title = dated;
   } else {
     event.acts = billActs(title);
     const eventTitle = titleBeyondAct(title, event.acts[0]?.name);
@@ -75,7 +74,7 @@ function toEvent(raw: Record<string, unknown>, zone: string): FeedEvent {
 }
 
 /**
- * The most characters of an excerpt kept as a title. The title is hashed in
+ * The most characters kept in a dated event's title. The title is hashed in
  * full and cut only for the stored list's label (MAX_EVENT_TITLE_LENGTH in
  * eventList.ts), so this cap stays above that label's: a bill edit within the
  * first MAX_EXCERPT_TITLE_LENGTH characters changes the hash, a later one
@@ -83,11 +82,29 @@ function toEvent(raw: Record<string, unknown>, zone: string): FeedEvent {
  */
 export const MAX_EXCERPT_TITLE_LENGTH = 200;
 
-/** An excerpt's HTML as plain text, capped; undefined when it has no text. */
-function excerptTitle(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const text = cleanHtmlText(value.replace(/<[^>]*>/g, " "));
-  if (text === "") return undefined;
+/**
+ * The title of an event whose title names a date where a bill would be, or
+ * null when it does not (its title is then read as a bill). Such an event has
+ * no acts, so its title is the text a bill edit would change, for change
+ * detection and the report's sample line:
+ *  - the title is a date and nothing else: the excerpt, where such a venue
+ *    writes the bill ("" when there is none);
+ *  - a date before a subtitle ("Fri 12/26 - The Larks w/ The Owls"): the
+ *    whole title, then " / " and the excerpt when there is one.
+ * Either is capped at MAX_EXCERPT_TITLE_LENGTH.
+ */
+function datedTitle(title: string, excerpt: string): string | null {
+  if (DATE_ONLY.test(title)) return capped(excerpt);
+  if (DATE_ONLY.test(textBeforeSubtitle(title))) return capped(excerpt ? `${title} / ${excerpt}` : title);
+  return null;
+}
+
+/** HTML as plain text: tags dropped, entities decoded, whitespace collapsed. */
+function plainText(value: unknown): string {
+  return typeof value === "string" ? cleanHtmlText(value.replace(/<[^>]*>/g, " ")) : "";
+}
+
+function capped(text: string): string {
   const chars = [...text];
   return chars.length <= MAX_EXCERPT_TITLE_LENGTH ? text : chars.slice(0, MAX_EXCERPT_TITLE_LENGTH).join("").trimEnd();
 }
@@ -124,27 +141,22 @@ const WEEKDAY =
   "(?:mon(?:day)?|tue(?:s(?:day)?)?|weds?(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\\.?";
 const MONTH =
   "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?";
-const DAY = "\\d{1,2}(?:st|nd|rd|th)?";
+const DAY_NUMBER = "(?:0?[1-9]|[12]\\d|3[01])";
+const MONTH_NUMBER = "(?:0?[1-9]|1[0-2])";
+const DAY = `${DAY_NUMBER}(?:st|nd|rd|th)?`;
 const YEAR = "(?:,?\\s*\\d{4})";
 /**
  * A text that is a calendar date and nothing else: an optional weekday (then
  * a comma, a period, a dash or a space), then one of "December 26[, 2026]",
  * "26 December[ 2026]", "12/26[/2026]" (also with "-" or "."), or
- * "2026-12-26", with an optional closing period.
+ * "2026-12-26", with an optional closing period. Month numbers run 1 to 12
+ * and day numbers 1 to 31, so "50/50" or "24/7" is not a date. A date spelling
+ * this does not match is read as a bill: the date becomes an act and the
+ * excerpt is not read, so a later bill edit in the excerpt does not change
+ * the event's hash.
  */
 const DATE_ONLY = new RegExp(
   `^(?:${WEEKDAY}(?:\\s*[,.]\\s*|\\s*[-\\u2013\\u2014]\\s*|\\s+))?` +
-    `(?:${MONTH}\\s*${DAY}${YEAR}?|${DAY}\\s+${MONTH}${YEAR}?|\\d{1,2}[/.-]\\d{1,2}(?:[/.-]\\d{2,4})?|\\d{4}-\\d{2}-\\d{2})\\.?$`,
+    `(?:${MONTH}\\s*${DAY}${YEAR}?|${DAY}\\s+${MONTH}${YEAR}?|${MONTH_NUMBER}[/.-]${DAY_NUMBER}(?:[/.-]\\d{2,4})?|\\d{4}-${MONTH_NUMBER}-${DAY_NUMBER})\\.?$`,
   "i",
 );
-
-/**
- * Whether a title names a date and no act: the whole title is a date, or the
- * text before its subtitle is ("Saturday, December 26 - SOLD OUT"). A date
- * spelling DATE_ONLY does not match is read as a bill instead: the date
- * becomes an act and the excerpt is not read, so a later bill edit in the
- * excerpt does not change the event's hash.
- */
-function isDateTitle(title: string): boolean {
-  return DATE_ONLY.test(title) || DATE_ONLY.test(textBeforeSubtitle(title));
-}
