@@ -76,7 +76,7 @@ export async function readFeed(
     if (pages >= MAX_FEED_PAGES) throw new FeedError(`the feed runs past ${MAX_FEED_PAGES} pages`);
     if (seen.has(url)) throw new FeedError("the feed's next-page link repeats a page");
     seen.add(url);
-    const page = adapter.parsePage(await fetchText(url), url);
+    const page = adapter.parsePage(await fetchText(url));
     pages++;
     events.push(...page.events);
     if (page.nextUrl !== undefined) {

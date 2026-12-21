@@ -10,8 +10,8 @@
  * kept), offers.lowPrice, offers.url (the ticket link) and location.name (the
  * room).
  */
-import { cleanText, httpUrl, positivePrice, sameName, splitLocalDateTime } from "./fields";
-import { isObject, objectOrEmpty, parseFeedJSON } from "./json";
+import { cleanText, httpUrl, positivePrice, sameName, splitLocalDateTime, titleBeyondAct } from "./fields";
+import { isObject, mapFeedEvents, objectOrEmpty, parseFeedJSON } from "./json";
 import { FeedError, type FeedAct, type FeedAdapter, type FeedEvent, type FeedPage } from "./types";
 
 const KIND = "prekindle-json";
@@ -32,12 +32,7 @@ export const prekindleJsonAdapter: FeedAdapter = {
       throw new FeedError(`${KIND}: the html field is not a JSON event list`);
     }
     if (!Array.isArray(events)) throw new FeedError(`${KIND}: the html field is not a JSON event list`);
-    return {
-      events: events.map((raw, index) => {
-        if (!isObject(raw)) throw new FeedError(`${KIND}: event ${index + 1} is not an object`);
-        return toEvent(raw);
-      }),
-    };
+    return { events: mapFeedEvents(events, KIND, toEvent) };
   },
 };
 
@@ -48,7 +43,8 @@ function toEvent(raw: Record<string, unknown>): FeedEvent {
   const offers = objectOrEmpty(raw.offers);
 
   const event: FeedEvent = { date: start.day, acts };
-  if (name && (!acts[0] || !sameName(name, acts[0].name))) event.title = name;
+  const title = titleBeyondAct(name, acts[0]?.name);
+  if (title) event.title = title;
   if (start.clock) event.musicAt = start.clock;
   const price = positivePrice(offers.lowPrice);
   if (price !== undefined) event.price = price;

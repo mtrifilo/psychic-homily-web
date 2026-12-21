@@ -122,3 +122,12 @@ export function sameName(a: string, b: string): boolean {
   const key = (s: string) => cleanText(s).normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase();
   return key(a) === key(b);
 }
+
+/**
+ * A source title worth keeping: present, and saying more than the first act's
+ * name alone. Undefined otherwise, so a bare act name is not stored as a title.
+ */
+export function titleBeyondAct(title: string, firstAct: string | undefined): string | undefined {
+  if (!title) return undefined;
+  return firstAct !== undefined && sameName(title, firstAct) ? undefined : title;
+}

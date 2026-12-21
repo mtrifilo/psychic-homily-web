@@ -12,8 +12,6 @@ function fixture(name: string): string {
   return readFileSync(join(import.meta.dir, "fixtures", "feeds", name), "utf8");
 }
 
-const AEG_URL = "https://aegwebprod.blob.core.windows.net/json/events/10/events.json";
-const PREKINDLE_URL = "https://www.prekindle.com/api/events/organizer-markup/24545708303657769";
 const TRIBE_URL = "https://www.birchmere.com/wp-json/tribe/events/v1/events?per_page=50&start_date=2026-12-20";
 
 /** A fetcher over recorded bodies keyed by URL; any other URL is a test bug. */
@@ -61,7 +59,7 @@ describe("parseRecipe", () => {
 });
 
 describe("aeg-json", () => {
-  const page = aegJsonAdapter.parsePage(fixture("aeg-json-venue-1486.json"), AEG_URL);
+  const page = aegJsonAdapter.parsePage(fixture("aeg-json-venue-1486.json"));
 
   test("reads every recorded event", () => {
     expect(page.events).toHaveLength(6);
@@ -121,7 +119,7 @@ describe("aeg-json", () => {
     const doc = JSON.parse(fixture("aeg-json-venue-1486.json"));
     doc.events[0].active = false;
     doc.events[1].eventDateTime = "TBD";
-    const [inactive, tbd] = aegJsonAdapter.parsePage(JSON.stringify(doc), AEG_URL).events;
+    const [inactive, tbd] = aegJsonAdapter.parsePage(JSON.stringify(doc)).events;
     expect(inactive.feedExcluded).toBe("inactive");
     expect(tbd.date).toBeNull();
     expect(tbd.musicAt).toBeUndefined();
@@ -130,20 +128,20 @@ describe("aeg-json", () => {
   test("a price above $0 is read", () => {
     const doc = JSON.parse(fixture("aeg-json-venue-1486.json"));
     doc.events[0].ticketPriceLow = "$45.50";
-    expect(aegJsonAdapter.parsePage(JSON.stringify(doc), AEG_URL).events[0].price).toBe(45.5);
+    expect(aegJsonAdapter.parsePage(JSON.stringify(doc)).events[0].price).toBe(45.5);
   });
 
   test("a truncated or foreign document is the feed's failure", () => {
     const doc = JSON.parse(fixture("aeg-json-venue-1486.json"));
     doc.meta.total = 99;
-    expect(() => aegJsonAdapter.parsePage(JSON.stringify(doc), AEG_URL)).toThrow(/lists 99 events but carries 6/);
-    expect(() => aegJsonAdapter.parsePage("<html>", AEG_URL)).toThrow(/not valid JSON/);
-    expect(() => aegJsonAdapter.parsePage('{"items":[]}', AEG_URL)).toThrow(/no events array/);
+    expect(() => aegJsonAdapter.parsePage(JSON.stringify(doc))).toThrow(/lists 99 events but carries 6/);
+    expect(() => aegJsonAdapter.parsePage("<html>")).toThrow(/not valid JSON/);
+    expect(() => aegJsonAdapter.parsePage('{"items":[]}')).toThrow(/no events array/);
   });
 });
 
 describe("prekindle-json", () => {
-  const page = prekindleJsonAdapter.parsePage(fixture("prekindle-json-venue-557.json"), PREKINDLE_URL);
+  const page = prekindleJsonAdapter.parsePage(fixture("prekindle-json-venue-557.json"));
 
   test("reads the JSON list inside the html string", () => {
     expect(page.events).toHaveLength(5);
@@ -174,14 +172,14 @@ describe("prekindle-json", () => {
     events[0].eventStatus = "http://schema.org/EventCancelled";
     delete events[1].eventStatus;
     doc.html = JSON.stringify(events);
-    const parsed = prekindleJsonAdapter.parsePage(JSON.stringify(doc), PREKINDLE_URL).events;
+    const parsed = prekindleJsonAdapter.parsePage(JSON.stringify(doc)).events;
     expect(parsed[0].feedExcluded).toBe("status EventCancelled");
     expect(parsed[1].feedExcluded).toBe("no event status");
   });
 
   test("a body without the html list is the feed's failure", () => {
-    expect(() => prekindleJsonAdapter.parsePage('{"events":[]}', PREKINDLE_URL)).toThrow(/no html string/);
-    expect(() => prekindleJsonAdapter.parsePage('{"html":"<div>"}', PREKINDLE_URL)).toThrow(/not a JSON event list/);
+    expect(() => prekindleJsonAdapter.parsePage('{"events":[]}')).toThrow(/no html string/);
+    expect(() => prekindleJsonAdapter.parsePage('{"html":"<div>"}')).toThrow(/not a JSON event list/);
   });
 });
 
@@ -199,7 +197,7 @@ describe("tribe-events-rest", () => {
   });
 
   test("decodes titles, reads the start as music_at, and keeps the subtitle off the bill", () => {
-    const page = tribeEventsRestAdapter.parsePage(fixture("tribe-events-rest-venue-1858-page1.json"), TRIBE_URL);
+    const page = tribeEventsRestAdapter.parsePage(fixture("tribe-events-rest-venue-1858-page1.json"));
     const [dolenz, rush, skaggs] = page.events;
     expect(dolenz).toMatchObject({
       date: "2027-02-25",
@@ -220,7 +218,7 @@ describe("tribe-events-rest", () => {
   test("an all-day event states no music time", () => {
     const doc = JSON.parse(fixture("tribe-events-rest-venue-1858-page1.json"));
     doc.events[0].all_day = true;
-    expect(tribeEventsRestAdapter.parsePage(JSON.stringify(doc), TRIBE_URL).events[0].musicAt).toBeUndefined();
+    expect(tribeEventsRestAdapter.parsePage(JSON.stringify(doc)).events[0].musicAt).toBeUndefined();
   });
 });
 
@@ -252,7 +250,7 @@ describe("readFeed", () => {
     const loop: FeedAdapter = {
       kind: "loop",
       firstUrl: () => "https://x.test/p",
-      parsePage: (_body, url) => ({ events: [], nextUrl: url }),
+      parsePage: () => ({ events: [], nextUrl: "https://x.test/p" }),
     };
     await expect(readFeed(loop, { url: "" }, "2026-12-20", async () => "{}")).rejects.toThrow(/repeats a page/);
     let n = 0;

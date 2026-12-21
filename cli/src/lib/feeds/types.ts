@@ -66,7 +66,7 @@ export interface FeedAdapter {
   /** The URL of the first page, given the recipe and the venue-local run date. */
   firstUrl(recipe: Recipe, runDate: string): string;
   /** Parse one page. Throws FeedError when the body is not this platform's shape. */
-  parsePage(body: string, pageUrl: string): FeedPage;
+  parsePage(body: string): FeedPage;
 }
 
 /**

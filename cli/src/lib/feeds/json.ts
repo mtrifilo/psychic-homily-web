@@ -1,4 +1,4 @@
-import { FeedError } from "./types";
+import { FeedError, type FeedEvent } from "./types";
 
 export type JSONObject = Record<string, unknown>;
 
@@ -18,4 +18,19 @@ export function parseFeedJSON(body: string, kind: string): unknown {
 /** The value as an object, or an empty one, for reading optional nested fields. */
 export function objectOrEmpty(value: unknown): JSONObject {
   return isObject(value) ? value : {};
+}
+
+/**
+ * Map a feed's raw event list through an adapter's reader. Every entry must be
+ * an object; one that is not fails the page, naming its position.
+ */
+export function mapFeedEvents(
+  list: unknown[],
+  kind: string,
+  toEvent: (raw: JSONObject) => FeedEvent,
+): FeedEvent[] {
+  return list.map((raw, index) => {
+    if (!isObject(raw)) throw new FeedError(`${kind}: event ${index + 1} is not an object`);
+    return toEvent(raw);
+  });
 }

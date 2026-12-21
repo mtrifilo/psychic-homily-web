@@ -16,7 +16,8 @@
  *
  * Only the events a refresh would import are hashed (after the room, feed
  * status and past-date filters), so "unchanged" means the batch would be the
- * same as the one last stamped.
+ * same as the one last stamped. The fields hashed are the fields
+ * batchShowItems carries: change them together.
  */
 import { createHash } from "node:crypto";
 import type { FeedEvent } from "./types";

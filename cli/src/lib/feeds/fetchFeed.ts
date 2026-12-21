@@ -35,6 +35,8 @@ export interface FeedFetchOptions {
   resolve?: (hostname: string) => Promise<string[]>;
   /** The gap between requests to one host; SAME_HOST_GAP_MS unless a test sets it. */
   sameHostGapMs?: number;
+  /** The HTTP client, injectable so tests never open a socket. */
+  fetchImpl?: (url: URL, init: RequestInit) => Promise<Response>;
 }
 
 async function resolveAll(hostname: string): Promise<string[]> {
@@ -171,6 +173,7 @@ export async function assertFetchableUrl(raw: string, options: FeedFetchOptions 
 export function createFeedFetcher(options: FeedFetchOptions = {}): FeedFetcher {
   const lastRequestAt = new Map<string, number>();
   const gap = options.sameHostGapMs ?? SAME_HOST_GAP_MS;
+  const send = options.fetchImpl ?? ((url: URL, init: RequestInit) => fetch(url, init));
 
   async function paced(host: string): Promise<void> {
     const last = lastRequestAt.get(host);
@@ -186,7 +189,7 @@ export function createFeedFetcher(options: FeedFetchOptions = {}): FeedFetcher {
       await paced(url.host);
       let response: Response;
       try {
-        response = await fetch(url, {
+        response = await send(url, {
           method: "GET",
           redirect: "manual",
           headers: { "User-Agent": FEED_USER_AGENT, Accept: "application/json, */*;q=0.5" },

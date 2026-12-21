@@ -14,8 +14,8 @@
  * there is a headliner. The supporting line is the feed's own comma list, so
  * commas split it; a leading "with special guest(s)" makes its acts guests.
  */
-import { cleanText, httpUrl, positivePrice, sameName, splitLocalDateTime } from "./fields";
-import { isObject, objectOrEmpty, parseFeedJSON } from "./json";
+import { cleanText, httpUrl, positivePrice, splitLocalDateTime, titleBeyondAct } from "./fields";
+import { isObject, mapFeedEvents, objectOrEmpty, parseFeedJSON } from "./json";
 import { dedupeParts, readSupportLine, splitBill, textBeforeSubtitle, type BillPart } from "./lineup";
 import { FeedError, type FeedAct, type FeedAdapter, type FeedEvent, type FeedPage } from "./types";
 
@@ -35,12 +35,7 @@ export const aegJsonAdapter: FeedAdapter = {
         `${KIND}: the feed lists ${total} events but carries ${doc.events.length}; a paged AEG feed is not read`,
       );
     }
-    return {
-      events: doc.events.map((raw, index) => {
-        if (!isObject(raw)) throw new FeedError(`${KIND}: event ${index + 1} is not an object`);
-        return toEvent(raw);
-      }),
-    };
+    return { events: mapFeedEvents(doc.events, KIND, toEvent) };
   },
 };
 
@@ -89,7 +84,7 @@ function billActs(headline: string, supporting: string): FeedAct[] {
 
 /** The headline when it says more than the act, else "<act>: <tour>" when a tour is set. */
 function showTitle(headline: string, tour: string, firstAct: string | undefined): string | undefined {
-  if (headline && (!firstAct || !sameName(headline, firstAct))) return headline;
-  if (tour && firstAct) return `${firstAct}: ${tour}`;
-  return undefined;
+  const beyond = titleBeyondAct(headline, firstAct);
+  if (beyond !== undefined) return beyond;
+  return tour && firstAct ? `${firstAct}: ${tour}` : undefined;
 }

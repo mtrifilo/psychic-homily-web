@@ -14,11 +14,13 @@ import { APIClient, APIError } from "../lib/api";
 import type { EnvironmentConfig } from "../lib/types";
 import * as display from "../lib/display";
 import { printable, printableJSON } from "../lib/radio";
-import { dayInZone, readEventDate } from "../lib/showTimes";
+import { dayInZone } from "../lib/showTimes";
 import { resolveVenueTimezone } from "../lib/timezone";
-import { adapterFor, parseRecipe, readFeed, scriptedKinds, FeedError, type FeedEvent, type FeedFetcher } from "../lib/feeds";
+import { adapterFor, parseRecipe, readFeed, scriptedKinds, FeedError, type FeedAdapter, type FeedFetcher } from "../lib/feeds";
+import { batchShowItems, type BatchShowItem, type VenueRow } from "../lib/feeds/batchItems";
 import { contentHash } from "../lib/feeds/contentHash";
 import { createFeedFetcher } from "../lib/feeds/fetchFeed";
+import { countCheck, screenEvents, type CheckResult, type DroppedCounts } from "../lib/feeds/screen";
 import { processBatch, type BatchResult } from "./batch";
 import { resolveVenues } from "./submit-show";
 import {
@@ -27,38 +29,9 @@ import {
   parseEntity,
   recordFailure,
   recordRefresh,
-  MAX_FAILURE_REASON_LENGTH,
+  truncateFailureReason,
   type SourceConfigInfo,
 } from "./sources";
-
-/**
- * PROVISIONAL, to be set from the shadow runs: the feed's upcoming events must
- * number at least this share of the venue's stored upcoming shows. The stored
- * count stands in for "the last run's count", which nothing records.
- */
-export const MIN_FEED_TO_STORED_RATIO = 0.5;
-
-/** PROVISIONAL, to be set from the shadow runs: upcoming events allowed with no act. */
-export const MAX_EVENTS_WITHOUT_LINEUP = 0;
-
-/** The venue fields the runner reads (GET /venues/{id}). */
-export interface VenueRow {
-  id: number;
-  name: string;
-  city: string;
-  state: string;
-  timezone?: string | null;
-}
-
-export interface CheckResult {
-  name: string;
-  passed: boolean;
-  /** What was measured, always printed. */
-  measured: string;
-  /** The bar it was held to, when there is one. */
-  limit?: string;
-  provisional?: boolean;
-}
 
 export type Outcome = "unchanged" | "changed" | "failed" | "error";
 
@@ -69,7 +42,7 @@ export interface SourceReport {
   kind: string | null;
   events_seen: number;
   events_kept: number;
-  dropped: { feed_excluded: number; other_room: number; undated: number; past: number };
+  dropped: DroppedCounts;
   checks: CheckResult[];
   outcome: Outcome;
   /** Shows the batch would create (dry run) or created (--confirm). */
@@ -83,9 +56,6 @@ export interface SourceReport {
   failure_recorded: boolean;
   reason?: string;
 }
-
-/** A show item in the shape `ph batch` reads. */
-export type BatchShowItem = { entity_type: "show" } & Record<string, unknown>;
 
 export interface RunDeps {
   client: APIClient;
@@ -110,8 +80,9 @@ export interface SelectedSources {
   noAdapter: SourceConfigInfo[];
 }
 
-function hasAdapter(source: SourceConfigInfo): boolean {
-  return source.entity_type === "venue" && adapterFor(source.fetch_kind) !== undefined;
+/** The adapter that refreshes this source, or undefined: only venue sources are scripted. */
+function adapterForSource(source: SourceConfigInfo): FeedAdapter | undefined {
+  return source.entity_type === "venue" ? adapterFor(source.fetch_kind) : undefined;
 }
 
 /**
@@ -132,7 +103,7 @@ export async function selectSources(client: APIClient, selection: Selection): Pr
     const { entityType, entityId } = parseEntity(selection.entityType, selection.entityId);
     if (entityType !== "venue") throw new Error("Only venue sources are refreshed by script");
     const source = await getSource(client, entityType, String(entityId));
-    return hasAdapter(source) ? { run: [source], noAdapter: [] } : { run: [], noAdapter: [source] };
+    return adapterForSource(source) ? { run: [source], noAdapter: [] } : { run: [], noAdapter: [source] };
   }
 
   const n = Number(selection.stale);
@@ -142,7 +113,7 @@ export async function selectSources(client: APIClient, selection: Selection): Pr
   const noAdapter: SourceConfigInfo[] = [];
   for (const source of all) {
     if (run.length >= n) break;
-    (hasAdapter(source) ? run : noAdapter).push(source);
+    (adapterForSource(source) ? run : noAdapter).push(source);
   }
   return { run, noAdapter };
 }
@@ -183,66 +154,17 @@ async function storedUpcomingCount(client: APIClient, id: number): Promise<numbe
   return typeof res.total === "number" ? res.total : 0;
 }
 
-/** Room names compared with case and spacing ignored. */
-function roomKey(room: string | undefined): string {
-  return (room ?? "").trim().replace(/\s+/g, " ").toLowerCase();
-}
-
 /**
- * Keep the recipe's room. With no room_name, a feed that files events under
- * more than one room fails: the script cannot tell which room is this venue.
+ * The batch finds its venue by name, so the source's venue must resolve, by
+ * that same match, to itself rather than to a similarly named venue.
  */
-function filterRoom(events: FeedEvent[], roomName: string | undefined): { kept: FeedEvent[]; check: CheckResult } {
-  if (roomName !== undefined) {
-    const kept = events.filter((e) => roomKey(e.room) === roomKey(roomName));
-    return {
-      kept,
-      check: {
-        name: "room",
-        passed: true,
-        measured: `${kept.length} of ${events.length} events are in room "${roomName}"`,
-      },
-    };
-  }
-  const rooms = [...new Set(events.map((e) => e.room).filter((r): r is string => !!r).map(roomKey))];
-  return {
-    kept: events,
-    check: {
-      name: "room",
-      passed: rooms.length <= 1,
-      measured:
-        rooms.length <= 1
-          ? `${rooms.length === 0 ? "no room named" : "one room"} in the feed`
-          : `the feed names ${rooms.length} rooms (${rooms.slice(0, 5).join(", ")}); set fetch_config.room_name`,
-    },
-  };
-}
-
-/** Build the show items `ph batch` reads, at the source's own venue. */
-export function batchShowItems(events: FeedEvent[], venue: VenueRow): BatchShowItem[] {
-  return events.map((e) => {
-    const item: BatchShowItem = {
-      entity_type: "show",
-      event_date: e.date,
-      city: venue.city,
-      state: venue.state,
-      venues: [{ name: venue.name, city: venue.city, state: venue.state }],
-      artists: e.acts.map((a) => (a.setType ? { name: a.name, set_type: a.setType } : { name: a.name })),
-    };
-    if (e.title) item.title = e.title;
-    if (e.doorsAt) item.doors_at = e.doorsAt;
-    if (e.musicAt) item.music_at = e.musicAt;
-    if (e.price !== undefined) item.price = e.price;
-    if (e.doorPrice !== undefined) item.door_price = e.doorPrice;
-    if (e.ticketUrl) item.ticket_url = e.ticketUrl;
-    if (e.ageRequirement) item.age_requirement = e.ageRequirement;
-    return item;
-  });
-}
-
-function truncateReason(reason: string): string {
-  const chars = [...reason];
-  return chars.length <= MAX_FAILURE_REASON_LENGTH ? reason : `${chars.slice(0, MAX_FAILURE_REASON_LENGTH - 3).join("")}...`;
+async function venueCheck(client: APIClient, venue: VenueRow): Promise<CheckResult> {
+  const [resolved] = await resolveVenues(client, [{ name: venue.name, city: venue.city, state: venue.state }]);
+  let measured: string;
+  if (resolved?.id === venue.id) measured = `"${venue.name}" resolves to venue ${venue.id}`;
+  else if (resolved?.id !== undefined) measured = `"${venue.name}" resolves to venue ${resolved.id} ("${resolved.name}"), not ${venue.id}`;
+  else measured = `"${venue.name}" does not resolve to any venue`;
+  return { name: "venue", passed: resolved?.id === venue.id, measured };
 }
 
 function failedChecksReason(checks: CheckResult[]): string {
@@ -262,7 +184,7 @@ export async function refreshSource(source: SourceConfigInfo, deps: RunDeps, con
   const label = `scripted refresh (${source.fetch_kind ?? "no kind"})`;
   const fail = async (reason: string): Promise<SourceReport> => {
     report.outcome = "failed";
-    report.reason = truncateReason(`${label}: ${reason}`);
+    report.reason = truncateFailureReason(`${label}: ${reason}`);
     if (confirm) {
       try {
         await recordFailure(deps.client, source.entity_type, String(source.entity_id), report.reason);
@@ -276,8 +198,8 @@ export async function refreshSource(source: SourceConfigInfo, deps: RunDeps, con
   };
 
   try {
-    const adapter = adapterFor(source.fetch_kind);
-    if (!adapter || source.entity_type !== "venue") throw new FeedError("no adapter for this source");
+    const adapter = adapterForSource(source);
+    if (!adapter) throw new FeedError("no adapter for this source");
     const recipe = parseRecipe(source.fetch_config);
     const venue = await getVenue(deps.client, source.entity_id);
     report.venue_name = venue.name;
@@ -288,60 +210,12 @@ export async function refreshSource(source: SourceConfigInfo, deps: RunDeps, con
     report.events_seen = events.length;
     report.checks.push({ name: "fetch", passed: true, measured: `${events.length} events on ${pages} page(s)` });
 
-    const listed = events.filter((e) => !e.feedExcluded);
-    report.dropped.feed_excluded = events.length - listed.length;
-
-    const room = filterRoom(listed, recipe.roomName);
-    report.dropped.other_room = listed.length - room.kept.length;
-    report.checks.push(room.check);
-
-    const dated = room.kept.filter((e) => e.date !== null);
-    report.dropped.undated = room.kept.length - dated.length;
-    const unreadable = dated.filter((e) => readEventDate(e.date, zone)?.kind !== "day");
-    report.checks.push({
-      name: "dates",
-      passed: unreadable.length === 0,
-      measured:
-        unreadable.length === 0
-          ? `every date of ${dated.length} reads as a day`
-          : `${unreadable.length} of ${dated.length} dates do not read as a day (first: "${printable(String(unreadable[0].date)).slice(0, 40)}")`,
-    });
-    // Past events are dropped, not failed: feeds commonly keep tonight's and
-    // recent events listed, and those are not a broken feed. Today counts.
-    const upcoming = dated.filter((e) => !unreadable.includes(e) && (e.date as string) >= today);
-    report.dropped.past = dated.length - unreadable.length - upcoming.length;
+    const { upcoming, dropped, checks } = screenEvents(events, recipe.roomName, zone, today);
+    report.dropped = dropped;
     report.events_kept = upcoming.length;
-
-    const noLineup = upcoming.filter((e) => e.acts.length === 0).length;
-    report.checks.push({
-      name: "lineup",
-      passed: noLineup <= MAX_EVENTS_WITHOUT_LINEUP,
-      measured: `${noLineup} of ${upcoming.length} upcoming events have no act`,
-      limit: `at most ${MAX_EVENTS_WITHOUT_LINEUP}`,
-      provisional: true,
-    });
-
-    const [resolved] = await resolveVenues(deps.client, [{ name: venue.name, city: venue.city, state: venue.state }]);
-    const resolvesHere = resolved?.id === venue.id;
-    report.checks.push({
-      name: "venue",
-      passed: resolvesHere,
-      measured: resolvesHere
-        ? `"${venue.name}" resolves to venue ${venue.id}`
-        : resolved?.id !== undefined
-          ? `"${venue.name}" resolves to venue ${resolved.id} ("${resolved.name}"), not ${venue.id}`
-          : `"${venue.name}" does not resolve to any venue`,
-    });
-
-    const stored = await storedUpcomingCount(deps.client, venue.id);
-    const needed = stored * MIN_FEED_TO_STORED_RATIO;
-    report.checks.push({
-      name: "count",
-      passed: upcoming.length >= needed,
-      measured: `${upcoming.length} upcoming in the feed; ${stored} upcoming stored (proxy for the last run)`,
-      limit: `at least ${MIN_FEED_TO_STORED_RATIO} x stored = ${needed}`,
-      provisional: true,
-    });
+    report.checks.push(...checks);
+    report.checks.push(await venueCheck(deps.client, venue));
+    report.checks.push(countCheck(upcoming.length, await storedUpcomingCount(deps.client, venue.id)));
 
     if (report.checks.some((c) => !c.passed)) return await fail(failedChecksReason(report.checks));
 

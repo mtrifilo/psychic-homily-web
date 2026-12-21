@@ -27,7 +27,7 @@ import {
   MAX_FAILURE_REASON_LENGTH,
   MAX_FETCH_CONFIG_BYTES,
 } from "./commands/sources";
-import { runSourcesRun } from "./commands/sources-run";
+import { runSourcesRun, type RunOptions } from "./commands/sources-run";
 import {
   runRadioArtistCandidates,
   runRadioLabelCandidates,
@@ -240,7 +240,7 @@ sourcesCmd
     async (
       entityType: string | undefined,
       entityId: string | undefined,
-      opts: { stale?: string; maxFailures?: string; confirm?: boolean; json?: boolean; allowLoopbackFeeds?: boolean },
+      opts: Omit<RunOptions, "entityType" | "entityId">,
     ) => {
       const env = await resolveEnvOrExit(program.opts().env);
       await runSourcesRun(env, { entityType, entityId, ...opts });

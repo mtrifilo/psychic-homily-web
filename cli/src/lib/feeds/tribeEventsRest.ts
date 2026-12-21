@@ -16,8 +16,8 @@
  * channel prices), so neither is a ticket link or a price without a
  * per-venue recipe field to say so.
  */
-import { cleanHtmlText, sameName, splitLocalDateTime } from "./fields";
-import { isObject, objectOrEmpty, parseFeedJSON } from "./json";
+import { cleanHtmlText, splitLocalDateTime, titleBeyondAct } from "./fields";
+import { isObject, mapFeedEvents, objectOrEmpty, parseFeedJSON } from "./json";
 import { splitBill, textBeforeSubtitle } from "./lineup";
 import { FeedError, type FeedAct, type FeedAdapter, type FeedEvent, type FeedPage, type Recipe } from "./types";
 
@@ -40,12 +40,7 @@ export const tribeEventsRestAdapter: FeedAdapter = {
     if (!isObject(doc) || !Array.isArray(doc.events)) {
       throw new FeedError(`${KIND}: the response has no events array`);
     }
-    const page: FeedPage = {
-      events: doc.events.map((raw, index) => {
-        if (!isObject(raw)) throw new FeedError(`${KIND}: event ${index + 1} is not an object`);
-        return toEvent(raw);
-      }),
-    };
+    const page: FeedPage = { events: mapFeedEvents(doc.events, KIND, toEvent) };
     if (typeof doc.next_rest_url === "string" && doc.next_rest_url !== "") page.nextUrl = doc.next_rest_url;
     return page;
   },
@@ -59,7 +54,8 @@ function toEvent(raw: Record<string, unknown>): FeedEvent {
   const start = splitLocalDateTime(raw.start_date);
 
   const event: FeedEvent = { date: start.day, acts };
-  if (title && (!acts[0] || !sameName(title, acts[0].name))) event.title = title;
+  const eventTitle = titleBeyondAct(title, acts[0]?.name);
+  if (eventTitle) event.title = eventTitle;
   if (start.clock && raw.all_day !== true) event.musicAt = start.clock;
   const room = cleanHtmlText(objectOrEmpty(raw.venue).venue);
   if (room) event.room = room;
