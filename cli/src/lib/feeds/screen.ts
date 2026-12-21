@@ -74,12 +74,12 @@ function filterRoom(events: FeedEvent[], roomNames: string[] | undefined): { kep
         check: { name: "room", passed: true, measured: `${kept.length} of ${events.length} events are in room "${roomNames[0]}"` },
       };
     }
-    // With a list, each listed room's count (events of any date) and the rooms
-    // dropped are printed, so a listed room the feed renamed shows as a low
-    // count next to its new name instead of hiding behind the other rooms.
+    // With a list, each listed room's count (events of any date) and every
+    // dropped room with its count, most events first, are printed, as is the
+    // count of dropped events naming no room. A listed room the feed renamed,
+    // or stopped naming, then shows as a low count next to where its events went.
     const inRoom = (name: string) => kept.filter((e) => roomKey(e.room) === roomKey(name)).length;
-    const dropped = distinctRooms(events.filter((e) => !keys.has(roomKey(e.room))));
-    const droppedNote = dropped.length === 0 ? "" : `; dropped rooms: ${dropped.slice(0, 5).join(", ")}${dropped.length > 5 ? ", ..." : ""}`;
+    const droppedNote = describeDropped(events.filter((e) => !keys.has(roomKey(e.room))));
     return {
       kept,
       check: {
@@ -95,6 +95,21 @@ function filterRoom(events: FeedEvent[], roomNames: string[] | undefined): { kep
   else if (rooms.length === 1) measured = "one room in the feed";
   else measured = `the feed names ${rooms.length} rooms (${rooms.slice(0, 5).join(", ")}); set fetch_config.room_name to this venue's room or list of rooms`;
   return { kept: events, check: { name: "room", passed: rooms.length <= 1, measured } };
+}
+
+/** "; dropped rooms: side stage (4), patio (1); 2 events name no room", or "" when nothing was dropped. */
+function describeDropped(dropped: FeedEvent[]): string {
+  const counts = new Map<string, number>();
+  let unnamed = 0;
+  for (const e of dropped) {
+    if (!e.room) unnamed++;
+    else counts.set(roomKey(e.room), (counts.get(roomKey(e.room)) ?? 0) + 1);
+  }
+  const rooms = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([room, n]) => `${room} (${n})`);
+  const parts = [];
+  if (rooms.length > 0) parts.push(`dropped rooms: ${rooms.join(", ")}`);
+  if (unnamed > 0) parts.push(`${unnamed} dropped event${unnamed === 1 ? " names" : "s name"} no room`);
+  return parts.map((p) => `; ${p}`).join("");
 }
 
 /** The rooms the events name, as roomKeys, in feed order; events naming no room are left out. */

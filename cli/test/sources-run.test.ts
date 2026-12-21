@@ -631,7 +631,7 @@ describe("checkSource: a room list", () => {
     const r = await checkSource(mohawk(MOHAWK_ROOMS), mohawkDeps([...MOHAWK_EVENTS, OTHER_ROOM_EVENT]).deps, DRY_RUN);
     const room = r.checks.find((c) => c.name === "room")!;
     expect(room.passed).toBe(true);
-    expect(room.measured).toBe('4 of 5 events are in rooms "Mohawk Indoor" (2), "Mohawk Outdoor" (2); dropped rooms: side stage');
+    expect(room.measured).toBe('4 of 5 events are in rooms "Mohawk Indoor" (2), "Mohawk Outdoor" (2); dropped rooms: side stage (1)');
     expect(r.dropped.other_room).toBe(1);
     expect(r.events_kept).toBe(3);
     expect(r.content_hash).toBe(both.content_hash!);
@@ -649,9 +649,24 @@ describe("checkSource: a room list", () => {
     expect(r.checks.find((c) => c.name === "room")).toEqual({
       name: "room",
       passed: true,
-      measured: '2 of 4 events are in rooms "Mohawk Indoor" (2), "Mohawk Outdoor" (0); dropped rooms: mohawk outside',
+      measured: '2 of 4 events are in rooms "Mohawk Indoor" (2), "Mohawk Outdoor" (0); dropped rooms: mohawk outside (2)',
     });
     expect(r.dropped.other_room).toBe(2);
+  });
+
+  test("the room check lists every dropped room by count, most first, and counts dropped events naming no room", async () => {
+    const unnamed = MOHAWK_EVENTS.map((e) =>
+      (e.location as { name: string }).name === "Mohawk Outdoor" ? { ...e, location: {} } : e,
+    );
+    const feed = [...unnamed, OTHER_ROOM_EVENT, prekindleEvent(6, "2027-01-13", "Patio"), prekindleEvent(7, "2027-01-14", "Patio")];
+    const r = await checkSource(mohawk(MOHAWK_ROOMS), mohawkDeps(feed).deps, DRY_RUN);
+    expect(r.checks.find((c) => c.name === "room")).toEqual({
+      name: "room",
+      passed: true,
+      measured:
+        '2 of 7 events are in rooms "Mohawk Indoor" (2), "Mohawk Outdoor" (0); dropped rooms: patio (2), side stage (1); 2 dropped events name no room',
+    });
+    expect(r.dropped.other_room).toBe(5);
   });
 
   test("with no room named, the two-room feed still fails the room check, naming the rooms", async () => {
@@ -690,6 +705,16 @@ describe("sharedFetchPlan", () => {
     expect(fetcherFor(1)).toBe(direct);
     expect(fetcherFor(2)).toBe(direct);
     expect(fetcherFor(3)).toBe(first);
+  });
+
+  test("tribe recipes whose recorded start_date differs share one fetcher: the run date replaces it", () => {
+    const tribeAt = (url: string) =>
+      source({ entity_id: TRIBE_VENUE.id, fetch_kind: "tribe-events-rest", fetch_config: { fetch: [{ url }] } });
+    const base = "https://www.birchmere.com/wp-json/tribe/events/v1/events?per_page=50";
+    const fetcherFor = sharedFetchPlan([tribeAt(`${base}&start_date=2026-06-01`), tribeAt(`${base}&start_date=<today>`)], direct);
+    const first = fetcherFor(0);
+    expect(first).not.toBe(direct);
+    expect(fetcherFor(1)).toBe(first);
   });
 
   test("a group's cache is released once its last source has it", async () => {

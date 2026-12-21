@@ -360,20 +360,28 @@ export async function checkSource(source: SourceDetail, deps: RunDeps, mode: Wri
 
 // --- Shared feeds ---
 
+/** One fixed run date for grouping: an adapter that dates its first request then dates every source's alike. */
+const PLAN_RUN_DATE = "2000-01-01";
+
 /**
  * The fetcher each selected source (by index) is checked with. Sources on one
- * operator's calendar share a feed: those whose recipes name the same fetch
- * URL share one shareFeedFetches cache, so each URL is requested once, and
- * each source still filters, hashes and checks the answer on its own. A
- * group's cache is released once its last source has been handed it, so a run
- * holds only the bodies of groups still in progress. A source whose recipe URL
- * no other selected source names, or whose recipe does not parse (its check
- * fails on that), fetches directly, exactly as a single-source run does.
+ * operator's calendar share a feed: those whose first requests match, the run
+ * date aside, share one shareFeedFetches cache, so each request URL is sent
+ * once, and each source still filters, hashes and checks the answer on its
+ * own. The cache is keyed by the real request URL, so group members whose
+ * dated requests differ (venues in different time zones) still fetch
+ * separately. A group's cache is released once its last source has been
+ * handed it, so a run holds only the bodies of groups still in progress. A
+ * source whose request no other selected source shares, or whose recipe does
+ * not parse (its check fails on that), fetches directly, exactly as a
+ * single-source run does.
  */
 export function sharedFetchPlan(sources: SourceConfigInfo[], fetchText: FeedFetcher): (index: number) => FeedFetcher {
   const keys = sources.map((s) => {
+    const adapter = adapterForSource(s);
+    if (!adapter) return undefined;
     try {
-      return parseRecipe(s.fetch_config).url;
+      return adapter.firstUrl(parseRecipe(s.fetch_config), PLAN_RUN_DATE);
     } catch {
       return undefined;
     }
