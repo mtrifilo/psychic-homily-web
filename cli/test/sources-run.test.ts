@@ -717,19 +717,30 @@ describe("sharedFetchPlan", () => {
     expect(fetcherFor(1)).toBe(first);
   });
 
-  test("a group's cache is released once its last source has it", async () => {
-    let sent = 0;
+  test("interleaved groups each share their own fetcher", async () => {
+    const sent: string[] = [];
     const counting: FeedFetcher = async (url) => {
-      sent++;
+      sent.push(url);
       return { body: "", url };
     };
-    const fetcherFor = sharedFetchPlan([at(PREKINDLE_URL), at(PREKINDLE_URL)], counting);
-    await fetcherFor(0)(PREKINDLE_URL);
-    await fetcherFor(1)(PREKINDLE_URL);
-    expect(sent).toBe(1);
-    // Asked again past its last source, the plan holds no cache for the group.
-    await fetcherFor(1)(PREKINDLE_URL);
-    expect(sent).toBe(2);
+    const OTHER = "https://www.prekindle.com/api/events/organizer-markup/1000000000000000003";
+    const fetcherFor = sharedFetchPlan([at(PREKINDLE_URL), at(OTHER), at(PREKINDLE_URL), at(OTHER)], counting);
+    const fetchers = [0, 1, 2, 3].map(fetcherFor);
+    expect(fetchers[2]).toBe(fetchers[0]);
+    expect(fetchers[3]).toBe(fetchers[1]);
+    expect(fetchers[1]).not.toBe(fetchers[0]);
+    for (const [i, f] of fetchers.entries()) await f(i % 2 === 0 ? PREKINDLE_URL : OTHER);
+    expect(sent).toEqual([PREKINDLE_URL, OTHER]);
+  });
+
+  test("asking out of order, twice or past the end throws instead of losing the sharing", () => {
+    const sources = [at(PREKINDLE_URL), at(PREKINDLE_URL)];
+    expect(() => sharedFetchPlan(sources, direct)(1)).toThrow(/asked for source 1, expected 0 of 2/);
+    const fetcherFor = sharedFetchPlan(sources, direct);
+    fetcherFor(0);
+    expect(() => fetcherFor(0)).toThrow(/asked for source 0, expected 1 of 2/);
+    fetcherFor(1);
+    expect(() => fetcherFor(2)).toThrow(/asked for source 2, expected 2 of 2/);
   });
 });
 

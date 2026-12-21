@@ -74,7 +74,7 @@ function filterRoom(events: FeedEvent[], roomNames: string[] | undefined): { kep
         check: { name: "room", passed: true, measured: `${kept.length} of ${events.length} events are in room "${roomNames[0]}"` },
       };
     }
-    // With a list, each listed room's count (events of any date) and every
+    // With two or more rooms listed, each listed room's count (events of any date) and every
     // dropped room with its count, most events first, are printed, as is the
     // count of dropped events naming no room. A listed room the feed renamed,
     // or stopped naming, then shows as a low count next to where its events went.
@@ -97,7 +97,7 @@ function filterRoom(events: FeedEvent[], roomNames: string[] | undefined): { kep
   return { kept: events, check: { name: "room", passed: rooms.length <= 1, measured } };
 }
 
-/** "; dropped rooms: side stage (4), patio (1); 2 events name no room", or "" when nothing was dropped. */
+/** "; dropped rooms: side stage (4), patio (1); 2 dropped events name no room", or "" when nothing was dropped. */
 function describeDropped(dropped: FeedEvent[]): string {
   const counts = new Map<string, number>();
   let unnamed = 0;

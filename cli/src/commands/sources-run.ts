@@ -369,12 +369,16 @@ const PLAN_RUN_DATE = "2000-01-01";
  * date aside, share one shareFeedFetches cache, so each request URL is sent
  * once, and each source still filters, hashes and checks the answer on its
  * own. The cache is keyed by the real request URL, so group members whose
- * dated requests differ (venues in different time zones) still fetch
- * separately. A group's cache is released once its last source has been
- * handed it, so a run holds only the bodies of groups still in progress. A
- * source whose request no other selected source shares, or whose recipe does
- * not parse (its check fails on that), fetches directly, exactly as a
- * single-source run does.
+ * dated requests differ (venues whose local dates differ, as across time
+ * zones near midnight) fetch separately. A group's cache is released once its
+ * last source has been handed it, so a run holds only the bodies of groups
+ * still in progress. A source whose request no other selected source shares,
+ * or whose recipe does not parse (its check fails on that), fetches directly,
+ * exactly as a single-source run does.
+ *
+ * The returned function hands out fetchers and releases caches as it goes:
+ * call it exactly once per index, in ascending order, checking one source at a
+ * time. Any other call throws rather than silently losing the sharing.
  */
 export function sharedFetchPlan(sources: SourceConfigInfo[], fetchText: FeedFetcher): (index: number) => FeedFetcher {
   const keys = sources.map((s) => {
@@ -394,7 +398,12 @@ export function sharedFetchPlan(sources: SourceConfigInfo[], fetchText: FeedFetc
     lastUse.set(key, i);
   });
   const open = new Map<string, FeedFetcher>();
+  let next = 0;
   return (index) => {
+    if (index !== next || index >= sources.length) {
+      throw new Error(`sharedFetchPlan: asked for source ${index}, expected ${next} of ${sources.length}`);
+    }
+    next++;
     const key = keys[index];
     if (key === undefined || (uses.get(key) ?? 0) < 2) return fetchText;
     let shared = open.get(key);
