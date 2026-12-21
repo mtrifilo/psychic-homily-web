@@ -189,8 +189,9 @@ func (p *KEXPProvider) FetchNewEpisodes(showExternalID string, since time.Time, 
 
 // kexpPlaylistWindowFallback is added to a broadcast's start_time when the
 // show detail response does not include an end_time. Programs are typically
-// 1-4 hours long, so 5 hours gives a safety buffer without encroaching far
-// into the next broadcast's playlist.
+// 1-4 hours long, so 5 hours covers the whole broadcast; the window reaches
+// into the following broadcasts, whose plays FetchPlaylist drops by their
+// `show` id.
 const kexpPlaylistWindowFallback = 5 * time.Hour
 
 // FetchPlaylist returns track plays for a KEXP "show" (episode).
@@ -204,6 +205,10 @@ const kexpPlaylistWindowFallback = 5 * time.Hour
 //     back to start_time + kexpPlaylistWindowFallback.
 //  3. GET /v2/plays/?airdate_after=...&airdate_before=...&play_type=trackplay
 //     and paginate via the `next` cursor.
+//  4. Keep only the plays KEXP files under this broadcast (kexpPlayFiledUnder).
+//     The 5-hour fallback window spans the next broadcasts, so the window
+//     bounds the fetch and the play's own `show` id decides attribution.
+//     Positions number the kept plays densely from 0.
 //
 // PSY-1126: the /v2/plays endpoint's `next` cursor is computed against the
 // FULL global plays archive (~millions of rows) and ignores the airdate
@@ -292,9 +297,10 @@ func (p *KEXPProvider) FetchPlaylist(episodeExternalID string) ([]RadioPlayImpor
 		// after the in-window plays are exhausted, so the `next` cursor is not
 		// trustworthy as a loop condition -- but once the airdate window is
 		// consumed KEXP returns pages with zero results. We key termination off
-		// the raw result count (not the trackplay-matched count) so a page that
-		// happens to contain only airbreaks does not prematurely stop a window
-		// whose trackplays continue onto the next page.
+		// the raw result count (not the count of kept plays) so a page that
+		// happens to contain only airbreaks, or only plays filed under another
+		// broadcast, does not prematurely stop a window whose plays continue
+		// onto the next page.
 		pastWindow := false
 
 		for _, kPlay := range page.Results {
@@ -315,6 +321,10 @@ func (p *KEXPProvider) FetchPlaylist(episodeExternalID string) ([]RadioPlayImpor
 				continue
 			}
 
+			if !kexpPlayFiledUnder(kPlay, show.ID) {
+				continue
+			}
+
 			play := parseKEXPPlay(kPlay, position)
 			allPlays = append(allPlays, play)
 			position++
@@ -332,6 +342,19 @@ func (p *KEXPProvider) FetchPlaylist(episodeExternalID string) ([]RadioPlayImpor
 	}
 
 	return allPlays, nil
+}
+
+// kexpPlayFiledUnder reports whether a play belongs to the broadcast
+// broadcastID. KEXP files every play under one broadcast, and a play near a
+// boundary can air after the next broadcast's start_time while still filed
+// under the earlier one, so the filing decides, not the air time. A play with
+// no filing (Show zero) or a broadcast with no id belongs on the time window
+// alone.
+func kexpPlayFiledUnder(play kexpPlay, broadcastID int) bool {
+	if play.Show == 0 || broadcastID == 0 {
+		return true
+	}
+	return play.Show == broadcastID
 }
 
 // =============================================================================
@@ -941,9 +964,12 @@ type kexpPlaysResponse struct {
 }
 
 type kexpPlay struct {
-	ID             int      `json:"id"`
-	PlayType       string   `json:"play_type"`
-	Airdate        string   `json:"airdate"`
+	ID       int    `json:"id"`
+	PlayType string `json:"play_type"`
+	Airdate  string `json:"airdate"`
+	// Show is the id of the broadcast KEXP files the play under (the same id
+	// as the episode's external id). Zero when the field is absent or null.
+	Show           int      `json:"show"`
 	Artist         string   `json:"artist"`
 	Song           string   `json:"song"`
 	Album          string   `json:"album"`

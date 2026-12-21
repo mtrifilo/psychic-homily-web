@@ -894,6 +894,171 @@ func TestKEXPProvider_FetchPlaylist_AirbreakOnlyPageContinues(t *testing.T) {
 	assert.Equal(t, 2, playsCallCount, "an airbreak-only (but non-empty) page must not terminate pagination")
 }
 
+// kexpBoundaryPlays is the recorded shape of KEXP's /v2/plays around the
+// 2026-05-22 Morning Show (broadcast 66783, start 07:01:46 PDT) to Midday Show
+// (broadcast 66784, start 10:00:06 PDT) handover. Play 3658007 airs at 10:00:40,
+// after 66784 started, and KEXP files it under 66783.
+func kexpBoundaryPlays() []map[string]interface{} {
+	play := func(id int, airdate string, show int, artist, song string) map[string]interface{} {
+		return map[string]interface{}{
+			"id": id, "play_type": "trackplay", "airdate": airdate,
+			"show": show, "show_uri": fmt.Sprintf("https://api.kexp.org/v2/shows/%d/", show),
+			"artist": artist, "song": song,
+		}
+	}
+	return []map[string]interface{}{
+		play(3658004, "2026-05-22T09:48:23-07:00", 66783, "Nick Cave & The Bad Seeds", "Red Right Hand"),
+		play(3658005, "2026-05-22T09:55:10-07:00", 66783, "The Jesus and Mary Chain", "Happy When It Rains"),
+		play(3658007, "2026-05-22T10:00:40-07:00", 66783, "Garbage", "Cities in Dust"),
+		play(3658008, "2026-05-22T10:05:12-07:00", 66784, "Boy Harsher", "Give Me a Reason"),
+		play(3658009, "2026-05-22T10:09:06-07:00", 66784, "Safe Mind", "6' Pole"),
+	}
+}
+
+// newKEXPBoundaryServer serves the two broadcasts' details without end_time
+// (as KEXP serves finished broadcasts) and every boundary play on one page.
+func newKEXPBoundaryServer(t *testing.T, playsQuery *string) *httptest.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+	for id, start := range map[int]string{66783: "2026-05-22T07:01:46-07:00", 66784: "2026-05-22T10:00:06-07:00"} {
+		body := map[string]interface{}{"id": id, "start_time": start}
+		mux.HandleFunc(fmt.Sprintf("/v2/shows/%d/", id), func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(body)
+		})
+	}
+	mux.HandleFunc("/v2/plays/", func(w http.ResponseWriter, r *http.Request) {
+		if playsQuery != nil {
+			*playsQuery = r.URL.RawQuery
+		}
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"next": nil, "results": kexpBoundaryPlays()})
+	})
+	return httptest.NewServer(mux)
+}
+
+// Both broadcasts' 5-hour fallback windows hold all five plays; each broadcast
+// keeps exactly the plays KEXP files under it, including the boundary play that
+// aired after the next broadcast started.
+func TestKEXPProvider_FetchPlaylist_KeepsOnlyPlaysFiledUnderTheBroadcast(t *testing.T) {
+	tests := []struct {
+		broadcast   string
+		wantWindow  []string
+		wantPlayIDs []string
+	}{
+		{
+			broadcast:   "66783",
+			wantWindow:  []string{"airdate_after=2026-05-22T14:01:46Z", "airdate_before=2026-05-22T19:01:46Z"},
+			wantPlayIDs: []string{"3658004", "3658005", "3658007"},
+		},
+		{
+			broadcast:   "66784",
+			wantWindow:  []string{"airdate_after=2026-05-22T17:00:06Z", "airdate_before=2026-05-22T22:00:06Z"},
+			wantPlayIDs: []string{"3658008", "3658009"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.broadcast, func(t *testing.T) {
+			var playsQuery string
+			server := newKEXPBoundaryServer(t, &playsQuery)
+			defer server.Close()
+			provider := NewKEXPProviderWithClient(server.Client(), server.URL)
+			defer provider.Close()
+
+			plays, err := provider.FetchPlaylist(tt.broadcast)
+			require.NoError(t, err)
+
+			for _, w := range tt.wantWindow {
+				assert.Contains(t, playsQuery, w, "the fetch window is the 5-hour fallback")
+			}
+			gotIDs := make([]string, 0, len(plays))
+			for i, p := range plays {
+				require.NotNil(t, p.ProviderPlayID)
+				gotIDs = append(gotIDs, *p.ProviderPlayID)
+				assert.Equal(t, i, p.Position, "positions number the kept plays densely from 0")
+			}
+			assert.Equal(t, tt.wantPlayIDs, gotIDs)
+		})
+	}
+}
+
+// A play record whose `show` is absent, null or zero is kept on the time window
+// alone; a play filed under another broadcast is still dropped.
+func TestKEXPProvider_FetchPlaylist_PlayWithoutShowKeptOnWindow(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v2/shows/5150/", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"id": 5150, "start_time": "2026-01-15T06:00:00Z"})
+	})
+	mux.HandleFunc("/v2/plays/", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"next": nil,
+			"results": []map[string]interface{}{
+				{"id": 1, "play_type": "trackplay", "airdate": "2026-01-15T06:05:00Z", "artist": "Absent Show"},
+				{"id": 2, "play_type": "trackplay", "airdate": "2026-01-15T06:10:00Z", "artist": "Other Broadcast", "show": 5151},
+				{"id": 3, "play_type": "trackplay", "airdate": "2026-01-15T06:15:00Z", "artist": "Null Show", "show": nil},
+				{"id": 4, "play_type": "trackplay", "airdate": "2026-01-15T06:20:00Z", "artist": "Zero Show", "show": 0},
+				{"id": 5, "play_type": "trackplay", "airdate": "2026-01-15T06:25:00Z", "artist": "Filed Here", "show": 5150},
+			},
+		})
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	provider := NewKEXPProviderWithClient(server.Client(), server.URL)
+	defer provider.Close()
+
+	plays, err := provider.FetchPlaylist("5150")
+	require.NoError(t, err)
+
+	var got []string
+	for i, p := range plays {
+		got = append(got, p.ArtistName)
+		assert.Equal(t, i, p.Position, "positions number the kept plays densely from 0")
+	}
+	assert.Equal(t, []string{"Absent Show", "Null Show", "Zero Show", "Filed Here"}, got)
+}
+
+// A non-empty page holding only plays filed under another broadcast does not end
+// pagination: the stop keys off the raw result count, not the kept count.
+func TestKEXPProvider_FetchPlaylist_OtherBroadcastOnlyPageContinues(t *testing.T) {
+	playsCallCount := 0
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v2/shows/6060/", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"id": 6060, "start_time": "2026-01-15T06:00:00Z"})
+	})
+	var server *httptest.Server
+	mux.HandleFunc("/v2/plays/", func(w http.ResponseWriter, r *http.Request) {
+		playsCallCount++
+		switch playsCallCount {
+		case 1:
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"next": fmt.Sprintf("%s/v2/plays/?offset=100", server.URL),
+				"results": []map[string]interface{}{
+					{"id": 1, "play_type": "trackplay", "airdate": "2026-01-15T06:01:00Z", "artist": "Elsewhere A", "show": 6059},
+					{"id": 2, "play_type": "trackplay", "airdate": "2026-01-15T06:02:00Z", "artist": "Elsewhere B", "show": 6059},
+				},
+			})
+		case 2:
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"next": nil,
+				"results": []map[string]interface{}{
+					{"id": 3, "play_type": "trackplay", "airdate": "2026-01-15T06:05:00Z", "artist": "Filed Here", "show": 6060},
+				},
+			})
+		default:
+			t.Fatalf("unexpected extra plays request #%d", playsCallCount)
+		}
+	})
+	server = httptest.NewServer(mux)
+	defer server.Close()
+	provider := NewKEXPProviderWithClient(server.Client(), server.URL)
+	defer provider.Close()
+
+	plays, err := provider.FetchPlaylist("6060")
+	require.NoError(t, err)
+	require.Len(t, plays, 1)
+	assert.Equal(t, "Filed Here", plays[0].ArtistName)
+	assert.Equal(t, 0, plays[0].Position)
+	assert.Equal(t, 2, playsCallCount, "a page of other broadcasts' plays must not terminate pagination")
+}
+
 func TestKEXPProvider_HTTPError(t *testing.T) {
 	mux := http.NewServeMux()
 	// PSY-509: shows endpoint (used to build the host map) succeeds —
