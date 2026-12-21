@@ -223,14 +223,17 @@ sourcesCmd
 sourcesCmd
   .command("run [entity-type] [entity-id]")
   .description(
-    "Refresh venue sources from their stored recipe by script: fetch, check, hash, then dry-run the batch " +
-      "through the ph batch path. Writes nothing without --confirm. Sources whose kind has no adapter are skipped",
+    "Check venue sources against their stored recipe by script: fetch, check, hash, and compare with the stored hash. " +
+      "Never imports: a changed source is left stale for an agent's refresh. Writes nothing without --confirm or " +
+      "--mark-refreshed. Sources whose kind has no adapter are skipped",
   )
   .option("--stale <n>", "Run the N stalest venue sources whose kind has an adapter (instead of one source)")
   .option("--max-failures <n>", "With --stale, pass over sources at or over this consecutive-failure count")
+  .option("--confirm", "Stamp an unchanged source's refresh with its content hash, or record a failure; a changed source is not stamped")
   .option(
-    "--confirm",
-    "Import a changed source's new shows and stamp the refresh with its content hash, stamp an unchanged one, or record a failure",
+    "--mark-refreshed <content-hash>",
+    "After an agent has refreshed this one source against <content-hash> (content_hash in the run report): stamp the refresh " +
+      "if the feed passes the checks and still hashes to it",
   )
   .option("--json", "Print the per-source report as JSON on stdout")
   .addOption(

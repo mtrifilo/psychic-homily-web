@@ -229,7 +229,11 @@ func (s *RadioService) RunStationSync(ctx context.Context, stationID uint, opts 
 	// escalationError's escalate set) and only downgrades success → partial, never a failure.
 	// Show-SCOPED fetches (PSY-1333 slot fetch) are exempt: a single show's volume is
 	// nowhere near the station-sweep baseline, so every scoped run would false-flag.
-	if opts.Mode == catalogm.RadioSyncRunTypeFetch && opts.ShowID == nil && out.hardErr == nil {
+	// A cancelled fetch imported only part of the station, so its volume is not
+	// judged either; the row is read again here because a cancel can land after
+	// the executor's last check.
+	if opts.Mode == catalogm.RadioSyncRunTypeFetch && opts.ShowID == nil && out.hardErr == nil &&
+		!out.cancelled && !s.isSyncRunCancelled(run.ID) {
 		if anomaly, detail := s.detectVolumeAnomaly(stationID, run.ID, out.playsImported); anomaly {
 			out.errs = append(out.errs, runError{category: catalogm.RadioSyncRunErrorEmptyUnexpected, detail: detail})
 			if out.status == catalogm.RadioSyncRunStatusSuccess {
@@ -246,24 +250,18 @@ func (s *RadioService) RunStationSync(ctx context.Context, stationID uint, opts 
 	//
 	//    The WHERE status='running' guard is load-bearing for cancellation (PSY-1135):
 	//    a mid-run cancel sets status='cancelled' (+ finished_at) out-of-band via
-	//    CancelSyncRun, and the backfill executor returns a partial result with NO
-	//    error (progressFn cancel=true). Without the guard this close would overwrite
+	//    CancelSyncRun, and the backfill and fetch executors return a partial result
+	//    with NO error. Without the guard this close would overwrite
 	//    'cancelled' with success/partial. RowsAffected==0 ⟺ the run is already
 	//    terminal (cancelled) — leave it, and skip the health rollup (a manual cancel
 	//    is not a station-health signal).
 	now := time.Now()
+	closeCols := out.counterColumns(now)
+	closeCols["status"] = out.status
+	closeCols["finished_at"] = now
 	res := s.db.Model(&catalogm.RadioSyncRun{}).
 		Where("id = ? AND status = ?", run.ID, catalogm.RadioSyncRunStatusRunning).
-		Updates(map[string]any{
-			"status":            out.status,
-			"finished_at":       now,
-			"episodes_found":    out.episodesFound,
-			"episodes_imported": out.episodesImported,
-			"plays_imported":    out.playsImported,
-			"plays_matched":     out.playsMatched,
-			"plays_unmatched":   out.playsUnmatched,
-			"updated_at":        now,
-		})
+		Updates(closeCols)
 	if res.Error != nil {
 		return &RunStationSyncResult{RunID: run.ID, Status: out.status, Import: out.importResult, Discover: out.discoverResult},
 			fmt.Errorf("close sync run %d: %w", run.ID, res.Error)
@@ -272,7 +270,14 @@ func (s *RadioService) RunStationSync(ctx context.Context, stationID uint, opts 
 
 	if res.RowsAffected == 0 {
 		// Cancelled mid-run: the row is already terminal (cancelled, finished_at set
-		// by CancelSyncRun). Report the cancelled status and do NOT roll up health.
+		// by CancelSyncRun). Its counters still record what the run did before it
+		// stopped; status and finished_at stay as the cancel wrote them. Report the
+		// cancelled status and do NOT roll up health.
+		if err := s.db.Model(&catalogm.RadioSyncRun{}).
+			Where("id = ? AND status = ?", run.ID, catalogm.RadioSyncRunStatusCancelled).
+			Updates(out.counterColumns(time.Now())).Error; err != nil {
+			slog.Warn("radio: recording a cancelled run's counters failed", "run_id", run.ID, "error", err)
+		}
 		return &RunStationSyncResult{
 			RunID:    run.ID,
 			Status:   catalogm.RadioSyncRunStatusCancelled,
@@ -338,9 +343,26 @@ type syncOutcome struct {
 	playsUnmatched   int
 	errs             []runError
 
+	// cancelled is true when the executor saw the run flipped to 'cancelled'
+	// and stopped before finishing its work.
+	cancelled bool
+
 	// Raw executor results, surfaced to the caller via RunStationSyncResult.
 	importResult   *contracts.RadioImportResult
 	discoverResult *contracts.RadioDiscoverResult
+}
+
+// counterColumns returns the run row's counter columns set to this outcome's
+// counts, with updated_at.
+func (o syncOutcome) counterColumns(updatedAt time.Time) map[string]any {
+	return map[string]any{
+		"episodes_found":    o.episodesFound,
+		"episodes_imported": o.episodesImported,
+		"plays_imported":    o.playsImported,
+		"plays_matched":     o.playsMatched,
+		"plays_unmatched":   o.playsUnmatched,
+		"updated_at":        updatedAt,
+	}
 }
 
 // runError is one categorized error destined for radio_sync_run_errors.
@@ -376,11 +398,21 @@ func (s *RadioService) executeSyncMode(stationID, runID uint, opts RunStationSyn
 		return discoverOutcome(res, imp)
 
 	case catalogm.RadioSyncRunTypeFetch:
-		res, err := s.fetchNewEpisodes(stationID, opts.Trigger, opts.ShowID)
+		// The fetch stops at its next show or episode once CancelSyncRun has
+		// flipped this run to 'cancelled', the same per-episode check the
+		// backfill's progressFn makes.
+		var cancelled bool
+		cancelCheck := func() bool {
+			cancelled = s.isSyncRunCancelled(runID)
+			return cancelled
+		}
+		res, err := s.fetchNewEpisodes(stationID, opts.Trigger, opts.ShowID, cancelCheck)
 		if err != nil {
 			return syncOutcome{status: catalogm.RadioSyncRunStatusFailed, hardErr: err, errs: topLevelErr(err)}
 		}
-		return importResultOutcome(res, 0)
+		out := importResultOutcome(res, 0)
+		out.cancelled = cancelled
+		return out
 
 	case catalogm.RadioSyncRunTypeBackfill:
 		since := opts.WindowStart.Format("2006-01-02")
@@ -886,8 +918,9 @@ func ratio(numerator, denominator int64) *float64 {
 }
 
 // isSyncRunCancelled reports whether the run has been flipped to 'cancelled'
-// out-of-band (CancelSyncRun). Polled by the backfill executor's progressFn so a
-// long historic re-ingestion can be stopped mid-flight (PSY-1135). A read error
+// out-of-band (CancelSyncRun). Polled by the backfill executor's progressFn, the
+// fetch executor and the create-on-first loop so a run can be stopped mid-flight
+// between shows and episodes. A read error
 // is treated as not-cancelled (best-effort) so an observability hiccup never
 // aborts an otherwise-healthy import.
 func (s *RadioService) isSyncRunCancelled(runID uint) bool {

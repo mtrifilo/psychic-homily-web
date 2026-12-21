@@ -1,5 +1,5 @@
 /**
- * The content hash a scripted refresh stores as last_content_hash.
+ * The content hash a refresh stamp stores as last_content_hash.
  *
  * Canonical form, version 1: each event becomes the array
  *   [date, title, [[act name, set type], ...], doors_at, music_at, price,
@@ -14,12 +14,15 @@
  * once rather than matching a different form by accident. The hex digest is
  * 64 characters, the width of the last_content_hash column.
  *
- * Only the events a refresh would import are hashed (after the room, feed
- * status, past-date and date-bound filters), so "unchanged" means the batch
- * would be the same as the one last stamped. Because past events leave the
+ * Only the upcoming events are hashed (after the room, feed status,
+ * past-date and date-bound filters), so "unchanged" means those events read
+ * the same as when the source was last stamped. Because past events leave the
  * set, a feed whose earliest event has passed since the last stamp hashes as
- * changed; the batch then skips what is already stored. The fields hashed are
- * the fields batchShowItems carries: change them together.
+ * changed even when the feed itself did not change: one stored digest cannot
+ * tell an event that passed from one that was removed. The far end moves too:
+ * an event enters the set on the day it falls inside the API's date bound.
+ * Every FeedEvent field but the room and the feed's own marks, which
+ * the filters read, is hashed.
  */
 import { createHash } from "node:crypto";
 import type { FeedEvent } from "./types";

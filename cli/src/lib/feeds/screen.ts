@@ -1,7 +1,8 @@
 /**
- * The platform-blind checks and filters a scripted refresh runs on a feed's
- * events before any write. Pure: the checks that need our API (the venue
- * resolves, the stored count) take their measured values as arguments.
+ * The platform-blind checks and filters a scripted run applies to a feed's
+ * events before it stamps or records anything. They catch a broken feed, not
+ * a bad event. Pure: the checks that need our API (the venue resolves, the
+ * stored count) take their measured values as arguments.
  */
 import { printable } from "../radio";
 import { readEventDate } from "../showTimes";
@@ -13,9 +14,6 @@ import type { FeedEvent } from "./types";
  * count stands in for "the last run's count", which nothing records.
  */
 export const MIN_FEED_TO_STORED_RATIO = 0.5;
-
-/** PROVISIONAL, to be set from the shadow runs: upcoming events allowed with no act. */
-export const MAX_EVENTS_WITHOUT_LINEUP = 0;
 
 export interface CheckResult {
   name: string;
@@ -37,21 +35,21 @@ export interface DroppedCounts {
 }
 
 export interface Screened {
-  /** The events a refresh would import, in feed order. */
+  /** The events the content hash covers, in feed order. */
   upcoming: FeedEvent[];
   dropped: DroppedCounts;
-  /** The room, dates, upcoming and lineup checks, in that order. */
+  /** The room and dates checks, in that order. */
   checks: CheckResult[];
 }
 
-/** The days a refresh imports: from `today` up to, not including, `boundDay`. Both venue-local YYYY-MM-DD. */
-export interface ImportWindow {
+/** The days a run covers: from `today` up to, not including, `boundDay`. Both venue-local YYYY-MM-DD. */
+export interface DateWindow {
   today: string;
   /**
    * The venue-local day of the API's event-date bound. Events from this day on
-   * are dropped rather than handed to a batch that refuses them, so the
-   * content hash only ever covers what can be imported: a show the bound
-   * refused today is hashed in, and imported, once it falls inside.
+   * are dropped, so the content hash only covers shows the API accepts
+   * without its override: an event past the bound today is hashed in once it
+   * falls inside.
    */
   boundDay: string;
 }
@@ -86,12 +84,10 @@ function filterRoom(events: FeedEvent[], roomName: string | undefined): { kept: 
  * events, and check the rest. Past events are dropped, not failed: feeds
  * commonly keep tonight's and recent events listed, and those are not a broken
  * feed. Today (venue-local) counts as upcoming. A date that does not read as a
- * day fails. So does a feed left with no upcoming event at all: an empty
- * feed, a renamed date field (every event undated), a renamed room, or a feed
- * of only past events all look like that, and stamping one as refreshed would
- * hide the breakage.
+ * day fails. Whether a feed left with no upcoming event is broken depends on
+ * what is stored, so that check is upcomingCheck.
  */
-export function screenEvents(events: FeedEvent[], roomName: string | undefined, zone: string, window: ImportWindow): Screened {
+export function screenEvents(events: FeedEvent[], roomName: string | undefined, zone: string, window: DateWindow): Screened {
   const listed = events.filter((e) => !e.feedExcluded);
   const room = filterRoom(listed, roomName);
 
@@ -109,7 +105,6 @@ export function screenEvents(events: FeedEvent[], roomName: string | undefined, 
   }
   const dated = room.kept.length - undated;
 
-  const noLineup = upcoming.filter((e) => e.acts.length === 0).length;
   return {
     upcoming,
     dropped: {
@@ -129,21 +124,21 @@ export function screenEvents(events: FeedEvent[], roomName: string | undefined, 
             ? `every date of ${dated} reads as a day`
             : `${unreadable.length} of ${dated} dates do not read as a day (first: "${printable(String(unreadable[0].date)).slice(0, 40)}")`,
       },
-      {
-        name: "upcoming",
-        passed: upcoming.length > 0,
-        measured: `${upcoming.length} of ${events.length} feed events are upcoming at this venue`,
-        limit: "at least 1",
-      },
-      {
-        name: "lineup",
-        passed: noLineup <= MAX_EVENTS_WITHOUT_LINEUP,
-        measured: `${noLineup} of ${upcoming.length} upcoming events have no act`,
-        limit: `at most ${MAX_EVENTS_WITHOUT_LINEUP}`,
-        provisional: true,
-      },
     ],
   };
+}
+
+/**
+ * A feed with no upcoming event passes only while the venue has no upcoming
+ * show stored. With shows stored, an empty feed, a renamed date field (every
+ * event undated), a renamed room or a feed of only past events all look like
+ * this, and stamping it would hide the breakage.
+ */
+export function upcomingCheck(upcoming: number, seen: number, stored: number): CheckResult {
+  const share = `${upcoming} of ${seen} feed events are upcoming at this venue`;
+  let measured = share;
+  if (upcoming === 0) measured = stored === 0 ? `${share}, and none are stored` : `${share}, but ${stored} upcoming shows are stored`;
+  return { name: "upcoming", passed: upcoming > 0 || stored === 0, measured, limit: "at least 1 while upcoming shows are stored" };
 }
 
 /** The count check, against the venue's stored upcoming shows as the proxy. */

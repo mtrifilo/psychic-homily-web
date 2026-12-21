@@ -18,6 +18,11 @@ export {
 export { useDismissTimer } from './useDismissTimer'
 
 export {
+  useLinkLandingRequest,
+  type LinkLandingResult,
+} from './useLinkLandingRequest'
+
+export {
   useEntityRevisions,
   useRevision,
   useUserRevisions,
