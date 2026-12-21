@@ -4,10 +4,23 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode"
 )
 
+// printable replaces every character that is not printable, such as a
+// terminal escape in a name MusicBrainz sent, with U+FFFD.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return unicode.ReplacementChar
+	}, s)
+}
+
 // Print writes the report for a person to read. The JSON holds everything
-// Print leaves out.
+// Print leaves out. Text that came from MusicBrainz is printed through
+// printable or %q.
 func Print(w io.Writer, r Report) {
 	p := func(format string, args ...any) { _, _ = fmt.Fprintf(w, format, args...) }
 	run := r.Run
@@ -17,17 +30,19 @@ func Print(w io.Writer, r Report) {
 	if r.Partial {
 		p("\nPARTIAL REPORT: it covers %d of %d artists with a MusicBrainz id, and only their albums.\n", len(run.CoveredArtistIDs), run.ArtistsWithMBID)
 	} else {
-		p("\nCovers all %d artists with a MusicBrainz id and their albums.\n", run.ArtistsWithMBID)
+		p("\nReaches all %d artists with a MusicBrainz id and their albums.\n", run.ArtistsWithMBID)
+	}
+	if r.LookupsFailed {
+		p("LOOKUPS FAILED: %d artist browses and %d album browses failed (listed in the JSON); a rerun with the same --cache-dir sends for them again.\n",
+			len(run.ArtistsFailed), run.AlbumBrowsesFailed)
 	}
 	if n := len(run.CoveredArtistIDs); n > 0 {
 		p("Artists covered, walked by id: %d (first id %d, last id %d): browsed %d, browse failed %d, invalid id %d\n",
 			n, run.CoveredArtistIDs[0], run.CoveredArtistIDs[n-1], run.ArtistsDone, len(run.ArtistsFailed), len(run.ArtistsBadMBID))
-		if len(run.ArtistsFailed)+len(run.ArtistsBadMBID) > 0 {
-			p("The albums of an artist whose browse failed or whose id is invalid were each browsed by release group.\n")
-		}
+		p("An album is taken from the artist browses only when every one of its artists was browsed whole; otherwise its release group is browsed.\n")
 	}
 	if run.Stopped {
-		p("STOPPED: %s\n", run.StopReason)
+		p("STOPPED: %s\n", printable(run.StopReason))
 	}
 	if run.AlbumsWithoutBrowsableArtist > 0 {
 		p("Albums with a release group id but no credited artist with a MusicBrainz id (no run covers them): %d\n", run.AlbumsWithoutBrowsableArtist)
@@ -42,12 +57,17 @@ func Print(w io.Writer, r Report) {
 	p("   Artists done:                %d (truncated at the page bound: %d)\n", run.ArtistsDone, len(run.ArtistsTruncated))
 	p("   Artist browses failed:       %d\n", len(run.ArtistsFailed))
 	p("   Artists with an invalid id:  %d\n", len(run.ArtistsBadMBID))
-	p("   Artists remaining:           %d\n", run.ArtistsRemaining)
-	p("   Album browses needed:        %d (done %d, failed %d)\n", run.AlbumBrowsesNeeded, run.AlbumBrowsesDone, run.AlbumBrowsesFailed)
+	p("   Artists remaining:           %d (not reached; a rerun also retries the failed ones)\n", run.ArtistsRemaining)
+	p("   Releases with no release group: %d\n", run.ReleasesWithoutReleaseGroup)
+	p("   Album browses needed:        %d (done %d, failed %d, truncated %d)\n",
+		run.AlbumBrowsesNeeded, run.AlbumBrowsesDone, run.AlbumBrowsesFailed, len(run.AlbumBrowsesTruncated))
+	p("   Albums with an invalid release group id: %d\n", run.AlbumsWithInvalidReleaseGroupID)
+	p("   Browses sent for again after their pages disagreed: %d\n", run.BrowsesRefetched)
 
 	a := r.Albums
 	p("\n2. Albums of ours covered: %d\n", a.Covered)
 	p("   With at least one label:     %d\n", a.WithLabel)
+	p("     of those, only bracketed placeholders such as [no label]: %d\n", a.WithOnlyBracketedLabels)
 	p("   Found, with no label:        %d\n", a.WithoutLabel)
 	p("   Not found at MusicBrainz:    %d\n", a.NotFound)
 	p("   Lookup failed:               %d\n", a.Failed)
@@ -62,7 +82,7 @@ func Print(w io.Writer, r Report) {
 	printCounts(w, r.LabelsByArtistBand)
 	p("   Top %d by artists connected (artists, albums, type, name, id):\n", TopLabelsByArtists)
 	for i, l := range r.TopLabels {
-		p("   %3d. %4d %5d  %-20s %s  %s\n", i+1, l.Artists, l.Albums, typeName(l.Type), l.Name, l.ID)
+		p("   %3d. %4d %5d  %-20s %s  %s\n", i+1, l.Artists, l.Albums, printable(typeName(l.Type)), printable(l.Name), printable(l.ID))
 	}
 
 	m := r.LabelsHere
@@ -71,7 +91,7 @@ func Print(w io.Writer, r Report) {
 	for _, match := range m.Matches {
 		ids := make([]string, len(match.MusicBrainz))
 		for i, l := range match.MusicBrainz {
-			ids[i] = l.ID
+			ids[i] = printable(l.ID)
 		}
 		p("     %d %q -> %s\n", match.Here.ID, match.Here.Name, strings.Join(ids, ", "))
 	}
@@ -89,7 +109,7 @@ func Print(w io.Writer, r Report) {
 				p("     ... %d more in the JSON\n", len(g.Labels)-OddNamePrintLimit)
 				break
 			}
-			p("     %q (%s; %d artists, %d albums)\n", l.Name, l.ID, l.Artists, l.Albums)
+			p("     %q (%s; %d artists, %d albums)\n", l.Name, printable(l.ID), l.Artists, l.Albums)
 		}
 	}
 
@@ -105,6 +125,6 @@ func Print(w io.Writer, r Report) {
 
 func printCounts(w io.Writer, counts []NamedCount) {
 	for _, c := range counts {
-		_, _ = fmt.Fprintf(w, "   %-28s %d\n", c.Name+":", c.Count)
+		_, _ = fmt.Fprintf(w, "   %-28s %d\n", printable(c.Name)+":", c.Count)
 	}
 }

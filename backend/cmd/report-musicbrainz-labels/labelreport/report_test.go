@@ -14,6 +14,40 @@ func label(id, name, typ string) PressingLabel {
 	return PressingLabel{LabelID: id, Name: name, Type: typ}
 }
 
+// Text from MusicBrainz reaches the terminal with its unprintable characters
+// replaced, so a name cannot carry a terminal escape.
+func TestPrintReplacesUnprintableText(t *testing.T) {
+	r := Build(Input{
+		Artists: []Artist{{ID: 1, Name: "A"}},
+		Albums:  []Album{{ReleaseID: 1, ArtistIDs: []uint{1}}},
+		Lookups: map[uint]AlbumLookup{1: {Lookup: LookupArtistBrowse, Pressings: []Pressing{
+			pressing("p", "Official\x1b[2J", nil, label("l-esc", "Evil\x1b]0;title\x07 Records", "Imprint\x1b[31m")),
+		}}},
+	})
+	var out bytes.Buffer
+	Print(&out, r)
+	assert.NotContains(t, out.String(), "\x1b")
+	assert.NotContains(t, out.String(), "\x07")
+	assert.Contains(t, out.String(), "Evil�]0;title� Records")
+}
+
+// An album whose only labels are bracketed placeholders is counted apart.
+func TestBuild_CountsAlbumsWithOnlyBracketedLabels(t *testing.T) {
+	r := Build(Input{
+		Artists: []Artist{{ID: 1}},
+		Albums:  []Album{{ReleaseID: 1, ArtistIDs: []uint{1}}, {ReleaseID: 2, ArtistIDs: []uint{1}}},
+		Lookups: map[uint]AlbumLookup{
+			1: {Lookup: LookupArtistBrowse, Pressings: []Pressing{pressing("a", "Official", nil, label("l-none", "[no label]", ""))}},
+			2: {Lookup: LookupArtistBrowse, Pressings: []Pressing{
+				pressing("b", "Official", nil, label("l-none", "[no label]", "")),
+				pressing("c", "Official", nil, label("l-real", "Real", "")),
+			}},
+		},
+	})
+	assert.Equal(t, 2, r.Albums.WithLabel)
+	assert.Equal(t, 1, r.Albums.WithOnlyBracketedLabels)
+}
+
 func pressing(id, status string, credits []string, labels ...PressingLabel) Pressing {
 	p := Pressing{ReleaseID: id, Status: status, Labels: labels}
 	for _, c := range credits {
@@ -106,13 +140,34 @@ func TestBuild_LabelsTypesAndBands(t *testing.T) {
 	require.Len(t, r.TopLabels, 7)
 	assert.Equal(t, "l-distrib", r.TopLabels[0].ID, "most artists first")
 	assert.Equal(t, LabelSummary{ID: "l-distrib", Name: "3245973 Records DK", Type: "Distributor", Artists: 2, Albums: 1}, r.TopLabels[0])
+	sargent := labelDetail(t, r, "l-sargent")
+	assert.Equal(t, 4, sargent.Pressings, "a label twice on one pressing counts that pressing once")
+	assert.Equal(t, []uint{1}, sargent.ArtistIDs)
+	assert.Equal(t, []uint{10}, sargent.AlbumIDs)
+}
+
+// labelDetail returns the label with id, failing the test when it is absent.
+func labelDetail(t *testing.T, r Report, id string) LabelDetail {
+	t.Helper()
 	for _, l := range r.Labels {
-		if l.ID == "l-sargent" {
-			assert.Equal(t, 4, l.Pressings, "a label twice on one pressing counts that pressing once")
-			assert.Equal(t, []uint{1}, l.ArtistIDs)
-			assert.Equal(t, []uint{10}, l.AlbumIDs)
+		if l.ID == id {
+			return l
 		}
 	}
+	require.Failf(t, "label missing", "no label %s in the report", id)
+	return LabelDetail{}
+}
+
+// oddNameGroup returns the labels the odd-name rule named rule found.
+func oddNameGroup(t *testing.T, r Report, rule string) []LabelSummary {
+	t.Helper()
+	for _, g := range r.OddNames {
+		if g.Rule == rule {
+			return g.Labels
+		}
+	}
+	require.Failf(t, "rule missing", "no odd-name rule %q in the report", rule)
+	return nil
 }
 
 func TestBuild_TopLabelsAreBounded(t *testing.T) {
@@ -178,9 +233,12 @@ func TestBuild_EmptyNameAndCreditedNameAreOdd(t *testing.T) {
 		}}}},
 	}
 	r := Build(in)
-	assert.Equal(t, "l-empty", r.OddNames[0].Labels[0].ID)
-	require.Len(t, r.OddNames[2].Labels, 1)
-	assert.Equal(t, "l-alias", r.OddNames[2].Labels[0].ID)
+	empty := oddNameGroup(t, r, OddEmpty)
+	require.Len(t, empty, 1)
+	assert.Equal(t, "l-empty", empty[0].ID)
+	own := oddNameGroup(t, r, OddArtistOwnName)
+	require.Len(t, own, 1)
+	assert.Equal(t, "l-alias", own[0].ID)
 }
 
 func TestBuild_DisagreementStatusAndJointCredits(t *testing.T) {
@@ -219,8 +277,9 @@ func TestBuild_OwnNameUsesEveryCreditedArtist(t *testing.T) {
 			pressing("p", "Official", []string{"Covered", "BTL"}, label("l-btl", "beyond the limit", "")),
 		}}},
 	})
-	require.Len(t, r.OddNames[2].Labels, 1)
-	assert.Equal(t, "l-btl", r.OddNames[2].Labels[0].ID)
+	own := oddNameGroup(t, r, OddArtistOwnName)
+	require.Len(t, own, 1)
+	assert.Equal(t, "l-btl", own[0].ID)
 }
 
 func TestBuild_PartialWhenArtistsRemainOrStopped(t *testing.T) {

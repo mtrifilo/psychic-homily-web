@@ -19,14 +19,17 @@ const (
 var ReleaseLabelRequestShape = fmt.Sprintf("release browse with labels: artist inc=%s; release-group inc=%s; limit=%d",
 	artistReleaseLabelInc, releaseGroupReleaseLabelInc, browseReleasePageSize)
 
-// ErrReleaseCountChanged reports that the pages of one browse disagree on the
-// release count, so their offsets may not line up.
-var ErrReleaseCountChanged = errors.New("release count changed between pages of one browse")
+// ErrReleasePagesDisagree reports that the pages of one browse do not fit
+// together: they disagree on the release count, so their offsets may not line
+// up, or a page came back empty before the count was reached. Pages from
+// different moments of MusicBrainz's data do this; the whole browse is
+// fetched again rather than repaired.
+var ErrReleasePagesDisagree = errors.New("pages of one release browse disagree")
 
-// ReleaseLabelBrowseMaxPages bounds one release browse with labels at 2,000
-// releases. WalkReleaseLabelPages stops there and reports the browse as
-// truncated, so a stale count cannot loop forever and a longer list is never
-// cut silently.
+// ReleaseLabelBrowseMaxPages bounds one release browse with labels at that
+// many pages of browseReleasePageSize releases. WalkReleaseLabelPages stops
+// there and reports the browse as truncated, so a stale count cannot loop
+// forever and a longer list is never cut silently.
 const ReleaseLabelBrowseMaxPages = 20
 
 // MBLabelReleasePage is one page of a release browse with labels.
@@ -143,14 +146,15 @@ func DecodeReleaseLabelPage(body []byte) (MBLabelReleasePage, error) {
 
 // WalkReleaseLabelPages pages through one release browse with labels, starting
 // at offset 0 and advancing by the number of releases each page returned,
-// until the count a page reports is reached, a page comes back empty, or
-// ReleaseLabelBrowseMaxPages pages are walked. When the first page's count is
-// more than that many full pages hold, the walk is truncated at once rather
-// than fetching pages whose browse is cut anyway. It decodes one page at a time
-// and hands each page's releases to visit before fetching the next, so no
-// more than one body is held. It checks ctx before each page, and returns
-// ErrReleaseCountChanged, before visiting, for a page whose count differs
-// from the first page's. On error the walk so far is returned with it.
+// until the count a page reports is reached or ReleaseLabelBrowseMaxPages
+// pages are walked. When the first page's count is more than that many full
+// pages hold, the walk is truncated at once rather than fetching pages whose
+// browse is cut anyway. It decodes one page at a time and hands each page's
+// releases to visit before fetching the next, so no more than one body is
+// held. It checks ctx before each page, and returns ErrReleasePagesDisagree,
+// before visiting, for a page whose count differs from the first page's or
+// that is empty before the count is reached. On error the walk so far is
+// returned with it.
 func WalkReleaseLabelPages(ctx context.Context, fetch ReleaseLabelPageFetch, visit func([]MBLabelRelease)) (ReleaseLabelWalk, error) {
 	var walk ReleaseLabelWalk
 	offset := 0
@@ -167,14 +171,17 @@ func WalkReleaseLabelPages(ctx context.Context, fetch ReleaseLabelPageFetch, vis
 			return walk, err
 		}
 		if walk.Pages > 0 && page.Count != walk.Count {
-			return walk, fmt.Errorf("%w: %d, then %d at offset %d", ErrReleaseCountChanged, walk.Count, page.Count, offset)
+			return walk, fmt.Errorf("%w: release count %d, then %d at offset %d", ErrReleasePagesDisagree, walk.Count, page.Count, offset)
+		}
+		if len(page.Releases) == 0 && offset < page.Count {
+			return walk, fmt.Errorf("%w: empty page at offset %d of %d releases", ErrReleasePagesDisagree, offset, page.Count)
 		}
 		walk.Pages++
 		walk.Count = page.Count
 		walk.Releases += len(page.Releases)
 		visit(page.Releases)
 		offset += len(page.Releases)
-		if len(page.Releases) == 0 || offset >= page.Count {
+		if offset >= page.Count {
 			return walk, nil
 		}
 		if page.Count > ReleaseLabelBrowseMaxPages*browseReleasePageSize {

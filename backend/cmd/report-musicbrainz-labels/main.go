@@ -15,20 +15,23 @@
 // each artist's releases with labels, release groups and artist credits,
 // keeping the releases of our release groups. A browse longer than
 // pipeline.ReleaseLabelBrowseMaxPages pages is reported as truncated and none
-// of its releases are kept. Each covered album that no kept artist browse
-// returned gets one browse of its release group. Every request
-// goes through one WithDeclineRetry view of the shared MusicBrainz client,
-// at its pace.
+// of its releases are kept. An album is taken from the artist browses only
+// when every one of its artists was browsed whole; any other covered album
+// gets one browse of its release group. Every request goes through one
+// WithDeclineRetry view of the shared MusicBrainz client, at its pace.
 //
 // Every page MusicBrainz answers with HTTP 200 is saved in --cache-dir and
 // never requested again, so a rerun with the same directory sends only what
-// is missing. When MusicBrainz keeps declining after the view has suspended
-// its retries, or on Ctrl-C or SIGTERM, the run stops sending, keeps the
-// cache, writes the partial report, prints artists done and remaining and
-// exits non-zero.
+// is missing. A browse whose pages disagree, as pages saved at different
+// moments can, has its saved pages dropped and is sent for again. When
+// MusicBrainz keeps declining after the view has suspended its retries, or on
+// Ctrl-C or SIGTERM, the run stops sending, keeps the cache, writes the
+// partial report, prints artists done and remaining and exits non-zero. A
+// run in which any browse failed also writes its report and exits non-zero.
 //
 // The report is printed and written as JSON to --out, which must not exist.
-// It says plainly when it is partial and which artists it covers.
+// It says plainly when it is partial, which artists it covers, and how many
+// lookups failed.
 package main
 
 import (
@@ -68,6 +71,37 @@ const realMusicBrainzSource = pipeline.MusicBrainzAPIBaseURL
 // errStopped reports that the run stopped before it covered what it set out
 // to; the report it wrote is partial.
 var errStopped = errors.New("the run stopped early; the report written is partial")
+
+// errLookupsFailed reports that the run reached every artist it set out to
+// but some browses failed; the report it wrote counts them.
+var errLookupsFailed = errors.New("some MusicBrainz browses failed; the report written counts them, and a rerun with the same --cache-dir sends for them again")
+
+// musicBrainzAPI is the API a run asks: its name, recorded in the cache and
+// the report, and the senders that reach it. They are built together so a
+// cache is never labelled with one API while holding another's pages.
+type musicBrainzAPI struct {
+	source string
+	pages  browsePages
+}
+
+// newMusicBrainzAPI builds the API opts names: the loopback fake when
+// --musicbrainz-base-url is set, else MusicBrainz. Its senders share one
+// WithDeclineRetry view recording into declines and count every request in
+// counter.
+func newMusicBrainzAPI(opts options, counter *countingTransport, declines *pipeline.DeclineStats) musicBrainzAPI {
+	var transport http.RoundTripper = counter
+	source := realMusicBrainzSource
+	if opts.mbBaseURL != "" {
+		counter.base = loopbackDialTransport()
+		transport = loopbackOnly{base: counter}
+		source = opts.mbBaseURL
+	}
+	view := pipeline.NewMusicBrainzClientWithTransport(transport, opts.mbBaseURL).WithDeclineRetry().WithDeclineStats(declines)
+	return musicBrainzAPI{
+		source: source,
+		pages:  browsePages{artist: view.FetchArtistReleaseLabelPage, releaseGroup: view.FetchReleaseGroupReleaseLabelPage},
+	}
+}
 
 // options are the parsed command-line choices.
 type options struct {
@@ -113,15 +147,10 @@ func main() {
 	go func() { <-ctx.Done(); stop() }()
 
 	counter := &countingTransport{base: http.DefaultTransport}
-	var transport http.RoundTripper = counter
-	if opts.mbBaseURL != "" {
-		transport = loopbackOnly{base: counter}
-	}
 	var declines pipeline.DeclineStats
-	view := pipeline.NewMusicBrainzClientWithTransport(transport, opts.mbBaseURL).WithDeclineRetry().WithDeclineStats(&declines)
-	pages := browsePages{artist: view.FetchArtistReleaseLabelPage, releaseGroup: view.FetchReleaseGroupReleaseLabelPage}
+	api := newMusicBrainzAPI(opts, counter, &declines)
 
-	err = runReport(ctx, database, pages, opts, target, os.Stdout, func(run *labelreport.RunStats) {
+	err = runReport(ctx, database, api, opts, target, os.Stdout, func(run *labelreport.RunStats) {
 		run.HTTPRequests = counter.requests.Load()
 		run.Declines, run.Retries = declines.Declines, declines.Retries
 	})
@@ -175,6 +204,32 @@ func isLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// loopbackDialTransport is a transport that connects only to loopback
+// addresses, whatever a host name resolves to, and uses no proxy.
+func loopbackDialTransport() *http.Transport {
+	dialer := &net.Dialer{Timeout: 30 * time.Second, Control: refuseNonLoopbackAddress}
+	return &http.Transport{
+		DialContext:           dialer.DialContext,
+		MaxIdleConns:          10,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: time.Second,
+	}
+}
+
+// refuseNonLoopbackAddress is a net.Dialer Control that refuses a connection
+// to any address that is not a loopback IP.
+func refuseNonLoopbackAddress(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+		return fmt.Errorf("refusing a connection to %s: with --musicbrainz-base-url only loopback addresses are reached", address)
+	}
+	return nil
+}
+
 // loopbackOnly sends only requests to loopback hosts, so a redirect from a
 // fake API never reaches MusicBrainz; every request a client sends, redirects
 // included, passes through its Transport.
@@ -202,24 +257,17 @@ func (c *countingTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	return c.base.RoundTrip(req)
 }
 
-// musicBrainzSource names the API the run asks.
-func musicBrainzSource(opts options) string {
-	if opts.mbBaseURL != "" {
-		return opts.mbBaseURL
-	}
-	return realMusicBrainzSource
-}
-
-// runReport reads the database, walks MusicBrainz through pages and the
-// cache, prints the report and writes it to opts.outPath. It writes nothing
-// to the database. finish adds the request counts the caller holds. It
-// returns errStopped, after writing the partial report, when the run stopped.
-func runReport(ctx context.Context, database *gorm.DB, pages browsePages, opts options, target string, w io.Writer, finish func(*labelreport.RunStats)) error {
+// runReport reads the database, walks api through the cache, prints the
+// report and writes it to opts.outPath. It writes nothing to the database.
+// finish adds the request counts the caller holds. After writing the report
+// it returns errStopped when the run stopped, or errLookupsFailed when a
+// browse failed.
+func runReport(ctx context.Context, database *gorm.DB, api musicBrainzAPI, opts options, target string, w io.Writer, finish func(*labelreport.RunStats)) error {
 	start := time.Now()
 	if err := checkOutPath(opts.outPath); err != nil {
 		return err
 	}
-	source := musicBrainzSource(opts)
+	source := api.source
 	cache, err := openPageCache(opts.cacheDir, source, w)
 	if err != nil {
 		return err
@@ -231,7 +279,7 @@ func runReport(ctx context.Context, database *gorm.DB, pages browsePages, opts o
 	_, _ = fmt.Fprintf(w, "Artists with a MusicBrainz id credited on an album: %d; their albums: %d (MusicBrainz API: %s, cache: %s)\n\n",
 		len(snap.Artists), len(snap.Albums), source, opts.cacheDir)
 
-	in := collect(ctx, snap, opts.limit, pages, cache, w)
+	in := collect(ctx, snap, opts.limit, api.pages, cache, w)
 	in.Run.GeneratedAt = start.UTC()
 	in.Run.Database = target
 	in.Run.MusicBrainzAPI = source
@@ -249,10 +297,13 @@ func runReport(ctx context.Context, database *gorm.DB, pages browsePages, opts o
 	_, _ = fmt.Fprintf(w, "\nReport written to %s. Nothing was written to the database.\n", opts.outPath)
 	if report.Run.Stopped {
 		_, _ = fmt.Fprintf(w, "\nSTOPPED: %s\nArtists done: %d; browse failed: %d; invalid id: %d; remaining: %d. The pages saved so far stay in %s.\n"+
-			"To resume, run the same command again later with the same --cache-dir; saved pages are not requested again.\n",
+			"To resume, run the same command again later with the same --cache-dir; saved pages are not requested again, and the remaining and failed artists are browsed.\n",
 			report.Run.StopReason, report.Run.ArtistsDone, len(report.Run.ArtistsFailed), len(report.Run.ArtistsBadMBID),
 			report.Run.ArtistsRemaining, opts.cacheDir)
 		return errStopped
+	}
+	if report.LookupsFailed {
+		return errLookupsFailed
 	}
 	return nil
 }

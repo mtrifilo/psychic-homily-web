@@ -18,9 +18,10 @@ import (
 
 func TestMain(m *testing.M) { os.Exit(netguard.RefuseNonLoopbackNetwork(m)) }
 
-// Ids used across the tests. The artist ids are real MusicBrainz ids; the
-// release group ids are made up, since the saved release browses do not name
-// their release group.
+// Ids used across the tests. mbChelsea and mbConverge are the MusicBrainz ids
+// the saved browses credit; mbEmma, mbMarissa and the release group ids are
+// made up, since the tests need not match the saved credits and the saved
+// release browses do not name their release group.
 const (
 	mbChelsea   = "60e8e938-365e-4429-a141-4c79eb49588d"
 	mbEmma      = "f0a1e7a6-1e3c-4b27-8b1c-5f5f6b8e0b6e"
@@ -104,6 +105,13 @@ func (f *fakePages) pages() browsePages {
 	return browsePages{artist: f.answer(browseByArtist), releaseGroup: f.answer(browseByReleaseGroup)}
 }
 
+// fakeSource names the in-process fake in a cache and a report.
+const fakeSource = "in-process fake"
+
+func (f *fakePages) api() musicBrainzAPI {
+	return musicBrainzAPI{source: fakeSource, pages: f.pages()}
+}
+
 func (f *fakePages) askedCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -131,12 +139,18 @@ func standardAnswers(t *testing.T) map[string]any {
 }
 
 // fakeMusicBrainzHandler serves answers over HTTP at /release, keyed as
-// fakePages keys them; a missing key is a 404. requests counts every request.
-func fakeMusicBrainzHandler(answers map[string]any, requests *int64, mu *sync.Mutex) http.Handler {
+// fakePages keys them; a missing key is a 404. The first declineFirst
+// requests are declined with a 503. requests counts every request.
+func fakeMusicBrainzHandler(answers map[string]any, declineFirst int64, requests *int64, mu *sync.Mutex) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		*requests++
+		n := *requests
 		mu.Unlock()
+		if n <= declineFirst {
+			http.Error(w, "busy", http.StatusServiceUnavailable)
+			return
+		}
 		q := r.URL.Query()
 		kind, mbid := browseByArtist, q.Get("artist")
 		if mbid == "" {

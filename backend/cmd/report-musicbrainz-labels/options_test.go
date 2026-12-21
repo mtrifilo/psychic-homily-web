@@ -71,6 +71,17 @@ func TestLoopbackOnlyRefusesOtherHosts(t *testing.T) {
 	assert.Equal(t, 1, sent)
 }
 
+// The fake API's dialer connects only to loopback addresses, whatever name
+// resolved to them.
+func TestRefuseNonLoopbackAddress(t *testing.T) {
+	for _, ok := range []string{"127.0.0.1:8099", "[::1]:8099"} {
+		assert.NoError(t, refuseNonLoopbackAddress("tcp", ok, nil), ok)
+	}
+	for _, bad := range []string{"10.0.0.1:443", "192.0.2.10:443", "[2001:db8::1]:443", "localhost:80", "nohost"} {
+		assert.Error(t, refuseNonLoopbackAddress("tcp", bad, nil), bad)
+	}
+}
+
 type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

@@ -47,31 +47,43 @@ type pageCache struct {
 }
 
 // openPageCache creates dir if needed and checks or records its source and
-// request shape.
+// request shape. The SOURCE file is created only if absent, so of two runs
+// opening a new directory at once, the second compares against the first's.
 func openPageCache(dir, source string, progress io.Writer) (*pageCache, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("creating cache directory %s: %w", dir, err)
 	}
 	want := source + "\n" + pipeline.ReleaseLabelRequestShape
 	marker := filepath.Join(dir, cacheSourceFile)
+	err := createFileExclusive(marker, []byte(want+"\n"))
+	if err == nil {
+		return &pageCache{dir: dir, progress: progress}, nil
+	}
+	if !errors.Is(err, fs.ErrExist) {
+		return nil, fmt.Errorf("recording the cache source: %w", err)
+	}
 	raw, err := os.ReadFile(marker)
-	switch {
-	case err == nil:
-		if got := strings.TrimSpace(string(raw)); got != want {
-			return nil, fmt.Errorf("cache directory %s holds pages from %q, but this run asks %q; use another --cache-dir", dir, got, want)
-		}
-	case errors.Is(err, fs.ErrNotExist):
-		if err := writeFileAtomic(marker, []byte(want+"\n")); err != nil {
-			return nil, fmt.Errorf("recording the cache source: %w", err)
-		}
-	default:
+	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", marker, err)
+	}
+	if got := strings.TrimSpace(string(raw)); got != want {
+		return nil, fmt.Errorf("cache directory %s holds pages from %q, but this run asks %q; use another --cache-dir", dir, got, want)
 	}
 	return &pageCache{dir: dir, progress: progress}, nil
 }
 
 func (c *pageCache) path(kind, mbid string, offset int) string {
 	return filepath.Join(c.dir, kind, mbid, fmt.Sprintf("offset-%d.json", offset))
+}
+
+// forget removes every saved page of one browse, so the next walk of it
+// sends for all its pages again. mbid is a normalized MusicBrainz id, as
+// pages requires before saving anything.
+func (c *pageCache) forget(kind, mbid string) error {
+	if !pipeline.IsValidMBID(mbid) || mbid != normalizeMBID(mbid) {
+		return fmt.Errorf("%q is not a normalized MusicBrainz id", mbid)
+	}
+	return os.RemoveAll(filepath.Join(c.dir, kind, mbid))
 }
 
 // pageSender sends for one page of a browse.
@@ -130,6 +142,18 @@ func (c *pageCache) load(path string) ([]byte, bool) {
 // and a rename, so an interrupted run never leaves a partial file under the
 // final name.
 func writeFileAtomic(path string, data []byte) error {
+	return writeThroughTemp(path, data, os.Rename)
+}
+
+// createFileExclusive writes data as writeFileAtomic does, but through a hard
+// link, which fails with fs.ErrExist when path already exists.
+func createFileExclusive(path string, data []byte) error {
+	return writeThroughTemp(path, data, os.Link)
+}
+
+// writeThroughTemp writes data to a temporary file beside path, then puts it
+// in place with place, and removes the temporary file if it remains.
+func writeThroughTemp(path string, data []byte, place func(tmp, path string) error) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -138,6 +162,7 @@ func writeFileAtomic(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
 	_, werr := tmp.Write(data)
 	if werr == nil {
 		werr = tmp.Sync()
@@ -145,11 +170,8 @@ func writeFileAtomic(path string, data []byte) error {
 	if cerr := tmp.Close(); werr == nil {
 		werr = cerr
 	}
-	if werr == nil {
-		werr = os.Rename(tmp.Name(), path)
-	}
 	if werr != nil {
-		_ = os.Remove(tmp.Name())
+		return werr
 	}
-	return werr
+	return place(tmp.Name(), path)
 }

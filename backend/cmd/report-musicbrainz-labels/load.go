@@ -34,6 +34,11 @@ type snapshot struct {
 const hasValue = "btrim(coalesce(%s, '')) <> ''"
 
 var (
+	// creditedAlbumsSQL reads every credit, whatever its role (main,
+	// featured, producer, remixer, composer or dj), of an artist with a
+	// MusicBrainz id on a release with a release group id. loadSnapshot
+	// relies on its order: rows of one artist are adjacent, and an artist's
+	// releases ascend.
 	creditedAlbumsSQL = `
 SELECT DISTINCT r.id AS release_id, r.title, r.musicbrainz_release_group_id AS release_group_id,
        a.id AS artist_id, a.name AS artist_name, a.musicbrainz_artist_id AS artist_mbid
@@ -78,8 +83,14 @@ func normalizeMBID(s string) string {
 	return strings.ToLower(strings.TrimSpace(s))
 }
 
-// loadSnapshot runs every read in one read-only transaction, so the server
-// refuses any write and all reads see one snapshot.
+// snapshotTx is the transaction loadSnapshot reads in: read-only, so the
+// server refuses any write, and repeatable read, so all reads see one
+// snapshot.
+var snapshotTx = sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}
+
+// loadSnapshot runs every read in one snapshotTx transaction. database must
+// not already be inside a transaction, which would turn this one into a
+// savepoint that ignores snapshotTx.
 func loadSnapshot(database *gorm.DB) (*snapshot, error) {
 	var credits []creditRow
 	var labels []labelreport.LabelHere
@@ -99,7 +110,7 @@ func loadSnapshot(database *gorm.DB) (*snapshot, error) {
 			return fmt.Errorf("reading release labels: %w", err)
 		}
 		return nil
-	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	}, &snapshotTx)
 	if err != nil {
 		return nil, err
 	}

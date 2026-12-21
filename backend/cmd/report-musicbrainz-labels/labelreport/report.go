@@ -83,11 +83,15 @@ var oddNameRules = []struct {
 	hit  func(l *labelAgg, name string) bool
 }{
 	{OddEmpty, func(_ *labelAgg, name string) bool { return name == "" }},
-	{OddBracketed, func(_ *labelAgg, name string) bool {
-		return len(name) >= 2 && strings.HasPrefix(name, "[") && strings.HasSuffix(name, "]")
-	}},
+	{OddBracketed, func(_ *labelAgg, name string) bool { return bracketedPlaceholder(name) }},
 	{OddArtistOwnName, func(l *labelAgg, _ string) bool { return l.artistOwnName }},
 	{OddDistributorPlaceholder, func(_ *labelAgg, name string) bool { return distributorPlaceholderName.MatchString(name) }},
+}
+
+// bracketedPlaceholder reports whether a trimmed label name is wrapped in
+// square brackets, as MusicBrainz's [no label] is.
+func bracketedPlaceholder(name string) bool {
+	return len(name) >= 2 && strings.HasPrefix(name, "[") && strings.HasSuffix(name, "]")
 }
 
 // OddNameRules lists the odd-name rule names in report order.
@@ -190,10 +194,24 @@ type RunStats struct {
 	ArtistsFailed    []ArtistFailure `json:"artists_failed"`
 	ArtistsBadMBID   []uint          `json:"artists_with_invalid_musicbrainz_id"`
 	ArtistsRemaining int             `json:"artists_remaining"`
+	// ReleasesWithoutReleaseGroup counts releases an artist browse returned
+	// with no release group, which no album of ours can be matched to.
+	ReleasesWithoutReleaseGroup int `json:"releases_without_release_group"`
 
+	// AlbumBrowsesNeeded counts the release groups browsed one by one;
+	// done, failed and the rest (not looked up after a stop) make it up.
 	AlbumBrowsesNeeded int `json:"album_browses_needed"`
 	AlbumBrowsesDone   int `json:"album_browses_done"`
 	AlbumBrowsesFailed int `json:"album_browses_failed"`
+	// AlbumBrowsesTruncated lists the release groups whose browse hit the
+	// page bound; their albums hold only the pressings walked.
+	AlbumBrowsesTruncated []string `json:"album_browses_truncated"`
+	// AlbumsWithInvalidReleaseGroupID counts covered albums whose release
+	// group id is not a MusicBrainz id; they are not looked up.
+	AlbumsWithInvalidReleaseGroupID int `json:"albums_with_invalid_release_group_id"`
+	// BrowsesRefetched counts browses whose pages disagreed, so their saved
+	// pages were dropped and the browse was sent for again.
+	BrowsesRefetched int `json:"browses_refetched"`
 
 	// AlbumsWithoutBrowsableArtist counts our albums with a release group id
 	// and no credited artist carrying a MusicBrainz id; no run covers them.
@@ -208,8 +226,8 @@ type Input struct {
 	Run RunStats
 	// Artists are the covered artists.
 	Artists []Artist
-	// ArtistNames names every artist credited on a covered album, covered
-	// or not, for the odd-name rule on artists' own names.
+	// ArtistNames names our artists with a MusicBrainz id credited on an
+	// album, covered or not, for the odd-name rule on artists' own names.
 	ArtistNames map[uint]string
 	// Albums are the covered artists' albums.
 	Albums  []Album
@@ -220,9 +238,12 @@ type Input struct {
 // Report is the computed report, printed and written as JSON.
 type Report struct {
 	// Partial is set when the run did not reach every artist.
-	Partial     bool        `json:"partial"`
-	Definitions Definitions `json:"definitions"`
-	Run         RunStats    `json:"run"`
+	Partial bool `json:"partial"`
+	// LookupsFailed is set when an artist browse or an album browse failed;
+	// a rerun with the same cache sends for those again.
+	LookupsFailed bool        `json:"lookups_failed"`
+	Definitions   Definitions `json:"definitions"`
+	Run           RunStats    `json:"run"`
 
 	Albums                           AlbumCounts    `json:"albums"`
 	DistinctLabels                   int            `json:"distinct_musicbrainz_labels"`
@@ -252,6 +273,7 @@ type Definitions struct {
 	OfficialStatus     string       `json:"official_status"`
 	JointCredit        string       `json:"joint_credit"`
 	ArtistsConnected   string       `json:"artists_connected"`
+	OnlyBracketed      string       `json:"only_bracketed_placeholder_labels"`
 }
 
 // definitions describes, in words, what each count means.
@@ -264,20 +286,24 @@ var definitions = Definitions{
 	MajorityLabel:      "one label id on more than half of the album's pressings that carry a label; it selects nothing",
 	OfficialStatus:     OfficialStatus,
 	JointCredit:        "an album with at least one pressing whose MusicBrainz artist credit names more than one artist",
-	ArtistsConnected:   "our artists credited on an album with at least one pressing carrying the label",
+	ArtistsConnected:   "our artists this run covered, credited in any role on an album with at least one pressing carrying the label",
+	OnlyBracketed:      "an album with a label whose every label name, on every pressing, is a bracketed placeholder such as [no label]",
 }
 
 // AlbumCounts is item 2 of the report.
 type AlbumCounts struct {
-	Covered             int `json:"covered"`
-	WithLabel           int `json:"with_at_least_one_label"`
-	WithoutLabel        int `json:"found_with_no_label"`
-	NotFound            int `json:"not_found_at_musicbrainz"`
-	Failed              int `json:"lookup_failed"`
-	NotLookedUp         int `json:"not_looked_up"`
-	FoundByArtistBrowse int `json:"found_by_artist_browse"`
-	FoundByAlbumBrowse  int `json:"found_by_album_browse"`
-	AlreadyLabelledHere int `json:"already_carrying_a_label_here"`
+	Covered   int `json:"covered"`
+	WithLabel int `json:"with_at_least_one_label"`
+	// WithOnlyBracketedLabels counts, among WithLabel, the albums whose only
+	// label names are bracketed placeholders such as [no label].
+	WithOnlyBracketedLabels int `json:"with_only_bracketed_placeholder_labels"`
+	WithoutLabel            int `json:"found_with_no_label"`
+	NotFound                int `json:"not_found_at_musicbrainz"`
+	Failed                  int `json:"lookup_failed"`
+	NotLookedUp             int `json:"not_looked_up"`
+	FoundByArtistBrowse     int `json:"found_by_artist_browse"`
+	FoundByAlbumBrowse      int `json:"found_by_album_browse"`
+	AlreadyLabelledHere     int `json:"already_carrying_a_label_here"`
 }
 
 // NamedCount is one row of a count by name.
@@ -367,10 +393,18 @@ func nameKey(s string) string {
 // Build computes the report from in.
 func Build(in Input) Report {
 	r := Report{
-		Partial:     in.Run.Stopped || in.Run.ArtistsRemaining > 0,
-		Definitions: definitions,
-		Run:         in.Run,
-		Artists:     in.Artists,
+		Partial:       in.Run.Stopped || in.Run.ArtistsRemaining > 0,
+		LookupsFailed: len(in.Run.ArtistsFailed) > 0 || in.Run.AlbumBrowsesFailed > 0,
+		Definitions:   definitions,
+		Run:           in.Run,
+		Artists:       append([]Artist{}, in.Artists...),
+		TopLabels:     []LabelSummary{},
+		Labels:        []LabelDetail{},
+		AlbumDetail:   []AlbumDetail{},
+	}
+	covered := make(map[uint]bool, len(in.Artists))
+	for _, a := range in.Artists {
+		covered[a.ID] = true
 	}
 	labels := map[string]*labelAgg{}
 	// statuses counts each MusicBrainz release once, however many of our
@@ -381,6 +415,12 @@ func Build(in Input) Report {
 		lookup := in.Lookups[album.ReleaseID]
 		if lookup.Lookup == "" {
 			lookup.Lookup = LookupNotLookedUp
+		}
+		if lookup.Pressings == nil {
+			lookup.Pressings = []Pressing{}
+		}
+		if album.LabelIDsHere == nil {
+			album.LabelIDsHere = []uint{}
 		}
 		r.AlbumDetail = append(r.AlbumDetail, AlbumDetail{Album: album, Lookup: lookup.Lookup, Pressings: lookup.Pressings})
 		r.Albums.Covered++
@@ -410,7 +450,7 @@ func Build(in Input) Report {
 				ourNames[nameKey(n)] = true
 			}
 		}
-		labelled, labelledOfficial, jointCredit := false, false, false
+		labelled, labelledOfficial, jointCredit, onlyBracketed := false, false, false, true
 		var labelSets []map[string]bool
 		for _, p := range lookup.Pressings {
 			if !statusCounted[p.ReleaseID] {
@@ -434,6 +474,9 @@ func Build(in Input) Report {
 					continue
 				}
 				set[pl.LabelID] = true
+				if !bracketedPlaceholder(strings.TrimSpace(pl.Name)) {
+					onlyBracketed = false
+				}
 				agg := labels[pl.LabelID]
 				if agg == nil {
 					agg = &labelAgg{id: pl.LabelID, name: pl.Name, key: nameKey(pl.Name), typ: pl.Type, disambiguation: pl.Disambiguation,
@@ -443,7 +486,9 @@ func Build(in Input) Report {
 				agg.pressings[p.ReleaseID] = true
 				agg.albums[album.ReleaseID] = true
 				for _, id := range album.ArtistIDs {
-					agg.artists[id] = true
+					if covered[id] {
+						agg.artists[id] = true
+					}
 				}
 				if key := nameKey(pl.Name); key != "" && (ourNames[key] || creditNames[key]) {
 					agg.artistOwnName = true
@@ -453,6 +498,9 @@ func Build(in Input) Report {
 		}
 		if labelled {
 			r.Albums.WithLabel++
+			if onlyBracketed {
+				r.Albums.WithOnlyBracketedLabels++
+			}
 			if !labelledOfficial {
 				r.AlbumsLosingLabelsIfOfficialOnly++
 			}

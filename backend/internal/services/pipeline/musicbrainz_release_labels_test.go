@@ -152,7 +152,7 @@ func TestWalkReleaseLabelPages_CountChangeStopsTheWalk(t *testing.T) {
 		}
 		return []byte(`{"release-count":4,"releases":[{"id":"c"},{"id":"d"}]}`), nil
 	}, func(rs []MBLabelRelease) { visited += len(rs) })
-	require.ErrorIs(t, err, ErrReleaseCountChanged)
+	require.ErrorIs(t, err, ErrReleasePagesDisagree)
 	assert.Equal(t, 2, visited)
 }
 
@@ -185,16 +185,25 @@ func TestWalkReleaseLabelPages_AdvancesByReturnedCount(t *testing.T) {
 	assert.Equal(t, ReleaseLabelWalk{Pages: 3, Releases: 5, Count: 5}, walk)
 }
 
-// An empty page ends the walk even when the count says more remain.
-func TestWalkReleaseLabelPages_EmptyPageEndsWalk(t *testing.T) {
+// An empty page before the count is reached is a disagreement, not the end
+// of the browse; an empty browse with a count of 0 is complete.
+func TestWalkReleaseLabelPages_EmptyPageBeforeTheCountDisagrees(t *testing.T) {
 	calls := 0
-	walk, err := WalkReleaseLabelPages(context.Background(), func(context.Context, int) ([]byte, error) {
+	_, err := WalkReleaseLabelPages(context.Background(), func(_ context.Context, offset int) ([]byte, error) {
 		calls++
-		return []byte(`{"release-count":50,"releases":[]}`), nil
+		if offset == 0 {
+			return []byte(`{"release-count":3,"releases":[{"id":"a"},{"id":"b"}]}`), nil
+		}
+		return []byte(`{"release-count":3,"releases":[]}`), nil
+	}, func([]MBLabelRelease) {})
+	require.ErrorIs(t, err, ErrReleasePagesDisagree)
+	assert.Equal(t, 2, calls)
+
+	walk, err := WalkReleaseLabelPages(context.Background(), func(context.Context, int) ([]byte, error) {
+		return []byte(`{"release-count":0,"releases":[]}`), nil
 	}, func([]MBLabelRelease) {})
 	require.NoError(t, err)
-	assert.Equal(t, 1, calls)
-	assert.False(t, walk.Truncated)
+	assert.Equal(t, ReleaseLabelWalk{Pages: 1}, walk)
 }
 
 // A browse longer than the bound is walked to the bound and reported as

@@ -148,26 +148,29 @@ func (s *ReportSuite) TestDatabaseIdentity() {
 	s.Regexp(`^test_db \(oid [0-9]+, cluster [0-9]+\)$`, id)
 }
 
-// A cold run against a fake MusicBrainz over HTTP, through the client at its
-// real pace, writes the report and changes no row; a second run with the same
-// cache sends no request.
+// A cold run against a fake MusicBrainz over HTTP, wired as main wires it and
+// through the client at its real pace, retries a decline, writes the report
+// and changes no row; a second run with the same cache sends no request.
 func (s *ReportSuite) TestRun_ColdThenWarmAgainstAFakeOverHTTP() {
 	s.seed()
 	before := s.rowCounts()
 	var requests int64
 	var mu sync.Mutex
-	srv := httptest.NewServer(fakeMusicBrainzHandler(standardAnswers(s.T()), &requests, &mu))
+	srv := httptest.NewServer(fakeMusicBrainzHandler(standardAnswers(s.T()), 1, &requests, &mu))
 	defer srv.Close()
 	dir := s.T().TempDir()
-	opts := options{cacheDir: filepath.Join(dir, "cache"), outPath: filepath.Join(dir, "cold.json"), mbBaseURL: srv.URL}
+	opts, err := validateOptions(options{cacheDir: filepath.Join(dir, "cache"), outPath: filepath.Join(dir, "cold.json"), mbBaseURL: srv.URL})
+	s.Require().NoError(err)
 
 	run := func(opts options) (string, labelreport.Report, int64) {
-		counter := &countingTransport{base: loopbackOnly{base: http.DefaultTransport}}
+		counter := &countingTransport{base: http.DefaultTransport}
 		var declines pipeline.DeclineStats
-		view := pipeline.NewMusicBrainzClientWithTransport(counter, opts.mbBaseURL).WithDeclineRetry().WithDeclineStats(&declines)
+		api := newMusicBrainzAPI(opts, counter, &declines)
 		var out bytes.Buffer
-		err := runReport(context.Background(), s.db, browsePages{artist: view.FetchArtistReleaseLabelPage, releaseGroup: view.FetchReleaseGroupReleaseLabelPage},
-			opts, "test", &out, func(r *labelreport.RunStats) { r.HTTPRequests = counter.requests.Load() })
+		err := runReport(context.Background(), s.db, api, opts, "test", &out, func(r *labelreport.RunStats) {
+			r.HTTPRequests = counter.requests.Load()
+			r.Declines, r.Retries = declines.Declines, declines.Retries
+		})
 		s.Require().NoError(err, out.String())
 		raw, err := os.ReadFile(opts.outPath)
 		s.Require().NoError(err)
@@ -177,8 +180,12 @@ func (s *ReportSuite) TestRun_ColdThenWarmAgainstAFakeOverHTTP() {
 	}
 
 	coldOut, cold, coldRequests := run(opts)
-	s.Equal(int64(6), coldRequests)
+	s.Equal(int64(7), coldRequests, "six pages and one declined attempt")
+	s.Equal(1, cold.Run.Declines)
+	s.Equal(1, cold.Run.Retries)
+	s.Equal(srv.URL, cold.Run.MusicBrainzAPI)
 	s.False(cold.Partial)
+	s.False(cold.LookupsFailed)
 	s.Equal(6, cold.Albums.Covered)
 	s.Equal(6, cold.Albums.WithLabel)
 	s.Equal(1, cold.Albums.AlreadyLabelledHere)
@@ -197,6 +204,45 @@ func (s *ReportSuite) TestRun_ColdThenWarmAgainstAFakeOverHTTP() {
 	s.Equal(before, s.rowCounts())
 }
 
+// The transaction loadSnapshot reads in is read-only: the server refuses a
+// write inside it.
+func (s *ReportSuite) TestSnapshotTxRefusesWrites() {
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		var readOnly string
+		if err := tx.Raw(`SHOW transaction_read_only`).Scan(&readOnly).Error; err != nil {
+			return err
+		}
+		s.Equal("on", readOnly)
+		return tx.Exec(`INSERT INTO labels (name, slug) VALUES ('x', 'x')`).Error
+	}, &snapshotTx)
+	s.Require().Error(err)
+	s.Contains(err.Error(), "read-only transaction")
+	s.Equal(int64(0), s.rowCounts()["labels"])
+}
+
+// A run in which a browse failed writes its report, says so, and returns
+// errLookupsFailed.
+func (s *ReportSuite) TestRun_FailedLookupsWriteTheReportAndFail() {
+	s.seed()
+	dir := s.T().TempDir()
+	answers := standardAnswers(s.T())
+	delete(answers, pageKey(browseByReleaseGroup, rgChambers, 0))
+	fake := &fakePages{answers: answers}
+	var out bytes.Buffer
+	opts := options{cacheDir: filepath.Join(dir, "c"), outPath: filepath.Join(dir, "failed.json")}
+	err := runReport(context.Background(), s.db, fake.api(), opts, "test", &out, nil)
+	s.Require().ErrorIs(err, errLookupsFailed)
+	s.Contains(out.String(), "LOOKUPS FAILED: 0 artist browses and 1 album browses failed")
+
+	raw, err := os.ReadFile(opts.outPath)
+	s.Require().NoError(err)
+	var report labelreport.Report
+	s.Require().NoError(json.Unmarshal(raw, &report))
+	s.False(report.Partial)
+	s.True(report.LookupsFailed)
+	s.Equal(fakeSource, report.Run.MusicBrainzAPI)
+}
+
 // An existing --out file is refused before anything is read or sent, and it
 // is left as it was.
 func (s *ReportSuite) TestRun_RefusesAnExistingOutFile() {
@@ -205,7 +251,7 @@ func (s *ReportSuite) TestRun_RefusesAnExistingOutFile() {
 	out := filepath.Join(dir, "exists.json")
 	s.Require().NoError(os.WriteFile(out, []byte("keep me"), 0o644))
 	fake := &fakePages{answers: standardAnswers(s.T())}
-	err := runReport(context.Background(), s.db, fake.pages(), options{cacheDir: filepath.Join(dir, "c"), outPath: out}, "test", &bytes.Buffer{}, nil)
+	err := runReport(context.Background(), s.db, fake.api(), options{cacheDir: filepath.Join(dir, "c"), outPath: out}, "test", &bytes.Buffer{}, nil)
 	s.Require().Error(err)
 	s.Contains(err.Error(), "already exists")
 	s.Zero(fake.askedCount())
@@ -223,7 +269,7 @@ func (s *ReportSuite) TestRun_StopWritesAPartialReportAndFails() {
 	fake := &fakePages{answers: answers}
 	var out bytes.Buffer
 	opts := options{cacheDir: filepath.Join(dir, "c"), outPath: filepath.Join(dir, "partial.json")}
-	err := runReport(context.Background(), s.db, fake.pages(), opts, "test", &out, nil)
+	err := runReport(context.Background(), s.db, fake.api(), opts, "test", &out, nil)
 	s.Require().ErrorIs(err, errStopped)
 	s.Contains(out.String(), "PARTIAL REPORT: it covers 2 of 4 artists")
 	s.Contains(out.String(), "Artists done: 2; browse failed: 0; invalid id: 0; remaining: 2.")
