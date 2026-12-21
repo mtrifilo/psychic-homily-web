@@ -264,6 +264,8 @@ func (s *RadioSyncSuite) TestFetch_CancelMidRun_StopsAndSkipsVolumeGuard() {
 	s.Require().NotNil(run.FinishedAt)
 	s.Equal(1, run.EpisodesImported, "the cancelled row records the episode imported before the stop")
 	s.Equal(1, run.PlaysImported, "the cancelled row records the plays imported before the stop")
+	s.Equal(1, run.EpisodesCreated, "the cancelled row records the episode created before the stop")
+	s.Equal(1, run.PlaysCreated, "the cancelled row records the plays created before the stop")
 	s.Equal(int64(0), s.countEmptyUnexpected(res.RunID), "a cancelled fetch is not judged for volume")
 
 	var station catalogm.RadioStation

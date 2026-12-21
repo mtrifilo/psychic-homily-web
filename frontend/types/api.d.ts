@@ -14307,6 +14307,8 @@ export interface components {
             created_at: string;
             current_episode_date?: string;
             /** Format: int64 */
+            episodes_created: number;
+            /** Format: int64 */
             episodes_found: number;
             /** Format: int64 */
             episodes_imported: number;
@@ -14315,6 +14317,8 @@ export interface components {
             finished_at?: string;
             /** Format: int64 */
             id: number;
+            /** Format: int64 */
+            plays_created: number;
             /** Format: int64 */
             plays_imported: number;
             /** Format: int64 */
