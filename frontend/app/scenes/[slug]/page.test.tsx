@@ -27,7 +27,10 @@ vi.mock('@/features/scenes/components/SceneCalendar', () => ({
 import { JsonLd } from '@/components/seo/JsonLd'
 import { countWindowShows } from '@/features/scenes/sceneWindow'
 import { fetchSceneWeek } from '@/features/scenes/sceneWeekApi'
-import ScenePage, { generateMetadata } from './page'
+import ScenePageRoute, { generateMetadata } from './page'
+import { pageBody } from '@/test/pageBody'
+
+const ScenePage = pageBody(ScenePageRoute)
 
 function buildScene(overrides: Record<string, unknown> = {}) {
   return {

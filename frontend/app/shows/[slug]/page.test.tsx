@@ -42,7 +42,10 @@ vi.mock('@/features/shows/utils', async importOriginal => {
   return { showTimingInput, byBillPosition, splitBill }
 })
 
-import ShowPage, { generateMetadata } from './page'
+import ShowPageRoute, { generateMetadata } from './page'
+import { pageBody } from '@/test/pageBody'
+
+const ShowPage = pageBody(ShowPageRoute)
 import {
   VENUE_RAIL_FETCH_LIMIT,
   VENUE_RAIL_TIME_FILTER,

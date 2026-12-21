@@ -17,7 +17,10 @@ vi.mock('./_components/StationDetail', () => ({
 }))
 
 import { notFound, redirect } from 'next/navigation'
-import StationPage, { generateMetadata } from './page'
+import StationPageRoute, { generateMetadata } from './page'
+import { pageBody } from '@/test/pageBody'
+
+const StationPage = pageBody(StationPageRoute)
 
 const WFMU_SUB_STREAM = { slug: 'wfmu', is_flagship: false }
 const WFMU_FLAGSHIP = { slug: 'wfmu', is_flagship: true }

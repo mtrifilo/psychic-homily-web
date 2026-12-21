@@ -1,4 +1,5 @@
-import { cache } from 'react'
+import { Suspense, cache } from 'react'
+import { PageLoadingFallback } from '@/components/shared/PageLoadingFallback'
 import { Metadata } from 'next'
 import { notFound, redirect } from 'next/navigation'
 import * as Sentry from '@sentry/nextjs'
@@ -91,7 +92,19 @@ export async function generateMetadata({ params }: StationPageProps): Promise<Me
   }
 }
 
-export default async function StationPage({ params }: StationPageProps) {
+/**
+ * The body reads request data, so it streams under its own boundary, which a
+ * client navigation can show at once.
+ */
+export default function StationPage({ params }: StationPageProps) {
+  return (
+    <Suspense fallback={<PageLoadingFallback />}>
+      <StationPageBody params={params} />
+    </Suspense>
+  )
+}
+
+async function StationPageBody({ params }: StationPageProps) {
   const { 'station-slug': stationSlug } = await params
   // Sub-streams (non-flagship stations in a network) are served at
   // /radio/{network-slug}/channel/{local-slug}; flagship and network-less

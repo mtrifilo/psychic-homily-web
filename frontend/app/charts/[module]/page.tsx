@@ -2,6 +2,7 @@ import { Suspense } from 'react'
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { LoadingSpinner } from '@/components/shared'
+import { PageLoadingFallback } from '@/components/shared/PageLoadingFallback'
 import { ChartsPage } from '@/features/charts'
 import {
   calendarWindowFromRoute,
@@ -62,11 +63,23 @@ export async function generateMetadata({
   }
 }
 
-export default async function ChartModuleOrArchiveRoute({
-  params,
-}: {
+/**
+ * The body reads request data, so it streams under its own boundary, which a
+ * client navigation can show at once.
+ */
+export default function ChartModuleOrArchiveRoute({ params }: ChartRouteProps) {
+  return (
+    <Suspense fallback={<PageLoadingFallback />}>
+      <ChartModuleOrArchiveBody params={params} />
+    </Suspense>
+  )
+}
+
+interface ChartRouteProps {
   params: Promise<{ module: string }>
-}) {
+}
+
+async function ChartModuleOrArchiveBody({ params }: ChartRouteProps) {
   const { module } = await params
 
   if (isChartModuleSlug(module)) {

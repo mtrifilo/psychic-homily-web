@@ -85,7 +85,10 @@ vi.mock('@sentry/nextjs', async importOriginal => ({
 }))
 
 import * as Sentry from '@sentry/nextjs'
-import ArtistPage, { generateMetadata } from './page'
+import ArtistPageRoute, { generateMetadata } from './page'
+import { pageBody } from '@/test/pageBody'
+
+const ArtistPage = pageBody(ArtistPageRoute)
 import { ArtistShowsList } from '@/features/artists/components/ArtistShowsList'
 import { ArtistDetail } from '@/features/artists/components/ArtistDetail'
 import { ArtistSimilarSidebar } from '@/features/artists/components/RelatedArtists'

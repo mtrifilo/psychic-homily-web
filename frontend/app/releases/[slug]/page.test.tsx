@@ -25,7 +25,10 @@ vi.mock('@sentry/nextjs', async importOriginal => ({
 }))
 
 import * as Sentry from '@sentry/nextjs'
-import ReleasePage, { generateMetadata } from './page'
+import ReleasePageRoute, { generateMetadata } from './page'
+import { pageBody } from '@/test/pageBody'
+
+const ReleasePage = pageBody(ReleasePageRoute)
 import { resetServerFetchReportThrottleForTests } from '@/lib/ssr/reportServerFetchFailure'
 import { fetchFailed } from '@/test/fetchFailed'
 

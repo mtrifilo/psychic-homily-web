@@ -1,4 +1,6 @@
 import type { Metadata } from 'next'
+import { Suspense } from 'react'
+import { PageLoadingFallback } from '@/components/shared/PageLoadingFallback'
 import { connection } from 'next/server'
 import { notFound } from 'next/navigation'
 import {
@@ -37,7 +39,19 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   return buildSceneWindowMetadata(slug, 'next-4-weeks', getRequestNow())
 }
 
-export default async function SceneNext4WeeksPage({ params }: PageProps) {
+/**
+ * The body reads request data, so it streams under its own boundary, which a
+ * client navigation can show at once.
+ */
+export default function SceneNext4WeeksPage({ params }: PageProps) {
+  return (
+    <Suspense fallback={<PageLoadingFallback />}>
+      <SceneNext4WeeksPageBody params={params} />
+    </Suspense>
+  )
+}
+
+async function SceneNext4WeeksPageBody({ params }: PageProps) {
   await connection()
   const { slug } = await params
   // notFound() must be called HERE, in the page component. Calling it from a

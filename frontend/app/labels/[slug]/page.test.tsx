@@ -78,7 +78,10 @@ vi.mock('@/components/shared', async importOriginal => ({
   RevisionHistory: (): null => null,
 }))
 
-import LabelPage, { generateMetadata } from './page'
+import LabelPageRoute, { generateMetadata } from './page'
+import { pageBody } from '@/test/pageBody'
+
+const LabelPage = pageBody(LabelPageRoute)
 import { LabelDetail } from '@/features/labels/components'
 import { labelEndpoints } from '@/features/labels/api'
 import { queryKeys } from '@/lib/queryClient'

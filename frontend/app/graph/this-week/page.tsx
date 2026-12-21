@@ -1,4 +1,6 @@
+import { Suspense } from 'react'
 import type { Metadata } from 'next'
+import { PageLoadingFallback } from '@/components/shared/PageLoadingFallback'
 import { connection } from 'next/server'
 
 import { buildGraphWeekMetadata, getGraphWeek } from '@/features/graph/graphWeekPage'
@@ -35,7 +37,15 @@ export async function generateMetadata(): Promise<Metadata> {
  * and the image now tell one story. `generateMetadata` holds the line that
  * actually matters for a thin page: `noindex, nofollow`, and no `og:image`.
  */
-export default async function GraphThisWeekPage() {
+export default function GraphThisWeekPage() {
+  return (
+    <Suspense fallback={<PageLoadingFallback />}>
+      <GraphThisWeekBody />
+    </Suspense>
+  )
+}
+
+async function GraphThisWeekBody() {
   // Keeps the BODY out of the prerender, so what a visitor gets is never a
   // snapshot of whatever the build machine could reach. A route's render mode
   // is otherwise conditional on whether its build-time fetch succeeded, which

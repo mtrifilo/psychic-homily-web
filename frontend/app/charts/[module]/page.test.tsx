@@ -15,7 +15,10 @@ vi.mock('@/features/charts', () => ({
 }))
 vi.mock('@/components/shared', () => ({ LoadingSpinner: () => null }))
 
-import ChartModuleOrArchiveRoute, { generateMetadata } from './page'
+import ChartModuleOrArchivePage, { generateMetadata } from './page'
+import { pageBody } from '@/test/pageBody'
+
+const ChartModuleOrArchiveRoute = pageBody(ChartModuleOrArchivePage)
 
 /**
  * Canonicals are asserted, not assumed. The drilldown branch shipped without
