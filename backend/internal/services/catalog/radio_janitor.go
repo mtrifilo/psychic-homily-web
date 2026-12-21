@@ -201,6 +201,60 @@ func (s *RadioService) stationIsScheduleAuthoritative(stationID uint) (bool, err
 	return count > 0, err
 }
 
+// radioSyncRunRetention is how long a radio_sync_runs row is kept, measured from
+// its started_at, whatever its status.
+const radioSyncRunRetention = 90 * 24 * time.Hour
+
+// radioSyncRunDeleteBatchSize is the most runs one DELETE statement removes. A
+// batch is one short transaction, so a stop request waits for at most one batch,
+// and its row locks and cascade into radio_sync_run_errors stay small.
+const radioSyncRunDeleteBatchSize = 5000
+
+// deleteSyncRunsStartedBefore deletes radio_sync_runs rows whose started_at is
+// before cutoff, oldest first, batchSize rows per statement, until a statement
+// deletes fewer than batchSize rows or stop is closed. stop is checked before
+// every statement, so a closed stop deletes nothing further and reports
+// stopped. Each run's radio_sync_run_errors rows go with it through their ON
+// DELETE CASCADE. A row whose started_at equals cutoff is kept. Returns the
+// number of runs deleted, including the batches committed before an error.
+func (s *RadioService) deleteSyncRunsStartedBefore(cutoff time.Time, batchSize int, stop <-chan struct{}) (deleted int, stopped bool, err error) {
+	if s.db == nil {
+		return 0, false, fmt.Errorf("database not initialized")
+	}
+	if batchSize <= 0 {
+		return 0, false, fmt.Errorf("batch size must be positive, got %d", batchSize)
+	}
+
+	for {
+		select {
+		case <-stop:
+			return deleted, true, nil
+		default:
+		}
+
+		// The ids come from idx_radio_sync_runs_started and are deleted through
+		// the primary key, so a batch reads only the rows it deletes, however
+		// large the table is.
+		res := s.db.Exec(`
+			DELETE FROM radio_sync_runs
+			WHERE id = ANY(ARRAY(
+				SELECT id FROM radio_sync_runs
+				WHERE started_at < ?
+				ORDER BY started_at
+				LIMIT ?
+			))
+		`, cutoff, batchSize)
+		if res.Error != nil {
+			return deleted, false, fmt.Errorf("deleting sync runs started before %s: %w",
+				cutoff.UTC().Format(time.RFC3339), res.Error)
+		}
+		deleted += int(res.RowsAffected)
+		if res.RowsAffected < int64(batchSize) {
+			return deleted, false, nil
+		}
+	}
+}
+
 // ReconcilePlayCounts corrects each episode's denormalized play_count against the
 // actual radio_plays row count (PSY-1155; §9 decision 4: "maintained on write +
 // nightly reconcile"). radio_plays is append-only (importPlays does ON CONFLICT DO
