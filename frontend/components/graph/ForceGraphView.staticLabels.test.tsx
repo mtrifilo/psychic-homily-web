@@ -178,6 +178,42 @@ describe('ForceGraphView static-viewport label gate (PSY-1443)', () => {
     expect(overlay).toHaveStyle({ left: '112px', top: '84px' })
   })
 
+  it('drops measured overlay positions with the overlays, so a later set never paints at a stale point', () => {
+    const placedNodes = [{ ...nodes[0], x: 12, y: 34 } as GraphNode]
+    const graphWith = (nodeOverlays: ForceGraphViewProps['nodeOverlays']) => (
+      <ForceGraphView
+        nodes={placedNodes}
+        links={[]}
+        containerWidth={1024}
+        ariaLabel="test graph"
+        onNodeClick={() => {}}
+        staticViewport
+        nodeOverlays={nodeOverlays}
+      />
+    )
+    const { rerender } = renderWithProviders(
+      graphWith(new Map([[1, <span key="first">Fri · Crescent Ballroom</span>]]))
+    )
+    act(() => {
+      paintLabels(1)
+    })
+    expect(screen.getByText('Fri · Crescent Ballroom')).toBeInTheDocument()
+
+    rerender(graphWith(new Map()))
+    expect(screen.queryByText('Fri · Crescent Ballroom')).not.toBeInTheDocument()
+
+    // Before the next paint measures it, the new overlay has no position.
+    rerender(graphWith(new Map([[1, <span key="second">Sat · Valley Bar</span>]])))
+    expect(screen.queryByText('Sat · Valley Bar')).not.toBeInTheDocument()
+    act(() => {
+      paintLabels(1)
+    })
+    expect(screen.getByText('Sat · Valley Bar').parentElement).toHaveStyle({
+      left: '112px',
+      top: '84px',
+    })
+  })
+
   it('anchors overlays even when a dynamic graph is below the label zoom gate', () => {
     renderGraph(false, {
       nodes: [{ ...nodes[0], x: 12, y: 34 } as GraphNode],

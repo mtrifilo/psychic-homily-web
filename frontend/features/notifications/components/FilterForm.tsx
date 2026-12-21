@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useCallback } from 'react'
 import { Loader2, X, Search, Plus } from 'lucide-react'
 import {
   Dialog,
@@ -27,9 +27,9 @@ import { useQuery } from '@tanstack/react-query'
 // a result is not raced by the close.
 const BLUR_CLOSE_DELAY_MS = 200
 
-// Sentinel for the adjust-during-render hydration sync below: a value
-// guaranteed distinct from any real hydration key, so the guard also fires on
-// the FIRST render (the prior effect always ran on mount and seeded).
+// Sentinel for the adjust-during-render syncs below: a value guaranteed
+// distinct from any real tracked key, so each guard also fires on the FIRST
+// render and seeds state from props already present at mount.
 const UNSET = Symbol('unset')
 
 // ──────────────────────────────────────────────
@@ -329,8 +329,19 @@ export function FilterForm({ open, onOpenChange, filter }: FilterFormProps) {
   const { data: resolvedTags } = useResolveEntityNames(filter?.tag_ids, 'tag', open && isEditing)
   const { data: resolvedExcludeTags } = useResolveEntityNames(filter?.exclude_tag_ids, 'tag', open && isEditing)
 
-  // Populate form when editing
-  useEffect(() => {
+  // Populate the form from `filter` when editing, or reset it for create,
+  // whenever the dialog opens or the filter changes. The tracker starts at
+  // UNSET so a dialog mounted already holding a filter is seeded on the
+  // first render.
+  const [prevFormKey, setPrevFormKey] = useState<
+    { filter: NotificationFilter | undefined; open: boolean } | typeof UNSET
+  >(UNSET)
+  if (
+    prevFormKey === UNSET ||
+    prevFormKey.filter !== filter ||
+    prevFormKey.open !== open
+  ) {
+    setPrevFormKey({ filter, open })
     if (filter) {
       setName(filter.name)
       setArtistIds(filter.artist_ids ?? [])
@@ -357,7 +368,7 @@ export function FilterForm({ open, onOpenChange, filter }: FilterFormProps) {
       setNotifyEmail(true)
       setNotifyInApp(true)
     }
-  }, [filter, open])
+  }
 
   const hasCriteria =
     artistIds.length > 0 ||

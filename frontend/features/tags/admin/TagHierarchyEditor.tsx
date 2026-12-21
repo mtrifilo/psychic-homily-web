@@ -493,14 +493,17 @@ export function TagHierarchyEditor() {
   }, [])
 
   // Auto-expand roots on first load so admins see the structure immediately.
-  useEffect(() => {
+  // Keyed on roots.length alone: the roots are seeded again only when their
+  // count changes while nothing is expanded, so a refetch of the same tree
+  // never undoes an admin's collapse. The tracker starts at null so a tree
+  // already cached on mount is seeded on the first render.
+  const [prevRootCount, setPrevRootCount] = useState<number | null>(null)
+  if (roots.length !== prevRootCount) {
+    setPrevRootCount(roots.length)
     if (roots.length > 0 && expandedIds.size === 0) {
       setExpandedIds(new Set(roots.map(r => r.id)))
     }
-    // Intentionally depends only on roots.length; don't re-seed on every
-    // re-render that preserves the same tree.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [roots.length])
+  }
 
   const excludedIds = useMemo(() => {
     if (!editingTag) return new Set<number>()

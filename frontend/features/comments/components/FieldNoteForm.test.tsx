@@ -83,6 +83,48 @@ describe('FieldNoteForm', () => {
     expect(screen.getByTestId('field-note-textarea')).toHaveValue('')
   })
 
+  it('returns to initialValues, not blank, when resetSignal bumps in edit mode', () => {
+    const initialValues = {
+      body: 'Saved note',
+      notable_moments: 'Encore',
+      song_position: 3,
+    }
+    const { rerender } = render(
+      <FieldNoteForm
+        onSubmit={vi.fn()}
+        initialValues={initialValues}
+        resetSignal={0}
+      />
+    )
+    expect(screen.getByTestId('field-note-textarea')).toHaveValue('Saved note')
+
+    fireEvent.change(screen.getByTestId('field-note-textarea'), {
+      target: { value: 'Edited draft' },
+    })
+    fireEvent.change(screen.getByTestId('song-position-input'), {
+      target: { value: '9' },
+    })
+    // An unrelated re-render keeps the draft.
+    rerender(
+      <FieldNoteForm
+        onSubmit={vi.fn()}
+        initialValues={initialValues}
+        resetSignal={0}
+      />
+    )
+    expect(screen.getByTestId('field-note-textarea')).toHaveValue('Edited draft')
+
+    rerender(
+      <FieldNoteForm
+        onSubmit={vi.fn()}
+        initialValues={initialValues}
+        resetSignal={1}
+      />
+    )
+    expect(screen.getByTestId('field-note-textarea')).toHaveValue('Saved note')
+    expect(screen.getByTestId('song-position-input')).toHaveValue(3)
+  })
+
   it('renders an inline error banner when errorMessage is set (PSY-608)', () => {
     render(
       <FieldNoteForm
