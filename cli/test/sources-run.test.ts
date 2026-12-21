@@ -693,6 +693,158 @@ describe("checkSource: a room list", () => {
   });
 });
 
+describe("checkSource: stored events in a room the recipe does not list", () => {
+  /** The event list an agent's refresh stamps for this recipe and feed on the pinned run date. */
+  async function stampMohawk(roomName: unknown, events: Array<Record<string, unknown>>): Promise<StoredEvent[]> {
+    const dry = await checkSource(mohawk(roomName), mohawkDeps(events).deps, DRY_RUN);
+    const marking = mohawkDeps(events);
+    await checkSource(mohawk(roomName), marking.deps, markAgainst(dry.content_hash!));
+    return (marking.writes[0].body as { events: StoredEvent[] }).events;
+  }
+
+  /** The feed with one room's events filed under another name, or under none when `to` is undefined. */
+  function moveRoom(events: Array<Record<string, unknown>>, from: string, to: string | undefined) {
+    return events.map((e) => ((e.location as { name?: string }).name === from ? { ...e, location: to === undefined ? {} : { name: to } } : e));
+  }
+
+  const RENAMED = moveRoom(MOHAWK_EVENTS, "Mohawk Outdoor", "Mohawk Outside");
+
+  test("a listed room renamed fails the room check, naming the room and the count, and nothing reads as gone", async () => {
+    const stored = await stampMohawk(MOHAWK_ROOMS, MOHAWK_EVENTS);
+    const { deps: d, writes } = mohawkDeps(RENAMED);
+    const r = await checkSource(mohawk(MOHAWK_ROOMS, { last_events: stored }), d, CONFIRM);
+    expect(r.checks.find((c) => c.name === "room")).toEqual({
+      name: "room",
+      passed: false,
+      measured:
+        '2 stored events now file under "Mohawk Outside", which room_name does not list; ' +
+        '2 of 4 events are in rooms "Mohawk Indoor" (2), "Mohawk Outdoor" (0); dropped rooms: mohawk outside (2)',
+    });
+    expect(r.checks.filter((c) => !c.passed).map((c) => c.name)).toEqual(["room"]);
+    expect(r.outcome).toBe("failed");
+    expect(r.event_changes).toBeNull();
+    expect(r.stamped).toBe(false);
+    expect(r.failure_recorded).toBe(true);
+    expect(r.reason).toContain('room: 2 stored events now file under "Mohawk Outside", which room_name does not list');
+    expect(writes.map((w) => w.path)).toEqual(["/admin/sources/failure"]);
+  });
+
+  test("the room is named even when the events it took away fail another check too", async () => {
+    const stored = await stampMohawk(MOHAWK_ROOMS, MOHAWK_EVENTS);
+    const r = await checkSource(mohawk(MOHAWK_ROOMS, { last_events: stored }), mohawkDeps(RENAMED, { storedUpcoming: 3 }).deps, DRY_RUN);
+    expect(r.checks.filter((c) => !c.passed).map((c) => c.name)).toEqual(["room", "count"]);
+    expect(r.reason).toContain('2 stored events now file under "Mohawk Outside"');
+  });
+
+  test("a single room_name gets the same check", async () => {
+    const stored = await stampMohawk("Mohawk Outdoor", MOHAWK_EVENTS);
+    const r = await checkSource(mohawk("Mohawk Outdoor", { last_events: stored }), mohawkDeps(RENAMED, { storedUpcoming: 2 }).deps, DRY_RUN);
+    expect(r.checks.find((c) => c.name === "room")).toEqual({
+      name: "room",
+      passed: false,
+      measured: '2 stored events now file under "Mohawk Outside", which room_name does not list; 0 of 4 events are in room "Mohawk Outdoor"',
+    });
+    expect(r.outcome).toBe("failed");
+  });
+
+  test("stored events split across unlisted rooms, or naming no room, are each counted", async () => {
+    const stored = await stampMohawk(MOHAWK_ROOMS, MOHAWK_EVENTS);
+    const split = MOHAWK_EVENTS.map((e, i) => (i === 0 ? { ...e, location: { name: "Mohawk Outside" } } : i === 2 ? { ...e, location: { name: "Patio" } } : e));
+    const splitRoom = (await checkSource(mohawk(MOHAWK_ROOMS, { last_events: stored }), mohawkDeps(split).deps, DRY_RUN)).checks.find(
+      (c) => c.name === "room",
+    )!;
+    expect(splitRoom.passed).toBe(false);
+    expect(splitRoom.measured).toStartWith('2 stored events now file under rooms room_name does not list: "Mohawk Outside" (1), "Patio" (1); ');
+
+    const unnamed = moveRoom(MOHAWK_EVENTS, "Mohawk Outdoor", undefined);
+    const unnamedRoom = (await checkSource(mohawk(MOHAWK_ROOMS, { last_events: stored }), mohawkDeps(unnamed).deps, DRY_RUN)).checks.find(
+      (c) => c.name === "room",
+    )!;
+    expect(unnamedRoom.passed).toBe(false);
+    expect(unnamedRoom.measured).toStartWith("2 stored events now name no room; ");
+  });
+
+  test("a listed room with no events this run still passes when no dropped event is stored (a seasonal room)", async () => {
+    const stored = await stampMohawk(MOHAWK_ROOMS, MOHAWK_EVENTS);
+    const offSeason = [...MOHAWK_EVENTS.filter((e) => (e.location as { name: string }).name !== "Mohawk Outdoor"), OTHER_ROOM_EVENT];
+    const r = await checkSource(mohawk(MOHAWK_ROOMS, { last_events: stored }), mohawkDeps(offSeason).deps, DRY_RUN);
+    const room = r.checks.find((c) => c.name === "room")!;
+    expect(room.passed).toBe(true);
+    expect(room.measured).toBe('2 of 3 events are in rooms "Mohawk Indoor" (2), "Mohawk Outdoor" (0); dropped rooms: side stage (1)');
+    expect(r.outcome).toBe("changed");
+    expect(r.event_changes!.gone.count).toBe(2);
+  });
+
+  test("new events in an unlisted room whose keys are not stored pass (another venue's room on a shared feed)", async () => {
+    const stored = await stampMohawk(MOHAWK_ROOMS, MOHAWK_EVENTS);
+    const shared = [...MOHAWK_EVENTS, OTHER_ROOM_EVENT, prekindleEvent(6, "2027-01-15", "Another Venue")];
+    const { deps: d, writes } = mohawkDeps(shared);
+    const r = await checkSource(mohawk(MOHAWK_ROOMS, { last_events: stored }), d, CONFIRM);
+    expect(r.checks.every((c) => c.passed)).toBe(true);
+    expect(r.outcome).toBe("unchanged");
+    expect(r.stamped).toBe(true);
+    expect(writes.map((w) => w.path)).toEqual(["/admin/sources/refresh"]);
+  });
+
+  test("an event the listed rooms still hold is not matched by a same-keyed event in another room", async () => {
+    // With no page URL, events key by date and normalised title, so another
+    // venue's same-titled show that night shares the key.
+    const noUrl = (e: Record<string, unknown>) => {
+      const { url: _url, ...rest } = e;
+      return rest;
+    };
+    const feed = MOHAWK_EVENTS.map(noUrl);
+    const stored = await stampMohawk(MOHAWK_ROOMS, feed);
+    expect(stored.every((e) => e.key.startsWith("dt:"))).toBe(true);
+    const twin = noUrl({ ...prekindleEvent(2, "2027-01-15", "Another Venue") });
+    const r = await checkSource(mohawk(MOHAWK_ROOMS, { last_events: stored }), mohawkDeps([...feed, twin]).deps, DRY_RUN);
+    expect(r.checks.find((c) => c.name === "room")!.passed).toBe(true);
+    expect(r.outcome).toBe("unchanged");
+
+    // A date-and-title keyed room renamed still fails.
+    const renamed = await checkSource(
+      mohawk(MOHAWK_ROOMS, { last_events: stored }),
+      mohawkDeps(moveRoom(feed, "Mohawk Outdoor", "Mohawk Outside")).deps,
+      DRY_RUN,
+    );
+    expect(renamed.checks.find((c) => c.name === "room")!.measured).toStartWith('2 stored events now file under "Mohawk Outside"');
+  });
+
+  test("a source with no stored list behaves as before: the room check passes and the hash is compared", async () => {
+    const before = await checkSource(mohawk(MOHAWK_ROOMS), mohawkDeps(RENAMED).deps, DRY_RUN);
+    expect(before.checks.find((c) => c.name === "room")!.passed).toBe(true);
+    expect(before.compared_with).toBe("content hash");
+    expect(before.outcome).toBe("changed");
+
+    // A server that stores no lists answers with no last_events key at all.
+    const { last_events: _omitted, ...oldServerRow } = mohawk(MOHAWK_ROOMS);
+    const old = await checkSource(oldServerRow, mohawkDeps(RENAMED, { row: oldServerRow as SourceDetail }).deps, DRY_RUN);
+    expect(old.checks).toEqual(before.checks);
+    expect(old.compared_with).toBe("content hash");
+  });
+
+  test("a row from the list route is read for its stored list before the checks are judged", async () => {
+    const stored = await stampMohawk(MOHAWK_ROOMS, MOHAWK_EVENTS);
+    const { last_events: _omitted, ...listRow } = mohawk(MOHAWK_ROOMS);
+    const { deps: d } = mohawkDeps(RENAMED, { row: mohawk(MOHAWK_ROOMS, { last_events: stored }) });
+    const r = await checkSource(listRow, d, DRY_RUN);
+    expect(r.outcome).toBe("failed");
+    expect(r.reason).toContain('2 stored events now file under "Mohawk Outside"');
+    const reads = (d.client.get as ReturnType<typeof mock>).mock.calls.map((c) => c[0]).filter((p) => p === "/admin/sources/venue/166");
+    expect(reads).toHaveLength(1);
+  });
+
+  test("--mark-refreshed does not mark a source whose stored events moved room, and records nothing", async () => {
+    const stored = await stampMohawk(MOHAWK_ROOMS, MOHAWK_EVENTS);
+    const dry = await checkSource(mohawk(MOHAWK_ROOMS), mohawkDeps(RENAMED).deps, DRY_RUN);
+    const { deps: d, writes } = mohawkDeps(RENAMED);
+    const r = await checkSource(mohawk(MOHAWK_ROOMS, { last_events: stored }), d, markAgainst(dry.content_hash!));
+    expect(r.outcome).toBe("failed");
+    expect(r.stamped).toBe(false);
+    expect(writes).toEqual([]);
+  });
+});
+
 describe("sharedFetchPlan", () => {
   const direct: FeedFetcher = async (url) => ({ body: "", url });
   const at = (url: string) => mohawk(MOHAWK_ROOMS, { fetch_config: { fetch: [{ url }] } });

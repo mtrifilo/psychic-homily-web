@@ -155,7 +155,6 @@ function group(events: StoredEvent[]): EventChangeGroup {
  */
 export function compareEvents(current: StoredEvent[], stored: StoredEvent[], today: string): EventChanges {
   const storedByKey = new Map(stored.map((e) => [e.key, e]));
-  const currentKeys = new Set(current.map((e) => e.key));
   const added: StoredEvent[] = [];
   const changed: StoredEvent[] = [];
   for (const entry of current) {
@@ -163,8 +162,13 @@ export function compareEvents(current: StoredEvent[], stored: StoredEvent[], tod
     if (before === undefined) added.push(entry);
     else if (before.hash !== entry.hash) changed.push(entry);
   }
-  const gone = stored.filter((e) => e.date >= today && !currentKeys.has(e.key));
-  return { new: group(added), changed: group(changed), gone: group(gone) };
+  return { new: group(added), changed: group(changed), gone: group(goneEvents(current, stored, today)) };
+}
+
+/** The stored events a comparison reads as gone: dated `today` or later, with a key `current` lacks. */
+export function goneEvents(current: StoredEvent[], stored: StoredEvent[], today: string): StoredEvent[] {
+  const currentKeys = new Set(current.map((e) => e.key));
+  return stored.filter((e) => e.date >= today && !currentKeys.has(e.key));
 }
 
 /** Whether a comparison found anything for an agent to refresh. */
