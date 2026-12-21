@@ -248,6 +248,25 @@ export function createFeedFetcher(options: FeedFetchOptions = {}): FeedFetcher {
 }
 
 /**
+ * A FeedFetcher that sends each URL at most once and gives every later caller
+ * the first call's answer, a failure included. Every feed request is a GET
+ * with no body (createFeedFetcher), so the exact URL names the request.
+ * Answers are held for the fetcher's lifetime: make one per run, not one per
+ * process.
+ */
+export function shareFeedFetches(fetchText: FeedFetcher): FeedFetcher {
+  const answers = new Map<string, Promise<FeedResponse>>();
+  return (url) => {
+    let answer = answers.get(url);
+    if (answer === undefined) {
+      answer = (async () => fetchText(url))();
+      answers.set(url, answer);
+    }
+    return answer;
+  };
+}
+
+/**
  * Read the body under the size cap and the request's deadline. The deadline
  * cancels the reader itself, so a server that sends headers and then trickles
  * the body cannot hold the run, and a body cut off by the deadline is never

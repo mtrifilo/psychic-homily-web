@@ -60,22 +60,25 @@ function roomKey(room: string | undefined): string {
 }
 
 /**
- * Keep the recipe's room. With no room_name, a feed that files events under
- * more than one room fails: the script cannot tell which room is this venue.
+ * Keep the recipe's rooms: every listed room is this venue, and every other
+ * room is dropped. With no room_name, a feed that files events under more than
+ * one room fails: the script cannot tell which room is this venue.
  */
-function filterRoom(events: FeedEvent[], roomName: string | undefined): { kept: FeedEvent[]; check: CheckResult } {
-  if (roomName !== undefined) {
-    const kept = events.filter((e) => roomKey(e.room) === roomKey(roomName));
+function filterRoom(events: FeedEvent[], roomNames: string[] | undefined): { kept: FeedEvent[]; check: CheckResult } {
+  if (roomNames !== undefined) {
+    const keys = new Set(roomNames.map(roomKey));
+    const kept = events.filter((e) => keys.has(roomKey(e.room)));
+    const where = roomNames.length === 1 ? `room "${roomNames[0]}"` : `rooms ${roomNames.map((r) => `"${r}"`).join(", ")}`;
     return {
       kept,
-      check: { name: "room", passed: true, measured: `${kept.length} of ${events.length} events are in room "${roomName}"` },
+      check: { name: "room", passed: true, measured: `${kept.length} of ${events.length} events are in ${where}` },
     };
   }
   const rooms = [...new Set(events.map((e) => e.room).filter((r): r is string => !!r).map(roomKey))];
   let measured: string;
   if (rooms.length === 0) measured = "no room named in the feed";
   else if (rooms.length === 1) measured = "one room in the feed";
-  else measured = `the feed names ${rooms.length} rooms (${rooms.slice(0, 5).join(", ")}); set fetch_config.room_name`;
+  else measured = `the feed names ${rooms.length} rooms (${rooms.slice(0, 5).join(", ")}); set fetch_config.room_name to this venue's room or list of rooms`;
   return { kept: events, check: { name: "room", passed: rooms.length <= 1, measured } };
 }
 
@@ -87,9 +90,9 @@ function filterRoom(events: FeedEvent[], roomName: string | undefined): { kept: 
  * day fails. Whether a feed left with no upcoming event is broken depends on
  * what is stored, so that check is upcomingCheck.
  */
-export function screenEvents(events: FeedEvent[], roomName: string | undefined, zone: string, window: DateWindow): Screened {
+export function screenEvents(events: FeedEvent[], roomNames: string[] | undefined, zone: string, window: DateWindow): Screened {
   const listed = events.filter((e) => !e.feedExcluded);
-  const room = filterRoom(listed, roomName);
+  const room = filterRoom(listed, roomNames);
 
   const upcoming: FeedEvent[] = [];
   const unreadable: FeedEvent[] = [];

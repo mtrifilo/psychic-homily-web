@@ -26,7 +26,7 @@ import { resolveVenueTimezone } from "../lib/timezone";
 import { adapterFor, parseRecipe, readFeed, scriptedKinds, FeedError, type FeedAdapter, type FeedFetcher } from "../lib/feeds";
 import { contentHash } from "../lib/feeds/contentHash";
 import { compareEvents, eventEntries, hasChanges, MAX_STORED_EVENTS, type EventChanges } from "../lib/feeds/eventList";
-import { createFeedFetcher } from "../lib/feeds/fetchFeed";
+import { createFeedFetcher, shareFeedFetches } from "../lib/feeds/fetchFeed";
 import { countCheck, screenEvents, upcomingCheck, type CheckResult, type DroppedCounts } from "../lib/feeds/screen";
 import { bestVenueMatch } from "./submit-show";
 import {
@@ -307,7 +307,7 @@ export async function checkSource(source: SourceDetail, deps: RunDeps, mode: Wri
     report.events_seen = events.length;
     report.checks.push({ name: "fetch", passed: true, measured: `${events.length} events on ${pages} page(s)` });
 
-    const { upcoming, dropped, checks } = screenEvents(events, recipe.roomName, zone, { today, boundDay });
+    const { upcoming, dropped, checks } = screenEvents(events, recipe.roomNames, zone, { today, boundDay });
     report.dropped = dropped;
     report.events_kept = upcoming.length;
     report.checks.push(...checks);
@@ -502,9 +502,14 @@ export async function runSourcesRun(
     return;
   }
 
+  // Sources on one operator's calendar share a feed: one request per URL per
+  // run, and each source still filters, hashes and checks it on its own. One
+  // source never repeats a URL (readFeed refuses a repeated page), so a
+  // single-source run sends exactly what it sent before.
+  const runDeps: RunDeps = { ...deps, fetchText: shareFeedFetches(deps.fetchText) };
   const reports: SourceReport[] = [];
   for (const source of selected.run) {
-    const report = await checkSource(source, deps, mode);
+    const report = await checkSource(source, runDeps, mode);
     reports.push(report);
     if (!opts.json) printReport(report, mode);
   }

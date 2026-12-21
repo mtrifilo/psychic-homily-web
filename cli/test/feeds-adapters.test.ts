@@ -45,7 +45,15 @@ describe("parseRecipe", () => {
         parse: { acts: "prose" },
         room_name: " The Room ",
       }),
-    ).toEqual({ url: "https://x.test/a.json", roomName: "The Room" });
+    ).toEqual({ url: "https://x.test/a.json", roomNames: ["The Room"] });
+  });
+
+  test("room_name may list several rooms, each trimmed", () => {
+    expect(parseRecipe({ fetch: [{ url: "https://x.test/a.json" }], room_name: [" Room A ", "Room B"] })).toEqual({
+      url: "https://x.test/a.json",
+      roomNames: ["Room A", "Room B"],
+    });
+    expect(parseRecipe({ fetch: [{ url: "https://x.test/a.json" }] })).toEqual({ url: "https://x.test/a.json" });
   });
 
   test("refuses a recipe the script cannot read whole", () => {
@@ -55,6 +63,9 @@ describe("parseRecipe", () => {
     expect(() => parseRecipe({ fetch: [{ notes: "x" }] })).toThrow(/url is missing/);
     expect(() => parseRecipe({ fetch: [{ url: "https://a", method: "POST" }] })).toThrow(/not GET/);
     expect(() => parseRecipe({ fetch: [{ url: "https://a" }], room_name: "" })).toThrow(/room_name/);
+    for (const bad of [[], ["Room A", ""], ["Room A", 3], [["Room A"]], 7, null, { name: "Room A" }]) {
+      expect(() => parseRecipe({ fetch: [{ url: "https://a" }], room_name: bad })).toThrow(/room_name/);
+    }
   });
 });
 

@@ -55,10 +55,11 @@ export interface Recipe {
   /** fetch_config.fetch[0].url */
   url: string;
   /**
-   * fetch_config.room_name: keep only events whose room equals this name
-   * (case and spacing ignored). Needed when a feed serves several rooms.
+   * fetch_config.room_name, one name or a list: keep only events whose room
+   * equals one of these names (case and spacing ignored). Needed when a feed
+   * serves several rooms. Never empty when present.
    */
-  roomName?: string;
+  roomNames?: string[];
 }
 
 /**
