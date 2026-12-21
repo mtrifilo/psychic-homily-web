@@ -109,9 +109,9 @@ func belowThreshold(plays int, mean float64) bool {
 
 // volumeAnomaly reports whether the current run, TOGETHER WITH the preceding sweeps,
 // forms a below-threshold streak. `priorPlays` is the play count of the most recent
-// prior station sweeps, newest first, regardless of their status — status is deliberately
-// ignored here because a flagged run is written partial, and reading only successes is
-// what let the old per-run rule latch (see volumeAnomalyStreakRuns).
+// prior finished station sweeps, newest first, of any status but cancelled. Success and
+// partial are both read here because a flagged run is written partial, and reading only
+// successes is what let the old per-run rule latch (see volumeAnomalyStreakRuns).
 func volumeAnomaly(currentPlays int, baseline []int, priorPlays []int) (bool, string) {
 	mean, ok := trailingMean(baseline)
 	if !ok {
@@ -173,18 +173,20 @@ func (s *RadioService) detectVolumeAnomaly(stationID, currentRunID uint, current
 		return false, ""
 	}
 
-	// The streak window reads the immediately preceding sweeps regardless of status.
-	// Unlike the baseline it MUST include partials: a flagged run is written partial, so
-	// a success-only read could never observe two low runs in a row and the streak would
-	// never form.
+	// The streak window reads the immediately preceding finished sweeps of every status
+	// except cancelled. Unlike the baseline it MUST include partials: a flagged run is
+	// written partial, so a success-only read could never observe two low runs in a row
+	// and the streak would never form. A cancelled sweep stopped part way (shutdown or an
+	// operator's cancel), so its play count is not an observation of the station's volume.
 	var priorPlays []int
 	if err := s.db.Model(&catalogm.RadioSyncRun{}).
 		Where("show_id IS NULL").
-		Where("station_id = ? AND run_type = ? AND started_at >= ? AND id <> ? AND finished_at IS NOT NULL",
+		Where("station_id = ? AND run_type = ? AND started_at >= ? AND id <> ? AND finished_at IS NOT NULL AND status <> ?",
 			stationID,
 			catalogm.RadioSyncRunTypeFetch,
 			time.Now().Add(-volumeAnomalyLookback),
 			currentRunID,
+			catalogm.RadioSyncRunStatusCancelled,
 		).
 		Order("started_at DESC, id DESC").
 		Limit(volumeAnomalyStreakRuns-1).
