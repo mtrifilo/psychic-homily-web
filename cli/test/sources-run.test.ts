@@ -6,6 +6,7 @@ import {
   checkSource,
   runSourcesRun,
   selectSources,
+  sharedFetchPlan,
   summarize,
   summaryLine,
   writeMode,
@@ -630,7 +631,7 @@ describe("checkSource: a room list", () => {
     const r = await checkSource(mohawk(MOHAWK_ROOMS), mohawkDeps([...MOHAWK_EVENTS, OTHER_ROOM_EVENT]).deps, DRY_RUN);
     const room = r.checks.find((c) => c.name === "room")!;
     expect(room.passed).toBe(true);
-    expect(room.measured).toBe('4 of 5 events are in rooms "Mohawk Indoor" (2), "Mohawk Outdoor" (2)');
+    expect(room.measured).toBe('4 of 5 events are in rooms "Mohawk Indoor" (2), "Mohawk Outdoor" (2); dropped rooms: side stage');
     expect(r.dropped.other_room).toBe(1);
     expect(r.events_kept).toBe(3);
     expect(r.content_hash).toBe(both.content_hash!);
@@ -640,7 +641,7 @@ describe("checkSource: a room list", () => {
     expect(loose.content_hash).toBe(both.content_hash!);
   });
 
-  test("a listed room the feed no longer names still passes the room check, and its count shows 0", async () => {
+  test("a listed room the feed renamed still passes the room check; its count shows 0 and the new name is printed", async () => {
     const renamed = MOHAWK_EVENTS.map((e) =>
       (e.location as { name: string }).name === "Mohawk Outdoor" ? { ...e, location: { name: "Mohawk Outside" } } : e,
     );
@@ -648,7 +649,7 @@ describe("checkSource: a room list", () => {
     expect(r.checks.find((c) => c.name === "room")).toEqual({
       name: "room",
       passed: true,
-      measured: '2 of 4 events are in rooms "Mohawk Indoor" (2), "Mohawk Outdoor" (0)',
+      measured: '2 of 4 events are in rooms "Mohawk Indoor" (2), "Mohawk Outdoor" (0); dropped rooms: mohawk outside',
     });
     expect(r.dropped.other_room).toBe(2);
   });
@@ -674,6 +675,36 @@ describe("checkSource: a room list", () => {
     expect(single.events_kept).toBe(1);
     const listOfOne = await checkSource(mohawk(["Mohawk Indoor"]), mohawkDeps(MOHAWK_EVENTS).deps, DRY_RUN);
     expect(listOfOne).toEqual(single);
+  });
+});
+
+describe("sharedFetchPlan", () => {
+  const direct: FeedFetcher = async (url) => ({ body: "", url });
+  const at = (url: string) => mohawk(MOHAWK_ROOMS, { fetch_config: { fetch: [{ url }] } });
+
+  test("sources naming one recipe URL get one shared fetcher; a URL named once, or a recipe that does not parse, fetches directly", () => {
+    const sources = [at(PREKINDLE_URL), at("https://feed.example/alone"), mohawk(undefined, { fetch_config: {} }), at(PREKINDLE_URL)];
+    const fetcherFor = sharedFetchPlan(sources, direct);
+    const first = fetcherFor(0);
+    expect(first).not.toBe(direct);
+    expect(fetcherFor(1)).toBe(direct);
+    expect(fetcherFor(2)).toBe(direct);
+    expect(fetcherFor(3)).toBe(first);
+  });
+
+  test("a group's cache is released once its last source has it", async () => {
+    let sent = 0;
+    const counting: FeedFetcher = async (url) => {
+      sent++;
+      return { body: "", url };
+    };
+    const fetcherFor = sharedFetchPlan([at(PREKINDLE_URL), at(PREKINDLE_URL)], counting);
+    await fetcherFor(0)(PREKINDLE_URL);
+    await fetcherFor(1)(PREKINDLE_URL);
+    expect(sent).toBe(1);
+    // Asked again past its last source, the plan holds no cache for the group.
+    await fetcherFor(1)(PREKINDLE_URL);
+    expect(sent).toBe(2);
   });
 });
 

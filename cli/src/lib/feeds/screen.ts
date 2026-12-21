@@ -55,7 +55,7 @@ export interface DateWindow {
 }
 
 /** Room names compared with case and spacing ignored. */
-function roomKey(room: string | undefined): string {
+export function roomKey(room: string | undefined): string {
   return (room ?? "").trim().replace(/\s+/g, " ").toLowerCase();
 }
 
@@ -68,24 +68,38 @@ function filterRoom(events: FeedEvent[], roomNames: string[] | undefined): { kep
   if (roomNames !== undefined) {
     const keys = new Set(roomNames.map(roomKey));
     const kept = events.filter((e) => keys.has(roomKey(e.room)));
-    // Each listed room's count is printed, so a listed room the feed stopped
-    // naming (renamed, say) shows as 0 instead of hiding behind the others.
+    if (roomNames.length === 1) {
+      return {
+        kept,
+        check: { name: "room", passed: true, measured: `${kept.length} of ${events.length} events are in room "${roomNames[0]}"` },
+      };
+    }
+    // With a list, each listed room's count (events of any date) and the rooms
+    // dropped are printed, so a listed room the feed renamed shows as a low
+    // count next to its new name instead of hiding behind the other rooms.
     const inRoom = (name: string) => kept.filter((e) => roomKey(e.room) === roomKey(name)).length;
-    const where =
-      roomNames.length === 1
-        ? `room "${roomNames[0]}"`
-        : `rooms ${roomNames.map((r) => `"${r}" (${inRoom(r)})`).join(", ")}`;
+    const dropped = distinctRooms(events.filter((e) => !keys.has(roomKey(e.room))));
+    const droppedNote = dropped.length === 0 ? "" : `; dropped rooms: ${dropped.slice(0, 5).join(", ")}${dropped.length > 5 ? ", ..." : ""}`;
     return {
       kept,
-      check: { name: "room", passed: true, measured: `${kept.length} of ${events.length} events are in ${where}` },
+      check: {
+        name: "room",
+        passed: true,
+        measured: `${kept.length} of ${events.length} events are in rooms ${roomNames.map((r) => `"${r}" (${inRoom(r)})`).join(", ")}${droppedNote}`,
+      },
     };
   }
-  const rooms = [...new Set(events.map((e) => e.room).filter((r): r is string => !!r).map(roomKey))];
+  const rooms = distinctRooms(events);
   let measured: string;
   if (rooms.length === 0) measured = "no room named in the feed";
   else if (rooms.length === 1) measured = "one room in the feed";
   else measured = `the feed names ${rooms.length} rooms (${rooms.slice(0, 5).join(", ")}); set fetch_config.room_name to this venue's room or list of rooms`;
   return { kept: events, check: { name: "room", passed: rooms.length <= 1, measured } };
+}
+
+/** The rooms the events name, as roomKeys, in feed order; events naming no room are left out. */
+function distinctRooms(events: FeedEvent[]): string[] {
+  return [...new Set(events.map((e) => e.room).filter((r): r is string => !!r).map(roomKey))];
 }
 
 /**

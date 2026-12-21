@@ -7,7 +7,7 @@ import {
   MAX_FEED_BYTES,
   shareFeedFetches,
 } from "../src/lib/feeds/fetchFeed";
-import { FeedError } from "../src/lib/feeds/types";
+import { FeedError, type FeedFetcher } from "../src/lib/feeds/types";
 
 const publicDns = async () => ["93.184.216.34"];
 
@@ -231,5 +231,17 @@ describe("shareFeedFetches", () => {
     expect(second).toBe(first);
     expect((first as FeedError).message).toBe("the feed at feed.example answered HTTP 503");
     expect(sent).toEqual(["/a", "/b", "/down"]);
+  });
+
+  test("a fetcher's synchronous throw is shared like any other failure", async () => {
+    let calls = 0;
+    const throwsAtOnce = ((url: string) => {
+      calls++;
+      throw new FeedError(`refused ${url}`);
+    }) as unknown as FeedFetcher;
+    const fetchText = shareFeedFetches(throwsAtOnce);
+    await expect(fetchText("https://feed.example/a")).rejects.toThrow("refused https://feed.example/a");
+    await expect(fetchText("https://feed.example/a")).rejects.toThrow("refused https://feed.example/a");
+    expect(calls).toBe(1);
   });
 });

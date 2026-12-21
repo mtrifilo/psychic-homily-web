@@ -358,6 +358,47 @@ export async function checkSource(source: SourceDetail, deps: RunDeps, mode: Wri
   }
 }
 
+// --- Shared feeds ---
+
+/**
+ * The fetcher each selected source (by index) is checked with. Sources on one
+ * operator's calendar share a feed: those whose recipes name the same fetch
+ * URL share one shareFeedFetches cache, so each URL is requested once, and
+ * each source still filters, hashes and checks the answer on its own. A
+ * group's cache is released once its last source has been handed it, so a run
+ * holds only the bodies of groups still in progress. A source whose recipe URL
+ * no other selected source names, or whose recipe does not parse (its check
+ * fails on that), fetches directly, exactly as a single-source run does.
+ */
+export function sharedFetchPlan(sources: SourceConfigInfo[], fetchText: FeedFetcher): (index: number) => FeedFetcher {
+  const keys = sources.map((s) => {
+    try {
+      return parseRecipe(s.fetch_config).url;
+    } catch {
+      return undefined;
+    }
+  });
+  const uses = new Map<string, number>();
+  const lastUse = new Map<string, number>();
+  keys.forEach((key, i) => {
+    if (key === undefined) return;
+    uses.set(key, (uses.get(key) ?? 0) + 1);
+    lastUse.set(key, i);
+  });
+  const open = new Map<string, FeedFetcher>();
+  return (index) => {
+    const key = keys[index];
+    if (key === undefined || (uses.get(key) ?? 0) < 2) return fetchText;
+    let shared = open.get(key);
+    if (shared === undefined) {
+      shared = shareFeedFetches(fetchText);
+      open.set(key, shared);
+    }
+    if (lastUse.get(key) === index) open.delete(key);
+    return shared;
+  };
+}
+
 // --- Reporting ---
 
 export interface RunSummary {
@@ -502,14 +543,10 @@ export async function runSourcesRun(
     return;
   }
 
-  // Sources on one operator's calendar share a feed: one request per URL per
-  // run, and each source still filters, hashes and checks it on its own. One
-  // source never repeats a URL (readFeed refuses a repeated page), so a
-  // single-source run sends exactly what it sent before.
-  const runDeps: RunDeps = { ...deps, fetchText: shareFeedFetches(deps.fetchText) };
+  const fetcherFor = sharedFetchPlan(selected.run, deps.fetchText);
   const reports: SourceReport[] = [];
-  for (const source of selected.run) {
-    const report = await checkSource(source, runDeps, mode);
+  for (const [i, source] of selected.run.entries()) {
+    const report = await checkSource(source, { ...deps, fetchText: fetcherFor(i) }, mode);
     reports.push(report);
     if (!opts.json) printReport(report, mode);
   }

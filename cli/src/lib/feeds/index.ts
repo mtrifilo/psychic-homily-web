@@ -5,6 +5,7 @@
 import { aegJsonAdapter } from "./aegJson";
 import { isObject } from "./json";
 import { prekindleJsonAdapter } from "./prekindleJson";
+import { roomKey } from "./screen";
 import { tribeEventsRestAdapter } from "./tribeEventsRest";
 import { FeedError, type FeedAdapter, type FeedEvent, type FeedFetcher, type Recipe } from "./types";
 
@@ -52,13 +53,23 @@ export function parseRecipe(config: Record<string, unknown> | null): Recipe {
   return recipe;
 }
 
-/** room_name is one non-empty name or a non-empty list of them; every name counts as this venue. */
+/**
+ * room_name is one non-empty name or a non-empty list of them; every name
+ * counts as this venue. Two names that match the same room (roomKey) are
+ * refused, so each listed name stands for a distinct room.
+ */
 function parseRoomNames(value: unknown): string[] {
   const names = Array.isArray(value) ? value : [value];
   if (names.length === 0 || !names.every((n) => typeof n === "string" && n.trim() !== "")) {
     throw new FeedError("the recipe's room_name is not a non-empty string or a non-empty list of them");
   }
-  return names.map((n: string) => n.trim());
+  const trimmed = names.map((n: string) => n.trim());
+  const seen = new Set<string>();
+  for (const name of trimmed) {
+    if (seen.has(roomKey(name))) throw new FeedError(`the recipe's room_name lists "${name}" twice (case and spacing ignored)`);
+    seen.add(roomKey(name));
+  }
+  return trimmed;
 }
 
 /**

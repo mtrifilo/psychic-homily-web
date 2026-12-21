@@ -66,6 +66,9 @@ describe("parseRecipe", () => {
     for (const bad of [[], ["Room A", ""], ["Room A", 3], [["Room A"]], 7, null, { name: "Room A" }]) {
       expect(() => parseRecipe({ fetch: [{ url: "https://a" }], room_name: bad })).toThrow(/room_name/);
     }
+    expect(() => parseRecipe({ fetch: [{ url: "https://a" }], room_name: ["Room A", "room  a"] })).toThrow(
+      /room_name lists "room  a" twice/,
+    );
   });
 });
 

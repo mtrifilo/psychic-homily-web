@@ -249,16 +249,17 @@ export function createFeedFetcher(options: FeedFetchOptions = {}): FeedFetcher {
 
 /**
  * A FeedFetcher that sends each URL at most once and gives every later caller
- * the first call's answer, a failure included. Every feed request is a GET
- * with no body (createFeedFetcher), so the exact URL names the request.
- * Answers are held for the fetcher's lifetime: make one per run, not one per
- * process.
+ * the first call's answer, a failure included. The exact URL names the
+ * request (see FeedFetcher). Answers are held for the fetcher's lifetime, so
+ * drop it once its last caller is done.
  */
 export function shareFeedFetches(fetchText: FeedFetcher): FeedFetcher {
   const answers = new Map<string, Promise<FeedResponse>>();
   return (url) => {
     let answer = answers.get(url);
     if (answer === undefined) {
+      // The async wrapper turns a fetcher's synchronous throw into a stored
+      // rejection, so that failure is shared too instead of re-sent.
       answer = (async () => fetchText(url))();
       answers.set(url, answer);
     }
