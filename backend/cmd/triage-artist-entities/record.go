@@ -43,8 +43,8 @@ import (
 //
 //   - "artists.id" is the artist's own row;
 //   - "table.column" is a foreign key column to artists(id), or a bare id
-//     column (artist_relationship_votes' pair, notification_log's
-//     subject_entity_id for artist show alerts);
+//     column (artist_relationship_votes' pair, artist_relationship_assertions'
+//     pair, notification_log's subject_entity_id for artist show alerts);
 //   - "table.entity_id", or "table.<x>_entity_id", is a polymorphic column,
 //     holding only its rows whose entity_type is 'artist' (a table with an
 //     entity_type column and an entity_id or *_entity_id column, other than

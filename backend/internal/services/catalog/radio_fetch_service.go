@@ -1472,7 +1472,8 @@ func errorKindName(k errorKind) string {
 //
 // Any step's error fails the cycle, and the error names each failed step. The
 // affinity computation and the relationship sync end the cycle on failure; the
-// cycle goes on past a failed backbone, community or overview step. Rows:
+// cycle goes on past a failed backbone, community or overview step, and past a
+// sync whose links were written but whose radio sources were not. Rows:
 // artist relationship rows the sync created, updated or deleted.
 func (s *RadioFetchService) runAffinityCycle(ctx context.Context) radioCycleResult {
 	start := time.Now()

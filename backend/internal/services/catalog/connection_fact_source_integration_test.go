@@ -2,7 +2,10 @@ package catalog
 
 import (
 	"fmt"
+	"strings"
 	"time"
+
+	"gorm.io/gorm"
 
 	authm "psychic-homily-backend/internal/models/auth"
 	catalogm "psychic-homily-backend/internal/models/catalog"
@@ -340,6 +343,30 @@ func (s *RadioAffinitySyncSuite) TestSync_GivesAKeptComputedLinkItsRowAndAHandMa
 	s.Require().Len(rows, 1, "an updated computed link gets its radio row")
 	s.Equal(catalogm.ConnectionFactSourceRadio, rows[0].Source)
 	s.Empty(s.radioAssertions(handLo, handHi), "a hand-made link gets no computed row")
+}
+
+// A failure to record the radio sources is reported on the result without
+// failing the sync: the links are written, and Failed still counts pairs only.
+func (s *RadioAffinitySyncSuite) TestSync_ASourcesFailureIsReportedNotFatal() {
+	lo, hi := s.orderedPair("radio-src-fail")
+	s.insertAffinity(lo, hi, 5, 3, 1)
+
+	const cbName = "test:fail_assert_computed_relationships"
+	s.Require().NoError(s.db.Callback().Raw().Before("gorm:raw").Register(cbName, func(tx *gorm.DB) {
+		if tx.Statement != nil && strings.Contains(tx.Statement.SQL.String(), "INSERT INTO artist_relationship_assertions") {
+			_ = tx.AddError(fmt.Errorf("simulated sources failure"))
+		}
+	}))
+	defer func() {
+		s.Require().NoError(s.db.Callback().Raw().Remove(cbName))
+	}()
+
+	result, err := s.svc.SyncAffinityToRelationships()
+	s.Require().NoError(err)
+	s.Require().Error(result.SourcesErr)
+	s.Contains(result.SourcesErr.Error(), "simulated sources failure")
+	s.Equal(1, result.Created)
+	s.Equal(0, result.Failed)
 }
 
 // ── labels ──
