@@ -1,4 +1,4 @@
-import { test, expect } from '../fixtures'
+import { test as base, expect } from '../fixtures'
 import type { Locator, Page } from '@playwright/test'
 import { CLIENT_NAVIGATION_TIMEOUT_MS, warmRoutes } from '../helpers/navigation'
 import {
@@ -27,6 +27,16 @@ import {
  * path. Every tap is on `/`, where the link also points, so the URL cannot
  * show that the link followed; the history writes the router makes can.
  */
+// Every case drives the signed-in page, so the error watcher would sit on the
+// default page, blank and unused (see ../fixtures/error-detection.ts). Not
+// building it spares a context whose close a loaded CI shard has hung on
+// for more than 24 s.
+const test = base.extend({
+  errors: async ({}, runFixture) => {
+    await runFixture([])
+  },
+})
+
 test.use({
   launchOptions: { args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] },
   viewport: { width: 390, height: 844 },
@@ -34,10 +44,13 @@ test.use({
   isMobile: true,
 })
 
-// In order, in one worker: the cases that draw the mark draw it on the CPU
-// (Canvas 2D, or WebGL2 through SwiftShader), so only one of them at a time
-// loads the shard. The project config runs files fully parallel.
-test.describe.configure({ mode: 'default' })
+// The project sets fullyParallel, which spreads one file's tests across
+// workers. These run in order in one worker instead (a retry rejoins that
+// queue): the cases that draw the mark draw it on the CPU (Canvas 2D, or
+// WebGL2 through SwiftShader), so only one of them at a time loads the shard.
+// Each case, and its teardown, gets the budget test.slow() would give: the
+// arrival case watches for about 17 s on top of three page loads.
+test.describe.configure({ mode: 'default', timeout: 90_000 })
 
 const NAMEPLATE_PREFERENCES_API = '/api/auth/preferences/nameplate'
 const INTRO_PLAYED_KEY = 'ph-wordmark-intro-played'
@@ -102,11 +115,14 @@ async function canvasCallsOver(mark: Locator, ms: number) {
 }
 
 /** How long a stroke record runs on after its first stroke frame: longer
- *  than a bolt lives (520 to 780 ms). */
+ *  than the longest bolt (rigField.ts gives a bolt 520 to 780 ms). */
 const STROKE_RECORD_MS = 2000
 /** How long a stroke record waits for its first stroke frame before it
  *  stops: longer than a tap has taken to land on a loaded CI shard (5.5 s). */
 const STROKE_RECORD_WAIT_MS = 20_000
+/** How long a poll waits on a strike's frames: they come slowly on a loaded
+ *  CI shard. */
+const STRIKE_POLL_TIMEOUT_MS = 10_000
 
 /** From now, records the time of each frame in which the mark's current
  *  Canvas 2D canvas drew a stroke, until STROKE_RECORD_MS after the first.
@@ -211,12 +227,6 @@ async function setMotion(page: Page, motion: boolean) {
 }
 
 test.describe('Phone bar mark (signed in, 390)', () => {
-  // The arrival case leaves home for /shows: compiled here, under this hook's
-  // budget, not inside that hop's URL wait.
-  test.beforeAll(async ({ browser }, testInfo) => {
-    await warmRoutes(browser, testInfo, ['/shows'])
-  })
-
   test('draws its still frame with WebGL2 at rest, with no control in the bar, and a tap does not strike', async ({
     authenticatedPage: page,
   }) => {
@@ -262,22 +272,27 @@ test.describe('Phone bar mark (signed in, 390)', () => {
 
   test('plays the arrival once per tab, then only breathes; a tap strikes in full and the link follows', async ({
     authenticatedPage: page,
-  }) => {
-    // About 17 s of fixed watching (the 11 s rest watch, the two arrival
-    // watches) on top of three page loads.
-    test.slow()
+    browser,
+  }, testInfo) => {
+    // This case leaves home for /shows: compiled first, not inside that hop's
+    // URL wait.
+    await warmRoutes(browser, testInfo, ['/shows'])
     const mark = await openCanvas2DMark(page)
 
     // The arrival: the chase is recorded for the tab and ends in a strike.
     await expect
       .poll(() => page.evaluate(key => sessionStorage.getItem(key), INTRO_PLAYED_KEY))
       .not.toBeNull()
-    await expect.poll(async () => (await readFlatCanvas(mark)).strokes, { timeout: 10_000 }).toBeGreaterThan(0)
+    await expect
+      .poll(async () => (await readFlatCanvas(mark)).strokes, { timeout: STRIKE_POLL_TIMEOUT_MS })
+      .toBeGreaterThan(0)
 
     // Then only the breath: it keeps redrawing, and no strike comes in the
     // 11 s after the closing one has died away (a timed strike would fire
     // within 10 s at the approved interval).
-    await page.waitForTimeout(1000)
+    await expect(async () => {
+      expect((await canvasCallsOver(mark, 500)).strokes, 'the closing strike is still drawing').toBe(0)
+    }).toPass({ timeout: STRIKE_POLL_TIMEOUT_MS })
     const resting = await canvasCallsOver(mark, 11_000)
     expect(resting.strokes, 'a strike fired by itself').toBe(0)
     expect(resting.clears, 'the breath stopped redrawing').toBeGreaterThan(30)
@@ -290,7 +305,10 @@ test.describe('Phone bar mark (signed in, 390)', () => {
     await recordStrokeFrames(mark)
     await tapMarkAndFollow(mark)
     await expect
-      .poll(() => strokeSpanMs(page), { message: 'the strike was cut short, or never drawn' })
+      .poll(() => strokeSpanMs(page), {
+        message: 'the strike was cut short, or never drawn',
+        timeout: STRIKE_POLL_TIMEOUT_MS,
+      })
       .toBeGreaterThanOrEqual(400)
     await expect(mark).toHaveAttribute('data-probe', 'kept')
 
@@ -321,9 +339,6 @@ test.describe('Phone bar mark (signed in, 390)', () => {
     })
 
     test('is still, and a tap still strikes and follows the link', async ({ authenticatedPage: page }) => {
-      // The body takes about 12 s on a loaded CI shard, and closing that
-      // shard's browser contexts has taken longer than the default 30 s left.
-      test.slow()
       await setMotion(page, false)
       const mark = await openCanvas2DMark(page)
       await page.waitForTimeout(300)
@@ -333,7 +348,9 @@ test.describe('Phone bar mark (signed in, 390)', () => {
       expect(await page.evaluate(key => sessionStorage.getItem(key), INTRO_PLAYED_KEY)).toBeNull()
 
       await tapMarkAndFollow(mark)
-      await expect.poll(async () => (await readFlatCanvas(mark)).strokes, { timeout: 10_000 }).toBeGreaterThan(0)
+      await expect
+        .poll(async () => (await readFlatCanvas(mark)).strokes, { timeout: STRIKE_POLL_TIMEOUT_MS })
+        .toBeGreaterThan(0)
     })
   })
 
