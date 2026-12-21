@@ -1,0 +1,150 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"psychic-homily-backend/internal/services/pipeline"
+)
+
+// Browse kinds, which are also the cache's top-level directories.
+const (
+	browseByArtist       = "artist"
+	browseByReleaseGroup = "release-group"
+)
+
+// cacheSourceFile names the file in the cache directory that records which
+// MusicBrainz API its pages came from.
+const cacheSourceFile = "SOURCE"
+
+// errNotCached is returned for a page that is not in the cache when the run
+// may send no more requests.
+var errNotCached = errors.New("page not in the cache, and the run sends no more requests")
+
+// errCacheWrite marks a failure to save a page. It stops the run, since a
+// long run must be resumable.
+var errCacheWrite = errors.New("saving a page to the cache failed")
+
+// pageCache keeps the bodies MusicBrainz answered with HTTP 200 on disk, one
+// file per request: <dir>/<kind>/<mbid>/offset-<n>.json. A cached page is
+// never requested again. Every page in one directory came from the API its
+// SOURCE file names; a run asking another API refuses the directory, so a
+// fake API's pages never stand in for MusicBrainz's.
+type pageCache struct {
+	dir      string
+	progress io.Writer
+	// FromCache and Fetched count pages served from disk and pages sent
+	// for and saved.
+	FromCache int
+	Fetched   int
+}
+
+// openPageCache creates dir if needed and checks or records its source.
+func openPageCache(dir, source string, progress io.Writer) (*pageCache, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, fmt.Errorf("creating cache directory %s: %w", dir, err)
+	}
+	marker := filepath.Join(dir, cacheSourceFile)
+	raw, err := os.ReadFile(marker)
+	switch {
+	case err == nil:
+		if got := strings.TrimSpace(string(raw)); got != source {
+			return nil, fmt.Errorf("cache directory %s holds pages from %q, but this run asks %q; use another --cache-dir", dir, got, source)
+		}
+	case errors.Is(err, fs.ErrNotExist):
+		if err := writeFileAtomic(marker, []byte(source+"\n")); err != nil {
+			return nil, fmt.Errorf("recording the cache source: %w", err)
+		}
+	default:
+		return nil, fmt.Errorf("reading %s: %w", marker, err)
+	}
+	return &pageCache{dir: dir, progress: progress}, nil
+}
+
+func (c *pageCache) path(kind, mbid string, offset int) string {
+	return filepath.Join(c.dir, kind, mbid, fmt.Sprintf("offset-%d.json", offset))
+}
+
+// pages returns the page fetch for one browse: a cached page is read from
+// disk; any other page is sent for with send, unless offline, and saved when
+// it decodes. mbid must be a normalized MusicBrainz id, so it is safe as a
+// directory name.
+func (c *pageCache) pages(kind, mbid string, send func(ctx context.Context, mbid string, offset int) ([]byte, error), offline bool) pipeline.ReleaseLabelPageFetch {
+	return func(ctx context.Context, offset int) ([]byte, error) {
+		if !pipeline.IsValidMBID(mbid) || mbid != normalizeMBID(mbid) {
+			return nil, fmt.Errorf("%q is not a normalized MusicBrainz id", mbid)
+		}
+		path := c.path(kind, mbid, offset)
+		if body, ok := c.load(path); ok {
+			c.FromCache++
+			return body, nil
+		}
+		if offline {
+			return nil, errNotCached
+		}
+		body, err := send(ctx, mbid, offset)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := pipeline.DecodeReleaseLabelPage(body); err != nil {
+			return nil, err
+		}
+		if err := writeFileAtomic(path, body); err != nil {
+			return nil, fmt.Errorf("%w: %s: %w", errCacheWrite, path, err)
+		}
+		c.Fetched++
+		return body, nil
+	}
+}
+
+// load returns a cached page that decodes. A missing file is a miss; an
+// unreadable or undecodable one is reported and treated as a miss, so the
+// page is sent for again and replaced.
+func (c *pageCache) load(path string) ([]byte, bool) {
+	body, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, false
+	}
+	if err == nil {
+		_, err = pipeline.DecodeReleaseLabelPage(body)
+	}
+	if err != nil {
+		_, _ = fmt.Fprintf(c.progress, "ignoring cache entry %s: %v\n", path, err)
+		return nil, false
+	}
+	return body, true
+}
+
+// writeFileAtomic writes data through a temporary file in the same directory
+// and a rename, so an interrupted run never leaves a partial file under the
+// final name.
+func writeFileAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	_, werr := tmp.Write(data)
+	if werr == nil {
+		werr = tmp.Sync()
+	}
+	if cerr := tmp.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr == nil {
+		werr = os.Rename(tmp.Name(), path)
+	}
+	if werr != nil {
+		_ = os.Remove(tmp.Name())
+	}
+	return werr
+}

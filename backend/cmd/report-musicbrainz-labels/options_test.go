@@ -1,0 +1,62 @@
+package main
+
+import (
+	"net/http"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestValidateOptions(t *testing.T) {
+	ok := options{cacheDir: "c", outPath: "o.json"}
+	_, err := validateOptions(ok)
+	require.NoError(t, err)
+
+	got, err := validateOptions(options{cacheDir: "c", outPath: "o.json", limit: 1, mbBaseURL: "http://127.0.0.1:8099/"})
+	require.NoError(t, err)
+	assert.Equal(t, "http://127.0.0.1:8099", got.mbBaseURL, "trailing slash removed")
+
+	for _, bad := range []options{
+		{outPath: "o.json"},
+		{cacheDir: "c"},
+		{cacheDir: "c", outPath: "o.json", limit: -1},
+		{cacheDir: "c", outPath: "o.json", mbBaseURL: "https://musicbrainz.org/ws/2"},
+		{cacheDir: "c", outPath: "o.json", mbBaseURL: "http://10.0.0.1:80"},
+		{cacheDir: "c", outPath: "o.json", mbBaseURL: "ftp://127.0.0.1"},
+		{cacheDir: "c", outPath: "o.json", mbBaseURL: "http://127.0.0.1.musicbrainz.org"},
+		{cacheDir: "c", outPath: "o.json", mbBaseURL: "http://user:pw@127.0.0.1:1"},
+		{cacheDir: "c", outPath: "o.json", mbBaseURL: "http://127.0.0.1:1/?x=1"},
+		{cacheDir: "c", outPath: "o.json", mbBaseURL: "127.0.0.1:1"},
+	} {
+		_, err := validateOptions(bad)
+		assert.Error(t, err, "%+v", bad)
+	}
+	for _, loopback := range []string{"http://127.0.0.1:8080", "http://localhost:1", "http://[::1]:9", "https://127.0.0.2"} {
+		assert.NoError(t, requireLoopback(loopback), loopback)
+	}
+}
+
+// With a fake API, a request to any other host, such as a redirect to
+// MusicBrainz, is refused before it is sent.
+func TestLoopbackOnlyRefusesOtherHosts(t *testing.T) {
+	sent := 0
+	rt := loopbackOnly{base: roundTrip(func(*http.Request) (*http.Response, error) {
+		sent++
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+	})}
+	req, _ := http.NewRequest(http.MethodGet, "https://musicbrainz.org/ws/2/release", nil)
+	_, err := rt.RoundTrip(req)
+	assert.Error(t, err)
+	assert.Zero(t, sent)
+
+	req, _ = http.NewRequest(http.MethodGet, "http://127.0.0.1:1/release", nil)
+	resp, err := rt.RoundTrip(req)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, 1, sent)
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

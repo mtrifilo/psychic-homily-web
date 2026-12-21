@@ -1,0 +1,229 @@
+package labelreport
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func label(id, name, typ string) PressingLabel {
+	return PressingLabel{LabelID: id, Name: name, Type: typ}
+}
+
+func pressing(id, status string, credits []string, labels ...PressingLabel) Pressing {
+	p := Pressing{ReleaseID: id, Status: status, Labels: labels}
+	for _, c := range credits {
+		p.Credits = append(p.Credits, Credit{Name: c, ArtistName: c})
+	}
+	return p
+}
+
+var (
+	sargent = label("l-sargent", "Sargent House", "Original Production")
+	daymare = label("l-daymare", "Daymare Recordings", "Original Production")
+	bella   = label("l-bella", "Bella Union", "Original Production")
+	sacred  = label("l-sacred", "Sacred Bones Records", "Original Production")
+	nolabel = label("l-nolabel", "[no label]", "")
+	self    = label("l-self", "Chelsea Wolfe", "")
+	distrib = label("l-distrib", "3245973 Records DK", "Distributor")
+)
+
+// fixtureInput is five albums by three artists: pressings that agree,
+// disagree with and without a majority, a label only on a promotion, a joint
+// credit, odd names, an album MusicBrainz does not know, a failed lookup and
+// one not looked up.
+func fixtureInput() Input {
+	cw, mn := []string{"Chelsea Wolfe"}, []string{"Marissa Nadler"}
+	return Input{
+		Run: RunStats{ArtistsWithMBID: 3, CoveredArtistIDs: []uint{1, 2, 3}},
+		Artists: []Artist{
+			{ID: 1, Name: "Chelsea Wolfe"}, {ID: 2, Name: "Emma Ruth Rundle"}, {ID: 3, Name: "Marissa Nadler"},
+		},
+		Albums: []Album{
+			{ReleaseID: 10, ReleaseGroupID: "rg-hiss", ArtistIDs: []uint{1}, LabelIDsHere: []uint{7}},
+			{ReleaseID: 11, ReleaseGroupID: "rg-self", ArtistIDs: []uint{1}},
+			{ReleaseID: 20, ReleaseGroupID: "rg-chambers", ArtistIDs: []uint{2}},
+			{ReleaseID: 21, ReleaseGroupID: "rg-unknown", ArtistIDs: []uint{2}},
+			{ReleaseID: 30, ReleaseGroupID: "rg-crimes", ArtistIDs: []uint{3}},
+			{ReleaseID: 31, ReleaseGroupID: "rg-split", ArtistIDs: []uint{3, 1}},
+			{ReleaseID: 32, ReleaseGroupID: "rg-failed", ArtistIDs: []uint{3}},
+			{ReleaseID: 33, ReleaseGroupID: "rg-later", ArtistIDs: []uint{3}},
+		},
+		Labels: []LabelHere{{ID: 7, Name: "  sargent HOUSE "}, {ID: 8, Name: "Not On MusicBrainz"}},
+		Lookups: map[uint]AlbumLookup{
+			// Disagree; Sargent House on 4 of 5: a majority.
+			10: {Lookup: LookupArtistBrowse, Pressings: []Pressing{
+				pressing("a", "Official", cw, sargent), pressing("b", "Official", cw, sargent),
+				pressing("c", "Official", cw, daymare), pressing("d", "Official", cw, sargent),
+				pressing("e", "Official", cw, sargent, sargent),
+			}},
+			// Self-named label and [no label] on one pressing; agree.
+			11: {Lookup: LookupArtistBrowse, Pressings: []Pressing{
+				pressing("f", "Official", cw, self, nolabel), pressing("g", "Official", cw, nolabel, self),
+			}},
+			// Found by the album browse, no label anywhere, joint credit.
+			20: {Lookup: LookupAlbumBrowse, Pressings: []Pressing{
+				pressing("h", "Official", []string{"Emma Ruth Rundle", "Thou"}),
+			}},
+			21: {Lookup: LookupAlbumBrowse},
+			// Disagree two against two: no majority. Bella on a promotion.
+			30: {Lookup: LookupArtistBrowse, Pressings: []Pressing{
+				pressing("i", "Official", mn, sacred), pressing("j", "Official", mn, bella),
+				pressing("k", "Promotion", mn, bella), pressing("l", "Official", mn, sacred),
+				pressing("m", "Official", mn),
+			}},
+			// The only labelled pressing is a bootleg; a distributor name.
+			31: {Lookup: LookupArtistBrowse, Pressings: []Pressing{
+				pressing("n", "Bootleg", mn, distrib), pressing("o", "", mn),
+			}},
+			32: {Lookup: LookupFailed},
+		},
+	}
+}
+
+func TestBuild_AlbumCounts(t *testing.T) {
+	r := Build(fixtureInput())
+	assert.Equal(t, AlbumCounts{
+		Covered: 8, WithLabel: 4, WithoutLabel: 1, NotFound: 1, Failed: 1, NotLookedUp: 1,
+		FoundByArtistBrowse: 4, FoundByAlbumBrowse: 1, AlreadyLabelledHere: 1,
+	}, r.Albums)
+	assert.False(t, r.Partial)
+	require.Len(t, r.AlbumDetail, 8)
+	assert.Equal(t, LookupNotLookedUp, r.AlbumDetail[7].Lookup, "an album with no lookup is not looked up")
+}
+
+func TestBuild_LabelsTypesAndBands(t *testing.T) {
+	r := Build(fixtureInput())
+	assert.Equal(t, 7, r.DistinctLabels)
+	assert.Equal(t, []NamedCount{{"Original Production", 4}, {NoType, 2}, {"Distributor", 1}}, r.LabelsByType)
+	// The distributor is on album 31, credited to artists 3 and 1.
+	assert.Equal(t, []NamedCount{{"1", 6}, {"2 to 4", 1}, {"5 to 10", 0}, {"11 or more", 0}}, r.LabelsByArtistBand)
+
+	require.Len(t, r.TopLabels, 7)
+	assert.Equal(t, "l-distrib", r.TopLabels[0].ID, "most artists first")
+	assert.Equal(t, LabelSummary{ID: "l-distrib", Name: "3245973 Records DK", Type: "Distributor", Artists: 2, Albums: 1}, r.TopLabels[0])
+	for _, l := range r.Labels {
+		if l.ID == "l-sargent" {
+			assert.Equal(t, 4, l.Pressings, "a label twice on one pressing counts that pressing once")
+			assert.Equal(t, []uint{1}, l.ArtistIDs)
+			assert.Equal(t, []uint{10}, l.AlbumIDs)
+		}
+	}
+}
+
+func TestBuild_TopLabelsAreBounded(t *testing.T) {
+	in := Input{Lookups: map[uint]AlbumLookup{}}
+	for i := 1; i <= TopLabelsByArtists+5; i++ {
+		in.Albums = append(in.Albums, Album{ReleaseID: uint(i), ArtistIDs: []uint{uint(i)}})
+		in.Lookups[uint(i)] = AlbumLookup{Lookup: LookupArtistBrowse, Pressings: []Pressing{
+			pressing("p", "Official", nil, label(fmt.Sprintf("l-%03d", i), fmt.Sprintf("Label %03d", i), "")),
+		}}
+	}
+	r := Build(in)
+	assert.Len(t, r.TopLabels, TopLabelsByArtists)
+	assert.Len(t, r.Labels, TopLabelsByArtists+5, "the JSON keeps every label")
+	assert.Equal(t, "Label 001", r.TopLabels[0].Name, "ties ordered by name")
+}
+
+func TestBuild_NameMatchesAreExactAfterFoldingAndTrimming(t *testing.T) {
+	r := Build(fixtureInput())
+	require.Len(t, r.LabelsHere.Matches, 1)
+	assert.Equal(t, uint(7), r.LabelsHere.Matches[0].Here.ID)
+	assert.Equal(t, "l-sargent", r.LabelsHere.Matches[0].MusicBrainz[0].ID)
+	assert.Equal(t, []LabelHere{{ID: 8, Name: "Not On MusicBrainz"}}, r.LabelsHere.Unmatched)
+	assert.Equal(t, 6, r.LabelsHere.MusicBrainzLabelsUnmatched)
+
+	in := fixtureInput()
+	in.Labels = []LabelHere{{ID: 9, Name: "Sargent Hous"}, {ID: 10, Name: ""}}
+	r = Build(in)
+	assert.Empty(t, r.LabelsHere.Matches, "no near matches")
+	assert.Len(t, r.LabelsHere.Unmatched, 2)
+}
+
+func TestBuild_OddNames(t *testing.T) {
+	r := Build(fixtureInput())
+	got := map[string][]string{}
+	for _, g := range r.OddNames {
+		for _, l := range g.Labels {
+			got[g.Rule] = append(got[g.Rule], l.ID)
+		}
+	}
+	assert.Equal(t, map[string][]string{
+		OddBracketed:              {"l-nolabel"},
+		OddArtistOwnName:          {"l-self"},
+		OddDistributorPlaceholder: {"l-distrib"},
+	}, got)
+
+	for name, want := range map[string]bool{
+		"3245973 Records": true, " 12345 records us ": true, "1234 Records": false, "4AD": false,
+		"2000 Records": false, "12345 Recordings": false, "12345 Records USA": false,
+	} {
+		assert.Equal(t, want, distributorPlaceholderName.MatchString(trim(name)), name)
+	}
+}
+
+func trim(s string) string { return string(bytes.TrimSpace([]byte(s))) }
+
+func TestBuild_EmptyNameAndCreditedNameAreOdd(t *testing.T) {
+	in := Input{
+		Albums: []Album{{ReleaseID: 1, ArtistIDs: []uint{5}}},
+		Lookups: map[uint]AlbumLookup{1: {Lookup: LookupArtistBrowse, Pressings: []Pressing{{
+			ReleaseID: "p",
+			Labels:    []PressingLabel{label("l-empty", "  ", ""), label("l-alias", "The Alias", "")},
+			Credits:   []Credit{{Name: "The Alias", ArtistName: "Real Name"}},
+		}}}},
+	}
+	r := Build(in)
+	assert.Equal(t, "l-empty", r.OddNames[0].Labels[0].ID)
+	require.Len(t, r.OddNames[2].Labels, 1)
+	assert.Equal(t, "l-alias", r.OddNames[2].Labels[0].ID)
+}
+
+func TestBuild_DisagreementStatusAndJointCredits(t *testing.T) {
+	r := Build(fixtureInput())
+	assert.Equal(t, Disagreement{Albums: 2, WithOneLabelOnMajority: 1}, r.PressingsDisagree)
+	assert.Equal(t, []NamedCount{{"Official", 12}, {NoStatus, 1}, {"Bootleg", 1}, {"Promotion", 1}}, r.PressingsByStatus)
+	assert.Equal(t, 1, r.AlbumsLosingLabelsIfOfficialOnly, "album 31's only label is on a bootleg")
+	assert.Equal(t, 1, r.AlbumsWithJointCredits)
+}
+
+func TestBuild_PartialWhenArtistsRemainOrStopped(t *testing.T) {
+	in := fixtureInput()
+	in.Run.ArtistsRemaining = 2
+	assert.True(t, Build(in).Partial)
+	in.Run.ArtistsRemaining = 0
+	in.Run.Stopped = true
+	assert.True(t, Build(in).Partial)
+}
+
+// The printed report names every item, says when it is partial, and the JSON
+// round-trips with every label and album.
+func TestPrintAndJSON(t *testing.T) {
+	in := fixtureInput()
+	in.Run.Stopped, in.Run.StopReason, in.Run.ArtistsRemaining = true, "interrupted (Ctrl-C or SIGTERM)", 4
+	r := Build(in)
+	var out bytes.Buffer
+	Print(&out, r)
+	text := out.String()
+	for _, want := range []string{
+		"PARTIAL REPORT: it covers 3 of 3 artists", "STOPPED: interrupted",
+		"\n1. Requests", "\n2. Albums of ours covered: 8", "\n3. Distinct MusicBrainz labels found: 7",
+		"\n4. Labels by how many", "\n5. Our 2 labels", "\n6. Odd names", "\n7. Albums whose pressings disagree on the label: 2",
+		"\n8. Pressings by status", "\n9. Albums whose MusicBrainz credit names more than one artist: 1",
+		`"[no label]"`,
+	} {
+		assert.Contains(t, text, want)
+	}
+
+	raw, err := json.Marshal(r)
+	require.NoError(t, err)
+	var back map[string]any
+	require.NoError(t, json.Unmarshal(raw, &back))
+	assert.Equal(t, true, back["partial"])
+	assert.Len(t, back["labels"], 7)
+	assert.Len(t, back["album_details"], 8)
+}
