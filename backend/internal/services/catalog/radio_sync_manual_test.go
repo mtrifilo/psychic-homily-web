@@ -300,6 +300,86 @@ func (suite *RadioSyncManualIntegrationTestSuite) TestTriggerShowBackfill_OpensR
 	suite.Equal(1, final.PlaysImported)
 }
 
+// The admin show backfill runs the shared backfill path, so a one-day window [D, D]
+// imports the NTS episode broadcast at 20:00 UTC on D and nothing NTS dates the day
+// after.
+func (suite *RadioSyncManualIntegrationTestSuite) TestTriggerShowBackfill_OneDayWindowListsTheWholeDay() {
+	src := catalogm.PlaylistSourceNTS
+	station := &catalogm.RadioStation{Name: "Admin Window Station", BroadcastType: "both", PlaylistSource: &src}
+	suite.Require().NoError(suite.db.Create(station).Error)
+	showExt := "admin-window"
+	show := &catalogm.RadioShow{StationID: station.ID, Name: "Admin Window Show", ExternalID: &showExt}
+	suite.Require().NoError(suite.db.Create(show).Error)
+
+	server, tracklists := newFakeNTSServer(showExt, []fakeNTSEpisode{
+		{alias: "next-day", broadcast: "2026-06-16T10:00:00+00:00"},
+		{alias: "evening", broadcast: "2026-06-15T20:00:00+00:00"},
+	})
+	defer server.Close()
+	suite.radioService.playlistProviderFactory = func(string) (RadioPlaylistProvider, error) {
+		return NewNTSProviderWithClient(server.Client(), server.URL), nil
+	}
+	defer func() { suite.radioService.playlistProviderFactory = nil }()
+
+	resp, err := suite.radioService.TriggerShowBackfill(show.ID, "2026-06-15", "2026-06-15")
+	suite.Require().NoError(err)
+
+	final := suite.awaitFinishedRun(resp.ID)
+	suite.Equal(catalogm.RadioSyncRunStatusSuccess, final.Status)
+	suite.Equal(1, final.EpisodesImported)
+	suite.Equal(1, final.PlaysImported)
+	suite.Equal([]string{"evening"}, tracklists.sorted())
+
+	var externalIDs []string
+	suite.Require().NoError(suite.db.Model(&catalogm.RadioEpisode{}).
+		Where("show_id = ?", show.ID).Order("external_id").Pluck("external_id", &externalIDs).Error)
+	suite.Equal([]string{"admin-window/evening"}, externalIDs)
+}
+
+// The admin show backfill shares the cooldown stamp: a recent candidate in its
+// window that the provider does not list gets playlist_backfill_attempted_at, with
+// its attempt count and playlist state unchanged.
+func (suite *RadioSyncManualIntegrationTestSuite) TestTriggerShowBackfill_StampsCooldownOnUnlistedCandidate() {
+	src := catalogm.PlaylistSourceNTS
+	station := &catalogm.RadioStation{Name: "Admin Stamp Station", BroadcastType: "both", PlaylistSource: &src}
+	suite.Require().NoError(suite.db.Create(station).Error)
+	showExt := "admin-stamp"
+	show := &catalogm.RadioShow{StationID: station.ID, Name: "Admin Stamp Show", ExternalID: &showExt}
+	suite.Require().NoError(suite.db.Create(show).Error)
+
+	now := time.Now()
+	day := backfillTestDay(now)
+	dayStr := day.Format("2006-01-02")
+	start := day.Add(20 * time.Hour)
+	epExt := "admin-stamp/missing"
+	ep := catalogm.RadioEpisode{
+		ShowID: show.ID, ExternalID: &epExt, AirDate: dayStr, StartsAt: &start,
+		PlaylistState: catalogm.RadioPlaylistStatePending, PlaylistFetchAttempts: 1,
+		Status: catalogm.ComputeEpisodeStatus(&start, nil, catalogm.RadioPlaylistStatePending, now),
+	}
+	suite.Require().NoError(suite.db.Create(&ep).Error)
+
+	server, tracklists := newFakeNTSServer(showExt, nil)
+	defer server.Close()
+	suite.radioService.playlistProviderFactory = func(string) (RadioPlaylistProvider, error) {
+		return NewNTSProviderWithClient(server.Client(), server.URL), nil
+	}
+	defer func() { suite.radioService.playlistProviderFactory = nil }()
+
+	resp, err := suite.radioService.TriggerShowBackfill(show.ID, dayStr, dayStr)
+	suite.Require().NoError(err)
+	final := suite.awaitFinishedRun(resp.ID)
+	suite.Equal(catalogm.RadioSyncRunStatusSuccess, final.Status)
+	suite.Empty(tracklists.sorted())
+
+	var got catalogm.RadioEpisode
+	suite.Require().NoError(suite.db.First(&got, ep.ID).Error)
+	suite.Require().NotNil(got.PlaylistBackfillAttemptedAt, "the unlisted candidate gets the cooldown memo")
+	suite.WithinDuration(time.Now(), *got.PlaylistBackfillAttemptedAt, time.Minute)
+	suite.Equal(1, got.PlaylistFetchAttempts)
+	suite.Equal(catalogm.RadioPlaylistStatePending, got.PlaylistState)
+}
+
 // rematchTriggerCeiling bounds how long a trigger may take to return while the
 // rematch work is held back. The trigger's own path is a few queries, none of
 // them on radio_plays, so a passing run returns in milliseconds; only a trigger

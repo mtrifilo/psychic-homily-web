@@ -192,6 +192,33 @@ describe('RoomsMapCanvas', () => {
     expect(map.remove).not.toHaveBeenCalled()
   })
 
+  it('calls the latest callbacks from the map it built with the first ones', () => {
+    const firstHover = vi.fn()
+    const firstSelect = vi.fn()
+    const { rerender } = render(
+      <RoomsMapCanvas {...props({ onHover: firstHover, onSelect: firstSelect })} />,
+    )
+    const map = theMap()
+    loadMap(map)
+
+    const nextHover = vi.fn()
+    const nextSelect = vi.fn()
+    rerender(<RoomsMapCanvas {...props({ onHover: nextHover, onSelect: nextSelect })} />)
+
+    act(() => {
+      map.fire(`mousemove:${HIT_LAYER_ID}`, { features: [{ id: 5 }] })
+    })
+    map.rendered[HIT_LAYER_ID] = [renderedCircle({ x: 50, y: 50, id: 5 })]
+    act(() => {
+      map.fire('click', { point: { x: 50, y: 50 } })
+    })
+
+    expect(nextHover).toHaveBeenCalledWith(5, null)
+    expect(nextSelect).toHaveBeenCalledWith(5)
+    expect(firstHover).not.toHaveBeenCalled()
+    expect(firstSelect).not.toHaveBeenCalled()
+  })
+
   it('keeps the setup it mounted with, so its chrome and its rooms stay with the map it built', () => {
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { rerender } = render(<RoomsMapCanvas {...props()} />)

@@ -562,6 +562,27 @@ export interface RadioNowPlaying {
 }
 
 /**
+ * One station in GET /radio/station-previews. `latest_episode` and
+ * `now_playing` are re-declared nullable: Huma emits a Go pointer-to-struct as
+ * a plain `$ref`, but the server sends null whenever the matching status is
+ * not `ok`, and also a null `latest_episode` with status `ok` for a station
+ * with no aired episode. When `status` is not `ok`, both half statuses repeat
+ * it.
+ */
+export type RadioStationPreview = Omit<
+  components['schemas']['RadioStationPreview'],
+  'latest_episode' | 'now_playing'
+> & {
+  latest_episode: RadioStationEpisodeRow | null
+  now_playing: RadioNowPlaying | null
+}
+
+/** GET /radio/station-previews: one entry per requested slug, in order. */
+export interface RadioStationPreviewsResponse {
+  stations: RadioStationPreview[] | null
+}
+
+/**
  * GET /radio-stations/{slug}/graph (PSY-1299; backend shipped in PSY-1295).
  *
  * Within-station artist co-occurrence subgraph: nodes are the station's

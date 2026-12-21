@@ -876,6 +876,12 @@ export function GraphObservatory() {
       // follows it. A slug-less centre publishes no param in the first place,
       // so a missing one says nothing about it and must not clear it.
       if (center?.slug) {
+        // Syncing from an external system: the browser URL moved (history,
+        // address bar, the nav's bare link) and the surface follows it.
+        // clearCenter also cancels a pending lookup through a ref and writes
+        // the URL, neither of which may run during render, so this cannot be
+        // an adjust-during-render update.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
         clearCenter()
         return
       }

@@ -51,7 +51,16 @@ export const radioEndpoints = {
   GUIDE: `${API_BASE_URL}/radio/guide`,
   // Stations by name, shows by name or host name; read by the site search
   SEARCH: `${API_BASE_URL}/radio/search`,
+  // Several stations' latest episode and now-playing in one read
+  STATION_PREVIEWS: `${API_BASE_URL}/radio/station-previews`,
 } as const
+
+/**
+ * The most slugs GET /radio/station-previews accepts (maxStationPreviewSlugs
+ * in backend/internal/api/handlers/catalog/radio_station_previews.go). One
+ * more makes the whole request 422, not just the extra station.
+ */
+export const MAX_STATION_PREVIEW_SLUGS = 3
 
 // ============================================================================
 // Query Keys
@@ -96,4 +105,6 @@ export const radioQueryKeys = {
   stats: () => ['radio', 'stats'] as const,
   recentEpisodes: (params?: object) => ['radio', 'episodes', 'recent', params] as const,
   guide: () => ['radio', 'guide'] as const,
+  stationPreviews: (slugs: ReadonlyArray<string>) =>
+    ['radio', 'station-previews', [...slugs]] as const,
 } as const

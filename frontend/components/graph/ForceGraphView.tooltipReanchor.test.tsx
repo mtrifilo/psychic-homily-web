@@ -56,3 +56,34 @@ describe('ForceGraphView tooltip re-anchor (PSY-1220)', () => {
     expect(tooltipBox().style.top).toBe('180px')
   })
 })
+
+describe('ForceGraphView tooltip dismissal when the layout shifts', () => {
+  beforeEach(() => { forceGraphProps = null })
+
+  const noLinks: never[] = []
+  const graphAt = (containerWidth: number) => (
+    <ForceGraphView nodes={nodes} links={noLinks} containerWidth={containerWidth} ariaLabel="test graph" onNodeClick={() => {}} />
+  )
+  const hoverAlpha = () => {
+    const node = { id: 1, name: 'Alpha', slug: 'alpha', upcoming_show_count: 0, cluster_id: 'other', is_isolate: false, x: 100, y: 100 }
+    act(() => forceGraphProps.onNodeHover(node))
+  }
+
+  it('keeps the tooltip open across a re-render that moves nothing', () => {
+    const { rerender } = renderWithProviders(graphAt(1024))
+    hoverAlpha()
+    expect(screen.getByText('Alpha')).toBeInTheDocument()
+
+    rerender(graphAt(1024))
+    expect(screen.getByText('Alpha')).toBeInTheDocument()
+  })
+
+  it('dismisses the open tooltip when the viewport resizes', () => {
+    const { rerender } = renderWithProviders(graphAt(1024))
+    hoverAlpha()
+    expect(screen.getByText('Alpha')).toBeInTheDocument()
+
+    rerender(graphAt(800))
+    expect(screen.queryByText('Alpha')).not.toBeInTheDocument()
+  })
+})

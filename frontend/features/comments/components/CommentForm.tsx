@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Textarea } from '@/components/ui/textarea'
 import { Button } from '@/components/ui/button'
 import { Loader2 } from 'lucide-react'
@@ -52,16 +52,19 @@ export function CommentForm({
     initialReplyPermission
   )
 
-  // PSY-589: parent bumps `resetSignal` from mutation onSuccess. Edit-mode
+  // The parent bumps `resetSignal` after a successful submit. Edit-mode
   // callers don't pass it, so the body is preserved for the edit lifetime.
-  useEffect(() => {
-    if (resetSignal === undefined) return
-    setBody('')
-    setReplyPermission(initialReplyPermission)
-    // Only fire on resetSignal changes; initialReplyPermission is read
-    // lazily on success and shouldn't re-trigger.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resetSignal])
+  // Only a change of `resetSignal` clears the form; `initialReplyPermission`
+  // is read at that moment and never triggers a reset by itself. Adjusted
+  // during render, so the cleared form is the next thing painted.
+  const [prevResetSignal, setPrevResetSignal] = useState(resetSignal)
+  if (resetSignal !== prevResetSignal) {
+    setPrevResetSignal(resetSignal)
+    if (resetSignal !== undefined) {
+      setBody('')
+      setReplyPermission(initialReplyPermission)
+    }
+  }
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()

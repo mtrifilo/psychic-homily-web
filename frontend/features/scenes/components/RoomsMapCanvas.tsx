@@ -1,6 +1,12 @@
 'use client'
 
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 // Namespace import only: maplibre-gl v6 has no default export (see
 // maplibreWorker.ts).
 import * as maplibregl from 'maplibre-gl'
@@ -171,10 +177,19 @@ export function RoomsMapCanvas({
 
   // The handlers the map binds are bound ONCE, with the map. Reading them
   // through refs keeps a new callback identity from tearing the map down.
+  // The refs are written after commit, never during render, and in layout
+  // effects: those run before paint and before every passive effect of the
+  // same commit, so a map event and a passive effect that calls back (the
+  // coarse-pointer clear below) both see the last committed callbacks,
+  // wherever those effects are declared.
   const onHoverRef = useRef(onHover)
-  onHoverRef.current = onHover
+  useLayoutEffect(() => {
+    onHoverRef.current = onHover
+  }, [onHover])
   const onSelectRef = useRef(onSelect)
-  onSelectRef.current = onSelect
+  useLayoutEffect(() => {
+    onSelectRef.current = onSelect
+  }, [onSelect])
 
   // While the device's primary pointer is coarse (`pointer: coarse`), a room
   // reports no hover and leaves the cursor alone, whatever input sends the
