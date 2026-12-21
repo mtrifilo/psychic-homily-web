@@ -70,9 +70,9 @@ type ImageEnrichmentSweep struct {
 	logger *slog.Logger
 }
 
-// NewImageEnrichmentSweep constructs the sweep around an Enricher over a
+// NewImageEnrichmentSweep constructs the sweep. enricher must run over a
 // WithDeclineRetry view of the process-wide MB client (so its MB traffic stays
-// under the one throttle).
+// under the one throttle and waits out declines).
 func NewImageEnrichmentSweep(database *gorm.DB, enricher *Enricher) *ImageEnrichmentSweep {
 	if database == nil {
 		database = db.GetDB()

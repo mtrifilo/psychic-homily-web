@@ -21,7 +21,8 @@ import (
 //
 //   - SHARED MusicBrainz client (PSY-1208): the importer's MB browse MUST go through
 //     the one process-wide ~1 req/s throttle — a second client would double the rate
-//     and trip MB's sticky 503. The container passes the shared *pipeline client.
+//     and trip MB's sticky 503. The container passes a WithDeclineRetry view of
+//     the shared *pipeline client, which waits out declines and retries.
 //   - Sync memo: without discography_synced_at the whole MBID catalog would be re-browsed
 //     every cycle. ReattemptWindow filters on discography_synced_at and the importer
 //     stamps it per batch, so a bounded nightly batch converges instead of re-hammering MB.

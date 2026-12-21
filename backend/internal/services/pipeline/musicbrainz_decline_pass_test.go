@@ -227,7 +227,8 @@ func TestDeclineBackoff_NightlyPass(t *testing.T) {
 		assert.Equal(t, 0, r.LookupsFailed)
 		assert.Equal(t, 1, r.LookupsDeclinedRecovered)
 		assert.Equal(t, 3, r.LookupRetries)
-		assert.GreaterOrEqual(t, r.BackoffWait, 7*base)
+		// Each wait starts just after its pause began, so allow a little less.
+		assert.GreaterOrEqual(t, r.BackoffWait, 7*base-10*time.Millisecond)
 		assert.False(t, p.staleEdgeKept(t, "mbid-a", "mbid-c"), "the stale reconcile ran and removed the stale edge")
 
 		samples := logs.lines("decline sample")

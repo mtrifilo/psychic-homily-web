@@ -169,10 +169,12 @@ type MusicBrainzArtistRelsResult struct {
 	// LookupsDeclinedRecovered counts lookups MusicBrainz declined at least
 	// once that then succeeded.
 	LookupsDeclinedRecovered int `json:"lookups_declined_recovered"`
-	// LookupRetries counts declined requests sent again, across all lookups.
+	// LookupRetries counts attempts made again after a declined or refused
+	// attempt, across all lookups.
 	LookupRetries int `json:"lookup_retries"`
-	// LookupsGaveUp counts lookups that failed because MusicBrainz declined
-	// every attempt; each is also in LookupsFailed.
+	// LookupsGaveUp counts lookups that failed because every attempt was
+	// declined, or refused unsent during a Retry-After pause; each is also in
+	// LookupsFailed.
 	LookupsGaveUp int `json:"lookups_gave_up"`
 	// LookupsNotAttempted counts artists left unlooked-up because the pass
 	// stopped once the MusicBrainz client stopped retrying.

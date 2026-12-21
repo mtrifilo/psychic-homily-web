@@ -75,7 +75,7 @@ var (
 	// declined it on every attempt the client allowed.
 	ErrMBLookupDeclined = errors.New("musicbrainz declined the lookup")
 	// ErrMBRetriesSuspended marks a declined lookup the client did not retry
-	// because the pass's lookups before it had all given up. errors.Is
+	// because the pass's last lookups before it gave up in a row. errors.Is
 	// matches ErrMBLookupDeclined on it too.
 	ErrMBRetriesSuspended = fmt.Errorf("%w: client stopped retrying after consecutive give-ups", ErrMBLookupDeclined)
 )
@@ -83,9 +83,10 @@ var (
 // MBLookupReport is what the MusicBrainz client's decline handling did during
 // one lookup.
 type MBLookupReport struct {
-	// Declines counts requests MusicBrainz declined.
+	// Declines counts attempts MusicBrainz declined.
 	Declines int
-	// Retries counts declined requests sent again.
+	// Retries counts attempts made again after a declined attempt, or after
+	// one refused unsent during a Retry-After pause.
 	Retries int
 	// BackoffWait is the time the lookup waited for the client's back-off.
 	BackoffWait time.Duration

@@ -38,14 +38,18 @@ const (
 	mbCandidateLimit = 15
 
 	// Decline back-off. MusicBrainz declines a request with HTTP 503 or 429.
-	// Before each attempt, views from WithDeclineRetry wait out the pause
-	// running then, once; other views keep the shared pace.
+	// Before each attempt, views from WithDeclineRetry that are not suspended
+	// (see mbGiveUpLimit) wait out the pause running then, once; other views
+	// keep the shared pace and are refused during a Retry-After pause.
 	//
 	// mbDeclineBackoffBase is the pause after a first decline: about two pacing
 	// slots. The pause doubles on each decline since the last success from any
 	// view, up to mbDeclineBackoffMax, so each declined attempt costs a waiting
 	// view one wait of at most backoffMax, or of at most mbRetryAfterMax when
-	// MusicBrainz sends Retry-After.
+	// MusicBrainz sends Retry-After, on top of the attempt itself (up to the
+	// 30 s HTTP timeout) and its pacing slot. Against a MusicBrainz that
+	// answers every attempt with Retry-After at the cap, one request can take
+	// about 30 minutes, and three give-ups in a row about 90.
 	mbDeclineBackoffBase = 2 * time.Second
 	mbDeclineBackoffMax  = 30 * time.Second
 	// mbRetryAfterMax caps a pause MusicBrainz asks for with Retry-After, which
@@ -225,7 +229,8 @@ type mbGate struct {
 type DeclineStats struct {
 	// Declines counts attempts MusicBrainz declined.
 	Declines int
-	// Retries counts declined requests sent again.
+	// Retries counts attempts made again after a declined attempt, or after
+	// one refused unsent during a Retry-After pause.
 	Retries int
 	// BackoffWait is the time spent waiting for the client's back-off to end,
 	// whichever caller's decline started it.
@@ -297,12 +302,13 @@ func NewMusicBrainzClient() *MusicBrainzClient {
 
 // WithDeclineRetry returns a view of c for work no HTTP request waits on and
 // that holds no claim with a reclaim deadline: sweeps, scheduled passes and
-// commands. Before each request the view waits, honouring ctx, until the
-// client's back-off ends, and it sends a declined request again up to
+// commands. Before each attempt the view waits, honouring ctx, until the
+// client's back-off ends, and it makes a declined request again up to
 // declineRetries times before giving up with the *DeclinedError. Paged
 // methods count each page as a request. After giveUpLimit of the view's
-// requests in a row give up, the view behaves like c, sending once at the
-// shared pace, until one of its requests succeeds; its declines then carry
+// requests in a row give up, the view behaves like a client from
+// NewMusicBrainzClient, sending once at the shared pace, until one of its
+// requests succeeds; its declines then carry
 // RetriesSuspended. Each call returns a view with a fresh give-up count and
 // no stats, so give each loop, or each pass, its own view; it shares pace and
 // back-off with c. A view kept across a loop's cycles carries a suspension

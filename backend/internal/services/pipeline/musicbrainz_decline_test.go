@@ -221,7 +221,8 @@ func TestMusicBrainzClient_RetryingViewWaitsThePauseAndRecovers(t *testing.T) {
 	}
 	assert.Equal(t, declines, stats.Declines)
 	assert.Equal(t, declines, stats.Retries)
-	assert.GreaterOrEqual(t, stats.BackoffWait, base+2*base+4*base)
+	// Each wait starts just after its pause began, so allow a little less.
+	assert.GreaterOrEqual(t, stats.BackoffWait, base+2*base+4*base-10*time.Millisecond)
 	require.NotNil(t, stats.Sample)
 	assert.Equal(t, http.StatusServiceUnavailable, stats.Sample.StatusCode)
 	assert.Equal(t, 0, c.consecutiveDeclines, "the success reset the growth")
@@ -441,22 +442,22 @@ func TestMusicBrainzClient_WaitingViewNotStalledByOtherViewsDeclines(t *testing.
 // instead of waiting again.
 func TestMusicBrainzClient_WaitingViewRefusedByANewRetryAfterPause(t *testing.T) {
 	c := newMusicBrainzTestClient("http://127.0.0.1:0")
-	c.retryAfterMax = time.Second
-	c.recordDecline(100 * time.Millisecond)
+	c.retryAfterMax = 10 * time.Second
+	start := time.Now()
+	c.recordDecline(500 * time.Millisecond)
 	go func() {
-		time.Sleep(50 * time.Millisecond)
-		c.recordDecline(400 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond)
+		c.recordDecline(5 * time.Second)
 	}()
 
-	start := time.Now()
 	err := c.throttle(context.Background(), true)
 
 	var declined *DeclinedError
 	require.ErrorAs(t, err, &declined)
 	assert.Equal(t, 0, declined.StatusCode, "refused without sending")
 	took := time.Since(start)
-	assert.GreaterOrEqual(t, took, 100*time.Millisecond, "the first pause was waited out")
-	assert.Less(t, took, 400*time.Millisecond, "the new pause was not waited out")
+	assert.GreaterOrEqual(t, took, 500*time.Millisecond, "the first pause was waited out")
+	assert.Less(t, took, 5*time.Second, "the new pause was not waited out")
 }
 
 // A 429 is a decline like a 503: typed, it starts the back-off, and a

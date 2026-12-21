@@ -22,7 +22,8 @@ import (
 //
 //   - SHARED MusicBrainz client (PSY-1208): the resolver's MB calls MUST go through
 //     the one process-wide ~1 req/s throttle — a second client would double the rate
-//     and trip MB's sticky 503. The container passes the shared *pipeline client.
+//     and trip MB's sticky 503. The container passes a WithDeclineRetry view of
+//     the shared *pipeline client, which waits out declines and retries.
 //   - No-result memo: BackfillArtistLocations keys only on an empty city, so the
 //     locationless long tail (no MB/Bandcamp match) would be re-queried every cycle.
 //     ReattemptWindow filters on location_enrich_attempted_at and the resolver stamps
