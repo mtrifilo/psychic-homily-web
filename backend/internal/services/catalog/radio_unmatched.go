@@ -557,10 +557,12 @@ func (s *RadioService) SyncAffinityToRelationships() (*contracts.SyncAffinityRes
 	}
 
 	// 3. Every computed radio_cooccurrence link carries its radio assertion row,
-	// including a link an update above kept or one written without its row.
+	// including a link an update above kept or one written without its row. A
+	// failure here is counted like a per-pair failure, not fatal: the links are
+	// already written, and the next sync gives them their rows.
 	if err := assertComputedRelationships(s.db, catalogm.RelationshipTypeRadioCooccurrence); err != nil {
 		slog.Error("radio affinity sync: failed to record link sources", "error", err)
-		return result, err
+		result.Failed++
 	}
 
 	return result, nil

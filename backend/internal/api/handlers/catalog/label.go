@@ -534,6 +534,9 @@ func (h *LabelHandler) AddArtistToLabelHandler(ctx context.Context, req *AddArti
 	requestID := logger.GetRequestID(ctx)
 
 	user := middleware.GetUserFromContext(ctx)
+	if user == nil {
+		return nil, huma.Error401Unauthorized("Authentication required")
+	}
 
 	// Resolve label ID
 	labelID, err := h.resolveLabelID(req.LabelID)
@@ -543,10 +546,6 @@ func (h *LabelHandler) AddArtistToLabelHandler(ctx context.Context, req *AddArti
 
 	if req.Body.ArtistID == 0 {
 		return nil, huma.Error422UnprocessableEntity("artist_id is required")
-	}
-
-	if user == nil {
-		return nil, huma.Error401Unauthorized("Authentication required")
 	}
 
 	err = h.labelService.AddArtistToLabel(labelID, req.Body.ArtistID, user.ID)
@@ -611,6 +610,9 @@ func (h *LabelHandler) AddReleaseToLabelHandler(ctx context.Context, req *AddRel
 	requestID := logger.GetRequestID(ctx)
 
 	user := middleware.GetUserFromContext(ctx)
+	if user == nil {
+		return nil, huma.Error401Unauthorized("Authentication required")
+	}
 
 	// Resolve label ID
 	labelID, err := h.resolveLabelID(req.LabelID)
@@ -620,10 +622,6 @@ func (h *LabelHandler) AddReleaseToLabelHandler(ctx context.Context, req *AddRel
 
 	if req.Body.ReleaseID == 0 {
 		return nil, huma.Error422UnprocessableEntity("release_id is required")
-	}
-
-	if user == nil {
-		return nil, huma.Error401Unauthorized("Authentication required")
 	}
 
 	err = h.labelService.AddReleaseToLabel(labelID, req.Body.ReleaseID, req.Body.CatalogNumber, req.Body.OverwriteCatalogNumber, user.ID)
