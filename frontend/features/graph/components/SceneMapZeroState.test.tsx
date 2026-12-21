@@ -593,6 +593,19 @@ describe('SceneMapZeroState', () => {
       expect(zoomedHubId()).toBe(900002)
     })
 
+    it('zooms out and drops the label when another label’s card opened while zoomed is closed', async () => {
+      const user = userEvent.setup()
+      renderWithProviders(<ZoomHost initialSlug="doom-records" map={twoLabelMap()} />)
+      await user.click(screen.getByRole('button', { name: 'Click second hub' }))
+
+      await user.click(screen.getByRole('button', { name: 'Close details for Siltbreeze' }))
+
+      expect(card('Siltbreeze')).not.toBeInTheDocument()
+      expect(selectedHubId()).toBeNull()
+      expect(zoomedHubId()).toBeNull()
+      expect(onZoomedLabelChange).toHaveBeenLastCalledWith(null)
+    })
+
     it('keeps a card opened on another label when the address drops the zoom on its own', async () => {
       const user = userEvent.setup()
       renderWithProviders(<ZoomHost initialSlug="doom-records" map={twoLabelMap()} />)
@@ -632,6 +645,33 @@ describe('SceneMapZeroState', () => {
       expect(screen.getByRole('link', { name: '[ Open graph → ]' })).toBeInTheDocument()
 
       rerender(<ZoomHost canvasWidth={null} />)
+
+      expect(card()).toBeInTheDocument()
+      expect(screen.queryByRole('link', { name: '[ Open graph → ]' })).not.toBeInTheDocument()
+    })
+
+    it('ignores and keeps the label below the canvas breakpoint, and zooms again once wide enough', () => {
+      const { rerender } = renderWithProviders(<ZoomHost initialSlug="doom-records" />)
+      expect(zoomedHubId()).toBe(900001)
+
+      rerender(<ZoomHost initialSlug="doom-records" canvasWidth={null} />)
+      expect(card()).not.toBeInTheDocument()
+      expect(onZoomedLabelChange).not.toHaveBeenCalled()
+
+      rerender(<ZoomHost initialSlug="doom-records" />)
+      expect(card()).toBeInTheDocument()
+      expect(selectedHubId()).toBe(900001)
+      expect(zoomedHubId()).toBe(900001)
+    })
+
+    it('offers no Open graph link for a label whose slug is not slug-shaped', async () => {
+      const user = userEvent.setup()
+      const map = sceneMapFixture()
+      const hub = map.nodes.find(n => n.id === 900001)!
+      hub.slug = 'Doom Records'
+      renderWithProviders(<ZoomHost map={map} />)
+
+      await user.click(screen.getByRole('button', { name: 'Click hub' }))
 
       expect(card()).toBeInTheDocument()
       expect(screen.queryByRole('link', { name: '[ Open graph → ]' })).not.toBeInTheDocument()

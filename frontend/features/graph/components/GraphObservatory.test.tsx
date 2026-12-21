@@ -1277,6 +1277,13 @@ describe('GraphObservatory', () => {
       expect(setLabelParam).not.toHaveBeenCalled()
     })
 
+    it('keeps the param while the map is not built yet', () => {
+      labelParam.initial = 'matador-records'
+      renderWithProviders(<GraphObservatory />)
+
+      expect(setLabelParam).not.toHaveBeenCalled()
+    })
+
     it('drops the label beside an artist, whose graph wins', async () => {
       showMap()
       rootParam.initial = 'diners'

@@ -752,7 +752,7 @@ export function SceneMapCanvas({
   // `canvasReady` is the dependency that makes this fire on a COLD mount, where
   // the dynamic chunk attaches the canvas after the first render; without it
   // the effect runs once against a null ref and the map keeps the engine's own
-  // scale (the PSY-1548 gotcha).
+  // scale.
   //
   // Otherwise only a change of `zoomedHubId` or `zoomRequest` on the same
   // canvas, map and size moves the camera: it glides to the fit, or jumps under
