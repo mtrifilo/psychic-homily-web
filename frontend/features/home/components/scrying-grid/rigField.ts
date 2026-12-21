@@ -188,8 +188,13 @@ function clamp01(value: number): number {
   return value < 0 ? 0 : value > 1 ? 1 : value
 }
 
-/** Sets the next strike a fresh random interval from now. */
+/** Sets the next strike a fresh random interval from now, or never when the
+ *  tuning has no timed strikes. */
 export function scheduleNextStrike(field: RigField, tuning: RigTuning): void {
+  if (!tuning.timedStrikes) {
+    field.nextStrikeAt = Infinity
+    return
+  }
   const [a, b] = tuning.strikeIntervalMs
   const min = Math.max(MIN_STRIKE_INTERVAL_MS, Math.min(a, b))
   const max = Math.max(min, a, b)
@@ -385,8 +390,9 @@ export function carryRigClock(from: RigField, to: RigField): void {
  * strike schedule, each cell's queued heat and knock, its heat, the pointer's
  * pull and the spring home. Not called under reduced motion.
  *
- * `timedStrikes: false` (paused) fires nothing from the schedule and leaves it
- * as it is; whoever releases the pause schedules the next strike afresh.
+ * `paused` fires nothing from the schedule and leaves it as it is; whoever
+ * releases the pause schedules the next strike afresh. (A tuning with
+ * `timedStrikes: false` has no schedule at all: see scheduleNextStrike.)
  * Strikes already launched, and requested ones, still run.
  */
 export function stepRigField(
@@ -394,7 +400,7 @@ export function stepRigField(
   elapsedMs: number,
   tuning: RigTuning,
   pointer: RigPointer | null,
-  { timedStrikes = true }: { timedStrikes?: boolean } = {},
+  { paused = false }: { paused?: boolean } = {},
 ): void {
   const dt = Math.min(MAX_STEP_MS, Math.max(0, elapsedMs))
   field.time += dt
@@ -408,7 +414,7 @@ export function stepRigField(
     field.closingStrikeDue = false
     strikeAlong(field, tuning)
   }
-  if (timedStrikes && now >= field.nextStrikeAt) {
+  if (!paused && now >= field.nextStrikeAt) {
     // The arrival owns its strikes: the timer does not take the gap from
     // the closing strike.
     if (field.chaseStart === null && !field.closingStrikeDue) strikeEither(field, tuning)

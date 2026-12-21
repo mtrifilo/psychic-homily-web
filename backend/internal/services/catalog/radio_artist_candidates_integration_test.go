@@ -603,8 +603,13 @@ func (s *RadioCandidatesIntegrationSuite) TestListingTransactionsRunWithoutJIT()
 	}))
 	s.Equal("off", inSnapshot)
 
+	// The test sessions already start with jit off, so the transaction turns it
+	// on first: the bound must turn it off whatever the session's setting.
 	var bounded string
 	s.Require().NoError(s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SET LOCAL jit = on").Error; err != nil {
+			return err
+		}
 		if err := boundRadioCandidateListing(tx); err != nil {
 			return err
 		}

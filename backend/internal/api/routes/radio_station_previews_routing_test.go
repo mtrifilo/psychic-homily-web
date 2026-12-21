@@ -1,0 +1,95 @@
+package routes
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"testing"
+
+	"psychic-homily-backend/internal/api/middleware"
+)
+
+// The station previews route is served on GET only, by the built router.
+func TestRadioStationPreviewsRouteIsServedOnGetOnly(t *testing.T) {
+	routes := chiRoutes(t, newTestRouter(t))
+	for method, patterns := range routes {
+		served := slices.Contains(patterns, radioStationPreviewsRoute)
+		if method == http.MethodGet && !served {
+			t.Errorf("the router serves no GET %s", radioStationPreviewsRoute)
+		}
+		if method != http.MethodGet && served {
+			t.Errorf("the router serves %s %s; the route is a read and only GET belongs on it", method, radioStationPreviewsRoute)
+		}
+	}
+}
+
+// The route is anonymous: its spec operation declares no security
+// requirement, and a request with no credentials reaches the handler.
+func TestRadioStationPreviewsRouteIsAnonymous(t *testing.T) {
+	router := newTestRouter(t)
+	paths := servedSpecPaths(t, router)
+	item, ok := paths[radioStationPreviewsRoute]
+	if !ok {
+		t.Fatalf("served spec is missing %s", radioStationPreviewsRoute)
+	}
+	op, ok := item["get"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("served spec has no GET operation for %s", radioStationPreviewsRoute)
+	}
+	if security, present := op["security"]; present {
+		t.Errorf("GET %s declares security %v; it is an anonymous public read", radioStationPreviewsRoute, security)
+	}
+
+	// A station-level problem answers inside a 200, so a 200 with the station's
+	// entry, whatever its status, shows no auth middleware stands in front of
+	// the handler.
+	req := httptest.NewRequest(http.MethodGet, radioStationPreviewsRoute+"?slugs=kexp", nil)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("anonymous GET %s = %d, want 200; body: %s", radioStationPreviewsRoute, w.Code, w.Body.String())
+	}
+	var body struct {
+		Stations []struct {
+			Slug string `json:"slug"`
+		} `json:"stations"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("parse body: %v", err)
+	}
+	if len(body.Stations) != 1 || body.Stations[0].Slug != "kexp" {
+		t.Errorf("stations = %+v, want one kexp entry", body.Stations)
+	}
+}
+
+// The route holds none of the public-read limiter's exemptions, so an
+// anonymous caller spends the ordinary per-IP read budget on it: one request
+// per load, metered like any other public read.
+func TestRadioStationPreviewsRouteSpendsTheAnonymousReadBudget(t *testing.T) {
+	if slices.Contains(infraPathsExemptFromRateLimit, radioStationPreviewsRoute) {
+		t.Fatalf("%s is listed as an infra exemption", radioStationPreviewsRoute)
+	}
+	if token := personalFeedTokenFromPath(radioStationPreviewsRoute); token != "" {
+		t.Fatalf("%s reads as a personal-feed path (token %q)", radioStationPreviewsRoute, token)
+	}
+
+	handler := PublicReadRateLimiter(nil, nil, nil, enableEnv)(newTestRouter(t))
+	// No slugs: the handler refuses with 422 before any station read. The
+	// limiter meters the request either way.
+	send := func() int {
+		req := httptest.NewRequest(http.MethodGet, radioStationPreviewsRoute, nil)
+		req.RemoteAddr = "7.7.7.90:100"
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		return w.Code
+	}
+	for i := 0; i < middleware.APIRequestsPerMinute; i++ {
+		if code := send(); code == http.StatusTooManyRequests {
+			t.Fatalf("request %d of %d was refused with 429; the route should get the whole anonymous budget", i+1, middleware.APIRequestsPerMinute)
+		}
+	}
+	if code := send(); code != http.StatusTooManyRequests {
+		t.Errorf("request past the anonymous budget = %d, want 429", code)
+	}
+}

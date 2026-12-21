@@ -381,7 +381,7 @@ export function createRigDriver(host: RigHost): RigDriver {
       // Resizing the canvas clears it.
       rebuildIfRoomStale()
       const active = activeTuning()
-      stepRigField(field, elapsed, active, { ...pointer, reach }, { timedStrikes: !paused })
+      stepRigField(field, elapsed, active, { ...pointer, reach }, { paused })
       restQuiet = rigFieldIsQuiet(field)
       // Paused, the loop runs only while the pointer or a strike moves
       // something; once the field is quiet it stops on the resting frame.
@@ -429,7 +429,8 @@ export function createRigDriver(host: RigHost): RigDriver {
       if (tuning.strikeOriginAbove !== previous.strikeOriginAbove) host.requestResize()
       const [a, b] = tuning.strikeIntervalMs
       const [c, d] = previous.strikeIntervalMs
-      if (field && (a !== c || b !== d)) scheduleNextStrike(field, tuning)
+      const scheduleChanged = tuning.timedStrikes !== previous.timedStrikes || a !== c || b !== d
+      if (field && scheduleChanged) scheduleNextStrike(field, tuning)
     },
     dispose() {
       disposed = true

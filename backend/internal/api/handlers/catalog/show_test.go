@@ -34,6 +34,113 @@ func TestCreateShowHandler_UnverifiedEmail(t *testing.T) {
 	testhelpers.AssertHumaError(t, err, 403)
 }
 
+// createShowSideEffects records what CreateShowHandler did besides creating the
+// show: the Discord posts and the saves to a user's list.
+type createShowSideEffects struct {
+	showsAnnounced  []uint
+	venuesAnnounced []uint
+	saves           [][2]uint // {userID, showID}
+}
+
+// newCreateShowSideEffectsHandler returns a handler whose show service creates
+// a show on a new unverified venue and an existing verified one, so every
+// Discord post the create path can make has a reason to fire.
+func newCreateShowSideEffectsHandler(effects *createShowSideEffects) *ShowHandler {
+	showService := &testhelpers.MockShowService{
+		CreateShowFn: func(*contracts.CreateShowRequest) (*contracts.ShowResponse, error) {
+			isNew, isExisting := true, false
+			return &contracts.ShowResponse{
+				ID: 77,
+				Venues: []contracts.VenueResponse{
+					{ID: 5, Name: "New Room", City: "Phoenix", State: "AZ", IsNewVenue: &isNew},
+					{ID: 6, Name: "Valley Bar", City: "Phoenix", State: "AZ", Verified: true, IsNewVenue: &isExisting},
+				},
+			}, nil
+		},
+	}
+	discord := &testhelpers.MockDiscordService{
+		NotifyNewShowFn: func(show *contracts.ShowResponse) {
+			effects.showsAnnounced = append(effects.showsAnnounced, show.ID)
+		},
+		NotifyNewVenueFn: func(venueID uint, _, _, _ string, _ *string) {
+			effects.venuesAnnounced = append(effects.venuesAnnounced, venueID)
+		},
+	}
+	saved := &testhelpers.MockSavedShowService{
+		SaveShowFn: func(userID, showID uint) error {
+			effects.saves = append(effects.saves, [2]uint{userID, showID})
+			return nil
+		},
+	}
+	return NewShowHandler(showService, nil, nil, saved, discord, nil, nil, testhelpers.AllShowsVisible())
+}
+
+func TestCreateShowHandler_APITokenNeitherAnnouncesNorAutoSaves(t *testing.T) {
+	var effects createShowSideEffects
+	h := newCreateShowSideEffectsHandler(&effects)
+	ctx := testhelpers.CtxWithAPIToken(&authm.User{ID: 9, IsAdmin: true, EmailVerified: true})
+
+	resp, err := h.CreateShowHandler(ctx, &CreateShowRequest{})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if resp.Body.ID != 77 {
+		t.Fatalf("expected the created show in the response, got ID=%d", resp.Body.ID)
+	}
+	if len(effects.showsAnnounced) != 0 {
+		t.Errorf("NotifyNewShow called for an API-token create: %v", effects.showsAnnounced)
+	}
+	if len(effects.venuesAnnounced) != 0 {
+		t.Errorf("NotifyNewVenue called for an API-token create: %v", effects.venuesAnnounced)
+	}
+	if len(effects.saves) != 0 {
+		t.Errorf("SaveShow called for an API-token create: %v", effects.saves)
+	}
+}
+
+func TestCreateShowHandler_SessionAnnouncesAndAutoSaves(t *testing.T) {
+	var effects createShowSideEffects
+	h := newCreateShowSideEffectsHandler(&effects)
+	ctx := testhelpers.CtxWithSession(&authm.User{ID: 9, EmailVerified: true}, time.Now())
+
+	if _, err := h.CreateShowHandler(ctx, &CreateShowRequest{}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(effects.showsAnnounced) != 1 || effects.showsAnnounced[0] != 77 {
+		t.Errorf("expected NotifyNewShow once for show 77, got %v", effects.showsAnnounced)
+	}
+	if len(effects.venuesAnnounced) != 1 || effects.venuesAnnounced[0] != 5 {
+		t.Errorf("expected NotifyNewVenue once, for the new unverified venue 5, got %v", effects.venuesAnnounced)
+	}
+	if len(effects.saves) != 1 || effects.saves[0] != [2]uint{9, 77} {
+		t.Errorf("expected SaveShow(9, 77) once, got %v", effects.saves)
+	}
+}
+
+func TestCreateShowHandler_SessionAutoSaveFailureStillSucceeds(t *testing.T) {
+	var effects createShowSideEffects
+	h := newCreateShowSideEffectsHandler(&effects)
+	saveAttempts := 0
+	h.savedShowService = &testhelpers.MockSavedShowService{
+		SaveShowFn: func(uint, uint) error {
+			saveAttempts++
+			return errors.New("db down")
+		},
+	}
+	ctx := testhelpers.CtxWithSession(&authm.User{ID: 9, EmailVerified: true}, time.Now())
+
+	resp, err := h.CreateShowHandler(ctx, &CreateShowRequest{})
+	if err != nil {
+		t.Fatalf("a failed auto-save must not fail the create: %v", err)
+	}
+	if resp.Body.ID != 77 {
+		t.Errorf("expected the created show in the response, got ID=%d", resp.Body.ID)
+	}
+	if saveAttempts != 1 {
+		t.Errorf("expected one SaveShow attempt, got %d", saveAttempts)
+	}
+}
+
 // --- UpdateShowHandler ---
 
 func TestUpdateShowHandler_NoAuth(t *testing.T) {
@@ -890,7 +997,7 @@ func TestCreateShowHandler_AutoSave(t *testing.T) {
 		},
 	}
 	h := NewShowHandler(showMock, nil, nil, savedShowMock, &testhelpers.MockDiscordService{}, nil, nil, testhelpers.AllShowsVisible())
-	ctx := testhelpers.CtxWithUser(&authm.User{ID: 7, EmailVerified: true})
+	ctx := testhelpers.CtxWithSession(&authm.User{ID: 7, EmailVerified: true}, time.Now())
 
 	venueID := uint(1)
 	artistName := "Band"

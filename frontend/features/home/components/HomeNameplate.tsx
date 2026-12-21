@@ -11,8 +11,9 @@ import { HomeNameplateRig } from './HomeNameplateRig'
  * size, scaled to the content column (100px tall from a 1429px viewport), as
  * the rig with its pause button (HomeNameplateRig), the long dateline centred
  * beneath, and a hairline. It scrolls with the page; it is not sticky. The
- * wordmark is decorative here: the page's h1 is the runtime's. Below `sm` the
- * rig's box is display:none, so a phone loads no rig code.
+ * wordmark is decorative here: the page's h1 is the runtime's. Below `sm` this
+ * rig's box is display:none, so it loads nothing there; the bar's mark is the
+ * rig a phone shows.
  *
  * Isomorphic: renders under the server's SignedInHome and under the client
  * fallback alike.

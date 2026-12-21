@@ -3,9 +3,11 @@ package db
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"fmt"
 	"net"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -158,6 +160,69 @@ func TestWithDefaultConnectTimeout(t *testing.T) {
 	})
 }
 
+func TestWithJITOff(t *testing.T) {
+	cases := []struct {
+		name    string
+		dsn     string
+		want    string
+		wantJIT string
+	}{
+		{"keyword/value without one", "host=db port=5432 dbname=app", "jit=off host=db port=5432 dbname=app", "off"},
+		{"keyword/value with one", "host=db jit=on dbname=app", "jit=off host=db jit=on dbname=app", "on"},
+		{"keyword/value ending in an empty value", "host=db dbname=", "jit=off host=db dbname=", "off"},
+		{"blank", "", "jit=off ", "off"},
+		{"url without a query", "postgres://u:p@db:5432/app", "postgres://u:p@db:5432/app?jit=off", "off"},
+		{"url with a query", "postgres://u:p@db/app?sslmode=disable&application_name=api", "postgres://u:p@db/app?sslmode=disable&application_name=api&jit=off", "off"},
+		{"url with an empty query", "postgres://u:p@db/app?", "postgres://u:p@db/app?jit=off", "off"},
+		{"url with a trailing ampersand", "postgres://u:p@db/app?sslmode=disable&", "postgres://u:p@db/app?sslmode=disable&jit=off", "off"},
+		{"url with one", "postgres://u:p@db/app?jit=on&sslmode=disable", "postgres://u:p@db/app?jit=on&sslmode=disable", "on"},
+		{"postgresql scheme", "postgresql://u:p@db/app", "postgresql://u:p@db/app?jit=off", "off"},
+		{"url with a fragment", "postgres://u:p@db/app?sslmode=disable#x", "postgres://u:p@db/app?sslmode=disable&jit=off#x", "off"},
+		{"multi-host url", "postgres://u:p@a:5432,b:5432/app", "postgres://u:p@a:5432,b:5432/app?jit=off", "off"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := withJITOff(tc.dsn)
+			require.Equal(t, tc.want, got)
+			parsed, err := pgconn.ParseConfig(got)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantJIT, parsed.RuntimeParams["jit"], "the startup parameter pgx sends")
+		})
+	}
+
+	// Every setting the configured DSN already carries reaches pgx from the
+	// DSN Connect opens as it did before.
+	t.Run("the DSN Connect opens leaves every other setting as pgx read it", func(t *testing.T) {
+		t.Setenv("PGCONNECT_TIMEOUT", "")
+		for _, dsn := range []string{
+			"postgres://u:p@db:6543/app?sslmode=disable&application_name=api&connect_timeout=3&statement_timeout=5000",
+			"postgres://u:p@db/app?sslmode=require&search_path=public",
+			"host=db port=6543 user=u password='a jit=on b' dbname=app sslmode=disable application_name=api connect_timeout=3",
+			"host=db user=app dbname=",
+			"",
+		} {
+			before, err := pgconn.ParseConfig(dsn)
+			require.NoError(t, err)
+			after, err := pgconn.ParseConfig(connectDSN(dsn, connectTimeout))
+			require.NoError(t, err)
+
+			require.Equal(t, before.Host, after.Host, dsn)
+			require.Equal(t, before.Port, after.Port, dsn)
+			require.Equal(t, before.Database, after.Database, dsn)
+			require.Equal(t, before.User, after.User, dsn)
+			require.Equal(t, before.Password, after.Password, dsn)
+			require.Equal(t, before.TLSConfig == nil, after.TLSConfig == nil, dsn)
+			require.Len(t, after.Fallbacks, len(before.Fallbacks), dsn)
+			require.Equal(t, "off", after.RuntimeParams["jit"], dsn)
+			delete(after.RuntimeParams, "jit")
+			require.Equal(t, before.RuntimeParams, after.RuntimeParams, dsn)
+			if before.ConnectTimeout != 0 || strings.TrimSpace(dsn) == "" {
+				require.Equal(t, before.ConnectTimeout, after.ConnectTimeout, dsn)
+			}
+		}
+	})
+}
+
 // A database that refuses the connection fails fast with the driver's error,
 // not the bound, and leaves no handle behind.
 func TestConnectReportsARefusedConnectionWithoutTheBound(t *testing.T) {
@@ -280,4 +345,69 @@ func TestConnectHealthyDatabase(t *testing.T) {
 	var one int
 	require.NoError(t, DB.Raw("SELECT 1").Scan(&one).Error)
 	require.Equal(t, 1, one)
+}
+
+// Every connection Connect's pool opens runs with jit off, in both DSN forms,
+// on a server whose own default is on.
+func TestConnectSessionsRunWithJITOff(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
+	td := testutil.SetupTestPostgres(t)
+	defer td.Cleanup()
+
+	ctx := context.Background()
+	host, err := td.Container.Host(ctx)
+	require.NoError(t, err)
+	port, err := td.Container.MappedPort(ctx, "5432")
+	require.NoError(t, err)
+
+	// A session opened without withJITOff shows the server's own default.
+	bare, err := pgconn.Connect(ctx, fmt.Sprintf("host=%s port=%s user=test_user password=test_password dbname=test_db sslmode=disable", host, port.Port()))
+	require.NoError(t, err)
+	shown, err := bare.Exec(ctx, "SHOW jit").ReadAll()
+	require.NoError(t, bare.Close(ctx))
+	require.NoError(t, err)
+	require.Len(t, shown, 1)
+	require.Len(t, shown[0].Rows, 1)
+	require.Equal(t, "on", string(shown[0].Rows[0][0]), "a server whose own default is jit off would prove nothing")
+
+	// Integration tests run their sessions as production does.
+	var testutilJIT string
+	require.NoError(t, td.DB.Raw("SHOW jit").Scan(&testutilJIT).Error)
+	require.Equal(t, "off", testutilJIT)
+
+	for name, dsn := range map[string]string{
+		"url":           fmt.Sprintf("postgres://test_user:test_password@%s:%s/test_db?sslmode=disable&application_name=jit-check", host, port.Port()),
+		"keyword/value": fmt.Sprintf("host=%s port=%s user=test_user password=test_password dbname=test_db sslmode=disable application_name=jit-check", host, port.Port()),
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := connectConfig(t, dsn)
+			require.NoError(t, Connect(cfg))
+			sqlDB, err := DB.DB()
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = sqlDB.Close() })
+
+			// Holding every connection the pool allows at once makes each a
+			// distinct session, so none is a reused one checked twice.
+			conns := make([]*sql.Conn, cfg.Database.MaxOpenConns)
+			for i := range conns {
+				conns[i], err = sqlDB.Conn(ctx)
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = conns[i].Close() })
+			}
+			pids := map[int]bool{}
+			for i, conn := range conns {
+				var jit, appName string
+				var pid int
+				require.NoError(t, conn.QueryRowContext(ctx,
+					"SELECT current_setting('jit'), current_setting('application_name'), pg_backend_pid()").Scan(&jit, &appName, &pid))
+				t.Logf("pool connection %d (backend pid %d): jit=%s application_name=%s", i, pid, jit, appName)
+				require.Equal(t, "off", jit)
+				require.Equal(t, "jit-check", appName, "the DSN's other runtime parameters still reach the server")
+				pids[pid] = true
+			}
+			require.Len(t, pids, len(conns))
+		})
+	}
 }

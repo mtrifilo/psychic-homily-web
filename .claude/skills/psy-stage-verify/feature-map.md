@@ -2,7 +2,7 @@
 
 Generated from `frontend/stage-verify/features/*.json` by `cd frontend && bun stage-verify/cli.ts map`. Do not edit this page: change the entries and run `map` again (a unit test fails while the two differ). The manual is `SKILL.md` in this folder.
 
-16 features in 9 areas. Run one with `bun stage-verify/cli.ts entry <name> --target stage --out <dir>`; `affected` lists the entries a set of changed paths calls for.
+17 features in 9 areas. Run one with `bun stage-verify/cli.ts entry <name> --target stage --out <dir>`; `affected` lists the entries a set of changed paths calls for.
 
 Each step is written the way the driver reports it. `{seed.<key>}` is a value from the seed scenario's result line, filled in when the entry runs.
 
@@ -147,6 +147,41 @@ Notes: The checks press the button twice and reload after each press: the reload
 **Covers** `frontend/features/home/components/nearby-venues/**`, `frontend/features/home/nearbyVenues.ts`, `frontend/features/home/sections.ts`, `frontend/features/scenes/components/RoomsMapCanvas.tsx`, `frontend/features/scenes/components/roomsMapStyle.ts`, `frontend/features/scenes/components/roomsMapReveal.ts`, `frontend/features/scenes/components/venuePinLayer.ts`
 
 Notes: The section's city comes from the account's favourites, else its location: on 2026-12-15 the stage user resolved its city from the driver's location, and that metro held 9 rooms on stage (7 street-placed, 1 booked). A city with no rooms renders no section, so a run from elsewhere can fail the first check for want of rooms, not for a defect. The subline check proves the area's rooms were read. Before the section screenshot the entry waits for the map pane to leave its placeholder: a MapLibre canvas or the unavailable state is in the pane, no skeleton is left in the section (the map's is lifted once the style has painted), and the section is still ready, so a section that left the screen cannot pass the skeleton check. The driver cannot click a point on the map, so the card, the tooltip and the pan are checked by hand. A headless run has no WebGL, so the box may show the map-unavailable state, which this entry accepts: a canvas defect that throws on mount shows the same state, and only a headed run (--headed) proves the map draws.
+
+### The signed-in home's mark in the phone top bar, as the rig
+
+`home.phone-bar-mark` · roles: user · refused for: visitor · seed: none · widths: 390 only
+
+**How to reach it**
+
+1. `goto /`
+2. `expect visible within(role=link name="Psychic Homily, home") role=img name="Psychic Homily"`
+
+**What is checked** (every role, theme and width)
+
+- `expect href of role=link name="Psychic Homily, home" = "/"`
+- `expect absent role=button name="Pause animation"`
+- `expect absent role=button name="Play animation"`
+- `screenshot bar`
+
+**Transition `leave-and-back`** (after reaching it; once, first theme, 390)
+
+1. `goto /shows`
+2. `expect url path=/shows`
+3. `expect visible role=main`
+4. `expect absent within(role=link name="Psychic Homily, home") role=img name="Psychic Homily"`
+5. `back`
+6. `expect visible within(role=link name="Psychic Homily, home") role=img name="Psychic Homily"`
+
+**Refused for visitor**
+
+1. `goto /`
+2. `expect visible role=link name="Psychic Homily, home"`
+3. `expect absent within(role=link name="Psychic Homily, home") role=img name="Psychic Homily"`
+
+**Covers** `frontend/components/layout/TopBar.tsx`, `frontend/features/home/components/HomeBarMark.tsx`, `frontend/features/home/hooks/useNameplatePreferences.ts`, `frontend/features/home/nameplatePreferences.ts`, `frontend/features/home/components/scrying-grid/**`
+
+Notes: Phones only: from sm the bar is as shipped and the nameplate carries the rig (home.nameplate-rig). The driver cannot see motion, so it checks what it can: signed in on / at 390 the bar's home link holds the mark, the link goes home, and no pause or play control shows anywhere on the page; a visitor's bar holds no mark. Checked by hand, headed (a headless run may have no WebGL2 and draws the Canvas 2D fallback): the arrival chase and its strike once per tab, then only the breath with no strike over a minute; a tap strikes where it lands and the page stays on home; leaving home and coming back, and a reload, play no second arrival; with motion off in Settings (the Home page motion card) the mark is still and a tap still strikes; under reduced motion the mark is still and a tap does not strike. It changes no account state. The account must have motion on for the hand checks of the breath; the driver's checks pass either way.
 
 ## library
 

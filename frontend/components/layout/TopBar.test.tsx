@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { TopBar } from './TopBar'
 import type { AuthStatus } from '@/lib/context/AuthContext'
@@ -54,6 +54,22 @@ vi.mock('next-themes', () => ({
   useTheme: () => ({ theme: mockTheme, resolvedTheme: mockTheme, setTheme: mockSetTheme }),
 }))
 
+// The mark is a chunk of its own, covered by HomeBarMark.test.tsx; this suite
+// checks only where the bar puts it, the width rule it gives it, and what the
+// bar does when the mark throws (as a rejected import of its chunk does).
+let mockBarMarkFails = false
+vi.mock('@/features/home/components/HomeBarMark', () => ({
+  HomeBarMark: ({ className }: { className?: string }) => {
+    if (mockBarMarkFails) throw new Error('Failed to load chunk')
+    return <div role="img" aria-label="Psychic Homily" data-testid="home-bar-mark" className={className} />
+  },
+}))
+
+const mockCaptureException = vi.fn()
+vi.mock('@sentry/nextjs', () => ({
+  captureException: (...args: unknown[]) => mockCaptureException(...args),
+}))
+
 vi.mock('@/features/notifications/components/NotificationBell', () => ({
   NotificationBell: () => <button data-testid="notification-bell">Bell</button>,
 }))
@@ -68,6 +84,7 @@ describe('TopBar', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockPathname = '/'
+    mockBarMarkFails = false
     mockAuthContext.mockReturnValue(authFixture())
     setStoredNavShortcuts(undefined)
   })
@@ -89,16 +106,35 @@ describe('TopBar', () => {
     // jsdom applies no stylesheet: the breakpoint classes are the contract.
     const eyeCell = (brand: HTMLElement) => brand.querySelector('img')!.parentElement!
 
-    it('puts the dot wordmark in the eye cell below sm on the signed-in Home tab, and keeps the bar as shipped from sm', () => {
+    it('puts the dot wordmark in the eye cell below sm on the signed-in Home tab, and keeps the bar as shipped from sm', async () => {
       mockAuthContext.mockReturnValue(signedIn())
       render(<TopBar />)
 
       const brand = screen.getByRole('link', { name: 'Psychic Homily, home' })
-      const wordmark = within(brand).getByRole('img', { name: 'Psychic Homily' })
-      expect(wordmark).toHaveClass('h-[30px]', 'w-[306px]', 'sm:hidden')
+      const wordmark = await within(brand).findByRole('img', { name: 'Psychic Homily' })
+      expect(wordmark).toHaveAttribute('data-testid', 'home-bar-mark')
+      // Below a 390px viewport the mark narrows rather than push search out.
+      expect(wordmark).toHaveClass('max-w-[calc(100vw-5.25rem)]', 'sm:hidden')
       expect(eyeCell(brand)).toHaveClass('hidden', 'sm:block')
       expect(within(brand).getByText('Psychic Homily')).toHaveClass('hidden', 'sm:inline')
       expect(within(brand).queryByRole('heading')).not.toBeInTheDocument()
+    })
+
+    it('shows the eye on the signed-in Home tab when the mark fails to load, and reports it', async () => {
+      mockBarMarkFails = true
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      mockAuthContext.mockReturnValue(signedIn())
+      render(<TopBar />)
+
+      const brand = screen.getByRole('link', { name: 'Psychic Homily, home' })
+      // The chunk may still be loading on the first render: wait for the outcome.
+      await waitFor(() => expect(eyeCell(brand)).not.toHaveClass('hidden'))
+      expect(brand).toHaveAttribute('href', '/')
+      expect(within(brand).queryByRole('img', { name: 'Psychic Homily' })).not.toBeInTheDocument()
+      expect(mockCaptureException).toHaveBeenCalledWith(expect.any(Error), {
+        tags: { section: 'home-bar-mark' },
+      })
+      vi.mocked(console.error).mockRestore()
     })
 
     it('keeps the eye on every other route for a signed-in viewer', () => {
