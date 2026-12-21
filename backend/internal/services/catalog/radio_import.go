@@ -1824,7 +1824,8 @@ func (s *RadioService) fetchImportAndRecordPlaylist(episode *catalogm.RadioEpiso
 //
 // play_count is maintained MONOTONICALLY — max(current, fetched) — and only on a
 // fetch that returned plays. radio_plays is append-only (importPlays does ON CONFLICT
-// DO NOTHING, never deletes), so the row count never legitimately shrinks. A naive
+// DO NOTHING, never deletes; the one exception, cmd/dedup-kexp-plays, reconciles
+// play_count itself after deleting), so the row count never shrinks here. A naive
 // `play_count = playsImported` would corrupt the denormalized count when a re-fetch of
 // an existing `partial` episode returns fewer plays than are already stored — e.g. a
 // live KEXP snapshot of 5 tracks followed by a transient empty/short post-air re-fetch

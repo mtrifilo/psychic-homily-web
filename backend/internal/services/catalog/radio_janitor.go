@@ -204,9 +204,12 @@ func (s *RadioService) stationIsScheduleAuthoritative(stationID uint) (bool, err
 // ReconcilePlayCounts corrects each episode's denormalized play_count against the
 // actual radio_plays row count (PSY-1155; §9 decision 4: "maintained on write +
 // nightly reconcile"). radio_plays is append-only (importPlays does ON CONFLICT DO
-// NOTHING, never deletes), so the true count only grows; play_count is also kept
-// monotonic on write (recordPlaylistOutcome). This catches any residual drift —
-// chiefly historical rows written before the monotonic fix.
+// NOTHING, never deletes), with one exception: the one-off command
+// cmd/dedup-kexp-plays deletes extra copies of a KEXP play and then calls this
+// reconcile. Outside that command the true count only grows; play_count is also
+// kept monotonic on write (recordPlaylistOutcome). This catches any residual
+// drift, chiefly historical rows written before the monotonic fix, and writes a
+// count downward as well as upward.
 //
 // One set-based statement: the LEFT JOIN yields 0 for episodes with no plays, and the
 // `<>` guard writes only the drifted rows, so a steady-state run touches nothing.
