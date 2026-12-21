@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { aegJsonAdapter } from "../src/lib/feeds/aegJson";
 import { prekindleJsonAdapter } from "../src/lib/feeds/prekindleJson";
+import { rhpEventsAdapter } from "../src/lib/feeds/rhpEvents";
 import { squarespaceEventsAdapter } from "../src/lib/feeds/squarespaceEvents";
 import { ticketwebListAdapter } from "../src/lib/feeds/ticketwebList";
 import { tribeEventsRestAdapter } from "../src/lib/feeds/tribeEventsRest";
@@ -35,10 +36,11 @@ describe("adapterFor", () => {
   test("knows the scripted kinds and nothing else", () => {
     expect(adapterFor("aeg-json")).toBe(aegJsonAdapter);
     expect(adapterFor("prekindle-json")).toBe(prekindleJsonAdapter);
+    expect(adapterFor("rhp-events")).toBe(rhpEventsAdapter);
     expect(adapterFor("squarespace-events")).toBe(squarespaceEventsAdapter);
     expect(adapterFor("ticketweb-list")).toBe(ticketwebListAdapter);
     expect(adapterFor("tribe-events-rest")).toBe(tribeEventsRestAdapter);
-    expect(adapterFor("rhp-events")).toBeUndefined();
+    expect(adapterFor("ticketmaster-wordpress")).toBeUndefined();
     expect(adapterFor(null)).toBeUndefined();
   });
 });

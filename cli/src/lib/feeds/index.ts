@@ -3,8 +3,10 @@
  * exactly when it has an entry here; per-venue detail is recipe data.
  */
 import { aegJsonAdapter } from "./aegJson";
+import { canonicalRow } from "./contentHash";
 import { isObject } from "./json";
 import { prekindleJsonAdapter } from "./prekindleJson";
+import { rhpEventsAdapter } from "./rhpEvents";
 import { roomKey } from "./screen";
 import { squarespaceEventsAdapter } from "./squarespaceEvents";
 import { ticketwebListAdapter } from "./ticketwebList";
@@ -14,6 +16,7 @@ import { FeedError, type ContextFeedAdapter, type FeedEvent, type FeedFetcher, t
 const ADAPTERS: readonly ContextFeedAdapter[] = [
   aegJsonAdapter,
   prekindleJsonAdapter,
+  rhpEventsAdapter,
   squarespaceEventsAdapter,
   ticketwebListAdapter,
   tribeEventsRestAdapter,
@@ -97,6 +100,11 @@ function parseRoomNames(value: unknown): string[] {
  * cannot steer the fetcher to another host. Each page is parsed with the run,
  * the recipe and the URL that answered it; the fetch itself is named by its
  * URL alone, so sources sharing a fetcher still share each request.
+ *
+ * For an adapter that sets repeatsPages, the first page that gives no event
+ * or repeats any event an earlier page gave (givenKey) ends the walk, and none
+ * of its events are kept: a repeat page is a copy, possibly stale, of a page
+ * already read. Events repeated within one page are kept.
  */
 export async function readFeed(
   adapter: ContextFeedAdapter,
@@ -105,6 +113,7 @@ export async function readFeed(
   fetchText: FeedFetcher,
 ): Promise<{ events: FeedEvent[]; pages: number }> {
   const seen = new Set<string>();
+  const given = new Set<string>();
   const seenEvents = new Set<string>();
   const events: FeedEvent[] = [];
   let origin: string | undefined;
@@ -119,6 +128,10 @@ export async function readFeed(
     const context = structuredClone({ ...run, recipe, url: response.url });
     const page = adapter.parsePage(response.body, context);
     pages++;
+    if (adapter.repeatsPages) {
+      if (page.events.length === 0 || page.events.some((e) => given.has(givenKey(e)))) break;
+      for (const e of page.events) given.add(givenKey(e));
+    }
     for (const event of page.events) {
       if (adapter.repeatsEvents && event.feedId !== undefined) {
         const key = JSON.stringify([event.feedId, event.date]);
@@ -136,6 +149,17 @@ export async function readFeed(
     }
   }
   return { events, pages };
+}
+
+/**
+ * What makes an event the same one a page already gave: its feed id and date
+ * (a feed id may be shared by events on different dates), or, with no feed id,
+ * its room and every hashed field.
+ */
+function givenKey(event: FeedEvent): string {
+  return event.feedId !== undefined
+    ? `id\n${event.feedId}\n${event.date}`
+    : `row\n${event.room ?? ""}\n${canonicalRow(event)}`;
 }
 
 function originOf(url: string): string {
