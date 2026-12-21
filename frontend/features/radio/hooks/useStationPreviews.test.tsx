@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, renderHook, waitFor } from '@testing-library/react'
-import { QueryClient } from '@tanstack/react-query'
+import { onlineManager, QueryClient } from '@tanstack/react-query'
 import { createWrapper, createWrapperWithClient } from '@/test/utils'
 import { radioQueryKeys } from '../api'
 import type {
@@ -123,6 +123,18 @@ describe('useStationPreviews', () => {
     consoleError.mockRestore()
   })
 
+  it.each([
+    ['a repeated slug', ['kexp', 'kexp']],
+    ['a blank slug', ['kexp', ' ']],
+  ])('refuses %s, outside production', (_, slugs) => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(() =>
+      renderHook(() => useStationPreviews(slugs), { wrapper: createWrapper() })
+    ).toThrow('useStationPreviews needs distinct, non-blank slugs')
+    expect(mockApiRequest).not.toHaveBeenCalled()
+    consoleError.mockRestore()
+  })
+
   describe('when a station could not be read', () => {
     // gcTime keeps an answer cached across an unmount, as the app's client
     // does; the shared test client collects it at once.
@@ -154,11 +166,46 @@ describe('useStationPreviews', () => {
         await vi.advanceTimersByTimeAsync(ms)
       })
 
-    it('never asks again on its own while mounted', async () => {
+    it('does not poll: time alone never asks again', async () => {
       mockApiRequest.mockResolvedValue({ stations: [timedOutNowPlaying] })
       await mountKexp()
       await advance(5 * 60 * 1000)
       expect(mockApiRequest).toHaveBeenCalledTimes(1)
+    })
+
+    it('asks again once on a network reconnect', async () => {
+      mockApiRequest
+        .mockResolvedValueOnce({ stations: [timedOutNowPlaying] })
+        .mockResolvedValueOnce({ stations: [entry()] })
+      const view = await mountKexp()
+
+      act(() => onlineManager.setOnline(false))
+      act(() => onlineManager.setOnline(true))
+      await waitFor(() =>
+        expect(view.result.current?.stations?.[0].now_playing).toEqual(onAir)
+      )
+      expect(mockApiRequest).toHaveBeenCalledTimes(2)
+    })
+
+    it('asks again when a remount waits for the viewport, then enables', async () => {
+      mockApiRequest
+        .mockResolvedValueOnce({ stations: [timedOutNowPlaying] })
+        .mockResolvedValueOnce({ stations: [entry()] })
+      ;(await mountKexp()).unmount()
+
+      const gated = renderHook(
+        ({ enabled }: { enabled: boolean }) =>
+          useStationPreviews(['kexp'], { enabled }).data,
+        { wrapper: createWrapperWithClient(queryClient), initialProps: { enabled: false } }
+      )
+      await advance(100)
+      expect(mockApiRequest).toHaveBeenCalledTimes(1)
+
+      gated.rerender({ enabled: true })
+      await waitFor(() =>
+        expect(gated.result.current?.stations?.[0].now_playing).toEqual(onAir)
+      )
+      expect(mockApiRequest).toHaveBeenCalledTimes(2)
     })
 
     it('asks again on the next mount, at once', async () => {

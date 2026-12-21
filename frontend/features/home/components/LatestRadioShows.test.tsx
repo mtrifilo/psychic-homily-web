@@ -311,6 +311,7 @@ describe('LatestRadioShows', () => {
     expect(useStationPreviews).toHaveBeenCalled()
     for (const [slugs] of useStationPreviews.mock.calls) {
       expect(slugs.length).toBeLessThanOrEqual(MAX_STATION_PREVIEW_SLUGS)
+      expect(new Set(slugs).size).toBe(slugs.length)
     }
   })
 })

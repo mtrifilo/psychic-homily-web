@@ -34,8 +34,10 @@ export function hasTransientAnswer(data: RadioStationPreviewsResponse | undefine
  *
  * Because such an answer is a successful response, React Query's error
  * retries never see it. Instead, an answer with any `timeout` or `error` is
- * stale at once, so the next mount or visit asks again; nothing polls, and a
- * station that could not be read shows no data until then.
+ * stale at once, so the next event that asks for fresh data asks again: a
+ * mount, a visit, a network reconnect (and a window focus where the client
+ * enables it). Nothing polls, and a station that could not be read shows no
+ * data until then.
  *
  * `enabled: false` holds the request back (a caller waiting for its section
  * to near the viewport); cached data is still returned meanwhile.
@@ -44,12 +46,18 @@ export function useStationPreviews(
   slugs: ReadonlyArray<string>,
   { enabled = true }: { enabled?: boolean } = {}
 ) {
-  // The server refuses a longer list as a whole, which would blank every
-  // station; fail loudly where a developer or a test will see it.
-  if (process.env.NODE_ENV !== 'production' && slugs.length > MAX_STATION_PREVIEW_SLUGS) {
-    throw new Error(
-      `useStationPreviews accepts at most ${MAX_STATION_PREVIEW_SLUGS} slugs, got ${slugs.length}`
-    )
+  // The server refuses the whole list when it is too long or has a blank or
+  // repeated slug, which would blank every station; fail loudly where a
+  // developer or a test will see it.
+  if (process.env.NODE_ENV !== 'production') {
+    if (slugs.length > MAX_STATION_PREVIEW_SLUGS) {
+      throw new Error(
+        `useStationPreviews accepts at most ${MAX_STATION_PREVIEW_SLUGS} slugs, got ${slugs.length}`
+      )
+    }
+    if (new Set(slugs).size !== slugs.length || slugs.some(slug => !slug.trim())) {
+      throw new Error(`useStationPreviews needs distinct, non-blank slugs, got ${slugs.join(',')}`)
+    }
   }
   const slugList = slugs.map(encodeURIComponent).join(',')
   return useQuery({
