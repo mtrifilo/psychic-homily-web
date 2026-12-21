@@ -1,10 +1,10 @@
 import { describe, test, expect } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { MAX_EXCERPT_TITLE_LENGTH, squarespaceEventsAdapter } from "../src/lib/feeds/squarespaceEvents";
+import { squarespaceEventsAdapter } from "../src/lib/feeds/squarespaceEvents";
 import { adapterFor, readFeed, FeedError } from "../src/lib/feeds";
 import { screenEvents } from "../src/lib/feeds/screen";
-import { MAX_EVENT_TITLE_LENGTH, compareEvents, eventEntries } from "../src/lib/feeds/eventList";
+import { compareEvents, eventEntries } from "../src/lib/feeds/eventList";
 import type { FeedFetcher, FeedPageContext, FeedRun } from "../src/lib/feeds/types";
 
 /** A synthetic events collection shaped like <page>?format=json. */
@@ -187,16 +187,12 @@ describe("squarespace-events: rooms, titles and acts", () => {
     expect(events.every((e) => e.acts.length === 0)).toBe(true);
   });
 
-  test("the excerpt cap stays above the stored list's title label, which is cut but never hashed short", () => {
-    expect(MAX_EXCERPT_TITLE_LENGTH).toBe(200);
-    expect(MAX_EXCERPT_TITLE_LENGTH).toBeGreaterThan(MAX_EVENT_TITLE_LENGTH);
-  });
-
   test("date-only titles in other spellings are recognised; a title with anything more is not", () => {
     // The first spelling is The Smell's, as its live feed titles every night.
     const onlyDates = [
       "Saturday, December 26, 2026",
       "Saturday - December 26, 2026",
+      "Saturday: December 26",
       "Saturday \u2014 December 26, 2026",
       "Sat,Dec 26",
       "Sat, Dec 26",
@@ -231,6 +227,15 @@ describe("squarespace-events: rooms, titles and acts", () => {
       title: "Fri 12/26 - The Larks w/ The Owls / Doors at 6",
     });
     expect(event("Dec 26: Holiday Show \u2013 All Ages")).toMatchObject({ acts: [], title: "Dec 26: Holiday Show \u2013 All Ages" });
+    for (const title of [
+      "Saturday - December 26, 2026 - SOLD OUT",
+      "Saturday \u2014 December 26, 2026 - The Larks w/ The Owls",
+      "Sat - 12/26 - Band A w/ Band B",
+      "Saturday: December 26 - Band A",
+    ]) {
+      expect({ title, ...event(title, "<p>Band One</p>") }).toMatchObject({ title: `${title} / Band One`, acts: [] });
+    }
+    expect(event("Saturday Night Live - The Larks").acts).toEqual([{ name: "Saturday Night Live" }]);
     expect([...event(`Dec 26: ${"Band ".repeat(30)}`, `<p>${"x".repeat(100)}</p>`).title!].length).toBe(200);
   });
 

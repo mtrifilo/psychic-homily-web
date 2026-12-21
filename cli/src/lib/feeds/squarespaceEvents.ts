@@ -3,10 +3,11 @@
  * (<collection page>?format=json). The recipe's URL is used with format=json
  * set, so a recipe naming the collection page itself still reads the JSON.
  *
- * Only upcoming[] is read. It holds every upcoming event in one response
- * (128 on one live collection whose page size is 30); past[] and
- * pagination.nextPageUrl walk past events only, so neither is read and the
- * feed is one page.
+ * Only upcoming[] is read, as one page holding every upcoming event: its
+ * pagination (pageSize, nextPageUrl) walks past[] only. The response carries
+ * no upcoming-only count to check that against (collection.itemCount counts
+ * past events too), so a collection that ever capped upcoming[] would show
+ * its later events as gone rather than fail.
  *
  * Fields read: id (the event's key in the stored event list), startDate
  * (epoch milliseconds: the venue-local day and its wall clock in the run's
@@ -74,13 +75,13 @@ function toEvent(raw: Record<string, unknown>, zone: string): FeedEvent {
 }
 
 /**
- * The most characters kept in a dated event's title. The title is hashed in
- * full and cut only for the stored list's label (MAX_EVENT_TITLE_LENGTH in
- * eventList.ts), so this cap stays above that label's: a bill edit within the
- * first MAX_EXCERPT_TITLE_LENGTH characters changes the hash, a later one
- * does not.
+ * The most characters kept in a dated event's title. The event hash sees the
+ * whole kept title, so a bill edit within these characters reads as changed
+ * and a later one does not. The stored list's label shows fewer
+ * (MAX_EVENT_TITLE_LENGTH in eventList.ts), so an edit past the label but
+ * within this cap reads as changed under a label that looks the same.
  */
-export const MAX_EXCERPT_TITLE_LENGTH = 200;
+const MAX_EXCERPT_TITLE_LENGTH = 200;
 
 /**
  * The title of an event whose title names a date where a bill would be, or
@@ -95,7 +96,9 @@ export const MAX_EXCERPT_TITLE_LENGTH = 200;
  */
 function datedTitle(title: string, excerpt: string): string | null {
   if (DATE_ONLY.test(title)) return capped(excerpt);
-  if (DATE_ONLY.test(textBeforeSubtitle(title))) return capped(excerpt ? `${title} / ${excerpt}` : title);
+  const leadsWithDate =
+    DATE_ONLY.test(textBeforeSubtitle(title)) || DATE_ONLY.test(textBeforeSubtitle(title.replace(LEADING_WEEKDAY, "")));
+  if (leadsWithDate) return capped(excerpt ? `${title} / ${excerpt}` : title);
   return null;
 }
 
@@ -145,9 +148,17 @@ const DAY_NUMBER = "(?:0?[1-9]|[12]\\d|3[01])";
 const MONTH_NUMBER = "(?:0?[1-9]|1[0-2])";
 const DAY = `${DAY_NUMBER}(?:st|nd|rd|th)?`;
 const YEAR = "(?:,?\\s*\\d{4})";
+/** What may follow a leading weekday: a comma, period or colon, a dash, or a space. */
+const WEEKDAY_SEPARATOR = "(?:\\s*[,.:]\\s*|\\s*[-\\u2013\\u2014]\\s*|\\s+)";
+/**
+ * A leading weekday and its separator. A spaced dash after it is also a
+ * subtitle start to textBeforeSubtitle, so a date before a subtitle is looked
+ * for with the weekday taken off as well ("Saturday - December 26 - SOLD OUT").
+ */
+const LEADING_WEEKDAY = new RegExp(`^${WEEKDAY}${WEEKDAY_SEPARATOR}`, "i");
 /**
  * A text that is a calendar date and nothing else: an optional weekday (then
- * a comma, a period, a dash or a space), then one of "December 26[, 2026]",
+ * WEEKDAY_SEPARATOR), then one of "December 26[, 2026]",
  * "26 December[ 2026]", "12/26[/2026]" (also with "-" or "."), or
  * "2026-12-26", with an optional closing period. Month numbers run 1 to 12
  * and day numbers 1 to 31, so "50/50" or "24/7" is not a date. A date spelling
@@ -156,7 +167,7 @@ const YEAR = "(?:,?\\s*\\d{4})";
  * the event's hash.
  */
 const DATE_ONLY = new RegExp(
-  `^(?:${WEEKDAY}(?:\\s*[,.]\\s*|\\s*[-\\u2013\\u2014]\\s*|\\s+))?` +
+  `^(?:${WEEKDAY}${WEEKDAY_SEPARATOR})?` +
     `(?:${MONTH}\\s*${DAY}${YEAR}?|${DAY}\\s+${MONTH}${YEAR}?|${MONTH_NUMBER}[/.-]${DAY_NUMBER}(?:[/.-]\\d{2,4})?|\\d{4}-${MONTH_NUMBER}-${DAY_NUMBER})\\.?$`,
   "i",
 );
