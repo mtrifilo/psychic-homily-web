@@ -115,7 +115,19 @@ function CollectionLoadingFallback() {
   )
 }
 
-export default async function CollectionPage({ params }: CollectionPageProps) {
+/**
+ * Everything the page renders depends on `params`, so the whole body streams
+ * under one boundary, which a client navigation can show at once.
+ */
+export default function CollectionPage({ params }: CollectionPageProps) {
+  return (
+    <Suspense fallback={<CollectionLoadingFallback />}>
+      <CollectionPageBody params={params} />
+    </Suspense>
+  )
+}
+
+async function CollectionPageBody({ params }: CollectionPageProps) {
   const { slug } = await params
 
   if (!slug) {

@@ -99,7 +99,19 @@ function FestivalLoadingFallback() {
   )
 }
 
-export default async function FestivalPage({ params }: FestivalPageProps) {
+/**
+ * Everything the page renders depends on `params`, so the whole body streams
+ * under one boundary, which a client navigation can show at once.
+ */
+export default function FestivalPage({ params }: FestivalPageProps) {
+  return (
+    <Suspense fallback={<FestivalLoadingFallback />}>
+      <FestivalPageBody params={params} />
+    </Suspense>
+  )
+}
+
+async function FestivalPageBody({ params }: FestivalPageProps) {
   const { slug } = await params
 
   if (!slug) {

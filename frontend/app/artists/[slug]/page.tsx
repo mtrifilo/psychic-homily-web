@@ -180,7 +180,19 @@ function ArtistLoadingFallback() {
   )
 }
 
-export default async function ArtistPage({ params }: ArtistPageProps) {
+/**
+ * Everything the page renders depends on `params`, so the whole body streams
+ * under one boundary, which a client navigation can show at once.
+ */
+export default function ArtistPage({ params }: ArtistPageProps) {
+  return (
+    <Suspense fallback={<ArtistLoadingFallback />}>
+      <ArtistPageBody params={params} />
+    </Suspense>
+  )
+}
+
+async function ArtistPageBody({ params }: ArtistPageProps) {
   const { slug } = await params
 
   if (!slug) {

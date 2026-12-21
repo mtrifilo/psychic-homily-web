@@ -128,7 +128,21 @@ function VenueLoadingFallback() {
   )
 }
 
-export default async function VenuePage({ params }: VenuePageProps) {
+/**
+ * Everything the page renders depends on `params`, so the whole body streams
+ * under one boundary. The body does all of its awaiting itself, before it
+ * returns, so the venue tree arrives as one segment and is moved into place
+ * once: a second move reloads the map iframe and cancels its first request.
+ */
+export default function VenuePage({ params }: VenuePageProps) {
+  return (
+    <Suspense fallback={<VenueLoadingFallback />}>
+      <VenuePageBody params={params} />
+    </Suspense>
+  )
+}
+
+async function VenuePageBody({ params }: VenuePageProps) {
   const { slug } = await params
 
   if (!slug) {
@@ -224,9 +238,7 @@ export default async function VenuePage({ params }: VenuePageProps) {
       ])} />
       <HydrationBoundary state={dehydratedState}>
         <HydrationBoundary state={upcomingShowsState}>
-          <Suspense fallback={<VenueLoadingFallback />}>
-            <VenueDetail venueId={slug} initialPastYears={pastYears ?? undefined} />
-          </Suspense>
+          <VenueDetail venueId={slug} initialPastYears={pastYears ?? undefined} />
         </HydrationBoundary>
       </HydrationBoundary>
     </>

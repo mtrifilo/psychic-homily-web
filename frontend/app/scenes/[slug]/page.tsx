@@ -314,7 +314,19 @@ function SceneLoadingFallback() {
   )
 }
 
-export default async function ScenePage({ params }: ScenePageProps) {
+/**
+ * Everything the page renders depends on `params`, so the whole body streams
+ * under one boundary, which a client navigation can show at once.
+ */
+export default function ScenePage({ params }: ScenePageProps) {
+  return (
+    <Suspense fallback={<SceneLoadingFallback />}>
+      <ScenePageBody params={params} />
+    </Suspense>
+  )
+}
+
+async function ScenePageBody({ params }: ScenePageProps) {
   const { slug } = await params
 
   if (!slug) {

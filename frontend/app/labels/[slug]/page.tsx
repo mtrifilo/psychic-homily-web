@@ -104,7 +104,19 @@ function LabelLoadingFallback() {
   )
 }
 
-export default async function LabelPage({ params }: LabelPageProps) {
+/**
+ * Everything the page renders depends on `params`, so the whole body streams
+ * under one boundary, which a client navigation can show at once.
+ */
+export default function LabelPage({ params }: LabelPageProps) {
+  return (
+    <Suspense fallback={<LabelLoadingFallback />}>
+      <LabelPageBody params={params} />
+    </Suspense>
+  )
+}
+
+async function LabelPageBody({ params }: LabelPageProps) {
   const { slug } = await params
 
   if (!slug) {

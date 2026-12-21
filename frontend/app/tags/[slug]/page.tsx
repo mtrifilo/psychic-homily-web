@@ -115,7 +115,19 @@ function TagLoadingFallback() {
   )
 }
 
-export default async function TagDetailPage({ params }: TagPageProps) {
+/**
+ * Everything the page renders depends on `params`, so the whole body streams
+ * under one boundary, which a client navigation can show at once.
+ */
+export default function TagDetailPage({ params }: TagPageProps) {
+  return (
+    <Suspense fallback={<TagLoadingFallback />}>
+      <TagDetailPageBody params={params} />
+    </Suspense>
+  )
+}
+
+async function TagDetailPageBody({ params }: TagPageProps) {
   const { slug } = await params
 
   // Server-side existence check: unknown slugs must return HTTP 404 so the
