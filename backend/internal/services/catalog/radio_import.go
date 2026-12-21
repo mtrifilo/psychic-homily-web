@@ -198,9 +198,11 @@ func (s *RadioService) ImportStation(stationID uint, backfillDays int) (*contrac
 // PSY-1119: a FetchError means the episode's playlist fetch failed and every
 // play for it was lost. It increments EpisodeFetchErrors and is recorded in
 // Errors so the failure can never again pass as a clean 0-play success. The
-// episode row WAS created, so EpisodesImported still counts it — the dedicated
-// error counter (not the imported count) is what tells callers the import
-// finished with episode errors. A legitimately empty playlist leaves FetchError
+// episode row exists (this import inserted it or found it stored), so
+// EpisodesImported still counts it, and EpisodesCreated counts it only when
+// this import inserted it. The dedicated error counter (not the imported count)
+// is what tells callers the import finished with episode errors. A
+// legitimately empty playlist leaves FetchError
 // empty and stays a clean success. MatchPersistErrors aggregates plays that
 // matched but could not be saved. EpisodesCreated and PlaysCreated count only
 // the rows this episode's import inserted, beside the handled counts.
@@ -1971,10 +1973,10 @@ func retryTransientConflict(op func() error) error {
 // insert attempted and Inserted the rows it actually added; a play already
 // stored is in Imported only, rejected rows are in neither, and truncated rows
 // count like any other valid row (they were salvaged with shortened text).
-// Summary is a
-// human-readable per-episode aggregate of "dropped N plays: ..." or "" when
-// no intervention was needed; callers append it to RadioImportResult.Errors
-// so the outcome is visible in admin job logs without per-row noise.
+// Summary is a human-readable per-episode aggregate of "dropped N plays: ..."
+// or "" when no intervention was needed; callers append it to
+// RadioImportResult.Errors so the outcome is visible in admin job logs without
+// per-row noise.
 func (s *RadioService) importPlays(episodeID uint, plays []RadioPlayImport) (importPlaysOutcome, error) {
 	if len(plays) == 0 {
 		return importPlaysOutcome{}, nil
@@ -2059,8 +2061,8 @@ func (s *RadioService) importPlays(episodeID uint, plays []RadioPlayImport) (imp
 	return drops, nil
 }
 
-// importPlaysOutcome is importPlays' structured result: rows committed plus the
-// per-class boundary-intervention counts, so callers categorize drops (truncation
+// importPlaysOutcome is importPlays' structured result: the attempted and inserted
+// play counts plus the per-class boundary-intervention counts, so callers categorize drops (truncation
 // salvage vs validation drop) without re-parsing the human Summary string (PSY-1141).
 type importPlaysOutcome struct {
 	Imported  int // valid plays the insert attempted, duplicates included
