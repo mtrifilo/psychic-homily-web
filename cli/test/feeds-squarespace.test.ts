@@ -1,0 +1,154 @@
+import { describe, test, expect } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { squarespaceEventsAdapter } from "../src/lib/feeds/squarespaceEvents";
+import { adapterFor, readFeed, FeedError } from "../src/lib/feeds";
+import { screenEvents } from "../src/lib/feeds/screen";
+import type { FeedFetcher, FeedPageContext, FeedRun } from "../src/lib/feeds/types";
+
+/** A synthetic events collection shaped like <page>?format=json. */
+const BODY = readFileSync(join(import.meta.dir, "fixtures", "feeds", "squarespace-events-synthetic.json"), "utf8");
+const URL_JSON = "https://www.hall.example/events?format=json";
+
+function context(zone: string, today = "2026-12-21"): FeedPageContext {
+  return { window: { today, boundDay: "2028-06-21" }, zone, url: URL_JSON, recipe: { url: URL_JSON } };
+}
+
+function parse(zone: string, body = BODY) {
+  return squarespaceEventsAdapter.parsePage(body, context(zone)).events;
+}
+
+function withUpcoming(upcoming: unknown[]): string {
+  return JSON.stringify({ ...JSON.parse(BODY), upcoming });
+}
+
+describe("squarespace-events: registration and first URL", () => {
+  test("adapterFor finds it", () => {
+    expect(adapterFor("squarespace-events")).toBe(squarespaceEventsAdapter);
+  });
+
+  test("format=json is set, kept once when present, and other parameters stay", () => {
+    expect(squarespaceEventsAdapter.firstUrl({ url: "https://www.hall.example/events" }, "2026-12-21")).toBe(URL_JSON);
+    expect(squarespaceEventsAdapter.firstUrl({ url: URL_JSON }, "2026-12-21")).toBe(URL_JSON);
+    expect(squarespaceEventsAdapter.firstUrl({ url: "https://www.hall.example/events?view=list&format=html" }, "2026-12-21")).toBe(
+      "https://www.hall.example/events?view=list&format=json",
+    );
+  });
+
+  test("a recipe URL that is not a URL is the source's fault", () => {
+    expect(() => squarespaceEventsAdapter.firstUrl({ url: "not a url" }, "2026-12-21")).toThrow(FeedError);
+  });
+});
+
+describe("squarespace-events: startDate (epoch ms) to the venue-local day and clock", () => {
+  test("02:30 UTC on Dec 22 is Dec 21 on the Pacific coast and on the East coast", () => {
+    const [owls] = parse("America/Los_Angeles");
+    expect(owls).toMatchObject({ date: "2026-12-21", musicAt: "6:30 PM" });
+    const [owlsEast] = parse("America/New_York");
+    expect(owlsEast).toMatchObject({ date: "2026-12-21", musicAt: "9:30 PM" });
+  });
+
+  test("05:30 UTC on Dec 22 falls on either side of midnight depending on the zone", () => {
+    const west = parse("America/Los_Angeles")[1];
+    const east = parse("America/New_York")[1];
+    expect(west).toMatchObject({ date: "2026-12-21", musicAt: "9:30 PM" });
+    expect(east).toMatchObject({ date: "2026-12-22", musicAt: "12:30 AM" });
+  });
+
+  test("a missing start has no day; a start that is not a number reaches the date check as written", () => {
+    const events = parse("America/Los_Angeles", withUpcoming([{ id: "x1", title: "A" }, { id: "x2", title: "B", startDate: "soon" }]));
+    expect(events[0].date).toBeNull();
+    expect(events[0].musicAt).toBeUndefined();
+    expect(events[1].date).toBe("soon");
+    const screened = screenEvents(events, undefined, "America/Los_Angeles", context("America/Los_Angeles").window);
+    expect(screened.dropped.undated).toBe(1);
+    expect(screened.checks.find((c) => c.name === "dates")?.passed).toBe(false);
+  });
+});
+
+describe("squarespace-events: only upcoming[] is read", () => {
+  test("past[] events never appear, and the past list's next-page link is not followed", async () => {
+    const page = squarespaceEventsAdapter.parsePage(BODY, context("America/Los_Angeles"));
+    expect(page.nextUrl).toBeUndefined();
+    expect(page.events.map((e) => e.feedId)).toEqual([
+      "aaaaaaaaaaaaaaaaaaaaaaa1",
+      "aaaaaaaaaaaaaaaaaaaaaaa2",
+      "aaaaaaaaaaaaaaaaaaaaaaa3",
+      "aaaaaaaaaaaaaaaaaaaaaaa4",
+    ]);
+
+    const calls: string[] = [];
+    const fetcher: FeedFetcher = async (url) => {
+      calls.push(url);
+      if (url !== URL_JSON) throw new Error(`unrecorded URL ${url}`);
+      return { body: BODY, url };
+    };
+    const run: FeedRun = { window: { today: "2026-12-21", boundDay: "2028-06-21" }, zone: "America/Los_Angeles" };
+    const { events, pages } = await readFeed(squarespaceEventsAdapter, { url: "https://www.hall.example/events" }, run, fetcher);
+    expect(pages).toBe(1);
+    expect(calls).toEqual([URL_JSON]);
+    expect(events.some((e) => e.feedId === "bbbbbbbbbbbbbbbbbbbbbbb1")).toBe(false);
+  });
+
+  test("an upcoming event already past on the venue's day is dropped as past by the runner's screen", () => {
+    const events = parse("America/New_York");
+    // On Dec 22 in New York, the 9:30 PM Dec 21 show is past; the 12:30 AM Dec 22 one is today.
+    const screened = screenEvents(events, undefined, "America/New_York", { today: "2026-12-22", boundDay: "2028-06-22" });
+    expect(screened.dropped.past).toBe(1);
+    expect(screened.upcoming.map((e) => e.feedId)).not.toContain("aaaaaaaaaaaaaaaaaaaaaaa1");
+  });
+
+  test("a body that is not an events collection fails as the source's fault", () => {
+    const ctx = context("America/Los_Angeles");
+    expect(() => squarespaceEventsAdapter.parsePage("<html></html>", ctx)).toThrow(FeedError);
+    expect(() => squarespaceEventsAdapter.parsePage(JSON.stringify({ items: [] }), ctx)).toThrow(/no upcoming array/);
+    expect(() => squarespaceEventsAdapter.parsePage(JSON.stringify({ upcoming: [1] }), ctx)).toThrow(/event 1 is not an object/);
+  });
+
+  test("an empty upcoming list is a page with no events", () => {
+    expect(parse("America/Los_Angeles", withUpcoming([]))).toEqual([]);
+  });
+});
+
+describe("squarespace-events: rooms, titles and acts", () => {
+  test("location.addressTitle is the room; an empty or missing one names no room", () => {
+    const rooms = parse("America/Los_Angeles").map((e) => e.room);
+    expect(rooms).toEqual(["The Back Room", "The Main Room", undefined, undefined]);
+  });
+
+  test("room_name keeps the named room through the runner's screen", () => {
+    const events = parse("America/Los_Angeles");
+    const screened = screenEvents(events, ["the main room"], "America/Los_Angeles", context("America/Los_Angeles").window);
+    expect(screened.upcoming.map((e) => e.feedId)).toEqual(["aaaaaaaaaaaaaaaaaaaaaaa2"]);
+    expect(screened.dropped.other_room).toBe(3);
+  });
+
+  test("the title is HTML-decoded and read by the shared bill rule", () => {
+    const [owls, rivets, , fair] = parse("America/Los_Angeles");
+    expect(owls.acts).toEqual([{ name: "The Night Owls" }, { name: "The Larks" }]);
+    expect(owls.title).toBe("The Night Owls w/ The Larks");
+    expect(rivets.acts).toEqual([{ name: "Rivets & Rust" }]);
+    expect(rivets.title).toBeUndefined();
+    expect(fair.acts).toEqual([{ name: "Winter Fair" }]);
+    expect(fair.title).toBe("Winter Fair: Local Makers Night");
+  });
+
+  test("a title that is only a date names no act and no title, and the event is still counted", () => {
+    const events = parse("America/Los_Angeles");
+    const dated = events[2];
+    expect(dated).toEqual({ date: "2026-12-26", musicAt: "8:00 PM", acts: [], feedId: "aaaaaaaaaaaaaaaaaaaaaaa3" });
+    const screened = screenEvents(events, undefined, "America/Los_Angeles", context("America/Los_Angeles").window);
+    expect(screened.upcoming.map((e) => e.feedId)).toContain("aaaaaaaaaaaaaaaaaaaaaaa3");
+  });
+
+  test("date-only titles in other spellings are recognised; a title with anything more is not", () => {
+    const onlyDates = ["Saturday, December 26, 2026", "Sat, Dec 26", "Sat. Dec. 26th, 2026", "December 26", "Thurs Jan 7", "12/26", "12/26/2026"];
+    const notOnlyDates = ["December 26 with The Larks", "Friday Night Live", "Sat Dec 26 8pm", "June", "The Mays"];
+    const events = parse(
+      "America/Los_Angeles",
+      withUpcoming([...onlyDates, ...notOnlyDates].map((title, i) => ({ id: `t${i}`, title, startDate: 1798344000000 }))),
+    );
+    expect(events.slice(0, onlyDates.length).every((e) => e.acts.length === 0 && e.title === undefined)).toBe(true);
+    expect(events.slice(onlyDates.length).every((e) => e.acts.length > 0)).toBe(true);
+  });
+});

@@ -6,11 +6,18 @@ import { aegJsonAdapter } from "./aegJson";
 import { isObject } from "./json";
 import { prekindleJsonAdapter } from "./prekindleJson";
 import { roomKey } from "./screen";
+import { squarespaceEventsAdapter } from "./squarespaceEvents";
 import { ticketwebListAdapter } from "./ticketwebList";
 import { tribeEventsRestAdapter } from "./tribeEventsRest";
 import { FeedError, type ContextFeedAdapter, type FeedEvent, type FeedFetcher, type FeedRun, type Recipe } from "./types";
 
-const ADAPTERS: readonly ContextFeedAdapter[] = [aegJsonAdapter, prekindleJsonAdapter, ticketwebListAdapter, tribeEventsRestAdapter];
+const ADAPTERS: readonly ContextFeedAdapter[] = [
+  aegJsonAdapter,
+  prekindleJsonAdapter,
+  squarespaceEventsAdapter,
+  ticketwebListAdapter,
+  tribeEventsRestAdapter,
+];
 
 /** The adapter for a fetch kind, or undefined when the kind is not scripted. */
 export function adapterFor(kind: string | null | undefined): ContextFeedAdapter | undefined {

@@ -1506,3 +1506,30 @@ describe("runSourcesRun", () => {
     expect(err.join("")).toContain("result: failed: not marked refreshed: scripted check (aeg-json): count:");
   });
 });
+
+describe("checkSource: a squarespace-events source through the dry path", () => {
+  const HALL: Venue = { id: 9001, name: "Example Hall", city: "Los Angeles", state: "CA", timezone: "America/Los_Angeles" };
+  const PAGE = "https://www.hall.example/events";
+  const JSON_URL = `${PAGE}?format=json`;
+  const squarespace = (config: Record<string, unknown>) =>
+    source({ entity_id: HALL.id, source_url: PAGE, fetch_kind: "squarespace-events", fetch_config: config });
+
+  test("reads upcoming[] in the venue's zone, counts a date-only title, and writes nothing", async () => {
+    const world = deps(
+      { venue: HALL },
+      { bodies: { [JSON_URL]: fixture("squarespace-events-synthetic.json") }, now: "2026-12-21T20:00:00Z" },
+    );
+    const r = await checkSource(squarespace({ fetch: [{ url: PAGE, method: "GET" }], room_name: ["The Back Room", "The Main Room"] }), world.deps, DRY_RUN);
+    expect(r.kind).toBe("squarespace-events");
+    expect(r.events_seen).toBe(4);
+    expect(r.events_kept).toBe(2);
+    expect(r.dropped).toEqual({ feed_excluded: 0, other_room: 2, undated: 0, past: 0, far_future: 0 });
+    expect(r.outcome).toBe("changed");
+    expect(world.writes).toEqual([]);
+
+    const all = await checkSource(squarespace({ fetch: [{ url: JSON_URL }] }), world.deps, DRY_RUN);
+    // With no room_name, two named rooms fail the room check; the date-only event is still seen.
+    expect(all.checks.find((c) => c.name === "room")?.passed).toBe(false);
+    expect(all.events_seen).toBe(4);
+  });
+});

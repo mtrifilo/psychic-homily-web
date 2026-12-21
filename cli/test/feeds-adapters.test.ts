@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { aegJsonAdapter } from "../src/lib/feeds/aegJson";
 import { prekindleJsonAdapter } from "../src/lib/feeds/prekindleJson";
+import { squarespaceEventsAdapter } from "../src/lib/feeds/squarespaceEvents";
+import { ticketwebListAdapter } from "../src/lib/feeds/ticketwebList";
 import { tribeEventsRestAdapter } from "../src/lib/feeds/tribeEventsRest";
 import { adapterFor, parseRecipe, readFeed, FeedError, MAX_FEED_PAGES } from "../src/lib/feeds";
 import type { FeedAdapter, FeedFetcher, FeedRun } from "../src/lib/feeds/types";
@@ -30,9 +32,11 @@ function recorded(bodies: Record<string, string>): FeedFetcher & { calls: string
 }
 
 describe("adapterFor", () => {
-  test("knows the three scripted kinds and nothing else", () => {
+  test("knows the scripted kinds and nothing else", () => {
     expect(adapterFor("aeg-json")).toBe(aegJsonAdapter);
     expect(adapterFor("prekindle-json")).toBe(prekindleJsonAdapter);
+    expect(adapterFor("squarespace-events")).toBe(squarespaceEventsAdapter);
+    expect(adapterFor("ticketweb-list")).toBe(ticketwebListAdapter);
     expect(adapterFor("tribe-events-rest")).toBe(tribeEventsRestAdapter);
     expect(adapterFor("rhp-events")).toBeUndefined();
     expect(adapterFor(null)).toBeUndefined();
