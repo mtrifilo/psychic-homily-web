@@ -13,6 +13,7 @@ import SubStationPage from './radio/[station-slug]/channel/[sub-slug]/page'
 import ChartModuleOrArchiveRoute from './charts/[module]/page'
 import ChartQuarterArchiveRoute from './charts/[module]/[period]/page'
 import GraphThisWeekPage from './graph/this-week/page'
+import RequestPage from './requests/[id]/page'
 
 /**
  * The routes with no loading state of their own. Each must await nothing and
@@ -21,7 +22,9 @@ import GraphThisWeekPage from './graph/this-week/page'
  * on the old page or (from Next 16.5) trips the dev navigation check.
  *
  * Every params promise here never settles, so a page that awaited it would
- * never return; the assertion below is on the synchronous return value.
+ * never return; the assertion below is on the synchronous return value. That the
+ * body nests no async server component is not asserted here: it needs the body
+ * rendered, which the routes' own tests do.
  */
 const pending = new Promise<never>(() => {})
 
@@ -38,6 +41,7 @@ const ROUTES: Array<[string, () => unknown]> = [
   ['/charts/[module]', () => ChartModuleOrArchiveRoute({ params: pending })],
   ['/charts/[module]/[period]', () => ChartQuarterArchiveRoute({ params: pending })],
   ['/graph/this-week', () => GraphThisWeekPage()],
+  ['/requests/[id]', () => RequestPage({ params: pending })],
 ]
 
 describe('routes without a loader of their own', () => {

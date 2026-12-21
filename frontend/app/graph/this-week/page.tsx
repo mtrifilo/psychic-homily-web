@@ -19,14 +19,13 @@ export async function generateMetadata(): Promise<Metadata> {
  * IT ANSWERS 200 EVEN WITH NO SNAPSHOT, and that is a decision reached by
  * measurement rather than the family's usual reflex.
  *
- * The reflex is `notFound()`, which is what the scene-week pages do. It cannot
- * work here. Under `cacheComponents` this route's path is a LITERAL, so Next
- * prerenders a fallback shell for it and flushes that shell with HTTP 200
- * before the dynamic body resolves — after which `notFound()` still renders the
+ * The reflex is `notFound()`, which the scene-week pages also call. It cannot
+ * set a status here. Under `cacheComponents` the shell flushes with HTTP 200
+ * before the dynamic body resolves, after which `notFound()` still renders the
  * not-found body but can no longer set the status. Measured against a
  * production build with the backend answering 503: this route gave 200 with a
- * 404 body while the sibling `/scenes/{slug}/week` — a dynamic segment, so
- * there is no shell to prerender — correctly gave 404. `await connection()`
+ * 404 body. The scene pages' real 404s come from `proxy.ts`, which answers
+ * before the render; nothing does that for this URL. `await connection()`
  * makes the body dynamic but does not move the status.
  *
  * So the choice was between a 404 body under a 200 status, which is the worst
@@ -46,8 +45,11 @@ export default function GraphThisWeekPage() {
 }
 
 /**
- * The body streams under the page's own boundary, so a client navigation shows
- * the spinner at once. Invariant: it does all of its awaiting before it returns.
+ * The page stays synchronous and its body streams under a boundary of its own,
+ * so a client navigation shows the spinner at once; Next 16.5's dev navigation
+ * check reports any await above that boundary. The body awaits everything
+ * itself and returns no async server component, so its content streams as one
+ * segment. `app/page-loading-fallback-routes.test.tsx` pins the shape.
  */
 async function GraphThisWeekPageBody() {
   // Keeps the BODY out of the prerender, so what a visitor gets is never a

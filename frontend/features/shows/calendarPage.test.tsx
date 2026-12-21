@@ -27,11 +27,14 @@ vi.mock('next/navigation', () => ({
   }),
 }))
 
+import { Suspense, type ReactElement } from 'react'
 import {
   buildShowsCalendarMetadata,
   ShowsCalendarContent,
+  ShowsCalendarRoute,
   showsCalendarRouteMetadata,
 } from './calendarPage'
+import { ShowListSkeleton } from './components/ShowListSkeleton'
 import {
   showsCalendarWindowFirstScreenKey,
   showsCalendarWindowFirstScreenUrl,
@@ -316,5 +319,29 @@ describe('buildShowsCalendarMetadata, which windows are indexable', () => {
 
     expect(metadata.robots).toEqual({ index: false, follow: false })
     expect(fetchListPayload).not.toHaveBeenCalled()
+  })
+})
+
+/**
+ * The route shell awaits nothing, not even the window: it hands the promise to
+ * the content under the list's own skeleton, so a client navigation shows the
+ * skeleton at once.
+ */
+describe('ShowsCalendarRoute', () => {
+  it('renders the content under one boundary whose fallback is the list skeleton', () => {
+    const window = new Promise<never>(() => {})
+    const searchParams = Promise.resolve({})
+
+    const shell = ShowsCalendarRoute({ window, searchParams })
+    const boundary = (shell.props as { children: ReactElement }).children
+
+    expect(boundary.type).toBe(Suspense)
+    const { fallback, children } = boundary.props as {
+      fallback: ReactElement
+      children: ReactElement
+    }
+    expect(fallback.type).toBe(ShowListSkeleton)
+    expect(children.type).toBe(ShowsCalendarContent)
+    expect(children.props).toEqual({ window, searchParams })
   })
 })

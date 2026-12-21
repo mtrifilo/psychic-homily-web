@@ -78,9 +78,11 @@ export async function generateMetadata({ params }: ShowPageProps): Promise<Metad
 }
 
 /**
- * The page awaits nothing; its body streams under a boundary of its own, so a
- * client navigation shows the spinner at once. Invariant: the body does all of
- * its awaiting before it returns.
+ * The page stays synchronous and its body streams under a boundary of its own,
+ * so a client navigation shows the spinner at once; Next 16.5's dev navigation
+ * check reports any await above that boundary. The body awaits everything
+ * itself and returns no async server component, so its content streams as one
+ * segment. `app/page-loading-fallback-routes.test.tsx` pins the shape.
  */
 export default function ShowPage({ params }: ShowPageProps) {
   return (

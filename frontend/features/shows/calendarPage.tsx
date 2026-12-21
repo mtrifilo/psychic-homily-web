@@ -201,18 +201,22 @@ async function readSeedableWindowPage(
  *
  * `window` arrives un-awaited, parsed from the route's segments by the route
  * file, so the parse too waits under the boundary rather than in the page body.
- * It resolves to `null` when the address names no window.
+ * It resolves to `null` when the address names no window. A promise rather
+ * than a route-level body component that awaits and then renders this one:
+ * that would nest an async server component inside the body, and the route
+ * file would need a boundary of its own above this one.
  *
  * All three reads start TOGETHER, once the window is known; none takes an
  * input from another.
  *
  * The one not-found here is that `null`. Under `cacheComponents` the shell has
- * already streamed by the time this runs, so a `notFound()` here cannot be
- * relied on to set the status; whether these URLs exist at all is decided in
- * `proxy.ts`, which runs before the render and can still set one. A window
- * that EXISTS is always a page: a month or day inside the addressable span
- * with nothing on renders the list's own quiet state, keeping the chips, the
- * month axis and the filters that are the way out of it.
+ * already streamed by the time this runs, so this `notFound()` renders the
+ * not-found body at HTTP 200. The path segments are judged in `proxy.ts` too,
+ * before the render, where a real 404 can still be set; `?days=` is not, so a
+ * run outside its bound is answered only here. A window that EXISTS is always
+ * a page: a month or day inside the addressable span with nothing on renders
+ * the list's own quiet state, keeping the chips, the month axis and the
+ * filters that are the way out of it.
  */
 export async function ShowsCalendarContent({
   window: windowPromise,

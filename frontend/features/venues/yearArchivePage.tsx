@@ -150,7 +150,7 @@ async function readSeedablePage(
 
 /** The venue and year a year-archive URL names. */
 export interface VenueYearArchiveAddress {
-  /** The slug as the request spelled it — what the archive reads are keyed on. */
+  /** The slug as the request spelled it: what the archive reads are keyed on. */
   slug: string
   year: number
 }
@@ -166,7 +166,9 @@ export interface VenueYearArchiveAddress {
  *
  * `address` arrives un-awaited: the route file parses its segments inside that
  * promise, so the parse too waits under the boundary rather than in the page
- * body. It resolves to `null` when the segments name no archive.
+ * body. It resolves to `null` when the segments name no archive. The shows
+ * calendar routes take the same shape for the same reason; see
+ * `ShowsCalendarContent` in `features/shows/calendarPage.tsx`.
  *
  * All three reads start TOGETHER. Two of them take the slug from `params` and
  * the third takes it plus the year, so none waits on another — and serialising

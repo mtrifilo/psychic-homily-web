@@ -12,13 +12,13 @@ vi.mock('../../_components/StationDetail', () => ({
 }))
 
 import { notFound } from 'next/navigation'
-import SubStationPageRoute from './page'
+import SubStationPage from './page'
 import { pageBody } from '@/test/pageBody'
 
-const SubStationPage = pageBody(SubStationPageRoute)
+const SubStationPageBody = pageBody(SubStationPage)
 
 function renderPage(networkSlug: string, subSlug: string) {
-  return SubStationPage({
+  return SubStationPageBody({
     params: Promise.resolve({ 'station-slug': networkSlug, 'sub-slug': subSlug }),
   })
 }

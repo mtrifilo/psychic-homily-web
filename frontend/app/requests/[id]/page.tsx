@@ -1,5 +1,5 @@
 import { Suspense } from 'react'
-import { Loader2 } from 'lucide-react'
+import { PageLoadingFallback } from '@/components/shared/PageLoadingFallback'
 import { RequestDetail } from '@/features/requests/components'
 
 interface RequestPageProps {
@@ -11,22 +11,16 @@ export const metadata = {
   description: 'View request details',
 }
 
-function RequestLoadingFallback() {
-  return (
-    <div className="flex min-h-[60vh] items-center justify-center">
-      <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-    </div>
-  )
-}
-
 /**
- * The page awaits nothing; its body streams under a boundary of its own, with
- * the same spinner as the request detail's, so a client navigation shows it at
- * once. Invariant: the body does all of its awaiting before it returns.
+ * The page stays synchronous and its body streams under a boundary of its own,
+ * so a client navigation shows the spinner at once; Next 16.5's dev navigation
+ * check reports any await above that boundary. The body awaits everything
+ * itself and returns no async server component, so its content streams as one
+ * segment. `app/page-loading-fallback-routes.test.tsx` pins the shape.
  */
 export default function RequestPage({ params }: RequestPageProps) {
   return (
-    <Suspense fallback={<RequestLoadingFallback />}>
+    <Suspense fallback={<PageLoadingFallback />}>
       <RequestPageBody params={params} />
     </Suspense>
   )
@@ -50,7 +44,7 @@ async function RequestPageBody({ params }: RequestPageProps) {
   }
 
   return (
-    <Suspense fallback={<RequestLoadingFallback />}>
+    <Suspense fallback={<PageLoadingFallback />}>
       <RequestDetail requestId={requestId} />
     </Suspense>
   )

@@ -12,10 +12,10 @@ vi.mock('@/features/charts', () => ({
 }))
 vi.mock('@/components/shared', () => ({ LoadingSpinner: () => null }))
 
-import ChartQuarterArchivePage, { generateMetadata } from './page'
+import ChartQuarterArchiveRoute, { generateMetadata } from './page'
 import { pageBody } from '@/test/pageBody'
 
-const ChartQuarterArchiveRoute = pageBody(ChartQuarterArchivePage)
+const ChartQuarterArchiveBody = pageBody(ChartQuarterArchiveRoute)
 
 describe('charts/[module]/[period] canonical (pagination indexing policy)', () => {
   it('points a quarter archive at its own path', async () => {
@@ -36,7 +36,7 @@ describe('charts/[module]/[period] archive route', () => {
   it('accepts a valid quarter archive', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-07-18T12:00:00Z'))
-    const result = await ChartQuarterArchiveRoute({
+    const result = await ChartQuarterArchiveBody({
       params: Promise.resolve({ module: '2026', period: 'q2' }),
     })
     expect(result).toBeTruthy()
@@ -48,7 +48,7 @@ describe('charts/[module]/[period] archive route', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-07-18T12:00:00Z'))
     await expect(
-      ChartQuarterArchiveRoute({
+      ChartQuarterArchiveBody({
         params: Promise.resolve({ module: '2026', period: 'q4' }),
       })
     ).rejects.toThrow('not found')
@@ -58,7 +58,7 @@ describe('charts/[module]/[period] archive route', () => {
 
   it('calls notFound when the first segment is a module slug', async () => {
     await expect(
-      ChartQuarterArchiveRoute({
+      ChartQuarterArchiveBody({
         params: Promise.resolve({
           module: 'most-active-artists',
           period: 'q1',

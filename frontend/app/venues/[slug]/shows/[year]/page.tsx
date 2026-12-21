@@ -115,7 +115,7 @@ export default function VenueYearArchivePage({
     // rather than a flourish. `app/venues/loading.tsx` used to cover this route:
     // the body awaited its reads, so the segment stayed pending and that spinner
     // showed. Now the body returns at once, so the outer boundary settles
-    // immediately and this inner one owns the whole wait — a `null`
+    // immediately and this inner one owns the whole wait; a `null`
     // here would leave the reader looking at an empty content region for the
     // full duration of three backend reads, which is worse than what the route
     // did before this ticket. Matching the venues spinner keeps the two

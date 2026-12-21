@@ -2,17 +2,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { Suspense, type ReactElement } from 'react'
 import { okResponse, errorResponse } from '@/lib/seo/test-helpers'
 
-// Throws, like the real one — which is typed `never`. A non-throwing mock lets
-// the page body carry on past `notFound()` and return its Suspense element with
-// a null year, so a test could assert "rejected the segment" while the route in
-// fact rendered.
-const NOT_FOUND = 'NEXT_NOT_FOUND'
-vi.mock('next/navigation', () => ({
-  notFound: vi.fn(() => {
-    throw new Error(NOT_FOUND)
-  }),
-}))
-
 // The archive body renders the real client archive; these tests only exercise
 // `generateMetadata`, so the render path is stubbed out the way the sibling
 // venue page test does.
