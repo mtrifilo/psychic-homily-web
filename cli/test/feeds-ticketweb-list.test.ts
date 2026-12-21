@@ -300,6 +300,30 @@ describe("ticketweb-list: cards", () => {
     expect(event.acts.map((a) => a.name)).toEqual(["Band A (Album Release)", "Band B", "Band C, Band D Café Tacuba", "Simon & Garfunkel Band E F"]);
   });
 
+  test("parentheses and entities beside an edge are judged as the characters they are", () => {
+    const names = [
+      `Band A<br>(Live)`,
+      `Band A (<span>Live</span>)`,
+      `<a>Band A</a>&#8217;s Night`,
+      `Tickets &#163;<span>10</span>`,
+    ].map(
+      (name) =>
+        ticketwebListAdapter.parsePage(page(`<div class="tw-section"><div class="tw-name">${name}</div><span class="tw-event-date">Jan 15</span></div>`), context("month-day"))
+          .events[0].acts[0].name,
+    );
+    expect(names).toEqual(["Band A (Live)", "Band A (Live)", "Band A\u2019s Night", "Tickets \u00a310"]);
+  });
+
+  test("the first TicketWeb id on a card wins, and nothing inside a template is followed", () => {
+    const parsed = ticketwebListAdapter.parsePage(
+      page(`<div class="tw-section"><div class="tw-name">X</div><span class="tw-event-date">Jan 15</span>
+        <a href="https://www.ticketweb.com/event/x/40000001">Buy</a><a href="https://www.ticketweb.com/event/x/40000002">Buy</a></div>`) +
+        `<template><a class="next page-numbers" href="/page/2/">Next</a></template>`,
+      context("month-day"),
+    );
+    expect([parsed.events[0].feedId, parsed.nextUrl]).toEqual(["ticketweb:40000001", undefined]);
+  });
+
   test("the first copy of a card's links wins", () => {
     const [event] = ticketwebListAdapter.parsePage(
       page(`<div class="tw-section">
