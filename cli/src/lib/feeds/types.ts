@@ -1,15 +1,14 @@
 /**
  * The shapes every feed adapter shares. An adapter turns one platform's
- * response into FeedEvents; everything after that (checks, hashing, the batch)
- * is platform-blind.
+ * response into FeedEvents; everything after that (checks, hashing) is
+ * platform-blind.
  */
 
 /** One act on a bill, in the order the feed lists it. */
 export interface FeedAct {
   name: string;
   /**
-   * Set only where the feed itself states the slot. Absent means unknown, which
-   * is what the batch sends when it omits the key.
+   * Set only where the feed itself states the slot. Absent means unknown.
    */
   setType?: "headliner" | "special_guest";
 }

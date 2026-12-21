@@ -1,14 +1,16 @@
 /**
- * `ph sources run`: refresh venue sources from their stored recipe by script.
+ * `ph sources run`: check venue sources against their stored recipe by script.
  *
- * Without --confirm it writes NOTHING: no import, no refresh stamp, no failure
- * record. It fetches, checks, hashes and dry-runs the batch through the same
- * path as `ph batch`, and reports. With --confirm a passing, changed source is
- * imported through that path and stamped with its content hash; an unchanged
- * one is only stamped; a failing one only has its failure recorded.
+ * It detects change and never imports: it never creates, edits or hides a
+ * show, artist or venue. It fetches each feed, checks it, hashes its upcoming
+ * events and compares that with the stored hash. The only writes it can make
+ * are to the source's own row: a refresh stamp or a failure record.
  *
- * It only creates shows and lets `ph batch` backfill empty fields. It never
- * edits or hides an existing show.
+ * Without --confirm or --mark-refreshed it writes nothing. With --confirm an
+ * unchanged source is stamped with its hash and a failing one has its failure
+ * recorded; a changed source is left unstamped, so it stays stale for an
+ * agent's refresh. After that refresh, --mark-refreshed stamps one source
+ * with its current hash when its feed passes the checks.
  */
 import { APIClient, APIError } from "../lib/api";
 import type { EnvironmentConfig } from "../lib/types";
@@ -19,11 +21,9 @@ import { printable, printableJSON } from "../lib/radio";
 import { dayInZone } from "../lib/showTimes";
 import { resolveVenueTimezone } from "../lib/timezone";
 import { adapterFor, parseRecipe, readFeed, scriptedKinds, FeedError, type FeedAdapter, type FeedFetcher } from "../lib/feeds";
-import { batchShowItems, type BatchShowItem, type VenueRow } from "../lib/feeds/batchItems";
 import { contentHash } from "../lib/feeds/contentHash";
 import { createFeedFetcher } from "../lib/feeds/fetchFeed";
-import { countCheck, screenEvents, type CheckResult, type DroppedCounts } from "../lib/feeds/screen";
-import { processBatch, type BatchResult } from "./batch";
+import { countCheck, screenEvents, upcomingCheck, type CheckResult, type DroppedCounts } from "../lib/feeds/screen";
 import { bestVenueMatch } from "./submit-show";
 import {
   getSource,
@@ -37,6 +37,13 @@ import {
 
 export type Outcome = "unchanged" | "changed" | "failed" | "error";
 
+/**
+ * What a run may write. "dry-run": nothing. "confirm": an unchanged source's
+ * stamp or a failing source's failure record. "mark-refreshed": one source's
+ * stamp with its current hash, after an agent has refreshed it.
+ */
+export type WriteMode = "dry-run" | "confirm" | "mark-refreshed";
+
 export interface SourceReport {
   entity_type: string;
   entity_id: number;
@@ -46,17 +53,8 @@ export interface SourceReport {
   events_kept: number;
   dropped: DroppedCounts;
   checks: CheckResult[];
+  /** For "changed": the source needs an agent refresh. */
   outcome: Outcome;
-  /** Shows the batch would create (dry run) or created (--confirm). */
-  shows_created: number;
-  /** Shows the batch skipped: already stored, or refused by its own checks. */
-  shows_skipped: number;
-  /** Shows whose create request failed (--confirm only). */
-  show_errors: number;
-  /** Existing shows whose time backfill failed (--confirm only). */
-  backfill_errors: number;
-  /** A confirmed import ran, so shows may have been created or backfilled whatever the outcome. */
-  imported: boolean;
   /** The hash stored by the last stamped refresh, which content_hash is compared with. */
   previous_content_hash: string | null;
   content_hash: string | null;
@@ -68,8 +66,6 @@ export interface SourceReport {
 export interface RunDeps {
   client: APIClient;
   fetchText: FeedFetcher;
-  /** The `ph batch` import path. */
-  importBatch: (items: BatchShowItem[], confirm: boolean) => Promise<BatchResult>;
   now: Date;
 }
 
@@ -83,13 +79,27 @@ export interface Selection {
   allowLoopbackFeeds?: boolean;
 }
 
+export interface WriteFlags {
+  confirm?: boolean;
+  markRefreshed?: boolean;
+  stale?: string;
+}
+
+/** The write mode the flags ask for. --mark-refreshed names one source and stands alone. */
+export function writeMode(flags: WriteFlags): WriteMode {
+  if (!flags.markRefreshed) return flags.confirm ? "confirm" : "dry-run";
+  if (flags.stale !== undefined) throw new Error("--mark-refreshed needs one named source, not --stale");
+  if (flags.confirm) throw new Error("--mark-refreshed writes on its own; drop --confirm");
+  return "mark-refreshed";
+}
+
 export interface SelectedSources {
   run: SourceConfigInfo[];
-  /** Sources the script cannot refresh: their kind has no adapter, or they are not venues. */
+  /** Sources the script cannot check: their kind has no adapter, or they are not venues. */
   noAdapter: SourceConfigInfo[];
 }
 
-/** The adapter that refreshes this source, or undefined: only venue sources are scripted. */
+/** The adapter that reads this source's feed, or undefined: only venue sources are scripted. */
 function adapterForSource(source: SourceConfigInfo): FeedAdapter | undefined {
   return source.entity_type === "venue" ? adapterFor(source.fetch_kind) : undefined;
 }
@@ -97,7 +107,7 @@ function adapterForSource(source: SourceConfigInfo): FeedAdapter | undefined {
 /**
  * One source by type and id, or the N stalest venue sources whose kind has an
  * adapter. With --stale, noAdapter is every registered source the script
- * cannot refresh, whatever N is.
+ * cannot check, whatever N is.
  */
 export async function selectSources(client: APIClient, selection: Selection): Promise<SelectedSources> {
   const single = selection.entityType !== undefined || selection.entityId !== undefined;
@@ -113,7 +123,7 @@ export async function selectSources(client: APIClient, selection: Selection): Pr
       throw new Error("Give both <entity-type> and <entity-id>");
     }
     const { entityType, entityId } = parseEntity(selection.entityType, selection.entityId);
-    if (entityType !== "venue") throw new Error("Only venue sources are refreshed by script");
+    if (entityType !== "venue") throw new Error("Only venue sources are checked by script");
     const source = await getSource(client, entityType, String(entityId));
     return adapterForSource(source) ? { run: [source], noAdapter: [] } : { run: [], noAdapter: [source] };
   }
@@ -143,16 +153,19 @@ function blankReport(source: SourceConfigInfo): SourceReport {
     dropped: { feed_excluded: 0, other_room: 0, undated: 0, past: 0, far_future: 0 },
     checks: [],
     outcome: "failed",
-    shows_created: 0,
-    shows_skipped: 0,
-    show_errors: 0,
-    backfill_errors: 0,
-    imported: false,
     previous_content_hash: source.last_content_hash,
     content_hash: null,
     stamped: false,
     failure_recorded: false,
   };
+}
+
+/** The venue fields a run reads (from GET /venues/{id}). */
+interface VenueRow {
+  id: number;
+  name: string;
+  state: string;
+  timezone?: string | null;
 }
 
 async function getVenue(client: APIClient, id: number): Promise<VenueRow> {
@@ -165,8 +178,9 @@ async function getVenue(client: APIClient, id: number): Promise<VenueRow> {
 }
 
 /**
- * The count check's proxy. A response without a usable total is our API's
- * error, not a zero: reading it as zero would pass every count check.
+ * The upcoming and count checks' measure of what is stored. A response
+ * without a usable total is our API's error, not a zero: reading it as zero
+ * would pass every count check and let an empty feed through.
  */
 async function storedUpcomingCount(client: APIClient, id: number): Promise<number> {
   const res = await client.get<{ total?: unknown }>(`/venues/${id}/shows`, { time_filter: "upcoming", limit: "1" });
@@ -177,9 +191,10 @@ async function storedUpcomingCount(client: APIClient, id: number): Promise<numbe
 }
 
 /**
- * The batch finds its venue by name, so the source's venue must resolve, by
- * that same match, to itself rather than to a similarly named venue. A failed
- * search throws (our API's error) instead of reading as "no such venue".
+ * `ph batch`, which an agent's refresh imports through, finds a venue by name,
+ * so the source's venue must resolve, by that same match, to itself rather
+ * than to a similarly named venue. A failed search throws (our API's error)
+ * instead of reading as "no such venue".
  */
 async function venueCheck(client: APIClient, venue: VenueRow): Promise<CheckResult> {
   const resolved = bestVenueMatch(venue.name, await searchVenuesByName(client, venue.name));
@@ -198,27 +213,28 @@ function failedChecksReason(checks: CheckResult[]): string {
 }
 
 /**
- * Refresh one source. Outcome "failed", recorded against the source with
- * --confirm only:
- *  - a FeedError: the recipe, the feed, or the path to it, including this
- *    machine's own DNS or network failing to reach the feed, and the
- *    source's venue no longer existing (a 404 from our API);
- *  - a failed check;
- *  - a confirmed import in which some show could not be created or some
- *    existing show's times could not be backfilled (the batch cannot tell a
- *    bad feed row from our API refusing it, and either way the source needs a
- *    look before it is stamped).
- * Outcome "error", recorded nowhere: any other failure of our own API (the
- * venue lookup other than a 404, the venue search, the stored count, or the
- * stamp itself).
+ * Check one source. Outcomes:
+ *  - "unchanged": the checks pass and the upcoming events hash to the stored
+ *    hash, or the feed has no upcoming event and none is stored. "confirm"
+ *    stamps the refresh with the hash.
+ *  - "changed": the checks pass and the hash differs. Nothing is stamped, so
+ *    the source stays stale until an agent refreshes it.
+ *  - "failed": a FeedError (the recipe, the feed, or the path to it,
+ *    including this machine's own DNS or network, and the source's venue no
+ *    longer existing, a 404 from our API) or a failed check. "confirm"
+ *    records the failure.
+ *  - "error", recorded nowhere: any other failure of our own API (the venue
+ *    lookup other than a 404, the venue search, the stored count, or a write).
+ * "mark-refreshed" stamps an unchanged or changed source with its current
+ * hash and never records a failure. Writes go only to the source's own row.
  */
-export async function refreshSource(source: SourceConfigInfo, deps: RunDeps, confirm: boolean): Promise<SourceReport> {
+export async function checkSource(source: SourceConfigInfo, deps: RunDeps, mode: WriteMode): Promise<SourceReport> {
   const report = blankReport(source);
-  const label = `scripted refresh (${source.fetch_kind ?? "no kind"})`;
+  const label = `scripted check (${source.fetch_kind ?? "no kind"})`;
   const fail = async (reason: string): Promise<SourceReport> => {
     report.outcome = "failed";
     report.reason = truncateFailureReason(`${label}: ${reason}`);
-    if (confirm) {
+    if (mode === "confirm") {
       try {
         await recordFailure(deps.client, source.entity_type, String(source.entity_id), report.reason);
         report.failure_recorded = true;
@@ -248,49 +264,21 @@ export async function refreshSource(source: SourceConfigInfo, deps: RunDeps, con
     report.dropped = dropped;
     report.events_kept = upcoming.length;
     report.checks.push(...checks);
+    const stored = await storedUpcomingCount(deps.client, venue.id);
+    report.checks.push(upcomingCheck(upcoming.length, events.length, stored));
     report.checks.push(await venueCheck(deps.client, venue));
-    report.checks.push(countCheck(upcoming.length, await storedUpcomingCount(deps.client, venue.id)));
+    report.checks.push(countCheck(upcoming.length, stored));
 
     if (report.checks.some((c) => !c.passed)) return await fail(failedChecksReason(report.checks));
 
     const hash = contentHash(upcoming);
     report.content_hash = hash;
-    if (hash === source.last_content_hash) {
-      report.outcome = "unchanged";
-      if (confirm) {
-        await recordRefresh(deps.client, source.entity_type, String(source.entity_id), hash);
-        report.stamped = true;
-      }
-      return report;
-    }
-
-    report.outcome = "changed";
-    const items = batchShowItems(upcoming, venue);
-    if (items.length > 0) {
-      report.imported = confirm;
-      const result = await deps.importBatch(items, confirm);
-      report.shows_created = result.totalCreated;
-      report.shows_skipped = result.totalSkipped;
-      report.show_errors = result.totalErrors;
-      report.backfill_errors = result.totalBackfillErrors;
-    }
-    if (confirm) {
-      // A write that failed leaves the source unstamped, so the next run
-      // retries it instead of reading the feed as unchanged.
-      if (report.show_errors > 0 || report.backfill_errors > 0) {
-        return await fail(
-          `import: ${report.show_errors} of ${items.length} shows failed to create, ${report.backfill_errors} time backfills failed (${report.shows_created} created); not stamped`,
-        );
-      }
-      try {
-        await recordRefresh(deps.client, source.entity_type, String(source.entity_id), hash);
-        report.stamped = true;
-      } catch (err) {
-        // The import is done; only the stamp is missing, so the next run
-        // re-imports as "changed" and the batch skips what this run created.
-        report.outcome = "error";
-        report.reason = `the import ran (${report.shows_created} shows created), but stamping the refresh failed: ${err instanceof Error ? err.message : String(err)}`;
-      }
+    // The checks passed, so an empty feed here means nothing upcoming is stored either.
+    report.outcome = upcoming.length === 0 || hash === source.last_content_hash ? "unchanged" : "changed";
+    const stamp = mode === "mark-refreshed" || (mode === "confirm" && report.outcome === "unchanged");
+    if (stamp) {
+      await recordRefresh(deps.client, source.entity_type, String(source.entity_id), hash);
+      report.stamped = true;
     }
     return report;
   } catch (err) {
@@ -310,7 +298,6 @@ export interface RunSummary {
   failed: number;
   errors: number;
   no_adapter: number;
-  shows_created: number;
 }
 
 export function summarize(reports: SourceReport[], noAdapter: SourceConfigInfo[]): RunSummary {
@@ -322,37 +309,38 @@ export function summarize(reports: SourceReport[], noAdapter: SourceConfigInfo[]
     failed: count("failed"),
     errors: count("error"),
     no_adapter: noAdapter.length,
-    shows_created: reports.reduce((n, r) => n + r.shows_created, 0),
   };
 }
 
-/** One line for the whole run. Shows created are counted over every source, a failed import's included. */
-export function summaryLine(summary: RunSummary, confirm: boolean): string {
-  const shows = confirm ? `${summary.shows_created} shows created` : `${summary.shows_created} shows would be created`;
+/** One line for the whole run. */
+export function summaryLine(summary: RunSummary, mode: WriteMode): string {
+  // A marked source has had its agent refresh already.
+  const changed = mode === "mark-refreshed" ? "changed" : "changed (needs an agent refresh)";
   return (
-    `${summary.sources} source(s) run: ${summary.unchanged} unchanged, ${summary.changed} changed, ` +
-    `${summary.failed} failed, ${summary.errors} errors; ${shows}; ${summary.no_adapter} registered source(s) with no adapter` +
-    (confirm ? "" : ". Dry run: nothing was written")
+    `${summary.sources} source(s) run: ${summary.unchanged} unchanged, ${summary.changed} ${changed}, ` +
+    `${summary.failed} failed, ${summary.errors} errors; ${summary.no_adapter} registered source(s) with no adapter` +
+    (mode === "dry-run" ? ". Dry run: nothing was written" : "")
   );
 }
 
-function resultLine(r: SourceReport, confirm: boolean): string {
+function resultLine(r: SourceReport, mode: WriteMode): string {
   const reason = printable(r.reason ?? "");
+  const marked = r.stamped ? "; refresh marked with the current hash" : "";
   switch (r.outcome) {
     case "unchanged":
-      return confirm ? "unchanged; refresh stamped" : "unchanged (--confirm would stamp the refresh)";
+      if (mode === "mark-refreshed") return `unchanged${marked}`;
+      return mode === "confirm" ? "unchanged; refresh stamped" : "unchanged (--confirm would stamp the refresh)";
     case "changed":
-      return confirm
-        ? `created ${r.shows_created}, skipped ${r.shows_skipped}; refresh stamped`
-        : `would create ${r.shows_created}, skip ${r.shows_skipped} (already stored or refused by ph batch)`;
+      return mode === "mark-refreshed" ? `changed since the last stamp${marked}` : "changed: needs an agent refresh (nothing stamped)";
     case "failed":
-      return `failed: ${reason}${r.failure_recorded ? " (failure recorded)" : confirm ? "" : " (--confirm would record it)"}`;
+      if (mode === "mark-refreshed") return `failed: ${reason} (not marked refreshed)`;
+      return `failed: ${reason}${r.failure_recorded ? " (failure recorded)" : mode === "confirm" ? "" : " (--confirm would record it)"}`;
     case "error":
-      return r.imported ? `error after the import ran: ${reason}` : `error, nothing recorded: ${reason}`;
+      return `error, nothing recorded: ${reason}`;
   }
 }
 
-function printReport(r: SourceReport, confirm: boolean): void {
+function printReport(r: SourceReport, mode: WriteMode): void {
   const name = r.venue_name ? ` ${printable(r.venue_name)}` : "";
   display.header(`${r.entity_type} ${r.entity_id}${name} (${printable(r.kind ?? "no kind")})`);
   const d = r.dropped;
@@ -367,7 +355,7 @@ function printReport(r: SourceReport, confirm: boolean): void {
     else display.error(line);
   }
   if (r.content_hash) display.kv("content hash", `${r.content_hash} (stored: ${printable(r.previous_content_hash ?? "none")})`);
-  display.kv("result", resultLine(r, confirm));
+  display.kv("result", resultLine(r, mode));
 }
 
 function printNoAdapter(noAdapter: SourceConfigInfo[]): void {
@@ -385,6 +373,7 @@ function printNoAdapter(noAdapter: SourceConfigInfo[]): void {
 
 export interface RunOptions extends Selection {
   confirm?: boolean;
+  markRefreshed?: boolean;
   json?: boolean;
 }
 
@@ -392,17 +381,17 @@ function liveDeps(env: EnvironmentConfig, opts: RunOptions): RunDeps {
   return {
     client: new APIClient(env),
     fetchText: createFeedFetcher({ allowLoopback: !!opts.allowLoopbackFeeds }),
-    importBatch: (items, doConfirm) => processBatch(items, env, doConfirm),
     now: new Date(),
   };
 }
 
 /**
- * The command. With --json, stdout carries exactly one JSON document (the
- * batch's own output goes to stderr), and a selection error is that document.
- * Exit code 1 whenever a source failed or errored, or the selection is
- * refused. A selection that only finds sources with no adapter exits 0: it
- * reports them, and nothing failed.
+ * The command. With --json, stdout carries exactly one JSON document, and a
+ * refused selection or flag combination is that document. Exit code 1
+ * whenever a source failed or errored, the selection is refused, or
+ * --mark-refreshed stamped nothing. A changed source exits 0: it needs an
+ * agent refresh, not a repair. Otherwise a selection that only finds sources
+ * with no adapter exits 0: it reports them, and nothing failed.
  */
 export async function runSourcesRun(
   env: EnvironmentConfig,
@@ -411,12 +400,15 @@ export async function runSourcesRun(
 ): Promise<void> {
   const deps = makeDeps(env, opts);
   const confirm = !!opts.confirm;
+  const markRefreshed = !!opts.markRefreshed;
+  let mode: WriteMode;
   let selected: SelectedSources;
   try {
+    mode = writeMode(opts);
     selected = await selectSources(deps.client, opts);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    if (opts.json) process.stdout.write(`${printableJSON({ confirm, error: message })}\n`);
+    if (opts.json) process.stdout.write(`${printableJSON({ confirm, mark_refreshed: markRefreshed, error: message })}\n`);
     else display.error(message);
     process.exitCode = 1;
     return;
@@ -424,15 +416,16 @@ export async function runSourcesRun(
 
   const reports: SourceReport[] = [];
   for (const source of selected.run) {
-    const report = await refreshSource(source, deps, confirm);
+    const report = await checkSource(source, deps, mode);
     reports.push(report);
-    if (!opts.json) printReport(report, confirm);
+    if (!opts.json) printReport(report, mode);
   }
 
   const summary = summarize(reports, selected.noAdapter);
   if (opts.json) {
     const payload = {
       confirm,
+      mark_refreshed: markRefreshed,
       sources: reports,
       no_adapter: selected.noAdapter.map((s) => ({ entity_type: s.entity_type, entity_id: s.entity_id, kind: s.fetch_kind })),
       summary,
@@ -440,8 +433,9 @@ export async function runSourcesRun(
     process.stdout.write(`${printableJSON(payload)}\n`);
   } else {
     printNoAdapter(selected.noAdapter);
-    display.info(summaryLine(summary, confirm));
+    display.info(summaryLine(summary, mode));
   }
   // A failed or errored source needs a person or an agent, so the run says so.
   if (summary.failed > 0 || summary.errors > 0) process.exitCode = 1;
+  if (mode === "mark-refreshed" && !reports.some((r) => r.stamped)) process.exitCode = 1;
 }

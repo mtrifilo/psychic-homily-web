@@ -10,7 +10,6 @@ import {
 import { readSupportLine, splitBill, textBeforeSubtitle } from "../src/lib/feeds/lineup";
 import { canonicalRows, contentHash, CONTENT_HASH_VERSION } from "../src/lib/feeds/contentHash";
 import { parseClockTime } from "../src/lib/showTimes";
-import { batchShowItems } from "../src/lib/feeds/batchItems";
 import type { FeedEvent } from "../src/lib/feeds/types";
 
 describe("field readers", () => {
@@ -108,7 +107,7 @@ describe("content hash", () => {
     expect(contentHash([a])).not.toBe(base);
   });
 
-  test("every FeedEvent field the batch carries is hashed, and every hashed field reaches the batch", () => {
+  test("every FeedEvent field but the room and the feed's marks is hashed", () => {
     // Typed as every field but the two filtered before hashing, so a field
     // added to FeedEvent fails typecheck here until this test covers it.
     const full: Required<Omit<FeedEvent, "room" | "feedExcluded">> = {
@@ -133,12 +132,9 @@ describe("content hash", () => {
       ticketUrl: "https://tickets.example/2",
       ageRequirement: "18+",
     };
-    const venue = { id: 1, name: "V", city: "C", state: "AZ" };
     for (const key of Object.keys(full) as Array<keyof typeof full>) {
       const variant = { ...full, [key]: changed[key] };
       expect({ key, differs: contentHash([variant]) !== contentHash([full]) }).toEqual({ key, differs: true });
-      const batchDiffers = JSON.stringify(batchShowItems([variant], venue)) !== JSON.stringify(batchShowItems([full], venue));
-      expect({ key, batchDiffers }).toEqual({ key, batchDiffers: true });
     }
   });
 

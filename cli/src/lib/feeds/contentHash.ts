@@ -14,12 +14,12 @@
  * once rather than matching a different form by accident. The hex digest is
  * 64 characters, the width of the last_content_hash column.
  *
- * Only the events a refresh would import are hashed (after the room, feed
- * status, past-date and date-bound filters), so "unchanged" means the batch
- * would be the same as the one last stamped. Because past events leave the
+ * Only the upcoming events are hashed (after the room, feed status,
+ * past-date and date-bound filters), so "unchanged" means those events read
+ * the same as when the source was last stamped. Because past events leave the
  * set, a feed whose earliest event has passed since the last stamp hashes as
- * changed; the batch then skips what is already stored. The fields hashed are
- * the fields batchShowItems carries: change them together.
+ * changed. Every FeedEvent field but the room and the feed's own marks, which
+ * the filters read, is hashed.
  */
 import { createHash } from "node:crypto";
 import type { FeedEvent } from "./types";
