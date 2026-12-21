@@ -6,13 +6,14 @@ import { aegJsonAdapter } from "./aegJson";
 import { isObject } from "./json";
 import { prekindleJsonAdapter } from "./prekindleJson";
 import { roomKey } from "./screen";
+import { ticketwebListAdapter } from "./ticketwebList";
 import { tribeEventsRestAdapter } from "./tribeEventsRest";
-import { FeedError, type FeedAdapter, type FeedEvent, type FeedFetcher, type Recipe } from "./types";
+import { FeedError, type ContextFeedAdapter, type FeedEvent, type FeedFetcher, type FeedRun, type Recipe } from "./types";
 
-const ADAPTERS: readonly FeedAdapter[] = [aegJsonAdapter, prekindleJsonAdapter, tribeEventsRestAdapter];
+const ADAPTERS: readonly ContextFeedAdapter[] = [aegJsonAdapter, prekindleJsonAdapter, ticketwebListAdapter, tribeEventsRestAdapter];
 
 /** The adapter for a fetch kind, or undefined when the kind is not scripted. */
-export function adapterFor(kind: string | null | undefined): FeedAdapter | undefined {
+export function adapterFor(kind: string | null | undefined): ContextFeedAdapter | undefined {
   return kind ? ADAPTERS.find((a) => a.kind === kind) : undefined;
 }
 
@@ -22,15 +23,19 @@ export function scriptedKinds(): string[] {
 }
 
 /**
- * Most pages one source may span. A safety stop against a feed whose next
- * link never ends, not a measured threshold.
+ * Most pages one source may span: a stop against a feed whose next link never
+ * ends, and also a hard limit on a legitimate walk. It covers a month a page
+ * across the run's window (the run's month, the date bound's months, and one
+ * more when the bound overflows a short month, Aug 31 to Mar 2), which a test
+ * holds it to. A next-link or offset reader's walk is its upcoming events over
+ * its page size, so its page size must keep a venue's feed under this.
  */
 export const MAX_FEED_PAGES = 20;
 
 /**
  * Read the machine fields of a stored fetch_config. Only fetch[0].url (and its
- * method, which must be GET when given) and room_name (one name or a list of
- * names) are read; prose fields
+ * method, which must be GET when given), room_name (one name or a list of
+ * names) and date_format (a non-empty string) are read; prose fields
  * are ignored. A recipe listing more than one fetch is refused rather than
  * half-read.
  */
@@ -50,6 +55,12 @@ export function parseRecipe(config: Record<string, unknown> | null): Recipe {
   }
   const recipe: Recipe = { url: first.url.trim() };
   if (config.room_name !== undefined) recipe.roomNames = parseRoomNames(config.room_name);
+  if (config.date_format !== undefined) {
+    if (typeof config.date_format !== "string" || config.date_format.trim() === "") {
+      throw new FeedError("the recipe's date_format is not a non-empty string");
+    }
+    recipe.dateFormat = config.date_format.trim();
+  }
   return recipe;
 }
 
@@ -76,18 +87,21 @@ function parseRoomNames(value: unknown): string[] {
  * Fetch and parse every page of a source. A next-page link must stay on the
  * origin that answered the first page (after its redirects, so a recipe that
  * names the bare domain of a site serving from www still pages), so a feed
- * cannot steer the fetcher to another host.
+ * cannot steer the fetcher to another host. Each page is parsed with the run,
+ * the recipe and the URL that answered it; the fetch itself is named by its
+ * URL alone, so sources sharing a fetcher still share each request.
  */
 export async function readFeed(
-  adapter: FeedAdapter,
+  adapter: ContextFeedAdapter,
   recipe: Recipe,
-  runDate: string,
+  run: FeedRun,
   fetchText: FeedFetcher,
 ): Promise<{ events: FeedEvent[]; pages: number }> {
   const seen = new Set<string>();
+  const seenEvents = new Set<string>();
   const events: FeedEvent[] = [];
   let origin: string | undefined;
-  let url: string | undefined = adapter.firstUrl(recipe, runDate);
+  let url: string | undefined = adapter.firstUrl(structuredClone(recipe), run.window.today);
   let pages = 0;
   while (url !== undefined) {
     if (pages >= MAX_FEED_PAGES) throw new FeedError(`the feed runs past ${MAX_FEED_PAGES} pages`);
@@ -95,9 +109,17 @@ export async function readFeed(
     seen.add(url);
     const response = await fetchText(url);
     origin ??= originOf(response.url);
-    const page = adapter.parsePage(response.body);
+    const context = structuredClone({ ...run, recipe, url: response.url });
+    const page = adapter.parsePage(response.body, context);
     pages++;
-    events.push(...page.events);
+    for (const event of page.events) {
+      if (adapter.repeatsEvents && event.feedId !== undefined) {
+        const key = JSON.stringify([event.feedId, event.date]);
+        if (seenEvents.has(key)) continue;
+        seenEvents.add(key);
+      }
+      events.push(event);
+    }
     if (page.nextUrl !== undefined) {
       const next = resolveUrl(page.nextUrl, response.url);
       if (originOf(next) !== origin) throw new FeedError("the feed's next-page link leaves the feed's host");
@@ -126,4 +148,4 @@ function resolveUrl(link: string, base: string): string {
 }
 
 export { FeedError } from "./types";
-export type { FeedAdapter, FeedEvent, FeedFetcher, FeedResponse, Recipe } from "./types";
+export type { ContextFeedAdapter, FeedAdapter, FeedEvent, FeedFetcher, FeedPageContext, FeedResponse, FeedRun, Recipe } from "./types";
