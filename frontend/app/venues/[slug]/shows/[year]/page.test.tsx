@@ -2,9 +2,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { Suspense, type ReactElement } from 'react'
 import { okResponse, errorResponse } from '@/lib/seo/test-helpers'
 
-// The archive body renders the real client archive; these tests only exercise
-// `generateMetadata`, so the render path is stubbed out the way the sibling
-// venue page test does.
+// The archive body renders the real client archive; these tests exercise
+// `generateMetadata` and what the page hands its boundary, never the archive's
+// render, so the render path is stubbed out the way the sibling venue page
+// test does.
 vi.mock('@/features/venues/components/VenuePastShows', () => ({
   VenuePastShows: (): null => null,
   VENUE_PAST_SHOWS_ANCHOR: 'venue-past-shows',

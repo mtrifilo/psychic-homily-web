@@ -23,8 +23,9 @@ import RequestPage from './requests/[id]/page'
  *
  * Every params promise here never settles, so a page that awaited it would
  * never return; the assertion below is on the synchronous return value. That the
- * body nests no async server component is not asserted here: it needs the body
- * rendered, which the routes' own tests do.
+ * body nests no async server component is NOT asserted, here or for most of
+ * these routes elsewhere: each body's children are client or synchronous
+ * components today, and that holds by review.
  */
 const pending = new Promise<never>(() => {})
 
