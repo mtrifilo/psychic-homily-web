@@ -38,7 +38,7 @@
  * Pagination: the page's <link rel="next">. On every site checked the list
  * ignores the page number: page 2, 3, ... repeat page 1, each linking the
  * next. The adapter sets repeatsPages, so readFeed stops at the first page
- * that gives no new event.
+ * that repeats an event, keeping none of that page.
  */
 import { cleanHtmlText, decodeEntities, httpUrl, positivePrice, titleBeyondAct, twelveHourClock } from "./fields";
 import { dedupeParts, readSupportLine, splitBill, textBeforeSubtitle, type BillPart } from "./lineup";
@@ -58,7 +58,8 @@ interface CardMarkup {
   cost: string;
   venueText: string;
   venueTitle?: string;
-  detailUrl?: string;
+  /** The detail page's slug: from a#eventTitle, else the first a.url that has one. */
+  detailSlug?: string;
   ticketUrl?: string;
   ctaClasses: string[];
 }
@@ -173,12 +174,13 @@ function readMarkup(body: string): PageMarkup {
     })
     .on("a#eventTitle", {
       element(element) {
-        if (card) card.detailUrl = attribute(element, "href") ?? card.detailUrl;
+        const slug = detailSlug(attribute(element, "href"));
+        if (card && slug) card.detailSlug = slug;
       },
     })
     .on("a.url", {
       element(element) {
-        if (card) card.detailUrl ??= attribute(element, "href");
+        if (card) card.detailSlug ??= detailSlug(attribute(element, "href"));
       },
     })
     .on(".rhp-event-cta", {
@@ -221,7 +223,7 @@ function toEvent(card: CardMarkup, headings: string[]): FeedEvent {
   const room = cleanHtmlText(card.venueTitle ?? "") || cleanHtmlText(card.venueText);
   if (room) event.room = room;
   if (card.ctaClasses.some((c) => /^cancell?ed$/i.test(c))) event.feedExcluded = "cancelled";
-  const id = eventKey(card.detailUrl, card.ticketUrl);
+  const id = card.detailSlug ?? etixKey(card.ticketUrl);
   if (id !== undefined) event.feedId = id;
   return event;
 }
@@ -315,10 +317,13 @@ function linkPath(href: string): string {
   }
 }
 
-/** The detail page's slug, else "etix:<id>" from an Etix performance link, else undefined. */
-function eventKey(detailUrl: string | undefined, ticketUrl: string | undefined): string | undefined {
-  const slug = detailUrl === undefined ? undefined : DETAIL_SLUG.exec(linkPath(detailUrl))?.[1];
-  if (slug) return slug;
-  const etix = ticketUrl === undefined ? undefined : ETIX_TICKET.exec(ticketUrl)?.[1];
-  return etix === undefined ? undefined : `etix:${etix}`;
+/** The slug of an /event/<slug>/ detail link, absolute or site-relative, or undefined. */
+function detailSlug(href: string | undefined): string | undefined {
+  return href === undefined ? undefined : DETAIL_SLUG.exec(linkPath(href))?.[1] || undefined;
+}
+
+/** "etix:<id>" from an Etix performance link, or undefined. */
+function etixKey(ticketUrl: string | undefined): string | undefined {
+  const id = ticketUrl === undefined ? undefined : ETIX_TICKET.exec(ticketUrl)?.[1];
+  return id === undefined ? undefined : `etix:${id}`;
 }

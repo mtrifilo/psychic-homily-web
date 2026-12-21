@@ -139,6 +139,8 @@ describe("rhp-events: the event key", () => {
   test("is the detail slug from an absolute or site-relative link, else an Etix performance id, else none", () => {
     expect(keyed(`<a id="eventTitle" href="https://examplehall.test/event/band-four/example-hall/">x</a>`)).toBe("band-four");
     expect(keyed(`<a id="eventTitle" href="/event/band-four/example-hall/">x</a>`)).toBe("band-four");
+    // A title link with no detail page does not hide the thumbnail's.
+    expect(keyed(`<a class="url" href="/event/band-four/"><img /></a><a id="eventTitle" class="url" href="javascript:void(0)">x</a>`)).toBe("band-four");
     const cta = (href: string) => `<a id="eventTitle" href="javascript:void(0)">x</a><span class="rhp-event-cta on-sale"><a href="${href}">T</a></span>`;
     expect(keyed(cta("https://www.etix.com/ticket/p/123/x"))).toBe("etix:123");
     // A package link spans nights, so it keys no single event.
@@ -199,10 +201,23 @@ describe("readFeed: an adapter whose pages repeat events (repeatsPages)", () => 
   const byPage = async (url: string) => ({ body: url.slice("https://x.test/p".length), url });
   const ids = (events: FeedEvent[]) => events.map((e) => e.feedId ?? e.acts[0].name);
 
-  test("an event an earlier page gave is left out; repeats within one page are kept", async () => {
-    const read = await readFeed(paged([[event("a"), event("a"), event(undefined, "B")], [event("a"), event("c"), event(undefined, "B")]]), { url: "" }, RUN, byPage);
+  test("a page repeating any earlier event ends the walk and none of it is kept; repeats within one page are kept", async () => {
+    const read = await readFeed(paged([[event("a"), event("a"), event(undefined, "B")], [event("c"), event(undefined, "B")], [event("d")]]), { url: "" }, RUN, byPage);
     expect(read.pages).toBe(2);
-    expect(ids(read.events)).toEqual(["a", "a", "B", "c"]);
+    expect(ids(read.events)).toEqual(["a", "a", "B"]);
+  });
+
+  test("a stale repeat page cannot bring back an event page 1 moved or dropped", async () => {
+    const moved = { ...event("x"), date: "2027-01-16" };
+    const read = await readFeed(paged([[moved, event("z")], [event("x"), event("y"), event("z")]]), { url: "" }, RUN, byPage);
+    expect(read.pages).toBe(2);
+    expect(read.events).toEqual([moved, event("z")]);
+  });
+
+  test("pages that share no event are all read", async () => {
+    const read = await readFeed(paged([[event("a")], [event("b")], [event("c")]]), { url: "" }, RUN, byPage);
+    expect(read.pages).toBe(3);
+    expect(ids(read.events)).toEqual(["a", "b", "c"]);
   });
 
   test("a page that adds nothing new ends the walk, whether its events have ids or not, or it is empty", async () => {

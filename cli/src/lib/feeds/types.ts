@@ -112,10 +112,10 @@ export interface ContextFeedAdapter {
   parsePage(body: string, context: FeedPageContext): FeedPage;
   /**
    * Set when the feed gives events again on later pages (some list the same
-   * events under every page URL): readFeed drops an event an earlier page
-   * already gave (the same feedId and date, or, with no feedId, the same room
-   * and hashed row) and ends the walk at the first page that adds nothing new,
-   * an empty page included.
+   * events under every page URL): readFeed ends the walk, keeping none of its
+   * events, at the first page that gives no event or repeats any event an
+   * earlier page gave (the same feedId and date, or, with no feedId, the same
+   * room and hashed row).
    */
   readonly repeatsPages?: true;
 }

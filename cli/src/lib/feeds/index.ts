@@ -86,9 +86,10 @@ function parseRoomNames(value: unknown): string[] {
  * the recipe and the URL that answered it; the fetch itself is named by its
  * URL alone, so sources sharing a fetcher still share each request.
  *
- * For an adapter that sets repeatsPages, an event an earlier page already
- * gave (givenKey) is left out, and the first page that gives nothing new, an
- * empty one included, ends the walk. Events repeated within one page are kept.
+ * For an adapter that sets repeatsPages, the first page that gives no event
+ * or repeats any event an earlier page gave (givenKey) ends the walk, and none
+ * of its events are kept: a repeat page is a copy, possibly stale, of a page
+ * already read. Events repeated within one page are kept.
  */
 export async function readFeed(
   adapter: ContextFeedAdapter,
@@ -112,10 +113,9 @@ export async function readFeed(
     const page = adapter.parsePage(response.body, context);
     pages++;
     if (adapter.repeatsPages) {
-      const fresh = page.events.filter((e) => !given.has(givenKey(e)));
-      if (fresh.length === 0) break;
-      events.push(...fresh);
-      for (const e of fresh) given.add(givenKey(e));
+      if (page.events.length === 0 || page.events.some((e) => given.has(givenKey(e)))) break;
+      events.push(...page.events);
+      for (const e of page.events) given.add(givenKey(e));
     } else {
       events.push(...page.events);
     }
