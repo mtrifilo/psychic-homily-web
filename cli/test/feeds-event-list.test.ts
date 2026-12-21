@@ -209,4 +209,13 @@ describe("storedEventsMovedTo", () => {
       expect(found.map((e) => e.hash)).toEqual([eventHash(outdoor)]);
     }
   });
+  test("identical date-and-title events in two listed rooms are matched by count when one room is renamed", () => {
+    const indoor = event({ title: "Private Event", room: "Indoor" });
+    const outdoor = event({ title: "Private Event", room: "Outdoor" });
+    const stored = eventEntries([indoor, outdoor]);
+    expect(stored.map((e) => e.key.replace(/^dt:[^:]+:[0-9a-f]+/, "K"))).toEqual(["K", "K#2"]);
+    expect(storedEventsMovedTo([indoor], [{ ...outdoor, room: "Outside" }], stored, today)).toHaveLength(1);
+    // Both rooms still listed: nothing moved, even when a third identical row sits elsewhere.
+    expect(storedEventsMovedTo([indoor, outdoor], [{ ...outdoor, room: "Elsewhere" }], stored, today)).toEqual([]);
+  });
 });

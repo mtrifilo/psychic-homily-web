@@ -179,8 +179,10 @@ export function compareEvents(current: StoredEvent[], stored: StoredEvent[], tod
  * plus its hash, because suffixes are handed out across a whole read and
  * shift when events leave it, and because unrelated events on one day can
  * share a title, while an event that only changed room hashes alike (the
- * room is not hashed). Such an event is therefore not found once anything
- * else about it changed too.
+ * room is not hashed). Identical copies are matched by count: the current
+ * events account for the first ones, the moved events for the next. Such an
+ * event is not found once anything else about it changed too, and another
+ * room's row identical in every hashed field stands in for it.
  */
 export function storedEventsMovedTo(current: FeedEvent[], moved: FeedEvent[], stored: StoredEvent[], today: string): StoredEvent[] {
   const currentEntries = eventEntries(current);
@@ -188,13 +190,24 @@ export function storedEventsMovedTo(current: FeedEvent[], moved: FeedEvent[], st
   const movedEntries = eventEntries([...current, ...moved]).filter((e) => movedHashes.has(e.hash));
   const currentKeys = new Set(currentEntries.map((e) => e.key));
   const movedKeys = new Set(movedEntries.map((e) => e.key));
-  const currentTitled = new Set(currentEntries.map(titledIdentity));
-  const movedTitled = new Set(movedEntries.map(titledIdentity));
+  const currentTitled = countBy(currentEntries, titledIdentity);
+  const movedTitled = countBy(movedEntries, titledIdentity);
+  const storedTitledSeen = new Map<string, number>();
   return stored.filter((e) => {
     if (e.date < today) return false;
     if (e.key.startsWith(ID_KEY_PREFIX)) return !currentKeys.has(e.key) && movedKeys.has(e.key);
-    return !currentTitled.has(titledIdentity(e)) && movedTitled.has(titledIdentity(e));
+    const identity = titledIdentity(e);
+    const nth = (storedTitledSeen.get(identity) ?? 0) + 1;
+    storedTitledSeen.set(identity, nth);
+    const held = currentTitled.get(identity) ?? 0;
+    return nth > held && nth <= held + (movedTitled.get(identity) ?? 0);
   });
+}
+
+function countBy<T>(items: T[], key: (item: T) => string): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const item of items) counts.set(key(item), (counts.get(key(item)) ?? 0) + 1);
+  return counts;
 }
 
 /** A date-and-title keyed event's identity across reads: its key without the "#n" suffix, and its hash. */

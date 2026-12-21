@@ -756,6 +756,13 @@ describe("checkSource: stored events in a room the recipe does not list", () => 
     expect(splitRoom.passed).toBe(false);
     expect(splitRoom.measured).toStartWith('2 stored events now file under rooms room_name does not list: "Mohawk Outside" (1), "Patio" (1); ');
 
+    // One stored show listed under two unlisted rooms counts once in the total.
+    const twice = [MOHAWK_EVENTS[1], MOHAWK_EVENTS[2], { ...MOHAWK_EVENTS[0], location: { name: "Alt A" } }, { ...MOHAWK_EVENTS[0], location: { name: "Alt B" } }];
+    const twiceRoom = (await checkSource(mohawk(MOHAWK_ROOMS, { last_events: stored }), mohawkDeps(twice).deps, DRY_RUN)).checks.find(
+      (c) => c.name === "room",
+    )!;
+    expect(twiceRoom.measured).toStartWith('1 stored event now files under rooms room_name does not list: "Alt A" (1), "Alt B" (1); ');
+
     const unnamed = moveRoom(MOHAWK_EVENTS, "Mohawk Outdoor", undefined);
     const unnamedRoom = (await checkSource(mohawk(MOHAWK_ROOMS, { last_events: stored }), mohawkDeps(unnamed).deps, DRY_RUN)).checks.find(
       (c) => c.name === "room",

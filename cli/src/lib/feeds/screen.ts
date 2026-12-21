@@ -210,32 +210,39 @@ export function roomMoveCheck(
   if (stored.length === 0 || otherRoomUpcoming.length === 0) return room;
   const byRoom = new Map<string, FeedEvent[]>();
   for (const e of otherRoomUpcoming) byRoom.set(roomKey(e.room), [...(byRoom.get(roomKey(e.room)) ?? []), e]);
-  const moved: Array<{ room: string | undefined; count: number }> = [];
+  const moved: MovedTo[] = [];
   for (const events of byRoom.values()) {
-    const count = storedEventsMovedTo(upcoming, events, stored, today).length;
-    if (count > 0) moved.push({ room: events[0].room, count });
+    const found = storedEventsMovedTo(upcoming, events, stored, today);
+    if (found.length > 0) moved.push({ room: events[0].room, stored: found });
   }
   if (moved.length === 0) return room;
   return { ...room, passed: false, measured: `${describeMoved(moved)}; ${room.measured}` };
+}
+
+/** A dropped room (undefined: events naming no room) and the stored events it holds. */
+interface MovedTo {
+  room: string | undefined;
+  stored: StoredEvent[];
 }
 
 /**
  * '3 stored events now file under "Mohawk Inside", which room_name does not
  * list', or with several rooms '4 stored events now file under rooms
  * room_name does not list: "Mohawk Inside" (3), "Patio" (1)', then '2 stored
- * events now name no room' when some do.
+ * events now name no room' when some do. A stored event two rooms both hold
+ * counts once in the total.
  */
-function describeMoved(moved: Array<{ room: string | undefined; count: number }>): string {
+function describeMoved(moved: MovedTo[]): string {
   const events = (n: number) => `${n} stored event${n === 1 ? " now files" : "s now file"}`;
-  const named = moved.filter((m) => m.room).sort((a, b) => b.count - a.count);
+  const named = moved.filter((m) => m.room).sort((a, b) => b.stored.length - a.stored.length);
   const unnamed = moved.find((m) => !m.room);
   const parts: string[] = [];
-  if (named.length === 1) parts.push(`${events(named[0].count)} under "${named[0].room}", which room_name does not list`);
+  if (named.length === 1) parts.push(`${events(named[0].stored.length)} under "${named[0].room}", which room_name does not list`);
   else if (named.length > 1) {
-    const total = named.reduce((sum, m) => sum + m.count, 0);
-    parts.push(`${events(total)} under rooms room_name does not list: ${named.map((m) => `"${m.room}" (${m.count})`).join(", ")}`);
+    const total = new Set(named.flatMap((m) => m.stored)).size;
+    parts.push(`${events(total)} under rooms room_name does not list: ${named.map((m) => `"${m.room}" (${m.stored.length})`).join(", ")}`);
   }
-  if (unnamed) parts.push(`${unnamed.count} stored event${unnamed.count === 1 ? " now names" : "s now name"} no room`);
+  if (unnamed) parts.push(`${unnamed.stored.length} stored event${unnamed.stored.length === 1 ? " now names" : "s now name"} no room`);
   return parts.join("; ");
 }
 
