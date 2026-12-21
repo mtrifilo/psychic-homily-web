@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { squarespaceEventsAdapter } from "../src/lib/feeds/squarespaceEvents";
 import { adapterFor, readFeed, FeedError } from "../src/lib/feeds";
 import { screenEvents } from "../src/lib/feeds/screen";
+import { compareEvents, eventEntries } from "../src/lib/feeds/eventList";
 import type { FeedFetcher, FeedPageContext, FeedRun } from "../src/lib/feeds/types";
 
 /** A synthetic events collection shaped like <page>?format=json. */
@@ -55,13 +56,15 @@ describe("squarespace-events: startDate (epoch ms) to the venue-local day and cl
     expect(east).toMatchObject({ date: "2026-12-22", musicAt: "12:30 AM" });
   });
 
-  test("a missing start has no day; a start that is not a number reaches the date check as written", () => {
-    const events = parse("America/Los_Angeles", withUpcoming([{ id: "x1", title: "A" }, { id: "x2", title: "B", startDate: "soon" }]));
+  test("a missing start has no day; a start that is not a number in the Date range reaches the date check as written", () => {
+    const events = parse("America/Los_Angeles", withUpcoming([{ id: "x1", title: "A" }, { id: "x2", title: "B", startDate: "soon" }, { id: "x3", title: "C", startDate: 1e17 }]));
     expect(events[0].date).toBeNull();
     expect(events[0].musicAt).toBeUndefined();
     expect(events[1].date).toBe("soon");
+    expect(events[2].date).toBe("100000000000000000");
     const screened = screenEvents(events, undefined, "America/Los_Angeles", context("America/Los_Angeles").window);
     expect(screened.dropped.undated).toBe(1);
+    expect(screened.checks.find((c) => c.name === "dates")?.measured).toContain("2 of 2 dates");
     expect(screened.checks.find((c) => c.name === "dates")?.passed).toBe(false);
   });
 });
@@ -133,16 +136,57 @@ describe("squarespace-events: rooms, titles and acts", () => {
     expect(fair.title).toBe("Winter Fair: Local Makers Night");
   });
 
-  test("a title that is only a date names no act and no title, and the event is still counted", () => {
+  test("a title that is only a date names no act; its excerpt, as plain text, is its title; the event is still counted", () => {
     const events = parse("America/Los_Angeles");
     const dated = events[2];
-    expect(dated).toEqual({ date: "2026-12-26", musicAt: "8:00 PM", acts: [], feedId: "aaaaaaaaaaaaaaaaaaaaaaa3" });
+    expect(dated).toEqual({
+      date: "2026-12-26",
+      musicAt: "8:00 PM",
+      acts: [],
+      title: "Band One, Band Two, Band Three",
+      feedId: "aaaaaaaaaaaaaaaaaaaaaaa3",
+    });
     const screened = screenEvents(events, undefined, "America/Los_Angeles", context("America/Los_Angeles").window);
     expect(screened.upcoming.map((e) => e.feedId)).toContain("aaaaaaaaaaaaaaaaaaaaaaa3");
   });
 
+  test("a lineup edit in a date-only excerpt reads as changed against the stored event list", () => {
+    const today = "2026-12-21";
+    const window = { today, boundDay: "2028-06-21" };
+    const read = (excerpt: string) => {
+      const doc = JSON.parse(BODY);
+      doc.upcoming[2].excerpt = excerpt;
+      return screenEvents(parse("America/Los_Angeles", JSON.stringify(doc)), undefined, "America/Los_Angeles", window).upcoming;
+    };
+    const stored = eventEntries(read("<p>Band One, Band Two, Band Three</p>"));
+    const changes = compareEvents(eventEntries(read("<p>Band One, Band Four</p>")), stored, today);
+    expect(changes.changed.count).toBe(1);
+    expect(changes.changed.sample).toEqual([{ date: "2026-12-26", title: "Band One, Band Four" }]);
+    expect(changes.new.count + changes.gone.count).toBe(0);
+    expect(compareEvents(eventEntries(read("<p>Band One, Band Two, Band Three</p>")), stored, today).changed.count).toBe(0);
+  });
+
+  test("a date-only excerpt loses its tags and entities, is capped at 200 characters, and an empty one gives no title", () => {
+    const long = `<p>${"Band ".repeat(60)}</p>`;
+    const events = parse(
+      "America/Los_Angeles",
+      withUpcoming([
+        { id: "e1", title: "Saturday, December 26, 2026", startDate: 1798344000000, excerpt: "<p>Rivets &amp; Rust</p><p>The&nbsp;Larks</p>" },
+        { id: "e2", title: "Saturday, December 26, 2026", startDate: 1798344000000, excerpt: long },
+        { id: "e3", title: "Saturday, December 26, 2026", startDate: 1798344000000, excerpt: "<p> </p>" },
+        { id: "e4", title: "Saturday, December 26, 2026", startDate: 1798344000000 },
+      ]),
+    );
+    expect(events[0].title).toBe("Rivets & Rust The Larks");
+    expect([...events[1].title!].length).toBeLessThanOrEqual(200);
+    expect(events[1].title!.startsWith("Band Band")).toBe(true);
+    expect(events[2].title).toBeUndefined();
+    expect(events[3].title).toBeUndefined();
+    expect(events.every((e) => e.acts.length === 0)).toBe(true);
+  });
+
   test("date-only titles in other spellings are recognised; a title with anything more is not", () => {
-    const onlyDates = ["Saturday, December 26, 2026", "Sat, Dec 26", "Sat. Dec. 26th, 2026", "December 26", "Thurs Jan 7", "12/26", "12/26/2026"];
+    const onlyDates = ["Saturday, December 26, 2026", "Saturday - December 26, 2026", "Sat, Dec 26", "Sat. Dec. 26th, 2026", "December 26", "Thurs Jan 7", "12/26", "12/26/2026"];
     const notOnlyDates = ["December 26 with The Larks", "Friday Night Live", "Sat Dec 26 8pm", "June", "The Mays"];
     const events = parse(
       "America/Los_Angeles",
