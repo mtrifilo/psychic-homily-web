@@ -146,7 +146,8 @@ type ArtistRelationshipServiceInterface interface {
 	CountRelationshipsByType(artistID uint) (map[string]int, error)
 	GetRelationshipProvenance(artistA, artistB uint) (*RelationshipProvenance, error)
 
-	// Voting (only for non-auto-derived, typically "similar")
+	// Voting. Vote and RemoveVote refuse an auto_derived relationship with
+	// apperrors.CodeArtistRelationshipComputed and write nothing.
 	Vote(artistA, artistB uint, relType string, userID uint, isUpvote bool) error
 	RemoveVote(artistA, artistB uint, relType string, userID uint) error
 	GetUserVote(artistA, artistB uint, relType string, userID uint) (*catalogm.ArtistRelationshipVote, error)

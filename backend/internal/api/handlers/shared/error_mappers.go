@@ -175,15 +175,20 @@ func MapNotificationFilterError(err error) error {
 // detail: the request is well formed and the artist is deletable, just not BY
 // THIS CALLER. A 409 would tell the client to change the artist and retry; a 403
 // tells it to escalate to an admin, which is the only thing that works.
+//
+// RelationshipComputed → 422 for the opposite reason: no caller, admin
+// included, may vote on a computed link, so the refusal is a domain rule about
+// the link and not a permission of the caller.
 func MapArtistError(err error) error {
 	var artistErr *apperrors.ArtistError
 	if errors.As(err, &artistErr) {
 		switch artistErr.Code {
-		case apperrors.CodeArtistNotFound, apperrors.CodeArtistAliasNotFound, apperrors.CodeArtistRelationshipNotFound:
+		case apperrors.CodeArtistNotFound, apperrors.CodeArtistAliasNotFound,
+			apperrors.CodeArtistRelationshipNotFound, apperrors.CodeArtistRelationshipVoteNotFound:
 			return huma.Error404NotFound(artistErr.Message)
 		case apperrors.CodeArtistExists, apperrors.CodeArtistAliasExists, apperrors.CodeArtistHasShows:
 			return huma.Error409Conflict(artistErr.Message)
-		case apperrors.CodeArtistMergeSelf, apperrors.CodeArtistInvalidField:
+		case apperrors.CodeArtistMergeSelf, apperrors.CodeArtistInvalidField, apperrors.CodeArtistRelationshipComputed:
 			return huma.Error422UnprocessableEntity(artistErr.Message)
 		case apperrors.CodeArtistHasOtherUsersEngagement:
 			return huma.Error403Forbidden(artistErr.Message)

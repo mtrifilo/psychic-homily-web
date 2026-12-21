@@ -323,6 +323,81 @@ func TestRemoveVote_MissingType(t *testing.T) {
 	testhelpers.AssertHumaError(t, err, 422)
 }
 
+// voteErrorCases are the service answers both vote handlers translate.
+var voteErrorCases = []struct {
+	name   string
+	err    error
+	status int
+}{
+	{"computed link refused", apperrors.ErrArtistRelationshipComputed(), 422},
+	{"relationship not found", apperrors.ErrArtistRelationshipNotFound(), 404},
+	{"vote not found", apperrors.ErrArtistRelationshipVoteNotFound(), 404},
+	{"infrastructure fault", fmt.Errorf("connection reset"), 500},
+}
+
+func TestVote_MapsServiceErrors(t *testing.T) {
+	for _, tc := range voteErrorCases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := NewArtistRelationshipHandler(
+				&testhelpers.MockArtistRelationshipService{
+					VoteFn: func(artistA, artistB uint, relType string, userID uint, isUpvote bool) error {
+						return tc.err
+					},
+				},
+				nil,
+			)
+			ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
+			req := &VoteRelationshipRequest{SourceID: "1", TargetID: "2"}
+			req.Body.Type = "shared_bills"
+			req.Body.IsUpvote = true
+
+			_, err := h.VoteHandler(ctx, req)
+			testhelpers.AssertHumaError(t, err, tc.status)
+		})
+	}
+}
+
+func TestRemoveVote_MapsServiceErrors(t *testing.T) {
+	for _, tc := range voteErrorCases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := NewArtistRelationshipHandler(
+				&testhelpers.MockArtistRelationshipService{
+					RemoveVoteFn: func(artistA, artistB uint, relType string, userID uint) error {
+						return tc.err
+					},
+				},
+				nil,
+			)
+			ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
+			req := &RemoveRelationshipVoteRequest{SourceID: "1", TargetID: "2", Type: "shared_bills"}
+
+			_, err := h.RemoveVoteHandler(ctx, req)
+			testhelpers.AssertHumaError(t, err, tc.status)
+		})
+	}
+}
+
+func TestVoteHandlers_SucceedWithNoContent(t *testing.T) {
+	h := NewArtistRelationshipHandler(
+		&testhelpers.MockArtistRelationshipService{
+			VoteFn:       func(uint, uint, string, uint, bool) error { return nil },
+			RemoveVoteFn: func(uint, uint, string, uint) error { return nil },
+		},
+		nil,
+	)
+	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
+
+	voteReq := &VoteRelationshipRequest{SourceID: "1", TargetID: "2"}
+	voteReq.Body.Type = "similar"
+	if _, err := h.VoteHandler(ctx, voteReq); err != nil {
+		t.Errorf("vote: unexpected error %v", err)
+	}
+	removeReq := &RemoveRelationshipVoteRequest{SourceID: "1", TargetID: "2", Type: "similar"}
+	if _, err := h.RemoveVoteHandler(ctx, removeReq); err != nil {
+		t.Errorf("remove vote: unexpected error %v", err)
+	}
+}
+
 // --- splitAndTrim ---
 
 func TestSplitAndTrim(t *testing.T) {
