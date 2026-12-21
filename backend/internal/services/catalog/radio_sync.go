@@ -256,18 +256,12 @@ func (s *RadioService) RunStationSync(ctx context.Context, stationID uint, opts 
 	//    terminal (cancelled) — leave it, and skip the health rollup (a manual cancel
 	//    is not a station-health signal).
 	now := time.Now()
+	closeCols := out.counterColumns(now)
+	closeCols["status"] = out.status
+	closeCols["finished_at"] = now
 	res := s.db.Model(&catalogm.RadioSyncRun{}).
 		Where("id = ? AND status = ?", run.ID, catalogm.RadioSyncRunStatusRunning).
-		Updates(map[string]any{
-			"status":            out.status,
-			"finished_at":       now,
-			"episodes_found":    out.episodesFound,
-			"episodes_imported": out.episodesImported,
-			"plays_imported":    out.playsImported,
-			"plays_matched":     out.playsMatched,
-			"plays_unmatched":   out.playsUnmatched,
-			"updated_at":        now,
-		})
+		Updates(closeCols)
 	if res.Error != nil {
 		return &RunStationSyncResult{RunID: run.ID, Status: out.status, Import: out.importResult, Discover: out.discoverResult},
 			fmt.Errorf("close sync run %d: %w", run.ID, res.Error)
@@ -281,14 +275,7 @@ func (s *RadioService) RunStationSync(ctx context.Context, stationID uint, opts 
 		// cancelled status and do NOT roll up health.
 		if err := s.db.Model(&catalogm.RadioSyncRun{}).
 			Where("id = ? AND status = ?", run.ID, catalogm.RadioSyncRunStatusCancelled).
-			Updates(map[string]any{
-				"episodes_found":    out.episodesFound,
-				"episodes_imported": out.episodesImported,
-				"plays_imported":    out.playsImported,
-				"plays_matched":     out.playsMatched,
-				"plays_unmatched":   out.playsUnmatched,
-				"updated_at":        time.Now(),
-			}).Error; err != nil {
+			Updates(out.counterColumns(time.Now())).Error; err != nil {
 			slog.Warn("radio: recording a cancelled run's counters failed", "run_id", run.ID, "error", err)
 		}
 		return &RunStationSyncResult{
@@ -365,6 +352,19 @@ type syncOutcome struct {
 	discoverResult *contracts.RadioDiscoverResult
 }
 
+// counterColumns returns the run row's counter columns set to this outcome's
+// counts, with updated_at.
+func (o syncOutcome) counterColumns(updatedAt time.Time) map[string]any {
+	return map[string]any{
+		"episodes_found":    o.episodesFound,
+		"episodes_imported": o.episodesImported,
+		"plays_imported":    o.playsImported,
+		"plays_matched":     o.playsMatched,
+		"plays_unmatched":   o.playsUnmatched,
+		"updated_at":        updatedAt,
+	}
+}
+
 // runError is one categorized error destined for radio_sync_run_errors.
 type runError struct {
 	category   string
@@ -403,7 +403,7 @@ func (s *RadioService) executeSyncMode(stationID, runID uint, opts RunStationSyn
 		// backfill's progressFn makes.
 		var cancelled bool
 		cancelCheck := func() bool {
-			cancelled = cancelled || s.isSyncRunCancelled(runID)
+			cancelled = s.isSyncRunCancelled(runID)
 			return cancelled
 		}
 		res, err := s.fetchNewEpisodes(stationID, opts.Trigger, opts.ShowID, cancelCheck)
