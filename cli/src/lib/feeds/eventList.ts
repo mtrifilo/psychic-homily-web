@@ -35,13 +35,16 @@ export const EVENT_HASH_VERSION = "ph-feed-event/v1";
 /** Printable ASCII with no space: the backend's whole rule on a key's characters. */
 const KEY_CHARACTERS = /^[!-~]+$/;
 
+/** How a key built from the feed's own id starts. */
+const ID_KEY_PREFIX = "id:";
+
 /**
  * The longest feed id used in a key: room for the "id:" prefix and the
  * longest "#n" suffix (n at most MAX_STORED_EVENTS + 1, as suffixes skip
  * taken keys) inside MAX_EVENT_KEY_LENGTH. A longer id falls back to the
  * date-and-title key.
  */
-const MAX_FEED_ID_LENGTH = MAX_EVENT_KEY_LENGTH - "id:".length - `#${MAX_STORED_EVENTS + 1}`.length;
+const MAX_FEED_ID_LENGTH = MAX_EVENT_KEY_LENGTH - ID_KEY_PREFIX.length - `#${MAX_STORED_EVENTS + 1}`.length;
 
 /** How many events of each kind a report names. */
 export const CHANGE_SAMPLE_SIZE = 3;
@@ -107,7 +110,7 @@ function reportTitle(event: FeedEvent): string {
 
 function baseKey(event: FeedEvent): string {
   const id = event.feedId;
-  if (id !== undefined && id.length <= MAX_FEED_ID_LENGTH && KEY_CHARACTERS.test(id)) return `id:${id}`;
+  if (id !== undefined && id.length <= MAX_FEED_ID_LENGTH && KEY_CHARACTERS.test(id)) return `${ID_KEY_PREFIX}${id}`;
   return `dt:${event.date}:${sha256(normalisedTitle(event)).slice(0, 24)}`;
 }
 
@@ -165,6 +168,51 @@ export function compareEvents(current: StoredEvent[], stored: StoredEvent[], tod
   }
   const gone = stored.filter((e) => e.date >= today && !currentKeys.has(e.key));
   return { new: group(added), changed: group(changed), gone: group(gone) };
+}
+
+/**
+ * The stored events dated `today` or later that the `current` events no
+ * longer hold and the `moved` events do: what listing `moved` alongside
+ * `current` would bring back. A feed-id key is matched as compareEvents
+ * matches it, with `moved` keyed together with `current` as one read keys
+ * them. A date-and-title key is matched on its key without the "#n" suffix
+ * plus its hash, because suffixes are handed out across a whole read and
+ * shift when events leave it, and because unrelated events on one day can
+ * share a title, while an event that only changed room hashes alike (the
+ * room is not hashed). Identical copies are matched by count: the current
+ * events account for the first ones, the moved events for the next. Such an
+ * event is not found once anything else about it changed too, and another
+ * room's row identical in every hashed field stands in for it.
+ */
+export function storedEventsMovedTo(current: FeedEvent[], moved: FeedEvent[], stored: StoredEvent[], today: string): StoredEvent[] {
+  const currentEntries = eventEntries(current);
+  const movedHashes = new Set(moved.map(eventHash));
+  const movedEntries = eventEntries([...current, ...moved]).filter((e) => movedHashes.has(e.hash));
+  const currentKeys = new Set(currentEntries.map((e) => e.key));
+  const movedKeys = new Set(movedEntries.map((e) => e.key));
+  const currentTitled = countBy(currentEntries, titledIdentity);
+  const movedTitled = countBy(movedEntries, titledIdentity);
+  const storedTitledSeen = new Map<string, number>();
+  return stored.filter((e) => {
+    if (e.date < today) return false;
+    if (e.key.startsWith(ID_KEY_PREFIX)) return !currentKeys.has(e.key) && movedKeys.has(e.key);
+    const identity = titledIdentity(e);
+    const nth = (storedTitledSeen.get(identity) ?? 0) + 1;
+    storedTitledSeen.set(identity, nth);
+    // movedTitled counts the current copies too: both are keyed in one read.
+    return nth > (currentTitled.get(identity) ?? 0) && nth <= (movedTitled.get(identity) ?? 0);
+  });
+}
+
+function countBy<T>(items: T[], key: (item: T) => string): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const item of items) counts.set(key(item), (counts.get(key(item)) ?? 0) + 1);
+  return counts;
+}
+
+/** A date-and-title keyed event's identity across reads: its key without the "#n" suffix, and its hash. */
+function titledIdentity(e: StoredEvent): string {
+  return `${e.key.replace(/#\d+$/, "")} ${e.hash}`;
 }
 
 /** Whether a comparison found anything for an agent to refresh. */
