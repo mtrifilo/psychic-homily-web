@@ -1080,7 +1080,10 @@ func (suite *RadioServiceIntegrationTestSuite) TestGetAsHeardOnForArtist_Unreach
 	station := suite.createStation("KEXP")
 	show := suite.createShow(station.ID, "Morning Show")
 	artist := suite.createArtist("Low")
-	_, other := suite.createSameDaySiblings(show.ID, "2026-04-01")
+	winner, other := suite.createSameDaySiblings(show.ID, "2026-04-01")
+	// An empty sibling that is not on air loses the day URL, so the winner
+	// holds a play to keep it and leave the sibling unreachable.
+	suite.createPlay(winner.ID, 1, "Someone Else")
 	suite.createLinkedPlay(other.ID, 9, "Early Set", &artist.ID, nil)
 
 	resp, err := suite.radioService.GetAsHeardOnForArtist(artist.ID)
