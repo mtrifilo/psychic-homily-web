@@ -64,15 +64,16 @@ const (
 //
 // # Shared enrichment engine (PSY-1208, PSY-1266)
 //
-// It holds the shared *Enricher — the same instance the Phase-A sweep holds — which
-// owns the per-entity enrichers (EnrichPhotos / EnrichCovers) and, critically, the
-// ONE process-wide MusicBrainz client. Reusing it keeps ALL MB traffic (sweep +
-// outbox + discovery) under a single mutex-serialized ~1 req/s throttle; a second
-// client would double the rate and trip MB's sticky 503 penalty. The sweep's ticker
-// is the backfill trigger; this poller is the prompt trigger; both drive the same
-// Enricher, and run safely concurrently because the shared MB mutex serializes their
-// lookups. (The outbox does NOT stamp the attempted_at memo — that is the sweep's
-// alone; see above.)
+// It holds an *Enricher, which owns the per-entity enrichers (EnrichPhotos /
+// EnrichCovers), over a view of the ONE process-wide MusicBrainz client. Every view
+// shares one mutex-serialized ~1 req/s throttle, so ALL MB traffic (sweep + outbox +
+// discovery) stays under it; a separate client would double the rate. The view must
+// be one that never waits on a decline back-off (the client from
+// pipeline.NewMusicBrainzClient, not a WithDeclineRetry view): the poller holds its
+// claims across MB calls and must finish inside staleReclaim, and a declined entity
+// is left for the sweep. The sweep's ticker is the backfill trigger, with its own
+// Enricher over a retrying view; this poller is the prompt trigger. (The outbox does
+// NOT stamp the attempted_at memo; that is the sweep's alone; see above.)
 //
 // # Concurrency + recovery
 //
@@ -100,7 +101,7 @@ const (
 // minute default. Re-measure before growing batch or accepting slower providers.
 type ImageEnrichOutboxPoller struct {
 	db       *gorm.DB
-	enricher *Enricher // shared engine: enrichers + the one MB client (PSY-1208/1266); see type doc
+	enricher *Enricher // enrichers over a never-waiting view of the one MB client; see type doc
 
 	// queue owns claim/finalize/reclaim/prune. These mechanics were built here
 	// (PSY-1247) and extracted to shared in PSY-1572 so enrichment_queue, which
@@ -119,8 +120,8 @@ type ImageEnrichOutboxPoller struct {
 	logger *slog.Logger
 }
 
-// NewImageEnrichOutboxPoller constructs the poller. enricher MUST be the same
-// *Enricher wired into the sweep in the container, so the shared MB client is reused.
+// NewImageEnrichOutboxPoller constructs the poller. enricher MUST run over a view of
+// the process-wide MB client that never waits on a decline back-off; see the type doc.
 func NewImageEnrichOutboxPoller(database *gorm.DB, enricher *Enricher) *ImageEnrichOutboxPoller {
 	if database == nil {
 		database = db.GetDB()

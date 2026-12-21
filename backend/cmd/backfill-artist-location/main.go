@@ -102,7 +102,7 @@ func main() {
 	report, err := enrich.BackfillArtistLocations(
 		database,
 		catalog.NewBandcampProfileResolver(),
-		pipeline.NewMusicBrainzClient(),
+		pipeline.NewMusicBrainzClient().WithDeclineRetry(),
 		enrich.Options{
 			DryRun:          !confirm,
 			Limit:           limit,

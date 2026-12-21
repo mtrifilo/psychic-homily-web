@@ -43,7 +43,9 @@ type EnrichmentService struct {
 // ONE *MusicBrainzClient and passes the same instance here and to
 // NewDiscoverMusicService, so a single mutex-serialized throttle enforces a true
 // ~1 req/s across ALL MusicBrainz calls in the process (MB blocks for exceeding
-// ~1 req/s/IP).
+// ~1 req/s/IP). Its worker holds queue claims with a reclaim deadline across
+// MusicBrainz calls, so it must get a view that never waits on a decline
+// back-off (the client from NewMusicBrainzClient).
 func NewEnrichmentService(
 	database *gorm.DB,
 	artistService contracts.ArtistServiceInterface,
@@ -214,8 +216,12 @@ func (s *EnrichmentService) EnrichShow(ctx context.Context, showID uint) (*contr
 		return result, nil
 	default:
 	}
-	mbResults := s.enrichMusicBrainz(show.Artists)
+	mbResults := s.enrichMusicBrainz(ctx, show.Artists)
 	result.MusicBrainz = mbResults
+	// A step cut short by ctx is not completed.
+	if ctx.Err() != nil {
+		return result, nil
+	}
 	result.CompletedSteps = append(result.CompletedSteps, "musicbrainz")
 
 	// Step 3: SeatGeek cross-reference
@@ -305,8 +311,9 @@ func (s *EnrichmentService) enrichArtistMatching(artists []catalogm.Artist, show
 	return results
 }
 
-// enrichMusicBrainz performs MusicBrainz lookups for unlinked artists.
-func (s *EnrichmentService) enrichMusicBrainz(artists []catalogm.Artist) []contracts.MBEnrichment {
+// enrichMusicBrainz performs MusicBrainz lookups for unlinked artists. It
+// stops at the first lookup that fails because ctx is done.
+func (s *EnrichmentService) enrichMusicBrainz(ctx context.Context, artists []catalogm.Artist) []contracts.MBEnrichment {
 	var results []contracts.MBEnrichment
 
 	for _, artist := range artists {
@@ -331,8 +338,11 @@ func (s *EnrichmentService) enrichMusicBrainz(artists []catalogm.Artist) []contr
 		}
 
 		// Search MusicBrainz
-		mbResult, err := s.mbClient.SearchArtist(artist.Name)
+		mbResult, err := s.mbClient.SearchArtist(ctx, artist.Name)
 		if err != nil {
+			if ctx.Err() != nil {
+				return results
+			}
 			s.logger.Warn("musicbrainz lookup failed",
 				"artist", artist.Name,
 				"error", err,

@@ -73,7 +73,7 @@ func main() {
 
 	// One shared MusicBrainz client (PSY-1208), adapted to the catalog enricher's
 	// interfaces so the catalog package needn't depend on the pipeline package.
-	mb := mbadapter.NewArtistAdapter(pipeline.NewMusicBrainzClient())
+	mb := mbadapter.NewArtistAdapter(pipeline.NewMusicBrainzClient().WithDeclineRetry())
 
 	wd := catalog.NewWikidataClient()
 	defer wd.Close()

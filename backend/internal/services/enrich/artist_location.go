@@ -67,8 +67,10 @@ func (l ResolvedLocation) isZero() bool {
 // mbErrorBreakerThreshold is how many CONSECUTIVE MusicBrainz errors trip the
 // circuit breaker: after this many in a row, MusicBrainz is disabled for the
 // rest of the run (remaining artists use Bandcamp only). Without it a sustained
-// MB rate-limit / outage would make every remaining artist pay a doomed
-// ~1s-throttled call, dragging the run on for minutes and prolonging the IP ban.
+// MB rate-limit / outage would make every remaining artist pay a doomed call:
+// about one pacing slot on a client that never waits, and up to the client's
+// full retry budget of back-offs on a WithDeclineRetry view until that view
+// stops retrying.
 const mbErrorBreakerThreshold = 5
 
 // Options configures a backfill run.
