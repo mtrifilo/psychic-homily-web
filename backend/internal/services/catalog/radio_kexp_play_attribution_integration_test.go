@@ -7,7 +7,7 @@ import (
 )
 
 // Two back-to-back KEXP broadcasts imported through importEpisode: both have no
-// end_time, so each one's fetch range holds the other's plays.
+// end_time, so each one's fetch range holds plays filed under the other.
 // Every play is stored under exactly one episode, the broadcast KEXP files it
 // under, including the boundary play that aired after the second broadcast
 // started.

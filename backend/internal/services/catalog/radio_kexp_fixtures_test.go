@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 // kexpBoundaryPlays copies the trackplays KEXP's /v2/plays served around the
@@ -32,9 +33,10 @@ func kexpBoundaryPlays() []map[string]interface{} {
 }
 
 // newKEXPBoundaryServer serves the two broadcasts' details without end_time
-// (KEXP's detail responses for both carry no end_time key) and every boundary
-// play on one page. playsQuery, when non-nil, receives the last plays request's
-// raw query.
+// (KEXP's detail responses for both carry no end_time key) and, on one page,
+// the boundary plays whose air time is in [airdate_after, airdate_before) of the
+// request, so the fetch range and the filing are both exercised. playsQuery, when non-nil,
+// receives the last plays request's raw query.
 func newKEXPBoundaryServer(t *testing.T, playsQuery *string) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -48,7 +50,20 @@ func newKEXPBoundaryServer(t *testing.T, playsQuery *string) *httptest.Server {
 		if playsQuery != nil {
 			*playsQuery = r.URL.RawQuery
 		}
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{"next": nil, "results": kexpBoundaryPlays()})
+		after, errA := time.Parse(time.RFC3339, r.URL.Query().Get("airdate_after"))
+		before, errB := time.Parse(time.RFC3339, r.URL.Query().Get("airdate_before"))
+		if errA != nil || errB != nil {
+			http.Error(w, "airdate_after and airdate_before required", http.StatusBadRequest)
+			return
+		}
+		results := []map[string]interface{}{}
+		for _, p := range kexpBoundaryPlays() {
+			aired, err := time.Parse(time.RFC3339, p["airdate"].(string))
+			if err == nil && !aired.Before(after) && aired.Before(before) {
+				results = append(results, p)
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"next": nil, "results": results})
 	})
 	return httptest.NewServer(mux)
 }
