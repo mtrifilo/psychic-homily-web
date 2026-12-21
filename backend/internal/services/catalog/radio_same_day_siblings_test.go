@@ -98,9 +98,9 @@ func (suite *RadioServiceIntegrationTestSuite) TestGetEpisodeByShowAndDate_AllEm
 	station := suite.createStation("Sibling FM")
 	now := time.Now().UTC()
 	airDate := now.Format(airDateLayout)
-	liveStart, liveEnd := now.Add(-30*time.Minute), now.Add(30*time.Minute)
-	laterStart := now.Add(-10 * time.Minute)
-	closedEnd := now.Add(-5 * time.Minute)
+	liveStart, liveEnd := now.Add(-3*time.Hour), now.Add(3*time.Hour)
+	laterStart := now.Add(-2 * time.Hour)
+	closedEnd := now.Add(-1 * time.Hour)
 
 	cases := []struct {
 		name     string
