@@ -92,6 +92,32 @@ func (suite *RadioServiceIntegrationTestSuite) TestGetEpisodeByShowAndDate_LiveE
 		"an on-air sibling with no plays yet must keep the day URL")
 }
 
+// When no sibling has stored plays, an on-air row beats a later-starting row
+// that is not on air, whether that row has no end or a window already closed.
+func (suite *RadioServiceIntegrationTestSuite) TestGetEpisodeByShowAndDate_AllEmptyOnAirSiblingBeatsLaterOffAir() {
+	station := suite.createStation("Sibling FM")
+	now := time.Now().UTC()
+	airDate := now.Format(airDateLayout)
+	liveStart, liveEnd := now.Add(-30*time.Minute), now.Add(30*time.Minute)
+	laterStart := now.Add(-10 * time.Minute)
+	closedEnd := now.Add(-5 * time.Minute)
+
+	cases := []struct {
+		name     string
+		laterEnd *time.Time
+	}{
+		{name: "Open Ended Later", laterEnd: nil},
+		{name: "Closed Later", laterEnd: &closedEnd},
+	}
+	for _, tc := range cases {
+		show := suite.createShow(station.ID, tc.name)
+		live := suite.createSibling(show.ID, airDate, "on-air", &liveStart, &liveEnd, 0)
+		suite.createSibling(show.ID, airDate, "later-off-air", &laterStart, tc.laterEnd, 0)
+
+		suite.Equal(live.ID, suite.resolveByDate(show.ID, airDate), tc.name)
+	}
+}
+
 // A sibling with a start and no end is never on air, so with no plays it
 // loses to an earlier sibling with plays.
 func (suite *RadioServiceIntegrationTestSuite) TestGetEpisodeByShowAndDate_OpenEndedEmptySiblingLoses() {

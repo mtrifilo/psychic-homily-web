@@ -887,8 +887,10 @@ func (s *RadioService) GetEpisodeByShowAndDate(showID uint, airDate string) (*co
 	// pick. Time-varying by design: with an aired sibling and a pre-published
 	// later-today one, the same URL resolves to the aired row until the later
 	// window passes, then to the newly-aired row. The pick also depends on
-	// stored plays: a sibling whose window has ended with no plays yet yields
-	// the URL to a sibling with plays until its own plays are stored.
+	// stored plays: a sibling with no stored plays that is not on air
+	// (windowless, open-ended, or past its end) yields the URL to an aired
+	// sibling that has stored plays or is on air, until its own plays are
+	// stored.
 	err := s.db.Preload("Show.Station").
 		Where("show_id = ? AND air_date = ?", showID, airDate).
 		Order(episodeByDateOrderSQL("radio_episodes")).
@@ -1297,16 +1299,15 @@ func stationLocalAiredDateBoundSQL(prefix string) string {
 // below the windowed-aired rows, rather than scrambling the top; id DESC stays
 // as the final deterministic tiebreaker. NOTE the ordering is a function of DB
 // now(), not just stored data: a same-day pre-published row jumps from the
-// sink to its aired slot the instant its window passes, so by-date resolution
-// and offset pagination can shift across that instant (accepted: once per
-// airing, today's rows only). Used by the "Latest playlists" feeds
-// (episodeRows), the per-show archive (GetEpisodes), the now-playing per-show
-// latest-episode selector (latestEpisodeForShow), the station-wide now-playing
-// fallback (latestStationPlayedEpisode), the shows directory and search, and
-// the as-heard-on episode rank. The by-date pick (episodeByDateOrderSQL) is
-// this order with one extra key, so it agrees with these surfaces on the
-// same-day winner except where that winner has no stored plays and is not on
-// air while a sibling does or is.
+// sink to its aired slot the instant its window passes, so offset pagination
+// over this order can shift across that instant (accepted: once per airing,
+// today's rows only). Used by the "Latest playlists" feeds (episodeRows), the
+// per-show archive (GetEpisodes), the now-playing per-show latest-episode
+// selector (latestEpisodeForShow), the station-wide now-playing fallback
+// (latestStationPlayedEpisode), the shows directory and search, and the
+// as-heard-on episode rank. The by-date pick (episodeByDateOrderSQL) is this
+// order with one extra key, so its same-day winner differs from this order's
+// only where this order's winner has no stored plays and is not on air.
 // `prefix` qualifies the columns ("re." in the joined feed query, "" in
 // single-table queries) and MUST be a compile-time literal: the result is
 // interpolated into ORDER BY unparameterized.
@@ -1319,19 +1320,29 @@ func episodeLatestFirstOrderSQL(prefix string) string {
 // with one key between the not-yet-started sink and the air window, which ranks
 // a row with no radio_plays rows that is not on air below its same-day
 // siblings. "On air" is ComputeEpisodeStatus's live rule evaluated at DB now():
-// started, with an end, and not yet past it. When every sibling has plays, or
-// none does, the key ties and the latest-first order decides. Used by the
-// by-date detail lookup (GetEpisodeByShowAndDate) and the as-heard-on
-// addressable check (asHeardOnEntriesSQL), so an as-heard-on link always names
-// a row on the page it opens.
+// started, with an end, and not yet past it, so a windowless row and a row
+// with a start and no end are never on air. Stored rows decide, not
+// play_count: the page renders the radio_plays rows, and the denormalized
+// counter can disagree with them (airedEpisodeVisibleSQL reads the counter
+// instead and is not a by-date pick). The key ties when every sibling has
+// stored plays, or when none has stored plays and none is on air; the
+// latest-first order then decides. Otherwise an empty row that is not on air
+// ranks below its siblings, so an on-air row with no plays yet beats a
+// later-starting empty row that is not on air. The pick moves whenever a
+// sibling's plays are stored or removed, on any day, as well as when a window
+// opens or closes. Used by the by-date detail lookup (GetEpisodeByShowAndDate)
+// and the as-heard-on addressable check (asHeardOnEntriesSQL), so for the same
+// stored plays and DB now() an as-heard-on link names a row on the page it
+// opens.
 //
 // `alias` names the radio_episodes table or alias without the trailing dot
-// ("radio_episodes", "w") and MUST be a compile-time literal: the result is
-// interpolated into ORDER BY unparameterized. It is required because the plays
-// test is a correlated subquery, where an unqualified id would bind to
-// radio_plays.id.
+// ("radio_episodes", "w"), unlike the prefix the other order helpers take,
+// and MUST be a compile-time literal: the result is interpolated into ORDER
+// BY unparameterized. It cannot be empty because the plays test is a
+// correlated subquery, where an unqualified id would bind to radio_plays.id;
+// anything that is not a bare SQL identifier panics.
 func episodeByDateOrderSQL(alias string) string {
-	prefix := alias + "."
+	prefix := mustSQLIdentifier(alias) + "."
 	emptyAndNotLive := fmt.Sprintf(
 		"CASE WHEN NOT EXISTS (SELECT 1 FROM radio_plays stored_play WHERE stored_play.episode_id = %[1]sid)"+
 			" AND NOT (%[1]sstarts_at IS NOT NULL AND %[1]sstarts_at <= now() AND %[1]sends_at IS NOT NULL AND now() <= %[1]sends_at)"+

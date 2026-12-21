@@ -92,3 +92,19 @@ func TestEpisodeByDateOrderSQL(t *testing.T) {
 		}
 	}
 }
+
+// TestEpisodeByDateOrderSQL_RejectsNonIdentifierAlias pins that an empty
+// alias (which would leave the plays subquery's id unqualified) and a
+// dotted prefix both panic instead of producing broken SQL.
+func TestEpisodeByDateOrderSQL_RejectsNonIdentifierAlias(t *testing.T) {
+	for _, alias := range []string{"", "re.", "w.id", "w; DROP TABLE x"} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("episodeByDateOrderSQL(%q): want a panic", alias)
+				}
+			}()
+			_ = episodeByDateOrderSQL(alias)
+		}()
+	}
+}

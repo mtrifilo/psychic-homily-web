@@ -2059,16 +2059,15 @@ func (suite *RadioServiceIntegrationTestSuite) TestGetEpisodes_SameDayAiredBeats
 }
 
 // TestGetEpisodeByShowAndDate_SameDaySiblingsResolveToListWinner pins the
-// PSY-1297 by-date resolution: with same-day siblings and no stored plays on
-// any of them, the day-keyed lookup returns the row the list surfaces rank
-// first. The three-sibling insertion
-// order is chosen so every plausible mutant fails: future is the LOWEST id
-// (an unordered First — primary-key ASC, i.e. a revert of the Order call —
-// picks it), popup is the HIGHEST id (the old air_date DESC, id DESC clause
-// picks it), and a sink-less starts_at DESC also picks future. Only the full
-// shipped clause resolves to aired. Also exercises GORM's First composing
-// with the custom raw Order (First appends a primary-key ASC key AFTER ours;
-// unreachable behind id DESC).
+// by-date resolution when no sibling has stored plays and none is on air: the
+// day-keyed lookup returns the row the list surfaces rank first. The
+// three-sibling insertion order makes every mutant of the latest-first keys
+// fail: future is the LOWEST id (an unordered First, primary-key ASC, picks
+// it), popup is the HIGHEST id (an air_date DESC, id DESC clause picks it),
+// and a sink-less starts_at DESC also picks future. The stored-plays key ties
+// here; the same-day sibling tests in radio_same_day_siblings_test.go pin it.
+// Also exercises GORM's First composing with the custom raw Order (First
+// appends a primary-key ASC key after ours, unreachable behind id DESC).
 func (suite *RadioServiceIntegrationTestSuite) TestGetEpisodeByShowAndDate_SameDaySiblingsResolveToListWinner() {
 	station := suite.createStation("Lookup FM")
 	show := suite.createShow(station.ID, "Doubleheader")
