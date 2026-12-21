@@ -55,10 +55,11 @@ export interface Recipe {
   /** fetch_config.fetch[0].url */
   url: string;
   /**
-   * fetch_config.room_name: keep only events whose room equals this name
-   * (case and spacing ignored). Needed when a feed serves several rooms.
+   * fetch_config.room_name, one name or a list: keep only events whose room
+   * equals one of these names (case and spacing ignored). Needed when a feed
+   * serves several rooms. Never empty when present.
    */
-  roomName?: string;
+  roomNames?: string[];
 }
 
 /**
@@ -92,5 +93,11 @@ export interface FeedResponse {
   url: string;
 }
 
-/** Fetch a feed URL. Throws FeedError on any failure. */
+/**
+ * Fetch a feed URL. Throws FeedError on any failure. A request is named by its
+ * URL alone (every feed request is a GET with no body and fixed headers):
+ * shareFeedFetches gives one URL's answer to every caller, so a fetch that
+ * ever varies by anything else (a per-recipe header, say) must change that
+ * sharing key too.
+ */
 export type FeedFetcher = (url: string) => Promise<FeedResponse>;

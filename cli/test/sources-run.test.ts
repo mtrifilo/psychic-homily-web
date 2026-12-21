@@ -6,6 +6,7 @@ import {
   checkSource,
   runSourcesRun,
   selectSources,
+  sharedFetchPlan,
   summarize,
   summaryLine,
   writeMode,
@@ -19,6 +20,7 @@ import type { SourceConfigInfo, SourceDetail } from "../src/commands/sources";
 import { APIClient, APIError } from "../src/lib/api";
 import { FeedError, type FeedFetcher } from "../src/lib/feeds/types";
 import { tribeEventsRestAdapter } from "../src/lib/feeds/tribeEventsRest";
+import { prekindleJsonAdapter } from "../src/lib/feeds/prekindleJson";
 import { contentHash } from "../src/lib/feeds/contentHash";
 import { MAX_STORED_EVENTS, type StoredEvent } from "../src/lib/feeds/eventList";
 
@@ -102,6 +104,8 @@ interface World {
   failureBroken?: boolean;
   /** The source row GET /admin/sources/venue/{id} returns; a refresh stamp updates its hash and event list. */
   row?: SourceDetail;
+  /** The rows GET /admin/sources (the stale list) returns. */
+  stale?: SourceDetail[];
 }
 
 function mockClient(world: World) {
@@ -119,6 +123,7 @@ function mockClient(world: World) {
         return { venues: hits };
       }
       if (/^\/venues\/\d+\/shows$/.test(path)) return world.storedBody ?? { total: world.storedUpcoming ?? 0 };
+      if (path === "/admin/sources" && world.stale) return { sources: world.stale, count: world.stale.length };
       if (path === `/admin/sources/venue/${world.row?.entity_id ?? AEG_VENUE.id}`) return world.row ?? source();
       if (/^\/venues\/\d+$/.test(path)) {
         if (venue === "missing") throw new APIError(404, undefined, "Venue not found");
@@ -509,6 +514,11 @@ describe("checkSource: checks", () => {
     expect(kept.outcome).toBe("changed");
     expect(kept.dropped.other_room).toBe(1);
     expect(kept.events_kept).toBe(4);
+    expect(kept.checks.find((c) => c.name === "room")).toEqual({
+      name: "room",
+      passed: true,
+      measured: '4 of 5 events are in room "the birchmere  music hall"',
+    });
   });
 
   test("the hash covers only the upcoming events", async () => {
@@ -546,6 +556,191 @@ describe("checkSource: checks", () => {
     const r = await checkSource(source({ last_content_hash: "abc" }), deps({}).deps, DRY_RUN);
     expect(r.previous_content_hash).toBe("abc");
     expect(r.outcome).toBe("changed");
+  });
+});
+
+// A synthetic feed shaped like Prekindle's organizer-markup response, for a
+// venue whose two rooms (Indoor, Outdoor) share one organizer feed.
+const PREKINDLE_URL = "https://www.prekindle.com/api/events/organizer-markup/1000000000000000001";
+const MOHAWK_VENUE: Venue = { id: 166, name: "Mohawk", city: "Austin", state: "TX", timezone: "America/Chicago" };
+const MOHAWK_ROOMS = ["Mohawk Indoor", "Mohawk Outdoor"];
+
+function prekindleEvent(n: number, date: string, room: string): Record<string, unknown> {
+  const page = `https://www.prekindle.com/event/${n}-synthetic-act-${n}`;
+  return {
+    name: `Synthetic Act ${n}`,
+    startDate: date,
+    url: page,
+    performer: [{ name: `Synthetic Act ${n}`, "@type": "MusicGroup" }],
+    eventStatus: "http://schema.org/EventScheduled",
+    location: { name: room },
+    offers: { url: page, lowPrice: "20.00" },
+  };
+}
+
+/** Outdoor and Indoor upcoming events, and one Indoor event already past on the pinned run date (2026-12-25). */
+const MOHAWK_EVENTS = [
+  prekindleEvent(1, "2027-01-10", "Mohawk Outdoor"),
+  prekindleEvent(2, "2027-01-15", "Mohawk Indoor"),
+  prekindleEvent(3, "2027-01-20", "Mohawk Outdoor"),
+  prekindleEvent(4, "2026-12-01", "Mohawk Indoor"),
+];
+const OTHER_ROOM_EVENT = prekindleEvent(5, "2027-01-12", "Side Stage");
+
+function prekindleBody(events: Array<Record<string, unknown>>): string {
+  return JSON.stringify({ html: JSON.stringify(events) });
+}
+
+function mohawk(roomName: unknown, overrides: Partial<SourceDetail> = {}): SourceDetail {
+  const config: Record<string, unknown> = { fetch: [{ url: PREKINDLE_URL, method: "GET" }] };
+  if (roomName !== undefined) config.room_name = roomName;
+  return source({ entity_id: MOHAWK_VENUE.id, source_url: PREKINDLE_URL, fetch_kind: "prekindle-json", fetch_config: config, ...overrides });
+}
+
+function mohawkDeps(events: Array<Record<string, unknown>>, world: World = {}) {
+  return deps({ venue: MOHAWK_VENUE, ...world }, { bodies: { [PREKINDLE_URL]: prekindleBody(events) } });
+}
+
+describe("checkSource: a room list", () => {
+  test("listing both rooms passes the room check and keeps and hashes both rooms' events", async () => {
+    const r = await checkSource(mohawk(MOHAWK_ROOMS), mohawkDeps(MOHAWK_EVENTS).deps, DRY_RUN);
+    expect(r.checks.find((c) => c.name === "room")).toEqual({
+      name: "room",
+      passed: true,
+      measured: '4 of 4 events are in rooms "Mohawk Indoor" (2), "Mohawk Outdoor" (2)',
+    });
+    expect(r.checks.every((c) => c.passed)).toBe(true);
+    expect(r.dropped).toEqual({ feed_excluded: 0, other_room: 0, undated: 0, past: 1, far_future: 0 });
+    expect(r.events_kept).toBe(3);
+    expect(r.outcome).toBe("changed");
+    const upcoming = prekindleJsonAdapter.parsePage(prekindleBody(MOHAWK_EVENTS)).events.filter((e) => e.date! >= "2026-12-25");
+    expect(upcoming.map((e) => e.room)).toEqual(["Mohawk Outdoor", "Mohawk Indoor", "Mohawk Outdoor"]);
+    expect(r.content_hash).toBe(contentHash(upcoming));
+
+    // The stamped event list holds both rooms' upcoming events.
+    const row = mohawk(MOHAWK_ROOMS);
+    const marking = mohawkDeps(MOHAWK_EVENTS, { row });
+    const marked = await checkSource(row, marking.deps, markAgainst(r.content_hash!));
+    expect(marked.stamped).toBe(true);
+    const stamped = (marking.writes[0].body as { events: StoredEvent[] }).events;
+    expect(stamped.map((e) => e.date).sort()).toEqual(["2027-01-10", "2027-01-15", "2027-01-20"]);
+  });
+
+  test("events in an unlisted room are dropped as other_room, and the room check passes", async () => {
+    const both = await checkSource(mohawk(MOHAWK_ROOMS), mohawkDeps(MOHAWK_EVENTS).deps, DRY_RUN);
+    const r = await checkSource(mohawk(MOHAWK_ROOMS), mohawkDeps([...MOHAWK_EVENTS, OTHER_ROOM_EVENT]).deps, DRY_RUN);
+    const room = r.checks.find((c) => c.name === "room")!;
+    expect(room.passed).toBe(true);
+    expect(room.measured).toBe('4 of 5 events are in rooms "Mohawk Indoor" (2), "Mohawk Outdoor" (2); dropped rooms: side stage (1)');
+    expect(r.dropped.other_room).toBe(1);
+    expect(r.events_kept).toBe(3);
+    expect(r.content_hash).toBe(both.content_hash!);
+    // Room names match with case and spacing ignored, as a single room_name does.
+    const loose = await checkSource(mohawk(["mohawk  indoor", " MOHAWK OUTDOOR "]), mohawkDeps(MOHAWK_EVENTS).deps, DRY_RUN);
+    expect(loose.events_kept).toBe(3);
+    expect(loose.content_hash).toBe(both.content_hash!);
+  });
+
+  test("a listed room the feed renamed still passes the room check; its count shows 0 and the new name is printed", async () => {
+    const renamed = MOHAWK_EVENTS.map((e) =>
+      (e.location as { name: string }).name === "Mohawk Outdoor" ? { ...e, location: { name: "Mohawk Outside" } } : e,
+    );
+    const r = await checkSource(mohawk(MOHAWK_ROOMS), mohawkDeps(renamed).deps, DRY_RUN);
+    expect(r.checks.find((c) => c.name === "room")).toEqual({
+      name: "room",
+      passed: true,
+      measured: '2 of 4 events are in rooms "Mohawk Indoor" (2), "Mohawk Outdoor" (0); dropped rooms: mohawk outside (2)',
+    });
+    expect(r.dropped.other_room).toBe(2);
+  });
+
+  test("the room check lists every dropped room by count, most first, and counts dropped events naming no room", async () => {
+    const unnamed = MOHAWK_EVENTS.map((e) =>
+      (e.location as { name: string }).name === "Mohawk Outdoor" ? { ...e, location: {} } : e,
+    );
+    const feed = [...unnamed, OTHER_ROOM_EVENT, prekindleEvent(6, "2027-01-13", "Patio"), prekindleEvent(7, "2027-01-14", "Patio")];
+    const r = await checkSource(mohawk(MOHAWK_ROOMS), mohawkDeps(feed).deps, DRY_RUN);
+    expect(r.checks.find((c) => c.name === "room")).toEqual({
+      name: "room",
+      passed: true,
+      measured:
+        '2 of 7 events are in rooms "Mohawk Indoor" (2), "Mohawk Outdoor" (0); dropped rooms: patio (2), side stage (1); 2 dropped events name no room',
+    });
+    expect(r.dropped.other_room).toBe(5);
+  });
+
+  test("with no room named, the two-room feed still fails the room check, naming the rooms", async () => {
+    const r = await checkSource(mohawk(undefined), mohawkDeps(MOHAWK_EVENTS).deps, DRY_RUN);
+    const room = r.checks.find((c) => c.name === "room")!;
+    expect(room.passed).toBe(false);
+    expect(room.measured).toContain("the feed names 2 rooms (mohawk outdoor, mohawk indoor)");
+    expect(room.measured).toContain("set fetch_config.room_name");
+    expect(r.outcome).toBe("failed");
+    expect(r.content_hash).toBeNull();
+  });
+
+  test("a single room_name keeps one room, and a one-name list reads exactly like it", async () => {
+    const single = await checkSource(mohawk("Mohawk Indoor"), mohawkDeps(MOHAWK_EVENTS).deps, DRY_RUN);
+    expect(single.checks.find((c) => c.name === "room")).toEqual({
+      name: "room",
+      passed: true,
+      measured: '2 of 4 events are in room "Mohawk Indoor"',
+    });
+    expect(single.dropped).toEqual({ feed_excluded: 0, other_room: 2, undated: 0, past: 1, far_future: 0 });
+    expect(single.events_kept).toBe(1);
+    const listOfOne = await checkSource(mohawk(["Mohawk Indoor"]), mohawkDeps(MOHAWK_EVENTS).deps, DRY_RUN);
+    expect(listOfOne).toEqual(single);
+  });
+});
+
+describe("sharedFetchPlan", () => {
+  const direct: FeedFetcher = async (url) => ({ body: "", url });
+  const at = (url: string) => mohawk(MOHAWK_ROOMS, { fetch_config: { fetch: [{ url }] } });
+
+  test("sources naming one recipe URL get one shared fetcher; a URL named once, or a recipe that does not parse, fetches directly", () => {
+    const sources = [at(PREKINDLE_URL), at("https://feed.example/alone"), mohawk(undefined, { fetch_config: {} }), at(PREKINDLE_URL)];
+    const fetcherFor = sharedFetchPlan(sources, direct);
+    const first = fetcherFor(0);
+    expect(first).not.toBe(direct);
+    expect(fetcherFor(1)).toBe(direct);
+    expect(fetcherFor(2)).toBe(direct);
+    expect(fetcherFor(3)).toBe(first);
+  });
+
+  test("tribe recipes whose recorded start_date differs share one fetcher: the run date replaces it", () => {
+    const tribeAt = (url: string) =>
+      source({ entity_id: TRIBE_VENUE.id, fetch_kind: "tribe-events-rest", fetch_config: { fetch: [{ url }] } });
+    const base = "https://www.birchmere.com/wp-json/tribe/events/v1/events?per_page=50";
+    const fetcherFor = sharedFetchPlan([tribeAt(`${base}&start_date=2026-06-01`), tribeAt(`${base}&start_date=<today>`)], direct);
+    const first = fetcherFor(0);
+    expect(first).not.toBe(direct);
+    expect(fetcherFor(1)).toBe(first);
+  });
+
+  test("interleaved groups each share their own fetcher", async () => {
+    const sent: string[] = [];
+    const counting: FeedFetcher = async (url) => {
+      sent.push(url);
+      return { body: "", url };
+    };
+    const OTHER = "https://www.prekindle.com/api/events/organizer-markup/1000000000000000003";
+    const fetcherFor = sharedFetchPlan([at(PREKINDLE_URL), at(OTHER), at(PREKINDLE_URL), at(OTHER)], counting);
+    const fetchers = [0, 1, 2, 3].map(fetcherFor);
+    expect(fetchers[2]).toBe(fetchers[0]);
+    expect(fetchers[3]).toBe(fetchers[1]);
+    expect(fetchers[1]).not.toBe(fetchers[0]);
+    for (const [i, f] of fetchers.entries()) await f(i % 2 === 0 ? PREKINDLE_URL : OTHER);
+    expect(sent).toEqual([PREKINDLE_URL, OTHER]);
+  });
+
+  test("asking out of order, twice or past the end throws instead of losing the sharing", () => {
+    const sources = [at(PREKINDLE_URL), at(PREKINDLE_URL)];
+    expect(() => sharedFetchPlan(sources, direct)(1)).toThrow(/asked for source 1, expected 0 of 2/);
+    const fetcherFor = sharedFetchPlan(sources, direct);
+    fetcherFor(0);
+    expect(() => fetcherFor(0)).toThrow(/asked for source 0, expected 1 of 2/);
+    fetcherFor(1);
+    expect(() => fetcherFor(2)).toThrow(/asked for source 2, expected 2 of 2/);
   });
 });
 
@@ -982,6 +1177,57 @@ describe("runSourcesRun", () => {
       expect((world.deps.client.get as ReturnType<typeof mock>).mock.calls).toEqual([]);
       process.exitCode = 0;
     }
+  });
+
+  /** Count every feed request the run sends through its injected fetcher. */
+  function countFetches(world: { deps: RunDeps }): string[] {
+    const sent: string[] = [];
+    const inner = world.deps.fetchText;
+    world.deps.fetchText = async (url) => {
+      sent.push(url);
+      return inner(url);
+    };
+    return sent;
+  }
+
+  // Every stale row resolves to MOHAWK_VENUE through the fake venue lookup;
+  // what these tests watch is the feed requests and each source's own filter.
+  const OTHER_ORGANIZER_URL = "https://www.prekindle.com/api/events/organizer-markup/1000000000000000002";
+  const sharedFeedRows = () => [
+    mohawk(MOHAWK_ROOMS),
+    mohawk("Side Stage", { entity_id: 167 }),
+    mohawk(MOHAWK_ROOMS, { entity_id: 168, fetch_config: { fetch: [{ url: OTHER_ORGANIZER_URL }], room_name: MOHAWK_ROOMS } }),
+  ];
+
+  test("--stale sends one request per feed URL, and each source filters, hashes and checks it on its own", async () => {
+    const body = prekindleBody([...MOHAWK_EVENTS, OTHER_ROOM_EVENT]);
+    const world = deps({ venue: MOHAWK_VENUE, stale: sharedFeedRows() }, { bodies: { [PREKINDLE_URL]: body, [OTHER_ORGANIZER_URL]: body } });
+    const sent = countFetches(world);
+    const doc = await run(world, { stale: "5", json: true });
+    expect(sent).toEqual([PREKINDLE_URL, OTHER_ORGANIZER_URL]);
+    expect(doc.sources.map((s: { entity_id: number }) => s.entity_id)).toEqual([166, 167, 168]);
+    expect(doc.sources.map((s: { outcome: string }) => s.outcome)).toEqual(["changed", "changed", "changed"]);
+    expect(doc.sources.map((s: { events_kept: number }) => s.events_kept)).toEqual([3, 1, 3]);
+    expect(doc.sources.map((s: { dropped: { other_room: number } }) => s.dropped.other_room)).toEqual([1, 4, 1]);
+    expect(doc.sources[1].content_hash).not.toBe(doc.sources[0].content_hash);
+    expect(doc.sources[2].content_hash).toBe(doc.sources[0].content_hash);
+  });
+
+  test("a failed shared fetch fails every source that uses it, each with the same reason", async () => {
+    const world = deps({ venue: MOHAWK_VENUE, stale: sharedFeedRows().slice(0, 2) }, { fetchError: "the feed at www.prekindle.com answered HTTP 503" });
+    const sent = countFetches(world);
+    const doc = await run(world, { stale: "5", confirm: true, json: true });
+    expect(sent).toEqual([PREKINDLE_URL]);
+    const reason = "scripted check (prekindle-json): the feed at www.prekindle.com answered HTTP 503";
+    expect(doc.sources).toMatchObject([
+      { entity_id: 166, outcome: "failed", reason, failure_recorded: true },
+      { entity_id: 167, outcome: "failed", reason, failure_recorded: true },
+    ]);
+    expect(world.writes.map((w) => [w.path, (w.body as { entity_id: number }).entity_id])).toEqual([
+      ["/admin/sources/failure", 166],
+      ["/admin/sources/failure", 167],
+    ]);
+    expect(process.exitCode).toBe(1);
   });
 
   test("a failed source sets exit code 1", async () => {

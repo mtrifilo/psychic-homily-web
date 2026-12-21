@@ -26,7 +26,7 @@ import { resolveVenueTimezone } from "../lib/timezone";
 import { adapterFor, parseRecipe, readFeed, scriptedKinds, FeedError, type FeedAdapter, type FeedFetcher } from "../lib/feeds";
 import { contentHash } from "../lib/feeds/contentHash";
 import { compareEvents, eventEntries, hasChanges, MAX_STORED_EVENTS, type EventChanges } from "../lib/feeds/eventList";
-import { createFeedFetcher } from "../lib/feeds/fetchFeed";
+import { createFeedFetcher, shareFeedFetches } from "../lib/feeds/fetchFeed";
 import { countCheck, screenEvents, upcomingCheck, type CheckResult, type DroppedCounts } from "../lib/feeds/screen";
 import { bestVenueMatch } from "./submit-show";
 import {
@@ -307,7 +307,7 @@ export async function checkSource(source: SourceDetail, deps: RunDeps, mode: Wri
     report.events_seen = events.length;
     report.checks.push({ name: "fetch", passed: true, measured: `${events.length} events on ${pages} page(s)` });
 
-    const { upcoming, dropped, checks } = screenEvents(events, recipe.roomName, zone, { today, boundDay });
+    const { upcoming, dropped, checks } = screenEvents(events, recipe.roomNames, zone, { today, boundDay });
     report.dropped = dropped;
     report.events_kept = upcoming.length;
     report.checks.push(...checks);
@@ -356,6 +356,64 @@ export async function checkSource(source: SourceDetail, deps: RunDeps, mode: Wri
     report.reason = err instanceof Error ? err.message : String(err);
     return report;
   }
+}
+
+// --- Shared feeds ---
+
+/** One fixed run date for grouping: an adapter that dates its first request then dates every source's alike. */
+const PLAN_RUN_DATE = "2000-01-01";
+
+/**
+ * The fetcher each selected source (by index) is checked with. Sources on one
+ * operator's calendar share a feed: those whose first requests match, the run
+ * date aside, share one shareFeedFetches cache, so each request URL is sent
+ * once, and each source still filters, hashes and checks the answer on its
+ * own. The cache is keyed by the real request URL, so group members whose
+ * dated requests differ (venues whose local dates differ, as across time
+ * zones near midnight) fetch separately. A group's cache is released once its
+ * last source has been handed it, so a run holds only the bodies of groups
+ * still in progress. A source whose request no other selected source shares,
+ * or whose recipe does not parse (its check fails on that), fetches directly,
+ * exactly as a single-source run does.
+ *
+ * The returned function hands out fetchers and releases caches as it goes:
+ * call it exactly once per index, in ascending order, checking one source at a
+ * time. Any other call throws rather than silently losing the sharing.
+ */
+export function sharedFetchPlan(sources: SourceConfigInfo[], fetchText: FeedFetcher): (index: number) => FeedFetcher {
+  const keys = sources.map((s) => {
+    const adapter = adapterForSource(s);
+    if (!adapter) return undefined;
+    try {
+      return adapter.firstUrl(parseRecipe(s.fetch_config), PLAN_RUN_DATE);
+    } catch {
+      return undefined;
+    }
+  });
+  const uses = new Map<string, number>();
+  const lastUse = new Map<string, number>();
+  keys.forEach((key, i) => {
+    if (key === undefined) return;
+    uses.set(key, (uses.get(key) ?? 0) + 1);
+    lastUse.set(key, i);
+  });
+  const open = new Map<string, FeedFetcher>();
+  let next = 0;
+  return (index) => {
+    if (index !== next || index >= sources.length) {
+      throw new Error(`sharedFetchPlan: asked for source ${index}, expected ${next} of ${sources.length}`);
+    }
+    next++;
+    const key = keys[index];
+    if (key === undefined || (uses.get(key) ?? 0) < 2) return fetchText;
+    let shared = open.get(key);
+    if (shared === undefined) {
+      shared = shareFeedFetches(fetchText);
+      open.set(key, shared);
+    }
+    if (lastUse.get(key) === index) open.delete(key);
+    return shared;
+  };
 }
 
 // --- Reporting ---
@@ -502,9 +560,10 @@ export async function runSourcesRun(
     return;
   }
 
+  const fetcherFor = sharedFetchPlan(selected.run, deps.fetchText);
   const reports: SourceReport[] = [];
-  for (const source of selected.run) {
-    const report = await checkSource(source, deps, mode);
+  for (const [i, source] of selected.run.entries()) {
+    const report = await checkSource(source, { ...deps, fetchText: fetcherFor(i) }, mode);
     reports.push(report);
     if (!opts.json) printReport(report, mode);
   }

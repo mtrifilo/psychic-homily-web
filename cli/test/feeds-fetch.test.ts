@@ -5,8 +5,9 @@ import {
   isLoopbackAddress,
   isPublicAddress,
   MAX_FEED_BYTES,
+  shareFeedFetches,
 } from "../src/lib/feeds/fetchFeed";
-import { FeedError } from "../src/lib/feeds/types";
+import { FeedError, type FeedFetcher } from "../src/lib/feeds/types";
 
 const publicDns = async () => ["93.184.216.34"];
 
@@ -206,5 +207,41 @@ describe("createFeedFetcher: the loopback allowance stays with where the fetch s
   test("a loopback feed cannot redirect to a public host", async () => {
     const fetchText = createFeedFetcher({ allowLoopback: true, sameHostGapMs: 0, fetchImpl: hops, resolve: publicDns });
     await expect(fetchText("http://127.0.0.1:9/out")).rejects.toThrow(/redirected from this machine to feed\.example/);
+  });
+});
+
+describe("shareFeedFetches", () => {
+  test("sends each URL once and gives every caller the same answer, a failure included", async () => {
+    const sent: string[] = [];
+    const counted = async (url: URL): Promise<Response> => {
+      sent.push(url.pathname);
+      return url.pathname === "/down" ? new Response("no", { status: 503 }) : new Response(`{"page":"${url.pathname}"}`);
+    };
+    const fetchText = shareFeedFetches(createFeedFetcher({ sameHostGapMs: 0, fetchImpl: counted, resolve: publicDns }));
+
+    const [a, b] = await Promise.all([fetchText("https://feed.example/a"), fetchText("https://feed.example/a")]);
+    expect(b).toEqual(a);
+    expect(await fetchText("https://feed.example/a")).toEqual(a);
+    expect(await fetchText("https://feed.example/b")).toEqual({ body: '{"page":"/b"}', url: "https://feed.example/b" });
+    expect(sent).toEqual(["/a", "/b"]);
+
+    const first = await fetchText("https://feed.example/down").catch((e: unknown) => e);
+    const second = await fetchText("https://feed.example/down").catch((e: unknown) => e);
+    expect(first).toBeInstanceOf(FeedError);
+    expect(second).toBe(first);
+    expect((first as FeedError).message).toBe("the feed at feed.example answered HTTP 503");
+    expect(sent).toEqual(["/a", "/b", "/down"]);
+  });
+
+  test("a fetcher's synchronous throw is shared like any other failure", async () => {
+    let calls = 0;
+    const throwsAtOnce = ((url: string) => {
+      calls++;
+      throw new FeedError(`refused ${url}`);
+    }) as unknown as FeedFetcher;
+    const fetchText = shareFeedFetches(throwsAtOnce);
+    await expect(fetchText("https://feed.example/a")).rejects.toThrow("refused https://feed.example/a");
+    await expect(fetchText("https://feed.example/a")).rejects.toThrow("refused https://feed.example/a");
+    expect(calls).toBe(1);
   });
 });
