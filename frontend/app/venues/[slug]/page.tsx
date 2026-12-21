@@ -140,8 +140,9 @@ function VenueLoadingFallback() {
  * `app/venues/loading.tsx` above this route is not enough. A page that awaits
  * at its top level suspends inside that outer boundary, and the venue tree then
  * streams as such a late segment: a venue with no upcoming shows had its map
- * moved twice on every visit. Next's dev check for instant navigation also
- * flags those top-level awaits. So this page awaits nothing, and its own
+ * moved twice on every visit. From Next 16.5, `next dev` also reports those
+ * awaits ("encountered uncached data during prerendering or a navigation")
+ * with that `loading.tsx` in place. So this page awaits nothing, and its own
  * boundary holds the body. Invariant: `VenuePageBody` does ALL of its awaiting
  * (params, every read, `seedFirstScreen` and its `connection()`) before it
  * returns, and no async server component is nested inside what it returns.

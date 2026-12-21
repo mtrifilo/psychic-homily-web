@@ -653,13 +653,24 @@ describe('VenuePage loading boundaries', () => {
   })
 
   it('returns a tree with no async server component in it', async () => {
-    const asyncComponents = findElements(
-      await renderPage(),
-      node =>
-        typeof node.type === 'function' && node.type.constructor.name === 'AsyncFunction',
-    )
+    // Every element-valued prop is walked, not only `children`: a component
+    // passed as a prop (a fallback, a slot) renders where it lands as well.
+    const asyncNames: string[] = []
+    const visit = (value: unknown): void => {
+      if (Array.isArray(value)) {
+        value.forEach(visit)
+        return
+      }
+      if (!isValidElement(value)) return
+      if (typeof value.type === 'function' && value.type.constructor.name === 'AsyncFunction') {
+        asyncNames.push(value.type.name)
+      }
+      Object.values(value.props as Record<string, unknown>).forEach(visit)
+    }
 
-    expect(asyncComponents.map(node => (node.type as { name: string }).name)).toEqual([])
+    visit(await renderPage())
+
+    expect(asyncNames).toEqual([])
   })
 })
 
