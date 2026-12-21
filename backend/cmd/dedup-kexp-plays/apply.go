@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"io"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -11,6 +10,7 @@ import (
 	"gorm.io/gorm"
 
 	catalogm "psychic-homily-backend/internal/models/catalog"
+	"psychic-homily-backend/internal/services/shared"
 )
 
 // applyStats counts what the apply step did. Only committed batches count.
@@ -282,7 +282,7 @@ func moveUpdates(m *keptRowUpdate, kept *storedRow, candidates []storedRow) (upd
 		if !isFillColumn(f.Column) {
 			return nil, applied, false, fmt.Errorf("the plan fills unknown column %q", f.Column)
 		}
-		if !blank(kept.Fill.get(f.Column)) || !carries(func(r storedRow) bool { return derefOrEmpty(r.Fill.get(f.Column)) == f.Value }) {
+		if !blank(kept.Fill.get(f.Column)) || !carries(func(r storedRow) bool { return shared.DerefOrEmpty(r.Fill.get(f.Column)) == f.Value }) {
 			continue
 		}
 		value, err := fillUpdateValue(f)
@@ -291,14 +291,7 @@ func moveUpdates(m *keptRowUpdate, kept *storedRow, candidates []storedRow) (upd
 		}
 		updates[f.Column] = value
 		kept.Fill.set(f.Column, f.Value)
-		if applied.Fills == nil {
-			applied.Fills = map[string]int{}
-		}
-		applied.Fills[f.Column]++
-		applied.KeptRowsWithFill = 1
-		if slices.Contains(mbColumns, f.Column) {
-			applied.KeptRowsWithMBIDFill = 1
-		}
+		applied.countFill(f.Column)
 	}
 	return updates, applied, true, nil
 }
@@ -347,11 +340,4 @@ func stringPtrEqual(a, b *string) bool {
 		return a == nil && b == nil
 	}
 	return *a == *b
-}
-
-func derefOrEmpty(s *string) string {
-	if s == nil {
-		return ""
-	}
-	return *s
 }

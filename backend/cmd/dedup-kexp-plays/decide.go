@@ -5,6 +5,7 @@ import (
 	"time"
 
 	catalogm "psychic-homily-backend/internal/models/catalog"
+	"psychic-homily-backend/internal/services/shared"
 )
 
 // playCopy is one stored row of a KEXP play that is stored under more than one
@@ -264,7 +265,8 @@ func decidePlay(copies []playCopy, episodes map[uint]episodeInfo, answers map[ui
 		d.UndecidedReason = pre.UndecidedReason
 		return d
 	}
-	d.ClockKeptRowID, _, _ = clockPick(sorted, episodes)
+	clockRowID, clockTie, clockReason := clockPick(sorted, episodes)
+	d.ClockKeptRowID = clockRowID
 
 	if reason := missingAnswerReason(sorted, answers); reason != "" {
 		d.Kind = kindUndecided
@@ -300,19 +302,18 @@ func decidePlay(copies []playCopy, episodes map[uint]episodeInfo, answers map[ui
 		d.ClockCause = causeNoHolderReturned
 	}
 
-	keptRowID, tie, reason := clockPick(sorted, episodes)
-	if keptRowID == 0 {
+	if clockRowID == 0 {
 		d.Kind = kindUndecided
-		d.UndecidedReason = reason
+		d.UndecidedReason = clockReason
 		return d
 	}
 	d.Kind = kindDecided
 	d.Rule = ruleClock
-	if tie {
+	if clockTie {
 		d.Rule = ruleTieBreak
 	}
 	for _, c := range sorted {
-		if c.RowID == keptRowID {
+		if c.RowID == clockRowID {
 			d.keep(c)
 		}
 	}
@@ -355,7 +356,7 @@ func linkCompanionsDiffer(m keptRowUpdate, removed []playCopy) []string {
 		sources := map[string]bool{}
 		for _, r := range removed {
 			if uintIs(r.ReleaseID, rel.ReleaseID) {
-				sources[derefOrEmpty(r.ReleaseLinkSource)] = true
+				sources[shared.DerefOrEmpty(r.ReleaseLinkSource)] = true
 			}
 		}
 		if len(sources) > 1 {

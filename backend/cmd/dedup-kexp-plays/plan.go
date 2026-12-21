@@ -334,17 +334,22 @@ func countUpdate(m keptRowUpdate) moveCounts {
 	if m.AdminSource != nil {
 		c.AdminSource++
 	}
-	if len(m.Fills) > 0 {
-		c.KeptRowsWithFill = 1
-		c.Fills = map[string]int{}
-		for _, f := range m.Fills {
-			c.Fills[f.Column]++
-			if slices.Contains(mbColumns, f.Column) {
-				c.KeptRowsWithMBIDFill = 1
-			}
-		}
+	for _, f := range m.Fills {
+		c.countFill(f.Column)
 	}
 	return c
+}
+
+// countFill counts one value filled into one kept row's column.
+func (c *moveCounts) countFill(column string) {
+	if c.Fills == nil {
+		c.Fills = map[string]int{}
+	}
+	c.Fills[column]++
+	c.KeptRowsWithFill = 1
+	if slices.Contains(mbColumns, column) {
+		c.KeptRowsWithMBIDFill = 1
+	}
 }
 
 // writePlanFile writes the plan to a new file; it never replaces an existing

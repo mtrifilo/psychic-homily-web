@@ -18,6 +18,7 @@ import (
 
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/catalog"
+	"psychic-homily-backend/internal/services/shared"
 	"psychic-homily-backend/internal/testutil"
 )
 
@@ -268,10 +269,10 @@ func (s *DedupKEXPPlaysSuite) tableState() map[uint]string {
 	}
 	out := map[uint]string{}
 	for _, r := range rows {
-		fields := []string{fmt.Sprint(r.EpisodeID), derefOrEmpty(r.ProviderPlayID), r.DedupKey, id(r.ArtistID), r.MatchState,
-			derefOrEmpty(r.Fill.MusicbrainzRecordingID), fmt.Sprint(r.Position), id(r.ReleaseID), id(r.LabelID), derefOrEmpty(r.ReleaseLinkSource)}
+		fields := []string{fmt.Sprint(r.EpisodeID), shared.DerefOrEmpty(r.ProviderPlayID), r.DedupKey, id(r.ArtistID), r.MatchState,
+			shared.DerefOrEmpty(r.Fill.MusicbrainzRecordingID), fmt.Sprint(r.Position), id(r.ReleaseID), id(r.LabelID), shared.DerefOrEmpty(r.ReleaseLinkSource)}
 		for _, col := range fillColumns {
-			fields = append(fields, derefOrEmpty(r.Fill.get(col)))
+			fields = append(fields, shared.DerefOrEmpty(r.Fill.get(col)))
 		}
 		out[r.ID] = strings.Join(fields, "|")
 	}
@@ -615,9 +616,9 @@ func (s *DedupKEXPPlaysSuite) TestPlanThenApply_FillsRawFieldsFromTheNewestCopy(
 		ReleaseYear *int
 	}
 	s.Require().NoError(s.db.Raw("SELECT dj_comment, album_title, label_name, release_year FROM radio_plays WHERE id = ?", kept).Scan(&row).Error)
-	s.Equal("new comment", derefOrEmpty(row.DJComment), "the newest copy supplies a value the copies disagree on")
-	s.Equal("Kept Album", derefOrEmpty(row.AlbumTitle), "a kept value is never overwritten")
-	s.Equal("Some Label", derefOrEmpty(row.LabelName))
+	s.Equal("new comment", shared.DerefOrEmpty(row.DJComment), "the newest copy supplies a value the copies disagree on")
+	s.Equal("Kept Album", shared.DerefOrEmpty(row.AlbumTitle), "a kept value is never overwritten")
+	s.Equal("Some Label", shared.DerefOrEmpty(row.LabelName))
 	s.Require().NotNil(row.ReleaseYear)
 	s.Equal(1990, *row.ReleaseYear)
 

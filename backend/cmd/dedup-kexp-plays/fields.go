@@ -1,6 +1,9 @@
 package main
 
-import "strings"
+import (
+	"psychic-homily-backend/internal/services/shared"
+	"strings"
+)
 
 // Fill columns are KEXP's own data on each row, frozen at the row's first
 // insert. They are not match data: an empty value on the kept row is filled
@@ -186,11 +189,6 @@ func newerCopy(a, b playCopy) bool {
 	return a.RowID > b.RowID
 }
 
-func normalized(v *string) string {
-	if v == nil {
-		return ""
-	}
-	return strings.TrimSpace(*v)
-}
+func normalized(v *string) string { return strings.TrimSpace(shared.DerefOrEmpty(v)) }
 
 func blank(v *string) bool { return normalized(v) == "" }

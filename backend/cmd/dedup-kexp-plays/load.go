@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm"
 
 	catalogm "psychic-homily-backend/internal/models/catalog"
+	"psychic-homily-backend/internal/services/shared"
 )
 
 // snapshot is the stored state the plan is computed from: every copy of every
@@ -106,12 +107,8 @@ func loadSnapshot(database *gorm.DB) (*snapshot, error) {
 
 	snap := &snapshot{Episodes: make(map[uint]episodeInfo, len(episodes))}
 	for _, e := range episodes {
-		ext := ""
-		if e.ExternalID != nil {
-			ext = *e.ExternalID
-		}
 		snap.Episodes[e.ID] = episodeInfo{
-			ID: e.ID, ExternalID: ext, StartsAt: e.StartsAt, PlaylistState: e.PlaylistState,
+			ID: e.ID, ExternalID: shared.DerefOrEmpty(e.ExternalID), StartsAt: e.StartsAt, PlaylistState: e.PlaylistState,
 			ShowName: e.ShowName, AirDate: e.AirDate, RowsBefore: e.RowsBefore,
 		}
 	}

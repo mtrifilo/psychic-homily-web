@@ -187,17 +187,13 @@ func (p *KEXPProvider) FetchNewEpisodes(showExternalID string, since time.Time, 
 	return allEpisodes, nil
 }
 
-// kexpPlaylistWindowFallback is added to a broadcast's start_time when the
+// KEXPPlaylistWindowFallback is added to a broadcast's start_time when the
 // show detail response does not include an end_time. Programs are typically
 // 1-4 hours long, so 5 hours covers the whole broadcast; the window reaches
 // into the following broadcasts, whose filed plays FetchPlaylist drops by
 // their `show` id (unfiled ones inside the window are kept; see
 // kexpPlayBelongs).
-const kexpPlaylistWindowFallback = 5 * time.Hour
-
-// KEXPPlaylistWindowFallback exposes kexpPlaylistWindowFallback to callers
-// that describe FetchPlaylist's broadcast window to a person.
-const KEXPPlaylistWindowFallback = kexpPlaylistWindowFallback
+const KEXPPlaylistWindowFallback = 5 * time.Hour
 
 // kexpPlaylistFetchLeadIn starts the plays request this long before
 // start_time, so a play filed under the broadcast but logged shortly before
@@ -220,7 +216,7 @@ const kexpPlaylistFetchTail = 30 * time.Minute
 //
 //  1. GET /v2/shows/{id}/ to resolve the broadcast's start_time and end_time.
 //  2. The broadcast window is [start_time, end_time). If end_time is missing,
-//     it ends at start_time + kexpPlaylistWindowFallback.
+//     it ends at start_time + KEXPPlaylistWindowFallback.
 //  3. GET /v2/plays/?airdate_after=...&airdate_before=...&play_type=trackplay
 //     over the fetch range, the window widened by kexpPlaylistFetchLeadIn and
 //     kexpPlaylistFetchTail, and paginate via the `next` cursor.
@@ -285,7 +281,7 @@ func (p *KEXPProvider) FetchPlaylist(episodeExternalID string) ([]RadioPlayImpor
 		}
 	}
 	if endTime.IsZero() {
-		endTime = startTime.Add(kexpPlaylistWindowFallback)
+		endTime = startTime.Add(KEXPPlaylistWindowFallback)
 	}
 
 	// Step 2: fetch plays over the widened range, keeping those that belong to
