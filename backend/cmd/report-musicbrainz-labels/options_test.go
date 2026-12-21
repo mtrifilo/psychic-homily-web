@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"psychic-homily-backend/internal/services/pipeline"
 )
 
 func TestValidateOptions(t *testing.T) {
@@ -80,6 +82,24 @@ func TestRefuseNonLoopbackAddress(t *testing.T) {
 	for _, bad := range []string{"10.0.0.1:443", "192.0.2.10:443", "[2001:db8::1]:443", "localhost:80", "nohost"} {
 		assert.Error(t, refuseNonLoopbackAddress("tcp", bad, nil), bad)
 	}
+}
+
+// Without --musicbrainz-base-url the run names MusicBrainz's API, so its
+// cache is labelled as MusicBrainz's; with it, the run names the fake and
+// connects through the loopback-only dialer. Building the API sends nothing.
+func TestNewMusicBrainzAPI_NamesItsSource(t *testing.T) {
+	var declines pipeline.DeclineStats
+	mb, counter := newMusicBrainzAPI(options{}, &declines)
+	assert.Equal(t, realMusicBrainzSource, mb.source)
+	assert.Equal(t, pipeline.MusicBrainzAPIBaseURL, mb.source)
+	assert.NotNil(t, mb.pages.artist)
+	assert.NotNil(t, mb.pages.releaseGroup)
+	assert.Zero(t, counter.requests.Load())
+
+	fake, counter := newMusicBrainzAPI(options{mbBaseURL: "http://127.0.0.1:9"}, &declines)
+	assert.Equal(t, "http://127.0.0.1:9", fake.source)
+	assert.IsType(t, &http.Transport{}, counter.base)
+	assert.Zero(t, counter.requests.Load())
 }
 
 type roundTrip func(*http.Request) (*http.Response, error)
