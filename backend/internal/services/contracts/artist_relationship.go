@@ -187,10 +187,10 @@ type MusicBrainzArtistRelsResult struct {
 	// back-off.
 	BackoffWait time.Duration `json:"backoff_wait"`
 	// BackoffWaitLimitReached reports that BackoffWait reached the pass's
-	// limit before its last lookup, so its later lookups were sent once each.
+	// limit before its last lookup, so its later lookups did not wait or retry.
 	BackoffWaitLimitReached bool `json:"backoff_wait_limit_reached"`
-	// LookupsAfterWaitLimit counts lookups sent once each because the pass
-	// had reached its back-off wait limit.
+	// LookupsAfterWaitLimit counts lookups made without waiting or retrying
+	// because the pass had reached its back-off wait limit.
 	LookupsAfterWaitLimit int `json:"lookups_after_wait_limit"`
 }
 

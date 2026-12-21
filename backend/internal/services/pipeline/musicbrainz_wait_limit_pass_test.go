@@ -95,65 +95,40 @@ func TestBackoffWaitLimit_NightlyPass(t *testing.T) {
 		assert.Contains(t, warns[0], "stopped_early=false")
 	})
 
-	t.Run("after the limit, a lookup refused during a Retry-After pause waits for it and is sent", func(t *testing.T) {
+	t.Run("during a Retry-After pause after the limit, lookups fail at once and the pass still visits every artist", func(t *testing.T) {
 		logs := captureSlog(t)
-		mbids := []string{"mbid-ra1", "mbid-ra2", "mbid-ra3", "mbid-ra4"}
+		mbids := []string{"mbid-ra1", "mbid-ra2", "mbid-ra3", "mbid-ra4", "mbid-ra5", "mbid-ra6"}
 		p.seed(t, mbids)
 		fake := newFakeMBRelsServer(t, nil, func(int) bool { return false })
 		fake.set(func(n int) bool { return n == 1 || n == 3 }, "1")
 		mb := pipeline.NewMusicBrainzClientForTest(fake.server.URL, time.Millisecond, 10*time.Millisecond, 2*time.Second, 11, 3)
 
 		out := runPassWithWaitLimit(t, p, mb, 100*time.Millisecond)
+		passEnd := time.Now()
 		r := out.result
 		arrivals := fake.requests()
 		logResult(t, "result", out, len(arrivals))
 
 		// Artist 1 waits out request 1's one-second pause and recovers, which
 		// reaches the limit. Artist 2's single request 3 is declined with a
-		// one-second pause; artist 3 is refused unsent, waits for that pause
-		// to end and is sent as request 4.
-		require.Len(t, arrivals, 5)
-		gap := arrivals[3].Sub(arrivals[2])
-		t.Logf("request 4 left %v after request 3", gap.Round(time.Millisecond))
-		assert.GreaterOrEqual(t, gap, time.Second, "artist 3 waited for the Retry-After pause")
+		// one-second pause, and artists 3 to 6 are refused unsent during it.
+		require.Len(t, arrivals, 3, "no request during the pause")
+		afterLast := passEnd.Sub(arrivals[2])
+		t.Logf("the pass ended %v after request 3, inside its one-second pause", afterLast.Round(time.Millisecond))
+		assert.Less(t, afterLast, 500*time.Millisecond, "no lookup waited for the pause")
 		assert.True(t, r.BackoffWaitLimitReached)
-		assert.Equal(t, 3, r.LookupsAfterWaitLimit)
-		assert.Equal(t, 1, r.LookupsFailed, "only artist 2's declined request failed")
-		assert.Equal(t, 1, r.LookupsGaveUp)
-		assert.Equal(t, 2, r.LookupRetries, "artist 1's retry and artist 3's send after the pause")
-		assert.GreaterOrEqual(t, r.BackoffWait, 2*time.Second-50*time.Millisecond)
+		assert.Equal(t, 5, r.LookupsAfterWaitLimit)
+		assert.Equal(t, 5, r.LookupsFailed, "artist 2's declined request and the four refused lookups")
+		assert.Equal(t, 5, r.LookupsGaveUp)
+		assert.Equal(t, 0, r.LookupsNotAttempted, "the pass visits every artist")
+		assert.Equal(t, 1, r.LookupRetries, "only artist 1 retried")
+		assert.Less(t, r.BackoffWait, 1500*time.Millisecond, "only artist 1 waited")
+		assert.True(t, p.staleEdgeKept(t, mbids[0], mbids[len(mbids)-1]), "no stale reconcile after failed lookups")
 
 		warns := passWarns(logs)
-		require.Len(t, warns, 1)
+		require.Len(t, warns, 1, "one WARN per pass, none per artist")
 		t.Logf("log: %s", warns[0])
+		assert.Contains(t, warns[0], "lookups_failed=5")
 		assert.Contains(t, warns[0], "last_retry_after=1")
-	})
-
-	t.Run("a cancel during that Retry-After wait ends the pass without another request", func(t *testing.T) {
-		mbids := []string{"mbid-rc1", "mbid-rc2", "mbid-rc3", "mbid-rc4"}
-		p.seed(t, mbids)
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		fake := newFakeMBRelsServer(t, nil, func(int) bool { return false })
-		// Request 3 is artist 2's, so the cancel lands while artist 3 waits
-		// for the one-second pause it started.
-		fake.set(func(n int) bool {
-			if n == 3 {
-				time.AfterFunc(300*time.Millisecond, cancel)
-			}
-			return n == 1 || n == 3
-		}, "1")
-		svc := newPassService(p.db, pipeline.NewMusicBrainzClientForTest(fake.server.URL, time.Millisecond, 10*time.Millisecond, 2*time.Second, 11, 3))
-
-		start := time.Now()
-		_, err := svc.DeriveMusicBrainzArtistRelsWithOptions(ctx,
-			catalog.MusicBrainzArtistRelsOptions{BackoffWaitLimit: 100 * time.Millisecond})
-		took := time.Since(start)
-		t.Logf("pass returned %v after %v with %d requests", err, took.Round(time.Millisecond), len(fake.requests()))
-
-		require.ErrorIs(t, err, context.Canceled)
-		assert.Len(t, fake.requests(), 3, "no request after the cancel")
-		assert.Less(t, took, 1900*time.Millisecond, "the wait ended at the cancel, not at the end of the pause")
-		assert.True(t, p.staleEdgeKept(t, mbids[0], mbids[len(mbids)-1]), "a cancelled pass writes nothing")
 	})
 }
