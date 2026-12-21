@@ -34,10 +34,13 @@
 #   bash job.sh fire <repo> <out> <state> <commit> <started> <log>
 # expecting exit 0 when the job logged the run and nothing more is owed, and
 # exit 10 when it logged a failure and the notification is owed. Both halves
-# write log lines as "<started> <text>", and every entry line carries the
-# count fields, "-" where no count is known. The job's header states the same
-# contract, and its self-test runs the current job through a frozen copy of
-# this file (scripts/testdata/source-refresh-job/).
+# write log lines as "<started> <text>", and every entry line begins
+#   <started> commit=<first 12 hex of <commit>> outcome=<outcome><space>
+# and carries the count fields, "-" where no count is known. This file finds
+# the job's entry by that exact prefix (logged_entry), so it is frozen too.
+# The job's header states the same contract, and its self-test runs the
+# current job through a frozen copy of this file
+# (scripts/testdata/source-refresh-job/).
 #
 # It holds no secret and reads none: the CLI reads its own token at run time.
 
@@ -46,13 +49,19 @@ umask 077
 
 FAILED_AND_LOGGED=10
 # A lock older than this whose holder is still alive is reported as a hung run
-# rather than skipped quietly run after run.
+# rather than skipped quietly. launchd starts no second copy of a label that
+# is still running, so only a bootstrap started by hand meets this; the time
+# limits on the fetch here and on the job's steps keep a scheduled run from
+# hanging that long.
 HUNG_AFTER_SECONDS=86400
 # A run that came due during sleep fires on wake, often before the network is
 # back, so the fetch is retried before the run counts as failed. The self-test
 # shortens the wait.
 FETCH_TRIES=6
 FETCH_WAIT_SECONDS="${SOURCE_REFRESH_JOB_FETCH_WAIT:-30}"
+# One fetch try that has not finished by then (a connection left half-open
+# across a sleep) is stopped and counts as a failed try.
+FETCH_TRY_SECONDS=300
 # The count fields of an entry that has no counts; the job's entries carry the
 # same fields.
 NO_COUNTS="checked=- unchanged=- changed=- failed=- errors=- share=-"
@@ -124,7 +133,9 @@ is_live_run() {
   case "$command" in *bootstrap.sh*) return 0 ;; *) return 1 ;; esac
 }
 
-if ! take_lock; then
+# A run that ends between the failed `ln -s` and the readlink leaves no lock
+# to read; one more try then takes it.
+if ! take_lock && { [ -L "$LOCK" ] || ! take_lock; }; then
   holder="$(readlink "$LOCK" 2>/dev/null)"
   holder_pid="${holder%% *}"
   holder_since="${holder##* }"
@@ -238,7 +249,9 @@ quiet_git remote get-url origin >/dev/null 2>&1 || fail "$REPO has no remote nam
 
 # Only main, into its remote-tracking ref, whatever the repo's own refspecs.
 fetch_main() {
-  GIT_TERMINAL_PROMPT=0 quiet_git fetch --quiet --no-tags --no-write-fetch-head origin '+refs/heads/main:refs/remotes/origin/main' >/dev/null 2>&1
+  GIT_TERMINAL_PROMPT=0 perl -e 'alarm shift; exec @ARGV' "$FETCH_TRY_SECONDS" \
+    git -c core.hooksPath=/dev/null -c gc.auto=0 -c maintenance.auto=false -C "$REPO" \
+    fetch --quiet --no-tags --no-write-fetch-head origin '+refs/heads/main:refs/remotes/origin/main' >/dev/null 2>&1
 }
 tries=1
 until run_child fetch_main; do
