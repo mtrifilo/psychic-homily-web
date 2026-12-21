@@ -35,13 +35,16 @@ export const EVENT_HASH_VERSION = "ph-feed-event/v1";
 /** Printable ASCII with no space: the backend's whole rule on a key's characters. */
 const KEY_CHARACTERS = /^[!-~]+$/;
 
+/** How a key built from the feed's own id starts. */
+const ID_KEY_PREFIX = "id:";
+
 /**
  * The longest feed id used in a key: room for the "id:" prefix and the
  * longest "#n" suffix (n at most MAX_STORED_EVENTS + 1, as suffixes skip
  * taken keys) inside MAX_EVENT_KEY_LENGTH. A longer id falls back to the
  * date-and-title key.
  */
-const MAX_FEED_ID_LENGTH = MAX_EVENT_KEY_LENGTH - "id:".length - `#${MAX_STORED_EVENTS + 1}`.length;
+const MAX_FEED_ID_LENGTH = MAX_EVENT_KEY_LENGTH - ID_KEY_PREFIX.length - `#${MAX_STORED_EVENTS + 1}`.length;
 
 /** How many events of each kind a report names. */
 export const CHANGE_SAMPLE_SIZE = 3;
@@ -107,7 +110,7 @@ function reportTitle(event: FeedEvent): string {
 
 function baseKey(event: FeedEvent): string {
   const id = event.feedId;
-  if (id !== undefined && id.length <= MAX_FEED_ID_LENGTH && KEY_CHARACTERS.test(id)) return `id:${id}`;
+  if (id !== undefined && id.length <= MAX_FEED_ID_LENGTH && KEY_CHARACTERS.test(id)) return `${ID_KEY_PREFIX}${id}`;
   return `dt:${event.date}:${sha256(normalisedTitle(event)).slice(0, 24)}`;
 }
 
@@ -163,6 +166,26 @@ export function compareEvents(current: StoredEvent[], stored: StoredEvent[], tod
     else if (before.hash !== entry.hash) changed.push(entry);
   }
   return { new: group(added), changed: group(changed), gone: group(goneEvents(current, stored, today)) };
+}
+
+/**
+ * The events of `gone` that `added` accounts for: those a list keyed from
+ * `current` and `added` together would hold again, under the entry of an
+ * `added` event. A date-and-title key also needs the stored hash to match:
+ * unrelated events on one day can share a title, while an event that only
+ * changed room hashes alike, the room not being hashed.
+ */
+export function goneEventsFoundIn(current: FeedEvent[], added: FeedEvent[], gone: StoredEvent[]): StoredEvent[] {
+  const addedHashes = new Set(added.map(eventHash));
+  const addedByKey = new Map(
+    eventEntries([...current, ...added])
+      .filter((e) => addedHashes.has(e.hash))
+      .map((e) => [e.key, e]),
+  );
+  return gone.filter((stored) => {
+    const entry = addedByKey.get(stored.key);
+    return entry !== undefined && (stored.key.startsWith(ID_KEY_PREFIX) || entry.hash === stored.hash);
+  });
 }
 
 /** The stored events a comparison reads as gone: dated `today` or later, with a key `current` lacks. */

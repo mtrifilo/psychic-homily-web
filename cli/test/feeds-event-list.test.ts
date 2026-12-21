@@ -6,6 +6,7 @@ import {
   eventEntries,
   EVENT_HASH_VERSION,
   eventHash,
+  goneEventsFoundIn,
   hasChanges,
   MAX_EVENT_KEY_LENGTH,
   MAX_EVENT_TITLE_LENGTH,
@@ -164,5 +165,31 @@ describe("compareEvents", () => {
     const changes = compareEvents(current, [], today);
     expect(changes.new.count).toBe(4);
     expect(changes.new.sample.map((e) => e.date)).toEqual(["2027-02-01", "2027-03-01", "2027-04-01"]);
+  });
+});
+
+describe("goneEventsFoundIn", () => {
+  test("finds a gone event under another room's entry: by key alone for a feed id, by key and hash for a date and title", () => {
+    const kept = event({ feedId: "1", title: "Kept" });
+    const movedById = event({ feedId: "2", title: "Moved", room: "Inside" });
+    const movedByTitle = event({ title: "Untitled Move", room: "Inside" });
+    const stored = eventEntries([kept, { ...movedById, room: "Outdoor" }, { ...movedByTitle, room: "Outdoor" }]);
+    const gone = stored.filter((e) => e.title !== "Kept");
+    // The id-keyed event changed price as it moved and is still found; the date-and-title one is found while it hashes alike.
+    expect(goneEventsFoundIn([kept], [{ ...movedById, price: 30 }, movedByTitle], gone)).toEqual(gone);
+    expect(goneEventsFoundIn([kept], [{ ...movedByTitle, price: 30 }], gone)).toEqual([]);
+  });
+
+  test("a kept event re-suffixed by an added one does not count as found", () => {
+    // Two same-titled shows one day share a date-and-title key; the second was cancelled.
+    const first = event({ title: "Open Mic", price: 5 });
+    const cancelled = event({ title: "Open Mic", price: 6 });
+    const stored = eventEntries([first, cancelled]);
+    const gone = stored.filter((e) => e.hash === eventHash(cancelled));
+    expect(gone).toHaveLength(1);
+    // Another venue's Open Mic that night keys alongside the kept one; whichever takes the "#2" suffix, the hashes differ.
+    for (const price of [1, 99]) {
+      expect(goneEventsFoundIn([first], [event({ title: "Open Mic", price, room: "Elsewhere" })], gone)).toEqual([]);
+    }
   });
 });

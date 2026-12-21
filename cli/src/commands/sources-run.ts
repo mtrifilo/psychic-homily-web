@@ -239,6 +239,17 @@ async function venueCheck(client: APIClient, venue: VenueRow): Promise<CheckResu
   return { name: "venue", passed: resolved?.id === venue.id, measured };
 }
 
+/**
+ * Whether the row's last stamp is no older than its recipe. A list stamped
+ * before the recipe was last written may hold a room the recipe since
+ * stopped listing on purpose, so the room check does not judge by it.
+ */
+function stampedUnderCurrentRecipe(row: SourceConfigInfo): boolean {
+  if (row.recipe_checked_at === null) return true;
+  if (row.last_refreshed_at === null) return false;
+  return Date.parse(row.last_refreshed_at) >= Date.parse(row.recipe_checked_at);
+}
+
 function failedChecksReason(checks: CheckResult[]): string {
   return checks
     .filter((c) => !c.passed)
@@ -252,7 +263,8 @@ function failedChecksReason(checks: CheckResult[]): string {
  * judged when the room filter dropped upcoming events; that read failing is
  * this source's "error", not the run's. A stored event that would read as
  * gone but turns up in a room the recipe does not list fails the room check
- * (roomMoveCheck), so it is never reported gone. A read route that still answers with
+ * (roomMoveCheck), so it is never reported gone, unless the recipe was
+ * written after that list was stamped. A read route that still answers with
  * no last_events key is a server that does not store lists: the source is
  * compared by its content hash and stamped without a list, which that
  * server's refresh route would refuse. With a stored event list,
@@ -324,9 +336,12 @@ export async function checkSource(source: SourceDetail, deps: RunDeps, mode: Wri
       (sourceRow ??= "last_events" in source ? source : await getSource(deps.client, source.entity_type, String(source.entity_id)));
     const entries = eventEntries(upcoming);
     // Read before the checks are judged, so the room check can name a renamed
-    // room even when the events it took away fail another check too.
+    // room even when the events it took away fail another check too. A failed
+    // read leaves the checks as they are; it is tried again, as this source's
+    // error, only once they pass.
     if (otherRoomUpcoming.length > 0) {
-      const storedList = (await readLastStamp()).last_events ?? null;
+      const row = await readLastStamp().catch(() => undefined);
+      const storedList = row && stampedUnderCurrentRecipe(row) ? (row.last_events ?? null) : null;
       if (storedList !== null) {
         const gone = goneEvents(entries, storedList, today);
         report.checks = report.checks.map((c) => (c.name === "room" ? roomMoveCheck(c, upcoming, otherRoomUpcoming, gone) : c));

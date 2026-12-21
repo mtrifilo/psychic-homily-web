@@ -808,6 +808,43 @@ describe("checkSource: stored events in a room the recipe does not list", () => 
       DRY_RUN,
     );
     expect(renamed.checks.find((c) => c.name === "room")!.measured).toStartWith('2 stored events now file under "Mohawk Outside"');
+
+    // A cancelled show is still gone when another venue's different show that
+    // night shares its title, and so its date-and-title key: the hashes differ.
+    const cancelled = feed.filter((e) => e.name !== "Synthetic Act 2");
+    const otherShow = { ...twin, offers: { lowPrice: "35.00" } };
+    const gone = await checkSource(mohawk(MOHAWK_ROOMS, { last_events: stored }), mohawkDeps([...cancelled, otherShow]).deps, DRY_RUN);
+    expect(gone.checks.find((c) => c.name === "room")!.passed).toBe(true);
+    expect(gone.event_changes!.gone).toEqual({ count: 1, sample: [{ date: "2027-01-15", title: "Synthetic Act 2" }] });
+  });
+
+  test("a list stamped before the recipe was last written is not judged by: the recipe may have dropped a room on purpose", async () => {
+    const stored = await stampMohawk(MOHAWK_ROOMS, MOHAWK_EVENTS);
+    const stampedAt = (refreshed: string, recipe: string) =>
+      mohawk(MOHAWK_ROOMS, { last_events: stored, last_refreshed_at: refreshed, recipe_checked_at: recipe });
+    const after = await checkSource(stampedAt("2026-12-20T00:00:00Z", "2026-12-21T00:00:00Z"), mohawkDeps(RENAMED).deps, DRY_RUN);
+    expect(after.checks.find((c) => c.name === "room")!.passed).toBe(true);
+    expect(after.outcome).toBe("changed");
+    expect(after.event_changes!.gone.count).toBe(2);
+
+    const before = await checkSource(stampedAt("2026-12-21T00:00:00Z", "2026-12-20T00:00:00Z"), mohawkDeps(RENAMED).deps, DRY_RUN);
+    expect(before.checks.find((c) => c.name === "room")!.passed).toBe(false);
+  });
+
+  test("a failed early read of the stored list leaves a failing source failed and recorded, as before", async () => {
+    const { last_events: _omitted, ...listRow } = mohawk(MOHAWK_ROOMS);
+    const { deps: d, writes } = mohawkDeps(RENAMED, { storedUpcoming: 3 });
+    const get = d.client.get as ReturnType<typeof mock>;
+    const answer = get.getMockImplementation()!;
+    get.mockImplementation(async (path: string, ...rest: unknown[]) => {
+      if (path === "/admin/sources/venue/166") throw new APIError(500, undefined, "read failed");
+      return answer(path, ...rest);
+    });
+    const r = await checkSource(listRow, d, CONFIRM);
+    expect(r.outcome).toBe("failed");
+    expect(r.failure_recorded).toBe(true);
+    expect(r.checks.filter((c) => !c.passed).map((c) => c.name)).toEqual(["count"]);
+    expect(writes.map((w) => w.path)).toEqual(["/admin/sources/failure"]);
   });
 
   test("a source with no stored list behaves as before: the room check passes and the hash is compared", async () => {

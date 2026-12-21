@@ -6,7 +6,7 @@
  */
 import { printable } from "../radio";
 import { readEventDate } from "../showTimes";
-import { eventEntries, type StoredEvent } from "./eventList";
+import { goneEventsFoundIn, type StoredEvent } from "./eventList";
 import type { FeedEvent } from "./types";
 
 /**
@@ -193,10 +193,9 @@ function dateClass(e: FeedEvent, zone: string, window: DateWindow): "undated" | 
 
 /**
  * The room check, failed when listing a dropped room would bring back stored
- * events that now read as gone: the room is a listed room the feed renamed,
- * or one it stopped naming, and those events have not gone. Each dropped room
- * (events naming no room count as one) is tried on its own, keyed together
- * with the kept upcoming events as a stamp listing that room would key them.
+ * events that now read as gone (goneEventsFoundIn): the room is a listed room
+ * the feed renamed, or one it stopped naming, and those events have not gone.
+ * Each dropped room (events naming no room count as one) is tried on its own.
  * A dropped room holding no stored event, such as another venue's room on a
  * shared feed, never fails the check, nor does a listed room with no events.
  */
@@ -206,8 +205,7 @@ export function roomMoveCheck(room: CheckResult, upcoming: FeedEvent[], otherRoo
   for (const e of otherRoomUpcoming) byRoom.set(roomKey(e.room), [...(byRoom.get(roomKey(e.room)) ?? []), e]);
   const moved: Array<{ room: string | undefined; count: number }> = [];
   for (const events of byRoom.values()) {
-    const keys = new Set(eventEntries([...upcoming, ...events]).map((e) => e.key));
-    const count = gone.filter((e) => keys.has(e.key)).length;
+    const count = goneEventsFoundIn(upcoming, events, gone).length;
     if (count > 0) moved.push({ room: events[0].room, count });
   }
   if (moved.length === 0) return room;
