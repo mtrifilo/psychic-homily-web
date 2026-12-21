@@ -480,7 +480,8 @@ func (s *ReportSuite) TestRun_StoppedNextShowRunWithLimitSaysARerunMayDiffer() {
 	err = runReport(context.Background(), s.db, (&fakePages{answers: answers}).api(), opts, "test", &out, nil)
 	s.Require().ErrorIs(err, errStopped)
 	s.Contains(out.String(), "To resume, run the same command again later with the same --cache-dir;")
-	s.NotContains(out.String(), "in next-show order")
+	s.NotContains(out.String(), "may differ from this run's")
+	s.NotContains(out.String(), "a rerun may walk other artists")
 }
 
 // A next-show run with --limit whose browses failed says a rerun retries them
