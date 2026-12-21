@@ -21,9 +21,8 @@ var ReleaseLabelRequestShape = fmt.Sprintf("release browse with labels: artist i
 
 // ErrReleasePagesDisagree reports that the pages of one browse do not fit
 // together: they disagree on the release count, so their offsets may not line
-// up, or a page came back empty before the count was reached. Pages from
-// different moments of MusicBrainz's data do this; the whole browse is
-// fetched again rather than repaired.
+// up, or a page came back empty before the count was reached. The pages
+// walked so far are not a whole browse.
 var ErrReleasePagesDisagree = errors.New("pages of one release browse disagree")
 
 // ReleaseLabelBrowseMaxPages bounds one release browse with labels at that

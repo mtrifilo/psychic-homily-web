@@ -7,14 +7,16 @@ import (
 	"unicode"
 )
 
-// printable replaces every character that is not printable, such as a
-// terminal escape in a name MusicBrainz sent, with U+FFFD.
+// printable replaces control characters, which carry terminal escapes, and
+// the bidirectional embedding, override and isolate characters, which reorder
+// a line, with U+FFFD. Every other character, such as an ideographic or
+// no-break space or a zero-width joiner in a label name, is kept.
 func printable(s string) string {
 	return strings.Map(func(r rune) rune {
-		if unicode.IsPrint(r) {
-			return r
+		if unicode.Is(unicode.Cc, r) || (r >= '\u202A' && r <= '\u202E') || (r >= '\u2066' && r <= '\u2069') {
+			return unicode.ReplacementChar
 		}
-		return unicode.ReplacementChar
+		return r
 	}, s)
 }
 
@@ -28,7 +30,8 @@ func Print(w io.Writer, r Report) {
 	p("=== MusicBrainz album labels: report (nothing written to the database) ===\n")
 	p("Database:        %s\nMusicBrainz API: %s\n", run.Database, run.MusicBrainzAPI)
 	if r.Partial {
-		p("\nPARTIAL REPORT: it covers %d of %d artists with a MusicBrainz id, and only their albums.\n", len(run.CoveredArtistIDs), run.ArtistsWithMBID)
+		p("\nPARTIAL REPORT: it covers %d of %d artists with a MusicBrainz id, and only their albums; %d of those albums were not looked up.\n",
+			len(run.CoveredArtistIDs), run.ArtistsWithMBID, r.Albums.NotLookedUp)
 	} else {
 		p("\nReaches all %d artists with a MusicBrainz id and their albums.\n", run.ArtistsWithMBID)
 	}
@@ -39,7 +42,7 @@ func Print(w io.Writer, r Report) {
 	if n := len(run.CoveredArtistIDs); n > 0 {
 		p("Artists covered, walked by id: %d (first id %d, last id %d): browsed %d, browse failed %d, invalid id %d\n",
 			n, run.CoveredArtistIDs[0], run.CoveredArtistIDs[n-1], run.ArtistsDone, len(run.ArtistsFailed), len(run.ArtistsBadMBID))
-		p("An album is taken from the artist browses only when every one of its artists was browsed whole; otherwise its release group is browsed.\n")
+		p("An album is taken from the artist browses when they returned any pressing of it; otherwise its release group is browsed.\n")
 	}
 	if run.Stopped {
 		p("STOPPED: %s\n", printable(run.StopReason))
@@ -57,7 +60,8 @@ func Print(w io.Writer, r Report) {
 	p("   Artists done:                %d (truncated at the page bound: %d)\n", run.ArtistsDone, len(run.ArtistsTruncated))
 	p("   Artist browses failed:       %d\n", len(run.ArtistsFailed))
 	p("   Artists with an invalid id:  %d\n", len(run.ArtistsBadMBID))
-	p("   Artists remaining:           %d (not reached; a rerun also retries the failed ones)\n", run.ArtistsRemaining)
+	p("   Artists remaining:           %d (within the limit, not reached; a rerun also retries the failed ones)\n", run.ArtistsRemaining)
+	p("   Artists past --limit:        %d\n", run.ArtistsBeyondLimit)
 	p("   Releases with no release group: %d\n", run.ReleasesWithoutReleaseGroup)
 	p("   Album browses needed:        %d (done %d, failed %d, truncated %d)\n",
 		run.AlbumBrowsesNeeded, run.AlbumBrowsesDone, run.AlbumBrowsesFailed, len(run.AlbumBrowsesTruncated))
@@ -73,6 +77,8 @@ func Print(w io.Writer, r Report) {
 	p("   Lookup failed:               %d\n", a.Failed)
 	p("   Not looked up:               %d\n", a.NotLookedUp)
 	p("   Found by an artist browse:   %d; by an album browse: %d\n", a.FoundByArtistBrowse, a.FoundByAlbumBrowse)
+	p("     found by an artist browse, though one of its artists was not browsed whole: %d\n", a.FoundByArtistBrowseWithArtistNotBrowsedWhole)
+	p("     found by an artist browse, though it also credits an artist with no MusicBrainz id: %d\n", a.FoundByArtistBrowseCreditingArtistWithoutMBID)
 	p("   Already carrying a label here: %d\n", a.AlreadyLabelledHere)
 
 	p("\n3. Distinct MusicBrainz labels found: %d\n", r.DistinctLabels)

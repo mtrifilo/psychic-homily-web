@@ -117,6 +117,10 @@ type Album struct {
 	ReleaseGroupID string `json:"release_group_id"`
 	// ArtistIDs are our artists credited on it that carry a MusicBrainz id.
 	ArtistIDs []uint `json:"artist_ids"`
+	// ArtistsWithoutMBID counts our artists credited on it with no
+	// MusicBrainz id; no artist browse returns a pressing crediting only
+	// them.
+	ArtistsWithoutMBID int `json:"artists_without_musicbrainz_id"`
 	// LabelIDsHere are the labels release_labels gives it here.
 	LabelIDsHere []uint `json:"label_ids_here"`
 }
@@ -161,6 +165,10 @@ type Credit struct {
 type AlbumLookup struct {
 	Lookup    Lookup
 	Pressings []Pressing
+	// ArtistsNotBrowsedWhole, for an album taken from the artist browses,
+	// lists its artists whose browse failed, was truncated, was skipped for
+	// an invalid id or was never reached.
+	ArtistsNotBrowsedWhole []uint
 }
 
 // ArtistFailure is one artist browse that failed.
@@ -193,7 +201,10 @@ type RunStats struct {
 	ArtistsTruncated []uint          `json:"artists_truncated"`
 	ArtistsFailed    []ArtistFailure `json:"artists_failed"`
 	ArtistsBadMBID   []uint          `json:"artists_with_invalid_musicbrainz_id"`
-	ArtistsRemaining int             `json:"artists_remaining"`
+	// ArtistsRemaining counts the artists within the limit this run did not
+	// reach; ArtistsBeyondLimit counts those past --limit.
+	ArtistsRemaining   int `json:"artists_remaining"`
+	ArtistsBeyondLimit int `json:"artists_beyond_limit"`
 	// ReleasesWithoutReleaseGroup counts releases an artist browse returned
 	// with no release group, which no album of ours can be matched to.
 	ReleasesWithoutReleaseGroup int `json:"releases_without_release_group"`
@@ -302,8 +313,15 @@ type AlbumCounts struct {
 	Failed                  int `json:"lookup_failed"`
 	NotLookedUp             int `json:"not_looked_up"`
 	FoundByArtistBrowse     int `json:"found_by_artist_browse"`
-	FoundByAlbumBrowse      int `json:"found_by_album_browse"`
-	AlreadyLabelledHere     int `json:"already_carrying_a_label_here"`
+	// FoundByArtistBrowseWithArtistNotBrowsedWhole and
+	// FoundByArtistBrowseCreditingArtistWithoutMBID count albums taken from
+	// the artist browses that may lack pressings crediting only another of
+	// their artists: one whose browse was not whole, or one with no
+	// MusicBrainz id. Neither gets its own browse.
+	FoundByArtistBrowseWithArtistNotBrowsedWhole  int `json:"found_by_artist_browse_with_artist_not_browsed_whole"`
+	FoundByArtistBrowseCreditingArtistWithoutMBID int `json:"found_by_artist_browse_crediting_artist_without_musicbrainz_id"`
+	FoundByAlbumBrowse                            int `json:"found_by_album_browse"`
+	AlreadyLabelledHere                           int `json:"already_carrying_a_label_here"`
 }
 
 // NamedCount is one row of a count by name.
@@ -364,8 +382,9 @@ type LabelDetail struct {
 // AlbumDetail is one covered album with what MusicBrainz returned for it.
 type AlbumDetail struct {
 	Album
-	Lookup    Lookup     `json:"lookup"`
-	Pressings []Pressing `json:"pressings"`
+	Lookup                 Lookup     `json:"lookup"`
+	Pressings              []Pressing `json:"pressings"`
+	ArtistsNotBrowsedWhole []uint     `json:"artists_not_browsed_whole"`
 }
 
 // labelAgg gathers one label's reach while the albums are walked.
@@ -393,7 +412,7 @@ func nameKey(s string) string {
 // Build computes the report from in.
 func Build(in Input) Report {
 	r := Report{
-		Partial:       in.Run.Stopped || in.Run.ArtistsRemaining > 0,
+		Partial:       in.Run.Stopped || in.Run.ArtistsRemaining > 0 || in.Run.ArtistsBeyondLimit > 0,
 		LookupsFailed: len(in.Run.ArtistsFailed) > 0 || in.Run.AlbumBrowsesFailed > 0,
 		Definitions:   definitions,
 		Run:           in.Run,
@@ -419,10 +438,13 @@ func Build(in Input) Report {
 		if lookup.Pressings == nil {
 			lookup.Pressings = []Pressing{}
 		}
+		if lookup.ArtistsNotBrowsedWhole == nil {
+			lookup.ArtistsNotBrowsedWhole = []uint{}
+		}
 		if album.LabelIDsHere == nil {
 			album.LabelIDsHere = []uint{}
 		}
-		r.AlbumDetail = append(r.AlbumDetail, AlbumDetail{Album: album, Lookup: lookup.Lookup, Pressings: lookup.Pressings})
+		r.AlbumDetail = append(r.AlbumDetail, AlbumDetail{Album: album, Lookup: lookup.Lookup, Pressings: lookup.Pressings, ArtistsNotBrowsedWhole: lookup.ArtistsNotBrowsedWhole})
 		r.Albums.Covered++
 		if len(album.LabelIDsHere) > 0 {
 			r.Albums.AlreadyLabelledHere++
@@ -436,6 +458,12 @@ func Build(in Input) Report {
 			continue
 		case LookupArtistBrowse:
 			r.Albums.FoundByArtistBrowse++
+			if len(lookup.ArtistsNotBrowsedWhole) > 0 {
+				r.Albums.FoundByArtistBrowseWithArtistNotBrowsedWhole++
+			}
+			if album.ArtistsWithoutMBID > 0 {
+				r.Albums.FoundByArtistBrowseCreditingArtistWithoutMBID++
+			}
 		case LookupAlbumBrowse:
 			if len(lookup.Pressings) == 0 {
 				r.Albums.NotFound++

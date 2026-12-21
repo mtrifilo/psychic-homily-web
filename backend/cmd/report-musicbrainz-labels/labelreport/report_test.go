@@ -28,7 +28,10 @@ func TestPrintReplacesUnprintableText(t *testing.T) {
 	Print(&out, r)
 	assert.NotContains(t, out.String(), "\x1b")
 	assert.NotContains(t, out.String(), "\x07")
-	assert.Contains(t, out.String(), "Evil�]0;title� Records")
+	assert.Contains(t, out.String(), "Evil\uFFFD]0;title\uFFFD Records")
+
+	assert.Equal(t, "\u6771\u4eac\u3000Records\u00a0Ltd", printable("\u6771\u4eac\u3000Records\u00a0Ltd"), "ideographic and no-break spaces are kept")
+	assert.Equal(t, "a\uFFFDb", printable("a\u202Eb"), "a bidirectional override is replaced")
 }
 
 // An album whose only labels are bracketed placeholders is counted apart.

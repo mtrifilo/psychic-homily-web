@@ -27,34 +27,46 @@ const cacheSourceFile = "SOURCE"
 // may send no more requests.
 var errNotCached = errors.New("page not in the cache, and the run sends no more requests")
 
-// errCacheWrite marks a failure to save a page. It stops the run, since a
-// long run must be resumable.
-var errCacheWrite = errors.New("saving a page to the cache failed")
+// errCacheUpdate marks a failure to save a page or to drop a browse's pages.
+// It stops the run, since a long run must be resumable.
+var errCacheUpdate = errors.New("updating the cache failed")
 
 // pageCache keeps the bodies MusicBrainz answered with HTTP 200 on disk, one
 // file per request: <dir>/<kind>/<mbid>/offset-<n>.json. A cached page is
-// never requested again. Every page in one directory came from the API and
-// the request shape its SOURCE file names; a run asking another API, or with
-// another shape, refuses the directory, so a fake API's pages never stand in
-// for MusicBrainz's and a page never stands in for a different request.
+// not requested again unless forget drops its browse's pages. Every page in
+// one directory came from the API and the request shape its SOURCE file
+// names; a run asking another API, or with another shape, refuses the
+// directory, so a fake API's pages never stand in for MusicBrainz's and a
+// page never stands in for a different request.
 type pageCache struct {
 	dir      string
 	progress io.Writer
-	// FromCache and Fetched count pages served from disk and pages sent
-	// for and saved.
+	// FromCache and Fetched count pages served from disk and pages sent for
+	// and saved, including pages of a browse forget later drops.
 	FromCache int
 	Fetched   int
 }
 
 // openPageCache creates dir if needed and checks or records its source and
-// request shape. The SOURCE file is created only if absent, so of two runs
-// opening a new directory at once, the second compares against the first's.
+// request shape. A directory that holds anything but no SOURCE file was not
+// made by this command and is refused. The SOURCE file is created only if
+// absent, so of two runs opening a new directory at once, the second
+// compares against the first's.
 func openPageCache(dir, source string, progress io.Writer) (*pageCache, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("creating cache directory %s: %w", dir, err)
 	}
 	want := source + "\n" + pipeline.ReleaseLabelRequestShape
 	marker := filepath.Join(dir, cacheSourceFile)
+	if _, err := os.Stat(marker); errors.Is(err, fs.ErrNotExist) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return nil, fmt.Errorf("reading cache directory %s: %w", dir, err)
+		}
+		if len(entries) > 0 {
+			return nil, fmt.Errorf("cache directory %s is not empty and has no %s file, so this command did not make it; use a new or empty --cache-dir", dir, cacheSourceFile)
+		}
+	}
 	err := createFileExclusive(marker, []byte(want+"\n"))
 	if err == nil {
 		return &pageCache{dir: dir, progress: progress}, nil
@@ -72,35 +84,46 @@ func openPageCache(dir, source string, progress io.Writer) (*pageCache, error) {
 	return &pageCache{dir: dir, progress: progress}, nil
 }
 
-func (c *pageCache) path(kind, mbid string, offset int) string {
-	return filepath.Join(c.dir, kind, mbid, fmt.Sprintf("offset-%d.json", offset))
+// browseDir is the directory holding one browse's pages. It refuses a kind
+// that is not a browse kind and an mbid that is not a normalized MusicBrainz
+// id, so the path never leaves the cache's own layout.
+func (c *pageCache) browseDir(kind, mbid string) (string, error) {
+	if kind != browseByArtist && kind != browseByReleaseGroup {
+		return "", fmt.Errorf("%q is not a browse kind", kind)
+	}
+	if !pipeline.IsValidMBID(mbid) || mbid != normalizeMBID(mbid) {
+		return "", fmt.Errorf("%q is not a normalized MusicBrainz id", mbid)
+	}
+	return filepath.Join(c.dir, kind, mbid), nil
+}
+
+func pagePath(browseDir string, offset int) string {
+	return filepath.Join(browseDir, fmt.Sprintf("offset-%d.json", offset))
 }
 
 // forget removes every saved page of one browse, so the next walk of it
-// sends for all its pages again. mbid is a normalized MusicBrainz id, as
-// pages requires before saving anything.
+// sends for all its pages again.
 func (c *pageCache) forget(kind, mbid string) error {
-	if !pipeline.IsValidMBID(mbid) || mbid != normalizeMBID(mbid) {
-		return fmt.Errorf("%q is not a normalized MusicBrainz id", mbid)
+	dir, err := c.browseDir(kind, mbid)
+	if err != nil {
+		return err
 	}
-	return os.RemoveAll(filepath.Join(c.dir, kind, mbid))
+	return os.RemoveAll(dir)
 }
 
 // pageSender sends for one page of a browse.
 type pageSender func(ctx context.Context, mbid string, offset int) ([]byte, error)
 
 // pages returns the page fetch for one browse: a cached page is read from
-// disk; any other page is sent for with send and saved when it decodes. An
-// mbid that is not a normalized MusicBrainz id, and so not safe as a
-// directory name, gets a fetch that refuses every page.
+// disk; any other page is sent for with send and saved when it decodes. A
+// browse browseDir refuses gets a fetch that refuses every page.
 func (c *pageCache) pages(kind, mbid string, send pageSender) pipeline.ReleaseLabelPageFetch {
-	if !pipeline.IsValidMBID(mbid) || mbid != normalizeMBID(mbid) {
-		return func(context.Context, int) ([]byte, error) {
-			return nil, fmt.Errorf("%q is not a normalized MusicBrainz id", mbid)
-		}
+	dir, err := c.browseDir(kind, mbid)
+	if err != nil {
+		return func(context.Context, int) ([]byte, error) { return nil, err }
 	}
 	return func(ctx context.Context, offset int) ([]byte, error) {
-		path := c.path(kind, mbid, offset)
+		path := pagePath(dir, offset)
 		if body, ok := c.load(path); ok {
 			c.FromCache++
 			return body, nil
@@ -113,7 +136,7 @@ func (c *pageCache) pages(kind, mbid string, send pageSender) pipeline.ReleaseLa
 			return nil, err
 		}
 		if err := writeFileAtomic(path, body); err != nil {
-			return nil, fmt.Errorf("%w: %s: %w", errCacheWrite, path, err)
+			return nil, fmt.Errorf("%w: %s: %w", errCacheUpdate, path, err)
 		}
 		c.Fetched++
 		return body, nil
@@ -145,10 +168,28 @@ func writeFileAtomic(path string, data []byte) error {
 	return writeThroughTemp(path, data, os.Rename)
 }
 
-// createFileExclusive writes data as writeFileAtomic does, but through a hard
-// link, which fails with fs.ErrExist when path already exists.
+// createFileExclusive writes data to path only if path does not exist, and
+// fails with fs.ErrExist otherwise. It writes through a temporary file and a
+// hard link, so path never holds a partial file; on a filesystem without hard
+// links it creates path with O_EXCL and writes it directly.
 func createFileExclusive(path string, data []byte) error {
-	return writeThroughTemp(path, data, os.Link)
+	err := writeThroughTemp(path, data, os.Link)
+	if err == nil || errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	var linkErr *os.LinkError
+	if !errors.As(err, &linkErr) {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	_, werr := f.Write(data)
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	return werr
 }
 
 // writeThroughTemp writes data to a temporary file beside path, then puts it

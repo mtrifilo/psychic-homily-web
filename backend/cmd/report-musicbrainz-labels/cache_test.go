@@ -68,12 +68,12 @@ func TestPageCache_SavesOnlyDecodedSuccesses(t *testing.T) {
 // An undecodable cache entry is reported, sent for again and replaced.
 func TestPageCache_ReplacesACorruptEntry(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, browseByArtist, mbChelsea, "offset-0.json")
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-	require.NoError(t, os.WriteFile(path, []byte(`{"releases": [`), 0o644))
 	var progress bytes.Buffer
 	c, err := openPageCache(dir, "http://127.0.0.1:1", &progress)
 	require.NoError(t, err)
+	path := filepath.Join(dir, browseByArtist, mbChelsea, "offset-0.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(`{"releases": [`), 0o644))
 	calls := 0
 	body, err := c.pages(browseByArtist, mbChelsea, countingSend(&calls, cacheTestBody, nil))(context.Background(), 0)
 	require.NoError(t, err)
@@ -91,7 +91,7 @@ func TestPageCache_SendNothingReadsOnlyTheCache(t *testing.T) {
 	_, err := c.pages(browseByArtist, mbChelsea, sendNothing)(context.Background(), 0)
 	assert.ErrorIs(t, err, errNotCached)
 	assert.Zero(t, c.Fetched)
-	assert.NoFileExists(t, c.path(browseByArtist, mbChelsea, 0))
+	assert.NoFileExists(t, filepath.Join(dir, browseByArtist, mbChelsea, "offset-0.json"))
 }
 
 // A cache directory filled from one API is refused by a run asking another,
@@ -113,6 +113,31 @@ func TestPageCache_RefusesAnotherSource(t *testing.T) {
 	assert.Error(t, err)
 }
 
+// A directory that holds anything but has no SOURCE file was not made by
+// this command, and is refused before anything is written to it.
+func TestPageCache_RefusesAForeignDirectory(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("mine"), 0o644))
+	_, err := openPageCache(dir, "http://127.0.0.1:9", io.Discard)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "did not make it")
+	assert.NoFileExists(t, filepath.Join(dir, cacheSourceFile))
+}
+
+// forget drops one browse's pages and refuses anything outside the layout.
+func TestPageCache_Forget(t *testing.T) {
+	dir := t.TempDir()
+	c := newTestCache(t, dir)
+	calls := 0
+	_, err := c.pages(browseByArtist, mbChelsea, countingSend(&calls, cacheTestBody, nil))(context.Background(), 0)
+	require.NoError(t, err)
+	require.NoError(t, c.forget(browseByArtist, mbChelsea))
+	assert.NoDirExists(t, filepath.Join(dir, browseByArtist, mbChelsea))
+	assert.FileExists(t, filepath.Join(dir, cacheSourceFile))
+	assert.Error(t, c.forget("..", mbChelsea))
+	assert.Error(t, c.forget(browseByArtist, "../.."))
+}
+
 // An id that is not a normalized MusicBrainz id never becomes a path.
 func TestPageCache_RefusesIDsThatAreNotPathSafe(t *testing.T) {
 	c := newTestCache(t, t.TempDir())
@@ -124,12 +149,12 @@ func TestPageCache_RefusesIDsThatAreNotPathSafe(t *testing.T) {
 	assert.Zero(t, calls)
 }
 
-// A page that cannot be saved stops the run with errCacheWrite.
-func TestPageCache_WriteFailureIsErrCacheWrite(t *testing.T) {
+// A page that cannot be saved is errCacheUpdate, which stops the run.
+func TestPageCache_WriteFailureIsErrCacheUpdate(t *testing.T) {
 	dir := t.TempDir()
 	c := newTestCache(t, dir)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, browseByArtist), []byte("a file where a directory goes"), 0o644))
 	calls := 0
 	_, err := c.pages(browseByArtist, mbChelsea, countingSend(&calls, cacheTestBody, nil))(context.Background(), 0)
-	assert.ErrorIs(t, err, errCacheWrite)
+	assert.ErrorIs(t, err, errCacheUpdate)
 }

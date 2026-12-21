@@ -15,10 +15,11 @@
 // each artist's releases with labels, release groups and artist credits,
 // keeping the releases of our release groups. A browse longer than
 // pipeline.ReleaseLabelBrowseMaxPages pages is reported as truncated and none
-// of its releases are kept. An album is taken from the artist browses only
-// when every one of its artists was browsed whole; any other covered album
-// gets one browse of its release group. Every request goes through one
-// WithDeclineRetry view of the shared MusicBrainz client, at its pace.
+// of its releases are kept. Each covered album no kept artist browse
+// returned gets one browse of its release group; the report counts the
+// albums taken from artist browses that may lack pressings crediting only
+// another of their artists. Every request goes through one WithDeclineRetry
+// view of the shared MusicBrainz client, at its pace.
 //
 // Every page MusicBrainz answers with HTTP 200 is saved in --cache-dir and
 // never requested again, so a rerun with the same directory sends only what
@@ -84,11 +85,12 @@ type musicBrainzAPI struct {
 	pages  browsePages
 }
 
-// newMusicBrainzAPI builds the API opts names: the loopback fake when
-// --musicbrainz-base-url is set, else MusicBrainz. Its senders share one
-// WithDeclineRetry view recording into declines and count every request in
-// counter.
-func newMusicBrainzAPI(opts options, counter *countingTransport, declines *pipeline.DeclineStats) musicBrainzAPI {
+// newMusicBrainzAPI builds the API opts names: the loopback fake, through a
+// loopback-only dialer, when --musicbrainz-base-url is set, else MusicBrainz
+// through http.DefaultTransport. Its senders share one WithDeclineRetry view
+// recording into declines. The returned counter counts every request sent.
+func newMusicBrainzAPI(opts options, declines *pipeline.DeclineStats) (musicBrainzAPI, *countingTransport) {
+	counter := &countingTransport{base: http.DefaultTransport}
 	var transport http.RoundTripper = counter
 	source := realMusicBrainzSource
 	if opts.mbBaseURL != "" {
@@ -100,7 +102,7 @@ func newMusicBrainzAPI(opts options, counter *countingTransport, declines *pipel
 	return musicBrainzAPI{
 		source: source,
 		pages:  browsePages{artist: view.FetchArtistReleaseLabelPage, releaseGroup: view.FetchReleaseGroupReleaseLabelPage},
-	}
+	}, counter
 }
 
 // options are the parsed command-line choices.
@@ -146,9 +148,8 @@ func main() {
 	// After the first signal a second one ends the process at once.
 	go func() { <-ctx.Done(); stop() }()
 
-	counter := &countingTransport{base: http.DefaultTransport}
 	var declines pipeline.DeclineStats
-	api := newMusicBrainzAPI(opts, counter, &declines)
+	api, counter := newMusicBrainzAPI(opts, &declines)
 
 	err = runReport(ctx, database, api, opts, target, os.Stdout, func(run *labelreport.RunStats) {
 		run.HTTPRequests = counter.requests.Load()
@@ -296,10 +297,10 @@ func runReport(ctx context.Context, database *gorm.DB, api musicBrainzAPI, opts 
 	}
 	_, _ = fmt.Fprintf(w, "\nReport written to %s. Nothing was written to the database.\n", opts.outPath)
 	if report.Run.Stopped {
-		_, _ = fmt.Fprintf(w, "\nSTOPPED: %s\nArtists done: %d; browse failed: %d; invalid id: %d; remaining: %d. The pages saved so far stay in %s.\n"+
-			"To resume, run the same command again later with the same --cache-dir; saved pages are not requested again, and the remaining and failed artists are browsed.\n",
+		_, _ = fmt.Fprintf(w, "\nSTOPPED: %s\nArtists done: %d; browse failed: %d; invalid id: %d; remaining: %d; albums not looked up: %d. The pages saved so far stay in %s.\n"+
+			"To resume, run the same command again later with the same --cache-dir; saved pages are not requested again, and the remaining and failed artists and the albums not looked up are browsed.\n",
 			report.Run.StopReason, report.Run.ArtistsDone, len(report.Run.ArtistsFailed), len(report.Run.ArtistsBadMBID),
-			report.Run.ArtistsRemaining, opts.cacheDir)
+			report.Run.ArtistsRemaining, report.Albums.NotLookedUp, opts.cacheDir)
 		return errStopped
 	}
 	if report.LookupsFailed {

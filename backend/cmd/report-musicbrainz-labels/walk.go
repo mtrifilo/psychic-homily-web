@@ -23,8 +23,8 @@ type browsePages struct {
 // cached pages are read.
 func sendNothing(context.Context, string, int) ([]byte, error) { return nil, errNotCached }
 
-// collector walks the artists, then the albums no artist browse returned,
-// and gathers what the report is computed from.
+// collector walks the artists, then browses each album no artist browse
+// returned, and gathers what the report is computed from.
 type collector struct {
 	snap     *snapshot
 	pages    browsePages
@@ -56,9 +56,9 @@ func (s *pressingSet) add(r pipeline.MBLabelRelease) {
 func newPressingSet() *pressingSet { return &pressingSet{seen: map[string]bool{}} }
 
 // collect walks the first limit artists by id (all when limit is 0), then
-// browses each covered album the artist browses do not answer for. A final
-// decline after retries were suspended, a cancelled ctx or a failed cache
-// write stops the walk: the artist being browsed is not covered, no further
+// browses each covered album no artist browse returned. A final decline
+// after retries were suspended, a cancelled ctx or a failed cache update
+// stops the walk: the artist being browsed is not covered, no further
 // request is sent, and the albums still to look up are served from the cache
 // alone.
 func collect(ctx context.Context, snap *snapshot, limit int, pages browsePages, cache *pageCache, progress io.Writer) labelreport.Input {
@@ -86,7 +86,8 @@ func collect(ctx context.Context, snap *snapshot, limit int, pages browsePages, 
 	for _, a := range covered {
 		c.run.CoveredArtistIDs = append(c.run.CoveredArtistIDs, a.ID)
 	}
-	c.run.ArtistsRemaining = len(snap.Artists) - len(covered)
+	c.run.ArtistsRemaining = len(artists) - len(covered)
+	c.run.ArtistsBeyondLimit = len(snap.Artists) - len(artists)
 
 	albums := c.coveredAlbums(covered)
 	lookups := c.lookUpAlbums(ctx, albums)
@@ -99,9 +100,12 @@ func collect(ctx context.Context, snap *snapshot, limit int, pages browsePages, 
 }
 
 // walkBrowse walks one browse through the cache and returns the releases
-// keep accepts. When its pages disagree, its saved pages are dropped and it
-// is walked once more, so pages saved at different moments never stick.
-func (c *collector) walkBrowse(ctx context.Context, kind, mbid string, send pageSender, keep func(pipeline.MBLabelRelease) bool) (pipeline.ReleaseLabelWalk, []pipeline.MBLabelRelease, error) {
+// keep accepts. When its pages disagree, as pages saved at different moments
+// can, its saved pages are dropped and it is walked once more from
+// MusicBrainz; pages that disagree are dropped whenever they are found. With
+// sendNothing, a browse whose pages disagree is left as it is and reported
+// as not cached, for a later run to send for.
+func (c *collector) walkBrowse(ctx context.Context, kind, mbid string, send pageSender, canSend bool, keep func(pipeline.MBLabelRelease) bool) (pipeline.ReleaseLabelWalk, []pipeline.MBLabelRelease, error) {
 	walkOnce := func() (pipeline.ReleaseLabelWalk, []pipeline.MBLabelRelease, error) {
 		var kept []pipeline.MBLabelRelease
 		walk, err := pipeline.WalkReleaseLabelPages(ctx, c.cache.pages(kind, mbid, send), func(rs []pipeline.MBLabelRelease) {
@@ -117,8 +121,11 @@ func (c *collector) walkBrowse(ctx context.Context, kind, mbid string, send page
 	if !errors.Is(err, pipeline.ErrReleasePagesDisagree) {
 		return walk, kept, err
 	}
+	if !canSend {
+		return walk, nil, fmt.Errorf("%w: %w", errNotCached, err)
+	}
 	if ferr := c.cache.forget(kind, mbid); ferr != nil {
-		return walk, nil, fmt.Errorf("%w: dropping the pages of %s %s: %w", errCacheWrite, kind, mbid, ferr)
+		return walk, nil, fmt.Errorf("%w: dropping the pages of %s %s: %w", errCacheUpdate, kind, mbid, ferr)
 	}
 	c.run.BrowsesRefetched++
 	_, _ = fmt.Fprintf(c.progress, "%s %s: %v; its saved pages are dropped and it is browsed again\n", kind, mbid, err)
@@ -135,7 +142,7 @@ func (c *collector) browseArtist(ctx context.Context, i, n int, artist labelrepo
 		_, _ = fmt.Fprintf(c.progress, "%s: MusicBrainz id %q is not a MusicBrainz id, not browsed\n", prefix, artist.MBID)
 		return true
 	}
-	walk, kept, err := c.walkBrowse(ctx, browseByArtist, artist.MBID, c.pages.artist, func(r pipeline.MBLabelRelease) bool {
+	walk, kept, err := c.walkBrowse(ctx, browseByArtist, artist.MBID, c.pages.artist, true, func(r pipeline.MBLabelRelease) bool {
 		return r.ReleaseGroup == nil || c.snap.ReleaseGroups[normalizeMBID(r.ReleaseGroup.ID)]
 	})
 	if err != nil {
@@ -192,36 +199,33 @@ func (c *collector) coveredAlbums(covered []labelreport.Artist) []labelreport.Al
 	return albums
 }
 
-// answeredByArtistBrowses reports whether the artist browses hold every
-// pressing of album that credits one of its artists: each of them was
-// browsed whole. A pressing crediting only an artist whose browse failed,
-// was truncated or was never reached may be missing otherwise.
-func (c *collector) answeredByArtistBrowses(album labelreport.Album) bool {
+// artistsNotBrowsedWhole lists the album's artists whose browse failed, was
+// truncated, was skipped for an invalid id or was never reached: a pressing
+// crediting only them is missing from what the artist browses returned.
+func (c *collector) artistsNotBrowsedWhole(album labelreport.Album) []uint {
+	ids := []uint{}
 	for _, id := range album.ArtistIDs {
 		if !c.browsedWhole[id] {
-			return false
+			ids = append(ids, id)
 		}
 	}
-	return len(album.ArtistIDs) > 0
+	return ids
 }
 
 // lookUpAlbums gives each album what the artist browses returned for its
-// release group when they answer for it, or else one browse of its release
-// group, shared by every album carrying that id.
+// release group, or, when they returned none of its pressings, one browse of
+// its release group, shared by every album carrying that id.
 func (c *collector) lookUpAlbums(ctx context.Context, albums []labelreport.Album) map[uint]labelreport.AlbumLookup {
 	byGroup := map[string]labelreport.AlbumLookup{}
 	lookups := make(map[uint]labelreport.AlbumLookup, len(albums))
 	for _, album := range albums {
 		rg := album.ReleaseGroupID
-		if c.answeredByArtistBrowses(album) {
-			var pressings []labelreport.Pressing
-			if set := c.found[rg]; set != nil {
-				pressings = set.pressings
+		if set := c.found[rg]; set != nil {
+			lookups[album.ReleaseID] = labelreport.AlbumLookup{
+				Lookup: labelreport.LookupArtistBrowse, Pressings: set.pressings,
+				ArtistsNotBrowsedWhole: c.artistsNotBrowsedWhole(album),
 			}
-			if len(pressings) > 0 {
-				lookups[album.ReleaseID] = labelreport.AlbumLookup{Lookup: labelreport.LookupArtistBrowse, Pressings: pressings}
-				continue
-			}
+			continue
 		}
 		if !pipeline.IsValidMBID(rg) {
 			c.run.AlbumsWithInvalidReleaseGroupID++
@@ -252,7 +256,7 @@ func (c *collector) browseReleaseGroup(ctx context.Context, album labelreport.Al
 		walkCtx, send = context.WithoutCancel(ctx), sendNothing
 	}
 	set := newPressingSet()
-	walk, kept, err := c.walkBrowse(walkCtx, browseByReleaseGroup, rg, send, func(pipeline.MBLabelRelease) bool { return true })
+	walk, kept, err := c.walkBrowse(walkCtx, browseByReleaseGroup, rg, send, !stoppedBefore, func(pipeline.MBLabelRelease) bool { return true })
 	for _, r := range kept {
 		set.add(r)
 	}
@@ -292,7 +296,7 @@ func (c *collector) stopOn(ctx context.Context, err error) bool {
 		c.run.StopReason = "interrupted (Ctrl-C or SIGTERM)"
 	case errors.As(err, &declined) && declined.RetriesSuspended:
 		c.run.StopReason = fmt.Sprintf("MusicBrainz kept declining; several requests in a row gave up after their retries (%v)", err)
-	case errors.Is(err, errCacheWrite):
+	case errors.Is(err, errCacheUpdate):
 		c.run.StopReason = err.Error()
 	default:
 		return false

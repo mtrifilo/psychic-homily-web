@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -116,28 +117,30 @@ func TestCollect_WarmCacheSendsNothing(t *testing.T) {
 }
 
 // --limit covers the first artists by id and only their albums. An album
-// shared with an artist the run did not reach is browsed on its own.
+// shared with an artist past the limit is taken from the artist browse that
+// returned it, and counted as possibly missing that artist's pressings.
 func TestCollect_LimitCoversTheFirstArtists(t *testing.T) {
-	answers := standardAnswers(t)
-	answers[pageKey(browseByReleaseGroup, rgBloodmoon, 0)] = pageBody(t, 2, 0, fixtureReleases(t, "bloodmoon", ""))
-	fake := &fakePages{answers: answers}
+	fake := &fakePages{answers: standardAnswers(t)}
 	in := collect(context.Background(), testSnapshot(), 1, fake.pages(), newTestCache(t, t.TempDir()), io.Discard)
 
 	assert.Equal(t, []uint{1}, in.Run.CoveredArtistIDs)
-	assert.Equal(t, 3, in.Run.ArtistsRemaining)
+	assert.Zero(t, in.Run.ArtistsRemaining)
+	assert.Equal(t, 3, in.Run.ArtistsBeyondLimit)
 	assert.Equal(t, 1, in.Run.ArtistLimit)
 	require.Len(t, in.Albums, 2)
 	assert.Equal(t, uint(10), in.Albums[0].ReleaseID)
 	assert.Equal(t, uint(11), in.Albums[1].ReleaseID)
 	assert.Equal(t, labelreport.LookupArtistBrowse, in.Lookups[10].Lookup)
-	assert.Equal(t, labelreport.LookupAlbumBrowse, in.Lookups[11].Lookup, "Converge was not reached")
-	assert.Len(t, in.Lookups[11].Pressings, 2)
+	assert.Empty(t, in.Lookups[10].ArtistsNotBrowsedWhole)
+	assert.Equal(t, labelreport.LookupArtistBrowse, in.Lookups[11].Lookup)
+	assert.Equal(t, []uint{4}, in.Lookups[11].ArtistsNotBrowsedWhole, "Converge is past the limit")
 	r := labelreport.Build(in)
 	assert.True(t, r.Partial)
+	assert.Equal(t, 1, r.Albums.FoundByArtistBrowseWithArtistNotBrowsedWhole)
 	for _, l := range r.Labels {
 		assert.Equal(t, []uint{1}, l.ArtistIDs, "label reach counts only the covered artist: %s", l.Name)
 	}
-	assert.Len(t, fake.asked, 3)
+	assert.Len(t, fake.asked, 2)
 }
 
 // A final decline after retries were suspended stops the run: the artist
@@ -206,21 +209,135 @@ func TestCollect_FailedArtistBrowseFallsBackToAlbums(t *testing.T) {
 	}
 }
 
-// A partly walked artist keeps none of its pages' releases, and every album
-// it is credited on is browsed on its own, even one another artist's browse
-// returned pressings of.
+// A partly walked artist keeps none of its pages' releases. An album no
+// other browse returned is browsed on its own; one another artist's browse
+// returned is taken from it and counted as possibly missing pressings.
 func TestCollect_PartlyWalkedArtistKeepsNothing(t *testing.T) {
 	answers := standardAnswers(t)
 	answers[pageKey(browseByArtist, mbChelsea, 5)] = errors.New("unexpected status code: 500")
 	answers[pageKey(browseByReleaseGroup, rgHissSpun, 0)] = pageBody(t, 5, 0, fixtureReleases(t, "hiss-spun", ""))
-	answers[pageKey(browseByReleaseGroup, rgBloodmoon, 0)] = pageBody(t, 2, 0, fixtureReleases(t, "bloodmoon", ""))
 	fake := &fakePages{answers: answers}
 	in := collect(context.Background(), testSnapshot(), 0, fake.pages(), newTestCache(t, t.TempDir()), io.Discard)
 	assert.Equal(t, labelreport.LookupAlbumBrowse, in.Lookups[10].Lookup, "Hiss Spun is browsed on its own")
-	assert.Equal(t, labelreport.LookupAlbumBrowse, in.Lookups[11].Lookup, "Bloodmoon is browsed on its own though Converge's browse returned it")
+	assert.Equal(t, labelreport.LookupArtistBrowse, in.Lookups[11].Lookup, "Converge's browse returned Bloodmoon")
+	assert.Equal(t, []uint{1}, in.Lookups[11].ArtistsNotBrowsedWhole)
 	r := labelreport.Build(in)
 	assert.True(t, r.LookupsFailed)
 	assert.False(t, r.Partial)
+	assert.Equal(t, 1, r.Albums.FoundByArtistBrowseWithArtistNotBrowsedWhole)
+}
+
+// A stop during the album browses sends nothing more; the albums still to
+// browse are answered from the cache alone, and the counts add up.
+func TestCollect_StopDuringAlbumBrowses(t *testing.T) {
+	answers := standardAnswers(t)
+	answers[pageKey(browseByArtist, mbEmma, 0)] = pageBody(t, 0, 0)
+	answers[pageKey(browseByReleaseGroup, rgMarked, 0)] = &pipeline.DeclinedError{DeclineSample: pipeline.DeclineSample{StatusCode: 503}, RetriesSuspended: true}
+	fake := &fakePages{answers: answers}
+	in := collect(context.Background(), testSnapshot(), 0, fake.pages(), newTestCache(t, t.TempDir()), io.Discard)
+
+	assert.True(t, in.Run.Stopped)
+	assert.Equal(t, []uint{1, 2, 3, 4}, in.Run.CoveredArtistIDs)
+	assert.Equal(t, labelreport.LookupNotLookedUp, in.Lookups[20].Lookup)
+	assert.Equal(t, labelreport.LookupNotLookedUp, in.Lookups[21].Lookup, "not sent after the stop")
+	assert.NotContains(t, fake.asked, pageKey(browseByReleaseGroup, rgChambers, 0))
+	run := in.Run
+	assert.Equal(t, 2, run.AlbumBrowsesNeeded)
+	assert.Zero(t, run.AlbumBrowsesDone+run.AlbumBrowsesFailed)
+	r := labelreport.Build(in)
+	assert.True(t, r.Partial)
+	assert.Equal(t, 2, r.Albums.NotLookedUp)
+}
+
+// After a stop, a cached album browse whose pages disagree is left in place
+// and not looked up; nothing is sent and nothing is counted as sent again.
+func TestCollect_AfterAStopDisagreeingPagesAreLeftForLater(t *testing.T) {
+	dir := t.TempDir()
+	cache := newTestCache(t, dir)
+	chambers := fixtureReleases(t, "may-our-chambers", "")
+	for offset, body := range map[int][]byte{0: pageBody(t, 6, 0, chambers[:3]), 3: pageBody(t, 7, 3, chambers[3:])} {
+		require.NoError(t, writeFileAtomic(filepath.Join(dir, browseByReleaseGroup, rgChambers, fmt.Sprintf("offset-%d.json", offset)), body))
+	}
+	answers := standardAnswers(t)
+	answers[pageKey(browseByArtist, mbConverge, 0)] = &pipeline.DeclinedError{RetriesSuspended: true}
+	fake := &fakePages{answers: answers}
+	in := collect(context.Background(), testSnapshot(), 0, fake.pages(), cache, io.Discard)
+
+	assert.True(t, in.Run.Stopped)
+	assert.Equal(t, labelreport.LookupNotLookedUp, in.Lookups[21].Lookup)
+	assert.Zero(t, in.Run.BrowsesRefetched)
+	assert.Zero(t, in.Run.AlbumBrowsesFailed)
+	assert.FileExists(t, filepath.Join(dir, browseByReleaseGroup, rgChambers, "offset-0.json"))
+}
+
+// A release group browse whose pages disagree is fetched again, like an
+// artist browse.
+func TestCollect_ReleaseGroupPagesThatDisagreeAreFetchedAgain(t *testing.T) {
+	chambers := fixtureReleases(t, "may-our-chambers", "")
+	calls := 0
+	answers := standardAnswers(t)
+	answers[pageKey(browseByReleaseGroup, rgChambers, 0)] = func() ([]byte, error) {
+		calls++
+		if calls == 1 {
+			return pageBody(t, 6, 0, chambers[:3]), nil
+		}
+		return pageBody(t, 6, 0, chambers), nil
+	}
+	answers[pageKey(browseByReleaseGroup, rgChambers, 3)] = pageBody(t, 6, 3)
+	fake := &fakePages{answers: answers}
+	in := collect(context.Background(), testSnapshot(), 0, fake.pages(), newTestCache(t, t.TempDir()), io.Discard)
+	assert.Equal(t, 1, in.Run.BrowsesRefetched)
+	assert.Equal(t, labelreport.LookupAlbumBrowse, in.Lookups[21].Lookup)
+	assert.Len(t, in.Lookups[21].Pressings, 6)
+}
+
+// A failure to drop disagreeing pages stops the run.
+func TestCollect_FailureToDropPagesStops(t *testing.T) {
+	dir := t.TempDir()
+	answers := standardAnswers(t)
+	answers[pageKey(browseByArtist, mbChelsea, 5)] = func() ([]byte, error) {
+		require.NoError(t, os.Chmod(filepath.Join(dir, browseByArtist), 0o500))
+		t.Cleanup(func() { _ = os.Chmod(filepath.Join(dir, browseByArtist), 0o755) })
+		return pageBody(t, 8, 5, fixtureReleases(t, "bloodmoon", rgBloodmoon)[:1]), nil
+	}
+	fake := &fakePages{answers: answers}
+	in := collect(context.Background(), testSnapshot(), 0, fake.pages(), newTestCache(t, dir), io.Discard)
+	assert.True(t, in.Run.Stopped)
+	assert.Contains(t, in.Run.StopReason, "dropping the pages")
+}
+
+// An album whose release group id is not a MusicBrainz id is counted, not
+// looked up, and sends nothing; a release group browse past the page bound
+// is listed as truncated and keeps the pressings walked.
+func TestCollect_InvalidAndTruncatedReleaseGroups(t *testing.T) {
+	snap := testSnapshot()
+	snap.Albums[30].ReleaseGroupID = "not-an-id"
+	answers := standardAnswers(t)
+	answers[pageKey(browseByArtist, mbMarissa, 0)] = pageBody(t, 0, 0)
+	answers[pageKey(browseByReleaseGroup, rgChambers, 0)] = pageBody(t, 10_000, 0, fixtureReleases(t, "may-our-chambers", ""))
+	fake := &fakePages{answers: answers}
+	in := collect(context.Background(), snap, 0, fake.pages(), newTestCache(t, t.TempDir()), io.Discard)
+
+	assert.Equal(t, 1, in.Run.AlbumsWithInvalidReleaseGroupID)
+	assert.Equal(t, labelreport.LookupNotLookedUp, in.Lookups[30].Lookup)
+	assert.Equal(t, 1, in.Run.AlbumBrowsesNeeded, "only the chambers browse")
+	assert.Equal(t, []string{rgChambers}, in.Run.AlbumBrowsesTruncated)
+	assert.Len(t, in.Lookups[21].Pressings, 6)
+}
+
+// toPressing keeps each label entry with a label and counts those without.
+func TestToPressing(t *testing.T) {
+	cat := "SH-001"
+	p := toPressing(pipeline.MBLabelRelease{
+		ID: "r", Status: "Official",
+		LabelInfo: []pipeline.MBLabelInfo{
+			{CatalogNumber: &cat, Label: &pipeline.MBLabel{ID: "l", Name: "Sargent House", Type: "Original Production"}},
+			{CatalogNumber: &cat},
+		},
+	})
+	assert.Equal(t, []labelreport.PressingLabel{{LabelID: "l", Name: "Sargent House", Type: "Original Production", CatalogNumber: "SH-001"}}, p.Labels)
+	assert.Equal(t, 1, p.EntriesWithoutLabel)
+	assert.Empty(t, p.Credits)
 }
 
 // A failed cache write stops the run.
@@ -231,7 +348,7 @@ func TestCollect_CacheWriteFailureStops(t *testing.T) {
 	fake := &fakePages{answers: standardAnswers(t)}
 	in := collect(context.Background(), testSnapshot(), 0, fake.pages(), cache, io.Discard)
 	assert.True(t, in.Run.Stopped)
-	assert.Contains(t, in.Run.StopReason, "saving a page to the cache failed")
+	assert.Contains(t, in.Run.StopReason, "updating the cache failed")
 	assert.Empty(t, in.Run.CoveredArtistIDs)
 	assert.Equal(t, 4, in.Run.ArtistsRemaining)
 	assert.Len(t, fake.asked, 1)

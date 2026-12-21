@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -135,11 +134,26 @@ func (s *ReportSuite) TestLoadSnapshot() {
 	s.Len(snap.Albums, 6)
 	s.Equal([]uint{sd.chelsea, sd.converge}, snap.Albums[sd.bloodmoon].ArtistIDs)
 	s.Equal([]uint{sd.emma}, snap.Albums[sd.chambers].ArtistIDs, "the artist with no MusicBrainz id is left out")
+	s.Equal(1, snap.Albums[sd.chambers].ArtistsWithoutMBID, "and counted")
+	s.Zero(snap.Albums[sd.bloodmoon].ArtistsWithoutMBID)
 	s.Equal([]uint{sd.sargent}, snap.Albums[sd.hissSpun].LabelIDsHere)
 	s.Equal(rgChambers, snap.Albums[sd.chambers].ReleaseGroupID, "two albums may carry one release group id")
 	s.True(snap.ReleaseGroups[rgChambers])
 	s.Equal(1, snap.AlbumsWithoutBrowsableArtist)
 	s.Equal([]labelreport.LabelHere{{ID: sd.sargent, Name: "Sargent House"}}, snap.Labels)
+}
+
+// loadSnapshot refuses to read through a handle already inside a
+// transaction, where its own transaction would be a savepoint that is not
+// read-only.
+func (s *ReportSuite) TestLoadSnapshot_RefusesAHandleInsideATransaction() {
+	s.seed()
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		_, err := loadSnapshot(tx)
+		return err
+	})
+	s.Require().Error(err)
+	s.Contains(err.Error(), "not read-only")
 }
 
 func (s *ReportSuite) TestDatabaseIdentity() {
@@ -163,9 +177,8 @@ func (s *ReportSuite) TestRun_ColdThenWarmAgainstAFakeOverHTTP() {
 	s.Require().NoError(err)
 
 	run := func(opts options) (string, labelreport.Report, int64) {
-		counter := &countingTransport{base: http.DefaultTransport}
 		var declines pipeline.DeclineStats
-		api := newMusicBrainzAPI(opts, counter, &declines)
+		api, counter := newMusicBrainzAPI(opts, &declines)
 		var out bytes.Buffer
 		err := runReport(context.Background(), s.db, api, opts, "test", &out, func(r *labelreport.RunStats) {
 			r.HTTPRequests = counter.requests.Load()
@@ -272,7 +285,7 @@ func (s *ReportSuite) TestRun_StopWritesAPartialReportAndFails() {
 	err := runReport(context.Background(), s.db, fake.api(), opts, "test", &out, nil)
 	s.Require().ErrorIs(err, errStopped)
 	s.Contains(out.String(), "PARTIAL REPORT: it covers 2 of 4 artists")
-	s.Contains(out.String(), "Artists done: 2; browse failed: 0; invalid id: 0; remaining: 2.")
+	s.Contains(out.String(), "Artists done: 2; browse failed: 0; invalid id: 0; remaining: 2; albums not looked up: 2.")
 
 	raw, err := os.ReadFile(opts.outPath)
 	s.Require().NoError(err)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -56,6 +57,17 @@ WHERE ` + fmt.Sprintf(hasValue, "r.musicbrainz_release_group_id") + `
 	SELECT 1 FROM artist_releases ar JOIN artists a ON a.id = ar.artist_id
 	WHERE ar.release_id = r.id AND ` + fmt.Sprintf(hasValue, "a.musicbrainz_artist_id") + `)`
 
+	// artistsWithoutMBIDSQL counts, per release with a release group id, the
+	// artists credited on it in any role that carry no MusicBrainz id.
+	artistsWithoutMBIDSQL = `
+SELECT ar.release_id, COUNT(DISTINCT ar.artist_id) AS artists
+FROM artist_releases ar
+JOIN artists a ON a.id = ar.artist_id
+JOIN releases r ON r.id = ar.release_id
+WHERE ` + fmt.Sprintf(hasValue, "r.musicbrainz_release_group_id") + `
+  AND NOT ` + fmt.Sprintf(hasValue, "a.musicbrainz_artist_id") + `
+GROUP BY ar.release_id`
+
 	releaseLabelsSQL = `
 SELECT rl.release_id, rl.label_id
 FROM release_labels rl
@@ -78,6 +90,11 @@ type releaseLabelRow struct {
 	LabelID   uint `gorm:"column:label_id"`
 }
 
+type releaseCountRow struct {
+	ReleaseID uint `gorm:"column:release_id"`
+	Artists   int  `gorm:"column:artists"`
+}
+
 // normalizeMBID is the form ids are compared and cached in.
 func normalizeMBID(s string) string {
 	return strings.ToLower(strings.TrimSpace(s))
@@ -88,15 +105,24 @@ func normalizeMBID(s string) string {
 // snapshot.
 var snapshotTx = sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}
 
-// loadSnapshot runs every read in one snapshotTx transaction. database must
-// not already be inside a transaction, which would turn this one into a
-// savepoint that ignores snapshotTx.
+// loadSnapshot runs every read in one snapshotTx transaction, and refuses to
+// read unless the server reports the transaction read-only: a database
+// already inside a transaction turns this one into a savepoint that ignores
+// snapshotTx.
 func loadSnapshot(database *gorm.DB) (*snapshot, error) {
 	var credits []creditRow
 	var labels []labelreport.LabelHere
 	var releaseLabels []releaseLabelRow
+	var withoutMBID []releaseCountRow
 	var withoutArtist int64
 	err := database.Transaction(func(tx *gorm.DB) error {
+		var readOnly string
+		if err := tx.Raw(`SHOW transaction_read_only`).Scan(&readOnly).Error; err != nil {
+			return fmt.Errorf("checking the transaction is read-only: %w", err)
+		}
+		if readOnly != "on" {
+			return errors.New("the snapshot transaction is not read-only (is the database handle already inside a transaction?); nothing was read")
+		}
 		if err := tx.Raw(creditedAlbumsSQL).Scan(&credits).Error; err != nil {
 			return fmt.Errorf("reading albums and their artists: %w", err)
 		}
@@ -108,6 +134,9 @@ func loadSnapshot(database *gorm.DB) (*snapshot, error) {
 		}
 		if err := tx.Raw(releaseLabelsSQL).Scan(&releaseLabels).Error; err != nil {
 			return fmt.Errorf("reading release labels: %w", err)
+		}
+		if err := tx.Raw(artistsWithoutMBIDSQL).Scan(&withoutMBID).Error; err != nil {
+			return fmt.Errorf("counting credited artists with no MusicBrainz id: %w", err)
 		}
 		return nil
 	}, &snapshotTx)
@@ -138,6 +167,11 @@ func loadSnapshot(database *gorm.DB) (*snapshot, error) {
 	for _, rl := range releaseLabels {
 		if album := snap.Albums[rl.ReleaseID]; album != nil {
 			album.LabelIDsHere = append(album.LabelIDsHere, rl.LabelID)
+		}
+	}
+	for _, w := range withoutMBID {
+		if album := snap.Albums[w.ReleaseID]; album != nil {
+			album.ArtistsWithoutMBID = w.Artists
 		}
 	}
 	return snap, nil
