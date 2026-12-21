@@ -12,6 +12,7 @@ import (
 	"psychic-homily-backend/internal/api/handlers/shared"
 	"psychic-homily-backend/internal/api/middleware"
 	"psychic-homily-backend/internal/logger"
+	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/contracts"
 	servicesshared "psychic-homily-backend/internal/services/shared"
 )
@@ -240,6 +241,12 @@ func (h *ArtistRelationshipHandler) CreateRelationshipHandler(ctx context.Contex
 	}
 	if req.Body.Type == "" {
 		return nil, huma.Error422UnprocessableEntity("Relationship type is required")
+	}
+	if !catalogm.IsUserCreatableRelationshipType(req.Body.Type) {
+		return nil, huma.Error422UnprocessableEntity(fmt.Sprintf(
+			"Relationship type must be one of: %s",
+			strings.Join(catalogm.UserCreatableRelationshipTypes(), ", "),
+		))
 	}
 
 	_, err := h.relService.CreateRelationship(req.Body.SourceArtistID, req.Body.TargetArtistID, req.Body.Type, false)
