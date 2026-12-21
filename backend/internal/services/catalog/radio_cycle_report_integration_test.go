@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -17,8 +18,38 @@ import (
 var errProviderBroken = errors.New("provider setup broken")
 
 // failingProviderFactory fails every provider setup with a permanent error.
+// Production providers are built without I/O and cannot fail this way; it
+// stands in for a run that returns an error.
 func failingProviderFactory(string) (RadioPlaylistProvider, error) {
 	return nil, errProviderBroken
+}
+
+// outageError is a provider status error with a response body, as an outage
+// returns it.
+func outageError() error {
+	return &RadioHTTPError{Provider: "Fake API", StatusCode: 503, Body: "<html>outage page</html>"}
+}
+
+// outageProvider builds fine and fails every request, as a provider in an
+// outage does.
+func outageProvider() *mockPlaylistProvider {
+	return &mockPlaylistProvider{
+		discoverShowsFn: func() ([]RadioShowImport, error) { return nil, outageError() },
+		fetchNewEpisodesFn: func(string, time.Time, time.Time) ([]RadioEpisodeImport, error) {
+			return nil, outageError()
+		},
+	}
+}
+
+// outageFactory serves outageProvider for the sources listed and a healthy
+// provider, from healthy, for every other source.
+func outageFactory(healthy func(string) (RadioPlaylistProvider, error), down ...string) func(string) (RadioPlaylistProvider, error) {
+	return func(source string) (RadioPlaylistProvider, error) {
+		if len(down) == 0 || slices.Contains(down, source) {
+			return outageProvider(), nil
+		}
+		return healthy(source)
+	}
 }
 
 // scheduleFakeProvider is a fake WFMU provider for the schedule scrapes.
@@ -231,7 +262,131 @@ func (s *RadioSyncSuite) TestFetchLoop_ShutdownAfterFailedStation_RecordsNoFailu
 	s.Equal("cycle interrupted by shutdown", *row.LastError)
 }
 
+// A total provider outage fails every show fetch while each station run
+// still lands 'partial' with no error. The cycle fails with the counts and no
+// response body, and the run rows keep their status.
+func (s *RadioSyncSuite) TestFetchLoop_ProviderOutageAtEveryStation_RecordsFailure() {
+	s.wipeRadioTables()
+	for _, src := range []string{catalogm.PlaylistSourceNTS, catalogm.PlaylistSourceKEXP} {
+		st := s.seedStation(src)
+		s.seedActiveShow(st.ID, st.Slug+"-show", nil)
+	}
+	s.svc.playlistProviderFactory = outageFactory(nil)
+	defer func() { s.svc.playlistProviderFactory = nil }()
+
+	fs := s.newReportingFetchService()
+	row := s.runBootCycle(fs, "radio_fetch", fs.runFetchLoop)
+	s.assertFailure(row, "every attempted station fetch failed (2 of 2): "+
+		"2 with no successful show fetch; show fetches 0 of 2 succeeded")
+	s.NotContains(*row.LastError, "outage page", "no provider response body is persisted")
+
+	var partialRuns int64
+	s.Require().NoError(s.db.Model(&catalogm.RadioSyncRun{}).
+		Where("status = ?", catalogm.RadioSyncRunStatusPartial).Count(&partialRuns).Error)
+	s.Equal(int64(2), partialRuns, "each station run still lands partial")
+}
+
+// One station in outage while another fetches fine is a successful cycle.
+func (s *RadioSyncSuite) TestFetchLoop_ProviderOutageAtOneStation_RecordsSuccessWithEpisodes() {
+	s.wipeRadioTables()
+	nts := s.seedStation(catalogm.PlaylistSourceNTS)
+	s.seedActiveShow(nts.ID, nts.Slug+"-show", nil)
+	kexp := s.seedStation(catalogm.PlaylistSourceKEXP)
+	s.seedActiveShow(kexp.ID, kexp.Slug+"-show-1", nil)
+	s.seedActiveShow(kexp.ID, kexp.Slug+"-show-2", nil)
+
+	healthy := newBlockingFetchProvider(2)
+	close(healthy.release)
+	s.svc.playlistProviderFactory = outageFactory(healthy.factory, catalogm.PlaylistSourceNTS)
+	defer func() { s.svc.playlistProviderFactory = nil }()
+
+	fs := s.newReportingFetchService()
+	row := s.runBootCycle(fs, "radio_fetch", fs.runFetchLoop)
+	s.assertSuccess(row, 4)
+}
+
+// A station with no show to fetch asked the provider nothing, so it does not
+// fail even when the provider is down.
+func (s *RadioSyncSuite) TestFetchLoop_StationsWithNoShows_RecordSuccess() {
+	s.wipeRadioTables()
+	s.seedStation(catalogm.PlaylistSourceNTS)
+	s.seedStation(catalogm.PlaylistSourceKEXP)
+	s.svc.playlistProviderFactory = outageFactory(nil)
+	defer func() { s.svc.playlistProviderFactory = nil }()
+
+	fs := s.newReportingFetchService()
+	row := s.runBootCycle(fs, "radio_fetch", fs.runFetchLoop)
+	s.assertSuccess(row, 0)
+}
+
+// A run cancelled part way, after its only attempted show fetch failed, is
+// attempted and not failed, so the sweep records success.
+func (s *RadioSyncSuite) TestFetchLoop_CancelledRunWithNoSuccessfulFetch_RecordsSuccess() {
+	s.wipeRadioTables()
+	st := s.seedStation(catalogm.PlaylistSourceNTS)
+	s.seedActiveShow(st.ID, st.Slug+"-show-1", nil)
+	s.seedActiveShow(st.ID, st.Slug+"-show-2", nil)
+	var once sync.Once
+	s.svc.playlistProviderFactory = func(string) (RadioPlaylistProvider, error) {
+		return &mockPlaylistProvider{
+			fetchNewEpisodesFn: func(string, time.Time, time.Time) ([]RadioEpisodeImport, error) {
+				once.Do(func() {
+					var run catalogm.RadioSyncRun
+					s.Require().NoError(s.db.Where("station_id = ? AND status = ?",
+						st.ID, catalogm.RadioSyncRunStatusRunning).First(&run).Error)
+					s.Require().NoError(s.svc.CancelSyncRun(run.ID))
+				})
+				return nil, outageError()
+			},
+		}, nil
+	}
+	defer func() { s.svc.playlistProviderFactory = nil }()
+
+	fs := s.newReportingFetchService()
+	row := s.runBootCycle(fs, "radio_fetch", fs.runFetchLoop)
+	s.assertSuccess(row, 0)
+
+	var cancelledRuns int64
+	s.Require().NoError(s.db.Model(&catalogm.RadioSyncRun{}).
+		Where("station_id = ? AND status = ?", st.ID, catalogm.RadioSyncRunStatusCancelled).
+		Count(&cancelledRuns).Error)
+	s.Equal(int64(1), cancelledRuns, "the run was cancelled part way")
+}
+
 // ---- station sweeps: discover ----
+
+// A total roster outage lands each discover run 'partial' with no error; the
+// cycle fails naming the failed roster requests.
+func (s *RadioSyncSuite) TestDiscoverLoop_RosterOutageAtEveryStation_RecordsFailure() {
+	s.wipeRadioTables()
+	s.seedStation(catalogm.PlaylistSourceNTS)
+	s.seedStation(catalogm.PlaylistSourceKEXP)
+	s.svc.playlistProviderFactory = outageFactory(nil)
+	defer func() { s.svc.playlistProviderFactory = nil }()
+
+	fs := s.newReportingFetchService()
+	row := s.runBootCycle(fs, "radio_discover", fs.runDiscoverLoop)
+	s.assertFailure(row, "every attempted station discover failed (2 of 2): 2 with a failed roster request")
+	s.NotContains(*row.LastError, "outage page")
+}
+
+func (s *RadioSyncSuite) TestDiscoverLoop_RosterOutageAtOneStation_RecordsSuccessWithShowsDiscovered() {
+	s.wipeRadioTables()
+	s.seedStation(catalogm.PlaylistSourceNTS)
+	s.seedStation(catalogm.PlaylistSourceKEXP)
+	s.svc.playlistProviderFactory = outageFactory(func(string) (RadioPlaylistProvider, error) {
+		return &mockPlaylistProvider{
+			discoverShowsFn: func() ([]RadioShowImport, error) {
+				return []RadioShowImport{{ExternalID: "roster-a", Name: "Roster A"}, {ExternalID: "roster-b", Name: "Roster B"}}, nil
+			},
+		}, nil
+	}, catalogm.PlaylistSourceNTS)
+	defer func() { s.svc.playlistProviderFactory = nil }()
+
+	fs := s.newReportingFetchService()
+	row := s.runBootCycle(fs, "radio_discover", fs.runDiscoverLoop)
+	s.assertSuccess(row, 2)
+}
 
 func (s *RadioSyncSuite) TestDiscoverLoop_EveryStationFails_RecordsFailure() {
 	s.wipeRadioTables()
@@ -358,8 +513,8 @@ func (s *RadioSyncSuite) TestSubstreamScheduleCycle_OnePageFails_SucceedsWithSch
 	s.Equal(2, out.rows, "the two healthy sub-streams each write one schedule")
 }
 
-// An unseeded sub-stream is not attempted, so it neither fails nor counts.
-func (s *RadioSyncSuite) TestSubstreamScheduleCycle_UnseededStations_AreNotAttempted() {
+// Sub-streams with no seeded station write nothing and do not fail the cycle.
+func (s *RadioSyncSuite) TestSubstreamScheduleCycle_UnseededStations_DoNotFail() {
 	s.wipeRadioTables()
 	s.svc.playlistProviderFactory = substreamFake()
 	defer func() { s.svc.playlistProviderFactory = nil }()
@@ -506,6 +661,43 @@ func (s *RadioSyncSuite) TestSlotFetchCycle_EveryScopedFetchFails_Fails() {
 	out := s.newSlotFetchService().runSlotFetchCycle()
 	s.Require().Error(out.err)
 	s.Contains(out.err.Error(), "every attempted scoped show fetch failed (2 of 2)")
+}
+
+// A scoped run whose one show fetch failed lands 'partial' with no error and
+// counts as failed.
+func (s *RadioSyncSuite) TestSlotFetchCycle_ProviderOutage_Fails() {
+	s.wipeRadioTables()
+	s.seedLiveSlotShows(2)
+	s.svc.playlistProviderFactory = outageFactory(nil)
+	defer func() { s.svc.playlistProviderFactory = nil }()
+
+	out := s.newSlotFetchService().runSlotFetchCycle()
+	s.Require().Error(out.err)
+	s.Contains(out.err.Error(), "every attempted scoped show fetch failed (2 of 2): "+
+		"2 with no successful show fetch; show fetches 0 of 2 succeeded")
+	s.Equal(0, out.rows)
+}
+
+func (s *RadioSyncSuite) TestSlotFetchCycle_ProviderOutageForOneShowOfTwo_SucceedsWithShowsFetched() {
+	s.wipeRadioTables()
+	s.seedLiveSlotShows(2)
+	var mu sync.Mutex
+	var calls int
+	s.svc.playlistProviderFactory = func(string) (RadioPlaylistProvider, error) {
+		mu.Lock()
+		calls++
+		first := calls == 1
+		mu.Unlock()
+		if first {
+			return outageProvider(), nil
+		}
+		return &mockPlaylistProvider{}, nil
+	}
+	defer func() { s.svc.playlistProviderFactory = nil }()
+
+	out := s.newSlotFetchService().runSlotFetchCycle()
+	s.NoError(out.err)
+	s.Equal(1, out.rows)
 }
 
 func (s *RadioSyncSuite) TestSlotFetchCycle_OneScopedFetchOfTwoFails_SucceedsWithShowsFetched() {

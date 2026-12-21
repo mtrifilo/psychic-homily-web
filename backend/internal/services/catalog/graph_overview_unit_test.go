@@ -741,7 +741,7 @@ func TestGraphOverviewWireFormat_KindColumnsAreBase64Bytes(t *testing.T) {
 
 // --- the nightly step's failure posture ---
 
-func TestRunGraphOverviewSnapshot_IsNonFatal(t *testing.T) {
+func TestRunGraphOverviewSnapshot_FailureReturnsErrorWithoutPanicking(t *testing.T) {
 	// The snapshot is the last step of the affinity cycle and must never take
 	// the cycle down with it: the table is append-only, so a failure leaves the
 	// previous map live and there is nothing to unwind.

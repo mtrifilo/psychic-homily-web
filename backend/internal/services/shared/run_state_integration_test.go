@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 
@@ -404,6 +405,37 @@ func TestGormRunStore_LongErrorIsTruncated(t *testing.T) {
 	}
 	if got.LastError == nil || len(*got.LastError) != maxRunErrorLength {
 		t.Fatalf("error should be truncated to %d chars, got %v", maxRunErrorLength, got.LastError)
+	}
+}
+
+// TestGormRunStore_ErrorWithInvalidTextIsRecorded: an error whose text carries
+// invalid UTF-8, a NUL byte, or a multi-byte character across the length cap
+// still completes the row, since Postgres rejects such text outright.
+func TestGormRunStore_ErrorWithInvalidTextIsRecorded(t *testing.T) {
+	db, store := setupRunStore(t)
+	ctx := context.Background()
+
+	token, _, err := store.Claim(ctx, "garbled", 24*time.Hour, time.Hour, false)
+	if err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	msg := "bad \xff\xfe byte, nul \x00 here, " + strings.Repeat("é", maxRunErrorLength)
+	if err := store.Complete(ctx, "garbled", token, CycleOutcome{Err: errors.New(msg)}); err != nil {
+		t.Fatalf("complete: %v", err)
+	}
+
+	var got BackgroundServiceRun
+	if err := db.Table("background_service_runs").Where("name = ?", "garbled").Take(&got).Error; err != nil {
+		t.Fatalf("read back: %v", err)
+	}
+	if got.LastOutcome == nil || *got.LastOutcome != RunOutcomeError || got.LastError == nil {
+		t.Fatalf("the failure must be recorded, got outcome %v error %v", got.LastOutcome, got.LastError)
+	}
+	if !utf8.ValidString(*got.LastError) || strings.Contains(*got.LastError, "\x00") || len(*got.LastError) > maxRunErrorLength {
+		t.Fatalf("recorded error must be valid UTF-8 with no NUL within %d bytes, got %q", maxRunErrorLength, *got.LastError)
+	}
+	if !strings.HasPrefix(*got.LastError, "bad � byte, nul  here, é") {
+		t.Fatalf("recorded error lost its readable text: %q", *got.LastError)
 	}
 }
 

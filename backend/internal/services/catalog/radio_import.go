@@ -605,6 +605,7 @@ func (s *RadioService) fetchNewEpisodes(stationID uint, trigger string, onlyShow
 		since := fetchSince(show.LastPlaylistFetchAt, now, floorDays)
 
 		stationFetchAttempts++
+		result.ShowFetchesAttempted++
 		episodes, err := provider.FetchNewEpisodes(*show.ExternalID, since, time.Time{})
 		if err != nil {
 			// Fetch error → leave THIS show's watermark unadvanced (held stale) so the
@@ -619,6 +620,7 @@ func (s *RadioService) fetchNewEpisodes(stationID uint, trigger string, onlyShow
 			continue
 		}
 		stationFetchSuccesses++
+		result.ShowFetchesSucceeded++
 		stationEpisodesReturned += len(episodes)
 		s.resetShowFetchFailureStreak(show.ID)
 
@@ -765,6 +767,7 @@ func (s *RadioService) DiscoverStationShows(stationID uint) (*contracts.RadioDis
 	importedShows, err := discoverShowsForStation(provider, &station)
 	if err != nil {
 		result.Errors = append(result.Errors, fmt.Sprintf("discover shows: %v", err))
+		result.RosterFailed = true
 		return result, nil
 	}
 
