@@ -15,6 +15,7 @@ import {
 import { aegJsonAdapter } from "../src/lib/feeds/aegJson";
 import { prekindleJsonAdapter } from "../src/lib/feeds/prekindleJson";
 import { tribeEventsRestAdapter } from "../src/lib/feeds/tribeEventsRest";
+import { roomMoveCheck } from "../src/lib/feeds/screen";
 import type { FeedEvent } from "../src/lib/feeds/types";
 
 function fixture(name: string): string {
@@ -217,5 +218,20 @@ describe("storedEventsMovedTo", () => {
     expect(storedEventsMovedTo([indoor], [{ ...outdoor, room: "Outside" }], stored, today)).toHaveLength(1);
     // Both rooms still listed: nothing moved, even when a third identical row sits elsewhere.
     expect(storedEventsMovedTo([indoor, outdoor], [{ ...outdoor, room: "Elsewhere" }], stored, today)).toEqual([]);
+  });
+  test("with three identical copies, a cancelled one is not counted as moved", () => {
+    const copy = (room: string) => event({ title: "Private Event", room });
+    const stored = eventEntries([copy("R1"), copy("R2"), copy("R3")]);
+    // R3's copy was cancelled, R2 is renamed to P, R1 is still listed: one copy moved.
+    expect(storedEventsMovedTo([copy("R1")], [copy("P")], stored, today)).toHaveLength(1);
+  });
+
+  test("the room check's total counts identical copies moved to two rooms once each", () => {
+    const copy = (room: string) => event({ title: "Private Event", room });
+    const stored = eventEntries([copy("R1"), copy("R2")]);
+    const room = { name: "room", passed: true, measured: "0 of 2 events are in rooms" };
+    const checked = roomMoveCheck(room, [], [copy("P"), copy("Q")], stored, today);
+    expect(checked.passed).toBe(false);
+    expect(checked.measured).toStartWith('2 stored events now file under rooms room_name does not list: "P" (1), "Q" (1); ');
   });
 });

@@ -199,8 +199,8 @@ export function storedEventsMovedTo(current: FeedEvent[], moved: FeedEvent[], st
     const identity = titledIdentity(e);
     const nth = (storedTitledSeen.get(identity) ?? 0) + 1;
     storedTitledSeen.set(identity, nth);
-    const held = currentTitled.get(identity) ?? 0;
-    return nth > held && nth <= held + (movedTitled.get(identity) ?? 0);
+    // movedTitled counts the current copies too: both are keyed in one read.
+    return nth > (currentTitled.get(identity) ?? 0) && nth <= (movedTitled.get(identity) ?? 0);
   });
 }
 
