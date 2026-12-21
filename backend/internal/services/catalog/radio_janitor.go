@@ -215,8 +215,11 @@ const radioSyncRunDeleteBatchSize = 5000
 // deletes fewer than batchSize rows or stop is closed. stop is checked before
 // every statement, so a closed stop deletes nothing further and reports
 // stopped. Each run's radio_sync_run_errors rows go with it through their ON
-// DELETE CASCADE. A row whose started_at equals cutoff is kept. Returns the
-// number of runs deleted, including the batches committed before an error.
+// DELETE CASCADE. A row whose started_at equals cutoff is kept. A statement
+// also deletes fewer than batchSize rows when another transaction deleted some
+// of the ids it selected; the runs left then are deleted by a later call.
+// Returns the number of runs deleted, including the batches committed before an
+// error.
 func (s *RadioService) deleteSyncRunsStartedBefore(cutoff time.Time, batchSize int, stop <-chan struct{}) (deleted int, stopped bool, err error) {
 	if s.db == nil {
 		return 0, false, fmt.Errorf("database not initialized")

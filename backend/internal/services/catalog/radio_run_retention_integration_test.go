@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
 	catalogm "psychic-homily-backend/internal/models/catalog"
@@ -79,31 +80,41 @@ func (s *RadioSyncSuite) countAllRunErrors() int64 {
 	return n
 }
 
-// onSyncRunDelete registers fn on the suite database's raw statements, run
-// before or after each statement that deletes sync runs, and removes it when
-// the test ends.
-func (s *RadioSyncSuite) onSyncRunDelete(before bool, fn func(tx *gorm.DB)) {
+// newIsolatedRadioService returns a radio service over the suite's connection
+// pool with a gorm handle of its own, so a callback registered on its handle
+// reaches no other test and no other handle's statements.
+func (s *RadioSyncSuite) newIsolatedRadioService() *RadioService {
+	sqlDB, err := s.db.DB()
+	s.Require().NoError(err)
+	db, err := gorm.Open(postgres.New(postgres.Config{Conn: sqlDB}), &gorm.Config{DisableAutomaticPing: true})
+	s.Require().NoError(err)
+	return &RadioService{db: db}
+}
+
+// onSyncRunDelete registers fn on db's raw statements, run before or after
+// each statement that deletes sync runs. db is a handle from
+// newIsolatedRadioService.
+func (s *RadioSyncSuite) onSyncRunDelete(db *gorm.DB, before bool, fn func(tx *gorm.DB)) {
 	name := fmt.Sprintf("test:on_sync_run_delete:%d", syncRunDeleteHooks.Add(1))
 	hook := func(tx *gorm.DB) {
 		if strings.Contains(tx.Statement.SQL.String(), syncRunDeleteSQL) {
 			fn(tx)
 		}
 	}
-	raw := s.db.Callback().Raw()
+	raw := db.Callback().Raw()
 	if before {
 		s.Require().NoError(raw.Before("gorm:raw").Register(name, hook))
 	} else {
 		s.Require().NoError(raw.After("gorm:raw").Register(name, hook))
 	}
-	s.T().Cleanup(func() { s.NoError(raw.Remove(name)) })
 }
 
-// countSyncRunDeletes counts the statements that delete sync runs from here to
-// the end of the test.
-func (s *RadioSyncSuite) countSyncRunDeletes() func() int {
+// countSyncRunDeletes counts the statements on db that delete sync runs from
+// here on.
+func (s *RadioSyncSuite) countSyncRunDeletes(db *gorm.DB) func() int {
 	var mu sync.Mutex
 	var n int
-	s.onSyncRunDelete(false, func(*gorm.DB) {
+	s.onSyncRunDelete(db, false, func(*gorm.DB) {
 		mu.Lock()
 		n++
 		mu.Unlock()
@@ -115,10 +126,12 @@ func (s *RadioSyncSuite) countSyncRunDeletes() func() int {
 	}
 }
 
-// newJanitorService returns a reporting fetch service with the janitor's
-// default windows, logging at Info into the returned buffer as JSON.
+// newJanitorService returns a reporting fetch service over an isolated radio
+// service with the janitor's default windows, logging at Info into the returned
+// buffer as JSON.
 func (s *RadioSyncSuite) newJanitorService() (*RadioFetchService, *bytes.Buffer) {
 	fs := s.newReportingFetchService()
+	fs.radioService = s.newIsolatedRadioService()
 	fs.janitorDormantDays = DefaultJanitorDormantDays
 	fs.janitorBackfillLookbackDays = DefaultJanitorBackfillLookbackDays
 	var buf bytes.Buffer
@@ -236,9 +249,9 @@ func (s *RadioSyncSuite) TestJanitorCycle_DeletesMoreThanOneBatch() {
 	s.seedSyncRuns(st.ID, old, catalogm.RadioSyncRunStatusSuccess, radioSyncRunDeleteBatchSize+7, 1)
 	s.seedSyncRuns(st.ID, recent, catalogm.RadioSyncRunStatusSuccess, 1, 1)
 	total := 2*radioSyncRunDeleteBatchSize + 7
-	deletes := s.countSyncRunDeletes()
 
 	fs, logs := s.newJanitorService()
+	deletes := s.countSyncRunDeletes(fs.radioService.db)
 	out := fs.runJanitorCycle()
 
 	s.Require().NoError(out.err)
@@ -258,9 +271,9 @@ func (s *RadioSyncSuite) TestJanitorCycle_NothingToDelete_ReportsZero() {
 	st := s.seedStation(catalogm.PlaylistSourceKEXP)
 	recent := time.Now().Truncate(time.Microsecond).Add(-time.Hour)
 	s.seedSyncRuns(st.ID, recent, catalogm.RadioSyncRunStatusSuccess, 2, 1)
-	deletes := s.countSyncRunDeletes()
 
 	fs, logs := s.newJanitorService()
+	deletes := s.countSyncRunDeletes(fs.radioService.db)
 	out := fs.runJanitorCycle()
 
 	s.Require().NoError(out.err)
@@ -278,9 +291,9 @@ func (s *RadioSyncSuite) TestJanitorCycle_RetentionDeleteFails_FailsNamingTheSte
 	old := time.Now().Truncate(time.Microsecond).Add(-radioSyncRunRetention - 24*time.Hour)
 	s.seedSyncRuns(st.ID, old, catalogm.RadioSyncRunStatusSuccess, 2, 1)
 	errDeleteRefused := errors.New("delete refused")
-	s.onSyncRunDelete(true, func(tx *gorm.DB) { _ = tx.AddError(errDeleteRefused) })
 
 	fs, logs := s.newJanitorService()
+	s.onSyncRunDelete(fs.radioService.db, true, func(tx *gorm.DB) { _ = tx.AddError(errDeleteRefused) })
 	out := fs.runJanitorCycle()
 
 	s.Require().Error(out.err)
@@ -299,11 +312,10 @@ func (s *RadioSyncSuite) TestJanitorCycle_StopBetweenBatches_EndsWithoutFailure(
 	st := s.seedStation(catalogm.PlaylistSourceKEXP)
 	old := time.Now().Truncate(time.Microsecond).Add(-radioSyncRunRetention - 24*time.Hour)
 	s.seedSyncRuns(st.ID, old, catalogm.RadioSyncRunStatusSuccess, 2*radioSyncRunDeleteBatchSize+7, 0)
-	deletes := s.countSyncRunDeletes()
-
 	fs, logs := s.newJanitorService()
+	deletes := s.countSyncRunDeletes(fs.radioService.db)
 	var once sync.Once
-	s.onSyncRunDelete(false, func(*gorm.DB) { once.Do(func() { close(fs.stopCh) }) })
+	s.onSyncRunDelete(fs.radioService.db, false, func(*gorm.DB) { once.Do(func() { close(fs.stopCh) }) })
 	out := fs.runJanitorCycle()
 
 	s.Require().NoError(out.err)
