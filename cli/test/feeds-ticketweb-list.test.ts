@@ -157,6 +157,17 @@ describe("ticketweb-list: cards", () => {
     expect(parsed.events[0].musicAt).toBeUndefined();
   });
 
+  test("a .tw-paginate pager with links this reader cannot follow fails the page; one with none, or with page-numbers links, does not", () => {
+    const pager = (inner: string) => page(card("Jan 15")) + `<div class="tw-paginate">${inner}</div>`;
+    expect(() => ticketwebListAdapter.parsePage(pager(`<a href="?tw-page=2">2</a>`), context("month-day"))).toThrow(
+      /a pager this reader does not follow/,
+    );
+    expect(ticketwebListAdapter.parsePage(pager(`<span class="tw-paginate-text">Page 1</span>`), context("month-day")).events).toHaveLength(1);
+    expect(
+      ticketwebListAdapter.parsePage(pager(`<a class="next page-numbers" href="/page/2/">Next</a>`), context("month-day")).nextUrl,
+    ).toBe("/page/2/");
+  });
+
   test("a page with no list is not this shape; an empty list is a page with no events", () => {
     expect(() => ticketwebListAdapter.parsePage("<html><body>Attention Required</body></html>", context("month-day"))).toThrow(
       /no TicketWeb event list/,

@@ -1,9 +1,10 @@
 /**
  * ticketweb-list: the server-rendered event list of TicketWeb's "Event
  * Discovery" WordPress plugin, one div.tw-section card per event, paged by
- * the WordPress "Next" link (a.next.page-numbers, to /page/N/). The same
- * plugin's admin-ajax calendar and the themes that rewrap its classes are
- * other shapes, so this reader has a kind of its own.
+ * the WordPress "Next" link (a.next.page-numbers, to /page/N/). A page whose
+ * .tw-paginate pager carries other links is refused rather than read as the
+ * whole list. The same plugin's admin-ajax calendar and the themes that
+ * rewrap its classes are other shapes, so this reader has a kind of its own.
  *
  * Fields read, each from its first occurrence in a card (some themes render a
  * card's name and date twice, for phones and for desktops):
@@ -100,8 +101,9 @@ export const ticketwebListAdapter: FeedAdapter = {
   parsePage(body: string, context?: PageContext): FeedPage {
     if (context === undefined) throw new Error(`${KIND}: parsePage needs the page context`);
     const shape = dateShape(context.recipe);
-    const { cards, hasList, nextHref } = readCards(body);
+    const { cards, hasList, nextHref, otherPager } = readCards(body);
     if (!hasList && cards.length === 0) throw new FeedError(`${KIND}: the page has no TicketWeb event list`);
+    if (otherPager) throw new FeedError(`${KIND}: the page links to more pages by a pager this reader does not follow`);
     const page: FeedPage = { events: cards.map((card) => toEvent(card, shape, context.runDate)) };
     if (nextHref) page.nextUrl = nextHref;
     return page;
@@ -133,15 +135,18 @@ interface Card {
 }
 
 /**
- * Every card on the page, whether the plugin's list container is there, and
- * the next-page link. An element with no content (a void tag carrying a tw-
+ * Every card on the page, whether the plugin's list container is there, the
+ * next-page link, and whether the plugin's own pager (.tw-paginate) links
+ * anywhere other than by WordPress page-numbers links, which this reader
+ * cannot follow. An element with no content (a void tag carrying a tw-
  * class) opens no card and no field.
  */
-function readCards(body: string): { cards: Card[]; hasList: boolean; nextHref?: string } {
+function readCards(body: string): { cards: Card[]; hasList: boolean; nextHref?: string; otherPager: boolean } {
   const cards: Card[] = [];
   let card: Card | undefined;
   let hasList = false;
   let nextHref: string | undefined;
+  let otherPager = false;
 
   let rewriter = new HTMLRewriter()
     .on(".tw-plugin-upcoming-event-list", {
@@ -179,6 +184,11 @@ function readCards(body: string): { cards: Card[]; hasList: boolean; nextHref?: 
       element(el) {
         nextHref ??= attribute(el, "href");
       },
+    })
+    .on(".tw-paginate a[href]", {
+      element(el) {
+        if (!/(?:^|\s)page-numbers(?:\s|$)/.test(el.getAttribute("class") ?? "")) otherPager = true;
+      },
     });
 
   for (const [field, className] of Object.entries(FIELD_CLASSES) as [Field, string][]) {
@@ -200,7 +210,7 @@ function readCards(body: string): { cards: Card[]; hasList: boolean; nextHref?: 
   }
 
   rewriter.transform(body);
-  return { cards, hasList, nextHref };
+  return { cards, hasList, nextHref, otherPager };
 }
 
 function attribute(el: HTMLRewriterTypes.Element, name: string): string | undefined {
