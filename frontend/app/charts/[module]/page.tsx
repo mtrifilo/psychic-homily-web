@@ -2,6 +2,7 @@ import { Suspense } from 'react'
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { LoadingSpinner } from '@/components/shared'
+import { PageLoadingFallback } from '@/components/shared/PageLoadingFallback'
 import { ChartsPage } from '@/features/charts'
 import {
   calendarWindowFromRoute,
@@ -62,11 +63,28 @@ export async function generateMetadata({
   }
 }
 
-export default async function ChartModuleOrArchiveRoute({
-  params,
-}: {
+interface ChartModuleOrArchiveRouteProps {
   params: Promise<{ module: string }>
-}) {
+}
+
+/**
+ * The page awaits nothing; its body streams under a boundary of its own, so a
+ * client navigation shows the spinner at once. Invariant: the body does all of
+ * its awaiting before it returns.
+ */
+export default function ChartModuleOrArchiveRoute({
+  params,
+}: ChartModuleOrArchiveRouteProps) {
+  return (
+    <Suspense fallback={<PageLoadingFallback />}>
+      <ChartModuleOrArchiveBody params={params} />
+    </Suspense>
+  )
+}
+
+async function ChartModuleOrArchiveBody({
+  params,
+}: ChartModuleOrArchiveRouteProps) {
   const { module } = await params
 
   if (isChartModuleSlug(module)) {

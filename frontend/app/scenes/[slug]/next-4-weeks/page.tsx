@@ -1,6 +1,8 @@
+import { Suspense } from 'react'
 import type { Metadata } from 'next'
 import { connection } from 'next/server'
 import { notFound } from 'next/navigation'
+import { PageLoadingFallback } from '@/components/shared/PageLoadingFallback'
 import {
   SceneWindowContent,
   buildSceneWindowMetadata,
@@ -37,7 +39,20 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   return buildSceneWindowMetadata(slug, 'next-4-weeks', getRequestNow())
 }
 
-export default async function SceneNext4WeeksPage({ params }: PageProps) {
+/**
+ * The page awaits nothing; its body streams under a boundary of its own, so a
+ * client navigation shows the spinner at once. Invariant: the body does all of
+ * its awaiting before it returns.
+ */
+export default function SceneNext4WeeksPage({ params }: PageProps) {
+  return (
+    <Suspense fallback={<PageLoadingFallback />}>
+      <SceneNext4WeeksPageBody params={params} />
+    </Suspense>
+  )
+}
+
+async function SceneNext4WeeksPageBody({ params }: PageProps) {
   await connection()
   const { slug } = await params
   // notFound() must be called HERE, in the page component. Calling it from a

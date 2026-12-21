@@ -33,7 +33,10 @@ vi.mock('@/features/charts/components/ChartDrilldownPage', () => ({
 }))
 
 import FeaturedRoute, { metadata } from './page'
-import ModuleRoute from '../[module]/page'
+import ModulePage from '../[module]/page'
+import { pageBody } from '@/test/pageBody'
+
+const ModuleRoute = pageBody(ModulePage)
 
 describe('/charts/featured static route', () => {
   beforeEach(() => {

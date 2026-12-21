@@ -1,5 +1,7 @@
+import { Suspense } from 'react'
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
+import { PageLoadingFallback } from '@/components/shared/PageLoadingFallback'
 import {
   buildSceneDayMetadata,
   getSceneDay,
@@ -32,7 +34,20 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   return buildSceneDayMetadata(slug)
 }
 
-export default async function SceneTonightPage({ params }: PageProps) {
+/**
+ * The page awaits nothing; its body streams under a boundary of its own, so a
+ * client navigation shows the spinner at once. Invariant: the body does all of
+ * its awaiting before it returns.
+ */
+export default function SceneTonightPage({ params }: PageProps) {
+  return (
+    <Suspense fallback={<PageLoadingFallback />}>
+      <SceneTonightPageBody params={params} />
+    </Suspense>
+  )
+}
+
+async function SceneTonightPageBody({ params }: PageProps) {
   const { slug } = await params
   // notFound() must be called HERE, in the page component. Calling it from a
   // helper module rendered the not-found body but left the status at HTTP 200.

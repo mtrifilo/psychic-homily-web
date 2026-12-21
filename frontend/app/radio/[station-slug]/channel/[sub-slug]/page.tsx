@@ -1,8 +1,9 @@
-import { cache } from 'react'
+import { cache, Suspense } from 'react'
 import { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import * as Sentry from '@sentry/nextjs'
 import StationDetail from '../../_components/StationDetail'
+import { PageLoadingFallback } from '@/components/shared/PageLoadingFallback'
 import { API_BASE_URL } from '@/lib/api-base'
 import { reportServerFetchFailure } from '@/lib/ssr/reportServerFetchFailure'
 import { serverReadHeaders } from '@/lib/ssr/serverReadHeaders'
@@ -87,7 +88,20 @@ export async function generateMetadata({ params }: SubStationPageProps): Promise
   }
 }
 
-export default async function SubStationPage({ params }: SubStationPageProps) {
+/**
+ * The page awaits nothing; its body streams under a boundary of its own, so a
+ * client navigation shows the spinner at once. Invariant: the body does all of
+ * its awaiting before it returns.
+ */
+export default function SubStationPage({ params }: SubStationPageProps) {
+  return (
+    <Suspense fallback={<PageLoadingFallback />}>
+      <SubStationPageBody params={params} />
+    </Suspense>
+  )
+}
+
+async function SubStationPageBody({ params }: SubStationPageProps) {
   const { 'station-slug': networkSlug, 'sub-slug': subSlug } = await params
   const fullSlug = channelStationSlug(networkSlug, subSlug)
   if (!(await getStation(fullSlug))) {

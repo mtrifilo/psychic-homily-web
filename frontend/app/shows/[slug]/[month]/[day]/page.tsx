@@ -1,5 +1,4 @@
 import type { Metadata } from 'next'
-import { notFound } from 'next/navigation'
 import {
   ShowsCalendarRoute,
   showsCalendarRouteMetadata,
@@ -56,14 +55,18 @@ export async function generateMetadata({
   return showsCalendarRouteMetadata(await dayWindow(params, searchParams))
 }
 
-export default async function ShowsDayPage({
+/**
+ * Awaits nothing: the window is handed over un-awaited and resolved under
+ * `ShowsCalendarRoute`'s boundary, which renders the not-found for a `null`.
+ */
+export default function ShowsDayPage({
   params,
   searchParams,
 }: ShowsDayRouteProps) {
-  const window = await dayWindow(params, searchParams)
-  if (window === null) {
-    notFound()
-  }
-
-  return <ShowsCalendarRoute window={window} searchParams={searchParams} />
+  return (
+    <ShowsCalendarRoute
+      window={dayWindow(params, searchParams)}
+      searchParams={searchParams}
+    />
+  )
 }

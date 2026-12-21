@@ -12,7 +12,10 @@ vi.mock('../../_components/StationDetail', () => ({
 }))
 
 import { notFound } from 'next/navigation'
-import SubStationPage from './page'
+import SubStationPageRoute from './page'
+import { pageBody } from '@/test/pageBody'
+
+const SubStationPage = pageBody(SubStationPageRoute)
 
 function renderPage(networkSlug: string, subSlug: string) {
   return SubStationPage({

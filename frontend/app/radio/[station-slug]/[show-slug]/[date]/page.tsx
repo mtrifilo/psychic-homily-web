@@ -1,6 +1,8 @@
+import { Suspense } from 'react'
 import { Metadata } from 'next'
 import * as Sentry from '@sentry/nextjs'
 import EpisodeDateDetail from './_components/EpisodeDateDetail'
+import { PageLoadingFallback } from '@/components/shared/PageLoadingFallback'
 import { API_BASE_URL } from '@/lib/api-base'
 import { reportServerFetchFailure } from '@/lib/ssr/reportServerFetchFailure'
 import { serverReadHeaders } from '@/lib/ssr/serverReadHeaders'
@@ -112,7 +114,20 @@ export async function generateMetadata({ params }: EpisodeDatePageProps): Promis
   }
 }
 
-export default async function EpisodeDatePage({ params }: EpisodeDatePageProps) {
+/**
+ * The page awaits nothing; its body streams under a boundary of its own, so a
+ * client navigation shows the spinner at once. Invariant: the body does all of
+ * its awaiting before it returns.
+ */
+export default function EpisodeDatePage({ params }: EpisodeDatePageProps) {
+  return (
+    <Suspense fallback={<PageLoadingFallback />}>
+      <EpisodeDatePageBody params={params} />
+    </Suspense>
+  )
+}
+
+async function EpisodeDatePageBody({ params }: EpisodeDatePageProps) {
   const { 'station-slug': stationSlug, 'show-slug': showSlug, date } = await params
   return <EpisodeDateDetail stationSlug={stationSlug} showSlug={showSlug} date={date} />
 }

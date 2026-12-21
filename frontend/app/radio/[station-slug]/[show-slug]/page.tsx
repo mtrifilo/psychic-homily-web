@@ -1,6 +1,8 @@
+import { Suspense } from 'react'
 import { Metadata } from 'next'
 import * as Sentry from '@sentry/nextjs'
 import RadioShowDetail from './_components/RadioShowDetail'
+import { PageLoadingFallback } from '@/components/shared/PageLoadingFallback'
 import { API_BASE_URL } from '@/lib/api-base'
 import { reportServerFetchFailure } from '@/lib/ssr/reportServerFetchFailure'
 import { serverReadHeaders } from '@/lib/ssr/serverReadHeaders'
@@ -75,7 +77,20 @@ export async function generateMetadata({ params }: ShowPageProps): Promise<Metad
   }
 }
 
-export default async function ShowPage({ params }: ShowPageProps) {
+/**
+ * The page awaits nothing; its body streams under a boundary of its own, so a
+ * client navigation shows the spinner at once. Invariant: the body does all of
+ * its awaiting before it returns.
+ */
+export default function ShowPage({ params }: ShowPageProps) {
+  return (
+    <Suspense fallback={<PageLoadingFallback />}>
+      <ShowPageBody params={params} />
+    </Suspense>
+  )
+}
+
+async function ShowPageBody({ params }: ShowPageProps) {
   const { 'station-slug': stationSlug, 'show-slug': showSlug } = await params
   return <RadioShowDetail stationSlug={stationSlug} showSlug={showSlug} />
 }

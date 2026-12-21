@@ -21,9 +21,14 @@ vi.mock('@/features/scenes/sceneWeekPage', () => ({
   buildSceneWeekMetadata: vi.fn(),
 }))
 
-import TonightPage from './tonight/page'
-import WeekPage from './week/page'
-import PeriodPage from './[period]/page'
+import TonightPageRoute from './tonight/page'
+import WeekPageRoute from './week/page'
+import PeriodPageRoute from './[period]/page'
+import { pageBody } from '@/test/pageBody'
+
+const TonightPage = pageBody(TonightPageRoute)
+const WeekPage = pageBody(WeekPageRoute)
+const PeriodPage = pageBody(PeriodPageRoute)
 
 /**
  * Which route is the ROLLING one, asserted at the routes themselves.
