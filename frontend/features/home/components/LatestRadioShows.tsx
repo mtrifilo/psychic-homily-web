@@ -3,7 +3,8 @@
 import Link from 'next/link'
 import { ChevronRight } from 'lucide-react'
 import { useLazyGraphMount } from '@/components/graph/useLazyGraphMount'
-import { useStationEpisodes, useStationNowPlaying } from '@/features/radio/hooks'
+import { useStationPreviews } from '@/features/radio/hooks'
+import type { RadioStationPreview } from '@/features/radio/types'
 import { cn } from '@/lib/utils'
 import { HOME_ACCENT_LINK_CLASS } from './HomeCityShowsLink'
 
@@ -14,20 +15,19 @@ import { HOME_ACCENT_LINK_CLASS } from './HomeCityShowsLink'
  *
  * The call sign / city / one-line vibe are EDITORIAL (hand-written per
  * station, stable facts + curation — fine to hardcode). The show name and
- * artist line come from the station's newest imported episode
- * (GET /radio-stations/{slug}/episodes, the same feed the /radio hub tables
- * read), and the "live" dot from the PSY-1022 now-playing endpoint's `on_air`
- * — the same truthful signal as the /radio dial strips. PSY-1329 replaced the
- * original PSY-389 placeholder data (fictional shows/artists + an always-on
- * KEXP dot) with these.
+ * artist line come from the station's newest aired episode, and the "live"
+ * dot from its now-playing `on_air`, the same truthful signal as the /radio
+ * dial strips. All stations are read in one request
+ * (GET /radio/station-previews), which answers each station separately.
  *
- * Degrades gracefully: while loading, or for a station with no imported
- * episodes yet, the card or row renders its editorial shell (call sign / city /
- * vibe) without a show name, never fictional data. Both deep-link to the
- * station's own /radio tab.
+ * Degrades gracefully: while loading, for a station with no aired episode
+ * yet, or for a station or half the server could not read, the card or row
+ * renders its editorial shell (call sign / city / vibe) without a show name,
+ * never fictional data and never an error. Both deep-link to the station's
+ * own /radio tab.
  *
- * No station request is made until the section nears the viewport, so a visit
- * that never scrolls here makes no radio requests; the editorial shell renders
+ * No request is made until the section nears the viewport, so a visit that
+ * never scrolls here makes no radio request; the editorial shell renders
  * meanwhile.
  */
 
@@ -44,8 +44,11 @@ interface StationEditorial {
 
 // Slugs must track radio_stations.slug (seeded from backend/internal/seeddata/
 // radio.go) — a renamed station silently degrades its card to the editorial
-// shell (the episodes fetch 404s) while the href dead-links, so verify here on
-// any station-slug migration.
+// shell (its preview answers not_found) while the href dead-links, so verify
+// here on any station-slug migration.
+//
+// At most MAX_STATION_PREVIEW_SLUGS stations (features/radio/api.ts): the
+// whole list goes in one previews request.
 const STATIONS: ReadonlyArray<StationEditorial> = [
   {
     station: 'KEXP',
@@ -69,6 +72,8 @@ const STATIONS: ReadonlyArray<StationEditorial> = [
   },
 ]
 
+const STATION_SLUGS = STATIONS.map(station => station.slug)
+
 /** Max artist names in the card's artist line and in both forms' accessible
  *  names (the row shows no artist line). */
 const ARTIST_PREVIEW_CAP = 3
@@ -80,21 +85,28 @@ const ARTIST_PREVIEW_CAP = 3
  */
 export type LatestRadioShowsVariant = 'cards' | 'rows'
 
-/**
- * One station's preview, read once and shared by both forms so the card and
- * the row cannot disagree on what is live or what aired last. Names are
- * trimmed and blank ones dropped: a blank name would print nothing, and in a
- * card it would also collapse the line held for it.
- */
-function useStationPreview(editorial: StationEditorial, enabled: boolean) {
-  const { data: episodesData } = useStationEpisodes({
-    stationSlug: editorial.slug,
-    limit: 1,
-    enabled,
-  })
-  const { data: nowPlaying } = useStationNowPlaying(editorial.slug, { enabled })
+/** What a card or row shows from a station's preview entry. */
+interface StationDisplay {
+  showName: string | undefined
+  artists: string[]
+  live: boolean
+}
 
-  const latest = episodesData?.episodes?.[0]
+/**
+ * Reads one station's entry, shared by both forms so the card and the row
+ * cannot disagree on what is live or what aired last. A half is read only
+ * when the station and that half are `ok`; anything else is treated as no
+ * data, whatever the entry carries. Names are trimmed and blank ones
+ * dropped: a blank name would print nothing, and in a card it would also
+ * collapse the line held for it.
+ */
+function toStationDisplay(entry: RadioStationPreview | undefined): StationDisplay {
+  const stationOk = entry?.status === 'ok'
+  const latest =
+    stationOk && entry.latest_episode_status === 'ok' ? entry.latest_episode : null
+  const nowPlaying =
+    stationOk && entry.now_playing_status === 'ok' ? entry.now_playing : null
+
   const showName = latest?.show_name?.trim() || undefined
   const artists = (latest?.artist_preview ?? [])
     .map(a => a.artist_name?.trim())
@@ -105,13 +117,13 @@ function useStationPreview(editorial: StationEditorial, enabled: boolean) {
   return { showName, artists, live }
 }
 
-interface StationPreviewProps {
+interface StationDisplayProps {
   editorial: StationEditorial
-  nearViewport: boolean
+  display: StationDisplay
 }
 
-function StationCard({ editorial, nearViewport }: StationPreviewProps) {
-  const { showName, artists, live } = useStationPreview(editorial, nearViewport)
+function StationCard({ editorial, display }: StationDisplayProps) {
+  const { showName, artists, live } = display
 
   // aria-label REPLACES the accessible name computed from the card's content.
   // It opens with the card's first visible line (station · city), then the
@@ -180,8 +192,8 @@ function StationCard({ editorial, nearViewport }: StationPreviewProps) {
  * truncate with a set line height, so the row's height does not depend on its
  * data.
  */
-function StationRow({ editorial, nearViewport }: StationPreviewProps) {
-  const { showName, artists, live } = useStationPreview(editorial, nearViewport)
+function StationRow({ editorial, display }: StationDisplayProps) {
+  const { showName, artists, live } = display
   const title = showName
     ? `${editorial.station} · ${showName}`
     : editorial.station
@@ -237,9 +249,12 @@ export function LatestRadioShows({
   variant: LatestRadioShowsVariant
 }) {
   const asRows = variant === 'rows'
-  // Observes the whole section, heading included, so the requests start once
+  // Observes the whole section, heading included, so the request starts once
   // the heading is within the hook's margin of the viewport.
   const { containerRef, isMounted: nearViewport } = useLazyGraphMount()
+  const { data } = useStationPreviews(STATION_SLUGS, { enabled: nearViewport })
+  const displayFor = (slug: string) =>
+    toStationDisplay(data?.stations?.find(entry => entry.slug === slug))
   return (
     <section
       ref={containerRef}
@@ -269,7 +284,10 @@ export function LatestRadioShows({
         <ul className="border-t border-border">
           {STATIONS.map(editorial => (
             <li key={editorial.slug} className="border-b border-border">
-              <StationRow editorial={editorial} nearViewport={nearViewport} />
+              <StationRow
+                editorial={editorial}
+                display={displayFor(editorial.slug)}
+              />
             </li>
           ))}
         </ul>
@@ -279,7 +297,7 @@ export function LatestRadioShows({
             <StationCard
               key={editorial.slug}
               editorial={editorial}
-              nearViewport={nearViewport}
+              display={displayFor(editorial.slug)}
             />
           ))}
         </div>
