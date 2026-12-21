@@ -20,8 +20,8 @@ const (
 )
 
 // userCreatableRelationshipTypes is the set of relationship types a person may
-// create by hand. Computed types are outside it, so a hand-made link can never
-// pose as a computed one.
+// create by hand. A type in this set can also be derived, so a row's type alone
+// does not say who made it: AutoDerived does.
 var userCreatableRelationshipTypes = []string{
 	RelationshipTypeSimilar,
 	RelationshipTypeSideProject,
