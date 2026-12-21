@@ -128,7 +128,38 @@ function VenueLoadingFallback() {
   )
 }
 
-export default async function VenuePage({ params }: VenuePageProps) {
+/**
+ * Two boundaries, both with the venue spinner as fallback, and both needed.
+ *
+ * The map iframe in `VenueDetail` must be moved into place exactly once while
+ * the HTML streams: moving an iframe reloads it, which cancels the map's first
+ * embed request, and the e2e request-failure check fails on that cancelled
+ * request. A streamed segment that finishes after its boundary's other content
+ * is moved twice, once into its placeholder and again with its boundary.
+ *
+ * `app/venues/loading.tsx` above this route is not enough. A page that awaits
+ * at its top level suspends inside that outer boundary, and the venue tree then
+ * streams as such a late segment: a venue with no upcoming shows had its map
+ * moved twice on every visit. From Next 16.5, `next dev` also reports those
+ * awaits ("encountered uncached data during prerendering or a navigation")
+ * with that `loading.tsx` in place. So this page awaits nothing, and its own
+ * boundary holds the body. Invariant: `VenuePageBody` does ALL of its awaiting
+ * (params, every read, `seedFirstScreen` and its `connection()`) before it
+ * returns, and no async server component is nested inside what it returns.
+ *
+ * The inner boundary around `VenueDetail` gives the map's subtree a boundary
+ * of its own. Without it, a venue with upcoming shows can stream the map in a
+ * nested segment that is moved twice.
+ */
+export default function VenuePage({ params }: VenuePageProps) {
+  return (
+    <Suspense fallback={<VenueLoadingFallback />}>
+      <VenuePageBody params={params} />
+    </Suspense>
+  )
+}
+
+async function VenuePageBody({ params }: VenuePageProps) {
   const { slug } = await params
 
   if (!slug) {
