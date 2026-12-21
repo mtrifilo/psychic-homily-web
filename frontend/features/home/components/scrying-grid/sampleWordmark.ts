@@ -1,7 +1,7 @@
 /**
- * Glyph sampling + color/font helpers for the Scrying Grid hero wordmark
- * (PSY-1137). Canvas2D, grown from the /admin/hero-lab prototype; the lab's own
- * copy (app/admin/hero-lab/_lib/canvas.ts) is not kept in step with this one.
+ * Glyph sampling + color/font helpers for the Scrying Grid hero wordmark.
+ * Canvas2D, grown from the /admin/hero-lab prototype; the lab's own copy
+ * (app/admin/hero-lab/_lib/canvas.ts) is not kept in step with this one.
  *
  * The wordmark is rasterized to an offscreen canvas at the container's size,
  * then its alpha channel is walked on a fixed grid to produce a point cloud
