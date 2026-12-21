@@ -73,7 +73,8 @@ func main() {
 	fmt.Println()
 
 	svc := catalog.NewArtistRelationshipService(database)
-	// The adapter gives the pass its own retrying view of the client.
+	// The adapter gives the pass its own retrying view of the client; it takes
+	// the plain client because its send-once lookups use the client as given.
 	svc.SetArtistRelsClient(mbadapter.NewArtistRelsAdapter(pipeline.NewMusicBrainzClient()))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -94,6 +95,8 @@ func main() {
 	fmt.Printf("Declined, recovered:   %d\n", result.LookupsDeclinedRecovered)
 	fmt.Printf("Retries:               %d\n", result.LookupRetries)
 	fmt.Printf("Back-off wait:         %s\n", result.BackoffWait)
+	fmt.Printf("Wait limit reached:    %t\n", result.BackoffWaitLimitReached)
+	fmt.Printf("Lookups after limit:   %d\n", result.LookupsAfterWaitLimit)
 	fmt.Printf("Peers skipped:         %d\n", result.PeersSkipped)
 	fmt.Printf("member_of upserted:    %d\n", result.MemberOfUpserted)
 	fmt.Printf("side_project upserted: %d\n", result.SideProjectUpserted)
