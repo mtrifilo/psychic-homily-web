@@ -68,7 +68,13 @@ function filterRoom(events: FeedEvent[], roomNames: string[] | undefined): { kep
   if (roomNames !== undefined) {
     const keys = new Set(roomNames.map(roomKey));
     const kept = events.filter((e) => keys.has(roomKey(e.room)));
-    const where = roomNames.length === 1 ? `room "${roomNames[0]}"` : `rooms ${roomNames.map((r) => `"${r}"`).join(", ")}`;
+    // Each listed room's count is printed, so a listed room the feed stopped
+    // naming (renamed, say) shows as 0 instead of hiding behind the others.
+    const inRoom = (name: string) => kept.filter((e) => roomKey(e.room) === roomKey(name)).length;
+    const where =
+      roomNames.length === 1
+        ? `room "${roomNames[0]}"`
+        : `rooms ${roomNames.map((r) => `"${r}" (${inRoom(r)})`).join(", ")}`;
     return {
       kept,
       check: { name: "room", passed: true, measured: `${kept.length} of ${events.length} events are in ${where}` },

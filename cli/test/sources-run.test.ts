@@ -606,7 +606,7 @@ describe("checkSource: a room list", () => {
     expect(r.checks.find((c) => c.name === "room")).toEqual({
       name: "room",
       passed: true,
-      measured: '4 of 4 events are in rooms "Mohawk Indoor", "Mohawk Outdoor"',
+      measured: '4 of 4 events are in rooms "Mohawk Indoor" (2), "Mohawk Outdoor" (2)',
     });
     expect(r.checks.every((c) => c.passed)).toBe(true);
     expect(r.dropped).toEqual({ feed_excluded: 0, other_room: 0, undated: 0, past: 1, far_future: 0 });
@@ -630,7 +630,7 @@ describe("checkSource: a room list", () => {
     const r = await checkSource(mohawk(MOHAWK_ROOMS), mohawkDeps([...MOHAWK_EVENTS, OTHER_ROOM_EVENT]).deps, DRY_RUN);
     const room = r.checks.find((c) => c.name === "room")!;
     expect(room.passed).toBe(true);
-    expect(room.measured).toBe('4 of 5 events are in rooms "Mohawk Indoor", "Mohawk Outdoor"');
+    expect(room.measured).toBe('4 of 5 events are in rooms "Mohawk Indoor" (2), "Mohawk Outdoor" (2)');
     expect(r.dropped.other_room).toBe(1);
     expect(r.events_kept).toBe(3);
     expect(r.content_hash).toBe(both.content_hash!);
@@ -638,6 +638,19 @@ describe("checkSource: a room list", () => {
     const loose = await checkSource(mohawk(["mohawk  indoor", " MOHAWK OUTDOOR "]), mohawkDeps(MOHAWK_EVENTS).deps, DRY_RUN);
     expect(loose.events_kept).toBe(3);
     expect(loose.content_hash).toBe(both.content_hash!);
+  });
+
+  test("a listed room the feed no longer names still passes the room check, and its count shows 0", async () => {
+    const renamed = MOHAWK_EVENTS.map((e) =>
+      (e.location as { name: string }).name === "Mohawk Outdoor" ? { ...e, location: { name: "Mohawk Outside" } } : e,
+    );
+    const r = await checkSource(mohawk(MOHAWK_ROOMS), mohawkDeps(renamed).deps, DRY_RUN);
+    expect(r.checks.find((c) => c.name === "room")).toEqual({
+      name: "room",
+      passed: true,
+      measured: '2 of 4 events are in rooms "Mohawk Indoor" (2), "Mohawk Outdoor" (0)',
+    });
+    expect(r.dropped.other_room).toBe(2);
   });
 
   test("with no room named, the two-room feed still fails the room check, naming the rooms", async () => {
