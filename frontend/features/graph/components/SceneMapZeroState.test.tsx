@@ -399,10 +399,12 @@ describe('SceneMapZeroState', () => {
       initialSlug = null,
       map = sceneMapFixture(),
       canvasWidth = 1024,
+      replay,
     }: {
       initialSlug?: string | null
       map?: SceneMap
       canvasWidth?: number | null
+      replay?: React.ComponentProps<typeof SceneMapZeroState>['replay']
     }) {
       const [slug, setSlug] = useState<string | null>(initialSlug)
       return (
@@ -411,6 +413,7 @@ describe('SceneMapZeroState', () => {
             map={map}
             canvasWidth={canvasWidth}
             onSelectArtist={vi.fn()}
+            replay={replay}
             zoomedLabelSlug={slug}
             onZoomedLabelChange={next => {
               onZoomedLabelChange(next)
@@ -476,15 +479,43 @@ describe('SceneMapZeroState', () => {
       expect(card()).toBeInTheDocument()
     })
 
-    it('asks the canvas to refit on every press, including one on the label already zoomed', async () => {
+    it('asks the canvas to refit on every press, including presses on the label already zoomed', async () => {
       const user = userEvent.setup()
       renderWithProviders(<ZoomHost initialSlug="doom-records" />)
       expect(zoomRequest()).toBe(0)
 
       await user.click(screen.getByRole('link', { name: '[ Open graph → ]' }))
-
       expect(zoomRequest()).toBe(1)
+
+      await user.click(screen.getByRole('link', { name: '[ Open graph → ]' }))
+      expect(zoomRequest()).toBe(2)
       expect(zoomedHubId()).toBe(900001)
+    })
+
+    it('offers the link and zooms while "Watch it grow" is running', async () => {
+      const user = userEvent.setup()
+      const replay = {
+        timeline: { bins: [] },
+        isActive: true,
+        autoplays: true,
+        start: vi.fn(),
+        exit: vi.fn(),
+        readFrame: vi.fn(),
+        subscribe: vi.fn(() => () => {}),
+        seek: vi.fn(),
+        setScrubbing: vi.fn(),
+        togglePause: vi.fn(),
+        phase: 'playing',
+      } as unknown as React.ComponentProps<typeof SceneMapZeroState>['replay']
+      renderWithProviders(<ZoomHost replay={replay} />)
+      expect(canvasProps.current?.isReplayActive).toBe(true)
+
+      await user.click(screen.getByRole('button', { name: 'Click hub' }))
+      await user.click(screen.getByRole('link', { name: '[ Open graph → ]' }))
+
+      expect(onZoomedLabelChange).toHaveBeenLastCalledWith('doom-records')
+      expect(zoomedHubId()).toBe(900001)
+      expect(replay!.exit).not.toHaveBeenCalled()
     })
 
     it('leaves a modified click to the browser, so a new tab opens the zoomed view', async () => {
@@ -562,6 +593,18 @@ describe('SceneMapZeroState', () => {
       expect(zoomedHubId()).toBe(900002)
     })
 
+    it('keeps a card opened on another label when the address drops the zoom on its own', async () => {
+      const user = userEvent.setup()
+      renderWithProviders(<ZoomHost initialSlug="doom-records" map={twoLabelMap()} />)
+      await user.click(screen.getByRole('button', { name: 'Click second hub' }))
+
+      await user.click(screen.getByRole('button', { name: 'Clear the param from outside' }))
+
+      expect(card('Siltbreeze')).toBeInTheDocument()
+      expect(selectedHubId()).toBe(900002)
+      expect(zoomedHubId()).toBeNull()
+    })
+
     it('closes the card and the zoom when the address drops the label on its own', async () => {
       const user = userEvent.setup()
       renderWithProviders(<ZoomHost initialSlug="doom-records" />)
@@ -581,6 +624,18 @@ describe('SceneMapZeroState', () => {
         expect(zoomedHubId()).toBeNull()
       },
     )
+
+    it('drops the link, not the card, when the window narrows past the canvas breakpoint', async () => {
+      const user = userEvent.setup()
+      const { rerender } = renderWithProviders(<ZoomHost />)
+      await user.click(screen.getByRole('button', { name: 'Click hub' }))
+      expect(screen.getByRole('link', { name: '[ Open graph → ]' })).toBeInTheDocument()
+
+      rerender(<ZoomHost canvasWidth={null} />)
+
+      expect(card()).toBeInTheDocument()
+      expect(screen.queryByRole('link', { name: '[ Open graph → ]' })).not.toBeInTheDocument()
+    })
 
     it('changes nothing below the canvas breakpoint', () => {
       renderWithProviders(<ZoomHost initialSlug="doom-records" canvasWidth={null} />)

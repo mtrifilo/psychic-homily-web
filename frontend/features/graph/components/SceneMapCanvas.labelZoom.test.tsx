@@ -164,7 +164,7 @@ describe('SceneMapCanvas: zooming to a label', () => {
     expect(fits()).toEqual([{ ms: LABEL_ZOOM_GLIDE_MS, padding: PADDING, kept: 'all' }])
   })
 
-  it('glides back to the zoomed label when its link is pressed again after a pan', () => {
+  it('glides back to the zoomed label when its link is pressed again', () => {
     const { rerender } = renderWithProviders(canvas({ zoomedHubId: MATADOR }))
     camera.zoomToFit.mockClear()
 
@@ -189,6 +189,8 @@ describe('SceneMapCanvas: zooming to a label', () => {
 
     rerender(canvas({ zoomedHubId: MATADOR }))
     expect(fits()).toEqual([{ ms: 0, padding: PADDING, kept: [1, 2, MATADOR] }])
+    // An instant move still needs the loop running to be painted.
+    expect(camera.resumeAnimation).toHaveBeenCalled()
 
     camera.zoomToFit.mockClear()
     rerender(canvas({}))

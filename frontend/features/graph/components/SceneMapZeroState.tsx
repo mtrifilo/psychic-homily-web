@@ -77,7 +77,10 @@ export interface SceneMapZeroStateProps {
   zoomedLabelSlug?: string | null
   /**
    * Writes the label the map is zoomed to back to the address, or null for the
-   * whole map. Without it the card offers no way to zoom.
+   * whole map. The host must hand the written value back as `zoomedLabelSlug`
+   * in the same render batch; the zoom follows from that value, not from this
+   * call. Without it the card offers no way to zoom, and the host should then
+   * pass no `zoomedLabelSlug` either, since nothing here could end the zoom.
    */
   onZoomedLabelChange?: (slug: string | null) => void
 }
@@ -106,8 +109,8 @@ export function SceneMapZeroState({
   //
   // Followed during render, not in an effect: when the zoomed hub changes (the
   // card's link, a direct link, the address moving on its own) the selection
-  // takes it in the same render, and a zoom that goes away takes the card with
-  // it.
+  // takes it in the same render. A zoom that goes away takes its own label's
+  // card with it, and leaves a card the visitor opened on another label.
   const [selectedHub, setSelectedHub] = useState<SceneMapNode | null>(zoomedHub)
   // Counts presses of the card's zoom link, so a press on the label already
   // zoomed still refits the camera (see the canvas's `zoomRequest`).
@@ -115,7 +118,8 @@ export function SceneMapZeroState({
   const [followedZoomedHubId, setFollowedZoomedHubId] = useState(zoomedHubId)
   if (zoomedHubId !== followedZoomedHubId) {
     setFollowedZoomedHubId(zoomedHubId)
-    setSelectedHub(zoomedHub)
+    if (zoomedHub) setSelectedHub(zoomedHub)
+    else if (selectedHub?.id === followedZoomedHubId) setSelectedHub(null)
   }
 
   // NO REPLAY BELOW THE CANVAS BREAKPOINT (locked scope edge). Sub-640px keeps
@@ -185,7 +189,6 @@ export function SceneMapZeroState({
     [closeHub, selectedHub],
   )
 
-
   return (
     <div className="relative">
       {canvasWidth !== null ? (
@@ -240,10 +243,11 @@ export function SceneMapZeroState({
             // follows from `zoomedLabelSlug`. A real link underneath, so a new
             // tab or a copied link opens the same zoomed view.
             hasCanvas && onZoomedLabelChange && isLabelSlug(selectedHub.slug) ? (
+              // The href serves a new tab or a copied link; a plain click never
+              // navigates, so there is nothing to prefetch.
               <Link
                 href={graphLabelHref(selectedHub.slug)}
-                replace
-                scroll={false}
+                prefetch={false}
                 onClick={event => {
                   if (!isPlainNavigationClick(event)) return
                   event.preventDefault()

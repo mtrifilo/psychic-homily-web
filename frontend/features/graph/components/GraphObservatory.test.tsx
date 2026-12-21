@@ -1299,6 +1299,22 @@ describe('GraphObservatory', () => {
       expect(setLabelParam).not.toHaveBeenCalled()
     })
 
+    it('honours the label when the artist beside it cannot be looked up, so its link still zooms', async () => {
+      const user = userEvent.setup()
+      showMap()
+      rootParam.initial = 'diners-but-unreachable'
+      lookupState.errorStatus = 500
+      labelParam.initial = 'matador-records'
+      renderWithProviders(<GraphObservatory />)
+
+      expect(await screen.findByRole('region', { name: 'About Matador Records' })).toBeInTheDocument()
+      expect(sceneMapCanvasProps.current?.zoomedHubId).toBe(LABEL_ID)
+
+      await user.click(screen.getByRole('button', { name: 'Close details for Matador Records' }))
+      expect(setLabelParam).toHaveBeenLastCalledWith(null)
+      expect(sceneMapCanvasProps.current?.zoomedHubId ?? null).toBeNull()
+    })
+
     it('drops the label when its card closes', async () => {
       const user = userEvent.setup()
       showMap()

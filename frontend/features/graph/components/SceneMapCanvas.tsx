@@ -314,9 +314,11 @@ export function SceneMapCanvas({
   const prefersReducedMotion = useReducedMotion()
   const graphRef = useRef<ForceGraphMethods<MapNode, MapLink> | null>(null)
   const [hoveredId, setHoveredId] = useState<number | null>(null)
-  // The zoom the latest fit landed on: every marker is sized relative to it.
-  // A ref, not state: it is written in the same task as the fit, before the
-  // library paints the fitted frame, and only paint callbacks read it.
+  // The zoom the latest whole-map fit landed on: every marker is sized relative
+  // to it. A fit to a label's artists leaves it alone, so markers grow slowly
+  // with that zoom like any other. A ref, not state: it is written in the same
+  // task as the fit, before the library paints the fitted frame, and only paint
+  // callbacks read it.
   const openingZoomRef = useRef<number | null>(null)
   const [mapRadiiAt] = useState(createMapRadiiCache)
 
@@ -754,9 +756,9 @@ export function SceneMapCanvas({
   //
   // Otherwise only a change of `zoomedHubId` or `zoomRequest` on the same
   // canvas, map and size moves the camera: it glides to the fit, or jumps under
-  // reduced motion. The glide is the library's own tween, which advances only
-  // while its animation loop runs, so the loop is resumed first (it can come
-  // back dead after a remount; resuming is idempotent).
+  // reduced motion. The library paints a camera move only while its animation
+  // loop runs, so the loop is resumed first (it can come back dead after a
+  // remount; resuming is idempotent).
   const fittedRef = useRef<{
     graph: ForceGraphMethods<MapNode, MapLink>
     map: SceneMap
@@ -787,7 +789,7 @@ export function SceneMapCanvas({
       if (!zoomedIds) return
     }
     const ms = isNewView || prefersReducedMotion ? 0 : LABEL_ZOOM_GLIDE_MS
-    if (ms > 0) graph.resumeAnimation()
+    if (!isNewView) graph.resumeAnimation()
     graph.zoomToFit(ms, ZOOM_FIT_PADDING, zoomedIds ? node => zoomedIds.has(node.id) : undefined)
   }, [canvasReady, map, containerWidth, height, zoomedHubId, zoomRequest, zoomedIds, prefersReducedMotion])
 

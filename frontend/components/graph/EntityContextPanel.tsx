@@ -11,7 +11,8 @@
  *
  * Presentational only — the caller owns selection, data fetching / graph-derived
  * neighbors, and positioning. Content shape per type (approved mock):
- *   data-face type-tag → name + meta → one primary payoff → fact rows → Open page →
+ *   data-face type-tag → name + meta → one primary payoff → fact rows →
+ *   optional caller action → Open page →
  */
 
 import type { ReactNode, Ref } from 'react'

@@ -1009,20 +1009,19 @@ export function GraphObservatory() {
     () => (overviewQuery.data ? buildSceneMap(overviewQuery.data) : null),
     [overviewQuery.data],
   )
-  // The label the URL zooms the whole map to, or null. Only while the whole
-  // map is on screen: a centre, or an artist in the URL, wins. The zero state
-  // resolves it to the map's label hub.
+  // The label the URL zooms the whole map to, or null. Honoured whenever the
+  // whole map is on screen, which is exactly when there is no centre: a pending
+  // `?artist=` holds the map off screen, and one that roots ends the zoom
+  // below. The zero state resolves it to the map's label hub, and every write
+  // through its `onZoomedLabelChange` comes back here as this value.
   const linkedLabelSlug =
-    center === null && linkedSlug === null && labelParam !== null && isLabelSlug(labelParam)
-      ? labelParam
-      : null
+    center === null && labelParam !== null && isLabelSlug(labelParam) ? labelParam : null
 
   // Drop a `?label=` that names nothing the map can zoom to, so the URL keeps
   // saying what is on screen: one beside a centre, one that is not
   // slug-shaped, and, once the map has loaded, one that is no label hub on it.
-  // Kept while an artist in the URL is still being looked up, so an artist the
-  // catalog does not have falls back to the label's zoom; kept while the map is
-  // loading or unavailable, so the link still works on a reload.
+  // Kept while the map is loading or unavailable, so the link still works on a
+  // reload.
   useEffect(() => {
     if (labelParam === null) return
     const isSlug = isLabelSlug(labelParam)

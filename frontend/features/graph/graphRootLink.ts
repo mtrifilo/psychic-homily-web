@@ -7,8 +7,8 @@
  * different spellings. A slug rather than an id because a shared URL has to be
  * readable, and because it is the form every other entity link already uses.
  *
- * When a URL carries both params the artist wins and the Observatory drops
- * the label param.
+ * An artist on screen wins over the label param, which the Observatory then
+ * drops.
  *
  * KEEP THIS MODULE DEPENDENCY-FREE. It is imported by `features/scenes`, whose
  * chunk must not pull the Observatory (and the force-graph canvas behind it)
