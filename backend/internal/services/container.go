@@ -301,7 +301,9 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 	shared.OnRadioLabelNameRematch = radioSvc.ScheduleRematchForLabelName
 	artistRelSvc := catalog.NewArtistRelationshipService(database)
 	// The nightly pass and the admin-triggered pass run outside any request;
-	// the adapter gives each pass its own retrying view.
+	// the adapter gives each pass its own retrying view. It takes the plain
+	// client, not a WithDeclineRetry view: its send-once lookups use the
+	// client as given.
 	artistRelSvc.SetArtistRelsClient(mbadapter.NewArtistRelsAdapter(mbClient))
 
 	// PSY-997: entity_requests creation queue + its fulfillment adapter. The
