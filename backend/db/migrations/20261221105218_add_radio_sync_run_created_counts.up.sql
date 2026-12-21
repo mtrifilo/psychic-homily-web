@@ -6,8 +6,9 @@
 -- (episode_id, dedup_key) conflict skip. episodes_imported and plays_imported
 -- keep counting what the run handled and attempted.
 --
--- Rows that exist when this runs read 0 in both columns, which means the run
--- was not counted, not that it created nothing.
+-- Rows that exist when this runs read 0 in both columns, and so do rows the
+-- previous binary writes while a deploy overlaps; there 0 means the run was
+-- not counted, not that it created nothing.
 --
 -- Each column is NOT NULL with a constant default, so the ALTER rewrites
 -- nothing and holds its ACCESS EXCLUSIVE lock only briefly; lock_timeout

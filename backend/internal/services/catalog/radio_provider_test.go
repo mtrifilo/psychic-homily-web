@@ -2418,6 +2418,41 @@ func (suite *RadioImportIntegrationTestSuite) TestImportPlays_MultiBatchCountsIn
 	suite.Equal(int64(250), dbCount)
 }
 
+// A retried insert reuses records whose ids a rolled-back earlier batch filled
+// in. insertPlayRecords still counts only the rows it adds: here 60 of 150
+// records arrive carrying stale ids and 30 of the plays are already stored.
+func (suite *RadioImportIntegrationTestSuite) TestInsertPlayRecords_StaleIDsDoNotInflateTheCount() {
+	station := suite.createStation("KEXP")
+	show := suite.createShow(station.ID, "Morning Show")
+	ep := suite.createEpisode(show.ID, "2026-01-15")
+
+	plays := make([]RadioPlayImport, 150)
+	for i := range plays {
+		title := fmt.Sprintf("Track %d", i)
+		plays[i] = RadioPlayImport{Position: i, ArtistName: fmt.Sprintf("Artist %d", i), TrackTitle: &title}
+	}
+	_, err := suite.radioService.importPlays(ep.ID, plays[:30])
+	suite.Require().NoError(err)
+
+	records := make([]catalogm.RadioPlay, len(plays))
+	for i, p := range plays {
+		rec, err := sanitizePlay(ep.ID, p)
+		suite.Require().NoError(err)
+		records[i] = rec
+	}
+	for i := 0; i < 60; i++ {
+		records[i].ID = uint(900000 + i)
+	}
+
+	inserted, err := suite.radioService.insertPlayRecords(records)
+	suite.Require().NoError(err)
+	suite.Equal(120, inserted)
+
+	var dbCount int64
+	suite.db.Model(&catalogm.RadioPlay{}).Where("episode_id = ?", ep.ID).Count(&dbCount)
+	suite.Equal(int64(150), dbCount)
+}
+
 // PSY-888: ON CONFLICT DO NOTHING only masks UNIQUE violations. Other
 // constraint failures (e.g. NOT NULL or FK) must still surface as errors
 // to the caller — they indicate a genuine data bug, not a re-import

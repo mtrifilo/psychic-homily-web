@@ -106,6 +106,43 @@ func (s *RadioSyncSuite) TestFetch_NewEpisode_RecordsOneEpisodeAndItsPlays() {
 	s.Equal(n, res.Import.PlaysCreated)
 }
 
+// Two episodes the handled counter counts and the created counter treats
+// differently: one with no air date is skipped before any insert (handled, not
+// created), and a new one whose playlist fetch fails keeps its inserted row
+// (handled and created, with no plays). The fetch error makes the run partial.
+func (s *RadioSyncSuite) TestFetch_UndateableAndFailedPlaylist_CountOnlyTheInsertedRow() {
+	st := s.seedStation(catalogm.PlaylistSourceKEXP)
+	s.seedActiveShow(st.ID, "edge-show", nil)
+	airDate := time.Now().UTC().AddDate(0, 0, -1).Format("2006-01-02")
+
+	s.svc.playlistProviderFactory = func(string) (RadioPlaylistProvider, error) {
+		return &mockPlaylistProvider{
+			fetchNewEpisodesFn: func(ext string, _, _ time.Time) ([]RadioEpisodeImport, error) {
+				return []RadioEpisodeImport{
+					{ExternalID: "edge-undated", ShowExternalID: ext, AirDate: ""},
+					{ExternalID: "edge-fetch-fails", ShowExternalID: ext, AirDate: airDate},
+				}, nil
+			},
+			fetchPlaylistFn: func(string) ([]RadioPlayImport, error) {
+				return nil, fmt.Errorf("playlist unavailable")
+			},
+		}, nil
+	}
+	defer func() { s.svc.playlistProviderFactory = nil }()
+
+	res, err := s.svc.RunStationSync(context.Background(), st.ID, RunStationSyncOpts{
+		Mode: catalogm.RadioSyncRunTypeFetch, Trigger: catalogm.RadioSyncRunTriggerScheduled,
+	})
+	s.Require().NoError(err)
+	s.Equal(catalogm.RadioSyncRunStatusPartial, res.Status, "the failed playlist fetch is a run error")
+	s.Equal(runCounters{episodesImported: 2, episodesCreated: 1, playsImported: 0, playsCreated: 0},
+		s.runCountersOf(res.RunID))
+
+	var stored int64
+	s.Require().NoError(s.db.Model(&catalogm.RadioEpisode{}).Where("external_id IN ?", []string{"edge-undated", "edge-fetch-fails"}).Count(&stored).Error)
+	s.Equal(int64(1), stored, "only the dated episode has a row")
+}
+
 // A live refresh re-fetches the whole playlist of an airing episode. When the
 // provider now returns the M stored plays plus K new ones, the run records K
 // created plays and no created episode, while plays_imported still counts all
@@ -149,20 +186,26 @@ func (s *RadioSyncSuite) TestLiveRefresh_RecordsOnlyTheAddedPlays() {
 	s.Equal(m+k, s.reloadEpisode(ep.ID).PlayCount, "play_count still follows the attempted count")
 }
 
-// A backfill streams its counters onto the running row every ten episodes, so a
-// poll mid-run sees the created counters beside the handled ones, and the close
-// writes the final four. The window lists one episode already stored complete
-// (handled, not created) and one playlist that carries the same play twice
-// (attempted twice, inserted once), so every handled counter differs from its
-// created counter both mid-run and at the close.
+// A backfill streams its counters onto the running row every
+// backfillProgressWriteEvery episodes, so a poll mid-run sees the created
+// counters beside the handled ones, and the close writes the final four. The
+// window lists one episode already stored complete (bf-00: handled, not
+// created, no plays attempted) and one playlist that carries the same play
+// twice (bf-03: two attempted, one inserted); every other episode is new with
+// one play. So every handled counter differs from its created counter both
+// mid-run and at the close.
 func (s *RadioSyncSuite) TestBackfill_RecordsCreatedCountersMidRunAndAtClose() {
+	const every = backfillProgressWriteEvery
+	s.Require().Greater(every, 3, "bf-03 must fall inside the first progress write")
+	pollDuring := fmt.Sprintf("bf-%02d", every) // the episode after the first progress write
+	const listed = every + 2
+
 	st := s.seedStation(catalogm.PlaylistSourceKEXP)
 	showExt := "bf-count-show"
 	show := s.seedActiveShow(st.ID, showExt, nil)
 	now := time.Now()
 	s.seedEpisodeFor(show.ID, "bf-00", "2026-06-01", catalogm.RadioPlaylistStateComplete, 0, nil, nil, now)
 
-	const listed = 12
 	episodes := make([]RadioEpisodeImport, listed)
 	for i := range episodes {
 		episodes[i] = RadioEpisodeImport{
@@ -180,7 +223,7 @@ func (s *RadioSyncSuite) TestBackfill_RecordsCreatedCountersMidRunAndAtClose() {
 				return episodes, nil
 			},
 			fetchPlaylistFn: func(ext string) ([]RadioPlayImport, error) {
-				if ext == "bf-10" {
+				if ext == pollDuring {
 					var run catalogm.RadioSyncRun
 					s.Require().NoError(s.db.First(&run, runID).Error)
 					s.Require().Equal(catalogm.RadioSyncRunStatusRunning, run.Status)
@@ -206,12 +249,14 @@ func (s *RadioSyncSuite) TestBackfill_RecordsCreatedCountersMidRunAndAtClose() {
 	s.Require().NoError(err)
 	s.Equal(catalogm.RadioSyncRunStatusSuccess, res.Status)
 
-	// The progress write after the tenth episode (bf-00 stored, bf-01..bf-09 new,
-	// bf-03 with its doubled play) is what a poll during bf-10's fetch reads.
-	s.Require().NotNil(midRun, "bf-10's playlist fetch must have read the running row")
-	s.Equal(runCounters{episodesImported: 10, episodesCreated: 9, playsImported: 10, playsCreated: 9}, *midRun)
+	// The first progress write follows episodes bf-00 .. bf-(every-1):
+	// imported = every; created = every-1 (bf-00 was stored);
+	// plays imported = (every-1 new episodes x 1) + 1 extra for bf-03 = every;
+	// plays created = every-1.
+	s.Require().NotNil(midRun, "%s's playlist fetch must have read the running row", pollDuring)
+	s.Equal(runCounters{episodesImported: every, episodesCreated: every - 1, playsImported: every, playsCreated: every - 1}, *midRun)
 
-	// bf-01..bf-11 are created; bf-03 attempts one play more than it inserts.
+	// At the close, the same breakdown over all listed episodes.
 	s.Equal(runCounters{episodesImported: listed, episodesCreated: listed - 1, playsImported: listed, playsCreated: listed - 1},
 		s.runCountersOf(res.RunID))
 }

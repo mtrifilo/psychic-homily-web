@@ -649,11 +649,12 @@ type RadioGuideResponse struct {
 
 // RadioImportResult summarizes the result of a station or incremental import operation.
 //
-// EpisodeFetchErrors counts episodes whose playlist fetch failed (PSY-1119) —
-// the episode row was created but its plays could not be retrieved, so all of
-// that episode's plays were lost. A non-zero count means the import "finished
-// with episode errors": EpisodesImported still reflects the created episode
-// rows, but the import is NOT clean. MatchPersistErrors counts plays that
+// EpisodeFetchErrors counts episodes whose playlist fetch failed (PSY-1119):
+// the episode row exists (inserted by this import or already stored) but its
+// plays could not be retrieved, so all of that episode's plays were lost. A
+// non-zero count means the import "finished with episode errors":
+// EpisodesImported still counts those episodes, and EpisodesCreated counts the
+// ones this import inserted, but the import is NOT clean. MatchPersistErrors counts plays that
 // computed a match the matcher could not persist to the DB (they remain
 // unmatched on disk despite a positive match). Both are surfaced in Errors as
 // well so they land in the job error_log; the counts give callers a queryable
@@ -754,7 +755,8 @@ type RadioDiscoverResult struct {
 // without ballooning the field with per-play entries.
 //
 // FetchError (PSY-1119), when non-empty, means provider.FetchPlaylist failed
-// for this episode: the episode row was created but ALL of its plays were lost.
+// for this episode: the episode row exists (EpisodeCreated says whether this
+// import inserted it) but ALL of its plays were lost.
 // This is distinct from a legitimately empty playlist — KEXP returns (nil, nil)
 // for a 404 / no-start-time episode, which leaves FetchError empty and is NOT
 // an error. MatchPersistErrors counts plays whose computed match could not be
@@ -893,8 +895,10 @@ type RadioSyncRunResponse struct {
 	WindowEnd   *string `json:"window_end,omitempty"`
 
 	// EpisodesCreated and PlaysCreated count the rows the run inserted, beside
-	// the handled counts EpisodesImported and PlaysImported. A run recorded
-	// before they were counted reads 0 in both.
+	// the handled counts EpisodesImported and PlaysImported. A run written by
+	// code that predates the created counts reads 0 in both, meaning not
+	// counted. Episode rows the airing-feed ingest inserts belong to no run, so
+	// no run's EpisodesCreated includes them.
 	EpisodesFound    int `json:"episodes_found"`
 	EpisodesImported int `json:"episodes_imported"`
 	EpisodesCreated  int `json:"episodes_created"`

@@ -1181,8 +1181,12 @@ type RadioSyncRun struct {
 	// EpisodesImported counts the listed episodes the run handled without error,
 	// whether or not it inserted them; PlaysImported counts the plays it tried to
 	// insert. EpisodesCreated and PlaysCreated count only the radio_episodes and
-	// radio_plays rows the run itself inserted. A row written before the created
-	// columns existed reads 0 in both, meaning not counted.
+	// radio_plays rows the run itself inserted; episode rows the airing-feed
+	// ingest inserts belong to no run and are in no run's EpisodesCreated. A row
+	// written by code that predates the created columns (every older row, and
+	// any row the previous binary writes while a deploy overlaps) reads 0 in
+	// both, meaning not counted, so an aggregate of the created counts must not
+	// span that boundary.
 	EpisodesFound    int `gorm:"column:episodes_found;not null;default:0"`
 	EpisodesImported int `gorm:"column:episodes_imported;not null;default:0"`
 	EpisodesCreated  int `gorm:"column:episodes_created;not null;default:0"`

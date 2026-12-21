@@ -937,11 +937,19 @@ func rosterToImport(r contracts.RadioRosterShow) RadioShowImport {
 	}
 }
 
-// importProgressCallback is called periodically during episode import to report
-// cumulative progress: progress is the running result, read-only to the callback,
-// and currentDate the air date of the episode just handled. Returning cancel=true
-// stops the import early.
-type importProgressCallback func(progress *contracts.RadioImportResult, currentDate string) (cancel bool)
+// importProgress is a copy of an import's running counts, taken after each episode.
+type importProgress struct {
+	EpisodesImported int
+	EpisodesCreated  int
+	PlaysImported    int
+	PlaysCreated     int
+	PlaysMatched     int
+}
+
+// importProgressCallback is called after every episode of an import with the
+// cumulative counts and the air date of the episode just handled. Returning
+// cancel=true stops the import early.
+type importProgressCallback func(progress importProgress, currentDate string) (cancel bool)
 
 // importShowEpisodesWithProgress is the shared implementation for importing
 // episodes of a single show within a date range. It handles date parsing,
@@ -1050,7 +1058,13 @@ func (s *RadioService) importShowEpisodesWithProgress(
 		}
 
 		if progressFn != nil {
-			if cancel := progressFn(result, ep.AirDate); cancel {
+			if cancel := progressFn(importProgress{
+				EpisodesImported: result.EpisodesImported,
+				EpisodesCreated:  result.EpisodesCreated,
+				PlaysImported:    result.PlaysImported,
+				PlaysCreated:     result.PlaysCreated,
+				PlaysMatched:     result.PlaysMatched,
+			}, ep.AirDate); cancel {
 				return result, nil
 			}
 		}
@@ -2034,15 +2048,16 @@ func (s *RadioService) importPlays(episodeID uint, plays []RadioPlayImport) (imp
 	// higher-isolation move (see retryTransientConflict). It re-runs the
 	// idempotent ON CONFLICT upsert a bounded number of times before surfacing a
 	// stuck txn.
-	var result *gorm.DB
+	var inserted int
 	if err := retryTransientConflict(func() error {
-		result = s.db.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(records, 100)
-		return result.Error
+		var err error
+		inserted, err = s.insertPlayRecords(records)
+		return err
 	}); err != nil {
 		return drops, fmt.Errorf("batch inserting plays: %w", err)
 	}
 
-	if skipped := len(records) - int(result.RowsAffected); skipped > 0 {
+	if skipped := len(records) - inserted; skipped > 0 {
 		slog.Info("radio import: skipped duplicate plays",
 			"episode_id", episodeID,
 			"skipped", skipped,
@@ -2050,20 +2065,33 @@ func (s *RadioService) importPlays(episodeID uint, plays []RadioPlayImport) (imp
 		)
 	}
 
-	// Return len(records) (attempted) rather than RowsAffected (newly
-	// inserted) so callers like importEpisode keep using it to set
-	// play_count on the episode without regressing on re-imports where
-	// most rows are duplicates. summary carries the PSY-885 drop aggregate.
-	// Inserted carries RowsAffected, which CreateInBatches sums over every
-	// batch of the attempt that succeeded.
+	// Imported is len(records) (attempted), not the inserted count, because
+	// recordPlaylistOutcome sets the episode's play_count from it, and a
+	// re-import where most rows are duplicates must not lower that count.
+	// summary carries the PSY-885 drop aggregate.
 	drops.Imported = len(records)
-	drops.Inserted = int(result.RowsAffected)
+	drops.Inserted = inserted
 	return drops, nil
 }
 
+// insertPlayRecords inserts records with ON CONFLICT DO NOTHING in 100-row
+// batches and returns the number of rows the insert added, which
+// CreateInBatches sums over every batch. It clears every record's primary key
+// first: GORM's conflict-skip scan counts a record that already carries an id
+// as inserted without reading a row, and a retried attempt reuses records whose
+// ids an earlier, rolled-back batch filled in.
+func (s *RadioService) insertPlayRecords(records []catalogm.RadioPlay) (int, error) {
+	for i := range records {
+		records[i].ID = 0
+	}
+	result := s.db.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(records, 100)
+	return int(result.RowsAffected), result.Error
+}
+
 // importPlaysOutcome is importPlays' structured result: the attempted and inserted
-// play counts plus the per-class boundary-intervention counts, so callers categorize drops (truncation
-// salvage vs validation drop) without re-parsing the human Summary string (PSY-1141).
+// play counts plus the per-class boundary-intervention counts, so callers categorize
+// drops (truncation salvage vs validation drop) without re-parsing the human Summary
+// string (PSY-1141).
 type importPlaysOutcome struct {
 	Imported  int // valid plays the insert attempted, duplicates included
 	Inserted  int // rows the insert added; duplicates of stored plays excluded
