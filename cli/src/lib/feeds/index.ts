@@ -5,11 +5,12 @@
 import { aegJsonAdapter } from "./aegJson";
 import { isObject } from "./json";
 import { prekindleJsonAdapter } from "./prekindleJson";
+import { rhpEventsAdapter } from "./rhpEvents";
 import { roomKey } from "./screen";
 import { tribeEventsRestAdapter } from "./tribeEventsRest";
 import { FeedError, type ContextFeedAdapter, type FeedEvent, type FeedFetcher, type FeedRun, type Recipe } from "./types";
 
-const ADAPTERS: readonly ContextFeedAdapter[] = [aegJsonAdapter, prekindleJsonAdapter, tribeEventsRestAdapter];
+const ADAPTERS: readonly ContextFeedAdapter[] = [aegJsonAdapter, prekindleJsonAdapter, rhpEventsAdapter, tribeEventsRestAdapter];
 
 /** The adapter for a fetch kind, or undefined when the kind is not scripted. */
 export function adapterFor(kind: string | null | undefined): ContextFeedAdapter | undefined {
@@ -83,6 +84,11 @@ function parseRoomNames(value: unknown): string[] {
  * cannot steer the fetcher to another host. Each page is parsed with the run,
  * the recipe and the URL that answered it; the fetch itself is named by its
  * URL alone, so sources sharing a fetcher still share each request.
+ *
+ * An event whose feed id an earlier page already gave is left out, and a page
+ * whose every event was left out that way ends the feed: some feeds serve the
+ * same list under every page URL. Events repeated within one page, and events
+ * with no feed id, are all kept.
  */
 export async function readFeed(
   adapter: ContextFeedAdapter,
@@ -91,6 +97,7 @@ export async function readFeed(
   fetchText: FeedFetcher,
 ): Promise<{ events: FeedEvent[]; pages: number }> {
   const seen = new Set<string>();
+  const givenIds = new Set<string>();
   const events: FeedEvent[] = [];
   let origin: string | undefined;
   let url: string | undefined = adapter.firstUrl(structuredClone(recipe), run.window.today);
@@ -104,7 +111,10 @@ export async function readFeed(
     const context = structuredClone({ ...run, recipe, url: response.url });
     const page = adapter.parsePage(response.body, context);
     pages++;
-    events.push(...page.events);
+    const fresh = page.events.filter((e) => e.feedId === undefined || !givenIds.has(e.feedId));
+    events.push(...fresh);
+    for (const e of fresh) if (e.feedId !== undefined) givenIds.add(e.feedId);
+    if (page.events.length > 0 && fresh.length === 0) break;
     if (page.nextUrl !== undefined) {
       const next = resolveUrl(page.nextUrl, response.url);
       if (originOf(next) !== origin) throw new FeedError("the feed's next-page link leaves the feed's host");

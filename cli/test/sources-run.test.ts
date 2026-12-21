@@ -521,6 +521,22 @@ describe("checkSource: checks", () => {
     });
   });
 
+  test("an rhp-events list page is read across its pages, once per event, and filtered by room", async () => {
+    const pages = ["https://examplehall.test/events/", "https://examplehall.test/events/page/2/", "https://examplehall.test/events/page/3/"];
+    const bodies = Object.fromEntries(pages.map((url, i) => [url, fixture(`rhp-events-page${i + 1}.html`)]));
+    const rhp = source({
+      entity_id: AEG_VENUE.id,
+      fetch_kind: "rhp-events",
+      fetch_config: { fetch: [{ url: pages[0], method: "GET" }], room_name: "Example Hall" },
+    });
+    const r = await checkSource(rhp, deps({ storedUpcoming: 4 }, { bodies }).deps, DRY_RUN);
+    expect(r.checks.find((c) => c.name === "fetch")?.measured).toBe("6 events on 3 page(s)");
+    expect(r.dropped).toMatchObject({ feed_excluded: 1, other_room: 1, past: 0, undated: 0 });
+    expect(r.events_kept).toBe(4);
+    expect(r.checks.every((c) => c.passed)).toBe(true);
+    expect(r.outcome).toBe("changed");
+  });
+
   test("the hash covers only the upcoming events", async () => {
     const r = await checkSource(source(), deps({}).deps, DRY_RUN);
     // A change to an event already past does not change the hash.
@@ -1238,7 +1254,7 @@ describe("selectSources", () => {
     return { client: { get } as unknown as APIClient, get };
   }
   const rows = [
-    source({ entity_id: 1, fetch_kind: "rhp-events" }),
+    source({ entity_id: 1, fetch_kind: "dice-widget" }),
     source({ entity_type: "label", entity_id: 2, fetch_kind: null }),
     source({ entity_id: 3, fetch_kind: "aeg-json" }),
     source({ entity_id: 4, fetch_kind: null }),
@@ -1293,7 +1309,7 @@ describe("summary", () => {
   test("counts every outcome and says a dry run wrote nothing", async () => {
     const changed = await checkSource(source(), deps({}).deps, DRY_RUN);
     const failed = await checkSource(source(), deps({}, { fetchError: "x" }).deps, DRY_RUN);
-    const summary = summarize([changed, failed], [source({ entity_id: 9, fetch_kind: "rhp-events" })]);
+    const summary = summarize([changed, failed], [source({ entity_id: 9, fetch_kind: "dice-widget" })]);
     expect(summary).toEqual({ sources: 2, unchanged: 0, changed: 1, failed: 1, errors: 0, no_adapter: 1 });
     expect(summaryLine(summary, DRY_RUN)).toBe(
       "2 source(s) run: 0 unchanged, 1 changed (needs an agent refresh), 1 failed, 0 errors; 1 registered source(s) with no adapter. Dry run: nothing was written",
@@ -1401,7 +1417,7 @@ describe("runSourcesRun", () => {
     expect(process.exitCode).toBe(1);
 
     process.exitCode = 0;
-    const noAdapter = deps({ row: source({ fetch_kind: "rhp-events" }) });
+    const noAdapter = deps({ row: source({ fetch_kind: "dice-widget" }) });
     const doc = await run(noAdapter, { entityType: "venue", entityId: "1486", markRefreshed: OTHER_HASH, json: true });
     expect(doc.sources).toEqual([]);
     expect(doc.no_adapter).toHaveLength(1);
