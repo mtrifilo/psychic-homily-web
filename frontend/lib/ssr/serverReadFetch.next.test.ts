@@ -16,9 +16,10 @@ import { serverReadFetch } from './serverReadFetch'
  * A Next upgrade that changes any of these fails here.
  *
  * Outside a server render React's `cache` does not memoize, so the memo would
- * be inert. The Next modules are therefore loaded fresh with `cache` swapped
- * for a memoizing one (they copy React's exports at load), and each case
- * proves the memo is live before trusting its result.
+ * be inert. `cache` is therefore swapped for a memoizing one both while the
+ * Next modules load and while `createDedupeFetch` builds its memo (it reads
+ * React when called, not at load), and each case proves the memo is live
+ * before trusting its result.
  */
 const requireFromHere = createRequire(import.meta.url)
 const DEDUPE_FETCH = 'next/dist/server/lib/dedupe-fetch'
@@ -26,7 +27,7 @@ const PATCH_FETCH = 'next/dist/server/lib/patch-fetch'
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>
 
-function loadNextFetchLayers() {
+function withMemoizingReactCache<T>(run: () => T): T {
   const react = requireFromHere('react') as { cache: unknown }
   const passthroughCache = react.cache
   react.cache = <A, R>(fn: (key: A) => R) => {
@@ -37,6 +38,14 @@ function loadNextFetchLayers() {
     }
   }
   try {
+    return run()
+  } finally {
+    react.cache = passthroughCache
+  }
+}
+
+function loadNextFetchLayers() {
+  return withMemoizingReactCache(() => {
     for (const id of [DEDUPE_FETCH, PATCH_FETCH]) {
       delete requireFromHere.cache[requireFromHere.resolve(id)]
     }
@@ -53,9 +62,7 @@ function loadNextFetchLayers() {
       CachedRouteKind: { FETCH: string }
     }
     return { createDedupeFetch, createPatchedFetcher, IncrementalCache, CachedRouteKind }
-  } finally {
-    react.cache = passthroughCache
-  }
+  })
 }
 
 const next = loadNextFetchLayers()
@@ -115,7 +122,8 @@ function renderFetch({
     revalidate: 3600,
     tags: [],
   }
-  const patched = next.createPatchedFetcher(next.createDedupeFetch(originFetch), {
+  const dedupeFetch = withMemoizingReactCache(() => next.createDedupeFetch(originFetch))
+  const patched = next.createPatchedFetcher(dedupeFetch, {
     workAsyncStorage: { getStore: () => workStore },
     workUnitAsyncStorage: { getStore: () => workUnitStore },
   })
