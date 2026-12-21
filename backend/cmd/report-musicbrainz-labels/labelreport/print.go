@@ -20,7 +20,11 @@ func Print(w io.Writer, r Report) {
 		p("\nCovers all %d artists with a MusicBrainz id and their albums.\n", run.ArtistsWithMBID)
 	}
 	if n := len(run.CoveredArtistIDs); n > 0 {
-		p("Artists covered, walked by id: %d (first id %d, last id %d)\n", n, run.CoveredArtistIDs[0], run.CoveredArtistIDs[n-1])
+		p("Artists covered, walked by id: %d (first id %d, last id %d): browsed %d, browse failed %d, invalid id %d\n",
+			n, run.CoveredArtistIDs[0], run.CoveredArtistIDs[n-1], run.ArtistsDone, len(run.ArtistsFailed), len(run.ArtistsBadMBID))
+		if len(run.ArtistsFailed)+len(run.ArtistsBadMBID) > 0 {
+			p("The albums of an artist whose browse failed or whose id is invalid were each browsed by release group.\n")
+		}
 	}
 	if run.Stopped {
 		p("STOPPED: %s\n", run.StopReason)

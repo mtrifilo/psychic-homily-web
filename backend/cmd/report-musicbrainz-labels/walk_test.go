@@ -261,15 +261,33 @@ func TestCollect_BadArtistIDAndSharedReleaseGroup(t *testing.T) {
 	assert.Len(t, in.Lookups[22].Pressings, 6)
 }
 
-// An artist with more pages than the bound is reported as truncated.
-func TestCollect_TruncatedArtistIsReported(t *testing.T) {
+// An artist with more pages than the bound is reported as truncated, and its
+// albums are browsed by release group, since the pages past the bound may
+// hold more of their pressings.
+func TestCollect_TruncatedArtistIsReportedAndItsAlbumsBrowsed(t *testing.T) {
 	answers := standardAnswers(t)
 	one := fixtureReleases(t, "marked-for-death", rgMarked)[:1]
 	for page := 0; page < pipeline.ReleaseLabelBrowseMaxPages; page++ {
 		answers[pageKey(browseByArtist, mbEmma, page)] = pageBody(t, 10_000, page, one)
 	}
+	answers[pageKey(browseByReleaseGroup, rgMarked, 0)] = pageBody(t, 2, 0, fixtureReleases(t, "marked-for-death", ""))
 	fake := &fakePages{answers: answers}
 	in := collect(context.Background(), testSnapshot(), 0, fake.pages(), newTestCache(t, t.TempDir()), io.Discard)
 	assert.Equal(t, []uint{2}, in.Run.ArtistsTruncated)
 	assert.Equal(t, 4, in.Run.ArtistsDone)
+	assert.Equal(t, labelreport.LookupAlbumBrowse, in.Lookups[20].Lookup)
+	assert.Len(t, in.Lookups[20].Pressings, 2, "both pressings, not the one the truncated browse saw")
+}
+
+// Pages of one artist that disagree on the count fail that artist, and its
+// albums are browsed by release group.
+func TestCollect_CountChangeFailsTheArtist(t *testing.T) {
+	answers := standardAnswers(t)
+	answers[pageKey(browseByArtist, mbChelsea, 5)] = pageBody(t, 8, 5, fixtureReleases(t, "bloodmoon", rgBloodmoon)[:1])
+	answers[pageKey(browseByReleaseGroup, rgHissSpun, 0)] = pageBody(t, 5, 0, fixtureReleases(t, "hiss-spun", ""))
+	fake := &fakePages{answers: answers}
+	in := collect(context.Background(), testSnapshot(), 0, fake.pages(), newTestCache(t, t.TempDir()), io.Discard)
+	require.Len(t, in.Run.ArtistsFailed, 1)
+	assert.Contains(t, in.Run.ArtistsFailed[0].Error, "release count changed")
+	assert.Equal(t, labelreport.LookupAlbumBrowse, in.Lookups[10].Lookup)
 }

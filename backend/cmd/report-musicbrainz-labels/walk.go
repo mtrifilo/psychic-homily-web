@@ -77,7 +77,11 @@ func collect(ctx context.Context, snap *snapshot, limit int, pages browsePages, 
 	albums := c.coveredAlbums(covered)
 	lookups := c.lookUpAlbums(ctx, albums)
 	c.run.PagesFetched, c.run.PagesFromCache = cache.Fetched, cache.FromCache
-	return labelreport.Input{Run: c.run, Artists: covered, Albums: albums, Labels: snap.Labels, Lookups: lookups}
+	names := make(map[uint]string, len(snap.Artists))
+	for _, a := range snap.Artists {
+		names[a.ID] = a.Name
+	}
+	return labelreport.Input{Run: c.run, Artists: covered, ArtistNames: names, Albums: albums, Labels: snap.Labels, Lookups: lookups}
 }
 
 // browseArtist walks one artist's pages and keeps the releases of our
@@ -111,10 +115,13 @@ func (c *collector) browseArtist(ctx context.Context, i, n int, artist labelrepo
 		return true
 	}
 	c.run.ArtistsDone++
-	note := ""
 	if walk.Truncated {
+		// The pages past the bound may hold more pressings of the same
+		// albums, so none of this browse's pressings are kept and the
+		// artist's albums are browsed by release group instead.
 		c.run.ArtistsTruncated = append(c.run.ArtistsTruncated, artist.ID)
-		note = fmt.Sprintf(" TRUNCATED at %d pages of %d releases", walk.Pages, walk.Count)
+		_, _ = fmt.Fprintf(c.progress, "%s (%s): TRUNCATED at %d pages of %d releases; its albums are browsed one by one\n", prefix, artist.MBID, walk.Pages, walk.Count)
+		return true
 	}
 	for _, r := range ours {
 		rg := normalizeMBID(r.ReleaseGroup.ID)
@@ -123,7 +130,7 @@ func (c *collector) browseArtist(ctx context.Context, i, n int, artist labelrepo
 		}
 		c.found[rg].add(r)
 	}
-	_, _ = fmt.Fprintf(c.progress, "%s (%s): %d pages, %d releases, %d of our albums'%s\n", prefix, artist.MBID, walk.Pages, walk.Releases, len(ours), note)
+	_, _ = fmt.Fprintf(c.progress, "%s (%s): %d pages, %d releases, %d of them pressings of our albums\n", prefix, artist.MBID, walk.Pages, walk.Releases, len(ours))
 	return true
 }
 

@@ -3,10 +3,26 @@ package pipeline
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 )
+
+// The include lists of the release browses with labels.
+const (
+	artistReleaseLabelInc       = "labels+release-groups+artist-credits"
+	releaseGroupReleaseLabelInc = "labels+artist-credits"
+)
+
+// ReleaseLabelRequestShape names what the release browses with labels ask
+// for. A page saved from one shape is valid only for the same shape.
+var ReleaseLabelRequestShape = fmt.Sprintf("release browse with labels: artist inc=%s; release-group inc=%s; limit=%d",
+	artistReleaseLabelInc, releaseGroupReleaseLabelInc, browseReleasePageSize)
+
+// ErrReleaseCountChanged reports that the pages of one browse disagree on the
+// release count, so their offsets may not line up.
+var ErrReleaseCountChanged = errors.New("release count changed between pages of one browse")
 
 // ReleaseLabelBrowseMaxPages bounds one release browse with labels at 2,000
 // releases. WalkReleaseLabelPages stops there and reports the browse as
@@ -92,7 +108,7 @@ func NewMusicBrainzClientWithTransport(transport http.RoundTripper, baseURL stri
 // pace; the caller pages by the count each page reports (see
 // WalkReleaseLabelPages).
 func (c *MusicBrainzClient) FetchArtistReleaseLabelPage(ctx context.Context, artistMBID string, offset int) ([]byte, error) {
-	return c.fetchReleaseLabelPage(ctx, "artist", artistMBID, "labels+release-groups+artist-credits", offset)
+	return c.fetchReleaseLabelPage(ctx, "artist", artistMBID, artistReleaseLabelInc, offset)
 }
 
 // FetchReleaseGroupReleaseLabelPage returns the raw body of one page of the
@@ -100,11 +116,11 @@ func (c *MusicBrainzClient) FetchArtistReleaseLabelPage(ctx context.Context, art
 // MusicBrainz sent it with HTTP 200. Its releases carry no release group; they
 // all belong to rgMBID.
 func (c *MusicBrainzClient) FetchReleaseGroupReleaseLabelPage(ctx context.Context, rgMBID string, offset int) ([]byte, error) {
-	return c.fetchReleaseLabelPage(ctx, "release-group", rgMBID, "labels+artist-credits", offset)
+	return c.fetchReleaseLabelPage(ctx, "release-group", rgMBID, releaseGroupReleaseLabelInc, offset)
 }
 
-// fetchReleaseLabelPage sends one release browse keyed on key=mbid. The
-// include list is a fixed literal whose '+' separators MusicBrainz reads as
+// fetchReleaseLabelPage sends one release browse keyed on key=mbid. inc is
+// one of the fixed include lists, whose '+' separators MusicBrainz reads as
 // list separators; mbid is query-escaped so it cannot alter the request.
 func (c *MusicBrainzClient) fetchReleaseLabelPage(ctx context.Context, key, mbid, inc string, offset int) ([]byte, error) {
 	if !IsValidMBID(mbid) {
@@ -122,13 +138,22 @@ func (c *MusicBrainzClient) fetchReleaseLabelPage(ctx context.Context, key, mbid
 	return body, nil
 }
 
-// DecodeReleaseLabelPage decodes one page of a release browse with labels.
+// DecodeReleaseLabelPage decodes one page of a release browse with labels. A
+// body without release-count and releases, such as an error object, is
+// refused.
 func DecodeReleaseLabelPage(body []byte) (MBLabelReleasePage, error) {
-	var page MBLabelReleasePage
+	var page struct {
+		Count    *int              `json:"release-count"`
+		Offset   int               `json:"release-offset"`
+		Releases *[]MBLabelRelease `json:"releases"`
+	}
 	if err := json.Unmarshal(body, &page); err != nil {
 		return MBLabelReleasePage{}, fmt.Errorf("failed to parse musicbrainz release browse response: %w", err)
 	}
-	return page, nil
+	if page.Count == nil || page.Releases == nil {
+		return MBLabelReleasePage{}, errors.New("musicbrainz release browse response has no release-count or releases")
+	}
+	return MBLabelReleasePage{Count: *page.Count, Offset: page.Offset, Releases: *page.Releases}, nil
 }
 
 // WalkReleaseLabelPages pages through one release browse with labels, starting
@@ -136,8 +161,9 @@ func DecodeReleaseLabelPage(body []byte) (MBLabelReleasePage, error) {
 // until the count a page reports is reached, a page comes back empty, or
 // ReleaseLabelBrowseMaxPages pages are walked. It decodes one page at a time
 // and hands each page's releases to visit before fetching the next, so no
-// more than one body is held. It checks ctx before each page. On error the
-// walk so far is returned with it.
+// more than one body is held. It checks ctx before each page, and returns
+// ErrReleaseCountChanged, before visiting, for a page whose count differs
+// from the first page's. On error the walk so far is returned with it.
 func WalkReleaseLabelPages(ctx context.Context, fetch ReleaseLabelPageFetch, visit func([]MBLabelRelease)) (ReleaseLabelWalk, error) {
 	var walk ReleaseLabelWalk
 	offset := 0
@@ -152,6 +178,9 @@ func WalkReleaseLabelPages(ctx context.Context, fetch ReleaseLabelPageFetch, vis
 		page, err := DecodeReleaseLabelPage(body)
 		if err != nil {
 			return walk, err
+		}
+		if walk.Pages > 0 && page.Count != walk.Count {
+			return walk, fmt.Errorf("%w: %d, then %d at offset %d", ErrReleaseCountChanged, walk.Count, page.Count, offset)
 		}
 		walk.Pages++
 		walk.Count = page.Count

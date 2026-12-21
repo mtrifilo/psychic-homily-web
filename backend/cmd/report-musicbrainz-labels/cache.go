@@ -33,9 +33,10 @@ var errCacheWrite = errors.New("saving a page to the cache failed")
 
 // pageCache keeps the bodies MusicBrainz answered with HTTP 200 on disk, one
 // file per request: <dir>/<kind>/<mbid>/offset-<n>.json. A cached page is
-// never requested again. Every page in one directory came from the API its
-// SOURCE file names; a run asking another API refuses the directory, so a
-// fake API's pages never stand in for MusicBrainz's.
+// never requested again. Every page in one directory came from the API and
+// the request shape its SOURCE file names; a run asking another API, or with
+// another shape, refuses the directory, so a fake API's pages never stand in
+// for MusicBrainz's and a page never stands in for a different request.
 type pageCache struct {
 	dir      string
 	progress io.Writer
@@ -45,20 +46,22 @@ type pageCache struct {
 	Fetched   int
 }
 
-// openPageCache creates dir if needed and checks or records its source.
+// openPageCache creates dir if needed and checks or records its source and
+// request shape.
 func openPageCache(dir, source string, progress io.Writer) (*pageCache, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("creating cache directory %s: %w", dir, err)
 	}
+	want := source + "\n" + pipeline.ReleaseLabelRequestShape
 	marker := filepath.Join(dir, cacheSourceFile)
 	raw, err := os.ReadFile(marker)
 	switch {
 	case err == nil:
-		if got := strings.TrimSpace(string(raw)); got != source {
-			return nil, fmt.Errorf("cache directory %s holds pages from %q, but this run asks %q; use another --cache-dir", dir, got, source)
+		if got := strings.TrimSpace(string(raw)); got != want {
+			return nil, fmt.Errorf("cache directory %s holds pages from %q, but this run asks %q; use another --cache-dir", dir, got, want)
 		}
 	case errors.Is(err, fs.ErrNotExist):
-		if err := writeFileAtomic(marker, []byte(source+"\n")); err != nil {
+		if err := writeFileAtomic(marker, []byte(want+"\n")); err != nil {
 			return nil, fmt.Errorf("recording the cache source: %w", err)
 		}
 	default:

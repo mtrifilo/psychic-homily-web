@@ -191,6 +191,38 @@ func TestBuild_DisagreementStatusAndJointCredits(t *testing.T) {
 	assert.Equal(t, 1, r.AlbumsWithJointCredits)
 }
 
+// Two albums sharing a release group are two albums, but their shared
+// pressings count once by status and once per label.
+func TestBuild_SharedReleaseGroupCountsPressingsOnce(t *testing.T) {
+	shared := AlbumLookup{Lookup: LookupAlbumBrowse, Pressings: []Pressing{
+		pressing("x", "Official", nil, sargent), pressing("y", "Official", nil, sargent), pressing("z", "Promotion", nil, sargent),
+	}}
+	r := Build(Input{
+		Albums:  []Album{{ReleaseID: 1, ReleaseGroupID: "rg", ArtistIDs: []uint{1}}, {ReleaseID: 2, ReleaseGroupID: "rg", ArtistIDs: []uint{2}}},
+		Lookups: map[uint]AlbumLookup{1: shared, 2: shared},
+	})
+	assert.Equal(t, 2, r.Albums.WithLabel)
+	assert.Equal(t, []NamedCount{{"Official", 2}, {"Promotion", 1}}, r.PressingsByStatus)
+	require.Len(t, r.Labels, 1)
+	assert.Equal(t, 3, r.Labels[0].Pressings)
+	assert.Equal(t, []uint{1, 2}, r.Labels[0].AlbumIDs)
+}
+
+// A label named after a credited artist outside the covered set is still an
+// artist's own name.
+func TestBuild_OwnNameUsesEveryCreditedArtist(t *testing.T) {
+	r := Build(Input{
+		Artists:     []Artist{{ID: 1, Name: "Covered"}},
+		ArtistNames: map[uint]string{1: "Covered", 2: "Beyond The Limit"},
+		Albums:      []Album{{ReleaseID: 1, ArtistIDs: []uint{1, 2}}},
+		Lookups: map[uint]AlbumLookup{1: {Lookup: LookupArtistBrowse, Pressings: []Pressing{
+			pressing("p", "Official", []string{"Covered", "BTL"}, label("l-btl", "beyond the limit", "")),
+		}}},
+	})
+	require.Len(t, r.OddNames[2].Labels, 1)
+	assert.Equal(t, "l-btl", r.OddNames[2].Labels[0].ID)
+}
+
 func TestBuild_PartialWhenArtistsRemainOrStopped(t *testing.T) {
 	in := fixtureInput()
 	in.Run.ArtistsRemaining = 2

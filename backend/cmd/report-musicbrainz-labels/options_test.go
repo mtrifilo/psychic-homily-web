@@ -2,6 +2,8 @@ package main
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -35,6 +37,18 @@ func TestValidateOptions(t *testing.T) {
 	for _, loopback := range []string{"http://127.0.0.1:8080", "http://localhost:1", "http://[::1]:9", "https://127.0.0.2"} {
 		assert.NoError(t, requireLoopback(loopback), loopback)
 	}
+}
+
+// An --out path that exists, or whose directory does not, is refused before
+// any work.
+func TestCheckOutPath(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, checkOutPath(filepath.Join(dir, "new.json")))
+	existing := filepath.Join(dir, "old.json")
+	require.NoError(t, os.WriteFile(existing, []byte("x"), 0o644))
+	assert.ErrorContains(t, checkOutPath(existing), "already exists")
+	assert.ErrorContains(t, checkOutPath(filepath.Join(dir, "missing", "new.json")), "does not exist")
+	assert.Error(t, checkOutPath(filepath.Join(existing, "new.json")), "a file is not a directory")
 }
 
 // With a fake API, a request to any other host, such as a redirect to

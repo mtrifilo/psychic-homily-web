@@ -188,6 +188,9 @@ type Input struct {
 	Run RunStats
 	// Artists are the covered artists.
 	Artists []Artist
+	// ArtistNames names every artist credited on a covered album, covered
+	// or not, for the odd-name rule on artists' own names.
+	ArtistNames map[uint]string
 	// Albums are the covered artists' albums.
 	Albums  []Album
 	Labels  []LabelHere
@@ -324,8 +327,10 @@ type labelAgg struct {
 	id, name, typ, disambiguation string
 	artists                       map[uint]bool
 	albums                        map[uint]bool
-	pressings                     int
-	artistOwnName                 bool
+	// pressings holds the MusicBrainz release ids carrying the label, so a
+	// pressing shared by two albums of one release group counts once.
+	pressings     map[string]bool
+	artistOwnName bool
 }
 
 func (l *labelAgg) summary() LabelSummary {
@@ -345,13 +350,11 @@ func Build(in Input) Report {
 		Run:         in.Run,
 		Artists:     in.Artists,
 	}
-	artistNames := make(map[uint]string, len(in.Artists))
-	for _, a := range in.Artists {
-		artistNames[a.ID] = a.Name
-	}
-
 	labels := map[string]*labelAgg{}
+	// statuses counts each MusicBrainz release once, however many of our
+	// albums share its release group.
 	statuses := map[string]int{}
+	statusCounted := map[string]bool{}
 	for _, album := range in.Albums {
 		lookup := in.Lookups[album.ReleaseID]
 		if lookup.Lookup == "" {
@@ -381,14 +384,17 @@ func Build(in Input) Report {
 
 		ourNames := map[string]bool{}
 		for _, id := range album.ArtistIDs {
-			if n := artistNames[id]; n != "" {
+			if n := in.ArtistNames[id]; n != "" {
 				ourNames[nameKey(n)] = true
 			}
 		}
 		labelled, labelledOfficial, jointCredit := false, false, false
 		var labelSets []map[string]bool
 		for _, p := range lookup.Pressings {
-			statuses[statusName(p.Status)]++
+			if !statusCounted[p.ReleaseID] {
+				statusCounted[p.ReleaseID] = true
+				statuses[statusName(p.Status)]++
+			}
 			if len(p.Credits) > 1 {
 				jointCredit = true
 			}
@@ -407,10 +413,11 @@ func Build(in Input) Report {
 				set[pl.LabelID] = true
 				agg := labels[pl.LabelID]
 				if agg == nil {
-					agg = &labelAgg{id: pl.LabelID, name: pl.Name, typ: pl.Type, disambiguation: pl.Disambiguation, artists: map[uint]bool{}, albums: map[uint]bool{}}
+					agg = &labelAgg{id: pl.LabelID, name: pl.Name, typ: pl.Type, disambiguation: pl.Disambiguation,
+						artists: map[uint]bool{}, albums: map[uint]bool{}, pressings: map[string]bool{}}
 					labels[pl.LabelID] = agg
 				}
-				agg.pressings++
+				agg.pressings[p.ReleaseID] = true
 				agg.albums[album.ReleaseID] = true
 				for _, id := range album.ArtistIDs {
 					agg.artists[id] = true
@@ -456,7 +463,7 @@ func Build(in Input) Report {
 	for _, l := range aggs {
 		r.Labels = append(r.Labels, LabelDetail{
 			ID: l.id, Name: l.name, Type: l.typ, Disambiguation: l.disambiguation,
-			ArtistIDs: sortedIDs(l.artists), AlbumIDs: sortedIDs(l.albums), Pressings: l.pressings,
+			ArtistIDs: sortedIDs(l.artists), AlbumIDs: sortedIDs(l.albums), Pressings: len(l.pressings),
 		})
 	}
 	return r

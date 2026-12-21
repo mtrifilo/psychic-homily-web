@@ -104,6 +104,12 @@ func TestPageCache_RefusesAnotherSource(t *testing.T) {
 	_, err = openPageCache(dir, realMusicBrainzSource, io.Discard)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "use another --cache-dir")
+
+	// Pages saved for another request shape are refused too.
+	other := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(other, cacheSourceFile), []byte("http://127.0.0.1:9\nrelease browse with labels: artist inc=labels; limit=25\n"), 0o644))
+	_, err = openPageCache(other, "http://127.0.0.1:9", io.Discard)
+	assert.Error(t, err)
 }
 
 // An id that is not a normalized MusicBrainz id never becomes a path.

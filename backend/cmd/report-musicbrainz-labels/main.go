@@ -13,8 +13,10 @@
 // MusicBrainz artist id, our labels, and our release labels. It walks those
 // artists by id, the first --limit of them when --limit is set, and browses
 // each artist's releases with labels, release groups and artist credits,
-// keeping the releases of our release groups. Each covered album that no
-// artist browse returned gets one browse of its release group. Every request
+// keeping the releases of our release groups. A browse longer than
+// pipeline.ReleaseLabelBrowseMaxPages pages is reported as truncated and none
+// of its releases are kept. Each covered album that no kept artist browse
+// returned gets one browse of its release group. Every request
 // goes through one WithDeclineRetry view of the shared MusicBrainz client,
 // at its pace.
 //
@@ -36,12 +38,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -49,6 +53,7 @@ import (
 
 	"github.com/joho/godotenv"
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 
 	"psychic-homily-backend/cmd/report-musicbrainz-labels/labelreport"
 	"psychic-homily-backend/db"
@@ -211,8 +216,8 @@ func musicBrainzSource(opts options) string {
 // returns errStopped, after writing the partial report, when the run stopped.
 func runReport(ctx context.Context, database *gorm.DB, pages browsePages, opts options, target string, w io.Writer, finish func(*labelreport.RunStats)) error {
 	start := time.Now()
-	if _, err := os.Stat(opts.outPath); err == nil {
-		return fmt.Errorf("report file %s already exists; choose a new path", opts.outPath)
+	if err := checkOutPath(opts.outPath); err != nil {
+		return err
 	}
 	source := musicBrainzSource(opts)
 	cache, err := openPageCache(opts.cacheDir, source, w)
@@ -243,10 +248,27 @@ func runReport(ctx context.Context, database *gorm.DB, pages browsePages, opts o
 	}
 	_, _ = fmt.Fprintf(w, "\nReport written to %s. Nothing was written to the database.\n", opts.outPath)
 	if report.Run.Stopped {
-		_, _ = fmt.Fprintf(w, "\nSTOPPED: %s\nArtists done: %d; remaining: %d. The pages saved so far stay in %s.\n"+
+		_, _ = fmt.Fprintf(w, "\nSTOPPED: %s\nArtists done: %d; browse failed: %d; invalid id: %d; remaining: %d. The pages saved so far stay in %s.\n"+
 			"To resume, run the same command again later with the same --cache-dir; saved pages are not requested again.\n",
-			report.Run.StopReason, report.Run.ArtistsDone, report.Run.ArtistsRemaining, opts.cacheDir)
+			report.Run.StopReason, report.Run.ArtistsDone, len(report.Run.ArtistsFailed), len(report.Run.ArtistsBadMBID),
+			report.Run.ArtistsRemaining, opts.cacheDir)
 		return errStopped
+	}
+	return nil
+}
+
+// checkOutPath refuses, before any work, an --out path that exists or whose
+// directory does not, so a long run does not fail only at the end.
+func checkOutPath(path string) error {
+	_, err := os.Stat(path)
+	switch {
+	case err == nil:
+		return fmt.Errorf("report file %s already exists; choose a new path", path)
+	case !errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("checking report file %s: %w", path, err)
+	}
+	if info, err := os.Stat(filepath.Dir(path)); err != nil || !info.IsDir() {
+		return fmt.Errorf("the directory of report file %s does not exist", path)
 	}
 	return nil
 }
@@ -286,8 +308,11 @@ func databaseIdentity(database *gorm.DB) (string, error) {
 	if dbRow.Name == "" || dbRow.OID == "" {
 		return "", errors.New("reading the database name: pg_database has no row for the current database")
 	}
+	// A role that may not read the cluster identifier gets a permission
+	// error here, which is expected and not logged.
 	var system string
-	if err := database.Raw(`SELECT system_identifier::text FROM pg_control_system()`).Scan(&system).Error; err == nil && system != "" {
+	quiet := database.Session(&gorm.Session{Logger: gormlogger.Discard})
+	if err := quiet.Raw(`SELECT system_identifier::text FROM pg_control_system()`).Scan(&system).Error; err == nil && system != "" {
 		return fmt.Sprintf("%s (oid %s, cluster %s)", dbRow.Name, dbRow.OID, system), nil
 	}
 	var server struct {

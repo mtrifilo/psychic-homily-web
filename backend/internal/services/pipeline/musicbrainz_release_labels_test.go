@@ -131,9 +131,30 @@ func TestDecodeReleaseLabelPage_HandMadeArtistBrowse(t *testing.T) {
 	assert.Len(t, page.Releases[2].ArtistCredit, 2)
 }
 
-func TestDecodeReleaseLabelPage_RejectsMalformedBody(t *testing.T) {
-	_, err := DecodeReleaseLabelPage([]byte(`{"releases": [`))
-	assert.Error(t, err)
+// A body that is not a release page, such as an error object served with
+// HTTP 200, is refused.
+func TestDecodeReleaseLabelPage_RejectsBodiesThatAreNotPages(t *testing.T) {
+	for _, body := range []string{`{"releases": [`, `{"error": "The MusicBrainz web server is currently busy."}`, `{}`, `{"release-count": 3}`, `{"releases": []}`, `[]`} {
+		_, err := DecodeReleaseLabelPage([]byte(body))
+		assert.Error(t, err, body)
+	}
+	page, err := DecodeReleaseLabelPage([]byte(`{"release-count": 0, "releases": []}`))
+	require.NoError(t, err)
+	assert.Empty(t, page.Releases)
+}
+
+// Pages of one browse that disagree on the count stop the walk before the
+// later page is visited.
+func TestWalkReleaseLabelPages_CountChangeStopsTheWalk(t *testing.T) {
+	visited := 0
+	_, err := WalkReleaseLabelPages(context.Background(), func(_ context.Context, offset int) ([]byte, error) {
+		if offset == 0 {
+			return []byte(`{"release-count":3,"releases":[{"id":"a"},{"id":"b"}]}`), nil
+		}
+		return []byte(`{"release-count":4,"releases":[{"id":"c"},{"id":"d"}]}`), nil
+	}, func(rs []MBLabelRelease) { visited += len(rs) })
+	require.ErrorIs(t, err, ErrReleaseCountChanged)
+	assert.Equal(t, 2, visited)
 }
 
 // pagedFetch serves pages of releases named by index, holding count releases
