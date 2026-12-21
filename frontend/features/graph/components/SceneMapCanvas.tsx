@@ -276,6 +276,12 @@ export interface SceneMapCanvasProps {
    * size fits at once.
    */
   zoomedHubId?: number | null
+  /**
+   * Bumped by each press of a label's zoom link. A new value refits to
+   * `zoomedHubId` even when that hub is already zoomed, so a press after a pan
+   * brings the label back into view.
+   */
+  zoomRequest?: number
   /** Background click — the host closes any open panel. */
   onBackgroundClick: () => void
   ariaLabel: string
@@ -297,6 +303,7 @@ export function SceneMapCanvas({
   onSelectHub,
   selectedHubId,
   zoomedHubId = null,
+  zoomRequest = 0,
   onBackgroundClick,
   ariaLabel,
   describedById,
@@ -745,8 +752,8 @@ export function SceneMapCanvas({
   // the effect runs once against a null ref and the map keeps the engine's own
   // scale (the PSY-1548 gotcha).
   //
-  // Otherwise only a change of `zoomedHubId` on the same canvas, map and size
-  // moves the camera: it glides to the new fit, or jumps under
+  // Otherwise only a change of `zoomedHubId` or `zoomRequest` on the same
+  // canvas, map and size moves the camera: it glides to the fit, or jumps under
   // reduced motion. The glide is the library's own tween, which advances only
   // while its animation loop runs, so the loop is resumed first (it can come
   // back dead after a remount; resuming is idempotent).
@@ -756,6 +763,7 @@ export function SceneMapCanvas({
     width: number
     height: number
     zoomedHubId: number | null
+    zoomRequest: number
   } | null>(null)
   useEffect(() => {
     const graph = canvasReady ? graphRef.current : null
@@ -770,8 +778,8 @@ export function SceneMapCanvas({
       fitted.map !== map ||
       fitted.width !== containerWidth ||
       fitted.height !== height
-    if (!isNewView && fitted.zoomedHubId === zoomedHubId) return
-    fittedRef.current = { graph, map, width: containerWidth, height, zoomedHubId }
+    if (!isNewView && fitted.zoomedHubId === zoomedHubId && fitted.zoomRequest === zoomRequest) return
+    fittedRef.current = { graph, map, width: containerWidth, height, zoomedHubId, zoomRequest }
 
     if (isNewView) {
       graph.zoomToFit(0, ZOOM_FIT_PADDING)
@@ -781,7 +789,7 @@ export function SceneMapCanvas({
     const ms = isNewView || prefersReducedMotion ? 0 : LABEL_ZOOM_GLIDE_MS
     if (ms > 0) graph.resumeAnimation()
     graph.zoomToFit(ms, ZOOM_FIT_PADDING, zoomedIds ? node => zoomedIds.has(node.id) : undefined)
-  }, [canvasReady, map, containerWidth, height, zoomedHubId, zoomedIds, prefersReducedMotion])
+  }, [canvasReady, map, containerWidth, height, zoomedHubId, zoomRequest, zoomedIds, prefersReducedMotion])
 
   // A run needs the library's animation loop to actually be running. It normally
   // is — but PSY-1235 measured it coming back DEAD after an App Router back-nav

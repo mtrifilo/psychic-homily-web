@@ -1018,16 +1018,17 @@ export function GraphObservatory() {
       : null
 
   // Drop a `?label=` that names nothing the map can zoom to, so the URL keeps
-  // saying what is on screen: one beside a centre or an artist, one that is
-  // not slug-shaped, and, once the map has loaded, one that is no label hub on
-  // it. While the map is loading or unavailable the param is kept, so the link
-  // still works on a reload.
+  // saying what is on screen: one beside a centre, one that is not
+  // slug-shaped, and, once the map has loaded, one that is no label hub on it.
+  // Kept while an artist in the URL is still being looked up, so an artist the
+  // catalog does not have falls back to the label's zoom; kept while the map is
+  // loading or unavailable, so the link still works on a reload.
   useEffect(() => {
     if (labelParam === null) return
-    const namesNoHub =
-      sceneMap !== null && linkedLabelSlug !== null && findLabelHub(sceneMap, linkedLabelSlug) === null
-    if (linkedLabelSlug === null || namesNoHub) void setLabelParam(null)
-  }, [labelParam, linkedLabelSlug, sceneMap, setLabelParam])
+    const isSlug = isLabelSlug(labelParam)
+    const namesNoHub = isSlug && sceneMap !== null && findLabelHub(sceneMap, labelParam) === null
+    if (center !== null || !isSlug || namesNoHub) void setLabelParam(null)
+  }, [center, labelParam, sceneMap, setLabelParam])
 
   // Derived, not latched, and it ends at the first sign the answer is not
   // immediate — otherwise the surface can be pinned on a spinner it cannot

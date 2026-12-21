@@ -1287,6 +1287,18 @@ describe('GraphObservatory', () => {
       await waitFor(() => expect(setLabelParam).toHaveBeenCalledWith(null))
     })
 
+    it('falls back to the label when the artist beside it is not in the catalog', async () => {
+      showMap()
+      rootParam.initial = 'a-band-that-does-not-exist'
+      labelParam.initial = 'matador-records'
+      renderWithProviders(<GraphObservatory />)
+
+      await waitFor(() => expect(setRootParam).toHaveBeenCalledWith(null))
+      expect(await screen.findByRole('region', { name: 'About Matador Records' })).toBeInTheDocument()
+      expect(sceneMapCanvasProps.current?.zoomedHubId).toBe(LABEL_ID)
+      expect(setLabelParam).not.toHaveBeenCalled()
+    })
+
     it('drops the label when its card closes', async () => {
       const user = userEvent.setup()
       showMap()

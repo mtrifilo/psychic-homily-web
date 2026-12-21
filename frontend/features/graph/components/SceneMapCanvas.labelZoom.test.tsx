@@ -94,7 +94,12 @@ function fits(): Fit[] {
   }))
 }
 
-function canvas(props: { zoomedHubId?: number | null; selectedHubId?: number | null; width?: number }) {
+function canvas(props: {
+  zoomedHubId?: number | null
+  selectedHubId?: number | null
+  width?: number
+  zoomRequest?: number
+}) {
   return (
     <SceneMapCanvas
       map={MAP}
@@ -103,6 +108,7 @@ function canvas(props: { zoomedHubId?: number | null; selectedHubId?: number | n
       onSelectHub={() => {}}
       selectedHubId={props.selectedHubId ?? null}
       zoomedHubId={props.zoomedHubId ?? null}
+      zoomRequest={props.zoomRequest ?? 0}
       onBackgroundClick={() => {}}
       ariaLabel="test map"
     />
@@ -156,6 +162,15 @@ describe('SceneMapCanvas: zooming to a label', () => {
     camera.zoomToFit.mockClear()
     rerender(canvas({}))
     expect(fits()).toEqual([{ ms: LABEL_ZOOM_GLIDE_MS, padding: PADDING, kept: 'all' }])
+  })
+
+  it('glides back to the zoomed label when its link is pressed again after a pan', () => {
+    const { rerender } = renderWithProviders(canvas({ zoomedHubId: MATADOR }))
+    camera.zoomToFit.mockClear()
+
+    rerender(canvas({ zoomedHubId: MATADOR, zoomRequest: 1 }))
+
+    expect(fits()).toEqual([{ ms: LABEL_ZOOM_GLIDE_MS, padding: PADDING, kept: [1, 2, MATADOR] }])
   })
 
   it('glides from one label to another', () => {

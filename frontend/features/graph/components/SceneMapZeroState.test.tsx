@@ -433,6 +433,7 @@ describe('SceneMapZeroState', () => {
     }
 
     const zoomedHubId = () => canvasProps.current?.zoomedHubId ?? null
+    const zoomRequest = () => canvasProps.current?.zoomRequest ?? 0
     const selectedHubId = () => canvasProps.current?.selectedHubId ?? null
     const card = (name = 'Doom Records') => screen.queryByRole('region', { name: `About ${name}` })
 
@@ -473,6 +474,17 @@ describe('SceneMapZeroState', () => {
       expect(zoomedHubId()).toBe(900001)
       expect(selectedHubId()).toBe(900001)
       expect(card()).toBeInTheDocument()
+    })
+
+    it('asks the canvas to refit on every press, including one on the label already zoomed', async () => {
+      const user = userEvent.setup()
+      renderWithProviders(<ZoomHost initialSlug="doom-records" />)
+      expect(zoomRequest()).toBe(0)
+
+      await user.click(screen.getByRole('link', { name: '[ Open graph → ]' }))
+
+      expect(zoomRequest()).toBe(1)
+      expect(zoomedHubId()).toBe(900001)
     })
 
     it('leaves a modified click to the browser, so a new tab opens the zoomed view', async () => {

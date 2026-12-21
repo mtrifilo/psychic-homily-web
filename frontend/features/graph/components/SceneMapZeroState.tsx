@@ -109,6 +109,9 @@ export function SceneMapZeroState({
   // takes it in the same render, and a zoom that goes away takes the card with
   // it.
   const [selectedHub, setSelectedHub] = useState<SceneMapNode | null>(zoomedHub)
+  // Counts presses of the card's zoom link, so a press on the label already
+  // zoomed still refits the camera (see the canvas's `zoomRequest`).
+  const [zoomRequest, setZoomRequest] = useState(0)
   const [followedZoomedHubId, setFollowedZoomedHubId] = useState(zoomedHubId)
   if (zoomedHubId !== followedZoomedHubId) {
     setFollowedZoomedHubId(zoomedHubId)
@@ -202,6 +205,7 @@ export function SceneMapZeroState({
             onSelectHub={handleSelectHub}
             selectedHubId={selectedHub?.id ?? null}
             zoomedHubId={zoomedHubId}
+            zoomRequest={zoomRequest}
             onBackgroundClick={closeHub}
             ariaLabel={`A map of ${map.artistCount} connected artists in ${map.regions.length} regions.`}
             describedById={SCENE_MAP_GUIDANCE_ID}
@@ -243,6 +247,7 @@ export function SceneMapZeroState({
                 onClick={event => {
                   if (!isPlainNavigationClick(event)) return
                   event.preventDefault()
+                  setZoomRequest(count => count + 1)
                   onZoomedLabelChange(selectedHub.slug)
                 }}
                 className={ENTITY_PANEL_LINK_CLASS}
