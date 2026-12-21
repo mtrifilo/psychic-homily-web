@@ -70,7 +70,7 @@ export interface Recipe {
    */
   roomNames?: string[];
   /**
-   * fetch_config.date_format, as written: the name of the way a page prints
+   * fetch_config.date_format, trimmed: the name of the way a page prints
    * its dates, for an adapter that reads dates as text. That adapter names
    * the formats it knows and refuses any other.
    */
@@ -117,9 +117,10 @@ export interface ContextFeedAdapter {
   /** Parse one page. Throws FeedError when the body is not this platform's shape. */
   parsePage(body: string, context: FeedPageContext): FeedPage;
   /**
-   * Set when the platform can list one event more than once in a read (twice
-   * on a page, or again on a later page): readFeed then keeps only the first
-   * event with each feedId.
+   * Event-level dedupe, set when the platform can list one event more than
+   * once in a read (twice on a page, or again on a later page): readFeed then
+   * keeps only the first event with each feedId on each date. The date is part
+   * of the key because a platform may reuse one id across the nights of a run.
    */
   readonly repeatsEvents?: true;
 }

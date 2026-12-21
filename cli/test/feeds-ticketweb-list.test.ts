@@ -177,6 +177,9 @@ describe("ticketweb-list: cards", () => {
     expect(read(`<div class="tw-paginate"><span class="tw-paginate-text">Page 1</span><span class="next">Next</span></div>`).events).toHaveLength(1);
     expect(read(`<a class="prev page-numbers" href="/page/2/">Prev</a><a class="page-numbers" href="/page/2/">2</a><span class="page-numbers current">3</span>`).nextUrl).toBeUndefined();
     expect(read(`<div class="tw-paginate"><a class="next page-numbers" href="/page/2/">Next</a><a href="?x">2</a></div>`).nextUrl).toBe("/page/2/");
+    // A Previous label with a numeric entity is not a page number; a lone link to page 1 with no marker is an earlier page.
+    expect(read(`<a class="prev page-numbers" href="/page/2/">&#8592; Previous</a><a class="page-numbers" href="/page/2/">2</a><span class="page-numbers current">3</span>`).events).toHaveLength(1);
+    expect(read(`<a class="page-numbers" href="/">1</a>`).events).toHaveLength(1);
     // The list's own pager comes first: a later pager's current page does not replace it.
     expect(
       read(
@@ -284,6 +287,45 @@ describe("ticketweb-list: cards", () => {
     expect(event.date).toBe("2027-01-15");
   });
 
+  test("an edge after punctuation, or before a word, is still a space; entities count as their characters", () => {
+    const [event] = ticketwebListAdapter.parsePage(
+      page(`<div class="tw-section">
+        <div class="tw-name"><a href="/tm-event/a/">Band A (Album Release)</a><br>with Band B</div>
+        <div class="tw-opening-act">Band C,<br>Band D<br>Caf&#233;<br>Tacuba</div>
+        <div class="tw-attractions">Simon &amp;<br>Garfunkel<span>Band E</span>F</div>
+        <span class="tw-event-date">Jan 15</span>
+      </div>`),
+      context("month-day"),
+    ).events;
+    expect(event.acts.map((a) => a.name)).toEqual(["Band A (Album Release)", "Band B", "Band C, Band D Café Tacuba", "Simon & Garfunkel Band E F"]);
+  });
+
+  test("the first copy of a card's links wins", () => {
+    const [event] = ticketwebListAdapter.parsePage(
+      page(`<div class="tw-section">
+        <div class="tw-name"><a href="/tm-event/first/">X</a></div><div class="tw-info-price-buy-tix"><a href="https://tickets.example/1">Buy</a></div>
+        <div class="tw-name"><a href="/tm-event/second/">X</a></div><div class="tw-info-price-buy-tix"><a href="https://tickets.example/2">Buy</a></div>
+        <span class="tw-event-date">Jan 15</span></div>`),
+      context("month-day"),
+    ).events;
+    expect([event.feedId, event.ticketUrl]).toEqual(["tm-event:first", "https://tickets.example/1"]);
+  });
+
+  test("a card that opens inside another card fails the page", () => {
+    expect(() =>
+      ticketwebListAdapter.parsePage(page(`<div class="tw-section"><div>unclosed ${card("Jan 15")}</div>`), context("month-day")),
+    ).toThrow(/a card opens inside another card/);
+  });
+
+  test("fields inside a template are not read", () => {
+    const [event] = ticketwebListAdapter.parsePage(
+      page(`<div class="tw-section"><template><div class="tw-name">Hidden</div></template><div class="tw-name">Real</div>
+        <span class="tw-event-date">Jan 15</span></div>`),
+      context("month-day"),
+    ).events;
+    expect(event.acts).toEqual([{ name: "Real" }]);
+  });
+
   test("noscript and template text in a field is not read", () => {
     const [event] = ticketwebListAdapter.parsePage(
       page(`<div class="tw-section"><div class="tw-name">Band X<noscript><img src="x"></noscript><template>Hidden</template></div>
@@ -299,7 +341,7 @@ describe("ticketweb-list: cards", () => {
 
   test("a numbered /event/ link off ticketweb.com is no key; a month shorter than three letters is not a month", () => {
     const [event] = ticketwebListAdapter.parsePage(
-      page(`<div class="tw-section"><div class="tw-name"><a href="https://hall.example/event/30000001/x">X</a></div>
+      page(`<div class="tw-section"><div class="tw-name"><a href="https://hall.example/event/30000001">X</a></div>
         <span class="tw-event-date">Jan 15</span></div>`),
       context("month-day"),
     ).events;
@@ -338,6 +380,15 @@ describe("ticketweb-list: rooms, pages and repeats", () => {
     const screened = screenEvents(events, undefined, ZONE, run().window);
     expect(screened.checks[0]).toMatchObject({ name: "room", passed: false });
     expect(screened.checks[0].measured).toContain("the pub, little room");
+  });
+
+  test("one id on two dates is two events", async () => {
+    const twoNights = page(card("Jan 15", "Night One"), card("Jan 16", "Night Two"));
+    const read = await readFeed(ticketwebListAdapter, { url: PUB_URL, dateFormat: "month-day" }, run(), recorded({ [PUB_URL]: twoNights }));
+    expect(read.events.map((e) => [e.feedId, e.date])).toEqual([
+      ["tm-event:some-band", "2027-01-15"],
+      ["tm-event:some-band", "2027-01-16"],
+    ]);
   });
 
   test("one id twice on a page is kept once", async () => {

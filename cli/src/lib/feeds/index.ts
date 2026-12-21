@@ -98,7 +98,7 @@ export async function readFeed(
   fetchText: FeedFetcher,
 ): Promise<{ events: FeedEvent[]; pages: number }> {
   const seen = new Set<string>();
-  const seenIds = new Set<string>();
+  const seenEvents = new Set<string>();
   const events: FeedEvent[] = [];
   let origin: string | undefined;
   let url: string | undefined = adapter.firstUrl(structuredClone(recipe), run.window.today);
@@ -114,8 +114,9 @@ export async function readFeed(
     pages++;
     for (const event of page.events) {
       if (adapter.repeatsEvents && event.feedId !== undefined) {
-        if (seenIds.has(event.feedId)) continue;
-        seenIds.add(event.feedId);
+        const key = JSON.stringify([event.feedId, event.date]);
+        if (seenEvents.has(key)) continue;
+        seenEvents.add(key);
       }
       events.push(event);
     }

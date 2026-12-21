@@ -3,8 +3,8 @@
  * Discovery" WordPress plugin, one div.tw-section card per event, paged by
  * the WordPress "Next" link (a.next.page-numbers, to /page/N/). A page with
  * no Next link that still links a later page (a numbered page-numbers link
- * above the current page, or any other link in .tw-paginate or .tm-paginate)
- * is refused rather than read as the whole list. Cards are read wherever they
+ * above the current page anywhere on the page, or any other link in
+ * .tw-paginate or .tm-paginate) is refused rather than read as the whole list. Cards are read wherever they
  * sit on the page; the list container only lets a page with no cards pass.
  * The same plugin's admin-ajax calendar and the themes that rewrap its
  * classes are other shapes, so this reader has a kind of its own.
@@ -12,13 +12,14 @@
  * One event can appear twice in a read (a recipe note records a card repeated
  * on one page, and a list that changes while the pages are walked shifts
  * cards from one page to the next), so the adapter sets repeatsEvents: the
- * first card with each key is kept.
+ * first card with each key on each date is kept. A card that opens inside
+ * another card fails the page: an unclosed card would swallow the rest.
  *
  * Fields read, each from its first non-empty occurrence in a card (some
  * themes render a card's name and date twice, for phones and for desktops).
- * A field's text joins its descendants' text, with a space where letters or
- * digits meet across a child element's edge and none before punctuation, and
- * without script, style, noscript or template content:
+ * A field's text joins its descendants' text, with a space at each child
+ * element's edge except before closing or after opening punctuation, and
+ * nothing inside script, style, noscript or template is read:
  *  - .tw-name: the title, and the bill (the text before its subtitle, split by
  *    the shared rule, with no slots stated);
  *  - .tw-opening-act and .tw-attractions: support acts, split by the shared
@@ -113,8 +114,9 @@ export const ticketwebListAdapter: ContextFeedAdapter = {
   },
   parsePage(body: string, context: FeedPageContext): FeedPage {
     const shape = dateShape(context.recipe);
-    const { cards, hasList, nextHref, laterPageLinked } = readCards(body);
+    const { cards, hasList, nextHref, laterPageLinked, nestedCard } = readCards(body);
     if (!hasList && cards.length === 0) throw new FeedError(`${KIND}: the page has no TicketWeb event list`);
+    if (nestedCard) throw new FeedError(`${KIND}: a card opens inside another card, so cards after it would be lost`);
     if (nextHref === undefined && laterPageLinked) {
       throw new FeedError(`${KIND}: the page links to a later page but has no Next link this reader follows`);
     }
@@ -148,77 +150,111 @@ interface Card {
   ticketwebId?: string;
 }
 
-/** Elements whose text is never part of a field: code, styles and fallbacks. */
+/** Elements whose content is never read: code, styles and fallbacks. */
 const UNREAD_TAGS = new Set(["script", "style", "noscript", "template"]);
 
 /** Marks an element edge inside a field's text until the text is joined. */
 const EDGE = "\u0001";
 
+/** Text being collected until its element ends: a card's field, or a pager label. */
 interface Capture {
+  parts: string[];
+}
+
+interface FieldCapture extends Capture {
   card: Card;
   field: Field;
-  parts: string[];
-  skipping: number;
 }
 
 /**
  * Every card on the page, whether the plugin's list container is there, the
- * Next link, and whether the page links a later page by any other link.
+ * Next link, whether the page links a later page by any other link, and
+ * whether a card opened inside another card (an unclosed card would otherwise
+ * swallow every card after it).
  *
  * One element handler does all the per-element work (opening a card, opening
- * a field, marking edges, skipping unread text) and registers at most one end
- * handler: in Bun's HTMLRewriter a second onEndTag on an element replaces the
- * first. An element with no content (a void tag carrying a tw- class) opens no
- * card and no field.
+ * a field or a pager label, marking edges, entering unread content) and
+ * registers at most one end handler: in Bun's HTMLRewriter a second onEndTag
+ * on an element replaces the first. An element with no content (a void tag
+ * carrying a tw- class) opens nothing. Nothing inside script, style, noscript
+ * or template is read.
  */
-function readCards(body: string): { cards: Card[]; hasList: boolean; nextHref?: string; laterPageLinked: boolean } {
+function readCards(body: string): {
+  cards: Card[];
+  hasList: boolean;
+  nextHref?: string;
+  laterPageLinked: boolean;
+  nestedCard: boolean;
+} {
   const cards: Card[] = [];
   let card: Card | undefined;
-  const open: Capture[] = [];
+  const fields: FieldCapture[] = [];
+  const labels: Capture[] = [];
+  let unreadDepth = 0;
   let hasList = false;
+  let nestedCard = false;
   let nextHref: string | undefined;
   let otherPagerLink = false;
   let currentPage: number | undefined;
   let highestLinkedPage = 0;
 
   const onElement = (el: HTMLRewriterTypes.Element) => {
+    if (unreadDepth > 0) return;
     const classes = new Set((el.getAttribute("class") ?? "").split(/\s+/).filter(Boolean));
     if (classes.has("tw-plugin-upcoming-event-list")) hasList = true;
     if (!el.canHaveContent) {
-      for (const capture of open) capture.parts.push(EDGE);
+      for (const capture of fields) capture.parts.push(EDGE);
       return;
     }
     const ends: (() => void)[] = [];
 
-    if (card === undefined && classes.has("tw-section")) {
-      const opened: Card = { text: {} };
-      cards.push(opened);
-      card = opened;
-      ends.push(() => {
-        if (card === opened) card = undefined;
-        open.length = 0;
-      });
-    } else if (card !== undefined) {
-      const outer = [...open];
-      for (const capture of outer) {
-        capture.parts.push(EDGE);
-        ends.push(() => void capture.parts.push(EDGE));
+    if (UNREAD_TAGS.has(el.tagName.toLowerCase())) {
+      unreadDepth++;
+      ends.push(() => void unreadDepth--);
+    }
+
+    for (const capture of fields) {
+      capture.parts.push(EDGE);
+      ends.push(() => void capture.parts.push(EDGE));
+    }
+
+    if (classes.has("tw-section") && unreadDepth === 0) {
+      if (card !== undefined) {
+        nestedCard = true;
+      } else {
+        const opened: Card = { text: {} };
+        cards.push(opened);
+        card = opened;
+        ends.push(() => {
+          if (card === opened) card = undefined;
+          fields.length = 0;
+        });
       }
-      if (UNREAD_TAGS.has(el.tagName.toLowerCase())) {
-        for (const capture of outer) {
-          capture.skipping++;
-          ends.push(() => void capture.skipping--);
-        }
-      }
+    } else if (card !== undefined && unreadDepth === 0) {
       for (const field of FIELDS) {
-        if (!classes.has(FIELD_CLASSES[field]) || card.text[field] !== undefined || open.some((c) => c.field === field)) continue;
-        const capture: Capture = { card, field, parts: [], skipping: 0 };
-        open.push(capture);
+        if (!classes.has(FIELD_CLASSES[field]) || card.text[field] !== undefined || fields.some((c) => c.field === field)) continue;
+        const capture: FieldCapture = { card, field, parts: [] };
+        fields.push(capture);
         ends.push(() => {
           const text = joinFieldText(capture.parts);
           if (!isBlankField(text)) capture.card.text[field] = text;
-          const at = open.indexOf(capture);
-          if (at !== -1) open.splice(at, 1);
+          const at = fields.indexOf(capture);
+          if (at !== -1) fields.splice(at, 1);
+        });
+      }
+    }
+
+    if (classes.has("page-numbers") && !classes.has("prev") && !classes.has("next") && unreadDepth === 0) {
+      const isCurrent = classes.has("current");
+      const isLink = el.tagName.toLowerCase() === "a" && el.hasAttribute("href");
+      if (isCurrent || isLink) {
+        const label: Capture = { parts: [] };
+        labels.push(label);
+        ends.push(() => {
+          const n = pageNumberIn(label.parts.join(""));
+          if (n !== undefined && isCurrent) currentPage ??= n;
+          if (n !== undefined && isLink && n > highestLinkedPage) highestLinkedPage = n;
+          labels.splice(labels.indexOf(label), 1);
         });
       }
     }
@@ -226,67 +262,69 @@ function readCards(body: string): { cards: Card[]; hasList: boolean; nextHref?: 
     if (ends.length > 0) el.onEndTag(() => ends.forEach((end) => end()));
   };
 
+  const readable = () => unreadDepth === 0;
+
   new HTMLRewriter()
     .on("*", { element: onElement })
     .on(".tw-section .tw-name a[href]", {
       element(el) {
-        if (card && card.nameHref === undefined) card.nameHref = attribute(el, "href");
+        if (readable() && card && card.nameHref === undefined) card.nameHref = attribute(el, "href");
       },
     })
     .on(".tw-section .tw-info-price-buy-tix a[href]", {
       element(el) {
-        if (card && card.ticketHref === undefined) card.ticketHref = attribute(el, "href");
+        if (readable() && card && card.ticketHref === undefined) card.ticketHref = attribute(el, "href");
       },
     })
     .on(".tw-section a[href]", {
       element(el) {
-        if (card && card.ticketwebId === undefined) card.ticketwebId = ticketwebEventId(attribute(el, "href"));
+        if (readable() && card && card.ticketwebId === undefined) card.ticketwebId = ticketwebEventId(attribute(el, "href"));
       },
     })
     .on("a.next.page-numbers[href]", {
       element(el) {
-        nextHref ??= attribute(el, "href");
-      },
-    })
-    .on(".page-numbers.current", {
-      text(chunk) {
-        currentPage ??= pageNumberIn(chunk.text);
-      },
-    })
-    .on("a.page-numbers[href]", {
-      text(chunk) {
-        const n = pageNumberIn(chunk.text);
-        if (n !== undefined && n > highestLinkedPage) highestLinkedPage = n;
+        if (readable()) nextHref ??= attribute(el, "href");
       },
     })
     .on(".tw-paginate a[href], .tm-paginate a[href]", {
       element(el) {
-        if (!/(?:^|\s)page-numbers(?:\s|$)/.test(el.getAttribute("class") ?? "")) otherPagerLink = true;
+        if (readable() && !/(?:^|\s)page-numbers(?:\s|$)/.test(el.getAttribute("class") ?? "")) otherPagerLink = true;
       },
     })
     .onDocument({
       text(chunk) {
-        for (const capture of open) if (capture.skipping === 0) capture.parts.push(chunk.text);
+        if (!readable()) return;
+        for (const capture of fields) capture.parts.push(chunk.text);
+        for (const label of labels) label.parts.push(chunk.text);
       },
     })
     .transform(body);
 
-  return { cards, hasList, nextHref, laterPageLinked: otherPagerLink || highestLinkedPage > (currentPage ?? 1) };
+  return { cards, hasList, nextHref, laterPageLinked: otherPagerLink || highestLinkedPage > (currentPage ?? 1), nestedCard };
 }
 
 const FIELDS = Object.keys(FIELD_CLASSES) as Field[];
 
+/** Punctuation that closes onto the text before it: no space goes before it. */
+const CLOSING = /^[\s.,;:!?)\]}%+'\u2019"\u201d]/u;
+/** Punctuation that opens onto the text after it: no space goes after it. */
+const OPENING = /[\s(\[{$\u00a3\u20ac\u2018\u201c]$/u;
+
 /**
- * A field's text with each run of element edges made a space where letters or
- * digits meet across it ("A<br>with B", "<span>C</span><span>D</span>"), and
- * dropped where punctuation or space meets it ("<a>A</a>: Tour", "$25<sup>.00</sup>").
+ * A field's text with each run of element edges made a space ("A<br>with B",
+ * "A,<br>B", "<span>C</span><span>D</span>"), except where the text after it
+ * closes onto what comes before ("<a>A</a>: Tour", "$25<sup>.00</sup>",
+ * "<a>B</a>'s Trio") or the text before it opens onto what follows. Neighbours
+ * are judged on decoded text, so "&amp;" or "&#233;" next to an edge counts
+ * as the character it stands for.
  */
 function joinFieldText(parts: string[]): string {
   const text = parts.join("");
   return text.replace(/\u0001+/g, (run, at: number) => {
-    const before = text[at - 1] ?? "";
-    const after = text[at + run.length] ?? "";
-    return /[\p{L}\p{N}]/u.test(before) && /[\p{L}\p{N}]/u.test(after) ? " " : "";
+    const before = decodeEntities(text.slice(Math.max(0, at - 12), at)).replace(/\u0001/g, "");
+    const after = decodeEntities(text.slice(at + run.length, at + run.length + 12)).replace(/\u0001/g, "");
+    if (before === "" || after === "" || CLOSING.test(after) || OPENING.test(before)) return "";
+    return " ";
   });
 }
 
@@ -296,10 +334,10 @@ function isBlankField(text: string): boolean {
   return cleaned === "" || cleaned === "@";
 }
 
-/** The page number a pager label states ("2", "Page 3"), or undefined. */
-function pageNumberIn(text: string): number | undefined {
-  const match = /\d+/.exec(text);
-  return match ? Number(match[0]) : undefined;
+/** The page number a whole pager label states ("2", "Page 3"), or undefined for anything else ("Next", "&#8592; Prev"). */
+function pageNumberIn(label: string): number | undefined {
+  const match = /^(?:page\s*)?(\d+)$/i.exec(cleanHtmlText(label));
+  return match ? Number(match[1]) : undefined;
 }
 
 function attribute(el: HTMLRewriterTypes.Element, name: string): string | undefined {
