@@ -9,6 +9,7 @@ import (
 	"psychic-homily-backend/internal/api/handlers/shared/testhelpers"
 	apperrors "psychic-homily-backend/internal/errors"
 	authm "psychic-homily-backend/internal/models/auth"
+	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/contracts"
 )
 
@@ -166,6 +167,77 @@ func TestCreateRelationship_MissingType(t *testing.T) {
 
 	_, err := h.CreateRelationshipHandler(ctx, req)
 	testhelpers.AssertHumaError(t, err, 422)
+}
+
+// createRelationshipCalls records every service write the create handler makes.
+type createRelationshipCalls struct {
+	createdTypes []string
+	votedTypes   []string
+}
+
+func handlerRecordingCreateCalls(calls *createRelationshipCalls) *ArtistRelationshipHandler {
+	return NewArtistRelationshipHandler(
+		&testhelpers.MockArtistRelationshipService{
+			CreateRelationshipFn: func(sourceID, targetID uint, relType string, autoDerived bool) (*catalogm.ArtistRelationship, error) {
+				if autoDerived {
+					return nil, fmt.Errorf("hand-made link stored as auto-derived")
+				}
+				calls.createdTypes = append(calls.createdTypes, relType)
+				return &catalogm.ArtistRelationship{}, nil
+			},
+			VoteFn: func(artistA, artistB uint, relType string, userID uint, isUpvote bool) error {
+				calls.votedTypes = append(calls.votedTypes, relType)
+				return nil
+			},
+		},
+		nil,
+	)
+}
+
+func TestCreateRelationship_UserCreatableTypesSucceed(t *testing.T) {
+	for _, relType := range []string{"similar", "side_project", "member_of"} {
+		t.Run(relType, func(t *testing.T) {
+			var calls createRelationshipCalls
+			h := handlerRecordingCreateCalls(&calls)
+			ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
+			req := &CreateRelationshipRequest{}
+			req.Body.SourceArtistID = 1
+			req.Body.TargetArtistID = 2
+			req.Body.Type = relType
+
+			resp, err := h.CreateRelationshipHandler(ctx, req)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !resp.Body.Success {
+				t.Errorf("expected success")
+			}
+			if len(calls.createdTypes) != 1 || calls.createdTypes[0] != relType {
+				t.Errorf("expected one create of %q, got %v", relType, calls.createdTypes)
+			}
+		})
+	}
+}
+
+func TestCreateRelationship_RejectsTypesOutsideAllowedSet(t *testing.T) {
+	for _, relType := range []string{"shared_label", "radio_cooccurrence", "shared_bills", "not_a_real_type"} {
+		t.Run(relType, func(t *testing.T) {
+			var calls createRelationshipCalls
+			h := handlerRecordingCreateCalls(&calls)
+			ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
+			req := &CreateRelationshipRequest{}
+			req.Body.SourceArtistID = 1
+			req.Body.TargetArtistID = 2
+			req.Body.Type = relType
+
+			_, err := h.CreateRelationshipHandler(ctx, req)
+			testhelpers.AssertHumaErrorWithDetail(t, err, 422,
+				"Relationship type must be one of: similar, side_project, member_of")
+			if len(calls.createdTypes) != 0 || len(calls.votedTypes) != 0 {
+				t.Errorf("expected no writes, got creates %v and votes %v", calls.createdTypes, calls.votedTypes)
+			}
+		})
+	}
 }
 
 // --- VoteHandler ---

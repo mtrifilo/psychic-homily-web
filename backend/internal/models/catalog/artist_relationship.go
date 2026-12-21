@@ -3,6 +3,7 @@ package catalog
 import (
 	"encoding/json"
 	"math"
+	"slices"
 	"time"
 
 	"psychic-homily-backend/internal/models/auth"
@@ -17,6 +18,27 @@ const (
 	RelationshipTypeMemberOf          = "member_of"
 	RelationshipTypeRadioCooccurrence = "radio_cooccurrence"
 )
+
+// userCreatableRelationshipTypes is the set of relationship types a person may
+// create by hand. Computed types are outside it, so a hand-made link can never
+// pose as a computed one.
+var userCreatableRelationshipTypes = []string{
+	RelationshipTypeSimilar,
+	RelationshipTypeSideProject,
+	RelationshipTypeMemberOf,
+}
+
+// UserCreatableRelationshipTypes returns a copy of the relationship types a
+// person may create by hand, in a stable order.
+func UserCreatableRelationshipTypes() []string {
+	return slices.Clone(userCreatableRelationshipTypes)
+}
+
+// IsUserCreatableRelationshipType reports whether a person may create a link of
+// relType by hand.
+func IsUserCreatableRelationshipType(relType string) bool {
+	return slices.Contains(userCreatableRelationshipTypes, relType)
+}
 
 // ArtistRelationship represents a relationship between two artists.
 // The composite primary key is (source_artist_id, target_artist_id, relationship_type).

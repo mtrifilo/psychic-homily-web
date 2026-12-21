@@ -122,3 +122,22 @@ func TestRelationshipTypeConstants(t *testing.T) {
 	assert.Equal(t, "side_project", RelationshipTypeSideProject)
 	assert.Equal(t, "member_of", RelationshipTypeMemberOf)
 }
+
+func TestUserCreatableRelationshipTypes(t *testing.T) {
+	assert.Equal(t, []string{"similar", "side_project", "member_of"}, UserCreatableRelationshipTypes())
+
+	for _, relType := range []string{RelationshipTypeSimilar, RelationshipTypeSideProject, RelationshipTypeMemberOf} {
+		assert.True(t, IsUserCreatableRelationshipType(relType), relType)
+	}
+	for _, relType := range []string{RelationshipTypeSharedBills, RelationshipTypeSharedLabel, RelationshipTypeRadioCooccurrence, "", "Similar", "not_a_real_type"} {
+		assert.False(t, IsUserCreatableRelationshipType(relType), relType)
+	}
+}
+
+func TestUserCreatableRelationshipTypes_ReturnsCopy(t *testing.T) {
+	types := UserCreatableRelationshipTypes()
+	types[0] = RelationshipTypeSharedLabel
+
+	assert.False(t, IsUserCreatableRelationshipType(RelationshipTypeSharedLabel))
+	assert.Equal(t, RelationshipTypeSimilar, UserCreatableRelationshipTypes()[0])
+}
