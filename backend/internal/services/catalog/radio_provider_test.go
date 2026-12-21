@@ -980,8 +980,9 @@ func TestKEXPProvider_FetchPlaylist_KeepsOnlyPlaysFiledUnderTheBroadcast(t *test
 	}
 }
 
-// A play record whose `show` is absent, null or zero is kept on the time window
-// alone; a play filed under another broadcast is still dropped.
+// A play record whose `show` is absent, null, zero or not a whole number is kept
+// on the time window alone; a play filed under another broadcast is still
+// dropped.
 func TestKEXPProvider_FetchPlaylist_PlayWithoutShowKeptOnWindow(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v2/shows/5150/", func(w http.ResponseWriter, r *http.Request) {
@@ -996,6 +997,8 @@ func TestKEXPProvider_FetchPlaylist_PlayWithoutShowKeptOnWindow(t *testing.T) {
 				{"id": 3, "play_type": "trackplay", "airdate": "2026-01-15T06:15:00Z", "artist": "Null Show", "show": nil},
 				{"id": 4, "play_type": "trackplay", "airdate": "2026-01-15T06:20:00Z", "artist": "Zero Show", "show": 0},
 				{"id": 5, "play_type": "trackplay", "airdate": "2026-01-15T06:25:00Z", "artist": "Filed Here", "show": 5150},
+				{"id": 6, "play_type": "trackplay", "airdate": "2026-01-15T06:30:00Z", "artist": "String Show", "show": "5151"},
+				{"id": 7, "play_type": "trackplay", "airdate": "2026-01-15T06:35:00Z", "artist": "Object Show", "show": map[string]interface{}{"id": 5151}},
 			},
 		})
 	})
@@ -1012,7 +1015,8 @@ func TestKEXPProvider_FetchPlaylist_PlayWithoutShowKeptOnWindow(t *testing.T) {
 		got = append(got, p.ArtistName)
 		assert.Equal(t, i, p.Position, "positions number the kept plays densely from 0")
 	}
-	assert.Equal(t, []string{"Absent Show", "Null Show", "Zero Show", "Filed Here"}, got)
+	assert.Equal(t, []string{"Absent Show", "Null Show", "Zero Show", "Filed Here", "String Show", "Object Show"}, got,
+		"a `show` that is not a whole number decodes to 0 and keeps the play on the window instead of failing the page")
 }
 
 // A non-empty page holding only plays filed under another broadcast does not end

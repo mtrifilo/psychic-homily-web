@@ -269,7 +269,10 @@ func (p *KEXPProvider) FetchPlaylist(episodeExternalID string) ([]RadioPlayImpor
 		endTime = startTime.Add(kexpPlaylistWindowFallback)
 	}
 
-	// Step 2: fetch plays filtered by the broadcast's time window.
+	// Step 2: fetch plays filtered by the broadcast's time window, keeping
+	// those filed under this episode. A non-numeric external id parses to 0,
+	// which keeps every play in the window.
+	broadcastID, _ := strconv.Atoi(episodeExternalID)
 	var allPlays []RadioPlayImport
 	position := 0
 
@@ -321,7 +324,7 @@ func (p *KEXPProvider) FetchPlaylist(episodeExternalID string) ([]RadioPlayImpor
 				continue
 			}
 
-			if !kexpPlayFiledUnder(kPlay, show.ID) {
+			if !kexpPlayFiledUnder(kPlay, broadcastID) {
 				continue
 			}
 
@@ -348,13 +351,27 @@ func (p *KEXPProvider) FetchPlaylist(episodeExternalID string) ([]RadioPlayImpor
 // broadcastID. KEXP files every play under one broadcast, and a play near a
 // boundary can air after the next broadcast's start_time while still filed
 // under the earlier one, so the filing decides, not the air time. A play with
-// no filing (Show zero) or a broadcast with no id belongs on the time window
-// alone.
+// no filing (Show zero) or a broadcast with no numeric id (zero) belongs on the
+// time window alone.
 func kexpPlayFiledUnder(play kexpPlay, broadcastID int) bool {
 	if play.Show == 0 || broadcastID == 0 {
 		return true
 	}
-	return play.Show == broadcastID
+	return int(play.Show) == broadcastID
+}
+
+// kexpShowRef is a play's `show` broadcast id. Any value that is not a whole
+// number (absent, null, a string, an object) decodes to 0, so a change in the
+// field's shape turns attribution off instead of failing the whole page.
+type kexpShowRef int
+
+func (r *kexpShowRef) UnmarshalJSON(b []byte) error {
+	var n int
+	if err := json.Unmarshal(b, &n); err != nil {
+		n = 0
+	}
+	*r = kexpShowRef(n)
+	return nil
 }
 
 // =============================================================================
@@ -968,17 +985,18 @@ type kexpPlay struct {
 	PlayType string `json:"play_type"`
 	Airdate  string `json:"airdate"`
 	// Show is the id of the broadcast KEXP files the play under (the same id
-	// as the episode's external id). Zero when the field is absent or null.
-	Show           int      `json:"show"`
-	Artist         string   `json:"artist"`
-	Song           string   `json:"song"`
-	Album          string   `json:"album"`
-	Labels         []string `json:"labels"`
-	ReleaseDate    string   `json:"release_date"`
-	RotationStatus string   `json:"rotation_status"`
-	IsLive         bool     `json:"is_live"`
-	IsRequest      bool     `json:"is_request"`
-	Comment        string   `json:"comment"`
+	// as the episode's external id). Zero when the field is absent, null or
+	// not a whole number.
+	Show           kexpShowRef `json:"show"`
+	Artist         string      `json:"artist"`
+	Song           string      `json:"song"`
+	Album          string      `json:"album"`
+	Labels         []string    `json:"labels"`
+	ReleaseDate    string      `json:"release_date"`
+	RotationStatus string      `json:"rotation_status"`
+	IsLive         bool        `json:"is_live"`
+	IsRequest      bool        `json:"is_request"`
+	Comment        string      `json:"comment"`
 	// KEXP exposes MusicBrainz artist IDs as an array (`artist_ids`); release
 	// and recording are scalars (`release_id`, `recording_id`). There is no
 	// `is_new` field on the play.
