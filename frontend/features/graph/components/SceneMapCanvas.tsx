@@ -60,6 +60,7 @@ import {
 } from '@/components/graph/graphPalette'
 import { GraphSkeleton } from '@/components/graph/GraphSkeleton'
 import { graphCanvasHeight } from '@/components/graph/GraphStateCard'
+import { useReducedMotion } from '@/lib/hooks/common/useReducedMotion'
 
 import { sceneMapColorIndex, type SceneMap, type SceneMapNode } from '../sceneMap'
 import {
@@ -207,8 +208,17 @@ export const LINK_WIDTH_PX = 1
  */
 const HUB_LABEL_PRIORITY_BOOST = 1e9
 
-/** Padding for the initial fit, in px. Room for the labels that hang below. */
+/**
+ * Padding for every camera fit, in px: the full map and a label's artists
+ * alike. Room for the labels that hang below.
+ */
 const ZOOM_FIT_PADDING = 60
+
+/**
+ * How long the camera glides to a label's artists and back, in ms. Zero under
+ * `prefers-reduced-motion`.
+ */
+export const LABEL_ZOOM_GLIDE_MS = 500
 
 /** Viewport-cull margin, as a fraction of the visible extent on each side. */
 const VIEWPORT_CULL_MARGIN = 0.05
@@ -260,6 +270,12 @@ export interface SceneMapCanvasProps {
   onSelectHub: (node: SceneMapNode) => void
   /** The hub whose panel is open, kept in focus while it is. */
   selectedHubId: number | null
+  /**
+   * The label hub the camera fits: the hub and the artists its selection
+   * lights. Null fits the whole map. A change glides; a new canvas, map or
+   * size fits at once.
+   */
+  zoomedHubId?: number | null
   /** Background click — the host closes any open panel. */
   onBackgroundClick: () => void
   ariaLabel: string
@@ -280,6 +296,7 @@ export function SceneMapCanvas({
   onSelectArtist,
   onSelectHub,
   selectedHubId,
+  zoomedHubId = null,
   onBackgroundClick,
   ariaLabel,
   describedById,
@@ -287,6 +304,7 @@ export function SceneMapCanvas({
   isReplayActive = false,
 }: SceneMapCanvasProps) {
   const palette = useGraphPalette()
+  const prefersReducedMotion = useReducedMotion()
   const graphRef = useRef<ForceGraphMethods<MapNode, MapLink> | null>(null)
   const [hoveredId, setHoveredId] = useState<number | null>(null)
   // The zoom the latest fit landed on: every marker is sized relative to it.
@@ -399,6 +417,16 @@ export function SceneMapCanvas({
       ),
     [adjacency, focusAnchorId, nodeIds],
   )
+
+  // What the camera fits when zoomed to a label: exactly the set the label's
+  // selection lights, so the fitted view and the highlight are one group. Null
+  // when no label hub on this map is named.
+  const zoomedIds = useMemo(() => {
+    if (zoomedHubId == null) return null
+    const isLabelHub = map.nodes.some(node => node.id === zoomedHubId && node.kind === 'label')
+    if (!isLabelHub) return null
+    return resolveFocusForeground(adjacency, [zoomedHubId], null, id => nodeIds.has(id))
+  }, [adjacency, map, nodeIds, zoomedHubId])
 
   const nameStyles = useMemo(() => sceneMapNameStyles(map.nodes), [map])
 
@@ -703,25 +731,62 @@ export function SceneMapCanvas({
     setHoveredId(node?.id ?? null)
   }, [])
 
-  // The one camera move on this surface: fit the whole map once the canvas is
-  // attached. Instant (duration 0) — a map that flies in from an arbitrary
-  // engine scale is motion for its own sake, and the layout is already final.
+  // The camera's two moves: the opening fit of the whole map, and the fit to a
+  // label's artists (`zoomedIds`) and back. Calling zoomToFit is a DOM side
+  // effect, which is what an effect is for.
+  //
+  // The opening fit runs whenever the canvas, the map or the canvas size is new,
+  // and is instant (duration 0): a map that flies in from an arbitrary engine
+  // scale is motion for its own sake, and the layout is already final. Its zoom
+  // is the opening view every marker is sized against; with a zero duration the
+  // library applies the zoom synchronously, so it is read back here, before the
+  // fitted frame is painted. A label named at that moment (a direct link, a
+  // resize while zoomed) is then fitted at once too, so the page opens on it.
   // `canvasReady` is the dependency that makes this fire on a COLD mount, where
   // the dynamic chunk attaches the canvas after the first render; without it
   // the effect runs once against a null ref and the map keeps the engine's own
-  // scale (the PSY-1548 gotcha). Calling zoomToFit is a DOM side effect, which
-  // is what an effect is for.
+  // scale (the PSY-1548 gotcha).
   //
-  // The fit's zoom is the opening view every marker is sized against. With a
-  // zero duration the library applies the zoom synchronously, so it is read
-  // back here, before the fitted frame is painted.
+  // Anything else that reruns this effect is a change of `zoomedIds` on the
+  // same canvas, map and size: the camera glides to the new fit, or jumps under
+  // reduced motion. The glide is the library's own tween, which advances only
+  // while its animation loop runs, so the loop is resumed first (it can come
+  // back dead after a remount; resuming is idempotent).
+  const fittedRef = useRef<{
+    graph: ForceGraphMethods<MapNode, MapLink>
+    map: SceneMap
+    width: number
+    height: number
+    zoomedIds: Set<number> | null
+  } | null>(null)
   useEffect(() => {
     if (!canvasReady) return
     const graph = graphRef.current
     if (!graph) return
-    graph.zoomToFit(0, ZOOM_FIT_PADDING)
-    openingZoomRef.current = graph.zoom()
-  }, [canvasReady, map, containerWidth, height])
+    const fitted = fittedRef.current
+    const isNewView =
+      fitted === null ||
+      fitted.graph !== graph ||
+      fitted.map !== map ||
+      fitted.width !== containerWidth ||
+      fitted.height !== height
+    if (!isNewView && fitted.zoomedIds === zoomedIds) return
+    fittedRef.current = { graph, map, width: containerWidth, height, zoomedIds }
+
+    const fitZoomed = (ms: number) => {
+      if (zoomedIds) graph.zoomToFit(ms, ZOOM_FIT_PADDING, node => zoomedIds.has(node.id))
+      else graph.zoomToFit(ms, ZOOM_FIT_PADDING)
+    }
+    if (isNewView) {
+      graph.zoomToFit(0, ZOOM_FIT_PADDING)
+      openingZoomRef.current = graph.zoom()
+      if (zoomedIds) fitZoomed(0)
+      return
+    }
+    const glideMs = prefersReducedMotion ? 0 : LABEL_ZOOM_GLIDE_MS
+    if (glideMs > 0) graph.resumeAnimation()
+    fitZoomed(glideMs)
+  }, [canvasReady, map, containerWidth, height, zoomedIds, prefersReducedMotion])
 
   // A run needs the library's animation loop to actually be running. It normally
   // is — but PSY-1235 measured it coming back DEAD after an App Router back-nav

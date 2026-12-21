@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Ref } from 'react'
 import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -343,10 +343,16 @@ vi.mock('../sceneMap', async importOriginal => {
 
 // jsdom renders no canvas; the map's own card is covered in
 // SceneMapZeroState.test.tsx.
+// The props it was last handed are recorded, so a test can read which label
+// the URL zoomed the map to.
+const { sceneMapCanvasProps } = vi.hoisted(() => ({
+  sceneMapCanvasProps: { current: null as { zoomedHubId?: number | null } | null },
+}))
 vi.mock('./SceneMapCanvas', () => ({
-  SceneMapCanvas: ({ ariaLabel }: { ariaLabel: string }) => (
-    <div aria-label={ariaLabel} />
-  ),
+  SceneMapCanvas: (props: { ariaLabel: string; zoomedHubId?: number | null }) => {
+    sceneMapCanvasProps.current = props
+    return <div aria-label={props.ariaLabel} />
+  },
 }))
 
 // The `?artist=` deep link. `rootParam.initial` is what the visitor
@@ -354,7 +360,15 @@ vi.mock('./SceneMapCanvas', () => ({
 // the URL. The mock keeps nuqs's own shape — a stateful [value, setter] pair —
 // so a write is visible to the component on the next render, exactly as the
 // real hook behaves.
-const { rootParam, setRootParam, artistLookups, artistBySlug, lookupState } = vi.hoisted(() => ({
+const {
+  rootParam,
+  setRootParam,
+  labelParam,
+  setLabelParam,
+  artistLookups,
+  artistBySlug,
+  lookupState,
+} = vi.hoisted(() => ({
   // `setExternally` stands in for everything that changes the param without
   // this surface asking: the nav's own /graph link, the address bar, a history
   // move. It is the mounted hook's own setter, so a call goes through the same
@@ -364,6 +378,13 @@ const { rootParam, setRootParam, artistLookups, artistBySlug, lookupState } = vi
     setExternally: null as ((next: string | null) => void) | null,
   },
   setRootParam: vi.fn(),
+  // The `?label=` zoom, recorded apart from the artist param so each param's
+  // writes can be read on their own.
+  labelParam: {
+    initial: null as string | null,
+    setExternally: null as ((next: string | null) => void) | null,
+  },
+  setLabelParam: vi.fn(),
   artistLookups: [] as string[],
   artistBySlug: new Map<string, { id: number; name: string; slug: string }>([
     ['diners', { id: 1, name: 'Diners', slug: 'diners' }],
@@ -386,18 +407,20 @@ vi.mock('nuqs', async importOriginal => {
       // The surface's own comment says a history entry per hop would fight the
       // trail. Pin it here so flipping it to 'push' fails a test rather than
       // silently changing what the Back button does.
-      if (key === 'artist' && options?.history !== 'replace') {
-        throw new Error(`the artist param must use history: 'replace', got ${options?.history}`)
+      if ((key === 'artist' || key === 'label') && options?.history !== 'replace') {
+        throw new Error(`the ${key} param must use history: 'replace', got ${options?.history}`)
       }
+      const param = key === 'label' ? labelParam : rootParam
+      const record = key === 'label' ? setLabelParam : setRootParam
       const [value, setValue] = useState<string | null>(
-        key === 'artist' ? rootParam.initial : null,
+        key === 'artist' || key === 'label' ? param.initial : null,
       )
       const set = useCallback((next: string | null) => {
-        setRootParam(next)
+        record(next)
         setValue(next)
         return Promise.resolve(new URLSearchParams())
-      }, [])
-      if (key === 'artist') rootParam.setExternally = setValue
+      }, [record])
+      if (key === 'artist' || key === 'label') param.setExternally = setValue
       return [value, set]
     },
   }
@@ -501,6 +524,10 @@ describe('GraphObservatory', () => {
     rootParam.initial = null
     rootParam.setExternally = null
     setRootParam.mockReset()
+    labelParam.initial = null
+    labelParam.setExternally = null
+    setLabelParam.mockReset()
+    sceneMapCanvasProps.current = null
     artistLookups.length = 0
     lookupState.isPending = false
     lookupState.failureCount = 0
@@ -1173,6 +1200,126 @@ describe('GraphObservatory', () => {
 
     expect(screen.getByRole('status')).toHaveTextContent('interactive graph is unavailable')
     expect(screen.getByText('Browse connections as a list')).toBeInTheDocument()
+  })
+
+  // `/graph?label=<slug>`: the whole map zoomed to a label, read from and
+  // written to the URL here; the zoom and the card are covered in
+  // SceneMapZeroState.test.tsx.
+  describe('the ?label= zoom', () => {
+    const LABEL_ID = 900001
+    const labelHub = {
+      id: LABEL_ID,
+      kind: 'label' as const,
+      name: 'Matador Records',
+      slug: 'matador-records',
+      x: 10,
+      y: 10,
+      community: -1,
+      degree: 1,
+      rank: 1,
+      hasUpcomingShow: false,
+      hasPlayableAudio: false,
+      appear: 0,
+    }
+    const showMap = () => {
+      overviewState.data = {} as never
+      overviewState.isPending = false
+      overviewState.isError = false
+      overviewState.error = null
+    }
+
+    beforeEach(() => {
+      sceneMapFixture.nodes.push(labelHub as never)
+    })
+    afterEach(() => {
+      sceneMapFixture.nodes.pop()
+    })
+
+    it('opens the whole map zoomed to a label it draws, with its card open', () => {
+      showMap()
+      labelParam.initial = 'matador-records'
+      renderWithProviders(<GraphObservatory />)
+
+      expect(sceneMapCanvasProps.current?.zoomedHubId).toBe(LABEL_ID)
+      expect(screen.getByRole('region', { name: 'About Matador Records' })).toBeInTheDocument()
+      expect(setLabelParam).not.toHaveBeenCalled()
+    })
+
+    it('drops a label the map does not draw and shows the whole map', async () => {
+      showMap()
+      labelParam.initial = 'diners'
+      renderWithProviders(<GraphObservatory />)
+
+      await waitFor(() => expect(setLabelParam).toHaveBeenCalledWith(null))
+      expect(sceneMapCanvasProps.current?.zoomedHubId ?? null).toBeNull()
+      expect(screen.queryByRole('region', { name: /^About / })).not.toBeInTheDocument()
+    })
+
+    it.each(['', 'Matador Records', '../../auth/profile', 'x?limit=1'])(
+      'drops a value that is not slug-shaped (%p)',
+      async value => {
+        showMap()
+        labelParam.initial = value
+        renderWithProviders(<GraphObservatory />)
+
+        await waitFor(() => expect(setLabelParam).toHaveBeenCalledWith(null))
+        expect(sceneMapCanvasProps.current?.zoomedHubId ?? null).toBeNull()
+      },
+    )
+
+    it('keeps the param while the map is still loading', () => {
+      overviewState.isPending = true
+      overviewState.isError = false
+      overviewState.error = null
+      labelParam.initial = 'matador-records'
+      renderWithProviders(<GraphObservatory />)
+
+      expect(setLabelParam).not.toHaveBeenCalled()
+    })
+
+    it('drops the label beside an artist, whose graph wins', async () => {
+      showMap()
+      rootParam.initial = 'diners'
+      labelParam.initial = 'matador-records'
+      renderWithProviders(<GraphObservatory />)
+
+      expect(await screen.findByLabelText('Graph centered on Diners')).toBeInTheDocument()
+      await waitFor(() => expect(setLabelParam).toHaveBeenCalledWith(null))
+    })
+
+    it('drops the label when its card closes', async () => {
+      const user = userEvent.setup()
+      showMap()
+      labelParam.initial = 'matador-records'
+      renderWithProviders(<GraphObservatory />)
+
+      await user.click(screen.getByRole('button', { name: 'Close details for Matador Records' }))
+      expect(setLabelParam).toHaveBeenLastCalledWith(null)
+      expect(sceneMapCanvasProps.current?.zoomedHubId ?? null).toBeNull()
+    })
+
+    it('ends the zoom when the visitor re-roots on an artist', async () => {
+      const user = userEvent.setup()
+      showMap()
+      labelParam.initial = 'matador-records'
+      renderWithProviders(<GraphObservatory />)
+
+      await user.click(screen.getByRole('button', { name: 'Search Diners' }))
+      await waitFor(() => expect(setLabelParam).toHaveBeenLastCalledWith(null))
+      expect(setRootParam).toHaveBeenLastCalledWith('diners')
+    })
+
+    it('closes the card and the zoom when the param is cleared from outside', () => {
+      showMap()
+      labelParam.initial = 'matador-records'
+      renderWithProviders(<GraphObservatory />)
+      expect(screen.getByRole('region', { name: 'About Matador Records' })).toBeInTheDocument()
+
+      act(() => labelParam.setExternally!(null))
+
+      expect(screen.queryByRole('region', { name: 'About Matador Records' })).not.toBeInTheDocument()
+      expect(sceneMapCanvasProps.current?.zoomedHubId ?? null).toBeNull()
+    })
   })
 
   describe('resolveZeroStateView', () => {

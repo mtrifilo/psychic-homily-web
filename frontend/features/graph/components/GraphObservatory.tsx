@@ -55,7 +55,12 @@ import { buildSceneMap } from '../sceneMap'
 import { isGraphOverviewNotBuilt, useGraphOverview } from '../hooks/useGraphOverview'
 import { useGraphStartingPoints } from '../hooks/useGraphStartingPoints'
 import { anchorFromCatalogTarget, type GraphAnchor } from '../graphAnchor'
-import { GRAPH_ROOT_PARAM, isArtistSlug } from '../graphRootLink'
+import {
+  GRAPH_LABEL_PARAM,
+  GRAPH_ROOT_PARAM,
+  isArtistSlug,
+  isLabelSlug,
+} from '../graphRootLink'
 import { pickRotationSuggestions } from '../startingSuggestions'
 import { replayStatusText, useSceneReplay, type SceneReplayController } from '../useSceneReplay'
 import { SceneMapZeroState } from './SceneMapZeroState'
@@ -766,16 +771,26 @@ export function GraphObservatory() {
   // affordance, and one history entry per hop would put the browser's Back
   // button in competition with it.
   const [rootSlug, setRootSlug] = useQueryState(GRAPH_ROOT_PARAM, { history: 'replace' })
+  // `?label=<slug>`: the label the whole map is zoomed to. Replace, for the
+  // same reason: zooming in and out is not a trail of pages.
+  const [labelParam, setLabelParam] = useQueryState(GRAPH_LABEL_PARAM, { history: 'replace' })
 
   // The centre and the URL move together, and every re-root goes through here.
   // Publishing at the moment the centre changes, rather than mirroring it from
   // an effect, is what lets the read below treat any disagreement between the
   // two as the URL having moved on its own. A slug-less anchor publishes no
-  // param: `?artist=` names nobody.
+  // param: `?artist=` names nobody. A centre replaces the whole map, so it
+  // also ends any zoom to a label.
   const centerOn = useCallback((next: GraphAnchor | null) => {
     setCenter(next)
     void setRootSlug(next?.slug || null)
-  }, [setRootSlug])
+    if (next) void setLabelParam(null)
+  }, [setLabelParam, setRootSlug])
+
+  const setZoomedLabel = useCallback(
+    (slug: string | null) => void setLabelParam(slug),
+    [setLabelParam],
+  )
 
   const startAt = useCallback((next: GraphAnchor) => {
     centerOn(next)
@@ -1008,6 +1023,26 @@ export function GraphObservatory() {
   // (a 429 or 5xx retries for up to a full limiter window before `isError`).
   // The lookup keeps running through all three; if it does land, the effect
   // above still roots on it.
+  // The label the URL zooms the whole map to, or null. Only while the whole
+  // map is what the URL names: an artist beside it wins. The zero state matches
+  // it against the map's label hubs.
+  const linkedLabelSlug =
+    linkedSlug === null && labelParam !== null && isLabelSlug(labelParam) ? labelParam : null
+
+  // Drop a `?label=` that names nothing the map can zoom to, so the URL keeps
+  // saying what is on screen: one beside an artist, one that is not
+  // slug-shaped, and, once the map has loaded, one that is no label hub on it.
+  // While the map is loading or unavailable the param is kept, so the link
+  // still works on a reload.
+  useEffect(() => {
+    if (labelParam === null) return
+    const namesNoHub =
+      sceneMap !== null &&
+      linkedLabelSlug !== null &&
+      !sceneMap.nodes.some(node => node.kind === 'label' && node.slug === linkedLabelSlug)
+    if (linkedLabelSlug === null || namesNoHub) void setLabelParam(null)
+  }, [labelParam, linkedLabelSlug, sceneMap, setLabelParam])
+
   const isRootLinkPending =
     wantedSlug !== null &&
     !rootLinkQuery.isError &&
@@ -1147,6 +1182,8 @@ export function GraphObservatory() {
                   canvasWidth={isCanvasUsable ? containerWidth : null}
                   onSelectArtist={startAt}
                   replay={replay}
+                  zoomedLabelSlug={linkedLabelSlug}
+                  onZoomedLabelChange={setZoomedLabel}
                 />
               </>
             )}

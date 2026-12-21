@@ -154,4 +154,38 @@ describe('EntityContextPanel', () => {
     )
     expect(screen.getByLabelText('Loading details')).toBeInTheDocument()
   })
+
+  it('renders a caller-owned action on its own line just above Open page', () => {
+    render(
+      <EntityContextPanel
+        entityType="label"
+        name="Matador Records"
+        slug="matador-records"
+        action={<a href="/graph?label=matador-records">[ Open graph → ]</a>}
+        onClose={vi.fn()}
+      />,
+    )
+    const links = screen.getAllByRole('link')
+    expect(links.map(link => link.textContent)).toEqual([
+      '[ Open graph → ]',
+      '[ Open page → ]',
+    ])
+    // Its own line: a block of its own, not inline beside Open page.
+    expect(links[0].parentElement?.tagName).toBe('DIV')
+    expect(links[0].parentElement).not.toBe(links[1].parentElement)
+  })
+
+  it('renders only Open page when the caller passes no action', () => {
+    render(
+      <EntityContextPanel
+        entityType="label"
+        name="Matador Records"
+        slug="matador-records"
+        onClose={vi.fn()}
+      />,
+    )
+    expect(screen.getAllByRole('link').map(link => link.textContent)).toEqual([
+      '[ Open page → ]',
+    ])
+  })
 })

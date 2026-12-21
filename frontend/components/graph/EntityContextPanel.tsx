@@ -14,7 +14,7 @@
  *   data-face type-tag → name + meta → one primary payoff → fact rows → Open page →
  */
 
-import type { Ref } from 'react'
+import type { ReactNode, Ref } from 'react'
 import Link from 'next/link'
 
 import { cn } from '@/lib/utils'
@@ -48,6 +48,13 @@ export function isEntityPanelType(
     value === 'festival'
   )
 }
+
+/**
+ * The panel's bracketed link style (`[ Open page → ]`). Exported so a caller's
+ * own action in the `action` slot reads as the same kind of link.
+ */
+export const ENTITY_PANEL_LINK_CLASS =
+  'inline-block font-data text-xs text-link hover:underline underline-offset-4'
 
 const ENTITY_TYPE_LABEL: Record<EntityPanelEntityType, string> = {
   venue: 'Venue',
@@ -107,6 +114,11 @@ export interface EntityContextPanelProps {
   isLoading?: boolean
   /** True when enrichment failed — degrades to name + Open page. */
   isError?: boolean
+  /**
+   * One caller-owned action, on its own line just above Open page. Style a
+   * link with `ENTITY_PANEL_LINK_CLASS` so the two read alike.
+   */
+  action?: ReactNode
   onClose: () => void
   className?: string
   panelRef?: Ref<HTMLElement>
@@ -149,6 +161,7 @@ export function EntityContextPanel({
   facts = [],
   isLoading = false,
   isError = false,
+  action,
   onClose,
   className,
   panelRef,
@@ -226,10 +239,9 @@ export function EntityContextPanel({
         </div>
       )}
 
-      <Link
-        href={pageHref}
-        className="inline-block font-data text-xs text-link hover:underline underline-offset-4"
-      >
+      {action ? <div>{action}</div> : null}
+
+      <Link href={pageHref} className={ENTITY_PANEL_LINK_CLASS}>
         [ Open page → ]
       </Link>
     </GraphPanelShell>

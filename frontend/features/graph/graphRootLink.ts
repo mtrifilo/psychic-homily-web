@@ -1,10 +1,14 @@
 /**
- * The `/graph` deep-link shape: `/graph?artist=<slug>`.
+ * The `/graph` deep-link shapes: `/graph?artist=<slug>` and
+ * `/graph?label=<slug>`.
  *
- * The param name lives here and is imported by both halves, so the surfaces
- * that build the link and the Observatory that reads it cannot drift onto
+ * The param names live here and are imported by both halves, so the surfaces
+ * that build the links and the Observatory that reads them cannot drift onto
  * different spellings. A slug rather than an id because a shared URL has to be
  * readable, and because it is the form every other entity link already uses.
+ *
+ * When a URL carries both params the artist wins and the Observatory drops
+ * the label param.
  *
  * KEEP THIS MODULE DEPENDENCY-FREE. It is imported by `features/scenes`, whose
  * chunk must not pull the Observatory (and the force-graph canvas behind it)
@@ -16,7 +20,10 @@ const GRAPH_PATH = '/graph'
 /** The query key naming the artist the Observatory opens rooted on. */
 export const GRAPH_ROOT_PARAM = 'artist'
 
-const ARTIST_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+/** The query key naming the label the whole map is zoomed to. */
+export const GRAPH_LABEL_PARAM = 'label'
+
+const BACKEND_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
 /**
  * A backend slug: lowercase alphanumerics joined by single hyphens
@@ -28,7 +35,15 @@ const ARTIST_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
  * the SAME rule or it can emit links the reader will silently refuse.
  */
 export function isArtistSlug(value: string): boolean {
-  return ARTIST_SLUG_PATTERN.test(value)
+  return BACKEND_SLUG_PATTERN.test(value)
+}
+
+/**
+ * The label param's slug rule: the same backend slug rule as the artist's, so
+ * the link builder and the reader agree on which values name a label.
+ */
+export function isLabelSlug(value: string): boolean {
+  return BACKEND_SLUG_PATTERN.test(value)
 }
 
 /** The node kind the Observatory can centre on. */
@@ -58,4 +73,13 @@ export function isArtistNode(node: { entity_type?: string }): boolean {
 export function graphRootHref(slug?: string | null): string {
   if (!slug || !isArtistSlug(slug)) return GRAPH_PATH
   return `${GRAPH_PATH}?${GRAPH_ROOT_PARAM}=${encodeURIComponent(slug)}`
+}
+
+/**
+ * The whole map zoomed to a label, or the plain path when `slug` is not a
+ * slug, for the reason `graphRootHref` gives.
+ */
+export function graphLabelHref(slug?: string | null): string {
+  if (!slug || !isLabelSlug(slug)) return GRAPH_PATH
+  return `${GRAPH_PATH}?${GRAPH_LABEL_PARAM}=${encodeURIComponent(slug)}`
 }
