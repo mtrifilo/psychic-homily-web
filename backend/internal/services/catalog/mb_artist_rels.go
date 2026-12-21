@@ -347,7 +347,11 @@ func (s *ArtistRelationshipService) deriveMusicBrainzArtistRels(ctx context.Cont
 		if retryAfter == "" {
 			retryAfter = "none sent"
 		}
-		slog.Warn("musicbrainz artist-rels lookups failed; stale reconcile skipped",
+		msg := "musicbrainz artist-rels lookups failed; stale reconcile skipped"
+		if opts.Limit > 0 || opts.DryRun {
+			msg = "musicbrainz artist-rels lookups failed"
+		}
+		slog.Warn(msg,
 			"lookups_failed", result.LookupsFailed,
 			"lookups_gave_up_declined", result.LookupsGaveUp,
 			"stopped_early", result.LookupsNotAttempted > 0,

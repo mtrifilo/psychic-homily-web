@@ -200,15 +200,16 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 	// Injecting the same instance into both services routes ALL MB calls through
 	// a single mutex-serialized throttle, enforcing a true ~1 req/s process-wide.
 	//
-	// Every MusicBrainz user gets mbClient or mbBackground, two views of the same
-	// client sharing one pace and one decline back-off. mbClient never waits on
-	// the back-off or retries: it is for work inside an HTTP request, for queue
-	// workers whose claims have a reclaim deadline, and for fire-and-forget hooks
-	// on context.Background() that a sweep backs up. mbBackground waits out the
-	// back-off and retries declined requests: it is for sweeps, scheduled passes
-	// and the admin-triggered relations pass.
+	// Every MusicBrainz user gets mbClient or its own mbClient.WithDeclineRetry(),
+	// views of the one client sharing one pace and one decline back-off. mbClient
+	// never waits on the back-off or retries: it is for work inside an HTTP
+	// request, for queue workers whose claims have a reclaim deadline, and for
+	// fire-and-forget hooks on context.Background() that a sweep backs up. A
+	// WithDeclineRetry view waits out the back-off and retries declined requests:
+	// it is for sweeps, scheduled passes and the admin-triggered relations pass.
+	// Each loop gets its own, because a view stops retrying after its own
+	// lookups keep giving up.
 	mbClient := pipeline.NewMusicBrainzClient()
-	mbBackground := mbClient.WithDeclineRetry()
 
 	// Enrichment service — SeatGeek client ID is optional. Its worker holds
 	// enrichment_queue claims across MusicBrainz calls, so it takes mbClient.
@@ -220,7 +221,7 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 	// the one client drive the two triggers: the Phase-A sweep (backfill ticker) waits
 	// out declines; the Phase-B outbox poller (prompt on-create) holds claims with a
 	// reclaim deadline, so it never waits on a back-off and the sweep retries its misses.
-	imageEnricher := imageenrich.NewEnricher(database, mbBackground, cfg.Discogs.Token)
+	imageEnricher := imageenrich.NewEnricher(database, mbClient.WithDeclineRetry(), cfg.Discogs.Token)
 	imageEnrichSweep := imageenrich.NewImageEnrichmentSweep(database, imageEnricher)
 	imageOutboxEnricher := imageenrich.NewEnricher(database, mbClient, cfg.Discogs.Token)
 	imageEnrichOutbox := imageenrich.NewImageEnrichOutboxPoller(database, imageOutboxEnricher)
@@ -243,16 +244,16 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 	// delivers through the same notificationFilter instance the inbox reads.
 	releaseDigestFlush := notification.NewReleaseDigestFlushPoller(notificationFilter)
 
-	// PSY-1250: artist-location sweep (Phase A). Uses mbBackground, so its MusicBrainz
+	// PSY-1250: artist-location sweep (Phase A). Uses its own retrying view, so its MusicBrainz
 	// traffic stays under the one ~1 req/s throttle; a fresh Bandcamp resolver
 	// (stateless, no global rate limit) handles the fallback.
 	locationBandcamp := catalog.NewBandcampProfileResolver()
-	artistLocationSweep := enrich.NewArtistLocationSweep(database, locationBandcamp, mbBackground)
+	artistLocationSweep := enrich.NewArtistLocationSweep(database, locationBandcamp, mbClient.WithDeclineRetry())
 
-	// PSY-1291: artist-discography sweep (Phase A). Uses mbBackground, so MusicBrainz
+	// PSY-1291: artist-discography sweep (Phase A). Uses its own retrying view, so MusicBrainz
 	// browse stays under the one ~1 req/s throttle.
 	coverArtClient := catalog.NewCoverArtArchiveClient()
-	artistDiscographySweep := discography.NewArtistDiscographySweep(database, mbBackground, coverArtClient)
+	artistDiscographySweep := discography.NewArtistDiscographySweep(database, mbClient.WithDeclineRetry(), coverArtClient)
 
 	// PSY-1292 (Phase B): eager discography import when musicbrainz_artist_id is first
 	// written. NB the flag is shared with the Phase-A sweep on purpose — ENABLE_ARTIST_
@@ -270,9 +271,9 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 		}
 	}
 
-	// PSY-1279: artist-links sweep (Phase A). Uses mbBackground; auto-applies
+	// PSY-1279: artist-links sweep (Phase A). Uses its own retrying view; auto-applies
 	// fill-when-empty via ArtistService.UpdateArtist.
-	artistLinksSweep := enrich.NewArtistLinksSweep(database, mbBackground, artist)
+	artistLinksSweep := enrich.NewArtistLinksSweep(database, mbClient.WithDeclineRetry(), artist)
 
 	// PSY-1251 (Phase B): on-create location/MBID enrichment for interactively-created
 	// artists. NB the flag is shared with the Phase-A sweep on purpose — ENABLE_ARTIST_
@@ -299,7 +300,7 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 	shared.OnRadioLabelNameRematch = radioSvc.ScheduleRematchForLabelName
 	artistRelSvc := catalog.NewArtistRelationshipService(database)
 	// The nightly pass and the admin-triggered pass run outside any request.
-	artistRelSvc.SetArtistRelsClient(mbadapter.NewArtistRelsAdapter(mbBackground))
+	artistRelSvc.SetArtistRelsClient(mbadapter.NewArtistRelsAdapter(mbClient.WithDeclineRetry()))
 
 	// PSY-997: entity_requests creation queue + its fulfillment adapter. The
 	// fulfiller composes the catalog create services so the admin decide-approve
@@ -319,10 +320,10 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 	streetGeocodeSweep := catalog.NewStreetGeocodeSweep(database, geo.DefaultNominatim())
 	venueTimezoneSweep := catalog.NewVenueTimezoneSweep(database)
 
-	// PSY-1316: release-links sweep (Phase A). Uses mbBackground; auto-applies
+	// PSY-1316: release-links sweep (Phase A). Uses its own retrying view; auto-applies
 	// fill-when-empty via ReleaseService.AddExternalLinkWithSource
 	// (source=mb_backfill).
-	releaseLinksSweep := enrich.NewReleaseLinksSweep(database, mbBackground, releaseSvc)
+	releaseLinksSweep := enrich.NewReleaseLinksSweep(database, mbClient.WithDeclineRetry(), releaseSvc)
 
 	// PSY-289: wire the comment notifier into the comment service so new
 	// comments fan out notification emails fire-and-forget.

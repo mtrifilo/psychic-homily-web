@@ -152,13 +152,16 @@ func pauseAfter(g *mbGate, retryAfter time.Duration) time.Duration {
 	return g.recordDecline(retryAfter).Sub(before)
 }
 
+// The upper bounds allow slack for a stall between taking the time and
+// recordDecline taking it; each step doubles, so a stall shorter than one step
+// cannot hide a wrong pause.
 func TestMBGate_PauseGrowsToCapAndSuccessResets(t *testing.T) {
 	g := NewMusicBrainzClient().mbGate
-	g.backoffBase = 100 * time.Millisecond
-	g.backoffMax = 400 * time.Millisecond
-	slack := 50 * time.Millisecond
+	g.backoffBase = 200 * time.Millisecond
+	g.backoffMax = 800 * time.Millisecond
+	slack := 150 * time.Millisecond
 
-	for i, want := range []time.Duration{100, 200, 400, 400, 400} {
+	for i, want := range []time.Duration{200, 400, 800, 800, 800} {
 		want *= time.Millisecond
 		got := pauseAfter(g, 0)
 		assert.GreaterOrEqual(t, got, want, "decline %d", i+1)
@@ -173,24 +176,24 @@ func TestMBGate_PauseGrowsToCapAndSuccessResets(t *testing.T) {
 }
 
 func TestMBGate_RetryAfterIsHonouredAndCapped(t *testing.T) {
-	slack := 50 * time.Millisecond
+	slack := 150 * time.Millisecond
 
 	g := NewMusicBrainzClient().mbGate
 	g.backoffBase = 10 * time.Millisecond
-	g.retryAfterMax = 300 * time.Millisecond
-	got := pauseAfter(g, 200*time.Millisecond)
-	assert.GreaterOrEqual(t, got, 200*time.Millisecond, "a longer Retry-After replaces the pause")
-	assert.Less(t, got, 200*time.Millisecond+slack)
+	g.retryAfterMax = time.Second
+	got := pauseAfter(g, 400*time.Millisecond)
+	assert.GreaterOrEqual(t, got, 400*time.Millisecond, "a longer Retry-After replaces the pause")
+	assert.Less(t, got, 400*time.Millisecond+slack)
 	until, paused := g.pauseFor(false)
 	assert.True(t, paused, "a Retry-After pause binds views that do not wait")
 	assert.False(t, until.After(g.notBefore))
 
 	g = NewMusicBrainzClient().mbGate
 	g.backoffBase = 10 * time.Millisecond
-	g.retryAfterMax = 300 * time.Millisecond
+	g.retryAfterMax = 600 * time.Millisecond
 	got = pauseAfter(g, time.Hour)
-	assert.GreaterOrEqual(t, got, 300*time.Millisecond, "Retry-After is capped at retryAfterMax")
-	assert.Less(t, got, 300*time.Millisecond+slack)
+	assert.GreaterOrEqual(t, got, 600*time.Millisecond, "Retry-After is capped at retryAfterMax")
+	assert.Less(t, got, 600*time.Millisecond+slack)
 
 	g = NewMusicBrainzClient().mbGate
 	g.backoffBase = 10 * time.Millisecond
@@ -243,8 +246,9 @@ func TestMusicBrainzClient_RetryingViewGivesUpAfterTheBound(t *testing.T) {
 	c := declineTestClient(d, time.Millisecond, 2*time.Millisecond)
 	c.declineRetries = 3
 
+	retrying := c.WithDeclineRetry()
 	var stats DeclineStats
-	err := lookup(context.Background(), c.WithDeclineRetry().WithDeclineStats(&stats))
+	err := lookup(context.Background(), retrying.WithDeclineStats(&stats))
 
 	var declined *DeclinedError
 	require.ErrorAs(t, err, &declined)
@@ -252,7 +256,7 @@ func TestMusicBrainzClient_RetryingViewGivesUpAfterTheBound(t *testing.T) {
 	assert.Len(t, d.requests(), 4, "one attempt plus declineRetries retries")
 	assert.Equal(t, 4, stats.Declines)
 	assert.Equal(t, 3, stats.Retries)
-	assert.Equal(t, 1, c.consecutiveGiveUps)
+	assert.Equal(t, int64(1), retrying.giveUps.Load(), "a stats view counts on its parent's give-ups")
 }
 
 // A view that does not wait keeps the shared pace during our own back-off:
@@ -361,11 +365,14 @@ func TestMusicBrainzClient_GiveUpStreakSuspendsRetriesUntilASuccess(t *testing.T
 	assert.True(t, declined.RetriesSuspended)
 	assert.Len(t, d.requests(), 5, "a suspended view sends once")
 
+	other := c.WithDeclineRetry()
+	assert.True(t, other.waitsOnDecline(), "another view keeps its own give-up count")
+
 	accept.Lock()
 	accepting = true
 	accept.Unlock()
 	require.NoError(t, lookup(context.Background(), retrying))
-	assert.Equal(t, 0, c.consecutiveGiveUps, "a success ends the suspension")
+	assert.Equal(t, int64(0), retrying.giveUps.Load(), "a success ends the suspension")
 	assert.True(t, retrying.waitsOnDecline())
 }
 
@@ -383,7 +390,7 @@ func TestMusicBrainzClient_RandomDeclinesAtFortyPercentRecover(t *testing.T) {
 		require.NoError(t, lookup(context.Background(), retrying.WithDeclineStats(&stats)), "lookup %d", i+1)
 	}
 	assert.Greater(t, stats.Declines, 100, "the fake declined a real share")
-	assert.Equal(t, 0, c.consecutiveGiveUps)
+	assert.Equal(t, int64(0), retrying.giveUps.Load())
 }
 
 func TestMusicBrainzClient_NonDeclineErrorIsNotRetried(t *testing.T) {
