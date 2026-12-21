@@ -308,8 +308,9 @@ test.describe('Phone bar mark (signed in, 390)', () => {
     await expect(mark).toHaveCount(0)
     await homeLink(page).click()
     // The bar draws the mark only where the router's pathname is "/", so the
-    // mark proves the hop. The URL is not checked here: on CI's dev server it
-    // has stayed /shows for more than 15 s with the page already home.
+    // mark proves the hop. The URL is not checked here: on a loaded dev server
+    // it can commit long after the page is home, a lag tracked apart from
+    // this test.
     await expect(mark).toBeVisible({ timeout: CLIENT_NAVIGATION_TIMEOUT_MS })
     // The mark is new, so its canvas's count is every stroke since it mounted.
     await expectCanvas2DRig(mark)
