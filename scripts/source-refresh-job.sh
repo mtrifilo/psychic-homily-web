@@ -56,6 +56,12 @@
 # (a room_name list, for one) and records them as failures. The step is
 # stopped after STEP_LIMIT_SECONDS, so a hung install or CLI cannot hold the
 # lock until the next firing (launchd starts no second copy while one runs).
+# Every process the job starts stays in the job's process group: nothing here
+# calls setpgrp or setsid. A terminal's hangup then reaches a hand-started
+# run's children, and launchd, by its documented default
+# (AbandonProcessGroup false in launchd.plist(5)), kills any process left in
+# the group when the job ends. That launchd behaviour is documented, not
+# tested here.
 # `fire` then writes the run's report, removes the worktree with a plain
 # `git worktree remove`, and logs the outcome.
 #
@@ -122,10 +128,10 @@
 #             still written when it printed one); or it printed no single JSON
 #             document with a summary. From the job: cli/ missing at the
 #             commit; bun install failed or bun is not on the login shell's
-#             PATH; the login shell did not start the step, or hung before
-#             reaching it; the step ended before the CLI did; the step ran
-#             past STEP_LIMIT_SECONDS (the CLI may have stamped and recorded
-#             some sources before it was stopped); the job's directories or
+#             PATH; the login shell did not start the step; the step ended
+#             before the CLI did; the login shell, bun install or the CLI ran
+#             past STEP_LIMIT_SECONDS (a stopped CLI may have stamped and
+#             recorded some sources first); the job's directories or
 #             a worktree it could not create, add or remove; a report it
 #             could not write; jq missing; the state directory inside a work
 #             tree. From the bootstrap: paths that are not absolute; a state
@@ -157,6 +163,11 @@
 #   while the Mac was shut down or logged out does not run. A missed run is
 #   made up by running the bootstrap by hand, or by an agent's refresh.
 # - The reports and the log live on this one machine.
+# - A SIGKILL to the bootstrap (kill -9; launchd escalates to one only when a
+#   TERM goes unanswered) skips its cleanup: no entry is logged and the lock
+#   is left naming a dead holder, which the next run takes over. launchd's
+#   group cleanup (above) is what stops the children then. Stop a run with
+#   plain kill, which logs and cleans up.
 #
 # Usage:
 #   scripts/source-refresh-job.sh install [--time HH:MM] [--repo DIR] [--out DIR]
@@ -718,23 +729,24 @@ cmd_fire() {
 
   # The login shell sets up the user's PATH (bun's included) through
   # ~/.zshrc, exactly as a session gets it. Paths go in as arguments, never
-  # into the command text. The step leads its own process group, so one
-  # signal to the group reaches bun, the CLI and anything they started: the
-  # watchdog sends it at the limit, and the sweep after the wait sends it
-  # again for anything the step left running.
+  # into the command text. At the limit the watchdog stops the step's whole
+  # tree. A watchdog that has fired is waited for, never killed: killed while
+  # it walks the tree, it would leave a child stopped and never signalled.
   # shellcheck disable=SC2016
-  perl -e 'setpgrp(0, 0); exec @ARGV' \
-    zsh -lc 'source ~/.zshrc >/dev/null 2>&1; exec bash "$1" refresh-step "$2" "$3" "$4"' \
+  zsh -lc 'source ~/.zshrc >/dev/null 2>&1; exec bash "$1" refresh-step "$2" "$3" "$4"' \
     zsh "$worktree/scripts/source-refresh-job.sh" "$worktree" "$run" "$STALE_SOURCES" </dev/null >/dev/null 2>"$run/shell-stderr" &
   local step=$! watchdog
-  ( sleep "$step_limit"; : >"$run/timed-out"; kill -TERM -- "-$step" ) </dev/null >/dev/null 2>&1 &
+  ( sleep "$step_limit"; : >"$run/timed-out"; kill_tree "$step" ) </dev/null >/dev/null 2>&1 &
   watchdog=$!
   # Silenced: bash reports a step stopped by a signal on its own stderr.
   wait "$step" 2>/dev/null
   status=$?
-  kill_tree "$watchdog"
-  wait "$watchdog" 2>/dev/null
-  kill -TERM -- "-$step" 2>/dev/null
+  if [ -e "$run/timed-out" ]; then
+    wait "$watchdog" 2>/dev/null
+  else
+    kill_tree "$watchdog"
+    wait "$watchdog" 2>/dev/null
+  fi
 
   # report_kind is what the report is written from: "report" (counts read),
   # "refused", or empty (no report).
@@ -746,13 +758,18 @@ cmd_fire() {
     kind="$(jq -rs "$JQ_KIND" "$run/stdout" 2>/dev/null)" || kind="none"
   fi
 
-  if [ -e "$run/timed-out" ] && [ -z "$install_status" ]; then
+  # step-started is written once the login shell reaches refresh-step, and
+  # install-status once bun install returns, so a step stopped at its limit
+  # names the part that hung: the shell, the install or the CLI.
+  if [ -e "$run/timed-out" ] && [ ! -e "$run/step-started" ]; then
     reason="the login shell did not reach the refresh step within $step_limit seconds and was stopped; the end of its error output is below"
     detail="$run/shell-stderr"
+  elif [ -e "$run/timed-out" ] && [ -z "$install_status" ]; then
+    reason="bun install ran past $step_limit seconds and was stopped; nothing ran; the end of its output is below"
+    detail="$run/install-output"
   elif [ -e "$run/timed-out" ]; then
-    reason="the refresh step ran past $step_limit seconds and was stopped; the end of its error output is below"
+    reason="the CLI ran past $step_limit seconds and was stopped (it may have stamped and recorded some sources); the end of its error output is below"
     detail="$run/stderr"
-    [ -s "$detail" ] || detail="$run/install-output"
   elif [ -z "$install_status" ]; then
     reason="the login shell did not start the refresh step (exit $status); the end of its error output is below"
     detail="$run/shell-stderr"
@@ -879,6 +896,7 @@ write_report() {
 cmd_refresh_step() {
   [ $# -eq 3 ] || exit 1
   local worktree="$1" run="$2" stale="$3" status
+  : >"$run/step-started"
   if ! cd "$worktree/cli" 2>/dev/null; then
     echo no-cli >"$run/install-status"
     exit 1

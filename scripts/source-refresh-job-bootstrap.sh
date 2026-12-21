@@ -60,9 +60,11 @@ HUNG_AFTER_SECONDS=86400
 FETCH_TRIES=6
 FETCH_WAIT_SECONDS="${SOURCE_REFRESH_JOB_FETCH_WAIT:-30}"
 # One fetch try that has not finished by then (a connection left half-open
-# across a sleep) is stopped and counts as a failed try. It gets TERM, which
-# git handles by removing its lock files, and so does its ssh. Only the
-# self-test shortens it.
+# across a sleep) is stopped and counts as a failed try. git gets TERM, which
+# it handles by removing its lock files; a child it leaves (ssh, upload-pack)
+# is still in the job's process group, which launchd kills when the job ends
+# (its documented default, AbandonProcessGroup false; not tested here). Only
+# the self-test shortens it.
 FETCH_TRY_SECONDS="${SOURCE_REFRESH_JOB_FETCH_TRY:-300}"
 # The count fields of an entry that has no counts; the job's entries carry the
 # same fields.
@@ -255,13 +257,13 @@ quiet_git rev-parse --git-dir >/dev/null 2>&1 || fail "$REPO is not a git checko
 quiet_git remote get-url origin >/dev/null 2>&1 || fail "$REPO has no remote named origin"
 
 # Only main, into its remote-tracking ref, whatever the repo's own refspecs.
-# within_seconds <seconds> <command...>: runs the command as the leader of its
-# own process group and sends the group TERM if it is still running after
-# <seconds>; exits as the command did (128 + the signal when one ended it).
+# within_seconds <seconds> <command...>: runs the command, in this process
+# group, and sends it TERM if it is still running after <seconds>; exits as
+# the command did (128 + the signal when one ended it).
 within_seconds() {
   perl -e '$limit = shift; $pid = fork; exit 127 unless defined $pid;
-    if (!$pid) { setpgrp(0, 0); exec @ARGV; exit 127 }
-    $SIG{ALRM} = sub { kill "TERM", -$pid }; alarm $limit; waitpid $pid, 0;
+    if (!$pid) { exec @ARGV; exit 127 }
+    $SIG{ALRM} = sub { kill "TERM", $pid }; alarm $limit; waitpid $pid, 0;
     exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$@"
 }
 fetch_main() {

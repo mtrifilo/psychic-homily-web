@@ -175,6 +175,11 @@ case "\$1" in
     echo "install \$2 \$3 \$4 cwd=\$PWD" >>"\$control/bun-calls"
     [ "\$*" = "install --frozen-lockfile --production --ignore-scripts" ] || exit 64
     if [ -e "\$control/install-fails" ]; then echo "error: lockfile had changes, but lockfile is frozen" >&2; exit 1; fi
+    if [ -e "\$control/install-hangs" ]; then
+      echo "stub bun: resolving packages" >&2
+      echo \$\$ >"\$control/install-pid"
+      while :; do sleep 0.1; done
+    fi
     mkdir -p node_modules/.stub-package && touch node_modules/.stub-package/index.js
     ;;
   run)
@@ -281,6 +286,7 @@ case "\$(cat "\$control/mode")" in
   two-docs) cat "\$fixtures/report-mixed.json" "\$fixtures/report-mixed.json"; exit 1 ;;
   exit2) cat "\$fixtures/report-mixed.json"; echo "ph: exiting 2" >&2; exit 2 ;;
   slow)
+    echo \$\$ >"\$control/ph-pid"
     touch "\$control/slow-started"
     while [ ! -e "\$control/release" ]; do sleep 0.1; done
     touch "\$control/slow-finished"
@@ -725,7 +731,7 @@ env -i HOME="$HOME" PATH="$BIN:$JOB_PATH" TMPDIR="$TMPDIR" \
 STATUS=$?
 collect
 expect_status 1
-expect_entry "commit=$C2 outcome=failed $NOC reason=the refresh step ran past 2 seconds and was stopped; the end of its error output is below"
+expect_entry "commit=$C2 outcome=failed $NOC reason=the CLI ran past 2 seconds and was stopped \\(it may have stamped and recorded some sources\\); the end of its error output is below"
 expect_one_notification
 [ -e "$CONTROL/slow-started" ] || fail "ph never started"
 touch "$CONTROL/release"
@@ -750,6 +756,22 @@ expect_gone "$(cat "$CONTROL/zsh-pid")" "the login shell"
 expect_no_report
 expect_clean_after_run
 rm -f "$CONTROL/zsh-hangs"
+
+touch "$CONTROL/install-hangs"
+begin "a bun install that hangs is stopped at the step's limit, with its output logged" mixed
+env -i HOME="$HOME" PATH="$BIN:$JOB_PATH" TMPDIR="$TMPDIR" \
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 SOURCE_REFRESH_JOB_FETCH_WAIT=0 SOURCE_REFRESH_JOB_STEP_LIMIT=2 \
+  /bin/bash "$STATE/bootstrap.sh" "$MAIN" "$OUT" >"$TMP/bootstrap.out" 2>&1
+STATUS=$?
+collect
+expect_status 1
+expect_entry "commit=$C2 outcome=failed $NOC reason=bun install ran past 2 seconds and was stopped; nothing ran; the end of its output is below"
+expect_log_text "    | stub bun: resolving packages"
+expect_one_notification
+expect_gone "$(cat "$CONTROL/install-pid")" "bun install"
+expect_no_ph
+expect_clean_after_run
+rm -f "$CONTROL/install-hangs"
 
 touch "$CONTROL/install-fails"
 begin "a failed bun install fails, and ph does not run" mixed
@@ -785,16 +807,19 @@ expect_clean_after_run
 rm -f "$CONTROL/zsh-broken"
 
 # A fetch whose upload-pack never answers stands in for a connection left
-# half-open: each try is stopped at its limit, with nothing left behind.
+# half-open: each try's git is stopped at its limit and leaves no lock. The
+# upload-pack git leaves is launchd's to kill when the job ends (see the
+# job's header); here the test reaps it.
 cat >"$TMP/hung-upload-pack" <<STUB
 #!/usr/bin/env bash
 echo \$\$ >>"$CONTROL/upload-pack-pids"
+ps -o ppid= -p \$\$ | tr -d ' ' >>"$CONTROL/fetch-git-pids"
 while :; do sleep 0.1; done
 STUB
 chmod +x "$TMP/hung-upload-pack"
 git -C "$MAIN" config remote.origin.uploadpack "$TMP/hung-upload-pack"
-rm -f "$CONTROL/upload-pack-pids"
-begin "a fetch that hangs is stopped at each try's limit and leaves nothing running" mixed
+rm -f "$CONTROL/upload-pack-pids" "$CONTROL/fetch-git-pids"
+begin "a fetch that hangs is stopped at each try's limit, and git leaves no lock" mixed
 env -i HOME="$HOME" PATH="$BIN:$JOB_PATH" TMPDIR="$TMPDIR" \
   GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 SOURCE_REFRESH_JOB_FETCH_WAIT=0 SOURCE_REFRESH_JOB_FETCH_TRY=1 \
   /bin/bash "$STATE/bootstrap.sh" "$MAIN" "$OUT" >"$TMP/bootstrap.out" 2>&1
@@ -806,7 +831,8 @@ expect_entry "commit=- outcome=failed $NOC reason=git fetch origin failed 6 time
 expect_one_notification
 expect_no_ph
 [ "$(wc -l <"$CONTROL/upload-pack-pids" | tr -d ' ')" -eq 6 ] || fail "expected six fetch tries"
-while read -r pid; do expect_gone "$pid" "a stopped fetch's upload-pack"; done <"$CONTROL/upload-pack-pids"
+while read -r pid; do expect_gone "$pid" "a stopped fetch's git"; done <"$CONTROL/fetch-git-pids"
+while read -r pid; do kill -KILL "$pid" 2>/dev/null; done <"$CONTROL/upload-pack-pids"
 [ -e "$(git -C "$MAIN" rev-parse --path-format=absolute --git-common-dir)/refs/remotes/origin/main.lock" ] && fail "a stopped fetch left origin/main.lock"
 expect_clean_after_run
 git -C "$MAIN" config --unset remote.origin.uploadpack
@@ -1059,11 +1085,34 @@ CASE="an interrupted run leaves only its worktree"
 [ "$(find "$STATE/worktrees" -mindepth 1 -maxdepth 1 -name 'run-*' | wc -l | tr -d ' ')" -eq 1 ] \
   || fail "expected the interrupted run's worktree to be left: $(ls -A "$STATE/worktrees" 2>/dev/null)"
 [ -z "$(ls -A "$STATE/runs" 2>/dev/null)" ] || fail "the interrupted run's directory was left"
+begin "a hangup to the run's whole process group stops the CLI and logs once" slow
+rm -f "$CONTROL/slow-started" "$CONTROL/release" "$CONTROL/slow-finished" "$CONTROL/ph-pid"
+# The test stands in for a terminal: the bootstrap leads a process group, as a
+# foreground job does, and the hangup goes to the whole group.
+perl -e 'setpgrp(0, 0); exec @ARGV' env -i HOME="$HOME" PATH="$BIN:$JOB_PATH" TMPDIR="$TMPDIR" \
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 SOURCE_REFRESH_JOB_FETCH_WAIT=0 \
+  /bin/bash "$STATE/bootstrap.sh" "$MAIN" "$OUT" >"$TMP/bootstrap.out" 2>&1 &
+hungup=$!
+BACKGROUND+=("$hungup")
+for _ in $(seq 1 300); do [ -e "$CONTROL/slow-started" ] && break; sleep 0.1; done
+[ -e "$CONTROL/slow-started" ] || fail "the run never started ph"
+kill -HUP -- "-$hungup"
+wait "$hungup" 2>/dev/null
+sleep 1
+collect
+expect_entry "commit=$C2 outcome=failed $NOC reason=the run was interrupted \\(a shutdown, logout, uninstall or kill\\) before it logged"
+expect_one_notification
+expect_gone "$(cat "$CONTROL/ph-pid")" "ph"
+[ -e "$CONTROL/slow-finished" ] && fail "the CLI carried on after the hangup"
+expect_no_report
+[ -L "$STATE/lock" ] && fail "the hung-up run left its lock"
+touch "$CONTROL/release"
+
 CASE="the frozen first bootstrap is unedited and names this job"
 FROZEN="$FIXTURES/bootstrap-v1.sh"
 # An installed copy is never updated by a merge, so neither is this one: a
 # change to the bootstrap is a new frozen copy beside it.
-[ "$(cksum <"$FROZEN" | cut -d' ' -f1-2)" = "861108440 13507" ] \
+[ "$(cksum <"$FROZEN" | cut -d' ' -f1-2)" = "3960615945 13634" ] \
   || fail "bootstrap-v1.sh was edited; old installs still run the original"
 frozen_job="$(sed -n 's/.*show "\$COMMIT_FULL:\([^"]*\)".*/\1/p' "$FROZEN")"
 [ -n "$frozen_job" ] && [ "$SCRIPT_DIR/../$frozen_job" -ef "$JOB_SCRIPT" ] \
