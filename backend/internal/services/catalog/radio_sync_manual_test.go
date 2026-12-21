@@ -85,7 +85,9 @@ func TestSyncRunToResponse(t *testing.T) {
 			WindowStart:      &ws,
 			WindowEnd:        &we,
 			EpisodesImported: 4,
+			EpisodesCreated:  2,
 			PlaysImported:    40,
+			PlaysCreated:     25,
 			PlaysMatched:     30,
 			PlaysUnmatched:   10,
 			Errors: []catalogm.RadioSyncRunError{
@@ -93,6 +95,9 @@ func TestSyncRunToResponse(t *testing.T) {
 			},
 		}
 		resp := syncRunToResponse(run)
+		if resp.EpisodesImported != 4 || resp.EpisodesCreated != 2 || resp.PlaysImported != 40 || resp.PlaysCreated != 25 {
+			t.Fatalf("expected imported/created 4/2 episodes and 40/25 plays, got %+v", resp)
+		}
 		if resp.ShowID == nil || *resp.ShowID != 5 {
 			t.Fatalf("expected show id 5, got %+v", resp.ShowID)
 		}

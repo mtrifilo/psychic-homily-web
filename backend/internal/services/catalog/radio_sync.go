@@ -338,7 +338,9 @@ type syncOutcome struct {
 	hardErr          error // the executor's setup/provider error (nil on success/partial)
 	episodesFound    int
 	episodesImported int
+	episodesCreated  int
 	playsImported    int
+	playsCreated     int
 	playsMatched     int
 	playsUnmatched   int
 	errs             []runError
@@ -358,7 +360,9 @@ func (o syncOutcome) counterColumns(updatedAt time.Time) map[string]any {
 	return map[string]any{
 		"episodes_found":    o.episodesFound,
 		"episodes_imported": o.episodesImported,
+		"episodes_created":  o.episodesCreated,
 		"plays_imported":    o.playsImported,
+		"plays_created":     o.playsCreated,
 		"plays_matched":     o.playsMatched,
 		"plays_unmatched":   o.playsUnmatched,
 		"updated_at":        updatedAt,
@@ -424,7 +428,7 @@ func (s *RadioService) executeSyncMode(stationID, runID uint, opts RunStationSyn
 		// the importer stops early. The cancel check runs every episode (a cheap
 		// single-column SELECT); the progress write stays throttled to every 10.
 		var sinceLastWrite int
-		progressFn := func(epImported, plImported, plMatched int, currentDate string, _ []string) bool {
+		progressFn := func(progress *contracts.RadioImportResult, currentDate string) bool {
 			if s.isSyncRunCancelled(runID) {
 				return true
 			}
@@ -439,9 +443,11 @@ func (s *RadioService) executeSyncMode(stationID, runID uint, opts RunStationSyn
 			s.db.Model(&catalogm.RadioSyncRun{}).
 				Where("id = ? AND status = ?", runID, catalogm.RadioSyncRunStatusRunning).
 				Updates(map[string]any{
-					"episodes_imported":    epImported,
-					"plays_imported":       plImported,
-					"plays_matched":        plMatched,
+					"episodes_imported":    progress.EpisodesImported,
+					"episodes_created":     progress.EpisodesCreated,
+					"plays_imported":       progress.PlaysImported,
+					"plays_created":        progress.PlaysCreated,
+					"plays_matched":        progress.PlaysMatched,
 					"current_episode_date": currentDate,
 					"updated_at":           time.Now(),
 				})
@@ -478,7 +484,9 @@ func importResultOutcome(res *contracts.RadioImportResult, episodesFound int) sy
 		status:           terminalStatus(false, len(errs)),
 		episodesFound:    episodesFound,
 		episodesImported: res.EpisodesImported,
+		episodesCreated:  res.EpisodesCreated,
 		playsImported:    res.PlaysImported,
+		playsCreated:     res.PlaysCreated,
 		playsMatched:     res.PlaysMatched,
 		playsUnmatched:   unmatched,
 		errs:             errs,
@@ -520,7 +528,9 @@ func discoverOutcome(disc *contracts.RadioDiscoverResult, imp *contracts.RadioIm
 	return syncOutcome{
 		status:           terminalStatus(false, len(errs)),
 		episodesImported: imp.EpisodesImported,
+		episodesCreated:  imp.EpisodesCreated,
 		playsImported:    imp.PlaysImported,
+		playsCreated:     imp.PlaysCreated,
 		playsMatched:     imp.PlaysMatched,
 		playsUnmatched:   unmatched,
 		errs:             errs,

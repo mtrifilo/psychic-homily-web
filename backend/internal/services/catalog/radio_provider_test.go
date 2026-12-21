@@ -2336,6 +2336,7 @@ func (suite *RadioImportIntegrationTestSuite) TestImportPlays_DedupOnReimport() 
 	ipo, err := suite.radioService.importPlays(ep.ID, plays)
 	suite.Require().NoError(err)
 	suite.Equal(3, ipo.Imported)
+	suite.Equal(3, ipo.Inserted, "first import inserts every row")
 
 	var dbCount int64
 	suite.db.Model(&catalogm.RadioPlay{}).Where("episode_id = ?", ep.ID).Count(&dbCount)
@@ -2345,6 +2346,7 @@ func (suite *RadioImportIntegrationTestSuite) TestImportPlays_DedupOnReimport() 
 	ipo2, err := suite.radioService.importPlays(ep.ID, plays)
 	suite.Require().NoError(err, "re-importing duplicates must not error")
 	suite.Equal(3, ipo2.Imported, "importPlays returns attempted count for play_count stability")
+	suite.Equal(0, ipo2.Inserted, "a re-import of stored plays inserts nothing")
 
 	suite.db.Model(&catalogm.RadioPlay{}).Where("episode_id = ?", ep.ID).Count(&dbCount)
 	suite.Equal(int64(3), dbCount, "re-import must not insert duplicate rows")
@@ -2378,12 +2380,42 @@ func (suite *RadioImportIntegrationTestSuite) TestImportPlays_PartialOverlapInse
 		{Position: 1, ArtistName: "Deerhunter", TrackTitle: &track2, AirTimestamp: &ts2},
 		{Position: 2, ArtistName: "Cocteau Twins", TrackTitle: &track3, AirTimestamp: &ts3},
 	}
-	_, err = suite.radioService.importPlays(ep.ID, secondBatch)
+	ipo, err := suite.radioService.importPlays(ep.ID, secondBatch)
 	suite.Require().NoError(err, "partial overlap must not roll back the batch")
+	suite.Equal(3, ipo.Imported, "attempted count includes the two duplicates")
+	suite.Equal(1, ipo.Inserted, "only the new row is counted as inserted")
 
 	var dbCount int64
 	suite.db.Model(&catalogm.RadioPlay{}).Where("episode_id = ?", ep.ID).Count(&dbCount)
 	suite.Equal(int64(3), dbCount, "must end with 3 rows (2 original + 1 new)")
+}
+
+// An import larger than one 100-row insert batch counts the rows inserted
+// across every batch, not only the last batch's. The stored duplicates sit in
+// the first and the last batch, so a count of any single batch is wrong.
+func (suite *RadioImportIntegrationTestSuite) TestImportPlays_MultiBatchCountsInsertedAcrossBatches() {
+	station := suite.createStation("KEXP")
+	show := suite.createShow(station.ID, "Morning Show")
+	ep := suite.createEpisode(show.ID, "2026-01-15")
+
+	plays := make([]RadioPlayImport, 250)
+	for i := range plays {
+		title := fmt.Sprintf("Track %d", i)
+		plays[i] = RadioPlayImport{Position: i, ArtistName: fmt.Sprintf("Artist %d", i), TrackTitle: &title}
+	}
+	stored := append(append([]RadioPlayImport{}, plays[0:60]...), plays[210:240]...)
+	first, err := suite.radioService.importPlays(ep.ID, stored)
+	suite.Require().NoError(err)
+	suite.Equal(90, first.Inserted)
+
+	ipo, err := suite.radioService.importPlays(ep.ID, plays)
+	suite.Require().NoError(err)
+	suite.Equal(250, ipo.Imported, "attempted count includes the 90 stored plays")
+	suite.Equal(160, ipo.Inserted, "inserted count spans all three batches")
+
+	var dbCount int64
+	suite.db.Model(&catalogm.RadioPlay{}).Where("episode_id = ?", ep.ID).Count(&dbCount)
+	suite.Equal(int64(250), dbCount)
 }
 
 // PSY-888: ON CONFLICT DO NOTHING only masks UNIQUE violations. Other

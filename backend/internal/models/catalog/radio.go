@@ -1150,7 +1150,7 @@ func (RadioImportJob) TableName() string { return "radio_import_jobs" }
 // P2 unification must widen radio_import_jobs' int4 ids when carrying rows over —
 // this table is BIGINT throughout, matching the BIGSERIAL parent PKs.)
 type RadioSyncRun struct {
-	ID        uint  `gorm:"primaryKey"`
+	ID uint `gorm:"primaryKey"`
 	// StationID is NULL only on global rematch runs (run_type='rematch' with no
 	// station filter). All discover/fetch/backfill/station-scoped runs set it.
 	StationID *uint `gorm:"column:station_id"`
@@ -1178,9 +1178,16 @@ type RadioSyncRun struct {
 	StartedAt  time.Time  `gorm:"column:started_at;not null;default:now()"`
 	FinishedAt *time.Time `gorm:"column:finished_at"`
 
+	// EpisodesImported counts the listed episodes the run handled without error,
+	// whether or not it inserted them; PlaysImported counts the plays it tried to
+	// insert. EpisodesCreated and PlaysCreated count only the radio_episodes and
+	// radio_plays rows the run itself inserted. A row written before the created
+	// columns existed reads 0 in both, meaning not counted.
 	EpisodesFound    int `gorm:"column:episodes_found;not null;default:0"`
 	EpisodesImported int `gorm:"column:episodes_imported;not null;default:0"`
+	EpisodesCreated  int `gorm:"column:episodes_created;not null;default:0"`
 	PlaysImported    int `gorm:"column:plays_imported;not null;default:0"`
+	PlaysCreated     int `gorm:"column:plays_created;not null;default:0"`
 	PlaysMatched     int `gorm:"column:plays_matched;not null;default:0"`
 	PlaysUnmatched   int `gorm:"column:plays_unmatched;not null;default:0"`
 	PlaysDropped     int `gorm:"column:plays_dropped;not null;default:0"`
