@@ -52,7 +52,7 @@
 # gone, leaves the home directory as it was before install, and twice equals
 # once.
 #
-# Run locally:
+# Runs in CI (Migration Lint) and locally:
 #   bash scripts/source-refresh-job_test.sh
 #
 # Needs bash, git, jq and python3. No macOS tool is required: where plutil is
