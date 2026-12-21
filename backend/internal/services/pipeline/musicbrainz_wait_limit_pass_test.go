@@ -87,7 +87,7 @@ func TestBackoffWaitLimit_NightlyPass(t *testing.T) {
 		require.Len(t, reached, 1, "one line when the limit is reached")
 		t.Logf("log: %s", reached[0])
 		assert.Contains(t, reached[0], "lookups_done=2 lookups_left=8")
-		assert.Contains(t, reached[0], "backoff_wait_limit=400ms")
+		assert.Contains(t, reached[0], "backoff_wait_limit_ms=400")
 		warns := passWarns(logs)
 		require.Len(t, warns, 1, "one WARN per pass, none per artist")
 		t.Logf("log: %s", warns[0])
@@ -127,5 +127,33 @@ func TestBackoffWaitLimit_NightlyPass(t *testing.T) {
 		require.Len(t, warns, 1)
 		t.Logf("log: %s", warns[0])
 		assert.Contains(t, warns[0], "last_retry_after=1")
+	})
+
+	t.Run("a cancel during that Retry-After wait ends the pass without another request", func(t *testing.T) {
+		mbids := []string{"mbid-rc1", "mbid-rc2", "mbid-rc3", "mbid-rc4"}
+		p.seed(t, mbids)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		fake := newFakeMBRelsServer(t, nil, func(int) bool { return false })
+		// Request 3 is artist 2's, so the cancel lands while artist 3 waits
+		// for the one-second pause it started.
+		fake.set(func(n int) bool {
+			if n == 3 {
+				time.AfterFunc(300*time.Millisecond, cancel)
+			}
+			return n == 1 || n == 3
+		}, "1")
+		svc := newPassService(p.db, pipeline.NewMusicBrainzClientForTest(fake.server.URL, time.Millisecond, 10*time.Millisecond, 2*time.Second, 11, 3))
+
+		start := time.Now()
+		_, err := svc.DeriveMusicBrainzArtistRelsWithOptions(ctx,
+			catalog.MusicBrainzArtistRelsOptions{BackoffWaitLimit: 100 * time.Millisecond})
+		took := time.Since(start)
+		t.Logf("pass returned %v after %v with %d requests", err, took.Round(time.Millisecond), len(fake.requests()))
+
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Len(t, fake.requests(), 3, "no request after the cancel")
+		assert.Less(t, took, 1900*time.Millisecond, "the wait ended at the cancel, not at the end of the pause")
+		assert.True(t, p.staleEdgeKept(t, mbids[0], mbids[len(mbids)-1]), "a cancelled pass writes nothing")
 	})
 }

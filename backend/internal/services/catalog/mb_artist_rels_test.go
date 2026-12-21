@@ -478,7 +478,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDeriveMusicBrain
 
 	out := logs.String()
 	suite.Equal(1, strings.Count(out, "reached its back-off wait limit"), "one line when the limit is reached")
-	suite.Contains(out, "lookups_done=2 lookups_left=3 backoff_wait=11s backoff_wait_limit=10s")
+	suite.Contains(out, "lookups_done=2 lookups_left=3 backoff_wait_ms=11000 backoff_wait_limit_ms=10000")
 	suite.Equal(1, strings.Count(out, "level=WARN"), "one WARN per pass")
 	suite.Contains(out, "backoff_wait_limit_reached=true lookups_after_wait_limit=3")
 }

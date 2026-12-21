@@ -72,18 +72,20 @@ type MBArtistRelsLookups interface {
 	// LookupArtistArtistRelationsOnce sends the lookup once at the shared pace
 	// and never retries a decline, which wraps ErrMBLookupDeclined and never
 	// ErrMBRetriesSuspended. A lookup refused unsent because a Retry-After
-	// pause is running waits for that pause to end, once, and is then sent.
+	// pause is running waits for that pause to end and is asked once more; a
+	// second refusal is a failed lookup.
 	LookupArtistArtistRelationsOnce(ctx context.Context, mbid string) ([]MBArtistRel, MBLookupReport, error)
 }
 
 // mbArtistRelsPassBackoffWaitLimit bounds a pass's total back-off wait. Once
-// the pass has waited this long, its remaining lookups are sent once each, so
-// the pass waits about this limit in back-off, plus any Retry-After pauses
-// MusicBrainz asks for after it, on top of its unretried duration. Two hours
-// is sized so that a full pass whose declines clear on the first retry (an
-// estimated 1.2 hours of waiting) never reaches it, while a pass whose
-// declines come four or five in a row ends after about four hours instead of
-// more than a day.
+// the pass has waited this long, its remaining lookups are sent once each and
+// wait only for Retry-After pauses MusicBrainz asks for, at most one pause
+// (capped by the client at two minutes) per lookup. Without Retry-After, a
+// pass therefore waits at most about this limit on top of its unretried
+// duration. Two hours is sized from an estimate of about 1.2 hours of waiting
+// for a full pass whose declines clear on the first retry, which fits under
+// it; a pass whose declines come four or five in a row would otherwise wait
+// for more than a day.
 const mbArtistRelsPassBackoffWaitLimit = 2 * time.Hour
 
 var (
@@ -287,8 +289,8 @@ func (s *ArtistRelationshipService) deriveMusicBrainzArtistRels(ctx context.Cont
 		}
 
 		// The limit is checked as each lookup starts, so the lookup during
-		// which the total crosses it finishes its own retries: the pass can
-		// wait past the limit by at most that one lookup's waits.
+		// which the total crosses it finishes its own retries: the retrying
+		// lookups wait past the limit by at most that one lookup's waits.
 		lookup := lookups.LookupArtistArtistRelations
 		if result.BackoffWait >= waitLimit {
 			if !result.BackoffWaitLimitReached {
@@ -296,8 +298,8 @@ func (s *ArtistRelationshipService) deriveMusicBrainzArtistRels(ctx context.Cont
 				slog.Info("musicbrainz artist-rels pass reached its back-off wait limit; the remaining lookups are sent once each",
 					"lookups_done", i,
 					"lookups_left", len(artists)-i,
-					"backoff_wait", result.BackoffWait,
-					"backoff_wait_limit", waitLimit,
+					"backoff_wait_ms", result.BackoffWait.Milliseconds(),
+					"backoff_wait_limit_ms", waitLimit.Milliseconds(),
 				)
 			}
 			lookup = lookups.LookupArtistArtistRelationsOnce

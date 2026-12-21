@@ -73,7 +73,8 @@ func main() {
 	fmt.Println()
 
 	svc := catalog.NewArtistRelationshipService(database)
-	// The adapter gives the pass its own retrying view of the client.
+	// The adapter gives the pass its own retrying view of the client; it takes
+	// the plain client because its send-once lookups use the client as given.
 	svc.SetArtistRelsClient(mbadapter.NewArtistRelsAdapter(pipeline.NewMusicBrainzClient()))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -170,6 +171,26 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestRelationshipDeri
 	suite.Equal(int64(1), suite.countAutoDerived(catalogm.RelationshipTypeSharedBills))
 	suite.Equal(int64(1), suite.countAutoDerived(catalogm.RelationshipTypeSharedLabel))
 	suite.Equal(int64(1), suite.countAutoDerived(catalogm.RelationshipTypeMemberOf))
+}
+
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestRelationshipDerivation_SummaryReportsBackoffWaitLimit() {
+	suite.seedSharedBillAndLabel()
+	client := &waitLimitMBRels{reports: map[string]MBLookupReport{
+		"mbid-derive-a": {Declines: 1, Retries: 1, BackoffWait: mbArtistRelsPassBackoffWaitLimit},
+	}}
+	logs := &bytes.Buffer{}
+	svc := suite.newDerivationService(client, logs)
+
+	svc.RunDerivationCycle(context.Background())
+
+	suite.Equal([]string{"retrying:mbid-derive-a", "once:mbid-derive-b"}, client.calls)
+	var summary string
+	for _, line := range strings.Split(logs.String(), "\n") {
+		if strings.Contains(line, "musicbrainz artist-rels derivation complete") {
+			summary = line
+		}
+	}
+	suite.Contains(summary, "backoff_wait_limit_reached=true lookups_after_wait_limit=1")
 }
 
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestRelationshipDerivation_CancelledContextStartsNoStep() {
