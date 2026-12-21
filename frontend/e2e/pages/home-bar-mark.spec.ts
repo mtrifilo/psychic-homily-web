@@ -316,8 +316,9 @@ test.describe('Phone bar mark (signed in, 390)', () => {
     await page.waitForTimeout(ARRIVAL_WATCH_MS)
     expect((await readFlatCanvas(mark)).strokes, 'the arrival played again on coming back').toBe(0)
 
-    // Nor does a fresh load in the same tab.
-    await page.reload()
+    // Nor does a fresh load of home in the same tab (a load by path, not a
+    // reload: the URL is not checked above).
+    await page.goto('/')
     await expectCanvas2DRig(mark)
     await page.waitForTimeout(ARRIVAL_WATCH_MS)
     expect((await readFlatCanvas(mark)).strokes, 'the arrival played again on a fresh load').toBe(0)
