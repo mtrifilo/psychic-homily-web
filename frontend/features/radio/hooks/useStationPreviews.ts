@@ -16,6 +16,10 @@ const isTransient = (status: PreviewStatus) => status === 'timeout' || status ==
  *  cache, so a few seconds later the answer is usually there. */
 export const STATION_PREVIEWS_REREAD_MS = 5_000
 
+/** The previews' staleTime: 60 s, as in useStationNowPlaying, because the
+ *  live mark is the half that goes stale first. */
+const STATION_PREVIEWS_STALE_MS = 60 * 1000
+
 /**
  * Merges a new response over the cached one: a latest episode that now
  * answers `timeout` or `error` keeps its last `ok` value, so a slow refetch
@@ -85,9 +89,8 @@ function wait(ms: number, signal: AbortSignal) {
  * answer and is not retried, so a struggling server gets one extra request,
  * never a loop.
  *
- * staleTime is 60 s, as in useStationNowPlaying: the live mark is the half
- * that goes stale first. The cost is that the episode half, which
- * useStationEpisodes keeps for 5 min, is re-read as often.
+ * The cost of STATION_PREVIEWS_STALE_MS is that the episode half, which
+ * useStationEpisodes keeps for 5 min, is re-read as often as the live mark.
  *
  * `enabled: false` holds the request back (a caller waiting for its section
  * to near the viewport); cached data is still returned meanwhile.
@@ -119,7 +122,13 @@ export function useStationPreviews(
       )
       if (!hasTransientAnswer(first)) return first
 
-      queryClient.setQueryData(queryKey, first)
+      // Written as already stale: if the read is cancelled during the wait
+      // (the section unmounts), React Query reverts to this answer, and a
+      // fresh timestamp would keep the next mount from asking again. While
+      // the read runs, a mounting observer joins it rather than starting one.
+      queryClient.setQueryData(queryKey, first, {
+        updatedAt: Date.now() - STATION_PREVIEWS_STALE_MS,
+      })
       await wait(STATION_PREVIEWS_REREAD_MS, signal)
       try {
         return keepLastAiredEpisode(first, await read())
@@ -129,6 +138,6 @@ export function useStationPreviews(
       }
     },
     enabled: enabled && slugs.length > 0,
-    staleTime: 60 * 1000,
+    staleTime: STATION_PREVIEWS_STALE_MS,
   })
 }

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, renderHook, waitFor } from '@testing-library/react'
-import { createWrapper } from '@/test/utils'
+import { QueryClient } from '@tanstack/react-query'
+import { createWrapper, createWrapperWithClient } from '@/test/utils'
 import { radioQueryKeys } from '../api'
 import type {
   RadioNowPlaying,
@@ -219,6 +220,36 @@ describe('useStationPreviews', () => {
       await advance(STATION_PREVIEWS_REREAD_MS)
       await waitFor(() => expect(result.current.kexp?.now_playing).toEqual(onAir))
       expect(mockApiRequest).toHaveBeenCalledTimes(3)
+    })
+
+    it('asks again on the next mount when the section unmounts during the wait', async () => {
+      // gcTime keeps the reverted answer cached across the unmount, as the
+      // app's client does; the shared test client collects it at once.
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+      })
+      const wrapper = createWrapperWithClient(queryClient)
+      mockApiRequest
+        .mockResolvedValueOnce({ stations: [timedOutNowPlaying] })
+        .mockResolvedValueOnce({ stations: [entry()] })
+
+      const first = renderHook(() => useStationPreviews(['kexp']).data, { wrapper })
+      await waitFor(() => expect(first.result.current).toBeDefined())
+      first.unmount()
+      await advance(STATION_PREVIEWS_REREAD_MS * 2)
+      // The wait was cancelled, so its second request never went out.
+      expect(mockApiRequest).toHaveBeenCalledTimes(1)
+      expect(queryClient.getQueryData(radioQueryKeys.stationPreviews(['kexp']))).toEqual({
+        stations: [timedOutNowPlaying],
+      })
+
+      const again = renderHook(() => useStationPreviews(['kexp']).data, { wrapper })
+      await waitFor(() =>
+        expect(again.result.current?.stations?.[0].now_playing).toEqual(onAir)
+      )
+      expect(mockApiRequest).toHaveBeenCalledTimes(2)
+      again.unmount()
+      queryClient.clear()
     })
 
     it('does not ask again when every answer is ok or not_found', async () => {
