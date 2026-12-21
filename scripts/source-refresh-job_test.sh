@@ -813,7 +813,12 @@ rm -f "$CONTROL/zsh-broken"
 cat >"$TMP/hung-upload-pack" <<STUB
 #!/usr/bin/env bash
 echo \$\$ >>"$CONTROL/upload-pack-pids"
-ps -o ppid= -p \$\$ | tr -d ' ' >>"$CONTROL/fetch-git-pids"
+# The nearest git above: on Linux, dash's sh -c sits between git and here.
+p=\$PPID
+while [ "\$p" -gt 1 ] && [ "\$(basename "\$(ps -o comm= -p "\$p")")" != git ]; do
+  p=\$(ps -o ppid= -p "\$p" | tr -d ' ')
+done
+echo "\$p" >>"$CONTROL/fetch-git-pids"
 while :; do sleep 0.1; done
 STUB
 chmod +x "$TMP/hung-upload-pack"
