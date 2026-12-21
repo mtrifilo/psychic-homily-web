@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -323,17 +324,23 @@ func TestRemoveVote_MissingType(t *testing.T) {
 	testhelpers.AssertHumaError(t, err, 422)
 }
 
-// voteErrorCases are the service answers both vote handlers translate.
-var voteErrorCases = []struct {
+type voteErrorCase struct {
 	name   string
 	err    error
 	status int
-}{
+}
+
+// voteErrorCases are the service answers both vote handlers translate.
+var voteErrorCases = []voteErrorCase{
 	{"computed link refused", apperrors.ErrArtistRelationshipComputed(), 422},
 	{"relationship not found", apperrors.ErrArtistRelationshipNotFound(), 404},
-	{"vote not found", apperrors.ErrArtistRelationshipVoteNotFound(), 404},
 	{"infrastructure fault", fmt.Errorf("pq: connection reset"), 500},
 }
+
+// removeVoteErrorCases adds the answer only RemoveVote gives: the caller has no
+// vote to remove.
+var removeVoteErrorCases = append(slices.Clone(voteErrorCases),
+	voteErrorCase{"vote not found", apperrors.ErrArtistRelationshipVoteNotFound(), 404})
 
 // TestVote_InfrastructureFaultHidesInternalText pins that a 500 from either
 // vote endpoint carries a fixed message, never the wrapped database error.
@@ -381,7 +388,7 @@ func TestVote_MapsServiceErrors(t *testing.T) {
 }
 
 func TestRemoveVote_MapsServiceErrors(t *testing.T) {
-	for _, tc := range voteErrorCases {
+	for _, tc := range removeVoteErrorCases {
 		t.Run(tc.name, func(t *testing.T) {
 			h := NewArtistRelationshipHandler(
 				&testhelpers.MockArtistRelationshipService{

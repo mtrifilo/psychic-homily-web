@@ -25,8 +25,8 @@ var fixedRelationshipTime = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
 // seedRelationship inserts one artist_relationships row with a chosen
 // auto_derived flag, score and a past updated_at, and returns its canonical
-// pair. Unlike insertRel it sets the flag and updated_at, which the vote tests
-// compare before and after.
+// pair. Unlike insertRel, it lets the caller choose auto_derived and fixes
+// updated_at, which the vote tests compare before and after.
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) seedRelationship(aID, bID uint, relType string, score float32, autoDerived bool) (uint, uint) {
 	src, tgt := catalogm.CanonicalOrder(aID, bID)
 	suite.Require().NoError(suite.db.Exec(
@@ -222,15 +222,19 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) failNthVoteCount(n i
 }
 
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestVoteAndRemoveVote_CountErrorWritesNothing() {
+	// Each op acts for voter1, who has an upvote, or for newcomer, who has none.
 	ops := []struct {
 		name string
-		run  func(a1, a2, userID uint) error
+		run  func(a1, a2, voter1, newcomer uint) error
 	}{
-		{"changed vote", func(a1, a2, userID uint) error {
-			return suite.svc.Vote(a1, a2, catalogm.RelationshipTypeSimilar, userID, false)
+		{"new vote", func(a1, a2, _, newcomer uint) error {
+			return suite.svc.Vote(a1, a2, catalogm.RelationshipTypeSimilar, newcomer, true)
 		}},
-		{"removed vote", func(a1, a2, userID uint) error {
-			return suite.svc.RemoveVote(a1, a2, catalogm.RelationshipTypeSimilar, userID)
+		{"changed vote", func(a1, a2, voter1, _ uint) error {
+			return suite.svc.Vote(a1, a2, catalogm.RelationshipTypeSimilar, voter1, false)
+		}},
+		{"removed vote", func(a1, a2, voter1, _ uint) error {
+			return suite.svc.RemoveVote(a1, a2, catalogm.RelationshipTypeSimilar, voter1)
 		}},
 	}
 	for _, op := range ops {
@@ -242,13 +246,14 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestVoteAndRemoveVot
 				a2 := suite.createArtist("Band B" + suffix)
 				u1 := suite.createUser("voter1")
 				u2 := suite.createUser("voter2")
+				newcomer := suite.createUser("newcomer")
 				src, tgt := suite.seedRelationship(a1, a2, catalogm.RelationshipTypeSimilar, 0.85, false)
 				suite.seedVote(src, tgt, catalogm.RelationshipTypeSimilar, u1.ID, 1)
 				suite.seedVote(src, tgt, catalogm.RelationshipTypeSimilar, u2.ID, 1)
 				before := suite.relationshipStateOf(src, tgt, catalogm.RelationshipTypeSimilar)
 
 				injected := suite.failNthVoteCount(failing)
-				err := op.run(a1, a2, u1.ID)
+				err := op.run(a1, a2, u1.ID, newcomer.ID)
 				suite.Require().ErrorIs(err, injected)
 
 				suite.Assert().Equal(before, suite.relationshipStateOf(src, tgt, catalogm.RelationshipTypeSimilar),

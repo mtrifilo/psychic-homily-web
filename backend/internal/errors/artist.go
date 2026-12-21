@@ -28,8 +28,10 @@ const (
 	// non-ArtistError maps to, which would swallow the one sentence that tells
 	// the submitter how to fix the value.
 	CodeArtistInvalidField = "ARTIST_INVALID_FIELD"
-	// CodeArtistRelationshipNotFound indicates the artist pair has no stored
-	// or query-time connection of the kind the caller addressed.
+	// CodeArtistRelationshipNotFound indicates the artist pair has no
+	// connection of the kind the caller addressed. Provenance looks for a
+	// stored or query-time connection of any type; a vote looks only for a
+	// stored row of the requested type.
 	CodeArtistRelationshipNotFound = "ARTIST_RELATIONSHIP_NOT_FOUND"
 	// CodeArtistRelationshipComputed indicates a vote addressed a computed
 	// (auto_derived) link. Votes are accepted only on hand-made links, so that

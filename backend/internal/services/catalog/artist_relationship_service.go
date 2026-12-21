@@ -203,11 +203,10 @@ func (s *ArtistRelationshipService) DeleteRelationship(artistA, artistB uint, re
 // ErrArtistRelationshipComputed when it is auto_derived: a vote never touches a
 // computed link.
 //
-// It takes no row lock: a vote writes its vote row before the relationship's
-// score, the order in which relationship deletes remove votes and then the
-// relationship, and locking the relationship row first would invert that order
-// and let a vote deadlock with a delete. recalculateScore re-checks the flag
-// in its own write, which is what makes the refusal hold under concurrency;
+// It takes no row lock, so a vote locks its vote row before the relationship
+// row, the same order in which relationship deletes remove votes and then the
+// relationship. recalculateScore repeats the auto_derived condition in its
+// write, so a row that is computed by then still gets no score from a vote;
 // this check refuses before any vote row is written.
 func requireHandMadeRelationship(tx *gorm.DB, src, tgt uint, relType string) error {
 	var rel catalogm.ArtistRelationship
