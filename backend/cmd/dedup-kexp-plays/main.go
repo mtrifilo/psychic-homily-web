@@ -1,0 +1,318 @@
+// Command dedup-kexp-plays removes the extra stored copies of KEXP plays: a
+// play (one KEXP play id on one KEXP station) stored under more than one
+// episode keeps exactly one row and loses the others.
+//
+// Which copy stays:
+//
+//  1. KEXP's filing. Every episode holding a copy is fetched from KEXP with
+//     the provider's FetchPlaylist, which returns the plays KEXP files under
+//     that broadcast. When exactly one holder's answer returns the play, that
+//     holder keeps its row.
+//  2. The clock, when every holder answered but the answers name no holder or
+//     several: the copy in the episode that started most recently at or
+//     before the play's air time stays.
+//  3. Equal starts: the copy in the episode with the lower id stays.
+//
+// A play is left alone, and listed, when its copies carry two different
+// non-empty links in artist_id, release_id or label_id (a conflict), when any
+// holder's fetch failed or a holder has no KEXP broadcast id, or when the
+// clock cannot place it. Before a copy is removed, a link the kept row lacks
+// moves onto the kept row in the same transaction (see planMatchMove). Rows
+// are only deleted: no row is inserted or moved to another episode, no
+// dedup_key and no position is written.
+//
+// Usage:
+//
+//	go run ./cmd/dedup-kexp-plays --out plan.json --cache-dir kexp-cache    # plan (default): writes nothing to the database
+//	go run ./cmd/dedup-kexp-plays --confirm --plan plan.json                # apply that plan
+//	go run ./cmd/dedup-kexp-plays ... --env .env.stage                      # target a specific env
+//
+// The plan step reads the database in one read-only transaction, then fetches
+// each affected episode from KEXP one at a time through the importer's
+// provider, whose requests wait on its rate limiter. Each successful answer is
+// saved in --cache-dir and reused by a later run, so an interrupted plan
+// resumes; failed fetches are not saved and are retried. The plan file names
+// every row to remove, the row kept for it, and the rule that decided.
+//
+// The apply step removes exactly the plan's rows, in batches of --batch-size
+// plays, each batch in its own transaction; it never calls KEXP and never
+// decides anything. Each row is re-checked first: a removed row must still
+// exist as the same play under the same episode, and the kept row must too,
+// or the row (or the whole play, for the kept row) is skipped and counted.
+// A failed batch rolls back and stops the run. Applying the same plan again
+// removes nothing. After a complete apply, episode play counts are reconciled.
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"sync/atomic"
+	"time"
+
+	"github.com/joho/godotenv"
+	"gorm.io/gorm"
+
+	"psychic-homily-backend/db"
+	"psychic-homily-backend/internal/config"
+	"psychic-homily-backend/internal/services/catalog"
+)
+
+const (
+	defaultBatchSize = 200
+	maxBatchSize     = 5000
+)
+
+// options are the parsed command-line choices.
+type options struct {
+	confirm     bool
+	planPath    string
+	outPath     string
+	cacheDir    string
+	envFile     string
+	kexpBaseURL string
+	batchSize   int
+}
+
+func main() {
+	var opts options
+	flag.BoolVar(&opts.confirm, "confirm", false, "Apply the plan given with --plan (default: plan only, no database writes)")
+	flag.StringVar(&opts.planPath, "plan", "", "Plan file to apply (with --confirm)")
+	flag.StringVar(&opts.outPath, "out", "", "New file to receive the plan (plan step; never overwritten)")
+	flag.StringVar(&opts.cacheDir, "cache-dir", "", "Directory holding each broadcast's KEXP answer, reused by a re-run (plan step)")
+	flag.StringVar(&opts.envFile, "env", "", "Path to a .env file whose values override the shell; without it, .env.development or else .env fills only unset variables")
+	flag.StringVar(&opts.kexpBaseURL, "kexp-base-url", "", "Loopback base URL of a fake KEXP API, for local testing only (plan step)")
+	flag.IntVar(&opts.batchSize, "batch-size", defaultBatchSize, "Plays per apply transaction")
+	flag.Parse()
+
+	if err := validateOptions(opts); err != nil {
+		log.Fatal(err)
+	}
+	loadEnv(opts.envFile)
+	cfg, err := config.Load()
+	if err != nil {
+		log.Fatalf("load config: %v", err)
+	}
+	if err := db.Connect(cfg); err != nil {
+		log.Fatalf("connect db: %v", err)
+	}
+	database := db.GetDB()
+	target := databaseIdentity(database)
+
+	if opts.confirm {
+		fmt.Printf("=== Remove doubled KEXP plays: APPLY ===\nTarget: ENVIRONMENT=%q db=%s\n\n", os.Getenv(config.EnvEnvironment), target)
+		if err := runApply(database, opts, os.Stdout); err != nil {
+			log.Fatalf("apply: %v", err)
+		}
+		return
+	}
+
+	fmt.Printf("=== Remove doubled KEXP plays: PLAN (no database writes) ===\nTarget: ENVIRONMENT=%q db=%s\n\n", os.Getenv(config.EnvEnvironment), target)
+	counter := &countingTransport{base: http.DefaultTransport}
+	provider, err := newProvider(opts.kexpBaseURL, counter)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer provider.Close()
+	if err := runPlan(database, provider, counter, opts, target, os.Stdout); err != nil {
+		log.Fatalf("plan: %v", err)
+	}
+}
+
+// validateOptions rejects flag combinations the command refuses to run.
+func validateOptions(opts options) error {
+	switch {
+	case opts.confirm && opts.planPath == "":
+		return errors.New("--confirm requires --plan <file>: apply removes only the rows a reviewed plan names")
+	case !opts.confirm && opts.planPath != "":
+		return errors.New("--plan applies only with --confirm")
+	case opts.confirm && (opts.outPath != "" || opts.cacheDir != "" || opts.kexpBaseURL != ""):
+		return errors.New("--out, --cache-dir and --kexp-base-url belong to the plan step; apply reads only --plan")
+	case !opts.confirm && opts.outPath == "":
+		return errors.New("the plan step requires --out <new file>")
+	case !opts.confirm && opts.cacheDir == "":
+		return errors.New("the plan step requires --cache-dir <directory>")
+	case opts.batchSize < 1 || opts.batchSize > maxBatchSize:
+		return fmt.Errorf("--batch-size must be between 1 and %d", maxBatchSize)
+	}
+	if opts.kexpBaseURL != "" {
+		if err := requireLoopback(opts.kexpBaseURL); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// requireLoopback accepts only an http(s) URL on a loopback host: a fake KEXP
+// API is fetched with no rate limit, so the real API is never reached this way.
+func requireLoopback(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return fmt.Errorf("--kexp-base-url %q is not an http(s) URL", raw)
+	}
+	host := u.Hostname()
+	if host == "localhost" {
+		return nil
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return nil
+	}
+	return fmt.Errorf("--kexp-base-url must be a loopback address, got host %q", host)
+}
+
+// newProvider returns the importer's KEXP provider, or one aimed at a local
+// fake API. Both send every request through counter.
+func newProvider(fakeBaseURL string, counter *countingTransport) (*catalog.KEXPProvider, error) {
+	if fakeBaseURL == "" {
+		// The real API: NewKEXPProvider paces every request on its own rate
+		// limiter, as the importer does, and its client uses the default
+		// transport, which counter wraps.
+		http.DefaultTransport = counter
+		return catalog.NewKEXPProvider(), nil
+	}
+	return catalog.NewKEXPProviderWithClient(&http.Client{Timeout: 30 * time.Second, Transport: counter}, fakeBaseURL), nil
+}
+
+// countingTransport counts HTTP requests and those that failed (a transport
+// error or a status other than 200).
+type countingTransport struct {
+	base     http.RoundTripper
+	requests atomic.Int64
+	failures atomic.Int64
+}
+
+func (c *countingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	c.requests.Add(1)
+	resp, err := c.base.RoundTrip(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		c.failures.Add(1)
+	}
+	return resp, err
+}
+
+// runPlan computes the plan and writes it to opts.outPath. It writes nothing
+// to the database.
+func runPlan(database *gorm.DB, fetcher playlistFetcher, counter *countingTransport, opts options, target string, w io.Writer) error {
+	if _, err := os.Stat(opts.outPath); err == nil {
+		return fmt.Errorf("plan file %s already exists; choose a new path", opts.outPath)
+	}
+	cache, err := newAnswerCache(opts.cacheDir)
+	if err != nil {
+		return err
+	}
+	snap, err := loadSnapshot(database)
+	if err != nil {
+		return err
+	}
+	toFetch := episodesToFetch(snap)
+	_, _ = fmt.Fprintf(w, "Doubled plays: %d, held by %d episodes; %d episodes to ask KEXP about (cache: %s)\n\n",
+		len(snap.Plays), len(snap.Episodes), len(toFetch), opts.cacheDir)
+
+	answers, stats, err := fetchAnswers(toFetch, snap.Episodes, fetcher, cache, w)
+	if err != nil {
+		return err
+	}
+	plan := buildPlan(snap, answers, stats, target, time.Now().UTC())
+	if counter != nil {
+		plan.Summary.KEXPHTTPRequests = int(counter.requests.Load())
+		plan.Summary.KEXPHTTPFailures = int(counter.failures.Load())
+	}
+	if err := writePlanFile(opts.outPath, plan); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintln(w)
+	printSummary(w, plan.Summary)
+	_, _ = fmt.Fprintf(w, "\nPlan written to %s. Nothing was written to the database.\nApply it with: --confirm --plan %s\n", opts.outPath, opts.outPath)
+	return nil
+}
+
+// runApply removes the rows a plan names, then reconciles episode play counts.
+func runApply(database *gorm.DB, opts options, w io.Writer) error {
+	plan, err := readPlanFile(opts.planPath)
+	if err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(w, "Plan %s: generated %s against %s; %d plays, %d rows to remove\n\n",
+		opts.planPath, plan.GeneratedAt.Format(time.RFC3339), plan.Database, len(plan.Plays), plan.Summary.RowsToRemove)
+
+	stats, applyErr := applyPlan(database, plan, opts.batchSize, w)
+	printApplyStats(w, stats)
+	if applyErr != nil {
+		_, _ = fmt.Fprintf(w, "\nSTOPPED: %v\nThe batches above are committed. Applying the same plan again skips the rows already removed and goes on.\n", applyErr)
+		return applyErr
+	}
+
+	corrected, err := catalog.NewRadioService(database).ReconcilePlayCounts()
+	if err != nil {
+		return fmt.Errorf("rows removed, but reconciling episode play counts failed (the nightly radio janitor reconciles them): %w", err)
+	}
+	_, _ = fmt.Fprintf(w, "\nEpisode play counts reconciled: %d episodes corrected.\n", corrected)
+	_, _ = fmt.Fprint(w, staleDerivedData)
+	return nil
+}
+
+// staleDerivedData names the data derived from radio_plays that still counts
+// the removed rows until its own job next runs.
+const staleDerivedData = `
+Still stale until their own jobs next run:
+  - derived tracks (radio_tracks): rebuilt by the radio tracks rebuild loop (RADIO_TRACKS_REBUILD_INTERVAL_HOURS)
+  - radio co-play between artists (radio_artist_affinity and the artist links synced from it): rebuilt by the affinity cycle (RADIO_AFFINITY_INTERVAL_HOURS)
+`
+
+func printApplyStats(w io.Writer, s applyStats) {
+	p := func(format string, args ...any) { _, _ = fmt.Fprintf(w, format, args...) }
+	p("\n=== Apply result ===\n")
+	p("Batches committed:                            %d\n", s.BatchesCommitted)
+	p("Plays applied:                                %d\n", s.PlaysApplied)
+	p("Rows removed:                                 %d\n", s.RowsRemoved)
+	p("Kept rows given a match:                      %d (artist %d, release %d, label %d, admin mark %d, MusicBrainz ids %d on %d rows)\n",
+		s.MovesApplied.PlaysWithMove, s.MovesApplied.Artist, s.MovesApplied.Release, s.MovesApplied.Label,
+		s.MovesApplied.AdminSource, s.MovesApplied.MBFills, s.MovesApplied.KeptRowsWithMBFill)
+	p("Plays skipped, kept row gone or changed:      %d\n", s.PlaysSkippedKeptChanged)
+	p("Plays skipped, match changed since the plan:  %d\n", s.PlaysSkippedMatchChanged)
+	p("Rows skipped, already gone:                   %d\n", s.RowsSkippedGone)
+	p("Rows skipped, changed since the plan:         %d\n", s.RowsSkippedChanged)
+	p("Rows skipped, would lose a match:             %d\n", s.RowsSkippedWouldLoseMatch)
+}
+
+// databaseIdentity names the connected database as the server reports it,
+// with no credentials.
+func databaseIdentity(database *gorm.DB) string {
+	var row struct {
+		Name string
+		Addr *string
+	}
+	if err := database.Raw(`SELECT current_database() AS name, host(inet_server_addr()) AS addr`).Scan(&row).Error; err != nil {
+		return "unknown (" + err.Error() + ")"
+	}
+	addr := "local socket"
+	if row.Addr != nil {
+		addr = *row.Addr
+	}
+	return fmt.Sprintf("%s at %s", row.Name, addr)
+}
+
+// loadEnv loads an explicit --env file over the shell's environment, or else
+// the first of .env.development / .env without overriding it.
+func loadEnv(envFile string) {
+	if envFile != "" {
+		if err := godotenv.Overload(envFile); err != nil {
+			log.Fatalf("load env file %s: %v", envFile, err)
+		}
+		log.Printf("loaded env from %s", envFile)
+		return
+	}
+	for _, ef := range []string{".env.development", ".env"} {
+		if err := godotenv.Load(ef); err == nil {
+			log.Printf("loaded env from %s", ef)
+			return
+		}
+	}
+	log.Println("no .env loaded; using process environment")
+}
