@@ -2061,10 +2061,10 @@ func (suite *RadioServiceIntegrationTestSuite) TestGetEpisodes_SameDayAiredBeats
 // TestGetEpisodeByShowAndDate_SameDaySiblingsResolveToListWinner pins the
 // by-date resolution when no sibling has stored plays and none is on air: the
 // day-keyed lookup returns the row the list surfaces rank first. The
-// three-sibling insertion order makes every mutant of the latest-first keys
-// fail: future is the LOWEST id (an unordered First, primary-key ASC, picks
-// it), popup is the HIGHEST id (an air_date DESC, id DESC clause picks it),
-// and a sink-less starts_at DESC also picks future. The stored-plays key ties
+// three-sibling insertion order makes these mutants fail: future is the
+// LOWEST id (an unordered First, primary-key ASC, picks it), popup is the
+// HIGHEST id (an air_date DESC, id DESC clause picks it), and a sink-less
+// starts_at DESC also picks future. The stored-plays key ties
 // here; the same-day sibling tests in radio_same_day_siblings_test.go pin it.
 // Also exercises GORM's First composing with the custom raw Order (First
 // appends a primary-key ASC key after ours, unreachable behind id DESC).

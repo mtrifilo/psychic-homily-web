@@ -888,9 +888,10 @@ func (s *RadioService) GetEpisodeByShowAndDate(showID uint, airDate string) (*co
 	// later-today one, the same URL resolves to the aired row until the later
 	// window passes, then to the newly-aired row. The pick also depends on
 	// stored plays: a sibling with no stored plays that is not on air
-	// (windowless, open-ended, or past its end) yields the URL to an aired
-	// sibling that has stored plays or is on air, until its own plays are
-	// stored.
+	// (windowless, open-ended, or past its end) yields the URL to a sibling in
+	// the same sink group that has stored plays or is on air, until its own
+	// plays are stored; among siblings with the same start, one with stored
+	// plays wins.
 	err := s.db.Preload("Show.Station").
 		Where("show_id = ? AND air_date = ?", showID, airDate).
 		Order(episodeByDateOrderSQL("radio_episodes")).
@@ -1306,34 +1307,46 @@ func stationLocalAiredDateBoundSQL(prefix string) string {
 // selector (latestEpisodeForShow), the station-wide now-playing fallback
 // (latestStationPlayedEpisode), the shows directory and search, and the
 // as-heard-on episode rank. The by-date pick (episodeByDateOrderSQL) is this
-// order with one extra key, so its same-day winner differs from this order's
-// only where this order's winner has no stored plays and is not on air.
+// order with two stored-plays keys added, so its same-day winner differs from
+// this order's only where this order's winner has no stored plays.
 // `prefix` qualifies the columns ("re." in the joined feed query, "" in
 // single-table queries) and MUST be a compile-time literal: the result is
 // interpolated into ORDER BY unparameterized.
 func episodeLatestFirstOrderSQL(prefix string) string {
-	return episodeDayAndSinkOrderSQL(prefix) + ", " + episodeWindowOrderSQL(prefix)
+	return strings.Join([]string{
+		episodeDayOrderSQL(prefix),
+		episodeNotYetStartedOrderSQL(prefix),
+		episodeStartOrderSQL(prefix),
+		episodeIDOrderSQL(prefix),
+	}, ", ")
 }
 
 // episodeByDateOrderSQL is the single definition of which same-day row a
-// day-keyed URL (/radio/{station}/{show}/{date}) opens: episodeLatestFirstOrderSQL
-// with one key between the not-yet-started sink and the air window, which ranks
-// a row with no radio_plays rows that is not on air below its same-day
-// siblings. "On air" is ComputeEpisodeStatus's live rule evaluated at DB now():
-// started, with an end, and not yet past it, so a windowless row and a row
-// with a start and no end are never on air. Stored rows decide, not
-// play_count: the page renders the radio_plays rows, and the denormalized
-// counter can disagree with them (airedEpisodeVisibleSQL reads the counter
-// instead and is not a by-date pick). The key ties when every sibling has
-// stored plays, or when none has stored plays and none is on air; the
-// latest-first order then decides. Otherwise an empty row that is not on air
-// ranks below its siblings, so an on-air row with no plays yet beats a
-// later-starting empty row that is not on air. The pick moves whenever a
-// sibling's plays are stored or removed, on any day, as well as when a window
-// opens or closes. Used by the by-date detail lookup (GetEpisodeByShowAndDate)
-// and the as-heard-on addressable check (asHeardOnEntriesSQL), so for the same
-// stored plays and DB now() an as-heard-on link names a row on the page it
-// opens.
+// day-keyed URL (/radio/{station}/{show}/{date}) opens. Its keys, in order:
+//  1. air_date DESC: newest day first (one day per lookup, so inert there).
+//  2. not yet started last: an aired row keeps the URL over a pre-published
+//     one, even one that already has plays.
+//  3. empty and not on air last: a row with no radio_plays rows that is not
+//     on air yields to siblings that have stored plays or are on air, so the
+//     URL opens the row that holds the playlist, and an on-air row with no
+//     plays yet still keeps it while its plays arrive.
+//  4. starts_at DESC NULLS LAST: the latest air window, windowless rows last.
+//  5. stored plays first: among rows with the same start (two records for
+//     one slot, both on air), the row holding the playlist wins.
+//  6. id DESC: a deterministic final tiebreak.
+//
+// "On air" is ComputeEpisodeStatus's live rule evaluated at DB now(): started,
+// with an end, and not yet past it, so a windowless row and a row with a
+// start and no end are never on air. Stored rows decide, not play_count: the
+// page renders the radio_plays rows, and the denormalized counter can
+// disagree with them (airedEpisodeVisibleSQL reads the counter instead and is
+// not a by-date pick). Keys 3 and 5 read the same storedPlaysExistSQL test.
+// Two on-air rows with different starts are decided by key 4, whichever holds
+// the plays. The pick moves whenever a sibling's plays are stored or removed,
+// on any day, as well as when a window opens or closes. Used by the by-date
+// detail lookup (GetEpisodeByShowAndDate) and the as-heard-on addressable
+// check (asHeardOnEntriesSQL), so for the same stored plays and DB now() an
+// as-heard-on link names a row on the page it opens.
 //
 // `alias` names the radio_episodes table or alias without the trailing dot
 // ("radio_episodes", "w"), unlike the prefix the other order helpers take,
@@ -1343,26 +1356,48 @@ func episodeLatestFirstOrderSQL(prefix string) string {
 // anything that is not a bare SQL identifier panics.
 func episodeByDateOrderSQL(alias string) string {
 	prefix := mustSQLIdentifier(alias) + "."
-	emptyAndNotLive := fmt.Sprintf(
-		"CASE WHEN NOT EXISTS (SELECT 1 FROM radio_plays stored_play WHERE stored_play.episode_id = %[1]sid)"+
-			" AND NOT (%[1]sstarts_at IS NOT NULL AND %[1]sstarts_at <= now() AND %[1]sends_at IS NOT NULL AND now() <= %[1]sends_at)"+
-			" THEN 1 ELSE 0 END",
+	hasPlays := storedPlaysExistSQL(prefix)
+	onAir := fmt.Sprintf(
+		"(%[1]sstarts_at IS NOT NULL AND %[1]sstarts_at <= now() AND %[1]sends_at IS NOT NULL AND now() <= %[1]sends_at)",
 		prefix,
 	)
-	return episodeDayAndSinkOrderSQL(prefix) + ", " + emptyAndNotLive + ", " + episodeWindowOrderSQL(prefix)
+	return strings.Join([]string{
+		episodeDayOrderSQL(prefix),
+		episodeNotYetStartedOrderSQL(prefix),
+		"CASE WHEN NOT " + hasPlays + " AND NOT " + onAir + " THEN 1 ELSE 0 END",
+		episodeStartOrderSQL(prefix),
+		"CASE WHEN " + hasPlays + " THEN 0 ELSE 1 END",
+		episodeIDOrderSQL(prefix),
+	}, ", ")
 }
 
-// episodeDayAndSinkOrderSQL is the leading keys shared by the latest-first and
-// by-date orders: newest calendar day, then aired rows before not-yet-started
-// ones.
-func episodeDayAndSinkOrderSQL(prefix string) string {
-	return fmt.Sprintf("%[1]sair_date DESC, CASE WHEN %[1]sstarts_at > now() THEN 1 ELSE 0 END", prefix)
+// storedPlaysExistSQL is true when the episode qualified by prefix has at
+// least one radio_plays row. prefix must be non-empty: the subquery reads
+// radio_plays, so an unqualified id would bind to radio_plays.id.
+func storedPlaysExistSQL(prefix string) string {
+	return fmt.Sprintf("EXISTS (SELECT 1 FROM radio_plays stored_play WHERE stored_play.episode_id = %sid)", prefix)
 }
 
-// episodeWindowOrderSQL is the trailing keys shared by the latest-first and
-// by-date orders: latest frozen air window, windowless rows last, then id.
-func episodeWindowOrderSQL(prefix string) string {
-	return fmt.Sprintf("%[1]sstarts_at DESC NULLS LAST, %[1]sid DESC", prefix)
+// The single-key order fragments below are shared by the latest-first and
+// by-date orders, so the two cannot drift on the keys they have in common.
+
+func episodeDayOrderSQL(prefix string) string {
+	return prefix + "air_date DESC"
+}
+
+// episodeNotYetStartedOrderSQL sinks rows whose window starts after DB now().
+// A windowless row fails the CASE (NULL > now() is not true) and groups with
+// aired rows.
+func episodeNotYetStartedOrderSQL(prefix string) string {
+	return fmt.Sprintf("CASE WHEN %sstarts_at > now() THEN 1 ELSE 0 END", prefix)
+}
+
+func episodeStartOrderSQL(prefix string) string {
+	return prefix + "starts_at DESC NULLS LAST"
+}
+
+func episodeIDOrderSQL(prefix string) string {
+	return prefix + "id DESC"
 }
 
 // episodeRows is the shared core of the station-scoped and dial-wide feeds.

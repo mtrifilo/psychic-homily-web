@@ -118,6 +118,52 @@ func (suite *RadioServiceIntegrationTestSuite) TestGetEpisodeByShowAndDate_AllEm
 	}
 }
 
+// Two records for one slot, both on air with the same window: the one holding
+// the playlist wins even with the lower id.
+func (suite *RadioServiceIntegrationTestSuite) TestGetEpisodeByShowAndDate_SameStartOnAirSiblingWithPlaysWins() {
+	station := suite.createStation("Sibling FM")
+	show := suite.createShow(station.ID, "Midday")
+	now := time.Now().UTC()
+	airDate := now.Format(airDateLayout)
+	start, end := now.Add(-30*time.Minute), now.Add(30*time.Minute)
+
+	withPlays := suite.createSibling(show.ID, airDate, "record-a", &start, &end, 1)
+	suite.createPlay(withPlays.ID, 1, "Low")
+	suite.createSibling(show.ID, airDate, "record-b", &start, &end, 0)
+
+	suite.Equal(withPlays.ID, suite.resolveByDate(show.ID, airDate))
+}
+
+// Two records for one slot with the same window and no plays on either: the
+// higher id wins, as in the latest-first order.
+func (suite *RadioServiceIntegrationTestSuite) TestGetEpisodeByShowAndDate_SameStartSiblingsWithoutPlaysKeepIDOrder() {
+	station := suite.createStation("Sibling FM")
+	show := suite.createShow(station.ID, "Midday")
+	now := time.Now().UTC()
+	airDate := now.Format(airDateLayout)
+	start, end := now.Add(-30*time.Minute), now.Add(30*time.Minute)
+
+	suite.createSibling(show.ID, airDate, "record-a", &start, &end, 0)
+	higher := suite.createSibling(show.ID, airDate, "record-b", &start, &end, 0)
+
+	suite.Equal(higher.ID, suite.resolveByDate(show.ID, airDate))
+}
+
+// Two windowless siblings, plays on the lower id: the empty one is not on air,
+// so the empty-and-not-on-air key settles it before the start and the
+// stored-plays tiebreak are reached.
+func (suite *RadioServiceIntegrationTestSuite) TestGetEpisodeByShowAndDate_WindowlessSiblingsSettledBeforeTiebreak() {
+	station := suite.createStation("Sibling FM")
+	show := suite.createShow(station.ID, "Midday")
+	airDate, _, _ := pastSlot(10)
+
+	withPlays := suite.createSibling(show.ID, airDate, "popup-a", nil, nil, 1)
+	suite.createPlay(withPlays.ID, 1, "Low")
+	suite.createSibling(show.ID, airDate, "popup-b", nil, nil, 3)
+
+	suite.Equal(withPlays.ID, suite.resolveByDate(show.ID, airDate))
+}
+
 // A sibling with a start and no end is never on air, so with no plays it
 // loses to an earlier sibling with plays.
 func (suite *RadioServiceIntegrationTestSuite) TestGetEpisodeByShowAndDate_OpenEndedEmptySiblingLoses() {

@@ -61,34 +61,33 @@ func TestEpisodeLatestFirstOrderSQL(t *testing.T) {
 	}
 }
 
-// TestEpisodeByDateOrderSQL pins the by-date ORDER BY's shape: the
-// latest-first keys with exactly one key between the not-yet-started sink and
-// the air window, no bind placeholders, and every episode column qualified by
-// the alias (an unqualified id inside the plays subquery would bind to
-// radio_plays.id).
+// TestEpisodeByDateOrderSQL pins the by-date ORDER BY exactly: the
+// latest-first keys with the empty-and-not-on-air key after the
+// not-yet-started sink and the stored-plays key after the start, no bind
+// placeholders, and every episode column qualified by the alias (an
+// unqualified id inside a plays subquery would bind to radio_plays.id).
 func TestEpisodeByDateOrderSQL(t *testing.T) {
-	for _, alias := range []string{"radio_episodes", "w"} {
-		prefix := alias + "."
-		got := episodeByDateOrderSQL(alias)
-		if strings.Contains(got, "?") {
-			t.Errorf("episodeByDateOrderSQL(%q): want 0 bind placeholders, got %q", alias, got)
-		}
-		head := episodeDayAndSinkOrderSQL(prefix) + ", "
-		tail := ", " + episodeWindowOrderSQL(prefix)
-		if !strings.HasPrefix(got, head) || !strings.HasSuffix(got, tail) {
-			t.Fatalf("episodeByDateOrderSQL(%q): want the latest-first keys around one extra key, got %q", alias, got)
-		}
-		if episodeLatestFirstOrderSQL(prefix) != head[:len(head)-2]+tail {
-			t.Errorf("episodeByDateOrderSQL(%q): its outer keys drifted from episodeLatestFirstOrderSQL", alias)
-		}
-		middle := strings.TrimSuffix(strings.TrimPrefix(got, head), tail)
-		if !strings.Contains(middle, "stored_play.episode_id = "+prefix+"id") {
-			t.Errorf("episodeByDateOrderSQL(%q): plays subquery must correlate on %sid: %q", alias, prefix, middle)
-		}
-		for _, col := range []string{"starts_at", "ends_at"} {
-			if strings.Count(middle, col) != strings.Count(middle, prefix+col) {
-				t.Errorf("episodeByDateOrderSQL(%q): an unqualified %s slipped through: %q", alias, col, middle)
-			}
+	hasPlays := "EXISTS (SELECT 1 FROM radio_plays stored_play WHERE stored_play.episode_id = w.id)"
+	want := "w.air_date DESC, " +
+		"CASE WHEN w.starts_at > now() THEN 1 ELSE 0 END, " +
+		"CASE WHEN NOT " + hasPlays + " AND NOT (w.starts_at IS NOT NULL AND w.starts_at <= now() AND w.ends_at IS NOT NULL AND now() <= w.ends_at) THEN 1 ELSE 0 END, " +
+		"w.starts_at DESC NULLS LAST, " +
+		"CASE WHEN " + hasPlays + " THEN 0 ELSE 1 END, " +
+		"w.id DESC"
+	if got := episodeByDateOrderSQL("w"); got != want {
+		t.Errorf("episodeByDateOrderSQL(\"w\") =\n%q\nwant\n%q", got, want)
+	}
+
+	got := episodeByDateOrderSQL("radio_episodes")
+	if strings.Contains(got, "?") {
+		t.Errorf("episodeByDateOrderSQL: want 0 bind placeholders, got %q", got)
+	}
+	if n := strings.Count(got, "stored_play.episode_id = radio_episodes.id"); n != 2 {
+		t.Errorf("episodeByDateOrderSQL: want both plays keys correlated on radio_episodes.id, got %d in %q", n, got)
+	}
+	for _, col := range []string{"air_date", "starts_at", "ends_at"} {
+		if strings.Count(got, col) != strings.Count(got, "radio_episodes."+col) {
+			t.Errorf("episodeByDateOrderSQL: an unqualified %s slipped through: %q", col, got)
 		}
 	}
 }
