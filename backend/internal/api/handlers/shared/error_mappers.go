@@ -166,8 +166,9 @@ func MapNotificationFilterError(err error) error {
 // Returns nil if err is not a *apperrors.ArtistError, leaving the caller free
 // to fall through to a generic 500.
 //
-// Not-found (artist or alias) → 404; name/alias collision and delete-blocked-
-// by-shows → 409 conflict; merge-into-self → 422 (semantic validation).
+// Not-found (artist, alias, relationship, or the caller's relationship vote)
+// → 404; name/alias collision and delete-blocked-by-shows → 409 conflict;
+// merge-into-self → 422 (semantic validation).
 // HasShows is 409 here — intentionally distinct from venue HasShows (422) —
 // to preserve each handler's pre-existing status contract.
 //
@@ -175,15 +176,20 @@ func MapNotificationFilterError(err error) error {
 // detail: the request is well formed and the artist is deletable, just not BY
 // THIS CALLER. A 409 would tell the client to change the artist and retry; a 403
 // tells it to escalate to an admin, which is the only thing that works.
+//
+// RelationshipComputed → 422 for the opposite reason: no caller, admin
+// included, may vote on a computed link, so the refusal is a domain rule about
+// the link and not a permission of the caller.
 func MapArtistError(err error) error {
 	var artistErr *apperrors.ArtistError
 	if errors.As(err, &artistErr) {
 		switch artistErr.Code {
-		case apperrors.CodeArtistNotFound, apperrors.CodeArtistAliasNotFound, apperrors.CodeArtistRelationshipNotFound:
+		case apperrors.CodeArtistNotFound, apperrors.CodeArtistAliasNotFound,
+			apperrors.CodeArtistRelationshipNotFound, apperrors.CodeArtistRelationshipVoteNotFound:
 			return huma.Error404NotFound(artistErr.Message)
 		case apperrors.CodeArtistExists, apperrors.CodeArtistAliasExists, apperrors.CodeArtistHasShows:
 			return huma.Error409Conflict(artistErr.Message)
-		case apperrors.CodeArtistMergeSelf, apperrors.CodeArtistInvalidField:
+		case apperrors.CodeArtistMergeSelf, apperrors.CodeArtistInvalidField, apperrors.CodeArtistRelationshipComputed:
 			return huma.Error422UnprocessableEntity(artistErr.Message)
 		case apperrors.CodeArtistHasOtherUsersEngagement:
 			return huma.Error403Forbidden(artistErr.Message)

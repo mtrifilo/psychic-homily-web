@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -321,6 +322,110 @@ func TestRemoveVote_MissingType(t *testing.T) {
 
 	_, err := h.RemoveVoteHandler(ctx, req)
 	testhelpers.AssertHumaError(t, err, 422)
+}
+
+type voteErrorCase struct {
+	name   string
+	err    error
+	status int
+}
+
+// voteErrorCases are the service answers both vote handlers translate.
+var voteErrorCases = []voteErrorCase{
+	{"computed link refused", apperrors.ErrArtistRelationshipComputed(), 422},
+	{"relationship not found", apperrors.ErrArtistRelationshipNotFound(), 404},
+	{"infrastructure fault", fmt.Errorf("pq: connection reset"), 500},
+}
+
+// removeVoteErrorCases adds the answer only RemoveVote gives: the caller has no
+// vote to remove.
+var removeVoteErrorCases = append(slices.Clone(voteErrorCases),
+	voteErrorCase{"vote not found", apperrors.ErrArtistRelationshipVoteNotFound(), 404})
+
+// TestVote_InfrastructureFaultHidesInternalText pins that a 500 from either
+// vote endpoint carries a fixed message, never the wrapped database error.
+func TestVote_InfrastructureFaultHidesInternalText(t *testing.T) {
+	internal := fmt.Errorf("failed to count upvotes: pq: relation does not exist")
+	h := NewArtistRelationshipHandler(
+		&testhelpers.MockArtistRelationshipService{
+			VoteFn:       func(uint, uint, string, uint, bool) error { return internal },
+			RemoveVoteFn: func(uint, uint, string, uint) error { return internal },
+		},
+		nil,
+	)
+	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
+
+	voteReq := &VoteRelationshipRequest{SourceID: "1", TargetID: "2"}
+	voteReq.Body.Type = "similar"
+	_, err := h.VoteHandler(ctx, voteReq)
+	testhelpers.AssertHumaErrorWithDetail(t, err, 500, "Failed to vote")
+
+	removeReq := &RemoveRelationshipVoteRequest{SourceID: "1", TargetID: "2", Type: "similar"}
+	_, err = h.RemoveVoteHandler(ctx, removeReq)
+	testhelpers.AssertHumaErrorWithDetail(t, err, 500, "Failed to remove vote")
+}
+
+func TestVote_MapsServiceErrors(t *testing.T) {
+	for _, tc := range voteErrorCases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := NewArtistRelationshipHandler(
+				&testhelpers.MockArtistRelationshipService{
+					VoteFn: func(artistA, artistB uint, relType string, userID uint, isUpvote bool) error {
+						return tc.err
+					},
+				},
+				nil,
+			)
+			ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
+			req := &VoteRelationshipRequest{SourceID: "1", TargetID: "2"}
+			req.Body.Type = "shared_bills"
+			req.Body.IsUpvote = true
+
+			_, err := h.VoteHandler(ctx, req)
+			testhelpers.AssertHumaError(t, err, tc.status)
+		})
+	}
+}
+
+func TestRemoveVote_MapsServiceErrors(t *testing.T) {
+	for _, tc := range removeVoteErrorCases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := NewArtistRelationshipHandler(
+				&testhelpers.MockArtistRelationshipService{
+					RemoveVoteFn: func(artistA, artistB uint, relType string, userID uint) error {
+						return tc.err
+					},
+				},
+				nil,
+			)
+			ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
+			req := &RemoveRelationshipVoteRequest{SourceID: "1", TargetID: "2", Type: "shared_bills"}
+
+			_, err := h.RemoveVoteHandler(ctx, req)
+			testhelpers.AssertHumaError(t, err, tc.status)
+		})
+	}
+}
+
+func TestVoteHandlers_SucceedWhenServiceSucceeds(t *testing.T) {
+	h := NewArtistRelationshipHandler(
+		&testhelpers.MockArtistRelationshipService{
+			VoteFn:       func(uint, uint, string, uint, bool) error { return nil },
+			RemoveVoteFn: func(uint, uint, string, uint) error { return nil },
+		},
+		nil,
+	)
+	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
+
+	voteReq := &VoteRelationshipRequest{SourceID: "1", TargetID: "2"}
+	voteReq.Body.Type = "similar"
+	if _, err := h.VoteHandler(ctx, voteReq); err != nil {
+		t.Errorf("vote: unexpected error %v", err)
+	}
+	removeReq := &RemoveRelationshipVoteRequest{SourceID: "1", TargetID: "2", Type: "similar"}
+	if _, err := h.RemoveVoteHandler(ctx, removeReq); err != nil {
+		t.Errorf("remove vote: unexpected error %v", err)
+	}
 }
 
 // --- splitAndTrim ---

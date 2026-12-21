@@ -28,9 +28,18 @@ const (
 	// non-ArtistError maps to, which would swallow the one sentence that tells
 	// the submitter how to fix the value.
 	CodeArtistInvalidField = "ARTIST_INVALID_FIELD"
-	// CodeArtistRelationshipNotFound indicates no connection (stored or
-	// query-time) exists between the artist pair.
+	// CodeArtistRelationshipNotFound indicates the artist pair has no
+	// connection of the kind the caller addressed. Provenance looks for a
+	// stored or query-time connection of any type; a vote looks only for a
+	// stored row of the requested type.
 	CodeArtistRelationshipNotFound = "ARTIST_RELATIONSHIP_NOT_FOUND"
+	// CodeArtistRelationshipComputed indicates a vote addressed a computed
+	// (auto_derived) link. Votes are accepted only on hand-made links, so that
+	// a vote never writes the score the derive jobs write for computed links.
+	CodeArtistRelationshipComputed = "ARTIST_RELATIONSHIP_COMPUTED"
+	// CodeArtistRelationshipVoteNotFound indicates the caller has no vote on
+	// the link they asked to remove a vote from.
+	CodeArtistRelationshipVoteNotFound = "ARTIST_RELATIONSHIP_VOTE_NOT_FOUND"
 )
 
 // ArtistError represents an artist-related error with additional context.
@@ -123,6 +132,24 @@ func ErrArtistRelationshipNotFound() *ArtistError {
 	return &ArtistError{
 		Code:    CodeArtistRelationshipNotFound,
 		Message: "No relationship found between these artists",
+	}
+}
+
+// ErrArtistRelationshipComputed creates the refusal for a vote on a computed
+// link.
+func ErrArtistRelationshipComputed() *ArtistError {
+	return &ArtistError{
+		Code:    CodeArtistRelationshipComputed,
+		Message: "This link is computed automatically and cannot be voted on",
+	}
+}
+
+// ErrArtistRelationshipVoteNotFound creates the error for removing a vote the
+// caller never cast.
+func ErrArtistRelationshipVoteNotFound() *ArtistError {
+	return &ArtistError{
+		Code:    CodeArtistRelationshipVoteNotFound,
+		Message: "No vote found on this link",
 	}
 }
 

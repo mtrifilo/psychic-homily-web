@@ -212,6 +212,10 @@ func TestMapArtistError_CodeToStatus(t *testing.T) {
 		{"alias exists", apperrors.ErrArtistAliasExists("alias 'x' already exists"), 409},
 		{"has shows", apperrors.ErrArtistHasShows(7, 3), 409},
 		{"merge self", apperrors.ErrArtistMergeSelf(), 422},
+		{"relationship not found", apperrors.ErrArtistRelationshipNotFound(), 404},
+		{"relationship vote not found", apperrors.ErrArtistRelationshipVoteNotFound(), 404},
+		// 422 rather than 403: no caller, admin included, may vote on a computed link.
+		{"relationship computed", apperrors.ErrArtistRelationshipComputed(), 422},
 		// 403 rather than 409: the artist is deletable, just not by this caller,
 		// and the only remedy is to escalate to an admin.
 		{"other users' engagement", apperrors.ErrArtistHasOtherUsersEngagement(7), 403},

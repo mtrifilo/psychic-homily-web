@@ -198,7 +198,37 @@ func (s *ArtistRelationshipService) DeleteRelationship(artistA, artistB uint, re
 // Voting
 // ──────────────────────────────────────────────
 
-// Vote adds or updates a vote on an artist relationship.
+// requireHandMadeRelationship returns ErrArtistRelationshipNotFound when the
+// relationship row a vote addresses does not exist and
+// ErrArtistRelationshipComputed when it is auto_derived: a vote never touches a
+// computed link.
+//
+// It takes no row lock, so a vote locks its vote row before the relationship
+// row, the same order in which relationship deletes remove votes and then the
+// relationship. recalculateScore repeats the auto_derived condition in its
+// write, so a row that is computed by then still gets no score from a vote;
+// this check refuses before any vote row is written.
+func requireHandMadeRelationship(tx *gorm.DB, src, tgt uint, relType string) error {
+	var rel catalogm.ArtistRelationship
+	err := tx.Select("auto_derived").
+		Where("source_artist_id = ? AND target_artist_id = ? AND relationship_type = ?",
+			src, tgt, relType).
+		Take(&rel).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return apperrors.ErrArtistRelationshipNotFound()
+	}
+	if err != nil {
+		return fmt.Errorf("failed to verify relationship: %w", err)
+	}
+	if rel.AutoDerived {
+		return apperrors.ErrArtistRelationshipComputed()
+	}
+	return nil
+}
+
+// Vote adds or updates a vote on a hand-made artist relationship. A computed
+// (auto_derived) relationship is refused with ErrArtistRelationshipComputed and
+// nothing is written.
 func (s *ArtistRelationshipService) Vote(artistA, artistB uint, relType string, userID uint, isUpvote bool) error {
 	if s.db == nil {
 		return fmt.Errorf("database not initialized")
@@ -206,23 +236,16 @@ func (s *ArtistRelationshipService) Vote(artistA, artistB uint, relType string, 
 
 	src, tgt := catalogm.CanonicalOrder(artistA, artistB)
 
-	// Verify relationship exists
-	var rel catalogm.ArtistRelationship
-	err := s.db.Where("source_artist_id = ? AND target_artist_id = ? AND relationship_type = ?",
-		src, tgt, relType).First(&rel).Error
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return fmt.Errorf("relationship not found between artists %d and %d (type: %s)", src, tgt, relType)
-		}
-		return fmt.Errorf("failed to verify relationship: %w", err)
-	}
-
 	direction := int16(-1)
 	if isUpvote {
 		direction = 1
 	}
 
 	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := requireHandMadeRelationship(tx, src, tgt, relType); err != nil {
+			return err
+		}
+
 		// Upsert vote
 		var existing catalogm.ArtistRelationshipVote
 		err := tx.Where("source_artist_id = ? AND target_artist_id = ? AND relationship_type = ? AND user_id = ?",
@@ -252,7 +275,10 @@ func (s *ArtistRelationshipService) Vote(artistA, artistB uint, relType string, 
 	})
 }
 
-// RemoveVote removes a user's vote on an artist relationship.
+// RemoveVote removes a user's vote on a hand-made artist relationship and
+// recalculates its score. It writes nothing when the relationship is missing
+// (ErrArtistRelationshipNotFound), computed (ErrArtistRelationshipComputed), or
+// carries no vote from this user (ErrArtistRelationshipVoteNotFound).
 func (s *ArtistRelationshipService) RemoveVote(artistA, artistB uint, relType string, userID uint) error {
 	if s.db == nil {
 		return fmt.Errorf("database not initialized")
@@ -261,8 +287,18 @@ func (s *ArtistRelationshipService) RemoveVote(artistA, artistB uint, relType st
 	src, tgt := catalogm.CanonicalOrder(artistA, artistB)
 
 	return s.db.Transaction(func(tx *gorm.DB) error {
-		tx.Where("source_artist_id = ? AND target_artist_id = ? AND relationship_type = ? AND user_id = ?",
+		if err := requireHandMadeRelationship(tx, src, tgt, relType); err != nil {
+			return err
+		}
+
+		result := tx.Where("source_artist_id = ? AND target_artist_id = ? AND relationship_type = ? AND user_id = ?",
 			src, tgt, relType, userID).Delete(&catalogm.ArtistRelationshipVote{})
+		if result.Error != nil {
+			return fmt.Errorf("failed to remove vote: %w", result.Error)
+		}
+		if result.RowsAffected == 0 {
+			return apperrors.ErrArtistRelationshipVoteNotFound()
+		}
 
 		return s.recalculateScore(tx, src, tgt, relType)
 	})
@@ -1835,23 +1871,41 @@ func (s *ArtistRelationshipService) getVoteCountsAmong(artistIDs []uint) map[vot
 	return counts
 }
 
-// recalculateScore recalculates the score for a relationship from vote counts.
+// recalculateScore writes a hand-made relationship's score from its vote
+// counts. A failed count returns its error and writes nothing. The write is
+// limited to rows with auto_derived = false, so it never overwrites a computed
+// link's score. A write that matches no row returns the error that says why
+// (computed or missing), which rolls back the caller's transaction.
 func (s *ArtistRelationshipService) recalculateScore(tx *gorm.DB, sourceID, targetID uint, relType string) error {
 	var upvotes, downvotes int64
-	tx.Model(&catalogm.ArtistRelationshipVote{}).
+	if err := tx.Model(&catalogm.ArtistRelationshipVote{}).
 		Where("source_artist_id = ? AND target_artist_id = ? AND relationship_type = ? AND direction = 1",
-			sourceID, targetID, relType).Count(&upvotes)
-	tx.Model(&catalogm.ArtistRelationshipVote{}).
+			sourceID, targetID, relType).Count(&upvotes).Error; err != nil {
+		return fmt.Errorf("failed to count upvotes: %w", err)
+	}
+	if err := tx.Model(&catalogm.ArtistRelationshipVote{}).
 		Where("source_artist_id = ? AND target_artist_id = ? AND relationship_type = ? AND direction = -1",
-			sourceID, targetID, relType).Count(&downvotes)
+			sourceID, targetID, relType).Count(&downvotes).Error; err != nil {
+		return fmt.Errorf("failed to count downvotes: %w", err)
+	}
 
 	var rel catalogm.ArtistRelationship
 	score := float32(rel.WilsonScore(int(upvotes), int(downvotes)))
 
-	return tx.Model(&catalogm.ArtistRelationship{}).
-		Where("source_artist_id = ? AND target_artist_id = ? AND relationship_type = ?",
+	result := tx.Model(&catalogm.ArtistRelationship{}).
+		Where("source_artist_id = ? AND target_artist_id = ? AND relationship_type = ? AND auto_derived = false",
 			sourceID, targetID, relType).
-		Update("score", score).Error
+		Update("score", score)
+	if result.Error != nil {
+		return fmt.Errorf("failed to update score: %w", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		if err := requireHandMadeRelationship(tx, sourceID, targetID, relType); err != nil {
+			return err
+		}
+		return fmt.Errorf("score update matched no hand-made relationship row")
+	}
+	return nil
 }
 
 // CountRelationshipsByType returns the artist's relationship counts grouped

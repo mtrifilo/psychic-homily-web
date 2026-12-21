@@ -288,8 +288,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestVote_ChangeDirec
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestVote_RelationshipNotFound() {
 	user := suite.createUser("voter")
 	err := suite.svc.Vote(99999, 99998, "similar", user.ID, true)
-	suite.Assert().Error(err)
-	suite.Assert().Contains(err.Error(), "relationship not found")
+	suite.assertArtistErrCode(err, apperrors.CodeArtistRelationshipNotFound)
 }
 
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestVote_ScoreUpdates() {
