@@ -81,6 +81,11 @@ var requiredSchemaColumns = []requiredColumn{
 	// every radio play INSERT the playlist import runs. Absent DDL fails every
 	// import at request time instead of at boot.
 	{Table: "radio_plays", Column: "release_link_source"},
+	// GORM's Create enumerates every model column, so these appear in every
+	// radio_sync_runs INSERT that opens a radio run. Absent DDL fails every
+	// radio fetch, discover and backfill at run open instead of at boot.
+	{Table: "radio_sync_runs", Column: "episodes_created"},
+	{Table: "radio_sync_runs", Column: "plays_created"},
 	// The magic-link and account-recovery handlers queue their email here and
 	// swallow a failed insert to keep the response enumeration-safe, so absent
 	// DDL would stop every sign-in and recovery email without a visible error.

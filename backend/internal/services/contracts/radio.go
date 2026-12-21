@@ -306,22 +306,22 @@ type RadioStationEpisodeRow struct {
 
 // RadioEpisodeDetailResponse represents the full radio episode data
 type RadioEpisodeDetailResponse struct {
-	ID              uint                `json:"id"`
-	ShowID          uint                `json:"show_id"`
-	ShowName        string              `json:"show_name"`
-	ShowSlug        string              `json:"show_slug"`
-	StationName     string              `json:"station_name"`
-	StationSlug     string              `json:"station_slug"`
-	Title           *string             `json:"title"`
-	AirDate         string              `json:"air_date"`
-	AirTime         *string             `json:"air_time"`
+	ID          uint    `json:"id"`
+	ShowID      uint    `json:"show_id"`
+	ShowName    string  `json:"show_name"`
+	ShowSlug    string  `json:"show_slug"`
+	StationName string  `json:"station_name"`
+	StationSlug string  `json:"station_slug"`
+	Title       *string `json:"title"`
+	AirDate     string  `json:"air_date"`
+	AirTime     *string `json:"air_time"`
 	// StartsAt/EndsAt are the frozen air window (PSY-1238), nil for windowless
 	// episodes; StationTimezone is the station's IANA zone (nil when unset).
 	// The detail page renders its "aired ..." line viewer-local from the
 	// window, with a station-local aside via the timezone (PSY-1306).
-	StartsAt        *time.Time          `json:"starts_at"`
-	EndsAt          *time.Time          `json:"ends_at"`
-	StationTimezone *string             `json:"station_timezone"`
+	StartsAt        *time.Time `json:"starts_at"`
+	EndsAt          *time.Time `json:"ends_at"`
+	StationTimezone *string    `json:"station_timezone"`
 	// IsUpcoming marks a not-yet-aired episode (air_date > station-local today),
 	// PSY-1205 — the detail page labels it "upcoming" instead of "aired {date}".
 	IsUpcoming      bool                `json:"is_upcoming"`
@@ -649,11 +649,12 @@ type RadioGuideResponse struct {
 
 // RadioImportResult summarizes the result of a station or incremental import operation.
 //
-// EpisodeFetchErrors counts episodes whose playlist fetch failed (PSY-1119) —
-// the episode row was created but its plays could not be retrieved, so all of
-// that episode's plays were lost. A non-zero count means the import "finished
-// with episode errors": EpisodesImported still reflects the created episode
-// rows, but the import is NOT clean. MatchPersistErrors counts plays that
+// EpisodeFetchErrors counts episodes whose playlist fetch failed (PSY-1119):
+// the episode row exists (inserted by this import or already stored) but its
+// plays could not be retrieved, so all of that episode's plays were lost. A
+// non-zero count means the import "finished with episode errors":
+// EpisodesImported still counts those episodes, and EpisodesCreated counts the
+// ones this import inserted, but the import is NOT clean. MatchPersistErrors counts plays that
 // computed a match the matcher could not persist to the DB (they remain
 // unmatched on disk despite a positive match). Both are surfaced in Errors as
 // well so they land in the job error_log; the counts give callers a queryable
@@ -664,8 +665,14 @@ type RadioImportResult struct {
 	// EpisodesRetracted counts placeholder rows the retraction reconcile
 	// deleted this run (PSY-1286) — the only path that destroys episode rows
 	// automatically, so the count belongs in the run result, not just logs.
-	EpisodesRetracted  int      `json:"episodes_retracted,omitempty"`
+	EpisodesRetracted int `json:"episodes_retracted,omitempty"`
+	// EpisodesCreated counts the episode rows this import inserted; an episode
+	// it found already stored counts in EpisodesImported only. PlaysCreated
+	// counts the play rows its inserts added; PlaysImported counts the plays it
+	// attempted, duplicates included.
+	EpisodesCreated    int      `json:"episodes_created"`
 	PlaysImported      int      `json:"plays_imported"`
+	PlaysCreated       int      `json:"plays_created"`
 	PlaysMatched       int      `json:"plays_matched"`
 	EpisodeFetchErrors int      `json:"episode_fetch_errors,omitempty"`
 	MatchPersistErrors int      `json:"match_persist_errors,omitempty"`
@@ -748,13 +755,20 @@ type RadioDiscoverResult struct {
 // without ballooning the field with per-play entries.
 //
 // FetchError (PSY-1119), when non-empty, means provider.FetchPlaylist failed
-// for this episode: the episode row was created but ALL of its plays were lost.
+// for this episode: the episode row exists (EpisodeCreated says whether this
+// import inserted it) but ALL of its plays were lost.
 // This is distinct from a legitimately empty playlist — KEXP returns (nil, nil)
 // for a 404 / no-start-time episode, which leaves FetchError empty and is NOT
 // an error. MatchPersistErrors counts plays whose computed match could not be
 // written back to the DB (they remain unmatched on disk despite matching).
 type EpisodeImportResult struct {
-	PlaysImported      int    `json:"plays_imported"`
+	PlaysImported int `json:"plays_imported"`
+	// PlaysCreated is the play rows this import's insert added; a play already
+	// stored for the episode counts in PlaysImported only.
+	PlaysCreated int `json:"plays_created"`
+	// EpisodeCreated is true when this import inserted the episode row. It is
+	// read by the import orchestrators and is not serialized.
+	EpisodeCreated     bool   `json:"-"`
 	PlaysMatched       int    `json:"plays_matched"`
 	DropSummary        string `json:"drop_summary,omitempty"`
 	FetchError         string `json:"fetch_error,omitempty"`
@@ -880,9 +894,16 @@ type RadioSyncRunResponse struct {
 	WindowStart *string `json:"window_start,omitempty"`
 	WindowEnd   *string `json:"window_end,omitempty"`
 
+	// EpisodesCreated and PlaysCreated count the rows the run inserted, beside
+	// the handled counts EpisodesImported and PlaysImported. A run written by
+	// code that predates the created counts reads 0 in both, meaning not
+	// counted. Episode rows the airing-feed ingest inserts belong to no run, so
+	// no run's EpisodesCreated includes them.
 	EpisodesFound    int `json:"episodes_found"`
 	EpisodesImported int `json:"episodes_imported"`
+	EpisodesCreated  int `json:"episodes_created"`
 	PlaysImported    int `json:"plays_imported"`
+	PlaysCreated     int `json:"plays_created"`
 	PlaysMatched     int `json:"plays_matched"`
 	PlaysUnmatched   int `json:"plays_unmatched"`
 
