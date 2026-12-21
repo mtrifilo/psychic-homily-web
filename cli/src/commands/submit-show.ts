@@ -278,6 +278,8 @@ export interface SubmitShowsResult {
   created: number;
   failed: number;
   skipped: number;
+  /** Existing shows whose time backfill request failed (--confirm only). Not counted in failed. */
+  backfillFailed: number;
 }
 
 // -- Core logic (exported for testing) ---------------------------------------
@@ -840,6 +842,7 @@ export async function submitShows(
     display.warn(`${invalidCount} show${invalidCount !== 1 ? "s" : ""} failed validation and will be skipped.`);
   }
 
+  let backfillFailed = 0;
   if (duplicateCount > 0) {
     for (const plan of duplicatePlans) {
       const label = plan.input.title || `${plan.input.event_date} show`;
@@ -878,18 +881,19 @@ export async function submitShows(
       } catch (err) {
         const message = err instanceof Error ? err.message : "Unknown error";
         display.error(`  Failed to backfill times on show ${id}: ${message}`);
+        backfillFailed++;
       }
     }
   }
 
   if (creatablePlans.length === 0 && duplicateCount === 0) {
     display.error("No valid shows to submit.");
-    return { plans, created: 0, failed: 0, skipped: plans.length };
+    return { plans, created: 0, failed: 0, skipped: plans.length, backfillFailed };
   }
 
   if (creatablePlans.length === 0) {
     display.info(`All ${duplicateCount} valid show${duplicateCount !== 1 ? "s" : ""} already exist. Nothing to create.`);
-    return { plans, created: 0, failed: 0, skipped: invalidCount + duplicateCount };
+    return { plans, created: 0, failed: 0, skipped: invalidCount + duplicateCount, backfillFailed };
   }
 
   // 5. Submit if confirmed
@@ -898,7 +902,7 @@ export async function submitShows(
     // Report would-be-creates under `created` so the batch summary mirrors the
     // confirmed-run accounting and the other entity types (artists/venues/...);
     // only genuinely existing (duplicate) or invalid shows count as skipped.
-    return { plans, created: creatablePlans.length, failed: 0, skipped: invalidCount + duplicateCount };
+    return { plans, created: creatablePlans.length, failed: 0, skipped: invalidCount + duplicateCount, backfillFailed };
   }
 
   let created = 0;
@@ -931,7 +935,7 @@ export async function submitShows(
 
   display.summary(created, 0, failed + invalidCount + duplicateCount);
 
-  return { plans, created, failed, skipped: invalidCount + duplicateCount };
+  return { plans, created, failed, skipped: invalidCount + duplicateCount, backfillFailed };
 }
 
 export interface VenueAddressFill {

@@ -70,9 +70,10 @@ export interface FeedAdapter {
 }
 
 /**
- * A failure of the feed, its recipe or the path to it (including this
- * machine's own DNS or network), as opposed to a failure of our own API. What
- * the runner records against a source is listed on `refreshSource`.
+ * A failure that belongs to the source: its feed, its recipe, the path to the
+ * feed (including this machine's own DNS or network), or its venue no longer
+ * existing. Other failures of our own API are not FeedErrors. What the runner
+ * records against a source is listed on `refreshSource`.
  */
 export class FeedError extends Error {
   constructor(message: string) {

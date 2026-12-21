@@ -1845,3 +1845,50 @@ describe("submitShows venue address capture", () => {
     expect(puts).toHaveLength(0);
   });
 });
+
+describe("submitShows: a failed time backfill is counted", () => {
+  test("a duplicate whose backfill request fails is reported in backfillFailed, not in failed", async () => {
+    const puts: string[] = [];
+    const get = async (path: string, params?: Record<string, string>) => {
+      if (path.includes("/artists/search")) return { artists: [{ id: 42, name: "Igorrr" }] };
+      if (path.includes("/venues/search")) {
+        return {
+          venues: [{ id: 7, name: "Great American Music Hall", city: "San Francisco", state: "CA", timezone: "America/Los_Angeles", verified: true }],
+        };
+      }
+      if (path === "/shows" && params?.from_date) {
+        return {
+          shows: [
+            { id: 55, event_date: "2027-03-04T04:00:00Z", venues: [{ id: 7, name: "Great American Music Hall" }], artists: [{ id: 42, name: "Igorrr" }] },
+          ],
+        };
+      }
+      if (path === "/shows/55") return { doors_at: null, music_at: null, event_date: "2027-03-04T04:00:00Z" };
+      return { shows: [] };
+    };
+    const client = Object.create(APIClient.prototype) as APIClient;
+    Object.assign(client as unknown as Record<string, unknown>, {
+      get,
+      post: async () => ({ id: 900 }),
+      put: async (path: string) => {
+        puts.push(path);
+        throw new Error("backend answered 500");
+      },
+    });
+    const input = JSON.stringify([
+      {
+        event_date: "2027-03-03",
+        city: "San Francisco",
+        state: "CA",
+        music_at: "8:00 PM",
+        artists: [{ name: "Igorrr" }],
+        venues: [{ name: "Great American Music Hall", city: "San Francisco", state: "CA" }],
+      },
+    ]);
+    const result = await submitShows(client, input, true, { now: new Date("2026-11-20T18:00:00Z") });
+    expect(puts).toEqual(["/shows/55"]);
+    expect(result.created).toBe(0);
+    expect(result.failed).toBe(0);
+    expect(result.backfillFailed).toBe(1);
+  });
+});

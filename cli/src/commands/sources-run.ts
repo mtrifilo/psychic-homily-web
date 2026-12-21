@@ -53,6 +53,10 @@ export interface SourceReport {
   shows_skipped: number;
   /** Shows whose create request failed (--confirm only). */
   show_errors: number;
+  /** Existing shows whose time backfill failed (--confirm only). */
+  backfill_errors: number;
+  /** A confirmed import ran, so shows may have been created or backfilled whatever the outcome. */
+  imported: boolean;
   /** The hash stored by the last stamped refresh, which content_hash is compared with. */
   previous_content_hash: string | null;
   content_hash: string | null;
@@ -142,6 +146,8 @@ function blankReport(source: SourceConfigInfo): SourceReport {
     shows_created: 0,
     shows_skipped: 0,
     show_errors: 0,
+    backfill_errors: 0,
+    imported: false,
     previous_content_hash: source.last_content_hash,
     content_hash: null,
     stamped: false,
@@ -195,13 +201,16 @@ function failedChecksReason(checks: CheckResult[]): string {
  * Refresh one source. Outcome "failed", recorded against the source with
  * --confirm only:
  *  - a FeedError: the recipe, the feed, or the path to it, including this
- *    machine's own DNS or network failing to reach the feed;
+ *    machine's own DNS or network failing to reach the feed, and the
+ *    source's venue no longer existing (a 404 from our API);
  *  - a failed check;
- *  - a confirmed import in which some show could not be created (the batch
- *    cannot tell a bad feed row from our API refusing it, and either way the
- *    source needs a look before it is stamped).
+ *  - a confirmed import in which some show could not be created or some
+ *    existing show's times could not be backfilled (the batch cannot tell a
+ *    bad feed row from our API refusing it, and either way the source needs a
+ *    look before it is stamped).
  * Outcome "error", recorded nowhere: any other failure of our own API (the
- * venue lookup, the venue search, the stored count, or the stamp itself).
+ * venue lookup other than a 404, the venue search, the stored count, or the
+ * stamp itself).
  */
 export async function refreshSource(source: SourceConfigInfo, deps: RunDeps, confirm: boolean): Promise<SourceReport> {
   const report = blankReport(source);
@@ -258,25 +267,29 @@ export async function refreshSource(source: SourceConfigInfo, deps: RunDeps, con
     report.outcome = "changed";
     const items = batchShowItems(upcoming, venue);
     if (items.length > 0) {
+      report.imported = confirm;
       const result = await deps.importBatch(items, confirm);
       report.shows_created = result.totalCreated;
       report.shows_skipped = result.totalSkipped;
       report.show_errors = result.totalErrors;
+      report.backfill_errors = result.totalBackfillErrors;
     }
     if (confirm) {
-      if (report.show_errors > 0) {
+      // A write that failed leaves the source unstamped, so the next run
+      // retries it instead of reading the feed as unchanged.
+      if (report.show_errors > 0 || report.backfill_errors > 0) {
         return await fail(
-          `import: ${report.show_errors} of ${items.length} shows failed to create (${report.shows_created} created); not stamped`,
+          `import: ${report.show_errors} of ${items.length} shows failed to create, ${report.backfill_errors} time backfills failed (${report.shows_created} created); not stamped`,
         );
       }
       try {
         await recordRefresh(deps.client, source.entity_type, String(source.entity_id), hash);
         report.stamped = true;
       } catch (err) {
-        // The shows are in; only the stamp is missing, so the next run re-imports
-        // as "changed" and the batch skips what this run created.
+        // The import is done; only the stamp is missing, so the next run
+        // re-imports as "changed" and the batch skips what this run created.
         report.outcome = "error";
-        report.reason = `${report.shows_created} shows created, but stamping the refresh failed: ${err instanceof Error ? err.message : String(err)}`;
+        report.reason = `the import ran (${report.shows_created} shows created), but stamping the refresh failed: ${err instanceof Error ? err.message : String(err)}`;
       }
     }
     return report;
@@ -335,8 +348,7 @@ function resultLine(r: SourceReport, confirm: boolean): string {
     case "failed":
       return `failed: ${reason}${r.failure_recorded ? " (failure recorded)" : confirm ? "" : " (--confirm would record it)"}`;
     case "error":
-      // A stamp that failed after a confirmed import is the one error that follows writes.
-      return confirm && r.shows_created > 0 ? `error: ${reason}` : `error, nothing recorded: ${reason}`;
+      return r.imported ? `error after the import ran: ${reason}` : `error, nothing recorded: ${reason}`;
   }
 }
 
@@ -388,7 +400,9 @@ function liveDeps(env: EnvironmentConfig, opts: RunOptions): RunDeps {
 /**
  * The command. With --json, stdout carries exactly one JSON document (the
  * batch's own output goes to stderr), and a selection error is that document.
- * Exit code 1 whenever a source failed or errored, or nothing could be selected.
+ * Exit code 1 whenever a source failed or errored, or the selection is
+ * refused. A selection that only finds sources with no adapter exits 0: it
+ * reports them, and nothing failed.
  */
 export async function runSourcesRun(
   env: EnvironmentConfig,

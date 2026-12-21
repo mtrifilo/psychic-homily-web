@@ -101,6 +101,7 @@ function batchResult(created: number, skipped = 0, errors = 0): BatchResult {
     totalUpdated: 0,
     totalSkipped: skipped,
     totalErrors: errors,
+    totalBackfillErrors: 0,
   };
 }
 
@@ -278,6 +279,16 @@ describe("refreshSource: --confirm", () => {
     expect(r.stamped).toBe(false);
     expect(writes.map((w) => w.path)).toEqual(["/admin/sources/failure"]);
     expect(r.reason).toContain("2 of 5 shows failed to create");
+  });
+
+  test("a failed time backfill records a failure and does not stamp", async () => {
+    const { deps: d, writes } = deps({}, { result: { ...batchResult(0, 5), totalBackfillErrors: 1 } });
+    const r = await refreshSource(source(), d, true);
+    expect(r.outcome).toBe("failed");
+    expect(r.backfill_errors).toBe(1);
+    expect(r.stamped).toBe(false);
+    expect(writes.map((w) => w.path)).toEqual(["/admin/sources/failure"]);
+    expect(r.reason).toContain("1 time backfills failed");
   });
 
   test("a failure of our own API records nothing, even with --confirm", async () => {
@@ -485,7 +496,8 @@ describe("refreshSource: failures of our own API record nothing", () => {
     expect(r.outcome).toBe("error");
     expect(r.stamped).toBe(false);
     expect(r.shows_created).toBe(5);
-    expect(r.reason).toContain("5 shows created, but stamping the refresh failed");
+    expect(r.reason).toContain("the import ran (5 shows created), but stamping the refresh failed");
+    expect(r.imported).toBe(true);
     expect(writes).toEqual([]);
   });
 });
