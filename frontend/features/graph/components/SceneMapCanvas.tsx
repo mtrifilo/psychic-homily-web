@@ -420,13 +420,11 @@ export function SceneMapCanvas({
 
   // What the camera fits when zoomed to a label: exactly the set the label's
   // selection lights, so the fitted view and the highlight are one group. Null
-  // when no label hub on this map is named.
-  const zoomedIds = useMemo(() => {
-    if (zoomedHubId == null) return null
-    const isLabelHub = map.nodes.some(node => node.id === zoomedHubId && node.kind === 'label')
-    if (!isLabelHub) return null
-    return resolveFocusForeground(adjacency, [zoomedHubId], null, id => nodeIds.has(id))
-  }, [adjacency, map, nodeIds, zoomedHubId])
+  // fits the whole map, as does an id this map does not draw.
+  const zoomedIds = useMemo(
+    () => resolveFocusForeground(adjacency, [zoomedHubId], null, id => nodeIds.has(id)),
+    [adjacency, nodeIds, zoomedHubId],
+  )
 
   const nameStyles = useMemo(() => sceneMapNameStyles(map.nodes), [map])
 
@@ -747,8 +745,8 @@ export function SceneMapCanvas({
   // the effect runs once against a null ref and the map keeps the engine's own
   // scale (the PSY-1548 gotcha).
   //
-  // Anything else that reruns this effect is a change of `zoomedIds` on the
-  // same canvas, map and size: the camera glides to the new fit, or jumps under
+  // Otherwise only a change of `zoomedHubId` on the same canvas, map and size
+  // moves the camera: it glides to the new fit, or jumps under
   // reduced motion. The glide is the library's own tween, which advances only
   // while its animation loop runs, so the loop is resumed first (it can come
   // back dead after a remount; resuming is idempotent).
@@ -757,12 +755,14 @@ export function SceneMapCanvas({
     map: SceneMap
     width: number
     height: number
-    zoomedIds: Set<number> | null
+    zoomedHubId: number | null
   } | null>(null)
   useEffect(() => {
-    if (!canvasReady) return
-    const graph = graphRef.current
-    if (!graph) return
+    const graph = canvasReady ? graphRef.current : null
+    if (!graph) {
+      fittedRef.current = null
+      return
+    }
     const fitted = fittedRef.current
     const isNewView =
       fitted === null ||
@@ -770,23 +770,18 @@ export function SceneMapCanvas({
       fitted.map !== map ||
       fitted.width !== containerWidth ||
       fitted.height !== height
-    if (!isNewView && fitted.zoomedIds === zoomedIds) return
-    fittedRef.current = { graph, map, width: containerWidth, height, zoomedIds }
+    if (!isNewView && fitted.zoomedHubId === zoomedHubId) return
+    fittedRef.current = { graph, map, width: containerWidth, height, zoomedHubId }
 
-    const fitZoomed = (ms: number) => {
-      if (zoomedIds) graph.zoomToFit(ms, ZOOM_FIT_PADDING, node => zoomedIds.has(node.id))
-      else graph.zoomToFit(ms, ZOOM_FIT_PADDING)
-    }
     if (isNewView) {
       graph.zoomToFit(0, ZOOM_FIT_PADDING)
       openingZoomRef.current = graph.zoom()
-      if (zoomedIds) fitZoomed(0)
-      return
+      if (!zoomedIds) return
     }
-    const glideMs = prefersReducedMotion ? 0 : LABEL_ZOOM_GLIDE_MS
-    if (glideMs > 0) graph.resumeAnimation()
-    fitZoomed(glideMs)
-  }, [canvasReady, map, containerWidth, height, zoomedIds, prefersReducedMotion])
+    const ms = isNewView || prefersReducedMotion ? 0 : LABEL_ZOOM_GLIDE_MS
+    if (ms > 0) graph.resumeAnimation()
+    graph.zoomToFit(ms, ZOOM_FIT_PADDING, zoomedIds ? node => zoomedIds.has(node.id) : undefined)
+  }, [canvasReady, map, containerWidth, height, zoomedHubId, zoomedIds, prefersReducedMotion])
 
   // A run needs the library's animation loop to actually be running. It normally
   // is — but PSY-1235 measured it coming back DEAD after an App Router back-nav

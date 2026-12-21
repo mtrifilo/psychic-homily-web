@@ -52,6 +52,7 @@ import { useHydrated } from '@/lib/hooks/common/useHydrated'
 import { TOOL_LABEL_TIERS } from '@/components/graph/graphLabels'
 import { pickSceneEscapeHatches } from './sceneEscapeHatches'
 import { buildSceneMap } from '../sceneMap'
+import { findLabelHub } from '../sceneMapLabelHub'
 import { isGraphOverviewNotBuilt, useGraphOverview } from '../hooks/useGraphOverview'
 import { useGraphStartingPoints } from '../hooks/useGraphStartingPoints'
 import { anchorFromCatalogTarget, type GraphAnchor } from '../graphAnchor'
@@ -779,18 +780,11 @@ export function GraphObservatory() {
   // Publishing at the moment the centre changes, rather than mirroring it from
   // an effect, is what lets the read below treat any disagreement between the
   // two as the URL having moved on its own. A slug-less anchor publishes no
-  // param: `?artist=` names nobody. A centre replaces the whole map, so it
-  // also ends any zoom to a label.
+  // param: `?artist=` names nobody.
   const centerOn = useCallback((next: GraphAnchor | null) => {
     setCenter(next)
     void setRootSlug(next?.slug || null)
-    if (next) void setLabelParam(null)
-  }, [setLabelParam, setRootSlug])
-
-  const setZoomedLabel = useCallback(
-    (slug: string | null) => void setLabelParam(slug),
-    [setLabelParam],
-  )
+  }, [setRootSlug])
 
   const startAt = useCallback((next: GraphAnchor) => {
     centerOn(next)
@@ -1015,6 +1009,26 @@ export function GraphObservatory() {
     () => (overviewQuery.data ? buildSceneMap(overviewQuery.data) : null),
     [overviewQuery.data],
   )
+  // The label the URL zooms the whole map to, or null. Only while the whole
+  // map is on screen: a centre, or an artist in the URL, wins. The zero state
+  // resolves it to the map's label hub.
+  const linkedLabelSlug =
+    center === null && linkedSlug === null && labelParam !== null && isLabelSlug(labelParam)
+      ? labelParam
+      : null
+
+  // Drop a `?label=` that names nothing the map can zoom to, so the URL keeps
+  // saying what is on screen: one beside a centre or an artist, one that is
+  // not slug-shaped, and, once the map has loaded, one that is no label hub on
+  // it. While the map is loading or unavailable the param is kept, so the link
+  // still works on a reload.
+  useEffect(() => {
+    if (labelParam === null) return
+    const namesNoHub =
+      sceneMap !== null && linkedLabelSlug !== null && findLabelHub(sceneMap, linkedLabelSlug) === null
+    if (linkedLabelSlug === null || namesNoHub) void setLabelParam(null)
+  }, [labelParam, linkedLabelSlug, sceneMap, setLabelParam])
+
   // Derived, not latched, and it ends at the first sign the answer is not
   // immediate — otherwise the surface can be pinned on a spinner it cannot
   // leave, with a drawable map sitting in cache behind it. Three states end it
@@ -1023,26 +1037,6 @@ export function GraphObservatory() {
   // (a 429 or 5xx retries for up to a full limiter window before `isError`).
   // The lookup keeps running through all three; if it does land, the effect
   // above still roots on it.
-  // The label the URL zooms the whole map to, or null. Only while the whole
-  // map is what the URL names: an artist beside it wins. The zero state matches
-  // it against the map's label hubs.
-  const linkedLabelSlug =
-    linkedSlug === null && labelParam !== null && isLabelSlug(labelParam) ? labelParam : null
-
-  // Drop a `?label=` that names nothing the map can zoom to, so the URL keeps
-  // saying what is on screen: one beside an artist, one that is not
-  // slug-shaped, and, once the map has loaded, one that is no label hub on it.
-  // While the map is loading or unavailable the param is kept, so the link
-  // still works on a reload.
-  useEffect(() => {
-    if (labelParam === null) return
-    const namesNoHub =
-      sceneMap !== null &&
-      linkedLabelSlug !== null &&
-      !sceneMap.nodes.some(node => node.kind === 'label' && node.slug === linkedLabelSlug)
-    if (linkedLabelSlug === null || namesNoHub) void setLabelParam(null)
-  }, [labelParam, linkedLabelSlug, sceneMap, setLabelParam])
-
   const isRootLinkPending =
     wantedSlug !== null &&
     !rootLinkQuery.isError &&
@@ -1183,7 +1177,7 @@ export function GraphObservatory() {
                   onSelectArtist={startAt}
                   replay={replay}
                   zoomedLabelSlug={linkedLabelSlug}
-                  onZoomedLabelChange={setZoomedLabel}
+                  onZoomedLabelChange={setLabelParam}
                 />
               </>
             )}

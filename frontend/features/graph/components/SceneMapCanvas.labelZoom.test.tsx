@@ -212,8 +212,8 @@ describe('SceneMapCanvas: zooming to a label', () => {
     ])
   })
 
-  it('fits the whole map for an id that is no label hub', () => {
-    renderWithProviders(canvas({ zoomedHubId: 2 }))
+  it('fits the whole map for an id the map does not draw', () => {
+    renderWithProviders(canvas({ zoomedHubId: 424242 }))
 
     expect(fits()).toEqual([{ ms: 0, padding: PADDING, kept: 'all' }])
   })
