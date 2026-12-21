@@ -14,16 +14,18 @@
  * (HTML-decoded; the bill is the text before its subtitle, split by the
  * shared rule) and location.addressTitle (the room).
  *
- * A title that is only a date ("Saturday, December 26, 2026", as one venue
- * titles every night) names no act: the event keeps its day from startDate
- * and is read with no acts, so it is counted, not dropped. Its title is the
- * excerpt as plain text (where such a venue writes the bill), so an edit to
- * the bill changes the event's hash; acts are never read from it.
+ * A title that is a date and nothing else, or a date before a subtitle
+ * ("Saturday, December 26, 2026", as one venue titles every night), names no
+ * act: the event keeps its day from startDate and is read with no acts, so it
+ * is counted, not dropped. Its title is the excerpt as plain text (where such
+ * a venue writes the bill), so an edit to the bill changes the event's hash;
+ * acts are never read from it.
  *
  * Not read: fullUrl (FeedEvent has no event-page field, and the page is the
  * venue's own, not a ticket link), body (free-text HTML with ticket links),
  * the excerpt of an event with a real title, and categories.
  */
+import { dayInZone } from "../showTimes";
 import { cleanHtmlText, feedId, twelveHourClock, titleBeyondAct } from "./fields";
 import { isObject, mapFeedEvents, objectOrEmpty, parseFeedJSON } from "./json";
 import { splitBill, textBeforeSubtitle } from "./lineup";
@@ -57,7 +59,7 @@ function toEvent(raw: Record<string, unknown>, zone: string): FeedEvent {
   const title = cleanHtmlText(raw.title);
   const event: FeedEvent = { date: start.day, acts: [] };
   if (start.clock) event.musicAt = start.clock;
-  if (isOnlyADate(title)) {
+  if (isDateTitle(title)) {
     const excerpt = excerptTitle(raw.excerpt);
     if (excerpt) event.title = excerpt;
   } else {
@@ -74,10 +76,12 @@ function toEvent(raw: Record<string, unknown>, zone: string): FeedEvent {
 
 /**
  * The most characters of an excerpt kept as a title. The title is hashed in
- * full and cut only for the stored list's label (MAX_EVENT_TITLE_LENGTH), so
- * a cap above that label keeps more of a bill edit visible to the hash.
+ * full and cut only for the stored list's label (MAX_EVENT_TITLE_LENGTH in
+ * eventList.ts), so this cap stays above that label's: a bill edit within the
+ * first MAX_EXCERPT_TITLE_LENGTH characters changes the hash, a later one
+ * does not.
  */
-const MAX_EXCERPT_TITLE_LENGTH = 200;
+export const MAX_EXCERPT_TITLE_LENGTH = 200;
 
 /** An excerpt's HTML as plain text, capped; undefined when it has no text. */
 function excerptTitle(value: unknown): string | undefined {
@@ -95,43 +99,52 @@ function billActs(title: string): FeedAct[] {
 }
 
 /**
- * The venue-local day and wall clock of an epoch-milliseconds instant. A
- * missing start has no day (null); a start that is not a number within the
- * Date range comes back whole as `day`, so the runner's date check reports
- * it as the source's fault.
+ * The venue-local day and wall clock of an epoch-milliseconds instant. The day
+ * is the runner's own dayInZone, so it compares with the run's window on the
+ * same rule. A missing start has no day (null); a start that is not a number
+ * within the Date range comes back whole as `day`, so the runner's date check
+ * reports it as the source's fault.
  */
 function localStart(value: unknown, zone: string): { day: string | null; clock?: string } {
   if (value === null || value === undefined) return { day: null };
   if (typeof value !== "number" || Number.isNaN(new Date(value).getTime())) return { day: String(value) };
-  const parts = new Intl.DateTimeFormat("en-CA", {
+  const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: zone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
     hourCycle: "h23",
   }).formatToParts(new Date(value));
   const p = (type: string) => parts.find((x) => x.type === type)?.value ?? "";
-  return { day: `${p("year")}-${p("month")}-${p("day")}`, clock: twelveHourClock(Number(p("hour")), Number(p("minute"))) };
+  // Some engines print midnight as hour "24" even under h23.
+  const hour = Number(p("hour")) % 24;
+  return { day: dayInZone(value, zone), clock: twelveHourClock(hour, Number(p("minute"))) };
 }
 
 const WEEKDAY =
-  "(?:mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\\.?";
+  "(?:mon(?:day)?|tue(?:s(?:day)?)?|weds?(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\\.?";
 const MONTH =
   "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?";
+const DAY = "\\d{1,2}(?:st|nd|rd|th)?";
+const YEAR = "(?:,?\\s*\\d{4})";
 /**
- * A whole title that is a calendar date and nothing else: an optional weekday
- * (followed by a comma, a spaced dash or a space), then "December 26[th][, 2026]"
- * or "12/26[/2026]". Anything more (an act, a time, a price) is not only a
- * date, so a spelling this does not list is read as a bill, where the agent
- * reading the change sees it.
+ * A text that is a calendar date and nothing else: an optional weekday (then
+ * a comma, a period, a dash or a space), then one of "December 26[, 2026]",
+ * "26 December[ 2026]", "12/26[/2026]" (also with "-" or "."), or
+ * "2026-12-26", with an optional closing period.
  */
 const DATE_ONLY = new RegExp(
-  `^(?:${WEEKDAY}(?:,|\\s+[-\\u2013])?\\s+)?(?:${MONTH}\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{4})?|\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?)$`,
+  `^(?:${WEEKDAY}(?:\\s*[,.]\\s*|\\s*[-\\u2013\\u2014]\\s*|\\s+))?` +
+    `(?:${MONTH}\\s*${DAY}${YEAR}?|${DAY}\\s+${MONTH}${YEAR}?|\\d{1,2}[/.-]\\d{1,2}(?:[/.-]\\d{2,4})?|\\d{4}-\\d{2}-\\d{2})\\.?$`,
   "i",
 );
 
-function isOnlyADate(title: string): boolean {
-  return DATE_ONLY.test(title);
+/**
+ * Whether a title names a date and no act: the whole title is a date, or the
+ * text before its subtitle is ("Saturday, December 26 - SOLD OUT"). A date
+ * spelling DATE_ONLY does not match is read as a bill instead: the date
+ * becomes an act and the excerpt is not read, so a later bill edit in the
+ * excerpt does not change the event's hash.
+ */
+function isDateTitle(title: string): boolean {
+  return DATE_ONLY.test(title) || DATE_ONLY.test(textBeforeSubtitle(title));
 }
