@@ -264,6 +264,57 @@ func TestCreateRelationship_RejectsTypesOutsideAllowedSet(t *testing.T) {
 	}
 }
 
+// A link that is already hand-made answers 409 with the service's message,
+// which keeps the words the artist page's suggest form matches on ("already
+// exists"), and casts no vote.
+func TestCreateRelationship_AlreadyHandMadeIsConflict(t *testing.T) {
+	voted := false
+	h := NewArtistRelationshipHandler(
+		&testhelpers.MockArtistRelationshipService{
+			CreateRelationshipFn: func(sourceID, targetID uint, relType string, assertedByUserID uint) (*catalogm.ArtistRelationship, error) {
+				return nil, apperrors.ErrArtistRelationshipExists(sourceID, targetID, relType)
+			},
+			VoteFn: func(artistA, artistB uint, relType string, userID uint, isUpvote bool) error {
+				voted = true
+				return nil
+			},
+		},
+		nil,
+	)
+	ctx := testhelpers.CtxWithUser(&authm.User{ID: 3})
+	req := &CreateRelationshipRequest{}
+	req.Body.SourceArtistID = 1
+	req.Body.TargetArtistID = 2
+	req.Body.Type = "similar"
+
+	_, err := h.CreateRelationshipHandler(ctx, req)
+	testhelpers.AssertHumaErrorWithDetail(t, err, 409,
+		"relationship already exists between artists 1 and 2 (type: similar)")
+	if voted {
+		t.Errorf("a refused create must cast no vote")
+	}
+}
+
+// Any other service failure stays a 500.
+func TestCreateRelationship_OtherFailureIsServerError(t *testing.T) {
+	h := NewArtistRelationshipHandler(
+		&testhelpers.MockArtistRelationshipService{
+			CreateRelationshipFn: func(sourceID, targetID uint, relType string, assertedByUserID uint) (*catalogm.ArtistRelationship, error) {
+				return nil, fmt.Errorf("database unavailable")
+			},
+		},
+		nil,
+	)
+	ctx := testhelpers.CtxWithUser(&authm.User{ID: 3})
+	req := &CreateRelationshipRequest{}
+	req.Body.SourceArtistID = 1
+	req.Body.TargetArtistID = 2
+	req.Body.Type = "similar"
+
+	_, err := h.CreateRelationshipHandler(ctx, req)
+	testhelpers.AssertHumaError(t, err, 500)
+}
+
 // --- VoteHandler ---
 
 func TestVote_NoAuth(t *testing.T) {

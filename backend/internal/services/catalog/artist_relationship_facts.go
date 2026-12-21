@@ -1,0 +1,278 @@
+package catalog
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/lib/pq"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	catalogm "psychic-homily-backend/internal/models/catalog"
+)
+
+// An artist link holds one assertion row per source that asserts it. A job
+// that computes links of one type writes and removes only rows of its own
+// source; a person's row and any other source's row are never touched by it.
+// What auto_derived means, and the one function that changes it on an
+// existing link, are stated at joinComputedRelationship.
+
+// linkPair is a canonical (source_artist_id, target_artist_id) pair.
+type linkPair [2]uint
+
+// derivedUpsertBatchSize chunks the computed upsert so a large derive
+// (shared_label spans every co-labeled pair) never builds one oversized INSERT.
+const derivedUpsertBatchSize = 500
+
+// computedFactBatchSize bounds how many pairs one fact statement (row insert,
+// vote delete, link delete, row delete) carries as primary-key arrays.
+const computedFactBatchSize = 5000
+
+// computedLinkUpsert is the conflict clause every computed writer upserts
+// with. A computed link takes the fresh score; a hand-made link keeps the
+// vote score it has. Detail (the job's evidence) and updated_at are written
+// either way, and created_at and votes are never touched.
+func computedLinkUpsert() clause.OnConflict {
+	return clause.OnConflict{
+		Columns: []clause.Column{{Name: "source_artist_id"}, {Name: "target_artist_id"}, {Name: "relationship_type"}},
+		DoUpdates: clause.Assignments(map[string]interface{}{
+			"score":      gorm.Expr("CASE WHEN artist_relationships.auto_derived THEN excluded.score ELSE artist_relationships.score END"),
+			"detail":     gorm.Expr("excluded.detail"),
+			"updated_at": gorm.Expr("excluded.updated_at"),
+		}),
+	}
+}
+
+// upsertAndReconcileDerived persists a job's complete result for relType and
+// reconciles the stored links to it; see writeComputedLinks.
+func (s *ArtistRelationshipService) upsertAndReconcileDerived(relType string, rels []catalogm.ArtistRelationship, runStart time.Time) (int64, error) {
+	return s.writeComputedLinks(relType, rels, runStart, true)
+}
+
+// writeComputedLinks persists rels, one job's result for relType, in one
+// transaction, so a reader never sees a half-reconciled graph and a failure
+// leaves the prior graph intact:
+//
+//   - every link in rels is upserted in batches with computedLinkUpsert,
+//     stamped created_at (on insert) and updated_at = runStart;
+//   - every link in rels carries the job's assertion row (assertComputedFacts),
+//     a hand-made link included;
+//   - when sweep is true, rels is the job's complete result and the job's facts
+//     outside it are removed (sweepStaleComputedFacts). A caller whose result
+//     may be incomplete passes false.
+//
+// It returns the rows the upsert affected.
+func (s *ArtistRelationshipService) writeComputedLinks(relType string, rels []catalogm.ArtistRelationship, runStart time.Time, sweep bool) (int64, error) {
+	if s.db == nil {
+		return 0, fmt.Errorf("database not initialized")
+	}
+	source, ok := catalogm.ComputedRelationshipSource(relType)
+	if !ok {
+		return 0, fmt.Errorf("%s: no source is defined for computed links of this type", relType)
+	}
+
+	var upserted int64
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if len(rels) > 0 {
+			for i := range rels {
+				rels[i].CreatedAt = runStart
+				rels[i].UpdatedAt = runStart
+			}
+			res := tx.Clauses(computedLinkUpsert()).CreateInBatches(&rels, derivedUpsertBatchSize)
+			if res.Error != nil {
+				return fmt.Errorf("%s batch upsert: %w", relType, res.Error)
+			}
+			upserted = res.RowsAffected
+		}
+		found := pairsOf(rels)
+		if err := assertComputedFacts(tx, relType, source, found, runStart); err != nil {
+			return err
+		}
+		if !sweep {
+			return nil
+		}
+		_, err := sweepStaleComputedFacts(tx, relType, source, found)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	return upserted, nil
+}
+
+// pairsOf returns the distinct pairs of rels.
+func pairsOf(rels []catalogm.ArtistRelationship) map[linkPair]struct{} {
+	pairs := make(map[linkPair]struct{}, len(rels))
+	for _, r := range rels {
+		pairs[linkPair{r.SourceArtistID, r.TargetArtistID}] = struct{}{}
+	}
+	return pairs
+}
+
+// pairChunks splits pairs into source and target id arrays of at most
+// computedFactBatchSize pairs each.
+func pairChunks(pairs []linkPair) [][2][]int64 {
+	var chunks [][2][]int64
+	for start := 0; start < len(pairs); start += computedFactBatchSize {
+		end := min(start+computedFactBatchSize, len(pairs))
+		srcs := make([]int64, 0, end-start)
+		tgts := make([]int64, 0, end-start)
+		for _, p := range pairs[start:end] {
+			srcs = append(srcs, int64(p[0]))
+			tgts = append(tgts, int64(p[1]))
+		}
+		chunks = append(chunks, [2][]int64{srcs, tgts})
+	}
+	return chunks
+}
+
+func pairList(pairs map[linkPair]struct{}) []linkPair {
+	list := make([]linkPair, 0, len(pairs))
+	for p := range pairs {
+		list = append(list, p)
+	}
+	return list
+}
+
+// assertComputedFacts gives the link of every pair in found the assertion row
+// of source, where that row is missing, whether the link is computed or
+// hand-made. A new row's created_at is when the job first asserted the link:
+// the link's own created_at on a computed link, which a job created, and
+// runStart on a hand-made link, which a person created. A pair with no stored
+// link is skipped.
+func assertComputedFacts(tx *gorm.DB, relType, source string, found map[linkPair]struct{}, runStart time.Time) error {
+	for _, chunk := range pairChunks(pairList(found)) {
+		if err := tx.Exec(`
+			INSERT INTO artist_relationship_assertions
+				(source_artist_id, target_artist_id, relationship_type, source, created_at)
+			SELECT r.source_artist_id, r.target_artist_id, r.relationship_type, ?,
+			       CASE WHEN r.auto_derived THEN r.created_at ELSE ?::timestamptz END
+			FROM unnest(?::bigint[], ?::bigint[]) AS f(source_artist_id, target_artist_id)
+			JOIN artist_relationships r
+			  ON r.source_artist_id = f.source_artist_id
+			 AND r.target_artist_id = f.target_artist_id
+			 AND r.relationship_type = ?
+			ON CONFLICT DO NOTHING`,
+			source, runStart, pq.Array(chunk[0]), pq.Array(chunk[1]), relType).Error; err != nil {
+			return fmt.Errorf("%s record link sources: %w", relType, err)
+		}
+	}
+	return nil
+}
+
+// computedLinkFacts is what the sweep needs to know about one stored link.
+type computedLinkFacts struct {
+	SourceArtistID uint `gorm:"column:source_artist_id"`
+	TargetArtistID uint `gorm:"column:target_artist_id"`
+	AutoDerived    bool `gorm:"column:auto_derived"`
+	HasOwnRow      bool `gorm:"column:has_own_row"`
+	HasOtherRow    bool `gorm:"column:has_other_row"`
+}
+
+// sweepStaleComputedFacts removes the facts of source that its job no longer
+// finds, given found, the job's complete result for relType:
+//
+//   - a computed link outside found that no other source asserts is deleted,
+//     its votes first and its rows by cascade;
+//   - every other row of source outside found is deleted on its own; its link
+//     keeps its other rows, its score and its votes, and its detail (the
+//     removed job's evidence) is cleared to NULL, as a new hand-made link has.
+//
+// The link delete re-checks, on each locked row, that the link is still
+// computed and that no other source asserts it, so a person adding their fact
+// at the same moment keeps the link. It returns the number of links deleted.
+func sweepStaleComputedFacts(tx *gorm.DB, relType, source string, found map[linkPair]struct{}) (int64, error) {
+	var facts []computedLinkFacts
+	if err := tx.Raw(`
+		SELECT r.source_artist_id, r.target_artist_id, r.auto_derived,
+		       COALESCE(bool_or(a.source = ?), false) AS has_own_row,
+		       COALESCE(bool_or(a.source <> ?), false) AS has_other_row
+		FROM artist_relationships r
+		LEFT JOIN artist_relationship_assertions a
+		  ON a.source_artist_id = r.source_artist_id
+		 AND a.target_artist_id = r.target_artist_id
+		 AND a.relationship_type = r.relationship_type
+		WHERE r.relationship_type = ?
+		GROUP BY r.source_artist_id, r.target_artist_id, r.relationship_type`,
+		source, source, relType).Scan(&facts).Error; err != nil {
+		return 0, fmt.Errorf("%s load link sources: %w", relType, err)
+	}
+
+	var staleLinks, staleRows []linkPair
+	for _, f := range facts {
+		pair := linkPair{f.SourceArtistID, f.TargetArtistID}
+		if _, ok := found[pair]; ok {
+			continue
+		}
+		if f.AutoDerived && !f.HasOtherRow {
+			staleLinks = append(staleLinks, pair)
+		} else if f.HasOwnRow {
+			staleRows = append(staleRows, pair)
+		}
+	}
+
+	// The predicate the vote delete and the link delete share, after the pair
+	// arrays: the link is computed and no source but this job's asserts it. Its
+	// arguments are relType, source.
+	const onlyThisJob = `r.relationship_type = ? AND r.auto_derived
+		  AND NOT EXISTS (
+			SELECT 1 FROM artist_relationship_assertions a
+			WHERE a.source_artist_id = r.source_artist_id
+			  AND a.target_artist_id = r.target_artist_id
+			  AND a.relationship_type = r.relationship_type
+			  AND a.source <> ?)`
+
+	var deleted int64
+	for _, chunk := range pairChunks(staleLinks) {
+		args := []interface{}{pq.Array(chunk[0]), pq.Array(chunk[1]), relType, source}
+		// Votes first: their foreign key to the link has no ON DELETE clause.
+		if err := tx.Exec(`
+			DELETE FROM artist_relationship_votes v
+			USING unnest(?::bigint[], ?::bigint[]) AS f(source_artist_id, target_artist_id),
+			      artist_relationships r
+			WHERE r.source_artist_id = f.source_artist_id
+			  AND r.target_artist_id = f.target_artist_id
+			  AND `+onlyThisJob+`
+			  AND v.source_artist_id = r.source_artist_id
+			  AND v.target_artist_id = r.target_artist_id
+			  AND v.relationship_type = r.relationship_type`, args...).Error; err != nil {
+			return 0, fmt.Errorf("%s reconcile votes: %w", relType, err)
+		}
+		res := tx.Exec(`
+			DELETE FROM artist_relationships r
+			USING unnest(?::bigint[], ?::bigint[]) AS f(source_artist_id, target_artist_id)
+			WHERE r.source_artist_id = f.source_artist_id
+			  AND r.target_artist_id = f.target_artist_id
+			  AND `+onlyThisJob, args...)
+		if res.Error != nil {
+			return 0, fmt.Errorf("%s reconcile stale links: %w", relType, res.Error)
+		}
+		deleted += res.RowsAffected
+	}
+
+	// A stale link the delete above kept (a person added their fact meanwhile)
+	// still loses this job's row, so it is swept with the rest. Only links that
+	// lose a row here and still exist get their detail cleared.
+	for _, chunk := range pairChunks(append(staleRows, staleLinks...)) {
+		if err := tx.Exec(`
+			WITH gone AS (
+				DELETE FROM artist_relationship_assertions a
+				USING unnest(?::bigint[], ?::bigint[]) AS f(source_artist_id, target_artist_id)
+				WHERE a.source_artist_id = f.source_artist_id
+				  AND a.target_artist_id = f.target_artist_id
+				  AND a.relationship_type = ?
+				  AND a.source = ?
+				RETURNING a.source_artist_id, a.target_artist_id, a.relationship_type
+			)
+			UPDATE artist_relationships r
+			SET detail = NULL
+			FROM gone g
+			WHERE r.source_artist_id = g.source_artist_id
+			  AND r.target_artist_id = g.target_artist_id
+			  AND r.relationship_type = g.relationship_type`,
+			pq.Array(chunk[0]), pq.Array(chunk[1]), relType, source).Error; err != nil {
+			return 0, fmt.Errorf("%s reconcile stale link sources: %w", relType, err)
+		}
+	}
+	return deleted, nil
+}

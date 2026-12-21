@@ -40,6 +40,10 @@ const (
 	// CodeArtistRelationshipVoteNotFound indicates the caller has no vote on
 	// the link they asked to remove a vote from.
 	CodeArtistRelationshipVoteNotFound = "ARTIST_RELATIONSHIP_VOTE_NOT_FOUND"
+	// CodeArtistRelationshipExists indicates a person tried to add a link that
+	// is already hand-made. The artist page's suggest form recognises this
+	// refusal by the words "already exists" in its message.
+	CodeArtistRelationshipExists = "ARTIST_RELATIONSHIP_EXISTS"
 )
 
 // ArtistError represents an artist-related error with additional context.
@@ -141,6 +145,15 @@ func ErrArtistRelationshipComputed() *ArtistError {
 	return &ArtistError{
 		Code:    CodeArtistRelationshipComputed,
 		Message: "This link is computed automatically and cannot be voted on",
+	}
+}
+
+// ErrArtistRelationshipExists creates the refusal for adding a link that is
+// already hand-made. The message keeps the words "already exists".
+func ErrArtistRelationshipExists(sourceID, targetID uint, relType string) *ArtistError {
+	return &ArtistError{
+		Code:    CodeArtistRelationshipExists,
+		Message: fmt.Sprintf("relationship already exists between artists %d and %d (type: %s)", sourceID, targetID, relType),
 	}
 }
 

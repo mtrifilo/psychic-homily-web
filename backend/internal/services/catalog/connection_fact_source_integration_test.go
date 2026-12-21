@@ -264,10 +264,9 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzPersi
 	}
 }
 
-// A computed upsert that lands on a hand-made link adds no computed row, and
-// the hand-made link keeps its editor row: a computed source sits only on a
-// computed link.
-func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestComputedUpsertOnAHandMadeLinkAddsNoRow() {
+// A computed upsert that lands on a hand-made link adds the job's row beside
+// the editor row, and the link stays hand-made with its asserter.
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestComputedUpsertOnAHandMadeLinkAddsItsRowBesideTheEditor() {
 	for _, reconcile := range []bool{true, false} {
 		a1 := suite.createArtist(fmt.Sprintf("Hand A %v", reconcile))
 		a2 := suite.createArtist(fmt.Sprintf("Hand B %v", reconcile))
@@ -285,11 +284,14 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestComputedUpsertOn
 
 		suite.False(suite.storedLink(a1, a2, catalogm.RelationshipTypeMemberOf).AutoDerived, "the link stays hand-made")
 		rows := suite.linkAssertions(a1, a2, catalogm.RelationshipTypeMemberOf)
-		suite.Require().Len(rows, 1, "reconcile=%v", reconcile)
+		suite.Require().Len(rows, 2, "reconcile=%v", reconcile)
 		suite.Equal(catalogm.ConnectionFactSourceEditor, rows[0].Source)
 		suite.Require().NotNil(rows[0].AssertedByUserID)
 		suite.Equal(user.ID, *rows[0].AssertedByUserID)
+		suite.Equal(catalogm.ConnectionFactSourceMusicBrainz, rows[1].Source)
+		suite.Nil(rows[1].AssertedByUserID)
 	}
+	suite.requireFlagMatchesFacts()
 }
 
 // ── radio ──
@@ -321,18 +323,24 @@ func (s *RadioAffinitySyncSuite) TestSync_RecordsRadioOnACreatedLink() {
 	s.NotNil(rows[0].CreatedAt)
 }
 
-func (s *RadioAffinitySyncSuite) TestSync_GivesAKeptComputedLinkItsRowAndAHandMadeOneNone() {
+// A kept computed link gets its radio row and the fresh score; a hand-made
+// link gets the radio row beside its editor row and keeps its vote score.
+func (s *RadioAffinitySyncSuite) TestSync_GivesAKeptLinkItsRowAndKeepsAHandMadeScore() {
 	lo, hi := s.orderedPair("radio-src-kept")
 	s.Require().NoError(s.db.Create(&catalogm.ArtistRelationship{
 		SourceArtistID: lo, TargetArtistID: hi,
-		RelationshipType: catalogm.RelationshipTypeRadioCooccurrence, Score: 0.1, AutoDerived: true,
+		RelationshipType: catalogm.RelationshipTypeRadioCooccurrence, Score: 0.7, AutoDerived: true,
 	}).Error)
 	s.insertAffinity(lo, hi, 5, 3, 1)
 
 	handLo, handHi := s.orderedPair("radio-src-hand")
 	s.Require().NoError(s.db.Create(&catalogm.ArtistRelationship{
 		SourceArtistID: handLo, TargetArtistID: handHi,
-		RelationshipType: catalogm.RelationshipTypeRadioCooccurrence, Score: 0.1, AutoDerived: false,
+		RelationshipType: catalogm.RelationshipTypeRadioCooccurrence, Score: 0.7, AutoDerived: false,
+	}).Error)
+	s.Require().NoError(s.db.Create(&catalogm.ArtistRelationshipAssertion{
+		SourceArtistID: handLo, TargetArtistID: handHi,
+		RelationshipType: catalogm.RelationshipTypeRadioCooccurrence, Source: catalogm.ConnectionFactSourceEditor,
 	}).Error)
 	s.insertAffinity(handLo, handHi, 5, 3, 1)
 
@@ -342,7 +350,28 @@ func (s *RadioAffinitySyncSuite) TestSync_GivesAKeptComputedLinkItsRowAndAHandMa
 	rows := s.radioAssertions(lo, hi)
 	s.Require().Len(rows, 1, "an updated computed link gets its radio row")
 	s.Equal(catalogm.ConnectionFactSourceRadio, rows[0].Source)
-	s.Empty(s.radioAssertions(handLo, handHi), "a hand-made link gets no computed row")
+
+	handRows := s.radioAssertions(handLo, handHi)
+	s.Require().Len(handRows, 2, "a hand-made link gets the radio row beside its own")
+	var sources []string
+	for _, r := range handRows {
+		sources = append(sources, r.Source)
+	}
+	s.ElementsMatch([]string{catalogm.ConnectionFactSourceEditor, catalogm.ConnectionFactSourceRadio}, sources)
+
+	s.Equal(float32(0.1), s.radioScore(lo, hi), "a computed link takes the fresh score (5 / 50)")
+	s.Equal(float32(0.7), s.radioScore(handLo, handHi), "a hand-made link keeps its vote score")
+	n, err := linksWhoseFlagDisagrees(s.db)
+	s.Require().NoError(err)
+	s.Zero(n)
+}
+
+func (s *RadioAffinitySyncSuite) radioScore(a, b uint) float32 {
+	var score float32
+	s.Require().NoError(s.db.Raw(`SELECT score FROM artist_relationships
+		WHERE source_artist_id = ? AND target_artist_id = ? AND relationship_type = ?`,
+		a, b, catalogm.RelationshipTypeRadioCooccurrence).Scan(&score).Error)
+	return score
 }
 
 // A failure to record the radio sources is reported on the result without
