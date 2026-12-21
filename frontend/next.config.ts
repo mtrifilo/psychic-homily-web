@@ -231,11 +231,15 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   // Keeps the pre-16.5 prefetch behaviour on purpose; adopting `true` is a separate, measured change.
   partialPrefetching: false,
+  // `next dev` writes and restores managed blocks in AGENTS.md unless both
+  // switches are off; the project keeps its agent instructions elsewhere.
+  agentRules: false,
   experimental: {
     // Renders `app/global-not-found.tsx` for a URL that matches no route. The
     // root layout cannot: its session read leaves the prerendered 404 a
     // partial shell, and Vercel serves that file without completing it.
     globalNotFound: true,
+    agentUpgrade: false,
     // Optimize barrel imports for common libraries
     // Only list packages that are actually installed
     optimizePackageImports: [
