@@ -39,7 +39,8 @@ test.use({
 // queue): the cases that draw the mark draw it on the CPU (Canvas 2D, or
 // WebGL2 through SwiftShader), so only one of them at a time loads the shard.
 // Each case, and its teardown, gets the budget test.slow() would give: the
-// arrival case watches for about 17 s on top of three page loads.
+// arrival case watches for about 17 s on top of two page loads and three
+// client hops, and adds its hop home's own budget (see that case).
 test.describe.configure({ mode: 'default', timeout: 90_000 })
 
 const NAMEPLATE_PREFERENCES_API = '/api/auth/preferences/nameplate'
@@ -113,6 +114,12 @@ const STROKE_RECORD_WAIT_MS = 20_000
 /** How long a poll waits on a strike's frames: they come slowly on a loaded
  *  CI shard. */
 const STRIKE_POLL_TIMEOUT_MS = 10_000
+/** How long the client hop from /shows back to the signed-in home may take,
+ *  read from the mark (it mounts in the commit that writes the URL): about
+ *  twice the slowest passing hop seen on a loaded CI shard's dev server
+ *  (13.7 s; failed attempts passed 15 s). Why that hop is so much slower
+ *  there than a full load of home is not known. */
+const HOME_HOP_TIMEOUT_MS = 30_000
 
 /** From now, records the time of each frame in which the mark's current
  *  Canvas 2D canvas drew a stroke, until STROKE_RECORD_MS after the first.
@@ -264,6 +271,8 @@ test.describe('Phone bar mark (signed in, 390)', () => {
     authenticatedPage: page,
     browser,
   }, testInfo) => {
+    // The file's budget, plus what the hop home may take.
+    testInfo.setTimeout(testInfo.timeout + HOME_HOP_TIMEOUT_MS)
     // This case leaves home for /shows: compiled first, not inside that hop's
     // URL wait.
     await warmRoutes(browser, testInfo, ['/shows'])
@@ -308,17 +317,15 @@ test.describe('Phone bar mark (signed in, 390)', () => {
     await expect(mark).toHaveCount(0)
     await homeLink(page).click()
     // The bar draws the mark only where the router's pathname is "/", so the
-    // mark proves the hop. The URL is not checked here: on a loaded dev server
-    // it can commit long after the page is home, a lag tracked apart from
-    // this test.
-    await expect(mark).toBeVisible({ timeout: CLIENT_NAVIGATION_TIMEOUT_MS })
+    // mark proves the hop.
+    await expect(mark).toBeVisible({ timeout: HOME_HOP_TIMEOUT_MS })
     // The mark is new, so its canvas's count is every stroke since it mounted.
     await expectCanvas2DRig(mark)
     await page.waitForTimeout(ARRIVAL_WATCH_MS)
     expect((await readFlatCanvas(mark)).strokes, 'the arrival played again on coming back').toBe(0)
 
-    // Nor does a fresh load of home in the same tab (a load by path, not a
-    // reload: the URL is not checked above).
+    // Nor does a fresh load of home in the same tab (a load by path, so this
+    // step does not depend on where the hop above left the URL).
     await page.goto('/')
     await expectCanvas2DRig(mark)
     await page.waitForTimeout(ARRIVAL_WATCH_MS)
