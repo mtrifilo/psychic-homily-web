@@ -23,7 +23,7 @@ import { searchVenuesByName } from "../lib/duplicates";
 import { printable, printableJSON } from "../lib/radio";
 import { dayInZone } from "../lib/showTimes";
 import { resolveVenueTimezone } from "../lib/timezone";
-import { adapterFor, parseRecipe, readFeed, scriptedKinds, FeedError, type FeedAdapter, type FeedFetcher } from "../lib/feeds";
+import { adapterFor, parseRecipe, readFeed, scriptedKinds, FeedError, type ContextFeedAdapter, type FeedFetcher } from "../lib/feeds";
 import { contentHash } from "../lib/feeds/contentHash";
 import { compareEvents, eventEntries, hasChanges, MAX_STORED_EVENTS, type EventChanges } from "../lib/feeds/eventList";
 import { createFeedFetcher, shareFeedFetches } from "../lib/feeds/fetchFeed";
@@ -132,7 +132,7 @@ export interface SelectedSources {
 }
 
 /** The adapter that reads this source's feed, or undefined: only venue sources are scripted. */
-function adapterForSource(source: SourceConfigInfo): FeedAdapter | undefined {
+function adapterForSource(source: SourceConfigInfo): ContextFeedAdapter | undefined {
   return source.entity_type === "venue" ? adapterFor(source.fetch_kind) : undefined;
 }
 
@@ -306,12 +306,13 @@ export async function checkSource(source: SourceDetail, deps: RunDeps, mode: Wri
     const zone = resolveVenueTimezone(venue.state, venue.timezone ?? undefined);
     const today = dayInZone(deps.now.getTime(), zone);
     const boundDay = dayInZone(showEventDateBound(deps.now).getTime(), zone);
+    const window = { today, boundDay };
 
-    const { events, pages } = await readFeed(adapter, recipe, today, deps.fetchText);
+    const { events, pages } = await readFeed(adapter, recipe, { window, zone }, deps.fetchText);
     report.events_seen = events.length;
     report.checks.push({ name: "fetch", passed: true, measured: `${events.length} events on ${pages} page(s)` });
 
-    const { upcoming, otherRoomUpcoming, dropped, checks } = screenEvents(events, recipe.roomNames, zone, { today, boundDay });
+    const { upcoming, otherRoomUpcoming, dropped, checks } = screenEvents(events, recipe.roomNames, zone, window);
     report.dropped = dropped;
     report.events_kept = upcoming.length;
     report.checks.push(...checks);
