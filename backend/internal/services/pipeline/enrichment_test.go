@@ -158,7 +158,7 @@ func TestMusicBrainzClient_NewClient(t *testing.T) {
 
 // TestMusicBrainzClient_SharedAcrossServices is the PSY-1208 repro: when the
 // SAME *MusicBrainzClient is injected into both DiscoverMusicService and
-// EnrichmentService, both services hold pointer-identical instances, so a single
+// EnrichmentService, both services hold that same client, so a single
 // mutex-serialized throttle covers ALL MusicBrainz calls in the process. Before
 // PSY-1208 each constructor called NewMusicBrainzClient() independently, giving
 // two throttles that could combine for ~2 req/s and trip MB's ~1 req/s/IP block.
@@ -181,10 +181,8 @@ func TestMusicBrainzClient_SharedAcrossServices(t *testing.T) {
 	// assert it holds the same concrete *MusicBrainzClient we injected.
 	discoverMB, ok := discover.mb.(*MusicBrainzClient)
 	assert.True(t, ok, "discover.mb should be the concrete *MusicBrainzClient")
-	assert.Same(t, shared, discoverMB, "discovery must hold the injected shared client")
-	assert.Same(t, shared, enrich.mbClient, "enrichment must hold the injected shared client")
-	assert.Same(t, discoverMB, enrich.mbClient,
-		"discovery + enrichment must share ONE MusicBrainz client (pointer identity)")
+	assert.Same(t, shared, discoverMB, "discovery must hold the injected client")
+	assert.Same(t, shared, enrich.mbClient, "enrichment must hold the injected client")
 }
 
 // TestMusicBrainzClient_DefaultsWhenNotInjected verifies the standalone/test
@@ -201,9 +199,9 @@ func TestMusicBrainzClient_DefaultsWhenNotInjected(t *testing.T) {
 	enrich := NewEnrichmentService(stubDB, nil, "", nil)
 	assert.NotNil(t, enrich.mbClient, "nil client must default-construct")
 
-	// Two default-constructed services get DISTINCT clients (the pre-PSY-1208
-	// behavior preserved for standalone callers that don't opt into sharing).
-	assert.NotSame(t, discoverMB, enrich.mbClient)
+	// Two default-constructed services get DISTINCT clients, each with its own
+	// gate (standalone callers that don't opt into sharing).
+	assert.NotSame(t, discoverMB.mbGate, enrich.mbClient.mbGate)
 }
 
 // TestMusicBrainzClient_ThrottleEnforcesSpacing verifies the rate limit still
@@ -227,7 +225,7 @@ func TestMusicBrainzClient_ThrottleEnforcesSpacing(t *testing.T) {
 	ctx := context.Background()
 
 	start := time.Now()
-	require.NoError(t, c.throttle(ctx)) // first slot is free
+	require.NoError(t, c.throttle(ctx, false)) // first slot is free
 	assert.Less(t, time.Since(start), c.rateLimit,
 		"first throttle should not block (lastReq is zero)")
 
@@ -248,7 +246,7 @@ func TestMusicBrainzClient_ThrottleEnforcesSpacing(t *testing.T) {
 	require.False(t, firstSlot.Before(start),
 		"slot record must be real wall time, not a synthetic slot")
 
-	require.NoError(t, c.throttle(ctx)) // second must wait one interval
+	require.NoError(t, c.throttle(ctx, false)) // second must wait one interval
 
 	// Both assertions are load-bearing; each catches a regression the other
 	// misses, and both were confirmed by mutating throttle():
@@ -324,7 +322,8 @@ func TestMusicBrainzClient_ThrottleSpacesConcurrentCallers(t *testing.T) {
 			defer done.Done()
 			ready.Done()
 			<-release
-			errs[i] = c.throttle(context.Background())
+			// Waiting and non-waiting views share one pace.
+			errs[i] = c.throttle(context.Background(), i%2 == 0)
 			granted[i] = time.Now()
 		}(i)
 	}
@@ -413,13 +412,13 @@ func TestMusicBrainzClient_ThrottleCancellable(t *testing.T) {
 	c.rateLimit = time.Hour // make the wait effectively unbounded
 
 	// Prime lastReq so the next throttle would block for ~rateLimit.
-	assert.NoError(t, c.throttle(context.Background()))
+	assert.NoError(t, c.throttle(context.Background(), false))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // already cancelled
 
 	start := time.Now()
-	err := c.throttle(ctx)
+	err := c.throttle(ctx, false)
 	assert.ErrorIs(t, err, context.Canceled)
 	assert.Less(t, time.Since(start), time.Second,
 		"cancelled throttle must return promptly, not wait the interval")

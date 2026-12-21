@@ -85,7 +85,7 @@ func main() {
 	// ONE shared MusicBrainz client → ONE discovery service. Every artist is
 	// processed through this single service, whose mutex enforces the ~1 req/s MB
 	// throttle process-wide (PSY-1208). See the package doc + RunSweep.
-	mbClient := pipeline.NewMusicBrainzClient()
+	mbClient := pipeline.NewMusicBrainzClient().WithDeclineRetry()
 	disc := pipeline.NewDiscoverMusicService(database, mbClient)
 
 	// The suggestion store (PSY-1199) owns the artist_link_suggestions table and

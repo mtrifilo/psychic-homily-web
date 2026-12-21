@@ -39,14 +39,16 @@ func newBlockingMBRels() *blockingMBRels {
 	return &blockingMBRels{entered: make(chan struct{}), release: make(chan struct{})}
 }
 
-func (f *blockingMBRels) LookupArtistArtistRelations(ctx context.Context, _ string) ([]MBArtistRel, error) {
+func (f *blockingMBRels) ForPass() MBArtistRelsLookups { return f }
+
+func (f *blockingMBRels) LookupArtistArtistRelations(ctx context.Context, _ string) ([]MBArtistRel, MBLookupReport, error) {
 	f.calls.Add(1)
 	f.enteredOnce.Do(func() { close(f.entered) })
 	select {
 	case <-ctx.Done():
-		return nil, fmt.Errorf("request failed: %w", ctx.Err())
+		return nil, MBLookupReport{}, fmt.Errorf("request failed: %w", ctx.Err())
 	case <-f.release:
-		return nil, nil
+		return nil, MBLookupReport{}, nil
 	}
 }
 

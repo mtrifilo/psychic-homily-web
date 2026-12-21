@@ -199,20 +199,33 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 	// per service) each have their own throttle and could combine for ~2 req/s.
 	// Injecting the same instance into both services routes ALL MB calls through
 	// a single mutex-serialized throttle, enforcing a true ~1 req/s process-wide.
+	//
+	// Every MusicBrainz user gets mbClient or its own mbClient.WithDeclineRetry(),
+	// views of the one client sharing one pace and one decline back-off. mbClient
+	// never waits on the back-off or retries: it is for work inside an HTTP
+	// request, for queue workers whose claims have a reclaim deadline, and for
+	// fire-and-forget hooks on context.Background(), whose misses a sweep
+	// retries, at the latest after its re-attempt window. A WithDeclineRetry
+	// view waits out the back-off and retries declined requests: it is for
+	// sweeps and scheduled passes. Each loop gets its own, and the relations
+	// adapter takes one per pass, because a view stops retrying after its own
+	// requests keep giving up.
 	mbClient := pipeline.NewMusicBrainzClient()
 
-	// Enrichment service — SeatGeek client ID is optional
+	// Enrichment service. The SeatGeek client ID is optional. Its worker holds
+	// enrichment_queue claims across MusicBrainz calls, so it takes mbClient.
 	seatgeekClientID := os.Getenv("SEATGEEK_CLIENT_ID")
 	enrichmentSvc := pipeline.NewEnrichmentService(database, artist, seatgeekClientID, mbClient)
 	enrichmentWorker := pipeline.NewEnrichmentWorker(enrichmentSvc)
 
-	// PSY-1246/1247/1266: the image-enrichment subsystem. ONE shared Enricher (the
-	// engine — reuses the SAME mbClient so all MB traffic stays under the one ~1 req/s
-	// throttle, PSY-1208) drives both triggers: the Phase-A sweep (backfill ticker)
-	// and the Phase-B outbox poller (prompt on-create). Both hold the same Enricher.
-	imageEnricher := imageenrich.NewEnricher(database, mbClient, cfg.Discogs.Token)
+	// PSY-1246/1247/1266: the image-enrichment subsystem. Two Enrichers over views of
+	// the one client drive the two triggers: the Phase-A sweep (backfill ticker) waits
+	// out declines; the Phase-B outbox poller (prompt on-create) holds claims with a
+	// reclaim deadline, so it never waits on a back-off and the sweep retries its misses.
+	imageEnricher := imageenrich.NewEnricher(database, mbClient.WithDeclineRetry(), cfg.Discogs.Token)
 	imageEnrichSweep := imageenrich.NewImageEnrichmentSweep(database, imageEnricher)
-	imageEnrichOutbox := imageenrich.NewImageEnrichOutboxPoller(database, imageEnricher)
+	imageOutboxEnricher := imageenrich.NewEnricher(database, mbClient, cfg.Discogs.Token)
+	imageEnrichOutbox := imageenrich.NewImageEnrichOutboxPoller(database, imageOutboxEnricher)
 
 	// PSY-1894: the show-notify outbox poller drains show_notify_queue and runs the
 	// SAME MatchAndNotify the admin approve handlers run, so ingest-created shows
@@ -232,16 +245,16 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 	// delivers through the same notificationFilter instance the inbox reads.
 	releaseDigestFlush := notification.NewReleaseDigestFlushPoller(notificationFilter)
 
-	// PSY-1250: artist-location sweep (Phase A). Reuses the SAME shared mbClient
-	// (PSY-1208) so its MusicBrainz traffic stays under the one ~1 req/s throttle; a
-	// fresh Bandcamp resolver (stateless, no global rate limit) handles the fallback.
+	// PSY-1250: artist-location sweep (Phase A). Uses its own retrying view, so its MusicBrainz
+	// traffic stays under the one ~1 req/s throttle; a fresh Bandcamp resolver
+	// (stateless, no global rate limit) handles the fallback.
 	locationBandcamp := catalog.NewBandcampProfileResolver()
-	artistLocationSweep := enrich.NewArtistLocationSweep(database, locationBandcamp, mbClient)
+	artistLocationSweep := enrich.NewArtistLocationSweep(database, locationBandcamp, mbClient.WithDeclineRetry())
 
-	// PSY-1291: artist-discography sweep (Phase A). Reuses the SAME shared mbClient
-	// (PSY-1208) so MusicBrainz browse stays under the one ~1 req/s throttle.
+	// PSY-1291: artist-discography sweep (Phase A). Uses its own retrying view, so MusicBrainz
+	// browse stays under the one ~1 req/s throttle.
 	coverArtClient := catalog.NewCoverArtArchiveClient()
-	artistDiscographySweep := discography.NewArtistDiscographySweep(database, mbClient, coverArtClient)
+	artistDiscographySweep := discography.NewArtistDiscographySweep(database, mbClient.WithDeclineRetry(), coverArtClient)
 
 	// PSY-1292 (Phase B): eager discography import when musicbrainz_artist_id is first
 	// written. NB the flag is shared with the Phase-A sweep on purpose — ENABLE_ARTIST_
@@ -259,9 +272,9 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 		}
 	}
 
-	// PSY-1279: artist-links sweep (Phase A). Reuses the SAME shared mbClient
-	// (PSY-1208); auto-applies fill-when-empty via ArtistService.UpdateArtist.
-	artistLinksSweep := enrich.NewArtistLinksSweep(database, mbClient, artist)
+	// PSY-1279: artist-links sweep (Phase A). Uses its own retrying view; auto-applies
+	// fill-when-empty via ArtistService.UpdateArtist.
+	artistLinksSweep := enrich.NewArtistLinksSweep(database, mbClient.WithDeclineRetry(), artist)
 
 	// PSY-1251 (Phase B): on-create location/MBID enrichment for interactively-created
 	// artists. NB the flag is shared with the Phase-A sweep on purpose — ENABLE_ARTIST_
@@ -287,6 +300,8 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 	shared.OnRadioArtistNameRematch = radioSvc.ScheduleRematchForArtistName
 	shared.OnRadioLabelNameRematch = radioSvc.ScheduleRematchForLabelName
 	artistRelSvc := catalog.NewArtistRelationshipService(database)
+	// The nightly pass and the admin-triggered pass run outside any request;
+	// the adapter gives each pass its own retrying view.
 	artistRelSvc.SetArtistRelsClient(mbadapter.NewArtistRelsAdapter(mbClient))
 
 	// PSY-997: entity_requests creation queue + its fulfillment adapter. The
@@ -307,10 +322,10 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 	streetGeocodeSweep := catalog.NewStreetGeocodeSweep(database, geo.DefaultNominatim())
 	venueTimezoneSweep := catalog.NewVenueTimezoneSweep(database)
 
-	// PSY-1316: release-links sweep (Phase A). Same shared mbClient (PSY-1208);
-	// auto-applies fill-when-empty via ReleaseService.AddExternalLinkWithSource
+	// PSY-1316: release-links sweep (Phase A). Uses its own retrying view; auto-applies
+	// fill-when-empty via ReleaseService.AddExternalLinkWithSource
 	// (source=mb_backfill).
-	releaseLinksSweep := enrich.NewReleaseLinksSweep(database, mbClient, releaseSvc)
+	releaseLinksSweep := enrich.NewReleaseLinksSweep(database, mbClient.WithDeclineRetry(), releaseSvc)
 
 	// PSY-289: wire the comment notifier into the comment service so new
 	// comments fan out notification emails fire-and-forget.

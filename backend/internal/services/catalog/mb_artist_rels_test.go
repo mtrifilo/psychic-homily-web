@@ -54,11 +54,13 @@ type fakeMBRels struct {
 	err    error
 }
 
-func (f *fakeMBRels) LookupArtistArtistRelations(_ context.Context, mbid string) ([]MBArtistRel, error) {
+func (f *fakeMBRels) ForPass() MBArtistRelsLookups { return f }
+
+func (f *fakeMBRels) LookupArtistArtistRelations(_ context.Context, mbid string) ([]MBArtistRel, MBLookupReport, error) {
 	if f.err != nil {
-		return nil, f.err
+		return nil, MBLookupReport{}, f.err
 	}
-	return f.byMBID[mbid], nil
+	return f.byMBID[mbid], MBLookupReport{}, nil
 }
 
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) createArtistWithMBID(name, mbid string) uint {
@@ -268,15 +270,17 @@ type cancellingMBRels struct {
 	calls       int
 }
 
-func (f *cancellingMBRels) LookupArtistArtistRelations(ctx context.Context, mbid string) ([]MBArtistRel, error) {
+func (f *cancellingMBRels) ForPass() MBArtistRelsLookups { return f }
+
+func (f *cancellingMBRels) LookupArtistArtistRelations(ctx context.Context, mbid string) ([]MBArtistRel, MBLookupReport, error) {
 	f.calls++
 	if mbid == f.cancelMBID {
 		f.cancel()
 		if f.lookupFails {
-			return nil, fmt.Errorf("request failed: %w", ctx.Err())
+			return nil, MBLookupReport{}, fmt.Errorf("request failed: %w", ctx.Err())
 		}
 	}
-	return f.ok[mbid], nil
+	return f.ok[mbid], MBLookupReport{}, nil
 }
 
 // failingMBRels fails Lookup for one MBID and succeeds for others.
@@ -286,14 +290,76 @@ type failingMBRels struct {
 	calls    *int
 }
 
-func (f *failingMBRels) LookupArtistArtistRelations(_ context.Context, mbid string) ([]MBArtistRel, error) {
+func (f *failingMBRels) ForPass() MBArtistRelsLookups { return f }
+
+func (f *failingMBRels) LookupArtistArtistRelations(_ context.Context, mbid string) ([]MBArtistRel, MBLookupReport, error) {
 	if f.calls != nil {
 		*f.calls++
 	}
 	if mbid == f.failMBID {
-		return nil, fmt.Errorf("simulated mb failure")
+		return nil, MBLookupReport{}, fmt.Errorf("simulated mb failure")
 	}
-	return f.ok[mbid], nil
+	return f.ok[mbid], MBLookupReport{}, nil
+}
+
+// scriptedMBRels answers each MBID with a fixed report and error.
+type scriptedMBRels struct {
+	reports map[string]MBLookupReport
+	errs    map[string]error
+	calls   []string
+}
+
+func (f *scriptedMBRels) ForPass() MBArtistRelsLookups { return f }
+
+func (f *scriptedMBRels) LookupArtistArtistRelations(_ context.Context, mbid string) ([]MBArtistRel, MBLookupReport, error) {
+	f.calls = append(f.calls, mbid)
+	return nil, f.reports[mbid], f.errs[mbid]
+}
+
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDeriveMusicBrainzArtistRels_AggregatesDeclineReports() {
+	for _, mbid := range []string{"mbid-a", "mbid-b", "mbid-c", "mbid-d"} {
+		_ = suite.createArtistWithMBID(mbid, mbid)
+	}
+	declined := fmt.Errorf("%w: rate limited (HTTP 503)", ErrMBLookupDeclined)
+	sample := &MBDeclineSample{StatusCode: 503, Body: "busy"}
+	client := &scriptedMBRels{
+		reports: map[string]MBLookupReport{
+			"mbid-a": {Declines: 2, Retries: 2, BackoffWait: 3 * time.Second, Sample: sample},
+			"mbid-b": {Declines: 3, Retries: 2, BackoffWait: 5 * time.Second, RetryAfter: "9"},
+		},
+		errs: map[string]error{
+			"mbid-b": declined,
+			"mbid-c": fmt.Errorf("unexpected status code: 500"),
+		},
+	}
+	suite.svc.SetArtistRelsClient(client)
+
+	result, err := suite.svc.DeriveMusicBrainzArtistRels(context.Background())
+	suite.Require().NoError(err)
+	suite.Equal(2, result.LookupsFailed)
+	suite.Equal(1, result.LookupsGaveUp)
+	suite.Equal(1, result.LookupsDeclinedRecovered)
+	suite.Equal(4, result.LookupRetries)
+	suite.Equal(8*time.Second, result.BackoffWait)
+	suite.Equal(0, result.LookupsNotAttempted)
+	suite.Len(client.calls, 4)
+}
+
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDeriveMusicBrainzArtistRels_StopsWhenRetriesSuspended() {
+	for _, mbid := range []string{"mbid-a", "mbid-b", "mbid-c", "mbid-d"} {
+		_ = suite.createArtistWithMBID(mbid, mbid)
+	}
+	client := &scriptedMBRels{errs: map[string]error{
+		"mbid-b": fmt.Errorf("%w: rate limited (HTTP 503)", ErrMBRetriesSuspended),
+	}}
+	suite.svc.SetArtistRelsClient(client)
+
+	result, err := suite.svc.DeriveMusicBrainzArtistRels(context.Background())
+	suite.Require().NoError(err)
+	suite.Equal([]string{"mbid-a", "mbid-b"}, client.calls, "no lookup after the client stopped retrying")
+	suite.Equal(1, result.LookupsFailed)
+	suite.Equal(1, result.LookupsGaveUp)
+	suite.Equal(2, result.LookupsNotAttempted)
 }
 
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDeriveMusicBrainzArtistRels_DryRunNoWrite() {

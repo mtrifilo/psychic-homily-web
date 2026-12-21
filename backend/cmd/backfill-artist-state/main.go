@@ -92,7 +92,7 @@ func main() {
 	// backfill's `mb != nil` gate and panic on the first method call).
 	var mb enrich.MBStateResolver
 	if !geocoderOnly {
-		mb = pipeline.NewMusicBrainzClient()
+		mb = pipeline.NewMusicBrainzClient().WithDeclineRetry()
 	}
 
 	report, err := enrich.BackfillArtistStates(database, geo.Default(), mb, enrich.StateOptions{

@@ -47,10 +47,14 @@ func (f *fakeMusicBrainz) client() *MusicBrainzClient {
 }
 
 // newMusicBrainzTestClient points a client at an httptest server with a fast
-// throttle, so a test needs no network and no ~1s wait between requests.
+// throttle and a millisecond back-off, so a test needs no network and no ~1s
+// wait between requests.
 func newMusicBrainzTestClient(baseURL string) *MusicBrainzClient {
 	c := NewMusicBrainzClient()
 	c.baseURL = baseURL
 	c.rateLimit = time.Millisecond
+	c.backoffBase = time.Millisecond
+	c.backoffMax = 4 * time.Millisecond
+	c.retryAfterMax = 10 * time.Millisecond
 	return c
 }

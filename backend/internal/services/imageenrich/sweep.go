@@ -5,9 +5,11 @@
 // would cycle with pipeline's catalog-importing tests). Only the service container
 // depends on this package.
 //
-// Three pieces, two triggers, one engine:
-//   - Enricher (enricher.go) — the shared engine: runs the provider lookups + owns
-//     the ONE MusicBrainz client (PSY-1208). Both triggers hold the same instance.
+// Three pieces, two triggers, one engine type:
+//   - Enricher (enricher.go): the engine. It runs the provider lookups over a view
+//     of the ONE process-wide MusicBrainz client. Each trigger holds its own
+//     Enricher: the sweep's view waits out declines and retries, and the outbox's
+//     view never waits, because the outbox holds claims with a reclaim deadline.
 //   - ImageEnrichmentSweep (this file) — Phase-A trigger: a slow background ticker
 //     that sweeps still-imageless entities (backfill + safety net, PSY-1246).
 //   - ImageEnrichOutboxPoller (outbox.go) — Phase-B trigger: drains the on-create
@@ -27,7 +29,7 @@ import (
 )
 
 // Ongoing image-enrichment sweep (PSY-1246) — the Phase-A "safety net" of the
-// hybrid trigger model decided in PSY-1245. A slow background ticker runs the shared
+// hybrid trigger model decided in PSY-1245. A slow background ticker runs its
 // Enricher over entities that still have no image, so coverage stays current as the
 // catalog grows regardless of how an entity was added. (Phase B — prompt on-create
 // enqueue — is PSY-1247, the outbox poller.)
@@ -53,8 +55,8 @@ const (
 )
 
 // ImageEnrichmentSweep is a background ticker service (mirrors CleanupService /
-// EnrichmentWorker) that fills missing artist photos + release covers via the
-// shared Enricher.
+// EnrichmentWorker) that fills missing artist photos + release covers via its
+// Enricher.
 type ImageEnrichmentSweep struct {
 	enricher *Enricher
 	db       *gorm.DB // for selectBatch (the Enricher owns the writes)
@@ -68,8 +70,9 @@ type ImageEnrichmentSweep struct {
 	logger *slog.Logger
 }
 
-// NewImageEnrichmentSweep constructs the sweep around the shared Enricher (so its
-// MB traffic stays under the one PSY-1208 throttle).
+// NewImageEnrichmentSweep constructs the sweep. enricher must run over a
+// WithDeclineRetry view of the process-wide MB client (so its MB traffic stays
+// under the one throttle and waits out declines).
 func NewImageEnrichmentSweep(database *gorm.DB, enricher *Enricher) *ImageEnrichmentSweep {
 	if database == nil {
 		database = db.GetDB()

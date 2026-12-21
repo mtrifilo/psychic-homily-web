@@ -82,7 +82,7 @@ func main() {
 
 	report, err := enrich.BackfillReleaseLinks(
 		database,
-		pipeline.NewMusicBrainzClient(),
+		pipeline.NewMusicBrainzClient().WithDeclineRetry(),
 		catalog.NewReleaseService(database),
 		enrich.ReleaseLinksOptions{
 			DryRun: !confirm,
