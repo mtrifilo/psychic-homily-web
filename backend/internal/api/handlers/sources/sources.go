@@ -134,6 +134,9 @@ func fromEventInfos(events []SourceEventInfo) []adminm.SourceEvent {
 // refresh stamp carried. Only the read of one source returns the list.
 type SourceDetailInfo struct {
 	SourceConfigInfo
+	// No omitempty: the key is always present, as null when no list is
+	// stored. The ph CLI reads an absent key as a server that does not store
+	// lists and then never sends one.
 	LastEvents *[]SourceEventInfo `json:"last_events" doc:"The upcoming events the last refresh stamp recorded; null when that stamp recorded none"`
 }
 

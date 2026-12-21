@@ -136,8 +136,8 @@ func TestSourcesWire(t *testing.T) {
 	})
 
 	t.Run("an event list stamped over the wire is returned only by the read of one source", func(t *testing.T) {
-		if got := get(t); got["last_events"] != nil {
-			t.Fatalf("a source never stamped with a list has one: %v", got["last_events"])
+		if v, has := get(t)["last_events"]; !has || v != nil {
+			t.Fatalf("a source never stamped with a list: last_events present=%v value=%v", has, v)
 		}
 		event := map[string]any{"key": "id:1518071", "date": "2026-12-26", "hash": strings.Repeat("a", 64), "title": "Kat Edmonson"}
 		resp := api.Post("/admin/sources/refresh", map[string]any{
@@ -182,8 +182,8 @@ func TestSourcesWire(t *testing.T) {
 			decodeSource(t, resp.Code, resp.Body.Bytes(), http.StatusOK)
 			resp = api.Post("/admin/sources/refresh", body)
 			decodeSource(t, resp.Code, resp.Body.Bytes(), http.StatusOK)
-			if got := get(t); got["last_events"] != nil {
-				t.Fatalf("%s: a stamp without a list left one stored: %v", name, got["last_events"])
+			if v, has := get(t)["last_events"]; !has || v != nil {
+				t.Fatalf("%s: after a stamp without a list, last_events present=%v value=%v", name, has, v)
 			}
 		}
 	})
