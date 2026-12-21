@@ -195,7 +195,7 @@ export function readEventDate(raw: unknown, zone: string): EventDateReading | nu
 }
 
 /** The calendar day an instant falls on in a zone, as `YYYY-MM-DD`. */
-function dayInZone(instant: number, zone: string): string {
+export function dayInZone(instant: number, zone: string): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: zone,
     year: "numeric",

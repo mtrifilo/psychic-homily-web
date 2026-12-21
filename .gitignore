@@ -135,6 +135,8 @@ postgres-data/
 # golden fixtures are intentionally checked in (see cli/eval/README.md).
 !cli/eval/batch-schema.json
 !cli/eval/fixtures/**/*.json
+# Recorded public venue-feed responses the CLI's adapter tests read.
+!cli/test/fixtures/**/*.json
 # The stage-verify feature map: entries the driver runs, never credentials.
 !frontend/stage-verify/features/*.json
 

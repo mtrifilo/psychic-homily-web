@@ -1,0 +1,110 @@
+/**
+ * The adapter registry and the platform-blind feed reader. A kind is scripted
+ * exactly when it has an entry here; per-venue detail is recipe data.
+ */
+import { aegJsonAdapter } from "./aegJson";
+import { isObject } from "./json";
+import { prekindleJsonAdapter } from "./prekindleJson";
+import { tribeEventsRestAdapter } from "./tribeEventsRest";
+import { FeedError, type FeedAdapter, type FeedEvent, type FeedFetcher, type Recipe } from "./types";
+
+const ADAPTERS: readonly FeedAdapter[] = [aegJsonAdapter, prekindleJsonAdapter, tribeEventsRestAdapter];
+
+/** The adapter for a fetch kind, or undefined when the kind is not scripted. */
+export function adapterFor(kind: string | null | undefined): FeedAdapter | undefined {
+  return kind ? ADAPTERS.find((a) => a.kind === kind) : undefined;
+}
+
+/** Every scripted kind, for reports. */
+export function scriptedKinds(): string[] {
+  return ADAPTERS.map((a) => a.kind);
+}
+
+/**
+ * Most pages one source may span. A safety stop against a feed whose next
+ * link never ends, not a measured threshold.
+ */
+export const MAX_FEED_PAGES = 20;
+
+/**
+ * Read the machine fields of a stored fetch_config. Only fetch[0].url (and its
+ * method, which must be GET when given) and room_name are read; prose fields
+ * are ignored. A recipe listing more than one fetch is refused rather than
+ * half-read.
+ */
+export function parseRecipe(config: Record<string, unknown> | null): Recipe {
+  if (!isObject(config)) throw new FeedError("the recipe has no fetch_config");
+  const fetches = config.fetch;
+  if (!Array.isArray(fetches) || fetches.length === 0) throw new FeedError("the recipe has no fetch[] entry");
+  if (fetches.length > 1) {
+    throw new FeedError(`the recipe lists ${fetches.length} fetches; the script reads exactly one`);
+  }
+  const first = fetches[0];
+  if (!isObject(first) || typeof first.url !== "string" || first.url.trim() === "") {
+    throw new FeedError("the recipe's fetch[0].url is missing");
+  }
+  if (first.method !== undefined && (typeof first.method !== "string" || first.method.toUpperCase() !== "GET")) {
+    throw new FeedError("the recipe's fetch[0].method is not GET");
+  }
+  const recipe: Recipe = { url: first.url.trim() };
+  if (config.room_name !== undefined) {
+    if (typeof config.room_name !== "string" || config.room_name.trim() === "") {
+      throw new FeedError("the recipe's room_name is not a non-empty string");
+    }
+    recipe.roomName = config.room_name.trim();
+  }
+  return recipe;
+}
+
+/**
+ * Fetch and parse every page of a source. A next-page link must stay on the
+ * first page's origin, so a feed cannot steer the fetcher to another host.
+ */
+export async function readFeed(
+  adapter: FeedAdapter,
+  recipe: Recipe,
+  runDate: string,
+  fetchText: FeedFetcher,
+): Promise<{ events: FeedEvent[]; pages: number }> {
+  const first = adapter.firstUrl(recipe, runDate);
+  const origin = originOf(first);
+  const seen = new Set<string>();
+  const events: FeedEvent[] = [];
+  let url: string | undefined = first;
+  let pages = 0;
+  while (url !== undefined) {
+    if (pages >= MAX_FEED_PAGES) throw new FeedError(`the feed runs past ${MAX_FEED_PAGES} pages`);
+    if (seen.has(url)) throw new FeedError("the feed's next-page link repeats a page");
+    seen.add(url);
+    const page = adapter.parsePage(await fetchText(url), url);
+    pages++;
+    events.push(...page.events);
+    if (page.nextUrl !== undefined) {
+      const next = resolveUrl(page.nextUrl, url);
+      if (originOf(next) !== origin) throw new FeedError("the feed's next-page link leaves the feed's host");
+      url = next;
+    } else {
+      url = undefined;
+    }
+  }
+  return { events, pages };
+}
+
+function originOf(url: string): string {
+  try {
+    return new URL(url).origin;
+  } catch {
+    throw new FeedError("the feed URL is not a valid URL");
+  }
+}
+
+function resolveUrl(link: string, base: string): string {
+  try {
+    return new URL(link, base).toString();
+  } catch {
+    throw new FeedError("the feed's next-page link is not a valid URL");
+  }
+}
+
+export { FeedError } from "./types";
+export type { FeedAdapter, FeedEvent, FeedFetcher, Recipe } from "./types";

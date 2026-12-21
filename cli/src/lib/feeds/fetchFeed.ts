@@ -1,0 +1,250 @@
+/**
+ * The one network path for recipe feeds.
+ *
+ * A recipe URL is written by an admin but is still input this CLI did not
+ * choose, and the CLI runs with the operator's network position and an admin
+ * token. So a feed URL must be https on a public host: no IP literal or
+ * hostname that resolves into loopback, private, link-local, CGNAT, multicast
+ * or reserved space. Every redirect hop is checked the same way. The response
+ * is capped in size and time.
+ *
+ * Residual risk, accepted for a CLI: the address check resolves the name, and
+ * fetch() resolves it again, so a DNS answer that changes between the two
+ * (rebinding) is not caught.
+ */
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
+import { FeedError, type FeedFetcher } from "./types";
+
+export const FEED_TIMEOUT_MS = 30_000;
+export const MAX_FEED_BYTES = 5 * 1024 * 1024;
+export const MAX_FEED_REDIRECTS = 3;
+/** Recorded recipes note this User-Agent as accepted by these feed hosts. */
+export const FEED_USER_AGENT = "Mozilla/5.0";
+/** Recorded recipes ask for at least this gap between requests to one host. */
+export const SAME_HOST_GAP_MS = 1_000;
+
+export interface FeedFetchOptions {
+  /**
+   * Permit http and loopback hosts (localhost, 127.0.0.0/8, ::1), for a run
+   * against a feed served on this machine. Set by the operator, never by a
+   * recipe. Private and link-local space stays refused.
+   */
+  allowLoopback?: boolean;
+  /** Name resolution, injectable for tests. Returns every address. */
+  resolve?: (hostname: string) => Promise<string[]>;
+  /** The gap between requests to one host; SAME_HOST_GAP_MS unless a test sets it. */
+  sameHostGapMs?: number;
+}
+
+async function resolveAll(hostname: string): Promise<string[]> {
+  const answers = await lookup(hostname, { all: true, verbatim: true });
+  return answers.map((a) => a.address);
+}
+
+function ipv4Octets(address: string): number[] | null {
+  if (isIP(address) !== 4) return null;
+  return address.split(".").map(Number);
+}
+
+/** Whether an IPv4 address is in loopback space (127.0.0.0/8). */
+function isLoopbackV4(o: number[]): boolean {
+  return o[0] === 127;
+}
+
+/** Whether an IPv4 address may be fetched: not loopback, private or reserved. */
+function isPublicV4(o: number[]): boolean {
+  const [a, b, c] = o;
+  if (a === 0 || a === 10 || a === 127) return false;
+  if (a === 100 && b >= 64 && b <= 127) return false; // CGNAT
+  if (a === 169 && b === 254) return false; // link-local, cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return false;
+  if (a === 192 && b === 168) return false;
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return false;
+  if (a === 198 && (b === 18 || b === 19)) return false; // benchmarking
+  if (a === 198 && b === 51 && c === 100) return false;
+  if (a === 203 && b === 0 && c === 113) return false;
+  if (a >= 224) return false; // multicast and reserved
+  return true;
+}
+
+/** The 8 hextets of an IPv6 address, or null. Handles "::" and an IPv4 tail. */
+function ipv6Hextets(address: string): number[] | null {
+  if (isIP(address) !== 6) return null;
+  let text = address.toLowerCase().split("%")[0];
+  const v4Tail = /(\d+\.\d+\.\d+\.\d+)$/.exec(text);
+  if (v4Tail) {
+    const o = v4Tail[1].split(".").map(Number);
+    text = `${text.slice(0, v4Tail.index)}${((o[0] << 8) | o[1]).toString(16)}:${((o[2] << 8) | o[3]).toString(16)}`;
+  }
+  const [head, tail] = text.includes("::") ? text.split("::") : [text, undefined];
+  const headParts = head ? head.split(":") : [];
+  const tailParts = tail ? tail.split(":") : [];
+  const fill = tail === undefined ? [] : new Array(8 - headParts.length - tailParts.length).fill("0");
+  const parts = [...headParts, ...fill, ...tailParts];
+  if (parts.length !== 8) return null;
+  return parts.map((p) => parseInt(p, 16));
+}
+
+function embeddedV4(h: number[]): number[] {
+  return [h[6] >> 8, h[6] & 0xff, h[7] >> 8, h[7] & 0xff];
+}
+
+/** Whether an address (either family) is loopback. */
+export function isLoopbackAddress(address: string): boolean {
+  const v4 = ipv4Octets(address);
+  if (v4) return isLoopbackV4(v4);
+  const h = ipv6Hextets(address);
+  if (!h) return false;
+  if (h.slice(0, 7).every((x) => x === 0) && h[7] === 1) return true;
+  if (h.slice(0, 5).every((x) => x === 0) && h[5] === 0xffff) return isLoopbackV4(embeddedV4(h));
+  return false;
+}
+
+/** Whether an address (either family) may be fetched. */
+export function isPublicAddress(address: string): boolean {
+  const v4 = ipv4Octets(address);
+  if (v4) return isPublicV4(v4);
+  const h = ipv6Hextets(address);
+  if (!h) return false;
+  if (h.every((x) => x === 0)) return false; // unspecified
+  if (h.slice(0, 5).every((x) => x === 0) && (h[5] === 0xffff || h[5] === 0)) {
+    return isPublicV4(embeddedV4(h)); // IPv4-mapped and -compatible, including ::1
+  }
+  if (h[0] === 0x64 && h[1] === 0xff9b) return isPublicV4(embeddedV4(h)); // NAT64
+  if ((h[0] & 0xfe00) === 0xfc00) return false; // unique local
+  if ((h[0] & 0xffc0) === 0xfe80) return false; // link-local
+  if ((h[0] & 0xff00) === 0xff00) return false; // multicast
+  if (h[0] === 0x2001 && h[1] === 0x0db8) return false; // documentation
+  if (h[0] === 0x2002) return isPublicV4([h[1] >> 8, h[1] & 0xff, h[2] >> 8, h[2] & 0xff]); // 6to4
+  return true;
+}
+
+const LOOPBACK_NAMES = /^(?:localhost|.+\.localhost)$/i;
+
+/**
+ * Throw FeedError unless the URL may be fetched. Errors name the host only:
+ * a recipe URL may carry a public key the reason should not repeat.
+ */
+export async function assertFetchableUrl(raw: string, options: FeedFetchOptions = {}): Promise<URL> {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new FeedError("the feed URL is not a valid URL");
+  }
+  if (url.username || url.password) throw new FeedError("the feed URL carries credentials");
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    throw new FeedError(`the feed URL for ${host} is not https`);
+  }
+
+  let addresses: string[];
+  if (isIP(host)) {
+    addresses = [host];
+  } else if (LOOPBACK_NAMES.test(host)) {
+    addresses = ["127.0.0.1"];
+  } else {
+    try {
+      addresses = await (options.resolve ?? resolveAll)(host);
+    } catch {
+      throw new FeedError(`the feed host ${host} does not resolve`);
+    }
+    if (addresses.length === 0) throw new FeedError(`the feed host ${host} does not resolve`);
+  }
+
+  const loopback = addresses.every(isLoopbackAddress);
+  if (options.allowLoopback && loopback) return url;
+  if (url.protocol !== "https:") throw new FeedError(`the feed URL for ${host} is not https`);
+  if (!addresses.every(isPublicAddress)) {
+    throw new FeedError(`the feed host ${host} is not a public address`);
+  }
+  return url;
+}
+
+/**
+ * A FeedFetcher over the network: checks every hop, follows at most
+ * MAX_FEED_REDIRECTS redirects, keeps SAME_HOST_GAP_MS between requests to one
+ * host, and refuses a non-2xx status, a body over MAX_FEED_BYTES and a
+ * request slower than FEED_TIMEOUT_MS.
+ */
+export function createFeedFetcher(options: FeedFetchOptions = {}): FeedFetcher {
+  const lastRequestAt = new Map<string, number>();
+  const gap = options.sameHostGapMs ?? SAME_HOST_GAP_MS;
+
+  async function paced(host: string): Promise<void> {
+    const last = lastRequestAt.get(host);
+    const wait = last === undefined ? 0 : last + gap - Date.now();
+    if (wait > 0) await Bun.sleep(wait);
+    lastRequestAt.set(host, Date.now());
+  }
+
+  return async function fetchText(raw: string): Promise<string> {
+    let target = raw;
+    for (let hop = 0; hop <= MAX_FEED_REDIRECTS; hop++) {
+      const url = await assertFetchableUrl(target, options);
+      await paced(url.host);
+      let response: Response;
+      try {
+        response = await fetch(url, {
+          method: "GET",
+          redirect: "manual",
+          headers: { "User-Agent": FEED_USER_AGENT, Accept: "application/json, */*;q=0.5" },
+          signal: AbortSignal.timeout(FEED_TIMEOUT_MS),
+        });
+      } catch (err) {
+        const timedOut = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
+        throw new FeedError(
+          timedOut
+            ? `the feed at ${url.hostname} did not answer within ${FEED_TIMEOUT_MS / 1000} s`
+            : `the feed at ${url.hostname} could not be reached`,
+        );
+      }
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get("location");
+        await response.body?.cancel();
+        if (!location) throw new FeedError(`the feed at ${url.hostname} redirected with no location`);
+        try {
+          target = new URL(location, url).toString();
+        } catch {
+          throw new FeedError(`the feed at ${url.hostname} redirected to an invalid URL`);
+        }
+        continue;
+      }
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new FeedError(`the feed at ${url.hostname} answered HTTP ${response.status}`);
+      }
+      return readCapped(response, url.hostname);
+    }
+    throw new FeedError(`the feed redirected more than ${MAX_FEED_REDIRECTS} times`);
+  };
+}
+
+async function readCapped(response: Response, hostname: string): Promise<string> {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > MAX_FEED_BYTES) {
+    await response.body?.cancel();
+    throw new FeedError(`the feed at ${hostname} is larger than ${MAX_FEED_BYTES / (1024 * 1024)} MiB`);
+  }
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_FEED_BYTES) {
+        await reader.cancel();
+        throw new FeedError(`the feed at ${hostname} is larger than ${MAX_FEED_BYTES / (1024 * 1024)} MiB`);
+      }
+      chunks.push(value);
+    }
+  } catch (err) {
+    if (err instanceof FeedError) throw err;
+    throw new FeedError(`the feed at ${hostname} stopped mid-response`);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}

@@ -1,0 +1,84 @@
+/**
+ * The shapes every feed adapter shares. An adapter turns one platform's
+ * response into FeedEvents; everything after that (checks, hashing, the batch)
+ * is platform-blind.
+ */
+
+/** One act on a bill, in the order the feed lists it. */
+export interface FeedAct {
+  name: string;
+  /**
+   * Set only where the feed itself states the slot. Absent means unknown, which
+   * is what the batch sends when it omits the key.
+   */
+  setType?: "headliner" | "special_guest";
+}
+
+/** One event as a feed states it, before any check or filter. */
+export interface FeedEvent {
+  /**
+   * The venue-local day as the feed states it (normally YYYY-MM-DD), or null
+   * when the feed states no day at all. Not validated here: the runner's date
+   * check reads it.
+   */
+  date: string | null;
+  title?: string;
+  acts: FeedAct[];
+  /** Wall clocks as "7:30 PM", only where the feed names the field's role. */
+  doorsAt?: string;
+  musicAt?: string;
+  price?: number;
+  doorPrice?: number;
+  ticketUrl?: string;
+  ageRequirement?: string;
+  /** The room the feed files the event under, when it names one. */
+  room?: string;
+  /** Why the feed itself takes the event off (inactive, cancelled), if it does. */
+  feedExcluded?: string;
+}
+
+/** One fetched page: its events and, for a paginated feed, the next page. */
+export interface FeedPage {
+  events: FeedEvent[];
+  nextUrl?: string;
+}
+
+/**
+ * The machine-readable part of a stored recipe that the runner and adapters
+ * read. Every other recipe field is prose for agents and is ignored.
+ */
+export interface Recipe {
+  /** fetch_config.fetch[0].url */
+  url: string;
+  /**
+   * fetch_config.room_name: keep only events whose room equals this name
+   * (case and spacing ignored). Needed when a feed serves several rooms.
+   */
+  roomName?: string;
+}
+
+/**
+ * One feed platform. Implementations hide every platform detail: response
+ * shape, field names, pagination links and lineup conventions.
+ */
+export interface FeedAdapter {
+  readonly kind: string;
+  /** The URL of the first page, given the recipe and the venue-local run date. */
+  firstUrl(recipe: Recipe, runDate: string): string;
+  /** Parse one page. Throws FeedError when the body is not this platform's shape. */
+  parsePage(body: string, pageUrl: string): FeedPage;
+}
+
+/**
+ * A failure that belongs to the source (the feed or its recipe), as opposed to
+ * a failure of our own API. Only these are recorded against the source.
+ */
+export class FeedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "FeedError";
+  }
+}
+
+/** Fetch a feed URL and return its body text. Throws FeedError on any failure. */
+export type FeedFetcher = (url: string) => Promise<string>;
