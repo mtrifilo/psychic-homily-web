@@ -195,6 +195,10 @@ func (p *KEXPProvider) FetchNewEpisodes(showExternalID string, since time.Time, 
 // kexpPlayBelongs).
 const kexpPlaylistWindowFallback = 5 * time.Hour
 
+// KEXPPlaylistWindowFallback exposes kexpPlaylistWindowFallback to callers
+// that describe FetchPlaylist's broadcast window to a person.
+const KEXPPlaylistWindowFallback = kexpPlaylistWindowFallback
+
 // kexpPlaylistFetchLeadIn starts the plays request this long before
 // start_time, so a play filed under the broadcast but logged shortly before
 // its start_time is fetched; the fetch range only bounds the request, and a

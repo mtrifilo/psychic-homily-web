@@ -168,11 +168,12 @@ func (c *answerCache) store(externalID string, startsAt *time.Time, fetchedAt ti
 	return nil
 }
 
-// fetchAnswers asks KEXP, one broadcast at a time, which plays it files under
-// each episode in episodeIDs, reusing cached answers. An empty answer counts
-// as an answer for this run. A failed fetch leaves
-// the episode with no answer and the run goes on; a cache write failure stops
-// the run, since a long plan must be resumable.
+// fetchAnswers asks KEXP, one broadcast at a time, for each episode in
+// episodeIDs' answer (see playlistFetcher), reusing cached answers. An empty
+// answer counts as an answer for this run. A failed fetch leaves the episode
+// with no answer and the run goes on, except that a 429 or 503 stops the run
+// with errKEXPBackOff; a cache write failure also stops the run, since a long
+// plan must be resumable.
 func fetchAnswers(episodeIDs []uint, episodes map[uint]episodeInfo, fetcher playlistFetcher, cache *answerCache, progress io.Writer) (map[uint]episodeAnswer, fetchStats, error) {
 	var stats fetchStats
 	answers := make(map[uint]episodeAnswer, len(episodeIDs))

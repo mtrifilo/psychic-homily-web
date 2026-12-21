@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bytes"
+	"maps"
+	"slices"
 	"testing"
 	"time"
 
@@ -367,6 +370,9 @@ func TestWouldLoseLinkAndValue(t *testing.T) {
 	assert.True(t, wouldLoseLink(storedRow{ArtistID: uptr(2)}, kept), "another artist")
 	assert.True(t, wouldLoseLink(storedRow{LabelID: uptr(3)}, kept), "a label the kept row lacks")
 	assert.True(t, wouldLoseLink(storedRow{ReleaseID: uptr(5), ReleaseLinkSource: sptr("admin")}, kept), "the admin mark")
+	assert.True(t, wouldLoseLink(storedRow{ReleaseID: uptr(6), ReleaseLinkSource: sptr("matcher")}, kept), "another release")
+	assert.True(t, wouldLoseLink(storedRow{ReleaseID: uptr(6), ReleaseLinkSource: sptr("matcher")}, storedRow{}), "a release the kept row lacks")
+	assert.False(t, wouldLoseLink(storedRow{ReleaseID: uptr(5), ReleaseLinkSource: sptr("matcher")}, kept), "the same release")
 	assert.False(t, wouldLoseLink(storedWith(storedRow{}, mbColumnRecording, "r"), kept), "a fill value is not a link")
 
 	assert.False(t, wouldLoseValue(storedWith(storedRow{}, mbColumnArtist, "y"), kept), "a set kept value is never overwritten, so a differing one is not kept")
@@ -556,4 +562,69 @@ func TestBuildPlan_CountsRecentConflictsUndecidedCausesAndMBIDFills(t *testing.T
 	assert.Equal(t, 1, s.Moves.KeptRowsWithMBIDFill)
 	assert.Equal(t, 1, s.Moves.KeptRowsWithFill)
 	assert.Empty(t, s.ClockCauses)
+	assertPrintedBreakdownsAddUp(t, s)
+}
+
+// assertPrintedBreakdownsAddUp checks that every reason and cause the plan
+// counted is one the summary prints, so the printed lines add up to the
+// totals.
+func assertPrintedBreakdownsAddUp(t *testing.T, s planSummary) {
+	t.Helper()
+	sum := func(m map[string]int, keys []string) int {
+		n := 0
+		for _, k := range keys {
+			n += m[k]
+		}
+		return n
+	}
+	total := func(m map[string]int) int { return sum(m, slices.Collect(maps.Keys(m))) }
+	assert.Equal(t, s.Undecided, sum(s.UndecidedByReason, undecidedReasons))
+	assert.Equal(t, total(s.ClockCauses), sum(s.ClockCauses, clockCauses))
+	assert.Equal(t, total(s.UndecidedClockCauses), sum(s.UndecidedClockCauses, clockCauses))
+	assert.Equal(t, total(s.ConflictsByColumn), sum(s.ConflictsByColumn, linkColumns))
+	assert.Equal(t, total(s.LinkCompanionsDiffer), sum(s.LinkCompanionsDiffer, linkCompanionColumns))
+	assert.Equal(t, total(s.ReportOnlyDiffer), sum(s.ReportOnlyDiffer, reportColumns))
+}
+
+func TestBuildPlan_CountsTieBreaksSeveralHoldersReportOnlyAndCompanions(t *testing.T) {
+	episodes, _ := fixture()
+	episodes[5] = episodeInfo{ID: 5, ExternalID: "105", StartsAt: at(60)}
+	nextRowID := uint(300)
+	play := func(id string, eps []uint, mutate func([]playCopy)) []playCopy {
+		var c []playCopy
+		for _, ep := range eps {
+			nextRowID++
+			c = append(c, playCopy{RowID: nextRowID, EpisodeID: ep, StationID: 7, PlayID: id, AiredAt: at(90), MatchState: "unmatched"})
+		}
+		if mutate != nil {
+			mutate(c)
+		}
+		return c
+	}
+	snap := &snapshot{Episodes: episodes, Plays: [][]playCopy{
+		// Episodes 2 and 5 both start at 60 and both list it: the clock ties,
+		// the lower episode id stays.
+		play("tie", []uint{2, 5}, nil),
+		// KEXP keeps episode 1's copy; the two removed copies carry the same
+		// artist with different match states and differ in is_new from it.
+		play("companions", []uint{1, 2, 3}, func(c []playCopy) {
+			c[1].ArtistID, c[1].MatchState = uptr(9), "matched"
+			c[2].ArtistID, c[2].MatchState = uptr(9), "manual"
+			c[2].IsNew = true
+		}),
+	}}
+	answers := map[uint]episodeAnswer{1: answered("companions"), 2: answered("tie"), 3: answered(), 5: answered("tie")}
+	plan := buildPlan(snap, answers, fetchStats{}, "db", realKEXPSource, planNow)
+
+	s := plan.Summary
+	assert.Equal(t, 1, s.PlaysByTieBreak)
+	assert.Equal(t, map[string]int{causeSeveralHoldersReturned: 1}, s.ClockCauses)
+	assert.Equal(t, 1, s.PlaysByFiling)
+	assert.Equal(t, map[string]int{"match_state": 1}, s.LinkCompanionsDiffer)
+	assert.Equal(t, map[string]int{reportColumnIsNew: 1}, s.ReportOnlyDiffer)
+	assertPrintedBreakdownsAddUp(t, s)
+
+	var out bytes.Buffer
+	printSummary(&out, s)
+	assert.Contains(t, out.String(), "Decided by the lower episode id (same start): 1")
 }

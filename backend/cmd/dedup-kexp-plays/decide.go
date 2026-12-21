@@ -61,8 +61,10 @@ const (
 
 // Why KEXP's answers did not name exactly one holder, for plays the clock
 // decides or cannot place. Every holder's fetch answered in each case.
-// Several holders return a play KEXP filed under none of them that aired
-// inside more than one of their windows.
+// Several holders return a play when two holders are stored with the same
+// KEXP broadcast id (they share one answer), when the play is filed under
+// none of them and aired inside more than one of their windows, or when its
+// air time cannot be read and more than one holder's request covers it.
 const (
 	causeSeveralHoldersReturned = "several_holders_returned_it"
 	causeHolderAnsweredEmpty    = "no_holder_returned_it_a_holder_answered_empty"
@@ -255,8 +257,6 @@ func decidePlay(copies []playCopy, episodes map[uint]episodeInfo, answers map[ui
 		Copies:      sorted,
 		MBIDsDiffer: mbIDsDiffer(sorted),
 	}
-	d.ClockKeptRowID, _, _ = clockPick(sorted, episodes)
-
 	if pre := leftAloneBeforeFetch(sorted, episodes, now); pre.leftAlone() {
 		d.Kind = pre.Kind
 		d.ConflictColumns = pre.ConflictColumns
@@ -264,6 +264,7 @@ func decidePlay(copies []playCopy, episodes map[uint]episodeInfo, answers map[ui
 		d.UndecidedReason = pre.UndecidedReason
 		return d
 	}
+	d.ClockKeptRowID, _, _ = clockPick(sorted, episodes)
 
 	if reason := missingAnswerReason(sorted, answers); reason != "" {
 		d.Kind = kindUndecided
@@ -387,9 +388,9 @@ func missingAnswerReason(copies []playCopy, answers map[uint]episodeAnswer) stri
 // before the play's air time, and whether two or more episodes share that
 // start (then the lower episode id is picked). When the clock cannot place the
 // play it returns 0 and the undecided reason: copies that disagree on the air
-// time, a holder with no start (it cannot be ruled out; decidePlay has
-// already left such plays alone, and clockPick stays correct on its own), or,
-// for no air time or no holder starting at or before it,
+// time, a holder with no start (it cannot be ruled out; decidePlay leaves
+// such plays alone before it calls clockPick, which stays correct on its
+// own), or, for no air time or no holder starting at or before it,
 // undecidedClockCannotPlace.
 func clockPick(copies []playCopy, episodes map[uint]episodeInfo) (rowID uint, tie bool, reason string) {
 	var aired *time.Time

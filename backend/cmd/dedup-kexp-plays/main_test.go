@@ -452,6 +452,9 @@ func (s *DedupKEXPPlaysSuite) TestPlanThenApplyThenApplyAgain() {
 		}
 	}
 	s.Contains(planOut, "Episodes left with no plays:                  1")
+	s.Contains(planOut, filingLabel+": 4")
+	s.Contains(planOut, filingLegend)
+	s.Contains(filingLegend, "five hours after the start", "the legend states the provider's fallback window")
 
 	wantRemoved := map[uint]bool{
 		sd.rows[fmt.Sprintf("3658007@%d", sd.midday)]:  true,
@@ -497,6 +500,7 @@ func (s *DedupKEXPPlaysSuite) TestPlanThenApplyThenApplyAgain() {
 	}
 	s.Equal(map[uint]int{sd.early: 0, sd.morning: 7, sd.midday: 6, sd.afternoon: 1, sd.ntsEpisode: 1, sd.ntsEpisode2: 1}, got)
 	s.Contains(applyOut, "Rows removed:                                 6")
+	s.Contains(applyOut, "from KEXP API "+plan.KEXPSource)
 	s.Contains(applyOut, "radio_tracks")
 
 	again, err := s.apply(planPath)
@@ -746,7 +750,7 @@ func (s *DedupKEXPPlaysSuite) TestApply_RowThatGainedALinkIsKept() {
 	s.Contains(out, "Rows skipped, would lose a link:              1")
 }
 
-func (s *DedupKEXPPlaysSuite) TestApply_MatchChangedSincePlanLeavesThePlayAlone() {
+func (s *DedupKEXPPlaysSuite) TestApply_KeptRowGainedAnotherLinkLeavesThePlayAlone() {
 	sd := s.seed()
 	planPath, _, _ := s.plan(s.T().TempDir())
 	kept := sd.rows[fmt.Sprintf("3658005@%d", sd.morning)]

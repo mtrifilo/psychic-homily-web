@@ -14,6 +14,7 @@ import (
 	"time"
 
 	catalogm "psychic-homily-backend/internal/models/catalog"
+	"psychic-homily-backend/internal/services/catalog"
 )
 
 const (
@@ -378,6 +379,11 @@ func readPlanFile(path string) (*planFile, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading plan file: %w", err)
 	}
+	return parsePlan(raw)
+}
+
+// parsePlan parses and validates a plan's bytes.
+func parsePlan(raw []byte) (*planFile, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	var plan planFile
@@ -492,6 +498,32 @@ func validateUpdate(m keptRowUpdate, removed map[uint]bool) error {
 	return nil
 }
 
+// filingLabel and filingLegend print rule 1 as kexpPlayBelongs applies it,
+// so the owner can check that a play stays under the show it aired in.
+const filingLabel = "Decided by KEXP's answer (filed under that broadcast, or unfiled within its window)"
+
+var filingLegend = fmt.Sprintf(`  (each holder's answer lists the plays KEXP files under its broadcast, plus plays KEXP
+  filed under no broadcast that aired from that broadcast's start to its end: KEXP's end
+  time, or %s after the start when KEXP gives none or an unusable one; and an unfiled
+  play whose air time cannot be read is listed by every holder whose request, which
+  reaches a little before the start and past the end, returns it. The play stays in the
+  one holder whose answer lists it)
+`, humanHours(catalog.KEXPPlaylistWindowFallback))
+
+// humanHours writes a whole number of hours as words a person reads, such as
+// "five hours".
+func humanHours(d time.Duration) string {
+	words := []string{"zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"}
+	h := int(d / time.Hour)
+	if d%time.Hour != 0 || h < 0 || h >= len(words) {
+		return d.String()
+	}
+	if h == 1 {
+		return "one hour"
+	}
+	return words[h] + " hours"
+}
+
 // printSummary writes the human-readable summary of a plan.
 func printSummary(w io.Writer, s planSummary) {
 	p := func(format string, args ...any) { _, _ = fmt.Fprintf(w, format, args...) }
@@ -501,11 +533,8 @@ func printSummary(w io.Writer, s planSummary) {
 	p("Rows to remove:                               %d\n", s.RowsToRemove)
 	p("Rows kept (one per decided play):             %d\n", s.RowsKept)
 	p("Rows left alone (conflicts and undecided):    %d\n", s.RowsLeftAlone)
-	p("\nDecided by KEXP's answer (filed under that broadcast, or unfiled within its window): %d\n", s.PlaysByFiling)
-	p("  (each holder's answer lists the plays KEXP files under its broadcast, plus plays KEXP\n")
-	p("  filed under no broadcast that aired from that broadcast's start to its end: KEXP's end\n")
-	p("  time, or five hours after the start when KEXP gives none; the play stays in the one\n")
-	p("  holder whose answer lists it)\n")
+	p("\n%s: %d\n", filingLabel, s.PlaysByFiling)
+	p("%s", filingLegend)
 	p("  of which the clock would keep another row:  %d\n", s.FilingClockDisagree)
 	p("Decided by the clock:                         %d\n", s.PlaysByClock)
 	p("Decided by the lower episode id (same start): %d\n", s.PlaysByTieBreak)

@@ -208,7 +208,7 @@ func TestFetchAnswers_StopsWhenKEXPAsksToBackOff(t *testing.T) {
 func TestLoopbackOnly_RefusesOtherHosts(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/redirect" {
-			http.Redirect(w, r, "https://api.kexp.org/v2/plays/", http.StatusFound)
+			http.Redirect(w, r, "http://kexp.invalid/v2/plays/", http.StatusFound)
 			return
 		}
 		_, _ = w.Write([]byte("{}"))
@@ -222,8 +222,8 @@ func TestLoopbackOnly_RefusesOtherHosts(t *testing.T) {
 	_ = resp.Body.Close()
 
 	_, err = client.Get(server.URL + "/redirect")
-	require.Error(t, err, "a redirect off loopback is refused")
-	_, err = client.Get("https://api.kexp.org/v2/plays/")
-	require.Error(t, err, "an absolute link off loopback is refused")
+	require.ErrorContains(t, err, "refusing a request", "a redirect off loopback is refused")
+	_, err = client.Get("http://kexp.invalid/v2/plays/")
+	require.ErrorContains(t, err, "refusing a request", "an absolute link off loopback is refused")
 	assert.Equal(t, int64(2), counter.requests.Load(), "refused requests are never sent")
 }

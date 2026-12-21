@@ -38,6 +38,18 @@ func TestFillColumns_AgreeEverywhere(t *testing.T) {
 	for _, col := range mbColumns {
 		assert.Contains(t, fillColumns, col)
 	}
+	// get reads the struct field whose gorm tag names the column, so the
+	// field switch cannot map one column onto another column's field.
+	for i := 0; i < typ.NumField(); i++ {
+		col := strings.TrimPrefix(typ.Field(i).Tag.Get("gorm"), "column:")
+		var f fillValues
+		v := "value of " + col
+		reflect.ValueOf(&f).Elem().Field(i).Set(reflect.ValueOf(&v))
+		got := f.get(col)
+		if assert.NotNil(t, got, col) {
+			assert.Equal(t, v, *got, "get(%q) reads the field tagged %q", col, col)
+		}
+	}
 	assert.False(t, isFillColumn("dedup_key"))
 	assert.Equal(t, len(fillColumns), strings.Count(fillColumnsSQL, "p."), "the SQL selects no other column")
 }

@@ -7,7 +7,8 @@
 //  1. KEXP's answer. Every episode holding a copy is fetched from KEXP with
 //     the provider's FetchPlaylist, which returns the plays KEXP files under
 //     that broadcast plus the plays KEXP filed under no broadcast that aired
-//     inside its window. When exactly one holder's answer returns the play,
+//     inside its window or whose air time cannot be read (filingLegend says
+//     it in the summary). When exactly one holder's answer returns the play,
 //     that holder keeps its row.
 //  2. The clock, when every holder answered but the answers name no holder or
 //     several: the copy in the episode that started most recently at or
@@ -331,8 +332,12 @@ func fileSHA256(path string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("reading %s: %w", path, err)
 	}
+	return sha256Hex(raw), nil
+}
+
+func sha256Hex(raw []byte) string {
 	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:]), nil
+	return hex.EncodeToString(sum[:])
 }
 
 // runApply removes the rows a plan names, then reconciles episode play counts
@@ -340,10 +345,17 @@ func fileSHA256(path string) (string, error) {
 // is the connected database's identity; a plan made against another database
 // is refused before anything is read or written.
 func runApply(database *gorm.DB, opts options, target string, w io.Writer) error {
-	plan, err := readPlanFile(opts.planPath)
+	// The bytes parsed are the bytes hashed, so the printed sha256 names the
+	// plan that is applied.
+	raw, err := os.ReadFile(opts.planPath)
+	if err != nil {
+		return fmt.Errorf("reading plan file: %w", err)
+	}
+	plan, err := parsePlan(raw)
 	if err != nil {
 		return err
 	}
+	sum := sha256Hex(raw)
 	if plan.Database != target {
 		return fmt.Errorf("plan %s was made against %q, but this run is connected to %q; make a new plan against this database (cached KEXP answers make it quick)",
 			opts.planPath, plan.Database, target)
@@ -351,10 +363,6 @@ func runApply(database *gorm.DB, opts options, target string, w io.Writer) error
 	if plan.KEXPSource != realKEXPSource && !opts.applyFakeSourcedPlan {
 		return fmt.Errorf("plan %s was decided on answers from %q, not from KEXP's API (%s); make a new plan without --kexp-base-url",
 			opts.planPath, plan.KEXPSource, realKEXPSource)
-	}
-	sum, err := fileSHA256(opts.planPath)
-	if err != nil {
-		return err
 	}
 	_, _ = fmt.Fprintf(w, "Plan %s (sha256 %s)\n  generated %s against %s from KEXP API %s\n  %d plays, %d rows to remove (the plays' own count)\n\n",
 		opts.planPath, sum, plan.GeneratedAt.Format(time.RFC3339), plan.Database, plan.KEXPSource, len(plan.Plays), plan.Summary.RowsToRemove)
@@ -449,7 +457,9 @@ func databaseIdentity(database *gorm.DB) (string, error) {
 func loadEnv(envFile string) {
 	if envFile != "" {
 		if err := godotenv.Overload(envFile); err != nil {
-			log.Fatalf("load env file %s: %v", envFile, err)
+			// The parser's error quotes the offending line, which may hold a
+			// secret, so only the file is named.
+			log.Fatalf("load env file %s: it could not be read or parsed (details withheld; they may quote a secret)", envFile)
 		}
 		log.Printf("loaded env from %s", envFile)
 		return
