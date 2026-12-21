@@ -899,20 +899,24 @@ func seedExemplarSimilarArtists(db *gorm.DB, artistID uint) {
 			Score:            0.85,
 			AutoDerived:      false,
 		}
-		db.Where("source_artist_id = ? AND target_artist_id = ? AND relationship_type = ?",
-			src, tgt, catalogm.RelationshipTypeSimilar).FirstOrCreate(&rel)
-		// The seed source goes only on a hand-made link; a computed link keeps
-		// its job's source alone.
-		if err := db.Exec(`
-			INSERT INTO artist_relationship_assertions
-				(source_artist_id, target_artist_id, relationship_type, source)
-			SELECT source_artist_id, target_artist_id, relationship_type, ?
-			FROM artist_relationships
-			WHERE source_artist_id = ? AND target_artist_id = ? AND relationship_type = ?
-			  AND NOT auto_derived
-			ON CONFLICT DO NOTHING`,
-			catalogm.ConnectionFactSourceSeed, src, tgt, catalogm.RelationshipTypeSimilar).Error; err != nil {
-			log.Printf("Warning: record similar-artist edge source: %v", err)
+		// The link and its seed row are written together. The seed source goes
+		// only on a hand-made link; a computed link keeps its job's source alone.
+		if err := db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Where("source_artist_id = ? AND target_artist_id = ? AND relationship_type = ?",
+				src, tgt, catalogm.RelationshipTypeSimilar).FirstOrCreate(&rel).Error; err != nil {
+				return err
+			}
+			return tx.Exec(`
+				INSERT INTO artist_relationship_assertions
+					(source_artist_id, target_artist_id, relationship_type, source)
+				SELECT source_artist_id, target_artist_id, relationship_type, ?
+				FROM artist_relationships
+				WHERE source_artist_id = ? AND target_artist_id = ? AND relationship_type = ?
+				  AND NOT auto_derived
+				ON CONFLICT DO NOTHING`,
+				catalogm.ConnectionFactSourceSeed, src, tgt, catalogm.RelationshipTypeSimilar).Error
+		}); err != nil {
+			log.Printf("Warning: seed similar-artist edge %s: %v", name, err)
 		}
 	}
 	fmt.Printf("  ✅ similar-artist edges for artist exemplar\n")

@@ -294,6 +294,12 @@ func artistReferenceColumns(db *gorm.DB) ([]artistReference, error) {
 			from: "artist_relationship_votes", where: "t.source_artist_id = @id"}},
 		{"artist_relationship_votes", "target_artist_id", artistReference{key: "artist_relationship_votes.target_artist_id",
 			from: "artist_relationship_votes", where: "t.target_artist_id = @id"}},
+		// A link's source rows, which a merge's delete of the link cascades
+		// away with the person who asserted it.
+		{"artist_relationship_assertions", "source_artist_id", artistReference{key: "artist_relationship_assertions.source_artist_id",
+			from: "artist_relationship_assertions", where: "t.source_artist_id = @id"}},
+		{"artist_relationship_assertions", "target_artist_id", artistReference{key: "artist_relationship_assertions.target_artist_id",
+			from: "artist_relationship_assertions", where: "t.target_artist_id = @id"}},
 		// The alert types whose subject_entity_id is an artist id: a copy of
 		// the artist merge's artistSubjectAlertTypes, which is not exported. A
 		// type added there must be added here too.

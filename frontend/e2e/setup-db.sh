@@ -305,8 +305,10 @@ END $$;
 INSERT INTO release_label_assertions (release_id, label_id, source)
 SELECT rl.release_id, rl.label_id, 'seed'
 FROM release_labels rl
-JOIN releases r ON r.id = rl.release_id
-WHERE r.slug IN ('futures', 'clarity', 'knife-man', 'sundressed-ep')
+WHERE NOT EXISTS (
+  SELECT 1 FROM release_label_assertions a
+  WHERE a.release_id = rl.release_id AND a.label_id = rl.label_id
+)
 ON CONFLICT DO NOTHING;
 
 -- Link artists to labels (artist_labels junction)

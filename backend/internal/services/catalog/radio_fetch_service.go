@@ -1510,6 +1510,9 @@ func (s *RadioFetchService) runAffinityCycle(ctx context.Context) radioCycleResu
 		"failed", syncResult.Failed,
 		"duration", time.Since(syncStart),
 	)
+	if syncResult.SourcesErr != nil {
+		stepErrs = append(stepErrs, fmt.Errorf("affinity-to-relationship sync: %w", syncResult.SourcesErr))
+	}
 
 	// PSY-1262: rebuild the Leiden community partition over the freshly-synced
 	// relationship graph. Non-fatal like the backbone step — on failure the

@@ -85,6 +85,13 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDatabaseRefusesS
 
 	err = suite.db.Exec(`INSERT INTO releases (title, slug, data_source) VALUES ('Refused', 'refused-src', 'scraper')`).Error
 	suite.Error(err, "a release data_source outside connection_fact_sources is refused")
+
+	var releaseID uint
+	suite.Require().NoError(suite.db.Raw(`INSERT INTO releases (title, slug) VALUES ('Album Refused', 'album-refused-src') RETURNING id`).Scan(&releaseID).Error)
+	suite.Require().NoError(suite.db.Exec(`INSERT INTO release_labels (release_id, label_id) VALUES (?, ?)`, releaseID, label).Error)
+	err = suite.db.Exec(`INSERT INTO release_label_assertions (release_id, label_id, source) VALUES (?, ?, 'scraper')`, releaseID, label).Error
+	suite.Error(err, "an album-label source outside connection_fact_sources is refused")
+	suite.Require().NoError(suite.db.Exec(`DELETE FROM releases WHERE id = ?`, releaseID).Error)
 }
 
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDatabaseRefusesAnAsserterOnANonEditorRow() {
