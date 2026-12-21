@@ -336,6 +336,7 @@ func TestLimiterFactories_NameTheirRejections(t *testing.T) {
 		window  float64
 	}{
 		{"anonymous public read", RateLimitPublicReadAnonymousEndpoints(), APIRequestsPerMinute, LimiterPublicReadAnonymous, 60},
+		{"sign-in read", RateLimitSignInReads(), SignInReadRequestsPerMinute, LimiterSignInRead, 60},
 		{"authenticated ip ceiling", RateLimitPublicReadAuthenticatedIPCeiling(), PublicReadAuthenticatedIPCeilingPerMinute, LimiterPublicReadIPCeiling, 60},
 		{"passkey register begin ip ceiling", RateLimitPasskeyRegisterBeginIPCeiling(), PasskeyRegisterBeginIPCeilingPerMinute, LimiterPasskeyRegisterBeginIPCeiling, 60},
 	} {
@@ -372,8 +373,8 @@ func TestLimiterFactories_NameTheirRejections(t *testing.T) {
 	}
 }
 
-// The two sampled public-read limiters report the auth state of the traffic
-// they meter.
+// The sampled public-read limiters report the auth state of the traffic they
+// meter.
 func TestPublicReadLimiters_SampleWithTheirAuthState(t *testing.T) {
 	for _, tc := range []struct {
 		limiter   LimiterName
@@ -381,6 +382,7 @@ func TestPublicReadLimiters_SampleWithTheirAuthState(t *testing.T) {
 		authState string
 	}{
 		{LimiterPublicReadAnonymous, publicReadAnonymousLimiter(always), authStateAnonymous},
+		{LimiterSignInRead, signInReadLimiter(always), authStateAnonymous},
 		{LimiterPublicReadIPCeiling, publicReadIPCeilingLimiter(always), authStateAuthenticated},
 	} {
 		logs := newLogCapture(t)
@@ -502,6 +504,7 @@ func TestRateLimitLogValuesAreStable(t *testing.T) {
 		"LimiterPublicReadUser":                "public_read_user",
 		"LimiterPublicReadIPCeiling":           "public_read_ip_ceiling",
 		"LimiterPublicReadServerReadCeiling":   "public_read_server_read_ceiling",
+		"LimiterSignInRead":                    "sign_in_read",
 		"LimiterEngagementMutationBurst":       "engagement_mutation_burst",
 		"LimiterEngagementMutationSustained":   "engagement_mutation_sustained",
 		"LimiterEntityRequestBatchBurst":       "entity_request_batch_burst",

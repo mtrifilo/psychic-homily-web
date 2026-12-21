@@ -7,12 +7,12 @@ This document describes the Discord webhook notification system used to monitor 
 The Discord notification system sends real-time alerts to a Discord channel when key events occur:
 
 - **New user signups** - When someone creates an account
-- **New show submissions** - When a user submits a new show (shows that are not pending are batched into one summary per burst)
+- **New show submissions** - When a user submits a new show with a session, on the site or in the app (shows that are not pending are batched into one summary per burst). A show created with an API token (`phk_`, the `ph` CLI and token-authenticated admin imports) is never posted.
 - **Show status changes** - When a show is unpublished, made private, or published
 - **Show approvals** - When an admin approves a pending show
 - **Show rejections** - When an admin rejects a show (includes rejection reason)
 - **Show reports** - When a user reports a problem with a show
-- **New venues** - When a show submission creates an unverified venue
+- **New venues** - When a session show submission creates an unverified venue (never for a show created with an API token)
 - **New radio shows** - When the radio discover loop finds shows a station did not have
 
 ## Architecture
@@ -199,7 +199,7 @@ Fields:
 
 ### New Unverified Venue
 
-Sent when a non-admin user submits a show with a new venue name.
+Sent when a non-admin user submits a show with a new venue name through a session. A show created with an API token sends none.
 
 ```
 Title: "New Venue: The Rebel Lounge"

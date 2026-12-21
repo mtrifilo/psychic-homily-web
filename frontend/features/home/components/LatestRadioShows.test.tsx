@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import { LatestRadioShows } from './LatestRadioShows'
 
 vi.mock('next/link', () => ({
@@ -11,9 +11,13 @@ vi.mock('next/link', () => ({
 const useStationEpisodes = vi.fn()
 const useStationNowPlaying = vi.fn()
 
+// The setup file's IntersectionObserver never intersects, so the section here
+// stays short of the viewport and its reads are disabled; these mocks stand in
+// for whatever the query cache would return. LatestRadioShows.requests.test
+// covers when the requests are made.
 vi.mock('@/features/radio/hooks', () => ({
-  useStationEpisodes: (opts: { stationSlug: string }) => useStationEpisodes(opts),
-  useStationNowPlaying: (slug: string) => useStationNowPlaying(slug),
+  useStationEpisodes: (...args: unknown[]) => useStationEpisodes(...args),
+  useStationNowPlaying: (...args: unknown[]) => useStationNowPlaying(...args),
 }))
 
 function episodeRow(overrides: Record<string, unknown> = {}) {
@@ -97,6 +101,96 @@ describe('LatestRadioShows', () => {
     render(<LatestRadioShows variant="cards" />)
     expect(screen.getAllByText('live')).toHaveLength(1)
     expect(screen.getByText('live').closest('a')).toHaveAttribute('href', '/radio/kexp')
+  })
+
+  describe('card height does not depend on data', () => {
+    // The data can arrive after the visitor has scrolled here, so every card
+    // must lay out the same lines, with the same classes, in every state.
+    function cardLines() {
+      return ['KEXP', 'WFMU', 'NTS'].map(station => {
+        const card = screen.getByRole('link', { name: new RegExp(`^${station} · `) })
+        return Array.from(card.querySelectorAll(':scope > p'))
+      })
+    }
+    const NBSP = '\u00a0'
+
+    it('holds both data lines with a one-line placeholder before any data', () => {
+      render(<LatestRadioShows variant="cards" />)
+      for (const [show, , artists] of cardLines()) {
+        for (const line of [show, artists]) {
+          expect(line).toHaveClass('truncate')
+          expect(line).toHaveAttribute('data-placeholder')
+          expect(line.textContent).toBe(NBSP)
+        }
+      }
+    })
+
+    it('fills the same lines in place, keeping placeholders where a station has no data', () => {
+      const { rerender } = render(<LatestRadioShows variant="cards" />)
+      const shellClasses = cardLines().map(lines => lines.map(line => line.className))
+
+      useStationEpisodes.mockImplementation(({ stationSlug }: { stationSlug: string }) =>
+        stationSlug === 'wfmu'
+          ? { data: { episodes: [episodeRow()], total: 1 } }
+          : { data: { episodes: [], total: 0 } }
+      )
+      useStationNowPlaying.mockReturnValue({ data: { on_air: true } })
+      rerender(<LatestRadioShows variant="cards" />)
+
+      const filled = cardLines()
+      expect(filled.map(lines => lines.map(line => line.className))).toEqual(shellClasses)
+      const [kexp, wfmu] = filled
+      expect(wfmu[0]).toHaveTextContent('Strength Through Failure')
+      expect(wfmu[2]).toHaveTextContent('Stereolab · Broadcast · Pram')
+      expect(wfmu[0]).not.toHaveAttribute('data-placeholder')
+      expect(wfmu[2]).not.toHaveAttribute('data-placeholder')
+      expect(kexp[0].textContent).toBe(NBSP)
+      expect(kexp[2].textContent).toBe(NBSP)
+    })
+
+    it('treats a blank show or artist name as missing, so the line keeps its placeholder', () => {
+      useStationEpisodes.mockReturnValue({
+        data: {
+          episodes: [
+            episodeRow({
+              show_name: '   ',
+              artist_preview: [{ artist_name: ' ', artist_id: null, artist_slug: null }],
+            }),
+          ],
+          total: 1,
+        },
+      })
+      render(<LatestRadioShows variant="cards" />)
+      for (const [show, , artists] of cardLines()) {
+        expect(show.textContent).toBe(NBSP)
+        expect(artists.textContent).toBe(NBSP)
+      }
+      expect(
+        screen.getByRole('link', { name: 'KEXP · Seattle. Open the station page.' })
+      ).toBeInTheDocument()
+    })
+
+    it('keeps the header on one line, so a live badge can truncate the city but not wrap it', () => {
+      useStationNowPlaying.mockReturnValue({ data: { on_air: true } })
+      render(<LatestRadioShows variant="cards" />)
+      const card = screen.getByRole('link', { name: /^WFMU · / })
+      const station = within(card).getByText('WFMU')
+      const city = within(card).getByText('Jersey City')
+      const badge = within(card).getByText('live')
+      expect(station.parentElement).toHaveClass('min-w-0')
+      expect(station).toHaveClass('shrink-0')
+      expect(city).toHaveClass('truncate')
+      expect(badge).toHaveClass('shrink-0')
+    })
+
+    it('keeps the placeholders when the episode read fails', () => {
+      useStationEpisodes.mockReturnValue({ data: undefined, error: new Error('404') })
+      render(<LatestRadioShows variant="cards" />)
+      for (const [show, , artists] of cardLines()) {
+        expect(show).toHaveAttribute('data-placeholder')
+        expect(artists).toHaveAttribute('data-placeholder')
+      }
+    })
   })
 
   it('shows no live dot while now-playing data is absent', () => {

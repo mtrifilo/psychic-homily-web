@@ -109,6 +109,13 @@ function showListFilterKey({
 interface UseUpcomingShowsOptions extends ShowListFilterOptions {
   cursor?: string
   limit?: number
+  /**
+   * While true, an entry that still carries a server seed's `updatedAt: 0`
+   * stamp (see `seedFirstScreen`) is served as it is, with no request. Any
+   * other entry, an empty one included, fetches as usual. When this turns
+   * false the seed revalidates once.
+   */
+  holdUnrefreshedSeed?: boolean
 }
 
 interface UseShowsCalendarOptions extends ShowListFilterOptions {
@@ -141,7 +148,16 @@ interface UseShowsCalendarOptions extends ShowListFilterOptions {
  * A no-argument call sends NO query string at all, which is the bare endpoint.
  */
 export const useUpcomingShows = (options: UseUpcomingShowsOptions = {}) => {
-  const { cursor, limit, city, state, cities, tags, tagMatch } = options
+  const {
+    cursor,
+    limit,
+    city,
+    state,
+    cities,
+    tags,
+    tagMatch,
+    holdUnrefreshedSeed = false,
+  } = options
 
   const params = new URLSearchParams()
   if (cursor) params.set('cursor', cursor)
@@ -168,6 +184,10 @@ export const useUpcomingShows = (options: UseUpcomingShowsOptions = {}) => {
     },
     staleTime: 5 * 60 * 1000, // 5 minutes
     placeholderData: keepPreviousData, // Keep old data visible while fetching
+    enabled: ({ state }) =>
+      !holdUnrefreshedSeed ||
+      state.data === undefined ||
+      state.dataUpdatedAt !== 0,
   })
 }
 

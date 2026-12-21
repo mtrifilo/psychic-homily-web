@@ -1,5 +1,11 @@
 import { test, expect } from '../fixtures'
-import type { Locator, Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import {
+  countWebGL2DrawCalls,
+  pinCanvas2D,
+  REST_WATCH_FRAMES,
+  watchMarkDrawCalls,
+} from '../helpers/rigCanvas'
 
 /**
  * The signed-in nameplate rig, drawn by a real browser. The unit fake cannot
@@ -26,60 +32,6 @@ test.use({
   launchOptions: { args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] },
   viewport: { width: 1440, height: 900 },
 })
-
-type DrawCallCounts = { webgl2DrawCalls: WeakMap<object, number> }
-
-// About half a second at 60 frames a second. Counted in frames, not time, so
-// that a starved runner, whose frames come slowly, watches for longer.
-const REST_WATCH_FRAMES = 30
-
-/**
- * Counts the WebGL2 draw calls made on each canvas, from the page's first
- * script on. Per canvas, because the nameplate is not the only WebGL2 canvas
- * the home page can hold: its venue map draws with WebGL2 too.
- */
-async function countWebGL2DrawCalls(page: Page) {
-  await page.addInitScript(() => {
-    const counts = new WeakMap<object, number>()
-    const host = window as unknown as DrawCallCounts
-    host.webgl2DrawCalls = counts
-    const gl = WebGL2RenderingContext.prototype as unknown as Record<
-      string,
-      (this: { canvas: object }, ...args: unknown[]) => unknown
-    >
-    for (const name of [
-      'drawArrays',
-      'drawArraysInstanced',
-      'drawElements',
-      'drawElementsInstanced',
-      'drawRangeElements',
-    ]) {
-      const draw = gl[name]
-      gl[name] = function (...args) {
-        counts.set(this.canvas, (counts.get(this.canvas) ?? 0) + 1)
-        return draw.apply(this, args)
-      }
-    }
-  })
-}
-
-/**
- * The draw calls made on the mark's own GL canvas so far, and how many more
- * come over the next frames.
- */
-function watchMarkDrawCalls(mark: Locator, frames: number) {
-  return mark.evaluate(async (el, frameCount) => {
-    const counts = (window as unknown as DrawCallCounts).webgl2DrawCalls
-    // Found again at each read: the rig may have replaced its canvas.
-    const read = () => {
-      const canvas = el.querySelector('span[aria-hidden] > canvas')
-      return (canvas && counts.get(canvas)) ?? 0
-    }
-    const before = read()
-    for (let i = 0; i < frameCount; i++) await new Promise(requestAnimationFrame)
-    return { before, during: read() - before }
-  }, frames)
-}
 
 async function expectNameplateRigDrawnWith(page: Page, renderer: 'webgl2' | 'canvas2d') {
   // Only the WebGL2 case is drawn at rest: see the note above.
@@ -181,16 +133,7 @@ test.describe('Homepage nameplate rig (signed in)', () => {
   test('draws with Canvas 2D where the browser offers no WebGL2, with its pause button', async ({
     authenticatedPage: page,
   }) => {
-    await page.addInitScript(() => {
-      const getContext = HTMLCanvasElement.prototype.getContext
-      HTMLCanvasElement.prototype.getContext = function (
-        this: HTMLCanvasElement,
-        type: string,
-        ...rest: unknown[]
-      ) {
-        return type === 'webgl2' ? null : getContext.call(this, type, ...(rest as []))
-      } as HTMLCanvasElement['getContext']
-    })
+    await pinCanvas2D(page)
     await expectNameplateRigDrawnWith(page, 'canvas2d')
   })
 })

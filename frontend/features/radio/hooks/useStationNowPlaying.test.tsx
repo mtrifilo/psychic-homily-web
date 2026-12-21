@@ -61,6 +61,26 @@ describe('useStationNowPlaying', () => {
     expect(result.current.fetchStatus).toBe('idle')
   })
 
+  it('does not fetch while disabled, then fetches once enabled', async () => {
+    mockApiRequest.mockResolvedValue({ on_air: false })
+    const { result, rerender } = renderHook(
+      ({ enabled }: { enabled: boolean }) =>
+        useStationNowPlaying('kexp', { enabled }),
+      { wrapper: createWrapper(), initialProps: { enabled: false } }
+    )
+    expect(mockApiRequest).not.toHaveBeenCalled()
+    expect(result.current.fetchStatus).toBe('idle')
+
+    rerender({ enabled: true })
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+    expect(mockApiRequest).toHaveBeenCalledTimes(1)
+    expect(mockApiRequest).toHaveBeenCalledWith(
+      `${BASE}/radio-stations/kexp/now-playing`,
+      { method: 'GET' }
+    )
+  })
+
   it('surfaces endpoint errors', async () => {
     const error = new Error('Station not found')
     Object.assign(error, { status: 404 })
