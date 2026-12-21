@@ -520,7 +520,7 @@ func TestKEXPProvider_FetchPlaylist_NoEndTimeFallback(t *testing.T) {
 
 	mux := http.NewServeMux()
 	// Show detail endpoint -- no end_time, so provider should fall back to
-	// kexpPlaylistWindowFallback (5 hours).
+	// KEXPPlaylistWindowFallback (5 hours).
 	mux.HandleFunc("/v2/shows/7777/", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{
 			"id":         7777,
@@ -967,7 +967,7 @@ func TestKEXPProvider_FetchPlaylist_MarginsKeepOnlyFiledPlays(t *testing.T) {
 		end     time.Time
 	}{
 		{name: "end_time served", endTime: "2026-01-15T08:00:00Z", end: start.Add(2 * time.Hour)},
-		{name: "fallback end", end: start.Add(kexpPlaylistWindowFallback)},
+		{name: "fallback end", end: start.Add(KEXPPlaylistWindowFallback)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
