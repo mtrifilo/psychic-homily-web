@@ -31,16 +31,18 @@
 // each affected episode from KEXP one at a time through the importer's
 // provider, whose requests wait on its rate limiter. Each successful answer is
 // saved in --cache-dir and reused by a later run, so an interrupted plan
-// resumes; failed fetches are not saved and are retried. The plan file names
-// every row to remove, the row kept for it, and the rule that decided.
+// resumes; failed fetches and empty answers are not saved and are asked again.
+// The plan file names the database it was made against, every row to remove,
+// the row kept for it, and the rule that decided.
 //
-// The apply step removes exactly the plan's rows, in batches of --batch-size
-// plays, each batch in its own transaction; it never calls KEXP and never
-// decides anything. Each row is re-checked first: a removed row must still
-// exist as the same play under the same episode, and the kept row must too,
-// or the row (or the whole play, for the kept row) is skipped and counted.
-// A failed batch rolls back and stops the run. Applying the same plan again
-// removes nothing. After a complete apply, episode play counts are reconciled.
+// The apply step refuses a plan made against another database. It removes
+// exactly the plan's rows, in batches of --batch-size plays, each batch in its
+// own transaction; it never calls KEXP and never decides anything. Each row is
+// re-checked first: a removed row must still exist as the same play under the
+// same episode, and the kept row must too, or the row (or the whole play, for
+// the kept row) is skipped and counted. A failed batch rolls back and stops
+// the run. Applying the same plan again removes nothing. Whenever a batch
+// committed, episode play counts are reconciled.
 package main
 
 import (
@@ -103,11 +105,14 @@ func main() {
 		log.Fatalf("connect db: %v", err)
 	}
 	database := db.GetDB()
-	target := databaseIdentity(database)
+	target, err := databaseIdentity(database)
+	if err != nil {
+		log.Fatalf("identify database: %v", err)
+	}
 
 	if opts.confirm {
 		fmt.Printf("=== Remove doubled KEXP plays: APPLY ===\nTarget: ENVIRONMENT=%q db=%s\n\n", os.Getenv(config.EnvEnvironment), target)
-		if err := runApply(database, opts, os.Stdout); err != nil {
+		if err := runApply(database, opts, target, os.Stdout); err != nil {
 			log.Fatalf("apply: %v", err)
 		}
 		return
@@ -179,18 +184,25 @@ func newProvider(fakeBaseURL string, counter *countingTransport) (*catalog.KEXPP
 	return catalog.NewKEXPProviderWithClient(&http.Client{Timeout: 30 * time.Second, Transport: counter}, fakeBaseURL), nil
 }
 
-// countingTransport counts HTTP requests and those that failed (a transport
-// error or a status other than 200).
+// countingTransport counts HTTP requests, the 404 answers among them (which
+// FetchPlaylist reads as an empty answer), and the failures (a transport error
+// or any other status than 200 and 404).
 type countingTransport struct {
 	base     http.RoundTripper
 	requests atomic.Int64
+	notFound atomic.Int64
 	failures atomic.Int64
 }
 
 func (c *countingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	c.requests.Add(1)
 	resp, err := c.base.RoundTrip(req)
-	if err != nil || resp.StatusCode != http.StatusOK {
+	switch {
+	case err != nil:
+		c.failures.Add(1)
+	case resp.StatusCode == http.StatusNotFound:
+		c.notFound.Add(1)
+	case resp.StatusCode != http.StatusOK:
 		c.failures.Add(1)
 	}
 	return resp, err
@@ -221,6 +233,7 @@ func runPlan(database *gorm.DB, fetcher playlistFetcher, counter *countingTransp
 	plan := buildPlan(snap, answers, stats, target, time.Now().UTC())
 	if counter != nil {
 		plan.Summary.KEXPHTTPRequests = int(counter.requests.Load())
+		plan.Summary.KEXPHTTPNotFound = int(counter.notFound.Load())
 		plan.Summary.KEXPHTTPFailures = int(counter.failures.Load())
 	}
 	if err := writePlanFile(opts.outPath, plan); err != nil {
@@ -232,11 +245,18 @@ func runPlan(database *gorm.DB, fetcher playlistFetcher, counter *countingTransp
 	return nil
 }
 
-// runApply removes the rows a plan names, then reconciles episode play counts.
-func runApply(database *gorm.DB, opts options, w io.Writer) error {
+// runApply removes the rows a plan names, then reconciles episode play counts
+// whenever any batch committed, including when a later batch failed. target
+// is the connected database's identity; a plan made against another database
+// is refused before anything is read or written.
+func runApply(database *gorm.DB, opts options, target string, w io.Writer) error {
 	plan, err := readPlanFile(opts.planPath)
 	if err != nil {
 		return err
+	}
+	if plan.Database != target {
+		return fmt.Errorf("plan %s was made against %q, but this run is connected to %q; make a new plan against this database (cached KEXP answers make it quick)",
+			opts.planPath, plan.Database, target)
 	}
 	_, _ = fmt.Fprintf(w, "Plan %s: generated %s against %s; %d plays, %d rows to remove\n\n",
 		opts.planPath, plan.GeneratedAt.Format(time.RFC3339), plan.Database, len(plan.Plays), plan.Summary.RowsToRemove)
@@ -245,16 +265,16 @@ func runApply(database *gorm.DB, opts options, w io.Writer) error {
 	printApplyStats(w, stats)
 	if applyErr != nil {
 		_, _ = fmt.Fprintf(w, "\nSTOPPED: %v\nThe batches above are committed. Applying the same plan again skips the rows already removed and goes on.\n", applyErr)
-		return applyErr
 	}
-
-	corrected, err := catalog.NewRadioService(database).ReconcilePlayCounts()
-	if err != nil {
-		return fmt.Errorf("rows removed, but reconciling episode play counts failed (the nightly radio janitor reconciles them): %w", err)
+	if stats.BatchesCommitted > 0 {
+		corrected, err := catalog.NewRadioService(database).ReconcilePlayCounts()
+		if err != nil {
+			return errors.Join(applyErr, fmt.Errorf("rows removed, but reconciling episode play counts failed (the nightly radio janitor reconciles them): %w", err))
+		}
+		_, _ = fmt.Fprintf(w, "\nEpisode play counts reconciled: %d episodes corrected.\n", corrected)
+		_, _ = fmt.Fprint(w, staleDerivedData)
 	}
-	_, _ = fmt.Fprintf(w, "\nEpisode play counts reconciled: %d episodes corrected.\n", corrected)
-	_, _ = fmt.Fprint(w, staleDerivedData)
-	return nil
+	return applyErr
 }
 
 // staleDerivedData names the data derived from radio_plays that still counts
@@ -282,20 +302,29 @@ func printApplyStats(w io.Writer, s applyStats) {
 }
 
 // databaseIdentity names the connected database as the server reports it,
-// with no credentials.
-func databaseIdentity(database *gorm.DB) string {
-	var row struct {
-		Name string
-		Addr *string
+// with no credentials: the database name and the cluster's system identifier,
+// which a restore into another cluster does not carry, or the server address
+// when the role may not read the identifier. Apply refuses a plan whose
+// identity differs, so a plan made on one database never removes rows on
+// another.
+func databaseIdentity(database *gorm.DB) (string, error) {
+	var name string
+	if err := database.Raw(`SELECT current_database()`).Scan(&name).Error; err != nil {
+		return "", fmt.Errorf("reading the database name: %w", err)
 	}
-	if err := database.Raw(`SELECT current_database() AS name, host(inet_server_addr()) AS addr`).Scan(&row).Error; err != nil {
-		return "unknown (" + err.Error() + ")"
+	var system string
+	if err := database.Raw(`SELECT system_identifier::text FROM pg_control_system()`).Scan(&system).Error; err == nil && system != "" {
+		return fmt.Sprintf("%s (cluster %s)", name, system), nil
 	}
-	addr := "local socket"
-	if row.Addr != nil {
-		addr = *row.Addr
+	var addr *string
+	if err := database.Raw(`SELECT host(inet_server_addr())`).Scan(&addr).Error; err != nil {
+		return "", fmt.Errorf("reading the server address: %w", err)
 	}
-	return fmt.Sprintf("%s at %s", row.Name, addr)
+	where := "local socket"
+	if addr != nil {
+		where = *addr
+	}
+	return fmt.Sprintf("%s at %s", name, where), nil
 }
 
 // loadEnv loads an explicit --env file over the shell's environment, or else

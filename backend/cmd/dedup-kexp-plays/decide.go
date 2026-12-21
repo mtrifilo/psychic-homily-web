@@ -31,8 +31,10 @@ type episodeInfo struct {
 	ID         uint
 	ExternalID string
 	StartsAt   *time.Time
-	ShowName   string
-	AirDate    string
+	// PlaylistState is the episode's radio_episodes.playlist_state.
+	PlaylistState string
+	ShowName      string
+	AirDate       string
 	// RowsBefore counts every radio_plays row the episode holds, doubled or not.
 	RowsBefore int
 }
@@ -273,8 +275,9 @@ func missingAnswerReason(copies []playCopy, answers map[uint]episodeAnswer) stri
 // clockPick returns the copy in the episode that started most recently at or
 // before the play's air time, and whether two or more episodes share that
 // start (then the lower episode id is picked). It returns 0 when the clock
-// cannot place the play: no air time, copies that disagree on the air time, or
-// no holder with a start at or before it.
+// cannot place the play: no air time, copies that disagree on the air time, a
+// holder with no start (it cannot be ruled out), or no holder with a start at
+// or before it.
 func clockPick(copies []playCopy, episodes map[uint]episodeInfo) (rowID uint, tie bool) {
 	var aired *time.Time
 	for _, c := range copies {
@@ -296,7 +299,10 @@ func clockPick(copies []playCopy, episodes map[uint]episodeInfo) (rowID uint, ti
 	for i := range copies {
 		c := &copies[i]
 		start := episodes[c.EpisodeID].StartsAt
-		if start == nil || start.After(*aired) {
+		if start == nil {
+			return 0, false
+		}
+		if start.After(*aired) {
 			continue
 		}
 		switch {

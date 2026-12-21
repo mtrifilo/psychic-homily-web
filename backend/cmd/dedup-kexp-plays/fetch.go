@@ -45,8 +45,10 @@ type cachedAnswer struct {
 	PlayIDs    []string `json:"play_ids"`
 }
 
-// answerCache stores successful answers only, so a re-run fetches again every
-// broadcast whose fetch failed.
+// answerCache stores answers that list at least one play. A re-run fetches
+// again every broadcast whose fetch failed or answered empty (a 404, a
+// broadcast with no start_time, or no plays), so a transient empty answer is
+// not kept.
 type answerCache struct {
 	dir string
 }
@@ -122,7 +124,8 @@ func (c *answerCache) store(externalID string, ids map[string]bool) error {
 }
 
 // fetchAnswers asks KEXP, one broadcast at a time, which plays it files under
-// each episode in episodeIDs, reusing cached answers. A failed fetch leaves
+// each episode in episodeIDs, reusing cached answers. An empty answer counts
+// as an answer for this run. A failed fetch leaves
 // the episode with no answer and the run goes on; a cache write failure stops
 // the run, since a long plan must be resumable.
 func fetchAnswers(episodeIDs []uint, episodes map[uint]episodeInfo, fetcher playlistFetcher, cache *answerCache, progress io.Writer) (map[uint]episodeAnswer, fetchStats, error) {
@@ -171,8 +174,10 @@ func fetchAnswers(episodeIDs []uint, episodes map[uint]episodeInfo, fetcher play
 				ids[*p.ProviderPlayID] = true
 			}
 		}
-		if err := cache.store(ext, ids); err != nil {
-			return nil, stats, err
+		if len(ids) > 0 {
+			if err := cache.store(ext, ids); err != nil {
+				return nil, stats, err
+			}
 		}
 		a := episodeAnswer{Answered: true, PlayIDs: ids}
 		answers[id], byBroadcast[ext] = a, a

@@ -108,11 +108,18 @@ type planSummary struct {
 
 	EpisodesLosingPlays int            `json:"episodes_losing_plays"`
 	EpisodesLeftEmpty   []emptyEpisode `json:"episodes_left_with_no_plays"`
+	// RowsRefetchMayRestore counts rows to remove whose episode is not
+	// 'complete' and whose own KEXP answer lists the play: the import only
+	// inserts what a fetch returns, so a later fetch of that episode stores
+	// the play under it again.
+	RowsRefetchMayRestore int `json:"rows_a_later_fetch_may_store_again"`
 
 	Fetch fetchStats `json:"kexp"`
-	// KEXPHTTPRequests and KEXPHTTPFailures count HTTP requests to KEXP when
-	// the command counts them at the transport.
+	// KEXPHTTPRequests, KEXPHTTPNotFound and KEXPHTTPFailures count HTTP
+	// requests to KEXP when the command counts them at the transport. A 404 is
+	// an empty answer, not a failure.
 	KEXPHTTPRequests int `json:"kexp_http_requests"`
+	KEXPHTTPNotFound int `json:"kexp_http_requests_not_found"`
 	KEXPHTTPFailures int `json:"kexp_http_requests_failed"`
 }
 
@@ -213,6 +220,9 @@ func buildPlan(snap *snapshot, answers map[uint]episodeAnswer, stats fetchStats,
 			for _, r := range d.Removed {
 				p.Removed = append(p.Removed, rowRef{RowID: r.RowID, EpisodeID: r.EpisodeID})
 				removedPerEpisode[r.EpisodeID]++
+				if snap.Episodes[r.EpisodeID].PlaylistState != catalogm.RadioPlaylistStateComplete && answers[r.EpisodeID].PlayIDs[d.PlayID] {
+					s.RowsRefetchMayRestore++
+				}
 			}
 			if !d.MatchMove.empty() {
 				m := d.MatchMove
@@ -429,8 +439,10 @@ func printSummary(w io.Writer, s planSummary) {
 		}
 		p("  episode %d (KEXP %s) %q air date %s, starts %s, plays before %d\n", e.EpisodeID, e.ExternalID, e.ShowName, e.AirDate, start, e.PlaysBefore)
 	}
+	p("\nRows to remove that a later fetch may store again (episode not complete,\n")
+	p("  its KEXP answer lists the play):            %d\n", s.RowsRefetchMayRestore)
 	p("\nKEXP playlist fetches made:                   %d (failed %d)\n", s.Fetch.Fetched, s.Fetch.Failed)
 	p("KEXP answers reused from the cache:           %d\n", s.Fetch.FromCache)
 	p("Episodes with no KEXP broadcast id:           %d\n", s.Fetch.NotFetchable)
-	p("KEXP HTTP requests made:                      %d (failed %d)\n", s.KEXPHTTPRequests, s.KEXPHTTPFailures)
+	p("KEXP HTTP requests made:                      %d (404 not found %d, failed %d)\n", s.KEXPHTTPRequests, s.KEXPHTTPNotFound, s.KEXPHTTPFailures)
 }

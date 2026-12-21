@@ -113,6 +113,9 @@ func TestDecidePlay_ClockCannotPlace(t *testing.T) {
 		{"no air time", func(_ map[uint]episodeInfo, c []playCopy) { c[0].AiredAt, c[1].AiredAt = nil, nil }},
 		{"every holder starts after it", func(_ map[uint]episodeInfo, c []playCopy) { c[0].AiredAt, c[1].AiredAt = at(-5), at(-5) }},
 		{"copies disagree on the air time", func(_ map[uint]episodeInfo, c []playCopy) { c[1].AiredAt = at(91) }},
+		{"one holder has no start", func(e map[uint]episodeInfo, _ []playCopy) {
+			e[1] = episodeInfo{ID: 1, ExternalID: "101"}
+		}},
 		{"no holder has a start", func(e map[uint]episodeInfo, _ []playCopy) {
 			e[1] = episodeInfo{ID: 1, ExternalID: "101"}
 			e[2] = episodeInfo{ID: 2, ExternalID: "102"}
@@ -249,6 +252,16 @@ func TestMoveUpdates(t *testing.T) {
 		require.True(t, ok)
 		assert.Empty(t, updates)
 	})
+	t.Run("another copy carrying the planned value stands in for a gone source", func(t *testing.T) {
+		kept := storedRow{ID: 1, MatchState: "unmatched"}
+		other := source
+		other.ID = 3
+		updates, applied, ok := moveUpdates(move, &kept, []storedRow{other})
+		require.True(t, ok)
+		assert.Equal(t, uint(9), updates["artist_id"])
+		assert.Equal(t, 1, applied.Artist)
+		assert.False(t, wouldLoseMatch(other, kept))
+	})
 	t.Run("a source row that lost the value moves nothing", func(t *testing.T) {
 		kept := storedRow{ID: 1, MatchState: "unmatched"}
 		changed := storedRow{ID: 2, MatchState: "unmatched"}
@@ -267,6 +280,28 @@ func TestMoveUpdates(t *testing.T) {
 		require.True(t, ok)
 		assert.Empty(t, updates, "a set MusicBrainz id is never overwritten")
 	})
+}
+
+// Both holders' answers list the play, so the clock keeps episode 2's copy.
+// The removed copy sits under episode 1; only while that episode is not
+// complete can a later fetch store the play under it again.
+func TestBuildPlan_CountsRowsALaterFetchMayStoreAgain(t *testing.T) {
+	for _, tt := range []struct {
+		state string
+		want  int
+	}{{"partial", 1}, {"pending", 1}, {"complete", 0}} {
+		t.Run(tt.state, func(t *testing.T) {
+			episodes, copies := fixture()
+			e := episodes[1]
+			e.PlaylistState = tt.state
+			episodes[1] = e
+			snap := &snapshot{Plays: [][]playCopy{copies}, Episodes: episodes}
+			plan := buildPlan(snap, map[uint]episodeAnswer{1: answered("p"), 2: answered("p")}, fetchStats{}, "db", base)
+			require.Len(t, plan.Plays, 1)
+			assert.Equal(t, uint(12), plan.Plays[0].Kept.RowID)
+			assert.Equal(t, tt.want, plan.Summary.RowsRefetchMayRestore)
+		})
+	}
 }
 
 func validPlan() planFile {
@@ -411,8 +446,14 @@ func TestFetchAnswers_CachesOnlySuccessAndResumes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"102"}, second.calls, "a re-run reuses the cached answer and retries only the failed fetch")
 	assert.Equal(t, fetchStats{Fetched: 1, FromCache: 1, NotFetchable: 1}, stats)
-	assert.True(t, answers[2].Answered)
+	assert.True(t, answers[2].Answered, "an empty answer is an answer")
 	assert.Empty(t, answers[2].PlayIDs)
+
+	third := &stubFetcher{answers: map[string][]string{"102": {"c"}}}
+	answers, _, err = fetchAnswers(ids, episodes, third, cache, &out)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"102"}, third.calls, "an empty answer is not cached, so a later run asks again")
+	assert.True(t, answers[2].PlayIDs["c"])
 }
 
 func TestAnswerCache_IgnoresAMismatchedEntry(t *testing.T) {

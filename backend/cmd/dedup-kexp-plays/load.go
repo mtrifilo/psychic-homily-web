@@ -64,12 +64,13 @@ type copyRow struct {
 }
 
 type episodeRow struct {
-	ID         uint
-	ExternalID *string
-	StartsAt   *time.Time
-	ShowName   string
-	AirDate    string
-	RowsBefore int
+	ID            uint
+	ExternalID    *string
+	StartsAt      *time.Time
+	PlaylistState string
+	ShowName      string
+	AirDate       string
+	RowsBefore    int
 }
 
 // loadSnapshot reads the doubled plays and their episodes in one read-only
@@ -87,7 +88,7 @@ func loadSnapshot(database *gorm.DB) (*snapshot, error) {
 			return nil
 		}
 		if err := tx.Raw(`
-			SELECT e.id, e.external_id, e.starts_at, sh.name AS show_name,
+			SELECT e.id, e.external_id, e.starts_at, e.playlist_state, sh.name AS show_name,
 			       to_char(e.air_date, 'YYYY-MM-DD') AS air_date,
 			       (SELECT COUNT(*) FROM radio_plays p WHERE p.episode_id = e.id) AS rows_before
 			FROM radio_episodes e
@@ -109,7 +110,7 @@ func loadSnapshot(database *gorm.DB) (*snapshot, error) {
 			ext = *e.ExternalID
 		}
 		snap.Episodes[e.ID] = episodeInfo{
-			ID: e.ID, ExternalID: ext, StartsAt: e.StartsAt,
+			ID: e.ID, ExternalID: ext, StartsAt: e.StartsAt, PlaylistState: e.PlaylistState,
 			ShowName: e.ShowName, AirDate: e.AirDate, RowsBefore: e.RowsBefore,
 		}
 	}

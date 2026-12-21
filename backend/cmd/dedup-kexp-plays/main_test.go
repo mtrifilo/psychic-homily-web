@@ -277,8 +277,61 @@ func (s *DedupKEXPPlaysSuite) plan(dir string) (string, *planFile, string) {
 
 func (s *DedupKEXPPlaysSuite) apply(planPath string) (string, error) {
 	var out bytes.Buffer
-	err := runApply(s.db, options{confirm: true, planPath: planPath, batchSize: defaultBatchSize}, &out)
+	err := runApply(s.db, options{confirm: true, planPath: planPath, batchSize: defaultBatchSize}, "test db", &out)
 	return out.String(), err
+}
+
+func (s *DedupKEXPPlaysSuite) TestApply_RefusesAPlanMadeAgainstAnotherDatabase() {
+	s.seed()
+	planPath, _, _ := s.plan(s.T().TempDir())
+	before := s.tableState()
+
+	var out bytes.Buffer
+	err := runApply(s.db, options{confirm: true, planPath: planPath, batchSize: defaultBatchSize}, "production (cluster 1)", &out)
+	s.Require().Error(err)
+	s.Contains(err.Error(), "make a new plan against this database")
+	s.Equal(before, s.tableState())
+}
+
+func (s *DedupKEXPPlaysSuite) TestDatabaseIdentity() {
+	id, err := databaseIdentity(s.db)
+	s.Require().NoError(err)
+	s.Regexp(`^test_db \(cluster [0-9]+\)$`, id, "the test role may read the cluster's system identifier")
+	again, err := databaseIdentity(s.db)
+	s.Require().NoError(err)
+	s.Equal(id, again)
+}
+
+func (s *DedupKEXPPlaysSuite) TestApply_ReconcilesCountsAfterAPartialRun() {
+	s.seed()
+	dir := s.T().TempDir()
+	_, plan, _ := s.plan(dir)
+	var moving plannedPlay
+	var rest []plannedPlay
+	for _, p := range plan.Plays {
+		if p.MatchMove != nil {
+			moving = p
+		} else {
+			rest = append(rest, p)
+		}
+	}
+	plan.Plays = append(rest, moving)
+	reordered := filepath.Join(dir, "reordered.json")
+	s.Require().NoError(writePlanFile(reordered, *plan))
+	// The last play's match move is an UPDATE of radio_plays; refusing it
+	// fails the last batch after the other four commit.
+	testutil.FailUpdates(s.T(), s.db, "radio_plays")
+
+	var out bytes.Buffer
+	err := runApply(s.db, options{confirm: true, planPath: reordered, batchSize: 1}, "test db", &out)
+	s.Require().Error(err)
+	s.Contains(err.Error(), testutil.FailedUpdateMessage)
+	s.Contains(out.String(), "Batches committed:                            4")
+	s.Contains(out.String(), "Episode play counts reconciled:")
+
+	var earlyCount int
+	s.Require().NoError(s.db.Raw("SELECT play_count FROM radio_episodes WHERE external_id = '66782'").Scan(&earlyCount).Error)
+	s.Zero(earlyCount, "the committed batches emptied the early episode and its count follows")
 }
 
 func removedRows(plan *planFile) map[uint]bool {
@@ -452,8 +505,9 @@ func (s *DedupKEXPPlaysSuite) TestPlan_RefusesAnExistingPlanFileAndResumesFromTh
 	s.Require().NoError(runPlan(s.db, provider, nil, options{outPath: second, cacheDir: cacheDir, batchSize: 1}, "test db", &out))
 	plan, err := readPlanFile(second)
 	s.Require().NoError(err)
-	s.Equal(fetchStats{Fetched: 1, Failed: 1, FromCache: 3}, plan.Summary.Fetch, "only the failed broadcast is asked again")
-	s.Equal(1, requests, "one detail request, for the failed broadcast only")
+	s.Equal(fetchStats{Fetched: 2, Failed: 1, FromCache: 2}, plan.Summary.Fetch,
+		"the failed broadcast and the one that answered empty are asked again; the two that listed plays come from the cache")
+	s.Equal(3, requests, "a detail and a plays request for the empty broadcast, a detail request for the failed one")
 }
 
 func (s *DedupKEXPPlaysSuite) TestApply_KeptRowGoneLeavesThePlayAlone() {

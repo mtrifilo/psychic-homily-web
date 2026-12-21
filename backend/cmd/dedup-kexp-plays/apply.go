@@ -228,9 +228,10 @@ func applyPlay(tx *gorm.DB, p plannedPlay, stats *applyStats) error {
 // and applies them to kept in memory.
 //
 // A group exists to keep the match of a copy about to be removed, so it moves
-// only while its source row is still among the copies to remove and still
-// carries the planned value; otherwise there is nothing to keep and the group
-// is skipped (wouldLoseMatch then guards every copy that is removed). A group
+// only while some copy about to be removed still carries the planned value
+// (the plan's from_row_id, or another copy if that one is gone); otherwise
+// there is nothing to keep and the group is skipped (wouldLoseMatch then
+// guards every copy that is removed). A group
 // moves only into an empty target; a kept row already carrying the planned
 // value needs nothing. ok is false when the kept row now carries a different
 // non-empty artist, release or label than the plan moves: the play conflicts
@@ -240,10 +241,10 @@ func moveUpdates(m *matchMove, kept *storedRow, candidates []storedRow) (updates
 	if m == nil {
 		return updates, applied, true
 	}
-	carries := func(rowID uint, has func(storedRow) bool) bool {
+	carries := func(has func(storedRow) bool) bool {
 		for _, r := range candidates {
-			if r.ID == rowID {
-				return has(r)
+			if has(r) {
+				return true
 			}
 		}
 		return false
@@ -264,14 +265,14 @@ func moveUpdates(m *matchMove, kept *storedRow, candidates []storedRow) (updates
 	}
 
 	if a := m.Artist; a != nil && kept.ArtistID == nil &&
-		carries(a.FromRowID, func(r storedRow) bool { return uintIs(r.ArtistID, a.ArtistID) && r.MatchState == a.MatchState }) {
+		carries(func(r storedRow) bool { return uintIs(r.ArtistID, a.ArtistID) && r.MatchState == a.MatchState }) {
 		updates["artist_id"], updates["match_state"] = a.ArtistID, a.MatchState
 		kept.ArtistID, kept.MatchState = &a.ArtistID, a.MatchState
 		applied.Artist++
 	}
 
 	if r := m.Release; r != nil &&
-		carries(r.FromRowID, func(s storedRow) bool {
+		carries(func(s storedRow) bool {
 			return uintIs(s.ReleaseID, r.ReleaseID) && stringPtrEqual(s.ReleaseLinkSource, r.LinkSource)
 		}) {
 		switch {
@@ -285,19 +286,19 @@ func moveUpdates(m *matchMove, kept *storedRow, candidates []storedRow) (updates
 	}
 
 	if a := m.AdminSource; a != nil && uintIs(kept.ReleaseID, a.ReleaseID) && !isAdminSource(kept.ReleaseLinkSource) &&
-		carries(a.FromRowID, func(r storedRow) bool { return uintIs(r.ReleaseID, a.ReleaseID) && isAdminSource(r.ReleaseLinkSource) }) {
+		carries(func(r storedRow) bool { return uintIs(r.ReleaseID, a.ReleaseID) && isAdminSource(r.ReleaseLinkSource) }) {
 		markAdmin()
 	}
 
 	if l := m.Label; l != nil && kept.LabelID == nil &&
-		carries(l.FromRowID, func(r storedRow) bool { return uintIs(r.LabelID, l.LabelID) }) {
+		carries(func(r storedRow) bool { return uintIs(r.LabelID, l.LabelID) }) {
 		updates["label_id"] = l.LabelID
 		kept.LabelID = &l.LabelID
 		applied.Label++
 	}
 
 	for _, f := range m.MBFills {
-		if !blank(kept.mb(f.Column)) || !carries(f.FromRowID, func(r storedRow) bool { return derefOrEmpty(r.mb(f.Column)) == f.Value }) {
+		if !blank(kept.mb(f.Column)) || !carries(func(r storedRow) bool { return derefOrEmpty(r.mb(f.Column)) == f.Value }) {
 			continue
 		}
 		switch f.Column {
