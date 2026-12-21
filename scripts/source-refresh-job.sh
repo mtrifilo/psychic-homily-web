@@ -47,9 +47,10 @@
 # directory, which nothing else uses), adds a detached worktree there at the
 # fetched commit, and in the user's login shell with ~/.zshrc sourced (where
 # bun's PATH lives) runs, from the worktree's cli/:
-#   bun install --frozen-lockfile
+#   bun install --frozen-lockfile --production --ignore-scripts
 #   bun run src/entry.ts --env production sources run --stale STALE_SOURCES --confirm --json
-# The CLI reads its own token from ~/.psychic-homily/config.json; this job
+# The install takes the CLI's runtime dependencies only and runs no package's
+# install script, since nobody watches it. The CLI reads its own token from ~/.psychic-homily/config.json; this job
 # never reads, passes or prints it. Running the CLI from the fetched commit is
 # what keeps it current: an older CLI refuses recipes it does not understand
 # (a room_name list, for one) and records them as failures. The step is
@@ -121,11 +122,15 @@
 #             still written when it printed one); or it printed no single JSON
 #             document with a summary. From the job: cli/ missing at the
 #             commit; bun install failed or bun is not on the login shell's
-#             PATH; the login shell did not start the step; the step ran past
-#             STEP_LIMIT_SECONDS; a worktree the job could not add or remove;
-#             a report it could not write; jq missing; the state directory
-#             inside a work tree. From the bootstrap: a failed fetch, after
-#             retries (nothing runs, so no stale code runs); origin/main not
+#             PATH; the login shell did not start the step, or hung before
+#             reaching it; the step ended before the CLI did; the step ran
+#             past STEP_LIMIT_SECONDS (the CLI may have stamped and recorded
+#             some sources before it was stopped); the job's directories or
+#             a worktree it could not create, add or remove; a report it
+#             could not write; jq missing; the state directory inside a work
+#             tree. From the bootstrap: paths that are not absolute; a state
+#             directory it could not enter; a failed fetch, after retries
+#             (nothing runs, so no stale code runs); origin/main not
 #             resolving, or this file missing from it; the job at origin/main
 #             ending without logging; a run interrupted by a shutdown,
 #             logout, uninstall or kill; a hand-started run finding a live
@@ -138,7 +143,11 @@
 # ----------------
 # The newest source-refresh-<start>.md names the changed, failed and errored
 # sources; the .json beside it has each one's content_hash and event_changes.
-# A failed entry that names a report still has a complete report. The ingest
+# An entry's report= names the summary whenever one was written. With counts,
+# the report is complete, even on a failed entry; with checked=- it is a
+# refused run and holds only the CLI's error. An entry with no report= may
+# still have checked and recorded sources (a step stopped at its limit, a
+# report that could not be written), so read its reason. The ingest
 # skill's references/catalog-refresh.md says what to do with them.
 #
 # KNOWN LIMITS
@@ -709,17 +718,23 @@ cmd_fire() {
 
   # The login shell sets up the user's PATH (bun's included) through
   # ~/.zshrc, exactly as a session gets it. Paths go in as arguments, never
-  # into the command text. A watchdog stops the whole step at its limit.
+  # into the command text. The step leads its own process group, so one
+  # signal to the group reaches bun, the CLI and anything they started: the
+  # watchdog sends it at the limit, and the sweep after the wait sends it
+  # again for anything the step left running.
   # shellcheck disable=SC2016
-  zsh -lc 'source ~/.zshrc >/dev/null 2>&1; exec bash "$1" refresh-step "$2" "$3" "$4"' \
+  perl -e 'setpgrp(0, 0); exec @ARGV' \
+    zsh -lc 'source ~/.zshrc >/dev/null 2>&1; exec bash "$1" refresh-step "$2" "$3" "$4"' \
     zsh "$worktree/scripts/source-refresh-job.sh" "$worktree" "$run" "$STALE_SOURCES" </dev/null >/dev/null 2>"$run/shell-stderr" &
   local step=$! watchdog
-  ( sleep "$step_limit"; : >"$run/timed-out"; kill_tree "$step" ) </dev/null >/dev/null 2>&1 &
+  ( sleep "$step_limit"; : >"$run/timed-out"; kill -TERM -- "-$step" ) </dev/null >/dev/null 2>&1 &
   watchdog=$!
-  wait "$step"
+  # Silenced: bash reports a step stopped by a signal on its own stderr.
+  wait "$step" 2>/dev/null
   status=$?
   kill_tree "$watchdog"
   wait "$watchdog" 2>/dev/null
+  kill -TERM -- "-$step" 2>/dev/null
 
   # report_kind is what the report is written from: "report" (counts read),
   # "refused", or empty (no report).
@@ -731,7 +746,10 @@ cmd_fire() {
     kind="$(jq -rs "$JQ_KIND" "$run/stdout" 2>/dev/null)" || kind="none"
   fi
 
-  if [ -e "$run/timed-out" ]; then
+  if [ -e "$run/timed-out" ] && [ -z "$install_status" ]; then
+    reason="the login shell did not reach the refresh step within $step_limit seconds and was stopped; the end of its error output is below"
+    detail="$run/shell-stderr"
+  elif [ -e "$run/timed-out" ]; then
     reason="the refresh step ran past $step_limit seconds and was stopped; the end of its error output is below"
     detail="$run/stderr"
     [ -s "$detail" ] || detail="$run/install-output"

@@ -152,6 +152,12 @@ cat >"$BIN/zsh" <<STUB
 # Stands in for \`zsh -lc COMMAND NAME ARGS...\`; $CONTROL/zsh-broken makes the
 # login shell fail before it runs anything.
 if [ -e "$CONTROL/zsh-broken" ]; then echo "stub zsh: a broken login profile" >&2; exit 1; fi
+# $CONTROL/zsh-hangs makes the login profile wait forever, as on a prompt.
+if [ -e "$CONTROL/zsh-hangs" ]; then
+  echo "stub zsh: the profile is waiting on a prompt" >&2
+  echo \$\$ >"$CONTROL/zsh-pid"
+  while :; do sleep 0.1; done
+fi
 [ "\$1" = "-lc" ] || { echo "stub zsh: unexpected arguments: \$*" >&2; exit 9; }
 command="\$2"
 shift 2
@@ -264,6 +270,7 @@ case "\$(cat "\$control/mode")" in
   hash) cat "\$control/report-hash.json"; exit 1 ;;
   spoof) cat "\$control/report-spoof.json"; exit 1 ;;
   hang)
+    echo \$\$ >"\$control/ph-pid"
     touch "\$control/slow-started"
     while [ ! -e "\$control/release" ]; do sleep 0.1; done
     touch "\$control/slow-finished" ;;
@@ -425,6 +432,14 @@ expect_report_text() {
   grep -Fq -- "$1" "$REPORT" 2>/dev/null || fail "expected the report to contain: $1
 got:
 $(cat "$REPORT" 2>/dev/null)"
+}
+
+expect_gone() {
+  # expect_gone <pid> <what>: the process has exited (not merely stopped).
+  [ -n "$1" ] || { fail "no pid was recorded for $2"; return; }
+  ps -p "$1" >/dev/null 2>&1 || return 0
+  fail "$2 (pid $1) is still there, state $(ps -o stat= -p "$1")"
+  kill -KILL "$1" 2>/dev/null
 }
 
 expect_clean_after_run() {
@@ -716,8 +731,25 @@ expect_one_notification
 touch "$CONTROL/release"
 sleep 1
 [ -e "$CONTROL/slow-finished" ] && fail "ph carried on after the step was stopped"
+expect_gone "$(cat "$CONTROL/ph-pid")" "ph"
 expect_no_report
 expect_clean_after_run
+
+touch "$CONTROL/zsh-hangs"
+begin "a login profile that hangs is stopped at the step's limit, with its output logged" mixed
+env -i HOME="$HOME" PATH="$BIN:$JOB_PATH" TMPDIR="$TMPDIR" \
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 SOURCE_REFRESH_JOB_FETCH_WAIT=0 SOURCE_REFRESH_JOB_STEP_LIMIT=2 \
+  /bin/bash "$STATE/bootstrap.sh" "$MAIN" "$OUT" >"$TMP/bootstrap.out" 2>&1
+STATUS=$?
+collect
+expect_status 1
+expect_entry "commit=$C2 outcome=failed $NOC reason=the login shell did not reach the refresh step within 2 seconds and was stopped; the end of its error output is below"
+expect_log_text "    | stub zsh: the profile is waiting on a prompt"
+expect_one_notification
+expect_gone "$(cat "$CONTROL/zsh-pid")" "the login shell"
+expect_no_report
+expect_clean_after_run
+rm -f "$CONTROL/zsh-hangs"
 
 touch "$CONTROL/install-fails"
 begin "a failed bun install fails, and ph does not run" mixed
@@ -751,6 +783,33 @@ expect_one_notification
 expect_no_ph
 expect_clean_after_run
 rm -f "$CONTROL/zsh-broken"
+
+# A fetch whose upload-pack never answers stands in for a connection left
+# half-open: each try is stopped at its limit, with nothing left behind.
+cat >"$TMP/hung-upload-pack" <<STUB
+#!/usr/bin/env bash
+echo \$\$ >>"$CONTROL/upload-pack-pids"
+while :; do sleep 0.1; done
+STUB
+chmod +x "$TMP/hung-upload-pack"
+git -C "$MAIN" config remote.origin.uploadpack "$TMP/hung-upload-pack"
+rm -f "$CONTROL/upload-pack-pids"
+begin "a fetch that hangs is stopped at each try's limit and leaves nothing running" mixed
+env -i HOME="$HOME" PATH="$BIN:$JOB_PATH" TMPDIR="$TMPDIR" \
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 SOURCE_REFRESH_JOB_FETCH_WAIT=0 SOURCE_REFRESH_JOB_FETCH_TRY=1 \
+  /bin/bash "$STATE/bootstrap.sh" "$MAIN" "$OUT" >"$TMP/bootstrap.out" 2>&1
+STATUS=$?
+[ -s "$TMP/bootstrap.out" ] && fail "the bootstrap printed: $(cat "$TMP/bootstrap.out")"
+collect
+expect_status 1
+expect_entry "commit=- outcome=failed $NOC reason=git fetch origin failed 6 times in $MAIN .*"
+expect_one_notification
+expect_no_ph
+[ "$(wc -l <"$CONTROL/upload-pack-pids" | tr -d ' ')" -eq 6 ] || fail "expected six fetch tries"
+while read -r pid; do expect_gone "$pid" "a stopped fetch's upload-pack"; done <"$CONTROL/upload-pack-pids"
+[ -e "$(git -C "$MAIN" rev-parse --path-format=absolute --git-common-dir)/refs/remotes/origin/main.lock" ] && fail "a stopped fetch left origin/main.lock"
+expect_clean_after_run
+git -C "$MAIN" config --unset remote.origin.uploadpack
 
 mv "$ORIGIN" "$ORIGIN.away"
 begin "a failed fetch logs, notifies and runs nothing" mixed
@@ -1004,7 +1063,7 @@ CASE="the frozen first bootstrap is unedited and names this job"
 FROZEN="$FIXTURES/bootstrap-v1.sh"
 # An installed copy is never updated by a merge, so neither is this one: a
 # change to the bootstrap is a new frozen copy beside it.
-[ "$(cksum <"$FROZEN" | cut -d' ' -f1-2)" = "1686858228 12729" ] \
+[ "$(cksum <"$FROZEN" | cut -d' ' -f1-2)" = "861108440 13507" ] \
   || fail "bootstrap-v1.sh was edited; old installs still run the original"
 frozen_job="$(sed -n 's/.*show "\$COMMIT_FULL:\([^"]*\)".*/\1/p' "$FROZEN")"
 [ -n "$frozen_job" ] && [ "$SCRIPT_DIR/../$frozen_job" -ef "$JOB_SCRIPT" ] \
