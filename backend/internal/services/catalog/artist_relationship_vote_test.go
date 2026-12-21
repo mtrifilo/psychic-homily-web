@@ -221,6 +221,11 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestRecalculateScore
 	suite.Assert().Equal(before, suite.relationshipStateOf(src, tgt, catalogm.RelationshipTypeSharedBills))
 }
 
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestRecalculateScore_MissingRelationshipIsNotFound() {
+	err := suite.svc.recalculateScore(suite.db, 99998, 99999, catalogm.RelationshipTypeSimilar)
+	suite.assertArtistErrCode(err, apperrors.CodeArtistRelationshipNotFound)
+}
+
 // The derive upsert remains the writer of a computed link's score.
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDeriveUpsert_StillWritesComputedScore() {
 	a1 := suite.createArtist("Band A")

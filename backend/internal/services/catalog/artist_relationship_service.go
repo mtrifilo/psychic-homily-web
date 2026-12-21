@@ -198,15 +198,19 @@ func (s *ArtistRelationshipService) DeleteRelationship(artistA, artistB uint, re
 // Voting
 // ──────────────────────────────────────────────
 
-// lockHandMadeRelationship locks the relationship row a vote addresses for the
-// rest of tx, so its votes and score change one transaction at a time. It
-// returns ErrArtistRelationshipNotFound when the row does not exist and
-// ErrArtistRelationshipComputed when the row is auto_derived: a vote never
-// touches a computed link.
-func lockHandMadeRelationship(tx *gorm.DB, src, tgt uint, relType string) error {
+// requireHandMadeRelationship returns ErrArtistRelationshipNotFound when the
+// relationship row a vote addresses does not exist and
+// ErrArtistRelationshipComputed when it is auto_derived: a vote never touches a
+// computed link.
+//
+// It takes no row lock: a vote writes its vote row before the relationship's
+// score, the order in which relationship deletes remove votes and then the
+// relationship, and locking the relationship row first would invert that order
+// and let a vote deadlock with a delete. recalculateScore re-checks the flag
+// in its own write instead.
+func requireHandMadeRelationship(tx *gorm.DB, src, tgt uint, relType string) error {
 	var rel catalogm.ArtistRelationship
-	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-		Select("auto_derived").
+	err := tx.Select("auto_derived").
 		Where("source_artist_id = ? AND target_artist_id = ? AND relationship_type = ?",
 			src, tgt, relType).
 		Take(&rel).Error
@@ -238,7 +242,7 @@ func (s *ArtistRelationshipService) Vote(artistA, artistB uint, relType string, 
 	}
 
 	return s.db.Transaction(func(tx *gorm.DB) error {
-		if err := lockHandMadeRelationship(tx, src, tgt, relType); err != nil {
+		if err := requireHandMadeRelationship(tx, src, tgt, relType); err != nil {
 			return err
 		}
 
@@ -283,7 +287,7 @@ func (s *ArtistRelationshipService) RemoveVote(artistA, artistB uint, relType st
 	src, tgt := catalogm.CanonicalOrder(artistA, artistB)
 
 	return s.db.Transaction(func(tx *gorm.DB) error {
-		if err := lockHandMadeRelationship(tx, src, tgt, relType); err != nil {
+		if err := requireHandMadeRelationship(tx, src, tgt, relType); err != nil {
 			return err
 		}
 
@@ -1870,9 +1874,8 @@ func (s *ArtistRelationshipService) getVoteCountsAmong(artistIDs []uint) map[vot
 // recalculateScore writes a hand-made relationship's score from its vote
 // counts. A failed count returns its error and writes nothing. The write is
 // limited to rows with auto_derived = false, so it never overwrites a computed
-// link's score. Callers hold the row lock from lockHandMadeRelationship, so a
-// write that matches no row means the row is computed: it returns
-// ErrArtistRelationshipComputed, which rolls back the caller's transaction.
+// link's score. A write that matches no row returns the error that says why
+// (computed or missing), which rolls back the caller's transaction.
 func (s *ArtistRelationshipService) recalculateScore(tx *gorm.DB, sourceID, targetID uint, relType string) error {
 	var upvotes, downvotes int64
 	if err := tx.Model(&catalogm.ArtistRelationshipVote{}).
@@ -1897,7 +1900,10 @@ func (s *ArtistRelationshipService) recalculateScore(tx *gorm.DB, sourceID, targ
 		return fmt.Errorf("failed to update score: %w", result.Error)
 	}
 	if result.RowsAffected == 0 {
-		return apperrors.ErrArtistRelationshipComputed()
+		if err := requireHandMadeRelationship(tx, sourceID, targetID, relType); err != nil {
+			return err
+		}
+		return fmt.Errorf("score update matched no hand-made relationship row")
 	}
 	return nil
 }
