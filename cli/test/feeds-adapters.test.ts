@@ -21,7 +21,7 @@ function recorded(bodies: Record<string, string>): FeedFetcher & { calls: string
     calls.push(url);
     const body = bodies[url];
     if (body === undefined) throw new Error(`unrecorded URL ${url}`);
-    return body;
+    return { body, url };
   }) as FeedFetcher & { calls: string[] };
   fn.calls = calls;
   return fn;
@@ -246,20 +246,40 @@ describe("readFeed", () => {
     );
   });
 
+  test("next links are held to the origin that answered after redirects, and resolve against it", async () => {
+    const pager: FeedAdapter = {
+      kind: "pager",
+      firstUrl: () => "https://venue.example/feed",
+      parsePage: (body) => (body === "1" ? { events: [], nextUrl: "/feed?page=2" } : { events: [] }),
+    };
+    const calls: string[] = [];
+    // The bare domain redirects to www, which serves page 1 and links page 2 relatively.
+    const fetcher = async (url: string) => {
+      calls.push(url);
+      return url === "https://venue.example/feed"
+        ? { body: "1", url: "https://www.venue.example/feed" }
+        : { body: "2", url };
+    };
+    const { pages } = await readFeed(pager, { url: "" }, "2026-12-20", fetcher);
+    expect(pages).toBe(2);
+    expect(calls).toEqual(["https://venue.example/feed", "https://www.venue.example/feed?page=2"]);
+  });
+
   test("a repeating or endless next link stops", async () => {
     const loop: FeedAdapter = {
       kind: "loop",
       firstUrl: () => "https://x.test/p",
       parsePage: () => ({ events: [], nextUrl: "https://x.test/p" }),
     };
-    await expect(readFeed(loop, { url: "" }, "2026-12-20", async () => "{}")).rejects.toThrow(/repeats a page/);
+    const empty = async (url: string) => ({ body: "{}", url });
+    await expect(readFeed(loop, { url: "" }, "2026-12-20", empty)).rejects.toThrow(/repeats a page/);
     let n = 0;
     const endless: FeedAdapter = {
       kind: "endless",
       firstUrl: () => "https://x.test/p0",
       parsePage: () => ({ events: [], nextUrl: `https://x.test/p${++n}` }),
     };
-    await expect(readFeed(endless, { url: "" }, "2026-12-20", async () => "{}")).rejects.toThrow(
+    await expect(readFeed(endless, { url: "" }, "2026-12-20", empty)).rejects.toThrow(
       new RegExp(`past ${MAX_FEED_PAGES} pages`),
     );
   });

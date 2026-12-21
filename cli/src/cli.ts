@@ -234,7 +234,7 @@ sourcesCmd
   )
   .option("--json", "Print the per-source report as JSON on stdout")
   .addOption(
-    new Option("--allow-loopback-feeds", "Permit http and loopback feed URLs, for a feed served on this machine").hideHelp(),
+    new Option("--allow-loopback-feeds", "Permit an http or loopback feed URL for one named source, for a feed served on this machine").hideHelp(),
   )
   .action(
     async (

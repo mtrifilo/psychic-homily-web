@@ -58,7 +58,9 @@ export function parseRecipe(config: Record<string, unknown> | null): Recipe {
 
 /**
  * Fetch and parse every page of a source. A next-page link must stay on the
- * first page's origin, so a feed cannot steer the fetcher to another host.
+ * origin that answered the first page (after its redirects, so a recipe that
+ * names the bare domain of a site serving from www still pages), so a feed
+ * cannot steer the fetcher to another host.
  */
 export async function readFeed(
   adapter: FeedAdapter,
@@ -66,21 +68,22 @@ export async function readFeed(
   runDate: string,
   fetchText: FeedFetcher,
 ): Promise<{ events: FeedEvent[]; pages: number }> {
-  const first = adapter.firstUrl(recipe, runDate);
-  const origin = originOf(first);
   const seen = new Set<string>();
   const events: FeedEvent[] = [];
-  let url: string | undefined = first;
+  let origin: string | undefined;
+  let url: string | undefined = adapter.firstUrl(recipe, runDate);
   let pages = 0;
   while (url !== undefined) {
     if (pages >= MAX_FEED_PAGES) throw new FeedError(`the feed runs past ${MAX_FEED_PAGES} pages`);
     if (seen.has(url)) throw new FeedError("the feed's next-page link repeats a page");
     seen.add(url);
-    const page = adapter.parsePage(await fetchText(url));
+    const response = await fetchText(url);
+    origin ??= originOf(response.url);
+    const page = adapter.parsePage(response.body);
     pages++;
     events.push(...page.events);
     if (page.nextUrl !== undefined) {
-      const next = resolveUrl(page.nextUrl, url);
+      const next = resolveUrl(page.nextUrl, response.url);
       if (originOf(next) !== origin) throw new FeedError("the feed's next-page link leaves the feed's host");
       url = next;
     } else {
@@ -107,4 +110,4 @@ function resolveUrl(link: string, base: string): string {
 }
 
 export { FeedError } from "./types";
-export type { FeedAdapter, FeedEvent, FeedFetcher, Recipe } from "./types";
+export type { FeedAdapter, FeedEvent, FeedFetcher, FeedResponse, Recipe } from "./types";

@@ -15,9 +15,11 @@
  * 64 characters, the width of the last_content_hash column.
  *
  * Only the events a refresh would import are hashed (after the room, feed
- * status and past-date filters), so "unchanged" means the batch would be the
- * same as the one last stamped. The fields hashed are the fields
- * batchShowItems carries: change them together.
+ * status, past-date and date-bound filters), so "unchanged" means the batch
+ * would be the same as the one last stamped. Because past events leave the
+ * set, a feed whose earliest event has passed since the last stamp hashes as
+ * changed; the batch then skips what is already stored. The fields hashed are
+ * the fields batchShowItems carries: change them together.
  */
 import { createHash } from "node:crypto";
 import type { FeedEvent } from "./types";

@@ -1,7 +1,9 @@
 /**
- * FeedEvents as the show items `ph batch` reads. The fields carried here are
- * the fields contentHash covers: a field added to one belongs in the other,
- * or "unchanged" stops meaning "the batch would be the same".
+ * FeedEvents as the show items `ph batch` reads. The event fields carried here
+ * are the fields contentHash covers (the venue keys come from the stored
+ * venue, not the feed): a field added to one belongs in the other, or
+ * "unchanged" stops meaning "the batch would be the same". A test in
+ * feeds-fields.test.ts fails when a FeedEvent field reaches only one of them.
  */
 import type { FeedEvent } from "./types";
 

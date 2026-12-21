@@ -32,14 +32,28 @@ export interface DroppedCounts {
   other_room: number;
   undated: number;
   past: number;
+  /** On or past the last day the API accepts a show without its override. */
+  far_future: number;
 }
 
 export interface Screened {
   /** The events a refresh would import, in feed order. */
   upcoming: FeedEvent[];
   dropped: DroppedCounts;
-  /** The room, dates and lineup checks, in that order. */
+  /** The room, dates, upcoming and lineup checks, in that order. */
   checks: CheckResult[];
+}
+
+/** The days a refresh imports: from `today` up to, not including, `boundDay`. Both venue-local YYYY-MM-DD. */
+export interface ImportWindow {
+  today: string;
+  /**
+   * The venue-local day of the API's event-date bound. Events from this day on
+   * are dropped rather than handed to a batch that refuses them, so the
+   * content hash only ever covers what can be imported: a show the bound
+   * refused today is hashed in, and imported, once it falls inside.
+   */
+  boundDay: string;
 }
 
 /** Room names compared with case and spacing ignored. */
@@ -68,12 +82,16 @@ function filterRoom(events: FeedEvent[], roomName: string | undefined): { kept: 
 }
 
 /**
- * Drop what the feed marks off, other rooms, undated and past events, and
- * check the rest. Past events are dropped, not failed: feeds commonly keep
- * tonight's and recent events listed, and those are not a broken feed. Today
- * (venue-local) counts as upcoming. A date that does not read as a day fails.
+ * Drop what the feed marks off, other rooms, undated, past and far-future
+ * events, and check the rest. Past events are dropped, not failed: feeds
+ * commonly keep tonight's and recent events listed, and those are not a broken
+ * feed. Today (venue-local) counts as upcoming. A date that does not read as a
+ * day fails. So does a feed left with no upcoming event at all: an empty
+ * feed, a renamed date field (every event undated), a renamed room, or a feed
+ * of only past events all look like that, and stamping one as refreshed would
+ * hide the breakage.
  */
-export function screenEvents(events: FeedEvent[], roomName: string | undefined, zone: string, today: string): Screened {
+export function screenEvents(events: FeedEvent[], roomName: string | undefined, zone: string, window: ImportWindow): Screened {
   const listed = events.filter((e) => !e.feedExcluded);
   const room = filterRoom(listed, roomName);
 
@@ -81,10 +99,12 @@ export function screenEvents(events: FeedEvent[], roomName: string | undefined, 
   const unreadable: FeedEvent[] = [];
   let undated = 0;
   let past = 0;
+  let farFuture = 0;
   for (const e of room.kept) {
     if (e.date === null) undated++;
     else if (readEventDate(e.date, zone)?.kind !== "day") unreadable.push(e);
-    else if (e.date < today) past++;
+    else if (e.date < window.today) past++;
+    else if (e.date >= window.boundDay) farFuture++;
     else upcoming.push(e);
   }
   const dated = room.kept.length - undated;
@@ -92,7 +112,13 @@ export function screenEvents(events: FeedEvent[], roomName: string | undefined, 
   const noLineup = upcoming.filter((e) => e.acts.length === 0).length;
   return {
     upcoming,
-    dropped: { feed_excluded: events.length - listed.length, other_room: listed.length - room.kept.length, undated, past },
+    dropped: {
+      feed_excluded: events.length - listed.length,
+      other_room: listed.length - room.kept.length,
+      undated,
+      past,
+      far_future: farFuture,
+    },
     checks: [
       room.check,
       {
@@ -102,6 +128,12 @@ export function screenEvents(events: FeedEvent[], roomName: string | undefined, 
           unreadable.length === 0
             ? `every date of ${dated} reads as a day`
             : `${unreadable.length} of ${dated} dates do not read as a day (first: "${printable(String(unreadable[0].date)).slice(0, 40)}")`,
+      },
+      {
+        name: "upcoming",
+        passed: upcoming.length > 0,
+        measured: `${upcoming.length} of ${events.length} feed events are upcoming at this venue`,
+        limit: "at least 1",
       },
       {
         name: "lineup",

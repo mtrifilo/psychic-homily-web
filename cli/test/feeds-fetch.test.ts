@@ -33,14 +33,29 @@ describe("isPublicAddress", () => {
       "::ffff:169.254.169.254",
       "64:ff9b::a9fe:a9fe",
       "2002:c0a8:0101::1",
+      "192.88.99.1",
+      // Outside global unicast 2000::/3: IPv4-translated loopback and metadata,
+      // IPv4-compatible, site-local, discard.
+      "::ffff:0:7f00:1",
+      "::ffff:0:a9fe:a9fe",
+      "::8.8.8.8",
+      "fec0::1",
+      "100::1",
+      // Inside 2000::/3 but embedding another address or reserved.
+      "2002:0808:0808::1",
+      "2001::1",
+      "2001:10::1",
+      "2001:20::1",
+      "2001:db8::1",
+      "3fff::1",
     ]) {
-      expect(isPublicAddress(ip)).toBe(false);
+      expect({ ip, public: isPublicAddress(ip) }).toEqual({ ip, public: false });
     }
   });
 
   test("accepts public addresses", () => {
-    for (const ip of ["93.184.216.34", "172.32.0.1", "8.8.8.8", "2606:4700::6810:84e5", "::ffff:8.8.8.8"]) {
-      expect(isPublicAddress(ip)).toBe(true);
+    for (const ip of ["93.184.216.34", "172.32.0.1", "8.8.8.8", "2606:4700::6810:84e5", "::ffff:8.8.8.8", "2001:4860::8888", "3fff:1000::1"]) {
+      expect({ ip, public: isPublicAddress(ip) }).toEqual({ ip, public: true });
     }
   });
 
@@ -106,6 +121,15 @@ describe("createFeedFetcher", () => {
         return new Response(null, { status: 302, headers: { location: "/ok" } });
       case "/escape":
         return new Response(null, { status: 302, headers: { location: "http://10.0.0.1/x" } });
+      case "/slow-body":
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode('{"events":'));
+              // Never closes: the deadline must end the read.
+            },
+          }),
+        );
       case "/loop":
         return new Response(null, { status: 302, headers: { location: "/loop" } });
       case "/declared-huge":
@@ -120,8 +144,8 @@ describe("createFeedFetcher", () => {
   };
   const fetchText = createFeedFetcher({ allowLoopback: true, sameHostGapMs: 0, fetchImpl: fakeFetch });
 
-  test("returns the body of a 2xx", async () => {
-    expect(await fetchText(`${base}/ok`)).toBe('{"events":[]}');
+  test("returns the body of a 2xx and the URL that answered", async () => {
+    expect(await fetchText(`${base}/ok`)).toEqual({ body: '{"events":[]}', url: `${base}/ok` });
   });
 
   test("a non-2xx status or an unreachable host is the feed's failure", async () => {
@@ -130,9 +154,9 @@ describe("createFeedFetcher", () => {
   });
 
   test("follows a redirect, checking the hop, and stops a loop", async () => {
-    expect(await fetchText(`${base}/hop`)).toBe('{"events":[]}');
+    expect(await fetchText(`${base}/hop`)).toEqual({ body: '{"events":[]}', url: `${base}/ok` });
     requested.length = 0;
-    await expect(fetchText(`${base}/escape`)).rejects.toThrow(/not https/);
+    await expect(fetchText(`${base}/escape`)).rejects.toThrow(/redirected from this machine to 10\.0\.0\.1/);
     // The refused hop is never requested.
     expect(requested).toEqual(["/escape"]);
     await expect(fetchText(`${base}/loop`)).rejects.toThrow(/redirected more than/);
@@ -141,6 +165,11 @@ describe("createFeedFetcher", () => {
   test("refuses a body over the cap, declared or streamed", async () => {
     await expect(fetchText(`${base}/declared-huge`)).rejects.toThrow(/larger than/);
     await expect(fetchText(`${base}/huge`)).rejects.toThrow(/larger than/);
+  });
+
+  test("a body that stalls past the deadline is refused, not returned cut short", async () => {
+    const quick = createFeedFetcher({ allowLoopback: true, sameHostGapMs: 0, fetchImpl: fakeFetch, timeoutMs: 50 });
+    await expect(quick(`${base}/slow-body`)).rejects.toThrow(/did not answer within/);
   });
 
   test("keeps the gap between requests to one host", async () => {
@@ -155,5 +184,27 @@ describe("createFeedFetcher", () => {
     requested.length = 0;
     await expect(createFeedFetcher({ fetchImpl: fakeFetch })(`${base}/ok`)).rejects.toThrow(/not https/);
     expect(requested).toEqual([]);
+  });
+});
+
+describe("createFeedFetcher: the loopback allowance stays with where the fetch started", () => {
+  // A public feed that redirects into this machine, and a loopback feed that
+  // redirects out to a public host. Neither request opens a socket.
+  const hops = async (url: URL): Promise<Response> => {
+    if (url.hostname === "feed.example") {
+      return new Response(null, { status: 302, headers: { location: "http://127.0.0.1:8080/admin/secret" } });
+    }
+    if (url.pathname === "/out") return new Response(null, { status: 302, headers: { location: "https://feed.example/x" } });
+    return new Response("{}");
+  };
+
+  test("a public feed cannot redirect to loopback, even with the allowance", async () => {
+    const fetchText = createFeedFetcher({ allowLoopback: true, sameHostGapMs: 0, fetchImpl: hops, resolve: publicDns });
+    await expect(fetchText("https://feed.example/events.json")).rejects.toThrow(/not https/);
+  });
+
+  test("a loopback feed cannot redirect to a public host", async () => {
+    const fetchText = createFeedFetcher({ allowLoopback: true, sameHostGapMs: 0, fetchImpl: hops, resolve: publicDns });
+    await expect(fetchText("http://127.0.0.1:9/out")).rejects.toThrow(/redirected from this machine to feed\.example/);
   });
 });

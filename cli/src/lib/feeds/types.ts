@@ -70,8 +70,9 @@ export interface FeedAdapter {
 }
 
 /**
- * A failure that belongs to the source (the feed or its recipe), as opposed to
- * a failure of our own API. Only these are recorded against the source.
+ * A failure of the feed, its recipe or the path to it (including this
+ * machine's own DNS or network), as opposed to a failure of our own API. What
+ * the runner records against a source is listed on `refreshSource`.
  */
 export class FeedError extends Error {
   constructor(message: string) {
@@ -80,5 +81,11 @@ export class FeedError extends Error {
   }
 }
 
-/** Fetch a feed URL and return its body text. Throws FeedError on any failure. */
-export type FeedFetcher = (url: string) => Promise<string>;
+export interface FeedResponse {
+  body: string;
+  /** The URL that answered, after redirects: relative next-page links resolve against it. */
+  url: string;
+}
+
+/** Fetch a feed URL. Throws FeedError on any failure. */
+export type FeedFetcher = (url: string) => Promise<FeedResponse>;

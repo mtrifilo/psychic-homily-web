@@ -1,7 +1,15 @@
-import { describe, test, expect, mock } from "bun:test";
+import { afterEach, beforeEach, describe, test, expect, mock, spyOn } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { refreshSource, selectSources, summarize, summaryLine, type RunDeps } from "../src/commands/sources-run";
+import {
+  refreshSource,
+  runSourcesRun,
+  selectSources,
+  summarize,
+  summaryLine,
+  type RunDeps,
+} from "../src/commands/sources-run";
+import type { EnvironmentConfig } from "../src/lib/types";
 import { batchShowItems, type BatchShowItem, type VenueRow } from "../src/lib/feeds/batchItems";
 import { MIN_FEED_TO_STORED_RATIO } from "../src/lib/feeds/screen";
 import type { SourceConfigInfo } from "../src/commands/sources";
@@ -45,6 +53,12 @@ interface World {
   /** Venues the name search returns; defaults to the venue itself. */
   searchHits?: Array<{ id: number; name: string }>;
   storedUpcoming?: number;
+  /** Replaces the stored-count response body. */
+  storedBody?: unknown;
+  /** The venue search answers 500. */
+  searchBroken?: boolean;
+  /** POST /admin/sources/refresh answers 500. */
+  refreshBroken?: boolean;
 }
 
 function mockClient(world: World) {
@@ -53,10 +67,12 @@ function mockClient(world: World) {
   const client = {
     get: mock(async (path: string) => {
       if (path === "/venues/search") {
+        if (world.searchBroken) throw new APIError(500, undefined, "search failed");
         const hits = world.searchHits ?? (typeof venue === "object" ? [{ id: venue.id, name: venue.name }] : []);
         return { venues: hits };
       }
-      if (/^\/venues\/\d+\/shows$/.test(path)) return { total: world.storedUpcoming ?? 0 };
+      if (/^\/venues\/\d+\/shows$/.test(path)) return world.storedBody ?? { total: world.storedUpcoming ?? 0 };
+      if (path === "/admin/sources/venue/1486") return source();
       if (/^\/venues\/\d+$/.test(path)) {
         if (venue === "missing") throw new APIError(404, undefined, "Venue not found");
         if (venue === "broken") throw new APIError(500, undefined, "Failed to fetch venue");
@@ -65,6 +81,7 @@ function mockClient(world: World) {
       throw new Error(`unexpected GET ${path}`);
     }),
     post: mock(async (path: string, body: unknown) => {
+      if (world.refreshBroken && path === "/admin/sources/refresh") throw new APIError(500, undefined, "stamp failed");
       writes.push({ method: "POST", path, body });
       return { ...source(), consecutive_failures: 1 };
     }),
@@ -97,7 +114,7 @@ function deps(
     if (options.fetchError) throw new FeedError(options.fetchError);
     const body = (options.bodies ?? { [AEG_URL]: fixture("aeg-json-venue-1486.json") })[url];
     if (body === undefined) throw new Error(`unrecorded URL ${url}`);
-    return body;
+    return { body, url };
   };
   const d: RunDeps = {
     client,
@@ -134,6 +151,7 @@ describe("refreshSource: dry run writes nothing", () => {
       ["fetch", true],
       ["room", true],
       ["dates", true],
+      ["upcoming", true],
       ["lineup", true],
       ["venue", true],
       ["count", true],
@@ -284,7 +302,7 @@ describe("refreshSource: checks", () => {
     expect(imports).toEqual([]);
     expect(writes.map((w) => w.path)).toEqual(["/admin/sources/failure"]);
     // The other checks still ran and were reported.
-    expect(r.checks).toHaveLength(6);
+    expect(r.checks).toHaveLength(7);
   });
 
   test("the venue check fails when the venue name resolves to another venue", async () => {
@@ -309,7 +327,7 @@ describe("refreshSource: checks", () => {
     doc.events[2].active = false;
     doc.events[3].eventDateTime = "TBD";
     const ok = await refreshSource(source(), deps({}, { bodies: { [AEG_URL]: JSON.stringify(doc) } }).deps, false);
-    expect(ok.dropped).toEqual({ feed_excluded: 1, other_room: 0, undated: 1, past: 1 });
+    expect(ok.dropped).toEqual({ feed_excluded: 1, other_room: 0, undated: 1, past: 1, far_future: 0 });
     expect(ok.outcome).toBe("changed");
 
     doc.events[4].eventDateTime = "Feb 13";
@@ -402,6 +420,19 @@ describe("selectSources", () => {
     expect(skipped.noAdapter.map((s) => s.entity_id)).toEqual([1]);
   });
 
+  test("--stale reports every source with no adapter, whatever N is", async () => {
+    const { client } = listing(rows);
+    const out = await selectSources(client, { stale: "1" });
+    expect(out.run.map((s) => s.entity_id)).toEqual([3]);
+    expect(out.noAdapter.map((s) => s.entity_id)).toEqual([1, 2, 4]);
+  });
+
+  test("loopback feeds are only for one named source", async () => {
+    const { client } = listing(rows);
+    await expect(selectSources(client, { stale: "2", allowLoopbackFeeds: true })).rejects.toThrow(/one named source/);
+    expect((await selectSources(client, { entityType: "venue", entityId: "3", allowLoopbackFeeds: true })).run).toHaveLength(1);
+  });
+
   test("refuses an ambiguous or unsupported selection", async () => {
     const { client } = listing(rows);
     await expect(selectSources(client, {})).rejects.toThrow(/either/);
@@ -421,7 +452,125 @@ describe("summary", () => {
     const summary = summarize([changed, failed], [source({ entity_id: 9, fetch_kind: "rhp-events" })]);
     expect(summary).toEqual({ sources: 2, unchanged: 0, changed: 1, failed: 1, errors: 0, no_adapter: 1, shows_created: 5 });
     expect(summaryLine(summary, false)).toBe(
-      "2 source(s) run: 0 unchanged, 1 changed (5 shows would be created), 1 failed, 0 errors; 1 skipped with no adapter. Dry run: nothing was written",
+      "2 source(s) run: 0 unchanged, 1 changed, 1 failed, 0 errors; 5 shows would be created; 1 registered source(s) with no adapter. Dry run: nothing was written",
     );
+  });
+});
+
+describe("refreshSource: failures of our own API record nothing", () => {
+  test("a failed venue search is an error, not a venue that does not resolve", async () => {
+    const { deps: d, writes, imports } = deps({ searchBroken: true });
+    const r = await refreshSource(source(), d, true);
+    expect(r.outcome).toBe("error");
+    expect(r.reason).toContain("search failed");
+    expect(writes).toEqual([]);
+    expect(imports).toEqual([]);
+  });
+
+  test("a stored-count response without a usable total is an error, not zero", async () => {
+    for (const storedBody of [{}, { total: "4" }, { total: -1 }]) {
+      const { deps: d, writes, imports } = deps({ storedBody });
+      const r = await refreshSource(source(), d, true);
+      expect(r.outcome).toBe("error");
+      expect(r.reason).toContain("no usable total");
+      expect(writes).toEqual([]);
+      expect(imports).toEqual([]);
+    }
+  });
+
+  test("a stamp that fails after a confirmed import says the shows were created", async () => {
+    const { deps: d, writes, imports } = deps({ refreshBroken: true });
+    const r = await refreshSource(source(), d, true);
+    expect(imports.map((i) => i.confirm)).toEqual([true]);
+    expect(r.outcome).toBe("error");
+    expect(r.stamped).toBe(false);
+    expect(r.shows_created).toBe(5);
+    expect(r.reason).toContain("5 shows created, but stamping the refresh failed");
+    expect(writes).toEqual([]);
+  });
+});
+
+describe("refreshSource: a feed with nothing to import fails rather than stamping", () => {
+  test("an empty feed, an all-undated feed and an all-past feed each fail the upcoming check", async () => {
+    const doc = JSON.parse(fixture("aeg-json-venue-1486.json"));
+    const empty = { ...doc, events: [], meta: { ...doc.meta, total: 0 } };
+    const undated = { ...doc, events: doc.events.map((e: Record<string, unknown>) => ({ ...e, eventDateTime: undefined })) };
+    for (const body of [empty, undated]) {
+      const { deps: d, writes, imports } = deps({ storedUpcoming: 0 }, { bodies: { [AEG_URL]: JSON.stringify(body) } });
+      const r = await refreshSource(source(), d, true);
+      expect(r.checks.find((c) => c.name === "upcoming")).toMatchObject({ passed: false, limit: "at least 1" });
+      expect(r.outcome).toBe("failed");
+      expect(imports).toEqual([]);
+      expect(writes.map((w) => w.path)).toEqual(["/admin/sources/failure"]);
+    }
+    const { deps: d } = deps({ storedUpcoming: 0 }, { now: "2028-01-01T18:00:00Z" });
+    const allPast = await refreshSource(source(), d, false);
+    expect(allPast.dropped.past).toBe(6);
+    expect(allPast.checks.find((c) => c.name === "upcoming")?.passed).toBe(false);
+    expect(allPast.outcome).toBe("failed");
+  });
+
+  test("events on or past the API's date bound are dropped, counted, and left out of the hash", async () => {
+    const doc = JSON.parse(fixture("aeg-json-venue-1486.json"));
+    const base = await refreshSource(source(), deps({}).deps, false);
+    doc.events.push({ ...doc.events[5], eventId: "far", eventDateTime: "2028-07-01T20:00:00" });
+    const { deps: d, imports } = deps({}, { bodies: { [AEG_URL]: JSON.stringify({ ...doc, meta: { ...doc.meta, total: 7 } }) } });
+    const r = await refreshSource(source(), d, false);
+    expect(r.dropped.far_future).toBe(1);
+    expect(r.events_kept).toBe(base.events_kept);
+    expect(r.content_hash).toBe(base.content_hash);
+    expect(imports[0].items.every((i) => i.event_date !== "2028-07-01")).toBe(true);
+  });
+
+  test("the report carries the stored hash it compared with", async () => {
+    const r = await refreshSource(source({ last_content_hash: "abc" }), deps({}).deps, false);
+    expect(r.previous_content_hash).toBe("abc");
+    expect(r.outcome).toBe("changed");
+  });
+});
+
+describe("runSourcesRun", () => {
+  const env = { name: "test", url: "http://unused.invalid", token: "unused" } as unknown as EnvironmentConfig;
+  let out: string[];
+  let writeSpy: ReturnType<typeof spyOn>;
+  beforeEach(() => {
+    out = [];
+    writeSpy = spyOn(process.stdout, "write").mockImplementation(((chunk: string) => {
+      out.push(String(chunk));
+      return true;
+    }) as typeof process.stdout.write);
+    process.exitCode = 0;
+  });
+  afterEach(() => {
+    writeSpy.mockRestore();
+    process.exitCode = 0;
+  });
+
+  test("--json prints one JSON document with the reports and summary, and exit code 0 when all pass", async () => {
+    const world = deps({});
+    await runSourcesRun(env, { entityType: "venue", entityId: "1486", json: true }, () => world.deps);
+    const doc = JSON.parse(out.join(""));
+    expect(doc.confirm).toBe(false);
+    expect(doc.sources).toHaveLength(1);
+    expect(doc.sources[0]).toMatchObject({ entity_type: "venue", entity_id: 1486, outcome: "changed", stamped: false });
+    expect(doc.no_adapter).toEqual([]);
+    expect(doc.summary).toEqual({ sources: 1, unchanged: 0, changed: 1, failed: 0, errors: 0, no_adapter: 0, shows_created: 5 });
+    expect(process.exitCode).toBe(0);
+    expect(world.writes).toEqual([]);
+  });
+
+  test("a failed source sets exit code 1", async () => {
+    const world = deps({}, { fetchError: "the feed at x.test answered HTTP 500" });
+    await runSourcesRun(env, { entityType: "venue", entityId: "1486", json: true }, () => world.deps);
+    expect(JSON.parse(out.join("")).summary.failed).toBe(1);
+    expect(process.exitCode).toBe(1);
+  });
+
+  test("a selection error under --json is the JSON document, with exit code 1", async () => {
+    const world = deps({});
+    await runSourcesRun(env, { stale: "2", entityType: "venue", entityId: "1486", json: true }, () => world.deps);
+    const doc = JSON.parse(out.join(""));
+    expect(doc.error).toMatch(/either/);
+    expect(process.exitCode).toBe(1);
   });
 });

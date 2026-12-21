@@ -10,6 +10,7 @@ import {
 import { readSupportLine, splitBill, textBeforeSubtitle } from "../src/lib/feeds/lineup";
 import { canonicalRows, contentHash, CONTENT_HASH_VERSION } from "../src/lib/feeds/contentHash";
 import { parseClockTime } from "../src/lib/showTimes";
+import { batchShowItems } from "../src/lib/feeds/batchItems";
 import type { FeedEvent } from "../src/lib/feeds/types";
 
 describe("field readers", () => {
@@ -105,6 +106,40 @@ describe("content hash", () => {
     expect(contentHash([{ ...a, musicAt: "9:00 PM" }, b])).not.toBe(base);
     expect(contentHash([a, { ...b, price: 21 }])).not.toBe(base);
     expect(contentHash([a])).not.toBe(base);
+  });
+
+  test("every FeedEvent field the batch carries is hashed, and every hashed field reaches the batch", () => {
+    // Typed as every field but the two filtered before hashing, so a field
+    // added to FeedEvent fails typecheck here until this test covers it.
+    const full: Required<Omit<FeedEvent, "room" | "feedExcluded">> = {
+      date: "2027-01-01",
+      title: "T",
+      acts: [{ name: "A", setType: "headliner" }],
+      doorsAt: "7:00 PM",
+      musicAt: "8:00 PM",
+      price: 10,
+      doorPrice: 12,
+      ticketUrl: "https://tickets.example/1",
+      ageRequirement: "21+",
+    };
+    const changed: Required<Omit<FeedEvent, "room" | "feedExcluded">> = {
+      date: "2027-01-02",
+      title: "U",
+      acts: [{ name: "A", setType: "special_guest" }],
+      doorsAt: "6:00 PM",
+      musicAt: "9:00 PM",
+      price: 11,
+      doorPrice: 13,
+      ticketUrl: "https://tickets.example/2",
+      ageRequirement: "18+",
+    };
+    const venue = { id: 1, name: "V", city: "C", state: "AZ" };
+    for (const key of Object.keys(full) as Array<keyof typeof full>) {
+      const variant = { ...full, [key]: changed[key] };
+      expect({ key, differs: contentHash([variant]) !== contentHash([full]) }).toEqual({ key, differs: true });
+      const batchDiffers = JSON.stringify(batchShowItems([variant], venue)) !== JSON.stringify(batchShowItems([full], venue));
+      expect({ key, batchDiffers }).toEqual({ key, batchDiffers: true });
+    }
   });
 
   test("ignores the room and feed marks, which are filtered before hashing", () => {

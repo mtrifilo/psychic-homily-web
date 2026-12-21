@@ -344,6 +344,24 @@ export async function resolveArtists(
   return resolved;
 }
 
+/** The venue search result a name resolves to: the best similarity score, at least 0.7. */
+export function bestVenueMatch(
+  name: string,
+  results: EntitySearchResult[],
+): (EntitySearchResult & { score: number }) | undefined {
+  // The annotation keeps EntitySearchResult's index signature, which a bare
+  // object spread would drop. `timezone` is only reachable through it.
+  return results
+    .map(
+      (r): EntitySearchResult & { score: number } => ({
+        ...r,
+        score: similarityScore(name, r.name),
+      }),
+    )
+    .filter((r) => r.score >= 0.7)
+    .sort((a, b) => b.score - a.score)[0];
+}
+
 /** Resolve venues against the API, returning resolved entries with IDs when found. */
 export async function resolveVenues(
   client: APIClient,
@@ -353,19 +371,7 @@ export async function resolveVenues(
 
   for (const venue of venues) {
     try {
-      const results = await searchVenuesByName(client, venue.name);
-      // Find best match by similarity score, require >= 0.7.
-      // The annotation keeps EntitySearchResult's index signature, which a bare
-      // object spread would drop. `timezone` is only reachable through it.
-      const best = results
-        .map(
-          (r): EntitySearchResult & { score: number } => ({
-            ...r,
-            score: similarityScore(venue.name, r.name),
-          }),
-        )
-        .filter((r) => r.score >= 0.7)
-        .sort((a, b) => b.score - a.score)[0];
+      const best = bestVenueMatch(venue.name, await searchVenuesByName(client, venue.name));
 
       if (best) {
         resolved.push({
