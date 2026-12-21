@@ -1,0 +1,245 @@
+import { describe, test, expect } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ticketwebListAdapter, TICKETWEB_DATE_FORMATS } from "../src/lib/feeds/ticketwebList";
+import { adapterFor, parseRecipe, readFeed, FeedError } from "../src/lib/feeds";
+import { screenEvents } from "../src/lib/feeds/screen";
+import type { FeedAdapter, FeedFetcher, PageContext, Recipe } from "../src/lib/feeds/types";
+
+/** Synthetic pages shaped like the TicketWeb Event Discovery list. */
+function fixture(name: string): string {
+  return readFileSync(join(import.meta.dir, "fixtures", "feeds", name), "utf8");
+}
+
+const RUN_DATE = "2026-12-21";
+const PUB_URL = "https://pub.example/";
+const PUB_PAGE_2 = "https://pub.example/page/2/";
+
+function context(dateFormat: string, runDate = RUN_DATE): PageContext {
+  return { recipe: { url: PUB_URL, dateFormat }, runDate };
+}
+
+/** One card in the plugin's list markup, with the given date text. */
+function card(date: string, name = "Some Band", extra = ""): string {
+  return `<div class="tw-section"><div class="tw-name"><a href="/tm-event/some-band/">${name}</a></div>
+    <span class="tw-event-date-complete"><span class="tw-event-date">${date}</span></span>${extra}</div>`;
+}
+
+function page(...cards: string[]): string {
+  return `<div class="tw-plugin-upcoming-event-list"><div class="container">${cards.join("")}</div></div>`;
+}
+
+/** The day each date text reads as, in one format. */
+function days(dateFormat: string, texts: string[], runDate = RUN_DATE): (string | null)[] {
+  return texts.map((t) => ticketwebListAdapter.parsePage(page(card(t)), context(dateFormat, runDate)).events[0].date);
+}
+
+function recorded(bodies: Record<string, string>): FeedFetcher & { calls: string[] } {
+  const calls: string[] = [];
+  const fn = (async (url: string) => {
+    calls.push(url);
+    const body = bodies[url];
+    if (body === undefined) throw new Error(`unrecorded URL ${url}`);
+    return { body, url };
+  }) as FeedFetcher & { calls: string[] };
+  fn.calls = calls;
+  return fn;
+}
+
+describe("ticketweb-list: registration and recipe", () => {
+  test("registers as its own kind; the recipes' ticketmaster-wordpress stays unscripted", () => {
+    expect(adapterFor("ticketweb-list")).toBe(ticketwebListAdapter);
+    expect(adapterFor("ticketmaster-wordpress")).toBeUndefined();
+  });
+
+  test("parseRecipe reads date_format, trimmed, and refuses one that is not a non-empty string", () => {
+    expect(parseRecipe({ fetch: [{ url: PUB_URL }], date_format: " month-day " })).toEqual({ url: PUB_URL, dateFormat: "month-day" });
+    expect(() => parseRecipe({ fetch: [{ url: PUB_URL }], date_format: "" })).toThrow(/date_format is not a non-empty string/);
+    expect(() => parseRecipe({ fetch: [{ url: PUB_URL }], date_format: 3 })).toThrow(FeedError);
+  });
+
+  test("the first request needs a date_format this reader knows", () => {
+    expect(ticketwebListAdapter.firstUrl({ url: PUB_URL, dateFormat: "numeric-month-day" }, RUN_DATE)).toBe(PUB_URL);
+    expect(() => ticketwebListAdapter.firstUrl({ url: PUB_URL }, RUN_DATE)).toThrow(/has no date_format; name one of month-day-year/);
+    expect(() => ticketwebListAdapter.firstUrl({ url: PUB_URL, dateFormat: "MM/DD" }, RUN_DATE)).toThrow(/"MM\/DD" is not one of/);
+    expect(TICKETWEB_DATE_FORMATS).toEqual(["month-day-year", "month-comma-day-year", "month-day", "numeric-month-day"]);
+  });
+});
+
+describe("ticketweb-list: date formats", () => {
+  test("month-day-year: a month name, the day and the year, with or without a weekday", () => {
+    expect(days("month-day-year", ["Dec 23, 2026", "Tue Dec 29, 2026", "January 13, 2027", "Sat, Jan 2, 2027 @"])).toEqual([
+      "2026-12-23",
+      "2026-12-29",
+      "2027-01-13",
+      "2027-01-02",
+    ]);
+  });
+
+  test("month-comma-day-year: the comma after the month", () => {
+    expect(days("month-comma-day-year", ["Mon Dec, 21 2026", "Sat Jan, 9 2027"])).toEqual(["2026-12-21", "2027-01-09"]);
+  });
+
+  test("month-day: no year, so a day before the run date's month and day is next year's", () => {
+    expect(days("month-day", ["Thu, December 31", "Mon, Dec 21", "Sun, Dec 20", "Jan 15", "Sept 3", "Sun, Dec 27 @"])).toEqual([
+      "2026-12-31",
+      "2026-12-21",
+      "2027-12-20",
+      "2027-01-15",
+      "2027-09-03",
+      "2026-12-27",
+    ]);
+    expect(days("month-day", ["Mar 1", "Feb 28"], "2027-03-01")).toEqual(["2027-03-01", "2028-02-28"]);
+  });
+
+  test("numeric-month-day: month.day with no year rolls forward the same way", () => {
+    expect(days("numeric-month-day", ["12.20", "12.21", "12.31", "1.5", "5.12"])).toEqual([
+      "2027-12-20",
+      "2026-12-21",
+      "2026-12-31",
+      "2027-01-05",
+      "2027-05-12",
+    ]);
+  });
+
+  test("a date in another format comes back as printed for the date check; no date is undated", () => {
+    expect(days("numeric-month-day", ["Dec 20", ""])).toEqual(["Dec 20", null]);
+    expect(days("month-day", ["12.20", "Dec 20, 2026", "Foo 3"])).toEqual(["12.20", "Dec 20, 2026", "Foo 3"]);
+    expect(days("month-day-year", ["Mon Dec, 21 2026"])).toEqual(["Mon Dec, 21 2026"]);
+    const screened = screenEvents(
+      ticketwebListAdapter.parsePage(page(card("Dec 20")), context("numeric-month-day")).events,
+      undefined,
+      "America/New_York",
+      { today: RUN_DATE, boundDay: "2028-06-21" },
+    );
+    expect(screened.checks[1]).toMatchObject({ name: "dates", passed: false });
+  });
+});
+
+describe("ticketweb-list: cards", () => {
+  test("reads each field from its first occurrence when a theme renders the card twice", () => {
+    const events = ticketwebListAdapter.parsePage(fixture("ticketweb-list-double.html"), context("month-day-year")).events;
+    expect(events).toEqual([
+      {
+        date: "2026-12-23",
+        acts: [{ name: "Harbor Lights Holiday Revue" }],
+        doorsAt: "7:00 PM",
+        musicAt: "8:00 PM",
+        ticketUrl: "https://www.ticketweb.com/event/harbor-lights-holiday-the-hall-tickets/20000001?pl=hall&REFID=website",
+        ageRequirement: "Ages 18 and Up",
+        feedId: "ticketweb:20000001",
+      },
+      {
+        date: "2027-01-15",
+        acts: [{ name: "Marsh Hen Brass Band" }, { name: "Ninth Ward Strings", setType: "special_guest" }],
+        musicAt: "9:30 PM",
+        ticketUrl: "https://www.ticketweb.com/event/marsh-hen-brass-band-the-hall-tickets/20000002?pl=hall",
+        feedId: "ticketweb:20000002",
+      },
+    ]);
+  });
+
+  test("reads the room, the opening acts, a price above $0 and the /tm-event/ slug as the key", () => {
+    const parsed = ticketwebListAdapter.parsePage(fixture("ticketweb-list-page1.html"), context("month-comma-day-year"));
+    expect(parsed.nextUrl).toBe(PUB_PAGE_2);
+    expect(parsed.events.map((e) => [e.date, e.room, e.feedId, e.price])).toEqual([
+      ["2026-12-20", "The Pub", "tm-event:paper-lanterns", 12],
+      ["2026-12-21", "Little Room", "tm-event:morning-run-club-4", undefined],
+      ["2026-12-22", "The Pub", "tm-event:the-glass-orchard", 15.5],
+    ]);
+    expect(parsed.events[2].title).toBeUndefined();
+    expect(parsed.events[2]).toMatchObject({
+      acts: [{ name: "The Glass Orchard & Friends" }, { name: "Velvet Static" }, { name: "Low Tide Choir" }],
+      doorsAt: "8:00 PM",
+      ageRequirement: "18 and up",
+      ticketUrl: "https://www.ticketweb.com/event/the-glass-orchard-the-pub-tickets/10000003",
+    });
+    expect(parsed.events[0].musicAt).toBeUndefined();
+  });
+
+  test("a page with no list is not this shape; an empty list is a page with no events", () => {
+    expect(() => ticketwebListAdapter.parsePage("<html><body>Attention Required</body></html>", context("month-day"))).toThrow(
+      /no TicketWeb event list/,
+    );
+    expect(ticketwebListAdapter.parsePage(page(), context("month-day"))).toEqual({ events: [] });
+  });
+
+  test("an unreadable clock or a card with no name is left out, not guessed", () => {
+    const [event] = ticketwebListAdapter.parsePage(
+      page(`<div class="tw-section"><span class="tw-event-date">Jan 15</span><span class="tw-event-time">TBA</span></div>`),
+      context("month-day"),
+    ).events;
+    expect(event).toEqual({ date: "2027-01-15", acts: [] });
+  });
+
+  test("a void tag carrying a card or field class opens nothing", () => {
+    const events = ticketwebListAdapter.parsePage(
+      page(`<img class="tw-section">`, card("Jan 15", `<img class="tw-name">Real Name`)),
+      context("month-day"),
+    ).events;
+    expect(events.map((e) => [e.date, e.acts])).toEqual([["2027-01-15", [{ name: "Real Name" }]]]);
+  });
+});
+
+describe("ticketweb-list: rooms, pages and repeats", () => {
+  const recipe: Recipe = parseRecipe({ fetch: [{ url: PUB_URL }], date_format: "month-comma-day-year", room_name: "The Pub" });
+
+  test("follows the Next link, keeps the first of an event repeated by id, and the room filter drops the second room", async () => {
+    const fetchText = recorded({ [PUB_URL]: fixture("ticketweb-list-page1.html"), [PUB_PAGE_2]: fixture("ticketweb-list-page2.html") });
+    const { events, pages } = await readFeed(ticketwebListAdapter, recipe, RUN_DATE, fetchText);
+    expect(fetchText.calls).toEqual([PUB_URL, PUB_PAGE_2]);
+    expect(pages).toBe(2);
+    expect(events.map((e) => e.feedId)).toEqual([
+      "tm-event:paper-lanterns",
+      "tm-event:morning-run-club-4",
+      "tm-event:the-glass-orchard",
+      "tm-event:northbound-signals",
+      "tm-event:quiet-hours-trio",
+    ]);
+    // The repeat on page 2 carries no price; the first, from page 1, is kept.
+    expect(events[2].price).toBe(15.5);
+
+    const screened = screenEvents(events, recipe.roomNames, "America/New_York", { today: RUN_DATE, boundDay: "2028-06-21" });
+    expect(screened.upcoming.map((e) => e.feedId)).toEqual(["tm-event:the-glass-orchard", "tm-event:northbound-signals"]);
+    expect(screened.dropped).toMatchObject({ other_room: 2, past: 1 });
+    expect(screened.checks[0]).toMatchObject({ name: "room", passed: true, measured: '3 of 5 events are in room "The Pub"' });
+  });
+
+  test("with no room_name the second room fails the room check", async () => {
+    const fetchText = recorded({ [PUB_URL]: fixture("ticketweb-list-page1.html"), [PUB_PAGE_2]: fixture("ticketweb-list-page2.html") });
+    const { events } = await readFeed(ticketwebListAdapter, { url: PUB_URL, dateFormat: "month-comma-day-year" }, RUN_DATE, fetchText);
+    const screened = screenEvents(events, undefined, "America/New_York", { today: RUN_DATE, boundDay: "2028-06-21" });
+    expect(screened.checks[0]).toMatchObject({ name: "room", passed: false });
+    expect(screened.checks[0].measured).toContain("the pub, little room");
+  });
+
+  test("events without an id are all kept, and an adapter that does not repeat events keeps every one", async () => {
+    const noIds = page(
+      `<div class="tw-section"><div class="tw-name">Twin Show</div><span class="tw-event-date">Jan 15</span></div>`,
+      `<div class="tw-section"><div class="tw-name">Twin Show</div><span class="tw-event-date">Jan 15</span></div>`,
+    );
+    const read = await readFeed(ticketwebListAdapter, { url: PUB_URL, dateFormat: "month-day" }, RUN_DATE, recorded({ [PUB_URL]: noIds }));
+    expect(read.events).toHaveLength(2);
+
+    const plain: FeedAdapter = {
+      kind: "test-plain",
+      firstUrl: () => PUB_URL,
+      parsePage: () => ({ events: [{ date: RUN_DATE, acts: [], feedId: "1" }, { date: RUN_DATE, acts: [], feedId: "1" }] }),
+    };
+    expect((await readFeed(plain, { url: PUB_URL }, RUN_DATE, recorded({ [PUB_URL]: "" }))).events).toHaveLength(2);
+  });
+
+  test("passes the recipe and the run date to every page", async () => {
+    const seen: (PageContext | undefined)[] = [];
+    const spy: FeedAdapter = {
+      kind: "test-spy",
+      firstUrl: () => PUB_URL,
+      parsePage: (_body, ctx) => {
+        seen.push(ctx);
+        return { events: [] };
+      },
+    };
+    await readFeed(spy, recipe, RUN_DATE, recorded({ [PUB_URL]: "" }));
+    expect(seen).toEqual([{ recipe, runDate: RUN_DATE }]);
+  });
+});
