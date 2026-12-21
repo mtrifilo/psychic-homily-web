@@ -6,27 +6,43 @@ Once sources are registered (PSY-1149), refresh the **stalest first** instead of
 
 > `/ingest <env> — refresh the N stalest registered sources`
 
-Agent runs: `ph sources stale --limit N` → matching ingest per row → `ph sources refresh` to stamp. Pause for OK at each dry-run.
+Agent runs: `ph sources run --stale N --confirm` to detect changes by script → matching ingest for each source the run reports as changed or failed, plus up to N it cannot read → stamp. Pause for OK at each dry-run.
 
 ## The loop
 
 ```bash
 cd /Users/mtrifilo/dev/psychic-homily-web/cli
-bun run src/entry.ts --env <env> sources stale --limit 20 --max-failures 5
+bun run src/entry.ts --env <env> sources run --stale 20 --max-failures 5 --confirm --json
 ```
 
-For each row (`TYPE ID LAST-REFRESHED FAILS KIND SOURCE-URL LAST-FAILURE`):
+`sources run` checks venue sources whose kind has an adapter. It never imports. It fetches the feed, runs the broken-feed checks (fetch, room, dates, upcoming, venue, count) and compares the upcoming events' hash with the stored one. With `--confirm`: **unchanged** is stamped, **failed** has its failure recorded, **changed** is left unstamped, so it stays stale for an agent. Without `--confirm` it writes nothing. A feed with no upcoming events is unchanged when the venue has no upcoming shows stored, and failed when it has some. An event that has passed since the last stamp leaves the hashed set, so a venue with a show since then reads as changed even when its feed did not change.
 
-1. **Run matching workflow** using `SOURCE URL`. When `KIND` is set, read the stored recipe first (`sources show <venue|label> <id>`) and fetch the way it says instead of working it out again:
-   - `TYPE=venue` → [venue-events.md](venue-events.md)
-   - `TYPE=label` → [label-roster.md](label-roster.md)
-   Dry-run + QA scans, OK, `--confirm` (idempotent).
-2. **Stamp refresh:**
+Work from that run's report, not from a fresh `sources stale` list (which also holds sources the run did not check):
+
+- `outcome` "changed": a venue to refresh; note its `entity_id` and `content_hash`.
+- `outcome` "failed": a venue whose feed failed a check; it never carries a `content_hash`. With `--confirm` the run has already recorded the failure (`failure_recorded: true`), so do not also run `sources fail` for it. See step 1.
+- `outcome` "error": our own API failed and nothing was recorded. Rerun that one source (`sources run venue <id> --json`); if it keeps erroring, report it rather than refreshing it.
+- `no_adapter`: every registered source the script cannot read (labels, venue kinds with no adapter), stalest first, whatever N is. Take only the first N.
+
+Changed sources stay at the top of the stale list until they are refreshed, and failed ones until they reach `--max-failures`, so the next `--stale N` run checks them again first: refresh the changed ones before running it again.
+
+For each of those sources:
+
+1. **Run matching workflow.** Read the stored recipe first (`sources show <venue|label> <id>`) and fetch the way it says instead of working it out again:
+   - venue → [venue-events.md](venue-events.md)
+   - label → [label-roster.md](label-roster.md)
+   Dry-run + QA scans, OK, `--confirm` (idempotent). For a failed venue, deal with the failed check first. If the recipe is the cause, fix it (`sources recipe`), rerun `sources run venue <id> --json` until it reports changed or unchanged with a `content_hash`, and only then import. If a recipe cannot fix it (the feed is down or truncated, or the venue check names another venue), leave it: the failure is recorded, the source drops out after `--max-failures` runs, and it does not block the next run. Report a venue check that names another venue to the owner. Never import while the venue check fails: the import would match a different venue by name.
+2. **Stamp refresh**, only once the import in step 1 succeeded:
    ```bash
+   # a venue whose kind has an adapter: stamps the refresh only if the checks pass and the upcoming
+   # events still hash to <content_hash>; exits 1 and prints why otherwise
+   bun run src/entry.ts --env <env> sources run venue <id> --mark-refreshed <content_hash>
+   # any other source:
    bun run src/entry.ts --env <env> sources refresh <venue|label> <id>
    # on failure (raises FAILS, stores the reason; a later refresh clears both):
    bun run src/entry.ts --env <env> sources fail <venue|label> <id> --reason "<why>"
    ```
+   When `--mark-refreshed` refuses because the hash moved, either the feed changed or the venue's day moved on (an event passed) since the hash was taken. The run report lists no events, so re-read the feed with the stored recipe ([venue-events.md](venue-events.md)), compare it with what you imported, import anything new, then rerun `sources run venue <id> --json` and mark with the `content_hash` it reports. When it refuses on a failed check, handle it as in step 1. `sources refresh` keeps the old hash, so the next scripted run reads that venue as changed again.
 
 ## Seeding the registry
 
