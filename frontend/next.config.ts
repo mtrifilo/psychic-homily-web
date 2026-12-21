@@ -231,7 +231,11 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   // Keeps the pre-16.5 prefetch behaviour on purpose; adopting `true` is a separate, measured change.
   partialPrefetching: false,
+  // `next dev` writes and restores managed blocks in AGENTS.md unless both
+  // switches are off; the project keeps its agent instructions elsewhere.
+  agentRules: false,
   experimental: {
+    agentUpgrade: false,
     // Optimize barrel imports for common libraries
     // Only list packages that are actually installed
     optimizePackageImports: [
