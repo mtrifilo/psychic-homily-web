@@ -60,8 +60,7 @@ function renderArchive(
   searchParams: Record<string, string | string[] | undefined>
 ) {
   return VenueYearArchiveContent({
-    slug: 'the-rebel-lounge',
-    year: 2025,
+    address: Promise.resolve({ slug: 'the-rebel-lounge', year: 2025 }),
     searchParams: Promise.resolve(searchParams),
   })
 }
@@ -234,6 +233,18 @@ describe('VenueYearArchiveContent — the page-1 read', () => {
  * fail-closed page here would cancel that out.
  */
 describe('VenueYearArchiveContent — what is and is not a 404', () => {
+  // The route file judges its segments inside the promise it hands over, so a
+  // year segment that names no archive reaches this component as `null`.
+  it('404s an address that names no archive, reading nothing', async () => {
+    await expect(
+      VenueYearArchiveContent({
+        address: Promise.resolve(null),
+        searchParams: Promise.resolve({}),
+      })
+    ).rejects.toThrow(NOT_FOUND)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it('404s a venue the backend says is gone', async () => {
     fetchMock.mockResolvedValueOnce(errorResponse(404))
     fetchMock.mockResolvedValueOnce(errorResponse(404))

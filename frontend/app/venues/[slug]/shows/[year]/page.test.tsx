@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { Suspense, type ReactElement } from 'react'
 import { okResponse, errorResponse } from '@/lib/seo/test-helpers'
 
 // Throws, like the real one — which is typed `never`. A non-throwing mock lets
@@ -21,6 +22,7 @@ vi.mock('@/features/venues/components/VenuePastShows', () => ({
 }))
 
 import VenueYearArchivePage, { generateMetadata } from './page'
+import type { VenueYearArchiveAddress } from '@/features/venues/yearArchivePage'
 
 function buildVenue(overrides: Record<string, unknown> = {}) {
   return {
@@ -218,21 +220,32 @@ describe('venues/[slug]/shows/[year] generateMetadata', () => {
 })
 
 /**
- * The page body reads NOTHING since PSY-1770.
+ * The page body awaits NOTHING, not even `params`.
  *
- * Every fetch moved under the Suspense boundary into `VenueYearArchiveContent`,
+ * Every fetch lives under the Suspense boundary in `VenueYearArchiveContent`,
  * which is what lets the archive read `?page=` at all: awaiting `searchParams`
- * out here would make the whole route dynamic and cost it the prerendered shell
- * PSY-1753/1756 measured. What is left is the path-segment check, which needs no
- * network and so must NOT sit behind a boundary.
+ * out here would make the whole route dynamic and cost it the prerendered
+ * shell. The path-segment check waits under that boundary too, inside the
+ * address promise the body hands over, so a client navigation can show the
+ * spinner at once. The real 404 for a dead-end segment is the proxy's.
  */
 describe('venues/[slug]/shows/[year] page body', () => {
+  function addressOf(
+    page: ReactElement
+  ): Promise<VenueYearArchiveAddress | null> {
+    const content = (page.props as { children: ReactElement }).children
+    return (content.props as { address: Promise<VenueYearArchiveAddress | null> })
+      .address
+  }
+
   it('renders the boundary without fetching anything', async () => {
-    await VenueYearArchivePage({
+    const page = VenueYearArchivePage({
       params: params('the-rebel-lounge', '2025'),
       searchParams: Promise.resolve({}),
     })
+    await addressOf(page)
 
+    expect(page.type).toBe(Suspense)
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
@@ -247,31 +260,32 @@ describe('venues/[slug]/shows/[year] page body', () => {
       then: vi.fn(),
     } as unknown as Promise<Record<string, string | string[] | undefined>>
 
-    await VenueYearArchivePage({
-      params: params('the-rebel-lounge', '2025'),
-      searchParams,
-    })
+    await addressOf(
+      VenueYearArchivePage({
+        params: params('the-rebel-lounge', '2025'),
+        searchParams,
+      })
+    )
 
     expect(searchParams.then).not.toHaveBeenCalled()
   })
 
   /**
-   * The dead-end year segments stay settled HERE, in the body, with no round
-   * trip and no boundary. Behind Suspense they would cost a render to reject.
-   *
-   * Asserted as "the render STOPS", not merely "notFound was called": the page
-   * must not go on to mount the archive for a year it has just rejected. With a
-   * non-throwing mock that distinction is invisible.
+   * A dead-end year segment names no archive, settled with no round trip: the
+   * archive renders the not-found for a `null` address before it reads anything
+   * (pinned in `features/venues/yearArchivePage.test.tsx`).
    */
   it.each(['2025abc', ' 2025 ', '25', '20255', '0000', '9999999'])(
-    'stops on the year segment %p without fetching',
+    'names no archive for the year segment %p, without fetching',
     async segment => {
       await expect(
-        VenueYearArchivePage({
-          params: params('the-rebel-lounge', segment),
-          searchParams: Promise.resolve({}),
-        })
-      ).rejects.toThrow(NOT_FOUND)
+        addressOf(
+          VenueYearArchivePage({
+            params: params('the-rebel-lounge', segment),
+            searchParams: Promise.resolve({}),
+          })
+        )
+      ).resolves.toBeNull()
 
       expect(fetchMock).not.toHaveBeenCalled()
     }
@@ -279,14 +293,16 @@ describe('venues/[slug]/shows/[year] page body', () => {
 
   /** The in-range years the body must NOT reject. */
   it.each(['1900', '2025', '9999'])(
-    'lets the in-range year %p through to the boundary',
+    'names the archive for the in-range year %p',
     async segment => {
       await expect(
-        VenueYearArchivePage({
-          params: params('the-rebel-lounge', segment),
-          searchParams: Promise.resolve({}),
-        })
-      ).resolves.toBeTruthy()
+        addressOf(
+          VenueYearArchivePage({
+            params: params('the-rebel-lounge', segment),
+            searchParams: Promise.resolve({}),
+          })
+        )
+      ).resolves.toEqual({ slug: 'the-rebel-lounge', year: Number(segment) })
     }
   )
 })

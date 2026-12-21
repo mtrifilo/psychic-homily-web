@@ -19,7 +19,20 @@ function RequestLoadingFallback() {
   )
 }
 
-export default async function RequestPage({ params }: RequestPageProps) {
+/**
+ * The page awaits nothing; its body streams under a boundary of its own, with
+ * the same spinner as the request detail's, so a client navigation shows it at
+ * once. Invariant: the body does all of its awaiting before it returns.
+ */
+export default function RequestPage({ params }: RequestPageProps) {
+  return (
+    <Suspense fallback={<RequestLoadingFallback />}>
+      <RequestPageBody params={params} />
+    </Suspense>
+  )
+}
+
+async function RequestPageBody({ params }: RequestPageProps) {
   const { id } = await params
   const requestId = parseInt(id, 10)
 

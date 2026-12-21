@@ -12,7 +12,10 @@ vi.mock('@/features/charts', () => ({
 }))
 vi.mock('@/components/shared', () => ({ LoadingSpinner: () => null }))
 
-import ChartQuarterArchiveRoute, { generateMetadata } from './page'
+import ChartQuarterArchivePage, { generateMetadata } from './page'
+import { pageBody } from '@/test/pageBody'
+
+const ChartQuarterArchiveRoute = pageBody(ChartQuarterArchivePage)
 
 describe('charts/[module]/[period] canonical (pagination indexing policy)', () => {
   it('points a quarter archive at its own path', async () => {
