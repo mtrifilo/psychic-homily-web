@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -658,6 +659,20 @@ const (
 	RadioSyncRunTypeRematch  = "rematch"
 )
 
+// radioSyncRunTypes is every accepted radio_sync_runs.run_type.
+var radioSyncRunTypes = []string{
+	RadioSyncRunTypeDiscover,
+	RadioSyncRunTypeFetch,
+	RadioSyncRunTypeBackfill,
+	RadioSyncRunTypeRematch,
+}
+
+// RadioSyncRunTypes returns every accepted radio_sync_runs.run_type, the
+// values IsValidRadioSyncRunType accepts.
+func RadioSyncRunTypes() []string {
+	return slices.Clone(radioSyncRunTypes)
+}
+
 // Sync-run trigger constants (radio_sync_runs.trigger_source). PSY-1132. The
 // column is trigger_source because `trigger` is a reserved SQL keyword.
 //   - scheduled:     a background ticker
@@ -693,6 +708,10 @@ const (
 	RadioSyncRunErrorTruncation          = "truncation"
 	RadioSyncRunErrorMatchPersistError   = "match_persist_error"
 	RadioSyncRunErrorTimeout             = "timeout"
+	// interrupted: a server start closed the run because it was still at
+	// 'running' past its run type's age, which a run reaches when its server
+	// stopped before finishing it.
+	RadioSyncRunErrorInterrupted = "interrupted"
 )
 
 // Circuit-breaker state constants (radio_station_health.breaker_state). PSY-1132.
@@ -705,13 +724,7 @@ const (
 
 // IsValidRadioSyncRunType reports whether s is an accepted sync-run run_type.
 func IsValidRadioSyncRunType(s string) bool {
-	switch s {
-	case RadioSyncRunTypeDiscover, RadioSyncRunTypeFetch,
-		RadioSyncRunTypeBackfill, RadioSyncRunTypeRematch:
-		return true
-	default:
-		return false
-	}
+	return slices.Contains(radioSyncRunTypes, s)
 }
 
 // IsValidRadioSyncRunTrigger reports whether s is an accepted sync-run trigger.
@@ -743,7 +756,8 @@ func IsValidRadioSyncRunErrorCategory(s string) bool {
 	case RadioSyncRunErrorProviderUnreachable, RadioSyncRunErrorRateLimited,
 		RadioSyncRunErrorParseError, RadioSyncRunErrorEmptyUnexpected,
 		RadioSyncRunErrorValidationDrop, RadioSyncRunErrorTruncation,
-		RadioSyncRunErrorMatchPersistError, RadioSyncRunErrorTimeout:
+		RadioSyncRunErrorMatchPersistError, RadioSyncRunErrorTimeout,
+		RadioSyncRunErrorInterrupted:
 		return true
 	default:
 		return false

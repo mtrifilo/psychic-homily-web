@@ -253,8 +253,8 @@ func (s *RadioService) RunStationSync(ctx context.Context, stationID uint, opts 
 	//    CancelSyncRun, and the backfill and fetch executors return a partial result
 	//    with NO error. Without the guard this close would overwrite
 	//    'cancelled' with success/partial. RowsAffected==0 ⟺ the run is already
-	//    terminal (cancelled) — leave it, and skip the health rollup (a manual cancel
-	//    is not a station-health signal).
+	//    terminal: cancelled, or failed by CloseInterruptedSyncRuns. Leave it, and
+	//    skip the health rollup (neither is a station-health signal).
 	now := time.Now()
 	closeCols := out.counterColumns(now)
 	closeCols["status"] = out.status
@@ -269,10 +269,12 @@ func (s *RadioService) RunStationSync(ctx context.Context, stationID uint, opts 
 	closed = true
 
 	if res.RowsAffected == 0 {
-		// Cancelled mid-run: the row is already terminal (cancelled, finished_at set
-		// by CancelSyncRun). Its counters still record what the run did before it
-		// stopped; status and finished_at stay as the cancel wrote them. Report the
-		// cancelled status and do NOT roll up health.
+		// The row is already terminal. A cancelled row (finished_at set by
+		// CancelSyncRun) still records the counters of what the run did before it
+		// stopped; status and finished_at stay as the cancel wrote them. A row
+		// failed by CloseInterruptedSyncRuns keeps everything as that close wrote
+		// it. Either way, report cancelled (a run ended from outside) and do NOT
+		// roll up health.
 		if err := s.db.Model(&catalogm.RadioSyncRun{}).
 			Where("id = ? AND status = ?", run.ID, catalogm.RadioSyncRunStatusCancelled).
 			Updates(out.counterColumns(time.Now())).Error; err != nil {
@@ -610,8 +612,12 @@ func (s *RadioService) recordSkippedRun(stationID uint, opts RunStationSyncOpts)
 	return run.ID
 }
 
-// recordRunErrors inserts the categorized errors for a run. detail is truncated so
-// a flapping provider can't bloat the admin-readable table.
+// recordRunErrors inserts the categorized errors for a run, while the run is
+// still 'running' or was cancelled. A run already closed as 'failed' by
+// CloseInterruptedSyncRuns keeps only the error that close recorded. The run
+// row is share-locked while the errors are inserted, so a close cannot land
+// between the status check and the insert. detail is truncated so a flapping
+// provider can't bloat the admin-readable table.
 func (s *RadioService) recordRunErrors(runID uint, errs []runError) {
 	if len(errs) == 0 {
 		return
@@ -628,7 +634,17 @@ func (s *RadioService) recordRunErrors(runID uint, errs []runError) {
 	}
 	// Best-effort: a failure to persist the error log must not mask the run's
 	// own terminal status.
-	_ = s.db.Create(&rows).Error
+	_ = s.db.Transaction(func(tx *gorm.DB) error {
+		var status string
+		if err := tx.Raw("SELECT status FROM radio_sync_runs WHERE id = ? FOR SHARE", runID).
+			Scan(&status).Error; err != nil {
+			return err
+		}
+		if status != catalogm.RadioSyncRunStatusRunning && status != catalogm.RadioSyncRunStatusCancelled {
+			return nil
+		}
+		return tx.Create(&rows).Error
+	})
 }
 
 // ───────────────────────────── persistent circuit breaker ─────────────────────────────
