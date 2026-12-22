@@ -120,10 +120,9 @@ async function expectNameplateRigDrawnWith(page: Page, renderer: 'webgl2' | 'can
     expect(drawCalls.before, 'the rig made no WebGL2 draw call').toBeGreaterThan(0)
     expect(drawCalls.during, 'the nameplate kept redrawing at rest').toBe(0)
   }).toPass({ timeout: 10_000 })
-  // The first GPU readback here (a screenshot or a canvas read) is the slow
-  // one: a throwaway screenshot pays it, under its own limit, so the 10 s
-  // below covers only the comparison's own screenshots. The Canvas 2D case
-  // reads its pixels inside its RIG_DRAWN_TIMEOUT_MS wait instead.
+  // The page's first GPU readback is the slow one. Paying it here, under its
+  // own limit, leaves the 10 s below to the comparison's own screenshots; the
+  // Canvas 2D case pays it inside its RIG_DRAWN_TIMEOUT_MS wait instead.
   await test.step("pay the page's first GPU readback", async () => {
     await page.screenshot({
       clip: { x: 0, y: 0, width: 10, height: 10 },
