@@ -32,7 +32,7 @@ Dry-run reports link plan; confirm reports outcomes.
 3. **Build programmatically** — one label + inline `artists`. Trust slug over display typos. Capture per-artist Bandcamp when cards link externally (Feel It); internal `/collections/` = names only (Sacred Bones, Dais).
 4. **Keep collaboration names un-split** — "Boris & Uniform" stays whole.
 5. **Dry-run + artist-skip QA (MANDATORY)** — map every SKIP to proposed name; pre-create distinct artists via `POST /admin/artists` (not `ph submit artist`). Re-ingest enriches existing links (PSY-1171).
-6. **Confirm + verify** — `GET /labels/{id}/artists` → check **`count`** (not `total`; no limit param). Verify links via `GET /artists/{id}` detail.
+6. **Confirm + verify** — `GET /labels/{id}/artists` → with no params it returns the whole roster, so **`count`** equals `total`; `limit` (max 100) plus `offset` pages it. Verify links via `GET /artists/{id}` detail.
 7. **Stamp source registry:**
    ```bash
    bun run src/entry.ts --env <env> sources register label <id> "<roster_url>"

@@ -437,7 +437,7 @@ type GetLabelRosterRequest struct {
 	LabelID string `path:"label_id" doc:"Label ID or slug" example:"sub-pop"`
 	// Limit 0 (omitted) is the unpaged read: the whole roster, by name.
 	Limit  int `query:"limit" required:"false" minimum:"1" maximum:"100" doc:"Page size (max 100). Omit for the whole roster in name order; when set, artists with an upcoming show come first (soonest first), then the rest by name." example:"10"`
-	Offset int `query:"offset" required:"false" default:"0" minimum:"0" doc:"Rows to skip; only valid with limit" example:"0"`
+	Offset int `query:"offset" required:"false" default:"0" minimum:"0" doc:"Rows to skip; only valid with limit. The paged order moves as shows are added and dates pass, so a client appending pages should drop ids it already holds." example:"0"`
 }
 
 // GetLabelRosterResponse represents the response for the label roster endpoint
@@ -466,8 +466,9 @@ func (h *LabelHandler) GetLabelRosterHandler(ctx context.Context, req *GetLabelR
 		total   int64
 	)
 	if req.Limit == 0 {
-		// The unpaged read stays for callers that render the whole roster; it
-		// returns every row, so total is the row count.
+		// The no-parameter read is the whole roster in name order, which its
+		// existing callers depend on (see GetLabelRoster); every row is
+		// returned, so total is the row count.
 		artists, err = h.labelService.GetLabelRoster(labelID)
 		total = int64(len(artists))
 	} else {

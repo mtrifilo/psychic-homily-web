@@ -10,6 +10,7 @@ import (
 	apperrors "psychic-homily-backend/internal/errors"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/contracts"
+	"psychic-homily-backend/internal/services/shared"
 )
 
 // Roster reads with upcoming figures, run as part of
@@ -210,29 +211,61 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelRosterPage_ExcludesCa
 		"an artist with only cancelled or unapproved shows sorts with the quiet ones")
 }
 
-// The boundary is the venue's calendar day: a show that started at local
-// midnight today is still upcoming though its instant has passed, and one late
-// yesterday evening is past though it is under a day old.
+// smallHoursZone returns a fixed-offset zone in which it is now between 03:00
+// and 04:00. In those hours the midnight bound and the night bound
+// (shared.VenueLocalNightDateCondition, which holds the previous date until
+// shared.NightStartHour) disagree about last night's shows, so a test pinned in
+// such a zone tells the two apart on every run, and the start of the local day
+// is hours in the past.
+func smallHoursZone(now time.Time) (string, *time.Location) {
+	offset := 3 - now.UTC().Hour() // hours east of UTC
+	if offset < -12 {
+		offset += 24
+	}
+	var name string
+	switch {
+	case offset > 0:
+		name = fmt.Sprintf("Etc/GMT-%d", offset) // POSIX sign: GMT-N is N hours east
+	case offset < 0:
+		name = fmt.Sprintf("Etc/GMT+%d", -offset)
+	default:
+		name = "Etc/GMT"
+	}
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		panic(err)
+	}
+	return name, loc
+}
+
+// The boundary is the venue's calendar day from midnight: a show that started
+// just after local midnight is still upcoming though its instant has passed,
+// and one late yesterday evening is past though it is under a day old and the
+// night it belongs to has not ended.
 func (suite *LabelServiceIntegrationTestSuite) TestGetLabelRosterPage_UpcomingIsTheVenueLocalDay() {
 	label := suite.createTestLabel("Boundary Label")
-	venue := suite.createRosterVenue("Boundary Room", "Honolulu", "HI")
+	zone, loc := smallHoursZone(time.Now())
+	slug := fmt.Sprintf("boundary-room-%d", time.Now().UnixNano())
+	venue := &catalogm.Venue{Name: "Boundary Room", Slug: &slug, City: "Anywhere", State: "XX", Timezone: &zone}
+	suite.Require().NoError(suite.db.Create(venue).Error)
 	band := suite.createRosterArtist("Band", label.ID)
 
-	startOfToday := suite.rosterLocalMidnight(0).Add(30 * time.Second)
-	suite.Require().True(startOfToday.Before(time.Now()),
-		"fixture is meaningful only once the venue's day has begun")
-	lateYesterday := suite.rosterLocalMidnight(0).Add(-30 * time.Minute)
+	now := time.Now().In(loc)
+	localMidnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+	suite.Require().GreaterOrEqual(now.Hour(), 3, "fixture zone must put now in the small hours")
+	suite.Require().Less(now.Hour(), shared.NightStartHour, "fixture zone must put now before the night ends")
 
-	today := suite.createRosterShow(band.ID, venue.ID, startOfToday, catalogm.ShowStatusApproved)
-	suite.createRosterShow(band.ID, venue.ID, lateYesterday, catalogm.ShowStatusApproved)
+	today := suite.createRosterShow(band.ID, venue.ID, localMidnight.Add(30*time.Second), catalogm.ShowStatusApproved)
+	suite.createRosterShow(band.ID, venue.ID, localMidnight.Add(-30*time.Minute), catalogm.ShowStatusApproved)
 
 	page, _, err := suite.labelService.GetLabelRosterPage(label.ID, 10, 0)
 	suite.Require().NoError(err)
 	got := suite.rosterArtist(page, "Band")
-	suite.Equal(1, got.UpcomingShowCount)
+	suite.Equal(1, got.UpcomingShowCount,
+		"just after midnight counts; late last night does not, under the night bound or an instant bound alike")
 	suite.Require().NotNil(got.NextShow)
 	suite.Equal(today.ID, got.NextShow.ID)
-	suite.Equal(suite.rosterLocalMidnight(0).Format("2006-01-02"), got.NextShow.EventDate,
+	suite.Equal(localMidnight.Format("2006-01-02"), got.NextShow.EventDate,
 		"the date printed is the venue-local day the filter selected on")
 }
 

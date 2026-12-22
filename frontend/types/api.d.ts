@@ -30059,7 +30059,7 @@ export interface operations {
                  */
                 limit?: number;
                 /**
-                 * @description Rows to skip; only valid with limit
+                 * @description Rows to skip; only valid with limit. The paged order moves as shows are added and dates pass, so a client appending pages should drop ids it already holds.
                  * @example 0
                  */
                 offset?: number;
