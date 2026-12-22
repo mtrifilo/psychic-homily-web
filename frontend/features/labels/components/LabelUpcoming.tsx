@@ -3,12 +3,14 @@
 import { Fragment, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { Loader2 } from 'lucide-react'
+import { useQueryClient } from '@tanstack/react-query'
 // Deep imports, not the barrels: `@/components/shared` and `@/features/shows`
 // pull every shared component and the show mutation graph into this route.
 import { BracketLink } from '@/components/shared/BracketLink'
 import { DenseTable, DenseTableGroupHeader } from '@/components/shared/DenseTable'
 import { SectionHeader } from '@/components/shared/SectionHeader'
 import { ENTITY_LINK_CLASS } from '@/components/shared/entityLink'
+import { STACKED_OFF_LINE } from '@/components/shared/stackedTable'
 import { buildCitiesParam } from '@/components/filters/cityParamsFormat'
 import { ShowBill } from '@/features/shows/components/ShowBill'
 import { useHomeShowCitySelection } from '@/features/shows/hooks/useHomeShowCitySelection'
@@ -16,6 +18,7 @@ import { NotifyMeButton } from '@/features/notifications'
 import { formatLocation, LOCATION_UNKNOWN } from '@/lib/formatLocation'
 import { formatShowDate, formatShowMonthParts } from '@/lib/utils/formatters'
 import { cn } from '@/lib/utils'
+import { labelQueryKeys } from '../api'
 import {
   useLabelUpcomingExpanded,
   useLabelUpcomingSummary,
@@ -53,8 +56,9 @@ function placeOf(show: LabelShow): string | null {
 
 /**
  * One show. A real table row at every width: on a phone the venue and city
- * columns are hidden and the artist cell carries them as a second line, so the
- * row reads date, then who, then where, as the phone board draws it.
+ * cells are visually hidden (still read by assistive tech) and the artist cell
+ * carries them as a second line, so the row reads date, then who, then where,
+ * as the phone board draws it.
  */
 function ShowRow({ show, hiddenOnPhone }: { show: LabelShow; hiddenOnPhone: boolean }) {
   const venue = show.venues?.[0]
@@ -99,8 +103,8 @@ function ShowRow({ show, hiddenOnPhone }: { show: LabelShow; hiddenOnPhone: bool
           {place && ` · ${place}`}
         </span>
       </td>
-      <td className="max-sm:hidden">{venueName}</td>
-      <td className="whitespace-nowrap text-muted-foreground max-sm:hidden">{place ?? ''}</td>
+      <td className={STACKED_OFF_LINE}>{venueName}</td>
+      <td className={cn('whitespace-nowrap text-muted-foreground', STACKED_OFF_LINE)}>{place ?? ''}</td>
     </tr>
   )
 }
@@ -128,8 +132,8 @@ function UpcomingTable({
         <tr>
           <th className="sm:w-[150px]">Date</th>
           <th className="sm:w-[210px]">Artist</th>
-          <th className="max-sm:hidden">Venue</th>
-          <th className="max-sm:hidden sm:w-[170px]">City</th>
+          <th className={STACKED_OFF_LINE}>Venue</th>
+          <th className={cn('sm:w-[170px]', STACKED_OFF_LINE)}>City</th>
         </tr>
       </thead>
       <tbody>
@@ -188,6 +192,7 @@ export function LabelUpcoming({ labelIdOrSlug, labelId, labelName }: LabelUpcomi
   const cities = buildCitiesParam(nearCities)
   const [expanded, setExpanded] = useState(false)
 
+  const queryClient = useQueryClient()
   const summary = useLabelUpcomingSummary({ labelIdOrSlug, cities })
   const opened = useLabelUpcomingExpanded({ labelIdOrSlug, cities, enabled: expanded })
 
@@ -202,7 +207,13 @@ export function LabelUpcoming({ labelIdOrSlug, labelId, labelName }: LabelUpcomi
     return { near, everywhere }
   }, [opened.data])
 
-  const data = summary.data
+  // A failed read for the visitor's cities falls back to the no-city list the
+  // server rendered rather than taking the page's lead section away.
+  const data =
+    summary.data ??
+    (summary.isError
+      ? queryClient.getQueryData<LabelShowsPage>(labelQueryKeys.upcomingSummary(labelIdOrSlug, ''))
+      : undefined)
   if (!data) {
     if (summary.isError) return null
     return (
@@ -236,6 +247,8 @@ export function LabelUpcoming({ labelIdOrSlug, labelId, labelName }: LabelUpcomi
     Math.max(LABEL_SUMMARY_ROWS - summaryNear.length, 0)
   )
   const showingExpanded = expanded && expandedRows !== null
+  // A failed open puts the summary and its "Show all" back, which retries.
+  const openFailed = expanded && !showingExpanded && opened.isError
   const near = showingExpanded ? expandedRows.near : summaryNear
   const everywhere = showingExpanded ? expandedRows.everywhere : summaryEverywhere
 
@@ -261,10 +274,10 @@ export function LabelUpcoming({ labelIdOrSlug, labelId, labelName }: LabelUpcomi
         everywhereDetail={`${pluralize(data.total_shows, 'show', 'shows')} in ${pluralize(data.total_cities, 'city', 'cities')}`}
         phoneRows={showingExpanded ? null : LABEL_UPCOMING_PHONE_ROWS}
       />
-      {!expanded && moreOnPhone && (
+      {(!expanded || openFailed) && moreOnPhone && (
         <button
           type="button"
-          onClick={() => setExpanded(true)}
+          onClick={() => (openFailed ? void opened.refetch() : setExpanded(true))}
           className={cn(
             'mt-2 text-sm font-medium text-link hover:underline underline-offset-2',
             !moreOnDesktop && 'sm:hidden'
@@ -273,7 +286,7 @@ export function LabelUpcoming({ labelIdOrSlug, labelId, labelName }: LabelUpcomi
           Show all {pluralize(data.total_shows, 'show', 'shows')} →
         </button>
       )}
-      {expanded && !showingExpanded && (
+      {expanded && !showingExpanded && !openFailed && (
         <div className="flex justify-center py-3">
           <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
         </div>

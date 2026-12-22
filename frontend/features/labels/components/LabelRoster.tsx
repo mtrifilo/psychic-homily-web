@@ -116,6 +116,8 @@ export function LabelRoster({ labelIdOrSlug, mapHref }: LabelRosterProps) {
   if (total === 0) return null
 
   const rows = expanded && openedRows ? openedRows : (summary.data.artists ?? [])
+  // A failed open puts "Show all" back, which retries.
+  const openFailed = expanded && !openedRows && opened.isError
   // Booked artists sort first, so a page whose rows have no next show is a
   // roster with nothing booked: the column would be empty all the way down.
   const anyBooked = rows.some(artist => artist.next_show)
@@ -158,10 +160,13 @@ export function LabelRoster({ labelIdOrSlug, mapHref }: LabelRosterProps) {
         </tbody>
       </DenseTable>
       <div className="mt-2 space-y-1">
-        {!expanded && total > rows.length && (
-          <BracketLink label={`Show all ${total.toLocaleString('en-US')} →`} onClick={() => setExpanded(true)} />
+        {(!expanded || openFailed) && total > rows.length && (
+          <BracketLink
+            label={`Show all ${total.toLocaleString('en-US')} →`}
+            onClick={() => (openFailed ? void opened.refetch() : setExpanded(true))}
+          />
         )}
-        {expanded && !openedRows && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
+        {expanded && !openedRows && !openFailed && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
         {expanded && openedRows && opened.hasNextPage && (
           <>
             <p className="font-data text-xs text-muted-foreground">

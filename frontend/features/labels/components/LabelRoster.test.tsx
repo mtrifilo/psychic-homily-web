@@ -157,4 +157,24 @@ describe('LabelRoster', () => {
       '/graph?label=matador'
     )
   })
+
+  it('puts "Show all" back after a failed open, and clicking it asks again', async () => {
+    const ten = Array.from({ length: 10 }, (_, i) => artist(i + 1))
+    const twelve = Array.from({ length: 12 }, (_, i) => artist(i + 1))
+    let openAttempts = 0
+    mockApiRequest.mockImplementation(async (url: string) => {
+      if (new URL(url, 'http://test.local').searchParams.get('limit') === '10') return page(ten, 12)
+      openAttempts += 1
+      if (openAttempts === 1) throw new Error('500')
+      return page(twelve, 12)
+    })
+    const { container } = renderWithProviders(<LabelRoster labelIdOrSlug="matador" />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /Show all 12/ }))
+    const retry = await screen.findByRole('button', { name: /Show all 12/ })
+    expect(container.querySelector('.animate-spin')).toBeNull()
+    fireEvent.click(retry)
+    await waitFor(() => expect(rosterNames()).toHaveLength(12))
+    expect(openAttempts).toBe(2)
+  })
 })

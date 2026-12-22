@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { renderWithProviders } from '@/test/utils'
+import { createTestQueryClient, renderWithProviders } from '@/test/utils'
+import { labelQueryKeys } from '../api'
 import type { LabelShow, LabelShowsPage } from '../types'
 
 vi.mock('next/link', () => ({
@@ -205,5 +206,60 @@ describe('LabelUpcoming', () => {
 
     const button = await screen.findByRole('button', { name: 'Show all 7 shows →' })
     expect(button.className).toContain('sm:hidden')
+  })
+
+  it('keeps the no-city list on screen when the read for the visitor city fails', async () => {
+    settled([{ city: 'Phoenix', state: 'AZ' }])
+    const queryClient = createTestQueryClient()
+    // The page's server seed outlives a test client's zero gcTime.
+    queryClient.setQueryDefaults(labelQueryKeys.upcomingSummary('matador', ''), { gcTime: Infinity })
+    queryClient.setQueryData(
+      labelQueryKeys.upcomingSummary('matador', ''),
+      body([], 0, [show(1)], 1, { shows: 1, cities: 1 })
+    )
+    mockApiRequest.mockRejectedValue(new Error('503'))
+    renderWithProviders(<LabelUpcoming labelIdOrSlug="matador" labelId={1} labelName="Matador Records" />, {
+      queryClient,
+    })
+
+    await waitFor(() => expect(mockApiRequest).toHaveBeenCalled())
+    await waitFor(() =>
+      expect(queryClient.getQueryState(labelQueryKeys.upcomingSummary('matador', 'Phoenix,AZ'))?.status).toBe('error')
+    )
+    expect(screen.getByRole('heading', { name: /Upcoming from Matador Records/ })).toBeInTheDocument()
+    expect(upcomingRows()).toHaveLength(1)
+  })
+
+  it('puts "Show all" back after a failed open, and clicking it asks again', async () => {
+    settled([])
+    let openAttempts = 0
+    mockApiRequest.mockImplementation(async (url: string) => {
+      const search = new URL(url, 'http://test.local').searchParams
+      if (search.get('limit') === '10') {
+        return body([], 0, Array.from({ length: 10 }, (_, i) => show(i + 1)), 12, { shows: 12, cities: 1 })
+      }
+      openAttempts += 1
+      if (openAttempts === 1) throw new Error('500')
+      return body([], 0, Array.from({ length: 12 }, (_, i) => show(i + 1)), 12, { shows: 12, cities: 1 })
+    })
+    renderWithProviders(<LabelUpcoming labelIdOrSlug="matador" labelId={1} labelName="Matador Records" />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Show all 12 shows →' }))
+    const retry = await screen.findByRole('button', { name: 'Show all 12 shows →' })
+    expect(document.querySelector('.animate-spin')).toBeNull()
+    fireEvent.click(retry)
+    await waitFor(() => expect(upcomingRows()).toHaveLength(12))
+    expect(openAttempts).toBe(2)
+  })
+
+  it('leaves the venue and city cells readable to assistive tech on a phone', async () => {
+    settled([])
+    mockApiRequest.mockResolvedValue(body([], 0, [show(1)], 1, { shows: 1, cities: 1 }))
+    renderWithProviders(<LabelUpcoming labelIdOrSlug="matador" labelId={1} labelName="Matador Records" />)
+
+    const cells = within((await screen.findByText('Artist 1')).closest('tr')!).getAllByRole('cell')
+    expect(cells[2]).toHaveClass('max-sm:sr-only')
+    expect(cells[3]).toHaveClass('max-sm:sr-only')
+    expect(cells[2]).not.toHaveClass('max-sm:hidden')
   })
 })
