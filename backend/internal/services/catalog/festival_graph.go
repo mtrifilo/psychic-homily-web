@@ -25,7 +25,7 @@ import (
 // lineup-complete (no 30-node cap like the artist graph) per the PSY-1080
 // decision, but a runaway lineup must not produce an unbounded payload.
 // When the cap bites, the lineup ordering (festivalLineupOrderSQL: headliners,
-// then position, then name) decides who stays, so headliners are never the
+// then source position, then name) decides who stays, so headliners are never the
 // ones dropped.
 const festivalGraphMaxNodes = 150
 
@@ -280,6 +280,7 @@ func (s *FestivalService) queryFestivalLineup(festivalID uint) ([]festivalLineup
 			a.state AS state,
 			fa.billing_tier AS billing_tier
 		FROM festival_artists fa
+		JOIN festivals f ON f.id = fa.festival_id
 		JOIN artists a ON a.id = fa.artist_id
 		WHERE fa.festival_id = ?
 		ORDER BY ` + festivalLineupOrderSQL + `

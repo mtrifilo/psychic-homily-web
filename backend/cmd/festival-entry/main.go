@@ -144,6 +144,12 @@ func runFileImport(database *gorm.DB, festivalService *catalog.FestivalService, 
 		log.Fatalf("Missing required fields: name, series_slug, edition_year, start_date, end_date")
 	}
 
+	// Before any write and before the dry-run gate: a lineup entry the service
+	// would refuse must not first create its artist, nor pass a dry run.
+	if err := validateLineupInput(&input); err != nil {
+		log.Fatalf("%v", err)
+	}
+
 	stats := &importStats{}
 
 	fmt.Printf("Festival: %s (%s %d)\n", input.Name, input.SeriesSlug, input.EditionYear)
@@ -185,6 +191,22 @@ func runFileImport(database *gorm.DB, festivalService *catalog.FestivalService, 
 
 	// Print summary
 	printSummary(stats)
+}
+
+// validateLineupInput refuses a lineup_order or billing_tier the festival
+// service would reject. Empty values are allowed: the service defaults them
+// to "unknown" and "not_stated".
+func validateLineupInput(input *FestivalInput) error {
+	if input.LineupOrder != "" && !catalogm.FestivalLineupOrder(input.LineupOrder).IsValid() {
+		return fmt.Errorf("festival %q: invalid lineup_order %q: must be source or unknown", input.Name, input.LineupOrder)
+	}
+	for _, entry := range input.Lineup {
+		if entry.BillingTier != "" && !catalogm.BillingTier(entry.BillingTier).IsValid() {
+			return fmt.Errorf("festival %q: artist %q has invalid billing_tier %q: must be headliner, not_stated, dj or host",
+				input.Name, entry.Artist, entry.BillingTier)
+		}
+	}
+	return nil
 }
 
 // validateFestivalURLs holds the two festival columns that become an href to the
@@ -511,6 +533,10 @@ func runInteractiveMode(database *gorm.DB, festivalService *catalog.FestivalServ
 		}
 
 		billingTier := promptStringWithDefault(reader, "Billing tier (headliner/not_stated/dj/host)", "not_stated")
+		for !catalogm.BillingTier(billingTier).IsValid() {
+			fmt.Println("  Billing tier must be headliner, not_stated, dj or host.")
+			billingTier = promptStringWithDefault(reader, "Billing tier (headliner/not_stated/dj/host)", "not_stated")
+		}
 		day := promptStringOptional(reader, "Day (YYYY-MM-DD, optional)")
 		posStr := promptStringWithDefault(reader, "Position in the source's order (0 = first)", "0")
 		position, _ := strconv.Atoi(posStr)

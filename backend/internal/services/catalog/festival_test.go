@@ -721,11 +721,14 @@ func (suite *FestivalServiceIntegrationTestSuite) TestAddFestivalArtist_Duplicat
 	suite.Equal(apperrors.CodeFestivalArtistAlreadyInLineup, festErr.Code)
 }
 
-// The lineup reads headliners first, then the source's order (position),
-// then A to Z; not_stated, dj and host interleave by position because only a
-// headliner is a stated rank.
+// In a source-order edition the lineup reads headliners first, then the
+// source's order (position), then A to Z; not_stated, dj and host interleave
+// by position because only a headliner is a stated rank.
 func (suite *FestivalServiceIntegrationTestSuite) TestGetFestivalArtists_HeadlinersThenPositionThenName() {
 	festival := suite.createBasicFestival("Ordered Lineup Festival")
+	source := "source"
+	_, err := suite.festivalService.UpdateFestival(festival.ID, &contracts.UpdateFestivalRequest{LineupOrder: &source})
+	suite.Require().NoError(err)
 	add := func(name, tier string, position int) {
 		artist := suite.createTestArtistForFestival(name)
 		_, err := suite.festivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{
@@ -762,13 +765,16 @@ func (suite *FestivalServiceIntegrationTestSuite) TestGetFestivalArtists_Headlin
 	suite.Equal(0, resp[2].Position)
 }
 
-// With no known order every position is 0, so the lineup reads A to Z after
-// the headliners.
+// An edition whose order is unknown reads A to Z after the headliners, even
+// when its rows carry positions nobody has checked against a source.
 func (suite *FestivalServiceIntegrationTestSuite) TestGetFestivalArtists_NoOrderReadsAToZ() {
 	festival := suite.createBasicFestival("Alphabetical Lineup Festival")
-	for _, name := range []string{"Cherry", "Apple", "Banana"} {
+	suite.Equal("unknown", festival.LineupOrder)
+	for i, name := range []string{"Cherry", "Apple", "Banana"} {
 		artist := suite.createTestArtistForFestival(name)
-		_, err := suite.festivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{ArtistID: artist.ID})
+		_, err := suite.festivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{
+			ArtistID: artist.ID, Position: i,
+		})
 		suite.Require().NoError(err)
 	}
 	headliner := suite.createTestArtistForFestival("Zed Headliner")

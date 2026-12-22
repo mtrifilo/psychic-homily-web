@@ -154,6 +154,9 @@ func (s *FestivalGraphIntegrationSuite) TestGetFestivalGraph_EmptyLineup() {
 // are isolates.
 func (s *FestivalGraphIntegrationSuite) TestGetFestivalGraph_TierClustersAndCrossClusterFlags() {
 	fest := s.createFestival("Tier Fest 2026", "tier-fest", 2026, "2026-10-01")
+	source := "source"
+	_, err := s.svc.UpdateFestival(fest.ID, &contracts.UpdateFestivalRequest{LineupOrder: &source})
+	s.Require().NoError(err)
 
 	head1 := s.createArtist("Head One")
 	head2 := s.createArtist("Head Two")

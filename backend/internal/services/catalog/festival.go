@@ -496,13 +496,17 @@ func (s *FestivalService) DeleteFestival(festivalID uint) error {
 }
 
 // festivalLineupOrderSQL is the lineup order every lineup read shares, over
-// festival_artists aliased fa joined to artists aliased a: headliners first,
-// then the source's order (position), then A to Z. not_stated, dj and host
-// rows interleave by position, because only a headliner is a stated rank.
-// a.id is the final tiebreak so equal names still read the same way each time.
+// festival_artists aliased fa joined to festivals aliased f and artists
+// aliased a: headliners first, then the source's order (position), then A to
+// Z. not_stated, dj and host rows interleave by position, because only a
+// headliner is a stated rank. position counts only when the edition's
+// lineup_order is "source": an "unknown" edition reads A to Z whatever its
+// unchecked positions say. a.id is the final tiebreak so equal names still
+// read the same way each time.
 const festivalLineupOrderSQL = `
 	CASE WHEN fa.billing_tier = 'headliner' THEN 0 ELSE 1 END ASC,
-	fa.position ASC, a.name ASC, a.id ASC`
+	CASE WHEN f.lineup_order = 'source' THEN fa.position ELSE 0 END ASC,
+	a.name ASC, a.id ASC`
 
 // GetFestivalArtists retrieves the lineup for a festival
 func (s *FestivalService) GetFestivalArtists(festivalID uint, dayDate *string) ([]*contracts.FestivalArtistResponse, error) {
@@ -521,6 +525,7 @@ func (s *FestivalService) GetFestivalArtists(festivalID uint, dayDate *string) (
 
 	query := s.db.Table("festival_artists AS fa").
 		Select("fa.*").
+		Joins("JOIN festivals f ON f.id = fa.festival_id").
 		Joins("JOIN artists a ON a.id = fa.artist_id").
 		Where("fa.festival_id = ?", festivalID)
 	if dayDate != nil && *dayDate != "" {
