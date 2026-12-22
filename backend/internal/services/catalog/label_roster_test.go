@@ -148,8 +148,11 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelRosterPage_RowFields(
 	suite.Require().NoError(suite.db.Model(booked).Updates(map[string]any{"city": city, "state": state}).Error)
 	suite.createRosterArtist("Quiet", label.ID)
 
+	// Anchored once so the expected date cannot move if local midnight passes
+	// mid-test.
+	day2 := suite.rosterLocalMidnight(2)
 	suite.createRosterShow(booked.ID, other.ID, suite.rosterEvening(8), catalogm.ShowStatusApproved)
-	soonest := suite.createRosterShow(booked.ID, venue.ID, suite.rosterEvening(2), catalogm.ShowStatusApproved)
+	soonest := suite.createRosterShow(booked.ID, venue.ID, day2.Add(20*time.Hour), catalogm.ShowStatusApproved)
 	suite.Require().NoError(suite.db.Model(soonest).Update("slug", "the-soonest-show").Error)
 
 	page, _, err := suite.labelService.GetLabelRosterPage(label.ID, 10, 0)
@@ -165,7 +168,7 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelRosterPage_RowFields(
 	suite.Equal(contracts.LabelArtistNextShow{
 		ID:         soonest.ID,
 		Slug:       "the-soonest-show",
-		EventDate:  suite.rosterLocalMidnight(2).Format("2006-01-02"),
+		EventDate:  day2.Format("2006-01-02"),
 		VenueName:  "Fields Room",
 		VenueSlug:  *venue.Slug,
 		VenueCity:  "Honolulu",
@@ -217,7 +220,7 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelRosterPage_ExcludesCa
 // shared.NightStartHour) disagree about last night's shows, so a test pinned in
 // such a zone tells the two apart on every run, and the start of the local day
 // is hours in the past.
-func smallHoursZone(now time.Time) (string, *time.Location) {
+func (suite *LabelServiceIntegrationTestSuite) smallHoursZone(now time.Time) (string, *time.Location) {
 	offset := 3 - now.UTC().Hour() // hours east of UTC
 	if offset < -12 {
 		offset += 24
@@ -232,9 +235,7 @@ func smallHoursZone(now time.Time) (string, *time.Location) {
 		name = "Etc/GMT"
 	}
 	loc, err := time.LoadLocation(name)
-	if err != nil {
-		panic(err)
-	}
+	suite.Require().NoError(err)
 	return name, loc
 }
 
@@ -244,7 +245,7 @@ func smallHoursZone(now time.Time) (string, *time.Location) {
 // night it belongs to has not ended.
 func (suite *LabelServiceIntegrationTestSuite) TestGetLabelRosterPage_UpcomingIsTheVenueLocalDay() {
 	label := suite.createTestLabel("Boundary Label")
-	zone, loc := smallHoursZone(time.Now())
+	zone, loc := suite.smallHoursZone(time.Now())
 	slug := fmt.Sprintf("boundary-room-%d", time.Now().UnixNano())
 	venue := &catalogm.Venue{Name: "Boundary Room", Slug: &slug, City: "Anywhere", State: "XX", Timezone: &zone}
 	suite.Require().NoError(suite.db.Create(venue).Error)
