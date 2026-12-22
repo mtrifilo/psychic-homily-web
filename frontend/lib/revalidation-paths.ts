@@ -95,7 +95,13 @@ export const ALL_SHOW_DAY_PAGES = '/shows/[slug]/[month]/[day]'
  *   - Show pages embed artist + venue names (ShowResponse.artists/venues)
  *   - Release pages embed artist + label names (ReleaseDetailResponse)
  *   - Label pages embed roster artist names and slugs and catalog release
- *     titles, slugs, types and years (LabelArtistResponse, LabelReleaseResponse)
+ *     titles, slugs, types, years and dates, and the names and slugs of the
+ *     artists each release is credited to (LabelArtistResponse,
+ *     LabelReleaseResponse). An in-app release update cascades to them
+ *     (release-update in proxy-revalidation.ts); an out-of-band release fact
+ *     is never sent as renamed, so an import's change to a release's title,
+ *     date, year or credits reaches label pages only when their ISR window
+ *     turns over
  *   - Collection pages embed item entity names of every entity type
  *     (CollectionItemResponse.entity_name)
  *   - Scene + tag pages embed only counts → no rename cascade
