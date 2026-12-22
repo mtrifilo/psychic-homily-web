@@ -160,8 +160,11 @@ func TestLabelShowsEndToEnd(t *testing.T) {
 		get(t, "/labels/no-such-label/shows", http.StatusNotFound)
 	})
 
-	t.Run("bad page size", func(t *testing.T) {
+	t.Run("out-of-bounds params", func(t *testing.T) {
 		get(t, "/labels/matador-test/shows?limit=0", http.StatusUnprocessableEntity)
 		get(t, "/labels/matador-test/shows?limit=101", http.StatusUnprocessableEntity)
+		get(t, "/labels/matador-test/shows?near_limit=-1", http.StatusUnprocessableEntity)
+		get(t, "/labels/matador-test/shows?near_limit=101", http.StatusUnprocessableEntity)
+		get(t, "/labels/matador-test/shows?offset=-1", http.StatusUnprocessableEntity)
 	})
 }

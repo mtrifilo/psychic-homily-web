@@ -178,6 +178,17 @@ func (suite *ShowServiceIntegrationTestSuite) TestGetLabelUpcomingShows_NearThen
 	suite.Len(none.Everywhere.Shows, 6)
 	suite.Equal(int64(6), none.Everywhere.Total)
 
+	// Near cities with no show in them give an empty Near group, not an error.
+	unmatched := f.read(contracts.LabelUpcomingShowsQuery{
+		NearCities: []contracts.CityStateFilter{{City: "Tucson", State: "AZ"}},
+		NearLimit:  2,
+		Limit:      50,
+	})
+	suite.Empty(unmatched.Near.Shows)
+	suite.NotNil(unmatched.Near.Shows)
+	suite.Equal(int64(0), unmatched.Near.Total)
+	suite.Len(unmatched.Everywhere.Shows, 6)
+
 	// A Near cap of zero still counts the near shows and repeats nothing.
 	countOnly := f.read(contracts.LabelUpcomingShowsQuery{
 		NearCities: []contracts.CityStateFilter{{City: "Phoenix", State: "AZ"}},
