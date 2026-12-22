@@ -529,10 +529,10 @@ type radioCycleResult struct {
 
 // Each radio loop hands its cycle context only to reportRadioCycle; the cycle
 // bodies run without it. Shutdown stops a cycle through stopCh, checked between
-// stations and shows, and through runStationSyncWithShutdownCancel, which
-// cancels an open station run. A kill mid-cycle can leave a sync run row
-// 'running', a schedule scrape part-applied, or the janitor's reconciles
-// part-applied.
+// stations, between shows and between the janitor's retention batches, and
+// through runStationSyncWithShutdownCancel, which cancels an open station run.
+// A kill mid-cycle can leave a sync run row 'running', a schedule scrape
+// part-applied, or the janitor's reconciles part-applied.
 //
 // reportRadioCycle logs a failed result and records it on the running cycle's
 // run state (a no-op outside a managed cycle). The error is dropped exactly
@@ -1472,7 +1472,8 @@ func errorKindName(k errorKind) string {
 //
 // Any step's error fails the cycle, and the error names each failed step. The
 // affinity computation and the relationship sync end the cycle on failure; the
-// cycle goes on past a failed backbone, community or overview step. Rows:
+// cycle goes on past a failed backbone, community or overview step, and past a
+// sync whose links were written but whose radio sources were not. Rows:
 // artist relationship rows the sync created, updated or deleted.
 func (s *RadioFetchService) runAffinityCycle(ctx context.Context) radioCycleResult {
 	start := time.Now()
@@ -1510,6 +1511,9 @@ func (s *RadioFetchService) runAffinityCycle(ctx context.Context) radioCycleResu
 		"failed", syncResult.Failed,
 		"duration", time.Since(syncStart),
 	)
+	if syncResult.SourcesErr != nil {
+		stepErrs = append(stepErrs, fmt.Errorf("affinity-to-relationship sync: %w", syncResult.SourcesErr))
+	}
 
 	// PSY-1262: rebuild the Leiden community partition over the freshly-synced
 	// relationship graph. Non-fatal like the backbone step — on failure the
@@ -1953,22 +1957,31 @@ func (s *RadioFetchService) runBackfillSweep(lookback time.Duration) backfillSwe
 	return r
 }
 
-// runJanitorCycle is the nightly reconcile (PSY-1155). Three independent steps, each
-// guarded so one failure doesn't abort the others:
-//  1. lifecycle reconcile — active↔dormant by grid membership on schedule-authoritative
-//     stations, by episode idle elsewhere (PSY-1348; the active/historical split);
-//  2. play_count reconcile — correct denormalized counts against radio_plays;
-//  3. backfill straggler sweep — a wider-lookback pass for aired incomplete episodes the
-//     hourly post-air sweep missed.
+// runJanitorCycle is the nightly reconcile. Its steps, in order:
+//  1. lifecycle reconcile: active and dormant by grid membership on
+//     schedule-authoritative stations, by episode idle elsewhere;
+//  2. play_count reconcile: correct denormalized counts against radio_plays;
+//  3. sync run retention: delete the radio_sync_runs rows, and with them their
+//     radio_sync_run_errors rows, that started more than radioSyncRunRetention
+//     before the cycle began, in batches, stopping between batches on shutdown;
+//  4. backfill straggler sweep: a wider-lookback pass for aired incomplete
+//     episodes the hourly post-air sweep missed;
+//  5. fetch-outage escalation: stations whose fetch watermark is stale;
+//  6. show fetch-streak escalation: single shows in a consecutive fetch-failure
+//     streak on an otherwise healthy station.
 //
-// The fast DB reconciles (1, 2) run before the slow provider-HTTP sweep (3), so a
-// shutdown mid-sweep still leaves the reconciles done.
+// The reconciles and retention (1 to 3) run before the slow provider-HTTP sweep
+// (4), so a shutdown mid-sweep still leaves them done. The lifecycle reconcile,
+// the retention cut-off and both escalations measure from the one time.Now()
+// reading the cycle takes at its start.
 //
 // Any step's error fails the cycle, and the error names each failed step; every step
-// still runs. The straggler sweep counts as failed by the backfill sweep's rule
-// (backfillSweepResult.failure). Rows: database rows the cycle changed, which is
-// shows moved between active and dormant, plus episodes whose play count was
-// corrected, plus episodes the straggler sweep imported.
+// still runs. Retention stopped by shutdown is not an error, and the runs it left
+// are deleted by a later cycle. The straggler sweep counts as failed by the
+// backfill sweep's rule (backfillSweepResult.failure). Rows: database rows the
+// cycle changed, which is shows moved between active and dormant, plus episodes
+// whose play count was corrected, plus sync runs deleted, plus episodes the
+// straggler sweep imported.
 func (s *RadioFetchService) runJanitorCycle() radioCycleResult {
 	now := time.Now()
 	var stepErrs []error
@@ -1982,6 +1995,12 @@ func (s *RadioFetchService) runJanitorCycle() radioCycleResult {
 	pcCorrected, err := s.radioService.ReconcilePlayCounts()
 	if err != nil {
 		stepErrs = append(stepErrs, fmt.Errorf("play_count reconcile: %w", err))
+	}
+
+	runsDeleted, retentionStopped, err := s.radioService.deleteSyncRunsStartedBefore(
+		now.Add(-radioSyncRunRetention), radioSyncRunDeleteBatchSize, s.stopCh)
+	if err != nil {
+		stepErrs = append(stepErrs, fmt.Errorf("sync run retention: %w", err))
 	}
 
 	sweep := s.runBackfillSweep(time.Duration(s.janitorBackfillLookbackDays) * 24 * time.Hour)
@@ -2024,6 +2043,8 @@ func (s *RadioFetchService) runJanitorCycle() radioCycleResult {
 		"shows_promoted", promoted,
 		"shows_demoted", demoted,
 		"play_counts_corrected", pcCorrected,
+		"sync_runs_deleted", runsDeleted,
+		"sync_run_retention_stopped", retentionStopped,
 		"backfill_shows_processed", sweep.processed,
 		"backfill_shows_completed", sweep.completed,
 		"fetch_outages_escalated", outagesEscalated,
@@ -2031,7 +2052,7 @@ func (s *RadioFetchService) runJanitorCycle() radioCycleResult {
 		"duration", time.Since(now),
 	)
 	return radioCycleResult{
-		rows: promoted + demoted + pcCorrected + sweep.episodes,
+		rows: promoted + demoted + pcCorrected + runsDeleted + sweep.episodes,
 		err:  errors.Join(stepErrs...),
 	}
 }

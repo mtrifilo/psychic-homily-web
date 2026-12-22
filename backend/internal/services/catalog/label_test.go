@@ -1,12 +1,15 @@
 package catalog
 
 import (
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/suite"
 	"gorm.io/gorm"
 
 	apperrors "psychic-homily-backend/internal/errors"
+	authm "psychic-homily-backend/internal/models/auth"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/testutil"
@@ -53,6 +56,7 @@ func (suite *LabelServiceIntegrationTestSuite) TearDownTest() {
 	_, _ = sqlDB.Exec("DELETE FROM show_venues")
 	_, _ = sqlDB.Exec("DELETE FROM shows")
 	_, _ = sqlDB.Exec("DELETE FROM artists")
+	_, _ = sqlDB.Exec("DELETE FROM users")
 }
 
 func TestLabelServiceIntegrationTestSuite(t *testing.T) {
@@ -76,6 +80,15 @@ func (suite *LabelServiceIntegrationTestSuite) createTestArtistForLabel(name str
 	err := suite.db.Create(artist).Error
 	suite.Require().NoError(err)
 	return artist
+}
+
+// createTestEditor returns the id of a new user, the person behind a
+// hand-made label link.
+func (suite *LabelServiceIntegrationTestSuite) createTestEditor() uint {
+	email := fmt.Sprintf("label-editor-%d@test.com", time.Now().UnixNano())
+	user := &authm.User{Email: &email, IsActive: true, EmailVerified: true}
+	suite.Require().NoError(suite.db.Create(user).Error)
+	return user.ID
 }
 
 func (suite *LabelServiceIntegrationTestSuite) createTestReleaseForLabel(title string) *catalogm.Release {
@@ -356,7 +369,7 @@ func (suite *LabelServiceIntegrationTestSuite) TestListLabels_ArtistAndReleaseCo
 	label := suite.createTestLabel("Counted Label")
 
 	artist := suite.createTestArtistForLabel("Label Artist")
-	suite.db.Exec("INSERT INTO artist_labels (artist_id, label_id) VALUES (?, ?)", artist.ID, label.ID)
+	suite.db.Exec("INSERT INTO artist_labels (artist_id, label_id, source) VALUES (?, ?, 'unknown')", artist.ID, label.ID)
 
 	release := suite.createTestReleaseForLabel("Label Release")
 	suite.db.Exec("INSERT INTO release_labels (release_id, label_id) VALUES (?, ?)", release.ID, label.ID)
@@ -607,7 +620,7 @@ func (suite *LabelServiceIntegrationTestSuite) TestDeleteLabel_CascadesJunctions
 	artist := suite.createTestArtistForLabel("Cascade Artist")
 	release := suite.createTestReleaseForLabel("Cascade Release")
 
-	suite.db.Exec("INSERT INTO artist_labels (artist_id, label_id) VALUES (?, ?)", artist.ID, created.ID)
+	suite.db.Exec("INSERT INTO artist_labels (artist_id, label_id, source) VALUES (?, ?, 'unknown')", artist.ID, created.ID)
 	suite.db.Exec("INSERT INTO release_labels (release_id, label_id) VALUES (?, ?)", release.ID, created.ID)
 
 	err := suite.labelService.DeleteLabel(created.ID)
@@ -633,8 +646,8 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelRoster_Success() {
 	artist1 := suite.createTestArtistForLabel("Artist Alpha")
 	artist2 := suite.createTestArtistForLabel("Artist Beta")
 
-	suite.db.Exec("INSERT INTO artist_labels (artist_id, label_id) VALUES (?, ?)", artist1.ID, label.ID)
-	suite.db.Exec("INSERT INTO artist_labels (artist_id, label_id) VALUES (?, ?)", artist2.ID, label.ID)
+	suite.db.Exec("INSERT INTO artist_labels (artist_id, label_id, source) VALUES (?, ?, 'unknown')", artist1.ID, label.ID)
+	suite.db.Exec("INSERT INTO artist_labels (artist_id, label_id, source) VALUES (?, ?, 'unknown')", artist2.ID, label.ID)
 
 	resp, err := suite.labelService.GetLabelRoster(label.ID)
 
@@ -722,8 +735,8 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabel_WithCounts() {
 	artist2 := suite.createTestArtistForLabel("Count Artist 2")
 	release1 := suite.createTestReleaseForLabel("Count Release 1")
 
-	suite.db.Exec("INSERT INTO artist_labels (artist_id, label_id) VALUES (?, ?)", artist1.ID, label.ID)
-	suite.db.Exec("INSERT INTO artist_labels (artist_id, label_id) VALUES (?, ?)", artist2.ID, label.ID)
+	suite.db.Exec("INSERT INTO artist_labels (artist_id, label_id, source) VALUES (?, ?, 'unknown')", artist1.ID, label.ID)
+	suite.db.Exec("INSERT INTO artist_labels (artist_id, label_id, source) VALUES (?, ?, 'unknown')", artist2.ID, label.ID)
 	suite.db.Exec("INSERT INTO release_labels (release_id, label_id) VALUES (?, ?)", release1.ID, label.ID)
 
 	resp, err := suite.labelService.GetLabel(label.ID)
@@ -753,7 +766,7 @@ func (suite *LabelServiceIntegrationTestSuite) TestAddReleaseToLabel_SetsCatalog
 	release := suite.createTestReleaseForLabel("CN First Release")
 
 	cat := "CRE001"
-	err := suite.labelService.AddReleaseToLabel(label.ID, release.ID, &cat, false)
+	err := suite.labelService.AddReleaseToLabel(label.ID, release.ID, &cat, false, suite.createTestEditor())
 
 	suite.Require().NoError(err)
 	stored := suite.storedCatalogNumber(release.ID, label.ID)
@@ -766,12 +779,12 @@ func (suite *LabelServiceIntegrationTestSuite) TestAddReleaseToLabel_WriteOncePr
 	release := suite.createTestReleaseForLabel("Write-Once Release")
 
 	first := "CRE001"
-	suite.Require().NoError(suite.labelService.AddReleaseToLabel(label.ID, release.ID, &first, false))
+	suite.Require().NoError(suite.labelService.AddReleaseToLabel(label.ID, release.ID, &first, false, suite.createTestEditor()))
 
 	// Re-link with a different number but no overwrite → existing is preserved
 	// (the default write-once behavior the discography backfill relies on).
 	second := "CRE999"
-	suite.Require().NoError(suite.labelService.AddReleaseToLabel(label.ID, release.ID, &second, false))
+	suite.Require().NoError(suite.labelService.AddReleaseToLabel(label.ID, release.ID, &second, false, suite.createTestEditor()))
 
 	stored := suite.storedCatalogNumber(release.ID, label.ID)
 	suite.Require().NotNil(stored)
@@ -783,11 +796,11 @@ func (suite *LabelServiceIntegrationTestSuite) TestAddReleaseToLabel_OverwriteUp
 	release := suite.createTestReleaseForLabel("Overwrite Release")
 
 	first := "CRE001"
-	suite.Require().NoError(suite.labelService.AddReleaseToLabel(label.ID, release.ID, &first, false))
+	suite.Require().NoError(suite.labelService.AddReleaseToLabel(label.ID, release.ID, &first, false, suite.createTestEditor()))
 
 	// Explicit opt-in correction path: overwrite the existing number.
 	corrected := "CRE042"
-	suite.Require().NoError(suite.labelService.AddReleaseToLabel(label.ID, release.ID, &corrected, true))
+	suite.Require().NoError(suite.labelService.AddReleaseToLabel(label.ID, release.ID, &corrected, true, suite.createTestEditor()))
 
 	stored := suite.storedCatalogNumber(release.ID, label.ID)
 	suite.Require().NotNil(stored)
@@ -799,10 +812,10 @@ func (suite *LabelServiceIntegrationTestSuite) TestAddReleaseToLabel_OverwriteWi
 	release := suite.createTestReleaseForLabel("Overwrite Nil Release")
 
 	first := "CRE001"
-	suite.Require().NoError(suite.labelService.AddReleaseToLabel(label.ID, release.ID, &first, false))
+	suite.Require().NoError(suite.labelService.AddReleaseToLabel(label.ID, release.ID, &first, false, suite.createTestEditor()))
 
 	// overwrite=true with a nil number must NOT null out the existing number.
-	suite.Require().NoError(suite.labelService.AddReleaseToLabel(label.ID, release.ID, nil, true))
+	suite.Require().NoError(suite.labelService.AddReleaseToLabel(label.ID, release.ID, nil, true, suite.createTestEditor()))
 
 	stored := suite.storedCatalogNumber(release.ID, label.ID)
 	suite.Require().NotNil(stored)

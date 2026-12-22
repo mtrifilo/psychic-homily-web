@@ -47,10 +47,19 @@ func (Label) TableName() string {
 	return "labels"
 }
 
-// ArtistLabel represents the junction table between artists and labels
+// ArtistLabel represents the junction table between artists and labels.
+//
+// Every writer names a Source. The field has no default tag, so a struct left
+// with an empty Source inserts "" and the foreign key refuses it; the column's
+// DEFAULT 'unknown' applies only to SQL that leaves the column out. AssertedByUserID is set only when Source is editor (a CHECK
+// enforces it) and is never serialized. CreatedAt nil means the row was
+// recorded before sources were kept.
 type ArtistLabel struct {
-	ArtistID uint `gorm:"primaryKey;column:artist_id"`
-	LabelID  uint `gorm:"primaryKey;column:label_id"`
+	ArtistID         uint       `gorm:"primaryKey;column:artist_id"`
+	LabelID          uint       `gorm:"primaryKey;column:label_id"`
+	Source           string     `json:"-" gorm:"column:source;size:20;not null"`
+	AssertedByUserID *uint      `json:"-" gorm:"column:asserted_by_user_id"`
+	CreatedAt        *time.Time `json:"-" gorm:"column:created_at"`
 }
 
 // TableName specifies the table name for ArtistLabel

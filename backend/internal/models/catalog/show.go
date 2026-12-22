@@ -24,7 +24,9 @@ const (
 	ShowSourceDiscovery ShowSource = "discovery" // Automatically imported from the discovery app
 )
 
-// DataSource constants for provenance tracking across all entities
+// DataSource constants for provenance tracking on the entity tables other than
+// releases, whose data_source holds a connection fact source
+// (ConnectionFactSource*).
 const (
 	DataSourceUser          = "user"
 	DataSourceAIExtraction  = "ai_extraction"
