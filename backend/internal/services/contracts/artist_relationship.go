@@ -170,20 +170,28 @@ type MusicBrainzArtistRelsResult struct {
 	MemberOfUpserted    int64 `json:"member_of_upserted"`
 	SideProjectUpserted int64 `json:"side_project_upserted"`
 	ArtistsScanned      int   `json:"artists_scanned"`
-	LookupsFailed       int   `json:"lookups_failed"`
-	PeersSkipped        int   `json:"peers_skipped"`
+	// LookupsFailed counts lookups that ended in an error other than being
+	// refused unsent: every attempt declined, "not found", or any other error.
+	LookupsFailed int `json:"lookups_failed"`
+	PeersSkipped  int `json:"peers_skipped"`
+	// RequestsSent counts requests the pass sent to MusicBrainz, retries
+	// included, whatever the answer.
+	RequestsSent int `json:"requests_sent"`
 	// LookupsDeclinedRecovered counts lookups MusicBrainz declined at least
 	// once that then succeeded.
 	LookupsDeclinedRecovered int `json:"lookups_declined_recovered"`
 	// LookupRetries counts attempts made again after a declined or refused
 	// attempt, across all lookups.
 	LookupRetries int `json:"lookup_retries"`
-	// LookupsGaveUp counts lookups that failed because every attempt was
-	// declined, or refused unsent during a Retry-After pause; each is also in
-	// LookupsFailed.
+	// LookupsGaveUp counts lookups that failed because MusicBrainz declined
+	// every request they sent; each is also in LookupsFailed.
 	LookupsGaveUp int `json:"lookups_gave_up"`
-	// LookupsNotAttempted counts artists left unlooked-up because the pass
-	// stopped once the MusicBrainz client stopped retrying.
+	// LookupsNotFound counts lookups MusicBrainz answered with "not found";
+	// each is also in LookupsFailed.
+	LookupsNotFound int `json:"lookups_not_found"`
+	// LookupsNotAttempted counts artists the pass did not look up: each lookup
+	// the client refused without sending a request, and every artist left
+	// once the pass stopped early.
 	LookupsNotAttempted int `json:"lookups_not_attempted"`
 	// BackoffWait is the time the pass's lookups waited for the client's
 	// back-off.

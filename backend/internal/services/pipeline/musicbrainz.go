@@ -223,10 +223,14 @@ type mbGate struct {
 	giveUpLimit    int
 }
 
-// DeclineStats accumulates what decline handling did during the calls of a
-// view from WithDeclineStats. It is not safe for concurrent use: give each
-// sequential caller its own.
+// DeclineStats accumulates the requests a view from WithDeclineStats sent and
+// what decline handling did during its calls. It is not safe for concurrent
+// use: give each sequential caller its own.
 type DeclineStats struct {
+	// Requests counts requests this view handed to its HTTP transport,
+	// retries included, whatever the answer. A request refused unsent during
+	// a Retry-After pause is not one.
+	Requests int
 	// Declines counts attempts MusicBrainz declined.
 	Declines int
 	// Retries counts attempts made again after a declined attempt, or after
@@ -267,6 +271,15 @@ type DeclinedError struct {
 	// RetriesSuspended reports that the view would retry, but giveUpLimit of
 	// its requests in a row had already given up, so it did not wait or retry.
 	RetriesSuspended bool
+}
+
+// StatusError reports an answer other than 200 that is not a decline.
+type StatusError struct {
+	StatusCode int
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("unexpected status code: %d", e.StatusCode)
 }
 
 func (e *DeclinedError) Error() string {
@@ -898,6 +911,12 @@ func parseRetryAfter(v string, now time.Time) time.Duration {
 	return 0
 }
 
+func (s *DeclineStats) addRequest() {
+	if s != nil {
+		s.Requests++
+	}
+}
+
 func (s *DeclineStats) addRetry() {
 	if s != nil {
 		s.Retries++
@@ -971,8 +990,8 @@ func (s *DeclineStats) addBackoffWait(d time.Duration) {
 }
 
 // doRequestCtx performs a context-bound HTTP GET with proper headers. A 429 or
-// 503 extends the client's back-off and returns a *DeclinedError; a 200 resets
-// the pause growth.
+// 503 extends the client's back-off and returns a *DeclinedError; any other
+// answer but 200 returns a *StatusError; a 200 resets the pause growth.
 func (c *MusicBrainzClient) doRequestCtx(ctx context.Context, url string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
@@ -981,6 +1000,7 @@ func (c *MusicBrainzClient) doRequestCtx(ctx context.Context, url string) ([]byt
 	req.Header.Set("User-Agent", mbUserAgent)
 	req.Header.Set("Accept", "application/json")
 
+	c.stats.addRequest()
 	resp, err := c.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("request failed: %w", err)
@@ -997,7 +1017,7 @@ func (c *MusicBrainzClient) doRequestCtx(ctx context.Context, url string) ([]byt
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("unexpected status code: %d", resp.StatusCode)
+		return nil, &StatusError{StatusCode: resp.StatusCode}
 	}
 
 	body, err := io.ReadAll(resp.Body)
