@@ -78,8 +78,9 @@ func TestFestivalBillingTierNotStatedMigration(t *testing.T) {
 	addedAfterUp := insertLineupRow(t, db, festivalID, "Mig added after up", nil, 0)
 	tier, _ := lineupRow(t, db, addedAfterUp)
 	assert.Equal(t, "not_stated", tier)
-	// A guessed level cannot come back through a write that skips the service.
-	assert.Error(t, db.Exec(`UPDATE festival_artists SET billing_tier = 'mid_card' WHERE id = ?`, addedAfterUp).Error)
+	// A row holding a value outside every list stays writable: a merge that
+	// re-points it must not fail.
+	require.NoError(t, db.Exec(`UPDATE festival_artists SET position = 6 WHERE id = ?`, strayRow).Error)
 	var lineupOrder string
 	require.NoError(t, db.Raw(`SELECT lineup_order FROM festivals WHERE id = ?`, festivalID).Scan(&lineupOrder).Error)
 	assert.Equal(t, "unknown", lineupOrder)

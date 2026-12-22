@@ -1,7 +1,5 @@
 ALTER TABLE festivals DROP COLUMN IF EXISTS lineup_order;
 
-ALTER TABLE festival_artists DROP CONSTRAINT IF EXISTS festival_artists_billing_tier_check;
-
 ALTER TABLE festival_artists ALTER COLUMN billing_tier SET DEFAULT 'mid_card';
 
 -- A row someone has since re-levelled (for example to headliner) keeps the

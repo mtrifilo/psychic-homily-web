@@ -36,7 +36,8 @@ export function isValidLineupOrder(value: string): boolean {
  *
  * With `lineup_order: "source"` the array IS the source's order, so an act
  * with no explicit position takes its index. Otherwise only an explicit
- * position is sent, and the API's default (0) leaves the lineup reading A to Z.
+ * position is sent; without one the API puts the act after the current last
+ * act when the festival's stored order is "source", and at 0 otherwise.
  */
 export function lineupPosition(
   lineupOrder: string | undefined,

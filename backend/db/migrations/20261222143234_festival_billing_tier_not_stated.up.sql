@@ -28,14 +28,11 @@ WHERE billing_tier IN ('sub_headliner', 'mid_card', 'undercard', 'local');
 
 ALTER TABLE festival_artists ALTER COLUMN billing_tier SET DEFAULT 'not_stated';
 
--- Every write from here on must use the new vocabulary, so a writer that skips
--- the festival service cannot bring a guessed level back. NOT VALID: the old
--- API accepted any string, and an existing value outside the list must not
--- fail this migration; such a row is left as it is (readers treat an unknown
--- value as not stated) and is checked again the next time it is written.
-ALTER TABLE festival_artists
-    ADD CONSTRAINT festival_artists_billing_tier_check
-    CHECK (billing_tier IN ('headliner', 'not_stated', 'dj', 'host')) NOT VALID;
+-- billing_tier gets no CHECK here. The old API accepted any string, so a row
+-- may hold a value outside every list; a CHECK (even NOT VALID) would refuse
+-- every later UPDATE of such a row, artist and venue merges included. The
+-- festival service validates every write, and readers treat a value outside
+-- the vocabulary as not stated.
 
 -- lineup_order says what festival_artists.position means for this edition:
 --   source  = positions follow the order on the poster or the festival's own
