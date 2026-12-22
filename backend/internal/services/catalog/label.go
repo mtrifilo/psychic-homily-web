@@ -487,11 +487,12 @@ func (s *LabelService) GetLabelRoster(labelID uint) ([]*contracts.LabelArtistRes
 // the release date, or January 1 of the release year when only the year is
 // known, so a year-only release sits among that year's releases (after the
 // ones dated later that year) rather than after every dated release. A
-// release with neither a date nor a year above zero has no sort day and sorts
-// last. The year guard keeps make_date from failing the whole read on a bad
-// stored year.
+// release with neither a date nor a year from 1 to 9999 has no sort day and
+// sorts last. release_year is an unchecked integer, and make_date fails the
+// whole statement on a year it cannot represent (zero, or past 5874897), so
+// only four-digit years reach it.
 const labelCatalogSortDay = "COALESCE(releases.release_date, " +
-	"CASE WHEN releases.release_year > 0 THEN make_date(releases.release_year, 1, 1) END)"
+	"CASE WHEN releases.release_year BETWEEN 1 AND 9999 THEN make_date(releases.release_year, 1, 1) END)"
 
 // labelCatalogOrder is the catalog's full order. Title then id make it total,
 // so pages never overlap or skip a row.
@@ -591,6 +592,12 @@ func (s *LabelService) GetLabelCatalog(labelID uint, page contracts.LabelCatalog
 // creditedReleaseArtists (frontend/features/releases/releaseSearchFacts.ts):
 // the main credits in credit position order, or the first credited artist when
 // there is no main credit; blank names are skipped. Keep the two in step.
+//
+// Credit position order is artist_releases.position, as the release detail
+// payload sorts it. That payload leaves ties in position unordered; here they
+// break by artist id so the result is stable. A main credit is unique per
+// artist (the key is artist, release, role), so the main list cannot repeat an
+// artist.
 func (s *LabelService) creditedArtistsByRelease(releaseIDs []uint) (map[uint][]contracts.ReleaseListArtist, error) {
 	result := make(map[uint][]contracts.ReleaseListArtist, len(releaseIDs))
 	if len(releaseIDs) == 0 {

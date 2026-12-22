@@ -30069,7 +30069,7 @@ export interface operations {
         parameters: {
             query?: {
                 /**
-                 * @description Page size (max 100). Omit to get the whole catalog.
+                 * @description Page size (max 100). Omit to get every release from offset on, the whole catalog when offset is also omitted.
                  * @example 10
                  */
                 limit?: number;

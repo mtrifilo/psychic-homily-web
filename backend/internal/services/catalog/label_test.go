@@ -784,6 +784,7 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelCatalog_NewestFirstYe
 	suite.catalogRelease(label.ID, "Dated 2010", day("2010-05-01"), year(2010))
 	suite.catalogRelease(label.ID, "Year only 2024", nil, year(2024))
 	suite.catalogRelease(label.ID, "Zero year", nil, year(0))
+	suite.catalogRelease(label.ID, "Year past make_date", nil, year(6000000))
 	suite.catalogRelease(label.ID, "Dated 2024 February", day("2024-02-10"), year(2024))
 	suite.catalogRelease(label.ID, "Undated A", nil, nil)
 	suite.catalogRelease(label.ID, "Year only 2023", nil, year(2023))
@@ -793,7 +794,7 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelCatalog_NewestFirstYe
 	resp, total, err := suite.labelService.GetLabelCatalog(label.ID, contracts.LabelCatalogPage{})
 
 	suite.Require().NoError(err)
-	suite.Equal(int64(9), total)
+	suite.Equal(int64(10), total)
 	suite.Equal([]string{
 		"Dated 2024 June",
 		"Dated 2024 February",
@@ -803,8 +804,9 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelCatalog_NewestFirstYe
 		"Dated 2010",
 		"Undated A",
 		"Undated B",
+		"Year past make_date",
 		"Zero year",
-	}, catalogTitles(resp))
+	}, catalogTitles(resp), "a year make_date cannot represent sorts as undated instead of failing the read")
 
 	suite.Require().NotNil(resp[0].ReleaseDate)
 	suite.Equal("2024-06-01", *resp[0].ReleaseDate, "release_date is a bare day")
@@ -853,6 +855,10 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelCatalog_PagingAndTota
 	suite.Equal(catalogTitles(full), paged, "pages join into the full list with no gap or overlap")
 	suite.Equal([]string{"Release 2020", "Release 2019", "Release 2018", "Release 2017", "Release 2016"}, paged)
 
+	rest, _, err := suite.labelService.GetLabelCatalog(label.ID, contracts.LabelCatalogPage{Offset: 3})
+	suite.Require().NoError(err)
+	suite.Equal([]string{"Release 2017", "Release 2016"}, catalogTitles(rest), "offset without limit returns every release from offset on")
+
 	past, total, err := suite.labelService.GetLabelCatalog(label.ID, contracts.LabelCatalogPage{Limit: 2, Offset: 10})
 	suite.Require().NoError(err)
 	suite.Empty(past)
@@ -898,7 +904,11 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelCatalog_NoLimitReturn
 	suite.Equal(catNum, *got.CatalogNumber)
 	suite.NotNil(got.Artists)
 	suite.Empty(got.Artists)
-	suite.Equal("Release 119", resp[1].Title)
+	wantTitles := []string{"Newest"}
+	for i := size - 1; i >= 0; i-- {
+		wantTitles = append(wantTitles, fmt.Sprintf("Release %03d", i))
+	}
+	suite.Equal(wantTitles, catalogTitles(resp), "the whole catalog comes back newest first")
 }
 
 func (suite *LabelServiceIntegrationTestSuite) TestGetLabelCatalog_CreditedArtists() {
@@ -908,13 +918,17 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelCatalog_CreditedArtis
 	suite.creditArtist(split.ID, "Second Main", catalogm.ArtistReleaseRoleMain, 1)
 	suite.creditArtist(split.ID, "Guest", catalogm.ArtistReleaseRoleFeatured, 2)
 	first := suite.creditArtist(split.ID, "First Main", catalogm.ArtistReleaseRoleMain, 0)
-	// One artist credited twice (main and producer) still appears once.
+	// A main credit is unique per artist, so a second role does not repeat it.
 	suite.creditExistingArtist(split.ID, first.ID, catalogm.ArtistReleaseRoleProducer, 3)
 	suite.creditArtist(split.ID, "   ", catalogm.ArtistReleaseRoleMain, 4)
 
 	noMain := suite.catalogRelease(label.ID, "No Main", nil, nil)
 	suite.creditArtist(noMain.ID, "Later Producer", catalogm.ArtistReleaseRoleProducer, 1)
 	suite.creditArtist(noMain.ID, "Earliest Featured", catalogm.ArtistReleaseRoleFeatured, 0)
+
+	blankFirst := suite.catalogRelease(label.ID, "Blank First", nil, nil)
+	suite.creditArtist(blankFirst.ID, " ", catalogm.ArtistReleaseRoleMain, 0)
+	suite.creditArtist(blankFirst.ID, "Named Featured", catalogm.ArtistReleaseRoleFeatured, 1)
 
 	suite.catalogRelease(label.ID, "Uncredited", nil, nil)
 
@@ -930,6 +944,8 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelCatalog_CreditedArtis
 	suite.Equal(first.ID, byTitle["Split"].Artists[0].ID)
 	suite.Equal([]string{"Earliest Featured"}, creditedNames(byTitle["No Main"].Artists),
 		"no main credit falls back to the first credited artist")
+	suite.Equal([]string{"Named Featured"}, creditedNames(byTitle["Blank First"].Artists),
+		"a blank main credit is skipped and the first named credit is used")
 	suite.NotNil(byTitle["Uncredited"].Artists)
 	suite.Empty(byTitle["Uncredited"].Artists)
 }

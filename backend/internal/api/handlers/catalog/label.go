@@ -475,11 +475,12 @@ func (h *LabelHandler) GetLabelRosterHandler(ctx context.Context, req *GetLabelR
 
 // GetLabelCatalogRequest represents the request for getting a label's releases
 //
-// Omitting limit returns the whole catalog. That path exists for callers that
-// render the full list; new callers should pass limit.
+// Omitting limit returns every release from offset on (the whole catalog when
+// offset is also omitted). That path exists for callers that render the full
+// list; new callers should pass limit.
 type GetLabelCatalogRequest struct {
 	LabelID string `path:"label_id" doc:"Label ID or slug" example:"sub-pop"`
-	Limit   int    `query:"limit" required:"false" minimum:"1" maximum:"100" doc:"Page size (max 100). Omit to get the whole catalog." example:"10"`
+	Limit   int    `query:"limit" required:"false" minimum:"1" maximum:"100" doc:"Page size (max 100). Omit to get every release from offset on, the whole catalog when offset is also omitted." example:"10"`
 	Offset  int    `query:"offset" required:"false" minimum:"0" doc:"Number of releases to skip" example:"0"`
 }
 
