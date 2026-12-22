@@ -29,9 +29,10 @@ type LabelUpcomingShowsQuery struct {
 // caller paging Everywhere must send the same NearCities and NearLimit on every
 // page and keep the Near group it rendered first. Near can still change between
 // page reads (a near show passing venue-local midnight, an approval or a
-// cancellation), which shifts the Everywhere offsets: a later page can then skip
-// one row or repeat a row already shown, so a client appending pages should
-// drop rows whose id it has already rendered.
+// cancellation), and any show can leave the set at its venue's midnight; either
+// shifts the Everywhere offsets, so a later page can skip or repeat rows (up to
+// NearLimit from Near alone, more if Everywhere rows also left). A client
+// appending pages should drop rows whose id it has already rendered.
 type LabelUpcomingShowsResult struct {
 	Near       LabelUpcomingShowsGroup
 	Everywhere LabelUpcomingShowsGroup

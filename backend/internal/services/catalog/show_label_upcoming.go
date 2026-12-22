@@ -120,7 +120,11 @@ func (s *ShowService) GetLabelUpcomingShows(labelID uint, q contracts.LabelUpcom
 			}
 		}
 
-		// One bill read for both groups, on tx.
+		// One bill read for both groups, on tx. fetchBillsForShows logs and
+		// swallows its own errors, but a failed statement aborts this
+		// transaction, so the commit below fails and the request answers 500
+		// rather than listing rows with blank bills. That is deliberate here:
+		// a row is listed only because of its bill.
 		inTx := ShowService{db: tx, geocoder: s.geocoder}
 		responses := inTx.buildShowResponses(append(near, everywhere...))
 		result.Near.Shows = responses[:len(near)]
@@ -128,7 +132,7 @@ func (s *ShowService) GetLabelUpcomingShows(labelID uint, q contracts.LabelUpcom
 		return nil
 	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("label upcoming shows: %w", err)
 	}
 	return result, nil
 }
