@@ -1,0 +1,539 @@
+/**
+ * carbonhouse-events: the event list of the Carbonhouse (AXS) venue CMS, read
+ * as HTML. The CMS serves the same event cards in two shapes:
+ *  - a full page (/events, /events/all, /venues/<venue>, ...), the cards
+ *    sitting in its event list;
+ *  - the list's load-more route, /events/events_ajax/<offset>?..., whose body
+ *    is a JSON string of card markup, and the empty string past the end.
+ *
+ * Requests and paging: a recipe URL may write "{offset}" as the events_ajax
+ * path segment; the first request puts 0 there, and a literal offset is read
+ * as written. An events_ajax page that gives cards asks for the next offset,
+ * this one plus the URL's per_page, with the rest of the URL kept: the site's
+ * own script steps the same way. Stepping by the cards a page gave instead
+ * would reach an offset equal to the list's length, which a recorded server
+ * (Neumos, Dec 2026) answered with the first page again, as it answered every
+ * offset that is not a multiple of per_page; the multiples past the end were
+ * empty. So per_page must be one the server honours: a server that caps a page
+ * below it has the events between skipped. An events_ajax URL with no per_page
+ * fails. The walk ends at the first empty answer, or once a page's last card
+ * falls on or after the run's date bound (the list is in date order);
+ * MAX_FEED_PAGES caps it. A
+ * full page carrying the CMS's "More Events" button (#loadMoreEvents) goes on
+ * to events_ajax at the button's data-offset, with the query the site's own
+ * script builds from the button (category, venue, team, exclude, per_page from
+ * data-increment, came_from_page). A button with no data-increment (an older
+ * theme whose offset does not match its cards) fails the page rather than
+ * guess a step; so does an events_ajax answer that is not a JSON string, or
+ * is a non-empty string with no card, and a full page with neither cards nor
+ * an event list (a block page).
+ *
+ * Cards: each div carrying class eventItem or entry is one card (the newer
+ * theme marks cards with both, the older with entry alone). A card that opens
+ * inside another card fails the page. Nothing inside script, style, noscript
+ * or template is read (the search overlay's templates hold div.entry too).
+ * Every field is read from its first non-empty element in the card:
+ *  - the first h3: the title, and the bill's lead acts (the text before its
+ *    subtitle, split by the shared rule);
+ *  - the first h4: support acts, split by the shared rule, when its class is
+ *    "supporting" or its text opens with "with", "w/" or a special guest
+ *    label. Other h4 text (the newer theme's tagline) mixes tour names, blurbs
+ *    and support lines, so it is not read.
+ *  - .date: the day, from its aria-label ("January 7 2027", "December 22 to
+ *    December 24 2026") when it has one, else its text ("Tue. Dec 22", "Fri,
+ *    Jan 1, 2027", "Dec. 21 , 2026 / 6:30 PM"). A range gives its first day
+ *    (later nights are not listed apart, so they are not guessed). With no
+ *    year, a printed weekday picks the one year from last year to next year
+ *    whose date falls on it; with no weekday either, the year is this year's,
+ *    or next year's when the month and day fall before today's. A stated
+ *    weekday must match the day. A day that fails any of this is passed on as
+ *    printed, so the runner's date check reports it.
+ *  - .time ("Doors: 9:00 PM", "Show 8:00 PM"): doors_at and music_at, each
+ *    only where its label is printed;
+ *  - .age: the age requirement;
+ *  - .location, else .venue without its leading "@": the room;
+ *  - a.tickets: the first http(s) link is the ticket link; a data-canceled
+ *    "true", or link text reading Cancelled or Postponed, on any of them marks
+ *    the event off;
+ *  - the event's key in the stored event list: the slug of its first
+ *    /events/detail/<slug> link.
+ *
+ * Not read: the presenter and tour lines (.promotion-text, h5), and the price,
+ * which the cards do not print.
+ */
+import { cleanHtmlText, decodeEntities, httpUrl, isNotYetDated, titleBeyondAct, twelveHourClock } from "./fields";
+import { dedupeParts, readSupportLine, splitBill, textBeforeSubtitle, type BillPart } from "./lineup";
+import { FeedError, type ContextFeedAdapter, type FeedAct, type FeedEvent, type FeedPage, type FeedPageContext, type Recipe } from "./types";
+
+const KIND = "carbonhouse-events";
+
+/** Where a recipe URL asks for the paging offset. */
+const OFFSET_PLACEHOLDER = "{offset}";
+
+export const carbonhouseEventsAdapter: ContextFeedAdapter = {
+  kind: KIND,
+  repeatsEvents: true,
+  firstUrl(recipe: Recipe): string {
+    return firstRequest(recipe.url);
+  },
+  parsePage(body: string, context: FeedPageContext): FeedPage {
+    const slot = ajaxSlot(context.url);
+    if (slot !== undefined) return ajaxPage(body, slot, context);
+    return fullPage(body, context);
+  },
+};
+
+// --- Requests and paging ---
+
+/** The recipe URL with "{offset}" set to 0; it may appear only as the events_ajax path segment. */
+function firstRequest(url: string): string {
+  if (!url.includes(OFFSET_PLACEHOLDER)) return url;
+  const first = url.replace(`/events_ajax/${OFFSET_PLACEHOLDER}`, "/events_ajax/0");
+  if (first.includes(OFFSET_PLACEHOLDER) || first === url) {
+    throw new FeedError(`${KIND}: the recipe URL may write ${OFFSET_PLACEHOLDER} only once, as the events_ajax path segment`);
+  }
+  return first;
+}
+
+/** An events_ajax URL split around its offset segment. */
+interface AjaxSlot {
+  url: URL;
+  /** The path up to and including "/events_ajax/". */
+  before: string;
+  offset: number;
+  /** The path after the offset (the site's promotion segment), or "". */
+  after: string;
+  /** The URL's per_page: the step from one offset to the next. */
+  perPage: number;
+}
+
+const AJAX_PATH = /^(.*\/events_ajax\/)(\d+)((?:\/[^/]*)?)$/;
+
+function ajaxSlot(raw: string): AjaxSlot | undefined {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new FeedError(`${KIND}: the answered URL is not a valid URL`);
+  }
+  const match = AJAX_PATH.exec(url.pathname);
+  if (!match) return undefined;
+  const perPage = url.searchParams.get("per_page") ?? "";
+  if (!/^[1-9]\d*$/.test(perPage)) throw new FeedError(`${KIND}: the events_ajax URL has no per_page, so the next offset is unknown`);
+  return { url, before: match[1], offset: Number(match[2]), after: match[3], perPage: Number(perPage) };
+}
+
+function ajaxUrlAt(slot: AjaxSlot, offset: number): string {
+  return `${slot.url.origin}${slot.before}${offset}${slot.after}${slot.url.search}`;
+}
+
+function ajaxPage(body: string, slot: AjaxSlot, context: FeedPageContext): FeedPage {
+  let markup: unknown;
+  try {
+    markup = JSON.parse(body);
+  } catch {
+    throw new FeedError(`${KIND}: the events_ajax answer is not JSON`);
+  }
+  if (typeof markup !== "string") throw new FeedError(`${KIND}: the events_ajax answer is not a JSON string of card markup`);
+  if (markup.trim() === "") return { events: [] };
+  const read = readPage(markup);
+  if (read.nestedCard) throw new FeedError(`${KIND}: a card opens inside another card, so cards after it would be lost`);
+  if (read.cards.length === 0) throw new FeedError(`${KIND}: the events_ajax answer is not empty but holds no event card`);
+  const events = read.cards.map((card) => toEvent(card, context.window.today));
+  const page: FeedPage = { events };
+  if (!reachesBound(events, context.window.boundDay)) page.nextUrl = ajaxUrlAt(slot, slot.offset + slot.perPage);
+  return page;
+}
+
+function fullPage(body: string, context: FeedPageContext): FeedPage {
+  const read = readPage(body);
+  if (read.nestedCard) throw new FeedError(`${KIND}: a card opens inside another card, so cards after it would be lost`);
+  if (read.cards.length === 0 && !read.hasList) throw new FeedError(`${KIND}: the page has no Carbonhouse event list`);
+  const events = read.cards.map((card) => toEvent(card, context.window.today));
+  const page: FeedPage = { events };
+  if (read.loadMore !== undefined && !reachesBound(events, context.window.boundDay)) {
+    page.nextUrl = loadMoreUrl(read.loadMore, context.url);
+  }
+  return page;
+}
+
+/** Whether the page's last card is dated on or after the bound: a date-ordered list has nothing in the window past it. */
+function reachesBound(events: FeedEvent[], boundDay: string): boolean {
+  const last = events.at(-1)?.date;
+  return last !== undefined && last !== null && /^\d{4}-\d{2}-\d{2}$/.test(last) && last >= boundDay;
+}
+
+/** The #loadMoreEvents button's data attributes, by name without "data-". */
+type LoadMore = Record<string, string>;
+
+/**
+ * The events_ajax request the site's script makes for the button: the route
+ * at the site root, the button's offset and promotion, and its filters with
+ * the script's defaults.
+ */
+function loadMoreUrl(button: LoadMore, pageUrl: string): string {
+  const offset = button.offset;
+  if (offset === undefined || !/^\d+$/.test(offset)) {
+    throw new FeedError(`${KIND}: the page's More Events button has no numeric data-offset`);
+  }
+  const increment = button.increment;
+  if (increment === undefined || !/^[1-9]\d*$/.test(increment)) {
+    throw new FeedError(
+      `${KIND}: the page's More Events button has no data-increment, so the next offset is unknown; point the recipe at events_ajax/${OFFSET_PLACEHOLDER}`,
+    );
+  }
+  const promotion = button.promotion ? `/${encodeURIComponent(button.promotion)}` : "";
+  const query = new URLSearchParams({
+    category: button.category || "0",
+    venue: button.venue || "0",
+    team: button.team || "0",
+    exclude: button.exclude ?? "",
+    per_page: increment,
+    came_from_page: button.camefrom || "event-list-page",
+  });
+  return `${new URL(pageUrl).origin}/events/events_ajax/${Number(offset)}${promotion}?${query.toString()}`;
+}
+
+// --- Reading the cards ---
+
+type Field = "title" | "support" | "date" | "time" | "age" | "location" | "venue";
+
+interface Card {
+  /** Each field's raw text (entities not yet decoded), from its first non-empty element in the card. */
+  text: Partial<Record<Field, string>>;
+  /** The class tokens of the h4 the support text came from. */
+  supportClasses: string[];
+  /** The first non-empty aria-label of a .date element. */
+  dateLabel?: string;
+  detailHref?: string;
+  ticketHref?: string;
+  /** The text of every a.tickets link, for the cancellation check. */
+  ticketTexts: string[];
+  canceledFlag: boolean;
+}
+
+interface PageRead {
+  cards: Card[];
+  hasList: boolean;
+  loadMore?: LoadMore;
+  nestedCard: boolean;
+}
+
+/** Elements whose content is never read: code, styles and fallbacks. */
+const UNREAD_TAGS = new Set(["script", "style", "noscript", "template"]);
+
+/** Which element starts a field's text, by tag or class. */
+function fieldsOf(tag: string, classes: Set<string>): Field[] {
+  const fields: Field[] = [];
+  if (tag === "h3") fields.push("title");
+  if (tag === "h4") fields.push("support");
+  if (classes.has("date")) fields.push("date");
+  if (classes.has("time")) fields.push("time");
+  if (classes.has("age")) fields.push("age");
+  if (classes.has("location")) fields.push("location");
+  if (classes.has("venue")) fields.push("venue");
+  return fields;
+}
+
+/** Text being collected until its element ends. */
+interface Capture {
+  parts: string[];
+  done(text: string): void;
+}
+
+/**
+ * Every card, whether the page has an event list, its More Events button and
+ * whether a card opened inside another. One element handler does the
+ * per-element work and registers at most one end handler: in Bun's
+ * HTMLRewriter a second onEndTag on an element replaces the first.
+ */
+function readPage(html: string): PageRead {
+  const cards: Card[] = [];
+  let card: Card | undefined;
+  const captures: Capture[] = [];
+  let unreadDepth = 0;
+  let hasList = false;
+  let nestedCard = false;
+  let loadMore: LoadMore | undefined;
+
+  const onElement = (el: HTMLRewriterTypes.Element) => {
+    if (unreadDepth > 0) return;
+    const tag = el.tagName.toLowerCase();
+    if (!el.canHaveContent) {
+      if (tag === "br") for (const capture of captures) capture.parts.push(" ");
+      return;
+    }
+    const classes = new Set((el.getAttribute("class") ?? "").split(/\s+/).filter(Boolean));
+    const ends: (() => void)[] = [];
+
+    if (UNREAD_TAGS.has(tag)) {
+      unreadDepth++;
+      el.onEndTag(() => void unreadDepth--);
+      return;
+    }
+
+    if (classes.has("event_list") || classes.has("eventList__wrapper") || el.getAttribute("id") === "eventsList") hasList = true;
+    if (el.getAttribute("id") === "loadMoreEvents" && loadMore === undefined) loadMore = dataAttributes(el);
+
+    if (tag === "div" && (classes.has("eventItem") || classes.has("entry"))) {
+      if (card !== undefined) {
+        nestedCard = true;
+      } else {
+        const opened: Card = { text: {}, supportClasses: [], ticketTexts: [], canceledFlag: false };
+        cards.push(opened);
+        card = opened;
+        ends.push(() => {
+          if (card === opened) card = undefined;
+          captures.length = 0;
+        });
+      }
+    } else if (card !== undefined) {
+      const current = card;
+      for (const field of fieldsOf(tag, classes)) {
+        if (current.text[field] !== undefined) continue;
+        const capture: Capture = {
+          parts: [],
+          done(text) {
+            if (cleanHtmlText(text) === "" || current.text[field] !== undefined) return;
+            current.text[field] = text;
+            if (field === "support") current.supportClasses = [...classes];
+          },
+        };
+        captures.push(capture);
+        ends.push(() => finish(capture));
+      }
+      if (classes.has("date") && current.dateLabel === undefined) {
+        const label = el.getAttribute("aria-label");
+        if (label !== null && cleanHtmlText(label) !== "") current.dateLabel = label;
+      }
+      if (tag === "a") {
+        const href = attribute(el, "href");
+        if (href !== undefined && current.detailHref === undefined && detailSlug(href) !== undefined) current.detailHref = href;
+        if (classes.has("tickets")) {
+          if (current.ticketHref === undefined && httpUrl(href)) current.ticketHref = href;
+          if ((el.getAttribute("data-canceled") ?? "").trim().toLowerCase() === "true") current.canceledFlag = true;
+          const capture: Capture = { parts: [], done: (text) => void current.ticketTexts.push(text) };
+          captures.push(capture);
+          ends.push(() => finish(capture));
+        }
+      }
+    }
+
+    if (ends.length > 0) el.onEndTag(() => ends.forEach((end) => end()));
+  };
+
+  const finish = (capture: Capture) => {
+    capture.done(capture.parts.join(""));
+    const at = captures.indexOf(capture);
+    if (at !== -1) captures.splice(at, 1);
+  };
+
+  try {
+    new HTMLRewriter()
+      .on("*", { element: onElement })
+      .onDocument({
+        text(chunk) {
+          if (unreadDepth > 0) return;
+          for (const capture of captures) capture.parts.push(chunk.text);
+        },
+      })
+      .transform(html);
+  } catch {
+    throw new FeedError(`${KIND}: the page could not be parsed as HTML`);
+  }
+  return { cards, hasList, loadMore, nestedCard };
+}
+
+function dataAttributes(el: HTMLRewriterTypes.Element): LoadMore {
+  const data: LoadMore = {};
+  for (const [name, value] of el.attributes) {
+    if (name.toLowerCase().startsWith("data-")) data[name.slice(5).toLowerCase()] = decodeEntities(value).trim();
+  }
+  return data;
+}
+
+function attribute(el: HTMLRewriterTypes.Element, name: string): string | undefined {
+  const value = el.getAttribute(name);
+  return value === null ? undefined : decodeEntities(value).trim();
+}
+
+// --- Fields ---
+
+function toEvent(card: Card, runDate: string): FeedEvent {
+  const title = cleanHtmlText(card.text.title);
+  const acts = billActs(title, supportLine(card));
+  const event: FeedEvent = { date: readDay(cleanHtmlText(card.dateLabel ?? card.text.date), runDate), acts };
+  const eventTitle = titleBeyondAct(title, acts[0]?.name);
+  if (eventTitle) event.title = eventTitle;
+  const times = cleanHtmlText(card.text.time);
+  const doorsAt = labelledClock(times, DOORS_CLOCK);
+  if (doorsAt) event.doorsAt = doorsAt;
+  const musicAt = labelledClock(times, SHOW_CLOCK);
+  if (musicAt) event.musicAt = musicAt;
+  const ticketUrl = httpUrl(card.ticketHref);
+  if (ticketUrl) event.ticketUrl = ticketUrl;
+  const age = cleanHtmlText(card.text.age);
+  if (age) event.ageRequirement = age;
+  const room = cleanHtmlText(card.text.location) || cleanHtmlText(card.text.venue).replace(/^@\s*/, "");
+  if (room) event.room = room;
+  const status = cancellation(card);
+  if (status) event.feedExcluded = status;
+  const slug = card.detailHref === undefined ? undefined : detailSlug(card.detailHref);
+  if (slug !== undefined) event.feedId = slug;
+  return event;
+}
+
+/** "cancelled" or "postponed" when a ticket link marks the event off, else undefined. */
+function cancellation(card: Card): string | undefined {
+  if (card.canceledFlag) return "cancelled";
+  for (const raw of card.ticketTexts) {
+    const text = cleanHtmlText(raw).toLowerCase();
+    if (/^cancell?ed$/.test(text)) return "cancelled";
+    if (text === "postponed") return "postponed";
+  }
+  return undefined;
+}
+
+/** A line that opens as a support line does: "with", "w/" or a special guest label. */
+const SUPPORT_OPENING = /^(?:with\b|w\/|(?:(?:&|and)\s+)?special\s+guests?\b)/i;
+
+/** The h4 text when it is a support line (see the header), else "". */
+function supportLine(card: Card): string {
+  const text = cleanHtmlText(card.text.support);
+  if (text === "") return "";
+  return card.supportClasses.includes("supporting") || SUPPORT_OPENING.test(text) ? text : "";
+}
+
+function billActs(title: string, support: string): FeedAct[] {
+  const parts: BillPart[] = splitBill(textBeforeSubtitle(title));
+  if (support) {
+    const line = readSupportLine(support);
+    for (const part of splitBill(line.body)) {
+      parts.push({ name: part.name, role: line.specialGuest || part.role === "special_guest" ? "special_guest" : "support" });
+    }
+  }
+  return dedupeParts(parts).map((part) =>
+    part.role === "special_guest" ? { name: part.name, setType: "special_guest" } : { name: part.name },
+  );
+}
+
+const MONTH_NAMES = [
+  "january",
+  "february",
+  "march",
+  "april",
+  "may",
+  "june",
+  "july",
+  "august",
+  "september",
+  "october",
+  "november",
+  "december",
+];
+const WEEKDAY_NAMES = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+
+/** 1-based index of a name or its abbreviation of at least three letters ("Sept" too), or 0. */
+function nameNumber(names: string[], text: string): number {
+  const key = text.toLowerCase();
+  return key.length < 3 ? 0 : names.findIndex((name) => name.startsWith(key)) + 1;
+}
+
+/** A trailing unlabelled clock some date blocks print ("/ 6:30 PM"); its role is not stated, so it is not read. */
+const TRAILING_CLOCK = String.raw`(?:\s*[/|@,-]?\s*\d{1,2}(?::\d{2})?\s*[ap]\.?\s*m\.?)?`;
+const SINGLE_DAY = new RegExp(
+  String.raw`^(?:([a-z]+)\.?\s*,?\s+)?([a-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:\s*[,|/]?\s*(\d{4}))?${TRAILING_CLOCK}$`,
+  "i",
+);
+const DAY_RANGE = new RegExp(
+  String.raw`^([a-z]+)\.?\s+(\d{1,2})(?:\s*,?\s*(\d{4}))?\s*(?:to|through|-|\u2013|\u2014)\s*(?:([a-z]+)\.?\s+)?(\d{1,2})(?:\s*[,|/]?\s*(\d{4}))?${TRAILING_CLOCK}$`,
+  "i",
+);
+
+/**
+ * The card's day as YYYY-MM-DD, null when the card states none (or "TBA"),
+ * or the text as printed when it cannot be read as one day (see the header).
+ */
+function readDay(text: string, runDate: string): string | null {
+  if (text === "" || isNotYetDated(text)) return null;
+  const single = SINGLE_DAY.exec(text);
+  if (single) {
+    const month = nameNumber(MONTH_NAMES, single[2]);
+    if (month === 0) return text;
+    return dayOf(month, Number(single[3]), single[4] === undefined ? undefined : Number(single[4]), single[1], runDate) ?? text;
+  }
+  const range = DAY_RANGE.exec(text);
+  if (range) {
+    const month = nameNumber(MONTH_NAMES, range[1]);
+    const lastMonth = range[4] === undefined ? month : nameNumber(MONTH_NAMES, range[4]);
+    if (month === 0 || lastMonth === 0) return text;
+    let year = range[3] === undefined ? undefined : Number(range[3]);
+    if (year === undefined && range[6] !== undefined) year = Number(range[6]) - (month > lastMonth ? 1 : 0);
+    return dayOf(month, Number(range[2]), year, undefined, runDate) ?? text;
+  }
+  return text;
+}
+
+/** YYYY-MM-DD for a month and day in the stated year, or the year the header's rule gives; undefined when no real day fits. */
+function dayOf(month: number, day: number, year: number | undefined, weekday: string | undefined, runDate: string): string | undefined {
+  const weekdayNumber = weekday === undefined ? undefined : nameNumber(WEEKDAY_NAMES, weekday) - 1;
+  if (weekdayNumber === -1) return undefined;
+  const fits = (y: number) => realDay(y, month, day) && (weekdayNumber === undefined || utcDate(y, month, day).getUTCDay() === weekdayNumber);
+  const runYear = Number(runDate.slice(0, 4));
+  let chosen: number | undefined;
+  if (year !== undefined) {
+    chosen = fits(year) ? year : undefined;
+  } else if (weekdayNumber !== undefined) {
+    const candidates = [runYear - 1, runYear, runYear + 1].filter(fits);
+    chosen = candidates.length === 1 ? candidates[0] : undefined;
+  } else {
+    const rolled = rolledYear(month, day, runDate);
+    chosen = fits(rolled) ? rolled : undefined;
+  }
+  return chosen === undefined ? undefined : `${String(chosen).padStart(4, "0")}-${pad(month)}-${pad(day)}`;
+}
+
+/** The run date's year, or the next when month and day fall before the run date's. */
+function rolledYear(month: number, day: number, runDate: string): number {
+  const [year, runMonth, runDay] = runDate.split("-").map(Number);
+  return month < runMonth || (month === runMonth && day < runDay) ? year + 1 : year;
+}
+
+function utcDate(year: number, month: number, day: number): Date {
+  const at = new Date(Date.UTC(2000, month - 1, day));
+  at.setUTCFullYear(year);
+  return at;
+}
+
+function realDay(year: number, month: number, day: number): boolean {
+  const at = utcDate(year, month, day);
+  return at.getUTCFullYear() === year && at.getUTCMonth() === month - 1 && at.getUTCDate() === day;
+}
+
+function pad(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+const DOORS_CLOCK = /\bdoors?\s*:?\s*(\d{1,2})(?::(\d{2}))?\s*([ap])\.?\s*m\b/i;
+const SHOW_CLOCK = /\bshow\s*:?\s*(\d{1,2})(?::(\d{2}))?\s*([ap])\.?\s*m\b/i;
+
+/** The clock printed after a label ("Doors: 9:00 PM" -> "9:00 PM"), or undefined. */
+function labelledClock(text: string, pattern: RegExp): string | undefined {
+  const match = pattern.exec(text);
+  if (!match) return undefined;
+  const hour = Number(match[1]);
+  if (hour < 1 || hour > 12) return undefined;
+  return twelveHourClock((hour % 12) + (match[3].toLowerCase() === "p" ? 12 : 0), Number(match[2] ?? "0"));
+}
+
+const DETAIL_SLUG = /\/events\/detail\/([^/?#]+)/;
+
+/** The slug of an /events/detail/<slug> link, absolute or site-relative, or undefined. */
+function detailSlug(href: string): string | undefined {
+  if (!/^(?:https?:\/\/|\/)/i.test(href)) return undefined;
+  try {
+    return DETAIL_SLUG.exec(new URL(href, "https://relative.invalid/").pathname)?.[1] || undefined;
+  } catch {
+    return undefined;
+  }
+}
