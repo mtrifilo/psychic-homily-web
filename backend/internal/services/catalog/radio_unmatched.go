@@ -420,9 +420,9 @@ func (s *RadioService) SyncAffinityToRelationships() (*contracts.SyncAffinityRes
 
 	result := &contracts.SyncAffinityResult{}
 
-	radioSource, ok := catalogm.ComputedRelationshipSource(catalogm.RelationshipTypeRadioCooccurrence)
-	if !ok {
-		return nil, fmt.Errorf("no source is defined for computed %s links", catalogm.RelationshipTypeRadioCooccurrence)
+	radioSource, err := computedSourceFor(catalogm.RelationshipTypeRadioCooccurrence)
+	if err != nil {
+		return nil, err
 	}
 
 	// 1. Query all affinity pairs with co_occurrence_count >= 2
@@ -510,10 +510,9 @@ func (s *RadioService) SyncAffinityToRelationships() (*contracts.SyncAffinityRes
 				// Re-sync the disparity-filter significance (PSY-1293); a nil pointer (significance
 				// not computed this cycle) clears the column back to NULL via the map update.
 				"backbone_significance": aff.BackboneSignificance,
-			}
-			// A hand-made link keeps its vote score.
-			if existing.AutoDerived {
-				updates["score"] = score
+				// A hand-made link keeps its vote score; the test runs on the
+				// row as the update finds it.
+				"score": gorm.Expr("CASE WHEN auto_derived THEN ? ELSE score END", score),
 			}
 			if updateErr := s.db.Model(&existing).Updates(updates).Error; updateErr != nil {
 				slog.Error("radio affinity sync: failed to update relationship",

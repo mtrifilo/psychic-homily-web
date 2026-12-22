@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
 	apperrors "psychic-homily-backend/internal/errors"
@@ -33,11 +34,34 @@ func linksWhoseFlagDisagrees(db *gorm.DB) (int64, error) {
 	return n, err
 }
 
-// requireFlagMatchesFacts checks the auto_derived invariant over every link.
+// linksWithoutRows counts links that carry no assertion row at all.
+func linksWithoutRows(db *gorm.DB) (int64, error) {
+	var n int64
+	err := db.Raw(`
+		SELECT count(*) FROM artist_relationships r
+		WHERE NOT EXISTS (
+			SELECT 1 FROM artist_relationship_assertions a
+			WHERE a.source_artist_id = r.source_artist_id
+			  AND a.target_artist_id = r.target_artist_id
+			  AND a.relationship_type = r.relationship_type)`).Scan(&n).Error
+	return n, err
+}
+
+// requireLinksMatchFacts checks, over every link, the auto_derived invariant
+// and that each link carries at least one assertion row.
+func requireLinksMatchFacts(s interface {
+	Require() *require.Assertions
+}, db *gorm.DB) {
+	n, err := linksWhoseFlagDisagrees(db)
+	s.Require().NoError(err)
+	s.Require().Zero(n, "auto_derived is true exactly when a link has no person-side row")
+	n, err = linksWithoutRows(db)
+	s.Require().NoError(err)
+	s.Require().Zero(n, "every link carries at least one assertion row")
+}
+
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) requireFlagMatchesFacts() {
-	n, err := linksWhoseFlagDisagrees(suite.db)
-	suite.Require().NoError(err)
-	suite.Require().Zero(n, "auto_derived is true exactly when a link has no person-side row")
+	requireLinksMatchFacts(suite, suite.db)
 }
 
 // sourcesOf returns the link's assertion sources, sorted.
@@ -361,6 +385,28 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestOverlappingPass_
 	suite.computeMember(testRunStart(), true)
 	suite.False(suite.linkExists(n1, n2, catalogm.RelationshipTypeMemberOf))
 	suite.Equal([]string{catalogm.ConnectionFactSourceEditor}, suite.sourcesOf(p1, p2, catalogm.RelationshipTypeMemberOf))
+	suite.requireFlagMatchesFacts()
+}
+
+// Links and rows that existed before both passes: the later pass finds them
+// again, and the earlier pass, sweeping last, leaves their rows and evidence.
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestOverlappingPass_KeepsTheRowsOfWhatTheOtherPassFoundAgain() {
+	c1, c2 := suite.createArtist("Refound Computed A"), suite.createArtist("Refound Computed B")
+	h1, h2 := suite.createArtist("Refound Hand A"), suite.createArtist("Refound Hand B")
+	suite.computeMember(testRunStart(), true, [2]uint{c1, c2}, [2]uint{h1, h2})
+	_, err := suite.svc.CreateRelationship(h1, h2, catalogm.RelationshipTypeMemberOf, suite.editor())
+	suite.Require().NoError(err)
+
+	earlier := testRunStart()
+	time.Sleep(2 * time.Millisecond)
+	suite.computeMember(testRunStart(), false, [2]uint{c1, c2}, [2]uint{h1, h2})
+	suite.computeMember(earlier, true)
+
+	suite.Equal([]string{catalogm.ConnectionFactSourceMusicBrainz}, suite.sourcesOf(c1, c2, catalogm.RelationshipTypeMemberOf))
+	suite.NotNil(suite.storedLink(c1, c2, catalogm.RelationshipTypeMemberOf).Detail)
+	suite.Equal([]string{catalogm.ConnectionFactSourceEditor, catalogm.ConnectionFactSourceMusicBrainz},
+		suite.sourcesOf(h1, h2, catalogm.RelationshipTypeMemberOf))
+	suite.NotNil(suite.storedLink(h1, h2, catalogm.RelationshipTypeMemberOf).Detail)
 	suite.requireFlagMatchesFacts()
 }
 

@@ -124,7 +124,10 @@ func (s *ArtistRelationshipService) insertOrJoinRelationship(tx *gorm.DB, src, t
 // A computed link takes no votes and shows its job's score; a hand-made link
 // takes votes and shows the vote score. A new link is written with the flag
 // already right (true by a job, false by CreateRelationship), and this is the
-// only function that changes it on an existing link. No path removes a
+// only function that changes it on an existing link. Changing the locked link
+// row is also what keeps a concurrent sweep from deleting the link and, by
+// cascade, the new row: any writer that adds a row to an existing link must
+// update the link row in the same transaction. No path removes a
 // person-side row while a job's row stays: deleting a link removes all its
 // rows and votes. A path that does remove one must, in the same transaction
 // and only when no person-side row remains, set auto_derived back to true,

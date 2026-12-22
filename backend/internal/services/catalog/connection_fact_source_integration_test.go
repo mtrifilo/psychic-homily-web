@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -406,6 +407,97 @@ func (s *RadioAffinitySyncSuite) TestSync_ASourcesFailureIsReportedNotFatal() {
 	s.Equal(1, result.Updated)
 	s.Equal(0, result.Failed)
 	s.Equal(float32(0.1), s.radioScore(lo, hi), "the kept link is still written")
+	// The kept link is left without its row by the simulated failure, so only
+	// the flag half of the whole-table check applies.
+	n, err := linksWhoseFlagDisagrees(s.db)
+	s.Require().NoError(err)
+	s.Zero(n)
+}
+
+// Radio no longer finds a link a person also asserts: the link keeps the
+// person's row, its score and its votes; radio's row and evidence go.
+func (s *RadioAffinitySyncSuite) TestSync_StopsFindingATwoFactLink_RemovesOnlyItsRow() {
+	lo, hi := s.orderedPair("radio-two-fact")
+	person := s.createVoter("radio-two-fact")
+	detail := json.RawMessage(`{"co_occurrence_count": 9}`)
+	significance := 0.01
+	s.Require().NoError(s.db.Create(&catalogm.ArtistRelationship{
+		SourceArtistID: lo, TargetArtistID: hi, RelationshipType: catalogm.RelationshipTypeRadioCooccurrence,
+		Score: 0.7, AutoDerived: false, Detail: &detail, BackboneSignificance: &significance,
+	}).Error)
+	for _, row := range []catalogm.ArtistRelationshipAssertion{
+		{Source: catalogm.ConnectionFactSourceEditor, AssertedByUserID: &person.ID},
+		{Source: catalogm.ConnectionFactSourceRadio},
+	} {
+		row.SourceArtistID, row.TargetArtistID, row.RelationshipType = lo, hi, catalogm.RelationshipTypeRadioCooccurrence
+		s.Require().NoError(s.db.Create(&row).Error)
+	}
+	s.castVote(lo, hi, person.ID)
+
+	result, err := s.svc.SyncAffinityToRelationships()
+	s.Require().NoError(err)
+	s.Equal(0, result.Deleted)
+
+	rows := s.radioAssertions(lo, hi)
+	s.Require().Len(rows, 1)
+	s.Equal(catalogm.ConnectionFactSourceEditor, rows[0].Source)
+	var link catalogm.ArtistRelationship
+	s.Require().NoError(s.db.Where("source_artist_id = ? AND target_artist_id = ? AND relationship_type = ?",
+		lo, hi, catalogm.RelationshipTypeRadioCooccurrence).Take(&link).Error)
+	s.False(link.AutoDerived)
+	s.Equal(float32(0.7), link.Score)
+	s.Nil(link.Detail)
+	s.Nil(link.BackboneSignificance)
+	s.Equal(1, s.radioVotes(lo, hi))
+	requireLinksMatchFacts(s, s.db)
+}
+
+// A stale computed radio link that carries votes (written before votes on
+// computed links were refused) goes with its votes.
+func (s *RadioAffinitySyncSuite) TestSync_StaleComputedLinkWithVotes_GoesWithItsVotes() {
+	lo, hi := s.orderedPair("radio-legacy-votes")
+	voter := s.createVoter("radio-legacy-votes")
+	s.Require().NoError(s.db.Create(&catalogm.ArtistRelationship{
+		SourceArtistID: lo, TargetArtistID: hi, RelationshipType: catalogm.RelationshipTypeRadioCooccurrence,
+		Score: 0.4, AutoDerived: true,
+	}).Error)
+	s.Require().NoError(s.db.Create(&catalogm.ArtistRelationshipAssertion{
+		SourceArtistID: lo, TargetArtistID: hi, RelationshipType: catalogm.RelationshipTypeRadioCooccurrence,
+		Source: catalogm.ConnectionFactSourceRadio,
+	}).Error)
+	s.castVote(lo, hi, voter.ID)
+
+	result, err := s.svc.SyncAffinityToRelationships()
+	s.Require().NoError(err)
+	s.Equal(1, result.Deleted)
+	s.Empty(s.radioAssertions(lo, hi))
+	s.Zero(s.radioVotes(lo, hi))
+	var links int64
+	s.Require().NoError(s.db.Model(&catalogm.ArtistRelationship{}).Where("source_artist_id = ?", lo).Count(&links).Error)
+	s.Zero(links)
+	requireLinksMatchFacts(s, s.db)
+}
+
+func (s *RadioAffinitySyncSuite) createVoter(name string) *authm.User {
+	email := fmt.Sprintf("%s-%d@test.com", name, time.Now().UnixNano())
+	user := &authm.User{Email: &email, FirstName: &name, IsActive: true, EmailVerified: true}
+	s.Require().NoError(s.db.Create(user).Error)
+	return user
+}
+
+// castVote writes an upvote row directly, as votes on any link once could be.
+func (s *RadioAffinitySyncSuite) castVote(a, b, userID uint) {
+	s.Require().NoError(s.db.Exec(`INSERT INTO artist_relationship_votes
+		(source_artist_id, target_artist_id, relationship_type, user_id, direction, created_at)
+		VALUES (?, ?, ?, ?, 1, now())`, a, b, catalogm.RelationshipTypeRadioCooccurrence, userID).Error)
+}
+
+func (s *RadioAffinitySyncSuite) radioVotes(a, b uint) int {
+	var n int64
+	s.Require().NoError(s.db.Model(&catalogm.ArtistRelationshipVote{}).
+		Where("source_artist_id = ? AND target_artist_id = ? AND relationship_type = ?",
+			a, b, catalogm.RelationshipTypeRadioCooccurrence).Count(&n).Error)
+	return int(n)
 }
 
 // ── labels ──

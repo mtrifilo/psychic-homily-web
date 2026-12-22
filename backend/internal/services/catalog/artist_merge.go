@@ -57,8 +57,9 @@ import (
 //     Pre-existing behavior, unchanged here, and the deletion itself is
 //     mandatory: these are the only foreign keys to artists with NO ON DELETE
 //     clause, so leaving a row behind would make the final artist delete fail
-//     outright. Auto-derived edges (auto_derived = TRUE) come back on the next
-//     derivation run; a MANUALLY created relationship and its votes do not, and
+//     outright. A job's facts come back on its next run, as a computed link
+//     between the canonical artist and the other; a person's fact (editor row)
+//     and the link's votes do not, and
 //     re-pointing them instead is not a one-liner — the pair has to be
 //     re-canonicalized to source < target, collapsed when the merge makes it
 //     self-referential, and de-duplicated against the canonical artist's own

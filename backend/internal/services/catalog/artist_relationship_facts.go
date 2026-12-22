@@ -43,6 +43,20 @@ func computedLinkUpsert() clause.OnConflict {
 	}
 }
 
+// computedSourceFor returns the source a job records on computed links of
+// relType. A job's row must be of a computed source: a person-side row on a
+// link a job writes as auto_derived would break the auto_derived invariant.
+func computedSourceFor(relType string) (string, error) {
+	source, ok := catalogm.ComputedRelationshipSource(relType)
+	if !ok {
+		return "", fmt.Errorf("%s: no source is defined for computed links of this type", relType)
+	}
+	if !catalogm.IsComputedConnectionFactSource(source) {
+		return "", fmt.Errorf("%s: computed links record %q, which is not a computed source", relType, source)
+	}
+	return source, nil
+}
+
 // upsertAndReconcileDerived persists a job's complete result for relType and
 // reconciles the stored links to it; see writeComputedLinks.
 func (s *ArtistRelationshipService) upsertAndReconcileDerived(relType string, rels []catalogm.ArtistRelationship, runStart time.Time) (int64, error) {
@@ -66,13 +80,13 @@ func (s *ArtistRelationshipService) writeComputedLinks(relType string, rels []ca
 	if s.db == nil {
 		return 0, fmt.Errorf("database not initialized")
 	}
-	source, ok := catalogm.ComputedRelationshipSource(relType)
-	if !ok {
-		return 0, fmt.Errorf("%s: no source is defined for computed links of this type", relType)
+	source, err := computedSourceFor(relType)
+	if err != nil {
+		return 0, err
 	}
 
 	var upserted int64
-	err := s.db.Transaction(func(tx *gorm.DB) error {
+	err = s.db.Transaction(func(tx *gorm.DB) error {
 		if len(rels) > 0 {
 			for i := range rels {
 				rels[i].CreatedAt = runStart
@@ -221,12 +235,16 @@ func assertComputedFacts(tx *gorm.DB, relType, source string, pairs []linkPair, 
 //     score and its votes, and the removed job's evidence (detail and
 //     backbone_significance) is cleared to NULL, as a new hand-made link has.
 //
-// The link delete re-checks, on each locked row, that the link is still
-// computed and that no other source asserts it, so a person adding their fact
-// at the same moment keeps the link. A link or row a pass of the same job
-// wrote at or after runStart is left for the next pass, so an overlapping pass
-// never removes what the other one just found. It returns the number of links
-// deleted.
+// Neither delete touches a link written at or after runStart: an overlapping
+// pass of the same job that found it, a person who added their fact meanwhile,
+// or a vote. Such a link keeps its facts until the next pass.
+//
+// The link delete is safe against a concurrent person only because a person's
+// add changes the link row itself (joinComputedRelationship clears
+// auto_derived): Postgres re-checks a waiting DELETE's WHERE against the new
+// version of the locked link row, and the auto_derived and updated_at tests
+// then fail. The NOT EXISTS test sees only rows committed before the statement
+// began. It returns the number of links deleted.
 func removeStaleComputedFacts(tx *gorm.DB, relType, source string, plan computedFactPlan, runStart time.Time) (int64, error) {
 	// The predicate the vote delete and the link delete share, after the pair
 	// arrays: the link is computed, was last written before this pass, and no
@@ -269,20 +287,24 @@ func removeStaleComputedFacts(tx *gorm.DB, relType, source string, plan computed
 		deleted += res.RowsAffected
 	}
 
-	// A stale link the delete above kept (a person added their fact meanwhile)
-	// still loses this job's row, so it is swept with the rest. Only links that
-	// lose a row here and still exist get their detail cleared.
+	// A stale link the delete above kept, written before runStart, still loses
+	// this job's row, so it is swept with the rest. Only links that lose a row
+	// here and still exist get their evidence cleared.
 	stale := append(append([]linkPair{}, plan.staleRows...), plan.staleLinks...)
 	for _, chunk := range pairChunks(stale) {
 		if err := tx.Exec(`
 			WITH gone AS (
 				DELETE FROM artist_relationship_assertions a
-				USING unnest(?::bigint[], ?::bigint[]) AS f(source_artist_id, target_artist_id)
-				WHERE a.source_artist_id = f.source_artist_id
-				  AND a.target_artist_id = f.target_artist_id
-				  AND a.relationship_type = ?
+				USING unnest(?::bigint[], ?::bigint[]) AS f(source_artist_id, target_artist_id),
+				      artist_relationships r
+				WHERE r.source_artist_id = f.source_artist_id
+				  AND r.target_artist_id = f.target_artist_id
+				  AND r.relationship_type = ?
+				  AND r.updated_at < ?::timestamptz
+				  AND a.source_artist_id = r.source_artist_id
+				  AND a.target_artist_id = r.target_artist_id
+				  AND a.relationship_type = r.relationship_type
 				  AND a.source = ?
-				  AND (a.created_at IS NULL OR a.created_at < ?::timestamptz)
 				RETURNING a.source_artist_id, a.target_artist_id, a.relationship_type
 			)
 			UPDATE artist_relationships r
@@ -291,7 +313,7 @@ func removeStaleComputedFacts(tx *gorm.DB, relType, source string, plan computed
 			WHERE r.source_artist_id = g.source_artist_id
 			  AND r.target_artist_id = g.target_artist_id
 			  AND r.relationship_type = g.relationship_type`,
-			pq.Array(chunk[0]), pq.Array(chunk[1]), relType, source, runStart).Error; err != nil {
+			pq.Array(chunk[0]), pq.Array(chunk[1]), relType, runStart, source).Error; err != nil {
 			return 0, fmt.Errorf("%s reconcile stale link sources: %w", relType, err)
 		}
 	}
