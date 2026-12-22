@@ -253,7 +253,7 @@ func (s *RadioService) RunStationSync(ctx context.Context, stationID uint, opts 
 	//    CancelSyncRun, and the backfill and fetch executors return a partial result
 	//    with NO error. Without the guard this close would overwrite
 	//    'cancelled' with success/partial. RowsAffected==0 ⟺ the run is already
-	//    terminal: cancelled, or failed by CloseInterruptedSyncRuns — leave it, and
+	//    terminal: cancelled, or failed by CloseInterruptedSyncRuns. Leave it, and
 	//    skip the health rollup (neither is a station-health signal).
 	now := time.Now()
 	closeCols := out.counterColumns(now)
