@@ -5,6 +5,8 @@
 -- does not exist": last_completed_at stops advancing, last_started_at is never
 -- released, and each loop waits out its full lease before it can claim again.
 
+SET LOCAL lock_timeout = '5s';
+
 ALTER TABLE background_service_runs
     DROP COLUMN IF EXISTS failing_since,
     DROP COLUMN IF EXISTS last_failure_alert_at;

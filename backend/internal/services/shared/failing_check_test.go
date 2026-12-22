@@ -3,6 +3,7 @@ package shared
 import (
 	"context"
 	"errors"
+	"regexp"
 	"sync"
 	"testing"
 	"time"
@@ -204,4 +205,21 @@ func TestFailingAlertStrings(t *testing.T) {
 func TestFailingThresholdsAreTheOwnersRule(t *testing.T) {
 	require.Equal(t, 10, failingAlertRuns)
 	require.Equal(t, 72*time.Hour, failingAlertAge)
+}
+
+// The SQL fragments both claims paste into a named-parameter query must stay
+// parseable in GORM's named mode: a "?" anywhere (a SQL comment included)
+// binds the whole argument map as one positional value, and an @name not
+// followed by a space, comma, parenthesis, quote, semicolon or line break is
+// left unbound. Either breaks the claim on every pass.
+func TestClaimFragmentsSurviveNamedParameterMode(t *testing.T) {
+	unboundName := regexp.MustCompile(`@\w+[^\w ,)\r\n;'"]`)
+	for name, fragment := range map[string]string{
+		"registeredLoopCondition": registeredLoopCondition,
+		"overdueLoopCondition":    overdueLoopCondition,
+		"recordedFailingSince":    recordedFailingSince,
+	} {
+		assert.NotContains(t, fragment, "?", name)
+		assert.Empty(t, unboundName.FindAllString(fragment, -1), name)
+	}
 }
