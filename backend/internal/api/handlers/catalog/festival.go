@@ -502,7 +502,7 @@ type AddFestivalArtistHandlerRequest struct {
 	Body       struct {
 		ArtistID    uint    `json:"artist_id" doc:"Artist ID"`
 		BillingTier string  `json:"billing_tier,omitempty" required:"false" enum:"headliner,not_stated,dj,host" doc:"The level the source states. 'headliner' only for the official poster's top line, the separate top line on the festival's own lineup page, or a source saying 'headlined by'; 'dj' / 'host' when the source names the act as one; otherwise 'not_stated' (the default)." example:"not_stated"`
-		Position    int     `json:"position,omitempty" required:"false" doc:"Place in the source's order (0-based); see the festival's lineup_order" example:"0"`
+		Position    *int    `json:"position,omitempty" required:"false" doc:"Place in the source's order (0-based); see the festival's lineup_order. Omitted: after the current last act when lineup_order is 'source', else 0." example:"0"`
 		DayDate     *string `json:"day_date,omitempty" required:"false" doc:"Day date (YYYY-MM-DD)" example:"2026-03-07"`
 		Stage       *string `json:"stage,omitempty" required:"false" doc:"Stage name" example:"Main Stage"`
 		SetTime     *string `json:"set_time,omitempty" required:"false" doc:"Set time (HH:MM:SS)" example:"21:00:00"`

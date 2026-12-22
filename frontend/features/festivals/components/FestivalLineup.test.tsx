@@ -90,6 +90,21 @@ describe('FestivalLineup', () => {
     expect(screen.getByText('Untiered')).toBeInTheDocument()
   })
 
+  it('never shows a stored value outside the vocabulary as a level', () => {
+    render(
+      <FestivalLineup
+        artists={[
+          makeArtist({ id: 1, artist_name: 'Old Guess', artist_slug: 'old-guess', billing_tier: 'mid_card' }),
+          makeArtist({ id: 2, artist_name: 'Plain', artist_slug: 'plain', billing_tier: 'not_stated' }),
+        ]}
+      />
+    )
+    expect(screen.queryByRole('heading', { level: 4 })).not.toBeInTheDocument()
+    expect(screen.queryByText(/mid card/i)).not.toBeInTheDocument()
+    const names = screen.getAllByRole('link').map((a) => a.textContent)
+    expect(names).toEqual(['Old Guess', 'Plain'])
+  })
+
   describe('multiDay grouping', () => {
     it('renders a day header per distinct day_date', () => {
       render(

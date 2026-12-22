@@ -78,17 +78,25 @@ export const BILLING_TIERS: BillingTier[] = [
 /** Ordered billing tiers for display (alias for BILLING_TIERS) */
 export const BILLING_TIER_ORDER = BILLING_TIERS
 
+/** Whether `tier` is one of the levels a source can state. */
+export function isBillingTier(tier: string): tier is BillingTier {
+  return (BILLING_TIERS as string[]).includes(tier)
+}
+
+/**
+ * The billing level to display for a stored value. Anything outside the
+ * vocabulary (an old guessed level, or a value the API cannot rank) reads as
+ * not stated, so the page never shows a level no source stated.
+ */
+export function displayBillingTier(tier: string | null | undefined): BillingTier {
+  return tier && isBillingTier(tier) ? tier : 'not_stated'
+}
+
 /**
  * Get a display label for a billing tier
  */
 export function getBillingTierLabel(tier: string): string {
-  return (
-    BILLING_TIER_LABELS[tier as BillingTier] ??
-    tier
-      .split('_')
-      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-      .join(' ')
-  )
+  return BILLING_TIER_LABELS[displayBillingTier(tier)]
 }
 
 export interface FestivalSocial {

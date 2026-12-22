@@ -1,4 +1,5 @@
-import { describe, test, expect, mock, beforeEach, afterEach } from "bun:test";
+import { describe, test, expect, mock, spyOn, beforeEach, afterEach } from "bun:test";
+import * as display from "../src/lib/display";
 import {
   submitFestivals,
   parseFestivalInput,
@@ -322,6 +323,27 @@ describe("submitFestivals", () => {
       (c) => c.method === "POST" && /\/festivals\/\d+\/artists$/.test(c.url),
     );
     expect(artistLinkCalls.map((c) => c.body)).toEqual([{ artist_id: 10 }]);
+  });
+
+  test("the dry run says an existing festival's lineup_order is not applied", async () => {
+    setupExistingFestivalMock();
+    addMockRoute("GET", /\/artists\/search/, () => ({
+      artists: [{ id: 10, name: "Khruangbin", slug: "khruangbin" }],
+    }));
+    const warnings: string[] = [];
+    const warn = spyOn(display, "warn").mockImplementation((t: string) => {
+      warnings.push(t);
+    });
+    try {
+      const festivals = [
+        validFestival({ lineup_order: "source", artists: [{ name: "Khruangbin" }] }),
+      ] as any[];
+      await submitFestivals(festivals, TEST_ENV, false);
+    } finally {
+      warn.mockRestore();
+    }
+    expect(warnings.some((w) => w.includes('lineup_order "source" is not applied'))).toBe(true);
+    expect(fetchCalls.filter((c) => c.method === "POST")).toHaveLength(0);
   });
 
   test("updates a festival when new info is available", async () => {

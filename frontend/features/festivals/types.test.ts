@@ -69,8 +69,12 @@ describe('getBillingTierLabel', () => {
     expect(getBillingTierLabel('host')).toBe('Host')
   })
 
-  it('title-cases snake_case for unknown tiers', () => {
-    expect(getBillingTierLabel('special_guest')).toBe('Special Guest')
+  it('reads any value outside the vocabulary as not stated', () => {
+    // An old guessed level or a value the API cannot rank must never be shown
+    // as a level.
+    for (const stored of ['mid_card', 'sub_headliner', 'special_guest', 'unknown', '']) {
+      expect(getBillingTierLabel(stored)).toBe('Not stated')
+    }
   })
 })
 

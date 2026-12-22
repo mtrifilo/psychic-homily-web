@@ -7855,7 +7855,7 @@ export interface components {
             day_date?: string;
             /**
              * Format: int64
-             * @description Place in the source's order (0-based); see the festival's lineup_order
+             * @description Place in the source's order (0-based); see the festival's lineup_order. Omitted: after the current last act when lineup_order is 'source', else 0.
              * @example 0
              */
             position?: number;

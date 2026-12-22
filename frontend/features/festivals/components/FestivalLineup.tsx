@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils'
 import type { FestivalArtist, BillingTier } from '../types'
 import {
   BILLING_TIER_ORDER,
+  displayBillingTier,
   getBillingTierLabel,
 } from '../types'
 
@@ -33,7 +34,7 @@ function groupByTier(artists: FestivalArtist[]): TierGroup[] {
   const tierMap = new Map<string, FestivalArtist[]>()
 
   for (const artist of artists) {
-    const tier = artist.billing_tier || 'not_stated'
+    const tier = displayBillingTier(artist.billing_tier)
     if (!tierMap.has(tier)) {
       tierMap.set(tier, [])
     }
@@ -46,13 +47,6 @@ function groupByTier(artists: FestivalArtist[]): TierGroup[] {
     const tierArtists = tierMap.get(tier)
     if (tierArtists && tierArtists.length > 0) {
       groups.push({ tier, artists: tierArtists })
-    }
-  }
-
-  // Include any unrecognized tiers at the end
-  for (const [tier, tierArtists] of tierMap) {
-    if (!BILLING_TIER_ORDER.includes(tier as BillingTier) && tierArtists.length > 0) {
-      groups.push({ tier: tier as BillingTier, artists: tierArtists })
     }
   }
 

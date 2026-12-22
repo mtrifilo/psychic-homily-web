@@ -370,6 +370,7 @@ export async function submitFestivals(
     for (const field of newFields) {
       display.fieldDiff(field.field, field.existing, field.proposed);
     }
+    warnLineupOrderNotApplied(f);
     // Show resolved artists with confidence
     const artistResolutions = preResolvedArtists.get(planIdx);
     if (artistResolutions?.length) {
@@ -404,6 +405,7 @@ export async function submitFestivals(
     display.info(
       `${dim("SKIP")} ${p.input.name} → already exists as "${p.dupResult.existingName}" (ID: ${p.dupResult.existingId})`,
     );
+    warnLineupOrderNotApplied(p.input);
     if (p.input.artists?.length) {
       display.kv("Artists", `${p.input.artists.length} to resolve & link`);
     }
@@ -453,8 +455,6 @@ export async function submitFestivals(
       artistResults: [],
       venueResults: [],
     };
-
-    warnLineupOrderNotApplied(f);
 
     // Link artists
     if (f.artists?.length) {
@@ -573,8 +573,6 @@ export async function submitFestivals(
         venueResults: [],
       };
 
-      warnLineupOrderNotApplied(f);
-
       // Link artists
       if (f.artists?.length) {
         result.artistResults = await linkArtists(client, festivalId, f.artists, undefined);
@@ -622,13 +620,16 @@ export async function submitFestivals(
 /**
  * An existing festival keeps its stored lineup_order: acts it already lists
  * keep their stored positions (a re-link answers 409), so marking it "source"
- * from this input would claim an order the stored rows do not have.
+ * from this input would claim an order the stored rows do not have. New acts
+ * are sent with only an explicit position; without one the API puts an act
+ * after the current last one when the stored order is "source".
  */
 function warnLineupOrderNotApplied(f: FestivalInput): void {
   if (f.lineup_order) {
     display.warn(
-      `  "${f.name}" already exists: lineup_order "${f.lineup_order}" is not applied, ` +
-        "and artists are linked with only the positions given explicitly.",
+      `  "${f.name}" already exists: lineup_order "${f.lineup_order}" is not applied. ` +
+        "New acts are linked with only the positions given explicitly; without one, " +
+        "an act goes after the current last act if the festival's stored order is source.",
     );
   }
 }

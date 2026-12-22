@@ -49,8 +49,14 @@ func TestFestivalBillingTierNotStatedMigration(t *testing.T) {
 	for _, s := range seed {
 		rowIDs[s.tier] = insertLineupRow(t, db, festivalID, "Mig "+s.tier, &s.tier, s.position)
 	}
+	// The old API took any string; a value outside every list must not fail
+	// the up migration, and is left as it is.
+	stray := "special_guest"
+	strayRow := insertLineupRow(t, db, festivalID, "Mig stray", &stray, 5)
 
 	require.NoError(t, db.Exec(up).Error, "up migration")
+	strayTier, _ := lineupRow(t, db, strayRow)
+	assert.Equal(t, stray, strayTier)
 
 	wantUp := map[string]string{
 		"headliner":     "headliner",
@@ -72,6 +78,8 @@ func TestFestivalBillingTierNotStatedMigration(t *testing.T) {
 	addedAfterUp := insertLineupRow(t, db, festivalID, "Mig added after up", nil, 0)
 	tier, _ := lineupRow(t, db, addedAfterUp)
 	assert.Equal(t, "not_stated", tier)
+	// A guessed level cannot come back through a write that skips the service.
+	assert.Error(t, db.Exec(`UPDATE festival_artists SET billing_tier = 'mid_card' WHERE id = ?`, addedAfterUp).Error)
 	var lineupOrder string
 	require.NoError(t, db.Raw(`SELECT lineup_order FROM festivals WHERE id = ?`, festivalID).Scan(&lineupOrder).Error)
 	assert.Equal(t, "unknown", lineupOrder)

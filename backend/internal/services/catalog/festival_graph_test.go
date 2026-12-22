@@ -87,7 +87,7 @@ func (s *FestivalGraphIntegrationSuite) addToLineup(festivalID, artistID uint, t
 	_, err := s.svc.AddFestivalArtist(festivalID, &contracts.AddFestivalArtistRequest{
 		ArtistID:    artistID,
 		BillingTier: tier,
-		Position:    position,
+		Position:    intPtr(position),
 	})
 	s.Require().NoError(err)
 }

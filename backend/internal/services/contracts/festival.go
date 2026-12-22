@@ -127,11 +127,13 @@ type ArtistFestivalListResponse struct {
 	Stage       *string `json:"stage"`
 }
 
-// AddFestivalArtistRequest represents the data needed to add an artist to a festival
+// AddFestivalArtistRequest represents the data needed to add an artist to a
+// festival. A nil Position means not given: the act goes after the festival's
+// current last position when its lineup_order is "source", else to 0.
 type AddFestivalArtistRequest struct {
 	ArtistID    uint    `json:"artist_id" validate:"required"`
 	BillingTier string  `json:"billing_tier"`
-	Position    int     `json:"position"`
+	Position    *int    `json:"position"`
 	DayDate     *string `json:"day_date"`
 	Stage       *string `json:"stage"`
 	SetTime     *string `json:"set_time"`

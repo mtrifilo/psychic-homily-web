@@ -627,11 +627,16 @@ func (s *FestivalService) AddFestivalArtist(festivalID uint, req *contracts.AddF
 		return nil, apperrors.ErrFestivalInvalidBillingTier(req.BillingTier)
 	}
 
+	position, err := s.positionForNewLineupRow(&festival, req.Position)
+	if err != nil {
+		return nil, err
+	}
+
 	fa := &catalogm.FestivalArtist{
 		FestivalID:  festivalID,
 		ArtistID:    req.ArtistID,
 		BillingTier: billingTier,
-		Position:    req.Position,
+		Position:    position,
 		DayDate:     req.DayDate,
 		Stage:       req.Stage,
 		SetTime:     req.SetTime,
@@ -664,6 +669,31 @@ func (s *FestivalService) AddFestivalArtist(festivalID uint, req *contracts.AddF
 		SetTime:     fa.SetTime,
 		VenueID:     fa.VenueID,
 	}, nil
+}
+
+// positionForNewLineupRow is the position a new lineup row gets. A given
+// position is kept. Without one, a "source" edition puts the act after its
+// current last position, so an act added after the first import never jumps
+// ahead of the poster's order; an "unknown" edition uses 0, since its lineup
+// reads A to Z whatever the positions say. Two concurrent adds can take the
+// same position; the name tiebreak in festivalLineupOrderSQL keeps that
+// stable.
+func (s *FestivalService) positionForNewLineupRow(festival *catalogm.Festival, given *int) (int, error) {
+	if given != nil {
+		return *given, nil
+	}
+	if festival.LineupOrder != catalogm.FestivalLineupOrderSource {
+		return 0, nil
+	}
+	var next int
+	err := s.db.Model(&catalogm.FestivalArtist{}).
+		Where("festival_id = ?", festival.ID).
+		Select("COALESCE(MAX(position), -1) + 1").
+		Scan(&next).Error
+	if err != nil {
+		return 0, fmt.Errorf("failed to read the lineup's last position: %w", err)
+	}
+	return next, nil
 }
 
 // UpdateFestivalArtist updates an artist's festival details

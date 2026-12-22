@@ -632,7 +632,7 @@ func (suite *FestivalServiceIntegrationTestSuite) TestAddFestivalArtist_Success(
 	resp, err := suite.festivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{
 		ArtistID:    artist.ID,
 		BillingTier: "headliner",
-		Position:    0,
+		Position:    intPtr(0),
 		DayDate:     strPtrFestival("2026-03-07"),
 		Stage:       strPtrFestival("Main Stage"),
 	})
@@ -732,7 +732,7 @@ func (suite *FestivalServiceIntegrationTestSuite) TestGetFestivalArtists_Headlin
 	add := func(name, tier string, position int) {
 		artist := suite.createTestArtistForFestival(name)
 		_, err := suite.festivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{
-			ArtistID: artist.ID, BillingTier: tier, Position: position,
+			ArtistID: artist.ID, BillingTier: tier, Position: intPtr(position),
 		})
 		suite.Require().NoError(err)
 	}
@@ -765,6 +765,49 @@ func (suite *FestivalServiceIntegrationTestSuite) TestGetFestivalArtists_Headlin
 	suite.Equal(0, resp[2].Position)
 }
 
+// An act added without a position to a source-order edition goes after the
+// current last act, so a later addition never jumps ahead of the poster's
+// order; an explicit position is kept as given.
+func (suite *FestivalServiceIntegrationTestSuite) TestAddFestivalArtist_OmittedPositionAppendsInSourceOrder() {
+	festival := suite.createBasicFestival("Append Festival")
+	source := "source"
+	_, err := suite.festivalService.UpdateFestival(festival.ID, &contracts.UpdateFestivalRequest{LineupOrder: &source})
+	suite.Require().NoError(err)
+
+	add := func(name string, position *int) int {
+		artist := suite.createTestArtistForFestival(name)
+		resp, err := suite.festivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{
+			ArtistID: artist.ID, Position: position,
+		})
+		suite.Require().NoError(err)
+		return resp.Position
+	}
+
+	suite.Equal(0, add("Zed First", nil))
+	suite.Equal(1, add("Yak Second", nil))
+	suite.Equal(5, add("Xylo Explicit", intPtr(5)))
+	suite.Equal(6, add("Aardvark Late", nil))
+
+	lineup, err := suite.festivalService.GetFestivalArtists(festival.ID, nil)
+	suite.Require().NoError(err)
+	names := make([]string, len(lineup))
+	for i, fa := range lineup {
+		names[i] = fa.ArtistName
+	}
+	suite.Equal([]string{"Zed First", "Yak Second", "Xylo Explicit", "Aardvark Late"}, names)
+}
+
+// In an edition whose order is unknown an omitted position stays 0.
+func (suite *FestivalServiceIntegrationTestSuite) TestAddFestivalArtist_OmittedPositionIsZeroWhenOrderUnknown() {
+	festival := suite.createBasicFestival("Unknown Order Festival")
+	for _, name := range []string{"First Act", "Second Act"} {
+		artist := suite.createTestArtistForFestival(name)
+		resp, err := suite.festivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{ArtistID: artist.ID})
+		suite.Require().NoError(err)
+		suite.Equal(0, resp.Position)
+	}
+}
+
 // An edition whose order is unknown reads A to Z after the headliners, even
 // when its rows carry positions nobody has checked against a source.
 func (suite *FestivalServiceIntegrationTestSuite) TestGetFestivalArtists_NoOrderReadsAToZ() {
@@ -773,7 +816,7 @@ func (suite *FestivalServiceIntegrationTestSuite) TestGetFestivalArtists_NoOrder
 	for i, name := range []string{"Cherry", "Apple", "Banana"} {
 		artist := suite.createTestArtistForFestival(name)
 		_, err := suite.festivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{
-			ArtistID: artist.ID, Position: i,
+			ArtistID: artist.ID, Position: intPtr(i),
 		})
 		suite.Require().NoError(err)
 	}

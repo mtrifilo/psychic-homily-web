@@ -144,8 +144,10 @@ order the poster or the festival's lineup page gives them and set
 `"lineup_order": "source"`; the CLI then stores each act's index in the array
 as its position. When no order is known, list the artists A to Z and set
 `"lineup_order": "unknown"` (the default). `lineup_order` and the positions
-apply only when the batch creates the festival; for a festival that already
-exists the CLI warns and leaves both alone.
+apply only when the batch creates the festival. For a festival that already
+exists the CLI warns, keeps the festival's stored `lineup_order` and the
+positions of acts it already lists, and adds each new act after the current
+last act when the stored order is `source`.
 
 ```json
 {"entity_type": "festival", "name": "Fest Name 2026", "series_slug": "fest-name",
