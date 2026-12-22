@@ -711,10 +711,12 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelCatalog_Success() {
 func (suite *LabelServiceIntegrationTestSuite) TestGetLabelCatalog_Empty() {
 	label := suite.createTestLabel("Empty Catalog Label")
 
-	resp, _, err := suite.labelService.GetLabelCatalog(label.ID, contracts.LabelCatalogPage{})
+	resp, total, err := suite.labelService.GetLabelCatalog(label.ID, contracts.LabelCatalogPage{})
 
 	suite.Require().NoError(err)
+	suite.NotNil(resp, "an empty catalog is [], not null")
 	suite.Empty(resp)
+	suite.Equal(int64(0), total)
 }
 
 func (suite *LabelServiceIntegrationTestSuite) TestGetLabelCatalog_LabelNotFound() {
@@ -930,7 +932,17 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelCatalog_CreditedArtis
 	suite.creditArtist(blankFirst.ID, " ", catalogm.ArtistReleaseRoleMain, 0)
 	suite.creditArtist(blankFirst.ID, "Named Featured", catalogm.ArtistReleaseRoleFeatured, 1)
 
+	tied := suite.catalogRelease(label.ID, "Tied", nil, nil)
+	tiedLowID := suite.createTestArtistForLabel("Tied Zed")
+	tiedHighID := suite.createTestArtistForLabel("Tied Abe")
+	// The higher id is credited first, so the result cannot be insertion order.
+	suite.creditExistingArtist(tied.ID, tiedHighID.ID, catalogm.ArtistReleaseRoleMain, 0)
+	suite.creditExistingArtist(tied.ID, tiedLowID.ID, catalogm.ArtistReleaseRoleMain, 0)
+
 	suite.catalogRelease(label.ID, "Uncredited", nil, nil)
+
+	firstSlug := "first-main"
+	suite.Require().NoError(suite.db.Model(first).Update("slug", firstSlug).Error)
 
 	resp, _, err := suite.labelService.GetLabelCatalog(label.ID, contracts.LabelCatalogPage{})
 	suite.Require().NoError(err)
@@ -942,6 +954,10 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelCatalog_CreditedArtis
 	suite.Equal([]string{"First Main", "Second Main"}, creditedNames(byTitle["Split"].Artists),
 		"main credits only, in position order, blank names skipped")
 	suite.Equal(first.ID, byTitle["Split"].Artists[0].ID)
+	suite.Equal(firstSlug, byTitle["Split"].Artists[0].Slug)
+	suite.Equal("", byTitle["Split"].Artists[1].Slug, "an artist with no slug reads as an empty string")
+	suite.Equal([]uint{tiedLowID.ID, tiedHighID.ID}, []uint{byTitle["Tied"].Artists[0].ID, byTitle["Tied"].Artists[1].ID},
+		"credits tied on position break by artist id")
 	suite.Equal([]string{"Earliest Featured"}, creditedNames(byTitle["No Main"].Artists),
 		"no main credit falls back to the first credited artist")
 	suite.Equal([]string{"Named Featured"}, creditedNames(byTitle["Blank First"].Artists),
