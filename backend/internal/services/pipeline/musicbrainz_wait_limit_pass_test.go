@@ -96,7 +96,7 @@ func TestBackoffWaitLimit_NightlyPass(t *testing.T) {
 		assert.Contains(t, warns[0], "stopped_early=false")
 	})
 
-	t.Run("during a Retry-After pause after the limit, lookups fail at once and the pass still visits every artist", func(t *testing.T) {
+	t.Run("during a Retry-After pause after the limit, the first lookup refused unsent ends the lookups", func(t *testing.T) {
 		logs := captureSlog(t)
 		mbids := []string{"mbid-ra1", "mbid-ra2", "mbid-ra3", "mbid-ra4", "mbid-ra5", "mbid-ra6"}
 		p.seed(t, mbids)
@@ -112,16 +112,18 @@ func TestBackoffWaitLimit_NightlyPass(t *testing.T) {
 
 		// Artist 1 waits out request 1's one-second pause and recovers, which
 		// reaches the limit. Artist 2's single request 3 is declined with a
-		// one-second pause, and artists 3 to 6 are refused unsent during it.
+		// one-second pause, and artist 3 is refused unsent during it, which
+		// ends the lookups.
 		require.Len(t, arrivals, 3, "no request during the pause")
 		afterLast := passEnd.Sub(arrivals[2])
 		t.Logf("the pass ended %v after request 3, inside its one-second pause", afterLast.Round(time.Microsecond))
 		assert.Less(t, afterLast, 500*time.Millisecond, "no lookup waited for the pause")
 		assert.True(t, r.BackoffWaitLimitReached)
-		assert.Equal(t, 5, r.LookupsAfterWaitLimit)
-		assert.Equal(t, 5, r.LookupsFailed, "artist 2's declined request and the four refused lookups")
-		assert.Equal(t, 5, r.LookupsGaveUp)
-		assert.Equal(t, 0, r.LookupsNotAttempted, "the pass visits every artist")
+		assert.Equal(t, 3, r.RequestsSent, "counted where they are sent")
+		assert.Equal(t, 2, r.LookupsAfterWaitLimit, "artist 2's lookup and artist 3's refused one")
+		assert.Equal(t, 1, r.LookupsFailed, "artist 2's declined request")
+		assert.Equal(t, 1, r.LookupsGaveUp)
+		assert.Equal(t, 4, r.LookupsNotAttempted, "artist 3, refused unsent, and the three after it")
 		assert.Equal(t, 1, r.LookupRetries, "only artist 1 retried")
 		assert.Less(t, r.BackoffWait, 1500*time.Millisecond, "only artist 1 waited")
 		assert.True(t, p.staleEdgeKept(t, mbids[0], mbids[len(mbids)-1]), "no stale reconcile after failed lookups")
@@ -129,7 +131,8 @@ func TestBackoffWaitLimit_NightlyPass(t *testing.T) {
 		warns := passWarns(logs)
 		require.Len(t, warns, 1, "one WARN per pass, none per artist")
 		t.Logf("log: %s", warns[0])
-		assert.Contains(t, warns[0], "lookups_failed=5")
+		assert.Contains(t, warns[0], "requests_sent=3 lookups_failed=1 lookups_gave_up=1")
+		assert.Contains(t, warns[0], "stopped_early=true lookups_not_attempted=4")
 		assert.Contains(t, warns[0], "last_retry_after=1")
 	})
 

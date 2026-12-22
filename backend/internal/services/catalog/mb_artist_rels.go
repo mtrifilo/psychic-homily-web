@@ -269,9 +269,14 @@ func (s *ArtistRelationshipService) deriveMusicBrainzArtistRels(ctx context.Cont
 		return result, err
 	}
 
+	// Peers resolve against every artist with an id, whatever the lookup order
+	// or limit. Ids are not unique, so an id two artists share resolves to the
+	// higher artist id, the same artist on every pass.
 	mbidToID := make(map[string]uint, len(allWithMBID))
 	for _, a := range allWithMBID {
-		mbidToID[a.MusicBrainzArtistID] = a.ID
+		if prev, ok := mbidToID[a.MusicBrainzArtistID]; !ok || a.ID > prev {
+			mbidToID[a.MusicBrainzArtistID] = a.ID
+		}
 	}
 
 	artists := allWithMBID
@@ -293,6 +298,7 @@ func (s *ArtistRelationshipService) deriveMusicBrainzArtistRels(ctx context.Cont
 		waitLimit = opts.BackoffWaitLimit
 	}
 
+	stoppedEarly := false
 	var answersNotRecorded int
 	var firstRecordErr error
 	recordAnswer := func(a mbArtistRow) {
@@ -356,6 +362,7 @@ lookups:
 				// rest would be refused unsent too, so the pass stops.
 				if result.BackoffWaitLimitReached || errors.Is(err, ErrMBRetriesSuspended) {
 					result.LookupsNotAttempted += len(artists) - i
+					stoppedEarly = true
 					break lookups
 				}
 				result.LookupsNotAttempted++
@@ -365,6 +372,7 @@ lookups:
 				result.LookupsFailed++
 				result.LookupsGaveUp++
 				result.LookupsNotAttempted += len(artists) - i - 1
+				stoppedEarly = i < len(artists)-1
 				break lookups
 			case errors.Is(err, ErrMBLookupDeclined):
 				result.LookupsFailed++
@@ -476,7 +484,7 @@ lookups:
 			"lookups_failed", result.LookupsFailed,
 			"lookups_gave_up", result.LookupsGaveUp,
 			"lookups_not_found", result.LookupsNotFound,
-			"stopped_early", result.LookupsNotAttempted > 0,
+			"stopped_early", stoppedEarly,
 			"lookups_not_attempted", result.LookupsNotAttempted,
 			"backoff_wait_limit_reached", result.BackoffWaitLimitReached,
 			"lookups_after_wait_limit", result.LookupsAfterWaitLimit,

@@ -36,7 +36,7 @@ import (
 // left to the database and are called out here so the omission is recorded
 // rather than implied:
 //
-//   - Real foreign keys to the entity. Ten of them CASCADE and a few SET NULL,
+//   - Real foreign keys to the entity. Most of them CASCADE and a few SET NULL,
 //     so the database does clean up, but silently: radio_plays.artist_id is
 //     ON DELETE SET NULL, which leaves a play still marked match_state='matched'
 //     with no artist, and scopePlaysForArtistRematch will never revisit it.
