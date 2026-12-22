@@ -5,9 +5,10 @@
 #
 # WHY THIS EXISTS
 # ---------------
-# `ph sources run --stale N --confirm` checks every venue source whose kind
-# has an adapter: it stamps the unchanged ones, records the failing ones and
-# never imports. Run by hand it runs only when someone remembers. This
+# `ph sources run --stale N --confirm` checks the N stalest venue sources
+# whose kind has an adapter (at this job's N, every one of them; see
+# STALE_SOURCES below): it stamps the unchanged ones, records the failing ones
+# and never imports. Run by hand it runs only when someone remembers. This
 # installs a per-user LaunchAgent that runs it against production every Monday
 # and Thursday at 08:00 local time (launchd's local clock; this Mac's zone,
 # America/Phoenix, has no daylight saving), writes a report of what changed
