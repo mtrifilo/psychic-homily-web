@@ -37,6 +37,13 @@ vi.mock('next/server', async importOriginal => ({
   connection: vi.fn(async () => {}),
 }))
 
+// The artist page's metadata renders in a `'use cache'` scope, and `cacheLife`
+// needs the cache store these direct calls do not have.
+vi.mock('next/cache', async importOriginal => ({
+  ...(await importOriginal<typeof import('next/cache')>()),
+  cacheLife: vi.fn(),
+}))
+
 vi.mock('@/features/collections/components/CollectionDetail', () => ({
   CollectionDetail: (): null => null,
 }))

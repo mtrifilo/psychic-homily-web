@@ -166,6 +166,19 @@ export async function seedFirstScreen(
   seeds: readonly QuerySeed[],
 ): Promise<DehydratedState> {
   await connection()
+  return dehydrateStaleSeeds(seeds)
+}
+
+/**
+ * `seedFirstScreen` without its `connection()`, for a `'use cache'` scope,
+ * where Next forbids `connection()`. Each entry is stamped stale exactly as
+ * there. The clock `dehydrate()` reads is frozen at the scope's fill time,
+ * which is legitimate only inside such a scope: anywhere else the
+ * `connection()` in `seedFirstScreen` is what makes the clock read allowed.
+ */
+export function dehydrateStaleSeeds(
+  seeds: readonly QuerySeed[],
+): DehydratedState {
   const queryClient = getQueryClient()
   for (const seed of seeds) {
     queryClient.setQueryData(seed.queryKey, seed.data, { updatedAt: 0 })

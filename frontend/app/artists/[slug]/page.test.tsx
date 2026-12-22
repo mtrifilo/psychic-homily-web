@@ -54,6 +54,11 @@ vi.mock('next/server', () => ({
   connection: async () => {},
 }))
 
+// The page and its metadata render in `'use cache'` scopes. Outside Next the
+// directive is inert and `cacheLife` would throw, so it is recorded instead,
+// letting a test read the lifetime each scope asked for.
+vi.mock('next/cache', () => ({ cacheLife: vi.fn() }))
+
 // On the server `getQueryClient()` mints a fresh client per call, so each seed
 // helper dehydrates only its own keys. Under jsdom it would hand back the
 // BROWSER singleton instead, so the server behaviour is restored here.
@@ -85,6 +90,7 @@ vi.mock('@sentry/nextjs', async importOriginal => ({
 }))
 
 import * as Sentry from '@sentry/nextjs'
+import { cacheLife } from 'next/cache'
 import ArtistPage, { generateMetadata } from './page'
 import { ArtistShowsList } from '@/features/artists/components/ArtistShowsList'
 import { ArtistDetail } from '@/features/artists/components/ArtistDetail'
@@ -93,6 +99,14 @@ import { CreateCollectionDrawerProvider } from '@/features/collections/component
 import { useArtistReleases } from '@/features/releases/hooks/useReleases'
 import { resetServerFetchReportThrottleForTests } from '@/lib/ssr/reportServerFetchFailure'
 import { artistUpcomingShowsUrl } from '@/features/artists/api'
+import {
+  asyncComponentsIn,
+  pageBody,
+  pageFallback,
+  suspenseBoundariesIn,
+} from '@/test/pageBody'
+
+const ArtistPageBody = pageBody(ArtistPage)
 
 // Each test starts with every route's report window open.
 beforeEach(() => {
@@ -419,7 +433,7 @@ const reply = (body: unknown, status = 200) => () =>
   jsonBodyResponse(body, status)
 
 async function renderPage(slug = 'headliner-band') {
-  return (await ArtistPage({ params: Promise.resolve({ slug }) })) as ReactElement
+  return (await ArtistPageBody({ params: Promise.resolve({ slug }) })) as ReactElement
 }
 
 /** Every dehydrated state the page hands a `HydrationBoundary`, outermost first. */
@@ -1092,7 +1106,7 @@ describe('artists/[slug] server read', () => {
     fetchMock.mockImplementation(async () => errorResponse(429, { 'Retry-After': '60' }))
 
     await expect(
-      ArtistPage({ params: Promise.resolve({ slug: 'rate-limited' }) })
+      ArtistPageBody({ params: Promise.resolve({ slug: 'rate-limited' }) })
     ).rejects.toThrow(NOT_FOUND_SENTINEL)
 
     expect(Sentry.captureMessage).toHaveBeenCalledWith(
@@ -1123,7 +1137,7 @@ describe('artists/[slug] server read', () => {
     })
 
     await expect(
-      ArtistPage({ params: Promise.resolve({ slug: 'headliner-band' }) })
+      ArtistPageBody({ params: Promise.resolve({ slug: 'headliner-band' }) })
     ).resolves.toBeTruthy()
 
     const artistReads = fetchMock.mock.calls.filter(call =>
@@ -1148,11 +1162,85 @@ describe('artists/[slug] server read', () => {
     fetchMock.mockImplementation(async () => errorResponse(404))
 
     await expect(
-      ArtistPage({ params: Promise.resolve({ slug: 'missing' }) })
+      ArtistPageBody({ params: Promise.resolve({ slug: 'missing' }) })
     ).rejects.toThrow(NOT_FOUND_SENTINEL)
 
     // Neither the artist read nor its upcoming-shows read, which is scoped to
     // the same slug, reports a 404.
     expect(Sentry.captureMessage).not.toHaveBeenCalled()
+  })
+})
+
+describe('ArtistPage loading boundaries', () => {
+  it('renders the page spinner as the fallback of its top-level boundary', () => {
+    const fallback = pageFallback(ArtistPage, { params: Promise.resolve({ slug: 'headliner-band' }) })
+
+    expect(renderToString(fallback)).toContain('animate-spin')
+  })
+
+  it('gives ArtistDetail its own boundary with the same spinner', async () => {
+    stubBackend(reply(upcomingBody([artistShow()])))
+    const props = { params: Promise.resolve({ slug: 'headliner-band' }) }
+
+    const boundaries = suspenseBoundariesIn(await ArtistPageBody(props))
+
+    expect(boundaries).toHaveLength(1)
+    expect(boundaries[0].fallback).toMatchObject({ type: pageFallback(ArtistPage, props).type })
+    expect(boundaries[0].child).toMatchObject({ props: { artistId: 'headliner-band' } })
+  })
+
+  it('returns a tree with no async server component in it', async () => {
+    stubBackend(reply(upcomingBody([artistShow()])))
+
+    const tree = await ArtistPageBody({ params: Promise.resolve({ slug: 'headliner-band' }) })
+
+    expect(asyncComponentsIn(tree)).toEqual([])
+  })
+})
+
+describe('artists/[slug] cache lifetime', () => {
+  const PAGE_LIFE = { stale: 300, revalidate: 900, expire: 86400 }
+
+  it('shares the page body for the upcoming window when every read answered', async () => {
+    stubBackend(reply(upcomingBody([artistShow()])))
+
+    await renderPage()
+
+    expect(vi.mocked(cacheLife).mock.calls).toEqual([[PAGE_LIFE]])
+  })
+
+  it('shares the metadata for the upcoming window when both reads answered', async () => {
+    stubBackend(reply(upcomingBody([artistShow()])))
+
+    await generateMetadata({ params: Promise.resolve({ slug: 'headliner-band' }) })
+
+    expect(vi.mocked(cacheLife).mock.calls).toEqual([[PAGE_LIFE]])
+  })
+
+  it('keeps an unanswered artist read only briefly, and still 404s', async () => {
+    fetchMock.mockImplementation(async () => errorResponse(503))
+
+    await expect(renderPage('flaky')).rejects.toThrow(NOT_FOUND_SENTINEL)
+
+    expect(vi.mocked(cacheLife).mock.calls).toEqual([[PAGE_LIFE], ['seconds']])
+  })
+
+  it('keeps the page only briefly when a list read failed', async () => {
+    stubBackend(reply(upcomingBody([artistShow()])), undefined, undefined, () =>
+      errorResponse(500)
+    )
+
+    await expect(renderPage()).resolves.toBeTruthy()
+
+    expect(vi.mocked(cacheLife).mock.calls).toEqual([[PAGE_LIFE], ['seconds']])
+  })
+
+  it('keeps the fallback metadata only briefly when the artist read failed', async () => {
+    fetchMock.mockImplementation(async () => errorResponse(503))
+
+    const metadata = await generateMetadata({ params: Promise.resolve({ slug: 'flaky' }) })
+
+    expect(metadata.title).toBe('Artist')
+    expect(vi.mocked(cacheLife).mock.calls).toEqual([[PAGE_LIFE], ['seconds']])
   })
 })

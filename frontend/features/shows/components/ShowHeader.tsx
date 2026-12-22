@@ -40,6 +40,13 @@ import type {
 } from '../types'
 
 /**
+ * The bill's artist links prefetch the whole artist page, not only its shell,
+ * so a click from a show shows the artist without a spinner. A bill is a
+ * handful of links, so this is a handful of server renders per show view.
+ */
+const ARTIST_PAGE_PREFETCH = true
+
+/**
  * Support-line annotations, keyed by `set_type`.
  *
  * `opener` is deliberately absent, and the reason has CHANGED without the
@@ -436,6 +443,7 @@ export function ShowHeader({
               {artist.slug ? (
                 <Link
                   href={`/artists/${artist.slug}`}
+                  prefetch={ARTIST_PAGE_PREFETCH}
                   className="hover:text-link transition-colors"
                 >
                   {artist.name}
@@ -474,6 +482,7 @@ export function ShowHeader({
                   {artist.slug ? (
                     <Link
                       href={`/artists/${artist.slug}`}
+                      prefetch={ARTIST_PAGE_PREFETCH}
                       className={ENTITY_LINK_CLASS.accent}
                     >
                       {artist.name}

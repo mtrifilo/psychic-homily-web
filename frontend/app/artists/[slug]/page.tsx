@@ -1,5 +1,6 @@
-import { Suspense, cache } from 'react'
+import { Suspense, type ReactElement } from 'react'
 import { Metadata } from 'next'
+import { cacheLife } from 'next/cache'
 import dynamic from 'next/dynamic'
 import { notFound } from 'next/navigation'
 import * as Sentry from '@sentry/nextjs'
@@ -34,8 +35,8 @@ import { serverReadFetch } from '@/lib/ssr/serverReadFetch'
 import { serverReadHeaders } from '@/lib/ssr/serverReadHeaders'
 import { queryKeys } from '@/lib/queryClient'
 import {
+  dehydrateStaleSeeds,
   prefetchEntity,
-  seedFirstScreen,
   type QuerySeed,
 } from '@/lib/query-hydration'
 
@@ -61,12 +62,42 @@ interface ArtistPageProps {
 }
 
 /**
- * Wrapped with `React.cache()` so `generateMetadata` and the page body
- * share ONE backend fetch per request instead of two. The result also
- * seeds the TanStack Query cache via `prefetchEntity` below, eliminating
- * the client-side refetch on first paint.
+ * How long one artist's rendered page and metadata are shared across visitors.
+ *
+ * Both are read only through the anonymous reads below, so one rendering is
+ * correct for every viewer; per-viewer state (votes, follows, saves) arrives
+ * by client refetch. `revalidate` is the upcoming list's window, the shortest
+ * of the reads; past it, a request may still get the old copy while a fresh
+ * one fills, until `expire`. Every clock read inside a cached scope (the
+ * passed-show filters, TanStack's timestamps) is frozen at fill time. An
+ * on-demand `revalidatePath` of `/artists/{slug}` (lib/revalidate-entity.ts)
+ * also clears both scopes, because Next tags each `'use cache'` entry with
+ * the route it was filled from. `stale` is how long the browser's router may
+ * reuse a prefetched copy without asking.
  */
-const getArtist = cache(async (slug: string): Promise<Artist | null> => {
+const ARTIST_PAGE_LIFE = {
+  stale: 300,
+  revalidate: CURRENT_PERIOD_REVALIDATE,
+  expire: 86400,
+}
+
+/**
+ * Applied on top of {@link ARTIST_PAGE_LIFE} (the shorter lifetime wins) when
+ * a read did not answer, so a failure is retried within seconds instead of
+ * being served to everyone for the full window (Next's fetch cache likewise
+ * keeps only a 200).
+ */
+function keepOnlyBriefly(): void {
+  cacheLife('seconds')
+}
+
+/**
+ * The artist, or null when the read did not answer with one (a 404 for an
+ * unknown slug, a failure). Called inside the cached scopes only, each of
+ * which reads it once per fill; the result also seeds the TanStack Query
+ * cache via `prefetchEntity`, so the client does not refetch on first paint.
+ */
+async function getArtist(slug: string): Promise<Artist | null> {
   try {
     const res = await serverReadFetch(`${API_BASE_URL}/artists/${encodeURIComponent(slug)}`, {
       headers: serverReadHeaders(),
@@ -90,21 +121,18 @@ const getArtist = cache(async (slug: string): Promise<Artist | null> => {
     })
   }
   return null
-})
+}
 
 /**
- * The artist's upcoming shows, wrapped with `React.cache()` so
- * `generateMetadata` (the description's next show and count) and the page body
- * (the list's server seed) share ONE backend fetch per request. The fetch
- * carries an abort signal, which opts it out of Next's own request dedupe, so
- * this wrapper is what keeps the two callers to one request.
+ * The artist's upcoming shows, read by both cached scopes (the description's
+ * next show and count, and the list's server seed).
  *
  * Revalidated every `CURRENT_PERIOD_REVALIDATE` because each row carries
  * cancelled and sold-out state; that window does not bound the age of what a
  * render receives (see `withoutPassedShows`).
  */
-const getUpcomingShows = cache((slug: string) =>
-  fetchListPayload<ArtistShowsResponse>({
+function getUpcomingShows(slug: string) {
+  return fetchListPayload<ArtistShowsResponse>({
     url: artistUpcomingShowsUrl(slug),
     collection: 'shows',
     service: 'artist-page-upcoming-shows',
@@ -112,7 +140,7 @@ const getUpcomingShows = cache((slug: string) =>
     notFoundIsAnswer: true,
     revalidateSeconds: CURRENT_PERIOD_REVALIDATE,
   })
-)
+}
 
 /**
  * The upcoming payload as both the description and the list use it: without
@@ -128,10 +156,20 @@ function upcomingFor(
 
 export async function generateMetadata({ params }: ArtistPageProps): Promise<Metadata> {
   const { slug } = await params
+  return artistMetadata(slug)
+}
+
+/** The metadata for one artist, shared across visitors (`ARTIST_PAGE_LIFE`). */
+async function artistMetadata(slug: string): Promise<Metadata> {
+  'use cache'
+  cacheLife(ARTIST_PAGE_LIFE)
   const [artist, upcomingRead] = await Promise.all([
     getArtist(slug),
     getUpcomingShows(slug),
   ])
+  if (!artist || !upcomingRead) {
+    keepOnlyBriefly()
+  }
 
   if (artist) {
     const listed = upcomingFor(upcomingRead, artist.id)
@@ -180,17 +218,54 @@ function ArtistLoadingFallback() {
   )
 }
 
-export default async function ArtistPage({ params }: ArtistPageProps) {
+/**
+ * The page awaits nothing, so a client navigation shows the spinner at once;
+ * the venue page (`app/venues/[slug]/page.tsx`) states why a parent
+ * `loading.tsx` is not enough. Invariant: `ArtistPageBody` does all of its
+ * awaiting before it returns, and no async server component is nested inside
+ * what it returns.
+ *
+ * The inner `<Suspense>` around `ArtistDetail` stays, with the same spinner.
+ * On the venue page, removing the inner boundary made an embedded iframe
+ * stream in a segment that was moved twice, which reloads it.
+ */
+export default function ArtistPage({ params }: ArtistPageProps) {
+  return (
+    <Suspense fallback={<ArtistLoadingFallback />}>
+      <ArtistPageBody params={params} />
+    </Suspense>
+  )
+}
+
+async function ArtistPageBody({ params }: ArtistPageProps) {
   const { slug } = await params
 
   if (!slug) {
     notFound()
   }
 
+  const content = await artistContent(slug)
+  if (!content) {
+    notFound()
+  }
+  return content
+}
+
+/**
+ * Everything the page renders for one artist, shared across visitors
+ * (`ARTIST_PAGE_LIFE`), or null when the artist read did not answer with one.
+ *
+ * Invariant: only anonymous reads happen in here, and nothing in here reads
+ * the request (cookies, headers) or the viewer. `notFound()` is called by the
+ * caller, outside the cached scope.
+ */
+async function artistContent(slug: string): Promise<ReactElement | null> {
+  'use cache'
+  cacheLife(ARTIST_PAGE_LIFE)
+
   // Both list reads start before the artist is awaited so the three reads
   // overlap. Each resolves to null rather than rejecting, so leaving them in
-  // flight through `notFound()` cannot raise an unhandled rejection. The shows
-  // read is shared with `generateMetadata` through `getUpcomingShows`.
+  // flight through the early return below cannot raise an unhandled rejection.
   const upcomingShowsPromise = getUpcomingShows(slug)
   // A 404 here arrives only for an artist the read below found, so it means
   // that artist has no discography to show: it seeds the empty list, and the
@@ -205,7 +280,8 @@ export default async function ArtistPage({ params }: ArtistPageProps) {
   const artistData = await getArtist(slug)
 
   if (!artistData) {
-    notFound()
+    keepOnlyBriefly()
+    return null
   }
 
   // The graph endpoint takes the numeric id only, so this read waits for the
@@ -222,6 +298,9 @@ export default async function ArtistPage({ params }: ArtistPageProps) {
     releasesPromise,
     similarArtistsPromise,
   ])
+  if (!upcomingShows || !releases || !similarArtists) {
+    keepOnlyBriefly()
+  }
 
   const dehydratedState = await prefetchEntity(
     queryKeys.artists.detail(slug),
@@ -237,7 +316,7 @@ export default async function ArtistPage({ params }: ArtistPageProps) {
   // artists key is the NUMERIC id with no `types`, as `ArtistSimilarSidebar`
   // passes it to `useArtistGraph`.
   //
-  // Stamped stale (`seedFirstScreen`), unlike the detail above: the rows paint
+  // Stamped stale (`dehydrateStaleSeeds`), unlike the detail above: the rows paint
   // from the server and the browser then re-asks the live endpoint on mount,
   // so a Data Cache entry older than a mutation is corrected after paint, the
   // signed-in viewer's own relationship votes (absent from the anonymous graph
@@ -279,7 +358,7 @@ export default async function ArtistPage({ params }: ArtistPageProps) {
       data: similarArtists,
     })
   }
-  const listSeedState = await seedFirstScreen(listSeeds)
+  const listSeedState = dehydrateStaleSeeds(listSeeds)
 
   return (
     <>

@@ -11,6 +11,13 @@ export type ArtistCardDensity = 'compact' | 'comfortable' | 'expanded'
 interface ArtistCardProps {
   artist: ArtistListItem
   density?: ArtistCardDensity
+  /**
+   * Prefetch the whole artist page, not only its shell, when the card's link
+   * enters the viewport, so a click shows the page without a spinner. Each
+   * opted-in card costs one server render per prefetch; leave it off where
+   * many cards render at once and the click is not the main way on.
+   */
+  prefetchFullPage?: boolean
 }
 
 // Format an ISO timestamp as "Mon YYYY" for the "last show" hint
@@ -40,7 +47,12 @@ function upcomingLabel(artist: ArtistListItem): string {
   return 'No upcoming shows'
 }
 
-export function ArtistCard({ artist, density = 'comfortable' }: ArtistCardProps) {
+export function ArtistCard({
+  artist,
+  density = 'comfortable',
+  prefetchFullPage = false,
+}: ArtistCardProps) {
+  const prefetch = prefetchFullPage ? true : undefined
   const hasLocation = artist.city || artist.state
   const location = hasLocation ? getArtistLocation(artist) : null
 
@@ -49,6 +61,7 @@ export function ArtistCard({ artist, density = 'comfortable' }: ArtistCardProps)
       <article className="flex items-center gap-3 px-3 py-1.5 hover:bg-muted/50 rounded-md transition-colors">
         <Link
           href={`/artists/${artist.slug}`}
+          prefetch={prefetch}
           className="font-medium text-sm truncate min-w-0 flex-1 hover:text-link transition-colors"
         >
           {artist.name}
@@ -70,6 +83,7 @@ export function ArtistCard({ artist, density = 'comfortable' }: ArtistCardProps)
           name={artist.name}
           href={`/artists/${artist.slug}`}
           density="expanded"
+          prefetch={prefetch}
         />
         <div className="mt-3 flex items-center gap-4 text-sm text-muted-foreground">
           {hasLocation && (
@@ -94,6 +108,7 @@ export function ArtistCard({ artist, density = 'comfortable' }: ArtistCardProps)
         name={artist.name}
         href={`/artists/${artist.slug}`}
         density="comfortable"
+        prefetch={prefetch}
       />
 
       <div className="mt-2 space-y-1">
