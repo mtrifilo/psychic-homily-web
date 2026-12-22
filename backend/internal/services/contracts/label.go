@@ -108,13 +108,27 @@ type LabelArtistResponse struct {
 
 // LabelReleaseResponse represents a release on a label
 type LabelReleaseResponse struct {
-	ID            uint    `json:"id"`
-	Title         string  `json:"title"`
-	Slug          string  `json:"slug"`
-	ReleaseType   string  `json:"release_type"`
-	ReleaseYear   *int    `json:"release_year"`
-	CoverArtURL   *string `json:"cover_art_url"`
+	ID          uint    `json:"id"`
+	Title       string  `json:"title"`
+	Slug        string  `json:"slug"`
+	ReleaseType string  `json:"release_type"`
+	ReleaseYear *int    `json:"release_year"`
+	ReleaseDate *string `json:"release_date" doc:"Release date as YYYY-MM-DD, or null when only the year (or nothing) is known"`
+	CoverArtURL *string `json:"cover_art_url"`
+	// CatalogNumber is this label's number for the release (release_labels),
+	// not any other label's.
 	CatalogNumber *string `json:"catalog_number"`
+	// Artists are the artists the release is "by": its main credits in credit
+	// position order, or its first credited artist when it has no main
+	// credit. Never nil; empty when the release credits no one.
+	Artists []ReleaseListArtist `json:"artists"`
+}
+
+// LabelCatalogPage selects a page of a label's catalog. A Limit of zero
+// returns the whole catalog from Offset on.
+type LabelCatalogPage struct {
+	Limit  int
+	Offset int
 }
 
 // ──────────────────────────────────────────────
@@ -131,7 +145,9 @@ type LabelServiceInterface interface {
 	UpdateLabel(labelID uint, req *UpdateLabelRequest) (*LabelDetailResponse, error)
 	DeleteLabel(labelID uint) error
 	GetLabelRoster(labelID uint) ([]*LabelArtistResponse, error)
-	GetLabelCatalog(labelID uint) ([]*LabelReleaseResponse, error)
+	// GetLabelCatalog returns one page of the label's releases, newest first,
+	// and the size of the whole catalog.
+	GetLabelCatalog(labelID uint, page LabelCatalogPage) ([]*LabelReleaseResponse, int64, error)
 	AddArtistToLabel(labelID, artistID, assertedByUserID uint) error
 	AddReleaseToLabel(labelID, releaseID uint, catalogNumber *string, overwriteCatalogNumber bool, assertedByUserID uint) error
 }

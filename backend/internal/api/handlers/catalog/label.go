@@ -474,15 +474,21 @@ func (h *LabelHandler) GetLabelRosterHandler(ctx context.Context, req *GetLabelR
 // ============================================================================
 
 // GetLabelCatalogRequest represents the request for getting a label's releases
+//
+// Omitting limit returns the whole catalog. That path exists for callers that
+// render the full list; new callers should pass limit.
 type GetLabelCatalogRequest struct {
 	LabelID string `path:"label_id" doc:"Label ID or slug" example:"sub-pop"`
+	Limit   int    `query:"limit" required:"false" minimum:"1" maximum:"100" doc:"Page size (max 100). Omit to get the whole catalog." example:"10"`
+	Offset  int    `query:"offset" required:"false" minimum:"0" doc:"Number of releases to skip" example:"0"`
 }
 
 // GetLabelCatalogResponse represents the response for the label catalog endpoint
 type GetLabelCatalogResponse struct {
 	Body struct {
-		Releases []*contracts.LabelReleaseResponse `json:"releases" doc:"List of releases"`
-		Count    int                               `json:"count" doc:"Number of releases"`
+		Releases []*contracts.LabelReleaseResponse `json:"releases" doc:"Releases newest first: by release date, a year-only release as January 1 of its year, then title; releases with neither date nor year last"`
+		Count    int                               `json:"count" doc:"Number of releases in this response"`
+		Total    int64                             `json:"total" doc:"Number of releases on the label"`
 	}
 }
 
@@ -494,7 +500,10 @@ func (h *LabelHandler) GetLabelCatalogHandler(ctx context.Context, req *GetLabel
 		return nil, err
 	}
 
-	releases, err := h.labelService.GetLabelCatalog(labelID)
+	releases, total, err := h.labelService.GetLabelCatalog(labelID, contracts.LabelCatalogPage{
+		Limit:  req.Limit,
+		Offset: req.Offset,
+	})
 	if err != nil {
 		var labelErr *apperrors.LabelError
 		if errors.As(err, &labelErr) && labelErr.Code == apperrors.CodeLabelNotFound {
@@ -506,6 +515,7 @@ func (h *LabelHandler) GetLabelCatalogHandler(ctx context.Context, req *GetLabel
 	resp := &GetLabelCatalogResponse{}
 	resp.Body.Releases = releases
 	resp.Body.Count = len(releases)
+	resp.Body.Total = total
 
 	return resp, nil
 }
