@@ -164,28 +164,27 @@ func TestCloseInterruptedRadioRuns_LogsZerosWhenNothingClosed(t *testing.T) {
 	}
 }
 
-// blockingRunCloser waits until its context ends and returns the context's
-// error, as a close on a connection that does not answer would.
-type blockingRunCloser struct{ deadline *time.Time }
+// timedOutRunCloser records its context's deadline and returns
+// context.DeadlineExceeded, as a close on a connection that does not answer
+// returns once that deadline passes.
+type timedOutRunCloser struct{ deadline *time.Time }
 
-func (b blockingRunCloser) CloseInterruptedSyncRuns(ctx context.Context, _ time.Time) (map[string]int, error) {
+func (b timedOutRunCloser) CloseInterruptedSyncRuns(ctx context.Context, _ time.Time) (map[string]int, error) {
 	if d, ok := ctx.Deadline(); ok {
 		*b.deadline = d
 	}
-	<-ctx.Done()
-	return nil, ctx.Err()
+	return nil, context.DeadlineExceeded
 }
 
-// The close gets a deadline, so one that never answers is abandoned and
-// reported, and the service still starts.
+// The close gets a deadline interruptedRadioRunCloseTimeout away, and a close
+// that times out is reported while the service still starts.
 func TestStartRadioFetch_CloseIsBoundedByTheTimeout(t *testing.T) {
 	var deadline time.Time
 	var reported []error
 	started := false
 	before := time.Now()
 
-	// The real bound is 10 s; the test waits for it once.
-	cancel := startRadioFetch(envWith(nil), blockingRunCloser{deadline: &deadline},
+	cancel := startRadioFetch(envWith(nil), timedOutRunCloser{deadline: &deadline},
 		func(context.Context) { started = true },
 		slog.New(slog.NewJSONHandler(&bytes.Buffer{}, nil)), func(err error) { reported = append(reported, err) })
 

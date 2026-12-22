@@ -388,7 +388,7 @@ func main() {
 	}
 
 	// Start radio fetch service (background job for playlist ingestion, affinity, re-matching),
-	// after closing the radio runs a previous server process left running.
+	// after closing the radio runs still running past their run type's age.
 	radioFetchCancel = startRadioFetch(os.Getenv, sc.Radio, sc.RadioFetch.Start, slog.Default(),
 		reportInterruptedRadioRunCloseFailure)
 
