@@ -3,6 +3,7 @@
  * exactly when it has an entry here; per-venue detail is recipe data.
  */
 import { aegJsonAdapter } from "./aegJson";
+import { firstAvenueShowsAdapter } from "./firstAvenueShows";
 import { canonicalRow } from "./contentHash";
 import { isObject } from "./json";
 import { prekindleJsonAdapter } from "./prekindleJson";
@@ -15,6 +16,7 @@ import { FeedError, type ContextFeedAdapter, type FeedEvent, type FeedFetcher, t
 
 const ADAPTERS: readonly ContextFeedAdapter[] = [
   aegJsonAdapter,
+  firstAvenueShowsAdapter,
   prekindleJsonAdapter,
   rhpEventsAdapter,
   squarespaceEventsAdapter,
