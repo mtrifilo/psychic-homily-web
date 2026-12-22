@@ -170,20 +170,29 @@ type MusicBrainzArtistRelsResult struct {
 	MemberOfUpserted    int64 `json:"member_of_upserted"`
 	SideProjectUpserted int64 `json:"side_project_upserted"`
 	ArtistsScanned      int   `json:"artists_scanned"`
-	LookupsFailed       int   `json:"lookups_failed"`
-	PeersSkipped        int   `json:"peers_skipped"`
+	// LookupsFailed counts lookups that ended in an error other than being
+	// refused unsent: every attempt declined, "not found", or any other error.
+	LookupsFailed int `json:"lookups_failed"`
+	PeersSkipped  int `json:"peers_skipped"`
+	// RequestsSent counts requests the pass's lookups handed to the HTTP
+	// client, retries included, whatever the answer; one that then failed to
+	// connect counts. A lookup refused unsent adds none.
+	RequestsSent int `json:"requests_sent"`
 	// LookupsDeclinedRecovered counts lookups MusicBrainz declined at least
 	// once that then succeeded.
 	LookupsDeclinedRecovered int `json:"lookups_declined_recovered"`
 	// LookupRetries counts attempts made again after a declined or refused
 	// attempt, across all lookups.
 	LookupRetries int `json:"lookup_retries"`
-	// LookupsGaveUp counts lookups that failed because every attempt was
-	// declined, or refused unsent during a Retry-After pause; each is also in
-	// LookupsFailed.
+	// LookupsGaveUp counts lookups that failed because MusicBrainz declined
+	// every request they sent; each is also in LookupsFailed.
 	LookupsGaveUp int `json:"lookups_gave_up"`
-	// LookupsNotAttempted counts artists left unlooked-up because the pass
-	// stopped once the MusicBrainz client stopped retrying.
+	// LookupsNotFound counts lookups MusicBrainz answered with "not found";
+	// each is also in LookupsFailed.
+	LookupsNotFound int `json:"lookups_not_found"`
+	// LookupsNotAttempted counts artists the pass did not look up: each lookup
+	// the client refused without sending a request, and every artist left
+	// once the pass stopped early.
 	LookupsNotAttempted int `json:"lookups_not_attempted"`
 	// BackoffWait is the time the pass's lookups waited for the client's
 	// back-off.
@@ -191,8 +200,9 @@ type MusicBrainzArtistRelsResult struct {
 	// BackoffWaitLimitReached reports that BackoffWait reached the pass's
 	// limit before its last lookup, so its later lookups did not wait or retry.
 	BackoffWaitLimitReached bool `json:"backoff_wait_limit_reached"`
-	// LookupsAfterWaitLimit counts lookups made without waiting or retrying
-	// because the pass had reached its back-off wait limit.
+	// LookupsAfterWaitLimit counts lookups sent without waiting or retrying
+	// because the pass had reached its back-off wait limit. A lookup refused
+	// unsent is in LookupsNotAttempted instead.
 	LookupsAfterWaitLimit int `json:"lookups_after_wait_limit"`
 }
 

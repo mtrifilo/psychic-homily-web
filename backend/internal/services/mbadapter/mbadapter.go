@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"psychic-homily-backend/internal/services/catalog"
 	"psychic-homily-backend/internal/services/pipeline"
@@ -105,10 +106,10 @@ type artistRelsPass struct {
 	once     *pipeline.MusicBrainzClient
 }
 
-// LookupArtistArtistRelations reports the client's decline handling for the
-// lookup. A final decline is wrapped in catalog.ErrMBLookupDeclined, or in
-// catalog.ErrMBRetriesSuspended (which also matches ErrMBLookupDeclined) when
-// the pass had stopped retrying.
+// LookupArtistArtistRelations reports what the client sent and its decline
+// handling for the lookup. Its errors are mapped as toArtistRelsResult says,
+// with catalog.ErrMBRetriesSuspended added when the pass had stopped
+// retrying.
 func (a artistRelsPass) LookupArtistArtistRelations(ctx context.Context, mbid string) ([]catalog.MBArtistRel, catalog.MBLookupReport, error) {
 	var stats pipeline.DeclineStats
 	raw, err := a.retrying.WithDeclineStats(&stats).LookupArtistArtistRelations(ctx, mbid)
@@ -117,8 +118,8 @@ func (a artistRelsPass) LookupArtistArtistRelations(ctx context.Context, mbid st
 
 // LookupArtistArtistRelationsOnce makes the lookup on the plain client, which
 // never waits on a decline: it sends once at the shared pace, or, while a
-// Retry-After pause is running, refuses the lookup unsent. Every decline is
-// wrapped in catalog.ErrMBLookupDeclined and never in
+// Retry-After pause is running, refuses the lookup unsent. Its errors are
+// mapped as toArtistRelsResult says and never wrap
 // catalog.ErrMBRetriesSuspended.
 func (a artistRelsPass) LookupArtistArtistRelationsOnce(ctx context.Context, mbid string) ([]catalog.MBArtistRel, catalog.MBLookupReport, error) {
 	var stats pipeline.DeclineStats
@@ -126,12 +127,15 @@ func (a artistRelsPass) LookupArtistArtistRelationsOnce(ctx context.Context, mbi
 	return toArtistRelsResult(raw, stats, err, false)
 }
 
-// toArtistRelsResult maps one lookup's outcome and decline stats to the
-// catalog types. A final decline wraps catalog.ErrMBLookupDeclined, or
-// catalog.ErrMBRetriesSuspended when canSuspend is set and the client had
-// stopped retrying.
+// toArtistRelsResult maps one lookup's outcome and stats to the catalog
+// types. A final decline of a lookup that sent no request wraps
+// catalog.ErrMBLookupNotSent; of one that sent any, catalog.ErrMBLookupDeclined.
+// When canSuspend is set and the client had stopped retrying, either comes
+// with catalog.ErrMBRetriesSuspended. A 404 wraps catalog.ErrMBArtistNotFound.
+// The client's own error stays in the chain.
 func toArtistRelsResult(raw []pipeline.MBArtistRelation, stats pipeline.DeclineStats, err error, canSuspend bool) ([]catalog.MBArtistRel, catalog.MBLookupReport, error) {
 	report := catalog.MBLookupReport{
+		Requests:    stats.Requests,
 		Declines:    stats.Declines,
 		Retries:     stats.Retries,
 		BackoffWait: stats.BackoffWait,
@@ -147,11 +151,20 @@ func toArtistRelsResult(raw []pipeline.MBArtistRelation, stats pipeline.DeclineS
 	}
 	if err != nil {
 		var declined *pipeline.DeclinedError
+		var status *pipeline.MBStatusError
 		switch {
-		case errors.As(err, &declined) && declined.RetriesSuspended && canSuspend:
-			err = fmt.Errorf("%w: %w", catalog.ErrMBRetriesSuspended, err)
 		case errors.As(err, &declined):
-			err = fmt.Errorf("%w: %w", catalog.ErrMBLookupDeclined, err)
+			outcome := catalog.ErrMBLookupDeclined
+			if stats.Requests == 0 {
+				outcome = catalog.ErrMBLookupNotSent
+			}
+			if declined.RetriesSuspended && canSuspend {
+				err = fmt.Errorf("%w: %w: %w", catalog.ErrMBRetriesSuspended, outcome, err)
+			} else {
+				err = fmt.Errorf("%w: %w", outcome, err)
+			}
+		case errors.As(err, &status) && status.StatusCode == http.StatusNotFound:
+			err = fmt.Errorf("%w: %w", catalog.ErrMBArtistNotFound, err)
 		}
 		return nil, report, err
 	}

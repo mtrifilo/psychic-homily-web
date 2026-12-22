@@ -41,7 +41,7 @@ import (
 // list — and the merge would re-point only the first.
 //
 // Keeping this list is not redundant with the database's own constraints — it is
-// the guard for the shape that fails most quietly. Nine of these tables cascade
+// the guard for the shape that fails most quietly. Most of these tables cascade
 // on delete and one sets NULL, so a table the merge does NOT handle makes no
 // noise when the losing artist is deleted: its rows silently disappear, or
 // silently lose the artist they were matched to.
@@ -80,6 +80,10 @@ import (
 //     Re-pointing it would additionally have to re-normalize the
 //     artist_a_id < artist_b_id CHECK and fold the two rows' counters, which is
 //     a recomputation dressed as a merge step.
+//   - musicbrainz_artist_rels_last_answers: deliberately left to CASCADE. It
+//     is the artist-rels pass's own bookkeeping, one row per artist, and the
+//     canonical artist keeps its own row: the merged artist's last answer says
+//     nothing about when the canonical artist was last looked up.
 //   - artist_release_alert_batch: re-pointed by reassignArtistFKRefs, with a
 //     collision delete first. It CASCADES, so leaving it out would silently
 //     drop the losing artist's accrued releases from delivered inbox rows. A
@@ -98,6 +102,7 @@ var artistFKColumns = []string{
 	"artist_releases.artist_id",
 	"artist_reports.artist_id",
 	"festival_artists.artist_id",
+	"musicbrainz_artist_rels_last_answers.artist_id",
 	"radio_artist_affinity.artist_a_id",
 	"radio_artist_affinity.artist_b_id",
 	"radio_plays.artist_id",
@@ -133,6 +138,11 @@ var artistFKColumns = []string{
 //   - artist_link_suggestions.mb_artist_id, radio_plays.musicbrainz_artist_id —
 //     EXTERNAL MusicBrainz identifiers on rows this merge already re-points.
 //     They travel with their row and mean the same thing afterwards.
+//   - musicbrainz_artist_rels_last_answers.musicbrainz_artist_id: the
+//     MusicBrainz id the artist-rels pass's last answer was for, on a row keyed
+//     by artist_id (ON DELETE CASCADE). The merge leaves the table alone: the
+//     merged artist's row goes with it, and the canonical artist keeps its own
+//     row, which counts only while its id matches the artist's current one.
 //
 // artist_relationship_votes' source/target columns are deliberately absent:
 // they carry a COMPOSITE foreign key to artist_relationships, which in turn
@@ -145,6 +155,7 @@ var artistUnconstrainedIDColumns = []string{
 	"artist_link_suggestions.mb_artist_id",
 	"artists.musicbrainz_artist_id",
 	"graph_overview_snapshots.starting_point_artist_ids",
+	"musicbrainz_artist_rels_last_answers.musicbrainz_artist_id",
 	"notification_filters.artist_ids",
 	"radio_plays.musicbrainz_artist_id",
 }

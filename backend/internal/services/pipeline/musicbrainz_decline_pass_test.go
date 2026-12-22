@@ -27,11 +27,14 @@ import (
 
 // fakeMBRelsServer answers artist-rels lookups at /artist/{mbid} from rels,
 // declining with 503 every request for which decline(n) is true (n counts
-// requests from 1). It records when each request arrived.
+// requests from 1), and answering 404 for an mbid in notFound. It records when
+// each request arrived and which mbid it asked for.
 type fakeMBRelsServer struct {
 	server     *httptest.Server
 	mu         sync.Mutex
 	times      []time.Time
+	mbids      []string
+	notFound   map[string]bool
 	decline    func(n int) bool
 	retryAfter string
 	rels       map[string]string
@@ -41,10 +44,13 @@ func newFakeMBRelsServer(t *testing.T, rels map[string]string, decline func(n in
 	t.Helper()
 	f := &fakeMBRelsServer{decline: decline, rels: rels}
 	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mbid := strings.TrimPrefix(r.URL.Path, "/artist/")
 		f.mu.Lock()
 		f.times = append(f.times, time.Now())
+		f.mbids = append(f.mbids, mbid)
 		declined := f.decline(len(f.times))
 		retryAfter := f.retryAfter
+		notFound := f.notFound[mbid]
 		f.mu.Unlock()
 		if declined {
 			if retryAfter != "" {
@@ -55,7 +61,12 @@ func newFakeMBRelsServer(t *testing.T, rels map[string]string, decline func(n in
 			_, _ = w.Write([]byte("The MusicBrainz web server is currently busy. Please try again later."))
 			return
 		}
-		body, ok := f.rels[strings.TrimPrefix(r.URL.Path, "/artist/")]
+		if notFound {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"Not Found"}`))
+			return
+		}
+		body, ok := f.rels[mbid]
 		if !ok {
 			body = `{"relations":[]}`
 		}
@@ -70,6 +81,26 @@ func (f *fakeMBRelsServer) requests() []time.Time {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]time.Time(nil), f.times...)
+}
+
+// requestedMBIDs returns the mbid of every request, in arrival order, and
+// forgets them.
+func (f *fakeMBRelsServer) requestedMBIDs() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := f.mbids
+	f.mbids = nil
+	return out
+}
+
+// setNotFound makes the server answer 404 for each of mbids.
+func (f *fakeMBRelsServer) setNotFound(mbids ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.notFound = map[string]bool{}
+	for _, m := range mbids {
+		f.notFound[m] = true
+	}
 }
 
 func (f *fakeMBRelsServer) set(decline func(n int) bool, retryAfter string) {
