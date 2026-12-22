@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  formatVenueDay,
   catalogYear,
   missingFactsSentence,
   missingLabelFacts,
@@ -72,5 +73,16 @@ describe('pluralize', () => {
   it('uses the singular for one and groups thousands', () => {
     expect(pluralize(1, 'show', 'shows')).toBe('1 show')
     expect(pluralize(1200, 'show', 'shows')).toBe('1,200 shows')
+  })
+})
+
+describe('formatVenueDay', () => {
+  it('prints the venue calendar day as given', () => {
+    expect(formatVenueDay('2027-01-09')).toBe('Sat, Jan 9')
+  })
+
+  it('refuses anything that is not a calendar date', () => {
+    expect(formatVenueDay('')).toBeNull()
+    expect(formatVenueDay('2027-01-09T03:00:00Z')).toBeNull()
   })
 })

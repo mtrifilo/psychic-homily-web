@@ -9,10 +9,9 @@ import { SectionHeader } from '@/components/shared/SectionHeader'
 import { ENTITY_LINK_CLASS } from '@/components/shared/entityLink'
 import { STACKED_OFF_LINE, stackedTableLayout } from '@/components/shared/stackedTable'
 import { formatLocation, LOCATION_UNKNOWN } from '@/lib/formatLocation'
-import { formatShowDate } from '@/lib/utils/formatters'
 import { cn } from '@/lib/utils'
 import { useLabelRosterExpanded, useLabelRosterSummary } from '../hooks/useLabelPage'
-import { LABEL_EXPANDED_PAGE_SIZE, uniqueById } from '../labelPage'
+import { formatVenueDay, LABEL_EXPANDED_PAGE_SIZE, uniqueById } from '../labelPage'
 import type { LabelRosterArtist } from '../types'
 
 /** Below `sm` a row is the name and home city on one line, the next show under. */
@@ -29,10 +28,11 @@ function homeOf(artist: LabelRosterArtist): string | null {
  * A quiet artist is a name and a city and nothing else: most of a roster has
  * nothing booked, and rows that each declare it are noise.
  */
-function RosterRow({ artist }: { artist: LabelRosterArtist }) {
+function RosterRow({ artist, withNextShow }: { artist: LabelRosterArtist; withNextShow: boolean }) {
   const next = artist.next_show
   const home = homeOf(artist)
   const nextPlace = next ? formatLocation({ city: next.venue_city, state: next.venue_state }) : null
+  const nextDay = next ? formatVenueDay(next.event_date) : null
 
   return (
     <tr {...LAYOUT.row}>
@@ -54,27 +54,25 @@ function RosterRow({ artist }: { artist: LabelRosterArtist }) {
       >
         {home ?? ''}
       </td>
-      <td
-        {...LAYOUT.cell}
-        className={cn(
-          'font-data text-[13px] text-muted-foreground max-sm:col-span-full max-sm:row-start-2',
-          !next && STACKED_OFF_LINE
-        )}
-      >
-        {next && (
-          <>
-            {'next: '}
-            {next.slug ? (
-              <Link href={`/shows/${next.slug}`} className={ENTITY_LINK_CLASS.restrained}>
-                {formatShowDate(next.event_date, next.venue_state)}
+      {withNextShow && (
+        <td
+          {...LAYOUT.cell}
+          className={cn(
+            'font-data text-[13px] text-muted-foreground max-sm:col-span-full max-sm:row-start-2',
+            !next && STACKED_OFF_LINE
+          )}
+        >
+          {next && (
+            <>
+              {'next: '}
+              <Link href={`/shows/${next.slug || next.id}`} className={ENTITY_LINK_CLASS.restrained}>
+                {nextDay ?? next.event_date}
               </Link>
-            ) : (
-              formatShowDate(next.event_date, next.venue_state)
-            )}
-            {nextPlace && nextPlace !== LOCATION_UNKNOWN && ` · ${nextPlace}`}
-          </>
-        )}
-      </td>
+              {nextPlace && nextPlace !== LOCATION_UNKNOWN && ` · ${nextPlace}`}
+            </>
+          )}
+        </td>
+      )}
     </tr>
   )
 }
@@ -118,6 +116,8 @@ export function LabelRoster({ labelIdOrSlug, mapHref }: LabelRosterProps) {
   if (total === 0) return null
 
   const rows = expanded && openedRows ? openedRows : (summary.data.artists ?? [])
+  // Booked artists sort first, so a page whose rows have no next show is a
+  // roster with nothing booked: the column would be empty all the way down.
   const anyBooked = rows.some(artist => artist.next_show)
 
   return (
@@ -148,12 +148,12 @@ export function LabelRoster({ labelIdOrSlug, mapHref }: LabelRosterProps) {
           <tr {...LAYOUT.headRow}>
             <th {...LAYOUT.columnHeader} className="sm:w-[250px]">Artist</th>
             <th {...LAYOUT.columnHeader} className="sm:w-[190px]">Based in</th>
-            <th {...LAYOUT.columnHeader}>Next show</th>
+            {anyBooked && <th {...LAYOUT.columnHeader}>Next show</th>}
           </tr>
         </thead>
         <tbody {...LAYOUT.body}>
           {rows.map(artist => (
-            <RosterRow key={artist.id} artist={artist} />
+            <RosterRow key={artist.id} artist={artist} withNextShow={anyBooked} />
           ))}
         </tbody>
       </DenseTable>

@@ -94,3 +94,22 @@ export function nearGroupTitle(cities: CityState[]): string {
 export function pluralize(count: number, one: string, many: string): string {
   return `${count.toLocaleString('en-US')} ${count === 1 ? one : many}`
 }
+
+/**
+ * A venue-local calendar date ("2027-01-09") as "Sat, Jan 9", or null when the
+ * value is not one.
+ *
+ * The date is already the VENUE's day, so it is read as a local calendar day:
+ * parsing it as an instant would put it at UTC midnight and print the previous
+ * day anywhere west of Greenwich.
+ */
+export function formatVenueDay(isoDate: string): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim())
+  if (!match) return null
+  const [, year, month, day] = match.map(Number)
+  return new Date(year, month - 1, day).toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  })
+}

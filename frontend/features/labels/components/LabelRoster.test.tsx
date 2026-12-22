@@ -70,6 +70,16 @@ describe('LabelRoster', () => {
     expect(container.querySelector('.animate-spin')).toBeNull()
   })
 
+  it('has no Next show column when nothing on the roster is booked', async () => {
+    serve({ '10:0': page([artist(1), artist(2)], 2) })
+    renderWithProviders(<LabelRoster labelIdOrSlug="matador" />)
+
+    await screen.findByText('Artist 1')
+    expect(screen.queryByRole('columnheader', { name: 'Next show' })).toBeNull()
+    expect(screen.getAllByRole('row')[1].querySelectorAll('td')).toHaveLength(2)
+    expect(screen.queryByText('Soonest first, then A to Z.')).toBeNull()
+  })
+
   it('shows the next show on a booked row and nothing on a quiet one', async () => {
     serve({
       '10:0': page(
@@ -79,7 +89,7 @@ describe('LabelRoster', () => {
             next_show: {
               id: 50,
               slug: 'pale-harbor-2026-12-27',
-              event_date: '2026-12-28T03:00:00Z',
+              event_date: '2026-12-27',
               venue_city: 'Chicago',
               venue_state: 'IL',
               venue_name: 'The Lantern Room',
@@ -95,7 +105,8 @@ describe('LabelRoster', () => {
 
     const booked = (await screen.findByText('Artist 1')).closest('tr')!
     expect(within(booked).getByText(/next:/)).toBeInTheDocument()
-    expect(within(booked).getByRole('link', { name: /Dec 27/ })).toHaveAttribute(
+    // The venue's own day, never shifted a day back by a UTC-midnight parse.
+    expect(within(booked).getByRole('link', { name: 'Sun, Dec 27' })).toHaveAttribute(
       'href',
       '/shows/pale-harbor-2026-12-27'
     )
