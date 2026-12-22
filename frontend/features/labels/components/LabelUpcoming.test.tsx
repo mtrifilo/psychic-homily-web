@@ -299,7 +299,7 @@ describe('LabelUpcoming', () => {
     )
   })
 
-  it('waits for the settled city before reading the opened list', async () => {
+  it('opens at once before the city settles, and keeps the rows when the city moves the key', async () => {
     mockSelection.mockReturnValue({ isSettled: false, effectiveCities: [] })
     mockApiRequest.mockImplementation(async (url: string) => {
       const search = new URL(url, 'http://test.local').searchParams
@@ -311,12 +311,27 @@ describe('LabelUpcoming', () => {
     )
 
     fireEvent.click(await screen.findByRole('button', { name: 'Show all 12 shows →' }))
-    expect(mockApiRequest).toHaveBeenCalledTimes(1)
-
-    settled([])
-    rerender(<LabelUpcoming labelIdOrSlug="matador" labelId={1} labelName="Matador Records" />)
     await waitFor(() => expect(upcomingRows()).toHaveLength(12))
-    const openedUrl = new URL(String(mockApiRequest.mock.calls.at(-1)?.[0]), 'http://test.local')
-    expect(openedUrl.searchParams.get('limit')).toBe('100')
+
+    const held: (() => void)[] = []
+    mockApiRequest.mockImplementation(async (url: string) => {
+      await new Promise<void>(resolve => held.push(resolve))
+      const search = new URL(url, 'http://test.local').searchParams
+      const rows = search.get('limit') === '10' ? 10 : 12
+      return body([], 0, Array.from({ length: rows }, (_, i) => show(i + 1)), 12, { shows: 12, cities: 1 })
+    })
+    settled([{ city: 'Phoenix', state: 'AZ' }])
+    rerender(<LabelUpcoming labelIdOrSlug="matador" labelId={1} labelName="Matador Records" />)
+    // The city's opened list is in flight; the rows already open stay.
+    await waitFor(() =>
+      expect(
+        mockApiRequest.mock.calls.some(([url]) =>
+          new URL(String(url), 'http://test.local').searchParams.get('cities') === 'Phoenix,AZ'
+        )
+      ).toBe(true)
+    )
+    expect(upcomingRows()).toHaveLength(12)
+    held.forEach(release => release())
+    await waitFor(() => expect(screen.queryByText('Near Phoenix')).toBeNull())
   })
 })

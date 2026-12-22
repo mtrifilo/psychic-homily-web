@@ -199,13 +199,7 @@ export function LabelUpcoming({ labelIdOrSlug, labelId, labelName }: LabelUpcomi
     cities,
     cityPending: !selection.isSettled,
   })
-  // Opened before the city settles, the list waits for it: a read for the
-  // no-city key would be thrown away when the key moves.
-  const opened = useLabelUpcomingExpanded({
-    labelIdOrSlug,
-    cities,
-    enabled: expanded && selection.isSettled,
-  })
+  const opened = useLabelUpcomingExpanded({ labelIdOrSlug, cities, enabled: expanded })
 
   const expandedRows = useMemo(() => {
     const pages: LabelShowsPage[] = opened.data?.pages ?? []
@@ -322,7 +316,7 @@ export function LabelUpcoming({ labelIdOrSlug, labelId, labelName }: LabelUpcomi
             onClick={() => void opened.fetchNextPage()}
             disabled={opened.isFetchingNextPage}
           />
-          <p role="status" className="text-xs text-muted-foreground empty:hidden">
+          <p role="status" className="text-xs text-muted-foreground">
             {opened.isFetchNextPageError && !opened.isFetchingNextPage
               ? "Couldn't load more shows. Try again."
               : null}

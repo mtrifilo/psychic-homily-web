@@ -180,7 +180,7 @@ export function LabelRoster({ labelIdOrSlug, mapHref }: LabelRosterProps) {
               onClick={() => void opened.fetchNextPage()}
               disabled={opened.isFetchingNextPage}
             />
-            <p role="status" className="text-xs text-muted-foreground empty:hidden">
+            <p role="status" className="text-xs text-muted-foreground">
               {opened.isFetchNextPageError && !opened.isFetchingNextPage
                 ? "Couldn't load more artists. Try again."
                 : null}

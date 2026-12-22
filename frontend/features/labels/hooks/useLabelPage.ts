@@ -123,6 +123,10 @@ export function useLabelUpcomingSummary({
  * Upcoming opened in place: every Near show (up to a page), and Everywhere 100
  * rows a page. The Near cap is the same on every page of this list, which is
  * what keeps Everywhere's paging free of the Near rows.
+ *
+ * Opened before the visitor's city settles, the list reads at once rather than
+ * waiting on an answer that may never come; when the city then moves the key,
+ * the opened rows stay on screen until the new list arrives.
  */
 export function useLabelUpcomingExpanded({
   labelIdOrSlug,
@@ -145,6 +149,7 @@ export function useLabelUpcomingExpanded({
       const next = lastOffset + LABEL_EXPANDED_PAGE_SIZE
       return next < lastPage.everywhere.total ? next : undefined
     },
+    placeholderData: keepPreviousData,
     enabled,
   })
 }
