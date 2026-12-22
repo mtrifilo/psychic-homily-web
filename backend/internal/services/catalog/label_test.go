@@ -1,12 +1,14 @@
 package catalog
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/suite"
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 
 	apperrors "psychic-homily-backend/internal/errors"
 	authm "psychic-homily-backend/internal/models/auth"
@@ -690,7 +692,7 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelCatalog_Success() {
 	suite.db.Exec("INSERT INTO release_labels (release_id, label_id, catalog_number) VALUES (?, ?, ?)", release1.ID, label.ID, catNum)
 	suite.db.Exec("INSERT INTO release_labels (release_id, label_id) VALUES (?, ?)", release2.ID, label.ID)
 
-	resp, err := suite.labelService.GetLabelCatalog(label.ID)
+	resp, _, err := suite.labelService.GetLabelCatalog(label.ID, contracts.LabelCatalogPage{})
 
 	suite.Require().NoError(err)
 	suite.Require().Len(resp, 2)
@@ -709,20 +711,312 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelCatalog_Success() {
 func (suite *LabelServiceIntegrationTestSuite) TestGetLabelCatalog_Empty() {
 	label := suite.createTestLabel("Empty Catalog Label")
 
-	resp, err := suite.labelService.GetLabelCatalog(label.ID)
+	resp, total, err := suite.labelService.GetLabelCatalog(label.ID, contracts.LabelCatalogPage{})
 
 	suite.Require().NoError(err)
+	suite.NotNil(resp, "an empty catalog is [], not null")
 	suite.Empty(resp)
+	suite.Equal(int64(0), total)
 }
 
 func (suite *LabelServiceIntegrationTestSuite) TestGetLabelCatalog_LabelNotFound() {
-	resp, err := suite.labelService.GetLabelCatalog(99999)
+	resp, _, err := suite.labelService.GetLabelCatalog(99999, contracts.LabelCatalogPage{})
 
 	suite.Require().Error(err)
 	suite.Nil(resp)
 	var labelErr *apperrors.LabelError
 	suite.ErrorAs(err, &labelErr)
 	suite.Equal(apperrors.CodeLabelNotFound, labelErr.Code)
+}
+
+// catalogRelease inserts a release with the given date and year and puts it on
+// the label, so catalog tests state each row's sort inputs in one line.
+func (suite *LabelServiceIntegrationTestSuite) catalogRelease(labelID uint, title string, date *string, year *int) *catalogm.Release {
+	return suite.catalogReleaseWithSlug(labelID, title, title, date, year)
+}
+
+func (suite *LabelServiceIntegrationTestSuite) catalogReleaseWithSlug(labelID uint, title, slug string, date *string, year *int) *catalogm.Release {
+	release := &catalogm.Release{Title: title, Slug: &slug}
+	suite.Require().NoError(suite.db.Create(release).Error)
+	suite.Require().NoError(suite.db.Model(release).Updates(map[string]interface{}{
+		"release_date": date,
+		"release_year": year,
+	}).Error)
+	suite.Require().NoError(suite.db.Exec(
+		"INSERT INTO release_labels (release_id, label_id) VALUES (?, ?)", release.ID, labelID,
+	).Error)
+	return release
+}
+
+func (suite *LabelServiceIntegrationTestSuite) creditArtist(releaseID uint, name string, role catalogm.ArtistReleaseRole, position int) *catalogm.Artist {
+	artist := suite.createTestArtistForLabel(name)
+	suite.creditExistingArtist(releaseID, artist.ID, role, position)
+	return artist
+}
+
+func (suite *LabelServiceIntegrationTestSuite) creditExistingArtist(releaseID, artistID uint, role catalogm.ArtistReleaseRole, position int) {
+	suite.Require().NoError(suite.db.Create(&catalogm.ArtistRelease{
+		ArtistID: artistID, ReleaseID: releaseID, Role: role, Position: position,
+	}).Error)
+}
+
+func catalogTitles(releases []*contracts.LabelReleaseResponse) []string {
+	titles := make([]string, len(releases))
+	for i, r := range releases {
+		titles[i] = r.Title
+	}
+	return titles
+}
+
+func creditedNames(artists []contracts.ReleaseListArtist) []string {
+	names := make([]string, len(artists))
+	for i, a := range artists {
+		names[i] = a.Name
+	}
+	return names
+}
+
+func (suite *LabelServiceIntegrationTestSuite) TestGetLabelCatalog_NewestFirstYearOnlyWithinItsYearUndatedLast() {
+	label := suite.createTestLabel("Order Label")
+	day := func(s string) *string { return &s }
+	year := func(y int) *int { return &y }
+
+	// Inserted out of order so the result cannot be insertion order.
+	suite.catalogRelease(label.ID, "Undated B", nil, nil)
+	suite.catalogRelease(label.ID, "Dated 2010", day("2010-05-01"), year(2010))
+	suite.catalogRelease(label.ID, "Year only 2024", nil, year(2024))
+	suite.catalogRelease(label.ID, "Zero year", nil, year(0))
+	suite.catalogRelease(label.ID, "Year past make_date", nil, year(6000000))
+	suite.catalogRelease(label.ID, "Dated 2024 February", day("2024-02-10"), year(2024))
+	suite.catalogRelease(label.ID, "Undated A", nil, nil)
+	suite.catalogRelease(label.ID, "Year only 2023", nil, year(2023))
+	suite.catalogRelease(label.ID, "Dated 2024 June", day("2024-06-01"), year(2024))
+	suite.catalogRelease(label.ID, "Date without year", day("2022-03-03"), nil)
+
+	resp, total, err := suite.labelService.GetLabelCatalog(label.ID, contracts.LabelCatalogPage{})
+
+	suite.Require().NoError(err)
+	suite.Equal(int64(10), total)
+	suite.Equal([]string{
+		"Dated 2024 June",
+		"Dated 2024 February",
+		"Year only 2024",
+		"Year only 2023",
+		"Date without year",
+		"Dated 2010",
+		"Undated A",
+		"Undated B",
+		"Year past make_date",
+		"Zero year",
+	}, catalogTitles(resp), "a year make_date cannot represent sorts as undated instead of failing the read")
+
+	suite.Require().NotNil(resp[0].ReleaseDate)
+	suite.Equal("2024-06-01", *resp[0].ReleaseDate, "release_date is a bare day")
+	suite.Nil(resp[2].ReleaseDate, "a year-only release has no date")
+	suite.Require().NotNil(resp[2].ReleaseYear)
+	suite.Equal(2024, *resp[2].ReleaseYear)
+}
+
+func (suite *LabelServiceIntegrationTestSuite) TestGetLabelCatalog_SameDayOrdersByTitleThenID() {
+	label := suite.createTestLabel("Tie Label")
+	jan1 := "2024-01-01"
+	y2024 := 2024
+
+	// A year-only 2024 release shares January 1 with a release dated that day.
+	suite.catalogRelease(label.ID, "Beta", nil, &y2024)
+	suite.catalogRelease(label.ID, "Alpha", &jan1, &y2024)
+	first := suite.catalogReleaseWithSlug(label.ID, "Same", "same-1", nil, &y2024)
+	second := suite.catalogReleaseWithSlug(label.ID, "Same", "same-2", nil, &y2024)
+
+	resp, _, err := suite.labelService.GetLabelCatalog(label.ID, contracts.LabelCatalogPage{})
+
+	suite.Require().NoError(err)
+	suite.Equal([]string{"Alpha", "Beta", "Same", "Same"}, catalogTitles(resp))
+	suite.Equal(first.ID, resp[2].ID)
+	suite.Equal(second.ID, resp[3].ID)
+}
+
+func (suite *LabelServiceIntegrationTestSuite) TestGetLabelCatalog_PagingAndTotal() {
+	label := suite.createTestLabel("Paging Label")
+	for y := 2020; y >= 2016; y-- {
+		year := y
+		suite.catalogRelease(label.ID, fmt.Sprintf("Release %d", y), nil, &year)
+	}
+
+	full, fullTotal, err := suite.labelService.GetLabelCatalog(label.ID, contracts.LabelCatalogPage{})
+	suite.Require().NoError(err)
+	suite.Equal(int64(5), fullTotal)
+
+	var paged []string
+	for _, offset := range []int{0, 2, 4} {
+		page, total, err := suite.labelService.GetLabelCatalog(label.ID, contracts.LabelCatalogPage{Limit: 2, Offset: offset})
+		suite.Require().NoError(err)
+		suite.Equal(int64(5), total, "total counts the whole catalog on every page")
+		paged = append(paged, catalogTitles(page)...)
+	}
+	suite.Equal(catalogTitles(full), paged, "pages join into the full list with no gap or overlap")
+	suite.Equal([]string{"Release 2020", "Release 2019", "Release 2018", "Release 2017", "Release 2016"}, paged)
+
+	rest, _, err := suite.labelService.GetLabelCatalog(label.ID, contracts.LabelCatalogPage{Offset: 3})
+	suite.Require().NoError(err)
+	suite.Equal([]string{"Release 2017", "Release 2016"}, catalogTitles(rest), "offset without limit returns every release from offset on")
+
+	past, total, err := suite.labelService.GetLabelCatalog(label.ID, contracts.LabelCatalogPage{Limit: 2, Offset: 10})
+	suite.Require().NoError(err)
+	suite.Empty(past)
+	suite.NotNil(past)
+	suite.Equal(int64(5), total)
+}
+
+func (suite *LabelServiceIntegrationTestSuite) TestGetLabelCatalog_NoLimitReturnsWholeCatalogWithExistingFields() {
+	label := suite.createTestLabel("Whole Catalog Label")
+	const size = 120 // above the paged maximum of 100
+	for i := 0; i < size; i++ {
+		year := 1900 + i
+		suite.catalogRelease(label.ID, fmt.Sprintf("Release %03d", i), nil, &year)
+	}
+	cover := "https://example.com/cover.jpg"
+	catNum := "WHOLE-001"
+	newest := suite.catalogRelease(label.ID, "Newest", nil, nil)
+	newestYear := 2100
+	suite.Require().NoError(suite.db.Model(newest).Updates(map[string]interface{}{
+		"release_year":  newestYear,
+		"release_type":  string(catalogm.ReleaseTypeEP),
+		"cover_art_url": cover,
+	}).Error)
+	suite.Require().NoError(suite.db.Exec(
+		"UPDATE release_labels SET catalog_number = ? WHERE release_id = ?", catNum, newest.ID,
+	).Error)
+
+	resp, total, err := suite.labelService.GetLabelCatalog(label.ID, contracts.LabelCatalogPage{})
+
+	suite.Require().NoError(err)
+	suite.Equal(int64(size+1), total)
+	suite.Len(resp, size+1, "no limit returns every release")
+	got := resp[0]
+	suite.Equal(newest.ID, got.ID)
+	suite.Equal("Newest", got.Title)
+	suite.Equal("Newest", got.Slug)
+	suite.Equal("ep", got.ReleaseType)
+	suite.Require().NotNil(got.ReleaseYear)
+	suite.Equal(newestYear, *got.ReleaseYear)
+	suite.Require().NotNil(got.CoverArtURL)
+	suite.Equal(cover, *got.CoverArtURL)
+	suite.Require().NotNil(got.CatalogNumber)
+	suite.Equal(catNum, *got.CatalogNumber)
+	suite.NotNil(got.Artists)
+	suite.Empty(got.Artists)
+	wantTitles := []string{"Newest"}
+	for i := size - 1; i >= 0; i-- {
+		wantTitles = append(wantTitles, fmt.Sprintf("Release %03d", i))
+	}
+	suite.Equal(wantTitles, catalogTitles(resp), "the whole catalog comes back newest first")
+}
+
+func (suite *LabelServiceIntegrationTestSuite) TestGetLabelCatalog_CreditedArtists() {
+	label := suite.createTestLabel("Credits Label")
+
+	split := suite.catalogRelease(label.ID, "Split", nil, nil)
+	suite.creditArtist(split.ID, "Second Main", catalogm.ArtistReleaseRoleMain, 1)
+	suite.creditArtist(split.ID, "Guest", catalogm.ArtistReleaseRoleFeatured, 2)
+	first := suite.creditArtist(split.ID, "First Main", catalogm.ArtistReleaseRoleMain, 0)
+	// A main credit is unique per artist, so a second role does not repeat it.
+	suite.creditExistingArtist(split.ID, first.ID, catalogm.ArtistReleaseRoleProducer, 3)
+	suite.creditArtist(split.ID, "   ", catalogm.ArtistReleaseRoleMain, 4)
+
+	noMain := suite.catalogRelease(label.ID, "No Main", nil, nil)
+	suite.creditArtist(noMain.ID, "Later Producer", catalogm.ArtistReleaseRoleProducer, 1)
+	suite.creditArtist(noMain.ID, "Earliest Featured", catalogm.ArtistReleaseRoleFeatured, 0)
+
+	blankFirst := suite.catalogRelease(label.ID, "Blank First", nil, nil)
+	suite.creditArtist(blankFirst.ID, " ", catalogm.ArtistReleaseRoleMain, 0)
+	suite.creditArtist(blankFirst.ID, "Named Featured", catalogm.ArtistReleaseRoleFeatured, 1)
+
+	tied := suite.catalogRelease(label.ID, "Tied", nil, nil)
+	tiedLowID := suite.createTestArtistForLabel("Tied Zed")
+	tiedHighID := suite.createTestArtistForLabel("Tied Abe")
+	// The higher id is credited first, so the result cannot be insertion order.
+	suite.creditExistingArtist(tied.ID, tiedHighID.ID, catalogm.ArtistReleaseRoleMain, 0)
+	suite.creditExistingArtist(tied.ID, tiedLowID.ID, catalogm.ArtistReleaseRoleMain, 0)
+
+	suite.catalogRelease(label.ID, "Uncredited", nil, nil)
+
+	firstSlug := "first-main"
+	suite.Require().NoError(suite.db.Model(first).Update("slug", firstSlug).Error)
+
+	resp, _, err := suite.labelService.GetLabelCatalog(label.ID, contracts.LabelCatalogPage{})
+	suite.Require().NoError(err)
+	byTitle := map[string]*contracts.LabelReleaseResponse{}
+	for _, r := range resp {
+		byTitle[r.Title] = r
+	}
+
+	suite.Equal([]string{"First Main", "Second Main"}, creditedNames(byTitle["Split"].Artists),
+		"main credits only, in position order, blank names skipped")
+	suite.Equal(first.ID, byTitle["Split"].Artists[0].ID)
+	suite.Equal(firstSlug, byTitle["Split"].Artists[0].Slug)
+	suite.Equal("", byTitle["Split"].Artists[1].Slug, "an artist with no slug reads as an empty string")
+	suite.Equal([]uint{tiedLowID.ID, tiedHighID.ID}, []uint{byTitle["Tied"].Artists[0].ID, byTitle["Tied"].Artists[1].ID},
+		"credits tied on position break by artist id")
+	suite.Equal([]string{"Earliest Featured"}, creditedNames(byTitle["No Main"].Artists),
+		"no main credit falls back to the first credited artist")
+	suite.Equal([]string{"Named Featured"}, creditedNames(byTitle["Blank First"].Artists),
+		"a blank main credit is skipped and the first named credit is used")
+	suite.NotNil(byTitle["Uncredited"].Artists)
+	suite.Empty(byTitle["Uncredited"].Artists)
+}
+
+func (suite *LabelServiceIntegrationTestSuite) TestGetLabelCatalog_CatalogNumberIsThisLabels() {
+	ours := suite.createTestLabel("Our Label")
+	theirs := suite.createTestLabel("Their Label")
+	release := suite.createTestReleaseForLabel("Licensed Record")
+	suite.Require().NoError(suite.db.Exec(
+		"INSERT INTO release_labels (release_id, label_id, catalog_number) VALUES (?, ?, 'OUR-7'), (?, ?, 'THEIR-9')",
+		release.ID, ours.ID, release.ID, theirs.ID,
+	).Error)
+
+	oursResp, _, err := suite.labelService.GetLabelCatalog(ours.ID, contracts.LabelCatalogPage{})
+	suite.Require().NoError(err)
+	suite.Require().Len(oursResp, 1)
+	suite.Require().NotNil(oursResp[0].CatalogNumber)
+	suite.Equal("OUR-7", *oursResp[0].CatalogNumber)
+
+	theirsResp, _, err := suite.labelService.GetLabelCatalog(theirs.ID, contracts.LabelCatalogPage{})
+	suite.Require().NoError(err)
+	suite.Require().Len(theirsResp, 1)
+	suite.Require().NotNil(theirsResp[0].CatalogNumber)
+	suite.Equal("THEIR-9", *theirsResp[0].CatalogNumber)
+}
+
+// statementCounter counts the SQL statements a gorm session runs.
+type statementCounter struct {
+	gormlogger.Interface
+	count int
+}
+
+func (c *statementCounter) Trace(ctx context.Context, begin time.Time, fc func() (string, int64), err error) {
+	c.count++
+}
+
+func (suite *LabelServiceIntegrationTestSuite) TestGetLabelCatalog_StatementCountDoesNotGrowWithRows() {
+	countFor := func(name string, releases int) int {
+		label := suite.createTestLabel(name)
+		for i := 0; i < releases; i++ {
+			release := suite.catalogRelease(label.ID, fmt.Sprintf("%s %d", name, i), nil, nil)
+			suite.creditArtist(release.ID, fmt.Sprintf("%s artist %d", name, i), catalogm.ArtistReleaseRoleMain, 0)
+		}
+		counter := &statementCounter{Interface: gormlogger.Discard}
+		service := &LabelService{db: suite.db.Session(&gorm.Session{Logger: counter})}
+		resp, _, err := service.GetLabelCatalog(label.ID, contracts.LabelCatalogPage{})
+		suite.Require().NoError(err)
+		suite.Require().Len(resp, releases)
+		return counter.count
+	}
+
+	small := countFor("Small", 2)
+	large := countFor("Large", 25)
+	suite.Positive(small, "the counter sees the read's statements")
+	suite.Equal(small, large, "statements per read must not depend on the number of rows")
 }
 
 // =============================================================================

@@ -11677,11 +11677,16 @@ export interface components {
         GetLabelCatalogResponseBody: {
             /**
              * Format: int64
-             * @description Number of releases
+             * @description Number of releases in this response
              */
             count: number;
-            /** @description List of releases */
+            /** @description Releases newest first: by release date, a year-only release as January 1 of its year, then title; releases with neither date nor year last */
             releases: components["schemas"]["LabelReleaseResponse"][] | null;
+            /**
+             * Format: int64
+             * @description Number of releases on the label
+             */
+            total: number;
         };
         GetLabelRosterResponseBody: {
             /** @description List of artists */
@@ -12436,10 +12441,13 @@ export interface components {
             youtube: string | null;
         };
         LabelReleaseResponse: {
+            artists: components["schemas"]["ReleaseListArtist"][] | null;
             catalog_number: string | null;
             cover_art_url: string | null;
             /** Format: int64 */
             id: number;
+            /** @description Release date as YYYY-MM-DD, or null when only the year (or nothing) is known */
+            release_date: string | null;
             release_type: string;
             /** Format: int64 */
             release_year: number | null;
@@ -30059,7 +30067,18 @@ export interface operations {
     };
     "get-labels-by-label-id-releases": {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Page size (max 100). Omit to get every release from offset on, the whole catalog when offset is also omitted.
+                 * @example 10
+                 */
+                limit?: number;
+                /**
+                 * @description Number of releases to skip
+                 * @example 0
+                 */
+                offset?: number;
+            };
             header?: never;
             path: {
                 /**

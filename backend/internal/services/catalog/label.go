@@ -3,6 +3,7 @@ package catalog
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -482,57 +483,168 @@ func (s *LabelService) GetLabelRoster(labelID uint) ([]*contracts.LabelArtistRes
 	return responses, nil
 }
 
-// GetLabelCatalog retrieves all releases on a label
-func (s *LabelService) GetLabelCatalog(labelID uint) ([]*contracts.LabelReleaseResponse, error) {
+// labelCatalogSortDay is the day a label catalog row sorts on, newest first:
+// the release date, or January 1 of the release year when only the year is
+// known, so a year-only release sits among that year's releases (after the
+// ones dated later that year) rather than after every dated release. A
+// release with neither a date nor a year from 1 to 9999 has no sort day and
+// sorts last. release_year is an unchecked integer, and make_date fails the
+// whole statement on a year it cannot represent (zero, or past 5874897), so
+// only four-digit years reach it.
+const labelCatalogSortDay = "COALESCE(releases.release_date, " +
+	"CASE WHEN releases.release_year BETWEEN 1 AND 9999 THEN make_date(releases.release_year, 1, 1) END)"
+
+// labelCatalogOrder is the catalog's full order. Title then id make it total,
+// so pages never overlap or skip a row.
+const labelCatalogOrder = labelCatalogSortDay + " DESC NULLS LAST, releases.title ASC, releases.id ASC"
+
+// GetLabelCatalog returns one page of the releases on a label, newest first
+// (labelCatalogOrder), each with this label's catalog number and the artists
+// it is credited to, plus the number of releases on the label.
+func (s *LabelService) GetLabelCatalog(labelID uint, page contracts.LabelCatalogPage) ([]*contracts.LabelReleaseResponse, int64, error) {
 	if s.db == nil {
-		return nil, fmt.Errorf("database not initialized")
+		return nil, 0, fmt.Errorf("database not initialized")
 	}
 
-	// Verify label exists
 	var label catalogm.Label
-	if err := s.db.First(&label, labelID).Error; err != nil {
+	if err := s.db.Select("id").First(&label, labelID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, apperrors.ErrLabelNotFound(labelID)
+			return nil, 0, apperrors.ErrLabelNotFound(labelID)
 		}
-		return nil, fmt.Errorf("failed to get label: %w", err)
+		return nil, 0, fmt.Errorf("failed to get label: %w", err)
 	}
 
-	// Get release IDs and catalog numbers from junction table
-	var releaseLabels []catalogm.ReleaseLabel
-	s.db.Where("label_id = ?", labelID).Find(&releaseLabels)
-
-	if len(releaseLabels) == 0 {
-		return []*contracts.LabelReleaseResponse{}, nil
+	var total int64
+	if err := s.db.Table("release_labels").Where("label_id = ?", labelID).Count(&total).Error; err != nil {
+		return nil, 0, fmt.Errorf("failed to count label catalog: %w", err)
+	}
+	if total == 0 {
+		return []*contracts.LabelReleaseResponse{}, 0, nil
 	}
 
-	releaseIDs := make([]uint, len(releaseLabels))
-	catalogMap := make(map[uint]*string)
-	for i, rl := range releaseLabels {
-		releaseIDs[i] = rl.ReleaseID
-		catalogMap[rl.ReleaseID] = rl.CatalogNumber
+	type catalogRow struct {
+		ID            uint
+		Title         string
+		Slug          *string
+		ReleaseType   string
+		ReleaseYear   *int
+		ReleaseDate   *string
+		CoverArtURL   *string
+		CatalogNumber *string
+	}
+	// release_date is formatted in SQL because a DATE column scanned into a
+	// string arrives as a full timestamp; the contract is YYYY-MM-DD.
+	query := s.db.Table("release_labels").
+		Select("releases.id, releases.title, releases.slug, releases.release_type, releases.release_year, " +
+			"to_char(releases.release_date, 'YYYY-MM-DD') AS release_date, releases.cover_art_url, " +
+			"release_labels.catalog_number").
+		Joins("JOIN releases ON releases.id = release_labels.release_id").
+		Where("release_labels.label_id = ?", labelID).
+		Order(labelCatalogOrder)
+	if page.Limit > 0 {
+		query = query.Limit(page.Limit)
+	}
+	if page.Offset > 0 {
+		query = query.Offset(page.Offset)
+	}
+	var rows []catalogRow
+	if err := query.Scan(&rows).Error; err != nil {
+		return nil, 0, fmt.Errorf("failed to get label catalog: %w", err)
 	}
 
-	var releases []catalogm.Release
-	s.db.Where("id IN ?", releaseIDs).Order("release_year DESC NULLS LAST, title ASC").Find(&releases)
+	releaseIDs := make([]uint, len(rows))
+	for i, row := range rows {
+		releaseIDs[i] = row.ID
+	}
+	artistsByRelease, err := s.creditedArtistsByRelease(releaseIDs)
+	if err != nil {
+		return nil, 0, err
+	}
 
-	responses := make([]*contracts.LabelReleaseResponse, len(releases))
-	for i, release := range releases {
+	responses := make([]*contracts.LabelReleaseResponse, len(rows))
+	for i, row := range rows {
 		slug := ""
-		if release.Slug != nil {
-			slug = *release.Slug
+		if row.Slug != nil {
+			slug = *row.Slug
+		}
+		artists := artistsByRelease[row.ID]
+		if artists == nil {
+			artists = []contracts.ReleaseListArtist{}
 		}
 		responses[i] = &contracts.LabelReleaseResponse{
-			ID:            release.ID,
-			Title:         release.Title,
+			ID:            row.ID,
+			Title:         row.Title,
 			Slug:          slug,
-			ReleaseType:   string(release.ReleaseType),
-			ReleaseYear:   release.ReleaseYear,
-			CoverArtURL:   release.CoverArtURL,
-			CatalogNumber: catalogMap[release.ID],
+			ReleaseType:   row.ReleaseType,
+			ReleaseYear:   row.ReleaseYear,
+			ReleaseDate:   row.ReleaseDate,
+			CoverArtURL:   row.CoverArtURL,
+			CatalogNumber: row.CatalogNumber,
+			Artists:       artists,
 		}
 	}
 
-	return responses, nil
+	return responses, total, nil
+}
+
+// creditedArtistsByRelease returns, per release, the artists it is "by", in
+// one query for all of them. The rule matches the release page's
+// creditedReleaseArtists (frontend/features/releases/releaseSearchFacts.ts):
+// the main credits in credit position order, or the first credited artist when
+// there is no main credit; blank names are skipped. Keep the two in step.
+//
+// Credit position order is artist_releases.position, as the release detail
+// payload sorts it. That payload leaves ties in position unordered; here they
+// break by artist id so the result is stable. A main credit is unique per
+// artist (the key is artist, release, role), so the main list cannot repeat an
+// artist.
+func (s *LabelService) creditedArtistsByRelease(releaseIDs []uint) (map[uint][]contracts.ReleaseListArtist, error) {
+	result := make(map[uint][]contracts.ReleaseListArtist, len(releaseIDs))
+	if len(releaseIDs) == 0 {
+		return result, nil
+	}
+
+	type creditRow struct {
+		ReleaseID uint
+		ArtistID  uint
+		Name      string
+		Slug      *string
+		Role      string
+	}
+	var rows []creditRow
+	err := s.db.Table("artist_releases").
+		Select("artist_releases.release_id, artist_releases.artist_id, artists.name, artists.slug, artist_releases.role").
+		Joins("JOIN artists ON artists.id = artist_releases.artist_id").
+		Where("artist_releases.release_id IN ?", releaseIDs).
+		Order("artist_releases.release_id, artist_releases.position, artist_releases.artist_id, artist_releases.role").
+		Scan(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("failed to get release artists: %w", err)
+	}
+
+	firstCredit := make(map[uint]contracts.ReleaseListArtist, len(releaseIDs))
+	for _, row := range rows {
+		if strings.TrimSpace(row.Name) == "" {
+			continue
+		}
+		artist := contracts.ReleaseListArtist{ID: row.ArtistID, Name: row.Name}
+		if row.Slug != nil {
+			artist.Slug = *row.Slug
+		}
+		if _, seen := firstCredit[row.ReleaseID]; !seen {
+			firstCredit[row.ReleaseID] = artist
+		}
+		if row.Role == string(catalogm.ArtistReleaseRoleMain) {
+			result[row.ReleaseID] = append(result[row.ReleaseID], artist)
+		}
+	}
+	for releaseID, artist := range firstCredit {
+		if _, hasMain := result[releaseID]; !hasMain {
+			result[releaseID] = []contracts.ReleaseListArtist{artist}
+		}
+	}
+
+	return result, nil
 }
 
 // AddArtistToLabel creates an artist-label association asserted by the person

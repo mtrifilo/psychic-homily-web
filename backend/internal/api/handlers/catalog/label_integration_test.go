@@ -277,6 +277,7 @@ func (s *LabelHandlerIntegrationSuite) TestGetLabelCatalog_Success() {
 	s.NoError(err)
 	s.NotNil(resp)
 	s.Equal(1, resp.Body.Count)
+	s.Equal(int64(1), resp.Body.Total)
 	s.Equal("Catalog Release", resp.Body.Releases[0].Title)
 	s.Equal("CAT-001", *resp.Body.Releases[0].CatalogNumber)
 }
@@ -301,6 +302,42 @@ func (s *LabelHandlerIntegrationSuite) TestGetLabelCatalog_Empty() {
 	s.NoError(err)
 	s.NotNil(resp)
 	s.Equal(0, resp.Body.Count)
+}
+
+func (s *LabelHandlerIntegrationSuite) TestGetLabelCatalog_LimitPagesAndTotalCountsAll() {
+	label := s.createLabelViaService("Paged Catalog Label")
+	artist := s.createArtistForLabel("Paged Artist")
+	for i, date := range []string{"2021-03-01", "2023-09-15", "2022-01-20"} {
+		release := s.createReleaseForLabel(fmt.Sprintf("Paged Release %d", i))
+		s.Require().NoError(s.deps.DB.Exec("UPDATE releases SET release_date = ? WHERE id = ?", date, release.ID).Error)
+		s.Require().NoError(s.deps.DB.Exec("INSERT INTO release_labels (release_id, label_id, catalog_number) VALUES (?, ?, ?)",
+			release.ID, label.ID, fmt.Sprintf("PG-%d", i)).Error)
+		s.Require().NoError(s.deps.DB.Exec("INSERT INTO artist_releases (artist_id, release_id, role, position) VALUES (?, ?, 'main', 0)",
+			artist.ID, release.ID).Error)
+	}
+
+	req := &GetLabelCatalogRequest{LabelID: "paged-catalog-label", Limit: 2}
+	resp, err := s.handler.GetLabelCatalogHandler(s.deps.Ctx, req)
+	s.Require().NoError(err)
+	s.Equal(2, resp.Body.Count)
+	s.Equal(int64(3), resp.Body.Total)
+	s.Require().Len(resp.Body.Releases, 2)
+	newest := resp.Body.Releases[0]
+	s.Equal("Paged Release 1", newest.Title)
+	s.Require().NotNil(newest.ReleaseDate)
+	s.Equal("2023-09-15", *newest.ReleaseDate)
+	s.Require().NotNil(newest.CatalogNumber)
+	s.Equal("PG-1", *newest.CatalogNumber)
+	s.Require().Len(newest.Artists, 1)
+	s.Equal("Paged Artist", newest.Artists[0].Name)
+	s.Equal("Paged Release 2", resp.Body.Releases[1].Title)
+
+	req.Offset = 2
+	resp, err = s.handler.GetLabelCatalogHandler(s.deps.Ctx, req)
+	s.Require().NoError(err)
+	s.Equal(int64(3), resp.Body.Total)
+	s.Require().Len(resp.Body.Releases, 1)
+	s.Equal("Paged Release 0", resp.Body.Releases[0].Title)
 }
 
 func (s *LabelHandlerIntegrationSuite) TestGetLabelCatalog_LabelNotFound() {
