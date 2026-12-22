@@ -139,8 +139,11 @@ func main() {
 	// overdue handler above cannot see it: a failed cycle still completes, so the
 	// sweep never reads as overdue. Throttled in the database
 	// (last_failure_alert_at) for the same reasons as the overdue alert.
+	// A cloned hub gives the alert its own scope stack, so a scope pushed by
+	// another goroutine on the process hub cannot lend it tags or take its
+	// fingerprint.
 	servicesshared.SetFailingHandler(func(loop servicesshared.FailingLoop) {
-		captureFailingLoop(sentry.CurrentHub(), loop)
+		captureFailingLoop(sentry.CurrentHub().Clone(), loop)
 		flushSweepAlert("failing", loop.Name)
 	})
 

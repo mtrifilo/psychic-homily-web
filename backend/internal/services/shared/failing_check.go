@@ -203,7 +203,9 @@ func (s *GormRunStore) ReleaseFailingAlert(ctx context.Context, name string) err
 // delivery rules as reportOverdue: stop reporting once shutdown starts and hand
 // the remaining claims back, and hand back a claim whose handler panicked.
 func (c *SweepHealthCheck) reportFailing(ctx context.Context) {
-	if c.failing == nil {
+	// A pass that shutdown cut short claims nothing more: the query would fail
+	// on the cancelled context and log a false error.
+	if c.failing == nil || ctx.Err() != nil {
 		return
 	}
 	loops, err := c.failing.ClaimFailingAlerts(ctx, c.reAlertAfter)
