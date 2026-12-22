@@ -670,7 +670,7 @@ describe('ShowHeader bill rendering', () => {
     expect(screen.getByRole('link', { name: 'Opener' })).toHaveAttribute('data-prefetch', 'true')
   })
 
-  it('prefetches the whole artist page from the first 10 bill links only', () => {
+  it('prefetches the whole artist page from the first 10 artists of the bill only', () => {
     // Two headliners and ten support acts: bill positions 0-9 get a full
     // prefetch, counting headliners first; the last two support acts keep
     // the default.
@@ -692,6 +692,22 @@ describe('ShowHeader bill rendering', () => {
     for (const name of ['Support 9', 'Support 10']) {
       expect(screen.getByRole('link', { name })).toHaveAttribute('data-prefetch', 'default')
     }
+  })
+
+  it('counts an artist without a page toward the first 10 of the bill', () => {
+    const show = makeShow({
+      artists: [
+        makeArtist({ id: 1, name: 'Unlinked Head', slug: '', set_type: 'headliner', position: 0 }),
+        ...Array.from({ length: 10 }, (_, i) =>
+          makeArtist({ id: 10 + i, name: `Support ${i + 1}`, slug: `support-${i + 1}`, position: 1 + i })
+        ),
+      ],
+    })
+
+    render(<ShowHeader lifecycle="upcoming" show={show} />)
+
+    expect(screen.getByRole('link', { name: 'Support 9' })).toHaveAttribute('data-prefetch', 'true')
+    expect(screen.getByRole('link', { name: 'Support 10' })).toHaveAttribute('data-prefetch', 'default')
   })
 
   describe('bill order', () => {

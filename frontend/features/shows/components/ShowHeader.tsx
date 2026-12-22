@@ -40,16 +40,17 @@ import type {
 } from '../types'
 
 /**
- * How many of the bill's artist links, in bill order (headliners, then
- * support), prefetch the whole artist page rather than only its shell. A full
+ * How many of the bill's first artists, in bill order (headliners, then
+ * support), have a link that prefetches the whole artist page rather than
+ * only its shell. An artist without a page still takes its place. A full
  * prefetch lets a click show the artist at once, and costs one dynamic server
  * render of the artist page per link per show view, so a long bill is capped.
  */
-const FULL_PREFETCH_BILL_LINKS = 10
+const FULL_PREFETCH_BILL_ARTISTS = 10
 
-/** The `prefetch` for the bill link at `billPosition` (0-based, bill order). */
+/** The `prefetch` for the link of the artist at `billPosition` (0-based). */
 function billLinkPrefetch(billPosition: number): true | undefined {
-  return billPosition < FULL_PREFETCH_BILL_LINKS ? true : undefined
+  return billPosition < FULL_PREFETCH_BILL_ARTISTS ? true : undefined
 }
 
 /**

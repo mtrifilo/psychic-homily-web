@@ -1425,9 +1425,9 @@ export const config = {
    *
    * Each entry's `missing` excludes RSC prefetch requests (`next-router-
    * prefetch` / `purpose: prefetch` headers) so client-side route prefetches
-   * don't fire a backend existence lookup on every hovered link. A link with
-   * `prefetch={true}` sends neither header, so its full prefetch is checked
-   * like a navigation.
+   * don't fire a backend existence lookup on every hovered link. The
+   * full-page request of a `prefetch={true}` link sends neither header, so it
+   * is checked like a navigation.
    *
    * Keep entity sources in lockstep with `ENTITY_CHECKS` above: a source here with
    * no matching `ENTITY_CHECKS` entry would intercept the route only to fall

@@ -5,76 +5,35 @@ import { LoadingSpinner } from './LoadingSpinner'
 import { reloadPage } from './pageReload'
 
 /**
- * How long after a reload of one path a not-found there is shown without
- * another reload. Bounds the reloads to one per path per window, so a page
- * that stays not found never reloads in a loop.
+ * The path the current document was loaded at. A client-side navigation
+ * changes `location` but not this, so a not-found mounted at another path was
+ * reached by a client-side navigation. Falls back to the current path when
+ * the browser reports no navigation entry, which reads as "loaded here".
  */
-export const RELOAD_COOLDOWN_MS = 30_000
-
-/** Session storage, because the reload drops every module's state. */
-const STORAGE_KEY = 'reload-before-not-found'
-
-interface LastReload {
-  path: string
-  at: number
+function documentPath(): string {
+  const [entry] = performance.getEntriesByType('navigation')
+  return entry ? new URL(entry.name).pathname : window.location.pathname
 }
 
 /**
- * True when `path` was reloaded within the cooldown, or when session storage
- * cannot be read: without it a reload could not be bounded, so the not-found
- * page is shown at once.
+ * Whether the not-found text is shown rather than reloading. A document
+ * loaded at this path came from the server just now, so its not-found is
+ * current: that covers a hard load and the load a reload makes, which is what
+ * bounds this to one reload. Offline, a reload would replace the page with
+ * the browser's error page.
  */
-function reloadedRecently(path: string): boolean {
-  try {
-    const last = JSON.parse(
-      sessionStorage.getItem(STORAGE_KEY) ?? 'null'
-    ) as LastReload | null
-    return (
-      last !== null &&
-      last.path === path &&
-      Date.now() - last.at < RELOAD_COOLDOWN_MS
-    )
-  } catch {
-    return true
-  }
+function showsNotFound(): boolean {
+  return documentPath() === window.location.pathname || !navigator.onLine
 }
 
-/** False when the reload could not be recorded, so it must not happen. */
-function recordReload(path: string): boolean {
-  try {
-    const last: LastReload = { path, at: Date.now() }
-    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(last))
-    return true
-  } catch {
-    return false
-  }
-}
-
-// Paths whose mounted not-found has decided to show its text. The decision
-// is made once per mount, in the effect, so neither hydration (which renders
-// the server snapshot first) nor a later re-render can reverse it.
-const showingPaths = new Set<string>()
-const listeners = new Set<() => void>()
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
-}
-
-function setShowing(path: string, showing: boolean): void {
-  if (showing) showingPaths.add(path)
-  else showingPaths.delete(path)
-  listeners.forEach(listener => listener())
-}
-
-const showingOnClient = () => showingPaths.has(window.location.pathname)
-// The server cannot know whether this is the reloaded load, so it renders the
-// spinner; a page that stays not found shows its text after hydration.
-const showingOnServer = () => false
+const subscribeToNothing = () => () => {}
+// The server cannot read the browser's navigation entry, so it renders the
+// spinner; a not-found that is current shows its text after hydration.
+const showsNotFoundOnServer = () => false
 
 /**
- * Shows `children` (the not-found UI) only after the document has been
- * loaded once more and is still not found; until then it shows a spinner.
+ * Shows `children` (the not-found UI) when the page was loaded at this path;
+ * when a client-side navigation reached it, reloads the page instead.
  *
  * A page whose server render calls `notFound()` after a failed backend read
  * produces a not-found result that the client router keeps and replays, for
@@ -85,18 +44,15 @@ const showingOnServer = () => false
  */
 export function ReloadBeforeNotFound({ children }: { children: ReactNode }) {
   const showNotFound = useSyncExternalStore(
-    subscribe,
-    showingOnClient,
-    showingOnServer
+    subscribeToNothing,
+    showsNotFound,
+    showsNotFoundOnServer
   )
 
   useEffect(() => {
-    const path = window.location.pathname
-    if (reloadedRecently(path) || !recordReload(path)) {
-      setShowing(path, true)
-      return () => setShowing(path, false)
-    }
-    reloadPage()
+    // Read live rather than from the render: hydration renders the server
+    // snapshot first.
+    if (!showsNotFound()) reloadPage()
   }, [])
 
   if (!showNotFound) {
