@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
+import { hydrateRoot } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
 import { RELOAD_COOLDOWN_MS, ReloadBeforeNotFound } from './ReloadBeforeNotFound'
 import { reloadPage } from './pageReload'
@@ -85,6 +86,40 @@ describe('ReloadBeforeNotFound', () => {
     expect(reloadPage).not.toHaveBeenCalled()
     expect(screen.getByText('Page not found')).toBeInTheDocument()
     setItem.mockRestore()
+  })
+
+  it('keeps showing not found when it re-renders after the cooldown', () => {
+    render(notFound).unmount()
+    vi.mocked(reloadPage).mockClear()
+    const { rerender } = render(notFound)
+    vi.setSystemTime(Date.now() + RELOAD_COOLDOWN_MS + 1000)
+
+    rerender(
+      <ReloadBeforeNotFound>
+        <p>Page not found</p>
+      </ReloadBeforeNotFound>
+    )
+
+    expect(reloadPage).not.toHaveBeenCalled()
+    expect(screen.getByText('Page not found')).toBeInTheDocument()
+  })
+
+  it('does not reload again when the reloaded page hydrates server HTML', async () => {
+    // The reloaded document's server HTML is the spinner; hydration renders
+    // that first, and the decision must still see the recorded reload.
+    render(notFound).unmount()
+    vi.mocked(reloadPage).mockClear()
+    const container = document.createElement('div')
+    container.innerHTML = renderToString(notFound)
+    document.body.appendChild(container)
+
+    await act(async () => {
+      hydrateRoot(container, notFound)
+    })
+
+    expect(reloadPage).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('Page not found')
+    container.remove()
   })
 
   it('server-renders a spinner, not the not-found text', () => {

@@ -20,18 +20,18 @@ interface LastReload {
 }
 
 /**
- * True when this path was reloaded within the cooldown, or when session
- * storage cannot be read: without it a reload could not be bounded, so the
- * not-found page is shown at once.
+ * True when `path` was reloaded within the cooldown, or when session storage
+ * cannot be read: without it a reload could not be bounded, so the not-found
+ * page is shown at once.
  */
-function reloadedRecently(): boolean {
+function reloadedRecently(path: string): boolean {
   try {
     const last = JSON.parse(
       sessionStorage.getItem(STORAGE_KEY) ?? 'null'
     ) as LastReload | null
     return (
       last !== null &&
-      last.path === window.location.pathname &&
+      last.path === path &&
       Date.now() - last.at < RELOAD_COOLDOWN_MS
     )
   } catch {
@@ -40,9 +40,9 @@ function reloadedRecently(): boolean {
 }
 
 /** False when the reload could not be recorded, so it must not happen. */
-function recordReload(): boolean {
+function recordReload(path: string): boolean {
   try {
-    const last: LastReload = { path: window.location.pathname, at: Date.now() }
+    const last: LastReload = { path, at: Date.now() }
     sessionStorage.setItem(STORAGE_KEY, JSON.stringify(last))
     return true
   } catch {
@@ -50,8 +50,10 @@ function recordReload(): boolean {
   }
 }
 
-// Set when a reload could not be recorded; the not-found page is shown.
-let reloadRefused = false
+// Paths whose mounted not-found has decided to show its text. The decision
+// is made once per mount, in the effect, so neither hydration (which renders
+// the server snapshot first) nor a later re-render can reverse it.
+const showingPaths = new Set<string>()
 const listeners = new Set<() => void>()
 
 function subscribe(listener: () => void): () => void {
@@ -59,10 +61,16 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener)
 }
 
-const showNotFoundOnClient = () => reloadRefused || reloadedRecently()
+function setShowing(path: string, showing: boolean): void {
+  if (showing) showingPaths.add(path)
+  else showingPaths.delete(path)
+  listeners.forEach(listener => listener())
+}
+
+const showingOnClient = () => showingPaths.has(window.location.pathname)
 // The server cannot know whether this is the reloaded load, so it renders the
 // spinner; a page that stays not found shows its text after hydration.
-const showNotFoundOnServer = () => false
+const showingOnServer = () => false
 
 /**
  * Shows `children` (the not-found UI) only after the document has been
@@ -78,19 +86,18 @@ const showNotFoundOnServer = () => false
 export function ReloadBeforeNotFound({ children }: { children: ReactNode }) {
   const showNotFound = useSyncExternalStore(
     subscribe,
-    showNotFoundOnClient,
-    showNotFoundOnServer
+    showingOnClient,
+    showingOnServer
   )
 
   useEffect(() => {
-    if (showNotFound) return
-    if (recordReload()) {
-      reloadPage()
-      return
+    const path = window.location.pathname
+    if (reloadedRecently(path) || !recordReload(path)) {
+      setShowing(path, true)
+      return () => setShowing(path, false)
     }
-    reloadRefused = true
-    listeners.forEach(listener => listener())
-  }, [showNotFound])
+    reloadPage()
+  }, [])
 
   if (!showNotFound) {
     return (
