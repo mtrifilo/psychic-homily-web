@@ -115,6 +115,19 @@ func TestPlanPlaylistFetch(t *testing.T) {
 			PlaylistFetchPlan{Fetch: true}},
 		{"aired + complete → nothing, and never terminal", windowedFacts(RadioPlaylistStateComplete, 0), epAfter,
 			PlaylistFetchPlan{}},
+		// The settle tail: a partial playlist waits for the tail to pass; an episode
+		// with no plays yet is fetched inside it as before.
+		{"aired + partial inside the settle tail → held", windowedFacts(RadioPlaylistStatePartial, 0), epEnd.Add(time.Minute),
+			PlaylistFetchPlan{}},
+		{"aired + partial one ns before the tail ends → held", windowedFacts(RadioPlaylistStatePartial, 0),
+			epEnd.Add(RadioPlaylistSettleTail - time.Nanosecond), PlaylistFetchPlan{}},
+		{"aired + partial at exactly the tail's end → backfill", windowedFacts(RadioPlaylistStatePartial, 0),
+			epEnd.Add(RadioPlaylistSettleTail), PlaylistFetchPlan{Fetch: true}},
+		{"aired + pending inside the settle tail → backfill", windowedFacts(RadioPlaylistStatePending, 0), epEnd.Add(time.Minute),
+			PlaylistFetchPlan{Fetch: true}},
+		{"start-only + partial just after start → backfill (no end, no tail)",
+			PlaylistFetchFacts{StartsAt: tp(epStart), PlaylistState: RadioPlaylistStatePartial}, epStart.Add(time.Minute),
+			PlaylistFetchPlan{Fetch: true}},
 		// The inversion PSY-1562 turns on: the label does NOT gate post-air eligibility,
 		// so a stale give-up cannot strand an episode and needs no normalizer to clear it.
 		{"aired + unavailable INSIDE the deadline → still eligible", windowedFacts(RadioPlaylistStateUnavailable, 5), epAfter,
@@ -283,10 +296,13 @@ func TestSettlePlaylistStateAfterFetch(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			state, attempts, postAir := SettlePlaylistStateAfterFetch(tc.facts, tc.hasPlays, tc.now)
-			wantPostAir := ComputeEpisodeStatus(tc.facts.StartsAt, tc.facts.EndsAt, RadioPlaylistStatePending, tc.now) == RadioEpisodeStatusAired
-			if postAir != wantPostAir {
-				t.Errorf("postAir = %v, want %v — the memo must be stamped for exactly the aired attempts", postAir, wantPostAir)
+			state, attempts, stampRetryMemo := SettlePlaylistStateAfterFetch(tc.facts, tc.hasPlays, tc.now)
+			aired := ComputeEpisodeStatus(tc.facts.StartsAt, tc.facts.EndsAt, RadioPlaylistStatePending, tc.now) == RadioEpisodeStatusAired
+			insideTail := tc.facts.EndsAt != nil && tc.now.Before(tc.facts.EndsAt.Add(RadioPlaylistSettleTail))
+			wantMemo := aired && !(tc.hasPlays && insideTail)
+			if stampRetryMemo != wantMemo {
+				t.Errorf("stampRetryMemo = %v, want %v: the memo is stamped for every aired attempt except one inside the settle tail that returned plays",
+					stampRetryMemo, wantMemo)
 			}
 			if state != tc.wantState || attempts != tc.wantAttempts {
 				t.Errorf("SettlePlaylistStateAfterFetch(%+v, plays=%v, %v) = (%q, %d), want (%q, %d)",
@@ -326,6 +342,17 @@ func TestRederivePlaylistState(t *testing.T) {
 		{"aired inside the deadline + unavailable → pending, attempts KEPT", windowedFacts(RadioPlaylistStateUnavailable, 5), epAfter, RadioPlaylistStatePending, 5},
 		{"aired past the deadline stays unavailable, attempts KEPT", windowedFacts(RadioPlaylistStatePending, 2), epDeadline, RadioPlaylistStateUnavailable, 2},
 		{"aired + complete is final", withPlays(windowedFacts(RadioPlaylistStateComplete, 0), 9), epAfter, RadioPlaylistStateComplete, 0},
+		{"aired + complete at exactly the settle tail's end is final", withPlays(windowedFacts(RadioPlaylistStateComplete, 1), 9),
+			epEnd.Add(RadioPlaylistSettleTail), RadioPlaylistStateComplete, 1},
+		// A window that moved later can leave 'complete' on a row now inside its tail,
+		// a verdict the settle rule would not have written there.
+		{"aired + complete inside the settle tail with plays → partial", withPlays(windowedFacts(RadioPlaylistStateComplete, 1), 9),
+			epEnd.Add(time.Minute), RadioPlaylistStatePartial, 1},
+		{"aired + complete inside the settle tail without plays → pending", windowedFacts(RadioPlaylistStateComplete, 1),
+			epEnd.Add(time.Minute), RadioPlaylistStatePending, 1},
+		{"start-only + complete just after start is final (no end, no tail)",
+			withPlays(PlaylistFetchFacts{StartsAt: tp(epStart), PlaylistState: RadioPlaylistStateComplete}, 9),
+			epStart.Add(time.Minute), RadioPlaylistStateComplete, 0},
 		{"aired with plays but no post-air playlist yet → partial", withPlays(windowedFacts(RadioPlaylistStatePending, 1), 5), epAfter, RadioPlaylistStatePartial, 1},
 		// This function runs on EVERY re-list, so an aired episode's attempt counter must
 		// survive it — a reset here would be PSY-1558's defect reintroduced on a path that

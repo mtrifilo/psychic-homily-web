@@ -1,0 +1,219 @@
+// Command refetch-kexp-playlists re-fetches, once, the KEXP playlists that
+// settled 'complete' inside their settle tail: a complete KEXP episode with a
+// stored end whose last playlist fetch ran before ends_at +
+// catalogm.RadioPlaylistSettleTail. KEXP can file a play under a broadcast
+// after that fetch, and a complete playlist is never fetched again, so such a
+// play is stored nowhere until this step fetches the episode once more.
+//
+// Which episodes are listed: on a station whose playlist source is KEXP's API,
+// playlist_state 'complete', an external id and an ends_at, a
+// playlist_fetched_at inside [--since, --until) and before ends_at plus the
+// settle tail, and a tail that has passed when the run starts.
+//
+// Usage:
+//
+//	go run ./cmd/refetch-kexp-playlists --env FILE --since 2026-12-21T05:30:00Z                    # dry run (default): lists, fetches nothing, writes nothing
+//	go run ./cmd/refetch-kexp-playlists --env FILE --since 2026-12-21T05:30:00Z --confirm          # re-fetch each listed episode once
+//	go run ./cmd/refetch-kexp-playlists ... --until 2026-12-23T00:00:00Z                           # end of the window (default: now)
+//
+// --env is required on every run, dry run included: the file names the
+// database, overrides an exported DATABASE_URL, and is refused when it sets no
+// DATABASE_URL. Dry-run with the same --env you will confirm with. The target
+// (ENVIRONMENT and host/dbname, no credentials) is printed before anything is
+// read.
+//
+// --confirm fetches each listed episode from KEXP one at a time through the
+// importer's provider, whose requests wait on its rate limiter, and inserts
+// the plays the episode does not hold yet (ON CONFLICT DO NOTHING), then
+// matches them. For each episode it prints how many plays it added. When the
+// fetch returned plays it sets play_count to at least the stored row count
+// and stamps playlist_fetched_at with the run's time, which is past the
+// episode's tail, so a later run does not list it again; running the step
+// twice adds nothing the second time. An episode whose fetch returned no plays
+// is left listed. The first fetch that fails stops the run; the episodes done
+// before it stay done, and running the same command again goes on.
+// playlist_state is not written: a listed episode stays 'complete'.
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/joho/godotenv"
+
+	"psychic-homily-backend/db"
+	"psychic-homily-backend/internal/config"
+	"psychic-homily-backend/internal/services/catalog"
+)
+
+// options are the parsed command-line choices.
+type options struct {
+	envFile     string
+	confirm     bool
+	since       time.Time
+	until       time.Time // zero: the run's start
+	kexpBaseURL string
+}
+
+func main() {
+	var (
+		opts             options
+		sinceRaw, untilR string
+	)
+	flag.StringVar(&opts.envFile, "env", "", "Path to the .env file that names the database (required, on dry runs too)")
+	flag.BoolVar(&opts.confirm, "confirm", false, "Re-fetch each listed episode once (default: dry run, list only)")
+	flag.StringVar(&sinceRaw, "since", "", "Start of the window, RFC 3339 (required): episodes whose playlist settled at or after it")
+	flag.StringVar(&untilR, "until", "", "End of the window, RFC 3339, exclusive (default: now)")
+	flag.StringVar(&opts.kexpBaseURL, "kexp-base-url", "", "Loopback base URL of a fake KEXP API, for local testing only")
+	flag.Parse()
+
+	if err := parseOptions(&opts, sinceRaw, untilR); err != nil {
+		log.Fatal(err)
+	}
+	if err := loadNamedEnv(opts.envFile); err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("loaded env from %s (authoritative)", opts.envFile)
+	cfg, err := config.Load()
+	if err != nil {
+		log.Fatalf("load config: %v", err)
+	}
+	if err := db.Connect(cfg); err != nil {
+		log.Fatalf("connect db: %v", err)
+	}
+
+	mode := "DRY RUN"
+	if opts.confirm {
+		mode = "LIVE"
+	}
+	fmt.Printf("=== Re-fetch KEXP playlists settled inside their tail (%s) ===\n", mode)
+	fmt.Printf("Target: ENVIRONMENT=%q db=%s\n\n", os.Getenv(config.EnvEnvironment), redactDBHost(cfg.Database.URL))
+
+	// A dry run gets no provider, so it cannot fetch.
+	var provider catalog.RadioPlaylistProvider
+	if opts.confirm {
+		kexp := newProvider(opts.kexpBaseURL)
+		defer kexp.Close()
+		provider = kexp
+	}
+	if err := run(db.GetDB(), provider, opts, time.Now().UTC(), os.Stdout); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// parseOptions checks the flags and fills the window from the raw values.
+func parseOptions(opts *options, sinceRaw, untilRaw string) error {
+	if strings.TrimSpace(opts.envFile) == "" {
+		return errors.New("--env is required on every run, dry run included: the file that names the database; " +
+			"dry-run with the same --env you will confirm with")
+	}
+	if strings.TrimSpace(sinceRaw) == "" {
+		return errors.New("--since is required: the start of the window, RFC 3339 (for example 2026-12-21T05:30:00Z)")
+	}
+	since, err := time.Parse(time.RFC3339, sinceRaw)
+	if err != nil {
+		return fmt.Errorf("--since %q is not an RFC 3339 time: %w", sinceRaw, err)
+	}
+	opts.since = since.UTC()
+	if strings.TrimSpace(untilRaw) != "" {
+		until, err := time.Parse(time.RFC3339, untilRaw)
+		if err != nil {
+			return fmt.Errorf("--until %q is not an RFC 3339 time: %w", untilRaw, err)
+		}
+		if !until.After(since) {
+			return fmt.Errorf("--until %s is not after --since %s", untilRaw, sinceRaw)
+		}
+		opts.until = until.UTC()
+	}
+	if opts.kexpBaseURL != "" {
+		if !opts.confirm {
+			return errors.New("--kexp-base-url applies only with --confirm: a dry run fetches nothing")
+		}
+		if err := requireLoopback(opts.kexpBaseURL); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// newProvider returns the importer's KEXP provider, or one aimed at a local
+// fake API that reaches only loopback hosts.
+func newProvider(fakeBaseURL string) *catalog.KEXPProvider {
+	if fakeBaseURL == "" {
+		return catalog.NewKEXPProvider()
+	}
+	return catalog.NewKEXPProviderWithClient(&http.Client{Timeout: 30 * time.Second, Transport: loopbackOnly{base: http.DefaultTransport}}, fakeBaseURL)
+}
+
+// requireLoopback accepts only an http(s) URL on a loopback host: a fake KEXP
+// API is fetched with no rate limit, so the real API is never reached this way.
+func requireLoopback(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return fmt.Errorf("--kexp-base-url %q is not an http(s) URL", raw)
+	}
+	if host := u.Hostname(); !isLoopbackHost(host) {
+		return fmt.Errorf("--kexp-base-url must be a loopback address, got host %q", host)
+	}
+	return nil
+}
+
+func isLoopbackHost(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// loopbackOnly sends only requests to loopback hosts, so an absolute next link
+// or a redirect from a fake KEXP API never reaches the real one.
+type loopbackOnly struct{ base http.RoundTripper }
+
+func (l loopbackOnly) RoundTrip(req *http.Request) (*http.Response, error) {
+	if !isLoopbackHost(req.URL.Hostname()) {
+		return nil, fmt.Errorf("refusing a request to %s: with --kexp-base-url only loopback hosts are reached", req.URL.Host)
+	}
+	return l.base.RoundTrip(req)
+}
+
+// loadNamedEnv makes the file named by --env decide the database. It uses
+// Overload, not Load, because Load skips keys already set in the process, so an
+// exported DATABASE_URL would win over the file. Overload sets only the keys
+// the file defines, so a file without DATABASE_URL is refused rather than
+// leaving the shell's or the default database in charge.
+func loadNamedEnv(envFile string) error {
+	values, err := godotenv.Read(envFile)
+	if err != nil {
+		// The parser's error can quote the offending line, which may hold a secret.
+		return fmt.Errorf("read env file %s: it could not be read or parsed (details withheld; they may quote a secret)", envFile)
+	}
+	if strings.TrimSpace(values["DATABASE_URL"]) == "" {
+		return fmt.Errorf("env file %s sets no DATABASE_URL; it must name the database", envFile)
+	}
+	if err := godotenv.Overload(envFile); err != nil {
+		return fmt.Errorf("load env file %s: it could not be loaded", envFile)
+	}
+	return nil
+}
+
+// redactDBHost returns "host[/dbname]" from a database URL, dropping the
+// credentials, so the target can be printed for confirmation.
+func redactDBHost(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "(unparseable)"
+	}
+	if name := strings.TrimPrefix(u.Path, "/"); name != "" {
+		return u.Host + "/" + name
+	}
+	return u.Host
+}

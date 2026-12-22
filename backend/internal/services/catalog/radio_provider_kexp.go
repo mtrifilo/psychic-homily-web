@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	catalogm "psychic-homily-backend/internal/models/catalog"
 )
 
 const (
@@ -206,7 +208,12 @@ const kexpPlaylistFetchLeadIn = 10 * time.Minute
 // fallback end is fetched; the fetch range only bounds the request, and a
 // play's `show` id decides whether it belongs. A filed play later than this
 // is not fetched.
-const kexpPlaylistFetchTail = 30 * time.Minute
+//
+// It is the playlist settle tail, so the two cannot drift apart: a settle tail
+// shorter than this would mark a playlist final while a play inside the fetch
+// range could still be filed, and a longer one would wait for plays the request
+// never reads.
+const kexpPlaylistFetchTail = catalogm.RadioPlaylistSettleTail
 
 // FetchPlaylist returns track plays for a KEXP "show" (episode).
 //
