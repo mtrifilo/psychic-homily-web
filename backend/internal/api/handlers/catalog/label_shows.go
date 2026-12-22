@@ -3,10 +3,12 @@ package catalog
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	apperrors "psychic-homily-backend/internal/errors"
+	"psychic-homily-backend/internal/logger"
 	"psychic-homily-backend/internal/services/contracts"
 )
 
@@ -75,7 +77,17 @@ func (h *LabelShowsHandler) GetLabelShowsHandler(ctx context.Context, req *GetLa
 		if errors.As(err, &labelErr) && labelErr.Code == apperrors.CodeLabelNotFound {
 			return nil, huma.Error404NotFound("Label not found")
 		}
-		return nil, huma.Error500InternalServerError("Failed to fetch label shows", err)
+		// The error stays in the log: it can carry SQL text this anonymous route
+		// must not publish.
+		requestID := logger.GetRequestID(ctx)
+		logger.FromContext(ctx).Error("label_shows_failed",
+			"label_id", labelID,
+			"error", err.Error(),
+			"request_id", requestID,
+		)
+		return nil, huma.Error500InternalServerError(
+			fmt.Sprintf("Failed to fetch label shows (request_id: %s)", requestID),
+		)
 	}
 
 	resp := &GetLabelShowsResponse{}
