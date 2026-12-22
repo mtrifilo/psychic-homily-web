@@ -66,9 +66,10 @@
 # `git worktree remove`, and logs the outcome.
 #
 # STALE_SOURCES is N: the CLI takes any positive integer and checks the N
-# stalest venue sources whose kind has an adapter. It is set well above the
-# number of such sources, so every one of them is checked on every run; a run
-# that checks exactly N logs a note to raise it.
+# stalest venue sources whose kind has an adapter. It is set above the number
+# of registered venue sources, with an adapter or not, so every adapter-backed
+# one is checked on every run however many kinds gain an adapter; a run that
+# checks exactly N logs a note to raise it.
 #
 # THE REPORT
 # ----------
@@ -204,9 +205,10 @@ FAILED_AND_LOGGED=10
 # The count fields of an entry that has no counts; installed bootstraps write
 # the same.
 NO_COUNTS="checked=- unchanged=- changed=- failed=- errors=- share=-"
-# N for --stale: well above the adapter-backed venue sources (28 of 380
-# registered sources in December 2026), so every one is checked each run.
-STALE_SOURCES=100
+# N for --stale: above every registered venue source, not only the
+# adapter-backed ones, so a new adapter never leaves a source unchecked. Raise
+# it before the registry reaches it.
+STALE_SOURCES=500
 # launchd's Weekday numbers: 1 is Monday, 4 is Thursday.
 SCHEDULE_WEEKDAYS="1 4"
 DEFAULT_TIME="08:00"
