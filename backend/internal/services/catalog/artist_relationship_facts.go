@@ -58,7 +58,7 @@ func (s *ArtistRelationshipService) upsertAndReconcileDerived(relType string, re
 //   - every link in rels carries the job's assertion row (assertComputedFacts),
 //     a hand-made link included;
 //   - when sweep is true, rels is the job's complete result and the job's facts
-//     outside it are removed (sweepStaleComputedFacts). A caller whose result
+//     outside it are removed (removeStaleComputedFacts). A caller whose result
 //     may be incomplete passes false.
 //
 // It returns the rows the upsert affected.
@@ -84,14 +84,17 @@ func (s *ArtistRelationshipService) writeComputedLinks(relType string, rels []ca
 			}
 			upserted = res.RowsAffected
 		}
-		found := pairsOf(rels)
-		if err := assertComputedFacts(tx, relType, source, found, runStart); err != nil {
+		plan, err := planComputedFacts(tx, relType, source, pairsOf(rels))
+		if err != nil {
+			return err
+		}
+		if err := assertComputedFacts(tx, relType, source, plan.missingRows, runStart); err != nil {
 			return err
 		}
 		if !sweep {
 			return nil
 		}
-		_, err := sweepStaleComputedFacts(tx, relType, source, found)
+		_, err = removeStaleComputedFacts(tx, relType, source, plan)
 		return err
 	})
 	if err != nil {
@@ -126,22 +129,72 @@ func pairChunks(pairs []linkPair) [][2][]int64 {
 	return chunks
 }
 
-func pairList(pairs map[linkPair]struct{}) []linkPair {
-	list := make([]linkPair, 0, len(pairs))
-	for p := range pairs {
-		list = append(list, p)
-	}
-	return list
+// computedLinkFacts is what a job needs to know about one stored link.
+type computedLinkFacts struct {
+	SourceArtistID uint `gorm:"column:source_artist_id"`
+	TargetArtistID uint `gorm:"column:target_artist_id"`
+	AutoDerived    bool `gorm:"column:auto_derived"`
+	HasOwnRow      bool `gorm:"column:has_own_row"`
+	HasOtherRow    bool `gorm:"column:has_other_row"`
 }
 
-// assertComputedFacts gives the link of every pair in found the assertion row
-// of source, where that row is missing, whether the link is computed or
-// hand-made. A new row's created_at is when the job first asserted the link:
-// the link's own created_at on a computed link, which a job created, and
-// runStart on a hand-made link, which a person created. A pair with no stored
-// link is skipped.
-func assertComputedFacts(tx *gorm.DB, relType, source string, found map[linkPair]struct{}, runStart time.Time) error {
-	for _, chunk := range pairChunks(pairList(found)) {
+// computedFactPlan is what one job's result means for the stored links of its
+// type, read once per pass:
+//
+//   - missingRows: found links that lack the job's row;
+//   - staleLinks: computed links outside the result that no other source
+//     asserts, to be deleted;
+//   - staleRows: other links outside the result that hold the job's row, to
+//     lose only that row.
+type computedFactPlan struct {
+	missingRows, staleLinks, staleRows []linkPair
+}
+
+// planComputedFacts reads every stored link of relType with which sources
+// assert it and sorts the links against found, the job's result.
+func planComputedFacts(tx *gorm.DB, relType, source string, found map[linkPair]struct{}) (computedFactPlan, error) {
+	var facts []computedLinkFacts
+	if err := tx.Raw(`
+		SELECT r.source_artist_id, r.target_artist_id, r.auto_derived,
+		       COALESCE(bool_or(a.source = ?), false) AS has_own_row,
+		       COALESCE(bool_or(a.source <> ?), false) AS has_other_row
+		FROM artist_relationships r
+		LEFT JOIN artist_relationship_assertions a
+		  ON a.source_artist_id = r.source_artist_id
+		 AND a.target_artist_id = r.target_artist_id
+		 AND a.relationship_type = r.relationship_type
+		WHERE r.relationship_type = ?
+		GROUP BY r.source_artist_id, r.target_artist_id, r.relationship_type`,
+		source, source, relType).Scan(&facts).Error; err != nil {
+		return computedFactPlan{}, fmt.Errorf("%s load link sources: %w", relType, err)
+	}
+
+	var plan computedFactPlan
+	for _, f := range facts {
+		pair := linkPair{f.SourceArtistID, f.TargetArtistID}
+		if _, ok := found[pair]; ok {
+			if !f.HasOwnRow {
+				plan.missingRows = append(plan.missingRows, pair)
+			}
+			continue
+		}
+		if f.AutoDerived && !f.HasOtherRow {
+			plan.staleLinks = append(plan.staleLinks, pair)
+		} else if f.HasOwnRow {
+			plan.staleRows = append(plan.staleRows, pair)
+		}
+	}
+	return plan, nil
+}
+
+// assertComputedFacts gives the link of every pair in pairs the assertion row
+// of source, whether the link is computed or hand-made; a row already there is
+// kept. A new row's created_at is when the job first asserted the link: the
+// link's own created_at on a computed link, which a job created, and runStart
+// on a hand-made link, which a person created. A pair with no stored link is
+// skipped.
+func assertComputedFacts(tx *gorm.DB, relType, source string, pairs []linkPair, runStart time.Time) error {
+	for _, chunk := range pairChunks(pairs) {
 		if err := tx.Exec(`
 			INSERT INTO artist_relationship_assertions
 				(source_artist_id, target_artist_id, relationship_type, source, created_at)
@@ -160,57 +213,18 @@ func assertComputedFacts(tx *gorm.DB, relType, source string, found map[linkPair
 	return nil
 }
 
-// computedLinkFacts is what the sweep needs to know about one stored link.
-type computedLinkFacts struct {
-	SourceArtistID uint `gorm:"column:source_artist_id"`
-	TargetArtistID uint `gorm:"column:target_artist_id"`
-	AutoDerived    bool `gorm:"column:auto_derived"`
-	HasOwnRow      bool `gorm:"column:has_own_row"`
-	HasOtherRow    bool `gorm:"column:has_other_row"`
-}
-
-// sweepStaleComputedFacts removes the facts of source that its job no longer
-// finds, given found, the job's complete result for relType:
+// removeStaleComputedFacts removes the facts of source that its job no longer
+// finds, as plan sorted them against the job's complete result for relType:
 //
-//   - a computed link outside found that no other source asserts is deleted,
-//     its votes first and its rows by cascade;
-//   - every other row of source outside found is deleted on its own; its link
-//     keeps its other rows, its score and its votes, and its detail (the
-//     removed job's evidence) is cleared to NULL, as a new hand-made link has.
+//   - a stale link is deleted, its votes first and its rows by cascade;
+//   - a stale row is deleted on its own; its link keeps its other rows, its
+//     score and its votes, and its detail (the removed job's evidence) is
+//     cleared to NULL, as a new hand-made link has.
 //
 // The link delete re-checks, on each locked row, that the link is still
 // computed and that no other source asserts it, so a person adding their fact
 // at the same moment keeps the link. It returns the number of links deleted.
-func sweepStaleComputedFacts(tx *gorm.DB, relType, source string, found map[linkPair]struct{}) (int64, error) {
-	var facts []computedLinkFacts
-	if err := tx.Raw(`
-		SELECT r.source_artist_id, r.target_artist_id, r.auto_derived,
-		       COALESCE(bool_or(a.source = ?), false) AS has_own_row,
-		       COALESCE(bool_or(a.source <> ?), false) AS has_other_row
-		FROM artist_relationships r
-		LEFT JOIN artist_relationship_assertions a
-		  ON a.source_artist_id = r.source_artist_id
-		 AND a.target_artist_id = r.target_artist_id
-		 AND a.relationship_type = r.relationship_type
-		WHERE r.relationship_type = ?
-		GROUP BY r.source_artist_id, r.target_artist_id, r.relationship_type`,
-		source, source, relType).Scan(&facts).Error; err != nil {
-		return 0, fmt.Errorf("%s load link sources: %w", relType, err)
-	}
-
-	var staleLinks, staleRows []linkPair
-	for _, f := range facts {
-		pair := linkPair{f.SourceArtistID, f.TargetArtistID}
-		if _, ok := found[pair]; ok {
-			continue
-		}
-		if f.AutoDerived && !f.HasOtherRow {
-			staleLinks = append(staleLinks, pair)
-		} else if f.HasOwnRow {
-			staleRows = append(staleRows, pair)
-		}
-	}
-
+func removeStaleComputedFacts(tx *gorm.DB, relType, source string, plan computedFactPlan) (int64, error) {
 	// The predicate the vote delete and the link delete share, after the pair
 	// arrays: the link is computed and no source but this job's asserts it. Its
 	// arguments are relType, source.
@@ -223,7 +237,7 @@ func sweepStaleComputedFacts(tx *gorm.DB, relType, source string, found map[link
 			  AND a.source <> ?)`
 
 	var deleted int64
-	for _, chunk := range pairChunks(staleLinks) {
+	for _, chunk := range pairChunks(plan.staleLinks) {
 		args := []interface{}{pq.Array(chunk[0]), pq.Array(chunk[1]), relType, source}
 		// Votes first: their foreign key to the link has no ON DELETE clause.
 		if err := tx.Exec(`
@@ -253,7 +267,8 @@ func sweepStaleComputedFacts(tx *gorm.DB, relType, source string, found map[link
 	// A stale link the delete above kept (a person added their fact meanwhile)
 	// still loses this job's row, so it is swept with the rest. Only links that
 	// lose a row here and still exist get their detail cleared.
-	for _, chunk := range pairChunks(append(staleRows, staleLinks...)) {
+	stale := append(append([]linkPair{}, plan.staleRows...), plan.staleLinks...)
+	for _, chunk := range pairChunks(stale) {
 		if err := tx.Exec(`
 			WITH gone AS (
 				DELETE FROM artist_relationship_assertions a

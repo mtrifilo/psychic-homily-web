@@ -539,8 +539,14 @@ func (s *RadioService) SyncAffinityToRelationships() (*contracts.SyncAffinityRes
 	// on pairs no longer in it, and the computed links left with none. A
 	// failure aborts the sync (vs. the per-row failures above, which are
 	// counted in result.Failed and skipped) and removes nothing.
+	var plan computedFactPlan
 	if err := s.db.Transaction(func(tx *gorm.DB) error {
-		deleted, err := sweepStaleComputedFacts(tx, catalogm.RelationshipTypeRadioCooccurrence, radioSource, affinityPairs)
+		var err error
+		plan, err = planComputedFacts(tx, catalogm.RelationshipTypeRadioCooccurrence, radioSource, affinityPairs)
+		if err != nil {
+			return err
+		}
+		deleted, err := removeStaleComputedFacts(tx, catalogm.RelationshipTypeRadioCooccurrence, radioSource, plan)
 		result.Deleted = int(deleted)
 		return err
 	}); err != nil {
@@ -551,7 +557,7 @@ func (s *RadioService) SyncAffinityToRelationships() (*contracts.SyncAffinityRes
 
 	// 3. Every link in the affinity table carries its radio assertion row,
 	// including a link an update above kept or one written without its row.
-	if err := assertComputedFacts(s.db, catalogm.RelationshipTypeRadioCooccurrence, radioSource, affinityPairs, syncStart); err != nil {
+	if err := assertComputedFacts(s.db, catalogm.RelationshipTypeRadioCooccurrence, radioSource, plan.missingRows, syncStart); err != nil {
 		slog.Error("radio affinity sync: failed to record link sources", "error", err)
 		result.SourcesErr = fmt.Errorf("recording radio link sources: %w", err)
 	}

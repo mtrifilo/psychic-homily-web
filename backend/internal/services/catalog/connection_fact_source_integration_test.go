@@ -377,8 +377,16 @@ func (s *RadioAffinitySyncSuite) radioScore(a, b uint) float32 {
 // A failure to record the radio sources is reported on the result without
 // failing the sync: the links are written, and Failed still counts pairs only.
 func (s *RadioAffinitySyncSuite) TestSync_ASourcesFailureIsReportedNotFatal() {
+	// A created link is written with its row, so only a kept link that lacks
+	// one reaches the sources step.
 	lo, hi := s.orderedPair("radio-src-fail")
+	s.Require().NoError(s.db.Create(&catalogm.ArtistRelationship{
+		SourceArtistID: lo, TargetArtistID: hi,
+		RelationshipType: catalogm.RelationshipTypeRadioCooccurrence, Score: 0.7, AutoDerived: true,
+	}).Error)
 	s.insertAffinity(lo, hi, 5, 3, 1)
+	newLo, newHi := s.orderedPair("radio-src-fail-new")
+	s.insertAffinity(newLo, newHi, 5, 3, 1)
 
 	const cbName = "test:fail_assert_computed_relationships"
 	s.Require().NoError(s.db.Callback().Raw().Before("gorm:raw").Register(cbName, func(tx *gorm.DB) {
@@ -395,7 +403,9 @@ func (s *RadioAffinitySyncSuite) TestSync_ASourcesFailureIsReportedNotFatal() {
 	s.Require().Error(result.SourcesErr)
 	s.Contains(result.SourcesErr.Error(), "simulated sources failure")
 	s.Equal(1, result.Created)
+	s.Equal(1, result.Updated)
 	s.Equal(0, result.Failed)
+	s.Equal(float32(0.1), s.radioScore(lo, hi), "the kept link is still written")
 }
 
 // ── labels ──
