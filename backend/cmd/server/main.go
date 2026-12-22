@@ -651,8 +651,9 @@ func main() {
 	}
 
 	// Start sweep health check (PSY-1612: reports background loops that have
-	// stopped running). Default ON — this is the monitoring that would have caught
-	// PSY-1606's seven silently-dead sweeps in days instead of weeks, so it should
+	// stopped running, and loops that keep running but fail 10 runs in a row or
+	// for 3 days, through the failing handler above). Default ON: this is the
+	// monitoring that would have caught PSY-1606's seven silently-dead sweeps in days instead of weeks, so it should
 	// require a deliberate act to switch off, never an omission.
 	//
 	// It watches every loop started above that keeps run state: those with an

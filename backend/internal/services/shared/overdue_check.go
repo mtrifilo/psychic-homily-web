@@ -70,10 +70,15 @@ const (
 	// paging within a week rather than forever.
 	retireAfter = 7 * 24 * time.Hour
 
-	// defaultOverdueReAlertAfter bounds re-reporting of a loop that is still
-	// overdue. Seven simultaneously-dead sweeps cost seven events a day, which is
-	// signal; the same seven on a 15m check would cost 672, which is noise.
-	defaultOverdueReAlertAfter = 24 * time.Hour
+	// defaultReAlertWindow bounds re-reporting by both alerts: a loop that is
+	// still overdue is reported at most once per window, and a loop reports as
+	// failing at most once per window. Seven simultaneously-dead sweeps cost
+	// seven events a day, which is signal; the same seven on a 15m check would
+	// cost 672, which is noise.
+	//
+	// One setting governs both alerts. Its environment variable,
+	// SWEEP_OVERDUE_REALERT_HOURS (read by reAlertWindow), keeps its older name.
+	defaultReAlertWindow = 24 * time.Hour
 
 	// defaultHealthCheckInterval is how often the check runs. Deliberately far
 	// below runStatePersistenceThreshold so the checker takes no persisted row of
@@ -252,13 +257,11 @@ var _ OverdueClaimer = (*GormRunStore)(nil)
 // no way to clear it. NULL is treated as retired: rows predating registration
 // get stamped by the first boot of any process that owns the loop.
 //
-// Bind registeredLoopArgs() for its placeholders, in order.
+// Its named parameters are bound by alertClaimArgs.
 const registeredLoopCondition = `(
 	last_registered_at IS NOT NULL
-	AND last_registered_at > NOW() - make_interval(secs => ?)
+	AND last_registered_at > NOW() - make_interval(secs => @retire_after_secs)
 )`
-
-func registeredLoopArgs() []any { return []any{retireAfter.Seconds()} }
 
 // overdueLoopCondition is the overdue threshold: true for a row the overdue
 // alert reports as stopped. It is the one definition of "overdue"; the failing
@@ -273,19 +276,25 @@ func registeredLoopArgs() []any { return []any{retireAfter.Seconds()} }
 // threshold at the exact moment it recovers, and ordinary platform behaviour
 // reads as a stall.
 //
-// Bind overdueLoopArgs() for its placeholders, in order.
+// Its named parameters are bound by alertClaimArgs.
 const overdueLoopCondition = `(
 	COALESCE(last_completed_at, created_at) <= NOW() - make_interval(secs => GREATEST(
-		interval_seconds * ?,
-		interval_seconds + COALESCE(lease_seconds, ?) + ?
+		interval_seconds * @overdue_multiplier,
+		interval_seconds + COALESCE(lease_seconds, @default_lease_secs) + @recovery_margin_secs
 	))
 )`
 
-func overdueLoopArgs() []any {
-	return []any{
-		overdueIntervalMultiplier,
-		defaultRunLease.Seconds(),
-		overdueRecoveryMargin().Seconds(),
+// alertClaimArgs binds the named parameters of registeredLoopCondition,
+// overdueLoopCondition and the re-alert window (@realert_after_secs) that every
+// alert claim uses. Named rather than positional, so a claim can order its
+// conditions freely and a fragment cannot bind another fragment's value.
+func alertClaimArgs(reAlertAfter time.Duration) map[string]any {
+	return map[string]any{
+		"retire_after_secs":    retireAfter.Seconds(),
+		"overdue_multiplier":   overdueIntervalMultiplier,
+		"default_lease_secs":   defaultRunLease.Seconds(),
+		"recovery_margin_secs": overdueRecoveryMargin().Seconds(),
+		"realert_after_secs":   reAlertAfter.Seconds(),
 	}
 }
 
@@ -309,8 +318,6 @@ func overdueLoopArgs() []any {
 // forces the distinction to be made explicitly. Deleting the row retires the loop.
 func (s *GormRunStore) ClaimOverdueAlerts(ctx context.Context, reAlertAfter time.Duration) ([]OverdueLoop, error) {
 	var rows []OverdueLoop
-	args := append(registeredLoopArgs(), overdueLoopArgs()...)
-	args = append(args, reAlertAfter.Seconds())
 	err := s.db.WithContext(ctx).Raw(`
 		UPDATE background_service_runs SET
 			last_overdue_alert_at = NOW(),
@@ -320,7 +327,7 @@ func (s *GormRunStore) ClaimOverdueAlerts(ctx context.Context, reAlertAfter time
 		  AND `+overdueLoopCondition+`
 		  AND (
 		        last_overdue_alert_at IS NULL
-		        OR last_overdue_alert_at <= NOW() - make_interval(secs => ?)
+		        OR last_overdue_alert_at <= NOW() - make_interval(secs => @realert_after_secs)
 		      )
 		RETURNING
 			name,
@@ -333,7 +340,7 @@ func (s *GormRunStore) ClaimOverdueAlerts(ctx context.Context, reAlertAfter time
 			last_rows_processed,
 			consecutive_failures,
 			run_count
-	`, args...).Scan(&rows).Error
+	`, alertClaimArgs(reAlertAfter)).Scan(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("claim overdue alerts: %w", err)
 	}
@@ -366,7 +373,8 @@ func (s *GormRunStore) ReleaseOverdueAlert(ctx context.Context, name string) err
 // continuously were exactly the ones that ran often), and RunAtBoot, which makes
 // every deploy re-run the check rather than reset a timer toward it.
 type SweepHealthCheck struct {
-	store OverdueClaimer
+	// overdue claims the loops that have stopped running.
+	overdue OverdueClaimer
 	// failing claims the loops that keep completing failed cycles. Nil skips
 	// that check.
 	failing FailingClaimer
@@ -390,11 +398,11 @@ func NewSweepHealthCheck(database *gorm.DB) *SweepHealthCheck {
 		return nil
 	}
 	return &SweepHealthCheck{
-		store:        store,
+		overdue:      store,
 		failing:      store,
 		registrar:    store,
 		interval:     healthCheckInterval(),
-		reAlertAfter: overdueReAlertAfter(),
+		reAlertAfter: reAlertWindow(),
 		stopCh:       make(chan struct{}),
 		logger:       slog.Default(),
 	}
@@ -416,18 +424,18 @@ func overdueRecoveryMargin() time.Duration {
 	return catchUpMaxDelay + overdueRecoveryJitter
 }
 
-// maxOverdueReAlertAfter caps the re-assert window. Beyond about a week the
+// maxReAlertWindow caps the re-assert window. Beyond about a week the
 // policy stops being "throttled" and becomes "report once, then never again",
 // which is the failure this design explicitly rejected: a single alert that gets
 // resolved or missed leaves a dead sweep silent, i.e. PSY-1606 one level up.
-const maxOverdueReAlertAfter = 7 * 24 * time.Hour
+const maxReAlertWindow = 7 * 24 * time.Hour
 
-// overdueReAlertAfter reads the re-assert window and clamps it to something that
-// still re-asserts. Clamped for the same reason the interval is: an operator
+// reAlertWindow reads the re-assert window both alerts use and clamps it to
+// something that still re-asserts. Clamped for the same reason the interval is: an operator
 // reaching for this knob is trying to reduce noise, and the failure mode of
 // overshooting is silence, which looks identical to health.
-func overdueReAlertAfter() time.Duration {
-	window := EnvPositiveDuration("SWEEP_OVERDUE_REALERT_HOURS", time.Hour, defaultOverdueReAlertAfter)
+func reAlertWindow() time.Duration {
+	window := EnvPositiveDuration("SWEEP_OVERDUE_REALERT_HOURS", time.Hour, defaultReAlertWindow)
 	// Both ends. A non-positive window would invert the SQL predicate into
 	// always-true and re-alert every pass — the flood, produced by the one action
 	// an operator takes to reduce noise. EnvPositiveDuration now rejects the
@@ -435,15 +443,15 @@ func overdueReAlertAfter() time.Duration {
 	// being wrong here is a Sentry storm during an incident.
 	if window <= 0 {
 		slog.Default().Warn("SWEEP_OVERDUE_REALERT_HOURS resolved to a non-positive window — using default",
-			"resolved", window, "using", defaultOverdueReAlertAfter)
-		return defaultOverdueReAlertAfter
+			"resolved", window, "using", defaultReAlertWindow)
+		return defaultReAlertWindow
 	}
-	if window > maxOverdueReAlertAfter {
+	if window > maxReAlertWindow {
 		slog.Default().Warn("SWEEP_OVERDUE_REALERT_HOURS is long enough to read as report-once — clamping so a dead sweep keeps re-asserting",
 			"configured", window,
-			"using", maxOverdueReAlertAfter,
+			"using", maxReAlertWindow,
 		)
-		return maxOverdueReAlertAfter
+		return maxReAlertWindow
 	}
 	return window
 }
@@ -546,8 +554,9 @@ func (c *SweepHealthCheck) refreshRegistrations(ctx context.Context) {
 // the live ctx (an earlier version of the undelivered path did) makes the release
 // fail in exactly the case it exists for, leaving the loop silent for a full
 // re-assert window: a silent failure inside the thing built to catch silent
-// failures. One helper for every call site of both alerts so they cannot drift
-// apart; release is the store method that clears the claim being handed back.
+// failures. Every release of both alerts goes through this one helper, so the
+// detached, bounded context is written once; release is the store method that
+// clears the claim being handed back.
 func (c *SweepHealthCheck) releaseClaim(
 	ctx context.Context,
 	name, why string,
@@ -589,7 +598,7 @@ func (c *SweepHealthCheck) runCycle(ctx context.Context) {
 
 // reportOverdue claims and reports one batch of overdue loops.
 func (c *SweepHealthCheck) reportOverdue(ctx context.Context) {
-	loops, err := c.store.ClaimOverdueAlerts(ctx, c.reAlertAfter)
+	loops, err := c.overdue.ClaimOverdueAlerts(ctx, c.reAlertAfter)
 	if err != nil {
 		c.logger.Error("sweep health check: overdue query failed", "error", err)
 		return
@@ -612,7 +621,7 @@ func (c *SweepHealthCheck) reportOverdue(ctx context.Context) {
 			c.logger.Warn("sweep health check: shutting down mid-report, releasing the remaining claims",
 				"unreported", loop.Name,
 			)
-			c.releaseClaim(ctx, loop.Name, "unreported", c.store.ReleaseOverdueAlert)
+			c.releaseClaim(ctx, loop.Name, "unreported", c.overdue.ReleaseOverdueAlert)
 			continue
 		}
 		c.logger.Error("background sweep overdue",
@@ -625,7 +634,7 @@ func (c *SweepHealthCheck) reportOverdue(ctx context.Context) {
 			"run_count", loop.RunCount,
 		)
 		if delivered := invokeOverdueHandler(loop); !delivered {
-			c.releaseClaim(ctx, loop.Name, "undelivered", c.store.ReleaseOverdueAlert)
+			c.releaseClaim(ctx, loop.Name, "undelivered", c.overdue.ReleaseOverdueAlert)
 		}
 	}
 }

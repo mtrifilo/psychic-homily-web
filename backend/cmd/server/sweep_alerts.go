@@ -10,9 +10,11 @@ import (
 	servicesshared "psychic-homily-backend/internal/services/shared"
 )
 
-// Sentry grouping for the sweep health check's alerts. The fingerprint and the
-// failure_mode tag decide which issue an event joins, so changing either
-// re-groups every existing issue and can bury an ongoing outage under a new one.
+// Sentry grouping for the sweep health check's alerts. The fingerprint alone
+// decides which issue an event joins (the overdue fingerprint carries the
+// failure mode), so changing a fingerprint string re-groups every existing issue
+// and can bury an ongoing outage under a new one. The tags are what searches and
+// alert rules filter on.
 const (
 	overdueSweepFingerprint = "background-sweep-overdue"
 	failingSweepFingerprint = "background-sweep-failing"
@@ -30,23 +32,17 @@ func captureOverdueLoop(hub *sentry.Hub, loop servicesshared.OverdueLoop) {
 		scope.SetTag("source", sweepHealthCheckSource)
 		scope.SetTag("failure_mode", mode)
 		scope.SetFingerprint([]string{overdueSweepFingerprint, loop.Name, mode})
-		scope.SetExtra("interval", loop.Interval().String())
 		scope.SetExtra("overdue_by", loop.Overdue().Round(time.Minute).String())
 		scope.SetExtra("last_outcome", loop.OutcomeLabel())
-		scope.SetExtra("consecutive_failures", loop.ConsecutiveFailures)
-		scope.SetExtra("run_count", loop.RunCount)
-		if loop.LastCompletedAt != nil {
-			scope.SetExtra("last_completed_at", loop.LastCompletedAt.UTC().Format(time.RFC3339))
-		}
-		if loop.LastSuccessAt != nil {
-			scope.SetExtra("last_success_at", loop.LastSuccessAt.UTC().Format(time.RFC3339))
-		}
-		if loop.LastRowsProcessed != nil {
-			scope.SetExtra("last_rows_processed", *loop.LastRowsProcessed)
-		}
-		if loop.LastError != nil {
-			scope.SetExtra("last_error", *loop.LastError)
-		}
+		setRunTraceExtras(scope, runTrace{
+			interval:            loop.Interval(),
+			consecutiveFailures: loop.ConsecutiveFailures,
+			runCount:            loop.RunCount,
+			lastCompletedAt:     loop.LastCompletedAt,
+			lastSuccessAt:       loop.LastSuccessAt,
+			lastRowsProcessed:   loop.LastRowsProcessed,
+			lastError:           loop.LastError,
+		})
 		hub.CaptureException(errors.New(loop.Summary()))
 	})
 }
@@ -60,26 +56,51 @@ func captureFailingLoop(hub *sentry.Hub, loop servicesshared.FailingLoop) {
 		scope.SetTag("source", sweepHealthCheckSource)
 		scope.SetTag("failure_mode", loop.FailureMode())
 		scope.SetFingerprint([]string{failingSweepFingerprint, loop.Name})
-		scope.SetExtra("interval", loop.Interval().String())
-		scope.SetExtra("consecutive_failures", loop.ConsecutiveFailures)
-		scope.SetExtra("run_count", loop.RunCount)
 		if loop.FailingSince != nil {
 			scope.SetExtra("failing_since", loop.FailingSince.UTC().Format(time.RFC3339))
 		}
-		if loop.LastCompletedAt != nil {
-			scope.SetExtra("last_completed_at", loop.LastCompletedAt.UTC().Format(time.RFC3339))
-		}
-		if loop.LastSuccessAt != nil {
-			scope.SetExtra("last_success_at", loop.LastSuccessAt.UTC().Format(time.RFC3339))
-		}
-		if loop.LastRowsProcessed != nil {
-			scope.SetExtra("last_rows_processed", *loop.LastRowsProcessed)
-		}
-		if loop.LastError != nil {
-			scope.SetExtra("last_error", *loop.LastError)
-		}
+		setRunTraceExtras(scope, runTrace{
+			interval:            loop.Interval(),
+			consecutiveFailures: loop.ConsecutiveFailures,
+			runCount:            loop.RunCount,
+			lastCompletedAt:     loop.LastCompletedAt,
+			lastSuccessAt:       loop.LastSuccessAt,
+			lastRowsProcessed:   loop.LastRowsProcessed,
+			lastError:           loop.LastError,
+		})
 		hub.CaptureException(errors.New(loop.Summary()))
 	})
+}
+
+// runTrace is the run-state context both sweep alerts attach to their event.
+type runTrace struct {
+	interval            time.Duration
+	consecutiveFailures int
+	runCount            int64
+	lastCompletedAt     *time.Time
+	lastSuccessAt       *time.Time
+	lastRowsProcessed   *int64
+	lastError           *string
+}
+
+// setRunTraceExtras attaches t to scope, leaving out each field the row does
+// not have. Both alerts send these fields through this one function.
+func setRunTraceExtras(scope *sentry.Scope, t runTrace) {
+	scope.SetExtra("interval", t.interval.String())
+	scope.SetExtra("consecutive_failures", t.consecutiveFailures)
+	scope.SetExtra("run_count", t.runCount)
+	if t.lastCompletedAt != nil {
+		scope.SetExtra("last_completed_at", t.lastCompletedAt.UTC().Format(time.RFC3339))
+	}
+	if t.lastSuccessAt != nil {
+		scope.SetExtra("last_success_at", t.lastSuccessAt.UTC().Format(time.RFC3339))
+	}
+	if t.lastRowsProcessed != nil {
+		scope.SetExtra("last_rows_processed", *t.lastRowsProcessed)
+	}
+	if t.lastError != nil {
+		scope.SetExtra("last_error", *t.lastError)
+	}
 }
 
 // flushSweepAlert pushes a sweep alert out before the handler returns, so an

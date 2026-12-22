@@ -38,11 +38,20 @@ func exceptionValue(t *testing.T, event *sentry.Event) string {
 func TestCaptureOverdueLoop_GroupingIsPinned(t *testing.T) {
 	completed := time.Date(2026, 12, 20, 1, 2, 3, 0, time.UTC)
 	for _, tc := range []struct {
-		loop servicesshared.OverdueLoop
-		mode string
+		loop   servicesshared.OverdueLoop
+		mode   string
+		extras []string
 	}{
-		{servicesshared.OverdueLoop{Name: "street_geocode_sweep", IntervalSeconds: 86400, OverdueSeconds: 259200, LastCompletedAt: &completed}, "stalled"},
-		{servicesshared.OverdueLoop{Name: "radio_janitor", IntervalSeconds: 86400, OverdueSeconds: 259200}, "never_ran"},
+		{
+			servicesshared.OverdueLoop{Name: "street_geocode_sweep", IntervalSeconds: 86400, OverdueSeconds: 259200, LastCompletedAt: &completed},
+			"stalled",
+			[]string{"consecutive_failures", "interval", "last_completed_at", "last_outcome", "overdue_by", "run_count"},
+		},
+		{
+			servicesshared.OverdueLoop{Name: "radio_janitor", IntervalSeconds: 86400, OverdueSeconds: 259200},
+			"never_ran",
+			[]string{"consecutive_failures", "interval", "last_outcome", "overdue_by", "run_count"},
+		},
 	} {
 		hub, events := recordingSentryHub(t)
 		captureOverdueLoop(hub, tc.loop)
@@ -56,6 +65,9 @@ func TestCaptureOverdueLoop_GroupingIsPinned(t *testing.T) {
 		}, event.Tags)
 		assert.Equal(t, sentry.LevelError, event.Level)
 		assert.Equal(t, tc.loop.Summary(), exceptionValue(t, event))
+		assert.Equal(t, tc.extras, extraKeys(event))
+		assert.Equal(t, "24h0m0s", event.Extra["interval"])
+		assert.Equal(t, "72h0m0s", event.Extra["overdue_by"])
 	}
 }
 

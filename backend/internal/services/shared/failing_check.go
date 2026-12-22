@@ -29,8 +29,9 @@ const (
 	failingAlertAge  = 72 * time.Hour
 )
 
-// FailureModeFailing classifies a loop that keeps completing failed cycles. Like
-// the overdue modes it tags the Sentry event, so changing it re-groups issues.
+// FailureModeFailing classifies a loop that keeps completing failed cycles. It
+// is the Sentry event's failure_mode tag, which searches and alert rules filter
+// on; it is not part of the failing fingerprint.
 const FailureModeFailing = "failing"
 
 // FailingLoop is one loop that keeps completing failed cycles, as reported to
@@ -44,8 +45,10 @@ type FailingLoop struct {
 	IntervalSeconds     int64  `gorm:"column:interval_seconds"`
 	ConsecutiveFailures int    `gorm:"column:consecutive_failures"`
 
-	// FailingSince is nil for a streak that began before the column existed and
-	// has not failed since; such a row is reported by the count rule only.
+	// FailingSince is nil when the streak's start was not recorded: the streak
+	// began before the column existed, or the stored stamp predates the last
+	// recorded success (recordedFailingSince). Such a row is reported by the
+	// count rule only.
 	FailingSince *time.Time `gorm:"column:failing_since"`
 
 	LastSuccessAt     *time.Time `gorm:"column:last_success_at"`
@@ -60,8 +63,8 @@ func (f FailingLoop) Interval() time.Duration {
 	return time.Duration(f.IntervalSeconds) * time.Second
 }
 
-// FailureMode classifies the failure for tagging. It lives here rather than in
-// the Sentry handler so a test can reach it.
+// FailureMode classifies the failure for tagging, beside OverdueLoop's
+// classification rather than in the Sentry handler.
 func (f FailingLoop) FailureMode() string { return FailureModeFailing }
 
 // failingSinceLayout renders failing_since in the alert title: minute
@@ -76,7 +79,7 @@ func (f FailingLoop) Summary() string {
 		runs = "1 failed run"
 	}
 	if f.FailingSince == nil {
-		return fmt.Sprintf("background sweep %q is failing: %s, start not recorded (interval %s)",
+		return fmt.Sprintf("background sweep %q is failing: %s, start of the streak not recorded (interval %s)",
 			f.Name, runs, f.Interval())
 	}
 	return fmt.Sprintf("background sweep %q is failing: %s since %s (interval %s)",
@@ -126,6 +129,19 @@ type FailingClaimer interface {
 
 var _ FailingClaimer = (*GormRunStore)(nil)
 
+// recordedFailingSince is failing_since when it can be the start of the current
+// streak, and NULL when a success is recorded at or after it. A writer that does
+// not know the column (an older binary during a deploy overlap or after a
+// rollback) ends a streak by stamping last_success_at and resetting the counter
+// while leaving failing_since behind, and its later failures raise the counter
+// under that stale stamp. The age rule and the returned start both read this
+// one expression, so a stale stamp can neither fire the alert nor reach its
+// title.
+const recordedFailingSince = `(CASE
+	WHEN last_success_at IS NOT NULL AND failing_since <= last_success_at THEN NULL
+	ELSE failing_since
+END)`
+
 // ClaimFailingAlerts implements FailingClaimer.
 //
 // One UPDATE ... RETURNING, for the reason ClaimOverdueAlerts is one: of two
@@ -146,10 +162,9 @@ var _ FailingClaimer = (*GormRunStore)(nil)
 // has passed, or not at all if it recovers first.
 func (s *GormRunStore) ClaimFailingAlerts(ctx context.Context, reAlertAfter time.Duration) ([]FailingLoop, error) {
 	var rows []FailingLoop
-	args := registeredLoopArgs()
-	args = append(args, failingAlertRuns, failingAlertAge.Seconds())
-	args = append(args, overdueLoopArgs()...)
-	args = append(args, reAlertAfter.Seconds())
+	args := alertClaimArgs(reAlertAfter)
+	args["failing_runs"] = failingAlertRuns
+	args["failing_age_secs"] = failingAlertAge.Seconds()
 	err := s.db.WithContext(ctx).Raw(`
 		UPDATE background_service_runs SET
 			last_failure_alert_at = NOW(),
@@ -158,25 +173,25 @@ func (s *GormRunStore) ClaimFailingAlerts(ctx context.Context, reAlertAfter time
 		  AND `+registeredLoopCondition+`
 		  AND consecutive_failures > 0
 		  AND (
-		        consecutive_failures >= ?
-		        OR failing_since <= NOW() - make_interval(secs => ?)
+		        consecutive_failures >= @failing_runs
+		        OR `+recordedFailingSince+` <= NOW() - make_interval(secs => @failing_age_secs)
 		      )
 		  AND NOT `+overdueLoopCondition+`
 		  AND (
 		        last_failure_alert_at IS NULL
-		        OR last_failure_alert_at <= NOW() - make_interval(secs => ?)
+		        OR last_failure_alert_at <= NOW() - make_interval(secs => @realert_after_secs)
 		      )
 		RETURNING
 			name,
 			interval_seconds,
 			consecutive_failures,
-			failing_since,
+			`+recordedFailingSince+` AS failing_since,
 			last_success_at,
 			last_completed_at,
 			last_rows_processed,
 			last_error,
 			run_count
-	`, args...).Scan(&rows).Error
+	`, args).Scan(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("claim failing alerts: %w", err)
 	}
@@ -229,7 +244,8 @@ func (c *SweepHealthCheck) reportFailing(ctx context.Context) {
 			"service", loop.Name,
 			"interval", loop.Interval(),
 			"consecutive_failures", loop.ConsecutiveFailures,
-			"failing_since", failingSinceAttr(loop.FailingSince),
+			"failing_since", optionalTimeAttr(loop.FailingSince, "not recorded"),
+			"last_success_at", optionalTimeAttr(loop.LastSuccessAt, "never"),
 			"run_count", loop.RunCount,
 		)
 		if delivered := invokeFailingHandler(loop); !delivered {
@@ -238,11 +254,11 @@ func (c *SweepHealthCheck) reportFailing(ctx context.Context) {
 	}
 }
 
-// failingSinceAttr renders failing_since for the log line, naming the
-// unrecorded case rather than logging a nil pointer.
-func failingSinceAttr(t *time.Time) slog.Value {
+// optionalTimeAttr renders a nullable timestamp for a log line, naming the
+// absent case with absent rather than logging a nil pointer.
+func optionalTimeAttr(t *time.Time, absent string) slog.Value {
 	if t == nil {
-		return slog.StringValue("not recorded")
+		return slog.StringValue(absent)
 	}
 	return slog.TimeValue(t.UTC())
 }

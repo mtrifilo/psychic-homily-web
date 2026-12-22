@@ -4,18 +4,25 @@
 --
 -- ADDITIVE: two nullable columns, no FKs, no backfill. Existing rows start NULL
 -- on both. A streak already running when this applies keeps failing_since NULL
--- until its next failed cycle stamps it, so until then only the count rule can
--- report it.
+-- until it ends, so only the count rule can report it.
+--
+-- Adding a nullable column with no default is a catalog change that rewrites
+-- nothing, but it takes an ACCESS EXCLUSIVE lock on the table, and every
+-- loop's claim and completion queue behind it. lock_timeout bounds the wait at
+-- 5 s; a timeout aborts the file and nothing of it remains.
+SET LOCAL lock_timeout = '5s';
 
 ALTER TABLE background_service_runs
     ADD COLUMN failing_since         TIMESTAMPTZ,
     ADD COLUMN last_failure_alert_at TIMESTAMPTZ;
 
 -- failing_since is written by GormRunStore.Complete on the database clock: set
--- by the first failed cycle of a streak, kept by later failures, cleared by a
--- success. An interrupted cycle does not touch it.
+-- by the failed cycle that starts a streak, kept by later failures (NULL
+-- included), cleared by a success. An interrupted cycle does not touch it. A
+-- writer that does not know the column can leave a stamp behind; the failing
+-- claim ignores a stamp at or before last_success_at.
 COMMENT ON COLUMN background_service_runs.failing_since IS
-    'When the current run of consecutive failed cycles began. NULL = the last completed cycle succeeded, or the streak began before this column existed.';
+    'When the current run of consecutive failed cycles began. NULL = the last completed cycle succeeded, or the start was not recorded. A value at or before last_success_at is stale and ignored.';
 
 -- last_failure_alert_at is set only by the failing-alert claim and cleared only
 -- when an undelivered claim is released. Complete never touches it, so a loop

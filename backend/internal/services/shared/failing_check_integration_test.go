@@ -95,7 +95,7 @@ func TestComplete_FailingSinceTracksTheStreak(t *testing.T) {
 	require.NotNil(t, first.FailingSince, "the first failed cycle must stamp when the streak began")
 	assert.True(t, timesEqual(stamp, first.LastFailureAlertAt), "a failed cycle must not touch last_failure_alert_at")
 
-	// Push the stamp into the past so a rewrite to NOW() would show.
+	// Push the streak start into the past so a rewrite to NOW() would show.
 	backdateColumn(t, db, name, "failing_since", 2*time.Hour)
 	before := runRow(t, db, name).FailingSince
 
@@ -119,6 +119,70 @@ func TestComplete_FailingSinceTracksTheStreak(t *testing.T) {
 	assert.Nil(t, recovered.FailingSince, "a success must end the streak")
 	assert.Zero(t, recovered.ConsecutiveFailures)
 	assert.True(t, timesEqual(stamp, recovered.LastFailureAlertAt), "a success must not touch last_failure_alert_at")
+
+	// A panicked cycle is a failed cycle and starts a streak too.
+	token, ok, err = store.Claim(context.Background(), name, time.Hour, time.Hour, true)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.NoError(t, store.Complete(context.Background(), name, token, CycleOutcome{Panicked: true}))
+	panicked := runRow(t, db, name)
+	assert.Equal(t, 1, panicked.ConsecutiveFailures)
+	assert.NotNil(t, panicked.FailingSince, "a panicked cycle must start a streak")
+}
+
+// The failed cycle that starts a streak stamps now even over a stamp a writer
+// that does not know the column left behind, and a streak whose start was not
+// recorded stays unrecorded.
+func TestComplete_FailingSinceOnlyRecordsAStartItSaw(t *testing.T) {
+	db, store := setupRunStore(t)
+
+	registerLoop(t, store, "stale-stamp", time.Hour)
+	backdateColumn(t, db, "stale-stamp", "failing_since", 5*24*time.Hour)
+	stale := runRow(t, db, "stale-stamp").FailingSince
+	require.NotNil(t, stale)
+	require.Zero(t, runRow(t, db, "stale-stamp").ConsecutiveFailures)
+	completeCycle(t, store, "stale-stamp", errors.New("new streak"))
+	fresh := runRow(t, db, "stale-stamp").FailingSince
+	require.NotNil(t, fresh)
+	assert.True(t, fresh.After(*stale), "the first failure of a streak must replace a stale stamp with now")
+	var age float64
+	require.NoError(t, db.Raw(`SELECT EXTRACT(EPOCH FROM NOW() - failing_since) FROM background_service_runs WHERE name = ?`,
+		"stale-stamp").Scan(&age).Error)
+	assert.Less(t, age, 60.0, "the new stamp is now on the database clock")
+
+	registerLoop(t, store, "unrecorded-start", time.Hour)
+	require.NoError(t, db.Exec(`UPDATE background_service_runs SET consecutive_failures = 3, failing_since = NULL
+		WHERE name = ?`, "unrecorded-start").Error)
+	completeCycle(t, store, "unrecorded-start", errors.New("still failing"))
+	row := runRow(t, db, "unrecorded-start")
+	assert.Equal(t, 4, row.ConsecutiveFailures)
+	assert.Nil(t, row.FailingSince, "a later failure must not invent a start for a streak it did not see begin")
+}
+
+// A stamp at or before the last recorded success is stale: it fires neither the
+// age rule nor the title. The count rule still reports the loop.
+func TestClaimFailingAlerts_IgnoresAStampOlderThanTheLastSuccess(t *testing.T) {
+	db, store := setupRunStore(t)
+
+	seedFailing(t, db, store, "one-run-stale-stamp", 1, ago(5*24*time.Hour))
+	backdateColumn(t, db, "one-run-stale-stamp", "last_success_at", 24*time.Hour)
+	seedFailing(t, db, store, "ten-runs-stale-stamp", 10, ago(5*24*time.Hour))
+	backdateColumn(t, db, "ten-runs-stale-stamp", "last_success_at", 24*time.Hour)
+	seedFailing(t, db, store, "one-run-never-succeeded", 1, ago(4*24*time.Hour))
+
+	loops := claimFailing(t, store)
+	_, oneStale := findFailing(loops, "one-run-stale-stamp")
+	assert.False(t, oneStale, "a stamp older than the last success must not fire the age rule")
+	assert.Nil(t, runRow(t, db, "one-run-stale-stamp").LastFailureAlertAt)
+
+	tenStale, found := findFailing(loops, "ten-runs-stale-stamp")
+	require.True(t, found, "the count rule does not read the stamp")
+	assert.Nil(t, tenStale.FailingSince, "a stale stamp must not reach the alert")
+	assert.NotNil(t, runRow(t, db, "ten-runs-stale-stamp").FailingSince, "the claim reads the stamp, it does not clear it")
+
+	neverSucceeded, found := findFailing(loops, "one-run-never-succeeded")
+	require.True(t, found, "a loop that never succeeded is judged by its recorded start")
+	assert.NotNil(t, neverSucceeded.FailingSince)
 }
 
 // The owner's rule from both sides: 10 failed runs in a row, or failing for 3
@@ -129,6 +193,7 @@ func TestClaimFailingAlerts_RunsOrDays(t *testing.T) {
 	seedFailing(t, db, store, "ten-runs-an-hour", 10, ago(time.Hour))
 	seedFailing(t, db, store, "one-run-three-days", 1, ago(failingAlertAge+time.Minute))
 	seedFailing(t, db, store, "nine-runs-two-days", 9, ago(48*time.Hour))
+	seedFailing(t, db, store, "nine-runs-just-under", 9, ago(failingAlertAge-time.Minute))
 	seedFailing(t, db, store, "no-failures", 0, nil)
 	seedFailing(t, db, store, "ten-runs-unrecorded", 10, nil)
 	seedFailing(t, db, store, "three-runs-unrecorded", 3, nil)
@@ -138,6 +203,7 @@ func TestClaimFailingAlerts_RunsOrDays(t *testing.T) {
 		"ten-runs-an-hour":      true,
 		"one-run-three-days":    true,
 		"nine-runs-two-days":    false,
+		"nine-runs-just-under":  false,
 		"no-failures":           false,
 		"ten-runs-unrecorded":   true,
 		"three-runs-unrecorded": false,

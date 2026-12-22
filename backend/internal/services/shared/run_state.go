@@ -462,10 +462,14 @@ func (s *GormRunStore) Complete(ctx context.Context, name string, token time.Tim
 			last_duration_ms     = ?,
 			last_rows_processed  = ?,
 			consecutive_failures = CASE WHEN ?::boolean THEN 0 ELSE consecutive_failures + 1 END,
-			-- The first failed cycle of a streak stamps when it began and later
-			-- failures keep that stamp, so "failing for N days" is read on the
-			-- database clock from one stored instant. A success ends the streak.
-			failing_since        = CASE WHEN ?::boolean THEN NULL ELSE COALESCE(failing_since, NOW()) END,
+			-- The failed cycle that starts a streak (the counter was 0: SET reads
+			-- the old row) stamps when it began; later failures keep the stamp,
+			-- including NULL. So the column holds only a start this code saw, and a
+			-- streak already running when the column appeared stays unrecorded
+			-- until it ends. A success ends the streak.
+			failing_since        = CASE WHEN ?::boolean THEN NULL
+			                            WHEN consecutive_failures = 0 THEN NOW()
+			                            ELSE failing_since END,
 			run_count            = run_count + 1,
 			-- Cleared on ANY completion, success or failure, because that is
 			-- exactly when the loop stops being overdue: this statement writes

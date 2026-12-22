@@ -59,9 +59,9 @@ type memRunRow struct {
 	intervalSeconds int64
 	leaseSeconds    int64
 	failures        int
-	// failingSince mirrors failing_since: set by the first failed completion
-	// of a streak, kept by later failures, cleared by a success, untouched by
-	// an interrupted cycle. Zero is NULL.
+	// failingSince mirrors failing_since: set by the failed completion that
+	// starts a streak (failures was 0), kept by later failures, cleared by a
+	// success, untouched by an interrupted cycle. Zero is NULL.
 	failingSince time.Time
 	runCount     int
 	// claims holds the time of every claim Claim granted, and completions the
@@ -199,10 +199,10 @@ func (s *memRunStore) Complete(_ context.Context, name string, token time.Time, 
 		r.failures = 0
 		r.failingSince = time.Time{}
 	} else {
-		r.failures++
-		if r.failingSince.IsZero() {
+		if r.failures == 0 {
 			r.failingSince = r.completedAt
 		}
+		r.failures++
 	}
 	s.finished.Add(1)
 	return nil
