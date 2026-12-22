@@ -11693,9 +11693,14 @@ export interface components {
             artists: components["schemas"]["LabelArtistResponse"][] | null;
             /**
              * Format: int64
-             * @description Number of artists
+             * @description Number of artists in this response
              */
             count: number;
+            /**
+             * Format: int64
+             * @description Number of artists on the whole roster
+             */
+            total: number;
         };
         GetLeaderboardResponseBody: {
             dimension: string;
@@ -12386,11 +12391,26 @@ export interface components {
             /** @description Base64-encoded markdown file content */
             content: string;
         };
+        LabelArtistNextShow: {
+            event_date: string;
+            /** Format: int64 */
+            id: number;
+            slug: string;
+            venue_city: string;
+            venue_name: string;
+            venue_slug: string;
+            venue_state: string;
+        };
         LabelArtistResponse: {
+            city: string | null;
             /** Format: int64 */
             id: number;
             name: string;
+            next_show: components["schemas"]["LabelArtistNextShow"];
             slug: string;
+            state: string | null;
+            /** Format: int64 */
+            upcoming_show_count: number;
         };
         LabelDetailResponse: {
             /** Format: int64 */
@@ -30032,7 +30052,18 @@ export interface operations {
     };
     "get-labels-by-label-id-artists": {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Page size (max 100). Omit for the whole roster in name order; when set, artists with an upcoming show come first (soonest first), then the rest by name.
+                 * @example 10
+                 */
+                limit?: number;
+                /**
+                 * @description Rows to skip; only valid with limit
+                 * @example 0
+                 */
+                offset?: number;
+            };
             header?: never;
             path: {
                 /**

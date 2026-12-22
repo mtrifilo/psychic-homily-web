@@ -263,6 +263,33 @@ func (s *LabelHandlerIntegrationSuite) TestGetLabelRoster_LabelNotFound() {
 	req := &GetLabelRosterRequest{LabelID: "99999"}
 	_, err := s.handler.GetLabelRosterHandler(s.deps.Ctx, req)
 	testhelpers.AssertHumaError(s.T(), err, 404)
+
+	paged := &GetLabelRosterRequest{LabelID: "99999", Limit: 10}
+	_, err = s.handler.GetLabelRosterHandler(s.deps.Ctx, paged)
+	testhelpers.AssertHumaError(s.T(), err, 404)
+}
+
+func (s *LabelHandlerIntegrationSuite) TestGetLabelRoster_PagedCountAndTotal() {
+	label := s.createLabelViaService("Paged Roster Label")
+	for _, name := range []string{"Paged A", "Paged B", "Paged C"} {
+		artist := s.createArtistForLabel(name)
+		s.Require().NoError(s.deps.DB.Exec(
+			"INSERT INTO artist_labels (artist_id, label_id, source) VALUES (?, ?, 'unknown')",
+			artist.ID, label.ID).Error)
+	}
+
+	req := &GetLabelRosterRequest{LabelID: "paged-roster-label", Limit: 2, Offset: 2}
+	resp, err := s.handler.GetLabelRosterHandler(s.deps.Ctx, req)
+	s.Require().NoError(err)
+	s.Equal(1, resp.Body.Count, "count is the rows in this response")
+	s.Equal(int64(3), resp.Body.Total, "total is the whole roster")
+	s.Require().Len(resp.Body.Artists, 1)
+	s.Equal("Paged C", resp.Body.Artists[0].Name)
+
+	whole, err := s.handler.GetLabelRosterHandler(s.deps.Ctx, &GetLabelRosterRequest{LabelID: "paged-roster-label"})
+	s.Require().NoError(err)
+	s.Equal(3, whole.Body.Count)
+	s.Equal(int64(3), whole.Body.Total)
 }
 
 // --- GetLabelCatalogHandler ---

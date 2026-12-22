@@ -99,11 +99,39 @@ type LabelListResponse struct {
 	ReleaseCount int     `json:"release_count"`
 }
 
-// LabelArtistResponse represents an artist on a label
+// LabelArtistResponse represents an artist on a label's roster (artist_labels).
+//
+// UpcomingShowCount and NextShow come from one row set, so
+// UpcomingShowCount > 0 and NextShow != nil are the same fact. Upcoming is the
+// artist page's rule (approved, on or after today in the venue's own zone)
+// narrowed to shows that are not cancelled: the row names a night the reader
+// can go to.
 type LabelArtistResponse struct {
-	ID   uint   `json:"id"`
+	ID                uint                 `json:"id"`
+	Slug              string               `json:"slug"`
+	Name              string               `json:"name"`
+	City              *string              `json:"city"`
+	State             *string              `json:"state"`
+	UpcomingShowCount int                  `json:"upcoming_show_count"`
+	NextShow          *LabelArtistNextShow `json:"next_show"`
+}
+
+// LabelArtistNextShow is a roster artist's soonest upcoming show, anywhere.
+type LabelArtistNextShow struct {
+	ID uint `json:"id"`
+	// Slug is the canonical /shows/{slug} target; "" when the show has none, and
+	// clients fall back to the id.
 	Slug string `json:"slug"`
-	Name string `json:"name"`
+	// EventDate is the calendar date at the VENUE (YYYY-MM-DD), rendered by the
+	// same expression that decided the show was upcoming, so the printed date
+	// cannot contradict the filter that selected it.
+	EventDate string `json:"event_date"`
+	// All four venue fields come from one venue row, the primary pick that also
+	// supplied the zone the date was read in. Empty when the show has no venue.
+	VenueName  string `json:"venue_name"`
+	VenueSlug  string `json:"venue_slug"`
+	VenueCity  string `json:"venue_city"`
+	VenueState string `json:"venue_state"`
 }
 
 // LabelReleaseResponse represents a release on a label
@@ -145,6 +173,7 @@ type LabelServiceInterface interface {
 	UpdateLabel(labelID uint, req *UpdateLabelRequest) (*LabelDetailResponse, error)
 	DeleteLabel(labelID uint) error
 	GetLabelRoster(labelID uint) ([]*LabelArtistResponse, error)
+	GetLabelRosterPage(labelID uint, limit, offset int) ([]*LabelArtistResponse, int64, error)
 	// GetLabelCatalog returns one page of the label's releases, newest first,
 	// and the size of the whole catalog.
 	GetLabelCatalog(labelID uint, page LabelCatalogPage) ([]*LabelReleaseResponse, int64, error)

@@ -2459,17 +2459,18 @@ func (m *MockJWTService) ValidatePasswordResetToken(tokenString string) (*contra
 // ============================================================================
 
 type MockLabelService struct {
-	CreateLabelFn       func(*contracts.CreateLabelRequest) (*contracts.LabelDetailResponse, error)
-	GetLabelFn          func(uint) (*contracts.LabelDetailResponse, error)
-	GetLabelBySlugFn    func(string) (*contracts.LabelDetailResponse, error)
-	ListLabelsFn        func(map[string]interface{}) ([]*contracts.LabelListResponse, error)
-	SearchLabelsFn      func(string) ([]*contracts.LabelListResponse, error)
-	UpdateLabelFn       func(uint, *contracts.UpdateLabelRequest) (*contracts.LabelDetailResponse, error)
-	DeleteLabelFn       func(uint) error
-	GetLabelRosterFn    func(uint) ([]*contracts.LabelArtistResponse, error)
-	GetLabelCatalogFn   func(uint, contracts.LabelCatalogPage) ([]*contracts.LabelReleaseResponse, int64, error)
-	AddArtistToLabelFn  func(uint, uint, uint) error
-	AddReleaseToLabelFn func(uint, uint, *string, bool, uint) error
+	CreateLabelFn        func(*contracts.CreateLabelRequest) (*contracts.LabelDetailResponse, error)
+	GetLabelFn           func(uint) (*contracts.LabelDetailResponse, error)
+	GetLabelBySlugFn     func(string) (*contracts.LabelDetailResponse, error)
+	ListLabelsFn         func(map[string]interface{}) ([]*contracts.LabelListResponse, error)
+	SearchLabelsFn       func(string) ([]*contracts.LabelListResponse, error)
+	UpdateLabelFn        func(uint, *contracts.UpdateLabelRequest) (*contracts.LabelDetailResponse, error)
+	DeleteLabelFn        func(uint) error
+	GetLabelRosterFn     func(uint) ([]*contracts.LabelArtistResponse, error)
+	GetLabelRosterPageFn func(uint, int, int) ([]*contracts.LabelArtistResponse, int64, error)
+	GetLabelCatalogFn    func(uint, contracts.LabelCatalogPage) ([]*contracts.LabelReleaseResponse, int64, error)
+	AddArtistToLabelFn   func(uint, uint, uint) error
+	AddReleaseToLabelFn  func(uint, uint, *string, bool, uint) error
 }
 
 func (m *MockLabelService) CreateLabel(req *contracts.CreateLabelRequest) (*contracts.LabelDetailResponse, error) {
@@ -2519,6 +2520,12 @@ func (m *MockLabelService) GetLabelRoster(labelID uint) ([]*contracts.LabelArtis
 		return m.GetLabelRosterFn(labelID)
 	}
 	return nil, nil
+}
+func (m *MockLabelService) GetLabelRosterPage(labelID uint, limit int, offset int) ([]*contracts.LabelArtistResponse, int64, error) {
+	if m.GetLabelRosterPageFn != nil {
+		return m.GetLabelRosterPageFn(labelID, limit, offset)
+	}
+	return nil, 0, nil
 }
 func (m *MockLabelService) GetLabelCatalog(labelID uint, page contracts.LabelCatalogPage) ([]*contracts.LabelReleaseResponse, int64, error) {
 	if m.GetLabelCatalogFn != nil {
