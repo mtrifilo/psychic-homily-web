@@ -55,8 +55,8 @@ const ajaxOf = (count: number, first = 0) =>
 const ajaxAt = (offset: number, perPage: number) => `https://x.test/events/events_ajax/${offset}?venue=0&per_page=${perPage}`;
 
 /** The day one date block reads as. */
-function dayOf(dateBlock: string, today = RUN_DATE): string | null {
-  return parse(ajax(card("x", dateBlock)), NEUMOS_AJAX, today).events[0].date;
+function readDateBlock(dateBlock: string, today = RUN_DATE, boundDay = BOUND_DAY): string | null {
+  return parse(ajax(card("x", dateBlock)), NEUMOS_AJAX, today, boundDay).events[0].date;
 }
 
 function recorded(bodies: Record<string, string>): FeedFetcher & { calls: string[] } {
@@ -131,6 +131,11 @@ describe("carbonhouse-events: events_ajax answers", () => {
     expect(parse(ajaxOf(3), ajaxAt(24, 2)).nextUrl).toBe(ajaxAt(26, 2));
     expect(parse(fixture("carbonhouse-events-neumos-ajax-0.json"), NEUMOS_AJAX).nextUrl).toBeUndefined();
     expect(parse(ajaxOf(11), NEUMOS_AJAX).nextUrl).toBeUndefined();
+  });
+
+  test("an offset that is not a multiple of per_page fails: such an offset can be answered with the first page again", () => {
+    expect(() => parse(ajaxOf(12), ajaxAt(7, 12))).toThrow(/offset 7 is not a multiple of per_page 12/);
+    expect(parse(ajaxOf(12), ajaxAt(24, 12)).nextUrl).toBe(ajaxAt(36, 12));
   });
 
   test("an events_ajax URL with no usable per_page fails: the step is unknown", () => {
@@ -219,6 +224,18 @@ describe("carbonhouse-events: events_ajax answers", () => {
     expect(parse(ajax(off, on, late), NEUMOS_AJAX).events.map((e) => e.feedExcluded)).toEqual(["cancelled", undefined, "postponed"]);
   });
 
+  test("nested copies of a field or ticket link read the outer one, and a deep stack stays one capture each", () => {
+    const deep = (n: number, open: string, close: string) => open.repeat(n) + "x".repeat(200_000) + close.repeat(n);
+    const stacked = card(
+      "a",
+      `<div class="date" aria-label="January 7 2027">${deep(2000, '<span class="date">', "</span>")}</div>`,
+      `<a class="tickets" href="https://t.test/1">${deep(2000, '<span class="time">', "</span>")}</a>`,
+    );
+    const page = parse(ajax(stacked), NEUMOS_AJAX);
+    expect(page.events[0].date).toBe("2027-01-07");
+    expect(page.events[0].ticketUrl).toBe("https://t.test/1");
+  });
+
   test("a card that opens inside another fails the page", () => {
     const nested = `<div class="eventItem entry"><h3>A</h3>${card("b", labelled("January 7 2027"))}</div>`;
     expect(() => parse(ajax(nested), NEUMOS_AJAX)).toThrow(/opens inside another card/);
@@ -247,7 +264,7 @@ describe("carbonhouse-events: full pages", () => {
     expect(page.nextUrl).toBe(TROUBADOUR_AJAX(12));
   });
 
-  test("Showbox /events/all (older theme): show times, rooms from the venue line, and no button means one page", () => {
+  test("Showbox /events/all (older theme): show times, rooms from the venue line, every h4 a support line, and no button means one page", () => {
     const page = parse(fixture("carbonhouse-events-showbox-all.html"), SHOWBOX_ALL);
     expect(page.nextUrl).toBeUndefined();
     expect(page.events.map((e) => [e.date, e.acts.map((a) => a.name), e.musicAt, e.room, e.feedId])).toEqual([
@@ -255,6 +272,8 @@ describe("carbonhouse-events: full pages", () => {
       ["2027-01-02", ["Jkyl & Hyde", "Klo and Nghtrunr"], "9:00 PM", "The Showbox", "1601658"],
       ["2027-01-05", ["Ninajirachi", "iKeda"], "8:00 PM", "Crystal Ballroom", "1616996"],
       ["2027-01-06", ["Ninajirachi", "iKeda"], "8:00 PM", "Showbox SoDo", "1619476"],
+      ["2027-02-15", ["La Roux", "Kyle Dion"], "7:00 PM", "The Showbox", "1600934"],
+      ["2027-07-15", ["Lizzy McAlpine", "Searows, Post Animal"], "7:00 PM", "Theater of the Clouds", "1627082"],
     ]);
   });
 
@@ -263,8 +282,8 @@ describe("carbonhouse-events: full pages", () => {
     const window = { today: RUN_DATE, boundDay: BOUND_DAY };
     expect(screenEvents(events, undefined, ZONE, window).checks[0]).toMatchObject({ name: "room", passed: false });
     const kept = screenEvents(events, ["The Showbox"], ZONE, window);
-    expect(kept.upcoming.map((e) => e.feedId)).toEqual(["1612168", "1601658"]);
-    expect(kept.dropped.other_room).toBe(2);
+    expect(kept.upcoming.map((e) => e.feedId)).toEqual(["1612168", "1601658", "1600934"]);
+    expect(kept.dropped.other_room).toBe(3);
   });
 
   test("the button's filters and promotion go into the request, with the site script's defaults", () => {
@@ -292,49 +311,54 @@ describe("carbonhouse-events: full pages", () => {
 
 describe("carbonhouse-events: dates", () => {
   test("aria-labels, ranges and printed dates with a year", () => {
-    expect(dayOf(labelled("January  2 2027"))).toBe("2027-01-02");
-    expect(dayOf(labelled("December 22 to December 24 2026"))).toBe("2026-12-22");
-    expect(dayOf(labelled("December 30 to January 2 2027"))).toBe("2026-12-30");
-    expect(dayOf(printed('<span class="m-date__month">Dec.</span><span class="m-date__day"> 22</span> - <span class="m-date__day"> 24</span><span class="m-date__year"> / 2026</span>'))).toBe(
+    expect(readDateBlock(labelled("January  2 2027"))).toBe("2027-01-02");
+    expect(readDateBlock(labelled("December 22 to December 24 2026"))).toBe("2026-12-22");
+    expect(readDateBlock(labelled("December 30 to January 2 2027"))).toBe("2026-12-30");
+    expect(readDateBlock(printed('<span class="m-date__month">Dec.</span><span class="m-date__day"> 22</span> - <span class="m-date__day"> 24</span><span class="m-date__year"> / 2026</span>'))).toBe(
       "2026-12-22",
     );
-    expect(dayOf(printed("Jan. 15 \u2013 Jan. 16, 2027"))).toBe("2027-01-15");
-    expect(dayOf(printed("Fri, Jan 15 - Sat, Jan 16, 2027"))).toBe("2027-01-15");
-    expect(dayOf(printed("Dec. 21 , 2026 / 6:30 PM"))).toBe("2026-12-21");
-    expect(dayOf(printed("Jan. 17 | 2027"))).toBe("2027-01-17");
-    expect(dayOf(printed("Fri, Jan 1, 2027"))).toBe("2027-01-01");
+    expect(readDateBlock(printed("Jan. 15 \u2013 Jan. 16, 2027"))).toBe("2027-01-15");
+    expect(readDateBlock(printed("Fri, Jan 15 - Sat, Jan 16, 2027"))).toBe("2027-01-15");
+    expect(readDateBlock(printed("Dec. 21 , 2026 / 6:30 PM"))).toBe("2026-12-21");
+    expect(readDateBlock(printed("Jan. 17 | 2027"))).toBe("2027-01-17");
+    expect(readDateBlock(printed("Fri, Jan 1, 2027"))).toBe("2027-01-01");
+    expect(readDateBlock(printed('<span class="m-date__month">Jan</span><span class="m-date__day">7</span><span class="m-date__year">2027</span>'))).toBe(
+      "2027-01-07",
+    );
   });
 
   test("no year: a weekday picks the one year it fits, a stale card from last year included", () => {
-    expect(dayOf(printed("Tue. Dec 22"))).toBe("2026-12-22");
-    expect(dayOf(printed("Fri. Jan 08"))).toBe("2027-01-08");
-    expect(dayOf(printed("Thu. Dec 31"), "2027-01-02")).toBe("2026-12-31");
-    expect(dayOf(printed("Mon. Dec 21"))).toBe("2026-12-21");
+    expect(readDateBlock(printed("Tue. Dec 22"))).toBe("2026-12-22");
+    expect(readDateBlock(printed("Fri. Jan 08"))).toBe("2027-01-08");
+    expect(readDateBlock(printed("Thu. Dec 31"), "2027-01-02")).toBe("2026-12-31");
+    expect(readDateBlock(printed("Mon. Dec 21"))).toBe("2026-12-21");
+    expect(readDateBlock(printed("Sat. Jan 15"))).toBe("2028-01-15");
+    expect(readDateBlock(printed("Sat. Jan 15"), "2026-06-01", "2027-12-01")).toBe("Sat. Jan 15");
   });
 
   test("a range with no year is settled on its last night, so a run still on is this year's", () => {
-    expect(dayOf(printed("Dec. 20 - 24"))).toBe("2026-12-20");
-    expect(dayOf(printed("Dec. 30 - Jan. 2"))).toBe("2026-12-30");
-    expect(dayOf(printed("Dec. 18 - 21"))).toBe("2027-12-18");
-    expect(dayOf(printed("Sun. Dec 20 - Thu. Dec 24"))).toBe("2026-12-20");
-    expect(dayOf(printed("Thu. Dec 31 - Sat. Jan 2"), "2027-01-01")).toBe("2026-12-31");
-    expect(dayOf(printed("Mon. Dec 20 - Thu. Dec 24"))).toBe("Mon. Dec 20 - Thu. Dec 24");
+    expect(readDateBlock(printed("Dec. 20 - 24"))).toBe("2026-12-20");
+    expect(readDateBlock(printed("Dec. 30 - Jan. 2"))).toBe("2026-12-30");
+    expect(readDateBlock(printed("Dec. 18 - 21"))).toBe("2027-12-18");
+    expect(readDateBlock(printed("Sun. Dec 20 - Thu. Dec 24"))).toBe("2026-12-20");
+    expect(readDateBlock(printed("Thu. Dec 31 - Sat. Jan 2"), "2027-01-01")).toBe("2026-12-31");
+    expect(readDateBlock(printed("Mon. Dec 20 - Thu. Dec 24"))).toBe("Mon. Dec 20 - Thu. Dec 24");
   });
 
   test("no year and no weekday: this year, or next year once the day has passed", () => {
-    expect(dayOf(printed("Dec 23"))).toBe("2026-12-23");
-    expect(dayOf(printed("Dec 21"))).toBe("2027-12-21");
-    expect(dayOf(printed("Jan 5"))).toBe("2027-01-05");
+    expect(readDateBlock(printed("Dec 23"))).toBe("2026-12-23");
+    expect(readDateBlock(printed("Dec 21"))).toBe("2027-12-21");
+    expect(readDateBlock(printed("Jan 5"))).toBe("2027-01-05");
   });
 
   test("a day that cannot be read is passed on as printed; none, or TBA, is undated", () => {
-    expect(dayOf(printed("Wed, Jan 1, 2027"))).toBe("Wed, Jan 1, 2027");
-    expect(dayOf(printed("Thu. Dec 22"))).toBe("Thu. Dec 22");
-    expect(dayOf(printed("Feb 30, 2027"))).toBe("Feb 30, 2027");
-    expect(dayOf(printed("Spring 2027"))).toBe("Spring 2027");
-    expect(dayOf(printed("Dec 22 - Late show"))).toBe("Dec 22 - Late show");
-    expect(dayOf(printed("TBA"))).toBeNull();
-    expect(dayOf("")).toBeNull();
+    expect(readDateBlock(printed("Wed, Jan 1, 2027"))).toBe("Wed, Jan 1, 2027");
+    expect(readDateBlock(printed("Thu. Dec 22"))).toBe("Thu. Dec 22");
+    expect(readDateBlock(printed("Feb 30, 2027"))).toBe("Feb 30, 2027");
+    expect(readDateBlock(printed("Spring 2027"))).toBe("Spring 2027");
+    expect(readDateBlock(printed("Dec 22 - Late show"))).toBe("Dec 22 - Late show");
+    expect(readDateBlock(printed("TBA"))).toBeNull();
+    expect(readDateBlock("")).toBeNull();
   });
 });
 

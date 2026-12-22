@@ -10,16 +10,15 @@
  * path segment; the first request puts 0 there, and a literal offset is read
  * as written. An events_ajax page that gives cards asks for the next offset,
  * this one plus the URL's per_page, with the rest of the URL kept: the site's
- * own script steps the same way. Stepping by the cards a page gave instead
- * would reach an offset equal to the list's length, which a recorded server
- * (Neumos, Dec 2026) answered with the first page again, as it answered every
- * offset that is not a multiple of per_page; the multiples past the end were
- * empty. So per_page must be one the server honours: a server that caps a page
- * below it reads as a list that ends there. An events_ajax URL with no per_page
- * fails. The walk ends at the first empty answer, at a page holding fewer
- * cards than per_page (the end of the list), or once a card on the page falls
- * on or after the run's date bound (the list is in date order);
- * MAX_FEED_PAGES caps it. A
+ * own script steps the same way. A recorded server (Neumos, Dec 2026) answered
+ * every offset that is not a multiple of per_page with the first page again
+ * and the multiples past the end with nothing, so stepping by the cards a page
+ * gave would loop, and an offset that is not a multiple of per_page fails, as
+ * does an events_ajax URL with no per_page. per_page must be one the server
+ * honours: a server that caps a page below it reads as a list that ends there.
+ * The walk ends at the first empty answer, at a page holding fewer cards than
+ * per_page (the end of the list), or once a card on the page falls on or after
+ * the run's date bound (the list is in date order); MAX_FEED_PAGES caps it. A
  * full page carrying the CMS's "More Events" button (#loadMoreEvents) goes on
  * to events_ajax at the button's data-offset, with the query the site's own
  * script builds from the button (category, venue, team, exclude, per_page from
@@ -29,25 +28,34 @@
  * is a non-empty string with no card, and a full page with neither cards nor
  * an event list (a block page).
  *
+ * repeatsEvents is set because a list that changes while it is walked shifts
+ * a card from one offset's page onto the next, and the full page's cards can
+ * overlap the first events_ajax page: the first card with each key on each
+ * date is kept.
+ *
  * Cards: each div carrying class eventItem or entry is one card (the newer
  * theme marks cards with both, the older with entry alone). A card that opens
  * inside another card fails the page. Nothing inside script, style, noscript
  * or template is read (the search overlay's templates hold div.entry too).
- * Every field is read from its first non-empty element in the card:
+ * Every field is read from its first non-empty element in the card; field text
+ * joins its text nodes as written, except the date block's, where each child
+ * element's edge is a space:
  *  - the first h3: the title, and the bill's lead acts (the text before its
  *    subtitle, split by the shared rule);
- *  - the first h4: support acts, split by the shared rule, when its class is
- *    "supporting" or its text opens with "with", "w/" or a special guest
- *    label. Other h4 text (the newer theme's tagline) mixes tour names, blurbs
- *    and support lines, so it is not read.
+ *  - the first h4: support acts, split by the shared rule, a leading "support
+ *    from" or "supported by" taken off. The newer theme's h4.tagline mixes
+ *    tour names, blurbs and support lines, so a tagline is read only when it
+ *    opens with "with", "w/" or a special guest label; every other h4 (the
+ *    older theme's h4.supporting and h4.animated) is a support line.
  *  - .date: the day, from its aria-label ("January 7 2027", "December 22 to
  *    December 24 2026") when it has one, else its text ("Tue. Dec 22", "Fri,
  *    Jan 1, 2027", "Dec. 21 , 2026 / 6:30 PM"). A range gives its first day
  *    (later nights are not listed apart, so they are not guessed), its year
  *    settled on its last day, so a run still on is this year's. With no
- *    year, a printed weekday picks the one year from last year to next year
- *    whose date falls on it; with no weekday either, the year is this year's,
- *    or next year's when the month and day fall before today's. A stated
+ *    year, a printed weekday picks the one year from last year to the year
+ *    after next (that one only before the bound) whose date falls on it; with
+ *    no weekday either, the year is this year's, or next year's when the month
+ *    and day fall before today's, as the ticketweb-list reader does. A stated
  *    weekday must match the day. A day that fails any of this is passed on as
  *    printed, so the runner's date check reports it.
  *  - .time ("Doors: 9:00 PM", "Show 8:00 PM"): doors_at and music_at, each
@@ -65,6 +73,7 @@
  */
 import { cleanHtmlText, decodeEntities, httpUrl, isNotYetDated, titleBeyondAct, twelveHourClock } from "./fields";
 import { dedupeParts, readSupportLine, splitBill, textBeforeSubtitle, type BillPart } from "./lineup";
+import type { DateWindow } from "./screen";
 import { FeedError, type ContextFeedAdapter, type FeedAct, type FeedEvent, type FeedPage, type FeedPageContext, type Recipe } from "./types";
 
 const KIND = "carbonhouse-events";
@@ -122,7 +131,11 @@ function ajaxSlot(raw: string): AjaxSlot | undefined {
   if (!match) return undefined;
   const perPage = url.searchParams.get("per_page") ?? "";
   if (!/^[1-9]\d*$/.test(perPage)) throw new FeedError(`${KIND}: the events_ajax URL has no per_page, so the next offset is unknown`);
-  return { url, before: match[1], offset: Number(match[2]), after: match[3], perPage: Number(perPage) };
+  const offset = Number(match[2]);
+  if (offset % Number(perPage) !== 0) {
+    throw new FeedError(`${KIND}: the events_ajax offset ${offset} is not a multiple of per_page ${perPage}; such an offset can be answered with the first page again`);
+  }
+  return { url, before: match[1], offset, after: match[3], perPage: Number(perPage) };
 }
 
 function ajaxUrlAt(slot: AjaxSlot, offset: number): string {
@@ -141,7 +154,7 @@ function ajaxPage(body: string, slot: AjaxSlot, context: FeedPageContext): FeedP
   const read = readPage(markup);
   if (read.nestedCard) throw new FeedError(`${KIND}: a card opens inside another card, so cards after it would be lost`);
   if (read.cards.length === 0) throw new FeedError(`${KIND}: the events_ajax answer is not empty but holds no event card`);
-  const events = read.cards.map((card) => toEvent(card, context.window.today));
+  const events = read.cards.map((card) => toEvent(card, context.window));
   const page: FeedPage = { events };
   if (read.cards.length >= slot.perPage && !reachesBound(events, context.window.boundDay)) {
     page.nextUrl = ajaxUrlAt(slot, slot.offset + slot.perPage);
@@ -153,7 +166,7 @@ function fullPage(body: string, context: FeedPageContext): FeedPage {
   const read = readPage(body);
   if (read.nestedCard) throw new FeedError(`${KIND}: a card opens inside another card, so cards after it would be lost`);
   if (read.cards.length === 0 && !read.hasList) throw new FeedError(`${KIND}: the page has no Carbonhouse event list`);
-  const events = read.cards.map((card) => toEvent(card, context.window.today));
+  const events = read.cards.map((card) => toEvent(card, context.window));
   const page: FeedPage = { events };
   if (read.loadMore !== undefined && !reachesBound(events, context.window.boundDay)) {
     page.nextUrl = loadMoreUrl(read.loadMore, context.url);
@@ -242,8 +255,9 @@ function fieldsOf(tag: string, classes: Set<string>): Field[] {
   return fields;
 }
 
-/** Text being collected until its element ends. */
+/** Text being collected until its element ends: a card field, or a ticket link's text. */
 interface Capture {
+  field: Field | "ticket";
   parts: string[];
   done(text: string): void;
 }
@@ -270,12 +284,19 @@ function readPage(html: string): PageRead {
       if (tag === "br") for (const capture of captures) capture.parts.push(" ");
       return;
     }
+    // A date block's parts sit in sibling spans ("Jan" "7" "2027"); a space at each child's edges keeps them apart.
+    const dateCapture = captures.find((c) => c.field === "date");
     const classes = new Set((el.getAttribute("class") ?? "").split(/\s+/).filter(Boolean));
     const ends: (() => void)[] = [];
+    if (dateCapture !== undefined) {
+      dateCapture.parts.push(" ");
+      ends.push(() => void dateCapture.parts.push(" "));
+    }
 
     if (UNREAD_TAGS.has(tag)) {
       unreadDepth++;
-      el.onEndTag(() => void unreadDepth--);
+      ends.push(() => void unreadDepth--);
+      el.onEndTag(() => ends.forEach((end) => end()));
       return;
     }
 
@@ -296,9 +317,11 @@ function readPage(html: string): PageRead {
       }
     } else if (card !== undefined) {
       const current = card;
+      // One open capture per field: each text chunk goes to every open capture, so nested copies would make a page quadratic.
       for (const field of fieldsOf(tag, classes)) {
-        if (current.text[field] !== undefined) continue;
+        if (current.text[field] !== undefined || captures.some((c) => c.field === field)) continue;
         const capture: Capture = {
+          field,
           parts: [],
           done(text) {
             if (cleanHtmlText(text) === "" || current.text[field] !== undefined) return;
@@ -319,9 +342,11 @@ function readPage(html: string): PageRead {
         if (classes.has("tickets")) {
           if (current.ticketHref === undefined && httpUrl(href)) current.ticketHref = href;
           if ((el.getAttribute("data-canceled") ?? "").trim().toLowerCase() === "true") current.canceledFlag = true;
-          const capture: Capture = { parts: [], done: (text) => void current.ticketTexts.push(text) };
-          captures.push(capture);
-          ends.push(() => finish(capture));
+          if (!captures.some((c) => c.field === "ticket")) {
+            const capture: Capture = { field: "ticket", parts: [], done: (text) => void current.ticketTexts.push(text) };
+            captures.push(capture);
+            ends.push(() => finish(capture));
+          }
         }
       }
     }
@@ -366,10 +391,10 @@ function attribute(el: HTMLRewriterTypes.Element, name: string): string | undefi
 
 // --- Fields ---
 
-function toEvent(card: Card, runDate: string): FeedEvent {
+function toEvent(card: Card, window: DateWindow): FeedEvent {
   const title = cleanHtmlText(card.text.title);
   const acts = billActs(title, supportLine(card));
-  const event: FeedEvent = { date: readDay(cleanHtmlText(card.dateLabel ?? card.text.date), runDate), acts };
+  const event: FeedEvent = { date: readDay(cleanHtmlText(card.dateLabel ?? card.text.date), window), acts };
   const eventTitle = titleBeyondAct(title, acts[0]?.name);
   if (eventTitle) event.title = eventTitle;
   const times = cleanHtmlText(card.text.time);
@@ -403,19 +428,21 @@ function cancellation(card: Card): string | undefined {
 
 /** A line that opens as a support line does: "with", "w/" or a special guest label. */
 const SUPPORT_OPENING = /^(?:with\b|w\/|(?:(?:&|and)\s+)?special\s+guests?\b)/i;
+/** "support from" / "supported by" after the shared reader has taken off "with": a label, not part of a name. */
+const SUPPORT_LABEL = /^(?:support(?:ed)?\s+(?:from|by)\b\s*:?\s*)/i;
 
 /** The h4 text when it is a support line (see the header), else "". */
 function supportLine(card: Card): string {
   const text = cleanHtmlText(card.text.support);
   if (text === "") return "";
-  return card.supportClasses.includes("supporting") || SUPPORT_OPENING.test(text) ? text : "";
+  return !card.supportClasses.includes("tagline") || SUPPORT_OPENING.test(text) ? text : "";
 }
 
 function billActs(title: string, support: string): FeedAct[] {
   const parts: BillPart[] = splitBill(textBeforeSubtitle(title));
   if (support) {
     const line = readSupportLine(support);
-    for (const part of splitBill(line.body)) {
+    for (const part of splitBill(line.body.replace(SUPPORT_LABEL, ""))) {
       parts.push({ name: part.name, role: line.specialGuest || part.role === "special_guest" ? "special_guest" : "support" });
     }
   }
@@ -464,13 +491,13 @@ const DAY_RANGE = new RegExp(
  * The card's day as YYYY-MM-DD, null when the card states none (or "TBA"),
  * or the text as printed when it cannot be read as one day (see the header).
  */
-function readDay(text: string, runDate: string): string | null {
+function readDay(text: string, window: DateWindow): string | null {
   if (text === "" || isNotYetDated(text)) return null;
   const single = SINGLE_DAY.exec(text);
   if (single) {
     const month = nameNumber(MONTH_NAMES, single[2]);
     if (month === 0) return text;
-    return dayOf(month, Number(single[3]), single[4] === undefined ? undefined : Number(single[4]), single[1], runDate) ?? text;
+    return dayOf(month, Number(single[3]), single[4] === undefined ? undefined : Number(single[4]), single[1], window) ?? text;
   }
   const range = DAY_RANGE.exec(text);
   if (range) {
@@ -479,16 +506,17 @@ function readDay(text: string, runDate: string): string | null {
     const lastMonth = lastMonthName === undefined ? month : nameNumber(MONTH_NAMES, lastMonthName);
     if (month === 0 || lastMonth === 0) return text;
     // The year is settled on the last night, so a run that began before today but is still on is this year's.
-    const last = dayOf(lastMonth, Number(lastDay), lastYearText === undefined ? undefined : Number(lastYearText), lastWeekday, runDate);
+    const last = dayOf(lastMonth, Number(lastDay), lastYearText === undefined ? undefined : Number(lastYearText), lastWeekday, window);
     if (last === undefined) return text;
     const year = yearText !== undefined ? Number(yearText) : Number(last.slice(0, 4)) - (month > lastMonth ? 1 : 0);
-    return dayOf(month, Number(day), year, weekday, runDate) ?? text;
+    return dayOf(month, Number(day), year, weekday, window) ?? text;
   }
   return text;
 }
 
 /** YYYY-MM-DD for a month and day in the stated year, or the year the header's rule gives; undefined when no real day fits. */
-function dayOf(month: number, day: number, year: number | undefined, weekday: string | undefined, runDate: string): string | undefined {
+function dayOf(month: number, day: number, year: number | undefined, weekday: string | undefined, window: DateWindow): string | undefined {
+  const runDate = window.today;
   const weekdayNumber = weekday === undefined ? undefined : nameNumber(WEEKDAY_NAMES, weekday) - 1;
   if (weekdayNumber === -1) return undefined;
   const fits = (y: number) => realDay(y, month, day) && (weekdayNumber === undefined || utcDate(y, month, day).getUTCDay() === weekdayNumber);
@@ -497,7 +525,9 @@ function dayOf(month: number, day: number, year: number | undefined, weekday: st
   if (year !== undefined) {
     chosen = fits(year) ? year : undefined;
   } else if (weekdayNumber !== undefined) {
-    const candidates = [runYear - 1, runYear, runYear + 1].filter(fits);
+    // A date keeps its weekday for no two of four years running, so at most one candidate fits.
+    const inWindow = (y: number) => `${String(y).padStart(4, "0")}-${pad(month)}-${pad(day)}` < window.boundDay;
+    const candidates = [runYear - 1, runYear, runYear + 1, runYear + 2].filter((y) => fits(y) && (y <= runYear + 1 || inWindow(y)));
     chosen = candidates.length === 1 ? candidates[0] : undefined;
   } else {
     const rolled = rolledYear(month, day, runDate);
