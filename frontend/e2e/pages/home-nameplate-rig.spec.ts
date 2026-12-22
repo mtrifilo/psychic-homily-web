@@ -46,8 +46,8 @@ const RIG_DRAWN_TIMEOUT_MS = 25_000
 
 /** How long the WebGL2 case's first GPU readback of the page, once the rig is
  *  at rest, may take: about twice the slowest seen under SwiftShader on a
- *  loaded CI shard (15 s). Once it is paid, the comparison's screenshots each
- *  took 3 s at most. */
+ *  loaded CI shard (15 s). Once it is paid, each of the comparison's
+ *  screenshots took under 4 s. */
 const FIRST_READBACK_TIMEOUT_MS = 30_000
 
 async function expectNameplateRigDrawnWith(page: Page, renderer: 'webgl2' | 'canvas2d') {
