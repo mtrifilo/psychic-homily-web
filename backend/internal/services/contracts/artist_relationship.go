@@ -132,7 +132,7 @@ const RelationshipProvenanceEntityCap = 10
 // ArtistRelationshipServiceInterface defines the contract for artist relationship operations.
 type ArtistRelationshipServiceInterface interface {
 	// CRUD
-	CreateRelationship(sourceID, targetID uint, relType string, autoDerived bool) (*catalogm.ArtistRelationship, error)
+	CreateRelationship(sourceID, targetID uint, relType string, assertedByUserID uint) (*catalogm.ArtistRelationship, error)
 	GetRelationship(artistA, artistB uint, relType string) (*catalogm.ArtistRelationship, error)
 	GetRelatedArtists(artistID uint, relType string, limit int) ([]RelatedArtistResponse, error)
 	DeleteRelationship(artistA, artistB uint, relType string) error

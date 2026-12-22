@@ -149,6 +149,17 @@ var requiredSchemaColumns = []requiredColumn{
 	// answers every such miss with a 500.
 	{Table: "entity_former_slugs", Column: "former_slug"},
 	{Table: "entity_former_slugs", Column: "entity_id"},
+	// GORM's Create enumerates every model column, so these appear in every
+	// roster INSERT: absent DDL fails every add-artist-to-label at request
+	// time.
+	{Table: "artist_labels", Column: "source"},
+	{Table: "artist_labels", Column: "asserted_by_user_id"},
+	{Table: "artist_labels", Column: "created_at"},
+	// Every link create and every derivation writes its source rows here in
+	// the transaction that writes the links, and every album-label add writes
+	// here too, so absent DDL fails all of them.
+	{Table: "artist_relationship_assertions", Column: "source"},
+	{Table: "release_label_assertions", Column: "source"},
 	// Typed entries: exactly the columns whose type a timestamp-named
 	// migration changed. golang-migrate skips a timestamp-named migration
 	// whose version is below the recorded pointer, which happens when branches

@@ -117,7 +117,7 @@ func (s *ReportSuite) seed() seededIDs {
 	s.Require().NoError(s.db.Create(&label).Error)
 	sd.sargent = label.ID
 	s.Require().NoError(s.db.Create(&catalogm.ReleaseLabel{ReleaseID: sd.hissSpun, LabelID: label.ID}).Error)
-	s.Require().NoError(s.db.Create(&catalogm.ArtistLabel{ArtistID: sd.chelsea, LabelID: label.ID}).Error)
+	s.Require().NoError(s.db.Create(&catalogm.ArtistLabel{ArtistID: sd.chelsea, LabelID: label.ID, Source: catalogm.ConnectionFactSourceUnknown}).Error)
 	return sd
 }
 

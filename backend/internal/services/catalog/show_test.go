@@ -769,7 +769,7 @@ func (suite *ShowServiceIntegrationTestSuite) setArtistCountryAndLabels(artistID
 	)
 	for _, label := range labels {
 		suite.Require().NoError(
-			suite.db.Create(&catalogm.ArtistLabel{ArtistID: artistID, LabelID: label.ID}).Error,
+			suite.db.Create(&catalogm.ArtistLabel{ArtistID: artistID, LabelID: label.ID, Source: catalogm.ConnectionFactSourceUnknown}).Error,
 		)
 	}
 }

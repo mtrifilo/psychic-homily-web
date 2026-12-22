@@ -528,7 +528,7 @@ func (s *TriageSuite) TestRemoveOfARealActIsRefused() {
 	withLabel := s.artist("Our Last Night")
 	var labelID uint
 	s.Require().NoError(s.db.Raw(`INSERT INTO labels (name, slug) VALUES ('Label', 'label') RETURNING id`).Scan(&labelID).Error)
-	s.Require().NoError(s.db.Exec(`INSERT INTO artist_labels (artist_id, label_id) VALUES (?, ?)`, withLabel.ID, labelID).Error)
+	s.Require().NoError(s.db.Exec(`INSERT INTO artist_labels (artist_id, label_id, source) VALUES (?, ?, 'unknown')`, withLabel.ID, labelID).Error)
 	withEdge := s.artist("Sunshine & The Night Walkers")
 	s.relationship(withEdge, s.artist("Member Band"), "member_of", false)
 	withVote := s.artist("Night Voter")

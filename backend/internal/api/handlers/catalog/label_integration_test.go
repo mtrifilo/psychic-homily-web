@@ -227,7 +227,7 @@ func (s *LabelHandlerIntegrationSuite) TestDeleteLabel_NotFound() {
 func (s *LabelHandlerIntegrationSuite) TestGetLabelRoster_Success() {
 	label := s.createLabelViaService("Roster Label")
 	artist := s.createArtistForLabel("Roster Artist")
-	s.deps.DB.Exec("INSERT INTO artist_labels (artist_id, label_id) VALUES (?, ?)", artist.ID, label.ID)
+	s.deps.DB.Exec("INSERT INTO artist_labels (artist_id, label_id, source) VALUES (?, ?, 'unknown')", artist.ID, label.ID)
 
 	req := &GetLabelRosterRequest{LabelID: fmt.Sprintf("%d", label.ID)}
 	resp, err := s.handler.GetLabelRosterHandler(s.deps.Ctx, req)
@@ -240,7 +240,7 @@ func (s *LabelHandlerIntegrationSuite) TestGetLabelRoster_Success() {
 func (s *LabelHandlerIntegrationSuite) TestGetLabelRoster_BySlug() {
 	label := s.createLabelViaService("Slug Roster Label")
 	artist := s.createArtistForLabel("Slug Roster Artist")
-	s.deps.DB.Exec("INSERT INTO artist_labels (artist_id, label_id) VALUES (?, ?)", artist.ID, label.ID)
+	s.deps.DB.Exec("INSERT INTO artist_labels (artist_id, label_id, source) VALUES (?, ?, 'unknown')", artist.ID, label.ID)
 
 	req := &GetLabelRosterRequest{LabelID: "slug-roster-label"}
 	resp, err := s.handler.GetLabelRosterHandler(s.deps.Ctx, req)
@@ -331,6 +331,13 @@ func (s *LabelHandlerIntegrationSuite) TestAddArtistToLabel_Success() {
 	s.NoError(err)
 	s.Equal(1, rosterResp.Body.Count)
 	s.Equal("Link Artist", rosterResp.Body.Artists[0].Name)
+
+	// The roster row records the acting admin as an editor.
+	var row catalogm.ArtistLabel
+	s.Require().NoError(s.deps.DB.Where("artist_id = ? AND label_id = ?", artist.ID, label.ID).Take(&row).Error)
+	s.Equal(catalogm.ConnectionFactSourceEditor, row.Source)
+	s.Require().NotNil(row.AssertedByUserID)
+	s.Equal(admin.ID, *row.AssertedByUserID)
 }
 
 func (s *LabelHandlerIntegrationSuite) TestAddArtistToLabel_Idempotent() {
@@ -405,6 +412,14 @@ func (s *LabelHandlerIntegrationSuite) TestAddReleaseToLabel_Success() {
 	s.NoError(err)
 	s.Equal(1, catalogResp.Body.Count)
 	s.Equal("Release Link Release", catalogResp.Body.Releases[0].Title)
+
+	// The album label carries one editor row naming the acting admin.
+	var rows []catalogm.ReleaseLabelAssertion
+	s.Require().NoError(s.deps.DB.Where("release_id = ? AND label_id = ?", release.ID, label.ID).Find(&rows).Error)
+	s.Require().Len(rows, 1)
+	s.Equal(catalogm.ConnectionFactSourceEditor, rows[0].Source)
+	s.Require().NotNil(rows[0].AssertedByUserID)
+	s.Equal(admin.ID, *rows[0].AssertedByUserID)
 }
 
 func (s *LabelHandlerIntegrationSuite) TestAddReleaseToLabel_WithCatalogNumber() {
