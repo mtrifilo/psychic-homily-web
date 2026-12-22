@@ -71,6 +71,35 @@ func TestCaptureOverdueLoop_GroupingIsPinned(t *testing.T) {
 	}
 }
 
+// Every run-state field the overdue row has reaches the event, under the keys
+// and in the formats existing Sentry searches use.
+func TestCaptureOverdueLoop_SendsEveryRecordedField(t *testing.T) {
+	completed := time.Date(2026, 12, 20, 1, 2, 3, 0, time.UTC)
+	succeeded := time.Date(2026, 12, 19, 4, 5, 6, 0, time.UTC)
+	outcome, lastErr, rows := "error", "upstream 503", int64(42)
+	loop := servicesshared.OverdueLoop{
+		Name: "radio_fetch", IntervalSeconds: 21600, OverdueSeconds: 50400,
+		LastCompletedAt: &completed, LastSuccessAt: &succeeded,
+		LastOutcome: &outcome, LastError: &lastErr, LastRowsProcessed: &rows,
+		ConsecutiveFailures: 3, RunCount: 17,
+	}
+	hub, events := recordingSentryHub(t)
+	captureOverdueLoop(hub, loop)
+	event := onlyEvent(t, events())
+
+	assert.Equal(t, map[string]any{
+		"interval":             "6h0m0s",
+		"overdue_by":           "14h0m0s",
+		"last_outcome":         loop.OutcomeLabel(),
+		"consecutive_failures": 3,
+		"run_count":            int64(17),
+		"last_completed_at":    "2026-12-20T01:02:03Z",
+		"last_success_at":      "2026-12-19T04:05:06Z",
+		"last_rows_processed":  int64(42),
+		"last_error":           "upstream 503",
+	}, event.Extra)
+}
+
 // The failing alert is its own issue per job, with the fields an operator needs
 // and nothing more.
 func TestCaptureFailingLoop_GroupingTagsAndExtras(t *testing.T) {
