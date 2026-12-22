@@ -299,7 +299,7 @@ func TestSettlePlaylistStateAfterFetch(t *testing.T) {
 			state, attempts, stampRetryMemo := SettlePlaylistStateAfterFetch(tc.facts, tc.hasPlays, tc.now)
 			aired := ComputeEpisodeStatus(tc.facts.StartsAt, tc.facts.EndsAt, RadioPlaylistStatePending, tc.now) == RadioEpisodeStatusAired
 			insideTail := tc.facts.EndsAt != nil && tc.now.Before(tc.facts.EndsAt.Add(RadioPlaylistSettleTail))
-			wantMemo := aired && !(tc.hasPlays && insideTail)
+			wantMemo := aired && (!tc.hasPlays || !insideTail)
 			if stampRetryMemo != wantMemo {
 				t.Errorf("stampRetryMemo = %v, want %v: the memo is stamped for every aired attempt except one inside the settle tail that returned plays",
 					stampRetryMemo, wantMemo)
