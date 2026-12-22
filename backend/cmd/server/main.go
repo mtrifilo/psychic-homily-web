@@ -387,14 +387,10 @@ func main() {
 		log.Printf("DISABLE_AUTO_PROMOTION=1: skipping auto-promotion scheduler startup")
 	}
 
-	// Start radio fetch service (background job for playlist ingestion, affinity, re-matching)
-	if os.Getenv("DISABLE_RADIO_FETCH") != "1" {
-		var radioFetchCtx context.Context
-		radioFetchCtx, radioFetchCancel = context.WithCancel(context.Background())
-		sc.RadioFetch.Start(radioFetchCtx)
-	} else {
-		log.Printf("DISABLE_RADIO_FETCH=1: skipping radio fetch service startup")
-	}
+	// Start radio fetch service (background job for playlist ingestion, affinity, re-matching),
+	// after closing the radio runs a previous server process left running.
+	radioFetchCancel = startRadioFetch(os.Getenv, sc.Radio, sc.RadioFetch.Start, slog.Default(),
+		reportInterruptedRadioRunCloseFailure)
 
 	// Start relationship derivation service (background job for shared_bills + shared_label)
 	if os.Getenv("DISABLE_RELATIONSHIP_DERIVATION") != "1" {
