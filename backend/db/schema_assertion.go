@@ -160,6 +160,12 @@ var requiredSchemaColumns = []requiredColumn{
 	// here too, so absent DDL fails all of them.
 	{Table: "artist_relationship_assertions", Column: "source"},
 	{Table: "release_label_assertions", Column: "source"},
+	// Every scheduled loop's cycle completion writes failing_since, and the
+	// sweep health check claims on last_failure_alert_at on every pass. Absent
+	// DDL fails every completion, so no loop's schedule advances and each waits
+	// out its claim lease after every cycle.
+	{Table: "background_service_runs", Column: "failing_since"},
+	{Table: "background_service_runs", Column: "last_failure_alert_at"},
 	// Typed entries: exactly the columns whose type a timestamp-named
 	// migration changed. golang-migrate skips a timestamp-named migration
 	// whose version is below the recorded pointer, which happens when branches

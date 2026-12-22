@@ -61,14 +61,17 @@ func (f *fakeClaimer) ClaimOverdueAlerts(_ context.Context, reAlertAfter time.Du
 // refresh path.
 func newTestHealthCheck(claimer OverdueClaimer) *SweepHealthCheck {
 	c := &SweepHealthCheck{
-		store:        claimer,
+		overdue:      claimer,
 		interval:     defaultHealthCheckInterval,
-		reAlertAfter: defaultOverdueReAlertAfter,
+		reAlertAfter: defaultReAlertWindow,
 		stopCh:       make(chan struct{}),
 		logger:       slog.Default(),
 	}
 	if r, ok := claimer.(LoopRegistrar); ok {
 		c.registrar = r
+	}
+	if f, ok := claimer.(FailingClaimer); ok {
+		c.failing = f
 	}
 	return c
 }
@@ -162,7 +165,7 @@ func TestEnvDurationRejectsOverflow(t *testing.T) {
 
 	// And the clamps downstream must also refuse a non-positive result.
 	t.Setenv("SWEEP_OVERDUE_REALERT_HOURS", "99999999")
-	assert.Positive(t, overdueReAlertAfter())
+	assert.Positive(t, reAlertWindow())
 	t.Setenv("SWEEP_HEALTH_CHECK_INTERVAL_MINUTES", "99999999999")
 	assert.Positive(t, healthCheckInterval())
 	assert.Less(t, healthCheckInterval(), runStatePersistenceThreshold)
@@ -220,11 +223,11 @@ func TestReAlertWindowCannotBecomeReportOnce(t *testing.T) {
 	logs := withCapturedSlog(t)
 
 	t.Setenv("SWEEP_OVERDUE_REALERT_HOURS", "8760") // a year
-	assert.Equal(t, maxOverdueReAlertAfter, overdueReAlertAfter())
+	assert.Equal(t, maxReAlertWindow, reAlertWindow())
 	assert.Contains(t, logs.String(), "clamping")
 
 	t.Setenv("SWEEP_OVERDUE_REALERT_HOURS", "48") // a usable widening survives
-	assert.Equal(t, 48*time.Hour, overdueReAlertAfter())
+	assert.Equal(t, 48*time.Hour, reAlertWindow())
 }
 
 // TestOverdueReportsNameTheActionableFacts covers the acceptance criterion that
@@ -284,7 +287,7 @@ func TestOverdueHandlerReceivesEveryOverdueLoop(t *testing.T) {
 	newTestHealthCheck(claimer).RunCheckNow(context.Background())
 
 	assert.ElementsMatch(t, []string{"sweep_a", "sweep_b", "sweep_c"}, seen)
-	assert.Equal(t, defaultOverdueReAlertAfter, claimer.window,
+	assert.Equal(t, defaultReAlertWindow, claimer.window,
 		"the configured re-alert window must reach the store, or the throttle is whatever the SQL defaults to")
 }
 
@@ -476,4 +479,23 @@ func (panicOnRegisterStore) Claim(context.Context, string, time.Duration, time.D
 
 func (panicOnRegisterStore) Complete(context.Context, string, time.Time, CycleOutcome) error {
 	return nil
+}
+
+// The overdue alert's strings group existing Sentry issues; their bytes are
+// pinned.
+func TestOverdueAlertStringsArePinned(t *testing.T) {
+	assert.Equal(t, "stalled", FailureModeStalled)
+	assert.Equal(t, "never_ran", FailureModeNeverRan)
+
+	stalled := OverdueLoop{
+		Name:            "artist_image_sweep",
+		IntervalSeconds: 3600,
+		OverdueSeconds:  18000,
+		LastCompletedAt: ptrTime(time.Now()),
+	}
+	assert.Equal(t, `background sweep "artist_image_sweep" is overdue: last completed 5h0m0s ago, interval 1h0m0s`,
+		stalled.Summary())
+	neverRan := OverdueLoop{Name: "radio_janitor", IntervalSeconds: 86400, OverdueSeconds: 259200}
+	assert.Equal(t, `background sweep "radio_janitor" has NEVER completed a cycle (registered 72h0m0s ago, interval 24h0m0s)`,
+		neverRan.Summary())
 }
