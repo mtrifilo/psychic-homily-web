@@ -38,9 +38,10 @@
  * inside another card fails the page. Nothing inside script, style, noscript
  * or template is read (the search overlay's templates hold div.entry too).
  * Every field is read from its first non-empty element in the card (where one
- * sits inside another of the same field, the inner one). Field text joins its
- * text nodes as written, a <br> as a space; a date block is read with each
- * child element's edge as a space, else, when that is not a day, with none:
+ * sits inside another of the same field before any text, the inner one, once
+ * it holds text). Field text joins its text nodes as written, a <br> as a
+ * space; a date block is read with each child element's edge as a space,
+ * else, when that is not a day, with none:
  *  - the first h3: the title, and the bill's lead acts (the text before its
  *    subtitle, split by the shared rule);
  *  - the card's first h4 only, empty or not: support acts, split by the
@@ -264,6 +265,8 @@ function fieldsOf(tag: string, classes: Set<string>): Field[] {
 interface Capture {
   field: Field | "ticket";
   parts: string[];
+  /** Whether any part read so far is more than whitespace. */
+  hasText: boolean;
   done(text: string): void;
 }
 
@@ -277,13 +280,14 @@ function readPage(html: string): PageRead {
   const cards: Card[] = [];
   let card: Card | undefined;
   const captures: Capture[] = [];
-  let unreadDepth = 0;
+  /** Inside a script, style, noscript or template: no element inside one reaches onElement's work, so a flag is enough. */
+  let inUnread = false;
   let hasList = false;
   let nestedCard = false;
   let loadMore: LoadMore | undefined;
 
   const onElement = (el: HTMLRewriterTypes.Element) => {
-    if (unreadDepth > 0) return;
+    if (inUnread) return;
     const tag = el.tagName.toLowerCase();
     if (!el.canHaveContent) {
       if (tag === "br") for (const capture of captures) capture.parts.push(" ");
@@ -299,8 +303,8 @@ function readPage(html: string): PageRead {
     }
 
     if (UNREAD_TAGS.has(tag)) {
-      unreadDepth++;
-      ends.push(() => void unreadDepth--);
+      inUnread = true;
+      ends.push(() => void (inUnread = false));
       el.onEndTag(() => ends.forEach((end) => end()));
       return;
     }
@@ -315,9 +319,9 @@ function readPage(html: string): PageRead {
         const opened: Card = { text: {}, h4Seen: false, supportClasses: [], ticketTexts: [], canceledFlag: false };
         cards.push(opened);
         card = opened;
+        // Every element inside the card, implicitly closed ones included, ends first, so its captures are finished by then.
         ends.push(() => {
           if (card === opened) card = undefined;
-          captures.length = 0;
         });
       }
     } else if (card !== undefined) {
@@ -329,10 +333,11 @@ function readPage(html: string): PageRead {
           current.supportClasses = [...classes];
         }
         if (current.text[field] !== undefined) continue;
-        if (restartInner(field, ends)) continue;
+        if (continuesInInner(field, ends) || current.text[field] !== undefined) continue;
         const capture: Capture = {
           field,
           parts: [],
+          hasText: false,
           done(text) {
             if (cleanHtmlText(text) !== "" && current.text[field] === undefined) current.text[field] = text;
           },
@@ -350,8 +355,8 @@ function readPage(html: string): PageRead {
         if (classes.has("tickets")) {
           if (current.ticketHref === undefined && httpUrl(href)) current.ticketHref = href;
           if ((el.getAttribute("data-canceled") ?? "").trim().toLowerCase() === "true") current.canceledFlag = true;
-          if (!restartInner("ticket", ends)) {
-            const capture: Capture = { field: "ticket", parts: [], done: (text) => void current.ticketTexts.push(text) };
+          if (!continuesInInner("ticket", ends)) {
+            const capture: Capture = { field: "ticket", parts: [], hasText: false, done: (text) => void current.ticketTexts.push(text) };
             captures.push(capture);
             ends.push(() => finish(capture));
           }
@@ -364,16 +369,24 @@ function readPage(html: string): PageRead {
 
   /**
    * One open capture per field, since each text chunk goes to every open
-   * capture and nested copies would make a page quadratic. A same-field
-   * element opening inside an open capture (nested, or after a sibling whose
-   * end tag the parser never reported) restarts it on the inner element, so
-   * the innermost one is read. False when no capture for the field is open.
+   * capture and nested copies would make a page quadratic. When a same-field
+   * element opens inside an open capture (nested, or after a sibling whose
+   * end tag the parser never reported), text already read is the earlier
+   * element's and is finished there; else the capture carries on into the
+   * inner element and also finishes at its end if that end leaves it with
+   * text. True when the capture carries on, false when the caller is to open
+   * one (none was open, or the open one was just finished).
    */
-  const restartInner = (field: Capture["field"], ends: (() => void)[]): boolean => {
+  const continuesInInner = (field: Capture["field"], ends: (() => void)[]): boolean => {
     const open = captures.find((c) => c.field === field);
     if (open === undefined) return false;
-    open.parts.length = 0;
-    ends.push(() => finish(open));
+    if (open.hasText) {
+      finish(open);
+      return false;
+    }
+    ends.push(() => {
+      if (open.hasText) finish(open);
+    });
     return true;
   };
 
@@ -390,8 +403,12 @@ function readPage(html: string): PageRead {
       .on("*", { element: onElement })
       .onDocument({
         text(chunk) {
-          if (unreadDepth > 0) return;
-          for (const capture of captures) capture.parts.push(chunk.text);
+          if (inUnread) return;
+          const hasText = cleanHtmlText(chunk.text) !== "";
+          for (const capture of captures) {
+            capture.parts.push(chunk.text);
+            if (hasText) capture.hasText = true;
+          }
         },
       })
       .transform(html);

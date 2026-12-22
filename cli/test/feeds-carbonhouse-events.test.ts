@@ -224,7 +224,7 @@ describe("carbonhouse-events: events_ajax answers", () => {
     expect(parse(ajax(off, on, late), NEUMOS_AJAX).events.map((e) => e.feedExcluded)).toEqual(["cancelled", undefined, "postponed"]);
   });
 
-  test("nested copies of a field or ticket link read the outer one, and a deep stack stays one capture each", () => {
+  test("a deep stack of nested field elements is read", () => {
     const deep = (n: number, open: string, close: string) => open.repeat(n) + "x".repeat(200_000) + close.repeat(n);
     const stacked = card(
       "a",
@@ -236,7 +236,7 @@ describe("carbonhouse-events: events_ajax answers", () => {
     expect(page.events[0].ticketUrl).toBe("https://t.test/1");
   });
 
-  test("a same-field element inside another is read in its place, a sibling the parser never closed included", () => {
+  test("a same-field element inside another before any text is read in its place; a sibling the parser never closed keeps its own text", () => {
     const nestedDate = card("a", '<div class="date"><span class="date">Fri, Jan 1, 2027</span> <span class="time">Doors 7 PM</span></div>');
     const unclosedAge = card("b", labelled("January 7 2027"), '<p class="age">All Ages<p class="age">21+</p>');
     const unclosedTicket = card(
@@ -244,10 +244,60 @@ describe("carbonhouse-events: events_ajax answers", () => {
       labelled("January 7 2027"),
       '<a class="tickets" href="https://t.test/1">Buy<a class="tickets" href="https://t.test/2">Cancelled</a>',
     );
-    const [date, age, ticket] = parse(ajax(nestedDate, unclosedAge, unclosedTicket), NEUMOS_AJAX).events;
+    const cancelledFirst = card(
+      "d",
+      labelled("January 7 2027"),
+      '<a class="tickets" href="https://t.test/1">Cancelled<a class="tickets" href="https://t.test/2">Buy</a>',
+    );
+    const unclosedTimes = card("e", labelled("January 7 2027"), '<p class="time">Doors 7:00 PM<p class="time">Show 8:00 PM</p>');
+    const emptyInner = card("f", '<div class="date"><span class="date"></span>Fri, Jan 1, 2027</div>');
+    const [date, age, ticket, cancelled, times, outer] = parse(
+      ajax(nestedDate, unclosedAge, unclosedTicket, cancelledFirst, unclosedTimes, emptyInner),
+      NEUMOS_AJAX,
+    ).events;
     expect([date.date, date.doorsAt]).toEqual(["2027-01-01", "7:00 PM"]);
-    expect(age.ageRequirement).toBe("21+");
+    expect(age.ageRequirement).toBe("All Ages");
     expect([ticket.ticketUrl, ticket.feedExcluded]).toEqual(["https://t.test/1", "cancelled"]);
+    expect(cancelled.feedExcluded).toBe("cancelled");
+    expect(times.doorsAt).toBe("7:00 PM");
+    expect(outer.date).toBe("2027-01-01");
+  });
+
+  test("one capture per field: the first element to hold text is read, an empty one inside it or after it skipped", () => {
+    const outerFirst = card("a", labelled("January 7 2027"), '<p class="age">All Ages<span class="age">21+</span> show</p>');
+    const emptyInnerLast = card("b", '<div class="date">Jan 7 2027<span class="date"></span></div>');
+    const emptyThenText = card("c", '<div class="date"><span class="date"></span>Jan 7 2027<span class="date">x</span></div>');
+    const timeThenEmpty = card("d", labelled("January 7 2027"), '<div class="time">Doors 7:00 PM<span class="time"></span></div>');
+    const [first, last, between, time] = parse(ajax(outerFirst, emptyInnerLast, emptyThenText, timeThenEmpty), NEUMOS_AJAX).events;
+    expect(first.ageRequirement).toBe("All Ages");
+    expect(last.date).toBe("2027-01-07");
+    expect(between.date).toBe("2027-01-07");
+    expect(time.doorsAt).toBe("7:00 PM");
+  });
+
+  test("field rules the header states: <br> is a space, unread tags, first non-empty element and label, .location before .venue, first detail link", () => {
+    const raw = (inner: string) => `<div class="eventItem entry">${inner}</div>`;
+    const [br, unread, picks] = parse(
+      ajax(
+        raw('<h3 class="title"><a href="/events/detail/br">Band<br>Other</a></h3><div class="date" aria-label="January 7 2027"></div>'),
+        card(
+          "unread",
+          labelled("January 7 2027"),
+          '<p class="age"><script>s</script><style>t</style><noscript>n</noscript>All Ages</p>',
+        ),
+        card(
+          "picks",
+          '<div class="date" aria-label=" ">Jan 7 2027</div>',
+          '<p class="age"> </p><p class="age">21+</p><span class="venue">@ Hall</span><div class="location">Room</div><a href="/events/detail/other">More</a>',
+        ),
+      ),
+      NEUMOS_AJAX,
+    ).events;
+    expect(br.acts).toEqual([{ name: "Band Other" }]);
+    expect(unread.ageRequirement).toBe("All Ages");
+    expect([picks.date, picks.ageRequirement, picks.room, picks.feedId]).toEqual(["2027-01-07", "21+", "Room", "picks"]);
+    const labels = card("labels", '<div class="date" aria-label="January 7 2027"></div><div class="date" aria-label="January 9 2027"></div>');
+    expect(parse(ajax(labels), NEUMOS_AJAX).events[0].date).toBe("2027-01-07");
   });
 
   test("only the card's first h4 is read: the recorded support classes always, any other only when it opens as a support line", () => {
@@ -322,6 +372,11 @@ describe("carbonhouse-events: full pages", () => {
     expect(page.nextUrl).toBe(
       "https://x.test/events/events_ajax/6/feat%20ured?category=0&venue=8&team=0&exclude=3&per_page=6&came_from_page=event-list-page",
     );
+    const two =
+      '<button id="loadMoreEvents" data-offset="4" data-increment="4" data-camefrom="venue-page"></button><button id="loadMoreEvents" data-offset="9" data-increment="9"></button>';
+    expect(parse(`<div class="eventList event_list">${card("a", labelled("January 7 2027"))}</div>${two}`, "https://x.test/venues/one").nextUrl).toBe(
+      "https://x.test/events/events_ajax/4?category=0&venue=0&team=0&exclude=&per_page=4&came_from_page=venue-page",
+    );
   });
 
   test("a button with no data-increment, or no numeric offset, fails rather than guess the step", () => {
@@ -357,6 +412,7 @@ describe("carbonhouse-events: dates", () => {
     expect(readDateBlock(printed("Fri, Jan 1<sup>st</sup>, 2027"))).toBe("2027-01-01");
     expect(readDateBlock(printed("<span>Dec</span>. 22, 2026"))).toBe("2026-12-22");
     expect(readDateBlock(printed("<span>Jan</span> <b>Late</b>"))).toBe("Jan Late");
+    expect(readDateBlock(printed("Jan<span>7</span>2027"))).toBe("2027-01-07");
   });
 
   test("no year: a weekday picks the one year it fits, a stale card from last year included", () => {
@@ -374,6 +430,7 @@ describe("carbonhouse-events: dates", () => {
     expect(readDateBlock(printed("Dec. 18 - 21"))).toBe("2027-12-18");
     expect(readDateBlock(printed("Sun. Dec 20 - Thu. Dec 24"))).toBe("2026-12-20");
     expect(readDateBlock(printed("Thu. Dec 31 - Sat. Jan 2"), "2027-01-01")).toBe("2026-12-31");
+    expect(readDateBlock(printed("Thu. Dec 31 - Sat. Jan 2"), "2027-01-03")).toBe("2026-12-31");
     expect(readDateBlock(printed("Mon. Dec 20 - Thu. Dec 24"))).toBe("Mon. Dec 20 - Thu. Dec 24");
   });
 
