@@ -28,9 +28,9 @@ const labelUpcomingOrderSQL = "shows.event_date ASC, shows.id ASC"
 
 // labelUpcomingScope narrows a shows query to the label's roster-artist shows
 // that are upcoming by the upcoming list's own predicates (approved, venue-local
-// day not yet passed, the optional city filter) and not cancelled. Any other
-// label-page figure about upcoming shows has to use the same three conditions,
-// or it will disagree with this list.
+// day not yet passed, the optional city filter), not cancelled, and billing a
+// roster artist. Any other label-page figure about upcoming shows must be built
+// through this scope, or it will disagree with this list.
 func (s *ShowService) labelUpcomingScope(labelID uint, filters *contracts.UpcomingShowsFilter) func(*gorm.DB) *gorm.DB {
 	upcoming := s.upcomingShowPredicates(false, filters, contracts.ShowCalendarWindow{})
 	return func(query *gorm.DB) *gorm.DB {
@@ -42,12 +42,15 @@ func (s *ShowService) labelUpcomingScope(labelID uint, filters *contracts.Upcomi
 
 // GetLabelUpcomingShows implements contracts.LabelUpcomingShowsReader.
 //
-// Every statement runs in one read-only repeatable-read transaction, for the
-// reasons GetUpcomingShows gives: one clock for the venue-local boundary and one
-// snapshot, so the totals, the Near group and the Everywhere page describe the
-// same set. The statement count is fixed (label check, totals, Near count, Near
-// rows, Everywhere rows, one venue preload per row read, one bill read for all
-// rows), whatever the roster or page size.
+// Every statement, the bill read included, runs in one read-only
+// repeatable-read transaction, for the reasons GetUpcomingShows gives: one clock
+// for the venue-local boundary and one snapshot, so the totals, both groups and
+// each row's bill describe the same set. A row is listed because a roster artist
+// is on its bill, so a bill read from a later snapshot could print a listed row
+// with no roster artist on it.
+//
+// The number of statements does not grow with the roster or the page: each read
+// covers all of its rows at once.
 func (s *ShowService) GetLabelUpcomingShows(labelID uint, q contracts.LabelUpcomingShowsQuery) (*contracts.LabelUpcomingShowsResult, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
@@ -68,8 +71,8 @@ func (s *ShowService) GetLabelUpcomingShows(labelID uint, q contracts.LabelUpcom
 		}
 
 		// A show with no city names no place, so it adds to the show count and
-		// not to the city count. COALESCE on state keeps a stateless city
-		// countable rather than dropping the whole pair as NULL.
+		// not to the city count. A NULL state and an empty one are the same
+		// place, which COALESCE makes one pair.
 		var totals struct {
 			TotalShows  int64 `gorm:"column:total_shows"`
 			TotalCities int64 `gorm:"column:total_cities"`
@@ -116,15 +119,16 @@ func (s *ShowService) GetLabelUpcomingShows(labelID uint, q contracts.LabelUpcom
 				return fmt.Errorf("failed to get label everywhere shows: %w", err)
 			}
 		}
+
+		// One bill read for both groups, on tx.
+		inTx := ShowService{db: tx, geocoder: s.geocoder}
+		responses := inTx.buildShowResponses(append(near, everywhere...))
+		result.Near.Shows = responses[:len(near)]
+		result.Everywhere.Shows = responses[len(near):]
 		return nil
 	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
-
-	// One bill read for both groups.
-	responses := s.buildShowResponses(append(near, everywhere...))
-	result.Near.Shows = responses[:len(near)]
-	result.Everywhere.Shows = responses[len(near):]
 	return result, nil
 }

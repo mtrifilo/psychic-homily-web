@@ -79,6 +79,7 @@ var everywherePage = contracts.LabelUpcomingShowsQuery{NearLimit: 2, Limit: 50}
 func (suite *ShowServiceIntegrationTestSuite) TestGetLabelUpcomingShows_RosterOnly() {
 	f := suite.newLabelUpcomingFixture()
 	rostered := f.artist(true)
+	rosteredToo := f.artist(true)
 	creditOnly := f.artist(false)
 	stranger := f.artist(false)
 
@@ -97,11 +98,13 @@ func (suite *ShowServiceIntegrationTestSuite) TestGetLabelUpcomingShows_RosterOn
 	sharedBill := f.show("Phoenix", "AZ", 4, stranger, rostered)
 	f.show("Phoenix", "AZ", 5, creditOnly)
 	f.show("Phoenix", "AZ", 6, stranger)
+	twoRostered := f.show("Phoenix", "AZ", 7, rostered, rosteredToo)
 
 	got := f.read(everywherePage)
-	suite.Equal([]uint{rosterShow.ID, sharedBill.ID}, labelShowIDs(got.Everywhere.Shows),
-		"a roster artist's shows only, a shared bill once; a release-credit-only artist's show is out")
-	suite.Equal(int64(2), got.TotalShows)
+	suite.Equal([]uint{rosterShow.ID, sharedBill.ID, twoRostered.ID}, labelShowIDs(got.Everywhere.Shows),
+		"a roster artist's shows only, each once however many roster acts it bills; a release-credit-only artist's show is out")
+	suite.Equal(int64(3), got.TotalShows)
+	suite.Equal(int64(3), got.Everywhere.Total)
 }
 
 func (suite *ShowServiceIntegrationTestSuite) TestGetLabelUpcomingShows_ExcludesCancelledUnapprovedAndPast() {
@@ -195,11 +198,14 @@ func (suite *ShowServiceIntegrationTestSuite) TestGetLabelUpcomingShows_TotalCit
 	f.show("Portland", "OR", 2, a)
 	f.show("Portland", "ME", 3, a)
 	f.show("Berlin", "", 4, a)
-	f.show("", "", 5, a)
+	nullState := f.show("Berlin", "", 5, a)
+	suite.Require().NoError(suite.db.Model(nullState).Update("state", nil).Error)
+	f.show("", "", 6, a)
 
 	got := f.read(everywherePage)
-	suite.Equal(int64(5), got.TotalShows)
-	suite.Equal(int64(3), got.TotalCities, "same name in two states is two cities; a show with no city adds none")
+	suite.Equal(int64(6), got.TotalShows)
+	suite.Equal(int64(3), got.TotalCities,
+		"same name in two states is two cities; a NULL and an empty state are one city; a show with no city adds none")
 }
 
 func (suite *ShowServiceIntegrationTestSuite) TestGetLabelUpcomingShows_PagesEverywhere() {
@@ -248,8 +254,8 @@ func (c *statementCounter) Trace(context.Context, time.Time, func() (string, int
 	c.n.Add(1)
 }
 
-// The statement count does not grow with the rows read: bills, venues and
-// totals are each one statement for the whole page.
+// The statement count does not grow with the rows read: each read (totals,
+// rows, venue preloads, bills) covers every row at once.
 func (suite *ShowServiceIntegrationTestSuite) TestGetLabelUpcomingShows_NoPerRowQueries() {
 	f := suite.newLabelUpcomingFixture()
 	near := []contracts.CityStateFilter{{City: "Phoenix", State: "AZ"}}

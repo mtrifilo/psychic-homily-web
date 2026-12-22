@@ -32,7 +32,7 @@ type GetLabelShowsRequest struct {
 	Cities    string `query:"cities" maxLength:"1024" doc:"The visitor's near cities, in the upcoming shows list's format: pipe-delimited City,ST pairs, max 10, matched exactly on the show's city and state. Omit for no Near group." example:"Phoenix,AZ|Mesa,AZ"`
 	NearLimit int    `query:"near_limit" default:"2" minimum:"0" maximum:"100" doc:"Most Near rows to return. near.total still counts every near show."`
 	Limit     int    `query:"limit" default:"10" minimum:"1" maximum:"100" doc:"Everywhere rows per page."`
-	Offset    int    `query:"offset" default:"0" minimum:"0" doc:"Everywhere rows to skip."`
+	Offset    int    `query:"offset" default:"0" minimum:"0" doc:"Everywhere rows to skip. Everywhere excludes the Near rows of the same request, so every page must send the same cities and near_limit."`
 }
 
 // LabelShowsGroup is one group of the label's upcoming shows.

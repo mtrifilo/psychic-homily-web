@@ -24,6 +24,14 @@ type LabelUpcomingShowsQuery struct {
 //     so no show appears in both groups, and a near show past the Near cap is
 //     still reachable in Everywhere at its date.
 //   - Everywhere.Total == TotalShows - len(Near.Shows).
+//
+// Paging: Everywhere is defined against the Near rows of the SAME request, so a
+// caller paging Everywhere must send the same NearCities and NearLimit on every
+// page and keep the Near group it rendered first. Near can still change between
+// page reads (a near show passing venue-local midnight, an approval or a
+// cancellation), which shifts the Everywhere offsets: a later page can then skip
+// one row or repeat a row already shown, so a client appending pages should
+// drop rows whose id it has already rendered.
 type LabelUpcomingShowsResult struct {
 	Near       LabelUpcomingShowsGroup
 	Everywhere LabelUpcomingShowsGroup
