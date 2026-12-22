@@ -1,0 +1,85 @@
+{
+  "confirm": true,
+  "mark_refreshed_against": null,
+  "sources": [
+    {
+      "entity_type": "venue",
+      "entity_id": 901,
+      "venue_name": "Stub Hall",
+      "kind": "tribe-events-rest",
+      "events_seen": 12,
+      "events_kept": 10,
+      "dropped": { "feed_excluded": 0, "other_room": 2, "undated": 0, "past": 0, "far_future": 0 },
+      "checks": [],
+      "outcome": "unchanged",
+      "compared_with": "event list",
+      "event_changes": { "new": { "count": 0, "sample": [] }, "changed": { "count": 0, "sample": [] }, "gone": { "count": 0, "sample": [] } },
+      "previous_content_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+      "content_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+      "stamped": true,
+      "failure_recorded": false
+    },
+    {
+      "entity_type": "venue",
+      "entity_id": 902,
+      "venue_name": "Second Stub Room",
+      "kind": "tribe-events-rest",
+      "events_seen": 0,
+      "events_kept": 0,
+      "dropped": { "feed_excluded": 0, "other_room": 0, "undated": 0, "past": 0, "far_future": 0 },
+      "checks": [],
+      "outcome": "unchanged",
+      "compared_with": "content hash",
+      "event_changes": null,
+      "previous_content_hash": null,
+      "content_hash": "2222222222222222222222222222222222222222222222222222222222222222",
+      "stamped": true,
+      "failure_recorded": false
+    },
+    {
+      "entity_type": "venue",
+      "entity_id": 903,
+      "venue_name": "Changed Stub Club",
+      "kind": "stub-kind",
+      "events_seen": 8,
+      "events_kept": 8,
+      "dropped": { "feed_excluded": 0, "other_room": 0, "undated": 0, "past": 0, "far_future": 0 },
+      "checks": [],
+      "outcome": "changed",
+      "compared_with": "event list",
+      "event_changes": {
+        "new": { "count": 2, "sample": [{ "date": "2027-01-05", "title": "Invented Band" }, { "date": "2027-01-06", "title": "Another Invented Band" }] },
+        "changed": { "count": 1, "sample": [{ "date": "2027-01-07", "title": "Moved Show" }] },
+        "gone": { "count": 0, "sample": [] }
+      },
+      "previous_content_hash": "3333333333333333333333333333333333333333333333333333333333333333",
+      "content_hash": "4444444444444444444444444444444444444444444444444444444444444444",
+      "stamped": false,
+      "failure_recorded": false
+    },
+    {
+      "entity_type": "venue",
+      "entity_id": 904,
+      "venue_name": "Failing Stub Bar",
+      "kind": "stub-kind",
+      "events_seen": 0,
+      "events_kept": 0,
+      "dropped": { "feed_excluded": 0, "other_room": 0, "undated": 0, "past": 0, "far_future": 0 },
+      "checks": [],
+      "outcome": "failed",
+      "compared_with": null,
+      "event_changes": null,
+      "previous_content_hash": null,
+      "content_hash": null,
+      "stamped": false,
+      "failure_recorded": true,
+      "reason": "scripted check (stub-kind): the feed answered 503 \u001b]0;retitled\u0007 with escapes\nand a second line"
+    }
+  ],
+  "no_adapter": [
+    { "entity_type": "venue", "entity_id": 950, "kind": null },
+    { "entity_type": "venue", "entity_id": 951, "kind": "unknown-kind" },
+    { "entity_type": "label", "entity_id": 7, "kind": null }
+  ],
+  "summary": { "sources": 4, "unchanged": 2, "changed": 1, "failed": 1, "errors": 0, "no_adapter": 3 }
+}

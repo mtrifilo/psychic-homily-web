@@ -19,8 +19,14 @@ import { FeedError, type FeedFetcher, type FeedResponse } from "./types";
 export const FEED_TIMEOUT_MS = 30_000;
 export const MAX_FEED_BYTES = 5 * 1024 * 1024;
 export const MAX_FEED_REDIRECTS = 3;
-/** Recorded recipes note this User-Agent as accepted by these feed hosts. */
-export const FEED_USER_AGENT = "Mozilla/5.0";
+/**
+ * Sent on every feed request. It names no person and no site. TicketWeb list
+ * pages (ticketweb-list) behind Cloudflare answered HTTP 403 to a bare
+ * "Mozilla/5.0" (13 of 15 venues in Dec 2026) and 200 to this value. Before
+ * changing it, fetch those venues' pages with the new value, not only the
+ * sources already scripted: their recipes are re-kinded only once it works.
+ */
+export const FEED_USER_AGENT = "calendar-check/1.0";
 /** Recorded recipes ask for at least this gap between requests to one host. */
 export const SAME_HOST_GAP_MS = 1_000;
 
