@@ -191,7 +191,7 @@ describe('LabelRoster', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Show all 230 →' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Show next 100 →' }))
-    expect(await screen.findByText("Couldn't load more artists. Try again.")).toBeInTheDocument()
+    expect(await screen.findByRole('status')).toHaveTextContent("Couldn't load more artists. Try again.")
     expect(screen.getByRole('button', { name: 'Show next 100 →' })).toBeEnabled()
   })
 })

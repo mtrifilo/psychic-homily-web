@@ -175,9 +175,9 @@ function UpcomingTable({
  *
  * The visitor's cities are the home page's (a pick, favourites, then the
  * anonymous IP-geo city; a signed-in visitor gets no geo guess), so "near you"
- * means the same city on both pages. Nothing is asked until that answer
- * settles: the server's no-city list stands in, and one read then follows,
- * for the settled cities.
+ * means the same city on both pages. While that answer is pending the server's
+ * no-city list stands in unrefreshed, and one read then follows, for the
+ * settled cities.
  *
  * One summary response serves both widths: a phone shows its first
  * `LABEL_UPCOMING_PHONE_ROWS` rows and a desktop all `LABEL_SUMMARY_ROWS`, by
@@ -190,12 +190,22 @@ function UpcomingTable({
 export function LabelUpcoming({ labelIdOrSlug, labelId, labelName }: LabelUpcomingProps) {
   const selection = useHomeShowCitySelection()
   const nearCities = selection.isSettled ? selection.effectiveCities : []
-  const cities = buildCitiesParam(nearCities)
+  const cities = nearCities.length > 0 ? buildCitiesParam(nearCities) : NO_NEAR_CITIES
   const [expanded, setExpanded] = useState(false)
 
   const queryClient = useQueryClient()
-  const summary = useLabelUpcomingSummary({ labelIdOrSlug, cities, enabled: selection.isSettled })
-  const opened = useLabelUpcomingExpanded({ labelIdOrSlug, cities, enabled: expanded })
+  const summary = useLabelUpcomingSummary({
+    labelIdOrSlug,
+    cities,
+    cityPending: !selection.isSettled,
+  })
+  // Opened before the city settles, the list waits for it: a read for the
+  // no-city key would be thrown away when the key moves.
+  const opened = useLabelUpcomingExpanded({
+    labelIdOrSlug,
+    cities,
+    enabled: expanded && selection.isSettled,
+  })
 
   const expandedRows = useMemo(() => {
     const pages: LabelShowsPage[] = opened.data?.pages ?? []
@@ -208,6 +218,7 @@ export function LabelUpcoming({ labelIdOrSlug, labelId, labelName }: LabelUpcomi
     const latest = pages[pages.length - 1]
     return {
       near,
+      nearTotal: pages[0].near.total,
       everywhere,
       totalShows: latest.total_shows,
       nextCount: nextPageCount(pages.length, latest.everywhere.total),
@@ -278,7 +289,7 @@ export function LabelUpcoming({ labelIdOrSlug, labelId, labelName }: LabelUpcomi
       <UpcomingTable
         near={near}
         nearTitle={nearGroupTitle(nearCities)}
-        nearTotal={data.near.total}
+        nearTotal={showingExpanded ? expandedRows.nearTotal : data.near.total}
         everywhere={everywhere}
         everywhereDetail={`${pluralize(data.total_shows, 'show', 'shows')} in ${pluralize(data.total_cities, 'city', 'cities')}`}
         phoneRows={showingExpanded ? null : LABEL_UPCOMING_PHONE_ROWS}
@@ -311,9 +322,11 @@ export function LabelUpcoming({ labelIdOrSlug, labelId, labelName }: LabelUpcomi
             onClick={() => void opened.fetchNextPage()}
             disabled={opened.isFetchingNextPage}
           />
-          {opened.isFetchNextPageError && !opened.isFetchingNextPage && (
-            <p className="text-xs text-muted-foreground">Couldn&apos;t load more shows. Try again.</p>
-          )}
+          <p role="status" className="text-xs text-muted-foreground empty:hidden">
+            {opened.isFetchNextPageError && !opened.isFetchingNextPage
+              ? "Couldn't load more shows. Try again."
+              : null}
+          </p>
         </div>
       )}
       <p className="mt-2 text-xs text-muted-foreground">

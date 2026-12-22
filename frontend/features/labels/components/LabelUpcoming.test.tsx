@@ -286,4 +286,37 @@ describe('LabelUpcoming', () => {
     expect(cells[3]).toHaveClass('max-sm:sr-only')
     expect(cells[2]).not.toHaveClass('max-sm:hidden')
   })
+
+  it('reads the no-city list at once when nothing was seeded, even before the city settles', async () => {
+    mockSelection.mockReturnValue({ isSettled: false, effectiveCities: [] })
+    mockApiRequest.mockResolvedValue(body([], 0, [show(1)], 1, { shows: 1, cities: 1 }))
+    renderWithProviders(<LabelUpcoming labelIdOrSlug="matador" labelId={1} labelName="Matador Records" />)
+
+    expect(await screen.findByText('Artist 1')).toBeInTheDocument()
+    expect(mockApiRequest).toHaveBeenCalledTimes(1)
+    expect(new URL(String(mockApiRequest.mock.calls[0][0]), 'http://test.local').searchParams.has('cities')).toBe(
+      false
+    )
+  })
+
+  it('waits for the settled city before reading the opened list', async () => {
+    mockSelection.mockReturnValue({ isSettled: false, effectiveCities: [] })
+    mockApiRequest.mockImplementation(async (url: string) => {
+      const search = new URL(url, 'http://test.local').searchParams
+      const rows = search.get('limit') === '10' ? 10 : 12
+      return body([], 0, Array.from({ length: rows }, (_, i) => show(i + 1)), 12, { shows: 12, cities: 1 })
+    })
+    const { rerender } = renderWithProviders(
+      <LabelUpcoming labelIdOrSlug="matador" labelId={1} labelName="Matador Records" />
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Show all 12 shows →' }))
+    expect(mockApiRequest).toHaveBeenCalledTimes(1)
+
+    settled([])
+    rerender(<LabelUpcoming labelIdOrSlug="matador" labelId={1} labelName="Matador Records" />)
+    await waitFor(() => expect(upcomingRows()).toHaveLength(12))
+    const openedUrl = new URL(String(mockApiRequest.mock.calls.at(-1)?.[0]), 'http://test.local')
+    expect(openedUrl.searchParams.get('limit')).toBe('100')
+  })
 })

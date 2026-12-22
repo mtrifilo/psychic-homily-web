@@ -75,6 +75,11 @@ interface LabelUpcomingOptions extends LabelReadOptions {
   cities: string
 }
 
+interface LabelUpcomingSummaryOptions extends LabelUpcomingOptions {
+  /** The visitor's cities are still being worked out, so `cities` may change. */
+  cityPending?: boolean
+}
+
 /**
  * The Upcoming summary: Near (at most `LABEL_UPCOMING_NEAR_LIMIT`) and the first
  * `LABEL_SUMMARY_ROWS` of Everywhere.
@@ -82,12 +87,18 @@ interface LabelUpcomingOptions extends LabelReadOptions {
  * While a visitor's city answer moves the key, the rows already on screen stay
  * (the previous key's, else the server's no-city rows) rather than blanking the
  * page's lead section.
+ *
+ * While the city is pending, rows already held (the server's seed) are not
+ * re-asked: the settled answer may change the key, and that read is the one
+ * worth making. With nothing held the read goes out at once, so a missing seed
+ * never leaves the section waiting on the city answer.
  */
 export function useLabelUpcomingSummary({
   labelIdOrSlug,
   cities,
+  cityPending = false,
   enabled = true,
-}: LabelUpcomingOptions) {
+}: LabelUpcomingSummaryOptions) {
   const queryClient = useQueryClient()
   return useQuery({
     queryKey: labelQueryKeys.upcomingSummary(labelIdOrSlug, cities),
@@ -104,7 +115,7 @@ export function useLabelUpcomingSummary({
       queryClient.getQueryData<LabelShowsPage>(
         labelQueryKeys.upcomingSummary(labelIdOrSlug, NO_NEAR_CITIES)
       ),
-    enabled,
+    enabled: query => enabled && (!cityPending || query.state.data === undefined),
   })
 }
 

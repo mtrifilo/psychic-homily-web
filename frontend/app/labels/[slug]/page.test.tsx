@@ -63,10 +63,12 @@ vi.mock('@/features/collections', () => ({ EntityCollections: (): null => null }
 vi.mock('@/features/comments', () => ({ CommentThread: (): null => null }))
 vi.mock('@/features/tags', () => ({
   useEntityTags: () => ({ data: undefined }),
+  isDescriptiveTagCategory: () => true,
   AddTagDialog: (): null => null,
 }))
+const citySelection = vi.hoisted(() => ({ isSettled: true, effectiveCities: [] as unknown[] }))
 vi.mock('@/features/shows/hooks/useHomeShowCitySelection', () => ({
-  useHomeShowCitySelection: () => ({ isSettled: true, effectiveCities: [] }),
+  useHomeShowCitySelection: () => citySelection,
 }))
 vi.mock('@/features/notifications', () => ({ NotifyMeButton: (): null => null }))
 vi.mock('@/features/contributions', () => ({
@@ -296,6 +298,24 @@ describe('labels/[slug] generateMetadata', () => {
 })
 
 describe('labels/[slug] page body', () => {
+  it('renders the same Upcoming rows while the visitor city is still unknown, and does not re-ask', async () => {
+    citySelection.isSettled = false
+    try {
+      const tree = await renderPage()
+      expect(serverRender(tree)).toContain('href="/shows/alvvays-2027-01-09"')
+      showsFetch.mockClear()
+      rosterFetch.mockClear()
+
+      render(detailUnder(tree, testClient()))
+      expect(document.body.innerHTML).toContain('href="/shows/alvvays-2027-01-09"')
+      expect(document.body.innerHTML).not.toContain(LOADER)
+      await waitFor(() => expect(rosterFetch).toHaveBeenCalled())
+      expect(showsFetch).not.toHaveBeenCalled()
+    } finally {
+      citySelection.isSettled = true
+    }
+  })
+
   it('server-renders the upcoming, roster and catalog links with no loader', async () => {
     const html = serverRender(await renderPage())
 
