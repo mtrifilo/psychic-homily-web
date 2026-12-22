@@ -1522,3 +1522,43 @@ describe("runSourcesRun", () => {
     expect(err.join("")).toContain("result: failed: not marked refreshed: scripted check (aeg-json): count:");
   });
 });
+
+describe("checkSource: a squarespace-events source through the dry path", () => {
+  const HALL: Venue = { id: 9001, name: "Example Hall", city: "Los Angeles", state: "CA", timezone: "America/Los_Angeles" };
+  const PAGE = "https://www.hall.example/events";
+  const JSON_URL = `${PAGE}?format=json`;
+  const squarespace = (config: Record<string, unknown>) =>
+    source({ entity_id: HALL.id, source_url: PAGE, fetch_kind: "squarespace-events", fetch_config: config, last_events: [] });
+  /** The synthetic collection with every event in one room, plus one at 05:00 UTC Dec 21 (Dec 20 in Los Angeles). */
+  function oneRoomBody(): string {
+    const doc = JSON.parse(fixture("squarespace-events-synthetic.json"));
+    for (const e of doc.upcoming) e.location = { addressTitle: "Example Hall" };
+    doc.upcoming.push({ id: "aaaaaaaaaaaaaaaaaaaaaaa5", title: "Late Set", startDate: Date.parse("2026-12-21T05:00:00Z"), location: { addressTitle: "Example Hall" } });
+    return JSON.stringify(doc);
+  }
+
+  test("reads upcoming[] in the venue's zone, keeps a date-only night under its excerpt, and writes nothing", async () => {
+    const world = deps({ venue: HALL }, { bodies: { [JSON_URL]: oneRoomBody() }, now: "2026-12-21T20:00:00Z" });
+    const r = await checkSource(squarespace({ fetch: [{ url: PAGE, method: "GET" }] }), world.deps, DRY_RUN);
+    expect(r.kind).toBe("squarespace-events");
+    expect(r.events_seen).toBe(5);
+    // 05:00 UTC Dec 21 is Dec 20 in Los Angeles: past there, though Dec 21 in UTC.
+    expect(r.dropped).toEqual({ feed_excluded: 0, other_room: 0, undated: 0, past: 1, far_future: 0 });
+    expect(r.events_kept).toBe(4);
+    expect(r.compared_with).toBe("event list");
+    expect(r.event_changes?.new.count).toBe(4);
+    expect(r.event_changes?.new.sample).toContainEqual({ date: "2026-12-26", title: "Band One, Band Two, Band Three" });
+    expect(r.outcome).toBe("changed");
+    expect(world.writes).toEqual([]);
+  });
+
+  test("the fixture's two named rooms fail the room check without room_name, and room_name keeps them", async () => {
+    const world = deps({ venue: HALL }, { bodies: { [JSON_URL]: fixture("squarespace-events-synthetic.json") }, now: "2026-12-21T20:00:00Z" });
+    const all = await checkSource(squarespace({ fetch: [{ url: JSON_URL }] }), world.deps, DRY_RUN);
+    expect(all.checks.find((c) => c.name === "room")?.passed).toBe(false);
+    const kept = await checkSource(squarespace({ fetch: [{ url: PAGE }], room_name: ["The Back Room", "The Main Room"] }), world.deps, DRY_RUN);
+    expect(kept.events_kept).toBe(2);
+    expect(kept.dropped.other_room).toBe(2);
+    expect(world.writes).toEqual([]);
+  });
+});
