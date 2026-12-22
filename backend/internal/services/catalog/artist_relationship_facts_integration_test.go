@@ -364,8 +364,10 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestSweep_RemovesOnl
 }
 
 // Two passes of one job overlap: the pass that started first sweeps after the
-// later one wrote. What the later pass wrote (a new link, its row on a
-// person's link) stays; the next pass that does not find them removes them.
+// later one wrote. A computed link the later pass created stays, and the next
+// pass that does not find it removes it. The later pass's row on a person's
+// link goes with the earlier sweep, and the next pass that finds the link puts
+// it back.
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestOverlappingPass_KeepsWhatTheOtherPassWrote() {
 	n1, n2 := suite.createArtist("Overlap New A"), suite.createArtist("Overlap New B")
 	p1, p2 := suite.createArtist("Overlap Person A"), suite.createArtist("Overlap Person B")
@@ -378,18 +380,38 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestOverlappingPass_
 	suite.computeMember(earlier, true)
 
 	suite.True(suite.linkExists(n1, n2, catalogm.RelationshipTypeMemberOf), "a link the later pass wrote stays")
-	suite.Equal([]string{catalogm.ConnectionFactSourceEditor, catalogm.ConnectionFactSourceMusicBrainz},
-		suite.sourcesOf(p1, p2, catalogm.RelationshipTypeMemberOf), "a row the later pass wrote stays")
+	suite.Equal([]string{catalogm.ConnectionFactSourceEditor},
+		suite.sourcesOf(p1, p2, catalogm.RelationshipTypeMemberOf), "a hand-made link loses the stale row")
 	suite.requireFlagMatchesFacts()
 
-	suite.computeMember(testRunStart(), true)
+	suite.computeMember(testRunStart(), true, [2]uint{p1, p2})
 	suite.False(suite.linkExists(n1, n2, catalogm.RelationshipTypeMemberOf))
-	suite.Equal([]string{catalogm.ConnectionFactSourceEditor}, suite.sourcesOf(p1, p2, catalogm.RelationshipTypeMemberOf))
+	suite.Equal([]string{catalogm.ConnectionFactSourceEditor, catalogm.ConnectionFactSourceMusicBrainz},
+		suite.sourcesOf(p1, p2, catalogm.RelationshipTypeMemberOf), "the next pass that finds it puts the row back")
 	suite.requireFlagMatchesFacts()
 }
 
-// Links and rows that existed before both passes: the later pass finds them
-// again, and the earlier pass, sweeping last, leaves their rows and evidence.
+// A vote during a pass does not keep the job's stale row on a hand-made link.
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestVoteDuringAPass_DoesNotKeepAStaleRow() {
+	a1, a2 := suite.createArtist("Voted A"), suite.createArtist("Voted B")
+	person := suite.createUser("voted")
+	suite.computeMember(testRunStart(), true, [2]uint{a1, a2})
+	_, err := suite.svc.CreateRelationship(a1, a2, catalogm.RelationshipTypeMemberOf, person.ID)
+	suite.Require().NoError(err)
+
+	runStart := testRunStart()
+	time.Sleep(2 * time.Millisecond)
+	suite.Require().NoError(suite.svc.Vote(a1, a2, catalogm.RelationshipTypeMemberOf, person.ID, true))
+	suite.computeMember(runStart, true)
+
+	suite.Equal([]string{catalogm.ConnectionFactSourceEditor}, suite.sourcesOf(a1, a2, catalogm.RelationshipTypeMemberOf))
+	suite.Nil(suite.storedLink(a1, a2, catalogm.RelationshipTypeMemberOf).Detail)
+	suite.requireFlagMatchesFacts()
+}
+
+// Links that existed before both passes: the later pass finds them again, and
+// the earlier pass, sweeping last, leaves the computed link's row and evidence.
+// The person's link loses the job's row until the next pass that finds it.
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestOverlappingPass_KeepsTheRowsOfWhatTheOtherPassFoundAgain() {
 	c1, c2 := suite.createArtist("Refound Computed A"), suite.createArtist("Refound Computed B")
 	h1, h2 := suite.createArtist("Refound Hand A"), suite.createArtist("Refound Hand B")
@@ -404,6 +426,10 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestOverlappingPass_
 
 	suite.Equal([]string{catalogm.ConnectionFactSourceMusicBrainz}, suite.sourcesOf(c1, c2, catalogm.RelationshipTypeMemberOf))
 	suite.NotNil(suite.storedLink(c1, c2, catalogm.RelationshipTypeMemberOf).Detail)
+	suite.Equal([]string{catalogm.ConnectionFactSourceEditor}, suite.sourcesOf(h1, h2, catalogm.RelationshipTypeMemberOf))
+	suite.requireFlagMatchesFacts()
+
+	suite.computeMember(testRunStart(), true, [2]uint{c1, c2}, [2]uint{h1, h2})
 	suite.Equal([]string{catalogm.ConnectionFactSourceEditor, catalogm.ConnectionFactSourceMusicBrainz},
 		suite.sourcesOf(h1, h2, catalogm.RelationshipTypeMemberOf))
 	suite.NotNil(suite.storedLink(h1, h2, catalogm.RelationshipTypeMemberOf).Detail)

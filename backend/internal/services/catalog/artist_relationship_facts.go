@@ -235,9 +235,12 @@ func assertComputedFacts(tx *gorm.DB, relType, source string, pairs []linkPair, 
 //     score and its votes, and the removed job's evidence (detail and
 //     backbone_significance) is cleared to NULL, as a new hand-made link has.
 //
-// Neither delete touches a link written at or after runStart: an overlapping
-// pass of the same job that found it, a person who added their fact meanwhile,
-// or a vote. Such a link keeps its facts until the next pass.
+// Neither delete touches a computed link written at or after runStart: only
+// this job writes a computed link, so an overlapping pass of it found the link
+// and it keeps its facts until the next pass. A hand-made link's updated_at
+// also moves with every vote, so its stale row is removed whatever that time
+// is; a row an overlapping pass found again is re-added by the next pass that
+// finds it.
 //
 // The link delete is safe against a concurrent person only because a person's
 // add changes the link row itself (joinComputedRelationship clears
@@ -287,9 +290,9 @@ func removeStaleComputedFacts(tx *gorm.DB, relType, source string, plan computed
 		deleted += res.RowsAffected
 	}
 
-	// A stale link the delete above kept, written before runStart, still loses
-	// this job's row, so it is swept with the rest. Only links that lose a row
-	// here and still exist get their evidence cleared.
+	// A stale link the delete above kept because a person added their fact
+	// meanwhile still loses this job's row, so it is swept with the rest. Only
+	// links that lose a row here and still exist get their evidence cleared.
 	stale := append(append([]linkPair{}, plan.staleRows...), plan.staleLinks...)
 	for _, chunk := range pairChunks(stale) {
 		if err := tx.Exec(`
@@ -300,7 +303,7 @@ func removeStaleComputedFacts(tx *gorm.DB, relType, source string, plan computed
 				WHERE r.source_artist_id = f.source_artist_id
 				  AND r.target_artist_id = f.target_artist_id
 				  AND r.relationship_type = ?
-				  AND r.updated_at < ?::timestamptz
+				  AND (NOT r.auto_derived OR r.updated_at < ?::timestamptz)
 				  AND a.source_artist_id = r.source_artist_id
 				  AND a.target_artist_id = r.target_artist_id
 				  AND a.relationship_type = r.relationship_type

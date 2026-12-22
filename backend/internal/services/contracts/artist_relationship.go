@@ -132,8 +132,8 @@ const RelationshipProvenanceEntityCap = 10
 // ArtistRelationshipServiceInterface defines the contract for artist relationship operations.
 type ArtistRelationshipServiceInterface interface {
 	// CRUD. CreateRelationship returns an apperrors.ArtistError with
-	// CodeArtistRelationshipExists, and writes nothing, when a person already
-	// asserts the link.
+	// CodeArtistRelationshipExists, and writes nothing, when the link already
+	// has a person-side row.
 	CreateRelationship(sourceID, targetID uint, relType string, assertedByUserID uint) (*catalogm.ArtistRelationship, error)
 	GetRelationship(artistA, artistB uint, relType string) (*catalogm.ArtistRelationship, error)
 	GetRelatedArtists(artistID uint, relType string, limit int) ([]RelatedArtistResponse, error)
