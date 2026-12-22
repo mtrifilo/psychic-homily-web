@@ -1,0 +1,134 @@
+'use client'
+
+/**
+ * The label page's paged reads: a summary of each list, and the same list
+ * opened in place, 100 rows a page.
+ */
+
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
+import { apiRequest } from '@/lib/api'
+import { labelEndpoints, labelQueryKeys } from '../api'
+import {
+  LABEL_EXPANDED_PAGE_SIZE,
+  LABEL_SUMMARY_ROWS,
+  LABEL_UPCOMING_NEAR_LIMIT,
+} from '../labelPage'
+import type { LabelCatalogPage, LabelRosterPage, LabelShowsPage } from '../types'
+
+interface LabelReadOptions {
+  labelIdOrSlug: string | number
+  enabled?: boolean
+}
+
+/** The roster summary: the first `LABEL_SUMMARY_ROWS` artists and the total. */
+export function useLabelRosterSummary({ labelIdOrSlug, enabled = true }: LabelReadOptions) {
+  return useQuery({
+    queryKey: labelQueryKeys.rosterSummary(labelIdOrSlug),
+    queryFn: () =>
+      apiRequest<LabelRosterPage>(
+        labelEndpoints.ROSTER_PAGE(labelIdOrSlug, LABEL_SUMMARY_ROWS)
+      ),
+    enabled,
+  })
+}
+
+/** The roster opened in place, `LABEL_EXPANDED_PAGE_SIZE` artists a page. */
+export function useLabelRosterExpanded({ labelIdOrSlug, enabled = true }: LabelReadOptions) {
+  return useInfiniteQuery({
+    queryKey: labelQueryKeys.rosterExpanded(labelIdOrSlug),
+    queryFn: ({ pageParam }) =>
+      apiRequest<LabelRosterPage>(
+        labelEndpoints.ROSTER_PAGE(labelIdOrSlug, LABEL_EXPANDED_PAGE_SIZE, pageParam)
+      ),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, _pages, lastOffset) => {
+      const next = lastOffset + LABEL_EXPANDED_PAGE_SIZE
+      return next < lastPage.total ? next : undefined
+    },
+    enabled,
+  })
+}
+
+/**
+ * The catalog summary: the newest `LABEL_SUMMARY_ROWS` releases and the total.
+ * The whole catalog lives on `/releases?label_id=`.
+ */
+export function useLabelCatalogSummary({ labelIdOrSlug, enabled = true }: LabelReadOptions) {
+  return useQuery({
+    queryKey: labelQueryKeys.catalogSummary(labelIdOrSlug),
+    queryFn: () =>
+      apiRequest<LabelCatalogPage>(
+        labelEndpoints.CATALOG_PAGE(labelIdOrSlug, LABEL_SUMMARY_ROWS)
+      ),
+    enabled,
+  })
+}
+
+interface LabelUpcomingOptions extends LabelReadOptions {
+  /** The near cities in the `?cities=` wire format; empty for no Near group. */
+  cities: string
+}
+
+/**
+ * The Upcoming summary: Near (at most `LABEL_UPCOMING_NEAR_LIMIT`) and the first
+ * `LABEL_SUMMARY_ROWS` of Everywhere.
+ *
+ * While a visitor's city answer moves the key, the rows already on screen stay
+ * (the previous key's, else the server's no-city rows) rather than blanking the
+ * page's lead section.
+ */
+export function useLabelUpcomingSummary({
+  labelIdOrSlug,
+  cities,
+  enabled = true,
+}: LabelUpcomingOptions) {
+  const queryClient = useQueryClient()
+  return useQuery({
+    queryKey: labelQueryKeys.upcomingSummary(labelIdOrSlug, cities),
+    queryFn: () =>
+      apiRequest<LabelShowsPage>(
+        labelEndpoints.SHOWS(labelIdOrSlug, {
+          cities,
+          nearLimit: LABEL_UPCOMING_NEAR_LIMIT,
+          limit: LABEL_SUMMARY_ROWS,
+        })
+      ),
+    placeholderData: previous =>
+      keepPreviousData(previous) ??
+      queryClient.getQueryData<LabelShowsPage>(
+        labelQueryKeys.upcomingSummary(labelIdOrSlug, '')
+      ),
+    enabled,
+  })
+}
+
+/** Upcoming opened in place: the same Near rows, Everywhere 100 rows a page. */
+export function useLabelUpcomingExpanded({
+  labelIdOrSlug,
+  cities,
+  enabled = true,
+}: LabelUpcomingOptions) {
+  return useInfiniteQuery({
+    queryKey: labelQueryKeys.upcomingExpanded(labelIdOrSlug, cities),
+    queryFn: ({ pageParam }) =>
+      apiRequest<LabelShowsPage>(
+        labelEndpoints.SHOWS(labelIdOrSlug, {
+          cities,
+          nearLimit: LABEL_UPCOMING_NEAR_LIMIT,
+          limit: LABEL_EXPANDED_PAGE_SIZE,
+          offset: pageParam,
+        })
+      ),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, _pages, lastOffset) => {
+      const next = lastOffset + LABEL_EXPANDED_PAGE_SIZE
+      return next < lastPage.everywhere.total ? next : undefined
+    },
+    enabled,
+  })
+}

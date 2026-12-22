@@ -1,0 +1,76 @@
+import { describe, expect, it } from 'vitest'
+import {
+  catalogYear,
+  missingFactsSentence,
+  missingLabelFacts,
+  nearGroupTitle,
+  pluralize,
+  uniqueById,
+} from './labelPage'
+
+describe('catalogYear', () => {
+  it('reads the year from the release date when there is one', () => {
+    expect(catalogYear({ release_date: '2024-11-08', release_year: 2023 })).toBe(2024)
+  })
+
+  it('falls back to the stored year without a date', () => {
+    expect(catalogYear({ release_date: null, release_year: 2019 })).toBe(2019)
+  })
+
+  it('is null with neither', () => {
+    expect(catalogYear({ release_date: null, release_year: null })).toBeNull()
+  })
+})
+
+describe('uniqueById', () => {
+  it('keeps page order and drops a row repeated on a later page', () => {
+    const rows = uniqueById([
+      [{ id: 1 }, { id: 2 }],
+      [{ id: 2 }, { id: 3 }],
+    ])
+    expect(rows.map(row => row.id)).toEqual([1, 2, 3])
+  })
+
+  it('drops rows already shown elsewhere', () => {
+    const rows = uniqueById([[{ id: 1 }, { id: 4 }]], new Set([1]))
+    expect(rows.map(row => row.id)).toEqual([4])
+  })
+
+  it('tolerates a null page', () => {
+    expect(uniqueById([null, [{ id: 7 }]]).map(row => row.id)).toEqual([7])
+  })
+})
+
+describe('missingLabelFacts', () => {
+  it('names the city and the founded year when both are missing', () => {
+    const facts = missingLabelFacts({ city: '  ', founded_year: null })
+    expect(facts).toEqual(['city', 'founded_year'])
+    expect(missingFactsSentence(facts)).toBe('Not filled in yet: city, founded year.')
+  })
+
+  it('names nothing when both are filled in', () => {
+    expect(missingLabelFacts({ city: 'Leeds', founded_year: 1994 })).toEqual([])
+  })
+})
+
+describe('nearGroupTitle', () => {
+  it('names a single city', () => {
+    expect(nearGroupTitle([{ city: 'Phoenix', state: 'AZ' }])).toBe('Near Phoenix')
+  })
+
+  it('names no city for several', () => {
+    expect(
+      nearGroupTitle([
+        { city: 'Phoenix', state: 'AZ' },
+        { city: 'Tucson', state: 'AZ' },
+      ])
+    ).toBe('Near your cities')
+  })
+})
+
+describe('pluralize', () => {
+  it('uses the singular for one and groups thousands', () => {
+    expect(pluralize(1, 'show', 'shows')).toBe('1 show')
+    expect(pluralize(1200, 'show', 'shows')).toBe('1,200 shows')
+  })
+})

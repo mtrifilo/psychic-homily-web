@@ -1,10 +1,10 @@
 'use client'
 
-import { Fragment, useState } from 'react'
+import { Fragment, useMemo, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useQueryClient } from '@tanstack/react-query'
-import { Loader2, Tag, MapPin } from 'lucide-react'
-import { useLabel, useLabelRoster, useLabelCatalog } from '../hooks/useLabels'
+import { Loader2 } from 'lucide-react'
+import { useLabel } from '../hooks/useLabels'
 import {
   EntityDetailLayout,
   EntityDetailContainer,
@@ -15,48 +15,74 @@ import {
   RevisionHistory,
   BracketLink,
   SectionHeader,
-  StatsList,
-  DenseTable,
-  DenseTableGroupHeader,
-  type StatsListItem,
 } from '@/components/shared'
 import { EntityCollections } from '@/features/collections'
 import { CommentThread } from '@/features/comments'
 import { discussionsEnabled } from '@/lib/featureSwitches'
-import { EntityTagList, AddTagDialog } from '@/features/tags'
+import { AddTagDialog, useEntityTags } from '@/features/tags'
 import { NotifyMeButton } from '@/features/notifications'
 import { useIsAuthenticated } from '@/features/auth'
 import { AttributionLine, EntityEditDrawer, EntitySaveSuccessBanner, ReportEntityDialog, useEntitySaveSuccessBanner } from '@/features/contributions'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { queryKeys } from '@/lib/queryClient'
 import { refetchAfterMutation } from '@/lib/refetchAfterMutation'
 import { hasRenderableSocialLink } from '@/lib/socialLinks'
 import {
   getLabelStatusLabel,
-  getLabelStatusVariant,
   formatLabelLocation,
-  type LabelRelease,
+  type LabelDetail as LabelDetailData,
 } from '../types'
-import { RELEASE_TYPES, type ReleaseType } from '@/features/releases/types'
+import {
+  missingFactsSentence,
+  missingLabelFacts,
+  pluralize,
+} from '../labelPage'
+import { LABEL_ALERT_LABEL, LabelUpcoming } from './LabelUpcoming'
+import { LabelRoster } from './LabelRoster'
+import { LabelCatalog } from './LabelCatalog'
+import { LabelMates, LabelProfileFacts, presentFacts, type LabelProfileFact } from './LabelProfile'
 
-const CATALOG_BUCKETS: Array<{
-  key: ReleaseType | 'other'
-  label: string
-  match: (r: LabelRelease) => boolean
-}> = [
-  { key: 'lp', label: 'Albums', match: r => r.release_type === 'lp' },
-  { key: 'ep', label: 'EPs', match: r => r.release_type === 'ep' },
-  { key: 'single', label: 'Singles', match: r => r.release_type === 'single' },
-  { key: 'compilation', label: 'Compilations', match: r => r.release_type === 'compilation' },
-  { key: 'live', label: 'Live', match: r => r.release_type === 'live' },
-  { key: 'remix', label: 'Remixes', match: r => r.release_type === 'remix' },
-  { key: 'demo', label: 'Demos', match: r => r.release_type === 'demo' },
-  { key: 'other', label: 'Other', match: r => !(RELEASE_TYPES as readonly string[]).includes(r.release_type) },
-]
+/** The Sound line holds at most this many of the label's own tags. */
+const SOUND_TAG_LIMIT = 5
 
 interface LabelDetailProps {
   idOrSlug: string | number
+}
+
+/**
+ * "City · est. 1994 · Defunct · 12 artists · 48 releases": each part only when
+ * it has a value, the status only when it is not Active.
+ */
+function IdentityLine({ label }: { label: LabelDetailData }) {
+  const location = formatLabelLocation(label)
+  const parts: ReactNode[] = []
+  if (location) parts.push(<span className="text-foreground">{location}</span>)
+  if (label.founded_year != null) parts.push(<span>est. {label.founded_year}</span>)
+  if (label.status !== 'active') {
+    parts.push(<span className="font-medium text-foreground">{getLabelStatusLabel(label.status)}</span>)
+  }
+  if (label.artist_count > 0) parts.push(<CountPart count={label.artist_count} one="artist" many="artists" />)
+  if (label.release_count > 0) parts.push(<CountPart count={label.release_count} one="release" many="releases" />)
+  if (parts.length === 0) return null
+  return (
+    <p className="font-data text-[13px] text-muted-foreground" data-testid="label-identity-line">
+      {parts.map((part, index) => (
+        <Fragment key={index}>
+          {index > 0 && ' · '}
+          {part}
+        </Fragment>
+      ))}
+    </p>
+  )
+}
+
+function CountPart({ count, one, many }: { count: number; one: string; many: string }) {
+  const [number, ...words] = pluralize(count, one, many).split(' ')
+  return (
+    <span>
+      <span className="font-medium text-foreground tabular-nums">{number}</span> {words.join(' ')}
+    </span>
+  )
 }
 
 export function LabelDetail({ idOrSlug }: LabelDetailProps) {
@@ -68,19 +94,30 @@ export function LabelDetail({ idOrSlug }: LabelDetailProps) {
     user?.user_tier === 'trusted_contributor' ||
     user?.user_tier === 'local_ambassador'
   )
-  const { data: rosterData, isLoading: rosterLoading } = useLabelRoster({
-    labelIdOrSlug: idOrSlug,
-    enabled: !!label,
-  })
-  const { data: catalogData, isLoading: catalogLoading } = useLabelCatalog({
-    labelIdOrSlug: idOrSlug,
-    enabled: !!label,
-  })
+  const { data: tagsData } = useEntityTags('label', label?.id ?? 0)
   const [isEditing, setIsEditing] = useState(false)
   const [editFocusField, setEditFocusField] = useState<string | undefined>()
   const [addTagDialogOpen, setAddTagDialogOpen] = useState(false)
   const [isReportOpen, setIsReportOpen] = useState(false)
   const saveBanner = useEntitySaveSuccessBanner()
+
+  // The label's own tags, best first, fill the Sound line. Artists based in and
+  // Heard on are read from the roster and from radio plays, which this page does
+  // not read yet, so those lines stay empty and hidden.
+  const facts: LabelProfileFact[] = useMemo(
+    () => [
+      {
+        label: 'Sound',
+        links: [...(tagsData?.tags ?? [])]
+          .sort((a, b) => b.wilson_score - a.wilson_score)
+          .slice(0, SOUND_TAG_LIMIT)
+          .map(tag => ({ key: tag.tag_id, name: tag.name, href: `/tags/${tag.slug}` })),
+      },
+      { label: 'Artists based in', links: [] },
+      { label: 'Heard on', links: [] },
+    ],
+    [tagsData?.tags]
+  )
 
   if (isLoading) {
     return (
@@ -131,60 +168,49 @@ export function LabelDetail({ idOrSlug }: LabelDetailProps) {
     )
   }
 
-  const location = formatLabelLocation(label)
-  const roster = rosterData?.artists ?? []
-  const catalog = catalogData?.releases ?? []
   const hasDescription = !!label.description && label.description.trim().length > 0
   // The same question SocialLinks asks, so the heading cannot outlive its
   // buttons: the API returns the social wrapper even for a label with none.
   const hasSocialLinks = hasRenderableSocialLink(label.social)
+  const missingFacts = isAuthenticated ? missingLabelFacts(label) : []
 
-  const statsItems: StatsListItem[] = [
-    { label: 'Roster', value: label.artist_count },
-    { label: 'Catalog', value: label.release_count },
-  ]
-  if (label.founded_year) {
-    // String() bypasses StatsList's Intl.NumberFormat thousands separator —
-    // 1980 should render as "1980", not "1,980".
-    statsItems.push({ label: 'Founded', value: String(label.founded_year) })
+  const openEditor = (focusField?: string) => {
+    setEditFocusField(focusField)
+    setIsEditing(true)
   }
-  statsItems.push({
-    label: 'Status',
-    value: (
-      <Badge variant={getLabelStatusVariant(label.status)} className="px-1.5 py-0">
-        {getLabelStatusLabel(label.status)}
-      </Badge>
-    ),
-  })
 
-  const catalogGroups = CATALOG_BUCKETS.map(b => ({
-    ...b,
-    releases: catalog.filter(b.match),
-  })).filter(g => g.releases.length > 0)
+  // On phones the profile lines sit under the header and About holds only the
+  // description; on desktop About holds both. So About exists on a phone only
+  // when there is a description or a prompt to write one.
+  const showDescriptionPrompt = isAuthenticated && !hasDescription
+  const aboutOnPhone = hasDescription || showDescriptionPrompt
+  const aboutOnDesktop = aboutOnPhone || presentFacts(facts).length > 0
+
+  const about = aboutOnDesktop ? (
+    <section className={aboutOnPhone ? undefined : 'hidden lg:block'} data-testid="label-about">
+      <SectionHeader title="About" as="h2" size="md" />
+      <div className="space-y-3">
+        {hasDescription ? (
+          <p className="text-sm leading-relaxed text-muted-foreground whitespace-pre-line">
+            {label.description}
+          </p>
+        ) : (
+          showDescriptionPrompt && (
+            <p className="text-sm text-muted-foreground">
+              Nobody has written about {label.name} yet. Know the story?{' '}
+              <BracketLink label="Suggest description" onClick={() => openEditor('description')} />
+            </p>
+          )
+        )}
+        <LabelProfileFacts facts={facts} layout="column" className="hidden lg:block" />
+      </div>
+    </section>
+  ) : null
 
   const sidebar = (
-    <div className="space-y-6">
-      {label.image_url ? (
-        <div className="rounded-lg border border-border/50 bg-card overflow-hidden">
-          <img
-            src={label.image_url}
-            alt={`${label.name} logo`}
-            className="w-full aspect-square object-cover"
-          />
-        </div>
-      ) : (
-        <div className="rounded-lg border border-border/50 bg-card overflow-hidden">
-          <div className="w-full aspect-square bg-muted/30 flex items-center justify-center">
-            <Tag className="h-16 w-16 text-muted-foreground/30" />
-          </div>
-        </div>
-      )}
-
-      <section>
-        <SectionHeader title="Statistics" />
-        <StatsList items={statsItems} />
-      </section>
-
+    <div className="space-y-7">
+      {about}
+      <LabelMates mates={[]} />
       <EntityCollections entityType="label" entityId={label.id} />
     </div>
   )
@@ -198,33 +224,33 @@ export function LabelDetail({ idOrSlug }: LabelDetailProps) {
         <>
           <EntityHeader
             title={label.name}
+            actionsPlacement="below"
             subtitle={
-              <>
-                <Badge variant={getLabelStatusVariant(label.status)}>
-                  {getLabelStatusLabel(label.status)}
-                </Badge>
-                {location && (
-                  <span className="flex items-center gap-1">
-                    <MapPin className="h-3.5 w-3.5" />
-                    {location}
-                  </span>
+              <div className="space-y-1">
+                <IdentityLine label={label} />
+                {missingFacts.length > 0 && (
+                  <p className="text-xs text-muted-foreground" data-testid="label-missing-facts">
+                    {missingFactsSentence(missingFacts)}{' '}
+                    <BracketLink
+                      label={missingFacts.length === 1 ? 'Add it' : 'Add them'}
+                      onClick={() => openEditor(missingFacts[0])}
+                    />
+                  </p>
                 )}
-                {label.founded_year != null && (
-                  <span>Est. {label.founded_year}</span>
-                )}
-              </>
+              </div>
             }
             actions={
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <FollowButton
-                  entityType="labels"
-                  entityId={label.id}
-                  variant="bracket"
-                />
                 <NotifyMeButton
                   entityType="label"
                   entityId={label.id}
                   entityName={label.name}
+                  variant="bracket"
+                  bracketLabel={LABEL_ALERT_LABEL}
+                />
+                <FollowButton
+                  entityType="labels"
+                  entityId={label.id}
                   variant="bracket"
                 />
                 <AddToCollectionButton
@@ -236,16 +262,7 @@ export function LabelDetail({ idOrSlug }: LabelDetailProps) {
                 {isAuthenticated && (
                   <BracketLink
                     label={canEditDirectly ? 'Edit' : 'Suggest edit'}
-                    onClick={() => setIsEditing(true)}
-                  />
-                )}
-                {isAuthenticated && !hasDescription && (
-                  <BracketLink
-                    label="Suggest description"
-                    onClick={() => {
-                      setEditFocusField('description')
-                      setIsEditing(true)
-                    }}
+                    onClick={() => openEditor()}
                   />
                 )}
                 {isAuthenticated && (
@@ -266,97 +283,21 @@ export function LabelDetail({ idOrSlug }: LabelDetailProps) {
           />
           <EntitySaveSuccessBanner visible={saveBanner.isVisible} />
           <AttributionLine entityType="label" entityId={label.id} />
-          <EntityTagList
-            entityType="label"
-            entityId={label.id}
-            isAuthenticated={isAuthenticated}
-          />
+          <LabelProfileFacts facts={facts} layout="strip" className="mt-4 lg:hidden" />
         </>
       }
       sidebar={sidebar}
     >
       <div className="space-y-8">
-        {hasDescription && (
-          <section>
-            <SectionHeader title="About" as="h2" size="md" />
-            <p className="text-muted-foreground leading-relaxed whitespace-pre-line">
-              {label.description}
-            </p>
-          </section>
-        )}
-
+        <LabelUpcoming labelIdOrSlug={idOrSlug} labelId={label.id} labelName={label.name} />
+        <LabelRoster labelIdOrSlug={idOrSlug} />
+        <LabelCatalog labelIdOrSlug={idOrSlug} labelId={label.id} />
         {hasSocialLinks && (
           <section>
             <SectionHeader title="Links" as="h2" size="md" />
             <SocialLinks social={label.social} />
           </section>
         )}
-
-        {rosterLoading ? (
-          <div className="flex justify-center py-8">
-            <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-          </div>
-        ) : roster.length > 0 ? (
-          <section>
-            <SectionHeader title="Roster" as="h2" size="md" />
-            <ul className="space-y-1 text-sm">
-              {roster.map(artist => (
-                <li key={artist.id}>
-                  <Link
-                    href={`/artists/${artist.slug}`}
-                    className="text-foreground hover:text-link hover:underline underline-offset-2 transition-colors"
-                  >
-                    {artist.name}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </section>
-        ) : null}
-
-        {catalogLoading ? (
-          <div className="flex justify-center py-8">
-            <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-          </div>
-        ) : catalogGroups.length > 0 ? (
-          <section>
-            <SectionHeader title="Catalog" as="h2" size="md" />
-            <DenseTable variant="alternating" aria-label="Catalog">
-              <thead>
-                <tr>
-                  <th>Title</th>
-                  <th className="text-right">Year</th>
-                  <th>Catalog #</th>
-                </tr>
-              </thead>
-              <tbody>
-                {catalogGroups.map(g => (
-                  <Fragment key={g.key}>
-                    <DenseTableGroupHeader title={g.label} colSpan={3} />
-                    {g.releases.map(r => (
-                      <tr key={r.id}>
-                        <td>
-                          <Link
-                            href={`/releases/${r.slug}`}
-                            className="hover:text-link underline-offset-2 hover:underline"
-                          >
-                            {r.title}
-                          </Link>
-                        </td>
-                        <td className="text-right text-muted-foreground">
-                          {r.release_year ?? '—'}
-                        </td>
-                        <td className="text-muted-foreground">
-                          {r.catalog_number ?? '—'}
-                        </td>
-                      </tr>
-                    ))}
-                  </Fragment>
-                ))}
-              </tbody>
-            </DenseTable>
-          </section>
-        ) : null}
       </div>
     </EntityDetailLayout>
 

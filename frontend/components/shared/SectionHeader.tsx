@@ -7,6 +7,11 @@ export interface SectionHeaderProps {
   title: string
   /** Optional inline action node, rendered to the right of the title. Typically a <BracketLink>. */
   action?: React.ReactNode
+  /**
+   * How many rows the whole section holds, printed small beside the title in
+   * the data face. The count of the set, not of the rows on screen.
+   */
+  count?: number
   /** Heading level for the rendered element. Defaults to 'h3'. */
   as?: 'h2' | 'h3' | 'h4'
   /** Visual size: 'sm' for sidebar (12px), 'md' for main column (14px). Defaults to 'sm'. */
@@ -56,6 +61,7 @@ export interface SectionHeaderProps {
 export function SectionHeader({
   title,
   action,
+  count,
   as: Tag = 'h3',
   size = 'sm',
   underline = true,
@@ -88,6 +94,11 @@ export function SectionHeader({
         )}
       >
         {title}
+        {count !== undefined && (
+          <span className="ml-2 font-data text-xs font-normal tabular-nums text-muted-foreground">
+            {count.toLocaleString('en-US')}
+          </span>
+        )}
       </Tag>
       {action && <div className="shrink-0 text-xs">{action}</div>}
     </div>
