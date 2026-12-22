@@ -32,7 +32,8 @@ func TestGetLabelShowsHandler_FailureDoesNotPublishTheError(t *testing.T) {
 	if strings.Contains(err.Error(), "SQLSTATE") {
 		t.Fatalf("500 carries the service error: %v", err)
 	}
-	if em, ok := err.(*huma.ErrorModel); ok {
+	var em *huma.ErrorModel
+	if errors.As(err, &em) {
 		for _, d := range em.Errors {
 			if strings.Contains(d.Message, "SQLSTATE") {
 				t.Fatalf("500 detail carries the service error: %v", d.Message)
