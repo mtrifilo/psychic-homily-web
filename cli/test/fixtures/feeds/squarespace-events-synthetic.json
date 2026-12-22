@@ -1,0 +1,57 @@
+{
+  "website": { "id": "000000000000000000000001", "siteTitle": "Example Hall" },
+  "collection": { "id": "000000000000000000000002", "fullUrl": "/events", "typeName": "events-stacked", "pageSize": 30, "itemCount": 6 },
+  "empty": false,
+  "upcoming": [
+    {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaa1",
+      "collectionId": "000000000000000000000002",
+      "title": "The Night Owls w/ The Larks",
+      "fullUrl": "/events/the-night-owls",
+      "startDate": 1797906600282,
+      "endDate": 1797917400282,
+      "location": { "addressTitle": "The Back Room", "addressLine1": "1 Example St", "addressLine2": "Example City, CA, 90000" },
+      "excerpt": "<p>Doors at 6</p>",
+      "body": "<p><a href=\"https://tickets.example/e/1\">Tickets</a></p>"
+    },
+    {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaa2",
+      "collectionId": "000000000000000000000002",
+      "title": "Rivets &amp; Rust",
+      "fullUrl": "/events/rivets-and-rust",
+      "startDate": 1797917400511,
+      "endDate": 1797924600511,
+      "location": { "addressTitle": "The Main Room" }
+    },
+    {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaa3",
+      "collectionId": "000000000000000000000002",
+      "title": "Saturday, December 26, 2026",
+      "fullUrl": "/events/saturday-december-26-2026",
+      "startDate": 1798344000000,
+      "endDate": 1798358400000,
+      "location": { "addressTitle": "" },
+      "excerpt": "<p>Band One, Band Two, Band Three</p>"
+    },
+    {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaa4",
+      "collectionId": "000000000000000000000002",
+      "title": "Winter Fair: Local Makers Night",
+      "fullUrl": "/events/winter-fair",
+      "startDate": 1799463600000,
+      "endDate": 1799474400000
+    }
+  ],
+  "past": [
+    {
+      "id": "bbbbbbbbbbbbbbbbbbbbbbb1",
+      "collectionId": "000000000000000000000002",
+      "title": "Last Month's Band",
+      "fullUrl": "/events/last-months-band",
+      "startDate": 1796094000000,
+      "endDate": 1796101200000,
+      "location": { "addressTitle": "The Main Room" }
+    }
+  ],
+  "pagination": { "nextPage": true, "nextPageOffset": 1796094000000, "nextPageUrl": "/events?offset=1796094000000", "pageSize": 30 }
+}
