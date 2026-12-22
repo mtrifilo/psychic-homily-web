@@ -67,9 +67,11 @@
 #
 # STALE_SOURCES is N: the CLI takes any positive integer and checks the N
 # stalest venue sources whose kind has an adapter. It is set above the number
-# of registered venue sources, with an adapter or not, so every adapter-backed
-# one is checked on every run however many kinds gain an adapter; a run that
-# checks exactly N logs a note to raise it.
+# of registered venue sources, with an adapter or not, so that while the
+# registry stays below N no new adapter can leave a source unchecked. The job
+# watches only the adapter-backed count: a run that checks exactly N logs a
+# note to raise it, and that note comes after the run, so it may already have
+# passed sources over. Nothing reports the registry nearing N.
 #
 # THE REPORT
 # ----------
@@ -206,8 +208,8 @@ FAILED_AND_LOGGED=10
 # the same.
 NO_COUNTS="checked=- unchanged=- changed=- failed=- errors=- share=-"
 # N for --stale: above every registered venue source, not only the
-# adapter-backed ones, so a new adapter never leaves a source unchecked. Raise
-# it before the registry reaches it.
+# adapter-backed ones (the header's STALE_SOURCES paragraph says what is and
+# is not checked).
 STALE_SOURCES=500
 # launchd's Weekday numbers: 1 is Monday, 4 is Thursday.
 SCHEDULE_WEEKDAYS="1 4"
