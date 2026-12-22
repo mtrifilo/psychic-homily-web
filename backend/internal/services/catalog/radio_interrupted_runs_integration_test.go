@@ -372,6 +372,9 @@ func (s *RadioSyncSuite) TestCloseInterruptedSyncRuns_LateFinishOfAClosedStation
 	})
 	s.Require().NoError(err)
 	s.Require().NotNil(res)
+	// RunStationSync reports any row it finds already terminal as cancelled, so
+	// its caller neither retries the station nor counts a failure.
+	s.Equal(catalogm.RadioSyncRunStatusCancelled, res.Status)
 
 	s.requireClosedAsInterrupted(res.RunID, sweptAt)
 	run := s.reloadRun(res.RunID)
@@ -382,6 +385,40 @@ func (s *RadioSyncSuite) TestCloseInterruptedSyncRuns_LateFinishOfAClosedStation
 	s.Require().NoError(s.db.Model(&catalogm.RadioStationHealth{}).
 		Where("station_id = ?", st.ID).Count(&healthRows).Error)
 	s.Zero(healthRows, "the late finish writes no station health")
+}
+
+// A sweep that cannot take a run's row lock within the lock timeout fails and
+// closes nothing, so a lock another process holds cannot hold up the server's
+// start for longer. A later sweep closes the run.
+func (s *RadioSyncSuite) TestCloseInterruptedSyncRuns_HeldRowLockFailsTheSweepAfterTheTimeout() {
+	s.wipeRadioTables()
+	st := s.seedStation(catalogm.PlaylistSourceKEXP)
+	now := sweepNow()
+	locked := s.seedRunAt(&st.ID, catalogm.RadioSyncRunTypeFetch, catalogm.RadioSyncRunStatusRunning, now.Add(-2*time.Hour))
+	other := s.seedRunAt(&st.ID, catalogm.RadioSyncRunTypeDiscover, catalogm.RadioSyncRunStatusRunning, now.Add(-2*time.Hour))
+
+	holder := s.db.Begin()
+	s.Require().NoError(holder.Error)
+	s.Require().NoError(holder.Exec("SELECT id FROM radio_sync_runs WHERE id = ? FOR UPDATE", locked.ID).Error)
+
+	started := time.Now()
+	closed, err := s.svc.CloseInterruptedSyncRuns(context.Background(), now)
+	waited := time.Since(started)
+	s.Require().NoError(holder.Rollback().Error)
+
+	s.Require().Error(err)
+	s.Contains(err.Error(), "lock timeout")
+	s.Nil(closed)
+	s.Less(waited, 15*time.Second)
+	s.requireStillRunning(locked.ID)
+	s.requireStillRunning(other.ID)
+
+	later := sweepNow()
+	closed, err = s.svc.CloseInterruptedSyncRuns(context.Background(), later)
+	s.Require().NoError(err)
+	s.Equal(map[string]int{catalogm.RadioSyncRunTypeFetch: 1, catalogm.RadioSyncRunTypeDiscover: 1}, closed)
+	s.requireClosedAsInterrupted(locked.ID, later)
+	s.requireClosedAsInterrupted(other.ID, later)
 }
 
 // A re-match the sweep closed stays as the sweep left it when its own server

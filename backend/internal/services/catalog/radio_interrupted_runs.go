@@ -51,19 +51,38 @@ const interruptedRunDetail = "the server stopped before the run finished"
 // row. It returns the number of runs closed per run type; a type with none is
 // absent.
 //
-// One statement does the close and the error rows, so it is one transaction,
-// and only a row it moved off 'running' gets an error row. Two calls at once
-// close each run once: the second waits on the first's row locks, then finds
-// the rows no longer 'running'.
+// One statement does the close and the error rows, in one transaction, and
+// only a row it moved off 'running' gets an error row. Two calls at once close
+// each run once: the second waits on the first's row locks, then finds the
+// rows no longer 'running'. A wait for a row lock longer than
+// interruptedRunLockTimeout fails the call and closes nothing.
 //
-// It does not touch radio_station_health or the circuit breaker: an
-// interrupted run says nothing about its provider.
+// It writes nothing to radio_station_health, so the circuit breaker and the
+// health row are as they were.
 func (s *RadioService) CloseInterruptedSyncRuns(ctx context.Context, now time.Time) (map[string]int, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
 	}
-	return closeInterruptedSyncRuns(s.db.WithContext(ctx), now)
+	var closed map[string]int
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SET LOCAL lock_timeout = '" + interruptedRunLockTimeout + "'").Error; err != nil {
+			return fmt.Errorf("setting lock timeout: %w", err)
+		}
+		var err error
+		closed, err = closeInterruptedSyncRuns(tx, now)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return closed, nil
 }
+
+// interruptedRunLockTimeout bounds how long CloseInterruptedSyncRuns waits for
+// a row lock another process holds on a run, in Postgres interval syntax. The
+// server's start waits on the call, so a held lock delays the start by at most
+// this long; the runs it could not close stay 'running' for a later start.
+const interruptedRunLockTimeout = "5s"
 
 // closeInterruptedSyncRuns is CloseInterruptedSyncRuns on db, which may be a
 // transaction.
