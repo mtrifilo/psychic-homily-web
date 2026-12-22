@@ -39,9 +39,9 @@
 // and stamps playlist_fetched_at with the run's start, which is past the
 // episode's tail, so a later run does not list it again; running the step
 // twice adds nothing the second time. An episode whose fetch returned no plays
-// is left listed. The first fetch that fails stops the run; the episodes done
-// before it stay done and are no longer listed, so dry-run again and confirm
-// with the new count to go on.
+// is left listed. The first fetch that fails stops the run; the episodes
+// re-fetched before it stay done and are no longer listed, so dry-run again
+// and confirm with the new count to go on.
 // playlist_state is not written: a listed episode stays 'complete'.
 //
 // Run order with cmd/dedup-kexp-plays: a re-fetch inserts every play KEXP's

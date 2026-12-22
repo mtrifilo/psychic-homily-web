@@ -307,6 +307,7 @@ func (s *RefetchKEXPPlaylistsSuite) TestConfirmAddsOnlyTheMissingPlaysAndASecond
 	s.True(got.PlaylistFetchedAt.Equal(sc.now), "the re-fetch is stamped with the run's time")
 	s.Contains(out.String(), fmt.Sprintf("episode %d  broadcast 68636  fetched 5 plays, added 2  play_count 3 -> 5  also stored under another episode 0", sc.listed))
 	s.NotContains(out.String(), "Run its plan step")
+	s.Contains(out.String(), "Still stale until their own jobs next run")
 	s.Contains(out.String(), "Plays added:                            2\n")
 
 	for _, id := range untouched {
@@ -364,23 +365,40 @@ func (s *RefetchKEXPPlaylistsSuite) TestAnEmptyAnswerLeavesTheEpisodeListed() {
 	s.Contains(out.String(), "Episodes listed: 1\n", "the episode is listed for a later run")
 }
 
+// The listed episodes are fetched oldest settle first: 68636, then 68650, then
+// 68651. The second fails.
 func (s *RefetchKEXPPlaylistsSuite) TestAFailedFetchStopsTheRun() {
 	fake := newFakeKEXP()
 	sc := s.seed(fake)
-	// A second listed episode, settled later, so it is fetched after the first.
+	midday := s.show(s.station("KEXP2", catalogm.PlaylistSourceKEXP), "The Midday Show")
 	end := sc.now.Add(-2 * time.Hour)
-	second := s.episode(s.show(s.station("KEXP2", catalogm.PlaylistSourceKEXP), "The Midday Show"),
-		"68650", catalogm.RadioPlaylistStateComplete, at(end), at(end.Add(time.Minute)), "71")
+	second := s.episode(midday, "68650", catalogm.RadioPlaylistStateComplete, at(end), at(end.Add(time.Minute)), "71")
+	third := s.episode(midday, "68651", catalogm.RadioPlaylistStateComplete, at(end.Add(10*time.Minute)), at(end.Add(11*time.Minute)), "81")
 	fake.plays["68650"] = []string{"71", "72"}
-	fake.failOn["68636"] = true
+	fake.plays["68651"] = []string{"81", "82"}
+	fake.failOn["68650"] = true
+	secondBefore := s.reload(second)
 
 	var out bytes.Buffer
-	err := run(s.db, fake, options{since: sc.since, confirm: true, expect: 2}, sc.now, &out)
+	err := run(s.db, fake, options{since: sc.since, confirm: true, expect: 3}, sc.now, &out)
 	s.Require().Error(err)
+	s.Contains(err.Error(), fmt.Sprintf("episode %d (broadcast 68650)", second))
 	s.Contains(out.String(), "STOPPED")
-	s.Equal(0, fake.calls["68650"], "nothing is fetched after a failure")
+	s.Contains(out.String(), "Episodes re-fetched:                    1\n")
+	s.Contains(out.String(), "Plays added:                            2\n")
+	s.NotContains(out.String(), "Still stale until", "a stopped run ends at the stop")
+	s.Equal(map[string]int{"68636": 1, "68650": 1}, fake.calls, "nothing is fetched after a failure")
+
+	s.Equal(int64(5), s.playsOf(sc.listed), "the episode before the failure is done")
+	s.True(s.reload(sc.listed).PlaylistFetchedAt.Equal(sc.now))
 	s.Equal(int64(1), s.playsOf(second))
-	s.Equal(int64(3), s.playsOf(sc.listed))
+	s.True(s.reload(second).PlaylistFetchedAt.Equal(*secondBefore.PlaylistFetchedAt), "the failed episode is not stamped")
+	s.Equal(int64(1), s.playsOf(third))
+
+	out.Reset()
+	s.Require().NoError(run(s.db, fake, options{since: sc.since}, sc.now, &out))
+	s.Contains(out.String(), "Episodes listed: 2\n", "the failed episode and the one after it are listed again")
+	s.Contains(out.String(), "re-run with --confirm --expect 2")
 }
 
 func TestParseOptions(t *testing.T) {
@@ -401,6 +419,11 @@ func TestParseOptions(t *testing.T) {
 		{"confirm without expect", options{envFile: ".env.x", confirm: true, expect: -1}, "2026-12-21T05:30:00Z", "", "--confirm needs --expect"},
 		{"expect on a dry run", options{envFile: ".env.x", expect: 3}, "2026-12-21T05:30:00Z", "", "--expect applies only with --confirm"},
 		{"dry run", options{envFile: ".env.x", expect: -1}, "2026-12-21T05:30:00Z", "", ""},
+		{"bad until", options{envFile: ".env.x", expect: -1}, "2026-12-21T05:30:00Z", "tomorrow", "--until \"tomorrow\" is not an RFC 3339 time"},
+		{"until equal to since", options{envFile: ".env.x", expect: -1}, "2026-12-21T05:30:00Z", "2026-12-21T05:30:00Z", "is not after --since"},
+		{"fake API not http", options{envFile: ".env.x", confirm: true, kexpBaseURL: "ftp://127.0.0.1:9"}, "2026-12-21T05:30:00Z", "", "is not an http(s) URL"},
+		{"fake API unparseable", options{envFile: ".env.x", confirm: true, kexpBaseURL: "http://[::1"}, "2026-12-21T05:30:00Z", "", "is not an http(s) URL"},
+		{"fake API on IPv6 loopback", options{envFile: ".env.x", confirm: true, kexpBaseURL: "http://[::1]:9"}, "2026-12-21T05:30:00Z", "", ""},
 		{"ok", options{envFile: ".env.x", confirm: true, expect: 4, kexpBaseURL: "http://127.0.0.1:9"}, "2026-12-21T05:30:00Z", "2026-12-22T00:00:00Z", ""},
 	}
 	for _, tc := range cases {

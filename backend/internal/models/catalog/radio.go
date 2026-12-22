@@ -83,22 +83,22 @@ const (
 	RadioPlaylistStateUnavailable = "unavailable"
 )
 
-// Post-air playlist retry policy (PSY-1562). These four constants plus
-// PlanPlaylistFetch are the WHOLE policy: how often an episode may be re-tried, when
-// its playlist can be final, and the instant past which it is never tried again.
-// Modeled as consts (like radioCircuitBreakerThreshold), not env-tunable: they are data-quality policy, not
-// operational cadence. The sweep cadence (interval, lookback) IS env-tunable — see
-// radio_fetch_service.go.
+// Post-air playlist retry policy. These four constants plus PlanPlaylistFetch are
+// the WHOLE policy: how often an episode may be re-tried, when its playlist can be
+// final, and the instant past which it is never tried again. Modeled as consts
+// (like radioCircuitBreakerThreshold), not env-tunable: they are data-quality
+// policy, not operational cadence. The sweep cadence (interval, lookback) IS
+// env-tunable: see radio_fetch_service.go.
 const (
 	// RadioPlaylistRetryCooldown is the minimum gap after a cooled-down POST-AIR
 	// playlist fetch attempt (one that stamps playlist_backfill_attempted_at, see
 	// SettlePlaylistStateAfterFetch) before the next post-air fetch of the same
-	// episode. Before PSY-1562 there was none, so an
-	// episode found empty was re-selected by the very next sweep (hourly) — which is
-	// how 23 stranded episodes produced 269 zero-yield backfill runs a day on
-	// production. Six hours is short enough that the common case (a tracklist
-	// published minutes to hours after air) is still caught the same day, and long
-	// enough that a tracklist that never appears costs ~4 attempts a day, not 24.
+	// episode. Without it, an episode found empty is re-selected by the very next
+	// sweep (hourly), which is how 23 stranded episodes produced 269 zero-yield
+	// backfill runs a day on production. Six hours is short enough that the common
+	// case (a tracklist published minutes to hours after air) is still caught the
+	// same day, and long enough that a tracklist that never appears costs ~4
+	// attempts a day, not 24.
 	//
 	// The LIVE refresh (PSY-1370) is deliberately NOT cooled down: it exists to
 	// accumulate tracks during the broadcast and terminates on its own at ends_at.
@@ -230,8 +230,8 @@ type PlaylistFetchFacts struct {
 	// LastBackfillAttemptAt is playlist_backfill_attempted_at: when the last
 	// cooled-down POST-AIR attempt ran (every post-air fetch except one inside the
 	// settle tail that returned plays). NULL means none has run yet (including rows
-	// written before PSY-1562), so no cooldown applies; a 'partial' playlist inside
-	// its settle tail is still held by the tail.
+	// written before the column existed), so no cooldown applies; a 'partial'
+	// playlist inside its settle tail is still held by the tail.
 	LastBackfillAttemptAt *time.Time
 }
 

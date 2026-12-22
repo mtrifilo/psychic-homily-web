@@ -351,6 +351,10 @@ func TestRederivePlaylistState(t *testing.T) {
 			epEnd.Add(time.Minute), RadioPlaylistStatePartial, 1},
 		{"aired + complete inside the settle tail without plays → pending", windowedFacts(RadioPlaylistStateComplete, 1),
 			epEnd.Add(time.Minute), RadioPlaylistStatePending, 1},
+		// The give-up check asks about the row as if it were not final yet.
+		{"aired + complete inside the settle tail without plays at the attempt ceiling → unavailable",
+			windowedFacts(RadioPlaylistStateComplete, RadioBackfillMaxAttempts),
+			epEnd.Add(time.Minute), RadioPlaylistStateUnavailable, RadioBackfillMaxAttempts},
 		{"start-only + complete just after start is final (no end, no tail)",
 			withPlays(PlaylistFetchFacts{StartsAt: tp(epStart), PlaylistState: RadioPlaylistStateComplete}, 9),
 			epStart.Add(time.Minute), RadioPlaylistStateComplete, 0},

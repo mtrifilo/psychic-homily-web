@@ -189,7 +189,7 @@ func run(database *gorm.DB, provider catalog.RadioPlaylistProvider, opts options
 			"Run its plan step to review them; it leaves a play alone while any holder started less than 24 hours earlier, so plan again once they are older.\n")
 	}
 	if stopErr != nil {
-		p("\nSTOPPED: %v\nThe episodes above are done and a later run no longer lists them. Dry-run again and confirm with the count it prints to go on with the rest.\n", stopErr)
+		p("\nSTOPPED: %v\nThe episodes re-fetched above are done and a later run no longer lists them (one whose answer held no plays stays listed). Dry-run again and confirm with the count it prints to go on with the rest.\n", stopErr)
 		return stopErr
 	}
 	if stats.PlaysAdded > 0 {
