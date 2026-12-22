@@ -10,6 +10,8 @@ import (
 
 // The settle tail can never be shorter than KEXP's fetch tail: a play KEXP files
 // inside the fetch range must still be able to arrive before the playlist is final.
+// kexpPlaylistFetchTail is defined as the settle tail, so this holds today; the test
+// fails if that definition is replaced by a longer value of its own.
 func TestPlaylistSettleTailCoversKEXPFetchTail(t *testing.T) {
 	if catalogm.RadioPlaylistSettleTail < kexpPlaylistFetchTail {
 		t.Errorf("RadioPlaylistSettleTail = %s is shorter than kexpPlaylistFetchTail = %s",
