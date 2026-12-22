@@ -38,7 +38,8 @@ func ComputedRelationshipSource(relType string) (string, bool) {
 
 // userCreatableRelationshipTypes is the set of relationship types a person may
 // create by hand. A type in this set can also be derived, so a row's type alone
-// does not say who made it: AutoDerived does.
+// does not say who asserts it: its assertion rows do, and AutoDerived is false
+// exactly when one of them is person-side.
 var userCreatableRelationshipTypes = []string{
 	RelationshipTypeSimilar,
 	RelationshipTypeSideProject,

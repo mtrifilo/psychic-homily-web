@@ -251,6 +251,9 @@ func (h *ArtistRelationshipHandler) CreateRelationshipHandler(ctx context.Contex
 
 	_, err := h.relService.CreateRelationship(req.Body.SourceArtistID, req.Body.TargetArtistID, req.Body.Type, user.ID)
 	if err != nil {
+		if mapped := shared.MapArtistError(err); mapped != nil {
+			return nil, mapped
+		}
 		requestID := logger.GetRequestID(ctx)
 		return nil, huma.Error500InternalServerError(
 			fmt.Sprintf("Failed to create relationship (request_id: %s): %v", requestID, err),

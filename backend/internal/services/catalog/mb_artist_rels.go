@@ -8,9 +8,6 @@ import (
 	"log/slog"
 	"time"
 
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
-
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/contracts"
 )
@@ -450,38 +447,12 @@ func (s *ArtistRelationshipService) deriveMusicBrainzArtistRels(ctx context.Cont
 	return result, nil
 }
 
-// persistDerived upserts a derived set; when reconcile is true it also sweeps
-// stale auto_derived rows of that type (PSY-1332).
-// Either way the computed rows of the type get their assertion rows in the
-// same transaction.
+// persistDerived writes one MusicBrainz pass's links of relType. Only a
+// reconcile pass sweeps the job's facts it no longer found; a pass that is
+// partial or had a failed lookup writes its links and its rows on them only.
 func (s *ArtistRelationshipService) persistDerived(relType string, rels []catalogm.ArtistRelationship, runStart time.Time, reconcile bool) (int64, error) {
-	if reconcile {
-		return s.upsertAndReconcileDerived(relType, rels, runStart)
-	}
-	if s.db == nil {
-		return 0, fmt.Errorf("database not initialized")
-	}
-	if len(rels) == 0 {
+	if !reconcile && len(rels) == 0 {
 		return 0, nil
 	}
-	for i := range rels {
-		rels[i].CreatedAt = runStart
-		rels[i].UpdatedAt = runStart
-	}
-	var upserted int64
-	err := s.db.Transaction(func(tx *gorm.DB) error {
-		res := tx.Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "source_artist_id"}, {Name: "target_artist_id"}, {Name: "relationship_type"}},
-			DoUpdates: clause.AssignmentColumns([]string{"score", "detail", "updated_at"}),
-		}).CreateInBatches(&rels, derivedUpsertBatchSize)
-		if res.Error != nil {
-			return fmt.Errorf("%s batch upsert: %w", relType, res.Error)
-		}
-		upserted = res.RowsAffected
-		return assertComputedRelationships(tx, relType)
-	})
-	if err != nil {
-		return 0, err
-	}
-	return upserted, nil
+	return s.writeComputedLinks(relType, rels, runStart, reconcile)
 }

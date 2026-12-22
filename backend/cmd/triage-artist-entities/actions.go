@@ -961,8 +961,8 @@ var realActCounts = []labeledCount{
 	{"follow(s)", "SELECT COUNT(*) FROM user_bookmarks WHERE entity_type = 'artist' AND entity_id = @id AND action = 'follow'"},
 	{"comment(s)", "SELECT COUNT(*) FROM comments WHERE entity_type = 'artist' AND entity_id = @id"},
 	{"description", "SELECT COUNT(*) FROM artists WHERE id = @id AND COALESCE(btrim(description), '') <> ''"},
-	// Imported from MusicBrainz and stored auto_derived, so the hand-made count
-	// does not see them.
+	// Imported from MusicBrainz, most of them computed-only (auto_derived), so
+	// the hand-made count does not see them; this counts every one.
 	{"band-membership edge(s)", "SELECT COUNT(*) FROM artist_relationships WHERE (source_artist_id = @id OR target_artist_id = @id) " +
 		"AND relationship_type IN ('" + catalogm.RelationshipTypeMemberOf + "', '" + catalogm.RelationshipTypeSideProject + "')"},
 }
