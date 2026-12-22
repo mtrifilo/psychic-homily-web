@@ -1,0 +1,43 @@
+{
+  "confirm": true,
+  "mark_refreshed_against": null,
+  "sources": [
+    {
+      "entity_type": "venue",
+      "entity_id": 901,
+      "venue_name": "Stub Hall",
+      "kind": "tribe-events-rest",
+      "events_seen": 12,
+      "events_kept": 10,
+      "dropped": { "feed_excluded": 0, "other_room": 2, "undated": 0, "past": 0, "far_future": 0 },
+      "checks": [],
+      "outcome": "unchanged",
+      "compared_with": "event list",
+      "event_changes": { "new": { "count": 0, "sample": [] }, "changed": { "count": 0, "sample": [] }, "gone": { "count": 0, "sample": [] } },
+      "previous_content_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+      "content_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+      "stamped": true,
+      "failure_recorded": false
+    },
+    {
+      "entity_type": "venue",
+      "entity_id": 905,
+      "venue_name": "Erroring Stub Lounge",
+      "kind": "stub-kind",
+      "events_seen": 3,
+      "events_kept": 3,
+      "dropped": { "feed_excluded": 0, "other_room": 0, "undated": 0, "past": 0, "far_future": 0 },
+      "checks": [],
+      "outcome": "error",
+      "compared_with": null,
+      "event_changes": null,
+      "previous_content_hash": null,
+      "content_hash": null,
+      "stamped": false,
+      "failure_recorded": false,
+      "reason": "GET /venues/905/shows gave no usable total, so the count check cannot run"
+    }
+  ],
+  "no_adapter": [],
+  "summary": { "sources": 2, "unchanged": 1, "changed": 0, "failed": 0, "errors": 1, "no_adapter": 0 }
+}
