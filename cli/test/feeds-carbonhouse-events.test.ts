@@ -236,6 +236,35 @@ describe("carbonhouse-events: events_ajax answers", () => {
     expect(page.events[0].ticketUrl).toBe("https://t.test/1");
   });
 
+  test("a same-field element inside another is read in its place, a sibling the parser never closed included", () => {
+    const nestedDate = card("a", '<div class="date"><span class="date">Fri, Jan 1, 2027</span> <span class="time">Doors 7 PM</span></div>');
+    const unclosedAge = card("b", labelled("January 7 2027"), '<p class="age">All Ages<p class="age">21+</p>');
+    const unclosedTicket = card(
+      "c",
+      labelled("January 7 2027"),
+      '<a class="tickets" href="https://t.test/1">Buy<a class="tickets" href="https://t.test/2">Cancelled</a>',
+    );
+    const [date, age, ticket] = parse(ajax(nestedDate, unclosedAge, unclosedTicket), NEUMOS_AJAX).events;
+    expect([date.date, date.doorsAt]).toEqual(["2027-01-01", "7:00 PM"]);
+    expect(age.ageRequirement).toBe("21+");
+    expect([ticket.ticketUrl, ticket.feedExcluded]).toEqual(["https://t.test/1", "cancelled"]);
+  });
+
+  test("only the card's first h4 is read: the recorded support classes always, any other only when it opens as a support line", () => {
+    const h4 = (slug: string, markup: string) => card(slug, labelled("January 7 2027"), markup);
+    const events = parse(
+      ajax(
+        h4("animated", '<h4 class="animated">Searows, Post Animal</h4>'),
+        h4("bare", "<h4>The Farewell Tour</h4>"),
+        h4("bare-with", "<h4>with Other Band</h4>"),
+        h4("supported", '<h4 class="tagline">Supported by Kyle Dion</h4>'),
+        h4("empty-first", '<h4 class="supporting"></h4><div class="promo"><h4 class="supporting">Sold Out</h4></div>'),
+      ),
+      NEUMOS_AJAX,
+    ).events;
+    expect(events.map((e) => e.acts.slice(1).map((a) => a.name))).toEqual([["Searows, Post Animal"], [], ["Other Band"], ["Kyle Dion"], []]);
+  });
+
   test("a card that opens inside another fails the page", () => {
     const nested = `<div class="eventItem entry"><h3>A</h3>${card("b", labelled("January 7 2027"))}</div>`;
     expect(() => parse(ajax(nested), NEUMOS_AJAX)).toThrow(/opens inside another card/);
@@ -325,6 +354,9 @@ describe("carbonhouse-events: dates", () => {
     expect(readDateBlock(printed('<span class="m-date__month">Jan</span><span class="m-date__day">7</span><span class="m-date__year">2027</span>'))).toBe(
       "2027-01-07",
     );
+    expect(readDateBlock(printed("Fri, Jan 1<sup>st</sup>, 2027"))).toBe("2027-01-01");
+    expect(readDateBlock(printed("<span>Dec</span>. 22, 2026"))).toBe("2026-12-22");
+    expect(readDateBlock(printed("<span>Jan</span> <b>Late</b>"))).toBe("Jan Late");
   });
 
   test("no year: a weekday picks the one year it fits, a stale card from last year included", () => {
@@ -333,7 +365,7 @@ describe("carbonhouse-events: dates", () => {
     expect(readDateBlock(printed("Thu. Dec 31"), "2027-01-02")).toBe("2026-12-31");
     expect(readDateBlock(printed("Mon. Dec 21"))).toBe("2026-12-21");
     expect(readDateBlock(printed("Sat. Jan 15"))).toBe("2028-01-15");
-    expect(readDateBlock(printed("Sat. Jan 15"), "2026-06-01", "2027-12-01")).toBe("Sat. Jan 15");
+    expect(readDateBlock(printed("Sat. Jan 15"), "2026-06-01", "2027-12-01")).toBe("2028-01-15");
   });
 
   test("a range with no year is settled on its last night, so a run still on is this year's", () => {
@@ -398,6 +430,8 @@ describe("carbonhouse-events: walking the pages", () => {
     expect(at("May 1 2028", "June 22 2028").nextUrl).toBeUndefined();
     expect(at("June 22 2028", "TBA").nextUrl).toBeUndefined();
     expect(at("May 1 2028", "June 21 2028").nextUrl).toBe(ajaxAt(2, 2));
+    const weekdayOnly = parse(ajax(card("w", printed("Sat. Jun 24"))), ajaxAt(0, 1));
+    expect([weekdayOnly.events[0].date, weekdayOnly.nextUrl]).toEqual(["2028-06-24", undefined]);
     const full = `<div class="eventList event_list">${card("a", labelled("June 22 2028"))}</div><button id="loadMoreEvents" data-offset="1" data-increment="1"></button>`;
     expect(parse(full, TROUBADOUR).nextUrl).toBeUndefined();
   });

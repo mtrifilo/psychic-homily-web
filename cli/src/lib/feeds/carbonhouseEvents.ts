@@ -37,27 +37,30 @@
  * theme marks cards with both, the older with entry alone). A card that opens
  * inside another card fails the page. Nothing inside script, style, noscript
  * or template is read (the search overlay's templates hold div.entry too).
- * Every field is read from its first non-empty element in the card; field text
- * joins its text nodes as written, except the date block's, where each child
- * element's edge is a space:
+ * Every field is read from its first non-empty element in the card (where one
+ * sits inside another of the same field, the inner one). Field text joins its
+ * text nodes as written, a <br> as a space; a date block is read with each
+ * child element's edge as a space, else, when that is not a day, with none:
  *  - the first h3: the title, and the bill's lead acts (the text before its
  *    subtitle, split by the shared rule);
- *  - the first h4: support acts, split by the shared rule, a leading "support
- *    from" or "supported by" taken off. The newer theme's h4.tagline mixes
- *    tour names, blurbs and support lines, so a tagline is read only when it
- *    opens with "with", "w/" or a special guest label; every other h4 (the
- *    older theme's h4.supporting and h4.animated) is a support line.
+ *  - the card's first h4 only, empty or not: support acts, split by the
+ *    shared rule, a leading "support from" or "supported by" taken off. The
+ *    classes recorded holding only support lines (the older theme's
+ *    h4.supporting and h4.animated) are always read; any other h4, the newer
+ *    theme's h4.tagline among them, mixes tour names, blurbs and support
+ *    lines, so it is read only when it opens with "with", "w/", a special
+ *    guest label, "support from" or "supported by".
  *  - .date: the day, from its aria-label ("January 7 2027", "December 22 to
  *    December 24 2026") when it has one, else its text ("Tue. Dec 22", "Fri,
  *    Jan 1, 2027", "Dec. 21 , 2026 / 6:30 PM"). A range gives its first day
  *    (later nights are not listed apart, so they are not guessed), its year
  *    settled on its last day, so a run still on is this year's. With no
  *    year, a printed weekday picks the one year from last year to the year
- *    after next (that one only before the bound) whose date falls on it; with
- *    no weekday either, the year is this year's, or next year's when the month
- *    and day fall before today's, as the ticketweb-list reader does. A stated
- *    weekday must match the day. A day that fails any of this is passed on as
- *    printed, so the runner's date check reports it.
+ *    after next whose date falls on it (the screen drops one past the bound);
+ *    with no weekday either, the year is this year's, or next year's when the
+ *    month and day fall before today's, as the ticketweb-list reader does. A
+ *    stated weekday must match the day. A day that fails any of this is
+ *    passed on as printed, so the runner's date check reports it.
  *  - .time ("Doors: 9:00 PM", "Show 8:00 PM"): doors_at and music_at, each
  *    only where its label is printed;
  *  - .age: the age requirement;
@@ -180,7 +183,7 @@ function fullPage(body: string, context: FeedPageContext): FeedPage {
  * undated or unreadable last card does not keep the walk going.
  */
 function reachesBound(events: FeedEvent[], boundDay: string): boolean {
-  return events.some((e) => e.date !== null && /^\d{4}-\d{2}-\d{2}$/.test(e.date) && e.date >= boundDay);
+  return events.some((e) => e.date !== null && ISO_DAY.test(e.date) && e.date >= boundDay);
 }
 
 /** The #loadMoreEvents button's data attributes, by name without "data-". */
@@ -221,7 +224,9 @@ type Field = "title" | "support" | "date" | "time" | "age" | "location" | "venue
 interface Card {
   /** Each field's raw text (entities not yet decoded), from its first non-empty element in the card. */
   text: Partial<Record<Field, string>>;
-  /** The class tokens of the h4 the support text came from. */
+  /** Whether the card's first h4 has opened: only that one is read. */
+  h4Seen: boolean;
+  /** The class tokens of the card's first h4. */
   supportClasses: string[];
   /** The first non-empty aria-label of a .date element. */
   dateLabel?: string;
@@ -284,13 +289,13 @@ function readPage(html: string): PageRead {
       if (tag === "br") for (const capture of captures) capture.parts.push(" ");
       return;
     }
-    // A date block's parts sit in sibling spans ("Jan" "7" "2027"); a space at each child's edges keeps them apart.
+    // A date block's parts may sit in sibling spans ("Jan" "7" "2027"); its child edges are marked for readDateText.
     const dateCapture = captures.find((c) => c.field === "date");
     const classes = new Set((el.getAttribute("class") ?? "").split(/\s+/).filter(Boolean));
     const ends: (() => void)[] = [];
     if (dateCapture !== undefined) {
-      dateCapture.parts.push(" ");
-      ends.push(() => void dateCapture.parts.push(" "));
+      dateCapture.parts.push(DATE_EDGE);
+      ends.push(() => void dateCapture.parts.push(DATE_EDGE));
     }
 
     if (UNREAD_TAGS.has(tag)) {
@@ -307,7 +312,7 @@ function readPage(html: string): PageRead {
       if (card !== undefined) {
         nestedCard = true;
       } else {
-        const opened: Card = { text: {}, supportClasses: [], ticketTexts: [], canceledFlag: false };
+        const opened: Card = { text: {}, h4Seen: false, supportClasses: [], ticketTexts: [], canceledFlag: false };
         cards.push(opened);
         card = opened;
         ends.push(() => {
@@ -317,16 +322,19 @@ function readPage(html: string): PageRead {
       }
     } else if (card !== undefined) {
       const current = card;
-      // One open capture per field: each text chunk goes to every open capture, so nested copies would make a page quadratic.
       for (const field of fieldsOf(tag, classes)) {
-        if (current.text[field] !== undefined || captures.some((c) => c.field === field)) continue;
+        if (field === "support") {
+          if (current.h4Seen) continue;
+          current.h4Seen = true;
+          current.supportClasses = [...classes];
+        }
+        if (current.text[field] !== undefined) continue;
+        if (restartInner(field, ends)) continue;
         const capture: Capture = {
           field,
           parts: [],
           done(text) {
-            if (cleanHtmlText(text) === "" || current.text[field] !== undefined) return;
-            current.text[field] = text;
-            if (field === "support") current.supportClasses = [...classes];
+            if (cleanHtmlText(text) !== "" && current.text[field] === undefined) current.text[field] = text;
           },
         };
         captures.push(capture);
@@ -342,7 +350,7 @@ function readPage(html: string): PageRead {
         if (classes.has("tickets")) {
           if (current.ticketHref === undefined && httpUrl(href)) current.ticketHref = href;
           if ((el.getAttribute("data-canceled") ?? "").trim().toLowerCase() === "true") current.canceledFlag = true;
-          if (!captures.some((c) => c.field === "ticket")) {
+          if (!restartInner("ticket", ends)) {
             const capture: Capture = { field: "ticket", parts: [], done: (text) => void current.ticketTexts.push(text) };
             captures.push(capture);
             ends.push(() => finish(capture));
@@ -354,10 +362,27 @@ function readPage(html: string): PageRead {
     if (ends.length > 0) el.onEndTag(() => ends.forEach((end) => end()));
   };
 
+  /**
+   * One open capture per field, since each text chunk goes to every open
+   * capture and nested copies would make a page quadratic. A same-field
+   * element opening inside an open capture (nested, or after a sibling whose
+   * end tag the parser never reported) restarts it on the inner element, so
+   * the innermost one is read. False when no capture for the field is open.
+   */
+  const restartInner = (field: Capture["field"], ends: (() => void)[]): boolean => {
+    const open = captures.find((c) => c.field === field);
+    if (open === undefined) return false;
+    open.parts.length = 0;
+    ends.push(() => finish(open));
+    return true;
+  };
+
+  /** Hand a capture its text once, at the first end that closes it. */
   const finish = (capture: Capture) => {
-    capture.done(capture.parts.join(""));
     const at = captures.indexOf(capture);
-    if (at !== -1) captures.splice(at, 1);
+    if (at === -1) return;
+    captures.splice(at, 1);
+    capture.done(capture.parts.join(""));
   };
 
   try {
@@ -394,7 +419,8 @@ function attribute(el: HTMLRewriterTypes.Element, name: string): string | undefi
 function toEvent(card: Card, window: DateWindow): FeedEvent {
   const title = cleanHtmlText(card.text.title);
   const acts = billActs(title, supportLine(card));
-  const event: FeedEvent = { date: readDay(cleanHtmlText(card.dateLabel ?? card.text.date), window), acts };
+  const date = card.dateLabel !== undefined ? readDay(cleanHtmlText(card.dateLabel), window) : readDateText(card.text.date, window);
+  const event: FeedEvent = { date, acts };
   const eventTitle = titleBeyondAct(title, acts[0]?.name);
   if (eventTitle) event.title = eventTitle;
   const times = cleanHtmlText(card.text.time);
@@ -426,16 +452,18 @@ function cancellation(card: Card): string | undefined {
   return undefined;
 }
 
-/** A line that opens as a support line does: "with", "w/" or a special guest label. */
-const SUPPORT_OPENING = /^(?:with\b|w\/|(?:(?:&|and)\s+)?special\s+guests?\b)/i;
+/** A line that opens as a support line does: "with", "w/", a special guest label, or "support from" / "supported by". */
+const SUPPORT_OPENING = /^(?:with\b|w\/|(?:(?:&|and)\s+)?special\s+guests?\b|support(?:ed)?\s+(?:from|by)\b)/i;
 /** "support from" / "supported by" after the shared reader has taken off "with": a label, not part of a name. */
 const SUPPORT_LABEL = /^(?:support(?:ed)?\s+(?:from|by)\b\s*:?\s*)/i;
+/** The h4 classes recorded holding only support lines (Sinclair's h4.supporting, Showbox's h4.animated). */
+const SUPPORT_CLASSES = ["supporting", "animated"];
 
-/** The h4 text when it is a support line (see the header), else "". */
+/** The card's first h4 text when it is a support line (see the header), else "". */
 function supportLine(card: Card): string {
   const text = cleanHtmlText(card.text.support);
   if (text === "") return "";
-  return !card.supportClasses.includes("tagline") || SUPPORT_OPENING.test(text) ? text : "";
+  return card.supportClasses.some((c) => SUPPORT_CLASSES.includes(c)) || SUPPORT_OPENING.test(text) ? text : "";
 }
 
 function billActs(title: string, support: string): FeedAct[] {
@@ -487,6 +515,24 @@ const DAY_RANGE = new RegExp(
   "i",
 );
 
+/** Marks a child element's edge inside a date block's text; cleanText reads it as a space. */
+const DATE_EDGE = "\u0001";
+
+/**
+ * A date block's text read with each child edge as a space ("Jan" "7"
+ * "2027"), or, when that does not read as a day, with no space there
+ * ("Jan 7<sup>th</sup>"). The spaced text is what is passed on when neither
+ * reads.
+ */
+function readDateText(raw: string | undefined, window: DateWindow): string | null {
+  const spaced = readDay(cleanHtmlText(raw), window);
+  if (spaced === null || ISO_DAY.test(spaced)) return spaced;
+  const joined = readDay(cleanHtmlText(raw?.replaceAll(DATE_EDGE, "")), window);
+  return joined !== null && ISO_DAY.test(joined) ? joined : spaced;
+}
+
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
 /**
  * The card's day as YYYY-MM-DD, null when the card states none (or "TBA"),
  * or the text as printed when it cannot be read as one day (see the header).
@@ -525,9 +571,8 @@ function dayOf(month: number, day: number, year: number | undefined, weekday: st
   if (year !== undefined) {
     chosen = fits(year) ? year : undefined;
   } else if (weekdayNumber !== undefined) {
-    // A date keeps its weekday for no two of four years running, so at most one candidate fits.
-    const inWindow = (y: number) => `${String(y).padStart(4, "0")}-${pad(month)}-${pad(day)}` < window.boundDay;
-    const candidates = [runYear - 1, runYear, runYear + 1, runYear + 2].filter((y) => fits(y) && (y <= runYear + 1 || inWindow(y)));
+    // A date keeps its weekday for no two of four years running, so at most one candidate fits; the screen drops one past the bound.
+    const candidates = [runYear - 1, runYear, runYear + 1, runYear + 2].filter(fits);
     chosen = candidates.length === 1 ? candidates[0] : undefined;
   } else {
     const rolled = rolledYear(month, day, runDate);
