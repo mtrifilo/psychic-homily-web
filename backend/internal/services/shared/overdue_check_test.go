@@ -70,6 +70,9 @@ func newTestHealthCheck(claimer OverdueClaimer) *SweepHealthCheck {
 	if r, ok := claimer.(LoopRegistrar); ok {
 		c.registrar = r
 	}
+	if f, ok := claimer.(FailingClaimer); ok {
+		c.failing = f
+	}
 	return c
 }
 
