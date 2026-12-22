@@ -40,14 +40,17 @@
 // episode's tail, so a later run does not list it again; running the step
 // twice adds nothing the second time. An episode whose fetch returned no plays
 // is left listed. The first fetch that fails stops the run; the episodes done
-// before it stay done, and running the same command again goes on.
+// before it stay done and are no longer listed, so dry-run again and confirm
+// with the new count to go on.
 // playlist_state is not written: a listed episode stays 'complete'.
 //
 // Run order with cmd/dedup-kexp-plays: a re-fetch inserts every play KEXP's
 // answer lists for the episode, including one that dedup removed from this
 // episode because another episode on the station holds the same KEXP play id.
-// The run counts such plays and says so; run the dedup plan step after this
-// step when it reports any.
+// The run counts, for each re-fetched episode, the stored plays another episode
+// on the station also holds; run the dedup plan step after this step when it
+// reports any, and again once every holder started more than 24 hours earlier
+// (dedup leaves younger holders alone).
 package main
 
 import (

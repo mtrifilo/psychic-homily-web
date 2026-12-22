@@ -249,6 +249,7 @@ func (s *RefetchKEXPPlaylistsSuite) TestListingEdges() {
 	tailEndsNow := s.episode(show, "3", complete, at(now.Add(-tail)), at(now.Add(-tail+time.Minute)), "c")
 	s.episode(show, "4", complete, at(end), at(end.Add(tail)), "d")
 	s.episode(show, "5", complete, at(now.Add(-tail+time.Microsecond)), at(now.Add(-tail+time.Minute)), "e")
+	s.episode(show, "6", complete, at(now.Add(-time.Minute)), at(now.Add(-30*time.Second)), "f")
 
 	got, err := listCandidates(s.db, since, now, now)
 	s.Require().NoError(err)
@@ -260,9 +261,9 @@ func (s *RefetchKEXPPlaylistsSuite) TestListingEdges() {
 
 	running, lastEnd, err := tailStillRunning(s.db, since, now, now)
 	s.Require().NoError(err)
-	s.Equal(1, running)
+	s.Equal(2, running)
 	s.Require().NotNil(lastEnd)
-	s.True(lastEnd.Equal(now.Add(time.Microsecond)))
+	s.True(lastEnd.Equal(now.Add(-time.Minute+tail)), "the instant the last running tail ends")
 }
 
 // A re-fetch that adds a play another episode on the station also holds says
@@ -271,15 +272,18 @@ func (s *RefetchKEXPPlaylistsSuite) TestAnAddedPlayHeldByAnotherEpisodeIsReporte
 	fake := newFakeKEXP()
 	sc := s.seed(fake)
 	listed := s.reload(sc.listed)
-	other := s.episode(listed.ShowID, "68660", catalogm.RadioPlaylistStatePartial, listed.EndsAt, listed.PlaylistFetchedAt, "68636-late-1")
+	other := s.episode(listed.ShowID, "68660", catalogm.RadioPlaylistStatePartial, listed.EndsAt, listed.PlaylistFetchedAt, "1", "68636-late-1")
+	// The same KEXP id on another station's episode is not counted.
+	ntsShow := s.reload(sc.nts).ShowID
+	s.episode(ntsShow, "68661", catalogm.RadioPlaylistStatePartial, listed.EndsAt, listed.PlaylistFetchedAt, "68636-late-2")
 
 	var out bytes.Buffer
 	s.Require().NoError(run(s.db, fake, options{since: sc.since, confirm: true, expect: 1}, sc.now, &out))
 	s.Equal(int64(5), s.playsOf(sc.listed))
-	s.Equal(int64(1), s.playsOf(other))
-	s.Contains(out.String(), "added 2 (1 also stored under another episode)")
-	s.Contains(out.String(), "  of them also stored under another episode on the station: 1\n")
-	s.Contains(out.String(), "Run its plan step to review them.")
+	s.Equal(int64(2), s.playsOf(other))
+	s.Contains(out.String(), "added 2  play_count 3 -> 5  also stored under another episode 2")
+	s.Contains(out.String(), "Plays also stored under another episode on the station: 2\n")
+	s.Contains(out.String(), "Run its plan step to review them")
 }
 
 func (s *RefetchKEXPPlaylistsSuite) TestConfirmAddsOnlyTheMissingPlaysAndASecondRunAddsNothing() {
@@ -301,7 +305,7 @@ func (s *RefetchKEXPPlaylistsSuite) TestConfirmAddsOnlyTheMissingPlaysAndASecond
 	s.Equal(catalogm.RadioPlaylistStateComplete, got.PlaylistState)
 	s.Require().NotNil(got.PlaylistFetchedAt)
 	s.True(got.PlaylistFetchedAt.Equal(sc.now), "the re-fetch is stamped with the run's time")
-	s.Contains(out.String(), fmt.Sprintf("episode %d  broadcast 68636  fetched 5 plays, added 2 (0 also stored under another episode)  play_count 3 -> 5", sc.listed))
+	s.Contains(out.String(), fmt.Sprintf("episode %d  broadcast 68636  fetched 5 plays, added 2  play_count 3 -> 5  also stored under another episode 0", sc.listed))
 	s.NotContains(out.String(), "Run its plan step")
 	s.Contains(out.String(), "Plays added:                            2\n")
 

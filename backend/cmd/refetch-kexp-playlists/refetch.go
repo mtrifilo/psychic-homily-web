@@ -91,7 +91,7 @@ type runStats struct {
 	Refetched          int
 	NoPlays            int
 	PlaysAdded         int
-	AddedHeldElsewhere int
+	HeldElsewhere      int
 	MatchPersistErrors int
 }
 
@@ -142,11 +142,6 @@ func run(database *gorm.DB, provider catalog.RadioPlaylistProvider, opts options
 	stats := runStats{Listed: len(candidates)}
 	var stopErr error
 	for _, c := range candidates {
-		var maxPlayID int64
-		if err := database.Raw(`SELECT COALESCE(MAX(id), 0) FROM radio_plays`).Scan(&maxPlayID).Error; err != nil {
-			stopErr = fmt.Errorf("episode %d (broadcast %s): reading the newest play id: %w", c.EpisodeID, c.ExternalID, err)
-			break
-		}
 		res, err := svc.ImportEpisodePlaylistWith(provider, c.ShowID, c.ExternalID)
 		if err != nil {
 			stopErr = fmt.Errorf("episode %d (broadcast %s): %w", c.EpisodeID, c.ExternalID, err)
@@ -159,7 +154,7 @@ func run(database *gorm.DB, provider catalog.RadioPlaylistProvider, opts options
 				c.EpisodeID, c.ExternalID, res.DroppedPlays)
 			continue
 		}
-		heldElsewhere, err := addedPlaysHeldElsewhere(database, c, maxPlayID)
+		heldElsewhere, err := playsHeldElsewhere(database, c)
 		if err != nil {
 			stopErr = fmt.Errorf("episode %d (broadcast %s): plays added (%d), but checking them against other episodes failed: %w",
 				c.EpisodeID, c.ExternalID, res.PlaysCreated, err)
@@ -171,13 +166,14 @@ func run(database *gorm.DB, provider catalog.RadioPlaylistProvider, opts options
 			stopErr = fmt.Errorf("episode %d (broadcast %s): plays added (%d), but recording the re-fetch failed: %w",
 				c.EpisodeID, c.ExternalID, res.PlaysCreated, err)
 			stats.PlaysAdded += res.PlaysCreated
+			stats.HeldElsewhere += heldElsewhere
 			break
 		}
 		stats.Refetched++
 		stats.PlaysAdded += res.PlaysCreated
-		stats.AddedHeldElsewhere += heldElsewhere
-		p("  episode %d  broadcast %s  fetched %d plays, added %d (%d also stored under another episode)  play_count %d -> %d  dropped %d  truncated %d  match errors %d\n",
-			c.EpisodeID, c.ExternalID, res.PlaysImported, res.PlaysCreated, heldElsewhere, c.PlayCount, playCount,
+		stats.HeldElsewhere += heldElsewhere
+		p("  episode %d  broadcast %s  fetched %d plays, added %d  play_count %d -> %d  also stored under another episode %d  dropped %d  truncated %d  match errors %d\n",
+			c.EpisodeID, c.ExternalID, res.PlaysImported, res.PlaysCreated, c.PlayCount, playCount, heldElsewhere,
 			res.DroppedPlays, res.TruncatedPlays, res.MatchPersistErrors)
 	}
 
@@ -186,14 +182,15 @@ func run(database *gorm.DB, provider catalog.RadioPlaylistProvider, opts options
 	p("Episodes re-fetched:                    %d\n", stats.Refetched)
 	p("Episodes whose answer held no plays:    %d\n", stats.NoPlays)
 	p("Plays added:                            %d\n", stats.PlaysAdded)
-	p("  of them also stored under another episode on the station: %d\n", stats.AddedHeldElsewhere)
+	p("Plays also stored under another episode on the station: %d\n", stats.HeldElsewhere)
 	p("Match persist errors:                   %d\n", stats.MatchPersistErrors)
-	if stopErr != nil {
-		p("\nSTOPPED: %v\nThe episodes above are done; running the same command again goes on with the rest.\n", stopErr)
-		return stopErr
+	if stats.HeldElsewhere > 0 {
+		p("\nSome re-fetched episodes hold plays that another episode on the same station also holds (possibly a copy cmd/dedup-kexp-plays removed and the re-fetch put back). " +
+			"Run its plan step to review them; it leaves a play alone while any holder started less than 24 hours earlier, so plan again once they are older.\n")
 	}
-	if stats.AddedHeldElsewhere > 0 {
-		p("\nSome added plays are also stored under another episode on the same station (a copy cmd/dedup-kexp-plays may have removed). Run its plan step to review them.\n")
+	if stopErr != nil {
+		p("\nSTOPPED: %v\nThe episodes above are done and a later run no longer lists them. Dry-run again and confirm with the count it prints to go on with the rest.\n", stopErr)
+		return stopErr
 	}
 	if stats.PlaysAdded > 0 {
 		p("\nStill stale until their own jobs next run: derived tracks (radio tracks rebuild) and radio co-play between artists (affinity cycle).\n")
@@ -201,21 +198,22 @@ func run(database *gorm.DB, provider catalog.RadioPlaylistProvider, opts options
 	return nil
 }
 
-// addedPlaysHeldElsewhere counts the plays the re-fetch added to c (rows newer
-// than maxPlayID) whose provider play id is also stored under another episode
-// on c's station.
-func addedPlaysHeldElsewhere(database *gorm.DB, c candidate, maxPlayID int64) (int, error) {
+// playsHeldElsewhere counts c's stored plays whose provider play id is also
+// stored under another episode on c's station. It counts every stored play,
+// not only those the re-fetch added, so a run that stops after the import
+// still reports them on the next run's episodes or in a dedup plan.
+func playsHeldElsewhere(database *gorm.DB, c candidate) (int, error) {
 	var n int
 	err := database.Raw(`
 		SELECT COUNT(*)
 		FROM radio_plays p
-		WHERE p.episode_id = ? AND p.id > ? AND p.provider_play_id IS NOT NULL
+		WHERE p.episode_id = ? AND btrim(COALESCE(p.provider_play_id, '')) <> ''
 		  AND EXISTS (
 		    SELECT 1 FROM radio_plays o
 		    JOIN radio_episodes oe ON oe.id = o.episode_id
 		    JOIN radio_shows os ON os.id = oe.show_id
 		    WHERE o.provider_play_id = p.provider_play_id AND o.episode_id <> p.episode_id AND os.station_id = ?)`,
-		c.EpisodeID, maxPlayID, c.StationID).Scan(&n).Error
+		c.EpisodeID, c.StationID).Scan(&n).Error
 	return n, err
 }
 
