@@ -215,7 +215,71 @@ func (s *RefetchKEXPPlaylistsSuite) TestDryRunListsAndWritesNothing() {
 	s.Equal(0, fake.totalCalls(), "a dry run fetches nothing")
 	s.Contains(out.String(), "Episodes listed: 1\n")
 	s.Contains(out.String(), fmt.Sprintf("episode %d  broadcast 68636", sc.listed))
-	s.Contains(out.String(), "DRY RUN")
+	tailRunning := s.reload(sc.tailRunning)
+	s.Contains(out.String(), fmt.Sprintf("NOT LISTED YET: 1 episode(s) in the window settled inside a tail that has not ended. Run again at or after %s",
+		tailRunning.EndsAt.Add(catalogm.RadioPlaylistSettleTail).UTC().Format(time.RFC3339)))
+	s.Contains(out.String(), "re-run with --confirm --expect 1")
+}
+
+func (s *RefetchKEXPPlaylistsSuite) TestConfirmWithAWrongExpectFetchesNothing() {
+	fake := newFakeKEXP()
+	sc := s.seed(fake)
+	before := s.tableState()
+
+	var out bytes.Buffer
+	err := run(s.db, fake, options{since: sc.since, confirm: true, expect: 2}, sc.now, &out)
+	s.Require().Error(err)
+	s.Contains(err.Error(), "--expect 2, but this run lists 1 episodes")
+	s.Equal(before, s.tableState())
+	s.Equal(0, fake.totalCalls())
+}
+
+// The listing's edges: settled before the end and settled exactly at --since
+// are listed, a tail ending exactly at the run's time has passed, and a fetch
+// exactly at the tail's end did not settle inside it.
+func (s *RefetchKEXPPlaylistsSuite) TestListingEdges() {
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	since := now.Add(-24 * time.Hour)
+	show := s.show(s.station("KEXP", catalogm.PlaylistSourceKEXP), "The Morning Show")
+	complete := catalogm.RadioPlaylistStateComplete
+	tail := catalogm.RadioPlaylistSettleTail
+	end := now.Add(-3 * time.Hour)
+	beforeEnd := s.episode(show, "1", complete, at(end), at(end.Add(-time.Minute)), "a")
+	atSince := s.episode(show, "2", complete, at(since.Add(-time.Minute)), at(since), "b")
+	tailEndsNow := s.episode(show, "3", complete, at(now.Add(-tail)), at(now.Add(-tail+time.Minute)), "c")
+	s.episode(show, "4", complete, at(end), at(end.Add(tail)), "d")
+	s.episode(show, "5", complete, at(now.Add(-tail+time.Microsecond)), at(now.Add(-tail+time.Minute)), "e")
+
+	got, err := listCandidates(s.db, since, now, now)
+	s.Require().NoError(err)
+	ids := []uint{}
+	for _, c := range got {
+		ids = append(ids, c.EpisodeID)
+	}
+	s.ElementsMatch([]uint{beforeEnd, atSince, tailEndsNow}, ids)
+
+	running, lastEnd, err := tailStillRunning(s.db, since, now, now)
+	s.Require().NoError(err)
+	s.Equal(1, running)
+	s.Require().NotNil(lastEnd)
+	s.True(lastEnd.Equal(now.Add(time.Microsecond)))
+}
+
+// A re-fetch that adds a play another episode on the station also holds says
+// so, because that copy may be one cmd/dedup-kexp-plays removed.
+func (s *RefetchKEXPPlaylistsSuite) TestAnAddedPlayHeldByAnotherEpisodeIsReported() {
+	fake := newFakeKEXP()
+	sc := s.seed(fake)
+	listed := s.reload(sc.listed)
+	other := s.episode(listed.ShowID, "68660", catalogm.RadioPlaylistStatePartial, listed.EndsAt, listed.PlaylistFetchedAt, "68636-late-1")
+
+	var out bytes.Buffer
+	s.Require().NoError(run(s.db, fake, options{since: sc.since, confirm: true, expect: 1}, sc.now, &out))
+	s.Equal(int64(5), s.playsOf(sc.listed))
+	s.Equal(int64(1), s.playsOf(other))
+	s.Contains(out.String(), "added 2 (1 also stored under another episode)")
+	s.Contains(out.String(), "  of them also stored under another episode on the station: 1\n")
+	s.Contains(out.String(), "Run its plan step to review them.")
 }
 
 func (s *RefetchKEXPPlaylistsSuite) TestConfirmAddsOnlyTheMissingPlaysAndASecondRunAddsNothing() {
@@ -228,7 +292,7 @@ func (s *RefetchKEXPPlaylistsSuite) TestConfirmAddsOnlyTheMissingPlaysAndASecond
 	}
 
 	var out bytes.Buffer
-	s.Require().NoError(run(s.db, fake, options{since: sc.since, confirm: true}, sc.now, &out))
+	s.Require().NoError(run(s.db, fake, options{since: sc.since, confirm: true, expect: 1}, sc.now, &out))
 
 	s.Equal(map[string]int{"68636": 1}, fake.calls, "only the listed episode is fetched, once")
 	s.Equal(int64(5), s.playsOf(sc.listed), "the two late-filed plays are added beside the three stored")
@@ -237,8 +301,9 @@ func (s *RefetchKEXPPlaylistsSuite) TestConfirmAddsOnlyTheMissingPlaysAndASecond
 	s.Equal(catalogm.RadioPlaylistStateComplete, got.PlaylistState)
 	s.Require().NotNil(got.PlaylistFetchedAt)
 	s.True(got.PlaylistFetchedAt.Equal(sc.now), "the re-fetch is stamped with the run's time")
-	s.Contains(out.String(), fmt.Sprintf("episode %d  broadcast 68636  fetched 5 plays, added 2  play_count 3 -> 5", sc.listed))
-	s.Contains(out.String(), "Plays added:                           2\n")
+	s.Contains(out.String(), fmt.Sprintf("episode %d  broadcast 68636  fetched 5 plays, added 2 (0 also stored under another episode)  play_count 3 -> 5", sc.listed))
+	s.NotContains(out.String(), "Run its plan step")
+	s.Contains(out.String(), "Plays added:                            2\n")
 
 	for _, id := range untouched {
 		after := s.reload(id)
@@ -251,11 +316,11 @@ func (s *RefetchKEXPPlaylistsSuite) TestConfirmAddsOnlyTheMissingPlaysAndASecond
 	// A second run lists nothing, fetches nothing and adds nothing.
 	before := s.tableState()
 	out.Reset()
-	s.Require().NoError(run(s.db, fake, options{since: sc.since, confirm: true}, sc.now.Add(time.Minute), &out))
+	s.Require().NoError(run(s.db, fake, options{since: sc.since, confirm: true, expect: 0}, sc.now.Add(time.Minute), &out))
 	s.Equal(before, s.tableState(), "the second run writes nothing")
 	s.Equal(map[string]int{"68636": 1}, fake.calls, "the second run fetches nothing")
 	s.Contains(out.String(), "Episodes listed: 0\n")
-	s.Contains(out.String(), "Plays added:                           0\n")
+	s.Contains(out.String(), "Plays added:                            0\n")
 
 	// The import path itself adds nothing on a repeat fetch of the same answer.
 	res, err := catalog.NewRadioService(s.db).ImportEpisodePlaylistWith(fake, got.ShowID, "68636")
@@ -286,9 +351,9 @@ func (s *RefetchKEXPPlaylistsSuite) TestAnEmptyAnswerLeavesTheEpisodeListed() {
 	before := s.tableState()
 
 	var out bytes.Buffer
-	s.Require().NoError(run(s.db, fake, options{since: sc.since, confirm: true}, sc.now, &out))
+	s.Require().NoError(run(s.db, fake, options{since: sc.since, confirm: true, expect: 1}, sc.now, &out))
 	s.Equal(before, s.tableState(), "an empty answer adds no plays and stamps nothing")
-	s.Contains(out.String(), "the provider returned no plays")
+	s.Contains(out.String(), "the answer held no storable plays")
 
 	out.Reset()
 	s.Require().NoError(run(s.db, fake, options{since: sc.since}, sc.now, &out))
@@ -306,7 +371,7 @@ func (s *RefetchKEXPPlaylistsSuite) TestAFailedFetchStopsTheRun() {
 	fake.failOn["68636"] = true
 
 	var out bytes.Buffer
-	err := run(s.db, fake, options{since: sc.since, confirm: true}, sc.now, &out)
+	err := run(s.db, fake, options{since: sc.since, confirm: true, expect: 2}, sc.now, &out)
 	s.Require().Error(err)
 	s.Contains(out.String(), "STOPPED")
 	s.Equal(0, fake.calls["68650"], "nothing is fetched after a failure")
@@ -326,9 +391,13 @@ func TestParseOptions(t *testing.T) {
 		{"no since", options{envFile: ".env.x"}, "", "", "--since is required"},
 		{"bad since", options{envFile: ".env.x"}, "yesterday", "", "not an RFC 3339 time"},
 		{"until before since", options{envFile: ".env.x"}, "2026-12-21T05:30:00Z", "2026-12-21T05:00:00Z", "is not after --since"},
-		{"fake API on a dry run", options{envFile: ".env.x", kexpBaseURL: "http://127.0.0.1:9"}, "2026-12-21T05:30:00Z", "", "applies only with --confirm"},
-		{"fake API off loopback", options{envFile: ".env.x", confirm: true, kexpBaseURL: "https://api.kexp.org"}, "2026-12-21T05:30:00Z", "", "must be a loopback address"},
-		{"ok", options{envFile: ".env.x", confirm: true, kexpBaseURL: "http://127.0.0.1:9"}, "2026-12-21T05:30:00Z", "2026-12-22T00:00:00Z", ""},
+		{"fake API on a dry run", options{envFile: ".env.x", expect: -1, kexpBaseURL: "http://127.0.0.1:9"}, "2026-12-21T05:30:00Z", "", "applies only with --confirm"},
+		{"fake API off loopback", options{envFile: ".env.x", confirm: true, kexpBaseURL: "https://api.kexp.org"}, "2026-12-21T05:30:00Z", "", "must be a loopback IP address"},
+		{"fake API by name", options{envFile: ".env.x", confirm: true, kexpBaseURL: "http://localhost:9"}, "2026-12-21T05:30:00Z", "", "must be a loopback IP address"},
+		{"confirm without expect", options{envFile: ".env.x", confirm: true, expect: -1}, "2026-12-21T05:30:00Z", "", "--confirm needs --expect"},
+		{"expect on a dry run", options{envFile: ".env.x", expect: 3}, "2026-12-21T05:30:00Z", "", "--expect applies only with --confirm"},
+		{"dry run", options{envFile: ".env.x", expect: -1}, "2026-12-21T05:30:00Z", "", ""},
+		{"ok", options{envFile: ".env.x", confirm: true, expect: 4, kexpBaseURL: "http://127.0.0.1:9"}, "2026-12-21T05:30:00Z", "2026-12-22T00:00:00Z", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

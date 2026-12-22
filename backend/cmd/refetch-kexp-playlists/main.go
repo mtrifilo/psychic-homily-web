@@ -8,13 +8,21 @@
 // Which episodes are listed: on a station whose playlist source is KEXP's API,
 // playlist_state 'complete', an external id and an ends_at, a
 // playlist_fetched_at inside [--since, --until) and before ends_at plus the
-// settle tail, and a tail that has passed when the run starts.
+// settle tail, and a tail that has passed when the run starts. Episodes in the
+// window whose tail has not passed are counted and reported as not listed yet,
+// with the instant from which a run includes them, so run the step at least one
+// settle tail after the server that settles inside the tail has stopped.
+// Episodes with no stored end have no tail and are never listed.
 //
 // Usage:
 //
-//	go run ./cmd/refetch-kexp-playlists --env FILE --since 2026-12-21T05:30:00Z                    # dry run (default): lists, fetches nothing, writes nothing
-//	go run ./cmd/refetch-kexp-playlists --env FILE --since 2026-12-21T05:30:00Z --confirm          # re-fetch each listed episode once
-//	go run ./cmd/refetch-kexp-playlists ... --until 2026-12-23T00:00:00Z                           # end of the window (default: now)
+//	go run ./cmd/refetch-kexp-playlists --env FILE --since 2026-12-21T05:30:00Z                          # dry run (default): lists, fetches nothing, writes nothing
+//	go run ./cmd/refetch-kexp-playlists --env FILE --since 2026-12-21T05:30:00Z --confirm --expect N     # re-fetch each listed episode once
+//	go run ./cmd/refetch-kexp-playlists ... --until 2026-12-23T00:00:00Z                                 # end of the window (default: now)
+//
+// --expect is required with --confirm: the number of episodes the dry run
+// listed. A live run that lists a different number refuses to fetch anything,
+// so it never acts on an episode the operator was not shown.
 //
 // --env is required on every run, dry run included: the file names the
 // database, overrides an exported DATABASE_URL, and is refused when it sets no
@@ -23,16 +31,23 @@
 // read.
 //
 // --confirm fetches each listed episode from KEXP one at a time through the
-// importer's provider, whose requests wait on its rate limiter, and inserts
+// importer's provider, whose requests wait on its own rate limiter (not shared
+// with a running server's, so KEXP can see both at once), and inserts
 // the plays the episode does not hold yet (ON CONFLICT DO NOTHING), then
 // matches them. For each episode it prints how many plays it added. When the
 // fetch returned plays it sets play_count to at least the stored row count
-// and stamps playlist_fetched_at with the run's time, which is past the
+// and stamps playlist_fetched_at with the run's start, which is past the
 // episode's tail, so a later run does not list it again; running the step
 // twice adds nothing the second time. An episode whose fetch returned no plays
 // is left listed. The first fetch that fails stops the run; the episodes done
 // before it stay done, and running the same command again goes on.
 // playlist_state is not written: a listed episode stays 'complete'.
+//
+// Run order with cmd/dedup-kexp-plays: a re-fetch inserts every play KEXP's
+// answer lists for the episode, including one that dedup removed from this
+// episode because another episode on the station holds the same KEXP play id.
+// The run counts such plays and says so; run the dedup plan step after this
+// step when it reports any.
 package main
 
 import (
@@ -60,6 +75,7 @@ type options struct {
 	confirm     bool
 	since       time.Time
 	until       time.Time // zero: the run's start
+	expect      int       // with confirm: the episode count the dry run listed; -1 when unset
 	kexpBaseURL string
 }
 
@@ -72,7 +88,8 @@ func main() {
 	flag.BoolVar(&opts.confirm, "confirm", false, "Re-fetch each listed episode once (default: dry run, list only)")
 	flag.StringVar(&sinceRaw, "since", "", "Start of the window, RFC 3339 (required): episodes whose playlist settled at or after it")
 	flag.StringVar(&untilR, "until", "", "End of the window, RFC 3339, exclusive (default: now)")
-	flag.StringVar(&opts.kexpBaseURL, "kexp-base-url", "", "Loopback base URL of a fake KEXP API, for local testing only")
+	flag.IntVar(&opts.expect, "expect", -1, "With --confirm (required): the number of episodes the dry run listed")
+	flag.StringVar(&opts.kexpBaseURL, "kexp-base-url", "", "Loopback base URL of a fake KEXP API (an IP literal), for local testing only")
 	flag.Parse()
 
 	if err := parseOptions(&opts, sinceRaw, untilR); err != nil {
@@ -133,6 +150,12 @@ func parseOptions(opts *options, sinceRaw, untilRaw string) error {
 		}
 		opts.until = until.UTC()
 	}
+	if opts.confirm && opts.expect < 0 {
+		return errors.New("--confirm needs --expect N: the number of episodes the dry run listed")
+	}
+	if !opts.confirm && opts.expect >= 0 {
+		return errors.New("--expect applies only with --confirm")
+	}
 	if opts.kexpBaseURL != "" {
 		if !opts.confirm {
 			return errors.New("--kexp-base-url applies only with --confirm: a dry run fetches nothing")
@@ -153,7 +176,7 @@ func newProvider(fakeBaseURL string) *catalog.KEXPProvider {
 	return catalog.NewKEXPProviderWithClient(&http.Client{Timeout: 30 * time.Second, Transport: loopbackOnly{base: http.DefaultTransport}}, fakeBaseURL)
 }
 
-// requireLoopback accepts only an http(s) URL on a loopback host: a fake KEXP
+// requireLoopback accepts only an http(s) URL on a loopback IP literal: a fake KEXP
 // API is fetched with no rate limit, so the real API is never reached this way.
 func requireLoopback(raw string) error {
 	u, err := url.Parse(raw)
@@ -161,15 +184,14 @@ func requireLoopback(raw string) error {
 		return fmt.Errorf("--kexp-base-url %q is not an http(s) URL", raw)
 	}
 	if host := u.Hostname(); !isLoopbackHost(host) {
-		return fmt.Errorf("--kexp-base-url must be a loopback address, got host %q", host)
+		return fmt.Errorf("--kexp-base-url must be a loopback IP address such as 127.0.0.1, got host %q", host)
 	}
 	return nil
 }
 
+// isLoopbackHost accepts loopback IP literals only; a name such as "localhost"
+// is resolved elsewhere and could point anywhere.
 func isLoopbackHost(host string) bool {
-	if host == "localhost" {
-		return true
-	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
 }

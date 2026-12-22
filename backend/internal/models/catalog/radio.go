@@ -83,15 +83,17 @@ const (
 	RadioPlaylistStateUnavailable = "unavailable"
 )
 
-// Post-air playlist retry policy (PSY-1562). These three constants plus
-// PlanPlaylistFetch are the WHOLE policy: how often an episode may be re-tried, and
-// the instant past which it never is again. Modeled as consts (like
-// radioCircuitBreakerThreshold), not env-tunable: they are data-quality policy, not
+// Post-air playlist retry policy (PSY-1562). These four constants plus
+// PlanPlaylistFetch are the WHOLE policy: how often an episode may be re-tried, when
+// its playlist can be final, and the instant past which it is never tried again.
+// Modeled as consts (like radioCircuitBreakerThreshold), not env-tunable: they are data-quality policy, not
 // operational cadence. The sweep cadence (interval, lookback) IS env-tunable — see
 // radio_fetch_service.go.
 const (
-	// RadioPlaylistRetryCooldown is the minimum gap between two POST-AIR playlist
-	// fetch attempts on the same episode. Before PSY-1562 there was none, so an
+	// RadioPlaylistRetryCooldown is the minimum gap after a cooled-down POST-AIR
+	// playlist fetch attempt (one that stamps playlist_backfill_attempted_at, see
+	// SettlePlaylistStateAfterFetch) before the next post-air fetch of the same
+	// episode. Before PSY-1562 there was none, so an
 	// episode found empty was re-selected by the very next sweep (hourly) — which is
 	// how 23 stranded episodes produced 269 zero-yield backfill runs a day on
 	// production. Six hours is short enough that the common case (a tracklist
@@ -100,9 +102,9 @@ const (
 	//
 	// The LIVE refresh (PSY-1370) is deliberately NOT cooled down: it exists to
 	// accumulate tracks during the broadcast and terminates on its own at ends_at.
-	// Nor is a post-air fetch inside the settle tail that returned plays: it is not
-	// a failed attempt, and the cooldown would push the final fetch six hours past
-	// the tail (see RadioPlaylistSettleTail).
+	// Nor is a post-air fetch inside the settle tail that returned plays: the tail
+	// holds that episode instead, and a cooldown would push its final fetch six hours
+	// past the tail (see RadioPlaylistSettleTail).
 	RadioPlaylistRetryCooldown = 6 * time.Hour
 
 	// RadioPlaylistGiveUpAfter is how long after an episode finished airing we keep
@@ -136,13 +138,19 @@ const (
 	// ends_at + RadioPlaylistSettleTail; before that it settles 'partial', burns no
 	// attempt and stamps no retry memo, and PlanPlaylistFetch holds the episode until
 	// the tail has passed, so its final fetch is the first one at or after that
-	// instant. The tail exists because a provider can file a play under a broadcast
-	// after the broadcast's end, and a 'complete' playlist is never fetched again.
+	// instant (later only if a retry cooldown from an earlier post-air attempt is
+	// still running). The tail exists because a provider can file a play under a
+	// broadcast after the broadcast's end, and a 'complete' playlist is never fetched
+	// again.
 	//
-	// Invariant: it is never shorter than any provider's fetch tail (the margin past
-	// a broadcast's end that its playlist request reads), or a play inside that
-	// margin could still arrive after the final fetch. An episode with no ends_at
-	// has no tail.
+	// Invariant: it is never shorter than any provider's fetch tail, the margin past
+	// a broadcast's end that its playlist request reads (KEXP's is
+	// kexpPlaylistFetchTail, and KEXP is the only provider whose request reads a time
+	// range), or a play inside that margin could still arrive after the final fetch.
+	// The two margins are measured from different ends: this one from the stored
+	// ends_at, a provider's from the end it reads at fetch time. An episode with no
+	// ends_at has no tail and keeps the rule that any aired fetch with plays is
+	// final.
 	RadioPlaylistSettleTail = 30 * time.Minute
 )
 
@@ -219,9 +227,11 @@ type PlaylistFetchFacts struct {
 	// Attempts is playlist_fetch_attempts, feeding the RadioBackfillMaxAttempts
 	// ceiling only. It is NOT the terminator.
 	Attempts int
-	// LastBackfillAttemptAt is playlist_backfill_attempted_at: when the last POST-AIR
-	// attempt ran. NULL means none has run yet (including rows written before
-	// PSY-1562), which makes the episode immediately eligible once aired.
+	// LastBackfillAttemptAt is playlist_backfill_attempted_at: when the last
+	// cooled-down POST-AIR attempt ran (every post-air fetch except one inside the
+	// settle tail that returned plays). NULL means none has run yet (including rows
+	// written before PSY-1562), so no cooldown applies; a 'partial' playlist inside
+	// its settle tail is still held by the tail.
 	LastBackfillAttemptAt *time.Time
 }
 
@@ -288,17 +298,22 @@ func PlanPlaylistFetch(f PlaylistFetchFacts, now time.Time) PlaylistFetchPlan {
 	if f.LastBackfillAttemptAt != nil && now.Before(f.LastBackfillAttemptAt.Add(RadioPlaylistRetryCooldown)) {
 		return PlaylistFetchPlan{} // cooling down — wants a fetch, just not yet
 	}
-	if f.PlaylistState == RadioPlaylistStatePartial && insidePlaylistSettleTail(f, now) {
-		return PlaylistFetchPlan{} // has plays; the final fetch waits for the tail to pass
+	// The hold keys on the 'partial' label, not on PlayCount: the backfill candidate
+	// scan builds these facts without play_count, and both callers must get the same
+	// answer. 'partial' is the label the state writers give an aired episode that has
+	// plays but no final playlist.
+	if f.PlaylistState == RadioPlaylistStatePartial && beforePlaylistSettleTailEnds(f, now) {
+		return PlaylistFetchPlan{} // the final fetch waits for the tail to pass
 	}
 	return PlaylistFetchPlan{Fetch: true}
 }
 
-// insidePlaylistSettleTail reports whether now is before ends_at +
-// RadioPlaylistSettleTail, the instant from which a playlist can be final. Every
-// caller asks it about an aired episode only, so a true answer means "aired, inside
-// the tail". An episode with no ends_at has no tail.
-func insidePlaylistSettleTail(f PlaylistFetchFacts, now time.Time) bool {
+// beforePlaylistSettleTailEnds reports whether now is before ends_at +
+// RadioPlaylistSettleTail, the instant from which a playlist can be final. It says
+// nothing about the time phase: for a scheduled or live episode it is true as well,
+// so callers ask it only once the episode is known to have aired. An episode with no
+// ends_at has no tail.
+func beforePlaylistSettleTailEnds(f PlaylistFetchFacts, now time.Time) bool {
 	return f.EndsAt != nil && now.Before(f.EndsAt.Add(RadioPlaylistSettleTail))
 }
 
@@ -355,7 +370,7 @@ func SettlePlaylistStateAfterFetch(f PlaylistFetchFacts, hasPlays bool, now time
 	aired := ComputeEpisodeStatus(f.StartsAt, f.EndsAt, RadioPlaylistStatePending, now) == RadioEpisodeStatusAired
 
 	if hasPlays {
-		if !aired || insidePlaylistSettleTail(f, now) {
+		if !aired || beforePlaylistSettleTailEnds(f, now) {
 			return RadioPlaylistStatePartial, f.Attempts, false
 		}
 		return RadioPlaylistStateComplete, f.Attempts, true
@@ -431,7 +446,7 @@ func RederivePlaylistState(f PlaylistFetchFacts, now time.Time) (state string, a
 	// Aired under the new window. 'complete' stands once the settle tail has passed;
 	// inside the tail it is a verdict SettlePlaylistStateAfterFetch would not have
 	// written, so it is re-derived like any other label below.
-	if f.PlaylistState == RadioPlaylistStateComplete && !insidePlaylistSettleTail(f, now) {
+	if f.PlaylistState == RadioPlaylistStateComplete && !beforePlaylistSettleTailEnds(f, now) {
 		return RadioPlaylistStateComplete, f.Attempts
 	}
 	if f.PlayCount > 0 {

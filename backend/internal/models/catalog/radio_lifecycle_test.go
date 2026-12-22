@@ -344,8 +344,9 @@ func TestRederivePlaylistState(t *testing.T) {
 		{"aired + complete is final", withPlays(windowedFacts(RadioPlaylistStateComplete, 0), 9), epAfter, RadioPlaylistStateComplete, 0},
 		{"aired + complete at exactly the settle tail's end is final", withPlays(windowedFacts(RadioPlaylistStateComplete, 1), 9),
 			epEnd.Add(RadioPlaylistSettleTail), RadioPlaylistStateComplete, 1},
-		// A window that moved later can leave 'complete' on a row now inside its tail,
-		// a verdict the settle rule would not have written there.
+		// An end bound filled in on a row that settled while it had none can leave
+		// 'complete' on a row inside its tail, a verdict the settle rule would not
+		// have written there.
 		{"aired + complete inside the settle tail with plays → partial", withPlays(windowedFacts(RadioPlaylistStateComplete, 1), 9),
 			epEnd.Add(time.Minute), RadioPlaylistStatePartial, 1},
 		{"aired + complete inside the settle tail without plays → pending", windowedFacts(RadioPlaylistStateComplete, 1),

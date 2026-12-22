@@ -209,10 +209,11 @@ const kexpPlaylistFetchLeadIn = 10 * time.Minute
 // play's `show` id decides whether it belongs. A filed play later than this
 // is not fetched.
 //
-// It is the playlist settle tail, so the two cannot drift apart: a settle tail
-// shorter than this would mark a playlist final while a play inside the fetch
-// range could still be filed, and a longer one would wait for plays the request
-// never reads.
+// It is defined as the playlist settle tail so that it can never exceed it: a
+// longer fetch tail would let a playlist be marked final while a play inside
+// the fetch range could still be filed. The two have the same length but not
+// the same anchor (see RadioPlaylistSettleTail). Changing the settle tail
+// changes this request range too.
 const kexpPlaylistFetchTail = catalogm.RadioPlaylistSettleTail
 
 // FetchPlaylist returns track plays for a KEXP "show" (episode).
