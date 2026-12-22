@@ -195,8 +195,8 @@ func TestRadioCycles_NoDatabase_FailTheWholeJob(t *testing.T) {
 		{"discover", svc.runDiscoverCycle, []string{"list active stations"}},
 		{"backfill", svc.runBackfillCycle, []string{"list backfill candidates"}},
 		{"janitor", svc.runJanitorCycle, []string{
-			"lifecycle reconcile", "play_count reconcile", "backfill straggler sweep",
-			"fetch-outage escalation", "show fetch-streak escalation",
+			"lifecycle reconcile", "play_count reconcile", "sync run retention",
+			"backfill straggler sweep", "fetch-outage escalation", "show fetch-streak escalation",
 		}},
 		{"slot fetch", svc.runSlotFetchCycle, []string{"listing boundary-due shows", "listing live incomplete shows"}},
 		{"affinity", func() radioCycleResult { return svc.runAffinityCycle(context.Background()) }, []string{"affinity computation"}},

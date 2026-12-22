@@ -744,11 +744,13 @@ func seedLabelsAndReleases(database *gorm.DB) (int, int) {
 		})
 		year := r.ReleaseYear
 
+		seedSource := catalogm.ConnectionFactSourceSeed
 		release := &catalogm.Release{
 			Title:       r.Title,
 			Slug:        &slug,
 			ReleaseType: r.ReleaseType,
 			ReleaseYear: &year,
+			DataSource:  &seedSource,
 		}
 
 		err = database.Transaction(func(tx *gorm.DB) error {
@@ -775,11 +777,19 @@ func seedLabelsAndReleases(database *gorm.DB) (int, int) {
 			if err := tx.Create(&rl).Error; err != nil {
 				return fmt.Errorf("failed to create release-label link: %w", err)
 			}
+			if err := tx.Create(&catalogm.ReleaseLabelAssertion{
+				ReleaseID: release.ID,
+				LabelID:   label.ID,
+				Source:    catalogm.ConnectionFactSourceSeed,
+			}).Error; err != nil {
+				return fmt.Errorf("failed to record release-label source: %w", err)
+			}
 
 			// Artist-label link (so the label page shows this artist)
 			al := catalogm.ArtistLabel{
 				ArtistID: artist.ID,
 				LabelID:  label.ID,
+				Source:   catalogm.ConnectionFactSourceSeed,
 			}
 			if err := tx.Where("artist_id = ? AND label_id = ?", artist.ID, label.ID).
 				FirstOrCreate(&al).Error; err != nil {

@@ -43,8 +43,8 @@ import (
 //
 //   - "artists.id" is the artist's own row;
 //   - "table.column" is a foreign key column to artists(id), or a bare id
-//     column (artist_relationship_votes' pair, notification_log's
-//     subject_entity_id for artist show alerts);
+//     column (artist_relationship_votes' pair, artist_relationship_assertions'
+//     pair, notification_log's subject_entity_id for artist show alerts);
 //   - "table.entity_id", or "table.<x>_entity_id", is a polymorphic column,
 //     holding only its rows whose entity_type is 'artist' (a table with an
 //     entity_type column and an entity_id or *_entity_id column, other than
@@ -294,6 +294,12 @@ func artistReferenceColumns(db *gorm.DB) ([]artistReference, error) {
 			from: "artist_relationship_votes", where: "t.source_artist_id = @id"}},
 		{"artist_relationship_votes", "target_artist_id", artistReference{key: "artist_relationship_votes.target_artist_id",
 			from: "artist_relationship_votes", where: "t.target_artist_id = @id"}},
+		// A link's source rows, which a merge's delete of the link cascades
+		// away with the person who asserted it.
+		{"artist_relationship_assertions", "source_artist_id", artistReference{key: "artist_relationship_assertions.source_artist_id",
+			from: "artist_relationship_assertions", where: "t.source_artist_id = @id"}},
+		{"artist_relationship_assertions", "target_artist_id", artistReference{key: "artist_relationship_assertions.target_artist_id",
+			from: "artist_relationship_assertions", where: "t.target_artist_id = @id"}},
 		// The alert types whose subject_entity_id is an artist id: a copy of
 		// the artist merge's artistSubjectAlertTypes, which is not exported. A
 		// type added there must be added here too.

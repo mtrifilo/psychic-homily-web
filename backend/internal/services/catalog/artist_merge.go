@@ -52,7 +52,8 @@ import (
 //     festival_artists, show_artists — re-pointed by MergeArtists. show_artists
 //     needs a collision delete first; see reassignArtistFKRefs.
 //   - artist_relationships — DELETED by MergeArtists, along with the
-//     artist_relationship_votes whose composite foreign key points at them.
+//     artist_relationship_votes and artist_relationship_assertions whose
+//     composite foreign keys point at them.
 //     Pre-existing behavior, unchanged here, and the deletion itself is
 //     mandatory: these are the only foreign keys to artists with NO ON DELETE
 //     clause, so leaving a row behind would make the final artist delete fail

@@ -535,10 +535,16 @@ func (s *LabelService) GetLabelCatalog(labelID uint) ([]*contracts.LabelReleaseR
 	return responses, nil
 }
 
-// AddArtistToLabel creates an artist-label association (idempotent — no error if link already exists)
-func (s *LabelService) AddArtistToLabel(labelID, artistID uint) error {
+// AddArtistToLabel creates an artist-label association asserted by the person
+// assertedByUserID (idempotent: no error if the link already exists). A new
+// roster row records the editor source and that person; an existing row is
+// left as it is, source included.
+func (s *LabelService) AddArtistToLabel(labelID, artistID, assertedByUserID uint) error {
 	if s.db == nil {
 		return fmt.Errorf("database not initialized")
+	}
+	if assertedByUserID == 0 {
+		return fmt.Errorf("a hand-made label link needs the person who asserts it")
 	}
 
 	// Verify label exists
@@ -563,8 +569,10 @@ func (s *LabelService) AddArtistToLabel(labelID, artistID uint) error {
 	// where a SELECT-then-INSERT (FirstOrCreate) would let two callers both
 	// miss the row and trip the artist_labels(artist_id, label_id) primary key.
 	al := catalogm.ArtistLabel{
-		ArtistID: artistID,
-		LabelID:  labelID,
+		ArtistID:         artistID,
+		LabelID:          labelID,
+		Source:           catalogm.ConnectionFactSourceEditor,
+		AssertedByUserID: &assertedByUserID,
 	}
 	if err := s.db.Clauses(clause.OnConflict{DoNothing: true}).Create(&al).Error; err != nil {
 		return fmt.Errorf("failed to create artist-label link: %w", err)
@@ -580,9 +588,17 @@ func (s *LabelService) AddArtistToLabel(labelID, artistID uint) error {
 // of an existing link to a non-nil catalogNumber (the explicit-correction path,
 // PSY-1194). overwriteCatalogNumber with a nil catalogNumber is a no-op on
 // conflict — it never NULLs out an existing number.
-func (s *LabelService) AddReleaseToLabel(labelID, releaseID uint, catalogNumber *string, overwriteCatalogNumber bool) error {
+//
+// Every successful call records an editor assertion row for the album label,
+// naming assertedByUserID, in the same transaction, whether the album label is
+// new or already existed. An existing editor row is left as it is, and rows of
+// other sources stay beside it.
+func (s *LabelService) AddReleaseToLabel(labelID, releaseID uint, catalogNumber *string, overwriteCatalogNumber bool, assertedByUserID uint) error {
 	if s.db == nil {
 		return fmt.Errorf("database not initialized")
+	}
+	if assertedByUserID == 0 {
+		return fmt.Errorf("a hand-made label link needs the person who asserts it")
 	}
 
 	// Verify label exists
@@ -627,11 +643,21 @@ func (s *LabelService) AddReleaseToLabel(labelID, releaseID uint, catalogNumber 
 		LabelID:       labelID,
 		CatalogNumber: catalogNumber,
 	}
-	if err := s.db.Clauses(onConflict).Create(&rl).Error; err != nil {
-		return fmt.Errorf("failed to create release-label link: %w", err)
+	assertion := catalogm.ReleaseLabelAssertion{
+		ReleaseID:        releaseID,
+		LabelID:          labelID,
+		Source:           catalogm.ConnectionFactSourceEditor,
+		AssertedByUserID: &assertedByUserID,
 	}
-
-	return nil
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(onConflict).Create(&rl).Error; err != nil {
+			return fmt.Errorf("failed to create release-label link: %w", err)
+		}
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&assertion).Error; err != nil {
+			return fmt.Errorf("failed to record release-label source: %w", err)
+		}
+		return nil
+	})
 }
 
 // buildDetailResponse converts a Label model to contracts.LabelDetailResponse

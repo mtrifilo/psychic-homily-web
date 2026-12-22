@@ -142,7 +142,7 @@ func (s *GraphOverviewSuite) createLabelWithRoster(name string, artistIDs ...uin
 	label := &catalogm.Label{Name: name, Slug: &slug}
 	s.Require().NoError(s.db.Create(label).Error)
 	for _, id := range artistIDs {
-		s.Require().NoError(s.db.Create(&catalogm.ArtistLabel{ArtistID: id, LabelID: label.ID}).Error)
+		s.Require().NoError(s.db.Create(&catalogm.ArtistLabel{ArtistID: id, LabelID: label.ID, Source: catalogm.ConnectionFactSourceUnknown}).Error)
 	}
 	return label
 }
@@ -648,6 +648,7 @@ func (s *GraphOverviewSuite) TestBuild_HubScopeIsTheDrawnNodeSet() {
 	s.Require().NoError(s.db.Create(&catalogm.ArtistLabel{
 		ArtistID: offMap.ID,
 		LabelID:  s.labelIDFor("HubRecords"),
+		Source:   catalogm.ConnectionFactSourceUnknown,
 	}).Error)
 
 	_, err := s.build(&stubLayoutRunner{}, time.Date(2026, 8, 2, 3, 0, 0, 0, time.UTC))

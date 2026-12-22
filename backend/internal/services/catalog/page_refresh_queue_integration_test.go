@@ -294,7 +294,7 @@ func (s *PageRefreshQueueSuite) TestReleaseBookkeepingUpdate_RecordsNothing() {
 	        SET updated_at = now(), created_at = now(),
 	            image_enrich_attempted_at = now(), links_enrich_attempted_at = now(),
 	            musicbrainz_release_group_id = '11111111-1111-1111-1111-111111111111',
-	            data_source = 'test', source_confidence = 0.5, last_verified_at = now()
+	            data_source = 'musicbrainz', source_confidence = 0.5, last_verified_at = now()
 	        WHERE id = ?`, release.ID)
 
 	s.Empty(s.facts(), "columns the release page does not read must record nothing")
