@@ -20,9 +20,9 @@ import (
 const interruptedStationRunAge = time.Hour
 
 // interruptedRematchRunAge is how long a re-match run may stay at 'running'
-// before a server start closes it as interrupted. No re-match run had ever
-// finished on production when this was set, so there is no duration to size
-// it from; 6 hours leaves a re-match still running on the previous server
+// before a server start closes it as interrupted. Production's runs to
+// 2026-12-20 include no finished re-match, so there is no duration to size it
+// from; 6 hours leaves a re-match still running on the previous server
 // during a deploy overlap alone.
 const interruptedRematchRunAge = 6 * time.Hour
 

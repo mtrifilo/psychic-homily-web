@@ -1,6 +1,6 @@
 -- radio_sync_run_errors gains the category 'interrupted': the error row the
--- server writes when it closes, at start-up, a run that its previous process
--- left at 'running'. The run itself is closed as 'failed'; the run statuses
+-- server writes when it closes, at start-up, a run still at 'running' past
+-- its run type's age. The run itself is closed as 'failed'; the run statuses
 -- do not change.
 --
 -- Replacing a CHECK takes an ACCESS EXCLUSIVE lock on the table and scans it.

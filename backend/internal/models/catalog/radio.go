@@ -708,8 +708,9 @@ const (
 	RadioSyncRunErrorTruncation          = "truncation"
 	RadioSyncRunErrorMatchPersistError   = "match_persist_error"
 	RadioSyncRunErrorTimeout             = "timeout"
-	// interrupted: the run was left at 'running' by a server process that
-	// stopped before the run finished, and a later server start closed it.
+	// interrupted: a server start closed the run because it was still at
+	// 'running' past its run type's age, which a run reaches when its server
+	// stopped before finishing it.
 	RadioSyncRunErrorInterrupted = "interrupted"
 )
 
