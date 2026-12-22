@@ -18,8 +18,8 @@ import (
 type labelRosterOrder string
 
 const (
-	// labelRosterOrderByName is the whole-roster order the unpaged read has
-	// always returned.
+	// labelRosterOrderByName is the whole-roster order the no-parameter read
+	// returns; its callers take the first names from it.
 	labelRosterOrderByName labelRosterOrder = `artists.name ASC, artists.id ASC`
 	// labelRosterOrderBySoonest puts artists with an upcoming show first, the
 	// soonest start instant first, then everyone else by name. Ordering on the

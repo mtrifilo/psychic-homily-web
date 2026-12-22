@@ -668,6 +668,7 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelRoster_Empty() {
 
 	suite.Require().NoError(err)
 	suite.Empty(resp)
+	suite.NotNil(resp, "an empty roster serializes as [] rather than null")
 }
 
 func (suite *LabelServiceIntegrationTestSuite) TestGetLabelRoster_LabelNotFound() {

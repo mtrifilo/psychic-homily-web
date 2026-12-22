@@ -182,6 +182,29 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelRosterPage_RowFields(
 	suite.Nil(silent.State)
 }
 
+// A show with no venue row still counts and is still named, with the venue
+// fields empty; the date then falls back to the US state-map zone.
+func (suite *LabelServiceIntegrationTestSuite) TestGetLabelRosterPage_VenuelessShow() {
+	label := suite.createTestLabel("Venueless Label")
+	band := suite.createRosterArtist("Band", label.ID)
+	show := &catalogm.Show{Title: "show", EventDate: suite.rosterEvening(3), Status: catalogm.ShowStatusApproved}
+	suite.Require().NoError(suite.db.Create(show).Error)
+	suite.Require().NoError(suite.db.Create(&catalogm.ShowArtist{ShowID: show.ID, ArtistID: band.ID}).Error)
+
+	page, _, err := suite.labelService.GetLabelRosterPage(label.ID, 10, 0)
+	suite.Require().NoError(err)
+	got := suite.rosterArtist(page, "Band")
+	suite.Equal(1, got.UpcomingShowCount)
+	suite.Require().NotNil(got.NextShow)
+	suite.Equal(show.ID, got.NextShow.ID)
+	suite.Empty(got.NextShow.Slug)
+	suite.Empty(got.NextShow.VenueName)
+	suite.Empty(got.NextShow.VenueSlug)
+	suite.Empty(got.NextShow.VenueCity)
+	suite.Empty(got.NextShow.VenueState)
+	suite.NotEmpty(got.NextShow.EventDate)
+}
+
 func (suite *LabelServiceIntegrationTestSuite) TestGetLabelRosterPage_ExcludesCancelledAndUnapproved() {
 	label := suite.createTestLabel("Exclusions Label")
 	venue := suite.createRosterVenue("Exclusions Room", "Honolulu", "HI")
