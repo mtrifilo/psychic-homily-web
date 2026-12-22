@@ -11,7 +11,7 @@ import { STACKED_OFF_LINE, stackedTableLayout } from '@/components/shared/stacke
 import { formatLocation, LOCATION_UNKNOWN } from '@/lib/formatLocation'
 import { cn } from '@/lib/utils'
 import { useLabelRosterExpanded, useLabelRosterSummary } from '../hooks/useLabelPage'
-import { formatVenueDay, LABEL_EXPANDED_PAGE_SIZE, uniqueById } from '../labelPage'
+import { formatVenueDay, nextPageCount, uniqueById } from '../labelPage'
 import type { LabelRosterArtist } from '../types'
 
 /** Below `sm` a row is the name and home city on one line, the next show under. */
@@ -102,6 +102,9 @@ export function LabelRoster({ labelIdOrSlug, mapHref }: LabelRosterProps) {
     () => (opened.data ? uniqueById(opened.data.pages.map(page => page.artists)) : null),
     [opened.data]
   )
+  const latestPage = opened.data?.pages.at(-1)
+  const openedTotal = latestPage?.total ?? summary.data?.total ?? 0
+  const nextCount = nextPageCount(opened.data?.pages.length ?? 0, openedTotal)
 
   if (!summary.data) {
     if (summary.isError) return null
@@ -170,13 +173,16 @@ export function LabelRoster({ labelIdOrSlug, mapHref }: LabelRosterProps) {
         {expanded && openedRows && opened.hasNextPage && (
           <>
             <p className="font-data text-xs text-muted-foreground">
-              Showing {openedRows.length.toLocaleString('en-US')} of {total.toLocaleString('en-US')} artists
+              Showing {openedRows.length.toLocaleString('en-US')} of {openedTotal.toLocaleString('en-US')} artists
             </p>
             <BracketLink
-              label={`Show next ${Math.min(LABEL_EXPANDED_PAGE_SIZE, total - openedRows.length)} →`}
+              label={`Show next ${nextCount} →`}
               onClick={() => void opened.fetchNextPage()}
               disabled={opened.isFetchingNextPage}
             />
+            {opened.isFetchNextPageError && !opened.isFetchingNextPage && (
+              <p className="text-xs text-muted-foreground">Couldn&apos;t load more artists. Try again.</p>
+            )}
           </>
         )}
       </div>

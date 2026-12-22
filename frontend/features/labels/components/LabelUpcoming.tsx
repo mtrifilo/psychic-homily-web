@@ -24,10 +24,12 @@ import {
   useLabelUpcomingSummary,
 } from '../hooks/useLabelPage'
 import {
-  LABEL_EXPANDED_PAGE_SIZE,
+  LABEL_ALERT_LABEL,
   LABEL_SUMMARY_ROWS,
   LABEL_UPCOMING_PHONE_ROWS,
+  NO_NEAR_CITIES,
   nearGroupTitle,
+  nextPageCount,
   pluralize,
   uniqueById,
 } from '../labelPage'
@@ -35,9 +37,6 @@ import type { LabelShow, LabelShowsPage } from '../types'
 
 /** Date, Artist, Venue, City. Group headings span all four. */
 const COLUMN_COUNT = 4
-
-/** The words of the alert control wherever this page offers it. */
-export const LABEL_ALERT_LABEL = 'Alert me to shows'
 
 interface LabelUpcomingProps {
   labelIdOrSlug: string | number
@@ -174,9 +173,11 @@ function UpcomingTable({
  * "Upcoming from {label}": the roster's upcoming shows, the visitor's own
  * cities first.
  *
- * The visitor's cities are favourites, then the anonymous IP-geo city, as the
- * home page resolves them. Until that answer settles the section shows the
- * no-city list the server rendered, so the lead section is never blank.
+ * The visitor's cities are the home page's (a pick, favourites, then the
+ * anonymous IP-geo city; a signed-in visitor gets no geo guess), so "near you"
+ * means the same city on both pages. Nothing is asked until that answer
+ * settles: the server's no-city list stands in, and one read then follows,
+ * for the settled cities.
  *
  * One summary response serves both widths: a phone shows its first
  * `LABEL_UPCOMING_PHONE_ROWS` rows and a desktop all `LABEL_SUMMARY_ROWS`, by
@@ -193,7 +194,7 @@ export function LabelUpcoming({ labelIdOrSlug, labelId, labelName }: LabelUpcomi
   const [expanded, setExpanded] = useState(false)
 
   const queryClient = useQueryClient()
-  const summary = useLabelUpcomingSummary({ labelIdOrSlug, cities })
+  const summary = useLabelUpcomingSummary({ labelIdOrSlug, cities, enabled: selection.isSettled })
   const opened = useLabelUpcomingExpanded({ labelIdOrSlug, cities, enabled: expanded })
 
   const expandedRows = useMemo(() => {
@@ -204,7 +205,13 @@ export function LabelUpcoming({ labelIdOrSlug, labelId, labelName }: LabelUpcomi
       pages.map(page => page.everywhere.shows),
       new Set(near.map(show => show.id))
     )
-    return { near, everywhere }
+    const latest = pages[pages.length - 1]
+    return {
+      near,
+      everywhere,
+      totalShows: latest.total_shows,
+      nextCount: nextPageCount(pages.length, latest.everywhere.total),
+    }
   }, [opened.data])
 
   // A failed read for the visitor's cities falls back to the no-city list the
@@ -212,7 +219,9 @@ export function LabelUpcoming({ labelIdOrSlug, labelId, labelName }: LabelUpcomi
   const data =
     summary.data ??
     (summary.isError
-      ? queryClient.getQueryData<LabelShowsPage>(labelQueryKeys.upcomingSummary(labelIdOrSlug, ''))
+      ? queryClient.getQueryData<LabelShowsPage>(
+          labelQueryKeys.upcomingSummary(labelIdOrSlug, NO_NEAR_CITIES)
+        )
       : undefined)
   if (!data) {
     if (summary.isError) return null
@@ -295,13 +304,16 @@ export function LabelUpcoming({ labelIdOrSlug, labelId, labelName }: LabelUpcomi
         <div className="mt-2 space-y-1">
           <p className="font-data text-xs text-muted-foreground">
             Showing {shownCount.toLocaleString('en-US')} of{' '}
-            {pluralize(data.total_shows, 'show', 'shows')}
+            {pluralize(expandedRows.totalShows, 'show', 'shows')}
           </p>
           <BracketLink
-            label={`Show next ${Math.min(LABEL_EXPANDED_PAGE_SIZE, data.total_shows - shownCount)} →`}
+            label={`Show next ${expandedRows.nextCount} →`}
             onClick={() => void opened.fetchNextPage()}
             disabled={opened.isFetchingNextPage}
           />
+          {opened.isFetchNextPageError && !opened.isFetchingNextPage && (
+            <p className="text-xs text-muted-foreground">Couldn&apos;t load more shows. Try again.</p>
+          )}
         </div>
       )}
       <p className="mt-2 text-xs text-muted-foreground">

@@ -10,6 +10,7 @@ import { fetchLabelShowsSeed } from '@/features/labels/fetchLabelShowsSeed'
 import {
   LABEL_SUMMARY_ROWS,
   LABEL_UPCOMING_NEAR_LIMIT,
+  NO_NEAR_CITIES,
 } from '@/features/labels/labelPage'
 import type {
   LabelCatalogPage,
@@ -147,7 +148,7 @@ export default async function LabelPage({ params }: LabelPageProps) {
     }),
     fetchLabelShowsSeed(
       labelEndpoints.SHOWS(listSlug, {
-        cities: '',
+        cities: NO_NEAR_CITIES,
         nearLimit: LABEL_UPCOMING_NEAR_LIMIT,
         limit: LABEL_SUMMARY_ROWS,
       })
@@ -172,7 +173,7 @@ export default async function LabelPage({ params }: LabelPageProps) {
   // its own client fetch behind its loader.
   const listSeeds: QuerySeed[] = []
   if (upcoming) {
-    listSeeds.push({ queryKey: queryKeys.labels.upcomingSummary(slug, ''), data: upcoming })
+    listSeeds.push({ queryKey: queryKeys.labels.upcomingSummary(slug, NO_NEAR_CITIES), data: upcoming })
   }
   if (roster) listSeeds.push({ queryKey: queryKeys.labels.rosterSummary(slug), data: roster })
   if (catalog) listSeeds.push({ queryKey: queryKeys.labels.catalogSummary(slug), data: catalog })

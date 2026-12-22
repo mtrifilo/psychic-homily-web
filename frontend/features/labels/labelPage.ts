@@ -4,6 +4,8 @@
  */
 
 import type { CityState } from '@/components/filters/CityFilters'
+// The one calendar-date rule; a second copy could date the same show apart.
+import { isCalendarDate, parseCalendarDate } from '@/features/scenes/sceneWeek'
 import type { LabelCatalogRelease, LabelDetail } from './types'
 
 /** Rows a summary shows before its "Show all" control. */
@@ -27,6 +29,15 @@ export const LABEL_UPCOMING_PHONE_ROWS = 5
  * neither list there.
  */
 export const LABEL_UPCOMING_NEAR_LIMIT = 2
+
+/**
+ * The Upcoming key and request for a visitor with no near city: what the server
+ * renders and the browser's first render asks for, so the seed hydrates.
+ */
+export const NO_NEAR_CITIES = ''
+
+/** The words of the alert control wherever this page offers it. */
+export const LABEL_ALERT_LABEL = 'Alert me to shows'
 
 /**
  * The year a catalog row shows: the release date's year when there is a date,
@@ -104,12 +115,20 @@ export function pluralize(count: number, one: string, many: string): string {
  * day anywhere west of Greenwich.
  */
 export function formatVenueDay(isoDate: string): string | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim())
-  if (!match) return null
-  const [, year, month, day] = match.map(Number)
-  return new Date(year, month - 1, day).toLocaleDateString('en-US', {
+  const trimmed = isoDate.trim()
+  if (!isCalendarDate(trimmed)) return null
+  return parseCalendarDate(trimmed).toLocaleDateString('en-US', {
     weekday: 'short',
     month: 'short',
     day: 'numeric',
   })
+}
+
+/**
+ * How many rows the next page of an opened list will bring: the latest total
+ * less what the pages so far asked for, at most one page. Counted from the
+ * server's paging, not from the rows on screen, which drop repeats.
+ */
+export function nextPageCount(loadedPages: number, latestTotal: number): number {
+  return Math.min(LABEL_EXPANDED_PAGE_SIZE, Math.max(latestTotal - loadedPages * LABEL_EXPANDED_PAGE_SIZE, 0))
 }

@@ -94,10 +94,15 @@ export function SectionHeader({
         )}
       >
         {title}
+        {/* The space keeps the heading's accessible name "Roster 1,273", not
+            one run-together word. */}
         {count !== undefined && (
-          <span className="ml-2 font-data text-xs font-normal tabular-nums text-muted-foreground">
-            {count.toLocaleString('en-US')}
-          </span>
+          <>
+            {' '}
+            <span className="ml-1 font-data text-xs font-normal tabular-nums text-muted-foreground">
+              {count.toLocaleString('en-US')}
+            </span>
+          </>
         )}
       </Tag>
       {action && <div className="shrink-0 text-xs">{action}</div>}

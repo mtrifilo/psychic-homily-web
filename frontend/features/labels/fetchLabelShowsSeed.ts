@@ -8,7 +8,7 @@ import {
   FIRST_SCREEN_FETCH_TIMEOUT_MS,
   FIRST_SCREEN_REVALIDATE_SECONDS,
 } from '@/lib/ssr/fetchListPayload'
-import { reportServerFetchFailure } from '@/lib/ssr/reportServerFetchFailure'
+import { listQueryParamNames, reportServerFetchFailure } from '@/lib/ssr/reportServerFetchFailure'
 import { serverReadFetch } from '@/lib/ssr/serverReadFetch'
 import { serverReadHeaders } from '@/lib/ssr/serverReadHeaders'
 import type { LabelShowsPage } from './types'
@@ -26,9 +26,10 @@ function isShowGroup(value: unknown): boolean {
  * did not produce a usable body.
  *
  * `fetchListPayload`'s twin for a body whose rows sit in two groups rather than
- * one top-level array, which that helper's shape check cannot name. Same
- * timeout, cache lifetime, reporting and budget rule; a `null` leaves the
- * section to its own client fetch.
+ * one top-level array, which that helper's shape check cannot name. It keeps
+ * that helper's timeout, cache lifetime, budget rule and reports (failed read
+ * with its parameter names, wrong shape, null rows); a change to one belongs in
+ * both. A `null` leaves the section to its own client fetch.
  */
 export async function fetchLabelShowsSeed(
   url: string,
@@ -50,6 +51,7 @@ export async function fetchLabelShowsSeed(
         service: SERVICE,
         pathFamily: '/labels/{slug}/shows',
         notFoundIsAnswer: true,
+        context: { queryParams: listQueryParamNames(url) },
       })
       return null
     }
@@ -72,14 +74,24 @@ export async function fetchLabelShowsSeed(
     }
     // A nil element of a Go pointer slice marshals as null; one null row would
     // crash the row render through the seeded cache.
+    // The totals stay as the server reported them: they count the roster's
+    // shows, not the rows in this body.
     const page = record as unknown as LabelShowsPage
+    const near = (page.near.shows ?? []).filter(show => show != null)
+    const everywhere = (page.everywhere.shows ?? []).filter(show => show != null)
+    const dropped =
+      (page.near.shows?.length ?? 0) + (page.everywhere.shows?.length ?? 0) - near.length - everywhere.length
+    if (dropped > 0) {
+      Sentry.captureMessage(`${SERVICE}: response contained ${dropped} null row(s)`, {
+        level: 'error',
+        tags: { service: SERVICE },
+        extra: { url },
+      })
+    }
     return {
       ...page,
-      near: { ...page.near, shows: (page.near.shows ?? []).filter(show => show != null) },
-      everywhere: {
-        ...page.everywhere,
-        shows: (page.everywhere.shows ?? []).filter(show => show != null),
-      },
+      near: { ...page.near, shows: near },
+      everywhere: { ...page.everywhere, shows: everywhere },
     }
   } catch (error) {
     if (error instanceof DataCacheBudgetError) throw error

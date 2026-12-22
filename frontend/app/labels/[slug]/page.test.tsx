@@ -54,8 +54,8 @@ vi.mock('@/lib/ssr/reportServerFetchFailure', async importOriginal => {
 // catalog hooks, so a seed under the wrong key shows up as a loader in the
 // HTML. What is stubbed is everything around those sections that owns its own
 // reads or needs a signed-in context: none of it renders show, roster or
-// catalog rows. The visitor's city stays unresolved, which is what the server
-// render and the first browser render see.
+// catalog rows. The visitor has no near city, so the browser's Upcoming key is
+// the one the server seeded.
 vi.mock('@/features/auth', () => ({
   useIsAuthenticated: () => ({ user: null, isAuthenticated: false }),
 }))
@@ -66,7 +66,7 @@ vi.mock('@/features/tags', () => ({
   AddTagDialog: (): null => null,
 }))
 vi.mock('@/features/shows/hooks/useHomeShowCitySelection', () => ({
-  useHomeShowCitySelection: () => ({ isSettled: false, effectiveCities: [] }),
+  useHomeShowCitySelection: () => ({ isSettled: true, effectiveCities: [] }),
 }))
 vi.mock('@/features/notifications', () => ({ NotifyMeButton: (): null => null }))
 vi.mock('@/features/contributions', () => ({

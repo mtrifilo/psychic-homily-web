@@ -138,6 +138,8 @@ describe('LabelRoster', () => {
     expect(names).toHaveLength(199)
     expect(names.filter(name => name === 'Artist 100')).toHaveLength(1)
     expect(screen.getByText('Showing 199 of 230 artists')).toBeInTheDocument()
+    // The server has 30 rows left past offset 200, whatever repeats dropped.
+    expect(screen.getByRole('button', { name: 'Show next 30 →' })).toBeInTheDocument()
 
     const offsets = mockApiRequest.mock.calls.map(([url]) =>
       new URL(String(url), 'http://test.local').search
@@ -176,5 +178,20 @@ describe('LabelRoster', () => {
     fireEvent.click(retry)
     await waitFor(() => expect(rosterNames()).toHaveLength(12))
     expect(openAttempts).toBe(2)
+  })
+
+  it('says so when a next page fails, and leaves the control to try again', async () => {
+    mockApiRequest.mockImplementation(async (url: string) => {
+      const search = new URL(url, 'http://test.local').searchParams
+      if (search.get('limit') === '10') return page(range(1, 10), 230)
+      if (search.get('offset') === null) return page(range(1, 100), 230)
+      throw new Error('500')
+    })
+    renderWithProviders(<LabelRoster labelIdOrSlug="matador" />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Show all 230 →' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Show next 100 →' }))
+    expect(await screen.findByText("Couldn't load more artists. Try again.")).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Show next 100 →' })).toBeEnabled()
   })
 })

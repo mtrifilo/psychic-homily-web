@@ -28,7 +28,6 @@ vi.mock('../hooks/useLabels', () => ({
 // The three list sections own their reads and have their own suites; here they
 // are markers, so this suite is about the page around them.
 vi.mock('./LabelUpcoming', () => ({
-  LABEL_ALERT_LABEL: 'Alert me to shows',
   LabelUpcoming: () => <section data-testid="label-upcoming" />,
 }))
 vi.mock('./LabelRoster', () => ({
@@ -66,7 +65,9 @@ vi.mock('@/features/comments', () => ({
 }))
 
 const mockUseEntityTags = vi.fn()
-vi.mock('@/features/tags', () => ({
+vi.mock('@/features/tags', async () => ({
+  isDescriptiveTagCategory: (await vi.importActual<typeof import('@/features/tags/types')>('@/features/tags/types'))
+    .isDescriptiveTagCategory,
   useEntityTags: (...args: unknown[]) => mockUseEntityTags(...args),
   AddTagDialog: ({ open }: { open: boolean }) =>
     open ? <div data-testid="add-tag-dialog">Add Tag</div> : null,
@@ -204,8 +205,13 @@ function makeLabel(overrides: Partial<LabelDetailType> = {}): LabelDetailType {
   }
 }
 
-function tag(id: number, name: string, wilson: number) {
-  return { tag_id: id, name, slug: name.replace(/\s+/g, '-'), category: 'genre', wilson_score: wilson }
+function tag(id: number, name: string, wilson: number, category = 'genre') {
+  return { tag_id: id, name, slug: name.replace(/\s+/g, '-'), category, wilson_score: wilson }
+}
+
+function soundNames(): string[] {
+  const values = screen.getAllByText('Sound')[0].nextElementSibling as HTMLElement
+  return within(values).getAllByRole('link').map(link => link.textContent ?? '')
 }
 
 function signedIn(tier = 'contributor') {
@@ -300,10 +306,18 @@ describe('LabelDetail', () => {
       unmount()
 
       signedIn('trusted_contributor')
-      renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
+      const { unmount: unmountTrusted } = renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
       expect(screen.getByTestId('bracket-Edit')).toBeInTheDocument()
+      expect(screen.getByTestId('bracket-Add tag')).toBeInTheDocument()
       fireEvent.click(screen.getByTestId('bracket-Report'))
       expect(screen.getByTestId('report-dialog')).toHaveTextContent('Report label Sub Pop')
+      unmountTrusted()
+
+      // A contributor below the trusted tier suggests rather than edits.
+      signedIn('contributor')
+      renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
+      expect(screen.getByTestId('bracket-Suggest edit')).toBeInTheDocument()
+      expect(screen.queryByTestId('bracket-Edit')).toBeNull()
     })
 
     it('names missing facts to a signed-in visitor only', () => {
@@ -366,6 +380,42 @@ describe('LabelDetail', () => {
       renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
       expect(screen.getByText('Links')).toBeInTheDocument()
       expect(screen.getByTestId('social-links')).toBeInTheDocument()
+    })
+
+    it('omits the Links section when every social value is off-platform', () => {
+      mockUseLabel.mockReturnValue({
+        data: makeLabel({
+          social: {
+            ...makeLabel().social,
+            instagram: 'https://instagram.com.evil.test/subpop',
+            spotify: 'https://spotify-account-verify.evil.test/',
+          },
+        }),
+        isLoading: false,
+        error: null,
+      })
+      renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
+      expect(screen.queryByText('Links')).toBeNull()
+      expect(screen.queryByTestId('social-links')).toBeNull()
+    })
+
+    it('keeps crew tags off the Sound line and breaks score ties by name', () => {
+      mockUseEntityTags.mockReturnValue({
+        data: {
+          tags: [
+            tag(1, 'zeal', 0),
+            tag(2, 'ambient', 0),
+            tag(3, 'Desert Crew', 0.9, 'crew'),
+            tag(4, 'noise', 0),
+            tag(5, 'drone', 0),
+            tag(6, 'folk', 0),
+            tag(7, 'emo', 0),
+          ],
+        },
+      })
+      mockUseLabel.mockReturnValue({ data: makeLabel(), isLoading: false, error: null })
+      renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
+      expect(soundNames()).toEqual(['ambient', 'drone', 'emo', 'folk', 'noise'])
     })
 
     it('has no About at all for a signed-out visitor when there is nothing to say', () => {

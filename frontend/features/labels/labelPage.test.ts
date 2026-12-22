@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  nextPageCount,
   formatVenueDay,
   catalogYear,
   missingFactsSentence,
@@ -84,5 +85,13 @@ describe('formatVenueDay', () => {
   it('refuses anything that is not a calendar date', () => {
     expect(formatVenueDay('')).toBeNull()
     expect(formatVenueDay('2027-01-09T03:00:00Z')).toBeNull()
+  })
+})
+
+describe('nextPageCount', () => {
+  it('counts what the server has left past the pages asked for, at most a page', () => {
+    expect(nextPageCount(1, 230)).toBe(100)
+    expect(nextPageCount(2, 230)).toBe(30)
+    expect(nextPageCount(3, 230)).toBe(0)
   })
 })

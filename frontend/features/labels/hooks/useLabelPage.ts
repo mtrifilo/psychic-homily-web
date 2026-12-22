@@ -17,6 +17,7 @@ import {
   LABEL_EXPANDED_PAGE_SIZE,
   LABEL_SUMMARY_ROWS,
   LABEL_UPCOMING_NEAR_LIMIT,
+  NO_NEAR_CITIES,
 } from '../labelPage'
 import type { LabelCatalogPage, LabelRosterPage, LabelShowsPage } from '../types'
 
@@ -101,13 +102,17 @@ export function useLabelUpcomingSummary({
     placeholderData: previous =>
       keepPreviousData(previous) ??
       queryClient.getQueryData<LabelShowsPage>(
-        labelQueryKeys.upcomingSummary(labelIdOrSlug, '')
+        labelQueryKeys.upcomingSummary(labelIdOrSlug, NO_NEAR_CITIES)
       ),
     enabled,
   })
 }
 
-/** Upcoming opened in place: the same Near rows, Everywhere 100 rows a page. */
+/**
+ * Upcoming opened in place: every Near show (up to a page), and Everywhere 100
+ * rows a page. The Near cap is the same on every page of this list, which is
+ * what keeps Everywhere's paging free of the Near rows.
+ */
 export function useLabelUpcomingExpanded({
   labelIdOrSlug,
   cities,
@@ -119,7 +124,7 @@ export function useLabelUpcomingExpanded({
       apiRequest<LabelShowsPage>(
         labelEndpoints.SHOWS(labelIdOrSlug, {
           cities,
-          nearLimit: LABEL_UPCOMING_NEAR_LIMIT,
+          nearLimit: LABEL_EXPANDED_PAGE_SIZE,
           limit: LABEL_EXPANDED_PAGE_SIZE,
           offset: pageParam,
         })

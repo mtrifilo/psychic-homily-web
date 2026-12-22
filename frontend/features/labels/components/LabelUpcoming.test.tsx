@@ -151,15 +151,33 @@ describe('LabelUpcoming', () => {
     expect(url.searchParams.get('limit')).toBe('10')
   })
 
-  it('asks with no city while the visitor city is still resolving', async () => {
+  it('shows the server rows and asks nothing while the visitor city is resolving, then asks once', async () => {
     mockSelection.mockReturnValue({ isSettled: false, effectiveCities: [{ city: 'Phoenix', state: 'AZ' }] })
-    mockApiRequest.mockResolvedValue(body([], 0, [show(1)], 1, { shows: 1, cities: 1 }))
-    renderWithProviders(<LabelUpcoming labelIdOrSlug="matador" labelId={1} labelName="Matador Records" />)
+    const queryClient = createTestQueryClient()
+    queryClient.setQueryDefaults(labelQueryKeys.upcomingSummary('matador', ''), { gcTime: Infinity })
+    queryClient.setQueryData(
+      labelQueryKeys.upcomingSummary('matador', ''),
+      body([], 0, [show(1)], 1, { shows: 1, cities: 1 })
+    )
+    mockApiRequest.mockResolvedValue(
+      body([show(2, 'Phoenix', 'AZ')], 1, [show(1)], 1, { shows: 2, cities: 2 })
+    )
+    const { rerender } = renderWithProviders(
+      <LabelUpcoming labelIdOrSlug="matador" labelId={1} labelName="Matador Records" />,
+      { queryClient }
+    )
 
-    await screen.findByText('Artist 1')
-    const url = new URL(String(mockApiRequest.mock.calls[0][0]), 'http://test.local')
-    expect(url.searchParams.has('cities')).toBe(false)
+    expect(await screen.findByText('Artist 1')).toBeInTheDocument()
     expect(screen.queryByText(/^Near /)).toBeNull()
+    expect(mockApiRequest).not.toHaveBeenCalled()
+
+    settled([{ city: 'Phoenix', state: 'AZ' }])
+    rerender(<LabelUpcoming labelIdOrSlug="matador" labelId={1} labelName="Matador Records" />)
+    expect(await screen.findByText('Near Phoenix')).toBeInTheDocument()
+    // The seeded no-city key is never re-asked for a visitor with a city.
+    expect(mockApiRequest).toHaveBeenCalledTimes(1)
+    const url = new URL(String(mockApiRequest.mock.calls[0][0]), 'http://test.local')
+    expect(url.searchParams.get('cities')).toBe('Phoenix,AZ')
   })
 
   it('opens in place and drops Everywhere rows already listed', async () => {
@@ -168,24 +186,30 @@ describe('LabelUpcoming', () => {
     mockApiRequest.mockImplementation(async (url: string) => {
       const search = new URL(url, 'http://test.local').searchParams
       if (search.get('limit') === '10') {
-        return body(near, 2, Array.from({ length: 10 }, (_, i) => show(10 + i)), 14, {
-          shows: 16,
+        return body(near, 3, Array.from({ length: 10 }, (_, i) => show(10 + i)), 14, {
+          shows: 17,
           cities: 3,
         })
       }
-      // The expanded page repeats show 10 and a Near row; neither may print twice.
+      // Opened, Near lists every near show. The page repeats show 10 and a
+      // Near row; neither may print twice.
       return body(
-        near,
-        2,
+        [...near, show(3, 'Phoenix', 'AZ')],
+        3,
         [show(10), show(2, 'Phoenix', 'AZ'), ...Array.from({ length: 13 }, (_, i) => show(11 + i))],
         14,
-        { shows: 16, cities: 3 }
+        { shows: 17, cities: 3 }
       )
     })
     renderWithProviders(<LabelUpcoming labelIdOrSlug="matador" labelId={1} labelName="Matador Records" />)
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Show all 16 shows →' }))
-    await waitFor(() => expect(upcomingRows()).toHaveLength(16))
+    fireEvent.click(await screen.findByRole('button', { name: 'Show all 17 shows →' }))
+    await waitFor(() => expect(upcomingRows()).toHaveLength(17))
+    expect(upcomingRows().slice(0, 3).map(row => within(row).getAllByRole('link')[0].getAttribute('href'))).toEqual([
+      '/shows/show-1',
+      '/shows/show-2',
+      '/shows/show-3',
+    ])
     const ids = upcomingRows().map(row => within(row).getAllByRole('link')[0].getAttribute('href'))
     expect(new Set(ids).size).toBe(ids.length)
     for (const row of upcomingRows()) {
@@ -194,7 +218,7 @@ describe('LabelUpcoming', () => {
     const expandedUrl = new URL(String(mockApiRequest.mock.calls.at(-1)?.[0]), 'http://test.local')
     expect(expandedUrl.searchParams.get('limit')).toBe('100')
     expect(expandedUrl.searchParams.get('cities')).toBe('Phoenix,AZ')
-    expect(expandedUrl.searchParams.get('near_limit')).toBe('2')
+    expect(expandedUrl.searchParams.get('near_limit')).toBe('100')
   })
 
   it('offers "Show all" only on a phone when every show fits the desktop summary', async () => {
