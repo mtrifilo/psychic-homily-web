@@ -707,12 +707,18 @@ func (h *LabelHandler) AddReleaseToLabelHandler(ctx context.Context, req *AddRel
 
 // resolveLabelID tries to parse the ID as a number first, then falls back to slug lookup
 func (h *LabelHandler) resolveLabelID(idOrSlug string) (uint, error) {
+	return resolveLabelIDOrSlug(h.labelService, idOrSlug)
+}
+
+// resolveLabelIDOrSlug reads a numeric path segment as an id without checking
+// it exists (the service read reports a missing label) and looks a slug up.
+func resolveLabelIDOrSlug(labelService contracts.LabelServiceInterface, idOrSlug string) (uint, error) {
 	if id, parseErr := strconv.ParseUint(idOrSlug, 10, 32); parseErr == nil {
 		return uint(id), nil
 	}
 
 	// Fall back to slug lookup
-	label, err := h.labelService.GetLabelBySlug(idOrSlug)
+	label, err := labelService.GetLabelBySlug(idOrSlug)
 	if err != nil {
 		var labelErr *apperrors.LabelError
 		if errors.As(err, &labelErr) && labelErr.Code == apperrors.CodeLabelNotFound {

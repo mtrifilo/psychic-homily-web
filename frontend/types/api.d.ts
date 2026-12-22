@@ -5282,6 +5282,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/labels/{label_id}/shows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get labels by label ID shows */
+        get: operations["get-labels-by-label-id-shows"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/legal/versions": {
         parameters: {
             query?: never;
@@ -11702,6 +11719,32 @@ export interface components {
              */
             total: number;
         };
+        GetLabelShowsResponseBody: {
+            /** @description One page of every other upcoming show (the returned Near rows excluded); total is the rows this group pages through */
+            everywhere: components["schemas"]["LabelShowsGroup"];
+            /**
+             * Format: int64
+             * @description Everywhere page size used
+             */
+            limit: number;
+            /** @description The soonest near_limit shows in the given cities; total counts every upcoming show in them */
+            near: components["schemas"]["LabelShowsGroup"];
+            /**
+             * Format: int64
+             * @description Everywhere offset used
+             */
+            offset: number;
+            /**
+             * Format: int64
+             * @description Distinct cities among those shows
+             */
+            total_cities: number;
+            /**
+             * Format: int64
+             * @description Every upcoming show by a roster artist, Near included
+             */
+            total_shows: number;
+        };
         GetLeaderboardResponseBody: {
             dimension: string;
             entries: components["schemas"]["LeaderboardEntryResponse"][] | null;
@@ -12473,6 +12516,15 @@ export interface components {
             release_year: number | null;
             slug: string;
             title: string;
+        };
+        LabelShowsGroup: {
+            /** @description Rows in date order, in the upcoming shows list's row shape */
+            shows: components["schemas"]["ShowResponse"][] | null;
+            /**
+             * Format: int64
+             * @description Size of the set the rows are drawn from
+             */
+            total: number;
         };
         LeaderboardEntryResponse: {
             avatar_url?: string;
@@ -30129,6 +30181,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GetLabelCatalogResponseBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-labels-by-label-id-shows": {
+        parameters: {
+            query?: {
+                /**
+                 * @description The visitor's near cities, in the upcoming shows list's format: pipe-delimited City,ST pairs, max 10, matched exactly on the show's city and state. Omit for no Near group.
+                 * @example Phoenix,AZ|Mesa,AZ
+                 */
+                cities?: string;
+                /** @description Most Near rows to return. near.total still counts every near show. */
+                near_limit?: number;
+                /** @description Everywhere rows per page. */
+                limit?: number;
+                /** @description Everywhere rows to skip. Everywhere excludes the Near rows of the same request, so every page must send the same cities and near_limit. */
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                /**
+                 * @description Label ID or slug
+                 * @example sub-pop
+                 */
+                label_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GetLabelShowsResponseBody"];
                 };
             };
             /** @description Error */
