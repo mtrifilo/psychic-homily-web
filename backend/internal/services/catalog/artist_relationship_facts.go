@@ -94,7 +94,7 @@ func (s *ArtistRelationshipService) writeComputedLinks(relType string, rels []ca
 		if !sweep {
 			return nil
 		}
-		_, err = removeStaleComputedFacts(tx, relType, source, plan)
+		_, err = removeStaleComputedFacts(tx, relType, source, plan, runStart)
 		return err
 	})
 	if err != nil {
@@ -218,17 +218,22 @@ func assertComputedFacts(tx *gorm.DB, relType, source string, pairs []linkPair, 
 //
 //   - a stale link is deleted, its votes first and its rows by cascade;
 //   - a stale row is deleted on its own; its link keeps its other rows, its
-//     score and its votes, and its detail (the removed job's evidence) is
-//     cleared to NULL, as a new hand-made link has.
+//     score and its votes, and the removed job's evidence (detail and
+//     backbone_significance) is cleared to NULL, as a new hand-made link has.
 //
 // The link delete re-checks, on each locked row, that the link is still
 // computed and that no other source asserts it, so a person adding their fact
-// at the same moment keeps the link. It returns the number of links deleted.
-func removeStaleComputedFacts(tx *gorm.DB, relType, source string, plan computedFactPlan) (int64, error) {
+// at the same moment keeps the link. A link or row a pass of the same job
+// wrote at or after runStart is left for the next pass, so an overlapping pass
+// never removes what the other one just found. It returns the number of links
+// deleted.
+func removeStaleComputedFacts(tx *gorm.DB, relType, source string, plan computedFactPlan, runStart time.Time) (int64, error) {
 	// The predicate the vote delete and the link delete share, after the pair
-	// arrays: the link is computed and no source but this job's asserts it. Its
-	// arguments are relType, source.
+	// arrays: the link is computed, was last written before this pass, and no
+	// source but this job's asserts it. Its arguments are relType, runStart,
+	// source.
 	const onlyThisJob = `r.relationship_type = ? AND r.auto_derived
+		  AND r.updated_at < ?::timestamptz
 		  AND NOT EXISTS (
 			SELECT 1 FROM artist_relationship_assertions a
 			WHERE a.source_artist_id = r.source_artist_id
@@ -238,7 +243,7 @@ func removeStaleComputedFacts(tx *gorm.DB, relType, source string, plan computed
 
 	var deleted int64
 	for _, chunk := range pairChunks(plan.staleLinks) {
-		args := []interface{}{pq.Array(chunk[0]), pq.Array(chunk[1]), relType, source}
+		args := []interface{}{pq.Array(chunk[0]), pq.Array(chunk[1]), relType, runStart, source}
 		// Votes first: their foreign key to the link has no ON DELETE clause.
 		if err := tx.Exec(`
 			DELETE FROM artist_relationship_votes v
@@ -277,15 +282,16 @@ func removeStaleComputedFacts(tx *gorm.DB, relType, source string, plan computed
 				  AND a.target_artist_id = f.target_artist_id
 				  AND a.relationship_type = ?
 				  AND a.source = ?
+				  AND (a.created_at IS NULL OR a.created_at < ?::timestamptz)
 				RETURNING a.source_artist_id, a.target_artist_id, a.relationship_type
 			)
 			UPDATE artist_relationships r
-			SET detail = NULL
+			SET detail = NULL, backbone_significance = NULL
 			FROM gone g
 			WHERE r.source_artist_id = g.source_artist_id
 			  AND r.target_artist_id = g.target_artist_id
 			  AND r.relationship_type = g.relationship_type`,
-			pq.Array(chunk[0]), pq.Array(chunk[1]), relType, source).Error; err != nil {
+			pq.Array(chunk[0]), pq.Array(chunk[1]), relType, source, runStart).Error; err != nil {
 			return 0, fmt.Errorf("%s reconcile stale link sources: %w", relType, err)
 		}
 	}

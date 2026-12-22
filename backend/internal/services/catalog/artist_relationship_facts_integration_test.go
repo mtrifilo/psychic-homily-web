@@ -251,6 +251,10 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestJobStopsFindingA
 	suite.Require().NoError(err)
 	suite.Require().NoError(suite.svc.Vote(a1, a2, catalogm.RelationshipTypeMemberOf, person.ID, true))
 	suite.Require().NotNil(suite.storedLink(a1, a2, catalogm.RelationshipTypeMemberOf).Detail)
+	src, tgt := catalogm.CanonicalOrder(a1, a2)
+	suite.Require().NoError(suite.db.Exec(`UPDATE artist_relationships SET backbone_significance = 0.01
+		WHERE source_artist_id = ? AND target_artist_id = ? AND relationship_type = ?`,
+		src, tgt, catalogm.RelationshipTypeMemberOf).Error)
 
 	suite.computeMember(testRunStart(), true) // a full pass that no longer finds it
 
@@ -263,7 +267,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestJobStopsFindingA
 	suite.False(link.AutoDerived)
 	suite.Equal(wilson(1, 0), link.Score, "the score stays the vote score")
 	suite.Nil(link.Detail, "the removed job's evidence goes with its fact")
-	src, tgt := catalogm.CanonicalOrder(a1, a2)
+	suite.Nil(link.BackboneSignificance, "the removed job's significance goes with its fact")
 	suite.Len(suite.votesOn(src, tgt, catalogm.RelationshipTypeMemberOf), 1, "the votes stay")
 	suite.requireFlagMatchesFacts()
 }
@@ -332,6 +336,31 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestSweep_RemovesOnl
 	suite.Require().NoError(err)
 	suite.Equal([]string{catalogm.ConnectionFactSourceRosters},
 		suite.sourcesOf(a1, a2, catalogm.RelationshipTypeSharedBills), "the shows job removed only its own row")
+	suite.requireFlagMatchesFacts()
+}
+
+// Two passes of one job overlap: the pass that started first sweeps after the
+// later one wrote. What the later pass wrote (a new link, its row on a
+// person's link) stays; the next pass that does not find them removes them.
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestOverlappingPass_KeepsWhatTheOtherPassWrote() {
+	n1, n2 := suite.createArtist("Overlap New A"), suite.createArtist("Overlap New B")
+	p1, p2 := suite.createArtist("Overlap Person A"), suite.createArtist("Overlap Person B")
+	_, err := suite.svc.CreateRelationship(p1, p2, catalogm.RelationshipTypeMemberOf, suite.editor())
+	suite.Require().NoError(err)
+
+	earlier := testRunStart()
+	time.Sleep(2 * time.Millisecond)
+	suite.computeMember(testRunStart(), false, [2]uint{n1, n2}, [2]uint{p1, p2})
+	suite.computeMember(earlier, true)
+
+	suite.True(suite.linkExists(n1, n2, catalogm.RelationshipTypeMemberOf), "a link the later pass wrote stays")
+	suite.Equal([]string{catalogm.ConnectionFactSourceEditor, catalogm.ConnectionFactSourceMusicBrainz},
+		suite.sourcesOf(p1, p2, catalogm.RelationshipTypeMemberOf), "a row the later pass wrote stays")
+	suite.requireFlagMatchesFacts()
+
+	suite.computeMember(testRunStart(), true)
+	suite.False(suite.linkExists(n1, n2, catalogm.RelationshipTypeMemberOf))
+	suite.Equal([]string{catalogm.ConnectionFactSourceEditor}, suite.sourcesOf(p1, p2, catalogm.RelationshipTypeMemberOf))
 	suite.requireFlagMatchesFacts()
 }
 
@@ -529,6 +558,38 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestPersonsCreateRac
 
 	link := suite.storedLink(a1, a2, catalogm.RelationshipTypeMemberOf)
 	suite.False(link.AutoDerived)
+	suite.Equal([]string{catalogm.ConnectionFactSourceEditor}, suite.sourcesOf(a1, a2, catalogm.RelationshipTypeMemberOf))
+	suite.requireFlagMatchesFacts()
+}
+
+// A sweep deletes the link after the person's insert collided with it and
+// before the person's lock: the create inserts the link afresh.
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestPersonsCreate_LinkDeletedBeforeTheLock_CreatesItAfresh() {
+	a1, a2 := suite.createArtist("Gap A"), suite.createArtist("Gap B")
+	person := suite.createUser("gap")
+	suite.computeMember(testRunStart(), true, [2]uint{a1, a2})
+	src, tgt := catalogm.CanonicalOrder(a1, a2)
+
+	const cbName = "test:delete_link_before_lock"
+	deleted := false
+	suite.Require().NoError(suite.db.Callback().Query().Before("gorm:query").Register(cbName, func(tx *gorm.DB) {
+		if _, locking := tx.Statement.Clauses["FOR"]; !locking || deleted {
+			return
+		}
+		deleted = true
+		suite.Require().NoError(suite.db.Exec(`DELETE FROM artist_relationships
+			WHERE source_artist_id = ? AND target_artist_id = ? AND relationship_type = ?`,
+			src, tgt, catalogm.RelationshipTypeMemberOf).Error)
+	}))
+	defer func() { suite.Require().NoError(suite.db.Callback().Query().Remove(cbName)) }()
+
+	_, err := suite.svc.CreateRelationship(a1, a2, catalogm.RelationshipTypeMemberOf, person.ID)
+	suite.Require().NoError(err)
+	suite.Require().True(deleted, "the link was deleted between the insert and the lock")
+
+	link := suite.storedLink(a1, a2, catalogm.RelationshipTypeMemberOf)
+	suite.False(link.AutoDerived)
+	suite.Equal(float32(0), link.Score, "a new hand-made link's score")
 	suite.Equal([]string{catalogm.ConnectionFactSourceEditor}, suite.sourcesOf(a1, a2, catalogm.RelationshipTypeMemberOf))
 	suite.requireFlagMatchesFacts()
 }

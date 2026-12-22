@@ -60,20 +60,8 @@ func (s *ArtistRelationshipService) CreateRelationship(sourceID, targetID uint, 
 
 	var rel catalogm.ArtistRelationship
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		created := &catalogm.ArtistRelationship{
-			SourceArtistID:   src,
-			TargetArtistID:   tgt,
-			RelationshipType: relType,
-			AutoDerived:      false,
-		}
-		res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(created)
-		if res.Error != nil {
-			return fmt.Errorf("failed to create relationship: %w", res.Error)
-		}
-		if res.RowsAffected == 0 {
-			if err := s.joinComputedRelationship(tx, src, tgt, relType); err != nil {
-				return err
-			}
+		if err := s.insertOrJoinRelationship(tx, src, tgt, relType); err != nil {
+			return err
 		}
 		if err := tx.Create(&catalogm.ArtistRelationshipAssertion{
 			SourceArtistID:   src,
@@ -92,6 +80,36 @@ func (s *ArtistRelationshipService) CreateRelationship(sourceID, targetID uint, 
 	}
 
 	return &rel, nil
+}
+
+// errRelationshipRemovedMidAdd means the link an insert collided with was
+// deleted before it could be locked.
+var errRelationshipRemovedMidAdd = errors.New("relationship was removed while it was being added")
+
+// insertOrJoinRelationship leaves the link hand-made inside tx: it inserts the
+// link, or joins the computed link already there. A link a job deletes between
+// the insert's collision and the lock is inserted afresh, once.
+func (s *ArtistRelationshipService) insertOrJoinRelationship(tx *gorm.DB, src, tgt uint, relType string) error {
+	var err error
+	for attempt := 0; attempt < 2; attempt++ {
+		res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&catalogm.ArtistRelationship{
+			SourceArtistID:   src,
+			TargetArtistID:   tgt,
+			RelationshipType: relType,
+			AutoDerived:      false,
+		})
+		if res.Error != nil {
+			return fmt.Errorf("failed to create relationship: %w", res.Error)
+		}
+		if res.RowsAffected == 1 {
+			return nil
+		}
+		err = s.joinComputedRelationship(tx, src, tgt, relType)
+		if !errors.Is(err, errRelationshipRemovedMidAdd) {
+			return err
+		}
+	}
+	return fmt.Errorf("relationship between artists %d and %d (type: %s): %w; try again", src, tgt, relType, err)
 }
 
 // joinComputedRelationship turns an existing computed link into a hand-made
@@ -119,7 +137,7 @@ func (s *ArtistRelationshipService) joinComputedRelationship(tx *gorm.DB, src, t
 		Where("source_artist_id = ? AND target_artist_id = ? AND relationship_type = ?", src, tgt, relType).
 		Take(&existing).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return fmt.Errorf("relationship between artists %d and %d (type: %s) was removed while it was being added; try again", src, tgt, relType)
+		return errRelationshipRemovedMidAdd
 	}
 	if err != nil {
 		return fmt.Errorf("failed to lock relationship: %w", err)
