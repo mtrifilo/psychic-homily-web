@@ -436,53 +436,6 @@ func (s *LabelService) DeleteLabel(labelID uint) error {
 	})
 }
 
-// GetLabelRoster retrieves all artists on a label
-func (s *LabelService) GetLabelRoster(labelID uint) ([]*contracts.LabelArtistResponse, error) {
-	if s.db == nil {
-		return nil, fmt.Errorf("database not initialized")
-	}
-
-	// Verify label exists
-	var label catalogm.Label
-	if err := s.db.First(&label, labelID).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, apperrors.ErrLabelNotFound(labelID)
-		}
-		return nil, fmt.Errorf("failed to get label: %w", err)
-	}
-
-	// Get artist IDs from junction table
-	var artistLabels []catalogm.ArtistLabel
-	s.db.Where("label_id = ?", labelID).Find(&artistLabels)
-
-	if len(artistLabels) == 0 {
-		return []*contracts.LabelArtistResponse{}, nil
-	}
-
-	artistIDs := make([]uint, len(artistLabels))
-	for i, al := range artistLabels {
-		artistIDs[i] = al.ArtistID
-	}
-
-	var artists []catalogm.Artist
-	s.db.Where("id IN ?", artistIDs).Order("name ASC").Find(&artists)
-
-	responses := make([]*contracts.LabelArtistResponse, len(artists))
-	for i, artist := range artists {
-		slug := ""
-		if artist.Slug != nil {
-			slug = *artist.Slug
-		}
-		responses[i] = &contracts.LabelArtistResponse{
-			ID:   artist.ID,
-			Slug: slug,
-			Name: artist.Name,
-		}
-	}
-
-	return responses, nil
-}
-
 // labelCatalogSortDay is the day a label catalog row sorts on, newest first:
 // the release date, or January 1 of the release year when only the year is
 // known, so a year-only release sits among that year's releases (after the

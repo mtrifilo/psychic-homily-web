@@ -57,6 +57,7 @@ func (suite *LabelServiceIntegrationTestSuite) TearDownTest() {
 	_, _ = sqlDB.Exec("DELETE FROM show_artists")
 	_, _ = sqlDB.Exec("DELETE FROM show_venues")
 	_, _ = sqlDB.Exec("DELETE FROM shows")
+	_, _ = sqlDB.Exec("DELETE FROM venues")
 	_, _ = sqlDB.Exec("DELETE FROM artists")
 	_, _ = sqlDB.Exec("DELETE FROM users")
 }
@@ -667,6 +668,7 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelRoster_Empty() {
 
 	suite.Require().NoError(err)
 	suite.Empty(resp)
+	suite.NotNil(resp, "an empty roster serializes as [] rather than null")
 }
 
 func (suite *LabelServiceIntegrationTestSuite) TestGetLabelRoster_LabelNotFound() {
