@@ -12406,7 +12406,7 @@ export interface components {
             /** Format: int64 */
             id: number;
             name: string;
-            next_show: components["schemas"]["LabelArtistNextShow"];
+            next_show?: components["schemas"]["LabelArtistNextShow"];
             slug: string;
             state: string | null;
             /** Format: int64 */

@@ -92,14 +92,15 @@ func TestGetLabelRoster_NoParamsIsTheUnpagedReadWithTodaysFields(t *testing.T) {
 	if len(artists) != 2 {
 		t.Fatalf("artists = %d, want 2", len(artists))
 	}
-	want := []string{"city", "id", "name", "next_show", "slug", "state", "upcoming_show_count"}
-	for i, a := range artists {
-		if got := sortedJSONKeys(a); !slices.Equal(got, want) {
-			t.Errorf("artist %d keys = %v, want %v", i, got, want)
-		}
+	// Today's id, slug and name, plus the additive fields. next_show is absent,
+	// not null, for an artist with no upcoming show.
+	wantBooked := []string{"city", "id", "name", "next_show", "slug", "state", "upcoming_show_count"}
+	wantQuiet := []string{"city", "id", "name", "slug", "state", "upcoming_show_count"}
+	if got := sortedJSONKeys(artists[0]); !slices.Equal(got, wantBooked) {
+		t.Errorf("booked artist keys = %v, want %v", got, wantBooked)
 	}
-	if string(artists[1]["next_show"]) != "null" {
-		t.Errorf("an artist without a show has next_show = %s, want null", artists[1]["next_show"])
+	if got := sortedJSONKeys(artists[1]); !slices.Equal(got, wantQuiet) {
+		t.Errorf("quiet artist keys = %v, want %v", got, wantQuiet)
 	}
 	var next map[string]json.RawMessage
 	if err := json.Unmarshal(artists[0]["next_show"], &next); err != nil {

@@ -113,7 +113,11 @@ type LabelArtistResponse struct {
 	City              *string              `json:"city"`
 	State             *string              `json:"state"`
 	UpcomingShowCount int                  `json:"upcoming_show_count"`
-	NextShow          *LabelArtistNextShow `json:"next_show"`
+	// omitempty rather than an explicit null: huma refuses nullable on a struct
+	// field at registration, and without omitempty it publishes this pointer as
+	// a required, non-nullable $ref. The published contract for "no upcoming
+	// show" is therefore an absent field.
+	NextShow *LabelArtistNextShow `json:"next_show,omitempty"`
 }
 
 // LabelArtistNextShow is a roster artist's soonest upcoming show, anywhere.
