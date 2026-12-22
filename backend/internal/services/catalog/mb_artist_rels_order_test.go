@@ -194,7 +194,8 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRelsO
 			suite.Equal(0, result.LookupsGaveUp)
 			suite.Equal(tc.wantNotTried, result.LookupsNotAttempted)
 			suite.True(suite.memberOfEdgeExists(src, tgt), "no stale reconcile when an artist was not looked up")
-			suite.Contains(logs.String(), "stale reconcile skipped")
+			suite.Contains(logs.String(), "musicbrainz artist-rels lookups not attempted; stale reconcile skipped")
+			suite.NotContains(logs.String(), "lookups failed", "no lookup failed")
 			suite.Contains(logs.String(), fmt.Sprintf("stopped_early=%t", tc.wantStoppedOn))
 		})
 	}

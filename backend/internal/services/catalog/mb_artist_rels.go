@@ -363,26 +363,22 @@ lookups:
 				return result, ctxErr
 			}
 			// Declined and unsent lookups are reported once per pass, below.
-			// Once the pass's lookups no longer wait, or no longer retry
-			// because they keep giving up, the rest would only be refused or
-			// declined too, so the pass stops.
 			suspended := errors.Is(err, ErrMBRetriesSuspended)
 			switch {
 			case notSent:
+				// After the wait limit, or once retries are suspended, the
+				// next lookups would be refused unsent too, so the pass stops
+				// and this artist counts as not attempted.
 				if afterWaitLimit || suspended {
 					result.LookupsNotAttempted += len(artists) - i
 					stoppedEarly = true
 					break lookups
 				}
 				result.LookupsNotAttempted++
+				continue
 			case errors.Is(err, ErrMBLookupDeclined):
 				result.LookupsFailed++
 				result.LookupsGaveUp++
-				if suspended {
-					result.LookupsNotAttempted += len(artists) - i - 1
-					stoppedEarly = i < len(artists)-1
-					break lookups
-				}
 			default:
 				// Not found is a definite answer, so it is recorded, but it
 				// still counts as failed: the stale reconcile needs every
@@ -394,6 +390,14 @@ lookups:
 				}
 				slog.Warn("musicbrainz artist-rels lookup failed",
 					"artist_id", a.ID, "mbid", a.MusicBrainzArtistID, "error", err)
+			}
+			// Once retries are suspended because the lookups keep giving up,
+			// the rest would only be declined too, so the pass stops. A
+			// decline after the wait limit alone does not stop it.
+			if suspended {
+				result.LookupsNotAttempted += len(artists) - i - 1
+				stoppedEarly = i < len(artists)-1
+				break lookups
 			}
 			continue
 		}
