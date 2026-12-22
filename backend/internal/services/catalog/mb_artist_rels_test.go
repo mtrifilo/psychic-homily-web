@@ -371,7 +371,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDeriveMusicBrain
 		_ = suite.createArtistWithMBID(mbid, mbid)
 	}
 	client := &scriptedMBRels{errs: map[string]error{
-		"mbid-b": fmt.Errorf("%w: rate limited (HTTP 503)", ErrMBRetriesSuspended),
+		"mbid-b": fmt.Errorf("%w: %w: rate limited (HTTP 503)", ErrMBRetriesSuspended, ErrMBLookupDeclined),
 	}}
 	suite.svc.SetArtistRelsClient(client)
 

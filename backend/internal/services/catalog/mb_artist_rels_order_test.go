@@ -235,6 +235,28 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRelsO
 	suite.NotContains(suite.lastAnswers(), ids["mbid-del"], "a deleted artist's row goes with it")
 }
 
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRelsOrder_MergeOntoASurvivorWithNoAnswerCopiesNothing() {
+	survivor := suite.createArtist("Survivor with no id")
+	merged := suite.createArtistWithMBID("Merged away", "mbid-carried")
+	suite.setLastAnswer(merged, "mbid-carried", time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
+
+	_, err := (&ArtistService{db: suite.db}).MergeArtists(survivor, merged)
+	suite.Require().NoError(err)
+
+	var survivorMBID *string
+	suite.Require().NoError(suite.db.Raw("SELECT musicbrainz_artist_id FROM artists WHERE id = ?", survivor).
+		Scan(&survivorMBID).Error)
+	suite.Require().NotNil(survivorMBID)
+	suite.Equal("mbid-carried", *survivorMBID, "the merge carries the id onto the survivor")
+	suite.Empty(suite.lastAnswers(), "the merged-away artist's answer is not copied onto the survivor")
+
+	client := &scriptedMBRels{}
+	suite.svc.SetArtistRelsClient(client)
+	_, err = suite.svc.DeriveMusicBrainzArtistRels(context.Background())
+	suite.Require().NoError(err)
+	suite.Equal([]string{"mbid-carried"}, client.calls, "the survivor is looked up as never answered")
+}
+
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRelsOrder_SharedIDResolvesToTheHigherArtist() {
 	ids := suite.createArtistsWithMBIDs("mbid-a")
 	low := suite.createArtistWithMBID("Twin low", "mbid-twin")

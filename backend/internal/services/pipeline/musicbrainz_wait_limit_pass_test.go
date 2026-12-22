@@ -120,7 +120,7 @@ func TestBackoffWaitLimit_NightlyPass(t *testing.T) {
 		assert.Less(t, afterLast, 500*time.Millisecond, "no lookup waited for the pause")
 		assert.True(t, r.BackoffWaitLimitReached)
 		assert.Equal(t, 3, r.RequestsSent, "counted where they are sent")
-		assert.Equal(t, 2, r.LookupsAfterWaitLimit, "artist 2's lookup and artist 3's refused one")
+		assert.Equal(t, 1, r.LookupsAfterWaitLimit, "artist 2's lookup; artist 3's was refused unsent")
 		assert.Equal(t, 1, r.LookupsFailed, "artist 2's declined request")
 		assert.Equal(t, 1, r.LookupsGaveUp)
 		assert.Equal(t, 4, r.LookupsNotAttempted, "artist 3, refused unsent, and the three after it")

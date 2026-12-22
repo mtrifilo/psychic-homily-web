@@ -273,15 +273,6 @@ type DeclinedError struct {
 	RetriesSuspended bool
 }
 
-// StatusError reports an answer other than 200 that is not a decline.
-type StatusError struct {
-	StatusCode int
-}
-
-func (e *StatusError) Error() string {
-	return fmt.Sprintf("unexpected status code: %d", e.StatusCode)
-}
-
 func (e *DeclinedError) Error() string {
 	switch {
 	case e.StatusCode == 0:
@@ -291,6 +282,16 @@ func (e *DeclinedError) Error() string {
 	default:
 		return fmt.Sprintf("rate limited (HTTP %d)", e.StatusCode)
 	}
+}
+
+// MBStatusError reports a MusicBrainz answer other than 200 that is not a
+// decline. Only MusicBrainzClient returns it.
+type MBStatusError struct {
+	StatusCode int
+}
+
+func (e *MBStatusError) Error() string {
+	return fmt.Sprintf("unexpected status code: %d", e.StatusCode)
 }
 
 // NewMusicBrainzClient creates a new rate-limited MusicBrainz API client that
@@ -991,7 +992,7 @@ func (s *DeclineStats) addBackoffWait(d time.Duration) {
 
 // doRequestCtx performs a context-bound HTTP GET with proper headers. A 429 or
 // 503 extends the client's back-off and returns a *DeclinedError; any other
-// answer but 200 returns a *StatusError; a 200 resets the pause growth.
+// answer but 200 returns a *MBStatusError; a 200 resets the pause growth.
 func (c *MusicBrainzClient) doRequestCtx(ctx context.Context, url string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
@@ -1017,7 +1018,7 @@ func (c *MusicBrainzClient) doRequestCtx(ctx context.Context, url string) ([]byt
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, &StatusError{StatusCode: resp.StatusCode}
+		return nil, &MBStatusError{StatusCode: resp.StatusCode}
 	}
 
 	body, err := io.ReadAll(resp.Body)

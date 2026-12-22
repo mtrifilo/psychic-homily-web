@@ -56,7 +56,7 @@ func TestLookupOrder_NightlyPass(t *testing.T) {
 		assert.Equal(t, 1, r.LookupsGaveUp, "only the lookup whose requests were sent and declined")
 		assert.Equal(t, 1, r.LookupsFailed)
 		assert.Equal(t, 5, r.LookupsNotAttempted, "the lookups never sent")
-		assert.Equal(t, 1, r.LookupsAfterWaitLimit, "the loop ended at the first refused lookup")
+		assert.Equal(t, 0, r.LookupsAfterWaitLimit, "the loop ended at the first lookup after the limit, refused unsent")
 		assert.Less(t, out.took, 1800*time.Millisecond, "no lookup waited for the second pause")
 		assert.Empty(t, p.answeredArtists(t), "no definite answer, nothing recorded")
 		assert.True(t, p.staleEdgeKept(t, mbids[0], mbids[len(mbids)-1]), "no stale reconcile")
@@ -65,6 +65,33 @@ func TestLookupOrder_NightlyPass(t *testing.T) {
 		require.Len(t, warns, 1)
 		t.Logf("log: %s", warns[0])
 		assert.Contains(t, warns[0], "requests_sent=2 lookups_failed=1 lookups_gave_up=1 lookups_not_found=0 stopped_early=true lookups_not_attempted=5")
+	})
+
+	t.Run("retries suspended before the wait limit: the first refused lookup ends the pass", func(t *testing.T) {
+		logs := captureSlog(t)
+		mbids := []string{"mbid-s1", "mbid-s2", "mbid-s3", "mbid-s4"}
+		p.seed(t, mbids)
+		fake := newFakeMBRelsServer(t, nil, nil)
+		fake.set(func(int) bool { return true }, "1")
+		// One retry and a give-up limit of one: artist 1 gives up, which
+		// suspends the pass's retrying view for artist 2.
+		mb := pipeline.NewMusicBrainzClientForTest(fake.server.URL, time.Millisecond, 10*time.Millisecond, 2*time.Second, 1, 1)
+
+		out := runPassWithWaitLimit(t, p, mb, time.Hour)
+		r := out.result
+		logResult(t, "result", out, len(fake.requests()))
+
+		assert.Equal(t, []string{"mbid-s1", "mbid-s1"}, fake.requestedMBIDs())
+		assert.False(t, r.BackoffWaitLimitReached)
+		assert.Equal(t, 2, r.RequestsSent)
+		assert.Equal(t, 1, r.LookupsFailed)
+		assert.Equal(t, 1, r.LookupsGaveUp)
+		assert.Equal(t, 3, r.LookupsNotAttempted, "artist 2, refused unsent, and the two after it")
+		assert.True(t, p.staleEdgeKept(t, mbids[0], mbids[len(mbids)-1]), "no stale reconcile")
+		warns := passWarns(logs)
+		require.Len(t, warns, 1)
+		t.Logf("log: %s", warns[0])
+		assert.Contains(t, warns[0], "stopped_early=true lookups_not_attempted=3")
 	})
 
 	t.Run("two early-stopped passes look up different artists", func(t *testing.T) {
@@ -140,7 +167,7 @@ func TestArtistRelsAdapter_ErrorsThroughTheRealClient(t *testing.T) {
 		require.Error(t, err)
 		assert.ErrorIs(t, err, catalog.ErrMBArtistNotFound)
 		assert.NotErrorIs(t, err, catalog.ErrMBLookupDeclined)
-		var status *pipeline.StatusError
+		var status *pipeline.MBStatusError
 		require.True(t, errors.As(err, &status), "the client's error is still in the chain")
 		assert.Equal(t, 404, status.StatusCode)
 		assert.Contains(t, err.Error(), "musicbrainz artist-rels lookup failed: unexpected status code: 404")

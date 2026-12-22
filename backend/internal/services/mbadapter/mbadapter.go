@@ -130,8 +130,8 @@ func (a artistRelsPass) LookupArtistArtistRelationsOnce(ctx context.Context, mbi
 // toArtistRelsResult maps one lookup's outcome and stats to the catalog
 // types. A final decline of a lookup that sent no request wraps
 // catalog.ErrMBLookupNotSent; of one that sent any, catalog.ErrMBLookupDeclined.
-// When canSuspend is set and the client had stopped retrying, either also
-// wraps catalog.ErrMBRetriesSuspended. A 404 wraps catalog.ErrMBArtistNotFound.
+// When canSuspend is set and the client had stopped retrying, either comes
+// with catalog.ErrMBRetriesSuspended. A 404 wraps catalog.ErrMBArtistNotFound.
 // The client's own error stays in the chain.
 func toArtistRelsResult(raw []pipeline.MBArtistRelation, stats pipeline.DeclineStats, err error, canSuspend bool) ([]catalog.MBArtistRel, catalog.MBLookupReport, error) {
 	report := catalog.MBLookupReport{
@@ -151,7 +151,7 @@ func toArtistRelsResult(raw []pipeline.MBArtistRelation, stats pipeline.DeclineS
 	}
 	if err != nil {
 		var declined *pipeline.DeclinedError
-		var status *pipeline.StatusError
+		var status *pipeline.MBStatusError
 		switch {
 		case errors.As(err, &declined):
 			outcome := catalog.ErrMBLookupDeclined

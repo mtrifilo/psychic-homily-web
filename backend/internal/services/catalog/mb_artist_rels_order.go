@@ -33,12 +33,12 @@ func (s *ArtistRelationshipService) listArtistsInLookupOrder() ([]mbArtistRow, e
 	return rows, nil
 }
 
-// recordAnswer stores answeredAt as the artist's last answer for mbid,
+// upsertLastAnswer stores answeredAt as the artist's last answer for mbid,
 // replacing any earlier one. It writes nothing when the artist is gone or its
 // MusicBrainz id is no longer mbid, since such an answer would never count.
 // It is one single-row upsert on the primary key and takes no context, like
 // the pass's other writes.
-func (s *ArtistRelationshipService) recordAnswer(artistID uint, mbid string, answeredAt time.Time) error {
+func (s *ArtistRelationshipService) upsertLastAnswer(artistID uint, mbid string, answeredAt time.Time) error {
 	return s.db.Exec(`
 		INSERT INTO musicbrainz_artist_rels_last_answers (artist_id, musicbrainz_artist_id, answered_at)
 		SELECT id, musicbrainz_artist_id, ? FROM artists

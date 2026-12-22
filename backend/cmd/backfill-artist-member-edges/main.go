@@ -11,6 +11,12 @@
 // A full run (no --limit) upserts and reconciles via PSY-1332; a --limit run
 // upserts only (so it cannot wipe edges outside the sample).
 //
+// Artists are looked up in the nightly job's order: those with no recorded
+// MusicBrainz answer for their current id first, then the oldest answer
+// first, so --limit N takes the first N in that order. A --confirm run records
+// each definite answer, which moves those artists behind the rest in the next
+// pass, the nightly one included; a dry run records nothing.
+//
 // Usage:
 //
 //	go run ./cmd/backfill-artist-member-edges                 # dry-run (default)
@@ -46,7 +52,7 @@ var (
 
 func main() {
 	flag.BoolVar(&confirm, "confirm", false, "Apply changes (default: dry-run only)")
-	flag.IntVar(&limit, "limit", 0, "Max MBID artists to look up (0 = all). Partial confirm upserts without stale-reconcile.")
+	flag.IntVar(&limit, "limit", 0, "Max MBID artists to look up, oldest answer first (0 = all). Partial confirm upserts without stale-reconcile.")
 	flag.StringVar(&envFile, "env", "", "Path to .env file (defaults to .env.development / .env)")
 	flag.Parse()
 
@@ -89,9 +95,11 @@ func main() {
 	}
 
 	fmt.Printf("Artists scanned:       %d\n", result.ArtistsScanned)
+	fmt.Printf("Requests sent:         %d\n", result.RequestsSent)
 	fmt.Printf("Lookups not attempted: %d\n", result.LookupsNotAttempted)
 	fmt.Printf("Lookups failed:        %d\n", result.LookupsFailed)
 	fmt.Printf("  gave up (declined):  %d\n", result.LookupsGaveUp)
+	fmt.Printf("  not found:           %d\n", result.LookupsNotFound)
 	fmt.Printf("Declined, recovered:   %d\n", result.LookupsDeclinedRecovered)
 	fmt.Printf("Retries:               %d\n", result.LookupRetries)
 	fmt.Printf("Back-off wait:         %s\n", result.BackoffWait)
