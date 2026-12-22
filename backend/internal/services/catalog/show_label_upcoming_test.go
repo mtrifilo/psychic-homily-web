@@ -1,9 +1,7 @@
 package catalog
 
 import (
-	"context"
 	"fmt"
-	"sync/atomic"
 	"time"
 
 	"gorm.io/gorm"
@@ -242,18 +240,6 @@ func (suite *ShowServiceIntegrationTestSuite) TestGetLabelUpcomingShows_EmptyAnd
 	suite.Equal(apperrors.CodeLabelNotFound, labelErr.Code)
 }
 
-// statementCounter counts every statement GORM issues through it.
-type statementCounter struct {
-	gormlogger.Interface
-	n atomic.Int64
-}
-
-func (c *statementCounter) LogMode(gormlogger.LogLevel) gormlogger.Interface { return c }
-
-func (c *statementCounter) Trace(context.Context, time.Time, func() (string, int64), error) {
-	c.n.Add(1)
-}
-
 // The statement count does not grow with the rows read: each read (totals,
 // rows, venue preloads, bills) covers every row at once.
 func (suite *ShowServiceIntegrationTestSuite) TestGetLabelUpcomingShows_NoPerRowQueries() {
@@ -261,12 +247,12 @@ func (suite *ShowServiceIntegrationTestSuite) TestGetLabelUpcomingShows_NoPerRow
 	near := []contracts.CityStateFilter{{City: "Phoenix", State: "AZ"}}
 	q := contracts.LabelUpcomingShowsQuery{NearCities: near, NearLimit: 2, Limit: 50}
 
-	count := func() int64 {
+	count := func() int {
 		counter := &statementCounter{Interface: gormlogger.Discard}
 		svc := NewShowService(suite.db.Session(&gorm.Session{Logger: counter}))
 		_, err := svc.GetLabelUpcomingShows(f.label.ID, q)
 		suite.Require().NoError(err)
-		return counter.n.Load()
+		return counter.count
 	}
 
 	first, second := f.artist(true), f.artist(true)
@@ -280,6 +266,6 @@ func (suite *ShowServiceIntegrationTestSuite) TestGetLabelUpcomingShows_NoPerRow
 	}
 	large := count()
 
-	suite.Greater(small, int64(4), "the counter sees the read's statements")
+	suite.Greater(small, 4, "the counter sees the read's statements")
 	suite.Equal(small, large, "statements for 2 shows and for 38 must match")
 }
