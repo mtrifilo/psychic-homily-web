@@ -44,9 +44,10 @@ var interruptedRunAges = map[string]time.Duration{
 // closed as interrupted.
 const interruptedRunDetail = "the server stopped before the run finished"
 
-// CloseInterruptedSyncRuns closes the radio_sync_runs rows a stopped server
-// process left at 'running': every row still at 'running' whose started_at is
-// more than its run type's age (interruptedRunAges) before now. Each becomes
+// CloseInterruptedSyncRuns closes the radio_sync_runs rows still at 'running'
+// whose started_at is more than their run type's age (interruptedRunAges)
+// before now: runs older than any run of their type is expected to last, so
+// runs whose server stopped before finishing them. Each becomes
 // 'failed' with finished_at = now and gains exactly one 'interrupted' error
 // row. It returns the number of runs closed per run type; a type with none is
 // absent.
@@ -54,8 +55,9 @@ const interruptedRunDetail = "the server stopped before the run finished"
 // One statement does the close and the error rows, in one transaction, and
 // only a row it moved off 'running' gets an error row. Two calls at once close
 // each run once: the second waits on the first's row locks, then finds the
-// rows no longer 'running'. A wait for a row lock longer than
-// interruptedRunLockTimeout fails the call and closes nothing.
+// rows no longer 'running'. A wait for any one lock longer than
+// interruptedRunLockTimeout fails the call and closes nothing; ctx bounds the
+// call as a whole.
 //
 // It writes nothing to radio_station_health, so the circuit breaker and the
 // health row are as they were.
@@ -79,9 +81,8 @@ func (s *RadioService) CloseInterruptedSyncRuns(ctx context.Context, now time.Ti
 }
 
 // interruptedRunLockTimeout bounds how long CloseInterruptedSyncRuns waits for
-// a row lock another process holds on a run, in Postgres interval syntax. The
-// server's start waits on the call, so a held lock delays the start by at most
-// this long; the runs it could not close stay 'running' for a later start.
+// each lock another process holds, in Postgres interval syntax. A call that
+// times out closes nothing, and its runs stay 'running' for a later call.
 const interruptedRunLockTimeout = "5s"
 
 // closeInterruptedSyncRuns is CloseInterruptedSyncRuns on db, which may be a

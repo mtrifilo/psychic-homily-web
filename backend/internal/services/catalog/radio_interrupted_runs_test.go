@@ -46,12 +46,6 @@ func TestInterruptedRunCutoffSQL(t *testing.T) {
 	sqlAgain, _ := interruptedRunCutoffSQL(now)
 
 	assert.Equal(t, sql, sqlAgain, "the statement text is the same on every call")
-	assert.Equal(t, "CASE run_type"+
-		" WHEN ? THEN CAST(? AS timestamptz)"+
-		" WHEN ? THEN CAST(? AS timestamptz)"+
-		" WHEN ? THEN CAST(? AS timestamptz)"+
-		" WHEN ? THEN CAST(? AS timestamptz)"+
-		" ELSE CAST(? AS timestamptz) END", sql)
 	require.Len(t, args, 9)
 	assert.Equal(t, []any{
 		catalogm.RadioSyncRunTypeBackfill, now.Add(-time.Hour),

@@ -235,11 +235,11 @@ func (s *RadioSyncSuite) TestCloseInterruptedSyncRuns_SweepWaitingOnAnotherClose
 
 	tx := s.db.Begin()
 	s.Require().NoError(tx.Error)
+	// Releases the first sweep's locks if the test stops early; a no-op after
+	// the commit below.
+	defer tx.Rollback()
 	first, err := closeInterruptedSyncRuns(tx, now)
-	if err != nil {
-		tx.Rollback()
-		s.Require().NoError(err)
-	}
+	s.Require().NoError(err)
 	s.Equal(map[string]int{catalogm.RadioSyncRunTypeFetch: 1}, first)
 
 	type sweepResult struct {
@@ -256,12 +256,12 @@ func (s *RadioSyncSuite) TestCloseInterruptedSyncRuns_SweepWaitingOnAnotherClose
 	// commits.
 	s.Require().Eventually(func() bool {
 		var waiting int64
-		s.Require().NoError(s.db.Raw(`
+		err := s.db.Raw(`
 			SELECT COUNT(*) FROM pg_stat_activity
-			WHERE wait_event_type = 'Lock' AND query LIKE '%WITH closed AS%'
-		`).Scan(&waiting).Error)
-		return waiting == 1
-	}, 10*time.Second, 20*time.Millisecond)
+			WHERE wait_event_type = 'Lock' AND query LIKE '%UPDATE radio_sync_runs%'
+		`).Scan(&waiting).Error
+		return err == nil && waiting == 1
+	}, 4*time.Second, 20*time.Millisecond, "the second sweep waits on the first one's row lock")
 	select {
 	case <-done:
 		s.FailNow("the second sweep returned before the first committed")
@@ -372,8 +372,7 @@ func (s *RadioSyncSuite) TestCloseInterruptedSyncRuns_LateFinishOfAClosedStation
 	})
 	s.Require().NoError(err)
 	s.Require().NotNil(res)
-	// RunStationSync reports any row it finds already terminal as cancelled, so
-	// its caller neither retries the station nor counts a failure.
+	// RunStationSync reports any row it finds already terminal as cancelled.
 	s.Equal(catalogm.RadioSyncRunStatusCancelled, res.Status)
 
 	s.requireClosedAsInterrupted(res.RunID, sweptAt)
@@ -385,6 +384,71 @@ func (s *RadioSyncSuite) TestCloseInterruptedSyncRuns_LateFinishOfAClosedStation
 	s.Require().NoError(s.db.Model(&catalogm.RadioStationHealth{}).
 		Where("station_id = ?", st.ID).Count(&healthRows).Error)
 	s.Zero(healthRows, "the late finish writes no station health")
+}
+
+// A closed station run whose own server then finishes it with errors gains
+// none of them: it keeps exactly the one interrupted error row.
+func (s *RadioSyncSuite) TestCloseInterruptedSyncRuns_LateFinishWithErrorsAddsNoErrorRows() {
+	s.wipeRadioTables()
+	// A manual-source station's fetch fails in getProvider, with an error row
+	// to record and no provider request.
+	st := s.seedStation(catalogm.PlaylistSourceManual)
+	var sweptAt time.Time
+
+	res, err := s.svc.RunStationSync(context.Background(), st.ID, RunStationSyncOpts{
+		Mode:    catalogm.RadioSyncRunTypeFetch,
+		Trigger: catalogm.RadioSyncRunTriggerScheduled,
+		OnRunOpened: func(runID uint) {
+			s.Require().NoError(s.db.Model(&catalogm.RadioSyncRun{}).Where("id = ?", runID).
+				Update("started_at", time.Now().Add(-2*time.Hour)).Error)
+			sweptAt = sweepNow()
+			_, err := s.svc.CloseInterruptedSyncRuns(context.Background(), sweptAt)
+			s.Require().NoError(err)
+		},
+	})
+	s.Require().Error(err, "the fetch itself failed")
+	s.Require().NotNil(res)
+
+	s.requireClosedAsInterrupted(res.RunID, sweptAt)
+	var healthRows int64
+	s.Require().NoError(s.db.Model(&catalogm.RadioStationHealth{}).
+		Where("station_id = ?", st.ID).Count(&healthRows).Error)
+	s.Zero(healthRows, "the late failure writes no station health")
+}
+
+// The same failing fetch, not closed by a sweep, records its error row: the
+// late-finish test above is not passing for want of an error to record.
+func (s *RadioSyncSuite) TestCloseInterruptedSyncRuns_UnsweptFailingFetchRecordsItsError() {
+	s.wipeRadioTables()
+	st := s.seedStation(catalogm.PlaylistSourceManual)
+
+	res, err := s.svc.RunStationSync(context.Background(), st.ID, RunStationSyncOpts{
+		Mode: catalogm.RadioSyncRunTypeFetch, Trigger: catalogm.RadioSyncRunTriggerScheduled,
+	})
+	s.Require().Error(err)
+	s.Require().NotNil(res)
+	s.NotEmpty(s.runErrorsOf(res.RunID))
+	for _, e := range s.runErrorsOf(res.RunID) {
+		s.NotEqual(catalogm.RadioSyncRunErrorInterrupted, e.Category)
+	}
+}
+
+// A cancelled run still records the errors it returns after the cancel.
+func (s *RadioSyncSuite) TestRecordRunErrors_CancelledRunStillRecordsErrors() {
+	s.wipeRadioTables()
+	st := s.seedStation(catalogm.PlaylistSourceManual)
+
+	res, err := s.svc.RunStationSync(context.Background(), st.ID, RunStationSyncOpts{
+		Mode:    catalogm.RadioSyncRunTypeFetch,
+		Trigger: catalogm.RadioSyncRunTriggerScheduled,
+		OnRunOpened: func(runID uint) {
+			s.Require().NoError(s.svc.CancelSyncRun(runID))
+		},
+	})
+	s.Require().Error(err)
+	s.Require().NotNil(res)
+	s.Equal(catalogm.RadioSyncRunStatusCancelled, s.reloadRun(res.RunID).Status)
+	s.NotEmpty(s.runErrorsOf(res.RunID))
 }
 
 // A sweep that cannot take a run's row lock within the lock timeout fails and
@@ -508,4 +572,39 @@ func (s *RadioSyncSuite) TestInterruptedCategoryMigration_DownAndUpWithAnInterru
 
 	s.NoError(s.insertRunError(run.ID, catalogm.RadioSyncRunErrorInterrupted), "up: interrupted is admitted")
 	s.Error(s.insertRunError(run.ID, "not_a_category"), "up: an unknown category is refused")
+}
+
+// seedVolumeHistoryEndingIn seeds a station's normal fetch volume, then four
+// low sweeps, then one more 0-play fetch sweep with status failed, and returns
+// that last run. A streak needs five low prior sweeps, so whether the station
+// is flagged turns on whether the last run counts as one.
+func (s *RadioSyncSuite) seedVolumeHistoryEndingIn(stationID uint) catalogm.RadioSyncRun {
+	s.seedFetchRuns(stationID, []int{48, 50, 52, 45, 51, 49})
+	lows := make([]int, volumeAnomalyStreakRuns-2)
+	s.seedFetchRunsAt(stationID, lows, catalogm.RadioSyncRunStatusPartial, time.Now().Add(-2*time.Hour))
+	return s.seedRunAt(&stationID, catalogm.RadioSyncRunTypeFetch, catalogm.RadioSyncRunStatusFailed, time.Now().Add(-time.Hour))
+}
+
+// A fetch sweep closed as interrupted is not a low-volume observation in the
+// volume-anomaly streak, the same as a cancelled sweep.
+func (s *RadioSyncSuite) TestDetectVolumeAnomaly_InterruptedSweepIsNotAStreakObservation() {
+	s.wipeRadioTables()
+	st := s.seedStation(catalogm.PlaylistSourceKEXP)
+	last := s.seedVolumeHistoryEndingIn(st.ID)
+	s.Require().NoError(s.insertRunError(last.ID, catalogm.RadioSyncRunErrorInterrupted))
+
+	anomaly, _ := s.svc.detectVolumeAnomaly(st.ID, 0, 0)
+	s.False(anomaly, "four low sweeps and an interrupted one are not a streak of five")
+}
+
+// The control: the same history whose last sweep failed for another reason is
+// a streak, so the test above turns on the interrupted error alone.
+func (s *RadioSyncSuite) TestDetectVolumeAnomaly_OrdinaryFailedSweepIsAStreakObservation() {
+	s.wipeRadioTables()
+	st := s.seedStation(catalogm.PlaylistSourceKEXP)
+	last := s.seedVolumeHistoryEndingIn(st.ID)
+	s.Require().NoError(s.insertRunError(last.ID, catalogm.RadioSyncRunErrorProviderUnreachable))
+
+	anomaly, _ := s.svc.detectVolumeAnomaly(st.ID, 0, 0)
+	s.True(anomaly, "four low sweeps and a failed 0-play sweep are a streak of five")
 }

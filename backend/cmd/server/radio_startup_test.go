@@ -136,7 +136,7 @@ func TestCloseInterruptedRadioRuns_LogsCountsPerRunTypeOnly(t *testing.T) {
 	require.Len(t, lines, 1)
 	line := lines[0]
 	assert.Equal(t, "INFO", line["level"])
-	assert.Equal(t, "radio: closed sync runs a previous server left running", line["msg"])
+	assert.Equal(t, "radio: closed sync runs left running past their run type's age", line["msg"])
 	delete(line, "time")
 	delete(line, "level")
 	delete(line, "msg")
@@ -162,4 +162,65 @@ func TestCloseInterruptedRadioRuns_LogsZerosWhenNothingClosed(t *testing.T) {
 	for _, key := range []string{"discover", "fetch", "backfill", "rematch", "total"} {
 		assert.Equal(t, float64(0), lines[0][key], key)
 	}
+}
+
+// blockingRunCloser waits until its context ends and returns the context's
+// error, as a close on a connection that does not answer would.
+type blockingRunCloser struct{ deadline *time.Time }
+
+func (b blockingRunCloser) CloseInterruptedSyncRuns(ctx context.Context, _ time.Time) (map[string]int, error) {
+	if d, ok := ctx.Deadline(); ok {
+		*b.deadline = d
+	}
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// The close gets a deadline, so one that never answers is abandoned and
+// reported, and the service still starts.
+func TestStartRadioFetch_CloseIsBoundedByTheTimeout(t *testing.T) {
+	var deadline time.Time
+	var reported []error
+	started := false
+	before := time.Now()
+
+	// The real bound is 10 s; the test waits for it once.
+	cancel := startRadioFetch(envWith(nil), blockingRunCloser{deadline: &deadline},
+		func(context.Context) { started = true },
+		slog.New(slog.NewJSONHandler(&bytes.Buffer{}, nil)), func(err error) { reported = append(reported, err) })
+
+	require.NotNil(t, cancel)
+	cancel()
+	assert.True(t, started)
+	require.False(t, deadline.IsZero(), "the close gets a context with a deadline")
+	assert.WithinDuration(t, before.Add(interruptedRadioRunCloseTimeout), deadline, time.Second)
+	require.Len(t, reported, 1)
+	assert.ErrorIs(t, reported[0], context.DeadlineExceeded)
+}
+
+// panickingRunCloser panics, as a bug in the close would.
+type panickingRunCloser struct{}
+
+func (panickingRunCloser) CloseInterruptedSyncRuns(context.Context, time.Time) (map[string]int, error) {
+	panic("close blew up")
+}
+
+// A panic in the close is reported like an error, and the service still starts.
+func TestStartRadioFetch_ClosePanicIsReportedAndTheServiceStillStarts(t *testing.T) {
+	var buf bytes.Buffer
+	var reported []error
+	started := false
+
+	cancel := startRadioFetch(envWith(nil), panickingRunCloser{},
+		func(context.Context) { started = true },
+		slog.New(slog.NewJSONHandler(&buf, nil)), func(err error) { reported = append(reported, err) })
+
+	require.NotNil(t, cancel)
+	cancel()
+	assert.True(t, started)
+	require.Len(t, reported, 1)
+	assert.Contains(t, reported[0].Error(), "close blew up")
+	lines := logLines(t, &buf)
+	require.Len(t, lines, 1)
+	assert.Equal(t, "ERROR", lines[0]["level"])
 }
