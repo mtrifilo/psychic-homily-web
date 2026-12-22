@@ -194,4 +194,12 @@ describe('LabelRoster', () => {
     expect(await screen.findByRole('status')).toHaveTextContent("Couldn't load more artists. Try again.")
     expect(screen.getByRole('button', { name: 'Show next 100 →' })).toBeEnabled()
   })
+
+  it('renders nothing when its read fails', async () => {
+    mockApiRequest.mockRejectedValue(new Error('500'))
+    const { container } = renderWithProviders(<LabelRoster labelIdOrSlug="matador" />)
+
+    await waitFor(() => expect(container.querySelector('.animate-spin')).toBeNull())
+    expect(container).toBeEmptyDOMElement()
+  })
 })

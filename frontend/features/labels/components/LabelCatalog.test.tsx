@@ -110,4 +110,12 @@ describe('LabelCatalog', () => {
     await waitFor(() => expect(container.querySelector('.animate-spin')).toBeNull())
     expect(container.querySelector('section')).toBeNull()
   })
+
+  it('renders nothing when its read fails', async () => {
+    mockApiRequest.mockRejectedValue(new Error('500'))
+    const { container } = renderWithProviders(<LabelCatalog labelIdOrSlug="dais" labelId={9} />)
+
+    await waitFor(() => expect(container.querySelector('.animate-spin')).toBeNull())
+    expect(container).toBeEmptyDOMElement()
+  })
 })

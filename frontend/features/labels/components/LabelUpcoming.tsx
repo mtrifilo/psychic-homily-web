@@ -56,8 +56,7 @@ function placeOf(show: LabelShow): string | null {
 /**
  * One show. A real table row at every width: on a phone the venue and city
  * cells are visually hidden (still read by assistive tech) and the artist cell
- * carries them as a second line, so the row reads date, then who, then where,
- * as the phone board draws it.
+ * carries them as a second line, so the row reads date, then who, then where.
  */
 function ShowRow({ show, hiddenOnPhone }: { show: LabelShow; hiddenOnPhone: boolean }) {
   const venue = show.venues?.[0]

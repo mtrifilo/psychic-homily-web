@@ -81,8 +81,12 @@ vi.mock('@/features/notifications', () => ({
 
 vi.mock('@/features/contributions', () => ({
   AttributionLine: (): null => null,
-  EntityEditDrawer: ({ open }: { open: boolean }) =>
-    open ? <div data-testid="edit-drawer">Edit Drawer</div> : null,
+  EntityEditDrawer: ({ open, focusField }: { open: boolean; focusField?: string }) =>
+    open ? (
+      <div data-testid="edit-drawer" data-focus={focusField ?? ''}>
+        Edit Drawer
+      </div>
+    ) : null,
   EntitySaveSuccessBanner: ({ visible }: { visible: boolean }) =>
     visible ? <div data-testid="save-success-banner">Saved</div> : null,
   // PSY-666: report dialog renders only when opened; the test toggles it via
@@ -308,7 +312,8 @@ describe('LabelDetail', () => {
       signedIn('trusted_contributor')
       const { unmount: unmountTrusted } = renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
       expect(screen.getByTestId('bracket-Edit')).toBeInTheDocument()
-      expect(screen.getByTestId('bracket-Add tag')).toBeInTheDocument()
+      fireEvent.click(screen.getByTestId('bracket-Add tag'))
+      expect(screen.getByTestId('add-tag-dialog')).toBeInTheDocument()
       fireEvent.click(screen.getByTestId('bracket-Report'))
       expect(screen.getByTestId('report-dialog')).toHaveTextContent('Report label Sub Pop')
       unmountTrusted()
@@ -335,7 +340,8 @@ describe('LabelDetail', () => {
       const line = screen.getByTestId('label-missing-facts')
       expect(line).toHaveTextContent('Not filled in yet: city, founded year.')
       fireEvent.click(within(line).getByTestId('bracket-Add them'))
-      expect(screen.getByTestId('edit-drawer')).toBeInTheDocument()
+      // Opens on the first missing fact.
+      expect(screen.getByTestId('edit-drawer')).toHaveAttribute('data-focus', 'city')
     })
 
     it('says "Add it" for a single missing fact', () => {
@@ -446,7 +452,7 @@ describe('LabelDetail', () => {
       const about = screen.getByTestId('label-about')
       expect(about).toHaveTextContent('Nobody has written about Sub Pop yet. Know the story?')
       fireEvent.click(within(about).getByTestId('bracket-Suggest description'))
-      expect(screen.getByTestId('edit-drawer')).toBeInTheDocument()
+      expect(screen.getByTestId('edit-drawer')).toHaveAttribute('data-focus', 'description')
     })
 
     it('lists the label tags, best first, as the Sound line in the phone strip and the desktop About', () => {
