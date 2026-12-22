@@ -44,6 +44,49 @@ func ConnectionFactSources() []string {
 	return slices.Clone(connectionFactSources)
 }
 
+// connectionFactSourceIsComputed classifies every source name. A computed
+// source is a job; every other source is the person side (a person, one of
+// our seeds, or a fact recorded before sources were kept). On an artist link,
+// one person-side row makes the link hand-made: it takes votes and shows the
+// vote score. A link whose rows are all computed is computed. A source missing
+// from this map has not been classified, and a test fails until it is.
+var connectionFactSourceIsComputed = map[string]bool{
+	ConnectionFactSourceMusicBrainz: true,
+	ConnectionFactSourceBandcamp:    true,
+	ConnectionFactSourceEditor:      false,
+	ConnectionFactSourceShows:       true,
+	ConnectionFactSourceRadio:       true,
+	ConnectionFactSourceReleases:    true,
+	ConnectionFactSourceSeed:        false,
+	ConnectionFactSourceUnknown:     false,
+	ConnectionFactSourceRosters:     true,
+}
+
+// ConnectionFactSourceClassified reports whether source has been classified
+// as computed or person-side.
+func ConnectionFactSourceClassified(source string) bool {
+	_, ok := connectionFactSourceIsComputed[source]
+	return ok
+}
+
+// IsComputedConnectionFactSource reports whether source is a job.
+func IsComputedConnectionFactSource(source string) bool {
+	return connectionFactSourceIsComputed[source]
+}
+
+// PersonSideConnectionFactSources returns, sorted, every source that is not a
+// job.
+func PersonSideConnectionFactSources() []string {
+	var sources []string
+	for _, s := range connectionFactSources {
+		if !connectionFactSourceIsComputed[s] {
+			sources = append(sources, s)
+		}
+	}
+	slices.Sort(sources)
+	return sources
+}
+
 // ArtistRelationshipAssertion records that one source asserts one artist link.
 // A link holds one row per source. AssertedByUserID is set only on an editor
 // row (a CHECK enforces it) and is cleared when that account is purged; it is

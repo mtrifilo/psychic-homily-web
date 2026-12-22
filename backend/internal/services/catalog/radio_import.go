@@ -705,9 +705,21 @@ func (s *RadioService) ImportEpisodePlaylist(showID uint, episodeExternalID stri
 	}
 	defer closeProvider(provider)
 
+	return s.ImportEpisodePlaylistWith(provider, showID, episodeExternalID)
+}
+
+// ImportEpisodePlaylistWith fetches one stored episode's playlist from the given
+// provider, inserts the plays it does not hold yet (importPlays: ON CONFLICT DO
+// NOTHING, so a repeat adds nothing) and matches them. It writes nothing on the
+// episode row: playlist_state, play_count and the fetch stamps are the caller's.
+func (s *RadioService) ImportEpisodePlaylistWith(provider RadioPlaylistProvider, showID uint, episodeExternalID string) (*contracts.EpisodeImportResult, error) {
+	if s.db == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
+
 	// Find the episode by external_id
 	var episode catalogm.RadioEpisode
-	err = s.db.Where("show_id = ? AND external_id = ?", showID, episodeExternalID).First(&episode).Error
+	err := s.db.Where("show_id = ? AND external_id = ?", showID, episodeExternalID).First(&episode).Error
 	if err != nil {
 		return nil, fmt.Errorf("episode not found: %w", err)
 	}
@@ -1773,9 +1785,10 @@ func (s *RadioService) reimportExistingEpisode(existing *catalogm.RadioEpisode, 
 
 	// One predicate decides both the post-air backfill (PSY-1154) and the live refresh
 	// (PSY-1370, so tracks accumulate during the show); they are mutually exclusive by
-	// time phase, so the handoff at ends_at is clean — live refresh, then one final
-	// post-air fetch. A complete, scheduled, cooling-down, or terminally given-up
-	// episode is a dedup skip.
+	// time phase, so the handoff at ends_at is clean: live refresh, then post-air
+	// fetches until one at or past the settle tail returns plays and settles it
+	// 'complete'. A complete, scheduled, cooling-down, held-inside-its-settle-tail, or
+	// terminally given-up episode is a dedup skip.
 	if !catalogm.PlanPlaylistFetch(episodePlaylistFacts(existing), now).Fetch {
 		return &contracts.EpisodeImportResult{}, nil
 	}
@@ -1872,7 +1885,7 @@ func (s *RadioService) fetchImportAndRecordPlaylist(episode *catalogm.RadioEpiso
 // would zero/shrink play_count while the original rows persist, surfacing "0 plays" on
 // an episode that has tracks. max() + the empty-fetch skip make the count never decrease.
 func (s *RadioService) recordPlaylistOutcome(episode *catalogm.RadioEpisode, playsImported int, fetchFailed bool, now time.Time) error {
-	newState, newAttempts, postAir := catalogm.SettlePlaylistStateAfterFetch(
+	newState, newAttempts, stampRetryMemo := catalogm.SettlePlaylistStateAfterFetch(
 		episodePlaylistFacts(episode), playsImported > 0 && !fetchFailed, now)
 	newStatus := catalogm.ComputeEpisodeStatus(episode.StartsAt, episode.EndsAt, newState, now)
 
@@ -1884,10 +1897,13 @@ func (s *RadioService) recordPlaylistOutcome(episode *catalogm.RadioEpisode, pla
 	}
 	// Stamp the post-air retry memo (PSY-1562) so this episode is not re-selected by
 	// the next sweep. Post-air attempts only: the live refresh deliberately runs every
-	// tick to accumulate tracks, and cooling it down would be a regression. Written in
-	// the SAME update as the state it rate-limits, so the memo cannot silently fall
-	// behind the attempt counter.
-	if postAir {
+	// tick to accumulate tracks, and cooling it down would be a regression. A fetch
+	// inside the settle tail that returned plays is not stamped either:
+	// PlanPlaylistFetch holds that episode until the tail passes, and a memo would
+	// delay its final fetch by a full cooldown. Written in the SAME update as the
+	// state it rate-limits, so the memo cannot silently fall behind the attempt
+	// counter.
+	if stampRetryMemo {
 		updates["playlist_backfill_attempted_at"] = now
 	}
 	// Only advance play_count on a fetch that actually returned plays, and never
@@ -1905,7 +1921,7 @@ func (s *RadioService) recordPlaylistOutcome(episode *catalogm.RadioEpisode, pla
 	episode.PlaylistFetchAttempts = newAttempts
 	episode.Status = newStatus
 	episode.PlaylistFetchedAt = &now
-	if postAir {
+	if stampRetryMemo {
 		episode.PlaylistBackfillAttemptedAt = &now
 	}
 	episode.PlayCount = newPlayCount

@@ -187,7 +187,8 @@ func MapArtistError(err error) error {
 		case apperrors.CodeArtistNotFound, apperrors.CodeArtistAliasNotFound,
 			apperrors.CodeArtistRelationshipNotFound, apperrors.CodeArtistRelationshipVoteNotFound:
 			return huma.Error404NotFound(artistErr.Message)
-		case apperrors.CodeArtistExists, apperrors.CodeArtistAliasExists, apperrors.CodeArtistHasShows:
+		case apperrors.CodeArtistExists, apperrors.CodeArtistAliasExists, apperrors.CodeArtistHasShows,
+			apperrors.CodeArtistRelationshipExists:
 			return huma.Error409Conflict(artistErr.Message)
 		case apperrors.CodeArtistMergeSelf, apperrors.CodeArtistInvalidField, apperrors.CodeArtistRelationshipComputed:
 			return huma.Error422UnprocessableEntity(artistErr.Message)

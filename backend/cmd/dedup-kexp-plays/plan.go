@@ -154,7 +154,8 @@ type planSummary struct {
 	// RowsRefetchMayRestore counts rows to remove whose episode is not
 	// 'complete' and whose own KEXP answer lists the play: the import only
 	// inserts what a fetch returns, so a later fetch of that episode stores
-	// the play under it again.
+	// the play under it again. A 'complete' episode that cmd/refetch-kexp-playlists
+	// lists is fetched again too; its rows are not counted here.
 	RowsRefetchMayRestore int `json:"rows_a_later_fetch_may_store_again"`
 
 	Fetch fetchStats `json:"kexp"`

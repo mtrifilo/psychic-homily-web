@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -264,10 +265,9 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzPersi
 	}
 }
 
-// A computed upsert that lands on a hand-made link adds no computed row, and
-// the hand-made link keeps its editor row: a computed source sits only on a
-// computed link.
-func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestComputedUpsertOnAHandMadeLinkAddsNoRow() {
+// A computed upsert that lands on a hand-made link adds the job's row beside
+// the editor row, and the link stays hand-made with its asserter.
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestComputedUpsertOnAHandMadeLinkAddsItsRowBesideTheEditor() {
 	for _, reconcile := range []bool{true, false} {
 		a1 := suite.createArtist(fmt.Sprintf("Hand A %v", reconcile))
 		a2 := suite.createArtist(fmt.Sprintf("Hand B %v", reconcile))
@@ -285,11 +285,14 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestComputedUpsertOn
 
 		suite.False(suite.storedLink(a1, a2, catalogm.RelationshipTypeMemberOf).AutoDerived, "the link stays hand-made")
 		rows := suite.linkAssertions(a1, a2, catalogm.RelationshipTypeMemberOf)
-		suite.Require().Len(rows, 1, "reconcile=%v", reconcile)
+		suite.Require().Len(rows, 2, "reconcile=%v", reconcile)
 		suite.Equal(catalogm.ConnectionFactSourceEditor, rows[0].Source)
 		suite.Require().NotNil(rows[0].AssertedByUserID)
 		suite.Equal(user.ID, *rows[0].AssertedByUserID)
+		suite.Equal(catalogm.ConnectionFactSourceMusicBrainz, rows[1].Source)
+		suite.Nil(rows[1].AssertedByUserID)
 	}
+	suite.requireFlagMatchesFacts()
 }
 
 // ── radio ──
@@ -321,18 +324,24 @@ func (s *RadioAffinitySyncSuite) TestSync_RecordsRadioOnACreatedLink() {
 	s.NotNil(rows[0].CreatedAt)
 }
 
-func (s *RadioAffinitySyncSuite) TestSync_GivesAKeptComputedLinkItsRowAndAHandMadeOneNone() {
+// A kept computed link gets its radio row and the fresh score; a hand-made
+// link gets the radio row beside its editor row and keeps its vote score.
+func (s *RadioAffinitySyncSuite) TestSync_GivesAKeptLinkItsRowAndKeepsAHandMadeScore() {
 	lo, hi := s.orderedPair("radio-src-kept")
 	s.Require().NoError(s.db.Create(&catalogm.ArtistRelationship{
 		SourceArtistID: lo, TargetArtistID: hi,
-		RelationshipType: catalogm.RelationshipTypeRadioCooccurrence, Score: 0.1, AutoDerived: true,
+		RelationshipType: catalogm.RelationshipTypeRadioCooccurrence, Score: 0.7, AutoDerived: true,
 	}).Error)
 	s.insertAffinity(lo, hi, 5, 3, 1)
 
 	handLo, handHi := s.orderedPair("radio-src-hand")
 	s.Require().NoError(s.db.Create(&catalogm.ArtistRelationship{
 		SourceArtistID: handLo, TargetArtistID: handHi,
-		RelationshipType: catalogm.RelationshipTypeRadioCooccurrence, Score: 0.1, AutoDerived: false,
+		RelationshipType: catalogm.RelationshipTypeRadioCooccurrence, Score: 0.7, AutoDerived: false,
+	}).Error)
+	s.Require().NoError(s.db.Create(&catalogm.ArtistRelationshipAssertion{
+		SourceArtistID: handLo, TargetArtistID: handHi,
+		RelationshipType: catalogm.RelationshipTypeRadioCooccurrence, Source: catalogm.ConnectionFactSourceEditor,
 	}).Error)
 	s.insertAffinity(handLo, handHi, 5, 3, 1)
 
@@ -342,14 +351,43 @@ func (s *RadioAffinitySyncSuite) TestSync_GivesAKeptComputedLinkItsRowAndAHandMa
 	rows := s.radioAssertions(lo, hi)
 	s.Require().Len(rows, 1, "an updated computed link gets its radio row")
 	s.Equal(catalogm.ConnectionFactSourceRadio, rows[0].Source)
-	s.Empty(s.radioAssertions(handLo, handHi), "a hand-made link gets no computed row")
+
+	handRows := s.radioAssertions(handLo, handHi)
+	s.Require().Len(handRows, 2, "a hand-made link gets the radio row beside its own")
+	var sources []string
+	for _, r := range handRows {
+		sources = append(sources, r.Source)
+	}
+	s.ElementsMatch([]string{catalogm.ConnectionFactSourceEditor, catalogm.ConnectionFactSourceRadio}, sources)
+
+	s.Equal(float32(0.1), s.radioScore(lo, hi), "a computed link takes the fresh score (5 / 50)")
+	s.Equal(float32(0.7), s.radioScore(handLo, handHi), "a hand-made link keeps its vote score")
+	n, err := linksWhoseFlagDisagrees(s.db)
+	s.Require().NoError(err)
+	s.Zero(n)
+}
+
+func (s *RadioAffinitySyncSuite) radioScore(a, b uint) float32 {
+	var score float32
+	s.Require().NoError(s.db.Raw(`SELECT score FROM artist_relationships
+		WHERE source_artist_id = ? AND target_artist_id = ? AND relationship_type = ?`,
+		a, b, catalogm.RelationshipTypeRadioCooccurrence).Scan(&score).Error)
+	return score
 }
 
 // A failure to record the radio sources is reported on the result without
 // failing the sync: the links are written, and Failed still counts pairs only.
 func (s *RadioAffinitySyncSuite) TestSync_ASourcesFailureIsReportedNotFatal() {
+	// A created link is written with its row, so only a kept link that lacks
+	// one reaches the sources step.
 	lo, hi := s.orderedPair("radio-src-fail")
+	s.Require().NoError(s.db.Create(&catalogm.ArtistRelationship{
+		SourceArtistID: lo, TargetArtistID: hi,
+		RelationshipType: catalogm.RelationshipTypeRadioCooccurrence, Score: 0.7, AutoDerived: true,
+	}).Error)
 	s.insertAffinity(lo, hi, 5, 3, 1)
+	newLo, newHi := s.orderedPair("radio-src-fail-new")
+	s.insertAffinity(newLo, newHi, 5, 3, 1)
 
 	const cbName = "test:fail_assert_computed_relationships"
 	s.Require().NoError(s.db.Callback().Raw().Before("gorm:raw").Register(cbName, func(tx *gorm.DB) {
@@ -366,7 +404,100 @@ func (s *RadioAffinitySyncSuite) TestSync_ASourcesFailureIsReportedNotFatal() {
 	s.Require().Error(result.SourcesErr)
 	s.Contains(result.SourcesErr.Error(), "simulated sources failure")
 	s.Equal(1, result.Created)
+	s.Equal(1, result.Updated)
 	s.Equal(0, result.Failed)
+	s.Equal(float32(0.1), s.radioScore(lo, hi), "the kept link is still written")
+	// The kept link is left without its row by the simulated failure, so only
+	// the flag half of the whole-table check applies.
+	n, err := linksWhoseFlagDisagrees(s.db)
+	s.Require().NoError(err)
+	s.Zero(n)
+}
+
+// Radio no longer finds a link a person also asserts: the link keeps the
+// person's row, its score and its votes; radio's row and evidence go.
+func (s *RadioAffinitySyncSuite) TestSync_StopsFindingATwoFactLink_RemovesOnlyItsRow() {
+	lo, hi := s.orderedPair("radio-two-fact")
+	person := s.createVoter("radio-two-fact")
+	detail := json.RawMessage(`{"co_occurrence_count": 9}`)
+	significance := 0.01
+	s.Require().NoError(s.db.Create(&catalogm.ArtistRelationship{
+		SourceArtistID: lo, TargetArtistID: hi, RelationshipType: catalogm.RelationshipTypeRadioCooccurrence,
+		Score: 0.7, AutoDerived: false, Detail: &detail, BackboneSignificance: &significance,
+	}).Error)
+	for _, row := range []catalogm.ArtistRelationshipAssertion{
+		{Source: catalogm.ConnectionFactSourceEditor, AssertedByUserID: &person.ID},
+		{Source: catalogm.ConnectionFactSourceRadio},
+	} {
+		row.SourceArtistID, row.TargetArtistID, row.RelationshipType = lo, hi, catalogm.RelationshipTypeRadioCooccurrence
+		s.Require().NoError(s.db.Create(&row).Error)
+	}
+	s.castVote(lo, hi, person.ID)
+
+	result, err := s.svc.SyncAffinityToRelationships()
+	s.Require().NoError(err)
+	s.Equal(0, result.Deleted)
+
+	rows := s.radioAssertions(lo, hi)
+	s.Require().Len(rows, 1)
+	s.Equal(catalogm.ConnectionFactSourceEditor, rows[0].Source)
+	var link catalogm.ArtistRelationship
+	s.Require().NoError(s.db.Where("source_artist_id = ? AND target_artist_id = ? AND relationship_type = ?",
+		lo, hi, catalogm.RelationshipTypeRadioCooccurrence).Take(&link).Error)
+	s.False(link.AutoDerived)
+	s.Equal(float32(0.7), link.Score)
+	s.Nil(link.Detail)
+	s.Nil(link.BackboneSignificance)
+	s.Equal(1, s.radioVotes(lo, hi))
+	requireLinksMatchFacts(s, s.db)
+}
+
+// A stale computed radio link that carries votes (written before votes on
+// computed links were refused) goes with its votes.
+func (s *RadioAffinitySyncSuite) TestSync_StaleComputedLinkWithVotes_GoesWithItsVotes() {
+	lo, hi := s.orderedPair("radio-legacy-votes")
+	voter := s.createVoter("radio-legacy-votes")
+	s.Require().NoError(s.db.Create(&catalogm.ArtistRelationship{
+		SourceArtistID: lo, TargetArtistID: hi, RelationshipType: catalogm.RelationshipTypeRadioCooccurrence,
+		Score: 0.4, AutoDerived: true,
+	}).Error)
+	s.Require().NoError(s.db.Create(&catalogm.ArtistRelationshipAssertion{
+		SourceArtistID: lo, TargetArtistID: hi, RelationshipType: catalogm.RelationshipTypeRadioCooccurrence,
+		Source: catalogm.ConnectionFactSourceRadio,
+	}).Error)
+	s.castVote(lo, hi, voter.ID)
+
+	result, err := s.svc.SyncAffinityToRelationships()
+	s.Require().NoError(err)
+	s.Equal(1, result.Deleted)
+	s.Empty(s.radioAssertions(lo, hi))
+	s.Zero(s.radioVotes(lo, hi))
+	var links int64
+	s.Require().NoError(s.db.Model(&catalogm.ArtistRelationship{}).Where("source_artist_id = ?", lo).Count(&links).Error)
+	s.Zero(links)
+	requireLinksMatchFacts(s, s.db)
+}
+
+func (s *RadioAffinitySyncSuite) createVoter(name string) *authm.User {
+	email := fmt.Sprintf("%s-%d@test.com", name, time.Now().UnixNano())
+	user := &authm.User{Email: &email, FirstName: &name, IsActive: true, EmailVerified: true}
+	s.Require().NoError(s.db.Create(user).Error)
+	return user
+}
+
+// castVote writes an upvote row directly, as votes on any link once could be.
+func (s *RadioAffinitySyncSuite) castVote(a, b, userID uint) {
+	s.Require().NoError(s.db.Exec(`INSERT INTO artist_relationship_votes
+		(source_artist_id, target_artist_id, relationship_type, user_id, direction, created_at)
+		VALUES (?, ?, ?, ?, 1, now())`, a, b, catalogm.RelationshipTypeRadioCooccurrence, userID).Error)
+}
+
+func (s *RadioAffinitySyncSuite) radioVotes(a, b uint) int {
+	var n int64
+	s.Require().NoError(s.db.Model(&catalogm.ArtistRelationshipVote{}).
+		Where("source_artist_id = ? AND target_artist_id = ? AND relationship_type = ?",
+			a, b, catalogm.RelationshipTypeRadioCooccurrence).Count(&n).Error)
+	return int(n)
 }
 
 // ── labels ──
