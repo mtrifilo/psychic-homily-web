@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useSyncExternalStore, type ReactNode } from 'react'
 import { LoadingSpinner } from './LoadingSpinner'
 import { reloadPage } from './pageReload'
 
@@ -26,9 +26,26 @@ function showsNotFound(): boolean {
   return documentPath() === window.location.pathname || !navigator.onLine
 }
 
-const subscribeToNothing = () => () => {}
-// The server cannot read the browser's navigation entry, so it renders the
-// spinner; a not-found that is current shows its text after hydration.
+/**
+ * The mounted instances that decided to show the not-found text. The decision
+ * is made in an effect, after the router has moved the URL to the not-found's
+ * path; during the render of a client-side navigation the URL is still the
+ * previous page's.
+ */
+const showingInstances = new Set<string>()
+const listeners = new Set<() => void>()
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+
+function setShowing(instance: string, showing: boolean): void {
+  if (showing) showingInstances.add(instance)
+  else showingInstances.delete(instance)
+  for (const listener of listeners) listener()
+}
+
 const showsNotFoundOnServer = () => false
 
 /**
@@ -43,17 +60,21 @@ const showsNotFoundOnServer = () => false
  * with an empty router cache.
  */
 export function ReloadBeforeNotFound({ children }: { children: ReactNode }) {
+  const instance = useId()
   const showNotFound = useSyncExternalStore(
-    subscribeToNothing,
-    showsNotFound,
+    subscribe,
+    useCallback(() => showingInstances.has(instance), [instance]),
     showsNotFoundOnServer
   )
 
   useEffect(() => {
-    // Read live rather than from the render: hydration renders the server
-    // snapshot first.
-    if (!showsNotFound()) reloadPage()
-  }, [])
+    if (!showsNotFound()) {
+      reloadPage()
+      return
+    }
+    setShowing(instance, true)
+    return () => setShowing(instance, false)
+  }, [instance])
 
   if (!showNotFound) {
     return (

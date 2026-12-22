@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useInsertionEffect } from 'react'
 import { act, render, screen } from '@testing-library/react'
 import { renderToString } from 'react-dom/server'
 import { hydrateRoot } from 'react-dom/client'
@@ -95,6 +96,35 @@ describe('ReloadBeforeNotFound', () => {
       act(() => root.unmount())
       container.remove()
     }
+  })
+
+  it('decides from the URL after the navigation commits, not during its render', () => {
+    // A client-side navigation renders the not-found while the URL is still
+    // the previous page's; the router moves the URL at commit.
+    documentLoadedAt('/artists')
+    currentPath('/artists')
+    function MovesUrlAtCommit() {
+      useInsertionEffect(() => currentPath('/artists/one'), [])
+      return null
+    }
+
+    const notFoundRenders = vi.fn()
+    function NotFoundText() {
+      notFoundRenders()
+      return <p>Page not found</p>
+    }
+
+    render(
+      <>
+        <MovesUrlAtCommit />
+        <ReloadBeforeNotFound>
+          <NotFoundText />
+        </ReloadBeforeNotFound>
+      </>
+    )
+
+    expect(reloadPage).toHaveBeenCalledTimes(1)
+    expect(notFoundRenders).not.toHaveBeenCalled()
   })
 
   it('server-renders a spinner, not the not-found text', () => {
