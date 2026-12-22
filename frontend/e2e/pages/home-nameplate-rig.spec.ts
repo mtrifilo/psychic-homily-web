@@ -44,6 +44,12 @@ test.describe.configure({ mode: 'default' })
  *  serve the rig's code late, and one read of the mark can take seconds. */
 const RIG_DRAWN_TIMEOUT_MS = 25_000
 
+/** How long the WebGL2 case's first GPU readback of the page, once the rig is
+ *  at rest, may take: about twice the slowest seen under SwiftShader on a
+ *  loaded CI shard (15 s). Once it is paid, each of the comparison's
+ *  screenshots took under 4 s. */
+const FIRST_READBACK_TIMEOUT_MS = 30_000
+
 async function expectNameplateRigDrawnWith(page: Page, renderer: 'webgl2' | 'canvas2d') {
   // Only the WebGL2 case is drawn at rest: see the note above.
   const atRest = renderer === 'webgl2'
@@ -114,6 +120,15 @@ async function expectNameplateRigDrawnWith(page: Page, renderer: 'webgl2' | 'can
     expect(drawCalls.before, 'the rig made no WebGL2 draw call').toBeGreaterThan(0)
     expect(drawCalls.during, 'the nameplate kept redrawing at rest').toBe(0)
   }).toPass({ timeout: 10_000 })
+  // The page's first GPU readback is the slow one. Paying it here, under its
+  // own limit, leaves the 10 s below to the comparison's own screenshots; the
+  // Canvas 2D case pays it inside its RIG_DRAWN_TIMEOUT_MS wait instead.
+  await test.step("pay the page's first GPU readback", async () => {
+    await page.screenshot({
+      clip: { x: 0, y: 0, width: 10, height: 10 },
+      timeout: FIRST_READBACK_TIMEOUT_MS,
+    })
+  })
   // GL pixels cannot be read back (the drawing buffer is not preserved),
   // so compare the mark with its GL layer shown and hidden. The 2D canvas
   // is emptied once WebGL2 takes over: a GL layer that drew nothing
@@ -122,9 +137,13 @@ async function expectNameplateRigDrawnWith(page: Page, renderer: 'webgl2' | 'can
   await expect(async () => {
     const shown = await mark.screenshot()
     await glLayer.evaluate(el => (el.style.visibility = 'hidden'))
-    const hidden = await mark.screenshot()
-    await glLayer.evaluate(el => (el.style.visibility = ''))
-    expect(shown.equals(hidden), 'the WebGL2 rig drew nothing').toBe(false)
+    try {
+      const hidden = await mark.screenshot()
+      expect(shown.equals(hidden), 'the WebGL2 rig drew nothing').toBe(false)
+    } finally {
+      // Every attempt starts with the GL layer shown.
+      await glLayer.evaluate(el => (el.style.visibility = ''))
+    }
   }).toPass({ timeout: 10_000 })
   // Reduced motion draws no button.
   await expect(pauseButton).toBeHidden()
@@ -137,6 +156,12 @@ test.describe('Homepage nameplate rig (signed in)', () => {
     'draws its still frame with WebGL2 where the browser offers it',
     { tag: '@smoke' },
     async ({ authenticatedPage: page }) => {
+      // Its bounded waits sum to 80 s (RIG_DRAWN_TIMEOUT_MS, the 10 s rest
+      // watch, FIRST_READBACK_TIMEOUT_MS, the 10 s comparison and the 5 s
+      // button check) of the 90 s test.slow() gives; the sign-in and the page
+      // load have no limit of their own and share the other 10 s. Raising any
+      // wait means raising this limit too.
+      test.slow()
       await expectNameplateRigDrawnWith(page, 'webgl2')
     }
   )
