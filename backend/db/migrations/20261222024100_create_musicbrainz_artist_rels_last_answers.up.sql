@@ -1,7 +1,7 @@
 -- musicbrainz_artist_rels_last_answers holds, per artist, the last time the
 -- MusicBrainz artist-rels pass got a definite answer for it (relations, no
--- relations, or not found) and the MusicBrainz id it asked about. The pass
--- reads it only to choose its order: artists with no row, or whose row names
+-- relations, or not found) in a pass that then saved its links, and the
+-- MusicBrainz id it asked about. The pass reads it only to choose its order: artists with no row, or whose row names
 -- another id than the artist has now, first; then the oldest answer first.
 -- Nothing else reads it.
 --

@@ -209,14 +209,15 @@ func mbDetailType(relType string) string {
 // The pass looks artists up in listArtistsInLookupOrder's order, so a pass
 // that stops early leaves the artists answered most recently for the next.
 // Each definite answer (relations, none, or not found) is recorded as the
-// artist's last answer as soon as it arrives, unless the run is a dry run or
-// ctx is done by then; any other outcome records nothing.
+// artist's last answer, with the time it arrived, only after the pass has
+// saved its links; any other outcome records nothing. A dry run, and a pass
+// that returns an error, record nothing.
 //
 // A pass that finds ctx done before it starts writing links returns ctx's
-// error and writes no link: it checks before every lookup, after a failed
-// lookup, and once more after the last lookup. The answers it recorded stay.
-// The link writes take no context, so a pass already writing them when ctx
-// ends finishes them and returns nil.
+// error and writes no link and no answer: it checks before every lookup,
+// after a failed lookup, and once more after the last lookup. The link and
+// answer writes take no context, so a pass already writing them when ctx ends
+// finishes them and returns nil.
 //
 // A lookup failing with ErrMBRetriesSuspended ends the lookups early; the
 // artists left are counted as not attempted, and the pass upserts only, with
@@ -298,26 +299,16 @@ func (s *ArtistRelationshipService) deriveMusicBrainzArtistRels(ctx context.Cont
 	}
 
 	stoppedEarly := false
-	var answersNotRecorded int
-	var firstRecordErr error
-	noteDefiniteAnswer := func(a mbArtistRow) {
-		if opts.DryRun || ctx.Err() != nil {
-			return
-		}
-		if err := s.upsertLastAnswer(a.ID, a.MusicBrainzArtistID, time.Now()); err != nil {
-			answersNotRecorded++
-			if firstRecordErr == nil {
-				firstRecordErr = err
-			}
-		}
+	// Definite answers wait here until the pass's links are saved; a pass that
+	// returns before then records none of them.
+	answers := make([]mbLastAnswer, 0, len(artists))
+	rememberAnswer := func(a mbArtistRow) {
+		answers = append(answers, mbLastAnswer{
+			ArtistID:            a.ID,
+			MusicBrainzArtistID: a.MusicBrainzArtistID,
+			AnsweredAt:          time.Now(),
+		})
 	}
-	// Logged on every return, a cancelled pass's included.
-	defer func() {
-		if answersNotRecorded > 0 {
-			slog.Warn("musicbrainz artist-rels pass could not record some answers",
-				"answers_not_recorded", answersNotRecorded, "first_error", firstRecordErr)
-		}
-	}()
 
 lookups:
 	for i, a := range artists {
@@ -380,13 +371,13 @@ lookups:
 				result.LookupsFailed++
 				result.LookupsGaveUp++
 			default:
-				// Not found is a definite answer, so it is recorded, but it
+				// Not found is a definite answer, so it is remembered, but it
 				// still counts as failed: the stale reconcile needs every
 				// artist's relations.
 				result.LookupsFailed++
 				if errors.Is(err, ErrMBArtistNotFound) {
 					result.LookupsNotFound++
-					noteDefiniteAnswer(a)
+					rememberAnswer(a)
 				}
 				slog.Warn("musicbrainz artist-rels lookup failed",
 					"artist_id", a.ID, "mbid", a.MusicBrainzArtistID, "error", err)
@@ -404,7 +395,7 @@ lookups:
 		if report.Declines > 0 {
 			result.LookupsDeclinedRecovered++
 		}
-		noteDefiniteAnswer(a)
+		rememberAnswer(a)
 
 		for _, intent := range MapMBArtistRels(rels) {
 			peerID, ok := mbidToID[intent.PeerMBID]
@@ -517,6 +508,13 @@ lookups:
 	}
 	result.MemberOfUpserted = memberCount
 	result.SideProjectUpserted = sideCount
+
+	// The links are saved, so a failed answer write only puts those artists
+	// first again next pass; it does not fail the pass.
+	if notRecorded, firstErr := s.recordLastAnswers(answers); notRecorded > 0 {
+		slog.Warn("musicbrainz artist-rels pass could not record some answers",
+			"answers_not_recorded", notRecorded, "first_error", firstErr)
+	}
 	return result, nil
 }
 

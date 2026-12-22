@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -33,18 +34,51 @@ func (s *ArtistRelationshipService) listArtistsInLookupOrder() ([]mbArtistRow, e
 	return rows, nil
 }
 
-// upsertLastAnswer stores answeredAt as the artist's last answer for mbid,
-// replacing any earlier one. It writes nothing when the artist is gone or its
-// MusicBrainz id is no longer mbid, since such an answer would never count.
-// It is one single-row upsert on the primary key and takes no context, like
-// the pass's other writes.
-func (s *ArtistRelationshipService) upsertLastAnswer(artistID uint, mbid string, answeredAt time.Time) error {
-	return s.db.Exec(`
-		INSERT INTO musicbrainz_artist_rels_last_answers (artist_id, musicbrainz_artist_id, answered_at)
-		SELECT id, musicbrainz_artist_id, ? FROM artists
-		WHERE id = ? AND musicbrainz_artist_id = ?
-		ON CONFLICT (artist_id) DO UPDATE
-		SET musicbrainz_artist_id = EXCLUDED.musicbrainz_artist_id,
-		    answered_at = EXCLUDED.answered_at`,
-		answeredAt, artistID, mbid).Error
+// mbLastAnswer is one definite MusicBrainz answer the pass got for an artist:
+// the id it asked about and when the answer arrived. The pass records its
+// answers only once it has saved its links, so a row in
+// musicbrainz_artist_rels_last_answers means both.
+type mbLastAnswer struct {
+	ArtistID            uint
+	MusicBrainzArtistID string
+	AnsweredAt          time.Time
+}
+
+// lastAnswersPerStatement bounds one statement at 3 parameters a row, far
+// under Postgres's 65535-parameter limit.
+const lastAnswersPerStatement = 500
+
+// recordLastAnswers stores each answer as its artist's last answer, replacing
+// any earlier one, lastAnswersPerStatement rows per statement. A row is
+// written only for an artist that still exists with the id the answer was
+// for, since any other answer would never count. Each artist appears at most
+// once in answers: ON CONFLICT DO UPDATE cannot touch one row twice in a
+// statement. The writes take no context, like the pass's other writes. It
+// returns how many answers were in statements that failed, and the first
+// failure.
+func (s *ArtistRelationshipService) recordLastAnswers(answers []mbLastAnswer) (notRecorded int, firstErr error) {
+	for start := 0; start < len(answers); start += lastAnswersPerStatement {
+		batch := answers[start:min(start+lastAnswersPerStatement, len(answers))]
+		rows := make([]string, len(batch))
+		args := make([]interface{}, 0, 3*len(batch))
+		for i, a := range batch {
+			rows[i] = "(CAST(? AS BIGINT), CAST(? AS TEXT), CAST(? AS TIMESTAMPTZ))"
+			args = append(args, a.ArtistID, a.MusicBrainzArtistID, a.AnsweredAt)
+		}
+		err := s.db.Exec(`
+			INSERT INTO musicbrainz_artist_rels_last_answers (artist_id, musicbrainz_artist_id, answered_at)
+			SELECT a.id, a.musicbrainz_artist_id, v.answered_at
+			FROM (VALUES `+strings.Join(rows, ", ")+`) AS v (artist_id, musicbrainz_artist_id, answered_at)
+			JOIN artists a ON a.id = v.artist_id AND a.musicbrainz_artist_id = v.musicbrainz_artist_id
+			ON CONFLICT (artist_id) DO UPDATE
+			SET musicbrainz_artist_id = EXCLUDED.musicbrainz_artist_id,
+			    answered_at = EXCLUDED.answered_at`, args...).Error
+		if err != nil {
+			notRecorded += len(batch)
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	return notRecorded, firstErr
 }

@@ -13,9 +13,10 @@
 //
 // Artists are looked up in the nightly job's order: those with no recorded
 // MusicBrainz answer for their current id first, then the oldest answer
-// first, so --limit N takes the first N in that order. A --confirm run records
-// each definite answer, which moves those artists behind the rest in the next
-// pass, the nightly one included; a dry run records nothing.
+// first, so --limit N takes the first N in that order. A --confirm run that
+// saves its links records each definite answer, which moves those artists
+// behind the rest in the next pass, the nightly one included; a dry run
+// records nothing.
 //
 // Usage:
 //

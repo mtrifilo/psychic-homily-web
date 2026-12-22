@@ -47,7 +47,8 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) createArtistsWithMBI
 
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRelsOrder_FullPassRecordsEveryArtistThenOldestFirst() {
 	ids := suite.createArtistsWithMBIDs("mbid-a", "mbid-b", "mbid-c", "mbid-d")
-	client := &scriptedMBRels{}
+	// The pause keeps each answer's time distinct at Postgres's microseconds.
+	client := &hookedMBRels{onLookup: func(string) { time.Sleep(2 * time.Millisecond) }}
 	suite.svc.SetArtistRelsClient(client)
 
 	before := time.Now().Add(-time.Second)
@@ -60,6 +61,10 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRelsO
 	for mbid, id := range ids {
 		suite.Equal(mbid, answers[id].MusicBrainzArtistID)
 		suite.True(answers[id].AnsweredAt.After(before), "recorded during the pass")
+	}
+	for _, pair := range [][2]string{{"mbid-a", "mbid-b"}, {"mbid-b", "mbid-c"}, {"mbid-c", "mbid-d"}} {
+		suite.True(answers[ids[pair[0]]].AnsweredAt.Before(answers[ids[pair[1]]].AnsweredAt),
+			"each answer keeps its own lookup's time: %s before %s", pair[0], pair[1])
 	}
 
 	// c oldest, then a and d tied, then b; a new artist e has no answer.
@@ -263,7 +268,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRelsO
 
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRelsOrder_FailedRecordingIsReportedAndThePassGoesOn() {
 	logs := captureDefaultSlog(suite.T())
-	_ = suite.createArtistsWithMBIDs("mbid-a", "mbid-b", "mbid-c")
+	ids := suite.createArtistsWithMBIDs("mbid-a", "mbid-b", "mbid-c")
 	suite.Require().NoError(suite.db.Exec(`
 		CREATE FUNCTION refuse_last_answer() RETURNS trigger LANGUAGE plpgsql AS
 		$$ BEGIN RAISE EXCEPTION 'recording refused'; END $$`).Error)
@@ -274,13 +279,17 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRelsO
 		suite.Require().NoError(suite.db.Exec("DROP TRIGGER refuse_last_answer ON musicbrainz_artist_rels_last_answers").Error)
 		suite.Require().NoError(suite.db.Exec("DROP FUNCTION refuse_last_answer()").Error)
 	}()
-	client := &scriptedMBRels{}
+	client := &scriptedMBRels{rels: map[string][]MBArtistRel{
+		"mbid-a": {{Type: "member of band", PeerMBID: "mbid-b"}},
+	}}
 	suite.svc.SetArtistRelsClient(client)
 
 	result, err := suite.svc.DeriveMusicBrainzArtistRels(context.Background())
-	suite.Require().NoError(err)
-	suite.Len(client.calls, 3, "every artist is still looked up")
+	suite.Require().NoError(err, "the links are saved, so the pass does not fail")
+	suite.Len(client.calls, 3, "every artist is looked up")
 	suite.Equal(0, result.LookupsFailed)
+	src, tgt := catalogm.CanonicalOrder(ids["mbid-a"], ids["mbid-b"])
+	suite.True(suite.memberOfEdgeExists(src, tgt), "the links are saved")
 	suite.Empty(suite.lastAnswers())
 	out := logs.String()
 	suite.Equal(1, strings.Count(out, "could not record some answers"), "one line per pass")
@@ -288,8 +297,21 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRelsO
 	suite.Contains(out, "recording refused")
 }
 
-func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRelsOrder_CancelKeepsTheAnswersRecorded() {
-	ids := suite.createArtistsWithMBIDs("mbid-a", "mbid-b", "mbid-c")
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRelsOrder_RecordsAnswersAcrossStatements() {
+	n := lastAnswersPerStatement + 1
+	for i := 0; i < n; i++ {
+		mbid := fmt.Sprintf("mbid-%04d", i)
+		_ = suite.createArtistWithMBID(mbid, mbid)
+	}
+	suite.svc.SetArtistRelsClient(&scriptedMBRels{})
+
+	_, err := suite.svc.DeriveMusicBrainzArtistRels(context.Background())
+	suite.Require().NoError(err)
+	suite.Len(suite.lastAnswers(), n, "every answer is recorded, the last statement's included")
+}
+
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRelsOrder_CancelledPassRecordsNothing() {
+	_ = suite.createArtistsWithMBIDs("mbid-a", "mbid-b", "mbid-c")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	client := &cancellingMBRels{ok: map[string][]MBArtistRel{}, cancelMBID: "mbid-c", cancel: cancel}
@@ -297,10 +319,36 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRelsO
 
 	_, err := suite.svc.DeriveMusicBrainzArtistRels(ctx)
 	suite.Require().ErrorIs(err, context.Canceled)
-	answers := suite.lastAnswers()
-	suite.Contains(answers, ids["mbid-a"])
-	suite.Contains(answers, ids["mbid-b"])
-	suite.NotContains(answers, ids["mbid-c"], "an answer that arrives after the cancel is not recorded")
+	suite.Empty(suite.lastAnswers(), "a pass that saved no links records no answer")
+
+	next := &scriptedMBRels{}
+	suite.svc.SetArtistRelsClient(next)
+	_, err = suite.svc.DeriveMusicBrainzArtistRels(context.Background())
+	suite.Require().NoError(err)
+	suite.Equal([]string{"mbid-a", "mbid-b", "mbid-c"}, next.calls, "the next pass starts with the same artists")
+}
+
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRelsOrder_FailedLinkSaveRecordsNothing() {
+	_ = suite.createArtistsWithMBIDs("mbid-a", "mbid-b")
+	suite.Require().NoError(suite.db.Exec(`
+		CREATE FUNCTION refuse_link() RETURNS trigger LANGUAGE plpgsql AS
+		$$ BEGIN RAISE EXCEPTION 'link refused'; END $$`).Error)
+	suite.Require().NoError(suite.db.Exec(`
+		CREATE TRIGGER refuse_link BEFORE INSERT ON artist_relationships
+		FOR EACH ROW EXECUTE FUNCTION refuse_link()`).Error)
+	defer func() {
+		suite.Require().NoError(suite.db.Exec("DROP TRIGGER refuse_link ON artist_relationships").Error)
+		suite.Require().NoError(suite.db.Exec("DROP FUNCTION refuse_link()").Error)
+	}()
+	client := &scriptedMBRels{rels: map[string][]MBArtistRel{
+		"mbid-a": {{Type: "member of band", PeerMBID: "mbid-b"}},
+	}}
+	suite.svc.SetArtistRelsClient(client)
+
+	_, err := suite.svc.DeriveMusicBrainzArtistRels(context.Background())
+	suite.Require().ErrorContains(err, "member_of persist")
+	suite.Len(client.calls, 2)
+	suite.Empty(suite.lastAnswers(), "answers whose links were not saved are not recorded")
 }
 
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRelsOrder_MergeAndDelete() {
