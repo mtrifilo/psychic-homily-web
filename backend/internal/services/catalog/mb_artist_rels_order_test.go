@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	catalogm "psychic-homily-backend/internal/models/catalog"
@@ -199,6 +200,92 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRelsO
 			suite.Contains(logs.String(), fmt.Sprintf("stopped_early=%t", tc.wantStoppedOn))
 		})
 	}
+}
+
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRelsOrder_SuspendedErrorAloneStillStops() {
+	logs := captureDefaultSlog(suite.T())
+	_ = suite.createArtistsWithMBIDs("mbid-a", "mbid-b", "mbid-c")
+	client := &scriptedMBRels{errs: map[string]error{
+		"mbid-b": fmt.Errorf("%w: client stopped retrying", ErrMBRetriesSuspended),
+	}}
+	suite.svc.SetArtistRelsClient(client)
+
+	result, err := suite.svc.DeriveMusicBrainzArtistRels(context.Background())
+	suite.Require().NoError(err)
+	suite.Equal([]string{"mbid-a", "mbid-b"}, client.calls, "no lookup after the client stopped retrying")
+	suite.Equal(1, result.LookupsFailed)
+	suite.Equal(0, result.LookupsGaveUp)
+	suite.Equal(1, result.LookupsNotAttempted)
+	suite.Contains(logs.String(), "stopped_early=true")
+}
+
+// hookedMBRels answers like scriptedMBRels after running onLookup for the
+// MBID about to be answered.
+type hookedMBRels struct {
+	scriptedMBRels
+	onLookup func(mbid string)
+}
+
+func (f *hookedMBRels) ForPass() MBArtistRelsLookups { return f }
+
+func (f *hookedMBRels) LookupArtistArtistRelationsOnce(ctx context.Context, mbid string) ([]MBArtistRel, MBLookupReport, error) {
+	return f.LookupArtistArtistRelations(ctx, mbid)
+}
+
+func (f *hookedMBRels) LookupArtistArtistRelations(ctx context.Context, mbid string) ([]MBArtistRel, MBLookupReport, error) {
+	f.onLookup(mbid)
+	return f.scriptedMBRels.LookupArtistArtistRelations(ctx, mbid)
+}
+
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRelsOrder_ArtistDeletedOrRenamedDuringItsLookupIsNotRecorded() {
+	logs := captureDefaultSlog(suite.T())
+	ids := suite.createArtistsWithMBIDs("mbid-a", "mbid-del", "mbid-ren")
+	artists := &ArtistService{db: suite.db}
+	client := &hookedMBRels{onLookup: func(mbid string) {
+		switch mbid {
+		case "mbid-del":
+			suite.Require().NoError(artists.DeleteArtist(ids["mbid-del"], deleteAsAdmin()))
+		case "mbid-ren":
+			suite.Require().NoError(suite.db.Model(&catalogm.Artist{}).Where("id = ?", ids["mbid-ren"]).
+				Update("musicbrainz_artist_id", "mbid-ren2").Error)
+		}
+	}}
+	suite.svc.SetArtistRelsClient(client)
+
+	_, err := suite.svc.DeriveMusicBrainzArtistRels(context.Background())
+	suite.Require().NoError(err)
+	suite.Len(client.calls, 3)
+	answers := suite.lastAnswers()
+	suite.Len(answers, 1, "only the artist unchanged during its lookup is recorded")
+	suite.Contains(answers, ids["mbid-a"])
+	suite.NotContains(logs.String(), "could not record some answers", "writing nothing is not a failure")
+}
+
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRelsOrder_FailedRecordingIsReportedAndThePassGoesOn() {
+	logs := captureDefaultSlog(suite.T())
+	_ = suite.createArtistsWithMBIDs("mbid-a", "mbid-b", "mbid-c")
+	suite.Require().NoError(suite.db.Exec(`
+		CREATE FUNCTION refuse_last_answer() RETURNS trigger LANGUAGE plpgsql AS
+		$$ BEGIN RAISE EXCEPTION 'recording refused'; END $$`).Error)
+	suite.Require().NoError(suite.db.Exec(`
+		CREATE TRIGGER refuse_last_answer BEFORE INSERT ON musicbrainz_artist_rels_last_answers
+		FOR EACH ROW EXECUTE FUNCTION refuse_last_answer()`).Error)
+	defer func() {
+		suite.Require().NoError(suite.db.Exec("DROP TRIGGER refuse_last_answer ON musicbrainz_artist_rels_last_answers").Error)
+		suite.Require().NoError(suite.db.Exec("DROP FUNCTION refuse_last_answer()").Error)
+	}()
+	client := &scriptedMBRels{}
+	suite.svc.SetArtistRelsClient(client)
+
+	result, err := suite.svc.DeriveMusicBrainzArtistRels(context.Background())
+	suite.Require().NoError(err)
+	suite.Len(client.calls, 3, "every artist is still looked up")
+	suite.Equal(0, result.LookupsFailed)
+	suite.Empty(suite.lastAnswers())
+	out := logs.String()
+	suite.Equal(1, strings.Count(out, "could not record some answers"), "one line per pass")
+	suite.Contains(out, "answers_not_recorded=3")
+	suite.Contains(out, "recording refused")
 }
 
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRelsOrder_CancelKeepsTheAnswersRecorded() {
