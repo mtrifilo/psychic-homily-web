@@ -15,9 +15,10 @@
  * (Neumos, Dec 2026) answered with the first page again, as it answered every
  * offset that is not a multiple of per_page; the multiples past the end were
  * empty. So per_page must be one the server honours: a server that caps a page
- * below it has the events between skipped. An events_ajax URL with no per_page
- * fails. The walk ends at the first empty answer, or once a page's last card
- * falls on or after the run's date bound (the list is in date order);
+ * below it reads as a list that ends there. An events_ajax URL with no per_page
+ * fails. The walk ends at the first empty answer, at a page holding fewer
+ * cards than per_page (the end of the list), or once a card on the page falls
+ * on or after the run's date bound (the list is in date order);
  * MAX_FEED_PAGES caps it. A
  * full page carrying the CMS's "More Events" button (#loadMoreEvents) goes on
  * to events_ajax at the button's data-offset, with the query the site's own
@@ -42,7 +43,8 @@
  *  - .date: the day, from its aria-label ("January 7 2027", "December 22 to
  *    December 24 2026") when it has one, else its text ("Tue. Dec 22", "Fri,
  *    Jan 1, 2027", "Dec. 21 , 2026 / 6:30 PM"). A range gives its first day
- *    (later nights are not listed apart, so they are not guessed). With no
+ *    (later nights are not listed apart, so they are not guessed), its year
+ *    settled on its last day, so a run still on is this year's. With no
  *    year, a printed weekday picks the one year from last year to next year
  *    whose date falls on it; with no weekday either, the year is this year's,
  *    or next year's when the month and day fall before today's. A stated
@@ -141,7 +143,9 @@ function ajaxPage(body: string, slot: AjaxSlot, context: FeedPageContext): FeedP
   if (read.cards.length === 0) throw new FeedError(`${KIND}: the events_ajax answer is not empty but holds no event card`);
   const events = read.cards.map((card) => toEvent(card, context.window.today));
   const page: FeedPage = { events };
-  if (!reachesBound(events, context.window.boundDay)) page.nextUrl = ajaxUrlAt(slot, slot.offset + slot.perPage);
+  if (read.cards.length >= slot.perPage && !reachesBound(events, context.window.boundDay)) {
+    page.nextUrl = ajaxUrlAt(slot, slot.offset + slot.perPage);
+  }
   return page;
 }
 
@@ -157,10 +161,13 @@ function fullPage(body: string, context: FeedPageContext): FeedPage {
   return page;
 }
 
-/** Whether the page's last card is dated on or after the bound: a date-ordered list has nothing in the window past it. */
+/**
+ * Whether any card on the page is dated on or after the bound: a date-ordered
+ * list has nothing in the window past it. Any card, not the last, so an
+ * undated or unreadable last card does not keep the walk going.
+ */
 function reachesBound(events: FeedEvent[], boundDay: string): boolean {
-  const last = events.at(-1)?.date;
-  return last !== undefined && last !== null && /^\d{4}-\d{2}-\d{2}$/.test(last) && last >= boundDay;
+  return events.some((e) => e.date !== null && /^\d{4}-\d{2}-\d{2}$/.test(e.date) && e.date >= boundDay);
 }
 
 /** The #loadMoreEvents button's data attributes, by name without "data-". */
@@ -445,8 +452,11 @@ const SINGLE_DAY = new RegExp(
   String.raw`^(?:([a-z]+)\.?\s*,?\s+)?([a-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:\s*[,|/]?\s*(\d{4}))?${TRAILING_CLOCK}$`,
   "i",
 );
+/** A weekday name or its abbreviation, told apart from a month name by its first three letters. */
+const RANGE_WEEKDAY = String.raw`((?:sun|mon|tue|wed|thu|fri|sat)[a-z]*)\.?\s*,?\s+`;
 const DAY_RANGE = new RegExp(
-  String.raw`^([a-z]+)\.?\s+(\d{1,2})(?:\s*,?\s*(\d{4}))?\s*(?:to|through|-|\u2013|\u2014)\s*(?:([a-z]+)\.?\s+)?(\d{1,2})(?:\s*[,|/]?\s*(\d{4}))?${TRAILING_CLOCK}$`,
+  String.raw`^(?:${RANGE_WEEKDAY})?([a-z]+)\.?\s+(\d{1,2})(?:\s*,?\s*(\d{4}))?\s*(?:to|through|-|\u2013|\u2014)\s*` +
+    String.raw`(?:${RANGE_WEEKDAY})?(?:([a-z]+)\.?\s+)?(\d{1,2})(?:\s*[,|/]?\s*(\d{4}))?${TRAILING_CLOCK}$`,
   "i",
 );
 
@@ -464,12 +474,15 @@ function readDay(text: string, runDate: string): string | null {
   }
   const range = DAY_RANGE.exec(text);
   if (range) {
-    const month = nameNumber(MONTH_NAMES, range[1]);
-    const lastMonth = range[4] === undefined ? month : nameNumber(MONTH_NAMES, range[4]);
+    const [, weekday, monthName, day, yearText, lastWeekday, lastMonthName, lastDay, lastYearText] = range;
+    const month = nameNumber(MONTH_NAMES, monthName);
+    const lastMonth = lastMonthName === undefined ? month : nameNumber(MONTH_NAMES, lastMonthName);
     if (month === 0 || lastMonth === 0) return text;
-    let year = range[3] === undefined ? undefined : Number(range[3]);
-    if (year === undefined && range[6] !== undefined) year = Number(range[6]) - (month > lastMonth ? 1 : 0);
-    return dayOf(month, Number(range[2]), year, undefined, runDate) ?? text;
+    // The year is settled on the last night, so a run that began before today but is still on is this year's.
+    const last = dayOf(lastMonth, Number(lastDay), lastYearText === undefined ? undefined : Number(lastYearText), lastWeekday, runDate);
+    if (last === undefined) return text;
+    const year = yearText !== undefined ? Number(yearText) : Number(last.slice(0, 4)) - (month > lastMonth ? 1 : 0);
+    return dayOf(month, Number(day), year, weekday, runDate) ?? text;
   }
   return text;
 }

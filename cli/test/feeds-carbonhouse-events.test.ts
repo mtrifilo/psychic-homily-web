@@ -47,6 +47,13 @@ const printed = (text: string) => `<div class="date">${text}</div>`;
 /** An events_ajax body: the cards' markup as a JSON string. */
 const ajax = (...cards: string[]) => JSON.stringify(cards.join("\n"));
 
+/** An events_ajax body of `count` cards, one a day from January 1 2027, slugs from `first`. */
+const ajaxOf = (count: number, first = 0) =>
+  ajax(...Array.from({ length: count }, (_, i) => card(`show-${first + i}`, labelled(`January ${1 + ((first + i) % 28)} 2027`))));
+
+/** An events_ajax URL at an offset with a per_page. */
+const ajaxAt = (offset: number, perPage: number) => `https://x.test/events/events_ajax/${offset}?venue=0&per_page=${perPage}`;
+
 /** The day one date block reads as. */
 function dayOf(dateBlock: string, today = RUN_DATE): string | null {
   return parse(ajax(card("x", dateBlock)), NEUMOS_AJAX, today).events[0].date;
@@ -119,12 +126,11 @@ describe("carbonhouse-events: events_ajax answers", () => {
     ]);
   });
 
-  test("the next request is the same URL at this offset plus per_page, however many cards the page gave", () => {
-    expect(parse(fixture("carbonhouse-events-neumos-ajax-0.json"), NEUMOS_AJAX).nextUrl).toBe(
-      NEUMOS_AJAX.replace("/events_ajax/0?", "/events_ajax/12?"),
-    );
-    const later = NEUMOS_AJAX.replace("/events_ajax/0?", "/events_ajax/24?");
-    expect(parse(ajax(card("a", labelled("January 7 2027"))), later).nextUrl).toBe(NEUMOS_AJAX.replace("/events_ajax/0?", "/events_ajax/36?"));
+  test("a page of per_page cards or more asks for this offset plus per_page; a shorter page is the end of the list", () => {
+    expect(parse(ajaxOf(12), NEUMOS_AJAX).nextUrl).toBe(NEUMOS_AJAX.replace("/events_ajax/0?", "/events_ajax/12?"));
+    expect(parse(ajaxOf(3), ajaxAt(24, 2)).nextUrl).toBe(ajaxAt(26, 2));
+    expect(parse(fixture("carbonhouse-events-neumos-ajax-0.json"), NEUMOS_AJAX).nextUrl).toBeUndefined();
+    expect(parse(ajaxOf(11), NEUMOS_AJAX).nextUrl).toBeUndefined();
   });
 
   test("an events_ajax URL with no usable per_page fails: the step is unknown", () => {
@@ -192,7 +198,7 @@ describe("carbonhouse-events: events_ajax answers", () => {
         feedId: "1669136",
       },
     ]);
-    expect(page.nextUrl).toBe(SINCLAIR_AJAX.replace("/events_ajax/0?", "/events_ajax/20?"));
+    expect(page.nextUrl).toBeUndefined();
   });
 
   test("the empty string past the end, or blank markup, ends the walk", () => {
@@ -293,6 +299,7 @@ describe("carbonhouse-events: dates", () => {
       "2026-12-22",
     );
     expect(dayOf(printed("Jan. 15 \u2013 Jan. 16, 2027"))).toBe("2027-01-15");
+    expect(dayOf(printed("Fri, Jan 15 - Sat, Jan 16, 2027"))).toBe("2027-01-15");
     expect(dayOf(printed("Dec. 21 , 2026 / 6:30 PM"))).toBe("2026-12-21");
     expect(dayOf(printed("Jan. 17 | 2027"))).toBe("2027-01-17");
     expect(dayOf(printed("Fri, Jan 1, 2027"))).toBe("2027-01-01");
@@ -303,6 +310,15 @@ describe("carbonhouse-events: dates", () => {
     expect(dayOf(printed("Fri. Jan 08"))).toBe("2027-01-08");
     expect(dayOf(printed("Thu. Dec 31"), "2027-01-02")).toBe("2026-12-31");
     expect(dayOf(printed("Mon. Dec 21"))).toBe("2026-12-21");
+  });
+
+  test("a range with no year is settled on its last night, so a run still on is this year's", () => {
+    expect(dayOf(printed("Dec. 20 - 24"))).toBe("2026-12-20");
+    expect(dayOf(printed("Dec. 30 - Jan. 2"))).toBe("2026-12-30");
+    expect(dayOf(printed("Dec. 18 - 21"))).toBe("2027-12-18");
+    expect(dayOf(printed("Sun. Dec 20 - Thu. Dec 24"))).toBe("2026-12-20");
+    expect(dayOf(printed("Thu. Dec 31 - Sat. Jan 2"), "2027-01-01")).toBe("2026-12-31");
+    expect(dayOf(printed("Mon. Dec 20 - Thu. Dec 24"))).toBe("Mon. Dec 20 - Thu. Dec 24");
   });
 
   test("no year and no weekday: this year, or next year once the day has passed", () => {
@@ -326,7 +342,7 @@ describe("carbonhouse-events: walking the pages", () => {
   test("a full page goes on to events_ajax by offset until an empty answer, keeping the first of a repeated event", async () => {
     const fetcher = recorded({
       [TROUBADOUR]: fixture("carbonhouse-events-troubadour.html"),
-      [TROUBADOUR_AJAX(12)]: ajax(card("emo-kids-1633926", printed("Sat. Jan 09")), card("new-show", printed("Sat. Jan 16"))),
+      [TROUBADOUR_AJAX(12)]: ajax(card("emo-kids-1633926", printed("Sat. Jan 09")), ...JSON.parse(ajaxOf(11)).split("\n")),
       [TROUBADOUR_AJAX(24)]: '""',
     });
     const { events, pages } = await readFeed(carbonhouseEventsAdapter, { url: TROUBADOUR }, run(), fetcher);
@@ -336,35 +352,36 @@ describe("carbonhouse-events: walking the pages", () => {
       "closed-for-the-holidays-2",
       "leroy-from-the-north-1666258",
       "emo-kids-1633926",
-      "new-show",
+      ...Array.from({ length: 11 }, (_, i) => `show-${i}`),
     ]);
   });
 
-  test("an {offset} recipe walks events_ajax from 0", async () => {
+  test("an {offset} recipe walks events_ajax from 0 and stops at a short page", async () => {
     const recipeUrl = NEUMOS_AJAX.replace("/events_ajax/0?", "/events_ajax/{offset}?");
     const at = (n: number) => NEUMOS_AJAX.replace("/events_ajax/0?", `/events_ajax/${n}?`);
     const fetcher = recorded({
-      [at(0)]: fixture("carbonhouse-events-neumos-ajax-0.json"),
-      [at(12)]: ajax(card("later", labelled("February 1 2027"))),
-      [at(24)]: '""',
+      [at(0)]: ajaxOf(12),
+      [at(12)]: fixture("carbonhouse-events-neumos-ajax-0.json"),
     });
     const { events, pages } = await readFeed(carbonhouseEventsAdapter, { url: recipeUrl }, run(), fetcher);
-    expect(fetcher.calls).toEqual([at(0), at(12), at(24)]);
-    expect(pages).toBe(3);
-    expect(events).toHaveLength(4);
+    expect(fetcher.calls).toEqual([at(0), at(12)]);
+    expect(pages).toBe(2);
+    expect(events).toHaveLength(15);
   });
 
-  test("the walk stops once a page's last card reaches the date bound", () => {
-    const page = parse(ajax(card("a", labelled("May 1 2028")), card("b", labelled("June 22 2028"))), NEUMOS_AJAX, RUN_DATE, BOUND_DAY);
-    expect(page.nextUrl).toBeUndefined();
-    const before = parse(ajax(card("a", labelled("June 21 2028"))), NEUMOS_AJAX, RUN_DATE, BOUND_DAY);
-    expect(before.nextUrl).toBeDefined();
+  test("the walk stops once a card on the page reaches the date bound, an undated last card included", () => {
+    const at = (...dates: string[]) => parse(ajax(...dates.map((d, i) => card(`s${i}`, labelled(d)))), ajaxAt(0, dates.length));
+    expect(at("May 1 2028", "June 22 2028").nextUrl).toBeUndefined();
+    expect(at("June 22 2028", "TBA").nextUrl).toBeUndefined();
+    expect(at("May 1 2028", "June 21 2028").nextUrl).toBe(ajaxAt(2, 2));
+    const full = `<div class="eventList event_list">${card("a", labelled("June 22 2028"))}</div><button id="loadMoreEvents" data-offset="1" data-increment="1"></button>`;
+    expect(parse(full, TROUBADOUR).nextUrl).toBeUndefined();
   });
 
   test("a feed whose pages never empty fails at the page cap", async () => {
     let n = 0;
     const endless: FeedFetcher = async (url) => ({ body: ajax(card(`show-${n++}`, labelled("January 7 2027"))), url });
-    await expect(readFeed(carbonhouseEventsAdapter, { url: NEUMOS_AJAX }, run(), endless)).rejects.toThrow(
+    await expect(readFeed(carbonhouseEventsAdapter, { url: ajaxAt(0, 1) }, run(), endless)).rejects.toThrow(
       `the feed runs past ${MAX_FEED_PAGES} pages`,
     );
     expect(n).toBe(MAX_FEED_PAGES);
