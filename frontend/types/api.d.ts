@@ -30206,7 +30206,7 @@ export interface operations {
                 near_limit?: number;
                 /** @description Everywhere rows per page. */
                 limit?: number;
-                /** @description Everywhere rows to skip. */
+                /** @description Everywhere rows to skip. Everywhere excludes the Near rows of the same request, so every page must send the same cities and near_limit. */
                 offset?: number;
             };
             header?: never;
