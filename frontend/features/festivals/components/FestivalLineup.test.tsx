@@ -9,7 +9,7 @@ function makeArtist(overrides: Partial<FestivalArtist> = {}): FestivalArtist {
     artist_id: 1,
     artist_slug: 'artist-one',
     artist_name: 'Artist One',
-    billing_tier: 'mid_card',
+    billing_tier: 'not_stated',
     position: 1,
     day_date: null,
     stage: null,
@@ -47,28 +47,46 @@ describe('FestivalLineup', () => {
     expect(link).toHaveAttribute('href', '#')
   })
 
-  it('groups artists under their billing-tier headings in display order', () => {
+  it('groups artists under their stated billing headings in display order', () => {
     render(
       <FestivalLineup
         artists={[
           makeArtist({ id: 1, artist_name: 'Big', billing_tier: 'headliner' }),
-          makeArtist({ id: 2, artist_name: 'Small', billing_tier: 'undercard' }),
+          makeArtist({ id: 2, artist_name: 'Spinner', billing_tier: 'dj' }),
         ]}
       />
     )
-    expect(screen.getByText('Headliner')).toBeInTheDocument()
-    expect(screen.getByText('Undercard')).toBeInTheDocument()
+    const headings = screen.getAllByRole('heading', { level: 4 })
+    expect(headings.map((h) => h.textContent)).toEqual(['Headliner', 'DJ'])
     expect(screen.getByText('Big')).toBeInTheDocument()
-    expect(screen.getByText('Small')).toBeInTheDocument()
+    expect(screen.getByText('Spinner')).toBeInTheDocument()
   })
 
-  it('defaults a missing billing_tier to mid_card', () => {
+  it('lists acts with no stated level under no heading, in the order given', () => {
+    render(
+      <FestivalLineup
+        artists={[
+          makeArtist({ id: 1, artist_name: 'Big', billing_tier: 'headliner' }),
+          makeArtist({ id: 2, artist_name: 'Zebra', artist_slug: 'zebra', billing_tier: 'not_stated' }),
+          makeArtist({ id: 3, artist_name: 'Apple', artist_slug: 'apple', billing_tier: 'not_stated' }),
+        ]}
+      />
+    )
+    const headings = screen.getAllByRole('heading', { level: 4 })
+    expect(headings.map((h) => h.textContent)).toEqual(['Headliner'])
+    expect(screen.queryByText(/not stated/i)).not.toBeInTheDocument()
+    // The API's order (the source's order) is kept, not re-sorted.
+    const names = screen.getAllByRole('link').map((a) => a.textContent)
+    expect(names).toEqual(['Big', 'Zebra', 'Apple'])
+  })
+
+  it('treats a missing billing_tier as not stated', () => {
     render(
       <FestivalLineup
         artists={[makeArtist({ artist_name: 'Untiered', billing_tier: '' })]}
       />
     )
-    expect(screen.getByText('Mid Card')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { level: 4 })).not.toBeInTheDocument()
     expect(screen.getByText('Untiered')).toBeInTheDocument()
   })
 

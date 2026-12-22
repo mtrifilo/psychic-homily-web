@@ -15,18 +15,55 @@ const (
 	FestivalStatusCompleted FestivalStatus = "completed"
 )
 
-// BillingTier represents the billing level of an artist at a festival
+// BillingTier is what the source states about an act's place on a festival
+// bill. Only a stated level is recorded: headliner when the official poster's
+// top line, the separate top line on the festival's own lineup page, or the
+// festival or press saying "headlined by" / "headlining" says so; dj and host
+// when the source names the act as one. Every other act is not_stated, and
+// its place comes from FestivalArtist.Position instead. Type size and first
+// place in a news post state nothing.
 type BillingTier string
 
 const (
-	BillingTierHeadliner    BillingTier = "headliner"
-	BillingTierSubHeadliner BillingTier = "sub_headliner"
-	BillingTierMidCard      BillingTier = "mid_card"
-	BillingTierUndercard    BillingTier = "undercard"
-	BillingTierLocal        BillingTier = "local"
-	BillingTierDJ           BillingTier = "dj"
-	BillingTierHost         BillingTier = "host"
+	BillingTierHeadliner BillingTier = "headliner"
+	BillingTierNotStated BillingTier = "not_stated"
+	BillingTierDJ        BillingTier = "dj"
+	BillingTierHost      BillingTier = "host"
 )
+
+// BillingTiers lists every valid BillingTier, headliner first.
+var BillingTiers = []BillingTier{
+	BillingTierHeadliner,
+	BillingTierNotStated,
+	BillingTierDJ,
+	BillingTierHost,
+}
+
+// IsValid reports whether t is one of BillingTiers.
+func (t BillingTier) IsValid() bool {
+	for _, valid := range BillingTiers {
+		if t == valid {
+			return true
+		}
+	}
+	return false
+}
+
+// FestivalLineupOrder says what FestivalArtist.Position means for an edition.
+type FestivalLineupOrder string
+
+const (
+	// FestivalLineupOrderSource: positions follow the order on the poster or
+	// on the festival's own lineup page.
+	FestivalLineupOrderSource FestivalLineupOrder = "source"
+	// FestivalLineupOrderUnknown: no order is known, so the lineup reads A to Z.
+	FestivalLineupOrderUnknown FestivalLineupOrder = "unknown"
+)
+
+// IsValid reports whether o is a known FestivalLineupOrder.
+func (o FestivalLineupOrder) IsValid() bool {
+	return o == FestivalLineupOrderSource || o == FestivalLineupOrderUnknown
+}
 
 // Festival represents a music festival (distinct from a show — multi-day, tiered billing, multi-venue)
 type Festival struct {
@@ -54,6 +91,8 @@ type Festival struct {
 	Status    FestivalStatus   `gorm:"column:status;not null;default:'announced'"`
 	Social    *json.RawMessage `gorm:"column:social;type:jsonb;default:'{}'"`
 
+	LineupOrder FestivalLineupOrder `gorm:"column:lineup_order;not null;default:'unknown'"`
+
 	// Data provenance fields
 	DataSource       *string    `json:"data_source,omitempty" gorm:"column:data_source;size:50"`
 	SourceConfidence *float64   `json:"source_confidence,omitempty" gorm:"column:source_confidence;type:numeric(3,2)"`
@@ -72,12 +111,14 @@ func (Festival) TableName() string {
 	return "festivals"
 }
 
-// FestivalArtist represents the junction table between festivals and artists
+// FestivalArtist represents the junction table between festivals and artists.
+// Position is the act's 0-based place in the source's order; the edition's
+// Festival.LineupOrder says whether that order is known.
 type FestivalArtist struct {
 	ID          uint        `gorm:"primaryKey"`
 	FestivalID  uint        `gorm:"column:festival_id;not null"`
 	ArtistID    uint        `gorm:"column:artist_id;not null"`
-	BillingTier BillingTier `gorm:"column:billing_tier;not null;default:'mid_card'"`
+	BillingTier BillingTier `gorm:"column:billing_tier;not null;default:'not_stated'"`
 	Position    int         `gorm:"not null;default:0"`
 	DayDate     *string     `gorm:"column:day_date;type:date"`
 	Stage       *string     `gorm:"column:stage"`

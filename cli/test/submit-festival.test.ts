@@ -225,9 +225,10 @@ describe("submitFestivals", () => {
 
     const festivals = [
       validFestival({
+        lineup_order: "source",
         artists: [
           { name: "Khruangbin", billing_tier: "headliner" },
-          { name: "Japanese Breakfast", billing_tier: "sub_headliner" },
+          { name: "Japanese Breakfast" },
         ],
       }),
     ] as any[];
@@ -236,6 +237,10 @@ describe("submitFestivals", () => {
 
     expect(results).toHaveLength(1);
     expect(results[0].action).toBe("created");
+    const createCall = fetchCalls.find(
+      (c) => c.method === "POST" && /\/festivals$/.test(c.url),
+    );
+    expect(createCall?.body).toMatchObject({ lineup_order: "source" });
     expect(results[0].artistResults).toHaveLength(2);
     expect(results[0].artistResults![0]).toMatchObject({
       name: "Khruangbin",
@@ -253,14 +258,70 @@ describe("submitFestivals", () => {
       (c) => c.method === "POST" && /\/festivals\/\d+\/artists$/.test(c.url),
     );
     expect(artistLinkCalls).toHaveLength(2);
-    expect(artistLinkCalls[0].body).toMatchObject({
+    // lineup_order "source": each act's index in the array is its position,
+    // and an act with no stated level sends no billing_tier (the API stores
+    // not_stated).
+    expect(artistLinkCalls[0].body).toEqual({
       artist_id: 10,
       billing_tier: "headliner",
+      position: 0,
     });
-    expect(artistLinkCalls[1].body).toMatchObject({
+    expect(artistLinkCalls[1].body).toEqual({
       artist_id: 20,
-      billing_tier: "sub_headliner",
+      position: 1,
     });
+  });
+
+  test("without lineup_order, only explicit positions are sent", async () => {
+    setupNoMatchMocks();
+    addMockRoute("POST", /\/festivals$/, () => ({ id: 100, name: "M3F Fest 2026" }));
+    addMockRoute("GET", /\/artists\/search/, (url) => {
+      const q = new URL(url).searchParams.get("q") || "";
+      return { artists: [{ id: q.length, name: q, slug: q.toLowerCase() }] };
+    });
+    addMockRoute("POST", /\/festivals\/\d+\/artists$/, () => ({ id: 1 }));
+
+    const festivals = [
+      validFestival({
+        artists: [{ name: "Alpha" }, { name: "Bravo", position: 7 }],
+      }),
+    ] as any[];
+
+    const results = await submitFestivals(festivals, TEST_ENV, true);
+
+    expect(results[0].action).toBe("created");
+    const createCall = fetchCalls.find(
+      (c) => c.method === "POST" && /\/festivals$/.test(c.url),
+    );
+    expect(createCall?.body).not.toHaveProperty("lineup_order");
+    const artistLinkCalls = fetchCalls.filter(
+      (c) => c.method === "POST" && /\/festivals\/\d+\/artists$/.test(c.url),
+    );
+    expect(artistLinkCalls.map((c) => c.body)).toEqual([
+      { artist_id: 5 },
+      { artist_id: 5, position: 7 },
+    ]);
+  });
+
+  test("an existing festival keeps its lineup_order and gets no index positions", async () => {
+    setupExistingFestivalMock();
+    addMockRoute("GET", /\/artists\/search/, () => ({
+      artists: [{ id: 10, name: "Khruangbin", slug: "khruangbin" }],
+    }));
+    addMockRoute("POST", /\/festivals\/\d+\/artists$/, () => ({ id: 1 }));
+
+    const festivals = [
+      validFestival({ lineup_order: "source", artists: [{ name: "Khruangbin" }] }),
+    ] as any[];
+
+    const results = await submitFestivals(festivals, TEST_ENV, true);
+
+    expect(results[0].action).toBe("skipped");
+    expect(fetchCalls.filter((c) => c.method === "PUT")).toHaveLength(0);
+    const artistLinkCalls = fetchCalls.filter(
+      (c) => c.method === "POST" && /\/festivals\/\d+\/artists$/.test(c.url),
+    );
+    expect(artistLinkCalls.map((c) => c.body)).toEqual([{ artist_id: 10 }]);
   });
 
   test("updates a festival when new info is available", async () => {
@@ -337,6 +398,51 @@ describe("submitFestivals", () => {
     expect(results[0].error).toContain("Invalid billing tier");
   });
 
+  test("rejects the old guessed levels", async () => {
+    for (const tier of ["sub_headliner", "mid_card", "undercard", "local"]) {
+      const results = await submitFestivals(
+        [validFestival({ artists: [{ name: "SomeArtist", billing_tier: tier }] })] as any[],
+        TEST_ENV,
+        true,
+      );
+      expect(results[0].action).toBe("error");
+      expect(results[0].error).toContain("Invalid billing tier");
+    }
+    expect(fetchCalls).toHaveLength(0);
+  });
+
+  test("accepts not_stated, dj and host", async () => {
+    setupNoMatchMocks();
+    addMockRoute("POST", /\/festivals$/, () => ({ id: 100, name: "M3F Fest 2026" }));
+    const results = await submitFestivals(
+      [
+        validFestival({
+          artists: [
+            { name: "A", billing_tier: "not_stated" },
+            { name: "B", billing_tier: "dj" },
+            { name: "C", billing_tier: "host" },
+          ],
+        }),
+      ] as any[],
+      TEST_ENV,
+      true,
+    );
+    expect(results[0].action).toBe("created");
+  });
+
+  test("reports validation error for an invalid lineup_order", async () => {
+    const results = await submitFestivals(
+      [validFestival({ lineup_order: "poster" })] as any[],
+      TEST_ENV,
+      true,
+    );
+
+    expect(results).toHaveLength(1);
+    expect(results[0].action).toBe("error");
+    expect(results[0].error).toContain('invalid lineup_order "poster"');
+    expect(fetchCalls).toHaveLength(0);
+  });
+
   test("handles artist not found gracefully", async () => {
     setupNoMatchMocks();
 
@@ -353,7 +459,7 @@ describe("submitFestivals", () => {
     const festivals = [
       validFestival({
         name: "Test Fest",
-        artists: [{ name: "Unknown Band", billing_tier: "undercard" }],
+        artists: [{ name: "Unknown Band" }],
       }),
     ] as any[];
 
@@ -485,8 +591,8 @@ describe("submitFestivals", () => {
       validFestival({
         artists: [
           { name: "Khruangbin", billing_tier: "headliner" },
-          { name: "Japanese Breakfast", billing_tier: "sub_headliner" },
-          { name: "Unknown Band", billing_tier: "undercard" },
+          { name: "Japanese Breakfast" },
+          { name: "Unknown Band", billing_tier: "not_stated" },
         ],
         venues: [{ name: "Hance Park", is_primary: true }],
       }),

@@ -55,6 +55,7 @@ type FestivalInput struct {
 	Website      string              `json:"website"`
 	TicketURL    string              `json:"ticket_url"`
 	Description  string              `json:"description"`
+	LineupOrder  string              `json:"lineup_order"`
 	Venues       []VenueInput        `json:"venues"`
 	Lineup       []LineupArtistInput `json:"lineup"`
 }
@@ -264,6 +265,7 @@ func createFestivalFromInput(database *gorm.DB, festivalService *catalog.Festiva
 		StartDate:   input.StartDate,
 		EndDate:     input.EndDate,
 		Status:      string(catalogm.FestivalStatusAnnounced),
+		LineupOrder: input.LineupOrder,
 	}
 
 	if input.Description != "" {
@@ -508,9 +510,9 @@ func runInteractiveMode(database *gorm.DB, festivalService *catalog.FestivalServ
 			break
 		}
 
-		billingTier := promptStringWithDefault(reader, "Billing tier (headliner/sub_headliner/mid_card/undercard/local/dj/host)", "mid_card")
+		billingTier := promptStringWithDefault(reader, "Billing tier (headliner/not_stated/dj/host)", "not_stated")
 		day := promptStringOptional(reader, "Day (YYYY-MM-DD, optional)")
-		posStr := promptStringWithDefault(reader, "Position (0 = first in tier)", "0")
+		posStr := promptStringWithDefault(reader, "Position in the source's order (0 = first)", "0")
 		position, _ := strconv.Atoi(posStr)
 		stage := promptStringOptional(reader, "Stage (optional)")
 

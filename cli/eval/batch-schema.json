@@ -197,6 +197,7 @@
         "ticket_url": { "type": "string" },
         "flyer_url": { "type": "string" },
         "status": { "type": "string" },
+        "lineup_order": { "type": "string", "enum": ["source", "unknown"] },
         "artists": {
           "type": "array",
           "items": {
@@ -206,7 +207,7 @@
               "name": { "type": "string", "minLength": 1 },
               "billing_tier": {
                 "type": "string",
-                "enum": ["headliner", "sub_headliner", "mid_card", "undercard", "local", "dj", "host"]
+                "enum": ["headliner", "not_stated", "dj", "host"]
               },
               "position": { "type": "integer" },
               "day_date": { "type": "string" },

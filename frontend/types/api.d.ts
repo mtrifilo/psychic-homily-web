@@ -7843,10 +7843,11 @@ export interface components {
              */
             artist_id: number;
             /**
-             * @description Billing tier (headliner, sub_headliner, mid_card, undercard, local, dj, host)
-             * @example headliner
+             * @description The level the source states. 'headliner' only for the official poster's top line, the separate top line on the festival's own lineup page, or a source saying 'headlined by'; 'dj' / 'host' when the source names the act as one; otherwise 'not_stated' (the default).
+             * @example not_stated
+             * @enum {string}
              */
-            billing_tier?: string;
+            billing_tier?: "headliner" | "not_stated" | "dj" | "host";
             /**
              * @description Day date (YYYY-MM-DD)
              * @example 2026-03-07
@@ -7854,7 +7855,7 @@ export interface components {
             day_date?: string;
             /**
              * Format: int64
-             * @description Position within tier (0-based)
+             * @description Place in the source's order (0-based); see the festival's lineup_order
              * @example 0
              */
             position?: number;
@@ -9958,6 +9959,12 @@ export interface components {
             /** @description Flyer URL */
             flyer_url?: string;
             /**
+             * @description What lineup positions mean: 'source' (the order on the poster or the festival's lineup page) or 'unknown' (no order known; the lineup reads A to Z). Defaults to 'unknown'.
+             * @example source
+             * @enum {string}
+             */
+            lineup_order?: "source" | "unknown";
+            /**
              * @description Location name
              * @example Margaret T. Hance Park
              */
@@ -11024,6 +11031,7 @@ export interface components {
             flyer_url: string | null;
             /** Format: int64 */
             id: number;
+            lineup_order: string;
             location_name: string | null;
             name: string;
             series_slug: string;
@@ -16561,13 +16569,16 @@ export interface components {
             structured_data?: components["schemas"]["FieldNoteStructuredData"];
         };
         UpdateFestivalArtistHandlerRequestBody: {
-            /** @description Billing tier */
-            billing_tier?: string;
+            /**
+             * @description The level the source states (see POST /festivals/{festival_id}/artists)
+             * @enum {string}
+             */
+            billing_tier?: "headliner" | "not_stated" | "dj" | "host";
             /** @description Day date (YYYY-MM-DD) */
             day_date?: string;
             /**
              * Format: int64
-             * @description Position within tier
+             * @description Place in the source's order (0-based)
              */
             position?: number;
             /** @description Set time (HH:MM:SS) */
@@ -16596,6 +16607,11 @@ export interface components {
             end_date?: string;
             /** @description Flyer URL */
             flyer_url?: string;
+            /**
+             * @description What lineup positions mean: 'source' (the order on the poster or the festival's lineup page) or 'unknown' (no order known; the lineup reads A to Z)
+             * @enum {string}
+             */
+            lineup_order?: "source" | "unknown";
             /** @description Location name */
             location_name?: string;
             /** @description Festival name */

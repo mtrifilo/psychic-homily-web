@@ -26,6 +26,8 @@ type CreateFestivalRequest struct {
 	FlyerURL     *string          `json:"flyer_url"`
 	Status       string           `json:"status"`
 	Social       *json.RawMessage `json:"social"`
+	// LineupOrder is "source" or "unknown"; empty means "unknown".
+	LineupOrder string `json:"lineup_order"`
 }
 
 // UpdateFestivalRequest represents the data that can be updated on a festival
@@ -45,6 +47,7 @@ type UpdateFestivalRequest struct {
 	FlyerURL     *string          `json:"flyer_url"`
 	Status       *string          `json:"status"`
 	Social       *json.RawMessage `json:"social"`
+	LineupOrder  *string          `json:"lineup_order"`
 }
 
 // FestivalDetailResponse represents the festival data returned to clients
@@ -66,10 +69,13 @@ type FestivalDetailResponse struct {
 	FlyerURL     *string          `json:"flyer_url"`
 	Status       string           `json:"status"`
 	Social       *json.RawMessage `json:"social"`
-	ArtistCount  int              `json:"artist_count"`
-	VenueCount   int              `json:"venue_count"`
-	CreatedAt    time.Time        `json:"created_at"`
-	UpdatedAt    time.Time        `json:"updated_at"`
+	// LineupOrder says what each lineup row's position means: "source" (the
+	// order on the poster or lineup page) or "unknown" (none known; A to Z).
+	LineupOrder string    `json:"lineup_order"`
+	ArtistCount int       `json:"artist_count"`
+	VenueCount  int       `json:"venue_count"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // FestivalListResponse represents a festival in list views

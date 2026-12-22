@@ -3,6 +3,7 @@ import type { EnvironmentConfig } from "../lib/types";
 import * as display from "../lib/display";
 import { green, yellow, gray, dim, cyan } from "../lib/ansi";
 import { similarityScore } from "../lib/duplicates";
+import { BILLING_TIER_VOCABULARY, isValidBillingTier } from "../lib/festivalLineup";
 
 /** Festival artist entry from the input JSON. */
 export interface FestivalArtistInput {
@@ -30,15 +31,6 @@ export interface ArtistUnlinkResult {
   error?: string;
 }
 
-const VALID_BILLING_TIERS = [
-  "headliner",
-  "sub_headliner",
-  "mid_card",
-  "undercard",
-  "local",
-  "dj",
-  "host",
-];
 
 /**
  * Resolve an artist name to an ID via GET /artists/search.
@@ -217,10 +209,10 @@ export async function linkArtistsToFestival(
 
   // --- Step 2: Validate billing tiers ---
   for (const artist of artists) {
-    if (artist.billing_tier && !VALID_BILLING_TIERS.includes(artist.billing_tier)) {
+    if (artist.billing_tier && !isValidBillingTier(artist.billing_tier)) {
       display.error(
         `Artist "${artist.name}" has invalid billing_tier "${artist.billing_tier}". ` +
-          `Must be one of: ${VALID_BILLING_TIERS.join(", ")}`,
+          `Must be one of: ${BILLING_TIER_VOCABULARY.join(", ")}`,
       );
       return [];
     }

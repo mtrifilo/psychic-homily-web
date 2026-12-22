@@ -181,6 +181,7 @@ type CreateFestivalRequest struct {
 		TicketURL    *string `json:"ticket_url,omitempty" required:"false" doc:"Ticket URL"`
 		FlyerURL     *string `json:"flyer_url,omitempty" required:"false" doc:"Flyer URL"`
 		Status       string  `json:"status,omitempty" required:"false" doc:"Status (announced, confirmed, cancelled, completed)" example:"announced"`
+		LineupOrder  string  `json:"lineup_order,omitempty" required:"false" enum:"source,unknown" doc:"What lineup positions mean: 'source' (the order on the poster or the festival's lineup page) or 'unknown' (no order known; the lineup reads A to Z). Defaults to 'unknown'." example:"source"`
 	}
 }
 
@@ -234,6 +235,7 @@ func (h *FestivalHandler) CreateFestivalHandler(ctx context.Context, req *Create
 		TicketURL:    req.Body.TicketURL,
 		FlyerURL:     req.Body.FlyerURL,
 		Status:       req.Body.Status,
+		LineupOrder:  req.Body.LineupOrder,
 	}
 
 	festival, err := h.festivalService.CreateFestival(serviceReq)
@@ -291,6 +293,7 @@ type UpdateFestivalRequest struct {
 		TicketURL    *string `json:"ticket_url,omitempty" required:"false" doc:"Ticket URL"`
 		FlyerURL     *string `json:"flyer_url,omitempty" required:"false" doc:"Flyer URL"`
 		Status       *string `json:"status,omitempty" required:"false" doc:"Status"`
+		LineupOrder  *string `json:"lineup_order,omitempty" required:"false" enum:"source,unknown" doc:"What lineup positions mean: 'source' (the order on the poster or the festival's lineup page) or 'unknown' (no order known; the lineup reads A to Z)"`
 		Summary      *string `json:"summary,omitempty" required:"false" doc:"Revision summary describing the change"`
 	}
 }
@@ -338,6 +341,7 @@ func (h *FestivalHandler) UpdateFestivalHandler(ctx context.Context, req *Update
 		TicketURL:    req.Body.TicketURL,
 		FlyerURL:     req.Body.FlyerURL,
 		Status:       req.Body.Status,
+		LineupOrder:  req.Body.LineupOrder,
 	}
 
 	festival, err := h.festivalService.UpdateFestival(festivalID, serviceReq)
@@ -345,6 +349,9 @@ func (h *FestivalHandler) UpdateFestivalHandler(ctx context.Context, req *Update
 		var festivalErr *apperrors.FestivalError
 		if errors.As(err, &festivalErr) && festivalErr.Code == apperrors.CodeFestivalNotFound {
 			return nil, huma.Error404NotFound("Festival not found")
+		}
+		if mapped := shared.MapFestivalError(err); mapped != nil {
+			return nil, mapped
 		}
 		logger.FromContext(ctx).Error("update_festival_failed",
 			"festival_id", festivalID,
@@ -494,8 +501,8 @@ type AddFestivalArtistHandlerRequest struct {
 	FestivalID string `path:"festival_id" doc:"Festival ID" example:"1"`
 	Body       struct {
 		ArtistID    uint    `json:"artist_id" doc:"Artist ID"`
-		BillingTier string  `json:"billing_tier,omitempty" required:"false" doc:"Billing tier (headliner, sub_headliner, mid_card, undercard, local, dj, host)" example:"headliner"`
-		Position    int     `json:"position,omitempty" required:"false" doc:"Position within tier (0-based)" example:"0"`
+		BillingTier string  `json:"billing_tier,omitempty" required:"false" enum:"headliner,not_stated,dj,host" doc:"The level the source states. 'headliner' only for the official poster's top line, the separate top line on the festival's own lineup page, or a source saying 'headlined by'; 'dj' / 'host' when the source names the act as one; otherwise 'not_stated' (the default)." example:"not_stated"`
+		Position    int     `json:"position,omitempty" required:"false" doc:"Place in the source's order (0-based); see the festival's lineup_order" example:"0"`
 		DayDate     *string `json:"day_date,omitempty" required:"false" doc:"Day date (YYYY-MM-DD)" example:"2026-03-07"`
 		Stage       *string `json:"stage,omitempty" required:"false" doc:"Stage name" example:"Main Stage"`
 		SetTime     *string `json:"set_time,omitempty" required:"false" doc:"Set time (HH:MM:SS)" example:"21:00:00"`
@@ -563,8 +570,8 @@ type UpdateFestivalArtistHandlerRequest struct {
 	FestivalID string `path:"festival_id" doc:"Festival ID" example:"1"`
 	ArtistID   string `path:"artist_id" doc:"Artist ID" example:"1"`
 	Body       struct {
-		BillingTier *string `json:"billing_tier,omitempty" required:"false" doc:"Billing tier"`
-		Position    *int    `json:"position,omitempty" required:"false" doc:"Position within tier"`
+		BillingTier *string `json:"billing_tier,omitempty" required:"false" enum:"headliner,not_stated,dj,host" doc:"The level the source states (see POST /festivals/{festival_id}/artists)"`
+		Position    *int    `json:"position,omitempty" required:"false" doc:"Place in the source's order (0-based)"`
 		DayDate     *string `json:"day_date,omitempty" required:"false" doc:"Day date (YYYY-MM-DD)"`
 		Stage       *string `json:"stage,omitempty" required:"false" doc:"Stage name"`
 		SetTime     *string `json:"set_time,omitempty" required:"false" doc:"Set time (HH:MM:SS)"`

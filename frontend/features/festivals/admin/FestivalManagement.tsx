@@ -843,7 +843,7 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
   })
 
   // Add artist form state
-  const [addBillingTier, setAddBillingTier] = useState('mid_card')
+  const [addBillingTier, setAddBillingTier] = useState('not_stated')
   const [addPosition, setAddPosition] = useState('0')
   const [addDayDate, setAddDayDate] = useState('')
   const [addStage, setAddStage] = useState('')

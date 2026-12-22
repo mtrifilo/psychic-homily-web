@@ -32,7 +32,7 @@ function makeSimilar(
             artist_id: 7,
             name: 'Shared Act',
             slug: 'shared-act',
-            tier_at_source: 'mid_card',
+            tier_at_source: 'not_stated',
             tier_at_target: 'headliner',
           },
         ],

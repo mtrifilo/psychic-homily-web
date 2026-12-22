@@ -51,22 +51,18 @@ export function getFestivalStatusLabel(status: string): string {
   )
 }
 
-export type BillingTier =
-  | 'headliner'
-  | 'sub_headliner'
-  | 'mid_card'
-  | 'undercard'
-  | 'local'
-  | 'dj'
-  | 'host'
+/**
+ * What the source states about an act's place on the bill. `headliner` only
+ * when the poster's top line, the festival's own lineup page top line, or a
+ * source saying "headlined by" states it; `dj` / `host` when the source names
+ * the act as one; everyone else is `not_stated` and keeps the source's order.
+ */
+export type BillingTier = 'headliner' | 'not_stated' | 'dj' | 'host'
 
 /** Labels for display */
 export const BILLING_TIER_LABELS: Record<BillingTier, string> = {
   headliner: 'Headliner',
-  sub_headliner: 'Sub-Headliner',
-  mid_card: 'Mid Card',
-  undercard: 'Undercard',
-  local: 'Local',
+  not_stated: 'Not stated',
   dj: 'DJ',
   host: 'Host',
 }
@@ -74,10 +70,7 @@ export const BILLING_TIER_LABELS: Record<BillingTier, string> = {
 /** All valid billing tiers for dropdowns */
 export const BILLING_TIERS: BillingTier[] = [
   'headliner',
-  'sub_headliner',
-  'mid_card',
-  'undercard',
-  'local',
+  'not_stated',
   'dj',
   'host',
 ]
