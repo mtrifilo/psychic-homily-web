@@ -36,8 +36,15 @@ func NewArtistRelationshipService(database *gorm.DB) *ArtistRelationshipService 
 // CRUD
 // ──────────────────────────────────────────────
 
-// CreateRelationship creates a new artist relationship with canonical ordering.
-func (s *ArtistRelationshipService) CreateRelationship(sourceID, targetID uint, relType string, autoDerived bool) (*catalogm.ArtistRelationship, error) {
+// CreateRelationship records a person's fact on an artist link, with canonical
+// ordering, asserted by the person assertedByUserID, in one transaction:
+//
+//   - no link: the link is created hand-made with its editor row;
+//   - a computed link (only jobs assert it): the editor row is added beside the
+//     jobs' rows and the link becomes hand-made, so it takes votes and its
+//     score is the vote score from then on;
+//   - a hand-made link: refused with ErrArtistRelationshipExists, nothing written.
+func (s *ArtistRelationshipService) CreateRelationship(sourceID, targetID uint, relType string, assertedByUserID uint) (*catalogm.ArtistRelationship, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
 	}
@@ -45,29 +52,108 @@ func (s *ArtistRelationshipService) CreateRelationship(sourceID, targetID uint, 
 	if sourceID == targetID {
 		return nil, fmt.Errorf("cannot create relationship between an artist and itself")
 	}
+	if assertedByUserID == 0 {
+		return nil, fmt.Errorf("a hand-made relationship needs the person who asserts it")
+	}
 
 	src, tgt := catalogm.CanonicalOrder(sourceID, targetID)
 
-	// Check for existing
+	var rel catalogm.ArtistRelationship
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := s.insertOrJoinRelationship(tx, src, tgt, relType); err != nil {
+			return err
+		}
+		if err := tx.Create(&catalogm.ArtistRelationshipAssertion{
+			SourceArtistID:   src,
+			TargetArtistID:   tgt,
+			RelationshipType: relType,
+			Source:           catalogm.ConnectionFactSourceEditor,
+			AssertedByUserID: &assertedByUserID,
+		}).Error; err != nil {
+			return fmt.Errorf("failed to record relationship source: %w", err)
+		}
+		return tx.Where("source_artist_id = ? AND target_artist_id = ? AND relationship_type = ?",
+			src, tgt, relType).Take(&rel).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return &rel, nil
+}
+
+// errRelationshipRemovedMidAdd means the link an insert collided with was
+// deleted before it could be locked.
+var errRelationshipRemovedMidAdd = errors.New("relationship was removed while it was being added")
+
+// insertOrJoinRelationship leaves the link hand-made inside tx: it inserts the
+// link, or joins the computed link already there. A link a job deletes between
+// the insert's collision and the lock is inserted afresh, once.
+func (s *ArtistRelationshipService) insertOrJoinRelationship(tx *gorm.DB, src, tgt uint, relType string) error {
+	var err error
+	for attempt := 0; attempt < 2; attempt++ {
+		res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&catalogm.ArtistRelationship{
+			SourceArtistID:   src,
+			TargetArtistID:   tgt,
+			RelationshipType: relType,
+			AutoDerived:      false,
+		})
+		if res.Error != nil {
+			return fmt.Errorf("failed to create relationship: %w", res.Error)
+		}
+		if res.RowsAffected == 1 {
+			return nil
+		}
+		err = s.joinComputedRelationship(tx, src, tgt, relType)
+		if !errors.Is(err, errRelationshipRemovedMidAdd) {
+			return err
+		}
+	}
+	return fmt.Errorf("relationship between artists %d and %d (type: %s): %w; try again", src, tgt, relType, err)
+}
+
+// joinComputedRelationship turns an existing computed link into a hand-made
+// one for a person adding their fact to it: it locks the link, refuses a link
+// that is already hand-made with ErrArtistRelationshipExists, clears
+// auto_derived and writes the vote score in place of the computed one. The
+// lock orders it against a sweep deleting the same link, which re-checks
+// auto_derived on the locked row.
+//
+// The invariant: artist_relationships.auto_derived is true exactly when the
+// link has no person-side assertion row (catalogm.PersonSideConnectionFactSources).
+// A computed link takes no votes and shows its job's score; a hand-made link
+// takes votes and shows the vote score. A new link is written with the flag
+// already right (true by a job, false by CreateRelationship), and this is the
+// only function that changes it on an existing link. Changing the locked link
+// row is also what keeps a concurrent sweep from deleting the link and, by
+// cascade, the new row: any writer that adds a row to an existing link must
+// update the link row in the same transaction. No path removes a
+// person-side row while a job's row stays: deleting a link removes all its
+// rows and votes. A path that does remove one must, in the same transaction
+// and only when no person-side row remains, set auto_derived back to true,
+// delete the link's votes, and restore the computed score (the job's next
+// upsert writes it once the flag is true).
+func (s *ArtistRelationshipService) joinComputedRelationship(tx *gorm.DB, src, tgt uint, relType string) error {
 	var existing catalogm.ArtistRelationship
-	err := s.db.Where("source_artist_id = ? AND target_artist_id = ? AND relationship_type = ?",
-		src, tgt, relType).First(&existing).Error
-	if err == nil {
-		return nil, fmt.Errorf("relationship already exists between artists %d and %d (type: %s)", src, tgt, relType)
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Select("auto_derived").
+		Where("source_artist_id = ? AND target_artist_id = ? AND relationship_type = ?", src, tgt, relType).
+		Take(&existing).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return errRelationshipRemovedMidAdd
 	}
-
-	rel := &catalogm.ArtistRelationship{
-		SourceArtistID:   src,
-		TargetArtistID:   tgt,
-		RelationshipType: relType,
-		AutoDerived:      autoDerived,
+	if err != nil {
+		return fmt.Errorf("failed to lock relationship: %w", err)
 	}
-
-	if err := s.db.Create(rel).Error; err != nil {
-		return nil, fmt.Errorf("failed to create relationship: %w", err)
+	if !existing.AutoDerived {
+		return apperrors.ErrArtistRelationshipExists(src, tgt, relType)
 	}
-
-	return rel, nil
+	if err := tx.Model(&catalogm.ArtistRelationship{}).
+		Where("source_artist_id = ? AND target_artist_id = ? AND relationship_type = ?", src, tgt, relType).
+		Update("auto_derived", false).Error; err != nil {
+		return fmt.Errorf("failed to make relationship hand-made: %w", err)
+	}
+	return s.recalculateScore(tx, src, tgt, relType)
 }
 
 // GetRelationship retrieves a relationship between two artists (order-independent).
@@ -1325,80 +1411,6 @@ func (s *ArtistRelationshipService) DeriveSharedLabels(minLabels int) (int64, er
 	}
 
 	return s.upsertAndReconcileDerived(catalogm.RelationshipTypeSharedLabel, rels, runStart)
-}
-
-// derivedUpsertBatchSize chunks the reconcile upsert so a large derive
-// (shared_label spans every co-labeled pair) never builds one oversized INSERT.
-const derivedUpsertBatchSize = 500
-
-// upsertAndReconcileDerived persists a freshly derived relationship set for one
-// type and reconciles the stored graph to it (PSY-1332):
-//
-//   - Batch upsert: one INSERT ... ON CONFLICT DO UPDATE per chunk instead of a
-//     per-row SELECT-then-write, so a derive cycle's round-trips scale with the
-//     derived set (chunked), not 2×N. Only score/detail/updated_at are updated
-//     on conflict, so per-user votes (a separate FK'd table) and created_at
-//     survive an update.
-//   - Reconcile: every fresh row is stamped updated_at = runStart, so any
-//     auto_derived row of this type left with an older updated_at was NOT in the
-//     fresh derive — the pair no longer qualifies (a minShows revert, or
-//     deleted/unapproved shows / roster changes) — and is deleted. Without this
-//     the stored table diverges from the current derive forever. Votes on a
-//     removed edge are deleted first: the votes FK is ON DELETE NO ACTION, and
-//     the edge no longer exists (maintainer decision, PSY-1332).
-//
-// The whole thing runs in one transaction so the upsert + stale-sweep are atomic
-// (a reader never sees a half-reconciled graph; a failure leaves the prior graph
-// intact). Only the given relationship type and only auto_derived rows are
-// touched — manual edges and other types are never swept.
-func (s *ArtistRelationshipService) upsertAndReconcileDerived(relType string, rels []catalogm.ArtistRelationship, runStart time.Time) (int64, error) {
-	if s.db == nil {
-		return 0, fmt.Errorf("database not initialized")
-	}
-
-	var upserted int64
-	err := s.db.Transaction(func(tx *gorm.DB) error {
-		if len(rels) > 0 {
-			// Stamp the run marker on every fresh row (insert + conflict-update),
-			// so rows the derive didn't touch keep an older updated_at.
-			for i := range rels {
-				rels[i].CreatedAt = runStart
-				rels[i].UpdatedAt = runStart
-			}
-			res := tx.Clauses(clause.OnConflict{
-				Columns:   []clause.Column{{Name: "source_artist_id"}, {Name: "target_artist_id"}, {Name: "relationship_type"}},
-				DoUpdates: clause.AssignmentColumns([]string{"score", "detail", "updated_at"}),
-			}).CreateInBatches(&rels, derivedUpsertBatchSize)
-			if res.Error != nil {
-				return fmt.Errorf("%s batch upsert: %w", relType, res.Error)
-			}
-			upserted = res.RowsAffected
-		}
-
-		// Delete votes for stale rows first — the FK from artist_relationship_votes
-		// is ON DELETE NO ACTION, so a plain relationship delete would fail on any
-		// voted stale row.
-		if err := tx.Exec(`
-			DELETE FROM artist_relationship_votes
-			WHERE (source_artist_id, target_artist_id, relationship_type) IN (
-				SELECT source_artist_id, target_artist_id, relationship_type
-				FROM artist_relationships
-				WHERE relationship_type = ? AND auto_derived = true AND updated_at < ?
-			)`, relType, runStart).Error; err != nil {
-			return fmt.Errorf("%s reconcile votes: %w", relType, err)
-		}
-		if err := tx.Exec(`
-			DELETE FROM artist_relationships
-			WHERE relationship_type = ? AND auto_derived = true AND updated_at < ?`,
-			relType, runStart).Error; err != nil {
-			return fmt.Errorf("%s reconcile stale rows: %w", relType, err)
-		}
-		return nil
-	})
-	if err != nil {
-		return 0, err
-	}
-	return upserted, nil
 }
 
 // ──────────────────────────────────────────────

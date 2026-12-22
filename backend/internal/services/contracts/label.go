@@ -132,6 +132,6 @@ type LabelServiceInterface interface {
 	DeleteLabel(labelID uint) error
 	GetLabelRoster(labelID uint) ([]*LabelArtistResponse, error)
 	GetLabelCatalog(labelID uint) ([]*LabelReleaseResponse, error)
-	AddArtistToLabel(labelID, artistID uint) error
-	AddReleaseToLabel(labelID, releaseID uint, catalogNumber *string, overwriteCatalogNumber bool) error
+	AddArtistToLabel(labelID, artistID, assertedByUserID uint) error
+	AddReleaseToLabel(labelID, releaseID uint, catalogNumber *string, overwriteCatalogNumber bool, assertedByUserID uint) error
 }

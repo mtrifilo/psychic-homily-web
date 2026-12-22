@@ -19,9 +19,27 @@ const (
 	RelationshipTypeRadioCooccurrence = "radio_cooccurrence"
 )
 
+// computedRelationshipSources maps each relationship type a job computes to
+// the source its computed links record.
+var computedRelationshipSources = map[string]string{
+	RelationshipTypeSharedBills:       ConnectionFactSourceShows,
+	RelationshipTypeRadioCooccurrence: ConnectionFactSourceRadio,
+	RelationshipTypeMemberOf:          ConnectionFactSourceMusicBrainz,
+	RelationshipTypeSideProject:       ConnectionFactSourceMusicBrainz,
+	RelationshipTypeSharedLabel:       ConnectionFactSourceRosters,
+}
+
+// ComputedRelationshipSource returns the source a computed link of relType
+// records, and false for a type no job computes.
+func ComputedRelationshipSource(relType string) (string, bool) {
+	source, ok := computedRelationshipSources[relType]
+	return source, ok
+}
+
 // userCreatableRelationshipTypes is the set of relationship types a person may
 // create by hand. A type in this set can also be derived, so a row's type alone
-// does not say who made it: AutoDerived does.
+// does not say who asserts it: its assertion rows do, and AutoDerived is false
+// exactly when one of them is person-side.
 var userCreatableRelationshipTypes = []string{
 	RelationshipTypeSimilar,
 	RelationshipTypeSideProject,

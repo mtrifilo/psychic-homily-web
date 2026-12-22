@@ -188,16 +188,16 @@ func TestCreateRelationship_MissingTypeKeepsRequiredMessage(t *testing.T) {
 // createRelationshipCalls records every service write the create handler makes.
 type createRelationshipCalls struct {
 	createdTypes   []string
-	createdDerived []bool
+	createdBy      []uint
 	votedTypes     []string
 }
 
 func handlerRecordingCreateCalls(calls *createRelationshipCalls) *ArtistRelationshipHandler {
 	return NewArtistRelationshipHandler(
 		&testhelpers.MockArtistRelationshipService{
-			CreateRelationshipFn: func(sourceID, targetID uint, relType string, autoDerived bool) (*catalogm.ArtistRelationship, error) {
+			CreateRelationshipFn: func(sourceID, targetID uint, relType string, assertedByUserID uint) (*catalogm.ArtistRelationship, error) {
 				calls.createdTypes = append(calls.createdTypes, relType)
-				calls.createdDerived = append(calls.createdDerived, autoDerived)
+				calls.createdBy = append(calls.createdBy, assertedByUserID)
 				return &catalogm.ArtistRelationship{}, nil
 			},
 			VoteFn: func(artistA, artistB uint, relType string, userID uint, isUpvote bool) error {
@@ -214,7 +214,7 @@ func TestCreateRelationship_UserCreatableTypesSucceed(t *testing.T) {
 		t.Run(relType, func(t *testing.T) {
 			var calls createRelationshipCalls
 			h := handlerRecordingCreateCalls(&calls)
-			ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
+			ctx := testhelpers.CtxWithUser(&authm.User{ID: 7})
 			req := &CreateRelationshipRequest{}
 			req.Body.SourceArtistID = 1
 			req.Body.TargetArtistID = 2
@@ -230,8 +230,8 @@ func TestCreateRelationship_UserCreatableTypesSucceed(t *testing.T) {
 			if len(calls.createdTypes) != 1 || calls.createdTypes[0] != relType {
 				t.Errorf("expected one create of %q, got %v", relType, calls.createdTypes)
 			}
-			if len(calls.createdDerived) != 1 || calls.createdDerived[0] {
-				t.Errorf("expected the link stored as hand-made (autoDerived false), got %v", calls.createdDerived)
+			if len(calls.createdBy) != 1 || calls.createdBy[0] != 7 {
+				t.Errorf("expected the link asserted by the acting user 7, got %v", calls.createdBy)
 			}
 			if len(calls.votedTypes) != 1 || calls.votedTypes[0] != relType {
 				t.Errorf("expected the creator's upvote on %q, got %v", relType, calls.votedTypes)
@@ -262,6 +262,57 @@ func TestCreateRelationship_RejectsTypesOutsideAllowedSet(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A link that is already hand-made answers 409 with the service's message,
+// which keeps the words the artist page's suggest form matches on ("already
+// exists"), and casts no vote.
+func TestCreateRelationship_AlreadyHandMadeIsConflict(t *testing.T) {
+	voted := false
+	h := NewArtistRelationshipHandler(
+		&testhelpers.MockArtistRelationshipService{
+			CreateRelationshipFn: func(sourceID, targetID uint, relType string, assertedByUserID uint) (*catalogm.ArtistRelationship, error) {
+				return nil, apperrors.ErrArtistRelationshipExists(sourceID, targetID, relType)
+			},
+			VoteFn: func(artistA, artistB uint, relType string, userID uint, isUpvote bool) error {
+				voted = true
+				return nil
+			},
+		},
+		nil,
+	)
+	ctx := testhelpers.CtxWithUser(&authm.User{ID: 3})
+	req := &CreateRelationshipRequest{}
+	req.Body.SourceArtistID = 1
+	req.Body.TargetArtistID = 2
+	req.Body.Type = "similar"
+
+	_, err := h.CreateRelationshipHandler(ctx, req)
+	testhelpers.AssertHumaErrorWithDetail(t, err, 409,
+		"relationship already exists between artists 1 and 2 (type: similar)")
+	if voted {
+		t.Errorf("a refused create must cast no vote")
+	}
+}
+
+// Any other service failure stays a 500.
+func TestCreateRelationship_OtherFailureIsServerError(t *testing.T) {
+	h := NewArtistRelationshipHandler(
+		&testhelpers.MockArtistRelationshipService{
+			CreateRelationshipFn: func(sourceID, targetID uint, relType string, assertedByUserID uint) (*catalogm.ArtistRelationship, error) {
+				return nil, fmt.Errorf("database unavailable")
+			},
+		},
+		nil,
+	)
+	ctx := testhelpers.CtxWithUser(&authm.User{ID: 3})
+	req := &CreateRelationshipRequest{}
+	req.Body.SourceArtistID = 1
+	req.Body.TargetArtistID = 2
+	req.Body.Type = "similar"
+
+	_, err := h.CreateRelationshipHandler(ctx, req)
+	testhelpers.AssertHumaError(t, err, 500)
 }
 
 // --- VoteHandler ---

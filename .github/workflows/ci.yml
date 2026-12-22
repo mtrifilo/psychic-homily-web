@@ -121,6 +121,12 @@ jobs:
       - name: Self-test the weekly growth read job
         run: bash scripts/growth-read-job_test.sh
 
+      # Seconds, no network or credential: launchctl, osascript, zsh, bun and
+      # ph are stubs, origin is a local bare repo, and the plist is read with
+      # plistlib. The self-test's header lists the cases.
+      - name: Self-test the scheduled source refresh job
+        run: bash scripts/source-refresh-job_test.sh
+
       # Seconds, no network: throwaway git repositories in a temp dir. The
       # PR Test Record workflow runs the base branch's copy of the script;
       # this tests the copy on this branch.

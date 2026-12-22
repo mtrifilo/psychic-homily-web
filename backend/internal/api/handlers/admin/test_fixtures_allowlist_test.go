@@ -99,6 +99,14 @@ var testFixturesAllowlistContractSkips = map[string]string{
 	"entity_tags":               "user-added entity tags not in current E2E mutating flows",
 	"artist_relationship_votes": "relationship voting not in current E2E mutating flows",
 
+	// Connection fact sources: asserted_by_user_id names the person behind a
+	// fact. Deleting these rows by user would delete the fact (a roster row)
+	// or leave a link or album label with no source; purging the account
+	// clears the asserter (ON DELETE SET NULL) and keeps the fact.
+	"artist_relationship_assertions": "fact provenance, not a user artifact; a reset would strip a link of its source",
+	"release_label_assertions":       "fact provenance, not a user artifact; a reset would strip an album label of its source",
+	"artist_labels":                  "roster rows are catalog facts, not user artifacts; asserted_by_user_id is provenance only",
+
 	// Comment-adjacent naming drift — actual table is `comment_last_read`
 	// (singular) not `comment_last_reads`.
 	"comment_last_read": "cleaned up by comments' direct DELETE path; naming drift from comment_last_reads",

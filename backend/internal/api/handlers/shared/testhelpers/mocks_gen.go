@@ -180,7 +180,7 @@ func (m *MockAnalyticsService) GetDataQualityTrends(months int) (*contracts.Data
 // ============================================================================
 
 type MockArtistRelationshipService struct {
-	CreateRelationshipFn          func(uint, uint, string, bool) (*catalogm.ArtistRelationship, error)
+	CreateRelationshipFn          func(uint, uint, string, uint) (*catalogm.ArtistRelationship, error)
 	GetRelationshipFn             func(uint, uint, string) (*catalogm.ArtistRelationship, error)
 	GetRelatedArtistsFn           func(uint, string, int) ([]contracts.RelatedArtistResponse, error)
 	DeleteRelationshipFn          func(uint, uint, string) error
@@ -196,9 +196,9 @@ type MockArtistRelationshipService struct {
 	DeriveMusicBrainzArtistRelsFn func(context.Context) (contracts.MusicBrainzArtistRelsResult, error)
 }
 
-func (m *MockArtistRelationshipService) CreateRelationship(sourceID uint, targetID uint, relType string, autoDerived bool) (*catalogm.ArtistRelationship, error) {
+func (m *MockArtistRelationshipService) CreateRelationship(sourceID uint, targetID uint, relType string, assertedByUserID uint) (*catalogm.ArtistRelationship, error) {
 	if m.CreateRelationshipFn != nil {
-		return m.CreateRelationshipFn(sourceID, targetID, relType, autoDerived)
+		return m.CreateRelationshipFn(sourceID, targetID, relType, assertedByUserID)
 	}
 	return nil, nil
 }
@@ -2468,8 +2468,8 @@ type MockLabelService struct {
 	DeleteLabelFn       func(uint) error
 	GetLabelRosterFn    func(uint) ([]*contracts.LabelArtistResponse, error)
 	GetLabelCatalogFn   func(uint) ([]*contracts.LabelReleaseResponse, error)
-	AddArtistToLabelFn  func(uint, uint) error
-	AddReleaseToLabelFn func(uint, uint, *string, bool) error
+	AddArtistToLabelFn  func(uint, uint, uint) error
+	AddReleaseToLabelFn func(uint, uint, *string, bool, uint) error
 }
 
 func (m *MockLabelService) CreateLabel(req *contracts.CreateLabelRequest) (*contracts.LabelDetailResponse, error) {
@@ -2526,15 +2526,15 @@ func (m *MockLabelService) GetLabelCatalog(labelID uint) ([]*contracts.LabelRele
 	}
 	return nil, nil
 }
-func (m *MockLabelService) AddArtistToLabel(labelID uint, artistID uint) error {
+func (m *MockLabelService) AddArtistToLabel(labelID uint, artistID uint, assertedByUserID uint) error {
 	if m.AddArtistToLabelFn != nil {
-		return m.AddArtistToLabelFn(labelID, artistID)
+		return m.AddArtistToLabelFn(labelID, artistID, assertedByUserID)
 	}
 	return nil
 }
-func (m *MockLabelService) AddReleaseToLabel(labelID uint, releaseID uint, catalogNumber *string, overwriteCatalogNumber bool) error {
+func (m *MockLabelService) AddReleaseToLabel(labelID uint, releaseID uint, catalogNumber *string, overwriteCatalogNumber bool, assertedByUserID uint) error {
 	if m.AddReleaseToLabelFn != nil {
-		return m.AddReleaseToLabelFn(labelID, releaseID, catalogNumber, overwriteCatalogNumber)
+		return m.AddReleaseToLabelFn(labelID, releaseID, catalogNumber, overwriteCatalogNumber, assertedByUserID)
 	}
 	return nil
 }

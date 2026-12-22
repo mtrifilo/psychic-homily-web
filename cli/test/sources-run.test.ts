@@ -521,6 +521,22 @@ describe("checkSource: checks", () => {
     });
   });
 
+  test("an rhp-events list page is read once though page 2 repeats it, and filtered by room", async () => {
+    const pages = ["https://examplehall.test/events/", "https://examplehall.test/events/page/2/"];
+    const bodies = Object.fromEntries(pages.map((url, i) => [url, fixture(`rhp-events-page${i + 1}.html`)]));
+    const rhp = source({
+      entity_id: AEG_VENUE.id,
+      fetch_kind: "rhp-events",
+      fetch_config: { fetch: [{ url: pages[0], method: "GET" }], room_name: "Example Hall" },
+    });
+    const r = await checkSource(rhp, deps({ storedUpcoming: 4 }, { bodies }).deps, DRY_RUN);
+    expect(r.checks.find((c) => c.name === "fetch")?.measured).toBe("5 events on 2 page(s)");
+    expect(r.dropped).toMatchObject({ feed_excluded: 1, other_room: 1, past: 0, undated: 0 });
+    expect(r.events_kept).toBe(3);
+    expect(r.checks.every((c) => c.passed)).toBe(true);
+    expect(r.outcome).toBe("changed");
+  });
+
   test("the hash covers only the upcoming events", async () => {
     const r = await checkSource(source(), deps({}).deps, DRY_RUN);
     // A change to an event already past does not change the hash.
@@ -1238,7 +1254,7 @@ describe("selectSources", () => {
     return { client: { get } as unknown as APIClient, get };
   }
   const rows = [
-    source({ entity_id: 1, fetch_kind: "rhp-events" }),
+    source({ entity_id: 1, fetch_kind: "dice-widget" }),
     source({ entity_type: "label", entity_id: 2, fetch_kind: null }),
     source({ entity_id: 3, fetch_kind: "aeg-json" }),
     source({ entity_id: 4, fetch_kind: null }),
@@ -1293,7 +1309,7 @@ describe("summary", () => {
   test("counts every outcome and says a dry run wrote nothing", async () => {
     const changed = await checkSource(source(), deps({}).deps, DRY_RUN);
     const failed = await checkSource(source(), deps({}, { fetchError: "x" }).deps, DRY_RUN);
-    const summary = summarize([changed, failed], [source({ entity_id: 9, fetch_kind: "rhp-events" })]);
+    const summary = summarize([changed, failed], [source({ entity_id: 9, fetch_kind: "dice-widget" })]);
     expect(summary).toEqual({ sources: 2, unchanged: 0, changed: 1, failed: 1, errors: 0, no_adapter: 1 });
     expect(summaryLine(summary, DRY_RUN)).toBe(
       "2 source(s) run: 0 unchanged, 1 changed (needs an agent refresh), 1 failed, 0 errors; 1 registered source(s) with no adapter. Dry run: nothing was written",
@@ -1401,7 +1417,7 @@ describe("runSourcesRun", () => {
     expect(process.exitCode).toBe(1);
 
     process.exitCode = 0;
-    const noAdapter = deps({ row: source({ fetch_kind: "rhp-events" }) });
+    const noAdapter = deps({ row: source({ fetch_kind: "dice-widget" }) });
     const doc = await run(noAdapter, { entityType: "venue", entityId: "1486", markRefreshed: OTHER_HASH, json: true });
     expect(doc.sources).toEqual([]);
     expect(doc.no_adapter).toHaveLength(1);
@@ -1504,5 +1520,45 @@ describe("runSourcesRun", () => {
     err.length = 0;
     await runSourcesRun(env, { ...opts, markRefreshed: hash }, () => deps({ storedUpcoming: 20 }).deps);
     expect(err.join("")).toContain("result: failed: not marked refreshed: scripted check (aeg-json): count:");
+  });
+});
+
+describe("checkSource: a squarespace-events source through the dry path", () => {
+  const HALL: Venue = { id: 9001, name: "Example Hall", city: "Los Angeles", state: "CA", timezone: "America/Los_Angeles" };
+  const PAGE = "https://www.hall.example/events";
+  const JSON_URL = `${PAGE}?format=json`;
+  const squarespace = (config: Record<string, unknown>) =>
+    source({ entity_id: HALL.id, source_url: PAGE, fetch_kind: "squarespace-events", fetch_config: config, last_events: [] });
+  /** The synthetic collection with every event in one room, plus one at 05:00 UTC Dec 21 (Dec 20 in Los Angeles). */
+  function oneRoomBody(): string {
+    const doc = JSON.parse(fixture("squarespace-events-synthetic.json"));
+    for (const e of doc.upcoming) e.location = { addressTitle: "Example Hall" };
+    doc.upcoming.push({ id: "aaaaaaaaaaaaaaaaaaaaaaa5", title: "Late Set", startDate: Date.parse("2026-12-21T05:00:00Z"), location: { addressTitle: "Example Hall" } });
+    return JSON.stringify(doc);
+  }
+
+  test("reads upcoming[] in the venue's zone, keeps a date-only night under its excerpt, and writes nothing", async () => {
+    const world = deps({ venue: HALL }, { bodies: { [JSON_URL]: oneRoomBody() }, now: "2026-12-21T20:00:00Z" });
+    const r = await checkSource(squarespace({ fetch: [{ url: PAGE, method: "GET" }] }), world.deps, DRY_RUN);
+    expect(r.kind).toBe("squarespace-events");
+    expect(r.events_seen).toBe(5);
+    // 05:00 UTC Dec 21 is Dec 20 in Los Angeles: past there, though Dec 21 in UTC.
+    expect(r.dropped).toEqual({ feed_excluded: 0, other_room: 0, undated: 0, past: 1, far_future: 0 });
+    expect(r.events_kept).toBe(4);
+    expect(r.compared_with).toBe("event list");
+    expect(r.event_changes?.new.count).toBe(4);
+    expect(r.event_changes?.new.sample).toContainEqual({ date: "2026-12-26", title: "Band One, Band Two, Band Three" });
+    expect(r.outcome).toBe("changed");
+    expect(world.writes).toEqual([]);
+  });
+
+  test("the fixture's two named rooms fail the room check without room_name, and room_name keeps them", async () => {
+    const world = deps({ venue: HALL }, { bodies: { [JSON_URL]: fixture("squarespace-events-synthetic.json") }, now: "2026-12-21T20:00:00Z" });
+    const all = await checkSource(squarespace({ fetch: [{ url: JSON_URL }] }), world.deps, DRY_RUN);
+    expect(all.checks.find((c) => c.name === "room")?.passed).toBe(false);
+    const kept = await checkSource(squarespace({ fetch: [{ url: PAGE }], room_name: ["The Back Room", "The Main Room"] }), world.deps, DRY_RUN);
+    expect(kept.events_kept).toBe(2);
+    expect(kept.dropped.other_room).toBe(2);
+    expect(world.writes).toEqual([]);
   });
 });
