@@ -107,11 +107,11 @@ Standard implementation. Notes specific to this workflow:
 
 ### Phase 4: Test
 
-Run all tests relevant to the diff. Failure blocks push (rule 4). Order matters:
+Commit, then get the list of what to run from `cd frontend && bun run tests:for-change`, not from memory. It prints the unit, guard, browser, Go, migration and generator commands that cover the branch, and runs none of them. The list is a floor: also run any test whose flow you know you changed, and check by hand each file it says no map entry names. Failure blocks push (rule 4). The block below explains the individual gates; order matters:
 
 ```bash
 cd frontend && bun run typecheck                          # always for any frontend touch
-cd frontend && bun run test:run features/<scope>          # scoped vitest (e.g. features/festivals)
+# then the `vitest related` and guard-test commands tests:for-change printed
 
 # Then run the FRONTEND LINTER — typecheck + vitest do NOT run ESLint, so
 # error-level rules that CI's "Frontend Lint" job enforces are invisible
@@ -126,7 +126,7 @@ cd frontend && bun run lint                               # exit 0 required befo
 
 # Backend touched? Build BEFORE test (catches whole-graph compile errors):
 cd backend && go build ./...
-cd backend && go test ./internal/services/<pkg>/...       # scoped test, or `./...` for large diffs
+# then the `go test` commands tests:for-change printed
 
 # Then run the GATED LINTER — `go build` + `go vet` do NOT catch what the "Backend Lint"
 # CI job (golangci-lint: errorlint, ineffassign, staticcheck incl. ST1008) does. Run the
@@ -147,7 +147,7 @@ cd frontend && bun run api:types && git diff --stat -- types/api.d.ts   # commit
 # main API changes the PUBLISHED document even though no handler changed; PSY-1598).
 # Two PRs can each be green alone and red merged. See pattern_frontend_api_type_drift.md.
 
-# Modified anything under frontend/e2e/ — OR changed a page/surface an E2E spec covers? Run that spec.
+# Then every browser spec tests:for-change named.
 # E2E global-setup requires :8080 to be free — STOP and surface if user's dev backend is on it.
 ```
 
@@ -157,7 +157,7 @@ If any test fails — even one you believe is pre-existing on main — STOP, rep
 
 **Local-test-before-push is non-negotiable for E2E spec changes** (separate from the unit-test discipline above; the unit-test rule is already encoded in the code block + the "STOP if any test fails" paragraph). Per the user-level `feedback_local_test_before_push.md` memory: *CI is the second signal, not the first.*
 
-**PR-CI runs E2E `@smoke` only — so run the spec(s) covering any page/surface you change, not just specs you *edit*.** A diff that rewrites a page breaks that page's *non-`@smoke`* spec, which is invisible until full-E2E-on-main. Canonical: PSY-389 rewrote `/` → broke `home.spec`; PSY-1016 rewrote `/radio` → broke `radio.spec` — **both shipped main-reds (2026-06-08)** because the agents ran an E2E spec only when they edited the spec file, not when they rewrote the page it covers. Before changing the auth/nav surface, mind `follow-and-attendance.spec`'s `getByRole('button', { name: 'User menu' })` dependency. For diffs that touch anything under `frontend/e2e/` — or that rewrite/restructure a spec-covered page:
+**PR CI runs only the `@smoke` browser specs, so each other spec `tests:for-change` names is yours to run before the push.** To run one:
 
 ```bash
 # Bring up an isolated stack on free ports (E2E global-setup will then spin

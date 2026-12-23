@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { render, screen } from '@testing-library/react'
-import { RelationshipBadge, type RelationshipType } from './RelationshipBadge'
+import { RelationshipBadge } from './RelationshipBadge'
 
 describe('RelationshipBadge', () => {
   it('renders default label for label-mate type', () => {

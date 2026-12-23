@@ -5,9 +5,10 @@
 #
 # WHY THIS EXISTS
 # ---------------
-# `ph sources run --stale N --confirm` checks every venue source whose kind
-# has an adapter: it stamps the unchanged ones, records the failing ones and
-# never imports. Run by hand it runs only when someone remembers. This
+# `ph sources run --stale N --confirm` checks the N stalest venue sources
+# whose kind has an adapter (at this job's N, every one of them; see
+# STALE_SOURCES below): it stamps the unchanged ones, records the failing ones
+# and never imports. Run by hand it runs only when someone remembers. This
 # installs a per-user LaunchAgent that runs it against production every Monday
 # and Thursday at 08:00 local time (launchd's local clock; this Mac's zone,
 # America/Phoenix, has no daylight saving), writes a report of what changed
@@ -66,9 +67,12 @@
 # `git worktree remove`, and logs the outcome.
 #
 # STALE_SOURCES is N: the CLI takes any positive integer and checks the N
-# stalest venue sources whose kind has an adapter. It is set well above the
-# number of such sources, so every one of them is checked on every run; a run
-# that checks exactly N logs a note to raise it.
+# stalest venue sources whose kind has an adapter. It is set above the number
+# of registered venue sources, with an adapter or not, so that while the
+# registry stays below N no new adapter can leave a source unchecked. The job
+# watches only the adapter-backed count: a run that checks exactly N logs a
+# note to raise it, and that note comes after the run, so it may already have
+# passed sources over. Nothing reports the registry nearing N.
 #
 # THE REPORT
 # ----------
@@ -204,9 +208,10 @@ FAILED_AND_LOGGED=10
 # The count fields of an entry that has no counts; installed bootstraps write
 # the same.
 NO_COUNTS="checked=- unchanged=- changed=- failed=- errors=- share=-"
-# N for --stale: well above the adapter-backed venue sources (28 of 380
-# registered sources in December 2026), so every one is checked each run.
-STALE_SOURCES=100
+# N for --stale: above every registered venue source, not only the
+# adapter-backed ones (the header's STALE_SOURCES paragraph says what is and
+# is not checked).
+STALE_SOURCES=500
 # launchd's Weekday numbers: 1 is Monday, 4 is Thursday.
 SCHEDULE_WEEKDAYS="1 4"
 DEFAULT_TIME="08:00"

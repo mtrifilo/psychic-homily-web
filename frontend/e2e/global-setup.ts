@@ -2,7 +2,6 @@ import { execSync, spawn, type ChildProcess } from 'child_process'
 import {
   chromium,
   type Browser,
-  type FullConfig,
   type Page,
 } from '@playwright/test'
 import * as fs from 'fs'
@@ -454,7 +453,7 @@ async function loginAs(page: Page, email: string, password: string) {
   })
 }
 
-export default async function globalSetup(_config: FullConfig) {
+export default async function globalSetup() {
   log('Starting E2E global setup...')
 
   // 1. Start database

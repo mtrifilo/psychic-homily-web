@@ -28,7 +28,6 @@ import { formatRelativeTime } from '@/lib/formatRelativeTime'
 import {
   useEntityTags,
   useAddTagToEntity,
-  useRemoveTagFromEntity,
   useVoteOnTag,
   useRemoveTagVote,
   useSearchTags,

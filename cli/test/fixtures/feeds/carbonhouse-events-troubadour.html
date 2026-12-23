@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<title>Events | Troubadour</title>
+</head>
+<body>
+<template id="search_events_template">
+    <div class="showtime-search-instant-result">
+        <div class="spotlight content_item">
+            <div class="list">
+                <div class="entry">
+                    <div class="info">
+                        <a :href="data.full_url">
+                            <h3 class="title" v-html="decodeURI(data.name)"></h3>
+                            <div class="highlight" v-html="data.highlight"></div>
+                            <span class="full_url">{{data.full_url}}</span>
+                        </a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</template>
+<div class="eventList event_list_listing event_list">
+			<div class="eventList__wrapper list" id="list">
+																<div class="eventItem entry  clearfix">
+			<div class="thumb">
+		<a href="https://www.troubadour.com/events/detail/closed-for-the-holidays-2" title="More Info for CLOSED FOR THE HOLIDAYS " tabindex="-1"><img src="https://www.troubadour.com/assets/img/TROUBADOUR-PLACEHOLDER-IMAGE-BLUE-1-45defd0699.png" alt="More Info for CLOSED FOR THE HOLIDAYS "/></a>		
+</div>			<div class="info clearfix">
+					<div class="date">
+		Tue. Dec 22			</div>
+	
+	
+	<h3 class="title  ">
+		<a href="https://www.troubadour.com/events/detail/closed-for-the-holidays-2" title="More Info">CLOSED FOR THE HOLIDAYS </a>	</h3>
+				</div>
+			
+<div class="buttons">
+	<a href="https://www.troubadour.com/events/detail/closed-for-the-holidays-2" class="more " title="CLOSED FOR THE HOLIDAYS  More Info">More Info</a></div>
+<span class="hidden" data-ticket-text=""></span>		</div>
+		<div class="eventItem entry  clearfix">
+			<div class="thumb">
+		<a href="https://www.troubadour.com/events/detail/leroy-from-the-north-1666258" title="More Info for Leroy from the North" tabindex="-1"><img src="https://images.discovery-prod.axs.com/2026/12/uploadedimage_6b25b93832e2f.jpg" alt="More Info for Leroy from the North"/></a>		
+</div>			<div class="info clearfix">
+					<div class="date">
+		Fri. Jan 08			</div>
+	
+	<div class="presented-by">Troubadour Presents:</div>
+	
+	<h3 class="title title-withTagline ">
+		<a href="https://www.troubadour.com/events/detail/leroy-from-the-north-1666258" title="More Info">Leroy from the North</a>	</h3>
+			<h4 class="tagline">
+            Matt Mann & The Shine Runners		</h4>
+    			</div>
+			
+<div class="buttons">
+	<a href="https://www.axs.com/events/1666258/leroy-from-the-north-tickets?skin=troubadour" target="_blank" class="tickets onsalenow " title="Buy Tickets for Leroy from the North ">Buy Tickets</a><a href="https://www.troubadour.com/events/detail/leroy-from-the-north-1666258" class="more buttons-hide" title="Leroy from the North More Info">More Info</a></div>
+<span class="hidden" data-ticket-text=""></span>		</div>
+		<div class="eventItem entry alt  clearfix">
+			<div class="thumb">
+		<a href="https://www.troubadour.com/events/detail/emo-kids-1633926" title="More Info for Emo Kids: The Nation's Top Emo Party Band" tabindex="-1"><img src="https://images.discovery-prod.axs.com/2026/09/uploadedimage_6ab8482169115.jpg" alt="More Info for Emo Kids: The Nation's Top Emo Party Band"/></a>		
+</div>			<div class="info clearfix">
+					<div class="date">
+		Sat. Jan 09			</div>
+	
+	<div class="presented-by">Troubadour Presents:</div>
+	
+	<h3 class="title title-withTagline long_title">
+		<a href="https://www.troubadour.com/events/detail/emo-kids-1633926" title="More Info">Emo Kids: The Nation's Top Emo Party Band</a>	</h3>
+			<h4 class="tagline">
+            My Side of Paradise / DJ Osh		</h4>
+    			</div>
+			
+<div class="buttons">
+	<a href="https://www.axs.com/events/1633926/emo-kids-tickets?skin=troubadour" target="_blank" class="tickets onsalenow " title="Buy Tickets for Emo Kids: The Nation's Top Emo Party Band ">Buy Tickets</a><a href="https://www.troubadour.com/events/detail/emo-kids-1633926" class="more buttons-hide" title="Emo Kids: The Nation's Top Emo Party Band More Info">More Info</a></div>
+<span class="hidden" data-ticket-text=""></span>		</div>
+													</div>
+											<button id="loadMoreEvents" class="eventList__showMore" disabled="disabled" data-options="events" data-category="0" data-venue="0" data-team="0" data-offset="12" data-increment="12" data-camefrom="event-list-page">
+				    Load More Events				    				</button>
+					</div>
+		</div>
+</body>
+</html>

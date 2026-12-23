@@ -39,7 +39,6 @@ interface CompactShowRowProps {
   state: string | null | undefined
   /** Venue IANA timezone — preferred over the state map for rendering times (PSY-986). */
   timezone?: string | null
-  isPastShow?: boolean
   showDetailsLink?: boolean
   showVenueLine?: boolean
   venue?: CompactShowVenue | null
@@ -110,7 +109,6 @@ export function CompactShowRow({
   show,
   state,
   timezone,
-  isPastShow = false,
   showDetailsLink = true,
   showVenueLine = false,
   venue,

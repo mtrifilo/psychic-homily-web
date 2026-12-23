@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithProviders } from '@/test/utils'
 import { ArtistManagement } from './ArtistManagement'
@@ -219,16 +219,7 @@ describe('ArtistManagement', () => {
     const aliasInput = screen.getByPlaceholderText('Add alias...')
     await user.type(aliasInput, 'New Alias')
 
-    // Find the add button (the Plus button next to the input)
-    const addButtons = screen.getAllByRole('button')
-    const addBtn = addButtons.find(btn => {
-      // It's the small button next to the alias input
-      const isInAliasSection = btn.closest('.space-y-3') !== null
-      return isInAliasSection && btn.textContent === ''
-    })
-
-    // Click the add button - it's the button with Plus icon
-    // Use keyboard Enter instead since the button is harder to target
+    // Submit with Enter, not the add button
     await user.type(aliasInput, '{Enter}')
 
     expect(mockCreateAliasMutate).toHaveBeenCalledWith(
@@ -263,17 +254,7 @@ describe('ArtistManagement', () => {
     await user.click(screen.getByText('Artist One'))
     expect(screen.getByText('Aliases for Artist One')).toBeInTheDocument()
 
-    // Click the close X button on the selected artist panel
-    const closeButtons = screen.getAllByRole('button')
-    // The close button is the ghost variant with X icon in the selected artist section
-    const selectedPanel = screen.getByText('Artist One').closest('.rounded-md.border.p-4')
-    if (selectedPanel) {
-      const closeBtnInPanel = selectedPanel.querySelector('button')
-      // There should be a close/X button
-      // Find a button that's not the add alias or merge button
-    }
-
-    // Use a more reliable approach - find the X button by its proximity
+    // Find the X button by its proximity to the artist name
     const artistHeader = screen.getByText('Artist One').closest('.flex.items-center.justify-between')
     const closeBtn = artistHeader?.querySelector('button')
     if (closeBtn) {

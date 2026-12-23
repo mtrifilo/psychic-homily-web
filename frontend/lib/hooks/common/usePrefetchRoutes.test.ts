@@ -41,7 +41,7 @@ describe('usePrefetchRoutes', () => {
   })
 
   it('uses window.requestIdleCallback when available', () => {
-    const mockRIC = vi.fn((cb: IdleRequestCallback) => 42)
+    const mockRIC = vi.fn((_cb: IdleRequestCallback) => 42)
     const mockCIC = vi.fn()
     window.requestIdleCallback = mockRIC
     window.cancelIdleCallback = mockCIC

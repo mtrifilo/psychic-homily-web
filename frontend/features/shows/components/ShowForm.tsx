@@ -53,7 +53,6 @@ import { OrphanedArtistsDialog } from './OrphanedArtistsDialog'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import {
   type FormArtist,
-  type FormValues,
   DEFAULT_SET_TYPE,
   SET_TYPE_OPTIONS,
   SET_TYPE_VALUES,
