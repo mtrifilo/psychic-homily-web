@@ -1,8 +1,9 @@
 import { defineRailway, github, project, service } from "railway/iac";
 
 // A named partial owns only the resources declared here. Keep this export:
-// without it the file owns the whole project, and applying it would delete
-// every resource it does not declare, both databases included.
+// a file without it owns the whole project, and applying that in an environment
+// where no partial was applied before deletes every resource it does not
+// declare, both databases included.
 export const partial = "backend";
 
 // The same backend runs under a different service name in each environment, and

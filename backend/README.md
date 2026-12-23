@@ -571,7 +571,9 @@ docker compose exec db bash
 
 `.railway/railway.ts` (repo root) declares the backend service's deploy
 settings for stage and production: source branch, Dockerfile, health check and
-restart policy. It does not manage variables, databases or volumes.
+restart policy. It does not manage variables or any other service. A setting
+changed in the Railway dashboard for this service must be added to the file, or
+the next apply can remove it.
 
 **Merging a change to that file does nothing by itself.** Someone has to apply
 it, and an apply that changes a setting redeploys the service:
@@ -582,7 +584,11 @@ railway config plan --environment stage    # read-only
 railway config apply --environment stage   # then the same for production
 ```
 
-This needs Railway CLI 5.x. Read the plan first: it must show `0 to destroy`.
+This needs Railway CLI 5.42.1 or newer. Read the plan before applying. Apply
+only if it shows `0 to add` and `0 to destroy`, every change listed is one you
+made, and no line mentions a volume. `0 to destroy` alone is not enough: a
+detached volume and a cleared dashboard setting are counted as changes, and a
+wrong service name shows up as an addition.
 
 ### Health Check
 
