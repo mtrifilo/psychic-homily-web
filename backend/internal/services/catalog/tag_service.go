@@ -769,9 +769,9 @@ func (s *TagService) requireRemovableBy(application *catalogm.EntityTag, userID 
 // never authorized against; the rest keeps it off a row that a merge has moved
 // to another tag or entity since it was read.
 //
-// The tag row is written FIRST because entity deletion and tag merging lock tag
-// rows before entity_tags rows, and the opposite order here could deadlock with
-// them.
+// Rows are locked in the order tags, entity_tags, tag_votes, the same as entity
+// deletion (deleteEntityRefs) and MergeTags. Any other order here can deadlock
+// with them.
 func (s *TagService) deleteTagApplication(application *catalogm.EntityTag) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		// Floored at 0: the counter is known to drift.
@@ -1335,8 +1335,7 @@ func (s *TagService) PruneDownvotedTags() (int64, error) {
 	// Subquery: tag-entity pairs with more downvotes than upvotes and at least 2 total votes
 	//
 	// Tier-gated categories are exempt for the reason CleanupService's prune
-	// states: a vote threshold that deleted a crew application would undercut
-	// the gate RemoveTagFromEntity applies to the same row.
+	// states: votes may not remove a claim about a named party.
 	type pruneCandidate struct {
 		TagID      uint
 		EntityType string

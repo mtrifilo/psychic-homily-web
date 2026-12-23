@@ -279,11 +279,11 @@ func (s *CleanupService) pruneDownvotedEntityTags(ctx context.Context) (int64, e
 
 	// Strict `v.downs > v.ups` so ties stay; `v.downs >= ?` enforces the minimum.
 	//
-	// Tier-gated categories are exempt. A vote threshold that could delete a
-	// crew application would be a second, lower door to the write
-	// TagService.RemoveTagFromEntity refuses below the trusted tier, and two
-	// downvotes is a lower bar than that gate. Folded, because tags.category is
-	// unconstrained.
+	// Tier-gated categories are exempt: a crew application is a claim about a
+	// named party, and two downvotes is a lower bar than the trusted tier
+	// TagService.RemoveTagFromEntity asks for. Every other category stays
+	// prunable by votes, although no single voter may remove somebody else's
+	// application. Folded, because tags.category is unconstrained.
 	selectSQL := `
 		SELECT et.id
 		FROM entity_tags et

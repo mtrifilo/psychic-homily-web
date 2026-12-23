@@ -130,3 +130,65 @@ func (suite *TagServiceIntegrationTestSuite) TestRemoveTagFromEntity_SparesAppli
 	suite.Require().NoError(suite.db.Where("tag_id = ? AND entity_id = ?", tag.ID, artistID).First(&survivor).Error)
 	suite.Assert().Equal(successor.ID, survivor.AddedByUserID)
 }
+
+// A merge keeps the application's row id and moves it to another tag, so the id
+// alone does not identify what the caller was authorized to remove.
+func (suite *TagServiceIntegrationTestSuite) TestRemoveTagFromEntity_SparesApplicationMergedAfterCheck() {
+	admin := suite.createAdminUser("merged-admin")
+	adder := suite.createTestUser("merged-adder")
+	source := suite.createTag("merged-source", catalogm.TagCategoryGenre)
+	target := suite.createTag("merged-target", catalogm.TagCategoryGenre)
+	artistID := suite.createArtist("Merged Band")
+	_, err := suite.tagService.AddTagToEntity(source.ID, "", "artist", artistID, adder.ID, "")
+	suite.Require().NoError(err)
+	suite.Require().NoError(suite.tagService.VoteOnTag(source.ID, "artist", artistID, adder.ID, true))
+
+	hooked, merged := testutil.WithWriteBeforeItsFirst(suite.T(), suite.db, func(*gorm.DB) {
+		_, mergeErr := suite.tagService.MergeTags(source.ID, target.ID, admin.ID)
+		suite.Require().NoError(mergeErr)
+	}, testutil.BeforeUpdate)
+
+	err = NewTagService(hooked).RemoveTagFromEntity(source.ID, "artist", artistID, adder.ID)
+	suite.Require().True(*merged, "the merge must have run for this test to mean anything")
+	suite.requireTagErrorCode(err, apperrors.CodeEntityTagNotFound, "merged")
+	suite.Assert().Equal(tagApplicationState{applications: 1, votes: 1, usageCount: 1},
+		suite.tagApplicationState(target.ID, "artist", artistID))
+}
+
+// Deleting an entity while a tag is being removed from it must wait, not
+// deadlock: the sweep starts once the removal holds the tag and application
+// rows and has yet to reach the votes.
+func (suite *TagServiceIntegrationTestSuite) TestRemoveTagFromEntity_DoesNotDeadlockWithEntityDelete() {
+	adder := suite.createTestUser("deadlock-adder")
+	tag := suite.createTag("deadlock-tag", catalogm.TagCategoryGenre)
+	artistID := suite.createArtist("Deadlock Band")
+	_, err := suite.tagService.AddTagToEntity(tag.ID, "", "artist", artistID, adder.ID, "")
+	suite.Require().NoError(err)
+	suite.Require().NoError(suite.tagService.VoteOnTag(tag.ID, "artist", artistID, adder.ID, true))
+
+	beforeVoteDelete := func(hooked *gorm.DB, callback func(*gorm.DB)) error {
+		return hooked.Callback().Delete().Before("gorm:delete").Register("test:before_vote_delete", func(tx *gorm.DB) {
+			if tx.Statement.Table == "tag_votes" {
+				callback(tx)
+			}
+		})
+	}
+	var sweep <-chan error
+	sweepWaited := false
+	hooked, started := testutil.WithWriteBeforeItsFirst(suite.T(), suite.db, func(*gorm.DB) {
+		sweep = testutil.StartOnAnotherConnection(suite.T(), suite.db, func() error {
+			return suite.db.Transaction(func(tx *gorm.DB) error {
+				_, sweepErr := deleteEntityRefs(tx, entityTypeArtist, artistID)
+				return sweepErr
+			})
+		})
+		sweepWaited = len(sweep) == 0
+	}, beforeVoteDelete)
+
+	removeErr := NewTagService(hooked).RemoveTagFromEntity(tag.ID, "artist", artistID, adder.ID)
+	suite.Require().True(*started, "the sweep must have started for this test to mean anything")
+	suite.Require().NoError(testutil.AwaitConcurrentWrite(suite.T(), sweep))
+	suite.Require().NoError(removeErr)
+	suite.Assert().True(sweepWaited, "the sweep must wait for the removal holding the tag row")
+	suite.Assert().Equal(tagApplicationState{}, suite.tagApplicationState(tag.ID, "artist", artistID))
+}

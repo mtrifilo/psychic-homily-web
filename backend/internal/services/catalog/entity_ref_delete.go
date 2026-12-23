@@ -3,6 +3,7 @@ package catalog
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"gorm.io/gorm"
 
@@ -356,23 +357,29 @@ func deleteEntityRefs(
 	// change to one of those dispositions impossible to forget, and what makes
 	// them appear in the affected map rather than silently missing from it.
 	//
-	// entity_tags is held back to the END of the loop, and the tag counter is
-	// released immediately before it, so the two run as an adjacent pair.
+	// entity_tags and tag_votes are held back to the END of the loop, and the tag
+	// counter is released immediately before them.
 	//
-	// Order matters for contention, not correctness. releaseTagUsageCounts takes
-	// FOR UPDATE on the tag rows, and Postgres holds row locks until COMMIT, so
-	// running it first would hold locks on the site's most-used tags across every
-	// remaining statement in the sweep — several of which are sequential scans
-	// (see the COST note above). AddTagToEntity and RemoveTagFromEntity then queue
-	// behind an unrelated entity's deletion for EVERY entity carrying those tags.
-	// Doing it last shrinks that window to two adjacent statements.
-	var tagRef *entityRef
-	for i, ref := range refs {
+	// The order tags, entity_tags, tag_votes is the one MergeTags and
+	// deleteTagApplication take their row locks in. Dropping either table before
+	// the tag rows are locked lets this sweep and one of those wait on each other,
+	// and Postgres aborts one of the two.
+	//
+	// They go LAST for contention. releaseTagUsageCounts takes FOR UPDATE on the
+	// tag rows, and Postgres holds row locks until COMMIT, so running it first
+	// would hold locks on the site's most-used tags across every remaining
+	// statement in the sweep, several of which are sequential scans (see the COST
+	// note above). AddTagToEntity and RemoveTagFromEntity then queue behind an
+	// unrelated entity's deletion for EVERY entity carrying those tags. The
+	// tag_votes scan is the one the lock order leaves inside that window.
+	tagTables := []string{"entity_tags", "tag_votes"}
+	heldBack := make(map[string]entityRef, len(tagTables))
+	for _, ref := range refs {
 		if ref.table == "" || ref.idCol == "" {
 			return nil, fmt.Errorf("delete entity refs: table and id column are required")
 		}
-		if ref.table == "entity_tags" {
-			tagRef = &refs[i]
+		if slices.Contains(tagTables, ref.table) {
+			heldBack[ref.table] = ref
 			continue
 		}
 		n, err := applyRefDeleteDisposition(tx, ref.table, ref.idCol, entity, entityID)
@@ -382,22 +389,28 @@ func deleteEntityRefs(
 		affected[ref.table] = n
 	}
 
-	// Last, as a pair: give back the denormalized counter, then drop the rows it
-	// was counting. entity_tags must still be in the inventory for the loop above
-	// to have found it, so a rename cannot silently skip the counter release.
-	if tagRef == nil {
-		return nil, fmt.Errorf(
-			"delete entity refs: entity_tags is not in the inventory, so its " +
-				"tags.usage_count release would be skipped")
+	// Both must still be in the inventory for the loop above to have found them,
+	// so a rename cannot silently skip the counter release or the drop.
+	for _, table := range tagTables {
+		if _, ok := heldBack[table]; !ok {
+			return nil, fmt.Errorf(
+				"delete entity refs: %s is not in the inventory, so the tag rows "+
+					"and tags.usage_count would not be released", table)
+		}
 	}
+
+	// Give back the denormalized counter, then drop the rows it was counting.
 	if err := releaseTagUsageCounts(tx, entity, entityID); err != nil {
 		return nil, err
 	}
-	n, err := applyRefDeleteDisposition(tx, tagRef.table, tagRef.idCol, entity, entityID)
-	if err != nil {
-		return nil, err
+	for _, table := range tagTables {
+		ref := heldBack[table]
+		n, err := applyRefDeleteDisposition(tx, ref.table, ref.idCol, entity, entityID)
+		if err != nil {
+			return nil, err
+		}
+		affected[ref.table] = n
 	}
-	affected[tagRef.table] = n
 
 	return affected, nil
 }

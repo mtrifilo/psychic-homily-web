@@ -3248,8 +3248,9 @@ func (s *CollectionService) batchCheckUserLikes(userID uint, collectionIDs []uin
 // Collection tags (PSY-354)
 // ============================================================================
 
-// canEditCollectionTags returns true when the user has permission to
-// add/remove tags on the given collection. Mirrors the AddItem rule:
+// canEditCollectionTags returns true when the user has edit access to the
+// given collection's tags. That is enough to add one; removing one must also
+// pass TagService.RemoveTagFromEntity's rule. Mirrors the AddItem rule:
 // the creator can always edit, plus any authenticated user when the
 // collection is collaborative. Anonymous callers (userID == 0) are
 // always rejected.
