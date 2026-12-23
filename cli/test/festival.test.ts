@@ -416,6 +416,20 @@ describe("linkArtistsToFestival", () => {
     expect(postCalls).toHaveLength(1);
   });
 
+  test("replace mode removes nothing when a day is not a date", async () => {
+    setupFestivalMock();
+    setupFestivalArtistsMock([
+      { id: 901, artist_id: 10, artist_name: "Pavement", day_date: "2026-04-10" },
+    ]);
+
+    const results = await linkArtistsToFestival(
+      "viva-phx-2026", [{ name: "Pavement", day_date: "2026-04-31" }], TEST_ENV,
+      { confirm: true, replace: true },
+    );
+    expect(results.map((r) => r.action)).toEqual(["error"]);
+    expect(fetchCalls.some((c) => c.method === "DELETE")).toBe(false);
+  });
+
   test("replace mode links nothing when the lineup cannot be read", async () => {
     setupFestivalMock();
     addMockRouteWithStatus("GET", /\/festivals\/42\/artists$/, 500, () => ({

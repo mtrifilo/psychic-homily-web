@@ -426,11 +426,12 @@ func reassignArtistFKRefs(tx *gorm.DB, canonicalID, mergeFromID uint) error {
 // repointFestivalLineup moves the merged artist's lineup rows to the canonical
 // artist and returns how many festivals they cover.
 //
-// A row is dropped instead when it would repeat a day the canonical artist
-// already has at that festival. Two rows coexist only when both days are known
-// and differ (the rule FestivalService.checkLineupDayFree applies to every other
-// write), so where either artist's row has no day, the canonical artist's rows
-// win.
+// A row is dropped instead when the canonical artist already has a row for the
+// same day, or both have one with no day. A dated row beside one with no day is
+// kept, although FestivalService.checkLineupDayFree refuses that pair from an
+// editor: a merge cannot be undone, and dropping either row would lose a day or
+// a billing level nobody has looked at. An editor can date or remove the row
+// with no day afterwards.
 func repointFestivalLineup(tx *gorm.DB, canonicalID, mergeFromID uint) (int64, error) {
 	if err := tx.Exec(`
 		DELETE FROM festival_artists l
@@ -439,7 +440,7 @@ func repointFestivalLineup(tx *gorm.DB, canonicalID, mergeFromID uint) (int64, e
 		        SELECT 1 FROM festival_artists w
 		        WHERE w.festival_id = l.festival_id
 		          AND w.artist_id = ?
-		          AND (w.day_date IS NULL OR l.day_date IS NULL OR w.day_date = l.day_date)
+		          AND w.day_date IS NOT DISTINCT FROM l.day_date
 		      )
 	`, mergeFromID, canonicalID).Error; err != nil {
 		return 0, fmt.Errorf("failed to drop colliding festival_artists rows: %w", err)

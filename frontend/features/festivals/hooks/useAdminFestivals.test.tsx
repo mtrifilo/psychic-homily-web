@@ -18,8 +18,8 @@ import {
   useUpdateFestival,
   useDeleteFestival,
   useAddFestivalArtist,
-  useUpdateFestivalArtist,
-  useRemoveFestivalArtist,
+  useUpdateLineupEntry,
+  useRemoveLineupEntry,
   useAddFestivalVenue,
   useRemoveFestivalVenue,
 } from './useAdminFestivals'
@@ -164,11 +164,11 @@ describe('useAddFestivalArtist', () => {
   })
 })
 
-describe('useUpdateFestivalArtist', () => {
+describe('useUpdateLineupEntry', () => {
   it('PUTs to the lineup-entry endpoint and invalidates on success', async () => {
     mockApiRequest.mockResolvedValueOnce({ id: 1, artist_id: 7 })
 
-    const { result } = renderHook(() => useUpdateFestivalArtist(), {
+    const { result } = renderHook(() => useUpdateLineupEntry(), {
       wrapper: wrapper(),
     })
 
@@ -188,11 +188,11 @@ describe('useUpdateFestivalArtist', () => {
   })
 })
 
-describe('useRemoveFestivalArtist', () => {
+describe('useRemoveLineupEntry', () => {
   it('DELETEs the lineup-entry endpoint and invalidates on success', async () => {
     mockApiRequest.mockResolvedValueOnce(undefined)
 
-    const { result } = renderHook(() => useRemoveFestivalArtist(), {
+    const { result } = renderHook(() => useRemoveLineupEntry(), {
       wrapper: wrapper(),
     })
 

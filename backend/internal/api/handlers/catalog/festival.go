@@ -503,7 +503,7 @@ type AddFestivalArtistHandlerRequest struct {
 		ArtistID    uint    `json:"artist_id" doc:"Artist ID"`
 		BillingTier string  `json:"billing_tier,omitempty" required:"false" enum:"headliner,not_stated,dj,host" doc:"The level the source states. 'headliner' only for the official poster's top line, the separate top line on the festival's own lineup page, or a source saying 'headlined by'; 'dj' / 'host' when the source names the act as one; otherwise 'not_stated' (the default)." example:"not_stated"`
 		Position    *int    `json:"position,omitempty" required:"false" doc:"Place in the source's order (0-based); see the festival's lineup_order. Omitted: after the current last act when lineup_order is 'source', else 0." example:"0"`
-		DayDate     *string `json:"day_date,omitempty" required:"false" doc:"The day this entry is for (YYYY-MM-DD). Omitted: not known. An artist who played several days gets one entry per day; a second entry for the same day, or beside an entry with no day, is a 409." example:"2026-03-07"`
+		DayDate     *string `json:"day_date,omitempty" required:"false" doc:"The day this entry is for (YYYY-MM-DD). Omitted: not known. An artist who played several days gets one entry per day; a second entry for the same day is a 409. A dated entry beside one with no day is a 422: set the day on that entry first." example:"2026-03-07"`
 		Stage       *string `json:"stage,omitempty" required:"false" doc:"Stage name" example:"Main Stage"`
 		SetTime     *string `json:"set_time,omitempty" required:"false" doc:"Set time (HH:MM:SS)" example:"21:00:00"`
 		VenueID     *uint   `json:"venue_id,omitempty" required:"false" doc:"Venue ID (for multi-venue festivals)"`
@@ -572,7 +572,7 @@ type UpdateLineupEntryRequest struct {
 	Body       struct {
 		BillingTier *string `json:"billing_tier,omitempty" required:"false" enum:"headliner,not_stated,dj,host" doc:"The level the source states (see POST /festivals/{festival_id}/artists)"`
 		Position    *int    `json:"position,omitempty" required:"false" doc:"Place in the source's order (0-based)"`
-		DayDate     *string `json:"day_date,omitempty" required:"false" doc:"Day date (YYYY-MM-DD). 409 when the artist already has an entry for that day."`
+		DayDate     *string `json:"day_date,omitempty" required:"false" doc:"Day date (YYYY-MM-DD). 409 when the artist already has an entry for that day, 422 when it is not a date."`
 		Stage       *string `json:"stage,omitempty" required:"false" doc:"Stage name"`
 		SetTime     *string `json:"set_time,omitempty" required:"false" doc:"Set time (HH:MM:SS)"`
 		VenueID     *uint   `json:"venue_id,omitempty" required:"false" doc:"Venue ID"`
@@ -600,7 +600,7 @@ func (h *FestivalHandler) UpdateLineupEntryHandler(ctx context.Context, req *Upd
 		return nil, huma.Error400BadRequest("Invalid lineup entry ID")
 	}
 
-	serviceReq := &contracts.UpdateFestivalArtistRequest{
+	serviceReq := &contracts.UpdateLineupEntryRequest{
 		BillingTier: req.Body.BillingTier,
 		Position:    req.Body.Position,
 		DayDate:     req.Body.DayDate,
@@ -614,7 +614,7 @@ func (h *FestivalHandler) UpdateLineupEntryHandler(ctx context.Context, req *Upd
 		if mapped := shared.MapFestivalError(err); mapped != nil {
 			return nil, mapped
 		}
-		logger.FromContext(ctx).Error("update_festival_artist_failed",
+		logger.FromContext(ctx).Error("update_lineup_entry_failed",
 			"festival_id", festivalID,
 			"entry_id", entryID,
 			"error", err.Error(),
@@ -662,7 +662,7 @@ func (h *FestivalHandler) RemoveLineupEntryHandler(ctx context.Context, req *Rem
 		if mapped := shared.MapFestivalError(err); mapped != nil {
 			return nil, mapped
 		}
-		logger.FromContext(ctx).Error("remove_festival_artist_failed",
+		logger.FromContext(ctx).Error("remove_lineup_entry_failed",
 			"festival_id", festivalID,
 			"entry_id", entryID,
 			"error", err.Error(),

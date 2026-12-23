@@ -82,9 +82,12 @@ type LineupArtistInput struct {
 // --- Stats tracking ---
 
 type importStats struct {
-	festivalCreated    bool
-	artistsMatched     int
-	artistsCreated     int
+	festivalCreated bool
+	artistsMatched  int
+	artistsCreated  int
+	// newArtists holds the names a dry run counted as created: an act listed on
+	// several days is one artist, as it is in a real run.
+	newArtists         map[string]bool
 	artistsSkipped     int
 	venuesMatched      int
 	venuesSkipped      int
@@ -413,6 +416,15 @@ func processLineupArtist(database *gorm.DB, festivalService *catalog.FestivalSer
 		fmt.Println()
 
 		if dryRun {
+			key := strings.ToLower(entry.Artist)
+			if stats.newArtists[key] {
+				stats.artistsMatched++
+				return
+			}
+			if stats.newArtists == nil {
+				stats.newArtists = map[string]bool{}
+			}
+			stats.newArtists[key] = true
 			stats.artistsCreated++
 			return
 		}

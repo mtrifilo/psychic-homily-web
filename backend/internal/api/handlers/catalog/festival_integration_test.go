@@ -357,6 +357,31 @@ func (s *FestivalHandlerIntegrationSuite) TestAddFestivalArtist_DefaultsToNotSta
 	s.Equal("not_stated", resp.Body.BillingTier)
 }
 
+func (s *FestivalHandlerIntegrationSuite) TestAddFestivalArtist_OneEntryPerDay() {
+	ctx := testhelpers.CtxWithUser(testhelpers.CreateAdminUser(s.deps.DB))
+	festival := s.createFestivalViaService("Two Day Handler Festival")
+	add := func(artistID uint, day string) error {
+		req := &AddFestivalArtistHandlerRequest{FestivalID: fmt.Sprintf("%d", festival.ID)}
+		req.Body.ArtistID = artistID
+		if day != "" {
+			req.Body.DayDate = &day
+		}
+		_, err := s.handler.AddFestivalArtistHandler(ctx, req)
+		return err
+	}
+
+	twoDay := s.createArtistViaArtistService("Two Day Handler Artist")
+	s.Require().NoError(add(twoDay, "2026-03-06"))
+	s.Require().NoError(add(twoDay, "2026-03-07"))
+	testhelpers.AssertHumaError(s.T(), add(twoDay, "2026-03-07"), 409)
+	testhelpers.AssertHumaError(s.T(), add(twoDay, "2026-02-30"), 422)
+
+	// Refused rather than reported as a duplicate: the day sent is not stored.
+	undated := s.createArtistViaArtistService("Undated Handler Artist")
+	s.Require().NoError(add(undated, ""))
+	testhelpers.AssertHumaError(s.T(), add(undated, "2026-03-06"), 422)
+}
+
 // --- UpdateLineupEntryHandler ---
 
 func (s *FestivalHandlerIntegrationSuite) TestUpdateLineupEntry_Success() {

@@ -3,6 +3,7 @@ package catalog
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -670,14 +671,19 @@ func (s *FestivalService) AddFestivalArtist(festivalID uint, req *contracts.AddF
 	}, nil
 }
 
-// checkLineupDayFree refuses a lineup row that would repeat an artist's day.
-// Two rows for one artist may coexist only when both days are known and
-// differ: a row with no day may be the very day the other row names, so the
-// pair would list one appearance twice. exceptRowID is the row being updated,
-// 0 when adding. The unique keys on festival_artists enforce the same-day and
+// checkLineupDayFree refuses a day that is not a date, and a lineup row that
+// would repeat an artist's day. A dated row beside one with no day is refused
+// too: the row with no day may be the very day the other names, so the pair
+// could list one appearance twice. exceptRowID is the row being updated, 0 when
+// adding. The unique keys on festival_artists enforce the same-day and
 // second-no-day cases against concurrent writers; the mixed case is checked
-// only here.
+// only here, and an artist merge can still produce it (repointFestivalLineup).
 func (s *FestivalService) checkLineupDayFree(festivalID, artistID uint, dayDate *string, exceptRowID uint) error {
+	if dayDate != nil {
+		if _, err := time.Parse(time.DateOnly, *dayDate); err != nil {
+			return apperrors.ErrFestivalInvalidDayDate(*dayDate)
+		}
+	}
 	query := s.db.Where("festival_id = ? AND artist_id = ? AND id <> ?", festivalID, artistID, exceptRowID)
 	if dayDate != nil {
 		query = query.Where("(day_date IS NULL OR day_date = ?)", *dayDate)
@@ -722,7 +728,7 @@ func (s *FestivalService) positionForNewLineupRow(festival *catalogm.Festival, g
 
 // UpdateLineupEntry updates one lineup row of a festival. entryID is the row's
 // id, not the artist's: an artist has one row per day played.
-func (s *FestivalService) UpdateLineupEntry(festivalID, entryID uint, req *contracts.UpdateFestivalArtistRequest) (*contracts.FestivalArtistResponse, error) {
+func (s *FestivalService) UpdateLineupEntry(festivalID, entryID uint, req *contracts.UpdateLineupEntryRequest) (*contracts.FestivalArtistResponse, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
 	}
@@ -746,7 +752,8 @@ func (s *FestivalService) UpdateLineupEntry(festivalID, entryID uint, req *contr
 	if req.Position != nil {
 		updates["position"] = *req.Position
 	}
-	if req.DayDate != nil {
+	// A form resends the row's own day with every save; only a change is checked.
+	if current := formatOptionalDateString(fa.DayDate); req.DayDate != nil && (current == nil || *current != *req.DayDate) {
 		if err := s.checkLineupDayFree(festivalID, fa.ArtistID, req.DayDate, fa.ID); err != nil {
 			return nil, err
 		}

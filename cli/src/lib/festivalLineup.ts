@@ -68,3 +68,33 @@ export function lineupEntryPath(festivalId: number, entryId: number): string {
 export function onDay(dayDate: string | null | undefined): string {
   return dayDate ? ` on ${dayDate}` : "";
 }
+
+/** Whether `value` is a real calendar date written YYYY-MM-DD. */
+export function isCalendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+/**
+ * What is wrong with the days in an input lineup, or null. Checked before any
+ * request, because the API refuses such an entry only after the entries before
+ * it (and, on a replace, the removal of the old lineup) have gone through.
+ */
+export function lineupDayProblem(
+  artists: ReadonlyArray<{ name: string; day_date?: string }>,
+): string | null {
+  const dated = new Map<string, boolean>();
+  for (const artist of artists) {
+    if (artist.day_date && !isCalendarDate(artist.day_date)) {
+      return `artist "${artist.name}" has invalid day_date "${artist.day_date}". Must be a date as YYYY-MM-DD`;
+    }
+    const key = artist.name.trim().toLowerCase();
+    const hasDay = Boolean(artist.day_date);
+    if (dated.has(key) && dated.get(key) !== hasDay) {
+      return `artist "${artist.name}" is listed both with and without a day_date`;
+    }
+    dated.set(key, hasDay);
+  }
+  return null;
+}

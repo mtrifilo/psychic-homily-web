@@ -20,8 +20,8 @@ export {
   useUpdateFestival,
   useDeleteFestival,
   useAddFestivalArtist,
-  useUpdateFestivalArtist,
-  useRemoveFestivalArtist,
+  useUpdateLineupEntry,
+  useRemoveLineupEntry,
   useAddFestivalVenue,
   useRemoveFestivalVenue,
 } from './useAdminFestivals'

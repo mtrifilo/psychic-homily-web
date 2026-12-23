@@ -54,8 +54,8 @@ import {
   useUpdateFestival,
   useDeleteFestival,
   useAddFestivalArtist,
-  useUpdateFestivalArtist,
-  useRemoveFestivalArtist,
+  useUpdateLineupEntry,
+  useRemoveLineupEntry,
   useAddFestivalVenue,
   useRemoveFestivalVenue,
 } from '../hooks/useAdminFestivals'
@@ -830,8 +830,8 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
     enabled: festivalId > 0,
   })
   const addArtistMutation = useAddFestivalArtist()
-  const updateArtistMutation = useUpdateFestivalArtist()
-  const removeArtistMutation = useRemoveFestivalArtist()
+  const updateArtistMutation = useUpdateLineupEntry()
+  const removeArtistMutation = useRemoveLineupEntry()
 
   const [searchQuery, setSearchQuery] = useState('')
   const [showSearchResults, setShowSearchResults] = useState(false)

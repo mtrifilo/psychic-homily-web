@@ -83,10 +83,14 @@ func (s *FestivalMultiDaySuite) tryPlay(festivalID, artistID uint, day, tier str
 	return s.svc.AddFestivalArtist(festivalID, req)
 }
 
-func (s *FestivalMultiDaySuite) requireAlreadyInLineup(err error) {
+func (s *FestivalMultiDaySuite) requireCode(err error, code string) {
 	var festErr *apperrors.FestivalError
 	s.Require().ErrorAs(err, &festErr)
-	s.Equal(apperrors.CodeFestivalArtistAlreadyInLineup, festErr.Code)
+	s.Equal(code, festErr.Code)
+}
+
+func (s *FestivalMultiDaySuite) requireAlreadyInLineup(err error) {
+	s.requireCode(err, apperrors.CodeFestivalArtistAlreadyInLineup)
 }
 
 // days returns the artist's days at a festival in order, "" for no known day.
@@ -116,7 +120,6 @@ func (s *FestivalMultiDaySuite) TestAdd_OneRowPerDay() {
 
 	_, err := s.tryPlay(fest, act, friday, "not_stated")
 	s.requireAlreadyInLineup(err)
-	s.ElementsMatch([]string{friday, sunday}, s.days(fest, act))
 
 	fridayOnly := friday
 	lineup, err := s.svc.GetFestivalArtists(fest, &fridayOnly)
@@ -133,13 +136,36 @@ func (s *FestivalMultiDaySuite) TestAdd_NoDayRowStandsAlone() {
 	_, err := s.tryPlay(fest, undated, "", "")
 	s.requireAlreadyInLineup(err)
 	_, err = s.tryPlay(fest, undated, friday, "")
-	s.requireAlreadyInLineup(err)
+	s.requireCode(err, apperrors.CodeFestivalArtistDayNotSet)
 	s.ErrorContains(err, "set the day on that entry first")
 
 	dated := s.artist("Dated Act")
 	s.play(fest, dated, friday, "")
 	_, err = s.tryPlay(fest, dated, "", "")
 	s.requireAlreadyInLineup(err)
+}
+
+func (s *FestivalMultiDaySuite) TestDayMustBeADate() {
+	fest, act := s.festival("Date Fest", "date-fest", 2026), s.artist("Dated Badly")
+	row := s.play(fest, act, friday, "")
+	for _, day := range []string{"2026-06-31", "Friday", "06/12/2026"} {
+		_, err := s.tryPlay(fest, act, day, "")
+		s.requireCode(err, apperrors.CodeFestivalInvalidDayDate)
+		bad := day
+		_, err = s.svc.UpdateLineupEntry(fest, row.ID, &contracts.UpdateLineupEntryRequest{DayDate: &bad})
+		s.requireCode(err, apperrors.CodeFestivalInvalidDayDate)
+	}
+	s.Equal([]string{friday}, s.days(fest, act))
+}
+
+// With no known order every position reads as 0, so the day decides.
+func (s *FestivalMultiDaySuite) TestLineupOrder_AnActsDaysReadInOrder() {
+	fest, act := s.festival("Order Fest", "order-fest", 2026), s.artist("Ordered Act")
+	s.Require().NoError(s.db.Exec("UPDATE festivals SET lineup_order = 'unknown' WHERE id = ?", fest).Error)
+	for _, day := range []string{sunday, friday, saturday} {
+		s.play(fest, act, day, "")
+	}
+	s.Equal([]string{friday, saturday, sunday}, s.days(fest, act))
 }
 
 // The keys hold even for a writer that skips the service's check.
@@ -161,7 +187,7 @@ func (s *FestivalMultiDaySuite) TestUpdateAndRemove_TouchOneRow() {
 	sun := s.play(fest, act, sunday, "not_stated")
 
 	headliner, stage := "headliner", "Main"
-	updated, err := s.svc.UpdateLineupEntry(fest, sun.ID, &contracts.UpdateFestivalArtistRequest{BillingTier: &headliner, Stage: &stage})
+	updated, err := s.svc.UpdateLineupEntry(fest, sun.ID, &contracts.UpdateLineupEntryRequest{BillingTier: &headliner, Stage: &stage})
 	s.Require().NoError(err)
 	s.Equal(sun.ID, updated.ID)
 	s.Equal(sunday, *updated.DayDate)
@@ -172,11 +198,11 @@ func (s *FestivalMultiDaySuite) TestUpdateAndRemove_TouchOneRow() {
 
 	// Moving onto the act's other day is refused; saving its own day is not.
 	taken, own, free := friday, sunday, saturday
-	_, err = s.svc.UpdateLineupEntry(fest, sun.ID, &contracts.UpdateFestivalArtistRequest{DayDate: &taken})
+	_, err = s.svc.UpdateLineupEntry(fest, sun.ID, &contracts.UpdateLineupEntryRequest{DayDate: &taken})
 	s.requireAlreadyInLineup(err)
-	_, err = s.svc.UpdateLineupEntry(fest, sun.ID, &contracts.UpdateFestivalArtistRequest{DayDate: &own})
+	_, err = s.svc.UpdateLineupEntry(fest, sun.ID, &contracts.UpdateLineupEntryRequest{DayDate: &own})
 	s.Require().NoError(err)
-	_, err = s.svc.UpdateLineupEntry(fest, sun.ID, &contracts.UpdateFestivalArtistRequest{DayDate: &free})
+	_, err = s.svc.UpdateLineupEntry(fest, sun.ID, &contracts.UpdateLineupEntryRequest{DayDate: &free})
 	s.Require().NoError(err)
 
 	// A row is reachable only through its own festival.
@@ -184,7 +210,7 @@ func (s *FestivalMultiDaySuite) TestUpdateAndRemove_TouchOneRow() {
 	var festErr *apperrors.FestivalError
 	s.Require().ErrorAs(s.svc.RemoveLineupEntry(other, fri.ID), &festErr)
 	s.Equal(apperrors.CodeFestivalArtistNotInLineup, festErr.Code)
-	_, err = s.svc.UpdateLineupEntry(other, fri.ID, &contracts.UpdateFestivalArtistRequest{Stage: &stage})
+	_, err = s.svc.UpdateLineupEntry(other, fri.ID, &contracts.UpdateLineupEntryRequest{Stage: &stage})
 	s.Require().ErrorAs(err, &festErr)
 
 	s.Require().NoError(s.svc.RemoveLineupEntry(fest, fri.ID))
@@ -196,7 +222,7 @@ func (s *FestivalMultiDaySuite) TestUpdate_DatingARowAllowsAnotherDay() {
 	fest, act := s.festival("Dating Fest", "dating-fest", 2026), s.artist("Later Dated Act")
 	row := s.play(fest, act, "", "")
 	day := friday
-	_, err := s.svc.UpdateLineupEntry(fest, row.ID, &contracts.UpdateFestivalArtistRequest{DayDate: &day})
+	_, err := s.svc.UpdateLineupEntry(fest, row.ID, &contracts.UpdateLineupEntryRequest{DayDate: &day})
 	s.Require().NoError(err)
 	s.play(fest, act, sunday, "")
 	s.ElementsMatch([]string{friday, sunday}, s.days(fest, act))
@@ -372,8 +398,12 @@ func (s *FestivalMultiDaySuite) TestMergeArtists_KeepsDaysTheCanonicalLacks() {
 	s.play(both, dupe, friday, "not_stated")
 	s.play(both, dupe, sunday, "not_stated")
 	canonicalUndated := s.festival("Canonical Undated", "canonical-undated", 2026)
-	s.play(canonicalUndated, canonical, "", "headliner")
-	s.play(canonicalUndated, dupe, friday, "")
+	undated := s.play(canonicalUndated, canonical, "", "not_stated")
+	dated := s.play(canonicalUndated, dupe, friday, "headliner")
+	s.play(canonicalUndated, dupe, sunday, "")
+	bothUndated := s.festival("Both Undated", "both-undated", 2026)
+	s.play(bothUndated, canonical, "", "headliner")
+	s.play(bothUndated, dupe, "", "")
 	dupeUndated := s.festival("Dupe Undated", "dupe-undated", 2026)
 	s.play(dupeUndated, canonical, friday, "")
 	s.play(dupeUndated, dupe, "", "")
@@ -385,10 +415,19 @@ func (s *FestivalMultiDaySuite) TestMergeArtists_KeepsDaysTheCanonicalLacks() {
 	s.Require().NoError(err)
 
 	s.Equal([]string{friday, sunday}, s.days(both, canonical))
-	s.Equal([]string{""}, s.days(canonicalUndated, canonical))
-	s.Equal([]string{friday}, s.days(dupeUndated, canonical))
+	s.Equal([]string{""}, s.days(bothUndated, canonical))
+	s.ElementsMatch([]string{friday, sunday, ""}, s.days(canonicalUndated, canonical), "no known day is lost")
+	s.ElementsMatch([]string{friday, ""}, s.days(dupeUndated, canonical))
 	s.Equal([]string{friday, sunday}, s.days(onlyDupe, canonical))
-	s.Equal(int64(2), result.FestivalsMoved, "festivals, not rows")
+	s.Equal(int64(4), result.FestivalsMoved, "festivals, not rows")
+
+	// The pair a merge leaves is still editable: resending a row's own day is
+	// not a change, and the row with no day can be removed.
+	own, stage := friday, "Main"
+	_, err = s.svc.UpdateLineupEntry(canonicalUndated, dated.ID, &contracts.UpdateLineupEntryRequest{DayDate: &own, Stage: &stage})
+	s.Require().NoError(err)
+	s.Require().NoError(s.svc.RemoveLineupEntry(canonicalUndated, undated.ID))
+	s.Equal([]string{friday, sunday}, s.days(canonicalUndated, canonical))
 
 	day := friday
 	lineup, err := s.svc.GetFestivalArtists(both, &day)

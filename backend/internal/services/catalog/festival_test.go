@@ -882,7 +882,7 @@ func (suite *FestivalServiceIntegrationTestSuite) TestUpdateLineupEntry_Success(
 
 	newTier := "headliner"
 	newStage := "Main Stage"
-	resp, err := suite.festivalService.UpdateLineupEntry(festival.ID, row.ID, &contracts.UpdateFestivalArtistRequest{
+	resp, err := suite.festivalService.UpdateLineupEntry(festival.ID, row.ID, &contracts.UpdateLineupEntryRequest{
 		BillingTier: &newTier,
 		Stage:       &newStage,
 	})
@@ -899,7 +899,7 @@ func (suite *FestivalServiceIntegrationTestSuite) TestUpdateLineupEntry_RejectsG
 	suite.Require().NoError(err)
 
 	guess := "sub_headliner"
-	resp, err := suite.festivalService.UpdateLineupEntry(festival.ID, row.ID, &contracts.UpdateFestivalArtistRequest{
+	resp, err := suite.festivalService.UpdateLineupEntry(festival.ID, row.ID, &contracts.UpdateLineupEntryRequest{
 		BillingTier: &guess,
 	})
 
@@ -917,7 +917,7 @@ func (suite *FestivalServiceIntegrationTestSuite) TestUpdateLineupEntry_RejectsG
 
 func (suite *FestivalServiceIntegrationTestSuite) TestUpdateLineupEntry_NotFound() {
 	newTier := "headliner"
-	resp, err := suite.festivalService.UpdateLineupEntry(99999, 99999, &contracts.UpdateFestivalArtistRequest{
+	resp, err := suite.festivalService.UpdateLineupEntry(99999, 99999, &contracts.UpdateLineupEntryRequest{
 		BillingTier: &newTier,
 	})
 

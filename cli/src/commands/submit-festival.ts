@@ -18,6 +18,7 @@ import {
   isValidLineupOrder,
   lineupPosition,
   onDay,
+  lineupDayProblem,
 } from "../lib/festivalLineup";
 
 /** Festival artist entry from the input JSON. */
@@ -262,6 +263,13 @@ export async function submitFestivals(
           action: "error",
           error: "Invalid billing tier",
         });
+        continue;
+      }
+
+      const dayProblem = lineupDayProblem(festival.artists);
+      if (dayProblem) {
+        display.error(`${festival.name}: ${dayProblem}`);
+        results.push({ name: festival.name, action: "error", error: dayProblem });
         continue;
       }
     }

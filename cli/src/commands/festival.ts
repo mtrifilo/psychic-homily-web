@@ -9,6 +9,8 @@ import {
   lineupEntryPath,
   onDay,
   type LineupEntry,
+  isCalendarDate,
+  lineupDayProblem,
 } from "../lib/festivalLineup";
 
 /** Festival artist entry from the input JSON. */
@@ -211,7 +213,7 @@ export async function linkArtistsToFestival(
   }
   display.success(`Found festival: "${festival.name}" (ID: ${festival.id}, slug: ${festival.slug})`);
 
-  // --- Step 2: Validate billing tiers ---
+  // --- Step 2: Validate billing tiers and days ---
   for (const artist of artists) {
     if (artist.billing_tier && !isValidBillingTier(artist.billing_tier)) {
       display.error(
@@ -220,6 +222,12 @@ export async function linkArtistsToFestival(
       );
       return [];
     }
+  }
+
+  const dayProblem = lineupDayProblem(artists);
+  if (dayProblem) {
+    display.error(dayProblem);
+    return [{ name: festival.name, action: "error", error: dayProblem }];
   }
 
   // --- Step 3: Resolve artist names ---
@@ -365,7 +373,7 @@ export async function unlinkArtistFromFestival(
   day?: string,
 ): Promise<ArtistUnlinkResult> {
   // An empty --day (an unset shell variable) must not read as "every day".
-  if (day !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+  if (day !== undefined && !isCalendarDate(day)) {
     const message = `--day must be YYYY-MM-DD, got "${day}"`;
     display.error(message);
     return { name: artistRef, action: "error", error: message };

@@ -184,7 +184,7 @@ export function useAddFestivalArtist() {
 /**
  * Hook for updating one lineup entry by its id (admin only)
  */
-export function useUpdateFestivalArtist() {
+export function useUpdateLineupEntry() {
   const queryClient = useQueryClient()
 
   return useMutation({
@@ -215,7 +215,7 @@ export function useUpdateFestivalArtist() {
  * Hook for removing one lineup entry by its id (admin only). The artist's
  * entries for other days stay.
  */
-export function useRemoveFestivalArtist() {
+export function useRemoveLineupEntry() {
   const queryClient = useQueryClient()
 
   return useMutation({

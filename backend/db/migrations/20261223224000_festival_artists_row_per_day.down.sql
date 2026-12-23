@@ -1,7 +1,11 @@
 -- REFUSES when any artist has more than one row at one festival. The old key
 -- allows one, and choosing which day to delete is a decision about lineup data,
 -- not something a rollback should make silently. The exception aborts the whole
--- migration, so nothing below has run; delete the extra rows and run it again.
+-- migration, so nothing below has run and this migration is still applied, but
+-- golang-migrate has already recorded the previous version as dirty. To go on:
+-- keep one row of each act, run `migrate force 20261223224000`, then `down 1`.
+-- Forcing any earlier version would make the next `up` run against a schema that
+-- already has this migration.
 DO $$
 DECLARE
     several_days BIGINT;
@@ -16,7 +20,7 @@ BEGIN
 
     IF several_days > 0 THEN
         RAISE EXCEPTION 'cannot go back to one lineup row per artist: % act(s) have rows on more than one day of a festival', several_days
-            USING HINT = 'List them with: SELECT festival_id, artist_id, array_agg(id) FROM festival_artists GROUP BY 1, 2 HAVING COUNT(*) > 1. Keep one row of each, then run the down migration again.';
+            USING HINT = 'List them with: SELECT festival_id, artist_id, array_agg(id) FROM festival_artists GROUP BY 1, 2 HAVING COUNT(*) > 1. Keep one row of each, run migrate force 20261223224000, then down 1 again.';
     END IF;
 END $$;
 

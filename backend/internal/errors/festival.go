@@ -30,6 +30,13 @@ const (
 	// CodeFestivalInvalidBillingTier indicates a lineup billing_tier outside
 	// catalog.BillingTiers.
 	CodeFestivalInvalidBillingTier = "FESTIVAL_INVALID_BILLING_TIER"
+	// CodeFestivalInvalidDayDate indicates a lineup day_date that is not a
+	// YYYY-MM-DD calendar date.
+	CodeFestivalInvalidDayDate = "FESTIVAL_INVALID_DAY_DATE"
+	// CodeFestivalArtistDayNotSet indicates a dated lineup row refused because
+	// the artist's existing row has no day. Not a duplicate: nothing the caller
+	// sent is stored, so it must not read as "already in the lineup".
+	CodeFestivalArtistDayNotSet = "FESTIVAL_ARTIST_DAY_NOT_SET"
 	// CodeFestivalInvalidLineupOrder indicates a festival lineup_order that is
 	// neither "source" nor "unknown".
 	CodeFestivalInvalidLineupOrder = "FESTIVAL_INVALID_LINEUP_ORDER"
@@ -90,11 +97,11 @@ func ErrFestivalArtistNotInLineup() *FestivalError {
 	}
 }
 
-// ErrFestivalArtistDayNotSet creates the already-in-lineup error for a dated row
-// refused because the artist's existing row has no day.
+// ErrFestivalArtistDayNotSet creates the error for a dated row refused because
+// the artist's existing row has no day.
 func ErrFestivalArtistDayNotSet() *FestivalError {
 	return &FestivalError{
-		Code:    CodeFestivalArtistAlreadyInLineup,
+		Code:    CodeFestivalArtistDayNotSet,
 		Message: "artist already in festival lineup with no day: set the day on that entry first",
 	}
 }
@@ -136,6 +143,14 @@ func ErrFestivalInvalidBillingTier(tier string) *FestivalError {
 	return &FestivalError{
 		Code:    CodeFestivalInvalidBillingTier,
 		Message: fmt.Sprintf("invalid billing_tier %q: must be headliner, not_stated, dj or host", tier),
+	}
+}
+
+// ErrFestivalInvalidDayDate creates a malformed-day error.
+func ErrFestivalInvalidDayDate(day string) *FestivalError {
+	return &FestivalError{
+		Code:    CodeFestivalInvalidDayDate,
+		Message: fmt.Sprintf("invalid day_date %q: must be a date as YYYY-MM-DD", day),
 	}
 }
 

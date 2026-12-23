@@ -390,13 +390,17 @@ func (s *FestivalGraphIntegrationSuite) TestGetFestivalGraph_NodeCapKeepsTopOfBi
 		unranked[i] = catalogm.Artist{Name: fmt.Sprintf("Cap Under %03d", i)}
 	}
 	s.Require().NoError(s.db.CreateInBatches(&unranked, 100).Error)
-	lineupRows := make([]catalogm.FestivalArtist, 0, len(unranked))
+	// Two days each: the cap counts artists, so the second rows push nobody out.
+	lineupRows := make([]catalogm.FestivalArtist, 0, 2*len(unranked))
 	for i := range unranked {
-		lineupRows = append(lineupRows, catalogm.FestivalArtist{
-			FestivalID:  fest.ID,
-			ArtistID:    unranked[i].ID,
-			BillingTier: catalogm.BillingTierNotStated,
-		})
+		for _, day := range []string{"2026-10-01", "2026-10-02"} {
+			lineupRows = append(lineupRows, catalogm.FestivalArtist{
+				FestivalID:  fest.ID,
+				ArtistID:    unranked[i].ID,
+				BillingTier: catalogm.BillingTierNotStated,
+				DayDate:     &day,
+			})
+		}
 	}
 	s.Require().NoError(s.db.CreateInBatches(&lineupRows, 100).Error)
 

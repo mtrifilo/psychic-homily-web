@@ -31,8 +31,8 @@ vi.mock('../hooks/useAdminFestivals', () => {
     useUpdateFestival: noopMutation,
     useDeleteFestival: noopMutation,
     useAddFestivalArtist: noopMutation,
-    useUpdateFestivalArtist: () => ({ mutate: updateEntry, isPending: false }),
-    useRemoveFestivalArtist: () => ({ mutate: removeEntry, isPending: false }),
+    useUpdateLineupEntry: () => ({ mutate: updateEntry, isPending: false }),
+    useRemoveLineupEntry: () => ({ mutate: removeEntry, isPending: false }),
     useAddFestivalVenue: noopMutation,
     useRemoveFestivalVenue: noopMutation,
   }
