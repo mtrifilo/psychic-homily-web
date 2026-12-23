@@ -906,7 +906,7 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
     updateArtistMutation.mutate(
       {
         festivalId,
-        artistId: editingArtist.artist_id,
+        entryId: editingArtist.id,
         data: {
           billing_tier: editBillingTier || undefined,
           position: editPosition ? parseInt(editPosition, 10) : undefined,
@@ -927,10 +927,10 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
   }, [festivalId, editingArtist, editBillingTier, editPosition, editDayDate, editStage, editSetTime, updateArtistMutation])
 
   const handleRemoveArtist = useCallback(
-    (artistId: number) => {
+    (entryId: number) => {
       setError(null)
       removeArtistMutation.mutate(
-        { festivalId, artistId },
+        { festivalId, entryId },
         {
           onError: (err) => {
             setError(err instanceof Error ? err.message : 'Failed to remove artist')
@@ -941,7 +941,15 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
     [festivalId, removeArtistMutation]
   )
 
-  const existingArtistIds = lineupData?.artists?.map((a) => a.artist_id) || []
+  const lineup = lineupData?.artists ?? []
+  const artistCount = new Set(lineup.map((a) => a.artist_id)).size
+  // Mirrors the API's rule: a second entry for an artist is accepted only when
+  // both days are known and differ.
+  const takenArtistIds = new Set(
+    lineup
+      .filter((a) => !addDayDate || !a.day_date || a.day_date === addDayDate)
+      .map((a) => a.artist_id)
+  )
 
   if (isLoading) {
     return (
@@ -1045,7 +1053,7 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
                 </div>
               ) : searchData?.artists && searchData.artists.length > 0 ? (
                 searchData.artists.map((artist) => {
-                  const alreadyAdded = existingArtistIds.includes(artist.id)
+                  const alreadyAdded = takenArtistIds.has(artist.id)
                   return (
                     <button
                       key={artist.id}
@@ -1081,12 +1089,12 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
 
       {/* Current lineup */}
       <div className="text-sm text-muted-foreground">
-        {lineupData?.count || 0} artist{(lineupData?.count || 0) !== 1 ? 's' : ''} in lineup
+        {artistCount} artist{artistCount !== 1 ? 's' : ''} in lineup
       </div>
 
-      {lineupData?.artists && lineupData.artists.length > 0 ? (
+      {lineup.length > 0 ? (
         <div className="space-y-2">
-          {lineupData.artists.map((artist) => (
+          {lineup.map((artist) => (
             <div
               key={artist.id}
               className="flex items-center gap-2 rounded-lg border p-3 hover:bg-muted/50 transition-colors"
@@ -1116,17 +1124,17 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
                   size="sm"
                   onClick={() => openEditArtist(artist)}
                   className="h-8 w-8 p-0"
-                  aria-label={`Edit lineup entry for ${artist.artist_name}`}
+                  aria-label={`Edit lineup entry for ${artist.artist_name}${artist.day_date ? ` on ${artist.day_date}` : ''}`}
                 >
                   <Pencil className="h-3.5 w-3.5" />
                 </Button>
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={() => handleRemoveArtist(artist.artist_id)}
+                  onClick={() => handleRemoveArtist(artist.id)}
                   disabled={removeArtistMutation.isPending}
                   className="h-8 w-8 p-0 text-muted-foreground hover:text-destructive"
-                  aria-label={`Remove ${artist.artist_name} from lineup`}
+                  aria-label={`Remove ${artist.artist_name} from lineup${artist.day_date ? ` on ${artist.day_date}` : ''}`}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </Button>

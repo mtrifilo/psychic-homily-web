@@ -870,11 +870,11 @@ func (suite *FestivalServiceIntegrationTestSuite) TestGetFestivalArtists_FilterB
 	suite.Equal("Day 2 Artist", resp[0].ArtistName)
 }
 
-func (suite *FestivalServiceIntegrationTestSuite) TestUpdateFestivalArtist_Success() {
+func (suite *FestivalServiceIntegrationTestSuite) TestUpdateLineupEntry_Success() {
 	festival := suite.createBasicFestival("Update Artist Festival")
 	artist := suite.createTestArtistForFestival("Promoted Band")
 
-	_, err := suite.festivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{
+	row, err := suite.festivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{
 		ArtistID:    artist.ID,
 		BillingTier: "not_stated",
 	})
@@ -882,7 +882,7 @@ func (suite *FestivalServiceIntegrationTestSuite) TestUpdateFestivalArtist_Succe
 
 	newTier := "headliner"
 	newStage := "Main Stage"
-	resp, err := suite.festivalService.UpdateFestivalArtist(festival.ID, artist.ID, &contracts.UpdateFestivalArtistRequest{
+	resp, err := suite.festivalService.UpdateLineupEntry(festival.ID, row.ID, &contracts.UpdateFestivalArtistRequest{
 		BillingTier: &newTier,
 		Stage:       &newStage,
 	})
@@ -892,14 +892,14 @@ func (suite *FestivalServiceIntegrationTestSuite) TestUpdateFestivalArtist_Succe
 	suite.Equal("Main Stage", *resp.Stage)
 }
 
-func (suite *FestivalServiceIntegrationTestSuite) TestUpdateFestivalArtist_RejectsGuessedLevel() {
+func (suite *FestivalServiceIntegrationTestSuite) TestUpdateLineupEntry_RejectsGuessedLevel() {
 	festival := suite.createBasicFestival("Update Guess Festival")
 	artist := suite.createTestArtistForFestival("Update Guess Band")
-	_, err := suite.festivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{ArtistID: artist.ID})
+	row, err := suite.festivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{ArtistID: artist.ID})
 	suite.Require().NoError(err)
 
 	guess := "sub_headliner"
-	resp, err := suite.festivalService.UpdateFestivalArtist(festival.ID, artist.ID, &contracts.UpdateFestivalArtistRequest{
+	resp, err := suite.festivalService.UpdateLineupEntry(festival.ID, row.ID, &contracts.UpdateFestivalArtistRequest{
 		BillingTier: &guess,
 	})
 
@@ -915,27 +915,27 @@ func (suite *FestivalServiceIntegrationTestSuite) TestUpdateFestivalArtist_Rejec
 	suite.Equal("not_stated", lineup[0].BillingTier)
 }
 
-func (suite *FestivalServiceIntegrationTestSuite) TestUpdateFestivalArtist_NotFound() {
+func (suite *FestivalServiceIntegrationTestSuite) TestUpdateLineupEntry_NotFound() {
 	newTier := "headliner"
-	resp, err := suite.festivalService.UpdateFestivalArtist(99999, 99999, &contracts.UpdateFestivalArtistRequest{
+	resp, err := suite.festivalService.UpdateLineupEntry(99999, 99999, &contracts.UpdateFestivalArtistRequest{
 		BillingTier: &newTier,
 	})
 
 	suite.Require().Error(err)
 	suite.Nil(resp)
-	suite.Contains(err.Error(), "artist not found in festival lineup")
+	suite.Contains(err.Error(), "lineup entry not found in festival")
 }
 
-func (suite *FestivalServiceIntegrationTestSuite) TestRemoveFestivalArtist_Success() {
+func (suite *FestivalServiceIntegrationTestSuite) TestRemoveLineupEntry_Success() {
 	festival := suite.createBasicFestival("Remove Artist Festival")
 	artist := suite.createTestArtistForFestival("Removed Band")
 
-	_, err := suite.festivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{
+	row, err := suite.festivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{
 		ArtistID: artist.ID,
 	})
 	suite.Require().NoError(err)
 
-	err = suite.festivalService.RemoveFestivalArtist(festival.ID, artist.ID)
+	err = suite.festivalService.RemoveLineupEntry(festival.ID, row.ID)
 
 	suite.Require().NoError(err)
 
@@ -945,11 +945,11 @@ func (suite *FestivalServiceIntegrationTestSuite) TestRemoveFestivalArtist_Succe
 	suite.Empty(lineup)
 }
 
-func (suite *FestivalServiceIntegrationTestSuite) TestRemoveFestivalArtist_NotFound() {
-	err := suite.festivalService.RemoveFestivalArtist(99999, 99999)
+func (suite *FestivalServiceIntegrationTestSuite) TestRemoveLineupEntry_NotFound() {
+	err := suite.festivalService.RemoveLineupEntry(99999, 99999)
 
 	suite.Require().Error(err)
-	suite.Contains(err.Error(), "artist not found in festival lineup")
+	suite.Contains(err.Error(), "lineup entry not found in festival")
 }
 
 // =============================================================================

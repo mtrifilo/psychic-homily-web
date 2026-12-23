@@ -47,3 +47,24 @@ export function lineupPosition(
   if (explicitPosition !== undefined) return explicitPosition;
   return lineupOrder === "source" ? index : undefined;
 }
+
+/**
+ * One lineup row as the API lists it. An act that played several days has one
+ * row per day, so `artist_id` can repeat; `id` identifies the row.
+ */
+export interface LineupEntry {
+  id: number;
+  artist_id: number;
+  artist_name: string;
+  day_date?: string | null;
+}
+
+/** The API path that updates or removes one lineup row. */
+export function lineupEntryPath(festivalId: number, entryId: number): string {
+  return `/festivals/${festivalId}/lineup/${entryId}`;
+}
+
+/** " on 2019-06-14" for messages about a lineup row, or "" with no known day. */
+export function onDay(dayDate: string | null | undefined): string {
+  return dayDate ? ` on ${dayDate}` : "";
+}

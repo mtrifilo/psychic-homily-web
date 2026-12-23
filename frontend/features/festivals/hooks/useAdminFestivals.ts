@@ -182,7 +182,7 @@ export function useAddFestivalArtist() {
 }
 
 /**
- * Hook for updating a festival artist entry (admin only)
+ * Hook for updating one lineup entry by its id (admin only)
  */
 export function useUpdateFestivalArtist() {
   const queryClient = useQueryClient()
@@ -190,15 +190,15 @@ export function useUpdateFestivalArtist() {
   return useMutation({
     mutationFn: async ({
       festivalId,
-      artistId,
+      entryId,
       data,
     }: {
       festivalId: number
-      artistId: number
+      entryId: number
       data: UpdateFestivalArtistInput
     }): Promise<FestivalArtist> => {
       return apiRequest<FestivalArtist>(
-        festivalEndpoints.UPDATE_ARTIST(festivalId, artistId),
+        festivalEndpoints.LINEUP_ENTRY(festivalId, entryId),
         {
           method: 'PUT',
           body: JSON.stringify(data),
@@ -212,7 +212,8 @@ export function useUpdateFestivalArtist() {
 }
 
 /**
- * Hook for removing an artist from a festival lineup (admin only)
+ * Hook for removing one lineup entry by its id (admin only). The artist's
+ * entries for other days stay.
  */
 export function useRemoveFestivalArtist() {
   const queryClient = useQueryClient()
@@ -220,13 +221,13 @@ export function useRemoveFestivalArtist() {
   return useMutation({
     mutationFn: async ({
       festivalId,
-      artistId,
+      entryId,
     }: {
       festivalId: number
-      artistId: number
+      entryId: number
     }): Promise<void> => {
       return apiRequest<void>(
-        festivalEndpoints.REMOVE_ARTIST(festivalId, artistId),
+        festivalEndpoints.LINEUP_ENTRY(festivalId, entryId),
         { method: 'DELETE' }
       )
     },

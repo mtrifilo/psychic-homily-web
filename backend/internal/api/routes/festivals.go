@@ -32,8 +32,11 @@ func setupFestivalRoutes(rc RouteContext) {
 	huma.Put(rc.Admin, "/festivals/{festival_id}", festivalHandler.UpdateFestivalHandler)
 	huma.Delete(rc.Admin, "/festivals/{festival_id}", festivalHandler.DeleteFestivalHandler)
 	huma.Post(rc.Admin, "/festivals/{festival_id}/artists", festivalHandler.AddFestivalArtistHandler)
-	huma.Put(rc.Admin, "/festivals/{festival_id}/artists/{artist_id}", festivalHandler.UpdateFestivalArtistHandler)
-	huma.Delete(rc.Admin, "/festivals/{festival_id}/artists/{artist_id}", festivalHandler.RemoveFestivalArtistHandler)
+	// Addressed by lineup row, not artist: an artist has one row per day played.
+	// The path differs from /artists/{artist_id} so a client that still sends an
+	// artist id gets a 404 instead of changing whichever row has that number.
+	huma.Put(rc.Admin, "/festivals/{festival_id}/lineup/{entry_id}", festivalHandler.UpdateLineupEntryHandler)
+	huma.Delete(rc.Admin, "/festivals/{festival_id}/lineup/{entry_id}", festivalHandler.RemoveLineupEntryHandler)
 	huma.Post(rc.Admin, "/festivals/{festival_id}/venues", festivalHandler.AddFestivalVenueHandler)
 	huma.Delete(rc.Admin, "/festivals/{festival_id}/venues/{venue_id}", festivalHandler.RemoveFestivalVenueHandler)
 }

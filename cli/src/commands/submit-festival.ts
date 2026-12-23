@@ -17,6 +17,7 @@ import {
   isValidBillingTier,
   isValidLineupOrder,
   lineupPosition,
+  onDay,
 } from "../lib/festivalLineup";
 
 /** Festival artist entry from the input JSON. */
@@ -678,7 +679,7 @@ async function linkArtists(
         ? ` (${(resolved.confidence * 100).toFixed(0)}% match)`
         : "";
       display.success(
-        `  Linked artist "${resolved.name}" (ID: ${resolved.id})${confidenceStr}${artist.billing_tier ? ` as ${artist.billing_tier}` : ""}`,
+        `  Linked artist "${resolved.name}" (ID: ${resolved.id})${confidenceStr}${artist.billing_tier ? ` as ${artist.billing_tier}` : ""}${onDay(artist.day_date)}`,
       );
       linkResults.push({
         name: artist.name,
@@ -689,7 +690,7 @@ async function linkArtists(
       // Treat 409 Conflict as "already linked" — not an error
       if (err instanceof APIError && err.status === 409) {
         display.info(
-          `  Already linked: "${resolved.name}" (ID: ${resolved.id})`,
+          `  Already linked: "${resolved.name}" (ID: ${resolved.id})${onDay(artist.day_date)}: ${err.message}`,
         );
         linkResults.push({
           name: artist.name,

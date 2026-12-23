@@ -50,7 +50,8 @@ import (
 //
 //   - artist_aliases, artist_labels, artist_releases, artist_reports,
 //     festival_artists, show_artists — re-pointed by MergeArtists. show_artists
-//     needs a collision delete first; see reassignArtistFKRefs.
+//     needs a collision delete first; see reassignArtistFKRefs. festival_artists
+//     does too; see repointFestivalLineup.
 //   - artist_relationships — DELETED by MergeArtists, along with the
 //     artist_relationship_votes and artist_relationship_assertions whose
 //     composite foreign keys point at them.
@@ -420,4 +421,39 @@ func reassignArtistFKRefs(tx *gorm.DB, canonicalID, mergeFromID uint) error {
 	}
 
 	return nil
+}
+
+// repointFestivalLineup moves the merged artist's lineup rows to the canonical
+// artist and returns how many festivals they cover.
+//
+// A row is dropped instead when it would repeat a day the canonical artist
+// already has at that festival. Two rows coexist only when both days are known
+// and differ (the rule FestivalService.checkLineupDayFree applies to every other
+// write), so where either artist's row has no day, the canonical artist's rows
+// win.
+func repointFestivalLineup(tx *gorm.DB, canonicalID, mergeFromID uint) (int64, error) {
+	if err := tx.Exec(`
+		DELETE FROM festival_artists l
+		WHERE l.artist_id = ?
+		  AND EXISTS (
+		        SELECT 1 FROM festival_artists w
+		        WHERE w.festival_id = l.festival_id
+		          AND w.artist_id = ?
+		          AND (w.day_date IS NULL OR l.day_date IS NULL OR w.day_date = l.day_date)
+		      )
+	`, mergeFromID, canonicalID).Error; err != nil {
+		return 0, fmt.Errorf("failed to drop colliding festival_artists rows: %w", err)
+	}
+
+	var festivals int64
+	if err := tx.Raw(`
+		WITH moved AS (
+			UPDATE festival_artists SET artist_id = ? WHERE artist_id = ?
+			RETURNING festival_id
+		)
+		SELECT COUNT(DISTINCT festival_id) FROM moved
+	`, canonicalID, mergeFromID).Scan(&festivals).Error; err != nil {
+		return 0, fmt.Errorf("failed to move festival_artists rows: %w", err)
+	}
+	return festivals, nil
 }

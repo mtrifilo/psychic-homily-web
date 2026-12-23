@@ -3,7 +3,13 @@ import type { EnvironmentConfig } from "../lib/types";
 import * as display from "../lib/display";
 import { green, yellow, gray, dim, cyan } from "../lib/ansi";
 import { similarityScore } from "../lib/duplicates";
-import { BILLING_TIER_VOCABULARY, isValidBillingTier } from "../lib/festivalLineup";
+import {
+  BILLING_TIER_VOCABULARY,
+  isValidBillingTier,
+  lineupEntryPath,
+  onDay,
+  type LineupEntry,
+} from "../lib/festivalLineup";
 
 /** Festival artist entry from the input JSON. */
 export interface FestivalArtistInput {
@@ -93,18 +99,26 @@ export async function resolveFestival(
   }
 }
 
+/** The festival's lineup rows, one per artist per day. Throws when the read fails. */
+async function fetchLineup(
+  client: APIClient,
+  festivalId: number,
+): Promise<LineupEntry[]> {
+  const result = await client.get<{ artists: LineupEntry[] }>(
+    `/festivals/${festivalId}/artists`,
+  );
+  return result.artists || [];
+}
+
 /**
- * Get the list of artists currently linked to a festival.
+ * Get the lineup rows currently on a festival, or [] when they cannot be read.
  */
 export async function getFestivalArtists(
   client: APIClient,
   festivalId: number,
-): Promise<Array<{ artist_id: number; artist_name: string }>> {
+): Promise<LineupEntry[]> {
   try {
-    const result = await client.get<{
-      artists: Array<{ artist_id: number; artist_name: string }>;
-    }>(`/festivals/${festivalId}/artists`);
-    return result.artists || [];
+    return await fetchLineup(client, festivalId);
   } catch {
     return [];
   }
@@ -134,7 +148,7 @@ async function linkSingleArtist(
       ? ` (${(resolved.confidence * 100).toFixed(0)}% match)`
       : "";
     display.success(
-      `  Linked artist "${resolved.name}" (ID: ${resolved.id})${confidenceStr}${artist.billing_tier ? ` as ${artist.billing_tier}` : ""}`,
+      `  Linked artist "${resolved.name}" (ID: ${resolved.id})${confidenceStr}${artist.billing_tier ? ` as ${artist.billing_tier}` : ""}${onDay(artist.day_date)}`,
     );
     return {
       name: artist.name,
@@ -144,7 +158,7 @@ async function linkSingleArtist(
   } catch (err) {
     if (err instanceof APIError && err.status === 409) {
       display.info(
-        `  Already linked: "${resolved.name}" (ID: ${resolved.id})`,
+        `  Already linked: "${resolved.name}" (ID: ${resolved.id})${onDay(artist.day_date)}: ${err.message}`,
       );
       return {
         name: artist.name,
@@ -231,7 +245,7 @@ export async function linkArtistsToFestival(
   }
 
   // --- Step 4: Get existing artists (for replace mode preview) ---
-  let existingArtists: Array<{ artist_id: number; artist_name: string }> = [];
+  let existingArtists: LineupEntry[] = [];
   if (options.replace) {
     existingArtists = await getFestivalArtists(client, festival.id);
   }
@@ -241,10 +255,10 @@ export async function linkArtistsToFestival(
 
   if (options.replace && existingArtists.length > 0) {
     display.info(
-      `${yellow("REPLACE")} Will remove ${existingArtists.length} existing artist(s) first:`,
+      `${yellow("REPLACE")} Will remove ${existingArtists.length} existing lineup entries first:`,
     );
     for (const ea of existingArtists) {
-      display.info(`    ${dim("UNLINK")} "${ea.artist_name}" (ID: ${ea.artist_id})`);
+      display.info(`    ${dim("UNLINK")} "${ea.artist_name}" (ID: ${ea.artist_id})${onDay(ea.day_date)}`);
     }
     display.info("");
   }
@@ -259,7 +273,7 @@ export async function linkArtistsToFestival(
         ? green(`EXACT -> "${r.resolved.name}" (ID: ${r.resolved.id})`)
         : yellow(`FUZZY ${conf} -> "${r.resolved.name}" (ID: ${r.resolved.id})`);
       const tierLabel = r.input.billing_tier ? ` [${r.input.billing_tier}]` : "";
-      display.info(`  ${green("LINK")} ${r.input.name} ${matchLabel}${tierLabel}`);
+      display.info(`  ${green("LINK")} ${r.input.name} ${matchLabel}${tierLabel}${onDay(r.input.day_date)}`);
       linkCount++;
     } else {
       display.warn(`  ${r.input.name} — not found in database`);
@@ -284,8 +298,8 @@ export async function linkArtistsToFestival(
     display.header("Removing existing artists...");
     for (const ea of existingArtists) {
       try {
-        await client.delete(`/festivals/${festival.id}/artists/${ea.artist_id}`);
-        display.success(`  Removed "${ea.artist_name}" (ID: ${ea.artist_id})`);
+        await client.delete(lineupEntryPath(festival.id, ea.id));
+        display.success(`  Removed "${ea.artist_name}" (ID: ${ea.artist_id})${onDay(ea.day_date)}`);
       } catch (err) {
         const message = err instanceof Error ? err.message : "Unknown error";
         display.error(`  Failed to remove "${ea.artist_name}": ${message}`);
@@ -327,12 +341,13 @@ export async function linkArtistsToFestival(
 }
 
 /**
- * Unlink a single artist from a festival.
+ * Unlink a single artist from a festival: every day they played, or only `day`.
  *
  * @param festivalRef - Festival slug or numeric ID
  * @param artistRef - Artist name or numeric ID
  * @param env - API environment config
  * @param confirm - Whether to execute (default: dry-run)
+ * @param day - Remove only the entry for this day (YYYY-MM-DD)
  * @returns The unlink result
  */
 export async function unlinkArtistFromFestival(
@@ -340,6 +355,7 @@ export async function unlinkArtistFromFestival(
   artistRef: string,
   env: EnvironmentConfig,
   confirm: boolean,
+  day?: string,
 ): Promise<ArtistUnlinkResult> {
   const client = new APIClient(env);
 
@@ -378,9 +394,28 @@ export async function unlinkArtistFromFestival(
     display.success(`Found artist: "${resolved.name}" (ID: ${resolved.id})${confidenceStr}`);
   }
 
-  // --- Step 3: Preview ---
+  // --- Step 3: Find the artist's lineup rows and preview ---
+  let entries: LineupEntry[];
+  try {
+    entries = (await fetchLineup(client, festival.id)).filter(
+      (e) => e.artist_id === artistId && (!day || e.day_date === day),
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Unknown error";
+    display.error(`Failed to read the lineup: ${message}`);
+    return { name: artistRef, action: "error", artistId, error: message };
+  }
+  if (entries.length === 0) {
+    display.warn(`Artist "${artistName}" is not linked to "${festival.name}"${onDay(day)}`);
+    return { name: artistRef, action: "not_found", artistId };
+  }
+
   display.header("Preview");
-  display.info(`Will unlink "${artistName}" (ID: ${artistId}) from "${festival.name}"`);
+  for (const entry of entries) {
+    display.info(
+      `Will unlink "${artistName}" (ID: ${artistId}) from "${festival.name}"${onDay(entry.day_date)}`,
+    );
+  }
 
   if (!confirm) {
     display.warn("Dry run. Pass --confirm to execute.");
@@ -390,14 +425,16 @@ export async function unlinkArtistFromFestival(
   // --- Step 4: Execute ---
   display.header("Unlinking artist...");
   try {
-    await client.delete(`/festivals/${festival.id}/artists/${artistId}`);
-    display.success(`Unlinked "${artistName}" (ID: ${artistId}) from "${festival.name}"`);
+    for (const entry of entries) {
+      await client.delete(lineupEntryPath(festival.id, entry.id));
+      display.success(
+        `Unlinked "${artistName}" (ID: ${artistId}) from "${festival.name}"${onDay(entry.day_date)}`,
+      );
+    }
     return { name: artistRef, action: "unlinked", artistId };
   } catch (err) {
-    if (err instanceof APIError && err.status === 404) {
-      display.warn(`Artist "${artistName}" is not linked to "${festival.name}"`);
-      return { name: artistRef, action: "not_found", artistId };
-    }
+    // A 404 here is an error too: the lineup listed this row a moment ago, so
+    // either someone else just removed it or the API predates this path.
     const message = err instanceof Error ? err.message : "Unknown error";
     display.error(`Failed to unlink: ${message}`);
     return { name: artistRef, action: "error", artistId, error: message };
@@ -487,12 +524,14 @@ export async function runFestivalUnlinkArtist(
   artistRef: string,
   env: EnvironmentConfig,
   confirm: boolean,
+  day?: string,
 ): Promise<void> {
   const result = await unlinkArtistFromFestival(
     festivalRef,
     artistRef,
     env,
     confirm,
+    day,
   );
 
   // `process.exitCode`, not `process.exit()`: see runFestivalLinkArtists.

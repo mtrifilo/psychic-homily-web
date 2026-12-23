@@ -174,14 +174,14 @@ describe('useUpdateFestivalArtist', () => {
 
     result.current.mutate({
       festivalId: 1,
-      artistId: 7,
+      entryId: 7,
       data: { position: 3 },
     })
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
 
     expect(mockApiRequest).toHaveBeenCalledWith(
-      `${BASE}/festivals/1/artists/7`,
+      `${BASE}/festivals/1/lineup/7`,
       { method: 'PUT', body: JSON.stringify({ position: 3 }) }
     )
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['festivals'] })
@@ -196,12 +196,12 @@ describe('useRemoveFestivalArtist', () => {
       wrapper: wrapper(),
     })
 
-    result.current.mutate({ festivalId: 1, artistId: 7 })
+    result.current.mutate({ festivalId: 1, entryId: 7 })
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
 
     expect(mockApiRequest).toHaveBeenCalledWith(
-      `${BASE}/festivals/1/artists/7`,
+      `${BASE}/festivals/1/lineup/7`,
       { method: 'DELETE' }
     )
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['festivals'] })

@@ -357,14 +357,14 @@ func (s *FestivalHandlerIntegrationSuite) TestAddFestivalArtist_DefaultsToNotSta
 	s.Equal("not_stated", resp.Body.BillingTier)
 }
 
-// --- UpdateFestivalArtistHandler ---
+// --- UpdateLineupEntryHandler ---
 
-func (s *FestivalHandlerIntegrationSuite) TestUpdateFestivalArtist_Success() {
+func (s *FestivalHandlerIntegrationSuite) TestUpdateLineupEntry_Success() {
 	admin := testhelpers.CreateAdminUser(s.deps.DB)
 	festival := s.createFestivalViaService("Update Artist Festival")
 	artistID := s.createArtistViaArtistService("Promoted Artist")
 
-	_, err := s.deps.FestivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{
+	row, err := s.deps.FestivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{
 		ArtistID:    artistID,
 		BillingTier: "not_stated",
 	})
@@ -372,51 +372,51 @@ func (s *FestivalHandlerIntegrationSuite) TestUpdateFestivalArtist_Success() {
 
 	ctx := testhelpers.CtxWithUser(admin)
 	newTier := "headliner"
-	req := &UpdateFestivalArtistHandlerRequest{
+	req := &UpdateLineupEntryRequest{
 		FestivalID: fmt.Sprintf("%d", festival.ID),
-		ArtistID:   fmt.Sprintf("%d", artistID),
+		EntryID:    fmt.Sprintf("%d", row.ID),
 	}
 	req.Body.BillingTier = &newTier
 
-	resp, err := s.handler.UpdateFestivalArtistHandler(ctx, req)
+	resp, err := s.handler.UpdateLineupEntryHandler(ctx, req)
 	s.NoError(err)
 	s.NotNil(resp)
 	s.Equal("headliner", resp.Body.BillingTier)
 }
 
-func (s *FestivalHandlerIntegrationSuite) TestUpdateFestivalArtist_NotFound() {
+func (s *FestivalHandlerIntegrationSuite) TestUpdateLineupEntry_NotFound() {
 	admin := testhelpers.CreateAdminUser(s.deps.DB)
 	ctx := testhelpers.CtxWithUser(admin)
 	newTier := "headliner"
-	req := &UpdateFestivalArtistHandlerRequest{
+	req := &UpdateLineupEntryRequest{
 		FestivalID: "99999",
-		ArtistID:   "99999",
+		EntryID:    "99999",
 	}
 	req.Body.BillingTier = &newTier
 
-	_, err := s.handler.UpdateFestivalArtistHandler(ctx, req)
+	_, err := s.handler.UpdateLineupEntryHandler(ctx, req)
 	testhelpers.AssertHumaError(s.T(), err, 404)
 }
 
-// --- RemoveFestivalArtistHandler ---
+// --- RemoveLineupEntryHandler ---
 
-func (s *FestivalHandlerIntegrationSuite) TestRemoveFestivalArtist_Success() {
+func (s *FestivalHandlerIntegrationSuite) TestRemoveLineupEntry_Success() {
 	admin := testhelpers.CreateAdminUser(s.deps.DB)
 	festival := s.createFestivalViaService("Remove Artist Festival")
 	artistID := s.createArtistViaArtistService("Removed Artist")
 
-	_, err := s.deps.FestivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{
+	row, err := s.deps.FestivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{
 		ArtistID: artistID,
 	})
 	s.Require().NoError(err)
 
 	ctx := testhelpers.CtxWithUser(admin)
-	req := &RemoveFestivalArtistRequest{
+	req := &RemoveLineupEntryRequest{
 		FestivalID: fmt.Sprintf("%d", festival.ID),
-		ArtistID:   fmt.Sprintf("%d", artistID),
+		EntryID:    fmt.Sprintf("%d", row.ID),
 	}
 
-	_, err = s.handler.RemoveFestivalArtistHandler(ctx, req)
+	_, err = s.handler.RemoveLineupEntryHandler(ctx, req)
 	s.NoError(err)
 }
 

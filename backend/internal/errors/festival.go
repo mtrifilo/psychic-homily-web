@@ -11,11 +11,12 @@ const (
 	// CodeFestivalArtistNotFound indicates the artist being added to a festival
 	// lineup does not exist.
 	CodeFestivalArtistNotFound = "FESTIVAL_ARTIST_NOT_FOUND"
-	// CodeFestivalArtistNotInLineup indicates the artist is not part of the
-	// festival lineup (update/remove target missing).
+	// CodeFestivalArtistNotInLineup indicates the lineup row to update or remove
+	// is not on this festival.
 	CodeFestivalArtistNotInLineup = "FESTIVAL_ARTIST_NOT_IN_LINEUP"
-	// CodeFestivalArtistAlreadyInLineup indicates a duplicate add against
-	// UNIQUE(festival_id, artist_id) — must surface as 409, not 500 (PSY-1571).
+	// CodeFestivalArtistAlreadyInLineup indicates the artist already has a
+	// lineup row for that day, or that one of the two rows has no day. It must
+	// surface as 409, not 500.
 	CodeFestivalArtistAlreadyInLineup = "FESTIVAL_ARTIST_ALREADY_IN_LINEUP"
 	// CodeFestivalVenueNotFound indicates the venue being added to a festival
 	// does not exist.
@@ -81,11 +82,20 @@ func ErrFestivalArtistNotFound() *FestivalError {
 	}
 }
 
-// ErrFestivalArtistNotInLineup creates an artist-not-in-lineup error.
+// ErrFestivalArtistNotInLineup creates a lineup-row-not-found error.
 func ErrFestivalArtistNotInLineup() *FestivalError {
 	return &FestivalError{
 		Code:    CodeFestivalArtistNotInLineup,
-		Message: "artist not found in festival lineup",
+		Message: "lineup entry not found in festival",
+	}
+}
+
+// ErrFestivalArtistDayNotSet creates the already-in-lineup error for a dated row
+// refused because the artist's existing row has no day.
+func ErrFestivalArtistDayNotSet() *FestivalError {
+	return &FestivalError{
+		Code:    CodeFestivalArtistAlreadyInLineup,
+		Message: "artist already in festival lineup with no day: set the day on that entry first",
 	}
 }
 
