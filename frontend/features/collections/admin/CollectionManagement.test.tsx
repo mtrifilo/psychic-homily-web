@@ -107,13 +107,12 @@ function makeStats(overrides: Partial<CollectionStats> = {}): CollectionStats {
 }
 
 function makeDetail(
-  collection: Collection,
+  { tags: _tags, ...rest }: Collection,
   items: CollectionDetail['items'] = []
 ): CollectionDetail {
   // `Collection` carries `tags?: TagSummary[]` while `CollectionDetail` carries
-  // `tags?: EntityTag[]` via Omit<...>. Strip `tags` from the spread so the
+  // `tags?: EntityTag[]` via Omit<...>. `tags` is left out of `rest` so the
   // CollectionDetail typing isn't broken by the wider Collection variant.
-  const { tags: _tags, ...rest } = collection
   return {
     ...rest,
     items,

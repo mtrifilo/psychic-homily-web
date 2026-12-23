@@ -9,7 +9,6 @@ import {
   ThumbsDown,
   Pencil,
   Check,
-  X,
   Trash2,
   CheckCircle,
   XCircle,

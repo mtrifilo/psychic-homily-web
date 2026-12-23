@@ -18,6 +18,19 @@ const eslintConfig = defineConfig([
     "public/maplibre/**",
   ]),
   {
+    // Unused code is an error, so dead names cannot build up or bury a real
+    // mistake. An underscore marks a parameter that has to be declared though
+    // the body never reads it: a Playwright fixture requested only for its
+    // setup, a mock parameter that types the recorded calls, a key left out of
+    // a rest object. It exempts parameters only, never variables or imports.
+    rules: {
+      "@typescript-eslint/no-unused-vars": [
+        "error",
+        { argsIgnorePattern: "^_" },
+      ],
+    },
+  },
+  {
     // PSY-868 bundle boundary, enforced mechanically: the homepage sections
     // mount statically and load ForceGraphView in its own dynamic(ssr:false)
     // chunk, so nothing under features/home may VALUE-import the canvas

@@ -224,19 +224,16 @@ vi.mock('@/components/ui/badge', () => ({
   }) => <span {...(props as Record<string, unknown>)}>{children}</span>,
 }))
 
-let activeTabValue = 'search'
 let activeOnValueChange: ((v: string) => void) | undefined
 vi.mock('@/components/ui/tabs', () => ({
   Tabs: ({
     children,
-    value,
     onValueChange,
   }: {
     children: React.ReactNode
     value: string
     onValueChange: (v: string) => void
   }) => {
-    activeTabValue = value
     activeOnValueChange = onValueChange
     return <div data-testid="tabs">{children}</div>
   },
@@ -373,7 +370,6 @@ describe('parsePasteLine', () => {
 
 describe('AddItemsPicker', () => {
   beforeEach(() => {
-    activeTabValue = 'search'
     capturedOnDragStart = undefined
     capturedOnDragEnd = undefined
     mockResolveMutate.mockClear()

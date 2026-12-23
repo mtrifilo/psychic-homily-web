@@ -200,8 +200,9 @@ describe('VenueCard', () => {
   describe('expand/collapse behavior', () => {
     it('has expandable header when venue has shows', () => {
       render(<VenueCard venue={makeVenue({ upcoming_show_count: 3 })} />)
-      const button = screen.getByRole('button', { name: /The Rebel Lounge/i })
-        ?? screen.getAllByRole('button')[0]
+      expect(
+        screen.getByRole('button', { name: /The Rebel Lounge/i })
+      ).toBeInTheDocument()
       // The header div should have role="button" when has shows
       const header = document.querySelector('[role="button"]')
       expect(header).toBeInTheDocument()
