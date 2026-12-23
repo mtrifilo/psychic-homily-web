@@ -111,12 +111,11 @@ type labelRosterArtistRow struct {
 // with its upcoming figures.
 //
 // Unbounded by design: it is the no-parameter read, and its callers depend on
-// the whole list in name order. Today those are the label page, which renders
-// every name, and the artist page's "Also on" section, which takes the first
-// five names after dropping the current artist. Neither prints the upcoming
-// figures; they ride along because the folded query costs one statement
+// the whole list in name order: the artist page's "Also on" section takes the
+// first five names after dropping the current artist. It does not print the
+// upcoming figures; they ride along because the folded query costs one statement
 // bounded by the roster, and a separate slim read would be a second definition
-// of the roster. Remove this path only once both callers page.
+// of the roster. Remove this path only once no caller sends an unpaged read.
 func (s *LabelService) GetLabelRoster(labelID uint) ([]*contracts.LabelArtistResponse, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
@@ -183,8 +182,9 @@ const labelRosterHasEmbedSQL = ` AND NULLIF(TRIM(artists.bandcamp_embed_url), ''
 // GetLabelPlayerArtist returns the roster artist whose Bandcamp page the label
 // page plays: the first roster artist in labelRosterOrderBySoonest holding a
 // URL the embed resolver will attempt. An artist with an upcoming show beats
-// one without; among those without, the first by name wins. nil when no
-// roster artist qualifies, including for an unknown label, which has no roster.
+// one without; among those without, the first by name wins. nil when none of the
+// first labelPlayerCandidates artists with a stored URL qualifies, including for
+// an unknown label, which has no roster.
 func (s *LabelService) GetLabelPlayerArtist(labelID uint) (*contracts.LabelPlayerArtist, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")

@@ -26,8 +26,9 @@ import { useShowCities } from './useShows'
  * ({@link HomeShowCitySelectionOptions}): the anonymous home takes only the
  * first two, which is its long-standing behavior, while a caller that NAMES the
  * resolved city in its copy takes all three so the name is almost always there
- * to render. Even then the result can be empty (a brand-new index with no
- * cities at all), so a caller must still handle that.
+ * to render. A caller that groups shows as near the viewer opens the geo step to
+ * signed-in viewers and stops there. In every case the result can be empty (a
+ * brand-new index with no cities at all), so a caller must still handle that.
  */
 
 export interface HomeShowCitySelectionOptions {

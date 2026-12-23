@@ -166,7 +166,7 @@ const SHOW = {
   id: 77,
   slug: 'alvvays-2027-01-09',
   title: '',
-  event_date: '2027-01-10T03:00:00Z',
+  event_date: '2099-01-10T03:00:00Z',
   city: 'Phoenix',
   state: 'AZ',
   status: 'approved',
@@ -327,6 +327,27 @@ describe('labels/[slug] page body', () => {
     expect(html).toContain('href="/releases/doolittle"')
     expect(html).toContain('href="/releases/gigantic"')
     expect(html).not.toContain(LOADER)
+  })
+
+  it('drops shows that have passed since a cached read, in Upcoming and on the roster', async () => {
+    const passed = { ...SHOW, id: 70, slug: 'alvvays-long-past', event_date: '2020-01-10T03:00:00Z' }
+    showsFetch.mockImplementation(async () =>
+      jsonBodyResponse({ ...SHOWS, everywhere: { shows: [passed, SHOW], total: 2 }, total_shows: 2 }),
+    )
+    rosterFetch.mockImplementation(async () =>
+      jsonBodyResponse({
+        ...ROSTER,
+        artists: [
+          { ...ROSTER.artists[0], next_show: { id: 70, slug: passed.slug, event_date: '2020-01-09' } },
+          ROSTER.artists[1],
+        ],
+      }),
+    )
+    const html = serverRender(await renderPage())
+
+    expect(html).toContain('href="/shows/alvvays-2027-01-09"')
+    expect(html).not.toContain('alvvays-long-past')
+    expect(html).toContain('href="/artists/alvvays"')
   })
 
   it('keeps the payload order, newest release first, with no type grouping', async () => {

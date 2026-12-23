@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { MusicEmbed } from '@/components/shared/MusicEmbed'
+import { BANDCAMP_EMBED_HEIGHT_PX, MusicEmbed } from '@/components/shared/MusicEmbed'
 import { hasRenderableMusic } from '@/lib/musicAvailability'
 import { useLabelRosterSummary } from '../hooks/useLabelPage'
 import { formatVenueDay } from '../labelPage'
@@ -21,25 +21,34 @@ function playingLine(show: LabelPlayerArtist['next_show']): string | null {
  * caption naming them and their next show.
  *
  * Resolving a player costs a request to Bandcamp, and a page view may make only
- * one. The roster summary is read again after the server's rows paint, and that
- * answer can name another artist, so the first pick is held for as long as this
- * is mounted. Mount it keyed on the label, or one label's pick outlives a move
- * to another.
+ * one. So the pick waits for the roster read made on mount, because the rows the
+ * server rendered can be old enough to name an artist whose show has happened,
+ * and is then held for as long as this is mounted. Rows already held stand in
+ * when that read fails or cannot go out. Mount it keyed on the label, or one
+ * label's pick outlives a move to another.
  *
- * The show is never held: the server's rows can be old enough to name one that
- * has happened, so the caption dates only what the latest roster says of the
- * artist playing, and nothing once that roster has moved on to another.
+ * The show is never held: the caption dates only what the latest roster says of
+ * the artist playing, and nothing once that roster has moved on to another.
  */
 export function LabelPlayer({ labelIdOrSlug }: { labelIdOrSlug: string | number }) {
-  const { data } = useLabelRosterSummary({ labelIdOrSlug })
+  const { data, isFetching } = useLabelRosterSummary({ labelIdOrSlug })
   const [held, setHeld] = useState<LabelPlayerArtist | null>(null)
 
-  const artist = held ?? data?.player_artist ?? null
+  const latest = data?.player_artist
+  const artist = held ?? (isFetching ? null : latest)
   if (!held && artist) setHeld(artist)
 
-  if (!artist || !hasRenderableMusic({ bandcampAlbumUrl: artist.bandcamp_embed_url })) return null
+  if (!artist) {
+    // Room for the player the held rows promise, so the page below stays put.
+    return latest ? (
+      <div className="mt-4 max-w-2xl" aria-hidden="true" data-testid="label-player-pending">
+        <div className="mb-2 rounded-md bg-muted/30" style={{ height: BANDCAMP_EMBED_HEIGHT_PX }} />
+        <p className="text-xs">&nbsp;</p>
+      </div>
+    ) : null
+  }
+  if (!hasRenderableMusic({ bandcampAlbumUrl: artist.bandcamp_embed_url })) return null
 
-  const latest = data?.player_artist
   const playing = latest?.id === artist.id ? playingLine(latest.next_show) : null
   return (
     <div className="mt-4 max-w-2xl" data-testid="label-player">
@@ -50,6 +59,7 @@ export function LabelPlayer({ labelIdOrSlug }: { labelIdOrSlug: string | number 
         bandcampProfileUrl={artist.bandcamp_embed_url}
         artistName={artist.name}
         compact
+        lookUpOnce
       />
       <p className="text-xs text-muted-foreground">
         Bandcamp ·{' '}

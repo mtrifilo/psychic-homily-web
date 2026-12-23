@@ -1,6 +1,7 @@
 import * as Sentry from '@sentry/nextjs'
 import { safeRevalidatePath } from './revalidate-entity'
 import {
+  ALL_LABEL_PAGES,
   ALL_SCENE_PAGES,
   ALL_SHOW_DAY_PAGES,
   ALL_SHOW_MONTH_PAGES,
@@ -278,6 +279,7 @@ const RULES: readonly RevalidationRule[] = [
       '/venues',
       SCENE_LIST_PAGE,
       ALL_SCENE_PAGES,
+      ALL_LABEL_PAGES,
       ...cascadePages('shows'),
     ],
   },
@@ -310,6 +312,7 @@ const RULES: readonly RevalidationRule[] = [
       '/venues',
       SCENE_LIST_PAGE,
       ALL_SCENE_PAGES,
+      ALL_LABEL_PAGES,
     ],
   },
 

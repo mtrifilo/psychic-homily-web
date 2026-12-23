@@ -7,6 +7,7 @@ import { HydrationBoundary } from '@tanstack/react-query'
 import { LabelDetail } from '@/features/labels/components'
 import { labelEndpoints } from '@/features/labels/api'
 import { fetchLabelShowsSeed } from '@/features/labels/fetchLabelShowsSeed'
+import { withoutPassedNextShows, withoutPassedUpcoming } from '@/features/labels/withoutPassedLabelShows'
 import {
   LABEL_SUMMARY_ROWS,
   LABEL_UPCOMING_NEAR_LIMIT,
@@ -170,12 +171,13 @@ export default async function LabelPage({ params }: LabelPageProps) {
   // so a Data Cache entry older than a roster or catalog change is corrected
   // after paint, and a stale stamp never overwrites a fresher entry the client
   // already holds. A failed read seeds nothing, which leaves that section to
-  // its own client fetch behind its loader.
+  // its own client fetch behind its loader. The Data Cache serves a stale entry
+  // however old it is, so shows that have passed since the read are dropped.
   const listSeeds: QuerySeed[] = []
   if (upcoming) {
-    listSeeds.push({ queryKey: queryKeys.labels.upcomingSummary(slug, NO_NEAR_CITIES), data: upcoming })
+    listSeeds.push({ queryKey: queryKeys.labels.upcomingSummary(slug, NO_NEAR_CITIES), data: withoutPassedUpcoming(upcoming) })
   }
-  if (roster) listSeeds.push({ queryKey: queryKeys.labels.rosterSummary(slug), data: roster })
+  if (roster) listSeeds.push({ queryKey: queryKeys.labels.rosterSummary(slug), data: withoutPassedNextShows(roster) })
   if (catalog) listSeeds.push({ queryKey: queryKeys.labels.catalogSummary(slug), data: catalog })
   const listsState = await seedFirstScreen(listSeeds)
 

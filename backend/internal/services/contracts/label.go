@@ -195,7 +195,7 @@ type LabelServiceInterface interface {
 	GetLabelRoster(labelID uint) ([]*LabelArtistResponse, error)
 	GetLabelRosterPage(labelID uint, limit, offset int) ([]*LabelArtistResponse, int64, error)
 	// GetLabelPlayerArtist returns the roster artist the label page plays, or
-	// nil when no roster artist holds a playable Bandcamp URL.
+	// nil when it finds no playable Bandcamp URL.
 	GetLabelPlayerArtist(labelID uint) (*LabelPlayerArtist, error)
 	// GetLabelCatalog returns one page of the label's releases, newest first,
 	// and the size of the whole catalog.

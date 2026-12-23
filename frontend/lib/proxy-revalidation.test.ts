@@ -115,6 +115,7 @@ describe('show rules', () => {
     // server-renders each city's show counts, which a show mutation moves.
     '/scenes',
     '/scenes/[slug]',
+    '/labels/[slug]',
     '/artists/bright-eyes',
     '/artists/cursive',
   ]
@@ -179,6 +180,7 @@ describe('show rules', () => {
       // server-renders (PSY-1624) goes stale on exactly this path.
       '/scenes',
       '/scenes/[slug]',
+      '/labels/[slug]',
     ]
     await run({
       method: 'POST',
@@ -209,6 +211,7 @@ describe('show rules', () => {
       '/venues',
       '/scenes',
       '/scenes/[slug]',
+      '/labels/[slug]',
       '/collections/[slug]',
     ])
   })
@@ -304,6 +307,7 @@ describe('show rules', () => {
       '/venues',
       '/scenes',
       '/scenes/[slug]',
+      '/labels/[slug]',
     ])
   })
 })
@@ -555,7 +559,7 @@ describe('venue rules', () => {
 
   // Venue renames/deletes change the venue name embedded in show and
   // collection ISR payloads (releases don't credit venues).
-  const venueCascade = ['/shows', '/', '/shows/[slug]', '/collections/[slug]']
+  const venueCascade = ['/shows', '/', '/shows/[slug]', '/labels/[slug]', '/collections/[slug]']
 
   it('update revalidates the venue + list + rename cascade', async () => {
     await run({

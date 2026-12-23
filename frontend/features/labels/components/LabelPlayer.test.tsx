@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor } from '@testing-library/react'
 import { renderToString } from 'react-dom/server'
-import { QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClientProvider } from '@tanstack/react-query'
 import { createTestQueryClient, renderWithProviders } from '@/test/utils'
 import { labelQueryKeys } from '../api'
 import type { LabelPlayerArtist, LabelRosterPage } from '../types'
@@ -89,33 +89,58 @@ describe('LabelPlayer', () => {
     expect(mockFetch).not.toHaveBeenCalled()
   })
 
-  it('keeps the first pick, and its one lookup, when the refreshed roster names another', async () => {
+  /** The page seeds the roster stamped stale, so it is asked again on mount. */
+  function seededClient(player: LabelPlayerArtist) {
     const queryClient = createTestQueryClient()
-    const key = labelQueryKeys.rosterSummary('matador')
-    // Stamped stale, as the page seeds it, so the roster is asked again on mount.
-    queryClient.setQueryData(key, roster(pick()), { updatedAt: 1 })
-    const other = pick({ id: 2, name: 'Glass Orchard', bandcamp_embed_url: 'https://glass.bandcamp.com/album/x' })
-    mockApiRequest.mockResolvedValue(roster(other))
-    renderWithProviders(<LabelPlayer labelIdOrSlug="matador" />, { queryClient })
+    queryClient.setQueryData(labelQueryKeys.rosterSummary('matador'), roster(player), { updatedAt: 1 })
+    return queryClient
+  }
+  const other = pick({ id: 2, name: 'Glass Orchard', bandcamp_embed_url: 'https://glass.bandcamp.com/album/x' })
 
-    await waitFor(() =>
-      expect(queryClient.getQueryData<LabelRosterPage>(key)?.player_artist?.name).toBe('Glass Orchard')
-    )
+  it('looks up only the live roster pick, never the one it was seeded with', async () => {
+    let answer: (body: LabelRosterPage) => void = () => {}
+    mockApiRequest.mockReturnValue(new Promise<LabelRosterPage>(resolve => (answer = resolve)))
+    renderWithProviders(<LabelPlayer labelIdOrSlug="matador" />, { queryClient: seededClient(pick()) })
+
+    expect(screen.getByTestId('label-player-pending')).toBeInTheDocument()
+    expect(mockFetch).not.toHaveBeenCalled()
+
+    answer(roster(other))
+    await screen.findByTitle('Glass Orchard on Bandcamp')
+    expect(lookups()).toEqual([other.bandcamp_embed_url])
+  })
+
+  it('keeps its pick when a later read names another, and stops dating it', async () => {
+    mockApiRequest.mockResolvedValueOnce(roster(pick())).mockResolvedValueOnce(roster(other))
+    const { queryClient } = renderWithProviders(<LabelPlayer labelIdOrSlug="matador" />)
     await screen.findByTitle('Pale Harbor on Bandcamp')
-    expect(screen.getByTestId('label-player').textContent).toBe('Bandcamp · Pale Harbor')
+
+    await act(() => queryClient.refetchQueries({ queryKey: labelQueryKeys.rosterSummary('matador') }))
+    await waitFor(() =>
+      expect(screen.getByTestId('label-player').textContent).toBe('Bandcamp · Pale Harbor')
+    )
+    expect(screen.getByTitle('Pale Harbor on Bandcamp')).toBeInTheDocument()
     expect(lookups()).toEqual([ALBUM_URL])
   })
 
-  it('dates the caption from the refreshed roster, not the rows it was seeded with', async () => {
-    const queryClient = createTestQueryClient()
-    queryClient.setQueryData(labelQueryKeys.rosterSummary('matador'), roster(pick()), { updatedAt: 1 })
-    const next = { ...pick().next_show!, id: 51, event_date: '2027-01-09', venue_city: 'Seattle' }
-    mockApiRequest.mockResolvedValue(roster(pick({ next_show: next })))
-    renderWithProviders(<LabelPlayer labelIdOrSlug="matador" />, { queryClient })
+  it('plays the seeded pick when the live read fails', async () => {
+    mockApiRequest.mockRejectedValue(new Error('down'))
+    renderWithProviders(<LabelPlayer labelIdOrSlug="matador" />, { queryClient: seededClient(pick()) })
+    await screen.findByTitle('Pale Harbor on Bandcamp')
+    expect(lookups()).toEqual([ALBUM_URL])
+  })
 
-    await waitFor(() =>
-      expect(screen.getByTestId('label-player')).toHaveTextContent('playing Sat, Jan 9 in Seattle')
-    )
+  it('does not repeat a failed lookup when the browser reconnects', async () => {
+    mockFetch.mockImplementation(async () => new Response('{}', { status: 429 }))
+    mockApiRequest.mockResolvedValue(roster(pick()))
+    renderWithProviders(<LabelPlayer labelIdOrSlug="matador" />)
+    await screen.findByRole('link', { name: 'Listen to Pale Harbor on Bandcamp' })
+
+    await act(async () => {
+      onlineManager.setOnline(false)
+      onlineManager.setOnline(true)
+    })
+    await waitFor(() => expect(mockApiRequest).toHaveBeenCalled())
     expect(lookups()).toEqual([ALBUM_URL])
   })
 
@@ -139,7 +164,7 @@ describe('LabelPlayer', () => {
         <LabelPlayer labelIdOrSlug="matador" />
       </QueryClientProvider>
     )
-    expect(html).toContain('Pale Harbor')
+    expect(html).toContain('label-player')
     expect(mockFetch).not.toHaveBeenCalled()
   })
 })

@@ -447,7 +447,7 @@ type GetLabelRosterResponse struct {
 		Count   int                              `json:"count" doc:"Number of artists in this response"`
 		Total   int64                            `json:"total" doc:"Number of artists on the whole roster"`
 		// Picked over the whole roster, so it does not depend on the page.
-		PlayerArtist *contracts.LabelPlayerArtist `json:"player_artist,omitempty" doc:"The one roster artist whose stored Bandcamp page the label page plays: the soonest-playing artist with a playable Bandcamp URL, else the first such artist by name. Picked over the whole roster. Present only on a paged read's first page (limit set, offset 0), and absent when no roster artist has a playable URL."`
+		PlayerArtist *contracts.LabelPlayerArtist `json:"player_artist,omitempty" doc:"The one roster artist whose stored Bandcamp page the label page plays: the soonest-playing artist with a playable Bandcamp URL, else the first such artist by name. Picked over the whole roster. Present only on a paged read's first page (limit set, offset 0), and absent when no pick was made: no playable URL was found, or the pick failed."`
 	}
 }
 
