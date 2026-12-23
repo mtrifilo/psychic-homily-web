@@ -14,7 +14,7 @@ export {
   type CreateFestivalInput,
   type UpdateFestivalInput,
   type AddFestivalArtistInput,
-  type UpdateFestivalArtistInput,
+  type UpdateLineupEntryInput,
   type AddFestivalVenueInput,
   useCreateFestival,
   useUpdateFestival,

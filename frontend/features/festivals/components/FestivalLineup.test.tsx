@@ -105,6 +105,19 @@ describe('FestivalLineup', () => {
     expect(names).toEqual(['Old Guess', 'Plain'])
   })
 
+  it('names an artist once when no days are shown, at the highest level', () => {
+    render(
+      <FestivalLineup
+        artists={[
+          makeArtist({ id: 1, artist_id: 7, artist_name: 'Phish', billing_tier: 'headliner', day_date: '2025-05-09' }),
+          makeArtist({ id: 2, artist_id: 7, artist_name: 'Phish', billing_tier: 'not_stated' }),
+        ]}
+      />
+    )
+    expect(screen.getAllByText('Phish')).toHaveLength(1)
+    expect(screen.getByRole('heading', { level: 4 })).toHaveTextContent('Headliner')
+  })
+
   describe('multiDay grouping', () => {
     it('renders a day header per distinct day_date', () => {
       render(

@@ -688,8 +688,10 @@ func (s *FestivalService) checkLineupDayFree(festivalID, artistID uint, dayDate 
 	if dayDate != nil {
 		query = query.Where("(day_date IS NULL OR day_date = ?)", *dayDate)
 	}
+	// Both rows match when a merge left a dated row beside one with no day: the
+	// same day comes first, so a repeat is reported as a repeat.
 	var taken []catalogm.FestivalArtist
-	if err := query.Limit(1).Find(&taken).Error; err != nil {
+	if err := query.Order("day_date ASC NULLS LAST").Limit(1).Find(&taken).Error; err != nil {
 		return fmt.Errorf("failed to check existing festival artist: %w", err)
 	}
 	if len(taken) == 0 {

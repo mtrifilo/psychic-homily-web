@@ -421,6 +421,10 @@ func (s *FestivalMultiDaySuite) TestMergeArtists_KeepsDaysTheCanonicalLacks() {
 	s.Equal([]string{friday, sunday}, s.days(onlyDupe, canonical))
 	s.Equal(int64(4), result.FestivalsMoved, "festivals, not rows")
 
+	// Re-adding a day the merged pair already has is a repeat.
+	_, err = s.tryPlay(canonicalUndated, canonical, friday, "")
+	s.requireAlreadyInLineup(err)
+
 	// The pair a merge leaves is still editable: resending a row's own day is
 	// not a change, and the row with no day can be removed.
 	own, stage := friday, "Main"

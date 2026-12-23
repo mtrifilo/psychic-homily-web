@@ -430,6 +430,41 @@ describe("linkArtistsToFestival", () => {
     expect(fetchCalls.some((c) => c.method === "DELETE")).toBe(false);
   });
 
+  test("replace mode removes nothing when two spellings are one act with and without a day", async () => {
+    setupFestivalMock();
+    setupFestivalArtistsMock([
+      { id: 901, artist_id: 10, artist_name: "Pavement", day_date: "2026-04-10" },
+    ]);
+    setupArtistSearchMock({
+      "Pavement": { id: 10, name: "Pavement", slug: "pavement" },
+    });
+
+    const results = await linkArtistsToFestival(
+      "viva-phx-2026", [{ name: "Pavement", day_date: "2026-04-10" }, { name: "Pavements" }],
+      TEST_ENV, { confirm: true, replace: true },
+    );
+    expect(results.map((r) => r.action)).toEqual(["error"]);
+    expect(fetchCalls.some((c) => c.method === "DELETE")).toBe(false);
+  });
+
+  test("a refused day is an error, not already linked", async () => {
+    setupFestivalMock();
+    setupArtistSearchMock({
+      "Pavement": { id: 10, name: "Pavement", slug: "pavement" },
+    });
+    addMockRouteWithStatus("POST", /\/festivals\/42\/artists$/, 422, () => ({
+      message: "artist already in festival lineup with no day: set the day on that entry first",
+    }));
+
+    const results = await linkArtistsToFestival(
+      "viva-phx-2026", [{ name: "Pavement", day_date: "2026-04-10" }], TEST_ENV,
+      { confirm: true, replace: false },
+    );
+    expect(results).toHaveLength(1);
+    expect(results[0].action).toBe("error");
+    expect(results[0].error).toContain("set the day on that entry first");
+  });
+
   test("replace mode links nothing when the lineup cannot be read", async () => {
     setupFestivalMock();
     addMockRouteWithStatus("GET", /\/festivals\/42\/artists$/, 500, () => ({

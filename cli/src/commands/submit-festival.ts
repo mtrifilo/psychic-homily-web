@@ -622,8 +622,21 @@ export async function submitFestivals(
   if (errored > 0) {
     display.error(`${errored} error(s)`);
   }
+  const lineupErrors = results.reduce((sum, r) => sum + lineupErrorCount(r), 0);
+  if (lineupErrors > 0) {
+    display.error(`${lineupErrors} lineup error(s)`);
+  }
 
   return results;
+}
+
+/**
+ * How many of a festival's lineup entries the API refused. `action` describes
+ * the festival itself, so a run that lost entries can still be "updated" or
+ * "skipped"; callers that report failure must count these too.
+ */
+export function lineupErrorCount(result: FestivalResult): number {
+  return (result.artistResults ?? []).filter((r) => r.action === "error").length;
 }
 
 /**
@@ -842,7 +855,7 @@ export async function runSubmitFestival(
 
   // `process.exitCode`, not `process.exit()`: entities written before a failure
   // still need their ISR revalidation flushed at the end of the run (PSY-1691).
-  const hasErrors = results.some((r) => r.action === "error");
+  const hasErrors = results.some((r) => r.action === "error" || lineupErrorCount(r) > 0);
   if (hasErrors) {
     process.exitCode = 1;
   }

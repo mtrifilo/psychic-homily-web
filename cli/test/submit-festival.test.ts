@@ -1,7 +1,9 @@
 import { describe, test, expect, mock, spyOn, beforeEach, afterEach } from "bun:test";
 import * as display from "../src/lib/display";
+import { processBatch } from "../src/commands/batch";
 import {
   submitFestivals,
+  runSubmitFestival,
   parseFestivalInput,
   type FestivalResult,
 } from "../src/commands/submit-festival";
@@ -309,10 +311,11 @@ describe("submitFestivals", () => {
     for (const artists of [
       [{ name: "Khruangbin", day_date: "2026-02-30" }],
       [{ name: "Khruangbin" }, { name: "khruangbin", day_date: "2026-03-06" }],
+      [{ artist: "Khruangbin" }],
     ]) {
       const results = await submitFestivals([validFestival({ artists })] as any[], TEST_ENV, true);
       expect(results[0].action).toBe("error");
-      expect(results[0].error).toContain("day_date");
+      expect(results[0].error).toMatch(/day_date|needs a name/);
     }
     expect(fetchCalls.some((c) => c.method === "POST")).toBe(false);
   });
@@ -781,6 +784,30 @@ describe("submitFestivals", () => {
       action: "already_linked",
       artistId: 10,
     });
+  });
+
+  // The festival itself is "skipped", so only the lineup errors can fail the run.
+  test("a refused lineup entry fails the submit and the batch", async () => {
+    setupExistingFestivalMock();
+    addMockRoute("GET", /\/artists\/search/, () => ({
+      artists: [{ id: 10, name: "Khruangbin", slug: "khruangbin" }],
+    }));
+    // No route for the POST: the API answers it with an error.
+    const festival = validFestival({ artists: [{ name: "Khruangbin", day_date: "2026-03-06" }] });
+
+    const exitCodeBefore = process.exitCode;
+    try {
+      await runSubmitFestival(JSON.stringify(festival), TEST_ENV, true);
+      expect(process.exitCode).toBe(1);
+    } finally {
+      process.exitCode = exitCodeBefore ?? 0;
+    }
+
+    const batch = await processBatch(
+      [{ entity_type: "festival", ...festival }] as any[], TEST_ENV, true,
+    );
+    expect(batch.totalSkipped).toBe(1);
+    expect(batch.totalErrors).toBe(1);
   });
 
   test("skipped festival without artists/venues makes no mutation calls", async () => {

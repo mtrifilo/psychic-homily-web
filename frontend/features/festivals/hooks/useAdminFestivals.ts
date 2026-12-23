@@ -66,7 +66,7 @@ export interface AddFestivalArtistInput {
   venue_id?: number | null
 }
 
-export interface UpdateFestivalArtistInput {
+export interface UpdateLineupEntryInput {
   billing_tier?: string
   position?: number
   day_date?: string | null
@@ -195,7 +195,7 @@ export function useUpdateLineupEntry() {
     }: {
       festivalId: number
       entryId: number
-      data: UpdateFestivalArtistInput
+      data: UpdateLineupEntryInput
     }): Promise<FestivalArtist> => {
       return apiRequest<FestivalArtist>(
         festivalEndpoints.LINEUP_ENTRY(festivalId, entryId),

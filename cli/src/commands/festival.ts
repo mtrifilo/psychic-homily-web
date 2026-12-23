@@ -242,6 +242,17 @@ export async function linkArtistsToFestival(
     resolutions.push({ input: artist, resolved: match });
   }
 
+  // Two spellings can resolve to one artist, which the check by name misses.
+  const resolvedDayProblem = lineupDayProblem(
+    resolutions.flatMap((r) =>
+      r.resolved ? [{ name: r.resolved.name, day_date: r.input.day_date }] : [],
+    ),
+  );
+  if (resolvedDayProblem) {
+    display.error(resolvedDayProblem);
+    return [{ name: festival.name, action: "error", error: resolvedDayProblem }];
+  }
+
   // --- Step 4: Get existing artists (for replace mode preview) ---
   let existingArtists: LineupEntry[] = [];
   if (options.replace) {

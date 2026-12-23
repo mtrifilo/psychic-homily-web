@@ -86,6 +86,10 @@ export function lineupDayProblem(
 ): string | null {
   const dated = new Map<string, boolean>();
   for (const artist of artists) {
+    // The input is unchecked JSON, whatever its type says.
+    if (typeof artist?.name !== "string" || !artist.name.trim()) {
+      return "every entry in artists needs a name";
+    }
     if (artist.day_date && !isCalendarDate(artist.day_date)) {
       return `artist "${artist.name}" has invalid day_date "${artist.day_date}". Must be a date as YYYY-MM-DD`;
     }
