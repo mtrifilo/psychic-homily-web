@@ -13,6 +13,7 @@
     "test:coverage": "vitest run --coverage",
     "test:ui": "vitest --ui",
     "blog:new": "bun run scripts/new-blog-post.ts",
+    "tests:for-change": "bun run e2e/tools/tests-for-change.ts",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
     "test:e2e:debug": "playwright test --debug",
