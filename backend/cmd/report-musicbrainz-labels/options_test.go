@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -126,8 +128,6 @@ type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-func durationPtr(d time.Duration) *time.Duration { return &d }
-
 // Without --pace the run keeps the client's own pace of 1.1 s; --pace takes a
 // Go duration from 1.1 s to a minute and refuses anything else before any
 // work, naming MusicBrainz's rule for a pace too short.
@@ -158,7 +158,7 @@ func TestPaceFlag(t *testing.T) {
 		opts, err := parseFlags([]string{"--cache-dir", "c", "--out", "o.json", "--pace", short})
 		require.NoError(t, err, short)
 		_, err = validateOptions(opts)
-		assert.ErrorContains(t, err, "MusicBrainz allows one request a second per address", short)
+		assert.ErrorContains(t, err, "MusicBrainz's rule of one request a second per address", short)
 	}
 	for _, long := range []string{"1m0.001s", "61s", "5h"} {
 		opts, err := parseFlags([]string{"--cache-dir", "c", "--out", "o.json", "--pace", long})
@@ -197,7 +197,7 @@ func TestNewMusicBrainzAPI_KeepsThePaceGiven(t *testing.T) {
 		_, _ = w.Write([]byte(`{"release-count":0,"release-offset":0,"releases":[]}`))
 	}))
 	defer srv.Close()
-	opts, err := validateOptions(options{cacheDir: "c", outPath: "o.json", mbBaseURL: srv.URL, pace: durationPtr(2500 * time.Millisecond)})
+	opts, err := validateOptions(options{cacheDir: "c", outPath: "o.json", mbBaseURL: srv.URL, pace: ptr(2500 * time.Millisecond)})
 	require.NoError(t, err)
 	var declines pipeline.DeclineStats
 	api, _, err := newMusicBrainzAPI(opts, &declines)
@@ -212,4 +212,47 @@ func TestNewMusicBrainzAPI_KeepsThePaceGiven(t *testing.T) {
 	assert.GreaterOrEqual(t, arrivals[1].Sub(arrivals[0]), 2400*time.Millisecond)
 	assert.Equal(t, 1, declines.FirstTriesDeclined)
 	assert.Equal(t, 1, declines.RetriesSent)
+}
+
+// The counts of a run in which one page gives up after its first try and all
+// eleven retries are declined reach the text and the JSON unchanged, beside
+// the totals. The stats are given, since a give-up takes minutes at the
+// client's real back-off.
+func TestRequestCounts_AGiveUpReachesTheTextAndTheJSON(t *testing.T) {
+	counter := &countingTransport{}
+	counter.requests.Store(16)
+	stats := pipeline.DeclineStats{
+		Requests: 16, Declines: 13, Retries: 12,
+		FirstTriesSent: 4, FirstTriesDeclined: 2, RetriesSent: 12, RetriesDeclined: 11,
+	}
+	var in labelreport.Input
+	in.Run.PaceSeconds = 5
+	requestCounts(counter, &stats)(&in.Run)
+	report := labelreport.Build(in)
+
+	var out bytes.Buffer
+	labelreport.Print(&out, report)
+	for _, line := range []string{
+		"   HTTP requests sent:          16 (",
+		"   Declined by MusicBrainz:     13\n",
+		"   Sent again after a decline:  12\n",
+		"   Pace between request starts: 5 s\n",
+		"   First tries sent:            4, declined 2\n",
+		"   Retries sent:                12 of 12, declined 11\n",
+	} {
+		assert.Contains(t, out.String(), line)
+	}
+
+	raw, err := json.Marshal(report)
+	require.NoError(t, err)
+	var back struct {
+		Run map[string]any `json:"run"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &back))
+	for key, want := range map[string]float64{
+		"http_requests": 16, "declines": 13, "retries": 12, "pace_seconds": 5,
+		"first_tries_sent": 4, "first_tries_declined": 2, "retries_sent": 12, "retries_declined": 11,
+	} {
+		assert.InDelta(t, want, back.Run[key], 0, key)
+	}
 }
