@@ -11,8 +11,8 @@ import (
 )
 
 const (
-	// maxPayloadDepth bounds how deep walkPayload looks; what lies below is
-	// reported as one leaf without a value.
+	// maxPayloadDepth bounds how deep walkPayload looks; a container that lies
+	// deeper is visited as one tooDeep leaf.
 	maxPayloadDepth = 8
 
 	maxLoggedKeyPaths = 100
@@ -24,6 +24,9 @@ var (
 	plainKey       = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 	plainEventType = regexp.MustCompile(`^[A-Za-z]{1,40}\.[A-Za-z_]{1,40}$`)
 )
+
+// tooDeep is the leaf value that stands for a container below maxPayloadDepth.
+type tooDeep struct{}
 
 // payload is a decoded Railway webhook body. It stays a generic map because
 // Railway documents the deployment shape only.
@@ -91,8 +94,7 @@ func (p payload) keyPaths() []string {
 }
 
 // walkPayload visits every leaf in a stable order. Array items share the path
-// "name[]". An empty container, and one below maxPayloadDepth, is visited as a
-// leaf with a nil value.
+// "name[]". An empty container is visited as a leaf with a nil value.
 func walkPayload(p payload, visit func(path string, leaf any)) {
 	walkValue(map[string]any(p), "", 0, visit)
 }
@@ -100,8 +102,12 @@ func walkPayload(p payload, visit func(path string, leaf any)) {
 func walkValue(value any, path string, depth int, visit func(path string, leaf any)) {
 	switch typed := value.(type) {
 	case map[string]any:
-		if len(typed) == 0 || depth == maxPayloadDepth {
+		if len(typed) == 0 {
 			visit(path, nil)
+			return
+		}
+		if depth == maxPayloadDepth {
+			visit(path, tooDeep{})
 			return
 		}
 		keys := make([]string, 0, len(typed))
@@ -113,8 +119,12 @@ func walkValue(value any, path string, depth int, visit func(path string, leaf a
 			walkValue(typed[key], joinPath(path, key), depth+1, visit)
 		}
 	case []any:
-		if len(typed) == 0 || depth == maxPayloadDepth {
+		if len(typed) == 0 {
 			visit(path+"[]", nil)
+			return
+		}
+		if depth == maxPayloadDepth {
+			visit(path+"[]", tooDeep{})
 			return
 		}
 		for _, item := range typed {

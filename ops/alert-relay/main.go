@@ -18,19 +18,22 @@ func main() {
 		os.Exit(1)
 	}
 
-	client := newDiscordClient()
-	server := newServer(cfg.port, newRelay(
-		cfg.relaySecret,
-		newDiscordWebhook(cfg.productionWebhook, client),
-		newDiscordWebhook(cfg.stageWebhook, client),
-		log,
-	))
+	server := newServer(cfg.port, newRelayFromConfig(cfg, newDiscordClient(), log))
 
 	log.Info("listening", "port", cfg.port)
 	if err := server.ListenAndServe(); err != nil {
 		log.Error("server stopped", "reason", err.Error())
 		os.Exit(1)
 	}
+}
+
+func newRelayFromConfig(cfg config, client *http.Client, log *slog.Logger) *relay {
+	return newRelay(
+		cfg.relaySecret,
+		newDiscordWebhook(cfg.productionWebhook, client),
+		newDiscordWebhook(cfg.stageWebhook, client),
+		log,
+	)
 }
 
 // newServer bounds a slow caller. Reading a request and calling Discord

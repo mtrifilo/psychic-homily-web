@@ -42,7 +42,9 @@ var alertFields = []field{
 }
 
 // documentedEvents are the events whose payload shape Railway documents. The
-// message for any other event also lists the values it has no label for.
+// message for any other event, and for any payload without an environment name,
+// also lists the values it has no label for: the shape is then not the one
+// alertFields expects.
 var documentedEvents = map[string]bool{
 	"Deployment.crashed":    true,
 	"Deployment.oom_killed": true,
@@ -80,12 +82,21 @@ func renderAlert(p payload) string {
 	return m.String()
 }
 
-// addExtraFields lists the payload's other values by path. Ids are left out:
-// they say nothing to a reader.
+// addExtraFields lists the payload's other values by path. An id is left out
+// when a name stands next to it, since the name says more to a reader.
 func addExtraFields(m *messageBuilder, p payload, shownPaths map[string]bool) {
+	present := map[string]bool{}
+	walkPayload(p, func(path string, _ any) { present[path] = true })
+	hasNameBesideID := func(path string) bool {
+		if path != "id" && !strings.HasSuffix(path, ".id") {
+			return false
+		}
+		return present[strings.TrimSuffix(path, "id")+"name"]
+	}
+
 	listed, omitted := 0, 0
 	walkPayload(p, func(path string, leaf any) {
-		if shownPaths[path] || path == "id" || strings.HasSuffix(path, ".id") {
+		if shownPaths[path] || hasNameBesideID(path) {
 			return
 		}
 		value := codeSpan(leafText(leaf), fieldLimit)
@@ -124,6 +135,8 @@ func leafText(leaf any) string {
 		return typed.String()
 	case bool:
 		return fmt.Sprint(typed)
+	case tooDeep:
+		return "(nested too deep to show)"
 	default:
 		return ""
 	}

@@ -77,6 +77,11 @@ func webhookID(name, raw string) (string, error) {
 	}
 	invalid := fmt.Errorf("%s is not an https discord.com or discordapp.com /api/webhooks/ URL", name)
 
+	// url.Parse does not report a bare trailing "?" or "#", but either would
+	// break the query that discordWebhook.post appends.
+	if strings.ContainsAny(raw, "?#") {
+		return "", invalid
+	}
 	// The parse error is dropped because its text holds the URL.
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -86,7 +91,7 @@ func webhookID(name, raw string) (string, error) {
 	if u.Scheme != "https" || (host != "discord.com" && host != "discordapp.com") {
 		return "", invalid
 	}
-	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	if u.User != nil {
 		return "", invalid
 	}
 	match := webhookPath.FindStringSubmatch(u.EscapedPath())

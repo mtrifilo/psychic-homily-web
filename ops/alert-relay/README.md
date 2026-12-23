@@ -7,7 +7,7 @@ and posts each alert to the Discord channel for its environment.
 | `resource.environment.name` | Channel |
 | --- | --- |
 | exactly `stage` | stage |
-| anything else, missing, or an unreadable body | production |
+| anything else, missing, or a body that is not a JSON object | production |
 
 It is a Go module of its own, standard library only. It is not part of the
 backend module or the backend image. It runs in its own Railway project, so an
@@ -24,6 +24,7 @@ outage in the watched project does not take the alerts down with it.
 | 204 | Discord confirmed the message |
 | 400 | the body could not be read |
 | 401 | the secret is missing or wrong |
+| 404 | the path is neither `/railway` nor `/health` |
 | 405 | the method is not `POST` |
 | 413 | the body is over 1 MiB |
 | 502 | Discord did not confirm the message |
@@ -40,13 +41,15 @@ outage in the watched project does not take the alerts down with it.
 The service refuses to start when one of the first three is missing, when a
 webhook is not an `https://discord.com/api/webhooks/...` or
 `https://discordapp.com/api/webhooks/...` URL, or when both are the same
-webhook. Its log names the variable and never the value.
+webhook. It also refuses a secret that starts or ends with white space. Its log
+names the variable and never the value.
 
 ## Deploy
 
 1. In a Railway project other than the watched one, create a service from this
    repository with the root directory `ops/alert-relay`. Railway builds the
-   `Dockerfile` there.
+   `Dockerfile` there. Set the watch path to `/ops/alert-relay/**`, so that
+   other merges do not restart the relay.
 2. Set the three variables above. Set the health check path to `/health`.
 3. Give the service a public domain and open `/health` on it.
 4. Send a stage and a production test alert with `curl`, as below, and check
@@ -67,19 +70,21 @@ From [Railway's webhook docs](https://docs.railway.com/observability/webhooks),
 read on 2026-12-23:
 
 - A delivery that does not get a 2xx or 3xx is retried up to 3 times. After
-  that the alert is lost to Discord, and the relay's log has a line
-  `alert not delivered` for each attempt.
+  that the alert reaches no channel. The relay's log then has a line for each
+  attempt: `alert not delivered` when Discord did not confirm it, or
+  `alert refused` with the reason for a 400, 401, 404, 405 or 413. A 404 or 405
+  is logged only when the request held the secret.
 - After 100 failures in 6 hours, Railway stops sending to the URL for 24 hours.
   Every answer outside 2xx and 3xx counts, whichever environment the alert came
   from. So a deleted stage webhook or a wrong secret can also stop production
-  alerts: act on the first `alert not delivered` or `request refused` line.
+  alerts: act on the first of those log lines.
 - When Discord accepts a message but its answer is late, the retry posts the
   alert a second time.
 
 Railway documents the payload of a deployment event only. The message for any
-other event also lists the payload's remaining values. When a payload has no
-environment name, the log line `payload has no environment name` lists the
-payload's key paths, without values.
+other event, and for a payload without an environment name, also lists up to 15
+of the remaining values. When a payload has no environment name, the log line
+`payload has no environment name` lists the payload's key paths, without values.
 
 ## Test
 
@@ -90,4 +95,5 @@ go test -race ./...
 docker build -t alert-relay .
 ```
 
-CI does not run these tests. Run them before you change this folder.
+CI does not run these tests. Run them after every change to this folder, before
+you push.

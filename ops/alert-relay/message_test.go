@@ -27,8 +27,8 @@ func TestRenderDocumentedDeployment(t *testing.T) {
 func TestRenderListsValuesOfUndocumentedEvents(t *testing.T) {
 	for _, eventType := range []string{"VolumeAlert.triggered", "Monitor.triggered", "Monitor.resolved", "Something.new"} {
 		t.Run(eventType, func(t *testing.T) {
-			got := renderAlert(mustParse(t, `{"type":"`+eventType+`","resource":{"id":"r-1",
-				"environment":{"name":"production"},"volume":{"name":"data"}},
+			got := renderAlert(mustParse(t, `{"type":"`+eventType+`","resource":{
+				"environment":{"id":"e-1","name":"production"},"volume":{"name":"data"},"disk":{"id":"disk-1"}},
 				"details":{"percent":71.50,"over":true,"tags":["a","b"],"none":null}}`))
 			for _, line := range []string{
 				"**Railway alert** `" + eventType + "`",
@@ -38,13 +38,14 @@ func TestRenderListsValuesOfUndocumentedEvents(t *testing.T) {
 				"`details.over`: `true`",
 				"`details.tags[]`: `a`",
 				"`details.tags[]`: `b`",
+				"`resource.disk.id`: `disk-1`",
 			} {
 				if !strings.Contains(got, line) {
 					t.Errorf("missing %q in:\n%s", line, got)
 				}
 			}
-			if strings.Contains(got, "r-1") || strings.Contains(got, "none") {
-				t.Errorf("an id or an empty value is shown in:\n%s", got)
+			if strings.Contains(got, "e-1") || strings.Contains(got, "none") {
+				t.Errorf("the id of a named object or an empty value is shown in:\n%s", got)
 			}
 			if strings.Count(got, "data`") != 1 {
 				t.Errorf("a labelled value is repeated in:\n%s", got)
@@ -59,6 +60,20 @@ func TestRenderSaysWhenBasicsAreMissing(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}
+	}
+}
+
+func TestRenderListsValuesOfDocumentedEventsWithoutEnvironment(t *testing.T) {
+	got := renderAlert(mustParse(t, `{"type":"Deployment.failed","resource":{"env":"stage"}}`))
+	if !strings.Contains(got, "`resource.env`: `stage`") {
+		t.Errorf("the value that shows where the environment went is missing:\n%s", got)
+	}
+}
+
+func TestRenderSaysWhenValuesAreNestedTooDeep(t *testing.T) {
+	deep := strings.Repeat(`{"a":`, maxPayloadDepth+1) + `1` + strings.Repeat(`}`, maxPayloadDepth+1)
+	if got := renderAlert(mustParse(t, deep)); !strings.Contains(got, "nested too deep to show") {
+		t.Errorf("the message does not mention the hidden value:\n%s", got)
 	}
 }
 

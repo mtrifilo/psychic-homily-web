@@ -54,6 +54,8 @@ func TestLoadConfigRefuses(t *testing.T) {
 		{"path traversal", envStageWebhook, "https://discord.com/api/webhooks/222/../hush-value"},
 		{"escaped slash", envStageWebhook, "https://discord.com/api/webhooks/222/hush-value%2Fx"},
 		{"query", envStageWebhook, "https://discord.com/api/webhooks/222/hush-value?wait=false"},
+		{"bare question mark", envStageWebhook, "https://discord.com/api/webhooks/222/hush-value?"},
+		{"bare hash", envStageWebhook, "https://discord.com/api/webhooks/222/hush-value#"},
 		{"does not parse", envStageWebhook, "https://discord.com/api/webhooks/222/hush-value\x7f"},
 		{"same webhook on the other host", envStageWebhook, "https://discordapp.com/api/webhooks/111/hush-value"},
 	}

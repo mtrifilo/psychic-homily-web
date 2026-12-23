@@ -52,6 +52,7 @@ func (s *relay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/railway":
 		s.serveRailway(w, r)
 	default:
+		s.logMisdirected(r)
 		http.Error(w, "not found", http.StatusNotFound)
 	}
 }
@@ -66,11 +67,12 @@ func (s *relay) serveHealth(w http.ResponseWriter, r *http.Request) {
 
 func (s *relay) serveRailway(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
+		s.logMisdirected(r)
 		refuseMethod(w, http.MethodPost)
 		return
 	}
 	if !s.authorized(r) {
-		s.log.Warn("request refused: missing or wrong secret header")
+		s.log.Error("alert refused: missing or wrong secret header")
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -97,6 +99,15 @@ func (s *relay) serveRailway(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log.Info("alert delivered", "event_type", alert.eventType, "channel", alert.channelName)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// logMisdirected reports a request that knows the secret but has the wrong path
+// or method, which means the webhook is set up wrong. Other such requests are
+// internet noise.
+func (s *relay) logMisdirected(r *http.Request) {
+	if s.authorized(r) {
+		s.log.Error("alert refused: wrong path or method")
+	}
 }
 
 // authorized compares hashes, so neither the time nor the length check gives
