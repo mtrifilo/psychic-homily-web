@@ -40,6 +40,20 @@ import type {
 } from '../types'
 
 /**
+ * How many of the bill's first artists, in bill order (headliners, then
+ * support), have a link that prefetches the whole artist page rather than
+ * only its shell. An artist without a page still takes its place. A full
+ * prefetch lets a click show the artist at once, and costs one dynamic server
+ * render of the artist page per link per show view, so a long bill is capped.
+ */
+const FULL_PREFETCH_BILL_ARTISTS = 10
+
+/** The `prefetch` for the link of the artist at `billPosition` (0-based). */
+function billLinkPrefetch(billPosition: number): true | undefined {
+  return billPosition < FULL_PREFETCH_BILL_ARTISTS ? true : undefined
+}
+
+/**
  * Support-line annotations, keyed by `set_type`.
  *
  * `opener` is deliberately absent, and the reason has CHANGED without the
@@ -436,6 +450,7 @@ export function ShowHeader({
               {artist.slug ? (
                 <Link
                   href={`/artists/${artist.slug}`}
+                  prefetch={billLinkPrefetch(index)}
                   className="hover:text-link transition-colors"
                 >
                   {artist.name}
@@ -474,6 +489,7 @@ export function ShowHeader({
                   {artist.slug ? (
                     <Link
                       href={`/artists/${artist.slug}`}
+                      prefetch={billLinkPrefetch(effectiveHeadliners.length + index)}
                       className={ENTITY_LINK_CLASS.accent}
                     >
                       {artist.name}
