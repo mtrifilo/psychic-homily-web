@@ -413,7 +413,7 @@ Panel: Saboteur · Future-Maintainer · Security<· Completeness>. Reviewers ran
 ## Test plan
 - [x] `bun run typecheck` — clean
 - [x] `bun run test:run features/<scope>` — N/N passing
-- [x] `bun run lint` — 0 errors (frontend diffs; the CI Frontend Lint gate)
+- [x] `bun run lint`: exit 0 (frontend diffs; no errors, warnings within the limit; the CI Frontend Lint gate)
 - [x] `/code-review` — <outcome>
 - [x] `/adversarial-review` — <CLEAN | CONCERNS addressed; fixes in separate commit `<sha>`>
 - [x] `/psy-self-review` — <outcome: clean / N findings addressed>

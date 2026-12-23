@@ -628,9 +628,10 @@ jobs:
           echo "All 4 frontend unit-test shards passed."
 
   # Frontend ESLint gate. Fails on any error, and on more warnings than the
-  # `--max-warnings` number in frontend/package.json's `lint` script. That
-  # number is the count on main: a change that removes warnings lowers it, and
-  # one that has to add a warning raises it in the same pull request.
+  # `--max-warnings` number in frontend/package.json's `lint` script. Lint
+  # does not notice when the count drops, so a change that removes warnings
+  # lowers the number by hand; one that has to add a warning raises it, in the
+  # same pull request.
   # Branch-protection / required-check config is handled outside this workflow.
   frontend-lint:
     name: Frontend Lint
