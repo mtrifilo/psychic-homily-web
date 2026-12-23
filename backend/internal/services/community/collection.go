@@ -3342,8 +3342,9 @@ func (s *CollectionService) AddTagToCollection(slug string, userID uint, req *co
 }
 
 // RemoveTagFromCollection removes a tag from a collection (PSY-354). Same
-// edit-access rule as AddTagToCollection. Idempotency is delegated to the
-// tag service — removing a non-existent application returns ErrEntityTagNotFound.
+// edit-access rule as AddTagToCollection. The tag service then decides who may
+// remove the application itself, and answers ErrEntityTagNotFound for one that
+// does not exist.
 func (s *CollectionService) RemoveTagFromCollection(slug string, tagID uint, userID uint) (uint, error) {
 	if s.db == nil {
 		return 0, fmt.Errorf("database not initialized")

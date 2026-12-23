@@ -1778,6 +1778,49 @@ func (s *CollectionHandlerIntegrationSuite) TestCollectionTagEndpointsInheritCre
 	testhelpers.AssertHumaError(s.T(), err, 403)
 }
 
+// The collection routes inherit the tag service's ownership rule: neither the
+// collection's creator nor a collaborator removes a descriptive tag the other
+// one added, and each still removes their own.
+func (s *CollectionHandlerIntegrationSuite) TestRemoveCollectionTag_OnlyAdder() {
+	creator := testhelpers.CreateTestUser(s.deps.DB)
+	collaborator := testhelpers.CreateTestUser(s.deps.DB)
+	s.promoteContributorForTags(creator)
+	s.promoteContributorForTags(collaborator)
+	coll := s.createCollectionViaService(creator, "Collaborative Tags", true)
+	s.Require().NoError(s.deps.DB.Table("collections").Where("id = ?", coll.ID).
+		Update("collaborative", true).Error)
+
+	apply := func(user *authm.User, name string) uint {
+		tag := &catalogm.Tag{Name: name, Slug: name, Category: catalogm.TagCategoryOther}
+		s.Require().NoError(s.deps.DB.Create(tag).Error)
+		req := &AddCollectionTagHandlerRequest{Slug: coll.Slug}
+		req.Body.TagID = tag.ID
+		_, err := s.handler.AddCollectionTagHandler(testhelpers.CtxWithUser(user), req)
+		s.Require().NoError(err)
+		return tag.ID
+	}
+	remove := func(user *authm.User, tagID uint) error {
+		_, err := s.handler.RemoveCollectionTagHandler(testhelpers.CtxWithUser(user), &RemoveCollectionTagHandlerRequest{
+			Slug:  coll.Slug,
+			TagID: fmt.Sprintf("%d", tagID),
+		})
+		return err
+	}
+
+	creatorTag := apply(creator, "creator-pick")
+	collaboratorTag := apply(collaborator, "collaborator-pick")
+
+	testhelpers.AssertHumaError(s.T(), remove(creator, collaboratorTag), 403)
+	testhelpers.AssertHumaError(s.T(), remove(collaborator, creatorTag), 403)
+	var applied int64
+	s.Require().NoError(s.deps.DB.Model(&catalogm.EntityTag{}).
+		Where("entity_type = ? AND entity_id = ?", catalogm.TagEntityCollection, coll.ID).Count(&applied).Error)
+	s.Equal(int64(2), applied, "the refusals removed nothing")
+
+	s.Require().NoError(remove(creator, creatorTag))
+	s.Require().NoError(remove(collaborator, collaboratorTag))
+}
+
 func (s *CollectionHandlerIntegrationSuite) TestRemoveCollectionTag_NoAuth() {
 	user := testhelpers.CreateTestUser(s.deps.DB)
 	s.promoteContributorForTags(user)

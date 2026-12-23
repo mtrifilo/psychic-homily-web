@@ -696,8 +696,9 @@ func NormalizeTagName(name string) string {
 	return name
 }
 
-// RemoveTagFromEntity removes a tag from an entity. userID is the caller, whose
-// standing decides whether a tier-gated category may be touched.
+// RemoveTagFromEntity removes a tag from an entity, with its votes. userID is
+// the caller. A tier-gated category answers to requireMembershipTier, whoever
+// applied the tag; every other category answers to requireRemovableBy.
 func (s *TagService) RemoveTagFromEntity(tagID uint, entityType string, entityID uint, userID uint) error {
 	if s.db == nil {
 		return fmt.Errorf("database not initialized")
@@ -705,16 +706,18 @@ func (s *TagService) RemoveTagFromEntity(tagID uint, entityType string, entityID
 
 	// The membership gate in the other direction: stripping the booker that did
 	// put on a show is the same claim about a named party as attaching one that
-	// did not.
+	// did not. It precedes the lookup of the application, so a caller below the
+	// tier gets one answer whether or not the tag is applied.
 	//
-	// A tag id matching no row falls through to the delete, which answers "not
-	// applied" as it always has. Nothing that does not exist carries a category.
+	// A tag id matching no row falls through to that lookup, which answers "not
+	// applied". Nothing that does not exist carries a category.
 	var tag catalogm.Tag
 	err := s.db.Select("id", "category").First(&tag, tagID).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return fmt.Errorf("failed to get tag: %w", err)
 	}
-	if err == nil && catalogm.IsTierGatedTagCategory(tag.Category) {
+	tierGated := err == nil && catalogm.IsTierGatedTagCategory(tag.Category)
+	if tierGated {
 		caller, loadErr := s.loadCallerTier(userID)
 		if loadErr != nil {
 			return loadErr
@@ -724,24 +727,77 @@ func (s *TagService) RemoveTagFromEntity(tagID uint, entityType string, entityID
 		}
 	}
 
-	result := s.db.Where("tag_id = ? AND entity_type = ? AND entity_id = ?", tagID, entityType, entityID).
-		Delete(&catalogm.EntityTag{})
-	if result.Error != nil {
-		return fmt.Errorf("failed to remove tag from entity: %w", result.Error)
-	}
-	if result.RowsAffected == 0 {
+	var application catalogm.EntityTag
+	err = s.db.Where("tag_id = ? AND entity_type = ? AND entity_id = ?", tagID, entityType, entityID).
+		First(&application).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return apperrors.ErrEntityTagNotFound(tagID, entityType, entityID)
 	}
+	if err != nil {
+		return fmt.Errorf("failed to get entity tag: %w", err)
+	}
+	if !tierGated {
+		if ownerErr := s.requireRemovableBy(&application, userID); ownerErr != nil {
+			return ownerErr
+		}
+	}
 
-	// Decrement usage count atomically (floor at 0)
-	s.db.Model(&catalogm.Tag{}).Where("id = ? AND usage_count > 0", tagID).
-		Update("usage_count", gorm.Expr("usage_count - 1"))
+	return s.deleteTagApplication(&application)
+}
 
-	// Clean up votes for this tag-entity pair
-	s.db.Where("tag_id = ? AND entity_type = ? AND entity_id = ?", tagID, entityType, entityID).
-		Delete(&catalogm.TagVote{})
-
+// requireRemovableBy is the ownership rule for removing a tag application, and
+// the only place it is spelled: the user who applied the tag, or an admin. The
+// caller's row is read only when the caller did not apply the tag.
+func (s *TagService) requireRemovableBy(application *catalogm.EntityTag, userID uint) error {
+	if application.AddedByUserID == userID {
+		return nil
+	}
+	caller, err := s.loadCallerTier(userID)
+	if err != nil {
+		return err
+	}
+	if !caller.IsAdmin {
+		return apperrors.ErrEntityTagRemoveForbidden()
+	}
 	return nil
+}
+
+// deleteTagApplication deletes the application it is given, its votes and its
+// share of usage_count, or nothing at all.
+//
+// The delete matches the row's id AND its tag and entity. The id keeps it off a
+// later application of the same tag by somebody else, which the caller was
+// never authorized against; the rest keeps it off a row that a merge has moved
+// to another tag or entity since it was read.
+//
+// The tag row is written FIRST because entity deletion and tag merging lock tag
+// rows before entity_tags rows, and the opposite order here could deadlock with
+// them.
+func (s *TagService) deleteTagApplication(application *catalogm.EntityTag) error {
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		// Floored at 0: the counter is known to drift.
+		if err := tx.Model(&catalogm.Tag{}).Where("id = ?", application.TagID).
+			Update("usage_count", gorm.Expr("GREATEST(usage_count - 1, 0)")).Error; err != nil {
+			return fmt.Errorf("failed to release tag usage count: %w", err)
+		}
+
+		result := tx.Where("id = ? AND tag_id = ? AND entity_type = ? AND entity_id = ?",
+			application.ID, application.TagID, application.EntityType, application.EntityID).
+			Delete(&catalogm.EntityTag{})
+		if result.Error != nil {
+			return fmt.Errorf("failed to remove tag from entity: %w", result.Error)
+		}
+		if result.RowsAffected == 0 {
+			return apperrors.ErrEntityTagNotFound(application.TagID, application.EntityType, application.EntityID)
+		}
+
+		if err := tx.Where("tag_id = ? AND entity_type = ? AND entity_id = ?",
+			application.TagID, application.EntityType, application.EntityID).
+			Delete(&catalogm.TagVote{}).Error; err != nil {
+			return fmt.Errorf("failed to remove tag votes: %w", err)
+		}
+		return nil
+	})
 }
 
 // ListEntityTags lists all tags on an entity with vote counts.

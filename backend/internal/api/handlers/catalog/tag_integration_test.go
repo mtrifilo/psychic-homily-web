@@ -1022,6 +1022,45 @@ func (s *TagHandlerIntegrationSuite) TestRemoveTagFromEntity_Success() {
 	s.Empty(listResp.Body.Tags)
 }
 
+// Who may remove a tag somebody else applied, as the route answers it.
+func (s *TagHandlerIntegrationSuite) TestRemoveTagFromEntity_OnlyAdderOrAdmin() {
+	admin := testhelpers.CreateAdminUser(s.deps.DB)
+	tag := s.createTagViaHandler(admin, "post-punk", catalogm.TagCategoryGenre)
+	artist := testhelpers.CreateArtist(s.deps.DB, "Wire")
+	adder := testhelpers.CreateTestUser(s.deps.DB)
+	other := testhelpers.CreateUserWithTier(s.deps.DB, "trusted_contributor")
+
+	addReq := &AddTagToEntityRequest{
+		EntityType: catalogm.TagEntityArtist,
+		EntityID:   fmt.Sprintf("%d", artist.ID),
+	}
+	addReq.Body.TagID = tag.Body.ID
+	_, err := s.handler.AddTagToEntityHandler(testhelpers.CtxWithUser(adder), addReq)
+	s.Require().NoError(err)
+
+	removeReq := &RemoveTagFromEntityRequest{
+		EntityType: catalogm.TagEntityArtist,
+		EntityID:   fmt.Sprintf("%d", artist.ID),
+		TagID:      fmt.Sprintf("%d", tag.Body.ID),
+	}
+	_, err = s.handler.RemoveTagFromEntityHandler(testhelpers.CtxWithUser(other), removeReq)
+	testhelpers.AssertHumaError(s.T(), err, 403)
+
+	listReq := &ListEntityTagsRequest{
+		EntityType: catalogm.TagEntityArtist,
+		EntityID:   fmt.Sprintf("%d", artist.ID),
+	}
+	listResp, err := s.handler.ListEntityTagsHandler(s.deps.Ctx, listReq)
+	s.Require().NoError(err)
+	s.Require().Len(listResp.Body.Tags, 1, "a refused removal leaves the tag in place")
+
+	_, err = s.handler.RemoveTagFromEntityHandler(testhelpers.CtxWithUser(admin), removeReq)
+	s.Require().NoError(err)
+	listResp, err = s.handler.ListEntityTagsHandler(s.deps.Ctx, listReq)
+	s.Require().NoError(err)
+	s.Empty(listResp.Body.Tags)
+}
+
 func (s *TagHandlerIntegrationSuite) TestRemoveTagFromEntity_NotFound() {
 	user := testhelpers.CreateTestUser(s.deps.DB)
 	ctx := testhelpers.CtxWithUser(user)
