@@ -218,6 +218,22 @@ describe("config", () => {
       expect(await modeOf(path)).toBe(0o600);
     });
 
+    test("refuses to replace another user's file", async () => {
+      const path = join(tmpDir, "config.json");
+      await writeFile(path, "{}");
+      const { uid } = await stat(path);
+      const getuid = spyOn(process, "getuid").mockReturnValue(uid + 1);
+      try {
+        await expect(writeConfig(VALID_CONFIG)).rejects.toThrow(
+          "belongs to another user",
+        );
+      } finally {
+        getuid.mockRestore();
+      }
+      expect(await readFile(path, "utf8")).toBe("{}");
+      expect(await readdir(tmpDir)).toEqual(["config.json"]);
+    });
+
     test("removes its temporary file when the write fails", async () => {
       // A file cannot be renamed over a directory.
       await mkdir(join(tmpDir, "config.json"));
@@ -282,15 +298,23 @@ describe("config", () => {
     });
   });
 
-  test("init adds an environment, keeps the others, and makes the file owner-only", async () => {
+  test("init keeps every other environment, even one saved while it runs, and makes the file owner-only", async () => {
     const path = join(tmpDir, "config.json");
     await writeFile(path, JSON.stringify(VALID_CONFIG));
     await chmod(path, 0o644);
-    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async () =>
-      Response.json({
+    const stage = { url: "http://127.0.0.1:1", token: "phk_stage" };
+    const withStage = {
+      ...VALID_CONFIG,
+      environments: { ...VALID_CONFIG.environments, stage },
+    };
+    // Each network call stands in for another ph process saving "stage".
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async () => {
+      await writeFile(path, JSON.stringify(withStage));
+      return Response.json({
         success: true,
         user: { id: 1, username: "tester", is_admin: true },
-      })) as unknown as typeof fetch);
+      });
+    }) as unknown as typeof fetch);
     try {
       await capture(() =>
         runInit({ url: "http://127.0.0.1:1", token: "phk_new", name: "local" }),
@@ -301,7 +325,7 @@ describe("config", () => {
     expect(await loadConfig()).toEqual({
       ...VALID_CONFIG,
       environments: {
-        ...VALID_CONFIG.environments,
+        ...withStage.environments,
         local: { url: "http://127.0.0.1:1", token: "phk_new" },
       },
     });

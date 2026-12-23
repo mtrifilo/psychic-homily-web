@@ -24,7 +24,8 @@ function getConfigFile(): string {
 
 /**
  * Read the config file for a command, warning on stderr when other local users
- * can read it, or change it and so redirect where a token is sent. Returns defaults if there is no file; throws if there is one
+ * can read it, or change it and so redirect where a token is sent. Only the
+ * file's own mode is checked, not its directory's. Returns defaults if there is no file; throws if there is one
  * that cannot be used (see loadConfig).
  */
 export async function readConfig(): Promise<PHConfig> {
@@ -79,6 +80,10 @@ async function loadConfigFile(): Promise<{
   return { config: parseConfig(path, bytes), mode };
 }
 
+/**
+ * Checks the outer shape only. One damaged environment entry does not make the
+ * file unusable, so `ph init` can still replace that entry and keep the rest.
+ */
 function parseConfig(path: string, bytes: Uint8Array): PHConfig {
   let parsed: unknown;
   try {
@@ -120,7 +125,7 @@ export async function writeConfig(config: PHConfig): Promise<void> {
     if (err instanceof ConfigFileError) throw err;
     throw new ConfigFileError(
       `Could not write config file ${getConfigFile()}; it is unchanged. ` +
-        `Its directory must be writable. ${(err as Error).message}`,
+        (err as Error).message,
     );
   }
 }
@@ -128,7 +133,7 @@ export async function writeConfig(config: PHConfig): Promise<void> {
 async function replaceConfigFile(config: PHConfig): Promise<void> {
   await mkdir(getConfigDir(), { recursive: true, mode: OWNER_ONLY_DIR });
   const target = await resolveWriteTarget(getConfigFile());
-  const owner = await foreignOwner(target);
+  await assertOwnFile(target);
   const temp = join(
     dirname(target),
     `.config.json.${randomBytes(8).toString("hex")}.tmp`,
@@ -137,9 +142,6 @@ async function replaceConfigFile(config: PHConfig): Promise<void> {
   const file = await open(temp, "wx", OWNER_ONLY_FILE);
   try {
     try {
-      // The rename installs a new file, which under sudo would be root's and
-      // shut the config's owner out.
-      if (owner) await file.chown(owner.uid, owner.gid);
       await file.writeFile(JSON.stringify(config, null, 2) + "\n");
       // Without this a power loss can leave the rename on disk but not the data.
       await file.sync();
@@ -166,16 +168,24 @@ async function resolveWriteTarget(path: string): Promise<string> {
   }
 }
 
-/** Who owns the existing file, when that is not the user running ph. */
-async function foreignOwner(
-  path: string,
-): Promise<{ uid: number; gid: number } | null> {
+/**
+ * The rename installs a file owned by whoever runs ph. Over another user's file
+ * (`sudo ph`, or a shared directory) that would shut its owner out of a 0600
+ * config, so refuse.
+ */
+async function assertOwnFile(path: string): Promise<void> {
+  let owner: number;
   try {
-    const { uid, gid } = await stat(path);
-    return uid === process.getuid?.() ? null : { uid, gid };
+    owner = (await stat(path)).uid;
   } catch (err) {
-    if (errorCode(err) === "ENOENT") return null;
+    if (errorCode(err) === "ENOENT") return;
     throw err;
+  }
+  if (process.getuid && owner !== process.getuid()) {
+    throw new ConfigFileError(
+      `Config file ${path} belongs to another user (uid ${owner}). ` +
+        "Run ph as that user, or change the file's owner; not overwriting it.",
+    );
   }
 }
 
