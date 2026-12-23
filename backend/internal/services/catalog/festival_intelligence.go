@@ -28,67 +28,56 @@ func NewFestivalIntelligenceService(database *gorm.DB) *FestivalIntelligenceServ
 	return &FestivalIntelligenceService{db: database}
 }
 
-// tierWeight returns the similarity weight for a billing tier.
+// tierWeight is a shared act's weight in similar-festival scoring. Only a
+// headliner is a stated rank, so it is the only premium: a shared headliner
+// counts 5, and a shared act with no stated level counts 1, the same as plain
+// overlap, because not_stated says the act was on the bill and nothing more.
+// A stated DJ or host is a supporting role, not a band on the bill, so it
+// counts less than an act with no stated level. Unknown values count as
+// not_stated.
 func tierWeight(tier string) float64 {
-	switch tier {
-	case "headliner":
+	switch catalogm.BillingTier(tier) {
+	case catalogm.BillingTierHeadliner:
 		return 5.0
-	case "sub_headliner":
-		return 3.0
-	case "mid_card":
-		return 2.0
-	case "undercard":
-		return 1.0
-	case "local":
+	case catalogm.BillingTierDJ:
 		return 0.5
-	case "dj":
-		return 0.5
-	case "host":
+	case catalogm.BillingTierHost:
 		return 0.25
 	default:
 		return 1.0
 	}
 }
 
-// tierRank returns a numeric rank for a billing tier (lower = more prominent).
+// tierRank orders billing tiers for display (lower = shown first): headliner,
+// then not_stated, then the supporting roles dj and host. Unknown values rank
+// last. rankToTier inverts it.
 func tierRank(tier string) int {
-	switch tier {
-	case "headliner":
+	switch catalogm.BillingTier(tier) {
+	case catalogm.BillingTierHeadliner:
 		return 1
-	case "sub_headliner":
+	case catalogm.BillingTierNotStated:
 		return 2
-	case "mid_card":
+	case catalogm.BillingTierDJ:
 		return 3
-	case "undercard":
+	case catalogm.BillingTierHost:
 		return 4
-	case "local":
-		return 5
-	case "dj":
-		return 6
-	case "host":
-		return 7
 	default:
-		return 8
+		return 5
 	}
 }
 
-// rankToTier converts a numeric rank back to a tier string.
+// rankToTier converts a tierRank back to a tier string; the unknown rank (and
+// anything else) is "unknown".
 func rankToTier(rank int) string {
 	switch rank {
 	case 1:
-		return "headliner"
+		return string(catalogm.BillingTierHeadliner)
 	case 2:
-		return "sub_headliner"
+		return string(catalogm.BillingTierNotStated)
 	case 3:
-		return "mid_card"
+		return string(catalogm.BillingTierDJ)
 	case 4:
-		return "undercard"
-	case 5:
-		return "local"
-	case 6:
-		return "dj"
-	case 7:
-		return "host"
+		return string(catalogm.BillingTierHost)
 	default:
 		return "unknown"
 	}
@@ -324,8 +313,18 @@ func (s *FestivalIntelligenceService) GetSimilarFestivals(festivalID uint, limit
 			}
 			sharedList = append(sharedList, sharedWithWeight{artistID: aid, weight: w})
 		}
+		// Most shared acts carry the same not_stated weight, so the name
+		// tiebreak keeps the top five stable across requests (the map above
+		// iterates in random order).
 		sort.Slice(sharedList, func(a, b int) bool {
-			return sharedList[a].weight > sharedList[b].weight
+			if sharedList[a].weight != sharedList[b].weight {
+				return sharedList[a].weight > sharedList[b].weight
+			}
+			nameA, nameB := artistMap[sharedList[a].artistID].Name, artistMap[sharedList[b].artistID].Name
+			if nameA != nameB {
+				return nameA < nameB
+			}
+			return sharedList[a].artistID < sharedList[b].artistID
 		})
 
 		topCount := 5

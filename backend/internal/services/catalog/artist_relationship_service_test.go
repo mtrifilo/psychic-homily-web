@@ -850,7 +850,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) addArtistToFestival(
 	fa := &catalogm.FestivalArtist{
 		FestivalID:  festivalID,
 		ArtistID:    artistID,
-		BillingTier: catalogm.BillingTierMidCard,
+		BillingTier: catalogm.BillingTierNotStated,
 	}
 	err := suite.db.Create(fa).Error
 	suite.Require().NoError(err)

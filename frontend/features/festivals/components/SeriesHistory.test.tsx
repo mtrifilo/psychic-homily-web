@@ -22,11 +22,11 @@ function makeComparison(
       {
         artist: { id: 1, name: 'Returner', slug: 'returner' },
         years: [2023, 2024],
-        tiers: { '2023': 'undercard', '2024': 'mid_card' },
+        tiers: { '2023': 'not_stated', '2024': 'headliner' },
       },
     ],
     newcomers: [
-      { artist: { id: 2, name: 'Newbie', slug: 'newbie' }, tier: 'local' },
+      { artist: { id: 2, name: 'Newbie', slug: 'newbie' }, tier: 'not_stated' },
     ],
     retention_rate: 0.5,
     lineup_growth: 0.33,

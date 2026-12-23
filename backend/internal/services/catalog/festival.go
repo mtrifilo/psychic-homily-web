@@ -83,6 +83,14 @@ func (s *FestivalService) CreateFestival(req *contracts.CreateFestivalRequest) (
 		status = catalogm.FestivalStatusAnnounced
 	}
 
+	lineupOrder := catalogm.FestivalLineupOrder(req.LineupOrder)
+	if lineupOrder == "" {
+		lineupOrder = catalogm.FestivalLineupOrderUnknown
+	}
+	if !lineupOrder.IsValid() {
+		return nil, apperrors.ErrFestivalInvalidLineupOrder(req.LineupOrder)
+	}
+
 	festival := &catalogm.Festival{
 		Name:         req.Name,
 		Slug:         slug,
@@ -103,6 +111,8 @@ func (s *FestivalService) CreateFestival(req *contracts.CreateFestivalRequest) (
 		FlyerURL:  req.FlyerURL,
 		Status:    status,
 		Social:    req.Social,
+
+		LineupOrder: lineupOrder,
 	}
 
 	if err := s.db.Create(festival).Error; err != nil {
@@ -435,6 +445,12 @@ func (s *FestivalService) UpdateFestival(festivalID uint, req *contracts.UpdateF
 	if req.Social != nil {
 		updates["social"] = *req.Social
 	}
+	if req.LineupOrder != nil {
+		if !catalogm.FestivalLineupOrder(*req.LineupOrder).IsValid() {
+			return nil, apperrors.ErrFestivalInvalidLineupOrder(*req.LineupOrder)
+		}
+		updates["lineup_order"] = *req.LineupOrder
+	}
 
 	if len(updates) > 0 {
 		err = s.db.Model(&catalogm.Festival{}).Where("id = ?", festivalID).Updates(updates).Error
@@ -479,6 +495,19 @@ func (s *FestivalService) DeleteFestival(festivalID uint) error {
 	})
 }
 
+// festivalLineupOrderSQL is the lineup order every lineup read shares, over
+// festival_artists aliased fa joined to festivals aliased f and artists
+// aliased a: headliners first, then the source's order (position), then A to
+// Z. not_stated, dj and host rows interleave by position, because only a
+// headliner is a stated rank. position counts only when the edition's
+// lineup_order is "source": an "unknown" edition reads A to Z whatever its
+// unchecked positions say. a.id is the final tiebreak so equal names still
+// read the same way each time.
+const festivalLineupOrderSQL = `
+	CASE WHEN fa.billing_tier = 'headliner' THEN 0 ELSE 1 END ASC,
+	CASE WHEN f.lineup_order = 'source' THEN fa.position ELSE 0 END ASC,
+	a.name ASC, a.id ASC`
+
 // GetFestivalArtists retrieves the lineup for a festival
 func (s *FestivalService) GetFestivalArtists(festivalID uint, dayDate *string) ([]*contracts.FestivalArtistResponse, error) {
 	if s.db == nil {
@@ -494,25 +523,17 @@ func (s *FestivalService) GetFestivalArtists(festivalID uint, dayDate *string) (
 		return nil, fmt.Errorf("failed to get festival: %w", err)
 	}
 
-	query := s.db.Where("festival_id = ?", festivalID)
+	query := s.db.Table("festival_artists AS fa").
+		Select("fa.*").
+		Joins("JOIN festivals f ON f.id = fa.festival_id").
+		Joins("JOIN artists a ON a.id = fa.artist_id").
+		Where("fa.festival_id = ?", festivalID)
 	if dayDate != nil && *dayDate != "" {
-		query = query.Where("day_date = ?", *dayDate)
+		query = query.Where("fa.day_date = ?", *dayDate)
 	}
 
 	var festivalArtists []catalogm.FestivalArtist
-	// Order: billing tier priority (headliner first via CASE), then position
-	err := query.Order(`
-		CASE billing_tier
-			WHEN 'headliner' THEN 1
-			WHEN 'sub_headliner' THEN 2
-			WHEN 'mid_card' THEN 3
-			WHEN 'undercard' THEN 4
-			WHEN 'local' THEN 5
-			WHEN 'dj' THEN 6
-			WHEN 'host' THEN 7
-			ELSE 8
-		END ASC, position ASC
-	`).Find(&festivalArtists).Error
+	err := query.Order(festivalLineupOrderSQL).Find(&festivalArtists).Error
 	if err != nil {
 		return nil, fmt.Errorf("failed to get festival artists: %w", err)
 	}
@@ -600,14 +621,22 @@ func (s *FestivalService) AddFestivalArtist(festivalID uint, req *contracts.AddF
 
 	billingTier := catalogm.BillingTier(req.BillingTier)
 	if billingTier == "" {
-		billingTier = catalogm.BillingTierMidCard
+		billingTier = catalogm.BillingTierNotStated
+	}
+	if !billingTier.IsValid() {
+		return nil, apperrors.ErrFestivalInvalidBillingTier(req.BillingTier)
+	}
+
+	position, err := s.positionForNewLineupRow(&festival, req.Position)
+	if err != nil {
+		return nil, err
 	}
 
 	fa := &catalogm.FestivalArtist{
 		FestivalID:  festivalID,
 		ArtistID:    req.ArtistID,
 		BillingTier: billingTier,
-		Position:    req.Position,
+		Position:    position,
 		DayDate:     req.DayDate,
 		Stage:       req.Stage,
 		SetTime:     req.SetTime,
@@ -642,6 +671,31 @@ func (s *FestivalService) AddFestivalArtist(festivalID uint, req *contracts.AddF
 	}, nil
 }
 
+// positionForNewLineupRow is the position a new lineup row gets. A given
+// position is kept. Without one, a "source" edition puts the act after its
+// current last position, so an act added after the first import never jumps
+// ahead of the poster's order; an "unknown" edition uses 0, since its lineup
+// reads A to Z whatever the positions say. Two concurrent adds can take the
+// same position; the name tiebreak in festivalLineupOrderSQL keeps that
+// stable.
+func (s *FestivalService) positionForNewLineupRow(festival *catalogm.Festival, given *int) (int, error) {
+	if given != nil {
+		return *given, nil
+	}
+	if festival.LineupOrder != catalogm.FestivalLineupOrderSource {
+		return 0, nil
+	}
+	var next int
+	err := s.db.Model(&catalogm.FestivalArtist{}).
+		Where("festival_id = ?", festival.ID).
+		Select("COALESCE(MAX(position), -1) + 1").
+		Scan(&next).Error
+	if err != nil {
+		return 0, fmt.Errorf("failed to read the lineup's last position: %w", err)
+	}
+	return next, nil
+}
+
 // UpdateFestivalArtist updates an artist's festival details
 func (s *FestivalService) UpdateFestivalArtist(festivalID, artistID uint, req *contracts.UpdateFestivalArtistRequest) (*contracts.FestivalArtistResponse, error) {
 	if s.db == nil {
@@ -660,6 +714,9 @@ func (s *FestivalService) UpdateFestivalArtist(festivalID, artistID uint, req *c
 
 	updates := map[string]interface{}{}
 	if req.BillingTier != nil {
+		if !catalogm.BillingTier(*req.BillingTier).IsValid() {
+			return nil, apperrors.ErrFestivalInvalidBillingTier(*req.BillingTier)
+		}
 		updates["billing_tier"] = *req.BillingTier
 	}
 	if req.Position != nil {
@@ -1001,6 +1058,7 @@ func (s *FestivalService) buildDetailResponse(festival *catalogm.Festival) (*con
 		FlyerURL:     festival.FlyerURL,
 		Status:       string(festival.Status),
 		Social:       festival.Social,
+		LineupOrder:  string(festival.LineupOrder),
 		ArtistCount:  int(artistCount),
 		VenueCount:   int(venueCount),
 		CreatedAt:    festival.CreatedAt,

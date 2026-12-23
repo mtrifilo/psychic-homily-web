@@ -219,9 +219,8 @@ type Act = NonNullable<BatchItem["artists"]>[number];
  * is a recall miss, and recall is the metric that owns it.
  *
  * `stated` reads the value to compare. `undefined` on a GOLDEN act means this
- * metric cannot judge that act, which is how billing tiers skip an act the
- * golden left untiered. Bill roles never return it, because absence is one of
- * the values they compare.
+ * metric cannot judge that act. Neither billing tiers nor bill roles return it,
+ * because absence is one of the values each compares.
  */
 function scoreActField(
   expectedActs: readonly Act[],
@@ -251,7 +250,14 @@ function scoreActField(
   return agreement(matched, comparable, mismatches);
 }
 
-/** Fraction of golden lineup artists whose billing_tier matches the model's. */
+/**
+ * Fraction of golden lineup artists whose billing_tier matches the model's.
+ *
+ * An absent level is `not_stated`, on either side, because that is what the
+ * API stores for it: a golden act with no level is a claim that the source
+ * states none, and a model that invents one (a headliner off type size, an old
+ * guessed level) is wrong about it.
+ */
 export function scoreBillingTiers(
   expectedFestival: BatchItem | undefined,
   actualFestival: BatchItem | undefined,
@@ -259,7 +265,7 @@ export function scoreBillingTiers(
   return scoreActField(
     expectedFestival?.artists ?? [],
     actualFestival?.artists ?? [],
-    act => act.billing_tier,
+    act => act.billing_tier || "not_stated",
     "",
   );
 }

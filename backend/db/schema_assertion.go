@@ -101,6 +101,10 @@ var requiredSchemaColumns = []requiredColumn{
 	// every collection INSERT, and the per-user collection and fork caps count
 	// on it. Absent DDL fails those at request time instead of at boot.
 	{Table: "collections", Column: "forked_from_collection_id"},
+	// GORM's Create enumerates every model column, so this one appears in
+	// every festival INSERT, and every festival read selects it. Absent DDL
+	// fails festival creation and every festival page at request time.
+	{Table: "festivals", Column: "lineup_order"},
 	// GORM's Create enumerates every model column, so these appear in every
 	// users INSERT: absent DDL fails every sign-up on every path at request
 	// time.

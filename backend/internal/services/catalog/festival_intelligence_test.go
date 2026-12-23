@@ -19,27 +19,30 @@ import (
 
 func TestTierWeight(t *testing.T) {
 	assert.Equal(t, 5.0, tierWeight("headliner"))
-	assert.Equal(t, 3.0, tierWeight("sub_headliner"))
-	assert.Equal(t, 2.0, tierWeight("mid_card"))
-	assert.Equal(t, 1.0, tierWeight("undercard"))
-	assert.Equal(t, 0.5, tierWeight("local"))
+	// not_stated is plain overlap: the act was on the bill, nothing more.
+	assert.Equal(t, 1.0, tierWeight("not_stated"))
 	assert.Equal(t, 0.5, tierWeight("dj"))
 	assert.Equal(t, 0.25, tierWeight("host"))
+	// Anything else (an old guessed level, a typo) counts as not_stated.
+	assert.Equal(t, 1.0, tierWeight("mid_card"))
 	assert.Equal(t, 1.0, tierWeight("unknown_tier"))
+	assert.Equal(t, 1.0, tierWeight(""))
 }
 
 func TestTierRank(t *testing.T) {
 	assert.Equal(t, 1, tierRank("headliner"))
-	assert.Equal(t, 2, tierRank("sub_headliner"))
-	assert.Equal(t, 3, tierRank("mid_card"))
-	assert.Equal(t, 7, tierRank("host"))
-	assert.Equal(t, 8, tierRank("unknown"))
+	assert.Equal(t, 2, tierRank("not_stated"))
+	assert.Equal(t, 3, tierRank("dj"))
+	assert.Equal(t, 4, tierRank("host"))
+	assert.Equal(t, 5, tierRank("sub_headliner"))
+	assert.Equal(t, 5, tierRank("unknown"))
 }
 
 func TestRankToTier(t *testing.T) {
-	assert.Equal(t, "headliner", rankToTier(1))
-	assert.Equal(t, "sub_headliner", rankToTier(2))
-	assert.Equal(t, "host", rankToTier(7))
+	for _, tier := range catalogm.BillingTiers {
+		assert.Equal(t, string(tier), rankToTier(tierRank(string(tier))), "round trip for %s", tier)
+	}
+	assert.Equal(t, "unknown", rankToTier(5))
 	assert.Equal(t, "unknown", rankToTier(99))
 }
 
@@ -134,22 +137,22 @@ func (suite *FestivalIntelligenceTestSuite) TestGetSimilarFestivals_WithOverlap(
 		shared[i] = suite.createArtist(fmt.Sprintf("Shared Artist %d", i))
 	}
 
-	// Add shared artists to both: headliner at A, mid_card at B
+	// Add shared artists to both: one headliner at A, the rest not stated
 	for i, a := range shared {
-		tier := "mid_card"
+		tier := "not_stated"
 		if i == 0 {
 			tier = "headliner"
 		}
 		suite.addArtistToFestival(f1.ID, a.ID, tier)
-		suite.addArtistToFestival(f2.ID, a.ID, "mid_card")
+		suite.addArtistToFestival(f2.ID, a.ID, "not_stated")
 	}
 
 	// Add unique artists to each
 	for i := 0; i < 3; i++ {
 		uniqA := suite.createArtist(fmt.Sprintf("Unique A %d", i))
-		suite.addArtistToFestival(f1.ID, uniqA.ID, "undercard")
+		suite.addArtistToFestival(f1.ID, uniqA.ID, "not_stated")
 		uniqB := suite.createArtist(fmt.Sprintf("Unique B %d", i))
-		suite.addArtistToFestival(f2.ID, uniqB.ID, "undercard")
+		suite.addArtistToFestival(f2.ID, uniqB.ID, "not_stated")
 	}
 
 	similar, err := suite.svc.GetSimilarFestivals(f1.ID, 10)
@@ -171,9 +174,9 @@ func (suite *FestivalIntelligenceTestSuite) TestGetSimilarFestivals_BelowThresho
 	a1 := suite.createArtist("Shared 1")
 	a2 := suite.createArtist("Shared 2")
 	suite.addArtistToFestival(f1.ID, a1.ID, "headliner")
-	suite.addArtistToFestival(f1.ID, a2.ID, "mid_card")
+	suite.addArtistToFestival(f1.ID, a2.ID, "not_stated")
 	suite.addArtistToFestival(f2.ID, a1.ID, "headliner")
-	suite.addArtistToFestival(f2.ID, a2.ID, "mid_card")
+	suite.addArtistToFestival(f2.ID, a2.ID, "not_stated")
 
 	similar, err := suite.svc.GetSimilarFestivals(f1.ID, 10)
 
@@ -213,21 +216,21 @@ func (suite *FestivalIntelligenceTestSuite) TestGetSimilarFestivals_TierWeightin
 		suite.addArtistToFestival(f1.ID, a.ID, "headliner")
 	}
 
-	// f2 shares them as sub_headliners (decent weight, but source headliner = 5.0 wins via max)
+	// f2 lists them with no stated level (weight 1.0, but source headliner = 5.0 wins via max)
 	for _, a := range shared {
-		suite.addArtistToFestival(f2.ID, a.ID, "sub_headliner")
+		suite.addArtistToFestival(f2.ID, a.ID, "not_stated")
 	}
 
-	// f3 shares them as locals (low weight 0.5, but source headliner = 5.0 wins via max)
+	// f3 lists them as DJs (low weight 0.5, but source headliner = 5.0 wins via max)
 	// So both f2 and f3 have the same weighted score (3 * 5.0 = 15).
-	// To differentiate, give f2 more unique artists to affect Jaccard.
+	// To differentiate, give f3 more unique artists to affect Jaccard.
 	for _, a := range shared {
-		suite.addArtistToFestival(f3.ID, a.ID, "local")
+		suite.addArtistToFestival(f3.ID, a.ID, "dj")
 	}
-	// f3 has extra local artists that dilute its Jaccard
+	// f3 has extra artists that dilute its Jaccard
 	for i := 0; i < 10; i++ {
 		extra := suite.createArtist(fmt.Sprintf("Extra F3 %d", i))
-		suite.addArtistToFestival(f3.ID, extra.ID, "local")
+		suite.addArtistToFestival(f3.ID, extra.ID, "not_stated")
 	}
 
 	similar, err := suite.svc.GetSimilarFestivals(f1.ID, 10)
@@ -237,6 +240,42 @@ func (suite *FestivalIntelligenceTestSuite) TestGetSimilarFestivals_TierWeightin
 	// f2 should rank higher due to higher Jaccard (fewer total artists = higher intersection/union ratio)
 	suite.Equal(f2.ID, similar[0].Festival.ID)
 	suite.GreaterOrEqual(similar[0].Jaccard, similar[1].Jaccard)
+}
+
+func (suite *FestivalIntelligenceTestSuite) TestGetSimilarFestivals_NotStatedCountsAsPlainOverlap() {
+	f1 := suite.createFestival("Source Plain", "src-plain", 2026, "2026-03-01")
+	f2 := suite.createFestival("Target Plain", "tgt-plain", 2026, "2026-06-01")
+
+	// One shared act is a stated headliner at the source only; four shared
+	// acts have no stated level anywhere; one is a DJ at both.
+	headliner := suite.createArtist("Zed Headliner")
+	suite.addArtistToFestival(f1.ID, headliner.ID, "headliner")
+	suite.addArtistToFestival(f2.ID, headliner.ID, "not_stated")
+	for _, name := range []string{"Delta", "Alpha", "Charlie", "Bravo"} {
+		a := suite.createArtist(name)
+		suite.addArtistToFestival(f1.ID, a.ID, "not_stated")
+		suite.addArtistToFestival(f2.ID, a.ID, "not_stated")
+	}
+	dj := suite.createArtist("Aardvark DJ")
+	suite.addArtistToFestival(f1.ID, dj.ID, "dj")
+	suite.addArtistToFestival(f2.ID, dj.ID, "dj")
+
+	similar, err := suite.svc.GetSimilarFestivals(f1.ID, 10)
+
+	suite.Require().NoError(err)
+	suite.Require().Len(similar, 1)
+	// max(5, 1) for the headliner + 4 x 1.0 + 0.5 for the DJ.
+	suite.Equal(9.5, similar[0].WeightedScore)
+
+	// Top five: the headliner first, then the equal-weight acts A to Z; the
+	// DJ (lowest weight) falls outside the five.
+	names := make([]string, len(similar[0].TopShared))
+	for i, sa := range similar[0].TopShared {
+		names[i] = sa.Name
+	}
+	suite.Equal([]string{"Zed Headliner", "Alpha", "Bravo", "Charlie", "Delta"}, names)
+	suite.Equal("headliner", similar[0].TopShared[0].TierAtSource)
+	suite.Equal("not_stated", similar[0].TopShared[0].TierAtTarget)
 }
 
 // ─────────────────────────────────────────────
@@ -253,12 +292,12 @@ func (suite *FestivalIntelligenceTestSuite) TestGetFestivalOverlap_Success() {
 	uniqueB := suite.createArtist("Only B")
 
 	suite.addArtistToFestival(f1.ID, shared1.ID, "headliner")
-	suite.addArtistToFestival(f1.ID, shared2.ID, "mid_card")
-	suite.addArtistToFestival(f1.ID, uniqueA.ID, "undercard")
+	suite.addArtistToFestival(f1.ID, shared2.ID, "not_stated")
+	suite.addArtistToFestival(f1.ID, uniqueA.ID, "not_stated")
 
-	suite.addArtistToFestival(f2.ID, shared1.ID, "sub_headliner")
+	suite.addArtistToFestival(f2.ID, shared1.ID, "not_stated")
 	suite.addArtistToFestival(f2.ID, shared2.ID, "headliner")
-	suite.addArtistToFestival(f2.ID, uniqueB.ID, "undercard")
+	suite.addArtistToFestival(f2.ID, uniqueB.ID, "not_stated")
 
 	overlap, err := suite.svc.GetFestivalOverlap(f1.ID, f2.ID)
 
@@ -270,7 +309,11 @@ func (suite *FestivalIntelligenceTestSuite) TestGetFestivalOverlap_Success() {
 	suite.Equal(1, overlap.AOnlyCount)
 	suite.Equal(1, overlap.BOnlyCount)
 	suite.Greater(overlap.Jaccard, 0.0)
-	suite.Greater(overlap.WeightedScore, 0.0)
+	// Each shared act is a headliner on one side: max(5, 1) twice.
+	suite.Equal(10.0, overlap.WeightedScore)
+	// Ordered by tier rank at A: the headliner, then the not_stated act.
+	suite.Equal(shared1.ID, overlap.SharedArtists[0].ArtistID)
+	suite.Equal(shared2.ID, overlap.SharedArtists[1].ArtistID)
 
 	// Check shared artists have correct tier info
 	for _, sa := range overlap.SharedArtists {
@@ -311,9 +354,9 @@ func (suite *FestivalIntelligenceTestSuite) TestGetArtistFestivalTrajectory_Mult
 	f3 := suite.createFestival("Traj Fest 2026", "traj", 2026, "2026-03-01")
 
 	artist := suite.createArtist("Trajectory Artist")
-	suite.addArtistToFestival(f1.ID, artist.ID, "undercard")
-	suite.addArtistToFestival(f2.ID, artist.ID, "mid_card")
-	suite.addArtistToFestival(f3.ID, artist.ID, "sub_headliner")
+	suite.addArtistToFestival(f1.ID, artist.ID, "dj")
+	suite.addArtistToFestival(f2.ID, artist.ID, "not_stated")
+	suite.addArtistToFestival(f3.ID, artist.ID, "host")
 
 	traj, err := suite.svc.GetArtistFestivalTrajectory(artist.ID)
 
@@ -321,13 +364,30 @@ func (suite *FestivalIntelligenceTestSuite) TestGetArtistFestivalTrajectory_Mult
 	suite.Require().NotNil(traj)
 	suite.Equal(artist.ID, traj.Artist.ID)
 	suite.Len(traj.Appearances, 3)
-	suite.Equal("sub_headliner", traj.BestTier)
+	// not_stated outranks the supporting roles, never the other way round.
+	suite.Equal("not_stated", traj.BestTier)
+	suite.Equal("dj", traj.Appearances[0].Tier)
+	suite.Equal("not_stated", traj.Appearances[1].Tier)
 	suite.Equal(3, traj.TotalAppearances)
 
 	// Verify chronological order
 	suite.Equal(2024, traj.Appearances[0].Year)
 	suite.Equal(2025, traj.Appearances[1].Year)
 	suite.Equal(2026, traj.Appearances[2].Year)
+}
+
+func (suite *FestivalIntelligenceTestSuite) TestGetArtistFestivalTrajectory_HeadlinerIsBest() {
+	f1 := suite.createFestival("Best Fest 2025", "best", 2025, "2025-03-01")
+	f2 := suite.createFestival("Best Fest 2026", "best", 2026, "2026-03-01")
+
+	artist := suite.createArtist("Best Tier Artist")
+	suite.addArtistToFestival(f1.ID, artist.ID, "not_stated")
+	suite.addArtistToFestival(f2.ID, artist.ID, "headliner")
+
+	traj, err := suite.svc.GetArtistFestivalTrajectory(artist.ID)
+
+	suite.Require().NoError(err)
+	suite.Equal("headliner", traj.BestTier)
 }
 
 func (suite *FestivalIntelligenceTestSuite) TestGetArtistFestivalTrajectory_NoAppearances() {
@@ -356,16 +416,16 @@ func (suite *FestivalIntelligenceTestSuite) TestGetSeriesComparison_Success() {
 
 	// Returning artist
 	returning := suite.createArtist("Returning Act")
-	suite.addArtistToFestival(f1.ID, returning.ID, "mid_card")
-	suite.addArtistToFestival(f2.ID, returning.ID, "sub_headliner")
+	suite.addArtistToFestival(f1.ID, returning.ID, "not_stated")
+	suite.addArtistToFestival(f2.ID, returning.ID, "headliner")
 
 	// Unique to 2024
 	old := suite.createArtist("Old Act")
-	suite.addArtistToFestival(f1.ID, old.ID, "undercard")
+	suite.addArtistToFestival(f1.ID, old.ID, "not_stated")
 
 	// Newcomer in 2025
 	newcomer := suite.createArtist("New Act")
-	suite.addArtistToFestival(f2.ID, newcomer.ID, "local")
+	suite.addArtistToFestival(f2.ID, newcomer.ID, "not_stated")
 
 	comparison, err := suite.svc.GetSeriesComparison("m3f", []int{2024, 2025})
 
@@ -377,12 +437,13 @@ func (suite *FestivalIntelligenceTestSuite) TestGetSeriesComparison_Success() {
 	// One returning artist
 	suite.Len(comparison.ReturningArtists, 1)
 	suite.Equal(returning.ID, comparison.ReturningArtists[0].Artist.ID)
-	suite.Contains(comparison.ReturningArtists[0].Tiers, "2024")
-	suite.Contains(comparison.ReturningArtists[0].Tiers, "2025")
+	suite.Equal("not_stated", comparison.ReturningArtists[0].Tiers["2024"])
+	suite.Equal("headliner", comparison.ReturningArtists[0].Tiers["2025"])
 
 	// One newcomer
 	suite.Len(comparison.Newcomers, 1)
 	suite.Equal(newcomer.ID, comparison.Newcomers[0].Artist.ID)
+	suite.Equal("not_stated", comparison.Newcomers[0].Tier)
 
 	// Retention: 1 out of 2 returned = 0.5
 	suite.Equal(0.5, comparison.RetentionRate)
@@ -413,8 +474,8 @@ func (suite *FestivalIntelligenceTestSuite) TestGetSeriesComparison_ThreeEdition
 
 	// Another appears in 2023 and 2025
 	sporadic := suite.createArtist("Sporadic")
-	suite.addArtistToFestival(f1.ID, sporadic.ID, "mid_card")
-	suite.addArtistToFestival(f3.ID, sporadic.ID, "sub_headliner")
+	suite.addArtistToFestival(f1.ID, sporadic.ID, "not_stated")
+	suite.addArtistToFestival(f3.ID, sporadic.ID, "dj")
 
 	comparison, err := suite.svc.GetSeriesComparison("series", []int{2023, 2024, 2025})
 
@@ -437,15 +498,15 @@ func (suite *FestivalIntelligenceTestSuite) TestGetSeriesComparison_LineupGrowth
 	a1 := suite.createArtist("Growth A1")
 	a2 := suite.createArtist("Growth A2")
 	suite.addArtistToFestival(f1.ID, a1.ID, "headliner")
-	suite.addArtistToFestival(f1.ID, a2.ID, "mid_card")
+	suite.addArtistToFestival(f1.ID, a2.ID, "not_stated")
 
 	// 4 artists in 2025 (100% growth)
 	a3 := suite.createArtist("Growth A3")
 	a4 := suite.createArtist("Growth A4")
 	suite.addArtistToFestival(f2.ID, a1.ID, "headliner")
-	suite.addArtistToFestival(f2.ID, a2.ID, "mid_card")
-	suite.addArtistToFestival(f2.ID, a3.ID, "undercard")
-	suite.addArtistToFestival(f2.ID, a4.ID, "local")
+	suite.addArtistToFestival(f2.ID, a2.ID, "not_stated")
+	suite.addArtistToFestival(f2.ID, a3.ID, "not_stated")
+	suite.addArtistToFestival(f2.ID, a4.ID, "host")
 
 	comparison, err := suite.svc.GetSeriesComparison("growth", []int{2024, 2025})
 
