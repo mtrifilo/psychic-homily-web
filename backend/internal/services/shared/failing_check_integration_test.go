@@ -250,14 +250,14 @@ func assertClaimedExactly(t *testing.T, db *gorm.DB, store *GormRunStore, want m
 // claims it.
 func TestClaimFailingAlerts_FastLoopNeedsTenRunsAndAnHour(t *testing.T) {
 	db, store := setupRunStore(t)
-	const thirtySeconds, fiveMinutes = 30 * time.Second, 5 * time.Minute
+	const halfMinute, fiveMinutes = 30 * time.Second, 5 * time.Minute
 
-	seedFailingEvery(t, db, store, "30s-ten-runs-five-minutes", thirtySeconds, 10, ago(5*time.Minute))
-	seedFailingEvery(t, db, store, "30s-ten-runs-61-minutes", thirtySeconds, 10, ago(61*time.Minute))
-	seedFailingEvery(t, db, store, "30s-nine-runs-two-hours", thirtySeconds, 9, ago(2*time.Hour))
-	seedFailingEvery(t, db, store, "30s-one-run-four-days", thirtySeconds, 1, ago(4*24*time.Hour))
-	seedFailingEvery(t, db, store, "30s-120-runs-unrecorded", thirtySeconds, 120, nil)
-	seedFailingEvery(t, db, store, "30s-119-runs-unrecorded", thirtySeconds, 119, nil)
+	seedFailingEvery(t, db, store, "30s-ten-runs-five-minutes", halfMinute, 10, ago(5*time.Minute))
+	seedFailingEvery(t, db, store, "30s-ten-runs-61-minutes", halfMinute, 10, ago(61*time.Minute))
+	seedFailingEvery(t, db, store, "30s-nine-runs-two-hours", halfMinute, 9, ago(2*time.Hour))
+	seedFailingEvery(t, db, store, "30s-one-run-four-days", halfMinute, 1, ago(4*24*time.Hour))
+	seedFailingEvery(t, db, store, "30s-120-runs-unrecorded", halfMinute, 120, nil)
+	seedFailingEvery(t, db, store, "30s-119-runs-unrecorded", halfMinute, 119, nil)
 	seedFailingEvery(t, db, store, "300s-ten-runs-46-minutes", fiveMinutes, 10, ago(46*time.Minute))
 	seedFailingEvery(t, db, store, "300s-13-runs-61-minutes", fiveMinutes, 13, ago(61*time.Minute))
 	seedFailingEvery(t, db, store, "3599s-ten-runs-five-minutes", failingFastLoopInterval-time.Second, 10, ago(5*time.Minute))
@@ -276,7 +276,7 @@ func TestClaimFailingAlerts_FastLoopNeedsTenRunsAndAnHour(t *testing.T) {
 
 	recorded, _ := findFailing(loops, "30s-ten-runs-61-minutes")
 	assert.Equal(t, 10, recorded.ConsecutiveFailures)
-	assert.Equal(t, thirtySeconds, recorded.Interval())
+	assert.Equal(t, halfMinute, recorded.Interval())
 	assert.NotNil(t, recorded.FailingSince)
 	unrecorded, _ := findFailing(loops, "30s-120-runs-unrecorded")
 	assert.Nil(t, unrecorded.FailingSince)
@@ -307,14 +307,14 @@ func TestClaimFailingAlerts_HourlyAndDailyLoopsKeepTheirRule(t *testing.T) {
 // not-overdue condition and the throttle.
 func TestClaimFailingAlerts_FastLoopKeepsTheOtherConditions(t *testing.T) {
 	db, store := setupRunStore(t)
-	const thirtySeconds = 30 * time.Second
+	const halfMinute = 30 * time.Second
 
-	seedFailingEvery(t, db, store, "fast-claimable", thirtySeconds, 10, ago(61*time.Minute))
-	seedFailingEvery(t, db, store, "fast-retired", thirtySeconds, 10, ago(61*time.Minute))
+	seedFailingEvery(t, db, store, "fast-claimable", halfMinute, 10, ago(61*time.Minute))
+	seedFailingEvery(t, db, store, "fast-retired", halfMinute, 10, ago(61*time.Minute))
 	retireRow(t, db, "fast-retired")
-	seedFailingEvery(t, db, store, "fast-overdue", thirtySeconds, 10, ago(61*time.Minute))
+	seedFailingEvery(t, db, store, "fast-overdue", halfMinute, 10, ago(61*time.Minute))
 	backdateColumn(t, db, "fast-overdue", "last_completed_at", 5*time.Hour)
-	seedFailingEvery(t, db, store, "fast-throttled", thirtySeconds, 10, ago(61*time.Minute))
+	seedFailingEvery(t, db, store, "fast-throttled", halfMinute, 10, ago(61*time.Minute))
 	backdateColumn(t, db, "fast-throttled", "last_failure_alert_at", time.Hour)
 
 	loops := claimFailing(t, store)
