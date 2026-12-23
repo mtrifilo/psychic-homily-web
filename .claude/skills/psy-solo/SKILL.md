@@ -157,7 +157,7 @@ If any test fails — even one you believe is pre-existing on main — STOP, rep
 
 **Local-test-before-push is non-negotiable for E2E spec changes** (separate from the unit-test discipline above; the unit-test rule is already encoded in the code block + the "STOP if any test fails" paragraph). Per the user-level `feedback_local_test_before_push.md` memory: *CI is the second signal, not the first.*
 
-**PR-CI runs E2E `@smoke` only — so run the spec(s) covering any page/surface you change, not just specs you *edit*.** A diff that rewrites a page breaks that page's *non-`@smoke`* spec, which is invisible until full-E2E-on-main. Canonical: PSY-389 rewrote `/` → broke `home.spec`; PSY-1016 rewrote `/radio` → broke `radio.spec` — **both shipped main-reds (2026-06-08)** because the agents ran an E2E spec only when they edited the spec file, not when they rewrote the page it covers. Before changing the auth/nav surface, mind `follow-and-attendance.spec`'s `getByRole('button', { name: 'User menu' })` dependency. For diffs that touch anything under `frontend/e2e/` — or that rewrite/restructure a spec-covered page:
+**Get the list of tests from the command, not from memory:** `cd frontend && bun run tests:for-change` prints the unit, guard, browser, Go and generator commands that cover your change. It runs none of them; run each under the heavy lock. PR CI runs only the `@smoke` browser specs, so a non-smoke spec it names is yours to run before the push. For diffs that touch anything under `frontend/e2e/` — or that rewrite/restructure a spec-covered page:
 
 ```bash
 # Bring up an isolated stack on free ports (E2E global-setup will then spin
