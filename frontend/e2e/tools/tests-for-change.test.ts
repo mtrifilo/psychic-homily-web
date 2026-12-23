@@ -22,8 +22,8 @@ describe('the spec map', () => {
   })
 
   it('has no glob that matches no tracked file', () => {
-    const tracked = execFileSync('git', ['ls-files', '-z', 'frontend', 'backend'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\0')
-    const globs = [...new Set([...Object.values(SPEC_MAP).flat(), ...SHARED])]
+    const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\0')
+    const globs = [...new Set([...Object.values(SPEC_MAP).flat(), ...SHARED, ...CI_CHECKS.flatMap(c => c.globs)])]
     expect(globs.filter(glob => !tracked.some(path => matchesAny(path, [glob])))).toEqual([])
   })
 })
@@ -34,6 +34,9 @@ describe('browser specs', () => {
     ['frontend/app/page.tsx', 'pages/home.spec.ts'],
     ['frontend/app/shows/[slug]/page.tsx', 'pages/show-detail.spec.ts'],
     ['frontend/e2e/pages/cursor.spec.ts', 'pages/cursor.spec.ts'],
+    ['frontend/e2e/pages/not-in-the-map-yet.spec.ts', 'pages/not-in-the-map-yet.spec.ts'],
+    ['frontend/proxy.ts', 'pages/private-collection-owner.spec.ts'],
+    ['backend/internal/services/catalog/show.go', 'admin/pending-shows.spec.ts'],
   ])('%s selects %s', (path, spec) => {
     expect(specsFor([path], SPEC_MAP)).toContain(spec)
   })
@@ -64,6 +67,10 @@ describe('unit tests', () => {
   it('leaves out a deleted file, checks the map for it and quotes a route folder', () => {
     const out = commands(['frontend/app/shows/[slug]/page.tsx', 'frontend/lib/gone.ts'], null, p => !p.includes('gone'))
     expect(out).toContain("(cd frontend && bunx vitest related --run 'app/shows/[slug]/page.tsx' e2e/tools/tests-for-change.test.ts)")
+  })
+
+  it('does not run every unit test for a new package.json script', () => {
+    expect(commands(['frontend/package.json', 'frontend/lib/api.ts'])).toContain('(cd frontend && bunx vitest related --run lib/api.ts)')
   })
 
   it('runs everything when the test setup changed', () => {
@@ -176,16 +183,21 @@ it('names backend service code no map entry covers', () => {
   expect(planTests(change, SPEC_MAP, SHARED).noSpec).toEqual(['backend/internal/services/geo/geo.go'])
 })
 
-it("a shared script library runs its users' self-tests", () => {
-  const sources = [{ path: 'scripts/gate.sh', text: 'source "$dir/lib/strip.sh"' }]
-  expect(commands(['scripts/lib/strip.sh'], null, p => p === 'scripts/gate_test.sh', sources)).toContain('bash scripts/gate_test.sh')
+it.each(['scripts/lib/strip.sh', 'scripts/testdata/gate/x.json', 'backend/entry.sh'])('%s runs the self-test of the script that uses it', path => {
+  const sources = [
+    { path: 'scripts/gate.sh', text: 'source "$dir/lib/strip.sh"' },
+    { path: 'scripts/gate_test.sh', text: 'cp "$DIR/testdata/gate/x.json" . && cp "$ROOT/backend/entry.sh" .' },
+  ]
+  const isSelfTest = (p: string) => p === 'scripts/gate_test.sh'
+  expect(commands([path], [], isSelfTest, sources)).toContain('bash scripts/gate_test.sh')
+  expect(commands(['backend/other-entry.sh'], [], isSelfTest, sources)).not.toContain('bash scripts/gate_test.sh')
 })
 
 it('knows every script CI runs', () => {
   const ci = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8').replace(/^\s*#.*$/gm, '')
   const scripts = [...new Set(ci.match(/scripts\/[\w./-]+\.(?:sh|ts|mjs)/g))]
   expect(scripts.length).toBeGreaterThan(10)
-  const listed = CI_CHECKS.flatMap(c => [c.command, ...c.globs]).join('\n')
+  const listed = CI_CHECKS.flatMap(c => [...c.command.split(' '), ...c.globs])
   const ownSelfTest = (script: string) => script.endsWith('_test.sh') && existsSync(join(ROOT, script.replace(/_test\.sh$/, '.sh')))
   expect(scripts.filter(s => !listed.includes(s) && !NOT_FOR_A_CHANGE.includes(s) && !ownSelfTest(s))).toEqual([])
 })

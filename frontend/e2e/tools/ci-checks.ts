@@ -31,7 +31,7 @@ export const CI_CHECKS: readonly CiCheck[] = [
   },
   {
     why: 'generated API types are current',
-    globs: ['backend/internal/api/**', 'backend/internal/services/contracts/**', 'backend/internal/models/**', 'frontend/types/api.d.ts', 'scripts/gen-api-types.sh'],
+    globs: ['backend/internal/api/**', 'backend/internal/services/contracts/**', 'backend/internal/models/**', 'backend/cmd/openapi-spec/**', 'frontend/types/api.d.ts', 'scripts/gen-api-types.sh'],
     command: '(cd frontend && bun run api:types:check)',
   },
   {
@@ -41,13 +41,13 @@ export const CI_CHECKS: readonly CiCheck[] = [
   },
   {
     why: 'generated affiliate parameters are current',
-    globs: ['frontend/lib/tickets/ticketVendors.ts', 'frontend/scripts/gen-affiliate-params.ts', 'backend/internal/services/admin/affiliate_params_gen.go'],
+    globs: ['frontend/lib/tickets/ticketVendors.ts', 'scripts/gen-affiliate-params.ts', 'backend/internal/services/admin/affiliate_params_gen.go'],
     command: '(cd frontend && bun run affiliate:params && git diff --exit-code -- ../backend/internal/services/admin/affiliate_params_gen.go)',
   },
   { why: 'the graph layout worker', globs: ['backend/layout/**'], command: '(cd backend/layout && npm ci && node --test)' },
   { why: 'one pinned Node version', globs: ['backend/Dockerfile'], command: 'bash scripts/check_node_base_pin.sh' },
   { why: 'the entrypoint hides the database password', globs: ['backend/docker-entrypoint.sh'], command: 'bash scripts/check_entrypoint_redaction_test.sh' },
-  { why: 'shell lint', globs: ['**/*.sh'], command: 'bash scripts/check_shell.sh' },
+  { why: 'shell lint', globs: ['**/*.sh', '.shellcheckrc'], command: 'bash scripts/check_shell.sh' },
   { why: 'the ph CLI', globs: ['cli/**'], command: '(cd cli && bun run typecheck && bun test < /dev/null)' },
 ]
 

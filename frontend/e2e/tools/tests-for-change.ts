@@ -25,7 +25,14 @@ const root = run('git', ['rev-parse', '--show-toplevel'], process.cwd()).trim()
 // -z keeps git from quoting a path that holds unusual characters.
 const paths = (args: string[]) => run('git', args, root).split('\0').filter(Boolean)
 const exists = (path: string) => existsSync(join(root, path))
-const fork = run('git', ['merge-base', base, 'HEAD'], root).trim()
+let fork: string
+try {
+  fork = run('git', ['merge-base', base, 'HEAD'], root).trim()
+} catch {
+  // git has already said why on stderr.
+  console.error(`tests:for-change: no common commit with "${base}"`)
+  process.exit(1)
+}
 const untracked = paths(['ls-files', '--others', '--exclude-standard', '-z'])
 const changed = [...new Set([...paths(['diff', '--no-renames', '--name-only', '-z', fork]), ...untracked])].sort()
 

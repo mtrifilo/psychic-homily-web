@@ -9,7 +9,7 @@ export interface SourceFile {
   text: string
 }
 
-const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+export const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /**
  * Whether the source holds a string that names the path: the whole path or
@@ -18,7 +18,7 @@ const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 export function namesPath(text: string, path: string): boolean {
   const base = path.slice(path.lastIndexOf('/') + 1)
   if (!text.includes(base)) return false
-  const literals = text.matchAll(new RegExp(`['"\`]([^'"\`\\n]*${escape(base)})['"\`]`, 'g'))
+  const literals = text.matchAll(new RegExp(`['"\`]([^'"\`\\n]*${escapeRegExp(base)})['"\`]`, 'g'))
   for (const [, literal] of literals) {
     const tail = literal.replace(/^.*\}\//, '').replace(/^(?:\.{0,2}\/)+/, '')
     if (path === tail || path.endsWith(`/${tail}`)) return true

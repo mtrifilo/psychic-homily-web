@@ -1,6 +1,6 @@
 import { CI_CHECKS } from './ci-checks'
 import { matchesAny } from './path-globs'
-import { goTreeWalks, importersOf, namingAny, type SourceFile } from './source-readers'
+import { escapeRegExp, goTreeWalks, importersOf, namingAny, type SourceFile } from './source-readers'
 
 /**
  * Turns the paths a change touches into the commands that test it. Pure: the
@@ -80,10 +80,9 @@ const folderOf = (path: string) => path.slice(0, path.lastIndexOf('/'))
 export function specsFor(changed: readonly string[], map: Record<string, readonly string[]>, e2e: readonly SourceFile[] = []): string[] {
   const sources = changed.filter(p => !TEST_FILE.test(p))
   const helpers = sources.filter(p => p.startsWith('frontend/e2e/helpers/'))
-  const edited = new Set([...changed, ...importersOf(helpers, e2e)].map(p => SPEC.exec(p)?.[1]))
-  return Object.keys(map)
-    .filter(spec => edited.has(spec) || sources.some(p => matchesAny(p, map[spec])))
-    .sort()
+  const edited = [...changed, ...importersOf(helpers, e2e)].flatMap(p => SPEC.exec(p)?.[1] ?? [])
+  const covering = Object.keys(map).filter(spec => sources.some(p => matchesAny(p, map[spec])))
+  return [...new Set([...covering, ...edited])].sort()
 }
 
 /**
@@ -122,11 +121,12 @@ const goReaders = ({ changed, sources }: Pick<Change, 'changed' | 'sources'>) =>
 
 export function planTests(change: Change, map: Record<string, readonly string[]>, shared: readonly string[]): Plan {
   const steps = [...frontendSteps(change), ...browserSteps(change, map, shared), ...goSteps(change), ...cliSteps(change), ...checkSteps(change)]
+  const unique = steps.filter((step, i) => steps.findIndex(s => s.command === step.command) === i)
   const covered = Object.values(map).flat().concat(shared)
   const noSpec = change.changed.filter(
     p => matchesAny(p, PAGE_CODE) && /\.(go|ts|tsx|mts|js|jsx|mjs)$/.test(p) && !TEST_FILE.test(p) && !matchesAny(p, covered)
   )
-  return { steps, noSpec }
+  return { steps: unique, noSpec }
 }
 
 function frontendSteps({ changed, exists, sources }: Change): Step[] {
@@ -141,7 +141,8 @@ function frontendSteps({ changed, exists, sources }: Change): Step[] {
     return [...steps, { why: 'every unit test: the test setup or a dependency changed', command: '(cd frontend && bun run test:run)' }]
   }
 
-  const related = new Set(frontend.filter(p => exists(p) && !SPEC.test(p) && (SCRIPT.test(p) || /\.(json|css)$/.test(p))))
+  // vitest reruns the whole suite when package.json is among the files; bun.lock already does that for a dependency.
+  const related = new Set(frontend.filter(p => exists(p) && p !== 'frontend/package.json' && !SPEC.test(p) && (SCRIPT.test(p) || /\.(json|css)$/.test(p))))
   for (const test of namingAny(changed, sources.filter(s => FRONTEND_TEST.test(s.path)))) related.add(test)
   // A map glob can name one backend file, so its removal fails the map's own test.
   if (changed.some(p => /^(frontend|backend)\//.test(p) && !exists(p))) related.add(SPEC_MAP_TEST)
@@ -153,9 +154,9 @@ function frontendSteps({ changed, exists, sources }: Change): Step[] {
   return steps
 }
 
-function browserSteps({ changed, sources }: Change, map: Record<string, readonly string[]>, shared: readonly string[]): Step[] {
+function browserSteps({ changed, exists, sources }: Change, map: Record<string, readonly string[]>, shared: readonly string[]): Step[] {
   const steps: Step[] = []
-  const specs = specsFor(changed, map, sources.filter(s => s.path.startsWith('frontend/e2e/')))
+  const specs = specsFor(changed.filter(p => !SPEC.test(p) || exists(p)), map, sources.filter(s => s.path.startsWith('frontend/e2e/')))
   if (specs.length) {
     steps.push({ why: 'browser specs that cover a changed path', command: `(cd frontend && bun run test:e2e ${args(specs.map(s => `e2e/${s}`))})` })
   }
@@ -207,15 +208,12 @@ function cliSteps({ changed, sources }: Change): Step[] {
 
 function checkSteps({ changed, exists, sources }: Change): Step[] {
   const steps: Step[] = CI_CHECKS.filter(c => changed.some(p => matchesAny(p, c.globs))).map(({ why, command }) => ({ why, command }))
-  const scripts = sources.filter(s => /^scripts\/.+\.sh$/.test(s.path))
-  const shell = new Set(changed.filter(p => p.endsWith('.sh')))
-  // A gate that sources a changed library is tested by the gate's own self-test.
-  for (const lib of [...shell].filter(p => p.startsWith('scripts/lib/'))) {
-    for (const s of scripts) if (s.text.includes(lib.slice('scripts/'.length))) shell.add(s.path)
-  }
-  const tests = [...shell].filter(p => p.startsWith('scripts/')).map(p => (p.endsWith('_test.sh') ? p : p.replace(/\.sh$/, '_test.sh')))
+  const named = changed.map(p => new RegExp(`/${escapeRegExp(/^scripts\/(testdata\/[^/]+)\//.exec(p)?.[1] ?? p.slice(p.lastIndexOf('/') + 1))}(?![\\w.-])`))
+  const scripts = sources.filter(s => /^scripts\/.+\.sh$/.test(s.path) && named.some(n => n.test(s.text))).map(s => s.path)
+  // A gate that sources a changed file is tested by the gate's own self-test.
+  const tests = [...changed, ...scripts].filter(p => /^scripts\/.+\.sh$/.test(p)).map(p => (p.endsWith('_test.sh') ? p : p.replace(/\.sh$/, '_test.sh')))
   for (const test of new Set(tests)) {
-    if (exists(test)) steps.push({ why: 'the self-test of a changed script', command: `bash ${shellArg(test)}` })
+    if (exists(test)) steps.push({ why: 'the self-test of a script that is or uses a changed file', command: `bash ${shellArg(test)}` })
   }
   return steps
 }

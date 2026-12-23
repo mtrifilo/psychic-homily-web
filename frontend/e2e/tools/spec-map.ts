@@ -61,8 +61,8 @@ const CALENDAR = [
 
 export const SPEC_MAP: Record<string, readonly string[]> = {
   'admin/admin-guard.spec.ts': ['frontend/app/admin/{layout,admin-guard,page}.tsx', 'frontend/features/auth/**'],
-  'admin/pending-shows.spec.ts': ['frontend/app/admin/pending-shows/**', 'frontend/features/shows/admin/**', 'frontend/lib/hooks/admin/useAdminShows*', `${API}/admin/admin_shows.go`],
-  'admin/verify-venue.spec.ts': ['frontend/app/admin/unverified-venues/**', 'frontend/lib/hooks/admin/useAdminVenues*', `${API}/admin/admin_venues.go`],
+  'admin/pending-shows.spec.ts': ['frontend/app/admin/pending-shows/**', 'frontend/features/shows/admin/**', 'frontend/lib/hooks/admin/useAdminShows*', `${API}/admin/admin_shows.go`, `${SERVICES}/catalog/show.go`],
+  'admin/verify-venue.spec.ts': ['frontend/app/admin/unverified-venues/**', 'frontend/lib/hooks/admin/useAdminVenues*', `${API}/admin/admin_venues.go`, `${SERVICES}/catalog/venue.go`],
 
   'auth/login.spec.ts': AUTH,
   'auth/magic-link.spec.ts': [...AUTH, 'frontend/lib/magic-link.ts'],
@@ -93,6 +93,7 @@ export const SPEC_MAP: Record<string, readonly string[]> = {
     'frontend/components/layout/CommandPalette.tsx',
     'frontend/components/ui/command.tsx',
     `${API}/catalog/radio_search.go`,
+    `${SERVICES}/catalog/radio_search.go`,
   ],
   'pages/command-popover-keyboard.spec.ts': [
     'frontend/components/ui/command.tsx',
@@ -119,6 +120,7 @@ export const SPEC_MAP: Record<string, readonly string[]> = {
     'frontend/proxy.ts',
     'frontend/app/{artists,venues}/[slug]/**',
     `${API}/catalog/{artist,venue}.go`,
+    `${SERVICES}/catalog/{artist_merge,venue_merge,entity_former_slugs}.go`,
     `${API}/admin/admin_venues.go`,
   ],
   'pages/graph.spec.ts': ['frontend/app/graph/**', 'frontend/features/graph/**', 'frontend/components/graph/**', 'frontend/features/discovery/**', 'frontend/next.config.ts', `${SERVICES}/catalog/graph_*.go`],
@@ -141,7 +143,7 @@ export const SPEC_MAP: Record<string, readonly string[]> = {
     'frontend/app/**/not-found.tsx',
     'frontend/app/{artists,collections,festivals,labels,radio,releases,scenes,shows,tags,venues}/**',
   ],
-  'pages/private-collection-owner.spec.ts': COLLECTIONS,
+  'pages/private-collection-owner.spec.ts': [...COLLECTIONS, 'frontend/proxy.ts', `${SERVICES}/catalog/entity_existence.go`],
   'pages/profile.spec.ts': [...PROFILE_SETTINGS, 'frontend/features/profile/**'],
   'pages/protected-routes.spec.ts': [
     'frontend/proxy.ts',
@@ -149,7 +151,7 @@ export const SPEC_MAP: Record<string, readonly string[]> = {
     'frontend/app/contribute/submissions/**',
     'frontend/features/auth/**',
   ],
-  'pages/radio.spec.ts': ['frontend/app/radio/**', 'frontend/features/radio/**', `${API}/catalog/radio*.go`, `${SERVICES}/catalog/radio*.go`],
+  'pages/radio.spec.ts': ['frontend/proxy.ts', 'frontend/app/radio/**', 'frontend/features/radio/**', `${API}/catalog/radio*.go`, `${SERVICES}/catalog/radio*.go`],
   'pages/save-show.spec.ts': [...SAVE, ...SHOW_DETAIL],
   'pages/saved-shows-calendar-panel.spec.ts': [...SAVE, ...CALENDAR, 'frontend/app/shows/[slug]/page.tsx'],
   'pages/settings-calendar-card.spec.ts': [...PROFILE_SETTINGS, ...CALENDAR],
