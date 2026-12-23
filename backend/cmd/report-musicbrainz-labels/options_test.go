@@ -235,7 +235,7 @@ func TestRequestCounts_AGiveUpReachesTheTextAndTheJSON(t *testing.T) {
 	for _, line := range []string{
 		"   HTTP requests sent:          16 (",
 		"   Declined by MusicBrainz:     13\n",
-		"   Sent again after a decline:  12\n",
+		"   Retries begun after a decline: 12\n",
 		"   Pace:                        at least 5 s between request starts\n",
 		"   First tries sent:            4, declined 2\n",
 		"   Retries sent:                12, declined 11\n",

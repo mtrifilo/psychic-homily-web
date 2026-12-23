@@ -399,7 +399,7 @@ func (s *ReportSuite) TestRun_CountsFirstTriesAndRetriesApartOverHTTP() {
 	for _, line := range []string{
 		"   HTTP requests sent:          9 (",
 		"   Declined by MusicBrainz:     3\n",
-		"   Sent again after a decline:  3\n",
+		"   Retries begun after a decline: 3\n",
 		"   Pace:                        at least 1.1 s between request starts\n",
 		"   First tries sent:            6, declined 2\n",
 		"   Retries sent:                3, declined 1\n",
