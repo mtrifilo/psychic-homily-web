@@ -131,6 +131,7 @@ type shutdownSequence struct {
 	shutdownHTTP                func(context.Context) error
 	drainAuditWrites            func(context.Context) error
 	drainCalendarFeedReadWrites func(context.Context) error
+	drainSignupStepWrites       func(context.Context) error
 	shutdownDiscord             func(context.Context) error
 }
 
@@ -180,6 +181,9 @@ func (s shutdownSequence) run(ctx context.Context) error {
 		s.logger.Printf("WARNING: %s", err)
 	}
 	if err := s.drainCalendarFeedReadWrites(drainCtx); err != nil {
+		s.logger.Printf("WARNING: %s", err)
+	}
+	if err := s.drainSignupStepWrites(drainCtx); err != nil {
 		s.logger.Printf("WARNING: %s", err)
 	}
 

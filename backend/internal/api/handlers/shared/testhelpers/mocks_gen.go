@@ -4332,7 +4332,7 @@ type MockUserService struct {
 	ResetFailedAttemptsFn                 func(uint) error
 	UpdatePasswordFn                      func(uint, string, string) error
 	SetPasswordFn                         func(uint, string, *time.Time) error
-	SetEmailVerifiedFn                    func(uint, bool) error
+	SetEmailVerifiedFn                    func(uint, bool) (bool, error)
 	GetDeletionSummaryFn                  func(uint) (*contracts.DeletionSummary, error)
 	SoftDeleteAccountFn                   func(uint, *string) error
 	ExportUserDataFn                      func(uint) (*contracts.UserDataExport, error)
@@ -4484,11 +4484,11 @@ func (m *MockUserService) SetPassword(userID uint, newPassword string, sessionsV
 	}
 	return nil
 }
-func (m *MockUserService) SetEmailVerified(userID uint, verified bool) error {
+func (m *MockUserService) SetEmailVerified(userID uint, verified bool) (bool, error) {
 	if m.SetEmailVerifiedFn != nil {
 		return m.SetEmailVerifiedFn(userID, verified)
 	}
-	return nil
+	return false, nil
 }
 func (m *MockUserService) GetDeletionSummary(userID uint) (*contracts.DeletionSummary, error) {
 	if m.GetDeletionSummaryFn != nil {
