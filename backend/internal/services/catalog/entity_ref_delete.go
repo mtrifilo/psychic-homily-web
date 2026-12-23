@@ -569,7 +569,7 @@ func sweepEntityRefsForDelete(tx *gorm.DB, entity polymorphicEntityType, entityI
 // Note this is a REVIEW queue an admin acts on, not an automatic reclaim;
 // nothing in the repo deletes a tag on usage_count alone.
 //
-// GREATEST(...,0) mirrors RemoveTagFromEntity's floor: the counter is already
+// GREATEST(...,0) mirrors deleteTagApplication's floor: the counter is already
 // known to drift (nothing recomputes it), and a delete is not the place to turn
 // accumulated drift into a negative number.
 func releaseTagUsageCounts(tx *gorm.DB, entity polymorphicEntityType, entityID uint) error {

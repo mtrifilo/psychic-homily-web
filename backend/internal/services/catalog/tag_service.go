@@ -709,14 +709,14 @@ func (s *TagService) RemoveTagFromEntity(tagID uint, entityType string, entityID
 	// did not. It precedes the lookup of the application, so a caller below the
 	// tier gets one answer whether or not the tag is applied.
 	//
-	// A tag id matching no row falls through to that lookup, which answers "not
-	// applied". Nothing that does not exist carries a category.
+	// A tag id matching no row has no category, so it falls through to that
+	// lookup, which answers "not applied".
 	var tag catalogm.Tag
 	err := s.db.Select("id", "category").First(&tag, tagID).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return fmt.Errorf("failed to get tag: %w", err)
 	}
-	tierGated := err == nil && catalogm.IsTierGatedTagCategory(tag.Category)
+	tierGated := catalogm.IsTierGatedTagCategory(tag.Category)
 	if tierGated {
 		caller, loadErr := s.loadCallerTier(userID)
 		if loadErr != nil {
@@ -745,9 +745,8 @@ func (s *TagService) RemoveTagFromEntity(tagID uint, entityType string, entityID
 	return s.deleteTagApplication(&application)
 }
 
-// requireRemovableBy is the ownership rule for removing a tag application, and
-// the only place it is spelled: the user who applied the tag, or an admin. The
-// caller's row is read only when the caller did not apply the tag.
+// requireRemovableBy is the ownership rule for removing a tag application: the
+// user who applied the tag, or an admin.
 func (s *TagService) requireRemovableBy(application *catalogm.EntityTag, userID uint) error {
 	if application.AddedByUserID == userID {
 		return nil

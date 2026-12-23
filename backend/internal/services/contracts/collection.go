@@ -607,8 +607,7 @@ type CollectionServiceInterface interface {
 	AddTagToCollection(slug string, userID uint, req *AddCollectionTagRequest) (*AddCollectionTagResponse, uint, error)
 	// RemoveTagFromCollection removes a tag from a collection (PSY-354).
 	// Same visibility and edit-access rules as AddTagToCollection, and then
-	// TagServiceInterface.RemoveTagFromEntity's own rule: editing the collection,
-	// even as its creator, does not grant removal of a tag somebody else added.
+	// TagServiceInterface.RemoveTagFromEntity's own rule.
 	RemoveTagFromCollection(slug string, tagID uint, userID uint) (uint, error)
 	// GetCollectionGraph returns the artist-relationship subgraph for the
 	// collection's artist items. Visibility gate mirrors GetBySlug

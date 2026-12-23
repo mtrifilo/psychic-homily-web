@@ -8,6 +8,7 @@ import (
 	apperrors "psychic-homily-backend/internal/errors"
 	authm "psychic-homily-backend/internal/models/auth"
 	catalogm "psychic-homily-backend/internal/models/catalog"
+	"psychic-homily-backend/internal/testutil"
 )
 
 // =============================================================================
@@ -110,36 +111,17 @@ func (suite *TagServiceIntegrationTestSuite) TestRemoveTagFromEntity_SparesAppli
 	_, err := suite.tagService.AddTagToEntity(tag.ID, "", "artist", artistID, adder.ID, "")
 	suite.Require().NoError(err)
 
-	// Runs on a second connection, after the ownership check and before the
-	// delete it guards.
-	sqlDB, err := suite.db.DB()
-	suite.Require().NoError(err)
-	const callbackName = "test:replace_entity_tag"
-	var replaceErr error
-	replaced := false
-	suite.Require().NoError(suite.db.Callback().Delete().Before("gorm:delete").Register(callbackName, func(tx *gorm.DB) {
-		if replaced || tx.Statement.Table != "entity_tags" {
-			return
-		}
-		replaced = true
-		for _, statement := range []struct {
-			sql  string
-			args []any
-		}{
-			{"DELETE FROM entity_tags WHERE tag_id = $1 AND entity_type = 'artist' AND entity_id = $2", []any{tag.ID, artistID}},
-			{"INSERT INTO entity_tags (tag_id, entity_type, entity_id, added_by_user_id) VALUES ($1, 'artist', $2, $3)", []any{tag.ID, artistID, successor.ID}},
-			{"INSERT INTO tag_votes (tag_id, entity_type, entity_id, user_id, vote) VALUES ($1, 'artist', $2, $3, 1)", []any{tag.ID, artistID, successor.ID}},
-		} {
-			if _, replaceErr = sqlDB.Exec(statement.sql, statement.args...); replaceErr != nil {
-				return
-			}
-		}
-	}))
-	defer func() { suite.Require().NoError(suite.db.Callback().Delete().Remove(callbackName)) }()
+	// The removal's only UPDATE is its first write, so this lands after the
+	// ownership check and before the delete.
+	hooked, replaced := testutil.WithWriteBeforeItsFirst(suite.T(), suite.db, func(*gorm.DB) {
+		suite.Require().NoError(suite.tagService.RemoveTagFromEntity(tag.ID, "artist", artistID, adder.ID))
+		_, addErr := suite.tagService.AddTagToEntity(tag.ID, "", "artist", artistID, successor.ID, "")
+		suite.Require().NoError(addErr)
+		suite.Require().NoError(suite.tagService.VoteOnTag(tag.ID, "artist", artistID, successor.ID, true))
+	}, testutil.BeforeUpdate)
 
-	err = suite.tagService.RemoveTagFromEntity(tag.ID, "artist", artistID, adder.ID)
-	suite.Require().True(replaced, "the replacement must have run for this test to mean anything")
-	suite.Require().NoError(replaceErr)
+	err = NewTagService(hooked).RemoveTagFromEntity(tag.ID, "artist", artistID, adder.ID)
+	suite.Require().True(*replaced, "the replacement must have run for this test to mean anything")
 	suite.requireTagErrorCode(err, apperrors.CodeEntityTagNotFound, "replaced")
 
 	suite.Assert().Equal(tagApplicationState{applications: 1, votes: 1, usageCount: 1},

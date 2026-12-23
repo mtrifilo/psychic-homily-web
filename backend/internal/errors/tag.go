@@ -91,9 +91,9 @@ func ErrEntityTagNotFound(tagID uint, entityType string, entityID uint) *TagErro
 	}
 }
 
-// ErrEntityTagRemoveForbidden is returned when a caller who neither applied the
-// tag nor is an admin tries to remove it from an entity. Tier-gated categories
-// refuse with ErrTagCategoryTierOnly instead.
+// ErrEntityTagRemoveForbidden is returned when the ownership rule refuses a
+// caller removing a tag from an entity. Tier-gated categories refuse with
+// ErrTagCategoryTierOnly instead.
 func ErrEntityTagRemoveForbidden() *TagError {
 	return &TagError{
 		Code:    CodeEntityTagRemoveForbidden,
