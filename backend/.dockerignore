@@ -7,10 +7,11 @@
 #   * CI      — .github/workflows/backend-image.yml sets `context: ./backend`.
 #               Verifiable in-repo.
 #   * Railway — the service's root directory is /backend, and Railway pulls
-#               down only that directory. NOT verifiable from the repo: .railway/railway.ts
-#               declares rootDirectory, but only the build shows which context
-#               was sent. Confirm on a deploy: the build log's
-#               context-transfer line should read ~26MB, not ~34MB.
+#               down only that directory. NOT verifiable from the repo:
+#               .railway/railway.ts declares rootDirectory, but only the
+#               build shows which context was sent. Confirm on a deploy: the
+#               build log's context-transfer line should read ~26MB, not
+#               ~34MB.
 #
 # If that Railway assumption is ever wrong, the failure is benign, and it is
 # worth knowing why before anyone panics: everything below is a deny-list of
