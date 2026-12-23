@@ -102,7 +102,20 @@ describe('LabelPlayer', () => {
       expect(queryClient.getQueryData<LabelRosterPage>(key)?.player_artist?.name).toBe('Glass Orchard')
     )
     await screen.findByTitle('Pale Harbor on Bandcamp')
-    expect(screen.queryByText('Glass Orchard')).toBeNull()
+    expect(screen.getByTestId('label-player').textContent).toBe('Bandcamp · Pale Harbor')
+    expect(lookups()).toEqual([ALBUM_URL])
+  })
+
+  it('dates the caption from the refreshed roster, not the rows it was seeded with', async () => {
+    const queryClient = createTestQueryClient()
+    queryClient.setQueryData(labelQueryKeys.rosterSummary('matador'), roster(pick()), { updatedAt: 1 })
+    const next = { ...pick().next_show!, id: 51, event_date: '2027-01-09', venue_city: 'Seattle' }
+    mockApiRequest.mockResolvedValue(roster(pick({ next_show: next })))
+    renderWithProviders(<LabelPlayer labelIdOrSlug="matador" />, { queryClient })
+
+    await waitFor(() =>
+      expect(screen.getByTestId('label-player')).toHaveTextContent('playing Sat, Jan 9 in Seattle')
+    )
     expect(lookups()).toEqual([ALBUM_URL])
   })
 

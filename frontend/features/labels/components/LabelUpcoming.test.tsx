@@ -233,6 +233,18 @@ describe('LabelUpcoming', () => {
     expect(expandedUrl.searchParams.get('near_limit')).toBe('100')
   })
 
+  it('offers "Show all" at every width when the Near group counts more than it lists', async () => {
+    settled([{ city: 'Phoenix', state: 'AZ' }])
+    const phoenix = Array.from({ length: 5 }, (_, i) => show(i + 1, 'Phoenix', 'AZ'))
+    mockApiRequest.mockResolvedValue(
+      body(phoenix.slice(0, 2), 5, phoenix.slice(2), 3, { shows: 5, cities: 1 })
+    )
+    renderWithProviders(<LabelUpcoming labelIdOrSlug="matador" labelId={1} labelName="Matador Records" />)
+
+    const button = await screen.findByRole('button', { name: 'Show all 5 shows →' })
+    expect(button.className).not.toContain('sm:hidden')
+  })
+
   it('offers "Show all" only on a phone when every show fits the desktop summary', async () => {
     settled([])
     mockApiRequest.mockResolvedValue(

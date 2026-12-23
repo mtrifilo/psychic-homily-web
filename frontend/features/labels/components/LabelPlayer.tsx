@@ -25,6 +25,10 @@ function playingLine(show: LabelPlayerArtist['next_show']): string | null {
  * answer can name another artist, so the first pick is held for as long as this
  * is mounted. Mount it keyed on the label, or one label's pick outlives a move
  * to another.
+ *
+ * The show is never held: the server's rows can be old enough to name one that
+ * has happened, so the caption dates only what the latest roster says of the
+ * artist playing, and nothing once that roster has moved on to another.
  */
 export function LabelPlayer({ labelIdOrSlug }: { labelIdOrSlug: string | number }) {
   const { data } = useLabelRosterSummary({ labelIdOrSlug })
@@ -35,7 +39,8 @@ export function LabelPlayer({ labelIdOrSlug }: { labelIdOrSlug: string | number 
 
   if (!artist || !hasRenderableMusic({ bandcampAlbumUrl: artist.bandcamp_embed_url })) return null
 
-  const playing = playingLine(artist.next_show)
+  const latest = data?.player_artist
+  const playing = latest?.id === artist.id ? playingLine(latest.next_show) : null
   return (
     <div className="mt-4 max-w-2xl" data-testid="label-player">
       {/* The stored URL doubles as the profile link, so a page that turns out to

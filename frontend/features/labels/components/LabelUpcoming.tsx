@@ -270,8 +270,11 @@ export function LabelUpcoming({ labelIdOrSlug, labelId, labelName }: LabelUpcomi
 
   const desktopShown = summaryNear.length + summaryEverywhere.length
   const phoneShown = Math.min(desktopShown, LABEL_UPCOMING_PHONE_ROWS)
-  const moreOnDesktop = data.total_shows > desktopShown
-  const moreOnPhone = data.total_shows > phoneShown
+  // The Near heading counts every near show, so a Near group cut by its cap
+  // needs a way to open even when every show is on screen under Everywhere.
+  const nearCut = data.near.total > summaryNear.length
+  const moreOnDesktop = nearCut || data.total_shows > desktopShown
+  const moreOnPhone = nearCut || data.total_shows > phoneShown
   const shownCount = near.length + everywhere.length
 
   return (
