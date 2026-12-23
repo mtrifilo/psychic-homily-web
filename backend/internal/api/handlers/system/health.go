@@ -73,8 +73,8 @@ type HealthResponse struct {
 
 // LIVENESS vs READINESS — the split is load-bearing, do not collapse it.
 //
-// /health is the platform's DEPLOY healthcheck (backend/railway.toml:
-// healthcheckPath = "/health"). It answers "is this process alive?" and
+// /health is the platform's DEPLOY healthcheck (.railway/railway.ts:
+// healthcheck: "/health"). It answers "is this process alive?" and
 // therefore ALWAYS returns 200 while the process is serving, even when it
 // reports a dependency as unhealthy in the body.
 //

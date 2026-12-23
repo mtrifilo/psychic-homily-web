@@ -21,7 +21,6 @@ vi.mock('@/lib/hooks/admin/useAdminShows', () => ({
   usePendingShows: () => mockPending,
   useRejectedShows: () => mockRejected,
   useBatchApproveShows: () => ({ mutate: vi.fn(), isPending: false }),
-  useBatchRejectShows: () => ({ mutate: vi.fn(), isPending: false }),
 }))
 
 vi.mock('@/lib/context/AuthContext', () => ({

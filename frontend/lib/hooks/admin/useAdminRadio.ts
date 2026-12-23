@@ -459,7 +459,8 @@ export function useUpdateRadioShow() {
   const queryClient = useQueryClient()
 
   return useMutation({
-    mutationFn: async ({ showId, stationId, ...input }: UpdateRadioShowInput & { showId: number; stationId: number }) => {
+    // stationId only scopes the refetch below; it must stay out of the PUT body.
+    mutationFn: async ({ showId, stationId: _stationId, ...input }: UpdateRadioShowInput & { showId: number; stationId: number }) => {
       return apiRequest<RadioShowDetail>(RADIO_ENDPOINTS.ADMIN_UPDATE_SHOW(showId), {
         method: 'PUT',
         body: JSON.stringify(input),
@@ -532,7 +533,7 @@ export function useDeleteRadioShow() {
   const queryClient = useQueryClient()
 
   return useMutation({
-    mutationFn: async ({ showId, stationId }: { showId: number; stationId: number }) => {
+    mutationFn: async ({ showId }: { showId: number; stationId: number }) => {
       return apiRequest<void>(RADIO_ENDPOINTS.ADMIN_DELETE_SHOW(showId), {
         method: 'DELETE',
       })

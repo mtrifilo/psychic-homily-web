@@ -10,7 +10,6 @@ import {
   Inbox,
   Disc3,
   X,
-  ExternalLink,
   Music,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -53,7 +52,6 @@ import {
   RELEASE_TYPE_LABELS,
   EXTERNAL_LINK_PLATFORMS,
   getReleaseTypeLabel,
-  type ReleaseType,
   type ReleaseDetail,
   type ReleaseExternalLink,
 } from '../types'
