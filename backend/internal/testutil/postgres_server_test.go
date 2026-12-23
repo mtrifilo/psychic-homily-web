@@ -14,6 +14,7 @@ import (
 
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/filters"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -96,13 +97,13 @@ func TestStartTestServer_FailedMigrationIsReportedAndLeavesNoContainer(t *testin
 	}
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "000001_broken.up.sql"), []byte("SELECT no_such_column"), 0o600))
-	before := ownContainers(t)
+	before := containersOf(t, os.Getpid())
 
 	_, err := startTestServer(dir)
 
 	require.ErrorContains(t, err, "000001_broken.up.sql")
 	require.ErrorContains(t, err, "no_such_column")
-	require.ElementsMatch(t, before, ownContainers(t), "a container outlived its failed setup")
+	require.ElementsMatch(t, before, containersOf(t, os.Getpid()), "a container outlived its failed setup")
 }
 
 // The server stops when the process that started it is killed, with the
@@ -116,9 +117,18 @@ func TestLifeline_ServerStopsWithAKilledProcess(t *testing.T) {
 	child := exec.Command(os.Args[0], "-test.run=^TestLifelineChild$", "-test.v")
 	child.Env = append(os.Environ(), lifelineChildEnv+"="+out, "TESTCONTAINERS_RYUK_DISABLED=true")
 	child.Stdout, child.Stderr = &output, &output
+	docker := dockerClient(t)
 	require.NoError(t, child.Start())
 	exited := make(chan error, 1)
-	go func() { exited <- child.Wait() }()
+	go func() { exited <- child.Wait(); close(exited) }()
+	// With the reaper off, nothing else removes what the child started.
+	t.Cleanup(func() {
+		_ = child.Process.Kill()
+		<-exited
+		for _, id := range containersOf(t, child.Process.Pid) {
+			assert.NoError(t, docker.ContainerRemove(context.Background(), id, container.RemoveOptions{Force: true, RemoveVolumes: true}))
+		}
+	})
 
 	var id string
 	require.Eventually(t, func() bool {
@@ -129,12 +139,6 @@ func TestLifeline_ServerStopsWithAKilledProcess(t *testing.T) {
 	if id == "" {
 		t.Fatalf("the child exited without a server: %v\n%s", <-exited, output.String())
 	}
-	docker, err := testcontainers.NewDockerClientWithOpts(context.Background())
-	require.NoError(t, err)
-	defer func() { _ = docker.Close() }()
-	defer func() {
-		require.NoError(t, docker.ContainerRemove(context.Background(), id, container.RemoveOptions{Force: true, RemoveVolumes: true}))
-	}()
 	running := func() bool {
 		inspected, err := docker.ContainerInspect(context.Background(), id)
 		return err != nil || inspected.State.Running
@@ -165,15 +169,20 @@ func TestLifelineChild(t *testing.T) {
 	runtime.KeepAlive(server)
 }
 
-// ownContainers lists the containers this process started, running or not.
-func ownContainers(t *testing.T) []string {
+func dockerClient(t *testing.T) *testcontainers.DockerClient {
 	t.Helper()
 	docker, err := testcontainers.NewDockerClientWithOpts(context.Background())
 	require.NoError(t, err)
-	defer func() { _ = docker.Close() }()
-	list, err := docker.ContainerList(context.Background(), container.ListOptions{
+	t.Cleanup(func() { _ = docker.Close() })
+	return docker
+}
+
+// containersOf lists the containers a process started, running or not.
+func containersOf(t *testing.T, pid int) []string {
+	t.Helper()
+	list, err := dockerClient(t).ContainerList(context.Background(), container.ListOptions{
 		All:     true,
-		Filters: filters.NewArgs(filters.Arg("label", processLabel+"="+strconv.Itoa(os.Getpid()))),
+		Filters: filters.NewArgs(filters.Arg("label", processLabel+"="+strconv.Itoa(pid))),
 	})
 	require.NoError(t, err)
 	ids := make([]string, 0, len(list))

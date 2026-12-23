@@ -11,9 +11,8 @@ import (
 
 // applyMigrations reads all *.up.sql files from migrationDir, sorts them
 // by filename (which gives numeric order), and executes them against db.
-// It strips CONCURRENTLY from index builds: a migration file runs as one
-// multi-statement query, which Postgres treats as a transaction, and a
-// concurrent build is not allowed inside one.
+// It strips CONCURRENTLY from index builds: Postgres runs a file of several
+// statements as one transaction, where a concurrent build is not allowed.
 func applyMigrations(db *sql.DB, migrationDir string) error {
 	pattern := filepath.Join(migrationDir, "*.up.sql")
 	files, err := filepath.Glob(pattern)
