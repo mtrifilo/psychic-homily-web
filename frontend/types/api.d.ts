@@ -11721,7 +11721,7 @@ export interface components {
              * @description Number of artists in this response
              */
             count: number;
-            /** @description The one roster artist whose stored Bandcamp page the label page plays: the soonest-playing artist with a playable Bandcamp URL, else the first such artist by name. Picked over the whole roster. Present only on a paged read's first page (limit set, offset 0), and absent when no roster artist has a playable URL. */
+            /** @description The one roster artist whose stored Bandcamp page the label page plays: the soonest-playing artist with a playable Bandcamp URL, else the first such artist by name. Picked over the whole roster. Present only on a paged read's first page (limit set, offset 0), and absent when no pick was made: no playable URL was found, or the pick failed. */
             player_artist?: components["schemas"]["LabelPlayerArtist"];
             /**
              * Format: int64
