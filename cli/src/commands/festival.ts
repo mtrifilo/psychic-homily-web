@@ -99,8 +99,12 @@ export async function resolveFestival(
   }
 }
 
-/** The festival's lineup rows, one per artist per day. Throws when the read fails. */
-async function fetchLineup(
+/**
+ * The festival's lineup rows, one per artist per day. Throws when the read
+ * fails: a caller that took a failed read for an empty lineup would skip the
+ * removals it was asked for.
+ */
+export async function getFestivalArtists(
   client: APIClient,
   festivalId: number,
 ): Promise<LineupEntry[]> {
@@ -108,20 +112,6 @@ async function fetchLineup(
     `/festivals/${festivalId}/artists`,
   );
   return result.artists || [];
-}
-
-/**
- * Get the lineup rows currently on a festival, or [] when they cannot be read.
- */
-export async function getFestivalArtists(
-  client: APIClient,
-  festivalId: number,
-): Promise<LineupEntry[]> {
-  try {
-    return await fetchLineup(client, festivalId);
-  } catch {
-    return [];
-  }
 }
 
 /**
@@ -247,7 +237,13 @@ export async function linkArtistsToFestival(
   // --- Step 4: Get existing artists (for replace mode preview) ---
   let existingArtists: LineupEntry[] = [];
   if (options.replace) {
-    existingArtists = await getFestivalArtists(client, festival.id);
+    try {
+      existingArtists = await getFestivalArtists(client, festival.id);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Unknown error";
+      display.error(`Failed to read the existing lineup, nothing changed: ${message}`);
+      return [{ name: festival.name, action: "error", error: message }];
+    }
   }
 
   // --- Step 5: Preview ---
@@ -302,8 +298,19 @@ export async function linkArtistsToFestival(
         display.success(`  Removed "${ea.artist_name}" (ID: ${ea.artist_id})${onDay(ea.day_date)}`);
       } catch (err) {
         const message = err instanceof Error ? err.message : "Unknown error";
-        display.error(`  Failed to remove "${ea.artist_name}": ${message}`);
+        display.error(`  Failed to remove "${ea.artist_name}"${onDay(ea.day_date)}: ${message}`);
+        results.push({
+          name: ea.artist_name,
+          action: "error",
+          artistId: ea.artist_id,
+          error: message,
+        });
       }
+    }
+    // Linking now would put the new days beside the ones that should be gone.
+    if (results.length > 0) {
+      display.error("Not linking: some existing entries could not be removed. Run the command again.");
+      return results;
     }
   }
 
@@ -357,6 +364,13 @@ export async function unlinkArtistFromFestival(
   confirm: boolean,
   day?: string,
 ): Promise<ArtistUnlinkResult> {
+  // An empty --day (an unset shell variable) must not read as "every day".
+  if (day !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+    const message = `--day must be YYYY-MM-DD, got "${day}"`;
+    display.error(message);
+    return { name: artistRef, action: "error", error: message };
+  }
+
   const client = new APIClient(env);
 
   // --- Step 1: Resolve festival ---
@@ -397,8 +411,8 @@ export async function unlinkArtistFromFestival(
   // --- Step 3: Find the artist's lineup rows and preview ---
   let entries: LineupEntry[];
   try {
-    entries = (await fetchLineup(client, festival.id)).filter(
-      (e) => e.artist_id === artistId && (!day || e.day_date === day),
+    entries = (await getFestivalArtists(client, festival.id)).filter(
+      (e) => e.artist_id === artistId && (day === undefined || e.day_date === day),
     );
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error";

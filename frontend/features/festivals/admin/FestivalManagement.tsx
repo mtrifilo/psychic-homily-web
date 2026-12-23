@@ -856,6 +856,8 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
   const [editDayDate, setEditDayDate] = useState('')
   const [editStage, setEditStage] = useState('')
   const [editSetTime, setEditSetTime] = useState('')
+  // Shown inside the edit dialog, which covers the panel's own banner.
+  const [editError, setEditError] = useState<string | null>(null)
 
   const [error, setError] = useState<string | null>(null)
 
@@ -893,6 +895,7 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
 
   const openEditArtist = useCallback((artist: FestivalArtist) => {
     setEditingArtist(artist)
+    setEditError(null)
     setEditBillingTier(displayBillingTier(artist.billing_tier))
     setEditPosition(artist.position.toString())
     setEditDayDate(artist.day_date || '')
@@ -902,7 +905,7 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
 
   const handleUpdateArtist = useCallback(() => {
     if (!editingArtist) return
-    setError(null)
+    setEditError(null)
     updateArtistMutation.mutate(
       {
         festivalId,
@@ -920,7 +923,7 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
           setEditingArtist(null)
         },
         onError: (err) => {
-          setError(err instanceof Error ? err.message : 'Failed to update artist')
+          setEditError(err instanceof Error ? err.message : 'Failed to update artist')
         },
       }
     )
@@ -1164,6 +1167,7 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
+            {editError && <InlineErrorBanner>{editError}</InlineErrorBanner>}
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label>Billing Tier</Label>

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithProviders } from '@/test/utils'
 import type { FestivalDetail, FestivalListItem } from '../types'
@@ -16,8 +16,9 @@ vi.mock('../hooks/useFestivals', () => ({
   useFestivalVenues: (opts: unknown) => mockUseFestivalVenues(opts),
 }))
 
-const { removeEntry, searchArtists } = vi.hoisted(() => ({
+const { removeEntry, updateEntry, searchArtists } = vi.hoisted(() => ({
   removeEntry: vi.fn(),
+  updateEntry: vi.fn(),
   searchArtists: { current: [] as unknown[] },
 }))
 
@@ -30,7 +31,7 @@ vi.mock('../hooks/useAdminFestivals', () => {
     useUpdateFestival: noopMutation,
     useDeleteFestival: noopMutation,
     useAddFestivalArtist: noopMutation,
-    useUpdateFestivalArtist: noopMutation,
+    useUpdateFestivalArtist: () => ({ mutate: updateEntry, isPending: false }),
     useRemoveFestivalArtist: () => ({ mutate: removeEntry, isPending: false }),
     useAddFestivalVenue: noopMutation,
     useRemoveFestivalVenue: noopMutation,
@@ -289,6 +290,21 @@ describe('FestivalManagement', () => {
       )
       expect(removeEntry).toHaveBeenCalledTimes(1)
       expect(removeEntry.mock.calls[0][0]).toEqual({ festivalId: 1, entryId: 902 })
+    })
+
+    it('shows a refused day inside the edit dialog', async () => {
+      updateEntry.mockImplementation((_vars, { onError }) =>
+        onError(new Error('artist already in festival lineup'))
+      )
+      const user = await openLineup()
+      await user.click(
+        screen.getByRole('button', { name: 'Edit lineup entry for Phish on 2025-05-11' })
+      )
+      const dialog = screen.getByRole('dialog')
+      await user.click(within(dialog).getByRole('button', { name: 'Save Changes' }))
+
+      expect(updateEntry.mock.calls[0][0]).toMatchObject({ festivalId: 1, entryId: 902 })
+      expect(within(dialog).getByText('artist already in festival lineup')).toBeInTheDocument()
     })
 
     it('offers the artist again only for a day they are not listed on', async () => {

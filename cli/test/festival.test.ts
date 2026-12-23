@@ -416,6 +416,42 @@ describe("linkArtistsToFestival", () => {
     expect(postCalls).toHaveLength(1);
   });
 
+  test("replace mode links nothing when the lineup cannot be read", async () => {
+    setupFestivalMock();
+    addMockRouteWithStatus("GET", /\/festivals\/42\/artists$/, 500, () => ({
+      message: "Internal server error",
+    }));
+    setupArtistSearchMock({
+      "Pavement": { id: 10, name: "Pavement", slug: "pavement" },
+    });
+
+    const results = await linkArtistsToFestival(
+      "viva-phx-2026", [{ name: "Pavement" }], TEST_ENV, { confirm: true, replace: true },
+    );
+    expect(results.map((r) => r.action)).toEqual(["error"]);
+    expect(fetchCalls.some((c) => c.method === "POST")).toBe(false);
+  });
+
+  test("replace mode links nothing when a removal fails", async () => {
+    setupFestivalMock();
+    setupFestivalArtistsMock([
+      { id: 901, artist_id: 10, artist_name: "Pavement", day_date: "2026-04-10" },
+    ]);
+    setupArtistSearchMock({
+      "Pavement": { id: 10, name: "Pavement", slug: "pavement" },
+    });
+    addMockRouteWithStatus("DELETE", /\/lineup\/901$/, 500, () => ({
+      message: "Internal server error",
+    }));
+
+    const results = await linkArtistsToFestival(
+      "viva-phx-2026", [{ name: "Pavement", day_date: "2026-04-12" }], TEST_ENV,
+      { confirm: true, replace: true },
+    );
+    expect(results.map((r) => r.action)).toEqual(["error"]);
+    expect(fetchCalls.some((c) => c.method === "POST")).toBe(false);
+  });
+
   test("replace mode with no existing artists still links new ones", async () => {
     setupFestivalMock();
 
@@ -565,6 +601,18 @@ describe("unlinkArtistFromFestival", () => {
     const missed = await unlinkArtistFromFestival("viva-phx-2026", "10", TEST_ENV, true, "2026-04-11");
     expect(missed.action).toBe("not_found");
     expect(deletedPaths()).toHaveLength(1);
+  });
+
+  test("an empty or malformed --day removes nothing", async () => {
+    setupFestivalMock();
+    setupFestivalArtistsMock(PAVEMENT_TWO_DAYS);
+    addMockRoute("DELETE", /\/festivals\/42\/lineup\/\d+$/, () => ({}));
+
+    for (const day of ["", "April 12"]) {
+      const result = await unlinkArtistFromFestival("viva-phx-2026", "10", TEST_ENV, true, day);
+      expect(result.action).toBe("error");
+    }
+    expect(deletedPaths()).toHaveLength(0);
   });
 
   test("reports an error when the lineup cannot be read", async () => {
