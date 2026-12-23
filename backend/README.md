@@ -567,6 +567,23 @@ docker compose exec db bash
 
 ## API Endpoints
 
+### Railway service settings
+
+`.railway/railway.ts` (repo root) declares the backend service's deploy
+settings for stage and production: source branch, Dockerfile, health check and
+restart policy. It does not manage variables, databases or volumes.
+
+**Merging a change to that file does nothing by itself.** Someone has to apply
+it, and an apply that changes a setting redeploys the service:
+
+```bash
+(cd .railway && npm ci)
+railway config plan --environment stage    # read-only
+railway config apply --environment stage   # then the same for production
+```
+
+This needs Railway CLI 5.x. Read the plan first: it must show `0 to destroy`.
+
 ### Health Check
 
 Two endpoints, deliberately split. **They are not interchangeable — see
@@ -578,7 +595,8 @@ GET|HEAD /health        # liveness  — ALWAYS 200 while the process serves
 GET|HEAD /health/ready  # readiness — 503 when a critical dependency is unreachable
 ```
 
-`/health` is Railway's **deploy** healthcheck (`railway.toml`). It gates a new
+`/health` is Railway's **deploy** healthcheck (`.railway/railway.ts`, see
+[Railway service settings](#railway-service-settings)). It gates a new
 deployment going live — if it never returns 200 the deployment is marked failed
 and the previous one keeps serving. Railway does **not** poll it after a
 deployment is live, so it is not a runtime monitor and a 503 there would not
@@ -1169,7 +1187,7 @@ chosen against the volume.
 
 | Signal | Watched by | On failure |
 | --- | --- | --- |
-| New deployment can serve | Railway deploy healthcheck → `/health` (`railway.toml`) | Fails the deploy; previous version keeps serving |
+| New deployment can serve | Railway deploy healthcheck → `/health` (`.railway/railway.ts`) | Fails the deploy; previous version keeps serving |
 | Background sweeps running | `sweep_health_check` → Sentry | Pages a human |
 
 **Manual — in this repo, but only runs if a human runs it. Nothing in CI or any
