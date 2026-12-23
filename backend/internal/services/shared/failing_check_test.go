@@ -2,8 +2,10 @@ package shared
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"regexp"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -205,6 +207,37 @@ func TestFailingAlertStrings(t *testing.T) {
 func TestFailingThresholdsAreTheOwnersRule(t *testing.T) {
 	require.Equal(t, 10, failingAlertRuns)
 	require.Equal(t, 72*time.Hour, failingAlertAge)
+	require.Equal(t, time.Hour, failingFastLoopInterval)
+	require.Equal(t, time.Hour, failingFastLoopMinAge)
+}
+
+// The start line names every limit of the failing rule, the fast-loop ones
+// included, so an operator reading the log sees the whole rule.
+func TestHealthCheckStartLineLogsTheFailingRule(t *testing.T) {
+	logs := withCapturedSlog(t)
+	check := newTestHealthCheckWithFailing(&fakeClaimer{}, &fakeFailingClaimer{})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	check.Start(ctx)
+	check.Stop()
+
+	var start map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		var entry map[string]any
+		require.NoError(t, json.Unmarshal([]byte(line), &entry))
+		if entry["msg"] == "sweep health check started" {
+			start = entry
+		}
+	}
+	require.NotNil(t, start, "the start line must be logged")
+	assert.Equal(t, float64(failingAlertRuns), start["failing_after_runs"])
+	for key, want := range map[string]time.Duration{
+		"failing_after":               failingAlertAge,
+		"failing_fast_interval_below": failingFastLoopInterval,
+		"failing_fast_after":          failingFastLoopMinAge,
+	} {
+		assert.Equal(t, float64(want), start[key], key)
+	}
 }
 
 // The SQL fragments both claims paste into a named-parameter query must stay
@@ -218,6 +251,7 @@ func TestClaimFragmentsSurviveNamedParameterMode(t *testing.T) {
 		"registeredLoopCondition": registeredLoopCondition,
 		"overdueLoopCondition":    overdueLoopCondition,
 		"recordedFailingSince":    recordedFailingSince,
+		"failingRuleCondition":    failingRuleCondition,
 	} {
 		assert.NotContains(t, fragment, "?", name)
 		assert.Empty(t, unboundName.FindAllString(fragment, -1), name)

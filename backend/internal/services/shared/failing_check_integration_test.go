@@ -44,7 +44,15 @@ func completeCycle(t *testing.T, store *GormRunStore, name string, cycleErr erro
 // start is failingFor ago on the database clock, or NULL when failingFor is nil.
 func seedFailing(t *testing.T, db *gorm.DB, store *GormRunStore, name string, failures int, failingFor *time.Duration) {
 	t.Helper()
-	registerLoop(t, store, name, time.Hour)
+	seedFailingEvery(t, db, store, name, time.Hour, failures, failingFor)
+}
+
+// seedFailingEvery is seedFailing for a loop with the given interval. Its last
+// completion is ten minutes ago, inside the overdue threshold for every
+// interval, since the threshold's floor is interval + lease + recovery margin.
+func seedFailingEvery(t *testing.T, db *gorm.DB, store *GormRunStore, name string, interval time.Duration, failures int, failingFor *time.Duration) {
+	t.Helper()
+	registerLoop(t, store, name, interval)
 	backdateCompletion(t, db, name, 10*time.Minute)
 	require.NoError(t, db.Exec(`
 		UPDATE background_service_runs
@@ -220,6 +228,110 @@ func TestClaimFailingAlerts_RunsOrDays(t *testing.T) {
 	require.NotNil(t, got.FailingSince)
 	unrecorded, _ := findFailing(loops, "ten-runs-unrecorded")
 	assert.Nil(t, unrecorded.FailingSince)
+}
+
+// assertClaimedExactly claims once and checks, for every named row, both the
+// returned set and the throttle stamp against want.
+func assertClaimedExactly(t *testing.T, db *gorm.DB, store *GormRunStore, want map[string]bool) []FailingLoop {
+	t.Helper()
+	loops := claimFailing(t, store)
+	for name, claimed := range want {
+		_, got := findFailing(loops, name)
+		assert.Equal(t, claimed, got, "claimed %s", name)
+		stamped := runRow(t, db, name).LastFailureAlertAt != nil
+		assert.Equal(t, claimed, stamped, "last_failure_alert_at stamped on %s", name)
+	}
+	return loops
+}
+
+// The owner's rule for a loop that runs more often than hourly: 10 failed runs
+// in a row AND at least an hour of failing, read from the recorded start, or
+// from the runs when the start is not recorded. The age rule alone never
+// claims it.
+func TestClaimFailingAlerts_FastLoopNeedsTenRunsAndAnHour(t *testing.T) {
+	db, store := setupRunStore(t)
+	const thirtySeconds, fiveMinutes = 30 * time.Second, 5 * time.Minute
+
+	seedFailingEvery(t, db, store, "30s-ten-runs-five-minutes", thirtySeconds, 10, ago(5*time.Minute))
+	seedFailingEvery(t, db, store, "30s-ten-runs-61-minutes", thirtySeconds, 10, ago(61*time.Minute))
+	seedFailingEvery(t, db, store, "30s-nine-runs-two-hours", thirtySeconds, 9, ago(2*time.Hour))
+	seedFailingEvery(t, db, store, "30s-one-run-four-days", thirtySeconds, 1, ago(4*24*time.Hour))
+	seedFailingEvery(t, db, store, "30s-120-runs-unrecorded", thirtySeconds, 120, nil)
+	seedFailingEvery(t, db, store, "30s-119-runs-unrecorded", thirtySeconds, 119, nil)
+	seedFailingEvery(t, db, store, "300s-ten-runs-46-minutes", fiveMinutes, 10, ago(46*time.Minute))
+	seedFailingEvery(t, db, store, "300s-13-runs-61-minutes", fiveMinutes, 13, ago(61*time.Minute))
+	seedFailingEvery(t, db, store, "3599s-ten-runs-five-minutes", failingFastLoopInterval-time.Second, 10, ago(5*time.Minute))
+
+	loops := assertClaimedExactly(t, db, store, map[string]bool{
+		"30s-ten-runs-five-minutes":   false,
+		"30s-ten-runs-61-minutes":     true,
+		"30s-nine-runs-two-hours":     false,
+		"30s-one-run-four-days":       false,
+		"30s-120-runs-unrecorded":     true,
+		"30s-119-runs-unrecorded":     false,
+		"300s-ten-runs-46-minutes":    false,
+		"300s-13-runs-61-minutes":     true,
+		"3599s-ten-runs-five-minutes": false,
+	})
+
+	recorded, _ := findFailing(loops, "30s-ten-runs-61-minutes")
+	assert.Equal(t, 10, recorded.ConsecutiveFailures)
+	assert.Equal(t, thirtySeconds, recorded.Interval())
+	assert.NotNil(t, recorded.FailingSince)
+	unrecorded, _ := findFailing(loops, "30s-120-runs-unrecorded")
+	assert.Nil(t, unrecorded.FailingSince)
+}
+
+// A loop that runs hourly or less often keeps the 10-runs-or-3-days rule, an
+// hourly one included: 10 failed runs are claimed whatever the streak's age.
+func TestClaimFailingAlerts_HourlyAndDailyLoopsKeepTheirRule(t *testing.T) {
+	db, store := setupRunStore(t)
+	const day = 24 * time.Hour
+
+	seedFailingEvery(t, db, store, "hourly-ten-runs-five-minutes", failingFastLoopInterval, 10, ago(5*time.Minute))
+	seedFailingEvery(t, db, store, "hourly-one-run-three-days", failingFastLoopInterval, 1, ago(failingAlertAge+time.Minute))
+	seedFailingEvery(t, db, store, "daily-ten-runs-five-minutes", day, 10, ago(5*time.Minute))
+	seedFailingEvery(t, db, store, "daily-one-run-three-days", day, 1, ago(failingAlertAge+time.Minute))
+	seedFailingEvery(t, db, store, "daily-one-run-just-under", day, 1, ago(failingAlertAge-time.Minute))
+
+	assertClaimedExactly(t, db, store, map[string]bool{
+		"hourly-ten-runs-five-minutes": true,
+		"hourly-one-run-three-days":    true,
+		"daily-ten-runs-five-minutes":  true,
+		"daily-one-run-three-days":     true,
+		"daily-one-run-just-under":     false,
+	})
+}
+
+// A fast loop that meets its rule is still subject to the retirement gate, the
+// not-overdue condition and the throttle.
+func TestClaimFailingAlerts_FastLoopKeepsTheOtherConditions(t *testing.T) {
+	db, store := setupRunStore(t)
+	const thirtySeconds = 30 * time.Second
+
+	seedFailingEvery(t, db, store, "fast-claimable", thirtySeconds, 10, ago(61*time.Minute))
+	seedFailingEvery(t, db, store, "fast-retired", thirtySeconds, 10, ago(61*time.Minute))
+	retireRow(t, db, "fast-retired")
+	seedFailingEvery(t, db, store, "fast-overdue", thirtySeconds, 10, ago(61*time.Minute))
+	backdateColumn(t, db, "fast-overdue", "last_completed_at", 5*time.Hour)
+	seedFailingEvery(t, db, store, "fast-throttled", thirtySeconds, 10, ago(61*time.Minute))
+	backdateColumn(t, db, "fast-throttled", "last_failure_alert_at", time.Hour)
+
+	loops := claimFailing(t, store)
+	for name, want := range map[string]bool{
+		"fast-claimable": true,
+		"fast-retired":   false,
+		"fast-overdue":   false,
+		"fast-throttled": false,
+	} {
+		_, got := findFailing(loops, name)
+		assert.Equal(t, want, got, "claimed %s", name)
+	}
+	assert.Nil(t, runRow(t, db, "fast-retired").LastFailureAlertAt)
+	assert.Nil(t, runRow(t, db, "fast-overdue").LastFailureAlertAt)
+
+	_, again := findFailing(claimFailing(t, store), "fast-claimable")
+	assert.False(t, again, "a second pass inside the window must not report the fast loop again")
 }
 
 // A retired row does not alert, whether its registration was cleared or has
