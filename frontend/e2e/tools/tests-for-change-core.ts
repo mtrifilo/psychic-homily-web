@@ -60,6 +60,8 @@ const SPEC = /^frontend\/e2e\/(.+\.spec\.ts)$/
 const UNIT_WIDE = ['frontend/{vitest.config.mts,bun.lock,tsconfig.json}', 'frontend/test/**']
 /** Likewise for the Go suite; a migration or a contract reaches packages by the database or a mock. */
 const GO_WIDE = ['backend/{go.mod,go.sum}', 'backend/db/migrations/**', 'backend/internal/services/contracts/**', 'backend/internal/testutil/**']
+/** A `vitest related` run that names one of these reruns the whole suite. */
+const VITEST_RERUNS_ALL = ['frontend/{package.json,vitest.config.mts,tsconfig.json}', 'frontend/test/{setup,appRouterLink}.ts']
 /** CI's limit: the catalog package can pass Go's 10 minute default. */
 const GO_TEST = 'go test -timeout 14m'
 const MIGRATIONS = ['backend/db/migrations/**']
@@ -94,13 +96,14 @@ export function specsFor(changed: readonly string[], map: Record<string, readonl
  * The Go packages to test: each changed package, those that import it
  * directly, and those that reach it through the shared test wiring. `wide`
  * means the change can reach any package: it is one no import shows, or a
- * changed file belongs to no listed package. The packages are then only the
- * changed ones, and the rest of the suite is main's to run.
+ * changed file belongs to no listed package. A wide file adds only its own
+ * package, because its importers are nearly the whole suite, which is main's to run.
  */
 export function goPackagesFor(changed: readonly string[], packages: readonly GoPackage[]): { packages: string[]; wide: boolean } {
   let wide = changed.some(p => matchesAny(p, GO_WIDE))
   const byDir = new Map(packages.map(p => [p.dir, p]))
   const own = new Set<string>()
+  const wideOnly = new Set<string>()
   for (const path of changed) {
     // A template or test data file belongs to the nearest package above it.
     let dir = path
@@ -111,19 +114,14 @@ export function goPackagesFor(changed: readonly string[], packages: readonly GoP
       // A Go file's package is its own folder, so a miss is a deleted package.
       if (path.endsWith('.go')) break
     }
-    if (owner) own.add(owner.importPath)
+    if (owner) (matchesAny(path, GO_WIDE) ? wideOnly : own).add(owner.importPath)
     else if (path.endsWith('.go')) wide = true
   }
-  if (wide) {
-    if (changed.some(p => matchesAny(p, MIGRATIONS))) {
-      const admin = byDir.get(USER_FK_TEST_DIR)
-      if (admin) own.add(admin.importPath)
-    }
-    return { packages: packages.filter(p => own.has(p.importPath)).map(p => goDir(p.dir)).sort(), wide }
-  }
+  const admin = byDir.get(USER_FK_TEST_DIR)
+  if (admin && changed.some(p => matchesAny(p, MIGRATIONS))) wideOnly.add(admin.importPath)
   const near = packages.filter(p => own.has(p.importPath) || p.imports.some(i => own.has(i)))
   const wiring = near.find(p => p.importPath.endsWith(GO_TEST_WIRING))
-  const reached = packages.filter(p => near.includes(p) || (wiring && p.imports.includes(wiring.importPath)))
+  const reached = packages.filter(p => near.includes(p) || wideOnly.has(p.importPath) || (wiring && p.imports.includes(wiring.importPath)))
   return { packages: reached.map(p => goDir(p.dir)).sort(), wide }
 }
 
@@ -154,8 +152,7 @@ function frontendSteps({ changed, exists, sources }: Change): Step[] {
   }
   if (everyUnitTest || frontend.some(p => SCRIPT.test(p))) steps.push({ why: 'frontend lint', command: '(cd frontend && bun run lint)' })
 
-  // vitest reruns the whole suite when package.json or its own config is among the files.
-  const related = new Set(frontend.filter(p => exists(p) && p !== 'frontend/package.json' && !matchesAny(p, UNIT_WIDE) && !SPEC.test(p) && (SCRIPT.test(p) || /\.(json|css)$/.test(p))))
+  const related = new Set(frontend.filter(p => exists(p) && !matchesAny(p, VITEST_RERUNS_ALL) && !SPEC.test(p) && (SCRIPT.test(p) || /\.(json|css)$/.test(p))))
   for (const test of namingAny(changed, sources.filter(s => FRONTEND_TEST.test(s.path)))) related.add(test)
   // A map glob can name one backend file, so its removal fails the map's own test.
   if (changed.some(p => /^(frontend|backend)\//.test(p) && !exists(p))) related.add(SPEC_MAP_TEST)

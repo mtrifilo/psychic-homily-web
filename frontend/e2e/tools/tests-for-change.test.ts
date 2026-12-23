@@ -81,6 +81,10 @@ describe('unit tests', () => {
   })
 })
 
+it.each(['frontend/test/venueFixture.ts', 'frontend/test/appTimers.test.ts'])('%s still selects the tests related to it', path => {
+  expect(commands([path])).toContain(`(cd frontend && bunx vitest related --run ${path.slice('frontend/'.length)})`)
+})
+
 describe('Go packages', () => {
   const packages: GoPackage[] = [
     { importPath: 'm/a', dir: 'backend/a', imports: [] },
@@ -112,6 +116,12 @@ describe('Go packages', () => {
     const plan = planTests({ changed: ['backend/db/migrations/1_x.up.sql'], exists: () => true, goPackages: real, sources: [] }, SPEC_MAP, SHARED)
     expect(plan.steps.some(s => s.command.includes('go test') && s.command.includes('./...'))).toBe(false)
     expect(renderPlan(plan)).toContain('can reach all of the Go suite. Do not run that here')
+  })
+
+  it('a wide file takes nothing away from the other changed files', () => {
+    const { packages: tested, wide } = goPackagesFor(['backend/a/x.go', 'backend/db/migrations/1_x.up.sql'], packages)
+    expect(tested).toEqual(['./a', './b'])
+    expect(wide).toBe(true)
   })
 
   it('a document outside every package tests nothing', () => {
