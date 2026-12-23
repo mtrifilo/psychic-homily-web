@@ -37,10 +37,12 @@ const (
 	// never reports a fast loop: one that fails a few times and then stops
 	// running is the overdue alert's to report.
 	//
-	// For page_refresh (30 s) the hour decides, about 120 failed runs; for
-	// sentry_problem_watch (300 s) also the hour, about 13; for indexnow_pings
-	// (600 s by default) the count decides, its tenth failure landing 90 minutes
-	// after its first.
+	// While every run fails, the hour decides for page_refresh (30 s, about 120
+	// failed runs) and sentry_problem_watch (300 s, about 13), and the count
+	// decides for indexnow_pings (600 s by default), its tenth failure landing
+	// 90 minutes after its first. Any run that reports no error ends the streak,
+	// one that found nothing to do included, so a loop that fails only when it
+	// has work reaches neither limit while idle runs fall between its failures.
 	failingFastLoopInterval = time.Hour
 	failingFastLoopMinAge   = time.Hour
 )
