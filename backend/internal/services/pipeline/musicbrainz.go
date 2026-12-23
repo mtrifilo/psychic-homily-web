@@ -200,9 +200,14 @@ type mbGate struct {
 	// mu serializes pacing and is held across the pacing wait, so concurrent
 	// callers are granted slots at least rateLimit apart. It is never held
 	// across a back-off wait.
-	mu        sync.Mutex
-	lastReq   time.Time
+	mu      sync.Mutex
+	lastReq time.Time
+	// rateLimit is the least time between the starts of two requests,
+	// retries included. It is never below mbRateLimit outside tests and is
+	// fixed before the gate paces anything.
 	rateLimit time.Duration
+	// clock is the time source of the pacing and the back-off.
+	clock mbClock
 
 	// backoffMu guards the back-off state below. It is never held while
 	// sleeping. Lock order: mu before backoffMu.
@@ -223,6 +228,30 @@ type mbGate struct {
 	giveUpLimit    int
 }
 
+// mbClock is the time a gate paces and backs off by.
+type mbClock interface {
+	now() time.Time
+	// sleep returns nil once d has passed, or ctx's error if ctx is done
+	// first. A d of zero or less returns nil at once.
+	sleep(ctx context.Context, d time.Duration) error
+}
+
+// realClock is the wall clock.
+type realClock struct{}
+
+func (realClock) now() time.Time { return time.Now() }
+
+func (realClock) sleep(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // DeclineStats accumulates the requests a view from WithDeclineStats sent and
 // what decline handling did during its calls. It is not safe for concurrent
 // use: give each sequential caller its own.
@@ -236,6 +265,16 @@ type DeclineStats struct {
 	// Retries counts attempts made again after a declined attempt, or after
 	// one refused unsent during a Retry-After pause.
 	Retries int
+	// FirstTriesSent and RetriesSent split Requests: a request sent as the
+	// first attempt of a call's request (each page of a paged method is its
+	// own request) is a first try; one sent as an attempt Retries counts is
+	// a retry. FirstTriesSent + RetriesSent == Requests, and RetriesSent is
+	// at most Retries: a retry refused unsent is in Retries only.
+	FirstTriesSent int
+	RetriesSent    int
+	// FirstTriesDeclined and RetriesDeclined split Declines the same way.
+	FirstTriesDeclined int
+	RetriesDeclined    int
 	// BackoffWait is the time spent waiting for the client's back-off to end,
 	// whichever caller's decline started it.
 	BackoffWait time.Duration
@@ -300,6 +339,7 @@ func NewMusicBrainzClient() *MusicBrainzClient {
 	return &MusicBrainzClient{
 		mbGate: &mbGate{
 			rateLimit:      mbRateLimit,
+			clock:          realClock{},
 			backoffBase:    mbDeclineBackoffBase,
 			backoffMax:     mbDeclineBackoffMax,
 			retryAfterMax:  mbRetryAfterMax,
@@ -318,6 +358,11 @@ func NewMusicBrainzClient() *MusicBrainzClient {
 // another base URL.
 const MusicBrainzAPIBaseURL = mbBaseURL
 
+// MusicBrainzDefaultPace is the pace of a client from NewMusicBrainzClient or
+// NewMusicBrainzClientWithTransport: the least time between the starts of two
+// requests, retries included. No client paces faster.
+const MusicBrainzDefaultPace = mbRateLimit
+
 // NewMusicBrainzClientWithTransport returns a client with the pace, back-off,
 // timeout and User-Agent of NewMusicBrainzClient that sends every request,
 // redirects included, through transport to baseURL, or to MusicBrainz's API
@@ -329,6 +374,27 @@ func NewMusicBrainzClientWithTransport(transport http.RoundTripper, baseURL stri
 		c.baseURL = baseURL
 	}
 	return c
+}
+
+// NewMusicBrainzClientWithPace returns a client like
+// NewMusicBrainzClientWithTransport whose requests, retries included, start
+// at least pace apart across every view of it. A decline's back-off still
+// delays an attempt when it ends later than the pace allows. It refuses a
+// pace shorter than MusicBrainzDefaultPace, so no client paces faster than
+// one from NewMusicBrainzClient. The pace is fixed for the client's life.
+func NewMusicBrainzClientWithPace(transport http.RoundTripper, baseURL string, pace time.Duration) (*MusicBrainzClient, error) {
+	if pace < mbRateLimit {
+		return nil, fmt.Errorf("a MusicBrainz pace of %s is faster than the client's pace of %s", pace, mbRateLimit)
+	}
+	c := NewMusicBrainzClientWithTransport(transport, baseURL)
+	c.rateLimit = pace
+	return c, nil
+}
+
+// Pace is the least time between the starts of two requests, retries
+// included, across every view of c.
+func (c *MusicBrainzClient) Pace() time.Duration {
+	return c.rateLimit
 }
 
 // WithDeclineRetry returns a view of c for work no HTTP request waits on and
@@ -731,7 +797,7 @@ func (c *MusicBrainzClient) BrowseReleaseURLRelations(ctx context.Context, rgMBI
 func (c *MusicBrainzClient) get(ctx context.Context, url string) ([]byte, error) {
 	waiting := c.waitsOnDecline()
 	for attempt := 0; ; attempt++ {
-		body, err := c.attempt(ctx, url, waiting)
+		body, err := c.attempt(ctx, url, waiting, attempt > 0)
 		if err == nil {
 			if c.retryDeclines {
 				c.giveUps.Store(0)
@@ -753,12 +819,13 @@ func (c *MusicBrainzClient) get(ctx context.Context, url string) ([]byte, error)
 	}
 }
 
-// attempt sends one request once throttle allows it.
-func (c *MusicBrainzClient) attempt(ctx context.Context, url string, waiting bool) ([]byte, error) {
+// attempt sends one request once throttle allows it; retry reports that it is
+// an attempt made again, as DeclineStats.Retries counts them.
+func (c *MusicBrainzClient) attempt(ctx context.Context, url string, waiting, retry bool) ([]byte, error) {
 	if err := c.throttle(ctx, waiting); err != nil {
 		return nil, err
 	}
-	return c.doRequestCtx(ctx, url)
+	return c.doRequestCtx(ctx, url, retry)
 }
 
 // waitsOnDecline reports whether this view waits out the back-off and retries
@@ -809,33 +876,24 @@ func (c *MusicBrainzClient) claimSlot(ctx context.Context, honourBackoff bool) (
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if wait := c.rateLimit - time.Since(c.lastReq); wait > 0 {
-		timer := time.NewTimer(wait)
-		defer timer.Stop()
-		select {
-		case <-timer.C:
-		case <-ctx.Done():
-			return false, ctx.Err()
+	if wait := c.rateLimit - c.clock.now().Sub(c.lastReq); wait > 0 {
+		if err := c.clock.sleep(ctx, wait); err != nil {
+			return false, err
 		}
 	}
 	if _, paused := c.pauseFor(honourBackoff); paused {
 		return false, nil
 	}
-	c.lastReq = time.Now()
+	c.lastReq = c.clock.now()
 	return true, nil
 }
 
 // waitBackoff sleeps until the back-off ends or ctx is done, and adds the time
 // slept to this view's stats.
 func (c *MusicBrainzClient) waitBackoff(ctx context.Context, until time.Time) error {
-	start := time.Now()
-	timer := time.NewTimer(time.Until(until))
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-	case <-ctx.Done():
-	}
-	c.stats.addBackoffWait(time.Since(start))
+	start := c.clock.now()
+	_ = c.clock.sleep(ctx, until.Sub(start))
+	c.stats.addBackoffWait(c.clock.now().Sub(start))
 	return ctx.Err()
 }
 
@@ -849,7 +907,7 @@ func (g *mbGate) pauseFor(honourBackoff bool) (time.Time, bool) {
 	if honourBackoff {
 		until = g.notBefore
 	}
-	return until, time.Now().Before(until)
+	return until, g.clock.now().Before(until)
 }
 
 // recordDecline extends the back-off after a decline and returns when it ends.
@@ -861,7 +919,7 @@ func (g *mbGate) recordDecline(retryAfter time.Duration) time.Time {
 	g.backoffMu.Lock()
 	defer g.backoffMu.Unlock()
 
-	now := time.Now()
+	now := g.clock.now()
 	g.consecutiveDeclines++
 	pause := g.backoffBase
 	for i := 1; i < g.consecutiveDeclines && pause < g.backoffMax; i++ {
@@ -912,9 +970,15 @@ func parseRetryAfter(v string, now time.Time) time.Duration {
 	return 0
 }
 
-func (s *DeclineStats) addRequest() {
-	if s != nil {
-		s.Requests++
+func (s *DeclineStats) addRequest(retry bool) {
+	if s == nil {
+		return
+	}
+	s.Requests++
+	if retry {
+		s.RetriesSent++
+	} else {
+		s.FirstTriesSent++
 	}
 }
 
@@ -924,11 +988,16 @@ func (s *DeclineStats) addRetry() {
 	}
 }
 
-func (s *DeclineStats) addDecline(sample DeclineSample) {
+func (s *DeclineStats) addDecline(sample DeclineSample, retry bool) {
 	if s == nil {
 		return
 	}
 	s.Declines++
+	if retry {
+		s.RetriesDeclined++
+	} else {
+		s.FirstTriesDeclined++
+	}
 	if sample.RetryAfter != "" {
 		s.RetryAfter = sample.RetryAfter
 	}
@@ -993,7 +1062,8 @@ func (s *DeclineStats) addBackoffWait(d time.Duration) {
 // doRequestCtx performs a context-bound HTTP GET with proper headers. A 429 or
 // 503 extends the client's back-off and returns a *DeclinedError; any other
 // answer but 200 returns a *MBStatusError; a 200 resets the pause growth.
-func (c *MusicBrainzClient) doRequestCtx(ctx context.Context, url string) ([]byte, error) {
+// retry reports that the request is an attempt made again, for the stats.
+func (c *MusicBrainzClient) doRequestCtx(ctx context.Context, url string, retry bool) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
@@ -1001,7 +1071,7 @@ func (c *MusicBrainzClient) doRequestCtx(ctx context.Context, url string) ([]byt
 	req.Header.Set("User-Agent", mbUserAgent)
 	req.Header.Set("Accept", "application/json")
 
-	c.stats.addRequest()
+	c.stats.addRequest(retry)
 	resp, err := c.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("request failed: %w", err)
@@ -1012,8 +1082,8 @@ func (c *MusicBrainzClient) doRequestCtx(ctx context.Context, url string) ([]byt
 		sample := newDeclineSample(resp)
 		// Draining a short body lets the connection be reused for the retry.
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, mbDeclineDrainMax))
-		until := c.recordDecline(parseRetryAfter(resp.Header.Get("Retry-After"), time.Now()))
-		c.stats.addDecline(sample)
+		until := c.recordDecline(parseRetryAfter(resp.Header.Get("Retry-After"), c.clock.now()))
+		c.stats.addDecline(sample, retry)
 		return nil, &DeclinedError{DeclineSample: sample, Until: until}
 	}
 
