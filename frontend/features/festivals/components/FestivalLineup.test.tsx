@@ -6,7 +6,8 @@ import type { FestivalArtist } from '../types'
 function makeArtist(overrides: Partial<FestivalArtist> = {}): FestivalArtist {
   return {
     id: 1,
-    artist_id: 1,
+    // One artist per row unless a test says otherwise.
+    artist_id: overrides.id ?? 1,
     artist_slug: 'artist-one',
     artist_name: 'Artist One',
     billing_tier: 'not_stated',

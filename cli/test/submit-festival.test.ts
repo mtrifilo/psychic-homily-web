@@ -312,6 +312,7 @@ describe("submitFestivals", () => {
       [{ name: "Khruangbin", day_date: "2026-02-30" }],
       [{ name: "Khruangbin" }, { name: "khruangbin", day_date: "2026-03-06" }],
       [{ artist: "Khruangbin" }],
+      [null],
     ]) {
       const results = await submitFestivals([validFestival({ artists })] as any[], TEST_ENV, true);
       expect(results[0].action).toBe("error");

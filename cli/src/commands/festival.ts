@@ -214,6 +214,12 @@ export async function linkArtistsToFestival(
   display.success(`Found festival: "${festival.name}" (ID: ${festival.id}, slug: ${festival.slug})`);
 
   // --- Step 2: Validate billing tiers and days ---
+  const dayProblem = lineupDayProblem(artists);
+  if (dayProblem) {
+    display.error(dayProblem);
+    return [{ name: festival.name, action: "error", error: dayProblem }];
+  }
+
   for (const artist of artists) {
     if (artist.billing_tier && !isValidBillingTier(artist.billing_tier)) {
       display.error(
@@ -222,12 +228,6 @@ export async function linkArtistsToFestival(
       );
       return [];
     }
-  }
-
-  const dayProblem = lineupDayProblem(artists);
-  if (dayProblem) {
-    display.error(dayProblem);
-    return [{ name: festival.name, action: "error", error: dayProblem }];
   }
 
   // --- Step 3: Resolve artist names ---

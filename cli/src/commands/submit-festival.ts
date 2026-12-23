@@ -245,8 +245,15 @@ export async function submitFestivals(
       continue;
     }
 
-    // Validate billing tiers on artists if present
+    // Validate days and billing tiers on artists if present
     if (festival.artists) {
+      const dayProblem = lineupDayProblem(festival.artists);
+      if (dayProblem) {
+        display.error(`${festival.name}: ${dayProblem}`);
+        results.push({ name: festival.name, action: "error", error: dayProblem });
+        continue;
+      }
+
       let tierError = false;
       for (const artist of festival.artists) {
         if (artist.billing_tier && !isValidBillingTier(artist.billing_tier)) {
@@ -263,13 +270,6 @@ export async function submitFestivals(
           action: "error",
           error: "Invalid billing tier",
         });
-        continue;
-      }
-
-      const dayProblem = lineupDayProblem(festival.artists);
-      if (dayProblem) {
-        display.error(`${festival.name}: ${dayProblem}`);
-        results.push({ name: festival.name, action: "error", error: dayProblem });
         continue;
       }
     }
