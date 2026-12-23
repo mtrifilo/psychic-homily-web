@@ -844,7 +844,7 @@ SQL
     signup_steps)
       cat <<'SQL'
 WITH steps AS (:step_rows),
-bounds AS (SELECT min(day) AS first_day FROM steps),
+bounds AS (SELECT min(day) AS first_day, max(day) AS last_day FROM steps),
 named AS (
   SELECT date_trunc('week', day)::date AS week_start,
          CASE WHEN step ~ '^[a-z_]{1,32}$' THEN step ELSE '(unexpected value)' END AS step,
@@ -855,10 +855,11 @@ named AS (
     AND day < date_trunc('week', :'read_date'::date)
 )
 SELECT n.week_start, n.step, n.source, sum(n.count) AS total,
-       CASE WHEN b.first_day > n.week_start THEN 'partial' ELSE 'full' END AS week_days
+       CASE WHEN b.first_day > n.week_start OR b.last_day < least(n.week_start + 6, :'read_date'::date - 1)
+            THEN 'partial' ELSE 'full' END AS week_days
 FROM named n
 CROSS JOIN bounds b
-GROUP BY n.week_start, n.step, n.source, b.first_day
+GROUP BY n.week_start, n.step, n.source, b.first_day, b.last_day
 ORDER BY n.week_start, array_position(ARRAY['started', 'created', 'verified', 'first_mark'], n.step), n.step, n.source
 SQL
       ;;
@@ -957,8 +958,9 @@ days_first="$(cell recording 1 first_day)"
 days_last="$(cell recording 1 last_day)"
 steps_state="$(cell recording 2 state)"
 steps_first="$(cell recording 2 first_day)"
+steps_last="$(cell recording 2 last_day)"
 window_coverage="$(cell activity_now 1 window_coverage)"
-for value in "$days_state" "$days_first" "$days_last" "$steps_state" "$steps_first" "$window_coverage"; do
+for value in "$days_state" "$days_first" "$days_last" "$steps_state" "$steps_first" "$steps_last" "$window_coverage"; do
   [ -n "$value" ] || die "a result lacks a recording state; nothing was written"
 done
 
@@ -973,7 +975,7 @@ write_activity() {
   printf -- '- `weekly_active`: accounts with at least one active day that week.\n'
   printf -- '- `active_28d`: accounts active on at least %s different days in the %s days ending that Sunday.\n' "$ACTIVE_DAYS" "$WINDOW_DAYS"
   printf -- '- `engaged_28d_at_least`: of those, accounts that also saved or followed something that still stands, or whose calendar link has a stored read, inside the same %s days.\n' "$WINDOW_DAYS"
-  printf -- '- `engaged_28d_unknown`: further active accounts whose calendar link was read by that Sunday and again after it. Only the first and last read are stored, so and neither is inside the window, so whether another read was is unknown. They are not in `engaged_28d_at_least`. This is not a weekly history of calendar use.\n'
+  printf -- '- `engaged_28d_unknown`: further active accounts whose calendar link was read by that Sunday and again after it. Only the first and last read are stored, and neither is inside the window, so whether another read was is unknown. They are not in `engaged_28d_at_least`. This is not a weekly history of calendar use.\n'
   printf -- '- `measured_7d`, `returned_7d`, `measured_30d`, `returned_30d`: by week of sign-up, the accounts old enough to measure and those that returned (table 10 has the rule). `too_new` means that week has nothing to measure until its 7 or 30 days are over.\n'
   printf -- '- `week_days`, `window_days`: whether recording covered the week and the %s days. `partial` means recording began or ended inside them, so the figure is too low to compare with a `full` one.\n\n' "$WINDOW_DAYS"
   printf '%s\n\n' "$WEEKLY_MARKER"
@@ -1008,7 +1010,7 @@ write_activity() {
   elif [ "$(awk 'END { print NR }' "$WORK/signup_steps.tsv")" -eq 1 ]; then
     printf 'Recorded since %s, but no complete week in the last %s has a recorded step. That is not a zero for a week before recording began.\n' "$steps_first" "$WEEKS"
   else
-    printf 'Complete weeks only, recorded since %s; there is no figure for any week before that, and a `partial` week contains that day after its Monday. Steps are daily totals with no account attached, so they cannot follow one person from step to step, and admin accounts cannot be taken out here. A step or source with no row was not counted that week.\n\n' "$steps_first"
+    printf 'Complete weeks only. The first recorded day is %s and the last is %s: weeks outside them are not recorded, not zero, and a week that is only partly inside them is `partial`. Between them, a step or source with no row was not counted that week. Steps are daily totals with no account attached, so they cannot follow one person from step to step, and admin accounts cannot be taken out here.\n\n' "$steps_first" "$steps_last"
     render_table signup_steps
   fi
 }

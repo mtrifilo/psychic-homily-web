@@ -526,10 +526,10 @@ for word in sorted(set(re.findall(r"[a-z_][a-z0-9_]*", code.lower())) - allowed)
 # A bare table name or alias in an expression is the whole row, every personal
 # column included, so both may appear only where they are declared or before a dot.
 tables = "users|user_bookmarks|calendar_tokens|calendar_feed_reads|notification_log|user_active_days|signup_step_counts"
-for match in re.finditer(r"(?<!\.)\b(?:[a-z]|" + tables + r")\b(?!\.)", code):
+for match in re.finditer(r"(?<!\.)\b(?:[a-z]|" + tables + r")\b(?!\.)", code, re.I):
     before = code[:match.start()]
     declared = r"\b(FROM|JOIN)\s+$" if len(match.group()) > 1 else r"\b(FROM|JOIN)\s+\w+\s+$|\)\s+(AS\s+)?$|\bh\($"
-    if not re.search(declared, before):
+    if not re.search(declared, before, re.I):
         problems.append("%s is used as a whole row near %r" % (match.group(), code[max(0, match.start() - 30):match.end() + 10]))
 # Admin accounts: each \o file's statement must filter as its section says.
 # totals splits admin and non-admin in its FILTERs, so every non-admin column
@@ -1018,6 +1018,11 @@ INSERT INTO user_active_days VALUES (900010, '2026-11-04'), (900010, '2026-11-05
   expect_line "$DB_DOC" "| 2026-11-03 | none | partial | not_recorded | 1 | 1 | 1 | 0 |"
   expect_line "$DB_DOC" "| 7 | 6 | 2 | 1 | 3 | 1 | 33.3 |"
   expect_line "$DB_DOC" "| 30 | 6 | 4 | 2 | 0 | none measured | none measured |"
+
+  db_read "a week in which sign-up steps stopped is partial" db-steps-stopped "$FILLED
+DELETE FROM signup_step_counts WHERE day > '2026-11-24';"
+  expect_line "$DB_DOC" "| 2026-11-23 | first_mark | unknown | 4 | partial |"
+  grep -Fq "The first recorded day is 2026-11-17 and the last is 2026-11-24" "$DB_DOC" || fail "the steps section lacks its recorded days"
 
   db_read "a sign-up before recording in the week it began is not too new" db-before "$ACTIVITY_TABLES
 INSERT INTO user_active_days VALUES (900010, '2026-11-29');
