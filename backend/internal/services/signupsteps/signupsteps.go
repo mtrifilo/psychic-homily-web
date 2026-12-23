@@ -10,18 +10,18 @@
 //
 //   - StepStarted: a submit, not a person. Someone who corrects a refused
 //     password and submits again is two. Password and passkey sign-ups count
-//     the submit itself. Google and Apple sign-ins and sign-ups are one and the
-//     same request at the start, so those count at the first point the server
-//     knows an account would have to be created: Google's callback with an
-//     identity no account holds, and an Apple callback that is asked for
-//     consent or creates the account. Someone who gives up on the provider's
-//     own page is therefore in no total.
+//     the submit itself. A Google or Apple start is the same request for a
+//     sign-in and a sign-up, so neither counts there. Google's counts at its
+//     callback with an identity no account holds, so someone who gives up on
+//     Google's own page is in no total. Apple's counts as the account is
+//     created, so it always equals Apple's StepCreated, and someone who gives
+//     up before that is in no total.
 //   - StepCreated: the insert of an account, so at most once per account.
 //   - StepVerified: an account's address becoming verified, once per account.
 //     An account whose provider vouched for the address is verified as it is
 //     created.
 //   - StepFirstMark: a non-admin account's first save or follow, once per
-//     account.
+//     account. The save a submitted show gets on its submitter's behalf is one.
 package signupsteps
 
 import (

@@ -237,12 +237,12 @@ func (s *OAuthHandlerIntegrationSuite) TestSignupSteps_Apple() {
 		return input
 	}
 
-	// Asked for consent: a sign-up that has started and created nothing.
+	// Refused for want of consent: the callback sent again with it is the one
+	// that counts, so the sign-up is one start.
 	resp, err := h.AppleCallbackHandler(context.Background(), callback())
 	s.Require().NoError(err)
 	s.Require().False(resp.Body.Success)
-	s.Equal(map[string]int64{"started unknown": 1}, signupStepTotals(s.deps))
-	s.Require().NoError(s.deps.DB.Exec("DELETE FROM signup_step_counts").Error)
+	s.Empty(signupStepTotals(s.deps))
 
 	input := callback()
 	input.Body.TermsAccepted = true

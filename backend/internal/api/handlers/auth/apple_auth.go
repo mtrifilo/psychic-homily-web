@@ -154,9 +154,6 @@ func (h *AppleAuthHandler) AppleCallbackHandler(ctx context.Context, input *Appl
 		resp.Body.Success = false
 		// A refusal keeps its own code and copy; only a fault reports as one.
 		if refusal, ok := refusalWithOwnCopy(err); ok {
-			if refusedForConsent(refusal) {
-				h.signupSteps.Count(signupsteps.StepStarted, signupsteps.SourceUnknown)
-			}
 			logger.AuthWarn(ctx, "apple_auth_refused", "error_code", refusal.Code)
 			resp.Body.Message = refusal.UserMessage()
 			resp.Body.ErrorCode = refusal.Code
@@ -168,10 +165,11 @@ func (h *AppleAuthHandler) AppleCallbackHandler(ctx context.Context, input *Appl
 		return resp, nil
 	}
 
-	// One callback serves sign-in and sign-up, so a sign-up counts as started
-	// only once the identity turns out to need an account: here, or above when
-	// the callback lacked the consent an account needs. The caller is a native
-	// client with no page to name.
+	// One callback serves sign-in and sign-up, and creating the account is the
+	// one point every Apple sign-up passes exactly once, so it counts as started
+	// here too. A callback refused for want of consent is not counted: nothing
+	// ties it to the callback that is sent again with it, so counting both would
+	// make one sign-up two. The caller is a native client with no page to name.
 	if created {
 		h.signupSteps.Count(signupsteps.StepStarted, signupsteps.SourceUnknown)
 		h.signupSteps.CountCreated(signupsteps.SourceUnknown, user.EmailVerified)
@@ -207,13 +205,6 @@ func (h *AppleAuthHandler) AppleCallbackHandler(ctx context.Context, input *Appl
 	resp.Body.User = user
 
 	return resp, nil
-}
-
-// refusedForConsent reports whether refusal is one
-// FindOrCreateAppleUser gives only when it would otherwise create an account.
-func refusedForConsent(refusal *autherrors.AuthError) bool {
-	return refusal.Code == autherrors.CodeTermsAcceptanceRequired ||
-		refusal.Code == autherrors.CodeAgeConfirmationRequired
 }
 
 // appleKeyIDLogRunes is how many runes of a caller's key id a log record
