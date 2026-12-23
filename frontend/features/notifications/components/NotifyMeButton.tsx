@@ -28,9 +28,11 @@ interface NotifyMeButtonProps {
   variant?: 'button' | 'bracket'
   /**
    * The bracket variant's words while no alert is set, for a page that names
-   * what the alert does. The set state still reads "Notifications on".
+   * what the alert does.
    */
   bracketLabel?: string
+  /** The bracket variant's words once the alert is set; pairs with `bracketLabel`. */
+  bracketActiveLabel?: string
 }
 
 const entityLabels: Record<NotifyEntityType, string> = {
@@ -47,6 +49,7 @@ export function NotifyMeButton({
   compact = false,
   variant = 'button',
   bracketLabel = 'Notify me',
+  bracketActiveLabel = 'Notifications on',
 }: NotifyMeButtonProps) {
   const { isAuthenticated, authStatus } = useAuthContext()
   const [isHovering, setIsHovering] = useState(false)
@@ -86,7 +89,7 @@ export function NotifyMeButton({
     }
     return (
       <BracketLink
-        label={hasFilter ? 'Notifications on' : bracketLabel}
+        label={hasFilter ? bracketActiveLabel : bracketLabel}
         active={hasFilter}
         onClick={handleClick}
         disabled={isMutating}

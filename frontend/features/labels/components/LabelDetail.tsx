@@ -19,7 +19,7 @@ import {
 import { EntityCollections } from '@/features/collections'
 import { CommentThread } from '@/features/comments'
 import { discussionsEnabled } from '@/lib/featureSwitches'
-import { AddTagDialog, isDescriptiveTagCategory, useEntityTags } from '@/features/tags'
+import { AddTagDialog, isGenreTagCategory, useEntityTags } from '@/features/tags'
 import { compareEntityTagsByConfidence } from '@/features/tags/types'
 import { NotifyMeButton } from '@/features/notifications'
 import { useIsAuthenticated } from '@/features/auth'
@@ -34,6 +34,7 @@ import {
   type LabelDetail as LabelDetailData,
 } from '../types'
 import {
+  LABEL_ALERT_ACTIVE_LABEL,
   LABEL_ALERT_LABEL,
   missingFactsSentence,
   missingLabelFacts,
@@ -103,9 +104,9 @@ export function LabelDetail({ idOrSlug }: LabelDetailProps) {
   const [isReportOpen, setIsReportOpen] = useState(false)
   const saveBanner = useEntitySaveSuccessBanner()
 
-  // The label's own descriptive tags, best first with a name tie-break so the
-  // same five show on every read, fill the Sound line. A crew tag names a
-  // booker, not a sound, so it never lands here. Artists based in and
+  // The label's own genre tags, best first with a name tie-break so the same
+  // five show on every read, fill the Sound line. Place, crew and catch-all
+  // tags say nothing about the sound, so they never land here. Artists based in and
   // Heard on are read from the roster and from radio plays, which this page does
   // not read yet, so those lines stay empty and hidden.
   const facts: LabelProfileFact[] = useMemo(
@@ -113,7 +114,7 @@ export function LabelDetail({ idOrSlug }: LabelDetailProps) {
       {
         label: 'Sound',
         links: (tagsData?.tags ?? [])
-          .filter(tag => isDescriptiveTagCategory(tag.category))
+          .filter(tag => isGenreTagCategory(tag.category))
           .sort(compareEntityTagsByConfidence)
           .slice(0, SOUND_TAG_LIMIT)
           .map(tag => ({ key: tag.tag_id, name: tag.name, href: `/tags/${tag.slug}` })),
@@ -252,6 +253,7 @@ export function LabelDetail({ idOrSlug }: LabelDetailProps) {
                   entityName={label.name}
                   variant="bracket"
                   bracketLabel={LABEL_ALERT_LABEL}
+                  bracketActiveLabel={LABEL_ALERT_ACTIVE_LABEL}
                 />
                 <FollowButton
                   entityType="labels"

@@ -58,6 +58,17 @@ export function isCrewTagCategory(category: string): boolean {
 }
 
 /**
+ * Does this tag name a sound (a genre or style)?
+ *
+ * Narrower than `isDescriptiveTagCategory`: a place or a catch-all tag
+ * describes an entity without saying what it sounds like, and an unrecognized
+ * category is not assumed to be a sound.
+ */
+export function isGenreTagCategory(category: string): boolean {
+  return normalizeCategory(category) === 'genre'
+}
+
+/**
  * The closed list of descriptive categories this build knows, for a control
  * that has to ENUMERATE its options.
  *

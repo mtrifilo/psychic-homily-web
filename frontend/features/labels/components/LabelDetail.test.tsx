@@ -66,16 +66,18 @@ vi.mock('@/features/comments', () => ({
 
 const mockUseEntityTags = vi.fn()
 vi.mock('@/features/tags', async () => ({
-  isDescriptiveTagCategory: (await vi.importActual<typeof import('@/features/tags/types')>('@/features/tags/types'))
-    .isDescriptiveTagCategory,
+  isGenreTagCategory: (await vi.importActual<typeof import('@/features/tags/types')>('@/features/tags/types'))
+    .isGenreTagCategory,
   useEntityTags: (...args: unknown[]) => mockUseEntityTags(...args),
   AddTagDialog: ({ open }: { open: boolean }) =>
     open ? <div data-testid="add-tag-dialog">Add Tag</div> : null,
 }))
 
 vi.mock('@/features/notifications', () => ({
-  NotifyMeButton: ({ bracketLabel }: { bracketLabel?: string }) => (
-    <button data-testid="notify-me-button">[{bracketLabel}]</button>
+  NotifyMeButton: ({ bracketLabel, bracketActiveLabel }: { bracketLabel?: string; bracketActiveLabel?: string }) => (
+    <button data-testid="notify-me-button" data-active-label={bracketActiveLabel}>
+      [{bracketLabel}]
+    </button>
   ),
 }))
 
@@ -298,6 +300,7 @@ describe('LabelDetail', () => {
       renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
       const actions = within(screen.getByTestId('header-actions')).getAllByRole('button')
       expect(actions[0]).toHaveTextContent('[Alert me to shows]')
+      expect(actions[0]).toHaveAttribute('data-active-label', 'Alerts on')
       expect(actions[1]).toHaveTextContent('Follow labels 5')
     })
 
@@ -405,13 +408,15 @@ describe('LabelDetail', () => {
       expect(screen.queryByTestId('social-links')).toBeNull()
     })
 
-    it('keeps crew tags off the Sound line and breaks score ties by name', () => {
+    it('puts only genre tags on the Sound line and breaks score ties by name', () => {
       mockUseEntityTags.mockReturnValue({
         data: {
           tags: [
             tag(1, 'zeal', 0),
             tag(2, 'ambient', 0),
             tag(3, 'Desert Crew', 0.9, 'crew'),
+            tag(8, 'Phoenix', 0.9, 'locale'),
+            tag(9, 'cassette', 0.9, 'other'),
             tag(4, 'noise', 0),
             tag(5, 'drone', 0),
             tag(6, 'folk', 0),

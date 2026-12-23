@@ -11,7 +11,8 @@ import { STACKED_OFF_LINE, stackedTableLayout } from '@/components/shared/stacke
 import { formatLocation, LOCATION_UNKNOWN } from '@/lib/formatLocation'
 import { cn } from '@/lib/utils'
 import { useLabelRosterExpanded, useLabelRosterSummary } from '../hooks/useLabelPage'
-import { formatVenueDay, nextPageCount, uniqueById } from '../labelPage'
+import { formatVenueDay, nextPageCount, pluralize, uniqueById } from '../labelPage'
+import { SHOW_ALL_LINK_CLASS } from './showAllLink'
 import type { LabelRosterArtist } from '../types'
 
 /** Below `sm` a row is the name and home city on one line, the next show under. */
@@ -164,10 +165,13 @@ export function LabelRoster({ labelIdOrSlug, mapHref }: LabelRosterProps) {
       </DenseTable>
       <div className="mt-2 space-y-1">
         {(!expanded || openFailed) && total > rows.length && (
-          <BracketLink
-            label={`Show all ${total.toLocaleString('en-US')} →`}
+          <button
+            type="button"
             onClick={() => (openFailed ? void opened.refetch() : setExpanded(true))}
-          />
+            className={SHOW_ALL_LINK_CLASS}
+          >
+            Show all {pluralize(total, 'artist', 'artists')} →
+          </button>
         )}
         {expanded && !openedRows && !openFailed && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
         {expanded && openedRows && opened.hasNextPage && (

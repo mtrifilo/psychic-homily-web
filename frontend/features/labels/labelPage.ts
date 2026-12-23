@@ -36,8 +36,9 @@ export const LABEL_UPCOMING_NEAR_LIMIT = 2
  */
 export const NO_NEAR_CITIES = ''
 
-/** The words of the alert control wherever this page offers it. */
+/** The words of the alert control wherever this page offers it, unset and set. */
 export const LABEL_ALERT_LABEL = 'Alert me to shows'
+export const LABEL_ALERT_ACTIVE_LABEL = 'Alerts on'
 
 /**
  * The year a catalog row shows: the release date's year when there is a date,

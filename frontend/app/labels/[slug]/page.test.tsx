@@ -63,7 +63,7 @@ vi.mock('@/features/collections', () => ({ EntityCollections: (): null => null }
 vi.mock('@/features/comments', () => ({ CommentThread: (): null => null }))
 vi.mock('@/features/tags', () => ({
   useEntityTags: () => ({ data: undefined }),
-  isDescriptiveTagCategory: () => true,
+  isGenreTagCategory: () => true,
   AddTagDialog: (): null => null,
 }))
 const citySelection = vi.hoisted(() => ({ isSettled: true, effectiveCities: [] as unknown[] }))

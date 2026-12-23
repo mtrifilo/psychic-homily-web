@@ -24,6 +24,7 @@ import {
   useLabelUpcomingSummary,
 } from '../hooks/useLabelPage'
 import {
+  LABEL_ALERT_ACTIVE_LABEL,
   LABEL_ALERT_LABEL,
   LABEL_SUMMARY_ROWS,
   LABEL_UPCOMING_PHONE_ROWS,
@@ -34,6 +35,7 @@ import {
   uniqueById,
 } from '../labelPage'
 import type { LabelShow, LabelShowsPage } from '../types'
+import { SHOW_ALL_LINK_CLASS } from './showAllLink'
 
 /** Date, Artist, Venue, City. Group headings span all four. */
 const COLUMN_COUNT = 4
@@ -172,9 +174,9 @@ function UpcomingTable({
  * "Upcoming from {label}": the roster's upcoming shows, the visitor's own
  * cities first.
  *
- * The visitor's cities are the home page's (a pick, favourites, then the
- * anonymous IP-geo city; a signed-in visitor gets no geo guess), so "near you"
- * means the same city on both pages. While that answer is pending the server's
+ * The visitor's cities are favourites, else the approximate IP-geo city for
+ * signed-in and signed-out visitors alike. Never the liveliest city: "near you"
+ * must not name a place picked by show count. While that answer is pending the server's
  * no-city list stands in unrefreshed, and one read then follows, for the
  * settled cities.
  *
@@ -187,7 +189,7 @@ function UpcomingTable({
  * With no shows at all the section is one line, not a titled empty box.
  */
 export function LabelUpcoming({ labelIdOrSlug, labelId, labelName }: LabelUpcomingProps) {
-  const selection = useHomeShowCitySelection()
+  const selection = useHomeShowCitySelection({ geoForSignedIn: true })
   const nearCities = selection.isSettled ? selection.effectiveCities : []
   const cities = nearCities.length > 0 ? buildCitiesParam(nearCities) : NO_NEAR_CITIES
   const [expanded, setExpanded] = useState(false)
@@ -243,6 +245,7 @@ export function LabelUpcoming({ labelIdOrSlug, labelId, labelName }: LabelUpcomi
       entityName={labelName}
       variant="bracket"
       bracketLabel={LABEL_ALERT_LABEL}
+      bracketActiveLabel={LABEL_ALERT_ACTIVE_LABEL}
     />
   )
 
@@ -291,10 +294,7 @@ export function LabelUpcoming({ labelIdOrSlug, labelId, labelName }: LabelUpcomi
         <button
           type="button"
           onClick={() => (openFailed ? void opened.refetch() : setExpanded(true))}
-          className={cn(
-            'mt-2 text-sm font-medium text-link hover:underline underline-offset-2',
-            !moreOnDesktop && 'sm:hidden'
-          )}
+          className={cn('mt-2', SHOW_ALL_LINK_CLASS, !moreOnDesktop && 'sm:hidden')}
         >
           Show all {pluralize(data.total_shows, 'show', 'shows')} →
         </button>

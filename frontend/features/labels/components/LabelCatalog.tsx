@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils'
 import { useLabelCatalogSummary } from '../hooks/useLabelPage'
 import { catalogYear } from '../labelPage'
 import type { LabelCatalogRelease } from '../types'
+import { SHOW_ALL_LINK_CLASS } from './showAllLink'
 
 /** Below `sm` a row is the title and year, then the artist and type. */
 const LAYOUT = stackedTableLayout('max-sm:grid-cols-[minmax(0,1fr)_auto]')
@@ -132,7 +133,7 @@ export function LabelCatalog({ labelIdOrSlug, labelId }: LabelCatalogProps) {
       {total > releases.length && (
         <Link
           href={`/releases?label_id=${labelId}`}
-          className="mt-2 inline-block text-sm font-medium text-link underline-offset-2 hover:underline"
+          className={cn('mt-2 inline-block', SHOW_ALL_LINK_CLASS)}
         >
           Show all {total.toLocaleString('en-US')} releases →
         </Link>

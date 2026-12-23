@@ -325,6 +325,27 @@ describe('NotifyMeButton — bracket variant (PSY-641)', () => {
     ).toHaveAttribute('aria-pressed', 'true')
   })
 
+  it('words the set bracket link as the page asks', () => {
+    mockFilterCheck.mockReturnValue({
+      data: { id: 7 },
+      hasFilter: true,
+      isLoading: false,
+      isSuccess: true,
+    })
+    render(
+      <NotifyMeButton
+        entityType="label"
+        entityId={1}
+        entityName="Matador Records"
+        variant="bracket"
+        bracketLabel="Alert me to shows"
+        bracketActiveLabel="Alerts on"
+      />
+    )
+    expect(screen.getByRole('button', { name: 'Alerts on' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByText('Notifications on')).toBeNull()
+  })
+
   it('creates a filter when the bracket link is clicked', async () => {
     const mutate = vi.fn()
     mockQuickCreate.mockReturnValue({

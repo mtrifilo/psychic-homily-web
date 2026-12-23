@@ -38,6 +38,13 @@ export interface HomeShowCitySelectionOptions {
    * them off preserves the anonymous home's exact behavior.
    */
   resolveCityForCopy?: boolean
+  /**
+   * Resolve the IP-geo city for a settled authenticated viewer with no
+   * favorites, without the liveliest-city guess: for a surface that groups
+   * shows as near the viewer, where a city chosen by show count would claim a
+   * proximity nobody measured. Implied by `resolveCityForCopy`.
+   */
+  geoForSignedIn?: boolean
 }
 /**
  * Where `effectiveCities` came from. A header that claims proximity must know
@@ -80,6 +87,7 @@ export interface HomeShowCitySelection {
 
 export function useHomeShowCitySelection({
   resolveCityForCopy = false,
+  geoForSignedIn = false,
 }: HomeShowCitySelectionOptions = {}): HomeShowCitySelection {
   const { authStatus } = useAuthContext()
   const profileQuery = useProfile()
@@ -129,7 +137,7 @@ export function useHomeShowCitySelection({
       favoriteCities,
       hasExistingSelection: userSelection !== null,
       enableClientFetch: true,
-      allowAuthenticated: resolveCityForCopy,
+      allowAuthenticated: resolveCityForCopy || geoForSignedIn,
       favoritesSettled,
     })
 

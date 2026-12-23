@@ -127,7 +127,7 @@ describe('LabelRoster', () => {
     expect(await screen.findByText('Artist 10')).toBeInTheDocument()
     expect(rosterNames()).toHaveLength(10)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Show all 230 →' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 230 artists →' }))
     await screen.findByText('Artist 100')
     expect(rosterNames()).toHaveLength(100)
     expect(screen.getByText('Showing 100 of 230 artists')).toBeInTheDocument()
@@ -172,8 +172,8 @@ describe('LabelRoster', () => {
     })
     const { container } = renderWithProviders(<LabelRoster labelIdOrSlug="matador" />)
 
-    fireEvent.click(await screen.findByRole('button', { name: /Show all 12/ }))
-    const retry = await screen.findByRole('button', { name: /Show all 12/ })
+    fireEvent.click(await screen.findByRole('button', { name: 'Show all 12 artists →' }))
+    const retry = await screen.findByRole('button', { name: 'Show all 12 artists →' })
     expect(container.querySelector('.animate-spin')).toBeNull()
     fireEvent.click(retry)
     await waitFor(() => expect(rosterNames()).toHaveLength(12))
@@ -189,7 +189,7 @@ describe('LabelRoster', () => {
     })
     renderWithProviders(<LabelRoster labelIdOrSlug="matador" />)
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Show all 230 →' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Show all 230 artists →' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Show next 100 →' }))
     expect(await screen.findByRole('status')).toHaveTextContent("Couldn't load more artists. Try again.")
     expect(screen.getByRole('button', { name: 'Show next 100 →' })).toBeEnabled()

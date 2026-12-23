@@ -19,12 +19,14 @@ vi.mock('@/lib/api', () => ({
 
 const mockSelection = vi.fn()
 vi.mock('@/features/shows/hooks/useHomeShowCitySelection', () => ({
-  useHomeShowCitySelection: () => mockSelection(),
+  useHomeShowCitySelection: (options: unknown) => mockSelection(options),
 }))
 
 vi.mock('@/features/notifications', () => ({
-  NotifyMeButton: ({ bracketLabel }: { bracketLabel?: string }) => (
-    <button type="button">{bracketLabel}</button>
+  NotifyMeButton: ({ bracketLabel, bracketActiveLabel }: { bracketLabel?: string; bracketActiveLabel?: string }) => (
+    <button type="button" data-active-label={bracketActiveLabel}>
+      {bracketLabel}
+    </button>
   ),
 }))
 
@@ -116,7 +118,10 @@ describe('LabelUpcoming', () => {
 
     const line = await screen.findByTestId('label-upcoming-empty')
     expect(line.textContent).toContain('No Panther Factory artists have shows booked.')
-    expect(within(line).getByRole('button', { name: 'Alert me to shows' })).toBeInTheDocument()
+    expect(within(line).getByRole('button', { name: 'Alert me to shows' })).toHaveAttribute(
+      'data-active-label',
+      'Alerts on'
+    )
     expect(screen.queryByRole('heading')).toBeNull()
     expect(screen.queryByRole('table')).toBeNull()
   })
@@ -149,6 +154,13 @@ describe('LabelUpcoming', () => {
     expect(url.searchParams.get('cities')).toBe('Phoenix,AZ')
     expect(url.searchParams.get('near_limit')).toBe('2')
     expect(url.searchParams.get('limit')).toBe('10')
+  })
+
+  it('asks for the geo city for signed-in visitors too, and never the liveliest guess', () => {
+    settled([])
+    mockApiRequest.mockResolvedValue(body([], 0, [], 0, { shows: 0, cities: 0 }))
+    renderWithProviders(<LabelUpcoming labelIdOrSlug="matador" labelId={1} labelName="Matador Records" />)
+    expect(mockSelection).toHaveBeenCalledWith({ geoForSignedIn: true })
   })
 
   it('shows the server rows and asks nothing while the visitor city is resolving, then asks once', async () => {
