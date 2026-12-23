@@ -26,9 +26,10 @@
 # with ~/.zshrc sourced), writes the raw JSON and a summary naming the changed
 # and failed sources with their reasons and the share, with control
 # characters removed, and logs one entry with the counts; an all-unchanged
-# run, an empty one (share "-") and one that uses every one of its N (a note)
-# are quiet successes, as is a changed source compared by content hash; feed
-# text loses the C1, bidi and zero-width characters the CLI escapes; a finished
+# run, an empty one (share "-"), one that uses every one of its N (a note) and
+# one a source short of it (no note) are quiet successes, as is a changed
+# source compared by content hash; feed text loses the C1, bidi and
+# zero-width characters the CLI escapes; a finished
 # report with an odd exit status fails but keeps its report; a report that
 # cannot be written and a step that runs past its time limit (the CLI stopped
 # with it) each fail; an errored source, a refused run, a CLI crash, output
@@ -110,6 +111,9 @@ LAUNCHCTL_LOG="$TMP/launchctl.log"
 NOTIFY_LOG="$TMP/notify.log"
 LOADED_MARK="$TMP/loaded"
 NOC="checked=- unchanged=- changed=- failed=- errors=- share=-"
+# The job's STALE_SOURCES, stated here rather than read from the job so that a
+# change to it fails the exact-command check.
+STALE_N=500
 mkdir -p "$CONTROL"
 : >"$LAUNCHCTL_LOG"
 : >"$NOTIFY_LOG"
@@ -232,9 +236,14 @@ jq '.sources |= map(select(.entity_id == 901)) | .no_adapter = [] | .summary = {
   "$FIXTURES/report-mixed.json" >"$CONTROL/report-unchanged.json"
 jq '.sources = [] | .summary = {sources: 0, unchanged: 0, changed: 0, failed: 0, errors: 0, no_adapter: 3}' \
   "$FIXTURES/report-mixed.json" >"$CONTROL/report-empty.json"
-jq '.sources[0] as $one | .sources = [range(100) as $i | $one | .entity_id = 1000 + $i] | .no_adapter = []
-    | .summary = {sources: 100, unchanged: 100, changed: 0, failed: 0, errors: 0, no_adapter: 0}' \
-  "$FIXTURES/report-mixed.json" >"$CONTROL/report-full.json"
+# full checks every one of the run's N sources; short-of-full checks one fewer.
+full_report() {
+  jq --argjson n "$1" '.sources[0] as $one | .sources = [range($n) as $i | $one | .entity_id = 1000 + $i] | .no_adapter = []
+      | .summary = {sources: $n, unchanged: $n, changed: 0, failed: 0, errors: 0, no_adapter: 0}' \
+    "$FIXTURES/report-mixed.json"
+}
+full_report "$STALE_N" >"$CONTROL/report-full.json"
+full_report "$((STALE_N - 1))" >"$CONTROL/report-short-of-full.json"
 jq '.sources[2].compared_with = "content hash" | .sources[2].event_changes = null' \
   "$FIXTURES/report-mixed.json" >"$CONTROL/report-hash.json"
 # C1 CSI, a right-to-left override and a zero-width space, built from code
@@ -272,6 +281,7 @@ case "\$(cat "\$control/mode")" in
   unchanged) cat "\$control/report-unchanged.json" ;;
   empty) cat "\$control/report-empty.json" ;;
   full) cat "\$control/report-full.json" ;;
+  short-of-full) cat "\$control/report-short-of-full.json" ;;
   hash) cat "\$control/report-hash.json"; exit 1 ;;
   spoof) cat "\$control/report-spoof.json"; exit 1 ;;
   hang)
@@ -405,6 +415,10 @@ $NEW_LOG"
 
 expect_log_text() {
   printf '%s\n' "$NEW_LOG" | grep -Fq -- "$1" || fail "expected the log to contain: $1; got: $NEW_LOG"
+}
+
+expect_no_log_text() {
+  printf '%s\n' "$NEW_LOG" | grep -Fq -- "$1" && fail "expected the log not to contain: $1; got: $NEW_LOG"
 }
 
 expect_quiet() {
@@ -606,7 +620,7 @@ LC_ALL=C grep -q "$(printf '[\033\007]')" "$REPORT" && fail "a control character
 grep -Fxq "head=$COMMIT_TWO" "$CONTROL/last-ph" || fail "ph did not run origin/main's commit: $(cat "$CONTROL/last-ph")"
 grep -Eq "^cwd=$STATE/worktrees/run-[0-9]{8}T[0-9]{6}Z-[0-9]+/cli\$" "$CONTROL/last-ph" \
   || fail "ph did not run from the job's worktree's cli/: $(cat "$CONTROL/last-ph")"
-grep -Fxq "args=--env production sources run --stale 100 --confirm --json" "$CONTROL/last-ph" \
+grep -Fxq "args=--env production sources run --stale $STALE_N --confirm --json" "$CONTROL/last-ph" \
   || fail "ph did not get the exact command: $(cat "$CONTROL/last-ph")"
 grep -Fxq "marker=$ENV_MARKER" "$CONTROL/last-ph" || fail "ph did not run in the shell ~/.zshrc set up"
 [ "$(sed 's/ cwd=.*//' "$CONTROL/bun-calls")" = "install --frozen-lockfile --production --ignore-scripts
@@ -636,8 +650,16 @@ expect_clean_after_run
 begin "a run that checked every one of its N logs a note" full
 finish
 expect_status 0
-expect_entry "commit=$C2 outcome=checked checked=100 unchanged=100 changed=0 failed=0 errors=0 share=1\\.00 report=$REPORT_RE"
-expect_log_text "note: the run checked 100 sources, every one --stale 100 allows, so some may have gone unchecked; raise STALE_SOURCES"
+expect_entry "commit=$C2 outcome=checked checked=$STALE_N unchanged=$STALE_N changed=0 failed=0 errors=0 share=1\\.00 report=$REPORT_RE"
+expect_log_text "note: the run checked $STALE_N sources, every one --stale $STALE_N allows, so some may have gone unchecked; raise STALE_SOURCES"
+expect_quiet
+expect_clean_after_run
+
+begin "a run that checked one fewer than its N logs no note" short-of-full
+finish
+expect_status 0
+expect_entry "commit=$C2 outcome=checked checked=$((STALE_N - 1)) unchanged=$((STALE_N - 1)) changed=0 failed=0 errors=0 share=1\\.00 report=$REPORT_RE"
+expect_no_log_text "note: the run checked"
 expect_quiet
 expect_clean_after_run
 
