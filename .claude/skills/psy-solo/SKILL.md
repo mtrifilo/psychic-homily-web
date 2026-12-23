@@ -116,7 +116,7 @@ cd frontend && bun run typecheck                          # always for any front
 # Then run the FRONTEND LINTER — typecheck + vitest do NOT run ESLint, so
 # error-level rules that CI's "Frontend Lint" job enforces are invisible
 # to the two commands above. `bun run lint` is the exact CI gate (errors
-# fail, warnings pass), so a clean local run == a green Frontend Lint check:
+# fail, and so do more warnings than the --max-warnings number in package.json), so a clean local run == a green Frontend Lint check:
 cd frontend && bun run lint                               # exit 0 required before push
 # Skipping this is how PSY-1345 shipped a react-hooks/set-state-in-effect error
 # (React 19.2 — a synchronous setState in a useEffect) that typecheck + all unit

@@ -627,11 +627,10 @@ jobs:
           fi
           echo "All 4 frontend unit-test shards passed."
 
-  # PSY-955: frontend ESLint gate. Runs the bare `bun run lint` (= `eslint`),
-  # which exits non-zero on ERRORS only — it does NOT fail on warnings. There
-  # are ~154 pre-existing warnings that are intentionally NOT gated here; do
-  # NOT add `--max-warnings` or it will immediately re-break CI on those.
-  # PSY-953 (#964) cleared lint errors to 0, so this gate starts green.
+  # Frontend ESLint gate. Fails on any error, and on more warnings than the
+  # `--max-warnings` number in frontend/package.json's `lint` script. That
+  # number is the count on main: a change that removes warnings lowers it, and
+  # one that has to add a warning raises it in the same pull request.
   # Branch-protection / required-check config is handled outside this workflow.
   frontend-lint:
     name: Frontend Lint
