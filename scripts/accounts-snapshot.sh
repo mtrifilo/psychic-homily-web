@@ -28,7 +28,7 @@
 #                           the stronger of the URL's sslmode and the caller's
 #                           PGSSLMODE applies (verify-ca, verify-full). The
 #                           owner's standing approval covers one production
-#                           read: the scheduled weekly growth read, with
+#                           read: the scheduled Thursday growth read, with
 #                           --totals-only. Any other happens only on the
 #                           owner's word, in the session that holds it.
 #                           Dispatched agents never pass this.
@@ -135,7 +135,7 @@ Usage:
 
   --production            Read production's Postgres through the Railway CLI.
                           Only on the owner's word, which stands for the
-                          scheduled weekly read with --totals-only; never from
+                          scheduled Thursday job with --totals-only; never from
                           a dispatched agent.
   --database-url-env NAME Read the database whose postgres:// URL is in the
                           environment variable NAME.
@@ -502,20 +502,23 @@ SQL
 
 # activity_ctes <periods query>: the WITH list the activity sections share.
 # The periods query yields week_start and period_end (dates, both included).
-#   bounds    the first day any account, admins included, has a row: recording
-#             runs from there. first_day is NULL when nothing was recorded.
+#   bounds    the first and last day any account, admins included, has a row:
+#             recording is taken to run between them, so a gap inside is not
+#             seen. Both are NULL when nothing was recorded.
 #   coverage  per period, whether its own days (week_days) and the window that
-#             ends with it (window_days) lie after the start of recording. none
+#             ends with it (window_days) lie inside the recording. The read date
+#             is unfinished, so recording up to the day before it is enough. none
 #             means too few recorded days, from any account, for the figure to
 #             be other than zero, so it is not_recorded.
-#   flags     one row per period and active non-admin account. calendar is a last
-#             calendar read inside the window. calendar_unplaced is a link read
-#             first by the window's end and last after it: only those two
-#             instants are stored, so a read inside the window cannot be shown.
+#   flags     one row per period and active non-admin account. calendar is a stored
+#             calendar read (the first or the last) inside the window.
+#             calendar_unplaced is a link read first by the window's end and
+#             last after it: only those two instants are stored, so when neither
+#             is inside the window, whether another read was is unknown.
 activity_ctes() {
   cat <<'SQL'
 WITH days AS (:day_rows),
-bounds AS (SELECT min(day) AS first_day FROM days),
+bounds AS (SELECT min(day) AS first_day, max(day) AS last_day FROM days),
 accounts AS (SELECT id, created_at::date AS created FROM users WHERE NOT is_admin),
 account_days AS (SELECT d.user_id, d.day FROM days d JOIN accounts a ON a.id = d.user_id),
 SQL
@@ -525,17 +528,17 @@ spans AS (
   SELECT week_start, period_end, period_end - (:window_days - 1) AS window_start FROM periods
 ),
 coverage AS (
-  SELECT s.week_start, s.period_end, s.window_start, b.first_day,
+  SELECT s.week_start, s.period_end, s.window_start, b.first_day, b.last_day,
          CASE WHEN count(DISTINCT d.day) FILTER (WHERE d.day >= s.week_start) = 0 THEN 'none'
-              WHEN b.first_day > s.week_start THEN 'partial'
+              WHEN b.first_day > s.week_start OR b.last_day < least(s.period_end, :'read_date'::date - 1) THEN 'partial'
               ELSE 'full' END AS week_days,
          CASE WHEN count(DISTINCT d.day) < :active_days THEN 'none'
-              WHEN b.first_day > s.window_start THEN 'partial'
+              WHEN b.first_day > s.window_start OR b.last_day < least(s.period_end, :'read_date'::date - 1) THEN 'partial'
               ELSE 'full' END AS window_days
   FROM spans s
   CROSS JOIN bounds b
   LEFT JOIN days d ON d.day BETWEEN s.window_start AND s.period_end
-  GROUP BY s.week_start, s.period_end, s.window_start, b.first_day
+  GROUP BY s.week_start, s.period_end, s.window_start, b.first_day, b.last_day
 ),
 active AS (
   SELECT s.week_start, s.window_start, s.period_end, a.user_id
@@ -551,7 +554,8 @@ flags AS (
                    AND b.created_at >= v.window_start AND b.created_at < v.period_end + 1) AS marked,
          EXISTS (SELECT 1 FROM calendar_tokens t JOIN calendar_feed_reads r ON r.token_id = t.id
                  WHERE t.user_id = v.user_id
-                   AND r.last_read_at >= v.window_start AND r.last_read_at < v.period_end + 1) AS calendar,
+                   AND ((r.last_read_at >= v.window_start AND r.last_read_at < v.period_end + 1)
+                     OR (r.first_read_at >= v.window_start AND r.first_read_at < v.period_end + 1))) AS calendar,
          EXISTS (SELECT 1 FROM calendar_tokens t JOIN calendar_feed_reads r ON r.token_id = t.id
                  WHERE t.user_id = v.user_id
                    AND r.first_read_at < v.period_end + 1 AND r.last_read_at >= v.period_end + 1) AS calendar_unplaced
@@ -560,19 +564,29 @@ flags AS (
 SQL
 }
 
-# The first active day after the sign-up day, per non-admin account, and
-# whether recording covered the sign-up day. Continues activity_ctes or a WITH
-# list with days, bounds and accounts.
+# One row per non-admin account and horizon (7 and 30 days). state is measured
+# when the horizon is over and recording covered it from the sign-up day on,
+# too_new when it is not over, and outside when recording began after the
+# sign-up or has no day at or after the horizon's end. Continues a WITH list
+# that has days, bounds and accounts.
 returns_cte() {
   cat <<'SQL'
-, returns AS (
-  SELECT a.id, a.created,
-         coalesce(a.created >= b.first_day, false) AS covered,
-         min(d.day) - a.created AS returned_after
+, first_returns AS (
+  SELECT a.id, a.created, min(d.day) - a.created AS returned_after
   FROM accounts a
-  CROSS JOIN bounds b
   LEFT JOIN days d ON d.user_id = a.id AND d.day > a.created AND d.day < :'read_date'::date
-  GROUP BY a.id, a.created, b.first_day
+  GROUP BY a.id, a.created
+),
+returns AS (
+  SELECT f.id, f.created, h.n AS horizon,
+         coalesce(f.returned_after <= h.n, false) AS returned,
+         CASE WHEN b.first_day IS NULL OR f.created < b.first_day THEN 'outside'
+              WHEN f.created + h.n >= :'read_date'::date THEN 'too_new'
+              WHEN f.created + h.n > b.last_day THEN 'outside'
+              ELSE 'measured' END AS state
+  FROM first_returns f
+  CROSS JOIN bounds b
+  CROSS JOIN unnest(ARRAY[7, 30]) AS h(n)
 )
 SQL
 }
@@ -690,26 +704,26 @@ SQL
       ;;
     weekly)
       activity_ctes "
-  SELECT w::date AS week_start, w::date + 6 AS period_end
+  SELECT g.monday::date AS week_start, g.monday::date + 6 AS period_end
   FROM generate_series(date_trunc('week', :'read_date'::date) - :weeks * interval '1 week',
                        date_trunc('week', :'read_date'::date) - interval '1 week',
-                       interval '1 week') w"
+                       interval '1 week') AS g(monday)"
       returns_cte
       cat <<'SQL'
 , cohorts AS (
   SELECT c.week_start, h.n AS horizon,
          count(r.id) AS accounts,
-         count(r.id) FILTER (WHERE r.covered AND r.created + h.n < :'read_date'::date) AS measured,
-         count(r.id) FILTER (WHERE r.covered AND r.created + h.n < :'read_date'::date
-                               AND r.returned_after <= h.n) AS returned,
-         CASE WHEN c.first_day IS NULL OR c.period_end < c.first_day THEN 'not_recorded'
-              WHEN count(r.id) FILTER (WHERE r.covered AND r.created + h.n < :'read_date'::date) > 0 THEN NULL
+         count(r.id) FILTER (WHERE r.state = 'measured') AS measured,
+         count(r.id) FILTER (WHERE r.state = 'measured' AND r.returned) AS returned,
+         CASE WHEN count(r.id) FILTER (WHERE r.state = 'measured') > 0 THEN NULL
+              WHEN count(r.id) FILTER (WHERE r.state = 'too_new') > 0 THEN 'too_new'
+              WHEN count(r.id) > 0 OR c.first_day IS NULL OR c.period_end < c.first_day THEN 'not_recorded'
               WHEN c.period_end + h.n >= :'read_date'::date THEN 'too_new'
-              WHEN count(r.id) > 0 THEN 'not_recorded' END AS missing
+              WHEN c.period_end + h.n > c.last_day THEN 'not_recorded' END AS missing
   FROM coverage c
   CROSS JOIN unnest(ARRAY[7, 30]) AS h(n)
-  LEFT JOIN returns r ON r.created BETWEEN c.week_start AND c.period_end
-  GROUP BY c.week_start, c.period_end, c.first_day, h.n
+  LEFT JOIN returns r ON r.horizon = h.n AND r.created BETWEEN c.week_start AND c.period_end
+  GROUP BY c.week_start, c.period_end, c.first_day, c.last_day, h.n
 )
 SELECT c.week_start,
        w.accounts AS sign_ups,
@@ -740,6 +754,7 @@ SQL
       activity_ctes "SELECT :'read_date'::date - 6 AS week_start, :'read_date'::date AS period_end"
       cat <<'SQL'
 SELECT c.window_start,
+       c.week_days AS last_7_days_coverage,
        c.window_days AS window_coverage,
        CASE WHEN c.week_days = 'none' THEN 'not_recorded'
             ELSE (SELECT count(DISTINCT a.user_id) FROM account_days a
@@ -758,7 +773,7 @@ SQL
     returned)
       cat <<'SQL'
 WITH days AS (:day_rows),
-bounds AS (SELECT min(day) AS first_day FROM days),
+bounds AS (SELECT min(day) AS first_day, max(day) AS last_day FROM days),
 accounts AS (SELECT id, created_at::date AS created FROM users WHERE NOT is_admin)
 SQL
       returns_cte
@@ -766,18 +781,17 @@ SQL
 , tallies AS (
   SELECT h.n AS horizon,
          count(r.id) AS accounts,
-         count(r.id) FILTER (WHERE NOT r.covered) AS before_recording,
-         count(r.id) FILTER (WHERE r.covered AND r.created + h.n >= :'read_date'::date) AS too_new,
-         count(r.id) FILTER (WHERE r.covered AND r.created + h.n < :'read_date'::date) AS measured,
-         count(r.id) FILTER (WHERE r.covered AND r.created + h.n < :'read_date'::date
-                               AND r.returned_after <= h.n) AS returned
+         count(r.id) FILTER (WHERE r.state = 'outside') AS outside_recording,
+         count(r.id) FILTER (WHERE r.state = 'too_new') AS too_new,
+         count(r.id) FILTER (WHERE r.state = 'measured') AS measured,
+         count(r.id) FILTER (WHERE r.state = 'measured' AND r.returned) AS returned
   FROM unnest(ARRAY[7, 30]) AS h(n)
-  LEFT JOIN returns r ON true
+  LEFT JOIN returns r ON r.horizon = h.n
   GROUP BY h.n
 )
 SELECT t.horizon AS within_days,
        t.accounts,
-       t.before_recording,
+       t.outside_recording,
        t.too_new,
        CASE WHEN b.first_day IS NULL THEN 'not_recorded' ELSE t.measured::text END AS measured,
        CASE WHEN b.first_day IS NULL THEN 'not_recorded'
@@ -950,7 +964,7 @@ done
 
 write_activity() {
   printf '\n## 7. What is recorded, and since when\n\n'
-  printf 'An active day is a UTC day on which a signed-in account opened the site or the app. Nothing before the first day can be recovered, and the first day may itself be partial. If the last day is well before this read, recording may have stopped and later figures are too low. Purging an account removes its days, so the first day can move later. Sign-up steps are daily totals.\n\n'
+  printf 'An active day is a UTC day on which a signed-in account opened the site or the app. Nothing before the first day can be recovered, and the first day may itself be partial. Recording is taken to run from the first day to the last day any account has: a period past the last day is partial or `not_recorded`, but a gap between them cannot be seen here. Purging an account removes its days, so the first day can move later. Sign-up steps are daily totals.\n\n'
   render_table recording
 
   printf '\n## 8. Weekly sign-ups and activity\n\n'
@@ -958,10 +972,10 @@ write_activity() {
   printf -- '- `sign_ups`: accounts created that week that still exist.\n'
   printf -- '- `weekly_active`: accounts with at least one active day that week.\n'
   printf -- '- `active_28d`: accounts active on at least %s different days in the %s days ending that Sunday.\n' "$ACTIVE_DAYS" "$WINDOW_DAYS"
-  printf -- '- `engaged_28d_at_least`: of those, accounts that also saved or followed something that still stands, or whose calendar link was last read, inside the same %s days.\n' "$WINDOW_DAYS"
-  printf -- '- `engaged_28d_unknown`: further active accounts whose calendar link was read by that Sunday and again after it. Only the first and last read are stored, so whether one fell inside the window is unknown. They are not in `engaged_28d_at_least`. This is not a weekly history of calendar use.\n'
-  printf -- '- `measured_7d`, `returned_7d`, `measured_30d`, `returned_30d`: by week of sign-up, the accounts old enough to measure and those that returned (table 10 has the rule). `too_new` means none of that week'"'"'s accounts can be measured yet.\n'
-  printf -- '- `week_days`, `window_days`: whether recording covered the week and the %s days. `partial` means recording began inside them, so the figure is too low to compare with a `full` one.\n\n' "$WINDOW_DAYS"
+  printf -- '- `engaged_28d_at_least`: of those, accounts that also saved or followed something that still stands, or whose calendar link has a stored read, inside the same %s days.\n' "$WINDOW_DAYS"
+  printf -- '- `engaged_28d_unknown`: further active accounts whose calendar link was read by that Sunday and again after it. Only the first and last read are stored, so and neither is inside the window, so whether another read was is unknown. They are not in `engaged_28d_at_least`. This is not a weekly history of calendar use.\n'
+  printf -- '- `measured_7d`, `returned_7d`, `measured_30d`, `returned_30d`: by week of sign-up, the accounts old enough to measure and those that returned (table 10 has the rule). `too_new` means that week has nothing to measure until its 7 or 30 days are over.\n'
+  printf -- '- `week_days`, `window_days`: whether recording covered the week and the %s days. `partial` means recording began or ended inside them, so the figure is too low to compare with a `full` one.\n\n' "$WINDOW_DAYS"
   printf '%s\n\n' "$WEEKLY_MARKER"
   render_table weekly
 
@@ -970,13 +984,13 @@ write_activity() {
   printf '**A calendar read can be the calendar app refreshing by itself**, with nobody looking. `engaged_by_calendar_only` is how many engaged accounts rest on that alone.\n\n'
   case "$window_coverage" in
     full) ;;
-    partial) printf '**Partial window:** recording began on %s, inside the %s days, so the figures below are too low.\n\n' "$days_first" "$WINDOW_DAYS" ;;
-    *) printf '**Active and engaged are not_recorded, not zero:** this window holds fewer than %s recorded days, so no account could count (active days: %s).\n\n' "$ACTIVE_DAYS" "$days_state" ;;
+    partial) printf '**Partial window:** recording covers only part of the %s days (first recorded day %s, last %s), so active and engaged are too low.\n\n' "$WINDOW_DAYS" "$days_first" "$days_last" ;;
+    *) printf '`visited_last_7_days` has its own coverage column.\n\n**Active and engaged are not_recorded, not zero:** this window holds fewer than %s recorded days, so no account could count (active days: %s).\n\n' "$ACTIVE_DAYS" "$days_state" ;;
   esac
   render_table activity_now
 
   printf '\n## 10. Accounts that returned after sign-up\n\n'
-  printf 'Returned means an active day on a later UTC date than the sign-up, within 7 or 30 days of it. `measured` holds only accounts created since recording began whose 7 or 30 days are over; `before_recording` and `too_new` count the accounts left out. An evening visit in the United States that runs past midnight UTC counts as a second day. Purged accounts are gone from both sides, which can raise the share.\n\n'
+  printf 'Returned means an active day on a later UTC date than the sign-up, within 7 or 30 days of it. `measured` holds only accounts whose 7 or 30 days are over and were recorded from sign-up to the end. `outside_recording` (recording began after the sign-up, or its last day is before the end) and `too_new` count the accounts left out. An evening visit in the United States that runs past midnight UTC counts as a second day. Purged accounts are gone from both sides, which can raise the share.\n\n'
   if [ "$days_state" != recorded ]; then printf '**Active days: %s.**\n\n' "$days_state"; fi
   render_table returned
 
@@ -991,6 +1005,8 @@ write_activity() {
   printf '\n## 13. Sign-up steps by week and source\n\n'
   if [ "$steps_state" != recorded ]; then
     printf 'Sign-up steps: %s.\n' "$steps_state"
+  elif [ "$(awk 'END { print NR }' "$WORK/signup_steps.tsv")" -eq 1 ]; then
+    printf 'Recorded since %s, but no complete week in the last %s has a recorded step. That is not a zero for a week before recording began.\n' "$steps_first" "$WEEKS"
   else
     printf 'Complete weeks only, recorded since %s; there is no figure for any week before that, and a `partial` week contains that day after its Monday. Steps are daily totals with no account attached, so they cannot follow one person from step to step, and admin accounts cannot be taken out here. A step or source with no row was not counted that week.\n\n' "$steps_first"
     render_table signup_steps
