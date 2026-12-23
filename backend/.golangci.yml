@@ -74,7 +74,9 @@
 #                |            |           |    and ~27 testify-suite + bare-t fixture
 #                |            |           |    drops resolved with NoError calls. Gated to
 #                |            |           |    prevent regression of error-discipline.
-#   forbidigo    |          0 | GATE      | The only SCOPED entry: a path-except exclusion
+#   depguard     |          0 | GATE      | Import layers. Each rule names the files it covers
+#                |            |           | and what they may not import; see settings below.
+#   forbidigo    |          0 | GATE      | SCOPED by an exclusion: a path-except rule
 #                |            |           | confines it to the three auth packages, where the
 #                |            |           | standard logger is banned outright. The rest of the
 #                |            |           | tree still prints through it in places, so a
@@ -105,9 +107,120 @@ linters:
     - staticcheck
     - unused
     - errcheck
+    - depguard
     - forbidigo
 
   settings:
+    depguard:
+      # One rule per import boundary. `files` globs match the ABSOLUTE path, so
+      # they start with `**/`; `*` stops at a slash and `**` does not. `pkg` is
+      # a prefix match, so it covers sub-packages too.
+      #
+      # Every rule is lax: an import fails only when `deny` matches it and no
+      # longer `allow` entry does. The default mode would turn `allow` into the
+      # complete list of permitted imports.
+      #
+      # Test files are exempt (`!$test`) only where tests cross the boundary on
+      # purpose.
+      rules:
+        services-not-api:
+          list-mode: lax
+          files:
+            - "**/internal/services/**"
+            - "!$test"
+          deny:
+            - pkg: psychic-homily-backend/internal/api
+              desc: "services sit below the HTTP layer; move the shared piece down to internal/utils or services/shared"
+
+        services-not-huma:
+          list-mode: lax
+          files:
+            - "**/internal/services/**"
+          deny:
+            - pkg: github.com/danielgtaylor/huma
+              desc: "request schema and decoding stay in internal/api; pass services a contracts type"
+
+        models-not-services:
+          list-mode: lax
+          files:
+            - "**/internal/models/**"
+            - "!$test"
+          deny:
+            - pkg: psychic-homily-backend/internal/services
+              desc: "models sit below services; services import models, never the reverse"
+
+        handlers-not-gorm:
+          list-mode: lax
+          files:
+            - "**/internal/api/handlers/**"
+            - "!$test"
+            # Test support compiled as regular files.
+            - "!**/internal/api/handlers/admin/test_fixtures.go"
+            - "!**/internal/api/handlers/shared/testhelpers/integration_deps.go"
+            - "!**/internal/api/handlers/shared/testhelpers/mocks_gen.go"
+          deny:
+            - pkg: gorm.io/gorm
+              desc: "put the query in a service and call that; importing the db package to reach the same connection is not a way around this"
+
+        # Not `shared/**`: the testhelpers package below it imports middleware.
+        handlers-shared-not-middleware:
+          list-mode: lax
+          files:
+            - "**/internal/api/handlers/shared/*.go"
+          deny:
+            - pkg: psychic-homily-backend/internal/api/middleware
+              desc: "middleware imports services/admin, whose tests import handlers/shared, so this closes a cycle; take the value as a parameter"
+
+        testhelpers-not-handlers:
+          list-mode: lax
+          files:
+            - "**/internal/api/handlers/shared/testhelpers/**"
+          allow:
+            - psychic-homily-backend/internal/api/handlers/shared/testhelpers
+          deny:
+            - pkg: psychic-homily-backend/internal/api/handlers
+              desc: "handler tests import testhelpers, so this closes a cycle; construct the handler in the calling test"
+
+        catalog-not-pipeline:
+          list-mode: lax
+          files:
+            - "**/internal/services/catalog/**"
+          deny:
+            - pkg: psychic-homily-backend/internal/services/pipeline
+              desc: "pipeline imports catalog; bridge the two in services/mbadapter"
+
+        catalog-not-notification:
+          list-mode: lax
+          files:
+            - "**/internal/services/catalog/**"
+          deny:
+            - pkg: psychic-homily-backend/internal/services/notification
+              desc: "notification's tests import catalog, so this closes a cycle; enqueue through the outbox models in models/catalog"
+
+        # Everything first-party is denied except what `allow` lists.
+        contracts-only-models:
+          list-mode: lax
+          files:
+            - "**/internal/services/contracts/**"
+          allow:
+            - psychic-homily-backend/internal/models
+            - psychic-homily-backend/internal/services/contracts
+            # Installed by the package's TestMain.
+            - psychic-homily-backend/internal/testutil/netguard
+          deny:
+            - pkg: psychic-homily-backend/
+              desc: "contracts holds the interfaces services implement; it imports only models and third-party packages"
+
+        services-shared-not-observability:
+          list-mode: lax
+          files:
+            - "**/internal/services/shared/*.go"
+          deny:
+            - pkg: psychic-homily-backend/internal/observability
+              desc: "expose a handler hook that cmd/server installs at startup"
+            - pkg: github.com/getsentry/sentry-go
+              desc: "expose a handler hook that cmd/server installs at startup"
+
     forbidigo:
       # The exclusion rule below is what confines these patterns to the auth
       # packages; they are written as if repo-wide.

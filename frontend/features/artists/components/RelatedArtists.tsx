@@ -302,7 +302,6 @@ export function ArtistSimilarSidebar({
               node={node}
               links={links}
               centerArtistId={artistId}
-              centerArtistSlug={artistSlug}
               isAuthenticated={isAuthenticated}
               userVotes={graph?.user_votes}
             />
@@ -1300,7 +1299,6 @@ interface RelatedArtistRowProps {
   node: { id: number; name: string; slug: string; city?: string; state?: string; upcoming_show_count: number }
   links: ArtistGraphLink[]
   centerArtistId: number
-  centerArtistSlug: string
   isAuthenticated: boolean
   userVotes?: Record<string, string>
 }
@@ -1309,7 +1307,6 @@ function RelatedArtistRow({
   node,
   links,
   centerArtistId,
-  centerArtistSlug,
   isAuthenticated,
   userVotes,
 }: RelatedArtistRowProps) {

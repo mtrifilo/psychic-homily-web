@@ -736,8 +736,6 @@ interface VerifyMagicLinkResponse {
 
 // Send verification email mutation
 export const useSendVerificationEmail = () => {
-  const queryClient = useQueryClient()
-
   return useMutation({
     mutationFn: async (): Promise<VerificationResponse> => {
       authLogger.debug('Sending verification email')

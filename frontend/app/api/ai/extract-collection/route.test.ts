@@ -44,7 +44,7 @@ const { mockCreate, MockAnthropic } = vi.hoisted(() => {
   class HoistedAnthropic {
     messages: { create: Mock }
     static APIError = HoistedAPIError
-    constructor(_opts: { apiKey: string }) {
+    constructor() {
       this.messages = { create }
     }
   }

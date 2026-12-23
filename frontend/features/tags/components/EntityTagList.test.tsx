@@ -106,10 +106,6 @@ vi.mock('../hooks', () => ({
     isPending: false,
     error: mockAddMutationError,
   }),
-  useRemoveTagFromEntity: () => ({
-    mutate: vi.fn(),
-    isPending: false,
-  }),
   useVoteOnTag: () => ({
     mutate: vi.fn(),
     isPending: false,
@@ -153,7 +149,7 @@ vi.mock('@/lib/context/AuthContext', () => ({
 }))
 
 import { EntityTagList, AddTagDialog } from './EntityTagList'
-import { DESCRIPTIVE_TAG_CATEGORIES, getCategoryLabel } from '../types'
+import { DESCRIPTIVE_TAG_CATEGORIES } from '../types'
 
 describe('EntityTagList add-tag dialog accessibility', () => {
   beforeEach(() => {

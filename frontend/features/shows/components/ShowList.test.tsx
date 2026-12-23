@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ShowList } from './ShowList'
-import type { ShowResponse, ArtistResponse } from '../types'
+import type { ShowResponse } from '../types'
 
 
 // Mock AuthContext
@@ -165,7 +165,7 @@ vi.mock('@/components/shared', async importOriginal => {
 })
 
 vi.mock('@/components/ui/button', () => ({
-  Button: ({ children, onClick, disabled, ...props }: {
+  Button: ({ children, onClick, disabled }: {
     children: React.ReactNode
     onClick?: () => void
     disabled?: boolean

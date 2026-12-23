@@ -2,6 +2,7 @@ import { describe, test, expect } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { aegJsonAdapter } from "../src/lib/feeds/aegJson";
+import { carbonhouseEventsAdapter } from "../src/lib/feeds/carbonhouseEvents";
 import { firstAvenueShowsAdapter } from "../src/lib/feeds/firstAvenueShows";
 import { prekindleJsonAdapter } from "../src/lib/feeds/prekindleJson";
 import { rhpEventsAdapter } from "../src/lib/feeds/rhpEvents";
@@ -36,6 +37,7 @@ function recorded(bodies: Record<string, string>): FeedFetcher & { calls: string
 describe("adapterFor", () => {
   test("knows the scripted kinds and nothing else", () => {
     expect(adapterFor("aeg-json")).toBe(aegJsonAdapter);
+    expect(adapterFor("carbonhouse-events")).toBe(carbonhouseEventsAdapter);
     expect(adapterFor("first-avenue-shows")).toBe(firstAvenueShowsAdapter);
     expect(adapterFor("prekindle-json")).toBe(prekindleJsonAdapter);
     expect(adapterFor("rhp-events")).toBe(rhpEventsAdapter);

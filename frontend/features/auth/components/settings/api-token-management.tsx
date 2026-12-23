@@ -16,7 +16,6 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-  DialogClose,
 } from '@/components/ui/dialog'
 import {
   Key,
@@ -181,7 +180,6 @@ export function APITokenManagement() {
   }
 
   const tokens = tokensData?.tokens || []
-  const activeTokens = tokens.filter(t => !t.is_expired)
 
   // Minting refuses a session that has not authenticated recently, and that
   // refusal names its own remedy rather than reporting a failure the user can

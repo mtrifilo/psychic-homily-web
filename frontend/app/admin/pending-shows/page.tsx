@@ -6,7 +6,6 @@ import {
   usePendingShows,
   useRejectedShows,
   useBatchApproveShows,
-  useBatchRejectShows,
 } from '@/lib/hooks/admin/useAdminShows'
 import { AdminEmptyState } from '@/components/admin'
 import {
@@ -17,7 +16,6 @@ import {
 import { useAuthContext } from '@/lib/context/AuthContext'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import type { ShowResponse } from '@/features/shows'
 
 type ShowView = 'pending' | 'rejected'
 
@@ -57,7 +55,6 @@ export default function PendingShowsPage() {
   } = useRejectedShows({ enabled: isAdmin })
 
   const batchApproveMutation = useBatchApproveShows()
-  const batchRejectMutation = useBatchRejectShows()
 
   const isLoading = view === 'pending' ? pendingLoading : rejectedLoading
   const error = view === 'pending' ? pendingError : rejectedError
