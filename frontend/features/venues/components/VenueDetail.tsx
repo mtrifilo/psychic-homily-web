@@ -98,8 +98,6 @@ export function VenueDetail({ venueId, initialPastYears }: VenueDetailProps) {
 
   const { data: venue, isLoading, error } = useVenue({ venueId })
 
-  // Any authenticated user can suggest edits; admins/trusted can edit directly
-  const canEdit = isAuthenticated && venue
   const userTier = (user as unknown as Record<string, unknown> | undefined)?.user_tier
   const canEditDirectly = isAuthenticated && (
     user?.is_admin ||

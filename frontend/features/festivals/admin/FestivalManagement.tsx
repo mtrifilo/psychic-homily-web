@@ -9,7 +9,6 @@ import {
   Search,
   Inbox,
   Tent,
-  X,
   Music,
   MapPin,
   ChevronLeft,
@@ -72,9 +71,7 @@ import {
   displayBillingTier,
   getBillingTierLabel,
   type FestivalDetail,
-  type FestivalStatus,
   type FestivalArtist,
-  type FestivalVenue,
 } from '../types'
 
 // ============================================================================

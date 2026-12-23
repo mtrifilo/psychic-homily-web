@@ -2,7 +2,6 @@ import type {
   SceneGraphLink,
   SceneGraphNode,
 } from '@/features/scenes/types'
-import { isLabelHubNode } from '@/components/graph/labelHub'
 
 export const HOME_GRAPH_MAX_NODES = 20
 

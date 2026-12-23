@@ -626,7 +626,7 @@ function railShowDate(
  * that stops mattering. Keeping it primitives-only is what lets ONE row
  * renderer serve both without a mode flag. The alternative — a row component
  * that understands both payload shapes — is the shape `CompactShowRow` has
- * grown into: six optional props (`isPastShow`, `showDetailsLink`,
+ * grown into: optional props (`showDetailsLink`,
  * `showVenueLine`, `venue`, `primaryLine`, `secondaryArtists`) whose valid
  * combinations are not stated anywhere.
  */

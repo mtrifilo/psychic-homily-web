@@ -42,8 +42,6 @@ import {
   useVoteRequest,
   useRemoveVoteRequest,
   useFulfillRequest,
-  useApproveFulfillment,
-  useRejectFulfillment,
   useCloseRequest,
 } from './index'
 

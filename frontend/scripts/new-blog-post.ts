@@ -194,7 +194,7 @@ Write your review here...
  * Open file in editor
  */
 async function openInEditor(filePath: string): Promise<void> {
-  const proc = Bun.spawn([EDITOR, filePath], {
+  Bun.spawn([EDITOR, filePath], {
     stdout: 'inherit',
     stderr: 'inherit',
   })
