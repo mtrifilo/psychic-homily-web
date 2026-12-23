@@ -116,9 +116,9 @@ linters:
       # they start with `**/`; `*` stops at a slash and `**` does not. `pkg` is
       # a prefix match, so it covers sub-packages too.
       #
-      # Every rule is lax: an import passes unless `deny` matches it, or a longer
-      # `allow` entry does. The default mode would turn `allow` into the complete
-      # list of permitted imports.
+      # Every rule is lax: an import fails only when `deny` matches it and no
+      # longer `allow` entry does. The default mode would turn `allow` into the
+      # complete list of permitted imports.
       #
       # Test files are exempt (`!$test`) only where tests cross the boundary on
       # purpose.
@@ -156,12 +156,11 @@ linters:
             - "!$test"
             # Test support compiled as regular files.
             - "!**/internal/api/handlers/admin/test_fixtures.go"
-            - "!**/internal/api/handlers/gen/gen_mocks.go"
             - "!**/internal/api/handlers/shared/testhelpers/integration_deps.go"
             - "!**/internal/api/handlers/shared/testhelpers/mocks_gen.go"
           deny:
             - pkg: gorm.io/gorm
-              desc: "handlers reach the database through a service"
+              desc: "put the query in a service and call that; importing the db package to reach the same connection is not a way around this"
 
         # Not `shared/**`: the testhelpers package below it imports middleware.
         handlers-shared-not-middleware:
@@ -190,14 +189,26 @@ linters:
             - pkg: psychic-homily-backend/internal/services/pipeline
               desc: "pipeline imports catalog; bridge the two in services/mbadapter"
 
-        contracts-not-services:
+        catalog-not-notification:
+          list-mode: lax
+          files:
+            - "**/internal/services/catalog/**"
+          deny:
+            - pkg: psychic-homily-backend/internal/services/notification
+              desc: "notification's tests import catalog, so this closes a cycle; enqueue through the outbox models in models/catalog"
+
+        # Everything first-party is denied except what `allow` lists.
+        contracts-only-models:
           list-mode: lax
           files:
             - "**/internal/services/contracts/**"
           allow:
+            - psychic-homily-backend/internal/models
             - psychic-homily-backend/internal/services/contracts
+            # Installed by the package's TestMain.
+            - psychic-homily-backend/internal/testutil/netguard
           deny:
-            - pkg: psychic-homily-backend/internal/services
+            - pkg: psychic-homily-backend/
               desc: "contracts holds the interfaces services implement; it imports only models and third-party packages"
 
         services-shared-not-observability:
