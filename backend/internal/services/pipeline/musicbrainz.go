@@ -272,7 +272,8 @@ type DeclineStats struct {
 	// first attempt of a call's request (each page of a paged method is its
 	// own request) is a first try; one sent as an attempt Retries counts is
 	// a retry. FirstTriesSent + RetriesSent == Requests, and RetriesSent is
-	// at most Retries: a retry refused unsent is in Retries only.
+	// at most Retries: a retry refused unsent, or whose ctx ended while it
+	// waited, is in Retries only.
 	FirstTriesSent int
 	RetriesSent    int
 	// FirstTriesDeclined and RetriesDeclined split Declines the same way.
@@ -382,7 +383,8 @@ func NewMusicBrainzClientWithTransport(transport http.RoundTripper, baseURL stri
 // NewMusicBrainzClientWithPace returns a client like
 // NewMusicBrainzClientWithTransport whose requests, retries included, start
 // at least pace apart across every view of it. A decline's back-off still
-// delays an attempt when it ends later than the pace allows. It refuses a
+// delays an attempt when it ends later than the pace allows. A redirect is
+// followed at once, inside its request, and is not paced. It refuses a
 // pace shorter than MusicBrainzDefaultPace, so no client paces faster than
 // one from NewMusicBrainzClient. The pace is fixed for the client's life.
 func NewMusicBrainzClientWithPace(transport http.RoundTripper, baseURL string, pace time.Duration) (*MusicBrainzClient, error) {

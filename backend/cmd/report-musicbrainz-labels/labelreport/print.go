@@ -75,9 +75,12 @@ func Print(w io.Writer, r Report) {
 	p("   Pages served from cache:     %d\n", run.PagesFromCache)
 	p("   Declined by MusicBrainz:     %d\n", run.Declines)
 	p("   Sent again after a decline:  %d\n", run.Retries)
-	p("   Pace between request starts: %g s\n", run.PaceSeconds)
+	p("   Pace:                        at least %g s between request starts\n", run.PaceSeconds)
 	p("   First tries sent:            %d, declined %d\n", run.FirstTriesSent, run.FirstTriesDeclined)
-	p("   Retries sent:                %d of %d, declined %d\n", run.RetriesSent, run.Retries, run.RetriesDeclined)
+	p("   Retries sent:                %d, declined %d\n", run.RetriesSent, run.RetriesDeclined)
+	if unsent := run.Retries - run.RetriesSent; unsent > 0 {
+		p("   Retries never sent:          %d (counted as sent again above; the run was stopped, or MusicBrainz asked for a pause, while they waited)\n", unsent)
+	}
 	p("   Artists done:                %d (truncated at the page bound: %d)\n", run.ArtistsDone, len(run.ArtistsTruncated))
 	p("   Artist browses failed:       %d\n", len(run.ArtistsFailed))
 	p("   Artists with an invalid id:  %d\n", len(run.ArtistsBadMBID))

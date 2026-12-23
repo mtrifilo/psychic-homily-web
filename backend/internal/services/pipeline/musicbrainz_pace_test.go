@@ -227,3 +227,20 @@ func TestDeclineStats_RetryRefusedUnsentIsNotSent(t *testing.T) {
 	assert.Equal(t, 1, stats.FirstTriesDeclined)
 	assert.Equal(t, 1, stats.Declines)
 }
+
+// A retry whose context ends during its back-off wait is counted in Retries
+// but not in RetriesSent.
+func TestDeclineStats_RetryCancelledWhileWaitingIsNotSent(t *testing.T) {
+	d := newDeclineServer(t, func(int) bool { return true })
+	c, clock, _ := pacedFakeClient(t, d, 5*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	clock.onSleep = func(int) { cancel() }
+	var stats DeclineStats
+	require.ErrorIs(t, lookup(ctx, c.WithDeclineRetry().WithDeclineStats(&stats)), context.Canceled)
+
+	assert.Len(t, d.requests(), 1)
+	assert.Equal(t, 1, stats.FirstTriesDeclined)
+	assert.Equal(t, 1, stats.Retries)
+	assert.Equal(t, 0, stats.RetriesSent)
+}

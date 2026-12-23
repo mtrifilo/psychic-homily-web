@@ -362,11 +362,16 @@ func TestPrintAndJSON_PaceAndFirstTries(t *testing.T) {
 	in := fixtureInput()
 	in.Run.PaceSeconds = 5
 	in.Run.FirstTriesSent, in.Run.FirstTriesDeclined, in.Run.RetriesSent, in.Run.RetriesDeclined = 100, 40, 60, 30
-	in.Run.Retries = 62
+	in.Run.Retries = 61
 	r := Build(in)
 	var out bytes.Buffer
 	Print(&out, r)
-	assert.Contains(t, out.String(), "   Pace between request starts: 5 s\n   First tries sent:            100, declined 40\n   Retries sent:                60 of 62, declined 30\n")
+	assert.Contains(t, out.String(), "   Pace:                        at least 5 s between request starts\n   First tries sent:            100, declined 40\n   Retries sent:                60, declined 30\n   Retries never sent:          1 (")
+
+	in.Run.Retries = 60
+	out.Reset()
+	Print(&out, Build(in))
+	assert.NotContains(t, out.String(), "Retries never sent")
 
 	raw, err := json.Marshal(r)
 	require.NoError(t, err)

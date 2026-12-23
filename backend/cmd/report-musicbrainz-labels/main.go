@@ -8,7 +8,7 @@
 //	go run ./cmd/report-musicbrainz-labels --cache-dir mb-label-cache --out labels.json --limit 1   # the first artist by id
 //	go run ./cmd/report-musicbrainz-labels ... --order next-show --limit 1000                       # the first 1,000 by next show
 //	go run ./cmd/report-musicbrainz-labels ... --env .env.stage                                     # target a specific env
-//	go run ./cmd/report-musicbrainz-labels ... --pace 5s                                            # one request start every 5 s
+//	go run ./cmd/report-musicbrainz-labels ... --pace 5s                                            # at least 5 s between request starts
 //
 // It reads, in one read-only transaction, our releases that carry a
 // MusicBrainz release group id with their credited artists that carry a
@@ -198,7 +198,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("build the MusicBrainz client: %v", err)
 	}
-	fmt.Printf("MusicBrainz pace: %s between request starts, retries included\n\n", api.pace)
+	fmt.Printf("MusicBrainz pace: at least %s between request starts, retries included\n\n", api.pace)
 
 	err = runReport(ctx, database, api, opts, target, os.Stdout, requestCounts(counter, &declines))
 	if err != nil {

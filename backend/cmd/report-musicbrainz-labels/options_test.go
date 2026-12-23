@@ -179,7 +179,7 @@ func TestParseFlags_RefusesAStrayArgument(t *testing.T) {
 }
 
 // The pace given reaches the client: against a fake that declines the first
-// request, the retry arrives about a whole 2.5 s pace after it, later than
+// request, the retry arrives about a whole 3 s pace after it, later than
 // the 2 s back-off alone would allow. The arrivals are seen at the server, so
 // the bound leaves room for the first request's connection set-up.
 func TestNewMusicBrainzAPI_KeepsThePaceGiven(t *testing.T) {
@@ -197,19 +197,19 @@ func TestNewMusicBrainzAPI_KeepsThePaceGiven(t *testing.T) {
 		_, _ = w.Write([]byte(`{"release-count":0,"release-offset":0,"releases":[]}`))
 	}))
 	defer srv.Close()
-	opts, err := validateOptions(options{cacheDir: "c", outPath: "o.json", mbBaseURL: srv.URL, pace: ptr(2500 * time.Millisecond)})
+	opts, err := validateOptions(options{cacheDir: "c", outPath: "o.json", mbBaseURL: srv.URL, pace: ptr(3 * time.Second)})
 	require.NoError(t, err)
 	var declines pipeline.DeclineStats
 	api, _, err := newMusicBrainzAPI(opts, &declines)
 	require.NoError(t, err)
-	assert.Equal(t, 2500*time.Millisecond, api.pace)
+	assert.Equal(t, 3*time.Second, api.pace)
 
 	_, err = api.pages.artist(context.Background(), mbChelsea, 0)
 	require.NoError(t, err)
 	mu.Lock()
 	defer mu.Unlock()
 	require.Len(t, arrivals, 2)
-	assert.GreaterOrEqual(t, arrivals[1].Sub(arrivals[0]), 2400*time.Millisecond)
+	assert.GreaterOrEqual(t, arrivals[1].Sub(arrivals[0]), 2500*time.Millisecond)
 	assert.Equal(t, 1, declines.FirstTriesDeclined)
 	assert.Equal(t, 1, declines.RetriesSent)
 }
@@ -236,9 +236,9 @@ func TestRequestCounts_AGiveUpReachesTheTextAndTheJSON(t *testing.T) {
 		"   HTTP requests sent:          16 (",
 		"   Declined by MusicBrainz:     13\n",
 		"   Sent again after a decline:  12\n",
-		"   Pace between request starts: 5 s\n",
+		"   Pace:                        at least 5 s between request starts\n",
 		"   First tries sent:            4, declined 2\n",
-		"   Retries sent:                12 of 12, declined 11\n",
+		"   Retries sent:                12, declined 11\n",
 	} {
 		assert.Contains(t, out.String(), line)
 	}
