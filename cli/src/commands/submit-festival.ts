@@ -11,6 +11,13 @@ import {
 } from "../lib/duplicates";
 import { TagResolver, formatTagsPreview, formatFuzzyWarning } from "../lib/tags";
 import type { TagInput, ResolvedTag } from "../lib/tags";
+import {
+  BILLING_TIER_VOCABULARY,
+  LINEUP_ORDER_VOCABULARY,
+  isValidBillingTier,
+  isValidLineupOrder,
+  lineupPosition,
+} from "../lib/festivalLineup";
 
 /** Festival artist entry from the input JSON. */
 interface FestivalArtistInput {
@@ -44,6 +51,8 @@ interface FestivalInput {
   ticket_url?: string;
   flyer_url?: string;
   status?: string;
+  /** "source" when `artists` is in the poster's / lineup page's order; "unknown" otherwise. */
+  lineup_order?: string;
   artists?: FestivalArtistInput[];
   venues?: FestivalVenueInput[];
   tags?: TagInput[];
@@ -78,16 +87,6 @@ interface PlannedFestival {
   input: FestivalInput;
   dupResult: DuplicateCheckResult;
 }
-
-const VALID_BILLING_TIERS = [
-  "headliner",
-  "sub_headliner",
-  "mid_card",
-  "undercard",
-  "local",
-  "dj",
-  "host",
-];
 
 /**
  * Resolve an artist name to an ID via GET /artists/search.
@@ -232,17 +231,26 @@ export async function submitFestivals(
       continue;
     }
 
+    if (
+      festival.lineup_order !== undefined &&
+      !isValidLineupOrder(festival.lineup_order)
+    ) {
+      const message =
+        `invalid lineup_order "${festival.lineup_order}". ` +
+        `Must be one of: ${LINEUP_ORDER_VOCABULARY.join(", ")}`;
+      display.error(`${festival.name}: ${message}`);
+      results.push({ name: festival.name, action: "error", error: message });
+      continue;
+    }
+
     // Validate billing tiers on artists if present
     if (festival.artists) {
       let tierError = false;
       for (const artist of festival.artists) {
-        if (
-          artist.billing_tier &&
-          !VALID_BILLING_TIERS.includes(artist.billing_tier)
-        ) {
+        if (artist.billing_tier && !isValidBillingTier(artist.billing_tier)) {
           display.error(
             `${festival.name}: artist "${artist.name}" has invalid billing_tier "${artist.billing_tier}". ` +
-              `Must be one of: ${VALID_BILLING_TIERS.join(", ")}`,
+              `Must be one of: ${BILLING_TIER_VOCABULARY.join(", ")}`,
           );
           tierError = true;
         }
@@ -362,6 +370,7 @@ export async function submitFestivals(
     for (const field of newFields) {
       display.fieldDiff(field.field, field.existing, field.proposed);
     }
+    warnLineupOrderNotApplied(f);
     // Show resolved artists with confidence
     const artistResolutions = preResolvedArtists.get(planIdx);
     if (artistResolutions?.length) {
@@ -396,6 +405,7 @@ export async function submitFestivals(
     display.info(
       `${dim("SKIP")} ${p.input.name} → already exists as "${p.dupResult.existingName}" (ID: ${p.dupResult.existingId})`,
     );
+    warnLineupOrderNotApplied(p.input);
     if (p.input.artists?.length) {
       display.kv("Artists", `${p.input.artists.length} to resolve & link`);
     }
@@ -448,7 +458,7 @@ export async function submitFestivals(
 
     // Link artists
     if (f.artists?.length) {
-      result.artistResults = await linkArtists(client, festivalId, f.artists);
+      result.artistResults = await linkArtists(client, festivalId, f.artists, undefined);
     }
 
     // Link venues
@@ -491,6 +501,7 @@ export async function submitFestivals(
       if (f.ticket_url) body.ticket_url = f.ticket_url;
       if (f.flyer_url) body.flyer_url = f.flyer_url;
       if (f.status) body.status = f.status;
+      if (f.lineup_order) body.lineup_order = f.lineup_order;
 
       const created = await client.post<{ id: number }>(
         "/festivals",
@@ -510,7 +521,7 @@ export async function submitFestivals(
 
       // Link artists
       if (f.artists?.length) {
-        result.artistResults = await linkArtists(client, festivalId, f.artists);
+        result.artistResults = await linkArtists(client, festivalId, f.artists, f.lineup_order);
       }
 
       // Link venues
@@ -564,7 +575,7 @@ export async function submitFestivals(
 
       // Link artists
       if (f.artists?.length) {
-        result.artistResults = await linkArtists(client, festivalId, f.artists);
+        result.artistResults = await linkArtists(client, festivalId, f.artists, undefined);
       }
 
       // Link venues
@@ -607,16 +618,38 @@ export async function submitFestivals(
 }
 
 /**
+ * An existing festival keeps its stored lineup_order: acts it already lists
+ * keep their stored positions (a re-link answers 409), so marking it "source"
+ * from this input would claim an order the stored rows do not have. New acts
+ * are sent with only an explicit position; without one the API puts an act
+ * after the current last one when the stored order is "source".
+ */
+function warnLineupOrderNotApplied(f: FestivalInput): void {
+  if (f.lineup_order) {
+    display.warn(
+      `  "${f.name}" already exists: lineup_order "${f.lineup_order}" is not applied. ` +
+        "New acts are linked with only the positions given explicitly; without one, " +
+        "an act goes after the current last act if the festival's stored order is source.",
+    );
+  }
+}
+
+/**
  * Resolve artist names and link them to a festival.
+ *
+ * `lineupOrder` is the festival's lineup_order when this run created it, else
+ * undefined; with "source", acts without an explicit position take their
+ * index in `artists` (see lineupPosition).
  */
 async function linkArtists(
   client: APIClient,
   festivalId: number,
   artists: FestivalArtistInput[],
+  lineupOrder: string | undefined,
 ): Promise<ArtistLinkResult[]> {
   const linkResults: ArtistLinkResult[] = [];
 
-  for (const artist of artists) {
+  for (const [index, artist] of artists.entries()) {
     const resolved = await resolveArtistId(client, artist.name);
     if (!resolved) {
       display.warn(
@@ -634,7 +667,8 @@ async function linkArtists(
         artist_id: resolved.id,
       };
       if (artist.billing_tier) body.billing_tier = artist.billing_tier;
-      if (artist.position !== undefined) body.position = artist.position;
+      const position = lineupPosition(lineupOrder, artist.position, index);
+      if (position !== undefined) body.position = position;
       if (artist.day_date) body.day_date = artist.day_date;
       if (artist.stage) body.stage = artist.stage;
       if (artist.set_time) body.set_time = artist.set_time;

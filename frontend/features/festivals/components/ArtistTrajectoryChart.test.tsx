@@ -15,10 +15,10 @@ function makeTrajectory(overrides: Partial<ArtistTrajectory> = {}): ArtistTrajec
   return {
     artist: { id: 1, name: 'Test Artist', slug: 'test-artist' },
     appearances: [
-      { festival_slug: 'sxsw-2024', festival_name: 'SXSW 2024', year: 2024, tier: 'mid_card' },
+      { festival_slug: 'sxsw-2024', festival_name: 'SXSW 2024', year: 2024, tier: 'not_stated' },
       { festival_slug: 'pitchfork-2023', festival_name: 'Pitchfork 2023', year: 2023, tier: 'opener' },
     ],
-    best_tier: 'mid_card',
+    best_tier: 'not_stated',
     total_appearances: 2,
     ...overrides,
   }

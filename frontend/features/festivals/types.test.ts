@@ -55,17 +55,26 @@ describe('billing tier constants', () => {
   it('aliases BILLING_TIER_ORDER to BILLING_TIERS', () => {
     expect(BILLING_TIER_ORDER).toBe(BILLING_TIERS)
   })
+
+  it('offers only the levels a source can state', () => {
+    expect(BILLING_TIERS).toEqual(['headliner', 'not_stated', 'dj', 'host'])
+  })
 })
 
 describe('getBillingTierLabel', () => {
   it('returns the curated label for known tiers', () => {
     expect(getBillingTierLabel('headliner')).toBe('Headliner')
-    expect(getBillingTierLabel('sub_headliner')).toBe('Sub-Headliner')
+    expect(getBillingTierLabel('not_stated')).toBe('Not stated')
     expect(getBillingTierLabel('dj')).toBe('DJ')
+    expect(getBillingTierLabel('host')).toBe('Host')
   })
 
-  it('title-cases snake_case for unknown tiers', () => {
-    expect(getBillingTierLabel('special_guest')).toBe('Special Guest')
+  it('reads any value outside the vocabulary as not stated', () => {
+    // An old guessed level or a value the API cannot rank must never be shown
+    // as a level.
+    for (const stored of ['mid_card', 'sub_headliner', 'special_guest', 'unknown', '']) {
+      expect(getBillingTierLabel(stored)).toBe('Not stated')
+    }
   })
 })
 

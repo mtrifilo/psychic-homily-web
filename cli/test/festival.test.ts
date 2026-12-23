@@ -250,7 +250,7 @@ describe("linkArtistsToFestival", () => {
 
     const artists = [
       { name: "Pavement", billing_tier: "headliner" },
-      { name: "Yo La Tengo", billing_tier: "sub_headliner" },
+      { name: "Yo La Tengo", billing_tier: "not_stated" },
     ];
     const results = await linkArtistsToFestival("viva-phx-2026", artists, TEST_ENV, {
       confirm: true,
@@ -280,7 +280,7 @@ describe("linkArtistsToFestival", () => {
     });
     expect(postCalls[1].body).toMatchObject({
       artist_id: 20,
-      billing_tier: "sub_headliner",
+      billing_tier: "not_stated",
     });
   });
 
@@ -347,6 +347,19 @@ describe("linkArtistsToFestival", () => {
     });
 
     expect(results).toHaveLength(0);
+  });
+
+  test("returns empty on an old guessed level", async () => {
+    setupFestivalMock();
+
+    const artists = [{ name: "Pavement", billing_tier: "sub_headliner" }];
+    const results = await linkArtistsToFestival("viva-phx-2026", artists, TEST_ENV, {
+      confirm: true,
+      replace: false,
+    });
+
+    expect(results).toHaveLength(0);
+    expect(fetchCalls.filter((c) => c.method === "POST")).toHaveLength(0);
   });
 
   test("replace mode removes existing artists first", async () => {

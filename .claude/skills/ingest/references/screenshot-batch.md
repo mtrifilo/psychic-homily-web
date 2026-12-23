@@ -20,7 +20,7 @@ it.
 **WFMU playlists** — artists, tracks, albums (→ releases), labels, years  
 **Show flyers** — artists (with the bill role the flyer STATES, if any), venue, date, city/state, advance + door price  
 **Tour announcements** — ALL shows listed; one show entry per date  
-**Festival lineups** — festival name, dates, artists with billing tiers, venue(s)
+**Festival lineups**: festival name, dates, artists in the source's order (a level only where the source states one; see [festival lineups](#festival-lineups)), venue(s)
 
 ### Multi-show extraction
 
@@ -57,7 +57,7 @@ Write `/tmp/ph-ingest.json`:
   {"entity_type": "release", "title": "Album Title", "release_type": "lp", "release_year": 2025, "artists": [{"name": "Artist Name"}]},
   {"entity_type": "venue", "name": "Venue Name", "city": "City", "state": "ST", "website": "https://..."},
   {"entity_type": "show", "event_date": "2026-04-15", "city": "Phoenix", "state": "AZ", "artists": [{"name": "Artist Name"}], "venues": [{"name": "Venue Name", "city": "Phoenix", "state": "AZ"}]},
-  {"entity_type": "festival", "name": "Fest Name 2026", "series_slug": "fest-name", "edition_year": 2026, "start_date": "2026-06-01", "end_date": "2026-06-03", "artists": [{"name": "Artist", "billing_tier": "headliner"}]}
+  {"entity_type": "festival", "name": "Fest Name 2026", "series_slug": "fest-name", "edition_year": 2026, "start_date": "2026-06-01", "end_date": "2026-06-03", "lineup_order": "source", "artists": [{"name": "Artist", "billing_tier": "headliner"}, {"name": "Second Act"}]}
 ]
 ```
 
@@ -68,7 +68,7 @@ Write `/tmp/ph-ingest.json`:
 **show**: `event_date`, `city`, `state`, `title`, `price`, `door_price`, `doors_at`, `music_at`, `ticket_url`, `artists`, `venues` — see [show prices](#show-prices) and [bill roles](#bill-roles). `doors_at`/`music_at` are venue-local wall clocks, and on THIS path only when the image LABELS which time it is. The venue-calendar transform path is looser, because a named source field states the role a rendered card does not: see the door/music rule in [venue-events.md](venue-events.md).  
 **release**: `title`, `release_type`, `release_year`, `artists`, `external_links`, `tags`  
 **label**: `name`, location fields, social fields, `founded_year`, `description`, `tags`, `artists` (inline roster — see [label-roster.md](label-roster.md))  
-**festival**: `name`, `series_slug`, `edition_year`, `start_date`, `end_date`, `city`, `state`, `artists`, `tags`
+**festival**: `name`, `series_slug`, `edition_year`, `start_date`, `end_date`, `city`, `state`, `lineup_order`, `artists`, `tags`; see [festival lineups](#festival-lineups)
 
 ### Show prices
 
@@ -98,8 +98,8 @@ no stated role as uncurated.
   "supporting", "openers:", "DJ set by".
 - `is_headliner: true` goes only with `set_type: "headliner"`, for an act the
   source calls the headliner.
-- Festival lineup `billing_tier` is a different field and a different question:
-  that one IS read off the poster's visual hierarchy.
+- Festival lineup `billing_tier` is a different field with its own vocabulary;
+  see [festival lineups](#festival-lineups).
 
 **Know what the API then does with an all-silent bill.** `resolveArtistRole`
 takes bill position 0 as the headliner when NO act on the bill names one
@@ -121,6 +121,44 @@ headliner-less show, and put the bands in the order the source lists them.
 
 The third act states no role, so it carries no `set_type` key.
 
+### Festival lineups
+
+`artists[].billing_tier` records the level the source states. Vocabulary:
+`headliner`, `not_stated`, `dj`, `host`.
+
+**A headliner is set only when one of these holds:**
+
+- the act is on the official poster's top line;
+- the act is on the separate top line of the festival's own lineup page;
+- the festival or press says the festival is "headlined by" the act, or that
+  the act is "headlining".
+
+An act listed first or in bold in a news post is not thereby a headliner, and
+type size states nothing: **never read a level off the poster's type sizes.**
+Use `dj` or `host` only when the source names the act as one ("DJ set",
+"hosted by"). **OMIT `billing_tier` for every other act**; the API records it
+as `not_stated`.
+
+**Everyone else goes in source order.** List the festival's `artists` in the
+order the poster or the festival's lineup page gives them and set
+`"lineup_order": "source"`; the CLI then stores each act's index in the array
+as its position. When no order is known, list the artists A to Z and set
+`"lineup_order": "unknown"` (the default). `lineup_order` and the positions
+apply only when the batch creates the festival. For a festival that already
+exists the CLI warns, keeps the festival's stored `lineup_order` and the
+positions of acts it already lists, and adds each new act after the current
+last act when the stored order is `source`.
+
+```json
+{"entity_type": "festival", "name": "Fest Name 2026", "series_slug": "fest-name",
+ "edition_year": 2026, "start_date": "2026-06-01", "end_date": "2026-06-03",
+ "lineup_order": "source",
+ "artists": [{"name": "Top Line Act", "billing_tier": "headliner"},
+             {"name": "Second Line Act"},
+             {"name": "Third Line Act"},
+             {"name": "DJ Named On Poster", "billing_tier": "dj"}]}
+```
+
 ### Tag format
 
 ```json
@@ -138,7 +176,7 @@ CLI processes: labels → artists → releases → venues → festivals → show
 - Exact spelling from source; don't normalize artist names
 - Release types: `lp`, `ep`, `single`, `compilation`, `live`
 - Skip non-music: DJ interludes, commercials, trivia nights
-- Festival billing tiers: headliner, sub_headliner, mid_card, undercard, local, dj, host
+- Festival billing tiers: `headliner`, `dj`, `host` only as [stated](#festival-lineups); omit the key otherwise (`not_stated`)
 
 ## Steps 3–5: Dry-run, confirm, fix-ups
 

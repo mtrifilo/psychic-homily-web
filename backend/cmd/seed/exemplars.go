@@ -493,6 +493,7 @@ func seedExemplarFestival(db *gorm.DB, userID, exemplarArtistID, primaryVenueID 
 		FlyerURL:     strptr("/seed-placeholders/festival.svg"),
 		Status:       catalogm.FestivalStatusConfirmed,
 		Social:       &social,
+		LineupOrder:  catalogm.FestivalLineupOrderSource,
 	}
 	if err := db.Create(festival).Error; err != nil {
 		log.Printf("Warning: failed to create exemplar festival: %v", err)
@@ -511,16 +512,16 @@ func seedExemplarFestival(db *gorm.DB, userID, exemplarArtistID, primaryVenueID 
 		db.Where("festival_id = ? AND venue_id = ?", festival.ID, secondVenue.ID).FirstOrCreate(&fv)
 	}
 
-	// Multi-day lineup: 3 days, 6 artists/day (18 slots), every billing tier
-	// represented each day (headliner, sub_headliner, mid_card, undercard,
-	// local, dj). The exemplar artist headlines day 1 (gives it its festival
-	// appearance). The rest reuse seeded artists.
+	// Multi-day lineup: 3 days, 6 artists/day (18 slots), each day a stated
+	// headliner, four acts with no stated level, and a DJ, in source order
+	// (the festival is LineupOrder "source"). The exemplar artist headlines
+	// day 1 (gives it its festival appearance). The rest reuse seeded artists.
 	tiers := []catalogm.BillingTier{
 		catalogm.BillingTierHeadliner,
-		catalogm.BillingTierSubHeadliner,
-		catalogm.BillingTierMidCard,
-		catalogm.BillingTierUndercard,
-		catalogm.BillingTierLocal,
+		catalogm.BillingTierNotStated,
+		catalogm.BillingTierNotStated,
+		catalogm.BillingTierNotStated,
+		catalogm.BillingTierNotStated,
 		catalogm.BillingTierDJ,
 	}
 	days := []string{"2026-09-25", "2026-09-26", "2026-09-27"}

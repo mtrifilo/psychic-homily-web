@@ -28,8 +28,8 @@ const golden: BatchItem[] = [
     end_date: "2026-09-20",
     artists: [
       { name: "Tool", billing_tier: "headliner" },
-      { name: "Pixies", billing_tier: "sub_headliner" },
-      { name: "3OH!3", billing_tier: "mid_card" },
+      { name: "Pixies" },
+      { name: "3OH!3" },
     ],
   },
 ];
@@ -133,13 +133,13 @@ describe("scoreFestivalFields", () => {
 });
 
 describe("scoreBillingTiers", () => {
-  test("perfect tier agreement", () => {
+  test("perfect tier agreement: an absent level and not_stated are the same claim", () => {
     const actual: BatchItem = {
       entity_type: "festival",
       artists: [
         { name: "Tool", billing_tier: "headliner" },
-        { name: "Pixies", billing_tier: "sub_headliner" },
-        { name: "3OH!3", billing_tier: "mid_card" },
+        { name: "Pixies" },
+        { name: "3OH!3", billing_tier: "not_stated" },
       ],
     };
     const b = scoreBillingTiers(golden[4], actual);
@@ -148,18 +148,32 @@ describe("scoreBillingTiers", () => {
     expect(b.rate).toBe(1);
   });
 
-  test("partial tier disagreement", () => {
+  test("an invented level is a disagreement", () => {
     const actual: BatchItem = {
       entity_type: "festival",
       artists: [
         { name: "Tool", billing_tier: "headliner" },
-        { name: "Pixies", billing_tier: "mid_card" }, // wrong
-        { name: "3OH!3", billing_tier: "mid_card" },
+        { name: "Pixies", billing_tier: "headliner" }, // invented
+        { name: "3OH!3", billing_tier: "sub_headliner" }, // old guessed level
       ],
     };
     const b = scoreBillingTiers(golden[4], actual);
-    expect(b.matched).toBe(2);
+    expect(b.matched).toBe(1);
     expect(b.comparable).toBe(3);
+    expect(b.mismatches).toEqual([
+      "Pixies: expected not_stated, got headliner",
+      "3OH!3: expected not_stated, got sub_headliner",
+    ]);
+  });
+
+  test("a dropped headliner is a disagreement", () => {
+    const actual: BatchItem = {
+      entity_type: "festival",
+      artists: [{ name: "Tool" }, { name: "Pixies" }, { name: "3OH!3" }],
+    };
+    const b = scoreBillingTiers(golden[4], actual);
+    expect(b.matched).toBe(2);
+    expect(b.mismatches).toEqual(["Tool: expected headliner, got not_stated"]);
   });
 
   test("artist missing from model output is not counted as comparable", () => {

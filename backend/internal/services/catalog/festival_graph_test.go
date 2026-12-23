@@ -87,7 +87,7 @@ func (s *FestivalGraphIntegrationSuite) addToLineup(festivalID, artistID uint, t
 	_, err := s.svc.AddFestivalArtist(festivalID, &contracts.AddFestivalArtistRequest{
 		ArtistID:    artistID,
 		BillingTier: tier,
-		Position:    position,
+		Position:    intPtr(position),
 	})
 	s.Require().NoError(err)
 }
@@ -154,6 +154,9 @@ func (s *FestivalGraphIntegrationSuite) TestGetFestivalGraph_EmptyLineup() {
 // are isolates.
 func (s *FestivalGraphIntegrationSuite) TestGetFestivalGraph_TierClustersAndCrossClusterFlags() {
 	fest := s.createFestival("Tier Fest 2026", "tier-fest", 2026, "2026-10-01")
+	source := "source"
+	_, err := s.svc.UpdateFestival(fest.ID, &contracts.UpdateFestivalRequest{LineupOrder: &source})
+	s.Require().NoError(err)
 
 	head1 := s.createArtist("Head One")
 	head2 := s.createArtist("Head Two")
@@ -163,12 +166,12 @@ func (s *FestivalGraphIntegrationSuite) TestGetFestivalGraph_TierClustersAndCros
 
 	s.addToLineup(fest.ID, head1.ID, "headliner", 0)
 	s.addToLineup(fest.ID, head2.ID, "headliner", 1)
-	s.addToLineup(fest.ID, mid1.ID, "mid_card", 0)
-	s.addToLineup(fest.ID, mid2.ID, "mid_card", 1)
-	s.addToLineup(fest.ID, local1.ID, "local", 0)
+	s.addToLineup(fest.ID, mid1.ID, "not_stated", 0)
+	s.addToLineup(fest.ID, mid2.ID, "not_stated", 1)
+	s.addToLineup(fest.ID, local1.ID, "dj", 0)
 
 	// Intra-tier edge (headliner ↔ headliner) and cross-tier edge
-	// (headliner ↔ mid_card).
+	// (headliner ↔ not_stated).
 	s.seedTypedRelationship(head1.ID, head2.ID, catalogm.RelationshipTypeSharedBills, 0.4)
 	s.seedTypedRelationship(head1.ID, mid1.ID, catalogm.RelationshipTypeSharedBills, 0.3)
 
@@ -177,25 +180,30 @@ func (s *FestivalGraphIntegrationSuite) TestGetFestivalGraph_TierClustersAndCros
 	s.Equal(5, graph.Festival.ArtistCount)
 	s.Equal(2, graph.Festival.EdgeCount)
 
-	// Clusters: headliner (2), mid_card (2), local (1) — in that order with
+	// Clusters: headliner (2), not_stated (2), dj (1), in that order with
 	// contiguous color indices.
 	s.Require().Len(graph.Clusters, 3)
 	s.Equal("tier_headliner", graph.Clusters[0].ID)
 	s.Equal("Headliner", graph.Clusters[0].Label)
 	s.Equal(2, graph.Clusters[0].Size)
 	s.Equal(0, graph.Clusters[0].ColorIndex)
-	s.Equal("tier_mid_card", graph.Clusters[1].ID)
+	s.Equal("tier_not_stated", graph.Clusters[1].ID)
+	s.Equal("Not stated", graph.Clusters[1].Label)
 	s.Equal(2, graph.Clusters[1].Size)
 	s.Equal(1, graph.Clusters[1].ColorIndex)
-	s.Equal("tier_local", graph.Clusters[2].ID)
+	s.Equal("tier_dj", graph.Clusters[2].ID)
 	s.Equal(1, graph.Clusters[2].Size)
 	s.Equal(2, graph.Clusters[2].ColorIndex)
 
-	// Nodes are in bill order (tier rank, then position) and carry tier
-	// cluster ids.
+	// Nodes are in lineup order (headliners, then position, then name) and
+	// carry tier cluster ids. The DJ at position 0 sorts with the position-0
+	// not_stated act, ahead of the position-1 one.
 	s.Require().Len(graph.Nodes, 5)
 	s.Equal(head1.ID, graph.Nodes[0].ID)
 	s.Equal(head2.ID, graph.Nodes[1].ID)
+	s.Equal(local1.ID, graph.Nodes[2].ID)
+	s.Equal(mid1.ID, graph.Nodes[3].ID)
+	s.Equal(mid2.ID, graph.Nodes[4].ID)
 	clusterByArtist := make(map[uint]string, 5)
 	isolateByArtist := make(map[uint]bool, 5)
 	for _, n := range graph.Nodes {
@@ -203,8 +211,8 @@ func (s *FestivalGraphIntegrationSuite) TestGetFestivalGraph_TierClustersAndCros
 		isolateByArtist[n.ID] = n.IsIsolate
 	}
 	s.Equal("tier_headliner", clusterByArtist[head1.ID])
-	s.Equal("tier_mid_card", clusterByArtist[mid1.ID])
-	s.Equal("tier_local", clusterByArtist[local1.ID])
+	s.Equal("tier_not_stated", clusterByArtist[mid1.ID])
+	s.Equal("tier_dj", clusterByArtist[local1.ID])
 
 	// Edge cross-cluster flags: intra-tier edge false, cross-tier edge true.
 	var intra, cross int
@@ -241,11 +249,11 @@ func (s *FestivalGraphIntegrationSuite) TestGetFestivalGraph_CobillExcludesCurre
 	c := s.createArtist("Artist C")
 
 	s.addToLineup(fest.ID, a.ID, "headliner", 0)
-	s.addToLineup(fest.ID, b.ID, "mid_card", 0)
-	s.addToLineup(fest.ID, c.ID, "mid_card", 1)
+	s.addToLineup(fest.ID, b.ID, "not_stated", 0)
+	s.addToLineup(fest.ID, c.ID, "not_stated", 1)
 
-	s.addToLineup(other.ID, a.ID, "mid_card", 0)
-	s.addToLineup(other.ID, b.ID, "mid_card", 1)
+	s.addToLineup(other.ID, a.ID, "not_stated", 0)
+	s.addToLineup(other.ID, b.ID, "not_stated", 1)
 
 	graph, err := s.svc.GetFestivalGraph(fest.ID, nil)
 	s.Require().NoError(err)
@@ -263,7 +271,7 @@ func (s *FestivalGraphIntegrationSuite) TestGetFestivalGraph_CobillExcludesCurre
 	// 1 shared (other) festival, started 2026-03-01 → within the 2-year
 	// recency window: min(1/3, 1.0) * 1.2 = 0.4.
 	s.InDelta(0.4, edge.Score, 0.0001)
-	// Headliner ↔ mid_card on this bill → cross-cluster.
+	// Headliner ↔ not_stated on this bill → cross-cluster.
 	s.True(edge.IsCrossCluster)
 
 	detail, ok := edge.Detail.(map[string]interface{})
@@ -295,8 +303,8 @@ func (s *FestivalGraphIntegrationSuite) TestGetFestivalGraph_StoredTypesAllowlis
 	outsider := s.createArtist("Outsider")
 
 	s.addToLineup(fest.ID, a.ID, "headliner", 0)
-	s.addToLineup(fest.ID, b.ID, "mid_card", 0)
-	s.addToLineup(fest.ID, c.ID, "mid_card", 1)
+	s.addToLineup(fest.ID, b.ID, "not_stated", 0)
+	s.addToLineup(fest.ID, c.ID, "not_stated", 1)
 
 	s.seedTypedRelationship(a.ID, b.ID, catalogm.RelationshipTypeSharedBills, 0.5)
 	s.seedTypedRelationship(a.ID, c.ID, catalogm.RelationshipTypeSharedLabel, 0.5)
@@ -334,9 +342,9 @@ func (s *FestivalGraphIntegrationSuite) TestGetFestivalGraph_TypeFilter() {
 	a := s.createArtist("Filter A")
 	b := s.createArtist("Filter B")
 	s.addToLineup(fest.ID, a.ID, "headliner", 0)
-	s.addToLineup(fest.ID, b.ID, "mid_card", 0)
-	s.addToLineup(other.ID, a.ID, "mid_card", 0)
-	s.addToLineup(other.ID, b.ID, "mid_card", 1)
+	s.addToLineup(fest.ID, b.ID, "not_stated", 0)
+	s.addToLineup(other.ID, a.ID, "not_stated", 0)
+	s.addToLineup(other.ID, b.ID, "not_stated", 1)
 
 	s.seedTypedRelationship(a.ID, b.ID, catalogm.RelationshipTypeSharedBills, 0.5)
 
@@ -375,19 +383,19 @@ func (s *FestivalGraphIntegrationSuite) TestGetFestivalGraph_NodeCapKeepsTopOfBi
 		headliners = append(headliners, a)
 	}
 
-	// 150 undercard artists → 153 total, 3 over the cap. Insert the lineup
+	// 150 acts with no stated level → 153 total, 3 over the cap. Insert the lineup
 	// rows in one batch to keep the test fast.
-	undercards := make([]catalogm.Artist, 150)
-	for i := range undercards {
-		undercards[i] = catalogm.Artist{Name: fmt.Sprintf("Cap Under %03d", i)}
+	unranked := make([]catalogm.Artist, 150)
+	for i := range unranked {
+		unranked[i] = catalogm.Artist{Name: fmt.Sprintf("Cap Under %03d", i)}
 	}
-	s.Require().NoError(s.db.CreateInBatches(&undercards, 100).Error)
-	lineupRows := make([]catalogm.FestivalArtist, 0, len(undercards))
-	for i := range undercards {
+	s.Require().NoError(s.db.CreateInBatches(&unranked, 100).Error)
+	lineupRows := make([]catalogm.FestivalArtist, 0, len(unranked))
+	for i := range unranked {
 		lineupRows = append(lineupRows, catalogm.FestivalArtist{
 			FestivalID:  fest.ID,
-			ArtistID:    undercards[i].ID,
-			BillingTier: catalogm.BillingTierUndercard,
+			ArtistID:    unranked[i].ID,
+			BillingTier: catalogm.BillingTierNotStated,
 		})
 	}
 	s.Require().NoError(s.db.CreateInBatches(&lineupRows, 100).Error)
@@ -404,19 +412,19 @@ func (s *FestivalGraphIntegrationSuite) TestGetFestivalGraph_NodeCapKeepsTopOfBi
 	for _, h := range headliners {
 		s.Truef(present[h.ID], "headliner %q must survive the node cap", h.Name)
 	}
-	// Undercards sort by name within the tier (position all 0); the cap
+	// The rest sort by name (position all 0); the cap
 	// leaves room for 147 of 150, so the last three by name are dropped.
 	for i := 0; i < 147; i++ {
-		s.Truef(present[undercards[i].ID], "undercard %03d should be inside the cap", i)
+		s.Truef(present[unranked[i].ID], "unranked act %03d should be inside the cap", i)
 	}
 	for i := 147; i < 150; i++ {
-		s.Falsef(present[undercards[i].ID], "undercard %03d should be dropped by the cap", i)
+		s.Falsef(present[unranked[i].ID], "unranked act %03d should be dropped by the cap", i)
 	}
 
 	// Cluster sizes reflect the capped node set.
 	s.Require().Len(graph.Clusters, 2)
 	s.Equal("tier_headliner", graph.Clusters[0].ID)
 	s.Equal(3, graph.Clusters[0].Size)
-	s.Equal("tier_undercard", graph.Clusters[1].ID)
+	s.Equal("tier_not_stated", graph.Clusters[1].ID)
 	s.Equal(147, graph.Clusters[1].Size)
 }

@@ -13,6 +13,8 @@ import type {
   ShowTimelineResponse,
 } from '../types'
 
+vi.mock('next/link', () => import('@/test/mocks/nextLink'))
+
 vi.mock('@/lib/context/AuthContext', () => ({
   useAuthContext: () => ({ isAuthenticated: false, user: undefined }),
 }))
@@ -652,6 +654,60 @@ describe('ShowHeader bill rendering', () => {
     expect(support.className).toBe(ENTITY_LINK_CLASS.accent)
     const headliner = screen.getByRole('link', { name: 'Top Bill' })
     expect(headliner.className).toBe('hover:text-link transition-colors')
+  })
+
+  it('prefetches the whole artist page from every bill link', () => {
+    const show = makeShow({
+      artists: [
+        makeArtist({ id: 1, name: 'Top Bill', slug: 'top', set_type: 'headliner', position: 0 }),
+        makeArtist({ id: 2, name: 'Opener', slug: 'opener', position: 1 }),
+      ],
+    })
+
+    render(<ShowHeader lifecycle="upcoming" show={show} />)
+
+    expect(screen.getByRole('link', { name: 'Top Bill' })).toHaveAttribute('data-prefetch', 'true')
+    expect(screen.getByRole('link', { name: 'Opener' })).toHaveAttribute('data-prefetch', 'true')
+  })
+
+  it('prefetches the whole artist page from the first 10 artists of the bill only', () => {
+    // Two headliners and ten support acts: bill positions 0-9 get a full
+    // prefetch, counting headliners first; the last two support acts keep
+    // the default.
+    const show = makeShow({
+      artists: [
+        makeArtist({ id: 1, name: 'Head 1', slug: 'head-1', set_type: 'headliner', position: 0 }),
+        makeArtist({ id: 2, name: 'Head 2', slug: 'head-2', set_type: 'headliner', position: 1 }),
+        ...Array.from({ length: 10 }, (_, i) =>
+          makeArtist({ id: 10 + i, name: `Support ${i + 1}`, slug: `support-${i + 1}`, position: 2 + i })
+        ),
+      ],
+    })
+
+    render(<ShowHeader lifecycle="upcoming" show={show} />)
+
+    for (const name of ['Head 1', 'Head 2', 'Support 1', 'Support 8']) {
+      expect(screen.getByRole('link', { name })).toHaveAttribute('data-prefetch', 'true')
+    }
+    for (const name of ['Support 9', 'Support 10']) {
+      expect(screen.getByRole('link', { name })).toHaveAttribute('data-prefetch', 'default')
+    }
+  })
+
+  it('counts an artist without a page toward the first 10 of the bill', () => {
+    const show = makeShow({
+      artists: [
+        makeArtist({ id: 1, name: 'Unlinked Head', slug: '', set_type: 'headliner', position: 0 }),
+        ...Array.from({ length: 10 }, (_, i) =>
+          makeArtist({ id: 10 + i, name: `Support ${i + 1}`, slug: `support-${i + 1}`, position: 1 + i })
+        ),
+      ],
+    })
+
+    render(<ShowHeader lifecycle="upcoming" show={show} />)
+
+    expect(screen.getByRole('link', { name: 'Support 9' })).toHaveAttribute('data-prefetch', 'true')
+    expect(screen.getByRole('link', { name: 'Support 10' })).toHaveAttribute('data-prefetch', 'default')
   })
 
   describe('bill order', () => {

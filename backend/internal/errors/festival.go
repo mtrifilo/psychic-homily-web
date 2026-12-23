@@ -26,6 +26,12 @@ const (
 	// CodeFestivalVenueAlreadyInFestival indicates a duplicate add against
 	// UNIQUE(festival_id, venue_id) — must surface as 409, not 500 (PSY-1571).
 	CodeFestivalVenueAlreadyInFestival = "FESTIVAL_VENUE_ALREADY_IN_FESTIVAL"
+	// CodeFestivalInvalidBillingTier indicates a lineup billing_tier outside
+	// catalog.BillingTiers.
+	CodeFestivalInvalidBillingTier = "FESTIVAL_INVALID_BILLING_TIER"
+	// CodeFestivalInvalidLineupOrder indicates a festival lineup_order that is
+	// neither "source" nor "unknown".
+	CodeFestivalInvalidLineupOrder = "FESTIVAL_INVALID_LINEUP_ORDER"
 )
 
 // FestivalError represents a festival-related error with additional context.
@@ -112,5 +118,21 @@ func ErrFestivalVenueAlreadyInFestival() *FestivalError {
 	return &FestivalError{
 		Code:    CodeFestivalVenueAlreadyInFestival,
 		Message: "venue already linked to festival",
+	}
+}
+
+// ErrFestivalInvalidBillingTier creates an unknown-billing-tier error.
+func ErrFestivalInvalidBillingTier(tier string) *FestivalError {
+	return &FestivalError{
+		Code:    CodeFestivalInvalidBillingTier,
+		Message: fmt.Sprintf("invalid billing_tier %q: must be headliner, not_stated, dj or host", tier),
+	}
+}
+
+// ErrFestivalInvalidLineupOrder creates an unknown-lineup-order error.
+func ErrFestivalInvalidLineupOrder(order string) *FestivalError {
+	return &FestivalError{
+		Code:    CodeFestivalInvalidLineupOrder,
+		Message: fmt.Sprintf("invalid lineup_order %q: must be source or unknown", order),
 	}
 }
