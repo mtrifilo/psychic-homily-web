@@ -51,6 +51,26 @@ def canonical_verdict(status):
     return "canonical agrees" if ours == google else "CANONICAL DIFFERS"
 
 
+def require(rows, what):
+    """An empty answer is a failed read here: every query covers days with known traffic."""
+    if not rows:
+        raise RuntimeError(f"{what}: the API answered with no rows")
+    return rows
+
+
+def spread(urls):
+    """Take URLs in turn from each page family, so one large family cannot fill the sample."""
+    families = collections.OrderedDict()
+    for url in urls:
+        families.setdefault(url.split("/")[3] if url.count("/") > 2 else "", []).append(url)
+    queues, picked = list(families.values()), []
+    while queues and len(picked) < LOST_SAMPLE:
+        for queue in queues:
+            picked.append(queue.pop(0))
+        queues = [queue for queue in queues if queue]
+    return picked[:LOST_SAMPLE]
+
+
 def fetch(url, headers, body=None):
     data = json.dumps(body).encode() if body is not None else None
     request = urllib.request.Request(url, data=data, headers=headers)
@@ -80,7 +100,7 @@ def search(headers, since, until, dimensions):
 def section_search(today):
     headers = google_headers()
     since = dt.date.fromisoformat(monday(str(today))) - dt.timedelta(weeks=WEEKS)
-    rows = search(headers, since, today, ["date", "device"])
+    rows = require(search(headers, since, today, ["date", "device"]), "search by device")
     named = []
     for row in rows:
         day, device = row["keys"]
@@ -105,17 +125,19 @@ def section_lost_pages(today):
     before_end = recent_start - dt.timedelta(days=8)
 
     def pages(a, b):
-        return {r["keys"][0]: r for r in search(headers, a, b, ["page"])}
+        return {r["keys"][0]: r for r in require(search(headers, a, b, ["page"]), f"pages {a} to {b}")}
 
     before, recent = pages(before_start, before_end), pages(recent_start, recent_end)
     for name, a, b, group in (("before", before_start, before_end, before),
                               ("recent", recent_start, recent_end, recent)):
         shown = sum(r["impressions"] for r in group.values())
-        position = sum(r["position"] * r["impressions"] for r in group.values()) / shown if shown else 0
+        position = sum(r["position"] * r["impressions"] for r in group.values()) / shown
         print(f"{name} {a} to {b}: {len(group)} pages shown, {shown} impressions, position {position:.1f}")
     lost = sorted((u for u in before if u not in recent), key=lambda u: -before[u]["impressions"])
-    print(f"{len(lost)} pages from the earlier week did not appear in the later one. Most pages rotate "
-          "in and out, so what matters is whether they are still indexed:")
+    sample = spread(lost)
+    print(f"{len(lost)} pages from the earlier week did not appear in the later one. Most pages rotate in "
+          f"and out, so what matters is whether they are still indexed. Inspected {len(sample)} of "
+          f"{len(lost)}, across page families, most shown first:")
 
     def inspect(url):
         body = {"inspectionUrl": url, "siteUrl": SITE}
@@ -127,7 +149,7 @@ def section_lost_pages(today):
                            status.get("robotsTxtState", "?"), canonical_verdict(status)))
 
     with ThreadPoolExecutor(8) as pool:
-        for verdict, count in collections.Counter(pool.map(inspect, lost[:LOST_SAMPLE])).most_common():
+        for verdict, count in collections.Counter(pool.map(inspect, sample)).most_common():
             print(f"  {count:>3}  {verdict}")
 
 
@@ -141,7 +163,7 @@ def section_visits(today):
         if expression:
             query["filter"] = expression
         data = fetch(f"{VERCEL_API}?{urllib.parse.urlencode(query)}", headers)["data"]
-        return [(row["timestamp"], {name: row["visitors"]}) for row in data]
+        return [(row["timestamp"], {name: row["visitors"]}) for row in require(data, name)]
 
     with ThreadPoolExecutor(3) as pool:
         rows = [row for part in pool.map(read, SEGMENTS.items()) for row in part]
@@ -175,12 +197,21 @@ def section_googlebot(today):
         actions, statuses = pool.map(read, ("wafAction", "httpStatus"))
     if not actions:
         raise RuntimeError("no Googlebot requests in 14 days: either the query is wrong or Google is locked out")
+    # Yesterday back to 13 days ago: today is partial, and a silent day must show as zero.
+    days = [(today - dt.timedelta(days=n)).strftime("%m-%d") for n in range(13, 0, -1)]
     for table in (actions, statuses):
         for name, by_day in sorted(table.items(), key=lambda item: -sum(item[1].values())):
-            print(f"  {name:<10}" + "  ".join(f"{d}:{by_day[d]}" for d in sorted(by_day)))
+            print(f"  {name:<10}" + "  ".join(f"{d}:{by_day.get(d, 0)}" for d in days))
     blocked = sorted(set(actions) - {"allow", "bypass", "log"})
     print(f"BLOCKED BY OUR FIREWALL: {', '.join(blocked)}. Tell the owner now." if blocked
-          else "Not blocked: every Googlebot request was allowed.")
+          else "No firewall blocks recorded among the requests that arrived.")
+    total = {d: sum(by_day.get(d, 0) for by_day in statuses.values()) for d in days}
+    silent = [d for d in days if not total[d]]
+    failing = [d for d in days if total[d] and statuses.get("200", {}).get(d, 0) < 0.9 * total[d]]
+    if silent:
+        print(f"WARNING: no Googlebot requests on {', '.join(silent)}. Check that Google can reach the site.")
+    if failing:
+        print(f"WARNING: under 90% of Googlebot requests got a 200 on {', '.join(failing)}.")
 
 
 SECTIONS = (

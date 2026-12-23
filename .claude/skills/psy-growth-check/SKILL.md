@@ -26,15 +26,19 @@ The audience is small: tens of real visits a week. Quote counts, not percentages
 REPO=/Users/mtrifilo/dev/psychic-homily-web; OUT=$REPO/docs/research
 WT=$REPO/.claude/worktrees/growth-check-$(date +%Y%m%d)
 git -C "$REPO" fetch -q origin && git -C "$REPO" worktree add --detach -q "$WT" origin/main
-zsh -lc "source ~/.zshrc >/dev/null 2>&1; bash '$WT/scripts/growth-read.sh' --out '$OUT'" &
-zsh -lc "source ~/.zshrc >/dev/null 2>&1; python3 '$WT/.claude/skills/psy-growth-check/health.py'" &
-wait
+VC=<scratchpad>/vercel-cli; mkdir -p "$VC" && (cd "$VC" && npm init -y >/dev/null && npm i --silent vercel@latest)
+export VERCEL_BIN=$VC/node_modules/.bin/vercel     # the CLI on PATH may be too old for `metrics` and `firewall`
+
+# Two separate background commands: the snapshots take minutes, and each exit status matters.
+zsh -lc "source ~/.zshrc >/dev/null 2>&1; bash '$WT/scripts/growth-read.sh' --out '$OUT'"
+zsh -lc "source ~/.zshrc >/dev/null 2>&1; python3 -B '$WT/.claude/skills/psy-growth-check/health.py'"
+
 git -C "$REPO" worktree remove "$WT"     # after the read
 ```
 
-- `growth-read.sh` picks the window (four complete Monday weeks ending at least three days ago) and writes three docs. Exit 3 means the read exists: use it. Never pass `--force`; the docs carry hand-written analysis and exist only on this machine.
-- **When a scheduled run is still owed for this window** (PSY-2692 needs unattended runs as proof), copy the previous window's docs to a scratch directory and use that as `--out`, so the job finds nothing already written.
-- `health.py` prints the checks of steps 2 to 4 and writes nothing. It reaches past the docs' window, up to today. It needs the gcloud credential, `VERCEL_API_KEY`, and for the Googlebot section a Vercel CLI with `metrics` (69 or newer) logged in: set `VERCEL_BIN` if the one on PATH is older.
+- `growth-read.sh` picks the window (four complete Monday weeks ending at least three days ago) and writes three docs. Exit 3 means the read exists: use it. Exit 4 means the read was written but a snapshot doc was refused; the read says which and why. Never pass `--force`; the docs carry hand-written analysis and exist only on this machine.
+- **When a scheduled run is still owed for this window** (PSY-2692 needs unattended runs as proof), copy the previous window's docs to a scratch directory and use that as `--out`, so the job finds nothing already written. Put analysis only in the dated record (step 5), never in the scratch docs: the job writes fresh ones. Once the log shows two unattended `outcome=wrote` runs, drop this workaround.
+- `health.py` prints the checks of steps 2 to 4 and writes nothing. It reaches past the docs' window, up to today. It needs the gcloud credential, `VERCEL_API_KEY`, and a logged-in Vercel CLI (69 or newer). A section that prints NOT READ was not checked: say so in the reply.
 
 ## 2. Which numbers to believe
 
@@ -45,7 +49,7 @@ git -C "$REPO" worktree remove "$WT"     # after the read
 | Vercel, google.com with left-out segments removed | Cross-check: 0.9 to 1.5 times the clicks | Anything, when that ratio breaks |
 | Vercel, **iOS** | The best trend for all real visits, search or not. Includes the owner's phone. | Absolute audience size |
 | Vercel totals, desktop, Android | Bot weather | Growth, ever. Still mostly bots after Bot Protection: 2026-12-21 to 23 had 1,125 "visitors", 17 of them on iOS |
-| PostHog (project 308106, the owner's Chrome) | What a visitor does, session by session | Counts without looking at the daily chart first. **Bots can accept the cookie banner**: 82,500 "visitors" on Dec 8 to 10, 2026. "Filter test accounts" removed nothing on 2026-12-23, so the owner and test runs are in there |
+| PostHog (project 308106, the owner's Chrome) | What a visitor does, session by session | Traffic or audience size: only people who accept cookies appear. Look at the daily chart first: **bots can accept the cookie banner**: 82,500 "visitors" on Dec 8 to 10, 2026. "Filter test accounts" removed nothing on 2026-12-23, so the owner and test runs are in there |
 | Sentry | Health and errors | Audience. The backend's volume includes crawlers and uptime checks |
 | Accounts snapshot | Sign-ups, saves, return visits: the real activation answer | Running it without the owner's word, every time (`references/deep-reads.md`) |
 
@@ -55,8 +59,8 @@ Dates that break comparisons: Search Console impressions were misreported from 2
 
 Do this on every read, before explaining any change.
 
-- **Googlebot:** `health.py` prints its requests per day by firewall action and by status. Any `challenge` or `deny`, or a fall in the share of 200s, is an emergency: tell the owner at once and give the way back (Bot Protection to Log). A lower request count alone is normal; its crawl comes in bursts.
-- **People:** `vercel firewall traffic list --since 3d --action challenge`. Phone browsers near the top mean we are stopping visitors, which the owner has ruled out ("that is the whole point of this app").
+- **Googlebot:** `health.py` prints its requests per day by firewall action and by status. Any `challenge` or `deny`, or a WARNING line, is an emergency: tell the owner at once and give the way back (Bot Protection to Log). A lower request count alone is normal; its crawl comes in bursts.
+- **People:** from the main checkout's `frontend/` (the linked project), `"$VERCEL_BIN" firewall traffic list --since 3d --action challenge`. Phone browsers near the top mean we are stopping visitors, which the owner has ruled out ("that is the whole point of this app").
 - **Search Console, in the owner's Chrome:** manual actions, page indexing, crawl stats (`references/deep-reads.md`).
 
 ## 4. When something moved, find where
@@ -66,7 +70,7 @@ Work down this list and stop when one explains it. `health.py` prints the inputs
 1. **When exactly?** Use the daily series, not weekly sums. Compare that day with the release log, firewall changes and Google's updates.
 2. **Mobile or desktop?** Mobile impressions falling is people. Desktop alone is often not.
 3. **Fewer pages, or lower rank?** Pages shown falling while position holds means Google shows fewer of our pages. Position falling means it ranks them lower.
-4. **Still indexed?** `health.py` inspects pages that stopped appearing. "Submitted and indexed" with a successful fetch rules out a technical block.
+4. **Still indexed?** `health.py` inspects pages that stopped appearing. "Submitted and indexed" with a successful fetch rules out a technical block for the pages it inspected (32, spread over families), not for the rest.
 5. **A Google update?** Take release dates from the update texts, not the entry's start.
 6. **Which family?** The breadth tables. Upcoming shows shrink at year end, so compare with how many upcoming shows we list.
 
@@ -78,7 +82,7 @@ An absent field is not a mismatch: URL Inspection often omits `userCanonical`, s
 
 **The reply:** the three answers first, then one small table of weekly clicks, mobile impressions and iOS visits, then what was ruled out, then at most three recommendations. No raw totals without the word "bots" beside them.
 
-**The record:** `docs/research/growth-trends-<YYYY-MM-DD>.md` with the weekly table, what moved and why, promotes inside the window, and checks owed. Then append one dated paragraph to `project_growth_and_return.md` with only the figures that change a decision. Offer the owner a Linear project update; post it only on their word: `linear project-update create bdfaf914-4acd-4e28-b5b6-55a8b62aacc2 --body-file <path> --health onTrack|atRisk|offTrack`.
+**The record:** `docs/research/growth-trends-<YYYY-MM-DD>.md` with the weekly table, what moved and why, promotes inside the window, and checks owed. Then append one dated paragraph to `project_growth_and_return.md` with only the figures that change a decision, and point `MEMORY.md`'s growth line at the new record. Offer the owner a Linear project update; post it only on their word: `linear project-update create bdfaf914-4acd-4e28-b5b6-55a8b62aacc2 --body-file <path> --health onTrack|atRisk|offTrack`.
 
 ## References, when needed
 

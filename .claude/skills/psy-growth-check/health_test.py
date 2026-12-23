@@ -18,10 +18,13 @@ def answer(dimension, rows):
     return subprocess.CompletedProcess([], 0, json.dumps({"data": data}), "")
 
 
-def googlebot(actions):
+EVERY_DAY = [("200", f"2026-12-{day}", 5) for day in range(10, 23)]
+
+
+def googlebot(actions, statuses=EVERY_DAY):
     def run(command, **_):
         dimension = command[command.index("--group-by") + 1]
-        return answer(dimension, actions if dimension == "wafAction" else [("200", "2026-12-22", 5)])
+        return answer(dimension, actions if dimension == "wafAction" else statuses)
     out = io.StringIO()
     with mock.patch.object(health.subprocess, "run", run), contextlib.redirect_stdout(out):
         health.section_googlebot(TODAY)
@@ -40,7 +43,28 @@ class Health(unittest.TestCase):
 
     def test_a_challenged_googlebot_is_reported(self):
         self.assertIn("BLOCKED BY OUR FIREWALL: challenge", googlebot([("allow", "2026-12-22", 9), ("challenge", "2026-12-22", 1)]))
-        self.assertIn("Not blocked", googlebot([("allow", "2026-12-22", 9), ("bypass", "2026-12-22", 1)]))
+        quiet = googlebot([("allow", "2026-12-22", 9), ("bypass", "2026-12-22", 1)])
+        self.assertIn("No firewall blocks recorded", quiet)
+        self.assertNotIn("WARNING", quiet)
+
+    def test_silent_days_and_errors_warn(self):
+        out = googlebot([("allow", "2026-12-12", 1)], [("500", "2026-12-12", 1)])
+        self.assertIn("WARNING: no Googlebot requests on 12-10, 12-11, 12-13", out)
+        self.assertIn("under 90% of Googlebot requests got a 200 on 12-12", out)
+
+    def test_empty_answers_fail_every_other_section(self):
+        empty = {"rows": [], "data": []}
+        with mock.patch.object(health, "fetch", lambda *_: empty), mock.patch.object(health, "google_headers", dict), \
+                mock.patch.dict(health.os.environ, {"VERCEL_API_KEY": "x"}), contextlib.redirect_stdout(io.StringIO()):
+            for section in (health.section_search, health.section_visits, health.section_lost_pages):
+                with self.subTest(section.__name__), self.assertRaises(RuntimeError):
+                    section(TODAY)
+
+    def test_the_sample_covers_every_family(self):
+        urls = [f"https://x.com/shows/{n}" for n in range(100)] + ["https://x.com/venues/a", "https://x.com"]
+        sample = health.spread(urls)
+        self.assertEqual(len(sample), health.LOST_SAMPLE)
+        self.assertIn("https://x.com/venues/a", sample)
 
     def test_no_googlebot_rows_is_a_failure_not_a_pass(self):
         with self.assertRaises(RuntimeError):
