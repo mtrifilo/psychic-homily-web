@@ -1,11 +1,18 @@
-import { join } from "path";
+import { randomBytes } from "crypto";
+import { lstat, mkdir, open, realpath, rename, rm } from "fs/promises";
 import { homedir } from "os";
+import { dirname, join } from "path";
+import * as display from "./display";
 import type { EnvironmentConfig, PHConfig } from "./types";
 
-const DEFAULT_CONFIG: PHConfig = {
-  environments: {},
-  default_environment: "production",
-};
+const OWNER_ONLY_DIR = 0o700;
+const OWNER_ONLY_FILE = 0o600;
+const READABLE_BY_OTHERS = 0o044;
+
+/** A fresh object every time: callers add environments to what they are given. */
+function defaultConfig(): PHConfig {
+  return { environments: {}, default_environment: "production" };
+}
 
 function getConfigDir(): string {
   return process.env.PH_CONFIG_PATH || join(homedir(), ".psychic-homily");
@@ -15,25 +22,151 @@ function getConfigFile(): string {
   return join(getConfigDir(), "config.json");
 }
 
-/** Read the config file, returning defaults if it doesn't exist. */
+/**
+ * Read the config file for a command, warning on stderr when other local users
+ * can read it. Returns defaults if there is no file; throws if there is one
+ * that cannot be used (see loadConfig).
+ */
 export async function readConfig(): Promise<PHConfig> {
+  const { config, mode } = await loadConfigFile();
+  if (mode !== null && mode & READABLE_BY_OTHERS) {
+    const path = getConfigFile();
+    display.warn(
+      `Config file ${path} holds API tokens and other users can read it ` +
+        `(mode ${mode.toString(8).padStart(4, "0")}). Fix: chmod 600 ${shellQuote(path)}`,
+    );
+  }
+  return config;
+}
+
+/**
+ * Read the config file without the permission warning.
+ *
+ * Only a file that is not there yields defaults. Any other failure throws,
+ * because a caller that saves what it was given would replace every stored
+ * token with those defaults.
+ */
+export async function loadConfig(): Promise<PHConfig> {
+  return (await loadConfigFile()).config;
+}
+
+async function loadConfigFile(): Promise<{
+  config: PHConfig;
+  mode: number | null;
+}> {
+  const path = getConfigFile();
+  let bytes: Uint8Array;
+  let mode: number;
   try {
-    const file = Bun.file(getConfigFile());
-    if (!(await file.exists())) {
-      return { ...DEFAULT_CONFIG };
+    const file = await open(path, "r");
+    try {
+      mode = (await file.stat()).mode & 0o777;
+      bytes = await file.readFile();
+    } finally {
+      await file.close();
     }
-    const raw = await file.text();
-    return JSON.parse(raw) as PHConfig;
+  } catch (err) {
+    if (errorCode(err) === "ENOENT" && !(await isSymlink(path))) {
+      return { config: defaultConfig(), mode: null };
+    }
+    throw unusable(
+      path,
+      errorCode(err) === "ENOENT"
+        ? "is a symlink to a file that does not exist"
+        : `cannot be read (${errorCode(err)})`,
+    );
+  }
+  return { config: parseConfig(path, bytes), mode };
+}
+
+function parseConfig(path: string, bytes: Uint8Array): PHConfig {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   } catch {
-    return { ...DEFAULT_CONFIG };
+    // The parser's own message can quote the file, and so a token: drop it.
+    throw unusable(path, bytes.length === 0 ? "is empty" : "is not valid JSON");
+  }
+  if (!isPlainObject(parsed) || !isPlainObject(parsed.environments)) {
+    throw unusable(path, 'has no "environments" object');
+  }
+  return parsed as unknown as PHConfig;
+}
+
+/** `reason` must never hold file content: it is printed. */
+function unusable(path: string, reason: string): Error {
+  return new Error(
+    `Config file ${path} ${reason}. Fix it or move it away; not overwriting it.`,
+  );
+}
+
+/**
+ * Write the config file, readable by its owner only, creating the directory if
+ * needed. An existing directory keeps its mode, since PH_CONFIG_PATH can name
+ * one that is not ours.
+ *
+ * The content goes to a new file beside the config, renamed over it once
+ * complete, so a reader or a crash sees the old file or the new one and never
+ * part of one. When the config is a symlink, the file it points to is replaced
+ * and the link stays.
+ */
+export async function writeConfig(config: PHConfig): Promise<void> {
+  await mkdir(getConfigDir(), { recursive: true, mode: OWNER_ONLY_DIR });
+  const target = await resolveWriteTarget(getConfigFile());
+  const temp = join(
+    dirname(target),
+    `.config.json.${randomBytes(8).toString("hex")}.tmp`,
+  );
+  // "wx" refuses an existing path, so the mode here always applies.
+  const file = await open(temp, "wx", OWNER_ONLY_FILE);
+  try {
+    try {
+      await file.writeFile(JSON.stringify(config, null, 2) + "\n");
+      // Without this a power loss can leave the rename on disk but not the data.
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+    await rename(temp, target);
+  } catch (err) {
+    // The write's own failure is the one to report, not a failed clean-up.
+    await rm(temp, { force: true }).catch(() => {});
+    throw err;
   }
 }
 
-/** Write the config file, creating the directory if needed. */
-export async function writeConfig(config: PHConfig): Promise<void> {
-  const { mkdir } = await import("fs/promises");
-  await mkdir(getConfigDir(), { recursive: true });
-  await Bun.write(getConfigFile(), JSON.stringify(config, null, 2) + "\n");
+async function resolveWriteTarget(path: string): Promise<string> {
+  try {
+    return await realpath(path);
+  } catch (err) {
+    if (errorCode(err) !== "ENOENT") throw err;
+    if (await isSymlink(path)) {
+      throw unusable(path, "is a symlink to a file that does not exist");
+    }
+    return path;
+  }
+}
+
+async function isSymlink(path: string): Promise<boolean> {
+  try {
+    return (await lstat(path)).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+function errorCode(err: unknown): string {
+  return (err as NodeJS.ErrnoException | null)?.code ?? "unknown error";
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function shellQuote(path: string): string {
+  return /^[\w@%+=:,./-]+$/.test(path)
+    ? path
+    : `'${path.replaceAll("'", "'\\''")}'`;
 }
 
 /** Resolve which environment to use, applying the --env flag override. */
