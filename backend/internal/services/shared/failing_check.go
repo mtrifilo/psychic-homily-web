@@ -39,8 +39,8 @@ const (
 	//
 	// For page_refresh (30 s) the hour decides, about 120 failed runs; for
 	// sentry_problem_watch (300 s) also the hour, about 13; for indexnow_pings
-	// (600 s) the count decides, its tenth failure landing 90 minutes after its
-	// first.
+	// (600 s by default) the count decides, its tenth failure landing 90 minutes
+	// after its first.
 	failingFastLoopInterval = time.Hour
 	failingFastLoopMinAge   = time.Hour
 )
