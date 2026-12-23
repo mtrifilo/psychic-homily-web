@@ -1174,12 +1174,15 @@ operations should be a partition `DETACH` rather than a `DELETE`.
 
 Postgres on Railway has no config file in this repo, so `max_wal_size` is set on
 each database itself. Set it **explicitly**; a default that happens to fit today
-is not the same as a value chosen against the volume. As a superuser:
+is not the same as a value chosen against the volume. As a superuser, in an
+interactive `psql` session or with one `-c` per statement (`ALTER SYSTEM` fails
+inside a transaction, and several statements in one `-c` are a transaction):
 
 ```sql
 ALTER SYSTEM SET max_wal_size = '1GB';
 SELECT pg_reload_conf();
--- Check: sourcefile must end in postgresql.auto.conf.
+-- Check: sourcefile must end in postgresql.auto.conf. The reload is
+-- asynchronous, so if this still shows the old value, run it again.
 SELECT setting, unit, sourcefile FROM pg_settings WHERE name = 'max_wal_size';
 ```
 
