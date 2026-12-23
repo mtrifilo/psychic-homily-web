@@ -54,6 +54,16 @@ func newDiscordClient() *http.Client {
 	}
 }
 
+// webhookRefusedError means Discord does not accept the webhook itself: it was
+// deleted, or its URL is wrong. Sending again cannot succeed.
+type webhookRefusedError struct {
+	status int
+}
+
+func (e webhookRefusedError) Error() string {
+	return fmt.Sprintf("status %d from Discord, which refuses the webhook", e.status)
+}
+
 // send returns nil only when Discord confirms the message. Its errors are
 // logged, so they never hold the URL, the message or Discord's answer.
 //
@@ -104,13 +114,16 @@ func (w discordWebhook) post(ctx context.Context, body []byte) (rateLimitWait ti
 	// decides the outcome.
 	_, _ = io.CopyN(io.Discard, resp.Body, 64<<10)
 
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		err = fmt.Errorf("status %d from Discord", resp.StatusCode)
+	switch status := resp.StatusCode; {
+	case status >= 200 && status <= 299:
+		return 0, nil
+	case status == http.StatusUnauthorized, status == http.StatusForbidden, status == http.StatusNotFound:
+		return 0, webhookRefusedError{status}
+	case status == http.StatusTooManyRequests:
+		return parseRetryAfter(resp.Header.Get("Retry-After")), errors.New("status 429 from Discord")
+	default:
+		return 0, fmt.Errorf("status %d from Discord", status)
 	}
-	if resp.StatusCode == http.StatusTooManyRequests {
-		rateLimitWait = parseRetryAfter(resp.Header.Get("Retry-After"))
-	}
-	return rateLimitWait, err
 }
 
 // parseRetryAfter reads a Retry-After header given in seconds.

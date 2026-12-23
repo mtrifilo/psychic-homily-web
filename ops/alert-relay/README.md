@@ -22,12 +22,13 @@ outage in the watched project does not take the alerts down with it.
 | Answer | Meaning |
 | --- | --- |
 | 204 | Discord confirmed the message |
+| 200 | Discord refuses the stage webhook (401, 403 or 404); the alert was dropped |
 | 400 | the body could not be read |
 | 401 | the secret is missing or wrong |
 | 404 | the path is neither `/railway` nor `/health` |
 | 405 | the method is not `POST` |
 | 413 | the body is over 1 MiB |
-| 502 | Discord did not confirm the message |
+| 502 | Discord did not confirm the message, for any other reason or channel |
 
 ## Variables
 
@@ -53,7 +54,7 @@ names the variable and never the value.
 2. Set the three variables above. Set the health check path to `/health`.
 3. Give the service a public domain and open `/health` on it.
 4. Send a stage and a production test alert with `curl`, as below, and check
-   that each one reached its channel.
+   that each one answers 204 and reached its channel.
 5. In the watched project, set the webhook URL to
    `https://<relay domain>/railway`, add the header `X-Relay-Secret` with the
    secret, and press Test Webhook.
@@ -76,8 +77,12 @@ read on 2026-12-23:
   is logged only when the request held the secret.
 - After 100 failures in 6 hours, Railway stops sending to the URL for 24 hours.
   Every answer outside 2xx and 3xx counts, whichever environment the alert came
-  from. So a deleted stage webhook or a wrong secret can also stop production
-  alerts: act on the first of those log lines.
+  from, so stage failures can stop production alerts too.
+  - A deleted or wrong stage webhook does not count. The relay drops the alert,
+    answers 200, and logs `stage webhook refused: alert dropped`.
+  - A long Discord outage, a wrong secret or a deleted production webhook can
+    still cause the pause. Act on the first `alert not delivered` or
+    `alert refused` line.
 - When Discord accepts a message but its answer is late, the retry posts the
   alert a second time.
 

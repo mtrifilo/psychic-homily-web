@@ -15,6 +15,10 @@ const (
 	secretHeader     = "X-Relay-Secret"
 	stageEnvironment = "stage"
 
+	// Channel names as the log shows them.
+	productionChannel = "production"
+	stageChannel      = "stage"
+
 	// maxBodyBytes is far above a deployment payload, whose only long value is
 	// the commit message.
 	maxBodyBytes = 1 << 20
@@ -92,6 +96,14 @@ func (s *relay) serveRailway(w http.ResponseWriter, r *http.Request) {
 
 	alert := s.readAlert(body)
 	if err := alert.channel.send(r.Context(), alert.content); err != nil {
+		if alert.channelName == stageChannel && isWebhookRefused(err) {
+			// Railway pauses this URL, production alerts included, after too
+			// many failures. A dead stage webhook would cause that, so its
+			// alerts count as handled.
+			s.log.Error("stage webhook refused: alert dropped", "event_type", alert.eventType, "reason", err.Error())
+			_, _ = io.WriteString(w, "alert dropped: Discord refuses the stage webhook\n")
+			return
+		}
 		s.log.Error("alert not delivered", "event_type", alert.eventType, "channel", alert.channelName, "reason", err.Error())
 		// Any status outside 2xx and 3xx makes Railway retry.
 		http.Error(w, "Discord did not accept the message", http.StatusBadGateway)
@@ -99,6 +111,11 @@ func (s *relay) serveRailway(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log.Info("alert delivered", "event_type", alert.eventType, "channel", alert.channelName)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func isWebhookRefused(err error) bool {
+	var refused webhookRefusedError
+	return errors.As(err, &refused)
 }
 
 // logMisdirected reports a request that knows the secret but has the wrong path
@@ -132,18 +149,18 @@ func (s *relay) readAlert(body []byte) routedAlert {
 	p, err := parsePayload(body)
 	if err != nil {
 		s.log.Warn("payload is not readable", "reason", err.Error(), "bytes", len(body))
-		return routedAlert{s.production, "production", "(unreadable)", renderUnreadable(body)}
+		return routedAlert{s.production, productionChannel, "(unreadable)", renderUnreadable(body)}
 	}
 
 	eventType := p.loggableEventType()
 	environment := p.environment()
 	if environment == stageEnvironment {
-		return routedAlert{s.stage, "stage", eventType, renderAlert(p)}
+		return routedAlert{s.stage, stageChannel, eventType, renderAlert(p)}
 	}
 	if strings.TrimSpace(environment) == "" {
 		s.log.Warn("payload has no environment name", "event_type", eventType, "key_paths", p.keyPaths())
 	}
-	return routedAlert{s.production, "production", eventType, renderAlert(p)}
+	return routedAlert{s.production, productionChannel, eventType, renderAlert(p)}
 }
 
 func refuseMethod(w http.ResponseWriter, allowed string) {

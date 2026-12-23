@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -159,20 +160,48 @@ func TestPathsAndMethods(t *testing.T) {
 	}
 }
 
-func TestAnswerIs502UnlessDiscordConfirms(t *testing.T) {
-	for _, status := range []int{302, 307, 400, 401, 404, 500, 503} {
-		t.Run(http.StatusText(status), func(t *testing.T) {
+func TestAnswerIs502WhenDiscordDoesNotConfirm(t *testing.T) {
+	for environment, statuses := range map[string][]int{
+		"stage":      {302, 307, 400, 500, 503},
+		"production": {302, 307, 400, 401, 403, 404, 500, 503},
+	} {
+		for _, status := range statuses {
+			t.Run(fmt.Sprintf("%s %d", environment, status), func(t *testing.T) {
+				discord := newFakeDiscord(t, status)
+				relay := newTestRelay(discord.URL)
+				if rec := relay.postText(deploymentPayload(environment)); rec.Code != http.StatusBadGateway {
+					t.Errorf("status = %d, want 502", rec.Code)
+				}
+				if len(discord.got()) != 1 {
+					t.Errorf("Discord got %d requests, want 1 and no followed redirect", len(discord.got()))
+				}
+				if !strings.Contains(relay.logs.String(), "alert not delivered") {
+					t.Errorf("the failure is not logged: %s", relay.logs)
+				}
+			})
+		}
+	}
+}
+
+// A 502 here would count toward the pause that also stops production alerts.
+func TestRefusedStageWebhookDropsTheAlert(t *testing.T) {
+	for _, status := range []int{401, 403, 404} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
 			discord := newFakeDiscord(t, status)
 			relay := newTestRelay(discord.URL)
-			if rec := relay.postText(deploymentPayload("stage")); rec.Code != http.StatusBadGateway {
-				t.Errorf("status = %d, want 502", rec.Code)
+			if rec := relay.postText(deploymentPayload("stage")); rec.Code != http.StatusOK {
+				t.Errorf("status = %d, want 200", rec.Code)
 			}
-			if len(discord.got()) != 1 {
-				t.Errorf("Discord got %d requests, want 1 and no followed redirect", len(discord.got()))
+			got := discord.got()
+			if len(got) != 1 || got[0].path != stagePath {
+				t.Errorf("Discord got %v, want one request to the stage webhook", got)
 			}
-			if !strings.Contains(relay.logs.String(), "alert not delivered") {
-				t.Errorf("the failure is not logged: %s", relay.logs)
+			logs := relay.logs.String()
+			if !strings.Contains(logs, `"level":"ERROR","msg":"stage webhook refused: alert dropped"`) ||
+				!strings.Contains(logs, fmt.Sprintf("status %d", status)) {
+				t.Errorf("the dropped alert is not logged: %s", logs)
 			}
+			checkNoSecrets(t, logs)
 		})
 	}
 }

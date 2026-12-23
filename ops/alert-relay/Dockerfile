@@ -1,4 +1,6 @@
-FROM golang:1.24-alpine AS builder
+# A supported Go release, since this server is on a public domain. It does not
+# follow the backend's Go version.
+FROM golang:1.27-alpine AS builder
 WORKDIR /src
 COPY go.mod *.go ./
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /alert-relay .
