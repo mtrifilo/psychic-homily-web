@@ -153,9 +153,10 @@ var _ FailingClaimer = (*GormRunStore)(nil)
 // not know the column (an older binary during a deploy overlap or after a
 // rollback) ends a streak by stamping last_success_at and resetting the counter
 // while leaving failing_since behind, and its later failures raise the counter
-// under that stale stamp. The age rule and the returned start both read this
-// one expression, so a stale stamp can neither fire the alert nor reach its
-// title.
+// under that stale stamp. The age rule, a fast loop's hour and the returned
+// start all read this one expression, so a stale stamp can neither fire the
+// alert nor reach its title. NULL switches a fast loop's hour to its runs
+// (failingRuleCondition).
 const recordedFailingSince = `(CASE
 	WHEN last_success_at IS NOT NULL AND failing_since <= last_success_at THEN NULL
 	ELSE failing_since

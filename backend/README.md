@@ -946,8 +946,9 @@ Operational notes:
 - Loops with a sub-hour interval (`enrichment_worker` 30s, `image_enrich_outbox`
   60s, `radio_slot_fetch` 10m, `reminder` 30m) deliberately write no rows — their
   first cycle already fits inside any plausible uptime, so persistence would be
-  pure overhead. Two sub-hour loops opt in with an explicit store and do write
-  rows: `indexnow_pings` (10m) and `page_refresh` (30s). **The hour-or-more
+  pure overhead. Three sub-hour loops opt in with an explicit store and do write
+  rows: `indexnow_pings` (10m), `sentry_problem_watch` (5m) and `page_refresh`
+  (30s). **The hour-or-more
   loops plus these opt-ins are the coverage map for overdue alerting below: a
   loop with no row cannot be reported as stopped.** Lowering a monitored
   sweep's interval below one hour therefore removes its alerting — the loop
@@ -1031,7 +1032,11 @@ stopped running to Sentry. Turn it off with `DISABLE_SWEEP_HEALTH_CHECK=1`.
   panic. A streak already running when `failing_since` was added has no recorded
   start and is reported by the 10-runs rule only; for a loop that runs more
   often than hourly, its hour of failing is then counted from its runs (failed
-  runs in a row times the interval). Tracked in PSY-1620.
+  runs in a row times the interval). Any run that reports no error ends a
+  streak. `page_refresh` reports success on an idle run while failed facts wait
+  out their backoff, so an ordinary frontend outage may never raise this alert;
+  `sentry_problem_watch` reports success on a run it skips for a long 429 retry
+  time. Tracked in PSY-1620.
 
 **Opt-in (default OFF) — image enrichment sweep (PSY-1246).** Unlike the
 `DISABLE_*` services above, the ongoing image-enrichment sweep is gated by an
