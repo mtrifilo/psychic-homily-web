@@ -43,6 +43,32 @@ func IsDuplicateKey(err error) bool {
 	return errors.Is(err, gorm.ErrDuplicatedKey)
 }
 
+// WithDriverErrors returns a session of db whose errors reach the caller as the
+// driver raised them, for a statement whose caller must tell one constraint
+// from another.
+//
+// TranslateError replaces a unique violation with the bare
+// gorm.ErrDuplicatedKey, which carries no constraint name, so errors.As finds
+// no *pgconn.PgError in it. IsDuplicateKey does not recognise an error from
+// this session; use ViolatedConstraint. The session runs in db's own
+// transaction and leaves db's configuration alone.
+func WithDriverErrors(db *gorm.DB) *gorm.DB {
+	session := db.Session(&gorm.Session{})
+	session.TranslateError = false
+	return session
+}
+
+// ViolatedConstraint returns the name of the constraint or unique index a
+// Postgres error reports, or "" when err carries no *pgconn.PgError. A unique
+// violation carries one only from a WithDriverErrors session.
+func ViolatedConstraint(err error) string {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.ConstraintName
+	}
+	return ""
+}
+
 // userEmailUniqueConstraints are the indexes that make an address unique: the
 // functional index the identity rule is built on, and the byte-exact index the
 // column's UNIQUE constraint creates.

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/getsentry/sentry-go"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"psychic-homily-backend/internal/api/handlers/shared"
 	"psychic-homily-backend/internal/api/middleware"
@@ -93,7 +95,7 @@ type Venue struct {
 	ID      *uint   `json:"id,omitempty"`
 	Name    *string `json:"name,omitempty"`
 	City    *string `json:"city,omitempty"`
-	State   *string `json:"state,omitempty"`
+	State   *string `json:"state,omitempty" maxLength:"10"`
 	Address *string `json:"address,omitempty"`
 }
 
@@ -106,7 +108,7 @@ type CreateShowRequestBody struct {
 	DoorsAt        *time.Time `json:"doors_at,omitempty" doc:"When doors open (RFC3339)"`
 	MusicAt        *time.Time `json:"music_at,omitempty" doc:"When the first set starts (RFC3339)"`
 	City           string     `json:"city" doc:"City where the show takes place"`
-	State          string     `json:"state" doc:"State where the show takes place"`
+	State          string     `json:"state" doc:"State where the show takes place" maxLength:"10"`
 	Price          *float64   `json:"price,omitempty" doc:"Ticket price (advance price when a door price is also given)"`
 	DoorPrice      *float64   `json:"door_price,omitempty" doc:"Price at the door"`
 	AgeRequirement *string    `json:"age_requirement,omitempty" doc:"Age requirement (e.g., '21+', 'All Ages')"`
@@ -503,7 +505,7 @@ type UpdateShowRequest struct {
 		DoorsAt        shared.NullableInput[time.Time] `json:"doors_at,omitempty" required:"false" doc:"When doors open (RFC3339). Null clears it."`
 		MusicAt        shared.NullableInput[time.Time] `json:"music_at,omitempty" required:"false" doc:"When the first set starts (RFC3339). Null clears it."`
 		City           *string                         `json:"city,omitempty" doc:"City where the show takes place"`
-		State          *string                         `json:"state,omitempty" doc:"State where the show takes place"`
+		State          *string                         `json:"state,omitempty" doc:"State where the show takes place" maxLength:"10"`
 		Price          shared.NullableInput[float64]   `json:"price,omitempty" required:"false" doc:"Ticket price (advance price when a door price is also set). Null clears it."`
 		DoorPrice      shared.NullableInput[float64]   `json:"door_price,omitempty" required:"false" doc:"Price at the door. Null clears it."`
 		AgeRequirement *string                         `json:"age_requirement,omitempty" doc:"Age requirement"`
@@ -645,6 +647,14 @@ func (h *ShowHandler) CreateShowHandler(ctx context.Context, req *CreateShowRequ
 		)
 		return nil, shared.ShowEventDateBoundHTTPError(boundErr)
 	}
+	if dupErr, ok := apperrors.AsShowDuplicate(err); ok {
+		logger.FromContext(ctx).Info("show_create_refused_duplicate",
+			"error", err.Error(),
+			"existing_show_id", dupErr.ShowID,
+			"request_id", requestID,
+		)
+		return nil, shared.ShowDuplicateHTTPError(dupErr, h.visibleShowID(ctx, dupErr.ShowID))
+	}
 	if err != nil {
 		showErr := apperrors.ErrShowCreateFailed(err)
 		logger.FromContext(ctx).Error("show_create_failed",
@@ -652,9 +662,13 @@ func (h *ShowHandler) CreateShowHandler(ctx context.Context, req *CreateShowRequ
 			"error_code", showErr.Code,
 			"request_id", requestID,
 		)
-		return nil, huma.Error422UnprocessableEntity(
-			fmt.Sprintf("%s [%s] (request_id: %s)", showErr.Message, showErr.Code, requestID),
-		)
+		reportShowCreateFailure(ctx, err, requestID)
+		message := fmt.Sprintf("%s [%s] (request_id: %s)", showErr.Message, showErr.Code, requestID)
+		return nil, huma.Error422UnprocessableEntity(message, &huma.ErrorDetail{
+			Message:  message,
+			Location: "body",
+			Value:    map[string]any{"code": showErr.Code},
+		})
 	}
 
 	// Only a show a person submits through a session is announced on Discord
@@ -678,6 +692,44 @@ func (h *ShowHandler) CreateShowHandler(ctx context.Context, req *CreateShowRequ
 	}
 
 	return &CreateShowResponse{Body: *show}, nil
+}
+
+// visibleShowID returns showID when the caller may see that show, and 0 when
+// they may not or when showID is 0.
+func (h *ShowHandler) visibleShowID(ctx context.Context, showID uint) uint {
+	if showID == 0 ||
+		!shared.ShowSubResourceVisible(h.showVisibility, showID, middleware.GetShowViewerFromContext(ctx)) {
+		return 0
+	}
+	return showID
+}
+
+// reportShowCreateFailure sends a create failure with no code of its own to
+// Sentry, on the request's hub, or on a new hub when ctx carries none.
+//
+// The fingerprint is the Postgres error code when there is one. Every report
+// comes from this one line, so the default grouping would put a new class of
+// failure into the issue of an old one. The error text can name an artist or
+// venue from the submission, never the submitter; the request body is redacted
+// by observability.ScrubSentryEvent.
+func reportShowCreateFailure(ctx context.Context, err error, requestID string) {
+	hub := sentry.GetHubFromContext(ctx)
+	if hub == nil {
+		hub = sentry.NewHub(sentry.CurrentHub().Client(), sentry.NewScope())
+	}
+	class := "none"
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		class = pgErr.Code
+	}
+	hub.WithScope(func(scope *sentry.Scope) {
+		scope.SetTag("service", "show_create")
+		scope.SetTag("error_code", apperrors.CodeShowCreateFailed)
+		scope.SetTag("sqlstate", class)
+		scope.SetTag("request_id", requestID)
+		scope.SetFingerprint([]string{"show_create_failed", class})
+		hub.CaptureException(err)
+	})
 }
 
 // announceAndAutoSaveSubmittedShow posts the new show, and any unverified venue

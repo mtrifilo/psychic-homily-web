@@ -97,6 +97,26 @@ func ShowEventDateBoundHTTPError(boundErr *apperrors.ShowError) error {
 	})
 }
 
+// ShowDuplicateHTTPError is the one HTTP shape of the duplicate refusal: a 422
+// whose detail is the refusal's sentence, plus one structured error whose value
+// carries the code, and the existing show's id when the caller may be told it.
+//
+// visibleShowID is that id, or 0 to leave it out. Pass a non-zero id only after
+// checking that the viewer may see the show. An answer without an id does not
+// say why: the existing show can be hidden from this viewer, or the check that
+// refused can have named no show.
+func ShowDuplicateHTTPError(dupErr *apperrors.ShowError, visibleShowID uint) error {
+	value := map[string]any{"code": dupErr.Code}
+	if visibleShowID != 0 {
+		value["existing_show_id"] = visibleShowID
+	}
+	return huma.Error422UnprocessableEntity(dupErr.Message, &huma.ErrorDetail{
+		Message:  dupErr.Message,
+		Location: "body",
+		Value:    value,
+	})
+}
+
 // collectionLimitDetail builds an *huma.ErrorDetail that carries the
 // structured limit fields (tier / used / limit / soft_cap_kind) under
 // `errors[].value` so the frontend has direct programmatic access without
@@ -289,8 +309,9 @@ func MapFestivalError(err error) error {
 // Returns nil if err is not a *apperrors.ShowError.
 //
 // Create/validation failures map to 422, matching the direct show-create
-// handler's contract (a duplicate headliner at the same venue/date surfaces
-// as SHOW_CREATE_FAILED → 422 there too); not-found maps to 404. The other
+// handler's contract; not-found maps to 404. A duplicate answers with that
+// handler's SHOW_DUPLICATE shape, without the existing show's id, because no
+// viewer reaches this function to check it against. The other
 // show codes (update/delete/unauthorized/invalid-id) are intentionally
 // unmapped, because neither caller can raise them: the entity_request
 // fulfillment path only creates, and the show "also tonight" rail only reads
@@ -301,6 +322,9 @@ func MapShowError(err error) error {
 	// failure, whose message would hide the bound and the override.
 	if boundErr, ok := apperrors.AsShowEventDateBeyondBound(err); ok {
 		return ShowEventDateBoundHTTPError(boundErr)
+	}
+	if dupErr, ok := apperrors.AsShowDuplicate(err); ok {
+		return ShowDuplicateHTTPError(dupErr, 0)
 	}
 	var showErr *apperrors.ShowError
 	if errors.As(err, &showErr) {

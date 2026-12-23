@@ -962,8 +962,8 @@ func (h *EntityRequestHandler) fulfillEntity(ctx context.Context, req *community
 		})
 		if err != nil {
 			// Wrap as the typed SHOW_CREATE_FAILED the direct create handler
-			// uses, so a benign create conflict (duplicate headliner at the
-			// same venue/date) maps to 422 instead of a raw 500.
+			// uses, so a create failure maps to 422 instead of a raw 500.
+			// MapShowError still finds a duplicate or date refusal inside it.
 			return 0, apperrors.ErrShowCreateFailed(err)
 		}
 		return created.ID, nil

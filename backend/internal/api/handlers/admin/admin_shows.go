@@ -592,6 +592,10 @@ func (h *AdminShowHandler) ImportShowConfirmHandler(ctx context.Context, req *Im
 		if boundErr, ok := apperrors.AsShowEventDateBeyondBound(err); ok {
 			return nil, shared.ShowEventDateBoundHTTPError(boundErr)
 		}
+		if dupErr, ok := apperrors.AsShowDuplicate(err); ok {
+			// The route is admin-only, and an admin may see every show.
+			return nil, shared.ShowDuplicateHTTPError(dupErr, dupErr.ShowID)
+		}
 		return nil, huma.Error422UnprocessableEntity(
 			fmt.Sprintf("Failed to import show (request_id: %s)", requestID),
 		)

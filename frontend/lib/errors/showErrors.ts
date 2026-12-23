@@ -11,6 +11,7 @@
 export const ShowErrorCode = {
   SHOW_NOT_FOUND: 'SHOW_NOT_FOUND',
   SHOW_CREATE_FAILED: 'SHOW_CREATE_FAILED',
+  SHOW_DUPLICATE: 'SHOW_DUPLICATE',
   SHOW_UPDATE_FAILED: 'SHOW_UPDATE_FAILED',
   SHOW_DELETE_FAILED: 'SHOW_DELETE_FAILED',
   SHOW_DELETE_UNAUTHORIZED: 'SHOW_DELETE_UNAUTHORIZED',
@@ -203,6 +204,8 @@ export function getShowErrorMessage(code: ShowErrorCodeType): string {
       return 'Show not found'
     case ShowErrorCode.SHOW_CREATE_FAILED:
       return 'Failed to create show. Please try again.'
+    case ShowErrorCode.SHOW_DUPLICATE:
+      return 'A show with this artist at this venue and time already exists.'
     case ShowErrorCode.SHOW_UPDATE_FAILED:
       return 'Failed to update show. Please try again.'
     case ShowErrorCode.SHOW_DELETE_FAILED:

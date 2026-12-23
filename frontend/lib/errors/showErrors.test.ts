@@ -299,6 +299,12 @@ describe('getShowErrorMessage', () => {
     )
   })
 
+  it('returns correct message for SHOW_DUPLICATE', () => {
+    expect(getShowErrorMessage(ShowErrorCode.SHOW_DUPLICATE)).toBe(
+      'A show with this artist at this venue and time already exists.'
+    )
+  })
+
   it('returns correct message for SHOW_UPDATE_FAILED', () => {
     expect(getShowErrorMessage(ShowErrorCode.SHOW_UPDATE_FAILED)).toBe(
       'Failed to update show. Please try again.'

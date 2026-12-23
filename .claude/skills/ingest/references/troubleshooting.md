@@ -4,7 +4,9 @@
   **Unless the batch states a `music_at`** (PSY-1947): a stated music time IS the show's start, so it anchors `event_date` in place of the 20:00 convention and the row reads `event_date == music_at`. Shows ingested before that change keep their 20:00 anchor; a re-ingest does not move them, and backfilling them to their stated music times is a separate pass that has not been built.
   The exception's exception: below **06:00 venue-local on a date-only listing** the source has not said which day the clock belongs to, so both times are refused and the 20:00 anchor stands.
 
-- **`422 SHOW_CREATE_FAILED` on re-submit usually means duplicate.** Backend enforces unique `(artist, venue, event_date)`. Verify existence before assuming failure.
+- **`422 SHOW_DUPLICATE` means the show already exists.** Backend enforces unique `(artist, venue, event_date)`. The error prints as "A show with this artist at this venue and time already exists". Re-run with `--verbose` to read the code and, when the existing show is known and visible to you, its id: `errors[0].value.code` and `errors[0].value.existing_show_id`. Don't re-submit; update that show if it needs a change.
+- **`422 SHOW_CREATE_FAILED` is NOT a duplicate.** It is the unclassified remainder (a missing venue or artist id, a database fault) and goes to Sentry. Look it up by the `request_id` in the message.
+- **`state` holds at most 10 characters** on shows, venues and artists; social links hold at most 255. A longer value is a 422 that names the field, for example `body.venues[0].state: expected length <= 10`. Don't shorten a value to make it fit; ask what the row should store.
   Because `music_at` can move `event_date` off the 20:00 anchor, that uniqueness key is NOT stable across a change in the times a calendar publishes. The CLI's own day-window duplicate check is what actually guards a re-ingest: it resolves the venue-local day through the same reader and zone the writer uses, so it brackets the instant the writer is about to store even when `event_date` states its own zone.
 
 - **Don't verify shows via artist search count.** Use date window or per-artist endpoint:

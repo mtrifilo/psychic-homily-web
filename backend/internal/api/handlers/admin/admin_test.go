@@ -3,12 +3,16 @@ package admin
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"psychic-homily-backend/internal/api/handlers/shared"
 	"psychic-homily-backend/internal/api/handlers/shared/testhelpers"
+	apperrors "psychic-homily-backend/internal/errors"
 	authm "psychic-homily-backend/internal/models/auth"
 	"psychic-homily-backend/internal/services/contracts"
 )
@@ -951,6 +955,25 @@ func TestImportShowConfirmHandler_Success(t *testing.T) {
 	}
 	if resp.Body.ID != 100 {
 		t.Errorf("expected ID=100, got %d", resp.Body.ID)
+	}
+}
+
+func TestImportShowConfirmHandler_DuplicateNamesTheExistingShow(t *testing.T) {
+	h := adminShowHandler(func(ah *AdminShowHandler) {
+		ah.showImportService = &testhelpers.MockShowImportService{
+			ConfirmShowImportFn: func([]byte, bool) (*contracts.ShowResponse, error) {
+				return nil, apperrors.ErrShowDuplicate(41, fmt.Errorf("matched"))
+			},
+		}
+	})
+	req := &ImportShowConfirmRequest{}
+	req.Body.Content = base64.StdEncoding.EncodeToString([]byte("# Test Show"))
+	_, err := h.ImportShowConfirmHandler(adminCtx(), req)
+	testhelpers.AssertHumaError(t, err, 422)
+	var model *huma.ErrorModel
+	if !errors.As(err, &model) || len(model.Errors) != 1 ||
+		fmt.Sprint(model.Errors[0].Value) != "map[code:SHOW_DUPLICATE existing_show_id:41]" {
+		t.Fatalf("got %v", err)
 	}
 }
 

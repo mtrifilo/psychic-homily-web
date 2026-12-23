@@ -264,7 +264,7 @@ func (s *VenueService) CreateVenue(req *contracts.CreateVenueRequest, isAdmin bo
 	var existingVenue catalogm.Venue
 	err := s.db.Where("LOWER(name) = LOWER(?) AND LOWER(city) = LOWER(?)", req.Name, req.City).First(&existingVenue).Error
 	if err == nil {
-		return nil, fmt.Errorf("venue with name '%s' already exists in %s", req.Name, req.City)
+		return nil, apperrors.ErrVenueExists(req.Name, req.City)
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, fmt.Errorf("failed to check existing venue: %w", err)
 	}

@@ -176,7 +176,7 @@ func (s *ShowService) CreateShow(req *contracts.CreateShowRequest) (*contracts.S
 		// Stamp the denormalized (event_date, venue_id) columns on the
 		// just-created show_artists rows so the partial unique index
 		// `shows_artist_venue_eventdate_uniq` covers them (PSY-576).
-		if err := syncShowArtistDedupColumns(tx, show.ID); err != nil {
+		if err := syncShowArtistDedupColumns(shared.WithDriverErrors(tx), show.ID); err != nil {
 			return fmt.Errorf("failed to sync show_artists dedup columns: %w", err)
 		}
 
@@ -268,10 +268,27 @@ func (s *ShowService) CreateShow(req *contracts.CreateShowRequest) (*contracts.S
 	})
 
 	if err != nil {
+		if showDedupConstraints[shared.ViolatedConstraint(err)] {
+			return nil, apperrors.ErrShowDuplicate(0, err)
+		}
 		return nil, err
 	}
 
 	return response, nil
+}
+
+// showDedupConstraints are the two unique keys whose violation means the create
+// repeats an existing show. They are matched by name because a create can break
+// other unique keys that mean something else: one act billed twice breaks
+// show_artists' own primary key.
+//
+// The guard in checkDuplicateHeadlinerConflicts refuses most duplicates before
+// either key does, so these cover what it does not probe: an act that is
+// neither first-billed nor a stated headliner, a venue name that only
+// normalizes onto an existing room, and a race it did not serialize.
+var showDedupConstraints = map[string]bool{
+	"show_dedup_keys_artist_venue_date_uniq": true,
+	"shows_artist_venue_eventdate_uniq":      true,
 }
 
 // determineShowStatus determines whether a show should be approved or private.
@@ -357,8 +374,9 @@ func (s *ShowService) determineShowStatus(tx *gorm.DB, venues []contracts.Create
 //     artists or venues, re-stamps whenever those may have moved. Both leave the
 //     index as the sole refusal, with the gap noted above.
 //   - The refusal message comes from showDedupProbe.findDuplicate and reaches
-//     server logs and in-process callers. The HTTP surface replaces it with a
-//     fixed "Failed to create show", so this copy is not what an API client reads.
+//     server logs and in-process callers. The HTTP surface answers with
+//     ErrShowDuplicate's fixed sentence, so this copy is not what an API client
+//     reads.
 //     PreviewShowImport is the exception: it renders that same sentence, under a
 //     "Warning: " prefix, in the admin UI, from this same predicate, so a preview
 //     verdict cannot disagree with the confirm outcome.
@@ -390,12 +408,12 @@ func (s *ShowService) checkDuplicateHeadlinerConflicts(tx *gorm.DB, req *contrac
 		}
 	}
 
-	message, err := probe.findDuplicate(tx)
+	message, existingShowID, err := probe.findDuplicate(tx)
 	if err != nil {
 		return err
 	}
 	if message != "" {
-		return errors.New(message)
+		return apperrors.ErrShowDuplicate(existingShowID, errors.New(message))
 	}
 	return nil
 }
@@ -575,14 +593,14 @@ func canonicalArtistNames(db *gorm.DB, artists []contracts.CreateShowArtist) (ma
 // a request name to an existing room by utils.NormalizeVenueName within the same
 // city ("7th St Entry" to "7th Street Entry"). A request spelled that way is
 // therefore not refused here and falls through to
-// shows_artist_venue_eventdate_uniq, as a raw driver error where the index
-// reaches and not at all where it does not.
+// shows_artist_venue_eventdate_uniq, which CreateShow answers as a duplicate
+// naming no show where the index reaches, and not at all where it does not.
 //
 // Both halves of the name branch are EXACT lower-cased matches, so this is a
 // guard against accidental resubmission rather than an integrity boundary. What
 // a missed match falls through to depends on which half missed. A name that
 // misses here but NORMALIZES equal within the same city resolves to the existing
-// venue row, so the index refuses the write as a raw driver error. A name that
+// venue row, so the index refuses the write. A name that
 // does not, or any city that differs at all (the normalized branch is city-exact
 // too), resolves to a fresh venue row, and an id-keyed index cannot collide
 // across two venue ids.
@@ -642,7 +660,8 @@ func (t venueDedupTarget) displayName() string {
 }
 
 // findDuplicate is THE create-path duplicate predicate, from a probe to a
-// finished refusal message ("" when the request collides with nothing). The
+// finished refusal message and the id of the show it collides with ("" and 0
+// when the request collides with nothing). That show can have any status. The
 // create guard turns that message into an error and PreviewShowImport turns it
 // into a warning, so the two cannot disagree about whether a file DUPLICATES an
 // existing show. Every other way a confirm can fail is that surface's own
@@ -657,7 +676,7 @@ func (t venueDedupTarget) displayName() string {
 // measured to break. It reads ids rather than whole rows: the join is not
 // deduplicated, so a match can return one row per (show_artist, show_venue) pair
 // and only its existence is ever asked about.
-func (p showDedupProbe) findDuplicate(db *gorm.DB) (string, error) {
+func (p showDedupProbe) findDuplicate(db *gorm.DB) (string, uint, error) {
 	eventDate := p.eventDate
 
 	for _, artistName := range p.names {
@@ -672,17 +691,17 @@ func (p showDedupProbe) findDuplicate(db *gorm.DB) (string, error) {
 
 			var conflictingShowIDs []uint
 			if err := target.scope(query).Limit(1).Pluck("shows.id", &conflictingShowIDs).Error; err != nil {
-				return "", fmt.Errorf("failed to check for duplicate headliner conflicts: %w", err)
+				return "", 0, fmt.Errorf("failed to check for duplicate headliner conflicts: %w", err)
 			}
 			if len(conflictingShowIDs) > 0 {
 				// No role claimed for the matched artist: the position arm
 				// reaches acts that are not headliners.
 				return fmt.Sprintf("'%s' is already performing at venue '%s' on %s",
-					artistName, target.displayName(), eventDate.Format("2006-01-02 15:04:05 UTC")), nil
+					artistName, target.displayName(), eventDate.Format("2006-01-02 15:04:05 UTC")), conflictingShowIDs[0], nil
 			}
 		}
 	}
-	return "", nil
+	return "", 0, nil
 }
 
 // GetShow retrieves a show by ID with all associations
@@ -2603,7 +2622,9 @@ func (s *ShowService) associateArtists(tx *gorm.DB, showID uint, requestArtists 
 			Position: position,
 			SetType:  setType,
 		}
-		if err := tx.Create(&showArtist).Error; err != nil {
+		// Driver errors, so CreateShow can tell the show dedup key, which a trigger
+		// on this table maintains, from the table's own primary key.
+		if err := shared.WithDriverErrors(tx).Create(&showArtist).Error; err != nil {
 			return nil, fmt.Errorf("failed to create show-artist association: %w", err)
 		}
 
@@ -3462,7 +3483,7 @@ func (s *ShowService) PreviewShowImport(content []byte) (*contracts.ImportPrevie
 	if err != nil {
 		return nil, err
 	}
-	message, err := probe.findDuplicate(s.db)
+	message, _, err := probe.findDuplicate(s.db)
 	if err != nil {
 		return nil, err
 	}
