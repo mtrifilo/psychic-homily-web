@@ -1,6 +1,7 @@
 package testutil
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"testing"
@@ -24,9 +25,6 @@ type TestDatabase struct {
 // Cleanup closes DB's pool and drops the database, ending any session still
 // connected to it. The server keeps running for the package's other suites.
 func (td *TestDatabase) Cleanup() {
-	if td.drop == nil {
-		return
-	}
 	if err := td.drop(); err != nil {
 		// Database names are never reused, so a database left behind cannot
 		// reach another suite.
@@ -69,11 +67,7 @@ func SetupTestPostgres(t *testing.T) *TestDatabase {
 		DB:        db,
 		Container: server.container,
 		drop: func() error {
-			closeErr := sqlDB.Close()
-			if err := server.dropDatabase(name); err != nil {
-				return err
-			}
-			return closeErr
+			return errors.Join(sqlDB.Close(), server.dropDatabase(name))
 		},
 	}
 }
