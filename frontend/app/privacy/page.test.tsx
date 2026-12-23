@@ -28,9 +28,19 @@ describe('PrivacyPolicyPage (app/privacy)', () => {
     render(<PrivacyPolicyPage />)
     expect(
       screen.getByText(
-        `Last Updated: December 19, 2026 | Effective: ${longDate(CURRENT_PRIVACY_VERSION)}`
+        `Last Updated: December 23, 2026 | Effective: ${longDate(CURRENT_PRIVACY_VERSION)}`
       )
     ).toBeInTheDocument()
+  })
+
+  it('names the label page among the uses of the approximate location', () => {
+    render(<PrivacyPolicyPage />)
+    expect(screen.getByText('Approximate Location:').closest('li')).toHaveTextContent(
+      "to list shows near you first on a label's page when you have no favorite cities saved"
+    )
+    expect(screen.getByText('Personalization:').closest('li')).toHaveTextContent(
+      "to list shows near you first on a label's page"
+    )
   })
 
   it('says in section 4.6 what a Discord notice contains', () => {

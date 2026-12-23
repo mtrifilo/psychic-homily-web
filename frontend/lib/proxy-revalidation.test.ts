@@ -382,6 +382,7 @@ describe('suggest-edit rules', () => {
       '/shows',
       '/',
       '/shows/[slug]',
+      '/labels/[slug]',
       '/collections/[slug]',
     ])
   })
@@ -1002,8 +1003,9 @@ describe('resilience', () => {
       run({ method: 'DELETE', path: '/shows/7' })
     ).resolves.toBeUndefined()
     // show-delete touches 3 list pages + the home + the two date-page patterns +
-    // scenes + the collection cascade; each failure is captured separately.
-    expect(mockCaptureException).toHaveBeenCalledTimes(9)
+    // scenes + label pages + the collection cascade; each failure is captured
+    // separately.
+    expect(mockCaptureException).toHaveBeenCalledTimes(10)
   })
 
   it('never throws when the lookup fetch rejects — skips the page and reports', async () => {
