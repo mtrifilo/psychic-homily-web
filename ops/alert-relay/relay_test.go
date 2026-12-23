@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -159,7 +160,7 @@ func TestPathsAndMethods(t *testing.T) {
 }
 
 func TestAnswerIs502UnlessDiscordConfirms(t *testing.T) {
-	for _, status := range []int{302, 307, 400, 401, 404, 429, 500, 503} {
+	for _, status := range []int{302, 307, 400, 401, 404, 500, 503} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			discord := newFakeDiscord(t, status)
 			relay := newTestRelay(discord.URL)
@@ -193,9 +194,8 @@ func TestAnswerIs502WhenDiscordHangs(t *testing.T) {
 	defer hanging.Close()
 	defer close(release)
 
-	client := newDiscordClient()
-	client.Timeout = 50 * time.Millisecond
-	webhook := discordWebhook{url: hanging.URL + stagePath, client: client}
+	webhook := newDiscordWebhook(hanging.URL+stagePath, newDiscordClient())
+	webhook.timeout = 50 * time.Millisecond
 	relay := newTestRelay(hanging.URL)
 	relay.stage = webhook
 
@@ -213,7 +213,7 @@ func TestAnswerIs502WhenDiscordHangs(t *testing.T) {
 func TestTimeoutsFitInsideRailwaysLimit(t *testing.T) {
 	const railwayTimeout = 30 * time.Second
 	server := newServer("0", nil)
-	slowest := server.ReadTimeout + newDiscordClient().Timeout
+	slowest := server.ReadTimeout + newDiscordWebhook("", nil).timeout
 	if slowest >= server.WriteTimeout {
 		t.Errorf("a call may take %s, but the server stops writing after %s", slowest, server.WriteTimeout)
 	}
@@ -313,8 +313,68 @@ func TestSendStopsWhenTheCallerLeaves(t *testing.T) {
 	discord := newFakeDiscord(t, http.StatusOK)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	err := discordWebhook{url: discord.URL + stagePath, client: newDiscordClient()}.send(ctx, "x")
+	err := newDiscordWebhook(discord.URL+stagePath, newDiscordClient()).send(ctx, "x")
 	if err == nil || !strings.Contains(err.Error(), "caller went away") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// rateLimitedDiscord answers 429 to the first limited requests, then 200.
+func rateLimitedDiscord(t *testing.T, limited int32, retryAfter string) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if requests.Add(1) <= limited {
+			w.Header().Set("Retry-After", retryAfter)
+			w.WriteHeader(http.StatusTooManyRequests)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server, &requests
+}
+
+func TestShortRateLimitIsWaitedOut(t *testing.T) {
+	for _, retryAfter := range []string{"", "0", "1"} {
+		t.Run("Retry-After "+retryAfter, func(t *testing.T) {
+			server, requests := rateLimitedDiscord(t, 1, retryAfter)
+			if rec := newTestRelay(server.URL).postText(deploymentPayload("stage")); rec.Code != http.StatusNoContent {
+				t.Errorf("status = %d, want 204", rec.Code)
+			}
+			if got := requests.Load(); got != 2 {
+				t.Errorf("Discord got %d requests, want 2", got)
+			}
+		})
+	}
+}
+
+func TestLongRateLimitFailsAtOnce(t *testing.T) {
+	for _, retryAfter := range []string{"60", "9223372036854775807"} {
+		t.Run("Retry-After "+retryAfter, func(t *testing.T) {
+			server, requests := rateLimitedDiscord(t, 1, retryAfter)
+			relay := newTestRelay(server.URL)
+			if rec := relay.postText(deploymentPayload("stage")); rec.Code != http.StatusBadGateway {
+				t.Errorf("status = %d, want 502", rec.Code)
+			}
+			if got := requests.Load(); got != 1 {
+				t.Errorf("Discord got %d requests, want 1", got)
+			}
+			if !strings.Contains(relay.logs.String(), "status 429 from Discord") {
+				t.Errorf("the rate limit is not logged: %s", relay.logs)
+			}
+		})
+	}
+}
+
+func TestEndlessRateLimitStopsAtTheTimeout(t *testing.T) {
+	server, _ := rateLimitedDiscord(t, 1000, "0")
+	webhook := newDiscordWebhook(server.URL+stagePath, newDiscordClient())
+	webhook.timeout = 2 * minRateLimitWait
+
+	start := time.Now()
+	if err := webhook.send(context.Background(), "x"); err == nil {
+		t.Error("send reported success")
+	}
+	if took := time.Since(start); took > webhook.timeout+time.Second {
+		t.Errorf("send took %s, timeout %s", took, webhook.timeout)
 	}
 }

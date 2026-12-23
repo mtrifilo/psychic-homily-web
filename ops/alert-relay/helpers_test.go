@@ -78,8 +78,8 @@ func newTestRelay(discordURL string) testRelay {
 	client := newDiscordClient()
 	return testRelay{
 		relay: newRelay(testSecret,
-			discordWebhook{url: discordURL + productionPath, client: client},
-			discordWebhook{url: discordURL + stagePath, client: client},
+			newDiscordWebhook(discordURL+productionPath, client),
+			newDiscordWebhook(discordURL+stagePath, client),
 			slog.New(slog.NewJSONHandler(logs, nil))),
 		logs: logs,
 	}

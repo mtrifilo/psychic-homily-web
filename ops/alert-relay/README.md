@@ -70,7 +70,9 @@ read on 2026-12-23:
   that the alert is lost to Discord, and the relay's log has a line
   `alert not delivered` for each attempt.
 - After 100 failures in 6 hours, Railway stops sending to the URL for 24 hours.
-  A wrong secret counts as a failure.
+  Every answer outside 2xx and 3xx counts, whichever environment the alert came
+  from. So a deleted stage webhook or a wrong secret can also stop production
+  alerts: act on the first `alert not delivered` or `request refused` line.
 - When Discord accepts a message but its answer is late, the retry posts the
   alert a second time.
 

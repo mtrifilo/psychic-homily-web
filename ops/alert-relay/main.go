@@ -21,8 +21,8 @@ func main() {
 	client := newDiscordClient()
 	server := newServer(cfg.port, newRelay(
 		cfg.relaySecret,
-		discordWebhook{url: cfg.productionWebhook, client: client},
-		discordWebhook{url: cfg.stageWebhook, client: client},
+		newDiscordWebhook(cfg.productionWebhook, client),
+		newDiscordWebhook(cfg.stageWebhook, client),
 		log,
 	))
 
