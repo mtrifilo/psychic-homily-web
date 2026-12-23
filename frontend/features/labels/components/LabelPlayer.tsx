@@ -16,6 +16,10 @@ function playingLine(show: LabelPlayerArtist['next_show']): string | null {
   return show.venue_city ? `playing ${day} in ${show.venue_city}` : `playing ${day}`
 }
 
+function captionText(name: string, playing: string | null): string {
+  return ['Bandcamp', name, ...(playing ? [playing] : [])].join(' · ')
+}
+
 /**
  * The label page's one player: the roster artist the server picked, with a
  * caption naming them and their next show.
@@ -43,7 +47,9 @@ export function LabelPlayer({ labelIdOrSlug }: { labelIdOrSlug: string | number 
     return latest ? (
       <div className="mt-4 max-w-2xl" aria-hidden="true" data-testid="label-player-pending">
         <div className="mb-2 rounded-md bg-muted/30" style={{ height: BANDCAMP_EMBED_HEIGHT_PX }} />
-        <p className="text-xs">&nbsp;</p>
+        <p className="invisible text-xs">
+          {captionText(latest.name, playingLine(latest.next_show))}
+        </p>
       </div>
     ) : null
   }
