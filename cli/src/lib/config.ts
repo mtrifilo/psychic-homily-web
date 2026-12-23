@@ -1,5 +1,5 @@
 import { randomBytes } from "crypto";
-import { lstat, mkdir, open, realpath, rename, rm } from "fs/promises";
+import { lstat, mkdir, open, realpath, rename, rm, stat } from "fs/promises";
 import { homedir } from "os";
 import { dirname, join } from "path";
 import * as display from "./display";
@@ -7,7 +7,7 @@ import type { EnvironmentConfig, PHConfig } from "./types";
 
 const OWNER_ONLY_DIR = 0o700;
 const OWNER_ONLY_FILE = 0o600;
-const READABLE_BY_OTHERS = 0o044;
+const OPEN_TO_OTHERS = 0o066;
 
 /** A fresh object every time: callers add environments to what they are given. */
 function defaultConfig(): PHConfig {
@@ -24,15 +24,15 @@ function getConfigFile(): string {
 
 /**
  * Read the config file for a command, warning on stderr when other local users
- * can read it. Returns defaults if there is no file; throws if there is one
+ * can read it, or change it and so redirect where a token is sent. Returns defaults if there is no file; throws if there is one
  * that cannot be used (see loadConfig).
  */
 export async function readConfig(): Promise<PHConfig> {
   const { config, mode } = await loadConfigFile();
-  if (mode !== null && mode & READABLE_BY_OTHERS) {
+  if (mode !== null && mode & OPEN_TO_OTHERS) {
     const path = getConfigFile();
     display.warn(
-      `Config file ${path} holds API tokens and other users can read it ` +
+      `Config file ${path} holds API tokens and is open to other users ` +
         `(mode ${mode.toString(8).padStart(4, "0")}). Fix: chmod 600 ${shellQuote(path)}`,
     );
   }
@@ -93,9 +93,12 @@ function parseConfig(path: string, bytes: Uint8Array): PHConfig {
   return parsed as unknown as PHConfig;
 }
 
+/** An error about the config file, already worded for the person running ph. */
+class ConfigFileError extends Error {}
+
 /** `reason` must never hold file content: it is printed. */
-function unusable(path: string, reason: string): Error {
-  return new Error(
+function unusable(path: string, reason: string): ConfigFileError {
+  return new ConfigFileError(
     `Config file ${path} ${reason}. Fix it or move it away; not overwriting it.`,
   );
 }
@@ -111,8 +114,21 @@ function unusable(path: string, reason: string): Error {
  * and the link stays.
  */
 export async function writeConfig(config: PHConfig): Promise<void> {
+  try {
+    await replaceConfigFile(config);
+  } catch (err) {
+    if (err instanceof ConfigFileError) throw err;
+    throw new ConfigFileError(
+      `Could not write config file ${getConfigFile()}; it is unchanged. ` +
+        `Its directory must be writable. ${(err as Error).message}`,
+    );
+  }
+}
+
+async function replaceConfigFile(config: PHConfig): Promise<void> {
   await mkdir(getConfigDir(), { recursive: true, mode: OWNER_ONLY_DIR });
   const target = await resolveWriteTarget(getConfigFile());
+  const owner = await foreignOwner(target);
   const temp = join(
     dirname(target),
     `.config.json.${randomBytes(8).toString("hex")}.tmp`,
@@ -121,6 +137,9 @@ export async function writeConfig(config: PHConfig): Promise<void> {
   const file = await open(temp, "wx", OWNER_ONLY_FILE);
   try {
     try {
+      // The rename installs a new file, which under sudo would be root's and
+      // shut the config's owner out.
+      if (owner) await file.chown(owner.uid, owner.gid);
       await file.writeFile(JSON.stringify(config, null, 2) + "\n");
       // Without this a power loss can leave the rename on disk but not the data.
       await file.sync();
@@ -144,6 +163,19 @@ async function resolveWriteTarget(path: string): Promise<string> {
       throw unusable(path, "is a symlink to a file that does not exist");
     }
     return path;
+  }
+}
+
+/** Who owns the existing file, when that is not the user running ph. */
+async function foreignOwner(
+  path: string,
+): Promise<{ uid: number; gid: number } | null> {
+  try {
+    const { uid, gid } = await stat(path);
+    return uid === process.getuid?.() ? null : { uid, gid };
+  } catch (err) {
+    if (errorCode(err) === "ENOENT") return null;
+    throw err;
   }
 }
 

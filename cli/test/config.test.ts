@@ -46,8 +46,8 @@ async function runCli(
     env: { ...process.env, PH_CONFIG_PATH: configDir },
   });
   const [stdout, stderr] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
+    new Response(proc.stdout as ReadableStream).text(),
+    new Response(proc.stderr as ReadableStream).text(),
   ]);
   return { stdout, stderr, exitCode: await proc.exited };
 }
@@ -143,7 +143,7 @@ describe("config", () => {
 
     test.each(commands)(
       "%s exits 1 with the path and reason, leaving the file unchanged",
-      async (_name, args) => {
+      async (_name: string, args: string[]) => {
         const path = join(tmpDir, "config.json");
         await writeFile(path, CORRUPT, { mode: 0o600 });
 
@@ -168,7 +168,7 @@ describe("config", () => {
       ["environments as a list", '{"environments": []}', 'has no "environments" object'],
     ];
 
-    test.each(contents)("rejects %s", async (_name, content, reason) => {
+    test.each(contents)("rejects %s", async (_name: string, content: string | Uint8Array, reason: string) => {
       await writeFile(join(tmpDir, "config.json"), content);
       await expect(loadConfig()).rejects.toThrow(reason);
     });
@@ -221,7 +221,9 @@ describe("config", () => {
     test("removes its temporary file when the write fails", async () => {
       // A file cannot be renamed over a directory.
       await mkdir(join(tmpDir, "config.json"));
-      await expect(writeConfig(VALID_CONFIG)).rejects.toThrow();
+      await expect(writeConfig(VALID_CONFIG)).rejects.toThrow(
+        `Could not write config file ${join(tmpDir, "config.json")}`,
+      );
       expect(await readdir(tmpDir)).toEqual(["config.json"]);
     });
 
@@ -250,9 +252,9 @@ describe("config", () => {
       return path;
     }
 
-    test.each([0o644, 0o640, 0o604])(
+    test.each([0o644, 0o640, 0o604, 0o622])(
       "goes to stderr only, for mode %o, and changes nothing",
-      async (mode) => {
+      async (mode: number) => {
         const path = await writeWithMode(mode);
         const { stdout, stderr } = await capture(readConfig);
         expect(stderr).toContain(`chmod 600 ${path}`);

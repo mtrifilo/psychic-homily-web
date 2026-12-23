@@ -94,7 +94,7 @@ bun run src/entry.ts --env production submit artist '[...]'
 bun run src/entry.ts config set default_environment local
 ```
 
-Environments and their tokens are stored in `~/.psychic-homily/config.json` (`PH_CONFIG_PATH` names another directory). `ph` writes the file readable by its owner only, and warns on stderr when an existing one is readable by other users. A config file that exists but cannot be read or parsed stops every command that needs it with exit 1, and is never overwritten: fix it, or move it away and run `ph init` again.
+Environments and their tokens are stored in `~/.psychic-homily/config.json` (`PH_CONFIG_PATH` names another directory). `ph` writes the file readable by its owner only, and warns on stderr when an existing one is open to other users. A config file that exists but cannot be read or parsed stops every command that needs it with exit 1, and is never overwritten: fix it, or move it away and run `ph init` again.
 
 ### ISR revalidation (optional but recommended)
 
