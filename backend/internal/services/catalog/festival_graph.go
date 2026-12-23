@@ -24,8 +24,9 @@ import (
 // festivalGraphMaxNodes is the hard ceiling on lineup nodes. Festivals render
 // lineup-complete (no 30-node cap like the artist graph) per the PSY-1080
 // decision, but a runaway lineup must not produce an unbounded payload.
-// When the cap bites, the lineup ordering (tier rank, then position, then
-// name) decides who stays — headliners are never the ones dropped.
+// When the cap bites, the lineup ordering (festivalLineupOrderSQL: headliners,
+// then source position, then name) decides who stays, so headliners are never the
+// ones dropped.
 const festivalGraphMaxNodes = 150
 
 // festivalGraphClusterOtherID / Label are the fallback bucket for any lineup
@@ -50,27 +51,15 @@ var allowedFestivalEdgeTypes = map[string]bool{
 }
 
 // festivalGraphTierOrder fixes the cluster ordering (and Okabe-Ito
-// color_index assignment) from top of the bill down. Mirrors the CASE
-// ordering used by GetFestivalArtists.
-var festivalGraphTierOrder = []catalogm.BillingTier{
-	catalogm.BillingTierHeadliner,
-	catalogm.BillingTierSubHeadliner,
-	catalogm.BillingTierMidCard,
-	catalogm.BillingTierUndercard,
-	catalogm.BillingTierLocal,
-	catalogm.BillingTierDJ,
-	catalogm.BillingTierHost,
-}
+// color_index assignment): headliners, then the unranked rows.
+var festivalGraphTierOrder = catalogm.BillingTiers
 
 // festivalGraphTierLabels maps tiers to legend labels.
 var festivalGraphTierLabels = map[catalogm.BillingTier]string{
-	catalogm.BillingTierHeadliner:    "Headliner",
-	catalogm.BillingTierSubHeadliner: "Sub-headliner",
-	catalogm.BillingTierMidCard:      "Mid-card",
-	catalogm.BillingTierUndercard:    "Undercard",
-	catalogm.BillingTierLocal:        "Local",
-	catalogm.BillingTierDJ:           "DJ",
-	catalogm.BillingTierHost:         "Host",
+	catalogm.BillingTierHeadliner: "Headliner",
+	catalogm.BillingTierNotStated: "Not stated",
+	catalogm.BillingTierDJ:        "DJ",
+	catalogm.BillingTierHost:      "Host",
 }
 
 // festivalLineupRow is one artist on the festival's bill, joined with the
@@ -277,8 +266,8 @@ func splitFestivalEdgeTypes(resolved []string) (stored []string, wantCobill bool
 	return stored, wantCobill
 }
 
-// queryFestivalLineup lists the festival's bill in lineup order (tier rank,
-// then position, then name; artist id as the final determinism tiebreak),
+// queryFestivalLineup lists the festival's bill in lineup order
+// (festivalLineupOrderSQL),
 // capped at festivalGraphMaxNodes. (festival_id, artist_id) is UNIQUE per
 // migration 000039, so no dedup pass is needed.
 func (s *FestivalService) queryFestivalLineup(festivalID uint) ([]festivalLineupRow, error) {
@@ -291,19 +280,10 @@ func (s *FestivalService) queryFestivalLineup(festivalID uint) ([]festivalLineup
 			a.state AS state,
 			fa.billing_tier AS billing_tier
 		FROM festival_artists fa
+		JOIN festivals f ON f.id = fa.festival_id
 		JOIN artists a ON a.id = fa.artist_id
 		WHERE fa.festival_id = ?
-		ORDER BY
-			CASE fa.billing_tier
-				WHEN 'headliner' THEN 1
-				WHEN 'sub_headliner' THEN 2
-				WHEN 'mid_card' THEN 3
-				WHEN 'undercard' THEN 4
-				WHEN 'local' THEN 5
-				WHEN 'dj' THEN 6
-				WHEN 'host' THEN 7
-				ELSE 8
-			END ASC, fa.position ASC, a.name ASC, a.id ASC
+		ORDER BY ` + festivalLineupOrderSQL + `
 		LIMIT ?
 	`
 	var rows []festivalLineupRow

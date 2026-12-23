@@ -262,7 +262,7 @@ func MapReleaseError(err error) error {
 //
 // Festival/artist/venue not-found (and not-in-lineup / not-in-festival) all
 // map to 404; already-exists festival / already-in-lineup artist / already-
-// linked venue → 409.
+// linked venue → 409; an invalid billing_tier or lineup_order → 422.
 func MapFestivalError(err error) error {
 	var festivalErr *apperrors.FestivalError
 	if errors.As(err, &festivalErr) {
@@ -277,6 +277,9 @@ func MapFestivalError(err error) error {
 			apperrors.CodeFestivalArtistAlreadyInLineup,
 			apperrors.CodeFestivalVenueAlreadyInFestival:
 			return huma.Error409Conflict(festivalErr.Message)
+		case apperrors.CodeFestivalInvalidBillingTier,
+			apperrors.CodeFestivalInvalidLineupOrder:
+			return huma.Error422UnprocessableEntity(festivalErr.Message)
 		}
 	}
 	return nil

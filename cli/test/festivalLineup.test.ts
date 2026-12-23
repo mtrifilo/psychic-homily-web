@@ -1,0 +1,65 @@
+import { describe, test, expect } from "bun:test";
+import {
+  BILLING_TIER_VOCABULARY,
+  LINEUP_ORDER_VOCABULARY,
+  isValidBillingTier,
+  isValidLineupOrder,
+  lineupPosition,
+} from "../src/lib/festivalLineup";
+
+async function festivalSchema() {
+  const schema = await Bun.file(
+    new URL("../eval/batch-schema.json", import.meta.url).pathname,
+  ).json();
+  return schema.definitions.festival.properties;
+}
+
+describe("billing tier vocabulary", () => {
+  test("accepts only the stated levels", () => {
+    for (const tier of ["headliner", "not_stated", "dj", "host"]) {
+      expect(isValidBillingTier(tier)).toBe(true);
+    }
+    for (const tier of ["sub_headliner", "mid_card", "undercard", "local", "Headliner", ""]) {
+      expect(isValidBillingTier(tier)).toBe(false);
+    }
+  });
+
+  test("matches the batch schema's festival-artist enum", async () => {
+    const props = await festivalSchema();
+    expect(props.artists.items.properties.billing_tier.enum).toEqual([
+      ...BILLING_TIER_VOCABULARY,
+    ]);
+  });
+});
+
+describe("lineup order vocabulary", () => {
+  test("accepts source and unknown only", () => {
+    expect(isValidLineupOrder("source")).toBe(true);
+    expect(isValidLineupOrder("unknown")).toBe(true);
+    expect(isValidLineupOrder("poster")).toBe(false);
+    expect(isValidLineupOrder("")).toBe(false);
+  });
+
+  test("matches the batch schema's lineup_order enum", async () => {
+    const props = await festivalSchema();
+    expect(props.lineup_order.enum).toEqual([...LINEUP_ORDER_VOCABULARY]);
+  });
+});
+
+describe("lineupPosition", () => {
+  test("source order: an act without a position takes its index", () => {
+    expect(lineupPosition("source", undefined, 0)).toBe(0);
+    expect(lineupPosition("source", undefined, 4)).toBe(4);
+  });
+
+  test("an explicit position always wins", () => {
+    expect(lineupPosition("source", 9, 2)).toBe(9);
+    expect(lineupPosition("unknown", 3, 2)).toBe(3);
+    expect(lineupPosition(undefined, 0, 2)).toBe(0);
+  });
+
+  test("no known order: nothing is sent, so the lineup reads A to Z", () => {
+    expect(lineupPosition("unknown", undefined, 2)).toBeUndefined();
+    expect(lineupPosition(undefined, undefined, 2)).toBeUndefined();
+  });
+});

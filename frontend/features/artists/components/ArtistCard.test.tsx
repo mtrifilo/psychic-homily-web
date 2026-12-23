@@ -1,8 +1,10 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { screen } from '@testing-library/react'
 import { renderWithProviders } from '@/test/utils'
 import { ArtistCard } from './ArtistCard'
 import type { ArtistListItem } from '../types'
+
+vi.mock('next/link', () => import('@/test/mocks/nextLink'))
 
 function makeArtist(overrides: Partial<ArtistListItem> = {}): ArtistListItem {
   return {
@@ -137,4 +139,37 @@ describe('ArtistCard', () => {
 
     expect(screen.getByRole('article')).toBeInTheDocument()
   })
+})
+
+describe('ArtistCard full-page prefetch', () => {
+  const prefetchOfLinks = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll('a[href="/artists/test-artist"]'), link =>
+      link.getAttribute('data-prefetch')
+    )
+
+  it.each(['compact', 'comfortable', 'expanded'] as const)(
+    'prefetches the whole artist page when asked, at %s density',
+    density => {
+      const { container } = renderWithProviders(
+        <ArtistCard artist={makeArtist()} density={density} prefetchFullPage />
+      )
+
+      const prefetch = prefetchOfLinks(container)
+      expect(prefetch.length).toBeGreaterThan(0)
+      expect(prefetch.every(value => value === 'true')).toBe(true)
+    }
+  )
+
+  it.each(['compact', 'comfortable', 'expanded'] as const)(
+    "keeps Next's default prefetch otherwise, at %s density",
+    density => {
+      const { container } = renderWithProviders(
+        <ArtistCard artist={makeArtist()} density={density} />
+      )
+
+      const prefetch = prefetchOfLinks(container)
+      expect(prefetch.length).toBeGreaterThan(0)
+      expect(prefetch.every(value => value === 'default')).toBe(true)
+    }
+  )
 })

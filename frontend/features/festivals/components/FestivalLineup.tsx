@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils'
 import type { FestivalArtist, BillingTier } from '../types'
 import {
   BILLING_TIER_ORDER,
+  displayBillingTier,
   getBillingTierLabel,
 } from '../types'
 
@@ -33,7 +34,7 @@ function groupByTier(artists: FestivalArtist[]): TierGroup[] {
   const tierMap = new Map<string, FestivalArtist[]>()
 
   for (const artist of artists) {
-    const tier = artist.billing_tier || 'mid_card'
+    const tier = displayBillingTier(artist.billing_tier)
     if (!tierMap.has(tier)) {
       tierMap.set(tier, [])
     }
@@ -46,13 +47,6 @@ function groupByTier(artists: FestivalArtist[]): TierGroup[] {
     const tierArtists = tierMap.get(tier)
     if (tierArtists && tierArtists.length > 0) {
       groups.push({ tier, artists: tierArtists })
-    }
-  }
-
-  // Include any unrecognized tiers at the end
-  for (const [tier, tierArtists] of tierMap) {
-    if (!BILLING_TIER_ORDER.includes(tier as BillingTier) && tierArtists.length > 0) {
-      groups.push({ tier: tier as BillingTier, artists: tierArtists })
     }
   }
 
@@ -72,8 +66,10 @@ function formatDayLabel(dateStr: string): string {
 }
 
 /**
- * Tiered lineup display component that visually represents festival billing.
- * Headliners get large text, sub-headliners medium, and lower tiers progressively smaller.
+ * Lineup display grouped by the billing level the source states. Headliners
+ * get large text; acts with no stated level keep the API's order (the
+ * source's order, else A to Z) under no heading, so the page never shows a
+ * level nobody stated; DJs and hosts are listed under their role.
  * Artists are links to their artist pages.
  */
 export function FestivalLineup({ artists, multiDay = false }: FestivalLineupProps) {
@@ -155,27 +151,23 @@ function TierSection({ tierGroup }: { tierGroup: TierGroup }) {
 
   return (
     <div>
-      <h4
-        className={cn(
-          'mb-3',
-          tier === 'headliner' && 'text-xs font-bold text-link',
-          tier === 'sub_headliner' && 'text-xs font-semibold text-muted-foreground',
-          tier !== 'headliner' &&
-            tier !== 'sub_headliner' &&
-            'text-xs font-medium text-muted-foreground/70'
-        )}
-      >
-        {getBillingTierLabel(tier)}
-      </h4>
+      {tier !== 'not_stated' && (
+        <h4
+          className={cn(
+            'mb-3',
+            tier === 'headliner'
+              ? 'text-xs font-bold text-link'
+              : 'text-xs font-medium text-muted-foreground/70'
+          )}
+        >
+          {getBillingTierLabel(tier)}
+        </h4>
+      )}
 
       <div
         className={cn(
           'flex flex-wrap items-baseline',
-          tier === 'headliner' && 'gap-x-6 gap-y-2',
-          tier === 'sub_headliner' && 'gap-x-4 gap-y-1.5',
-          tier !== 'headliner' &&
-            tier !== 'sub_headliner' &&
-            'gap-x-3 gap-y-1'
+          tier === 'headliner' ? 'gap-x-6 gap-y-2' : 'gap-x-3 gap-y-1'
         )}
       >
         {artists.map((artist, idx) => (
@@ -186,13 +178,9 @@ function TierSection({ tierGroup }: { tierGroup: TierGroup }) {
                 'transition-colors hover:text-link',
                 tier === 'headliner' &&
                   'text-xl md:text-2xl font-black text-foreground',
-                tier === 'sub_headliner' &&
-                  'text-lg md:text-xl font-bold text-foreground/90',
-                tier === 'mid_card' &&
+                tier === 'not_stated' &&
                   'text-base font-semibold text-foreground/80',
-                tier === 'undercard' &&
-                  'text-sm font-medium text-foreground/70',
-                (tier === 'local' || tier === 'dj' || tier === 'host') &&
+                (tier === 'dj' || tier === 'host') &&
                   'text-sm font-normal text-muted-foreground'
               )}
             >
@@ -204,9 +192,7 @@ function TierSection({ tierGroup }: { tierGroup: TierGroup }) {
                   'mx-1 select-none',
                   tier === 'headliner'
                     ? 'text-primary/30 text-xl'
-                    : tier === 'sub_headliner'
-                      ? 'text-muted-foreground/30 text-lg'
-                      : 'text-muted-foreground/20 text-sm'
+                    : 'text-muted-foreground/20 text-sm'
                 )}
               >
                 {'\u00b7'}

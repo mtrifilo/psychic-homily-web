@@ -60,5 +60,28 @@ func TestCheckedInExamplesClearTheGate(t *testing.T) {
 		var input FestivalInput
 		require.NoError(t, json.Unmarshal(raw, &input), path)
 		assert.NoError(t, validateFestivalURLs(&input), path)
+		assert.NoError(t, validateLineupInput(&input), path)
 	}
+}
+
+func TestValidateLineupInput(t *testing.T) {
+	assert.NoError(t, validateLineupInput(&FestivalInput{Name: "Fest", Lineup: []LineupArtistInput{
+		{Artist: "A", BillingTier: "headliner"},
+		{Artist: "B"},
+		{Artist: "C", BillingTier: "not_stated"},
+		{Artist: "D", BillingTier: "dj"},
+		{Artist: "E", BillingTier: "host"},
+	}}))
+	assert.NoError(t, validateLineupInput(&FestivalInput{Name: "Fest", LineupOrder: "source"}))
+
+	for _, tier := range []string{"sub_headliner", "mid_card", "undercard", "local"} {
+		err := validateLineupInput(&FestivalInput{Name: "Fest", Lineup: []LineupArtistInput{{Artist: "Guessed", BillingTier: tier}}})
+		require.Error(t, err, tier)
+		assert.Contains(t, err.Error(), "Guessed")
+		assert.Contains(t, err.Error(), tier)
+	}
+
+	err := validateLineupInput(&FestivalInput{Name: "Fest", LineupOrder: "poster"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "lineup_order")
 }

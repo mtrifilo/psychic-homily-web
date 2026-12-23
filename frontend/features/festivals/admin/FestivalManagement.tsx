@@ -69,6 +69,7 @@ import {
   formatFestivalDates,
   BILLING_TIERS,
   BILLING_TIER_LABELS,
+  displayBillingTier,
   getBillingTierLabel,
   type FestivalDetail,
   type FestivalStatus,
@@ -843,8 +844,10 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
   })
 
   // Add artist form state
-  const [addBillingTier, setAddBillingTier] = useState('mid_card')
-  const [addPosition, setAddPosition] = useState('0')
+  const [addBillingTier, setAddBillingTier] = useState('not_stated')
+  // Empty sends no position: the API then appends the act in a source-order
+  // lineup instead of putting it first.
+  const [addPosition, setAddPosition] = useState('')
   const [addDayDate, setAddDayDate] = useState('')
   const [addStage, setAddStage] = useState('')
   const [addSetTime, setAddSetTime] = useState('')
@@ -893,7 +896,7 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
 
   const openEditArtist = useCallback((artist: FestivalArtist) => {
     setEditingArtist(artist)
-    setEditBillingTier(artist.billing_tier)
+    setEditBillingTier(displayBillingTier(artist.billing_tier))
     setEditPosition(artist.position.toString())
     setEditDayDate(artist.day_date || '')
     setEditStage(artist.stage || '')

@@ -206,6 +206,24 @@ func (s *FestivalHandlerIntegrationSuite) TestUpdateFestival_Success() {
 	s.Equal("Updated Festival", resp.Body.Name)
 }
 
+func (s *FestivalHandlerIntegrationSuite) TestUpdateFestival_LineupOrder() {
+	admin := testhelpers.CreateAdminUser(s.deps.DB)
+	festival := s.createFestivalViaService("Lineup Order Festival")
+	ctx := testhelpers.CtxWithUser(admin)
+
+	source := "source"
+	req := &UpdateFestivalRequest{FestivalID: fmt.Sprintf("%d", festival.ID)}
+	req.Body.LineupOrder = &source
+	resp, err := s.handler.UpdateFestivalHandler(ctx, req)
+	s.Require().NoError(err)
+	s.Equal("source", resp.Body.LineupOrder)
+
+	bad := "poster"
+	req.Body.LineupOrder = &bad
+	_, err = s.handler.UpdateFestivalHandler(ctx, req)
+	testhelpers.AssertHumaError(s.T(), err, 422)
+}
+
 func (s *FestivalHandlerIntegrationSuite) TestUpdateFestival_NotFound() {
 	admin := testhelpers.CreateAdminUser(s.deps.DB)
 	ctx := testhelpers.CtxWithUser(admin)
@@ -311,6 +329,34 @@ func (s *FestivalHandlerIntegrationSuite) TestAddFestivalArtist_MissingArtistID(
 	testhelpers.AssertHumaError(s.T(), err, 422)
 }
 
+func (s *FestivalHandlerIntegrationSuite) TestAddFestivalArtist_GuessedLevelIs422() {
+	admin := testhelpers.CreateAdminUser(s.deps.DB)
+	festival := s.createFestivalViaService("Guessed Level Handler Festival")
+	artistID := s.createArtistViaArtistService("Guessed Level Artist")
+
+	ctx := testhelpers.CtxWithUser(admin)
+	req := &AddFestivalArtistHandlerRequest{FestivalID: fmt.Sprintf("%d", festival.ID)}
+	req.Body.ArtistID = artistID
+	req.Body.BillingTier = "mid_card"
+
+	_, err := s.handler.AddFestivalArtistHandler(ctx, req)
+	testhelpers.AssertHumaError(s.T(), err, 422)
+}
+
+func (s *FestivalHandlerIntegrationSuite) TestAddFestivalArtist_DefaultsToNotStated() {
+	admin := testhelpers.CreateAdminUser(s.deps.DB)
+	festival := s.createFestivalViaService("Default Level Handler Festival")
+	artistID := s.createArtistViaArtistService("Default Level Artist")
+
+	ctx := testhelpers.CtxWithUser(admin)
+	req := &AddFestivalArtistHandlerRequest{FestivalID: fmt.Sprintf("%d", festival.ID)}
+	req.Body.ArtistID = artistID
+
+	resp, err := s.handler.AddFestivalArtistHandler(ctx, req)
+	s.Require().NoError(err)
+	s.Equal("not_stated", resp.Body.BillingTier)
+}
+
 // --- UpdateFestivalArtistHandler ---
 
 func (s *FestivalHandlerIntegrationSuite) TestUpdateFestivalArtist_Success() {
@@ -320,7 +366,7 @@ func (s *FestivalHandlerIntegrationSuite) TestUpdateFestivalArtist_Success() {
 
 	_, err := s.deps.FestivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{
 		ArtistID:    artistID,
-		BillingTier: "undercard",
+		BillingTier: "not_stated",
 	})
 	s.Require().NoError(err)
 

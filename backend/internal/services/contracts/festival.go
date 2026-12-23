@@ -26,6 +26,8 @@ type CreateFestivalRequest struct {
 	FlyerURL     *string          `json:"flyer_url"`
 	Status       string           `json:"status"`
 	Social       *json.RawMessage `json:"social"`
+	// LineupOrder is "source" or "unknown"; empty means "unknown".
+	LineupOrder string `json:"lineup_order"`
 }
 
 // UpdateFestivalRequest represents the data that can be updated on a festival
@@ -45,6 +47,7 @@ type UpdateFestivalRequest struct {
 	FlyerURL     *string          `json:"flyer_url"`
 	Status       *string          `json:"status"`
 	Social       *json.RawMessage `json:"social"`
+	LineupOrder  *string          `json:"lineup_order"`
 }
 
 // FestivalDetailResponse represents the festival data returned to clients
@@ -66,10 +69,13 @@ type FestivalDetailResponse struct {
 	FlyerURL     *string          `json:"flyer_url"`
 	Status       string           `json:"status"`
 	Social       *json.RawMessage `json:"social"`
-	ArtistCount  int              `json:"artist_count"`
-	VenueCount   int              `json:"venue_count"`
-	CreatedAt    time.Time        `json:"created_at"`
-	UpdatedAt    time.Time        `json:"updated_at"`
+	// LineupOrder says what each lineup row's position means: "source" (the
+	// order on the poster or lineup page) or "unknown" (none known; A to Z).
+	LineupOrder string    `json:"lineup_order"`
+	ArtistCount int       `json:"artist_count"`
+	VenueCount  int       `json:"venue_count"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // FestivalListResponse represents a festival in list views
@@ -121,11 +127,13 @@ type ArtistFestivalListResponse struct {
 	Stage       *string `json:"stage"`
 }
 
-// AddFestivalArtistRequest represents the data needed to add an artist to a festival
+// AddFestivalArtistRequest represents the data needed to add an artist to a
+// festival. A nil Position means not given: the act goes after the festival's
+// current last position when its lineup_order is "source", else to 0.
 type AddFestivalArtistRequest struct {
 	ArtistID    uint    `json:"artist_id" validate:"required"`
 	BillingTier string  `json:"billing_tier"`
-	Position    int     `json:"position"`
+	Position    *int    `json:"position"`
 	DayDate     *string `json:"day_date"`
 	Stage       *string `json:"stage"`
 	SetTime     *string `json:"set_time"`

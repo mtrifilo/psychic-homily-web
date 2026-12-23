@@ -55,6 +55,7 @@ type FestivalInput struct {
 	Website      string              `json:"website"`
 	TicketURL    string              `json:"ticket_url"`
 	Description  string              `json:"description"`
+	LineupOrder  string              `json:"lineup_order"`
 	Venues       []VenueInput        `json:"venues"`
 	Lineup       []LineupArtistInput `json:"lineup"`
 }
@@ -65,12 +66,15 @@ type VenueInput struct {
 	IsPrimary bool   `json:"is_primary"`
 }
 
-// LineupArtistInput represents an artist in the lineup JSON input
+// LineupArtistInput represents an artist in the lineup JSON input. Position
+// may be left out: the festival service then puts the act after the current
+// last one when the festival's lineup_order is "source", so a file listed in
+// poster order keeps that order.
 type LineupArtistInput struct {
 	Artist      string `json:"artist"`
 	BillingTier string `json:"billing_tier"`
 	Day         string `json:"day"`
-	Position    int    `json:"position"`
+	Position    *int   `json:"position"`
 	Stage       string `json:"stage"`
 	SetTime     string `json:"set_time"`
 }
@@ -143,6 +147,12 @@ func runFileImport(database *gorm.DB, festivalService *catalog.FestivalService, 
 		log.Fatalf("Missing required fields: name, series_slug, edition_year, start_date, end_date")
 	}
 
+	// Before any write and before the dry-run gate: a lineup entry the service
+	// would refuse must not first create its artist, nor pass a dry run.
+	if err := validateLineupInput(&input); err != nil {
+		log.Fatalf("%v", err)
+	}
+
 	stats := &importStats{}
 
 	fmt.Printf("Festival: %s (%s %d)\n", input.Name, input.SeriesSlug, input.EditionYear)
@@ -186,6 +196,22 @@ func runFileImport(database *gorm.DB, festivalService *catalog.FestivalService, 
 	printSummary(stats)
 }
 
+// validateLineupInput refuses a lineup_order or billing_tier the festival
+// service would reject. Empty values are allowed: the service defaults them
+// to "unknown" and "not_stated".
+func validateLineupInput(input *FestivalInput) error {
+	if input.LineupOrder != "" && !catalogm.FestivalLineupOrder(input.LineupOrder).IsValid() {
+		return fmt.Errorf("festival %q: invalid lineup_order %q: must be source or unknown", input.Name, input.LineupOrder)
+	}
+	for _, entry := range input.Lineup {
+		if entry.BillingTier != "" && !catalogm.BillingTier(entry.BillingTier).IsValid() {
+			return fmt.Errorf("festival %q: artist %q has invalid billing_tier %q: must be headliner, not_stated, dj or host",
+				input.Name, entry.Artist, entry.BillingTier)
+		}
+	}
+	return nil
+}
+
 // validateFestivalURLs holds the two festival columns that become an href to the
 // scheme rule, because this CLI calls the service directly and so meets none of
 // the handler's validation.
@@ -223,6 +249,9 @@ func createFestivalFromInput(database *gorm.DB, festivalService *catalog.Festiva
 	if existing != nil {
 		fmt.Printf("[EXISTS] Festival '%s' already exists (ID: %d, slug: %s)\n", existing.Name, existing.ID, existing.Slug)
 		fmt.Println("         Will add lineup entries to existing festival.")
+		if input.LineupOrder != "" && input.LineupOrder != string(existing.LineupOrder) {
+			fmt.Printf("         lineup_order %q is not applied; the festival keeps %q.\n", input.LineupOrder, existing.LineupOrder)
+		}
 		fmt.Println()
 		return existing.ID
 	}
@@ -264,6 +293,7 @@ func createFestivalFromInput(database *gorm.DB, festivalService *catalog.Festiva
 		StartDate:   input.StartDate,
 		EndDate:     input.EndDate,
 		Status:      string(catalogm.FestivalStatusAnnounced),
+		LineupOrder: input.LineupOrder,
 	}
 
 	if input.Description != "" {
@@ -468,6 +498,11 @@ func runInteractiveMode(database *gorm.DB, festivalService *catalog.FestivalServ
 	website := promptStringOptional(reader, "Website URL (optional)")
 	ticketURL := promptStringOptional(reader, "Ticket URL (optional)")
 	description := promptStringOptional(reader, "Description (optional)")
+	lineupOrder := promptStringWithDefault(reader, "Lineup order (source = you enter acts in poster order, unknown = reads A to Z)", "unknown")
+	for !catalogm.FestivalLineupOrder(lineupOrder).IsValid() {
+		fmt.Println("  Lineup order must be source or unknown.")
+		lineupOrder = promptStringWithDefault(reader, "Lineup order (source/unknown)", "unknown")
+	}
 
 	input := &FestivalInput{
 		Name:         name,
@@ -482,6 +517,7 @@ func runInteractiveMode(database *gorm.DB, festivalService *catalog.FestivalServ
 		Website:      website,
 		TicketURL:    ticketURL,
 		Description:  description,
+		LineupOrder:  lineupOrder,
 	}
 
 	fmt.Println()
@@ -508,17 +544,20 @@ func runInteractiveMode(database *gorm.DB, festivalService *catalog.FestivalServ
 			break
 		}
 
-		billingTier := promptStringWithDefault(reader, "Billing tier (headliner/sub_headliner/mid_card/undercard/local/dj/host)", "mid_card")
+		billingTier := promptStringWithDefault(reader, "Billing tier (headliner/not_stated/dj/host)", "not_stated")
+		for !catalogm.BillingTier(billingTier).IsValid() {
+			fmt.Println("  Billing tier must be headliner, not_stated, dj or host.")
+			billingTier = promptStringWithDefault(reader, "Billing tier (headliner/not_stated/dj/host)", "not_stated")
+		}
 		day := promptStringOptional(reader, "Day (YYYY-MM-DD, optional)")
-		posStr := promptStringWithDefault(reader, "Position (0 = first in tier)", "0")
-		position, _ := strconv.Atoi(posStr)
 		stage := promptStringOptional(reader, "Stage (optional)")
 
+		// No position: with lineup order "source" each act goes after the
+		// last one, so the entry order is the lineup order.
 		entry := LineupArtistInput{
 			Artist:      artistName,
 			BillingTier: billingTier,
 			Day:         day,
-			Position:    position,
 			Stage:       stage,
 		}
 

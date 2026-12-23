@@ -84,8 +84,8 @@ func (s *FestivalIntelligenceHandlerSuite) TestGetSimilarFestivals_Success() {
 	for i := 0; i < 4; i++ {
 		name := fmt.Sprintf("Shared Intel %d", i)
 		artist := testhelpers.CreateArtist(s.deps.DB, name)
-		_, _ = s.deps.FestivalService.AddFestivalArtist(f1.ID, &contracts.AddFestivalArtistRequest{ArtistID: artist.ID, BillingTier: "mid_card"})
-		_, _ = s.deps.FestivalService.AddFestivalArtist(f2.ID, &contracts.AddFestivalArtistRequest{ArtistID: artist.ID, BillingTier: "mid_card"})
+		_, _ = s.deps.FestivalService.AddFestivalArtist(f1.ID, &contracts.AddFestivalArtistRequest{ArtistID: artist.ID, BillingTier: "not_stated"})
+		_, _ = s.deps.FestivalService.AddFestivalArtist(f2.ID, &contracts.AddFestivalArtistRequest{ArtistID: artist.ID, BillingTier: "not_stated"})
 	}
 
 	req := &GetSimilarFestivalsRequest{FestivalID: fmt.Sprintf("%d", f1.ID), Limit: 10}
@@ -105,8 +105,8 @@ func (s *FestivalIntelligenceHandlerSuite) TestGetSimilarFestivals_LimitParamete
 		other := s.createFestival(fmt.Sprintf("Limit Target %d", j), fmt.Sprintf("lt%d", j), 2026)
 		for i := 0; i < 3; i++ {
 			a := testhelpers.CreateArtist(s.deps.DB, fmt.Sprintf("LimitShared %d-%d", j, i))
-			_, _ = s.deps.FestivalService.AddFestivalArtist(f1.ID, &contracts.AddFestivalArtistRequest{ArtistID: a.ID, BillingTier: "mid_card"})
-			_, _ = s.deps.FestivalService.AddFestivalArtist(other.ID, &contracts.AddFestivalArtistRequest{ArtistID: a.ID, BillingTier: "mid_card"})
+			_, _ = s.deps.FestivalService.AddFestivalArtist(f1.ID, &contracts.AddFestivalArtistRequest{ArtistID: a.ID, BillingTier: "not_stated"})
+			_, _ = s.deps.FestivalService.AddFestivalArtist(other.ID, &contracts.AddFestivalArtistRequest{ArtistID: a.ID, BillingTier: "not_stated"})
 		}
 	}
 
@@ -133,7 +133,7 @@ func (s *FestivalIntelligenceHandlerSuite) TestGetFestivalOverlap_Success() {
 
 	a := testhelpers.CreateArtist(s.deps.DB, "Overlap Shared")
 	_, _ = s.deps.FestivalService.AddFestivalArtist(f1.ID, &contracts.AddFestivalArtistRequest{ArtistID: a.ID, BillingTier: "headliner"})
-	_, _ = s.deps.FestivalService.AddFestivalArtist(f2.ID, &contracts.AddFestivalArtistRequest{ArtistID: a.ID, BillingTier: "mid_card"})
+	_, _ = s.deps.FestivalService.AddFestivalArtist(f2.ID, &contracts.AddFestivalArtistRequest{ArtistID: a.ID, BillingTier: "not_stated"})
 
 	req := &GetFestivalOverlapRequest{
 		FestivalAID: fmt.Sprintf("%d", f1.ID),

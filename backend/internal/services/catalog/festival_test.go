@@ -163,6 +163,38 @@ func (suite *FestivalServiceIntegrationTestSuite) TestCreateFestival_DefaultStat
 
 	suite.Require().NoError(err)
 	suite.Equal("announced", resp.Status)
+	suite.Equal("unknown", resp.LineupOrder)
+}
+
+func (suite *FestivalServiceIntegrationTestSuite) TestCreateFestival_LineupOrderSource() {
+	resp, err := suite.festivalService.CreateFestival(&contracts.CreateFestivalRequest{
+		Name:        "Poster Order Fest",
+		SeriesSlug:  "poster-order-fest",
+		EditionYear: 2026,
+		StartDate:   "2026-06-01",
+		EndDate:     "2026-06-03",
+		LineupOrder: "source",
+	})
+
+	suite.Require().NoError(err)
+	suite.Equal("source", resp.LineupOrder)
+}
+
+func (suite *FestivalServiceIntegrationTestSuite) TestCreateFestival_InvalidLineupOrder() {
+	resp, err := suite.festivalService.CreateFestival(&contracts.CreateFestivalRequest{
+		Name:        "Bad Order Fest",
+		SeriesSlug:  "bad-order-fest",
+		EditionYear: 2026,
+		StartDate:   "2026-06-01",
+		EndDate:     "2026-06-03",
+		LineupOrder: "poster",
+	})
+
+	suite.Require().Error(err)
+	suite.Nil(resp)
+	var festErr *apperrors.FestivalError
+	suite.Require().ErrorAs(err, &festErr)
+	suite.Equal(apperrors.CodeFestivalInvalidLineupOrder, festErr.Code)
 }
 
 func (suite *FestivalServiceIntegrationTestSuite) TestCreateFestival_CustomStatus() {
@@ -422,6 +454,26 @@ func (suite *FestivalServiceIntegrationTestSuite) TestUpdateFestival_BasicFields
 	suite.Equal("confirmed", resp.Status)
 }
 
+func (suite *FestivalServiceIntegrationTestSuite) TestUpdateFestival_LineupOrder() {
+	created := suite.createBasicFestival("Order Update Festival")
+	suite.Equal("unknown", created.LineupOrder)
+
+	source := "source"
+	resp, err := suite.festivalService.UpdateFestival(created.ID, &contracts.UpdateFestivalRequest{LineupOrder: &source})
+	suite.Require().NoError(err)
+	suite.Equal("source", resp.LineupOrder)
+
+	bad := "alphabetical"
+	_, err = suite.festivalService.UpdateFestival(created.ID, &contracts.UpdateFestivalRequest{LineupOrder: &bad})
+	var festErr *apperrors.FestivalError
+	suite.Require().ErrorAs(err, &festErr)
+	suite.Equal(apperrors.CodeFestivalInvalidLineupOrder, festErr.Code)
+
+	reread, err := suite.festivalService.GetFestival(created.ID)
+	suite.Require().NoError(err)
+	suite.Equal("source", reread.LineupOrder, "a rejected update must not change the stored order")
+}
+
 // TestFestivalMetroWritePaths covers the PSY-1278 derived-metro stamps: create
 // sets it from the location, a relocating update recomputes it from the
 // EFFECTIVE merged location, and relocating to an unresolvable place clears it
@@ -580,7 +632,7 @@ func (suite *FestivalServiceIntegrationTestSuite) TestAddFestivalArtist_Success(
 	resp, err := suite.festivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{
 		ArtistID:    artist.ID,
 		BillingTier: "headliner",
-		Position:    0,
+		Position:    intPtr(0),
 		DayDate:     strPtrFestival("2026-03-07"),
 		Stage:       strPtrFestival("Main Stage"),
 	})
@@ -605,7 +657,27 @@ func (suite *FestivalServiceIntegrationTestSuite) TestAddFestivalArtist_DefaultB
 	})
 
 	suite.Require().NoError(err)
-	suite.Equal("mid_card", resp.BillingTier)
+	suite.Equal("not_stated", resp.BillingTier)
+}
+
+func (suite *FestivalServiceIntegrationTestSuite) TestAddFestivalArtist_RejectsGuessedLevels() {
+	festival := suite.createBasicFestival("Guessed Level Festival")
+	artist := suite.createTestArtistForFestival("Guessed Level Band")
+
+	for _, tier := range []string{"sub_headliner", "mid_card", "undercard", "local", "Headliner"} {
+		resp, err := suite.festivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{
+			ArtistID: artist.ID, BillingTier: tier,
+		})
+		suite.Require().Error(err, tier)
+		suite.Nil(resp, tier)
+		var festErr *apperrors.FestivalError
+		suite.Require().ErrorAs(err, &festErr, tier)
+		suite.Equal(apperrors.CodeFestivalInvalidBillingTier, festErr.Code, tier)
+	}
+
+	lineup, err := suite.festivalService.GetFestivalArtists(festival.ID, nil)
+	suite.Require().NoError(err)
+	suite.Empty(lineup)
 }
 
 func (suite *FestivalServiceIntegrationTestSuite) TestAddFestivalArtist_FestivalNotFound() {
@@ -635,7 +707,7 @@ func (suite *FestivalServiceIntegrationTestSuite) TestAddFestivalArtist_Duplicat
 	artist := suite.createTestArtistForFestival("Already Booked")
 
 	_, err := suite.festivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{
-		ArtistID: artist.ID, BillingTier: "mid_card",
+		ArtistID: artist.ID, BillingTier: "not_stated",
 	})
 	suite.Require().NoError(err)
 
@@ -649,33 +721,131 @@ func (suite *FestivalServiceIntegrationTestSuite) TestAddFestivalArtist_Duplicat
 	suite.Equal(apperrors.CodeFestivalArtistAlreadyInLineup, festErr.Code)
 }
 
-func (suite *FestivalServiceIntegrationTestSuite) TestGetFestivalArtists_OrderedByBillingTier() {
+// In a source-order edition the lineup reads headliners first, then the
+// source's order (position), then A to Z; not_stated, dj and host interleave
+// by position because only a headliner is a stated rank.
+func (suite *FestivalServiceIntegrationTestSuite) TestGetFestivalArtists_HeadlinersThenPositionThenName() {
 	festival := suite.createBasicFestival("Ordered Lineup Festival")
-	headliner := suite.createTestArtistForFestival("Headliner")
-	undercard := suite.createTestArtistForFestival("Undercard")
-	local := suite.createTestArtistForFestival("Local Opener")
+	source := "source"
+	_, err := suite.festivalService.UpdateFestival(festival.ID, &contracts.UpdateFestivalRequest{LineupOrder: &source})
+	suite.Require().NoError(err)
+	add := func(name, tier string, position int) {
+		artist := suite.createTestArtistForFestival(name)
+		_, err := suite.festivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{
+			ArtistID: artist.ID, BillingTier: tier, Position: intPtr(position),
+		})
+		suite.Require().NoError(err)
+	}
+	// Added out of order so insertion order cannot pass for the sort.
+	add("Zebra Not Stated", "not_stated", 2)
+	add("Second Headliner", "headliner", 1)
+	add("Host Act", "host", 1)
+	add("Apple Not Stated", "not_stated", 2)
+	add("First Headliner", "headliner", 0)
+	add("DJ Act", "dj", 3)
+	add("Mango Not Stated", "not_stated", 0)
 
-	// Add in reverse order to test ordering
+	resp, err := suite.festivalService.GetFestivalArtists(festival.ID, nil)
+
+	suite.Require().NoError(err)
+	names := make([]string, len(resp))
+	for i, r := range resp {
+		names[i] = r.ArtistName
+	}
+	suite.Equal([]string{
+		"First Headliner",
+		"Second Headliner",
+		"Mango Not Stated",
+		"Host Act",
+		"Apple Not Stated",
+		"Zebra Not Stated",
+		"DJ Act",
+	}, names)
+	suite.Equal("not_stated", resp[2].BillingTier)
+	suite.Equal(0, resp[2].Position)
+}
+
+// An act added without a position to a source-order edition goes after the
+// current last act, so a later addition never jumps ahead of the poster's
+// order; an explicit position is kept as given.
+func (suite *FestivalServiceIntegrationTestSuite) TestAddFestivalArtist_OmittedPositionAppendsInSourceOrder() {
+	festival := suite.createBasicFestival("Append Festival")
+	source := "source"
+	_, err := suite.festivalService.UpdateFestival(festival.ID, &contracts.UpdateFestivalRequest{LineupOrder: &source})
+	suite.Require().NoError(err)
+
+	add := func(name string, position *int) int {
+		artist := suite.createTestArtistForFestival(name)
+		resp, err := suite.festivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{
+			ArtistID: artist.ID, Position: position,
+		})
+		suite.Require().NoError(err)
+		return resp.Position
+	}
+
+	suite.Equal(0, add("Zed First", nil))
+	suite.Equal(1, add("Yak Second", nil))
+	suite.Equal(5, add("Xylo Explicit", intPtr(5)))
+	suite.Equal(6, add("Aardvark Late", nil))
+
+	lineup, err := suite.festivalService.GetFestivalArtists(festival.ID, nil)
+	suite.Require().NoError(err)
+	names := make([]string, len(lineup))
+	for i, fa := range lineup {
+		names[i] = fa.ArtistName
+	}
+	suite.Equal([]string{"Zed First", "Yak Second", "Xylo Explicit", "Aardvark Late"}, names)
+}
+
+// In an edition whose order is unknown an omitted position stays 0.
+func (suite *FestivalServiceIntegrationTestSuite) TestAddFestivalArtist_OmittedPositionIsZeroWhenOrderUnknown() {
+	festival := suite.createBasicFestival("Unknown Order Festival")
+	for _, name := range []string{"First Act", "Second Act"} {
+		artist := suite.createTestArtistForFestival(name)
+		resp, err := suite.festivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{ArtistID: artist.ID})
+		suite.Require().NoError(err)
+		suite.Equal(0, resp.Position)
+	}
+}
+
+// An edition whose order is unknown reads A to Z after the headliners, even
+// when its rows carry positions nobody has checked against a source.
+func (suite *FestivalServiceIntegrationTestSuite) TestGetFestivalArtists_NoOrderReadsAToZ() {
+	festival := suite.createBasicFestival("Alphabetical Lineup Festival")
+	suite.Equal("unknown", festival.LineupOrder)
+	for i, name := range []string{"Cherry", "Apple", "Banana"} {
+		artist := suite.createTestArtistForFestival(name)
+		_, err := suite.festivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{
+			ArtistID: artist.ID, Position: intPtr(i),
+		})
+		suite.Require().NoError(err)
+	}
+	headliner := suite.createTestArtistForFestival("Zed Headliner")
 	_, err := suite.festivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{
-		ArtistID: local.ID, BillingTier: "local", Position: 0,
-	})
-	suite.Require().NoError(err)
-	_, err = suite.festivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{
-		ArtistID: headliner.ID, BillingTier: "headliner", Position: 0,
-	})
-	suite.Require().NoError(err)
-	_, err = suite.festivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{
-		ArtistID: undercard.ID, BillingTier: "undercard", Position: 0,
+		ArtistID: headliner.ID, BillingTier: "headliner",
 	})
 	suite.Require().NoError(err)
 
 	resp, err := suite.festivalService.GetFestivalArtists(festival.ID, nil)
 
 	suite.Require().NoError(err)
-	suite.Require().Len(resp, 3)
-	suite.Equal("headliner", resp[0].BillingTier)
-	suite.Equal("undercard", resp[1].BillingTier)
-	suite.Equal("local", resp[2].BillingTier)
+	names := make([]string, len(resp))
+	for i, r := range resp {
+		names[i] = r.ArtistName
+	}
+	suite.Equal([]string{"Zed Headliner", "Apple", "Banana", "Cherry"}, names)
+	for _, r := range resp[1:] {
+		suite.Equal("not_stated", r.BillingTier)
+	}
+
+	// The festival graph shares the lineup order.
+	graphRows, err := suite.festivalService.queryFestivalLineup(festival.ID)
+	suite.Require().NoError(err)
+	graphNames := make([]string, len(graphRows))
+	for i, r := range graphRows {
+		graphNames[i] = r.Name
+	}
+	suite.Equal(names, graphNames)
 }
 
 func (suite *FestivalServiceIntegrationTestSuite) TestGetFestivalArtists_FilterByDay() {
@@ -706,7 +876,7 @@ func (suite *FestivalServiceIntegrationTestSuite) TestUpdateFestivalArtist_Succe
 
 	_, err := suite.festivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{
 		ArtistID:    artist.ID,
-		BillingTier: "undercard",
+		BillingTier: "not_stated",
 	})
 	suite.Require().NoError(err)
 
@@ -720,6 +890,29 @@ func (suite *FestivalServiceIntegrationTestSuite) TestUpdateFestivalArtist_Succe
 	suite.Require().NoError(err)
 	suite.Equal("headliner", resp.BillingTier)
 	suite.Equal("Main Stage", *resp.Stage)
+}
+
+func (suite *FestivalServiceIntegrationTestSuite) TestUpdateFestivalArtist_RejectsGuessedLevel() {
+	festival := suite.createBasicFestival("Update Guess Festival")
+	artist := suite.createTestArtistForFestival("Update Guess Band")
+	_, err := suite.festivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{ArtistID: artist.ID})
+	suite.Require().NoError(err)
+
+	guess := "sub_headliner"
+	resp, err := suite.festivalService.UpdateFestivalArtist(festival.ID, artist.ID, &contracts.UpdateFestivalArtistRequest{
+		BillingTier: &guess,
+	})
+
+	suite.Require().Error(err)
+	suite.Nil(resp)
+	var festErr *apperrors.FestivalError
+	suite.Require().ErrorAs(err, &festErr)
+	suite.Equal(apperrors.CodeFestivalInvalidBillingTier, festErr.Code)
+
+	lineup, err := suite.festivalService.GetFestivalArtists(festival.ID, nil)
+	suite.Require().NoError(err)
+	suite.Require().Len(lineup, 1)
+	suite.Equal("not_stated", lineup[0].BillingTier)
 }
 
 func (suite *FestivalServiceIntegrationTestSuite) TestUpdateFestivalArtist_NotFound() {
@@ -899,7 +1092,7 @@ func (suite *FestivalServiceIntegrationTestSuite) TestGetFestivalsForArtist_Succ
 	})
 	suite.Require().NoError(err)
 	_, err = suite.festivalService.AddFestivalArtist(fest2.ID, &contracts.AddFestivalArtistRequest{
-		ArtistID: artist.ID, BillingTier: "undercard",
+		ArtistID: artist.ID,
 	})
 	suite.Require().NoError(err)
 
@@ -914,7 +1107,7 @@ func (suite *FestivalServiceIntegrationTestSuite) TestGetFestivalsForArtist_Succ
 		tierMap[f.Name] = f.BillingTier
 	}
 	suite.Equal("headliner", tierMap["Festival One"])
-	suite.Equal("undercard", tierMap["Festival Two"])
+	suite.Equal("not_stated", tierMap["Festival Two"])
 }
 
 func (suite *FestivalServiceIntegrationTestSuite) TestGetFestivalsForArtist_ArtistNotFound() {
