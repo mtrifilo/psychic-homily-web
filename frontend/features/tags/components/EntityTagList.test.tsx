@@ -106,10 +106,6 @@ vi.mock('../hooks', () => ({
     isPending: false,
     error: mockAddMutationError,
   }),
-  useRemoveTagFromEntity: () => ({
-    mutate: vi.fn(),
-    isPending: false,
-  }),
   useVoteOnTag: () => ({
     mutate: vi.fn(),
     isPending: false,
