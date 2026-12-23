@@ -4,6 +4,8 @@ import userEvent from '@testing-library/user-event'
 import { renderWithProviders } from '@/test/utils'
 import type { ArtistListItem } from '../types'
 
+vi.mock('next/link', () => import('@/test/mocks/nextLink'))
+
 // Mock next/navigation
 const mockPush = vi.fn()
 const mockReplace = vi.fn()
@@ -116,12 +118,18 @@ vi.mock('@/components/shared', async importOriginal => ({
     name,
     href,
     ariaLabel,
+    prefetch,
   }: {
     name: string
     href: string
     ariaLabel?: string
+    prefetch?: boolean
   }) => (
-    <a href={href} aria-label={ariaLabel ?? name}>
+    <a
+      href={href}
+      aria-label={ariaLabel ?? name}
+      data-prefetch={prefetch === undefined ? 'default' : String(prefetch)}
+    >
       <h3 title={name}>{name}</h3>
     </a>
   ),
@@ -288,6 +296,28 @@ describe('ArtistList', () => {
     renderWithProviders(<ArtistList />)
     expect(screen.getByText('Artist One')).toBeInTheDocument()
     expect(screen.getByText('Artist Two')).toBeInTheDocument()
+  })
+
+  it('prefetches the whole artist page from every artist row', () => {
+    const artists = [
+      makeArtist({ id: 1, name: 'Artist One', slug: 'artist-one' }),
+      makeArtist({ id: 2, name: 'Artist Two', slug: 'artist-two' }),
+    ]
+    mockUseArtists.mockReturnValue({
+      data: { artists, total: 2, limit: 50, offset: 0 },
+      isLoading: false,
+      isFetching: false,
+      error: null,
+      refetch: vi.fn(),
+    })
+
+    const { container } = renderWithProviders(<ArtistList />)
+
+    for (const slug of ['artist-one', 'artist-two']) {
+      const links = container.querySelectorAll(`a[href="/artists/${slug}"]`)
+      expect(links.length).toBeGreaterThan(0)
+      links.forEach(link => expect(link).toHaveAttribute('data-prefetch', 'true'))
+    }
   })
 
   it('shows error state with retry button', () => {
