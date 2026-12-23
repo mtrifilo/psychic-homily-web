@@ -356,6 +356,28 @@ func TestPrintAndJSON(t *testing.T) {
 	assert.Len(t, back["album_details"], 8)
 }
 
+// The Requests section and the JSON name the pace and count first tries and
+// retries apart, with the declines of each.
+func TestPrintAndJSON_PaceAndFirstTries(t *testing.T) {
+	in := fixtureInput()
+	in.Run.PaceSeconds = 5
+	in.Run.FirstTriesSent, in.Run.FirstTriesDeclined, in.Run.RetriesSent, in.Run.RetriesDeclined = 100, 40, 60, 30
+	r := Build(in)
+	var out bytes.Buffer
+	Print(&out, r)
+	assert.Contains(t, out.String(), "   Pace between request starts: 5 s\n   First tries sent:            100, declined 40\n   Retries sent:                60, declined 30\n")
+
+	raw, err := json.Marshal(r)
+	require.NoError(t, err)
+	var back struct {
+		Run map[string]any `json:"run"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &back))
+	for key, want := range map[string]float64{"pace_seconds": 5, "first_tries_sent": 100, "first_tries_declined": 40, "retries_sent": 60, "retries_declined": 30} {
+		assert.InDelta(t, want, back.Run[key], 0, key)
+	}
+}
+
 // A report walked by id prints the first and last id and its JSON names the
 // order with no upcoming-show counts; one walked by next show prints the two
 // counts in their place and its JSON carries them.

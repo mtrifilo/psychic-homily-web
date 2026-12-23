@@ -1,10 +1,14 @@
 package main
 
 import (
+	"context"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -103,14 +107,16 @@ func TestRefuseNonLoopbackAddress(t *testing.T) {
 // connects through the loopback-only dialer. Building the API sends nothing.
 func TestNewMusicBrainzAPI_NamesItsSource(t *testing.T) {
 	var declines pipeline.DeclineStats
-	mb, counter := newMusicBrainzAPI(options{}, &declines)
+	mb, counter, err := newMusicBrainzAPI(options{}, &declines)
+	require.NoError(t, err)
 	assert.Equal(t, realMusicBrainzSource, mb.source)
 	assert.Equal(t, pipeline.MusicBrainzAPIBaseURL, mb.source)
 	assert.NotNil(t, mb.pages.artist)
 	assert.NotNil(t, mb.pages.releaseGroup)
 	assert.Zero(t, counter.requests.Load())
 
-	fake, counter := newMusicBrainzAPI(options{mbBaseURL: "http://127.0.0.1:9"}, &declines)
+	fake, counter, err := newMusicBrainzAPI(options{mbBaseURL: "http://127.0.0.1:9"}, &declines)
+	require.NoError(t, err)
 	assert.Equal(t, "http://127.0.0.1:9", fake.source)
 	assert.IsType(t, &http.Transport{}, counter.base)
 	assert.Zero(t, counter.requests.Load())
@@ -119,3 +125,83 @@ func TestNewMusicBrainzAPI_NamesItsSource(t *testing.T) {
 type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func durationPtr(d time.Duration) *time.Duration { return &d }
+
+// Without --pace the run keeps the client's own pace of 1.1 s; --pace takes a
+// Go duration from 1.1 s to a minute and refuses anything else before any
+// work, naming MusicBrainz's rule for a pace too short.
+func TestPaceFlag(t *testing.T) {
+	opts, err := parseFlags([]string{"--cache-dir", "c", "--out", "o.json"})
+	require.NoError(t, err)
+	assert.Nil(t, opts.pace, "no --pace")
+	opts, err = validateOptions(opts)
+	require.NoError(t, err)
+	assert.Nil(t, opts.pace)
+	var declines pipeline.DeclineStats
+	api, _, err := newMusicBrainzAPI(opts, &declines)
+	require.NoError(t, err)
+	assert.Equal(t, 1100*time.Millisecond, api.pace, "the client's own pace")
+
+	for _, ok := range []string{"1.1s", "1100ms", "5s", "1m"} {
+		opts, err := parseFlags([]string{"--cache-dir", "c", "--out", "o.json", "--pace", ok})
+		require.NoError(t, err, ok)
+		opts, err = validateOptions(opts)
+		require.NoError(t, err, ok)
+		want, _ := time.ParseDuration(ok)
+		api, _, err := newMusicBrainzAPI(opts, &declines)
+		require.NoError(t, err, ok)
+		assert.Equal(t, want, api.pace, ok)
+	}
+
+	for _, short := range []string{"0", "0s", "-5s", "1s", "1099ms"} {
+		opts, err := parseFlags([]string{"--cache-dir", "c", "--out", "o.json", "--pace", short})
+		require.NoError(t, err, short)
+		_, err = validateOptions(opts)
+		assert.ErrorContains(t, err, "MusicBrainz allows one request a second per address", short)
+	}
+	for _, long := range []string{"1m0.001s", "61s", "5h"} {
+		opts, err := parseFlags([]string{"--cache-dir", "c", "--out", "o.json", "--pace", long})
+		require.NoError(t, err, long)
+		_, err = validateOptions(opts)
+		assert.ErrorContains(t, err, "longer than 1m0s", long)
+	}
+
+	_, err = parseFlags([]string{"--pace", "5 seconds"})
+	assert.Error(t, err, "not a Go duration")
+}
+
+// The pace given reaches the client: against a fake that declines the first
+// request, the retry starts a whole 2.5 s pace after it, later than the 2 s
+// back-off alone would allow.
+func TestNewMusicBrainzAPI_KeepsThePaceGiven(t *testing.T) {
+	var mu sync.Mutex
+	var arrivals []time.Time
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		arrivals = append(arrivals, time.Now())
+		first := len(arrivals) == 1
+		mu.Unlock()
+		if first {
+			http.Error(w, "busy", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(`{"release-count":0,"release-offset":0,"releases":[]}`))
+	}))
+	defer srv.Close()
+	opts, err := validateOptions(options{cacheDir: "c", outPath: "o.json", mbBaseURL: srv.URL, pace: durationPtr(2500 * time.Millisecond)})
+	require.NoError(t, err)
+	var declines pipeline.DeclineStats
+	api, _, err := newMusicBrainzAPI(opts, &declines)
+	require.NoError(t, err)
+	assert.Equal(t, 2500*time.Millisecond, api.pace)
+
+	_, err = api.pages.artist(context.Background(), mbChelsea, 0)
+	require.NoError(t, err)
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, arrivals, 2)
+	assert.GreaterOrEqual(t, arrivals[1].Sub(arrivals[0]), 2500*time.Millisecond)
+	assert.Equal(t, 1, declines.FirstTriesDeclined)
+	assert.Equal(t, 1, declines.RetriesSent)
+}

@@ -329,12 +329,10 @@ func (s *ReportSuite) TestRun_ColdThenWarmAgainstAFakeOverHTTP() {
 
 	run := func(opts options) (string, labelreport.Report, int64) {
 		var declines pipeline.DeclineStats
-		api, counter := newMusicBrainzAPI(opts, &declines)
+		api, counter, err := newMusicBrainzAPI(opts, &declines)
+		s.Require().NoError(err)
 		var out bytes.Buffer
-		err := runReport(context.Background(), s.db, api, opts, "test", &out, func(r *labelreport.RunStats) {
-			r.HTTPRequests = counter.requests.Load()
-			r.Declines, r.Retries = declines.Declines, declines.Retries
-		})
+		err = runReport(context.Background(), s.db, api, opts, "test", &out, requestCounts(counter, &declines))
 		s.Require().NoError(err, out.String())
 		raw, err := os.ReadFile(opts.outPath)
 		s.Require().NoError(err)
@@ -374,6 +372,53 @@ func (s *ReportSuite) TestRun_ColdThenWarmAgainstAFakeOverHTTP() {
 	s.Equal(cold.Labels, warm.Labels)
 	s.Equal(cold.Albums, warm.Albums)
 	s.Equal(before, s.rowCounts())
+}
+
+// A run against a fake over HTTP that declines the first page's first try
+// and its retry, then the second page's first try, prints and writes the
+// pace and the first tries and retries apart, with the declines of each,
+// and keeps the totals: six first tries, two of them declined, then three
+// retries, one of them declined.
+func (s *ReportSuite) TestRun_CountsFirstTriesAndRetriesApartOverHTTP() {
+	s.seed()
+	var requests int64
+	var mu sync.Mutex
+	declined := map[int64]bool{1: true, 2: true, 4: true}
+	srv := httptest.NewServer(fakeMusicBrainzHandlerDeclining(standardAnswers(s.T()), func(n int64) bool { return declined[n] }, &requests, &mu))
+	defer srv.Close()
+	dir := s.T().TempDir()
+	opts, err := validateOptions(options{cacheDir: filepath.Join(dir, "cache"), outPath: filepath.Join(dir, "mixed.json"), mbBaseURL: srv.URL})
+	s.Require().NoError(err)
+	var declines pipeline.DeclineStats
+	api, counter, err := newMusicBrainzAPI(opts, &declines)
+	s.Require().NoError(err)
+	var out bytes.Buffer
+	s.Require().NoError(runReport(context.Background(), s.db, api, opts, "test", &out, requestCounts(counter, &declines)), out.String())
+
+	text := out.String()
+	for _, line := range []string{
+		"   HTTP requests sent:          9 (",
+		"   Declined by MusicBrainz:     3\n",
+		"   Sent again after a decline:  3\n",
+		"   Pace between request starts: 1.1 s\n",
+		"   First tries sent:            6, declined 2\n",
+		"   Retries sent:                3, declined 1\n",
+	} {
+		s.Contains(text, line)
+	}
+	raw, err := os.ReadFile(opts.outPath)
+	s.Require().NoError(err)
+	var report struct {
+		Run map[string]any `json:"run"`
+	}
+	s.Require().NoError(json.Unmarshal(raw, &report))
+	for key, want := range map[string]float64{
+		"http_requests": 9, "declines": 3, "retries": 3, "pages_fetched": 6,
+		"pace_seconds": 1.1, "first_tries_sent": 6, "first_tries_declined": 2, "retries_sent": 3, "retries_declined": 1,
+	} {
+		s.Equal(want, report.Run[key], key)
+	}
+	s.Equal(int64(9), requests)
 }
 
 // The transaction loadSnapshot reads in is read-only: the server refuses a
