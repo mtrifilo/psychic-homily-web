@@ -171,9 +171,17 @@ func TestPaceFlag(t *testing.T) {
 	assert.Error(t, err, "not a Go duration")
 }
 
+// A word that is not a flag is refused, so a --pace after it is never
+// dropped.
+func TestParseFlags_RefusesAStrayArgument(t *testing.T) {
+	_, err := parseFlags([]string{"--cache-dir", "c", "--out", "o.json", "100", "--limit", "100", "--pace", "5s"})
+	assert.ErrorContains(t, err, `unexpected argument "100"`)
+}
+
 // The pace given reaches the client: against a fake that declines the first
-// request, the retry starts a whole 2.5 s pace after it, later than the 2 s
-// back-off alone would allow.
+// request, the retry arrives about a whole 2.5 s pace after it, later than
+// the 2 s back-off alone would allow. The arrivals are seen at the server, so
+// the bound leaves room for the first request's connection set-up.
 func TestNewMusicBrainzAPI_KeepsThePaceGiven(t *testing.T) {
 	var mu sync.Mutex
 	var arrivals []time.Time
@@ -201,7 +209,7 @@ func TestNewMusicBrainzAPI_KeepsThePaceGiven(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	require.Len(t, arrivals, 2)
-	assert.GreaterOrEqual(t, arrivals[1].Sub(arrivals[0]), 2500*time.Millisecond)
+	assert.GreaterOrEqual(t, arrivals[1].Sub(arrivals[0]), 2400*time.Millisecond)
 	assert.Equal(t, 1, declines.FirstTriesDeclined)
 	assert.Equal(t, 1, declines.RetriesSent)
 }

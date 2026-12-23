@@ -242,6 +242,9 @@ type realClock struct{}
 func (realClock) now() time.Time { return time.Now() }
 
 func (realClock) sleep(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return nil
+	}
 	timer := time.NewTimer(d)
 	defer timer.Stop()
 	select {

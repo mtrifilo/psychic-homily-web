@@ -77,7 +77,7 @@ func Print(w io.Writer, r Report) {
 	p("   Sent again after a decline:  %d\n", run.Retries)
 	p("   Pace between request starts: %g s\n", run.PaceSeconds)
 	p("   First tries sent:            %d, declined %d\n", run.FirstTriesSent, run.FirstTriesDeclined)
-	p("   Retries sent:                %d, declined %d\n", run.RetriesSent, run.RetriesDeclined)
+	p("   Retries sent:                %d of %d, declined %d\n", run.RetriesSent, run.Retries, run.RetriesDeclined)
 	p("   Artists done:                %d (truncated at the page bound: %d)\n", run.ArtistsDone, len(run.ArtistsTruncated))
 	p("   Artist browses failed:       %d\n", len(run.ArtistsFailed))
 	p("   Artists with an invalid id:  %d\n", len(run.ArtistsBadMBID))

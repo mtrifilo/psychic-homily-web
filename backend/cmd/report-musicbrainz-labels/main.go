@@ -198,6 +198,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("build the MusicBrainz client: %v", err)
 	}
+	fmt.Printf("MusicBrainz pace: %s between request starts, retries included\n\n", api.pace)
 
 	err = runReport(ctx, database, api, opts, target, os.Stdout, requestCounts(counter, &declines))
 	if err != nil {
@@ -223,8 +224,18 @@ func parseFlags(args []string) (options, error) {
 		opts.pace = &d
 		return nil
 	})
-	err := fs.Parse(args)
-	return opts, err
+	if err := fs.Parse(args); err != nil {
+		return opts, err
+	}
+	// Parsing stops at the first argument that is not a flag, so a flag
+	// after a stray word would be dropped; the stray word is refused instead.
+	if fs.NArg() > 0 {
+		err := fmt.Errorf("unexpected argument %q: every choice is a flag, such as --limit 100", fs.Arg(0))
+		_, _ = fmt.Fprintln(fs.Output(), err)
+		fs.Usage()
+		return opts, err
+	}
+	return opts, nil
 }
 
 // validateOptions rejects choices the command refuses to run with and
@@ -234,7 +245,7 @@ func validateOptions(opts options) (options, error) {
 	if opts.pace != nil {
 		switch pace := *opts.pace; {
 		case pace < pipeline.MusicBrainzDefaultPace:
-			return opts, fmt.Errorf("--pace %s is shorter than %s, the client's own pace and the fastest this command sends: MusicBrainz allows one request a second per address", pace, pipeline.MusicBrainzDefaultPace)
+			return opts, fmt.Errorf("--pace %s is shorter than %s, the client's own pace, which keeps a margin under MusicBrainz's rule of one request a second per address; this command never sends faster", pace, pipeline.MusicBrainzDefaultPace)
 		case pace > maxPace:
 			return opts, fmt.Errorf("--pace %s is longer than %s; is it a typo (5h for 5s)?", pace, maxPace)
 		}
