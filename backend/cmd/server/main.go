@@ -653,10 +653,11 @@ func main() {
 
 	// Start sweep health check (PSY-1612: reports background loops that have
 	// stopped running, and loops that keep running but fail 10 runs in a row or
-	// for 3 days, through the failing handler above). Default ON: this is the
-	// monitoring that would have caught seven silently-dead sweeps in days
-	// instead of weeks, so it should require a deliberate act to switch off,
-	// never an omission.
+	// for 3 days, or for a loop that runs more often than hourly 10 runs in a
+	// row and for at least an hour, through the failing handler above). Default
+	// ON: this is the monitoring that would have caught seven silently-dead
+	// sweeps in days instead of weeks, so it should require a deliberate act to
+	// switch off, never an omission.
 	//
 	// It watches every loop started above that keeps run state: those with an
 	// interval of an hour or more, and the IndexNow pinger, the page refresh

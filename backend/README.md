@@ -1009,9 +1009,13 @@ stopped running to Sentry. Turn it off with `DISABLE_SWEEP_HEALTH_CHECK=1`.
   to `SWEEP_OVERDUE_REALERT_HOURS` later if a process dies mid-report".
 - **Failing loops.** A loop that keeps running but *fails* every cycle keeps
   stamping `last_completed_at`, so it never reads as overdue. The same health
-  check reports it separately: once it has failed **10 runs in a row, or has been
-  failing for 3 days**, whichever comes first, it logs `background sweep failing`
-  and sends its own Sentry issue (fingerprint `background-sweep-failing`, tag
+  check reports it separately once it has failed **10 runs in a row, or has been
+  failing for 3 days**, whichever comes first. A loop that runs more often than
+  hourly (interval under an hour) is reported only once it has failed **10 runs
+  in a row and has been failing for at least an hour**, so a short blip stays
+  quiet; the 3-day rule alone never reports it. Either way the check logs
+  `background sweep failing` and sends its own Sentry issue (fingerprint
+  `background-sweep-failing`, tag
   `failure_mode=failing`). A loop that is also overdue is reported as overdue
   only. Each loop reports as failing at most once per re-alert window
   (`SWEEP_OVERDUE_REALERT_HOURS`, which governs both alerts despite its name),
@@ -1025,7 +1029,9 @@ stopped running to Sentry. Turn it off with `DISABLE_SWEEP_HEALTH_CHECK=1`.
   `relationship_derivation` report no errors, and `cleanup_accounts` reports only
   its retired calendar link step, so the failing alert sees these only when they
   panic. A streak already running when `failing_since` was added has no recorded
-  start and is reported by the 10-runs rule only. Tracked in PSY-1620.
+  start and is reported by the 10-runs rule only; for a loop that runs more
+  often than hourly, its hour of failing is then counted from its runs (failed
+  runs in a row times the interval). Tracked in PSY-1620.
 
 **Opt-in (default OFF) — image enrichment sweep (PSY-1246).** Unlike the
 `DISABLE_*` services above, the ongoing image-enrichment sweep is gated by an
