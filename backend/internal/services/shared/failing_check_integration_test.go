@@ -282,6 +282,30 @@ func TestClaimFailingAlerts_FastLoopNeedsTenRunsAndAnHour(t *testing.T) {
 	assert.Nil(t, unrecorded.FailingSince)
 }
 
+// A fast loop whose stored start is at or before its last success has no
+// recorded start: its hour is read from its runs, never from the stale stamp.
+func TestClaimFailingAlerts_FastLoopIgnoresAStaleStamp(t *testing.T) {
+	db, store := setupRunStore(t)
+	const halfMinute = 30 * time.Second
+
+	for name, failures := range map[string]int{
+		"30s-ten-runs-stale-stamp": 10,
+		"30s-119-runs-stale-stamp": 119,
+		"30s-120-runs-stale-stamp": 120,
+	} {
+		seedFailingEvery(t, db, store, name, halfMinute, failures, ago(2*time.Hour))
+		backdateColumn(t, db, name, "last_success_at", time.Hour)
+	}
+
+	loops := assertClaimedExactly(t, db, store, map[string]bool{
+		"30s-ten-runs-stale-stamp": false,
+		"30s-119-runs-stale-stamp": false,
+		"30s-120-runs-stale-stamp": true,
+	})
+	claimed, _ := findFailing(loops, "30s-120-runs-stale-stamp")
+	assert.Nil(t, claimed.FailingSince, "a stale stamp must not reach the alert")
+}
+
 // A loop that runs hourly or less often keeps the 10-runs-or-3-days rule, an
 // hourly one included: 10 failed runs are claimed whatever the streak's age.
 func TestClaimFailingAlerts_HourlyAndDailyLoopsKeepTheirRule(t *testing.T) {
@@ -317,6 +341,9 @@ func TestClaimFailingAlerts_FastLoopKeepsTheOtherConditions(t *testing.T) {
 	seedFailingEvery(t, db, store, "fast-throttled", halfMinute, 10, ago(61*time.Minute))
 	backdateColumn(t, db, "fast-throttled", "last_failure_alert_at", time.Hour)
 
+	throttledStamp := runRow(t, db, "fast-throttled").LastFailureAlertAt
+	require.NotNil(t, throttledStamp)
+
 	loops := claimFailing(t, store)
 	for name, want := range map[string]bool{
 		"fast-claimable": true,
@@ -327,8 +354,11 @@ func TestClaimFailingAlerts_FastLoopKeepsTheOtherConditions(t *testing.T) {
 		_, got := findFailing(loops, name)
 		assert.Equal(t, want, got, "claimed %s", name)
 	}
+	assert.NotNil(t, runRow(t, db, "fast-claimable").LastFailureAlertAt, "the claim must stamp the fast loop")
 	assert.Nil(t, runRow(t, db, "fast-retired").LastFailureAlertAt)
 	assert.Nil(t, runRow(t, db, "fast-overdue").LastFailureAlertAt)
+	assert.True(t, timesEqual(throttledStamp, runRow(t, db, "fast-throttled").LastFailureAlertAt),
+		"a throttled fast loop keeps its stamp")
 
 	_, again := findFailing(claimFailing(t, store), "fast-claimable")
 	assert.False(t, again, "a second pass inside the window must not report the fast loop again")
