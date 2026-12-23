@@ -81,6 +81,7 @@ type ServiceContainer struct {
 	ShowReport             *adminsvc.ShowReportService
 	EntityReport           *adminsvc.EntityReportService
 	User                   *usersvc.UserService
+	ActiveDays             *usersvc.ActiveDayRecorder
 	Leaderboard            *usersvc.LeaderboardService
 	Radio                  *catalog.RadioService
 	RadioFetch             *catalog.RadioFetchService
@@ -403,6 +404,7 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 		ShowReport:             adminsvc.NewShowReportService(database),
 		EntityReport:           adminsvc.NewEntityReportService(database),
 		User:                   userService,
+		ActiveDays:             usersvc.NewActiveDayRecorder(database),
 		Leaderboard:            usersvc.NewLeaderboardService(database),
 		Radio:                  radioSvc,
 		RadioFetch:             catalog.NewRadioFetchService(radioSvc, discord),

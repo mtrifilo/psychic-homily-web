@@ -32,6 +32,7 @@ import {
 } from '@/lib/errors'
 import type { NavMode } from '@/lib/nav-mode'
 import { FALLBACK_RETURN_TO } from '@/lib/auth-href'
+import { personSeenToday } from '@/lib/personPresence'
 import { forgetAccountCreatedThisSession } from '../accountCreatedMarker'
 import { forgetRevokedCalendarLink } from './useCalendarFeed'
 import type { AuthApiUser } from '../authUser'
@@ -410,7 +411,11 @@ export function profileQueryOptions(queryClient: QueryClient) {
       authLogger.debug('Fetching profile')
 
       const response = await apiRequest<UserProfile>(
-        API_ENDPOINTS.AUTH.PROFILE,
+        // The backend counts this read as the account's visit today unless it
+        // is marked as the app's own.
+        personSeenToday()
+          ? API_ENDPOINTS.AUTH.PROFILE
+          : `${API_ENDPOINTS.AUTH.PROFILE}?background=true`,
         {
           method: 'GET',
           credentials: 'include',

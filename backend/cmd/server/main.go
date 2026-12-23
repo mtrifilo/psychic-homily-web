@@ -159,10 +159,10 @@ func main() {
 	// handling. Neither side can see the other -- the worker count is a
 	// package constant and the ceiling is an env var -- so the comparison
 	// belongs here, where both are in scope.
-	backgroundWriteWorkers := servicesshared.AuditWriteWorkers + servicesshared.CalendarFeedReadWorkers
+	backgroundWriteWorkers := servicesshared.AuditWriteWorkers + servicesshared.CalendarFeedReadWorkers + servicesshared.ActiveDayWriteWorkers
 	if cfg.Database.MaxOpenConns <= backgroundWriteWorkers {
 		log.Printf("WARNING: DB_MAX_OPEN_CONNS=%d is not above the %d background-write workers "+
-			"(audit log and calendar feed reads); background writes can claim the whole pool and starve requests",
+			"(audit log, calendar feed reads and active days); background writes can claim the whole pool and starve requests",
 			cfg.Database.MaxOpenConns, backgroundWriteWorkers)
 	}
 
@@ -758,6 +758,7 @@ func main() {
 		shutdownHTTP:                srv.Shutdown,
 		drainAuditWrites:            servicesshared.ShutdownAuditWrites,
 		drainCalendarFeedReadWrites: servicesshared.ShutdownCalendarFeedReadWrites,
+		drainActiveDayWrites:        servicesshared.ShutdownActiveDayWrites,
 		shutdownDiscord:             sc.Discord.Shutdown,
 	}
 	if err := shutdown.run(context.Background()); err != nil {

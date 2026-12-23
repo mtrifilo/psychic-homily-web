@@ -201,7 +201,8 @@ func oauthRedirectRateLimiter(redirect http.HandlerFunc) func(http.Handler) http
 // and the email-verify confirm endpoint). Split out of SetupRoutes during the
 // PSY-422 routes.go decomposition; behavior unchanged.
 func setupProtectedAuthRoutes(rc RouteContext) {
-	authHandler := authh.NewAuthHandler(rc.SC.Auth, rc.SC.JWT, rc.SC.User, rc.SC.Email, rc.SC.AuthEmailOutbox, rc.SC.Discord, rc.SC.PasswordValidator, rc.Cfg)
+	authHandler := authh.NewAuthHandler(rc.SC.Auth, rc.SC.JWT, rc.SC.User, rc.SC.Email, rc.SC.AuthEmailOutbox, rc.SC.Discord, rc.SC.PasswordValidator, rc.Cfg).
+		WithVisitRecorder(rc.SC.ActiveDays)
 
 	huma.Get(rc.Protected, "/auth/profile", authHandler.GetProfileHandler)
 	huma.Patch(rc.Protected, "/auth/profile", authHandler.UpdateProfileHandler)
