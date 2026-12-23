@@ -446,6 +446,8 @@ type GetLabelRosterResponse struct {
 		Artists []*contracts.LabelArtistResponse `json:"artists" doc:"List of artists"`
 		Count   int                              `json:"count" doc:"Number of artists in this response"`
 		Total   int64                            `json:"total" doc:"Number of artists on the whole roster"`
+		// Picked over the whole roster, so it does not depend on the page.
+		PlayerArtist *contracts.LabelPlayerArtist `json:"player_artist,omitempty" doc:"The one roster artist whose stored Bandcamp page the label page plays: the soonest-playing artist with a playable Bandcamp URL, else the first such artist by name. Picked over the whole roster. Present only on a paged read's first page (limit set, offset 0), and absent when no roster artist has a playable URL."`
 	}
 }
 
@@ -486,8 +488,26 @@ func (h *LabelHandler) GetLabelRosterHandler(ctx context.Context, req *GetLabelR
 	resp.Body.Artists = artists
 	resp.Body.Count = len(artists)
 	resp.Body.Total = total
+	if req.Limit > 0 && req.Offset == 0 {
+		resp.Body.PlayerArtist = h.labelPlayerArtist(ctx, labelID)
+	}
 
 	return resp, nil
+}
+
+// labelPlayerArtist is the roster's player pick. A failed pick costs the page
+// its player, not its roster, so it logs and yields none rather than failing
+// the response.
+func (h *LabelHandler) labelPlayerArtist(ctx context.Context, labelID uint) *contracts.LabelPlayerArtist {
+	player, err := h.labelService.GetLabelPlayerArtist(labelID)
+	if err != nil {
+		logger.FromContext(ctx).Warn("label_player_artist_failed",
+			"label_id", labelID,
+			"error", err.Error(),
+		)
+		return nil
+	}
+	return player
 }
 
 // ============================================================================

@@ -40,6 +40,7 @@ import {
   missingLabelFacts,
   pluralize,
 } from '../labelPage'
+import { LabelPlayer } from './LabelPlayer'
 import { LabelUpcoming } from './LabelUpcoming'
 import { LabelRoster } from './LabelRoster'
 import { LabelCatalog } from './LabelCatalog'
@@ -296,7 +297,10 @@ export function LabelDetail({ idOrSlug }: LabelDetailProps) {
       sidebar={sidebar}
     >
       <div className="space-y-8">
-        <LabelUpcoming labelIdOrSlug={idOrSlug} labelId={label.id} labelName={label.name} />
+        <div>
+          <LabelUpcoming labelIdOrSlug={idOrSlug} labelId={label.id} labelName={label.name} />
+          <LabelPlayer key={label.id} labelIdOrSlug={idOrSlug} />
+        </div>
         <LabelRoster labelIdOrSlug={idOrSlug} />
         <LabelCatalog labelIdOrSlug={idOrSlug} labelId={label.id} />
         {hasSocialLinks && (

@@ -11721,6 +11721,8 @@ export interface components {
              * @description Number of artists in this response
              */
             count: number;
+            /** @description The one roster artist whose stored Bandcamp page the label page plays: the soonest-playing artist with a playable Bandcamp URL, else the first such artist by name. Picked over the whole roster. Present only on a paged read's first page (limit set, offset 0), and absent when no roster artist has a playable URL. */
+            player_artist?: components["schemas"]["LabelPlayerArtist"];
             /**
              * Format: int64
              * @description Number of artists on the whole roster
@@ -12510,6 +12512,14 @@ export interface components {
             twitter: string | null;
             website: string | null;
             youtube: string | null;
+        };
+        LabelPlayerArtist: {
+            bandcamp_embed_url: string;
+            /** Format: int64 */
+            id: number;
+            name: string;
+            next_show?: components["schemas"]["LabelArtistNextShow"];
+            slug: string;
         };
         LabelReleaseResponse: {
             artists: components["schemas"]["ReleaseListArtist"][] | null;

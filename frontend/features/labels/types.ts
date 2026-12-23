@@ -11,6 +11,7 @@ import type { components } from '@/types/api'
 // backend field change is a compile error here.
 export type LabelRosterPage = components['schemas']['GetLabelRosterResponseBody']
 export type LabelRosterArtist = components['schemas']['LabelArtistResponse']
+export type LabelPlayerArtist = components['schemas']['LabelPlayerArtist']
 export type LabelCatalogPage = components['schemas']['GetLabelCatalogResponseBody']
 export type LabelCatalogRelease = components['schemas']['LabelReleaseResponse']
 export type LabelShowsPage = components['schemas']['GetLabelShowsResponseBody']

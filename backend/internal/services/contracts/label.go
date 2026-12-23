@@ -138,6 +138,22 @@ type LabelArtistNextShow struct {
 	VenueState string `json:"venue_state"`
 }
 
+// LabelPlayerArtist is the one roster artist whose stored Bandcamp page the
+// label page plays: the first roster artist in the paged roster order (soonest
+// upcoming show first, then the rest by name) holding a URL the embed resolver
+// will attempt.
+type LabelPlayerArtist struct {
+	ID   uint   `json:"id"`
+	Slug string `json:"slug"`
+	Name string `json:"name"`
+	// BandcampEmbedURL is the stored Bandcamp page URL, untrimmed. Naming it here
+	// reads nothing from Bandcamp: the page's player resolves it after it mounts.
+	BandcampEmbedURL string `json:"bandcamp_embed_url"`
+	// Absent when the artist has no upcoming show, for the reason given on
+	// LabelArtistResponse.NextShow.
+	NextShow *LabelArtistNextShow `json:"next_show,omitempty"`
+}
+
 // LabelReleaseResponse represents a release on a label
 type LabelReleaseResponse struct {
 	ID          uint    `json:"id"`
@@ -178,6 +194,9 @@ type LabelServiceInterface interface {
 	DeleteLabel(labelID uint) error
 	GetLabelRoster(labelID uint) ([]*LabelArtistResponse, error)
 	GetLabelRosterPage(labelID uint, limit, offset int) ([]*LabelArtistResponse, int64, error)
+	// GetLabelPlayerArtist returns the roster artist the label page plays, or
+	// nil when no roster artist holds a playable Bandcamp URL.
+	GetLabelPlayerArtist(labelID uint) (*LabelPlayerArtist, error)
 	// GetLabelCatalog returns one page of the label's releases, newest first,
 	// and the size of the whole catalog.
 	GetLabelCatalog(labelID uint, page LabelCatalogPage) ([]*LabelReleaseResponse, int64, error)

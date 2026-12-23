@@ -30,6 +30,11 @@ vi.mock('../hooks/useLabels', () => ({
 vi.mock('./LabelUpcoming', () => ({
   LabelUpcoming: () => <section data-testid="label-upcoming" />,
 }))
+vi.mock('./LabelPlayer', () => ({
+  LabelPlayer: ({ labelIdOrSlug }: { labelIdOrSlug: string | number }) => (
+    <div data-testid="label-player" data-label={labelIdOrSlug} />
+  ),
+}))
 vi.mock('./LabelRoster', () => ({
   LabelRoster: () => <section data-testid="label-roster" />,
 }))
@@ -368,9 +373,9 @@ describe('LabelDetail', () => {
       renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
       const content = screen.getByTestId('content-slot')
       const order = within(content)
-        .getAllByTestId(/^label-(upcoming|roster|catalog)$/)
+        .getAllByTestId(/^label-(upcoming|player|roster|catalog)$/)
         .map(node => node.getAttribute('data-testid'))
-      expect(order).toEqual(['label-upcoming', 'label-roster', 'label-catalog'])
+      expect(order).toEqual(['label-upcoming', 'label-player', 'label-roster', 'label-catalog'])
     })
 
     it('hides Links when no social link renders', () => {
