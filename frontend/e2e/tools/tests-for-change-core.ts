@@ -35,6 +35,8 @@ export interface Plan {
   steps: Step[]
   /** Changed page, API and service code no map entry names. */
   noSpec: string[]
+  /** Suites the change can reach in full. They run on main after the merge, not here. */
+  mainOnly: string[]
 }
 
 /** One package per line: import path, folder and imports, tab-separated. */
@@ -60,6 +62,9 @@ const UNIT_WIDE = ['frontend/{vitest.config.mts,bun.lock,tsconfig.json}', 'front
 const GO_WIDE = ['backend/{go.mod,go.sum}', 'backend/db/migrations/**', 'backend/internal/services/contracts/**', 'backend/internal/testutil/**']
 /** CI's limit: the catalog package can pass Go's 10 minute default. */
 const GO_TEST = 'go test -timeout 14m'
+const MIGRATIONS = ['backend/db/migrations/**']
+/** Holds the list every table with a users foreign key must be on. */
+const USER_FK_TEST_DIR = 'backend/internal/api/handlers/admin'
 const PAGE_CODE = ['frontend/{app,components,features}/**', 'backend/internal/{api,services}/**']
 /** Handler tests build the real services through this package, so its importers test every service. */
 const GO_TEST_WIRING = '/internal/api/handlers/shared/testhelpers'
@@ -87,11 +92,13 @@ export function specsFor(changed: readonly string[], map: Record<string, readonl
 
 /**
  * The Go packages to test: each changed package, those that import it
- * directly, and those that reach it through the shared test wiring. Null means the whole suite: the change is one no import shows, or
- * a changed file belongs to no listed package.
+ * directly, and those that reach it through the shared test wiring. `wide`
+ * means the change can reach any package: it is one no import shows, or a
+ * changed file belongs to no listed package. The packages are then only the
+ * changed ones, and the rest of the suite is main's to run.
  */
-export function goPackagesFor(changed: readonly string[], packages: readonly GoPackage[]): string[] | null {
-  if (changed.some(p => matchesAny(p, GO_WIDE))) return null
+export function goPackagesFor(changed: readonly string[], packages: readonly GoPackage[]): { packages: string[]; wide: boolean } {
+  let wide = changed.some(p => matchesAny(p, GO_WIDE))
   const byDir = new Map(packages.map(p => [p.dir, p]))
   const own = new Set<string>()
   for (const path of changed) {
@@ -105,14 +112,19 @@ export function goPackagesFor(changed: readonly string[], packages: readonly GoP
       if (path.endsWith('.go')) break
     }
     if (owner) own.add(owner.importPath)
-    else if (path.endsWith('.go')) return null
+    else if (path.endsWith('.go')) wide = true
+  }
+  if (wide) {
+    if (changed.some(p => matchesAny(p, MIGRATIONS))) {
+      const admin = byDir.get(USER_FK_TEST_DIR)
+      if (admin) own.add(admin.importPath)
+    }
+    return { packages: packages.filter(p => own.has(p.importPath)).map(p => goDir(p.dir)).sort(), wide }
   }
   const near = packages.filter(p => own.has(p.importPath) || p.imports.some(i => own.has(i)))
   const wiring = near.find(p => p.importPath.endsWith(GO_TEST_WIRING))
-  return packages
-    .filter(p => near.includes(p) || (wiring && p.imports.includes(wiring.importPath)))
-    .map(p => goDir(p.dir))
-    .sort()
+  const reached = packages.filter(p => near.includes(p) || (wiring && p.imports.includes(wiring.importPath)))
+  return { packages: reached.map(p => goDir(p.dir)).sort(), wide }
 }
 
 /** Go tests that read a changed file as text, whichever part of the repository it is in. */
@@ -126,7 +138,11 @@ export function planTests(change: Change, map: Record<string, readonly string[]>
   const noSpec = change.changed.filter(
     p => matchesAny(p, PAGE_CODE) && /\.(go|ts|tsx|mts|js|jsx|mjs)$/.test(p) && !TEST_FILE.test(p) && !matchesAny(p, covered)
   )
-  return { steps: unique, noSpec }
+  const mainOnly = [
+    ...(change.changed.some(p => matchesAny(p, UNIT_WIDE)) ? ['the frontend unit suite'] : []),
+    ...(change.goPackages && goPackagesFor(change.changed.filter(p => p.startsWith('backend/')), change.goPackages).wide ? ['the Go suite'] : []),
+  ]
+  return { steps: unique, noSpec, mainOnly }
 }
 
 function frontendSteps({ changed, exists, sources }: Change): Step[] {
@@ -137,12 +153,9 @@ function frontendSteps({ changed, exists, sources }: Change): Step[] {
     steps.push({ why: 'frontend types', command: '(cd frontend && bun run typecheck)' })
   }
   if (everyUnitTest || frontend.some(p => SCRIPT.test(p))) steps.push({ why: 'frontend lint', command: '(cd frontend && bun run lint)' })
-  if (everyUnitTest) {
-    return [...steps, { why: 'every unit test: the test setup or a dependency changed', command: '(cd frontend && bun run test:run)' }]
-  }
 
-  // vitest reruns the whole suite when package.json is among the files; bun.lock already does that for a dependency.
-  const related = new Set(frontend.filter(p => exists(p) && p !== 'frontend/package.json' && !SPEC.test(p) && (SCRIPT.test(p) || /\.(json|css)$/.test(p))))
+  // vitest reruns the whole suite when package.json or its own config is among the files.
+  const related = new Set(frontend.filter(p => exists(p) && p !== 'frontend/package.json' && !matchesAny(p, UNIT_WIDE) && !SPEC.test(p) && (SCRIPT.test(p) || /\.(json|css)$/.test(p))))
   for (const test of namingAny(changed, sources.filter(s => FRONTEND_TEST.test(s.path)))) related.add(test)
   // A map glob can name one backend file, so its removal fails the map's own test.
   if (changed.some(p => /^(frontend|backend)\//.test(p) && !exists(p))) related.add(SPEC_MAP_TEST)
@@ -176,10 +189,7 @@ function goSteps(change: Change): Step[] {
     steps.push({ why: 'Go lint', command: '(cd backend && golangci-lint run --config=.golangci.yml ./...)' })
   }
 
-  const own = goPackages ? goPackagesFor(backend, goPackages) : []
-  if (own === null) {
-    return [...steps, { why: 'every Go test: this change reaches packages no import shows', command: `(cd backend && ${GO_TEST} ./...)` }]
-  }
+  const own = goPackages ? goPackagesFor(backend, goPackages).packages : []
   const packages = new Set([...own, ...goReaders(change).map(p => goDir(folderOf(p)))])
   const walks = goChanged ? goTreeWalks(sources) : []
   for (const walk of walks) if (!walk.tests) packages.add(goDir(walk.dir))
@@ -220,6 +230,7 @@ function checkSteps({ changed, exists, sources }: Change): Step[] {
 
 export function renderPlan(plan: Plan): string {
   const lines = plan.steps.length ? plan.steps.flatMap(s => [`# ${s.why}`, s.command, '']) : ['# No local test covers this change.', '']
+  if (plan.mainOnly.length) lines.push(`# This change can reach all of ${plan.mainOnly.join(' and ')}. Do not run that here: it runs on main after the merge. Watch it there.`, '')
   if (plan.noSpec.length) lines.push('# No spec map entry names these; check them by hand:', ...plan.noSpec.map(p => `#   ${p}`), '')
   return lines.join('\n')
 }
