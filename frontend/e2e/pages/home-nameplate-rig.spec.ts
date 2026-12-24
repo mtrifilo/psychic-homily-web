@@ -150,7 +150,7 @@ async function expectNameplateRigDrawnWith(page: Page, renderer: 'webgl2' | 'can
 }
 
 test.describe('Homepage nameplate rig (signed in)', () => {
-  // In the PR smoke suite: nothing else compiles the rig's shaders in a real
+  // In the @smoke set: nothing else compiles the rig's shaders in a real
   // browser before a change merges (the unit fake cannot).
   test(
     'draws its still frame with WebGL2 where the browser offers it',
