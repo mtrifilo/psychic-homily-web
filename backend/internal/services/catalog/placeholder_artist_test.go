@@ -348,4 +348,8 @@ func (suite *ShowServiceIntegrationTestSuite) TestPlaceholderActsStayOnTheBill()
 		r.Artists = []contracts.CreateShowArtist{{Name: "TBA"}}
 	})
 	suite.Equal([]string{"TBA"}, names(only.Artists))
+
+	edited, _, err := suite.showService.UpdateShowWithRelations(only.ID, &contracts.UpdateShowRequest{}, nil, bill, true)
+	suite.Require().NoError(err)
+	suite.Equal(want, names(edited.Artists))
 }
