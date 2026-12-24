@@ -4,29 +4,32 @@
  * Vercel answers every missing URL with the document `next build` prerendered
  * for `/_not-found`, as a static file: nothing runs to complete it. A part of
  * that document that waits for a request (a cookie read, an uncached fetch
- * under a Suspense boundary) makes the prerender a partial shell, the build
- * still exits 0, a local server completes the shell, and on Vercel the page is
- * blank. The manifest's `renderingMode` is where the difference shows.
+ * under a Suspense boundary) makes the prerender a partial shell. The build
+ * still exits 0 and a local server completes the shell, but on Vercel the page
+ * is blank.
  *
- * Fails closed: a renamed route or field reads as "not static", so a Next
- * upgrade that moves either breaks the build instead of passing unchecked.
+ * Next records what a shell still waits for as `postponed` in the route's
+ * `.meta` file. The landmarks are checked in the HTML as well, so the gate does
+ * not pass unchecked if an upgrade moves that field. The manifest's
+ * `renderingMode` cannot be used: it says the route may be partial, not that
+ * this prerender is.
  */
-export const NOT_FOUND_ROUTE = '/_not-found'
+const LANDMARKS = ['<header', '<main', '<footer']
 
-/** The slice of `prerender-manifest.json` this check reads. */
-export interface PrerenderManifestLike {
-  routes?: Record<string, { renderingMode?: string } | undefined> | null
+/** The slice of `_not-found.meta` this check reads. */
+export interface RouteMetaLike {
+  postponed?: unknown
 }
 
 /** Why Vercel would serve an incomplete not-found page, or null. */
-export function notFoundPrerenderProblem(manifest: PrerenderManifestLike): string | null {
-  const entry = manifest.routes?.[NOT_FOUND_ROUTE]
-  if (entry?.renderingMode === 'STATIC') return null
-  const found = entry ? `renderingMode is "${entry.renderingMode}"` : 'it has no prerender-manifest entry'
+export function notFoundPrerenderProblem(meta: RouteMetaLike, html: string): string | null {
+  const missing = LANDMARKS.filter(tag => !html.includes(tag))
+  if (meta.postponed === undefined && missing.length === 0) return null
+  const reason = missing.length > 0 ? `its HTML has no ${missing.join(', ')}` : 'part of it is postponed until a request'
   return [
-    `Not-found prerender check FAILED: ${NOT_FOUND_ROUTE} must be fully static, but ${found}.`,
+    `Not-found prerender check FAILED: the prerendered /_not-found is incomplete: ${reason}.`,
     '',
-    'Vercel serves that prerender as it is, so every missing page would be blank.',
+    'Vercel serves that file as it is, so every missing page would be broken or blank.',
     'Look for a component of app/global-not-found.tsx (AppDocument, SiteFrame and',
     'what they render) that reads cookies, headers or uncached data.',
   ].join('\n')

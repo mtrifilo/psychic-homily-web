@@ -7,15 +7,15 @@
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { NOT_FOUND_ROUTE, notFoundPrerenderProblem, type PrerenderManifestLike } from './check'
+import { notFoundPrerenderProblem, type RouteMetaLike } from './check'
 
-const MANIFEST_PATH = join(import.meta.dirname, '..', '..', '.next', 'prerender-manifest.json')
+const PRERENDER = join(import.meta.dirname, '..', '..', '.next', 'server', 'app', '_not-found')
 
-// An unreadable manifest throws, which fails the build: it is never a skip.
-const manifest = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8')) as PrerenderManifestLike
-const problem = notFoundPrerenderProblem(manifest)
+// An unreadable artifact throws, which fails the build: it is never a skip.
+const meta = JSON.parse(readFileSync(`${PRERENDER}.meta`, 'utf8')) as RouteMetaLike
+const problem = notFoundPrerenderProblem(meta, readFileSync(`${PRERENDER}.html`, 'utf8'))
 if (problem) {
   console.error(`\n${problem}\n`)
   process.exit(1)
 }
-console.log(`Not-found prerender check OK: ${NOT_FOUND_ROUTE} is fully static.`)
+console.log('Not-found prerender check OK: /_not-found is complete.')

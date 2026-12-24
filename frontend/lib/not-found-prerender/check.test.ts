@@ -1,17 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { NOT_FOUND_ROUTE, notFoundPrerenderProblem } from './check'
+import { notFoundPrerenderProblem } from './check'
+
+const COMPLETE = '<html><body><header>nav</header><main>404</main><footer>links</footer></body></html>'
 
 describe('notFoundPrerenderProblem', () => {
-  it('passes a fully static not-found page', () => {
-    expect(notFoundPrerenderProblem({ routes: { [NOT_FOUND_ROUTE]: { renderingMode: 'STATIC' } } })).toBeNull()
+  it('passes a complete document', () => {
+    expect(notFoundPrerenderProblem({}, COMPLETE)).toBeNull()
   })
 
   it.each([
-    ['a partial shell', { routes: { [NOT_FOUND_ROUTE]: { renderingMode: 'PARTIALLY_STATIC' } } }, 'PARTIALLY_STATIC'],
-    ['a manifest without the route', { routes: { '/': { renderingMode: 'STATIC' } } }, 'no prerender-manifest entry'],
-    ['a manifest without routes', {}, 'no prerender-manifest entry'],
-    ['a renamed field', { routes: { [NOT_FOUND_ROUTE]: {} } }, 'renderingMode is "undefined"'],
-  ])('refuses %s', (_what, manifest, reason) => {
-    expect(notFoundPrerenderProblem(manifest)).toContain(reason)
+    ['a shell with nothing in it', { postponed: '…' }, '<html><body><template id="B:0"></template>', 'no <header, <main, <footer'],
+    ['a document with one part postponed', { postponed: '…' }, COMPLETE, 'postponed until a request'],
+    ['a document without its footer', {}, COMPLETE.replace('<footer', '<div'), 'no <footer'],
+  ])('refuses %s', (_what, meta, html, reason) => {
+    expect(notFoundPrerenderProblem(meta, html)).toContain(reason)
   })
 })
