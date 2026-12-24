@@ -360,7 +360,7 @@ func TestSetupSystemRoutes(t *testing.T) {
 	router := chi.NewRouter()
 	api := humachi.New(router, humaConfig())
 
-	setupSystemRoutes(RouteContext{Router: router, API: api})
+	setupSystemRoutes(RouteContext{Router: router, API: api, SC: &services.ServiceContainer{}})
 
 	// Test health check route
 	t.Run("Health Check Route", func(t *testing.T) {
