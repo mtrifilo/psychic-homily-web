@@ -288,11 +288,19 @@ vi.mock('@/features/tags', () => ({
   EntityTagList: ({
     entityType,
     entityId,
+    isAuthenticated,
+    canAddTags,
   }: {
     entityType: string
     entityId: number
+    isAuthenticated?: boolean
+    canAddTags?: boolean
   }) => (
-    <div data-testid="entity-tag-list">
+    <div
+      data-testid="entity-tag-list"
+      data-authenticated={String(isAuthenticated)}
+      data-can-add-tags={String(canAddTags)}
+    >
       Tags for {entityType} {entityId}
     </div>
   ),
@@ -2861,5 +2869,66 @@ describe('CollectionDetail', () => {
         )
       })
     })
+  })
+
+  describe('who is offered the add-tag controls', () => {
+    const creator = { id: '1' }
+    const admin = { id: '999', is_admin: true }
+    const other = { id: '999', is_admin: false }
+
+    it.each([
+      { who: 'the creator', user: creator, collaborative: false, canAdd: true },
+      { who: 'an admin', user: admin, collaborative: false, canAdd: true },
+      { who: 'another user', user: other, collaborative: false, canAdd: false },
+      { who: 'the creator', user: creator, collaborative: true, canAdd: true },
+      { who: 'an admin', user: admin, collaborative: true, canAdd: true },
+      { who: 'another user', user: other, collaborative: true, canAdd: true },
+    ])(
+      '$who, collaborative=$collaborative: $canAdd',
+      ({ user, collaborative, canAdd }) => {
+        mockAuthContext.mockReturnValue({
+          user,
+          authStatus: 'authenticated',
+          isLoading: false,
+          logout: vi.fn(),
+        })
+        mockCollection.mockReturnValue({
+          data: makeCollection({ creator_id: 1, collaborative }),
+          isLoading: false,
+          error: null,
+        })
+
+        render(<CollectionDetail slug="test-collection" />)
+
+        const list = screen.getByTestId('entity-tag-list')
+        expect(list).toHaveAttribute('data-can-add-tags', String(canAdd))
+        // Voting hangs on this alone, so a refused viewer keeps it.
+        expect(list).toHaveAttribute('data-authenticated', 'true')
+      }
+    )
+
+    it.each([true, false])(
+      'keeps a signed-out viewer signed out to the tag list, collaborative=%s',
+      collaborative => {
+        mockAuthContext.mockReturnValue({
+          user: null,
+          authStatus: 'unauthenticated',
+          isLoading: false,
+          logout: vi.fn(),
+        })
+        mockCollection.mockReturnValue({
+          data: makeCollection({ collaborative }),
+          isLoading: false,
+          error: null,
+        })
+
+        render(<CollectionDetail slug="test-collection" />)
+
+        expect(screen.getByTestId('entity-tag-list')).toHaveAttribute(
+          'data-authenticated',
+          'false'
+        )
+      }
+    )
   })
 })

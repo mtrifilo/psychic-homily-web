@@ -1499,6 +1499,54 @@ describe('EntityTagList mobile collapsible Sheet', () => {
 // volume empty-state surface — visible on every untagged entity across 5
 // pages. Policy is now: render nothing when tags.length === 0; the
 // per-page bracket linkbox owns the [Add tag] affordance.
+describe('EntityTagList canAddTags', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    currentMockTags = mockManyTags
+    currentMockSearchTags = defaultMockSearchTags
+    mockAuthUser = { user_tier: 'contributor' }
+    mockAddMutationError = null
+  })
+
+  it('withholds every add control when false and keeps the tags and votes', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(
+      <EntityTagList entityType="collection" entityId={1} isAuthenticated canAddTags={false} />
+    )
+
+    expect(screen.queryByRole('button', { name: 'Add tag' })).not.toBeInTheDocument()
+    expect(within(desktopRow()).getAllByRole('button', { name: /upvote /i })).toHaveLength(5)
+
+    await user.click(screen.getByTestId('entity-tag-list-mobile-show-all'))
+    const sheet = await screen.findByTestId('entity-tag-list-mobile-sheet')
+    expect(within(sheet).queryByTestId('entity-tag-list-sheet-add')).not.toBeInTheDocument()
+    expect(within(sheet).getAllByRole('button', { name: /upvote /i })).toHaveLength(7)
+  })
+
+  it('does not offer a signed-out viewer the add control when true', () => {
+    renderWithProviders(
+      <EntityTagList entityType="collection" entityId={1} isAuthenticated={false} canAddTags />
+    )
+
+    expect(screen.queryByRole('button', { name: 'Add tag' })).not.toBeInTheDocument()
+  })
+
+  it.each([
+    { name: 'has no tags', tags: [] as MockEntityTag[] },
+    {
+      name: 'draws none of its tags',
+      tags: [{ ...mockEntityTags.tags[0], category: 'crew' }],
+    },
+  ])('leaves no empty Tags block when false and the entity $name', ({ tags }) => {
+    currentMockTags = { tags }
+    const { container } = renderWithProviders(
+      <EntityTagList entityType="collection" entityId={1} isAuthenticated canAddTags={false} omitCrewTags />
+    )
+
+    expect(container).toBeEmptyDOMElement()
+  })
+})
+
 describe('EntityTagList zero-tag hide-when-empty (PSY-654)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
