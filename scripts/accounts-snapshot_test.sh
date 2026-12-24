@@ -8,8 +8,8 @@
 # an unset or empty variable, malformed or non-UTF-8 URLs, a missing binary, an
 # existing doc or a symlink in its place, the default output directory in a
 # linked worktree); that --production asks Railway for exactly the production
-# environment and the Postgres service, refuses another environment, and
-# records the project; that the URL, user and password (percent-encoded and
+# environment and the Postgres service, refuses another environment, records
+# the project, and with --expect-project refuses another one before psql runs; that the URL, user and password (percent-encoded and
 # decoded) reach no argv, no stdout, no stderr, no stub log and no doc, also
 # under bash -x, -v and -xv and when psql fails, and the host reaches no argv,
 # and the credential reaches no process but psql (awk and git are logged), also
@@ -677,6 +677,26 @@ expect_line "$TMP/prod-out/accounts-snapshot-${READ_DATE}.md" '- Target: product
 expect_no_secret_anywhere "$TMP/prod-out/accounts-snapshot-${READ_DATE}.md"
 expect_no_host_in_argv
 if grep -q '^CONN_\|^RAILWAY_PROJECT=' "$STUB_LOG_DIR/psql.env"; then fail "a helper variable reached psql"; fi
+
+CASE="--expect-project lets the named project through"
+run --production --expect-project fixture-project --out "$TMP/prod-project-out"
+expect_status 0
+
+for reported in '"RAILWAY_PROJECT_NAME":"another-project",' ''; do
+  CASE="--expect-project stops before psql when Railway reports ${reported:-no project}"
+  printf '{%s"DATABASE_PUBLIC_URL":"%s","RAILWAY_ENVIRONMENT_NAME":"production"}\n' "$reported" "$PROD_URL" >"$TMP/other-project.json"
+  STUB_RAILWAY_JSON="$TMP/other-project.json" run --production --expect-project fixture-project --out "$TMP/prod-other-project-out"
+  expect_status 1
+  expect_stderr ", not fixture-project; nothing was read"
+  expect_no_psql
+  expect_no_secret_anywhere
+done
+
+CASE="--expect-project without --production is refused"
+run --database-url-env FIXTURE_DB_URL --expect-project fixture-project --out "$TMP/expect-out"
+expect_status 1
+expect_stderr "--expect-project goes with --production"
+expect_no_psql
 
 CASE="the caller's TLS settings reach psql and win over production's default; other PG* settings do not"
 PGSSLMODE=verify-full PGCHANNELBINDING=require PGSERVICE=fixture-service run --production --out "$TMP/prod-tls-out"
