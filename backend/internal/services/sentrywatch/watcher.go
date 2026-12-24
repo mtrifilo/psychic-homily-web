@@ -524,7 +524,10 @@ func (w *Watcher) announceBack(ctx context.Context, snap snapshot, baseline bool
 			continue
 		}
 		// Sentry reopens an issue for an event from any environment. One with
-		// no production event stays unclaimed until production sees it.
+		// no production event stays unclaimed until production sees it. The
+		// count is approximate evidence: it includes production events from
+		// before the reopening, omits issues below the pages read, and stops
+		// mattering when Sentry ends the regressed state after 7 days.
 		if snap.counts[p.shortID] == 0 || !stats.budgetLeft() {
 			continue
 		}
