@@ -16,20 +16,12 @@ import (
 )
 
 func TestMBRemovalAllowance(t *testing.T) {
-	for _, tc := range []struct {
-		name                 string
-		answers, links, want int
-	}{
-		{"a small pass may still remove two", 3, 2, 2},
-		{"a nightly pass: one per 50 answers", 250, 40, 5},
-		{"a nightly pass that read few links: a quarter of them", 250, 12, 3},
-		{"a nightly pass that read almost none", 250, 5, 2},
-		{"a pass over every artist: a quarter of the links", 6392, 400, 100},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, mbRemovalAllowance(tc.answers, tc.links))
-		})
-	}
+	assert.Equal(t, 2, mbRemovalAllowance(3), "a small pass may still remove")
+	assert.Equal(t, 5, mbRemovalAllowance(mbArtistRelsNightlyArtists), "a full nightly pass")
+	assert.Equal(t, 127, mbRemovalAllowance(6392), "a pass over every artist")
+
+	assert.Equal(t, 2, mbRemovalShareAllowance(5), "five bands read, all five dropped is over")
+	assert.Equal(t, 15, mbRemovalShareAllowance(60))
 }
 
 func TestArtistsBehind(t *testing.T) {
@@ -417,9 +409,65 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRemov
 	suite.Equal(int64(2), suite.countAutoDerived(catalogm.RelationshipTypeMemberOf))
 	suite.Equal(int64(1), suite.countAutoDerived(catalogm.RelationshipTypeSideProject))
 	suite.Contains(logs.String(), "level=WARN")
-	suite.Contains(logs.String(), "links_dropped=3 artists_losing_links=3 artists_allowed=2 artists_answered=6")
+	suite.Contains(logs.String(), "links_dropped=3 artists_losing_links=3 artists_allowed=2 types_over_share=[] artists_answered=6")
 	suite.Contains(logs.String(), fmt.Sprintf("%d-%d side_project", ids["mbid-e"], ids["mbid-f"]), "the withheld links are named")
 	suite.Len(suite.lastAnswers(), 6, "the pass still moves through the order")
+}
+
+// MusicBrainz answers every lookup with an empty list: each band alone could
+// have lost its members, but not all of them at once.
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRemoval_EveryBandEmptyRemovesNone() {
+	logs := captureDefaultSlog(suite.T())
+	const bands, members = 5, 4
+	mbids := numberedMBIDs(mbArtistRelsNightlyArtists)
+	ids := suite.createArtistsWithMBIDs(mbids...)
+	for band := 0; band < bands; band++ {
+		for m := 0; m < members; m++ {
+			suite.seedMBLinks([2]uint{ids[mbids[band]], ids[mbids[bands+band*members+m]]})
+		}
+	}
+
+	result := suite.runMBPass(&scriptedMBRels{}, MusicBrainzArtistRelsOptions{})
+
+	suite.Zero(result.LinksRemoved)
+	suite.Equal(bands*members, result.LinkRemovalsWithheld)
+	suite.Contains(logs.String(), "artists_losing_links=5 artists_allowed=5 types_over_share=[member_of]")
+}
+
+// One type goes missing from every answer while the other is read correctly.
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRemoval_OneTypeMissingRemovesNone() {
+	mbids := numberedMBIDs(mbArtistRelsNightlyArtists)
+	ids := suite.createArtistsWithMBIDs(mbids...)
+	client := &scriptedMBRels{rels: map[string][]MBArtistRel{}}
+	for i := 0; i < 60; i += 2 {
+		client.rels[mbids[i]] = []MBArtistRel{{Type: "member of band", PeerMBID: mbids[i+1]}}
+	}
+	for i := 60; i < 68; i += 2 {
+		suite.seedMBSideProject(ids[mbids[i]], ids[mbids[i+1]])
+	}
+
+	result := suite.runMBPass(client, MusicBrainzArtistRelsOptions{})
+
+	suite.Equal(int64(30), result.MemberOfUpserted)
+	suite.Zero(result.LinksRemoved)
+	suite.Equal(4, result.LinkRemovalsWithheld)
+}
+
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRemoval_CountsWhenAnExtraIsRefusedUnsent() {
+	ids := suite.createArtistsWithMBIDs("mbid-a", "mbid-b", "mbid-c", "mbid-d", "mbid-e")
+	suite.seedMBLinks([2]uint{ids["mbid-a"], ids["mbid-e"]})
+	client := &scriptedMBRels{errs: map[string]error{
+		"mbid-e": fmt.Errorf("%w: %w: request not sent", ErrMBRetriesSuspended, ErrMBLookupNotSent),
+	}}
+
+	result := suite.runMBPass(client, MusicBrainzArtistRelsOptions{Limit: 4, ExtraLookups: 1})
+
+	suite.Equal([]string{"mbid-a", "mbid-e"}, client.calls)
+	suite.Equal(4, result.ArtistsScanned)
+	suite.Equal(3, result.LookupsNotAttempted)
+	suite.Equal(1, result.ArtistsAsked)
+	suite.Zero(result.ExtraLookups, "a lookup never sent is not an extra lookup made")
+	suite.Zero(result.LinksRemoved)
 }
 
 // One band losing every member is one correction on MusicBrainz, however many

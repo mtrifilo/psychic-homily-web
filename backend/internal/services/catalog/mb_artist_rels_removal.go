@@ -27,41 +27,53 @@ const (
 	// mbRemovalAnswersPerArtist allows one artist to lose links per this many
 	// artists whose relations the pass read: 5 for a full nightly pass.
 	mbRemovalAnswersPerArtist = 50
-	// mbRemovalLinksPerArtist allows one artist to lose links per this many
-	// links the pass read.
-	mbRemovalLinksPerArtist = 4
-	// mbRemovalLogSample is how many dropped links a pass names in its log.
-	mbRemovalLogSample = 20
+	// mbRemovalShareDivisor bounds the share of the artists behind one type's
+	// links that may lose them: one in four.
+	mbRemovalShareDivisor = 4
+	// mbRemovalLogBatch is how many links one log line names.
+	mbRemovalLogBatch = 50
 )
 
-// mbRemovalAllowance is how many artists may lose links in one pass, from how
-// many artists' relations it read and how many links it either found or would
-// remove. Memberships are history and rarely leave MusicBrainz, so drops at
-// more artists than this more likely come from wrong answers than from many
-// real removals, and the pass removes nothing.
+// The two bounds on a pass's removals, both in artists as artistsBehind counts
+// them. Memberships are history and rarely leave MusicBrainz, so drops over
+// either bound more likely come from wrong answers than from real removals,
+// and the pass then removes nothing.
 //
-// A pass over the allowance still moves its artists back in the order, so the
-// same drops can be withheld again on the next rotation. An unlimited run
-// reads every link and so allows more.
-func mbRemovalAllowance(answers, links int) int {
-	return max(mbRemovalAlwaysAllowed, min(answers/mbRemovalAnswersPerArtist, links/mbRemovalLinksPerArtist))
+// Such a pass still moves its artists back in the order, so the same drops can
+// be withheld again on the next rotation. An unlimited run reads every link
+// and so allows more.
+
+// mbRemovalAllowance is how many artists may lose links in a pass that read
+// the relations of answers artists.
+func mbRemovalAllowance(answers int) int {
+	return max(mbRemovalAlwaysAllowed, answers/mbRemovalAnswersPerArtist)
 }
 
-// artistsBehind counts the artists that account for the dropped links: it
-// takes the artist on the most links, sets those links aside, and repeats. A
-// band that loses all its members counts once. The extra lookups bring such a
-// band's links into one pass, so counting links instead would withhold them on
-// every rotation.
-func artistsBehind(dropped []mbStoredLink) int {
-	left := dropped
+// mbRemovalShareAllowance is how many artists may lose links of one type when
+// artistsRead account for every link of that type the pass read, found or
+// dropped. It is per type because a pass can misread one type alone, and the
+// other type's links say nothing about that.
+func mbRemovalShareAllowance(artistsRead int) int {
+	return max(mbRemovalAlwaysAllowed, artistsRead/mbRemovalShareDivisor)
+}
+
+// artistsBehind counts the artists that account for links: it takes the artist
+// on the most links, sets those links aside, and repeats. A band that loses
+// all its members counts once. The extra lookups bring such a band's links
+// into one pass, so counting links instead would withhold them on every
+// rotation.
+func artistsBehind(links []mbStoredLink) int {
+	left := links
 	artists := 0
 	for len(left) > 0 {
-		links := make(map[uint]int)
+		count := make(map[uint]int)
 		most := left[0].Pair[0]
 		for _, link := range left {
 			for _, id := range link.Pair {
-				links[id]++
-				if links[id] > links[most] {
+				count[id]++
+				// The smaller id wins a tie, so the result does not depend on
+				// the order of links.
+				if count[id] > count[most] || (count[id] == count[most] && id < most) {
 					most = id
 				}
 			}
@@ -196,35 +208,43 @@ func (a mbAnswers) dropped(pair linkPair, relType string) bool {
 // mbRemoval is what the removal step of one pass did.
 type mbRemoval struct {
 	dropped []mbStoredLink
-	// artists is how many artists account for dropped (see artistsBehind).
-	// Over allowed, withheld is set and nothing is removed.
+	// artists is how many artists account for dropped, allowed the most that
+	// may (mbRemovalAllowance), and typesOverShare the types over their
+	// mbRemovalShareAllowance.
 	artists, allowed int
-	withheld         bool
+	typesOverShare   []string
+	// withheld is set when either bound is passed; nothing is then removed.
+	withheld bool
 	// linksRemoved counts links deleted, linksKept links that lost only this
 	// job's fact because another source asserts them. A preview counts the
 	// links it would have done that to.
 	linksRemoved, linksKept int64
 }
 
-// sample names the first dropped links for the log.
-func (r mbRemoval) sample() string {
-	names := make([]string, 0, mbRemovalLogSample)
-	for _, link := range r.dropped[:min(len(r.dropped), mbRemovalLogSample)] {
-		names = append(names, fmt.Sprintf("%d-%d %s", link.Pair[0], link.Pair[1], link.RelType))
+// linkNames names the dropped links for the log, mbRemovalLogBatch to a line.
+func (r mbRemoval) linkNames() []string {
+	var lines []string
+	for start := 0; start < len(r.dropped); start += mbRemovalLogBatch {
+		batch := r.dropped[start:min(start+mbRemovalLogBatch, len(r.dropped))]
+		names := make([]string, len(batch))
+		for i, link := range batch {
+			names[i] = fmt.Sprintf("%d-%d %s", link.Pair[0], link.Pair[1], link.RelType)
+		}
+		lines = append(lines, strings.Join(names, ", "))
 	}
-	return strings.Join(names, ", ")
+	return lines
 }
 
 // removeDroppedMBLinks removes this job's fact from every stored link the
-// answers show as dropped, both types in one transaction and under one
-// allowance. found holds the pairs the pass found, by relationship type.
+// answers show as dropped, both types in one transaction. Over either removal
+// bound it removes none. found holds the pairs the pass found, by relationship
+// type.
 // removeStaleComputedFacts says what happens to a link another source also
 // asserts. A preview works out the same result and writes nothing.
 func (s *ArtistRelationshipService) removeDroppedMBLinks(found map[string]map[linkPair]struct{}, answers mbAnswers, runStart time.Time, preview bool) (mbRemoval, error) {
 	var out mbRemoval
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		plans := make(map[string]computedFactPlan, len(mbRelationshipTypes))
-		links := 0
 		for _, relType := range mbRelationshipTypes {
 			plan, err := planComputedFacts(tx, relType, catalogm.ConnectionFactSourceMusicBrainz, found[relType])
 			if err != nil {
@@ -232,17 +252,24 @@ func (s *ArtistRelationshipService) removeDroppedMBLinks(found map[string]map[li
 			}
 			plan = plan.staleWhere(func(pair linkPair) bool { return answers.dropped(pair, relType) })
 			plans[relType] = plan
+			var dropped []mbStoredLink
 			for _, pairs := range [][]linkPair{plan.staleLinks, plan.staleRows} {
 				for _, pair := range pairs {
-					out.dropped = append(out.dropped, mbStoredLink{Pair: pair, RelType: relType})
+					dropped = append(dropped, mbStoredLink{Pair: pair, RelType: relType})
 				}
 			}
-			links += len(found[relType])
+			read := append([]mbStoredLink{}, dropped...)
+			for pair := range found[relType] {
+				read = append(read, mbStoredLink{Pair: pair, RelType: relType})
+			}
+			if artistsBehind(dropped) > mbRemovalShareAllowance(artistsBehind(read)) {
+				out.typesOverShare = append(out.typesOverShare, relType)
+			}
+			out.dropped = append(out.dropped, dropped...)
 		}
-		links += len(out.dropped)
 		out.artists = artistsBehind(out.dropped)
-		out.allowed = mbRemovalAllowance(len(answers.byArtist), links)
-		if out.artists > out.allowed {
+		out.allowed = mbRemovalAllowance(len(answers.byArtist))
+		if out.artists > out.allowed || len(out.typesOverShare) > 0 {
 			out.withheld = true
 			return nil
 		}

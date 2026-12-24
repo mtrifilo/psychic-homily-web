@@ -438,7 +438,8 @@ func (h *ArtistRelationshipHandler) DeriveRelationshipsHandler(ctx context.Conte
 
 	// PSY-1382: MB artist-rels derive is too slow for a sync admin request
 	// (~1 req/s × N MBIDs). Fire-and-forget over every artist; the 24h cycle
-	// asks only a part of them, and the CLI is the waited full run. Use Background so cancel of the HTTP ctx doesn't abort it.
+	// asks only a part of them, and the CLI is the waited full run. Use
+	// Background so cancel of the HTTP ctx doesn't abort it.
 	servicesshared.GoSafe(ctx, "mb_artist_rels_derive", func() {
 		if _, err := h.relService.DeriveMusicBrainzArtistRels(context.Background()); err != nil {
 			slog.Error("background MusicBrainz artist-rels derive failed", "error", err)

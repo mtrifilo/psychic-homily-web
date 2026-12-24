@@ -225,7 +225,7 @@ func mbDetailType(relType string) string {
 // DeriveMusicBrainzArtistRels walks every artist with a musicbrainz_artist_id,
 // fetches artist-rels, maps to member_of / side_project, saves the links it
 // found, and then removes the ones MusicBrainz no longer lists. Idempotent and
-// re-runnable. The nightly job runs the same pass over its first
+// re-runnable. The nightly job runs the same pass over
 // mbArtistRelsNightlyArtists artists.
 //
 // The pass looks artists up in listArtistsInLookupOrder's order, so a pass
@@ -237,7 +237,7 @@ func mbDetailType(relType string) string {
 //
 // A link is removed only when the pass read the relations of both of its
 // artists and neither answer lists it (see mbAnswers.dropped), and never when
-// more artists would lose links than mbRemovalAllowance. The removal comes after
+// more artists would lose links than the removal bounds allow. The removal comes after
 // both link saves. If it fails, the pass logs the error, removes nothing and
 // still records its answers, so one bad link cannot hold the same artists at
 // the front of the order.
@@ -484,8 +484,8 @@ lookups:
 		}
 
 		// The answers so far do not match these links to both artists, so the
-		// other artist's is needed to tell whether they are gone. Links of an id two artists
-		// share are never removed, so they need none.
+		// other artist's is needed to tell whether they are gone. Links of an
+		// id two artists share are never removed, so they need none.
 		for _, link := range storedLinks[a.ID] {
 			if _, ok := found[link.RelType][link.Pair]; ok {
 				continue
@@ -591,9 +591,13 @@ func (s *ArtistRelationshipService) runMBRemoval(result *contracts.MusicBrainzAr
 		"links_dropped", len(removal.dropped),
 		"artists_losing_links", removal.artists,
 		"artists_allowed", removal.allowed,
+		"types_over_share", removal.typesOverShare,
 		"artists_answered", len(answers.byArtist),
 		"dry_run", preview,
-		"links", removal.sample(),
+	}
+	for _, names := range removal.linkNames() {
+		slog.Info("musicbrainz artist-rels links MusicBrainz no longer lists",
+			"links", names, "withheld", removal.withheld, "dry_run", preview)
 	}
 	if removal.withheld {
 		result.LinkRemovalsWithheld = len(removal.dropped)
@@ -602,5 +606,5 @@ func (s *ArtistRelationshipService) runMBRemoval(result *contracts.MusicBrainzAr
 	}
 	result.LinksRemoved = removal.linksRemoved
 	result.LinksKeptByOtherSource = removal.linksKept
-	slog.Info("musicbrainz artist-rels pass dropped links MusicBrainz no longer lists", attrs...)
+	slog.Info("musicbrainz artist-rels pass removed dropped links", attrs...)
 }
