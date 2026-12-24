@@ -111,7 +111,12 @@ func (Festival) TableName() string {
 	return "festivals"
 }
 
-// FestivalArtist represents the junction table between festivals and artists.
+// FestivalArtist is one lineup row: an act on one day of a festival. An act that
+// played several days has one row per day, so counting an artist's festivals, or
+// a festival's artists, must count distinct ids and never rows. DayDate is nil
+// when the day is not known; an artist has at most one such row per festival.
+// Rows are addressed by ID, because (FestivalID, ArtistID) can match several.
+//
 // Position is the act's 0-based place in the source's order; the edition's
 // Festival.LineupOrder says whether that order is known.
 type FestivalArtist struct {

@@ -21,6 +21,7 @@ import (
 	authm "psychic-homily-backend/internal/models/auth"
 	"psychic-homily-backend/internal/services/auth"
 	"psychic-homily-backend/internal/services/contracts"
+	"psychic-homily-backend/internal/services/signupsteps"
 )
 
 // mockOAuthCompleter stands in for the provider token exchange. calls counts
@@ -89,7 +90,9 @@ func TestOAuthHandlerIntegration(t *testing.T) {
 func (s *OAuthHandlerIntegrationSuite) newHandler(completer contracts.OAuthCompleter) *OAuthHTTPHandler {
 	authService := auth.NewAuthService(s.deps.DB, s.cfg, s.deps.UserService)
 	authService.SetOAuthCompleter(completer)
-	return NewOAuthHTTPHandler(authService, s.jwtService(), s.cfg)
+	h := NewOAuthHTTPHandler(authService, s.jwtService(), s.cfg)
+	h.SetSignupSteps(signupsteps.NewSynchronousRecorder(s.deps.DB))
+	return h
 }
 
 func (s *OAuthHandlerIntegrationSuite) jwtService() *auth.JWTService {
