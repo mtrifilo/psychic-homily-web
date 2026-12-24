@@ -25,9 +25,9 @@ type appleSignInRecorder struct {
 	minted   bool
 }
 
-func (r *appleSignInRecorder) FindOrCreateAppleUser(*contracts.AppleIdentityTokenClaims, string, string, *contracts.OAuthSignupConsent) (*authm.User, error) {
+func (r *appleSignInRecorder) FindOrCreateAppleUser(*contracts.AppleIdentityTokenClaims, string, string, *contracts.OAuthSignupConsent) (*authm.User, bool, error) {
 	r.resolved = true
-	return &authm.User{ID: 1}, nil
+	return &authm.User{ID: 1}, false, nil
 }
 
 func (r *appleSignInRecorder) GenerateToken(*authm.User) (string, error) {

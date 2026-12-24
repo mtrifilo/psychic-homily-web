@@ -23694,7 +23694,10 @@ export interface operations {
     };
     "post-auth-passkey-signup-begin": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The page that prompted the sign-up, a path on the frontend. Optional. Only the kind of page it names is counted; a value that is not such a path counts as unknown, and none is ever refused. */
+                returnTo?: string;
+            };
             header?: never;
             path?: never;
             cookie?: {
@@ -23733,7 +23736,10 @@ export interface operations {
     };
     "post-auth-passkey-signup-finish": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The page that prompted the sign-up, a path on the frontend. Optional. Only the kind of page it names is counted; a value that is not such a path counts as unknown, and none is ever refused. */
+                returnTo?: string;
+            };
             header?: never;
             path?: never;
             cookie?: {
@@ -24483,7 +24489,10 @@ export interface operations {
     };
     "get-auth-profile": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description True when the app re-read the profile on its own and has seen no sign of the person today. Such a read is not counted as a visit; the response is the same. */
+                background?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -24966,7 +24975,10 @@ export interface operations {
     };
     "post-auth-register": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The page that prompted the sign-up, a path on the frontend. Optional. Only the kind of page it names is counted; a value that is not such a path counts as unknown, and none is ever refused. */
+                returnTo?: string;
+            };
             header?: never;
             path?: never;
             cookie?: {

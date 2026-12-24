@@ -258,7 +258,8 @@ func (s *RadioSyncSuite) TestCloseInterruptedSyncRuns_SweepWaitingOnAnotherClose
 		var waiting int64
 		err := s.db.Raw(`
 			SELECT COUNT(*) FROM pg_stat_activity
-			WHERE wait_event_type = 'Lock' AND query LIKE '%UPDATE radio_sync_runs%'
+			WHERE datname = current_database()
+			  AND wait_event_type = 'Lock' AND query LIKE '%UPDATE radio_sync_runs%'
 		`).Scan(&waiting).Error
 		return err == nil && waiting == 1
 	}, 4*time.Second, 20*time.Millisecond, "the second sweep waits on the first one's row lock")

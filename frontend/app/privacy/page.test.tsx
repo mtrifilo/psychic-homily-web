@@ -28,7 +28,7 @@ describe('PrivacyPolicyPage (app/privacy)', () => {
     render(<PrivacyPolicyPage />)
     expect(
       screen.getByText(
-        `Last Updated: December 19, 2026 | Effective: ${longDate(CURRENT_PRIVACY_VERSION)}`
+        `Last Updated: December 23, 2026 | Effective: ${longDate(CURRENT_PRIVACY_VERSION)}`
       )
     ).toBeInTheDocument()
   })
@@ -38,6 +38,13 @@ describe('PrivacyPolicyPage (app/privacy)', () => {
     const heading = screen.getByRole('heading', { name: '4.6 Discord Notifications' })
     expect(heading.nextElementSibling?.textContent).toBe(
       "I use a Discord webhook to send myself notices about new accounts, show submissions, reports, new venues and errors the site runs into. A notice contains internal ID numbers and what was submitted (show, venue or report details). An error notice contains the error's ID in my error tracker, the part of the site it came from, its severity, how often it happened and a link to it in the tracker. It does not contain the name or email address on your account."
+    )
+  })
+
+  it('says in section 2.3 what is kept about visits', () => {
+    render(<PrivacyPolicyPage />)
+    expect(screen.getByText('Account Activity:').closest('li')).toHaveTextContent(
+      'Account Activity: When you are signed in, I record the dates you visit, one entry per day. I use this to understand how many accounts are active. It does not include which pages you viewed or where you were, and it is deleted with your account.'
     )
   })
 
