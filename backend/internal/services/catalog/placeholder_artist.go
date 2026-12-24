@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -54,14 +55,30 @@ var placeholderArtistKeysSQL = func() string {
 	return "(" + strings.Join(quoted, ", ") + ")"
 }()
 
+// placeholderNameRegexSQL matches a folded name (placeholderNameSQL) that is one
+// of placeholderArtistKeys with only punctuation and symbols around it.
+var placeholderNameRegexSQL = func() string {
+	names := make([]string, len(placeholderArtistKeys))
+	for i, key := range placeholderArtistKeys {
+		names[i] = strings.ReplaceAll(regexp.QuoteMeta(strings.ReplaceAll(key, "'", "''")), " ", `\s+`)
+	}
+	around := `[\u0001-\u002f\u003a-\u0060\u007b-\u007f` + radioSymbolRangesSQL + `]*`
+	return "^" + around + "(" + strings.Join(names, "|") + ")" + around + "$"
+}()
+
+// combiningMarksSQL is a regex for the combining marks and variation selectors
+// normalizeName strips.
+const combiningMarksSQL = `[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe00-\ufe0f\ufe20-\ufe2f]`
+
 // placeholderNameSQL returns a boolean SQL expression that is true when the text
-// column is a placeholder name, as IsPlaceholderArtistName is. The key alone
-// does not tell: radio_normalize_name drops characters it cannot fold, so
-// "Untitled 東京" has the key "untitled" and is an ordinary name. Panics on a
-// column that is not an identifier.
+// column is a placeholder name, as IsPlaceholderArtistName is. It folds the name
+// as normalizeName does. radio_normalize_name cannot decide it, because it folds
+// more: "Unknøwn" and "Untitled 東京" have placeholder keys and are ordinary
+// names. The regexes are fixed code points, so the answer does not depend on the
+// database locale. Panics on a column that is not an identifier.
 func placeholderNameSQL(column string) string {
-	return "(radio_normalize_name(" + mustSQLColumnRef(column) + ") IN " + placeholderArtistKeysSQL +
-		" AND NOT " + radioNonLatinSQL(column) + ")"
+	return "(lower(regexp_replace(normalize(" + mustSQLColumnRef(column) + ", NFKD), '" + combiningMarksSQL +
+		"', '', 'g')) ~ '" + placeholderNameRegexSQL + "')"
 }
 
 // IsPlaceholderArtistName reports whether the whole name is a placeholder

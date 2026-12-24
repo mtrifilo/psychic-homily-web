@@ -66,7 +66,11 @@ const (
 // a character unaccent folded to a capital, which the normalizer then trims.
 // An unknown character therefore flags its key. The ranges are fixed code
 // points, so the test does not depend on the database locale.
-const radioUnfoldableCharSQL = `[^\u0001-\u0040\u005b-\u007f\u00a0-\u00a9\u00ab-\u00b1\u00b4\u00b6-\u00b8\u00bb\u00bf\u00d7\u00f7\u2000-\u206f\u20a0-\u20cf\u2190-\u245f\u2500-\u2775\u2794-\u2bff\u3000-\u3004\u3008-\u301f\ufe00-\ufe0f\ufeff\uff61-\uff65\U0001f000-\U0001f0ff\U0001f1e6-\U0001faff]`
+const radioUnfoldableCharSQL = `[^\u0001-\u0040\u005b-\u007f` + radioSymbolRangesSQL + `]`
+
+// radioSymbolRangesSQL are the punctuation and symbol blocks above ASCII listed
+// there, as the inside of a regex character class.
+const radioSymbolRangesSQL = `\u00a0-\u00a9\u00ab-\u00b1\u00b4\u00b6-\u00b8\u00bb\u00bf\u00d7\u00f7\u2000-\u206f\u20a0-\u20cf\u2190-\u245f\u2500-\u2775\u2794-\u2bff\u3000-\u3004\u3008-\u301f\ufe00-\ufe0f\ufeff\uff61-\uff65\U0001f000-\U0001f0ff\U0001f1e6-\U0001faff`
 
 // RadioArtistCandidateScore is the artist candidate ranking score: distinct
 // station rows x ln(plays) x (1 + distinct shows / 10).

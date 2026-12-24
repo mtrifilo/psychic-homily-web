@@ -16,20 +16,25 @@ import (
 	"psychic-homily-backend/internal/services/contracts"
 )
 
+type placeholderFixture struct {
+	Names []string `json:"names"`
+	Cases []struct {
+		Name        string `json:"name"`
+		Placeholder bool   `json:"placeholder"`
+	} `json:"cases"`
+}
+
+func readPlaceholderFixture(t *testing.T) (fixture placeholderFixture) {
+	raw, err := os.ReadFile("testdata/placeholder_artist_names.json")
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(raw, &fixture))
+	return fixture
+}
+
 // The fixture is also read by the ph CLI's and the frontend's tests, which hold
 // their own copies of the list to it.
 func TestPlaceholderArtistNames_MatchTheSharedFixture(t *testing.T) {
-	raw, err := os.ReadFile("testdata/placeholder_artist_names.json")
-	require.NoError(t, err)
-	var fixture struct {
-		Names []string `json:"names"`
-		Cases []struct {
-			Name        string `json:"name"`
-			Placeholder bool   `json:"placeholder"`
-		} `json:"cases"`
-	}
-	require.NoError(t, json.Unmarshal(raw, &fixture))
-
+	fixture := readPlaceholderFixture(t)
 	assert.Equal(t, fixture.Names, placeholderArtistNames)
 	require.NotEmpty(t, fixture.Cases)
 	for _, c := range fixture.Cases {
@@ -180,13 +185,23 @@ func (suite *RadioMatchingIntegrationTestSuite) TestPlaceholderCredit_OrdinaryAr
 
 // placeholderNameSQL and IsPlaceholderArtistName are one rule.
 func (suite *RadioMatchingIntegrationTestSuite) TestPlaceholderNameSQL_AgreesWithGo() {
-	names := []string{"TBA!", "[Various]", "(unknown)", "V.A.", "The Unknown", "Untitled Band", "Untitled 東京", "TBA ★", " va ", "Unknown  Artist", "Ünknown"}
-	for _, name := range append(names, placeholderArtistNames...) {
+	for _, c := range readPlaceholderFixture(suite.T()).Cases {
 		var got bool
 		suite.Require().NoError(suite.db.Raw(
-			"SELECT "+placeholderNameSQL("n.name")+" FROM (SELECT ?::text AS name) n", name).Scan(&got).Error)
-		suite.Equal(IsPlaceholderArtistName(name), got, "%q", name)
+			"SELECT "+placeholderNameSQL("n.name")+" FROM (SELECT ?::text AS name) n", c.Name).Scan(&got).Error)
+		suite.Equal(c.Placeholder, got, "%q", c.Name)
 	}
+}
+
+// Both sides of the bulk pass share the key "unknown", and neither is a
+// placeholder.
+func (suite *RadioMatchingIntegrationTestSuite) TestPlaceholderKey_FoldedLetterStillLinks() {
+	act := suite.createArtist("Unknøwn")
+	play := suite.createPlay(suite.createStationShowEpisode(), 1, "Unknøwn", nil, nil)
+	_, err := suite.engine.BulkLinkUnmatchedArtistPlays(context.Background())
+	suite.Require().NoError(err)
+	suite.Require().NotNil(suite.reloadPlay(play.ID).ArtistID)
+	suite.Equal(act.ID, *suite.reloadPlay(play.ID).ArtistID)
 }
 
 func (suite *RadioMatchingIntegrationTestSuite) TestPlaceholderCredit_NowPlayingLinksNothing() {

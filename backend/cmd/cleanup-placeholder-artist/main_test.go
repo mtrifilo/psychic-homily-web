@@ -170,7 +170,8 @@ func (s *CleanupSuite) TestConfirmRemovesThePlanAndKeepsHandMadeRows() {
 	s.audit("link_radio_play", releaseOnly, `{"artist_id": null}`)
 
 	out, digest := s.dryRun()
-	s.Contains(out, "Play matches kept: an admin linked them by hand: 3")
+	s.Contains(out, "Play matches kept: an admin linked them by hand: 2")
+	s.Contains(out, "Play matches kept: an admin linked them to an artist that no longer exists: 1")
 	s.Contains(out, "Play matches kept: neither the credit nor its MusicBrainz id explains them: 1")
 	s.Contains(out, "Stated Label  source=editor")
 

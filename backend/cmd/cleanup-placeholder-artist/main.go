@@ -14,8 +14,9 @@
 //
 // Left in place, and listed apart: plays an admin linked by hand (known from
 // the audit log, whose writes are best effort, so a hand link with no audit row
-// is not recognized), and plays that neither a placeholder credit nor the
-// artist's own MusicBrainz id explains.
+// is not recognized), plays an admin linked to an artist that no longer exists
+// (merged into this one, as a rule), and plays that neither a placeholder credit
+// nor the artist's own MusicBrainz id explains.
 //
 // Every roster row goes: the source shown beside it is "editor" for a row a
 // signed-in person added, and that includes the ph CLI, which resolved names.
@@ -248,10 +249,11 @@ func printPlan(w io.Writer, p cleanupPlan, digest string) {
 	printRosters(w, "Roster rows to remove", p.Rosters)
 	printPlays(w, "Play matches to remove", p.Plays)
 	printPlays(w, "Play matches kept: an admin linked them by hand", p.HandPlays)
+	printPlays(w, "Play matches kept: an admin linked them to an artist that no longer exists", p.RemovedHandPlays)
 	printPlays(w, "Play matches kept: neither the credit nor its MusicBrainz id explains them", p.OtherPlays)
 	say(w, "To remove: %d roster row(s), %d play match(es). %d of those plays also link a release; this command leaves that link.\n",
 		len(p.Rosters), len(p.Plays), p.releaseLinks())
-	if kept := len(p.HandPlays) + len(p.OtherPlays); kept > 0 {
+	if kept := len(p.HandPlays) + len(p.RemovedHandPlays) + len(p.OtherPlays); kept > 0 {
 		say(w, "Kept: %d play match(es). They can keep radio links to this artist alive.\n", kept)
 	}
 	say(w, "Plan digest: %s\n\n", digest)

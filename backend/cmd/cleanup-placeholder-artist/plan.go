@@ -47,6 +47,9 @@ type playRow struct {
 	ByMBID bool `gorm:"column:by_mbid" json:"-"`
 	// ByHand is set when an audit row says an admin chose this artist.
 	ByHand bool `gorm:"column:by_hand" json:"-"`
+	// ByHandToRemoved is set when one says an admin chose an artist that no
+	// longer exists.
+	ByHandToRemoved bool `gorm:"column:by_hand_to_removed" json:"-"`
 }
 
 // cleanupPlan is what a confirmed run removes from one artist, and what it
@@ -55,10 +58,13 @@ type cleanupPlan struct {
 	ArtistID   uint
 	ArtistName string
 
-	Rosters    []rosterRow // removed, whatever their source
-	Plays      []playRow   // unlinked
-	HandPlays  []playRow   // linked by an admin
-	OtherPlays []playRow   // linked neither by a placeholder credit nor by MusicBrainz id
+	Rosters   []rosterRow // removed, whatever their source
+	Plays     []playRow   // unlinked
+	HandPlays []playRow   // linked by an admin
+	// RemovedHandPlays were linked by an admin to an artist that no longer
+	// exists: a merge moved them here, or the matcher linked them again later.
+	RemovedHandPlays []playRow
+	OtherPlays       []playRow // linked neither by a placeholder credit nor by MusicBrainz id
 }
 
 // releaseLinks counts the unlinked plays that also carry a release.
@@ -129,23 +135,25 @@ ORDER BY al.label_id`+forUpdate("al"), artistID).Scan(&plan.Rosters).Error; err 
 	// A bulk link writes one audit row for a credit, not one per play, so every
 	// play of that credit that existed when it was written counts as by hand.
 	// A merge moves a play to the surviving artist and leaves the audit row with
-	// the removed artist's id, so an id no artist has counts too.
+	// the removed artist's id, so an id no artist has keeps the play too, apart.
+	handLink := func(chosenArtist string) string {
+		return `EXISTS (
+           SELECT 1 FROM audit_logs au
+           WHERE au.entity_type = @entity
+             AND ` + chosenArtist + `
+             AND ((au.action = @link AND au.entity_id = p.id)
+               OR (au.action = 'bulk_link_radio_plays'
+                   AND au.metadata->>'artist_name' = p.artist_name
+                   AND au.created_at >= p.created_at)))`
+	}
 	var plays []playRow
 	if err := tx.Raw(`
 SELECT p.id AS play_id, p.artist_name, p.track_title, e.air_date::text AS air_date, st.name AS station,
        p.match_state, p.release_id, p.release_link_source, p.musicbrainz_artist_id,
        COALESCE(btrim(p.musicbrainz_artist_id) = a.musicbrainz_artist_id, false) AS by_mbid,
-       EXISTS (
-           SELECT 1 FROM audit_logs au
-           WHERE au.entity_type = @entity
-             AND (au.metadata->>@artistKey = p.artist_id::text
-               OR (au.metadata->>@artistKey IS NOT NULL
-                   AND NOT EXISTS (SELECT 1 FROM artists x WHERE x.id::text = au.metadata->>@artistKey)))
-             AND ((au.action = @link AND au.entity_id = p.id)
-               OR (au.action = 'bulk_link_radio_plays'
-                   AND au.metadata->>'artist_name' = p.artist_name
-                   AND au.created_at >= p.created_at))
-       ) AS by_hand
+       `+handLink(`au.metadata->>@artistKey = p.artist_id::text`)+` AS by_hand,
+       `+handLink(`au.metadata->>@artistKey IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM artists x WHERE x.id::text = au.metadata->>@artistKey)`)+` AS by_hand_to_removed
 FROM radio_plays p
 JOIN artists a ON a.id = p.artist_id
 JOIN radio_episodes e ON e.id = p.episode_id
@@ -164,6 +172,8 @@ ORDER BY p.id`+forUpdate("p"), map[string]any{
 		switch {
 		case p.ByHand:
 			plan.HandPlays = append(plan.HandPlays, p)
+		case p.ByHandToRemoved:
+			plan.RemovedHandPlays = append(plan.RemovedHandPlays, p)
 		case !p.ByMBID && !catalog.CreditNamesPlaceholder(p.ArtistName):
 			plan.OtherPlays = append(plan.OtherPlays, p)
 		default:
