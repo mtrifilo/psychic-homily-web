@@ -9,6 +9,7 @@
 -- users.first_mark_counted says that the account has saved or followed
 -- something before, and nothing about what or when. It outlives the bookmark
 -- row, so removing a save and saving again is not a second first mark.
+-- The save a submitted show gets by itself does not set it.
 --
 -- ADDITIVE. Adding a NOT NULL column with a constant default rewrites nothing,
 -- but it takes an ACCESS EXCLUSIVE lock on users, held through the backfill
