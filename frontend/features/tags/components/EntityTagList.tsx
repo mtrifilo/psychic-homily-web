@@ -260,6 +260,7 @@ export function EntityTagList({
       setQuestion(isAsking ? { tagId: tag.tag_id, list } : null),
     onRemoved: (mayMoveFocus: boolean) => {
       setQuestion(null)
+      setVoteFailedTagId(id => (id === tag.tag_id ? null : id))
       if (!mayMoveFocus) return
       focusAfterRemoval(
         tag.tag_id,
@@ -412,7 +413,7 @@ export function EntityTagList({
                     // Close the sheet first so the Add dialog doesn't
                     // stack a second Radix Portal on top of another
                     // Portal — keeps focus-trap + overlay behavior clean.
-                    setSheetOpen(false)
+                    handleSheetOpenChange(false)
                     setAddDialogOpen(true)
                   }}
                   data-testid="entity-tag-list-sheet-add"
@@ -968,7 +969,8 @@ function AddTagForm({
   const [highlightedId, setHighlightedId] = useState<number | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
   // The text Enter was pressed on before its results arrived. Any later choice
-  // or edit withdraws it.
+  // or edit withdraws it, and so does a failed search: one that succeeds later
+  // must not add a tag unprompted.
   const earlyEnterRef = useRef<string | null>(null)
   const listboxId = useId()
   const createCategoryId = useId()
@@ -1101,13 +1103,14 @@ function AddTagForm({
     const picked = highlightedTag ?? exactMatch
     if (picked) {
       if (!existingTagIds.includes(picked.id)) handleSelectTag(picked)
-    } else if (!resultsAnswerTyped || !searchResults) {
+    } else if (!resultsAnswerTyped || (!searchResults && !searchFailed)) {
       earlyEnterRef.current = typedName
       setDebouncedQuery(typedName)
     }
   }
 
   useEffect(() => {
+    if (searchFailed) earlyEnterRef.current = null
     if (!searchResults || !resultsAnswerTyped) return
     const wasEntered = earlyEnterRef.current === typedName
     earlyEnterRef.current = null
@@ -1220,7 +1223,6 @@ function AddTagForm({
             type="button"
             onClick={() => {
               inputRef.current?.focus()
-              earlyEnterRef.current = null
               void retrySearch()
             }}
             className="underline hover:no-underline"

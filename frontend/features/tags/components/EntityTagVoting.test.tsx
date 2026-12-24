@@ -94,14 +94,14 @@ describe('EntityTagList failed vote', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(VOTE_FAILED)
   })
 
-  it('shows the message inside the sheet when the vote was cast there', async () => {
+  it.each(['Close', 'Add tag'])('shows the message inside the sheet the vote was cast in, until %s closes it', async closer => {
     const { user } = await renderList()
     await user.click(screen.getByTestId('entity-tag-list-mobile-show-all'))
     const sheet = await screen.findByTestId('entity-tag-list-mobile-sheet')
     await user.click(within(sheet).getByRole('button', { name: 'Upvote shoegaze' }))
     expect(await within(sheet).findByRole('alert')).toHaveTextContent(VOTE_FAILED)
 
-    await user.click(within(sheet).getByRole('button', { name: 'Close' }))
+    await user.click(within(sheet).getByRole('button', { name: closer }))
     await waitFor(() => expect(sheet).not.toBeInTheDocument())
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })

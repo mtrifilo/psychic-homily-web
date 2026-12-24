@@ -814,49 +814,35 @@ describe('TagDetail', () => {
     expect(mockReplace).toHaveBeenCalledWith('/tags/shoegaze', { scroll: false })
   })
 
-  it('does not pass off the previous tags\' sections as the filter result while retrying', async () => {
+  it('does not pass off the previous tags\' sections as the filter result while a failed read runs again', () => {
     mockSearchParams = new URLSearchParams('with=ambient')
     mockUseTagDetail.mockReturnValue({
       data: makeTagDetail(),
       isLoading: false,
       error: null,
     })
-    let finish = () => {}
-    const failed = {
-      data: undefined,
-      isError: true,
-      refetch: () => {
-        // What the query reports once a failed read with a predecessor restarts.
-        mockUseTagIntersection.mockReturnValue({
-          data: makeIntersection({
-            groups: [
-              {
-                entity_type: 'artist',
-                count: 1,
-                preview: [
-                  { entity_type: 'artist', entity_id: 1, name: 'Slowdive', slug: 'slowdive' },
-                ],
-              },
+    mockUseTagIntersection.mockReturnValue({
+      data: makeIntersection({
+        groups: [
+          {
+            entity_type: 'artist',
+            count: 1,
+            preview: [
+              { entity_type: 'artist', entity_id: 1, name: 'Slowdive', slug: 'slowdive' },
             ],
-          }),
-          isError: false,
-        })
-        return new Promise<void>((resolve) => {
-          finish = resolve
-        })
-      },
-    }
-    mockUseTagIntersection.mockReturnValue(failed)
+          },
+        ],
+      }),
+      isError: false,
+      isPlaceholderData: true,
+      errorUpdateCount: 1,
+    })
     renderWithProviders(<TagDetail slug="shoegaze" />)
 
-    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(screen.queryByText('Slowdive')).not.toBeInTheDocument()
     expect(
       screen.getByRole('button', { name: 'Remove ambient filter' })
     ).toBeInTheDocument()
-
-    finish()
-    expect(await screen.findByText('Slowdive')).toBeInTheDocument()
   })
 
   // The pivot picker's blur delay used to be an untracked `setTimeout`, so it

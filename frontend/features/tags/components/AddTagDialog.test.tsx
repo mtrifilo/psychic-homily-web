@@ -261,6 +261,7 @@ describe('AddTagDialog when the search fails', () => {
   it('says so instead of reporting no matches, and searches again on request', async () => {
     search = () => Promise.reject(new Error('HTTP 500'))
     const { user, field } = await type('indie')
+    await user.keyboard('{Enter}')
     const alert = await screen.findByRole('alert', undefined, { timeout: 3000 })
     expect(alert).toHaveTextContent(/^Could not search tags\. Try again\.$/)
     expect(screen.queryByText('No matching tags found.')).not.toBeInTheDocument()
@@ -274,5 +275,9 @@ describe('AddTagDialog when the search fails', () => {
     await findOption(/indie/)
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(field).toHaveFocus()
+    // Enter was pressed before and during the failure. Neither press may add
+    // the tag now that the search works.
+    await act(() => new Promise(resolve => setTimeout(resolve, 20)))
+    expect(added()).toEqual([])
   })
 })
