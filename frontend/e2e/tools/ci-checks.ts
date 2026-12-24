@@ -44,7 +44,7 @@ export const CI_CHECKS: readonly CiCheck[] = [
     globs: ['frontend/lib/tickets/ticketVendors.ts', 'scripts/gen-affiliate-params.ts', 'backend/internal/services/admin/affiliate_params_gen.go'],
     command: '(cd frontend && bun run affiliate:params && git diff --exit-code -- ../backend/internal/services/admin/affiliate_params_gen.go)',
   },
-  { why: 'the graph layout worker', globs: ['backend/layout/**'], command: '(cd backend/layout && npm ci && node --test)' },
+  { why: 'the graph layout worker (use the Node version backend/Dockerfile pins)', globs: ['backend/layout/**', 'backend/Dockerfile'], command: '(cd backend/layout && npm ci && node --test)' },
   { why: 'one pinned Node version', globs: ['backend/Dockerfile'], command: 'bash scripts/check_node_base_pin.sh' },
   { why: 'the entrypoint hides the database password', globs: ['backend/docker-entrypoint.sh'], command: 'bash scripts/check_entrypoint_redaction_test.sh' },
   { why: 'shell lint', globs: ['**/*.sh', '.shellcheckrc'], command: 'bash scripts/check_shell.sh' },

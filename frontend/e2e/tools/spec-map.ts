@@ -172,7 +172,7 @@ export const SPEC_MAP: Record<string, readonly string[]> = {
 
 /**
  * Paths nearly every page depends on. A change here runs the @smoke set
- * (what a pull request's CI runs) on top of any spec an entry names.
+ * on top of any spec an entry names.
  */
 export const SHARED: readonly string[] = [
   'frontend/app/{layout.tsx,globals.css}',
