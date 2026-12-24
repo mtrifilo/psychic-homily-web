@@ -165,15 +165,21 @@ export class ShowError extends Error {
       // Check if it's an API error with additional properties
       const apiError = error as Error & {
         status?: number
-        details?: { error_code?: string; request_id?: string }
+        details?:
+          | { error_code?: string; request_id?: string }
+          | { value?: unknown }[]
       }
+      const details = apiError.details
 
+      // The show API states its code in the first structured error's value;
+      // `apiRequest` passes that list through as `details`.
+      const isList = Array.isArray(details)
       const code =
-        (apiError.details?.error_code as ShowErrorCodeType) ||
+        (isList ? structuredErrorCode(details) : details?.error_code) ||
         ShowErrorCode.UNKNOWN
-      const errorRequestId = apiError.details?.request_id || requestId
+      const errorRequestId = (isList ? undefined : details?.request_id) || requestId
 
-      return new ShowError(error.message, code, {
+      return new ShowError(error.message, code as ShowErrorCodeType, {
         requestId: errorRequestId,
         status: apiError.status,
         showId,
@@ -186,6 +192,17 @@ export class ShowError extends Error {
       showId,
     })
   }
+}
+
+/** The first `value.code` in a list of structured API errors. */
+function structuredErrorCode(
+  errors: { value?: unknown }[]
+): string | undefined {
+  for (const { value } of errors) {
+    const code = (value as { code?: unknown } | null | undefined)?.code
+    if (typeof code === 'string') return code
+  }
+  return undefined
 }
 
 /**

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/getsentry/sentry-go"
 
 	"psychic-homily-backend/internal/api/handlers/shared"
 	"psychic-homily-backend/internal/api/handlers/shared/testhelpers"
@@ -1194,6 +1195,46 @@ func TestBulkImportConfirmHandler_DuplicateSaysSo(t *testing.T) {
 	}
 	if got := resp.Body.Results[0].Error; got != "A show with this artist at this venue and time already exists" {
 		t.Errorf("error %q", got)
+	}
+}
+
+// Both import routes report a failure the service did not name, and only that.
+func TestImportConfirmHandlers_ReportUnclassifiedFailures(t *testing.T) {
+	content := base64.StdEncoding.EncodeToString([]byte("# Test Show"))
+	for name, tc := range map[string]struct {
+		err  error
+		want int
+	}{
+		"database failure": {fmt.Errorf("failed to create show: %w", context.DeadlineExceeded), 1},
+		"duplicate":        {apperrors.ErrShowDuplicate(41, nil), 0},
+	} {
+		h := adminShowHandler(func(ah *AdminShowHandler) {
+			ah.showImportService = &testhelpers.MockShowImportService{
+				ConfirmShowImportFn: func([]byte, bool) (*contracts.ShowResponse, error) { return nil, tc.err },
+			}
+		})
+		single := &ImportShowConfirmRequest{}
+		single.Body.Content = content
+		bulk := &BulkImportConfirmRequest{}
+		bulk.Body.Shows = []string{content}
+		for route, call := range map[string]func(context.Context) error{
+			"single": func(ctx context.Context) error { _, err := h.ImportShowConfirmHandler(ctx, single); return err },
+			"bulk":   func(ctx context.Context) error { _, err := h.BulkImportConfirmHandler(ctx, bulk); return err },
+		} {
+			t.Run(name+" "+route, func(t *testing.T) {
+				reported := 0
+				client, err := sentry.NewClient(sentry.ClientOptions{
+					BeforeSend: func(*sentry.Event, *sentry.EventHint) *sentry.Event { reported++; return nil },
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = call(sentry.SetHubOnContext(adminCtx(), sentry.NewHub(client, sentry.NewScope())))
+				if reported != tc.want {
+					t.Errorf("reported %d, want %d", reported, tc.want)
+				}
+			})
+		}
 	}
 }
 

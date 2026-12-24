@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strconv"
 	"strings"
@@ -142,13 +143,14 @@ func (s *ShowHandlerIntegrationSuite) TestLocationAndSocialLimitsMatchTheColumns
 	}
 }
 
-// The existing show's id is given only to a viewer who may open that show. The
-// sentence and the code are the same for everyone.
-func (s *ShowHandlerIntegrationSuite) TestDuplicateCreateNamesTheExistingShowOnlyToAViewerWhoMaySeeIt() {
+// A caller who may not see the existing show gets the answer any other failed
+// create gets, so the refusal does not say that a hidden show exists.
+func (s *ShowHandlerIntegrationSuite) TestDuplicateCreateIsNamedOnlyToAViewerWhoMaySeeTheShow() {
 	owner := testhelpers.CreateTestUser(s.deps.DB)
 	stranger := testhelpers.CreateTestUser(s.deps.DB)
 	admin := testhelpers.CreateAdminUser(s.deps.DB)
-	body := showBody(time.Now().UTC().AddDate(0, 0, 14), "AZ", "AZ", "Duplicate Act")
+	date := time.Now().UTC().AddDate(0, 0, 14)
+	body := showBody(date, "AZ", "AZ", "Duplicate Act")
 
 	created := s.createErrorsAPI(owner).Post("/shows", body)
 	s.Require().Equal(http.StatusOK, created.Code, created.Body.String())
@@ -158,9 +160,9 @@ func (s *ShowHandlerIntegrationSuite) TestDuplicateCreateNamesTheExistingShowOnl
 	s.Require().NoError(json.Unmarshal(created.Body.Bytes(), &existing))
 
 	cases := []struct {
-		status    catalogm.ShowStatus
-		viewer    *authm.User
-		wantNamed bool
+		status   catalogm.ShowStatus
+		viewer   *authm.User
+		wantTold bool
 	}{
 		{catalogm.ShowStatusApproved, stranger, true},
 		{catalogm.ShowStatusPrivate, stranger, false},
@@ -176,36 +178,46 @@ func (s *ShowHandlerIntegrationSuite) TestDuplicateCreateNamesTheExistingShowOnl
 
 			resp := s.createErrorsAPI(tc.viewer).Post("/shows", body)
 
-			s.Require().Equal(http.StatusUnprocessableEntity, resp.Code)
-			var model huma.ErrorModel
-			s.Require().NoError(json.Unmarshal(resp.Body.Bytes(), &model))
-			s.Equal("A show with this artist at this venue and time already exists", model.Detail)
-			want := map[string]any{"code": "SHOW_DUPLICATE"}
-			if tc.wantNamed {
-				want["existing_show_id"] = float64(existing.ID)
+			if !tc.wantTold {
+				// A bill that fails for its own reason, at a time with no show.
+				other := s.createErrorsAPI(tc.viewer).Post("/shows",
+					showBody(date.AddDate(0, 0, 1), "AZ", "AZ", "Duplicate Act", "Duplicate Act"))
+				s.Equal(other.Code, resp.Code)
+				s.Equal(other.Body.String(), resp.Body.String())
+				s.Contains(resp.Body.String(), "SHOW_CREATE_FAILED")
+				return
 			}
-			s.Require().Len(model.Errors, 1)
-			s.Equal(want, model.Errors[0].Value)
-			s.requireNoDriverText(resp.Body.String())
+			model := s.requireOneError(resp)
+			s.Equal("A show with this artist at this venue and time already exists", model.Detail)
+			s.Equal(map[string]any{"code": "SHOW_DUPLICATE", "existing_show_id": float64(existing.ID)}, model.Errors[0].Value)
 		})
 	}
 	s.EqualValues(1, s.showCount())
 }
 
-// A duplicate only the database key catches answers with the same code and
-// names neither the constraint nor a show.
+// The database key names no show to check a viewer against, so only an admin is
+// told that the refusal was a duplicate.
 func (s *ShowHandlerIntegrationSuite) TestDuplicateCreateRefusedByTheDedupKey() {
-	api := s.createErrorsAPI(testhelpers.CreateAdminUser(s.deps.DB))
+	admin := s.createErrorsAPI(testhelpers.CreateAdminUser(s.deps.DB))
 	date := time.Now().UTC().AddDate(0, 0, 14)
-	first := api.Post("/shows", showBody(date, "AZ", "AZ", "Key Act A", "Shared Support"))
+	first := admin.Post("/shows", showBody(date, "AZ", "AZ", "Key Act A", "Shared Support"))
 	s.Require().Equal(http.StatusOK, first.Code, first.Body.String())
+	repeat := showBody(date, "AZ", "AZ", "Key Act B", "Shared Support")
 
-	resp := api.Post("/shows", showBody(date, "AZ", "AZ", "Key Act B", "Shared Support"))
+	toAdmin := s.requireOneError(admin.Post("/shows", repeat))
+	toOther := s.requireOneError(s.createErrorsAPI(testhelpers.CreateTestUser(s.deps.DB)).Post("/shows", repeat))
 
-	s.Require().Equal(http.StatusUnprocessableEntity, resp.Code)
+	s.Equal(map[string]any{"code": "SHOW_DUPLICATE"}, toAdmin.Errors[0].Value)
+	s.Equal(map[string]any{"code": "SHOW_CREATE_FAILED"}, toOther.Errors[0].Value)
+}
+
+// requireOneError decodes a 422 that carries one structured error and no driver
+// text.
+func (s *ShowHandlerIntegrationSuite) requireOneError(resp *httptest.ResponseRecorder) huma.ErrorModel {
+	s.Require().Equal(http.StatusUnprocessableEntity, resp.Code, resp.Body.String())
+	s.requireNoDriverText(resp.Body.String())
 	var model huma.ErrorModel
 	s.Require().NoError(json.Unmarshal(resp.Body.Bytes(), &model))
 	s.Require().Len(model.Errors, 1)
-	s.Equal(map[string]any{"code": "SHOW_DUPLICATE"}, model.Errors[0].Value)
-	s.requireNoDriverText(resp.Body.String())
+	return model
 }

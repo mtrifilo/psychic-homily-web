@@ -101,10 +101,9 @@ func ShowEventDateBoundHTTPError(boundErr *apperrors.ShowError) error {
 // whose detail is the refusal's sentence, plus one structured error whose value
 // carries the code, and the existing show's id when the caller may be told it.
 //
-// visibleShowID is that id, or 0 to leave it out. Pass a non-zero id only after
-// checking that the viewer may see the show. An answer without an id does not
-// say why: the existing show can be hidden from this viewer, or the check that
-// refused can have named no show.
+// Only a viewer who may see the existing show gets this answer, because the code
+// alone says that the show exists. visibleShowID is its id, or 0 when the check
+// that refused names no show.
 func ShowDuplicateHTTPError(dupErr *apperrors.ShowError, visibleShowID uint) error {
 	value := map[string]any{"code": dupErr.Code}
 	if visibleShowID != 0 {
@@ -312,8 +311,8 @@ func MapFestivalError(err error) error {
 //
 // Create/validation failures map to 422, matching the direct show-create
 // handler's contract; not-found maps to 404. A duplicate answers with that
-// handler's SHOW_DUPLICATE shape, without the existing show's id, because no
-// viewer reaches this function to check it against. The other
+// handler's SHOW_DUPLICATE shape: a show request is fulfilled only by an admin,
+// who may see every show. The other
 // show codes (update/delete/unauthorized/invalid-id) are intentionally
 // unmapped, because neither caller can raise them: the entity_request
 // fulfillment path only creates, and the show "also tonight" rail only reads

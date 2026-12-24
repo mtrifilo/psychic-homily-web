@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/getsentry/sentry-go"
 
 	"psychic-homily-backend/internal/api/handlers/shared"
 	"psychic-homily-backend/internal/api/middleware"
@@ -652,7 +651,9 @@ func (h *ShowHandler) CreateShowHandler(ctx context.Context, req *CreateShowRequ
 			"existing_show_id", dupErr.ShowID,
 			"request_id", requestID,
 		)
-		return nil, shared.ShowDuplicateHTTPError(dupErr, h.visibleShowID(ctx, dupErr.ShowID))
+		if refusal := h.duplicateRefusalFor(ctx, dupErr); refusal != nil {
+			return nil, refusal
+		}
 	}
 	if err != nil {
 		showErr := apperrors.ErrShowCreateFailed(err)
@@ -661,7 +662,10 @@ func (h *ShowHandler) CreateShowHandler(ctx context.Context, req *CreateShowRequ
 			"error_code", showErr.Code,
 			"request_id", requestID,
 		)
-		reportShowCreateFailure(ctx, err, requestID)
+		shared.ReportShowCreateFailure(ctx, err)
+		// One body for every cause. A more exact one for a caller's mistake would
+		// show whether the hidden-duplicate check passed, since that check runs
+		// first.
 		message := fmt.Sprintf("%s [%s] (request_id: %s)", showErr.Message, showErr.Code, requestID)
 		return nil, huma.Error422UnprocessableEntity(message, &huma.ErrorDetail{
 			Message:  message,
@@ -693,45 +697,21 @@ func (h *ShowHandler) CreateShowHandler(ctx context.Context, req *CreateShowRequ
 	return &CreateShowResponse{Body: *show}, nil
 }
 
-// visibleShowID returns showID when the caller may see that show, and 0 when
-// they may not or when showID is 0.
-func (h *ShowHandler) visibleShowID(ctx context.Context, showID uint) uint {
-	if showID == 0 ||
-		!shared.ShowSubResourceVisible(h.showVisibility, showID, middleware.GetShowViewerFromContext(ctx)) {
-		return 0
-	}
-	return showID
-}
-
-// reportShowCreateFailure sends a create failure with no code of its own to
-// Sentry, on the request's hub, or on a new hub when ctx carries none.
+// duplicateRefusalFor returns the duplicate refusal for the caller, or nil when
+// the caller may not be told of one: the existing show is hidden from them, or
+// the refusal names no show, so there is nothing to check. An admin sees every
+// show, so an admin is always told.
 //
-// A ShowError in the chain is a refusal the service already named, such as
-// music_at before doors_at, so it is not reported.
-//
-// The fingerprint is the class of database failure. Every report
-// comes from this one line, so the default grouping would put a new class of
-// failure into the issue of an old one. The error text can name an artist or
-// venue from the submission, never the submitter; the request body is redacted
-// by observability.ScrubSentryEvent.
-func reportShowCreateFailure(ctx context.Context, err error, requestID string) {
-	var named *apperrors.ShowError
-	if errors.As(err, &named) {
-		return
+// The rule is the one for every hidden show: it answers like a show that does
+// not exist. Here that means the generic create failure, which a create also
+// gets for other reasons.
+func (h *ShowHandler) duplicateRefusalFor(ctx context.Context, dupErr *apperrors.ShowError) error {
+	viewer := middleware.GetShowViewerFromContext(ctx)
+	if viewer.IsAdmin ||
+		dupErr.ShowID != 0 && shared.ShowSubResourceVisible(h.showVisibility, dupErr.ShowID, viewer) {
+		return shared.ShowDuplicateHTTPError(dupErr, dupErr.ShowID)
 	}
-	hub := sentry.GetHubFromContext(ctx)
-	if hub == nil {
-		hub = sentry.NewHub(sentry.CurrentHub().Client(), sentry.NewScope())
-	}
-	class := servicesshared.DatabaseErrorClass(err)
-	hub.WithScope(func(scope *sentry.Scope) {
-		scope.SetTag("service", "show_create")
-		scope.SetTag("error_code", apperrors.CodeShowCreateFailed)
-		scope.SetTag("db_error", class)
-		scope.SetTag("request_id", requestID)
-		scope.SetFingerprint([]string{"show_create_failed", class})
-		hub.CaptureException(err)
-	})
+	return nil
 }
 
 // announceAndAutoSaveSubmittedShow posts the new show, and any unverified venue

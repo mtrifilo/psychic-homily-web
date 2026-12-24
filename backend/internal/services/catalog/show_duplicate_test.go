@@ -78,16 +78,15 @@ func (suite *ShowServiceIntegrationTestSuite) TestCreateShow_OlderIndexViolation
 	suite.EqualValues(1, suite.countShows())
 }
 
-// Other failures keep out of the duplicate code, including a unique violation
-// that is not about an existing show.
+// Other failures keep out of the duplicate code: a bill the service refuses, and
+// a database failure.
 func (suite *ShowServiceIntegrationTestSuite) TestCreateShow_OtherFailuresAreNotDuplicates() {
 	twice := duplicateBill(suite.uniqueEventDate(),
 		statedAct("Billed Twice", contracts.SetTypeHeadliner), statedAct("Billed Twice", contracts.SetTypeOpener))
 	_, err := suite.showService.CreateShow(twice)
-	suite.Require().Error(err)
-	suite.Equal("show_artists_pkey", shared.ViolatedConstraint(err))
-	_, ok := apperrors.AsShowDuplicate(err)
-	suite.False(ok, "one act billed twice is not an existing show: %v", err)
+	var refusal *apperrors.ShowError
+	suite.Require().True(errors.As(err, &refusal), "got %v", err)
+	suite.Equal(apperrors.CodeShowValidationFailed, refusal.Code)
 
 	tooLong := duplicateBill(suite.uniqueEventDate(), statedAct("Long State Act", contracts.SetTypeHeadliner))
 	tooLong.State = strings.Repeat("x", 11)
@@ -95,7 +94,32 @@ func (suite *ShowServiceIntegrationTestSuite) TestCreateShow_OtherFailuresAreNot
 	var pgErr *pgconn.PgError
 	suite.Require().True(errors.As(err, &pgErr), "got %v", err)
 	suite.Equal("22001", pgErr.Code)
-	_, ok = apperrors.AsShowDuplicate(err)
+	_, ok := apperrors.AsShowDuplicate(err)
 	suite.False(ok)
+	suite.Zero(suite.countShows())
+}
+
+// A caller's mistake is a named refusal, which is what keeps it out of the error
+// reports.
+func (suite *ShowServiceIntegrationTestSuite) TestCreateShow_CallerMistakesAreNamedRefusals() {
+	missing := uint(999999)
+	room := contracts.CreateShowVenue{Name: "Mistake Room", City: "Phoenix", State: "AZ"}
+	act := statedAct("Mistake Act", contracts.SetTypeHeadliner)
+	for name, bill := range map[string]struct {
+		venues  []contracts.CreateShowVenue
+		artists []contracts.CreateShowArtist
+	}{
+		"unknown venue id":     {[]contracts.CreateShowVenue{{ID: &missing}}, []contracts.CreateShowArtist{act}},
+		"venue without a city": {[]contracts.CreateShowVenue{{Name: "Mistake Room"}}, []contracts.CreateShowArtist{act}},
+		"venue listed twice":   {[]contracts.CreateShowVenue{room, room}, []contracts.CreateShowArtist{act}},
+		"unknown artist id":    {[]contracts.CreateShowVenue{room}, []contracts.CreateShowArtist{act, {ID: &missing}}},
+	} {
+		req := duplicateBill(suite.uniqueEventDate(), bill.artists...)
+		req.Venues = bill.venues
+		_, err := suite.showService.CreateShow(req)
+		var refusal *apperrors.ShowError
+		suite.Require().True(errors.As(err, &refusal), "%s: got %v", name, err)
+		suite.Equal(apperrors.CodeShowValidationFailed, refusal.Code, name)
+	}
 	suite.Zero(suite.countShows())
 }

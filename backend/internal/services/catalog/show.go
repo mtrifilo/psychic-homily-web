@@ -279,8 +279,8 @@ func (s *ShowService) CreateShow(req *contracts.CreateShowRequest) (*contracts.S
 
 // showDedupConstraints are the two unique keys whose violation means the create
 // repeats an existing show. They are matched by name because a create can break
-// other unique keys that mean something else: one act billed twice breaks
-// show_artists' own primary key.
+// other unique keys that mean something else, such as show_artists' own primary
+// key.
 //
 // The guard in checkDuplicateHeadlinerConflicts refuses most duplicates before
 // either key does, so these cover what it does not probe: an act that is
@@ -2301,6 +2301,7 @@ func (s *ShowService) associateVenues(tx *gorm.DB, showID uint, requestVenues []
 
 	// Create venue service for venue operations
 	venueService := NewVenueService(s.db)
+	listed := make(map[uint]bool, len(requestVenues))
 
 	for _, requestVenue := range requestVenues {
 		var venue *catalogm.Venue
@@ -2312,14 +2313,22 @@ func (s *ShowService) associateVenues(tx *gorm.DB, showID uint, requestVenues []
 			var venueModel catalogm.Venue
 			err = tx.First(&venueModel, *requestVenue.ID).Error
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return nil, fmt.Errorf("venue with ID %d not found", *requestVenue.ID)
+				return nil, apperrors.ErrShowValidationFailed(fmt.Sprintf("venue with ID %d not found", *requestVenue.ID))
 			} else if err != nil {
 				return nil, fmt.Errorf("failed to find venue with ID %d: %w", *requestVenue.ID, err)
 			}
 			venue = &venueModel
 		} else {
-			// No ID provided, use VenueService to find or create venue (name unique per city)
-			// VenueService will validate required fields
+			// No ID provided, use VenueService to find or create venue (name unique per city).
+			// It requires these three fields too, but with an untyped error.
+			switch "" {
+			case requestVenue.Name:
+				return nil, apperrors.ErrShowValidationFailed("venue name is required")
+			case requestVenue.City:
+				return nil, apperrors.ErrShowValidationFailed("venue city is required")
+			case requestVenue.State:
+				return nil, apperrors.ErrShowValidationFailed("venue state is required")
+			}
 			var addressPtr *string
 			if requestVenue.Address != "" {
 				addressPtr = &requestVenue.Address
@@ -2338,6 +2347,11 @@ func (s *ShowService) associateVenues(tx *gorm.DB, showID uint, requestVenues []
 				return nil, fmt.Errorf("failed to find or create venue: %w", err)
 			}
 		}
+
+		if listed[venue.ID] {
+			return nil, apperrors.ErrShowValidationFailed(fmt.Sprintf("venue '%s' is listed more than once", venue.Name))
+		}
+		listed[venue.ID] = true
 
 		// Create show-venue association
 		showVenue := catalogm.ShowVenue{
@@ -2568,6 +2582,7 @@ func suppressPositionInferenceWhenHeadlinerNamed(artists []contracts.CreateShowA
 func (s *ShowService) associateArtists(tx *gorm.DB, showID uint, requestArtists []contracts.CreateShowArtist) ([]contracts.ArtistResponse, error) {
 	var artists []contracts.ArtistResponse
 
+	billed := make(map[uint]bool, len(requestArtists))
 	for position, requestArtist := range requestArtists {
 		var artist catalogm.Artist
 		var err error
@@ -2577,14 +2592,14 @@ func (s *ShowService) associateArtists(tx *gorm.DB, showID uint, requestArtists 
 		if requestArtist.ID != nil {
 			err = tx.First(&artist, *requestArtist.ID).Error
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return nil, fmt.Errorf("artist with ID %d not found", *requestArtist.ID)
+				return nil, apperrors.ErrShowValidationFailed(fmt.Sprintf("artist with ID %d not found", *requestArtist.ID))
 			} else if err != nil {
 				return nil, fmt.Errorf("failed to find artist with ID %d: %w", *requestArtist.ID, err)
 			}
 		} else {
 			// No ID provided, use name to find or create artist
 			if requestArtist.Name == "" {
-				return nil, fmt.Errorf("either ID or Name must be provided for artist")
+				return nil, apperrors.ErrShowValidationFailed("either ID or Name must be provided for artist")
 			}
 
 			// PSY-1118: validate + normalize the Instagram handle BEFORE the funnel
@@ -2595,7 +2610,7 @@ func (s *ShowService) associateArtists(tx *gorm.DB, showID uint, requestArtists 
 			if requestArtist.InstagramHandle != nil && *requestArtist.InstagramHandle != "" {
 				normalized, nerr := utils.NormalizeInstagramHandle(*requestArtist.InstagramHandle)
 				if nerr != nil {
-					return nil, fmt.Errorf("artist %s: %w", requestArtist.Name, nerr)
+					return nil, apperrors.ErrShowValidationFailed(fmt.Sprintf("artist %s: %v", requestArtist.Name, nerr))
 				}
 				if normalized != "" {
 					igNormalized = &normalized
@@ -2611,6 +2626,11 @@ func (s *ShowService) associateArtists(tx *gorm.DB, showID uint, requestArtists 
 			artist = *found
 			isNewArtist = created
 		}
+
+		if billed[artist.ID] {
+			return nil, apperrors.ErrShowValidationFailed(fmt.Sprintf("artist '%s' is billed more than once", artist.Name))
+		}
+		billed[artist.ID] = true
 
 		// Determine set type and IsHeadliner flag
 		setType, isHeadliner := resolveArtistRole(requestArtist, position)

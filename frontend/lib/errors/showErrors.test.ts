@@ -234,6 +234,33 @@ describe('ShowError', () => {
       expect(result.status).toBe(400)
     })
 
+    it('reads the code from a structured API error list', () => {
+      const message = 'A show with this artist at this venue and time already exists'
+      const apiError = Object.assign(new Error(message), {
+        status: 422,
+        details: [
+          { message, location: 'body', value: { code: 'SHOW_DUPLICATE' } },
+        ],
+      })
+
+      const result = ShowError.fromUnknown(apiError)
+
+      expect(result.code).toBe(ShowErrorCode.SHOW_DUPLICATE)
+      expect(result.message).toBe(message)
+    })
+
+    it('has no code for a schema refusal, whose value is the bad input', () => {
+      const apiError = Object.assign(new Error('validation failed'), {
+        status: 422,
+        details: [
+          { message: 'expected length <= 10', location: 'body.state', value: 'x' },
+          { message: 'expected string', location: 'body.city', value: null },
+        ],
+      })
+
+      expect(ShowError.fromUnknown(apiError).code).toBe(ShowErrorCode.UNKNOWN)
+    })
+
     it('includes showId when provided', () => {
       const error = new Error('Failed')
       const result = ShowError.fromUnknown(error, 123)

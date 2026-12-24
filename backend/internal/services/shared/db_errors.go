@@ -5,7 +5,9 @@
 package shared
 
 import (
+	"database/sql/driver"
 	"errors"
+	"net"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
@@ -71,9 +73,12 @@ func ViolatedConstraint(err error) string {
 
 // DatabaseErrorClass names the kind of database failure in err's chain, for
 // grouping reports: the SQLSTATE when the driver error survived, the violated
-// rule when TranslateError replaced it with a gorm sentinel, or "none".
+// rule when TranslateError replaced it with a gorm sentinel, "connection" when the
+// database could not be reached or did not answer in time, or "none".
 func DatabaseErrorClass(err error) string {
 	var pgErr *pgconn.PgError
+	var connectErr *pgconn.ConnectError
+	var netErr net.Error // also what a context deadline is
 	switch {
 	case errors.As(err, &pgErr):
 		return pgErr.Code
@@ -83,6 +88,8 @@ func DatabaseErrorClass(err error) string {
 		return "foreign_key"
 	case errors.Is(err, gorm.ErrCheckConstraintViolated):
 		return "check_constraint"
+	case errors.As(err, &connectErr), errors.As(err, &netErr), errors.Is(err, driver.ErrBadConn):
+		return "connection"
 	default:
 		return "none"
 	}

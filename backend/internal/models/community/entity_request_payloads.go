@@ -1110,9 +1110,8 @@ const (
 	// requireBoundedField counts runes and Postgres left() counts characters — so
 	// the index can never key a prefix of a value the boundary accepted whole.
 	maxRequestVenueCityLen = 100
-	// maxRequestVenueStateLen takes the COLUMN rather than the direct create
-	// body's maxLength 100, because venues.state is VARCHAR(10) and the wider tag
-	// lets the direct path fail at INSERT. A venue's state is deliberately not in
+	// maxRequestVenueStateLen is the width of venues.state, which is also the
+	// direct create body's maxLength. A venue's state is deliberately not in
 	// the dedup key, since the catalog's constraint is (LOWER(name), LOWER(city)).
 	maxRequestVenueStateLen = 10
 	// maxRequestEditionYear bounds a festival's edition_year, which is not a

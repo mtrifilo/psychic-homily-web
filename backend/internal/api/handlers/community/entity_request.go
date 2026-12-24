@@ -360,7 +360,7 @@ func (h *EntityRequestHandler) submitEntityRequest(
 				if mapped := mapFulfillmentError(ferr); mapped != nil {
 					return created, false, mapped
 				}
-				return created, false, huma.Error500InternalServerError("Request approved but creating the entity failed: " + ferr.Error())
+				return created, false, fulfillmentFaultHTTPError(ctx, "Request approved but creating the entity failed")
 			}
 		}
 	}
@@ -835,7 +835,7 @@ func (h *EntityRequestHandler) AdminDecideEntityRequestHandler(ctx context.Conte
 			if mapped := mapFulfillmentError(err); mapped != nil {
 				return nil, mapped
 			}
-			return nil, huma.Error500InternalServerError("Request approved but creating the entity failed: " + err.Error())
+			return nil, fulfillmentFaultHTTPError(ctx, "Request approved but creating the entity failed")
 		}
 		resp.Body.CreatedEntityID = &createdID
 		et := decided.EntityType

@@ -482,7 +482,7 @@ func (s *VenueService) UpdateVenue(venueID uint, req *contracts.UpdateVenueReque
 	var existingVenue catalogm.Venue
 	err = s.db.Where("LOWER(name) = LOWER(?) AND LOWER(city) = LOWER(?) AND id != ?", checkName, checkCity, venueID).First(&existingVenue).Error
 	if err == nil {
-		return nil, fmt.Errorf("venue with name '%s' already exists in %s", checkName, checkCity)
+		return nil, apperrors.ErrVenueExists(checkName, checkCity)
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, fmt.Errorf("failed to check existing venue: %w", err)
 	}
