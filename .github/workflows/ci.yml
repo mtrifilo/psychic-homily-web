@@ -31,14 +31,19 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # CI runs on the runner image release and the Bun version the suite was last
-# verified on; moving either is a deliberate change, made in a PR whose own CI
-# passes on the new value, with atlas-perf.yml moved alongside. `runs-on`
+# verified on; moving either is a deliberate change, with atlas-perf.yml moved
+# alongside; the long suites first run on the new value on main. `runs-on`
 # cannot read `env`, so ubuntu-24.04 is a literal in every job; setup-bun steps
 # read BUN_VERSION. The label pins the Ubuntu release, not the image build:
 # GitHub still updates that image's preinstalled tools, Node included.
 env:
   BUN_VERSION: 1.4.4
 
+# A pull request runs the fast checks, which are the ones that block a merge.
+# The long test suites (backend, frontend unit, browser) run once, on the merge
+# commit on main; notify-main-failure reports a red one. The author runs the
+# tests a change affects before the push (`bun run tests:for-change`), and the
+# PR Test Record check holds the pull request to saying so.
 jobs:
   migration-lint:
     name: Migration Lint
@@ -134,9 +139,9 @@ jobs:
       - name: Self-test the PR test record gate
         run: bash scripts/check_pr_test_record_test.sh
 
-      # Sub-second. Backend Tests validates the pin too, on its way to the
-      # version it consumes, but it only reports; a bad pin must block a merge,
-      # so the gate also runs here.
+      # Sub-second. Graph Layout Tests validates the pin too, on its way to the
+      # version it consumes, but is not a required check; a bad pin must block a
+      # merge, so the gate runs here.
       - name: Self-test the Node base-pin gate
         run: bash scripts/check_node_base_pin_test.sh
 
@@ -306,12 +311,11 @@ jobs:
 
   backend-tests:
     name: Backend Tests
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     # Outer safety net for the steps that carry no timeout of their own:
-    # checkout, the two Node-pin gates, Docker login, setup-go, setup-node,
-    # the graph-layout step (`npm ci` plus `node --test`, a second test
-    # suite with no bound of its own), and the Codecov upload. The Go suite
-    # is bounded by the `-timeout` on its own step.
+    # checkout, Docker login, setup-go and the Codecov upload. The Go suite is
+    # bounded by the `-timeout` on its own step.
     #
     # 25 = ~17.5 worst case plus slack: one package wedging for the full 14m
     # below, the ~3 minutes the remaining packages add to that step's wall
@@ -322,27 +326,6 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-
-      # PSY-1742. The pin is validated before any runner minutes are spent on
-      # the suite. This job reports on a PR without blocking its merge, so
-      # Migration Lint runs the same gate where a bad pin blocks the merge.
-      - name: Self-test the Node base-pin gate
-        run: bash scripts/check_node_base_pin_test.sh
-
-      # DERIVED, NOT DUPLICATED. backend/Dockerfile is the single source of
-      # truth for the Node version (see the NODE PIN comment there); the
-      # graph-layout step below consumes this output instead of restating the
-      # version as a literal. That is what makes a Dependabot base-image PR a
-      # COMPLETE bump: it edits the Dockerfile, CI follows automatically, and
-      # there is no second value that can be left behind. The script validates
-      # the pin's shape before printing, so a dropped digest or a floated tag
-      # fails here.
-      - name: Resolve the pinned Node version from backend/Dockerfile
-        id: node_pin
-        run: |
-          version=$(bash scripts/check_node_base_pin.sh --print-version)
-          echo "Derived node $version from backend/Dockerfile"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Login to Docker Hub
         uses: docker/login-action@v3
@@ -378,6 +361,45 @@ jobs:
         working-directory: ./backend
         run: go test -timeout 14m -coverprofile=coverage.out ./...
 
+      - name: Upload backend coverage to Codecov
+        uses: codecov/codecov-action@v5
+        with:
+          files: backend/coverage.out
+          flags: backend
+          disable_search: true
+          # PSY-976: don't let a flaky Codecov *upload* block merges. The
+          # action's GPG uploader-key import fails intermittently (upstream
+          # codecov/codecov-action#1876) — a transient upload error must not
+          # fail an otherwise-green job. `go test` above still gates real
+          # test failures; this only relaxes the post-test upload step.
+          fail_ci_if_error: false
+          token: ${{ secrets.CODECOV_TOKEN }}
+
+  # Its own job, so a pull request runs it: a Node bump in backend/Dockerfile
+  # can silently move every node on the graph, and nothing else tests that
+  # before a merge.
+  graph-layout-tests:
+    name: Graph Layout Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      # DERIVED, NOT DUPLICATED. backend/Dockerfile is the single source of
+      # truth for the Node version (see the NODE PIN comment there); the
+      # steps below consume this output instead of restating the version as a
+      # literal. That is what makes a Dependabot base-image PR a
+      # COMPLETE bump: it edits the Dockerfile, CI follows automatically, and
+      # there is no second value that can be left behind. The script validates
+      # the pin's shape before printing, so a dropped digest or a floated tag
+      # fails here.
+      - name: Resolve the pinned Node version from backend/Dockerfile
+        id: node_pin
+        run: |
+          version=$(bash scripts/check_node_base_pin.sh --print-version)
+          echo "Derived node $version from backend/Dockerfile"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       # PSY-1723: the nightly graph-overview layout runs in a Node subprocess
       # (backend/layout), and its test suite is the ONLY coverage of the
       # ForceAtlas2 contract the map's stability rests on — determinism on
@@ -402,20 +424,6 @@ jobs:
         run: |
           npm ci
           node --test
-
-      - name: Upload backend coverage to Codecov
-        uses: codecov/codecov-action@v5
-        with:
-          files: backend/coverage.out
-          flags: backend
-          disable_search: true
-          # PSY-976: don't let a flaky Codecov *upload* block merges. The
-          # action's GPG uploader-key import fails intermittently (upstream
-          # codecov/codecov-action#1876) — a transient upload error must not
-          # fail an otherwise-green job. `go test` above still gates real
-          # test failures; this only relaxes the post-test upload step.
-          fail_ci_if_error: false
-          token: ${{ secrets.CODECOV_TOKEN }}
 
   # PSY-772: backend lint gate.
   #   * Gated linters (.golangci.yml) — fail the job on any finding. Currently
@@ -557,6 +565,7 @@ jobs:
   # merge, which the unit tests are not.
   frontend-unit-shards:
     name: Frontend Unit Shard ${{ matrix.shardIndex }}/${{ matrix.shardTotal }}
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     strategy:
       # One shard's failure must not cancel the others: a green sibling is how
@@ -596,25 +605,18 @@ jobs:
           working-directory: ./frontend
           token: ${{ secrets.CODECOV_TOKEN }}
 
-  # PSY-1679: the one-name verdict for the shards. Status contexts are matched
-  # BY NAME, by branch protection when this check is required and by whoever
-  # reads a PR's checks before merging when it only reports.
-  # Sharding alone would have renamed it to "Frontend Unit Shard 1/4" etc., and
-  # a required context that never reports again makes every PR unmergeable.
-  #
-  # So this job keeps the name verbatim and just reports the matrix's verdict.
+  # PSY-1679: the one-name verdict for the shards, which notify-main-failure
+  # and whoever reads main's run look for by name.
   # `needs` on a matrix job aggregates: `success` only if every shard succeeded.
   # `!cancelled()` runs this job when a shard failed. Without a status function
   # a failed shard would SKIP it, and a skipped job reports as passing, so a red
-  # shard would read as green. It is not `always()` because in a cancelled run
-  # (a superseded PR head) this job would still wait for a runner, holding the
-  # run open while the newer run in the concurrency group stays pending. In a
-  # cancelled run this check is marked cancelled without taking a runner.
+  # shard would read as green. It is not `always()`, which would take a runner
+  # in a cancelled run too.
   frontend-unit-tests:
     name: Frontend Unit Tests
     runs-on: ubuntu-24.04
     needs: [frontend-unit-shards]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     # No checkout, no install, no API call, so no scope. Safe on a status
     # check: the check-run comes from the Actions service, not this token.
     permissions: {}
@@ -724,115 +726,6 @@ jobs:
         working-directory: ./cli
         run: bun test
 
-  e2e-smoke:
-    name: E2E Smoke (PR)
-    # PSY-446: fast PR feedback. Runs only `@smoke`-tagged Playwright tests
-    # in a single unsharded run (~17 tests); the test phase itself runs ~1-2
-    # min. Reuses the same global-setup as `e2e-tests` (Docker Postgres,
-    # migrations, seed, backend). Branch-protection / required-check config is
-    # handled outside this workflow.
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    # Outer safety net only; the step-level timeouts below name the phase that
-    # dies. Arithmetic, kept explicit because the cap must exceed the SUM of
-    # the step budgets PLUS setup or the job cap fires first and un-names the
-    # phase: bounded steps 10+4+4+5 = 23, setup ~5 (checkout/go/bun/install/
-    # cache — observed at 5+ under runner contention, PSY-1862, and UNBOUNDED
-    # by step caps), cache-save tail ~2. 35 = 23 + 5 + 2 + ~5 slack over the
-    # TOTAL. Re-derive this before raising any step budget.
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-go@v7
-        with:
-          go-version: '1.24'
-          cache-dependency-path: backend/go.sum
-
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
-
-      - name: Install frontend dependencies
-        working-directory: ./frontend
-        run: bun install --frozen-lockfile
-
-      # The browser download is a fixed per-run network cost this eliminates on
-      # a hit. The authoritative cache entry is written by `e2e-tests` on push
-      # to main (a `pull_request` run's writes are scoped to its own merge ref,
-      # invisible to other PRs). No restore-keys: an exact-version hit or a
-      # clean miss — a prefix fallback would accumulate stale browser builds in
-      # the saved tarball for little gain once main has populated the key.
-      - name: Restore Playwright browser cache
-        id: playwright-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: v1-playwright-${{ runner.os }}-${{ hashFiles('frontend/bun.lock') }}
-
-      # Drops the flaky Azure apt mirror and bounds per-fetch stalls; see the
-      # action for the 2026-08-19 incident this hardens against.
-      - name: Harden apt against mirror stalls
-        uses: ./.github/actions/harden-apt
-
-      # System libraries for chromium. Runs every time — the runner is
-      # ephemeral, so apt state is never cached — and this is also the only
-      # `apt-get update` in the job, which the postgresql-client install below
-      # depends on.
-      # 10, not 4: four SUCCESSFUL installs on 2026-08-19 took 261-409s on a
-      # slow-but-flowing mirror, which the apt idle timeout cannot bound. A
-      # hard kill below the observed success tail converts recoverable slowness
-      # into red PRs.
-      - name: Install Playwright system deps
-        working-directory: ./frontend
-        timeout-minutes: 10
-        run: bunx playwright install-deps chromium
-
-      - name: Install Playwright browsers
-        if: steps.playwright-cache.outputs.cache-hit != 'true'
-        working-directory: ./frontend
-        timeout-minutes: 4
-        run: bunx playwright install chromium
-
-      # Save immediately after install, not as a post step: actions/cache's
-      # post save is gated on job success, which would leave a red PR
-      # re-downloading on every iteration — the exact loop this cache exists
-      # to break. The browsers are valid artifacts regardless of test outcome.
-      - name: Save Playwright browser cache
-        if: steps.playwright-cache.outputs.cache-hit != 'true' && !cancelled()
-        uses: actions/cache/save@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: v1-playwright-${{ runner.os }}-${{ hashFiles('frontend/bun.lock') }}
-
-      # 4 = well above both the ~53s degraded-mirror tail observed 2026-08-19
-      # (normal is 2-3s) and the action's ~160s single-item worst case.
-      - name: Install PostgreSQL client
-        timeout-minutes: 4
-        run: sudo apt-get install -y postgresql-client
-
-      - name: Run E2E smoke suite (@smoke)
-        working-directory: ./frontend
-        timeout-minutes: 5
-        # `list` reporter gives concise CI output; `html` (written to disk,
-        # never opened) gives a downloadable artifact on failure. 3 workers
-        # matches CI default.
-        run: bunx playwright test --grep @smoke --workers=3 --reporter=list,html
-        env:
-          CI: true
-          PLAYWRIGHT_HTML_OPEN: never
-
-      - name: Upload Playwright HTML report (on failure)
-        # !success(): true on failure AND on a job-cap kill, without betting
-        # on step-scoped vs run-scoped cancelled() semantics, and it still
-        # skips on green. The triage artifact must survive a job-cap kill.
-        if: ${{ !success() }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-report-smoke
-          path: frontend/playwright-report/
-          retention-days: 7
-
   e2e-tests:
     name: E2E Tests (shard ${{ matrix.shardIndex }}/${{ matrix.shardTotal }})
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -874,10 +767,9 @@ jobs:
         working-directory: ./frontend
         run: bun install --frozen-lockfile
 
-      # Push-to-main writer for the browser cache the PR-scoped `e2e-smoke`
-      # job restores from (PSY-1862): a pull_request run's cache writes are
-      # visible only to its own merge ref, so without this step every fresh PR
-      # is a guaranteed miss. The 4 shards race on one key — the losers log a
+      # The browser download is a fixed per-run network cost this eliminates on
+      # a hit; atlas-perf.yml restores the same key. No restore-keys: a prefix
+      # fallback would accumulate stale browser builds. The 4 shards race on one key — the losers log a
       # benign "Unable to reserve cache ... already exists" on save.
       - name: Restore Playwright browser cache
         id: playwright-cache
@@ -886,14 +778,15 @@ jobs:
           path: ~/.cache/ms-playwright
           key: v1-playwright-${{ runner.os }}-${{ hashFiles('frontend/bun.lock') }}
 
-      # Same hardening as e2e-smoke; see the action for the incident record.
+      # Drops the flaky Azure apt mirror and bounds per-fetch stalls; see the
+      # action for the incident record.
       - name: Harden apt against mirror stalls
         uses: ./.github/actions/harden-apt
 
-      # The three apt/CDN-facing budgets mirror e2e-smoke's so a stall fails
-      # the STEP (named, red, notified) instead of burning the job cap into a
-      # cancelled state; the test-phase budget below does NOT mirror smoke's
-      # (full sharded suite vs @smoke).
+      # The three apt/CDN-facing steps carry budgets so a stall fails the STEP
+      # (named, red, notified) instead of burning the job cap into a cancelled
+      # state. 10 here, not 4: successful installs on a slow mirror have taken
+      # 261-409s, which the apt idle timeout cannot bound.
       - name: Install Playwright system deps
         working-directory: ./frontend
         timeout-minutes: 10
@@ -1089,11 +982,9 @@ jobs:
   # PSY-411: post-merge CI failures on `main` used to silently go
   # unnoticed — the 000071 duplicate-migration collision lived on main
   # for 7 hours before anyone saw it. Branch protection gates a PR only on
-  # the fast checks it lists; the test jobs report on a PR without blocking
-  # its merge, and the full E2E suite (sharded) only
-  # runs post-merge per PSY-446's smoke/full split. So a test failure can
-  # first appear here, and a merge-commit failure doesn't block anything
-  # and doesn't page anyone without this job.
+  # the fast checks it lists, and the long test suites run only
+  # post-merge. So a test failure first appears here, and it doesn't block
+  # anything or page anyone without this job.
   #
   # This job files a GitHub issue on any main-branch CI failure.
   # Dedupes against the commit SHA so rerun storms don't spam. No
@@ -1109,15 +1000,16 @@ jobs:
     # aggregates one cancelled shard). Every job that carries a
     # `timeout-minutes` of its own needs that form, because a cap kill
     # resolves to 'cancelled', not 'failure'. 'skipped' is not a reachable
-    # false positive for any of them: backend-tests has neither `needs:` nor
-    # an `if:`, e2e-tests has no needs and shares this job's push+main gate,
-    # and e2e-report skips only under the same `!cancelled()` guard this
-    # job carries, so the two skip together. Scoped to main-branch pushes.
-    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && (needs.migration-lint.result == 'failure' || needs.migration-reversibility.result == 'failure' || needs.backend-tests.result != 'success' || needs.backend-lint.result == 'failure' || needs.mocks-gen-check.result == 'failure' || needs.api-types-check.result == 'failure' || needs.frontend-unit-tests.result == 'failure' || needs.frontend-lint.result == 'failure' || needs.frontend-typecheck.result == 'failure' || needs.cli-tests.result == 'failure' || needs.e2e-tests.result != 'success' || needs.e2e-report.result != 'success') }}
+    # false positive for any of them: graph-layout-tests has neither
+    # `needs:` nor an `if:`, backend-tests and e2e-tests have no needs and share
+    # this job's push+main gate, and e2e-report skips only under the same
+    # `!cancelled()` guard this job carries, so the two skip together. Scoped to main-branch pushes.
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && (needs.migration-lint.result == 'failure' || needs.migration-reversibility.result == 'failure' || needs.backend-tests.result != 'success' || needs.graph-layout-tests.result != 'success' || needs.backend-lint.result == 'failure' || needs.mocks-gen-check.result == 'failure' || needs.api-types-check.result == 'failure' || needs.frontend-unit-tests.result == 'failure' || needs.frontend-lint.result == 'failure' || needs.frontend-typecheck.result == 'failure' || needs.cli-tests.result == 'failure' || needs.e2e-tests.result != 'success' || needs.e2e-report.result != 'success') }}
     needs:
       - migration-lint
       - migration-reversibility
       - backend-tests
+      - graph-layout-tests
       - cli-tests
       - backend-lint
       - mocks-gen-check
@@ -1143,6 +1035,7 @@ jobs:
           RES_MIGRATION_LINT: ${{ needs.migration-lint.result }}
           RES_MIGRATION_REVERSIBILITY: ${{ needs.migration-reversibility.result }}
           RES_BACKEND_TESTS: ${{ needs.backend-tests.result }}
+          RES_GRAPH_LAYOUT: ${{ needs.graph-layout-tests.result }}
           RES_BACKEND_LINT: ${{ needs.backend-lint.result }}
           RES_MOCKS_GEN_CHECK: ${{ needs.mocks-gen-check.result }}
           RES_API_TYPES_CHECK: ${{ needs.api-types-check.result }}
@@ -1175,6 +1068,7 @@ jobs:
               'Migration Lint': process.env.RES_MIGRATION_LINT,
               'Migration Reversibility': process.env.RES_MIGRATION_REVERSIBILITY,
               'Backend Tests': process.env.RES_BACKEND_TESTS,
+              'Graph Layout Tests': process.env.RES_GRAPH_LAYOUT,
               'Backend Lint': process.env.RES_BACKEND_LINT,
               'Mocks Generator Drift': process.env.RES_MOCKS_GEN_CHECK,
               'API Types Drift': process.env.RES_API_TYPES_CHECK,
