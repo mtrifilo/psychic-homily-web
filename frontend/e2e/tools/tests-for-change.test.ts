@@ -72,6 +72,10 @@ describe('the closest unit tests', () => {
     expect(out).toContain('bash frontend/scripts/guard-tests.sh')
   })
 
+  it('include the test of this command for a change to the workflow it reads', () => {
+    expect(commands(['.github/workflows/ci.yml'])).toEqual(['(cd frontend && bunx vitest run e2e/tools/tests-for-change.test.ts)'])
+  })
+
   it('include the spec map check for a deleted file', () => {
     expect(commands(['frontend/lib/gone.ts'], [], () => false)).toContain('(cd frontend && bunx vitest run e2e/tools/tests-for-change.test.ts)')
   })
@@ -149,7 +153,8 @@ it('runs a script self-test here only when CI does not', () => {
 
 it('names Go code a browser spec covers, and embedded data, when no Go test is found', () => {
   const paths = ['backend/internal/services/catalog/show.go', 'backend/internal/services/geo/data/cities.tsv']
-  expect(plan(paths).untested).toEqual(paths)
+  const own = file('frontend/e2e/tools/tests-for-change.test.ts', paths.map(p => `'${p}'`).join())
+  expect(plan(paths, [own]).untested).toEqual(paths)
 })
 
 it('names changed code that no test covers', () => {

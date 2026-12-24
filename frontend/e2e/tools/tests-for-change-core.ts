@@ -43,6 +43,7 @@ const GO_DATA = /^backend\/(?:internal|cmd)\/.+(?<!\.go|\.md)$/
 const MIGRATIONS = ['backend/db/migrations/**']
 /** Holds the list every table with a users foreign key must be on. */
 const USER_FK_TEST = 'backend/internal/api/handlers/admin/test_fixtures_allowlist_test.go'
+const CI_WORKFLOW = '.github/workflows/ci.yml'
 const SPEC_MAP_TEST = 'frontend/e2e/tools/tests-for-change.test.ts'
 
 /** Quotes an argument for a POSIX shell when it holds more than plain path characters. */
@@ -119,13 +120,14 @@ export function planTests(change: Change, map: Record<string, readonly string[]>
   const present = changed.filter(exists)
   const closest = new Map(present.filter(p => CODE.test(p) && !SPEC.test(p)).map(p => [p, closestTests(p, sources)]))
   // The planner's own test names paths as examples.
-  const readers = namingAny(changed, sources.filter(s => s.path !== SPEC_MAP_TEST && !hasBuildTag(s.text)))
+  const readable = sources.filter(s => s.path !== SPEC_MAP_TEST && !hasBuildTag(s.text))
+  const readers = namingAny(changed, readable)
   const near = [...new Set([...closest.values()].flat().concat(readers))].sort()
   const steps: Step[] = []
 
   const unit = near.filter(p => UNIT_TEST.test(p))
-  // A map glob can name one file, so its removal fails the map's own test.
-  if (changed.some(p => /^(frontend|backend)\//.test(p) && !exists(p)) && !unit.includes(SPEC_MAP_TEST)) unit.push(SPEC_MAP_TEST)
+  // This command's own test reads ci.yml, and a map glob can name one file, so its removal fails it.
+  if (changed.some(p => p === CI_WORKFLOW || (/^(frontend|backend)\//.test(p) && !exists(p))) && !unit.includes(SPEC_MAP_TEST)) unit.push(SPEC_MAP_TEST)
   if (unit.length) steps.push({ why: 'unit tests', command: `(cd frontend && bunx vitest run ${args(unit.map(p => p.slice('frontend/'.length)))})` })
   if (changed.some(p => p.startsWith('frontend/') && SCRIPT.test(p))) {
     steps.push({ why: 'guard tests, which walk the frontend source (seconds)', command: 'bash frontend/scripts/guard-tests.sh' })
@@ -145,7 +147,7 @@ export function planTests(change: Change, map: Record<string, readonly string[]>
 
   // A browser spec can stand in for a page's unit test, never for a Go test.
   const covered = (p: string) => !p.endsWith('.go') && matchesAny(p, Object.values(map).flat())
-  const data = present.filter(p => GO_DATA.test(p) && !namingAny([p], sources).length)
+  const data = present.filter(p => GO_DATA.test(p) && !namingAny([p], readable).length)
   const untested = [...closest].filter(([p, tests]) => (tests.length ? tests.some(t => unnamed.includes(t)) : !covered(p))).map(([p]) => p)
   return { steps, onPullRequest: pullRequestChecks(changed, selfTests.some(t => change.ci.includes(t))), untested: [...untested, ...data].sort() }
 }
