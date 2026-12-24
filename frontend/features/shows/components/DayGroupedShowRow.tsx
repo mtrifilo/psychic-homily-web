@@ -28,7 +28,11 @@ import {
   EXPORT_SHOW_BUTTON_RENDERS,
   ExportShowButton,
 } from './ExportShowButton'
-import { ShowArtistPlayerStack, showHasArtistMusic } from './ShowArtistMusic'
+import {
+  ShowArtistPlayerStack,
+  showHasArtistMusic,
+  showHasArtistPlayer,
+} from './ShowArtistMusic'
 import { ShowForm } from './ShowForm'
 import { ShowStatusBadge } from './ShowStatusBadge'
 import {
@@ -288,9 +292,11 @@ export function DayGroupedShowRow({
 
   const isExpanded = expandOverride ?? density === 'expanded'
   const toggleMusic = () => {
-    // Only the reader opening the players counts; a density that shows them
-    // open is not an action.
-    if (!isExpanded) countVisitorAction('music_play')
+    // Only the reader opening a player counts: not a density that shows it
+    // open, and not a bill whose music is only links out.
+    if (!isExpanded && showHasArtistPlayer(artists)) {
+      countVisitorAction('music_play')
+    }
     setExpandOverride(!isExpanded)
   }
 

@@ -23,7 +23,11 @@ import type { BatchedSaveData } from '@/components/shared/batchedSaveData'
 import { DeleteShowDialog } from './DeleteShowDialog'
 import { ExportShowButton } from './ExportShowButton'
 import { ShowStatusBadge } from './ShowStatusBadge'
-import { ShowArtistMusicPanel, showHasArtistMusic } from './ShowArtistMusic'
+import {
+  ShowArtistMusicPanel,
+  showHasArtistMusic,
+  showHasArtistPlayer,
+} from './ShowArtistMusic'
 import { SHOW_LIST_FEATURE_POLICY } from './showListFeaturePolicy'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import { canModerateShow, splitBill } from '../utils'
@@ -129,9 +133,11 @@ export function ShowCard({ show, isAdmin, userId, saveData, density = 'comfortab
   const [expandOverride, setExpandOverride] = useState<boolean | null>(null)
   const isExpanded = expandOverride ?? density === 'expanded'
   const toggleMusic = () => {
-    // Only the reader opening the players counts; a density that shows them
-    // open is not an action.
-    if (!isExpanded) countVisitorAction('music_play')
+    // Only the reader opening a player counts: not a density that shows it
+    // open, and not a bill whose music is only links out.
+    if (!isExpanded && showHasArtistPlayer(artists)) {
+      countVisitorAction('music_play')
+    }
     setExpandOverride(!isExpanded)
   }
   const venue = show.venues[0]

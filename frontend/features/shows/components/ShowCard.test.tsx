@@ -520,7 +520,7 @@ describe('ShowCard', () => {
             id: 1,
             name: 'Band',
             is_headliner: true,
-            socials: { bandcamp: 'https://band.bandcamp.com' },
+            bandcamp_embed_url: 'https://band.bandcamp.com/album/x',
           }),
         ],
       })

@@ -22,8 +22,8 @@ func NewVisitorActionHandler(recorder *visitoractions.Recorder) *VisitorActionHa
 
 // CountVisitorActionRequest names one action. Both enums are the lists
 // visitor_action_counts accepts, and a value outside them is refused before
-// the handler runs. There is no body, so none is ever read: a browser sends
-// the bare POST with navigator.sendBeacon and needs no CORS preflight for it.
+// the handler runs. There is no body, and the route refuses one: a browser
+// sends the bare POST with navigator.sendBeacon and needs no CORS preflight.
 type CountVisitorActionRequest struct {
 	Action string `query:"action" required:"true" enum:"ticket_click,music_play,share,calendar_add,listen_link_click" doc:"What the visitor did"`
 	Page   string `query:"page" required:"true" enum:"show,artist,venue,release,scene,home,other,unknown" doc:"The kind of page they did it on"`

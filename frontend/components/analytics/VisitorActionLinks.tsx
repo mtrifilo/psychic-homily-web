@@ -24,8 +24,9 @@ function countLinkClick(event: MouseEvent): void {
  *
  * `click` covers the primary button with or without a modifier key, and the
  * keyboard; `auxclick` covers the middle button. A click fires one of the two,
- * never both. "Open in new tab" from the browser's menu fires neither and is
- * not counted. Captured and passive, so no handler on the page can hide a
+ * never both. Two kinds of click are missed: "Open in new tab" from the
+ * browser's menu, which fires neither, and a click before this has hydrated,
+ * when a link already works. Captured and passive, so no handler on the page can hide a
  * click from it and it cannot change one.
  */
 export default function VisitorActionLinks() {

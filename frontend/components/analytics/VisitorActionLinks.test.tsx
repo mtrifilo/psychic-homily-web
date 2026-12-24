@@ -64,6 +64,8 @@ describe('VisitorActionLinks', () => {
     ['https://someband.bandcamp.com/album/x', ['listen_link_click']],
     ['https://open.spotify.com/artist/1', ['listen_link_click']],
     ['https://notbandcamp.com/x', []],
+    ['https://bandcamp.com/privacy', []],
+    ['https://www.spotify.com/legal/privacy-policy/', []],
     ['https://www.instagram.com/someband', []],
     ['/artists/someband', []],
   ])('an unmarked link to %s counts %j', (href, actions) => {

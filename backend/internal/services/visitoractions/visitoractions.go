@@ -4,15 +4,18 @@
 // The table holds totals only. Nothing here stores an account, an address, a
 // path or a link's target, and no two counts can be tied to one person.
 //
-// The site reports the actions, so a total is what browsers said happened: a
-// script can add to one, bounded by the endpoint's per-IP budget.
+// The site reports the actions, so a total is what browsers said happened. A
+// script can add to one, and so can another website through its own visitors'
+// browsers, which count as signed out; each address has a budget per minute,
+// and nothing bounds the sum.
 //
 // What each action counts (frontend/lib/analytics/visitorActions.ts):
 //
 //   - ActionTicketClick: a ticket link clicked.
-//   - ActionMusicPlay: a visitor opening the players of a listed show. The
+//   - ActionMusicPlay: a visitor opening the players of a show in a list. The
 //     players are other sites' iframes and report nothing, so pressing play in
-//     one, or a player that was already open with the page, is in no total.
+//     one is in no total. Show, artist, release and scene pages draw theirs
+//     already open, so those pages have no rows: that is not nobody listening.
 //   - ActionShare: the share sheet completed, or the page's link copied.
 //   - ActionCalendarAdd: a calendar app opened with the address, or an .ics
 //     file downloaded. Whether the visitor finished in the app is not known.

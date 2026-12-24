@@ -307,7 +307,20 @@ describe('DayGroupedShowRow', () => {
       const count = vi.mocked(countVisitorAction)
       count.mockClear()
       const user = userEvent.setup()
-      renderRow({}, { density: 'expanded' })
+      renderRow(
+        {
+          artists: [
+            {
+              id: 1,
+              name: 'Sunn Amps',
+              slug: 'sunn-amps',
+              is_headliner: true,
+              bandcamp_embed_url: 'https://sunnamps.bandcamp.com/album/x',
+            },
+          ] as never,
+        },
+        { density: 'expanded' }
+      )
       expect(count).not.toHaveBeenCalled()
 
       await user.click(screen.getByRole('button', { name: 'Hide artist music' }))
@@ -317,6 +330,15 @@ describe('DayGroupedShowRow', () => {
         screen.getByRole('button', { name: 'Discover artist music' })
       )
       expect(count.mock.calls).toEqual([['music_play']])
+    })
+
+    it('does not count opening a bill whose music is only links out', async () => {
+      vi.mocked(countVisitorAction).mockClear()
+      renderRow()
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Discover artist music' })
+      )
+      expect(countVisitorAction).not.toHaveBeenCalled()
     })
 
     // Export is deliberately NOT asserted here: `ExportShowButton` renders

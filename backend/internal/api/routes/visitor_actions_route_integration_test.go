@@ -1,6 +1,9 @@
 package routes
 
 import (
+	"bufio"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -110,4 +113,33 @@ func TestVisitorActions_CountedByTheServersOwnFacts(t *testing.T) {
 		t.Fatal("the budget refused nothing")
 	}
 	waitFor("TRUE", combinations+2+int64(accepted))
+}
+
+// A client that declares a body and never sends it is answered and dropped,
+// rather than holding a connection while the server waits for the rest.
+func TestVisitorActions_RefusesABodyWithoutWaitingForIt(t *testing.T) {
+	srv := httptest.NewServer(newTestRouter(t))
+	t.Cleanup(srv.Close)
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(conn, "POST /visitor-actions?action=share&page=show HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\nx"); err != nil {
+		t.Fatal(err)
+	}
+	reader := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(reader, nil)
+	if err != nil {
+		t.Fatalf("no answer while the body was outstanding: %v", err)
+	}
+	if resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Errorf("status %d, want 413", resp.StatusCode)
+	}
+	if _, err := io.Copy(io.Discard, reader); err != nil {
+		t.Errorf("the connection was not closed: %v", err)
+	}
 }
