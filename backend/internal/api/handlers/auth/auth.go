@@ -21,6 +21,7 @@ import (
 	authm "psychic-homily-backend/internal/models/auth"
 	"psychic-homily-backend/internal/services/contracts"
 	servicesshared "psychic-homily-backend/internal/services/shared"
+	"psychic-homily-backend/internal/services/signupsteps"
 )
 
 // refuseStaleConsentVersions returns the refusal for an account creation
@@ -166,6 +167,7 @@ type AuthHandler struct {
 	discordService    contracts.DiscordServiceInterface
 	passwordValidator contracts.PasswordValidatorInterface
 	config            *config.Config
+	signupStepCounts
 }
 
 // NewAuthHandler creates a new authentication handler
@@ -808,6 +810,7 @@ type RegisterRequest struct {
 		AgeConfirmed   bool    `json:"age_confirmed,omitempty" doc:"Ignored. It no longer counts as an age attestation: send date_of_birth."`
 		MinAgeAttested int     `json:"min_age_attested,omitempty" doc:"Ignored. It no longer counts as an age attestation: send date_of_birth."`
 	}
+	ReturnTo       string `query:"returnTo" doc:"The page that prompted the sign-up, a path on the frontend. Optional. Only the kind of page it names is counted; a value that is not such a path counts as unknown, and none is ever refused."`
 	AgeRefused     string `cookie:"oauth_signup_age_refused" doc:"Under-age refusal marker, on a deployment without Secure cookies"`
 	AgeRefusedHost string `cookie:"__Host-oauth_signup_age_refused" doc:"Under-age refusal marker, on a deployment with Secure cookies"`
 }
@@ -907,6 +910,13 @@ func (h *AuthHandler) RegisterHandler(ctx context.Context, input *RegisterReques
 		resp.Body.ErrorCode = refusal.Code
 		return resp, nil
 	}
+	// Counted here and not on arrival: every field the form checks before it
+	// sends has passed, so this is a submit from the form, and the refusal
+	// above, which the form answers by sending the same submit again, has not
+	// counted it already.
+	source := signUpSource(input.ReturnTo)
+	h.signupSteps.Count(signupsteps.StepStarted, source)
+
 	secure := secureSessionCookies(h.config)
 	age, refusal, setMarker := signupAgeGate(input.ageRefusalCookies().present(secure), input.Body.DateOfBirth, time.Now())
 	if refusal != nil {
@@ -1008,6 +1018,8 @@ func (h *AuthHandler) RegisterHandler(ctx context.Context, input *RegisterReques
 		resp.Body.ErrorCode = autherrors.CodeServiceUnavailable
 		return resp, svcErr
 	}
+
+	h.signupSteps.CountCreated(source, user.EmailVerified)
 
 	// Generate JWT token for immediate authentication
 	token, err := h.jwtService.CreateToken(user)
@@ -1241,7 +1253,8 @@ func (h *AuthHandler) ConfirmVerificationHandler(ctx context.Context, input *Con
 	// shapes above (INVALID_TOKEN, UNAUTHORIZED, EMAIL_MISMATCH, already-
 	// verified) intentionally stay HTTP 200 with structured ErrorCode so the
 	// frontend can render the corresponding form state.
-	if err := h.userService.SetEmailVerified(user.ID, true); err != nil {
+	newlyVerified, err := h.userService.SetEmailVerified(user.ID, true)
+	if err != nil {
 		authErr := autherrors.ErrServiceUnavailable("confirm_verification_set_verified", err)
 		logger.AuthError(ctx, "confirm_verification_update_failed", err,
 			"user_id", user.ID,
@@ -1250,6 +1263,12 @@ func (h *AuthHandler) ConfirmVerificationHandler(ctx context.Context, input *Con
 		resp.Body.Message = autherrors.ToExternalMessage(autherrors.CodeServiceUnavailable)
 		resp.Body.ErrorCode = autherrors.CodeServiceUnavailable
 		return resp, authErr
+	}
+
+	// The link carries no page, so the source is unknown: keeping one for it
+	// would mean storing it with the account.
+	if newlyVerified {
+		h.signupSteps.Count(signupsteps.StepVerified, signupsteps.SourceUnknown)
 	}
 
 	logger.AuthInfo(ctx, "confirm_verification_success",
@@ -1540,6 +1559,10 @@ func (h *AuthHandler) verifyOAuthLink(ctx context.Context, resp *VerifyMagicLink
 		resp.Body.Message = autherrors.ToExternalMessage(autherrors.CodeServiceUnavailable)
 		resp.Body.ErrorCode = autherrors.CodeServiceUnavailable
 		return resp, autherrors.ErrServiceUnavailable("verify_magic_link_oauth_link", err)
+	}
+
+	if completion.EmailNewlyVerified {
+		h.signupSteps.Count(signupsteps.StepVerified, signupsteps.SourceUnknown)
 	}
 
 	resp.SetCookie = h.config.NewSessionCookie(completion.Token)
