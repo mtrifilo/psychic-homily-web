@@ -215,8 +215,9 @@ func (s *RadioCandidatesIntegrationSuite) TestPlaceholderNamesAreNotCandidates()
 	s.addAcross(candidatePlay{artist: "T Joined & TBA"}, 5)
 	s.Contains(s.all(), "t joined & tba")
 	// Not a placeholder: only its key equals one.
-	s.addAcross(candidatePlay{artist: "Untitled 東京"}, 5)
-	s.Contains(s.all(), "untitled")
+	s.addAcross(candidatePlay{artist: "TBA 東京"}, 3)
+	s.Require().Contains(s.all(), "tba")
+	s.Equal(6, s.all()["tba"].PlayCount, "the TBA plays are not counted with it")
 }
 
 func (s *FindOrCreateArtistTestSuite) TestPlaceholderNameIsRefusedWhetherOrNotAnArtistCarriesIt() {

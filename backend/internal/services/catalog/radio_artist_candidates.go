@@ -208,7 +208,9 @@ WITH plays AS MATERIALIZED (
   ` + radioCandidatePlaysFromSQL(RadioRankingArtist) + `
 ),
 counted AS (
-  SELECT * FROM plays WHERE artist_key <> ''
+  SELECT * FROM plays
+  WHERE artist_key <> ''
+    AND (non_latin OR artist_key NOT IN ` + placeholderArtistKeysSQL + `)
 ),
 catalog_mb AS (
   SELECT DISTINCT musicbrainz_artist_id AS id
@@ -244,7 +246,6 @@ qualifying AS (
   FROM agg
   WHERE NOT agg.catalog_mb
     AND NOT EXISTS (SELECT 1 FROM linked_keys lk WHERE lk.artist_key = agg.artist_key)
-    AND (agg.non_latin_spelling OR agg.artist_key NOT IN ` + placeholderArtistKeysSQL + `)
     AND NOT ` + radioCatalogAnswersToSQL("agg.artist_key") + `
 )
 SELECT u.unkeyable_plays, q.artist_key, q.play_count, q.station_row_count, q.station_family_count,
