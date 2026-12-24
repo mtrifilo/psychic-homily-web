@@ -33,8 +33,9 @@ describe("billing tier vocabulary", () => {
 });
 
 describe("lineup order vocabulary", () => {
-  test("accepts source and unknown only", () => {
+  test("accepts source, set_time and unknown only", () => {
     expect(isValidLineupOrder("source")).toBe(true);
+    expect(isValidLineupOrder("set_time")).toBe(true);
     expect(isValidLineupOrder("unknown")).toBe(true);
     expect(isValidLineupOrder("poster")).toBe(false);
     expect(isValidLineupOrder("")).toBe(false);
@@ -50,6 +51,12 @@ describe("lineupPosition", () => {
   test("source order: an act without a position takes its index", () => {
     expect(lineupPosition("source", undefined, 0)).toBe(0);
     expect(lineupPosition("source", undefined, 4)).toBe(4);
+  });
+
+  test("set-time order: an act without a position takes its index", () => {
+    expect(lineupPosition("set_time", undefined, 0)).toBe(0);
+    expect(lineupPosition("set_time", undefined, 4)).toBe(4);
+    expect(lineupPosition("set_time", 9, 2)).toBe(9);
   });
 
   test("an explicit position always wins", () => {

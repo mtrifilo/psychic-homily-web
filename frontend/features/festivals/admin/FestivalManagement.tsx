@@ -842,8 +842,8 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
 
   // Add artist form state
   const [addBillingTier, setAddBillingTier] = useState('not_stated')
-  // Empty sends no position: the API then appends the act in a source-order
-  // lineup instead of putting it first.
+  // Empty sends no position: the API then appends the act, instead of putting it
+  // first, unless the lineup's order is unknown.
   const [addPosition, setAddPosition] = useState('')
   const [addDayDate, setAddDayDate] = useState('')
   const [addStage, setAddStage] = useState('')

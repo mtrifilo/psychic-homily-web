@@ -197,7 +197,7 @@
         "ticket_url": { "type": "string" },
         "flyer_url": { "type": "string" },
         "status": { "type": "string" },
-        "lineup_order": { "type": "string", "enum": ["source", "unknown"] },
+        "lineup_order": { "type": "string", "enum": ["source", "set_time", "unknown"] },
         "artists": {
           "type": "array",
           "items": {

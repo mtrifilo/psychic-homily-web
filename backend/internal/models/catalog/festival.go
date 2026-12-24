@@ -56,13 +56,28 @@ const (
 	// FestivalLineupOrderSource: positions follow the order on the poster or
 	// on the festival's own lineup page.
 	FestivalLineupOrderSource FestivalLineupOrder = "source"
+	// FestivalLineupOrderSetTime: positions follow the published set times,
+	// earliest to latest within each day.
+	FestivalLineupOrderSetTime FestivalLineupOrder = "set_time"
 	// FestivalLineupOrderUnknown: no order is known, so the lineup reads A to Z.
 	FestivalLineupOrderUnknown FestivalLineupOrder = "unknown"
 )
 
-// IsValid reports whether o is a known FestivalLineupOrder.
+// FestivalLineupOrders lists every valid FestivalLineupOrder.
+var FestivalLineupOrders = []FestivalLineupOrder{
+	FestivalLineupOrderSource,
+	FestivalLineupOrderSetTime,
+	FestivalLineupOrderUnknown,
+}
+
+// IsValid reports whether o is one of FestivalLineupOrders.
 func (o FestivalLineupOrder) IsValid() bool {
-	return o == FestivalLineupOrderSource || o == FestivalLineupOrderUnknown
+	for _, valid := range FestivalLineupOrders {
+		if o == valid {
+			return true
+		}
+	}
+	return false
 }
 
 // Festival represents a music festival (distinct from a show — multi-day, tiered billing, multi-venue)
@@ -117,8 +132,8 @@ func (Festival) TableName() string {
 // when the day is not known; an artist has at most one such row per festival.
 // Rows are addressed by ID, because (FestivalID, ArtistID) can match several.
 //
-// Position is the act's 0-based place in the source's order; the edition's
-// Festival.LineupOrder says whether that order is known.
+// Position is the act's 0-based place in the order Festival.LineupOrder names;
+// it means nothing when that is FestivalLineupOrderUnknown.
 type FestivalArtist struct {
 	ID          uint        `gorm:"primaryKey"`
 	FestivalID  uint        `gorm:"column:festival_id;not null"`
