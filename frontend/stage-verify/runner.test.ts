@@ -57,6 +57,7 @@ function stateFor(page: Page, defaultTimeoutMs = 300): SequenceState {
     gotoSettleMs: 0,
     pace: async () => {},
     afterFirstLoad: async () => {},
+    pageErrors: [],
     onExpectedStatus: () => {},
     aborted: () => false,
   }
@@ -192,6 +193,15 @@ describe('runSequence', () => {
     await runSequence(state, steps([{ action: 'goto', path: '/missing', status: 404 }]))
     expect(state.results[0].status).toBe(outcome)
     expect(reported).toEqual(accepted)
+  })
+
+  it.each([
+    ['holds while nothing was thrown', [], true],
+    ['fails on an uncaught error', ['Connection closed.'], false],
+  ])('noPageErrors %s', async (_what, pageErrors, passed) => {
+    const state = { ...stateFor(fakePage()), pageErrors }
+    expect(await runSequence(state, [{ action: 'expect', check: 'noPageErrors', timeoutMs: 200 }])).toBe(passed)
+    if (!passed) expect(state.results[0].detail).toContain('Connection closed.')
   })
 
   it('refuses a goto that would leave the target, before any navigation', async () => {

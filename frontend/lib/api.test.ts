@@ -287,6 +287,7 @@ describe('API Module', () => {
 
     it.each([
       ['a signed-out answer to the profile read', '/auth/profile', 401, 'GET', 0],
+      ['a signed-out answer to a background profile read', '/auth/profile?background=true', 401, 'GET', 0],
       ['a 5xx to the profile read', '/auth/profile', 503, 'GET', 1],
       ['a 401 to a profile write', '/auth/profile', 401, 'PATCH', 1],
       ['a 401 to any other read', '/saved-shows', 401, 'GET', 1],

@@ -118,6 +118,15 @@ test.describe('Not-found pages — HTTP 404 status', () => {
     await expect(main.getByText('Page not found')).toBeVisible()
     // "Go home" link is the global not-found's primary CTA.
     await expect(main.getByRole('link', { name: 'Go home' })).toBeVisible()
+
+    // Next keeps the not-found document across a client-side navigation, so a
+    // link can change the URL and leave the 404 up (NotFoundSlot).
+    await main.getByRole('link', { name: 'Browse shows' }).click()
+    await expect(page).toHaveURL(/\/shows$/)
+    await expect(
+      main.getByRole('heading', { name: 'Upcoming Shows', level: 1 })
+    ).toBeVisible({ timeout: 15_000 })
+    await expect(main.getByRole('heading', { name: '404' })).toHaveCount(0)
   })
 
   for (const entity of PROXY_FIXED_ENTITIES) {

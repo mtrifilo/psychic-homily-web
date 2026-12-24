@@ -94,6 +94,7 @@ Steps are a JSON array. Each object has an `action`; unknown or misspelt keys ar
 | --- | --- | --- |
 | `visible` | `target` | at least one match is visible |
 | `absent` | `target` | no match is visible |
+| `noPageErrors` | | the page threw no uncaught exception since the run began (console errors do not count) |
 | `text` | `target` + one of `equals`, `contains`, `matches` | the single match's text fits |
 | `attribute` | `target`, `name` + one of `equals`, `matches`, `missing: true` | the single match's attribute fits |
 | `focused` | `target` | the focused element is one of the matches |
@@ -107,7 +108,7 @@ A `text` check reads the element's rendered text (Playwright's `innerText()`), s
 
 A `screenshot` is the viewport as it stands, so one taken right after a `click` shows wherever the click left the page. To show one element, bring it into view first (`{ "action": "scroll", "target": ... }`), then take the screenshot.
 
-Checks come in three kinds. **Positive** checks prove an element you meant is there: `visible`, `text`, `attribute`, `focused`, a `count` that needs a match. **Negative** checks prove something is absent (`absent`, a `count` that allows 0), which a blank page also satisfies. **Neutral** checks (`url`, `scroll`) hold the moment a navigation starts, before anything renders, so they prove no content.
+Checks come in three kinds. **Positive** checks prove an element you meant is there: `visible`, `text`, `attribute`, `focused`, a `count` that needs a match. **Negative** checks prove something is absent (`absent`, `noPageErrors`, a `count` that allows 0), which a blank page also satisfies. **Neutral** checks (`url`, `scroll`) hold the moment a navigation starts, before anything renders, so they prove no content.
 
 Rules that keep a check from passing on nothing:
 - a negative check needs a positive check before it on the same page, that is since the last `goto`, `back`, `forward`, `click`, `press` or `type`;

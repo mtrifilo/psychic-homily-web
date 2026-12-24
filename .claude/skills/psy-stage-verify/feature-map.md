@@ -620,6 +620,7 @@ Notes: Two past catalogue shows at The Rebel Lounge on stage, both verified-venu
 - `expect visible role=link name="Go home"`
 - `expect visible role=link name="Browse shows"`
 - `expect visible role=contentinfo`
+- `expect noPageErrors`
 - `screenshot missing-route`
 
 **Transition `missing-artist`** (after reaching it; once, first theme, first width)
@@ -634,6 +635,12 @@ Notes: Two past catalogue shows at The Rebel Lounge on stage, both verified-venu
 2. `expect visible role=heading name="404"`
 3. `expect visible role=link name="Go home"`
 
+**Transition `missing-admin-page`** (after reaching it; once, first theme, first width)
+
+1. `goto /admin/no-such-page-stage-check expecting 404`
+2. `expect visible role=heading name="404"`
+3. `expect noPageErrors`
+
 **Transition `browse-shows`** (after reaching it; once, first theme, first width)
 
 1. `click role=link name="Browse shows"`
@@ -643,7 +650,7 @@ Notes: Two past catalogue shows at The Rebel Lounge on stage, both verified-venu
 
 **Covers** `frontend/app/global-not-found.tsx`, `frontend/app/not-found.tsx`, `frontend/app/layout.tsx`, `frontend/components/layout/{AppDocument,SiteFrame,NotFoundSlot,PrerenderedPathname}.tsx`
 
-Notes: Vercel serves the prerendered not-found file without running the server, so a part of it that waits for a request leaves the page blank there and nowhere else: no local server shows that fault. Run this entry by hand after a change to frontend/proxy.ts or frontend/next.config.ts, which the driver does not count as user-facing.
+Notes: Vercel serves the prerendered not-found file without running the server, so a part of it that waits for a request leaves the page blank there and nowhere else: no local server shows that fault. The admin path is here because the shell drops its side rail there, so hydrating the shared file at the wrong path throws on it. Run this entry by hand after a change to frontend/proxy.ts or frontend/next.config.ts, which the driver does not count as user-facing.
 
 ## venues
 

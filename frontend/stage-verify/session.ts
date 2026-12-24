@@ -403,8 +403,11 @@ async function runOne(
         facts.consoleErrors.push(redactor.clip(msg.text(), 500))
       }
     })
+    const pageErrors: string[] = []
     page.on('pageerror', err => {
-      if (facts.consoleErrors.length < MAX_CONSOLE_ERRORS) facts.consoleErrors.push(redactor.clip(`uncaught: ${err.message}`, 500))
+      const message = redactor.clip(err.message, 500)
+      pageErrors.push(message)
+      if (facts.consoleErrors.length < MAX_CONSOLE_ERRORS) facts.consoleErrors.push(`uncaught: ${message}`)
     })
     page.on('response', response => {
       const request = response.request()
@@ -439,6 +442,7 @@ async function runOne(
       afterFirstLoad: async () => {
         unsettled = await waitForSession(page, spec.role, undefined, () => signal.aborted)
       },
+      pageErrors,
       onExpectedStatus: status => {
         expectedDocument = { count: facts.documents.length, status }
       },

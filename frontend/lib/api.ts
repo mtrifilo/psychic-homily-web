@@ -648,7 +648,7 @@ export const apiRequest = async <T = unknown>(
     // not seed the profile, such as the not-found page, so it is not an error.
     const readsNoSession =
       response.status === 401 &&
-      endpoint === API_ENDPOINTS.AUTH.PROFILE &&
+      endpoint.split('?')[0] === API_ENDPOINTS.AUTH.PROFILE &&
       (config.method ?? 'GET') === 'GET'
     if (readsNoSession) {
       authLogger.debug('No session', { endpoint: endpointPath })

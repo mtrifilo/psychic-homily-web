@@ -141,6 +141,8 @@ export const SPEC_MAP: Record<string, readonly string[]> = {
     'frontend/proxy.ts',
     'frontend/next.config.ts',
     'frontend/app/**/not-found.tsx',
+    'frontend/app/global-not-found.tsx',
+    'frontend/components/layout/{AppDocument,SiteFrame,NotFoundSlot,PrerenderedPathname}.tsx',
     'frontend/app/{artists,collections,festivals,labels,radio,releases,scenes,shows,tags,venues}/**',
   ],
   'pages/private-collection-owner.spec.ts': [...COLLECTIONS, 'frontend/proxy.ts', `${SERVICES}/catalog/entity_existence.go`],

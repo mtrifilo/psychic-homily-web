@@ -25,7 +25,7 @@ export const metadata: Metadata = {
  * Vercel serves that file as it is, with status 404 and without running the
  * server, so a part that waits for a request would never arrive and would
  * leave the page blank. Nothing here may read cookies, headers or uncached
- * data; `next build` must list `/_not-found` as static.
+ * data; `lib/not-found-prerender` fails the build when something does.
  *
  * That rules out `<AuthHydrator>`: the header starts out as it does for a
  * viewer who is not known yet, and the profile read in the browser settles it.

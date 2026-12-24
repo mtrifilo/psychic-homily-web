@@ -17,6 +17,7 @@
     { "action": "expect", "check": "visible", "target": { "role": "link", "name": "Go home", "exact": true } },
     { "action": "expect", "check": "visible", "target": { "role": "link", "name": "Browse shows", "exact": true } },
     { "action": "expect", "check": "visible", "target": { "role": "contentinfo" } },
+    { "action": "expect", "check": "noPageErrors" },
     { "action": "screenshot", "name": "missing-route" }
   ],
   "transitions": [
@@ -37,6 +38,14 @@
       ]
     },
     {
+      "name": "missing-admin-page",
+      "steps": [
+        { "action": "goto", "path": "/admin/no-such-page-stage-check", "status": 404 },
+        { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "404", "exact": true } },
+        { "action": "expect", "check": "noPageErrors" }
+      ]
+    },
+    {
       "name": "browse-shows",
       "steps": [
         { "action": "click", "target": { "role": "link", "name": "Browse shows", "exact": true } },
@@ -46,5 +55,5 @@
       ]
     }
   ],
-  "notes": "Vercel serves the prerendered not-found file without running the server, so a part of it that waits for a request leaves the page blank there and nowhere else: no local server shows that fault. Run this entry by hand after a change to frontend/proxy.ts or frontend/next.config.ts, which the driver does not count as user-facing."
+  "notes": "Vercel serves the prerendered not-found file without running the server, so a part of it that waits for a request leaves the page blank there and nowhere else: no local server shows that fault. The admin path is here because the shell drops its side rail there, so hydrating the shared file at the wrong path throws on it. Run this entry by hand after a change to frontend/proxy.ts or frontend/next.config.ts, which the driver does not count as user-facing."
 }

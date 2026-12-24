@@ -38,6 +38,8 @@ export interface SequenceState {
   pace: () => Promise<void>
   /** Runs once, after the sequence's first page load succeeds. */
   afterFirstLoad: () => Promise<void>
+  /** Uncaught exceptions of the run so far, redacted. */
+  pageErrors: string[]
   /** Runs when a goto that names a status has been answered with it. */
   onExpectedStatus: (status: number) => void
   /** True once the command's deadline has passed; every wait stops then. */
@@ -172,6 +174,10 @@ async function evaluateCheck(state: SequenceState, step: ExpectStep): Promise<Ou
       const visible = await loc.filter({ visible: true }).count()
       const pass = step.check === 'visible' ? visible > 0 : visible === 0
       return { pass, detail: `${n} match(es), ${visible} visible` }
+    }
+    case 'noPageErrors': {
+      const { pageErrors } = state
+      return { pass: pageErrors.length === 0, detail: `${pageErrors.length} uncaught error(s)${pageErrors.length ? `, first: ${pageErrors[0]}` : ''}` }
     }
     case 'text': {
       const actual = await (await single(locate(page, step.target), 'the target')).innerText()
