@@ -40,6 +40,8 @@ import {
   getCategoryLabel,
 } from '../types'
 import type { EntityTag, TagListItem } from '../types'
+import { canRemoveTag } from '../tagRemoval'
+import { RemoveTagQuestion, VISIBLE_OUTLINE } from './RemoveTagQuestion'
 import { TagOfficialIndicator } from './TagOfficialIndicator'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import { TIERS_HELP_PATH } from '@/lib/tiers'
@@ -59,6 +61,11 @@ interface EntityTagListProps {
    * chip. The surface drawing the crew elsewhere owns whatever it offers there.
    */
   omitCrewTags?: boolean
+  /**
+   * The viewer created the collection this list is on, which lets them remove
+   * tags other people added to it. No other entity's creator has that right.
+   */
+  isCollectionCreator?: boolean
 }
 
 /**
@@ -113,13 +120,18 @@ export function EntityTagList({
   entityId,
   isAuthenticated,
   omitCrewTags = false,
+  isCollectionCreator = false,
 }: EntityTagListProps) {
+  const { user } = useAuthContext()
   const { data, isLoading } = useEntityTags(entityType, entityId)
   const voteMutation = useVoteOnTag()
   const removeVoteMutation = useRemoveTagVote()
   const [addDialogOpen, setAddDialogOpen] = useState(false)
   const [sheetOpen, setSheetOpen] = useState(false)
   const [expanded, setExpanded] = useState(false)
+  const headingRef = useRef<HTMLHeadingElement | null>(null)
+  const sheetTitleRef = useRef<HTMLHeadingElement | null>(null)
+  const [sheetElement, setSheetElement] = useState<HTMLElement | null>(null)
 
   // Every tag applied to the entity, which is what the add flow has to reason
   // about even where the list below draws only some of them.
@@ -176,6 +188,34 @@ export function EntityTagList({
     }
   }
 
+  // Focus goes to the heading of the list the tag left. A neighbouring chip
+  // would open its own card on focus. Removing the last tag takes the whole
+  // section with it, so focus goes to the page's main region instead.
+  const focusAfterRemoval = (
+    removedTagId: number,
+    heading: HTMLElement | null
+  ) => {
+    if (appliedTags.some(tag => tag.tag_id !== removedTagId)) {
+      heading?.focus()
+      return
+    }
+    const main = document.getElementById('main-content')
+    if (!main) return
+    main.tabIndex = -1
+    main.focus({ preventScroll: true })
+  }
+
+  const chipProps = (tag: EntityTag) => ({
+    tag,
+    entityType,
+    entityId,
+    isAuthenticated,
+    onVote: handleVote,
+    canRemove: Boolean(
+      isAuthenticated && canRemoveTag(tag, user, isCollectionCreator)
+    ),
+  })
+
   // The Add dialog is rendered once and reused by both the desktop "Add"
   // chip next to the row heading and the sheet-header "Add" action. Lifting
   // it out of the trigger tree keeps a single Dialog instance (one piece of
@@ -211,7 +251,11 @@ export function EntityTagList({
   return (
     <div className="py-4">
       <div className="flex items-center gap-2 mb-3">
-        <h3 className="text-xs font-semibold text-muted-foreground">
+        <h3
+          ref={headingRef}
+          tabIndex={-1}
+          className="text-xs font-semibold text-muted-foreground outline-none"
+        >
           Tags
         </h3>
         {addTagButton}
@@ -228,9 +272,8 @@ export function EntityTagList({
         {mobileVisibleTags.map(tag => (
           <TagWithVotes
             key={tag.tag_id}
-            tag={tag}
-            isAuthenticated={isAuthenticated}
-            onVote={handleVote}
+            {...chipProps(tag)}
+            onRemoved={() => focusAfterRemoval(tag.tag_id, headingRef.current)}
           />
         ))}
         {hasMoreMobile && (
@@ -255,9 +298,8 @@ export function EntityTagList({
         {desktopVisibleTags.map(tag => (
           <TagWithVotes
             key={tag.tag_id}
-            tag={tag}
-            isAuthenticated={isAuthenticated}
-            onVote={handleVote}
+            {...chipProps(tag)}
+            onRemoved={() => focusAfterRemoval(tag.tag_id, headingRef.current)}
           />
         ))}
         {hasMoreDesktop && (
@@ -282,12 +324,17 @@ export function EntityTagList({
 
       <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
         <SheetContent
+          ref={setSheetElement}
           side="bottom"
           className="max-h-[85vh] overflow-y-auto"
           data-testid="entity-tag-list-mobile-sheet"
         >
           <SheetHeader>
-            <SheetTitle className="flex items-center gap-3">
+            <SheetTitle
+              ref={sheetTitleRef}
+              tabIndex={-1}
+              className="flex items-center gap-3 outline-none"
+            >
               <span>All tags ({sortedTags.length})</span>
               {isAuthenticated && (
                 <button
@@ -313,9 +360,11 @@ export function EntityTagList({
               {sortedTags.map(tag => (
                 <TagWithVotes
                   key={tag.tag_id}
-                  tag={tag}
-                  isAuthenticated={isAuthenticated}
-                  onVote={handleVote}
+                  {...chipProps(tag)}
+                  cardContainer={sheetElement}
+                  onRemoved={() =>
+                    focusAfterRemoval(tag.tag_id, sheetTitleRef.current)
+                  }
                 />
               ))}
             </div>
@@ -340,12 +389,24 @@ export function EntityTagList({
 
 function TagWithVotes({
   tag,
+  entityType,
+  entityId,
   isAuthenticated,
   onVote,
+  canRemove,
+  onRemoved,
+  cardContainer,
 }: {
   tag: EntityTag
+  entityType: string
+  entityId: number
   isAuthenticated?: boolean
   onVote: (tag: EntityTag, isUpvote: boolean) => void
+  canRemove: boolean
+  /** Runs once the tag is off the entity; it decides where focus goes. */
+  onRemoved: () => void
+  /** The dialog this chip is in, when it is in one. */
+  cardContainer?: HTMLElement | null
 }) {
   const userVote = tag.user_vote ?? 0
   const score = tag.upvotes - tag.downvotes
@@ -371,8 +432,55 @@ function TagWithVotes({
   // `handleCardDismiss` below.
   const tapOpenedRef = useRef(false)
 
+  // The remove question takes the card's place while it is open. It is a
+  // Popover because the hover card closes when the pointer or focus leaves it.
+  const [isAsking, setIsAsking] = useState(false)
+  const cardRef = useRef<HTMLDivElement | null>(null)
+  const removeButtonRef = useRef<HTMLButtonElement | null>(null)
+  const ignoreNextFocusRef = useRef(false)
+
   const handleOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen)
+  }
+
+  const handleAskRemove = () => {
+    tapOpenedRef.current = false
+    setIsAsking(true)
+  }
+
+  const handleCancelRemove = () => {
+    setIsAsking(false)
+    setOpen(true)
+    tapOpenedRef.current = isCoarsePointer
+    triggerRef.current?.focus()
+  }
+
+  const lastChipControl = () =>
+    Array.from(
+      triggerRef.current?.querySelectorAll<HTMLElement>('a[href], button') ?? []
+    ).at(-1)
+
+  // Radix takes everything in a hover card out of the tab order, so Tab is
+  // carried by hand: from the chip's last control to the card's Remove tag, and
+  // from there on to whatever follows the chip.
+  const handleCardKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Tab' || document.activeElement !== removeButtonRef.current) {
+      return
+    }
+    // Forward is left to the browser, which moves on from the control focused
+    // here. Preventing it would leave Tab cycling between the two.
+    if (e.shiftKey) e.preventDefault()
+    ignoreNextFocusRef.current = !e.shiftKey
+    lastChipControl()?.focus()
+    if (!e.shiftKey) setOpen(false)
+  }
+
+  const handleCardEscape = () => {
+    handleCardDismiss()
+    if (cardRef.current?.contains(document.activeElement)) {
+      ignoreNextFocusRef.current = true
+      triggerRef.current?.focus()
+    }
   }
 
   // Explicit dismissal (Escape key, click outside the trigger+content, or
@@ -401,26 +509,26 @@ function TagWithVotes({
     handleCardDismiss()
   }
 
-  const handleTriggerClick = (e: React.MouseEvent) => {
-    const target = e.target as HTMLElement
-    const anchor = target.closest('a')
-
-    // PSY-498: touch-device two-tap. First tap on a pill — including a tap
-    // that landed on the inner link — opens the card and suppresses
-    // navigation. Second tap on the link (flagged as tap-opened in this
-    // cycle) is allowed through and navigates as normal.
-    if (isCoarsePointer && anchor && anchor.getAttribute('href')?.startsWith('/tags/')) {
-      if (tapOpenedRef.current) {
-        // Commit tap: let the link navigate. Do NOT preventDefault. Reset
-        // the flag so a future tap starts a fresh cycle.
-        tapOpenedRef.current = false
-        return
-      }
-      e.preventDefault()
-      tapOpenedRef.current = true
-      setOpen(true)
+  // Touch two-tap. The first tap on the chip's link opens the card instead of
+  // navigating; the second, flagged as tap-opened in this cycle, goes through.
+  //
+  // This has to run in the capture phase: next/link navigates from its own
+  // click handler, which reads defaultPrevented before the event bubbles here.
+  const handleTriggerClickCapture = (e: React.MouseEvent) => {
+    if (!isCoarsePointer) return
+    const anchor = (e.target as HTMLElement).closest('a')
+    if (!anchor?.getAttribute('href')?.startsWith('/tags/')) return
+    if (tapOpenedRef.current) {
+      tapOpenedRef.current = false
       return
     }
+    e.preventDefault()
+    tapOpenedRef.current = true
+    setOpen(true)
+  }
+
+  const handleTriggerClick = (e: React.MouseEvent) => {
+    const target = e.target as HTMLElement
 
     // Touch taps that land on the pill padding (outside the link) also
     // count as "tap 1" of the two-tap cycle: they open the card AND arm
@@ -441,6 +549,16 @@ function TagWithVotes({
   }
 
   const handleTriggerKeyDown = (e: React.KeyboardEvent) => {
+    if (
+      e.key === 'Tab' &&
+      !e.shiftKey &&
+      removeButtonRef.current &&
+      e.target === lastChipControl()
+    ) {
+      e.preventDefault()
+      removeButtonRef.current.focus()
+      return
+    }
     // Enter/Space on the pill wrapper toggles the card — matches the
     // mouse-click affordance and keeps keyboard users on par with pointer
     // users. Radix already opens on focus, so this is an explicit toggle.
@@ -460,12 +578,23 @@ function TagWithVotes({
 
   return (
     <HoverCard open={open} onOpenChange={handleOpenChange} openDelay={120} closeDelay={80}>
-      <HoverCardTrigger asChild>
+      {/* Preventing one of these events skips Radix's own open or close. */}
+      <HoverCardTrigger
+        asChild
+        onFocus={e => {
+          if (ignoreNextFocusRef.current) e.preventDefault()
+          ignoreNextFocusRef.current = false
+        }}
+        onBlur={e => {
+          if (cardRef.current?.contains(e.relatedTarget)) e.preventDefault()
+        }}
+      >
         <div
           ref={triggerRef}
           role="group"
           tabIndex={0}
           aria-label={`${tag.name} tag details`}
+          onClickCapture={handleTriggerClickCapture}
           onClick={handleTriggerClick}
           onKeyDown={handleTriggerKeyDown}
           className={cn(
@@ -528,32 +657,50 @@ function TagWithVotes({
           )}
         </div>
       </HoverCardTrigger>
-      <HoverCardContent
-        align="start"
-        side="top"
-        className="w-[280px] text-sm"
-        data-testid={`tag-attribution-card-${tag.tag_id}`}
-        // PSY-498: reset the two-tap cycle when the user explicitly
-        // dismisses — Escape or focus moved outside. Pointer-down-outside
-        // has an extra branch to keep the second tap on our own trigger
-        // from getting eaten by Radix's dismissable layer (see
-        // handlePointerDownOutside).
-        onEscapeKeyDown={handleCardDismiss}
-        onPointerDownOutside={handlePointerDownOutside}
-        onFocusOutside={handleCardDismiss}
-      >
-        <TagAttributionContent
+      {isAsking ? (
+        <RemoveTagQuestion
           tag={tag}
-          // PSY-498: on coarse-pointer devices we surface vote buttons inside
-          // the card (they don't render next-to-pill). Passing the handler +
-          // the user's current vote lets the card render a full-sized, tap-
-          // friendly Upvote/Downvote pair without the pill itself competing
-          // for the tap target.
-          showVoteActions={Boolean(isAuthenticated && isCoarsePointer)}
-          userVote={userVote}
-          onVote={onVote}
+          entityType={entityType}
+          entityId={entityId}
+          anchorRef={triggerRef}
+          largeTargets={isCoarsePointer}
+          onCancel={handleCancelRemove}
+          onRemoved={onRemoved}
         />
-      </HoverCardContent>
+      ) : (
+        <HoverCardContent
+          ref={cardRef}
+          container={cardContainer}
+          onKeyDown={handleCardKeyDown}
+          align="start"
+          side="top"
+          className="w-[280px] text-sm"
+          data-testid={`tag-attribution-card-${tag.tag_id}`}
+          // PSY-498: reset the two-tap cycle when the user explicitly
+          // dismisses — Escape or focus moved outside. Pointer-down-outside
+          // has an extra branch to keep the second tap on our own trigger
+          // from getting eaten by Radix's dismissable layer (see
+          // handlePointerDownOutside).
+          onEscapeKeyDown={handleCardEscape}
+          onPointerDownOutside={handlePointerDownOutside}
+          onFocusOutside={handleCardDismiss}
+        >
+          <TagAttributionContent
+            tag={tag}
+            // PSY-498: on coarse-pointer devices we surface vote buttons inside
+            // the card (they don't render next-to-pill). Passing the handler +
+            // the user's current vote lets the card render a full-sized, tap-
+            // friendly Upvote/Downvote pair without the pill itself competing
+            // for the tap target.
+            showVoteActions={Boolean(isAuthenticated && isCoarsePointer)}
+            userVote={userVote}
+            onVote={onVote}
+            onAskRemove={canRemove ? handleAskRemove : undefined}
+            removeButtonRef={removeButtonRef}
+            largeTargets={isCoarsePointer}
+          />
+        </HoverCardContent>
+      )}
     </HoverCard>
   )
 }
@@ -573,12 +720,34 @@ function TagAttributionContent({
   showVoteActions = false,
   userVote = 0,
   onVote,
+  onAskRemove,
+  removeButtonRef,
+  largeTargets = false,
 }: {
   tag: EntityTag
   showVoteActions?: boolean
   userVote?: number
   onVote?: (tag: EntityTag, isUpvote: boolean) => void
+  /** Absent for a viewer who may not remove the tag. */
+  onAskRemove?: () => void
+  removeButtonRef?: React.Ref<HTMLButtonElement>
+  largeTargets?: boolean
 }) {
+  const removeButton = onAskRemove && (
+    <Button
+      ref={removeButtonRef}
+      variant="outline"
+      size="sm"
+      className={cn(
+        VISIBLE_OUTLINE,
+        largeTargets ? 'h-11 w-full' : 'h-7 px-2 text-xs'
+      )}
+      onClick={onAskRemove}
+    >
+      Remove tag
+    </Button>
+  )
+
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-1.5">
@@ -673,12 +842,17 @@ function TagAttributionContent({
         </div>
       )}
 
-      <Link
-        href={`/tags/${tag.slug}`}
-        className="inline-block text-xs text-link hover:underline"
-      >
-        View tag details
-      </Link>
+      {largeTargets && removeButton}
+
+      <div className="flex items-center justify-between gap-2">
+        <Link
+          href={`/tags/${tag.slug}`}
+          className="inline-block text-xs text-link hover:underline"
+        >
+          View tag details
+        </Link>
+        {!largeTargets && removeButton}
+      </div>
     </div>
   )
 }

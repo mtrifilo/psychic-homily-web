@@ -7,7 +7,7 @@
  */
 
 import { useQuery, useMutation, useQueryClient, keepPreviousData, type QueryClient } from '@tanstack/react-query'
-import { apiRequest, API_ENDPOINTS } from '@/lib/api'
+import { apiRequest, API_ENDPOINTS, type ApiError } from '@/lib/api'
 import { queryKeys } from '@/lib/queryClient'
 import { refetchAfterMutation } from '@/lib/refetchAfterMutation'
 import { buildCitiesParam } from '@/components/filters/cityParams'
@@ -247,11 +247,17 @@ export function useAddTagToEntity() {
   })
 }
 
-/** Remove a tag from an entity */
+/**
+ * Remove a tag from an entity.
+ *
+ * A 404 resolves: the tag is already off the entity, which is what the caller
+ * asked for. The tag leaves the cached list on success, so it goes even when
+ * the refetch behind it is slow or fails.
+ */
 export function useRemoveTagFromEntity() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({
+    mutationFn: async ({
       entityType,
       entityId,
       tagId,
@@ -259,12 +265,27 @@ export function useRemoveTagFromEntity() {
       entityType: string
       entityId: number
       tagId: number
-    }) =>
-      apiRequest<void>(API_ENDPOINTS.ENTITY_TAGS.REMOVE(entityType, entityId, tagId), {
-        method: 'DELETE',
-      }),
-    onSuccess: (_data, variables) =>
-      invalidateAfterEntityTagChange(queryClient, variables.entityType),
+    }) => {
+      try {
+        await apiRequest<void>(
+          API_ENDPOINTS.ENTITY_TAGS.REMOVE(entityType, entityId, tagId),
+          { method: 'DELETE' }
+        )
+      } catch (error) {
+        if ((error as ApiError).status !== 404) throw error
+      }
+    },
+    onSuccess: (_data, { entityType, entityId, tagId }) => {
+      queryClient.setQueryData<EntityTagsResponse>(
+        queryKeys.tags.entityTags(entityType, entityId),
+        cached =>
+          cached && {
+            ...cached,
+            tags: cached.tags.filter(tag => tag.tag_id !== tagId),
+          }
+      )
+      invalidateAfterEntityTagChange(queryClient, entityType)
+    },
   })
 }
 
