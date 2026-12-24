@@ -8,8 +8,8 @@
 # an unset or empty variable, malformed or non-UTF-8 URLs, a missing binary, an
 # existing doc or a symlink in its place, the default output directory in a
 # linked worktree); that --production asks Railway for exactly the production
-# environment and the Postgres service, refuses another environment, and
-# records the project; that the URL, user and password (percent-encoded and
+# environment and the Postgres service, refuses another environment, records
+# the project, and with --expect-project refuses another one before psql runs; that the URL, user and password (percent-encoded and
 # decoded) reach no argv, no stdout, no stderr, no stub log and no doc, also
 # under bash -x, -v and -xv and when psql fails, and the host reaches no argv,
 # and the credential reaches no process but psql (awk and git are logged), also
@@ -22,11 +22,20 @@
 # that the SQL fed to psql is SELECT statements only, names only allowlisted
 # identifiers, and filters admin accounts as each section requires.
 #
+# A second part runs the real psql against a throwaway Postgres, because a stub
+# cannot show what the SQL answers: with user_active_days and signup_step_counts
+# absent, empty, filled and only partly covering a window, that unrecorded
+# figures are never zero, admin accounts are left out, the windows' edges hold,
+# and a totals-only doc holds no account id. The server is a temporary one from
+# a local initdb, or the one in ACCOUNTS_SNAPSHOT_TEST_DATABASE_URL, a superuser
+# URL on 127.0.0.1 without a query string, where it creates and drops its own
+# databases. With neither, this part is skipped, except in CI, where that fails.
+#
 # Runs in CI (Migration Lint) and locally:
 #   bash scripts/accounts-snapshot_test.sh
 #
-# Needs bash, python3 and git. It touches nothing outside its own mktemp -d and
-# needs no network and no database.
+# Needs bash, python3 and git. Apart from that server's databases it touches
+# nothing outside its own mktemp -d, and it needs no network.
 
 set -uo pipefail
 
@@ -34,11 +43,21 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 UNDER_TEST="$SCRIPT_DIR/accounts-snapshot.sh"
 
 TMP="$(mktemp -d)" || exit 1
-trap 'rm -rf "$TMP"' EXIT
+# PG_STOP is set while a server or a database of this test's own is up.
+PG_STOP=""
+cleanup() {
+  if [ -n "$PG_STOP" ]; then "$PG_STOP"; fi
+  rm -rf "$TMP"
+}
+trap cleanup EXIT
 
 REAL_DATE="$(command -v date)" || { echo "date is required"; exit 1; }
 REAL_AWK="$(command -v awk)" || { echo "awk is required"; exit 1; }
 REAL_GIT="$(command -v git)" || { echo "git is required"; exit 1; }
+# libpq settings override parts of a URL (PGHOSTADDR its host), so none of the
+# caller's may reach the real psql below.
+while IFS= read -r name; do unset -v "$name"; done < <(compgen -e | grep '^PG' || true)
+REAL_PSQL="$(command -v psql || true)"
 export REAL_DATE REAL_AWK REAL_GIT
 FAILURES=0
 CASE=""
@@ -134,6 +153,14 @@ tsv 'id~created~verified~active~deleted~show_saves~follows~other_marks~days_with
   '901~2026-11-20~yes~no~yes~1~0~0~1~2026-11-21~2026-11-21' >"$FIXTURES/recent_accounts.tsv"
 tsv 'month~action~entity_type~marks~accounts' '2026-11~follow~artist~2~1' '2026-11~save~show~5~2' >"$FIXTURES/marks_per_month.tsv"
 tsv 'month~accounts_with_a_mark~marks' '2026-11~2~8' >"$FIXTURES/active_per_month.tsv"
+tsv 'record~state~first_day~last_day' 'active days~recorded~2026-11-10~2026-11-30' \
+  'sign-up steps~not recorded yet (no table)~not_recorded~not_recorded' >"$FIXTURES/recording.tsv"
+tsv 'week_start~sign_ups~weekly_active' '2026-11-23~7~5' >"$FIXTURES/weekly.tsv"
+tsv 'window_start~window_coverage~active_28d' '2026-11-03~partial~6' >"$FIXTURES/activity_now.tsv"
+tsv 'within_days~accounts~returned' '7~53~9' >"$FIXTURES/returned.tsv"
+tsv 'client~links_read_last_7_days' 'any client~3' >"$FIXTURES/calendar_links.tsv"
+tsv 'type~sent~marked_read' 'all types~12~4' >"$FIXTURES/notifications.tsv"
+tsv 'week_start~step~source~total~week_days' >"$FIXTURES/signup_steps.tsv"
 # A header with no rows: no admin marks.
 tsv 'action~marks~last_mark' >"$FIXTURES/admin_marks.tsv"
 
@@ -350,7 +377,7 @@ expect_stderr "target: the database in \$FIXTURE_DB_URL, host $DB_HOST port 6543
 if grep -Fq "$DB_HOST" "$DOC"; then fail "the doc names the host"; fi
 if [ -n "$(find "$OUT" -name '.accounts-snapshot.*')" ]; then fail "a staging file was left in the output directory"; fi
 
-CASE="the doc holds the six tables rendered from psql's results"
+CASE="the doc holds the tables rendered from psql's results"
 expect_line "$DOC" "# Accounts snapshot $READ_DATE"
 expect_line "$DOC" "- Read at: ${READ_DATE}T10:20:30Z (UTC)"
 expect_line "$DOC" '- Target: the database named by the environment variable `FIXTURE_DB_URL`'
@@ -358,7 +385,11 @@ for heading in "## 1. Totals" "## 2. Non-admin accounts created per month" \
   "## 3. The 3 most recently created non-admin accounts" \
   "## 4. Non-admin marks per month, by action and entity type" \
   "## 5. Non-admin accounts with any mark, per month" \
-  "## 6. Admin accounts' marks by action (scale only)"; do
+  "## 6. Admin accounts' marks by action (scale only)" \
+  "## 7. What is recorded, and since when" "## 8. Weekly sign-ups and activity" \
+  "## 9. Active and engaged accounts at this read" "## 10. Accounts that returned after sign-up" \
+  "## 11. Calendar links read, by client" "## 12. In-app notifications, last 28 days" \
+  "## 13. Sign-up steps by week and source"; do
   expect_line "$DOC" "$heading"
 done
 expect_line "$DOC" "| all_rows | admin | non_admin | non_admin_not_deleted | non_admin_verified | non_admin_plus_address |"
@@ -376,6 +407,10 @@ expect_line "$DOC" "| 2026-11 | save | show | 5 | 2 |"
 expect_line "$DOC" "| 2026-11 | 2 | 8 |"
 expect_line "$DOC" "| action | marks | last_mark |"
 expect_line "$DOC" "_No rows._"
+expect_line "$DOC" "| 2026-11-23 | 7 | 5 |"
+expect_line "$DOC" "**Partial window:** recording covers only part of the 28 days (first recorded day 2026-11-10, last 2026-11-30), so active and engaged are too low."
+expect_line "$DOC" "Sign-up steps: not recorded yet (no table)."
+grep -Fq "**A calendar read can be the calendar app refreshing by itself**" "$DOC" || fail "the doc lacks the calendar caveat"
 
 CASE="a second run the same day refuses to overwrite, before reading anything"
 before="$(cksum <"$DOC")"
@@ -390,30 +425,67 @@ run --database-url-env FIXTURE_DB_URL --out "$OUT/"
 expect_status 1
 expect_stderr "$DOC already exists"
 
+CASE="--totals-only sends no per-account query and writes a doc of its own beside the full one"
+run --database-url-env FIXTURE_DB_URL --totals-only --out "$OUT"
+expect_status 0
+TOTALS_DOC="$OUT/accounts-snapshot-${READ_DATE}-totals.md"
+[ "$STDOUT" = "$TOTALS_DOC" ] || fail "stdout should be the totals doc path, got: $STDOUT"
+if grep -Fq 'recent_accounts' "$STUB_LOG_DIR/psql.stdin"; then fail "the per-account section was sent to psql"; fi
+if grep -Eq '^SELECT u\.id' "$STUB_LOG_DIR/psql.stdin"; then fail "a query selects account ids"; fi
+expect_line "$TOTALS_DOC" "- Totals only: the table with a row per account was not read."
+expect_line "$TOTALS_DOC" "Left out: this is a totals-only read."
+expect_line "$TOTALS_DOC" "| 57 | 4 | 53 | 51 | 40 | 3 |"
+if grep -Eq '90[123]|not listed' "$TOTALS_DOC"; then fail "the totals doc holds an account row"; fi
+run --database-url-env FIXTURE_DB_URL --totals-only --out "$OUT"
+expect_status 1
+expect_stderr "already exists; records are never overwritten"
+
 # --- The SQL fed to psql ----------------------------------------------------------------
 
 CASE="the SQL is SELECT statements only and selects no personal column"
 run --database-url-env FIXTURE_DB_URL --out "$TMP/sql-out"
 expect_status 0
-python3 - "$STUB_LOG_DIR/psql.stdin" <<'PY' || fail "the SQL check failed (see above)"
+python3 - "$STUB_LOG_DIR/psql.stdin" "$READ_DATE" <<'PY' || fail "the SQL check failed (see above)"
 import re, sys
 lines = open(sys.argv[1]).read().splitlines()
 problems = []
+# Before the first \o the feed may only set variables: these exact values, one
+# probe for the two optional tables, and the row source of each. The sources'
+# text is SQL, so it is checked with the rest.
+first = next(i for i, line in enumerate(lines) if line.startswith("\\o "))
+prelude, lines = lines[:first], lines[first:]
+probe = ["SELECT to_regclass('user_active_days') IS NOT NULL AS has_active_days,",
+         "       to_regclass('signup_step_counts') IS NOT NULL AS has_step_counts \\gset"]
+if [line for line in prelude if not line.startswith("\\")] != probe:
+    problems.append("the prelude runs something other than the table probe")
+settings = [line for line in prelude if line.startswith("\\")]
+sources = ["SELECT user_id, day FROM user_active_days",
+           "SELECT NULL::bigint AS user_id, NULL::date AS day WHERE false",
+           "SELECT day, step, source, count FROM signup_step_counts",
+           "SELECT NULL::date AS day, NULL::text AS step, NULL::text AS source, NULL::bigint AS count WHERE false"]
+rows = ["\\set %s_rows '%s'" % (name, source) for name, source in zip(["day", "day", "step", "step"], sources)]
+if [line for line in settings if re.match(r"\\set (day|step)_rows ", line)] != rows:
+    problems.append("the row sources are not the four expected ones")
+others = [line for line in settings if not re.match(r"\\set (day|step)_rows ", line)]
+if others != [
+        "\\set read_date '%s'" % sys.argv[2], "\\set weeks '12'", "\\set window_days '28'", "\\set active_days '2'",
+        "\\if :has_active_days", "\\else", "\\endif", "\\if :has_step_counts", "\\else", "\\endif"]:
+    problems.append("the prelude's settings are %r" % settings)
 meta = [line for line in lines if line.startswith("\\")]
-if [line.split()[0] for line in meta] != ["\\o"] * 6:
-    problems.append("expected six \\o lines and no other meta-command, got %r" % meta)
+if [line.split()[0] for line in meta] != ["\\o"] * 13:
+    problems.append("expected thirteen \\o lines and no other meta-command, got %r" % meta)
 sql = "\n".join(line for line in lines if not line.startswith("\\"))
 statements = [s.strip() for s in sql.split(";") if s.strip()]
-if len(statements) != 6:
-    problems.append("expected 6 statements, got %d" % len(statements))
+if len(statements) != 13:
+    problems.append("expected 13 statements, got %d" % len(statements))
 for statement in statements:
-    if not re.match(r"SELECT\b", statement):
-        problems.append("a statement does not start with SELECT: %.40r" % statement)
+    if not re.match(r"(SELECT|WITH)\b", statement):
+        problems.append("a statement starts with neither SELECT nor WITH: %.40r" % statement)
 if not re.search(r"ORDER BY created_at DESC, id DESC\s+LIMIT 50\b", sql):
     problems.append("the recent-accounts query no longer lists the 50 newest accounts")
 if "count(*) FILTER (WHERE NOT is_admin AND email_verified) AS non_admin_verified" not in sql:
     problems.append("non_admin_verified no longer counts every verified non-admin account")
-if re.search(r"(?<!count\()\*", sql):
+if re.search(r"(?<!count\()\*(?! interval '1 week')", sql):
     problems.append("the SQL selects * somewhere other than count(*)")
 # email is read once, inside the plus-address count.
 plus_count = "count(*) FILTER (WHERE NOT is_admin AND email LIKE '%+%') AS non_admin_plus_address"
@@ -423,7 +495,8 @@ if sql.count(plus_count) != 1:
 # must be one of these keywords, functions, tables, aliases and columns. A
 # column added to a query, personal or not, fails here until it is added
 # deliberately, and so does any keyword that writes.
-code = re.sub(r"'[^']*'", "''", sql.replace(plus_count, "count(*) AS non_admin_plus_address"))
+code = re.sub(r"'[^']*'", "''", sql.replace(plus_count, "count(*) AS non_admin_plus_address")
+              + "\n" + "\n".join(sources))
 allowed = set("""
 select from where and or not is null as filter distinct group by order desc limit
 join left on case when then else end in count min max to_char date_trunc date
@@ -432,13 +505,37 @@ id user_id created_at is_admin deleted_at email_verified is_active action entity
 all_rows admin non_admin non_admin_not_deleted non_admin_verified
 non_admin_plus_address month created verified deleted active show_saves follows
 other_marks days_with_a_mark first_mark last_mark marks accounts accounts_with_a_mark
+with cross exists having between union all any in array unnest grouping sets
+coalesce sum round array_position generate_series interval false true boolean text bigint
+user_active_days signup_step_counts calendar_tokens calendar_feed_reads notification_log
+day step source token_id client first_read_at last_read_at entity_type channel sent_at read_at
+day_rows step_rows read_date weeks window_days active_days has_active_days has_step_counts
+days bounds account_days periods spans coverage flags returns cohorts tallies steps named
+a c d f g h m n r s t v w monday
+record state first_day last_day week_start period_end window_start week_days window_coverage
+marked calendar calendar_unplaced first_returns last_day least returned_after horizon measured returned missing
+sign_ups weekly_active active_28d engaged_28d_at_least engaged_28d_unknown
+measured_7d returned_7d measured_30d returned_30d
+visited_last_7_days last_7_days_coverage engaged_28d engaged_with_a_mark engaged_by_calendar_only
+within_days outside_recording too_new returned_percent
+links_read_last_7_days links_read_last_28_days
+type sent marked_read accounts_sent accounts_marking_read total
 """.split())
 for word in sorted(set(re.findall(r"[a-z_][a-z0-9_]*", code.lower())) - allowed):
     problems.append("the SQL names %s, which is not on the allowlist" % word)
+# A bare table name or alias in an expression is the whole row, every personal
+# column included, so both may appear only where they are declared or before a dot.
+tables = "users|user_bookmarks|calendar_tokens|calendar_feed_reads|notification_log|user_active_days|signup_step_counts"
+for match in re.finditer(r"(?<!\.)\b(?:[a-z]|" + tables + r")\b(?!\.)", code, re.I):
+    before = code[:match.start()]
+    declared = r"\b(FROM|JOIN)\s+$" if len(match.group()) > 1 else r"\b(FROM|JOIN)\s+\w+\s+$|\)\s+(AS\s+)?$|\bh\($"
+    if not re.search(declared, before, re.I):
+        problems.append("%s is used as a whole row near %r" % (match.group(), code[max(0, match.start() - 30):match.end() + 10]))
 # Admin accounts: each \o file's statement must filter as its section says.
 # totals splits admin and non-admin in its FILTERs, so every non-admin column
-# carries NOT is_admin; the next four exclude admins in a WHERE; the last
-# reads admins only.
+# carries NOT is_admin; admin_marks reads admins only; the rest exclude admins
+# in a WHERE, except recording (first and last day only) and signup_steps
+# (no account in the table).
 sections = [line.split()[1].rsplit(".", 1)[0] for line in meta]
 rules = {
     "totals": lambda st: len(re.findall(r"FILTER \(WHERE NOT is_admin\b", st)) == 4,
@@ -447,6 +544,13 @@ rules = {
     "marks_per_month": lambda st: re.search(r"\bWHERE NOT u\.is_admin\b", st),
     "active_per_month": lambda st: re.search(r"\bWHERE NOT u\.is_admin\b", st),
     "admin_marks": lambda st: re.search(r"\bWHERE u\.is_admin\b", st) and "NOT u.is_admin" not in st,
+    "recording": lambda st: "user_id" not in st,
+    "weekly": lambda st: "accounts AS (SELECT id, created_at::date AS created FROM users WHERE NOT is_admin)" in st,
+    "activity_now": lambda st: "accounts AS (SELECT id, created_at::date AS created FROM users WHERE NOT is_admin)" in st,
+    "returned": lambda st: "accounts AS (SELECT id, created_at::date AS created FROM users WHERE NOT is_admin)" in st,
+    "calendar_links": lambda st: re.search(r"\bWHERE NOT u\.is_admin\b", st),
+    "notifications": lambda st: re.search(r"\bWHERE NOT u\.is_admin\b", st),
+    "signup_steps": lambda st: "user_id" not in st,
 }
 if sorted(sections) != sorted(rules):
     problems.append("the sections are %r" % sections)
@@ -456,6 +560,20 @@ for section, statement in zip(sections, statements):
 for problem in problems:
     print("  " + problem)
 sys.exit(1 if problems else 0)
+PY
+
+CASE="the email-only notification types match the backend's"
+python3 - "$SCRIPT_DIR/.." "$STUB_LOG_DIR/psql.stdin" <<'PY' || fail "the notification types differ (see above)"
+import re, sys
+root, feed = sys.argv[1], open(sys.argv[2]).read()
+service = open(root + "/backend/internal/services/notification/filter_service.go").read()
+model = open(root + "/backend/internal/models/notification/notification_filter.go").read()
+block = re.search(r"var emailLaneAlertTypes = \[\]string\{(.*?)\n\}", service, re.S).group(1)
+backend = {re.search(name + r'\s+= "([a-z_]+)"', model).group(1) for name in re.findall(r"notificationm\.(\w+)", block)}
+listed = set(re.findall(r"'([a-z_]+)'", re.search(r"n\.entity_type IN \((.*?)\)", feed).group(1)))
+if not backend or backend != listed:
+    print("  the backend lists %s, the script %s" % (sorted(backend), sorted(listed)))
+    sys.exit(1)
 PY
 
 # --- Failures that leave no doc -----------------------------------------------------------
@@ -559,6 +677,26 @@ expect_line "$TMP/prod-out/accounts-snapshot-${READ_DATE}.md" '- Target: product
 expect_no_secret_anywhere "$TMP/prod-out/accounts-snapshot-${READ_DATE}.md"
 expect_no_host_in_argv
 if grep -q '^CONN_\|^RAILWAY_PROJECT=' "$STUB_LOG_DIR/psql.env"; then fail "a helper variable reached psql"; fi
+
+CASE="--expect-project lets the named project through"
+run --production --expect-project fixture-project --out "$TMP/prod-project-out"
+expect_status 0
+
+for reported in '"RAILWAY_PROJECT_NAME":"another-project",' ''; do
+  CASE="--expect-project stops before psql when Railway reports ${reported:-no project}"
+  printf '{%s"DATABASE_PUBLIC_URL":"%s","RAILWAY_ENVIRONMENT_NAME":"production"}\n' "$reported" "$PROD_URL" >"$TMP/other-project.json"
+  STUB_RAILWAY_JSON="$TMP/other-project.json" run --production --expect-project fixture-project --out "$TMP/prod-other-project-out"
+  expect_status 1
+  expect_stderr ", not fixture-project; nothing was read"
+  expect_no_psql
+  expect_no_secret_anywhere
+done
+
+CASE="--expect-project without --production is refused"
+run --database-url-env FIXTURE_DB_URL --expect-project fixture-project --out "$TMP/expect-out"
+expect_status 1
+expect_stderr "--expect-project goes with --production"
+expect_no_psql
 
 CASE="the caller's TLS settings reach psql and win over production's default; other PG* settings do not"
 PGSSLMODE=verify-full PGCHANNELBINDING=require PGSERVICE=fixture-service run --production --out "$TMP/prod-tls-out"
@@ -680,6 +818,253 @@ CASE="without --out outside a git checkout the run is refused"
 mkdir -p "$TMP/not-a-repo"
 (cd "$TMP/not-a-repo" && GIT_CEILING_DIRECTORIES="$TMP" run --database-url-env FIXTURE_DB_URL)
 grep -Fq "not inside a git checkout" "$TMP/stderr" || fail "expected a refusal outside a git checkout: $(cat "$TMP/stderr")"
+
+# --- Against a real Postgres ----------------------------------------------------------------------
+
+# Sets PG_ADMIN_URL, or leaves it empty when there is no server to use.
+PG_ADMIN_URL=""
+start_postgres() {
+  local initdb port
+  if [ -n "${ACCOUNTS_SNAPSHOT_TEST_DATABASE_URL:-}" ]; then
+    case "$ACCOUNTS_SNAPSHOT_TEST_DATABASE_URL" in
+      *\?* | *,*) fail "ACCOUNTS_SNAPSHOT_TEST_DATABASE_URL must have one host and no query string" ;;
+      postgres://*@127.0.0.1:*/*) PG_ADMIN_URL="$ACCOUNTS_SNAPSHOT_TEST_DATABASE_URL" ;;
+      *) fail "ACCOUNTS_SNAPSHOT_TEST_DATABASE_URL must be a postgres:// URL on 127.0.0.1" ;;
+    esac
+    return
+  fi
+  # Debian and Ubuntu keep the server binaries off PATH.
+  initdb="$(command -v initdb || true)"
+  if [ -z "$initdb" ]; then
+    for initdb in /usr/lib/postgresql/*/bin/initdb; do :; done
+  fi
+  PG_BIN="$(dirname "${initdb:-/nonexistent/initdb}")"
+  # A client-only install has initdb without the server beside it.
+  [ -n "$REAL_PSQL" ] && [ -x "$initdb" ] && [ -x "$PG_BIN/postgres" ] || return 0
+  port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+  # A socket path has a short length limit, so the server listens on TCP only.
+  PG_STOP=stop_postgres
+  if "$initdb" -D "$TMP/pgdata" -U postgres --auth=trust --no-sync >"$TMP/initdb.log" 2>&1 \
+    && "$PG_BIN/pg_ctl" -D "$TMP/pgdata" -l "$TMP/pg.log" -w \
+      -o "-p $port -c listen_addresses=127.0.0.1 -c unix_socket_directories= -c fsync=off" start >"$TMP/pg_ctl.log" 2>&1; then
+    PG_ADMIN_URL="postgres://postgres@127.0.0.1:$port/postgres"
+  else
+    fail "could not start a temporary Postgres: $(tail -n 5 "$TMP/initdb.log" "$TMP/pg.log" 2>/dev/null)"
+  fi
+}
+stop_postgres() { "$PG_BIN/pg_ctl" -D "$TMP/pgdata" -m immediate stop >/dev/null 2>&1 || true; }
+
+DB_NAME="accounts_snapshot_test_$$"
+drop_test_db() { sql "$PG_ADMIN_URL" -c "DROP DATABASE IF EXISTS $DB_NAME" >/dev/null 2>&1; }
+# sql <url> [psql args...]
+sql() {
+  local url="$1"
+  shift
+  "$REAL_PSQL" -X -q -v ON_ERROR_STOP=1 "$url" "$@"
+}
+
+# The columns the script reads, typed as the migrations type them. Ids are
+# distinctive, so an id in a doc is an id and not a count.
+db_schema() {
+  cat <<'SQL'
+CREATE TABLE users (id SERIAL PRIMARY KEY, email TEXT, is_admin BOOLEAN DEFAULT false, is_active BOOLEAN DEFAULT true,
+  email_verified BOOLEAN DEFAULT true, created_at TIMESTAMPTZ, deleted_at TIMESTAMPTZ);
+CREATE TABLE user_bookmarks (id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL, entity_type VARCHAR(50) NOT NULL,
+  entity_id BIGINT NOT NULL DEFAULT 1, action VARCHAR(50) NOT NULL, created_at TIMESTAMPTZ NOT NULL);
+CREATE TABLE calendar_tokens (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL);
+CREATE TABLE calendar_feed_reads (token_id BIGINT NOT NULL, client TEXT NOT NULL,
+  first_read_at TIMESTAMPTZ NOT NULL, last_read_at TIMESTAMPTZ NOT NULL, PRIMARY KEY (token_id, client));
+CREATE TABLE notification_log (id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL, entity_type VARCHAR(50) NOT NULL,
+  channel VARCHAR(20) NOT NULL, sent_at TIMESTAMPTZ NOT NULL, read_at TIMESTAMPTZ);
+-- 900001 is an admin with every kind of activity: any figure that counts it is wrong.
+INSERT INTO users (id, is_admin, created_at) VALUES
+  (900001, true,  '2026-10-20 12:00Z'), (900010, false, '2026-10-20 12:00Z'),
+  (900011, false, '2026-10-20 12:00Z'), (900012, false, '2026-10-21 12:00Z'),
+  (900013, false, '2026-11-20 12:00Z'), (900014, false, '2026-11-28 12:00Z'),
+  (900015, false, '2026-10-01 12:00Z');
+-- 900013's save is one second before the window of the week of 2026-11-16, the
+-- first in which that account is active.
+INSERT INTO user_bookmarks (user_id, entity_type, action, created_at) VALUES
+  (900001, 'show', 'save', '2026-11-25 12:00Z'), (900010, 'artist', 'follow', '2026-11-10 12:00Z'),
+  (900013, 'show', 'save', '2026-10-25 23:59:59Z');
+INSERT INTO calendar_tokens (id, user_id) VALUES (800001, 900001), (800011, 900011), (800012, 900012);
+INSERT INTO calendar_feed_reads VALUES
+  (800001, 'google', '2026-11-01Z', '2026-11-30 09:00Z'),
+  (800011, 'google', '2026-10-31Z', '2026-11-30 09:00Z'),
+  (800011, 'apple_ios', '2026-10-01Z', '2026-11-23 23:59:59Z'),
+  (800012, 'other', '2026-10-01Z', '2026-11-02 23:59:59Z');
+INSERT INTO notification_log (user_id, entity_type, channel, sent_at, read_at) VALUES
+  (900010, 'show', 'email', '2026-11-20Z', '2026-11-21Z'), (900011, 'show', 'email', '2026-11-03Z', NULL),
+  (900010, 'artist_show_alert', 'in_app', '2026-11-20Z', NULL),
+  (900010, 'artist_show_alert', 'email', '2026-11-20Z', NULL),
+  (900010, 'comment_reply', 'in_app', '2026-11-02 23:59:59Z', '2026-11-20Z'),
+  (900001, 'show', 'email', '2026-11-20Z', '2026-11-21Z');
+SQL
+}
+ACTIVITY_TABLES='CREATE TABLE user_active_days (user_id BIGINT NOT NULL, day DATE NOT NULL, PRIMARY KEY (user_id, day));
+CREATE TABLE signup_step_counts (day DATE NOT NULL, step TEXT NOT NULL, source TEXT NOT NULL, count BIGINT NOT NULL, PRIMARY KEY (day, step, source));'
+
+# db_read <case> <out dir> <extra sql> [script args...]: a fresh database, then
+# the script over it with the real psql; sets DB_DOC.
+db_read() {
+  CASE="real Postgres: $1"
+  local out="$TMP/$2" extra="$3"
+  shift 3
+  drop_test_db
+  sql "$PG_ADMIN_URL" -c "CREATE DATABASE $DB_NAME" || fail "could not create the test database"
+  { db_schema; printf '%s\n' "$extra"; } | sql "${PG_ADMIN_URL%/*}/$DB_NAME" -f - || fail "could not load the test data"
+  ACTIVITY_DB_URL="${PG_ADMIN_URL%/*}/$DB_NAME" RUN_PATH="$DB_STUB_BIN:$PATH" \
+    run --database-url-env ACTIVITY_DB_URL --out "$out" "$@"
+  expect_status 0
+  DB_DOC="$STDOUT"
+}
+
+start_postgres
+if [ -z "$PG_ADMIN_URL" ]; then
+  CASE="real Postgres"
+  if [ -n "${CI:-}" ]; then fail "no Postgres server binaries, so the SQL was not run"; fi
+  echo "accounts-snapshot_test: SKIPPED the real-Postgres cases (no initdb; see the header for ACCOUNTS_SNAPSHOT_TEST_DATABASE_URL)"
+else
+  if [ -z "$PG_STOP" ]; then PG_STOP=drop_test_db; fi
+  DB_STUB_BIN="$TMP/db-bin"
+  mkdir -p "$DB_STUB_BIN"
+  for name in date awk git; do ln -s "$STUB_BIN/$name" "$DB_STUB_BIN/$name"; done
+
+  # The figures that need no activity table are the same in every case.
+  expect_stored_signals() {
+    expect_line "$DB_DOC" "| apple_ios | 0 | 1 |"
+    expect_line "$DB_DOC" "| google | 1 | 1 |"
+    expect_line "$DB_DOC" "| other | 0 | 0 |"
+    expect_line "$DB_DOC" "| any client | 1 | 1 |"
+    expect_line "$DB_DOC" "| artist_show_alert | 1 | 0 | 1 | 0 |"
+    expect_line "$DB_DOC" "| show | 2 | 1 | 2 | 1 |"
+    expect_line "$DB_DOC" "| all types | 3 | 1 | 2 | 1 |"
+  }
+  # Nothing recorded: sign-ups are known, every activity figure is not.
+  expect_nothing_recorded() {
+    expect_stored_signals
+    expect_line "$DB_DOC" "| active days | $1 | not_recorded | not_recorded |"
+    expect_line "$DB_DOC" "| sign-up steps | $1 | not_recorded | not_recorded |"
+    expect_line "$DB_DOC" "Sign-up steps: $1."
+    expect_line "$DB_DOC" "| 2026-10-19 | 3 | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded | none | none |"
+    [ "$(grep -c '| none | none |$' "$DB_DOC")" = 12 ] || fail "expected twelve weeks with nothing recorded"
+    expect_line "$DB_DOC" "| 2026-11-03 | none | none | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded |"
+    expect_line "$DB_DOC" "| 7 | 6 | 6 | 0 | not_recorded | not_recorded | not_recorded |"
+    expect_line "$DB_DOC" "| 30 | 6 | 6 | 0 | not_recorded | not_recorded | not_recorded |"
+  }
+
+  db_read "both tables absent" db-absent ""
+  expect_nothing_recorded "not recorded yet (no table)"
+
+  db_read "both tables empty" db-empty "$ACTIVITY_TABLES"
+  expect_nothing_recorded "not recorded yet (no rows)"
+
+  FILLED="$ACTIVITY_TABLES
+INSERT INTO user_active_days VALUES (900001, '2026-10-19'), (900001, '2026-11-24'), (900001, '2026-11-25'),
+  (900010, '2026-10-22'), (900010, '2026-11-24'), (900010, '2026-11-25'),
+  (900011, '2026-11-05'), (900011, '2026-11-28'), (900012, '2026-10-21'), (900012, '2026-11-28'),
+  (900013, '2026-11-20'), (900013, '2026-11-21'), (900014, '2026-11-28'), (900014, '2026-11-29'),
+  (900015, '2026-10-25');
+INSERT INTO signup_step_counts VALUES ('2026-11-17', 'started', 'artist', 3), ('2026-11-18', 'started', 'artist', 2),
+  ('2026-11-18', 'created', '/shows/a-private-path', 1), ('2026-11-24', 'first_mark', 'unknown', 4),
+  ('2026-11-30', 'started', 'home', 77);"
+  db_read "both tables filled" db-filled "$FILLED"
+  expect_stored_signals
+  expect_line "$DB_DOC" "| active days | recorded | 2026-10-19 | 2026-11-29 |"
+  # Before recording, the first recorded week, a week with no day from anyone,
+  # a week too new for 30 days, and one too new for 7.
+  expect_line "$DB_DOC" "| 2026-10-12 | 0 | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded | none | none |"
+  expect_line "$DB_DOC" "| 2026-10-19 | 3 | 3 | 0 | 0 | 0 | 3 | 1 | 3 | 2 | full | partial |"
+  expect_line "$DB_DOC" "| 2026-10-26 | 0 | not_recorded | 0 | 0 | 0 | 0 | 0 | too_new | too_new | none | partial |"
+  expect_line "$DB_DOC" "| 2026-11-16 | 1 | 1 | 1 | 0 | 0 | 1 | 1 | too_new | too_new | full | full |"
+  # 900011's Google link was read before that Sunday and after it, but its
+  # apple_ios read is inside the window, so it is engaged and not unknown.
+  expect_line "$DB_DOC" "| 2026-11-23 | 1 | 4 | 4 | 2 | 0 | too_new | too_new | too_new | too_new | full | full |"
+  expect_line "$DB_DOC" "| 2026-11-03 | full | full | 4 | 4 | 2 | 1 | 1 |"
+  expect_line "$DB_DOC" "| 7 | 6 | 1 | 1 | 4 | 2 | 50.0 |"
+  expect_line "$DB_DOC" "| 30 | 6 | 1 | 2 | 3 | 2 | 66.7 |"
+  expect_line "$DB_DOC" "| 2026-11-16 | started | artist | 5 | partial |"
+  expect_line "$DB_DOC" "| 2026-11-16 | created | (unexpected value) | 1 | partial |"
+  expect_line "$DB_DOC" "| 2026-11-23 | first_mark | unknown | 4 | full |"
+  if grep -Eq 'private-path|\| 77 \|' "$DB_DOC"; then fail "a stored path or the unfinished week was printed"; fi
+  if grep -Fq "**Partial window:**" "$DB_DOC"; then fail "a fully recorded window is called partial"; fi
+
+  CASE="real Postgres: the weekly table is found by its marker and parses"
+  python3 - "$DB_DOC" <<'PY' || fail "the weekly table did not parse (see above)"
+import datetime, re, sys
+lines = open(sys.argv[1]).read().split("\n")
+at = lines.index("<!-- accounts-weekly v1 -->")
+rows = []
+for line in lines[at + 2:]:
+    if not line.startswith("|"):
+        break
+    rows.append([c.strip() for c in line.strip("|").split("|")])
+header, weeks = rows[0], [dict(zip(rows[0], r)) for r in rows[2:]]
+ok = header == ("week_start sign_ups weekly_active active_28d engaged_28d_at_least engaged_28d_unknown measured_7d "
+                "returned_7d measured_30d returned_30d week_days window_days").split() and len(weeks) == 12
+for i, week in enumerate(weeks):
+    ok = ok and week["week_start"] == str(datetime.date(2026, 9, 7) + datetime.timedelta(weeks=i))
+    ok = ok and {week["week_days"], week["window_days"]} <= {"full", "partial", "none"}
+    ok = ok and all(re.fullmatch(r"\d+|not_recorded|too_new", week[name]) for name in header[1:-2])
+if not ok:
+    print("  %r" % rows)
+sys.exit(0 if ok else 1)
+PY
+
+  db_read "a calendar link read before and after a past week is unknown for it, engaged now" db-unplaced "$FILLED
+DELETE FROM calendar_feed_reads WHERE client = 'apple_ios';"
+  expect_line "$DB_DOC" "| 2026-11-23 | 1 | 4 | 4 | 1 | 1 | too_new | too_new | too_new | too_new | full | full |"
+  expect_line "$DB_DOC" "| 2026-11-03 | full | full | 4 | 4 | 2 | 1 | 1 |"
+
+  db_read "recording that began inside the window is partial" db-partial "$ACTIVITY_TABLES
+INSERT INTO user_active_days VALUES (900010, '2026-11-25'), (900010, '2026-11-26'), (900014, '2026-11-29');"
+  expect_line "$DB_DOC" "**Partial window:** recording covers only part of the 28 days (first recorded day 2026-11-25, last 2026-11-29), so active and engaged are too low."
+  expect_line "$DB_DOC" "| 2026-11-03 | partial | partial | 2 | 1 | 1 | 1 | 0 |"
+  expect_line "$DB_DOC" "| 2026-11-23 | 1 | 2 | 1 | 1 | 0 | too_new | too_new | too_new | too_new | partial | partial |"
+  expect_line "$DB_DOC" "| 7 | 6 | 5 | 1 | 0 | none measured | none measured |"
+
+  db_read "a first calendar read inside a past window makes the account engaged in it" db-first-read "$FILLED
+DELETE FROM calendar_feed_reads WHERE client = 'apple_ios';
+UPDATE calendar_feed_reads SET first_read_at = '2026-11-12Z' WHERE token_id = 800011;"
+  expect_line "$DB_DOC" "| 2026-11-23 | 1 | 4 | 4 | 2 | 0 | too_new | too_new | too_new | too_new | full | full |"
+
+  # Recording ran 2026-10-19 to 2026-11-05, so 900013's sign-up on 2026-11-20
+  # has no recorded day to return on.
+  db_read "after recording stops, figures are partial or not recorded, never zero" db-stopped "$FILLED
+DELETE FROM user_active_days WHERE day > '2026-11-05';
+INSERT INTO user_active_days VALUES (900010, '2026-11-04'), (900010, '2026-11-05');"
+  expect_line "$DB_DOC" "| 2026-11-02 | 0 | 2 | 1 | 0 | 0 | not_recorded | not_recorded | too_new | too_new | partial | partial |"
+  expect_line "$DB_DOC" "| 2026-11-16 | 1 | not_recorded | 1 | 1 | 0 | not_recorded | not_recorded | too_new | too_new | none | partial |"
+  expect_line "$DB_DOC" "| 2026-11-03 | none | partial | not_recorded | 1 | 1 | 1 | 0 |"
+  expect_line "$DB_DOC" "| 7 | 6 | 2 | 1 | 3 | 1 | 33.3 |"
+  expect_line "$DB_DOC" "| 30 | 6 | 4 | 2 | 0 | none measured | none measured |"
+
+  db_read "a week in which sign-up steps stopped is partial" db-steps-stopped "$FILLED
+DELETE FROM signup_step_counts WHERE day > '2026-11-24';"
+  expect_line "$DB_DOC" "| 2026-11-23 | first_mark | unknown | 4 | partial |"
+  grep -Fq "The first recorded day is 2026-11-17 and the last is 2026-11-24" "$DB_DOC" || fail "the steps section lacks its recorded days"
+
+  db_read "a sign-up before recording in the week it began is not too new" db-before "$ACTIVITY_TABLES
+INSERT INTO user_active_days VALUES (900010, '2026-11-29');
+INSERT INTO signup_step_counts VALUES ('2026-11-30', 'started', 'home', 1);"
+  expect_line "$DB_DOC" "| 2026-11-23 | 1 | 1 | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded | partial | none |"
+  grep -Fq "Recorded since 2026-11-30, but no complete week in the last 12 has a recorded step." "$DB_DOC" || fail "steps begun this week are not explained"
+
+  db_read "one recorded day cannot make an account active, and is not a zero" db-one-day "$ACTIVITY_TABLES
+INSERT INTO user_active_days VALUES (900010, '2026-11-30');"
+  expect_line "$DB_DOC" "| 2026-11-03 | partial | none | 1 | not_recorded | not_recorded | not_recorded | not_recorded |"
+
+  db_read "a table present without the other" db-one-table "CREATE TABLE user_active_days (user_id BIGINT, day DATE);"
+  expect_line "$DB_DOC" "| active days | not recorded yet (no rows) | not_recorded | not_recorded |"
+  expect_line "$DB_DOC" "| sign-up steps | not recorded yet (no table) | not_recorded | not_recorded |"
+
+  db_read "a full read lists accounts" db-full "$FILLED"
+  grep -Fq "| 900010 |" "$DB_DOC" || fail "the full read lacks the per-account table"
+  db_read "a totals-only read holds no account id" db-totals "$FILLED" --totals-only
+  case "$DB_DOC" in *-totals.md) ;; *) fail "unexpected doc name $DB_DOC" ;; esac
+  if grep -Eq '9000[0-9][0-9]|8000[0-9][0-9]' "$DB_DOC"; then fail "the totals doc holds an id"; fi
+  expect_line "$DB_DOC" "| 2026-11-03 | full | full | 4 | 4 | 2 | 1 | 1 |"
+fi
 
 # --- Result --------------------------------------------------------------------------------------
 

@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "bun run lib/data-cache-budget/stamp.ts && next build && bun run lib/data-cache-budget/cli.ts && bun run lib/sitemap-prerender/cli.ts",
     "start": "next start",
-    "lint": "eslint",
+    "lint": "eslint --max-warnings 38",
     "typecheck": "tsc --noEmit",
     "test": "vitest",
     "test:run": "vitest run",
