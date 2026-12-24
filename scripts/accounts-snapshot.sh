@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# accounts-snapshot.sh: a read-only snapshot of accounts and their marks,
-# written as a dated record for the growth read.
+# accounts-snapshot.sh: a read-only snapshot of accounts, their marks and their
+# activity, written as a dated record for the growth read.
 #
 # WHY THIS EXISTS
 # ---------------
@@ -15,8 +15,8 @@
 # they belonged to, and the doc says so.
 #
 # Usage:
-#   scripts/accounts-snapshot.sh --production [--out DIR]
-#   scripts/accounts-snapshot.sh --database-url-env NAME [--out DIR]
+#   scripts/accounts-snapshot.sh --production [--expect-project NAME] [--totals-only] [--out DIR]
+#   scripts/accounts-snapshot.sh --database-url-env NAME [--totals-only] [--out DIR]
 #
 #   --production            Read production's Postgres. The URL comes from
 #                           `railway variables --json -s Postgres -e production`
@@ -26,13 +26,22 @@
 #                           is printed and written to the doc. The session is
 #                           always encrypted: sslmode require by default, and
 #                           the stronger of the URL's sslmode and the caller's
-#                           PGSSLMODE applies (verify-ca, verify-full). A production
-#                           read happens only on the owner's word, in the
-#                           session that holds it; dispatched agents never
-#                           pass this.
+#                           PGSSLMODE applies (verify-ca, verify-full). The
+#                           owner's standing approval covers one production
+#                           read: the scheduled Thursday growth read, with
+#                           --totals-only. Any other happens only on the
+#                           owner's word, in the session that holds it.
+#                           Dispatched agents never pass this.
+#   --expect-project NAME   With --production: stop before any connection unless
+#                           Railway reports exactly this project. For a run
+#                           nobody watches, where the printed target line would
+#                           go unread.
 #   --database-url-env NAME Read the database whose postgres:// URL is in the
 #                           environment variable NAME (only the name is given,
 #                           so the URL never reaches argv).
+#   --totals-only           Leave out the one table with a row per account. Its
+#                           query is not sent, so no account id is read, and
+#                           the doc is accounts-snapshot-<YYYY-MM-DD>-totals.md.
 #   --out DIR               Directory for accounts-snapshot-<YYYY-MM-DD>.md.
 #                           Default: docs/research relative to the repo root.
 #                           docs/ is gitignored and removed with a worktree, so
@@ -44,8 +53,8 @@
 # Guarantees:
 #   - Read-only by construction: the session starts with
 #     default_transaction_read_only=on and a 20 second statement timeout, and
-#     every query is a SELECT, run in one read-only repeatable-read transaction
-#     so the tables agree with each other.
+#     every query is a SELECT (some open with a WITH list of SELECTs), run in one
+#     read-only repeatable-read transaction so the tables agree with each other.
 #   - The URL is parsed into PGHOST, PGPORT, PGUSER, PGPASSWORD and PGDATABASE,
 #     exported only to psql; no URL, user or password is passed as an argument,
 #     printed (also under bash -x or -v), or written to the doc. Only the host
@@ -56,6 +65,15 @@
 #     plus-addressed accounts.
 #   - The doc's name carries the UTC date of the read. An existing doc is never
 #     overwritten, and a failed read writes nothing.
+#   - A figure nothing recorded is printed as not_recorded, never as zero.
+#     user_active_days and signup_step_counts may be absent, empty or filled.
+#
+# The weekly table, for scripts: the line WEEKLY_MARKER stands alone directly
+# above a blank line and a Markdown table with one row per complete Monday week,
+# oldest first. Find columns by name in its header row. week_start is a date;
+# week_days and window_days are full, partial or none; every other cell is a
+# whole number, not_recorded or too_new. Change the version in the marker when
+# a column is renamed, removed or changes meaning.
 #
 # The final stdout line is the path written.
 #
@@ -88,7 +106,16 @@ SESSION_OPTIONS="-c default_transaction_read_only=on -c statement_timeout=$STATE
 CONNECT_TIMEOUT_SECONDS=10
 
 # The queries psql runs, in feed order; each name is also the stem of its TSV.
-SECTIONS=(totals created_per_month recent_accounts marks_per_month active_per_month admin_marks)
+SECTIONS=(totals created_per_month recent_accounts marks_per_month active_per_month admin_marks
+  recording weekly activity_now returned calendar_links notifications signup_steps)
+
+# Complete Monday weeks in the weekly tables.
+WEEKS=12
+# "Active" is a visit on at least ACTIVE_DAYS different UTC days in a window of
+# WINDOW_DAYS days (four Monday weeks).
+WINDOW_DAYS=28
+ACTIVE_DAYS=2
+WEEKLY_MARKER='<!-- accounts-weekly v1 -->'
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -103,16 +130,22 @@ die() {
 
 usage() {
   cat <<'USAGE'
-A read-only snapshot of accounts and their marks, written as a dated record.
+A read-only snapshot of accounts, their marks and their activity, written as a
+dated record.
 
 Usage:
-  scripts/accounts-snapshot.sh --production [--out DIR]
-  scripts/accounts-snapshot.sh --database-url-env NAME [--out DIR]
+  scripts/accounts-snapshot.sh --production [--expect-project NAME] [--totals-only] [--out DIR]
+  scripts/accounts-snapshot.sh --database-url-env NAME [--totals-only] [--out DIR]
 
   --production            Read production's Postgres through the Railway CLI.
-                          Only on the owner's word; never from a dispatched agent.
+                          Only on the owner's word, which stands for the
+                          scheduled Thursday job with --totals-only; never from
+                          a dispatched agent.
+  --expect-project NAME   With --production: stop before connecting unless
+                          Railway reports this project.
   --database-url-env NAME Read the database whose postgres:// URL is in the
                           environment variable NAME.
+  --totals-only           Leave out the table with a row per account.
   --out DIR               Output directory. Default: docs/research at the repo
                           root (gitignored, absent from worktrees).
 
@@ -137,13 +170,25 @@ require_value() {
 }
 
 PRODUCTION=0
+TOTALS_ONLY=0
 URL_ENV_NAME=""
+EXPECT_PROJECT=""
 OUT_DIR=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --production)
       PRODUCTION=1
       shift
+      ;;
+    --totals-only)
+      TOTALS_ONLY=1
+      shift
+      ;;
+    --expect-project)
+      require_value --expect-project "${2:-}"
+      [[ "$2" =~ ^[A-Za-z0-9._-]+$ ]] || die "--expect-project takes a Railway project name (letters, digits, dot, underscore, hyphen)"
+      EXPECT_PROJECT="$2"
+      shift 2
       ;;
     --database-url-env)
       require_value --database-url-env "${2:-}"
@@ -179,6 +224,10 @@ if [ -n "$URL_ENV_NAME" ] && ! [[ "$URL_ENV_NAME" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]
   die "--database-url-env takes the NAME of an environment variable (letters, digits, underscore), not its value"
 fi
 
+if [ -n "$EXPECT_PROJECT" ] && [ "$PRODUCTION" -eq 0 ]; then
+  die "--expect-project goes with --production"
+fi
+
 required=(python3 psql)
 [ "$PRODUCTION" -eq 1 ] && required+=(railway)
 for bin in "${required[@]}"; do
@@ -208,7 +257,18 @@ done
 # midnight UTC.
 READ_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 READ_DATE="${READ_AT%%T*}"
+[[ "$READ_DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "date did not print a UTC date"
 DOC_NAME="accounts-snapshot-${READ_DATE}.md"
+if [ "$TOTALS_ONLY" -eq 1 ]; then
+  # A name of its own, so a scheduled totals read never blocks a full read on
+  # the same day.
+  DOC_NAME="accounts-snapshot-${READ_DATE}-totals.md"
+  kept=()
+  for section in "${SECTIONS[@]}"; do
+    [ "$section" = recent_accounts ] || kept+=("$section")
+  done
+  SECTIONS=("${kept[@]}")
+fi
 DOC_PATH="$OUT_DIR/$DOC_NAME"
 if [ -e "$DOC_PATH" ] || [ -L "$DOC_PATH" ]; then
   die "$DOC_PATH already exists; records are never overwritten, so read that one or move it aside"
@@ -367,6 +427,10 @@ if [ "$PRODUCTION" -eq 1 ]; then
     || die "railway variables failed for service $RAILWAY_SERVICE in $RAILWAY_ENVIRONMENT; check 'railway whoami' and that this directory is linked to the project ('railway status')"
   parse_url_from < <(printf '%s' "$railway_json" | python3 -I -c "$PARSE_URL" railway "$RAILWAY_ENVIRONMENT" "$RAILWAY_URL_KEY")
   unset railway_json
+  # The CLI answers for whatever project this directory or a token selects.
+  if [ -n "$EXPECT_PROJECT" ] && [ "$CONN_RAILWAY_PROJECT" != "$EXPECT_PROJECT" ]; then
+    die "railway reported project $CONN_RAILWAY_PROJECT, not $EXPECT_PROJECT; nothing was read"
+  fi
 else
   [ -n "${!URL_ENV_NAME:-}" ] || die "the environment variable $URL_ENV_NAME is unset or empty"
   parse_url_from < <(python3 -I -c "$PARSE_URL" env "$URL_ENV_NAME")
@@ -429,10 +493,131 @@ fi
 
 # --- Queries -------------------------------------------------------------------
 
-# Every query is a single SELECT. Admin accounts (users.is_admin) are excluded
-# everywhere but the all_rows and admin columns of totals and admin_marks. No personal column (email, username, names,
-# location, free text) is in any select list; email is read only inside the
-# count of plus-addressed accounts.
+# Sets the psql variables the sections use, before the first \o. A table that
+# does not exist is replaced by a query of the same columns and no rows, so one
+# set of statements reads it absent, empty or filled; the has_ variables keep
+# absent and empty apart. The dates come from the script's own clock, so the
+# doc's name, its windows and its rows agree.
+prelude_sql() {
+  cat <<SQL
+\set read_date '$READ_DATE'
+\set weeks '$WEEKS'
+\set window_days '$WINDOW_DAYS'
+\set active_days '$ACTIVE_DAYS'
+SQL
+  cat <<'SQL'
+SELECT to_regclass('user_active_days') IS NOT NULL AS has_active_days,
+       to_regclass('signup_step_counts') IS NOT NULL AS has_step_counts \gset
+\if :has_active_days
+\set day_rows 'SELECT user_id, day FROM user_active_days'
+\else
+\set day_rows 'SELECT NULL::bigint AS user_id, NULL::date AS day WHERE false'
+\endif
+\if :has_step_counts
+\set step_rows 'SELECT day, step, source, count FROM signup_step_counts'
+\else
+\set step_rows 'SELECT NULL::date AS day, NULL::text AS step, NULL::text AS source, NULL::bigint AS count WHERE false'
+\endif
+SQL
+}
+
+# activity_ctes <periods query>: the WITH list the activity sections share.
+# The periods query yields week_start and period_end (dates, both included).
+#   bounds    the first and last day any account, admins included, has a row:
+#             recording is taken to run between them, so a gap inside is not
+#             seen. Both are NULL when nothing was recorded.
+#   coverage  per period, whether its own days (week_days) and the window that
+#             ends with it (window_days) lie inside the recording. The read date
+#             is unfinished, so recording up to the day before it is enough. none
+#             means too few recorded days, from any account, for the figure to
+#             be other than zero, so it is not_recorded.
+#   flags     one row per period and active non-admin account. calendar is a stored
+#             calendar read (the first or the last) inside the window.
+#             calendar_unplaced is a link read first by the window's end and
+#             last after it: only those two instants are stored, so when neither
+#             is inside the window, whether another read was is unknown.
+activity_ctes() {
+  cat <<'SQL'
+WITH days AS (:day_rows),
+bounds AS (SELECT min(day) AS first_day, max(day) AS last_day FROM days),
+accounts AS (SELECT id, created_at::date AS created FROM users WHERE NOT is_admin),
+account_days AS (SELECT d.user_id, d.day FROM days d JOIN accounts a ON a.id = d.user_id),
+SQL
+  printf 'periods AS (%s),\n' "$1"
+  cat <<'SQL'
+spans AS (
+  SELECT week_start, period_end, period_end - (:window_days - 1) AS window_start FROM periods
+),
+coverage AS (
+  SELECT s.week_start, s.period_end, s.window_start, b.first_day, b.last_day,
+         CASE WHEN count(DISTINCT d.day) FILTER (WHERE d.day >= s.week_start) = 0 THEN 'none'
+              WHEN b.first_day > s.week_start OR b.last_day < least(s.period_end, :'read_date'::date - 1) THEN 'partial'
+              ELSE 'full' END AS week_days,
+         CASE WHEN count(DISTINCT d.day) < :active_days THEN 'none'
+              WHEN b.first_day > s.window_start OR b.last_day < least(s.period_end, :'read_date'::date - 1) THEN 'partial'
+              ELSE 'full' END AS window_days
+  FROM spans s
+  CROSS JOIN bounds b
+  LEFT JOIN days d ON d.day BETWEEN s.window_start AND s.period_end
+  GROUP BY s.week_start, s.period_end, s.window_start, b.first_day, b.last_day
+),
+active AS (
+  SELECT s.week_start, s.window_start, s.period_end, a.user_id
+  FROM spans s
+  JOIN account_days a ON a.day BETWEEN s.window_start AND s.period_end
+  GROUP BY s.week_start, s.window_start, s.period_end, a.user_id
+  HAVING count(DISTINCT a.day) >= :active_days
+),
+flags AS (
+  SELECT v.week_start,
+         EXISTS (SELECT 1 FROM user_bookmarks b
+                 WHERE b.user_id = v.user_id
+                   AND b.created_at >= v.window_start AND b.created_at < v.period_end + 1) AS marked,
+         EXISTS (SELECT 1 FROM calendar_tokens t JOIN calendar_feed_reads r ON r.token_id = t.id
+                 WHERE t.user_id = v.user_id
+                   AND ((r.last_read_at >= v.window_start AND r.last_read_at < v.period_end + 1)
+                     OR (r.first_read_at >= v.window_start AND r.first_read_at < v.period_end + 1))) AS calendar,
+         EXISTS (SELECT 1 FROM calendar_tokens t JOIN calendar_feed_reads r ON r.token_id = t.id
+                 WHERE t.user_id = v.user_id
+                   AND r.first_read_at < v.period_end + 1 AND r.last_read_at >= v.period_end + 1) AS calendar_unplaced
+  FROM active v
+)
+SQL
+}
+
+# One row per non-admin account and horizon (7 and 30 days). state is measured
+# when the horizon is over and recording covered it from the sign-up day on,
+# too_new when it is not over, and outside when recording began after the
+# sign-up or has no day at or after the horizon's end. Continues a WITH list
+# that has days, bounds and accounts.
+returns_cte() {
+  cat <<'SQL'
+, first_returns AS (
+  SELECT a.id, a.created, min(d.day) - a.created AS returned_after
+  FROM accounts a
+  LEFT JOIN days d ON d.user_id = a.id AND d.day > a.created AND d.day < :'read_date'::date
+  GROUP BY a.id, a.created
+),
+returns AS (
+  SELECT f.id, f.created, h.n AS horizon,
+         coalesce(f.returned_after <= h.n, false) AS returned,
+         CASE WHEN b.first_day IS NULL OR f.created < b.first_day THEN 'outside'
+              WHEN f.created + h.n >= :'read_date'::date THEN 'too_new'
+              WHEN f.created + h.n > b.last_day THEN 'outside'
+              ELSE 'measured' END AS state
+  FROM first_returns f
+  CROSS JOIN bounds b
+  CROSS JOIN unnest(ARRAY[7, 30]) AS h(n)
+)
+SQL
+}
+
+# Every query is a single SELECT, or a WITH list of SELECTs and one SELECT over
+# it. Admin accounts (users.is_admin) are excluded everywhere but the all_rows
+# and admin columns of totals, admin_marks, the first and last recorded day,
+# and signup_steps, whose table holds no account to test. No personal column
+# (email, username, names, location, free text) is in any select list; email is
+# read only inside the count of plus-addressed accounts.
 section_sql() {
   case "$1" in
     totals)
@@ -519,6 +704,186 @@ GROUP BY 1
 ORDER BY 1
 SQL
       ;;
+    recording)
+      cat <<'SQL'
+SELECT 'active days' AS record,
+       CASE WHEN count(*) > 0 THEN 'recorded'
+            WHEN :'has_active_days'::boolean THEN 'not recorded yet (no rows)'
+            ELSE 'not recorded yet (no table)' END AS state,
+       coalesce(min(day)::text, 'not_recorded') AS first_day,
+       coalesce(max(day)::text, 'not_recorded') AS last_day
+FROM (:day_rows) d
+UNION ALL
+SELECT 'sign-up steps',
+       CASE WHEN count(*) > 0 THEN 'recorded'
+            WHEN :'has_step_counts'::boolean THEN 'not recorded yet (no rows)'
+            ELSE 'not recorded yet (no table)' END,
+       coalesce(min(day)::text, 'not_recorded'),
+       coalesce(max(day)::text, 'not_recorded')
+FROM (:step_rows) s
+SQL
+      ;;
+    weekly)
+      activity_ctes "
+  SELECT g.monday::date AS week_start, g.monday::date + 6 AS period_end
+  FROM generate_series(date_trunc('week', :'read_date'::date) - :weeks * interval '1 week',
+                       date_trunc('week', :'read_date'::date) - interval '1 week',
+                       interval '1 week') AS g(monday)"
+      returns_cte
+      cat <<'SQL'
+, cohorts AS (
+  SELECT c.week_start, h.n AS horizon,
+         count(r.id) AS accounts,
+         count(r.id) FILTER (WHERE r.state = 'measured') AS measured,
+         count(r.id) FILTER (WHERE r.state = 'measured' AND r.returned) AS returned,
+         CASE WHEN count(r.id) FILTER (WHERE r.state = 'measured') > 0 THEN NULL
+              WHEN count(r.id) FILTER (WHERE r.state = 'too_new') > 0 THEN 'too_new'
+              WHEN count(r.id) > 0 OR c.first_day IS NULL OR c.period_end < c.first_day THEN 'not_recorded'
+              WHEN c.period_end + h.n >= :'read_date'::date THEN 'too_new'
+              WHEN c.period_end + h.n > c.last_day THEN 'not_recorded' END AS missing
+  FROM coverage c
+  CROSS JOIN unnest(ARRAY[7, 30]) AS h(n)
+  LEFT JOIN returns r ON r.horizon = h.n AND r.created BETWEEN c.week_start AND c.period_end
+  GROUP BY c.week_start, c.period_end, c.first_day, c.last_day, h.n
+)
+SELECT c.week_start,
+       w.accounts AS sign_ups,
+       CASE WHEN c.week_days = 'none' THEN 'not_recorded'
+            ELSE (SELECT count(DISTINCT a.user_id) FROM account_days a
+                  WHERE a.day BETWEEN c.week_start AND c.period_end)::text END AS weekly_active,
+       CASE WHEN c.window_days = 'none' THEN 'not_recorded'
+            ELSE (SELECT count(*) FROM flags f WHERE f.week_start = c.week_start)::text END AS active_28d,
+       CASE WHEN c.window_days = 'none' THEN 'not_recorded'
+            ELSE (SELECT count(*) FROM flags f WHERE f.week_start = c.week_start
+                    AND (f.marked OR f.calendar))::text END AS engaged_28d_at_least,
+       CASE WHEN c.window_days = 'none' THEN 'not_recorded'
+            ELSE (SELECT count(*) FROM flags f WHERE f.week_start = c.week_start
+                    AND NOT (f.marked OR f.calendar) AND f.calendar_unplaced)::text END AS engaged_28d_unknown,
+       coalesce(w.missing, w.measured::text) AS measured_7d,
+       coalesce(w.missing, w.returned::text) AS returned_7d,
+       coalesce(m.missing, m.measured::text) AS measured_30d,
+       coalesce(m.missing, m.returned::text) AS returned_30d,
+       c.week_days,
+       c.window_days
+FROM coverage c
+JOIN cohorts w ON w.week_start = c.week_start AND w.horizon = 7
+JOIN cohorts m ON m.week_start = c.week_start AND m.horizon = 30
+ORDER BY c.week_start
+SQL
+      ;;
+    activity_now)
+      activity_ctes "SELECT :'read_date'::date - 6 AS week_start, :'read_date'::date AS period_end"
+      cat <<'SQL'
+SELECT c.window_start,
+       c.week_days AS last_7_days_coverage,
+       c.window_days AS window_coverage,
+       CASE WHEN c.week_days = 'none' THEN 'not_recorded'
+            ELSE (SELECT count(DISTINCT a.user_id) FROM account_days a
+                  WHERE a.day BETWEEN c.week_start AND c.period_end)::text END AS visited_last_7_days,
+       CASE WHEN c.window_days = 'none' THEN 'not_recorded'
+            ELSE (SELECT count(*) FROM flags)::text END AS active_28d,
+       CASE WHEN c.window_days = 'none' THEN 'not_recorded'
+            ELSE (SELECT count(*) FROM flags WHERE marked OR calendar)::text END AS engaged_28d,
+       CASE WHEN c.window_days = 'none' THEN 'not_recorded'
+            ELSE (SELECT count(*) FROM flags WHERE marked)::text END AS engaged_with_a_mark,
+       CASE WHEN c.window_days = 'none' THEN 'not_recorded'
+            ELSE (SELECT count(*) FROM flags WHERE calendar AND NOT marked)::text END AS engaged_by_calendar_only
+FROM coverage c
+SQL
+      ;;
+    returned)
+      cat <<'SQL'
+WITH days AS (:day_rows),
+bounds AS (SELECT min(day) AS first_day, max(day) AS last_day FROM days),
+accounts AS (SELECT id, created_at::date AS created FROM users WHERE NOT is_admin)
+SQL
+      returns_cte
+      cat <<'SQL'
+, tallies AS (
+  SELECT h.n AS horizon,
+         count(r.id) AS accounts,
+         count(r.id) FILTER (WHERE r.state = 'outside') AS outside_recording,
+         count(r.id) FILTER (WHERE r.state = 'too_new') AS too_new,
+         count(r.id) FILTER (WHERE r.state = 'measured') AS measured,
+         count(r.id) FILTER (WHERE r.state = 'measured' AND r.returned) AS returned
+  FROM unnest(ARRAY[7, 30]) AS h(n)
+  LEFT JOIN returns r ON r.horizon = h.n
+  GROUP BY h.n
+)
+SELECT t.horizon AS within_days,
+       t.accounts,
+       t.outside_recording,
+       t.too_new,
+       CASE WHEN b.first_day IS NULL THEN 'not_recorded' ELSE t.measured::text END AS measured,
+       CASE WHEN b.first_day IS NULL THEN 'not_recorded'
+            WHEN t.measured = 0 THEN 'none measured'
+            ELSE t.returned::text END AS returned,
+       CASE WHEN b.first_day IS NULL THEN 'not_recorded'
+            WHEN t.measured = 0 THEN 'none measured'
+            ELSE round(t.returned / (t.measured / 100.0), 1)::text END AS returned_percent
+FROM tallies t
+CROSS JOIN bounds b
+ORDER BY t.horizon
+SQL
+      ;;
+    calendar_links)
+      cat <<'SQL'
+SELECT coalesce(r.client, 'any client') AS client,
+       count(DISTINCT r.token_id) FILTER (WHERE r.last_read_at >= :'read_date'::date - 6) AS links_read_last_7_days,
+       count(DISTINCT r.token_id) FILTER (WHERE r.last_read_at >= :'read_date'::date - (:window_days - 1)) AS links_read_last_28_days
+FROM calendar_feed_reads r
+JOIN calendar_tokens t ON t.id = r.token_id
+JOIN users u ON u.id = t.user_id
+WHERE NOT u.is_admin AND r.last_read_at < :'read_date'::date + 1
+GROUP BY GROUPING SETS ((r.client), ())
+ORDER BY grouping(r.client), 1
+SQL
+      ;;
+    # The three types here write one row per channel, and their email row is not
+    # in the bell. Every other type's row is in the bell whatever its channel.
+    # The list must match emailLaneAlertTypes in
+    # backend/internal/services/notification; the self-test compares them.
+    notifications)
+      cat <<'SQL'
+SELECT coalesce(n.entity_type, 'all types') AS type,
+       count(*) AS sent,
+       count(n.read_at) AS marked_read,
+       count(DISTINCT n.user_id) AS accounts_sent,
+       count(DISTINCT n.user_id) FILTER (WHERE n.read_at IS NOT NULL) AS accounts_marking_read
+FROM notification_log n
+JOIN users u ON u.id = n.user_id
+WHERE NOT u.is_admin
+  AND NOT (n.channel = 'email'
+           AND n.entity_type IN ('artist_show_alert', 'venue_show_alert', 'artist_release_digest'))
+  AND n.sent_at >= :'read_date'::date - (:window_days - 1) AND n.sent_at < :'read_date'::date + 1
+GROUP BY GROUPING SETS ((n.entity_type), ())
+ORDER BY grouping(n.entity_type), 1
+SQL
+      ;;
+    # A step or source is printed only when it is shaped like a fixed name, so
+    # a path or an address stored there by mistake never reaches the doc.
+    signup_steps)
+      cat <<'SQL'
+WITH steps AS (:step_rows),
+bounds AS (SELECT min(day) AS first_day, max(day) AS last_day FROM steps),
+named AS (
+  SELECT date_trunc('week', day)::date AS week_start,
+         CASE WHEN step ~ '^[a-z_]{1,32}$' THEN step ELSE '(unexpected value)' END AS step,
+         CASE WHEN source ~ '^[a-z_]{1,32}$' THEN source ELSE '(unexpected value)' END AS source,
+         count
+  FROM steps
+  WHERE day >= date_trunc('week', :'read_date'::date) - :weeks * interval '1 week'
+    AND day < date_trunc('week', :'read_date'::date)
+)
+SELECT n.week_start, n.step, n.source, sum(n.count) AS total,
+       CASE WHEN b.first_day > n.week_start OR b.last_day < least(n.week_start + 6, :'read_date'::date - 1)
+            THEN 'partial' ELSE 'full' END AS week_days
+FROM named n
+CROSS JOIN bounds b
+GROUP BY n.week_start, n.step, n.source, b.first_day, b.last_day
+ORDER BY n.week_start, array_position(ARRAY['started', 'created', 'verified', 'first_mark'], n.step), n.step, n.source
+SQL
+      ;;
     *) die "internal: no query for section $1" ;;
   esac
 }
@@ -526,7 +891,7 @@ SQL
 # psql writes each result to its own file (\o, a client-side meta-command) as
 # tab-separated text with a header row. Relative names keep the paths free of
 # anything psql would need quoted, so psql runs inside $WORK.
-feed=""
+feed="$(prelude_sql)"$'\n'
 for section in "${SECTIONS[@]}"; do
   feed+="\\o ${section}.tsv"$'\n'"$(section_sql "$section");"$'\n'
 done
@@ -591,13 +956,85 @@ render_table() {
   ' "$WORK/$1.tsv"
 }
 
-non_admin="$(awk -F '\t' 'NR == 1 { for (i = 1; i <= NF; i++) if ($i == "non_admin") c = i } NR == 2 && c { print $c }' "$WORK/totals.tsv")"
-listed="$(awk 'END { print NR - 1 }' "$WORK/recent_accounts.tsv")"
+# cell <section> <row> <column name>: one value of a result, rows counted from 1
+# below the header.
+cell() {
+  awk -F '\t' -v row="$2" -v name="$3" '
+    NR == 1 { for (i = 1; i <= NF; i++) if ($i == name) c = i }
+    NR == row + 1 && c { print $c }
+  ' "$WORK/$1.tsv"
+}
+
+non_admin="$(cell totals 1 non_admin)"
 [[ "$non_admin" =~ ^[0-9]+$ ]] || die "the totals result has no non_admin count; nothing was written"
-not_listed=$((non_admin - listed))
-# One repeatable-read transaction makes this impossible; a negative count means
-# the queries no longer describe the same accounts.
-[ "$not_listed" -ge 0 ] || die "more accounts listed than counted; the queries disagree, so nothing was written"
+if [ "$TOTALS_ONLY" -eq 0 ]; then
+  listed="$(awk 'END { print NR - 1 }' "$WORK/recent_accounts.tsv")"
+  not_listed=$((non_admin - listed))
+  # One repeatable-read transaction makes this impossible; a negative count means
+  # the queries no longer describe the same accounts.
+  [ "$not_listed" -ge 0 ] || die "more accounts listed than counted; the queries disagree, so nothing was written"
+fi
+days_state="$(cell recording 1 state)"
+days_first="$(cell recording 1 first_day)"
+days_last="$(cell recording 1 last_day)"
+steps_state="$(cell recording 2 state)"
+steps_first="$(cell recording 2 first_day)"
+steps_last="$(cell recording 2 last_day)"
+window_coverage="$(cell activity_now 1 window_coverage)"
+for value in "$days_state" "$days_first" "$days_last" "$steps_state" "$steps_first" "$steps_last" "$window_coverage"; do
+  [ -n "$value" ] || die "a result lacks a recording state; nothing was written"
+done
+
+write_activity() {
+  printf '\n## 7. What is recorded, and since when\n\n'
+  printf 'An active day is a UTC day on which a signed-in account opened the site or the app. Nothing before the first day can be recovered, and the first day may itself be partial. Recording is taken to run from the first day to the last day any account has: a period past the last day is partial or `not_recorded`, but a gap between them cannot be seen here. Purging an account removes its days, so the first day can move later. Sign-up steps are daily totals.\n\n'
+  render_table recording
+
+  printf '\n## 8. Weekly sign-ups and activity\n\n'
+  printf 'The %s most recent complete Monday-to-Sunday weeks (UTC); the current week is left out.\n\n' "$WEEKS"
+  printf -- '- `sign_ups`: accounts created that week that still exist.\n'
+  printf -- '- `weekly_active`: accounts with at least one active day that week.\n'
+  printf -- '- `active_28d`: accounts active on at least %s different days in the %s days ending that Sunday.\n' "$ACTIVE_DAYS" "$WINDOW_DAYS"
+  printf -- '- `engaged_28d_at_least`: of those, accounts that also saved or followed something that still stands, or whose calendar link has a stored read, inside the same %s days.\n' "$WINDOW_DAYS"
+  printf -- '- `engaged_28d_unknown`: further active accounts whose calendar link was read by that Sunday and again after it. Only the first and last read are stored, and neither is inside the window, so whether another read was is unknown. They are not in `engaged_28d_at_least`. This is not a weekly history of calendar use.\n'
+  printf -- '- `measured_7d`, `returned_7d`, `measured_30d`, `returned_30d`: by week of sign-up, the accounts old enough to measure and those that returned (table 10 has the rule). `too_new` means that week has nothing to measure until its 7 or 30 days are over.\n'
+  printf -- '- `week_days`, `window_days`: whether recording covered the week and the %s days. `partial` means recording began or ended inside them, so the figure is too low to compare with a `full` one.\n\n' "$WINDOW_DAYS"
+  printf '%s\n\n' "$WEEKLY_MARKER"
+  render_table weekly
+
+  printf '\n## 9. Active and engaged accounts at this read\n\n'
+  printf 'The %s UTC days ending on the read date, which is itself unfinished. Active is %s or more different active days. Engaged is active, and also a save or follow made in the window that still stands, or a calendar link last read in it.\n\n' "$WINDOW_DAYS" "$ACTIVE_DAYS"
+  printf '**A calendar read can be the calendar app refreshing by itself**, with nobody looking. `engaged_by_calendar_only` is how many engaged accounts rest on that alone.\n\n'
+  case "$window_coverage" in
+    full) ;;
+    partial) printf '**Partial window:** recording covers only part of the %s days (first recorded day %s, last %s), so active and engaged are too low.\n\n' "$WINDOW_DAYS" "$days_first" "$days_last" ;;
+    *) printf '`visited_last_7_days` has its own coverage column.\n\n**Active and engaged are not_recorded, not zero:** this window holds fewer than %s recorded days, so no account could count (active days: %s).\n\n' "$ACTIVE_DAYS" "$days_state" ;;
+  esac
+  render_table activity_now
+
+  printf '\n## 10. Accounts that returned after sign-up\n\n'
+  printf 'Returned means an active day on a later UTC date than the sign-up, within 7 or 30 days of it. `measured` holds only accounts whose 7 or 30 days are over and were recorded from sign-up to the end. `outside_recording` (recording began after the sign-up, or its last day is before the end) and `too_new` count the accounts left out. An evening visit in the United States that runs past midnight UTC counts as a second day. Purged accounts are gone from both sides, which can raise the share.\n\n'
+  if [ "$days_state" != recorded ]; then printf '**Active days: %s.**\n\n' "$days_state"; fi
+  render_table returned
+
+  printf '\n## 11. Calendar links read, by client\n\n'
+  printf 'Links whose last recorded read is in the last 7 or %s UTC days, the read date included. One link read by two clients is in both rows and once in `any client`. A read can be the calendar app refreshing by itself, so this counts live subscriptions, not people looking. `other` is every client that is not recognised, which can include tools that are not calendars. A replaced or revoked link takes its reads with it. Only the first and last read are kept, so this cannot show how often a link is read.\n\n' "$WINDOW_DAYS"
+  render_table calendar_links
+
+  printf '\n## 12. In-app notifications, last %s days\n\n' "$WINDOW_DAYS"
+  printf 'Notifications written to the site'"'"'s notification list in the last %s UTC days, by type; rows that stand only for an email are left out. `marked_read` is the nearest stored signal to opened: it is set by clicking the notification, by marking it read, or by marking all read at once. So it can count notifications nobody opened, and it misses ones seen in the list but not clicked, and ones opened from an email. A notification whose show is no longer visible still counts as sent.\n\n' "$WINDOW_DAYS"
+  render_table notifications
+
+  printf '\n## 13. Sign-up steps by week and source\n\n'
+  if [ "$steps_state" != recorded ]; then
+    printf 'Sign-up steps: %s.\n' "$steps_state"
+  elif [ "$(awk 'END { print NR }' "$WORK/signup_steps.tsv")" -eq 1 ]; then
+    printf 'Recorded since %s, but no complete week in the last %s has a recorded step. That is not a zero for a week before recording began.\n' "$steps_first" "$WEEKS"
+  else
+    printf 'Complete weeks only. The first recorded day is %s and the last is %s: weeks outside them are not recorded, not zero, and a week that is only partly inside them is `partial`. Between them, a step or source with no row was not counted that week. Steps are daily totals with no account attached, so they cannot follow one person from step to step, and admin accounts cannot be taken out here.\n\n' "$steps_first" "$steps_last"
+    render_table signup_steps
+  fi
+}
 
 # Called as a plain statement, not inside a condition, so errexit applies to
 # every line: a table that fails to render stops the run before publishing.
@@ -607,9 +1044,13 @@ write_doc() {
   printf -- '- Target: %s\n' "$TARGET_LABEL"
   printf -- '- Script: `scripts/accounts-snapshot.sh` (%s)\n' "$script_version"
   printf -- '- All reads ran in one read-only, repeatable-read transaction, so they agree with each other.\n'
-  printf -- '- Admin accounts (`users.is_admin`) are left out of every table except the `all_rows` and `admin` columns of the totals and the last table.\n'
+  if [ "$TOTALS_ONLY" -eq 1 ]; then
+    printf -- '- Totals only: the table with a row per account was not read.\n'
+  fi
+  printf -- '- Admin accounts (`users.is_admin`) are left out of every table except the `all_rows` and `admin` columns of the totals, table 6, the first and last recorded days in table 7, and the sign-up steps, which are stored without an account.\n'
   printf -- '- A mark is a `user_bookmarks` row (a save, follow or bookmark). Dates and months are UTC. Months with no rows are omitted.\n'
   printf -- '- No personal value is selected.\n'
+  printf -- '- `not_recorded` means nothing was being recorded, or no day was recorded for any account. It is never a zero.\n'
   printf -- '- **Every count is of rows that exist at the read.** A deleted account is kept through the account-recovery window, then purged with its marks, and an unsaved or unfollowed mark is removed. So a past month can shrink between reads: compare past months as survivors, and read change from the newest months.\n\n'
 
   printf '## 1. Totals\n\n'
@@ -618,10 +1059,14 @@ write_doc() {
   printf '\n## 2. Non-admin accounts created per month\n\n'
   printf 'Created counts the accounts of that month that still exist. Verified and deleted are their current state; deleted means deleted and not yet purged.\n\n'
   render_table created_per_month
-  printf '\n## 3. The %s most recently created non-admin accounts\n\n' "$listed"
-  printf 'Active is `users.is_active`, the account-state flag (false once the account is deleted), not engagement. Show saves are `save` marks on shows; other marks are every mark that is neither a show save nor a follow.\n\n'
-  render_table recent_accounts
-  printf '\n%s non-admin account(s) are not listed.\n' "$not_listed"
+  if [ "$TOTALS_ONLY" -eq 1 ]; then
+    printf '\n## 3. The most recently created non-admin accounts\n\nLeft out: this is a totals-only read.\n'
+  else
+    printf '\n## 3. The %s most recently created non-admin accounts\n\n' "$listed"
+    printf 'Active is `users.is_active`, the account-state flag (false once the account is deleted), not engagement. Show saves are `save` marks on shows; other marks are every mark that is neither a show save nor a follow.\n\n'
+    render_table recent_accounts
+    printf '\n%s non-admin account(s) are not listed.\n' "$not_listed"
+  fi
   printf '\n## 4. Non-admin marks per month, by action and entity type\n\n'
   render_table marks_per_month
   printf '\n## 5. Non-admin accounts with any mark, per month\n\n'
@@ -629,6 +1074,7 @@ write_doc() {
   printf '\n## 6. Admin accounts'"'"' marks by action (scale only)\n\n'
   printf 'Admin activity is not user growth. It is here only to show how much of the raw table admin accounts make up.\n\n'
   render_table admin_marks
+  write_activity
 }
 
 STAGE="$(mktemp "$OUT_DIR/.accounts-snapshot.XXXXXX")" || die "could not write to $OUT_DIR"
