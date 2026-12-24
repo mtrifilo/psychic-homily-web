@@ -400,10 +400,9 @@ func (VenueRequestPayload) entityRequestType() string { return EntityRequestVenu
 // CITY ALONE, not city and state, because the catalog's constraint is
 // venues (LOWER(name), LOWER(city)) and CreateVenue refuses a second venue with
 // that pair — so a state in the key would separate two rows the catalog merges,
-// and the second approval would fail after its row was claimed. That refusal is a
-// bare error, not a typed one, so MapVenueError does not reach it and the admin
-// sees a 500 rather than the 409 an artist duplicate answers with. Either way the
-// row is left approved-but-unfulfilled for the rescue flow.
+// and the second approval would fail after its row was claimed. The admin
+// sees a 409, as for an artist duplicate, and the row is left
+// approved-but-unfulfilled for the rescue flow.
 //
 // Case-folded to match that same constraint: "Phoenix" and "phoenix" are one
 // venue there and so are one bucket here.

@@ -72,7 +72,7 @@ func TestCreateShow_UnclassifiedFailureIsReportedWithTheRequestID(t *testing.T) 
 		t.Fatalf("want one Sentry event, got %d", len(events))
 	}
 	for tag, want := range map[string]string{
-		"request_id": "req-123", "error_code": "SHOW_CREATE_FAILED", "sqlstate": "22001",
+		"request_id": "req-123", "error_code": "SHOW_CREATE_FAILED", "db_error": "22001",
 	} {
 		if got := events[0].Tags[tag]; got != want {
 			t.Errorf("tag %s = %q, want %q", tag, got, want)
@@ -87,6 +87,7 @@ func TestCreateShow_ClassifiedRefusalsAreNotReported(t *testing.T) {
 	for name, err := range map[string]error{
 		"duplicate":  apperrors.ErrShowDuplicate(7, errors.New("matched")),
 		"date bound": apperrors.NewShowError(apperrors.CodeShowEventDateBeyondBound, "too far", nil),
+		"validation": apperrors.ErrShowValidationFailed("music_at cannot be before doors_at"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, events := createShowFailure(t, err); len(events) != 0 {

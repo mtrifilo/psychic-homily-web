@@ -957,6 +957,8 @@ func (h *AdminShowHandler) BulkImportConfirmHandler(ctx context.Context, req *Bu
 			message := "Failed to import show"
 			if boundErr, ok := apperrors.AsShowEventDateBeyondBound(err); ok {
 				message = boundErr.Message
+			} else if dupErr, ok := apperrors.AsShowDuplicate(err); ok {
+				message = dupErr.Message
 			}
 			results = append(results, BulkImportResult{
 				Success: false,

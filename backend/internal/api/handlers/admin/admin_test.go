@@ -1178,6 +1178,25 @@ func TestBulkImportConfirmHandler_Success(t *testing.T) {
 	}
 }
 
+func TestBulkImportConfirmHandler_DuplicateSaysSo(t *testing.T) {
+	h := adminShowHandler(func(ah *AdminShowHandler) {
+		ah.showImportService = &testhelpers.MockShowImportService{
+			ConfirmShowImportFn: func([]byte, bool) (*contracts.ShowResponse, error) {
+				return nil, apperrors.ErrShowDuplicate(41, fmt.Errorf("matched"))
+			},
+		}
+	})
+	req := &BulkImportConfirmRequest{}
+	req.Body.Shows = []string{base64.StdEncoding.EncodeToString([]byte("# Test Show"))}
+	resp, err := h.BulkImportConfirmHandler(adminCtx(), req)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := resp.Body.Results[0].Error; got != "A show with this artist at this venue and time already exists" {
+		t.Errorf("error %q", got)
+	}
+}
+
 func TestBulkImportConfirmHandler_MixedResults(t *testing.T) {
 	callCount := 0
 	h := adminShowHandler(func(ah *AdminShowHandler) {

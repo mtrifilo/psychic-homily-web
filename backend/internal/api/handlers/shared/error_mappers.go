@@ -222,7 +222,7 @@ func MapArtistError(err error) error {
 // MapVenueError converts a VenueError to an appropriate Huma HTTP error.
 // Returns nil if err is not a *apperrors.VenueError.
 //
-// Not-found → 404; HasShows → 422 (the "cannot delete, associated with shows"
+// Not-found → 404; already-exists → 409; HasShows → 422 (the "cannot delete, associated with shows"
 // status — intentionally distinct from artist HasShows, which is 409).
 func MapVenueError(err error) error {
 	var venueErr *apperrors.VenueError
@@ -230,6 +230,8 @@ func MapVenueError(err error) error {
 		switch venueErr.Code {
 		case apperrors.CodeVenueNotFound:
 			return huma.Error404NotFound(venueErr.Message)
+		case apperrors.CodeVenueExists:
+			return huma.Error409Conflict(venueErr.Message)
 		case apperrors.CodeVenueHasShows:
 			return huma.Error422UnprocessableEntity(venueErr.Message)
 		case apperrors.CodeVenueMergeInvalid:

@@ -11,7 +11,6 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/getsentry/sentry-go"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"psychic-homily-backend/internal/api/handlers/shared"
 	"psychic-homily-backend/internal/api/middleware"
@@ -707,25 +706,28 @@ func (h *ShowHandler) visibleShowID(ctx context.Context, showID uint) uint {
 // reportShowCreateFailure sends a create failure with no code of its own to
 // Sentry, on the request's hub, or on a new hub when ctx carries none.
 //
-// The fingerprint is the Postgres error code when there is one. Every report
+// A ShowError in the chain is a refusal the service already named, such as
+// music_at before doors_at, so it is not reported.
+//
+// The fingerprint is the class of database failure. Every report
 // comes from this one line, so the default grouping would put a new class of
 // failure into the issue of an old one. The error text can name an artist or
 // venue from the submission, never the submitter; the request body is redacted
 // by observability.ScrubSentryEvent.
 func reportShowCreateFailure(ctx context.Context, err error, requestID string) {
+	var named *apperrors.ShowError
+	if errors.As(err, &named) {
+		return
+	}
 	hub := sentry.GetHubFromContext(ctx)
 	if hub == nil {
 		hub = sentry.NewHub(sentry.CurrentHub().Client(), sentry.NewScope())
 	}
-	class := "none"
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		class = pgErr.Code
-	}
+	class := servicesshared.DatabaseErrorClass(err)
 	hub.WithScope(func(scope *sentry.Scope) {
 		scope.SetTag("service", "show_create")
 		scope.SetTag("error_code", apperrors.CodeShowCreateFailed)
-		scope.SetTag("sqlstate", class)
+		scope.SetTag("db_error", class)
 		scope.SetTag("request_id", requestID)
 		scope.SetFingerprint([]string{"show_create_failed", class})
 		hub.CaptureException(err)

@@ -69,6 +69,25 @@ func ViolatedConstraint(err error) string {
 	return ""
 }
 
+// DatabaseErrorClass names the kind of database failure in err's chain, for
+// grouping reports: the SQLSTATE when the driver error survived, the violated
+// rule when TranslateError replaced it with a gorm sentinel, or "none".
+func DatabaseErrorClass(err error) string {
+	var pgErr *pgconn.PgError
+	switch {
+	case errors.As(err, &pgErr):
+		return pgErr.Code
+	case errors.Is(err, gorm.ErrDuplicatedKey):
+		return "duplicated_key"
+	case errors.Is(err, gorm.ErrForeignKeyViolated):
+		return "foreign_key"
+	case errors.Is(err, gorm.ErrCheckConstraintViolated):
+		return "check_constraint"
+	default:
+		return "none"
+	}
+}
+
 // userEmailUniqueConstraints are the indexes that make an address unique: the
 // functional index the identity rule is built on, and the byte-exact index the
 // column's UNIQUE constraint creates.
