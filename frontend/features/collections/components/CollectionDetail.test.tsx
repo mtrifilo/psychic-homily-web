@@ -2877,15 +2877,18 @@ describe('CollectionDetail', () => {
     const other = { id: '999', is_admin: false }
 
     it.each([
-      { who: 'the creator', user: creator, collaborative: false, canAdd: true },
-      { who: 'an admin', user: admin, collaborative: false, canAdd: true },
-      { who: 'another user', user: other, collaborative: false, canAdd: false },
-      { who: 'the creator', user: creator, collaborative: true, canAdd: true },
-      { who: 'an admin', user: admin, collaborative: true, canAdd: true },
-      { who: 'another user', user: other, collaborative: true, canAdd: true },
+      { who: 'the creator', user: creator, isPublic: true, collaborative: false, canAdd: true },
+      { who: 'an admin', user: admin, isPublic: true, collaborative: false, canAdd: true },
+      { who: 'another user', user: other, isPublic: true, collaborative: false, canAdd: false },
+      { who: 'the creator', user: creator, isPublic: true, collaborative: true, canAdd: true },
+      { who: 'an admin', user: admin, isPublic: true, collaborative: true, canAdd: true },
+      { who: 'another user', user: other, isPublic: true, collaborative: true, canAdd: true },
+      { who: 'the creator', user: creator, isPublic: false, collaborative: true, canAdd: true },
+      { who: 'an admin', user: admin, isPublic: false, collaborative: true, canAdd: false },
+      { who: 'another user', user: other, isPublic: false, collaborative: true, canAdd: false },
     ])(
-      '$who, collaborative=$collaborative: $canAdd',
-      ({ user, collaborative, canAdd }) => {
+      '$who, public=$isPublic, collaborative=$collaborative: $canAdd',
+      ({ user, isPublic, collaborative, canAdd }) => {
         mockAuthContext.mockReturnValue({
           user,
           authStatus: 'authenticated',
@@ -2893,7 +2896,7 @@ describe('CollectionDetail', () => {
           logout: vi.fn(),
         })
         mockCollection.mockReturnValue({
-          data: makeCollection({ creator_id: 1, collaborative }),
+          data: makeCollection({ creator_id: 1, is_public: isPublic, collaborative }),
           isLoading: false,
           error: null,
         })
@@ -2912,7 +2915,7 @@ describe('CollectionDetail', () => {
       collaborative => {
         mockAuthContext.mockReturnValue({
           user: null,
-          authStatus: 'unauthenticated',
+          authStatus: 'anonymous',
           isLoading: false,
           logout: vi.fn(),
         })
