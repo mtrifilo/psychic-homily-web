@@ -247,6 +247,16 @@ export async function linkArtistsToFestival(
       display.error(`Failed to read the existing lineup, nothing changed: ${message}`);
       return [{ name: festival.name, action: "error", error: message }];
     }
+    // An API that knows text-only acts marks every row. One that does not would
+    // refuse them only after the old lineup is gone.
+    if (
+      artists.some((a) => a.text_only) &&
+      existingArtists.some((e) => e.text_only === undefined)
+    ) {
+      const message = "this API does not support text-only acts yet, nothing changed";
+      display.error(message);
+      return [{ name: festival.name, action: "error", error: message }];
+    }
   }
 
   // --- Step 5: Preview ---
@@ -370,8 +380,8 @@ export async function linkArtistsToFestival(
  * Remove one act from a festival lineup: every day they played, or only `day`.
  *
  * A name picks a text-only act when the lineup lists one by exactly that name
- * (whatever the case) and no linked artist has it, so a near match in the artist
- * search never removes someone else in its place.
+ * (whatever the case, on `day` when given) and no linked artist there has it, so
+ * a near match in the artist search never removes someone else in its place.
  *
  * @param festivalRef - Festival slug or numeric ID
  * @param artistRef - Artist name or numeric ID, or a text-only act's name
@@ -420,7 +430,9 @@ export async function unlinkArtistFromFestival(
   // --- Step 3: Find the act's lineup rows and preview ---
   let lineup: LineupEntry[];
   try {
-    lineup = await getFestivalArtists(client, festival.id);
+    lineup = (await getFestivalArtists(client, festival.id)).filter(
+      (e) => day === undefined || e.day_date === day,
+    );
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error";
     display.error(`Failed to read the lineup: ${message}`);
@@ -433,15 +445,15 @@ export async function unlinkArtistFromFestival(
 
   let artistId: number | undefined;
   let label: string;
-  let rows: LineupEntry[];
+  let entries: LineupEntry[];
   if (textOnly) {
     label = `"${named[0].artist_name}" (text only)`;
-    rows = named;
+    entries = named;
   } else if (resolved) {
     const { id, name, confidence } = resolved;
     artistId = id;
     label = `"${name}" (ID: ${id})`;
-    rows = lineup.filter((e) => e.artist_id === id);
+    entries = lineup.filter((e) => e.artist_id === id);
     if (!byId) {
       const confidenceStr = confidence < 1.0 ? ` (${(confidence * 100).toFixed(0)}% match)` : "";
       display.success(`Found artist: ${label}${confidenceStr}`);
@@ -451,7 +463,12 @@ export async function unlinkArtistFromFestival(
     return { name: artistRef, action: "not_found" };
   }
 
-  const entries = rows.filter((e) => day === undefined || e.day_date === day);
+  if (!textOnly && named.some((e) => e.artist_id === null)) {
+    display.warn(
+      `The lineup also has a text-only act named "${artistRef}", which stays. Run the command again to remove it.`,
+    );
+  }
+
   if (entries.length === 0) {
     display.warn(`${label} is not in the lineup of "${festival.name}"${onDay(day)}`);
     return { name: artistRef, action: "not_found", artistId };

@@ -34,20 +34,22 @@ func (s *FestivalMultiDaySuite) lineupNames(festivalID uint) []string {
 	return names
 }
 
+// The source order here is not A to Z, so a position that was lost or ignored
+// changes the list.
 func (s *FestivalMultiDaySuite) TestTextOnly_ListedInOrderAndMarked() {
 	fest := s.festival("Mixed Fest", "mixed-fest", 2026)
-	first, last := s.artist("First Band"), s.artist("Last Band")
-	s.play(fest, first, "", "")
+	zed, mid := s.artist("Zed Band"), s.artist("Mid Band")
+	s.play(fest, zed, "", "")
 	added := s.playText(fest, "  Jane Doe ", " Comedy ", "")
-	s.playText(fest, "John Roe", "", "")
-	s.play(fest, last, "", "")
+	s.play(fest, mid, "", "")
+	s.playText(fest, "Aaron Poe", "", "")
 
-	s.Equal([]string{"First Band", "Jane Doe", "John Roe", "Last Band"}, s.lineupNames(fest))
+	s.Equal([]string{"Zed Band", "Jane Doe", "Mid Band", "Aaron Poe"}, s.lineupNames(fest))
 
 	lineup, err := s.svc.GetFestivalArtists(fest, nil)
 	s.Require().NoError(err)
 	s.False(lineup[0].TextOnly)
-	s.Equal(&first, lineup[0].ArtistID)
+	s.Equal(&zed, lineup[0].ArtistID)
 	s.Nil(lineup[0].ActKind)
 
 	jane := lineup[1]
@@ -55,12 +57,13 @@ func (s *FestivalMultiDaySuite) TestTextOnly_ListedInOrderAndMarked() {
 	s.True(jane.TextOnly)
 	s.Nil(jane.ArtistID)
 	s.Empty(jane.ArtistSlug)
+	s.Equal(1, jane.Position)
 	s.Equal("not_stated", jane.BillingTier)
 	s.Require().NotNil(jane.ActKind)
 	s.Equal("Comedy", *jane.ActKind, "the source's words, case kept")
 
-	s.True(lineup[2].TextOnly)
-	s.Nil(lineup[2].ActKind, "no kind when the source states none")
+	s.True(lineup[3].TextOnly)
+	s.Nil(lineup[3].ActKind, "no kind when the source states none")
 
 	var artists int64
 	s.Require().NoError(s.db.Model(&catalogm.Artist{}).Count(&artists).Error)
@@ -68,9 +71,30 @@ func (s *FestivalMultiDaySuite) TestTextOnly_ListedInOrderAndMarked() {
 
 	// With no known order, text-only acts take their place A to Z.
 	s.Require().NoError(s.db.Exec("UPDATE festivals SET lineup_order = 'unknown' WHERE id = ?", fest).Error)
-	s.Equal([]string{"First Band", "Jane Doe", "John Roe", "Last Band"}, s.lineupNames(fest))
-	s.playText(fest, "Aaron Poe", "", "")
-	s.Equal("Aaron Poe", s.lineupNames(fest)[0])
+	s.Equal([]string{"Aaron Poe", "Jane Doe", "Mid Band", "Zed Band"}, s.lineupNames(fest))
+}
+
+func (s *FestivalMultiDaySuite) TestTextOnly_KeepsTheFieldsOfALinkedRow() {
+	fest := s.festival("Field Fest", "field-fest", 2026)
+	s.play(fest, s.artist("Opening Band"), friday, "")
+	day, stage, setTime, position := friday, "Comedy Tent", "21:30:00", 7
+	_, err := s.svc.AddFestivalArtist(fest, &contracts.AddFestivalArtistRequest{
+		ActName: "Jane Doe", BillingTier: "headliner", Position: &position,
+		DayDate: &day, Stage: &stage, SetTime: &setTime,
+	})
+	s.Require().NoError(err)
+
+	lineup, err := s.svc.GetFestivalArtists(fest, &day)
+	s.Require().NoError(err)
+	s.Require().Len(lineup, 2)
+	jane := lineup[0]
+	s.Equal("Jane Doe", jane.ArtistName, "a stated headliner comes first")
+	s.Equal("headliner", jane.BillingTier)
+	s.Equal(7, jane.Position)
+	s.Equal(&day, jane.DayDate)
+	s.Equal(&stage, jane.Stage)
+	s.Require().NotNil(jane.SetTime)
+	s.Contains(*jane.SetTime, "21:30:00")
 }
 
 func (s *FestivalMultiDaySuite) TestTextOnly_OneRowPerNamePerDay() {

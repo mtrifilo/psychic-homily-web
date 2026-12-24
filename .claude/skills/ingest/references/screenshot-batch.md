@@ -192,7 +192,11 @@ link.** Comedians, visual artists, speakers and the like go in the festival's
 - The source decides, for example with its own "Comedy" heading. When it does
   not say, the person entering the edition decides; never guess from a name.
 - Everything else works as for a music act: day, order, stage, set time, and a
-  `billing_tier` only when stated. The same name twice on one day is refused.
+  `billing_tier` only when stated. Two text rows with one name on one day are
+  refused.
+- **A text row does not replace a linked row.** When the act is already on the
+  lineup as an artist, remove that first (`festival unlink-artist`), or the
+  lineup lists the name twice.
 - Text rows are not in the festival's artist count, its graph, or the similar
   festivals.
 - Which row an entry that is not one person gets (a superjam, a film) is not

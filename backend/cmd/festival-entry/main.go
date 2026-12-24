@@ -204,9 +204,9 @@ func runFileImport(database *gorm.DB, festivalService *catalog.FestivalService, 
 	printSummary(stats)
 }
 
-// validateLineupInput refuses a lineup_order or billing_tier the festival
-// service would reject. Empty values are allowed: the service defaults them
-// to "unknown" and "not_stated".
+// validateLineupInput refuses a lineup_order, billing_tier or text-only entry the
+// festival service would reject. An empty order or tier is allowed: the service
+// defaults them to "unknown" and "not_stated".
 func validateLineupInput(input *FestivalInput) error {
 	if input.LineupOrder != "" && !catalogm.FestivalLineupOrder(input.LineupOrder).IsValid() {
 		return fmt.Errorf("festival %q: invalid lineup_order %q: must be source, set_time or unknown", input.Name, input.LineupOrder)
@@ -215,6 +215,12 @@ func validateLineupInput(input *FestivalInput) error {
 		if entry.BillingTier != "" && !catalogm.BillingTier(entry.BillingTier).IsValid() {
 			return fmt.Errorf("festival %q: artist %q has invalid billing_tier %q: must be headliner, not_stated, dj or host",
 				input.Name, entry.Artist, entry.BillingTier)
+		}
+		if entry.TextOnly && strings.TrimSpace(entry.Artist) == "" {
+			return fmt.Errorf("festival %q: a text_only entry needs a name in artist", input.Name)
+		}
+		if entry.ActKind != "" && !entry.TextOnly {
+			return fmt.Errorf("festival %q: %q has an act_kind but is not text_only", input.Name, entry.Artist)
 		}
 	}
 	return nil
@@ -385,11 +391,6 @@ func processVenue(database *gorm.DB, festivalService *catalog.FestivalService, f
 func processLineupArtist(database *gorm.DB, festivalService *catalog.FestivalService, festivalID uint, entry LineupArtistInput, stats *importStats) {
 	if entry.TextOnly {
 		processTextOnlyAct(festivalService, festivalID, entry, stats)
-		return
-	}
-	if entry.ActKind != "" {
-		fmt.Printf("  [ERROR] %s has an act_kind but is not text_only\n", entry.Artist)
-		stats.errors++
 		return
 	}
 

@@ -114,6 +114,9 @@ export function lineupEntryRef(entry: LineupEntry): string {
   return entry.artist_id === null ? " (text only)" : ` (ID: ${entry.artist_id})`;
 }
 
+/** The most characters the API takes for a text-only act's name or kind. */
+const TEXT_ACT_MAX_LENGTH = 255;
+
 /** The API path that updates or removes one lineup row. */
 export function lineupEntryPath(festivalId: number, entryId: number): string {
   return `/festivals/${festivalId}/lineup/${entryId}`;
@@ -155,6 +158,13 @@ export function lineupInputProblem(
     }
     if (artist.act_kind && !artist.text_only) {
       return `artist "${artist.name}" has an act_kind but not "text_only": true. Only a text-only act has a kind`;
+    }
+    if (artist.text_only) {
+      for (const text of [artist.name, artist.act_kind ?? ""]) {
+        if ([...text].length > TEXT_ACT_MAX_LENGTH) {
+          return `text-only act "${artist.name.slice(0, 60)}" has a name or act_kind over ${TEXT_ACT_MAX_LENGTH} characters`;
+        }
+      }
     }
     if (artist.day_date && !isCalendarDate(artist.day_date)) {
       return `artist "${artist.name}" has invalid day_date "${artist.day_date}". Must be a date as YYYY-MM-DD`;

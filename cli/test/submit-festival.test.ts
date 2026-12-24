@@ -883,6 +883,26 @@ describe("submitFestivals", () => {
     expect(batch.totalErrors).toBe(1);
   });
 
+  test("batch sends a text-only act by name, with no artist search", async () => {
+    setupExistingFestivalMock();
+    addMockRoute("GET", /\/artists\/search/, () => ({
+      artists: [{ id: 10, name: "Jane Doe", slug: "jane-doe" }],
+    }));
+    addMockRoute("POST", /\/festivals\/\d+\/artists$/, () => ({ id: 1 }));
+    const festival = validFestival({
+      artists: [{ name: "Jane Doe", text_only: true, act_kind: "Comedy" }],
+    });
+
+    const batch = await processBatch(
+      [{ entity_type: "festival", ...festival }] as any[], TEST_ENV, true,
+    );
+    expect(batch.totalErrors).toBe(0);
+    expect(fetchCalls.filter((c) => /\/artists\/search/.test(c.url))).toHaveLength(0);
+    expect(fetchCalls.filter((c) => c.method === "POST").map((c) => c.body)).toEqual([
+      { act_name: "Jane Doe", act_kind: "Comedy" },
+    ]);
+  });
+
   test("skipped festival without artists/venues makes no mutation calls", async () => {
     setupExistingFestivalMock();
 

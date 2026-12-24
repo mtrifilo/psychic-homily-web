@@ -84,6 +84,9 @@ describe("lineupInputProblem", () => {
 
   test("refuses a kind on an artist, a mark that is not a boolean, and a day mix", () => {
     expect(lineupInputProblem([{ name: "Band", act_kind: "Comedy" }])).toContain("text_only");
+    expect(
+      lineupInputProblem([{ name: "Jane Doe", text_only: true, act_kind: "k".repeat(256) }]),
+    ).toContain("over 255");
     expect(lineupInputProblem([{ name: "Jane Doe", text_only: "true" as any }])).toContain("invalid text_only");
     expect(
       lineupInputProblem([
