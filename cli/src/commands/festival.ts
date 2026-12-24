@@ -380,8 +380,8 @@ export async function linkArtistsToFestival(
  * Remove one act from a festival lineup: every day they played, or only `day`.
  *
  * A name picks a text-only act when the lineup lists one by exactly that name
- * (whatever the case, on `day` when given) and no linked artist there has it, so
- * a near match in the artist search never removes someone else in its place.
+ * (whatever the case) and no linked artist has it, or none has it on `day`, so a
+ * near match in the artist search never removes someone else in its place.
  *
  * @param festivalRef - Festival slug or numeric ID
  * @param artistRef - Artist name or numeric ID, or a text-only act's name
@@ -430,9 +430,7 @@ export async function unlinkArtistFromFestival(
   // --- Step 3: Find the act's lineup rows and preview ---
   let lineup: LineupEntry[];
   try {
-    lineup = (await getFestivalArtists(client, festival.id)).filter(
-      (e) => day === undefined || e.day_date === day,
-    );
+    lineup = await getFestivalArtists(client, festival.id);
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error";
     display.error(`Failed to read the lineup: ${message}`);
@@ -440,20 +438,25 @@ export async function unlinkArtistFromFestival(
   }
 
   const wanted = artistRef.trim().toLowerCase();
-  const named = byId ? [] : lineup.filter((e) => e.artist_name.toLowerCase() === wanted);
-  const textOnly = named.length > 0 && named.every((e) => e.artist_id === null);
+  const isOnDay = (e: LineupEntry) => day === undefined || e.day_date === day;
+  const namedAnyDay = byId ? [] : lineup.filter((e) => e.artist_name.toLowerCase() === wanted);
+  const named = namedAnyDay.filter(isOnDay);
+  // With nothing of that name on `day`, the name still says who was meant: a
+  // text-only act is then not found, rather than swapped for a near match.
+  const meant = named.length > 0 ? named : namedAnyDay;
+  const textOnly = meant.length > 0 && meant.every((e) => e.artist_id === null);
 
   let artistId: number | undefined;
   let label: string;
   let entries: LineupEntry[];
   if (textOnly) {
-    label = `"${named[0].artist_name}" (text only)`;
+    label = `"${meant[0].artist_name}" (text only)`;
     entries = named;
   } else if (resolved) {
     const { id, name, confidence } = resolved;
     artistId = id;
     label = `"${name}" (ID: ${id})`;
-    entries = lineup.filter((e) => e.artist_id === id);
+    entries = lineup.filter((e) => e.artist_id === id && isOnDay(e));
     if (!byId) {
       const confidenceStr = confidence < 1.0 ? ` (${(confidence * 100).toFixed(0)}% match)` : "";
       display.success(`Found artist: ${label}${confidenceStr}`);

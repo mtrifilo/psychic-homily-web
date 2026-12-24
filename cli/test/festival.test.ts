@@ -789,6 +789,11 @@ describe("unlinkArtistFromFestival", () => {
     const result = await unlinkArtistFromFestival("viva-phx-2026", "pavements", TEST_ENV, true);
     expect(result).toEqual({ name: "pavements", action: "unlinked", artistId: undefined });
     expect(deletedPaths()).toEqual(["/festivals/42/lineup/950"]);
+
+    // Pavement plays this day and the text-only act does not: nothing goes.
+    const missed = await unlinkArtistFromFestival("viva-phx-2026", "pavements", TEST_ENV, true, "2026-04-12");
+    expect(missed.action).toBe("not_found");
+    expect(deletedPaths()).toHaveLength(1);
   });
 
   test("a name both a linked artist and a text-only act have removes the artist", async () => {
