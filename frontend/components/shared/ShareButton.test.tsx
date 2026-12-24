@@ -1,8 +1,14 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { fireEvent } from '@testing-library/dom'
 import { renderToString } from 'react-dom/server'
+import { countVisitorAction } from '@/lib/analytics/visitorActions'
 import { ShareButton, buildShareUrl } from './ShareButton'
+
+vi.mock('@/lib/analytics/visitorActions', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/analytics/visitorActions')>()),
+  countVisitorAction: vi.fn(),
+}))
 
 const SHOW_PATH = '/shows/some-show'
 const SHOW_URL = 'https://psychichomily.com/shows/some-show'
@@ -33,6 +39,7 @@ function setCapabilities({
 }
 
 beforeEach(() => {
+  vi.mocked(countVisitorAction).mockClear()
   setCapabilities({})
 })
 
@@ -176,6 +183,44 @@ describe('ShareButton — AbortError dismissal', () => {
 
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(SHOW_URL))
     expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument()
+  })
+})
+
+describe('ShareButton — counting', () => {
+  const clickShare = async () => {
+    render(<ShareButton path={SHOW_PATH} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Share' }))
+  }
+
+  it('counts one share when the sheet completes', async () => {
+    setCapabilities({ share: vi.fn().mockResolvedValue(undefined) })
+    await clickShare()
+    await waitFor(() =>
+      expect(vi.mocked(countVisitorAction).mock.calls).toEqual([['share']])
+    )
+  })
+
+  it('counts one share when a failed sheet falls back to a copy', async () => {
+    setCapabilities({
+      share: vi.fn().mockRejectedValue(new DOMException('x', 'NotAllowedError')),
+      writeText: vi.fn().mockResolvedValue(undefined),
+    })
+    await clickShare()
+    await screen.findByRole('button', { name: 'Copied' })
+    expect(vi.mocked(countVisitorAction).mock.calls).toEqual([['share']])
+  })
+
+  it('counts nothing when the visitor dismisses the sheet or the copy fails', async () => {
+    const share = vi.fn().mockRejectedValue(new DOMException('x', 'AbortError'))
+    setCapabilities({ share })
+    await clickShare()
+    await waitFor(() => expect(share).toHaveBeenCalled())
+    cleanup()
+
+    setCapabilities({ writeText: vi.fn().mockRejectedValue(new Error('denied')) })
+    await clickShare()
+    await screen.findByRole('button', { name: 'Copy failed' })
+    expect(countVisitorAction).not.toHaveBeenCalled()
   })
 })
 

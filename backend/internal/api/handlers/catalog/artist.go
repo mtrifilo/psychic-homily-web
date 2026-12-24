@@ -668,16 +668,16 @@ type AdminCreateArtistRequest struct {
 	Body struct {
 		Name        string  `json:"name" required:"true" doc:"Artist name" maxLength:"255"`
 		City        *string `json:"city" required:"false" doc:"Artist city" maxLength:"100"`
-		State       *string `json:"state" required:"false" doc:"Artist state" maxLength:"100"`
+		State       *string `json:"state" required:"false" doc:"Artist state" maxLength:"10"`
 		Country     *string `json:"country" required:"false" doc:"Artist country" maxLength:"100"`
 		Instagram   *string `json:"instagram" required:"false" doc:"Instagram URL" maxLength:"255"`
-		Facebook    *string `json:"facebook" required:"false" doc:"Facebook URL" maxLength:"500"`
+		Facebook    *string `json:"facebook" required:"false" doc:"Facebook URL" maxLength:"255"`
 		Twitter     *string `json:"twitter" required:"false" doc:"Twitter URL" maxLength:"255"`
-		YouTube     *string `json:"youtube" required:"false" doc:"YouTube URL" maxLength:"500"`
-		Spotify     *string `json:"spotify" required:"false" doc:"Spotify URL" maxLength:"500"`
-		SoundCloud  *string `json:"soundcloud" required:"false" doc:"SoundCloud URL" maxLength:"500"`
-		Bandcamp    *string `json:"bandcamp" required:"false" doc:"Bandcamp URL" maxLength:"500"`
-		Website     *string `json:"website" required:"false" doc:"Website URL" maxLength:"500"`
+		YouTube     *string `json:"youtube" required:"false" doc:"YouTube URL" maxLength:"255"`
+		Spotify     *string `json:"spotify" required:"false" doc:"Spotify URL" maxLength:"255"`
+		SoundCloud  *string `json:"soundcloud" required:"false" doc:"SoundCloud URL" maxLength:"255"`
+		Bandcamp    *string `json:"bandcamp" required:"false" doc:"Bandcamp URL" maxLength:"255"`
+		Website     *string `json:"website" required:"false" doc:"Website URL" maxLength:"255"`
 		Description *string `json:"description" required:"false" doc:"Markdown description (max 5000 chars)" maxLength:"5000"`
 	}
 }
@@ -1129,16 +1129,16 @@ type AdminUpdateArtistRequest struct {
 	Body     struct {
 		Name        *string `json:"name,omitempty" required:"false" doc:"Artist name"`
 		City        *string `json:"city,omitempty" required:"false" doc:"City"`
-		State       *string `json:"state,omitempty" required:"false" doc:"State"`
+		State       *string `json:"state,omitempty" required:"false" doc:"State" maxLength:"10"`
 		Country     *string `json:"country,omitempty" required:"false" doc:"Country"`
-		Instagram   *string `json:"instagram,omitempty" required:"false" doc:"Instagram URL"`
-		Facebook    *string `json:"facebook,omitempty" required:"false" doc:"Facebook URL"`
-		Twitter     *string `json:"twitter,omitempty" required:"false" doc:"Twitter/X URL"`
-		Youtube     *string `json:"youtube,omitempty" required:"false" doc:"YouTube URL"`
-		Spotify     *string `json:"spotify,omitempty" required:"false" doc:"Spotify URL"`
-		Soundcloud  *string `json:"soundcloud,omitempty" required:"false" doc:"SoundCloud URL"`
-		Bandcamp    *string `json:"bandcamp,omitempty" required:"false" doc:"Bandcamp URL"`
-		Website     *string `json:"website,omitempty" required:"false" doc:"Website URL"`
+		Instagram   *string `json:"instagram,omitempty" required:"false" doc:"Instagram URL" maxLength:"255"`
+		Facebook    *string `json:"facebook,omitempty" required:"false" doc:"Facebook URL" maxLength:"255"`
+		Twitter     *string `json:"twitter,omitempty" required:"false" doc:"Twitter/X URL" maxLength:"255"`
+		Youtube     *string `json:"youtube,omitempty" required:"false" doc:"YouTube URL" maxLength:"255"`
+		Spotify     *string `json:"spotify,omitempty" required:"false" doc:"Spotify URL" maxLength:"255"`
+		Soundcloud  *string `json:"soundcloud,omitempty" required:"false" doc:"SoundCloud URL" maxLength:"255"`
+		Bandcamp    *string `json:"bandcamp,omitempty" required:"false" doc:"Bandcamp URL" maxLength:"255"`
+		Website     *string `json:"website,omitempty" required:"false" doc:"Website URL" maxLength:"255"`
 		Description *string `json:"description,omitempty" required:"false" doc:"Markdown description (max 5000 chars)"`
 		Summary     *string `json:"summary,omitempty" required:"false" doc:"Revision summary describing the change"`
 	}

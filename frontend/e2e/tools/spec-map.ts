@@ -5,8 +5,8 @@
  * runs, so no entry lists its own file.
  *
  * An entry names the pages a spec opens and the components those pages exist
- * to show. Code that nearly every page renders belongs in SHARED, not in an
- * entry: listing it here would select most of the suite for any change.
+ * to show. Code that nearly every page renders belongs in no entry: listing it
+ * would select most of the suite for any change, and main runs the suite.
  */
 
 const API = 'backend/internal/api/handlers'
@@ -178,18 +178,3 @@ export const SPEC_MAP: Record<string, readonly string[]> = {
   'pages/venues-mini-atlas.spec.ts': ['frontend/app/venues/page.tsx', 'frontend/features/venues/**', 'frontend/features/scenes/components/{RoomsMapCanvas,roomsMap}*'],
   'pages/venues.spec.ts': ['frontend/app/venues/page.tsx', 'frontend/features/venues/**', 'frontend/components/shared/Pagination.tsx', ...CITY_FILTER],
 }
-
-/**
- * Paths nearly every page depends on. A change here runs the @smoke set
- * on top of any spec an entry names.
- */
-export const SHARED: readonly string[] = [
-  'frontend/app/{layout.tsx,globals.css}',
-  'frontend/components/{layout,shared,ui}/**',
-  'frontend/lib/**',
-  'frontend/{proxy.ts,next.config.ts,bun.lock,playwright.config.ts}',
-  'frontend/e2e/*',
-  'frontend/e2e/fixtures/**',
-  'backend/internal/api/{routes,middleware}/**',
-  `${API}/shared/**`,
-]

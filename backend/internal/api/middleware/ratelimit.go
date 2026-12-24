@@ -118,6 +118,12 @@ const (
 	// Prevents rapid vote manipulation.
 	TagVoteRequestsPerMinute = 30
 
+	// VisitorActionRequestsPerMinute is the per-IP rate limit for counting
+	// visitor actions, an unauthenticated write. A person makes a few a minute,
+	// so this leaves room for a shared address, and past it only the count is
+	// lost: the browser sends it in the background and shows nothing.
+	VisitorActionRequestsPerMinute = 60
+
 	// PublicReadUserRequestsPerMinute is the per-USER rate limit for authenticated
 	// public reads (PSY-1373). High enough that a logged-in user power-browsing
 	// the graph shouldn't hit it, but finite, so one throwaway signup can't scrape
