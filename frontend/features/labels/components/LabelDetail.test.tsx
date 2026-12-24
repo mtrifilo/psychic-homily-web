@@ -413,7 +413,7 @@ describe('LabelDetail', () => {
       expect(screen.queryByTestId('social-links')).toBeNull()
     })
 
-    it('puts only genre tags on the Sound line and breaks score ties by name', () => {
+    it('puts only genre tags on the Sound line, the first five as the server ordered them', () => {
       mockUseEntityTags.mockReturnValue({
         data: {
           tags: [
@@ -431,7 +431,7 @@ describe('LabelDetail', () => {
       })
       mockUseLabel.mockReturnValue({ data: makeLabel(), isLoading: false, error: null })
       renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
-      expect(soundNames()).toEqual(['ambient', 'drone', 'emo', 'folk', 'noise'])
+      expect(soundNames()).toEqual(['zeal', 'ambient', 'noise', 'drone', 'folk'])
     })
 
     it('has no About at all for a signed-out visitor when there is nothing to say', () => {
@@ -465,10 +465,10 @@ describe('LabelDetail', () => {
       expect(screen.getByTestId('edit-drawer')).toHaveAttribute('data-focus', 'description')
     })
 
-    it('lists the label tags, best first, as the Sound line in the phone strip and the desktop About', () => {
+    it('lists the label tags as the Sound line in the phone strip and the desktop About', () => {
       mockUseEntityTags.mockReturnValue({
         data: {
-          tags: [tag(1, 'lo-fi', 0.2), tag(2, 'indie rock', 0.9), tag(3, 'post-punk', 0.5)],
+          tags: [tag(2, 'indie rock', 0.9), tag(3, 'post-punk', 0.5), tag(1, 'lo-fi', 0.2)],
         },
       })
       mockUseLabel.mockReturnValue({ data: makeLabel(), isLoading: false, error: null })
