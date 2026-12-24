@@ -677,8 +677,9 @@ type mockSavedShowSvc struct {
 	lastTimeFilter string
 }
 
-func (m *mockSavedShowSvc) SaveShow(_, _ uint) error   { return nil }
-func (m *mockSavedShowSvc) UnsaveShow(_, _ uint) error { return nil }
+func (m *mockSavedShowSvc) SaveShow(_, _ uint) error          { return nil }
+func (m *mockSavedShowSvc) SaveSubmittedShow(_, _ uint) error { return nil }
+func (m *mockSavedShowSvc) UnsaveShow(_, _ uint) error        { return nil }
 func (m *mockSavedShowSvc) GetUserSavedShows(_ uint, _, _ int, timeFilter string) ([]*contracts.SavedShowResponse, int64, error) {
 	m.lastTimeFilter = timeFilter
 	return m.shows, m.total, m.err

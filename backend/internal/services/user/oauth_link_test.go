@@ -285,7 +285,8 @@ func (suite *UserServiceIntegrationTestSuite) TestLinkOAuthAccountToUser_Address
 	suite.Require().ErrorAs(err, &authErr)
 	suite.Equal(apperrors.CodeEmailVerificationRequired, authErr.Code)
 
-	suite.Require().NoError(suite.userService.SetEmailVerified(account.ID, true))
+	_, err = suite.userService.SetEmailVerified(account.ID, true)
+	suite.Require().NoError(err)
 	linked, err := suite.userService.LinkOAuthAccountToUser(account.ID, account.SessionsValidAfter, gothUser, "google")
 	suite.Require().NoError(err)
 	suite.Require().Len(linked.OAuthAccounts, 1)

@@ -345,7 +345,7 @@ func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_NewUser_Create
 		},
 	}
 
-	user, err := svc.FindOrCreateAppleUser(claims, "John", "Doe", signupconsent.CurrentOAuthSignupConsent())
+	user, _, err := svc.FindOrCreateAppleUser(claims, "John", "Doe", signupconsent.CurrentOAuthSignupConsent())
 
 	s.Require().NoError(err)
 	s.Require().NotNil(user)
@@ -376,7 +376,7 @@ func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_NewUser_NoEmai
 		},
 	}
 
-	user, err := svc.FindOrCreateAppleUser(claims, "No", "Email", signupconsent.CurrentOAuthSignupConsent())
+	user, _, err := svc.FindOrCreateAppleUser(claims, "No", "Email", signupconsent.CurrentOAuthSignupConsent())
 
 	s.Require().NoError(err)
 	s.Require().NotNil(user)
@@ -396,12 +396,12 @@ func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_ExistingAppleU
 			Subject: "apple-sub-existing",
 		},
 	}
-	firstUser, err := svc.FindOrCreateAppleUser(claims, "First", "Call", signupconsent.CurrentOAuthSignupConsent())
+	firstUser, _, err := svc.FindOrCreateAppleUser(claims, "First", "Call", signupconsent.CurrentOAuthSignupConsent())
 	s.Require().NoError(err)
 
 	// Second call with same apple subject and no consent: a returning
 	// identity never needs one.
-	secondUser, err := svc.FindOrCreateAppleUser(claims, "Second", "Call", nil)
+	secondUser, _, err := svc.FindOrCreateAppleUser(claims, "Second", "Call", nil)
 
 	s.Require().NoError(err)
 	s.Equal(firstUser.ID, secondUser.ID)
@@ -436,7 +436,7 @@ func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_ExistingEmail_
 		},
 	}
 
-	user, err := svc.FindOrCreateAppleUser(claims, "Apple", "Name", signupconsent.CurrentOAuthSignupConsent())
+	user, _, err := svc.FindOrCreateAppleUser(claims, "Apple", "Name", signupconsent.CurrentOAuthSignupConsent())
 
 	s.Require().Error(err)
 	s.Require().Nil(user)
@@ -461,7 +461,7 @@ func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_ExistingEmail_
 			Subject: "apple-sub-first",
 		},
 	}
-	firstUser, err := svc.FindOrCreateAppleUser(claims1, "First", "User", signupconsent.CurrentOAuthSignupConsent())
+	firstUser, _, err := svc.FindOrCreateAppleUser(claims1, "First", "User", signupconsent.CurrentOAuthSignupConsent())
 	s.Require().NoError(err)
 
 	// Second call with a different apple subject but the same address. The
@@ -474,7 +474,7 @@ func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_ExistingEmail_
 			Subject: "apple-sub-second",
 		},
 	}
-	secondUser, err := svc.FindOrCreateAppleUser(claims2, "Second", "User", signupconsent.CurrentOAuthSignupConsent())
+	secondUser, _, err := svc.FindOrCreateAppleUser(claims2, "Second", "User", signupconsent.CurrentOAuthSignupConsent())
 
 	s.Require().Error(err)
 	s.Require().Nil(secondUser)

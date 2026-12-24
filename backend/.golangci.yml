@@ -160,7 +160,20 @@ linters:
             - "!**/internal/api/handlers/shared/testhelpers/mocks_gen.go"
           deny:
             - pkg: gorm.io/gorm
-              desc: "put the query in a service and call that; importing the db package to reach the same connection is not a way around this"
+              desc: "put the query in a service and call that"
+
+        # The db package hands out the connection, so it is the way around
+        # handlers-not-gorm. Its own rule, because the exempt files differ.
+        handlers-not-db:
+          list-mode: lax
+          files:
+            - "**/internal/api/handlers/**"
+            - "!$test"
+            # The health check asks whether the connection itself works.
+            - "!**/internal/api/handlers/system/health.go"
+          deny:
+            - pkg: psychic-homily-backend/db
+              desc: "put the query in a service and call that"
 
         # Not `shared/**`: the testhelpers package below it imports middleware.
         handlers-shared-not-middleware:
