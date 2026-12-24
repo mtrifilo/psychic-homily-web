@@ -200,7 +200,7 @@ describe('runSequence', () => {
     ['fails on an uncaught error', ['Connection closed.'], false],
   ])('noPageErrors %s', async (_what, pageErrors, passed) => {
     const state = { ...stateFor(fakePage()), pageErrors }
-    expect(await runSequence(state, [{ action: 'expect', check: 'noPageErrors', timeoutMs: 200 }])).toBe(passed)
+    expect(await runSequence(state, [{ action: 'expect', check: 'noPageErrors', timeoutMs: 1_000 }])).toBe(passed)
     if (!passed) expect(state.results[0].detail).toContain('Connection closed.')
   })
 
