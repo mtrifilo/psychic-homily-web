@@ -1,18 +1,18 @@
-// Prints the commands that test the current change: what the branch changed
-// since it left the base (default origin/main), uncommitted and untracked
-// files included. It runs none of them, so each can go through the machine's
-// heavy-command lock. Run each from the repository root.
+// Prints the tests closest to the current change, and what the pull request and
+// main run instead. The change is what the branch changed since it left the
+// base (default origin/main), uncommitted and untracked files included. It runs
+// nothing itself. Run each command from the repository root.
 //
 //   cd frontend && bun run tests:for-change [base]
 
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { SHARED, SPEC_MAP } from './spec-map'
-import { GO_LIST_FORMAT, parseGoList, planTests, renderPlan } from './tests-for-change-core'
+import { SPEC_MAP } from './spec-map'
+import { planTests, renderPlan } from './tests-for-change-core'
 
 /** The files planTests reads: see Change.sources. */
-const SOURCES = /(?:\.test\.tsx?|_test\.go)$|^frontend\/e2e\/.*\.ts$|^scripts\/.*\.sh$/
+const SOURCES = /(?:\.test\.tsx?|_test\.go)$|^frontend\/e2e\/.*\.ts$/
 
 const run = (command: string, args: string[], cwd: string) => execFileSync(command, args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
 
@@ -40,17 +40,11 @@ const plan = planTests(
   {
     changed,
     exists,
-    // -e lists a package that does not build; the build step reports why.
-    goPackages: changed.some(p => p.startsWith('backend/'))
-      ? parseGoList(run('go', ['list', '-e', '-f', GO_LIST_FORMAT, './...'], join(root, 'backend')), root)
-      : null,
     sources: [...paths(['ls-files', '-z']), ...untracked]
       .filter(p => SOURCES.test(p) && exists(p))
       .map(path => ({ path, text: readFileSync(join(root, path), 'utf8') })),
   },
-  SPEC_MAP,
-  SHARED
+  SPEC_MAP
 )
 console.log(`# ${changed.length} changed file(s) since ${base}. Run from ${root}`)
-if (run('git', ['status', '--porcelain'], root)) console.log('# Commit first: the migration and shell checks do not see uncommitted files.')
 console.log(`\n${renderPlan(plan)}`)
