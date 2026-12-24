@@ -54,6 +54,25 @@ function groupByTier(artists: FestivalArtist[]): TierGroup[] {
 }
 
 /**
+ * Tier groups with each artist listed once, under the highest of their tiers.
+ * For a lineup shown without days, where an artist's second row (another day,
+ * or no known day) would read as a repeated name.
+ */
+function groupArtistsByHighestTier(artists: FestivalArtist[]): TierGroup[] {
+  const listed = new Set<number>()
+  return groupByTier(artists)
+    .map(({ tier, artists: tierArtists }) => ({
+      tier,
+      artists: tierArtists.filter((artist) => {
+        if (listed.has(artist.artist_id)) return false
+        listed.add(artist.artist_id)
+        return true
+      }),
+    }))
+    .filter((group) => group.artists.length > 0)
+}
+
+/**
  * Format a day date for display as a day header.
  */
 function formatDayLabel(dateStr: string): string {
@@ -79,7 +98,7 @@ export function FestivalLineup({ artists, multiDay = false }: FestivalLineupProp
         {
           date: null,
           label: '',
-          tiers: groupByTier(artists),
+          tiers: groupArtistsByHighestTier(artists),
         },
       ]
     }

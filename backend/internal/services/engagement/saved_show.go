@@ -13,13 +13,15 @@ import (
 	engagementm "psychic-homily-backend/internal/models/engagement"
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/shared"
+	"psychic-homily-backend/internal/services/signupsteps"
 )
 
 // SavedShowService handles saved show business logic
 // Backed by the generic user_bookmarks table via BookmarkService
 type SavedShowService struct {
-	db       *gorm.DB
-	bookmark *BookmarkService
+	db          *gorm.DB
+	bookmark    *BookmarkService
+	signupSteps *signupsteps.Recorder
 }
 
 // NewSavedShowService creates a new saved show service
@@ -33,10 +35,28 @@ func NewSavedShowService(database *gorm.DB) *SavedShowService {
 	}
 }
 
+// SetSignupSteps has every SaveShow counted as a possible first mark. Without it,
+// none is.
+func (s *SavedShowService) SetSignupSteps(recorder *signupsteps.Recorder) { s.signupSteps = recorder }
+
 // SaveShow saves a show to a user's list
 // Note: Unlike the original plan, this allows saving shows of any status (pending/approved/rejected)
 // as per user requirements
 func (s *SavedShowService) SaveShow(userID, showID uint) error {
+	if err := s.saveShow(userID, showID); err != nil {
+		return err
+	}
+	s.signupSteps.CountFirstMark(userID)
+	return nil
+}
+
+// SaveSubmittedShow saves a show for its submitter without counting a first
+// mark (contracts.SavedShowServiceInterface).
+func (s *SavedShowService) SaveSubmittedShow(userID, showID uint) error {
+	return s.saveShow(userID, showID)
+}
+
+func (s *SavedShowService) saveShow(userID, showID uint) error {
 	if s.db == nil {
 		return fmt.Errorf("database not initialized")
 	}
@@ -53,7 +73,6 @@ func (s *SavedShowService) SaveShow(userID, showID uint) error {
 	if err := s.bookmark.CreateBookmark(userID, engagementm.BookmarkEntityShow, showID, engagementm.BookmarkActionSave); err != nil {
 		return fmt.Errorf("failed to save show: %w", err)
 	}
-
 	return nil
 }
 
