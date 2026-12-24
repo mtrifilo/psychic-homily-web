@@ -49,14 +49,16 @@
 # This job is the one unattended reader of the production database: the owner
 # gave standing approval for it on 2026-12-23, read-only and totals only. It
 # runs scripts/accounts-snapshot.sh --production --totals-only, the only place
-# that passes both flags, which writes accounts-snapshot-<UTC date>-totals.md
+# that passes both flags, with the project Railway must report (nobody is there
+# to read the target line). That script writes accounts-snapshot-<UTC date>-totals.md
 # into the output directory; a doc already there for the day is kept and not
 # read again. The Railway CLI finds its project by the directory it runs in,
 # so this step runs in the main checkout, which must stay linked
 # (`railway status` there names the project), with the login in the home
 # directory. Its failure (logged out, not linked, a timeout) never stops the
-# growth read: the search and visit figures are written, the scorecard says the
-# accounts figures were not read, and the run is logged as failed so that the
+# growth read: the search and visit figures are written, the scorecard uses the
+# newest earlier totals doc, with its date, or says the accounts figures were
+# not read when there is none, and the run is logged as failed so that the
 # notification is posted.
 #
 # THE LOG
@@ -68,9 +70,9 @@
 # over, a notification that could not be posted). A failed entry is followed by
 # up to FAILURE_LINES indented "    | " lines of the read's own error output,
 # and as many of the accounts read's when that failed, with ASCII control
-# characters removed and the values of the variables in SECRET_NAMES and any
-# postgres:// URL replaced; no other value is scrubbed, and the log holds no
-# environment dump. To list runs, grep -E for ENTRY_PATTERN below (an error
+# characters removed and the values of the variables in SECRET_NAMES, any
+# postgres:// URL and the database's address replaced; no other value is
+# scrubbed, and the log holds no environment dump. To list runs, grep -E for ENTRY_PATTERN below (an error
 # line can contain " outcome=").
 #
 #   wrote           the read was written; path= names it.
@@ -127,6 +129,9 @@ ENTRY_PATTERN='^[0-9TZ:-]+ commit=[0-9a-f-]+ outcome='
 FAILURE_LINES=15
 # Variables whose values are replaced in everything that can reach the log.
 SECRET_NAMES=(VERCEL_API_KEY RAILWAY_TOKEN RAILWAY_API_TOKEN)
+# The Railway project the accounts read may reach; growth-read.sh requires the
+# same name in the doc's Target line.
+RAILWAY_PROJECT="psychic-homily"
 # The accounts read is stopped after this many seconds: a Railway CLI or a
 # connection that hangs must not hold back the growth read. The self-test
 # shortens it.
@@ -660,9 +665,11 @@ sys.exit(status if status >= 0 else 128 - status)
 ' "$@"
 }
 
-# redact <file>: replaces every secret this shell knows, and any postgres URL.
-# Nothing prints one today; this keeps a future message from carrying it into
-# the log.
+# redact <file>: replaces every secret this shell knows, any postgres URL, and
+# the database's address, which the accounts script and psql print to stderr
+# (`host H port P`, `connection to server at "H" (IP), port P`, `host name
+# "H"`). Nothing prints a secret today; this keeps a future message from
+# carrying one into the log.
 redact() {
   local text name
   [ -f "$1" ] || return 0
@@ -670,7 +677,11 @@ redact() {
   for name in "${SECRET_NAMES[@]}"; do
     [ -z "${!name:-}" ] || text="${text//"${!name}"/[$name]}"
   done
-  printf '%s\n' "$text" | LC_ALL=C sed -E 's#postgres(ql)?://[^[:space:]]*#[postgres URL]#g' >"$1"
+  printf '%s\n' "$text" | LC_ALL=C sed -E \
+    -e 's#postgres(ql)?://[^[:space:]]*#[postgres URL]#g' \
+    -e 's#host [^ ]+ port [0-9]+#host [address]#g' \
+    -e 's#server at "[^"]*"( \([^)]*\))?, port [0-9]+#server at [address]#g' \
+    -e 's#host name "[^"]*"#host name [address]#g' >"$1"
 }
 
 # read_accounts <worktree> <out> <run> <repo>: the accounts totals for the
@@ -683,7 +694,8 @@ read_accounts() {
     cd "$repo" || exit 1
     unset VERCEL_API_KEY
     with_limit "$ACCOUNTS_LIMIT_SECONDS" \
-      bash "$worktree/scripts/accounts-snapshot.sh" --production --totals-only --out "$out"
+      bash "$worktree/scripts/accounts-snapshot.sh" --production --totals-only \
+      --expect-project "$RAILWAY_PROJECT" --out "$out"
   ) </dev/null >/dev/null 2>"$run/accounts-stderr"
   status=$?
   redact "$run/accounts-stderr"

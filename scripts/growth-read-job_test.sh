@@ -85,6 +85,7 @@ mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Application Support" "$TMPD
 SECRET="stub-key-Zq7x-not-real"
 RAILWAY_SECRET="stub-token-Wv3k-not-real"
 DB_PASSWORD="stub-pass-Hn8r-not-real"
+DB_HOST="db.stub.invalid"
 JOB_PATH="/usr/bin:/bin:/usr/sbin:/sbin"
 LABEL="local.psychic-homily.growth-read"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
@@ -239,6 +240,9 @@ case "\$(cat "\$control/accounts-mode")" in
   write) echo "# accounts" >"\$out/accounts-snapshot-\$(date -u +%Y-%m-%d)-totals.md" ;;
   fail)
     echo "accounts-snapshot: railway variables failed for service Postgres in production; check 'railway whoami'" >&2
+    echo "target: production, host $DB_HOST port 6543, sslmode require" >&2
+    echo "psql: error: connection to server at \"$DB_HOST\" (192.0.2.7), port 6543 failed: timeout" >&2
+    echo "psql: error: could not translate host name \"$DB_HOST\" to address" >&2
     echo "with \$RAILWAY_TOKEN and postgres://u:$DB_PASSWORD@db.invalid/x in it" >&2
     exit 1 ;;
   hang) echo "accounts-snapshot: reading" >&2; sleep 300 & echo \$! >"\$control/accounts-child"; wait ;;
@@ -379,7 +383,7 @@ expect_clean_after_run() {
 }
 
 expect_no_secret_anywhere() {
-  if grep -rFq -e "$SECRET" -e "$RAILWAY_SECRET" -e "$DB_PASSWORD" -- "$OUT" "$STATE" "$NOTIFY_LOG" "$PLIST" 2>/dev/null; then
+  if grep -rFq -e "$SECRET" -e "$RAILWAY_SECRET" -e "$DB_PASSWORD" -e "$DB_HOST" -e "192.0.2.7" -- "$OUT" "$STATE" "$NOTIFY_LOG" "$PLIST" 2>/dev/null; then
     fail "the credential reached the log, the state directory, a notification or the plist"
   fi
 }
@@ -494,7 +498,7 @@ expect_clean_after_run
 expect_no_secret_anywhere
 # The accounts read: the script of the same worktree, run in the main checkout,
 # which is the directory the Railway CLI is linked from.
-grep -Fxq "args=--production --totals-only --out $OUT" "$CONTROL/accounts-calls" || fail "the accounts read got other arguments: $(cat "$CONTROL/accounts-calls")"
+grep -Fxq "args=--production --totals-only --expect-project psychic-homily --out $OUT" "$CONTROL/accounts-calls" || fail "the accounts read got other arguments: $(cat "$CONTROL/accounts-calls")"
 grep -Fxq "cwd=$MAIN" "$CONTROL/accounts-calls" || fail "the accounts read did not run in the main checkout: $(cat "$CONTROL/accounts-calls")"
 grep -Fq "script=$STATE/worktrees/" "$CONTROL/accounts-calls" || fail "the accounts read did not run origin/main's script: $(cat "$CONTROL/accounts-calls")"
 grep -Fxq "key=unset" "$CONTROL/accounts-calls" || fail "the accounts read got the Vercel key"
@@ -517,6 +521,9 @@ expect_status 1
 expect_entry "commit=${COMMIT_TWO:0:12} outcome=failed reason=$accounts_lost; the read itself: wrote path=$OUT/$DOC_NAME"
 expect_log_text "    | accounts-snapshot: railway variables failed for service Postgres in production; check 'railway whoami'"
 expect_log_text "    | with [RAILWAY_TOKEN] and [postgres URL] in it"
+expect_log_text "    | target: production, host [address], sslmode require"
+expect_log_text "    | psql: error: connection to server at [address] failed: timeout"
+expect_log_text "    | psql: error: could not translate host name [address] to address"
 expect_one_notification
 [ -f "$OUT/$DOC_NAME" ] || fail "the read was lost with the accounts figures"
 expect_clean_after_run

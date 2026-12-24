@@ -705,7 +705,8 @@ if accounts["state"] == "ok":
     line = f"Accounts figures: `{accounts['name']}`, a read-only, totals-only read of production dated {accounts['data']['date']}."
     if accounts["data"]["date"] != today:
         line += (f" **That is not today ({today}):** a week it does not cover says \"not read\", "
-                 "and \"too new\" means too new on its date.")
+                 "and \"too new\" and the accounts counted as measurable are as of its date. "
+                 "On a scheduled read, today's accounts read failed; see growth-read-job.log.")
     emit(line)
 elif accounts["state"] == "refused":
     emit(f"**The accounts figures were not read:** `{accounts['name']}` was found but refused ({accounts['reason']}).")

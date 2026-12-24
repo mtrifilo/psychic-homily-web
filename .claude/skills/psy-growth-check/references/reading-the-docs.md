@@ -1,7 +1,7 @@
 # How to read the three docs
 
 From `growth-read-<since>_<until>.md`, first:
-- **Weekly scorecard**, the first table: complete Monday weeks, newest last. Sign-ups, active, engaged and returned accounts come from the accounts totals doc named above the table (check its date); Google clicks and mobile impressions from the gsc doc; iOS visitor-days from the traffic doc. The previous window's weeks are there when it has any doc, or when the accounts were read.
+- **Weekly scorecard**, the first table: complete Monday weeks, newest last. Sign-ups, active, engaged and returned accounts come from the accounts totals doc named above the table (check its date: an earlier one means the accounts read did not run or failed for this read); Google clicks and mobile impressions from the gsc doc; iOS visitor-days from the traffic doc. The previous window's weeks are there when it has any doc, or when the accounts were read.
   - *Active*: visited on at least 2 days in the 28 days ending that Sunday. *Engaged*: active, and also saved, followed or had a calendar link read; "3+" means more may qualify. These windows overlap from week to week, so one good week lifts four rows.
   - *Returned*, "2 of 5": of the 5 accounts that signed up that week and can be measured, 2 came back within 7 (or 30) days. Fewer measured than signed up means the rest are too new or were not recorded. "0 of 0" is nobody to measure, not a bad week.
   - Words are never zeros: "not recorded", "too new", "not read", "not captured" (a snapshot doc from before the mobile and iOS series), "no days served", and "(partly recorded)", a figure that is too low because recording covers only part of the 28 days. Never compare a partly recorded row with a full one.

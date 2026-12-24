@@ -794,7 +794,7 @@ cp "$TMP/weekly-whole" "$STUB_TABLES/weekly.tsv"
 run "$OUT"
 expect_status 0
 read_doc "$OUT" 2026-11-09 2026-12-06
-expect_line "Accounts figures: \`accounts-snapshot-2026-12-05-totals.md\`, a read-only, totals-only read of production dated 2026-12-05. **That is not today (2026-12-12):** a week it does not cover says \"not read\", and \"too new\" means too new on its date."
+expect_line "Accounts figures: \`accounts-snapshot-2026-12-05-totals.md\`, a read-only, totals-only read of production dated 2026-12-05. **That is not today (2026-12-12):** a week it does not cover says \"not read\", and \"too new\" and the accounts counted as measurable are as of its date. On a scheduled read, today's accounts read failed; see growth-read-job.log."
 # The previous window has accounts figures but no snapshot docs.
 expect_line "| 2026-11-02 | 2 | 1 (partly recorded) | 0 (partly recorded) | 1 of 2 | 2 of 2 | not read | not read | not read |"
 expect_line "| 2026-11-23 | 7 | 9 | 5 | 0 of 0 | too new | 100 | 875 | 298 |"
@@ -835,6 +835,8 @@ CASE="the production Target line the reader requires is the one the accounts scr
 # shellcheck disable=SC2016 # the script's own source text
 grep -Fq 'TARGET_LABEL="production (Railway project \`$CONN_RAILWAY_PROJECT\`, environment \`$RAILWAY_ENVIRONMENT\`, ' "$SCRIPT_DIR/accounts-snapshot.sh" \
   || fail "accounts-snapshot.sh writes another Target line"
+grep -Fxq 'RAILWAY_PROJECT="psychic-homily"' "$SCRIPT_DIR/growth-read-job.sh" \
+  || fail "the job expects another Railway project than the reader"
 
 CASE="captures from before the mobile and iOS series say not captured"
 OUT="$TMP/scorecard-frozen"
