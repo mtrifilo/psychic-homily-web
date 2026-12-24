@@ -506,8 +506,9 @@ func (w *Watcher) announceNew(ctx context.Context, snap snapshot, now time.Time,
 }
 
 // announceBack sends a "back" notice for each regressed issue not already
-// marked regressed, or only marks it when there is no baseline yet, then
-// clears the marks of issues a list read whole no longer holds.
+// marked regressed that production saw in the trailing hour, or only marks it
+// when there is no baseline yet, then clears the marks of issues a list read
+// whole no longer holds.
 func (w *Watcher) announceBack(ctx context.Context, snap snapshot, baseline bool, now, readStart time.Time, stats *cycleStats) error {
 	stillRegressed := make([]int64, 0, len(snap.regressed))
 	for _, p := range snap.regressed {
@@ -522,7 +523,9 @@ func (w *Watcher) announceBack(ctx context.Context, snap snapshot, baseline bool
 			stats.recordedWithoutNotice++
 			continue
 		}
-		if !stats.budgetLeft() {
+		// Sentry reopens an issue for an event from any environment. One with
+		// no production event stays unclaimed until production sees it.
+		if snap.counts[p.shortID] == 0 || !stats.budgetLeft() {
 			continue
 		}
 		claimed, err := w.store.claimBack(ctx, p.id, now)
