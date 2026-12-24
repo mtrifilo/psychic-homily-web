@@ -40,6 +40,7 @@ const plan = planTests(
   {
     changed,
     exists,
+    ci: readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8').replace(/^\s*#.*$/gm, ''),
     sources: [...paths(['ls-files', '-z']), ...untracked]
       .filter(p => SOURCES.test(p) && exists(p))
       .map(path => ({ path, text: readFileSync(join(root, path), 'utf8') })),

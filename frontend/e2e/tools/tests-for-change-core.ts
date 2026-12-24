@@ -1,6 +1,6 @@
 import { CI_CHECKS } from './ci-checks'
 import { matchesAny } from './path-globs'
-import { directImportersOf, escapeRegExp, goTestNames, importersOf, namingAny, type SourceFile } from './source-readers'
+import { directImportersOf, escapeRegExp, goSuiteMethods, goSuiteStarter, goTestNames, hasBuildTag, importersOf, namingAny, type SourceFile } from './source-readers'
 
 /**
  * Splits the checks of a change by where they run: the closest tests here,
@@ -15,6 +15,8 @@ export interface Change {
   exists: (path: string) => boolean
   /** Every test file and everything under frontend/e2e, with its text. */
   sources: readonly SourceFile[]
+  /** The text of the pull request workflow, without its comments. */
+  ci: string
 }
 
 export interface Step {
@@ -27,7 +29,7 @@ export interface Plan {
   steps: Step[]
   /** What the pull request checks, so nobody runs it here. */
   onPullRequest: string[]
-  /** Changed code no test here covers. */
+  /** Changed files no test could be picked for by name or import. */
   untested: string[]
 }
 
@@ -36,6 +38,8 @@ const SCRIPT = /\.(ts|tsx|mts|js|jsx|mjs)$/
 const SPEC = /^frontend\/e2e\/(.+\.spec\.ts)$/
 const UNIT_TEST = /^frontend\/(?!e2e\/.*\.spec\.).+\.test\.(ts|tsx)$/
 const CODE = /^(frontend|backend)\/.*\.(go|ts|tsx|mts|js|jsx|mjs)$/
+/** Data a Go package embeds or reads. */
+const GO_DATA = /^backend\/(?:internal|cmd)\/.+(?<!\.go|\.md)$/
 const MIGRATIONS = ['backend/db/migrations/**']
 /** Holds the list every table with a users foreign key must be on. */
 const USER_FK_TEST = 'backend/internal/api/handlers/admin/test_fixtures_allowlist_test.go'
@@ -65,7 +69,7 @@ export function specsFor(changed: readonly string[], map: Record<string, readonl
  */
 export function closestTests(path: string, sources: readonly SourceFile[]): string[] {
   const go = path.endsWith('.go')
-  const tests = sources.filter(s => (go ? s.path.endsWith('_test.go') : UNIT_TEST.test(s.path)))
+  const tests = sources.filter(s => (go ? s.path.endsWith('_test.go') && !hasBuildTag(s.text) : UNIT_TEST.test(s.path)))
   if (tests.some(t => t.path === path)) return [path]
   const stem = escapeRegExp(path.replace(/\.\w+$/, ''))
   const named = new RegExp(go ? `^${stem}(_\\w+)?_test\\.go$` : `^${stem}(\\.[\\w-]+)*\\.test\\.tsx?$`)
@@ -73,25 +77,49 @@ export function closestTests(path: string, sources: readonly SourceFile[]): stri
   return own.length || go ? own : directImportersOf(path, tests)
 }
 
-/** One command per package, naming the tests of the given files. */
-function goCommands(files: readonly string[], sources: readonly SourceFile[]): string[] {
-  const byDir = new Map<string, Set<string>>()
+/**
+ * One command per package for the plain tests of the given files and one per
+ * suite for its methods: a -run pattern's second part filters every test the
+ * first part names. `unnamed` holds the files no command covers in full.
+ */
+function goCommands(files: readonly string[], sources: readonly SourceFile[]): { commands: string[]; unnamed: string[] } {
+  const plain = new Map<string, Set<string>>()
+  const suites = new Map<string, { dir: string; starter: string; methods: Set<string> }>()
+  const unnamed: string[] = []
   for (const { path, text } of sources.filter(s => files.includes(s.path))) {
-    const names = byDir.get(folderOf(path)) ?? new Set<string>()
-    goTestNames(text).forEach(n => names.add(n))
-    byDir.set(folderOf(path), names)
+    const dir = folderOf(path)
+    const names = new Set(goTestNames(text))
+    const siblings = sources.filter(s => s.path.endsWith('_test.go') && folderOf(s.path) === dir).map(s => s.text)
+    let complete = true
+    for (const [type, methods] of goSuiteMethods(text)) {
+      const starter = goSuiteStarter(type, siblings)
+      if (!starter) {
+        complete = false
+        continue
+      }
+      names.delete(starter)
+      const key = `${dir} ${starter}`
+      const suite = suites.get(key) ?? { dir, starter, methods: new Set<string>() }
+      methods.forEach(m => suite.methods.add(m))
+      suites.set(key, suite)
+    }
+    if (!complete || (!names.size && !goSuiteMethods(text).size)) unnamed.push(path)
+    if (names.size) plain.set(dir, new Set([...(plain.get(dir) ?? []), ...names]))
   }
-  return [...byDir]
-    .filter(([, names]) => names.size)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([dir, names]) => `(cd backend && go test -run '^(${[...names].sort().join('|')})$' ${shellArg(dir.replace(/^backend/, '.'))})`)
+  const oneOf = (names: Iterable<string>) => `^(${[...names].sort().join('|')})$`
+  const command = (dir: string, run: string) => `(cd backend && go test -run '${run}' ${shellArg(dir.replace(/^backend/, '.'))})`
+  return {
+    commands: [...[...plain].map(([dir, names]) => command(dir, oneOf(names))), ...[...suites.values()].map(s => command(s.dir, `^${s.starter}$/${oneOf(s.methods)}`))].sort(),
+    unnamed,
+  }
 }
 
 export function planTests(change: Change, map: Record<string, readonly string[]>): Plan {
   const { changed, exists, sources } = change
   const present = changed.filter(exists)
   const closest = new Map(present.filter(p => CODE.test(p) && !SPEC.test(p)).map(p => [p, closestTests(p, sources)]))
-  const readers = namingAny(changed, sources)
+  // The planner's own test names paths as examples.
+  const readers = namingAny(changed, sources.filter(s => s.path !== SPEC_MAP_TEST && !hasBuildTag(s.text)))
   const near = [...new Set([...closest.values()].flat().concat(readers))].sort()
   const steps: Step[] = []
 
@@ -105,32 +133,42 @@ export function planTests(change: Change, map: Record<string, readonly string[]>
 
   const go = near.filter(p => p.endsWith('_test.go'))
   if (changed.some(p => matchesAny(p, MIGRATIONS))) go.push(USER_FK_TEST)
-  for (const command of goCommands(go, sources)) steps.push({ why: 'Go tests', command })
+  const { commands, unnamed } = goCommands(go, sources)
+  for (const command of commands) steps.push({ why: 'Go tests', command })
+  const selfTests = selfTestsOf(changed, exists)
+  for (const test of selfTests.filter(t => !change.ci.includes(t))) steps.push({ why: 'script self-test, which CI does not run', command: `bash ${shellArg(test)}` })
 
   const specs = specsFor(changed.filter(p => !SPEC.test(p) || exists(p)), map, sources.filter(s => s.path.startsWith('frontend/e2e/')))
   if (specs.length) {
     steps.push({ why: 'browser specs that reach a changed path: only the ones whose flow you changed', command: `(cd frontend && bun run test:e2e ${args(specs.map(s => `e2e/${s}`))})` })
   }
 
-  const covered = Object.values(map).flat()
-  const untested = [...closest].filter(([p, tests]) => !tests.length && !TEST_FILE.test(p) && !matchesAny(p, covered)).map(([p]) => p)
-  return { steps, onPullRequest: pullRequestChecks(changed), untested }
+  // A browser spec can stand in for a page's unit test, never for a Go test.
+  const covered = (p: string) => !p.endsWith('.go') && matchesAny(p, Object.values(map).flat())
+  const data = present.filter(p => GO_DATA.test(p) && !namingAny([p], sources).length)
+  const untested = [...closest].filter(([p, tests]) => (tests.length ? tests.some(t => unnamed.includes(t)) : !covered(p))).map(([p]) => p)
+  return { steps, onPullRequest: pullRequestChecks(changed, selfTests.some(t => change.ci.includes(t))), untested: [...untested, ...data].sort() }
 }
 
-function pullRequestChecks(changed: readonly string[]): string[] {
+/** The self-tests of the changed scripts: x_test.sh for x.sh. */
+const selfTestsOf = (changed: readonly string[], exists: (path: string) => boolean) => [
+  ...new Set(changed.filter(p => /^scripts\/.+\.sh$/.test(p)).map(p => p.replace(/(?:_test)?\.sh$/, '_test.sh')).filter(exists)),
+]
+
+function pullRequestChecks(changed: readonly string[], selfTested: boolean): string[] {
   const checks: string[] = []
   if (changed.some(p => p.startsWith('frontend/'))) checks.push('frontend types and lint')
   if (changed.some(p => p.startsWith('backend/'))) checks.push('Go build and lint')
   checks.push(...CI_CHECKS.filter(c => changed.some(p => matchesAny(p, c.globs))).map(c => c.why))
-  if (changed.some(p => p.startsWith('scripts/'))) checks.push('script self-tests')
+  if (selfTested) checks.push('script self-tests')
   return checks
 }
 
 export function renderPlan({ steps, onPullRequest, untested }: Plan): string {
   const lines = steps.length
     ? ['# RUN HERE: only the tests of the behaviour you changed. Pick from these; drop any that does not exercise it.', '', ...steps.flatMap(s => [`# ${s.why}`, s.command, ''])]
-    : ['# RUN HERE: nothing. No local test covers this change.', '']
-  if (untested.length) lines.push('# No test is named after these, imports them or maps to them; check them by hand:', ...untested.map(p => `#   ${p}`), '')
+    : ['# RUN HERE: nothing. No test was found by name or import.', '']
+  if (untested.length) lines.push('# NO TEST FOUND by name or import. Look in the same folder for one that covers your change:', ...untested.map(p => `#   ${p}`), '')
   if (onPullRequest.length) lines.push('# THE PULL REQUEST CHECKS, so do not run here:', ...onPullRequest.map(c => `#   ${c}`), '# A stale generated file fails there: if you changed its source, regenerate it and commit it first.', '')
   lines.push('# MAIN RUNS every unit, Go and browser test after the merge.')
   return lines.join('\n')

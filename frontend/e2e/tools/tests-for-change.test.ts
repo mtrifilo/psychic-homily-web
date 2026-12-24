@@ -43,7 +43,7 @@ describe('browser specs', () => {
   })
 })
 
-const plan = (changed: string[], sources: SourceFile[] = [], exists: (p: string) => boolean = () => true) => planTests({ changed, exists, sources }, SPEC_MAP)
+const plan = (changed: string[], sources: SourceFile[] = [], exists: (p: string) => boolean = () => true) => planTests({ changed, exists, sources, ci: 'run: bash scripts/a_test.sh' }, SPEC_MAP)
 const commands = (...params: Parameters<typeof plan>) => plan(...params).steps.map(s => s.command)
 const file = (path: string, text = ''): SourceFile => ({ path, text })
 
@@ -86,6 +86,21 @@ describe('Go tests', () => {
     expect(commands(['backend/a/show.go'], [own, more, other])).toEqual(["(cd backend && go test -run '^(TestShow|TestShowMerge|TestShowSuite)$' ./a)"])
   })
 
+  it('of a suite run through the test that starts it, in whichever file that is', () => {
+    const starter = file('backend/a/label_test.go', 'func TestLabelSuite(t *testing.T) {\n\tif testing.Short() {\n\t}\n\tsuite.Run(t, new(LabelSuite))\n}\nfunc TestOther(t *testing.T) {\n\tsuite.Run(t, new(OtherSuite))\n}')
+    const methods = file('backend/a/label_roster_test.go', 'func (s *LabelSuite) TestB() {}\nfunc (s *LabelSuite) TestA() {}\nfunc TestPlain(t *testing.T) {}')
+    expect(commands(['backend/a/label_roster.go'], [starter, methods])).toEqual([
+      "(cd backend && go test -run '^(TestPlain)$' ./a)",
+      "(cd backend && go test -run '^TestLabelSuite$/^(TestA|TestB)$' ./a)",
+    ])
+    expect(plan(['backend/a/label_roster_test.go'], [methods]).untested).toEqual(['backend/a/label_roster_test.go'])
+  })
+
+  it('leave out a file with a build tag', () => {
+    const tagged = file('backend/a/show_test.go', '//go:build snapshot\n\nfunc TestShow(t *testing.T) {}')
+    expect(plan(['backend/a/show.go'], [tagged])).toMatchObject({ steps: [], untested: ['backend/a/show.go'] })
+  })
+
   it('include the user foreign key list for a migration', () => {
     const list = file('backend/internal/api/handlers/admin/test_fixtures_allowlist_test.go', 'func TestAllowlist(t *testing.T) {')
     expect(commands(['backend/db/migrations/1_x.up.sql'], [list, own])).toEqual(["(cd backend && go test -run '^(TestAllowlist)$' ./internal/api/handlers/admin)"])
@@ -111,6 +126,7 @@ describe('what does not run here', () => {
     ['backend/db/migrations/1_x.up.sql', 'migration order'],
     ['cli/src/a.ts', 'the ph CLI'],
     ['scripts/a.sh', 'script self-tests'],
+    ['scripts/a_test.sh', 'script self-tests'],
   ])('%s leaves "%s" to the pull request', (path, check) => {
     expect(plan([path]).onPullRequest).toContain(check)
   })
@@ -120,9 +136,20 @@ describe('what does not run here', () => {
     expect(commands(wide).filter(c => /typecheck|lint|go build|generate|\.\/\.\.\.|test:run|@smoke/.test(c))).toEqual([])
   })
 
-  it('a document needs nothing here', () => {
-    expect(renderPlan(plan(['README.md']))).toContain('RUN HERE: nothing')
+  it('a document needs nothing here, though the test of this command names one', () => {
+    const own = file('frontend/e2e/tools/tests-for-change.test.ts', "'README.md'")
+    expect(renderPlan(plan(['README.md'], [own]))).toContain('RUN HERE: nothing')
   })
+})
+
+it('runs a script self-test here only when CI does not', () => {
+  expect(commands(['scripts/a.sh'])).toEqual([])
+  expect(plan(['scripts/b.sh'])).toMatchObject({ steps: [{ command: 'bash scripts/b_test.sh' }], onPullRequest: ['shell lint'] })
+})
+
+it('names Go code a browser spec covers, and embedded data, when no Go test is found', () => {
+  const paths = ['backend/internal/services/catalog/show.go', 'backend/internal/services/geo/data/cities.tsv']
+  expect(plan(paths).untested).toEqual(paths)
 })
 
 it('names changed code that no test covers', () => {
@@ -149,7 +176,7 @@ it('knows every script CI runs', () => {
   const ci = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8').replace(/^\s*#.*$/gm, '')
   const scripts = [...new Set(ci.match(/scripts\/[\w./-]+\.(?:sh|ts|mjs)/g))]
   expect(scripts.length).toBeGreaterThan(10)
-  const listed = CI_CHECKS.flatMap(c => [...c.command.split(' '), ...c.globs])
+  const listed = CI_CHECKS.flatMap(c => [...(c.scripts ?? []), ...c.globs])
   const ownSelfTest = (script: string) => script.endsWith('_test.sh') && existsSync(join(ROOT, script.replace(/_test\.sh$/, '.sh')))
   expect(scripts.filter(s => !listed.includes(s) && !NOT_FOR_A_CHANGE.includes(s) && !ownSelfTest(s))).toEqual([])
 })
@@ -161,6 +188,8 @@ it('the command reads committed, edited and untracked files from git', () => {
     git('init', '-q', '-b', 'main')
     mkdirSync(join(repo, 'frontend/lib'), { recursive: true })
     writeFileSync(join(repo, 'frontend/lib/a.ts'), '')
+    mkdirSync(join(repo, '.github/workflows'), { recursive: true })
+    writeFileSync(join(repo, '.github/workflows/ci.yml'), '')
     git('add', '.')
     git('commit', '-qm', 'base')
     git('checkout', '-qb', 'work')
