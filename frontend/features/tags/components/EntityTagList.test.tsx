@@ -268,18 +268,17 @@ describe('EntityTagList top-5 cap and Wilson score sorting', () => {
     expect(tagLinks).toHaveLength(5)
   })
 
-  it('sorts tags by Wilson score (highest first)', () => {
+  // The server's order carries the tag's usage, which this response does not,
+  // so re-sorting here on the score alone would undo it. The fixture is in no
+  // order derivable from its own fields.
+  it('draws tags in the order the server returned them', () => {
     renderWithProviders(
       <EntityTagList entityType="artist" entityId={1} isAuthenticated={false} />
     )
 
-    const tagLinks = within(desktopRow()).getAllByRole('link')
-    // Expected order by wilson_score descending: punk(0.62), post-punk(0.60), rock(0.56), shoegaze(0.34), indie(0.21)
-    expect(tagLinks[0]).toHaveTextContent('punk')
-    expect(tagLinks[1]).toHaveTextContent('post-punk')
-    expect(tagLinks[2]).toHaveTextContent('rock')
-    expect(tagLinks[3]).toHaveTextContent('shoegaze')
-    expect(tagLinks[4]).toHaveTextContent('indie')
+    expect(
+      within(desktopRow()).getAllByRole('link').map(link => link.textContent)
+    ).toEqual(['rock', 'indie', 'punk', 'shoegaze', 'post-punk'])
   })
 
   it('shows "Show N more" button when tags exceed the cap', () => {
@@ -1325,10 +1324,7 @@ describe('EntityTagList mobile collapsible Sheet', () => {
     const mobileRow = screen.getByTestId('entity-tag-list-mobile-row')
     const tagLinks = within(mobileRow).getAllByRole('link')
     expect(tagLinks).toHaveLength(3)
-    // Wilson-score order is preserved: punk(0.62), post-punk(0.60), rock(0.56).
-    expect(tagLinks[0]).toHaveTextContent('punk')
-    expect(tagLinks[1]).toHaveTextContent('post-punk')
-    expect(tagLinks[2]).toHaveTextContent('rock')
+    expect(tagLinks.map(link => link.textContent)).toEqual(['rock', 'indie', 'punk'])
   })
 
   it('shows a "Show all tags" chip in the mobile row with the hidden count', () => {

@@ -1,11 +1,13 @@
 package catalog
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -208,7 +210,8 @@ func (s *TagService) GetTagBySlug(slug string) (*catalogm.Tag, error) {
 	return &tag, nil
 }
 
-// ListTags retrieves tags with optional filtering and sorting.
+// ListTags retrieves tags with optional filtering and sorting. search matches
+// names and aliases on SearchTags' terms.
 //
 // When entityType is non-empty, the returned tags' UsageCount is replaced with
 // the count of entity_tags rows for that specific entity type (per PSY-484).
@@ -238,7 +241,7 @@ func (s *TagService) ListTags(category string, search string, parentID *uint, so
 		query = query.Where("category = ?", category)
 	}
 	if search != "" {
-		query = query.Where("LOWER(name) LIKE LOWER(?)", shared.LikePattern(search))
+		query = query.Where(tagSearchMatchSQL, newTagSearch(search).binds())
 	}
 	if parentID != nil {
 		query = query.Where("parent_id = ?", *parentID)
@@ -247,6 +250,13 @@ func (s *TagService) ListTags(category string, search string, parentID *uint, so
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, fmt.Errorf("failed to count tags: %w", err)
+	}
+
+	// The closest matches lead whichever sort was asked for.
+	if search != "" {
+		query = query.Select(tagSearchSelectSQL, newTagSearch(search).binds()).Order(tagSearchOrderSQL)
+	} else {
+		query = query.Select("tags.*")
 	}
 
 	switch sort {
@@ -262,7 +272,7 @@ func (s *TagService) ListTags(category string, search string, parentID *uint, so
 		// See tag_counts.go.
 		counts := s.visibleTagUsageCountQuery(entityType, cities)
 		join, joinArgs := counts.leftJoin("tags.id")
-		query = query.Select("tags.*").Joins(join, joinArgs...).Order(tagUsageCountOrderBySQL())
+		query = query.Joins(join, joinArgs...).Order(tagUsageCountOrderBySQL())
 	}
 
 	if limit <= 0 {
@@ -466,36 +476,25 @@ func (s *TagService) AddTagToEntity(tagID uint, tagName string, entityType strin
 		}
 		tag = &t
 	} else if tagName != "" {
-		// Try alias resolution first, then name lookup
-		resolved, err := s.ResolveAlias(tagName)
+		// Before any creation gate: applying a tag that exists is not creating
+		// one, whatever the caller typed for it.
+		existing, err := s.findTagByTypedName(tagName, category)
 		if err != nil {
-			return nil, fmt.Errorf("failed to resolve tag: %w", err)
+			return nil, err
 		}
-		if resolved != nil {
-			tag = resolved
-		} else {
-			// Try direct name match
-			var t catalogm.Tag
-			if err := s.db.Where("LOWER(name) = LOWER(?)", tagName).First(&t).Error; err != nil {
-				if errors.Is(err, gorm.ErrRecordNotFound) {
-					// Tag not found — create inline if user has permission
-					loaded, loadErr := s.loadCallerTier(userID)
-					if loadErr != nil {
-						return nil, loadErr
-					}
-					caller = loaded
-					newTag, createErr := s.createTagInline(tagName, category, caller)
-					if createErr != nil {
-						return nil, createErr
-					}
-					tag = newTag
-					createdInline = true
-				} else {
-					return nil, fmt.Errorf("failed to find tag by name: %w", err)
-				}
-			} else {
-				tag = &t
+		tag = existing
+		if tag == nil {
+			loaded, loadErr := s.loadCallerTier(userID)
+			if loadErr != nil {
+				return nil, loadErr
 			}
+			caller = loaded
+			created, createErr := s.createTagInline(tagName, category, caller)
+			if createErr != nil {
+				return nil, createErr
+			}
+			tag = created
+			createdInline = true
 		}
 	} else {
 		return nil, fmt.Errorf("tag_id or tag_name is required")
@@ -503,9 +502,8 @@ func (s *TagService) AddTagToEntity(tagID uint, tagName string, entityType strin
 
 	// The RESOLVED tag's STORED category governs, not the category on the
 	// request: the request's category is a hint for inline creation, and a
-	// caller naming an existing tag may send any category or none. Naming an
-	// existing tag reaches here through createTagInline's duplicate lookup, so
-	// this gate is the one that governs every application.
+	// caller naming an existing tag may send any category or none. This gate is
+	// the one that governs every application.
 	//
 	// The caller's row is read only when the category can refuse, so an
 	// ungated application stays the write it was.
@@ -584,11 +582,59 @@ func (s *TagService) loadCallerTier(userID uint) (*authm.User, error) {
 	return &user, nil
 }
 
-// createTagInline creates a new tag as part of the AddTagToEntity flow, or
-// returns the existing tag the name resolves to.
+// findTagByTypedName returns the existing tag a typed name means, or nil.
 //
-// The creation-tier refusal applies to the whole call. The two below it sit
-// after the duplicate lookup, so they refuse only an actual create.
+// Keys are tried in priority order. An exact alias or stored name wins, then the
+// normalized form (rows stored slug-shaped before names were kept as typed).
+// None of those is scoped by category. The rest match only within the REQUESTED
+// category: the derived slug, then the name and the aliases with spacing and
+// punctuation ignored. They are loose enough that, unscoped, a crew tag would
+// answer a genre request, and the endpoint returns no body to say so.
+func (s *TagService) findTagByTypedName(typed, category string) (*catalogm.Tag, error) {
+	name := strings.TrimSpace(typed)
+	resolved, err := s.ResolveAlias(name)
+	if err != nil || resolved != nil {
+		return resolved, err
+	}
+
+	lookups := []*gorm.DB{s.db.Where("LOWER(name) = LOWER(?)", name)}
+	if normalized := NormalizeTagName(name); len(normalized) >= minNormalizedTagNameLength {
+		binds := newTagSearch(name).binds()
+		category = inlineTagCategory(category)
+		lookups = append(lookups,
+			s.db.Where("LOWER(name) = LOWER(?)", normalized),
+			s.db.Where("slug = ? AND category = ?", utils.GenerateSlug(normalized), category),
+			s.db.Where("category = ?", category).Where(foldedTagTextSQL("tags.name")+" = @folded", binds),
+			s.db.Where("category = ?", category).Where(tagAliasExistsSQL(foldedTagTextSQL("alias")+" = @folded"), binds),
+		)
+	}
+	for _, lookup := range lookups {
+		var found []catalogm.Tag
+		if err := lookup.Order("id ASC").Limit(1).Find(&found).Error; err != nil {
+			return nil, fmt.Errorf("failed to find tag by name: %w", err)
+		}
+		if len(found) > 0 {
+			return &found[0], nil
+		}
+	}
+	return nil, nil
+}
+
+// minNormalizedTagNameLength is the shortest normalized name that may be
+// created or matched loosely.
+const minNormalizedTagNameLength = 2
+
+// inlineTagCategory is the category an inline request means when it names none.
+func inlineTagCategory(category string) string {
+	if category == "" {
+		return catalogm.TagCategoryOther
+	}
+	return category
+}
+
+// createTagInline creates a new tag as part of the AddTagToEntity flow,
+// recording user as its creator. The caller has already established, through
+// findTagByTypedName, that the name means no existing tag.
 func (s *TagService) createTagInline(tagName string, category string, user *authm.User) (*catalogm.Tag, error) {
 	// Gate on trust tier: new_user cannot create tags
 	if user.UserTier == "new_user" && !user.IsAdmin {
@@ -597,11 +643,10 @@ func (s *TagService) createTagInline(tagName string, category string, user *auth
 
 	// The NAME is stored as typed, trimmed; the SLUG is derived from it. Same
 	// split as CreateTag, so a tag reads the same whichever path minted it. The
-	// normalized form is not stored, but it still bounds the name and keys the
-	// duplicate lookup below.
+	// normalized form is not stored, but it still bounds the name.
 	name := strings.TrimSpace(tagName)
 	normalized := NormalizeTagName(name)
-	if len(normalized) < 2 {
+	if len(normalized) < minNormalizedTagNameLength {
 		return nil, apperrors.ErrTagNameInvalid("must be at least 2 characters after normalization")
 	}
 	if len(normalized) > 50 {
@@ -614,33 +659,9 @@ func (s *TagService) createTagInline(tagName string, category string, user *auth
 		return nil, apperrors.ErrTagNameInvalid(fmt.Sprintf("must be %d characters or fewer", catalogm.MaxTagNameLength))
 	}
 
-	// Default category
-	if category == "" {
-		category = "other"
-	}
+	category = inlineTagCategory(category)
 	if !catalogm.IsValidTagCategory(category) {
 		return nil, fmt.Errorf("invalid tag category: %s", category)
-	}
-
-	// Duplicate lookup, in priority order, one key per query because the keys
-	// can match different rows and a single ordered OR is not something GORM's
-	// Order accepts as an expression. The stored NAME wins (the unique index on
-	// LOWER(name) is what the insert below would trip), then the NORMALIZED form
-	// (rows stored slug-shaped before names were kept as typed), then the derived
-	// SLUG scoped to the REQUESTED category: slugs are globally unique, so an
-	// unscoped slug key would answer a locale request with a crew tag that derives
-	// the same slug, and this endpoint returns no body to say so. Out of category
-	// the create below falls back to a suffixed slug.
-	baseSlug := utils.GenerateSlug(normalized)
-	var existing catalogm.Tag
-	if err := s.db.Where("LOWER(name) = LOWER(?)", name).Order("id ASC").First(&existing).Error; err == nil {
-		return &existing, nil
-	}
-	if err := s.db.Where("LOWER(name) = LOWER(?)", normalized).Order("id ASC").First(&existing).Error; err == nil {
-		return &existing, nil
-	}
-	if err := s.db.Where("slug = ? AND category = ?", baseSlug, category).Order("id ASC").First(&existing).Error; err == nil {
-		return &existing, nil
 	}
 
 	// The membership gate precedes the mint gate because the mint refusal tells
@@ -650,28 +671,27 @@ func (s *TagService) createTagInline(tagName string, category string, user *auth
 		return nil, err
 	}
 
-	// Admin-mint gate, placed AFTER the duplicate lookup above so it refuses
-	// only an actual CREATE. A caller naming a crew tag that already exists
-	// returns through that lookup and is applied like any other tag, subject to
-	// the membership gate that governs every application.
+	// Admin-mint gate. It refuses only an actual CREATE: a caller naming a crew
+	// tag that already exists never reaches here, and is subject to the
+	// membership gate that governs every application.
 	if catalogm.IsAdminMintOnlyTagCategory(category) && !user.IsAdmin {
 		return nil, apperrors.ErrTagCategoryAdminOnly(category)
 	}
 
-	// The suffixing branch is reachable only against a row the lookup above
-	// cannot see, which is a row whose slug was not derived from its name. The
-	// unique index on tags.slug is what makes the call load-bearing anyway.
-	slug := utils.GenerateUniqueSlug(baseSlug, func(candidate string) bool {
+	// Slugs are unique across categories while the duplicate lookup's slug key is
+	// scoped to one, so a tag of another category may hold the base slug.
+	slug := utils.GenerateUniqueSlug(utils.GenerateSlug(normalized), func(candidate string) bool {
 		var count int64
 		s.db.Model(&catalogm.Tag{}).Where("slug = ?", candidate).Count(&count)
 		return count > 0
 	})
 
 	tag := &catalogm.Tag{
-		Name:       name,
-		Slug:       slug,
-		Category:   category,
-		IsOfficial: false,
+		Name:            name,
+		Slug:            slug,
+		Category:        category,
+		IsOfficial:      false,
+		CreatedByUserID: &user.ID,
 	}
 
 	if err := s.db.Create(tag).Error; err != nil {
@@ -815,8 +835,63 @@ func (s *TagService) deleteTagApplication(application *catalogm.EntityTag) error
 	})
 }
 
-// ListEntityTags lists all tags on an entity with vote counts.
-// Pass userID=0 for unauthenticated requests.
+// entityTagVotes is the votes on one tag of one entity. UserVote is the
+// caller's own, nil when there is none.
+type entityTagVotes struct {
+	TagID     uint
+	Upvotes   int
+	Downvotes int
+	UserVote  *int
+}
+
+// entityTagVotesByTag reads the votes on every tag of an entity, keyed by tag.
+// A tag with no votes is absent.
+func (s *TagService) entityTagVotesByTag(entityType string, entityID, userID uint) (map[uint]entityTagVotes, error) {
+	var rows []entityTagVotes
+	err := s.db.Model(&catalogm.TagVote{}).
+		Select(`tag_id,
+			COUNT(*) FILTER (WHERE vote = 1) AS upvotes,
+			COUNT(*) FILTER (WHERE vote = -1) AS downvotes,
+			MAX(vote) FILTER (WHERE user_id = ?) AS user_vote`, userID).
+		Where("entity_type = ? AND entity_id = ?", entityType, entityID).
+		Group("tag_id").
+		Scan(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("failed to count entity tag votes: %w", err)
+	}
+	byTag := make(map[uint]entityTagVotes, len(rows))
+	for _, row := range rows {
+		byTag[row.TagID] = row
+	}
+	return byTag, nil
+}
+
+// sortEntityTags is the order an entity's tags are drawn in, which decides the
+// ones a collapsed list shows: tags with more downvotes than upvotes last, then
+// by vote confidence, then by how widely the tag is used, then by name.
+//
+// usage is the VISIBLE count: ordering by the stored one would publish withheld
+// rows as a rank.
+func sortEntityTags(tags []contracts.EntityTagResponse, usage map[uint]int) {
+	netNegative := func(t contracts.EntityTagResponse) int {
+		if t.Downvotes > t.Upvotes {
+			return 1
+		}
+		return 0
+	}
+	slices.SortFunc(tags, func(a, b contracts.EntityTagResponse) int {
+		return cmp.Or(
+			cmp.Compare(netNegative(a), netNegative(b)),
+			cmp.Compare(b.WilsonScore, a.WilsonScore),
+			cmp.Compare(usage[b.TagID], usage[a.TagID]),
+			cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)),
+			cmp.Compare(a.TagID, b.TagID),
+		)
+	})
+}
+
+// ListEntityTags lists all tags on an entity with vote counts, in
+// sortEntityTags' order. Pass userID=0 for unauthenticated requests.
 func (s *TagService) ListEntityTags(entityType string, entityID uint, userID uint) ([]contracts.EntityTagResponse, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
@@ -831,26 +906,32 @@ func (s *TagService) ListEntityTags(entityType string, entityID uint, userID uin
 		return nil, fmt.Errorf("failed to list entity tags: %w", err)
 	}
 
+	votes, err := s.entityTagVotesByTag(entityType, entityID, userID)
+	if err != nil {
+		return nil, err
+	}
+	tagIDs := make([]uint, len(entityTags))
+	for i, et := range entityTags {
+		tagIDs[i] = et.TagID
+	}
+	usage, err := shared.ListedTagUsageCounts(s.db, tagIDs)
+	if err != nil {
+		return nil, fmt.Errorf("failed to count tag usage: %w", err)
+	}
+
 	responses := make([]contracts.EntityTagResponse, len(entityTags))
 	for i, et := range entityTags {
-		// Count votes
-		var upvotes, downvotes int64
-		s.db.Model(&catalogm.TagVote{}).
-			Where("tag_id = ? AND entity_type = ? AND entity_id = ? AND vote = 1", et.TagID, entityType, entityID).
-			Count(&upvotes)
-		s.db.Model(&catalogm.TagVote{}).
-			Where("tag_id = ? AND entity_type = ? AND entity_id = ? AND vote = -1", et.TagID, entityType, entityID).
-			Count(&downvotes)
-
+		tally := votes[et.TagID]
 		resp := contracts.EntityTagResponse{
 			TagID:       et.TagID,
 			Name:        et.Tag.Name,
 			Slug:        et.Tag.Slug,
 			Category:    et.Tag.Category,
 			IsOfficial:  et.Tag.IsOfficial,
-			Upvotes:     int(upvotes),
-			Downvotes:   int(downvotes),
-			WilsonScore: wilsonScore(int(upvotes), int(downvotes)),
+			Upvotes:     tally.Upvotes,
+			Downvotes:   tally.Downvotes,
+			WilsonScore: wilsonScore(tally.Upvotes, tally.Downvotes),
+			UserVote:    tally.UserVote,
 		}
 
 		// Attribution (PSY-479): always surface the FK + timestamp so the
@@ -868,18 +949,9 @@ func (s *TagService) ListEntityTags(entityType string, entityID uint, userID uin
 			resp.AddedByUsername = &username
 		}
 
-		// Include user's vote if authenticated
-		if userID > 0 {
-			var vote catalogm.TagVote
-			err := s.db.Where("tag_id = ? AND entity_type = ? AND entity_id = ? AND user_id = ?",
-				et.TagID, entityType, entityID, userID).First(&vote).Error
-			if err == nil {
-				resp.UserVote = &vote.Vote
-			}
-		}
-
 		responses[i] = resp
 	}
+	sortEntityTags(responses, usage)
 
 	return responses, nil
 }
@@ -1208,8 +1280,9 @@ func (s *TagService) ResolveAlias(alias string) (*catalogm.Tag, error) {
 // Utility
 // ──────────────────────────────────────────────
 
-// SearchTags performs a case-insensitive search on tag names and aliases.
-// If category is non-empty, results are filtered to that category.
+// SearchTags searches tag names and aliases, ignoring case, spacing and
+// punctuation, closest matches first (see tagSearch). If category is non-empty,
+// results are filtered to that category.
 //
 // For each returned tag, MatchedAlias is populated with the specific alias
 // that matched the query when the match came through `tag_aliases` rather
@@ -1226,22 +1299,14 @@ func (s *TagService) SearchTags(query string, limit int, category string) ([]con
 		limit = 10
 	}
 
-	q := strings.ToLower(query)
-
-	// Search tags by name and by alias, dedup by tag ID.
-	// Group the OR conditions to ensure category filter applies to both.
-	pattern := shared.LikePattern(q)
-	db := s.db.Where(
-		s.db.Where("LOWER(name) LIKE ?", pattern).
-			Or("id IN (?)",
-				s.db.Model(&catalogm.TagAlias{}).Select("tag_id").Where("LOWER(alias) LIKE ?", pattern),
-			),
-	)
+	search := newTagSearch(query)
+	db := s.db.Where(tagSearchMatchSQL, search.binds())
 
 	if category != "" {
 		db = db.Where("category = ?", category)
 	}
 
+	// The closest matches lead. Equally close ones are
 	// ORDERED BY THE COUNT THIS RESPONSE WILL PRINT, on ListTags' terms: the raw
 	// column both SELECTED the rows (the limit is applied to that order) and
 	// ranked them, while the number rendered beside each is the visible count, so
@@ -1253,8 +1318,9 @@ func (s *TagService) SearchTags(query string, limit int, category string) ([]con
 
 	var tags []catalogm.Tag
 	err := db.Model(&catalogm.Tag{}).
-		Select("tags.*").
+		Select(tagSearchSelectSQL, search.binds()).
 		Joins(join, joinArgs...).
+		Order(tagSearchOrderSQL).
 		Order(tagUsageCountOrderBySQL()).
 		Limit(limit).
 		Find(&tags).Error
@@ -1276,34 +1342,28 @@ func (s *TagService) SearchTags(query string, limit int, category string) ([]con
 	aliasMatchIDs := make([]uint, 0, len(tags))
 	for i, tag := range tags {
 		results[i] = contracts.TagSearchResult{Tag: tag}
-		if !strings.Contains(strings.ToLower(tag.Name), q) {
+		if !search.containedIn(tag.Name) {
 			aliasMatchIDs = append(aliasMatchIDs, tag.ID)
 		}
 	}
 
 	if len(aliasMatchIDs) > 0 {
-		// Fetch matching aliases in one query, ordered so the first (lexicographic)
-		// match wins deterministically when a tag has multiple matching aliases.
+		// Alphabetical, so the pick is the same on every read when a tag has
+		// several matching aliases.
 		var aliases []catalogm.TagAlias
-		err := s.db.Where("tag_id IN ? AND LOWER(alias) LIKE ?", aliasMatchIDs, pattern).
+		err := s.db.Where("tag_id IN ?", aliasMatchIDs).
 			Order("tag_id, alias ASC").
 			Find(&aliases).Error
 		if err != nil {
 			return nil, fmt.Errorf("failed to load matching aliases: %w", err)
 		}
 
-		matchedByTag := make(map[uint]string, len(aliases))
+		aliasesByTag := make(map[uint][]catalogm.TagAlias, len(aliasMatchIDs))
 		for _, a := range aliases {
-			if _, seen := matchedByTag[a.TagID]; seen {
-				continue
-			}
-			matchedByTag[a.TagID] = a.Alias
+			aliasesByTag[a.TagID] = append(aliasesByTag[a.TagID], a)
 		}
-
 		for i := range results {
-			if alias, ok := matchedByTag[results[i].Tag.ID]; ok {
-				results[i].MatchedAlias = alias
-			}
+			results[i].MatchedAlias = search.matchedAlias(aliasesByTag[results[i].Tag.ID])
 		}
 	}
 
