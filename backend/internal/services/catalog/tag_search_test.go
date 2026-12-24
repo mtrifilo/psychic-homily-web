@@ -1,10 +1,13 @@
 package catalog
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
 
 	apperrors "psychic-homily-backend/internal/errors"
 	catalogm "psychic-homily-backend/internal/models/catalog"
+	communitym "psychic-homily-backend/internal/models/community"
 )
 
 // createNumberedArtist is createArtist for a name reused within a test.
@@ -12,6 +15,15 @@ func (suite *TagServiceIntegrationTestSuite) createNumberedArtist(name string) u
 	var n int64
 	suite.Require().NoError(suite.db.Model(&catalogm.Artist{}).Count(&n).Error)
 	return suite.createArtist(fmt.Sprintf("%s %d", name, n))
+}
+
+func (suite *TagServiceIntegrationTestSuite) createPrivateCollection(creatorID uint, n int) uint {
+	coll := &communitym.Collection{
+		Title: "Private", Slug: fmt.Sprintf("private-%d-%d", creatorID, n), CreatorID: creatorID, DisplayMode: "unranked",
+	}
+	suite.Require().NoError(suite.db.Create(coll).Error)
+	suite.Require().NoError(suite.db.Model(coll).Update("is_public", false).Error)
+	return coll.ID
 }
 
 // tagSearchNames runs one query through both searches and requires them to
@@ -80,10 +92,66 @@ func (suite *TagServiceIntegrationTestSuite) TestTagSearch_PunctuationOnlyQueryM
 		"_":   nil,
 		"-":   {"c-pop"},
 		"c++": nil,
+		// Long enough for the spelling pattern, and all operators to it.
+		"c+++": nil,
+		"((((": nil,
+		"****": nil,
+		"....": nil,
+		"p|||": nil,
+		"[[]]": nil,
 	} {
 		picker, _ := suite.tagSearchNames(query)
 		suite.Assert().Equal(want, picker, query)
 	}
+}
+
+// Dropping punctuation must not make a short name part of longer ones, nor run
+// two words together. A wrong hit is what the picker applies on Enter, and any
+// hit hides its offer to create the tag.
+func (suite *TagServiceIntegrationTestSuite) TestTagSearch_FoldingAddsNoUnrelatedMatches() {
+	for _, name := range []string{"hardcore", "Latin American", "ukulele", "alt rap", "D.I.Y."} {
+		suite.createTag(name, "genre")
+	}
+	for _, query := range []string{"D.C.", "L.A.", "U.K.", "trap", "t-rap"} {
+		picker, _ := suite.tagSearchNames(query)
+		suite.Assert().Empty(picker, query)
+	}
+	picker, _ := suite.tagSearchNames("DIY")
+	suite.Assert().Equal([]string{"D.I.Y."}, picker)
+}
+
+// The alias credited in Go is one the SQL matched, whatever the characters, and
+// an alias that is the query beats one that contains it.
+func (suite *TagServiceIntegrationTestSuite) TestTagSearch_AliasCreditAgreesWithSQL() {
+	tag := suite.createTag("zzz", "genre")
+	for _, alias := range []string{"acid c++", "c++", "a drum & bass", "Drum & Bass", `odd [x]^y\z-w`, "caf\u00e9 noir"} {
+		_, err := suite.tagService.CreateAlias(tag.ID, alias)
+		suite.Require().NoError(err)
+	}
+	for query, want := range map[string]string{
+		"c++":         "c++",
+		"C++":         "c++",
+		"drum bass":   "Drum & Bass",
+		"m & b":       "a drum & bass",
+		"xyzw":        `odd [x]^y\z-w`,
+		`]^y\z`:       `odd [x]^y\z-w`,
+		"caf\u00e9-n": "caf\u00e9 noir",
+	} {
+		results, err := suite.tagService.SearchTags(query, 10, "")
+		suite.Require().NoError(err, query)
+		suite.Require().Len(results, 1, query)
+		suite.Assert().Equal(want, results[0].MatchedAlias, query)
+	}
+
+	every := "aZ" + tagTextIgnored + "\u00e9 9"
+	var folded string
+	suite.Require().NoError(suite.db.Raw("SELECT "+foldedTagTextSQL("v.text")+" FROM (VALUES (CAST(@text AS text))) AS v(text)",
+		map[string]any{"text": every, "ignored": tagTextIgnored}).Scan(&folded).Error)
+	suite.Assert().Equal(foldTagText(strings.ToLower(every)), folded)
+
+	results, err := suite.tagService.SearchTags(strings.Repeat("long query ", 18), 10, "")
+	suite.Require().NoError(err)
+	suite.Assert().Empty(results)
 }
 
 // Closeness outranks use, and use still orders tags of equal closeness.
@@ -114,8 +182,9 @@ func (suite *TagServiceIntegrationTestSuite) TestTagSearch_ExactMatchFirst() {
 		"synthpop":  {"synthpop", "synth-pop", "synth pop"},
 		"synth pop": {"synth pop", "synth-pop", "synthpop"},
 		"rock":      {"dream pop", "punk rock", "indie rock", "krautrock"},
-		// "punk rock" matches only across its space.
-		"kr": {"krautrock", "punk rock"},
+		// Letters that meet only across a space are not a match.
+		"kr":    {"krautrock"},
+		"krock": nil,
 	} {
 		picker, browse := suite.tagSearchNames(query)
 		suite.Assert().Equal(want, picker, query)
@@ -140,6 +209,7 @@ func (suite *TagServiceIntegrationTestSuite) TestAddTagToEntity_NewUserReachesEx
 	user := suite.createTestUserWithTier("variant-new", "new_user")
 	postPunk := suite.createTag("post-punk", "genre")
 	hipHop := suite.createTag("hip hop", "genre")
+	tempe := suite.createTag("Tempe, AZ", "locale")
 	jungle := suite.createTag("jungle", "genre")
 	_, err := suite.tagService.CreateAlias(jungle.ID, "drum & bass")
 	suite.Require().NoError(err)
@@ -155,6 +225,13 @@ func (suite *TagServiceIntegrationTestSuite) TestAddTagToEntity_NewUserReachesEx
 		" drum-bass ":   jungle.ID,
 	} {
 		et, err := suite.tagService.AddTagToEntity(0, typed, "artist", suite.createNumberedArtist("Variant Band"), user.ID, "genre")
+		suite.Require().NoError(err, typed)
+		suite.Assert().Equal(want, et.TagID, typed)
+	}
+
+	// A request that names no category reaches every descriptive one.
+	for typed, want := range map[string]uint{"hiphop": hipHop.ID, "tempe az": tempe.ID, "drum-bass": jungle.ID} {
+		et, err := suite.tagService.AddTagToEntity(0, typed, "artist", suite.createNumberedArtist("Variant Band"), user.ID, "")
 		suite.Require().NoError(err, typed)
 		suite.Assert().Equal(want, et.TagID, typed)
 	}
@@ -179,8 +256,11 @@ func (suite *TagServiceIntegrationTestSuite) TestAddTagToEntity_VariantLookupKee
 	before := suite.countTags()
 
 	for _, typed := range []string{"desert-trash", "deserttrash", "dt presents"} {
-		_, err := suite.tagService.AddTagToEntity(0, typed, "artist", suite.createNumberedArtist("Crew Variant"), newUser.ID, catalogm.TagCategoryGenre)
-		suite.requireTagErrorCode(err, apperrors.CodeTagCreationForbidden, typed)
+		var err error
+		for _, category := range []string{catalogm.TagCategoryGenre, ""} {
+			_, err = suite.tagService.AddTagToEntity(0, typed, "artist", suite.createNumberedArtist("Crew Variant"), newUser.ID, category)
+			suite.requireTagErrorCode(err, apperrors.CodeTagCreationForbidden, typed)
+		}
 
 		for _, userID := range []uint{newUser.ID, contributor.ID} {
 			_, err = suite.tagService.AddTagToEntity(0, typed, "artist", suite.createNumberedArtist("Crew Variant"), userID, catalogm.TagCategoryCrew)
@@ -213,6 +293,37 @@ func (suite *TagServiceIntegrationTestSuite) TestAddTagToEntity_InlineCreate_Sav
 	suite.Assert().Equal(creator.ID, *tag.CreatedByUserID)
 }
 
+// The creator is saved whatever they tagged, and named only where that says
+// nothing the reader could not already see.
+func (suite *TagServiceIntegrationTestSuite) TestGetTagDetail_CreatorNamedOnlyWhenPublic() {
+	creator := suite.createTestUserWithUsername("private-creator", "privatecreator")
+	suite.Require().NoError(suite.db.Model(creator).Update("user_tier", "contributor").Error)
+	et, err := suite.tagService.AddTagToEntity(0, "secret sound", "collection", suite.createPrivateCollection(creator.ID, 0), creator.ID, "genre")
+	suite.Require().NoError(err)
+
+	creditedID := func() *uint {
+		resp, err := suite.tagService.GetTagDetail(et.TagID)
+		suite.Require().NoError(err)
+		if resp.CreatedByUserID == nil {
+			suite.Assert().Nil(resp.CreatedBy)
+			suite.Assert().Nil(resp.CreatedByUsername)
+		} else {
+			suite.Require().NotNil(resp.CreatedBy)
+			suite.Assert().Equal("privatecreator", resp.CreatedBy.Username)
+		}
+		return resp.CreatedByUserID
+	}
+	suite.Assert().Nil(creditedID(), "only a private collection carries the tag")
+
+	_, err = suite.tagService.AddTagToEntity(et.TagID, "", "artist", suite.createNumberedArtist("Public Band"), creator.ID, "")
+	suite.Require().NoError(err)
+	suite.Require().NotNil(creditedID())
+	suite.Assert().Equal(creator.ID, *creditedID())
+
+	suite.Require().NoError(suite.db.Model(creator).Update("privacy_settings", json.RawMessage(`{"contributions":"hidden"}`)).Error)
+	suite.Assert().Nil(creditedID(), "the creator hides their contributions")
+}
+
 func (suite *TagServiceIntegrationTestSuite) TestListEntityTags_Order() {
 	user := suite.createTestUser("order-tagger")
 	voters := []uint{user.ID, suite.createTestUser("order-b").ID, suite.createTestUser("order-c").ID}
@@ -221,7 +332,9 @@ func (suite *TagServiceIntegrationTestSuite) TestListEntityTags_Order() {
 	for _, fixture := range []struct {
 		name      string
 		otherUses int
-		votes     []bool
+		// On private collections, which must not lift the tag.
+		privateUses int
+		votes       []bool
 	}{
 		{name: "disputed popular", otherUses: 3, votes: []bool{true, false, false}},
 		{name: "downvoted", otherUses: 2, votes: []bool{false}},
@@ -229,12 +342,17 @@ func (suite *TagServiceIntegrationTestSuite) TestListEntityTags_Order() {
 		{name: "Ambient"},
 		{name: "used", otherUses: 1},
 		{name: "upvoted", votes: []bool{true}},
+		{name: "private use", privateUses: 4},
 	} {
 		tag := suite.createTag(fixture.name, "genre")
 		_, err := suite.tagService.AddTagToEntity(tag.ID, "", "artist", artistID, user.ID, "")
 		suite.Require().NoError(err)
 		for range fixture.otherUses {
 			_, err := suite.tagService.AddTagToEntity(tag.ID, "", "artist", suite.createNumberedArtist("Other Band"), user.ID, "")
+			suite.Require().NoError(err)
+		}
+		for i := range fixture.privateUses {
+			_, err := suite.tagService.AddTagToEntity(tag.ID, "", "collection", suite.createPrivateCollection(user.ID, i), user.ID, "")
 			suite.Require().NoError(err)
 		}
 		for i, up := range fixture.votes {
@@ -255,5 +373,5 @@ func (suite *TagServiceIntegrationTestSuite) TestListEntityTags_Order() {
 			suite.Assert().Nil(tag.UserVote, tag.Name)
 		}
 	}
-	suite.Assert().Equal([]string{"upvoted", "used", "Ambient", "zither", "disputed popular", "downvoted"}, names)
+	suite.Assert().Equal([]string{"upvoted", "used", "Ambient", "private use", "zither", "disputed popular", "downvoted"}, names)
 }

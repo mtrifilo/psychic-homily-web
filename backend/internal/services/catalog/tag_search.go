@@ -1,10 +1,14 @@
 package catalog
 
 import (
+	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
 	catalogm "psychic-homily-backend/internal/models/catalog"
+	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/shared"
 )
 
@@ -32,26 +36,61 @@ func foldedTagTextSQL(column string) string {
 	return "TRANSLATE(LOWER(" + column + "), @ignored, '')"
 }
 
-// tagSearch is one typed query against tag names and aliases, as written and
-// folded.
-type tagSearch struct {
-	raw    string
-	folded string
+// minFoldedContainsLength is the shortest folded query that matches part of a
+// longer name. A shorter one still matches a whole name: "dc" is "D.C.", and is
+// not the start of every tag beginning with those letters.
+const minFoldedContainsLength = 4
+
+// matchesNothing is a pattern no text satisfies, in Postgres and in Go.
+const matchesNothing = "a^"
+
+// foldedPrefixPattern matches text that spells folded from the start of a word,
+// with any ignored characters between its letters. The word start is what keeps
+// "trap" from matching "alt rap", where only dropping the space puts the letters
+// side by side.
+//
+// The ignored set covers every ASCII punctuation character, so nothing left in
+// folded is a regular-expression operator. The syntax used means the same to
+// Postgres and to Go.
+func foldedPrefixPattern(folded string) string {
+	length := utf8.RuneCountInString(folded)
+	if length < minFoldedContainsLength || length > catalogm.MaxTagNameLength {
+		return matchesNothing
+	}
+	var class strings.Builder
+	for _, r := range tagTextIgnored {
+		if strings.ContainsRune(`\]^-[`, r) {
+			class.WriteByte('\\')
+		}
+		class.WriteRune(r)
+	}
+	letters := strings.Split(folded, "")
+	return "(?:^|[" + class.String() + "])" + strings.Join(letters, "["+class.String()+"]*")
 }
 
-// newTagSearch lowercases and trims the query. A query that folds to fewer than
-// two characters is matched only as written: "c++" folds to "c", which nearly
-// every tag contains.
+// tagSearch is one typed query against tag names and aliases, as written and
+// folded. Case is folded by whichever side compares, so the two operands always
+// go through the same LOWER.
+type tagSearch struct {
+	raw     string
+	folded  string
+	pattern string
+}
+
+// newTagSearch trims the query. One that folds to fewer than two characters is
+// matched only as written: "c++" is not the tag "c".
 func newTagSearch(query string) tagSearch {
-	raw := strings.ToLower(strings.TrimSpace(query))
+	raw := strings.TrimSpace(query)
 	if raw == "" {
 		raw = query
 	}
 	folded := foldTagText(raw)
+	// Built before the fallback below, which puts punctuation back.
+	pattern := foldedPrefixPattern(folded)
 	if utf8.RuneCountInString(folded) < 2 {
 		folded = raw
 	}
-	return tagSearch{raw: raw, folded: folded}
+	return tagSearch{raw: raw, folded: folded, pattern: pattern}
 }
 
 // binds are the named arguments of tagSearchMatchSQL and tagSearchSelectSQL.
@@ -61,7 +100,7 @@ func (q tagSearch) binds() map[string]any {
 		"raw":            q.raw,
 		"folded":         q.folded,
 		"raw_pattern":    shared.LikePattern(q.raw),
-		"folded_pattern": shared.LikePattern(q.folded),
+		"folded_pattern": q.pattern,
 	}
 }
 
@@ -69,25 +108,41 @@ func tagAliasExistsSQL(condition string) string {
 	return "EXISTS (SELECT 1 FROM tag_aliases WHERE tag_aliases.tag_id = tags.id AND (" + condition + "))"
 }
 
+// Each takes a column that is a literal in the calling code.
+func tagTextIsQuerySQL(column string) string {
+	return "LOWER(" + column + ") = LOWER(@raw)"
+}
+
+func tagTextIsQueryFoldedSQL(column string) string {
+	return foldedTagTextSQL(column) + " = LOWER(@folded)"
+}
+
+func tagTextContainsQuerySQL(column string) string {
+	return "LOWER(" + column + ") LIKE LOWER(@raw_pattern)"
+}
+
+func tagTextMatchesQuerySQL(column string) string {
+	return "(" + tagTextContainsQuerySQL(column) + " OR " + tagTextIsQueryFoldedSQL(column) +
+		" OR LOWER(" + column + ") ~ LOWER(@folded_pattern))"
+}
+
 var (
-	// tagSearchMatchSQL is membership: a tag whose name or any alias contains
-	// the query.
-	tagSearchMatchSQL = "(LOWER(tags.name) LIKE @raw_pattern OR " +
-		foldedTagTextSQL("tags.name") + " LIKE @folded_pattern OR " +
-		tagAliasExistsSQL("LOWER(alias) LIKE @raw_pattern OR "+foldedTagTextSQL("alias")+" LIKE @folded_pattern") + ")"
+	// tagSearchMatchSQL is membership: a tag whose name or any alias matches the
+	// query as typed or folded.
+	tagSearchMatchSQL = "(" + tagTextMatchesQuerySQL("tags.name") + " OR " +
+		tagAliasExistsSQL(tagTextMatchesQuerySQL("alias")) + ")"
 
 	// tagSearchSelectSQL adds how closely each tag matches, closest lowest: the
 	// name as typed, the name in another spelling, an alias, text containing the
-	// query as typed, and last a match that exists only once folded, which can
-	// join the end of one word to the start of the next.
+	// query as typed, and last text containing it in another spelling.
 	//
 	// It is computed from public text alone, so ordering by it says nothing
 	// about rows the visible count withholds.
 	tagSearchSelectSQL = "tags.*, CASE" +
-		" WHEN LOWER(tags.name) = @raw THEN 0" +
-		" WHEN " + foldedTagTextSQL("tags.name") + " = @folded THEN 1" +
-		" WHEN " + tagAliasExistsSQL("LOWER(alias) = @raw OR "+foldedTagTextSQL("alias")+" = @folded") + " THEN 2" +
-		" WHEN LOWER(tags.name) LIKE @raw_pattern OR " + tagAliasExistsSQL("LOWER(alias) LIKE @raw_pattern") + " THEN 3" +
+		" WHEN " + tagTextIsQuerySQL("tags.name") + " THEN 0" +
+		" WHEN " + tagTextIsQueryFoldedSQL("tags.name") + " THEN 1" +
+		" WHEN " + tagAliasExistsSQL(tagTextIsQuerySQL("alias")+" OR "+tagTextIsQueryFoldedSQL("alias")) + " THEN 2" +
+		" WHEN " + tagTextContainsQuerySQL("tags.name") + " OR " + tagAliasExistsSQL(tagTextContainsQuerySQL("alias")) + " THEN 3" +
 		" ELSE 4 END AS search_distance"
 )
 
@@ -95,23 +150,43 @@ var (
 // tagSearchSelectSQL.
 const tagSearchOrderSQL = "search_distance ASC"
 
-// containedIn is tagSearchMatchSQL's rule for one name or alias.
-func (q tagSearch) containedIn(text string) bool {
-	text = strings.ToLower(text)
-	return strings.Contains(text, q.raw) || strings.Contains(foldTagText(text), q.folded)
-}
+// creditAliases fills MatchedAlias on each result whose name does not itself
+// match: an alias that is the query if there is one, otherwise the first alias
+// that matches it. It restates tagSearchMatchSQL's rule, and
+// TestTagSearch_AliasCreditAgreesWithSQL holds the two together.
+//
+// aliases arrive in the order ties are to be broken in.
+func (q tagSearch) creditAliases(results []contracts.TagSearchResult, aliases []catalogm.TagAlias) error {
+	spelling, err := regexp.Compile(strings.ToLower(q.pattern))
+	if err != nil {
+		return fmt.Errorf("failed to compile tag search pattern: %w", err)
+	}
+	raw, folded := strings.ToLower(q.raw), strings.ToLower(q.folded)
+	is := func(text string) bool {
+		text = strings.ToLower(text)
+		return text == raw || foldTagText(text) == folded
+	}
+	matches := func(text string) bool {
+		return is(text) || strings.Contains(strings.ToLower(text), raw) ||
+			spelling.MatchString(strings.ToLower(text))
+	}
 
-// matchedAlias picks the alias to credit for a match: an exact one if there is
-// one, otherwise the first that contains the query, otherwise "".
-func (q tagSearch) matchedAlias(aliases []catalogm.TagAlias) string {
-	first := ""
+	byTag := make(map[uint][]string, len(results))
 	for _, a := range aliases {
-		if foldTagText(strings.ToLower(a.Alias)) == q.folded {
-			return a.Alias
+		byTag[a.TagID] = append(byTag[a.TagID], a.Alias)
+	}
+	for i := range results {
+		if matches(results[i].Tag.Name) {
+			continue
 		}
-		if first == "" && q.containedIn(a.Alias) {
-			first = a.Alias
+		candidates := byTag[results[i].Tag.ID]
+		at := slices.IndexFunc(candidates, is)
+		if at < 0 {
+			at = slices.IndexFunc(candidates, matches)
+		}
+		if at >= 0 {
+			results[i].MatchedAlias = candidates[at]
 		}
 	}
-	return first
+	return nil
 }

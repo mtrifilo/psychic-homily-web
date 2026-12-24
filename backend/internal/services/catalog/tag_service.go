@@ -266,9 +266,10 @@ func (s *TagService) ListTags(category string, search string, parentID *uint, so
 		query = query.Order("created_at DESC")
 	default: // "usage" or empty
 		// ORDERED BY THE COUNT THIS PAGE WILL PRINT. The selection and the
-		// rendered number come from one aggregate, so the listing cannot show a
-		// tag with a lower count above one with a higher count, which is what a
-		// reader would otherwise read as a lower bound on the withheld rows.
+		// rendered number come from one aggregate, so among tags matching a
+		// search equally closely (all of them, without a search) the listing
+		// cannot show a lower count above a higher one, which is what a reader
+		// would otherwise read as a lower bound on the withheld rows.
 		// See tag_counts.go.
 		counts := s.visibleTagUsageCountQuery(entityType, cities)
 		join, joinArgs := counts.leftJoin("tags.id")
@@ -298,7 +299,7 @@ func (s *TagService) ListTags(category string, search string, parentID *uint, so
 			tags[i].UsageCount = int(countByID[tags[i].ID])
 		}
 		// NOT RE-SORTED. The ORDER BY above already ranked on this same
-		// aggregate, so the page arrives in the order these numbers describe;
+		// aggregate, so equally close tags arrive in the order these numbers describe;
 		// re-sorting it would order a page by a key it was not selected with.
 		return tags, total, nil
 	}
@@ -587,9 +588,10 @@ func (s *TagService) loadCallerTier(userID uint) (*authm.User, error) {
 // Keys are tried in priority order. An exact alias or stored name wins, then the
 // normalized form (rows stored slug-shaped before names were kept as typed).
 // None of those is scoped by category. The rest match only within the REQUESTED
-// category: the derived slug, then the name and the aliases with spacing and
-// punctuation ignored. They are loose enough that, unscoped, a crew tag would
-// answer a genre request, and the endpoint returns no body to say so.
+// category, or within the descriptive ones when the request names none: the
+// derived slug, then the name and the aliases with spacing and punctuation
+// ignored. They are loose enough that, unscoped, a crew tag would answer a genre
+// request, and the endpoint returns no body to say so.
 func (s *TagService) findTagByTypedName(typed, category string) (*catalogm.Tag, error) {
 	name := strings.TrimSpace(typed)
 	resolved, err := s.ResolveAlias(name)
@@ -600,12 +602,17 @@ func (s *TagService) findTagByTypedName(typed, category string) (*catalogm.Tag, 
 	lookups := []*gorm.DB{s.db.Where("LOWER(name) = LOWER(?)", name)}
 	if normalized := NormalizeTagName(name); len(normalized) >= minNormalizedTagNameLength {
 		binds := newTagSearch(name).binds()
-		category = inlineTagCategory(category)
+		inCategory := func() *gorm.DB {
+			if category == "" {
+				return s.db.Where(descriptiveTagCategorySQL("tags"))
+			}
+			return s.db.Where("category = ?", category)
+		}
 		lookups = append(lookups,
 			s.db.Where("LOWER(name) = LOWER(?)", normalized),
-			s.db.Where("slug = ? AND category = ?", utils.GenerateSlug(normalized), category),
-			s.db.Where("category = ?", category).Where(foldedTagTextSQL("tags.name")+" = @folded", binds),
-			s.db.Where("category = ?", category).Where(tagAliasExistsSQL(foldedTagTextSQL("alias")+" = @folded"), binds),
+			inCategory().Where("slug = ?", utils.GenerateSlug(normalized)),
+			inCategory().Where(tagTextIsQueryFoldedSQL("tags.name"), binds),
+			inCategory().Where(tagAliasExistsSQL(tagTextIsQueryFoldedSQL("alias")), binds),
 		)
 	}
 	for _, lookup := range lookups {
@@ -623,14 +630,6 @@ func (s *TagService) findTagByTypedName(typed, category string) (*catalogm.Tag, 
 // minNormalizedTagNameLength is the shortest normalized name that may be
 // created or matched loosely.
 const minNormalizedTagNameLength = 2
-
-// inlineTagCategory is the category an inline request means when it names none.
-func inlineTagCategory(category string) string {
-	if category == "" {
-		return catalogm.TagCategoryOther
-	}
-	return category
-}
 
 // createTagInline creates a new tag as part of the AddTagToEntity flow,
 // recording user as its creator. The caller has already established, through
@@ -659,7 +658,9 @@ func (s *TagService) createTagInline(tagName string, category string, user *auth
 		return nil, apperrors.ErrTagNameInvalid(fmt.Sprintf("must be %d characters or fewer", catalogm.MaxTagNameLength))
 	}
 
-	category = inlineTagCategory(category)
+	if category == "" {
+		category = catalogm.TagCategoryOther
+	}
 	if !catalogm.IsValidTagCategory(category) {
 		return nil, fmt.Errorf("invalid tag category: %s", category)
 	}
@@ -1332,38 +1333,21 @@ func (s *TagService) SearchTags(query string, limit int, category string) ([]con
 		return nil, fmt.Errorf("failed to compute visible tag usage counts: %w", err)
 	}
 
-	// Build the result set. For tags whose name does NOT match the query,
-	// look up which alias on that tag matched so the UI can surface the
-	// provenance. A single batch query avoids N+1.
 	results := make([]contracts.TagSearchResult, len(tags))
-
-	// Collect the tag IDs whose name did not match the query — those are
-	// the ones that were returned only because of an alias match.
-	aliasMatchIDs := make([]uint, 0, len(tags))
+	tagIDs := make([]uint, len(tags))
 	for i, tag := range tags {
 		results[i] = contracts.TagSearchResult{Tag: tag}
-		if !search.containedIn(tag.Name) {
-			aliasMatchIDs = append(aliasMatchIDs, tag.ID)
-		}
+		tagIDs[i] = tag.ID
 	}
-
-	if len(aliasMatchIDs) > 0 {
-		// Alphabetical, so the pick is the same on every read when a tag has
-		// several matching aliases.
+	if len(tagIDs) > 0 {
+		// Alphabetical, so the credited alias is the same on every read when a
+		// tag has several matching ones.
 		var aliases []catalogm.TagAlias
-		err := s.db.Where("tag_id IN ?", aliasMatchIDs).
-			Order("tag_id, alias ASC").
-			Find(&aliases).Error
-		if err != nil {
-			return nil, fmt.Errorf("failed to load matching aliases: %w", err)
+		if err := s.db.Where("tag_id IN ?", tagIDs).Order("alias ASC").Find(&aliases).Error; err != nil {
+			return nil, fmt.Errorf("failed to load aliases: %w", err)
 		}
-
-		aliasesByTag := make(map[uint][]catalogm.TagAlias, len(aliasMatchIDs))
-		for _, a := range aliases {
-			aliasesByTag[a.TagID] = append(aliasesByTag[a.TagID], a)
-		}
-		for i := range results {
-			results[i].MatchedAlias = search.matchedAlias(aliasesByTag[results[i].Tag.ID])
+		if err := search.creditAliases(results, aliases); err != nil {
+			return nil, err
 		}
 	}
 
@@ -2109,14 +2093,15 @@ func (s *TagService) GetTagDetail(tagID uint) (*contracts.TagDetailResponse, err
 		}
 	}
 
-	// Creator attribution
-	if tag.CreatedBy != nil {
-		ref := &contracts.TagUserRef{ID: tag.CreatedBy.ID}
-		if tag.CreatedBy.Username != nil {
-			ref.Username = *tag.CreatedBy.Username
-			resp.CreatedByUsername = tag.CreatedBy.Username
+	resp.CreatedByUserID = nil
+	if creator := shared.PublicTagCreator(tag); creator != nil {
+		ref := &contracts.TagUserRef{ID: creator.ID}
+		if creator.Username != nil {
+			ref.Username = *creator.Username
+			resp.CreatedByUsername = creator.Username
 		}
 		resp.CreatedBy = ref
+		resp.CreatedByUserID = &creator.ID
 	}
 
 	// Description HTML (markdown rendered + sanitized). Skip if no description.
