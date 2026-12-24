@@ -10,6 +10,7 @@ import {
   compareEntityTagsByConfidence,
   isCrewTagCategory,
   isDescriptiveTagCategory,
+  isGenreTagCategory,
   getCategoryChipClasses,
   getCategoryTint,
   getTagChipClasses,
@@ -28,6 +29,17 @@ describe('tag constants', () => {
   it('keeps crew out of the facet vocabulary and everything else in', () => {
     expect(DESCRIPTIVE_TAG_CATEGORIES).toEqual(['genre', 'locale', 'other'])
     expect(DESCRIPTIVE_TAG_CATEGORIES).not.toContain('crew')
+  })
+})
+
+describe('isGenreTagCategory', () => {
+  it('admits genre alone, whatever its casing or padding', () => {
+    for (const variant of ['genre', 'Genre', ' GENRE ']) {
+      expect(isGenreTagCategory(variant)).toBe(true)
+    }
+    for (const other of ['locale', 'other', 'crew', 'era', '']) {
+      expect(isGenreTagCategory(other)).toBe(false)
+    }
   })
 })
 
