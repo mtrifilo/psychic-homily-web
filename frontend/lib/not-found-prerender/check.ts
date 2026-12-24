@@ -13,8 +13,11 @@
  * not pass unchecked if an upgrade moves that field. The manifest's
  * `renderingMode` cannot be used: it says the route may be partial, not that
  * this prerender is.
+ *
+ * The page's heading is matched as an element's whole text: its bare words are
+ * also in the document's inline data, which stays when the body is empty.
  */
-const LANDMARKS = ['<header', '<main', '<footer']
+const REQUIRED = ['<header', '<main', '<footer', '>Page not found<']
 
 /** The slice of `_not-found.meta` this check reads. */
 export interface RouteMetaLike {
@@ -23,7 +26,7 @@ export interface RouteMetaLike {
 
 /** Why Vercel would serve an incomplete not-found page, or null. */
 export function notFoundPrerenderProblem(meta: RouteMetaLike, html: string): string | null {
-  const missing = LANDMARKS.filter(tag => !html.includes(tag))
+  const missing = REQUIRED.filter(part => !html.includes(part))
   if (meta.postponed === undefined && missing.length === 0) return null
   const reason = missing.length > 0 ? `its HTML has no ${missing.join(', ')}` : 'part of it is postponed until a request'
   return [
@@ -31,6 +34,7 @@ export function notFoundPrerenderProblem(meta: RouteMetaLike, html: string): str
     '',
     'Vercel serves that file as it is, so every missing page would be broken or blank.',
     'Look for a component of app/global-not-found.tsx (AppDocument, SiteFrame and',
-    'what they render) that reads cookies, headers or uncached data.',
+    'what they render) that reads cookies, headers or uncached data. If only the',
+    'heading is missing, NotFoundSlot no longer matches the segment Next renders.',
   ].join('\n')
 }
