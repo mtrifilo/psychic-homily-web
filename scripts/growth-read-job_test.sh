@@ -31,6 +31,11 @@
 # leftover worktree of the job's is removed, one that will not come off is
 # reported and left, and worktrees that are not the job's (another name, or on
 # a branch) are never touched; a run whose worktree will not come off fails;
+# the accounts read runs before the read, once a day, with --production and
+# --totals-only from the main checkout and without the Vercel key; when it
+# fails (its secrets redacted), hangs past its limit (stopped with its
+# children), or fails beside a failing or an already existing read, the read
+# still runs, the entry names both outcomes and the notification is posted;
 # the current job runs through a frozen copy of the first bootstrap
 # (scripts/testdata/growth-read-job/, checksummed, since old installs run it)
 # that still names this job; the
@@ -78,6 +83,8 @@ export TMPDIR="$TMP/tmpdir"
 mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Application Support" "$TMPDIR"
 
 SECRET="stub-key-Zq7x-not-real"
+RAILWAY_SECRET="stub-token-Wv3k-not-real"
+DB_PASSWORD="stub-pass-Hn8r-not-real"
 JOB_PATH="/usr/bin:/bin:/usr/sbin:/sbin"
 LABEL="local.psychic-homily.growth-read"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
@@ -156,7 +163,7 @@ export PATH="$BIN:$PATH"
 
 write_zshrc() {
   if [ "$1" = with-key ]; then
-    printf "export VERCEL_API_KEY='%s'\n" "$SECRET" >"$HOME/.zshrc"
+    printf "export VERCEL_API_KEY='%s'\nexport RAILWAY_TOKEN='%s'\n" "$SECRET" "$RAILWAY_SECRET" >"$HOME/.zshrc"
   else
     printf '# no key here\n' >"$HOME/.zshrc"
   fi
@@ -188,6 +195,7 @@ echo run >>"\$control/read-calls"
   echo "head=\$(git -C "\$(dirname "\$0")" rev-parse HEAD)"
   echo "script=\$0"
   echo "key=\${VERCEL_API_KEY:-unset}"
+  echo "accounts-doc=\$(cd "\$out" && ls accounts-snapshot-*-totals.md 2>/dev/null)"
 } >"\$control/last-read"
 write_doc() {
   [ -n "\${VERCEL_API_KEY:-}" ] || { echo "traffic-snapshot: VERCEL_API_KEY is not set (try: source ~/.zshrc)" >&2; exit 1; }
@@ -214,6 +222,33 @@ esac
 STUB
 }
 
+# The stub accounts read: reports how it was run, then behaves as
+# $CONTROL/accounts-mode says. It never reaches a network or a database.
+write_stub_accounts() {
+  cat >"$1" <<STUB
+#!/usr/bin/env bash
+control="$CONTROL"
+{
+  echo "args=\$*"
+  echo "script=\$0"
+  echo "cwd=\$(pwd -P)"
+  echo "key=\${VERCEL_API_KEY:-unset}"
+} >>"\$control/accounts-calls"
+while [ \$# -gt 0 ]; do [ "\$1" = --out ] && out="\$2"; shift; done
+case "\$(cat "\$control/accounts-mode")" in
+  write) echo "# accounts" >"\$out/accounts-snapshot-\$(date -u +%Y-%m-%d)-totals.md" ;;
+  fail)
+    echo "accounts-snapshot: railway variables failed for service Postgres in production; check 'railway whoami'" >&2
+    echo "with \$RAILWAY_TOKEN and postgres://u:$DB_PASSWORD@db.invalid/x in it" >&2
+    exit 1 ;;
+  hang) echo "accounts-snapshot: reading" >&2; sleep 300 & echo \$! >"\$control/accounts-child"; wait ;;
+  *) exit 65 ;;
+esac
+STUB
+}
+echo write >"$CONTROL/accounts-mode"
+accounts_today() { printf '%s/accounts-snapshot-%s-totals.md' "$OUT" "$(date -u +%Y-%m-%d)"; }
+
 git init -q --bare -b main "$ORIGIN"
 git init -q -b main "$SEED"
 mkdir -p "$SEED/scripts"
@@ -221,6 +256,7 @@ printf 'docs/\n' >"$SEED/.gitignore"
 printf 'tracked\n' >"$SEED/README"
 cp "$JOB_SCRIPT" "$SEED/scripts/growth-read-job.sh"
 write_stub_read "$SEED/scripts/growth-read.sh"
+write_stub_accounts "$SEED/scripts/accounts-snapshot.sh"
 sg add -A
 sg commit -q -m one
 sg remote add origin "$ORIGIN"
@@ -270,6 +306,7 @@ run_job() {
   # GROWTH_READ_JOB_FETCH_WAIT=0 keeps the fetch retries from sleeping.
   env -i HOME="$HOME" PATH="$BIN:$JOB_PATH" TMPDIR="$TMPDIR" \
     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GROWTH_READ_JOB_FETCH_WAIT=0 \
+    ${ACCOUNTS_LIMIT:+GROWTH_READ_JOB_ACCOUNTS_LIMIT="$ACCOUNTS_LIMIT"} \
     /bin/bash "$STATE/bootstrap.sh" "$MAIN" "$OUT" >"$TMP/bootstrap.out" 2>&1
 }
 
@@ -280,7 +317,7 @@ begin() {
   LOG_MARK=0
   [ -f "$LOG" ] && LOG_MARK="$(wc -l <"$LOG" | tr -d ' ')"
   NOTIFY_MARK="$(wc -l <"$NOTIFY_LOG" | tr -d ' ')"
-  rm -f "$CONTROL/last-read" "$CONTROL/read-calls"
+  rm -f "$CONTROL/last-read" "$CONTROL/read-calls" "$CONTROL/accounts-calls"
 }
 
 finish() {
@@ -342,7 +379,7 @@ expect_clean_after_run() {
 }
 
 expect_no_secret_anywhere() {
-  if grep -rFq -- "$SECRET" "$OUT" "$STATE" "$NOTIFY_LOG" "$PLIST" 2>/dev/null; then
+  if grep -rFq -e "$SECRET" -e "$RAILWAY_SECRET" -e "$DB_PASSWORD" -- "$OUT" "$STATE" "$NOTIFY_LOG" "$PLIST" 2>/dev/null; then
     fail "the credential reached the log, the state directory, a notification or the plist"
   fi
 }
@@ -455,6 +492,63 @@ grep -Fq "script=$STATE/worktrees/" "$CONTROL/last-read" || fail "the read did n
 grep -Fxq "key=$SECRET" "$CONTROL/last-read" || fail "the read did not get the credential from ~/.zshrc"
 expect_clean_after_run
 expect_no_secret_anywhere
+# The accounts read: the script of the same worktree, run in the main checkout,
+# which is the directory the Railway CLI is linked from.
+grep -Fxq "args=--production --totals-only --out $OUT" "$CONTROL/accounts-calls" || fail "the accounts read got other arguments: $(cat "$CONTROL/accounts-calls")"
+grep -Fxq "cwd=$MAIN" "$CONTROL/accounts-calls" || fail "the accounts read did not run in the main checkout: $(cat "$CONTROL/accounts-calls")"
+grep -Fq "script=$STATE/worktrees/" "$CONTROL/accounts-calls" || fail "the accounts read did not run origin/main's script: $(cat "$CONTROL/accounts-calls")"
+grep -Fxq "key=unset" "$CONTROL/accounts-calls" || fail "the accounts read got the Vercel key"
+grep -Fxq "accounts-doc=$(basename "$(accounts_today)")" "$CONTROL/last-read" || fail "the accounts doc was not there for the read: $(cat "$CONTROL/last-read")"
+
+begin "a totals doc already written today is not read again" write
+rm -f "$OUT/$DOC_NAME"
+echo fail >"$CONTROL/accounts-mode"
+finish
+expect_status 0
+expect_entry "commit=${COMMIT_TWO:0:12} outcome=wrote path=$OUT/$DOC_NAME"
+expect_quiet
+[ ! -e "$CONTROL/accounts-calls" ] || fail "the accounts read ran a second time today"
+
+accounts_lost="the accounts figures were not read \\(it exited 1; the end of its error output is below\\)"
+begin "a failed accounts read keeps the read, logs, notifies and prints no secret" write
+rm -f "$OUT/$DOC_NAME" "$(accounts_today)"
+finish
+expect_status 1
+expect_entry "commit=${COMMIT_TWO:0:12} outcome=failed reason=$accounts_lost; the read itself: wrote path=$OUT/$DOC_NAME"
+expect_log_text "    | accounts-snapshot: railway variables failed for service Postgres in production; check 'railway whoami'"
+expect_log_text "    | with [RAILWAY_TOKEN] and [postgres URL] in it"
+expect_one_notification
+[ -f "$OUT/$DOC_NAME" ] || fail "the read was lost with the accounts figures"
+expect_clean_after_run
+expect_no_secret_anywhere
+
+begin "a failed accounts read beside an existing read still notifies" exists
+finish
+expect_status 1
+expect_entry "commit=${COMMIT_TWO:0:12} outcome=failed reason=$accounts_lost; the read itself: already-exists path=$OUT/$DOC_NAME"
+expect_one_notification
+rm -f "$OUT/$DOC_NAME"
+
+begin "both reads failing are one entry, with both errors" fail
+finish
+expect_status 1
+expect_entry "commit=${COMMIT_TWO:0:12} outcome=failed reason=the read exited 1; the end of its error output is below; and $accounts_lost"
+expect_log_text "    | growth-read: gsc-snapshot.sh failed; its message is above"
+expect_log_text "    | with [RAILWAY_TOKEN] and [postgres URL] in it"
+expect_one_notification
+expect_no_secret_anywhere
+
+echo hang >"$CONTROL/accounts-mode"
+begin "an accounts read that hangs is stopped at its limit, children included" write
+ACCOUNTS_LIMIT=2 finish
+expect_status 1
+expect_entry "commit=${COMMIT_TWO:0:12} outcome=failed reason=the accounts figures were not read \\(it was stopped after 2 seconds; the end of its error output is below\\); the read itself: wrote path=$OUT/$DOC_NAME"
+expect_log_text "    | growth-read-job: stopped after 2 seconds"
+expect_one_notification
+[ -f "$OUT/$DOC_NAME" ] || fail "the read was lost with the accounts figures"
+kill -0 "$(cat "$CONTROL/accounts-child")" 2>/dev/null && fail "the hung read's child is still running"
+expect_clean_after_run
+echo write >"$CONTROL/accounts-mode"
 
 begin "this window's read already existing is a quiet success" exists
 finish

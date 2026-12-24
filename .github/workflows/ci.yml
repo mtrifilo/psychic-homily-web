@@ -95,8 +95,9 @@ jobs:
       - name: Self-test the entrypoint's DATABASE_URL redaction
         run: bash scripts/check_entrypoint_redaction_test.sh
 
-      # A few seconds, no network or database: railway and psql are stubs. The
-      # self-test's header lists the cases.
+      # No network: railway and psql are stubs, and a second part runs the real
+      # psql against a temporary Postgres the self-test starts on this machine.
+      # Its header lists the cases.
       - name: Self-test the accounts snapshot script
         run: bash scripts/accounts-snapshot_test.sh
 

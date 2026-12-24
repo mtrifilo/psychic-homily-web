@@ -6,9 +6,10 @@
 # ---------------
 # Vercel serves only a trailing window of analytics, so a week not captured
 # before Vercel drops it is lost, whoever forgets to ask. This installs a
-# per-user LaunchAgent that runs scripts/growth-read.sh once a week
-# and leaves a log entry for every run beside the records, with a desktop
-# notification when a run fails.
+# per-user LaunchAgent that runs scripts/growth-read.sh once a week, after a
+# totals-only read of the production accounts for its scorecard, and leaves a
+# log entry for every run beside the records, with a desktop notification when
+# a run fails.
 #
 # WHAT GETS INSTALLED, AND WHAT A RUN DOES
 # ----------------------------------------
@@ -37,11 +38,26 @@
 # `fire` removes any worktree an earlier run of this job left behind (only
 # detached worktrees named run-<UTC>-<pid> under the job's own state
 # directory, which nothing else uses), adds a detached worktree there at the
-# fetched commit, runs
+# fetched commit, runs the accounts read and then
 # scripts/growth-read.sh from it in the user's login shell with ~/.zshrc
 # sourced (where VERCEL_API_KEY lives; the Search Console credential is the
 # gcloud Application Default Credential in the home directory), removes the
 # worktree with a plain `git worktree remove`, and logs the outcome.
+#
+# THE ACCOUNTS READ
+# -----------------
+# This job is the one unattended reader of the production database: the owner
+# gave standing approval for it on 2026-12-23, read-only and totals only. It
+# runs scripts/accounts-snapshot.sh --production --totals-only, the only place
+# that passes both flags, which writes accounts-snapshot-<UTC date>-totals.md
+# into the output directory; a doc already there for the day is kept and not
+# read again. The Railway CLI finds its project by the directory it runs in,
+# so this step runs in the main checkout, which must stay linked
+# (`railway status` there names the project), with the login in the home
+# directory. Its failure (logged out, not linked, a timeout) never stops the
+# growth read: the search and visit figures are written, the scorecard says the
+# accounts figures were not read, and the run is logged as failed so that the
+# notification is posted.
 #
 # THE LOG
 # -------
@@ -51,9 +67,11 @@
 # and may add, with the same start time, "note: ..." lines (a stale lock taken
 # over, a notification that could not be posted). A failed entry is followed by
 # up to FAILURE_LINES indented "    | " lines of the read's own error output,
-# with ASCII control characters removed and VERCEL_API_KEY's value replaced; no
-# other value is scrubbed, and the log holds no environment dump. To list runs,
-# grep -E for ENTRY_PATTERN below (an error line can contain " outcome=").
+# and as many of the accounts read's when that failed, with ASCII control
+# characters removed and the values of the variables in SECRET_NAMES and any
+# postgres:// URL replaced; no other value is scrubbed, and the log holds no
+# environment dump. To list runs, grep -E for ENTRY_PATTERN below (an error
+# line can contain " outcome=").
 #
 #   wrote           the read was written; path= names it.
 #   already-exists  this window's read was already there (a session ran it, or
@@ -65,8 +83,8 @@
 # Failures: a failed fetch, after retries (nothing runs, so no stale code
 # runs); a missing or expired credential or a failing snapshot script (the
 # read exits non-zero); a snapshot doc of this window that the read refused (it
-# writes the read and exits 4); a worktree the job could not add or remove; a
-# run interrupted by a shutdown, logout, uninstall or kill; a run that still
+# writes the read and exits 4); a failed accounts read, whatever the growth
+# read did; a worktree the job could not add or remove; a run interrupted by a shutdown, logout, uninstall or kill; a run that still
 # holds the lock after a day; and a repo that is missing, is not a checkout or
 # has no origin, or a missing output directory.
 #
@@ -107,6 +125,12 @@ LOG_NAME="growth-read-job.log"
 # An entry line, never a "note:" line or an indented error line.
 ENTRY_PATTERN='^[0-9TZ:-]+ commit=[0-9a-f-]+ outcome='
 FAILURE_LINES=15
+# Variables whose values are replaced in everything that can reach the log.
+SECRET_NAMES=(VERCEL_API_KEY RAILWAY_TOKEN RAILWAY_API_TOKEN)
+# The accounts read is stopped after this many seconds: a Railway CLI or a
+# connection that hangs must not hold back the growth read. The self-test
+# shortens it.
+ACCOUNTS_LIMIT_SECONDS="${GROWTH_READ_JOB_ACCOUNTS_LIMIT:-600}"
 # Part of the frozen contract above; installed bootstraps hold the same value.
 FAILED_AND_LOGGED=10
 # growth-read.sh's exit statuses for a read that already exists, and for a
@@ -517,6 +541,12 @@ cmd_fire() {
     entry "outcome=failed reason=$1"
     exit "$FAILED_AND_LOGGED"
   }
+  # log_detail <file>: its last lines, as the entry's indented error lines.
+  log_detail() {
+    [ -s "$1" ] || return 0
+    tail -n "$FAILURE_LINES" "$1" | LC_ALL=C tr -d '\000-\010\013-\037\177' \
+      | cut -c 1-300 | sed 's/^/    | /' >>"$log"
+  }
   [ -d "$out" ] && [ -w "$out" ] || exit 1
   [[ "$state" == /* ]] && [ -d "$state" ] || exit 1
   if [ "$(git -C "$state" rev-parse --is-inside-work-tree 2>/dev/null)" = true ]; then
@@ -542,8 +572,8 @@ cmd_fire() {
   # credentials, exactly as a session gets them. Paths go in as arguments,
   # never into the command text.
   # shellcheck disable=SC2016
-  zsh -lc 'source ~/.zshrc >/dev/null 2>&1; exec bash "$1" read-step "$2" "$3" "$4"' \
-    zsh "$worktree/scripts/growth-read-job.sh" "$worktree" "$out" "$run" </dev/null >/dev/null 2>"$run/shell-stderr"
+  zsh -lc 'source ~/.zshrc >/dev/null 2>&1; exec bash "$1" read-step "$2" "$3" "$4" "$5"' \
+    zsh "$worktree/scripts/growth-read-job.sh" "$worktree" "$out" "$run" "$repo" </dev/null >/dev/null 2>"$run/shell-stderr"
   status=$?
 
   local removed="yes"
@@ -575,6 +605,17 @@ cmd_fire() {
         detail="$run/shell-stderr"
       fi ;;
   esac
+  # The accounts read is a step of its own: its failure is the run's, but the
+  # growth read's own outcome, and its path, stay in the entry.
+  local accounts_failure=""
+  [ -f "$run/accounts-failure" ] && accounts_failure="$(cat "$run/accounts-failure")"
+  if [ -n "$accounts_failure" ]; then
+    accounts_failure="the accounts figures were not read ($accounts_failure; the end of its error output is below)"
+    case "$outcome" in
+      outcome=failed*) outcome="$outcome; and $accounts_failure" ;;
+      *) outcome="outcome=failed reason=$accounts_failure; the read itself: ${outcome#outcome=}" ;;
+    esac
+  fi
   # A worktree left behind blocks the next run, so it is a failure whatever
   # the read did; the read's own outcome stays in the entry.
   if [ "$removed" = no ]; then
@@ -585,30 +626,83 @@ cmd_fire() {
     owes_notice=yes
   fi
   entry "$outcome"
-  if [ "$owes_notice" = yes ] && [ -s "$detail" ]; then
-    tail -n "$FAILURE_LINES" "$detail" | LC_ALL=C tr -d '\000-\010\013-\037\177' \
-      | cut -c 1-300 | sed 's/^/    | /' >>"$log"
+  [ "$owes_notice" = no ] || log_detail "$detail"
+  if [ -n "$accounts_failure" ]; then
+    owes_notice=yes
+    log_detail "$run/accounts-stderr"
   fi
   rm -rf "$run"
   [ "$owes_notice" = no ] || exit "$FAILED_AND_LOGGED"
   exit 0
 }
 
-# --- read-step: the read itself, inside the login shell -----------------------
+# --- read-step: the reads themselves, inside the login shell -------------------
+
+# with_limit <seconds> <command...>: runs it in a process group of its own and
+# stops the whole group at the limit, with exit 124. TERM comes first, so the
+# command's own cleanup (its temporary files) still runs.
+with_limit() {
+  python3 -I -B -c '
+import os, signal, subprocess, sys
+child = subprocess.Popen(sys.argv[2:], start_new_session=True)
+try:
+    status = child.wait(timeout=float(sys.argv[1]))
+except subprocess.TimeoutExpired:
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(child.pid, sig)
+            child.wait(timeout=10)
+        except (ProcessLookupError, PermissionError, subprocess.TimeoutExpired):
+            pass
+    print("growth-read-job: stopped after %s seconds" % sys.argv[1], file=sys.stderr)
+    sys.exit(124)
+sys.exit(status if status >= 0 else 128 - status)
+' "$@"
+}
+
+# redact <file>: replaces every secret this shell knows, and any postgres URL.
+# Nothing prints one today; this keeps a future message from carrying it into
+# the log.
+redact() {
+  local text name
+  [ -f "$1" ] || return 0
+  text="$(cat "$1")"
+  for name in "${SECRET_NAMES[@]}"; do
+    [ -z "${!name:-}" ] || text="${text//"${!name}"/[$name]}"
+  done
+  printf '%s\n' "$text" | LC_ALL=C sed -E 's#postgres(ql)?://[^[:space:]]*#[postgres URL]#g' >"$1"
+}
+
+# read_accounts <worktree> <out> <run> <repo>: the accounts totals for the
+# scorecard. Leaves <run>/accounts-failure, one line saying why, when it did
+# not get them; never ends the run.
+read_accounts() {
+  local worktree="$1" out="$2" run="$3" repo="$4" status
+  [ -e "$out/accounts-snapshot-$(date -u +%Y-%m-%d)-totals.md" ] && return 0
+  (
+    cd "$repo" || exit 1
+    unset VERCEL_API_KEY
+    with_limit "$ACCOUNTS_LIMIT_SECONDS" \
+      bash "$worktree/scripts/accounts-snapshot.sh" --production --totals-only --out "$out"
+  ) </dev/null >/dev/null 2>"$run/accounts-stderr"
+  status=$?
+  redact "$run/accounts-stderr"
+  case "$status" in
+    0) ;;
+    124) echo "it was stopped after $ACCOUNTS_LIMIT_SECONDS seconds" >"$run/accounts-failure" ;;
+    *) echo "it exited $status" >"$run/accounts-failure" ;;
+  esac
+}
 
 cmd_read_step() {
-  [ $# -eq 3 ] || exit 1
-  local worktree="$1" out="$2" run="$3" status file text
+  [ $# -eq 4 ] || exit 1
+  local worktree="$1" out="$2" run="$3" repo="$4" status
+  # First, because the growth read's scorecard uses the doc it writes.
+  read_accounts "$worktree" "$out" "$run" "$repo"
   bash "$worktree/scripts/growth-read.sh" --out "$out" >"$run/stdout" 2>"$run/stderr"
   status=$?
-  # Nothing prints the key today; this keeps a future message from carrying it
-  # into the log.
-  if [ -n "${VERCEL_API_KEY:-}" ]; then
-    for file in "$run/stdout" "$run/stderr"; do
-      text="$(cat "$file")"
-      printf '%s\n' "${text//"$VERCEL_API_KEY"/[VERCEL_API_KEY]}" >"$file"
-    done
-  fi
+  redact "$run/stdout"
+  redact "$run/stderr"
   exit "$status"
 }
 

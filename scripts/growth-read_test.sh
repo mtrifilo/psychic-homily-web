@@ -26,7 +26,12 @@
 # (overlap rules, offsets, entries with no end, each entry's updates oldest
 # first, no updates, a long update text cut, unreachable, an error status,
 # garbled, malformed updates); and the promotes (in window, none in window,
-# unreadable).
+# unreadable). And the weekly scorecard: every kind of cell from a totals doc
+# the real accounts-snapshot.sh writes (a stub psql serves the invented
+# tables), no totals doc, a stale one, one of another database, a missing
+# weekly table, malformed cells, snapshot docs captured before the mobile and
+# iOS series, a day the device breakdown lacks, and that the wrapper never
+# runs the accounts script.
 #
 # Runs in CI (Migration Lint) and locally:
 #   bash scripts/growth-read_test.sh
@@ -63,6 +68,7 @@ cp "$STUB_DATA/curl" "$BIN/curl"
 cat >"$BIN/date" <<'STUB'
 #!/usr/bin/env bash
 if [ "$*" = "-u +%Y-%m-%d" ]; then echo "$STUB_TODAY"; exit 0; fi
+if [ "$*" = "-u +%Y-%m-%dT%H:%M:%SZ" ]; then echo "${STUB_TODAY}T10:20:30Z"; exit 0; fi
 exec "$REAL_DATE" "$@"
 STUB
 cat >"$BIN/gcloud" <<'STUB'
@@ -72,7 +78,15 @@ case "$*" in
   *) echo "stub gcloud: unexpected call: $*" >&2; exit 9 ;;
 esac
 STUB
-chmod +x "$BIN/curl" "$BIN/date" "$BIN/gcloud"
+# Answers each `\o <file>` of accounts-snapshot.sh with the table of that name.
+cat >"$BIN/psql" <<'STUB'
+#!/usr/bin/env bash
+while read -r meta file; do
+  [ "$meta" = '\o' ] && cp "$STUB_TABLES/$file" "./$file"
+done
+exit 0
+STUB
+chmod +x "$BIN/curl" "$BIN/date" "$BIN/gcloud" "$BIN/psql"
 export PATH="$BIN:$PATH"
 export STUB_LOG="$TMP/requests.log"
 export SHIM_LOG="$TMP/snapshot-args.log"
@@ -87,7 +101,8 @@ REPO="$TMP/repo"
 mkdir -p "$REPO/scripts/real"
 cp "$SCRIPT_DIR/growth-read.sh" "$REPO/scripts/"
 cp "$SCRIPT_DIR/gsc-snapshot.sh" "$SCRIPT_DIR/traffic-snapshot.sh" "$REPO/scripts/real/"
-for name in gsc-snapshot.sh traffic-snapshot.sh; do
+cp "$SCRIPT_DIR/accounts-snapshot.sh" "$REPO/scripts/real/"
+for name in gsc-snapshot.sh traffic-snapshot.sh accounts-snapshot.sh; do
   cat >"$REPO/scripts/$name" <<SHIM
 #!/usr/bin/env bash
 echo "$name \$*" >>"\$SHIM_LOG"
@@ -151,6 +166,49 @@ standard_docs() {
   cp "$TMP/standard-docs"/*-snapshot-2026-11-09_2026-12-06.md "$1/"
 }
 
+# The weekly table's rows: one per kind of cell the scorecard words.
+export STUB_TABLES="$TMP/tables"
+mkdir -p "$STUB_TABLES"
+tsv() { printf '%s\n' "$@" | tr '~' '\t'; }
+WEEKLY_COLUMNS='week_start~sign_ups~weekly_active~active_28d~engaged_28d_at_least~engaged_28d_unknown~measured_7d~returned_7d~measured_30d~returned_30d~week_days~window_days'
+tsv 'non_admin' '53' >"$STUB_TABLES/totals.tsv"
+tsv 'record~state~first_day~last_day' 'active days~recorded~2026-11-10~2026-12-12' \
+  'sign-up steps~recorded~2026-11-10~2026-12-12' >"$STUB_TABLES/recording.tsv"
+tsv 'window_coverage' 'full' >"$STUB_TABLES/activity_now.tsv"
+for name in created_per_month marks_per_month active_per_month admin_marks returned calendar_links notifications signup_steps; do
+  tsv 'column' 'x' >"$STUB_TABLES/$name.tsv"
+done
+tsv "$WEEKLY_COLUMNS" \
+  '2026-10-05~99~99~99~99~99~99~99~99~99~full~full' \
+  '2026-10-12~3~not_recorded~not_recorded~not_recorded~not_recorded~not_recorded~not_recorded~not_recorded~not_recorded~none~none' \
+  '2026-10-19~0~not_recorded~not_recorded~not_recorded~not_recorded~not_recorded~not_recorded~not_recorded~not_recorded~none~none' \
+  '2026-10-26~4~not_recorded~not_recorded~not_recorded~not_recorded~not_recorded~not_recorded~not_recorded~not_recorded~none~none' \
+  '2026-11-02~2~1~1~0~0~2~1~2~2~partial~partial' \
+  '2026-11-09~5~6~7~3~2~5~2~4~3~full~partial' \
+  '2026-11-16~6~6~8~4~1~6~1~too_new~too_new~full~full' \
+  '2026-11-23~7~6~9~5~0~0~0~too_new~too_new~full~full' \
+  '2026-11-30~8~6~0~0~0~too_new~too_new~too_new~too_new~full~full' >"$STUB_TABLES/weekly.tsv"
+
+# accounts_doc <out-dir>: a totals doc from the real accounts script, dated
+# STUB_TODAY. It is given an address that cannot exist, never --production; the
+# Target line a production read writes is put in afterwards.
+PRODUCTION_TARGET='- Target: production (Railway project `psychic-homily`, environment `production`, service `Postgres`, sslmode `require`)'
+accounts_doc() {
+  local doc
+  doc="$(FIXTURE_URL="postgres://u:p@db.fixture.invalid/x" bash "$SNAPSHOT_DIR/accounts-snapshot.sh" \
+    --database-url-env FIXTURE_URL --totals-only --out "$1" 2>"$TMP/accounts-stderr" | tail -n 1)"
+  [ -s "$doc" ] || { fail "could not write the accounts fixture doc: $(cat "$TMP/accounts-stderr")"; return; }
+  awk -v target="$PRODUCTION_TARGET" '/^- Target: /{print target; next} {print}' "$doc" >"$TMP/accounts-doc" && cat "$TMP/accounts-doc" >"$doc"
+}
+
+score_rows() { awk '/^## Weekly scorecard$/{on=1; next} /^## /{on=0} on && /^\| 20/' "$DOC"; }
+
+expect_score_rows() {
+  local got
+  got="$(score_rows)"
+  [ "$got" = "$1" ] || fail "scorecard rows differ:$(diff <(printf '%s\n' "$1") <(printf '%s\n' "$got"))"
+}
+
 expect_status() {
   [ "$STATUS" -eq "$1" ] || fail "expected exit $1, got $STATUS; stderr: $ERRORS"
 }
@@ -176,7 +234,7 @@ got:
 $got"
 }
 
-week_rows() { grep -E '^\| [0-9]{4}-[0-9]{2}-[0-9]{2}( \([0-9] days\))? \| ' "$DOC"; }
+week_rows() { awk '/^## Weekly series$/{on=1; next} /^## /{on=0} on' "$DOC" | grep -E '^\| [0-9]{4}-[0-9]{2}-[0-9]{2}( \([0-9] days\))? \| '; }
 
 expect_week_rows() {
   local got
@@ -679,6 +737,131 @@ run "$TMP/in-lag" --since 2026-12-01 --until 2026-12-10
 expect_status 1
 expect_stderr "--until (2026-12-10) is inside Search Console's three-day lag; the latest end on 2026-12-12 is 2026-12-09"
 expect_shim_log ""
+
+# ---------------------------------------------------------------- scorecard
+
+# The two snapshot docs' three cells per week, from days.tsv through the stub.
+CASE="the scorecard joins the accounts totals with both windows' snapshot docs"
+OUT="$TMP/scorecard"
+snapshot "$OUT" 2026-10-12 2026-11-08
+standard_docs "$OUT"
+accounts_doc "$OUT"
+accounts_sum="$(cksum <"$OUT/accounts-snapshot-2026-12-12-totals.md")"
+run "$OUT"
+expect_status 0
+read_doc "$OUT" 2026-11-09 2026-12-06
+[ "$(grep -m 1 '^## ' "$DOC")" = "## Weekly scorecard" ] || fail "the scorecard is not the read's first section"
+expect_line "Accounts figures: \`accounts-snapshot-2026-12-12-totals.md\`, a read-only, totals-only read of production dated 2026-12-12."
+expect_score_rows "| 2026-10-12 | 3 | not recorded | not recorded | not recorded | not recorded | 14 | 175 | 28 |
+| 2026-10-19 | 0 | not recorded | not recorded | not recorded | not recorded | 14 | 175 | 28 |
+| 2026-10-26 | 4 | not recorded | not recorded | not recorded | not recorded | 14 | 175 | 28 |
+| 2026-11-02 | 2 | 1 (partly recorded) | 0 (partly recorded) | 1 of 2 | 2 of 2 | 14 | 175 | 28 |
+| 2026-11-09 | 5 | 7 (partly recorded) | 3+ (partly recorded) | 2 of 5 | 3 of 4 | 14 | 325 | 42 |
+| 2026-11-16 | 6 | 8 | 4+ | 1 of 6 | too new | 100 | 875 | 302 |
+| 2026-11-23 | 7 | 9 | 5 | 0 of 0 | too new | 100 | 875 | 298 |
+| 2026-11-30 | 8 | 0 | 0 | too new | too new | 25 (5 of 7 days) | 310 (5 of 7 days) | 140 |"
+[ "$(cksum <"$OUT/accounts-snapshot-2026-12-12-totals.md")" = "$accounts_sum" ] || fail "the accounts doc changed"
+expect_week_rows "$PREVIOUS_ROWS
+$CURRENT_ROWS"
+
+CASE="without a totals doc the accounts cells say not read, and nothing reads the database"
+rm "$DOC" "$OUT/accounts-snapshot-2026-12-12-totals.md"
+# A full doc is not a totals doc, and neither is one dated after today.
+printf 'x\n' >"$OUT/accounts-snapshot-2026-12-12.md"
+printf 'x\n' >"$OUT/accounts-snapshot-2026-12-13-totals.md"
+run "$OUT"
+expect_status 0
+expect_shim_log ""
+expect_line "**The accounts figures were not read:** there is no \`accounts-snapshot-<date>-totals.md\` dated today or earlier in the output directory. The scheduled weekly job captures one; this script never reads the production database."
+expect_line "| 2026-11-16 | not read | not read | not read | not read | not read | 100 | 875 | 302 |"
+
+CASE="a full run writes the snapshots and never runs the accounts script"
+OUT="$TMP/scorecard-full"
+run "$OUT"
+expect_status 0
+read_doc "$OUT" 2026-11-09 2026-12-06
+expect_shim_log "gsc-snapshot.sh --since 2026-11-09 --until 2026-12-06 --out $OUT
+traffic-snapshot.sh --since 2026-11-09 --until 2026-12-06 --out $OUT"
+[ "$(score_rows | wc -l | tr -d ' ')" -eq 4 ] || fail "expected only this window's four weeks: $(score_rows)"
+
+CASE="an older totals doc is used, dated, and does not cover the newest week"
+OUT="$TMP/scorecard-stale"
+standard_docs "$OUT"
+grep -v '^2026-11-30' "$STUB_TABLES/weekly.tsv" >"$TMP/weekly-stale" && cp "$STUB_TABLES/weekly.tsv" "$TMP/weekly-whole"
+cp "$TMP/weekly-stale" "$STUB_TABLES/weekly.tsv"
+STUB_TODAY=2026-12-05 accounts_doc "$OUT"
+cp "$TMP/weekly-whole" "$STUB_TABLES/weekly.tsv"
+run "$OUT"
+expect_status 0
+read_doc "$OUT" 2026-11-09 2026-12-06
+expect_line "Accounts figures: \`accounts-snapshot-2026-12-05-totals.md\`, a read-only, totals-only read of production dated 2026-12-05. **That is not today (2026-12-12):** a week it does not cover says \"not read\", and \"too new\" means too new on its date."
+# The previous window has accounts figures but no snapshot docs.
+expect_line "| 2026-11-02 | 2 | 1 (partly recorded) | 0 (partly recorded) | 1 of 2 | 2 of 2 | not read | not read | not read |"
+expect_line "| 2026-11-23 | 7 | 9 | 5 | 0 of 0 | too new | 100 | 875 | 298 |"
+expect_line "| 2026-11-30 | not read | not read | not read | not read | not read | 25 (5 of 7 days) | 310 (5 of 7 days) | 140 |"
+
+# refused_accounts <case> <sed expression> <reason>: the doc after the edit is
+# refused, the search and visit figures stay, and the exit status says so.
+refused_accounts() {
+  CASE="a totals doc is refused: $1"
+  OUT="$TMP/scorecard-refused"
+  rm -rf "$OUT"
+  standard_docs "$OUT"
+  accounts_doc "$OUT"
+  local doc="$OUT/accounts-snapshot-2026-12-12-totals.md"
+  sed "$2" "$doc" >"$TMP/edited"
+  cmp -s "$TMP/edited" "$doc" && fail "the edit changed nothing"
+  cat "$TMP/edited" >"$doc"
+  run "$OUT"
+  expect_status 4
+  read_doc "$OUT" 2026-11-09 2026-12-06
+  [ "$OUTPUT" = "$DOC" ] || fail "expected stdout to name the read written, got: $OUTPUT"
+  expect_stderr "WARNING: accounts-snapshot-2026-12-12-totals.md was not read: $3"
+  expect_line "**The accounts figures were not read:** \`accounts-snapshot-2026-12-12-totals.md\` was found but refused ($3)."
+  expect_line "| 2026-11-16 | not read | not read | not read | not read | not read | 100 | 875 | 302 |"
+  expect_week_rows "$CURRENT_ROWS"
+}
+refused_accounts "no weekly table" '/^<!-- accounts-weekly v1 -->$/d' "it does not have exactly one <!-- accounts-weekly v1 --> line"
+refused_accounts "another table version" 's/^<!-- accounts-weekly v1 -->$/<!-- accounts-weekly v2 -->/' "it does not have exactly one <!-- accounts-weekly v1 --> line"
+refused_accounts "an empty weekly table" '/^| 2026-1[0-2]-[0-9][0-9] | [0-9]* | /d' "its weekly table has no rows"
+refused_accounts "a renamed column" 's/ active_28d | engaged_28d_at_least / active | engaged_28d_at_least /' "its weekly table lacks a column this reader needs"
+refused_accounts "an unknown word" 's/ too_new | too_new | full/ soon | too_new | full/' "its weekly table has a cell this reader does not know"
+refused_accounts "half a pair" 's/ too_new | too_new | full/ 4 | too_new | full/' "its weekly table has a figure without the one it belongs to"
+refused_accounts "another database" 's/^- Target: .*/- Target: the database named by the environment variable `X`/' "its Target line does not name this site's production database"
+refused_accounts "another Railway project" 's/^\(- Target: .*\)`psychic-homily`/\1`something-else`/' "its Target line does not name this site's production database"
+refused_accounts "another date" 's/^# Accounts snapshot .*/# Accounts snapshot 2026-12-11/' "its first line does not match its filename"
+
+CASE="the production Target line the reader requires is the one the accounts script writes"
+# shellcheck disable=SC2016 # the script's own source text
+grep -Fq 'TARGET_LABEL="production (Railway project \`$CONN_RAILWAY_PROJECT\`, environment \`$RAILWAY_ENVIRONMENT\`, ' "$SCRIPT_DIR/accounts-snapshot.sh" \
+  || fail "accounts-snapshot.sh writes another Target line"
+
+CASE="captures from before the mobile and iOS series say not captured"
+OUT="$TMP/scorecard-frozen"
+standard_docs "$OUT"
+cp "$FIXTURES/gsc-snapshot-2026-10-12_2026-11-08.md" "$FIXTURES/traffic-snapshot-2026-10-12_2026-11-08.md" "$OUT/"
+run "$OUT"
+expect_status 0
+read_doc "$OUT" 2026-11-09 2026-12-06
+expect_line "| 2026-10-19 | not read | not read | not read | not read | not read | 14 | not captured | not captured |"
+
+CASE="a day the device breakdown lacks shortens the mobile cell, and an unserved week is not a zero"
+OUT="$TMP/scorecard-gaps"
+awk -F '\t' -v OFS='\t' '$1 >= "2026-11-23" && $1 <= "2026-11-29" {$2 = "-"; $3 = "-"; $4 = "-"; $5 = "-"; $6 = "-"; $7 = "-"; $8 = "-"} {print}' \
+  "$STUB_DATA/days.tsv" >"$TMP/days-unserved.tsv"
+STUB_NO_DEVICE_DAY=2026-11-17 STUB_DAYS="$TMP/days-unserved.tsv" run "$OUT"
+expect_status 0
+read_doc "$OUT" 2026-11-09 2026-12-06
+expect_line "| 2026-11-16 | not read | not read | not read | not read | not read | 100 | 750 (6 of 7 days) | 302 |"
+expect_line "| 2026-11-23 | not read | not read | not read | not read | not read | no days served | no days served | no days served |"
+
+CASE="a window without a complete week has no scorecard rows"
+OUT="$TMP/scorecard-short"
+run "$OUT" --since 2026-12-01 --until 2026-12-05
+expect_status 0
+read_doc "$OUT" 2026-12-01 2026-12-05
+expect_line "No complete Monday-to-Sunday week lies inside the windows, so there are no rows."
+expect_score_rows ""
 
 # ---------------------------------------------------------------- result
 
