@@ -1172,20 +1172,27 @@ rewrites existing rows generates far more WAL than one that inserts new ones,
 and a mass `DELETE` is a write burst too — which is why large retention
 operations should be a partition `DETACH` rather than a `DELETE`.
 
-Postgres on Railway is a managed service with no config file in this repo, so
-`max_wal_size` is set through the platform rather than here. Set it
-**explicitly**; a default that happens to fit today is not the same as a value
-chosen against the volume.
+Postgres on Railway has no config file in this repo, so `max_wal_size` is set on
+each database itself. Set it **explicitly**; a default that happens to fit today
+is not the same as a value chosen against the volume. As a superuser, in an
+interactive `psql` session or with one `-c` per statement (`ALTER SYSTEM` fails
+inside a transaction, and several statements in one `-c` are a transaction):
 
-> **Open question — the mechanism is not recorded yet.** When
-> `check-volume-headroom.sh` fails, it offers two remedies: grow the volume, or
-> lower `max_wal_size`. Only the first is documented anywhere (Railway
-> dashboard; `railway volume update` has no size flag). Nobody has written down
-> how `max_wal_size` is actually set on this Postgres service, or what value it
-> runs today versus what was chosen against the current volume. Until someone
-> does, treat "grow the volume" as the only executable remedy — and be aware
-> that leaves the original misconfiguration (a ceiling inherited by default
-> rather than chosen against the disk) in place.
+```sql
+ALTER SYSTEM SET max_wal_size = '1GB';
+SELECT pg_reload_conf();
+-- Check: sourcefile must end in postgresql.auto.conf. The reload is
+-- asynchronous, so if this still shows the old value, run it again.
+SELECT setting, unit, sourcefile FROM pg_settings WHERE name = 'max_wal_size';
+```
+
+No restart is needed. The value is stored in `postgresql.auto.conf` on the
+volume, so a new or recreated volume starts from the default again. To undo:
+`ALTER SYSTEM RESET max_wal_size;`, then reload.
+
+Stage and production were both set to 1 GB on 2026-12-23, against 5 GB volumes.
+When `check-volume-headroom.sh` fails, either grow the volume (Railway
+dashboard; `railway volume update` has no size flag) or lower this value.
 
 ### What watches what
 
