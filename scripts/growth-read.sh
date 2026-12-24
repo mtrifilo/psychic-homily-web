@@ -28,7 +28,8 @@
 #      sign-ups, active, engaged and returned accounts from an accounts totals
 #      doc, beside Google clicks, mobile impressions and iOS visitor-days from
 #      the snapshot docs. A figure that was not read, not recorded or is too
-#      new says so in words, never as zero.
+#      new says so in words, never as zero. A second table shows what visitors
+#      did in those weeks, from the same accounts doc.
 #   5. The context. The Google Search Status incidents that overlap the
 #      window, and the prod-* release tags (scripts/record_production_release.sh)
 #      dated inside it. A source that cannot be read is reported as unreadable,
@@ -61,9 +62,9 @@
 # Exit status: 0 when the read was written; 3 when this window's read already
 # exists (nothing written; the last line on stdout is its path), which a
 # scheduled run treats as done, not failed; 4 when the read was written but a
-# snapshot doc of this window, or the accounts totals doc, was refused (the read
-# says which and why; the last line on stdout is its path; a refused doc of the
-# previous window only warns); 1 on any other failure.
+# snapshot doc of this window, the accounts totals doc or its visitor actions
+# table was refused (the read says which and why; the last line on stdout is its
+# path; a refused doc of the previous window only warns); 1 on any other failure.
 #
 # Requires: bash, curl, git, python3; plus whatever the snapshot scripts need
 # when a snapshot doc is not already in --out (the gcloud Application Default
@@ -489,7 +490,62 @@ def read_accounts(path, start, end):
             if row[one] != row[other] and (row[one] in ACCOUNTS_WORDS or row[other] in ACCOUNTS_WORDS):
                 refuse("its weekly table has a figure without the one it belongs to")
         weeks[week] = row
-    return {"date": start, "weeks": weeks}
+    return {"date": start, "weeks": weeks, "actions": load_actions(lines, os.path.basename(path))}
+
+
+# The same doc's visitor actions table, found by a marker of its own. Each
+# column has a second one, <column>_signed_in, for the part of it that came from
+# signed-in visitors.
+ACTIONS_MARKER = "<!-- visitor-actions-weekly v1 -->"
+ACTIONS_ANY_VERSION = "<!-- visitor-actions-weekly "
+ACTIONS_COLUMNS = {"ticket_links_clicked": "Ticket links clicked", "list_players_opened": "Music players opened in show lists",
+                   "pages_shared": "Pages shared", "calendar_adds": "Calendar adds",
+                   "listen_links_clicked": "Bandcamp or Spotify links clicked"}
+
+
+def read_actions(lines):
+    if lines.count(ACTIONS_MARKER) != 1:
+        refuse(f"it does not have exactly one {ACTIONS_MARKER} line")
+    table = []
+    for line in lines[lines.index(ACTIONS_MARKER) + 2:]:
+        if not line.startswith("|"):
+            break
+        table.append([cell.strip() for cell in line.strip("|").split("|")])
+    if len(table) < 3:
+        refuse("its visitor actions table has no rows")
+    header = table[0]
+    figures_wanted = [name + part for name in ACTIONS_COLUMNS for part in ("", "_signed_in")]
+    if any(header.count(name) != 1 for name in ["week_start", "week_days"] + figures_wanted):
+        refuse("its visitor actions table lacks a column this reader needs")
+    weeks = {}
+    for cells in table[2:]:
+        if len(cells) != len(header):
+            refuse("its visitor actions table has a row of another length")
+        row = dict(zip(header, cells))
+        week = row["week_start"]
+        if not re.fullmatch(DATE, week) or week in weeks:
+            refuse("its visitor actions table has a bad or repeated week_start")
+        if row["week_days"] not in ("full", "partial", "none"):
+            refuse("its visitor actions table has a cell this reader does not know")
+        shape = "not_recorded" if row["week_days"] == "none" else r"[0-9]+"
+        if not all(re.fullmatch(shape, row[name]) for name in figures_wanted):
+            refuse("its visitor actions table has a figure that does not fit its week_days")
+        if row["week_days"] != "none" and any(int(row[name + "_signed_in"]) > int(row[name]) for name in ACTIONS_COLUMNS):
+            refuse("its visitor actions table has a signed-in part larger than its total")
+        weeks[week] = row
+    return weeks
+
+
+def load_actions(lines, name):
+    """Refused on its own: a bad actions table never costs the accounts figures beside it."""
+    if not any(line.startswith(ACTIONS_ANY_VERSION) for line in lines):
+        return {"state": "missing"}
+    try:
+        return {"state": "ok", "weeks": read_actions(lines)}
+    except Refused as exc:
+        print(f"growth-read: WARNING: the visitor actions in {name} were not read: {exc}", file=sys.stderr)
+        open(os.environ["REFUSED_MARK"], "a").close()
+        return {"state": "refused", "reason": str(exc)}
 
 
 def load_accounts():
@@ -692,6 +748,17 @@ def account_cells(week):
             activity(row["engaged_28d_at_least"], plus), returned(7), returned(30)]
 
 
+def action_cells(week):
+    actions = accounts["data"]["actions"] if accounts["state"] == "ok" else {"state": "missing"}
+    row = actions["weeks"].get(week) if actions["state"] == "ok" else None
+    if row is None:
+        return [NOT_READ] * len(ACTIONS_COLUMNS)
+    if row["week_days"] == "none":
+        return [ACCOUNTS_WORDS["not_recorded"]] * len(ACTIONS_COLUMNS)
+    note = ", partly recorded" if row["week_days"] == "partial" else ""
+    return [f"{row[name]} ({row[name + '_signed_in']} signed in{note})" for name in ACTIONS_COLUMNS]
+
+
 emit("## Weekly scorecard")
 emit("")
 # The previous window's weeks are worth rows when anything was read for them.
@@ -739,6 +806,31 @@ emit("No cell is a zero unless zero was measured. \"Not recorded\": no activity 
      "\"Not captured\": the snapshot doc was written before it held that series. "
      "\"No days served\": the source returned no day of that week.")
 emit("")
+
+if score_weeks:
+    emit("### What visitors did")
+    emit("")
+    if accounts["state"] != "ok":
+        emit("**The visitor actions were not read:** they come from the accounts totals doc, which was not read.")
+    elif accounts["data"]["actions"]["state"] == "missing":
+        emit(f"**The visitor actions were not read:** `{accounts['name']}` was written before it held them.")
+    elif accounts["data"]["actions"]["state"] == "refused":
+        emit(f"**The visitor actions were not read:** the table in `{accounts['name']}` was refused ({accounts['data']['actions']['reason']}).")
+    else:
+        emit(f"From `{accounts['name']}`, like the accounts figures above.")
+    emit("")
+    emit("| Week of | " + " | ".join(ACTIONS_COLUMNS.values()) + " |")
+    emit("| --- |" + " ---: |" * len(ACTIONS_COLUMNS))
+    for monday in score_weeks:
+        emit("| " + " | ".join([monday.isoformat()] + action_cells(monday.isoformat())) + " |")
+    emit("")
+    emit("Totals of actions by all visitors, not of people, with the part from signed-in visitors in brackets. "
+         "Signed-out totals can include scripts. Actions by signed-in admin accounts are not counted. "
+         "Ticket links: a show page has one only when an affiliate partner is set up for its seller, so few are shown without one. "
+         "Music players: only those a visitor opens from a show in a list; pages that draw players already open count nothing. "
+         "\"Not recorded\": no action was recorded in that week. "
+         "\"Partly recorded\": recording began or ended in that week, so its totals can be too low.")
+    emit("")
 
 # --- Headline figures ------------------------------------------------------
 
