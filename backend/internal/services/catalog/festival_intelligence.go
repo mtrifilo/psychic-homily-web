@@ -101,6 +101,15 @@ type festivalArtistRow struct {
 	BillingTier string
 }
 
+// artistLineupRows is the base query for festivalArtistRow. Text-only acts are
+// left out: they are no artist, so they count toward no overlap, series or
+// newcomer figure, and their NULL artist_id would scan as artist 0.
+func (s *FestivalIntelligenceService) artistLineupRows() *gorm.DB {
+	return s.db.Table("festival_artists").
+		Select("festival_id, artist_id, billing_tier").
+		Where("artist_id IS NOT NULL")
+}
+
 // artistInfo holds artist lookup data.
 type artistInfo struct {
 	ID   uint
@@ -145,8 +154,7 @@ func (s *FestivalIntelligenceService) GetSimilarFestivals(festivalID uint, limit
 
 	// Get all festival_artists for the source festival
 	var sourceArtists []festivalArtistRow
-	if err := s.db.Table("festival_artists").
-		Select("festival_id, artist_id, billing_tier").
+	if err := s.artistLineupRows().
 		Where("festival_id = ?", festivalID).
 		Scan(&sourceArtists).Error; err != nil {
 		return nil, fmt.Errorf("failed to get source artists: %w", err)
@@ -168,8 +176,7 @@ func (s *FestivalIntelligenceService) GetSimilarFestivals(festivalID uint, limit
 	}
 
 	var otherArtists []festivalArtistRow
-	if err := s.db.Table("festival_artists").
-		Select("festival_id, artist_id, billing_tier").
+	if err := s.artistLineupRows().
 		Where("festival_id != ? AND artist_id IN ?", festivalID, artistIDs).
 		Scan(&otherArtists).Error; err != nil {
 		return nil, fmt.Errorf("failed to get other festival artists: %w", err)
@@ -396,12 +403,10 @@ func (s *FestivalIntelligenceService) GetFestivalOverlap(festivalAID, festivalBI
 
 	// Get artists for both festivals
 	var artistsA, artistsB []festivalArtistRow
-	s.db.Table("festival_artists").
-		Select("festival_id, artist_id, billing_tier").
+	s.artistLineupRows().
 		Where("festival_id = ?", festivalAID).
 		Scan(&artistsA)
-	s.db.Table("festival_artists").
-		Select("festival_id, artist_id, billing_tier").
+	s.artistLineupRows().
 		Where("festival_id = ?", festivalBID).
 		Scan(&artistsB)
 
@@ -639,8 +644,7 @@ func (s *FestivalIntelligenceService) GetSeriesComparison(seriesSlug string, yea
 
 	// Get all festival_artist rows for these festivals
 	var allArtists []festivalArtistRow
-	s.db.Table("festival_artists").
-		Select("festival_id, artist_id, billing_tier").
+	s.artistLineupRows().
 		Where("festival_id IN ?", festivalIDs).
 		Scan(&allArtists)
 

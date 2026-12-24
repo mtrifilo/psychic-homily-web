@@ -26,7 +26,7 @@ type CreateFestivalRequest struct {
 	FlyerURL     *string          `json:"flyer_url"`
 	Status       string           `json:"status"`
 	Social       *json.RawMessage `json:"social"`
-	// LineupOrder is "source" or "unknown"; empty means "unknown".
+	// LineupOrder is "source", "set_time" or "unknown"; empty means "unknown".
 	LineupOrder string `json:"lineup_order"`
 }
 
@@ -70,7 +70,8 @@ type FestivalDetailResponse struct {
 	Status       string           `json:"status"`
 	Social       *json.RawMessage `json:"social"`
 	// LineupOrder says what each lineup row's position means: "source" (the
-	// order on the poster or lineup page) or "unknown" (none known; A to Z).
+	// order on the poster or lineup page), "set_time" (earliest to latest
+	// within each day) or "unknown" (none known; A to Z).
 	LineupOrder string    `json:"lineup_order"`
 	ArtistCount int       `json:"artist_count"`
 	VenueCount  int       `json:"venue_count"`
@@ -97,11 +98,16 @@ type FestivalListResponse struct {
 // FestivalArtistResponse is one lineup row: an artist on one day of a festival.
 // An artist who played several days has one row per day, so ArtistID can repeat;
 // ID identifies the row and is what the update and remove endpoints take.
+//
+// TextOnly marks an act with no artist page: ArtistID is nil, ArtistSlug is
+// empty, and ArtistName is the act's name, to be shown without a link.
 type FestivalArtistResponse struct {
 	ID          uint    `json:"id"`
-	ArtistID    uint    `json:"artist_id"`
-	ArtistSlug  string  `json:"artist_slug"`
-	ArtistName  string  `json:"artist_name"`
+	ArtistID    *uint   `json:"artist_id" doc:"The artist's ID; null for a text-only act"`
+	ArtistSlug  string  `json:"artist_slug" doc:"The artist's slug; empty for a text-only act"`
+	ArtistName  string  `json:"artist_name" doc:"The act's name, whether or not it has an artist page"`
+	TextOnly    bool    `json:"text_only" doc:"True for a non-music act listed as text: it has no artist page and must not be linked"`
+	ActKind     *string `json:"act_kind" doc:"What the source calls a text-only act, in its own words (for example 'comedy'); null when it states none, and for artists"`
 	BillingTier string  `json:"billing_tier"`
 	Position    int     `json:"position"`
 	DayDate     *string `json:"day_date"`
@@ -132,11 +138,16 @@ type ArtistFestivalListResponse struct {
 	Stage       *string `json:"stage"`
 }
 
-// AddFestivalArtistRequest represents the data needed to add an artist to one
-// day of a festival (DayDate nil: the day is not known). A nil Position means not given: the act goes after the festival's
-// current last position when its lineup_order is "source", else to 0.
+// AddFestivalArtistRequest represents the data needed to add an act to one day
+// of a festival (DayDate nil: the day is not known). The act is either ArtistID
+// or, for a text-only act, ActName with an optional ActKind; both or neither is
+// refused. A nil Position means
+// not given: the act goes to 0 when the festival's lineup_order is "unknown",
+// else after its current last position, whatever DayDate and SetTime say.
 type AddFestivalArtistRequest struct {
-	ArtistID    uint    `json:"artist_id" validate:"required"`
+	ArtistID    uint    `json:"artist_id"`
+	ActName     string  `json:"act_name"`
+	ActKind     string  `json:"act_kind"`
 	BillingTier string  `json:"billing_tier"`
 	Position    *int    `json:"position"`
 	DayDate     *string `json:"day_date"`
