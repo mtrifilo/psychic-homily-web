@@ -260,7 +260,7 @@ func (s *ArtistRelationshipService) deriveMusicBrainzArtistRels(ctx context.Cont
 	if s.mbRels == nil {
 		result.Skipped = true
 		if shared.EnvServiceDisabled(contracts.MusicBrainzArtistLinksDisableFlag) {
-			slog.Info(contracts.MusicBrainzArtistLinksDisableFlag + "=1: skipping MusicBrainz artist links; stored links are kept")
+			slog.Info(contracts.MusicBrainzArtistLinksDisableFlag + "=1: skipping member_of and side_project links from MusicBrainz; stored links are kept")
 		} else {
 			slog.Warn("DeriveMusicBrainzArtistRels: no MusicBrainz client wired; skipping")
 		}

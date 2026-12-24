@@ -166,8 +166,9 @@ type ArtistRelationshipServiceInterface interface {
 }
 
 // MusicBrainzArtistLinksDisableFlag switches off, for a server process, every
-// pass that asks MusicBrainz for artist links: the nightly one and the
-// admin-started one. Read it through shared.EnvServiceDisabled only.
+// pass that derives member_of and side_project links from MusicBrainz: the
+// nightly one and the admin-started one. It does not cover the artist links
+// sweep, which looks up URLs. Read it through shared.EnvServiceDisabled only.
 const MusicBrainzArtistLinksDisableFlag = "DISABLE_MUSICBRAINZ_ARTIST_LINKS"
 
 // MusicBrainzArtistRelsResult is the upsert summary from a PSY-1382 derive run.

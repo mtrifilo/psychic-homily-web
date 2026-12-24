@@ -315,6 +315,8 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 	// The switch leaves the client unset, which makes both passes skip.
 	if !shared.EnvServiceDisabled(contracts.MusicBrainzArtistLinksDisableFlag) {
 		artistRelSvc.SetArtistRelsClient(mbadapter.NewArtistRelsAdapter(mbClient))
+	} else {
+		log.Printf("%s=1: relationship derivation starts without its MusicBrainz client", contracts.MusicBrainzArtistLinksDisableFlag)
 	}
 
 	// PSY-997: entity_requests creation queue + its fulfillment adapter. The

@@ -25,7 +25,10 @@ import (
 	"psychic-homily-backend/internal/testutil"
 )
 
-const musicBrainzLinksSkipLine = "DISABLE_MUSICBRAINZ_ARTIST_LINKS=1: skipping MusicBrainz artist links; stored links are kept"
+const (
+	musicBrainzLinksSkipLine  = "DISABLE_MUSICBRAINZ_ARTIST_LINKS=1: skipping member_of and side_project links from MusicBrainz; stored links are kept"
+	musicBrainzLinksStartLine = "DISABLE_MUSICBRAINZ_ARTIST_LINKS=1: relationship derivation starts without its MusicBrainz client"
+)
 
 // fakeMusicBrainz answers every outgoing request as MusicBrainz would for an
 // artist who is a member of bandMBID, so nothing leaves the process.
@@ -153,12 +156,13 @@ func TestMusicBrainzLinksSwitch(t *testing.T) {
 				require.Zero(t, fake.requests.Load())
 				require.Equal(t, before, storedLinks())
 				require.Equal(t, 1, strings.Count(logs, musicBrainzLinksSkipLine))
+				require.Contains(t, logs, musicBrainzLinksStartLine)
 				require.NotContains(t, logs, "musicbrainz artist-rels derivation complete")
 				return
 			}
 			require.NotZero(t, fake.requests.Load())
 			require.EqualValues(t, 1, countLinks(catalogm.RelationshipTypeMemberOf, person, band))
-			require.NotContains(t, logs, musicBrainzLinksSkipLine)
+			require.NotContains(t, logs, "DISABLE_MUSICBRAINZ_ARTIST_LINKS")
 			if c.trigger == "nightly" {
 				require.Contains(t, logs, "musicbrainz artist-rels derivation complete")
 			}
