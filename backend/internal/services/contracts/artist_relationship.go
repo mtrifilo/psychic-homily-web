@@ -160,12 +160,13 @@ type ArtistRelationshipServiceInterface interface {
 	// Auto-derivation
 	DeriveSharedBills(minShows int) (int64, error)
 	DeriveSharedLabels(minLabels int) (int64, error)
-	// DeriveMusicBrainzArtistRels backfills member_of / side_project from
-	// MusicBrainz artist-rels (PSY-1382).
+	// DeriveMusicBrainzArtistRels looks up every artist with a MusicBrainz id,
+	// saves the member_of / side_project links MusicBrainz lists and removes
+	// this job's fact from the ones it no longer does.
 	DeriveMusicBrainzArtistRels(ctx context.Context) (MusicBrainzArtistRelsResult, error)
 }
 
-// MusicBrainzArtistRelsResult is the upsert summary from a PSY-1382 derive run.
+// MusicBrainzArtistRelsResult is what one MusicBrainz artist-rels pass did.
 type MusicBrainzArtistRelsResult struct {
 	MemberOfUpserted    int64 `json:"member_of_upserted"`
 	SideProjectUpserted int64 `json:"side_project_upserted"`
@@ -175,8 +176,11 @@ type MusicBrainzArtistRelsResult struct {
 	LinksRemoved           int64 `json:"links_removed"`
 	LinksKeptByOtherSource int64 `json:"links_kept_by_other_source"`
 	// LinkRemovalsWithheld counts the links the pass left in place because
-	// they were implausibly many to remove at once; 0 when it removed freely.
+	// implausibly many artists would have lost some; 0 when it removed freely.
 	LinkRemovalsWithheld int `json:"link_removals_withheld"`
+	// LinkRemovalFailed reports that the removal step failed and removed
+	// nothing.
+	LinkRemovalFailed bool `json:"link_removal_failed"`
 	// ArtistsEligible counts every artist with a MusicBrainz id,
 	// ArtistsScanned the ones within the pass's limit, and ArtistsAsked the
 	// scanned ones less LookupsNotAttempted.

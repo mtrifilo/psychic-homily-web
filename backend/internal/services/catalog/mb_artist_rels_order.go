@@ -12,8 +12,8 @@ type mbArtistRow struct {
 	MusicBrainzArtistID string `gorm:"column:musicbrainz_artist_id"`
 }
 
-// listArtistsInLookupOrder returns every artist with a MusicBrainz id in the
-// order the pass looks them up: first the artists with no last answer for
+// listArtistsInLookupOrder returns every artist with a MusicBrainz id in
+// lookup order, which a pass follows but for its extras (see mbLookupQueue): first the artists with no last answer for
 // their current id, by id; then the oldest last answer first; then by id.
 //
 // A last answer counts only for the id it was made with, so an artist whose

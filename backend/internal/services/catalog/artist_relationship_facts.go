@@ -153,7 +153,7 @@ type computedLinkFacts struct {
 }
 
 // computedFactPlan is what one job's result means for the stored links of its
-// type, read once per pass:
+// type at the time it is read:
 //
 //   - missingRows: found links that lack the job's row;
 //   - staleLinks: computed links outside the result that no other source

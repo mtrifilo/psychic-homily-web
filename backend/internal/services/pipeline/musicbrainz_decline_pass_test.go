@@ -233,7 +233,7 @@ func TestDeclineBackoff_NightlyPass(t *testing.T) {
 	t.Cleanup(tdb.Cleanup)
 	p := &passFixture{db: tdb.DB}
 
-	t.Run("declines the first three requests, then recovers and reconciles", func(t *testing.T) {
+	t.Run("declines the first three requests, then recovers and removes the dropped link", func(t *testing.T) {
 		logs := captureSlog(t)
 		p.seed(t, []string{"mbid-a", "mbid-b", "mbid-c"})
 		fake := newFakeMBRelsServer(t, map[string]string{
@@ -260,7 +260,7 @@ func TestDeclineBackoff_NightlyPass(t *testing.T) {
 		assert.Equal(t, 3, r.LookupRetries)
 		// Each wait starts just after its pause began, so allow a little less.
 		assert.GreaterOrEqual(t, r.BackoffWait, 7*base-10*time.Millisecond)
-		assert.False(t, p.staleEdgeKept(t, "mbid-a", "mbid-c"), "the stale reconcile ran and removed the stale edge")
+		assert.False(t, p.staleEdgeKept(t, "mbid-a", "mbid-c"), "the dropped link is removed")
 
 		samples := logs.lines("decline sample")
 		require.Len(t, samples, 1, "one decline sample line per pass")
@@ -271,7 +271,7 @@ func TestDeclineBackoff_NightlyPass(t *testing.T) {
 		assert.Empty(t, passWarns(logs), "a pass that recovered logs no WARN")
 	})
 
-	t.Run("always declines: gives up, stops early, skips the reconcile", func(t *testing.T) {
+	t.Run("always declines: gives up, stops early, keeps the links", func(t *testing.T) {
 		logs := captureSlog(t)
 		mbids := []string{"mbid-1", "mbid-2", "mbid-3", "mbid-4", "mbid-5", "mbid-6", "mbid-7", "mbid-8"}
 		p.seed(t, mbids)
@@ -288,7 +288,7 @@ func TestDeclineBackoff_NightlyPass(t *testing.T) {
 		assert.Equal(t, 4, r.LookupsGaveUp)
 		assert.Equal(t, 4, r.LookupsNotAttempted)
 		assert.Less(t, out.took, 5*time.Second)
-		assert.True(t, p.staleEdgeKept(t, "mbid-1", "mbid-8"), "no stale reconcile after failed lookups")
+		assert.True(t, p.staleEdgeKept(t, "mbid-1", "mbid-8"), "the link of an artist with no answer is kept")
 
 		warns := passWarns(logs)
 		require.Len(t, warns, 1, "one WARN per pass, none per artist")
@@ -315,7 +315,7 @@ func TestDeclineBackoff_NightlyPass(t *testing.T) {
 		assert.Greater(t, r.LookupRetries, 10, "the fake declined a real share")
 		assert.Equal(t, 0, r.LookupsFailed)
 		assert.Equal(t, 0, r.LookupsNotAttempted)
-		assert.False(t, p.staleEdgeKept(t, mbids[0], mbids[len(mbids)-1]), "the stale reconcile ran")
+		assert.False(t, p.staleEdgeKept(t, mbids[0], mbids[len(mbids)-1]), "the dropped link is removed")
 	})
 
 	t.Run("a pass that stopped early does not stop the next pass", func(t *testing.T) {
@@ -350,6 +350,6 @@ func TestDeclineBackoff_NightlyPass(t *testing.T) {
 		assert.Equal(t, 0, second.LookupsFailed, "the next pass retries its first decline")
 		assert.Equal(t, 0, second.LookupsNotAttempted)
 		assert.Equal(t, 1, second.LookupsDeclinedRecovered)
-		assert.False(t, p.staleEdgeKept(t, mbids[0], mbids[len(mbids)-1]), "the stale reconcile ran")
+		assert.False(t, p.staleEdgeKept(t, mbids[0], mbids[len(mbids)-1]), "the dropped link is removed")
 	})
 }

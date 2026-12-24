@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -20,24 +21,61 @@ import (
 // that artist's own lookup says what its current id is.
 
 const (
-	// mbRemovalAlwaysAllowed is how many dropped links any pass may remove, so
+	// mbRemovalAlwaysAllowed is how many artists may lose links in any pass, so
 	// that a pass that reads few links can remove one at all.
 	mbRemovalAlwaysAllowed = 2
-	// mbRemovalAnswersPerLink allows one removed link per this many artists
-	// whose relations the pass read: 5 for a full nightly pass.
-	mbRemovalAnswersPerLink = 50
-	// mbRemovalShareDivisor bounds the removed share of the links a pass read:
-	// one in four.
-	mbRemovalShareDivisor = 4
+	// mbRemovalAnswersPerArtist allows one artist to lose links per this many
+	// artists whose relations the pass read: 5 for a full nightly pass.
+	mbRemovalAnswersPerArtist = 50
+	// mbRemovalLinksPerArtist allows one artist to lose links per this many
+	// links the pass read.
+	mbRemovalLinksPerArtist = 4
+	// mbRemovalLogSample is how many dropped links a pass names in its log.
+	mbRemovalLogSample = 20
 )
 
-// mbRemovalAllowance is the most links a pass may remove, from how many
-// artists' relations it read and how many links it either found or would
-// remove. Memberships are history and rarely leave MusicBrainz, so a pass over
-// the allowance more likely read wrong answers than many real removals, and
-// removes nothing.
+// mbRemovalAllowance is how many artists may lose links in one pass, from how
+// many artists' relations it read and how many links it either found or would
+// remove. Memberships are history and rarely leave MusicBrainz, so drops at
+// more artists than this more likely come from wrong answers than from many
+// real removals, and the pass removes nothing.
+//
+// A pass over the allowance still moves its artists back in the order, so the
+// same drops can be withheld again on the next rotation. An unlimited run
+// reads every link and so allows more.
 func mbRemovalAllowance(answers, links int) int {
-	return max(mbRemovalAlwaysAllowed, min(answers/mbRemovalAnswersPerLink, links/mbRemovalShareDivisor))
+	return max(mbRemovalAlwaysAllowed, min(answers/mbRemovalAnswersPerArtist, links/mbRemovalLinksPerArtist))
+}
+
+// artistsBehind counts the artists that account for the dropped links: it
+// takes the artist on the most links, sets those links aside, and repeats. A
+// band that loses all its members counts once. The extra lookups bring such a
+// band's links into one pass, so counting links instead would withhold them on
+// every rotation.
+func artistsBehind(dropped []mbStoredLink) int {
+	left := dropped
+	artists := 0
+	for len(left) > 0 {
+		links := make(map[uint]int)
+		most := left[0].Pair[0]
+		for _, link := range left {
+			for _, id := range link.Pair {
+				links[id]++
+				if links[id] > links[most] {
+					most = id
+				}
+			}
+		}
+		var rest []mbStoredLink
+		for _, link := range left {
+			if link.Pair[0] != most && link.Pair[1] != most {
+				rest = append(rest, link)
+			}
+		}
+		left = rest
+		artists++
+	}
+	return artists
 }
 
 // mbStoredLink is one stored link that holds this job's fact.
@@ -157,20 +195,32 @@ func (a mbAnswers) dropped(pair linkPair, relType string) bool {
 
 // mbRemoval is what the removal step of one pass did.
 type mbRemoval struct {
-	dropped, allowed int
-	// withheld is set when dropped is over allowed; nothing is then removed.
-	withheld bool
+	dropped []mbStoredLink
+	// artists is how many artists account for dropped (see artistsBehind).
+	// Over allowed, withheld is set and nothing is removed.
+	artists, allowed int
+	withheld         bool
 	// linksRemoved counts links deleted, linksKept links that lost only this
-	// job's fact because another source asserts them.
+	// job's fact because another source asserts them. A preview counts the
+	// links it would have done that to.
 	linksRemoved, linksKept int64
+}
+
+// sample names the first dropped links for the log.
+func (r mbRemoval) sample() string {
+	names := make([]string, 0, mbRemovalLogSample)
+	for _, link := range r.dropped[:min(len(r.dropped), mbRemovalLogSample)] {
+		names = append(names, fmt.Sprintf("%d-%d %s", link.Pair[0], link.Pair[1], link.RelType))
+	}
+	return strings.Join(names, ", ")
 }
 
 // removeDroppedMBLinks removes this job's fact from every stored link the
 // answers show as dropped, both types in one transaction and under one
 // allowance. found holds the pairs the pass found, by relationship type.
 // removeStaleComputedFacts says what happens to a link another source also
-// asserts.
-func (s *ArtistRelationshipService) removeDroppedMBLinks(found map[string]map[linkPair]struct{}, answers mbAnswers, runStart time.Time) (mbRemoval, error) {
+// asserts. A preview works out the same result and writes nothing.
+func (s *ArtistRelationshipService) removeDroppedMBLinks(found map[string]map[linkPair]struct{}, answers mbAnswers, runStart time.Time, preview bool) (mbRemoval, error) {
 	var out mbRemoval
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		plans := make(map[string]computedFactPlan, len(mbRelationshipTypes))
@@ -182,16 +232,26 @@ func (s *ArtistRelationshipService) removeDroppedMBLinks(found map[string]map[li
 			}
 			plan = plan.staleWhere(func(pair linkPair) bool { return answers.dropped(pair, relType) })
 			plans[relType] = plan
-			out.dropped += len(plan.staleLinks) + len(plan.staleRows)
+			for _, pairs := range [][]linkPair{plan.staleLinks, plan.staleRows} {
+				for _, pair := range pairs {
+					out.dropped = append(out.dropped, mbStoredLink{Pair: pair, RelType: relType})
+				}
+			}
 			links += len(found[relType])
 		}
-		links += out.dropped
+		links += len(out.dropped)
+		out.artists = artistsBehind(out.dropped)
 		out.allowed = mbRemovalAllowance(len(answers.byArtist), links)
-		if out.dropped > out.allowed {
+		if out.artists > out.allowed {
 			out.withheld = true
 			return nil
 		}
 		for _, relType := range mbRelationshipTypes {
+			if preview {
+				out.linksRemoved += int64(len(plans[relType].staleLinks))
+				out.linksKept += int64(len(plans[relType].staleRows))
+				continue
+			}
 			removed, kept, err := removeStaleComputedFacts(tx, relType, catalogm.ConnectionFactSourceMusicBrainz, plans[relType], runStart)
 			if err != nil {
 				return err

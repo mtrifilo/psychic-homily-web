@@ -9,10 +9,12 @@
 //
 // Ended memberships are included. Peers without a local MBID match are skipped.
 // A --confirm run also removes links MusicBrainz no longer lists, but only
-// between two artists it got relations for. A run that would remove
-// implausibly many removes none and says so.
+// between two artists it got relations for. A run in which implausibly many
+// artists would lose links removes none and says so. A dry run counts what it
+// would remove.
 //
-// Artists are looked up in the nightly job's order: those with no recorded
+// Artists are looked up in the nightly job's order, without the lookups that
+// job makes out of turn to confirm a dropped link: those with no recorded
 // MusicBrainz answer for their current id first, then the oldest answer
 // first, so --limit N takes the first N in that order. A --confirm run that
 // saves its links records each definite answer, which moves those artists
@@ -115,6 +117,9 @@ func main() {
 	fmt.Printf("Links removed:         %d\n", result.LinksRemoved)
 	fmt.Printf("  kept, other source:  %d\n", result.LinksKeptByOtherSource)
 	fmt.Printf("Removals withheld:     %d\n", result.LinkRemovalsWithheld)
+	if result.LinkRemovalFailed {
+		log.Fatal("removing dropped links failed; none were removed (see the error above)")
+	}
 	if !confirm {
 		fmt.Println("\nDry-run only — re-run with --confirm to write.")
 	}

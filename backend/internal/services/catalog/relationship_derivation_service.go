@@ -142,6 +142,7 @@ func (s *RelationshipDerivationService) RunDerivationCycle(ctx context.Context) 
 			"links_removed", mbResult.LinksRemoved,
 			"links_kept_by_other_source", mbResult.LinksKeptByOtherSource,
 			"link_removals_withheld", mbResult.LinkRemovalsWithheld,
+			"link_removal_failed", mbResult.LinkRemovalFailed,
 			"artists_eligible", mbResult.ArtistsEligible,
 			"artists_scanned", mbResult.ArtistsScanned,
 			"artists_asked", mbResult.ArtistsAsked,

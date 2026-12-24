@@ -59,7 +59,7 @@ func TestLookupOrder_NightlyPass(t *testing.T) {
 		assert.Equal(t, 0, r.LookupsAfterWaitLimit, "the loop ended at the first lookup after the limit, refused unsent")
 		assert.Less(t, out.took, 1800*time.Millisecond, "no lookup waited for the second pause")
 		assert.Empty(t, p.answeredArtists(t), "no definite answer, nothing recorded")
-		assert.True(t, p.staleEdgeKept(t, mbids[0], mbids[len(mbids)-1]), "no stale reconcile")
+		assert.True(t, p.staleEdgeKept(t, mbids[0], mbids[len(mbids)-1]), "the link of an artist with no answer is kept")
 
 		warns := passWarns(logs)
 		require.Len(t, warns, 1)
@@ -87,7 +87,7 @@ func TestLookupOrder_NightlyPass(t *testing.T) {
 		assert.Equal(t, 1, r.LookupsFailed)
 		assert.Equal(t, 1, r.LookupsGaveUp)
 		assert.Equal(t, 3, r.LookupsNotAttempted, "artist 2, refused unsent, and the two after it")
-		assert.True(t, p.staleEdgeKept(t, mbids[0], mbids[len(mbids)-1]), "no stale reconcile")
+		assert.True(t, p.staleEdgeKept(t, mbids[0], mbids[len(mbids)-1]), "the link of an artist with no answer is kept")
 		warns := passWarns(logs)
 		require.Len(t, warns, 1)
 		t.Logf("log: %s", warns[0])

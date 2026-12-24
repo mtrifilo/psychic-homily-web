@@ -237,7 +237,7 @@ func mbDetailType(relType string) string {
 //
 // A link is removed only when the pass read the relations of both of its
 // artists and neither answer lists it (see mbAnswers.dropped), and never when
-// the pass would remove more than mbRemovalAllowance. The removal comes after
+// more artists would lose links than mbRemovalAllowance. The removal comes after
 // both link saves. If it fails, the pass logs the error, removes nothing and
 // still records its answers, so one bad link cannot hold the same artists at
 // the front of the order.
@@ -273,7 +273,8 @@ type MusicBrainzArtistRelsOptions struct {
 	// answer does not list, so that one pass can confirm the link is gone. It
 	// has no use without a limit, since every artist is then looked up.
 	ExtraLookups int
-	// DryRun collects edges but writes and removes nothing.
+	// DryRun writes and removes nothing; the result's link counts say what
+	// the run would have done.
 	DryRun bool
 	// BackoffWaitLimit, when positive, replaces
 	// mbArtistRelsPassBackoffWaitLimit for this run.
@@ -281,7 +282,7 @@ type MusicBrainzArtistRelsOptions struct {
 }
 
 // DeriveMusicBrainzArtistRelsWithOptions is the nightly job's and the CLI's
-// entrypoint (limit / dry-run).
+// entrypoint. The admin trigger runs the unlimited DeriveMusicBrainzArtistRels.
 func (s *ArtistRelationshipService) DeriveMusicBrainzArtistRelsWithOptions(ctx context.Context, opts MusicBrainzArtistRelsOptions) (contracts.MusicBrainzArtistRelsResult, error) {
 	return s.deriveMusicBrainzArtistRels(ctx, opts)
 }
@@ -482,8 +483,8 @@ lookups:
 			})
 		}
 
-		// Neither answer so far lists these links, so the other artist's is
-		// needed to tell whether they are gone. Links of an id two artists
+		// The answers so far do not match these links to both artists, so the
+		// other artist's is needed to tell whether they are gone. Links of an id two artists
 		// share are never removed, so they need none.
 		for _, link := range storedLinks[a.ID] {
 			if _, ok := found[link.RelType][link.Pair]; ok {
@@ -544,6 +545,7 @@ lookups:
 	if opts.DryRun {
 		result.MemberOfUpserted = int64(len(foundRels[catalogm.RelationshipTypeMemberOf]))
 		result.SideProjectUpserted = int64(len(foundRels[catalogm.RelationshipTypeSideProject]))
+		s.runMBRemoval(&result, found, answers, runStart, true)
 		return result, nil
 	}
 
@@ -561,20 +563,7 @@ lookups:
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
-	removal, err := s.removeDroppedMBLinks(found, answers, runStart)
-	if err != nil {
-		slog.Error("musicbrainz artist-rels pass could not remove dropped links", "error", err)
-	}
-	result.LinksRemoved = removal.linksRemoved
-	result.LinksKeptByOtherSource = removal.linksKept
-	if removal.withheld {
-		result.LinkRemovalsWithheld = removal.dropped
-		slog.Warn("musicbrainz artist-rels pass removed no links: it would have removed implausibly many",
-			"links_dropped", removal.dropped,
-			"links_allowed", removal.allowed,
-			"artists_answered", len(answers.byArtist),
-		)
-	}
+	s.runMBRemoval(&result, found, answers, runStart, false)
 
 	// The links are saved, so a failed answer write only puts those artists
 	// first again next pass; it does not fail the pass.
@@ -583,4 +572,35 @@ lookups:
 			"answers_not_recorded", notRecorded, "first_error", firstErr)
 	}
 	return result, nil
+}
+
+// runMBRemoval runs a pass's removal step, or previews it, adds what it did to
+// result and logs it. The links it drops are named here because a deleted link
+// leaves no other record.
+func (s *ArtistRelationshipService) runMBRemoval(result *contracts.MusicBrainzArtistRelsResult, found map[string]map[linkPair]struct{}, answers mbAnswers, runStart time.Time, preview bool) {
+	removal, err := s.removeDroppedMBLinks(found, answers, runStart, preview)
+	if err != nil {
+		result.LinkRemovalFailed = true
+		slog.Error("musicbrainz artist-rels pass could not remove dropped links", "error", err)
+		return
+	}
+	if len(removal.dropped) == 0 {
+		return
+	}
+	attrs := []any{
+		"links_dropped", len(removal.dropped),
+		"artists_losing_links", removal.artists,
+		"artists_allowed", removal.allowed,
+		"artists_answered", len(answers.byArtist),
+		"dry_run", preview,
+		"links", removal.sample(),
+	}
+	if removal.withheld {
+		result.LinkRemovalsWithheld = len(removal.dropped)
+		slog.Warn("musicbrainz artist-rels pass removed no links: implausibly many artists would lose some", attrs...)
+		return
+	}
+	result.LinksRemoved = removal.linksRemoved
+	result.LinksKeptByOtherSource = removal.linksKept
+	slog.Info("musicbrainz artist-rels pass dropped links MusicBrainz no longer lists", attrs...)
 }

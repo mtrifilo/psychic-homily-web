@@ -82,7 +82,7 @@ func TestBackoffWaitLimit_NightlyPass(t *testing.T) {
 		assert.Equal(t, 7, r.LookupsFailed, "requests 12-19 decline all but request 16")
 		assert.Equal(t, 7, r.LookupsGaveUp)
 		assert.Equal(t, 0, r.LookupsNotAttempted, "the pass visits every artist")
-		assert.True(t, p.staleEdgeKept(t, mbids[0], mbids[len(mbids)-1]), "no stale reconcile after failed lookups")
+		assert.True(t, p.staleEdgeKept(t, mbids[0], mbids[len(mbids)-1]), "the link of an artist with no answer is kept")
 
 		reached := logs.lines("reached its back-off wait limit")
 		require.Len(t, reached, 1, "one line when the limit is reached")
@@ -126,7 +126,7 @@ func TestBackoffWaitLimit_NightlyPass(t *testing.T) {
 		assert.Equal(t, 4, r.LookupsNotAttempted, "artist 3, refused unsent, and the three after it")
 		assert.Equal(t, 1, r.LookupRetries, "only artist 1 retried")
 		assert.Less(t, r.BackoffWait, 1500*time.Millisecond, "only artist 1 waited")
-		assert.True(t, p.staleEdgeKept(t, mbids[0], mbids[len(mbids)-1]), "no stale reconcile after failed lookups")
+		assert.True(t, p.staleEdgeKept(t, mbids[0], mbids[len(mbids)-1]), "the link of an artist with no answer is kept")
 
 		warns := passWarns(logs)
 		require.Len(t, warns, 1, "one WARN per pass, none per artist")

@@ -23,13 +23,23 @@ func TestMBRemovalAllowance(t *testing.T) {
 		{"a small pass may still remove two", 3, 2, 2},
 		{"a nightly pass: one per 50 answers", 250, 40, 5},
 		{"a nightly pass that read few links: a quarter of them", 250, 12, 3},
-		{"every link gone at once is over the allowance", 250, 5, 2},
+		{"a nightly pass that read almost none", 250, 5, 2},
 		{"a pass over every artist: a quarter of the links", 6392, 400, 100},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, mbRemovalAllowance(tc.answers, tc.links))
 		})
 	}
+}
+
+func TestArtistsBehind(t *testing.T) {
+	link := func(a, b uint) mbStoredLink {
+		return mbStoredLink{Pair: linkPair{a, b}, RelType: catalogm.RelationshipTypeMemberOf}
+	}
+	assert.Equal(t, 0, artistsBehind(nil))
+	assert.Equal(t, 1, artistsBehind([]mbStoredLink{link(1, 9), link(2, 9), link(3, 9), link(4, 9)}), "one band")
+	assert.Equal(t, 3, artistsBehind([]mbStoredLink{link(1, 2), link(3, 4), link(5, 6)}), "unrelated links")
+	assert.Equal(t, 2, artistsBehind([]mbStoredLink{link(1, 9), link(2, 9), link(5, 8), link(6, 8)}), "two bands")
 }
 
 func TestMBLookupQueue(t *testing.T) {
@@ -153,6 +163,12 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) runMBPass(client art
 	return result
 }
 
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) seedMBSideProject(a, b uint) {
+	_, err := suite.svc.writeComputedLinks(catalogm.RelationshipTypeSideProject,
+		mbLinks(catalogm.RelationshipTypeSideProject, [2]uint{a, b}), testRunStart().Add(-time.Hour), false)
+	suite.Require().NoError(err)
+}
+
 func numberedMBIDs(n int) []string {
 	mbids := make([]string, n)
 	for i := range mbids {
@@ -176,6 +192,25 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzNight
 	svc.RunDerivationCycle(context.Background())
 	suite.Equal(append(append([]string{}, mbids[250:]...), mbids[:240]...), client.calls,
 		"nobody is asked twice before everyone was asked once")
+}
+
+// Both links' second artists are past the nightly 250, so only the nightly
+// job's extra lookups reach them.
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzNightly_ConfirmsAndRemovesDroppedLinks() {
+	mbids := numberedMBIDs(mbArtistRelsNightlyArtists + 10)
+	ids := suite.createArtistsWithMBIDs(mbids...)
+	suite.seedMBLinks([2]uint{ids[mbids[0]], ids[mbids[258]]})
+	suite.seedMBSideProject(ids[mbids[1]], ids[mbids[259]])
+	client := &scriptedMBRels{}
+	logs := &bytes.Buffer{}
+
+	suite.newDerivationService(client, logs).RunDerivationCycle(context.Background())
+
+	suite.Len(client.calls, mbArtistRelsNightlyArtists)
+	suite.False(suite.linkExists(ids[mbids[0]], ids[mbids[258]], catalogm.RelationshipTypeMemberOf))
+	suite.False(suite.linkExists(ids[mbids[1]], ids[mbids[259]], catalogm.RelationshipTypeSideProject))
+	suite.Contains(logs.String(), "links_removed=2 links_kept_by_other_source=0 link_removals_withheld=0")
+	suite.Contains(logs.String(), "artists_eligible=260 artists_scanned=250 artists_asked=250 extra_lookups=2")
 }
 
 // Sixty links whose second artist is stored under a merged id: the first
@@ -371,12 +406,9 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRemov
 
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRemoval_ImplausiblyManyRemovesNone() {
 	logs := captureDefaultSlog(suite.T())
-	ids := suite.createArtistsWithMBIDs("mbid-a", "mbid-b", "mbid-c", "mbid-d")
-	a, b, c, d := ids["mbid-a"], ids["mbid-b"], ids["mbid-c"], ids["mbid-d"]
-	suite.seedMBLinks([2]uint{a, b}, [2]uint{a, c})
-	_, err := suite.svc.writeComputedLinks(catalogm.RelationshipTypeSideProject,
-		mbLinks(catalogm.RelationshipTypeSideProject, [2]uint{a, d}), testRunStart().Add(-time.Hour), false)
-	suite.Require().NoError(err)
+	ids := suite.createArtistsWithMBIDs("mbid-a", "mbid-b", "mbid-c", "mbid-d", "mbid-e", "mbid-f")
+	suite.seedMBLinks([2]uint{ids["mbid-a"], ids["mbid-b"]}, [2]uint{ids["mbid-c"], ids["mbid-d"]})
+	suite.seedMBSideProject(ids["mbid-e"], ids["mbid-f"])
 
 	result := suite.runMBPass(&scriptedMBRels{}, MusicBrainzArtistRelsOptions{})
 
@@ -385,8 +417,42 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRemov
 	suite.Equal(int64(2), suite.countAutoDerived(catalogm.RelationshipTypeMemberOf))
 	suite.Equal(int64(1), suite.countAutoDerived(catalogm.RelationshipTypeSideProject))
 	suite.Contains(logs.String(), "level=WARN")
-	suite.Contains(logs.String(), "links_dropped=3 links_allowed=2 artists_answered=4")
-	suite.Len(suite.lastAnswers(), 4, "the pass still moves through the order")
+	suite.Contains(logs.String(), "links_dropped=3 artists_losing_links=3 artists_allowed=2 artists_answered=6")
+	suite.Contains(logs.String(), fmt.Sprintf("%d-%d side_project", ids["mbid-e"], ids["mbid-f"]), "the withheld links are named")
+	suite.Len(suite.lastAnswers(), 6, "the pass still moves through the order")
+}
+
+// One band losing every member is one correction on MusicBrainz, however many
+// links it takes with it.
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRemoval_OneBandMayLoseAllItsLinks() {
+	mbids := numberedMBIDs(9)
+	ids := suite.createArtistsWithMBIDs(mbids...)
+	for _, member := range mbids[1:] {
+		suite.seedMBLinks([2]uint{ids[mbids[0]], ids[member]})
+	}
+
+	result := suite.runMBPass(&scriptedMBRels{}, MusicBrainzArtistRelsOptions{})
+
+	suite.Equal(int64(8), result.LinksRemoved)
+	suite.Zero(result.LinkRemovalsWithheld)
+}
+
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRemoval_DryRunCountsAndRemovesNothing() {
+	ids := suite.createArtistsWithMBIDs("mbid-a", "mbid-b", "mbid-c")
+	suite.seedMBLinks([2]uint{ids["mbid-a"], ids["mbid-b"]}, [2]uint{ids["mbid-a"], ids["mbid-c"]})
+	_, err := suite.svc.CreateRelationship(ids["mbid-a"], ids["mbid-c"], catalogm.RelationshipTypeMemberOf, suite.editor())
+	suite.Require().NoError(err)
+
+	preview := suite.runMBPass(&scriptedMBRels{}, MusicBrainzArtistRelsOptions{DryRun: true})
+
+	suite.Equal(int64(1), preview.LinksRemoved)
+	suite.Equal(int64(1), preview.LinksKeptByOtherSource)
+	suite.True(suite.linkExists(ids["mbid-a"], ids["mbid-b"], catalogm.RelationshipTypeMemberOf))
+	suite.Len(suite.sourcesOf(ids["mbid-a"], ids["mbid-c"], catalogm.RelationshipTypeMemberOf), 2)
+
+	applied := suite.runMBPass(&scriptedMBRels{}, MusicBrainzArtistRelsOptions{})
+	suite.Equal(preview.LinksRemoved, applied.LinksRemoved)
+	suite.Equal(preview.LinksKeptByOtherSource, applied.LinksKeptByOtherSource)
 }
 
 // The shutdown lands while the pass saves its links, after its last lookup.
@@ -436,6 +502,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRemov
 
 	result := suite.runMBPass(&scriptedMBRels{}, MusicBrainzArtistRelsOptions{})
 
+	suite.True(result.LinkRemovalFailed)
 	suite.Zero(result.LinksRemoved)
 	suite.True(suite.linkExists(ids["mbid-a"], ids["mbid-b"], catalogm.RelationshipTypeMemberOf))
 	suite.Len(suite.lastAnswers(), 2)
