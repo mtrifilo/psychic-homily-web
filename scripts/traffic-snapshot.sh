@@ -369,8 +369,8 @@ CAPTURED_ON="$(date -u +%Y-%m-%d)"
 # from before this change keep their capture-date names; they are historical.
 DOC_NAME="traffic-snapshot-${SINCE}_${UNTIL}.md"
 
-# Early check so a mistaken re-run fails immediately instead of after nine
-# API calls; the publication step's `mv -n` is what actually closes the
+# Early check so a mistaken re-run fails immediately instead of after a
+# dozen API calls; the publication step's `mv -n` is what actually closes the
 # overwrite race.
 if [ -e "$OUT_DIR/$DOC_NAME" ] && [ "$FORCE" -ne 1 ]; then
   die "$OUT_DIR/$DOC_NAME already exists; move it or pass --force to overwrite"
@@ -462,6 +462,10 @@ GOOGLE_FILTER="referrerHostname eq 'google.com'"
 # lines, and the segments in .claude/skills/psy-growth-check (health.py, references).
 GOOGLE_LEFT_OUT_SEGMENTS=("osName eq 'GNU/Linux'")
 
+# Few crawlers seen here claim iOS, so this series is the best trend for all real
+# visits. The same filter is in .claude/skills/psy-growth-check/health.py.
+IOS_FILTER="osName eq 'iOS'"
+
 GOOGLE_KEPT_FILTER="$GOOGLE_FILTER"
 LEFT_OUT_LIST=""
 for segment in "${GOOGLE_LEFT_OUT_SEGMENTS[@]}"; do
@@ -483,6 +487,7 @@ api_get "$WORK_DIR/count.json"      "visits/count"     "$TIME_QUERY"
 api_get "$WORK_DIR/referrers.json"  "visits/aggregate" "${DIM_QUERY}&by=referrerHostname&limit=${REFERRER_LIMIT}"
 api_get "$WORK_DIR/pages.json"      "visits/aggregate" "${DIM_QUERY}&by=requestPath&limit=${PAGE_LIMIT}"
 api_get "$WORK_DIR/daily.json"      "visits/aggregate" "${TIME_QUERY}&by=day&limit=${DAY_LIMIT}"
+api_get "$WORK_DIR/ios-daily.json"  "visits/aggregate" "${TIME_QUERY}&by=day&limit=${DAY_LIMIT}" "$IOS_FILTER"
 api_get "$WORK_DIR/google-daily.json" "visits/aggregate" "${TIME_QUERY}&by=day&limit=${DAY_LIMIT}" "$GOOGLE_FILTER"
 api_get "$WORK_DIR/google-pages.json" "visits/aggregate" "${DIM_QUERY}&by=requestPath&limit=${PAGE_LIMIT}" "$GOOGLE_FILTER"
 api_get "$WORK_DIR/google-os.json" "visits/aggregate" "${DIM_QUERY}&by=osName&limit=${SEGMENT_LIMIT}" "$GOOGLE_FILTER"
@@ -550,6 +555,8 @@ VISITORS="$(jq -re '.data.visitors' "$WORK_DIR/count.json")" \
   || die "could not read visitor total from the API response"
 PAGEVIEWS="$(jq -re '.data.pageviews' "$WORK_DIR/count.json")" \
   || die "could not read pageview total from the API response"
+IOS_VISITORS="$(jq -re '[.data[].visitors] | add // 0' "$WORK_DIR/ios-daily.json")" \
+  || die "could not read the iOS visitor series"
 GOOGLE_VISITORS="$(jq -re '[.data[].visitors] | add // 0' "$WORK_DIR/google-daily.json")" \
   || die "could not read the google.com-referred visitor series"
 # Numerator and denominator both come from the daily series: the referrer table
@@ -598,6 +605,7 @@ WIN_COUNT="$(effective_window "$WORK_DIR/count.json")"      || die "unreadable w
 WIN_REFERRERS="$(effective_window "$WORK_DIR/referrers.json")" || die "unreadable window: referrers"
 WIN_PAGES="$(effective_window "$WORK_DIR/pages.json")"      || die "unreadable window: pages"
 WIN_DAILY="$(effective_window "$WORK_DIR/daily.json")"      || die "unreadable window: daily"
+WIN_IOS="$(effective_window "$WORK_DIR/ios-daily.json")"    || die "unreadable window: iOS daily"
 WIN_GDAILY="$(effective_window "$WORK_DIR/google-daily.json")" || die "unreadable window: google daily"
 WIN_GPAGES="$(effective_window "$WORK_DIR/google-pages.json")" || die "unreadable window: google pages"
 WIN_GOS="$(effective_window "$WORK_DIR/google-os.json")" || die "unreadable window: google operating systems"
@@ -609,6 +617,8 @@ TBL_PAGES="$(render_dimension_table "$WORK_DIR/pages.json" requestPath)" \
   || die "failed to render the top-pages table"
 TBL_DAILY="$(render_day_table "$WORK_DIR/daily.json")" \
   || die "failed to render the daily series"
+TBL_IOS="$(render_day_table "$WORK_DIR/ios-daily.json")" \
+  || die "failed to render the iOS daily series"
 TBL_GDAILY="$(render_day_table "$WORK_DIR/google-daily.json")" \
   || die "failed to render the google.com daily series"
 TBL_GPAGES="$(render_dimension_table "$WORK_DIR/google-pages.json" requestPath)" \
@@ -635,7 +645,8 @@ DOC_PATH="$WORK_DIR/$DOC_NAME"
 # and the two subsections after Landing pages (their headings, the left-out
 # headline, Left out and filter lines, and the second daily table); it refuses
 # a doc whose shape it does not know, so editing them makes earlier captures
-# read as "not read" there. scripts/testdata/growth-read/ holds a capture from
+# read as "not read" there. It also reads the "## iOS daily series" section's
+# heading, headline and rows. scripts/testdata/growth-read/ holds a capture from
 # this template that its self-test must keep reading.
 # Those subsections sit after Landing pages so that no anchor above gains a
 # second match: "### Daily" stays unique and the Filter and headline lines
@@ -745,6 +756,20 @@ Effective window: \`${WIN_DAILY}\`
 | Date | Visitors | Pageviews |
 | --- | ---: | ---: |
 ${TBL_DAILY}
+
+## iOS daily series
+
+**${IOS_VISITORS} iOS visitor-days**, summed from the daily series below: every
+visit Vercel labels iOS, from search or not. The best trend here for real
+visits, not a measure of audience size; it includes the owner's phone.
+
+Filter, iOS: \`${IOS_FILTER}\`
+
+Effective window: \`${WIN_IOS}\`
+
+| Date | Visitors | Pageviews |
+| --- | ---: | ---: |
+${TBL_IOS}
 
 ## Google organic
 

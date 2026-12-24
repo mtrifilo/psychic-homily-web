@@ -18,7 +18,7 @@ The audience is small: tens of real visits a week. Quote counts, not percentages
 
 - **Read this file from origin/main.** The main checkout is often hundreds of commits behind and a session loads its stale copy: `git fetch -q origin main && git show origin/main:.claude/skills/psy-growth-check/SKILL.md`. Do the same for `references/`.
 - **Read the last paragraph** of `project_growth_and_return.md` (auto-memory) and the newest `docs/research/growth-trends-*.md`. They hold the last figures and the checks owed.
-- **Read the job log**, `docs/research/growth-read-job.log`. A scheduled job captures the snapshots every Thursday, so this window may already exist. Failures and installation: `references/weekly-job.md`.
+- **Read the job log**, `docs/research/growth-read-job.log`. A scheduled job reads the accounts totals and captures the snapshots every Thursday, so this window may already exist. Failures and installation: `references/weekly-job.md`.
 
 ## 1. Run
 
@@ -36,8 +36,8 @@ zsh -lc "source ~/.zshrc >/dev/null 2>&1; python3 -B '$WT/.claude/skills/psy-gro
 git -C "$REPO" worktree remove "$WT"     # after the read
 ```
 
-- `growth-read.sh` picks the window (four complete Monday weeks ending at least three days ago) and writes three docs. Exit 3 means the read exists: use it. Exit 4 means the read was written but a snapshot doc was refused; the read says which and why. Never pass `--force`; the docs carry hand-written analysis and exist only on this machine.
-- **When a scheduled run is still owed for this window** (PSY-2692 needs unattended runs as proof), copy the previous window's docs to a scratch directory and use that as `--out`, so the job finds nothing already written. Put analysis only in the dated record (step 5), never in the scratch docs: the job writes fresh ones. Once the log shows two unattended `outcome=wrote` runs, drop this workaround.
+- `growth-read.sh` picks the window (four complete Monday weeks ending at least three days ago) and writes three docs. The read opens with the **weekly scorecard**: accounts, Google clicks, mobile impressions and iOS visitor-days, one row per complete week (`references/reading-the-docs.md`). By hand it never reads production: its accounts columns come from the newest `accounts-snapshot-<date>-totals.md` already in `--out`, or say "not read". Exit 3 means the read exists: use it. Exit 4 means the read was written but a snapshot doc or the accounts totals doc was refused; the read says which and why. Never pass `--force`; the docs carry hand-written analysis and exist only on this machine.
+- **When a scheduled run is still owed for this window** (PSY-2692 needs unattended runs as proof), copy the previous window's docs and the newest accounts totals doc to a scratch directory and use that as `--out`, so the job finds nothing already written. Put analysis only in the dated record (step 5), never in the scratch docs: the job writes fresh ones. Once the log shows two unattended `outcome=wrote` runs, drop this workaround.
 - `health.py` prints the checks of steps 2 to 4 and writes nothing. It reaches past the docs' window, up to today. It needs the gcloud credential, `VERCEL_API_KEY`, and a logged-in Vercel CLI (69 or newer). A section that prints NOT READ was not checked: say so in the reply.
 
 ## 2. Which numbers to believe
@@ -51,7 +51,7 @@ git -C "$REPO" worktree remove "$WT"     # after the read
 | Vercel totals, desktop, Android | Bot weather | Growth, ever. Still mostly bots after Bot Protection: 2026-12-21 to 23 had 1,125 "visitors", 17 of them on iOS |
 | PostHog (project 308106, the owner's Chrome) | What a visitor does, session by session | Traffic or audience size: only people who accept cookies appear. Look at the daily chart first: **bots can accept the cookie banner**: 82,500 "visitors" on Dec 8 to 10, 2026. "Filter test accounts" removed nothing on 2026-12-23, so the owner and test runs are in there |
 | Sentry | Health and errors | Audience. The backend's volume includes crawlers and uptime checks |
-| Accounts snapshot | Sign-ups, saves, return visits: the real activation answer | Running it without the owner's word, every time (`references/deep-reads.md`) |
+| Accounts snapshot | Sign-ups, active, engaged and returning accounts: the real activation answer. The Thursday job's totals doc is there to use | A production read by hand without the owner's word, every time: the standing approval covers only the scheduled job (`references/deep-reads.md`) |
 
 Dates that break comparisons: Search Console impressions were misreported from 2025-05-13 to 2026-04-27. Firewall challenge rules went live on 2026-12-12 and Bot Protection moved to Challenge on 2026-12-20 19:56 UTC, so Vercel totals and desktop figures do not compare across either.
 
@@ -80,14 +80,14 @@ An absent field is not a mismatch: URL Inspection often omits `userCanonical`, s
 
 ## 5. Report and record
 
-**The reply:** the three answers first, then one small table of weekly clicks, mobile impressions and iOS visits, then what was ruled out, then at most three recommendations. No raw totals without the word "bots" beside them.
+**The reply:** the three answers first, then one small table taken from the scorecard (sign-ups, active and returned accounts, clicks, mobile impressions, iOS visits; keep its words for figures that were not read), then what was ruled out, then at most three recommendations. No raw totals without the word "bots" beside them.
 
 **The record:** `docs/research/growth-trends-<YYYY-MM-DD>.md` with the weekly table, what moved and why, promotes inside the window, and checks owed. Then append one dated paragraph to `project_growth_and_return.md` with only the figures that change a decision, and point `MEMORY.md`'s growth line at the new record. Offer the owner a Linear project update; post it only on their word: `linear project-update create bdfaf914-4acd-4e28-b5b6-55a8b62aacc2 --body-file <path> --health onTrack|atRisk|offTrack`.
 
 ## References, when needed
 
 - `references/reading-the-docs.md`: every table in the three docs, its marks and its traps.
-- `references/deep-reads.md`: the 600-URL index sample, Search Console screens, the accounts snapshot.
+- `references/deep-reads.md`: the 600-URL index sample, Search Console screens, the accounts snapshot and who may run it.
 - `references/weekly-job.md`: the Thursday job, its log, and what to do when it fails.
 
 ## Findings that have held
