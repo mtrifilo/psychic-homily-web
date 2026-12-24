@@ -777,13 +777,13 @@ func (suite *FestivalServiceIntegrationTestSuite) TestGetFestivalArtists_SetTime
 	suite.Equal("set_time", festival.LineupOrder)
 
 	friday, saturday := "2026-09-25", "2026-09-26"
-	add := func(name, tier, day, setTime string, position *int) int {
+	add := func(name, tier, day, setTime string, position *int) *contracts.FestivalArtistResponse {
 		artist := suite.createTestArtistForFestival(name)
 		row, err := suite.festivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{
 			ArtistID: artist.ID, BillingTier: tier, DayDate: &day, SetTime: &setTime, Position: position,
 		})
 		suite.Require().NoError(err)
-		return row.Position
+		return row
 	}
 	// Names run against the schedule, so an A to Z read cannot pass for it.
 	add("Zebra Opens Friday", "", friday, "18:00", intPtr(0))
@@ -791,7 +791,7 @@ func (suite *FestivalServiceIntegrationTestSuite) TestGetFestivalArtists_SetTime
 	add("Yak Friday", "", friday, "19:00", intPtr(1))
 	add("Apple After Midnight", "", friday, "00:30", intPtr(3))
 	add("Xylo Opens Saturday", "", saturday, "14:00", intPtr(4))
-	suite.Equal(5, add("Banana Saturday", "", saturday, "15:00", nil), "an omitted position goes after the last act")
+	suite.Equal(5, add("Banana Saturday", "", saturday, "15:00", nil).Position, "an omitted position goes after the last act")
 
 	names := func(day string) []string {
 		lineup, err := suite.festivalService.GetFestivalArtists(festival.ID, &day)
@@ -804,6 +804,13 @@ func (suite *FestivalServiceIntegrationTestSuite) TestGetFestivalArtists_SetTime
 	}
 	suite.Equal([]string{"Mango Friday Headliner", "Zebra Opens Friday", "Yak Friday", "Apple After Midnight"}, names(friday))
 	suite.Equal([]string{"Xylo Opens Saturday", "Banana Saturday"}, names(saturday))
+
+	// An early set added without a position reads last until it is given one.
+	early := add("Late Addition", "", saturday, "13:00", nil)
+	suite.Equal([]string{"Xylo Opens Saturday", "Banana Saturday", "Late Addition"}, names(saturday))
+	_, err = suite.festivalService.UpdateLineupEntry(festival.ID, early.ID, &contracts.UpdateLineupEntryRequest{Position: intPtr(3)})
+	suite.Require().NoError(err)
+	suite.Equal([]string{"Late Addition", "Xylo Opens Saturday", "Banana Saturday"}, names(saturday))
 }
 
 // An act added without a position to a source-order edition goes after the

@@ -54,7 +54,8 @@ field. Output ONLY the JSON array — no prose, no markdown fences, no commentar
   (all required). Optional: `location_name`, `city`, `state`, `country`,
   `website`, `status`, `lineup_order` (`source`/`set_time`/`unknown`), `venues`
   (array of `{name, is_primary?}`), `artists` (array of
-  `{name, billing_tier?, day_date?}`, in the order rule 4 gives), `tags`.
+  `{name, billing_tier?, day_date?, set_time?}`, in the order rule 4 gives),
+  `tags`.
 
 ### Extraction rules (apply exactly)
 
@@ -82,9 +83,11 @@ field. Output ONLY the JSON array — no prose, no markdown fences, no commentar
    - List the festival's `artists` in the order the poster or the festival's
      lineup page gives them, and set `"lineup_order": "source"`. When the
      source gives set times but no billing order, list them day by day, earliest
-     to latest within each day, each with the `"day_date": "YYYY-MM-DD"` the
-     source gives, and set `"lineup_order": "set_time"`. When no
-     order is known, list them A to Z and set `"lineup_order": "unknown"`.
+     to latest within each day, each with the `"day_date": "YYYY-MM-DD"` and
+     the start time as `"set_time": "HH:MM"` (24-hour) the source gives, and set
+     `"lineup_order": "set_time"`. A set after midnight keeps the day the
+     source's schedule lists it under, and goes last in it. When no order is
+     known, list them A to Z and set `"lineup_order": "unknown"`.
 5. **Dates**: festival `start_date`/`end_date` and show `event_date` are
    `YYYY-MM-DD`. Infer the year from the source. A date range like
    "September 18-19-20" → `start_date` first day, `end_date` last day.

@@ -501,9 +501,9 @@ func (s *FestivalService) DeleteFestival(festivalID uint) error {
 // aliased a: headliners first, then position, then A to Z. not_stated, dj and
 // host rows interleave by position, because only a headliner is a stated rank.
 // position counts for every lineup_order but "unknown": an "unknown" edition
-// reads A to Z whatever its unchecked positions say. a.id, then the day and the row id, are the final
-// tiebreaks, so equal names and an act's several days read the same way each
-// time.
+// reads A to Z whatever its unchecked positions say. a.id, then the day and the
+// row id, are the final tiebreaks, so equal names and an act's several days
+// read the same way each time.
 const festivalLineupOrderSQL = `
 	CASE WHEN fa.billing_tier = 'headliner' THEN 0 ELSE 1 END ASC,
 	CASE WHEN f.lineup_order = 'unknown' THEN 0 ELSE fa.position END ASC,
@@ -706,9 +706,11 @@ func (s *FestivalService) checkLineupDayFree(festivalID, artistID uint, dayDate 
 // position is kept. Without one, an edition with a known order ("source" or
 // "set_time") puts the act after its current last position, so an act added
 // after the first import never jumps ahead of that order; an "unknown" edition
-// uses 0, since its lineup reads A to Z whatever the positions say. Two concurrent adds can take the
-// same position; the name tiebreak in festivalLineupOrderSQL keeps that
-// stable.
+// uses 0, since its lineup reads A to Z whatever the positions say. The row's
+// day and set_time are not read, so in a "set_time" edition an act that does
+// not play last in its day is out of order until someone gives it a position.
+// Two concurrent adds can take the same position; the name tiebreak in
+// festivalLineupOrderSQL keeps that stable.
 func (s *FestivalService) positionForNewLineupRow(festival *catalogm.Festival, given *int) (int, error) {
 	if given != nil {
 		return *given, nil

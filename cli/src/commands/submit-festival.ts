@@ -651,7 +651,7 @@ function warnLineupOrderNotApplied(f: FestivalInput): void {
     display.warn(
       `  "${f.name}" already exists: lineup_order "${f.lineup_order}" is not applied. ` +
         "New acts are linked with only the positions given explicitly; without one, " +
-        "an act goes after the current last act if the festival's stored order is source or set_time.",
+        "an act goes after the current last act if the festival's stored order is source or set_time. In a set_time lineup, give each new act the position its set time needs.",
     );
   }
 }
