@@ -509,6 +509,8 @@ func (c *SweepHealthCheck) Start(ctx context.Context) {
 		"overdue_multiplier", overdueIntervalMultiplier,
 		"failing_after_runs", failingAlertRuns,
 		"failing_after", failingAlertAge,
+		"failing_fast_interval_below", failingFastLoopInterval,
+		"failing_fast_after", failingFastLoopMinAge,
 	)
 }
 
