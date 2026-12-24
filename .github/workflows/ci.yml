@@ -310,7 +310,7 @@ jobs:
 
   backend-tests:
     name: Backend Tests
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
     # Outer safety net for the steps that carry no timeout of their own:
     # checkout, Docker login, setup-go and the Codecov upload. The Go suite is
