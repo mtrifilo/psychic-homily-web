@@ -250,7 +250,7 @@ func (s *TagService) MergeTags(sourceID, targetID uint, actorUserID uint) (*cont
 			return fmt.Errorf("failed to delete source tag: %w", err)
 		}
 
-		// 7. Recompute target.usage_count from actual entity_tags — cheaper and
+		// 7. Recompute target.usage_count from actual entity_tags: cheaper and
 		// more reliable than arithmetic over movedEntityTags, which could drift
 		// if anything else touches the rows concurrently.
 		var count int64

@@ -127,10 +127,10 @@ func (s *VenueService) VenueForFormerSlug(slug string) (venueID uint, currentSlu
 // recordMergedAwaySlug points the losing entity's slug at the winner. It runs
 // inside the merge's transaction, before the loser is deleted. A loser with no
 // slug records nothing. Every merge of a family that keeps former slugs calls
-// it: MergeVenues, MergeArtists, MergeDuplicateShow and MergeTags; the venue merge's
-// set-based duplicate show delete records through moveDuplicateShowSlugs
-// instead. It refuses a family that is not mergeable(), which has no merge to
-// call it.
+// it: MergeVenues, MergeArtists, MergeDuplicateShow and MergeTags; the venue
+// merge's set-based duplicate show delete records through
+// moveDuplicateShowSlugs instead. It refuses a family that is not mergeable(),
+// which has no merge to call it.
 func recordMergedAwaySlug(tx *gorm.DB, entity polymorphicEntityType, winnerID, loserID uint) error {
 	family, ok := formerSlugFamilies[entity]
 	if !ok {

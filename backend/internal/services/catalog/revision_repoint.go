@@ -78,8 +78,8 @@ func (e polymorphicEntityType) valid() bool {
 // merge. A tag can be merged and is not one of the six (see entityTypeTag). The
 // re-point helpers gate on this rather than on valid() so that widening the
 // vocabulary for the delete sweep did not quietly widen the fence that keeps a
-// merge from being invoked for an entity type no merge supports —
-// where every re-point would match zero rows and report success.
+// merge from being invoked for an entity type no merge supports, where every
+// re-point would match zero rows and report success.
 func (e polymorphicEntityType) mergeable() bool {
 	switch e {
 	case entityTypeVenue, entityTypeArtist, entityTypeShow, entityTypeTag:
