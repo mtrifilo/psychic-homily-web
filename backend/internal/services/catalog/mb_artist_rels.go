@@ -225,8 +225,8 @@ func mbDetailType(relType string) string {
 // DeriveMusicBrainzArtistRels walks every artist with a musicbrainz_artist_id,
 // fetches artist-rels, maps to member_of / side_project, saves the links it
 // found, and then removes the ones MusicBrainz no longer lists. Idempotent and
-// re-runnable. The nightly job runs the same pass over
-// mbArtistRelsNightlyArtists artists.
+// re-runnable. The nightly job runs the same pass over mbArtistRelsNightlyArtists
+// artists.
 //
 // The pass looks artists up in listArtistsInLookupOrder's order, so a pass
 // that stops early leaves the artists answered most recently for the next.
@@ -237,10 +237,10 @@ func mbDetailType(relType string) string {
 //
 // A link is removed only when the pass read the relations of both of its
 // artists and neither answer lists it (see mbAnswers.dropped), and never when
-// more artists would lose links than the removal bounds allow. The removal comes after
-// both link saves. If it fails, the pass logs the error, removes nothing and
-// still records its answers, so one bad link cannot hold the same artists at
-// the front of the order.
+// more artists would lose links than the removal bounds allow. The removal
+// comes after both link saves. If it fails, the pass logs the error, removes
+// nothing and still records its answers, so one bad link cannot hold the same
+// artists at the front of the order.
 //
 // A pass that finds ctx done before it starts writing links returns ctx's
 // error and writes no link and no answer: it checks before every lookup,
@@ -591,7 +591,7 @@ func (s *ArtistRelationshipService) runMBRemoval(result *contracts.MusicBrainzAr
 		"links_dropped", len(removal.dropped),
 		"artists_losing_links", removal.artists,
 		"artists_allowed", removal.allowed,
-		"types_over_share", removal.typesOverShare,
+		"over_share", removal.overShare,
 		"artists_answered", len(answers.byArtist),
 		"dry_run", preview,
 	}

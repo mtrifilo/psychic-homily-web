@@ -409,7 +409,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRemov
 	suite.Equal(int64(2), suite.countAutoDerived(catalogm.RelationshipTypeMemberOf))
 	suite.Equal(int64(1), suite.countAutoDerived(catalogm.RelationshipTypeSideProject))
 	suite.Contains(logs.String(), "level=WARN")
-	suite.Contains(logs.String(), "links_dropped=3 artists_losing_links=3 artists_allowed=2 types_over_share=[] artists_answered=6")
+	suite.Contains(logs.String(), "links_dropped=3 artists_losing_links=3 artists_allowed=2 over_share=[all_types] artists_answered=6")
 	suite.Contains(logs.String(), fmt.Sprintf("%d-%d side_project", ids["mbid-e"], ids["mbid-f"]), "the withheld links are named")
 	suite.Len(suite.lastAnswers(), 6, "the pass still moves through the order")
 }
@@ -431,7 +431,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRemov
 
 	suite.Zero(result.LinksRemoved)
 	suite.Equal(bands*members, result.LinkRemovalsWithheld)
-	suite.Contains(logs.String(), "artists_losing_links=5 artists_allowed=5 types_over_share=[member_of]")
+	suite.Contains(logs.String(), "artists_losing_links=5 artists_allowed=5 over_share=\"[member_of all_types]\"")
 }
 
 // One type goes missing from every answer while the other is read correctly.
@@ -451,6 +451,43 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRemov
 	suite.Equal(int64(30), result.MemberOfUpserted)
 	suite.Zero(result.LinksRemoved)
 	suite.Equal(4, result.LinkRemovalsWithheld)
+}
+
+// Two artists' links of each type are within the bound for that type alone, but
+// together they are every link the pass read.
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRemoval_BothTypesEmptyRemovesNone() {
+	logs := captureDefaultSlog(suite.T())
+	mbids := numberedMBIDs(mbArtistRelsNightlyArtists)
+	ids := suite.createArtistsWithMBIDs(mbids...)
+	suite.seedMBLinks([2]uint{ids[mbids[0]], ids[mbids[1]]}, [2]uint{ids[mbids[2]], ids[mbids[3]]})
+	suite.seedMBSideProject(ids[mbids[4]], ids[mbids[5]])
+	suite.seedMBSideProject(ids[mbids[6]], ids[mbids[7]])
+
+	result := suite.runMBPass(&scriptedMBRels{}, MusicBrainzArtistRelsOptions{})
+
+	suite.Zero(result.LinksRemoved)
+	suite.Equal(4, result.LinkRemovalsWithheld)
+	suite.Contains(logs.String(), "artists_losing_links=4 artists_allowed=5 over_share=[all_types]")
+}
+
+// Links MusicBrainz still lists make room for more removals than the two any
+// pass may make.
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRemoval_FoundLinksRaiseTheShare() {
+	mbids := numberedMBIDs(mbArtistRelsNightlyArtists)
+	ids := suite.createArtistsWithMBIDs(mbids...)
+	client := &scriptedMBRels{rels: map[string][]MBArtistRel{}}
+	for i := 0; i < 24; i += 2 {
+		client.rels[mbids[i]] = []MBArtistRel{{Type: "member of band", PeerMBID: mbids[i+1]}}
+	}
+	for i := 24; i < 30; i += 2 {
+		suite.seedMBLinks([2]uint{ids[mbids[i]], ids[mbids[i+1]]})
+	}
+
+	result := suite.runMBPass(client, MusicBrainzArtistRelsOptions{})
+
+	suite.Equal(int64(12), result.MemberOfUpserted)
+	suite.Equal(int64(3), result.LinksRemoved)
+	suite.Zero(result.LinkRemovalsWithheld)
 }
 
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRemoval_CountsWhenAnExtraIsRefusedUnsent() {

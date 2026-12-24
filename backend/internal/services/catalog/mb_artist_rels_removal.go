@@ -27,9 +27,11 @@ const (
 	// mbRemovalAnswersPerArtist allows one artist to lose links per this many
 	// artists whose relations the pass read: 5 for a full nightly pass.
 	mbRemovalAnswersPerArtist = 50
-	// mbRemovalShareDivisor bounds the share of the artists behind one type's
-	// links that may lose them: one in four.
+	// mbRemovalShareDivisor bounds the share of the artists behind the links
+	// that may lose them: one in four.
 	mbRemovalShareDivisor = 4
+	// mbAllTypes names the share bound over both types in the log.
+	mbAllTypes = "all_types"
 	// mbRemovalLogBatch is how many links one log line names.
 	mbRemovalLogBatch = 50
 )
@@ -49,10 +51,11 @@ func mbRemovalAllowance(answers int) int {
 	return max(mbRemovalAlwaysAllowed, answers/mbRemovalAnswersPerArtist)
 }
 
-// mbRemovalShareAllowance is how many artists may lose links of one type when
-// artistsRead account for every link of that type the pass read, found or
-// dropped. It is per type because a pass can misread one type alone, and the
-// other type's links say nothing about that.
+// mbRemovalShareAllowance is how many artists may lose links when artistsRead
+// account for every link the pass read, found or dropped. It applies to each
+// type alone, because a pass can misread one type and the other type's links
+// say nothing about that, and to both together, because mbRemovalAlwaysAllowed
+// would otherwise be granted once per type.
 func mbRemovalShareAllowance(artistsRead int) int {
 	return max(mbRemovalAlwaysAllowed, artistsRead/mbRemovalShareDivisor)
 }
@@ -209,10 +212,10 @@ func (a mbAnswers) dropped(pair linkPair, relType string) bool {
 type mbRemoval struct {
 	dropped []mbStoredLink
 	// artists is how many artists account for dropped, allowed the most that
-	// may (mbRemovalAllowance), and typesOverShare the types over their
-	// mbRemovalShareAllowance.
+	// may (mbRemovalAllowance), and overShare the types, or mbAllTypes, over
+	// their mbRemovalShareAllowance.
 	artists, allowed int
-	typesOverShare   []string
+	overShare        []string
 	// withheld is set when either bound is passed; nothing is then removed.
 	withheld bool
 	// linksRemoved counts links deleted, linksKept links that lost only this
@@ -238,13 +241,18 @@ func (r mbRemoval) linkNames() []string {
 // removeDroppedMBLinks removes this job's fact from every stored link the
 // answers show as dropped, both types in one transaction. Over either removal
 // bound it removes none. found holds the pairs the pass found, by relationship
-// type.
-// removeStaleComputedFacts says what happens to a link another source also
-// asserts. A preview works out the same result and writes nothing.
+// type. removeStaleComputedFacts says what happens to a link another source
+// also asserts. A preview works out the same result and writes nothing.
 func (s *ArtistRelationshipService) removeDroppedMBLinks(found map[string]map[linkPair]struct{}, answers mbAnswers, runStart time.Time, preview bool) (mbRemoval, error) {
 	var out mbRemoval
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		plans := make(map[string]computedFactPlan, len(mbRelationshipTypes))
+		checkShare := func(name string, dropped, read []mbStoredLink) {
+			if artistsBehind(dropped) > mbRemovalShareAllowance(artistsBehind(read)) {
+				out.overShare = append(out.overShare, name)
+			}
+		}
+		var allRead []mbStoredLink
 		for _, relType := range mbRelationshipTypes {
 			plan, err := planComputedFacts(tx, relType, catalogm.ConnectionFactSourceMusicBrainz, found[relType])
 			if err != nil {
@@ -262,14 +270,14 @@ func (s *ArtistRelationshipService) removeDroppedMBLinks(found map[string]map[li
 			for pair := range found[relType] {
 				read = append(read, mbStoredLink{Pair: pair, RelType: relType})
 			}
-			if artistsBehind(dropped) > mbRemovalShareAllowance(artistsBehind(read)) {
-				out.typesOverShare = append(out.typesOverShare, relType)
-			}
+			checkShare(relType, dropped, read)
 			out.dropped = append(out.dropped, dropped...)
+			allRead = append(allRead, read...)
 		}
+		checkShare(mbAllTypes, out.dropped, allRead)
 		out.artists = artistsBehind(out.dropped)
 		out.allowed = mbRemovalAllowance(len(answers.byArtist))
-		if out.artists > out.allowed || len(out.typesOverShare) > 0 {
+		if out.artists > out.allowed || len(out.overShare) > 0 {
 			out.withheld = true
 			return nil
 		}
