@@ -243,7 +243,7 @@ func TestRefreshTokenHandler_NoUserContext(t *testing.T) {
 func TestGetProfileHandler_NilAuthServiceReturnsServerError(t *testing.T) {
 	h := testAuthHandler() // authService is nil
 
-	resp, err := h.GetProfileHandler(context.Background(), &struct{}{})
+	resp, err := h.GetProfileHandler(context.Background(), &GetProfileRequest{})
 
 	// Handler MUST return a non-nil error so Huma emits a 5xx HTTP status.
 	if err == nil {
@@ -278,7 +278,7 @@ func TestGetProfileHandler_NoUserContext(t *testing.T) {
 	authSvc := auth.NewAuthService(nil, testConfig(), usersvc.NewUserService(nil))
 	h := NewAuthHandler(authSvc, nil, nil, nil, nil, nil, nil, testConfig())
 
-	resp, err := h.GetProfileHandler(context.Background(), &struct{}{})
+	resp, err := h.GetProfileHandler(context.Background(), &GetProfileRequest{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1772,7 +1772,7 @@ func TestGetProfileHandler_Success(t *testing.T) {
 	})
 	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
 
-	resp, err := h.GetProfileHandler(ctx, &struct{}{})
+	resp, err := h.GetProfileHandler(ctx, &GetProfileRequest{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1799,7 +1799,7 @@ func TestGetProfileHandler_ServiceError(t *testing.T) {
 	})
 	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
 
-	resp, err := h.GetProfileHandler(ctx, &struct{}{})
+	resp, err := h.GetProfileHandler(ctx, &GetProfileRequest{})
 
 	if err == nil {
 		t.Fatal("expected non-nil error so Huma emits a 5xx HTTP status")
@@ -1843,7 +1843,7 @@ func TestGetProfileHandler_DeletedUserReturns401(t *testing.T) {
 	})
 	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
 
-	resp, err := h.GetProfileHandler(ctx, &struct{}{})
+	resp, err := h.GetProfileHandler(ctx, &GetProfileRequest{})
 
 	// Handler MUST return a non-nil StatusError so Huma emits HTTP 401.
 	if err == nil {
@@ -2322,8 +2322,8 @@ func TestConfirmVerificationHandler_Success(t *testing.T) {
 			GetUserByIDFn: func(userID uint) (*authm.User, error) {
 				return &authm.User{ID: 1, Email: &email, EmailVerified: false}, nil
 			},
-			SetEmailVerifiedFn: func(userID uint, verified bool) error {
-				return nil
+			SetEmailVerifiedFn: func(userID uint, verified bool) (bool, error) {
+				return true, nil
 			},
 		}
 	})
@@ -2419,8 +2419,8 @@ func TestConfirmVerificationHandler_SetVerifiedFailsClosed(t *testing.T) {
 			GetUserByIDFn: func(userID uint) (*authm.User, error) {
 				return &authm.User{ID: 1, Email: &email, EmailVerified: false}, nil
 			},
-			SetEmailVerifiedFn: func(userID uint, verified bool) error {
-				return fmt.Errorf("db error")
+			SetEmailVerifiedFn: func(userID uint, verified bool) (bool, error) {
+				return false, fmt.Errorf("db error")
 			},
 		}
 	})
@@ -2470,9 +2470,9 @@ func TestConfirmVerificationHandler_AlreadyVerifiedStillSucceeds(t *testing.T) {
 			},
 			// SetEmailVerifiedFn intentionally absent — the handler must not
 			// reach this call when the email is already verified.
-			SetEmailVerifiedFn: func(userID uint, verified bool) error {
+			SetEmailVerifiedFn: func(userID uint, verified bool) (bool, error) {
 				t.Fatal("SetEmailVerified must not be called when email is already verified")
-				return nil
+				return false, nil
 			},
 		}
 	})

@@ -26,6 +26,7 @@ import (
 	"psychic-homily-backend/internal/services/ratelimit"
 	"psychic-homily-backend/internal/services/sentrywatch"
 	"psychic-homily-backend/internal/services/shared"
+	"psychic-homily-backend/internal/services/signupsteps"
 	"psychic-homily-backend/internal/services/sourceregistry"
 	usersvc "psychic-homily-backend/internal/services/user"
 	"psychic-homily-backend/internal/utils"
@@ -35,16 +36,16 @@ import (
 // Exported fields — no getters needed for a simple data-holding struct.
 type ServiceContainer struct {
 	// DB-only leaf services
-	AdminStats             *adminsvc.AdminStatsService
-	Analytics              *adminsvc.AnalyticsService
-	APIToken               *adminsvc.APITokenService
-	DataQuality            *adminsvc.DataQualityService
-	Revision               *adminsvc.RevisionService
+	AdminStats  *adminsvc.AdminStatsService
+	Analytics   *adminsvc.AnalyticsService
+	APIToken    *adminsvc.APITokenService
+	DataQuality *adminsvc.DataQualityService
+	Revision    *adminsvc.RevisionService
 	// ShowVisibility answers "may this caller see this show at all" for every
 	// route that serves a show's content by id. One instance, so the rule the
 	// detail route enforces and the rule its sub-resources enforce cannot drift
 	// (PSY-1939).
-	ShowVisibility *shared.ShowVisibilityService
+	ShowVisibility         *shared.ShowVisibilityService
 	PendingEdit            *adminsvc.PendingEditService
 	Charts                 *catalog.ChartsService
 	Artist                 *catalog.ArtistService
@@ -77,10 +78,12 @@ type ServiceContainer struct {
 	Release                *catalog.ReleaseService
 	SavedRelease           *engagement.SavedReleaseService
 	SavedShow              *engagement.SavedShowService
+	SignupSteps            *signupsteps.Recorder
 	Show                   *catalog.ShowService
 	ShowReport             *adminsvc.ShowReportService
 	EntityReport           *adminsvc.EntityReportService
 	User                   *usersvc.UserService
+	ActiveDays             *usersvc.ActiveDayRecorder
 	Leaderboard            *usersvc.LeaderboardService
 	Radio                  *catalog.RadioService
 	RadioFetch             *catalog.RadioFetchService
@@ -177,7 +180,11 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 		log.Printf("Warning: WebAuthn service init failed (passkeys disabled): %v", err)
 	}
 
+	signupSteps := signupsteps.NewRecorder(database)
 	savedShow := engagement.NewSavedShowService(database)
+	savedShow.SetSignupSteps(signupSteps)
+	follow := engagement.NewFollowService(database)
+	follow.SetSignupSteps(signupSteps)
 	email := notification.NewEmailService(cfg)
 	userService := usersvc.NewUserService(database)
 
@@ -311,6 +318,7 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 	labelSvc := catalog.NewLabelService(database)
 	releaseSvc := catalog.NewReleaseService(database)
 	savedRelease := engagement.NewSavedReleaseService(database, releaseSvc)
+	savedRelease.SetSignupSteps(signupSteps)
 	festivalSvc := catalog.NewFestivalService(database)
 	showSvc := catalog.NewShowService(database)
 	entityRequestSvc := community.NewEntityRequestService(database)
@@ -391,17 +399,19 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 		CommentVote:            engagement.NewCommentVoteService(database),
 		CommentSubscription:    engagement.NewCommentSubscriptionService(database),
 		CommentNotification:    commentNotificationSvc,
-		Follow:                 engagement.NewFollowService(database),
+		Follow:                 follow,
 		Festival:               festivalSvc,
 		FestivalIntelligence:   catalog.NewFestivalIntelligenceService(database),
 		Label:                  labelSvc,
 		Release:                releaseSvc,
 		SavedRelease:           savedRelease,
 		SavedShow:              savedShow,
+		SignupSteps:            signupSteps,
 		Show:                   showSvc,
 		ShowReport:             adminsvc.NewShowReportService(database),
 		EntityReport:           adminsvc.NewEntityReportService(database),
 		User:                   userService,
+		ActiveDays:             usersvc.NewActiveDayRecorder(database),
 		Leaderboard:            usersvc.NewLeaderboardService(database),
 		Radio:                  radioSvc,
 		RadioFetch:             catalog.NewRadioFetchService(radioSvc, discord),

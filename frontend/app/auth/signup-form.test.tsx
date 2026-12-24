@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest'
 import { Activity } from 'react'
 import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -34,9 +34,10 @@ const AGE_REFUSAL_HEADING = "We can't create an account for you."
 // --- Mocks ---
 
 const mockPush = vi.fn()
+let mockSearch = ''
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: mockPush }),
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(mockSearch),
   usePathname: () => '/auth',
 }))
 
@@ -320,6 +321,30 @@ describe('SignupForm deferred validation', () => {
       })
       expect(document.activeElement).not.toBe(document.body)
       expect(mockRegisterMutate).not.toHaveBeenCalled()
+    })
+
+    // The page an arrival names reaches every way of signing up.
+    it.each([
+      ['returnTo=%2Fshows%2Fsome-band%3Fref%3Dx', '/shows/some-band'],
+      ['tab=signup', '/'],
+      ['', undefined],
+    ])('hands the page of arrival "%s" to every sign-up', async (search, page) => {
+      mockSearch = search
+      onTestFinished(() => {
+        mockSearch = ''
+      })
+      const { user } = await renderSignupForm()
+
+      await user.type(screen.getByLabelText('Email'), 'test@example.com')
+      await user.type(screen.getByLabelText('Password'), 'validPassword123!')
+      await user.click(screen.getByRole('checkbox', { name: TERMS_CHECKBOX }))
+      await fillDateOfBirth(user)
+      await user.click(screen.getByRole('button', { name: 'Create account' }))
+
+      await waitFor(() => expect(mockRegisterMutate).toHaveBeenCalledTimes(1))
+      expect(mockRegisterMutate.mock.calls[0][0].promptingPage).toBe(page)
+      expect(latestButtonProps(googleOAuthProps).promptingPage).toBe(page)
+      expect(latestButtonProps(passkeySignupProps).promptingPage).toBe(page)
     })
 
     it('submits a valid form once', async () => {
