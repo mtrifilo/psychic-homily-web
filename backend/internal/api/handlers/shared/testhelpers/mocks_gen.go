@@ -2074,8 +2074,8 @@ type MockFestivalService struct {
 	DeleteFestivalFn        func(uint) error
 	GetFestivalArtistsFn    func(uint, *string) ([]*contracts.FestivalArtistResponse, error)
 	AddFestivalArtistFn     func(uint, *contracts.AddFestivalArtistRequest) (*contracts.FestivalArtistResponse, error)
-	UpdateFestivalArtistFn  func(uint, uint, *contracts.UpdateFestivalArtistRequest) (*contracts.FestivalArtistResponse, error)
-	RemoveFestivalArtistFn  func(uint, uint) error
+	UpdateLineupEntryFn     func(uint, uint, *contracts.UpdateLineupEntryRequest) (*contracts.FestivalArtistResponse, error)
+	RemoveLineupEntryFn     func(uint, uint) error
 	GetFestivalVenuesFn     func(uint) ([]*contracts.FestivalVenueResponse, error)
 	AddFestivalVenueFn      func(uint, *contracts.AddFestivalVenueRequest) (*contracts.FestivalVenueResponse, error)
 	RemoveFestivalVenueFn   func(uint, uint) error
@@ -2137,15 +2137,15 @@ func (m *MockFestivalService) AddFestivalArtist(festivalID uint, req *contracts.
 	}
 	return nil, nil
 }
-func (m *MockFestivalService) UpdateFestivalArtist(festivalID uint, artistID uint, req *contracts.UpdateFestivalArtistRequest) (*contracts.FestivalArtistResponse, error) {
-	if m.UpdateFestivalArtistFn != nil {
-		return m.UpdateFestivalArtistFn(festivalID, artistID, req)
+func (m *MockFestivalService) UpdateLineupEntry(festivalID uint, entryID uint, req *contracts.UpdateLineupEntryRequest) (*contracts.FestivalArtistResponse, error) {
+	if m.UpdateLineupEntryFn != nil {
+		return m.UpdateLineupEntryFn(festivalID, entryID, req)
 	}
 	return nil, nil
 }
-func (m *MockFestivalService) RemoveFestivalArtist(festivalID uint, artistID uint) error {
-	if m.RemoveFestivalArtistFn != nil {
-		return m.RemoveFestivalArtistFn(festivalID, artistID)
+func (m *MockFestivalService) RemoveLineupEntry(festivalID uint, entryID uint) error {
+	if m.RemoveLineupEntryFn != nil {
+		return m.RemoveLineupEntryFn(festivalID, entryID)
 	}
 	return nil
 }
