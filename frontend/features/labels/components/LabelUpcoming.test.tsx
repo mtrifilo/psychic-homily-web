@@ -300,6 +300,48 @@ describe('LabelUpcoming', () => {
     expect(openAttempts).toBe(2)
   })
 
+  it('pages past the first 100 rows, and a failed page keeps the rows and says so', async () => {
+    settled([])
+    const offsets: (string | null)[] = []
+    mockApiRequest.mockImplementation(async (url: string) => {
+      const search = new URL(url, 'http://test.local').searchParams
+      const totals = { shows: 130, cities: 1 }
+      if (search.get('limit') === '10') {
+        return body([], 0, Array.from({ length: 10 }, (_, i) => show(i + 1)), 130, totals)
+      }
+      const offset = Number(search.get('offset') ?? 0)
+      if (offset === 0) return body([], 0, Array.from({ length: 100 }, (_, i) => show(i + 1)), 130, totals)
+      offsets.push(search.get('offset'))
+      if (offsets.length === 1) throw new Error('500')
+      // Row 100 repeats, as it would when a show is added between two reads.
+      return body([], 0, Array.from({ length: 31 }, (_, i) => show(100 + i)), 130, totals)
+    })
+    renderWithProviders(<LabelUpcoming labelIdOrSlug="matador" labelId={1} labelName="Matador Records" />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Show all 130 shows →' }))
+    expect(await screen.findByText('Showing 100 of 130 shows')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /Show next 30/ }))
+    expect(await screen.findByText("Couldn't load more shows. Try again.")).toBeInTheDocument()
+    expect(upcomingRows()).toHaveLength(100)
+
+    fireEvent.click(screen.getByRole('button', { name: /Show next 30/ }))
+    await waitFor(() => expect(upcomingRows()).toHaveLength(130))
+    expect(screen.queryByRole('button', { name: /Show next/ })).toBeNull()
+    expect(offsets).toEqual(['100', '100'])
+  })
+
+  it('is left out when its read fails and no rows are held', async () => {
+    settled([])
+    mockApiRequest.mockRejectedValue(new Error('503'))
+    const { container } = renderWithProviders(
+      <LabelUpcoming labelIdOrSlug="matador" labelId={1} labelName="Matador Records" />
+    )
+    await waitFor(() => expect(container.querySelector('.animate-spin')).toBeNull())
+    expect(screen.queryByRole('heading')).toBeNull()
+    expect(screen.queryByRole('table')).toBeNull()
+  })
+
   it('leaves the venue and city cells readable to assistive tech on a phone', async () => {
     settled([])
     mockApiRequest.mockResolvedValue(body([], 0, [show(1)], 1, { shows: 1, cities: 1 }))
