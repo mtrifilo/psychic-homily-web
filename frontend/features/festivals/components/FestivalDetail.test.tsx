@@ -389,6 +389,7 @@ describe('FestivalDetail', () => {
       'https://www.ticketweb.com/event/2?irmp=1234567'
     )
     expect(buy).toHaveAttribute('rel', 'noopener noreferrer sponsored')
+    expect(buy).toHaveAttribute('data-visitor-action', 'ticket_click')
   })
 
   // The show page repairs a scheme-less ticket url; this surface had no repair

@@ -176,6 +176,32 @@ as not found left its index in the array free, so that index is its position.
 own `"day_date": "YYYY-MM-DD"`. Set `day_date` only when the source says which
 day; omit it otherwise. Never list an act both with and without a day.
 
+**Non-music people are text rows: listed by name, with no artist page and no
+link.** Comedians, visual artists, speakers and the like go in the festival's
+`artists` in their place in the order, with `"text_only": true`:
+
+```json
+{"name": "Jane Doe", "text_only": true, "act_kind": "Comedy", "day_date": "2026-06-01"}
+```
+
+- `act_kind` is what the source calls the act, in the source's own words (often
+  its section heading). There is no fixed list. Omit it when the source states
+  none.
+- **Never add a top-level `artist` item for a text row**: that would create the
+  page the row exists to avoid. The CLI looks up no artist for it.
+- The source decides, for example with its own "Comedy" heading. When it does
+  not say, the person entering the edition decides; never guess from a name.
+- Everything else works as for a music act: day, order, stage, set time, and a
+  `billing_tier` only when stated. Two text rows with one name on one day are
+  refused.
+- **A text row does not replace a linked row.** When the act is already on the
+  lineup as an artist, remove that first (`festival unlink-artist`), or the
+  lineup lists the name twice.
+- Text rows are not in the festival's artist count, its graph, or the similar
+  festivals.
+- Which row an entry that is not one person gets (a superjam, a film) is not
+  settled: ask before listing one.
+
 ### Tag format
 
 ```json
@@ -192,7 +218,7 @@ CLI processes: labels → artists → releases → venues → festivals → show
 
 - Exact spelling from source; don't normalize artist names
 - Release types: `lp`, `ep`, `single`, `compilation`, `live`
-- Skip non-music: DJ interludes, commercials, trivia nights
+- Skip non-music: DJ interludes, commercials, trivia nights (a non-music person on a festival lineup is a [text row](#festival-lineups))
 - Festival billing tiers: `headliner`, `dj`, `host` only as [stated](#festival-lineups); omit the key otherwise (`not_stated`)
 
 ## Steps 3–5: Dry-run, confirm, fix-ups

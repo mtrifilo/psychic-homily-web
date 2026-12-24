@@ -99,7 +99,7 @@ func (s *FestivalMultiDaySuite) days(festivalID, artistID uint) []string {
 	s.Require().NoError(err)
 	days := []string{}
 	for _, row := range lineup {
-		if row.ArtistID != artistID {
+		if row.ArtistID == nil || *row.ArtistID != artistID {
 			continue
 		}
 		if row.DayDate == nil {
@@ -172,12 +172,12 @@ func (s *FestivalMultiDaySuite) TestLineupOrder_AnActsDaysReadInOrder() {
 func (s *FestivalMultiDaySuite) TestDatabaseKeys() {
 	fest, act := s.festival("Key Fest", "key-fest", 2026), s.artist("Key Act")
 	day := friday
-	s.Require().NoError(s.db.Create(&catalogm.FestivalArtist{FestivalID: fest, ArtistID: act, DayDate: &day}).Error)
-	s.Require().NoError(s.db.Create(&catalogm.FestivalArtist{FestivalID: fest, ArtistID: act}).Error)
+	s.Require().NoError(s.db.Create(&catalogm.FestivalArtist{FestivalID: fest, ArtistID: &act, DayDate: &day}).Error)
+	s.Require().NoError(s.db.Create(&catalogm.FestivalArtist{FestivalID: fest, ArtistID: &act}).Error)
 
-	err := s.db.Create(&catalogm.FestivalArtist{FestivalID: fest, ArtistID: act, DayDate: &day}).Error
+	err := s.db.Create(&catalogm.FestivalArtist{FestivalID: fest, ArtistID: &act, DayDate: &day}).Error
 	s.True(shared.IsDuplicateKey(err), "same day twice: %v", err)
-	err = s.db.Create(&catalogm.FestivalArtist{FestivalID: fest, ArtistID: act}).Error
+	err = s.db.Create(&catalogm.FestivalArtist{FestivalID: fest, ArtistID: &act}).Error
 	s.True(shared.IsDuplicateKey(err), "no day twice: %v", err)
 }
 

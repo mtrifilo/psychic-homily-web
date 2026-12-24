@@ -258,6 +258,8 @@ describe('FestivalManagement', () => {
       artist_id: 9,
       artist_slug: 'phish',
       artist_name: 'Phish',
+      text_only: false,
+      act_kind: null,
       billing_tier: 'not_stated',
       position: 0,
       day_date,
@@ -274,7 +276,21 @@ describe('FestivalManagement', () => {
         error: null,
       })
       mockUseFestivalLineup.mockReturnValue({
-        data: { artists: [entry(901, '2025-05-09'), entry(902, '2025-05-11')], count: 2 },
+        data: {
+          artists: [
+            entry(901, '2025-05-09'),
+            entry(902, '2025-05-11'),
+            {
+              ...entry(903, '2025-05-11'),
+              artist_id: null,
+              artist_slug: '',
+              artist_name: 'Jane Doe',
+              text_only: true,
+              act_kind: 'comedy',
+            },
+          ],
+          count: 3,
+        },
         isLoading: false,
       })
       renderWithProviders(<FestivalManagement />)
@@ -285,6 +301,7 @@ describe('FestivalManagement', () => {
     it('counts the artist once and removes the chosen day by its entry id', async () => {
       const user = await openLineup()
       expect(screen.getByText('1 artist in lineup')).toBeInTheDocument()
+      expect(screen.getByText('Jane Doe')).toBeInTheDocument()
 
       await user.click(
         screen.getByRole('button', { name: 'Remove Phish from lineup on 2025-05-11' })

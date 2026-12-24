@@ -4,6 +4,7 @@ import { useMemo } from 'react'
 import Link from 'next/link'
 import { SectionHeader } from '@/components/shared'
 import { cn } from '@/lib/utils'
+import { actKey, type ActKey } from '../lineupCoverage'
 import type { FestivalArtist, BillingTier } from '../types'
 import {
   BILLING_TIER_ORDER,
@@ -58,30 +59,34 @@ function groupByTier(artists: FestivalArtist[]): TierGroup[] {
 }
 
 /**
- * Tier groups with each artist listed once, under the highest of their tiers.
- * For a lineup shown without days, where an artist's second row (another day,
- * or no known day) would read as a repeated name. The row kept takes the
- * artist's first known stage, so that a stage stated on another row is not
- * reported as unknown.
+ * Tier groups with each act listed once, under the highest of their tiers.
+ * For a lineup shown without days, where an act's second row (another day, or
+ * no known day) would read as a repeated name. The row kept takes the act's
+ * first known stage and kind, so that a fact stated on another row is not lost.
  */
 function groupArtistsByHighestTier(artists: FestivalArtist[]): TierGroup[] {
-  const listed = new Set<number>()
-  const stages = new Map<number, string>()
-  for (const { artist_id, stage } of artists) {
-    if (stage?.trim() && !stages.has(artist_id)) stages.set(artist_id, stage)
+  const listed = new Set<ActKey>()
+  const stages = new Map<ActKey, string>()
+  const kinds = new Map<ActKey, string>()
+  for (const row of artists) {
+    const act = actKey(row)
+    if (row.stage?.trim() && !stages.has(act)) stages.set(act, row.stage)
+    if (row.act_kind?.trim() && !kinds.has(act)) kinds.set(act, row.act_kind)
   }
   return groupByTier(artists)
     .map(({ tier, artists: tierArtists }) => ({
       tier,
       artists: tierArtists
         .filter((artist) => {
-          if (listed.has(artist.artist_id)) return false
-          listed.add(artist.artist_id)
+          const act = actKey(artist)
+          if (listed.has(act)) return false
+          listed.add(act)
           return true
         })
         .map((artist) => ({
           ...artist,
-          stage: stages.get(artist.artist_id) ?? null,
+          stage: stages.get(actKey(artist)) ?? null,
+          act_kind: kinds.get(actKey(artist)) ?? null,
         })),
     }))
     .filter((group) => group.artists.length > 0)
@@ -136,9 +141,14 @@ function formatDayLabel(dateStr: string): string {
  * Lineup display grouped by the billing level the source states. Headliners
  * get large text; acts with no stated level keep the API's order (the
  * source's order, else A to Z) under no heading, so the page never shows a
+<<<<<<< HEAD
  * level nobody stated, split by stage when stages are known; DJs and hosts are
  * listed under their role. Every act is listed, however long the lineup.
  * Artists are links to their artist pages.
+=======
+ * level nobody stated; DJs and hosts are listed under their role.
+ * Artists are links to their artist pages; text-only acts are plain text.
+>>>>>>> origin/PSY-2923/text-only-lineup-rows
  */
 export function FestivalLineup({
   artists,
@@ -292,20 +302,7 @@ function ActLine({
     >
       {artists.map((artist, idx) => (
         <span key={artist.id} className="min-w-0 break-words">
-          <Link
-            href={artist.artist_slug ? `/artists/${artist.artist_slug}` : '#'}
-            className={cn(
-              'transition-colors hover:text-link',
-              tier === 'headliner' &&
-                'text-xl md:text-2xl font-black text-foreground',
-              tier === 'not_stated' &&
-                'text-base font-semibold text-foreground',
-              (tier === 'dj' || tier === 'host') &&
-                'text-sm font-normal text-muted-foreground'
-            )}
-          >
-            {artist.artist_name}
-          </Link>
+          <ActName tier={tier} artist={artist} />
           {idx < artists.length - 1 && (
             <span
               className={cn(
@@ -321,5 +318,52 @@ function ActLine({
         </span>
       ))}
     </div>
+  )
+}
+
+/** A linked artist, or a text-only act: quiet text with the source's kind. */
+function ActName({
+  tier,
+  artist,
+}: {
+  tier: BillingTier
+  artist: FestivalArtist
+}) {
+  const tierClass = cn(
+    tier === 'headliner' && 'text-xl md:text-2xl font-black text-foreground',
+    (tier === 'dj' || tier === 'host') &&
+      'text-sm font-normal text-muted-foreground'
+  )
+
+  if (artist.text_only) {
+    const kind = artist.act_kind?.trim()
+    return (
+      <>
+        <span
+          className={cn(
+            tierClass,
+            tier === 'not_stated' && 'text-base text-muted-foreground'
+          )}
+        >
+          {artist.artist_name}
+        </span>
+        {kind && (
+          <span className="text-xs text-muted-foreground">{` (${kind})`}</span>
+        )}
+      </>
+    )
+  }
+
+  return (
+    <Link
+      href={artist.artist_slug ? `/artists/${artist.artist_slug}` : '#'}
+      className={cn(
+        'transition-colors hover:text-link',
+        tierClass,
+        tier === 'not_stated' && 'text-base font-semibold text-foreground'
+      )}
+    >
+      {artist.artist_name}
+    </Link>
   )
 }

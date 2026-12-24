@@ -541,7 +541,7 @@ func seedExemplarFestival(db *gorm.DB, userID, exemplarArtistID, primaryVenueID 
 				// Headliner of day 1 = the exemplar artist.
 				fa := catalogm.FestivalArtist{
 					FestivalID:  festival.ID,
-					ArtistID:    exemplarArtistID,
+					ArtistID:    &exemplarArtistID,
 					BillingTier: tier,
 					Position:    slot,
 					DayDate:     strptr(day),
@@ -562,7 +562,7 @@ func seedExemplarFestival(db *gorm.DB, userID, exemplarArtistID, primaryVenueID 
 			}
 			fa := catalogm.FestivalArtist{
 				FestivalID:  festival.ID,
-				ArtistID:    artist.ID,
+				ArtistID:    &artist.ID,
 				BillingTier: tier,
 				Position:    slot,
 				DayDate:     strptr(day),

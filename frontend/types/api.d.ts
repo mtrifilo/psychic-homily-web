@@ -7656,6 +7656,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/visitor-actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post visitor actions */
+        post: operations["post-visitor-actions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/{entity_type}/{entity_id}/follow": {
         parameters: {
             query?: never;
@@ -7838,10 +7855,20 @@ export interface components {
         };
         AddFestivalArtistHandlerRequestBody: {
             /**
-             * Format: int64
-             * @description Artist ID
+             * @description What the source calls the text-only act, in the source's words. Omit when it states none. Only with act_name.
+             * @example comedy
              */
-            artist_id: number;
+            act_kind?: string;
+            /**
+             * @description Name of a text-only act, for a non-music act on the lineup (a comedian, a speaker): listed as text, with no artist page and no link. Creates no artist and matches none. The same name on the same day, whatever its case, is a 409.
+             * @example Jane Doe
+             */
+            act_name?: string;
+            /**
+             * Format: int64
+             * @description Artist ID. Give exactly one of artist_id and act_name.
+             */
+            artist_id?: number;
             /**
              * @description The level the source states. 'headliner' only for the official poster's top line, the separate top line on the festival's own lineup page, or a source saying 'headlined by'; 'dj' / 'host' when the source names the act as one; otherwise 'not_stated' (the default).
              * @example not_stated
@@ -11002,9 +11029,16 @@ export interface components {
             unfeatured_at: string | null;
         };
         FestivalArtistResponse: {
-            /** Format: int64 */
-            artist_id: number;
+            /** @description What the source calls a text-only act, in its own words (for example 'comedy'); null when it states none, and for artists */
+            act_kind: string | null;
+            /**
+             * Format: int64
+             * @description The artist's ID; null for a text-only act
+             */
+            artist_id: number | null;
+            /** @description The act's name, whether or not it has an artist page */
             artist_name: string;
+            /** @description The artist's slug; empty for a text-only act */
             artist_slug: string;
             billing_tier: string;
             day_date: string | null;
@@ -11014,6 +11048,8 @@ export interface components {
             position: number;
             set_time: string | null;
             stage: string | null;
+            /** @description True for a non-music act listed as text: it has no artist page and must not be linked */
+            text_only: boolean;
             /** Format: int64 */
             venue_id: number | null;
         };
@@ -11646,7 +11682,7 @@ export interface components {
             featured: components["schemas"]["FeaturedCollectionRunResponse"];
         };
         GetFestivalArtistsResponseBody: {
-            /** @description Lineup entries: one per artist per day played, so an artist can repeat */
+            /** @description Lineup entries in lineup order: one per act per day played, so an artist can repeat. An entry with text_only true is a non-music act with no artist page. */
             artists: components["schemas"]["FestivalArtistResponse"][] | null;
             /**
              * Format: int64
@@ -16700,7 +16736,7 @@ export interface components {
              * @enum {string}
              */
             billing_tier?: "headliner" | "not_stated" | "dj" | "host";
-            /** @description Day date (YYYY-MM-DD). 409 when the artist already has an entry for that day, 422 when it is not a date. */
+            /** @description Day date (YYYY-MM-DD). 409 when the act already has an entry for that day, 422 when it is not a date. */
             day_date?: string;
             /**
              * Format: int64
@@ -36500,6 +36536,38 @@ export interface operations {
             200: {
                 headers: {
                     "Canonical-Slug"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "post-visitor-actions": {
+        parameters: {
+            query: {
+                /** @description What the visitor did */
+                action: "ticket_click" | "music_play" | "share" | "calendar_add" | "listen_link_click";
+                /** @description The kind of page they did it on */
+                page: "show" | "artist" | "venue" | "release" | "scene" | "home" | "other" | "unknown";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content?: never;

@@ -54,7 +54,8 @@ field. Output ONLY the JSON array — no prose, no markdown fences, no commentar
   (all required). Optional: `location_name`, `city`, `state`, `country`,
   `website`, `status`, `lineup_order` (`source`/`set_time`/`unknown`), `venues`
   (array of `{name, is_primary?}`), `artists` (array of
-  `{name, billing_tier?, day_date?, set_time?}`, in the order rule 4 gives),
+  `{name, text_only?, act_kind?, billing_tier?, day_date?, set_time?}`, in the
+  order rule 4 gives; `text_only` and `act_kind` per rule 16),
   `tags`.
 
 ### Extraction rules (apply exactly)
@@ -65,8 +66,8 @@ field. Output ONLY the JSON array — no prose, no markdown fences, no commentar
 2. **One artist entity per distinct artist**, listed once even if it also appears
    in a festival lineup or multiple shows.
 3. **Festival lineups are link-only.** A festival's inline `artists` array only
-   *links* artists that exist; it never creates them. So EVERY lineup artist MUST
-   ALSO appear as its own top-level `{"entity_type": "artist", "name": ...}` item,
+   *links* artists that exist; it never creates them. So EVERY lineup artist,
+   except the text-only acts of rule 16, MUST ALSO appear as its own top-level `{"entity_type": "artist", "name": ...}` item,
    in addition to appearing inside the festival's `artists` array.
 4. **Festival lineups: a billing level only when the source states it, and the
    source's order.** The vocabulary is `headliner`, `not_stated`, `dj`, `host`.
@@ -128,7 +129,8 @@ field. Output ONLY the JSON array — no prose, no markdown fences, no commentar
     the source. String tags default to genre; locale/other use
     `{"name": ..., "category": ...}`. Do not guess.
 12. **Skip non-music entries**: DJ interludes, radio commercials, trivia nights,
-    "tickets on sale", sponsor logos, and other non-entity text.
+    "tickets on sale", sponsor logos, and other non-entity text. A non-music
+    person on a festival lineup is not skipped: see rule 16.
 13. **Show prices — `price` is the advance price, `door_price` the day-of one.**
     A single price goes on `price` alone. Emit `door_price` ONLY when the source
     states a SEPARATE door / day-of-show price beside the advance one
@@ -157,5 +159,14 @@ field. Output ONLY the JSON array — no prose, no markdown fences, no commentar
     a full street address); label `founded_year` (e.g. "est. 1998" → `1998`);
     `description` (a short bio / about blurb ONLY if one is literally present —
     do not summarize, paraphrase, or invent).
+16. **Non-music people on a festival lineup are text only.** When the source
+    lists a person on the lineup as something other than a music act (a
+    comedian, a visual artist, a speaker), for example under its own "Comedy"
+    heading, put them in the festival's `artists` array in their place in the
+    order, with `"text_only": true`, and do NOT emit a top-level `artist` item
+    for them. Copy what the source calls them into `act_kind` in its own words
+    (`"act_kind": "Comedy"`); omit `act_kind` when it states none. Mark an act
+    `text_only` only when the source says it is not a music act, never from its
+    name or from what you know about it.
 
 Return the JSON array now.
