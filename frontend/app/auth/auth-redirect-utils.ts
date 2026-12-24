@@ -7,6 +7,8 @@
 
 import {
   FALLBACK_RETURN_TO,
+  hasGatedIntent,
+  hasSignupTab,
   isAuthPath,
   isOAuthLinkResultPair,
   withoutOAuthLinkResult,
@@ -82,6 +84,30 @@ export function sanitizeReturnTo(
     return FALLBACK_RETURN_TO
   }
   return withoutOAuthLinkResultIn(raw)
+}
+
+/**
+ * The path of the page that sent the reader to this auth-page URL, without its
+ * query or fragment, or undefined when the URL does not say.
+ *
+ * `buildAuthHref` leaves `returnTo` out for the site root, so an arrival with
+ * none is from the home page only when it carries what the home page's own
+ * controls add: the hero's sign-up tab, or a gated control's intent. A plain
+ * sign-in link followed from the home page is not told apart from an arrival
+ * from nowhere.
+ */
+export function promptingPageFrom(searchParams: {
+  get: (name: string) => string | null
+}): string | undefined {
+  const raw = searchParams.get('returnTo')
+  if (!raw) {
+    return hasSignupTab(searchParams) || hasGatedIntent(searchParams)
+      ? FALLBACK_RETURN_TO
+      : undefined
+  }
+  const page = sanitizeReturnTo(raw).split(/[?#]/)[0]
+  const refused = page === FALLBACK_RETURN_TO && !/^\/([?#]|$)/.test(raw)
+  return refused ? undefined : page
 }
 
 /**

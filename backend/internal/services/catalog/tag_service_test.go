@@ -2145,7 +2145,7 @@ func (suite *TagServiceIntegrationTestSuite) TestTransitiveFacetCountsGateTheCon
 	seedShow("Facet Approved Show", catalogm.ShowStatusApproved)
 	pendingID := seedShow("Facet Pending Show", catalogm.ShowStatusPending)
 
-	// One festival billing the same artist, for the ungated arm.
+	// One festival billing the same artist on two days, for the ungated arm.
 	fest := &catalogm.Festival{
 		Name:        "Facet Fest",
 		Slug:        fmt.Sprintf("facet-fest-%d", time.Now().UnixNano()),
@@ -2156,8 +2156,8 @@ func (suite *TagServiceIntegrationTestSuite) TestTransitiveFacetCountsGateTheCon
 	}
 	suite.Require().NoError(suite.db.Create(fest).Error)
 	suite.Require().NoError(suite.db.Exec(
-		"INSERT INTO festival_artists (festival_id, artist_id) VALUES (?, ?)",
-		fest.ID, artistID).Error)
+		"INSERT INTO festival_artists (festival_id, artist_id, day_date) VALUES (?, ?, '2027-06-01'), (?, ?, '2027-06-03')",
+		fest.ID, artistID, fest.ID, artistID).Error)
 
 	facetCount := func(entityType string) int {
 		tags, _, err := suite.tagService.ListTags("", tag.Name, nil, "usage", 50, 0, entityType, nil)

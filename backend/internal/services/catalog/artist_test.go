@@ -1524,8 +1524,7 @@ func (suite *ArtistServiceIntegrationTestSuite) TestGetArtist_Stats_Populated() 
 		RelationshipType: "influence",
 	}).Error)
 
-	// 2 festivals (festival_artists has a UNIQUE (festival_id, artist_id)
-	// constraint — an artist can't appear twice on the same festival).
+	// 2 festivals.
 	festivalA := &catalogm.Festival{Name: "Stats Fest A", Slug: "stats-fest-a-2026", SeriesSlug: "stats-fest-a", EditionYear: 2026, StartDate: "2026-06-01", EndDate: "2026-06-02"}
 	festivalB := &catalogm.Festival{Name: "Stats Fest B", Slug: "stats-fest-b-2026", SeriesSlug: "stats-fest-b", EditionYear: 2026, StartDate: "2026-07-01", EndDate: "2026-07-02"}
 	suite.Require().NoError(suite.db.Create(festivalA).Error)

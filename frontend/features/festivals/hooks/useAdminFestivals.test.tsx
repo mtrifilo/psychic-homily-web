@@ -18,8 +18,8 @@ import {
   useUpdateFestival,
   useDeleteFestival,
   useAddFestivalArtist,
-  useUpdateFestivalArtist,
-  useRemoveFestivalArtist,
+  useUpdateLineupEntry,
+  useRemoveLineupEntry,
   useAddFestivalVenue,
   useRemoveFestivalVenue,
 } from './useAdminFestivals'
@@ -164,44 +164,44 @@ describe('useAddFestivalArtist', () => {
   })
 })
 
-describe('useUpdateFestivalArtist', () => {
+describe('useUpdateLineupEntry', () => {
   it('PUTs to the lineup-entry endpoint and invalidates on success', async () => {
     mockApiRequest.mockResolvedValueOnce({ id: 1, artist_id: 7 })
 
-    const { result } = renderHook(() => useUpdateFestivalArtist(), {
+    const { result } = renderHook(() => useUpdateLineupEntry(), {
       wrapper: wrapper(),
     })
 
     result.current.mutate({
       festivalId: 1,
-      artistId: 7,
+      entryId: 7,
       data: { position: 3 },
     })
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
 
     expect(mockApiRequest).toHaveBeenCalledWith(
-      `${BASE}/festivals/1/artists/7`,
+      `${BASE}/festivals/1/lineup/7`,
       { method: 'PUT', body: JSON.stringify({ position: 3 }) }
     )
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['festivals'] })
   })
 })
 
-describe('useRemoveFestivalArtist', () => {
+describe('useRemoveLineupEntry', () => {
   it('DELETEs the lineup-entry endpoint and invalidates on success', async () => {
     mockApiRequest.mockResolvedValueOnce(undefined)
 
-    const { result } = renderHook(() => useRemoveFestivalArtist(), {
+    const { result } = renderHook(() => useRemoveLineupEntry(), {
       wrapper: wrapper(),
     })
 
-    result.current.mutate({ festivalId: 1, artistId: 7 })
+    result.current.mutate({ festivalId: 1, entryId: 7 })
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
 
     expect(mockApiRequest).toHaveBeenCalledWith(
-      `${BASE}/festivals/1/artists/7`,
+      `${BASE}/festivals/1/lineup/7`,
       { method: 'DELETE' }
     )
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['festivals'] })
