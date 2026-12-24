@@ -310,7 +310,7 @@ func (s *ReportSuite) TestLoadSnapshot_RefusesAHandleInsideATransaction() {
 func (s *ReportSuite) TestDatabaseIdentity() {
 	id, err := databaseIdentity(s.db)
 	s.Require().NoError(err)
-	s.Regexp(`^test_db \(oid [0-9]+, cluster [0-9]+\)$`, id)
+	s.Regexp(`^test_db_[0-9]+ \(oid [0-9]+, cluster [0-9]+\)$`, id)
 }
 
 // A cold run against a fake MusicBrainz over HTTP, wired as main wires it and

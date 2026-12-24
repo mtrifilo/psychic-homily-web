@@ -155,7 +155,8 @@ func (suite *UserServiceIntegrationTestSuite) TestFindOrCreateUserWithConsent_Ad
 				address := "address.state." + suffix + "@example.com"
 				existing, err := suite.userService.CreateUserWithPasswordWithLegal(address, "CorrectPassword1!", "State", "User", signupconsent.CurrentLegalAcceptance())
 				suite.Require().NoError(err)
-				suite.Require().NoError(suite.userService.SetEmailVerified(existing.ID, true))
+				_, err = suite.userService.SetEmailVerified(existing.ID, true)
+				suite.Require().NoError(err)
 				state.apply(suite, existing.ID)
 
 				user, err := suite.userService.FindOrCreateUserWithConsent(goth.User{

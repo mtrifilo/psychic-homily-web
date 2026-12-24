@@ -726,7 +726,7 @@ func (h *ShowHandler) announceAndAutoSaveSubmittedShow(ctx context.Context, show
 		}
 	}
 
-	if err := h.savedShowService.SaveShow(submitterID, show.ID); err != nil {
+	if err := h.savedShowService.SaveSubmittedShow(submitterID, show.ID); err != nil {
 		logger.FromContext(ctx).Warn("show_auto_save_failed",
 			"show_id", show.ID,
 			"user_id", submitterID,
