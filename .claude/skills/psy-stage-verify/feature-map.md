@@ -2,7 +2,7 @@
 
 Generated from `frontend/stage-verify/features/*.json` by `cd frontend && bun stage-verify/cli.ts map`. Do not edit this page: change the entries and run `map` again (a unit test fails while the two differ). The manual is `SKILL.md` in this folder.
 
-17 features in 9 areas. Run one with `bun stage-verify/cli.ts entry <name> --target stage --out <dir>`; `affected` lists the entries a set of changed paths calls for.
+18 features in 10 areas. Run one with `bun stage-verify/cli.ts entry <name> --target stage --out <dir>`; `affected` lists the entries a set of changed paths calls for.
 
 Each step is written the way the driver reports it. `{seed.<key>}` is a value from the seed scenario's result line, filled in when the entry runs.
 
@@ -601,6 +601,48 @@ Notes: Each switch is turned off and on again, and each change is read back by r
 **Covers** `frontend/features/shows/components/ShowDetail.tsx`, `frontend/features/shows/components/Show{Header,HeaderGroup,LeadBlock,ActionRows,TicketRow,VenueModule}.tsx`, `frontend/features/shows/components/ShowActions.tsx`, `frontend/features/shows/components/ShowAddToCalendar.tsx`, `frontend/features/shows/components/ShowGigTimeline.tsx`, `frontend/features/shows/components/ShowBillRecurrence.tsx`, `frontend/features/shows/components/ShowListenModule.tsx`, `frontend/features/shows/components/ShowFlyerPlate.tsx`, `frontend/features/shows/components/showHeaderRules.ts`, `frontend/features/shows/components/showTicketLine.ts`, `frontend/features/shows/components/showTimelineCopy.ts`, `frontend/features/shows/components/showStatusStripeCopy.ts`, `frontend/features/shows/showRails.ts`, `frontend/components/shared/AddToCollectionButton.tsx`, `frontend/lib/utils/showTiming.ts`
 
 Notes: Two past catalogue shows at The Rebel Lounge on stage, both verified-venue: The Body (headliner with a previous and a next date, so ON THIS TOUR renders, and two acts with players, so the right column renders; a past show, so the listen heading is the bare Listen) and Richard Maxwell (two acts with a prior Phoenix date, so LAST TIME HERE renders with the scene link closing it; no tour neighbour and no player, so no ON THIS TOUR and no right column). Past shows, so the data does not move with the calendar; a stage database restore could change it. The admin row is not checked here (visitor only). The order check reads the details column's text (lead line, then THIS SHOW, THE VENUE, ON THIS TOUR); the right column check reads the grid's two-column class, which the driver can see at every width, while only the 1440 screenshot shows the column actually beside the details (no step reads layout position). The covers glob keeps the names ShowTicketRow and ShowVenueModule, deleted when this header was rebuilt, so the merge that deleted them counts as covered.
+
+## site
+
+### A missing page
+
+`site.not-found` · roles: visitor, user · seed: none · widths: 1440, 390
+
+**How to reach it**
+
+1. `goto /this-route-does-not-exist expecting 404`
+
+**What is checked** (every role, theme and width)
+
+- `expect visible role=banner`
+- `expect visible role=heading name="404"`
+- `expect visible text="Page not found"`
+- `expect visible role=link name="Go home"`
+- `expect visible role=link name="Browse shows"`
+- `expect visible role=contentinfo`
+- `screenshot missing-route`
+
+**Transition `missing-artist`** (after reaching it; once, first theme, first width)
+
+1. `goto /artists/no-such-artist-stage-check expecting 404`
+2. `expect visible role=heading name="404"`
+3. `expect visible role=link name="Go home"`
+
+**Transition `missing-venue`** (after reaching it; once, first theme, first width)
+
+1. `goto /venues/no-such-venue-stage-check expecting 404`
+2. `expect visible role=heading name="404"`
+3. `expect visible role=link name="Go home"`
+
+**Transition `browse-shows`** (after reaching it; once, first theme, first width)
+
+1. `click role=link name="Browse shows"`
+2. `expect url path=/shows`
+3. `expect visible role=heading name~/[Ss]hows/ nth=0`
+
+**Covers** `frontend/app/global-not-found.tsx`, `frontend/app/not-found.tsx`, `frontend/app/layout.tsx`, `frontend/components/layout/{AppDocument,SiteFrame,PrerenderedPathname}.tsx`
+
+Notes: Vercel serves the prerendered not-found file without running the server, so a part of it that waits for a request leaves the page blank there and nowhere else: no local server shows that fault. Run this entry by hand after a change to frontend/proxy.ts or frontend/next.config.ts, which the driver does not count as user-facing.
 
 ## venues
 

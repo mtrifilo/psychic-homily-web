@@ -78,7 +78,7 @@ Steps are a JSON array. Each object has an `action`; unknown or misspelt keys ar
 
 | Action | Fields | Does |
 | --- | --- | --- |
-| `goto` | `path` | Load a site path (`/x?y#z`) on the target. No `//`, no backslash, no other origin. |
+| `goto` | `path`, optional `status: 404` | Load a site path (`/x?y#z`) on the target. No `//`, no backslash, no other origin. `status: 404` is for a page whose right answer is 404: the step fails on any other status. |
 | `click` | `target` | Click one element (more than one match is an error; narrow it or add `nth`). |
 | `type` | `target`, `text` | Fill a field. |
 | `press` | `key`, optional `target` | A key such as `Escape`, `Enter`, `ArrowDown`, `Shift+Tab`. |
@@ -115,7 +115,7 @@ Rules that keep a check from passing on nothing:
 - a `scroll` check against a saved value needs the `saveScroll` first, and fails if the page had not scrolled when it was saved (a saved 0 matches any page at the top);
 - a positive check on a target that matches nothing fails.
 
-Every run also ends with invariants, kept apart from the steps in the facts: not challenged by the Vercel firewall; the page settled as the run's role; the last full page load answered 2xx; no client-side navigation the page made answered an error (link prefetches and 429s do not count); no page request carried the bypass header; the page never navigated to production; the end screenshot was taken.
+Every run also ends with invariants, kept apart from the steps in the facts: not challenged by the Vercel firewall; the page settled as the run's role; the last full page load answered 2xx (404 when that load was a `goto` with `status: 404`); no client-side navigation the page made answered an error (link prefetches and 429s do not count); no page request carried the bypass header; the page never navigated to production; the end screenshot was taken.
 
 **Which session a page has.** The driver never reads signed-in state from the server's HTML or the first frame: a session may be resolved in the browser after hydration. After each run's first page load it waits (up to 15 s) for a settled signal: an enabled `User menu` button for every signed-in role, the `login / sign-up` link for a visitor (attached, so it works at 390 where the top bar hides the cluster). A missing signal fails the run's "settled" invariant with a message naming the signal. The choice of signal lives in one place, `frontend/stage-verify/sessionSignal.ts`; change it there when the product changes how it shows a session.
 

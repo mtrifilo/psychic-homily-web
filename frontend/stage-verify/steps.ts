@@ -198,7 +198,9 @@ const SitePathSchema = z
 const ScreenshotNameSchema = NameSchema.refine(n => n !== 'end' && !n.startsWith('failed-step-'), 'end and failed-step-N are the driver\'s own screenshot names')
 
 export const StepSchema = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.literal('goto'), path: SitePathSchema, ...timeout }),
+  // `status` is for a page whose right answer is 404: the step then fails on
+  // any other status, and the run accepts that one document.
+  z.strictObject({ action: z.literal('goto'), path: SitePathSchema, status: z.literal(404).optional(), ...timeout }),
   z.strictObject({ action: z.literal('click'), target: TargetSchema, ...timeout }),
   z.strictObject({ action: z.literal('type'), target: TargetSchema, text: z.string().max(500), ...timeout }),
   z.strictObject({
@@ -330,7 +332,7 @@ function describeTarget(t: TargetSpec): string {
 export function describeStep(step: Step): string {
   switch (step.action) {
     case 'goto':
-      return `goto ${step.path}`
+      return `goto ${step.path}${step.status ? ` expecting ${step.status}` : ''}`
     case 'click':
     case 'type':
       return `${step.action} ${describeTarget(step.target)}`

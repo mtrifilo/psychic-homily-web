@@ -38,6 +38,8 @@ export interface SequenceState {
   pace: () => Promise<void>
   /** Runs once, after the sequence's first page load succeeds. */
   afterFirstLoad: () => Promise<void>
+  /** Runs when a goto that names a status has been answered with it. */
+  onExpectedStatus: (status: number) => void
   /** True once the command's deadline has passed; every wait stops then. */
   aborted: () => boolean
 }
@@ -290,12 +292,18 @@ async function navigateHistory(page: Page, direction: 'back' | 'forward', timeou
 async function performAction(state: SequenceState, step: Exclude<Step, ExpectStep>, timeoutMs: number): Promise<void> {
   const { page } = state
   switch (step.action) {
-    case 'goto':
-      await page.goto(resolvePath(state.target, step.path), { timeout: timeoutMs, waitUntil: 'load' })
+    case 'goto': {
+      const response = await page.goto(resolvePath(state.target, step.path), { timeout: timeoutMs, waitUntil: 'load' })
+      if (step.status !== undefined) {
+        const answered = response?.status()
+        if (answered !== step.status) throw new Error(`the page answered ${answered ?? 'nothing'}, not ${step.status}`)
+        state.onExpectedStatus(step.status)
+      }
       // Settling is best effort: a page that polls never goes idle. Its time
       // is outside the step's timeout (runSequence adds it to the deadline).
       await page.waitForLoadState('networkidle', { timeout: state.gotoSettleMs }).catch(() => {})
       return
+    }
     case 'click':
       await locate(page, step.target).click({ timeout: timeoutMs })
       return

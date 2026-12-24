@@ -1,0 +1,49 @@
+{
+  "name": "site.not-found",
+  "title": "A missing page",
+  "roles": ["visitor", "user"],
+  "seed": null,
+  "covers": [
+    "frontend/app/global-not-found.tsx",
+    "frontend/app/not-found.tsx",
+    "frontend/app/layout.tsx",
+    "frontend/components/layout/{AppDocument,SiteFrame,PrerenderedPathname}.tsx"
+  ],
+  "reach": [{ "action": "goto", "path": "/this-route-does-not-exist", "status": 404 }],
+  "checks": [
+    { "action": "expect", "check": "visible", "target": { "role": "banner" } },
+    { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "404", "exact": true } },
+    { "action": "expect", "check": "visible", "target": { "text": "Page not found", "exact": true } },
+    { "action": "expect", "check": "visible", "target": { "role": "link", "name": "Go home", "exact": true } },
+    { "action": "expect", "check": "visible", "target": { "role": "link", "name": "Browse shows", "exact": true } },
+    { "action": "expect", "check": "visible", "target": { "role": "contentinfo" } },
+    { "action": "screenshot", "name": "missing-route" }
+  ],
+  "transitions": [
+    {
+      "name": "missing-artist",
+      "steps": [
+        { "action": "goto", "path": "/artists/no-such-artist-stage-check", "status": 404 },
+        { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "404", "exact": true } },
+        { "action": "expect", "check": "visible", "target": { "role": "link", "name": "Go home", "exact": true } }
+      ]
+    },
+    {
+      "name": "missing-venue",
+      "steps": [
+        { "action": "goto", "path": "/venues/no-such-venue-stage-check", "status": 404 },
+        { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "404", "exact": true } },
+        { "action": "expect", "check": "visible", "target": { "role": "link", "name": "Go home", "exact": true } }
+      ]
+    },
+    {
+      "name": "browse-shows",
+      "steps": [
+        { "action": "click", "target": { "role": "link", "name": "Browse shows", "exact": true } },
+        { "action": "expect", "check": "url", "path": "/shows" },
+        { "action": "expect", "check": "visible", "target": { "role": "heading", "nameMatches": "[Ss]hows", "nth": 0 } }
+      ]
+    }
+  ],
+  "notes": "Vercel serves the prerendered not-found file without running the server, so a part of it that waits for a request leaves the page blank there and nowhere else: no local server shows that fault. Run this entry by hand after a change to frontend/proxy.ts or frontend/next.config.ts, which the driver does not count as user-facing."
+}

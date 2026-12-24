@@ -57,6 +57,7 @@ function stateFor(page: Page, defaultTimeoutMs = 300): SequenceState {
     gotoSettleMs: 0,
     pace: async () => {},
     afterFirstLoad: async () => {},
+    onExpectedStatus: () => {},
     aborted: () => false,
   }
 }
@@ -179,6 +180,18 @@ describe('runSequence', () => {
     }
     await runSequence(state, steps([{ action: 'goto', path: '/a' }, { action: 'goto', path: '/b' }]))
     expect(order).toEqual(['pace', 'goto', 'settle', 'pace', 'goto'])
+  })
+
+  it.each([
+    [404, 'pass', [404]],
+    [200, 'fail', []],
+  ])('a goto that expects 404 and is answered %i is a %s', async (answered, outcome, accepted) => {
+    const reported: number[] = []
+    const page = fakePage({ goto: async () => ({ status: () => answered }), waitForLoadState: async () => {} })
+    const state = { ...stateFor(page), onExpectedStatus: (status: number) => void reported.push(status) }
+    await runSequence(state, steps([{ action: 'goto', path: '/missing', status: 404 }]))
+    expect(state.results[0].status).toBe(outcome)
+    expect(reported).toEqual(accepted)
   })
 
   it('refuses a goto that would leave the target, before any navigation', async () => {
