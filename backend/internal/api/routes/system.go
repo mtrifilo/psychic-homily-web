@@ -2,10 +2,12 @@ package routes
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	systemh "psychic-homily-backend/internal/api/handlers/system"
+	"psychic-homily-backend/internal/api/middleware"
 	"psychic-homily-backend/internal/respond"
 )
 
@@ -46,6 +48,14 @@ func setupSystemRoutes(rc RouteContext) {
 	// public-read limiter's sign-in read bucket (signInReadRoutes), not the
 	// browsing one.
 	huma.Get(rc.API, systemh.LegalVersionsRoute, systemh.LegalVersionsHandler)
+
+	// Unauthenticated write, so the per-IP limiter is outermost: a refused
+	// request costs no session lookup. The session is optional and only says
+	// whether the visitor is signed in, or an admin, who is not counted.
+	visitorActionGroup := huma.NewGroup(rc.API, "")
+	visitorActionGroup.UseMiddleware(humaFromHTTP(ipRateLimiter(middleware.LimiterVisitorAction, middleware.VisitorActionRequestsPerMinute, time.Minute)))
+	visitorActionGroup.UseMiddleware(middleware.OptionalHumaJWTMiddleware(rc.SC.JWT))
+	huma.Post(visitorActionGroup, systemh.VisitorActionsRoute, systemh.NewVisitorActionHandler(rc.SC.VisitorActions).CountVisitorActionHandler)
 
 	// Plain text for crawlers, so it is registered on the router rather than
 	// documented in the OpenAPI spec. Exempt from the public-read rate limiter

@@ -143,6 +143,7 @@ function ShowAction({
           sponsored={offer.sponsored}
           ugc={offer.ugc}
           ariaLabel="Buy tickets"
+          visitorAction="ticket_click"
           className={ACTION_TARGET_CLASS}
         />
       )

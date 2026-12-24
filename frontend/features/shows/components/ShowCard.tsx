@@ -11,6 +11,7 @@ import {
   ExternalLink,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { countVisitorAction } from '@/lib/analytics/visitorActions'
 import { formatShowTime } from '@/lib/utils/formatters'
 import { hasStatedPrice } from '@/lib/utils/showPrice'
 import { formatShowDateBadge } from '@/lib/utils/showDateBadge'
@@ -127,7 +128,12 @@ export function ShowCard({ show, isAdmin, userId, saveData, density = 'comfortab
   // The override is the user's own toggle, which outranks the preference.
   const [expandOverride, setExpandOverride] = useState<boolean | null>(null)
   const isExpanded = expandOverride ?? density === 'expanded'
-  const setIsExpanded = setExpandOverride
+  const toggleMusic = () => {
+    // Only the reader opening the players counts; a density that shows them
+    // open is not an action.
+    if (!isExpanded) countVisitorAction('music_play')
+    setExpandOverride(!isExpanded)
+  }
   const venue = show.venues[0]
   const artists = show.artists
 
@@ -328,7 +334,7 @@ export function ShowCard({ show, isAdmin, userId, saveData, density = 'comfortab
                         {...replayOnHydrate}
                         variant="ghost"
                         size="sm"
-                        onClick={() => setIsExpanded(!isExpanded)}
+                        onClick={toggleMusic}
                         className="h-7 w-7 p-0"
                         aria-label={
                           isExpanded ? 'Hide artist music' : 'Discover artist music'
@@ -529,7 +535,7 @@ export function ShowCard({ show, isAdmin, userId, saveData, density = 'comfortab
                       {...replayOnHydrate}
                       variant="ghost"
                       size="sm"
-                      onClick={() => setIsExpanded(!isExpanded)}
+                      onClick={toggleMusic}
                       className="h-7 w-7 p-0"
                       aria-label={
                         isExpanded ? 'Hide artist music' : 'Discover artist music'

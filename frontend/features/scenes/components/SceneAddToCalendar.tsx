@@ -12,6 +12,7 @@ import {
   googleCalendarSubscribeUrl,
 } from '@/lib/utils/calendarFeedUrls'
 import { API_BASE_URL } from '@/lib/api-base'
+import { visitorActionAttr } from '@/lib/analytics/visitorActions'
 
 /**
  * Builds the absolute URL of the scene's public .ics feed.
@@ -62,6 +63,7 @@ export function SceneAddToCalendar({ slug }: SceneAddToCalendarProps) {
         <div className="flex flex-col gap-2.5">
           <a
             href={googleUrl}
+            {...visitorActionAttr('calendar_add')}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1.5 text-sm font-medium text-link hover:underline"
@@ -71,6 +73,7 @@ export function SceneAddToCalendar({ slug }: SceneAddToCalendarProps) {
           </a>
           <a
             href={icsUrl}
+            {...visitorActionAttr('calendar_add')}
             className="inline-flex items-center gap-1.5 text-sm font-medium text-link hover:underline"
           >
             Apple / Outlook (.ics)

@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { countVisitorAction } from '@/lib/analytics/visitorActions'
 import type { Density } from '@/lib/hooks/common/useDensity'
 import { Button } from '@/components/ui/button'
 import { replayOnHydrate } from '@/lib/hydration/clickReplay'
@@ -286,7 +287,12 @@ export function DayGroupedShowRow({
   const showAge = showsAge(density)
 
   const isExpanded = expandOverride ?? density === 'expanded'
-  const setIsExpanded = setExpandOverride
+  const toggleMusic = () => {
+    // Only the reader opening the players counts; a density that shows them
+    // open is not an action.
+    if (!isExpanded) countVisitorAction('music_play')
+    setExpandOverride(!isExpanded)
+  }
 
   const stripe = index % 2 === 0 ? 'bg-muted/20' : undefined
 
@@ -374,7 +380,7 @@ export function DayGroupedShowRow({
                   {...replayOnHydrate}
                   variant="ghost"
                   size="sm"
-                  onClick={() => setIsExpanded(!isExpanded)}
+                  onClick={toggleMusic}
                   className="h-7 w-7 p-0"
                   aria-label={
                     isExpanded ? 'Hide artist music' : 'Discover artist music'
