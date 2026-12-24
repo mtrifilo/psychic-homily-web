@@ -37,6 +37,11 @@ interface MusicEmbedProps {
   /** Drops the heading and shortens the Spotify card. Ignored by `slim`. */
   compact?: boolean
   size?: MusicEmbedSize
+  /**
+   * Never repeats a failed Bandcamp lookup when the browser reconnects, for a
+   * page allowed only one per view.
+   */
+  lookUpOnce?: boolean
 }
 
 type BandcampEmbed = Pick<BandcampEmbedResponse, 'kind' | 'id'> & {
@@ -130,10 +135,10 @@ export const BANDCAMP_EMBED_MAX_WIDTH_PX = 700
  * How tall the Bandcamp player renders, and therefore how much room the
  * loading placeholder has to hold open for it.
  *
- * Not exported: no caller needs the number, they need the placeholder to have
- * already used it.
+ * Exported for a caller that has to hold the room before it knows which player
+ * to mount; once mounted, the placeholder here already does.
  */
-const BANDCAMP_EMBED_HEIGHT_PX = 120
+export const BANDCAMP_EMBED_HEIGHT_PX = 120
 
 /**
  * The height of Bandcamp's `size=small` player, which is fixed by Bandcamp:
@@ -189,6 +194,7 @@ export function MusicEmbed({
   artistName,
   compact = false,
   size = 'default',
+  lookUpOnce = false,
 }: MusicEmbedProps) {
   const theme = useEmbedTheme()
   const slim = size === 'slim'
@@ -250,6 +256,7 @@ export function MusicEmbed({
     // backoff and keep the embed on a spinner for several seconds before
     // falling through — the pre-TanStack code fell through on the first error.
     retry: false,
+    refetchOnReconnect: !lookUpOnce,
   })
 
   const embed = deriveEmbedState({

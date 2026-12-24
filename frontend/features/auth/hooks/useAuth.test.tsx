@@ -323,6 +323,23 @@ describe('useAuth hooks', () => {
       )
     })
 
+    it('sends the prompting page in the query and keeps it out of the body', async () => {
+      mockApiRequest.mockResolvedValueOnce({ success: true, message: 'ok' })
+      const { result } = renderHook(() => useRegister(), {
+        wrapper: createWrapper(),
+      })
+
+      await act(async () => {
+        result.current.mutate({ ...REGISTER_VARIABLES, promptingPage: '/shows/some-band' })
+      })
+
+      await waitFor(() => expect(result.current.isSuccess).toBe(true))
+      expect(mockApiRequest).toHaveBeenCalledWith(
+        '/auth/register?returnTo=%2Fshows%2Fsome-band',
+        expect.objectContaining({ body: JSON.stringify(REGISTER_VARIABLES) })
+      )
+    })
+
     it('reports an accepted registration before the profile refetch starts', async () => {
       mockApiRequest.mockResolvedValueOnce({
         success: true,

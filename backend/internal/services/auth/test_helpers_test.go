@@ -87,8 +87,8 @@ func (n *nilDBUserService) SetPassword(userID uint, newPassword string, sessions
 	return fmt.Errorf("database not initialized")
 }
 
-func (n *nilDBUserService) SetEmailVerified(userID uint, verified bool) error {
-	return fmt.Errorf("database not initialized")
+func (n *nilDBUserService) SetEmailVerified(userID uint, verified bool) (bool, error) {
+	return false, fmt.Errorf("database not initialized")
 }
 
 func (n *nilDBUserService) GetDeletionSummary(userID uint) (*contracts.DeletionSummary, error) {

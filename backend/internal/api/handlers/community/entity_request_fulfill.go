@@ -12,6 +12,7 @@ import (
 
 	"psychic-homily-backend/internal/api/handlers/shared"
 	apperrors "psychic-homily-backend/internal/errors"
+	"psychic-homily-backend/internal/logger"
 	communitym "psychic-homily-backend/internal/models/community"
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/utils"
@@ -192,6 +193,13 @@ func isFulfillUnsupported(err error) bool {
 		return reqErr.Code == apperrors.CodeEntityRequestFulfillUnsupported
 	}
 	return false
+}
+
+// fulfillmentFaultHTTPError is the 500 for a fulfillment error with no mapping.
+// Its text can be a driver's, so the client gets the request id to look it up by
+// and the caller logs the error.
+func fulfillmentFaultHTTPError(ctx context.Context, sentence string) error {
+	return huma.Error500InternalServerError(fmt.Sprintf("%s (request_id: %s)", sentence, logger.GetRequestID(ctx)))
 }
 
 // mapFulfillmentError maps an error from fulfilling a request's payload into a
@@ -961,9 +969,10 @@ func (h *EntityRequestHandler) fulfillEntity(ctx context.Context, req *community
 			SubmitterIsAdmin:  true,
 		})
 		if err != nil {
+			shared.ReportShowCreateFailure(ctx, err)
 			// Wrap as the typed SHOW_CREATE_FAILED the direct create handler
-			// uses, so a benign create conflict (duplicate headliner at the
-			// same venue/date) maps to 422 instead of a raw 500.
+			// uses, so a create failure maps to 422 instead of a raw 500.
+			// MapShowError still finds a duplicate or date refusal inside it.
 			return 0, apperrors.ErrShowCreateFailed(err)
 		}
 		return created.ID, nil

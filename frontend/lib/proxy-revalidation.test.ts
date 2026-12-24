@@ -115,6 +115,7 @@ describe('show rules', () => {
     // server-renders each city's show counts, which a show mutation moves.
     '/scenes',
     '/scenes/[slug]',
+    '/labels/[slug]',
     '/artists/bright-eyes',
     '/artists/cursive',
   ]
@@ -179,6 +180,7 @@ describe('show rules', () => {
       // server-renders (PSY-1624) goes stale on exactly this path.
       '/scenes',
       '/scenes/[slug]',
+      '/labels/[slug]',
     ]
     await run({
       method: 'POST',
@@ -209,6 +211,7 @@ describe('show rules', () => {
       '/venues',
       '/scenes',
       '/scenes/[slug]',
+      '/labels/[slug]',
       '/collections/[slug]',
     ])
   })
@@ -304,6 +307,7 @@ describe('show rules', () => {
       '/venues',
       '/scenes',
       '/scenes/[slug]',
+      '/labels/[slug]',
     ])
   })
 })
@@ -378,6 +382,7 @@ describe('suggest-edit rules', () => {
       '/shows',
       '/',
       '/shows/[slug]',
+      '/labels/[slug]',
       '/collections/[slug]',
     ])
   })
@@ -555,7 +560,7 @@ describe('venue rules', () => {
 
   // Venue renames/deletes change the venue name embedded in show and
   // collection ISR payloads (releases don't credit venues).
-  const venueCascade = ['/shows', '/', '/shows/[slug]', '/collections/[slug]']
+  const venueCascade = ['/shows', '/', '/shows/[slug]', '/labels/[slug]', '/collections/[slug]']
 
   it('update revalidates the venue + list + rename cascade', async () => {
     await run({
@@ -718,8 +723,8 @@ describe('festival rules', () => {
   it('lineup ops resolve the festival slug from the path ID', async () => {
     const lineupOps: Array<[string, string]> = [
       ['POST', '/festivals/6/artists'],
-      ['PUT', '/festivals/6/artists/12'],
-      ['DELETE', '/festivals/6/artists/12'],
+      ['PUT', '/festivals/6/lineup/12'],
+      ['DELETE', '/festivals/6/lineup/12'],
       ['POST', '/festivals/6/venues'],
       ['DELETE', '/festivals/6/venues/3'],
     ]
@@ -998,8 +1003,9 @@ describe('resilience', () => {
       run({ method: 'DELETE', path: '/shows/7' })
     ).resolves.toBeUndefined()
     // show-delete touches 3 list pages + the home + the two date-page patterns +
-    // scenes + the collection cascade; each failure is captured separately.
-    expect(mockCaptureException).toHaveBeenCalledTimes(9)
+    // scenes + label pages + the collection cascade; each failure is captured
+    // separately.
+    expect(mockCaptureException).toHaveBeenCalledTimes(10)
   })
 
   it('never throws when the lookup fetch rejects — skips the page and reports', async () => {

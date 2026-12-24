@@ -93,7 +93,7 @@ type Venue struct {
 	ID      *uint   `json:"id,omitempty"`
 	Name    *string `json:"name,omitempty"`
 	City    *string `json:"city,omitempty"`
-	State   *string `json:"state,omitempty"`
+	State   *string `json:"state,omitempty" maxLength:"10"`
 	Address *string `json:"address,omitempty"`
 }
 
@@ -106,7 +106,7 @@ type CreateShowRequestBody struct {
 	DoorsAt        *time.Time `json:"doors_at,omitempty" doc:"When doors open (RFC3339)"`
 	MusicAt        *time.Time `json:"music_at,omitempty" doc:"When the first set starts (RFC3339)"`
 	City           string     `json:"city" doc:"City where the show takes place"`
-	State          string     `json:"state" doc:"State where the show takes place"`
+	State          string     `json:"state" doc:"State where the show takes place" maxLength:"10"`
 	Price          *float64   `json:"price,omitempty" doc:"Ticket price (advance price when a door price is also given)"`
 	DoorPrice      *float64   `json:"door_price,omitempty" doc:"Price at the door"`
 	AgeRequirement *string    `json:"age_requirement,omitempty" doc:"Age requirement (e.g., '21+', 'All Ages')"`
@@ -503,7 +503,7 @@ type UpdateShowRequest struct {
 		DoorsAt        shared.NullableInput[time.Time] `json:"doors_at,omitempty" required:"false" doc:"When doors open (RFC3339). Null clears it."`
 		MusicAt        shared.NullableInput[time.Time] `json:"music_at,omitempty" required:"false" doc:"When the first set starts (RFC3339). Null clears it."`
 		City           *string                         `json:"city,omitempty" doc:"City where the show takes place"`
-		State          *string                         `json:"state,omitempty" doc:"State where the show takes place"`
+		State          *string                         `json:"state,omitempty" doc:"State where the show takes place" maxLength:"10"`
 		Price          shared.NullableInput[float64]   `json:"price,omitempty" required:"false" doc:"Ticket price (advance price when a door price is also set). Null clears it."`
 		DoorPrice      shared.NullableInput[float64]   `json:"door_price,omitempty" required:"false" doc:"Price at the door. Null clears it."`
 		AgeRequirement *string                         `json:"age_requirement,omitempty" doc:"Age requirement"`
@@ -645,6 +645,16 @@ func (h *ShowHandler) CreateShowHandler(ctx context.Context, req *CreateShowRequ
 		)
 		return nil, shared.ShowEventDateBoundHTTPError(boundErr)
 	}
+	if dupErr, ok := apperrors.AsShowDuplicate(err); ok {
+		logger.FromContext(ctx).Info("show_create_refused_duplicate",
+			"error", err.Error(),
+			"existing_show_id", dupErr.ShowID,
+			"request_id", requestID,
+		)
+		if refusal := h.duplicateRefusalFor(ctx, dupErr); refusal != nil {
+			return nil, refusal
+		}
+	}
 	if err != nil {
 		showErr := apperrors.ErrShowCreateFailed(err)
 		logger.FromContext(ctx).Error("show_create_failed",
@@ -652,9 +662,16 @@ func (h *ShowHandler) CreateShowHandler(ctx context.Context, req *CreateShowRequ
 			"error_code", showErr.Code,
 			"request_id", requestID,
 		)
-		return nil, huma.Error422UnprocessableEntity(
-			fmt.Sprintf("%s [%s] (request_id: %s)", showErr.Message, showErr.Code, requestID),
-		)
+		shared.ReportShowCreateFailure(ctx, err)
+		// One body for every cause. A more exact one for a caller's mistake would
+		// show whether the hidden-duplicate check passed, since that check runs
+		// first.
+		message := fmt.Sprintf("%s [%s] (request_id: %s)", showErr.Message, showErr.Code, requestID)
+		return nil, huma.Error422UnprocessableEntity(message, &huma.ErrorDetail{
+			Message:  message,
+			Location: "body",
+			Value:    map[string]any{"code": showErr.Code},
+		})
 	}
 
 	// Only a show a person submits through a session is announced on Discord
@@ -680,6 +697,23 @@ func (h *ShowHandler) CreateShowHandler(ctx context.Context, req *CreateShowRequ
 	return &CreateShowResponse{Body: *show}, nil
 }
 
+// duplicateRefusalFor returns the duplicate refusal for the caller, or nil when
+// the caller may not be told of one: the existing show is hidden from them, or
+// it was not found, so there is nothing to check. An admin sees every
+// show, so an admin is always told.
+//
+// The rule is the one for every hidden show: it answers like a show that does
+// not exist. Here that means the generic create failure, which a create also
+// gets for other reasons.
+func (h *ShowHandler) duplicateRefusalFor(ctx context.Context, dupErr *apperrors.ShowError) error {
+	viewer := middleware.GetShowViewerFromContext(ctx)
+	if viewer.IsAdmin ||
+		dupErr.ShowID != 0 && shared.ShowSubResourceVisible(h.showVisibility, dupErr.ShowID, viewer) {
+		return shared.ShowDuplicateHTTPError(dupErr, dupErr.ShowID)
+	}
+	return nil
+}
+
 // announceAndAutoSaveSubmittedShow posts the new show, and any unverified venue
 // the submission created, to Discord, then saves the show to the submitter's
 // list. A failed save is logged and does not fail the request: the show exists.
@@ -692,7 +726,7 @@ func (h *ShowHandler) announceAndAutoSaveSubmittedShow(ctx context.Context, show
 		}
 	}
 
-	if err := h.savedShowService.SaveShow(submitterID, show.ID); err != nil {
+	if err := h.savedShowService.SaveSubmittedShow(submitterID, show.ID); err != nil {
 		logger.FromContext(ctx).Warn("show_auto_save_failed",
 			"show_id", show.ID,
 			"user_id", submitterID,

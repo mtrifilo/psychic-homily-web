@@ -662,7 +662,7 @@ type AdminCreateVenueRequest struct {
 	Body struct {
 		Name    string  `json:"name" required:"true" doc:"Venue name" maxLength:"255"`
 		City    string  `json:"city" required:"true" doc:"Venue city" maxLength:"100"`
-		State   string  `json:"state" required:"true" doc:"Venue state" maxLength:"100"`
+		State   string  `json:"state" required:"true" doc:"Venue state" maxLength:"10"`
 		Address *string `json:"address" required:"false" doc:"Street address" maxLength:"500"`
 		Zipcode *string `json:"zipcode" required:"false" doc:"ZIP code" maxLength:"20"`
 		// PSY-1179: capacity + description were silently dropped on create — the
@@ -676,13 +676,13 @@ type AdminCreateVenueRequest struct {
 		AgePolicy   *string `json:"age_policy" required:"false" doc:"House-default age policy, e.g. all ages, 17+, 21+" maxLength:"100"`
 		Description *string `json:"description" required:"false" doc:"Markdown description (max 5000 chars)" maxLength:"5000"`
 		Instagram   *string `json:"instagram" required:"false" doc:"Instagram URL" maxLength:"255"`
-		Facebook    *string `json:"facebook" required:"false" doc:"Facebook URL" maxLength:"500"`
+		Facebook    *string `json:"facebook" required:"false" doc:"Facebook URL" maxLength:"255"`
 		Twitter     *string `json:"twitter" required:"false" doc:"Twitter URL" maxLength:"255"`
-		YouTube     *string `json:"youtube" required:"false" doc:"YouTube URL" maxLength:"500"`
-		Spotify     *string `json:"spotify" required:"false" doc:"Spotify URL" maxLength:"500"`
-		SoundCloud  *string `json:"soundcloud" required:"false" doc:"SoundCloud URL" maxLength:"500"`
-		Bandcamp    *string `json:"bandcamp" required:"false" doc:"Bandcamp URL" maxLength:"500"`
-		Website     *string `json:"website" required:"false" doc:"Website URL" maxLength:"500"`
+		YouTube     *string `json:"youtube" required:"false" doc:"YouTube URL" maxLength:"255"`
+		Spotify     *string `json:"spotify" required:"false" doc:"Spotify URL" maxLength:"255"`
+		SoundCloud  *string `json:"soundcloud" required:"false" doc:"SoundCloud URL" maxLength:"255"`
+		Bandcamp    *string `json:"bandcamp" required:"false" doc:"Bandcamp URL" maxLength:"255"`
+		Website     *string `json:"website" required:"false" doc:"Website URL" maxLength:"255"`
 		Country     *string `json:"country,omitempty" required:"false" doc:"Venue country" maxLength:"100"`
 	}
 }
@@ -766,8 +766,16 @@ func (h *VenueHandler) AdminCreateVenueHandler(ctx context.Context, req *AdminCr
 			"admin_id", user.ID,
 			"request_id", requestID,
 		)
+		// Only the taken-name refusal is worded for a client. Any other error can
+		// carry driver text, which stays in the log line above.
+		var venueErr *apperrors.VenueError
+		if errors.As(err, &venueErr) && venueErr.Code == apperrors.CodeVenueExists {
+			return nil, huma.Error422UnprocessableEntity(
+				fmt.Sprintf("Failed to create venue: %s", venueErr.Message),
+			)
+		}
 		return nil, huma.Error422UnprocessableEntity(
-			fmt.Sprintf("Failed to create venue: %s", err.Error()),
+			fmt.Sprintf("Failed to create venue (request_id: %s)", requestID),
 		)
 	}
 
@@ -804,19 +812,19 @@ type UpdateVenueRequest struct {
 		Name        *string `json:"name,omitempty" required:"false" doc:"Venue name"`
 		Address     *string `json:"address,omitempty" required:"false" doc:"Venue address"`
 		City        *string `json:"city,omitempty" required:"false" doc:"Venue city"`
-		State       *string `json:"state,omitempty" required:"false" doc:"Venue state"`
+		State       *string `json:"state,omitempty" required:"false" doc:"Venue state" maxLength:"10"`
 		Country     *string `json:"country,omitempty" required:"false" doc:"Venue country"`
 		Zipcode     *string `json:"zipcode,omitempty" required:"false" doc:"Venue zipcode"`
 		Capacity    *int    `json:"capacity,omitempty" required:"false" minimum:"1" maximum:"200000" doc:"Venue capacity"`
 		AgePolicy   *string `json:"age_policy,omitempty" required:"false" doc:"House-default age policy, e.g. all ages, 17+, 21+ (max 100)"`
-		Instagram   *string `json:"instagram,omitempty" required:"false" doc:"Instagram URL"`
-		Facebook    *string `json:"facebook,omitempty" required:"false" doc:"Facebook URL"`
-		Twitter     *string `json:"twitter,omitempty" required:"false" doc:"Twitter URL"`
-		YouTube     *string `json:"youtube,omitempty" required:"false" doc:"YouTube URL"`
-		Spotify     *string `json:"spotify,omitempty" required:"false" doc:"Spotify URL"`
-		SoundCloud  *string `json:"soundcloud,omitempty" required:"false" doc:"SoundCloud URL"`
-		Bandcamp    *string `json:"bandcamp,omitempty" required:"false" doc:"Bandcamp URL"`
-		Website     *string `json:"website,omitempty" required:"false" doc:"Website URL"`
+		Instagram   *string `json:"instagram,omitempty" required:"false" doc:"Instagram URL" maxLength:"255"`
+		Facebook    *string `json:"facebook,omitempty" required:"false" doc:"Facebook URL" maxLength:"255"`
+		Twitter     *string `json:"twitter,omitempty" required:"false" doc:"Twitter URL" maxLength:"255"`
+		YouTube     *string `json:"youtube,omitempty" required:"false" doc:"YouTube URL" maxLength:"255"`
+		Spotify     *string `json:"spotify,omitempty" required:"false" doc:"Spotify URL" maxLength:"255"`
+		SoundCloud  *string `json:"soundcloud,omitempty" required:"false" doc:"SoundCloud URL" maxLength:"255"`
+		Bandcamp    *string `json:"bandcamp,omitempty" required:"false" doc:"Bandcamp URL" maxLength:"255"`
+		Website     *string `json:"website,omitempty" required:"false" doc:"Website URL" maxLength:"255"`
 		Description *string `json:"description,omitempty" required:"false" doc:"Markdown description (max 5000 chars)"`
 		ImageURL    *string `json:"image_url,omitempty" required:"false" doc:"Venue photo URL (max 2048 chars)"`
 		Summary     *string `json:"summary,omitempty" required:"false" doc:"Revision summary describing the change"`

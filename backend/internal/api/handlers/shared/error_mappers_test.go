@@ -37,6 +37,9 @@ func TestMapTagError_CodeToStatus(t *testing.T) {
 		{"entity tag not found", apperrors.ErrEntityTagNotFound(1, "artist", 2), 404},
 		{"creation forbidden", apperrors.ErrTagCreationForbidden(), 403},
 		{"category admin only", apperrors.ErrTagCategoryAdminOnly("crew"), 403},
+		{"category tier only", apperrors.ErrTagCategoryTierOnly("crew"), 403},
+		{"entity tag remove forbidden", apperrors.ErrEntityTagRemoveForbidden(false), 403},
+		{"collection tag remove forbidden", apperrors.ErrEntityTagRemoveForbidden(true), 403},
 		{"name invalid", apperrors.ErrTagNameInvalid("too long"), 422},
 		{"merge invalid", apperrors.ErrTagMergeInvalid("self-merge"), 422},
 		{"merge alias conflict", apperrors.ErrTagMergeAliasConflict("hc", 3), 409},
@@ -260,6 +263,7 @@ func TestMapVenueError_CodeToStatus(t *testing.T) {
 		status int
 	}{
 		{"not found", apperrors.ErrVenueNotFound(7), 404},
+		{"name taken", apperrors.ErrVenueExists("Valley Bar", "Phoenix"), 409},
 		{"has shows", apperrors.ErrVenueHasShows(7, 3), 422},
 	}
 	for _, tc := range cases {

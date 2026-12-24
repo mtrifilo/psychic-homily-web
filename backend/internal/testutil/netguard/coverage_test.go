@@ -26,7 +26,6 @@ var unguardedTestPackages = map[string]string{
 	"testcorpus":        "no outbound HTTP client linked",
 	"testenv":           "no outbound HTTP client linked",
 	"testlog":           "no outbound HTTP client linked",
-	"testutil":          "no outbound HTTP client linked",
 	"testutil/netguard": "the guard's own tests install and remove it per test",
 	"utils":             "no outbound HTTP client linked",
 	"utils/urlguard":    "no outbound HTTP client linked; its tests pin DNS through a map resolver",

@@ -393,3 +393,102 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelRoster_QueryCountIsIn
 	suite.Equal(smallPaged, bigPaged)
 	suite.Equal(smallUnpaged, bigUnpaged)
 }
+
+func (suite *LabelServiceIntegrationTestSuite) setBandcampEmbed(artistID uint, url string) {
+	suite.Require().NoError(suite.db.Exec(
+		"UPDATE artists SET bandcamp_embed_url = ? WHERE id = ?", url, artistID).Error)
+}
+
+func (suite *LabelServiceIntegrationTestSuite) TestGetLabelPlayerArtist_SoonestBookedArtistWithAnEmbed() {
+	label := suite.createTestLabel("Player Label")
+	venue := suite.createRosterVenue("Player Room", "Honolulu", "HI")
+
+	// Soonest of all, but nothing stored: skipped.
+	bare := suite.createRosterArtist("Able Bare", label.ID)
+	suite.createRosterShow(bare.ID, venue.ID, suite.rosterEvening(1), catalogm.ShowStatusApproved)
+	// Next soonest, but the stored URL is not a page the resolver attempts.
+	refused := suite.createRosterArtist("Baker Refused", label.ID)
+	suite.setBandcampEmbed(refused.ID, "http://baker.bandcamp.com/album/x")
+	suite.createRosterShow(refused.ID, venue.ID, suite.rosterEvening(2), catalogm.ShowStatusApproved)
+	// Blank after trimming counts as nothing stored.
+	blank := suite.createRosterArtist("Cole Blank", label.ID)
+	suite.setBandcampEmbed(blank.ID, "   ")
+	suite.createRosterShow(blank.ID, venue.ID, suite.rosterEvening(3), catalogm.ShowStatusApproved)
+	booked := suite.createRosterArtist("Zed Booked", label.ID)
+	suite.setBandcampEmbed(booked.ID, "https://zed.bandcamp.com/album/first")
+	suite.createRosterShow(booked.ID, venue.ID, suite.rosterEvening(5), catalogm.ShowStatusApproved)
+	later := suite.createRosterArtist("Yan Later", label.ID)
+	suite.setBandcampEmbed(later.ID, "https://yan.bandcamp.com/album/second")
+	suite.createRosterShow(later.ID, venue.ID, suite.rosterEvening(9), catalogm.ShowStatusApproved)
+	// First by name, but unbooked: a booked artist wins over it.
+	quiet := suite.createRosterArtist("Aaron Quiet", label.ID)
+	suite.setBandcampEmbed(quiet.ID, "https://aaron.bandcamp.com/album/third")
+
+	player, err := suite.labelService.GetLabelPlayerArtist(label.ID)
+	suite.Require().NoError(err)
+	suite.Require().NotNil(player)
+	suite.Equal(booked.ID, player.ID)
+	suite.Equal("Zed Booked", player.Name)
+	suite.Equal(shared.DerefOrEmpty(booked.Slug), player.Slug)
+	suite.Equal("https://zed.bandcamp.com/album/first", player.BandcampEmbedURL)
+	suite.Require().NotNil(player.NextShow)
+	suite.Equal(suite.rosterEvening(5).Format("2006-01-02"), player.NextShow.EventDate)
+	suite.Equal("Player Room", player.NextShow.VenueName)
+	suite.Equal("Honolulu", player.NextShow.VenueCity)
+}
+
+func (suite *LabelServiceIntegrationTestSuite) TestGetLabelPlayerArtist_UnbookedFallbackIsFirstByName() {
+	label := suite.createTestLabel("Quiet Player Label")
+	venue := suite.createRosterVenue("Quiet Room", "Honolulu", "HI")
+
+	// Booked, but nothing stored.
+	bare := suite.createRosterArtist("Able Bare", label.ID)
+	suite.createRosterShow(bare.ID, venue.ID, suite.rosterEvening(1), catalogm.ShowStatusApproved)
+	// A past show is not an upcoming one.
+	past := suite.createRosterArtist("Mona Past", label.ID)
+	suite.setBandcampEmbed(past.ID, "https://mona.bandcamp.com/album/old")
+	suite.createRosterShow(past.ID, venue.ID, suite.rosterEvening(-10), catalogm.ShowStatusApproved)
+	first := suite.createRosterArtist("Bea First", label.ID)
+	suite.setBandcampEmbed(first.ID, "https://bea.bandcamp.com/track/one")
+
+	player, err := suite.labelService.GetLabelPlayerArtist(label.ID)
+	suite.Require().NoError(err)
+	suite.Require().NotNil(player)
+	suite.Equal("Bea First", player.Name)
+	suite.Nil(player.NextShow, "an unbooked pick carries no show to name")
+}
+
+func (suite *LabelServiceIntegrationTestSuite) TestGetLabelPlayerArtist_NoneWhenNoRosterArtistHasOne() {
+	label := suite.createTestLabel("Silent Label")
+	suite.createRosterArtist("Able Bare", label.ID)
+	refused := suite.createRosterArtist("Baker Refused", label.ID)
+	suite.setBandcampEmbed(refused.ID, "https://example.com/album/x")
+	// An artist off the roster does not lend the label its player.
+	offRoster := suite.createTestArtistForLabel("Off Roster")
+	suite.setBandcampEmbed(offRoster.ID, "https://off.bandcamp.com/album/x")
+
+	player, err := suite.labelService.GetLabelPlayerArtist(label.ID)
+	suite.Require().NoError(err)
+	suite.Nil(player)
+
+	player, err = suite.labelService.GetLabelPlayerArtist(999999)
+	suite.Require().NoError(err)
+	suite.Nil(player, "an unknown label has no roster to pick from")
+}
+
+func (suite *LabelServiceIntegrationTestSuite) TestGetLabelPlayerArtist_ReadsPastRefusedCandidates() {
+	label := suite.createTestLabel("Crowded Label")
+	// More refused URLs than the candidate window ahead of the good one would
+	// silence the player; fewer must not.
+	for i := 0; i < labelPlayerCandidates-1; i++ {
+		artist := suite.createRosterArtist(fmt.Sprintf("A%02d Refused", i), label.ID)
+		suite.setBandcampEmbed(artist.ID, "https://example.com/album/x")
+	}
+	good := suite.createRosterArtist("Zed Good", label.ID)
+	suite.setBandcampEmbed(good.ID, "https://zed.bandcamp.com/album/x")
+
+	player, err := suite.labelService.GetLabelPlayerArtist(label.ID)
+	suite.Require().NoError(err)
+	suite.Require().NotNil(player)
+	suite.Equal(good.ID, player.ID)
+}

@@ -27,7 +27,8 @@ func MapTagError(err error) error {
 			return huma.Error409Conflict(tagErr.Message)
 		case apperrors.CodeEntityTagNotFound:
 			return huma.Error404NotFound(tagErr.Message)
-		case apperrors.CodeTagCreationForbidden, apperrors.CodeTagCategoryAdminOnly, apperrors.CodeTagCategoryTierOnly:
+		case apperrors.CodeTagCreationForbidden, apperrors.CodeTagCategoryAdminOnly, apperrors.CodeTagCategoryTierOnly,
+			apperrors.CodeEntityTagRemoveForbidden:
 			return huma.Error403Forbidden(tagErr.Message)
 		case apperrors.CodeTagNameInvalid:
 			return huma.Error422UnprocessableEntity(tagErr.Message)
@@ -94,6 +95,25 @@ func ShowEventDateBoundHTTPError(boundErr *apperrors.ShowError) error {
 		Message:  boundErr.Message,
 		Location: "body.event_date",
 		Value:    map[string]any{"code": boundErr.Code},
+	})
+}
+
+// ShowDuplicateHTTPError is the one HTTP shape of the duplicate refusal: a 422
+// whose detail is the refusal's sentence, plus one structured error whose value
+// carries the code, and the existing show's id when the caller may be told it.
+//
+// Only a viewer who may see the existing show gets this answer, because the code
+// alone says that the show exists. visibleShowID is its id, or 0 when the
+// existing show was not found.
+func ShowDuplicateHTTPError(dupErr *apperrors.ShowError, visibleShowID uint) error {
+	value := map[string]any{"code": dupErr.Code}
+	if visibleShowID != 0 {
+		value["existing_show_id"] = visibleShowID
+	}
+	return huma.Error422UnprocessableEntity(dupErr.Message, &huma.ErrorDetail{
+		Message:  dupErr.Message,
+		Location: "body",
+		Value:    value,
 	})
 }
 
@@ -202,7 +222,7 @@ func MapArtistError(err error) error {
 // MapVenueError converts a VenueError to an appropriate Huma HTTP error.
 // Returns nil if err is not a *apperrors.VenueError.
 //
-// Not-found → 404; HasShows → 422 (the "cannot delete, associated with shows"
+// Not-found → 404; already-exists → 409; HasShows → 422 (the "cannot delete, associated with shows"
 // status — intentionally distinct from artist HasShows, which is 409).
 func MapVenueError(err error) error {
 	var venueErr *apperrors.VenueError
@@ -210,6 +230,8 @@ func MapVenueError(err error) error {
 		switch venueErr.Code {
 		case apperrors.CodeVenueNotFound:
 			return huma.Error404NotFound(venueErr.Message)
+		case apperrors.CodeVenueExists:
+			return huma.Error409Conflict(venueErr.Message)
 		case apperrors.CodeVenueHasShows:
 			return huma.Error422UnprocessableEntity(venueErr.Message)
 		case apperrors.CodeVenueMergeInvalid:
@@ -262,7 +284,8 @@ func MapReleaseError(err error) error {
 //
 // Festival/artist/venue not-found (and not-in-lineup / not-in-festival) all
 // map to 404; already-exists festival / already-in-lineup artist / already-
-// linked venue → 409; an invalid billing_tier or lineup_order → 422.
+// linked venue → 409; an invalid billing_tier, day_date or lineup_order, or a
+// dated lineup row beside one with no day → 422.
 func MapFestivalError(err error) error {
 	var festivalErr *apperrors.FestivalError
 	if errors.As(err, &festivalErr) {
@@ -278,6 +301,8 @@ func MapFestivalError(err error) error {
 			apperrors.CodeFestivalVenueAlreadyInFestival:
 			return huma.Error409Conflict(festivalErr.Message)
 		case apperrors.CodeFestivalInvalidBillingTier,
+			apperrors.CodeFestivalInvalidDayDate,
+			apperrors.CodeFestivalArtistDayNotSet,
 			apperrors.CodeFestivalInvalidLineupOrder:
 			return huma.Error422UnprocessableEntity(festivalErr.Message)
 		}
@@ -289,8 +314,9 @@ func MapFestivalError(err error) error {
 // Returns nil if err is not a *apperrors.ShowError.
 //
 // Create/validation failures map to 422, matching the direct show-create
-// handler's contract (a duplicate headliner at the same venue/date surfaces
-// as SHOW_CREATE_FAILED → 422 there too); not-found maps to 404. The other
+// handler's contract; not-found maps to 404. A duplicate answers with that
+// handler's SHOW_DUPLICATE shape: a show request is fulfilled only by an admin,
+// who may see every show. The other
 // show codes (update/delete/unauthorized/invalid-id) are intentionally
 // unmapped, because neither caller can raise them: the entity_request
 // fulfillment path only creates, and the show "also tonight" rail only reads
@@ -301,6 +327,9 @@ func MapShowError(err error) error {
 	// failure, whose message would hide the bound and the override.
 	if boundErr, ok := apperrors.AsShowEventDateBeyondBound(err); ok {
 		return ShowEventDateBoundHTTPError(boundErr)
+	}
+	if dupErr, ok := apperrors.AsShowDuplicate(err); ok {
+		return ShowDuplicateHTTPError(dupErr, dupErr.ShowID)
 	}
 	var showErr *apperrors.ShowError
 	if errors.As(err, &showErr) {
