@@ -545,7 +545,7 @@ func (s *RadioService) SyncAffinityToRelationships() (*contracts.SyncAffinityRes
 		if err != nil {
 			return err
 		}
-		deleted, err := removeStaleComputedFacts(tx, catalogm.RelationshipTypeRadioCooccurrence, radioSource, plan, syncStart)
+		deleted, _, err := removeStaleComputedFacts(tx, catalogm.RelationshipTypeRadioCooccurrence, radioSource, plan, syncStart)
 		result.Deleted = int(deleted)
 		return err
 	}); err != nil {

@@ -183,7 +183,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDeriveMusicBrain
 	suite.Equal(int64(0), result.SideProjectUpserted)
 }
 
-func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDeriveMusicBrainzArtistRels_LookupFailureSkipsReconcile() {
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDeriveMusicBrainzArtistRels_LookupFailureProtectsItsLinks() {
 	a := suite.createArtistWithMBID("A", "mbid-a")
 	b := suite.createArtistWithMBID("B", "mbid-b")
 	c := suite.createArtistWithMBID("C", "mbid-c")
@@ -220,7 +220,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDeriveMusicBrain
 	suite.db.Model(&catalogm.ArtistRelationship{}).
 		Where("relationship_type = ? AND auto_derived = true", catalogm.RelationshipTypeMemberOf).
 		Count(&count)
-	// A↔B upserted AND A↔C preserved (no stale reconcile on lookup failure).
+	// A↔B upserted AND A↔C preserved (C's lookup failed).
 	suite.Equal(int64(2), count)
 	_ = b
 }
@@ -478,7 +478,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDeriveMusicBrain
 	suite.Equal(1, result.LookupsGaveUp)
 	suite.Equal(0, result.LookupsNotAttempted)
 	suite.Equal(11*time.Second, result.BackoffWait)
-	suite.True(suite.memberOfEdgeExists(src, tgt), "no stale reconcile after a failed lookup")
+	suite.False(suite.memberOfEdgeExists(src, tgt), "another artist's failed lookup does not protect this link")
 
 	out := logs.String()
 	suite.Equal(1, strings.Count(out, "reached its back-off wait limit"), "one line when the limit is reached")
@@ -504,7 +504,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDeriveMusicBrain
 	suite.Equal(0, result.LookupsAfterWaitLimit)
 	suite.Equal(0, result.LookupsFailed)
 	suite.Equal(2, result.LookupsDeclinedRecovered)
-	suite.False(suite.memberOfEdgeExists(src, tgt), "the stale reconcile ran")
+	suite.False(suite.memberOfEdgeExists(src, tgt), "the dropped link is removed")
 	suite.NotContains(logs.String(), "wait limit")
 }
 

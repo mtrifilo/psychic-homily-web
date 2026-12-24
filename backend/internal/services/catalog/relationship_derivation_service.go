@@ -128,14 +128,24 @@ func (s *RelationshipDerivationService) RunDerivationCycle(ctx context.Context) 
 	}
 
 	// PSY-1382: member_of / side_project from MusicBrainz artist-rels
-	mbResult, err := s.relService.DeriveMusicBrainzArtistRels(ctx)
+	mbResult, err := s.relService.DeriveMusicBrainzArtistRelsWithOptions(ctx,
+		MusicBrainzArtistRelsOptions{
+			Limit:        mbArtistRelsNightlyArtists,
+			ExtraLookups: mbArtistRelsNightlyExtraLookups,
+		})
 	if err != nil {
 		shared.LogCycleFailure(s.logger, "musicbrainz artist-rels derivation failed", err)
 	} else {
 		s.logger.Info("musicbrainz artist-rels derivation complete",
 			"member_of_upserted", mbResult.MemberOfUpserted,
 			"side_project_upserted", mbResult.SideProjectUpserted,
+			"links_removed", mbResult.LinksRemoved,
+			"links_kept_by_other_source", mbResult.LinksKeptByOtherSource,
+			"link_removals_withheld", mbResult.LinkRemovalsWithheld,
+			"artists_eligible", mbResult.ArtistsEligible,
 			"artists_scanned", mbResult.ArtistsScanned,
+			"artists_asked", mbResult.ArtistsAsked,
+			"extra_lookups", mbResult.ExtraLookups,
 			"requests_sent", mbResult.RequestsSent,
 			"lookups_failed", mbResult.LookupsFailed,
 			"lookups_declined_recovered", mbResult.LookupsDeclinedRecovered,

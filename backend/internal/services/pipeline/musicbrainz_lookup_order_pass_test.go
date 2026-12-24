@@ -132,18 +132,18 @@ func TestLookupOrder_NightlyPass(t *testing.T) {
 		assert.Positive(t, second.LookupsNotAttempted)
 	})
 
-	t.Run("a full normal pass over a not-found artist records it and skips the reconcile", func(t *testing.T) {
+	t.Run("a full normal pass over a not-found artist records it and keeps its links", func(t *testing.T) {
 		mbids := []string{"mbid-f1", "mbid-f2", "mbid-f3"}
 		p.seed(t, mbids)
 		fake := newFakeMBRelsServer(t, nil, func(int) bool { return false })
-		fake.setNotFound("mbid-f2")
+		fake.setNotFound("mbid-f3")
 		r := runPass(t, p.db, pipeline.NewMusicBrainzClientForTest(fake.server.URL, time.Millisecond, time.Millisecond, 4*time.Millisecond, 2, 3)).result
 
 		assert.Equal(t, 3, r.RequestsSent)
 		assert.Equal(t, 1, r.LookupsFailed)
 		assert.Equal(t, 1, r.LookupsNotFound)
 		assert.Equal(t, []uint{p.ids["mbid-f1"], p.ids["mbid-f2"], p.ids["mbid-f3"]}, p.answeredArtists(t))
-		assert.True(t, p.staleEdgeKept(t, mbids[0], mbids[len(mbids)-1]), "a not-found lookup still skips the reconcile")
+		assert.True(t, p.staleEdgeKept(t, mbids[0], mbids[len(mbids)-1]), "a not-found answer does not show the link is gone")
 	})
 }
 
@@ -191,4 +191,21 @@ func TestArtistRelsAdapter_ErrorsThroughTheRealClient(t *testing.T) {
 		require.True(t, errors.As(err, &declined))
 		assert.Equal(t, 0, declined.StatusCode)
 	})
+}
+
+// A merged id's lookup answers with the artist's current id, and the pass gets
+// that id through the real client and adapter.
+func TestArtistRelsAdapter_ReportsTheCurrentID(t *testing.T) {
+	fake := newFakeMBRelsServer(t, map[string]string{
+		"mbid-old": `{"id":"mbid-current","relations":[]}`,
+	}, func(int) bool { return false })
+	mb := pipeline.NewMusicBrainzClientForTest(fake.server.URL, time.Millisecond, time.Millisecond, time.Millisecond, 1, 3)
+	lookups := mbadapter.NewArtistRelsAdapter(mb).ForPass()
+
+	_, report, err := lookups.LookupArtistArtistRelations(context.Background(), "mbid-old")
+	require.NoError(t, err)
+	assert.Equal(t, "mbid-current", report.CurrentMBID)
+	_, report, err = lookups.LookupArtistArtistRelationsOnce(context.Background(), "mbid-old")
+	require.NoError(t, err)
+	assert.Equal(t, "mbid-current", report.CurrentMBID)
 }

@@ -99,7 +99,7 @@ func mbLinks(relType string, pairs ...[2]uint) []catalogm.ArtistRelationship {
 
 // computeMember runs one MusicBrainz persist of member_of links for pairs.
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) computeMember(runStart time.Time, reconcile bool, pairs ...[2]uint) {
-	_, err := suite.svc.persistDerived(catalogm.RelationshipTypeMemberOf,
+	_, err := suite.svc.writeComputedLinks(catalogm.RelationshipTypeMemberOf,
 		mbLinks(catalogm.RelationshipTypeMemberOf, pairs...), runStart, reconcile)
 	suite.Require().NoError(err)
 }
@@ -436,15 +436,15 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestOverlappingPass_
 	suite.requireFlagMatchesFacts()
 }
 
-// A MusicBrainz pass with a failed lookup writes what it found and removes
-// nothing, from a computed link or a two-fact one.
-func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzPartialPass_RemovesNothing() {
+// A MusicBrainz pass with a failed lookup writes what it found and keeps every
+// link of the artist it got no answer for, computed or two-fact.
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzPartialPass_KeepsTheUnansweredArtistsLinks() {
 	a := suite.createArtistWithMBID("Part A", "mbid-part-a")
 	b := suite.createArtistWithMBID("Part B", "mbid-part-b")
 	c := suite.createArtistWithMBID("Part C", "mbid-part-c")
 	d := suite.createArtistWithMBID("Part D", "mbid-part-d")
-	suite.computeMember(testRunStart(), true, [2]uint{a, c}, [2]uint{a, d})
-	_, err := suite.svc.CreateRelationship(a, d, catalogm.RelationshipTypeMemberOf, suite.editor())
+	suite.computeMember(testRunStart(), true, [2]uint{a, c}, [2]uint{c, d})
+	_, err := suite.svc.CreateRelationship(c, d, catalogm.RelationshipTypeMemberOf, suite.editor())
 	suite.Require().NoError(err)
 
 	suite.svc.SetArtistRelsClient(&failingMBRels{
@@ -463,7 +463,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzParti
 	suite.Equal([]string{catalogm.ConnectionFactSourceMusicBrainz}, suite.sourcesOf(a, b, catalogm.RelationshipTypeMemberOf))
 	suite.Equal([]string{catalogm.ConnectionFactSourceMusicBrainz}, suite.sourcesOf(a, c, catalogm.RelationshipTypeMemberOf))
 	suite.Equal([]string{catalogm.ConnectionFactSourceEditor, catalogm.ConnectionFactSourceMusicBrainz},
-		suite.sourcesOf(a, d, catalogm.RelationshipTypeMemberOf))
+		suite.sourcesOf(c, d, catalogm.RelationshipTypeMemberOf))
 	suite.requireFlagMatchesFacts()
 }
 
@@ -564,7 +564,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestSweepRacingAPers
 
 	sweepDone := make(chan error, 1)
 	go func() {
-		_, err := suite.svc.persistDerived(catalogm.RelationshipTypeMemberOf, nil, testRunStart(), true)
+		_, err := suite.svc.writeComputedLinks(catalogm.RelationshipTypeMemberOf, nil, testRunStart(), true)
 		sweepDone <- err
 	}()
 	suite.waitForLockWaiter()
@@ -610,7 +610,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestPersonsCreateRac
 			sweep.Rollback()
 		}
 	}()
-	_, err := NewArtistRelationshipService(sweep).persistDerived(catalogm.RelationshipTypeMemberOf, nil, testRunStart(), true)
+	_, err := NewArtistRelationshipService(sweep).writeComputedLinks(catalogm.RelationshipTypeMemberOf, nil, testRunStart(), true)
 	suite.Require().NoError(err)
 
 	createDone := make(chan error, 1)

@@ -8,8 +8,9 @@
 //	"is person"      → side_project (performance-name / legal-name links)
 //
 // Ended memberships are included. Peers without a local MBID match are skipped.
-// A full run (no --limit) upserts and reconciles via PSY-1332; a --limit run
-// upserts only (so it cannot wipe edges outside the sample).
+// A --confirm run also removes links MusicBrainz no longer lists, but only
+// between two artists it got relations for. A run that would remove
+// implausibly many removes none and says so.
 //
 // Artists are looked up in the nightly job's order: those with no recorded
 // MusicBrainz answer for their current id first, then the oldest answer
@@ -21,7 +22,7 @@
 // Usage:
 //
 //	go run ./cmd/backfill-artist-member-edges                 # dry-run (default)
-//	go run ./cmd/backfill-artist-member-edges --confirm       # apply + full reconcile
+//	go run ./cmd/backfill-artist-member-edges --confirm       # apply, removing dropped links
 //	go run ./cmd/backfill-artist-member-edges --limit 20      # sample look-ups (dry-run)
 //	go run ./cmd/backfill-artist-member-edges --env .env.stage
 package main
@@ -53,7 +54,7 @@ var (
 
 func main() {
 	flag.BoolVar(&confirm, "confirm", false, "Apply changes (default: dry-run only)")
-	flag.IntVar(&limit, "limit", 0, "Max MBID artists to look up, oldest answer first (0 = all). Partial confirm upserts without stale-reconcile.")
+	flag.IntVar(&limit, "limit", 0, "Max MBID artists to look up, oldest answer first (0 = all). A partial confirm removes dropped links only between artists it looked up.")
 	flag.StringVar(&envFile, "env", "", "Path to .env file (defaults to .env.development / .env)")
 	flag.Parse()
 
@@ -95,7 +96,9 @@ func main() {
 		log.Fatalf("derive: %v", err)
 	}
 
+	fmt.Printf("Artists eligible:      %d\n", result.ArtistsEligible)
 	fmt.Printf("Artists scanned:       %d\n", result.ArtistsScanned)
+	fmt.Printf("Artists asked:         %d\n", result.ArtistsAsked)
 	fmt.Printf("Requests sent:         %d\n", result.RequestsSent)
 	fmt.Printf("Lookups not attempted: %d\n", result.LookupsNotAttempted)
 	fmt.Printf("Lookups failed:        %d\n", result.LookupsFailed)
@@ -109,6 +112,9 @@ func main() {
 	fmt.Printf("Peers skipped:         %d\n", result.PeersSkipped)
 	fmt.Printf("member_of upserted:    %d\n", result.MemberOfUpserted)
 	fmt.Printf("side_project upserted: %d\n", result.SideProjectUpserted)
+	fmt.Printf("Links removed:         %d\n", result.LinksRemoved)
+	fmt.Printf("  kept, other source:  %d\n", result.LinksKeptByOtherSource)
+	fmt.Printf("Removals withheld:     %d\n", result.LinkRemovalsWithheld)
 	if !confirm {
 		fmt.Println("\nDry-run only — re-run with --confirm to write.")
 	}

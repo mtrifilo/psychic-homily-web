@@ -525,8 +525,10 @@ func (c *MusicBrainzClient) LookupArtistURLRelations(ctx context.Context, mbid s
 }
 
 // MBArtistArtistRelations is the response from the MusicBrainz artist lookup
-// with `inc=artist-rels`. Only the relations array is decoded (PSY-1382).
+// with `inc=artist-rels`. ID is the artist's current id, which is not the id
+// asked about when that one was merged into another.
 type MBArtistArtistRelations struct {
+	ID        string             `json:"id"`
 	Relations []MBArtistRelation `json:"relations"`
 }
 
@@ -552,7 +554,7 @@ type MBArtistRelation struct {
 // LookupArtistArtistRelations fetches an artist's artist-artist relationships
 // from MusicBrainz (`inc=artist-rels`). Used by PSY-1382 to backfill member_of
 // / side_project edges. mbid is path-escaped; shares this client's ~1 req/s throttle.
-func (c *MusicBrainzClient) LookupArtistArtistRelations(ctx context.Context, mbid string) ([]MBArtistRelation, error) {
+func (c *MusicBrainzClient) LookupArtistArtistRelations(ctx context.Context, mbid string) (*MBArtistArtistRelations, error) {
 	lookupURL := fmt.Sprintf("%s/artist/%s?inc=artist-rels&fmt=json", c.baseURL, url.PathEscape(mbid))
 
 	body, err := c.get(ctx, lookupURL)
@@ -564,8 +566,13 @@ func (c *MusicBrainzClient) LookupArtistArtistRelations(ctx context.Context, mbi
 	if err := json.Unmarshal(body, &result); err != nil {
 		return nil, fmt.Errorf("failed to parse musicbrainz artist-rels response: %w", err)
 	}
+	// MusicBrainz always sends the list, empty for an artist with none. A
+	// response without it says nothing about the artist's relations.
+	if result.Relations == nil {
+		return nil, fmt.Errorf("musicbrainz artist-rels response has no relations list")
+	}
 
-	return result.Relations, nil
+	return &result, nil
 }
 
 // LookupAreaRelations fetches an area's relationships (inc=area-rels) so a caller

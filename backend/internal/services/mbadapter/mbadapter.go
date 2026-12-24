@@ -133,7 +133,7 @@ func (a artistRelsPass) LookupArtistArtistRelationsOnce(ctx context.Context, mbi
 // When canSuspend is set and the client had stopped retrying, either comes
 // with catalog.ErrMBRetriesSuspended. A 404 wraps catalog.ErrMBArtistNotFound.
 // The client's own error stays in the chain.
-func toArtistRelsResult(raw []pipeline.MBArtistRelation, stats pipeline.DeclineStats, err error, canSuspend bool) ([]catalog.MBArtistRel, catalog.MBLookupReport, error) {
+func toArtistRelsResult(raw *pipeline.MBArtistArtistRelations, stats pipeline.DeclineStats, err error, canSuspend bool) ([]catalog.MBArtistRel, catalog.MBLookupReport, error) {
 	report := catalog.MBLookupReport{
 		Requests:    stats.Requests,
 		Declines:    stats.Declines,
@@ -168,7 +168,8 @@ func toArtistRelsResult(raw []pipeline.MBArtistRelation, stats pipeline.DeclineS
 		}
 		return nil, report, err
 	}
-	return ToMBArtistRels(raw), report, nil
+	report.CurrentMBID = raw.ID
+	return ToMBArtistRels(raw.Relations), report, nil
 }
 
 // ToMBArtistRels maps pipeline artist-rels to the catalog-local type.

@@ -259,7 +259,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzPersi
 			SourceArtistID: src, TargetArtistID: tgt,
 			RelationshipType: catalogm.RelationshipTypeSideProject, Score: 1, AutoDerived: true,
 		}}
-		_, err := suite.svc.persistDerived(catalogm.RelationshipTypeSideProject, rels, time.Now(), reconcile)
+		_, err := suite.svc.writeComputedLinks(catalogm.RelationshipTypeSideProject, rels, time.Now(), reconcile)
 		suite.Require().NoError(err)
 		suite.requireOneComputedAssertion(a1, a2, catalogm.RelationshipTypeSideProject, catalogm.ConnectionFactSourceMusicBrainz)
 	}
@@ -280,7 +280,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestComputedUpsertOn
 			SourceArtistID: src, TargetArtistID: tgt,
 			RelationshipType: catalogm.RelationshipTypeMemberOf, Score: 1, AutoDerived: true,
 		}}
-		_, err = suite.svc.persistDerived(catalogm.RelationshipTypeMemberOf, rels, time.Now(), reconcile)
+		_, err = suite.svc.writeComputedLinks(catalogm.RelationshipTypeMemberOf, rels, time.Now(), reconcile)
 		suite.Require().NoError(err)
 
 		suite.False(suite.storedLink(a1, a2, catalogm.RelationshipTypeMemberOf).AutoDerived, "the link stays hand-made")

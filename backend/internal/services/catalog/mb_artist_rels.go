@@ -86,6 +86,23 @@ type MBArtistRelsLookups interface {
 // would otherwise wait for more than a day.
 const mbArtistRelsPassBackoffWaitLimit = 2 * time.Hour
 
+// mbArtistRelsNightlyArtists is how many artists the nightly pass asks
+// MusicBrainz about, the first ones in lookup order. Owner decision,
+// 2026-12-23: "250 a night". It counts artists asked, whatever the answer: a
+// failed lookup is not made up for with another artist.
+const mbArtistRelsNightlyArtists = 250
+
+// mbArtistRelsNightlyExtraLookups is how many of the nightly pass's lookups
+// may go to artists out of turn, to confirm that a link is gone. The other 200
+// or more follow the lookup order.
+const mbArtistRelsNightlyExtraLookups = 50
+
+// mbRelationshipTypes are the link types this job computes.
+var mbRelationshipTypes = []string{
+	catalogm.RelationshipTypeMemberOf,
+	catalogm.RelationshipTypeSideProject,
+}
+
 var (
 	// ErrMBLookupDeclined marks a lookup that sent requests and failed because
 	// MusicBrainz declined every one the client allowed.
@@ -103,8 +120,8 @@ var (
 	ErrMBArtistNotFound = errors.New("musicbrainz has no artist with that id")
 )
 
-// MBLookupReport is what the MusicBrainz client's decline handling did during
-// one lookup.
+// MBLookupReport is what one lookup did beside its relations: the MusicBrainz
+// client's decline handling, and which artist answered.
 type MBLookupReport struct {
 	// Requests counts requests the lookup handed to the HTTP client, retries
 	// included, whatever the answer; one that then failed to connect counts.
@@ -118,6 +135,10 @@ type MBLookupReport struct {
 	BackoffWait time.Duration
 	// RetryAfter is the last Retry-After value MusicBrainz sent; empty when none.
 	RetryAfter string
+	// CurrentMBID is the id of the artist MusicBrainz answered with, which is
+	// not the id asked about when that one was merged into another. Empty when
+	// the lookup failed.
+	CurrentMBID string
 	// Sample is the first declined response of the lookup; nil when none.
 	Sample *MBDeclineSample
 }
@@ -202,10 +223,11 @@ func mbDetailType(relType string) string {
 }
 
 // DeriveMusicBrainzArtistRels walks every artist with a musicbrainz_artist_id,
-// fetches artist-rels, maps to member_of / side_project, and reconciles via
-// upsertAndReconcileDerived (PSY-1332). Idempotent and re-runnable.
+// fetches artist-rels, maps to member_of / side_project, saves the links it
+// found, and then removes the ones MusicBrainz no longer lists. Idempotent and
+// re-runnable. The nightly job runs the same pass over its first
+// mbArtistRelsNightlyArtists artists.
 //
-// Full rebuild each cycle (~1 req/s × N MBIDs). Acceptable on the 24h ticker.
 // The pass looks artists up in listArtistsInLookupOrder's order, so a pass
 // that stops early leaves the artists answered most recently for the next.
 // Each definite answer (relations, none, or not found) is recorded as the
@@ -213,40 +235,53 @@ func mbDetailType(relType string) string {
 // saved its links; any other outcome records nothing. A dry run, and a pass
 // that returns an error, record nothing.
 //
+// A link is removed only when the pass read the relations of both of its
+// artists and neither answer lists it (see mbAnswers.dropped), and never when
+// the pass would remove more than mbRemovalAllowance. The removal comes after
+// both link saves. If it fails, the pass logs the error, removes nothing and
+// still records its answers, so one bad link cannot hold the same artists at
+// the front of the order.
+//
 // A pass that finds ctx done before it starts writing links returns ctx's
 // error and writes no link and no answer: it checks before every lookup,
-// after a failed lookup, and once more after the last lookup. The link and
-// answer writes take no context, so a pass already writing them when ctx ends
-// finishes them and returns nil.
+// after a failed lookup, and once more after the last lookup. It checks again
+// before the removal: a pass whose ctx ended during its link saves keeps those
+// links, removes nothing, records no answer and returns ctx's error. The
+// writes take no context, so a removal already started finishes, and the
+// answers after it are recorded.
 //
 // A lookup failing with ErrMBRetriesSuspended ends the lookups early; the
-// artists left are counted as not attempted, and the pass upserts only, with
-// no stale reconcile.
+// artists left are counted as not attempted.
 //
 // Each pass has its own back-off wait allowance (see
 // mbArtistRelsPassBackoffWaitLimit). Every lookup that starts once the pass's
 // total wait has reached it uses LookupArtistArtistRelationsOnce and never
 // waits. The first of those the client refuses unsent ends the lookups, and
-// it and the artists left are counted as not attempted. The stale reconcile
-// runs only after a pass that looked up every artist with no failed lookup.
+// it and the artists left are counted as not attempted.
 func (s *ArtistRelationshipService) DeriveMusicBrainzArtistRels(ctx context.Context) (contracts.MusicBrainzArtistRelsResult, error) {
 	return s.deriveMusicBrainzArtistRels(ctx, MusicBrainzArtistRelsOptions{})
 }
 
-// MusicBrainzArtistRelsOptions configures a derive/CLI run.
+// MusicBrainzArtistRelsOptions configures the nightly pass or a CLI run.
 type MusicBrainzArtistRelsOptions struct {
 	// Limit caps how many MBID artists we LOOK UP (0 = all). Peer resolution
 	// still uses the full in-DB MBID map so edges to artists outside the limit
 	// still resolve.
 	Limit int
-	// DryRun collects edges but skips upsertAndReconcileDerived.
+	// ExtraLookups is how many of the Limit lookups may go to artists out of
+	// lookup order: the other artist of a stored link that an asked artist's
+	// answer does not list, so that one pass can confirm the link is gone. It
+	// has no use without a limit, since every artist is then looked up.
+	ExtraLookups int
+	// DryRun collects edges but writes and removes nothing.
 	DryRun bool
 	// BackoffWaitLimit, when positive, replaces
 	// mbArtistRelsPassBackoffWaitLimit for this run.
 	BackoffWaitLimit time.Duration
 }
 
-// DeriveMusicBrainzArtistRelsWithOptions is the CLI entrypoint (limit / dry-run).
+// DeriveMusicBrainzArtistRelsWithOptions is the nightly job's and the CLI's
+// entrypoint (limit / dry-run).
 func (s *ArtistRelationshipService) DeriveMusicBrainzArtistRelsWithOptions(ctx context.Context, opts MusicBrainzArtistRelsOptions) (contracts.MusicBrainzArtistRelsResult, error) {
 	return s.deriveMusicBrainzArtistRels(ctx, opts)
 }
@@ -269,6 +304,11 @@ func (s *ArtistRelationshipService) deriveMusicBrainzArtistRels(ctx context.Cont
 		return result, err
 	}
 
+	storedLinks, err := s.storedMBLinksByArtist()
+	if err != nil {
+		return result, err
+	}
+
 	// Peers resolve against every artist with an id, whatever the lookup order
 	// or limit. Ids are not unique, so an id two artists share resolves to the
 	// higher artist id, the same artist on every pass.
@@ -279,17 +319,20 @@ func (s *ArtistRelationshipService) deriveMusicBrainzArtistRels(ctx context.Cont
 		}
 	}
 
-	artists := allWithMBID
-	if opts.Limit > 0 && opts.Limit < len(artists) {
-		artists = artists[:opts.Limit]
+	places := len(allWithMBID)
+	if opts.Limit > 0 {
+		places = min(places, opts.Limit)
 	}
-	result.ArtistsScanned = len(artists)
+	queue := newMBLookupQueue(allWithMBID, places, opts.ExtraLookups)
+	result.ArtistsEligible = len(allWithMBID)
+	result.ArtistsScanned = places
 
 	runStart := time.Now()
-	memberRels := make([]catalogm.ArtistRelationship, 0)
-	sideRels := make([]catalogm.ArtistRelationship, 0)
-	memberSeen := make(map[[2]uint]struct{})
-	sideSeen := make(map[[2]uint]struct{})
+	foundRels := make(map[string][]catalogm.ArtistRelationship, len(mbRelationshipTypes))
+	found := make(map[string]map[linkPair]struct{}, len(mbRelationshipTypes))
+	for _, relType := range mbRelationshipTypes {
+		found[relType] = make(map[linkPair]struct{})
+	}
 	lastRetryAfter := ""
 	var firstDecline *MBDeclineSample
 	lookups := s.mbRels.ForPass()
@@ -301,9 +344,10 @@ func (s *ArtistRelationshipService) deriveMusicBrainzArtistRels(ctx context.Cont
 	stoppedEarly := false
 	// Definite answers wait here until the pass's links are saved; a pass that
 	// returns before then records none of them.
-	answers := make([]mbLastAnswer, 0, len(artists))
+	lastAnswers := make([]mbLastAnswer, 0, places)
+	answers := newMBAnswers(allWithMBID)
 	rememberAnswer := func(a mbArtistRow) {
-		answers = append(answers, mbLastAnswer{
+		lastAnswers = append(lastAnswers, mbLastAnswer{
 			ArtistID:            a.ID,
 			MusicBrainzArtistID: a.MusicBrainzArtistID,
 			AnsweredAt:          time.Now(),
@@ -311,7 +355,11 @@ func (s *ArtistRelationshipService) deriveMusicBrainzArtistRels(ctx context.Cont
 	}
 
 lookups:
-	for i, a := range artists {
+	for done := 0; ; done++ {
+		a, extra, ok := queue.pop()
+		if !ok {
+			break
+		}
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
@@ -325,8 +373,8 @@ lookups:
 			if !result.BackoffWaitLimitReached {
 				result.BackoffWaitLimitReached = true
 				slog.Info("musicbrainz artist-rels pass reached its back-off wait limit; the remaining lookups do not wait or retry",
-					"lookups_done", i,
-					"lookups_left", len(artists)-i,
+					"lookups_done", done,
+					"lookups_left", places-done,
 					"backoff_wait_ms", result.BackoffWait.Milliseconds(),
 					"backoff_wait_limit_ms", waitLimit.Milliseconds(),
 				)
@@ -338,6 +386,9 @@ lookups:
 		notSent := errors.Is(err, ErrMBLookupNotSent)
 		if afterWaitLimit && !notSent {
 			result.LookupsAfterWaitLimit++
+		}
+		if extra && !notSent {
+			result.ExtraLookups++
 		}
 		result.RequestsSent += report.Requests
 		result.LookupRetries += report.Retries
@@ -361,7 +412,7 @@ lookups:
 				// next lookups would be refused unsent too, so the pass stops
 				// and this artist counts as not attempted.
 				if afterWaitLimit || suspended {
-					result.LookupsNotAttempted += len(artists) - i
+					result.LookupsNotAttempted += places - done
 					stoppedEarly = true
 					break lookups
 				}
@@ -371,9 +422,9 @@ lookups:
 				result.LookupsFailed++
 				result.LookupsGaveUp++
 			default:
-				// Not found is a definite answer, so it is remembered, but it
-				// still counts as failed: the stale reconcile needs every
-				// artist's relations.
+				// Not found is remembered as the artist's last answer, but it
+				// says nothing about the artist's relations, so it counts as
+				// failed and protects the artist's links from removal.
 				result.LookupsFailed++
 				if errors.Is(err, ErrMBArtistNotFound) {
 					result.LookupsNotFound++
@@ -386,8 +437,8 @@ lookups:
 			// the rest would only be declined too, so the pass stops. A
 			// decline after the wait limit alone does not stop it.
 			if suspended {
-				result.LookupsNotAttempted += len(artists) - i - 1
-				stoppedEarly = i < len(artists)-1
+				result.LookupsNotAttempted += places - done - 1
+				stoppedEarly = done < places-1
 				break lookups
 			}
 			continue
@@ -396,8 +447,10 @@ lookups:
 			result.LookupsDeclinedRecovered++
 		}
 		rememberAnswer(a)
+		intents := MapMBArtistRels(rels)
+		answers.add(a, report.CurrentMBID, intents)
 
-		for _, intent := range MapMBArtistRels(rels) {
+		for _, intent := range intents {
 			peerID, ok := mbidToID[intent.PeerMBID]
 			if !ok {
 				result.PeersSkipped++
@@ -407,7 +460,11 @@ lookups:
 				continue
 			}
 			src, tgt := catalogm.CanonicalOrder(a.ID, peerID)
-			key := [2]uint{src, tgt}
+			key := linkPair{src, tgt}
+			if _, dup := found[intent.RelType][key]; dup {
+				continue
+			}
+			found[intent.RelType][key] = struct{}{}
 
 			detail, _ := json.Marshal(map[string]interface{}{
 				"mb_type": mbDetailType(intent.RelType),
@@ -415,31 +472,34 @@ lookups:
 			})
 			detailRaw := json.RawMessage(detail)
 
-			rel := catalogm.ArtistRelationship{
+			foundRels[intent.RelType] = append(foundRels[intent.RelType], catalogm.ArtistRelationship{
 				SourceArtistID:   src,
 				TargetArtistID:   tgt,
 				RelationshipType: intent.RelType,
 				Score:            1.0,
 				AutoDerived:      true,
 				Detail:           &detailRaw,
-			}
+			})
+		}
 
-			switch intent.RelType {
-			case catalogm.RelationshipTypeMemberOf:
-				if _, dup := memberSeen[key]; dup {
-					continue
-				}
-				memberSeen[key] = struct{}{}
-				memberRels = append(memberRels, rel)
-			case catalogm.RelationshipTypeSideProject:
-				if _, dup := sideSeen[key]; dup {
-					continue
-				}
-				sideSeen[key] = struct{}{}
-				sideRels = append(sideRels, rel)
+		// Neither answer so far lists these links, so the other artist's is
+		// needed to tell whether they are gone. Links of an id two artists
+		// share are never removed, so they need none.
+		for _, link := range storedLinks[a.ID] {
+			if _, ok := found[link.RelType][link.Pair]; ok {
+				continue
+			}
+			other := link.Pair[0]
+			if other == a.ID {
+				other = link.Pair[1]
+			}
+			if !answers.sharesID(a.MusicBrainzArtistID) && !answers.sharesID(queue.byID[other].MusicBrainzArtistID) {
+				queue.addExtra(other)
 			}
 		}
 	}
+
+	result.ArtistsAsked = result.ArtistsScanned - result.LookupsNotAttempted
 
 	if err := ctx.Err(); err != nil {
 		return result, err
@@ -456,14 +516,6 @@ lookups:
 		)
 	}
 
-	// Full PSY-1332 stale-reconcile only when we looked up every intended
-	// artist successfully. A transient MB failure mid-run would otherwise
-	// delete still-valid edges for artists we never re-fetched. Partial
-	// (--limit) runs also upsert-only so they cannot wipe the rest of the graph.
-	// A dry run writes nothing.
-	fullPass := opts.Limit <= 0 && !opts.DryRun
-	reconcile := fullPass && result.LookupsFailed == 0 && result.LookupsNotAttempted == 0
-
 	// The one summary line per pass for its failed and unattempted lookups;
 	// failures other than declines are also logged per artist above.
 	if result.LookupsFailed > 0 || result.LookupsNotAttempted > 0 {
@@ -474,9 +526,6 @@ lookups:
 		msg := "musicbrainz artist-rels lookups failed"
 		if result.LookupsFailed == 0 {
 			msg = "musicbrainz artist-rels lookups not attempted"
-		}
-		if fullPass {
-			msg += "; stale reconcile skipped"
 		}
 		slog.Warn(msg,
 			"requests_sent", result.RequestsSent,
@@ -493,37 +542,45 @@ lookups:
 	}
 
 	if opts.DryRun {
-		result.MemberOfUpserted = int64(len(memberRels))
-		result.SideProjectUpserted = int64(len(sideRels))
+		result.MemberOfUpserted = int64(len(foundRels[catalogm.RelationshipTypeMemberOf]))
+		result.SideProjectUpserted = int64(len(foundRels[catalogm.RelationshipTypeSideProject]))
 		return result, nil
 	}
 
-	memberCount, err := s.persistDerived(catalogm.RelationshipTypeMemberOf, memberRels, runStart, reconcile)
+	memberCount, err := s.writeComputedLinks(catalogm.RelationshipTypeMemberOf, foundRels[catalogm.RelationshipTypeMemberOf], runStart, false)
 	if err != nil {
 		return result, fmt.Errorf("member_of persist: %w", err)
 	}
-	sideCount, err := s.persistDerived(catalogm.RelationshipTypeSideProject, sideRels, runStart, reconcile)
+	sideCount, err := s.writeComputedLinks(catalogm.RelationshipTypeSideProject, foundRels[catalogm.RelationshipTypeSideProject], runStart, false)
 	if err != nil {
 		return result, fmt.Errorf("side_project persist: %w", err)
 	}
 	result.MemberOfUpserted = memberCount
 	result.SideProjectUpserted = sideCount
 
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
+	removal, err := s.removeDroppedMBLinks(found, answers, runStart)
+	if err != nil {
+		slog.Error("musicbrainz artist-rels pass could not remove dropped links", "error", err)
+	}
+	result.LinksRemoved = removal.linksRemoved
+	result.LinksKeptByOtherSource = removal.linksKept
+	if removal.withheld {
+		result.LinkRemovalsWithheld = removal.dropped
+		slog.Warn("musicbrainz artist-rels pass removed no links: it would have removed implausibly many",
+			"links_dropped", removal.dropped,
+			"links_allowed", removal.allowed,
+			"artists_answered", len(answers.byArtist),
+		)
+	}
+
 	// The links are saved, so a failed answer write only puts those artists
 	// first again next pass; it does not fail the pass.
-	if notRecorded, firstErr := s.recordLastAnswers(answers); notRecorded > 0 {
+	if notRecorded, firstErr := s.recordLastAnswers(lastAnswers); notRecorded > 0 {
 		slog.Warn("musicbrainz artist-rels pass could not record some answers",
 			"answers_not_recorded", notRecorded, "first_error", firstErr)
 	}
 	return result, nil
-}
-
-// persistDerived writes one MusicBrainz pass's links of relType. Only a
-// reconcile pass sweeps the job's facts it no longer found; a pass that is
-// partial or had a failed lookup writes its links and its rows on them only.
-func (s *ArtistRelationshipService) persistDerived(relType string, rels []catalogm.ArtistRelationship, runStart time.Time, reconcile bool) (int64, error) {
-	if !reconcile && len(rels) == 0 {
-		return 0, nil
-	}
-	return s.writeComputedLinks(relType, rels, runStart, reconcile)
 }

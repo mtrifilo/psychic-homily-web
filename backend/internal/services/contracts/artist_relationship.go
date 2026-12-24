@@ -169,7 +169,23 @@ type ArtistRelationshipServiceInterface interface {
 type MusicBrainzArtistRelsResult struct {
 	MemberOfUpserted    int64 `json:"member_of_upserted"`
 	SideProjectUpserted int64 `json:"side_project_upserted"`
-	ArtistsScanned      int   `json:"artists_scanned"`
+	// LinksRemoved counts links the pass deleted because MusicBrainz no longer
+	// lists them, and LinksKeptByOtherSource links that lost only this job's
+	// fact because a person or another source also asserts them.
+	LinksRemoved           int64 `json:"links_removed"`
+	LinksKeptByOtherSource int64 `json:"links_kept_by_other_source"`
+	// LinkRemovalsWithheld counts the links the pass left in place because
+	// they were implausibly many to remove at once; 0 when it removed freely.
+	LinkRemovalsWithheld int `json:"link_removals_withheld"`
+	// ArtistsEligible counts every artist with a MusicBrainz id,
+	// ArtistsScanned the ones within the pass's limit, and ArtistsAsked the
+	// scanned ones less LookupsNotAttempted.
+	ArtistsEligible int `json:"artists_eligible"`
+	ArtistsScanned  int `json:"artists_scanned"`
+	ArtistsAsked    int `json:"artists_asked"`
+	// ExtraLookups counts the asked artists that were asked out of lookup
+	// order, to confirm that one of their links is gone.
+	ExtraLookups int `json:"extra_lookups"`
 	// LookupsFailed counts lookups that ended in an error other than being
 	// refused unsent: every attempt declined, "not found", or any other error.
 	LookupsFailed int `json:"lookups_failed"`

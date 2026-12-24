@@ -32,8 +32,10 @@ func TestMusicBrainzClient_LookupArtistArtistRelations(t *testing.T) {
 	defer srv.Close()
 
 	c := newMusicBrainzTestClient(srv.URL)
-	rels, err := c.LookupArtistArtistRelations(context.Background(), "person-1")
+	answer, err := c.LookupArtistArtistRelations(context.Background(), "person-1")
 	require.NoError(t, err)
+	assert.Equal(t, "person-1", answer.ID)
+	rels := answer.Relations
 
 	assert.Equal(t, "/artist/person-1", gotPath)
 	assert.Equal(t, "artist-rels", gotInc)
@@ -50,6 +52,29 @@ func TestMusicBrainzClient_LookupArtistArtistRelations(t *testing.T) {
 	assert.False(t, rels[1].Ended)
 	require.NotNil(t, rels[1].Artist)
 	assert.Equal(t, "alias-1", rels[1].Artist.ID)
+}
+
+// An empty list is an answer; a response without one is not.
+func TestMusicBrainzClient_LookupArtistArtistRelations_NeedsARelationsList(t *testing.T) {
+	for body, wantErr := range map[string]bool{
+		`{"id":"a","relations":[]}`:   false,
+		`{"id":"a"}`:                  true,
+		`{"id":"a","relations":null}`: true,
+		`{"error":"try again later"}`: true,
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(body))
+		}))
+		answer, err := newMusicBrainzTestClient(srv.URL).LookupArtistArtistRelations(context.Background(), "a")
+		srv.Close()
+		if wantErr {
+			assert.ErrorContains(t, err, "no relations list", body)
+			continue
+		}
+		require.NoError(t, err, body)
+		assert.Equal(t, "a", answer.ID)
+		assert.Empty(t, answer.Relations)
+	}
 }
 
 func TestMusicBrainzClient_LookupArtistArtistRelations_EscapesID(t *testing.T) {

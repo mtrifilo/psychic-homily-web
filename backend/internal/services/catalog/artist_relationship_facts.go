@@ -108,7 +108,7 @@ func (s *ArtistRelationshipService) writeComputedLinks(relType string, rels []ca
 		if !sweep {
 			return nil
 		}
-		_, err = removeStaleComputedFacts(tx, relType, source, plan, runStart)
+		_, _, err = removeStaleComputedFacts(tx, relType, source, plan, runStart)
 		return err
 	})
 	if err != nil {
@@ -162,6 +162,22 @@ type computedLinkFacts struct {
 //     lose only that row.
 type computedFactPlan struct {
 	missingRows, staleLinks, staleRows []linkPair
+}
+
+// staleWhere returns the plan's stale links and rows whose pair keep accepts.
+func (p computedFactPlan) staleWhere(keep func(linkPair) bool) computedFactPlan {
+	var out computedFactPlan
+	for _, pair := range p.staleLinks {
+		if keep(pair) {
+			out.staleLinks = append(out.staleLinks, pair)
+		}
+	}
+	for _, pair := range p.staleRows {
+		if keep(pair) {
+			out.staleRows = append(out.staleRows, pair)
+		}
+	}
+	return out
 }
 
 // planComputedFacts reads every stored link of relType with which sources
@@ -228,7 +244,7 @@ func assertComputedFacts(tx *gorm.DB, relType, source string, pairs []linkPair, 
 }
 
 // removeStaleComputedFacts removes the facts of source that its job no longer
-// finds, as plan sorted them against the job's complete result for relType:
+// finds, as plan sorted them against the job's result for relType:
 //
 //   - a stale link is deleted, its votes first and its rows by cascade;
 //   - a stale row is deleted on its own; its link keeps its other rows, its
@@ -247,8 +263,9 @@ func assertComputedFacts(tx *gorm.DB, relType, source string, pairs []linkPair, 
 // auto_derived): Postgres re-checks a waiting DELETE's WHERE against the new
 // version of the locked link row, and the auto_derived and updated_at tests
 // then fail. The NOT EXISTS test sees only rows committed before the statement
-// began. It returns the number of links deleted.
-func removeStaleComputedFacts(tx *gorm.DB, relType, source string, plan computedFactPlan, runStart time.Time) (int64, error) {
+// began. It returns the number of links deleted, and of links that lost only
+// this job's row.
+func removeStaleComputedFacts(tx *gorm.DB, relType, source string, plan computedFactPlan, runStart time.Time) (deleted, cleared int64, err error) {
 	// The predicate the vote delete and the link delete share, after the pair
 	// arrays: the link is computed, was last written before this pass, and no
 	// source but this job's asserts it. Its arguments are relType, runStart,
@@ -262,7 +279,6 @@ func removeStaleComputedFacts(tx *gorm.DB, relType, source string, plan computed
 			  AND a.relationship_type = r.relationship_type
 			  AND a.source <> ?)`
 
-	var deleted int64
 	for _, chunk := range pairChunks(plan.staleLinks) {
 		args := []interface{}{pq.Array(chunk[0]), pq.Array(chunk[1]), relType, runStart, source}
 		// Votes first: their foreign key to the link has no ON DELETE clause.
@@ -276,7 +292,7 @@ func removeStaleComputedFacts(tx *gorm.DB, relType, source string, plan computed
 			  AND v.source_artist_id = r.source_artist_id
 			  AND v.target_artist_id = r.target_artist_id
 			  AND v.relationship_type = r.relationship_type`, args...).Error; err != nil {
-			return 0, fmt.Errorf("%s reconcile votes: %w", relType, err)
+			return 0, 0, fmt.Errorf("%s reconcile votes: %w", relType, err)
 		}
 		res := tx.Exec(`
 			DELETE FROM artist_relationships r
@@ -285,7 +301,7 @@ func removeStaleComputedFacts(tx *gorm.DB, relType, source string, plan computed
 			  AND r.target_artist_id = f.target_artist_id
 			  AND `+onlyThisJob, args...)
 		if res.Error != nil {
-			return 0, fmt.Errorf("%s reconcile stale links: %w", relType, res.Error)
+			return 0, 0, fmt.Errorf("%s reconcile stale links: %w", relType, res.Error)
 		}
 		deleted += res.RowsAffected
 	}
@@ -295,7 +311,7 @@ func removeStaleComputedFacts(tx *gorm.DB, relType, source string, plan computed
 	// links that lose a row here and still exist get their evidence cleared.
 	stale := append(append([]linkPair{}, plan.staleRows...), plan.staleLinks...)
 	for _, chunk := range pairChunks(stale) {
-		if err := tx.Exec(`
+		res := tx.Exec(`
 			WITH gone AS (
 				DELETE FROM artist_relationship_assertions a
 				USING unnest(?::bigint[], ?::bigint[]) AS f(source_artist_id, target_artist_id),
@@ -316,9 +332,11 @@ func removeStaleComputedFacts(tx *gorm.DB, relType, source string, plan computed
 			WHERE r.source_artist_id = g.source_artist_id
 			  AND r.target_artist_id = g.target_artist_id
 			  AND r.relationship_type = g.relationship_type`,
-			pq.Array(chunk[0]), pq.Array(chunk[1]), relType, runStart, source).Error; err != nil {
-			return 0, fmt.Errorf("%s reconcile stale link sources: %w", relType, err)
+			pq.Array(chunk[0]), pq.Array(chunk[1]), relType, runStart, source)
+		if res.Error != nil {
+			return 0, 0, fmt.Errorf("%s reconcile stale link sources: %w", relType, res.Error)
 		}
+		cleared += res.RowsAffected
 	}
-	return deleted, nil
+	return deleted, cleared, nil
 }

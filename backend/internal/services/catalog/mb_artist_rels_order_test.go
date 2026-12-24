@@ -164,13 +164,14 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRelsO
 	suite.NotContains(answers, ids["mbid-d"])
 }
 
-func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRelsOrder_UnsentLookupsSkipTheReconcile() {
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRelsOrder_UnsentLookupsAreNotFailures() {
 	for _, tc := range []struct {
 		name          string
 		err           error
 		wantCalls     int
 		wantNotTried  int
 		wantStoppedOn bool
+		wantLinkKept  bool
 	}{
 		{
 			name:          "suspended and unsent: stops with no failed lookup",
@@ -178,6 +179,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRelsO
 			wantCalls:     2,
 			wantNotTried:  2,
 			wantStoppedOn: true,
+			wantLinkKept:  true,
 		},
 		{
 			name:         "unsent before the wait limit: goes on",
@@ -199,8 +201,9 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestMusicBrainzRelsO
 			suite.Equal(0, result.LookupsFailed)
 			suite.Equal(0, result.LookupsGaveUp)
 			suite.Equal(tc.wantNotTried, result.LookupsNotAttempted)
-			suite.True(suite.memberOfEdgeExists(src, tgt), "no stale reconcile when an artist was not looked up")
-			suite.Contains(logs.String(), "musicbrainz artist-rels lookups not attempted; stale reconcile skipped")
+			suite.Equal(tc.wantLinkKept, suite.memberOfEdgeExists(src, tgt),
+				"the link goes only when both its artists were looked up")
+			suite.Contains(logs.String(), "musicbrainz artist-rels lookups not attempted")
 			suite.NotContains(logs.String(), "lookups failed", "no lookup failed")
 			suite.Contains(logs.String(), fmt.Sprintf("stopped_early=%t", tc.wantStoppedOn))
 		})
