@@ -40,12 +40,18 @@ vi.mock('@/features/auth', () => ({
 vi.mock('./FestivalLineup', () => ({
   FestivalLineup: ({
     artists,
+    multiDay,
     lineupOrder,
   }: {
     artists: unknown[]
+    multiDay?: boolean
     lineupOrder?: string
   }) => (
-    <div data-testid="festival-lineup" data-order={lineupOrder}>Lineup ({artists.length})</div>
+    <div
+      data-testid="festival-lineup"
+      data-order={lineupOrder}
+      data-days={multiDay}
+    >Lineup ({artists.length})</div>
   ),
 }))
 vi.mock('./SimilarFestivals', () => ({
@@ -245,6 +251,20 @@ describe('FestivalDetail', () => {
     expect(screen.getByText('May 9–11, 2025')).toBeInTheDocument()
     expect(screen.getByTestId('festival-lineup')).toHaveTextContent('Lineup (1)')
     expect(screen.getByTestId('festival-lineup')).toHaveAttribute('data-order', 'source')
+  })
+
+  it.each([
+    [2, 'true'],
+    [3, 'false'],
+  ])('with two acts dated and %i not, day headings are %s', (undated, expected) => {
+    mockUseFestival.mockReturnValue({ data: makeFestival(), isLoading: false, error: null })
+    const days = ['2025-05-09', '2025-05-10', ...Array(undated).fill(null)]
+    mockUseFestivalArtists.mockReturnValue({
+      data: { artists: days.map((day_date, i) => ({ id: i, artist_id: i, day_date })) },
+      isLoading: false,
+    })
+    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+    expect(screen.getByTestId('festival-lineup')).toHaveAttribute('data-days', expected)
   })
 
   describe('year strip', () => {

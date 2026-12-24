@@ -55,6 +55,9 @@ describe('FestivalLineup', () => {
     expect(screen.getAllByRole('link').map(l => l.textContent)).toEqual(['Band'])
     expect(screen.getByText('Jane Doe')).toBeInTheDocument()
     expect(screen.getByText('John Roe')).toBeInTheDocument()
+    // The kind follows the name only when the source states one.
+    expect(screen.getByText('(comedy)')).toBeInTheDocument()
+    expect(screen.getAllByText(/\(.*\)/)).toHaveLength(1)
   })
 
   it('lists a text-only act once when days are not shown', () => {
@@ -221,6 +224,37 @@ describe('FestivalLineup', () => {
     )
     expect(screen.getAllByText('Phish')).toHaveLength(1)
     expect(screen.getByRole('heading', { level: 3 })).toHaveTextContent('Main stage')
+  })
+
+  it('keeps one list, in order, when fewer than half the acts have a stage', () => {
+    render(
+      <FestivalLineup
+        artists={[
+          makeArtist({ id: 1, artist_name: 'Zebra' }),
+          makeArtist({ id: 2, artist_name: 'Staged', stage: 'Main stage' }),
+          makeArtist({ id: 3, artist_name: 'Apple' }),
+        ]}
+      />
+    )
+    expect(screen.queryByRole('heading', { level: 3 })).not.toBeInTheDocument()
+    expect(screen.queryByText('Stage not known')).not.toBeInTheDocument()
+    expect(screen.getAllByRole('link').map((a) => a.textContent)).toEqual([
+      'Zebra', 'Staged', 'Apple',
+    ])
+  })
+
+  it('says headliners stand apart from an A to Z list', () => {
+    render(
+      <FestivalLineup
+        lineupOrder="unknown"
+        artists={[makeArtist({ id: 1, billing_tier: 'headliner' }), makeArtist({ id: 2 })]}
+      />
+    )
+    expect(
+      screen.getByText(
+        'Headliners as stated; everyone else A to Z, because the poster order is not known.'
+      )
+    ).toBeInTheDocument()
   })
 
   it('does not mention stages when none is known', () => {

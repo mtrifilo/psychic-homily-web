@@ -3,13 +3,41 @@
 import Link from 'next/link'
 import { Loader2 } from 'lucide-react'
 import { useSeriesComparison } from '../hooks/useFestivals'
-import { getBillingTierLabel } from '../types'
+import { getStatedLevelLabel } from '../types'
+import type { ReturningArtist } from '../types'
 import { Badge } from '@/components/ui/badge'
 
 interface SeriesHistoryProps {
   seriesSlug: string
   editions: { year: number }[]
   enabled?: boolean
+}
+
+/**
+ * The levels a returning artist was stated at, oldest first. The arrow alone
+ * reads as "in every year", so when some years state none, each level says
+ * which year it is from.
+ */
+function StatedLevels({ returning }: { returning: ReturningArtist }) {
+  const stated = returning.years.flatMap((year) => {
+    const label = getStatedLevelLabel(returning.tiers[String(year)])
+    return label ? [{ year, label: label.toLowerCase() }] : []
+  })
+  if (stated.length === 0) return null
+  const namesYears = stated.length < returning.years.length
+
+  return (
+    <div className="flex items-center gap-1 text-xs text-muted-foreground flex-wrap">
+      {stated.map(({ year, label }, i) => (
+        <span key={year} className="flex items-center gap-0.5">
+          {i > 0 && (
+            <span className="text-muted-foreground/40 mx-0.5">&rarr;</span>
+          )}
+          <span>{namesYears ? `${label} in ${year}` : label}</span>
+        </span>
+      ))}
+    </div>
+  )
 }
 
 export function SeriesHistory({ seriesSlug, editions, enabled = true }: SeriesHistoryProps) {
@@ -90,17 +118,7 @@ export function SeriesHistory({ seriesSlug, editions, enabled = true }: SeriesHi
                 >
                   {ra.artist.name}
                 </Link>
-                <div className="flex items-center gap-1 text-xs text-muted-foreground flex-wrap">
-                  {ra.years.map((year, i) => {
-                    const tier = ra.tiers[String(year)]
-                    return (
-                      <span key={year} className="flex items-center gap-0.5">
-                        {i > 0 && <span className="text-muted-foreground/40 mx-0.5">&rarr;</span>}
-                        <span>{getBillingTierLabel(tier).toLowerCase()}</span>
-                      </span>
-                    )
-                  })}
-                </div>
+                <StatedLevels returning={ra} />
               </div>
             ))}
           </div>
@@ -114,19 +132,24 @@ export function SeriesHistory({ seriesSlug, editions, enabled = true }: SeriesHi
             {latestYear} newcomers ({data.newcomers.length})
           </h3>
           <div className="flex flex-wrap gap-1.5">
-            {data.newcomers.map((n) => (
-              <Link
-                key={n.artist.id}
-                href={`/artists/${n.artist.slug}`}
-              >
-                <Badge variant="secondary" className="text-xs hover:bg-muted">
-                  {n.artist.name}
-                  <span className="text-muted-foreground/60 ml-1">
-                    {getBillingTierLabel(n.tier).toLowerCase()}
-                  </span>
-                </Badge>
-              </Link>
-            ))}
+            {data.newcomers.map((n) => {
+              const level = getStatedLevelLabel(n.tier)
+              return (
+                <Link
+                  key={n.artist.id}
+                  href={`/artists/${n.artist.slug}`}
+                >
+                  <Badge variant="secondary" className="text-xs hover:bg-muted">
+                    {n.artist.name}
+                    {level && (
+                      <span className="text-muted-foreground/60 ml-1">
+                        {level.toLowerCase()}
+                      </span>
+                    )}
+                  </Badge>
+                </Link>
+              )
+            })}
           </div>
         </div>
       )}

@@ -37,6 +37,7 @@ import { hasRenderableSocialLink, socialLinkHref } from '@/lib/socialLinks'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { FestivalLineup } from './FestivalLineup'
+import { showsDayHeadings } from '../lineupCoverage'
 import { seriesYearEntries } from '../seriesYears'
 import { SimilarFestivals } from './SimilarFestivals'
 import { SeriesHistory } from './SeriesHistory'
@@ -98,15 +99,10 @@ export function FestivalDetail({ idOrSlug }: FestivalDetailProps) {
       .map((f) => ({ year: f.edition_year }))
   }, [seriesData, seriesSlug])
 
-  const hasMultipleDays = useMemo(() => {
-    if (!artistsData?.artists) return false
-    const uniqueDays = new Set(
-      artistsData.artists
-        .map(a => a.day_date)
-        .filter(Boolean)
-    )
-    return uniqueDays.size > 1
-  }, [artistsData])
+  const hasDayHeadings = useMemo(
+    () => showsDayHeadings(artistsData?.artists ?? []),
+    [artistsData]
+  )
 
   if (isLoading) {
     return (
@@ -325,7 +321,7 @@ export function FestivalDetail({ idOrSlug }: FestivalDetailProps) {
         ) : (
           <FestivalLineup
             artists={artists}
-            multiDay={hasMultipleDays}
+            multiDay={hasDayHeadings}
             lineupOrder={festival.lineup_order}
           />
         )}

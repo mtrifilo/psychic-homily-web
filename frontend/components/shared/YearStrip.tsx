@@ -43,7 +43,7 @@ interface YearStripBaseProps {
    */
   collapseAfter?: number
   /**
-   * Keep years whose count is 0. For strips where each year has a page of its
+   * Keep years whose count is 0, shown as the year alone. For strips where each year has a page of its
    * own, which exists whatever the count.
    */
   keepEmptyYears?: boolean
@@ -197,6 +197,8 @@ export function YearStrip({
         </li>
         {visibleYears.map((entry, index) => {
           const isFolded = !expanded && index >= headCount
+          const countLabel =
+            entry.count > 0 ? ` (${formatCount(entry.count)})` : ''
           return (
             <li
               key={entry.year}
@@ -222,7 +224,7 @@ export function YearStrip({
                 // between the year and its count (engines disagree about
                 // separators between sibling text elements). The visible text
                 // stays a subset of the name, so voice control still works.
-                aria-label={`${entry.year} (${formatCount(entry.count)})`}
+                aria-label={`${entry.year}${countLabel}`}
                 className={cn(
                   navLinkClass,
                   entry.year === selectedYear && navCurrentClass
@@ -231,7 +233,7 @@ export function YearStrip({
                 {entry.year}
                 {/* Counts are the first casualty of a narrow viewport. */}
                 <span className="hidden sm:inline">
-                  {` (${formatCount(entry.count)})`}
+                  {countLabel}
                 </span>
               </Link>
             </li>

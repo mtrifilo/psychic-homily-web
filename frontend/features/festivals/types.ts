@@ -100,12 +100,26 @@ export function getBillingTierLabel(tier: string): string {
 }
 
 /**
+ * The label of a level a source stated, or null when none did. Pages show only
+ * stated facts, so a visitor never reads "Not stated"; admin forms, where the
+ * value is being chosen, use {@link getBillingTierLabel}.
+ */
+export function getStatedLevelLabel(
+  tier: string | null | undefined
+): string | null {
+  const level = displayBillingTier(tier)
+  return level === 'not_stated' ? null : BILLING_TIER_LABELS[level]
+}
+
+/**
  * The sentence that says where a lineup's order comes from, or null for an
  * order this build cannot name: the page then says nothing rather than state
- * the wrong source.
+ * the wrong source. Headliners stand above an A to Z list, not in it, so a
+ * lineup that has any says so.
  */
 export function getLineupOrderLine(
-  lineupOrder: string | null | undefined
+  lineupOrder: string | null | undefined,
+  hasHeadliner: boolean
 ): string | null {
   switch (lineupOrder) {
     case 'source':
@@ -113,7 +127,9 @@ export function getLineupOrderLine(
     case 'set_time':
       return 'Listed by set time.'
     case 'unknown':
-      return 'Listed A to Z. The poster order is not known.'
+      return hasHeadliner
+        ? 'Headliners as stated; everyone else A to Z, because the poster order is not known.'
+        : 'Listed A to Z. The poster order is not known.'
     default:
       return null
   }

@@ -282,7 +282,8 @@ describe('YearStrip', () => {
         keepEmptyYears: true,
         years: [...years, { year: 2023, count: 0, href: '/festivals/x-2023' }],
       })
-      expect(screen.getByRole('link', { name: '2023 (0)' })).toBeInTheDocument()
+      const empty = screen.getByRole('link', { name: '2023' })
+      expect(empty).toHaveTextContent(/^2023$/)
     })
 
     it('folds the tail only from sm up, and unfolds it', async () => {

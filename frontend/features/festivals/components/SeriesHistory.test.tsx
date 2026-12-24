@@ -110,6 +110,57 @@ describe('SeriesHistory', () => {
     expect(screen.getByText('Newbie')).toBeInTheDocument()
   })
 
+  it.each([
+    ['nothing when no year states a level', [2023, 2024], ['not_stated', 'opener'], ''],
+    ['the one stated level with its year', [2023, 2024], ['not_stated', 'headliner'], 'headliner in 2024'],
+    ['an arrow when every year states one', [2023, 2024], ['dj', 'headliner'], 'dj→headliner'],
+    [
+      'years with the arrow when some state none',
+      [2022, 2023, 2024],
+      ['dj', 'not_stated', 'headliner'],
+      'dj in 2022→headliner in 2024',
+    ],
+  ])('shows a returning artist %s', (_name, years, levels, expected) => {
+    mockUseSeries.mockReturnValue({
+      data: makeComparison({
+        returning_artists: [
+          {
+            artist: { id: 1, name: 'Returner', slug: 'returner' },
+            years,
+            tiers: Object.fromEntries(years.map((year, i) => [year, levels[i]])),
+          },
+        ],
+      }),
+      isLoading: false,
+    })
+    render(
+      <SeriesHistory seriesSlug="form-arcosanti" editions={years.map((year) => ({ year }))} />
+    )
+    const row = screen.getByRole('link', { name: 'Returner' }).parentElement
+    expect(row?.textContent).toBe(`Returner${expected}`)
+    expect(screen.queryByText(/not stated/i)).not.toBeInTheDocument()
+  })
+
+  it('shows a newcomer level only when stated', () => {
+    mockUseSeries.mockReturnValue({
+      data: makeComparison({
+        newcomers: [
+          { artist: { id: 2, name: 'Newbie', slug: 'newbie' }, tier: 'not_stated' },
+          { artist: { id: 3, name: 'Spinner', slug: 'spinner' }, tier: 'dj' },
+        ],
+      }),
+      isLoading: false,
+    })
+    render(
+      <SeriesHistory
+        seriesSlug="form-arcosanti"
+        editions={[{ year: 2023 }, { year: 2024 }]}
+      />
+    )
+    expect(screen.getByRole('link', { name: 'Newbie' }).textContent).toBe('Newbie')
+    expect(screen.getByRole('link', { name: /Spinner/ }).textContent).toBe('Spinnerdj')
+  })
+
   it('prefixes negative lineup growth with no plus sign', () => {
     mockUseSeries.mockReturnValue({
       data: makeComparison({ lineup_growth: -0.2 }),

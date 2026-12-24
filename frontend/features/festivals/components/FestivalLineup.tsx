@@ -4,7 +4,7 @@ import { useMemo } from 'react'
 import Link from 'next/link'
 import { SectionHeader } from '@/components/shared'
 import { cn } from '@/lib/utils'
-import { actKey, type ActKey } from '../lineupCoverage'
+import { actKey, showsStageHeadings, type ActKey } from '../lineupCoverage'
 import type { FestivalArtist, BillingTier } from '../types'
 import {
   BILLING_TIER_ORDER,
@@ -15,7 +15,10 @@ import {
 
 interface FestivalLineupProps {
   artists: FestivalArtist[]
-  /** If true, group by day_date before billing tier */
+  /**
+   * Group by day before billing tier. The consumer decides with
+   * `showsDayHeadings`; without it every act is listed once, in one list.
+   */
   multiDay?: boolean
   /** The festival's stored `lineup_order`. */
   lineupOrder?: string
@@ -100,7 +103,7 @@ interface StageGroup {
 
 /**
  * Splits acts by stage, stages in the order they first appear and acts with no
- * stage last. A list where no act has a stage is one group.
+ * stage last.
  */
 function groupByStage(artists: FestivalArtist[]): StageGroup[] {
   const byStage = new Map<string, FestivalArtist[]>()
@@ -141,14 +144,9 @@ function formatDayLabel(dateStr: string): string {
  * Lineup display grouped by the billing level the source states. Headliners
  * get large text; acts with no stated level keep the API's order (the
  * source's order, else A to Z) under no heading, so the page never shows a
-<<<<<<< HEAD
  * level nobody stated, split by stage when stages are known; DJs and hosts are
  * listed under their role. Every act is listed, however long the lineup.
- * Artists are links to their artist pages.
-=======
- * level nobody stated; DJs and hosts are listed under their role.
  * Artists are links to their artist pages; text-only acts are plain text.
->>>>>>> origin/PSY-2923/text-only-lineup-rows
  */
 export function FestivalLineup({
   artists,
@@ -207,7 +205,10 @@ export function FestivalLineup({
     return null
   }
 
-  const orderLine = getLineupOrderLine(lineupOrder)
+  const orderLine = getLineupOrderLine(
+    lineupOrder,
+    artists.some((a) => displayBillingTier(a.billing_tier) === 'headliner')
+  )
 
   return (
     <section>
@@ -253,17 +254,16 @@ function TierSection({
   const { tier, artists } = tierGroup
 
   if (tier === 'not_stated') {
-    const stages = groupByStage(artists)
-    const stagesKnown = stages.some((group) => group.stage !== null)
+    if (!showsStageHeadings(artists)) {
+      return <ActLine tier={tier} artists={artists} />
+    }
     return (
       <div className="space-y-6">
-        {stages.map(({ stage, artists: stageArtists }) => (
+        {groupByStage(artists).map(({ stage, artists: stageArtists }) => (
           <div key={stage ?? 'stage-not-known'}>
-            {stagesKnown && (
-              <Heading className={groupLabelClass}>
-                {stage ?? 'Stage not known'}
-              </Heading>
-            )}
+            <Heading className={groupLabelClass}>
+              {stage ?? 'Stage not known'}
+            </Heading>
             <ActLine tier={tier} artists={stageArtists} />
           </div>
         ))}

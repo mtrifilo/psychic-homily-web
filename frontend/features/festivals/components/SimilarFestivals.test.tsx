@@ -85,4 +85,21 @@ describe('SimilarFestivals', () => {
     expect(screen.getByText('Shared Act')).toBeInTheDocument()
     expect(screen.getByText('Headliner')).toBeInTheDocument()
   })
+
+  it('shows nothing beside a shared artist with no stated level', () => {
+    const base = makeSimilar().similar[0]
+    mockUseSimilar.mockReturnValue({
+      data: {
+        similar: [
+          {
+            ...base,
+            top_shared: [{ ...base.top_shared[0], tier_at_target: 'not_stated' }],
+          },
+        ],
+      },
+      isLoading: false,
+    })
+    render(<SimilarFestivals festivalIdOrSlug={1} />)
+    expect(screen.getByRole('link', { name: 'Shared Act' }).textContent).toBe('Shared Act')
+  })
 })

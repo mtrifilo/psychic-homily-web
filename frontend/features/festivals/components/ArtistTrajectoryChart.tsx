@@ -6,7 +6,7 @@ import { Loader2 } from 'lucide-react'
 import { BracketLink } from '@/components/shared/BracketLink'
 import { useArtistFestivalTrajectory } from '../hooks/useFestivals'
 import { cn } from '@/lib/utils'
-import { displayBillingTier, getBillingTierLabel } from '../types'
+import { displayBillingTier, getStatedLevelLabel } from '../types'
 import type { ArtistTrajectory } from '../types'
 
 interface ArtistTrajectoryChartProps {
@@ -24,20 +24,20 @@ interface ArtistTrajectoryChartProps {
 
 /** The level a source stated for the act, or nothing when none did. */
 function StatedLevel({ tier }: { tier: string }) {
-  const level = displayBillingTier(tier)
-  if (level === 'not_stated') return null
+  const label = getStatedLevelLabel(tier)
+  if (!label) return null
   return (
     <>
       {' '}
       <span
         className={cn(
           'ml-0.5 text-xs',
-          level === 'headliner'
+          displayBillingTier(tier) === 'headliner'
             ? 'font-bold text-link'
             : 'font-normal text-muted-foreground'
         )}
       >
-        {getBillingTierLabel(level)}
+        {label}
       </span>
     </>
   )
