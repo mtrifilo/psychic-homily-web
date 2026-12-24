@@ -718,8 +718,8 @@ describe('festival rules', () => {
   it('lineup ops resolve the festival slug from the path ID', async () => {
     const lineupOps: Array<[string, string]> = [
       ['POST', '/festivals/6/artists'],
-      ['PUT', '/festivals/6/artists/12'],
-      ['DELETE', '/festivals/6/artists/12'],
+      ['PUT', '/festivals/6/lineup/12'],
+      ['DELETE', '/festivals/6/lineup/12'],
       ['POST', '/festivals/6/venues'],
       ['DELETE', '/festivals/6/venues/3'],
     ]

@@ -426,6 +426,31 @@ func (suite *CollectionServiceIntegrationTestSuite) TestGetCollectionGraph_Multi
 	suite.Equal(3, graph.Collection.EdgeCount)
 }
 
+// An act on two days of a festival has two lineup rows and still one edge.
+func (suite *CollectionServiceIntegrationTestSuite) TestGetCollectionGraph_MultiType_TwoDayFestivalActIsOneEdge() {
+	creator := suite.createTestUser("FestivalEdgeCreator")
+	priv := suite.createBasicCollection(creator, "Festival Edge Test")
+
+	artist := suite.createTestArtist("FestivalEdgeArtist")
+	festival := &catalogm.Festival{
+		Name: "Edge Fest", Slug: "edge-fest-2026", SeriesSlug: "edge-fest", EditionYear: 2026,
+		StartDate: "2026-06-12", EndDate: "2026-06-14",
+	}
+	suite.Require().NoError(suite.db.Create(festival).Error)
+	for _, day := range []string{"2026-06-12", "2026-06-14"} {
+		suite.Require().NoError(suite.db.Create(&catalogm.FestivalArtist{
+			FestivalID: festival.ID, ArtistID: artist.ID, DayDate: &day,
+		}).Error)
+	}
+	suite.addArtistItemToCollection(priv.ID, artist.ID, creator.ID)
+	suite.addNonArtistItemToCollection(priv.ID, festival.ID, creator.ID, communitym.CollectionEntityFestival)
+
+	graph, err := suite.collectionService.GetCollectionGraph(priv.Slug, creator.ID, nil)
+	suite.Require().NoError(err)
+	suite.Len(graph.Nodes, 2)
+	suite.Len(graph.Links, 1)
+}
+
 // TestGetCollectionGraph_MultiType_NodeIDsAreItemIDs verifies the node-ID
 // invariant the frontend depends on: source_id/target_id reference node
 // IDs (collection_item.id), not raw entity DB IDs. This matters because

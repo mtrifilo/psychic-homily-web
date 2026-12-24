@@ -267,9 +267,10 @@ func splitFestivalEdgeTypes(resolved []string) (stored []string, wantCobill bool
 }
 
 // queryFestivalLineup lists the festival's bill in lineup order
-// (festivalLineupOrderSQL),
-// capped at festivalGraphMaxNodes. (festival_id, artist_id) is UNIQUE per
-// migration 000039, so no dedup pass is needed.
+// (festivalLineupOrderSQL), one row per artist, capped at
+// festivalGraphMaxNodes. An act has a lineup row per day played; it keeps its
+// first place on the bill and its highest tier. The cap applies after that, so
+// extra days never push another artist out.
 func (s *FestivalService) queryFestivalLineup(festivalID uint) ([]festivalLineupRow, error) {
 	const q = `
 		SELECT
@@ -284,11 +285,25 @@ func (s *FestivalService) queryFestivalLineup(festivalID uint) ([]festivalLineup
 		JOIN artists a ON a.id = fa.artist_id
 		WHERE fa.festival_id = ?
 		ORDER BY ` + festivalLineupOrderSQL + `
-		LIMIT ?
 	`
-	var rows []festivalLineupRow
-	if err := s.db.Raw(q, festivalID, festivalGraphMaxNodes).Scan(&rows).Error; err != nil {
+	var days []festivalLineupRow
+	if err := s.db.Raw(q, festivalID).Scan(&days).Error; err != nil {
 		return nil, err
+	}
+
+	tiers := make(map[uint]string, len(days))
+	rows := make([]festivalLineupRow, 0, len(days))
+	for _, d := range days {
+		if _, seen := tiers[d.ArtistID]; !seen {
+			rows = append(rows, d)
+		}
+		keepHighestTier(tiers, d.ArtistID, d.BillingTier)
+	}
+	if len(rows) > festivalGraphMaxNodes {
+		rows = rows[:festivalGraphMaxNodes]
+	}
+	for i := range rows {
+		rows[i].BillingTier = tiers[rows[i].ArtistID]
 	}
 	return rows, nil
 }
@@ -460,6 +475,7 @@ func (s *FestivalService) queryFestivalGraphCobillNames(festivalID uint, pairs [
 		JOIN festivals f ON f.id = fa1.festival_id
 		WHERE fa1.festival_id <> ?
 			AND fa1.artist_id IN ? AND fa2.artist_id IN ?
+		GROUP BY fa1.artist_id, fa2.artist_id, f.id -- one row per festival, not per day pair
 		ORDER BY f.start_date DESC, f.edition_year DESC
 	`, festivalID, idList, idList).Scan(&results).Error
 	if err != nil {
