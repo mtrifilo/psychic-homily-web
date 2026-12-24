@@ -5,6 +5,10 @@ import Link from 'next/link'
 import { cn } from '@/lib/utils'
 import { tabularNumsIfDigitsOnly } from '@/lib/tabularNums'
 import { outboundRel } from '@/lib/outboundRel'
+import {
+  visitorActionAttr,
+  type VisitorAction,
+} from '@/lib/analytics/visitorActions'
 import { replayOnHydrate } from '@/lib/hydration/clickReplay'
 
 const NEW_TAB_SUFFIX = '(opens in a new tab)'
@@ -155,6 +159,8 @@ export interface BracketLinkProps
    * `sponsored`, and the same `external` gate.
    */
   ugc?: boolean
+  /** What a click on this link counts as. Ignored without `href`. */
+  visitorAction?: VisitorAction
   /**
    * Visual variant. `danger` is red for destructive actions like [Remove] / [Delete] / [X].
    * `accent` is the orange link register: the link token at rest and on hover,
@@ -211,6 +217,7 @@ export const BracketLink = forwardRef<HTMLButtonElement, BracketLinkProps>(
       external = false,
       sponsored = false,
       ugc = false,
+      visitorAction,
       disabled = false,
       title,
       ariaLabel,
@@ -315,6 +322,7 @@ export const BracketLink = forwardRef<HTMLButtonElement, BracketLinkProps>(
         'aria-label': external
           ? withNewTabSuffix(accessibleName)
           : accessibleName,
+        ...visitorActionAttr(visitorAction),
       }
       if (external) {
         return (

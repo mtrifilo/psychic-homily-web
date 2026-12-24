@@ -232,6 +232,7 @@ describe('CalendarStepsPage: on a computer', () => {
     expect(open).toHaveAttribute('href', GOOGLE_CALENDAR_ADD_BY_URL_PAGE)
     expect(open).toHaveAttribute('target', '_blank')
     expect(open).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(open).toHaveAttribute('data-visitor-action', 'calendar_add')
   })
 
   it('Copy link copies the address in the click and reads Copied', async () => {
@@ -282,6 +283,7 @@ describe('CalendarStepsPage: on a computer', () => {
       /^https:\/\/outlook\.live\.com\/calendar\/0\/addfromweb\/\?url=webcal/
     )
     expect(outlookCom).toHaveAttribute('target', '_blank')
+    expect(outlookCom).toHaveAttribute('data-visitor-action', 'calendar_add')
     expect(
       screen.getByRole('link', { name: PANEL_COPY.rowOutlookWork }).getAttribute('href')
     ).toMatch(/^https:\/\/outlook\.office\.com\/calendar\/0\/addfromweb\/\?url=webcal/)
@@ -799,6 +801,7 @@ describe('CalendarStepsPage: on an iPhone', () => {
 
     const apple = await screen.findByRole('link', { name: PANEL_COPY.rowApple })
     expect(apple).toHaveAttribute('href', WEBCAL_URL)
+    expect(apple).toHaveAttribute('data-visitor-action', 'calendar_add')
     expect(apple).toHaveClass('ph-no-capture', 'sentry-block', 'min-h-11')
     expect(screen.getByText(STEPS_PAGE_COPY.phoneNeedsComputer)).toBeInTheDocument()
     expect(screen.getByText(STEPS_PAGE_COPY.iphoneAppleInstead)).toBeInTheDocument()
