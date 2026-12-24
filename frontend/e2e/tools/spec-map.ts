@@ -127,6 +127,13 @@ export const SPEC_MAP: Record<string, readonly string[]> = {
   'pages/home-bar-mark.spec.ts': [...HOME, 'frontend/components/layout/TopBar.tsx'],
   'pages/home-nameplate-rig.spec.ts': HOME,
   'pages/home.spec.ts': [...HOME, ...SAVE, 'frontend/components/layout/{Footer.tsx,TopBar.tsx,nav/**}', `${API}/explore/**`],
+  'pages/label-detail.spec.ts': [
+    'frontend/app/labels/**',
+    'frontend/features/labels/**',
+    'frontend/components/shared/MusicEmbed.tsx',
+    `${API}/catalog/label*.go`,
+    `${SERVICES}/catalog/label*.go`,
+  ],
   'pages/library-calendar.spec.ts': [...LIBRARY, ...CALENDAR],
   'pages/my-submissions.spec.ts': ['frontend/app/contribute/**', 'frontend/app/library/page.tsx', 'frontend/features/contributions/**', 'frontend/features/shows/{components/ShowSubmissions*,hooks/useMySubmissions*}', 'frontend/components/shared/SubmissionSuccessDialog.tsx'],
   'pages/nav-layout.spec.ts': [...NAV, 'frontend/app/settings/appearance/**'],
