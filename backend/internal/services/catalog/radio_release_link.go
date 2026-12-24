@@ -41,8 +41,7 @@ func (c releaseLinkCandidate) creditsArtist(artistID uint) bool {
 //     that artist.
 //   - A play without one links only when exactly one release carries the title,
 //     that release credits exactly one artist, and that artist's name equals
-//     the play's artist name under normalizeName. A placeholder credit names
-//     no artist, so it links nothing here.
+//     the play's artist name under normalizeName.
 //
 // Anything else returns nil: the play gets no release link.
 func pickReleaseLink(artistID *uint, artistName string, candidates []releaseLinkCandidate) *releaseLinkCandidate {
@@ -54,7 +53,7 @@ func pickReleaseLink(artistID *uint, artistName string, candidates []releaseLink
 		}
 		return nil
 	}
-	if IsPlaceholderArtistName(artistName) || len(candidates) != 1 || len(candidates[0].Credits) != 1 {
+	if len(candidates) != 1 || len(candidates[0].Credits) != 1 {
 		return nil
 	}
 	nameKey := normalizeName(artistName)

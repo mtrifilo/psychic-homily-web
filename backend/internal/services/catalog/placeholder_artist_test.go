@@ -49,11 +49,11 @@ func TestCreditNamesPlaceholder(t *testing.T) {
 	}
 }
 
-func TestPickReleaseLink_PlaceholderCreditLinksNothing(t *testing.T) {
+// A release link names no artist: a compilation play keeps its release while its
+// artist stays unlinked.
+func TestPickReleaseLink_PlaceholderCreditStillLinksACompilation(t *testing.T) {
 	candidates := []releaseLinkCandidate{{ReleaseID: 10, Credits: []releaseCredit{{ArtistID: 1, ArtistName: "Various Artists"}}}}
-	assert.Nil(t, pickReleaseLink(nil, "Various Artists", candidates))
-	artistID := uint(1)
-	assert.NotNil(t, pickReleaseLink(&artistID, "Various Artists", candidates), "a play linked by id keeps the rule for linked plays")
+	assert.NotNil(t, pickReleaseLink(nil, "Various Artists", candidates))
 }
 
 // An artist row exists for every placeholder name, and an alias spells one, so
@@ -108,6 +108,60 @@ func (suite *RadioMatchingIntegrationTestSuite) TestPlaceholderCredit_MatcherLin
 	suite.Equal(controlArtist, *suite.reloadPlay(control).ArtistID)
 }
 
+// An artist named by a placeholder is not reached through the MusicBrainz id it
+// carries, whatever the play's credit says.
+func (suite *RadioMatchingIntegrationTestSuite) TestPlaceholderArtist_IsNotReachedByMBID() {
+	mbid := "4e46dd54-81a6-4a75-a666-d0e447861e3f"
+	suite.Require().NoError(suite.db.Create(&catalogm.Artist{Name: "Various Artists", MusicBrainzArtistID: &mbid}).Error)
+	episodeID := suite.createStationShowEpisode()
+	for i, credit := range []string{"V.A.", "Preymo & Various Artists"} {
+		play := suite.createPlay(episodeID, i+1, credit, nil, nil)
+		suite.Require().NoError(suite.db.Model(play).Update("musicbrainz_artist_id", mbid).Error)
+		play.MusicBrainzArtistID = &mbid
+
+		bulk, err := suite.engine.BulkLinkUnmatchedArtistPlays(context.Background())
+		suite.Require().NoError(err)
+		suite.Zero(bulk.TotalLinked(), credit)
+		suite.False(suite.engine.matchPlay(play), credit)
+		suite.Nil(suite.reloadPlay(play.ID).ArtistID, credit)
+	}
+}
+
+// radio_normalize_name drops the characters it cannot fold, so these names have
+// a placeholder's key without being one.
+func (suite *RadioMatchingIntegrationTestSuite) TestPlaceholderKey_NameWithNonLatinTextStillLinks() {
+	artist := suite.createArtist("Untitled 東京")
+	episodeID := suite.createStationShowEpisode()
+	play := suite.createPlay(episodeID, 1, "Untitled 東京", nil, nil)
+
+	bulk, err := suite.engine.BulkLinkUnmatchedArtistPlays(context.Background())
+	suite.Require().NoError(err)
+	suite.Equal(int64(1), bulk.NameLinked)
+	suite.Equal(artist.ID, *suite.reloadPlay(play.ID).ArtistID)
+}
+
+// placeholderNameSQL and IsPlaceholderArtistName are one rule.
+func (suite *RadioMatchingIntegrationTestSuite) TestPlaceholderNameSQL_AgreesWithGo() {
+	names := []string{"TBA!", "[Various]", "(unknown)", "V.A.", "The Unknown", "Untitled Band", "Untitled 東京", "TBA ★", " va ", "Unknown  Artist", "Ünknown"}
+	for _, name := range append(names, placeholderArtistNames...) {
+		var got bool
+		suite.Require().NoError(suite.db.Raw(
+			"SELECT "+placeholderNameSQL("n.name")+" FROM (SELECT ?::text AS name) n", name).Scan(&got).Error)
+		suite.Equal(IsPlaceholderArtistName(name), got, "%q", name)
+	}
+}
+
+func (suite *RadioMatchingIntegrationTestSuite) TestPlaceholderCredit_NowPlayingLinksNothing() {
+	suite.createArtist("Various Artists")
+	band := suite.createArtist("The Unknown")
+	svc := NewRadioService(suite.db)
+	suite.Nil(svc.buildLiveTrack(&RadioPlayImport{ArtistName: "Various Artists"}).ArtistID)
+	suite.Equal(band.ID, *svc.buildLiveTrack(&RadioPlayImport{ArtistName: "The Unknown"}).ArtistID)
+	recent := svc.liveRecentArtists(&RadioLiveNowPlaying{RecentTracks: []RadioPlayImport{{ArtistName: "Various Artists"}}})
+	suite.Require().Len(recent, 1)
+	suite.Nil(recent[0].ArtistID)
+}
+
 func (suite *RadioMatchingIntegrationTestSuite) TestPlaceholderCredit_RematchByNameLinksNothing() {
 	plays, _, _ := suite.seedPlaceholderPlays()
 	for _, name := range placeholderArtistNames {
@@ -160,6 +214,9 @@ func (s *RadioCandidatesIntegrationSuite) TestPlaceholderNamesAreNotCandidates()
 	// so that part does not answer for the credit here.
 	s.addAcross(candidatePlay{artist: "T Joined & TBA"}, 5)
 	s.Contains(s.all(), "t joined & tba")
+	// Not a placeholder: only its key equals one.
+	s.addAcross(candidatePlay{artist: "Untitled 東京"}, 5)
+	s.Contains(s.all(), "untitled")
 }
 
 func (s *FindOrCreateArtistTestSuite) TestPlaceholderNameIsRefusedWhetherOrNotAnArtistCarriesIt() {

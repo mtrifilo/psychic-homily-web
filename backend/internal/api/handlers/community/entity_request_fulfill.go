@@ -13,6 +13,7 @@ import (
 	"psychic-homily-backend/internal/api/handlers/shared"
 	apperrors "psychic-homily-backend/internal/errors"
 	communitym "psychic-homily-backend/internal/models/community"
+	"psychic-homily-backend/internal/services/catalog"
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/utils"
 )
@@ -94,6 +95,22 @@ func validatePayloadBandcampEmbedURL(entityType string, raw json.RawMessage) err
 		return huma.Error422UnprocessableEntity(verr.Error())
 	}
 	return nil
+}
+
+// validatePayloadArtistName refuses an artist request named by a placeholder
+// ("TBA", "Unknown"), which the artist create refuses. Checked at submit and
+// before the claim, because after it the row would stay approved with nothing
+// created. A payload that fails to decode returns nil:
+// ValidateEntityRequestPayload reports it.
+func validatePayloadArtistName(entityType string, raw json.RawMessage) error {
+	if entityType != communitym.EntityRequestArtist {
+		return nil
+	}
+	p, err := communitym.UnmarshalPayload[communitym.ArtistRequestPayload](raw)
+	if err != nil || !catalog.IsPlaceholderArtistName(p.Name) {
+		return nil
+	}
+	return shared.MapArtistError(apperrors.ErrArtistPlaceholderName(p.Name))
 }
 
 // billSource records where a resolved bill came from, and is the label a 422

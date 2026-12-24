@@ -13,7 +13,7 @@ import (
 //
 // A placeholder never resolves by name to an artist and never creates one,
 // even when an artist carries that name: such an artist is reachable by id
-// only. Bills are the exception (FindOrCreateBillArtistTx).
+// only, and a MusicBrainz id does not reach it either. Bills are the exception (FindOrCreateBillArtistTx).
 //
 // The whole name is compared, under normalizeName, so "The Unknown" and
 // "Untitled Band" are ordinary names.
@@ -48,6 +48,16 @@ var placeholderArtistKeysSQL = func() string {
 	}
 	return "(" + strings.Join(quoted, ", ") + ")"
 }()
+
+// placeholderNameSQL returns a boolean SQL expression that is true when the text
+// column is a placeholder name, as IsPlaceholderArtistName is. The key alone
+// does not tell: radio_normalize_name drops characters it cannot fold, so
+// "Untitled 東京" has the key "untitled" and is an ordinary name. Panics on a
+// column that is not an identifier.
+func placeholderNameSQL(column string) string {
+	return "(radio_normalize_name(" + mustSQLColumnRef(column) + ") IN " + placeholderArtistKeysSQL +
+		" AND NOT " + radioNonLatinSQL(column) + ")"
+}
 
 // IsPlaceholderArtistName reports whether the whole name is a placeholder
 // credit.

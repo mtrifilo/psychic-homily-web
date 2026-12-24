@@ -372,7 +372,7 @@ func (m *RadioMatchingEngine) matchArtistByMBID(mbID *string) *uint {
 	}
 
 	var artist catalogm.Artist
-	if err := m.db.Where("musicbrainz_artist_id = ?", mbid).First(&artist).Error; err == nil {
+	if err := m.db.Where("musicbrainz_artist_id = ?", mbid).First(&artist).Error; err == nil && !IsPlaceholderArtistName(artist.Name) {
 		return &artist.ID
 	}
 	return nil

@@ -17,8 +17,8 @@
 // is not recognized), plays linked under a credit that names no placeholder,
 // and roster rows a signed-in person stated.
 //
-// An unlinked play keeps its release link and returns to 'unmatched', so the
-// next rematch judges it again. Run --confirm only against a database whose
+// An unlinked play keeps its release link here and returns to 'unmatched', so
+// the next rematch judges it again. Run --confirm only against a database whose
 // backend already refuses placeholder names; an older one links the plays back.
 //
 // --confirm recomputes the plan with its rows locked and writes only when the
@@ -228,7 +228,7 @@ func printPlan(w io.Writer, p cleanupPlan, digest string) {
 	printPlays(w, "Play matches to remove", p.Plays)
 	printPlays(w, "Play matches kept: an admin linked them by hand", p.HandPlays)
 	printPlays(w, "Play matches kept: the credit names no placeholder", p.OtherPlays)
-	say(w, "To remove: %d roster row(s), %d play match(es). %d of those plays also link a release; that link stays.\n",
+	say(w, "To remove: %d roster row(s), %d play match(es). %d of those plays also link a release; this command leaves that link.\n",
 		len(p.Rosters), len(p.Plays), p.releaseLinks())
 	say(w, "Kept: %d roster row(s), %d play match(es).\n", len(p.KeptRosters), len(p.HandPlays)+len(p.OtherPlays))
 	say(w, "Plan digest: %s\n\n", digest)

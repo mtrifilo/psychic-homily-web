@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"gorm.io/gorm"
@@ -106,7 +107,7 @@ func loadPlan(tx *gorm.DB, artistID uint, lock bool) (cleanupPlan, error) {
 	if res.RowsAffected == 0 {
 		return cleanupPlan{}, fmt.Errorf("artist %d does not exist: %w", artistID, errNotWritable)
 	}
-	if artist.Key != writableKey {
+	if artist.Key != writableKey || !catalog.IsPlaceholderArtistName(artist.Name) {
 		return cleanupPlan{}, fmt.Errorf("artist %d is %q, not \"Various Artists\": %w", artistID, clean(artist.Name), errNotWritable)
 	}
 	plan := cleanupPlan{ArtistID: artist.ID, ArtistName: artist.Name}
@@ -244,5 +245,6 @@ func loadHoldings(tx *gorm.DB) ([]holdings, error) {
 	if err := tx.Raw(holdingsSQL, catalog.PlaceholderArtistKeys()).Scan(&out).Error; err != nil {
 		return nil, fmt.Errorf("list placeholder-named artists: %w", err)
 	}
-	return out, nil
+	// The key also takes in names whose non-Latin part it drops.
+	return slices.DeleteFunc(out, func(h holdings) bool { return !catalog.IsPlaceholderArtistName(h.Name) }), nil
 }

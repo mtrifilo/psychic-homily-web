@@ -27,7 +27,8 @@ func (r BulkLinkArtistsResult) TotalLinked() int64 {
 
 // bulkLinkMBIDSQL links unmatched plays when exactly one artist shares the play's
 // MusicBrainz artist MBID. Duplicate MBIDs in artists are skipped (ambiguous),
-// and so is a play with a placeholder credit, as in resolveArtist.
+// and so is a placeholder on either side: the play's credit, as in
+// resolveArtist, or the artist's name, as in matchArtistByMBID.
 var bulkLinkMBIDSQL = `
 UPDATE radio_plays rp
 SET artist_id = sub.artist_id, match_state = 'matched'
@@ -40,7 +41,8 @@ FROM (
 		AND rp2.musicbrainz_artist_id IS NOT NULL
 		AND TRIM(rp2.musicbrainz_artist_id) <> ''
 		AND TRIM(rp2.musicbrainz_artist_id) ~ '` + mbidUUIDPattern + `'
-		AND radio_normalize_name(rp2.artist_name) NOT IN ` + placeholderArtistKeysSQL + `
+		AND NOT ` + placeholderNameSQL("a.name") + `
+		AND NOT ` + placeholderNameSQL("rp2.artist_name") + `
 	GROUP BY rp2.id
 	HAVING COUNT(DISTINCT a.id) = 1
 ) sub
@@ -62,7 +64,7 @@ FROM (
 		ON radio_normalize_name(rp2.artist_name) = radio_normalize_name(a.name)
 	WHERE rp2.artist_id IS NULL
 		AND rp2.match_state = 'unmatched'
-		AND radio_normalize_name(rp2.artist_name) NOT IN ` + placeholderArtistKeysSQL + `
+		AND NOT ` + placeholderNameSQL("rp2.artist_name") + `
 	GROUP BY rp2.id
 	HAVING COUNT(DISTINCT a.id) = 1
 ) sub
@@ -83,7 +85,7 @@ FROM (
 		ON radio_normalize_name(rp2.artist_name) = radio_normalize_name(aa.alias)
 	WHERE rp2.artist_id IS NULL
 		AND rp2.match_state = 'unmatched'
-		AND radio_normalize_name(rp2.artist_name) NOT IN ` + placeholderArtistKeysSQL + `
+		AND NOT ` + placeholderNameSQL("rp2.artist_name") + `
 	GROUP BY rp2.id
 	HAVING COUNT(DISTINCT aa.artist_id) = 1
 ) sub
