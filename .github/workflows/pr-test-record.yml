@@ -1,7 +1,7 @@
 # A pull request's description must record the local test run behind it: the
-# commands under `## Test plan` and the line `Tested commit: <sha>`. The test
-# jobs in ci.yml report on a pull request without blocking its merge, so this
-# record is what a merge rests on. scripts/check_pr_test_record.sh has the
+# commands under `## Test plan` and the line `Tested commit: <sha>`. The long
+# test suites in ci.yml run only on main, after the merge, so this record is
+# what a merge rests on. scripts/check_pr_test_record.sh has the
 # rule; this workflow only feeds it.
 #
 # Its own workflow, not a job in ci.yml, because a description edit must

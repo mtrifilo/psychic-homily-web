@@ -12,6 +12,11 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Test reports, written by local runs and absent in CI. Their scripts
+    // would add warnings, and `lint` fails above a fixed number of them.
+    "coverage/**",
+    "playwright-report/**",
+    "test-results/**",
     // Vendored maplibre-gl worker modules (PSY-1538): byte-identical copies
     // of upstream dist files (pinned by maplibreVendored.test.ts) — not our
     // code to lint.
