@@ -195,8 +195,9 @@ func transitiveArtistTagUsageQuery(db *gorm.DB, containerEntityType string, citi
 //
 // A SHOW is counted when the public /shows list would list it, asked of the
 // list's own predicates (upcomingShowPredicates: status, cities, venue-local
-// day) as a subquery. Restating any of them here would let a chip promise shows
-// the list it opens does not have. Cancelled shows are counted because that list
+// day) as a subquery, never restated here, so the two cannot disagree about which
+// shows are upcoming. No calendar window is applied: under a month or day address
+// the list is narrower than this count. Cancelled shows are counted because that list
 // keeps them.
 //
 // ANY OTHER container carries its own visibility rule from the registry, which

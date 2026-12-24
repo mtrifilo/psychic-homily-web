@@ -218,8 +218,9 @@ func (s *TagService) GetTagBySlug(slug string) (*catalogm.Tag, error) {
 // first. entityType is validated against TagEntityTypes; an unknown value
 // returns an error.
 //
-// entityType=="show" counts UPCOMING shows only, the set the /shows list this
-// facet filters draws from, so a non-zero chip never opens an empty list.
+// entityType=="show" counts UPCOMING shows only, the set /shows lists for that
+// one tag with no month or day window. The count knows nothing of a window or of
+// other chosen tags, so a list narrowed by either can hold fewer.
 //
 // cities scopes the per-tag count to a set of (city, state) pairs. It is
 // honoured only for entityType=="show", where it is the /shows page's active

@@ -23,8 +23,10 @@ func (s *TagFilterIntegrationTestSuite) showFacetCounts(sort string, cities []co
 // literal expectations stop the two from agreeing on a wrong answer.
 //
 // The fixtures sit where a second spelling of "upcoming" would differ: a show
-// already under way today, last night in a zone where UTC already says today, a
-// cancelled show (listed, badged) and a pending one (withheld).
+// under way since venue midnight, last night in two zones, a cancelled show
+// (listed, badged) and a pending one (withheld). The Phoenix and Honolulu rows
+// are both needed: at any hour a boundary on the UTC day misplaces at least one
+// of them, but which one depends on the hour.
 func (s *TagFilterIntegrationTestSuite) TestListTags_ShowCountsEqualTheUpcomingListTotals() {
 	const phoenixZone, honoluluZone = "America/Phoenix", "Pacific/Honolulu"
 	phoenixRoom := newVenueInZone(s.T(), s.db, "Count Phoenix Room", "AZ", phoenixZone, true)
@@ -60,7 +62,7 @@ func (s *TagFilterIntegrationTestSuite) TestListTags_ShowCountsEqualTheUpcomingL
 	s.Require().NoError(s.db.Model(pending).Update("status", catalogm.ShowStatusPending).Error)
 	inPhoenix(-1, 23, shoegazer)
 
-	// Honolulu shoegaze: one ahead, and last night, which UTC still calls today.
+	// Honolulu shoegaze: one ahead, and last night.
 	inHonolulu(4, 20, shoegazer)
 	inHonolulu(-1, 23, shoegazer)
 
