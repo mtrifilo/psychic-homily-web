@@ -48,8 +48,8 @@ const (
 	entityTypeTag polymorphicEntityType = "tag"
 )
 
-// allPolymorphicEntityTypes is every catalog entity that can appear in an
-// entity_type column, in the order a reader would list them.
+// allPolymorphicEntityTypes is every catalog entity whose delete runs
+// sweepEntityRefsForDelete, in the order a reader would list them.
 //
 // TestEveryEntityTypeHasADeletePath pins these six BY NAME rather than by
 // iterating this slice, so adding a seventh fails a test instead of passing
@@ -59,8 +59,8 @@ var allPolymorphicEntityTypes = []polymorphicEntityType{
 	entityTypeRelease, entityTypeLabel, entityTypeFestival,
 }
 
-// valid reports whether the type is one of the six the catalog writes into an
-// entity_type column. Guards against a call site conjuring a string through the
+// valid reports whether the type is one of the six whose delete runs the sweep.
+// Guards against a call site conjuring a string through the
 // type conversion.
 func (e polymorphicEntityType) valid() bool {
 	for _, known := range allPolymorphicEntityTypes {

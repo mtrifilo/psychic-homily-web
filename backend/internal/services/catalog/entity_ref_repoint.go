@@ -10,17 +10,19 @@ import (
 )
 
 // This file holds the inventory of polymorphic (entity_type, entity_id) tables
-// and the mechanism that moves them, shared by all three merges in this package
-// so there are not three copies to drift apart.
+// and the mechanism that moves them, shared by the venue, artist and show merges
+// in this package so there are not three copies to drift apart. MergeTags uses
+// the same mechanism for entity_former_slugs alone (formerSlugRef): it moves no
+// other table here, user_bookmarks included.
 //
 // The tables carry NO foreign key to the entity, so a row left behind does not
 // fail loudly: it silently points at an id that no longer exists.
 //
-// Every merge that deletes an entity now reads this list. MergeVenues (PSY-1745)
+// Those three merges read the whole list. MergeVenues (PSY-1745)
 // came first, MergeArtists (PSY-1834) second, and MergeDuplicateShow (PSY-1869)
 // last, which had been walking its own shorter list covering ten of the
-// seventeen tables. A merge that does NOT read it is the drift this file exists
-// to end.
+// seventeen tables. A venue, artist or show merge that does NOT read it is the
+// drift this file exists to end.
 
 // entityRef describes one polymorphic (entity_type, entity_id) reference table.
 //

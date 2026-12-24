@@ -180,8 +180,8 @@ func TestDeleteEntityRefsRejectsZeroID(t *testing.T) {
 	}
 }
 
-// The delete sweep accepts all six catalog entity types; the merge helpers must
-// still accept only the three that have a merge.
+// The delete sweep accepts the six types whose delete runs it; the merge helpers
+// must accept only the types that have a merge: three of those six, and tag.
 //
 // This is the pair of assertions that keeps widening the vocabulary for PSY-1868
 // from having quietly widened the merges' own fence, where an unsupported entity
