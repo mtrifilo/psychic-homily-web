@@ -23,7 +23,39 @@ export const labelEndpoints = {
     `${API_BASE_URL}/labels/${idOrSlug}/artists`,
   RELEASES: (idOrSlug: string | number) =>
     `${API_BASE_URL}/labels/${idOrSlug}/releases`,
+  /** One page of the roster, artists with an upcoming show first. */
+  ROSTER_PAGE: (idOrSlug: string | number, limit: number, offset = 0) =>
+    `${API_BASE_URL}/labels/${idOrSlug}/artists?${pageParams(limit, offset)}`,
+  /** The newest `limit` releases, by release date then year. */
+  CATALOG_PAGE: (idOrSlug: string | number, limit: number, offset = 0) =>
+    `${API_BASE_URL}/labels/${idOrSlug}/releases?${pageParams(limit, offset)}`,
+  /**
+   * The roster's upcoming shows, split into Near (the given cities) and
+   * Everywhere. Every page of one list must send the same `cities` and
+   * `nearLimit`: Everywhere excludes the Near rows of the same request.
+   */
+  SHOWS: (idOrSlug: string | number, params: LabelShowsParams) => {
+    const search = new URLSearchParams()
+    if (params.cities) search.set('cities', params.cities)
+    search.set('near_limit', String(params.nearLimit))
+    search.set('limit', String(params.limit))
+    search.set('offset', String(params.offset ?? 0))
+    return `${API_BASE_URL}/labels/${idOrSlug}/shows?${search.toString()}`
+  },
 } as const
+
+/** The query of one `GET /labels/{id}/shows` page. */
+export interface LabelShowsParams {
+  /** The near cities in the `?cities=` wire format; empty for no Near group. */
+  cities: string
+  nearLimit: number
+  limit: number
+  offset?: number
+}
+
+function pageParams(limit: number, offset: number): string {
+  return offset > 0 ? `limit=${limit}&offset=${offset}` : `limit=${limit}`
+}
 
 // ============================================================================
 // Query Keys
@@ -38,4 +70,17 @@ export const labelQueryKeys = {
   detail: (idOrSlug: string | number) => ['labels', 'detail', String(idOrSlug)] as const,
   roster: (idOrSlug: string | number) => ['labels', 'roster', String(idOrSlug)] as const,
   catalog: (idOrSlug: string | number) => ['labels', 'catalog', String(idOrSlug)] as const,
+  // The label page's paged reads. Each is its own key rather than a variant of
+  // `roster` or `catalog`: the artist page and the collection panel read those
+  // unpaged, and a paged body under the same key would hand them a partial list.
+  rosterSummary: (idOrSlug: string | number) =>
+    ['labels', 'roster-summary', String(idOrSlug)] as const,
+  rosterExpanded: (idOrSlug: string | number) =>
+    ['labels', 'roster-expanded', String(idOrSlug)] as const,
+  catalogSummary: (idOrSlug: string | number) =>
+    ['labels', 'catalog-summary', String(idOrSlug)] as const,
+  upcomingSummary: (idOrSlug: string | number, cities: string) =>
+    ['labels', 'upcoming-summary', String(idOrSlug), cities] as const,
+  upcomingExpanded: (idOrSlug: string | number, cities: string) =>
+    ['labels', 'upcoming-expanded', String(idOrSlug), cities] as const,
 } as const

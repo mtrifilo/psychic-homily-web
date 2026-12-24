@@ -259,6 +259,35 @@ func (s *LabelHandlerIntegrationSuite) TestGetLabelRoster_Empty() {
 	s.Equal(0, resp.Body.Count)
 }
 
+func (s *LabelHandlerIntegrationSuite) TestGetLabelRoster_PlayerArtistFromTheWholeRoster() {
+	label := s.createLabelViaService("Player Roster Label")
+	// Ahead of the player by name, so a page of one holds no embed: the pick
+	// must come from the whole roster, not the page.
+	first := s.createArtistForLabel("Aaron Plain")
+	player := s.createArtistForLabel("Zed Player")
+	for _, artist := range []uint{first.ID, player.ID} {
+		s.Require().NoError(s.deps.DB.Exec(
+			"INSERT INTO artist_labels (artist_id, label_id, source) VALUES (?, ?, 'unknown')", artist, label.ID).Error)
+	}
+	s.Require().NoError(s.deps.DB.Exec(
+		"UPDATE artists SET bandcamp_embed_url = ? WHERE id = ?", "https://zed.bandcamp.com/album/x", player.ID).Error)
+
+	req := &GetLabelRosterRequest{LabelID: fmt.Sprintf("%d", label.ID), Limit: 1}
+	resp, err := s.handler.GetLabelRosterHandler(s.deps.Ctx, req)
+	s.Require().NoError(err)
+	s.Require().Len(resp.Body.Artists, 1)
+	s.Equal("Aaron Plain", resp.Body.Artists[0].Name)
+	s.Require().NotNil(resp.Body.PlayerArtist)
+	s.Equal(player.ID, resp.Body.PlayerArtist.ID)
+	s.Equal("https://zed.bandcamp.com/album/x", resp.Body.PlayerArtist.BandcampEmbedURL)
+	s.Nil(resp.Body.PlayerArtist.NextShow)
+
+	later := &GetLabelRosterRequest{LabelID: fmt.Sprintf("%d", label.ID), Limit: 1, Offset: 1}
+	resp, err = s.handler.GetLabelRosterHandler(s.deps.Ctx, later)
+	s.Require().NoError(err)
+	s.Nil(resp.Body.PlayerArtist, "a later page carries no pick")
+}
+
 func (s *LabelHandlerIntegrationSuite) TestGetLabelRoster_LabelNotFound() {
 	req := &GetLabelRosterRequest{LabelID: "99999"}
 	_, err := s.handler.GetLabelRosterHandler(s.deps.Ctx, req)
