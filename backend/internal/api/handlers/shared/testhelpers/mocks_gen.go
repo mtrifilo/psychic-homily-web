@@ -3472,6 +3472,7 @@ func (m *MockSavedReleaseService) GetBatchSaveCounts(releaseIDs []uint) (map[uin
 
 type MockSavedShowService struct {
 	SaveShowFn           func(uint, uint) error
+	SaveSubmittedShowFn  func(uint, uint) error
 	UnsaveShowFn         func(uint, uint) error
 	GetUserSavedShowsFn  func(uint, int, int, string) ([]*contracts.SavedShowResponse, int64, error)
 	IsShowSavedFn        func(uint, uint) (bool, error)
@@ -3483,6 +3484,12 @@ type MockSavedShowService struct {
 func (m *MockSavedShowService) SaveShow(userID uint, showID uint) error {
 	if m.SaveShowFn != nil {
 		return m.SaveShowFn(userID, showID)
+	}
+	return nil
+}
+func (m *MockSavedShowService) SaveSubmittedShow(userID uint, showID uint) error {
+	if m.SaveSubmittedShowFn != nil {
+		return m.SaveSubmittedShowFn(userID, showID)
 	}
 	return nil
 }
@@ -4332,7 +4339,7 @@ type MockUserService struct {
 	ResetFailedAttemptsFn                 func(uint) error
 	UpdatePasswordFn                      func(uint, string, string) error
 	SetPasswordFn                         func(uint, string, *time.Time) error
-	SetEmailVerifiedFn                    func(uint, bool) error
+	SetEmailVerifiedFn                    func(uint, bool) (bool, error)
 	GetDeletionSummaryFn                  func(uint) (*contracts.DeletionSummary, error)
 	SoftDeleteAccountFn                   func(uint, *string) error
 	ExportUserDataFn                      func(uint) (*contracts.UserDataExport, error)
@@ -4484,11 +4491,11 @@ func (m *MockUserService) SetPassword(userID uint, newPassword string, sessionsV
 	}
 	return nil
 }
-func (m *MockUserService) SetEmailVerified(userID uint, verified bool) error {
+func (m *MockUserService) SetEmailVerified(userID uint, verified bool) (bool, error) {
 	if m.SetEmailVerifiedFn != nil {
 		return m.SetEmailVerifiedFn(userID, verified)
 	}
-	return nil
+	return false, nil
 }
 func (m *MockUserService) GetDeletionSummary(userID uint) (*contracts.DeletionSummary, error) {
 	if m.GetDeletionSummaryFn != nil {

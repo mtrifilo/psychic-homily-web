@@ -58,7 +58,7 @@ func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_AccountState()
 				claims.Email = ""
 				claims.EmailVerified = nil
 			}
-			created, err := svc.FindOrCreateAppleUser(claims, "", "", signupconsent.CurrentOAuthSignupConsent())
+			created, _, err := svc.FindOrCreateAppleUser(claims, "", "", signupconsent.CurrentOAuthSignupConsent())
 			s.Require().NoError(err)
 			if state.noEmail {
 				s.Require().Nil(created.Email)
@@ -66,7 +66,7 @@ func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_AccountState()
 			state.apply(created.ID)
 
 			// No consent: a returning identity never needs one.
-			user, err := svc.FindOrCreateAppleUser(claims, "", "", nil)
+			user, _, err := svc.FindOrCreateAppleUser(claims, "", "", nil)
 
 			if state.refusal == nil {
 				s.Require().NoError(err)
@@ -127,7 +127,7 @@ func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_AddressOfDelet
 				EmailVerified:    tc.appleVouches,
 				RegisteredClaims: jwt.RegisteredClaims{Subject: "apple-sub-address-" + tc.name},
 			}
-			user, err := s.newService().FindOrCreateAppleUser(claims, "", "", signupconsent.CurrentOAuthSignupConsent())
+			user, _, err := s.newService().FindOrCreateAppleUser(claims, "", "", signupconsent.CurrentOAuthSignupConsent())
 
 			s.Require().Error(err)
 			s.Nil(user)

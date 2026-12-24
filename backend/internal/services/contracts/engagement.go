@@ -263,6 +263,9 @@ type FollowerResponse struct {
 // SavedShowServiceInterface defines the contract for saved show operations.
 type SavedShowServiceInterface interface {
 	SaveShow(userID, showID uint) error
+	// SaveSubmittedShow saves a show for the person who submitted it. They did
+	// not ask for the save, so it is not their first mark.
+	SaveSubmittedShow(userID, showID uint) error
 	UnsaveShow(userID, showID uint) error
 	// GetUserSavedShows lists a user's saved shows. timeFilter "" preserves the
 	// original ordering (most recently saved first); "upcoming"/"past" partition

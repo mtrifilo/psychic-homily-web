@@ -384,7 +384,10 @@ type UserServiceInterface interface {
 	// a concurrent call set first, and with CodeValidationFailed for a password
 	// too long to hash (over 72 bytes). Revokes no session.
 	SetPassword(userID uint, newPassword string, sessionsValidAfter *time.Time) error
-	SetEmailVerified(userID uint, verified bool) error
+	// SetEmailVerified writes the account's email_verified. changed is true
+	// only for the call that changed the stored value, so of any number of
+	// concurrent calls that verify one account exactly one gets true.
+	SetEmailVerified(userID uint, verified bool) (changed bool, err error)
 	GetDeletionSummary(userID uint) (*DeletionSummary, error)
 	SoftDeleteAccount(userID uint, reason *string) error
 	ExportUserData(userID uint) (*UserDataExport, error)

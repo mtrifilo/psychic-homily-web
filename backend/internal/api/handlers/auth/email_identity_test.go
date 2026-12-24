@@ -40,9 +40,9 @@ func TestConfirmVerificationHandler_EmailIdentityIsCaseInsensitive(t *testing.T)
 					GetUserByIDFn: func(uint) (*authm.User, error) {
 						return &authm.User{ID: 1, Email: &stored, EmailVerified: false}, nil
 					},
-					SetEmailVerifiedFn: func(uint, bool) error {
+					SetEmailVerifiedFn: func(uint, bool) (bool, error) {
 						verified = true
-						return nil
+						return true, nil
 					},
 				}
 			})
