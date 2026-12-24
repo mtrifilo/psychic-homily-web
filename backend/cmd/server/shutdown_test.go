@@ -144,6 +144,7 @@ func fakeSequence(rec *stepRecorder, logs *lockedBuffer, services []backgroundSe
 		drainAuditWrites:            step("audit drain"),
 		drainCalendarFeedReadWrites: step("calendar read drain"),
 		drainSignupStepWrites:       step("signup step drain"),
+		drainVisitorActionWrites:    step("visitor action drain"),
 		shutdownDiscord:             step("discord shutdown"),
 	}
 }
@@ -213,7 +214,7 @@ func afterStops(steps []string) []string {
 	return after
 }
 
-var drainSteps = []string{"http shutdown", "audit drain", "calendar read drain", "signup step drain", "discord shutdown"}
+var drainSteps = []string{"http shutdown", "audit drain", "calendar read drain", "signup step drain", "visitor action drain", "discord shutdown"}
 
 // One background service whose Stop never returns must not keep the HTTP
 // shutdown, the two drains or the Discord wait from running.
@@ -388,6 +389,7 @@ func TestShutdown_StepsKeepTheirOwnDeadlines(t *testing.T) {
 	seq.drainAuditWrites = record("audit")
 	seq.drainCalendarFeedReadWrites = record("calendar")
 	seq.drainSignupStepWrites = record("signup steps")
+	seq.drainVisitorActionWrites = record("visitor actions")
 	seq.shutdownDiscord = record("discord")
 
 	start := time.Now()
@@ -406,6 +408,7 @@ func TestShutdown_StepsKeepTheirOwnDeadlines(t *testing.T) {
 	}
 	assert.Equal(t, deadlines["audit"], deadlines["calendar"], "the drains share one deadline")
 	assert.Equal(t, deadlines["audit"], deadlines["signup steps"], "the drains share one deadline")
+	assert.Equal(t, deadlines["audit"], deadlines["visitor actions"], "the drains share one deadline")
 }
 
 // A sequence built without a stop timeout gives the services the production
