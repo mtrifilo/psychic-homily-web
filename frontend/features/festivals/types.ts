@@ -110,6 +110,8 @@ export function getLineupOrderLine(
   switch (lineupOrder) {
     case 'source':
       return 'Listed in poster order.'
+    case 'set_time':
+      return 'Listed by set time.'
     case 'unknown':
       return 'Listed A to Z. The poster order is not known.'
     default:

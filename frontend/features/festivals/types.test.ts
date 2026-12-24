@@ -82,6 +82,7 @@ describe('getBillingTierLabel', () => {
 describe('getLineupOrderLine', () => {
   it('names the order each stored value stands for', () => {
     expect(getLineupOrderLine('source')).toBe('Listed in poster order.')
+    expect(getLineupOrderLine('set_time')).toBe('Listed by set time.')
     expect(getLineupOrderLine('unknown')).toBe(
       'Listed A to Z. The poster order is not known.'
     )

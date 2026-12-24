@@ -121,6 +121,7 @@ describe('FestivalLineup', () => {
 
   it.each([
     ['source', 'Listed in poster order.'],
+    ['set_time', 'Listed by set time.'],
     ['unknown', 'Listed A to Z. The poster order is not known.'],
   ])('says where the order comes from for %s', (lineupOrder, line) => {
     render(<FestivalLineup artists={[makeArtist()]} lineupOrder={lineupOrder} />)
