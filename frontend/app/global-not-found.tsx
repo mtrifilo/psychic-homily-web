@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import { AppDocument } from '@/components/layout/AppDocument'
+import { NotFoundSlot } from '@/components/layout/NotFoundSlot'
 import { PrerenderedPathname } from '@/components/layout/PrerenderedPathname'
 import { SiteFrame } from '@/components/layout/SiteFrame'
 import { SessionProviders } from '@/components/layout/providers'
@@ -29,16 +30,19 @@ export const metadata: Metadata = {
  * That rules out `<AuthHydrator>`: the header starts out as it does for a
  * viewer who is not known yet, and the profile read in the browser settles it.
  *
+ * Next treats this component as the root layout of the not-found route and
+ * passes it the page slot; `NotFoundSlot` says why it must render that.
+ *
  * `app/not-found.tsx` still renders inside the root layout when a page of a
  * matched route calls `notFound()`.
  */
-export default function GlobalNotFound() {
+export default function GlobalNotFound({ children }: { children: React.ReactNode }) {
   return (
     <AppDocument>
       <PrerenderedPathname>
         <SessionProviders>
           <SiteFrame>
-            <NotFound />
+            <NotFoundSlot notFound={<NotFound />}>{children}</NotFoundSlot>
           </SiteFrame>
         </SessionProviders>
       </PrerenderedPathname>

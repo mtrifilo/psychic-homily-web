@@ -41,7 +41,8 @@
       "steps": [
         { "action": "click", "target": { "role": "link", "name": "Browse shows", "exact": true } },
         { "action": "expect", "check": "url", "path": "/shows" },
-        { "action": "expect", "check": "visible", "target": { "role": "heading", "nameMatches": "[Ss]hows", "nth": 0 } }
+        { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "Upcoming Shows", "exact": true } },
+        { "action": "expect", "check": "absent", "target": { "role": "heading", "name": "404", "exact": true } }
       ]
     }
   ],

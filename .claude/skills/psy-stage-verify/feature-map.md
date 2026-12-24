@@ -638,7 +638,8 @@ Notes: Two past catalogue shows at The Rebel Lounge on stage, both verified-venu
 
 1. `click role=link name="Browse shows"`
 2. `expect url path=/shows`
-3. `expect visible role=heading name~/[Ss]hows/ nth=0`
+3. `expect visible role=heading name="Upcoming Shows"`
+4. `expect absent role=heading name="404"`
 
 **Covers** `frontend/app/global-not-found.tsx`, `frontend/app/not-found.tsx`, `frontend/app/layout.tsx`, `frontend/components/layout/{AppDocument,SiteFrame,PrerenderedPathname}.tsx`
 
