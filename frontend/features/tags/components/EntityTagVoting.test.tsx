@@ -100,6 +100,10 @@ describe('EntityTagList failed vote', () => {
     const sheet = await screen.findByTestId('entity-tag-list-mobile-sheet')
     await user.click(within(sheet).getByRole('button', { name: 'Upvote shoegaze' }))
     expect(await within(sheet).findByRole('alert')).toHaveTextContent(VOTE_FAILED)
+
+    await user.click(within(sheet).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(sheet).not.toBeInTheDocument())
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })
 

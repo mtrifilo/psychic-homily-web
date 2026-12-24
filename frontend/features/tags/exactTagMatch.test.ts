@@ -37,6 +37,18 @@ describe('findExactTag', () => {
     expect(findExactTag(typed, [tag(1, name)])).toBeUndefined()
   })
 
+  it('ignores every character the server ignores', () => {
+    const ignored = [
+      ...' \t\r\n!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~',
+      ...'\u00a0\u2010\u2011\u2012\u2013\u2014\u2018\u2019\u201c\u201d',
+    ]
+    const kept = ignored.filter(
+      ch => !findExactTag('postpunk', [tag(1, `post${ch}punk`)])
+    )
+    expect(kept).toEqual([])
+    expect(findExactTag('postpunk', [tag(1, 'post\u00e9punk')])).toBeUndefined()
+  })
+
   it('takes the alias the search credited, but not a partial one', () => {
     expect(findExactTag('hiphop', [tag(1, 'rap', 'hip hop')])?.id).toBe(1)
     expect(findExactTag('hip', [tag(1, 'rap', 'hip hop')])).toBeUndefined()

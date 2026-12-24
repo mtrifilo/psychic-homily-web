@@ -107,11 +107,11 @@ vi.mock('../hooks', () => ({
     error: mockAddMutationError,
   }),
   useVoteOnTag: () => ({
-    mutate: vi.fn(),
+    mutateAsync: () => Promise.resolve(),
     isPending: false,
   }),
   useRemoveTagVote: () => ({
-    mutate: vi.fn(),
+    mutateAsync: () => Promise.resolve(),
     isPending: false,
   }),
   useSearchTags: () => ({

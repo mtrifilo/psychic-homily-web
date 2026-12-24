@@ -143,7 +143,7 @@ export function EntityTagList({
   const { data, isLoading } = useEntityTags(entityType, entityId)
   const voteMutation = useVoteOnTag()
   const removeVoteMutation = useRemoveTagVote()
-  const [voteFailed, setVoteFailed] = useState(false)
+  const [voteFailedTagId, setVoteFailedTagId] = useState<number | null>(null)
   const [addDialogOpen, setAddDialogOpen] = useState(false)
   const [sheetOpen, setSheetOpen] = useState(false)
   const [expanded, setExpanded] = useState(false)
@@ -212,14 +212,14 @@ export function EntityTagList({
     const newVote = isUpvote ? 1 : -1
     const target = { tagId: tag.tag_id, entityType, entityId }
 
-    setVoteFailed(false)
+    setVoteFailedTagId(null)
     // The promise, not the mutation's own error: that one follows only the
     // latest vote, so a second vote would hide the first one's failure.
     const saved =
       currentVote === newVote
         ? removeVoteMutation.mutateAsync(target)
         : voteMutation.mutateAsync({ ...target, is_upvote: isUpvote })
-    saved.catch(() => setVoteFailed(true))
+    saved.catch(() => setVoteFailedTagId(tag.tag_id))
   }
 
   // Focus goes to the heading of the list the tag left. A neighbouring chip
@@ -241,7 +241,9 @@ export function EntityTagList({
 
   const handleSheetOpenChange = (nextOpen: boolean) => {
     setSheetOpen(nextOpen)
-    if (!nextOpen) setQuestion(null)
+    if (nextOpen) return
+    setQuestion(null)
+    setVoteFailedTagId(null)
   }
 
   const chipProps = (tag: EntityTag, list: ChipList) => ({
@@ -298,7 +300,7 @@ export function EntityTagList({
     </button>
   ) : null
 
-  const voteError = voteFailed ? (
+  const voteError = sortedTags.some(t => t.tag_id === voteFailedTagId) ? (
     <p role="alert" className="text-sm text-destructive">
       Could not save your vote. Try again.
     </p>
@@ -965,6 +967,9 @@ function AddTagForm({
   // An id, not a position: a refetch can reorder the results under it.
   const [highlightedId, setHighlightedId] = useState<number | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
+  // The text Enter was pressed on before its results arrived. Any later choice
+  // or edit withdraws it.
+  const earlyEnterRef = useRef<string | null>(null)
   const listboxId = useId()
   const createCategoryId = useId()
   const {
@@ -985,6 +990,11 @@ function AddTagForm({
     return () => clearTimeout(timer)
   }, [searchQuery])
 
+  const resetPick = () => {
+    setHighlightedId(null)
+    earlyEnterRef.current = null
+  }
+
   // Select a filter category and mirror it into the create category, so a
   // newly-created tag defaults to the category the user is filtering by.
   // React 19.2: this interaction-triggered sync lives in the event handler
@@ -998,7 +1008,7 @@ function AddTagForm({
   // submits it anyway. Both read DESCRIPTIVE_TAG_CATEGORIES.
   const handleSelectFilterCategory = (cat: string) => {
     setFilterCategory(cat)
-    setHighlightedId(null)
+    resetPick()
     if (cat) {
       setCreateCategory(cat)
     }
@@ -1064,6 +1074,7 @@ function AddTagForm({
     const count = filteredResults.length
     const from = highlightedIndex === -1 && step === -1 ? 0 : highlightedIndex
     const next = filteredResults[(from + step + count) % count]
+    earlyEnterRef.current = null
     setHighlightedId(next.id)
     document
       .getElementById(optionId(next))
@@ -1071,8 +1082,10 @@ function AddTagForm({
   }
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    // These keys belong to the input method while it is composing.
-    if (e.nativeEvent.isComposing) return
+    // These keys belong to the input method while it is composing. Safari ends
+    // the composition before the Enter that accepted it, and marks that Enter
+    // only with key code 229.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return
 
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       if (!isSearching || filteredResults.length === 0) return
@@ -1083,11 +1096,25 @@ function AddTagForm({
 
     if (e.key !== 'Enter') return
     e.preventDefault()
-    if (addMutation.isPending || !isSearching) return
+    if (addMutation.isPending) return
 
     const picked = highlightedTag ?? exactMatch
-    if (picked && !existingTagIds.includes(picked.id)) handleSelectTag(picked)
+    if (picked) {
+      if (!existingTagIds.includes(picked.id)) handleSelectTag(picked)
+    } else if (!resultsAnswerTyped || !searchResults) {
+      earlyEnterRef.current = typedName
+      setDebouncedQuery(typedName)
+    }
   }
+
+  useEffect(() => {
+    if (!searchResults || !resultsAnswerTyped) return
+    const wasEntered = earlyEnterRef.current === typedName
+    earlyEnterRef.current = null
+    if (wasEntered && exactMatch && !existingTagIds.includes(exactMatch.id)) {
+      handleSelectTag(exactMatch)
+    }
+  })
 
   return (
     <div className="space-y-4">
@@ -1106,7 +1133,7 @@ function AddTagForm({
           value={searchQuery}
           onChange={e => {
             setSearchQuery(e.target.value)
-            setHighlightedId(null)
+            resetPick()
           }}
           onKeyDown={handleKeyDown}
           placeholder="Search tags or type a new one..."
@@ -1118,7 +1145,7 @@ function AddTagForm({
             onClick={() => {
               setSearchQuery('')
               setDebouncedQuery('')
-              setHighlightedId(null)
+              resetPick()
             }}
             className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
             aria-label="Clear search"
@@ -1193,6 +1220,7 @@ function AddTagForm({
             type="button"
             onClick={() => {
               inputRef.current?.focus()
+              earlyEnterRef.current = null
               void retrySearch()
             }}
             className="underline hover:no-underline"

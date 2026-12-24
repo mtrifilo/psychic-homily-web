@@ -1,6 +1,6 @@
 import React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithProviders } from '@/test/utils'
 import type { TagListItem } from '../types'
@@ -105,6 +105,26 @@ describe('AddTagDialog Enter', () => {
     await waitFor(() => expect(added()).toEqual([{ tag_id: 9 }]))
   })
 
+  it('adds the exact match when pressed before the results arrive', async () => {
+    const { user } = await type('indie')
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(added()).toEqual([{ tag_id: 2 }]))
+  })
+
+  it('forgets an early press once the text is edited', async () => {
+    let answer = () => {}
+    search = () =>
+      new Promise(resolve => {
+        answer = () => resolve({ tags: [INDIE] })
+      })
+    const { user } = await type('indie')
+    await user.keyboard('{Enter}x{Backspace}')
+    answer()
+    await findOption(/indie/)
+    await act(() => new Promise(resolve => setTimeout(resolve, 20)))
+    expect(added()).toEqual([])
+  })
+
   it('does nothing on a partial match', async () => {
     const { user } = await type('ind')
     await findOption(/indie rock/)
@@ -167,11 +187,15 @@ describe('AddTagDialog arrow keys', () => {
     expect(added()).toEqual([])
   })
 
-  it('leaves the keys to an input method that is composing', async () => {
+  it.each([{ isComposing: true }, { keyCode: 229 }])(
+    'leaves the keys to an input method that is composing (%o)',
+    async composing => {
     const { field } = await type('indie')
     await findOption(/indie rock/)
-    fireEvent.keyDown(field, { key: 'ArrowDown', isComposing: true })
-    fireEvent.keyDown(field, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(field, { key: 'ArrowDown', ...composing })
+    fireEvent.keyDown(field, { key: 'Enter', ...composing })
+    // The request leaves a tick after the key that asked for it.
+    await act(() => new Promise(resolve => setTimeout(resolve, 20)))
     expect(highlighted()).toEqual([])
     expect(added()).toEqual([])
   })

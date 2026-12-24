@@ -18,6 +18,10 @@ function foldTagText(text: string): string {
  * credited, or undefined when it only partly matches. A name as typed wins over
  * another spelling of a name, which wins over an alias.
  *
+ * It can see an alias only where the search credits one, and the search does
+ * not when the tag's own name also contains the text: "electro" typed for
+ * "electronic" with that alias reads here as a partial match.
+ *
  * Text that folds to fewer than two characters is compared as typed: "c++" is
  * not the tag "c".
  */

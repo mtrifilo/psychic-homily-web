@@ -142,7 +142,7 @@ function TagDetailContent({
 
   const isUsed = tag.usage_count > 0
   const {
-    data: intersection,
+    data: loadedIntersection,
     isError: groupsErrored,
     refetch: retryGroups,
   } = useTagIntersection(
@@ -152,8 +152,21 @@ function TagDetailContent({
     // would all be empty and the endpoint resolves the slug anyway.
     { enabled: isUsed }
   )
+  // While a failed read is retried the query offers the previous tags' result
+  // as its placeholder, which would show an unfiltered page under a filter.
+  // Kept per set of tags, so changing the filter ends it.
+  const [retryingSlugs, setRetryingSlugs] = useState<string | null>(null)
+  const slugsKey = intersectionSlugs.join(',')
+  const isRetrying = retryingSlugs === slugsKey
+  const intersection = isRetrying ? undefined : loadedIntersection
+  const handleRetryGroups = async () => {
+    setRetryingSlugs(slugsKey)
+    await retryGroups()
+    setRetryingSlugs((current) => (current === slugsKey ? null : current))
+  }
+
   // A failed refresh of sections already on screen keeps them.
-  const groupsFailed = groupsErrored && !intersection
+  const groupsFailed = groupsErrored && !intersection && !isRetrying
   const groupsPending = isUsed && !intersection && !groupsFailed
 
   // Reorder the backend's canonical groups into the design's fixed display
@@ -283,7 +296,7 @@ function TagDetailContent({
       </header>
 
       {/* Active-pivot chip row: shows the added tags + a clear control. */}
-      {isFiltering && (intersection || groupsFailed) && (
+      {isFiltering && (intersection || groupsFailed || isRetrying) && (
         <ActiveFilterBar
           baseTag={{ slug, name: tag.name }}
           // A failed read has no names, and an added tag can be what fails it,
@@ -308,7 +321,7 @@ function TagDetailContent({
       ) : groupsFailed ? (
         <SectionsErrorState
           tagName={tag.name}
-          onRetry={() => void retryGroups()}
+          onRetry={() => void handleRetryGroups()}
         />
       ) : sections.length > 0 ? (
         <div className="space-y-8" data-testid="tag-sections">

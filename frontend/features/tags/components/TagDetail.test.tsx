@@ -741,10 +741,6 @@ describe('TagDetail', () => {
     expect(lastCall?.[2]).toEqual({ enabled: false })
   })
 
-  // The pivot picker's blur delay used to be an untracked `setTimeout`, so it
-  // still fired ~150ms after unmount and called `setOpen` into a torn-down
-  // React DOM. Under vitest that lands after jsdom teardown and throws
-  // `ReferenceError: window is not defined`, failing the whole run.
   // ── Sections that fail to load ──
 
   it('says the list could not be loaded, and retries, instead of calling the tag unused', async () => {
@@ -818,6 +814,55 @@ describe('TagDetail', () => {
     expect(mockReplace).toHaveBeenCalledWith('/tags/shoegaze', { scroll: false })
   })
 
+  it('does not pass off the previous tags\' sections as the filter result while retrying', async () => {
+    mockSearchParams = new URLSearchParams('with=ambient')
+    mockUseTagDetail.mockReturnValue({
+      data: makeTagDetail(),
+      isLoading: false,
+      error: null,
+    })
+    let finish = () => {}
+    const failed = {
+      data: undefined,
+      isError: true,
+      refetch: () => {
+        // What the query reports once a failed read with a predecessor restarts.
+        mockUseTagIntersection.mockReturnValue({
+          data: makeIntersection({
+            groups: [
+              {
+                entity_type: 'artist',
+                count: 1,
+                preview: [
+                  { entity_type: 'artist', entity_id: 1, name: 'Slowdive', slug: 'slowdive' },
+                ],
+              },
+            ],
+          }),
+          isError: false,
+        })
+        return new Promise<void>((resolve) => {
+          finish = resolve
+        })
+      },
+    }
+    mockUseTagIntersection.mockReturnValue(failed)
+    renderWithProviders(<TagDetail slug="shoegaze" />)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(screen.queryByText('Slowdive')).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Remove ambient filter' })
+    ).toBeInTheDocument()
+
+    finish()
+    expect(await screen.findByText('Slowdive')).toBeInTheDocument()
+  })
+
+  // The pivot picker's blur delay used to be an untracked `setTimeout`, so it
+  // still fired ~150ms after unmount and called `setOpen` into a torn-down
+  // React DOM. Under vitest that lands after jsdom teardown and throws
+  // `ReferenceError: window is not defined`, failing the whole run.
   it('leaves no pending pivot-picker blur timer behind on unmount', () => {
     mockUseTagDetail.mockReturnValue({
       data: makeTagDetail(),
