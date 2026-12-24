@@ -9,6 +9,7 @@ import {
   getFestivalStatusLabel,
   getBillingTierLabel,
   formatFestivalLocation,
+  getLineupOrderLine,
   formatFestivalDateRange,
   formatFestivalDates,
 } from './types'
@@ -78,6 +79,22 @@ describe('getBillingTierLabel', () => {
   })
 })
 
+describe('getLineupOrderLine', () => {
+  it('names the order each stored value stands for', () => {
+    expect(getLineupOrderLine('source')).toBe('Listed in poster order.')
+    expect(getLineupOrderLine('unknown')).toBe(
+      'Listed A to Z. The poster order is not known.'
+    )
+  })
+
+  it.each(['some_new_order', '', null, undefined])(
+    'says nothing for %s, which it cannot name',
+    (value) => {
+      expect(getLineupOrderLine(value)).toBeNull()
+    }
+  )
+})
+
 describe('formatFestivalLocation', () => {
   it('returns null when nothing is set', () => {
     expect(
@@ -108,7 +125,7 @@ describe('formatFestivalLocation', () => {
         city: 'Phoenix',
         state: 'AZ',
       })
-    ).toBe('Hance Park — Phoenix, AZ')
+    ).toBe('Hance Park · Phoenix, AZ')
   })
 })
 

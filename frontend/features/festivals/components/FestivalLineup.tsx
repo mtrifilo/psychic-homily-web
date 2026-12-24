@@ -2,18 +2,22 @@
 
 import { useMemo } from 'react'
 import Link from 'next/link'
+import { SectionHeader } from '@/components/shared'
 import { cn } from '@/lib/utils'
 import type { FestivalArtist, BillingTier } from '../types'
 import {
   BILLING_TIER_ORDER,
   displayBillingTier,
   getBillingTierLabel,
+  getLineupOrderLine,
 } from '../types'
 
 interface FestivalLineupProps {
   artists: FestivalArtist[]
   /** If true, group by day_date before billing tier */
   multiDay?: boolean
+  /** The festival's stored `lineup_order`. */
+  lineupOrder?: string
 }
 
 interface TierGroup {
@@ -72,6 +76,39 @@ function groupArtistsByHighestTier(artists: FestivalArtist[]): TierGroup[] {
     .filter((group) => group.artists.length > 0)
 }
 
+interface StageGroup {
+  /** Null when the source gives no stage for these acts. */
+  stage: string | null
+  artists: FestivalArtist[]
+}
+
+/**
+ * Splits acts by stage, stages in the order they first appear and acts with no
+ * stage last. A list where no act has a stage is one group.
+ */
+function groupByStage(artists: FestivalArtist[]): StageGroup[] {
+  const byStage = new Map<string, FestivalArtist[]>()
+  const noStage: FestivalArtist[] = []
+
+  for (const artist of artists) {
+    const stage = artist.stage?.trim()
+    if (!stage) {
+      noStage.push(artist)
+      continue
+    }
+    const onStage = byStage.get(stage)
+    if (onStage) onStage.push(artist)
+    else byStage.set(stage, [artist])
+  }
+
+  const groups: StageGroup[] = Array.from(byStage, ([stage, onStage]) => ({
+    stage,
+    artists: onStage,
+  }))
+  if (noStage.length > 0) groups.push({ stage: null, artists: noStage })
+  return groups
+}
+
 /**
  * Format a day date for display as a day header.
  */
@@ -88,10 +125,15 @@ function formatDayLabel(dateStr: string): string {
  * Lineup display grouped by the billing level the source states. Headliners
  * get large text; acts with no stated level keep the API's order (the
  * source's order, else A to Z) under no heading, so the page never shows a
- * level nobody stated; DJs and hosts are listed under their role.
+ * level nobody stated, split by stage when stages are known; DJs and hosts are
+ * listed under their role. Every act is listed, however long the lineup.
  * Artists are links to their artist pages.
  */
-export function FestivalLineup({ artists, multiDay = false }: FestivalLineupProps) {
+export function FestivalLineup({
+  artists,
+  multiDay = false,
+  lineupOrder,
+}: FestivalLineupProps) {
   const dayGroups = useMemo((): DayGroup[] => {
     if (!multiDay) {
       return [
@@ -132,7 +174,7 @@ export function FestivalLineup({ artists, multiDay = false }: FestivalLineupProp
     if (unassigned.length > 0) {
       groups.push({
         date: null,
-        label: 'Additional Artists',
+        label: 'Day not known',
         tiers: groupByTier(unassigned),
       })
     }
@@ -144,82 +186,116 @@ export function FestivalLineup({ artists, multiDay = false }: FestivalLineupProp
     return null
   }
 
-  return (
-    <div className="space-y-8">
-      {dayGroups.map((day, dayIdx) => (
-        <div key={day.date ?? `day-${dayIdx}`}>
-          {day.label && (
-            <h3 className="text-lg font-semibold mb-4 pb-2 border-b border-border/50">
-              {day.label}
-            </h3>
-          )}
+  const orderLine = getLineupOrderLine(lineupOrder)
 
-          <div className="space-y-6">
-            {day.tiers.map(tierGroup => (
-              <TierSection key={tierGroup.tier} tierGroup={tierGroup} />
-            ))}
+  return (
+    <section>
+      <SectionHeader title="Lineup" as="h2" size="md" />
+      {orderLine && (
+        <p className="text-xs text-muted-foreground">{orderLine}</p>
+      )}
+      <div className="mt-6 space-y-8">
+        {dayGroups.map((day, dayIdx) => (
+          <div key={day.date ?? `day-${dayIdx}`}>
+            {day.label && (
+              <h3 className="text-lg font-semibold mb-4 pb-2 border-b border-border/50">
+                {day.label}
+              </h3>
+            )}
+
+            <div className="space-y-6">
+              {day.tiers.map(tierGroup => (
+                <TierSection key={tierGroup.tier} tierGroup={tierGroup} />
+              ))}
+            </div>
           </div>
-        </div>
-      ))}
-    </div>
+        ))}
+      </div>
+    </section>
   )
 }
+
+const groupLabelClass = 'mb-3 text-xs font-medium text-muted-foreground'
 
 function TierSection({ tierGroup }: { tierGroup: TierGroup }) {
   const { tier, artists } = tierGroup
 
-  return (
-    <div>
-      {tier !== 'not_stated' && (
-        <h4
-          className={cn(
-            'mb-3',
-            tier === 'headliner'
-              ? 'text-xs font-bold text-link'
-              : 'text-xs font-medium text-muted-foreground/70'
-          )}
-        >
-          {getBillingTierLabel(tier)}
-        </h4>
-      )}
-
-      <div
-        className={cn(
-          'flex flex-wrap items-baseline',
-          tier === 'headliner' ? 'gap-x-6 gap-y-2' : 'gap-x-3 gap-y-1'
-        )}
-      >
-        {artists.map((artist, idx) => (
-          <span key={artist.id} className="inline-flex items-baseline">
-            <Link
-              href={artist.artist_slug ? `/artists/${artist.artist_slug}` : '#'}
-              className={cn(
-                'transition-colors hover:text-link',
-                tier === 'headliner' &&
-                  'text-xl md:text-2xl font-black text-foreground',
-                tier === 'not_stated' &&
-                  'text-base font-semibold text-foreground/80',
-                (tier === 'dj' || tier === 'host') &&
-                  'text-sm font-normal text-muted-foreground'
-              )}
-            >
-              {artist.artist_name}
-            </Link>
-            {idx < artists.length - 1 && (
-              <span
-                className={cn(
-                  'mx-1 select-none',
-                  tier === 'headliner'
-                    ? 'text-primary/30 text-xl'
-                    : 'text-muted-foreground/20 text-sm'
-                )}
-              >
-                {'\u00b7'}
-              </span>
+  if (tier === 'not_stated') {
+    const stages = groupByStage(artists)
+    const stagesKnown = stages.some((group) => group.stage !== null)
+    return (
+      <div className="space-y-6">
+        {stages.map(({ stage, artists: stageArtists }) => (
+          <div key={stage ?? 'stage-not-known'}>
+            {stagesKnown && (
+              <h4 className={groupLabelClass}>{stage ?? 'Stage not known'}</h4>
             )}
-          </span>
+            <ActLine tier={tier} artists={stageArtists} />
+          </div>
         ))}
       </div>
+    )
+  }
+
+  const label = getBillingTierLabel(tier)
+  return (
+    <div>
+      <h4
+        className={
+          tier === 'headliner' ? 'mb-3 text-xs font-bold text-link' : groupLabelClass
+        }
+      >
+        {tier === 'headliner' && artists.length > 1 ? `${label}s` : label}
+      </h4>
+      <ActLine tier={tier} artists={artists} />
+    </div>
+  )
+}
+
+function ActLine({
+  tier,
+  artists,
+}: {
+  tier: BillingTier
+  artists: FestivalArtist[]
+}) {
+  return (
+    <div
+      className={cn(
+        'flex flex-wrap items-baseline',
+        tier === 'headliner' ? 'gap-x-6 gap-y-2' : 'gap-x-1 gap-y-1'
+      )}
+    >
+      {artists.map((artist, idx) => (
+        <span key={artist.id} className="min-w-0 break-words">
+          <Link
+            href={artist.artist_slug ? `/artists/${artist.artist_slug}` : '#'}
+            className={cn(
+              'transition-colors hover:text-link',
+              tier === 'headliner' &&
+                'text-xl md:text-2xl font-black text-foreground',
+              tier === 'not_stated' &&
+                'text-base font-semibold text-foreground',
+              (tier === 'dj' || tier === 'host') &&
+                'text-sm font-normal text-muted-foreground'
+            )}
+          >
+            {artist.artist_name}
+          </Link>
+          {idx < artists.length - 1 && (
+            <span
+              className={cn(
+                'ml-1 select-none',
+                tier === 'headliner'
+                  ? 'text-primary/30 text-xl'
+                  : 'text-muted-foreground text-sm'
+              )}
+            >
+              {'\u00b7'}
+            </span>
+          )}
+        </span>
+      ))}
     </div>
   )
 }

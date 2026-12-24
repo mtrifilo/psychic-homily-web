@@ -5,13 +5,16 @@ import * as Sentry from '@sentry/nextjs'
 import { Loader2 } from 'lucide-react'
 import { HydrationBoundary } from '@tanstack/react-query'
 import { FestivalDetail } from '@/features/festivals/components'
-import type { FestivalDetail as FestivalDetailData } from '@/features/festivals/types'
+import type {
+  FestivalDetail as FestivalDetailData,
+  FestivalsListResponse,
+} from '@/features/festivals/types'
 import { API_BASE_URL } from '@/lib/api-base'
 import { reportServerFetchFailure } from '@/lib/ssr/reportServerFetchFailure'
 import { festivalDescription } from '@/lib/seo/entitySnippets'
 import { serverReadHeaders } from '@/lib/ssr/serverReadHeaders'
 import { queryKeys } from '@/lib/queryClient'
-import { prefetchEntity } from '@/lib/query-hydration'
+import { prefetchEntities } from '@/lib/query-hydration'
 
 interface FestivalPageProps {
   params: Promise<{ slug: string }>
@@ -20,7 +23,7 @@ interface FestivalPageProps {
 /**
  * Wrapped with `React.cache()` so `generateMetadata` and the page body
  * share ONE backend fetch per request instead of two. The result also
- * seeds the TanStack Query cache via `prefetchEntity` below, eliminating
+ * seeds the TanStack Query cache via `prefetchEntities` below, eliminating
  * the client-side refetch on first paint.
  */
 const getFestival = cache(async (slug: string): Promise<FestivalDetailData | null> => {
@@ -48,6 +51,39 @@ const getFestival = cache(async (slug: string): Promise<FestivalDetailData | nul
   }
   return null
 })
+
+/**
+ * Every stored year of the series, for the year strip in the header. Read on
+ * the server so the strip is in the first paint: arriving later it would push
+ * the lineup down. Null on failure, which leaves the read to the client.
+ */
+async function getSeriesEditions(
+  seriesSlug: string
+): Promise<FestivalsListResponse | null> {
+  try {
+    const res = await fetch(
+      `${API_BASE_URL}/festivals?series_slug=${encodeURIComponent(seriesSlug)}`,
+      { headers: serverReadHeaders(), next: { revalidate: 3600 } }
+    )
+    if (res.ok) {
+      return await res.json()
+    }
+    reportServerFetchFailure({
+      response: res,
+      service: 'festival-page',
+      pathFamily: '/festivals',
+      notFoundIsAnswer: false,
+      context: { seriesSlug },
+    })
+  } catch (error) {
+    Sentry.captureException(error, {
+      level: 'error',
+      tags: { service: 'festival-page' },
+      extra: { seriesSlug },
+    })
+  }
+  return null
+}
 
 export async function generateMetadata({
   params,
@@ -112,10 +148,15 @@ export default async function FestivalPage({ params }: FestivalPageProps) {
     notFound()
   }
 
-  const dehydratedState = await prefetchEntity(
-    queryKeys.festivals.detail(slug),
-    festivalData,
-  )
+  const dehydratedState = await prefetchEntities([
+    { queryKey: queryKeys.festivals.detail(slug), data: festivalData },
+    {
+      queryKey: queryKeys.festivals.list({
+        seriesSlug: festivalData.series_slug,
+      }),
+      data: await getSeriesEditions(festivalData.series_slug),
+    },
+  ])
 
   return (
     <HydrationBoundary state={dehydratedState}>

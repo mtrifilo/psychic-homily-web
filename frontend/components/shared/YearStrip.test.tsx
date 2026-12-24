@@ -266,4 +266,47 @@ describe('YearStrip', () => {
     renderStrip({ className: 'mb-4' })
     expect(screen.getByTestId('year-strip').className).toContain('mb-4')
   })
+
+  describe('for years that each have their own page', () => {
+    it('leads with plain text when there is no all-years view', () => {
+      renderStrip({ allYearsHref: undefined, allYearsLabel: 'Years' })
+      expect(screen.getByText('Years')).toBeInTheDocument()
+      expect(screen.queryByRole('link', { name: 'Years' })).not.toBeInTheDocument()
+      expect(screen.getAllByRole('link')).toHaveLength(3)
+    })
+
+    it('keeps a year with nothing in it when asked to', () => {
+      renderStrip({
+        keepEmptyYears: true,
+        years: [...years, { year: 2023, count: 0, href: '/festivals/x-2023' }],
+      })
+      expect(screen.getByRole('link', { name: '2023 (0)' })).toBeInTheDocument()
+    })
+
+    it('folds the tail only from sm up, and unfolds it', async () => {
+      const user = userEvent.setup()
+      renderStrip({ scrollAllOnPhone: true, collapseAfter: 1 })
+      const tail = screen.getByRole('link', { name: '2024 (98)' }).closest('li')
+      expect(tail).not.toHaveAttribute('hidden')
+      expect(tail).toHaveClass('sm:hidden')
+      await user.click(screen.getByRole('button', { name: /older/ }))
+      expect(tail).not.toHaveClass('sm:hidden')
+    })
+
+    it('opens scrolled so the current year is centred', () => {
+      const rect = vi
+        .spyOn(Element.prototype, 'getBoundingClientRect')
+        .mockImplementation(function (this: Element) {
+          return this.tagName === 'NAV'
+            ? new DOMRect(16, 0, 300, 16)
+            : new DOMRect(516, 0, 40, 16)
+        })
+      try {
+        renderStrip({ scrollAllOnPhone: true, currentYear: 2024 })
+        expect(screen.getByTestId('year-strip').scrollLeft).toBe(370)
+      } finally {
+        rect.mockRestore()
+      }
+    })
+  })
 })

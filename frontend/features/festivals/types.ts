@@ -99,6 +99,24 @@ export function getBillingTierLabel(tier: string): string {
   return BILLING_TIER_LABELS[displayBillingTier(tier)]
 }
 
+/**
+ * The sentence that says where a lineup's order comes from, or null for an
+ * order this build cannot name: the page then says nothing rather than state
+ * the wrong source.
+ */
+export function getLineupOrderLine(
+  lineupOrder: string | null | undefined
+): string | null {
+  switch (lineupOrder) {
+    case 'source':
+      return 'Listed in poster order.'
+    case 'unknown':
+      return 'Listed A to Z. The poster order is not known.'
+    default:
+      return null
+  }
+}
+
 export interface FestivalSocial {
   instagram?: string | null
   facebook?: string | null
@@ -126,6 +144,8 @@ export interface FestivalDetail {
   flyer_url: string | null
   status: string
   social: FestivalSocial | null
+  /** What the lineup's order means. Read through {@link getLineupOrderLine}. */
+  lineup_order: string
   artist_count: number
   venue_count: number
   created_at: string
@@ -217,7 +237,7 @@ export function formatFestivalLocation(festival: {
   } else if (festival.state) {
     parts.push(festival.state)
   }
-  return parts.length > 0 ? parts.join(' — ') : null
+  return parts.length > 0 ? parts.join(' · ') : null
 }
 
 /**

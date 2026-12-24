@@ -119,6 +119,69 @@ describe('FestivalLineup', () => {
     expect(screen.getByRole('heading', { level: 4 })).toHaveTextContent('Headliner')
   })
 
+  it.each([
+    ['source', 'Listed in poster order.'],
+    ['unknown', 'Listed A to Z. The poster order is not known.'],
+  ])('says where the order comes from for %s', (lineupOrder, line) => {
+    render(<FestivalLineup artists={[makeArtist()]} lineupOrder={lineupOrder} />)
+    expect(screen.getByRole('heading', { level: 2, name: 'Lineup' })).toBeInTheDocument()
+    expect(screen.getByText(line)).toBeInTheDocument()
+  })
+
+  it('shows no order line for a value it does not know', () => {
+    render(<FestivalLineup artists={[makeArtist()]} lineupOrder="some_new_order" />)
+    expect(screen.getByText('Artist One')).toBeInTheDocument()
+    expect(screen.queryByText(/listed/i)).not.toBeInTheDocument()
+  })
+
+  it('names the headliner group for how many it holds', () => {
+    render(
+      <FestivalLineup
+        artists={[
+          makeArtist({ id: 1, billing_tier: 'headliner' }),
+          makeArtist({ id: 2, billing_tier: 'headliner' }),
+        ]}
+      />
+    )
+    expect(screen.getByRole('heading', { level: 4 })).toHaveTextContent(/^Headliners$/)
+  })
+
+  it('lists every act of a long lineup', () => {
+    render(
+      <FestivalLineup
+        artists={Array.from({ length: 300 }, (_, i) =>
+          makeArtist({ id: i + 1, artist_name: `Act ${i + 1}` })
+        )}
+      />
+    )
+    expect(screen.getAllByRole('link')).toHaveLength(300)
+  })
+
+  it('splits acts with no stated level by stage once any stage is known', () => {
+    render(
+      <FestivalLineup
+        artists={[
+          makeArtist({ id: 1, artist_name: 'Top', billing_tier: 'headliner', stage: 'Main stage' }),
+          makeArtist({ id: 2, artist_name: 'Nowhere', stage: ' ' }),
+          makeArtist({ id: 3, artist_name: 'First', stage: 'Main stage' }),
+          makeArtist({ id: 4, artist_name: 'Second', stage: 'Second stage' }),
+          makeArtist({ id: 5, artist_name: 'Third', stage: 'Main stage' }),
+        ]}
+      />
+    )
+    expect(
+      screen.getAllByRole('heading', { level: 4 }).map((h) => h.textContent)
+    ).toEqual(['Headliner', 'Main stage', 'Second stage', 'Stage not known'])
+    expect(screen.getAllByRole('link').map((a) => a.textContent)).toEqual([
+      'Top', 'First', 'Third', 'Second', 'Nowhere',
+    ])
+  })
+
+  it('does not mention stages when none is known', () => {
+    render(<FestivalLineup artists={[makeArtist()]} />)
+    expect(screen.queryByText('Stage not known')).not.toBeInTheDocument()
+  })
+
   describe('multiDay grouping', () => {
     it('renders a day header per distinct day_date', () => {
       render(
@@ -156,17 +219,19 @@ describe('FestivalLineup', () => {
       consoleError.mockRestore()
     })
 
-    it('buckets day-less artists under an Additional Artists heading', () => {
+    it('buckets day-less artists under Day not known, after the days', () => {
       render(
         <FestivalLineup
           multiDay
           artists={[
-            makeArtist({ id: 1, artist_name: 'Scheduled', day_date: '2025-05-09' }),
-            makeArtist({ id: 2, artist_name: 'Unscheduled', day_date: null }),
+            makeArtist({ id: 1, artist_name: 'Unscheduled', day_date: null }),
+            makeArtist({ id: 2, artist_name: 'Scheduled', day_date: '2025-05-09' }),
           ]}
         />
       )
-      expect(screen.getByText('Additional Artists')).toBeInTheDocument()
+      expect(
+        screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
+      ).toEqual(['Friday, May 9', 'Day not known'])
       expect(screen.getByText('Unscheduled')).toBeInTheDocument()
     })
   })

@@ -1,6 +1,6 @@
 'use client'
 
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import Link from 'next/link'
 import { cn } from '@/lib/utils'
 import {
@@ -16,7 +16,10 @@ import {
 export interface YearStripEntry {
   /** Calendar year. Also the React key, so it must be unique in `years`. */
   year: number
-  /** Rows in that year. Entries at 0 are dropped: an empty year is a dead end. */
+  /**
+   * Rows in that year. Entries at 0 are dropped, because an empty year is a
+   * dead end, unless `keepEmptyYears` says otherwise.
+   */
   count: number
   /** Fully built href, anchors included. The consumer owns URL shape. */
   href: string
@@ -30,11 +33,14 @@ export interface YearStripProps {
   years: YearStripEntry[]
   /** Selected year, or `null`/omitted when the unfiltered "all years" view is active. */
   currentYear?: number | null
-  /** Href for the leading "all years" link. */
-  allYearsHref: string
+  /**
+   * Href for the leading "all years" link. Leave it out where no all-years view
+   * exists: the strip then leads with `allYearsLabel` as plain text.
+   */
+  allYearsHref?: string
   /** Accessible name for the `<nav>` landmark. Unique per page. */
   ariaLabel: string
-  /** Label for the leading link. Defaults to "All years". */
+  /** Leading label, a link when `allYearsHref` is set. Defaults to "All years". */
   allYearsLabel?: string
   /**
    * Hide years past this many behind an "older" disclosure. Off by default; set
@@ -43,6 +49,17 @@ export interface YearStripProps {
    * crawlers still reach them.
    */
   collapseAfter?: number
+  /**
+   * Keep years whose count is 0. For strips where each year has a page of its
+   * own, which exists whatever the count.
+   */
+  keepEmptyYears?: boolean
+  /**
+   * Below `sm`, show every year in the sideways-scrolling row (the
+   * `collapseAfter` disclosure applies from `sm` up) and open it scrolled to
+   * the current year.
+   */
+  scrollAllOnPhone?: boolean
   /** Fired with the target year (`null` for "all years") alongside navigation. */
   onNavigate?: (year: number | null) => void
   /** Extra classes on the `<nav>`. */
@@ -73,12 +90,15 @@ export function YearStrip({
   ariaLabel,
   allYearsLabel = 'All years',
   collapseAfter,
+  keepEmptyYears = false,
+  scrollAllOnPhone = false,
   onNavigate,
   className,
 }: YearStripProps) {
-  // A year with nothing in it navigates to an empty list, so it never renders.
-  // `> 0` also drops a NaN count rather than rendering "NaN".
-  const visibleYears = years.filter((entry) => entry.count > 0)
+  // Both comparisons also drop a NaN count rather than rendering "NaN".
+  const visibleYears = years.filter((entry) =>
+    keepEmptyYears ? entry.count >= 0 : entry.count > 0
+  )
 
   // A non-finite year is treated as "no year selected". Beyond rendering
   // sensibly, this keeps the tracked-year comparison below from comparing NaN
@@ -116,68 +136,99 @@ export function YearStrip({
     if (currentYearIsInTail) setExpanded(true)
   }
 
+  const navRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const nav = navRef.current
+    if (!scrollAllOnPhone || !nav) return
+    const current = nav.querySelector('[aria-current="page"]')
+    if (!current) return
+    // Moves only the strip. `scrollIntoView` would scroll the page as well.
+    const navBox = nav.getBoundingClientRect()
+    const box = current.getBoundingClientRect()
+    nav.scrollLeft +=
+      box.left - navBox.left - (navBox.width - box.width) / 2
+  }, [scrollAllOnPhone, selectedYear])
+
   if (visibleYears.length === 0) return null
 
   return (
     <nav
+      ref={navRef}
       aria-label={ariaLabel}
-      className={cn(navStripClass, className)}
+      className={cn(
+        navStripClass,
+        // A sideways-scrolling row clips below its line box, which is where
+        // the current year's underline is drawn.
+        scrollAllOnPhone && '-mb-1.5 pb-1.5',
+        className
+      )}
       data-testid="year-strip"
     >
       <ul
         id={yearListId}
         className={navStripListClass}
       >
-        <li>
-          <Link
-            href={allYearsHref}
-            aria-current={selectedYear === null ? 'page' : undefined}
-            onClick={(event) => {
-              if (isPlainNavigationClick(event)) onNavigate?.(null)
-            }}
-            className={cn(
-              navLinkClass,
-              selectedYear === null && navCurrentClass
-            )}
-          >
-            {allYearsLabel}
-          </Link>
-        </li>
-        {visibleYears.map((entry, index) => (
-          <li
-            key={entry.year}
-            // Collapsed years keep their href in the DOM for crawlers while
-            // `hidden` takes them out of the accessibility tree and tab order.
-            hidden={!expanded && index >= headCount}
-          >
-            <span aria-hidden="true" className={navStripSeparatorClass}>
-              ·
-            </span>
+        <li className={cn(!allYearsHref && 'text-muted-foreground')}>
+          {allYearsHref ? (
             <Link
-              href={entry.href}
-              aria-current={entry.year === selectedYear ? 'page' : undefined}
+              href={allYearsHref}
+              aria-current={selectedYear === null ? 'page' : undefined}
               onClick={(event) => {
-                if (isPlainNavigationClick(event)) onNavigate?.(entry.year)
+                if (isPlainNavigationClick(event)) onNavigate?.(null)
               }}
-              // Named explicitly so the count survives the breakpoint that
-              // hides it, and so name computation cannot drop the space
-              // between the year and its count (engines disagree about
-              // separators between sibling text elements). The visible text
-              // stays a subset of the name, so voice control still works.
-              aria-label={`${entry.year} (${formatCount(entry.count)})`}
               className={cn(
                 navLinkClass,
-                entry.year === selectedYear && navCurrentClass
+                selectedYear === null && navCurrentClass
               )}
             >
-              {entry.year}
-              {/* Counts are the first casualty of a narrow viewport. */}
-              <span className="hidden sm:inline">
-                {` (${formatCount(entry.count)})`}
-              </span>
+              {allYearsLabel}
             </Link>
-          </li>
-        ))}
+          ) : (
+            allYearsLabel
+          )}
+        </li>
+        {visibleYears.map((entry, index) => {
+          const isFolded = !expanded && index >= headCount
+          return (
+            <li
+              key={entry.year}
+              // Folded years keep their href in the DOM for crawlers while
+              // `display: none`, from the attribute or the class, takes them out
+              // of the accessibility tree and tab order.
+              hidden={isFolded && !scrollAllOnPhone}
+              className={cn(isFolded && scrollAllOnPhone && 'sm:hidden')}
+            >
+              {(allYearsHref || index > 0) && (
+                <span aria-hidden="true" className={navStripSeparatorClass}>
+                  ·
+                </span>
+              )}
+              <Link
+                href={entry.href}
+                aria-current={entry.year === selectedYear ? 'page' : undefined}
+                onClick={(event) => {
+                  if (isPlainNavigationClick(event)) onNavigate?.(entry.year)
+                }}
+                // Named explicitly so the count survives the breakpoint that
+                // hides it, and so name computation cannot drop the space
+                // between the year and its count (engines disagree about
+                // separators between sibling text elements). The visible text
+                // stays a subset of the name, so voice control still works.
+                aria-label={`${entry.year} (${formatCount(entry.count)})`}
+                className={cn(
+                  navLinkClass,
+                  entry.year === selectedYear && navCurrentClass
+                )}
+              >
+                {entry.year}
+                {/* Counts are the first casualty of a narrow viewport. */}
+                <span className="hidden sm:inline">
+                  {` (${formatCount(entry.count)})`}
+                </span>
+              </Link>
+            </li>
+          )
+        })}
       </ul>
       {isCollapsible ? (
         <button
@@ -185,7 +236,11 @@ export function YearStrip({
           aria-expanded={expanded}
           aria-controls={yearListId}
           onClick={() => setExpanded((open) => !open)}
-          className={cn(navLinkClass, 'whitespace-nowrap text-muted-foreground')}
+          className={cn(
+            navLinkClass,
+            'whitespace-nowrap text-muted-foreground',
+            scrollAllOnPhone && 'hidden sm:inline'
+          )}
         >
           {expanded ? 'fewer' : 'older'}
           <span aria-hidden="true">{expanded ? ' ▴' : ' ▾'}</span>
