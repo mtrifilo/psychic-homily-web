@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithProviders } from '@/test/utils'
 import type { FestivalDetail, FestivalListItem } from '../types'
@@ -16,6 +16,12 @@ vi.mock('../hooks/useFestivals', () => ({
   useFestivalVenues: (opts: unknown) => mockUseFestivalVenues(opts),
 }))
 
+const { removeEntry, updateEntry, searchArtists } = vi.hoisted(() => ({
+  removeEntry: vi.fn(),
+  updateEntry: vi.fn(),
+  searchArtists: { current: [] as unknown[] },
+}))
+
 // Admin mutation hooks. The factory is hoisted above module scope by vitest,
 // so the no-op return value is inlined rather than referencing an outer const.
 vi.mock('../hooks/useAdminFestivals', () => {
@@ -25,8 +31,8 @@ vi.mock('../hooks/useAdminFestivals', () => {
     useUpdateFestival: noopMutation,
     useDeleteFestival: noopMutation,
     useAddFestivalArtist: noopMutation,
-    useUpdateFestivalArtist: noopMutation,
-    useRemoveFestivalArtist: noopMutation,
+    useUpdateLineupEntry: () => ({ mutate: updateEntry, isPending: false }),
+    useRemoveLineupEntry: () => ({ mutate: removeEntry, isPending: false }),
     useAddFestivalVenue: noopMutation,
     useRemoveFestivalVenue: noopMutation,
   }
@@ -34,7 +40,7 @@ vi.mock('../hooks/useAdminFestivals', () => {
 
 // Search hooks pulled in by the lineup/venue management panels
 vi.mock('@/features/artists/hooks/useArtistSearch', () => ({
-  useArtistSearch: () => ({ data: { artists: [] as unknown[] }, isLoading: false }),
+  useArtistSearch: () => ({ data: { artists: searchArtists.current }, isLoading: false }),
 }))
 vi.mock('@/features/venues/hooks/useVenueSearch', () => ({
   useVenueSearch: () => ({ data: { venues: [] as unknown[] }, isLoading: false }),
@@ -96,6 +102,7 @@ function makeFestivalDetail(
 describe('FestivalManagement', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    searchArtists.current = []
     mockUseFestival.mockReturnValue({ data: undefined, isLoading: false })
     mockUseFestivalLineup.mockReturnValue({
       data: { artists: [], count: 0 },
@@ -242,6 +249,77 @@ describe('FestivalManagement', () => {
     )
     expect(screen.getByText('Desert Daze')).toBeInTheDocument()
     expect(screen.getByText(/matching "desert"/)).toBeInTheDocument()
+  })
+
+  describe('lineup panel with an artist on two days', () => {
+    const entry = (id: number, day_date: string) => ({
+      id,
+      artist_id: 9,
+      artist_slug: 'phish',
+      artist_name: 'Phish',
+      billing_tier: 'not_stated',
+      position: 0,
+      day_date,
+      stage: null,
+      set_time: null,
+      venue_id: null,
+    })
+
+    async function openLineup() {
+      const user = userEvent.setup()
+      mockUseFestivals.mockReturnValue({
+        data: { festivals: [makeFestival()], count: 1 },
+        isLoading: false,
+        error: null,
+      })
+      mockUseFestivalLineup.mockReturnValue({
+        data: { artists: [entry(901, '2025-05-09'), entry(902, '2025-05-11')], count: 2 },
+        isLoading: false,
+      })
+      renderWithProviders(<FestivalManagement />)
+      await user.click(screen.getByTitle('Manage lineup'))
+      return user
+    }
+
+    it('counts the artist once and removes the chosen day by its entry id', async () => {
+      const user = await openLineup()
+      expect(screen.getByText('1 artist in lineup')).toBeInTheDocument()
+
+      await user.click(
+        screen.getByRole('button', { name: 'Remove Phish from lineup on 2025-05-11' })
+      )
+      expect(removeEntry).toHaveBeenCalledTimes(1)
+      expect(removeEntry.mock.calls[0][0]).toEqual({ festivalId: 1, entryId: 902 })
+    })
+
+    it('shows a refused day inside the edit dialog', async () => {
+      updateEntry.mockImplementation((_vars, { onError }) =>
+        onError(new Error('artist already in festival lineup'))
+      )
+      const user = await openLineup()
+      await user.click(
+        screen.getByRole('button', { name: 'Edit lineup entry for Phish on 2025-05-11' })
+      )
+      const dialog = screen.getByRole('dialog')
+      await user.click(within(dialog).getByRole('button', { name: 'Save Changes' }))
+
+      expect(updateEntry.mock.calls[0][0]).toMatchObject({ festivalId: 1, entryId: 902 })
+      expect(within(dialog).getByText('artist already in festival lineup')).toBeInTheDocument()
+    })
+
+    it('offers the artist again only for a day they are not listed on', async () => {
+      searchArtists.current = [{ id: 9, name: 'Phish', city: null }]
+      const user = await openLineup()
+      await user.type(screen.getByPlaceholderText('Search artists to add...'), 'phish')
+      const option = () => screen.getByRole('button', { name: /^Phish/ })
+      expect(option()).toBeDisabled()
+
+      const day = document.querySelector('input[type="date"]') as HTMLInputElement
+      fireEvent.change(day, { target: { value: '2025-05-10' } })
+      expect(option()).toBeEnabled()
+      fireEvent.change(day, { target: { value: '2025-05-11' } })
+      expect(option()).toBeDisabled()
+    })
   })
 
   it('opens the create dialog from the New Festival button', async () => {

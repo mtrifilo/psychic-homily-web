@@ -1751,6 +1751,7 @@ func (s *ArtistRelationshipService) queryFestivalCobillNames(pairs []festivalCob
 			AND fa1.artist_id < fa2.artist_id
 		JOIN festivals f ON f.id = fa1.festival_id
 		WHERE fa1.artist_id IN ? AND fa2.artist_id IN ?
+		GROUP BY fa1.artist_id, fa2.artist_id, f.id -- one row per festival, not per day pair
 		ORDER BY f.start_date DESC, f.edition_year DESC
 	`, idList, idList).Scan(&results).Error
 

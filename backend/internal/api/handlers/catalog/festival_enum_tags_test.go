@@ -32,7 +32,7 @@ func TestFestivalEnumTagsMatchModel(t *testing.T) {
 		want  string
 	}{
 		{"add artist billing_tier", AddFestivalArtistHandlerRequest{}.Body, "BillingTier", wantTiers},
-		{"update artist billing_tier", UpdateFestivalArtistHandlerRequest{}.Body, "BillingTier", wantTiers},
+		{"update artist billing_tier", UpdateLineupEntryRequest{}.Body, "BillingTier", wantTiers},
 		{"create festival lineup_order", CreateFestivalRequest{}.Body, "LineupOrder", wantOrders},
 		{"update festival lineup_order", UpdateFestivalRequest{}.Body, "LineupOrder", wantOrders},
 	}
