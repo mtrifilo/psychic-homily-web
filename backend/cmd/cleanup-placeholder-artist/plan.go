@@ -42,8 +42,11 @@ type playRow struct {
 	MatchState        string  `json:"match_state"`
 	ReleaseID         *uint   `json:"release_id"`
 	ReleaseLinkSource *string `json:"release_link_source"`
+	MBArtistID        *string `gorm:"column:musicbrainz_artist_id" json:"musicbrainz_artist_id"`
+	// ByMBID is set when that id is the artist's own.
+	ByMBID bool `gorm:"column:by_mbid" json:"-"`
 	// ByHand is set when an audit row says an admin chose this artist.
-	ByHand bool `json:"-"`
+	ByHand bool `gorm:"column:by_hand" json:"-"`
 }
 
 // cleanupPlan is what a confirmed run removes from one artist, and what it
@@ -55,7 +58,7 @@ type cleanupPlan struct {
 	Rosters    []rosterRow // removed, whatever their source
 	Plays      []playRow   // unlinked
 	HandPlays  []playRow   // linked by an admin
-	OtherPlays []playRow   // linked under a credit that names no placeholder
+	OtherPlays []playRow   // linked neither by a placeholder credit nor by MusicBrainz id
 }
 
 // releaseLinks counts the unlinked plays that also carry a release.
@@ -120,12 +123,16 @@ ORDER BY al.label_id`+forUpdate("al"), artistID).Scan(&plan.Rosters).Error; err 
 		return cleanupPlan{}, fmt.Errorf("read rosters: %w", err)
 	}
 
+	// The matcher links neither a placeholder credit nor, through a MusicBrainz
+	// id, an artist named by one, so a play it linked either way is removed.
+	//
 	// A bulk link writes one audit row for a credit, not one per play, so every
 	// play of that credit that existed when it was written counts as by hand.
 	var plays []playRow
 	if err := tx.Raw(`
 SELECT p.id AS play_id, p.artist_name, p.track_title, e.air_date::text AS air_date, st.name AS station,
-       p.match_state, p.release_id, p.release_link_source,
+       p.match_state, p.release_id, p.release_link_source, p.musicbrainz_artist_id,
+       COALESCE(btrim(p.musicbrainz_artist_id) = a.musicbrainz_artist_id, false) AS by_mbid,
        EXISTS (
            SELECT 1 FROM audit_logs au
            WHERE au.entity_type = @entity
@@ -136,6 +143,7 @@ SELECT p.id AS play_id, p.artist_name, p.track_title, e.air_date::text AS air_da
                    AND au.created_at >= p.created_at))
        ) AS by_hand
 FROM radio_plays p
+JOIN artists a ON a.id = p.artist_id
 JOIN radio_episodes e ON e.id = p.episode_id
 JOIN radio_shows s ON s.id = e.show_id
 JOIN radio_stations st ON st.id = s.station_id
@@ -152,7 +160,7 @@ ORDER BY p.id`+forUpdate("p"), map[string]any{
 		switch {
 		case p.ByHand:
 			plan.HandPlays = append(plan.HandPlays, p)
-		case !catalog.CreditNamesPlaceholder(p.ArtistName):
+		case !p.ByMBID && !catalog.CreditNamesPlaceholder(p.ArtistName):
 			plan.OtherPlays = append(plan.OtherPlays, p)
 		default:
 			plan.Plays = append(plan.Plays, p)

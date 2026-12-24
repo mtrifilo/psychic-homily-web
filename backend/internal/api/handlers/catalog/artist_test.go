@@ -1411,6 +1411,31 @@ func TestAdminCreateArtist_Success(t *testing.T) {
 	}
 }
 
+func TestAdminCreateArtist_PassesBillAct(t *testing.T) {
+	yes, no := true, false
+	for _, tc := range []struct {
+		sent *bool
+		want bool
+	}{{&yes, true}, {&no, false}, {nil, false}} {
+		var got *contracts.CreateArtistRequest
+		h := NewArtistHandler(&testhelpers.MockArtistService{
+			CreateArtistFn: func(req *contracts.CreateArtistRequest) (*contracts.ArtistDetailResponse, error) {
+				got = req
+				return &contracts.ArtistDetailResponse{ID: 1, Name: req.Name}, nil
+			},
+		}, nil, nil, nil)
+		req := &AdminCreateArtistRequest{}
+		req.Body.Name = "TBD"
+		req.Body.BillAct = tc.sent
+		if _, err := h.AdminCreateArtistHandler(testhelpers.CtxWithUser(&authm.User{ID: 1, IsAdmin: true}), req); err != nil {
+			t.Fatal(err)
+		}
+		if got.BillAct != tc.want {
+			t.Errorf("sent %v: BillAct = %v, want %v", tc.sent, got.BillAct, tc.want)
+		}
+	}
+}
+
 func TestAdminCreateArtist_WithSocials(t *testing.T) {
 	mock := &testhelpers.MockArtistService{
 		CreateArtistFn: func(req *contracts.CreateArtistRequest) (*contracts.ArtistDetailResponse, error) {

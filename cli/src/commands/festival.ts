@@ -12,7 +12,7 @@ import {
   isCalendarDate,
   lineupDayProblem,
 } from "../lib/festivalLineup";
-import { createPlaceholderAct, isPlaceholderArtistName } from "../lib/placeholderArtists";
+import { findOrCreateAct, isPlaceholderArtistName } from "../lib/placeholderArtists";
 
 /** Festival artist entry from the input JSON. */
 export interface FestivalArtistInput {
@@ -344,10 +344,8 @@ export async function linkArtistsToFestival(
   for (const r of resolutions) {
     if (!r.resolved && isPlaceholderArtistName(r.input.name)) {
       try {
-        // Looked up again first: an earlier act in this run may have created it.
-        r.resolved =
-          (await resolveArtistId(client, r.input.name)) ??
-          (await createPlaceholderAct(client, r.input.name));
+        // Looks it up again first: an earlier entry may have created it.
+        r.resolved = await findOrCreateAct(client, r.input.name, resolveArtistId);
       } catch (err) {
         const message = err instanceof Error ? err.message : "Unknown error";
         display.error(`  Failed to create "${r.input.name}": ${message}`);

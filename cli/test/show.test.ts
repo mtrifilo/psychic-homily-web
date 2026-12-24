@@ -240,6 +240,22 @@ describe("addArtistsToShow", () => {
     });
   });
 
+  test("creates a placeholder act that has no artist yet and adds it to the bill", async () => {
+    setupShowMock();
+    addMockRoute("GET", /\/artists\/search/, () => ({ artists: [] }));
+    addMockRoute("POST", /\/admin\/artists$/, () => ({ id: 77, name: "Unknown" }));
+    addMockRoute("PUT", /\/shows\/668$/, () => ({ id: 668 }));
+
+    await addArtistsToShow("668", [{ name: "Unknown" }], TEST_ENV, false);
+    expect(fetchCalls.filter((c) => c.method !== "GET")).toHaveLength(0);
+
+    const results = await addArtistsToShow("668", [{ name: "Unknown" }], TEST_ENV, true);
+    expect(results).toMatchObject([{ name: "Unknown", action: "added", artistId: 77 }]);
+    const writes = fetchCalls.filter((c) => c.method !== "GET");
+    expect(writes[0].body).toEqual({ name: "Unknown", bill_act: true });
+    expect((writes[1].body as { artists: Array<{ id: number }> }).artists.map((a) => a.id)).toEqual([10, 77]);
+  });
+
   test("handles artist not found gracefully", async () => {
     setupShowMock();
     addMockRoute("GET", /\/artists\/search/, () => ({ artists: [] }));

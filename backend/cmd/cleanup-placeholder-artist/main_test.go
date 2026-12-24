@@ -164,7 +164,7 @@ func (s *CleanupSuite) TestConfirmRemovesThePlanAndKeepsHandMadeRows() {
 
 	out, digest := s.dryRun()
 	s.Contains(out, "Play matches kept: an admin linked them by hand: 2")
-	s.Contains(out, "Play matches kept: the credit names no placeholder: 1")
+	s.Contains(out, "Play matches kept: neither the credit nor its MusicBrainz id explains them: 1")
 	s.Contains(out, "Stated Label  source=editor")
 
 	record := s.record()
@@ -228,6 +228,30 @@ func (s *CleanupSuite) TestConfirmKeepsAnExistingRecordFile() {
 	s.Equal("earlier run", string(raw))
 }
 
+// A commit that fails is not reported as a run that wrote nothing.
+func (s *CleanupSuite) TestConfirmReportsAFailedCommitAsUnknown() {
+	s.play(0, 1, "Various Artists", s.various)
+	_, digest := s.dryRun()
+	s.Require().NoError(s.db.Exec(`
+CREATE FUNCTION refuse_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused at commit'; END $$;
+CREATE CONSTRAINT TRIGGER refuse_commit AFTER UPDATE ON radio_plays DEFERRABLE INITIALLY DEFERRED
+FOR EACH ROW EXECUTE FUNCTION refuse_commit()`).Error)
+	defer func() { s.Require().NoError(s.db.Exec("DROP FUNCTION refuse_commit() CASCADE").Error) }()
+
+	record := s.record()
+	_, err := s.run(options{confirm: true, expectPlan: digest, recordPath: record})
+	s.Require().ErrorContains(err, "may or may not have been applied")
+	raw, readErr := os.ReadFile(record)
+	s.Require().NoError(readErr)
+	s.NotContains(string(raw), "applied")
+}
+
+func (s *CleanupSuite) TestDatabaseIdentityIsReportedByTheServer() {
+	identity, err := databaseIdentity(s.db)
+	s.Require().NoError(err)
+	s.Regexp(`^oid \d+, cluster \d+$`, identity)
+}
+
 // The count check is what stands between a wrong plan and a commit.
 func (s *CleanupSuite) TestApplyPlanFailsWhenARowIsGone() {
 	play := s.play(0, 1, "Various Artists", s.various)
@@ -261,8 +285,12 @@ func (s *CleanupSuite) TestListsOtherPlaceholderArtists() {
 // After the cleanup, the scheduled derivations and the rematch leave the artist
 // with no computed link and no play.
 func (s *CleanupSuite) TestDerivedLinksGoAndPlaysStayUnlinked() {
+	mbid := "89ad4ac3-39f7-470e-963a-56509c546377"
+	s.Require().NoError(s.db.Exec("UPDATE artists SET musicbrainz_artist_id = ? WHERE id = ?", mbid, s.various).Error)
 	for i := range s.episodes {
 		s.play(i, 1, "Various Artists", s.various)
+		byID := s.play(i, 3, "V.A.", s.various)
+		s.Require().NoError(s.db.Exec("UPDATE radio_plays SET musicbrainz_artist_id = ? WHERE id = ?", mbid, byID).Error)
 		s.play(i, 2, "Neighbour Band", s.neighbour)
 	}
 	s.roster(s.various, "Label One", catalogm.ConnectionFactSourceUnknown)
@@ -311,17 +339,17 @@ func TestOptionsValidate(t *testing.T) {
 	}
 }
 
-func TestDatabaseIdentity(t *testing.T) {
+func TestDatabaseAddress(t *testing.T) {
 	for dsn, want := range map[string]string{
 		"postgres://u:s3cret@db.example:5433/ph?sslmode=disable":     "db.example:5433/ph",
 		"host=db.example port=5433 user=u password=s3cret dbname=ph": "db.example:5433/ph",
 		"postgres://u:s3cret@shown.example/ph?host=real.example":     "real.example:5432/ph",
 	} {
-		if got, err := databaseIdentity(dsn); err != nil || got != want {
+		if got, err := databaseAddress(dsn); err != nil || got != want {
 			t.Errorf("got %q, %v; want %q", got, err, want)
 		}
 	}
-	if _, err := databaseIdentity("postgres://u:s3cret@bad host/ph"); err == nil || strings.Contains(err.Error(), "s3cret") {
+	if _, err := databaseAddress("postgres://u:s3cret@bad host/ph"); err == nil || strings.Contains(err.Error(), "s3cret") {
 		t.Errorf("want a refusal that does not quote the string, got %v", err)
 	}
 }

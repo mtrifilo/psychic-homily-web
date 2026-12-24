@@ -14,7 +14,9 @@
 //
 // Left in place, and listed apart: plays an admin linked by hand (known from
 // the audit log, whose writes are best effort, so a hand link with no audit row
-// is not recognized), and plays linked under a credit that names no placeholder.
+// is not recognized), and plays that neither a placeholder credit nor the
+// artist's own MusicBrainz id explains.
+//
 // Every roster row goes: the source shown beside it is "editor" for a row a
 // signed-in person added, and that includes the ph CLI, which resolved names.
 //
@@ -100,14 +102,19 @@ func main() {
 	if err != nil {
 		log.Fatalf("load config: %v", err)
 	}
-	if err := db.Connect(cfg); err != nil {
-		log.Fatalf("connect db: %v", err)
-	}
-	where, err := databaseIdentity(cfg.Database.URL)
+	// Before db.Connect, whose error quotes a string it cannot parse.
+	address, err := databaseAddress(cfg.Database.URL)
 	if err != nil {
 		log.Fatal(err)
 	}
-	opts.target = fmt.Sprintf("ENVIRONMENT=%q db=%s", os.Getenv(config.EnvEnvironment), where)
+	if err := db.Connect(cfg); err != nil {
+		log.Fatalf("connect db: %v", err)
+	}
+	identity, err := databaseIdentity(db.GetDB())
+	if err != nil {
+		log.Fatal(err)
+	}
+	opts.target = fmt.Sprintf("ENVIRONMENT=%q db=%s, %s", os.Getenv(config.EnvEnvironment), address, identity)
 	if err := run(db.GetDB(), opts, os.Stdout); err != nil {
 		log.Fatal(err)
 	}
@@ -241,10 +248,12 @@ func printPlan(w io.Writer, p cleanupPlan, digest string) {
 	printRosters(w, "Roster rows to remove", p.Rosters)
 	printPlays(w, "Play matches to remove", p.Plays)
 	printPlays(w, "Play matches kept: an admin linked them by hand", p.HandPlays)
-	printPlays(w, "Play matches kept: the credit names no placeholder", p.OtherPlays)
+	printPlays(w, "Play matches kept: neither the credit nor its MusicBrainz id explains them", p.OtherPlays)
 	say(w, "To remove: %d roster row(s), %d play match(es). %d of those plays also link a release; this command leaves that link.\n",
 		len(p.Rosters), len(p.Plays), p.releaseLinks())
-	say(w, "Kept: %d play match(es).\n", len(p.HandPlays)+len(p.OtherPlays))
+	if kept := len(p.HandPlays) + len(p.OtherPlays); kept > 0 {
+		say(w, "Kept: %d play match(es). They can keep radio links to this artist alive.\n", kept)
+	}
 	say(w, "Plan digest: %s\n\n", digest)
 }
 
@@ -301,10 +310,25 @@ func printHoldings(w io.Writer, target uint, all []holdings) {
 	say(w, "\n")
 }
 
-// databaseIdentity returns host:port/dbname as the driver resolves them from a
-// connection string, in either form it accepts. The digest contains it, so a
-// string that names no host or database is refused.
-func databaseIdentity(dsn string) (string, error) {
+// databaseIdentity names the connected database as the server reports it: the
+// database's oid and, when the role may read it, the cluster's system
+// identifier. The digest contains it, so a plan reviewed on one database does
+// not authorize writes on a copy of it reached through the same address.
+func databaseIdentity(database *gorm.DB) (string, error) {
+	var oid string
+	if err := database.Raw(`SELECT oid::text FROM pg_database WHERE datname = current_database()`).Scan(&oid).Error; err != nil || oid == "" {
+		return "", fmt.Errorf("read the database's oid: %v", err)
+	}
+	var cluster string
+	if err := database.Raw(`SELECT system_identifier::text FROM pg_control_system()`).Scan(&cluster).Error; err != nil || cluster == "" {
+		cluster = "unknown"
+	}
+	return fmt.Sprintf("oid %s, cluster %s", oid, cluster), nil
+}
+
+// databaseAddress returns host:port/dbname as the driver resolves them from a
+// connection string, in either form it accepts.
+func databaseAddress(dsn string) (string, error) {
 	parsed, err := pgconn.ParseConfig(dsn)
 	if err != nil || parsed.Host == "" || parsed.Database == "" {
 		// The driver's error may quote the string, which holds the password.

@@ -10,6 +10,7 @@ import {
   SET_TYPE_VOCABULARY_CSV,
 } from "../lib/setType";
 import type { SetType } from "../lib/setType";
+import { findOrCreateAct, isPlaceholderArtistName } from "../lib/placeholderArtists";
 
 /** Show artist entry from the input JSON. */
 export interface ShowArtistInput {
@@ -421,6 +422,9 @@ export async function addArtistsToShow(
         display.info(`  ${green("ADD")} ${r.input.name} ${matchLabel}${roleTag}`);
         addCount++;
       }
+    } else if (isPlaceholderArtistName(r.input.name)) {
+      display.info(`  ${green("CREATE")} ${r.input.name} for the bill`);
+      addCount++;
     } else {
       display.warn(`  ${r.input.name} — not found in database`);
       notFoundCount++;
@@ -470,6 +474,16 @@ export async function addArtistsToShow(
 
   // Add new artists
   for (const r of resolutions) {
+    if (!r.resolved && isPlaceholderArtistName(r.input.name)) {
+      try {
+        r.resolved = await findOrCreateAct(client, r.input.name, resolveArtistId);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Unknown error";
+        display.error(`  Failed to create "${r.input.name}": ${message}`);
+        results.push({ name: r.input.name, action: "error", error: message });
+        continue;
+      }
+    }
     if (!r.resolved) {
       results.push({ name: r.input.name, action: "not_found" });
       continue;

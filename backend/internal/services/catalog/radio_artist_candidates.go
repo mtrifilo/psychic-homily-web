@@ -257,12 +257,13 @@ LEFT JOIN qualifying q ON true`
 
 // radioCatalogAnswersToSQL returns a boolean SQL expression that is true when
 // a catalog artist's name or alias normalizes to the normalized name expr: the
-// matcher's name and alias rungs (matchArtistByNameOrAlias). It does not know
-// placeholder names; callers leave them out. expr is SQL built from constants,
-// never input.
+// matcher's name and alias rungs (matchArtistByNameOrAlias). An artist or alias
+// that is itself a placeholder answers to nothing. expr is SQL built from
+// constants, never input.
 func radioCatalogAnswersToSQL(expr string) string {
-	return fmt.Sprintf(`(EXISTS (SELECT 1 FROM artists a WHERE radio_normalize_name(a.name) = %[1]s)
-   OR EXISTS (SELECT 1 FROM artist_aliases al WHERE radio_normalize_name(al.alias) = %[1]s))`, expr)
+	return fmt.Sprintf(`(EXISTS (SELECT 1 FROM artists a WHERE radio_normalize_name(a.name) = %[1]s AND NOT %[2]s)
+   OR EXISTS (SELECT 1 FROM artist_aliases al WHERE radio_normalize_name(al.alias) = %[1]s AND NOT %[3]s))`,
+		expr, placeholderNameSQL("a.name"), placeholderNameSQL("al.alias"))
 }
 
 // radioCandidateEvidenceSpellingsSQL ranks the exact raw spellings of a text
@@ -380,8 +381,7 @@ ORDER BY kind, artist_key, rn`
 var radioCatalogNamesSQL = `
 SELECT n.name
 FROM unnest(?::text[]) AS n(name)
-WHERE n.name NOT IN ` + placeholderArtistKeysSQL + `
-  AND ` + radioCatalogAnswersToSQL("n.name")
+WHERE ` + radioCatalogAnswersToSQL("n.name")
 
 // ListArtistCandidates returns the artist candidate ranking: the qualifying
 // keys in the requested lanes, ordered by the requested sort, up to limit, each

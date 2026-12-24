@@ -45,21 +45,31 @@ export function isPlaceholderArtistName(name: unknown): boolean {
   return typeof name === "string" && PLACEHOLDER_KEYS.has(normalizeArtistName(name));
 }
 
+/** The artist an act on a bill resolved to. */
+export interface ResolvedAct {
+  id: number;
+  name: string;
+  confidence: number;
+}
+
 /**
- * Create the artist behind a festival act named by a placeholder. The lineup
- * endpoint links by artist id only and no other command creates such an artist,
- * so without this an unannounced act has no row to link. (A show takes its acts
- * by name, and the API creates them.)
+ * Resolve an act on a bill with the command's own lookup and, when it finds
+ * nothing for a placeholder name, create the artist. Commands that link acts by
+ * artist id need it: no other command creates such an artist, so an unannounced
+ * act would have no row to link. Throws when the create fails.
  */
-export async function createPlaceholderAct(
+export async function findOrCreateAct(
   client: APIClient,
   name: string,
-): Promise<{ id: number; name: string; confidence: number }> {
+  find: (client: APIClient, name: string) => Promise<ResolvedAct | null>,
+): Promise<ResolvedAct | null> {
+  const found = await find(client, name);
+  if (found || !isPlaceholderArtistName(name)) return found;
   const response = await client.post<{ id: number; name: string }>("/admin/artists", {
     name,
     bill_act: true,
   });
-  display.success(`  Created "${response.name}" (ID: ${response.id}) for the lineup`);
+  display.success(`  Created "${response.name}" (ID: ${response.id}) for the bill`);
   return { id: response.id, name: response.name, confidence: 1.0 };
 }
 

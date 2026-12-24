@@ -20,7 +20,7 @@ import {
   onDay,
   lineupDayProblem,
 } from "../lib/festivalLineup";
-import { createPlaceholderAct, isPlaceholderArtistName } from "../lib/placeholderArtists";
+import { findOrCreateAct, isPlaceholderArtistName, type ResolvedAct } from "../lib/placeholderArtists";
 
 /** Festival artist entry from the input JSON. */
 interface FestivalArtistInput {
@@ -678,16 +678,14 @@ async function linkArtists(
   const linkResults: ArtistLinkResult[] = [];
 
   for (const [index, artist] of artists.entries()) {
-    let resolved = await resolveArtistId(client, artist.name);
-    if (!resolved && isPlaceholderArtistName(artist.name)) {
-      try {
-        resolved = await createPlaceholderAct(client, artist.name);
-      } catch (err) {
-        const message = err instanceof Error ? err.message : "Unknown error";
-        display.error(`  Failed to create "${artist.name}": ${message}`);
-        linkResults.push({ name: artist.name, action: "error", error: message });
-        continue;
-      }
+    let resolved: ResolvedAct | null;
+    try {
+      resolved = await findOrCreateAct(client, artist.name, resolveArtistId);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Unknown error";
+      display.error(`  Failed to create "${artist.name}": ${message}`);
+      linkResults.push({ name: artist.name, action: "error", error: message });
+      continue;
     }
     if (!resolved) {
       display.warn(

@@ -242,20 +242,24 @@ func (suite *RadioMatchingIntegrationTestSuite) TestPlaceholderCredit_AdminLinks
 }
 
 func (s *RadioCandidatesIntegrationSuite) TestPlaceholderNamesAreNotCandidates() {
-	// No exclusion rule names TBA; the placeholder list keeps it out with and
-	// without an artist of that name.
+	// No exclusion rule names TBA: the placeholder list keeps it out.
 	s.addAcross(candidatePlay{artist: "TBA"}, 5)
 	s.NotContains(s.all(), "tba")
 	// Not a placeholder: only its key equals one.
 	s.addAcross(candidatePlay{artist: "TBA 東京"}, 3)
 	s.Require().Contains(s.all(), "tba")
 	s.Equal(6, s.all()["tba"].PlayCount, "the TBA plays are not counted with it")
-	s.createArtist("TBA 東京", nil)
-	s.NotContains(s.all(), "tba", "the catalog has the artist")
+	s.createArtist("Some Band", nil)
+	s.Require().NoError(s.db.Exec("INSERT INTO artist_aliases (artist_id, alias) SELECT id, '[TBA]' FROM artists WHERE name = 'Some Band'").Error)
+	s.Require().NoError(s.db.Create(&catalogm.Artist{Name: "TBA"}).Error)
+	s.Contains(s.all(), "tba", "the artist TBA is not this act")
 
 	var known []string
 	s.Require().NoError(s.db.Raw(radioCatalogNamesSQL, pq.StringArray{"tba", "t nobody"}).Scan(&known).Error)
-	s.Empty(known, "an artist answering to a placeholder key does not make a joined credit's part known")
+	s.Empty(known, "nor does it make a joined credit's part known")
+
+	s.Require().NoError(s.db.Create(&catalogm.Artist{Name: "TBA 東京"}).Error)
+	s.NotContains(s.all(), "tba", "the catalog has the artist")
 }
 
 func (s *FindOrCreateArtistTestSuite) TestPlaceholderNameIsRefusedWhetherOrNotAnArtistCarriesIt() {

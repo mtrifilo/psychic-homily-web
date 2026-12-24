@@ -737,6 +737,35 @@ describe("submitReleases", () => {
 });
 
 describe("displayPreview", () => {
+  test("says --confirm will not create a release only when it credits placeholders alone", () => {
+    const origWrite = process.stderr.write;
+    let output = "";
+    process.stderr.write = ((s: string) => {
+      output += s;
+      return true;
+    }) as typeof process.stderr.write;
+    const preview = (unresolvedArtists: string[]) => {
+      output = "";
+      displayPreview([
+        {
+          release: { title: "Sampler", artists: [] },
+          action: "create",
+          dupCheck: { action: "create", match: "none", fields: [], confidence: 0 },
+          resolvedArtists: [],
+          unresolvedArtists,
+        },
+      ]);
+      return output;
+    };
+    try {
+      expect(preview(["Various Artists"])).toContain("will not create this release");
+      // A batch may create this artist before it reaches the release.
+      expect(preview(["New Band"])).not.toContain("will not create");
+    } finally {
+      process.stderr.write = origWrite;
+    }
+  });
+
   test("does not throw for create actions", () => {
     const origWrite = process.stderr.write;
     const output: string[] = [];
