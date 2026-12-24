@@ -208,6 +208,18 @@ type RunStats struct {
 	PagesFromCache int   `json:"pages_from_cache"`
 	Declines       int   `json:"declines"`
 	Retries        int   `json:"retries"`
+	// PaceSeconds is the least time between the starts of two requests,
+	// retries included.
+	PaceSeconds float64 `json:"pace_seconds"`
+	// FirstTriesSent and RetriesSent split the requests the client sent
+	// into each page's first attempt and the attempts made again. Retries
+	// also counts an attempt never sent because the run was stopped, or a
+	// Retry-After pause began, while it waited.
+	// FirstTriesDeclined and RetriesDeclined split Declines the same way.
+	FirstTriesSent     int `json:"first_tries_sent"`
+	FirstTriesDeclined int `json:"first_tries_declined"`
+	RetriesSent        int `json:"retries_sent"`
+	RetriesDeclined    int `json:"retries_declined"`
 
 	// ArtistOrder is the order the artists were walked in, OrderByID or
 	// OrderByNextShow; --limit takes the first artists in it.

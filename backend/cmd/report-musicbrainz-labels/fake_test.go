@@ -142,12 +142,18 @@ func standardAnswers(t *testing.T) map[string]any {
 // fakePages keys them; a missing key is a 404. The first declineFirst
 // requests are declined with a 503. requests counts every request.
 func fakeMusicBrainzHandler(answers map[string]any, declineFirst int64, requests *int64, mu *sync.Mutex) http.Handler {
+	return fakeMusicBrainzHandlerDeclining(answers, func(n int64) bool { return n <= declineFirst }, requests, mu)
+}
+
+// fakeMusicBrainzHandlerDeclining is fakeMusicBrainzHandler declining with a
+// 503 the n-th request (from 1) when decline(n) holds.
+func fakeMusicBrainzHandlerDeclining(answers map[string]any, decline func(n int64) bool, requests *int64, mu *sync.Mutex) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		*requests++
 		n := *requests
 		mu.Unlock()
-		if n <= declineFirst {
+		if decline(n) {
 			http.Error(w, "busy", http.StatusServiceUnavailable)
 			return
 		}
