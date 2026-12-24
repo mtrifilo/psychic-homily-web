@@ -90,3 +90,25 @@ func (suite *SavedReleaseServiceIntegrationTestSuite) TestFirstMark_FailedCountL
 	suite.Require().NoError(savedRelease.SaveRelease(user.ID, release.ID))
 	suite.Equal(int64(1), suite.firstMarks())
 }
+
+// Submitting a show saves it by itself. That save is not a first mark, and the
+// account's next deliberate one still is.
+func (suite *SavedReleaseServiceIntegrationTestSuite) TestFirstMark_SubmittedShowIsNotOne() {
+	suite.T().Cleanup(func() { suite.db.Exec("DELETE FROM signup_step_counts") })
+	savedShow := NewSavedShowService(suite.db)
+	savedShow.SetSignupSteps(signupsteps.NewSynchronousRecorder(suite.db))
+	user := suite.createUser(712)
+	var showID uint
+	suite.Require().NoError(suite.db.Raw(
+		"INSERT INTO shows (title, event_date, status) VALUES ('', NOW(), 'approved') RETURNING id").Scan(&showID).Error)
+	suite.T().Cleanup(func() { suite.db.Exec("DELETE FROM shows WHERE id = ?", showID) })
+
+	suite.Require().NoError(savedShow.SaveSubmittedShow(user.ID, showID))
+	saved, err := savedShow.IsShowSaved(user.ID, showID)
+	suite.Require().NoError(err)
+	suite.True(saved)
+	suite.Zero(suite.firstMarks())
+
+	suite.Require().NoError(savedShow.SaveShow(user.ID, showID))
+	suite.Equal(int64(1), suite.firstMarks())
+}
