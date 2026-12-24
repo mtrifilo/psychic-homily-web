@@ -8,6 +8,7 @@ import {
 } from '@/components/shared/MusicEmbed'
 import { SocialLinks } from '@/components/shared/SocialLinks'
 import { hasRenderableMusic } from '@/lib/musicAvailability'
+import { playableMusicSources } from '@/lib/playableMusicSources'
 import { basedInPhrase, billHometown } from '../utils'
 import type { ArtistResponse } from '../types'
 
@@ -36,6 +37,23 @@ export function artistHasMusic(artist: ArtistResponse): boolean {
 /** Whether any act on the bill has music to open. */
 export function showHasArtistMusic(artists: ArtistResponse[]): boolean {
   return artists.some(artistHasMusic)
+}
+
+/**
+ * Whether opening the bill's music can show a player, rather than only links
+ * out to acts' Bandcamp profiles. The same ladder `MusicEmbed` walks.
+ */
+export function showHasArtistPlayer(artists: ArtistResponse[]): boolean {
+  return artists.some(artist => {
+    const { bandcampAlbumUrl, spotifyUrl } = artistMusicSources(artist)
+    return (
+      playableMusicSources({
+        bandcampUrl: bandcampAlbumUrl,
+        spotifyUrl,
+        bandcampScope: 'platform',
+      }).length > 0
+    )
+  })
 }
 
 /**

@@ -175,6 +175,9 @@ describe('ShowAddToCalendar', () => {
       'https://calendar.google.com/calendar/render?action=TEMPLATE'
     )
     expect(google).toHaveAttribute('target', '_blank')
+    for (const link of screen.getAllByRole('link')) {
+      expect(link).toHaveAttribute('data-visitor-action', 'calendar_add')
+    }
   })
 
   // The whole point: the calendar path is never auth-gated.

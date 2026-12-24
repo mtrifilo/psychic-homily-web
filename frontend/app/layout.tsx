@@ -47,6 +47,7 @@ import { generateOrganizationSchema } from '@/lib/seo/jsonld'
 import { SITE_DESCRIPTION } from '@/lib/seo/siteMetadata'
 import { appViewport } from '@/lib/seo/viewport'
 import InternalTrafficAnalytics from '@/components/analytics/InternalTrafficAnalytics'
+import VisitorActionLinks from '@/components/analytics/VisitorActionLinks'
 import { SpeedInsights } from '@vercel/speed-insights/next'
 
 // Defined in lib/seo/viewport.ts so it is unit-testable — see the comment there
@@ -132,6 +133,7 @@ export default function RootLayout({
                 </Suspense>
                 <CookieConsentBanner />
                 <InternalTrafficAnalytics />
+                <VisitorActionLinks />
                 <SpeedInsights />
               </PostHogProvider>
             </CookieConsentProvider>
