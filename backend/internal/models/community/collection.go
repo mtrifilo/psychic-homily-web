@@ -96,6 +96,9 @@ func (Collection) TableName() string {
 //
 // is_public is part of the rule because collaborative is the default: without
 // it any signed-in user could write to a private collection's tags.
+//
+// AddItem and BulkAddItems (services/community) hold a collection's items to the
+// same rule in their own words. Change the three together.
 func (c *Collection) TagsEditableBy(userID uint) bool {
 	if userID == 0 {
 		return false

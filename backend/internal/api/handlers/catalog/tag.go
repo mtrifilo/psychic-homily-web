@@ -418,8 +418,9 @@ func (h *TagHandler) AddTagToEntityHandler(ctx context.Context, req *AddTagToEnt
 
 	_, err = h.tagService.AddTagToEntity(req.Body.TagID, req.Body.TagName, req.EntityType, uint(entityID), user.ID, req.Body.Category)
 	if err != nil {
-		// AddTagToEntity returns a CollectionError when the collection's edit
-		// rule or its tag cap refuses the caller, and a TagError otherwise.
+		// A CollectionError is a collection's edit rule or its tag cap refusing.
+		// A collection the caller may not see is a TagError, like every refusal
+		// about the tag. Anything else is a 500.
 		if mapped := shared.MapCollectionError(err); mapped != nil {
 			return nil, mapped
 		}
