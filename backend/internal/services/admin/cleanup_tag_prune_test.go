@@ -397,9 +397,9 @@ func (s *CleanupTagPruneTestSuite) createTagWithCategory(name, category string) 
 	return tag
 }
 
-// PSY-2045. Crew membership takes the trusted tier, and two downvotes is a
-// lower bar than that gate: without the exemption, any two accounts could
-// delete through this loop the row TagService.RemoveTagFromEntity refuses them.
+// A crew application is a claim about a named party, and two downvotes is a
+// lower bar than the trusted tier its removal takes. Other categories stay
+// prunable by votes.
 //
 // A genre application under the identical vote shape runs beside it, so the
 // survival is the category rule and not the prune having stopped working.

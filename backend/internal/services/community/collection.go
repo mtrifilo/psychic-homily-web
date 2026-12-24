@@ -3248,8 +3248,9 @@ func (s *CollectionService) batchCheckUserLikes(userID uint, collectionIDs []uin
 // Collection tags (PSY-354)
 // ============================================================================
 
-// canEditCollectionTags returns true when the user has permission to
-// add/remove tags on the given collection. Mirrors the AddItem rule:
+// canEditCollectionTags returns true when the user has edit access to the
+// given collection's tags. That is enough to add one; removing one must also
+// pass TagService.RemoveTagFromEntity's rule. Mirrors the AddItem rule:
 // the creator can always edit, plus any authenticated user when the
 // collection is collaborative. Anonymous callers (userID == 0) are
 // always rejected.
@@ -3342,8 +3343,9 @@ func (s *CollectionService) AddTagToCollection(slug string, userID uint, req *co
 }
 
 // RemoveTagFromCollection removes a tag from a collection (PSY-354). Same
-// edit-access rule as AddTagToCollection. Idempotency is delegated to the
-// tag service — removing a non-existent application returns ErrEntityTagNotFound.
+// edit-access rule as AddTagToCollection. The tag service then decides who may
+// remove the application itself, and answers ErrEntityTagNotFound for one that
+// does not exist.
 func (s *CollectionService) RemoveTagFromCollection(slug string, tagID uint, userID uint) (uint, error) {
 	if s.db == nil {
 		return 0, fmt.Errorf("database not initialized")
