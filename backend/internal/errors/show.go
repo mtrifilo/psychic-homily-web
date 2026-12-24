@@ -13,6 +13,9 @@ const (
 	CodeShowNotFound = "SHOW_NOT_FOUND"
 	// CodeShowCreateFailed indicates show creation failed
 	CodeShowCreateFailed = "SHOW_CREATE_FAILED"
+	// CodeShowDuplicate indicates a create that repeats an existing show: an act
+	// already on a bill at the same venue at the same event_date
+	CodeShowDuplicate = "SHOW_DUPLICATE"
 	// CodeShowUpdateFailed indicates show update failed
 	CodeShowUpdateFailed = "SHOW_UPDATE_FAILED"
 	// CodeShowDeleteFailed indicates show deletion failed
@@ -105,6 +108,21 @@ func ErrShowCreateFailed(internal error) *ShowError {
 	return NewShowError(CodeShowCreateFailed, "Failed to create show", internal)
 }
 
+// ErrShowDuplicate creates the refusal for a create that repeats an existing
+// show. existingShowID is 0 when the existing show was not found.
+//
+// ShowID is not safe to send as is: the existing show can be private, pending
+// or rejected, so a caller must check the viewer before naming it. Message
+// says nothing about which show it is for the same reason.
+func ErrShowDuplicate(existingShowID uint, internal error) *ShowError {
+	return &ShowError{
+		Code:     CodeShowDuplicate,
+		Message:  "A show with this artist at this venue and time already exists",
+		Internal: internal,
+		ShowID:   existingShowID,
+	}
+}
+
 // ErrShowUpdateFailed creates a show update failed error.
 func ErrShowUpdateFailed(showID uint, internal error) *ShowError {
 	return &ShowError{
@@ -187,15 +205,27 @@ func ErrShowEventDateBeyondBound(eventDate, bound time.Time, boundMonths int) *S
 }
 
 // AsShowEventDateBeyondBound finds the far-future refusal anywhere in err's
-// chain, including under an outer ShowError (errors.As stops at the first
-// ShowError, which is usually the generic create failure wrapping it).
+// chain; see asShowErrorCode.
 func AsShowEventDateBeyondBound(err error) (*ShowError, bool) {
+	return asShowErrorCode(err, CodeShowEventDateBeyondBound)
+}
+
+// AsShowDuplicate finds the duplicate refusal anywhere in err's chain; see
+// asShowErrorCode.
+func AsShowDuplicate(err error) (*ShowError, bool) {
+	return asShowErrorCode(err, CodeShowDuplicate)
+}
+
+// asShowErrorCode finds the ShowError carrying code anywhere in err's chain,
+// including under an outer ShowError (errors.As stops at the first ShowError,
+// which is usually the generic create failure wrapping the one wanted).
+func asShowErrorCode(err error, code string) (*ShowError, bool) {
 	for e := err; e != nil; {
 		var showErr *ShowError
 		if !errors.As(e, &showErr) {
 			return nil, false
 		}
-		if showErr.Code == CodeShowEventDateBeyondBound {
+		if showErr.Code == code {
 			return showErr, true
 		}
 		e = showErr.Internal
@@ -237,6 +267,8 @@ func GetShowErrorMessage(code string) string {
 		return "Show not found"
 	case CodeShowCreateFailed:
 		return "Failed to create show. Please try again."
+	case CodeShowDuplicate:
+		return "A show with this artist at this venue and time already exists."
 	case CodeShowUpdateFailed:
 		return "Failed to update show. Please try again."
 	case CodeShowDeleteFailed:
