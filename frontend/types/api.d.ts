@@ -7656,6 +7656,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/visitor-actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post visitor actions */
+        post: operations["post-visitor-actions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/{entity_type}/{entity_id}/follow": {
         parameters: {
             query?: never;
@@ -36519,6 +36536,38 @@ export interface operations {
             200: {
                 headers: {
                     "Canonical-Slug"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "post-visitor-actions": {
+        parameters: {
+            query: {
+                /** @description What the visitor did */
+                action: "ticket_click" | "music_play" | "share" | "calendar_add" | "listen_link_click";
+                /** @description The kind of page they did it on */
+                page: "show" | "artist" | "venue" | "release" | "scene" | "home" | "other" | "unknown";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content?: never;

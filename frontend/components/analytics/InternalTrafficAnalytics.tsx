@@ -2,6 +2,10 @@
 
 import { Analytics } from '@vercel/analytics/react'
 import { useEffect } from 'react'
+import {
+  INTERNAL_FLAG_KEY,
+  isInternalTraffic,
+} from '@/lib/analytics/internalTraffic'
 import { pageviewWithinDailyCap } from '@/lib/analytics/pageviewDailyCap'
 
 /**
@@ -28,17 +32,7 @@ import { pageviewWithinDailyCap } from '@/lib/analytics/pageviewDailyCap'
  * here.
  */
 
-const INTERNAL_FLAG_KEY = 'ph-internal-traffic'
 const INTERNAL_PARAM = 'internal'
-
-/** Read the flag without ever throwing — storage access can fail. */
-function isInternalTraffic(): boolean {
-  try {
-    return window.localStorage.getItem(INTERNAL_FLAG_KEY) === '1'
-  } catch {
-    return false
-  }
-}
 
 /** Apply `?internal=1` / `?internal=0` to the stored flag. Never throws. */
 export function syncInternalFlagFromUrl(search: string): void {
