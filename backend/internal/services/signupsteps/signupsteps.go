@@ -21,7 +21,7 @@
 //     An account whose provider vouched for the address is verified as it is
 //     created.
 //   - StepFirstMark: a non-admin account's first save or follow, once per
-//     account. The save a submitted show gets on its submitter's behalf is one.
+//     account. The save a submitted show gets by itself is not one.
 package signupsteps
 
 import (

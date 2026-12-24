@@ -3472,6 +3472,7 @@ func (m *MockSavedReleaseService) GetBatchSaveCounts(releaseIDs []uint) (map[uin
 
 type MockSavedShowService struct {
 	SaveShowFn           func(uint, uint) error
+	SaveSubmittedShowFn  func(uint, uint) error
 	UnsaveShowFn         func(uint, uint) error
 	GetUserSavedShowsFn  func(uint, int, int, string) ([]*contracts.SavedShowResponse, int64, error)
 	IsShowSavedFn        func(uint, uint) (bool, error)
@@ -3483,6 +3484,12 @@ type MockSavedShowService struct {
 func (m *MockSavedShowService) SaveShow(userID uint, showID uint) error {
 	if m.SaveShowFn != nil {
 		return m.SaveShowFn(userID, showID)
+	}
+	return nil
+}
+func (m *MockSavedShowService) SaveSubmittedShow(userID uint, showID uint) error {
+	if m.SaveSubmittedShowFn != nil {
+		return m.SaveSubmittedShowFn(userID, showID)
 	}
 	return nil
 }
