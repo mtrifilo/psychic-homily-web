@@ -286,6 +286,14 @@ export function useRemoveTagFromEntity() {
       )
       invalidateAfterEntityTagChange(queryClient, entityType)
     },
+    onError: (error, { entityType, entityId }) => {
+      // Refused: the cached adder that offered the removal is out of date.
+      if ((error as ApiError).status !== 403) return
+      void refetchAfterMutation(
+        queryClient,
+        queryKeys.tags.entityTags(entityType, entityId)
+      )
+    },
   })
 }
 

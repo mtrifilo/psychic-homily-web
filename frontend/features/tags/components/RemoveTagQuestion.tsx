@@ -11,7 +11,7 @@ import type { EntityTag } from '../types'
 /** `--input`, the outline button's own dark border, all but matches the popover fill. */
 export const VISIBLE_OUTLINE = 'dark:border-separator'
 
-interface RemoveTagQuestionProps {
+export interface RemoveTagQuestionProps {
   tag: EntityTag
   entityType: string
   entityId: number
@@ -20,12 +20,17 @@ interface RemoveTagQuestionProps {
   /** 44px targets, for a finger. */
   largeTargets: boolean
   onCancel: () => void
-  /** The tag is off the entity. The chip this card hangs from is about to unmount. */
-  onRemoved: () => void
+  /**
+   * The tag is off the entity, and the chip this hangs from is about to unmount.
+   * `mayMoveFocus` is false when the viewer has moved on to something else on
+   * the page while the request ran.
+   */
+  onRemoved: (mayMoveFocus: boolean) => void
 }
 
 /**
- * The question asked before a tag is removed. Mount it only while
+ * The question asked before a tag is removed. A Popover rather than the hover
+ * card, which closes when the pointer or focus leaves it. Mount it only while
  * the question is open: unmounting is what closes it and clears a failure.
  *
  * A press outside does not dismiss it. Cancel, Escape and Remove tag do.
@@ -40,6 +45,7 @@ export function RemoveTagQuestion({
   onRemoved,
 }: RemoveTagQuestionProps) {
   const removeMutation = useRemoveTagFromEntity()
+  const contentRef = useRef<HTMLDivElement | null>(null)
   const cancelRef = useRef<HTMLButtonElement | null>(null)
   const questionId = useId()
   const votesId = useId()
@@ -59,7 +65,12 @@ export function RemoveTagQuestion({
     } catch {
       return
     }
-    onRemoved()
+    const focused = document.activeElement
+    onRemoved(
+      !focused ||
+        focused === document.body ||
+        Boolean(contentRef.current?.contains(focused))
+    )
   }
 
   const handleCancel = () => {
@@ -75,6 +86,7 @@ export function RemoveTagQuestion({
     <Popover open>
       <PopoverAnchor virtualRef={anchorRef} />
       <PopoverContent
+        ref={contentRef}
         side="top"
         align="start"
         className="w-[280px] space-y-2 p-4 text-sm"

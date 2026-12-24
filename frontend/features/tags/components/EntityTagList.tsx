@@ -41,7 +41,11 @@ import {
 } from '../types'
 import type { EntityTag, TagListItem } from '../types'
 import { canRemoveTag } from '../tagRemoval'
-import { RemoveTagQuestion, VISIBLE_OUTLINE } from './RemoveTagQuestion'
+import {
+  RemoveTagQuestion,
+  VISIBLE_OUTLINE,
+  type RemoveTagQuestionProps,
+} from './RemoveTagQuestion'
 import { TagOfficialIndicator } from './TagOfficialIndicator'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import { TIERS_HELP_PATH } from '@/lib/tiers'
@@ -115,6 +119,18 @@ export function AddTagDialog({
 const DEFAULT_VISIBLE_COUNT = 5
 const MOBILE_VISIBLE_COUNT = 3
 
+/** The three places one tag's chip can be mounted at once. */
+type ChipList = 'mobile' | 'desktop' | 'sheet'
+
+/**
+ * The first `count` tags, plus the one whose remove question is open. A refetch
+ * can sort that tag past the cut, and unmounting its chip would close the
+ * question unanswered.
+ */
+function visibleTags(tags: EntityTag[], count: number, askedTagId?: number) {
+  return tags.filter((tag, index) => index < count || tag.tag_id === askedTagId)
+}
+
 export function EntityTagList({
   entityType,
   entityId,
@@ -132,6 +148,13 @@ export function EntityTagList({
   const headingRef = useRef<HTMLHeadingElement | null>(null)
   const sheetTitleRef = useRef<HTMLHeadingElement | null>(null)
   const [sheetElement, setSheetElement] = useState<HTMLElement | null>(null)
+  // One remove question at a time, on one chip of one list.
+  const [question, setQuestion] = useState<{
+    tagId: number
+    list: ChipList
+  } | null>(null)
+  const askedTagIdIn = (list: ChipList) =>
+    question?.list === list ? question.tagId : undefined
 
   // Every tag applied to the entity, which is what the add flow has to reason
   // about even where the list below draws only some of them.
@@ -147,11 +170,17 @@ export function EntityTagList({
   )
 
   const hasMoreDesktop = sortedTags.length > DEFAULT_VISIBLE_COUNT
-  const desktopVisibleTags = expanded ? sortedTags : sortedTags.slice(0, DEFAULT_VISIBLE_COUNT)
+  const desktopVisibleTags = expanded
+    ? sortedTags
+    : visibleTags(sortedTags, DEFAULT_VISIBLE_COUNT, askedTagIdIn('desktop'))
   const hiddenDesktopCount = sortedTags.length - DEFAULT_VISIBLE_COUNT
 
   const hasMoreMobile = sortedTags.length > MOBILE_VISIBLE_COUNT
-  const mobileVisibleTags = sortedTags.slice(0, MOBILE_VISIBLE_COUNT)
+  const mobileVisibleTags = visibleTags(
+    sortedTags,
+    MOBILE_VISIBLE_COUNT,
+    askedTagIdIn('mobile')
+  )
   const hiddenMobileCount = sortedTags.length - MOBILE_VISIBLE_COUNT
 
   if (isLoading) {
@@ -196,7 +225,7 @@ export function EntityTagList({
     heading: HTMLElement | null
   ) => {
     if (appliedTags.some(tag => tag.tag_id !== removedTagId)) {
-      heading?.focus()
+      heading?.focus({ preventScroll: true })
       return
     }
     const main = document.getElementById('main-content')
@@ -205,7 +234,12 @@ export function EntityTagList({
     main.focus({ preventScroll: true })
   }
 
-  const chipProps = (tag: EntityTag) => ({
+  const handleSheetOpenChange = (nextOpen: boolean) => {
+    setSheetOpen(nextOpen)
+    if (!nextOpen) setQuestion(null)
+  }
+
+  const chipProps = (tag: EntityTag, list: ChipList) => ({
     tag,
     entityType,
     entityId,
@@ -214,6 +248,17 @@ export function EntityTagList({
     canRemove: Boolean(
       isAuthenticated && canRemoveTag(tag, user, isCollectionCreator)
     ),
+    isAsking: askedTagIdIn(list) === tag.tag_id,
+    onAskingChange: (isAsking: boolean) =>
+      setQuestion(isAsking ? { tagId: tag.tag_id, list } : null),
+    onRemoved: (mayMoveFocus: boolean) => {
+      setQuestion(null)
+      if (!mayMoveFocus) return
+      focusAfterRemoval(
+        tag.tag_id,
+        list === 'sheet' ? sheetTitleRef.current : headingRef.current
+      )
+    },
   })
 
   // The Add dialog is rendered once and reused by both the desktop "Add"
@@ -272,8 +317,7 @@ export function EntityTagList({
         {mobileVisibleTags.map(tag => (
           <TagWithVotes
             key={tag.tag_id}
-            {...chipProps(tag)}
-            onRemoved={() => focusAfterRemoval(tag.tag_id, headingRef.current)}
+            {...chipProps(tag, 'mobile')}
           />
         ))}
         {hasMoreMobile && (
@@ -298,8 +342,7 @@ export function EntityTagList({
         {desktopVisibleTags.map(tag => (
           <TagWithVotes
             key={tag.tag_id}
-            {...chipProps(tag)}
-            onRemoved={() => focusAfterRemoval(tag.tag_id, headingRef.current)}
+            {...chipProps(tag, 'desktop')}
           />
         ))}
         {hasMoreDesktop && (
@@ -322,9 +365,14 @@ export function EntityTagList({
         )}
       </div>
 
-      <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
+      <Sheet open={sheetOpen} onOpenChange={handleSheetOpenChange}>
         <SheetContent
           ref={setSheetElement}
+          // The question ignores presses outside it, and closing the sheet
+          // would take the question with it.
+          onInteractOutside={event => {
+            if (askedTagIdIn('sheet') !== undefined) event.preventDefault()
+          }}
           side="bottom"
           className="max-h-[85vh] overflow-y-auto"
           data-testid="entity-tag-list-mobile-sheet"
@@ -360,11 +408,8 @@ export function EntityTagList({
               {sortedTags.map(tag => (
                 <TagWithVotes
                   key={tag.tag_id}
-                  {...chipProps(tag)}
+                  {...chipProps(tag, 'sheet')}
                   cardContainer={sheetElement}
-                  onRemoved={() =>
-                    focusAfterRemoval(tag.tag_id, sheetTitleRef.current)
-                  }
                 />
               ))}
             </div>
@@ -394,6 +439,8 @@ function TagWithVotes({
   isAuthenticated,
   onVote,
   canRemove,
+  isAsking,
+  onAskingChange,
   onRemoved,
   cardContainer,
 }: {
@@ -403,8 +450,10 @@ function TagWithVotes({
   isAuthenticated?: boolean
   onVote: (tag: EntityTag, isUpvote: boolean) => void
   canRemove: boolean
-  /** Runs once the tag is off the entity; it decides where focus goes. */
-  onRemoved: () => void
+  /** The remove question is open, in place of the card. */
+  isAsking: boolean
+  onAskingChange: (isAsking: boolean) => void
+  onRemoved: RemoveTagQuestionProps['onRemoved']
   /** The dialog this chip is in, when it is in one. */
   cardContainer?: HTMLElement | null
 }) {
@@ -432,9 +481,6 @@ function TagWithVotes({
   // `handleCardDismiss` below.
   const tapOpenedRef = useRef(false)
 
-  // The remove question takes the card's place while it is open. It is a
-  // Popover because the hover card closes when the pointer or focus leaves it.
-  const [isAsking, setIsAsking] = useState(false)
   const cardRef = useRef<HTMLDivElement | null>(null)
   const removeButtonRef = useRef<HTMLButtonElement | null>(null)
   const ignoreNextFocusRef = useRef(false)
@@ -445,11 +491,11 @@ function TagWithVotes({
 
   const handleAskRemove = () => {
     tapOpenedRef.current = false
-    setIsAsking(true)
+    onAskingChange(true)
   }
 
   const handleCancelRemove = () => {
-    setIsAsking(false)
+    onAskingChange(false)
     setOpen(true)
     tapOpenedRef.current = isCoarsePointer
     triggerRef.current?.focus()
@@ -514,6 +560,13 @@ function TagWithVotes({
   //
   // This has to run in the capture phase: next/link navigates from its own
   // click handler, which reads defaultPrevented before the event bubbles here.
+  // Radix counts the chip as outside the card. Focus moving within the chip, as
+  // a tap on its link does in some browsers, is still the same two-tap cycle.
+  const handleFocusOutside = (event: { target: EventTarget | null }) => {
+    if (triggerRef.current?.contains(event.target as Node | null)) return
+    handleCardDismiss()
+  }
+
   const handleTriggerClickCapture = (e: React.MouseEvent) => {
     if (!isCoarsePointer) return
     const anchor = (e.target as HTMLElement).closest('a')
@@ -676,18 +729,18 @@ function TagWithVotes({
           side="top"
           className="w-[280px] text-sm"
           data-testid={`tag-attribution-card-${tag.tag_id}`}
-          // PSY-498: reset the two-tap cycle when the user explicitly
-          // dismisses — Escape or focus moved outside. Pointer-down-outside
+          // Reset the two-tap cycle when the user explicitly dismisses:
+          // Escape or focus moved outside. Pointer-down-outside
           // has an extra branch to keep the second tap on our own trigger
           // from getting eaten by Radix's dismissable layer (see
           // handlePointerDownOutside).
           onEscapeKeyDown={handleCardEscape}
           onPointerDownOutside={handlePointerDownOutside}
-          onFocusOutside={handleCardDismiss}
+          onFocusOutside={handleFocusOutside}
         >
           <TagAttributionContent
             tag={tag}
-            // PSY-498: on coarse-pointer devices we surface vote buttons inside
+            // On coarse-pointer devices we surface vote buttons inside
             // the card (they don't render next-to-pill). Passing the handler +
             // the user's current vote lets the card render a full-sized, tap-
             // friendly Upvote/Downvote pair without the pill itself competing

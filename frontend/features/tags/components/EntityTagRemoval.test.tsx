@@ -1,8 +1,8 @@
 import React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, createEvent, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { renderWithProviders } from '@/test/utils'
+import { createTestQueryClient, renderWithProviders } from '@/test/utils'
 import type { EntityTag } from '../types'
 
 const { apiRequest, navigate } = vi.hoisted(() => ({
@@ -116,37 +116,40 @@ type ListProps = Partial<React.ComponentProps<typeof EntityTagList>>
 
 async function renderList(props: ListProps = {}) {
   const user = userEvent.setup()
+  const queryClient = createTestQueryClient()
   renderWithProviders(
     <main id="main-content">
+      <input aria-label="elsewhere" />
       <EntityTagList
         entityType="artist"
         entityId={42}
         isAuthenticated={Boolean(viewer)}
         {...props}
       />
-    </main>
+    </main>,
+    { queryClient }
   )
   const row = await screen.findByTestId('entity-tag-list-desktop-row')
-  return { user, row }
+  return { user, row, queryClient }
 }
 
 const chip = (row: HTMLElement, name = 'ska punk') =>
   within(row).getByRole('group', { name: `${name} tag details` })
 
 async function openCard(props: ListProps = {}) {
-  const { user, row } = await renderList(props)
+  const { user, row, queryClient } = await renderList(props)
   await user.click(chip(row))
   const card = await screen.findByTestId('tag-attribution-card-1')
-  return { user, row, card }
+  return { user, row, card, queryClient }
 }
 
 async function openQuestion(props: ListProps = {}) {
-  const { user, row, card } = await openCard(props)
+  const { user, row, card, queryClient } = await openCard(props)
   await user.click(within(card).getByRole('button', { name: 'Remove tag' }))
   const question = await screen.findByRole('dialog', {
     name: `Remove ska punk from this ${props.entityType ?? 'artist'}?`,
   })
-  return { user, row, question }
+  return { user, row, question, queryClient }
 }
 
 describe('who is offered "Remove tag"', () => {
@@ -208,6 +211,18 @@ describe('the question', () => {
     expect(question).toBeInTheDocument()
   })
 
+  it('stays open when a refetch sorts its tag past the visible cut', async () => {
+    const others = [2, 3, 4, 5, 6].map(id =>
+      makeTag({ tag_id: id, name: `tag ${id}`, slug: `tag-${id}`, wilson_score: 0.4 })
+    )
+    serverTags = [makeTag(), ...others]
+    const { row, question, queryClient } = await openQuestion()
+    serverTags = [makeTag({ wilson_score: 0, downvotes: 4 }), ...others]
+    await act(() => queryClient.invalidateQueries())
+    await waitFor(() => expect(question).toHaveTextContent('Its 5 votes'))
+    expect(chip(row)).toBeInTheDocument()
+  })
+
   it('Cancel deletes nothing and goes back to the card', async () => {
     const { user, row, question } = await openQuestion()
     await user.click(within(question).getByRole('button', { name: 'Cancel' }))
@@ -236,6 +251,45 @@ describe('removing', () => {
     expect(within(row).getByText('shoegaze')).toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Tags' })).toHaveFocus()
+  })
+
+  it('takes the chip out even when the refetch behind it never answers', async () => {
+    answerDelete = async () => {
+      apiRequest.mockImplementation(() => new Promise(() => {}))
+    }
+    const { row } = await confirm()
+    await waitFor(() =>
+      expect(within(row).queryByText('ska punk')).not.toBeInTheDocument()
+    )
+  })
+
+  it('leaves focus alone when the viewer has moved on while it ran', async () => {
+    let finish = () => {}
+    answerDelete = () =>
+      new Promise(resolve => {
+        finish = resolve
+      })
+    const { user, row } = await confirm()
+    const elsewhere = screen.getByRole('textbox', { name: 'elsewhere' })
+    await user.click(elsewhere)
+    serverTags = [OTHER_TAG]
+    await act(async () => finish())
+    await waitFor(() =>
+      expect(within(row).queryByText('ska punk')).not.toBeInTheDocument()
+    )
+    expect(elsewhere).toHaveFocus()
+  })
+
+  it('rereads the tags when the server refuses', async () => {
+    answerDelete = async () => {
+      throw httpError(403)
+    }
+    const { question } = await confirm()
+    expect(await within(question).findByRole('alert')).toBeInTheDocument()
+    await waitFor(() => {
+      const reads = apiRequest.mock.calls.filter(([, init]) => !init)
+      expect(reads).toHaveLength(2)
+    })
   })
 
   it('focuses the main region when the last tag takes the section with it', async () => {
@@ -319,6 +373,29 @@ describe('by keyboard', () => {
     expect(within(row).getByRole('button', { name: 'Downvote ska punk' })).toHaveFocus()
   })
 
+  it('Tab from the card closes it and carries on from the chip', async () => {
+    const { row, card } = await openCard()
+    const removeButton = within(card).getByRole('button', { name: 'Remove tag' })
+    act(() => removeButton.focus())
+    const tab = createEvent.keyDown(removeButton, { key: 'Tab' })
+    fireEvent(removeButton, tab)
+    // The browser moves on from here only if the key was left alone.
+    expect(tab.defaultPrevented).toBe(false)
+    expect(within(row).getByRole('button', { name: 'Downvote ska punk' })).toHaveFocus()
+    // Past the 120ms open delay a refocus of the chip would start.
+    await act(() => new Promise(resolve => setTimeout(resolve, 200)))
+    expect(card).not.toBeInTheDocument()
+  })
+
+  it('Escape in the card closes it and returns to the chip', async () => {
+    const { user, row, card } = await openCard()
+    act(() => within(card).getByRole('button', { name: 'Remove tag' }).focus())
+    await user.keyboard('{Escape}')
+    expect(chip(row)).toHaveFocus()
+    await act(() => new Promise(resolve => setTimeout(resolve, 200)))
+    expect(card).not.toBeInTheDocument()
+  })
+
   it('Escape answers the question with Cancel', async () => {
     const { user, row, question } = await openQuestion()
     await user.keyboard('{Escape}')
@@ -353,8 +430,14 @@ describe('on a phone', () => {
     const sheet = await screen.findByTestId('entity-tag-list-mobile-sheet')
     await user.click(within(sheet).getByRole('link', { name: 'ska punk' }))
     const card = await screen.findByTestId('tag-attribution-card-1')
-    await user.click(within(card).getByRole('button', { name: 'Remove tag' }))
+    const ask = within(card).getByRole('button', { name: 'Remove tag' })
+    act(() => ask.focus())
+    expect(ask).toHaveFocus()
+    await user.click(ask)
     const question = await screen.findByTestId('tag-remove-question-1')
+    fireEvent.pointerDown(document.querySelector('[data-slot="sheet-overlay"]')!)
+    expect(question).toBeInTheDocument()
+    expect(sheet).toBeInTheDocument()
     await user.click(within(question).getByRole('button', { name: 'Remove tag' }))
     await waitFor(() =>
       expect(within(sheet).queryByText('ska punk')).not.toBeInTheDocument()
