@@ -346,10 +346,10 @@ jobs:
       # 14m = 2x that max, rounded up to a whole minute. The slowest package
       # is internal/services/catalog, 209.3s min and 402.4s max across CI
       # runs 34903945713, 34902324043 and 34898614580: 2 x 402.4s = 804.8s,
-      # so 14m, leaving it 7.3 minutes of headroom. Its runtime scales with
-      # the migration count, because it starts a fresh postgres container
-      # and replays every migration once per test suite, so that max
-      # ratchets upward on its own.
+      # so 14m, leaving it 7.3 minutes of headroom. Those runs started a
+      # postgres container and replayed every migration once per test suite.
+      # A package now does both once (testutil.SetupTestPostgres), so the
+      # max is lower than measured and 14m is generous until re-measured.
       #
       # To re-measure: take `ok <pkg> <seconds>` out of the Backend Tests
       # job log of the last three green main runs and keep each package's

@@ -159,10 +159,10 @@ func main() {
 	// handling. Neither side can see the other -- the worker count is a
 	// package constant and the ceiling is an env var -- so the comparison
 	// belongs here, where both are in scope.
-	backgroundWriteWorkers := servicesshared.AuditWriteWorkers + servicesshared.CalendarFeedReadWorkers
+	backgroundWriteWorkers := servicesshared.AuditWriteWorkers + servicesshared.CalendarFeedReadWorkers + servicesshared.ActiveDayWriteWorkers + servicesshared.SignupStepWorkers
 	if cfg.Database.MaxOpenConns <= backgroundWriteWorkers {
 		log.Printf("WARNING: DB_MAX_OPEN_CONNS=%d is not above the %d background-write workers "+
-			"(audit log and calendar feed reads); background writes can claim the whole pool and starve requests",
+			"(audit log, calendar feed reads, active days and sign-up step counts); background writes can claim the whole pool and starve requests",
 			cfg.Database.MaxOpenConns, backgroundWriteWorkers)
 	}
 
@@ -653,10 +653,11 @@ func main() {
 
 	// Start sweep health check (PSY-1612: reports background loops that have
 	// stopped running, and loops that keep running but fail 10 runs in a row or
-	// for 3 days, through the failing handler above). Default ON: this is the
-	// monitoring that would have caught seven silently-dead sweeps in days
-	// instead of weeks, so it should require a deliberate act to switch off,
-	// never an omission.
+	// for 3 days, or for a loop that runs more often than hourly 10 runs in a
+	// row and for at least an hour, through the failing handler above). Default
+	// ON: this is the monitoring that would have caught seven silently-dead
+	// sweeps in days instead of weeks, so it should require a deliberate act to
+	// switch off, never an omission.
 	//
 	// It watches every loop started above that keeps run state: those with an
 	// interval of an hour or more, and the IndexNow pinger, the page refresh
@@ -758,6 +759,8 @@ func main() {
 		shutdownHTTP:                srv.Shutdown,
 		drainAuditWrites:            servicesshared.ShutdownAuditWrites,
 		drainCalendarFeedReadWrites: servicesshared.ShutdownCalendarFeedReadWrites,
+		drainActiveDayWrites:        servicesshared.ShutdownActiveDayWrites,
+		drainSignupStepWrites:       servicesshared.ShutdownSignupStepWrites,
 		shutdownDiscord:             sc.Discord.Shutdown,
 	}
 	if err := shutdown.run(context.Background()); err != nil {

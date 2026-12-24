@@ -15,9 +15,10 @@ import (
 // its own type, handler and throttle column.
 
 const (
-	// failingAlertRuns and failingAlertAge are the owner's rule: a loop is
-	// reported as failing once it has failed this many cycles in a row, or has
-	// been failing for this long, whichever comes first. They are fixed, not
+	// failingAlertRuns and failingAlertAge are the owner's rule for a loop whose
+	// interval is failingFastLoopInterval or longer: it is reported as failing
+	// once it has failed this many cycles in a row, or has been failing for this
+	// long, whichever comes first. All four constants here are fixed, not
 	// env-tunable.
 	//
 	// For a daily job the age rule decides: it reports three days after the
@@ -27,6 +28,23 @@ const (
 	// intervals after its first.
 	failingAlertRuns = 10
 	failingAlertAge  = 72 * time.Hour
+
+	// failingFastLoopInterval and failingFastLoopMinAge are the owner's rule
+	// for a fast loop, one whose interval is shorter than
+	// failingFastLoopInterval: it is reported only once it has failed
+	// failingAlertRuns cycles in a row AND has been failing for at least
+	// failingFastLoopMinAge, so a short blip stays quiet. The age rule alone
+	// never reports a fast loop: one that fails a few times and then stops
+	// running is the overdue alert's to report.
+	//
+	// Any run that reports no error ends the streak, one that found nothing to
+	// do included. page_refresh (30 s) reports success on an idle run while
+	// failed facts wait out their backoff, so an ordinary frontend outage may
+	// never reach this rule. For sentry_problem_watch (300 s) the hour decides,
+	// about 13 failed runs; for indexnow_pings (600 s by default) the count
+	// decides, its tenth failure landing 90 minutes after its first.
+	failingFastLoopInterval = time.Hour
+	failingFastLoopMinAge   = time.Hour
 )
 
 // FailureModeFailing classifies a loop that keeps completing failed cycles. It
@@ -48,7 +66,8 @@ type FailingLoop struct {
 	// FailingSince is nil when the streak's start was not recorded: the streak
 	// began before the column existed, or the stored stamp predates the last
 	// recorded success (recordedFailingSince). Such a row is reported by the
-	// count rule only.
+	// count rule only, and a fast loop's failing time is then read from its
+	// runs (failingRuleCondition).
 	FailingSince *time.Time `gorm:"column:failing_since"`
 
 	LastSuccessAt     *time.Time `gorm:"column:last_success_at"`
@@ -134,12 +153,36 @@ var _ FailingClaimer = (*GormRunStore)(nil)
 // not know the column (an older binary during a deploy overlap or after a
 // rollback) ends a streak by stamping last_success_at and resetting the counter
 // while leaving failing_since behind, and its later failures raise the counter
-// under that stale stamp. The age rule and the returned start both read this
-// one expression, so a stale stamp can neither fire the alert nor reach its
-// title.
+// under that stale stamp. The age rule, a fast loop's hour and the returned
+// start all read this one expression, so a stale stamp can neither fire the
+// alert nor reach its title. NULL switches a fast loop's hour to its runs
+// (failingRuleCondition).
 const recordedFailingSince = `(CASE
 	WHEN last_success_at IS NOT NULL AND failing_since <= last_success_at THEN NULL
 	ELSE failing_since
+END)`
+
+// failingRuleCondition is the owner's rule as one SQL condition: true for a row
+// that has failed long enough to report. A loop with an interval of
+// failingFastLoopInterval or more qualifies by failingAlertRuns cycles in a row
+// or by failingAlertAge since its recorded start. A fast loop needs
+// failingAlertRuns cycles in a row and failingFastLoopMinAge of failing, read
+// from its recorded start on the database clock or, when the start is not
+// recorded, from its runs (consecutive failures times the interval), so a streak
+// whose start was not seen can still report.
+//
+// Its named parameters are bound in ClaimFailingAlerts.
+const failingRuleCondition = `(CASE
+	WHEN interval_seconds < @fast_interval_secs THEN
+		consecutive_failures >= @failing_runs
+		AND CASE
+			WHEN ` + recordedFailingSince + ` IS NULL
+				THEN consecutive_failures * interval_seconds >= @fast_min_age_secs
+			ELSE ` + recordedFailingSince + ` <= NOW() - make_interval(secs => @fast_min_age_secs)
+		END
+	ELSE
+		consecutive_failures >= @failing_runs
+		OR ` + recordedFailingSince + ` <= NOW() - make_interval(secs => @failing_age_secs)
 END)`
 
 // ClaimFailingAlerts implements FailingClaimer.
@@ -165,6 +208,8 @@ func (s *GormRunStore) ClaimFailingAlerts(ctx context.Context, reAlertAfter time
 	args := alertClaimArgs(reAlertAfter)
 	args["failing_runs"] = failingAlertRuns
 	args["failing_age_secs"] = failingAlertAge.Seconds()
+	args["fast_interval_secs"] = failingFastLoopInterval.Seconds()
+	args["fast_min_age_secs"] = failingFastLoopMinAge.Seconds()
 	err := s.db.WithContext(ctx).Raw(`
 		UPDATE background_service_runs SET
 			last_failure_alert_at = NOW(),
@@ -172,10 +217,7 @@ func (s *GormRunStore) ClaimFailingAlerts(ctx context.Context, reAlertAfter time
 		WHERE interval_seconds > 0
 		  AND `+registeredLoopCondition+`
 		  AND consecutive_failures > 0
-		  AND (
-		        consecutive_failures >= @failing_runs
-		        OR `+recordedFailingSince+` <= NOW() - make_interval(secs => @failing_age_secs)
-		      )
+		  AND `+failingRuleCondition+`
 		  AND NOT `+overdueLoopCondition+`
 		  AND (
 		        last_failure_alert_at IS NULL

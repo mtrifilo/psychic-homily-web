@@ -8,6 +8,7 @@
 //	go run ./cmd/report-musicbrainz-labels --cache-dir mb-label-cache --out labels.json --limit 1   # the first artist by id
 //	go run ./cmd/report-musicbrainz-labels ... --order next-show --limit 1000                       # the first 1,000 by next show
 //	go run ./cmd/report-musicbrainz-labels ... --env .env.stage                                     # target a specific env
+//	go run ./cmd/report-musicbrainz-labels ... --pace 5s                                            # at least 5 s between request starts
 //
 // It reads, in one read-only transaction, our releases that carry a
 // MusicBrainz release group id with their credited artists that carry a
@@ -27,7 +28,10 @@
 // the report counts the albums taken from artist browses that may lack
 // pressings crediting only another of their artists. Every request goes
 // through one WithDeclineRetry view of a MusicBrainz client from the pipeline
-// package, at its pace.
+// package, at its pace, or at the slower --pace: the least time between the
+// starts of two requests, retries included. A --pace faster than the
+// client's pace, or longer than a minute, is refused before anything is read
+// or sent.
 //
 // Every page MusicBrainz answers with HTTP 200 is saved in --cache-dir and
 // never requested again, so a rerun with the same directory sends only what
@@ -40,7 +44,8 @@
 //
 // The report is printed and written as JSON to --out, which must not exist.
 // It says plainly when it is partial, which artists it covers, and how many
-// lookups failed.
+// lookups failed. It counts first tries and retries apart, and the declines
+// of each, and names the pace.
 package main
 
 import (
@@ -85,19 +90,27 @@ var errStopped = errors.New("the run stopped early; the report written is partia
 // but some browses failed; the report it wrote counts them.
 var errLookupsFailed = errors.New("some MusicBrainz browses failed; the report written counts them, and a rerun with the same --cache-dir sends for them again")
 
+// maxPace is the longest --pace accepted; a longer one is taken for a typo.
+const maxPace = time.Minute
+
 // musicBrainzAPI is the API a run asks: its name, recorded in the cache and
-// the report, and the senders that reach it. They are built together so a
-// cache is never labelled with one API while holding another's pages.
+// the report, the senders that reach it, and the pace they keep. They are
+// built together so a cache is never labelled with one API while holding
+// another's pages.
 type musicBrainzAPI struct {
 	source string
 	pages  browsePages
+	// pace is the least time between the starts of two requests; zero for
+	// senders that are not paced.
+	pace time.Duration
 }
 
 // newMusicBrainzAPI builds the API opts names: the loopback fake, through a
 // loopback-only dialer, when --musicbrainz-base-url is set, else MusicBrainz
-// through http.DefaultTransport. Its senders share one WithDeclineRetry view
-// recording into declines. The returned counter counts every request sent.
-func newMusicBrainzAPI(opts options, declines *pipeline.DeclineStats) (musicBrainzAPI, *countingTransport) {
+// through http.DefaultTransport. Its senders share one WithDeclineRetry view,
+// at opts.pace when set, recording into declines. The returned counter
+// counts every request sent.
+func newMusicBrainzAPI(opts options, declines *pipeline.DeclineStats) (musicBrainzAPI, *countingTransport, error) {
 	counter := &countingTransport{base: http.DefaultTransport}
 	var transport http.RoundTripper = counter
 	source := realMusicBrainzSource
@@ -106,11 +119,31 @@ func newMusicBrainzAPI(opts options, declines *pipeline.DeclineStats) (musicBrai
 		transport = loopbackOnly{base: counter}
 		source = opts.mbBaseURL
 	}
-	view := pipeline.NewMusicBrainzClientWithTransport(transport, opts.mbBaseURL).WithDeclineRetry().WithDeclineStats(declines)
+	pace := pipeline.MusicBrainzDefaultPace
+	if opts.pace != nil {
+		pace = *opts.pace
+	}
+	client, err := pipeline.NewMusicBrainzClientWithPace(transport, opts.mbBaseURL, pace)
+	if err != nil {
+		return musicBrainzAPI{}, nil, err
+	}
+	view := client.WithDeclineRetry().WithDeclineStats(declines)
 	return musicBrainzAPI{
 		source: source,
 		pages:  browsePages{artist: view.FetchArtistReleaseLabelPage, releaseGroup: view.FetchReleaseGroupReleaseLabelPage},
-	}, counter
+		pace:   view.Pace(),
+	}, counter, nil
+}
+
+// requestCounts returns the finish step of runReport that adds the requests
+// counter saw and what declines recorded.
+func requestCounts(counter *countingTransport, declines *pipeline.DeclineStats) func(*labelreport.RunStats) {
+	return func(run *labelreport.RunStats) {
+		run.HTTPRequests = counter.requests.Load()
+		run.Declines, run.Retries = declines.Declines, declines.Retries
+		run.FirstTriesSent, run.FirstTriesDeclined = declines.FirstTriesSent, declines.FirstTriesDeclined
+		run.RetriesSent, run.RetriesDeclined = declines.RetriesSent, declines.RetriesDeclined
+	}
 }
 
 // options are the parsed command-line choices.
@@ -123,19 +156,20 @@ type options struct {
 	order string
 	// mbBaseURL is a loopback fake MusicBrainz API; empty means MusicBrainz.
 	mbBaseURL string
+	// pace is the --pace given; nil means the client's own pace.
+	pace *time.Duration
 }
 
 func main() {
-	var opts options
-	flag.StringVar(&opts.envFile, "env", "", "Path to a .env file whose values override the shell; without it, .env.development or else .env fills only unset variables")
-	flag.StringVar(&opts.cacheDir, "cache-dir", "", "Directory holding every MusicBrainz page answered, reused by a rerun (required)")
-	flag.StringVar(&opts.outPath, "out", "", "New file to receive the report as JSON (required; never overwritten)")
-	flag.IntVar(&opts.limit, "limit", 0, "Browse only the first N artists in --order (0 = all)")
-	flag.StringVar(&opts.order, "order", labelreport.OrderByID, fmt.Sprintf("Order the artists are walked in: %q, or %q (upcoming show soonest first, then most recent past show, then by id)", labelreport.OrderByID, labelreport.OrderByNextShow))
-	flag.StringVar(&opts.mbBaseURL, "musicbrainz-base-url", "", "Loopback base URL of a fake MusicBrainz API, for local testing only")
-	flag.Parse()
-
-	opts, err := validateOptions(opts)
+	opts, err := parseFlags(os.Args[1:])
+	if errors.Is(err, flag.ErrHelp) {
+		os.Exit(0)
+	}
+	if err != nil {
+		// The flag set has printed the error and the usage.
+		os.Exit(2)
+	}
+	opts, err = validateOptions(opts)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -160,21 +194,62 @@ func main() {
 	go func() { <-ctx.Done(); stop() }()
 
 	var declines pipeline.DeclineStats
-	api, counter := newMusicBrainzAPI(opts, &declines)
+	api, counter, err := newMusicBrainzAPI(opts, &declines)
+	if err != nil {
+		log.Fatalf("build the MusicBrainz client: %v", err)
+	}
+	fmt.Printf("MusicBrainz pace: at least %s between request starts, retries included\n\n", api.pace)
 
-	err = runReport(ctx, database, api, opts, target, os.Stdout, func(run *labelreport.RunStats) {
-		run.HTTPRequests = counter.requests.Load()
-		run.Declines, run.Retries = declines.Declines, declines.Retries
-	})
+	err = runReport(ctx, database, api, opts, target, os.Stdout, requestCounts(counter, &declines))
 	if err != nil {
 		log.Fatalf("report: %v", err)
 	}
+}
+
+// parseFlags reads the command-line arguments after the program name.
+func parseFlags(args []string) (options, error) {
+	var opts options
+	fs := flag.NewFlagSet("report-musicbrainz-labels", flag.ContinueOnError)
+	fs.StringVar(&opts.envFile, "env", "", "Path to a .env file whose values override the shell; without it, .env.development or else .env fills only unset variables")
+	fs.StringVar(&opts.cacheDir, "cache-dir", "", "Directory holding every MusicBrainz page answered, reused by a rerun (required)")
+	fs.StringVar(&opts.outPath, "out", "", "New file to receive the report as JSON (required; never overwritten)")
+	fs.IntVar(&opts.limit, "limit", 0, "Browse only the first N artists in --order (0 = all)")
+	fs.StringVar(&opts.order, "order", labelreport.OrderByID, fmt.Sprintf("Order the artists are walked in: %q, or %q (upcoming show soonest first, then most recent past show, then by id)", labelreport.OrderByID, labelreport.OrderByNextShow))
+	fs.StringVar(&opts.mbBaseURL, "musicbrainz-base-url", "", "Loopback base URL of a fake MusicBrainz API, for local testing only")
+	fs.Func("pace", fmt.Sprintf("Least time between the starts of two MusicBrainz requests, retries included, as a Go duration such as 5s (default %s, the client's own pace and the shortest accepted; at most %s)", pipeline.MusicBrainzDefaultPace, maxPace), func(v string) error {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return err
+		}
+		opts.pace = &d
+		return nil
+	})
+	if err := fs.Parse(args); err != nil {
+		return opts, err
+	}
+	// Parsing stops at the first argument that is not a flag, so a flag
+	// after a stray word would be dropped; the stray word is refused instead.
+	if fs.NArg() > 0 {
+		err := fmt.Errorf("unexpected argument %q: every choice is a flag, such as --limit 100", fs.Arg(0))
+		_, _ = fmt.Fprintln(fs.Output(), err)
+		fs.Usage()
+		return opts, err
+	}
+	return opts, nil
 }
 
 // validateOptions rejects choices the command refuses to run with and
 // returns the options with the fake API's trailing slash removed and an
 // empty order read as labelreport.OrderByID.
 func validateOptions(opts options) (options, error) {
+	if opts.pace != nil {
+		switch pace := *opts.pace; {
+		case pace < pipeline.MusicBrainzDefaultPace:
+			return opts, fmt.Errorf("--pace %s is shorter than %s, the client's own pace, which keeps a margin under MusicBrainz's rule of one request a second per address; this command never sends faster", pace, pipeline.MusicBrainzDefaultPace)
+		case pace > maxPace:
+			return opts, fmt.Errorf("--pace %s is longer than %s; is it a typo (5h for 5s)?", pace, maxPace)
+		}
+	}
 	if opts.order == "" {
 		opts.order = labelreport.OrderByID
 	}
@@ -301,6 +376,7 @@ func runReport(ctx context.Context, database *gorm.DB, api musicBrainzAPI, opts 
 	in.Run.GeneratedAt = start.UTC()
 	in.Run.Database = target
 	in.Run.MusicBrainzAPI = source
+	in.Run.PaceSeconds = api.pace.Seconds()
 	in.Run.DurationSeconds = time.Since(start).Seconds()
 	if finish != nil {
 		finish(&in.Run)

@@ -94,7 +94,9 @@ type FestivalListResponse struct {
 	VenueCount  int     `json:"venue_count"`
 }
 
-// FestivalArtistResponse represents an artist on a festival lineup
+// FestivalArtistResponse is one lineup row: an artist on one day of a festival.
+// An artist who played several days has one row per day, so ArtistID can repeat;
+// ID identifies the row and is what the update and remove endpoints take.
 type FestivalArtistResponse struct {
 	ID          uint    `json:"id"`
 	ArtistID    uint    `json:"artist_id"`
@@ -119,7 +121,10 @@ type FestivalVenueResponse struct {
 	IsPrimary bool   `json:"is_primary"`
 }
 
-// ArtistFestivalListResponse represents a festival in an artist's festival history
+// ArtistFestivalListResponse represents a festival in an artist's festival
+// history. A festival is listed once however many days the artist played:
+// BillingTier is the highest level stated on any of those days, DayDate the
+// first day, and Stage that day's stage.
 type ArtistFestivalListResponse struct {
 	FestivalListResponse
 	BillingTier string  `json:"billing_tier"`
@@ -127,8 +132,8 @@ type ArtistFestivalListResponse struct {
 	Stage       *string `json:"stage"`
 }
 
-// AddFestivalArtistRequest represents the data needed to add an artist to a
-// festival. A nil Position means not given: the act goes after the festival's
+// AddFestivalArtistRequest represents the data needed to add an artist to one
+// day of a festival (DayDate nil: the day is not known). A nil Position means not given: the act goes after the festival's
 // current last position when its lineup_order is "source", else to 0.
 type AddFestivalArtistRequest struct {
 	ArtistID    uint    `json:"artist_id" validate:"required"`
@@ -140,8 +145,9 @@ type AddFestivalArtistRequest struct {
 	VenueID     *uint   `json:"venue_id"`
 }
 
-// UpdateFestivalArtistRequest represents the data that can be updated on a festival artist
-type UpdateFestivalArtistRequest struct {
+// UpdateLineupEntryRequest represents the data that can be updated on a
+// lineup row. Nil fields are left as they are.
+type UpdateLineupEntryRequest struct {
 	BillingTier *string `json:"billing_tier"`
 	Position    *int    `json:"position"`
 	DayDate     *string `json:"day_date"`
@@ -230,8 +236,8 @@ type FestivalServiceInterface interface {
 	DeleteFestival(festivalID uint) error
 	GetFestivalArtists(festivalID uint, dayDate *string) ([]*FestivalArtistResponse, error)
 	AddFestivalArtist(festivalID uint, req *AddFestivalArtistRequest) (*FestivalArtistResponse, error)
-	UpdateFestivalArtist(festivalID, artistID uint, req *UpdateFestivalArtistRequest) (*FestivalArtistResponse, error)
-	RemoveFestivalArtist(festivalID, artistID uint) error
+	UpdateLineupEntry(festivalID, entryID uint, req *UpdateLineupEntryRequest) (*FestivalArtistResponse, error)
+	RemoveLineupEntry(festivalID, entryID uint) error
 	GetFestivalVenues(festivalID uint) ([]*FestivalVenueResponse, error)
 	AddFestivalVenue(festivalID uint, req *AddFestivalVenueRequest) (*FestivalVenueResponse, error)
 	RemoveFestivalVenue(festivalID, venueID uint) error

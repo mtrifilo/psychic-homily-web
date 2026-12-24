@@ -261,9 +261,7 @@ func TestVenueTimezoneByNameCity(t *testing.T) {
 	// reappears as an unrelated abort further along.
 	//
 	// Shares this test's database rather than standing up a second one.
-	// testutil.SetupTestPostgres starts a REAL container per call, and this
-	// package also holds wall-clock scheduling tests whose bounds are derived
-	// from elapsed time, so an extra container is load those tests can feel.
+	// One subtest's rename, undone below, needs no database of its own.
 	// Subtests run sequentially and the rename is undone here rather than in a
 	// t.Cleanup, so the table is back before anything else looks for it.
 	t.Run("a query failure is an error, not a missing zone", func(t *testing.T) {

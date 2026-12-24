@@ -23,6 +23,7 @@ import (
 	authm "psychic-homily-backend/internal/models/auth"
 	"psychic-homily-backend/internal/services/auth"
 	"psychic-homily-backend/internal/services/contracts"
+	"psychic-homily-backend/internal/services/signupsteps"
 )
 
 // These run the "Create your account" step over the real auth and user
@@ -66,6 +67,7 @@ func (s *OAuthHandlerIntegrationSuite) stepAPI() humatest.TestAPI {
 func (s *OAuthHandlerIntegrationSuite) stepAPINotifying(discord *testhelpers.MockDiscordService) humatest.TestAPI {
 	_, api := humatest.New(s.T(), huma.DefaultConfig("signup-step", "1.0.0"))
 	h := NewOAuthSignupHandler(auth.NewAuthService(s.deps.DB, s.cfg, s.deps.UserService), discord, s.cfg)
+	h.SetSignupSteps(signupsteps.NewSynchronousRecorder(s.deps.DB))
 	huma.Get(api, OAuthPendingSignupRoute, h.PendingSignupHandler)
 	huma.Post(api, OAuthFinishSignupRoute, h.FinishSignupHandler)
 	return api
