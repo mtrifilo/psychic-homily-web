@@ -41,6 +41,11 @@ const (
 	entityTypeRelease  polymorphicEntityType = "release"
 	entityTypeLabel    polymorphicEntityType = "label"
 	entityTypeFestival polymorphicEntityType = "festival"
+
+	// entityTypeTag is outside allPolymorphicEntityTypes: a tag merge and a tag
+	// delete maintain the tag's entity_former_slugs rows and walk no other
+	// table of the inventory, so the delete sweep refuses it.
+	entityTypeTag polymorphicEntityType = "tag"
 )
 
 // allPolymorphicEntityTypes is every catalog entity that can appear in an
@@ -67,16 +72,17 @@ func (e polymorphicEntityType) valid() bool {
 }
 
 // mergeable reports whether a MERGE exists for this entity type, which is a
-// strictly narrower question than valid().
+// different question from valid().
 //
 // Three of the six can be merged; the other three have a delete path and no
-// merge. The re-point helpers gate on this rather than on valid() so that
-// widening the vocabulary for the delete sweep did not quietly widen the fence
-// that keeps a merge from being invoked for an entity type no merge supports —
+// merge. A tag can be merged and is not one of the six (see entityTypeTag). The
+// re-point helpers gate on this rather than on valid() so that widening the
+// vocabulary for the delete sweep did not quietly widen the fence that keeps a
+// merge from being invoked for an entity type no merge supports —
 // where every re-point would match zero rows and report success.
 func (e polymorphicEntityType) mergeable() bool {
 	switch e {
-	case entityTypeVenue, entityTypeArtist, entityTypeShow:
+	case entityTypeVenue, entityTypeArtist, entityTypeShow, entityTypeTag:
 		return true
 	default:
 		return false

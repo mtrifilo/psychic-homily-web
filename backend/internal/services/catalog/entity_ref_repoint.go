@@ -95,15 +95,18 @@ var polymorphicEntityRefs = []entityRef{
 
 	// No unique key on the entity reference: re-point in place.
 	{table: "audit_logs", idCol: "entity_id"},
-	// Unique on (entity_type, former_slug), which a re-point never changes.
-	// Moving a merged loser's rows to the winner is what keeps every former
-	// slug one hop from the live page.
-	{table: "entity_former_slugs", idCol: "entity_id"},
+	formerSlugRef,
 	{table: "comments", idCol: "entity_id"},
 	{table: "entity_reports", idCol: "entity_id"},
 	{table: "requests", idCol: "requested_entity_id"},
 	{table: "entity_requests", idCol: "created_entity_id"},
 }
+
+// formerSlugRef is the inventory's entity_former_slugs entry. It is unique on
+// (entity_type, former_slug), which a re-point never changes. Moving a merged
+// loser's rows to the winner is what keeps every former slug one hop from the
+// live page.
+var formerSlugRef = entityRef{table: "entity_former_slugs", idCol: "entity_id"}
 
 // refsRepointedElsewhere names entity_type tables the merges DO handle but not
 // through the loop above, so the schema-coverage guards count them as covered

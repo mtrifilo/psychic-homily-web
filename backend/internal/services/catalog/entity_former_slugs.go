@@ -13,7 +13,8 @@ import (
 // triggers record a slug change and drop a slug a live row takes; the merges in
 // this package record the loser's slug against the winner; the shared
 // entity-ref inventory moves a merged loser's rows to the winner and drops a
-// deleted entity's rows. So a row always names an entity id, never a slug, and
+// deleted entity's rows, which for a tag MergeTags and dropFormerSlugs do on
+// this table alone. So a row always names an entity id, never a slug, and
 // the slug served for it is the entity's live one: every former slug is one
 // redirect from its page.
 
@@ -42,6 +43,7 @@ var formerSlugFamilies = map[polymorphicEntityType]formerSlugFamily{
 	entityTypeRelease:  {table: "releases"},
 	entityTypeLabel:    {table: "labels"},
 	entityTypeFestival: {table: "festivals"},
+	entityTypeTag:      {table: "tags"},
 }
 
 // formerSlugEntityByPrefix maps the existence probe's {entity_type} path value
@@ -54,6 +56,7 @@ var formerSlugEntityByPrefix = map[string]polymorphicEntityType{
 	"releases":  entityTypeRelease,
 	"labels":    entityTypeLabel,
 	"festivals": entityTypeFestival,
+	"tags":      entityTypeTag,
 }
 
 // upsertFormerSlugTail ends every write of an entity_former_slugs row from Go:
@@ -124,7 +127,7 @@ func (s *VenueService) VenueForFormerSlug(slug string) (venueID uint, currentSlu
 // recordMergedAwaySlug points the losing entity's slug at the winner. It runs
 // inside the merge's transaction, before the loser is deleted. A loser with no
 // slug records nothing. Every merge of a family that keeps former slugs calls
-// it: MergeVenues, MergeArtists and MergeDuplicateShow; the venue merge's
+// it: MergeVenues, MergeArtists, MergeDuplicateShow and MergeTags; the venue merge's
 // set-based duplicate show delete records through moveDuplicateShowSlugs
 // instead. It refuses a family that is not mergeable(), which has no merge to
 // call it.
@@ -151,6 +154,21 @@ func recordMergedAwaySlug(tx *gorm.DB, entity polymorphicEntityType, winnerID, l
 		   AND l.slug <> ''`, family.table) + upsertFormerSlugTail
 	if err := tx.Exec(stmt, string(entity), winnerID, loserID).Error; err != nil {
 		return fmt.Errorf("record merged %s slug: %w", string(entity), err)
+	}
+	return nil
+}
+
+// dropFormerSlugs removes every former slug of the entities ids, for a delete
+// that does not run sweepEntityRefsForDelete. It runs in the delete's
+// transaction after the entities' rows are deleted: a slug change that commits
+// first is then visible here, and a later one finds no row to change.
+func dropFormerSlugs(tx *gorm.DB, entity polymorphicEntityType, ids ...uint) error {
+	if _, ok := formerSlugFamilies[entity]; !ok {
+		return fmt.Errorf("drop former slugs: %q keeps no former slugs", string(entity))
+	}
+	if err := tx.Exec("DELETE FROM entity_former_slugs WHERE entity_type = ? AND entity_id IN ?",
+		string(entity), ids).Error; err != nil {
+		return fmt.Errorf("drop %s former slugs: %w", string(entity), err)
 	}
 	return nil
 }
