@@ -70,8 +70,13 @@ type VenueInput struct {
 // may be left out: the festival service then puts the act after the current
 // last one unless the festival's lineup_order is "unknown", so a file listed in
 // poster or set-time order keeps that order.
+//
+// TextOnly lists a non-music act by name alone: no artist is looked up or
+// created. ActKind is what the source calls it, and goes only with TextOnly.
 type LineupArtistInput struct {
 	Artist      string `json:"artist"`
+	TextOnly    bool   `json:"text_only"`
+	ActKind     string `json:"act_kind"`
 	BillingTier string `json:"billing_tier"`
 	Day         string `json:"day"`
 	Position    *int   `json:"position"`
@@ -378,6 +383,16 @@ func processVenue(database *gorm.DB, festivalService *catalog.FestivalService, f
 }
 
 func processLineupArtist(database *gorm.DB, festivalService *catalog.FestivalService, festivalID uint, entry LineupArtistInput, stats *importStats) {
+	if entry.TextOnly {
+		processTextOnlyAct(festivalService, festivalID, entry, stats)
+		return
+	}
+	if entry.ActKind != "" {
+		fmt.Printf("  [ERROR] %s has an act_kind but is not text_only\n", entry.Artist)
+		stats.errors++
+		return
+	}
+
 	// Search for artist by exact name
 	artist := findArtistByName(database, entry.Artist)
 
@@ -453,11 +468,36 @@ func processLineupArtist(database *gorm.DB, festivalService *catalog.FestivalSer
 	}
 }
 
+func processTextOnlyAct(festivalService *catalog.FestivalService, festivalID uint, entry LineupArtistInput, stats *importStats) {
+	fmt.Printf("  [TEXT ONLY] %s", entry.Artist)
+	if entry.ActKind != "" {
+		fmt.Printf(" (%s)", entry.ActKind)
+	}
+	if entry.Day != "" {
+		fmt.Printf(", %s", entry.Day)
+	}
+	fmt.Println()
+
+	if dryRun || festivalID == 0 {
+		return
+	}
+	if confirm && !promptYesNo(fmt.Sprintf("  Add '%s' to lineup as text?", entry.Artist)) {
+		fmt.Println("  [SKIP] Act skipped by user.")
+		return
+	}
+	addToLineup(festivalService, festivalID, 0, entry, stats)
+}
+
+// addToLineup adds the entry under artistID, or as a text-only act when the
+// entry is one.
 func addToLineup(festivalService *catalog.FestivalService, festivalID, artistID uint, entry LineupArtistInput, stats *importStats) {
 	req := &contracts.AddFestivalArtistRequest{
 		ArtistID:    artistID,
 		BillingTier: entry.BillingTier,
 		Position:    entry.Position,
+	}
+	if entry.TextOnly {
+		req.ActName, req.ActKind = entry.Artist, entry.ActKind
 	}
 
 	if entry.Day != "" {

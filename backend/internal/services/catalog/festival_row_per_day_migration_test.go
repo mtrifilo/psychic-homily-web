@@ -18,6 +18,8 @@ func TestFestivalRowPerDayMigration(t *testing.T) {
 	db := testutil.SetupTestPostgres(t).DB
 	up := readMigration(t, festivalRowPerDayMigration+".up.sql")
 	down := readMigration(t, festivalRowPerDayMigration+".down.sql")
+	// Back to the schema this migration left: the later one changes the table too.
+	require.NoError(t, db.Exec(readMigration(t, festivalTextOnlyActsMigration+".down.sql")).Error)
 	require.NoError(t, db.Exec(down).Error, "down migration")
 
 	var festivalID uint

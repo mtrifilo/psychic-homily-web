@@ -9,19 +9,13 @@ import {
   lineupEntryPath,
   onDay,
   type LineupEntry,
+  type FestivalArtistInput,
   isCalendarDate,
-  lineupDayProblem,
+  lineupInputProblem,
+  lineupEntryBody,
+  lineupEntryRef,
+  textOnlyLabel,
 } from "../lib/festivalLineup";
-
-/** Festival artist entry from the input JSON. */
-export interface FestivalArtistInput {
-  name: string;
-  billing_tier?: string;
-  position?: number;
-  day_date?: string;
-  stage?: string;
-  set_time?: string;
-}
 
 /** Result of linking a single artist. */
 export interface ArtistLinkResult {
@@ -123,57 +117,41 @@ export async function getFestivalArtists(
 }
 
 /**
- * Link a single artist to a festival. Returns the link result.
+ * Add one act to a festival lineup: `resolved`, or the input's name as text
+ * when it is a text-only act. Returns the link result.
  */
 async function linkSingleArtist(
   client: APIClient,
   festivalId: number,
   artist: FestivalArtistInput,
-  resolved: { id: number; name: string; confidence: number },
+  resolved: { id: number; name: string; confidence: number } | null,
 ): Promise<ArtistLinkResult> {
+  const label = resolved
+    ? `artist "${resolved.name}" (ID: ${resolved.id})`
+    : `"${artist.name}" (${textOnlyLabel(artist)})`;
+  const result = { name: artist.name, artistId: resolved?.id };
   try {
-    const body: Record<string, unknown> = {
-      artist_id: resolved.id,
-    };
-    if (artist.billing_tier) body.billing_tier = artist.billing_tier;
-    if (artist.position !== undefined) body.position = artist.position;
-    if (artist.day_date) body.day_date = artist.day_date;
-    if (artist.stage) body.stage = artist.stage;
-    if (artist.set_time) body.set_time = artist.set_time;
-
-    await client.post(`/festivals/${festivalId}/artists`, body);
-    const confidenceStr = resolved.confidence < 1.0
+    await client.post(
+      `/festivals/${festivalId}/artists`,
+      lineupEntryBody(artist, resolved?.id, artist.position),
+    );
+    const confidenceStr = resolved && resolved.confidence < 1.0
       ? ` (${(resolved.confidence * 100).toFixed(0)}% match)`
       : "";
     display.success(
-      `  Linked artist "${resolved.name}" (ID: ${resolved.id})${confidenceStr}${artist.billing_tier ? ` as ${artist.billing_tier}` : ""}${onDay(artist.day_date)}`,
+      `  ${resolved ? "Linked" : "Listed"} ${label}${confidenceStr}${artist.billing_tier ? ` as ${artist.billing_tier}` : ""}${onDay(artist.day_date)}`,
     );
-    return {
-      name: artist.name,
-      action: "linked",
-      artistId: resolved.id,
-    };
+    return { ...result, action: "linked" };
   } catch (err) {
     if (err instanceof APIError && err.status === 409) {
       display.info(
-        `  Already linked: "${resolved.name}" (ID: ${resolved.id})${onDay(artist.day_date)}: ${err.message}`,
+        `  Already in the lineup: ${label}${onDay(artist.day_date)}: ${err.message}`,
       );
-      return {
-        name: artist.name,
-        action: "already_linked",
-        artistId: resolved.id,
-      };
+      return { ...result, action: "already_linked" };
     }
     const message = err instanceof Error ? err.message : "Unknown error";
-    display.error(
-      `  Failed to link artist "${resolved.name}": ${message}`,
-    );
-    return {
-      name: artist.name,
-      action: "error",
-      artistId: resolved.id,
-      error: message,
-    };
+    display.error(`  Failed to add ${label}: ${message}`);
+    return { ...result, action: "error", error: message };
   }
 }
 
@@ -219,11 +197,11 @@ export async function linkArtistsToFestival(
   }
   display.success(`Found festival: "${festival.name}" (ID: ${festival.id}, slug: ${festival.slug})`);
 
-  // --- Step 2: Validate billing tiers and days ---
-  const dayProblem = lineupDayProblem(artists);
-  if (dayProblem) {
-    display.error(dayProblem);
-    return [{ name: festival.name, action: "error", error: dayProblem }];
+  // --- Step 2: Validate the entries and their billing tiers ---
+  const lineupProblem = lineupInputProblem(artists);
+  if (lineupProblem) {
+    display.error(lineupProblem);
+    return [{ name: festival.name, action: "error", error: lineupProblem }];
   }
 
   for (const artist of artists) {
@@ -244,12 +222,12 @@ export async function linkArtistsToFestival(
   }> = [];
 
   for (const artist of artists) {
-    const match = await resolveArtistId(client, artist.name);
+    const match = artist.text_only ? null : await resolveArtistId(client, artist.name);
     resolutions.push({ input: artist, resolved: match });
   }
 
   // Two spellings can resolve to one artist, which the check by name misses.
-  const resolvedDayProblem = lineupDayProblem(
+  const resolvedDayProblem = lineupInputProblem(
     resolutions.flatMap((r) =>
       r.resolved ? [{ name: r.resolved.name, day_date: r.input.day_date }] : [],
     ),
@@ -279,7 +257,7 @@ export async function linkArtistsToFestival(
       `${yellow("REPLACE")} Will remove ${existingArtists.length} existing lineup entries first:`,
     );
     for (const ea of existingArtists) {
-      display.info(`    ${dim("UNLINK")} "${ea.artist_name}" (ID: ${ea.artist_id})${onDay(ea.day_date)}`);
+      display.info(`    ${dim("UNLINK")} "${ea.artist_name}"${lineupEntryRef(ea)}${onDay(ea.day_date)}`);
     }
     display.info("");
   }
@@ -288,12 +266,15 @@ export async function linkArtistsToFestival(
   let notFoundCount = 0;
 
   for (const r of resolutions) {
-    if (r.resolved) {
+    const tierLabel = r.input.billing_tier ? ` [${r.input.billing_tier}]` : "";
+    if (r.input.text_only) {
+      display.info(`  ${green("LIST")} ${r.input.name} ${cyan(textOnlyLabel(r.input))}${tierLabel}${onDay(r.input.day_date)}`);
+      linkCount++;
+    } else if (r.resolved) {
       const conf = `${(r.resolved.confidence * 100).toFixed(0)}%`;
       const matchLabel = r.resolved.confidence >= 1.0
         ? green(`EXACT -> "${r.resolved.name}" (ID: ${r.resolved.id})`)
         : yellow(`FUZZY ${conf} -> "${r.resolved.name}" (ID: ${r.resolved.id})`);
-      const tierLabel = r.input.billing_tier ? ` [${r.input.billing_tier}]` : "";
       display.info(`  ${green("LINK")} ${r.input.name} ${matchLabel}${tierLabel}${onDay(r.input.day_date)}`);
       linkCount++;
     } else {
@@ -313,7 +294,7 @@ export async function linkArtistsToFestival(
   if (
     festival.lineup_order === "set_time" &&
     !options.replace &&
-    resolutions.some((r) => r.resolved && r.input.position === undefined)
+    resolutions.some((r) => (r.resolved || r.input.text_only) && r.input.position === undefined)
   ) {
     display.warn(
       `"${festival.name}" is ordered by set time: an act with no position goes after ` +
@@ -333,14 +314,14 @@ export async function linkArtistsToFestival(
     for (const ea of existingArtists) {
       try {
         await client.delete(lineupEntryPath(festival.id, ea.id));
-        display.success(`  Removed "${ea.artist_name}" (ID: ${ea.artist_id})${onDay(ea.day_date)}`);
+        display.success(`  Removed "${ea.artist_name}"${lineupEntryRef(ea)}${onDay(ea.day_date)}`);
       } catch (err) {
         const message = err instanceof Error ? err.message : "Unknown error";
         display.error(`  Failed to remove "${ea.artist_name}"${onDay(ea.day_date)}: ${message}`);
         results.push({
           name: ea.artist_name,
           action: "error",
-          artistId: ea.artist_id,
+          artistId: ea.artist_id ?? undefined,
           error: message,
         });
       }
@@ -355,7 +336,7 @@ export async function linkArtistsToFestival(
   // Link new artists
   display.header("Linking artists...");
   for (const r of resolutions) {
-    if (!r.resolved) {
+    if (!r.resolved && !r.input.text_only) {
       display.warn(`  Artist "${r.input.name}" not found — skipping`);
       results.push({
         name: r.input.name,
@@ -386,10 +367,14 @@ export async function linkArtistsToFestival(
 }
 
 /**
- * Unlink a single artist from a festival: every day they played, or only `day`.
+ * Remove one act from a festival lineup: every day they played, or only `day`.
+ *
+ * A name picks a text-only act when the lineup lists one by exactly that name
+ * (whatever the case) and no linked artist has it, so a near match in the artist
+ * search never removes someone else in its place.
  *
  * @param festivalRef - Festival slug or numeric ID
- * @param artistRef - Artist name or numeric ID
+ * @param artistRef - Artist name or numeric ID, or a text-only act's name
  * @param env - API environment config
  * @param confirm - Whether to execute (default: dry-run)
  * @param day - Remove only the entry for this day (YYYY-MM-DD)
@@ -422,51 +407,59 @@ export async function unlinkArtistFromFestival(
 
   // --- Step 2: Resolve artist ---
   display.header("Resolving artist...");
-  let artistId: number;
-  let artistName: string;
-
-  // Check if it's a numeric ID
+  let resolved: { id: number; name: string; confidence: number } | null;
   const numericId = parseInt(artistRef, 10);
-  if (!isNaN(numericId) && String(numericId) === artistRef) {
-    artistId = numericId;
-    artistName = `ID:${numericId}`;
+  const byId = !isNaN(numericId) && String(numericId) === artistRef;
+  if (byId) {
+    resolved = { id: numericId, name: `ID:${numericId}`, confidence: 1.0 };
     display.info(`Using artist ID: ${numericId}`);
   } else {
-    // Resolve by name
-    const resolved = await resolveArtistId(client, artistRef);
-    if (!resolved) {
-      display.error(`Artist "${artistRef}" not found in database.`);
-      return { name: artistRef, action: "not_found" };
-    }
-    artistId = resolved.id;
-    artistName = resolved.name;
-    const confidenceStr = resolved.confidence < 1.0
-      ? ` (${(resolved.confidence * 100).toFixed(0)}% match)`
-      : "";
-    display.success(`Found artist: "${resolved.name}" (ID: ${resolved.id})${confidenceStr}`);
+    resolved = await resolveArtistId(client, artistRef);
   }
 
-  // --- Step 3: Find the artist's lineup rows and preview ---
-  let entries: LineupEntry[];
+  // --- Step 3: Find the act's lineup rows and preview ---
+  let lineup: LineupEntry[];
   try {
-    entries = (await getFestivalArtists(client, festival.id)).filter(
-      (e) => e.artist_id === artistId && (day === undefined || e.day_date === day),
-    );
+    lineup = await getFestivalArtists(client, festival.id);
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error";
     display.error(`Failed to read the lineup: ${message}`);
-    return { name: artistRef, action: "error", artistId, error: message };
+    return { name: artistRef, action: "error", artistId: resolved?.id, error: message };
   }
+
+  const wanted = artistRef.trim().toLowerCase();
+  const named = byId ? [] : lineup.filter((e) => e.artist_name.toLowerCase() === wanted);
+  const textOnly = named.length > 0 && named.every((e) => e.artist_id === null);
+
+  let artistId: number | undefined;
+  let label: string;
+  let rows: LineupEntry[];
+  if (textOnly) {
+    label = `"${named[0].artist_name}" (text only)`;
+    rows = named;
+  } else if (resolved) {
+    const { id, name, confidence } = resolved;
+    artistId = id;
+    label = `"${name}" (ID: ${id})`;
+    rows = lineup.filter((e) => e.artist_id === id);
+    if (!byId) {
+      const confidenceStr = confidence < 1.0 ? ` (${(confidence * 100).toFixed(0)}% match)` : "";
+      display.success(`Found artist: ${label}${confidenceStr}`);
+    }
+  } else {
+    display.error(`Artist "${artistRef}" not found in database, and no text-only act of that name in the lineup.`);
+    return { name: artistRef, action: "not_found" };
+  }
+
+  const entries = rows.filter((e) => day === undefined || e.day_date === day);
   if (entries.length === 0) {
-    display.warn(`Artist "${artistName}" is not linked to "${festival.name}"${onDay(day)}`);
+    display.warn(`${label} is not in the lineup of "${festival.name}"${onDay(day)}`);
     return { name: artistRef, action: "not_found", artistId };
   }
 
   display.header("Preview");
   for (const entry of entries) {
-    display.info(
-      `Will unlink "${artistName}" (ID: ${artistId}) from "${festival.name}"${onDay(entry.day_date)}`,
-    );
+    display.info(`Will unlink ${label} from "${festival.name}"${onDay(entry.day_date)}`);
   }
 
   if (!confirm) {
@@ -479,9 +472,7 @@ export async function unlinkArtistFromFestival(
   try {
     for (const entry of entries) {
       await client.delete(lineupEntryPath(festival.id, entry.id));
-      display.success(
-        `Unlinked "${artistName}" (ID: ${artistId}) from "${festival.name}"${onDay(entry.day_date)}`,
-      );
+      display.success(`Unlinked ${label} from "${festival.name}"${onDay(entry.day_date)}`);
     }
     return { name: artistRef, action: "unlinked", artistId };
   } catch (err) {
