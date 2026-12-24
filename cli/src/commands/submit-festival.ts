@@ -95,7 +95,7 @@ function previewArtists(artists: ArtistPreview[]): void {
         : yellow(`FUZZY ${conf} → "${a.resolved.name}" (ID: ${a.resolved.id})`);
       display.info(`    ${a.input.name} ${matchLabel}`);
     } else {
-      display.warn(`    ${a.input.name} — not found`);
+      display.warn(`    ${a.input.name}: not found`);
     }
   }
 }
