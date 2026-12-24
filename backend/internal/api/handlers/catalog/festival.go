@@ -463,8 +463,8 @@ type GetFestivalArtistsRequest struct {
 // GetFestivalArtistsResponse represents the response for the festival lineup endpoint
 type GetFestivalArtistsResponse struct {
 	Body struct {
-		Artists []*contracts.FestivalArtistResponse `json:"artists" doc:"List of artists in lineup"`
-		Count   int                                 `json:"count" doc:"Number of artists"`
+		Artists []*contracts.FestivalArtistResponse `json:"artists" doc:"Lineup entries: one per artist per day played, so an artist can repeat"`
+		Count   int                                 `json:"count" doc:"Number of lineup entries"`
 	}
 }
 
@@ -503,7 +503,7 @@ type AddFestivalArtistHandlerRequest struct {
 		ArtistID    uint    `json:"artist_id" doc:"Artist ID"`
 		BillingTier string  `json:"billing_tier,omitempty" required:"false" enum:"headliner,not_stated,dj,host" doc:"The level the source states. 'headliner' only for the official poster's top line, the separate top line on the festival's own lineup page, or a source saying 'headlined by'; 'dj' / 'host' when the source names the act as one; otherwise 'not_stated' (the default)." example:"not_stated"`
 		Position    *int    `json:"position,omitempty" required:"false" doc:"Place in the source's order (0-based); see the festival's lineup_order. Omitted: after the current last act when lineup_order is 'source', else 0." example:"0"`
-		DayDate     *string `json:"day_date,omitempty" required:"false" doc:"Day date (YYYY-MM-DD)" example:"2026-03-07"`
+		DayDate     *string `json:"day_date,omitempty" required:"false" doc:"The day this entry is for (YYYY-MM-DD). Omitted: not known. An artist who played several days gets one entry per day; a second entry for the same day is a 409. A dated entry beside one with no day is a 422: set the day on that entry first." example:"2026-03-07"`
 		Stage       *string `json:"stage,omitempty" required:"false" doc:"Stage name" example:"Main Stage"`
 		SetTime     *string `json:"set_time,omitempty" required:"false" doc:"Set time (HH:MM:SS)" example:"21:00:00"`
 		VenueID     *uint   `json:"venue_id,omitempty" required:"false" doc:"Venue ID (for multi-venue festivals)"`
@@ -565,27 +565,27 @@ func (h *FestivalHandler) AddFestivalArtistHandler(ctx context.Context, req *Add
 	return &AddFestivalArtistHandlerResponse{Body: artist}, nil
 }
 
-// UpdateFestivalArtistHandlerRequest represents the request for updating a festival artist
-type UpdateFestivalArtistHandlerRequest struct {
+// UpdateLineupEntryRequest represents the request for updating one lineup row
+type UpdateLineupEntryRequest struct {
 	FestivalID string `path:"festival_id" doc:"Festival ID" example:"1"`
-	ArtistID   string `path:"artist_id" doc:"Artist ID" example:"1"`
+	EntryID    string `path:"entry_id" doc:"Lineup entry ID: the id field of GET /festivals/{festival_id}/artists, not the artist ID" example:"1"`
 	Body       struct {
 		BillingTier *string `json:"billing_tier,omitempty" required:"false" enum:"headliner,not_stated,dj,host" doc:"The level the source states (see POST /festivals/{festival_id}/artists)"`
 		Position    *int    `json:"position,omitempty" required:"false" doc:"Place in the source's order (0-based)"`
-		DayDate     *string `json:"day_date,omitempty" required:"false" doc:"Day date (YYYY-MM-DD)"`
+		DayDate     *string `json:"day_date,omitempty" required:"false" doc:"Day date (YYYY-MM-DD). 409 when the artist already has an entry for that day, 422 when it is not a date."`
 		Stage       *string `json:"stage,omitempty" required:"false" doc:"Stage name"`
 		SetTime     *string `json:"set_time,omitempty" required:"false" doc:"Set time (HH:MM:SS)"`
 		VenueID     *uint   `json:"venue_id,omitempty" required:"false" doc:"Venue ID"`
 	}
 }
 
-// UpdateFestivalArtistHandlerResponse represents the response for updating a festival artist
-type UpdateFestivalArtistHandlerResponse struct {
+// UpdateLineupEntryResponse represents the response for updating one lineup row
+type UpdateLineupEntryResponse struct {
 	Body *contracts.FestivalArtistResponse
 }
 
-// UpdateFestivalArtistHandler handles PUT /festivals/{festival_id}/artists/{artist_id}
-func (h *FestivalHandler) UpdateFestivalArtistHandler(ctx context.Context, req *UpdateFestivalArtistHandlerRequest) (*UpdateFestivalArtistHandlerResponse, error) {
+// UpdateLineupEntryHandler handles PUT /festivals/{festival_id}/lineup/{entry_id}
+func (h *FestivalHandler) UpdateLineupEntryHandler(ctx context.Context, req *UpdateLineupEntryRequest) (*UpdateLineupEntryResponse, error) {
 	requestID := logger.GetRequestID(ctx)
 
 	user := middleware.GetUserFromContext(ctx)
@@ -595,12 +595,12 @@ func (h *FestivalHandler) UpdateFestivalArtistHandler(ctx context.Context, req *
 		return nil, huma.Error400BadRequest("Invalid festival ID")
 	}
 
-	artistID, err := strconv.ParseUint(req.ArtistID, 10, 32)
+	entryID, err := strconv.ParseUint(req.EntryID, 10, 32)
 	if err != nil {
-		return nil, huma.Error400BadRequest("Invalid artist ID")
+		return nil, huma.Error400BadRequest("Invalid lineup entry ID")
 	}
 
-	serviceReq := &contracts.UpdateFestivalArtistRequest{
+	serviceReq := &contracts.UpdateLineupEntryRequest{
 		BillingTier: req.Body.BillingTier,
 		Position:    req.Body.Position,
 		DayDate:     req.Body.DayDate,
@@ -609,19 +609,19 @@ func (h *FestivalHandler) UpdateFestivalArtistHandler(ctx context.Context, req *
 		VenueID:     req.Body.VenueID,
 	}
 
-	artist, err := h.festivalService.UpdateFestivalArtist(uint(festivalID), uint(artistID), serviceReq)
+	artist, err := h.festivalService.UpdateLineupEntry(uint(festivalID), uint(entryID), serviceReq)
 	if err != nil {
 		if mapped := shared.MapFestivalError(err); mapped != nil {
 			return nil, mapped
 		}
-		logger.FromContext(ctx).Error("update_festival_artist_failed",
+		logger.FromContext(ctx).Error("update_lineup_entry_failed",
 			"festival_id", festivalID,
-			"artist_id", artistID,
+			"entry_id", entryID,
 			"error", err.Error(),
 			"request_id", requestID,
 		)
 		return nil, huma.Error500InternalServerError(
-			fmt.Sprintf("Failed to update festival artist (request_id: %s)", requestID),
+			fmt.Sprintf("Failed to update lineup entry (request_id: %s)", requestID),
 		)
 	}
 
@@ -632,17 +632,17 @@ func (h *FestivalHandler) UpdateFestivalArtistHandler(ctx context.Context, req *
 		})
 	}
 
-	return &UpdateFestivalArtistHandlerResponse{Body: artist}, nil
+	return &UpdateLineupEntryResponse{Body: artist}, nil
 }
 
-// RemoveFestivalArtistRequest represents the request for removing an artist from a festival
-type RemoveFestivalArtistRequest struct {
+// RemoveLineupEntryRequest represents the request for removing one lineup row
+type RemoveLineupEntryRequest struct {
 	FestivalID string `path:"festival_id" doc:"Festival ID" example:"1"`
-	ArtistID   string `path:"artist_id" doc:"Artist ID" example:"1"`
+	EntryID    string `path:"entry_id" doc:"Lineup entry ID: the id field of GET /festivals/{festival_id}/artists, not the artist ID" example:"1"`
 }
 
-// RemoveFestivalArtistHandler handles DELETE /festivals/{festival_id}/artists/{artist_id}
-func (h *FestivalHandler) RemoveFestivalArtistHandler(ctx context.Context, req *RemoveFestivalArtistRequest) (*struct{}, error) {
+// RemoveLineupEntryHandler handles DELETE /festivals/{festival_id}/lineup/{entry_id}
+func (h *FestivalHandler) RemoveLineupEntryHandler(ctx context.Context, req *RemoveLineupEntryRequest) (*struct{}, error) {
 	requestID := logger.GetRequestID(ctx)
 
 	user := middleware.GetUserFromContext(ctx)
@@ -652,24 +652,24 @@ func (h *FestivalHandler) RemoveFestivalArtistHandler(ctx context.Context, req *
 		return nil, huma.Error400BadRequest("Invalid festival ID")
 	}
 
-	artistID, err := strconv.ParseUint(req.ArtistID, 10, 32)
+	entryID, err := strconv.ParseUint(req.EntryID, 10, 32)
 	if err != nil {
-		return nil, huma.Error400BadRequest("Invalid artist ID")
+		return nil, huma.Error400BadRequest("Invalid lineup entry ID")
 	}
 
-	err = h.festivalService.RemoveFestivalArtist(uint(festivalID), uint(artistID))
+	err = h.festivalService.RemoveLineupEntry(uint(festivalID), uint(entryID))
 	if err != nil {
 		if mapped := shared.MapFestivalError(err); mapped != nil {
 			return nil, mapped
 		}
-		logger.FromContext(ctx).Error("remove_festival_artist_failed",
+		logger.FromContext(ctx).Error("remove_lineup_entry_failed",
 			"festival_id", festivalID,
-			"artist_id", artistID,
+			"entry_id", entryID,
 			"error", err.Error(),
 			"request_id", requestID,
 		)
 		return nil, huma.Error500InternalServerError(
-			fmt.Sprintf("Failed to remove artist from festival (request_id: %s)", requestID),
+			fmt.Sprintf("Failed to remove lineup entry (request_id: %s)", requestID),
 		)
 	}
 

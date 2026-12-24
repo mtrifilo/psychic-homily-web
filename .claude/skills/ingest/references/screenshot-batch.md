@@ -159,6 +159,10 @@ last act when the stored order is `source`.
              {"name": "DJ Named On Poster", "billing_tier": "dj"}]}
 ```
 
+**An act that played several days is listed once per day**, each entry with its
+own `"day_date": "YYYY-MM-DD"`. Set `day_date` only when the source says which
+day; omit it otherwise. Never list an act both with and without a day.
+
 ### Tag format
 
 ```json

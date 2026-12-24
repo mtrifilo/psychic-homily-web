@@ -62,7 +62,7 @@ export const SINGULAR_TO_SEGMENT: Readonly<Record<string, string>> = {
 export const ALL_SHOW_PAGES = '/shows/[slug]'
 const ALL_RELEASE_PAGES = '/releases/[slug]'
 const ALL_COLLECTION_PAGES = '/collections/[slug]'
-const ALL_LABEL_PAGES = '/labels/[slug]'
+export const ALL_LABEL_PAGES = '/labels/[slug]'
 export const ALL_SCENE_PAGES = '/scenes/[slug]'
 
 // The scene BROWSE page. A plain path, not a route pattern — it started
@@ -97,8 +97,10 @@ export const ALL_SHOW_DAY_PAGES = '/shows/[slug]/[month]/[day]'
  *   - Label pages embed roster artist names and slugs and catalog release
  *     titles, slugs, types, years and dates, and the names and slugs of the
  *     artists each release is credited to (LabelArtistResponse,
- *     LabelReleaseResponse). An in-app release update cascades to them
- *     (release-update in proxy-revalidation.ts); an out-of-band release fact
+ *     LabelReleaseResponse); also the bills, venue names and slugs of the
+ *     roster's upcoming shows (GetLabelShowsResponse, next_show). An in-app
+ *     release update cascades to them (release-update in
+ *     proxy-revalidation.ts); an out-of-band release fact
  *     is never sent as renamed, so an import's change to a release's title,
  *     date, year or credits reaches label pages only when their ISR window
  *     turns over
@@ -126,7 +128,7 @@ const RENAME_CASCADES: Readonly<Record<string, readonly string[]>> = {
     ALL_LABEL_PAGES,
     ALL_COLLECTION_PAGES,
   ],
-  venues: [SHOW_LIST_PAGE, HOME_PAGE, ALL_SHOW_PAGES, ALL_COLLECTION_PAGES],
+  venues: [SHOW_LIST_PAGE, HOME_PAGE, ALL_SHOW_PAGES, ALL_LABEL_PAGES, ALL_COLLECTION_PAGES],
   shows: [ALL_COLLECTION_PAGES],
   releases: [ALL_LABEL_PAGES, ALL_COLLECTION_PAGES],
   labels: [ALL_RELEASE_PAGES, ALL_COLLECTION_PAGES],
@@ -150,7 +152,9 @@ export function entityPages(
  * Pages affected by a show mutation: the show itself, the upcoming-show
  * surfaces (/shows and the home), the date-addressed lists the show falls in, the
  * /artists and /venues lists (both embed upcoming-show data), the /scenes list
- * and every scene page (per-city show counts in SceneStats), and each billed
+ * and every scene page (per-city show counts in SceneStats), every label page
+ * (each server-renders its roster's upcoming shows, and a show does not name
+ * the labels of its artists), and each billed
  * artist's detail page (artist pages ISR-cache stats.shows_tracked).
  *
  * Venue detail pages are deliberately absent: the venue ISR payload is the
@@ -178,6 +182,7 @@ export function showPages(
     // stale for exactly the same reason.
     SCENE_LIST_PAGE,
     ALL_SCENE_PAGES,
+    ALL_LABEL_PAGES,
     ...billedArtistSlugs.map((artistSlug) => `/artists/${artistSlug}`),
   ]
 }

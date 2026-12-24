@@ -4986,24 +4986,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/festivals/{festival_id}/artists/{artist_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Put festivals by festival ID artists by artist ID */
-        put: operations["put-festivals-by-festival-id-artists-by-artist-id"];
-        post?: never;
-        /** Delete festivals by festival ID artists by artist ID */
-        delete: operations["delete-festivals-by-festival-id-artists-by-artist-id"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/festivals/{festival_id}/graph": {
         parameters: {
             query?: never;
@@ -5016,6 +4998,24 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/festivals/{festival_id}/lineup/{entry_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put festivals by festival ID lineup by entry ID */
+        put: operations["put-festivals-by-festival-id-lineup-by-entry-id"];
+        post?: never;
+        /** Delete festivals by festival ID lineup by entry ID */
+        delete: operations["delete-festivals-by-festival-id-lineup-by-entry-id"];
         options?: never;
         head?: never;
         patch?: never;
@@ -7849,7 +7849,7 @@ export interface components {
              */
             billing_tier?: "headliner" | "not_stated" | "dj" | "host";
             /**
-             * @description Day date (YYYY-MM-DD)
+             * @description The day this entry is for (YYYY-MM-DD). Omitted: not known. An artist who played several days gets one entry per day; a second entry for the same day is a 409. A dated entry beside one with no day is a 422: set the day on that entry first.
              * @example 2026-03-07
              */
             day_date?: string;
@@ -11646,11 +11646,11 @@ export interface components {
             featured: components["schemas"]["FeaturedCollectionRunResponse"];
         };
         GetFestivalArtistsResponseBody: {
-            /** @description List of artists in lineup */
+            /** @description Lineup entries: one per artist per day played, so an artist can repeat */
             artists: components["schemas"]["FestivalArtistResponse"][] | null;
             /**
              * Format: int64
-             * @description Number of artists
+             * @description Number of lineup entries
              */
             count: number;
         };
@@ -11721,6 +11721,8 @@ export interface components {
              * @description Number of artists in this response
              */
             count: number;
+            /** @description The one roster artist whose stored Bandcamp page the label page plays: the soonest-playing artist with a playable Bandcamp URL, else the first such artist by name. Picked over the whole roster. Present only on a paged read's first page (limit set, offset 0), and absent when no pick was made: no playable URL was found, or the pick failed. */
+            player_artist?: components["schemas"]["LabelPlayerArtist"];
             /**
              * Format: int64
              * @description Number of artists on the whole roster
@@ -12510,6 +12512,14 @@ export interface components {
             twitter: string | null;
             website: string | null;
             youtube: string | null;
+        };
+        LabelPlayerArtist: {
+            bandcamp_embed_url: string;
+            /** Format: int64 */
+            id: number;
+            name: string;
+            next_show?: components["schemas"]["LabelArtistNextShow"];
+            slug: string;
         };
         LabelReleaseResponse: {
             artists: components["schemas"]["ReleaseListArtist"][] | null;
@@ -16568,29 +16578,6 @@ export interface components {
             /** @description Field-note-only: replaces ratings / spoiler as a unit */
             structured_data?: components["schemas"]["FieldNoteStructuredData"];
         };
-        UpdateFestivalArtistHandlerRequestBody: {
-            /**
-             * @description The level the source states (see POST /festivals/{festival_id}/artists)
-             * @enum {string}
-             */
-            billing_tier?: "headliner" | "not_stated" | "dj" | "host";
-            /** @description Day date (YYYY-MM-DD) */
-            day_date?: string;
-            /**
-             * Format: int64
-             * @description Place in the source's order (0-based)
-             */
-            position?: number;
-            /** @description Set time (HH:MM:SS) */
-            set_time?: string;
-            /** @description Stage name */
-            stage?: string;
-            /**
-             * Format: int64
-             * @description Venue ID
-             */
-            venue_id?: number;
-        };
         UpdateFestivalRequestBody: {
             /** @description City */
             city?: string;
@@ -16706,6 +16693,29 @@ export interface components {
             website?: string;
             /** @description YouTube URL */
             youtube?: string;
+        };
+        UpdateLineupEntryRequestBody: {
+            /**
+             * @description The level the source states (see POST /festivals/{festival_id}/artists)
+             * @enum {string}
+             */
+            billing_tier?: "headliner" | "not_stated" | "dj" | "host";
+            /** @description Day date (YYYY-MM-DD). 409 when the artist already has an entry for that day, 422 when it is not a date. */
+            day_date?: string;
+            /**
+             * Format: int64
+             * @description Place in the source's order (0-based)
+             */
+            position?: number;
+            /** @description Set time (HH:MM:SS) */
+            set_time?: string;
+            /** @description Stage name */
+            stage?: string;
+            /**
+             * Format: int64
+             * @description Venue ID
+             */
+            venue_id?: number;
         };
         UpdatePrivacySettingsResponseBody: {
             privacy_settings: components["schemas"]["PrivacySettings"];
@@ -23694,7 +23704,10 @@ export interface operations {
     };
     "post-auth-passkey-signup-begin": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The page that prompted the sign-up, a path on the frontend. Optional. Only the kind of page it names is counted; a value that is not such a path counts as unknown, and none is ever refused. */
+                returnTo?: string;
+            };
             header?: never;
             path?: never;
             cookie?: {
@@ -23733,7 +23746,10 @@ export interface operations {
     };
     "post-auth-passkey-signup-finish": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The page that prompted the sign-up, a path on the frontend. Optional. Only the kind of page it names is counted; a value that is not such a path counts as unknown, and none is ever refused. */
+                returnTo?: string;
+            };
             header?: never;
             path?: never;
             cookie?: {
@@ -24483,7 +24499,10 @@ export interface operations {
     };
     "get-auth-profile": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description True when the app re-read the profile on its own and has seen no sign of the person today. Such a read is not counted as a visit; the response is the same. */
+                background?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -24966,7 +24985,10 @@ export interface operations {
     };
     "post-auth-register": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The page that prompted the sign-up, a path on the frontend. Optional. Only the kind of page it names is counted; a value that is not such a path counts as unknown, and none is ever refused. */
+                returnTo?: string;
+            };
             header?: never;
             path?: never;
             cookie?: {
@@ -29305,88 +29327,6 @@ export interface operations {
             };
         };
     };
-    "put-festivals-by-festival-id-artists-by-artist-id": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /**
-                 * @description Festival ID
-                 * @example 1
-                 */
-                festival_id: string;
-                /**
-                 * @description Artist ID
-                 * @example 1
-                 */
-                artist_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateFestivalArtistHandlerRequestBody"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FestivalArtistResponse"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ErrorModel"];
-                };
-            };
-        };
-    };
-    "delete-festivals-by-festival-id-artists-by-artist-id": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /**
-                 * @description Festival ID
-                 * @example 1
-                 */
-                festival_id: string;
-                /**
-                 * @description Artist ID
-                 * @example 1
-                 */
-                artist_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description No Content */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ErrorModel"];
-                };
-            };
-        };
-    };
     "get-festivals-by-festival-id-graph": {
         parameters: {
             query?: {
@@ -29416,6 +29356,88 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["FestivalGraphResponse"];
                 };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "put-festivals-by-festival-id-lineup-by-entry-id": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description Festival ID
+                 * @example 1
+                 */
+                festival_id: string;
+                /**
+                 * @description Lineup entry ID: the id field of GET /festivals/{festival_id}/artists, not the artist ID
+                 * @example 1
+                 */
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateLineupEntryRequestBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FestivalArtistResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-festivals-by-festival-id-lineup-by-entry-id": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description Festival ID
+                 * @example 1
+                 */
+                festival_id: string;
+                /**
+                 * @description Lineup entry ID: the id field of GET /festivals/{festival_id}/artists, not the artist ID
+                 * @example 1
+                 */
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Error */
             default: {

@@ -6,10 +6,17 @@ import { Loader2 } from 'lucide-react'
 import { HydrationBoundary } from '@tanstack/react-query'
 import { LabelDetail } from '@/features/labels/components'
 import { labelEndpoints } from '@/features/labels/api'
+import { fetchLabelShowsSeed } from '@/features/labels/fetchLabelShowsSeed'
+import { withoutPassedNextShows, withoutPassedUpcoming } from '@/features/labels/withoutPassedLabelShows'
+import {
+  LABEL_SUMMARY_ROWS,
+  LABEL_UPCOMING_NEAR_LIMIT,
+  NO_NEAR_CITIES,
+} from '@/features/labels/labelPage'
 import type {
-  LabelArtistsResponse,
+  LabelCatalogPage,
   LabelDetail as LabelDetailData,
-  LabelReleasesResponse,
+  LabelRosterPage,
 } from '@/features/labels/types'
 import { API_BASE_URL } from '@/lib/api-base'
 import { fetchListPayload } from '@/lib/ssr/fetchListPayload'
@@ -115,30 +122,38 @@ export default async function LabelPage({ params }: LabelPageProps) {
   // lists are thrown away for a label that turns out not to exist, which the
   // proxy's existence check already filters before this route renders.
   //
-  // The list reads ask the endpoints `useLabelRoster` and `useLabelCatalog`
-  // read: each one unpaginated request with no query parameters. The slug is
-  // encoded because route params arrive decoded, and a bare `/`, `?` or `#`
-  // would re-point a server-side fetch at another backend path; a padded
-  // numeric id is unpadded so every padding shares one Data Cache entry. Null
-  // on a failed read; a 404 says the label no longer exists, which is an
-  // answer rather than a defect.
+  // The list reads ask the URLs the page's summary hooks ask: the first ten
+  // roster artists, the newest ten releases, and Upcoming with no near city
+  // (the visitor's city is a browser-side answer; the section shows these rows
+  // until it arrives). The slug is encoded because route params arrive
+  // decoded, and a bare `/`, `?` or `#` would re-point a server-side fetch at
+  // another backend path; a padded numeric id is unpadded so every padding
+  // shares one Data Cache entry. Null on a failed read; a 404 says the label no
+  // longer exists, which is an answer rather than a defect.
   const listSlug = encodeURIComponent(unpadNumericId(slug))
-  const [labelData, roster, catalog] = await Promise.all([
+  const [labelData, roster, catalog, upcoming] = await Promise.all([
     getLabel(slug),
-    fetchListPayload<LabelArtistsResponse>({
-      url: labelEndpoints.ARTISTS(listSlug),
+    fetchListPayload<LabelRosterPage>({
+      url: labelEndpoints.ROSTER_PAGE(listSlug, LABEL_SUMMARY_ROWS),
       collection: 'artists',
       service: 'label-page-roster',
       pathFamily: '/labels/{slug}/artists',
       notFoundIsAnswer: true,
     }),
-    fetchListPayload<LabelReleasesResponse>({
-      url: labelEndpoints.RELEASES(listSlug),
+    fetchListPayload<LabelCatalogPage>({
+      url: labelEndpoints.CATALOG_PAGE(listSlug, LABEL_SUMMARY_ROWS),
       collection: 'releases',
       service: 'label-page-catalog',
       pathFamily: '/labels/{slug}/releases',
       notFoundIsAnswer: true,
     }),
+    fetchLabelShowsSeed(
+      labelEndpoints.SHOWS(listSlug, {
+        cities: NO_NEAR_CITIES,
+        nearLimit: LABEL_UPCOMING_NEAR_LIMIT,
+        limit: LABEL_SUMMARY_ROWS,
+      })
+    ),
   ])
 
   if (!labelData) {
@@ -150,16 +165,20 @@ export default async function LabelPage({ params }: LabelPageProps) {
     labelData,
   )
 
-  // Keyed on the route slug, which is what `LabelDetail` hands both hooks.
+  // Keyed on the route slug, which is what `LabelDetail` hands the hooks.
   // Stamped stale (`seedFirstScreen`), unlike the detail above: the rows paint
   // from the server and the browser then re-asks the live endpoints on mount,
   // so a Data Cache entry older than a roster or catalog change is corrected
   // after paint, and a stale stamp never overwrites a fresher entry the client
   // already holds. A failed read seeds nothing, which leaves that section to
-  // its own client fetch behind its loader.
+  // its own client fetch behind its loader. The Data Cache serves a stale entry
+  // however old it is, so shows that have passed since the read are dropped.
   const listSeeds: QuerySeed[] = []
-  if (roster) listSeeds.push({ queryKey: queryKeys.labels.roster(slug), data: roster })
-  if (catalog) listSeeds.push({ queryKey: queryKeys.labels.catalog(slug), data: catalog })
+  if (upcoming) {
+    listSeeds.push({ queryKey: queryKeys.labels.upcomingSummary(slug, NO_NEAR_CITIES), data: withoutPassedUpcoming(upcoming) })
+  }
+  if (roster) listSeeds.push({ queryKey: queryKeys.labels.rosterSummary(slug), data: withoutPassedNextShows(roster) })
+  if (catalog) listSeeds.push({ queryKey: queryKeys.labels.catalogSummary(slug), data: catalog })
   const listsState = await seedFirstScreen(listSeeds)
 
   return (

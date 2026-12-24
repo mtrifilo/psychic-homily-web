@@ -84,6 +84,8 @@ export interface DenseTableGroupHeaderProps {
   title: string
   /** Number of columns the header should span. Must match the table's column count. */
   colSpan: number
+  /** A short fact about the group (its count), set at the row's right edge. */
+  detail?: ReactNode
   /** Additional CSS classes on the wrapping `<tr>`. */
   className?: string
 }
@@ -96,6 +98,7 @@ export interface DenseTableGroupHeaderProps {
 export function DenseTableGroupHeader({
   title,
   colSpan,
+  detail,
   className,
 }: DenseTableGroupHeaderProps) {
   return (
@@ -105,7 +108,14 @@ export function DenseTableGroupHeader({
         colSpan={colSpan}
         className="text-xs font-semibold text-muted-foreground"
       >
-        {title}
+        {detail === undefined ? (
+          title
+        ) : (
+          <span className="flex items-baseline justify-between gap-2">
+            <span>{title}</span>
+            <span className="font-data font-normal">{detail}</span>
+          </span>
+        )}
       </th>
     </tr>
   )
