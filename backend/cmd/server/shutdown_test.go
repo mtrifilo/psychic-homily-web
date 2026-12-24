@@ -213,7 +213,7 @@ func afterStops(steps []string) []string {
 	return after
 }
 
-var drainSteps = []string{"http shutdown", "audit drain", "calendar read drain", "discord shutdown"}
+var drainSteps = []string{"http shutdown", "audit drain", "calendar read drain", "signup step drain", "discord shutdown"}
 
 // One background service whose Stop never returns must not keep the HTTP
 // shutdown, the two drains or the Discord wait from running.
