@@ -109,7 +109,7 @@ func ErrShowCreateFailed(internal error) *ShowError {
 }
 
 // ErrShowDuplicate creates the refusal for a create that repeats an existing
-// show. existingShowID is 0 when the refusing check does not name the show.
+// show. existingShowID is 0 when the existing show was not found.
 //
 // ShowID is not safe to send as is: the existing show can be private, pending
 // or rejected, so a caller must check the viewer before naming it. Message

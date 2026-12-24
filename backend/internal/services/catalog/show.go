@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"log"
+	"log/slog"
 	"regexp"
 	"slices"
 	"sort"
@@ -128,6 +129,7 @@ func (s *ShowService) CreateShow(req *contracts.CreateShowRequest) (*contracts.S
 
 	// Use transaction for data consistency
 	var response *contracts.ShowResponse
+	var resolvedVenueIDs []uint
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		// Check for duplicate headliner-venue-date conflicts
 		if err := s.checkDuplicateHeadlinerConflicts(tx, req); err != nil {
@@ -165,6 +167,9 @@ func (s *ShowService) CreateShow(req *contracts.CreateShowRequest) (*contracts.S
 		venues, err := s.associateVenues(tx, show.ID, req.Venues, req.SubmitterIsAdmin)
 		if err != nil {
 			return fmt.Errorf("failed to associate venues: %w", err)
+		}
+		for _, venue := range venues {
+			resolvedVenueIDs = append(resolvedVenueIDs, venue.ID)
 		}
 
 		// Associate artists
@@ -269,7 +274,7 @@ func (s *ShowService) CreateShow(req *contracts.CreateShowRequest) (*contracts.S
 
 	if err != nil {
 		if showDedupConstraints[shared.ViolatedConstraint(err)] {
-			return nil, apperrors.ErrShowDuplicate(0, err)
+			return nil, apperrors.ErrShowDuplicate(s.findShowHoldingDedupKey(req, resolvedVenueIDs), err)
 		}
 		return nil, err
 	}
@@ -289,6 +294,35 @@ func (s *ShowService) CreateShow(req *contracts.CreateShowRequest) (*contracts.S
 var showDedupConstraints = map[string]bool{
 	"show_dedup_keys_artist_venue_date_uniq": true,
 	"shows_artist_venue_eventdate_uniq":      true,
+}
+
+// findShowHoldingDedupKey returns the show whose dedup key refused req at one of
+// venueIDs, or 0 when it finds none. It runs after the create rolled back, so it
+// matches the acts as the create does, by id or lower-cased name. A failed lookup
+// also returns 0: the caller already has its refusal, and 0 is the answer that
+// tells a non-admin nothing.
+func (s *ShowService) findShowHoldingDedupKey(req *contracts.CreateShowRequest, venueIDs []uint) uint {
+	onTheBill := s.db.Where("FALSE")
+	for _, artist := range req.Artists {
+		if artist.ID != nil {
+			onTheBill = onTheBill.Or("a.id = ?", *artist.ID)
+		} else {
+			onTheBill = onTheBill.Or("LOWER(a.name) = LOWER(?)", artist.Name)
+		}
+	}
+	var showIDs []uint
+	err := s.db.Table("show_dedup_keys AS k").
+		Joins("JOIN artists AS a ON a.id = k.artist_id").
+		Where("k.venue_id IN ? AND k.event_date = ?", venueIDs, req.EventDate.UTC()).
+		Where(onTheBill).
+		Order("k.show_id").Limit(1).Pluck("k.show_id", &showIDs).Error
+	if err != nil {
+		slog.Default().Warn("show_dedup_key_lookup_failed", "error", err)
+	}
+	if len(showIDs) == 0 {
+		return 0
+	}
+	return showIDs[0]
 }
 
 // determineShowStatus determines whether a show should be approved or private.
@@ -2598,7 +2632,7 @@ func (s *ShowService) associateArtists(tx *gorm.DB, showID uint, requestArtists 
 			}
 		} else {
 			// No ID provided, use name to find or create artist
-			if requestArtist.Name == "" {
+			if strings.TrimSpace(requestArtist.Name) == "" {
 				return nil, apperrors.ErrShowValidationFailed("either ID or Name must be provided for artist")
 			}
 
@@ -3312,13 +3346,13 @@ func (s *ShowService) ParseShowMarkdown(content []byte) (*contracts.ParsedShowIm
 
 	// Check for frontmatter delimiters
 	if !strings.HasPrefix(str, "---") {
-		return nil, fmt.Errorf("invalid markdown: missing frontmatter delimiter")
+		return nil, apperrors.ErrShowValidationFailed("invalid markdown: missing frontmatter delimiter")
 	}
 
 	// Find the closing delimiter
 	parts := strings.SplitN(str[3:], "---", 2)
 	if len(parts) < 2 {
-		return nil, fmt.Errorf("invalid markdown: missing closing frontmatter delimiter")
+		return nil, apperrors.ErrShowValidationFailed("invalid markdown: missing closing frontmatter delimiter")
 	}
 
 	frontmatterYAML := strings.TrimSpace(parts[0])
@@ -3327,7 +3361,7 @@ func (s *ShowService) ParseShowMarkdown(content []byte) (*contracts.ParsedShowIm
 	// Parse frontmatter
 	var frontmatter contracts.ExportFrontmatter
 	if err := yaml.Unmarshal([]byte(frontmatterYAML), &frontmatter); err != nil {
-		return nil, fmt.Errorf("failed to parse frontmatter: %w", err)
+		return nil, apperrors.ErrShowValidationFailed(fmt.Sprintf("failed to parse frontmatter: %v", err))
 	}
 
 	// Extract description from body (look for ## Description section)
@@ -3624,7 +3658,7 @@ func (s *ShowService) ConfirmShowImport(content []byte, isAdmin bool) (*contract
 func showImportCreateRequest(parsed *contracts.ParsedShowImport, isAdmin bool) (*contracts.CreateShowRequest, error) {
 	eventDate, err := time.Parse(time.RFC3339, parsed.Frontmatter.Show.EventDate)
 	if err != nil {
-		return nil, fmt.Errorf("invalid event date: %w", err)
+		return nil, apperrors.ErrShowValidationFailed(fmt.Sprintf("invalid event date: %v", err))
 	}
 
 	var requestVenues []contracts.CreateShowVenue

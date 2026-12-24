@@ -7,6 +7,7 @@ package shared
 import (
 	"database/sql/driver"
 	"errors"
+	"io"
 	"net"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -88,7 +89,8 @@ func DatabaseErrorClass(err error) string {
 		return "foreign_key"
 	case errors.Is(err, gorm.ErrCheckConstraintViolated):
 		return "check_constraint"
-	case errors.As(err, &connectErr), errors.As(err, &netErr), errors.Is(err, driver.ErrBadConn):
+	case errors.As(err, &connectErr), errors.As(err, &netErr), errors.Is(err, driver.ErrBadConn),
+		errors.Is(err, io.ErrUnexpectedEOF): // the socket closed while a reply was due
 		return "connection"
 	default:
 		return "none"

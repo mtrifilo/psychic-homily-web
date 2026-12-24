@@ -699,7 +699,7 @@ func (h *ShowHandler) CreateShowHandler(ctx context.Context, req *CreateShowRequ
 
 // duplicateRefusalFor returns the duplicate refusal for the caller, or nil when
 // the caller may not be told of one: the existing show is hidden from them, or
-// the refusal names no show, so there is nothing to check. An admin sees every
+// it was not found, so there is nothing to check. An admin sees every
 // show, so an admin is always told.
 //
 // The rule is the one for every hidden show: it answers like a show that does

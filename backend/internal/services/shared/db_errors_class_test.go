@@ -5,6 +5,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"io"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -24,7 +25,9 @@ func TestDatabaseErrorClass(t *testing.T) {
 			t.Errorf("DatabaseErrorClass(%v) = %q, want %q", err, got, want)
 		}
 	}
-	if got := DatabaseErrorClass(driver.ErrBadConn); got != "connection" {
-		t.Errorf("DatabaseErrorClass(ErrBadConn) = %q", got)
+	for _, err := range []error{driver.ErrBadConn, io.ErrUnexpectedEOF} {
+		if got := DatabaseErrorClass(err); got != "connection" {
+			t.Errorf("DatabaseErrorClass(%v) = %q, want connection", err, got)
+		}
 	}
 }

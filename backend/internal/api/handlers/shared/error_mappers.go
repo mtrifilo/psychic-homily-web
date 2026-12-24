@@ -102,8 +102,8 @@ func ShowEventDateBoundHTTPError(boundErr *apperrors.ShowError) error {
 // carries the code, and the existing show's id when the caller may be told it.
 //
 // Only a viewer who may see the existing show gets this answer, because the code
-// alone says that the show exists. visibleShowID is its id, or 0 when the check
-// that refused names no show.
+// alone says that the show exists. visibleShowID is its id, or 0 when the
+// existing show was not found.
 func ShowDuplicateHTTPError(dupErr *apperrors.ShowError, visibleShowID uint) error {
 	value := map[string]any{"code": dupErr.Code}
 	if visibleShowID != 0 {
@@ -325,7 +325,7 @@ func MapShowError(err error) error {
 		return ShowEventDateBoundHTTPError(boundErr)
 	}
 	if dupErr, ok := apperrors.AsShowDuplicate(err); ok {
-		return ShowDuplicateHTTPError(dupErr, 0)
+		return ShowDuplicateHTTPError(dupErr, dupErr.ShowID)
 	}
 	var showErr *apperrors.ShowError
 	if errors.As(err, &showErr) {

@@ -46,16 +46,16 @@ func (suite *ShowServiceIntegrationTestSuite) TestCreateShow_IdenticalShowIsADup
 // derived dedup key is what refuses.
 func (suite *ShowServiceIntegrationTestSuite) TestCreateShow_DedupKeyViolationIsADuplicate() {
 	eventDate := suite.uniqueEventDate()
-	_, err := suite.showService.CreateShow(duplicateBill(eventDate,
+	existing, err := suite.showService.CreateShow(duplicateBill(eventDate,
 		statedAct("Key Headliner A", contracts.SetTypeHeadliner), statedAct("Key Shared Opener", contracts.SetTypeOpener)))
 	suite.Require().NoError(err)
 
 	_, err = suite.showService.CreateShow(duplicateBill(eventDate,
-		statedAct("Key Headliner B", contracts.SetTypeHeadliner), statedAct("Key Shared Opener", contracts.SetTypeOpener)))
+		statedAct("Key Headliner B", contracts.SetTypeHeadliner), statedAct("KEY SHARED OPENER", contracts.SetTypeOpener)))
 
 	dup, ok := apperrors.AsShowDuplicate(err)
 	suite.Require().True(ok, "want SHOW_DUPLICATE, got %v", err)
-	suite.Zero(dup.ShowID, "the constraint does not name the show")
+	suite.Equal(existing.ID, dup.ShowID)
 	suite.Equal("show_dedup_keys_artist_venue_date_uniq", shared.ViolatedConstraint(err))
 	suite.EqualValues(1, suite.countShows())
 }
@@ -112,6 +112,7 @@ func (suite *ShowServiceIntegrationTestSuite) TestCreateShow_CallerMistakesAreNa
 		"unknown venue id":     {[]contracts.CreateShowVenue{{ID: &missing}}, []contracts.CreateShowArtist{act}},
 		"venue without a city": {[]contracts.CreateShowVenue{{Name: "Mistake Room"}}, []contracts.CreateShowArtist{act}},
 		"venue listed twice":   {[]contracts.CreateShowVenue{room, room}, []contracts.CreateShowArtist{act}},
+		"blank artist name":    {[]contracts.CreateShowVenue{room}, []contracts.CreateShowArtist{act, {Name: " "}}},
 		"unknown artist id":    {[]contracts.CreateShowVenue{room}, []contracts.CreateShowArtist{act, {ID: &missing}}},
 	} {
 		req := duplicateBill(suite.uniqueEventDate(), bill.artists...)
@@ -122,4 +123,18 @@ func (suite *ShowServiceIntegrationTestSuite) TestCreateShow_CallerMistakesAreNa
 		suite.Equal(apperrors.CodeShowValidationFailed, refusal.Code, name)
 	}
 	suite.Zero(suite.countShows())
+}
+
+func (suite *ShowServiceIntegrationTestSuite) TestConfirmShowImport_UnreadableFileIsANamedRefusal() {
+	for name, content := range map[string]string{
+		"no frontmatter": "# A show",
+		"unclosed":       "---\nshow:",
+		"bad yaml":       "---\n\t: [\n---\n",
+		"bad date":       "---\nshow:\n  event_date: tomorrow\n---\n",
+	} {
+		_, err := suite.showService.ConfirmShowImport([]byte(content), true)
+		var refusal *apperrors.ShowError
+		suite.Require().True(errors.As(err, &refusal), "%s: got %v", name, err)
+		suite.Equal(apperrors.CodeShowValidationFailed, refusal.Code, name)
+	}
 }

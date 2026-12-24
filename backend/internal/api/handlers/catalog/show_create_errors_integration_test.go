@@ -195,20 +195,23 @@ func (s *ShowHandlerIntegrationSuite) TestDuplicateCreateIsNamedOnlyToAViewerWho
 	s.EqualValues(1, s.showCount())
 }
 
-// The database key names no show to check a viewer against, so only an admin is
-// told that the refusal was a duplicate.
+// A duplicate that only the database key catches follows the same rule.
 func (s *ShowHandlerIntegrationSuite) TestDuplicateCreateRefusedByTheDedupKey() {
-	admin := s.createErrorsAPI(testhelpers.CreateAdminUser(s.deps.DB))
+	stranger := s.createErrorsAPI(testhelpers.CreateTestUser(s.deps.DB))
 	date := time.Now().UTC().AddDate(0, 0, 14)
-	first := admin.Post("/shows", showBody(date, "AZ", "AZ", "Key Act A", "Shared Support"))
+	first := s.createErrorsAPI(testhelpers.CreateAdminUser(s.deps.DB)).
+		Post("/shows", showBody(date, "AZ", "AZ", "Key Act A", "Shared Support"))
 	s.Require().Equal(http.StatusOK, first.Code, first.Body.String())
 	repeat := showBody(date, "AZ", "AZ", "Key Act B", "Shared Support")
 
-	toAdmin := s.requireOneError(admin.Post("/shows", repeat))
-	toOther := s.requireOneError(s.createErrorsAPI(testhelpers.CreateTestUser(s.deps.DB)).Post("/shows", repeat))
+	public := s.requireOneError(stranger.Post("/shows", repeat))
+	s.Require().NoError(s.deps.DB.Model(&catalogm.Show{}).Where("1 = 1").Update("status", catalogm.ShowStatusPrivate).Error)
+	hidden := s.requireOneError(stranger.Post("/shows", repeat))
 
-	s.Equal(map[string]any{"code": "SHOW_DUPLICATE"}, toAdmin.Errors[0].Value)
-	s.Equal(map[string]any{"code": "SHOW_CREATE_FAILED"}, toOther.Errors[0].Value)
+	value, _ := public.Errors[0].Value.(map[string]any)
+	s.Equal("SHOW_DUPLICATE", value["code"])
+	s.NotZero(value["existing_show_id"])
+	s.Equal(map[string]any{"code": "SHOW_CREATE_FAILED"}, hidden.Errors[0].Value)
 }
 
 // requireOneError decodes a 422 that carries one structured error and no driver

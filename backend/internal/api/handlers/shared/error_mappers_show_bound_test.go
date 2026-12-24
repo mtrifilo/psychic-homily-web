@@ -47,8 +47,8 @@ func TestMapShowError_SurfacesTheWrappedDateBoundRefusal(t *testing.T) {
 }
 
 // A duplicate wrapped by the fulfiller's create failure keeps its own code and
-// names no show, because the mapper has no viewer to check the show against.
-func TestMapShowError_SurfacesTheWrappedDuplicateWithoutItsShow(t *testing.T) {
+// the show it names.
+func TestMapShowError_SurfacesTheWrappedDuplicate(t *testing.T) {
 	mapped := MapShowError(apperrors.ErrShowCreateFailed(apperrors.ErrShowDuplicate(41, fmt.Errorf("matched"))))
 
 	var model *huma.ErrorModel
@@ -58,7 +58,7 @@ func TestMapShowError_SurfacesTheWrappedDuplicateWithoutItsShow(t *testing.T) {
 	if model.Status != http.StatusUnprocessableEntity || len(model.Errors) != 1 {
 		t.Fatalf("got %+v", model)
 	}
-	if got := fmt.Sprint(model.Errors[0].Value); got != "map[code:SHOW_DUPLICATE]" {
+	if got := fmt.Sprint(model.Errors[0].Value); got != "map[code:SHOW_DUPLICATE existing_show_id:41]" {
 		t.Fatalf("value %s", got)
 	}
 }
