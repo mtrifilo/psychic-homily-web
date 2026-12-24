@@ -809,7 +809,8 @@ no nondeterministic DB state changes from ambient background jobs. A new
 | `DISABLE_COLLECTION_DIGEST`       | Weekly collection-subscription digest emails (PSY-350)          |
 | `DISABLE_CLEANUP`                 | Account cleanup service (permanent deletion of soft-deleted)    |
 | `DISABLE_REMINDERS`               | Show reminder service (24h-before email reminders)              |
-| `DISABLE_RELATIONSHIP_DERIVATION` | Derived artist relationships (shared_bills + shared_label)      |
+| `DISABLE_RELATIONSHIP_DERIVATION` | The whole nightly relationship derivation: shared_bills, shared_label and the MusicBrainz artist links (member_of + side_project) |
+| `DISABLE_MUSICBRAINZ_ARTIST_LINKS` | Only the MusicBrainz artist links, in the nightly derivation and in one an admin starts. shared_bills and shared_label still run, and stored member_of and side_project links are kept. Read once at process start. Does not stop `cmd/backfill-artist-member-edges` |
 | `DISABLE_STREET_GEOCODE_SWEEP`    | Daily venue street-geocode reconciliation via Nominatim (PSY-1544) |
 | `DISABLE_SWEEP_HEALTH_CHECK`      | Overdue-sweep alerting — reports stopped background loops to Sentry (PSY-1612) |
 | `DISABLE_SHOW_NOTIFY_OUTBOX`      | Follower notifications for ingest-created shows (PSY-1894). **The kill switch for outbound show email** |

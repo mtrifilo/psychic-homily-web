@@ -12,6 +12,7 @@ import (
 	"psychic-homily-backend/internal/services/auth"
 	"psychic-homily-backend/internal/services/catalog"
 	"psychic-homily-backend/internal/services/community"
+	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/discography"
 	"psychic-homily-backend/internal/services/engagement"
 	"psychic-homily-backend/internal/services/enrich"
@@ -311,7 +312,10 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 	// the adapter gives each pass its own retrying view. It takes the plain
 	// client, not a WithDeclineRetry view: its send-once lookups use the
 	// client as given.
-	artistRelSvc.SetArtistRelsClient(mbadapter.NewArtistRelsAdapter(mbClient))
+	// The switch leaves the client unset, which makes both passes skip.
+	if !shared.EnvServiceDisabled(contracts.MusicBrainzArtistLinksDisableFlag) {
+		artistRelSvc.SetArtistRelsClient(mbadapter.NewArtistRelsAdapter(mbClient))
+	}
 
 	// PSY-997: entity_requests creation queue + its fulfillment adapter. The
 	// fulfiller composes the catalog create services so the admin decide-approve

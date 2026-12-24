@@ -131,7 +131,7 @@ func (s *RelationshipDerivationService) RunDerivationCycle(ctx context.Context) 
 	mbResult, err := s.relService.DeriveMusicBrainzArtistRels(ctx)
 	if err != nil {
 		shared.LogCycleFailure(s.logger, "musicbrainz artist-rels derivation failed", err)
-	} else {
+	} else if !mbResult.Skipped { // a skipped pass has logged its own reason
 		s.logger.Info("musicbrainz artist-rels derivation complete",
 			"member_of_upserted", mbResult.MemberOfUpserted,
 			"side_project_upserted", mbResult.SideProjectUpserted,
@@ -158,6 +158,7 @@ func (s *RelationshipDerivationService) RunDerivationCycle(ctx context.Context) 
 		"shared_labels_upserted", labelsCount,
 		"member_of_upserted", mbResult.MemberOfUpserted,
 		"side_project_upserted", mbResult.SideProjectUpserted,
+		"musicbrainz_skipped", mbResult.Skipped,
 		"duration", time.Since(start),
 	)
 }

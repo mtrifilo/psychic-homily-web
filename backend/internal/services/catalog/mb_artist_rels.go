@@ -10,6 +10,7 @@ import (
 
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/contracts"
+	"psychic-homily-backend/internal/services/shared"
 )
 
 // PSY-1382 MusicBrainz artist-rels → graph edges.
@@ -132,8 +133,8 @@ type MBDeclineSample struct {
 }
 
 // SetArtistRelsClient injects the MusicBrainz artist-rels client (via
-// mbadapter). A nil client makes DeriveMusicBrainzArtistRels a no-op
-// that returns a zero result — tests and lean boots stay safe.
+// mbadapter). Without a client DeriveMusicBrainzArtistRels only logs why and
+// returns a result with Skipped set: it reads and writes no link.
 func (s *ArtistRelationshipService) SetArtistRelsClient(c artistArtistRelsClient) {
 	s.mbRels = c
 }
@@ -257,7 +258,12 @@ func (s *ArtistRelationshipService) deriveMusicBrainzArtistRels(ctx context.Cont
 		return result, fmt.Errorf("database not initialized")
 	}
 	if s.mbRels == nil {
-		slog.Warn("DeriveMusicBrainzArtistRels: no MusicBrainz client wired; skipping")
+		result.Skipped = true
+		if shared.EnvServiceDisabled(contracts.MusicBrainzArtistLinksDisableFlag) {
+			slog.Info(contracts.MusicBrainzArtistLinksDisableFlag + "=1: skipping MusicBrainz artist links; stored links are kept")
+		} else {
+			slog.Warn("DeriveMusicBrainzArtistRels: no MusicBrainz client wired; skipping")
+		}
 		return result, nil
 	}
 	if ctx == nil {
