@@ -15,7 +15,7 @@
 # they belonged to, and the doc says so.
 #
 # Usage:
-#   scripts/accounts-snapshot.sh --production [--totals-only] [--out DIR]
+#   scripts/accounts-snapshot.sh --production [--expect-project NAME] [--totals-only] [--out DIR]
 #   scripts/accounts-snapshot.sh --database-url-env NAME [--totals-only] [--out DIR]
 #
 #   --production            Read production's Postgres. The URL comes from
@@ -32,6 +32,10 @@
 #                           --totals-only. Any other happens only on the
 #                           owner's word, in the session that holds it.
 #                           Dispatched agents never pass this.
+#   --expect-project NAME   With --production: stop before any connection unless
+#                           Railway reports exactly this project. For a run
+#                           nobody watches, where the printed target line would
+#                           go unread.
 #   --database-url-env NAME Read the database whose postgres:// URL is in the
 #                           environment variable NAME (only the name is given,
 #                           so the URL never reaches argv).
@@ -130,13 +134,15 @@ A read-only snapshot of accounts, their marks and their activity, written as a
 dated record.
 
 Usage:
-  scripts/accounts-snapshot.sh --production [--totals-only] [--out DIR]
+  scripts/accounts-snapshot.sh --production [--expect-project NAME] [--totals-only] [--out DIR]
   scripts/accounts-snapshot.sh --database-url-env NAME [--totals-only] [--out DIR]
 
   --production            Read production's Postgres through the Railway CLI.
                           Only on the owner's word, which stands for the
                           scheduled Thursday job with --totals-only; never from
                           a dispatched agent.
+  --expect-project NAME   With --production: stop before connecting unless
+                          Railway reports this project.
   --database-url-env NAME Read the database whose postgres:// URL is in the
                           environment variable NAME.
   --totals-only           Leave out the table with a row per account.
@@ -166,6 +172,7 @@ require_value() {
 PRODUCTION=0
 TOTALS_ONLY=0
 URL_ENV_NAME=""
+EXPECT_PROJECT=""
 OUT_DIR=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -176,6 +183,12 @@ while [ $# -gt 0 ]; do
     --totals-only)
       TOTALS_ONLY=1
       shift
+      ;;
+    --expect-project)
+      require_value --expect-project "${2:-}"
+      [[ "$2" =~ ^[A-Za-z0-9._-]+$ ]] || die "--expect-project takes a Railway project name (letters, digits, dot, underscore, hyphen)"
+      EXPECT_PROJECT="$2"
+      shift 2
       ;;
     --database-url-env)
       require_value --database-url-env "${2:-}"
@@ -209,6 +222,10 @@ if [ "$PRODUCTION" -eq 0 ] && [ -z "$URL_ENV_NAME" ]; then
 fi
 if [ -n "$URL_ENV_NAME" ] && ! [[ "$URL_ENV_NAME" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
   die "--database-url-env takes the NAME of an environment variable (letters, digits, underscore), not its value"
+fi
+
+if [ -n "$EXPECT_PROJECT" ] && [ "$PRODUCTION" -eq 0 ]; then
+  die "--expect-project goes with --production"
 fi
 
 required=(python3 psql)
@@ -410,6 +427,10 @@ if [ "$PRODUCTION" -eq 1 ]; then
     || die "railway variables failed for service $RAILWAY_SERVICE in $RAILWAY_ENVIRONMENT; check 'railway whoami' and that this directory is linked to the project ('railway status')"
   parse_url_from < <(printf '%s' "$railway_json" | python3 -I -c "$PARSE_URL" railway "$RAILWAY_ENVIRONMENT" "$RAILWAY_URL_KEY")
   unset railway_json
+  # The CLI answers for whatever project this directory or a token selects.
+  if [ -n "$EXPECT_PROJECT" ] && [ "$CONN_RAILWAY_PROJECT" != "$EXPECT_PROJECT" ]; then
+    die "railway reported project $CONN_RAILWAY_PROJECT, not $EXPECT_PROJECT; nothing was read"
+  fi
 else
   [ -n "${!URL_ENV_NAME:-}" ] || die "the environment variable $URL_ENV_NAME is unset or empty"
   parse_url_from < <(python3 -I -c "$PARSE_URL" env "$URL_ENV_NAME")

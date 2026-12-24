@@ -24,10 +24,20 @@
 #      divided by Search Console clicks and a mark where that ratio is above
 #      RATIO_MARK. It does not capture the previous window: when its docs are
 #      missing the read says which, and how to add them.
-#   4. The context. The Google Search Status incidents that overlap the
+#   4. The scorecard. The read opens with one row per complete Monday week:
+#      sign-ups, active, engaged and returned accounts from an accounts totals
+#      doc, beside Google clicks, mobile impressions and iOS visitor-days from
+#      the snapshot docs. A figure that was not read, not recorded or is too
+#      new says so in words, never as zero.
+#   5. The context. The Google Search Status incidents that overlap the
 #      window, and the prod-* release tags (scripts/record_production_release.sh)
 #      dated inside it. A source that cannot be read is reported as unreadable,
 #      never as an empty list, and does not fail the run.
+#
+# It never reads the production database. The accounts figures come from the
+# newest accounts-snapshot-<date>-totals.md already in --out, dated today or
+# earlier; without one the scorecard says they were not read. Only the
+# scheduled job (scripts/growth-read-job.sh) captures that doc unasked.
 #
 # It reads the snapshot docs, not the APIs: the snapshot scripts own the API
 # calls. A doc whose shape it does not recognise is refused with a reason, so
@@ -51,9 +61,9 @@
 # Exit status: 0 when the read was written; 3 when this window's read already
 # exists (nothing written; the last line on stdout is its path), which a
 # scheduled run treats as done, not failed; 4 when the read was written but a
-# snapshot doc of this window was refused (the read says which and why; the
-# last line on stdout is its path; a refused doc of the previous window only
-# warns); 1 on any other failure.
+# snapshot doc of this window, or the accounts totals doc, was refused (the read
+# says which and why; the last line on stdout is its path; a refused doc of the
+# previous window only warns); 1 on any other failure.
 #
 # Requires: bash, curl, git, python3; plus whatever the snapshot scripts need
 # when a snapshot doc is not already in --out (the gcloud Application Default
@@ -96,7 +106,9 @@ Usage:
 
 Without --since and --until the window is the four most recent complete
 Monday-to-Sunday weeks whose Sunday is at least three days before today (UTC).
-Writes growth-read-<since>_<until>.md and refuses to overwrite it.
+Writes growth-read-<since>_<until>.md and refuses to overwrite it. The
+accounts figures come from an accounts totals doc already in --out; this
+script never reads the production database.
 USAGE
 }
 
@@ -323,6 +335,20 @@ def table_rows(lines, row_pattern, allowed, start, end, what):
     return rows
 
 
+def read_mobile(lines, daily, start, end):
+    """The mobile daily series, or None for a capture made before it existed."""
+    if not any(line.startswith(MOBILE_HEADING) for line in lines):
+        return None
+    first = heading_index(lines, MOBILE_HEADING) + 1
+    last = next((i for i in range(first, len(lines)) if lines[i].startswith("## ")), len(lines))
+    raw = table_rows(lines[first:last], rf"\| ({DATE}) \| ([0-9]+) \| ([0-9]+) \|",
+                     ("| Date | Clicks | Impressions |", "| --- | ---: | ---: |", "| _no data in this window_ | | |"),
+                     start, end, "mobile daily series")
+    if not set(raw) <= set(daily):
+        refuse("its mobile daily series has a day its daily series lacks")
+    return {day: int(impressions) for day, (_, impressions) in raw.items()}
+
+
 def read_gsc(path, start, end):
     lines = read_lines(path)
     check_window(lines, start, end)
@@ -343,11 +369,14 @@ def read_gsc(path, start, end):
         daily[day] = (int(clicks), int(impressions),
                       decimal.Decimal(0) if position == NO_VALUE else decimal.Decimal(position))
     return {"clicks": int(head.group(1)), "impressions": int(head.group(2)),
-            "ctr": head.group(3), "position": head.group(4), "daily": daily}
+            "ctr": head.group(3), "position": head.group(4), "daily": daily,
+            "mobile": read_mobile(lines, daily, start, end)}
 
 
 TRAFFIC_ROW = rf"\| ({DATE}) \| ([0-9]+) \| ([0-9]+) \|"
 TRAFFIC_ALLOWED = ("| Date | Visitors | Pageviews |", "| --- | ---: | ---: |", "| _no data in this window_ | | |")
+MOBILE_HEADING = "## Daily series, mobile"
+IOS_HEADING = "## iOS daily series"
 OS_HEADING = "### By operating system"
 KEPT_HEADING = "### Daily, left-out segments removed"
 
@@ -355,6 +384,19 @@ KEPT_HEADING = "### Daily, left-out segments removed"
 def visitor_rows(lines, start, end, what):
     rows = table_rows(lines, TRAFFIC_ROW, TRAFFIC_ALLOWED, start, end, what)
     return {day: (int(v), int(p)) for day, (v, p) in rows.items()}
+
+
+def read_ios(lines, start, end):
+    """The iOS daily series, or None for a capture made before it existed."""
+    if not any(line.startswith(IOS_HEADING) for line in lines):
+        return None
+    first = heading_index(lines, IOS_HEADING) + 1
+    last = next((i for i in range(first, len(lines)) if lines[i].startswith("## ")), len(lines))
+    head = single(lines[first:last], r"\*\*([0-9]+) iOS visitor-days\*\*", "iOS headline count", full=False)
+    rows = visitor_rows(lines[first:last], start, end, "iOS daily table")
+    if sum(v for v, _ in rows.values()) != int(head.group(1)):
+        refuse("its iOS daily table does not sum to its headline count")
+    return {day: v for day, (v, _) in rows.items()}
 
 
 def read_traffic(path, start, end):
@@ -370,7 +412,8 @@ def read_traffic(path, start, end):
     rows = visitor_rows(lines[daily + 1:landing], start, end, "google.com daily table")
     if sum(v for v, _ in rows.values()) != int(head.group(1)):
         refuse("its google.com daily table does not sum to its headline count")
-    result = {"filter": google_filter, "visitors": int(head.group(1)), "daily": rows, "kept": None}
+    result = {"filter": google_filter, "visitors": int(head.group(1)), "daily": rows, "kept": None,
+              "ios": read_ios(lines, start, end)}
 
     marks = (lines.count(OS_HEADING), lines.count(KEPT_HEADING))
     if marks == (0, 0):
@@ -401,7 +444,64 @@ def read_traffic(path, start, end):
     return result
 
 
-def load(reader, name, start, end):
+# The accounts totals doc's weekly table; scripts/accounts-snapshot.sh's header
+# states its format. A doc of another database would put invented or foreign
+# accounts in the scorecard, so the target is checked, project included.
+ACCOUNTS_MARKER = "<!-- accounts-weekly v1 -->"
+ACCOUNTS_TARGET = "- Target: production (Railway project `psychic-homily`, environment `production`, "
+ACCOUNTS_COUNTS = ("sign_ups", "active_28d", "engaged_28d_at_least", "engaged_28d_unknown",
+                   "measured_7d", "returned_7d", "measured_30d", "returned_30d")
+ACCOUNTS_WORDS = {"not_recorded": "not recorded", "too_new": "too new"}
+
+
+def read_accounts(path, start, end):
+    lines = read_lines(path)
+    if lines[0] != f"# Accounts snapshot {start}":
+        refuse("its first line does not match its filename")
+    if len([line for line in lines if line.startswith(ACCOUNTS_TARGET)]) != 1:
+        refuse("its Target line does not name this site's production database")
+    if lines.count(ACCOUNTS_MARKER) != 1:
+        refuse(f"it does not have exactly one {ACCOUNTS_MARKER} line")
+    table = []
+    for line in lines[lines.index(ACCOUNTS_MARKER) + 2:]:
+        if not line.startswith("|"):
+            break
+        table.append([cell.strip() for cell in line.strip("|").split("|")])
+    if len(table) < 3:
+        refuse("its weekly table has no rows")
+    header = table[0]
+    wanted = ("week_start", "window_days") + ACCOUNTS_COUNTS
+    if any(header.count(name) != 1 for name in wanted):
+        refuse("its weekly table lacks a column this reader needs")
+    weeks = {}
+    for cells in table[2:]:
+        if len(cells) != len(header):
+            refuse("its weekly table has a row of another length")
+        row = dict(zip(header, cells))
+        week = row["week_start"]
+        if not re.fullmatch(DATE, week) or week in weeks:
+            refuse("its weekly table has a bad or repeated week_start")
+        if row["window_days"] not in ("full", "partial", "none") \
+                or not all(re.fullmatch(r"[0-9]+", row[name]) or row[name] in ACCOUNTS_WORDS for name in ACCOUNTS_COUNTS):
+            refuse("its weekly table has a cell this reader does not know")
+        for one, other in (("active_28d", "engaged_28d_at_least"), ("active_28d", "engaged_28d_unknown"),
+                           ("measured_7d", "returned_7d"), ("measured_30d", "returned_30d")):
+            if row[one] != row[other] and (row[one] in ACCOUNTS_WORDS or row[other] in ACCOUNTS_WORDS):
+                refuse("its weekly table has a figure without the one it belongs to")
+        weeks[week] = row
+    return {"date": start, "weeks": weeks}
+
+
+def load_accounts():
+    """The newest totals doc dated today or earlier; never an older one in place of a refused one."""
+    names = [m for m in (re.fullmatch(rf"accounts-snapshot-({DATE})-totals\.md", name) for name in os.listdir(out_dir)) if m]
+    dated = sorted(m.group(1) for m in names if m.group(1) <= today)
+    if not dated:
+        return {"state": "missing"}
+    return load(read_accounts, f"accounts-snapshot-{dated[-1]}-totals.md", dated[-1], dated[-1], required=True)
+
+
+def load(reader, name, start, end, required=False):
     path = os.path.join(out_dir, name)
     if not os.path.exists(path):
         return {"state": "missing", "name": name}
@@ -411,7 +511,7 @@ def load(reader, name, start, end):
         print(f"growth-read: WARNING: {name} was not read: {exc}", file=sys.stderr)
         # Only this window's docs: a refused doc of the previous window
         # costs the comparison, not this window's figures.
-        if (start, end) == (since, until):
+        if required or (start, end) == (since, until):
             open(os.environ["REFUSED_MARK"], "a").close()
         return {"state": "refused", "name": name, "reason": str(exc)}
 
@@ -523,6 +623,7 @@ def figures(windows, days):
 
 current = window(since, until)
 previous = window(prev_since, prev_until)
+accounts = load_accounts()
 prev_states = (previous["gsc"]["state"], previous["traffic"]["state"])
 # The headline compares whole windows, so it needs both previous docs; the
 # weekly table shows whatever the previous window has, with "no doc" cells.
@@ -545,6 +646,98 @@ else:
     emit(f"**This is not the standard window.** It was passed with --since and --until; the standard window on "
          f"{today} is {std_since} → {std_until}. Compare it with other reads only with that in mind.")
 emit(f"**Previous window:** {prev_since} → {prev_until} (the 28 days ending the day before this window).")
+emit("")
+
+# --- Weekly scorecard --------------------------------------------------------
+
+NOT_READ = "not read"
+
+
+def series_total(kind, name, days):
+    """One snapshot series summed over a week, or the words for why there is none."""
+    served = {}
+    for w in (previous, current):
+        span = [d for d in days if w["since"] <= d <= w["until"]]
+        if not span:
+            continue
+        if w[kind]["state"] != "ok":
+            return NOT_READ
+        series = w[kind]["data"][name]
+        if series is None:
+            return "not captured"
+        served.update({d: series[d] for d in span if d in series})
+    if not served:
+        return "no days served"
+    total = sum(v[0] if isinstance(v, tuple) else v for v in served.values())
+    return str(total) if len(served) == len(days) else f"{total} ({len(served)} of {len(days)} days)"
+
+
+def account_cells(week):
+    row = accounts["data"]["weeks"].get(week) if accounts["state"] == "ok" else None
+    if row is None:
+        return [NOT_READ] * 5
+
+    def activity(text, plus=""):
+        if text in ACCOUNTS_WORDS:
+            return ACCOUNTS_WORDS[text]
+        return text + plus + (" (partly recorded)" if row["window_days"] == "partial" else "")
+
+    def returned(days):
+        measured = row[f"measured_{days}d"]
+        return ACCOUNTS_WORDS.get(measured) or f"{row[f'returned_{days}d']} of {measured}"
+
+    unknown = row["engaged_28d_unknown"]
+    plus = "+" if unknown not in ACCOUNTS_WORDS and int(unknown) > 0 else ""
+    return [ACCOUNTS_WORDS.get(row["sign_ups"], row["sign_ups"]), activity(row["active_28d"]),
+            activity(row["engaged_28d_at_least"], plus), returned(7), returned(30)]
+
+
+emit("## Weekly scorecard")
+emit("")
+# The previous window's weeks are worth rows when anything was read for them.
+score_from = prev_since if prev_states != ("missing", "missing") or accounts["state"] == "ok" else since
+score_weeks = []
+monday = D(score_from) + datetime.timedelta(days=-D(score_from).weekday() % 7)
+while monday + datetime.timedelta(days=6) <= D(until):
+    score_weeks.append(monday)
+    monday += datetime.timedelta(days=7)
+if accounts["state"] == "ok":
+    line = f"Accounts figures: `{accounts['name']}`, a read-only, totals-only read of production dated {accounts['data']['date']}."
+    if accounts["data"]["date"] != today:
+        line += (f" **That is not today ({today}):** a week it does not cover says \"not read\", "
+                 "and \"too new\" and the accounts counted as measurable are as of its date. "
+                 "On a scheduled read, today's accounts read failed; see growth-read-job.log.")
+    emit(line)
+elif accounts["state"] == "refused":
+    emit(f"**The accounts figures were not read:** `{accounts['name']}` was found but refused ({accounts['reason']}).")
+else:
+    emit("**The accounts figures were not read:** there is no `accounts-snapshot-<date>-totals.md` dated today or earlier "
+         "in the output directory. The scheduled weekly job captures one; this script never reads the production database.")
+emit("")
+if score_weeks:
+    emit("| Week of | Sign-ups | Active accounts | Engaged accounts | Returned within 7 days | Returned within 30 days | "
+         "Google clicks | Mobile impressions | iOS visitor-days |")
+    emit("| --- |" + " ---: |" * 8)
+    for monday in score_weeks:
+        days = list(days_between(monday.isoformat(), (monday + datetime.timedelta(days=6)).isoformat()))
+        cells = [monday.isoformat()] + account_cells(monday.isoformat()) + [
+            series_total("gsc", "daily", days), series_total("gsc", "mobile", days), series_total("traffic", "ios", days)]
+        emit("| " + " | ".join(cells) + " |")
+else:
+    emit("No complete Monday-to-Sunday week lies inside the windows, so there are no rows.")
+emit("")
+emit("Complete Monday-to-Sunday weeks only, newest last. Accounts leave out admin accounts and count what still exists. "
+     "Active: visited on at least 2 different days in the 28 days ending that Sunday. "
+     "Engaged: active, and also saved, followed or had a calendar link read in those days; "
+     "a plus sign means more accounts may qualify but the stored reads cannot show it. "
+     "Returned: of the accounts that signed up that week and can be measured, those that came back on a later day within 7 or 30 days. "
+     "iOS visitor-days are a trend for real visits, not an audience size, and include the owner's phone.")
+emit("")
+emit("No cell is a zero unless zero was measured. \"Not recorded\": no activity record covers that time. "
+     "\"Too new\": the 7 or 30 days are not over. \"Partly recorded\": recording covers only part of the 28 days, so the figure is too low. "
+     "\"Not read\": there is no doc for that week, or it was refused. "
+     "\"Not captured\": the snapshot doc was written before it held that series. "
+     "\"No days served\": the source returned no day of that week.")
 emit("")
 
 # --- Headline figures ------------------------------------------------------

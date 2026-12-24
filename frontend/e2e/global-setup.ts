@@ -352,7 +352,7 @@ const AUTH_PAGE_TIMEOUT_MS = 60_000
 // stay useful: the whole phase's worst case scales as
 // ceil(logins / AUTH_CAPTURE_CONCURRENCY) x (2 x AUTH_PAGE_TIMEOUT_MS +
 // POST_LOGIN_REDIRECT_TIMEOUT_MS), which has to stay diagnosable inside the
-// e2e-smoke job budget rather than being killed by it.
+// e2e-tests step budget in ci.yml rather than being killed by it.
 const POST_LOGIN_REDIRECT_TIMEOUT_MS = 30_000
 
 // Readiness budget for a server process to answer at all. Deliberately NOT
