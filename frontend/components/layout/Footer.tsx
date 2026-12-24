@@ -11,7 +11,7 @@ import { NoSnippet } from '@/components/shared/NoSnippet'
 
 /**
  * Footer (PSY-389) — the editorial site footer from the Navigation & Discovery
- * Redesign (Figma `491:29`). Rendered globally in `app/layout.tsx`, so it
+ * Redesign (Figma `491:29`). Rendered globally in `SiteFrame`, so it
  * applies to every page, not just home, except below `xl` on the
  * viewport-filling routes listed in `footerVisibility.ts`.
  *

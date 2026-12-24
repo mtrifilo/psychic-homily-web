@@ -285,6 +285,28 @@ describe('API Module', () => {
       }
     })
 
+    it.each([
+      ['a signed-out answer to the profile read', '/auth/profile', 401, 'GET', 0],
+      ['a 5xx to the profile read', '/auth/profile', 503, 'GET', 1],
+      ['a 401 to a profile write', '/auth/profile', 401, 'PATCH', 1],
+      ['a 401 to any other read', '/saved-shows', 401, 'GET', 1],
+    ])('logs errors for %s: %s %i %s', async (_what, path, status, method, logged) => {
+      vi.mocked(fetch).mockResolvedValue({
+        ok: false,
+        status,
+        statusText: '',
+        json: () => Promise.resolve({ message: 'no' }),
+        headers: new Headers(),
+      } as Response)
+      const { apiRequest, API_BASE_URL } = await import('./api')
+      const { authLogger } = await import('./utils/authLogger')
+      const logError = vi.spyOn(authLogger, 'error').mockImplementation(() => {})
+
+      await expect(apiRequest(`${API_BASE_URL}${path}`, { method })).rejects.toThrow('no')
+
+      expect(logError).toHaveBeenCalledTimes(logged)
+    })
+
     it('throws AuthError for 403 responses', async () => {
       const mockResponse = {
         ok: false,

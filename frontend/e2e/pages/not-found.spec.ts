@@ -24,7 +24,7 @@ import { lookupWorkerUserId } from '../fixtures/test-fixtures-reset'
  *
  * NOTE on the not-found UI rendered: proxy.ts rewrites every unknown entity
  * slug (all 7 types) to ONE synthetic no-route path (`/_psy-not-found`), which
- * renders the GLOBAL `app/not-found.tsx`. The route-local
+ * renders the GLOBAL `app/global-not-found.tsx`. The route-local
  * `app/tags/[slug]/not-found.tsx` ("Tag Not Found" / "Back to Tags") is NOT
  * reached on a direct navigation — the proxy short-circuits before the tag page
  * renders — so the invalid-tag case asserts the GLOBAL 404 UI (verified against
@@ -109,7 +109,8 @@ test.describe('Not-found pages — HTTP 404 status', () => {
     // KEY assertion: real 404 status, not a soft-404 200.
     expect(response?.status()).toBe(404)
 
-    // Global app/not-found.tsx content (rendered inside <main>).
+    // The app/not-found.tsx content, which app/global-not-found.tsx renders
+    // inside <main>.
     const main = page.getByRole('main')
     await expect(
       main.getByRole('heading', { name: '404', level: 1 })
@@ -143,7 +144,7 @@ test.describe('Not-found pages — HTTP 404 status', () => {
 
     // IMPORTANT — proxy.ts rewrites EVERY unknown entity slug (all 7 types) to
     // a SINGLE synthetic no-route path (`/_psy-not-found`). That path renders
-    // the GLOBAL `app/not-found.tsx`, NOT the route-local
+    // the GLOBAL `app/global-not-found.tsx`, NOT the route-local
     // `app/tags/[slug]/not-found.tsx`. The tag page never renders on a direct
     // navigation (the proxy short-circuits before it), so its co-located
     // not-found.tsx ("Tag Not Found" / "Back to Tags") does NOT fire here.
