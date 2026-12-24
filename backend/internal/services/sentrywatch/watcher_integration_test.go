@@ -194,6 +194,7 @@ func (s *WatcherSuite) TestRegressionWaitsForAProductionEvent() {
 	p, _ := s.sent.take()
 	s.Empty(p, "no production event in the last hour")
 	s.Zero(stats.backNotices)
+	s.Equal(1, stats.regressedQuiet)
 
 	s.si.set(func(si *standIn) { si.counts = map[string]int{"GO-HTTP-5": 1} })
 	s.clock.Advance(interval)

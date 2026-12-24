@@ -189,7 +189,10 @@ type cycleStats struct {
 	firstRead   bool
 	newNotices  int
 	backNotices int
-	spikes      int
+	// regressedQuiet counts the regressed issues with no production event in
+	// the trailing hour, whether or not they were announced before.
+	regressedQuiet int
+	spikes         int
 	// capReached is a cycle that stopped claiming at
 	// maxProblemNoticesPerCycle; the candidates it did not check are checked
 	// again next cycle.
@@ -231,6 +234,7 @@ func (w *Watcher) runCycle(ctx context.Context) {
 		"requests", stats.requests,
 		"new", stats.newNotices,
 		"back", stats.backNotices,
+		"regressed_quiet", stats.regressedQuiet,
 		"spiking", stats.spikes,
 		"notice_cap_reached", stats.capReached,
 		"unreadable_notice", stats.unreadableNoticeSent,
@@ -524,11 +528,18 @@ func (w *Watcher) announceBack(ctx context.Context, snap snapshot, baseline bool
 			continue
 		}
 		// Sentry reopens an issue for an event from any environment. One with
-		// no production event stays unclaimed until production sees it. The
-		// count is approximate evidence: it includes production events from
-		// before the reopening, omits issues below the pages read, and stops
-		// mattering when Sentry ends the regressed state after 7 days.
-		if snap.counts[p.shortID] == 0 || !stats.budgetLeft() {
+		// no production event in the trailing hour is not claimed, so a later
+		// cycle can announce it. It is never announced if Sentry ends the
+		// regressed state first, or if its only production events fall in a
+		// gap of over an hour between reads. The count includes production
+		// events from before the reopening, omits issues below the pages
+		// read, and covers error events only, not uptime, cron or replay
+		// issues.
+		if snap.counts[p.shortID] == 0 {
+			stats.regressedQuiet++
+			continue
+		}
+		if !stats.budgetLeft() {
 			continue
 		}
 		claimed, err := w.store.claimBack(ctx, p.id, now)
