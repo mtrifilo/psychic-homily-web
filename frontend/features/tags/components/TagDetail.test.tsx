@@ -745,6 +745,79 @@ describe('TagDetail', () => {
   // still fired ~150ms after unmount and called `setOpen` into a torn-down
   // React DOM. Under vitest that lands after jsdom teardown and throws
   // `ReferenceError: window is not defined`, failing the whole run.
+  // ── Sections that fail to load ──
+
+  it('says the list could not be loaded, and retries, instead of calling the tag unused', async () => {
+    const refetch = vi.fn()
+    mockUseTagDetail.mockReturnValue({
+      data: makeTagDetail({ name: 'ska punk', usage_count: 678 }),
+      isLoading: false,
+      error: null,
+    })
+    mockUseTagIntersection.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      refetch,
+    })
+    renderWithProviders(<TagDetail slug="ska-punk" />)
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      /^Could not load what's tagged ska punk\.$/
+    )
+    expect(
+      screen.queryByTestId('empty-intersection-state')
+    ).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(refetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps sections already on screen when a refresh fails', () => {
+    mockUseTagDetail.mockReturnValue({
+      data: makeTagDetail(),
+      isLoading: false,
+      error: null,
+    })
+    mockUseTagIntersection.mockReturnValue({
+      data: makeIntersection({
+        groups: [
+          {
+            entity_type: 'artist',
+            count: 1,
+            preview: [
+              { entity_type: 'artist', entity_id: 1, name: 'Slowdive', slug: 'slowdive' },
+            ],
+          },
+        ],
+      }),
+      isLoading: false,
+      isError: true,
+    })
+    renderWithProviders(<TagDetail slug="shoegaze" />)
+
+    expect(screen.getByText('Slowdive')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('lets a failed filter be cleared', async () => {
+    mockSearchParams = new URLSearchParams('with=no-such-tag')
+    mockUseTagDetail.mockReturnValue({
+      data: makeTagDetail(),
+      isLoading: false,
+      error: null,
+    })
+    mockUseTagIntersection.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+    })
+    renderWithProviders(<TagDetail slug="shoegaze" />)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(mockReplace).toHaveBeenCalledWith('/tags/shoegaze', { scroll: false })
+  })
+
   it('leaves no pending pivot-picker blur timer behind on unmount', () => {
     mockUseTagDetail.mockReturnValue({
       data: makeTagDetail(),

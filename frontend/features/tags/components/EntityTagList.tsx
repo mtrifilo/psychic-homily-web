@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useMemo, useRef } from 'react'
+import { useState, useEffect, useId, useMemo, useRef } from 'react'
 import Link from 'next/link'
 import { Plus, ThumbsUp, ThumbsDown, X, Search, Loader2, ChevronDown, ChevronUp, MoreHorizontal } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -41,6 +41,7 @@ import {
 } from '../types'
 import type { EntityTag, TagListItem } from '../types'
 import { canRemoveTag } from '../tagRemoval'
+import { findExactTag } from '../exactTagMatch'
 import {
   RemoveTagQuestion,
   VISIBLE_OUTLINE,
@@ -142,6 +143,7 @@ export function EntityTagList({
   const { data, isLoading } = useEntityTags(entityType, entityId)
   const voteMutation = useVoteOnTag()
   const removeVoteMutation = useRemoveTagVote()
+  const [voteFailed, setVoteFailed] = useState(false)
   const [addDialogOpen, setAddDialogOpen] = useState(false)
   const [sheetOpen, setSheetOpen] = useState(false)
   const [expanded, setExpanded] = useState(false)
@@ -208,13 +210,16 @@ export function EntityTagList({
     if (!isAuthenticated) return
     const currentVote = tag.user_vote ?? 0
     const newVote = isUpvote ? 1 : -1
+    const target = { tagId: tag.tag_id, entityType, entityId }
 
-    if (currentVote === newVote) {
-      // Toggle off
-      removeVoteMutation.mutate({ tagId: tag.tag_id, entityType, entityId })
-    } else {
-      voteMutation.mutate({ tagId: tag.tag_id, entityType, entityId, is_upvote: isUpvote })
-    }
+    setVoteFailed(false)
+    // The promise, not the mutation's own error: that one follows only the
+    // latest vote, so a second vote would hide the first one's failure.
+    const saved =
+      currentVote === newVote
+        ? removeVoteMutation.mutateAsync(target)
+        : voteMutation.mutateAsync({ ...target, is_upvote: isUpvote })
+    saved.catch(() => setVoteFailed(true))
   }
 
   // Focus goes to the heading of the list the tag left. A neighbouring chip
@@ -293,6 +298,12 @@ export function EntityTagList({
     </button>
   ) : null
 
+  const voteError = voteFailed ? (
+    <p role="alert" className="text-sm text-destructive">
+      Could not save your vote. Try again.
+    </p>
+  ) : null
+
   return (
     <div className="py-4">
       <div className="flex items-center gap-2 mb-3">
@@ -365,9 +376,18 @@ export function EntityTagList({
         )}
       </div>
 
+      {/* The open sheet covers the rows, so it shows the message itself. */}
+      {!sheetOpen && voteError && <div className="mt-2">{voteError}</div>}
+
       <Sheet open={sheetOpen} onOpenChange={handleSheetOpenChange}>
         <SheetContent
           ref={setSheetElement}
+          // The first control in the sheet can be a chip, which opens its card
+          // when focused.
+          onOpenAutoFocus={event => {
+            event.preventDefault()
+            sheetTitleRef.current?.focus()
+          }}
           // The question ignores presses outside it, and closing the sheet
           // would take the question with it.
           onInteractOutside={event => {
@@ -414,6 +434,11 @@ export function EntityTagList({
               ))}
             </div>
           </div>
+          {voteError && (
+            <div className="sticky bottom-0 bg-background px-4 pb-4 pt-2">
+              {voteError}
+            </div>
+          )}
         </SheetContent>
       </Sheet>
     </div>
@@ -937,7 +962,16 @@ function AddTagForm({
   const [debouncedQuery, setDebouncedQuery] = useState('')
   const [filterCategory, setFilterCategory] = useState<string>('')
   const [createCategory, setCreateCategory] = useState<string>('genre')
-  const { data: searchResults, isLoading: searchLoading } = useSearchTags(
+  // An id, not a position: a refetch can reorder the results under it.
+  const [highlightedId, setHighlightedId] = useState<number | null>(null)
+  const inputRef = useRef<HTMLInputElement | null>(null)
+  const listboxId = useId()
+  const createCategoryId = useId()
+  const {
+    data: searchResults,
+    isError: searchErrored,
+    refetch: retrySearch,
+  } = useSearchTags(
     debouncedQuery,
     10,
     filterCategory || undefined
@@ -946,7 +980,7 @@ function AddTagForm({
   // Debounce search input
   useEffect(() => {
     const timer = setTimeout(() => {
-      setDebouncedQuery(searchQuery)
+      setDebouncedQuery(searchQuery.trim())
     }, 300)
     return () => clearTimeout(timer)
   }, [searchQuery])
@@ -964,6 +998,7 @@ function AddTagForm({
   // submits it anyway. Both read DESCRIPTIVE_TAG_CATEGORIES.
   const handleSelectFilterCategory = (cat: string) => {
     setFilterCategory(cat)
+    setHighlightedId(null)
     if (cat) {
       setCreateCategory(cat)
     }
@@ -997,32 +1032,61 @@ function AddTagForm({
     )
   }
 
+  const typedName = searchQuery.trim()
+  const isSearching = debouncedQuery.length >= 2
   const allResults = searchResults?.tags ?? []
   const filteredResults = allResults.filter(
     tag => !existingTagIds.includes(tag.id)
   )
+  const searchFailed = searchErrored && !searchResults
 
-  // When the search matches a tag that's already applied (canonical name OR
-  // via an alias), surface an "already applied" row instead of the Create CTA
-  // so the user doesn't accidentally create a duplicate tag (PSY-452).
-  const alreadyAppliedMatch = allResults.find(tag =>
+  const exactMatch = findExactTag(typedName, allResults)
+  const appliedMatches = allResults.filter(tag =>
     existingTagIds.includes(tag.id)
   )
+  // Said when the typed tag is already applied, or when applied tags are all
+  // the search found.
+  const alreadyAppliedMatch =
+    appliedMatches.find(tag => tag.id === exactMatch?.id) ??
+    (filteredResults.length === 0 ? appliedMatches[0] : undefined)
+
+  // Results lag the typing, so an exact match is only known to be absent once
+  // they answer the text in the field.
+  const resultsAnswerTyped = debouncedQuery === typedName
+
+  const highlightedIndex = filteredResults.findIndex(
+    tag => tag.id === highlightedId
+  )
+  const highlightedTag = filteredResults[highlightedIndex]
+  const optionId = (tag: TagListItem) => `${listboxId}-${tag.id}`
+
+  const moveHighlight = (step: 1 | -1) => {
+    const count = filteredResults.length
+    const from = highlightedIndex === -1 && step === -1 ? 0 : highlightedIndex
+    const next = filteredResults[(from + step + count) % count]
+    setHighlightedId(next.id)
+    document
+      .getElementById(optionId(next))
+      ?.scrollIntoView({ block: 'nearest' })
+  }
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    // These keys belong to the input method while it is composing.
+    if (e.nativeEvent.isComposing) return
+
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (!isSearching || filteredResults.length === 0) return
+      e.preventDefault()
+      moveHighlight(e.key === 'ArrowDown' ? 1 : -1)
+      return
+    }
+
     if (e.key !== 'Enter') return
     e.preventDefault()
+    if (addMutation.isPending || !isSearching) return
 
-    if (addMutation.isPending) return
-
-    const query = searchQuery.trim()
-    if (!query || debouncedQuery.length < 2) return
-
-    if (filteredResults.length > 0) {
-      handleSelectTag(filteredResults[0])
-    } else if (!searchLoading && !alreadyAppliedMatch && canCreateTags) {
-      handleCreateTag()
-    }
+    const picked = highlightedTag ?? exactMatch
+    if (picked && !existingTagIds.includes(picked.id)) handleSelectTag(picked)
   }
 
   return (
@@ -1030,8 +1094,20 @@ function AddTagForm({
       <div className="relative">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
         <Input
+          ref={inputRef}
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={isSearching && filteredResults.length > 0}
+          aria-controls={listboxId}
+          aria-activedescendant={
+            isSearching && highlightedTag ? optionId(highlightedTag) : undefined
+          }
+          autoComplete="off"
           value={searchQuery}
-          onChange={e => setSearchQuery(e.target.value)}
+          onChange={e => {
+            setSearchQuery(e.target.value)
+            setHighlightedId(null)
+          }}
           onKeyDown={handleKeyDown}
           placeholder="Search tags or type a new one..."
           className="pl-9"
@@ -1042,6 +1118,7 @@ function AddTagForm({
             onClick={() => {
               setSearchQuery('')
               setDebouncedQuery('')
+              setHighlightedId(null)
             }}
             className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
             aria-label="Clear search"
@@ -1103,47 +1180,80 @@ function AddTagForm({
         </p>
       )}
 
-      {searchLoading && debouncedQuery.length >= 2 && (
+      {isSearching && !searchResults && !searchFailed && (
         <div className="flex justify-center py-4">
           <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
         </div>
       )}
 
-      {debouncedQuery.length >= 2 && !searchLoading && (
-        <div className="space-y-1 max-h-48 overflow-y-auto">
-          {filteredResults.map(tag => (
-            <button
-              key={tag.id}
-              onClick={() => handleSelectTag(tag)}
-              disabled={addMutation.isPending}
-              className="flex items-start gap-2 w-full rounded-md px-3 py-2 text-sm hover:bg-muted transition-colors text-left"
-            >
-              <span
-                className={cn(
-                  'inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium shrink-0 mt-0.5',
-                  getCategoryChipClasses(tag.category)
-                )}
-              >
-                {getCategoryLabel(tag.category)}
-              </span>
-              <div className="min-w-0 flex-1">
-                <span className="font-medium">{tag.name}</span>
-                {tag.matched_via_alias && (
-                  <span
-                    className="block text-xs text-muted-foreground truncate"
-                    data-testid="tag-autocomplete-matched-alias"
-                  >
-                    matched &ldquo;{tag.matched_via_alias}&rdquo;
-                  </span>
-                )}
-              </div>
-              <span className="ml-auto shrink-0 text-xs text-muted-foreground mt-0.5">
-                {tag.usage_count} {tag.usage_count === 1 ? 'use' : 'uses'}
-              </span>
-            </button>
-          ))}
+      {isSearching && searchFailed && (
+        <p role="alert" className="text-sm text-destructive">
+          Could not search tags.{' '}
+          <button
+            type="button"
+            onClick={() => {
+              inputRef.current?.focus()
+              void retrySearch()
+            }}
+            className="underline hover:no-underline"
+          >
+            Try again.
+          </button>
+        </p>
+      )}
 
-          {filteredResults.length === 0 && alreadyAppliedMatch && (
+      {isSearching && searchResults && (
+        <div className="space-y-1">
+          {filteredResults.length > 0 && (
+            <div
+              id={listboxId}
+              role="listbox"
+              aria-label="Tags"
+              className="max-h-48 space-y-1 overflow-y-auto"
+            >
+              {filteredResults.map(tag => (
+                <button
+                  key={tag.id}
+                  id={optionId(tag)}
+                  type="button"
+                  role="option"
+                  aria-selected={tag.id === highlightedId}
+                  // The field keeps focus; the arrow keys move the highlight.
+                  tabIndex={-1}
+                  onClick={() => handleSelectTag(tag)}
+                  disabled={addMutation.isPending}
+                  // The ring tells it from a row that only has the pointer over
+                  // it, which Enter does not add.
+                  className="flex items-start gap-2 w-full rounded-md px-3 py-2 text-sm hover:bg-muted aria-selected:bg-muted aria-selected:ring-1 aria-selected:ring-inset aria-selected:ring-ring transition-colors text-left"
+                >
+                  <span
+                    className={cn(
+                      'inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium shrink-0 mt-0.5',
+                      getCategoryChipClasses(tag.category)
+                    )}
+                  >
+                    {getCategoryLabel(tag.category)}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <span className="font-medium">{tag.name}</span>
+                    {tag.matched_via_alias && (
+                      <span
+                        className="block text-xs text-muted-foreground truncate"
+                        data-testid="tag-autocomplete-matched-alias"
+                      >
+                        matched &ldquo;{tag.matched_via_alias}&rdquo;
+                      </span>
+                    )}
+                  </div>
+                  <span className="ml-auto shrink-0 text-xs text-muted-foreground mt-0.5">
+                    {tag.usage_count} {tag.usage_count === 1 ? 'use' : 'uses'}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {alreadyAppliedMatch && (
             <div
               className="px-3 py-2"
               data-testid="tag-autocomplete-already-applied"
@@ -1163,63 +1273,65 @@ function AddTagForm({
             </div>
           )}
 
-          {filteredResults.length === 0 && !alreadyAppliedMatch && (
+          {allResults.length === 0 && (
+            <p className="px-3 pt-2 text-sm text-muted-foreground">
+              No matching tags found.
+            </p>
+          )}
+
+          {!exactMatch && canCreateTags && (
             <div className="px-3 py-2">
-              <p className="text-sm text-muted-foreground mb-2">
-                No matching tags found.
-              </p>
-              {canCreateTags ? (
-                <>
-                  <div className="flex items-center gap-2 mb-2">
-                    <label className="text-xs text-muted-foreground">Category:</label>
-                    <select
-                      value={createCategory}
-                      onChange={e => setCreateCategory(e.target.value)}
-                      className="text-xs rounded border border-input bg-background px-2 py-1"
-                    >
-                      {DESCRIPTIVE_TAG_CATEGORIES.map(cat => (
-                        <option key={cat} value={cat}>
-                          {getCategoryLabel(cat)}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={handleCreateTag}
-                    disabled={addMutation.isPending || !searchQuery.trim()}
-                  >
-                    {addMutation.isPending ? (
-                      <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
-                    ) : (
-                      <Plus className="h-3.5 w-3.5 mr-1.5" />
-                    )}
-                    Create &quot;{searchQuery.trim()}&quot;
-                  </Button>
-                </>
-              ) : (
-                // PSY-483: don't render a silently-disabled Create button (or
-                // its dead-on-arrival Category dropdown) for users who lack
-                // the tier to create tags. The previous PSY-443 approach
-                // hung the explanation off a Radix tooltip on a disabled
-                // button — invisible to touch users and easy to miss with a
-                // mouse. Replace the whole creation affordance with explicit
-                // prose so the gate is visible without any interaction.
-                <p
-                  className="text-sm text-muted-foreground"
-                  data-testid="tag-create-tier-gate"
+              <div className="flex items-center gap-2 mb-2">
+                <label
+                  htmlFor={createCategoryId}
+                  className="text-xs text-muted-foreground"
                 >
-                  New tags require Contributor tier.{' '}
-                  <Link
-                    href={TIERS_HELP_PATH}
-                    className="underline hover:no-underline"
-                  >
-                    Learn how to become a contributor
-                  </Link>
-                </p>
-              )}
+                  Category:
+                </label>
+                <select
+                  id={createCategoryId}
+                  value={createCategory}
+                  onChange={e => setCreateCategory(e.target.value)}
+                  className="text-xs rounded border border-input bg-background px-2 py-1"
+                >
+                  {DESCRIPTIVE_TAG_CATEGORIES.map(cat => (
+                    <option key={cat} value={cat}>
+                      {getCategoryLabel(cat)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={handleCreateTag}
+                disabled={addMutation.isPending || !resultsAnswerTyped}
+              >
+                {addMutation.isPending ? (
+                  <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                ) : (
+                  <Plus className="h-3.5 w-3.5 mr-1.5" />
+                )}
+                Create &quot;{typedName}&quot;
+              </Button>
             </div>
+          )}
+
+          {/* Prose rather than a disabled Create button, whose reason a touch
+              user could not read. */}
+          {allResults.length === 0 && !canCreateTags && (
+            <p
+              className="px-3 pb-2 text-sm text-muted-foreground"
+              data-testid="tag-create-tier-gate"
+            >
+              New tags require Contributor tier.{' '}
+              <Link
+                href={TIERS_HELP_PATH}
+                className="underline hover:no-underline"
+              >
+                Learn how to become a contributor
+              </Link>
+            </p>
           )}
         </div>
       )}
