@@ -22,6 +22,10 @@ const (
 	// CodeArtistMergeSelf indicates an attempt to merge an artist into itself.
 	CodeArtistMergeSelf = "ARTIST_MERGE_SELF"
 
+	// CodeArtistPlaceholderName indicates a name that is a placeholder credit
+	// ("Various Artists", "TBA"), which never names an artist or an alias.
+	CodeArtistPlaceholderName = "ARTIST_PLACEHOLDER_NAME"
+
 	// CodeArtistInvalidField indicates a field value the service refused. It
 	// exists so a service-layer validation refusal reaches the caller as a 422
 	// carrying its own message, rather than as the generic 500 every
@@ -111,6 +115,15 @@ func ErrArtistExists(name string) *ArtistError {
 	return &ArtistError{
 		Code:    CodeArtistExists,
 		Message: fmt.Sprintf("artist with name '%s' already exists", name),
+	}
+}
+
+// ErrArtistPlaceholderName creates the refusal of a placeholder credit as an
+// artist name or alias.
+func ErrArtistPlaceholderName(name string) *ArtistError {
+	return &ArtistError{
+		Code:    CodeArtistPlaceholderName,
+		Message: fmt.Sprintf("'%s' is a placeholder credit, not an artist name", name),
 	}
 }
 

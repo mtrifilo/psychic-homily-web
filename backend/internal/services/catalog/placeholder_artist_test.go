@@ -1,0 +1,229 @@
+package catalog
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	apperrors "psychic-homily-backend/internal/errors"
+	catalogm "psychic-homily-backend/internal/models/catalog"
+	"psychic-homily-backend/internal/services/contracts"
+)
+
+// The fixture is also read by the ph CLI's and the frontend's tests, which hold
+// their own copies of the list to it.
+func TestPlaceholderArtistNames_MatchTheSharedFixture(t *testing.T) {
+	raw, err := os.ReadFile("testdata/placeholder_artist_names.json")
+	require.NoError(t, err)
+	var fixture struct {
+		Names []string `json:"names"`
+		Cases []struct {
+			Name        string `json:"name"`
+			Placeholder bool   `json:"placeholder"`
+		} `json:"cases"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &fixture))
+
+	assert.Equal(t, fixture.Names, placeholderArtistNames)
+	require.NotEmpty(t, fixture.Cases)
+	for _, c := range fixture.Cases {
+		assert.Equal(t, c.Placeholder, IsPlaceholderArtistName(c.Name), "%q", c.Name)
+	}
+}
+
+func TestCreditNamesPlaceholder(t *testing.T) {
+	for credit, want := range map[string]bool{
+		"Various Artists":          true,
+		"Preymo & Various Artists": true,
+		"Boris, Unknown Artist":    true,
+		"Boris & Merzbow":          false,
+		"Untitled Band":            false,
+		"":                         false,
+	} {
+		assert.Equal(t, want, CreditNamesPlaceholder(credit), "%q", credit)
+	}
+}
+
+func TestPickReleaseLink_PlaceholderCreditLinksNothing(t *testing.T) {
+	candidates := []releaseLinkCandidate{{ReleaseID: 10, Credits: []releaseCredit{{ArtistID: 1, ArtistName: "Various Artists"}}}}
+	assert.Nil(t, pickReleaseLink(nil, "Various Artists", candidates))
+	artistID := uint(1)
+	assert.NotNil(t, pickReleaseLink(&artistID, "Various Artists", candidates), "a play linked by id keeps the rule for linked plays")
+}
+
+// An artist row exists for every placeholder name, and an alias spells one, so
+// each path has something to resolve to.
+func (suite *RadioMatchingIntegrationTestSuite) seedPlaceholderPlays() (plays []uint, control uint, controlArtist uint) {
+	episodeID := suite.createStationShowEpisode()
+	for i, name := range placeholderArtistNames {
+		// No slug: "v/a" and "va" share one.
+		suite.Require().NoError(suite.db.Create(&catalogm.Artist{Name: name}).Error)
+		plays = append(plays, suite.createPlay(episodeID, i+1, name, nil, nil).ID)
+	}
+	alias := suite.createArtist("Some Band")
+	suite.createAlias(alias.ID, "[Unknown]")
+	unknownBand := suite.createArtist("The Unknown")
+	return plays, suite.createPlay(episodeID, 50, "the unknown", nil, nil).ID, unknownBand.ID
+}
+
+func (suite *RadioMatchingIntegrationTestSuite) TestPlaceholderCredit_BulkLinkSkipsEveryName() {
+	const mbid = "4e46dd54-81a6-4a75-a666-d0e447861e3f"
+	plays, control, controlArtist := suite.seedPlaceholderPlays()
+	suite.Require().NoError(suite.db.Exec("UPDATE artists SET musicbrainz_artist_id = ? WHERE name = 'various artists'", mbid).Error)
+	suite.Require().NoError(suite.db.Exec("UPDATE radio_plays SET musicbrainz_artist_id = ? WHERE id = ?", mbid, plays[0]).Error)
+
+	bulk, err := suite.engine.BulkLinkUnmatchedArtistPlays(context.Background())
+	suite.Require().NoError(err)
+
+	suite.Equal(int64(1), bulk.TotalLinked(), "only the control play")
+	for i, id := range plays {
+		suite.Nil(suite.reloadPlay(id).ArtistID, placeholderArtistNames[i])
+	}
+	suite.Require().NotNil(suite.reloadPlay(control).ArtistID)
+	suite.Equal(controlArtist, *suite.reloadPlay(control).ArtistID)
+}
+
+func (suite *RadioMatchingIntegrationTestSuite) TestPlaceholderCredit_MatcherLinksNoName() {
+	const mbid = "4e46dd54-81a6-4a75-a666-d0e447861e3f"
+	plays, control, controlArtist := suite.seedPlaceholderPlays()
+	suite.Require().NoError(suite.db.Exec("UPDATE artists SET musicbrainz_artist_id = ? WHERE name = 'various artists'", mbid).Error)
+	suite.Require().NoError(suite.db.Exec("UPDATE radio_plays SET musicbrainz_artist_id = ? WHERE id = ?", mbid, plays[0]).Error)
+
+	var all []catalogm.RadioPlay
+	suite.Require().NoError(suite.db.Find(&all).Error)
+	_, err := suite.engine.matchPlays(all)
+	suite.Require().NoError(err)
+
+	for i, id := range plays {
+		got := suite.reloadPlay(id)
+		suite.Nil(got.ArtistID, placeholderArtistNames[i])
+		suite.Equal(catalogm.RadioPlayMatchStateNoMatch, got.MatchState, placeholderArtistNames[i])
+	}
+	suite.Require().NotNil(suite.reloadPlay(control).ArtistID)
+	suite.Equal(controlArtist, *suite.reloadPlay(control).ArtistID)
+}
+
+func (suite *RadioMatchingIntegrationTestSuite) TestPlaceholderCredit_RematchByNameLinksNothing() {
+	plays, _, _ := suite.seedPlaceholderPlays()
+	for _, name := range placeholderArtistNames {
+		result, err := suite.engine.MatchUnmatchedPlaysForArtistName(name)
+		suite.Require().NoError(err)
+		suite.Zero(result.Matched, name)
+	}
+	for _, id := range plays {
+		suite.Nil(suite.reloadPlay(id).ArtistID)
+	}
+}
+
+func (suite *RadioMatchingIntegrationTestSuite) TestPlaceholderCredit_JoinedCreditLinksTheNamedPartOnly() {
+	suite.createArtist("Various Artists")
+	episodeID := suite.createStationShowEpisode()
+	play := suite.createPlay(episodeID, 1, "Preymo & Various Artists", nil, nil)
+
+	suite.False(suite.engine.matchPlay(play))
+	suite.Nil(suite.reloadPlay(play.ID).ArtistID)
+
+	preymo := suite.createArtist("Preymo")
+	suite.True(suite.engine.matchPlay(play))
+	suite.Equal(preymo.ID, *suite.reloadPlay(play.ID).ArtistID)
+}
+
+func (suite *RadioMatchingIntegrationTestSuite) TestPlaceholderCredit_AdminLinksByIDStillWork() {
+	various := suite.createArtist("Various Artists")
+	episodeID := suite.createStationShowEpisode()
+	one := suite.createPlay(episodeID, 1, "Various Artists", nil, nil)
+	svc := NewRadioService(suite.db)
+
+	suite.Require().NoError(svc.LinkPlay(one.ID, &contracts.LinkPlayRequest{ArtistID: &various.ID}))
+	suite.Equal(various.ID, *suite.reloadPlay(one.ID).ArtistID)
+
+	two := suite.createPlay(episodeID, 2, "Various Artists", nil, nil)
+	result, err := svc.BulkLinkPlays(&contracts.BulkLinkRequest{ArtistName: "Various Artists", ArtistID: various.ID})
+	suite.Require().NoError(err)
+	suite.Equal(1, result.Updated)
+	suite.Equal(various.ID, *suite.reloadPlay(two.ID).ArtistID)
+}
+
+func (s *RadioCandidatesIntegrationSuite) TestPlaceholderNamesAreNotCandidates() {
+	// No exclusion rule names TBA; the placeholder list keeps it out with and
+	// without an artist of that name.
+	s.addAcross(candidatePlay{artist: "TBA"}, 5)
+	s.NotContains(s.all(), "tba")
+	s.createArtist("TBA", nil)
+	s.NotContains(s.all(), "tba")
+	// The matcher does not link a joined credit through its placeholder part,
+	// so that part does not answer for the credit here.
+	s.addAcross(candidatePlay{artist: "T Joined & TBA"}, 5)
+	s.Contains(s.all(), "t joined & tba")
+}
+
+func (s *FindOrCreateArtistTestSuite) TestPlaceholderNameIsRefusedWhetherOrNotAnArtistCarriesIt() {
+	refuse := func(name string) {
+		_, created, err := FindOrCreateArtistTx(s.db, name, nil)
+		var artistErr *apperrors.ArtistError
+		s.Require().ErrorAs(err, &artistErr, name)
+		s.Equal(apperrors.CodeArtistPlaceholderName, artistErr.Code)
+		s.False(created)
+	}
+	for _, name := range placeholderArtistNames {
+		refuse(name)
+		_, created, err := FindOrCreateBillArtistTx(s.db, name, nil)
+		s.Require().NoError(err)
+		s.True(created, "a bill creates %q", name)
+		refuse(name)
+	}
+	_, created, err := FindOrCreateArtistTx(s.db, "Untitled Band", nil)
+	s.Require().NoError(err)
+	s.True(created)
+}
+
+func (suite *ArtistServiceIntegrationTestSuite) TestPlaceholderName_IsNeitherAnArtistNorAnAlias() {
+	var artistErr *apperrors.ArtistError
+	_, err := suite.artistService.CreateArtist(&contracts.CreateArtistRequest{Name: "Various Artists"})
+	suite.Require().ErrorAs(err, &artistErr)
+	suite.Equal(apperrors.CodeArtistPlaceholderName, artistErr.Code)
+
+	artist, err := suite.artistService.CreateArtist(&contracts.CreateArtistRequest{Name: "Alias Holder"})
+	suite.Require().NoError(err)
+	_, err = suite.artistService.AddArtistAlias(artist.ID, "V/A")
+	suite.Require().ErrorAs(err, &artistErr)
+	suite.Equal(apperrors.CodeArtistPlaceholderName, artistErr.Code)
+}
+
+// Bills keep placeholder acts: the first bill to name one creates it, the next
+// links the same artist, and an edit keeps it.
+func (suite *ShowServiceIntegrationTestSuite) TestPlaceholderActsStayOnTheBill() {
+	bill := []contracts.CreateShowArtist{{Name: "Headline Act", IsHeadliner: boolPtr(true)}}
+	want := []string{"Headline Act"}
+	for _, name := range placeholderArtistNames {
+		bill = append(bill, contracts.CreateShowArtist{Name: name})
+		want = append(want, name)
+	}
+	names := func(acts []contracts.ArtistResponse) []string {
+		out := make([]string, len(acts))
+		for i, a := range acts {
+			out[i] = a.Name
+		}
+		return out
+	}
+
+	first := suite.createTestShow(func(r *contracts.CreateShowRequest) { r.Artists = bill })
+	suite.Equal(want, names(first.Artists))
+	second := suite.createTestShow(func(r *contracts.CreateShowRequest) {
+		r.EventDate = r.EventDate.Add(24 * time.Hour)
+		r.Artists = bill
+	})
+	suite.Equal(want, names(second.Artists))
+	suite.Equal(first.Artists[7].ID, second.Artists[7].ID)
+
+	only := suite.createTestShow(func(r *contracts.CreateShowRequest) {
+		r.EventDate = r.EventDate.Add(48 * time.Hour)
+		r.Artists = []contracts.CreateShowArtist{{Name: "TBA"}}
+	})
+	suite.Equal([]string{"TBA"}, names(only.Artists))
+}

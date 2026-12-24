@@ -1,0 +1,53 @@
+/**
+ * Credits that stand for "no named artist". A placeholder never resolves by
+ * name to an artist and never creates one; an artist that carries such a name
+ * is reachable by id only.
+ *
+ * A copy of placeholderArtistNames in
+ * backend/internal/services/catalog/placeholder_artist.go. The CLI matches
+ * names against /artists/search results itself, and a search for "Unknown"
+ * returns "Unknown Mortal Orchestra", so it has to know the names before it
+ * searches. test/placeholderArtists.test.ts holds the two lists equal.
+ *
+ * Bills are not covered: a show or festival act named "TBA" still resolves, as
+ * it does on the backend (FindOrCreateBillArtistTx).
+ */
+export const PLACEHOLDER_ARTIST_NAMES = [
+  "various artists",
+  "various",
+  "v/a",
+  "va",
+  "unknown artist",
+  "unknown",
+  "TBA",
+  "TBD",
+  "untitled",
+] as const;
+
+/** normalizeName in backend/internal/services/catalog/radio_matching.go. */
+function normalizeArtistName(name: string): string {
+  return name
+    .normalize("NFKD")
+    .replace(/\p{Mn}/gu, "")
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/^[^\p{L}\p{Nd}]+|[^\p{L}\p{Nd}]+$/gu, "")
+    .replace(/\s+/g, " ");
+}
+
+const PLACEHOLDER_KEYS = new Set(PLACEHOLDER_ARTIST_NAMES.map(normalizeArtistName));
+
+/** Whether the whole name is a placeholder credit. */
+export function isPlaceholderArtistName(name: unknown): boolean {
+  return typeof name === "string" && PLACEHOLDER_KEYS.has(normalizeArtistName(name));
+}
+
+/**
+ * The search results a credit may resolve to by name: none for a placeholder
+ * credit, and never an artist whose own name is a placeholder, which a fuzzy
+ * match would otherwise reach from "Various Artist" or "Untitled Band".
+ */
+export function resolvableByName<T extends { name: string }>(credit: string, results: T[]): T[] {
+  if (isPlaceholderArtistName(credit)) return [];
+  return results.filter((r) => !isPlaceholderArtistName(r.name));
+}

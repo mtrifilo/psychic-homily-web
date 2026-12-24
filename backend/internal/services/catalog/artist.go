@@ -1698,6 +1698,10 @@ func (s *ArtistService) AddArtistAlias(artistID uint, alias string) (*contracts.
 		return nil, fmt.Errorf("failed to get artist: %w", err)
 	}
 
+	if IsPlaceholderArtistName(alias) {
+		return nil, apperrors.ErrArtistPlaceholderName(alias)
+	}
+
 	// Check for duplicate alias (case-insensitive)
 	var existing catalogm.ArtistAlias
 	if err := s.db.Where("LOWER(alias) = LOWER(?)", alias).First(&existing).Error; err == nil {

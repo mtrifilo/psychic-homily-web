@@ -99,6 +99,41 @@ describe("parseReleaseInput", () => {
 });
 
 describe("planReleases", () => {
+  test("a placeholder credit resolves to no artist, exact or by the first search result", async () => {
+    const client = createMockClient({
+      "artist:Various Artists": {
+        artists: [{ id: 2727, name: "Various Artists", slug: "various-artists" }],
+      },
+      "artist:Unknown": {
+        artists: [{ id: 5, name: "Unknown Mortal Orchestra", slug: "unknown-mortal-orchestra" }],
+      },
+      "artist:Untitled Band": {
+        artists: [
+          { id: 8598, name: "Untitled", slug: "untitled" },
+          { id: 6, name: "Untitled Band", slug: "untitled-band" },
+        ],
+      },
+      "artist:Untitled Ensemble": {
+        artists: [{ id: 8598, name: "Untitled", slug: "untitled" }],
+      },
+    });
+
+    const [action] = await planReleases(client, [
+      {
+        title: "A Compilation",
+        artists: [
+          { name: "Various Artists" },
+          { name: "Unknown" },
+          { name: "Untitled Band" },
+          { name: "Untitled Ensemble" },
+        ],
+      },
+    ]);
+
+    expect(action.resolvedArtists.map((a) => a.artist_id)).toEqual([6]);
+    expect(action.unresolvedArtists).toEqual(["Various Artists", "Unknown", "Untitled Ensemble"]);
+  });
+
   test("plans a create when no duplicate found", async () => {
     const client = createMockClient({
       "artist:Nina Hagen Band": {

@@ -191,7 +191,8 @@ func MapArtistError(err error) error {
 		case apperrors.CodeArtistExists, apperrors.CodeArtistAliasExists, apperrors.CodeArtistHasShows,
 			apperrors.CodeArtistRelationshipExists:
 			return huma.Error409Conflict(artistErr.Message)
-		case apperrors.CodeArtistMergeSelf, apperrors.CodeArtistInvalidField, apperrors.CodeArtistRelationshipComputed:
+		case apperrors.CodeArtistMergeSelf, apperrors.CodeArtistInvalidField, apperrors.CodeArtistPlaceholderName,
+			apperrors.CodeArtistRelationshipComputed:
 			return huma.Error422UnprocessableEntity(artistErr.Message)
 		case apperrors.CodeArtistHasOtherUsersEngagement:
 			return huma.Error403Forbidden(artistErr.Message)

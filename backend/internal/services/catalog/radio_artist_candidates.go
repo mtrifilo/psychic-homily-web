@@ -244,6 +244,7 @@ qualifying AS (
   FROM agg
   WHERE NOT agg.catalog_mb
     AND NOT EXISTS (SELECT 1 FROM linked_keys lk WHERE lk.artist_key = agg.artist_key)
+    AND agg.artist_key NOT IN ` + placeholderArtistKeysSQL + `
     AND NOT ` + radioCatalogAnswersToSQL("agg.artist_key") + `
 )
 SELECT u.unkeyable_plays, q.artist_key, q.play_count, q.station_row_count, q.station_family_count,
@@ -253,11 +254,11 @@ LEFT JOIN qualifying q ON true`
 
 // radioCatalogAnswersToSQL returns a boolean SQL expression that is true when
 // a catalog artist's name or alias normalizes to the normalized name expr: the
-// matcher's name and alias rungs (matchArtistByNameOrAlias). expr is SQL built
-// from constants, never input.
+// matcher's name and alias rungs (matchArtistByNameOrAlias), so it is false for
+// a placeholder name. expr is SQL built from constants, never input.
 func radioCatalogAnswersToSQL(expr string) string {
-	return fmt.Sprintf(`(EXISTS (SELECT 1 FROM artists a WHERE radio_normalize_name(a.name) = %[1]s)
-   OR EXISTS (SELECT 1 FROM artist_aliases al WHERE radio_normalize_name(al.alias) = %[1]s))`, expr)
+	return fmt.Sprintf(`(%[1]s NOT IN %[2]s AND (EXISTS (SELECT 1 FROM artists a WHERE radio_normalize_name(a.name) = %[1]s)
+   OR EXISTS (SELECT 1 FROM artist_aliases al WHERE radio_normalize_name(al.alias) = %[1]s)))`, expr, placeholderArtistKeysSQL)
 }
 
 // radioCandidateEvidenceSpellingsSQL ranks the exact raw spellings of a text
