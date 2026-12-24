@@ -1668,7 +1668,7 @@ func (s *TagService) enrichFestivals(ids []uint) map[uint]contracts.TaggedEntity
 		       COALESCE(vc.cnt, 0)::int AS venue_count
 		FROM festivals f
 		LEFT JOIN (
-		    SELECT festival_id, COUNT(*) AS cnt FROM festival_artists GROUP BY festival_id
+		    SELECT festival_id, COUNT(DISTINCT artist_id) AS cnt FROM festival_artists GROUP BY festival_id
 		) ac ON ac.festival_id = f.id
 		LEFT JOIN (
 		    SELECT festival_id, COUNT(*) AS cnt FROM festival_venues GROUP BY festival_id

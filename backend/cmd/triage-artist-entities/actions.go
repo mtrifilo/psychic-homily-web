@@ -939,7 +939,7 @@ func refuseRealAct(tx *gorm.DB, a *catalogm.Artist) error {
 		a.Name, strings.Join(found, ", "))
 }
 
-// labeledCount is one COUNT(*) query reading the artist id as @id.
+// labeledCount is one counting query reading the artist id as @id.
 type labeledCount struct {
 	what  string
 	query string
@@ -953,7 +953,7 @@ var handMadeRelationships = labeledCount{"hand-made relationship(s)",
 var realActCounts = []labeledCount{
 	{"release credit(s)", "SELECT COUNT(*) FROM artist_releases WHERE artist_id = @id"},
 	{"label(s)", "SELECT COUNT(*) FROM artist_labels WHERE artist_id = @id"},
-	{"festival lineup(s)", "SELECT COUNT(*) FROM festival_artists WHERE artist_id = @id"},
+	{"festival lineup(s)", "SELECT COUNT(DISTINCT festival_id) FROM festival_artists WHERE artist_id = @id"},
 	{"matched radio play(s)", "SELECT COUNT(*) FROM radio_plays WHERE artist_id = @id"},
 	handMadeRelationships,
 	{"relationship vote(s)", "SELECT COUNT(*) FROM artist_relationship_votes WHERE source_artist_id = @id OR target_artist_id = @id"},

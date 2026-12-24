@@ -352,7 +352,7 @@ func (s *DedupKEXPPlaysSuite) TestApply_RefusesAPlanMadeAgainstAnotherDatabase()
 func (s *DedupKEXPPlaysSuite) TestDatabaseIdentity() {
 	id, err := databaseIdentity(s.db)
 	s.Require().NoError(err)
-	s.Regexp(`^test_db \(oid [0-9]+, cluster [0-9]+\)$`, id, "the test role may read the cluster's system identifier")
+	s.Regexp(`^test_db_[0-9]+ \(oid [0-9]+, cluster [0-9]+\)$`, id, "the test role may read the cluster's system identifier")
 	again, err := databaseIdentity(s.db)
 	s.Require().NoError(err)
 	s.Equal(id, again)

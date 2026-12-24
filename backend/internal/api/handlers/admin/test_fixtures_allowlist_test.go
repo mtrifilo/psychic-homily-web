@@ -122,6 +122,8 @@ var testFixturesAllowlistContractSkips = map[string]string{
 	// The calendar E2E specs delete it with calendar_tokens in their own reset.
 	"calendar_link_mint_counts": "backend-owned per-account hourly mint counter; one row per account, overwritten by a later hour's first mint, cascades on user delete",
 
+	"user_active_days": "backend-owned visit record; written by every profile load, not asserted on in E2E, cascades on user delete",
+
 	// Profile — preferences-style rows, not test artifacts.
 	"user_profile_sections": "preferences-style; upserted, not user-mutated in E2E",
 

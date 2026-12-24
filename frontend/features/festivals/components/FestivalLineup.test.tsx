@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { FestivalLineup } from './FestivalLineup'
 import type { FestivalArtist } from '../types'
@@ -6,7 +6,8 @@ import type { FestivalArtist } from '../types'
 function makeArtist(overrides: Partial<FestivalArtist> = {}): FestivalArtist {
   return {
     id: 1,
-    artist_id: 1,
+    // One artist per row unless a test says otherwise.
+    artist_id: overrides.id ?? 1,
     artist_slug: 'artist-one',
     artist_name: 'Artist One',
     billing_tier: 'not_stated',
@@ -105,6 +106,19 @@ describe('FestivalLineup', () => {
     expect(names).toEqual(['Old Guess', 'Plain'])
   })
 
+  it('names an artist once when no days are shown, at the highest level', () => {
+    render(
+      <FestivalLineup
+        artists={[
+          makeArtist({ id: 1, artist_id: 7, artist_name: 'Phish', billing_tier: 'headliner', day_date: '2025-05-09' }),
+          makeArtist({ id: 2, artist_id: 7, artist_name: 'Phish', billing_tier: 'not_stated' }),
+        ]}
+      />
+    )
+    expect(screen.getAllByText('Phish')).toHaveLength(1)
+    expect(screen.getByRole('heading', { level: 4 })).toHaveTextContent('Headliner')
+  })
+
   describe('multiDay grouping', () => {
     it('renders a day header per distinct day_date', () => {
       render(
@@ -121,6 +135,25 @@ describe('FestivalLineup', () => {
       expect(screen.getByText(/May 10/)).toBeInTheDocument()
       expect(screen.getByText('Day1 Act')).toBeInTheDocument()
       expect(screen.getByText('Day2 Act')).toBeInTheDocument()
+    })
+
+    it('lists an artist under each day played, without a duplicate-key warning', () => {
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+      render(
+        <FestivalLineup
+          multiDay
+          artists={[
+            makeArtist({ id: 1, artist_id: 9, artist_name: 'Phish', day_date: '2025-05-09' }),
+            makeArtist({ id: 2, artist_id: 9, artist_name: 'Phish', day_date: '2025-05-11' }),
+          ]}
+        />
+      )
+      expect(
+        screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
+      ).toEqual(['Friday, May 9', 'Sunday, May 11'])
+      expect(screen.getAllByRole('link', { name: 'Phish' })).toHaveLength(2)
+      expect(consoleError).not.toHaveBeenCalled()
+      consoleError.mockRestore()
     })
 
     it('buckets day-less artists under an Additional Artists heading', () => {

@@ -131,6 +131,8 @@ type shutdownSequence struct {
 	shutdownHTTP                func(context.Context) error
 	drainAuditWrites            func(context.Context) error
 	drainCalendarFeedReadWrites func(context.Context) error
+	drainActiveDayWrites        func(context.Context) error
+	drainSignupStepWrites       func(context.Context) error
 	shutdownDiscord             func(context.Context) error
 }
 
@@ -147,7 +149,7 @@ func (s shutdownSequence) servicesStopTimeout() time.Duration {
 // deadline is s.stopTimeout (backgroundStopTimeout when zero) from now, or the
 // end of ctx if sooner.
 //
-// The HTTP shutdown, the two drains and the Discord wait run whether or not
+// The HTTP shutdown, the drains and the Discord wait run whether or not
 // every background service stopped by the shared deadline, and none of them
 // waits for a service that did not.
 func (s shutdownSequence) run(ctx context.Context) error {
@@ -180,6 +182,12 @@ func (s shutdownSequence) run(ctx context.Context) error {
 		s.logger.Printf("WARNING: %s", err)
 	}
 	if err := s.drainCalendarFeedReadWrites(drainCtx); err != nil {
+		s.logger.Printf("WARNING: %s", err)
+	}
+	if err := s.drainActiveDayWrites(drainCtx); err != nil {
+		s.logger.Printf("WARNING: %s", err)
+	}
+	if err := s.drainSignupStepWrites(drainCtx); err != nil {
 		s.logger.Printf("WARNING: %s", err)
 	}
 
