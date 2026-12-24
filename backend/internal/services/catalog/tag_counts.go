@@ -1,8 +1,6 @@
 package catalog
 
 import (
-	"strings"
-
 	"gorm.io/gorm"
 
 	catalogm "psychic-homily-backend/internal/models/catalog"
@@ -37,7 +35,8 @@ const tagUsageCountAlias = "tag_usage_counts"
 
 // tagUsageCountQuery is a (tag_id, count) aggregate over ALL tags in one facet
 // scope, carried as SQL plus binds so the same statement can be read for the
-// numbers and joined for the ordering.
+// numbers and joined for the ordering. A bind may itself be a *gorm.DB, which
+// GORM renders in place as a subquery.
 //
 // Unrestricted by tag id: the ordering is computed before the page is chosen, so
 // an aggregate that only knew the page's tags could not have selected it.
@@ -100,8 +99,9 @@ func tagUsageCountOrderBySQL() string {
 // TRANSITIVE through the lineup, because no show carries a genre tag directly
 // and a facet reading 0 beside three matching shows dead-ends the reader.
 //
-// cities narrows the show scope to the active city filter and is ignored for
-// every other type, which is the rule computeEntityTypeTagCounts already states.
+// The show scope counts UPCOMING shows only, because the one list it filters
+// (/shows) lists only those. cities narrows it to the active city filter and is
+// ignored for every other type.
 //
 // WHICH TYPES ARE TRANSITIVE is artistLineupJunctions' decision, read here
 // rather than restated as a switch: a second list of the same two types is a
@@ -112,11 +112,8 @@ func (s *TagService) visibleTagUsageCountQuery(entityType string, cities []contr
 		sql, args := shared.ListedTagUsageCountSQL()
 		return tagUsageCountQuery{sql: sql, args: args}
 	}
-	if entityType == catalogm.TagEntityShow && len(cities) > 0 {
-		return transitiveArtistTagUsageInShowCitiesQuery(cities)
-	}
 	if _, transitive := artistLineupJunctions[entityType]; transitive {
-		return transitiveArtistTagUsageQuery(entityType)
+		return transitiveArtistTagUsageQuery(s.db, entityType, cities)
 	}
 	return directEntityTypeTagUsageQuery(entityType)
 }
@@ -132,8 +129,7 @@ func (s *TagService) visibleTagUsageCountQuery(entityType string, cities []contr
 // step with the registry.
 //
 // `show` and `festival` never reach this function: visibleTagUsageCountQuery
-// routes both to the transitive branch above, which carries the container's rule
-// from the same registry.
+// routes both to the transitive branch.
 func directEntityTypeTagUsageQuery(entityType string) tagUsageCountQuery {
 	return tagUsageCountQuery{
 		sql: "SELECT entity_tags.tag_id AS tag_id, COUNT(*) AS count" +
@@ -163,86 +159,59 @@ var artistLineupJunctions = map[string]struct {
 const artistLineupArtistIDColumn = "artist_id"
 
 // transitiveArtistTagUsageQuery counts DISTINCT container entities (shows or
-// festivals) whose lineup includes an artist carrying the tag.
-//
-// THE CONTAINER CARRIES ITS OWN VISIBILITY RULE, looked up in the registry by
-// containerEntityType rather than written out per caller. A show is gated and a
-// festival is not, and this function does not know which is which: it splices in
-// whatever shared.VisibleEntityExistsSQL answers, which is TRUE for a type with
-// no rule and an EXISTS probe for one that has it. A container type that gains a
-// rule gains this term in the same edit, and the facet count then still agrees
-// with the listing beside it.
+// festivals) whose lineup includes an artist carrying the tag, among the
+// containers countedContainerSQL admits.
 //
 // A containerEntityType with no lineup junction counts NOTHING rather than
-// counting everything, which is the same direction the registry's own zero value
-// takes. visibleTagUsageCountQuery routes on this same map, so the branch is
-// unreachable through it; it is the answer for a caller that arrives another way.
-func transitiveArtistTagUsageQuery(containerEntityType string) tagUsageCountQuery {
+// counting everything, which is the same direction the visibility registry's own
+// zero value takes. visibleTagUsageCountQuery routes on this same map, so the
+// branch is unreachable through it; it is the answer for a caller that arrives
+// another way.
+func transitiveArtistTagUsageQuery(db *gorm.DB, containerEntityType string, cities []contracts.CityStateFilter) tagUsageCountQuery {
 	junction, ok := artistLineupJunctions[containerEntityType]
 	if !ok {
 		return tagUsageCountQuery{sql: "SELECT 0::bigint AS tag_id, 0::bigint AS count WHERE FALSE"}
 	}
-	containerVisible, containerVisibleArgs := shared.VisibleEntityExistsSQL(
-		containerEntityType,
-		junction.table+"."+junction.containerIDColumn,
-		contracts.ShowViewer{},
-	)
+	containerID := junction.table + "." + junction.containerIDColumn
+	counted, countedArgs := countedContainerSQL(db, containerEntityType, containerID, cities)
 	// Placeholders bind by POSITION, so the artist type (in the JOIN) is appended
 	// before the container's arguments (in the WHERE that follows it).
 	args := []interface{}{catalogm.TagEntityArtist}
-	args = append(args, containerVisibleArgs...)
+	args = append(args, countedArgs...)
 	return tagUsageCountQuery{
 		sql: "SELECT entity_tags.tag_id AS tag_id," +
-			" COUNT(DISTINCT " + junction.table + "." + junction.containerIDColumn + ") AS count" +
+			" COUNT(DISTINCT " + containerID + ") AS count" +
 			" FROM " + junction.table +
 			" JOIN entity_tags ON entity_tags.entity_type = ?" +
 			" AND entity_tags.entity_id = " + junction.table + "." + artistLineupArtistIDColumn +
-			" WHERE " + containerVisible +
+			" WHERE " + counted +
 			" GROUP BY entity_tags.tag_id",
 		args: args,
 	}
 }
 
-// transitiveArtistTagUsageInShowCitiesQuery is the city-scoped show variant.
+// countedContainerSQL returns the condition, plus its binds, that the container
+// at containerIDExpr is one its facet counts.
 //
-// It filters on the denormalized shows.(city, state), which is the predicate
-// GetUpcomingShows uses for its multi-city filter. Sharing that predicate is
-// load-bearing: a facet count derived from a different filter than the list can
-// offer a non-zero chip that dead-ends at "0 shows".
+// A SHOW is counted when the public /shows list would list it, asked of the
+// list's own predicates (upcomingShowPredicates: status, cities, venue-local
+// day) as a subquery. Restating any of them here would let a chip promise shows
+// the list it opens does not have. Cancelled shows are counted because that list
+// keeps them.
 //
-// An empty cities set falls back to the unscoped query rather than emitting an
-// empty disjunction.
-func transitiveArtistTagUsageInShowCitiesQuery(cities []contracts.CityStateFilter) tagUsageCountQuery {
-	if len(cities) == 0 {
-		return transitiveArtistTagUsageQuery(catalogm.TagEntityShow)
+// ANY OTHER container carries its own visibility rule from the registry, which
+// is TRUE for a type with no rule and an EXISTS probe for one that has it, so a
+// container type that gains a rule gains this term in the same edit.
+func countedContainerSQL(db *gorm.DB, containerEntityType, containerIDExpr string, cities []contracts.CityStateFilter) (string, []interface{}) {
+	if containerEntityType != catalogm.TagEntityShow {
+		return shared.VisibleEntityExistsSQL(containerEntityType, containerIDExpr, contracts.ShowViewer{})
 	}
-	conds := make([]string, 0, len(cities))
-	args := []interface{}{catalogm.TagEntityArtist}
-	for _, cs := range cities {
-		conds = append(conds, "(shows.city = ? AND shows.state = ?)")
-		args = append(args, cs.City, cs.State)
-	}
-	// The show rule, from the same registry the unscoped variant reads, applied
-	// to the `shows` row this query has ALREADY joined for the city filter. The
-	// unscoped variant has no such join and takes the EXISTS form instead; both
-	// come from entityVisibilityRuleFor, so neither is a second copy of the rule.
-	//
-	// The city filter narrows WHICH shows are counted and says nothing about who
-	// may see them, so the two terms are ANDed rather than one standing in for
-	// the other.
-	showVisible, showVisibleArgs := shared.EntityIdentityFenceSQL(
-		catalogm.TagEntityShow, "shows", contracts.ShowViewer{})
-	args = append(args, showVisibleArgs...)
-	return tagUsageCountQuery{
-		sql: "SELECT entity_tags.tag_id AS tag_id," +
-			" COUNT(DISTINCT show_artists.show_id) AS count" +
-			" FROM show_artists" +
-			" JOIN entity_tags ON entity_tags.entity_type = ?" +
-			" AND entity_tags.entity_id = show_artists.artist_id" +
-			" JOIN shows ON shows.id = show_artists.show_id" +
-			" WHERE (" + strings.Join(conds, " OR ") + ")" +
-			" AND " + showVisible +
-			" GROUP BY entity_tags.tag_id",
-		args: args,
+	listed := upcomingShowPredicates(
+		db, false,
+		&contracts.UpcomingShowsFilter{Cities: cities},
+		contracts.ShowCalendarWindow{},
+	)
+	return containerIDExpr + " IN (?)", []interface{}{
+		listed(db.Model(&catalogm.Show{})).Select("shows.id"),
 	}
 }
