@@ -8,6 +8,11 @@
  *
  * "Today" is the UTC day, because that is the day the backend records. Input
  * from before midnight UTC says nothing about the day after it.
+ *
+ * Known gap: this only answers a profile read that happens anyway; input does
+ * not cause one. Someone who comes back to a tab left open, stays on pages that
+ * do not re-read the profile and leaves before the next poll is not counted
+ * that day.
  */
 
 const DAY_MS = 24 * 60 * 60 * 1000
