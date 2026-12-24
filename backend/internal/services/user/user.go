@@ -1364,6 +1364,12 @@ func (s *UserService) ExportUserData(userID uint) (*contracts.UserDataExport, er
 		export.SubmittedShows = append(export.SubmittedShows, submittedExport)
 	}
 
+	activeDays, err := activeDaysOf(s.db, userID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get active days: %w", err)
+	}
+	export.ActiveDays = activeDays
+
 	return export, nil
 }
 
@@ -1834,6 +1840,14 @@ func (s *UserService) GetExpiredDeletedAccounts() ([]authm.User, error) {
 func (s *UserService) PermanentlyDeleteUser(userID uint) error {
 	if s.db == nil {
 		return fmt.Errorf("database not initialized")
+	}
+
+	// Outside the transaction below, so the days are gone even when it rolls
+	// back: a table that references users with no ON DELETE action (revisions,
+	// comments, tag votes and others) blocks the delete of an account that has
+	// rows there, and the privacy policy says the days go with the account.
+	if err := forgetActiveDays(s.db, userID); err != nil {
+		return fmt.Errorf("failed to delete active days: %w", err)
 	}
 
 	return s.db.Transaction(func(tx *gorm.DB) error {

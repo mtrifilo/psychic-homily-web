@@ -143,6 +143,7 @@ func fakeSequence(rec *stepRecorder, logs *lockedBuffer, services []backgroundSe
 		shutdownHTTP:                step("http shutdown"),
 		drainAuditWrites:            step("audit drain"),
 		drainCalendarFeedReadWrites: step("calendar read drain"),
+		drainActiveDayWrites:        step("active day drain"),
 		drainSignupStepWrites:       step("signup step drain"),
 		drainVisitorActionWrites:    step("visitor action drain"),
 		shutdownDiscord:             step("discord shutdown"),
@@ -214,10 +215,10 @@ func afterStops(steps []string) []string {
 	return after
 }
 
-var drainSteps = []string{"http shutdown", "audit drain", "calendar read drain", "signup step drain", "visitor action drain", "discord shutdown"}
+var drainSteps = []string{"http shutdown", "audit drain", "calendar read drain", "active day drain", "signup step drain", "visitor action drain", "discord shutdown"}
 
 // One background service whose Stop never returns must not keep the HTTP
-// shutdown, the two drains or the Discord wait from running.
+// shutdown, the drains or the Discord wait from running.
 func TestShutdown_StuckServiceDoesNotSkipTheDrains(t *testing.T) {
 	rec := &stepRecorder{}
 	logs := &lockedBuffer{}
@@ -388,6 +389,7 @@ func TestShutdown_StepsKeepTheirOwnDeadlines(t *testing.T) {
 	seq.shutdownHTTP = record("http")
 	seq.drainAuditWrites = record("audit")
 	seq.drainCalendarFeedReadWrites = record("calendar")
+	seq.drainActiveDayWrites = record("active days")
 	seq.drainSignupStepWrites = record("signup steps")
 	seq.drainVisitorActionWrites = record("visitor actions")
 	seq.shutdownDiscord = record("discord")
@@ -399,6 +401,7 @@ func TestShutdown_StepsKeepTheirOwnDeadlines(t *testing.T) {
 		"http":         httpShutdownTimeout,
 		"audit":        auditDrainTimeout,
 		"calendar":     auditDrainTimeout,
+		"active days":  auditDrainTimeout,
 		"signup steps": auditDrainTimeout,
 		"discord":      discordFlushTimeout,
 	} {
@@ -407,6 +410,7 @@ func TestShutdown_StepsKeepTheirOwnDeadlines(t *testing.T) {
 		assert.Less(t, got, budget+time.Second, step)
 	}
 	assert.Equal(t, deadlines["audit"], deadlines["calendar"], "the drains share one deadline")
+	assert.Equal(t, deadlines["audit"], deadlines["active days"], "the drains share one deadline")
 	assert.Equal(t, deadlines["audit"], deadlines["signup steps"], "the drains share one deadline")
 	assert.Equal(t, deadlines["audit"], deadlines["visitor actions"], "the drains share one deadline")
 }

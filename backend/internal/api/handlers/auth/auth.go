@@ -167,7 +167,23 @@ type AuthHandler struct {
 	discordService    contracts.DiscordServiceInterface
 	passwordValidator contracts.PasswordValidatorInterface
 	config            *config.Config
+	// visits is nil unless WithVisitRecorder set it; then no visit is recorded.
+	visits visitRecorder
 	signupStepCounts
+}
+
+// visitRecorder takes note that an account visited today. RecordVisit is called
+// while a profile response is being built, so it must return at once and must
+// not report a failure.
+type visitRecorder interface {
+	RecordVisit(userID uint)
+}
+
+// WithVisitRecorder makes the profile read record visits on visits, and returns
+// h.
+func (h *AuthHandler) WithVisitRecorder(visits visitRecorder) *AuthHandler {
+	h.visits = visits
+	return h
 }
 
 // NewAuthHandler creates a new authentication handler
@@ -690,8 +706,23 @@ func (h *AuthHandler) RefreshTokenHandler(ctx context.Context, input *struct{}) 
 	return resp, nil
 }
 
+// GetProfileRequest is the profile read's input.
+type GetProfileRequest struct {
+	Background bool `query:"background" doc:"True when the app re-read the profile on its own and has seen no sign of the person today. Such a read is not counted as a visit; the response is the same."`
+}
+
+// recordVisit counts a served profile read as the account's visit today. Only a
+// session counts: an API token is a script. So does only a read the app did not
+// mark as its own (GetProfileRequest.Background).
+func (h *AuthHandler) recordVisit(ctx context.Context, userID uint, background bool) {
+	if h.visits == nil || background || !middleware.IsSessionCredentialFromContext(ctx) {
+		return
+	}
+	h.visits.RecordVisit(userID)
+}
+
 // GetProfileHandler handles getting user profile
-func (h *AuthHandler) GetProfileHandler(ctx context.Context, input *struct{}) (*UserProfileResponse, error) {
+func (h *AuthHandler) GetProfileHandler(ctx context.Context, input *GetProfileRequest) (*UserProfileResponse, error) {
 	resp := &UserProfileResponse{}
 	requestID := logger.GetRequestID(ctx)
 	resp.Body.RequestID = requestID
@@ -791,6 +822,7 @@ func (h *AuthHandler) GetProfileHandler(ctx context.Context, input *struct{}) (*
 	resp.Body.User = user
 	resp.Body.SessionRenewalDue = sessionRenewalDue(ctx, h.config.JWT.SessionRenewalAfter())
 	resp.Body.Message = "Profile retrieved"
+	h.recordVisit(ctx, user.ID, input.Background)
 	return resp, nil
 }
 

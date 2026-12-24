@@ -5,6 +5,18 @@
  * for label endpoints.
  */
 
+import type { components } from '@/types/api'
+
+// The label page's paged reads, straight from the generated contract so a
+// backend field change is a compile error here.
+export type LabelRosterPage = components['schemas']['GetLabelRosterResponseBody']
+export type LabelRosterArtist = components['schemas']['LabelArtistResponse']
+export type LabelPlayerArtist = components['schemas']['LabelPlayerArtist']
+export type LabelCatalogPage = components['schemas']['GetLabelCatalogResponseBody']
+export type LabelCatalogRelease = components['schemas']['LabelReleaseResponse']
+export type LabelShowsPage = components['schemas']['GetLabelShowsResponseBody']
+export type LabelShow = components['schemas']['ShowResponse']
+
 export type LabelStatus = 'active' | 'inactive' | 'defunct'
 
 /** Labels for display */
