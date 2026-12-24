@@ -57,7 +57,7 @@ describe('FestivalLineup', () => {
         ]}
       />
     )
-    const headings = screen.getAllByRole('heading', { level: 4 })
+    const headings = screen.getAllByRole('heading', { level: 3 })
     expect(headings.map((h) => h.textContent)).toEqual(['Headliner', 'DJ'])
     expect(screen.getByText('Big')).toBeInTheDocument()
     expect(screen.getByText('Spinner')).toBeInTheDocument()
@@ -73,7 +73,7 @@ describe('FestivalLineup', () => {
         ]}
       />
     )
-    const headings = screen.getAllByRole('heading', { level: 4 })
+    const headings = screen.getAllByRole('heading', { level: 3 })
     expect(headings.map((h) => h.textContent)).toEqual(['Headliner'])
     expect(screen.queryByText(/not stated/i)).not.toBeInTheDocument()
     // The API's order (the source's order) is kept, not re-sorted.
@@ -87,7 +87,7 @@ describe('FestivalLineup', () => {
         artists={[makeArtist({ artist_name: 'Untiered', billing_tier: '' })]}
       />
     )
-    expect(screen.queryByRole('heading', { level: 4 })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { level: 3 })).not.toBeInTheDocument()
     expect(screen.getByText('Untiered')).toBeInTheDocument()
   })
 
@@ -100,7 +100,7 @@ describe('FestivalLineup', () => {
         ]}
       />
     )
-    expect(screen.queryByRole('heading', { level: 4 })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { level: 3 })).not.toBeInTheDocument()
     expect(screen.queryByText(/mid card/i)).not.toBeInTheDocument()
     const names = screen.getAllByRole('link').map((a) => a.textContent)
     expect(names).toEqual(['Old Guess', 'Plain'])
@@ -116,7 +116,7 @@ describe('FestivalLineup', () => {
       />
     )
     expect(screen.getAllByText('Phish')).toHaveLength(1)
-    expect(screen.getByRole('heading', { level: 4 })).toHaveTextContent('Headliner')
+    expect(screen.getByRole('heading', { level: 3 })).toHaveTextContent('Headliner')
   })
 
   it.each([
@@ -144,7 +144,7 @@ describe('FestivalLineup', () => {
         ]}
       />
     )
-    expect(screen.getByRole('heading', { level: 4 })).toHaveTextContent(/^Headliners$/)
+    expect(screen.getByRole('heading', { level: 3 })).toHaveTextContent(/^Headliners$/)
   })
 
   it('lists every act of a long lineup', () => {
@@ -171,11 +171,24 @@ describe('FestivalLineup', () => {
       />
     )
     expect(
-      screen.getAllByRole('heading', { level: 4 }).map((h) => h.textContent)
+      screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
     ).toEqual(['Headliner', 'Main stage', 'Second stage', 'Stage not known'])
     expect(screen.getAllByRole('link').map((a) => a.textContent)).toEqual([
       'Top', 'First', 'Third', 'Second', 'Nowhere',
     ])
+  })
+
+  it('uses a stage stated on any of an act\'s collapsed rows', () => {
+    render(
+      <FestivalLineup
+        artists={[
+          makeArtist({ id: 1, artist_id: 7, artist_name: 'Phish', day_date: '2025-05-09' }),
+          makeArtist({ id: 2, artist_id: 7, artist_name: 'Phish', stage: 'Main stage' }),
+        ]}
+      />
+    )
+    expect(screen.getAllByText('Phish')).toHaveLength(1)
+    expect(screen.getByRole('heading', { level: 3 })).toHaveTextContent('Main stage')
   })
 
   it('does not mention stages when none is known', () => {
@@ -234,6 +247,16 @@ describe('FestivalLineup', () => {
         screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
       ).toEqual(['Friday, May 9', 'Day not known'])
       expect(screen.getByText('Unscheduled')).toBeInTheDocument()
+    })
+
+    it('puts level headings under the day heading', () => {
+      render(
+        <FestivalLineup
+          multiDay
+          artists={[makeArtist({ billing_tier: 'headliner', day_date: '2025-05-09' })]}
+        />
+      )
+      expect(screen.getByRole('heading', { level: 4 })).toHaveTextContent('Headliner')
     })
   })
 })

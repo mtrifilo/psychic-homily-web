@@ -25,7 +25,7 @@ export interface YearStripEntry {
   href: string
 }
 
-export interface YearStripProps {
+interface YearStripBaseProps {
   /**
    * Years in display order (newest first, by convention). Rendered as given —
    * this component never sorts, so the consumer's ordering is the contract.
@@ -33,15 +33,8 @@ export interface YearStripProps {
   years: YearStripEntry[]
   /** Selected year, or `null`/omitted when the unfiltered "all years" view is active. */
   currentYear?: number | null
-  /**
-   * Href for the leading "all years" link. Leave it out where no all-years view
-   * exists: the strip then leads with `allYearsLabel` as plain text.
-   */
-  allYearsHref?: string
   /** Accessible name for the `<nav>` landmark. Unique per page. */
   ariaLabel: string
-  /** Leading label, a link when `allYearsHref` is set. Defaults to "All years". */
-  allYearsLabel?: string
   /**
    * Hide years past this many behind an "older" disclosure. Off by default; set
    * it on surfaces with a deep archive, where the strip would otherwise be a
@@ -65,6 +58,21 @@ export interface YearStripProps {
   /** Extra classes on the `<nav>`. */
   className?: string
 }
+
+/**
+ * Either an "all years" link leads the strip, or, where no all-years view
+ * exists, a plain-text label the consumer must name. A filter strip that
+ * forgot its href would otherwise leave the reader no way to clear the filter.
+ */
+export type YearStripProps = YearStripBaseProps &
+  (
+    | {
+        allYearsHref: string
+        /** Label for the leading link. Defaults to "All years". */
+        allYearsLabel?: string
+      }
+    | { allYearsHref?: undefined; allYearsLabel: string }
+  )
 
 /**
  * Year filter strip for archive lists: `All years · 2026 (34) · 2025 (161) …`.

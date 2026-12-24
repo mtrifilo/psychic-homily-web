@@ -60,18 +60,29 @@ function groupByTier(artists: FestivalArtist[]): TierGroup[] {
 /**
  * Tier groups with each artist listed once, under the highest of their tiers.
  * For a lineup shown without days, where an artist's second row (another day,
- * or no known day) would read as a repeated name.
+ * or no known day) would read as a repeated name. The row kept takes the
+ * artist's first known stage, so that a stage stated on another row is not
+ * reported as unknown.
  */
 function groupArtistsByHighestTier(artists: FestivalArtist[]): TierGroup[] {
   const listed = new Set<number>()
+  const stages = new Map<number, string>()
+  for (const { artist_id, stage } of artists) {
+    if (stage?.trim() && !stages.has(artist_id)) stages.set(artist_id, stage)
+  }
   return groupByTier(artists)
     .map(({ tier, artists: tierArtists }) => ({
       tier,
-      artists: tierArtists.filter((artist) => {
-        if (listed.has(artist.artist_id)) return false
-        listed.add(artist.artist_id)
-        return true
-      }),
+      artists: tierArtists
+        .filter((artist) => {
+          if (listed.has(artist.artist_id)) return false
+          listed.add(artist.artist_id)
+          return true
+        })
+        .map((artist) => ({
+          ...artist,
+          stage: stages.get(artist.artist_id) ?? null,
+        })),
     }))
     .filter((group) => group.artists.length > 0)
 }
@@ -205,7 +216,11 @@ export function FestivalLineup({
 
             <div className="space-y-6">
               {day.tiers.map(tierGroup => (
-                <TierSection key={tierGroup.tier} tierGroup={tierGroup} />
+                <TierSection
+                    key={tierGroup.tier}
+                    tierGroup={tierGroup}
+                    heading={day.label ? 'h4' : 'h3'}
+                  />
               ))}
             </div>
           </div>
@@ -217,7 +232,14 @@ export function FestivalLineup({
 
 const groupLabelClass = 'mb-3 text-xs font-medium text-muted-foreground'
 
-function TierSection({ tierGroup }: { tierGroup: TierGroup }) {
+function TierSection({
+  tierGroup,
+  heading: Heading,
+}: {
+  tierGroup: TierGroup
+  /** One level below the heading the group sits under. */
+  heading: 'h3' | 'h4'
+}) {
   const { tier, artists } = tierGroup
 
   if (tier === 'not_stated') {
@@ -228,7 +250,9 @@ function TierSection({ tierGroup }: { tierGroup: TierGroup }) {
         {stages.map(({ stage, artists: stageArtists }) => (
           <div key={stage ?? 'stage-not-known'}>
             {stagesKnown && (
-              <h4 className={groupLabelClass}>{stage ?? 'Stage not known'}</h4>
+              <Heading className={groupLabelClass}>
+                {stage ?? 'Stage not known'}
+              </Heading>
             )}
             <ActLine tier={tier} artists={stageArtists} />
           </div>
@@ -240,13 +264,13 @@ function TierSection({ tierGroup }: { tierGroup: TierGroup }) {
   const label = getBillingTierLabel(tier)
   return (
     <div>
-      <h4
+      <Heading
         className={
           tier === 'headliner' ? 'mb-3 text-xs font-bold text-link' : groupLabelClass
         }
       >
         {tier === 'headliner' && artists.length > 1 ? `${label}s` : label}
-      </h4>
+      </Heading>
       <ActLine tier={tier} artists={artists} />
     </div>
   )

@@ -7,12 +7,12 @@ import type { FestivalDetail, FestivalListItem } from './types'
  *
  * The year being viewed always comes from `festival`: the series list is a
  * separate, separately cached read, and a page must not be missing from its own
- * strip or disagree with its own act count.
+ * strip, listed twice in it, or disagree with its own act count.
  */
 export function seriesYearEntries(
   festival: Pick<
     FestivalDetail,
-    'slug' | 'series_slug' | 'edition_year' | 'artist_count'
+    'id' | 'slug' | 'series_slug' | 'edition_year' | 'artist_count'
   >,
   editions: readonly FestivalListItem[] | undefined
 ): YearStripEntry[] {
@@ -20,6 +20,7 @@ export function seriesYearEntries(
   const otherYears = (editions ?? []).filter(
     (edition) =>
       edition.series_slug === festival.series_slug &&
+      edition.id !== festival.id &&
       edition.edition_year !== festival.edition_year
   )
   return [festival, ...otherYears]

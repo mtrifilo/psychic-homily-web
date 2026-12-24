@@ -258,7 +258,7 @@ describe('FestivalDetail', () => {
       mockUseFestivals.mockReturnValue({
         data: {
           festivals: years.map((year) => ({
-            id: year,
+            id: year === 2025 ? 1 : year,
             slug: `form-arcosanti-${year}`,
             series_slug: 'form-arcosanti',
             edition_year: year,

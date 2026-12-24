@@ -3,6 +3,7 @@ import { seriesYearEntries } from './seriesYears'
 import type { FestivalListItem } from './types'
 
 const current = {
+  id: 99,
   slug: 'riot-fest-2025',
   series_slug: 'riot-fest',
   edition_year: 2025,
@@ -45,6 +46,12 @@ describe('seriesYearEntries', () => {
       [2025, 93],
       [2024, 100],
     ])
+  })
+
+  it('lists the page once when the list still has its old year', () => {
+    expect(
+      seriesYearEntries(current, [edition({ id: 99, edition_year: 2023 })])
+    ).toEqual([{ year: 2025, count: 93, href: '/festivals/riot-fest-2025' }])
   })
 
   it('leaves out other series', () => {

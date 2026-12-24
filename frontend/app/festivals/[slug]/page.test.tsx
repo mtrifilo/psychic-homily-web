@@ -7,6 +7,12 @@ vi.mock('@/features/festivals/components', () => ({
   FestivalDetail: (): null => null,
 }))
 
+// `connection()` needs a request scope that a unit test does not have.
+vi.mock('next/server', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('next/server')>()),
+  connection: async () => {},
+}))
+
 import type { ReactElement } from 'react'
 import { hashKey, type DehydratedState } from '@tanstack/react-query'
 import { getQueryClient, queryKeys } from '@/lib/queryClient'
@@ -95,13 +101,18 @@ describe('festivals/[slug] generateMetadata', () => {
 })
 
 describe('festivals/[slug] page', () => {
-  async function seededState(slug: string) {
+  type Boundary = ReactElement<{ state: DehydratedState; children: Boundary }>
+
+  async function renderedStates(slug: string) {
     // jsdom has a window, so the page gets the browser's shared client.
     getQueryClient().clear()
-    const page = (await FestivalPage({
+    const outer = (await FestivalPage({
       params: Promise.resolve({ slug }),
-    })) as ReactElement<{ state: DehydratedState }>
-    return page.props.state.queries
+    })) as Boundary
+    return {
+      detail: outer.props.state.queries,
+      years: outer.props.children.props.state.queries,
+    }
   }
   // The key `useFestivals({ seriesSlug })` reads: the unset filters it carries
   // do not take part in the hash.
@@ -109,26 +120,28 @@ describe('festivals/[slug] page', () => {
     queryKeys.festivals.list({ status: undefined, seriesSlug: 'riot-fest' })
   )
 
-  it('seeds the years of the series, so the year strip is in the first paint', async () => {
+  it('seeds the years for the first paint, stale so the browser re-asks', async () => {
     const series = { festivals: [buildFestival()], count: 1 }
     fetchMock
       .mockResolvedValueOnce(jsonBodyResponse(buildFestival()))
       .mockResolvedValueOnce(jsonBodyResponse(series))
-    const queries = await seededState('riot-fest-seeded')
+    const { years } = await renderedStates('riot-fest-seeded')
     expect(String(fetchMock.mock.calls[1][0])).toMatch(
       /\/festivals\?series_slug=riot-fest$/
     )
-    expect(queries.find((q) => q.queryHash === seriesKey)?.state.data).toEqual(series)
+    const seed = years.find((q) => q.queryHash === seriesKey)
+    expect(seed?.state.data).toEqual(series)
+    expect(seed?.state.dataUpdatedAt).toBe(0)
   })
 
   it('still renders, and leaves the years to the client, when that read fails', async () => {
     fetchMock
       .mockResolvedValueOnce(jsonBodyResponse(buildFestival()))
       .mockResolvedValueOnce(errorResponse(500))
-    const queries = await seededState('riot-fest-series-down')
-    expect(queries).toHaveLength(1)
-    expect(queries[0].queryHash).toBe(
+    const { detail, years } = await renderedStates('riot-fest-series-down')
+    expect(detail.map((q) => q.queryHash)).toContain(
       hashKey(queryKeys.festivals.detail('riot-fest-series-down'))
     )
+    expect(years.map((q) => q.queryHash)).not.toContain(seriesKey)
   })
 })

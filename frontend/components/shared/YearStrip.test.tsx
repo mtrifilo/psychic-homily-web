@@ -9,7 +9,9 @@ const years: YearStripEntry[] = [
   { year: 2024, count: 98, href: '/venues/rebel?year=2024#past-shows' },
 ]
 
-function renderStrip(props: Partial<React.ComponentProps<typeof YearStrip>> = {}) {
+type StripProps = React.ComponentProps<typeof YearStrip>
+
+function renderStrip(props: Partial<StripProps> = {}) {
   return render(
     <YearStrip
       years={years}
@@ -269,7 +271,7 @@ describe('YearStrip', () => {
 
   describe('for years that each have their own page', () => {
     it('leads with plain text when there is no all-years view', () => {
-      renderStrip({ allYearsHref: undefined, allYearsLabel: 'Years' })
+      render(<YearStrip years={years} allYearsLabel="Years" ariaLabel="Years" />)
       expect(screen.getByText('Years')).toBeInTheDocument()
       expect(screen.queryByRole('link', { name: 'Years' })).not.toBeInTheDocument()
       expect(screen.getAllByRole('link')).toHaveLength(3)
@@ -297,13 +299,25 @@ describe('YearStrip', () => {
       const rect = vi
         .spyOn(Element.prototype, 'getBoundingClientRect')
         .mockImplementation(function (this: Element) {
-          return this.tagName === 'NAV'
-            ? new DOMRect(16, 0, 300, 16)
-            : new DOMRect(516, 0, 40, 16)
+          if (this.tagName === 'NAV') return new DOMRect(16, 0, 300, 16)
+          const left = this.textContent?.startsWith('2024') ? 516 : 216
+          return new DOMRect(left, 0, 40, 16)
         })
       try {
-        renderStrip({ scrollAllOnPhone: true, currentYear: 2024 })
+        const strip = (currentYear: number) => (
+          <YearStrip
+            years={years}
+            allYearsLabel="Years"
+            ariaLabel="Years"
+            scrollAllOnPhone
+            currentYear={currentYear}
+          />
+        )
+        const { rerender } = render(strip(2024))
         expect(screen.getByTestId('year-strip').scrollLeft).toBe(370)
+        // The boxes are fixed here, so the second year's offset adds on.
+        rerender(strip(2025))
+        expect(screen.getByTestId('year-strip').scrollLeft).toBe(440)
       } finally {
         rect.mockRestore()
       }

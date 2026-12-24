@@ -14,7 +14,7 @@ import { reportServerFetchFailure } from '@/lib/ssr/reportServerFetchFailure'
 import { festivalDescription } from '@/lib/seo/entitySnippets'
 import { serverReadHeaders } from '@/lib/ssr/serverReadHeaders'
 import { queryKeys } from '@/lib/queryClient'
-import { prefetchEntities } from '@/lib/query-hydration'
+import { prefetchEntity, seedFirstScreen } from '@/lib/query-hydration'
 
 interface FestivalPageProps {
   params: Promise<{ slug: string }>
@@ -23,7 +23,7 @@ interface FestivalPageProps {
 /**
  * Wrapped with `React.cache()` so `generateMetadata` and the page body
  * share ONE backend fetch per request instead of two. The result also
- * seeds the TanStack Query cache via `prefetchEntities` below, eliminating
+ * seeds the TanStack Query cache via `prefetchEntity` below, eliminating
  * the client-side refetch on first paint.
  */
 const getFestival = cache(async (slug: string): Promise<FestivalDetailData | null> => {
@@ -148,21 +148,35 @@ export default async function FestivalPage({ params }: FestivalPageProps) {
     notFound()
   }
 
-  const dehydratedState = await prefetchEntities([
-    { queryKey: queryKeys.festivals.detail(slug), data: festivalData },
-    {
-      queryKey: queryKeys.festivals.list({
-        seriesSlug: festivalData.series_slug,
-      }),
-      data: await getSeriesEditions(festivalData.series_slug),
-    },
-  ])
+  const dehydratedState = await prefetchEntity(
+    queryKeys.festivals.detail(slug),
+    festivalData,
+  )
+
+  // Stamped stale (`seedFirstScreen`): the years paint from the server and the
+  // browser re-asks on mount, so a year added since the Data Cache entry was
+  // written still appears. A failed read seeds nothing.
+  const editions = await getSeriesEditions(festivalData.series_slug)
+  const editionsState = await seedFirstScreen(
+    editions
+      ? [
+          {
+            queryKey: queryKeys.festivals.list({
+              seriesSlug: festivalData.series_slug,
+            }),
+            data: editions,
+          },
+        ]
+      : []
+  )
 
   return (
     <HydrationBoundary state={dehydratedState}>
-      <Suspense fallback={<FestivalLoadingFallback />}>
-        <FestivalDetail idOrSlug={slug} />
-      </Suspense>
+      <HydrationBoundary state={editionsState}>
+        <Suspense fallback={<FestivalLoadingFallback />}>
+          <FestivalDetail idOrSlug={slug} />
+        </Suspense>
+      </HydrationBoundary>
     </HydrationBoundary>
   )
 }
