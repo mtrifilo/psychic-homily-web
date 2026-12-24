@@ -7,7 +7,7 @@
     "frontend/app/global-not-found.tsx",
     "frontend/app/not-found.tsx",
     "frontend/app/layout.tsx",
-    "frontend/components/layout/{AppDocument,SiteFrame,PrerenderedPathname}.tsx"
+    "frontend/components/layout/{AppDocument,SiteFrame,NotFoundSlot,PrerenderedPathname}.tsx"
   ],
   "reach": [{ "action": "goto", "path": "/this-route-does-not-exist", "status": 404 }],
   "checks": [

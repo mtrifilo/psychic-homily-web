@@ -641,7 +641,7 @@ Notes: Two past catalogue shows at The Rebel Lounge on stage, both verified-venu
 3. `expect visible role=heading name="Upcoming Shows"`
 4. `expect absent role=heading name="404"`
 
-**Covers** `frontend/app/global-not-found.tsx`, `frontend/app/not-found.tsx`, `frontend/app/layout.tsx`, `frontend/components/layout/{AppDocument,SiteFrame,PrerenderedPathname}.tsx`
+**Covers** `frontend/app/global-not-found.tsx`, `frontend/app/not-found.tsx`, `frontend/app/layout.tsx`, `frontend/components/layout/{AppDocument,SiteFrame,NotFoundSlot,PrerenderedPathname}.tsx`
 
 Notes: Vercel serves the prerendered not-found file without running the server, so a part of it that waits for a request leaves the page blank there and nowhere else: no local server shows that fault. Run this entry by hand after a change to frontend/proxy.ts or frontend/next.config.ts, which the driver does not count as user-facing.
 
