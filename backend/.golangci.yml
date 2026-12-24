@@ -76,11 +76,12 @@
 #                |            |           |    prevent regression of error-discipline.
 #   depguard     |          0 | GATE      | Import layers. Each rule names the files it covers
 #                |            |           | and what they may not import; see settings below.
-#   forbidigo    |          0 | GATE      | SCOPED by an exclusion: a path-except rule
-#                |            |           | confines it to the three auth packages, where the
-#                |            |           | standard logger is banned outright. The rest of the
-#                |            |           | tree still prints through it in places, so a
-#                |            |           | repo-wide forbidigo would not be a gate today.
+#   forbidigo    |          0 | GATE      | Two bans, each scoped by its own exclusion below.
+#                |            |           | Standard logger: banned in the three auth packages
+#                |            |           | only, since the rest of the tree still prints
+#                |            |           | through it in places. Environment reads: banned
+#                |            |           | under internal/ outside internal/config, except in
+#                |            |           | the files allow-listed with a reason.
 #
 # Note on the PSY-760 attribution-deref rule:
 #   PSY-760 wants a custom rule that flags direct user.{Username,FirstName,Email}
@@ -235,10 +236,13 @@ linters:
               desc: "expose a handler hook that cmd/server installs at startup"
 
     forbidigo:
-      # The exclusion rule below is what confines these patterns to the auth
-      # packages; they are written as if repo-wide.
+      # Every pattern is written as if repo-wide; the exclusion rules below set
+      # where each one applies. An exclusion tells the bans apart by the text of
+      # `msg`, so a pattern joins a ban by carrying that ban's phrase: "auth
+      # packages log through" or "read settings through internal/config". A
+      # pattern with neither phrase applies to the whole tree.
       #
-      # Those packages handle provider tokens, session JWTs, cookie values, and
+      # The auth packages handle provider tokens, session JWTs, cookie values, and
       # addresses. The standard logger writes whatever it is handed, at no level
       # and with no redaction, so a %v on a goth.User, a cookie, or an error
       # carrying a token URL ships the credential to the log stream. The
@@ -258,6 +262,13 @@ linters:
           msg: "auth packages log through logger.Auth{Debug,Info,Warn,Error}; fmt.Print* writes to stdout unredacted and ungated"
         - pattern: '^print(ln)?$'
           msg: "auth packages log through logger.Auth{Debug,Info,Warn,Error}; the print builtins write to stderr unredacted and ungated"
+        # A setting read in place skips startup validation and is missing from
+        # the one list of what the service can be configured with. A function
+        # value counts as a read: passing os.Getenv to a helper is caught too.
+        # config.GetEnv is the same read by another name.
+        - pattern: '^(os\.(Getenv|LookupEnv|Environ|ExpandEnv)|syscall\.(Getenv|Environ)|config\.GetEnv)$'
+          pkg: '^(os|syscall|psychic-homily-backend/internal/config)$'
+          msg: "read settings through internal/config: add a field to config.Config and take the value as a parameter"
 
     govet:
       # govet ships with an `inline` analyzer that suggests rewriting
@@ -270,18 +281,173 @@ linters:
 
   exclusions:
     rules:
-      # forbidigo is scoped, not repo-wide: a path-except rule drops every
-      # forbidigo issue OUTSIDE these three package trees. Adding a fourth
-      # package to the guard means adding it to this alternation.
+      # The logger ban covers these three package trees and nothing else: this
+      # rule drops its issues everywhere outside them. Adding a fourth package to
+      # the guard means adding it to this alternation. `text` keeps the rule off
+      # every other forbidigo pattern.
       #
       # Paths are matched against the file path golangci reports, which is
       # relative to this config's directory (backend/), so the leading
       # `internal/` is correct here and a `backend/` prefix would match nothing.
       # Test files are in scope too: a credential printed from a test still
       # reaches CI output.
-      - linters:
-          - forbidigo
+      - linters: [forbidigo]
+        text: 'auth packages log through'
         path-except: '^internal/(services/auth|api/handlers/auth|services/user)/'
+
+      # The environment ban covers internal/ outside internal/config. Tests may
+      # read the environment: theirs are opt-in switches for the test run.
+      - linters: [forbidigo]
+        text: 'read settings through internal/config'
+        path-except: '^internal/'
+      - linters: [forbidigo]
+        text: 'read settings through internal/config'
+        path: '^internal/config/|_test\.go$'
+
+      # Files allowed to read the environment in place. Each entry says why the
+      # read is not in internal/config, and covers its whole file, so a new read
+      # in a listed file is for review to catch. Delete an entry when its file
+      # has no read left.
+      #
+      # The parsing helpers in services/shared/env.go and services/catalog/env.go
+      # are reads by another name, and calling one is not caught: the tuning
+      # knobs of the background loops go through them by convention. Anything
+      # else belongs in internal/config.
+
+      # The export handler repeats its route's development-only check on each
+      # request, and Config has no environment field.
+      - linters: [forbidigo]
+        text: 'read settings through internal/config'
+        path: '^internal/api/handlers/catalog/show\.go$'
+      # RATE_LIMIT_TRUSTED_PROXY_HOPS, read on each request by a key function
+      # whose signature the rate limiter fixes.
+      - linters: [forbidigo]
+        text: 'read settings through internal/config'
+        path: '^internal/api/middleware/ratelimit_key\.go$'
+      # ENVIRONMENT, read on each request by plain middleware that takes no
+      # config; it also accepts "prod", which internal/config does not.
+      - linters: [forbidigo]
+        text: 'read settings through internal/config'
+        path: '^internal/api/middleware/security\.go$'
+      # DISABLE_AUTH_RATE_LIMITS, a test-only switch read when each limiter is
+      # built. cmd/server refuses to boot on it outside the test environments.
+      - linters: [forbidigo]
+        text: 'read settings through internal/config'
+        path: '^internal/api/routes/auth\.go$'
+      # ENVIRONMENT decides whether the export route is registered, and Config
+      # has no environment field.
+      - linters: [forbidigo]
+        text: 'read settings through internal/config'
+        path: '^internal/api/routes/shows\.go$'
+      # ENABLE_TEST_FIXTURES, a test-only switch with the same boot refusal as
+      # DISABLE_AUTH_RATE_LIMITS.
+      - linters: [forbidigo]
+        text: 'read settings through internal/config'
+        path: '^internal/api/routes/test_fixtures\.go$'
+      # ENABLE_OAUTH_TEST_PROVIDER, a test-only switch checked again here so
+      # that the fake provider cannot register if a caller skips the boot
+      # refusal.
+      - linters: [forbidigo]
+        text: 'read settings through internal/config'
+        path: '^internal/auth/goth\.go$'
+      # The fake provider's identity overrides, read on each sign-in. They are
+      # test inputs, not settings of the service.
+      - linters: [forbidigo]
+        text: 'read settings through internal/config'
+        path: '^internal/auth/oauth_test_provider\.go$'
+      # AUTO_PROMOTION_INTERVAL_HOURS, read once by a constructor that takes no
+      # config. A value that is not a positive whole number falls back silently.
+      - linters: [forbidigo]
+        text: 'read settings through internal/config'
+        path: '^internal/services/admin/auto_promotion\.go$'
+      # CLEANUP_INTERVAL_HOURS and the TAG_PRUNE_* knobs, read once by a
+      # constructor that takes no config. A bad value falls back silently.
+      - linters: [forbidigo]
+        text: 'read settings through internal/config'
+        path: '^internal/services/admin/cleanup\.go$'
+      # RADIO_BACKBONE_ALPHA, read on each call by a package function that takes
+      # no config and has callers in several services.
+      - linters: [forbidigo]
+        text: 'read settings through internal/config'
+        path: '^internal/services/catalog/disparity_filter\.go$'
+      # The catalog parsing helpers. The variable name is the caller's.
+      - linters: [forbidigo]
+        text: 'read settings through internal/config'
+        path: '^internal/services/catalog/env\.go$'
+      # GRAPH_LAYOUT_* are read on each build of the layout, and PATH is passed
+      # on to its child process.
+      - linters: [forbidigo]
+        text: 'read settings through internal/config'
+        path: '^internal/services/catalog/graph_overview_layout\.go$'
+      # ENABLE_IMAGE_ENRICH_SWEEP, read on each create by a package function
+      # inside the caller's transaction, with no config in reach.
+      - linters: [forbidigo]
+        text: 'read settings through internal/config'
+        path: '^internal/services/catalog/image_enrich_enqueue\.go$'
+      # Four RADIO_* intervals where zero turns the loop off, read once by a
+      # constructor that takes no config.
+      - linters: [forbidigo]
+        text: 'read settings through internal/config'
+        path: '^internal/services/catalog/radio_fetch_service\.go$'
+      # RADIO_FETCH_LOOKBACK_FLOOR_DAYS, read on each fetch, with a warning on
+      # each fetch that finds a bad value.
+      - linters: [forbidigo]
+        text: 'read settings through internal/config'
+        path: '^internal/services/catalog/radio_import\.go$'
+      # Reads the raw past-show age beside the parsed one, to warn about a value
+      # that was set but not used.
+      - linters: [forbidigo]
+        text: 'read settings through internal/config'
+        path: '^internal/services/catalog/sitemap\.go$'
+      # ENABLE_ARTIST_DISCOGRAPHY_SWEEP and ENABLE_ARTIST_LOCATION_SWEEP.
+      # cmd/server reads both in place to start the matching sweeps, so the two
+      # readers have to move together.
+      - linters: [forbidigo]
+        text: 'read settings through internal/config'
+        path: '^internal/services/container\.go$'
+      # COLLECTION_DIGEST_INTERVAL_HOURS, read once when the loop is built. Anything
+      # but a positive whole number falls back silently, while config's integer
+      # reader logs a bad value and accepts zero and negatives.
+      - linters: [forbidigo]
+        text: 'read settings through internal/config'
+        path: '^internal/services/engagement/collection_digest\.go$'
+      # REMINDER_INTERVAL_MINUTES, read once when the loop is built. Anything
+      # but a positive whole number falls back silently, while config's integer
+      # reader logs a bad value and accepts zero and negatives.
+      - linters: [forbidigo]
+        text: 'read settings through internal/config'
+        path: '^internal/services/engagement/reminder\.go$'
+      # SCENE_DIGEST_INTERVAL_HOURS, read once when the loop is built. Anything
+      # but a positive whole number falls back silently, while config's integer
+      # reader logs a bad value and accepts zero and negatives.
+      - linters: [forbidigo]
+        text: 'read settings through internal/config'
+        path: '^internal/services/engagement/scene_digest\.go$'
+      # NOMINATIM_* configure a process-wide client built on first use, which
+      # commands without a service container also call.
+      - linters: [forbidigo]
+        text: 'read settings through internal/config'
+        path: '^internal/services/geo/nominatim\.go$'
+      # Hands os.Getenv to the package's own config reader, which validates the
+      # values and reports why the pinger is off.
+      - linters: [forbidigo]
+        text: 'read settings through internal/config'
+        path: '^internal/services/indexnow/pinger\.go$'
+      # Hands os.Getenv to the package's own settings reader, which validates
+      # the values and reports why the sender stands down.
+      - linters: [forbidigo]
+        text: 'read settings through internal/config'
+        path: '^internal/services/pagerefresh/sender\.go$'
+      # Hands os.Getenv to the package's own check of why the watch is off, then
+      # reads the token that check approved.
+      - linters: [forbidigo]
+        text: 'read settings through internal/config'
+        path: '^internal/services/sentrywatch/watcher\.go$'
+      # The shared parsing helpers for background services. The variable name is
+      # the caller's.
+      - linters: [forbidigo]
+        text: 'read settings through internal/config'
+        path: '^internal/services/shared/env\.go$'
 
   # The PSY-760 placeholder. `settings.forbidigo.forbid` and
   # `exclusions.rules` are live blocks above, so this appends to them. A second
@@ -293,7 +459,5 @@ linters:
   #         msg: "use services/shared.Resolve* helpers, not direct field deref (PSY-760)"
   #
   # Its scope is the inverse of the auth guard's: repo-wide except
-  # services/shared, rather than auth-only. The auth rule's path-except drops
-  # every forbidigo issue outside the three auth trees, this one included, so
-  # the two cannot share that single exclusion. Resolving that is part of
-  # PSY-760, not a detail to discover at merge time.
+  # services/shared, rather than auth-only. It needs its own exclusion for
+  # services/shared, whose `text` matches this msg and no other.
