@@ -459,7 +459,7 @@ GOOGLE_FILTER="referrerHostname eq 'google.com'"
 # so earlier captures stay comparable. Changing this list also changes: the
 # reason given in trap 8 of the doc template below, the filter the stub curl
 # recognises (scripts/testdata/snapshot-stub/curl) and the tests' expected
-# lines, and the visitor-figure bullets of .claude/skills/psy-growth-check.
+# lines, and the segments in .claude/skills/psy-growth-check (health.py, references).
 GOOGLE_LEFT_OUT_SEGMENTS=("osName eq 'GNU/Linux'")
 
 GOOGLE_KEPT_FILTER="$GOOGLE_FILTER"
