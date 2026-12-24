@@ -216,7 +216,11 @@ func (s *ArtistService) CreateArtist(req *contracts.CreateArtistRequest) (*contr
 	// PSY-1247 will add image-enrichment enqueue here). The admin create is explicit,
 	// so a found artist is an error, not a silent reuse — note the funnel may backfill
 	// that found artist's missing slug (a committed write) before we return the error.
-	artist, created, err := FindOrCreateArtistTx(s.db, req.Name, func(a *catalogm.Artist) {
+	create := FindOrCreateArtistTx
+	if req.BillAct {
+		create = FindOrCreateBillArtistTx
+	}
+	artist, created, err := create(s.db, req.Name, func(a *catalogm.Artist) {
 		a.State = req.State
 		a.City = req.City
 		a.Country = req.Country

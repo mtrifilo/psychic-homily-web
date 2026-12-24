@@ -11,9 +11,14 @@ import (
 // names against search results themselves; their tests and this package's hold
 // all three to testdata/placeholder_artist_names.json.
 //
-// A placeholder never resolves by name to an artist and never creates one,
-// even when an artist carries that name: such an artist is reachable by id
-// only, and a MusicBrainz id does not reach it either. Bills are the exception (FindOrCreateBillArtistTx).
+// The radio_play_exclusions table is a separate list: it decides which credits
+// the radio rankings count, and a name added here is not added there.
+//
+// A placeholder credit never resolves by name to an artist and never creates
+// one, even when an artist carries that name: such an artist is reachable by id
+// only, and a MusicBrainz id does not reach it either. Bills are the exception
+// (FindOrCreateBillArtistTx). Renaming an artist is an explicit act by id and
+// may give it such a name.
 //
 // The whole name is compared, under normalizeName, so "The Unknown" and
 // "Untitled Band" are ordinary names.

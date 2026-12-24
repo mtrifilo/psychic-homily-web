@@ -23,7 +23,7 @@ const (
 	CodeArtistMergeSelf = "ARTIST_MERGE_SELF"
 
 	// CodeArtistPlaceholderName indicates a name that is a placeholder credit
-	// ("Various Artists", "TBA"), which never names an artist or an alias.
+	// ("Various Artists", "TBA"), given where an artist or an alias is created.
 	CodeArtistPlaceholderName = "ARTIST_PLACEHOLDER_NAME"
 
 	// CodeArtistInvalidField indicates a field value the service refused. It

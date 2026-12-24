@@ -7945,6 +7945,8 @@ export interface components {
         AdminCreateArtistRequestBody: {
             /** @description Bandcamp URL */
             bandcamp?: string | null;
+            /** @description True when the artist is an act on a show bill or festival lineup. Only then may the name be a placeholder such as TBA. */
+            bill_act?: boolean;
             /** @description Artist city */
             city?: string | null;
             /** @description Artist country */

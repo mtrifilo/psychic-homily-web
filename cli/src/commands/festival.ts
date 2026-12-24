@@ -12,6 +12,7 @@ import {
   isCalendarDate,
   lineupDayProblem,
 } from "../lib/festivalLineup";
+import { createPlaceholderAct, isPlaceholderArtistName } from "../lib/placeholderArtists";
 
 /** Festival artist entry from the input JSON. */
 export interface FestivalArtistInput {
@@ -279,6 +280,7 @@ export async function linkArtistsToFestival(
   }
 
   let linkCount = 0;
+  let createCount = 0;
   let notFoundCount = 0;
 
   for (const r of resolutions) {
@@ -290,6 +292,9 @@ export async function linkArtistsToFestival(
       const tierLabel = r.input.billing_tier ? ` [${r.input.billing_tier}]` : "";
       display.info(`  ${green("LINK")} ${r.input.name} ${matchLabel}${tierLabel}${onDay(r.input.day_date)}`);
       linkCount++;
+    } else if (isPlaceholderArtistName(r.input.name)) {
+      display.info(`  ${green("CREATE")} ${r.input.name} for the lineup${onDay(r.input.day_date)}`);
+      createCount++;
     } else {
       display.warn(`  ${r.input.name} — not found in database`);
       notFoundCount++;
@@ -299,6 +304,7 @@ export async function linkArtistsToFestival(
   display.info("");
   const parts: string[] = [];
   if (linkCount > 0) parts.push(green(`${linkCount} to link`));
+  if (createCount > 0) parts.push(green(`${createCount} to create and link`));
   if (notFoundCount > 0) parts.push(yellow(`${notFoundCount} not found`));
   display.info(`Summary: ${parts.join(", ")}`);
 
@@ -336,6 +342,19 @@ export async function linkArtistsToFestival(
   // Link new artists
   display.header("Linking artists...");
   for (const r of resolutions) {
+    if (!r.resolved && isPlaceholderArtistName(r.input.name)) {
+      try {
+        // Looked up again first: an earlier act in this run may have created it.
+        r.resolved =
+          (await resolveArtistId(client, r.input.name)) ??
+          (await createPlaceholderAct(client, r.input.name));
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Unknown error";
+        display.error(`  Failed to create "${r.input.name}": ${message}`);
+        results.push({ name: r.input.name, action: "error", error: message });
+        continue;
+      }
+    }
     if (!r.resolved) {
       display.warn(`  Artist "${r.input.name}" not found — skipping`);
       results.push({

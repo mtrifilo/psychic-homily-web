@@ -679,6 +679,7 @@ type AdminCreateArtistRequest struct {
 		Bandcamp    *string `json:"bandcamp" required:"false" doc:"Bandcamp URL" maxLength:"500"`
 		Website     *string `json:"website" required:"false" doc:"Website URL" maxLength:"500"`
 		Description *string `json:"description" required:"false" doc:"Markdown description (max 5000 chars)" maxLength:"5000"`
+		BillAct     *bool   `json:"bill_act,omitempty" required:"false" doc:"True when the artist is an act on a show bill or festival lineup. Only then may the name be a placeholder such as TBA."`
 	}
 }
 
@@ -713,6 +714,7 @@ func (h *ArtistHandler) AdminCreateArtistHandler(ctx context.Context, req *Admin
 
 	// Build the create request
 	createReq := &contracts.CreateArtistRequest{
+		BillAct:     req.Body.BillAct != nil && *req.Body.BillAct,
 		Name:        name,
 		City:        req.Body.City,
 		State:       req.Body.State,

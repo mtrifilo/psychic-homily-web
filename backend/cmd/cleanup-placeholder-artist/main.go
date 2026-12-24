@@ -14,8 +14,9 @@
 //
 // Left in place, and listed apart: plays an admin linked by hand (known from
 // the audit log, whose writes are best effort, so a hand link with no audit row
-// is not recognized), plays linked under a credit that names no placeholder,
-// and roster rows a signed-in person stated.
+// is not recognized), and plays linked under a credit that names no placeholder.
+// Every roster row goes: the source shown beside it is "editor" for a row a
+// signed-in person added, and that includes the ph CLI, which resolved names.
 //
 // An unlinked play keeps its release link here and returns to 'unmatched', so
 // the next rematch judges it again. Run --confirm only against a database whose
@@ -37,11 +38,11 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net/url"
 	"os"
 	"strings"
 	"unicode"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/joho/godotenv"
 	"gorm.io/gorm"
 
@@ -102,7 +103,11 @@ func main() {
 	if err := db.Connect(cfg); err != nil {
 		log.Fatalf("connect db: %v", err)
 	}
-	opts.target = fmt.Sprintf("ENVIRONMENT=%q db=%s", os.Getenv(config.EnvEnvironment), redactDBHost(cfg.Database.URL))
+	where, err := databaseIdentity(cfg.Database.URL)
+	if err != nil {
+		log.Fatal(err)
+	}
+	opts.target = fmt.Sprintf("ENVIRONMENT=%q db=%s", os.Getenv(config.EnvEnvironment), where)
 	if err := run(db.GetDB(), opts, os.Stdout); err != nil {
 		log.Fatal(err)
 	}
@@ -145,6 +150,9 @@ func run(database *gorm.DB, opts options, w io.Writer) error {
 	say(w, "=== Clean up the placeholder artist (%s) ===\nTarget: %s\n\n", mode, opts.target)
 
 	var record *os.File
+	// Set once every statement succeeded, so an error after it came from the
+	// COMMIT, whose outcome a lost connection leaves unknown.
+	committing := false
 	err := database.Transaction(func(tx *gorm.DB) error {
 		// A dry run cannot write, and a confirmed run does not queue behind a
 		// long job that holds these rows.
@@ -188,12 +196,19 @@ func run(database *gorm.DB, opts options, w io.Writer) error {
 		}); err != nil {
 			return err
 		}
-		return applyPlan(tx, plan)
+		if err := applyPlan(tx, plan); err != nil {
+			return err
+		}
+		committing = true
+		return nil
 	})
 	if record != nil {
 		defer func() { _ = record.Close() }()
 	}
 	if err != nil {
+		if committing {
+			return fmt.Errorf("the commit failed and may or may not have been applied; a dry run shows which: %w", err)
+		}
 		if opts.confirm {
 			return fmt.Errorf("not applied: %w", err)
 		}
@@ -224,13 +239,12 @@ func writeRecord(f *os.File, doc map[string]any) error {
 func printPlan(w io.Writer, p cleanupPlan, digest string) {
 	say(w, "Artist %d, %q. The artist itself stays.\n\n", p.ArtistID, clean(p.ArtistName))
 	printRosters(w, "Roster rows to remove", p.Rosters)
-	printRosters(w, "Roster rows kept: a signed-in person stated them", p.KeptRosters)
 	printPlays(w, "Play matches to remove", p.Plays)
 	printPlays(w, "Play matches kept: an admin linked them by hand", p.HandPlays)
 	printPlays(w, "Play matches kept: the credit names no placeholder", p.OtherPlays)
 	say(w, "To remove: %d roster row(s), %d play match(es). %d of those plays also link a release; this command leaves that link.\n",
 		len(p.Rosters), len(p.Plays), p.releaseLinks())
-	say(w, "Kept: %d roster row(s), %d play match(es).\n", len(p.KeptRosters), len(p.HandPlays)+len(p.OtherPlays))
+	say(w, "Kept: %d play match(es).\n", len(p.HandPlays)+len(p.OtherPlays))
 	say(w, "Plan digest: %s\n\n", digest)
 }
 
@@ -287,13 +301,16 @@ func printHoldings(w io.Writer, target uint, all []holdings) {
 	say(w, "\n")
 }
 
-// redactDBHost reduces a database URL to host and database name.
-func redactDBHost(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
-		return "(unparseable)"
+// databaseIdentity returns host:port/dbname as the driver resolves them from a
+// connection string, in either form it accepts. The digest contains it, so a
+// string that names no host or database is refused.
+func databaseIdentity(dsn string) (string, error) {
+	parsed, err := pgconn.ParseConfig(dsn)
+	if err != nil || parsed.Host == "" || parsed.Database == "" {
+		// The driver's error may quote the string, which holds the password.
+		return "", errors.New("DATABASE_URL names no host and database this command can identify")
 	}
-	return u.Host + u.Path
+	return fmt.Sprintf("%s:%d/%s", parsed.Host, parsed.Port, parsed.Database), nil
 }
 
 // clean drops characters that could rewrite or reorder the report a person

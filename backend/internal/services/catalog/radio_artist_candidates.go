@@ -208,6 +208,8 @@ WITH plays AS MATERIALIZED (
   ` + radioCandidatePlaysFromSQL(RadioRankingArtist) + `
 ),
 counted AS (
+  -- A placeholder key belongs to a real name only when the spelling has
+  -- characters the key drops.
   SELECT * FROM plays
   WHERE artist_key <> ''
     AND (non_latin OR artist_key NOT IN ` + placeholderArtistKeysSQL + `)
@@ -255,11 +257,12 @@ LEFT JOIN qualifying q ON true`
 
 // radioCatalogAnswersToSQL returns a boolean SQL expression that is true when
 // a catalog artist's name or alias normalizes to the normalized name expr: the
-// matcher's name and alias rungs (matchArtistByNameOrAlias), so it is false for
-// a placeholder name. expr is SQL built from constants, never input.
+// matcher's name and alias rungs (matchArtistByNameOrAlias). It does not know
+// placeholder names; callers leave them out. expr is SQL built from constants,
+// never input.
 func radioCatalogAnswersToSQL(expr string) string {
-	return fmt.Sprintf(`(%[1]s NOT IN %[2]s AND (EXISTS (SELECT 1 FROM artists a WHERE radio_normalize_name(a.name) = %[1]s)
-   OR EXISTS (SELECT 1 FROM artist_aliases al WHERE radio_normalize_name(al.alias) = %[1]s)))`, expr, placeholderArtistKeysSQL)
+	return fmt.Sprintf(`(EXISTS (SELECT 1 FROM artists a WHERE radio_normalize_name(a.name) = %[1]s)
+   OR EXISTS (SELECT 1 FROM artist_aliases al WHERE radio_normalize_name(al.alias) = %[1]s))`, expr)
 }
 
 // radioCandidateEvidenceSpellingsSQL ranks the exact raw spellings of a text
@@ -373,11 +376,12 @@ UNION ALL` + radioCandidateEvidenceNamesSQL(radioEvidenceLabel, "artist_key", "l
 ORDER BY kind, artist_key, rn`
 
 // radioCatalogNamesSQL returns which of the given normalized names a catalog
-// artist's name or alias normalizes to.
+// artist's name or alias normalizes to. A placeholder name is never one of them.
 var radioCatalogNamesSQL = `
 SELECT n.name
 FROM unnest(?::text[]) AS n(name)
-WHERE ` + radioCatalogAnswersToSQL("n.name")
+WHERE n.name NOT IN ` + placeholderArtistKeysSQL + `
+  AND ` + radioCatalogAnswersToSQL("n.name")
 
 // ListArtistCandidates returns the artist candidate ranking: the qualifying
 // keys in the requested lanes, ordered by the requested sort, up to limit, each

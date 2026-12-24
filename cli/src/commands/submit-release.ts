@@ -260,6 +260,9 @@ export function displayPreview(actions: ReleaseAction[], resolvedTags?: Resolved
           display.warn(
             `Unresolved artists: ${action.unresolvedArtists.join(", ")}`,
           );
+          if (action.resolvedArtists.length === 0) {
+            display.warn("--confirm will not create this release: it needs one resolved artist");
+          }
         }
         if (action.release.external_links?.length) {
           display.kv(

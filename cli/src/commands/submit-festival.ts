@@ -20,6 +20,7 @@ import {
   onDay,
   lineupDayProblem,
 } from "../lib/festivalLineup";
+import { createPlaceholderAct, isPlaceholderArtistName } from "../lib/placeholderArtists";
 
 /** Festival artist entry from the input JSON. */
 interface FestivalArtistInput {
@@ -349,7 +350,7 @@ export async function submitFestivals(
             : yellow(`FUZZY ${conf} → "${a.resolved.name}" (ID: ${a.resolved.id})`);
           display.info(`    ${a.input} ${matchLabel}`);
         } else {
-          display.warn(`    ${a.input} — not found`);
+          display.warn(`    ${a.input}: ${unresolvedActNote(a.input)}`);
         }
       }
     }
@@ -392,7 +393,7 @@ export async function submitFestivals(
             : yellow(`FUZZY ${conf} → "${a.resolved.name}" (ID: ${a.resolved.id})`);
           display.info(`    ${a.input} ${matchLabel}`);
         } else {
-          display.warn(`    ${a.input} — not found`);
+          display.warn(`    ${a.input}: ${unresolvedActNote(a.input)}`);
         }
       }
     }
@@ -656,6 +657,11 @@ function warnLineupOrderNotApplied(f: FestivalInput): void {
   }
 }
 
+/** What a confirmed run does with an act no artist was found for. */
+function unresolvedActNote(name: string): string {
+  return isPlaceholderArtistName(name) ? "will be created for the lineup" : "not found";
+}
+
 /**
  * Resolve artist names and link them to a festival.
  *
@@ -672,7 +678,17 @@ async function linkArtists(
   const linkResults: ArtistLinkResult[] = [];
 
   for (const [index, artist] of artists.entries()) {
-    const resolved = await resolveArtistId(client, artist.name);
+    let resolved = await resolveArtistId(client, artist.name);
+    if (!resolved && isPlaceholderArtistName(artist.name)) {
+      try {
+        resolved = await createPlaceholderAct(client, artist.name);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Unknown error";
+        display.error(`  Failed to create "${artist.name}": ${message}`);
+        linkResults.push({ name: artist.name, action: "error", error: message });
+        continue;
+      }
+    }
     if (!resolved) {
       display.warn(
         `Artist "${artist.name}" not found in database — skipping`,

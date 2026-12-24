@@ -1,3 +1,6 @@
+import type { APIClient } from "./api";
+import * as display from "./display";
+
 /**
  * Credits that stand for "no named artist". A placeholder never resolves by
  * name to an artist and never creates one; an artist that carries such a name
@@ -9,8 +12,8 @@
  * returns "Unknown Mortal Orchestra", so it has to know the names before it
  * searches. test/placeholderArtists.test.ts holds the two lists equal.
  *
- * Bills are not covered: a show or festival act named "TBA" still resolves, as
- * it does on the backend (FindOrCreateBillArtistTx).
+ * Bills are not covered: a show or festival act named "TBA" still resolves, or
+ * is created, as on the backend (FindOrCreateBillArtistTx).
  */
 export const PLACEHOLDER_ARTIST_NAMES = [
   "various artists",
@@ -40,6 +43,24 @@ const PLACEHOLDER_KEYS = new Set(PLACEHOLDER_ARTIST_NAMES.map(normalizeArtistNam
 /** Whether the whole name is a placeholder credit. */
 export function isPlaceholderArtistName(name: unknown): boolean {
   return typeof name === "string" && PLACEHOLDER_KEYS.has(normalizeArtistName(name));
+}
+
+/**
+ * Create the artist behind a festival act named by a placeholder. The lineup
+ * endpoint links by artist id only and no other command creates such an artist,
+ * so without this an unannounced act has no row to link. (A show takes its acts
+ * by name, and the API creates them.)
+ */
+export async function createPlaceholderAct(
+  client: APIClient,
+  name: string,
+): Promise<{ id: number; name: string; confidence: number }> {
+  const response = await client.post<{ id: number; name: string }>("/admin/artists", {
+    name,
+    bill_act: true,
+  });
+  display.success(`  Created "${response.name}" (ID: ${response.id}) for the lineup`);
+  return { id: response.id, name: response.name, confidence: 1.0 };
 }
 
 /**

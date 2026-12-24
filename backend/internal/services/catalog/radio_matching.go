@@ -302,9 +302,9 @@ const (
 // resolveArtist matches an artist credit and reports whether the outcome is a
 // link, an exhausted no-match, or an ambiguous collab billing (PSY-1366).
 //
-// A placeholder credit is a no-match before anything is looked up, its
-// MusicBrainz id included: enrichment gives an artist its MusicBrainz id by
-// name, so on a placeholder the id is no better evidence than the name.
+// A placeholder credit is a no-match before anything is looked up. Its
+// MusicBrainz id is not consulted, even when an ordinary artist carries it: the
+// credit says nobody was named, so the two contradict each other.
 func (m *RadioMatchingEngine) resolveArtist(name string, mbID *string) (artistMatchOutcome, *uint) {
 	if IsPlaceholderArtistName(name) {
 		return artistMatchNone, nil

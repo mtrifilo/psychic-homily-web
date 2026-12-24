@@ -52,11 +52,10 @@ type cleanupPlan struct {
 	ArtistID   uint
 	ArtistName string
 
-	Rosters     []rosterRow // removed
-	KeptRosters []rosterRow // stated by a signed-in person
-	Plays       []playRow   // unlinked
-	HandPlays   []playRow   // linked by an admin
-	OtherPlays  []playRow   // linked under a credit that names no placeholder
+	Rosters    []rosterRow // removed, whatever their source
+	Plays      []playRow   // unlinked
+	HandPlays  []playRow   // linked by an admin
+	OtherPlays []playRow   // linked under a credit that names no placeholder
 }
 
 // releaseLinks counts the unlinked plays that also carry a release.
@@ -112,21 +111,13 @@ func loadPlan(tx *gorm.DB, artistID uint, lock bool) (cleanupPlan, error) {
 	}
 	plan := cleanupPlan{ArtistID: artist.ID, ArtistName: artist.Name}
 
-	var rosters []rosterRow
 	if err := tx.Raw(`
 SELECT al.label_id, l.name AS label_name, al.source, al.asserted_by_user_id, al.created_at
 FROM artist_labels al
 JOIN labels l ON l.id = al.label_id
 WHERE al.artist_id = ?
-ORDER BY al.label_id`+forUpdate("al"), artistID).Scan(&rosters).Error; err != nil {
+ORDER BY al.label_id`+forUpdate("al"), artistID).Scan(&plan.Rosters).Error; err != nil {
 		return cleanupPlan{}, fmt.Errorf("read rosters: %w", err)
-	}
-	for _, r := range rosters {
-		if r.Source == catalogm.ConnectionFactSourceEditor {
-			plan.KeptRosters = append(plan.KeptRosters, r)
-		} else {
-			plan.Rosters = append(plan.Rosters, r)
-		}
 	}
 
 	// A bulk link writes one audit row for a credit, not one per play, so every

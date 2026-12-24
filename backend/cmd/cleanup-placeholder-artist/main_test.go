@@ -89,8 +89,11 @@ func (s *CleanupSuite) play(episode, position int, credit string, artistID uint)
 func (s *CleanupSuite) audit(action string, playID uint, metadata string) {
 	s.Require().NoError(s.db.Exec(
 		`INSERT INTO audit_logs (action, entity_type, entity_id, metadata, created_at) VALUES (?, 'radio_play', ?, ?::jsonb, ?)`,
-		action, playID, metadata, time.Now().Add(time.Minute)).Error)
+		action, playID, metadata, auditTime).Error)
 }
+
+// auditTime is later than every play a test creates, except one it moves past.
+var auditTime = time.Now().Add(time.Hour)
 
 func (s *CleanupSuite) linkedTo(playID uint) *uint {
 	var p catalogm.RadioPlay
@@ -148,6 +151,8 @@ func (s *CleanupSuite) TestConfirmRemovesThePlanAndKeepsHandMadeRows() {
 	joined := s.play(0, 2, "Preymo & Various Artists", s.various)
 	byHand := s.play(0, 3, "Various Artists", s.various)
 	bulk := s.play(0, 4, "V/A", s.various)
+	afterBulk := s.play(0, 8, "V/A", s.various)
+	s.Require().NoError(s.db.Exec("UPDATE radio_plays SET created_at = ? WHERE id = ?", auditTime.Add(time.Minute), afterBulk).Error)
 	otherCredit := s.play(0, 5, "Some Compilation Crew", s.various)
 	otherAudit := s.play(0, 6, "Various", s.various)
 	tbaPlay := s.play(0, 7, "TBA", s.tba)
@@ -160,21 +165,21 @@ func (s *CleanupSuite) TestConfirmRemovesThePlanAndKeepsHandMadeRows() {
 	out, digest := s.dryRun()
 	s.Contains(out, "Play matches kept: an admin linked them by hand: 2")
 	s.Contains(out, "Play matches kept: the credit names no placeholder: 1")
-	s.Contains(out, "Roster rows kept: a signed-in person stated them: 1")
+	s.Contains(out, "Stated Label  source=editor")
 
 	record := s.record()
 	_, err := s.run(options{confirm: true, expectPlan: digest, recordPath: record})
 	s.Require().NoError(err)
 
-	for _, removed := range []uint{byName, joined, otherAudit} {
+	for _, removed := range []uint{byName, joined, otherAudit, afterBulk} {
 		s.Nil(s.linkedTo(removed))
 	}
 	for _, kept := range []uint{byHand, bulk, otherCredit} {
 		s.Require().NotNil(s.linkedTo(kept))
 		s.Equal(s.various, *s.linkedTo(kept))
 	}
-	s.Equal(int64(3), s.count("SELECT COUNT(*) FROM radio_plays WHERE match_state = 'unmatched'"))
-	s.Equal(int64(1), s.count("SELECT COUNT(*) FROM artist_labels WHERE artist_id = ?", s.various))
+	s.Equal(int64(4), s.count("SELECT COUNT(*) FROM radio_plays WHERE match_state = 'unmatched'"))
+	s.Zero(s.count("SELECT COUNT(*) FROM artist_labels WHERE artist_id = ?", s.various))
 	s.Equal(s.tba, *s.linkedTo(tbaPlay))
 	s.Equal(int64(1), s.count("SELECT COUNT(*) FROM artist_labels WHERE artist_id = ?", s.tba))
 	s.Equal(int64(3), s.count("SELECT COUNT(*) FROM artists"))
@@ -189,8 +194,8 @@ func (s *CleanupSuite) TestConfirmRemovesThePlanAndKeepsHandMadeRows() {
 		Plays  []playRow   `json:"unlinked_radio_plays"`
 	}
 	s.Require().NoError(json.Unmarshal([]byte(lines[0]), &doc))
-	s.Len(doc.Labels, 2)
-	s.Len(doc.Plays, 3)
+	s.Len(doc.Labels, 3)
+	s.Len(doc.Plays, 4)
 
 	_, again := s.dryRun()
 	s.True(strings.HasPrefix(again, "rosters0-plays0-"), again)
@@ -303,6 +308,21 @@ func TestOptionsValidate(t *testing.T) {
 	}
 	if err := (options{artistID: 1, confirm: true, expectPlan: "x", recordPath: "y"}).validate(); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestDatabaseIdentity(t *testing.T) {
+	for dsn, want := range map[string]string{
+		"postgres://u:s3cret@db.example:5433/ph?sslmode=disable":     "db.example:5433/ph",
+		"host=db.example port=5433 user=u password=s3cret dbname=ph": "db.example:5433/ph",
+		"postgres://u:s3cret@shown.example/ph?host=real.example":     "real.example:5432/ph",
+	} {
+		if got, err := databaseIdentity(dsn); err != nil || got != want {
+			t.Errorf("got %q, %v; want %q", got, err, want)
+		}
+	}
+	if _, err := databaseIdentity("postgres://u:s3cret@bad host/ph"); err == nil || strings.Contains(err.Error(), "s3cret") {
+		t.Errorf("want a refusal that does not quote the string, got %v", err)
 	}
 }
 

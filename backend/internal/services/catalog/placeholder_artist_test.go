@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lib/pq"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -140,6 +141,43 @@ func (suite *RadioMatchingIntegrationTestSuite) TestPlaceholderKey_NameWithNonLa
 	suite.Equal(artist.ID, *suite.reloadPlay(play.ID).ArtistID)
 }
 
+// Such a credit shares its key with the artist named by the placeholder, which
+// neither receives the play nor makes the real artist's match ambiguous.
+func (suite *RadioMatchingIntegrationTestSuite) TestPlaceholderKey_DoesNotReachThePlaceholderArtist() {
+	suite.createArtist("Unknown")
+	aliased := suite.createArtist("Some Band")
+	suite.createAlias(aliased.ID, "[TBA]")
+	// No slug: the two would share one.
+	suite.Require().NoError(suite.db.Create(&catalogm.Artist{Name: "Untitled"}).Error)
+	real := &catalogm.Artist{Name: "Untitled 東京"}
+	suite.Require().NoError(suite.db.Create(real).Error)
+	episodeID := suite.createStationShowEpisode()
+	byName := suite.createPlay(episodeID, 1, "Unknown 不明", nil, nil)
+	byAlias := suite.createPlay(episodeID, 2, "TBA 東京", nil, nil)
+	own := suite.createPlay(episodeID, 3, "Untitled 東京", nil, nil)
+
+	bulk, err := suite.engine.BulkLinkUnmatchedArtistPlays(context.Background())
+	suite.Require().NoError(err)
+	suite.Equal(int64(1), bulk.TotalLinked())
+	suite.Nil(suite.reloadPlay(byName.ID).ArtistID)
+	suite.Nil(suite.reloadPlay(byAlias.ID).ArtistID)
+	suite.Require().NotNil(suite.reloadPlay(own.ID).ArtistID)
+	suite.Equal(real.ID, *suite.reloadPlay(own.ID).ArtistID)
+}
+
+func (suite *RadioMatchingIntegrationTestSuite) TestPlaceholderCredit_OrdinaryArtistsMBIDDoesNotLink() {
+	mbid := "a74b1b7f-71a5-4011-9441-d0b5e4122711"
+	suite.Require().NoError(suite.db.Create(&catalogm.Artist{Name: "Real Band", MusicBrainzArtistID: &mbid}).Error)
+	play := suite.createPlay(suite.createStationShowEpisode(), 1, "Unknown Artist", nil, nil)
+	suite.Require().NoError(suite.db.Model(play).Update("musicbrainz_artist_id", mbid).Error)
+	play.MusicBrainzArtistID = &mbid
+
+	bulk, err := suite.engine.BulkLinkUnmatchedArtistPlays(context.Background())
+	suite.Require().NoError(err)
+	suite.Zero(bulk.TotalLinked())
+	suite.False(suite.engine.matchPlay(play))
+}
+
 // placeholderNameSQL and IsPlaceholderArtistName are one rule.
 func (suite *RadioMatchingIntegrationTestSuite) TestPlaceholderNameSQL_AgreesWithGo() {
 	names := []string{"TBA!", "[Various]", "(unknown)", "V.A.", "The Unknown", "Untitled Band", "Untitled 東京", "TBA ★", " va ", "Unknown  Artist", "Ünknown"}
@@ -208,16 +246,16 @@ func (s *RadioCandidatesIntegrationSuite) TestPlaceholderNamesAreNotCandidates()
 	// without an artist of that name.
 	s.addAcross(candidatePlay{artist: "TBA"}, 5)
 	s.NotContains(s.all(), "tba")
-	s.createArtist("TBA", nil)
-	s.NotContains(s.all(), "tba")
-	// The matcher does not link a joined credit through its placeholder part,
-	// so that part does not answer for the credit here.
-	s.addAcross(candidatePlay{artist: "T Joined & TBA"}, 5)
-	s.Contains(s.all(), "t joined & tba")
 	// Not a placeholder: only its key equals one.
 	s.addAcross(candidatePlay{artist: "TBA 東京"}, 3)
 	s.Require().Contains(s.all(), "tba")
 	s.Equal(6, s.all()["tba"].PlayCount, "the TBA plays are not counted with it")
+	s.createArtist("TBA 東京", nil)
+	s.NotContains(s.all(), "tba", "the catalog has the artist")
+
+	var known []string
+	s.Require().NoError(s.db.Raw(radioCatalogNamesSQL, pq.StringArray{"tba", "t nobody"}).Scan(&known).Error)
+	s.Empty(known, "an artist answering to a placeholder key does not make a joined credit's part known")
 }
 
 func (s *FindOrCreateArtistTestSuite) TestPlaceholderNameIsRefusedWhetherOrNotAnArtistCarriesIt() {
@@ -245,6 +283,10 @@ func (suite *ArtistServiceIntegrationTestSuite) TestPlaceholderName_IsNeitherAnA
 	_, err := suite.artistService.CreateArtist(&contracts.CreateArtistRequest{Name: "Various Artists"})
 	suite.Require().ErrorAs(err, &artistErr)
 	suite.Equal(apperrors.CodeArtistPlaceholderName, artistErr.Code)
+
+	act, err := suite.artistService.CreateArtist(&contracts.CreateArtistRequest{Name: "TBD", BillAct: true})
+	suite.Require().NoError(err)
+	suite.Equal("TBD", act.Name)
 
 	artist, err := suite.artistService.CreateArtist(&contracts.CreateArtistRequest{Name: "Alias Holder"})
 	suite.Require().NoError(err)
