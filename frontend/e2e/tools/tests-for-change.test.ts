@@ -73,11 +73,16 @@ describe('unit tests', () => {
     expect(commands(['frontend/package.json', 'frontend/lib/api.ts'])).toContain('(cd frontend && bunx vitest related --run lib/api.ts)')
   })
 
-  it('runs everything when the test setup changed', () => {
-    const out = commands(['frontend/test/setup.ts', 'frontend/lib/api.ts'])
-    expect(out).toContain('(cd frontend && bun run test:run)')
-    expect(out.some(c => c.includes('vitest related'))).toBe(false)
+  it.each(['frontend/test/setup.ts', 'frontend/vitest.config.mts', 'frontend/bun.lock'])('%s leaves the whole suite to main and still tests the other files', path => {
+    const plan = planTests({ changed: [path, 'frontend/lib/api.ts'], exists: () => true, goPackages: null, sources: [] }, SPEC_MAP, SHARED)
+    expect(plan.steps.map(s => s.command)).toContain('(cd frontend && bunx vitest related --run lib/api.ts)')
+    expect(plan.steps.map(s => s.command)).toContain('(cd frontend && bun run typecheck)')
+    expect(renderPlan(plan)).toContain('can reach all of the frontend unit suite. Do not run that here')
   })
+})
+
+it.each(['frontend/test/venueFixture.ts', 'frontend/test/appTimers.test.ts'])('%s still selects the tests related to it', path => {
+  expect(commands([path])).toContain(`(cd frontend && bunx vitest related --run ${path.slice('frontend/'.length)})`)
 })
 
 describe('Go packages', () => {
@@ -88,19 +93,39 @@ describe('Go packages', () => {
   ]
 
   it('takes the changed package and its direct importers', () => {
-    expect(goPackagesFor(['backend/a/x.go'], packages)).toEqual(['./a', './b'])
+    expect(goPackagesFor(['backend/a/x.go'], packages)).toEqual({ packages: ['./a', './b'], wide: false })
   })
 
   it('gives a data file to the package above it', () => {
-    expect(goPackagesFor(['backend/c/testdata/deep/x.json'], packages)).toEqual(['./c'])
+    expect(goPackagesFor(['backend/c/testdata/deep/x.json'], packages)).toEqual({ packages: ['./c'], wide: false })
   })
 
-  it.each(['backend/db/migrations/1_x.up.sql', 'backend/go.mod', 'backend/internal/services/contracts/auth.go', 'backend/deleted/x.go'])('%s means the whole suite', path => {
-    expect(goPackagesFor([path], packages)).toBeNull()
+  it.each(['backend/db/migrations/1_x.up.sql', 'backend/go.mod', 'backend/internal/services/contracts/auth.go', 'backend/deleted/x.go'])('%s can reach any package', path => {
+    expect(goPackagesFor([path], packages).wide).toBe(true)
+  })
+
+  it('a wide change tests only the changed packages, and a migration the user foreign key list too', () => {
+    const real: GoPackage[] = [
+      { importPath: 'm/db', dir: 'backend/db', imports: [] },
+      { importPath: 'm/admin', dir: 'backend/internal/api/handlers/admin', imports: [] },
+      { importPath: 'm/contracts', dir: 'backend/internal/services/contracts', imports: [] },
+      { importPath: 'm/user', dir: 'backend/user', imports: ['m/contracts', 'm/db'] },
+    ]
+    expect(goPackagesFor(['backend/db/migrations/1_x.up.sql'], real).packages).toEqual(['./db', './internal/api/handlers/admin'])
+    expect(goPackagesFor(['backend/internal/services/contracts/auth.go'], real).packages).toEqual(['./internal/services/contracts'])
+    const plan = planTests({ changed: ['backend/db/migrations/1_x.up.sql'], exists: () => true, goPackages: real, sources: [] }, SPEC_MAP, SHARED)
+    expect(plan.steps.some(s => s.command.includes('go test') && s.command.includes('./...'))).toBe(false)
+    expect(renderPlan(plan)).toContain('can reach all of the Go suite. Do not run that here')
+  })
+
+  it('a wide file takes nothing away from the other changed files', () => {
+    const { packages: tested, wide } = goPackagesFor(['backend/a/x.go', 'backend/db/migrations/1_x.up.sql'], packages)
+    expect(tested).toEqual(['./a', './b'])
+    expect(wide).toBe(true)
   })
 
   it('a document outside every package tests nothing', () => {
-    expect(goPackagesFor(['backend/README.md'], packages)).toEqual([])
+    expect(goPackagesFor(['backend/README.md'], packages)).toEqual({ packages: [], wide: false })
   })
 })
 
@@ -151,7 +176,7 @@ describe('Go tests no import shows', () => {
   ]
 
   it('reaches handler tests through the shared test wiring', () => {
-    expect(goPackagesFor(['backend/internal/services/x/a.go'], packages)).toContain('./internal/api/handlers/x')
+    expect(goPackagesFor(['backend/internal/services/x/a.go'], packages).packages).toContain('./internal/api/handlers/x')
   })
 
   it('names the guards that walk the backend source, one by one', () => {
