@@ -319,8 +319,11 @@ func printHoldings(w io.Writer, target uint, all []holdings) {
 // physical copy keeps both identifiers.
 func databaseIdentity(database *gorm.DB) (string, error) {
 	var oid string
-	if err := database.Raw(`SELECT oid::text FROM pg_database WHERE datname = current_database()`).Scan(&oid).Error; err != nil || oid == "" {
-		return "", fmt.Errorf("read the database's oid: %v", err)
+	if err := database.Raw(`SELECT oid::text FROM pg_database WHERE datname = current_database()`).Scan(&oid).Error; err != nil {
+		return "", fmt.Errorf("read the database's oid: %w", err)
+	}
+	if oid == "" {
+		return "", errors.New("the server reports no oid for the database")
 	}
 	var cluster string
 	if err := database.Raw(`SELECT system_identifier::text FROM pg_control_system()`).Scan(&cluster).Error; err != nil || cluster == "" {
