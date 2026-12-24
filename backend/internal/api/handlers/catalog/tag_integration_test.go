@@ -11,6 +11,7 @@ import (
 	adminm "psychic-homily-backend/internal/models/admin"
 	authm "psychic-homily-backend/internal/models/auth"
 	catalogm "psychic-homily-backend/internal/models/catalog"
+	communitym "psychic-homily-backend/internal/models/community"
 	"psychic-homily-backend/internal/services/contracts"
 )
 
@@ -1059,6 +1060,47 @@ func (s *TagHandlerIntegrationSuite) TestRemoveTagFromEntity_OnlyAdderOrAdmin() 
 	listResp, err = s.handler.ListEntityTagsHandler(s.deps.Ctx, listReq)
 	s.Require().NoError(err)
 	s.Empty(listResp.Body.Tags)
+}
+
+// The polymorphic route answers a collection's tags by the same rule as the
+// collection routes.
+func (s *TagHandlerIntegrationSuite) TestRemoveTagFromEntity_CollectionCreator() {
+	admin := testhelpers.CreateAdminUser(s.deps.DB)
+	creator := testhelpers.CreateTestUser(s.deps.DB)
+	otherCreator := testhelpers.CreateTestUser(s.deps.DB)
+	adder := testhelpers.CreateTestUser(s.deps.DB)
+	tag := s.createTagViaHandler(admin, "road-trip", catalogm.TagCategoryOther)
+	collection := func(owner *authm.User, slug string) *communitym.Collection {
+		c := &communitym.Collection{Title: slug, Slug: slug, CreatorID: owner.ID, IsPublic: true, DisplayMode: "unranked"}
+		s.Require().NoError(s.deps.DB.Create(c).Error)
+		return c
+	}
+	coll := collection(creator, "creator-list")
+	collection(otherCreator, "other-creator-list")
+
+	addReq := &AddTagToEntityRequest{
+		EntityType: catalogm.TagEntityCollection,
+		EntityID:   fmt.Sprintf("%d", coll.ID),
+	}
+	addReq.Body.TagID = tag.Body.ID
+	_, err := s.handler.AddTagToEntityHandler(testhelpers.CtxWithUser(adder), addReq)
+	s.Require().NoError(err)
+
+	removeReq := &RemoveTagFromEntityRequest{
+		EntityType: catalogm.TagEntityCollection,
+		EntityID:   fmt.Sprintf("%d", coll.ID),
+		TagID:      fmt.Sprintf("%d", tag.Body.ID),
+	}
+	_, err = s.handler.RemoveTagFromEntityHandler(testhelpers.CtxWithUser(otherCreator), removeReq)
+	testhelpers.AssertHumaError(s.T(), err, 403)
+	s.Contains(err.Error(), "the collection's creator", "the refusal names everybody who may")
+
+	_, err = s.handler.RemoveTagFromEntityHandler(testhelpers.CtxWithUser(creator), removeReq)
+	s.Require().NoError(err)
+	var applied int64
+	s.Require().NoError(s.deps.DB.Model(&catalogm.EntityTag{}).
+		Where("entity_type = ? AND entity_id = ?", catalogm.TagEntityCollection, coll.ID).Count(&applied).Error)
+	s.Zero(applied)
 }
 
 func (s *TagHandlerIntegrationSuite) TestRemoveTagFromEntity_NotFound() {

@@ -397,9 +397,10 @@ type TagServiceInterface interface {
 
 	// Entity tagging
 	AddTagToEntity(tagID uint, tagName string, entityType string, entityID uint, userID uint, category string) (*catalogm.EntityTag, error)
-	// RemoveTagFromEntity: userID is the caller. Only the user who applied the
-	// tag, or an admin, may remove it; a tier-gated category asks for the
-	// trusted tier instead. The entity's visibility is the caller's to check.
+	// RemoveTagFromEntity: userID is the user asking. Only the user who applied
+	// the tag, the creator of the collection it is on, or an admin may remove it;
+	// a tier-gated category asks for the trusted tier instead, collection
+	// creators included. Callers must check that the user may see the entity.
 	RemoveTagFromEntity(tagID uint, entityType string, entityID uint, userID uint) error
 	ListEntityTags(entityType string, entityID uint, userID uint) ([]EntityTagResponse, error)
 

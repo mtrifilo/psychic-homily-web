@@ -8,6 +8,7 @@ import (
 	apperrors "psychic-homily-backend/internal/errors"
 	authm "psychic-homily-backend/internal/models/auth"
 	catalogm "psychic-homily-backend/internal/models/catalog"
+	communitym "psychic-homily-backend/internal/models/community"
 	"psychic-homily-backend/internal/testutil"
 )
 
@@ -82,6 +83,46 @@ func (suite *TagServiceIntegrationTestSuite) TestRemoveTagFromEntity_OnlyAdderOr
 			suite.requireTagErrorCode(err, apperrors.CodeEntityTagRemoveForbidden, label)
 			suite.Assert().Equal(before, after, label)
 		}
+	}
+}
+
+// The creator's right reaches the tags on their own collection and stops there:
+// not an entity of another type that shares the collection's id, and not a crew
+// tag, which takes the trusted tier whoever owns the collection.
+func (suite *TagServiceIntegrationTestSuite) TestRemoveTagFromEntity_CollectionCreatorScope() {
+	creator := suite.createTestUserWithTier("scope-creator", "contributor")
+	adder := suite.createTestUserWithTier("scope-adder", "trusted_contributor")
+	coll := &communitym.Collection{
+		Title: "Scope", Slug: fmt.Sprintf("scope-%d", creator.ID), CreatorID: creator.ID, IsPublic: true, DisplayMode: "unranked",
+	}
+	suite.Require().NoError(suite.db.Create(coll).Error)
+	genre := suite.createTag("scope-genre", catalogm.TagCategoryGenre)
+	crew := suite.createTag("Scope Crew", catalogm.TagCategoryCrew)
+
+	for _, tc := range []struct {
+		name       string
+		tagID      uint
+		entityType string
+		refusal    string
+	}{
+		{name: "own collection", tagID: genre.ID, entityType: catalogm.TagEntityCollection},
+		{name: "artist with the same id", tagID: genre.ID, entityType: catalogm.TagEntityArtist, refusal: apperrors.CodeEntityTagRemoveForbidden},
+		{name: "crew tag on own collection", tagID: crew.ID, entityType: catalogm.TagEntityCollection, refusal: apperrors.CodeTagCategoryTierOnly},
+	} {
+		_, err := suite.tagService.AddTagToEntity(tc.tagID, "", tc.entityType, coll.ID, adder.ID, "")
+		suite.Require().NoError(err, tc.name)
+		suite.Require().NoError(suite.tagService.VoteOnTag(tc.tagID, tc.entityType, coll.ID, adder.ID, true), tc.name)
+		before := suite.tagApplicationState(tc.tagID, tc.entityType, coll.ID)
+
+		err = suite.tagService.RemoveTagFromEntity(tc.tagID, tc.entityType, coll.ID, creator.ID)
+		after := suite.tagApplicationState(tc.tagID, tc.entityType, coll.ID)
+		if tc.refusal == "" {
+			suite.Require().NoError(err, tc.name)
+			suite.Assert().Equal(tagApplicationState{}, after, tc.name)
+			continue
+		}
+		suite.requireTagErrorCode(err, tc.refusal, tc.name)
+		suite.Assert().Equal(before, after, tc.name)
 	}
 }
 

@@ -93,11 +93,16 @@ func ErrEntityTagNotFound(tagID uint, entityType string, entityID uint) *TagErro
 
 // ErrEntityTagRemoveForbidden is returned when the ownership rule refuses a
 // caller removing a tag from an entity. Tier-gated categories refuse with
-// ErrTagCategoryTierOnly instead.
-func ErrEntityTagRemoveForbidden() *TagError {
+// ErrTagCategoryTierOnly instead. onCollection is whether the entity is a
+// collection, whose creator the rule also admits.
+func ErrEntityTagRemoveForbidden(onCollection bool) *TagError {
+	message := "Only the person who added this tag or an admin can remove it."
+	if onCollection {
+		message = "Only the person who added this tag, the collection's creator or an admin can remove it."
+	}
 	return &TagError{
 		Code:    CodeEntityTagRemoveForbidden,
-		Message: "Only the person who added this tag or an admin can remove it.",
+		Message: message,
 	}
 }
 

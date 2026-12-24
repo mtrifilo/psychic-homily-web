@@ -15,6 +15,7 @@ import (
 	apperrors "psychic-homily-backend/internal/errors"
 	authm "psychic-homily-backend/internal/models/auth"
 	catalogm "psychic-homily-backend/internal/models/catalog"
+	communitym "psychic-homily-backend/internal/models/community"
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/shared"
 	"psychic-homily-backend/internal/utils"
@@ -746,17 +747,32 @@ func (s *TagService) RemoveTagFromEntity(tagID uint, entityType string, entityID
 }
 
 // requireRemovableBy is the ownership rule for removing a tag application: the
-// user who applied the tag, or an admin.
+// user who applied the tag, the creator of the collection it is on, or an admin.
+// A collection is the only entity whose creator has this right.
+//
+// It assumes the caller may see the entity: its refusal confirms that the tag
+// is applied.
 func (s *TagService) requireRemovableBy(application *catalogm.EntityTag, userID uint) error {
 	if application.AddedByUserID == userID {
 		return nil
+	}
+	if application.EntityType == catalogm.TagEntityCollection {
+		var owned int64
+		if err := s.db.Model(&communitym.Collection{}).
+			Where("id = ? AND creator_id = ?", application.EntityID, userID).
+			Count(&owned).Error; err != nil {
+			return fmt.Errorf("failed to look up collection creator: %w", err)
+		}
+		if owned > 0 {
+			return nil
+		}
 	}
 	caller, err := s.loadCallerTier(userID)
 	if err != nil {
 		return err
 	}
 	if !caller.IsAdmin {
-		return apperrors.ErrEntityTagRemoveForbidden()
+		return apperrors.ErrEntityTagRemoveForbidden(application.EntityType == catalogm.TagEntityCollection)
 	}
 	return nil
 }

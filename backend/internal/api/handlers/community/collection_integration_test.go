@@ -1778,15 +1778,16 @@ func (s *CollectionHandlerIntegrationSuite) TestCollectionTagEndpointsInheritCre
 	testhelpers.AssertHumaError(s.T(), err, 403)
 }
 
-// The collection routes inherit the tag service's ownership rule: neither the
-// collection's creator nor a collaborator removes a descriptive tag the other
-// one added, and each still removes their own.
-func (s *CollectionHandlerIntegrationSuite) TestRemoveCollectionTag_OnlyAdder() {
+// Who may remove a descriptive tag through the collection routes, which inherit
+// the tag service's rule: its adder and the collection's creator. A collaborator
+// may edit the collection's tags and still removes only their own.
+func (s *CollectionHandlerIntegrationSuite) TestRemoveCollectionTag_AdderOrCollectionCreator() {
 	creator := testhelpers.CreateTestUser(s.deps.DB)
 	collaborator := testhelpers.CreateTestUser(s.deps.DB)
-	s.promoteContributorForTags(creator)
-	s.promoteContributorForTags(collaborator)
+	third := testhelpers.CreateTestUser(s.deps.DB)
+	otherCreator := testhelpers.CreateTestUser(s.deps.DB)
 	coll := s.createCollectionViaService(creator, "Collaborative Tags", true)
+	s.createCollectionViaService(otherCreator, "Somebody Else's Tags", true)
 	s.Require().NoError(s.deps.DB.Table("collections").Where("id = ?", coll.ID).
 		Update("collaborative", true).Error)
 
@@ -1806,19 +1807,26 @@ func (s *CollectionHandlerIntegrationSuite) TestRemoveCollectionTag_OnlyAdder() 
 		})
 		return err
 	}
+	applied := func() int64 {
+		var n int64
+		s.Require().NoError(s.deps.DB.Model(&catalogm.EntityTag{}).
+			Where("entity_type = ? AND entity_id = ?", catalogm.TagEntityCollection, coll.ID).Count(&n).Error)
+		return n
+	}
 
 	creatorTag := apply(creator, "creator-pick")
 	collaboratorTag := apply(collaborator, "collaborator-pick")
+	thirdTag := apply(third, "third-pick")
 
-	testhelpers.AssertHumaError(s.T(), remove(creator, collaboratorTag), 403)
 	testhelpers.AssertHumaError(s.T(), remove(collaborator, creatorTag), 403)
-	var applied int64
-	s.Require().NoError(s.deps.DB.Model(&catalogm.EntityTag{}).
-		Where("entity_type = ? AND entity_id = ?", catalogm.TagEntityCollection, coll.ID).Count(&applied).Error)
-	s.Equal(int64(2), applied, "the refusals removed nothing")
+	testhelpers.AssertHumaError(s.T(), remove(collaborator, thirdTag), 403)
+	testhelpers.AssertHumaError(s.T(), remove(otherCreator, thirdTag), 403)
+	s.Equal(int64(3), applied(), "the refusals removed nothing")
 
-	s.Require().NoError(remove(creator, creatorTag))
-	s.Require().NoError(remove(collaborator, collaboratorTag))
+	s.Require().NoError(remove(collaborator, collaboratorTag), "their own")
+	s.Require().NoError(remove(creator, thirdTag), "somebody else's, on their own collection")
+	s.Require().NoError(remove(creator, creatorTag), "their own")
+	s.Zero(applied())
 }
 
 func (s *CollectionHandlerIntegrationSuite) TestRemoveCollectionTag_NoAuth() {
