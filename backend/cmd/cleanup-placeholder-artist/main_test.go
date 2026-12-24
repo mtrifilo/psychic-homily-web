@@ -162,8 +162,15 @@ func (s *CleanupSuite) TestConfirmRemovesThePlanAndKeepsHandMadeRows() {
 	// An admin act that chose another artist does not make this link theirs.
 	s.audit("link_radio_play", otherAudit, `{"artist_id": `+id(s.neighbour)+`}`)
 
+	// Linked by hand to a duplicate that was then merged away.
+	merged := s.play(0, 8, "Various", s.various)
+	s.audit("link_radio_play", merged, `{"artist_id": 999999}`)
+	// Only the release was chosen by hand.
+	releaseOnly := s.play(0, 9, "Various", s.various)
+	s.audit("link_radio_play", releaseOnly, `{"artist_id": null}`)
+
 	out, digest := s.dryRun()
-	s.Contains(out, "Play matches kept: an admin linked them by hand: 2")
+	s.Contains(out, "Play matches kept: an admin linked them by hand: 3")
 	s.Contains(out, "Play matches kept: neither the credit nor its MusicBrainz id explains them: 1")
 	s.Contains(out, "Stated Label  source=editor")
 
@@ -171,14 +178,15 @@ func (s *CleanupSuite) TestConfirmRemovesThePlanAndKeepsHandMadeRows() {
 	_, err := s.run(options{confirm: true, expectPlan: digest, recordPath: record})
 	s.Require().NoError(err)
 
-	for _, removed := range []uint{byName, joined, otherAudit, afterBulk} {
+	s.NotNil(s.linkedTo(merged))
+	for _, removed := range []uint{byName, joined, otherAudit, afterBulk, releaseOnly} {
 		s.Nil(s.linkedTo(removed))
 	}
 	for _, kept := range []uint{byHand, bulk, otherCredit} {
 		s.Require().NotNil(s.linkedTo(kept))
 		s.Equal(s.various, *s.linkedTo(kept))
 	}
-	s.Equal(int64(4), s.count("SELECT COUNT(*) FROM radio_plays WHERE match_state = 'unmatched'"))
+	s.Equal(int64(5), s.count("SELECT COUNT(*) FROM radio_plays WHERE match_state = 'unmatched'"))
 	s.Zero(s.count("SELECT COUNT(*) FROM artist_labels WHERE artist_id = ?", s.various))
 	s.Equal(s.tba, *s.linkedTo(tbaPlay))
 	s.Equal(int64(1), s.count("SELECT COUNT(*) FROM artist_labels WHERE artist_id = ?", s.tba))
@@ -195,7 +203,7 @@ func (s *CleanupSuite) TestConfirmRemovesThePlanAndKeepsHandMadeRows() {
 	}
 	s.Require().NoError(json.Unmarshal([]byte(lines[0]), &doc))
 	s.Len(doc.Labels, 3)
-	s.Len(doc.Plays, 4)
+	s.Len(doc.Plays, 5)
 
 	_, again := s.dryRun()
 	s.True(strings.HasPrefix(again, "rosters0-plays0-"), again)

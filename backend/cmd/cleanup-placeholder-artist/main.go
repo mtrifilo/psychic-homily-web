@@ -313,7 +313,8 @@ func printHoldings(w io.Writer, target uint, all []holdings) {
 // databaseIdentity names the connected database as the server reports it: the
 // database's oid and, when the role may read it, the cluster's system
 // identifier. The digest contains it, so a plan reviewed on one database does
-// not authorize writes on a copy of it reached through the same address.
+// not authorize writes on a restored dump reached through the same address. A
+// physical copy keeps both identifiers.
 func databaseIdentity(database *gorm.DB) (string, error) {
 	var oid string
 	if err := database.Raw(`SELECT oid::text FROM pg_database WHERE datname = current_database()`).Scan(&oid).Error; err != nil || oid == "" {

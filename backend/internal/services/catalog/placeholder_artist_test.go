@@ -251,15 +251,18 @@ func (s *RadioCandidatesIntegrationSuite) TestPlaceholderNamesAreNotCandidates()
 	s.Equal(6, s.all()["tba"].PlayCount, "the TBA plays are not counted with it")
 	s.createArtist("Some Band", nil)
 	s.Require().NoError(s.db.Exec("INSERT INTO artist_aliases (artist_id, alias) SELECT id, '[TBA]' FROM artists WHERE name = 'Some Band'").Error)
-	s.Require().NoError(s.db.Create(&catalogm.Artist{Name: "TBA"}).Error)
-	s.Contains(s.all(), "tba", "the artist TBA is not this act")
-
-	var known []string
-	s.Require().NoError(s.db.Raw(radioCatalogNamesSQL, pq.StringArray{"tba", "t nobody"}).Scan(&known).Error)
-	s.Empty(known, "nor does it make a joined credit's part known")
+	placeholder := catalogm.Artist{Name: "TBA"}
+	s.Require().NoError(s.db.Create(&placeholder).Error)
+	s.Require().NoError(s.db.Exec("UPDATE radio_plays SET artist_id = ? WHERE id = (SELECT min(id) FROM radio_plays WHERE artist_name = 'TBA')", placeholder.ID).Error)
+	s.Require().Contains(s.all(), "tba", "neither the artist TBA nor a play linked to it is this act")
+	s.Equal("TBA 東京", s.all()["tba"].DisplayName, "the evidence leaves the TBA plays out too")
 
 	s.Require().NoError(s.db.Create(&catalogm.Artist{Name: "TBA 東京"}).Error)
 	s.NotContains(s.all(), "tba", "the catalog has the artist")
+
+	var known []string
+	s.Require().NoError(s.db.Raw(radioCatalogNamesSQL, pq.StringArray{"tba", "t nobody"}).Scan(&known).Error)
+	s.Empty(known, "no artist makes the placeholder part of a joined credit known")
 }
 
 func (s *FindOrCreateArtistTestSuite) TestPlaceholderNameIsRefusedWhetherOrNotAnArtistCarriesIt() {

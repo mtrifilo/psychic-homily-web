@@ -128,6 +128,8 @@ ORDER BY al.label_id`+forUpdate("al"), artistID).Scan(&plan.Rosters).Error; err 
 	//
 	// A bulk link writes one audit row for a credit, not one per play, so every
 	// play of that credit that existed when it was written counts as by hand.
+	// A merge moves a play to the surviving artist and leaves the audit row with
+	// the removed artist's id, so an id no artist has counts too.
 	var plays []playRow
 	if err := tx.Raw(`
 SELECT p.id AS play_id, p.artist_name, p.track_title, e.air_date::text AS air_date, st.name AS station,
@@ -136,7 +138,9 @@ SELECT p.id AS play_id, p.artist_name, p.track_title, e.air_date::text AS air_da
        EXISTS (
            SELECT 1 FROM audit_logs au
            WHERE au.entity_type = @entity
-             AND au.metadata->>@artistKey = p.artist_id::text
+             AND (au.metadata->>@artistKey = p.artist_id::text
+               OR (au.metadata->>@artistKey IS NOT NULL
+                   AND NOT EXISTS (SELECT 1 FROM artists x WHERE x.id::text = au.metadata->>@artistKey)))
              AND ((au.action = @link AND au.entity_id = p.id)
                OR (au.action = 'bulk_link_radio_plays'
                    AND au.metadata->>'artist_name' = p.artist_name

@@ -169,9 +169,16 @@ var radioCandidatePlayCols = RadioPlayColumns{
 // radioCandidatePlaysFromSQL returns a FROM clause that joins a play to its
 // episode, show and station, exposes its artist key as k.artist_key, and keeps
 // the plays in the window that are not excluded for the dimension's ranking
-// and not ambiguous. Keyability is left to the caller. Its one parameter is
-// the window's first air date.
+// and not ambiguous. The artist ranking also loses the placeholder credits,
+// here so that no count or evidence of an act whose key equals a placeholder's
+// ("TBA 東京") includes them. Keyability is left to the caller. Its one
+// parameter is the window's first air date.
 func radioCandidatePlaysFromSQL(dim RadioRankingDimension) string {
+	placeholders := ""
+	if dim == RadioRankingArtist {
+		placeholders = `
+  AND NOT ` + placeholderNameSQL("p.artist_name")
+	}
 	return `
 FROM radio_plays p
 JOIN radio_episodes e ON e.id = p.episode_id
@@ -180,7 +187,7 @@ JOIN radio_stations st ON st.id = sh.station_id
 CROSS JOIN LATERAL (SELECT radio_normalize_name(p.artist_name) AS artist_key) k
 WHERE e.air_date >= ?::date
   AND p.match_state <> '` + catalogm.RadioPlayMatchStateAmbiguous + `'
-  AND NOT (` + RadioPlayExcludedSQL(dim, radioCandidatePlayCols) + `)`
+  AND NOT (` + RadioPlayExcludedSQL(dim, radioCandidatePlayCols) + `)` + placeholders
 }
 
 // radioNonLatinSQL returns a boolean SQL expression that is true when the
@@ -208,11 +215,7 @@ WITH plays AS MATERIALIZED (
   ` + radioCandidatePlaysFromSQL(RadioRankingArtist) + `
 ),
 counted AS (
-  -- A placeholder key belongs to a real name only when the spelling has
-  -- characters the key drops.
-  SELECT * FROM plays
-  WHERE artist_key <> ''
-    AND (non_latin OR artist_key NOT IN ` + placeholderArtistKeysSQL + `)
+  SELECT * FROM plays WHERE artist_key <> ''
 ),
 catalog_mb AS (
   SELECT DISTINCT musicbrainz_artist_id AS id
@@ -223,6 +226,7 @@ linked_keys AS (
   SELECT DISTINCT radio_normalize_name(artist_name) AS artist_key
   FROM radio_plays
   WHERE artist_id IS NOT NULL
+    AND NOT ` + placeholderNameSQL("artist_name") + `
 ),
 agg AS (
   SELECT c.artist_key,
@@ -377,11 +381,14 @@ UNION ALL` + radioCandidateEvidenceNamesSQL(radioEvidenceLabel, "artist_key", "l
 ORDER BY kind, artist_key, rn`
 
 // radioCatalogNamesSQL returns which of the given normalized names a catalog
-// artist's name or alias normalizes to. A placeholder name is never one of them.
+// artist's name or alias normalizes to. A placeholder name is never one of
+// them, even when an act such as "TBA 東京" has that key: the matcher links no
+// part of a joined credit by it.
 var radioCatalogNamesSQL = `
 SELECT n.name
 FROM unnest(?::text[]) AS n(name)
-WHERE ` + radioCatalogAnswersToSQL("n.name")
+WHERE n.name NOT IN ` + placeholderArtistKeysSQL + `
+  AND ` + radioCatalogAnswersToSQL("n.name")
 
 // ListArtistCandidates returns the artist candidate ranking: the qualifying
 // keys in the requested lanes, ordered by the requested sort, up to limit, each

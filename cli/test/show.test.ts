@@ -953,6 +953,13 @@ describe("headlinerCollisions", () => {
     ).toEqual([{ added: "Nite Fields", existing: "Pavement" }]);
   });
 
+  test("reports a placeholder act that will be created, but not an act that stays unresolved", () => {
+    const added = (name: string) =>
+      headlinerCollisions(curatedBill, [{ input: { name }, resolved: null, role: "headliner" }], new Set());
+    expect(added("TBA")).toEqual([{ added: "TBA", existing: "Pavement" }]);
+    expect(added("Nobody Known")).toEqual([]);
+  });
+
   test("reads the legacy flag as a claim on the slot", () => {
     expect(
       headlinerCollisions(
