@@ -38,7 +38,7 @@ const (
 	// sent is stored, so it must not read as "already in the lineup".
 	CodeFestivalArtistDayNotSet = "FESTIVAL_ARTIST_DAY_NOT_SET"
 	// CodeFestivalInvalidLineupOrder indicates a festival lineup_order that is
-	// neither "source" nor "unknown".
+	// not "source", "set_time" or "unknown".
 	CodeFestivalInvalidLineupOrder = "FESTIVAL_INVALID_LINEUP_ORDER"
 )
 
@@ -158,6 +158,6 @@ func ErrFestivalInvalidDayDate(day string) *FestivalError {
 func ErrFestivalInvalidLineupOrder(order string) *FestivalError {
 	return &FestivalError{
 		Code:    CodeFestivalInvalidLineupOrder,
-		Message: fmt.Sprintf("invalid lineup_order %q: must be source or unknown", order),
+		Message: fmt.Sprintf("invalid lineup_order %q: must be source, set_time or unknown", order),
 	}
 }

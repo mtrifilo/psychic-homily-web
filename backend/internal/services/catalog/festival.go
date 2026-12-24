@@ -498,16 +498,15 @@ func (s *FestivalService) DeleteFestival(festivalID uint) error {
 
 // festivalLineupOrderSQL is the lineup order every lineup read shares, over
 // festival_artists aliased fa joined to festivals aliased f and artists
-// aliased a: headliners first, then the source's order (position), then A to
-// Z. not_stated, dj and host rows interleave by position, because only a
-// headliner is a stated rank. position counts only when the edition's
-// lineup_order is "source": an "unknown" edition reads A to Z whatever its
-// unchecked positions say. a.id, then the day and the row id, are the final
+// aliased a: headliners first, then position, then A to Z. not_stated, dj and
+// host rows interleave by position, because only a headliner is a stated rank.
+// position counts for every lineup_order but "unknown": an "unknown" edition
+// reads A to Z whatever its unchecked positions say. a.id, then the day and the row id, are the final
 // tiebreaks, so equal names and an act's several days read the same way each
 // time.
 const festivalLineupOrderSQL = `
 	CASE WHEN fa.billing_tier = 'headliner' THEN 0 ELSE 1 END ASC,
-	CASE WHEN f.lineup_order = 'source' THEN fa.position ELSE 0 END ASC,
+	CASE WHEN f.lineup_order = 'unknown' THEN 0 ELSE fa.position END ASC,
 	a.name ASC, a.id ASC, fa.day_date ASC NULLS LAST, fa.id ASC`
 
 // GetFestivalArtists retrieves the lineup rows for a festival: an act that
@@ -704,17 +703,17 @@ func (s *FestivalService) checkLineupDayFree(festivalID, artistID uint, dayDate 
 }
 
 // positionForNewLineupRow is the position a new lineup row gets. A given
-// position is kept. Without one, a "source" edition puts the act after its
-// current last position, so an act added after the first import never jumps
-// ahead of the poster's order; an "unknown" edition uses 0, since its lineup
-// reads A to Z whatever the positions say. Two concurrent adds can take the
+// position is kept. Without one, an edition with a known order ("source" or
+// "set_time") puts the act after its current last position, so an act added
+// after the first import never jumps ahead of that order; an "unknown" edition
+// uses 0, since its lineup reads A to Z whatever the positions say. Two concurrent adds can take the
 // same position; the name tiebreak in festivalLineupOrderSQL keeps that
 // stable.
 func (s *FestivalService) positionForNewLineupRow(festival *catalogm.Festival, given *int) (int, error) {
 	if given != nil {
 		return *given, nil
 	}
-	if festival.LineupOrder != catalogm.FestivalLineupOrderSource {
+	if festival.LineupOrder == catalogm.FestivalLineupOrderUnknown {
 		return 0, nil
 	}
 	var next int
