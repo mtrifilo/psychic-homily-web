@@ -566,11 +566,14 @@ func (s *TagFilterIntegrationTestSuite) seedFestival(name string) uint {
 	return f.ID
 }
 
-// addArtistToFestival attaches an artist to a festival's lineup.
+// addArtistToFestival puts an artist on a festival's lineup on two days, so
+// every filter test also covers a festival that must be listed once.
 func (s *TagFilterIntegrationTestSuite) addArtistToFestival(festivalID, artistID uint) {
-	s.Require().NoError(s.db.Create(&catalogm.FestivalArtist{
-		FestivalID: festivalID, ArtistID: artistID,
-	}).Error)
+	for _, day := range []string{"2026-06-12", "2026-06-14"} {
+		s.Require().NoError(s.db.Create(&catalogm.FestivalArtist{
+			FestivalID: festivalID, ArtistID: artistID, DayDate: &day,
+		}).Error)
+	}
 }
 
 // PSY-499: Festivals filter transitively through `festival_artists`, mirroring

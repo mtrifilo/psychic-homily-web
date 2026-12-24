@@ -504,7 +504,7 @@ const RULES: readonly RevalidationRule[] = [
   {
     name: 'festival-lineup',
     methods: ['POST', 'PUT', 'DELETE'],
-    pattern: /^\/festivals\/(\d+)\/(artists|venues)(\/\d+)?$/,
+    pattern: /^\/festivals\/(\d+)\/(artists|lineup|venues)(\/\d+)?$/,
     // Festival pages ISR-cache artist_count / venue_count; the response is
     // the lineup entry (or empty), so resolve the festival slug from the
     // path ID.

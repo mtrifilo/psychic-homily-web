@@ -152,6 +152,10 @@ export interface FestivalsListResponse {
   count: number
 }
 
+/**
+ * One lineup entry: an artist on one day. An artist who played several days has
+ * one entry per day, so `artist_id` can repeat; `id` is the entry's own id.
+ */
 export interface FestivalArtist {
   id: number
   artist_id: number

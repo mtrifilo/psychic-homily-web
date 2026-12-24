@@ -13,6 +13,7 @@ import (
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	engagementm "psychic-homily-backend/internal/models/engagement"
 	"psychic-homily-backend/internal/services/contracts"
+	"psychic-homily-backend/internal/services/signupsteps"
 )
 
 // SavedReleaseService owns the user-facing Save/Saved relationship for
@@ -23,6 +24,7 @@ type SavedReleaseService struct {
 	db             *gorm.DB
 	bookmark       *BookmarkService
 	releaseService contracts.ReleaseServiceInterface
+	signupSteps    *signupsteps.Recorder
 }
 
 func NewSavedReleaseService(database *gorm.DB, releaseService contracts.ReleaseServiceInterface) *SavedReleaseService {
@@ -36,12 +38,18 @@ func NewSavedReleaseService(database *gorm.DB, releaseService contracts.ReleaseS
 	}
 }
 
+// SetSignupSteps has every save counted as a possible first mark. Without it,
+// none is.
+func (s *SavedReleaseService) SetSignupSteps(recorder *signupsteps.Recorder) {
+	s.signupSteps = recorder
+}
+
 func (s *SavedReleaseService) SaveRelease(userID, releaseID uint) error {
 	if s.db == nil {
 		return fmt.Errorf("database not initialized")
 	}
 
-	return s.db.Transaction(func(tx *gorm.DB) error {
+	err := s.db.Transaction(func(tx *gorm.DB) error {
 		var release catalogm.Release
 		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Select("id").First(&release, releaseID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -60,6 +68,11 @@ func (s *SavedReleaseService) SaveRelease(userID, releaseID uint) error {
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	s.signupSteps.CountFirstMark(userID)
+	return nil
 }
 
 func (s *SavedReleaseService) UnsaveRelease(userID, releaseID uint) error {

@@ -51,6 +51,13 @@ describe('PrivacyPolicyPage (app/privacy)', () => {
     )
   })
 
+  it('says in section 2.3 what is kept about visits', () => {
+    render(<PrivacyPolicyPage />)
+    expect(screen.getByText('Account Activity:').closest('li')).toHaveTextContent(
+      'Account Activity: When you are signed in, I record the dates you visit, one entry per day. I use this to understand how many accounts are active. It does not include which pages you viewed or where you were, and it is deleted with your account.'
+    )
+  })
+
   it('names the date of birth, its purpose and that it is never shown', () => {
     render(<PrivacyPolicyPage />)
     const item = screen.getByText('Date of Birth:').closest('li')

@@ -83,7 +83,18 @@ func rankToTier(rank int) string {
 	}
 }
 
-// festivalArtistRow is an internal struct for query scanning.
+// keepHighestTier records tier under id unless a tier with a better tierRank is
+// already there. An act has one lineup row per day played, so one act at one
+// festival can carry several tiers; every read that counts the festival once
+// uses the highest.
+func keepHighestTier(tiers map[uint]string, id uint, tier string) {
+	if held, ok := tiers[id]; !ok || tierRank(tier) < tierRank(held) {
+		tiers[id] = tier
+	}
+}
+
+// festivalArtistRow is one lineup row for query scanning. An artist who played
+// several days of a festival has several.
 type festivalArtistRow struct {
 	FestivalID  uint
 	ArtistID    uint
@@ -147,7 +158,7 @@ func (s *FestivalIntelligenceService) GetSimilarFestivals(festivalID uint, limit
 
 	sourceArtistIDs := make(map[uint]string) // artistID -> tier
 	for _, sa := range sourceArtists {
-		sourceArtistIDs[sa.ArtistID] = sa.BillingTier
+		keepHighestTier(sourceArtistIDs, sa.ArtistID, sa.BillingTier)
 	}
 
 	// Get all festival_artists for other festivals that share at least one artist
@@ -181,7 +192,7 @@ func (s *FestivalIntelligenceService) GetSimilarFestivals(festivalID uint, limit
 			fo = &festivalOverlap{sharedArtists: make(map[uint]string)}
 			festivalOverlaps[oa.FestivalID] = fo
 		}
-		fo.sharedArtists[oa.ArtistID] = oa.BillingTier
+		keepHighestTier(fo.sharedArtists, oa.ArtistID, oa.BillingTier)
 	}
 
 	// Get total artist counts for each candidate festival
@@ -396,11 +407,11 @@ func (s *FestivalIntelligenceService) GetFestivalOverlap(festivalAID, festivalBI
 
 	setA := make(map[uint]string)
 	for _, a := range artistsA {
-		setA[a.ArtistID] = a.BillingTier
+		keepHighestTier(setA, a.ArtistID, a.BillingTier)
 	}
 	setB := make(map[uint]string)
 	for _, b := range artistsB {
-		setB[b.ArtistID] = b.BillingTier
+		keepHighestTier(setB, b.ArtistID, b.BillingTier)
 	}
 
 	// Compute shared artists
@@ -482,7 +493,9 @@ func (s *FestivalIntelligenceService) GetFestivalOverlap(festivalAID, festivalBI
 // ──────────────────────────────────────────────
 
 // GetArtistFestivalTrajectory returns the complete billing tier history
-// for an artist across all their festival appearances.
+// for an artist across all their festival appearances. A festival is one
+// appearance however many days the artist played, at the highest tier stated on
+// any of them.
 func (s *FestivalIntelligenceService) GetArtistFestivalTrajectory(artistID uint) (*contracts.ArtistTrajectory, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
@@ -508,13 +521,22 @@ func (s *FestivalIntelligenceService) GetArtistFestivalTrajectory(artistID uint)
 		Slug        string
 	}
 
-	var history []historyRow
+	var rows []historyRow
 	s.db.Table("festival_artists fa").
 		Select("fa.festival_id, fa.billing_tier, f.edition_year, f.name, f.slug").
 		Joins("JOIN festivals f ON f.id = fa.festival_id").
 		Where("fa.artist_id = ?", artistID).
-		Order("f.start_date ASC").
-		Scan(&history)
+		Order("f.start_date ASC, f.id ASC").
+		Scan(&rows)
+
+	tiers := make(map[uint]string, len(rows))
+	history := make([]historyRow, 0, len(rows))
+	for _, r := range rows {
+		if _, seen := tiers[r.FestivalID]; !seen {
+			history = append(history, r)
+		}
+		keepHighestTier(tiers, r.FestivalID, r.BillingTier)
+	}
 
 	if len(history) == 0 {
 		return &contracts.ArtistTrajectory{
@@ -528,13 +550,14 @@ func (s *FestivalIntelligenceService) GetArtistFestivalTrajectory(artistID uint)
 	appearances := make([]contracts.TrajectoryEntry, len(history))
 	bestRank := 99
 	for i, h := range history {
+		tier := tiers[h.FestivalID]
 		appearances[i] = contracts.TrajectoryEntry{
 			FestivalName: h.Name,
 			FestivalSlug: h.Slug,
 			Year:         h.EditionYear,
-			Tier:         h.BillingTier,
+			Tier:         tier,
 		}
-		r := tierRank(h.BillingTier)
+		r := tierRank(tier)
 		if r < bestRank {
 			bestRank = r
 		}
@@ -632,7 +655,7 @@ func (s *FestivalIntelligenceService) GetSeriesComparison(seriesSlug string, yea
 	}
 	for _, fa := range allArtists {
 		year := festivalIDToYear[fa.FestivalID]
-		editionSets[year][fa.ArtistID] = fa.BillingTier
+		keepHighestTier(editionSets[year], fa.ArtistID, fa.BillingTier)
 	}
 
 	// Find returning artists (appear in 2+ editions)
