@@ -807,7 +807,7 @@ BEGIN
     LOOP
       INSERT INTO festival_artists (festival_id, artist_id, billing_tier, position, created_at)
       VALUES (fest_id, lineup.id, CASE WHEN pos = 0 THEN 'headliner' ELSE 'not_stated' END, pos, NOW())
-      ON CONFLICT (festival_id, artist_id) DO NOTHING;
+      ON CONFLICT DO NOTHING;
       pos := pos + 1;
     END LOOP;
   END IF;

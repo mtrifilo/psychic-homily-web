@@ -416,7 +416,8 @@ func (suite *RadioSyncManualIntegrationTestSuite) requireRematchWorkWaiting() {
 	suite.Require().Eventually(func() bool {
 		var waiting int64
 		err := suite.db.Raw(`SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
-			WHERE c.relname = 'radio_plays' AND NOT l.granted`).Scan(&waiting).Error
+			WHERE c.relname = 'radio_plays' AND NOT l.granted
+			  AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())`).Scan(&waiting).Error
 		return err == nil && waiting > 0
 	}, 5*time.Second, 10*time.Millisecond,
 		"the background rematch never waited on radio_plays; holdRematchWork no longer holds the run back")

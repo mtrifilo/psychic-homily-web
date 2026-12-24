@@ -17,6 +17,8 @@ import {
   isValidBillingTier,
   isValidLineupOrder,
   lineupPosition,
+  onDay,
+  lineupDayProblem,
 } from "../lib/festivalLineup";
 
 /** Festival artist entry from the input JSON. */
@@ -243,8 +245,15 @@ export async function submitFestivals(
       continue;
     }
 
-    // Validate billing tiers on artists if present
+    // Validate days and billing tiers on artists if present
     if (festival.artists) {
+      const dayProblem = lineupDayProblem(festival.artists);
+      if (dayProblem) {
+        display.error(`${festival.name}: ${dayProblem}`);
+        results.push({ name: festival.name, action: "error", error: dayProblem });
+        continue;
+      }
+
       let tierError = false;
       for (const artist of festival.artists) {
         if (artist.billing_tier && !isValidBillingTier(artist.billing_tier)) {
@@ -613,8 +622,21 @@ export async function submitFestivals(
   if (errored > 0) {
     display.error(`${errored} error(s)`);
   }
+  const lineupErrors = results.reduce((sum, r) => sum + lineupErrorCount(r), 0);
+  if (lineupErrors > 0) {
+    display.error(`${lineupErrors} lineup error(s)`);
+  }
 
   return results;
+}
+
+/**
+ * How many of a festival's lineup entries the API refused. `action` describes
+ * the festival itself, so a run that lost entries can still be "updated" or
+ * "skipped"; callers that report failure must count these too.
+ */
+export function lineupErrorCount(result: FestivalResult): number {
+  return (result.artistResults ?? []).filter((r) => r.action === "error").length;
 }
 
 /**
@@ -678,7 +700,7 @@ async function linkArtists(
         ? ` (${(resolved.confidence * 100).toFixed(0)}% match)`
         : "";
       display.success(
-        `  Linked artist "${resolved.name}" (ID: ${resolved.id})${confidenceStr}${artist.billing_tier ? ` as ${artist.billing_tier}` : ""}`,
+        `  Linked artist "${resolved.name}" (ID: ${resolved.id})${confidenceStr}${artist.billing_tier ? ` as ${artist.billing_tier}` : ""}${onDay(artist.day_date)}`,
       );
       linkResults.push({
         name: artist.name,
@@ -689,7 +711,7 @@ async function linkArtists(
       // Treat 409 Conflict as "already linked" — not an error
       if (err instanceof APIError && err.status === 409) {
         display.info(
-          `  Already linked: "${resolved.name}" (ID: ${resolved.id})`,
+          `  Already linked: "${resolved.name}" (ID: ${resolved.id})${onDay(artist.day_date)}: ${err.message}`,
         );
         linkResults.push({
           name: artist.name,
@@ -833,7 +855,7 @@ export async function runSubmitFestival(
 
   // `process.exitCode`, not `process.exit()`: entities written before a failure
   // still need their ISR revalidation flushed at the end of the run (PSY-1691).
-  const hasErrors = results.some((r) => r.action === "error");
+  const hasErrors = results.some((r) => r.action === "error" || lineupErrorCount(r) > 0);
   if (hasErrors) {
     process.exitCode = 1;
   }

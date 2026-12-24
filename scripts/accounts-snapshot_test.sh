@@ -435,7 +435,8 @@ if grep -Eq '^SELECT u\.id' "$STUB_LOG_DIR/psql.stdin"; then fail "a query selec
 expect_line "$TOTALS_DOC" "- Totals only: the table with a row per account was not read."
 expect_line "$TOTALS_DOC" "Left out: this is a totals-only read."
 expect_line "$TOTALS_DOC" "| 57 | 4 | 53 | 51 | 40 | 3 |"
-if grep -Eq '90[123]|not listed' "$TOTALS_DOC"; then fail "the totals doc holds an account row"; fi
+# Table cells only: the doc also prints a commit id, which can hold any digits.
+if grep -Eq '\| 90[123] \||not listed' "$TOTALS_DOC"; then fail "the totals doc holds an account row"; fi
 run --database-url-env FIXTURE_DB_URL --totals-only --out "$OUT"
 expect_status 1
 expect_stderr "already exists; records are never overwritten"
@@ -1062,7 +1063,7 @@ INSERT INTO user_active_days VALUES (900010, '2026-11-30');"
   grep -Fq "| 900010 |" "$DB_DOC" || fail "the full read lacks the per-account table"
   db_read "a totals-only read holds no account id" db-totals "$FILLED" --totals-only
   case "$DB_DOC" in *-totals.md) ;; *) fail "unexpected doc name $DB_DOC" ;; esac
-  if grep -Eq '9000[0-9][0-9]|8000[0-9][0-9]' "$DB_DOC"; then fail "the totals doc holds an id"; fi
+  if grep -Eq '\| (9000|8000)[0-9][0-9] \|' "$DB_DOC"; then fail "the totals doc holds an id"; fi
   expect_line "$DB_DOC" "| 2026-11-03 | full | full | 4 | 4 | 2 | 1 | 1 |"
 fi
 

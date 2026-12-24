@@ -1106,8 +1106,8 @@ func (s *ArtistService) GetArtistCities(filters map[string]interface{}) ([]*cont
 //     target_artist_id, so this artist is the source in some rows and the
 //     target in others; DISTINCT on the *other* side collapses multiple
 //     relationship_type rows between the same pair.
-//   - festival_appearances: plain COUNT — festival_artists has a UNIQUE
-//     (festival_id, artist_id) constraint, so COUNT(*) == COUNT(DISTINCT).
+//   - festival_appearances: DISTINCT festival_id. An artist has one
+//     festival_artists row per day played, and a festival counts once.
 func (s *ArtistService) buildArtistStats(artistID uint) *contracts.ArtistStatsResponse {
 	stats := &contracts.ArtistStatsResponse{}
 	if s.db == nil {
@@ -1124,7 +1124,7 @@ func (s *ArtistService) buildArtistStats(artistID uint) *contracts.ArtistStatsRe
 				ELSE source_artist_id
 			END) FROM artist_relationships
 			WHERE source_artist_id = @id OR target_artist_id = @id) AS similar_artists,
-			(SELECT COUNT(*) FROM festival_artists WHERE artist_id = @id) AS festival_appearances
+			(SELECT COUNT(DISTINCT festival_id) FROM festival_artists WHERE artist_id = @id) AS festival_appearances
 	`, map[string]interface{}{"id": artistID}).Scan(stats).Error
 	if err != nil {
 		log.Printf("WARN buildArtistStats: failed to count stats for artist_id=%d: %v", artistID, err)
@@ -1859,10 +1859,10 @@ func (s *ArtistService) MergeArtists(canonicalID, mergeFromID uint) (*contracts.
 		r = tx.Exec("UPDATE artist_labels SET artist_id = ? WHERE artist_id = ?", canonicalID, mergeFromID)
 		result.LabelsMoved = r.RowsAffected
 
-		// 4. festival_artists: delete conflicts, then update remaining
-		tx.Exec("DELETE FROM festival_artists WHERE artist_id = ? AND festival_id IN (SELECT festival_id FROM festival_artists WHERE artist_id = ?)", mergeFromID, canonicalID)
-		r = tx.Exec("UPDATE festival_artists SET artist_id = ? WHERE artist_id = ?", canonicalID, mergeFromID)
-		result.FestivalsMoved = r.RowsAffected
+		// 4. festival_artists: one row per day played, so only colliding days go.
+		if result.FestivalsMoved, err = repointFestivalLineup(tx, canonicalID, mergeFromID); err != nil {
+			return err
+		}
 
 		// 5. artist_relationships: re-canonicalize with source < target, delete self-referential and conflicts
 		// First delete any that would become self-referential

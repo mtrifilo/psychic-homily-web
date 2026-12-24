@@ -71,6 +71,9 @@ bun run src/entry.ts festival link-artists viva-phx-2026 --replace --confirm '[.
 
 # Remove a single artist
 bun run src/entry.ts festival unlink-artist viva-phx-2026 "Wrong Artist" --confirm
+
+# Remove only one of the days the artist is listed on
+bun run src/entry.ts festival unlink-artist viva-phx-2026 "Two Day Act" --day 2026-04-12 --confirm
 ```
 
 ### Verbose debugging
@@ -164,6 +167,8 @@ previous staleness behaviour.
 ```
 - `billing_tier`: `headliner`, `not_stated`, `dj`, `host`. Omit it (the API stores `not_stated`) unless the source states the level: `headliner` only for the official poster's top line, the separate top line on the festival's own lineup page, or the festival or press saying "headlined by" / "headlining"; `dj` / `host` only when the source names the act as one. Never read a level off type size.
 - `lineup_order`: `source` when `artists` is listed in the poster's or the festival lineup page's order (each act without an explicit `position` then takes its index in the array), `unknown` (the default) when no order is known, in which case list the artists A to Z. It applies only when the CLI creates the festival; on an existing festival with a stored `source` order, a new act without a `position` goes after the current last act.
+
+- `artists[].day_date`: the day the act played (`YYYY-MM-DD`). List an act once per day it played, each with its own `day_date`; omit it when the day is not known. The API refuses a second entry for the same day. It also refuses a dated entry when the act is already listed with no day, and the CLI reports that as an error: set the day on the existing entry in the admin lineup editor, or remove it with `festival unlink-artist`, then link the days.
 
 ## Tags
 

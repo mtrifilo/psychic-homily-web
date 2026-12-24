@@ -20,6 +20,7 @@ import (
 	engagementm "psychic-homily-backend/internal/models/engagement"
 	"psychic-homily-backend/internal/services/auth"
 	engagementsvc "psychic-homily-backend/internal/services/engagement"
+	"psychic-homily-backend/internal/services/signupsteps"
 )
 
 // These run the Sign in tab's collision state over the real auth and user
@@ -65,6 +66,7 @@ func (s *OAuthHandlerIntegrationSuite) linkEnv() *linkStepEnv {
 
 	_, api := humatest.New(s.T(), huma.DefaultConfig("link-step", "1.0.0"))
 	ah := NewAuthHandler(authSvc, jwtSvc, s.deps.UserService, email, env.outbox, nil, nil, s.cfg)
+	ah.SetSignupSteps(signupsteps.NewSynchronousRecorder(s.deps.DB))
 	huma.Post(api, "/auth/login", ah.LoginHandler)
 	huma.Post(api, "/auth/magic-link/verify", ah.VerifyMagicLinkHandler)
 	lh := NewOAuthLinkStepHandler(authSvc, email, env.outbox, s.cfg)

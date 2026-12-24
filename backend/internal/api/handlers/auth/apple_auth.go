@@ -12,6 +12,7 @@ import (
 	"psychic-homily-backend/internal/logger"
 	authm "psychic-homily-backend/internal/models/auth"
 	"psychic-homily-backend/internal/services/contracts"
+	"psychic-homily-backend/internal/services/signupsteps"
 )
 
 // AppleAuthHandler handles Sign in with Apple authentication
@@ -19,6 +20,7 @@ type AppleAuthHandler struct {
 	appleAuthService contracts.AppleAuthServiceInterface
 	discordService   contracts.DiscordServiceInterface
 	config           *config.Config
+	signupStepCounts
 }
 
 // NewAppleAuthHandler creates a new Apple auth handler
@@ -147,7 +149,7 @@ func (h *AppleAuthHandler) AppleCallbackHandler(ctx context.Context, input *Appl
 		AgeConfirmed:   input.Body.AgeConfirmed,
 		MinAgeAttested: input.Body.MinAgeAttested,
 	}
-	user, err := h.appleAuthService.FindOrCreateAppleUser(claims, firstName, lastName, consent)
+	user, created, err := h.appleAuthService.FindOrCreateAppleUser(claims, firstName, lastName, consent)
 	if err != nil {
 		resp.Body.Success = false
 		// A refusal keeps its own code and copy; only a fault reports as one.
@@ -161,6 +163,16 @@ func (h *AppleAuthHandler) AppleCallbackHandler(ctx context.Context, input *Appl
 		resp.Body.Message = "Failed to process Apple sign-in"
 		resp.Body.ErrorCode = autherrors.CodeServiceUnavailable
 		return resp, nil
+	}
+
+	// One callback serves sign-in and sign-up, and creating the account is the
+	// one point every Apple sign-up passes exactly once, so it counts as started
+	// here too. A callback refused for want of consent is not counted: nothing
+	// ties it to the callback that is sent again with it, so counting both would
+	// make one sign-up two. The caller is a native client with no page to name.
+	if created {
+		h.signupSteps.Count(signupsteps.StepStarted, signupsteps.SourceUnknown)
+		h.signupSteps.CountCreated(signupsteps.SourceUnknown, user.EmailVerified)
 	}
 
 	// Generate JWT
