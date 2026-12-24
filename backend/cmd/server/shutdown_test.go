@@ -144,6 +144,7 @@ func fakeSequence(rec *stepRecorder, logs *lockedBuffer, services []backgroundSe
 		drainAuditWrites:            step("audit drain"),
 		drainCalendarFeedReadWrites: step("calendar read drain"),
 		drainActiveDayWrites:        step("active day drain"),
+		drainSignupStepWrites:       step("signup step drain"),
 		shutdownDiscord:             step("discord shutdown"),
 	}
 }
@@ -213,7 +214,7 @@ func afterStops(steps []string) []string {
 	return after
 }
 
-var drainSteps = []string{"http shutdown", "audit drain", "calendar read drain", "active day drain", "discord shutdown"}
+var drainSteps = []string{"http shutdown", "audit drain", "calendar read drain", "active day drain", "signup step drain", "discord shutdown"}
 
 // One background service whose Stop never returns must not keep the HTTP
 // shutdown, the drains or the Discord wait from running.
@@ -388,17 +389,19 @@ func TestShutdown_StepsKeepTheirOwnDeadlines(t *testing.T) {
 	seq.drainAuditWrites = record("audit")
 	seq.drainCalendarFeedReadWrites = record("calendar")
 	seq.drainActiveDayWrites = record("active days")
+	seq.drainSignupStepWrites = record("signup steps")
 	seq.shutdownDiscord = record("discord")
 
 	start := time.Now()
 	require.NoError(t, waitForRun(t, runAsync(seq, context.Background())))
 
 	for step, budget := range map[string]time.Duration{
-		"http":        httpShutdownTimeout,
-		"audit":       auditDrainTimeout,
-		"calendar":    auditDrainTimeout,
-		"active days": auditDrainTimeout,
-		"discord":     discordFlushTimeout,
+		"http":         httpShutdownTimeout,
+		"audit":        auditDrainTimeout,
+		"calendar":     auditDrainTimeout,
+		"active days":  auditDrainTimeout,
+		"signup steps": auditDrainTimeout,
+		"discord":      discordFlushTimeout,
 	} {
 		got := deadlines[step].Sub(start)
 		assert.GreaterOrEqual(t, got, budget, step)
@@ -406,6 +409,7 @@ func TestShutdown_StepsKeepTheirOwnDeadlines(t *testing.T) {
 	}
 	assert.Equal(t, deadlines["audit"], deadlines["calendar"], "the drains share one deadline")
 	assert.Equal(t, deadlines["audit"], deadlines["active days"], "the drains share one deadline")
+	assert.Equal(t, deadlines["audit"], deadlines["signup steps"], "the drains share one deadline")
 }
 
 // A sequence built without a stop timeout gives the services the production

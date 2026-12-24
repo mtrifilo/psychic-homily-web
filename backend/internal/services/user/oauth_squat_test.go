@@ -34,7 +34,8 @@ func (suite *UserServiceIntegrationTestSuite) TestSquat_OAuthCreated_VerifiedOwn
 	suite.Require().False(squatted.EmailVerified)
 
 	// The owner proves the mailbox: exactly what the resend hands them.
-	suite.Require().NoError(suite.userService.SetEmailVerified(squatted.ID, true))
+	_, err = suite.userService.SetEmailVerified(squatted.ID, true)
+	suite.Require().NoError(err)
 	suite.assertStoredEmailVerified(squatted.ID, true)
 
 	// The owner now signs in with a provider that DOES vouch for the address.
@@ -64,7 +65,8 @@ func (suite *UserServiceIntegrationTestSuite) TestSquat_PasswordRegistered_Verif
 	suite.Require().NoError(err)
 	suite.Require().False(squatted.EmailVerified)
 
-	suite.Require().NoError(suite.userService.SetEmailVerified(squatted.ID, true))
+	_, err = suite.userService.SetEmailVerified(squatted.ID, true)
+	suite.Require().NoError(err)
 	suite.assertStoredEmailVerified(squatted.ID, true)
 
 	owner, err := suite.userService.FindOrCreateUserWithConsent(goth.User{

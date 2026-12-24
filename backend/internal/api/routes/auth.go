@@ -25,7 +25,9 @@ var oauthRedirectRoutes = []string{authh.OAuthLoginRoute, authh.OAuthCallbackRou
 // setupAuthRoutes configures all authentication-related endpoints
 func setupAuthRoutes(rc RouteContext) {
 	authHandler := authh.NewAuthHandler(rc.SC.Auth, rc.SC.JWT, rc.SC.User, rc.SC.Email, rc.SC.AuthEmailOutbox, rc.SC.Discord, rc.SC.PasswordValidator, rc.Cfg)
+	authHandler.SetSignupSteps(rc.SC.SignupSteps)
 	oauthHTTPHandler := authh.NewOAuthHTTPHandler(rc.SC.Auth, rc.SC.JWT, rc.Cfg)
+	oauthHTTPHandler.SetSignupSteps(rc.SC.SignupSteps)
 
 	// The OAuth redirects meter on oauthRedirectRateLimiter alone: never on the
 	// public auth budget, and never on the public-read limiter, which exempts
@@ -79,6 +81,7 @@ func setupAuthRoutes(rc RouteContext) {
 	// (signInReadRoutes). The /auth page's Create account tab reads it too, for
 	// the marker.
 	oauthSignupHandler := authh.NewOAuthSignupHandler(rc.SC.Auth, rc.SC.Discord, rc.Cfg)
+	oauthSignupHandler.SetSignupSteps(rc.SC.SignupSteps)
 	huma.Get(rc.API, authh.OAuthPendingSignupRoute, oauthSignupHandler.PendingSignupHandler)
 	huma.Post(rateLimitedAuthGroup, authh.OAuthFinishSignupRoute, oauthSignupHandler.FinishSignupHandler)
 
@@ -97,6 +100,7 @@ func setupAuthRoutes(rc RouteContext) {
 	// Retry-After. It meters on a per-IP budget of its own: password attempts
 	// from the same address cannot spend it, and it cannot spend theirs.
 	appleAuthHandler := authh.NewAppleAuthHandler(rc.SC.AppleAuth, rc.SC.Discord, rc.Cfg)
+	appleAuthHandler.SetSignupSteps(rc.SC.SignupSteps)
 	appleSignInGroup := huma.NewGroup(rc.API, "")
 	useAuthBudget(appleSignInGroup, authScopedRateLimiter(middleware.LimiterAppleSignIn, middleware.AppleSignInRequestsPerMinute))
 	huma.Post(appleSignInGroup, "/auth/apple/callback", appleAuthHandler.AppleCallbackHandler)
@@ -203,6 +207,7 @@ func oauthRedirectRateLimiter(redirect http.HandlerFunc) func(http.Handler) http
 func setupProtectedAuthRoutes(rc RouteContext) {
 	authHandler := authh.NewAuthHandler(rc.SC.Auth, rc.SC.JWT, rc.SC.User, rc.SC.Email, rc.SC.AuthEmailOutbox, rc.SC.Discord, rc.SC.PasswordValidator, rc.Cfg).
 		WithVisitRecorder(rc.SC.ActiveDays)
+	authHandler.SetSignupSteps(rc.SC.SignupSteps)
 
 	huma.Get(rc.Protected, "/auth/profile", authHandler.GetProfileHandler)
 	huma.Patch(rc.Protected, "/auth/profile", authHandler.UpdateProfileHandler)
@@ -387,6 +392,7 @@ func setupPasskeyRoutes(rc RouteContext) {
 	}
 
 	passkeyHandler := authh.NewPasskeyHandler(rc.SC.WebAuthn, rc.SC.JWT, rc.SC.User, rc.SC.Email, rc.SC.Discord, rc.Cfg)
+	passkeyHandler.SetSignupSteps(rc.SC.SignupSteps)
 
 	// Passkey sign-in and the sign-up finish share one per-IP budget, more
 	// lenient than the auth one because a WebAuthn flow is several requests.

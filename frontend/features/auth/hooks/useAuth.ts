@@ -31,7 +31,7 @@ import {
   type AuthErrorCodeType,
 } from '@/lib/errors'
 import type { NavMode } from '@/lib/nav-mode'
-import { FALLBACK_RETURN_TO } from '@/lib/auth-href'
+import { FALLBACK_RETURN_TO, withPromptingPage } from '@/lib/auth-href'
 import { personSeenToday } from '@/lib/personPresence'
 import { forgetAccountCreatedThisSession } from '../accountCreatedMarker'
 import { forgetRevokedCalendarLink } from './useCalendarFeed'
@@ -75,6 +75,8 @@ interface RegisterRequest extends RegisterCredentials {
    * alone ends here.
    */
   onRegistered?: () => void
+  /** The page that prompted the sign-up. Sent in the query, never the body. */
+  promptingPage?: string
 }
 
 /**
@@ -283,6 +285,7 @@ export const useRegister = (callbacks: RegisterCallbacks = {}) => {
     mutationFn: async ({
       signal,
       onRegistered,
+      promptingPage,
       ...credentials
     }: RegisterRequest): Promise<AuthResponse> => {
       await settlePendingSessionRenewal()
@@ -291,7 +294,7 @@ export const useRegister = (callbacks: RegisterCallbacks = {}) => {
       })
 
       const response = await apiRequest<AuthResponse>(
-        API_ENDPOINTS.AUTH.REGISTER,
+        withPromptingPage(API_ENDPOINTS.AUTH.REGISTER, promptingPage),
         {
           method: 'POST',
           body: JSON.stringify(credentials),

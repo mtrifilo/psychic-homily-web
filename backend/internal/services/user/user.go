@@ -1122,25 +1122,35 @@ func (s *UserService) SetPassword(userID uint, newPassword string, sessionsValid
 	})
 }
 
-// SetEmailVerified updates the email_verified status for a user
-func (s *UserService) SetEmailVerified(userID uint, verified bool) error {
+// SetEmailVerified updates the email_verified status for a user, and reports
+// whether this call changed it (contracts.UserServiceInterface).
+//
+// The stored value is part of the UPDATE's condition, so a call that waited
+// for a concurrent one's row lock re-reads it and matches no row. A call that
+// matches none then only checks that the account exists.
+func (s *UserService) SetEmailVerified(userID uint, verified bool) (bool, error) {
 	if s.db == nil {
-		return fmt.Errorf("database not initialized")
+		return false, fmt.Errorf("database not initialized")
 	}
 
 	result := s.db.Model(&authm.User{}).
-		Where("id = ?", userID).
+		Where("id = ? AND email_verified IS DISTINCT FROM ?", userID, verified).
 		Update("email_verified", verified)
-
 	if result.Error != nil {
-		return fmt.Errorf("failed to update email verified status: %w", result.Error)
+		return false, fmt.Errorf("failed to update email verified status: %w", result.Error)
+	}
+	if result.RowsAffected > 0 {
+		return true, nil
 	}
 
-	if result.RowsAffected == 0 {
-		return fmt.Errorf("user not found")
+	var accounts int64
+	if err := s.db.Model(&authm.User{}).Where("id = ?", userID).Count(&accounts).Error; err != nil {
+		return false, fmt.Errorf("failed to update email verified status: %w", err)
 	}
-
-	return nil
+	if accounts == 0 {
+		return false, fmt.Errorf("user not found")
+	}
+	return false, nil
 }
 
 // DeletionSummary contains counts of user data that will be affected by deletion

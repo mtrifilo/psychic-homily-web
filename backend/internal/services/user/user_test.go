@@ -988,12 +988,24 @@ func (suite *UserServiceIntegrationTestSuite) TestSetEmailVerified_Success() {
 	}
 	suite.db.Create(user)
 
-	err := suite.userService.SetEmailVerified(user.ID, true)
+	changed, err := suite.userService.SetEmailVerified(user.ID, true)
 	suite.Require().NoError(err)
+	suite.True(changed)
 
 	var dbUser authm.User
 	suite.db.First(&dbUser, user.ID)
 	suite.True(dbUser.EmailVerified)
+
+	// Writing the value the account already has succeeds and changes nothing.
+	changed, err = suite.userService.SetEmailVerified(user.ID, true)
+	suite.Require().NoError(err)
+	suite.False(changed)
+}
+
+func (suite *UserServiceIntegrationTestSuite) TestSetEmailVerified_UnknownAccount() {
+	changed, err := suite.userService.SetEmailVerified(987654321, true)
+	suite.Require().Error(err)
+	suite.False(changed)
 }
 
 // =============================================================================

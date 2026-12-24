@@ -2322,8 +2322,8 @@ func TestConfirmVerificationHandler_Success(t *testing.T) {
 			GetUserByIDFn: func(userID uint) (*authm.User, error) {
 				return &authm.User{ID: 1, Email: &email, EmailVerified: false}, nil
 			},
-			SetEmailVerifiedFn: func(userID uint, verified bool) error {
-				return nil
+			SetEmailVerifiedFn: func(userID uint, verified bool) (bool, error) {
+				return true, nil
 			},
 		}
 	})
@@ -2419,8 +2419,8 @@ func TestConfirmVerificationHandler_SetVerifiedFailsClosed(t *testing.T) {
 			GetUserByIDFn: func(userID uint) (*authm.User, error) {
 				return &authm.User{ID: 1, Email: &email, EmailVerified: false}, nil
 			},
-			SetEmailVerifiedFn: func(userID uint, verified bool) error {
-				return fmt.Errorf("db error")
+			SetEmailVerifiedFn: func(userID uint, verified bool) (bool, error) {
+				return false, fmt.Errorf("db error")
 			},
 		}
 	})
@@ -2470,9 +2470,9 @@ func TestConfirmVerificationHandler_AlreadyVerifiedStillSucceeds(t *testing.T) {
 			},
 			// SetEmailVerifiedFn intentionally absent — the handler must not
 			// reach this call when the email is already verified.
-			SetEmailVerifiedFn: func(userID uint, verified bool) error {
+			SetEmailVerifiedFn: func(userID uint, verified bool) (bool, error) {
 				t.Fatal("SetEmailVerified must not be called when email is already verified")
-				return nil
+				return false, nil
 			},
 		}
 	})

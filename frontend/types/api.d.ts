@@ -23694,7 +23694,10 @@ export interface operations {
     };
     "post-auth-passkey-signup-begin": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The page that prompted the sign-up, a path on the frontend. Optional. Only the kind of page it names is counted; a value that is not such a path counts as unknown, and none is ever refused. */
+                returnTo?: string;
+            };
             header?: never;
             path?: never;
             cookie?: {
@@ -23733,7 +23736,10 @@ export interface operations {
     };
     "post-auth-passkey-signup-finish": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The page that prompted the sign-up, a path on the frontend. Optional. Only the kind of page it names is counted; a value that is not such a path counts as unknown, and none is ever refused. */
+                returnTo?: string;
+            };
             header?: never;
             path?: never;
             cookie?: {
@@ -24969,7 +24975,10 @@ export interface operations {
     };
     "post-auth-register": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The page that prompted the sign-up, a path on the frontend. Optional. Only the kind of page it names is counted; a value that is not such a path counts as unknown, and none is ever refused. */
+                returnTo?: string;
+            };
             header?: never;
             path?: never;
             cookie?: {
