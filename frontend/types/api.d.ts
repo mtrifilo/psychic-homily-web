@@ -24489,7 +24489,10 @@ export interface operations {
     };
     "get-auth-profile": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description True when the app re-read the profile on its own and has seen no sign of the person today. Such a read is not counted as a visit; the response is the same. */
+                background?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;

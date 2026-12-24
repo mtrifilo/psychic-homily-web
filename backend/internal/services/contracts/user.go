@@ -61,6 +61,9 @@ type UserDataExport struct {
 	SavedShows     []SavedShowExport     `json:"saved_shows,omitempty"`
 	SavedReleases  []SavedReleaseExport  `json:"saved_releases,omitempty"`
 	SubmittedShows []SubmittedShowExport `json:"submitted_shows,omitempty"`
+	// ActiveDays is every UTC calendar day the account was recorded as visiting,
+	// "YYYY-MM-DD", oldest first.
+	ActiveDays []string `json:"active_days,omitempty"`
 }
 
 // UserProfileExport contains user profile data for export
