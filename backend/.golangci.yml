@@ -311,8 +311,8 @@ linters:
       #
       # The parsing helpers in services/shared/env.go and services/catalog/env.go
       # are reads by another name, and calling one is not caught: the tuning
-      # knobs of the background loops go through them by convention. Anything
-      # else belongs in internal/config.
+      # knobs and on/off switches of background services go through them by
+      # convention. Anything else belongs in internal/config.
 
       # The export handler repeats its route's development-only check on each
       # request, and Config has no environment field.
@@ -379,8 +379,8 @@ linters:
       - linters: [forbidigo]
         text: 'read settings through internal/config'
         path: '^internal/services/catalog/graph_overview_layout\.go$'
-      # ENABLE_IMAGE_ENRICH_SWEEP, read on each create by a package function
-      # inside the caller's transaction, with no config in reach.
+      # ENABLE_IMAGE_ENRICH_SWEEP, read on each artist or release create by a
+      # package function that is handed a database handle and no config.
       - linters: [forbidigo]
         text: 'read settings through internal/config'
         path: '^internal/services/catalog/image_enrich_enqueue\.go$'
@@ -424,7 +424,8 @@ linters:
         text: 'read settings through internal/config'
         path: '^internal/services/engagement/scene_digest\.go$'
       # NOMINATIM_* configure a process-wide client built on first use, which
-      # commands without a service container also call.
+      # commands without a service container also call. The venue address fetcher
+      # reads NOMINATIM_CONTACT too, through ContactChannel.
       - linters: [forbidigo]
         text: 'read settings through internal/config'
         path: '^internal/services/geo/nominatim\.go$'
