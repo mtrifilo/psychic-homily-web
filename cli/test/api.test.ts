@@ -253,6 +253,34 @@ describe("APIClient retries", () => {
     });
   });
 
+  test("every attempt gets its own 30 s limit", async () => {
+    const limits = spyOn(AbortSignal, "timeout");
+    const sent: unknown[] = [];
+    globalThis.fetch = (async (_url: string, init: RequestInit) => {
+      sent.push(init.signal);
+      return timeout();
+    }) as unknown as typeof fetch;
+    try {
+      await failure(makeClient().get("/artists"));
+      expect(limits.mock.calls).toEqual(Array(MAX_RETRIES + 1).fill([30_000]));
+      expect(sent).toHaveLength(MAX_RETRIES + 1);
+      expect(new Set(sent).size).toBe(MAX_RETRIES + 1);
+      expect(sent.every((signal) => signal instanceof AbortSignal)).toBe(true);
+    } finally {
+      limits.mockRestore();
+    }
+  });
+
+  test("jitter spreads a wait between half of the backoff step and all of it", async () => {
+    script(status(503), ok);
+    const client = new APIClient(
+      { url: "http://api.test", token: TOKEN },
+      { sleep: async (ms) => waits.push(ms), random: () => 0.8 },
+    );
+    await client.get("/shows");
+    expect(waits).toEqual([RETRY_BASE_MS * 0.9]);
+  });
+
   test("a connection that keeps failing throws a transport error of kind network", async () => {
     script(refused);
     const err = await failure(makeClient().get("/artists"));
@@ -370,6 +398,19 @@ describe("APIClient retries", () => {
   test("verifyAuth returns null only when the server refuses the token", async () => {
     script(status(401));
     expect(await makeClient().verifyAuth()).toBeNull();
+    script(() => Response.json({ success: false, message: "User not found in context" }));
+    expect(await makeClient().verifyAuth()).toBeNull();
+  });
+
+  test("verifyAuth returns the user the server names", async () => {
+    const user = { id: 1, username: "someone", is_admin: true };
+    script(() => Response.json({ success: true, user }));
+    expect(await makeClient().verifyAuth()).toEqual(user);
+  });
+
+  test("verifyAuth does not blame the token for a page that is not the API's", async () => {
+    script(() => new Response("<html></html>"));
+    expect(((await failure(makeClient().verifyAuth())) as Error).message).toContain("API URL");
   });
 
   test("verifyAuth throws when the server cannot be reached or fails", async () => {

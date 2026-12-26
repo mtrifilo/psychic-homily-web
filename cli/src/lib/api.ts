@@ -24,9 +24,11 @@ export class APIError extends Error {
 export type TransportFailureKind = "timeout" | "network";
 
 /**
- * The request got no complete answer from the server, as opposed to APIError,
- * where the server answered with a refusal. After a write, this does NOT mean
- * the write was refused: it may have been applied and only its answer lost.
+ * The request got no complete answer, as opposed to APIError, which carries an
+ * HTTP error status. After a write this does NOT mean the write was refused: it
+ * may have been applied and only its answer lost. An APIError with 502, 503 or
+ * 504 leaves the same doubt, because a gateway can send it after passing the
+ * write on.
  */
 export class APINetworkError extends Error {
   constructor(
@@ -134,7 +136,10 @@ export class APIClient {
     return this.request<T>("DELETE", url);
   }
 
-  /** Test the API connection by hitting the health endpoint. */
+  /**
+   * Test the API connection by hitting the health endpoint. Sent once, never
+   * retried: it reports whether the API answers now.
+   */
   async healthCheck(): Promise<boolean> {
     try {
       const url = this.buildUrl("/health");
@@ -150,19 +155,21 @@ export class APIClient {
   }
 
   /**
-   * Fetch the token's user. Null means the server refused the token; any other
-   * failure throws, because it says nothing about the token.
+   * Fetch the token's user. Null means the server refused the token, with a 401
+   * or an explicit `success: false`; anything else throws, because it says
+   * nothing about the token.
    */
   async verifyAuth(): Promise<{ id: number; username: string; is_admin: boolean } | null> {
     try {
       const result = await this.get<{
-        success: boolean;
-        user: { id: number; username: string; is_admin: boolean };
+        success?: boolean;
+        user?: { id: number; username: string; is_admin: boolean };
       }>("/auth/profile");
       if (result.success && result.user) {
         return result.user;
       }
-      return null;
+      if (result.success === false) return null;
+      throw new Error("The API answered the profile request without a user. Is the API URL right?");
     } catch (err) {
       if (err instanceof APIError && err.status === 401) return null;
       throw err;
