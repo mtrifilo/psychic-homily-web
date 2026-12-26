@@ -249,8 +249,16 @@ func parseWFMUScheduleTable(body []byte) (entries []WFMUScheduleEntry, skipped i
 			for rowspanRemaining[col] > 0 { // skip cols held by a rowspan from above
 				col++
 			}
-			rs := attrInt(cell, "rowspan", 1)
-			cs := attrInt(cell, "colspan", 1)
+			// Without this, the columns of many wide cells would multiply with
+			// the rows below them. The grid is 9 columns wide.
+			if col > maxColspan {
+				if hasClass(cell, "program") {
+					skipped++
+				}
+				continue
+			}
+			rs := spanAttr(cell, "rowspan", maxRowspan)
+			cs := spanAttr(cell, "colspan", maxColspan)
 
 			switch {
 			case hasClass(cell, "hour"):
@@ -271,8 +279,8 @@ func parseWFMUScheduleTable(body []byte) (entries []WFMUScheduleEntry, skipped i
 			col += cs
 		}
 		for c := range rowspanRemaining { // end of row: one row consumed everywhere
-			if rowspanRemaining[c] > 0 {
-				rowspanRemaining[c]--
+			if rowspanRemaining[c]--; rowspanRemaining[c] <= 0 {
+				delete(rowspanRemaining, c) // later rows walk only the held columns
 			}
 		}
 	}
@@ -367,7 +375,9 @@ func containsDayHeader(n *html.Node) bool {
 	return has
 }
 
-// collectRows returns every <tr> descendant of the table in document order.
+// collectRows returns every <tr> descendant of the table in document order. Rows
+// nested in a cell count: one unclosed <table> in a cell puts the rest of the
+// grid inside it.
 func collectRows(table *html.Node) []*html.Node {
 	var rows []*html.Node
 	var walk func(*html.Node)
@@ -394,13 +404,24 @@ func cellChildren(row *html.Node) []*html.Node {
 	return cells
 }
 
-func attrInt(n *html.Node, key string, def int) int {
-	if v := getAttr(n, key); v != "" {
-		if i, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && i > 0 {
-			return i
-		}
+// The HTML standard's limits for a cell's span: a larger number is read as the
+// limit. Each column a cell spans costs a loop step and a map entry in
+// parseWFMUScheduleTable, so maxColspan is also what bounds the work one cell
+// can ask for. A rowspan is only counted down and costs nothing by its size.
+const (
+	maxColspan = 1000
+	maxRowspan = 65534
+)
+
+// spanAttr reads a cell's rowspan or colspan, at most limit. A missing,
+// malformed or non-positive value is 1.
+func spanAttr(cell *html.Node, key string, limit int) int {
+	// Atoi returns the largest int alongside ErrRange, which limit then caps.
+	span, err := strconv.Atoi(strings.TrimSpace(getAttr(cell, key)))
+	if (err != nil && !errors.Is(err, strconv.ErrRange)) || span <= 0 {
+		return 1
 	}
-	return def
+	return min(span, limit)
 }
 
 func textContent(n *html.Node) string {
@@ -536,12 +557,15 @@ func allProgramCodes(cell *html.Node) []string {
 }
 
 // allShowTitleNames returns every show-title-link's text in the cell, in document order.
+// A link inside another is part of that link's text and not a name of its own, so
+// nested links do not each read the text of all the links inside them.
 func allShowTitleNames(cell *html.Node) []string {
 	var names []string
 	var walk func(*html.Node)
 	walk = func(x *html.Node) {
 		if x.Type == html.ElementNode && strings.EqualFold(x.Data, "a") && hasClass(x, "show-title-link") {
 			names = append(names, strings.Join(strings.Fields(textContent(x)), " "))
+			return
 		}
 		for c := x.FirstChild; c != nil; c = c.NextSibling {
 			walk(c)
