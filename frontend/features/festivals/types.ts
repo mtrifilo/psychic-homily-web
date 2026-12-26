@@ -161,6 +161,11 @@ export interface FestivalDetail {
   ticket_url: string | null
   flyer_url: string | null
   status: string
+  /**
+   * The page that says the edition was cancelled. Set only with status
+   * `cancelled`, and null there when none was recorded.
+   */
+  cancelled_source_url: string | null
   social: FestivalSocial | null
   /** What the lineup's order means. Read through {@link getLineupOrderLine}. */
   lineup_order: string

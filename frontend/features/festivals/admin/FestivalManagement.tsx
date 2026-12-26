@@ -81,6 +81,49 @@ import {
 type DialogMode = 'create' | 'edit' | 'delete' | null
 type ManageMode = 'lineup' | 'venues' | null
 
+const CANCELLED_SOURCE_REQUIRED =
+  'Cancellation source is required for a cancelled festival'
+
+// ============================================================================
+// Cancellation source
+// ============================================================================
+
+/**
+ * The source to send with a festival's status. The API refuses one with any
+ * status but `cancelled`, and drops a stored one when the status changes, so
+ * text left in the hidden field is never sent.
+ */
+function cancelledSourceFor(status: string, source: string): string | undefined {
+  return status === 'cancelled' ? source.trim() || undefined : undefined
+}
+
+function CancelledSourceField({
+  id,
+  value,
+  onChange,
+  required,
+}: {
+  id: string
+  value: string
+  onChange: (value: string) => void
+  required: boolean
+}) {
+  return (
+    <AdminFormField
+      label={required ? 'Cancellation Source *' : 'Cancellation Source'}
+      htmlFor={id}
+    >
+      <Input
+        id={id}
+        type="url"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder="https://..."
+      />
+    </AdminFormField>
+  )
+}
+
 // ============================================================================
 // Create Festival Form
 // ============================================================================
@@ -112,6 +155,7 @@ export function CreateFestivalForm({
   const [ticketUrl, setTicketUrl] = useState('')
   const [flyerUrl, setFlyerUrl] = useState('')
   const [status, setStatus] = useState<string>('announced')
+  const [cancelledSource, setCancelledSource] = useState('')
   const [error, setError] = useState<string | null>(null)
 
   // Reset on (re)open — AdminFormLayout keeps the form mounted across the Sheet
@@ -135,6 +179,7 @@ export function CreateFestivalForm({
       setTicketUrl('')
       setFlyerUrl('')
       setStatus('announced')
+      setCancelledSource('')
       setError(null)
     }
   }
@@ -164,6 +209,10 @@ export function CreateFestivalForm({
         setError('End date is required')
         return
       }
+      if (status === 'cancelled' && !cancelledSource.trim()) {
+        setError(CANCELLED_SOURCE_REQUIRED)
+        return
+      }
 
       createMutation.mutate(
         {
@@ -181,6 +230,7 @@ export function CreateFestivalForm({
           ticket_url: ticketUrl || undefined,
           flyer_url: flyerUrl || undefined,
           status: status || undefined,
+          cancelled_source_url: cancelledSourceFor(status, cancelledSource),
         },
         {
           onSuccess: () => {
@@ -197,7 +247,7 @@ export function CreateFestivalForm({
     [
       name, seriesSlug, editionYear, description, locationName,
       city, state, country, startDate, endDate, website,
-      ticketUrl, flyerUrl, status, createMutation, onSuccess,
+      ticketUrl, flyerUrl, status, cancelledSource, createMutation, onSuccess,
     ]
   )
 
@@ -295,6 +345,15 @@ export function CreateFestivalForm({
           </SelectContent>
         </Select>
       </AdminFormField>
+
+      {status === 'cancelled' && (
+        <CancelledSourceField
+          id="create-cancelled-source"
+          value={cancelledSource}
+          onChange={setCancelledSource}
+          required
+        />
+      )}
 
       <AdminFormField label="Location Name" htmlFor="create-location-name">
         <Input
@@ -493,9 +552,17 @@ export function EditFestivalFormFields({
   const [ticketUrl, setTicketUrl] = useState(festival.ticket_url || '')
   const [flyerUrl, setFlyerUrl] = useState(festival.flyer_url || '')
   const [status, setStatus] = useState<string>(festival.status || 'announced')
+  const [cancelledSource, setCancelledSource] = useState(
+    festival.cancelled_source_url || ''
+  )
   const [error, setError] = useState<string | null>(null)
 
   const festivalId = festival.id
+  // An edition stored as cancelled with no source can still be edited without
+  // one, so that a missing source never blocks an unrelated correction.
+  const cancelledSourceRequired =
+    status === 'cancelled' &&
+    (festival.status !== 'cancelled' || !!festival.cancelled_source_url)
 
   const handleSubmit = useCallback(
     (e: React.FormEvent) => {
@@ -504,6 +571,10 @@ export function EditFestivalFormFields({
 
       if (!name.trim()) {
         setError('Name is required')
+        return
+      }
+      if (cancelledSourceRequired && !cancelledSource.trim()) {
+        setError(CANCELLED_SOURCE_REQUIRED)
         return
       }
 
@@ -525,6 +596,7 @@ export function EditFestivalFormFields({
             ticket_url: ticketUrl || null,
             flyer_url: flyerUrl || null,
             status: status || undefined,
+            cancelled_source_url: cancelledSourceFor(status, cancelledSource),
           },
         },
         {
@@ -542,7 +614,8 @@ export function EditFestivalFormFields({
     [
       name, seriesSlug, editionYear, description, locationName,
       city, state, country, startDate, endDate, website,
-      ticketUrl, flyerUrl, status, festivalId, updateMutation, onSuccess,
+      ticketUrl, flyerUrl, status, cancelledSource, cancelledSourceRequired,
+      festivalId, updateMutation, onSuccess,
     ]
   )
 
@@ -640,6 +713,15 @@ export function EditFestivalFormFields({
           </SelectContent>
         </Select>
       </AdminFormField>
+
+      {status === 'cancelled' && (
+        <CancelledSourceField
+          id="edit-cancelled-source"
+          value={cancelledSource}
+          onChange={setCancelledSource}
+          required={cancelledSourceRequired}
+        />
+      )}
 
       <AdminFormField label="Location Name" htmlFor="edit-location-name">
         <Input

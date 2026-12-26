@@ -173,6 +173,7 @@ function makeFestival(
     flyer_url: null,
     status: 'confirmed',
     social: null,
+    cancelled_source_url: null,
     lineup_order: 'source',
     artist_count: 12,
     venue_count: 1,
