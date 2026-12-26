@@ -23,6 +23,52 @@ type Dump struct {
 	// Merged maps an old MusicBrainz id to the row that replaced it.
 	Merged map[string]int
 	Links  []Link
+
+	// Names gives artists a name other than the default, by row, as COPY
+	// writes it.
+	Names map[int]string
+	// Albums maps a release group's row id to its MusicBrainz id.
+	Albums map[int]string
+	// MergedAlbums maps an old release group id to the row that replaced it.
+	MergedAlbums map[string]int
+	Labels       []Label
+	Releases     []Release
+}
+
+// Kinds of label and release status a fixture can hold, by row.
+const (
+	OriginalProduction = 4
+	BootlegProduction  = 5
+
+	Official  = 1
+	Promotion = 2
+	Bootleg   = 3
+)
+
+// Label is one label; Type 0 is none. Name is as COPY writes it.
+type Label struct {
+	ID         int
+	MBID, Name string
+	Type       int
+	Comment    string
+}
+
+// Release is one pressing of the release group in row Album; Status 0 is none.
+type Release struct {
+	ID          int
+	MBID, Title string
+	Album       int
+	Status      int
+	// Credits are the credited artists' rows, in order. Each is credited as
+	// "credited <row>".
+	Credits []int
+	Labels  []ReleaseLabel
+}
+
+// ReleaseLabel is one label entry; Label 0 is an entry without a label.
+type ReleaseLabel struct {
+	Label         int
+	CatalogNumber string
 }
 
 // Link joins two artist rows.
@@ -56,7 +102,11 @@ func Write(t testing.TB, d Dump) string {
 	}
 	for id, gid := range d.Artists {
 		// A name with a tab, a newline and a backslash, as COPY writes them.
-		row("artist", 19, map[int]string{0: strconv.Itoa(id), 1: gid, 2: `A\tname\nwith \\ in it`})
+		name := `A\tname\nwith \\ in it`
+		if n, ok := d.Names[id]; ok {
+			name = n
+		}
+		row("artist", 19, map[int]string{0: strconv.Itoa(id), 1: gid, 2: name})
 	}
 	// A merge into an artist no fixture asks for, so the table is never empty.
 	row("artist", 19, map[int]string{0: "900001", 1: "99999999-0000-4000-8000-000000000001"})
@@ -81,6 +131,7 @@ func Write(t testing.TB, d Dump) string {
 		row("link", 11, map[int]string{0: id, 1: strconv.Itoa(l.Kind), 10: ended})
 		row("l_artist_artist", 9, map[int]string{0: id, 1: id, 2: strconv.Itoa(l.A), 3: strconv.Itoa(l.B)})
 	}
+	writeAlbums(d, row)
 	for name, content := range tables {
 		WriteTable(t, dir, name, content.String())
 	}
@@ -90,6 +141,50 @@ func Write(t testing.TB, d Dump) string {
 		}
 	}
 	return dir
+}
+
+// writeAlbums writes the rows of the album tables. Row 900001 of each is there
+// so that no table is empty, and no fixture asks for it.
+func writeAlbums(d Dump, row func(table string, columns int, set map[int]string)) {
+	optional := func(id int) string {
+		if id == 0 {
+			return `\N`
+		}
+		return strconv.Itoa(id)
+	}
+	for id, name := range map[int]string{OriginalProduction: "Original Production", BootlegProduction: "Bootleg Production"} {
+		row("label_type", 6, map[int]string{0: strconv.Itoa(id), 1: name})
+	}
+	for id, name := range map[int]string{Official: "Official", Promotion: "Promotion", Bootleg: "Bootleg"} {
+		row("release_status", 6, map[int]string{0: strconv.Itoa(id), 1: name})
+	}
+	row("release_group", 8, map[int]string{0: "900001", 1: "99999999-0000-4000-8000-000000000003"})
+	for id, gid := range d.Albums {
+		row("release_group", 8, map[int]string{0: strconv.Itoa(id), 1: gid})
+	}
+	row("release_group_gid_redirect", 3, map[int]string{0: "99999999-0000-4000-8000-000000000006", 1: "900001"})
+	for gid, id := range d.MergedAlbums {
+		row("release_group_gid_redirect", 3, map[int]string{0: gid, 1: strconv.Itoa(id)})
+	}
+	for _, l := range append([]Label{{ID: 900001, MBID: "99999999-0000-4000-8000-000000000004"}}, d.Labels...) {
+		row("label", 16, map[int]string{0: strconv.Itoa(l.ID), 1: l.MBID, 2: l.Name, 10: optional(l.Type), 12: l.Comment})
+	}
+	stranger := Release{ID: 900001, MBID: "99999999-0000-4000-8000-000000000005", Album: 900001, Credits: []int{900001}, Labels: []ReleaseLabel{{Label: 900001}}}
+	entries := 0
+	for _, r := range append([]Release{stranger}, d.Releases...) {
+		id := strconv.Itoa(r.ID)
+		// Each release has an artist credit of its own, with the same row id.
+		row("release", 14, map[int]string{0: id, 1: r.MBID, 2: r.Title, 3: id, 4: strconv.Itoa(r.Album), 5: optional(r.Status)})
+		// Written last to first: the export keeps no order.
+		for i := len(r.Credits) - 1; i >= 0; i-- {
+			artist := strconv.Itoa(r.Credits[i])
+			row("artist_credit_name", 5, map[int]string{0: id, 1: strconv.Itoa(i), 2: artist, 3: "credited " + artist})
+		}
+		for _, l := range r.Labels {
+			entries++
+			row("release_label", 5, map[int]string{0: strconv.Itoa(entries), 1: id, 2: optional(l.Label), 3: l.CatalogNumber})
+		}
+	}
 }
 
 // ReadTable returns the content of one table of a download.

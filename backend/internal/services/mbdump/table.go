@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"math/bits"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -84,6 +86,22 @@ var errCutOff = errors.New("the file ends in the middle of a row: it is cut off"
 type table struct {
 	name    string
 	columns int
+}
+
+// requireTables fails, before anything is read, when a file of ts is missing.
+func (d *Dump) requireTables(ts ...table) error {
+	var missing []string
+	for _, t := range ts {
+		if _, err := os.Stat(filepath.Join(d.tables, t.name)); errors.Is(err, fs.ErrNotExist) {
+			missing = append(missing, t.name)
+		} else if err != nil {
+			return fmt.Errorf("table %s: %w", t.name, err)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("the unpacked MusicBrainz download lacks tables this needs: %s; unpack them from the same archive into %s", strings.Join(missing, ", "), d.tables)
+	}
+	return nil
 }
 
 // read calls row for every row of t, in file order, and returns how many there
@@ -175,6 +193,29 @@ func parseGID(field []byte) (string, error) {
 	return string(field), nil
 }
 
+// parseOptionalID reads a reference that may be null, which it returns as 0.
+func parseOptionalID(field []byte) (int32, error) {
+	if string(field) == null {
+		return 0, nil
+	}
+	return parseID(field)
+}
+
+// null is how COPY writes a null value.
+const null = `\N`
+
+// copyEscapes are the characters COPY writes after a backslash for one that
+// cannot stand in a row.
+var copyEscapes = strings.NewReplacer(`\\`, `\`, `\b`, "\b", `\f`, "\f", `\n`, "\n", `\r`, "\r", `\t`, "\t", `\v`, "\v")
+
+// parseText reads a text value; null reads as empty.
+func parseText(field []byte) string {
+	if string(field) == null {
+		return ""
+	}
+	return copyEscapes.Replace(string(field))
+}
+
 func parseBool(field []byte) (bool, error) {
 	switch string(field) {
 	case "t":
@@ -199,4 +240,17 @@ func (s *idSet) add(id int32) {
 func (s idSet) has(id int32) bool {
 	word := int(id) / 64
 	return word < len(s) && s[word]&(1<<(id%64)) != 0
+}
+
+// firstMissing returns the lowest id of s that other lacks, or 0.
+func (s idSet) firstMissing(other idSet) int32 {
+	for word, ids := range s {
+		if word < len(other) {
+			ids &^= other[word]
+		}
+		if ids != 0 {
+			return int32(word*64 + bits.TrailingZeros64(ids))
+		}
+	}
+	return 0
 }
