@@ -98,6 +98,16 @@ func FuzzParseClockTime(f *testing.F) {
 // the title itself and so without any offset from a rewritten copy.
 var billingSeparator = regexp.MustCompile(`(?i) (?:ft\.|feat\.|featuring|w/) `)
 
+// loneBillingSeparator returns where the title's only billing separator starts,
+// and false when it has none or several. Two can share a space ("A w/ ft. B").
+func loneBillingSeparator(title string) (int, bool) {
+	first := billingSeparator.FindStringIndex(title)
+	if first == nil || billingSeparator.MatchString(title[first[0]+1:]) {
+		return 0, false
+	}
+	return first[0], true
+}
+
 // Rule: a title that is not blank yields no blank name, every name is text
 // from the title in title order, and the name before a lone billing separator
 // is exactly what the title has there.
@@ -106,7 +116,7 @@ func FuzzParseArtistsFromTitle(f *testing.F) {
 		"", "The National", " Artist A , Artist B ", "Artist A with Artist B, Artist C", "A / B | C + D",
 		"Tom & Jerry", "The National Band & Radiohead Group", "Red Vox ft. special guests Super Guitar Bros.",
 		"Headliner featuring A, B", "A w/ B", "東京 22 feat. Мумий Тролль", "🔥 with Jose\u0301", "bad\xff with bytes",
-		"ȺȺȺȺ ft. B", "İstanbul Trio with B", "A ft. specİal guests B",
+		"ȺȺȺȺ ft. B", "İstanbul Trio with B", "A ft. specİal guests B", "A w/ ft. B",
 	} {
 		f.Add(s)
 	}
@@ -126,11 +136,11 @@ func FuzzParseArtistsFromTitle(f *testing.F) {
 			}
 			rest = rest[at+len(name):]
 		}
-		seps := billingSeparator.FindAllStringIndex(title, -1)
-		if len(seps) != 1 {
+		at, ok := loneBillingSeparator(title)
+		if !ok {
 			return
 		}
-		if head := strings.TrimSpace(title[:seps[0][0]]); head != "" && (len(names) == 0 || names[0] != head) {
+		if head := strings.TrimSpace(title[:at]); head != "" && (len(names) == 0 || names[0] != head) {
 			t.Fatalf("parseArtistsFromTitle(%q) = %q, want %q first", title, names, head)
 		}
 	})

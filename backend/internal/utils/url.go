@@ -41,7 +41,9 @@ func ValidateHTTPURL(s, fieldName string) error {
 		return fmt.Errorf("%s must use http or https scheme (got %q)", fieldName, trimmed)
 	}
 	// Hostname, not Host: Host is ":80" for "http://:80", which names no host.
-	if u.Hostname() == "" {
+	// A colon left in an unbracketed name ("http://::80") is not part of one.
+	host := u.Hostname()
+	if host == "" || (strings.Contains(host, ":") && !strings.HasPrefix(u.Host, "[")) {
 		return fmt.Errorf("%s must include a host (got %q)", fieldName, trimmed)
 	}
 	return nil

@@ -27,7 +27,7 @@ func FuzzValidateHTTPURL(f *testing.F) {
 		"", "   ", "https://example.com", "http://example.com:8080/a?b=c#d", " HTTPS://EXAMPLE.com ",
 		"https://user:pw@example.com/", "https://[2606:2800:220:1::1]:443/x", "https://例え.jp/",
 		"javascript:alert(1)", "data:text/html,foo", "//example.com", "/path/only", "https://",
-		"https:example.com", "https:///path", "https://?q", "://example.com", "https://%zz",
+		"https:example.com", "https://::1", "https://::80/x", "https:///path", "https://?q", "://example.com", "https://%zz",
 	} {
 		f.Add(s)
 	}
