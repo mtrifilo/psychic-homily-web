@@ -20,14 +20,14 @@ var awkwardNames = []string{
 // scheme, "://", and an authority that is a bracketed address or a name without
 // a colon, with at most one port after it. Text before a bracketed address is
 // not checked, because url.Parse drops it and the function never sees it.
-var httpWithHost = regexp.MustCompile(`^(?i:https?)://(?:[^/?#]*@)?(?:[^/?#]*\[[^\]/?#]+\]|[^/?#:@]+)(?::\d*)?(?:[/?#]|$)`)
+var httpWithHost = regexp.MustCompile(`^(?i:https?)://(?:[^/?#]*@)?(?:[^/?#]*\[[^/?#]+\]|[^/?#:@]+)(?::\d*)?(?:[/?#]|$)`)
 
 // Rule: an accepted value is blank, or an absolute http or https URL that names
 // a host.
 func FuzzValidateHTTPURL(f *testing.F) {
 	for _, s := range []string{
 		"", "   ", "https://example.com", "http://example.com:8080/a?b=c#d", " HTTPS://EXAMPLE.com ",
-		"https://user:pw@example.com/", "https://[2606:2800:220:1::1]:443/x", "https://例え.jp/",
+		"https://user:pw@example.com/", "https://[::1%25]]", "https://[2606:2800:220:1::1]:443/x", "https://例え.jp/",
 		"javascript:alert(1)", "data:text/html,foo", "//example.com", "/path/only", "https://",
 		"https:example.com", "https://::1", "https://::80/x", "https://2606:2800::1/x", "https://example.com:80:80/x", "https:///path", "https://?q", "://example.com", "https://%zz",
 	} {
