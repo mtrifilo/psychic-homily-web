@@ -241,7 +241,7 @@ func TestFromDump(t *testing.T) {
 			a, b := artist(t, db, fmt.Sprintf("Old A%d", i), ""), artist(t, db, fmt.Sprintf("Old B%d", i), "")
 			require.NoError(t, db.Create(&catalogm.ArtistRelationship{
 				SourceArtistID: a, TargetArtistID: b, RelationshipType: catalogm.RelationshipTypeMemberOf, Score: 1, AutoDerived: true,
-				CreatedAt: beforeExport,
+				CreatedAt: beforeExport, UpdatedAt: beforeExport,
 			}).Error)
 		}
 		return mbdumptest.Write(t, facts)
@@ -257,9 +257,24 @@ func TestFromDump(t *testing.T) {
 		assert.Equal(t, before, links(t, db))
 	})
 
+	t.Run("the dry run marks an addition MusicBrainz answered without after the download", func(t *testing.T) {
+		dir := stored(t, 0)
+		answered := func(at string) {
+			require.NoError(t, db.Exec(`INSERT INTO musicbrainz_artist_rels_last_answers (artist_id, musicbrainz_artist_id, answered_at)
+				SELECT id, musicbrainz_artist_id, ? FROM artists WHERE name = 'Band'
+				ON CONFLICT (artist_id) DO UPDATE SET answered_at = EXCLUDED.answered_at`, at).Error)
+		}
+		answered("2026-12-10")
+		report, _ := dryRun(t, db, dir)
+		assert.NotContains(t, report, "MUSICBRAINZ ANSWERED")
+		answered("2026-12-20")
+		report, _ = dryRun(t, db, dir)
+		assert.Regexp(t, `Person \(\d+\) / Band \(\d+\)  \(ended\)  MUSICBRAINZ ANSWERED WITHOUT THIS LINK AFTER THIS DOWNLOAD WAS MADE, on 2026-12-20\n`, report)
+	})
+
 	t.Run("the dry run marks a removal of a link newer than the download", func(t *testing.T) {
 		dir := stored(t, 2)
-		require.NoError(t, db.Exec(`UPDATE artist_relationships SET created_at = '2026-12-19'
+		require.NoError(t, db.Exec(`UPDATE artist_relationships SET updated_at = '2026-12-19'
 			WHERE source_artist_id = (SELECT id FROM artists WHERE name = 'Old A1')`).Error)
 		report, _ := dryRun(t, db, dir)
 		assert.Regexp(t, `Old B0 \(\d+\)\n`, report)

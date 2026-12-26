@@ -44,9 +44,14 @@ type MBArtistLink struct {
 	Ended bool `json:"ended"`
 	// StoredEnded is what a refreshed link says about the relation until then.
 	StoredEnded bool `json:"stored_ended"`
-	// StoredAt is when what the plan would undo was stored: the evidence of a
-	// refreshed link, or a removed or kept link itself. Zero for an added link.
+	// StoredAt is when what the plan would undo was stored: when a pass last
+	// wrote a computed link, or when a person made theirs. Zero for an added
+	// link.
 	StoredAt time.Time `json:"stored_at,omitzero"`
+	// AnsweredAt is, for an added link, when MusicBrainz itself last answered
+	// for one of its artists: an answer that did not lead to the link. Zero
+	// when it never did.
+	AnsweredAt time.Time `json:"answered_at,omitzero"`
 }
 
 // MBArtistRef is one artist whose id the source does not have.
@@ -220,6 +225,10 @@ func planMBArtistLinks(tx *gorm.DB, found mbFoundLinks) (MBArtistLinkPlan, error
 			plan.ArtistsWithID++
 		}
 	}
+	answeredAt, err := lastAnswerTimes(tx)
+	if err != nil {
+		return plan, err
+	}
 	for _, a := range found.notFound {
 		plan.NotFound = append(plan.NotFound, byID[a.ID])
 	}
@@ -238,7 +247,12 @@ func planMBArtistLinks(tx *gorm.DB, found mbFoundLinks) (MBArtistLinkPlan, error
 		}
 		notGiven := func(r catalogm.ArtistRelationship) MBArtistLink {
 			l := link(linkPair{r.SourceArtistID, r.TargetArtistID}, false)
+			// Votes move a hand-made link's updated_at; only passes move a
+			// computed one's.
 			l.StoredAt = r.CreatedAt.UTC()
+			if r.AutoDerived {
+				l.StoredAt = r.UpdatedAt.UTC()
+			}
 			return l
 		}
 		var rows []catalogm.ArtistRelationship
@@ -272,7 +286,13 @@ func planMBArtistLinks(tx *gorm.DB, found mbFoundLinks) (MBArtistLinkPlan, error
 			have, ok := stored[pair]
 			switch {
 			case !ok:
-				plan.Add = append(plan.Add, link(pair, evidence.Ended))
+				l := link(pair, evidence.Ended)
+				for _, id := range pair {
+					if at := answeredAt[id]; at.After(l.AnsweredAt) {
+						l.AnsweredAt = at
+					}
+				}
+				plan.Add = append(plan.Add, l)
 			case !have.AutoDerived:
 				// Made by a person: not ours to write.
 			case have.Score != r.Score || evidenceOf(have.Detail) != evidence || slices.Contains(facts.missingRows, pair):

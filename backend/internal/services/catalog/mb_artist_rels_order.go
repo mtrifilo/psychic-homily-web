@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"gorm.io/gorm"
 )
 
 // mbArtistRow is one artist the MusicBrainz artist-rels pass can look up.
@@ -42,6 +44,23 @@ type mbLastAnswer struct {
 	ArtistID            uint
 	MusicBrainzArtistID string
 	AnsweredAt          time.Time
+}
+
+// lastAnswerTimes returns when each artist's last answer for its current id
+// arrived.
+func lastAnswerTimes(db *gorm.DB) (map[uint]time.Time, error) {
+	var rows []mbLastAnswer
+	if err := db.Raw(`
+		SELECT l.artist_id, l.answered_at
+		FROM musicbrainz_artist_rels_last_answers l
+		JOIN artists a ON a.id = l.artist_id AND a.musicbrainz_artist_id = l.musicbrainz_artist_id`).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("read last musicbrainz answers: %w", err)
+	}
+	times := make(map[uint]time.Time, len(rows))
+	for _, r := range rows {
+		times[r.ArtistID] = r.AnsweredAt.UTC()
+	}
+	return times, nil
 }
 
 // lastAnswersPerStatement bounds one statement at 3 parameters a row, far

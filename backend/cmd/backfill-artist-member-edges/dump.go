@@ -140,7 +140,7 @@ func printPlan(w io.Writer, p catalog.MBArtistLinkPlan, digest string, exportedA
 	say(w, "Removals: %d, limit without --allow-many-removals: %d\nPlan digest: %s\n\n", len(p.Remove), p.RemovalLimit(), digest)
 }
 
-// printLinks marks what was stored after the download was made: the download
+// printLinks marks what was learned after the download was made: the download
 // cannot know it, so the plan may undo something newer than itself.
 func printLinks(w io.Writer, title string, links []catalog.MBArtistLink, exportedAt time.Time) {
 	say(w, "%s: %d\n", title, len(links))
@@ -154,6 +154,9 @@ func printLinks(w io.Writer, title string, links []catalog.MBArtistLink, exporte
 		}
 		if l.StoredAt.After(exportedAt) {
 			note += "  STORED AFTER THIS DOWNLOAD WAS MADE, on " + l.StoredAt.UTC().Format(time.DateOnly)
+		}
+		if l.AnsweredAt.After(exportedAt) {
+			note += "  MUSICBRAINZ ANSWERED WITHOUT THIS LINK AFTER THIS DOWNLOAD WAS MADE, on " + l.AnsweredAt.UTC().Format(time.DateOnly)
 		}
 		say(w, "  %-12s  %s (%d) / %s (%d)%s\n", l.Type, clean(l.SourceArtistName), l.SourceArtistID, clean(l.TargetArtistName), l.TargetArtistID, note)
 	}
