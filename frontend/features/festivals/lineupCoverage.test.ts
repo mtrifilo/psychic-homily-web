@@ -88,13 +88,23 @@ describe('showsDayHeadings', () => {
 
 describe('showsStageHeadings', () => {
   const main = { stage: 'Main stage' }
+  const second = { stage: 'Second stage' }
 
   it('shows stages at exactly half, and not just under', () => {
-    expect(showsStageHeadings([...rows(2, main), ...rows(2)])).toBe(true)
-    expect(showsStageHeadings([...rows(2, main), ...rows(3)])).toBe(false)
+    expect(showsStageHeadings([row(main), row(second), ...rows(2)])).toBe(true)
+    expect(showsStageHeadings([row(main), row(second), ...rows(3)])).toBe(false)
+  })
+
+  it('needs two different stages', () => {
+    expect(showsStageHeadings(rows(4, main))).toBe(false)
+    expect(
+      showsStageHeadings([row(main), row({ stage: ' Main stage ' }), row({ stage: ' ' })])
+    ).toBe(false)
   })
 
   it('treats a blank stage as not known', () => {
-    expect(showsStageHeadings(rows(2, { stage: ' ' }))).toBe(false)
+    expect(
+      showsStageHeadings([row(main), row(second), ...rows(3, { stage: ' ' })])
+    ).toBe(false)
   })
 })

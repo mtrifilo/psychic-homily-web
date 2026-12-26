@@ -30,7 +30,11 @@ export function showsDayHeadings(rows: readonly FestivalArtist[]): boolean {
   return days.size > 1 && isKnownForHalf(rows, (row) => Boolean(row.day_date))
 }
 
-/** Whether acts listed together read under stage headings. */
+/**
+ * Whether acts listed together read under stage headings: two or more stages,
+ * known for half.
+ */
 export function showsStageHeadings(rows: readonly FestivalArtist[]): boolean {
-  return isKnownForHalf(rows, (row) => Boolean(row.stage?.trim()))
+  const stages = new Set(rows.map((row) => row.stage?.trim()).filter(Boolean))
+  return stages.size > 1 && isKnownForHalf(rows, (row) => Boolean(row.stage?.trim()))
 }
