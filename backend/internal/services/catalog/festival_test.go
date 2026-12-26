@@ -768,7 +768,7 @@ func (suite *FestivalServiceIntegrationTestSuite) TestGetFestivalArtists_Headlin
 
 // A set-time edition reads like a source-order one: within a day, stated
 // headliners first, then the schedule (position). The stored set_time does not
-// sort, so a set after midnight stays last in its festival day.
+// sort: rows added with positions keep them.
 func (suite *FestivalServiceIntegrationTestSuite) TestGetFestivalArtists_SetTimeOrder() {
 	festival, err := suite.festivalService.CreateFestival(&contracts.CreateFestivalRequest{
 		Name: "Set Time Festival", SeriesSlug: "set-time-festival", EditionYear: 2026,
@@ -792,7 +792,7 @@ func (suite *FestivalServiceIntegrationTestSuite) TestGetFestivalArtists_SetTime
 	add("Yak Friday", "", friday, "19:00", intPtr(1))
 	add("Apple After Midnight", "", friday, "00:30", intPtr(3))
 	add("Xylo Opens Saturday", "", saturday, "14:00", intPtr(4))
-	suite.Equal(5, add("Banana Saturday", "", saturday, "15:00", nil).Position, "an omitted position goes after the last act")
+	add("Banana Saturday", "", saturday, "13:00", intPtr(5))
 
 	names := func(day string) []string {
 		lineup, err := suite.festivalService.GetFestivalArtists(festival.ID, &day)
@@ -806,12 +806,6 @@ func (suite *FestivalServiceIntegrationTestSuite) TestGetFestivalArtists_SetTime
 	suite.Equal([]string{"Mango Friday Headliner", "Zebra Opens Friday", "Yak Friday", "Apple After Midnight"}, names(friday))
 	suite.Equal([]string{"Xylo Opens Saturday", "Banana Saturday"}, names(saturday))
 
-	// An early set added without a position reads last until it is given one.
-	early := add("Late Addition", "", saturday, "13:00", nil)
-	suite.Equal([]string{"Xylo Opens Saturday", "Banana Saturday", "Late Addition"}, names(saturday))
-	_, err = suite.festivalService.UpdateLineupEntry(festival.ID, early.ID, &contracts.UpdateLineupEntryRequest{Position: intPtr(3)})
-	suite.Require().NoError(err)
-	suite.Equal([]string{"Late Addition", "Xylo Opens Saturday", "Banana Saturday"}, names(saturday))
 }
 
 // An act added without a position to a source-order edition goes after the

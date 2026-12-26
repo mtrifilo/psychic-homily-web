@@ -24,6 +24,7 @@ import {
   textOnlyLabel,
   type FestivalArtistInput,
 } from "../lib/festivalLineup";
+import { findOrCreateAct, isPlaceholderArtistName, type ResolvedAct } from "../lib/placeholderArtists";
 
 /** Festival venue entry from the input JSON. */
 interface FestivalVenueInput {
@@ -96,7 +97,7 @@ function previewArtists(artists: ArtistPreview[]): void {
         : yellow(`FUZZY ${conf} → "${a.resolved.name}" (ID: ${a.resolved.id})`);
       display.info(`    ${a.input.name} ${matchLabel}`);
     } else {
-      display.warn(`    ${a.input.name}: not found`);
+      display.warn(`    ${a.input.name}: ${unresolvedActNote(a.input.name)}`);
     }
   }
 }
@@ -643,17 +644,22 @@ export function linkErrorCount(result: FestivalResult): number {
  * An existing festival keeps its stored lineup_order: acts it already lists
  * keep their stored positions (a re-link answers 409), so taking the order
  * from this input would claim one the stored rows do not have. New acts
- * are sent with only an explicit position; without one the API puts an act
- * after the current last one unless the stored order is "unknown".
+ * are sent with only an explicit position; without one the API picks the place
+ * from the stored order (see lineupPosition).
  */
 function warnLineupOrderNotApplied(f: FestivalInput): void {
   if (f.lineup_order) {
     display.warn(
       `  "${f.name}" already exists: lineup_order "${f.lineup_order}" is not applied. ` +
         "New acts are linked with only the positions given explicitly; without one, " +
-        "an act goes after the current last act if the festival's stored order is source or set_time. In a set_time lineup, give each new act the position its set time needs.",
+        "an act goes after the current last act if the festival's stored order is source, and by its day_date and set_time if it is set_time (last with no set_time).",
     );
   }
+}
+
+/** What a confirmed run does with an act no artist was found for. */
+function unresolvedActNote(name: string): string {
+  return isPlaceholderArtistName(name) ? "will be created for the lineup" : "not found";
 }
 
 /**
@@ -674,7 +680,20 @@ async function linkArtists(
   const linkResults: ArtistLinkResult[] = [];
 
   for (const [index, artist] of artists.entries()) {
-    const resolved = artist.text_only ? null : await findArtist(artist.name);
+    let resolved: ResolvedAct | null;
+    try {
+      resolved = artist.text_only ? null : await findArtist(artist.name);
+      // Looks it up again first: an earlier entry may have created it, and
+      // `findArtist` remembers that there was none.
+      if (!resolved && !artist.text_only && isPlaceholderArtistName(artist.name)) {
+        resolved = await findOrCreateAct(client, artist.name, resolveArtistId);
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Unknown error";
+      display.error(`  Failed to create "${artist.name}": ${message}`);
+      linkResults.push({ name: artist.name, action: "error", error: message });
+      continue;
+    }
     if (!resolved && !artist.text_only) {
       display.warn(
         `Artist "${artist.name}" not found in database — skipping`,

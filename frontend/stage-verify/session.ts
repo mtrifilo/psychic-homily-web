@@ -16,6 +16,7 @@ import { waitForSession } from './sessionSignal'
 import { localSignInLink, ROLE_ACCOUNTS, stageSignInLink, type Minter, type SignedInRole } from './signin'
 import type { Role, Step } from './steps'
 import { isProductionHost, PRODUCTION_DOMAIN, STAGE_HOSTS, type Target } from './targets'
+import { hasStrayPlace, pinLocation, TEST_LOCATION_OPTIONS } from './testLocation'
 
 export type Theme = 'light' | 'dark'
 export type ViewportWidth = 1440 | 390
@@ -90,6 +91,8 @@ export interface RunFacts {
   invariants: Invariant[]
   screenshots: string[]
   addressesMasked: number
+  /** The page placed the visitor somewhere other than the test location; such evidence is never published. */
+  strayPlace: boolean
   video: string | null
   error: string | null
 }
@@ -150,6 +153,22 @@ async function blockProduction(context: BrowserContext, onProduction: (host: str
   )
 }
 
+/**
+ * The only way the driver creates a context: at the test location, before any
+ * page can load. The sign-in context needs it too, because what the app saves
+ * there is carried into the evidence runs.
+ */
+async function openContext(browser: Browser, options: BrowserContextOptions): Promise<BrowserContext> {
+  const context = await browser.newContext({ ...options, ...TEST_LOCATION_OPTIONS, serviceWorkers: 'block' })
+  try {
+    await pinLocation(context)
+  } catch (err) {
+    await closeQuietly(context)
+    throw err
+  }
+  return context
+}
+
 async function closeQuietly(context: BrowserContext): Promise<void> {
   await withDeadline(context.close(), CLOSE_TIMEOUT_MS, 'closing a browser context').catch(() => {})
 }
@@ -162,7 +181,7 @@ async function closeQuietly(context: BrowserContext): Promise<void> {
  */
 async function bootstrap(browser: Browser, role: Role, opts: SessionOptions, signal: AbortSignal): Promise<StorageState> {
   const { target, redactor } = opts
-  const context = await browser.newContext({ serviceWorkers: 'block' })
+  const context = await openContext(browser, {})
   let challenged = false
   context.on('response', response => {
     if (response.request().isNavigationRequest() && isFirewallChallenge(response.status(), response.headers())) challenged = true
@@ -296,6 +315,8 @@ async function landmarks(state: SequenceState): Promise<Landmark[]> {
       ]
     })
   })
+  // Read whole: a cut line no longer matches.
+  if (found.some(l => hasStrayPlace(l.text))) state.onStrayPlace()
   return found.map(l => ({ ...l, name: state.redactor.clip(l.name, 200), text: state.redactor.clip(l.text, LANDMARK_TEXT_MAX) }))
 }
 
@@ -321,6 +342,7 @@ export interface Observations {
   clientNavigationErrors: number
   bypassHeaderRequests: number
   productionNavigation: boolean
+  strayPlace: boolean
   /** null when the end screenshot was taken, else why not. */
   endShotProblem: string | null
 }
@@ -347,6 +369,7 @@ export function buildInvariants(o: Observations): Invariant[] {
     },
     { name: 'no page request carried the bypass header', pass: o.bypassHeaderRequests === 0, detail: `${o.bypassHeaderRequests} request(s)` },
     { name: 'the page never navigated to production', pass: !o.productionNavigation },
+    { name: 'the page placed the visitor nowhere but the test location', pass: !o.strayPlace },
     { name: 'the end screenshot was taken', pass: o.endShotProblem === null, detail: o.endShotProblem ?? undefined },
   ]
 }
@@ -364,11 +387,10 @@ async function runOne(
   const videoDir = join(opts.outDir, '.video-' + prefix)
   const facts = emptyFacts(spec, null)
   const viewport = VIEWPORTS[spec.width]
-  const context = await browser.newContext({
+  const context = await openContext(browser, {
     ...viewport,
     storageState: storage,
     colorScheme: spec.theme,
-    serviceWorkers: 'block',
     recordVideo: opts.video ? { dir: videoDir, size: viewport.viewport! } : undefined,
   })
   let productionNavigation = false
@@ -433,6 +455,9 @@ async function runOne(
       prefix,
       screenshots: facts.screenshots,
       addressesMasked: 0,
+      onStrayPlace: () => {
+        facts.strayPlace = true
+      },
       results: facts.steps,
       saved: new Map(),
       defaultTimeoutMs: opts.stepTimeoutMs,
@@ -473,6 +498,7 @@ async function runOne(
       clientNavigationErrors,
       bypassHeaderRequests,
       productionNavigation,
+      strayPlace: facts.strayPlace,
       endShotProblem,
     })
     facts.pass = stepsPassed && facts.invariants.every(i => i.pass)
@@ -481,7 +507,8 @@ async function runOne(
     facts.rateLimited = [...rateLimited].map(([url, count]) => ({ url, count }))
     const video = page.video()
     await closeQuietly(context)
-    if (video) {
+    // A video cannot be checked frame by frame, so a stray run keeps none.
+    if (video && !facts.strayPlace) {
       const file = `${prefix}.webm`
       renameSync(await video.path(), join(opts.outDir, file))
       facts.video = file
@@ -590,6 +617,7 @@ export function emptyFacts(spec: RunSpec, error: string | null): RunFacts {
     invariants: [],
     screenshots: [],
     addressesMasked: 0,
+    strayPlace: false,
     video: null,
     error,
   }

@@ -1085,81 +1085,50 @@ func extractPlaylistRows(doc *html.Node) []wfmuPlaylistRow {
 
 // findPlaylistTable finds the main playlist table in the DOM.
 // WFMU uses class="showlist" or id containing "playlist".
+//
+// Marks do not outrank position: the first subtree holding either a marked
+// table or one of 3 or more rows, other than the comments table, wins. Real
+// pages need that, because their song table is unmarked and the comment form
+// after it is class "playlistcommentsform".
 func findPlaylistTable(n *html.Node) *html.Node {
 	if n == nil {
 		return nil
 	}
+	table, _ := findPlaylistTableIn(n)
+	return table
+}
 
-	// Look for table elements
-	if n.Type == html.ElementNode && n.Data == "table" {
+// findPlaylistTableIn returns the playlist table of n's subtree, or nil and the
+// number of rows in the subtree. The count comes back with the search so that
+// nested tables do not each count the rows below them again.
+func findPlaylistTableIn(n *html.Node) (table *html.Node, rows int) {
+	isTable := n.Type == html.ElementNode && n.Data == "table"
+	id := getAttr(n, "id")
+	if isTable {
 		cls := getAttr(n, "class")
-		id := getAttr(n, "id")
 		if strings.Contains(cls, "showlist") ||
 			strings.Contains(cls, "playlist") ||
 			strings.Contains(id, "playlist") ||
 			strings.Contains(id, "showlist") {
-			return n
+			return n, 0
 		}
 	}
 
+	if n.Type == html.ElementNode && n.Data == "tr" {
+		rows = 1
+	}
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		if found := findPlaylistTable(c); found != nil {
-			return found
+		found, below := findPlaylistTableIn(c)
+		if found != nil {
+			return found, 0
 		}
+		rows += below
 	}
 
-	// If no specifically identified table found, look for any table with
-	// multiple rows containing track-like data (artist/track patterns).
-	return findLargestTable(n)
-}
-
-// findLargestTable finds the table with the most <tr> children as a fallback.
-func findLargestTable(n *html.Node) *html.Node {
-	var bestTable *html.Node
-	bestCount := 0
-
-	var walk func(*html.Node)
-	walk = func(node *html.Node) {
-		if node.Type == html.ElementNode && node.Data == "table" {
-			// Skip comments table
-			id := getAttr(node, "id")
-			if id == "comments-table" {
-				return
-			}
-
-			count := countTRChildren(node)
-			if count > bestCount {
-				bestCount = count
-				bestTable = node
-			}
-		}
-		for c := node.FirstChild; c != nil; c = c.NextSibling {
-			walk(c)
-		}
+	if isTable && id != "comments-table" && rows >= 3 {
+		return n, 0
 	}
-	walk(n)
-
-	// Only return if we found a table with a reasonable number of rows
-	if bestCount >= 3 {
-		return bestTable
-	}
-	return nil
-}
-
-// countTRChildren counts the number of <tr> elements in a subtree.
-func countTRChildren(n *html.Node) int {
-	count := 0
-	var walk func(*html.Node)
-	walk = func(node *html.Node) {
-		if node.Type == html.ElementNode && node.Data == "tr" {
-			count++
-		}
-		for c := node.FirstChild; c != nil; c = c.NextSibling {
-			walk(c)
-		}
-	}
-	walk(n)
-	return count
+	return nil, rows
 }
 
 // parsePlaylistTR extracts track data from a single <tr> element.

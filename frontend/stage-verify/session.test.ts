@@ -32,6 +32,7 @@ const healthy: Observations = {
   clientNavigationErrors: 0,
   bypassHeaderRequests: 0,
   productionNavigation: false,
+  strayPlace: false,
   endShotProblem: null,
 }
 
@@ -54,6 +55,7 @@ describe('buildInvariants', () => {
     ['a client-side navigation error', { clientNavigationErrors: 1 }, 'no client-side navigation answered an error'],
     ['the bypass header on a page request', { bypassHeaderRequests: 1 }, 'no page request carried the bypass header'],
     ['a navigation to production', { productionNavigation: true }, 'the page never navigated to production'],
+    ['a page that places the visitor elsewhere', { strayPlace: true }, 'the page placed the visitor nowhere but the test location'],
     ['a missing end screenshot', { endShotProblem: 'mask missing' }, 'the end screenshot was taken'],
   ])('fails on %s', (_, observed, name) => {
     expect(failing(observed as Partial<Observations>)).toEqual([name])

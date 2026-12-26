@@ -10,6 +10,7 @@ import { filesOfMerge, hasCommit, headSha, isAncestor, mainLineSince, mergedPr, 
 import { parseSeedResult, SEED_KEYS } from './seedValues'
 import { ShellError, type Shell } from './shell'
 import { stageServes, type StageWait } from './stageServes'
+import { publishProblems } from './testLocation'
 
 /**
  * post-merge: the stage check after a user-facing pull request merges. Given
@@ -220,7 +221,8 @@ async function runOne(run: Affected<Entry>['run'][number], seed: string | Error 
   outcome.exit = timedOut || exit === null ? 1 : exit
   outcome.runs = readRuns(dir, say)
   for (const file of [...outcome.runs.filter(r => r.pass).flatMap(r => r.screenshots), 'facts.json']) {
-    if (!existsSync(join(dir, file))) continue
+    // A facts file no run could be read from is no evidence.
+    if (!outcome.runs.length || !existsSync(join(dir, file))) continue
     const name = `${entry.name.replace(/\./g, '-')}--${file}`
     copyFileSync(join(dir, file), join(outDir, 'publish', name))
     outcome.published.set(file, name)
@@ -296,6 +298,15 @@ export async function postMerge(o: PostMergeOptions, d: PostMergeDeps): Promise<
     process.off('SIGTERM', onSignal)
     clean()
     release()
+  }
+
+  const unpublishable = publishProblems(join(o.outDir, 'publish'))
+  if (outcomes.some(x => x.published.size) && unpublishable.length) {
+    // The comment quotes the runs' details, so it goes the way of the files.
+    rmSync(join(o.outDir, 'publish'), { recursive: true, force: true })
+    for (const problem of unpublishable) say(problem)
+    say(`STOPPED: the evidence shows where this computer is, so there is no publish folder and no comment. Do not publish anything from ${o.outDir}; find where the page got the place and fix it in stage-verify/testLocation.ts`)
+    return { exit: 1, comment: null }
   }
 
   const comment = renderComment({ pr, repo, date: d.now(), served, instance: o.instance, seeds, outcomes, uncovered: affected.uncovered })

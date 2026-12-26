@@ -11,6 +11,7 @@ import {
   SET_TYPE_VOCABULARY_CSV,
 } from "../lib/setType";
 import type { SetType } from "../lib/setType";
+import { findOrCreateAct, isPlaceholderArtistName } from "../lib/placeholderArtists";
 
 /** Show artist entry from the input JSON. */
 export interface ShowArtistInput {
@@ -233,10 +234,10 @@ export function headlinerCollisions(
   if (!existingHeadliner) return [];
   const collisions: Array<{ added: string; existing: string }> = [];
   for (const addition of additions) {
-    if (!addition.resolved || alreadyLinked.has(addition.resolved.id)) continue;
+    if (addition.resolved ? alreadyLinked.has(addition.resolved.id) : !isPlaceholderArtistName(addition.input.name)) continue;
     if (!claimsHeadlineSlot(addition.role, addition.input.is_headliner)) continue;
     collisions.push({
-      added: addition.resolved.name,
+      added: addition.resolved?.name ?? addition.input.name,
       existing: existingHeadliner.name,
     });
   }
@@ -404,6 +405,11 @@ export async function addArtistsToShow(
   let notFoundCount = 0;
 
   for (const r of resolutions) {
+    const roleTag = r.role
+      ? ` [${r.role}]`
+      : r.input.is_headliner
+        ? " [headliner]"
+        : "";
     if (r.resolved) {
       if (existingArtistIds.has(r.resolved.id)) {
         display.info(
@@ -428,14 +434,12 @@ export async function addArtistsToShow(
             : yellow(
                 `FUZZY ${conf} -> "${r.resolved.name}" (ID: ${r.resolved.id})`,
               );
-        const roleTag = r.role
-          ? ` [${r.role}]`
-          : r.input.is_headliner
-            ? " [headliner]"
-            : "";
         display.info(`  ${green("ADD")} ${r.input.name} ${matchLabel}${roleTag}`);
         addCount++;
       }
+    } else if (isPlaceholderArtistName(r.input.name)) {
+      display.info(`  ${green("CREATE")} ${r.input.name} for the bill${roleTag}`);
+      addCount++;
     } else {
       display.warn(`  ${r.input.name} — not found in database`);
       notFoundCount++;
@@ -485,6 +489,16 @@ export async function addArtistsToShow(
 
   // Add new artists
   for (const r of resolutions) {
+    if (!r.resolved && isPlaceholderArtistName(r.input.name)) {
+      try {
+        r.resolved = await findOrCreateAct(client, r.input.name, resolveArtistId);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Unknown error";
+        display.error(`  Failed to create "${r.input.name}": ${message}`);
+        results.push({ name: r.input.name, action: "error", error: message });
+        continue;
+      }
+    }
     if (!r.resolved) {
       results.push({ name: r.input.name, action: "not_found" });
       continue;
