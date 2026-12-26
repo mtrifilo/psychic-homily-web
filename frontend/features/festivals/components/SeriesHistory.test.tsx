@@ -15,8 +15,8 @@ function makeComparison(
   return {
     series_slug: 'form-arcosanti',
     editions: [
-      { festival_id: 10, name: 'FORM 2023', slug: 'form-2023', year: 2023, artist_count: 30 },
-      { festival_id: 11, name: 'FORM 2024', slug: 'form-2024', year: 2024, artist_count: 40 },
+      { festival_id: 10, name: 'FORM 2023', slug: 'form-2023', year: 2023, artist_count: 30, cancelled: false },
+      { festival_id: 11, name: 'FORM 2024', slug: 'form-2024', year: 2024, artist_count: 40, cancelled: false },
     ],
     returning_artists: [
       {
@@ -28,6 +28,7 @@ function makeComparison(
     newcomers: [
       { artist: { id: 2, name: 'Newbie', slug: 'newbie' }, tier: 'not_stated' },
     ],
+    compared_year: 2024,
     retention_rate: 0.5,
     lineup_growth: 0.33,
     ...overrides,
@@ -82,6 +83,40 @@ describe('SeriesHistory', () => {
       />
     )
     expect(container.firstChild).toBeNull()
+  })
+
+  it('names the newcomers by the compared year, not by a later cancelled one', () => {
+    const data = makeComparison()
+    data.editions.push({
+      festival_id: 12, name: 'FORM 2025', slug: 'form-2025', year: 2025, artist_count: 20, cancelled: true,
+    })
+    mockUseSeries.mockReturnValue({ data, isLoading: false })
+    render(
+      <SeriesHistory
+        seriesSlug="form-arcosanti"
+        editions={[{ year: 2023 }, { year: 2024 }, { year: 2025 }]}
+      />
+    )
+    expect(screen.getByText('2024 newcomers (1)')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /2025/ })).toBeInTheDocument()
+  })
+
+  it('states no figures when there was nothing to compare', () => {
+    mockUseSeries.mockReturnValue({
+      data: makeComparison({
+        compared_year: null, newcomers: [], retention_rate: 0, lineup_growth: 0,
+      }),
+      isLoading: false,
+    })
+    render(
+      <SeriesHistory
+        seriesSlug="form-arcosanti"
+        editions={[{ year: 2023 }, { year: 2024 }]}
+      />
+    )
+    expect(screen.queryByText(/Retention/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Lineup Growth/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/newcomers/)).not.toBeInTheDocument()
   })
 
   it('renders editions, metrics, returning artists, and newcomers', () => {
@@ -164,7 +199,7 @@ describe('SeriesHistory', () => {
   it('shows a year with no stored acts by its year alone', () => {
     const [first, second] = makeComparison().editions
     mockUseSeries.mockReturnValue({
-      data: makeComparison({ editions: [{ ...first, artist_count: 0 }, second] }),
+      data: makeComparison({ editions: [{ ...first, artist_count: 0, cancelled: false }, second] }),
       isLoading: false,
     })
     render(

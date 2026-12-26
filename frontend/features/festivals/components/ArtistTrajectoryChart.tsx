@@ -44,8 +44,9 @@ function StatedLevel({ tier }: { tier: string }) {
 }
 
 function AppearanceRows({ data }: { data: ArtistTrajectory }) {
-  // The API answers oldest first; the page reads newest first.
-  const newestFirst = [...data.appearances].reverse()
+  // The API answers oldest first; the page reads newest first. It also lists
+  // cancelled appearances, which are not appearances and not in the total.
+  const newestFirst = data.appearances.filter((entry) => !entry.cancelled).reverse()
   return (
     <>
       <div className="flex items-baseline gap-4 pb-1.5 border-b border-border/60 text-xs uppercase tracking-[0.08em] text-muted-foreground">

@@ -606,8 +606,10 @@ func (s *FestivalIntelligenceService) GetArtistFestivalTrajectory(artistID uint)
 
 // GetSeriesComparison compares editions of a recurring festival series,
 // showing returning artists, newcomers, and retention metrics. Cancelled
-// editions are listed and marked, and compared with nothing: the newcomers,
-// retention and growth are those of the last two editions that took place.
+// editions are listed and marked, and compared with nothing. The figures are
+// about ComparedYear, the latest year not cancelled: newcomers are its artists
+// from no earlier year, retention and growth set it against the year before it
+// that was not cancelled either.
 func (s *FestivalIntelligenceService) GetSeriesComparison(seriesSlug string, years []int) (*contracts.SeriesComparison, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
@@ -750,12 +752,14 @@ func (s *FestivalIntelligenceService) GetSeriesComparison(seriesSlug string, yea
 	// Find newcomers (artists in latest year but no previous year)
 	var latestSet, previousSet map[uint]string
 	previousArtists := make(map[uint]bool)
+	var comparedYear *int
+	var earlierYears []int
 	if n := len(comparedYears); n >= 2 {
-		latestSet = editionSets[comparedYears[n-1]]
+		comparedYear, earlierYears = &comparedYears[n-1], comparedYears[:n-1]
+		latestSet = editionSets[*comparedYear]
 		previousSet = editionSets[comparedYears[n-2]]
-		comparedYears = comparedYears[:n-1]
 	}
-	for _, y := range comparedYears {
+	for _, y := range earlierYears {
 		for aid := range editionSets[y] {
 			previousArtists[aid] = true
 		}
@@ -812,6 +816,7 @@ func (s *FestivalIntelligenceService) GetSeriesComparison(seriesSlug string, yea
 	return &contracts.SeriesComparison{
 		SeriesSlug:       seriesSlug,
 		Editions:         editions,
+		ComparedYear:     comparedYear,
 		ReturningArtists: returningArtists,
 		Newcomers:        newcomers,
 		RetentionRate:    retentionRate,

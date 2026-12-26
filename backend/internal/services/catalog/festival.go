@@ -93,6 +93,9 @@ func (s *FestivalService) CreateFestival(req *contracts.CreateFestivalRequest) (
 		return nil, apperrors.ErrFestivalInvalidLineupOrder(req.LineupOrder)
 	}
 
+	if !status.IsValid() {
+		return nil, apperrors.ErrFestivalInvalidStatus(req.Status)
+	}
 	newStatus := string(status)
 	cancelledSource, _, err := editionCancellationUpdate(&catalogm.Festival{}, &contracts.UpdateFestivalRequest{
 		Status: &newStatus, CancelledSourceURL: req.CancelledSourceURL,
@@ -451,7 +454,27 @@ func (s *FestivalService) UpdateFestival(festivalID uint, req *contracts.UpdateF
 	if req.FlyerURL != nil {
 		updates["flyer_url"] = *req.FlyerURL
 	}
+	if req.StartDate != nil || req.EndDate != nil {
+		start, end := festival.StartDate, festival.EndDate
+		if req.StartDate != nil {
+			start = *req.StartDate
+		}
+		if req.EndDate != nil {
+			end = *req.EndDate
+		}
+		days, err := festivalCancelledDays(s.db, festivalID)
+		if err != nil {
+			return nil, err
+		}
+		if err := checkCancelledDays(start, end, days); err != nil {
+			return nil, err
+		}
+	}
 	if req.Status != nil {
+		// A stored value outside the vocabulary may be sent back unchanged.
+		if status := catalogm.FestivalStatus(*req.Status); status != festival.Status && !status.IsValid() {
+			return nil, apperrors.ErrFestivalInvalidStatus(*req.Status)
+		}
 		updates["status"] = *req.Status
 	}
 	if req.Social != nil {
@@ -1167,9 +1190,11 @@ func (s *FestivalService) buildDetailResponse(festival *catalogm.Festival) (*con
 	s.db.Table("festival_artists").Where("festival_id = ?", festival.ID).Distinct("artist_id").Count(&artistCount)
 
 	var notCancelledCount int64
-	s.db.Table("festival_artists_not_cancelled").Where("festival_id = ?", festival.ID).Distinct("artist_id").Count(&notCancelledCount)
+	if err := s.db.Table("festival_artists_not_cancelled").Where("festival_id = ?", festival.ID).Distinct("artist_id").Count(&notCancelledCount).Error; err != nil {
+		return nil, fmt.Errorf("failed to count the acts that were not cancelled: %w", err)
+	}
 
-	cancelledDays, err := s.festivalCancelledDays(festival.ID)
+	cancelledDays, err := festivalCancelledDays(s.db, festival.ID)
 	if err != nil {
 		return nil, err
 	}

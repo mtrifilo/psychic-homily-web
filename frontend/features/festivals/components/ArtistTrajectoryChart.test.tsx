@@ -15,8 +15,8 @@ function makeTrajectory(overrides: Partial<ArtistTrajectory> = {}): ArtistTrajec
   return {
     artist: { id: 1, name: 'Test Artist', slug: 'test-artist' },
     appearances: [
-      { festival_slug: 'sxsw-2024', festival_name: 'SXSW 2024', year: 2024, tier: 'not_stated' },
-      { festival_slug: 'pitchfork-2023', festival_name: 'Pitchfork 2023', year: 2023, tier: 'opener' },
+      { festival_slug: 'sxsw-2024', festival_name: 'SXSW 2024', year: 2024, tier: 'not_stated', cancelled: false },
+      { festival_slug: 'pitchfork-2023', festival_name: 'Pitchfork 2023', year: 2023, tier: 'opener', cancelled: false },
     ],
     best_tier: 'not_stated',
     total_appearances: 2,
@@ -48,14 +48,25 @@ describe('ArtistTrajectoryChart', () => {
     expect(screen.getByText('Pitchfork 2023')).toBeInTheDocument()
   })
 
+  it('lists only the appearances its total counts', () => {
+    const data = makeTrajectory()
+    data.appearances.push({
+      festival_slug: 'off-2025', festival_name: 'Off 2025', year: 2025, tier: 'not_stated', cancelled: true,
+    })
+    mockUseTrajectory.mockReturnValue({ data, isLoading: false })
+    renderWithProviders(<ArtistTrajectoryChart artistIdOrSlug={1} />)
+    expect(screen.queryByText('Off 2025')).not.toBeInTheDocument()
+    expect(screen.getByText('2 festival appearances')).toBeInTheDocument()
+  })
+
   it('follows the festival name with a stated level, and says nothing when none is stated', () => {
     mockUseTrajectory.mockReturnValue({
       data: makeTrajectory({
         appearances: [
-          { festival_slug: 'a-2022', festival_name: 'A 2022', year: 2022, tier: 'opener' },
-          { festival_slug: 'b-2023', festival_name: 'B 2023', year: 2023, tier: 'dj' },
-          { festival_slug: 'c-2024', festival_name: 'C 2024', year: 2024, tier: 'not_stated' },
-          { festival_slug: 'd-2025', festival_name: 'D 2025', year: 2025, tier: 'headliner' },
+          { festival_slug: 'a-2022', festival_name: 'A 2022', year: 2022, tier: 'opener', cancelled: false },
+          { festival_slug: 'b-2023', festival_name: 'B 2023', year: 2023, tier: 'dj', cancelled: false },
+          { festival_slug: 'c-2024', festival_name: 'C 2024', year: 2024, tier: 'not_stated', cancelled: false },
+          { festival_slug: 'd-2025', festival_name: 'D 2025', year: 2025, tier: 'headliner', cancelled: false },
         ],
         total_appearances: 4,
       }),

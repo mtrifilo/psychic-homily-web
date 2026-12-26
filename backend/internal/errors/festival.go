@@ -43,6 +43,9 @@ const (
 	// CodeFestivalInvalidLineupOrder indicates a festival lineup_order that is
 	// not "source", "set_time" or "unknown".
 	CodeFestivalInvalidLineupOrder = "FESTIVAL_INVALID_LINEUP_ORDER"
+	// CodeFestivalInvalidStatus indicates a status outside
+	// catalog.FestivalStatus.
+	CodeFestivalInvalidStatus = "FESTIVAL_INVALID_STATUS"
 	// CodeFestivalInvalidCancellation indicates a cancellation with no usable
 	// source URL, a source on an edition that is not cancelled, or a cancelled
 	// day outside the festival's dates.
@@ -178,6 +181,14 @@ func ErrFestivalInvalidLineupOrder(order string) *FestivalError {
 	return &FestivalError{
 		Code:    CodeFestivalInvalidLineupOrder,
 		Message: fmt.Sprintf("invalid lineup_order %q: must be source, set_time or unknown", order),
+	}
+}
+
+// ErrFestivalInvalidStatus creates an error for an unknown festival status.
+func ErrFestivalInvalidStatus(status string) *FestivalError {
+	return &FestivalError{
+		Code:    CodeFestivalInvalidStatus,
+		Message: fmt.Sprintf("invalid status %q: give announced, confirmed, cancelled or completed", status),
 	}
 }
 

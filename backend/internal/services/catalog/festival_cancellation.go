@@ -3,6 +3,7 @@ package catalog
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -78,7 +79,8 @@ func editionCancellationUpdate(festival *catalogm.Festival, req *contracts.Updat
 }
 
 // CancelFestivalDay marks one day of a festival as cancelled, or replaces the
-// source of a day already marked. No act needs to be dated to the day.
+// source of a day already marked. No act needs to be dated to the day. The last
+// day left standing is refused; see checkCancelledDays.
 func (s *FestivalService) CancelFestivalDay(festivalID uint, dayDate, sourceURL string) (*contracts.FestivalCancelledDayResponse, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
@@ -91,28 +93,70 @@ func (s *FestivalService) CancelFestivalDay(festivalID uint, dayDate, sourceURL 
 		return nil, apperrors.ErrFestivalInvalidDayDate(dayDate)
 	}
 
-	var festival catalogm.Festival
-	if err := s.db.First(&festival, festivalID).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, apperrors.ErrFestivalNotFound(festivalID)
+	err = s.db.Transaction(func(tx *gorm.DB) error {
+		// The lock keeps two marks from each seeing the other's day as standing.
+		var festival catalogm.Festival
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&festival, festivalID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return apperrors.ErrFestivalNotFound(festivalID)
+			}
+			return fmt.Errorf("failed to get festival: %w", err)
 		}
-		return nil, fmt.Errorf("failed to get festival: %w", err)
-	}
-	start, end := formatDateString(festival.StartDate), formatDateString(festival.EndDate)
-	if dayDate < start || dayDate > end {
-		return nil, apperrors.ErrFestivalInvalidCancellation(
-			fmt.Sprintf("%s is not a day of this festival, which runs %s to %s", dayDate, start, end))
-	}
+		days, err := festivalCancelledDays(tx, festivalID)
+		if err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(days, func(d contracts.FestivalCancelledDayResponse) bool { return d.DayDate == dayDate }) {
+			days = append(days, contracts.FestivalCancelledDayResponse{DayDate: dayDate})
+		}
+		if err := checkCancelledDays(festival.StartDate, festival.EndDate, days); err != nil {
+			return err
+		}
 
-	day := &catalogm.FestivalCancelledDay{FestivalID: festivalID, DayDate: dayDate, SourceURL: source}
-	err = s.db.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "festival_id"}, {Name: "day_date"}},
-		DoUpdates: clause.AssignmentColumns([]string{"source_url"}),
-	}).Create(day).Error
+		day := &catalogm.FestivalCancelledDay{FestivalID: festivalID, DayDate: dayDate, SourceURL: source}
+		err = tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "festival_id"}, {Name: "day_date"}},
+			DoUpdates: clause.AssignmentColumns([]string{"source_url"}),
+		}).Create(day).Error
+		if err != nil {
+			return fmt.Errorf("failed to mark the festival day cancelled: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to mark the festival day cancelled: %w", err)
+		return nil, err
 	}
 	return &contracts.FestivalCancelledDayResponse{DayDate: dayDate, SourceURL: source}, nil
+}
+
+// checkCancelledDays checks a festival's cancelled days against its dates: each
+// is one of its days, and at least one day is left. When none is, the edition
+// did not take place, and only the edition's own mark reaches acts with no
+// known day.
+func checkCancelledDays(startDate, endDate string, cancelled []contracts.FestivalCancelledDayResponse) error {
+	if len(cancelled) == 0 {
+		return nil
+	}
+	start, end := formatDateString(startDate), formatDateString(endDate)
+	for _, day := range cancelled {
+		if day.DayDate < start || day.DayDate > end {
+			return apperrors.ErrFestivalInvalidCancellation(
+				fmt.Sprintf("cancelled day %s is outside the festival's dates, %s to %s", day.DayDate, start, end))
+		}
+	}
+	first, err := time.Parse(time.DateOnly, start)
+	if err != nil {
+		return fmt.Errorf("failed to read the festival's start date: %w", err)
+	}
+	last, err := time.Parse(time.DateOnly, end)
+	if err != nil {
+		return fmt.Errorf("failed to read the festival's end date: %w", err)
+	}
+	if len(cancelled) >= int(last.Sub(first).Hours()/24)+1 {
+		return apperrors.ErrFestivalInvalidCancellation(
+			"that would cancel every day of the festival: set its status to cancelled instead")
+	}
+	return nil
 }
 
 // RestoreFestivalDay removes a day's cancelled mark. Marks on that day's acts
@@ -135,9 +179,9 @@ func (s *FestivalService) RestoreFestivalDay(festivalID uint, dayDate string) er
 }
 
 // festivalCancelledDays lists a festival's cancelled days, first day first.
-func (s *FestivalService) festivalCancelledDays(festivalID uint) ([]contracts.FestivalCancelledDayResponse, error) {
+func festivalCancelledDays(db *gorm.DB, festivalID uint) ([]contracts.FestivalCancelledDayResponse, error) {
 	var days []catalogm.FestivalCancelledDay
-	if err := s.db.Where("festival_id = ?", festivalID).Order("day_date").Find(&days).Error; err != nil {
+	if err := db.Where("festival_id = ?", festivalID).Order("day_date").Find(&days).Error; err != nil {
 		return nil, fmt.Errorf("failed to get cancelled festival days: %w", err)
 	}
 	responses := make([]contracts.FestivalCancelledDayResponse, len(days))

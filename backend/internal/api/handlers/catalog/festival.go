@@ -732,7 +732,10 @@ func (h *FestivalHandler) CancelFestivalDayHandler(ctx context.Context, req *Can
 	if h.auditLogService != nil {
 		user := middleware.GetUserFromContext(ctx)
 		servicesshared.SubmitAuditWrite("audit_log", func() {
-			h.auditLogService.LogAction(user.ID, "cancel_festival_day", "festival", festivalID, nil)
+			h.auditLogService.LogAction(user.ID, "cancel_festival_day", "festival", festivalID, map[string]interface{}{
+				"day_date":   day.DayDate,
+				"source_url": day.SourceURL,
+			})
 		})
 	}
 
@@ -759,7 +762,9 @@ func (h *FestivalHandler) RestoreFestivalDayHandler(ctx context.Context, req *Re
 	if h.auditLogService != nil {
 		user := middleware.GetUserFromContext(ctx)
 		servicesshared.SubmitAuditWrite("audit_log", func() {
-			h.auditLogService.LogAction(user.ID, "restore_festival_day", "festival", festivalID, nil)
+			h.auditLogService.LogAction(user.ID, "restore_festival_day", "festival", festivalID, map[string]interface{}{
+				"day_date": req.DayDate,
+			})
 		})
 	}
 

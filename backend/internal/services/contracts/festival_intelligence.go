@@ -73,6 +73,7 @@ type ArtistTrajectory struct {
 type SeriesComparison struct {
 	SeriesSlug       string            `json:"series_slug"`
 	Editions         []SeriesEdition   `json:"editions"`
+	ComparedYear     *int              `json:"compared_year" doc:"The latest year whose edition was not cancelled: the newcomers, retention and growth are this year's. Null when fewer than two such years were asked for, and those figures then mean nothing."`
 	ReturningArtists []ReturningArtist `json:"returning_artists"`
 	Newcomers        []SeriesNewcomer  `json:"newcomers"`
 	RetentionRate    float64           `json:"retention_rate"`

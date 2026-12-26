@@ -413,6 +413,12 @@ func (s *RevisionService) Rollback(ctx context.Context, revisionID uint, adminUs
 			delete(updates, field)
 			refusals[field] = changedSinceReason
 		}
+		var clearedSource *adminm.FieldChange
+		if revision.EntityType == "festival" {
+			if clearedSource, err = pairCancellationSource(tx, revision.EntityID, updates, refusals); err != nil {
+				return err
+			}
+		}
 		if len(refusals) == len(fieldOrder) {
 			return errNothingRestorable(fieldOrder, refusals)
 		}
@@ -421,6 +427,9 @@ func (s *RevisionService) Rollback(ctx context.Context, revisionID uint, adminUs
 		rollbackChanges = make([]adminm.FieldChange, 0, len(fieldOrder))
 		for _, field := range fieldOrder {
 			if _, refused := refusals[field]; refused {
+				continue
+			}
+			if clearedSource != nil && field == cancelledSourceField {
 				continue
 			}
 			applied = append(applied, field)
@@ -432,6 +441,10 @@ func (s *RevisionService) Rollback(ctx context.Context, revisionID uint, adminUs
 				// this old_value is always the entity's own. revisiondiff
 				// masks it for every non-admin reader.
 			}.WithOldValueWithheld(false))
+		}
+		if clearedSource != nil {
+			applied = append(applied, clearedSource.Field)
+			rollbackChanges = append(rollbackChanges, clearedSource.WithOldValueWithheld(false))
 		}
 		result = &contracts.RollbackResult{
 			AppliedFields: applied,
@@ -455,9 +468,6 @@ func (s *RevisionService) Rollback(ctx context.Context, revisionID uint, adminUs
 		// derivation this cannot make refuses the rollback rather than degrading
 		// it, and nothing is applied.
 		applyDerivedLocation(tx, revision.EntityType, revision.EntityID, updates)
-		if revision.EntityType == "festival" {
-			pairCancellationSource(updates)
-		}
 
 		updates["updated_at"] = time.Now()
 		return applyRollbackUpdate(ctx, tx, revision, updates)
@@ -489,19 +499,61 @@ func (s *RevisionService) Rollback(ctx context.Context, revisionID uint, adminUs
 	return result, nil
 }
 
-// pairCancellationSource keeps a festival rollback inside the rule its table
-// checks: an edition has a cancellation source only while its status is
-// cancelled, and an absent source is NULL, never "". A rollback that takes the
-// edition out of cancelled therefore clears the source too, whether or not the
-// revision recorded it.
-func pairCancellationSource(updates map[string]interface{}) {
-	const field = "cancelled_source_url"
-	if status, restored := updates["status"]; restored && status != string(catalogm.FestivalStatusCancelled) {
-		updates[field] = nil
+// cancelledSourceField is festivals.cancelled_source_url, which the table allows
+// only while the festival's status is cancelled.
+const cancelledSourceField = "cancelled_source_url"
+
+// sourceWithoutCancelledReason is the sentence an admin reads beside a
+// cancellation source that cannot come back on its own.
+const sourceWithoutCancelledReason = "the festival is not cancelled, and only a cancelled festival has a cancellation source"
+
+// pairCancellationSource fits a festival rollback to the rule its table checks:
+// a cancellation source goes only with the cancelled status, and an absent one
+// is NULL, never "". It judges the status the row will have after the write.
+//
+// Without the cancelled status, a source the revision would restore is refused,
+// and a source the row still holds is cleared. The clearing is a change like
+// any other, so it is returned for the caller to report and record, whether or
+// not the revision named the field.
+//
+// tx must hold the festival's row lock.
+func pairCancellationSource(tx *gorm.DB, festivalID uint, updates map[string]interface{}, refusals map[string]string) (*adminm.FieldChange, error) {
+	restoredStatus, statusRestored := updates["status"]
+	restoredSource, sourceRestored := updates[cancelledSourceField]
+	if !statusRestored && !sourceRestored {
+		return nil, nil
 	}
-	if source, restored := updates[field]; restored && source == "" {
-		updates[field] = nil
+	if sourceRestored && restoredSource == "" {
+		restoredSource = nil
+		updates[cancelledSourceField] = nil
 	}
+
+	var held struct {
+		Status             string
+		CancelledSourceURL *string
+	}
+	if err := tx.Table("festivals").Select("status", cancelledSourceField).
+		Where("id = ?", festivalID).Take(&held).Error; err != nil {
+		return nil, fmt.Errorf("failed to read the festival's cancellation: %w", err)
+	}
+	status := interface{}(held.Status)
+	if statusRestored {
+		status = restoredStatus
+	}
+	if status == string(catalogm.FestivalStatusCancelled) {
+		return nil, nil
+	}
+
+	if restoredSource != nil {
+		delete(updates, cancelledSourceField)
+		refusals[cancelledSourceField] = sourceWithoutCancelledReason
+	}
+	if held.CancelledSourceURL == nil {
+		return nil, nil
+	}
+	updates[cancelledSourceField] = nil
+	delete(refusals, cancelledSourceField)
+	return &adminm.FieldChange{Field: cancelledSourceField, OldValue: *held.CancelledSourceURL, NewValue: ""}, nil
 }
 
 // changedSinceReason is the sentence an admin reads beside a field the entity no

@@ -108,6 +108,18 @@ func (s *FestivalMultiDaySuite) TestCancelDay() {
 	s.Equal(1, detail.ArtistCount)
 	s.Equal(1, detail.CancelledArtistCount)
 
+	// With every day off, the edition is what was cancelled.
+	_, err = s.svc.CancelFestivalDay(fest, sunday, cancelSource)
+	s.requireCode(err, apperrors.CodeFestivalInvalidCancellation)
+	// New dates must leave a day standing and keep the marked days.
+	for _, dates := range [][2]string{{friday, saturday}, {saturday, sunday}} {
+		_, err = s.svc.UpdateFestival(fest, &contracts.UpdateFestivalRequest{StartDate: &dates[0], EndDate: &dates[1]})
+		s.requireCode(err, apperrors.CodeFestivalInvalidCancellation)
+	}
+	start, end := friday, "2026-06-15"
+	_, err = s.svc.UpdateFestival(fest, &contracts.UpdateFestivalRequest{StartDate: &start, EndDate: &end})
+	s.Require().NoError(err)
+
 	// Removing and re-adding a lineup row does not touch the day.
 	s.Require().NoError(s.svc.RemoveLineupEntry(fest, row.ID))
 	s.True(s.play(fest, act, saturday, "").Cancelled)
@@ -121,7 +133,7 @@ func (s *FestivalMultiDaySuite) TestCancelDay() {
 
 	for _, tc := range []struct{ day, source, code string }{
 		{"2026-06-11", cancelSource, apperrors.CodeFestivalInvalidCancellation},
-		{"2026-06-15", cancelSource, apperrors.CodeFestivalInvalidCancellation},
+		{"2026-06-16", cancelSource, apperrors.CodeFestivalInvalidCancellation},
 		{friday, "", apperrors.CodeFestivalInvalidCancellation},
 		{friday, "javascript:alert(1)", apperrors.CodeFestivalInvalidCancellation},
 		{"Friday", cancelSource, apperrors.CodeFestivalInvalidDayDate},
@@ -177,6 +189,26 @@ func (s *FestivalMultiDaySuite) TestCancelEdition_StoredWithNoSourceStaysEditabl
 	s.Require().NoError(err)
 	s.Equal("cancelled", detail.Status)
 	s.Nil(detail.CancelledSourceURL)
+}
+
+// Only the exact word cancels an edition, so a near spelling is refused.
+func (s *FestivalMultiDaySuite) TestFestivalStatus_IsFromTheVocabulary() {
+	fest := s.festival("Status Fest", "status-fest", 2026)
+	s.cancelEdition(fest)
+	for _, status := range []string{"canceled", "Cancelled", ""} {
+		_, err := s.svc.UpdateFestival(fest, &contracts.UpdateFestivalRequest{Status: &status})
+		s.requireCode(err, apperrors.CodeFestivalInvalidStatus)
+	}
+	_, err := s.svc.CreateFestival(&contracts.CreateFestivalRequest{
+		Name: "Bad Status", SeriesSlug: "bad-status", EditionYear: 2026, StartDate: friday, EndDate: sunday, Status: "Cancelled",
+	})
+	s.requireCode(err, apperrors.CodeFestivalInvalidStatus)
+
+	// A value stored before the rule does not block another edit.
+	s.Require().NoError(s.db.Exec("UPDATE festivals SET status = 'postponed', cancelled_source_url = NULL WHERE id = ?", fest).Error)
+	postponed, name := "postponed", "Status Fest 2026"
+	_, err = s.svc.UpdateFestival(fest, &contracts.UpdateFestivalRequest{Status: &postponed, Name: &name})
+	s.Require().NoError(err)
 }
 
 func (s *FestivalMultiDaySuite) TestCreateCancelledEdition() {
@@ -325,12 +357,31 @@ func (s *FestivalMultiDaySuite) TestConnections_CancelledFestivalIsNotShared() {
 	s.Empty(overlap.SharedArtists)
 	s.Equal(2, overlap.AOnlyCount)
 	s.Zero(overlap.BOnlyCount)
+}
 
-	similar, err := s.intel.GetSimilarFestivals(current, 10)
-	s.Require().NoError(err)
-	for _, f := range similar {
-		s.Equal("Stood 2024", f.Festival.Name)
+// A cancelled act is neither shared nor part of the size a festival is measured
+// by.
+func (s *FestivalMultiDaySuite) TestSimilarFestivals_LeaveOutCancelledActs() {
+	source, other := s.festival("Source", "source", 2026), s.festival("Other", "other", 2026)
+	off := s.festival("Called Off", "called-off", 2026)
+	for _, name := range []string{"A", "B", "C"} {
+		act := s.artist(name)
+		for _, fest := range []uint{source, other, off} {
+			s.play(fest, act, friday, "")
+		}
 	}
+	unlucky := s.artist("Unlucky")
+	s.play(source, unlucky, friday, "")
+	s.cancelAct(other, s.play(other, unlucky, friday, "headliner").ID)
+	s.cancelAct(other, s.play(other, s.artist("Also Unlucky"), friday, "").ID)
+	s.cancelEdition(off)
+
+	similar, err := s.intel.GetSimilarFestivals(source, 10)
+	s.Require().NoError(err)
+	s.Require().Len(similar, 1, "a cancelled edition is like no other")
+	s.Equal("Other", similar[0].Festival.Name)
+	s.Equal(3, similar[0].SharedArtistCount)
+	s.Equal(0.75, similar[0].Jaccard, "3 shared of the 4 not cancelled")
 }
 
 func (s *FestivalMultiDaySuite) TestSeriesComparison_SkipsCancelledEditions() {
@@ -355,11 +406,14 @@ func (s *FestivalMultiDaySuite) TestSeriesComparison_SkipsCancelledEditions() {
 	s.Equal("Newcomer", cmp.Newcomers[0].Artist.Name)
 	s.Equal(1.0, cmp.RetentionRate, "2025 against 2023")
 	s.Equal(1.0, cmp.LineupGrowth)
+	s.Require().NotNil(cmp.ComparedYear)
+	s.Equal(2025, *cmp.ComparedYear)
 
 	// With one edition left to compare there is nothing to say.
 	s.cancelEdition(latest)
 	cmp, err = s.intel.GetSeriesComparison("run", []int{2023, 2024, 2025})
 	s.Require().NoError(err)
+	s.Nil(cmp.ComparedYear)
 	s.Empty(cmp.Newcomers)
 	s.Zero(cmp.RetentionRate)
 	s.Zero(cmp.LineupGrowth)

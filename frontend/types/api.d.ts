@@ -15751,6 +15751,11 @@ export interface components {
             success: boolean;
         };
         SeriesComparison: {
+            /**
+             * Format: int64
+             * @description The latest year whose edition was not cancelled: the newcomers, retention and growth are this year's. Null when fewer than two such years were asked for, and those figures then mean nothing.
+             */
+            compared_year: number | null;
             editions: components["schemas"]["SeriesEdition"][] | null;
             /** Format: double */
             lineup_growth: number;

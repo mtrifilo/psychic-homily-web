@@ -15,6 +15,17 @@ const (
 	FestivalStatusCompleted FestivalStatus = "completed"
 )
 
+// IsValid reports whether the status is one the application names. Whether an
+// edition counts as cancelled is an exact match, so a near spelling must not be
+// stored.
+func (s FestivalStatus) IsValid() bool {
+	switch s {
+	case FestivalStatusAnnounced, FestivalStatusConfirmed, FestivalStatusCancelled, FestivalStatusCompleted:
+		return true
+	}
+	return false
+}
+
 // BillingTier is what the source states about an act's place on a festival
 // bill. Only a stated level is recorded: headliner when the official poster's
 // top line, the separate top line on the festival's own lineup page, or the
