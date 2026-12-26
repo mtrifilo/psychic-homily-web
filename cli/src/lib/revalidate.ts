@@ -66,6 +66,7 @@ export interface TouchedEntity {
  */
 const ENTITY_PATH_RULES: ReadonlyArray<{ pattern: RegExp; type: string }> = [
   { pattern: /^\/shows(?:\/\d+)?$/, type: "show" },
+  { pattern: /^\/admin\/shows\/\d+\/ticket-link$/, type: "show" },
   { pattern: /^\/admin\/artists(?:\/\d+)?$/, type: "artist" },
   { pattern: /^\/admin\/venues(?:\/\d+)?$/, type: "venue" },
   { pattern: /^\/venues\/\d+$/, type: "venue" },

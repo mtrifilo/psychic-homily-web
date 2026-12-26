@@ -93,6 +93,9 @@ bun run src/entry.ts search artist|venue|release|label "<query>"
 # Submit single entity types (add --confirm to write)
 bun run src/entry.ts submit artist|venue|show|release|label|festival '<json>'
 
+# Show one show's withheld ticket link (admin token; only when an admin asks for that show)
+ph show ticket-link <show-id> on|off [--confirm]
+
 # Source registry
 bun run src/entry.ts --env <env> sources stale --limit 20
 bun run src/entry.ts --env <env> sources register venue|label <id> "<url>"
