@@ -6,8 +6,8 @@
 -- it. Without it, an approval an admin replaced would come back to life the
 -- moment somebody restored the old link.
 --
--- Both statements lock shows against writes until this transaction commits;
--- lock_timeout bounds the wait to acquire that lock.
+-- ADD COLUMN locks shows against reads and writes until this transaction
+-- commits; lock_timeout bounds the wait to acquire that lock.
 SET LOCAL lock_timeout = '5s';
 
 ALTER TABLE shows ADD COLUMN approved_ticket_url VARCHAR(500);

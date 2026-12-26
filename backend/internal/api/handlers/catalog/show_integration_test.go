@@ -1038,6 +1038,25 @@ func (s *ShowHandlerIntegrationSuite) TestSetShowSoldOut_NonOwnerForbidden() {
 	s.Error(err)
 }
 
+// The frontend finds the cached page to refresh from the slug in this reply, and
+// a flag missing from it reads as "not sold out" or "not cancelled".
+func (s *ShowHandlerIntegrationSuite) TestUpdateShow_ReplyCarriesSlugAndStatusFlags() {
+	user := testhelpers.CreateTestUser(s.deps.DB)
+	show := testhelpers.CreateApprovedShow(s.deps.DB, user.ID, "Test Show")
+	s.Require().NoError(s.deps.DB.Model(show).Updates(map[string]any{
+		"slug": "reply-slug-show", "is_sold_out": true, "is_cancelled": true,
+	}).Error)
+
+	age := "21+"
+	req := &UpdateShowRequest{ShowID: fmt.Sprintf("%d", show.ID)}
+	req.Body.AgeRequirement = &age
+	resp, err := s.handler.UpdateShowHandler(testhelpers.CtxWithUser(user), req)
+	s.Require().NoError(err)
+	s.Equal("reply-slug-show", resp.Body.Slug)
+	s.True(resp.Body.IsSoldOut)
+	s.True(resp.Body.IsCancelled)
+}
+
 // --- SetShowTicketLinkHandler ---
 
 // showWithTicketLink returns an admin's context, the submitter's context and an

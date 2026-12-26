@@ -312,7 +312,7 @@ showCmd
 
 showCmd
   .command("ticket-link <show-id> <on|off>")
-  .description("Show or hide a show's ticket link on its page (admin only)")
+  .description("Approve a show's exact ticket link for its page, or withdraw the approval (admin only)")
   .option("--confirm", "Execute changes (default is dry-run)")
   .action(async (showId: string, state: string, opts: { confirm?: boolean }) => {
     const env = await resolveEnvOrExit(program.opts().env);

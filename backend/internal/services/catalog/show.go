@@ -1296,8 +1296,14 @@ func (s *ShowService) buildUpdatedShowResponse(
 		artistResponses = loaded
 	}
 
+	// The frontend refreshes the cached show page by this slug after an edit.
+	slug := ""
+	if show.Slug != nil {
+		slug = *show.Slug
+	}
 	return &contracts.ShowResponse{
 		ID:              show.ID,
+		Slug:            slug,
 		Title:           show.Title,
 		EventDate:       show.EventDate,
 		DoorsAt:         show.DoorsAt,
@@ -1318,6 +1324,8 @@ func (s *ShowService) buildUpdatedShowResponse(
 		Artists:         artistResponses,
 		CreatedAt:       show.CreatedAt,
 		UpdatedAt:       show.UpdatedAt,
+		IsSoldOut:       show.IsSoldOut,
+		IsCancelled:     show.IsCancelled,
 	}, nil
 }
 

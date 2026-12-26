@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen } from '@testing-library/react'
+import { cleanup, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithProviders as render } from '@/test/utils'
 import type { ShowResponse, ArtistResponse } from '../types'
@@ -908,6 +908,10 @@ describe('ShowDetail', () => {
         mockTicketLinkError = new Error('The link changed')
         try {
           renderShow({ price: 15, ticket_url: link })
+          expect(screen.getByRole('alert')).toHaveTextContent('The link changed')
+          cleanup()
+          // The refusal can also be that the link is gone, and the toggle with it.
+          renderShow({ price: 15 })
           expect(screen.getByRole('alert')).toHaveTextContent('The link changed')
         } finally {
           mockTicketLinkError = null

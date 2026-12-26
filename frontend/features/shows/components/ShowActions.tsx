@@ -162,9 +162,11 @@ export function ShowActions({
 
       {/* The approval covers this exact address, and the page itself prints only
           the vendor's name, so the address is spelled out where it is approved. */}
-      {canManageStatus && onToggleTicketLink && (
+      {(onToggleTicketLink || ticketLinkError) && (
         <div className="w-full text-xs text-muted-foreground">
-          <p className="break-all">Ticket link: {show.ticket_url}</p>
+          {onToggleTicketLink && (
+            <p className="break-all">Ticket link: {show.ticket_url}</p>
+          )}
           {ticketLinkError && (
             <p role="alert" className="mt-1 text-destructive">
               {ticketLinkError}
