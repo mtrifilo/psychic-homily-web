@@ -89,6 +89,23 @@ func (Collection) TableName() string {
 	return "collections"
 }
 
+// TagsEditableBy is the edit rule for a collection's tags: the creator, or any
+// signed-in user when the collection is public and collaborative. userID 0 is
+// an anonymous caller. It has no admin term: a route that admits admins says so
+// itself.
+//
+// is_public is part of the rule because collaborative is the default: without
+// it any signed-in user could write to a private collection's tags.
+//
+// AddItem and BulkAddItems (services/community) hold a collection's items to the
+// same rule in their own words. Change the three together.
+func (c *Collection) TagsEditableBy(userID uint) bool {
+	if userID == 0 {
+		return false
+	}
+	return c.CreatorID == userID || (c.IsPublic && c.Collaborative)
+}
+
 // CollectionItem represents an entity added to a collection
 type CollectionItem struct {
 	ID            uint      `gorm:"primaryKey"`

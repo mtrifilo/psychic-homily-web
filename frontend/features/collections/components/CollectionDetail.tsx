@@ -287,6 +287,11 @@ export function CollectionDetail({ slug }: CollectionDetailProps) {
   // PSY-578: admins moderate via the queue, so they don't need (or get)
   // the Report trigger here. Creators are excluded for the obvious reason.
   const canReport = isAuthenticated && !isCreator && !isAdmin
+  // The callers POST /entities/collection/{id}/tags accepts
+  // (TagService.requireCollectionTaggableBy). Signed-out viewers are
+  // EntityTagList's own test.
+  const canAddTags =
+    isCreator || (collection.is_public && (isAdmin || collection.collaborative))
 
   // PSY-351 attribution state.
   // - forkedFromInfo set + collection.forked_from_collection_id set →
@@ -807,6 +812,7 @@ export function CollectionDetail({ slug }: CollectionDetailProps) {
           entityType="collection"
           entityId={collection.id}
           isAuthenticated={isAuthenticated}
+          canAddTags={canAddTags}
         />
       </div>
 

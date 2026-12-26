@@ -430,6 +430,10 @@ func (s *TagService) DeleteTag(tagID uint) error {
 // /entities/collection/{id}/tags endpoint. Other entity types are uncapped
 // today; the if-statement keeps the bounded knowledge to the one entity that
 // has a cap rather than threading a per-entity-type limit map through.
+//
+// Collections are also the one entity type with an edit rule
+// (requireCollectionTaggableBy). It precedes the cap and the tag lookup, so a
+// refused caller learns nothing about either and mints no tag.
 func (s *TagService) AddTagToEntity(tagID uint, tagName string, entityType string, entityID uint, userID uint, category string) (*catalogm.EntityTag, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
@@ -440,6 +444,10 @@ func (s *TagService) AddTagToEntity(tagID uint, tagName string, entityType strin
 	}
 
 	if entityType == catalogm.TagEntityCollection {
+		if err := s.requireCollectionTaggableBy(entityID, tagID, userID); err != nil {
+			return nil, err
+		}
+
 		var existingCount int64
 		if err := s.db.Model(&catalogm.EntityTag{}).
 			Where("entity_type = ? AND entity_id = ?", entityType, entityID).
@@ -559,6 +567,38 @@ func (s *TagService) AddTagToEntity(tagID uint, tagName string, entityType strin
 	}
 
 	return entityTag, nil
+}
+
+// requireCollectionTaggableBy refuses a caller who may not add tags to a
+// collection: Collection.TagsEditableBy, or an admin on a public collection.
+//
+// A collection that is missing, or private to somebody else, gets the answer
+// the polymorphic tag routes give for an entity the caller may not see, admins
+// included. tagID is only echoed in it.
+func (s *TagService) requireCollectionTaggableBy(collectionID, tagID, userID uint) error {
+	var collection communitym.Collection
+	err := s.db.Select("id", "slug", "creator_id", "is_public", "collaborative").
+		First(&collection, collectionID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return apperrors.ErrEntityTagNotFound(tagID, catalogm.TagEntityCollection, collectionID)
+	}
+	if err != nil {
+		return fmt.Errorf("failed to look up collection: %w", err)
+	}
+	if collection.TagsEditableBy(userID) {
+		return nil
+	}
+	if !collection.IsPublic {
+		return apperrors.ErrEntityTagNotFound(tagID, catalogm.TagEntityCollection, collectionID)
+	}
+	caller, err := s.loadCallerTier(userID)
+	if err != nil {
+		return err
+	}
+	if !caller.IsAdmin {
+		return apperrors.ErrCollectionForbidden(collection.Slug)
+	}
+	return nil
 }
 
 // requireMembershipTier is the membership rule, spelled once. category is the

@@ -2863,9 +2863,9 @@ func (suite *CollectionServiceIntegrationTestSuite) TestAddTagToCollection_NonOw
 // authenticated user can tag a PUBLIC collaborative collection.
 // createPublicCollection defaults to Collaborative=false (per CreateCollection's
 // GORM-bool dance); flip it explicitly with UpdateCollection so the test
-// exercises the collaborative branch of canEditCollectionTags.
+// exercises the collaborative branch of Collection.TagsEditableBy.
 //
-// PUBLIC is load-bearing: canEditCollectionTags refuses a collection the caller
+// PUBLIC is load-bearing: Collection.TagsEditableBy refuses a collection the caller
 // cannot read before it considers `collaborative`, because the write returns the
 // collection's tag list and is therefore also a read. The private case is
 // collection_privacy_test.go's.
