@@ -316,6 +316,8 @@ export interface Observations {
   /** undefined: no page loaded; null: the session signal appeared; else why not. */
   unsettled: string | null | undefined
   lastDocumentStatus: number | undefined
+  /** The status a goto step named for the last document; undefined when it named none. */
+  expectedDocumentStatus: number | undefined
   clientNavigationErrors: number
   bypassHeaderRequests: number
   productionNavigation: boolean
@@ -325,6 +327,7 @@ export interface Observations {
 
 export function buildInvariants(o: Observations): Invariant[] {
   const status = o.lastDocumentStatus
+  const expected = o.expectedDocumentStatus
   return [
     { name: `not ${FIREWALL_CHALLENGE}`, pass: !o.firewallChallenged },
     {
@@ -333,8 +336,8 @@ export function buildInvariants(o: Observations): Invariant[] {
       detail: o.unsettled === undefined ? 'no page was loaded' : (o.unsettled ?? undefined),
     },
     {
-      name: 'the last full page load answered 2xx',
-      pass: status !== undefined && status >= 200 && status < 300,
+      name: `the last full page load answered ${expected ?? '2xx'}`,
+      pass: expected !== undefined ? status === expected : status !== undefined && status >= 200 && status < 300,
       detail: status === undefined ? 'no document was loaded' : `status ${status}`,
     },
     {
@@ -374,6 +377,9 @@ async function runOne(
   const blocked = new Set<string>()
   const rateLimited = new Map<string, number>()
   let unsettled: string | null | undefined
+  // Which document a goto step named a status for, by its place in
+  // facts.documents: a later load by a click or Back is held to 2xx again.
+  let expectedDocument: { count: number; status: number } | undefined
   try {
     await context.addInitScript(installAddressMask)
     await context.addInitScript(
@@ -397,8 +403,11 @@ async function runOne(
         facts.consoleErrors.push(redactor.clip(msg.text(), 500))
       }
     })
+    const pageErrors: string[] = []
     page.on('pageerror', err => {
-      if (facts.consoleErrors.length < MAX_CONSOLE_ERRORS) facts.consoleErrors.push(redactor.clip(`uncaught: ${err.message}`, 500))
+      const message = redactor.clip(err.message, 500)
+      pageErrors.push(message)
+      if (facts.consoleErrors.length < MAX_CONSOLE_ERRORS) facts.consoleErrors.push(`uncaught: ${message}`)
     })
     page.on('response', response => {
       const request = response.request()
@@ -433,6 +442,10 @@ async function runOne(
       afterFirstLoad: async () => {
         unsettled = await waitForSession(page, spec.role, undefined, () => signal.aborted)
       },
+      pageErrors,
+      onExpectedStatus: status => {
+        expectedDocument = { count: facts.documents.length, status }
+      },
       aborted: () => signal.aborted,
     }
     const stepsPassed = await runSequence(state, spec.steps)
@@ -456,6 +469,7 @@ async function runOne(
       firewallChallenged: facts.firewallChallenged,
       unsettled,
       lastDocumentStatus: facts.documents.at(-1)?.status,
+      expectedDocumentStatus: expectedDocument?.count === facts.documents.length ? expectedDocument.status : undefined,
       clientNavigationErrors,
       bypassHeaderRequests,
       productionNavigation,

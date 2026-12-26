@@ -1,6 +1,7 @@
 'use client'
 
-import { usePathname } from 'next/navigation'
+import { Suspense } from 'react'
+import { usePathname, useSearchParams } from 'next/navigation'
 import { ChromeLink } from '@/components/layout/nav/ChromeLink'
 import { useCookieConsent } from '@/lib/context/CookieConsentContext'
 import { cn } from '@/lib/utils'
@@ -10,7 +11,7 @@ import { NoSnippet } from '@/components/shared/NoSnippet'
 
 /**
  * Footer (PSY-389) — the editorial site footer from the Navigation & Discovery
- * Redesign (Figma `491:29`). Rendered globally in `app/layout.tsx`, so it
+ * Redesign (Figma `491:29`). Rendered globally in `SiteFrame`, so it
  * applies to every page, not just home, except below `xl` on the
  * viewport-filling routes listed in `footerVisibility.ts`.
  *
@@ -67,9 +68,20 @@ const FOOTER_COLUMNS: ReadonlyArray<FooterColumn> = [
   },
 ]
 
+/**
+ * The clock may not be read while a page is prerendered: Next stops the render
+ * there, and everything after the footer is lost with it. The search
+ * parameters are unknown until a request, so reading them first suspends this
+ * component before it reaches the clock. A prerendered footer therefore leaves
+ * the year to the browser; one rendered for a request has it in the HTML.
+ */
+function CurrentYear() {
+  useSearchParams()
+  return new Date().getFullYear()
+}
+
 export default function Footer() {
   const { openPreferences } = useCookieConsent()
-  const currentYear = new Date().getFullYear()
   const hiddenBelowXl = isFooterHiddenBelowXl(usePathname())
 
   return (
@@ -161,7 +173,9 @@ export default function Footer() {
         </div>
 
         <div className="mt-8 flex flex-col gap-2 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
-          <p>&copy; {currentYear} Psychic Homily</p>
+          <p>
+            &copy; <Suspense fallback={null}><CurrentYear /></Suspense> Psychic Homily
+          </p>
         </div>
       </div>
     </footer>

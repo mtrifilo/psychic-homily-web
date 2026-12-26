@@ -89,7 +89,7 @@ describe('data font resolution (theme token first, next/font variable second)', 
 // therefore have to be defined on <html>; on <body> they are invalid at the
 // root and the page falls back to the system sans (the defect this swap uncovered).
 describe('next/font variables live on <html> and map through @theme tokens', () => {
-  const layout = readFileSync(resolve(process.cwd(), 'app/layout.tsx'), 'utf8')
+  const layout = readFileSync(resolve(process.cwd(), 'components/layout/AppDocument.tsx'), 'utf8')
   const css = readFileSync(resolve(process.cwd(), 'app/globals.css'), 'utf8')
   const htmlTag = layout.match(/<html\s+lang=[^>]*>/s)?.[0] ?? ''
   const bodyTag = layout.match(/<body\s+className[^>]*>/s)?.[0] ?? ''
