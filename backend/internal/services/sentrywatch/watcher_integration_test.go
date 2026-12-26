@@ -182,6 +182,27 @@ func (s *WatcherSuite) TestRegressionIsAnnouncedOncePerOccurrence() {
 	s.Equal([]notification.SentryProblem{problemOf(notification.SentryProblemBack, back, 1)}, p, "it came back again")
 }
 
+// Sentry reopens a resolved issue for an event from any environment, so the
+// production list can hold an issue only stage has seen again.
+func (s *WatcherSuite) TestRegressionWaitsForAProductionEvent() {
+	s.baseline()
+	back := goIssue("4100000005", "GO-HTTP-5", 30*24*time.Hour)
+	back.Substatus = "regressed"
+	s.si.set(func(si *standIn) { si.regressed = []standInIssue{back} })
+
+	stats := s.mustCycle(nil)
+	p, _ := s.sent.take()
+	s.Empty(p, "no production event in the last hour")
+	s.Zero(stats.backNotices)
+	s.Equal(1, stats.regressedQuiet)
+
+	s.si.set(func(si *standIn) { si.counts = map[string]int{"GO-HTTP-5": 1} })
+	s.clock.Advance(interval)
+	s.mustCycle(nil)
+	p, _ = s.sent.take()
+	s.Equal([]notification.SentryProblem{problemOf(notification.SentryProblemBack, back, 1)}, p, "production saw it")
+}
+
 // A mark set after a read began is newer than that read's list, so the
 // read's clear keeps it.
 func (s *WatcherSuite) TestClearKeepsMarksNewerThanTheRead() {
