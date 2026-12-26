@@ -802,13 +802,20 @@ describe("a release credited only to placeholders", () => {
       if (url.pathname === "/releases/search") {
         const releases = byTitle(param("q")).slice(0, 20);
         return json({
-          releases: releases.map((r) => ({ ...r, label_name: r.labels[0]?.name ?? null })),
+          // As the server answers: one label at most, and no description.
+          releases: releases.map(({ labels, description, ...r }) => ({
+            ...r,
+            label_name: labels[0]?.name ?? null,
+          })),
         });
       }
       if (url.pathname === "/releases") {
         if (listFails) return json({ title: "down" }, 500);
         if (param("search").length > 200) return json({ title: "too long" }, 422);
-        const matches = byTitle(param("search"));
+        const label = LABELS[Number(param("label_id"))];
+        const matches = url.searchParams.has("label_id")
+          ? stored.filter((r) => r.labels.some((l) => l.name === label))
+          : byTitle(param("search"));
         const offset = Number(param("offset"));
         const releases = matches.slice(offset, offset + Number(param("limit")));
         return json({ releases, total: matches.length });
@@ -979,23 +986,80 @@ describe("a release credited only to placeholders", () => {
     expect(result).toMatchObject({ created: 0, errors: 1 });
   });
 
-  test("is refused beside a named artist's release of that title in one input", async () => {
-    const bare = { title: "Split Tape" };
-    const { result } = await submit([
-      { ...bare, artists: ["Beat Happening"] },
-      { ...bare, artists: ["V/A"] },
-    ]);
+  test("is refused beside a named artist's release of that title, in either order", async () => {
+    const credited = { title: "Split Tape", release_year: 1995, artists: ["Beat Happening"] };
+    const uncredited = { ...credited, artists: ["V/A"], labels: ["Sub Pop"] };
+    const unknownLabel = { ...credited, labels: ["Sub Pop Records"] };
 
-    expect(result).toMatchObject({ created: 1, errors: 1 });
+    for (const input of [
+      [credited, uncredited],
+      [uncredited, credited],
+      [unknownLabel, uncredited],
+    ]) {
+      stored = [];
+      expect((await submit(input)).result).toMatchObject({ created: 1, errors: 1 });
+    }
   });
 
-  test("does not absorb a named artist's release with another label and year", async () => {
-    store({ release_year: 1995, labels: [{ name: "Sub Pop" }] });
-    const credited = { ...SAMPLER, artists: ["Beat Happening"] };
+  test("finds a stored title accented in the searched word through its label", async () => {
+    store({ title: "Éxitos", release_year: 1995, labels: [{ name: "Sub Pop" }] });
 
-    const other = { ...credited, release_year: 2001, labels: ["K Records"] };
-    expect((await submit(other, false)).output).toContain("CREATE: Label Sampler");
-    expect((await submit(credited, false)).output).toContain("SKIP");
+    expect((await submit({ ...SAMPLER, title: "Exitos" })).result).toMatchObject({
+      skipped: 1,
+      errors: 0,
+    });
+  });
+
+  test("a refusal names the labels it could not compare", async () => {
+    store({ release_year: 1995, labels: [{ name: "Sub Pop" }] });
+    const { output } = await submit({ ...SAMPLER, labels: ["Brand New Label"] }, false);
+
+    expect(output).toContain("the catalog does not have them yet: label Brand New Label");
+  });
+
+  test("labels that are not a list of names fail that release alone", async () => {
+    const { result } = await submit([{ ...SAMPLER, labels: "Sub Pop" }, SAMPLER]);
+
+    expect(result).toMatchObject({ created: 1, skipped: 1, errors: 0 });
+  });
+
+  describe("against a named artist's release of the same title", () => {
+    const CREDITED = { ...SAMPLER, artists: ["Beat Happening"] };
+    const both = [{ name: "K Records" }, { name: "Sub Pop" }];
+
+    test("another year or label is another release", async () => {
+      store({ release_year: 1995, labels: [{ name: "Sub Pop" }] });
+
+      const { result } = await submit({ ...CREDITED, release_year: 2001, labels: ["K Records"] });
+      expect(result).toMatchObject({ created: 1, errors: 0 });
+    });
+
+    test("the same year and one label in common is the same release", async () => {
+      store({ release_year: 1995, labels: both });
+
+      expect((await submit(CREDITED)).result).toMatchObject({ created: 0, skipped: 1, errors: 0 });
+    });
+
+    test("an unknown label or year is refused and writes nothing", async () => {
+      store({ release_year: 1995, labels: both });
+      store({ title: "Greatest Hits" });
+
+      for (const input of [
+        { ...CREDITED, labels: ["Sub Pop Records"] },
+        { ...CREDITED, title: "Greatest Hits" },
+      ]) {
+        expect((await submit(input)).result).toMatchObject({ created: 0, errors: 1 });
+      }
+      expect(writes).toEqual([]);
+    });
+
+    test("prefers the credited release when both exist", async () => {
+      store({});
+      store({ release_year: 1995, artists: [{ name: "Beat Happening" }] });
+
+      const { output } = await submit(CREDITED, false);
+      expect(output).toContain("ID: 51");
+    });
   });
 
   test("is refused when the catalog cannot be read", async () => {

@@ -209,6 +209,8 @@ The CLI searches for existing entities before creating. For each entity it class
 - **UPDATE** — match found, proposed data has new fields to add (never overwrites existing values)
 - **SKIP** — match found, no new information to add
 
+A release can also be refused as a possible duplicate, with the reason on its line. That happens when it, or the release it may duplicate, has no artist, and neither label nor year tells the two apart. A refusal counts as a skip in the dry run and as an error with `--confirm`.
+
 ### Show deduplication
 
 Before creating a show, the CLI checks if one already exists with the same date + venue + at least one overlapping artist. Duplicates show as `EXISTING (ID: N)` in preview and are skipped during creation. This prevents double-imports when ingesting the same flyer twice.

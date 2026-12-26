@@ -21,6 +21,8 @@ export interface DuplicateCheckResult {
   existingId?: number;
   existingSlug?: string;
   existingName?: string;
+  /** Set for a release match that credits no artist, so only the title matched. */
+  creditsNoArtist?: boolean;
   fields: FieldComparison[];
   confidence: number;
 }
@@ -490,7 +492,6 @@ async function searchReleases(
       spotify_url?: string;
       description?: string;
       artists?: Array<{ name: string }>;
-      label_name?: string | null;
     }>;
   }>("/releases/search", { q: title });
 
@@ -500,7 +501,6 @@ async function searchReleases(
     slug: r.slug,
     title: r.title,
     credits_no_artist: r.artists?.length === 0,
-    label_name: r.label_name || "",
     release_type: r.release_type || "",
     release_year: r.release_year ? String(r.release_year) : "",
     release_date: r.release_date || "",
@@ -663,7 +663,7 @@ function findBestMatch(
  * 3. Fuzzy-matches results against the proposed entity
  * 4. If a match is found, compares all fields to classify the action
  *
- * `accept` drops search results that the caller knows are another entity.
+ * `accept` limits which search results may match.
  */
 export async function checkDuplicate(
   client: APIClient,
@@ -742,6 +742,7 @@ export async function checkDuplicate(
     existingId: best.entity.id,
     existingSlug: best.entity.slug,
     existingName: best.entity.name,
+    creditsNoArtist: best.entity.credits_no_artist === true,
     fields,
     confidence: best.confidence,
   };

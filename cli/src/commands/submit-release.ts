@@ -6,7 +6,6 @@ import {
   classifyAction,
   compareFields,
   type DuplicateCheckResult,
-  type EntitySearchResult,
   type FieldComparison,
 } from "../lib/duplicates";
 import { TagResolver, formatTagsPreview, formatFuzzyWarning } from "../lib/tags";
@@ -15,9 +14,10 @@ import { resolveAndLinkReleaseLabel, resolveLabelByName, warnIfPlaceholderLabel 
 import { isPlaceholderArtistName, resolvableByName } from "../lib/placeholderArtists";
 import {
   findUncreditedMatch,
+  identifyRelease,
   mayBeSameRelease,
   type CatalogRelease,
-  type ReleaseIdentity,
+  type IdentifiedRelease,
 } from "../lib/uncreditedReleaseDuplicates";
 import * as display from "../lib/display";
 import { dim } from "../lib/ansi";
@@ -162,9 +162,6 @@ function creditsOnlyPlaceholders(
 /** The fields GET /releases/{id} returns that a re-submit may fill in when empty. */
 const UNCREDITED_UPDATE_FIELDS = ["release_type", "release_year", "release_date", "description"];
 
-const NEEDS_DIFFERENT_FACT =
-  "Without an artist, only a different year, or a different label the catalog knows, tells two releases with one title apart.";
-
 function describeCatalogRelease(release: CatalogRelease): string {
   const facts = [
     release.artists?.length ? `by ${release.artists.map((a) => a.name).join(", ")}` : "no artist",
@@ -176,57 +173,48 @@ function describeCatalogRelease(release: CatalogRelease): string {
   return `"${release.title}" (ID: ${release.id}; ${facts.join("; ")})`;
 }
 
-/**
- * Whether a search result may be the release `proposed`, which names an artist.
- * A result with no artist shares nothing but the title, so its label and year
- * must not contradict: "Greatest Hits" by a band is not the compilation.
- */
-function mayBeCreditedRelease(proposed: ReleaseInput, result: EntitySearchResult): boolean {
-  if (!result.credits_no_artist) return true;
-  return mayBeSameRelease(proposed, {
-    title: result.name,
-    release_year: Number(result.release_year) || null,
-    labels: [String(result.label_name)],
-  });
+type Plan = Pick<ReleaseAction, "action" | "dupCheck" | "refusal">;
+
+/** A release this run already plans to create, which the catalog does not have yet. */
+interface PlannedCreate {
+  identity: IdentifiedRelease;
+  credited: boolean;
 }
 
-/** The input's labels, by catalog name, without the ones the catalog does not have. */
-async function knownLabelNames(client: APIClient, labels: string[] | undefined): Promise<string[]> {
-  const names: string[] = [];
-  for (const label of (labels ?? []).filter(isNonEmptyString)) {
-    const known = await resolveLabelByName(client, label);
-    if (known) names.push(known.name);
-  }
-  return names;
+/** Stop on a possible duplicate, and say what would settle it. */
+function refuseAsPossibleDuplicate(of: string, { unknownLabels }: IdentifiedRelease): Plan {
+  const ignored = unknownLabels.length
+    ? ` Not compared, because the catalog does not have them yet: label ${unknownLabels.join(", ")}.` +
+      " If this batch creates them, --confirm may decide otherwise."
+    : "";
+  return refuse(
+    `possible duplicate of ${of}. When one of two releases has no artist, only a different year, ` +
+      `or a different label the catalog knows, tells them apart.${ignored}`,
+  );
+}
+
+function refuse(refusal: string): Plan {
+  return {
+    action: "skip",
+    dupCheck: { action: "skip", match: "none", fields: [], confidence: 0 },
+    refusal,
+  };
 }
 
 /**
- * Decide what to do with a release that credits only placeholders.
- * `earlier` holds the releases this run already plans to create, which the
- * catalog does not have yet.
+ * Plan a release by title, label and year, for when it or the release it may
+ * duplicate has no artist. `credited` says whether it names an artist itself:
+ * then only releases without one are compared here.
  */
-async function planUncredited(
+async function planByLabelAndYear(
   client: APIClient,
   release: ReleaseInput,
-  identity: ReleaseIdentity,
-  earlier: ReleaseIdentity[],
-): Promise<Pick<ReleaseAction, "action" | "dupCheck" | "refusal">> {
-  const refuse = (refusal: string) => ({
-    action: "skip" as const,
-    dupCheck: { action: "skip" as const, match: "none" as const, fields: [], confidence: 0 },
-    refusal,
-  });
-
-  if (earlier.some((other) => mayBeSameRelease(identity, other))) {
-    return refuse(
-      "possible duplicate of an earlier release in this input with the same title. " +
-        NEEDS_DIFFERENT_FACT,
-    );
-  }
-
+  identity: IdentifiedRelease,
+  credited: boolean,
+): Promise<Plan> {
   let match;
   try {
-    match = await findUncreditedMatch(client, identity);
+    match = await findUncreditedMatch(client, identity, credited ? "uncredited" : "all");
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error";
     return refuse(`could not check for duplicates: ${message}`);
@@ -239,9 +227,9 @@ async function planUncredited(
         dupCheck: { action: "create", match: "none", fields: [], confidence: 0 },
       };
     case "possible":
-      return refuse(
-        `possible duplicate of ${match.releases.map(describeCatalogRelease).join(", ")}. ` +
-          NEEDS_DIFFERENT_FACT,
+      return refuseAsPossibleDuplicate(
+        match.releases.map(describeCatalogRelease).join(", "),
+        identity,
       );
     case "same": {
       const fields = compareFields(
@@ -266,13 +254,39 @@ async function planUncredited(
   }
 }
 
+/**
+ * Plan a release that names an artist. A match by title alone stands only
+ * against another credited release: "Greatest Hits" by a band is not the
+ * compilation of that name.
+ */
+async function planCredited(
+  client: APIClient,
+  release: ReleaseInput,
+  identity: IdentifiedRelease,
+): Promise<Plan> {
+  const proposed = release as unknown as Record<string, unknown>;
+  const byTitle = await checkDuplicate(client, "release", proposed);
+  if (!byTitle.creditsNoArtist) return { action: byTitle.action, dupCheck: byTitle };
+
+  const credited = await checkDuplicate(client, "release", proposed, (r) => !r.credits_no_artist);
+  if (credited.existingId) return { action: credited.action, dupCheck: credited };
+  return planByLabelAndYear(client, release, identity, true);
+}
+
 /** Plan release actions: validate, resolve artists, check duplicates. */
 export async function planReleases(
   client: APIClient,
   releases: ReleaseInput[],
 ): Promise<ReleaseAction[]> {
   const actions: ReleaseAction[] = [];
-  const plannedCreates: ReleaseIdentity[] = [];
+  const plannedCreates: PlannedCreate[] = [];
+  // A batch names the same few labels over and over.
+  const labelLookups = new Map<string, ReturnType<typeof resolveLabelByName>>();
+  const findLabel = (name: string) => {
+    const lookup = labelLookups.get(name) ?? resolveLabelByName(client, name);
+    labelLookups.set(name, lookup);
+    return lookup;
+  };
 
   for (const release of releases) {
     // Normalize artists field
@@ -311,20 +325,22 @@ export async function planReleases(
       }
     }
 
-    let plan: Pick<ReleaseAction, "action" | "dupCheck" | "refusal">;
-    if (creditsOnlyPlaceholders({ resolvedArtists, unresolvedArtists })) {
-      const identity = { ...release, labels: await knownLabelNames(client, release.labels) };
-      plan = await planUncredited(client, release, identity, plannedCreates);
-      if (plan.action === "create") plannedCreates.push(identity);
+    const placeholdersOnly = creditsOnlyPlaceholders({ resolvedArtists, unresolvedArtists });
+    const identity = await identifyRelease(release, findLabel);
+    const inThisRun = plannedCreates.some(
+      (other) =>
+        !(other.credited && !placeholdersOnly) && mayBeSameRelease(identity, other.identity),
+    );
+    let plan: Plan;
+    if (inThisRun) {
+      plan = refuseAsPossibleDuplicate("an earlier release in this input", identity);
+    } else if (placeholdersOnly) {
+      plan = await planByLabelAndYear(client, release, identity, false);
     } else {
-      const dupCheck = await checkDuplicate(
-        client,
-        "release",
-        release as unknown as Record<string, unknown>,
-        (result) => mayBeCreditedRelease(release, result),
-      );
-      plan = { action: dupCheck.action, dupCheck };
-      if (plan.action === "create" && resolvedArtists.length > 0) plannedCreates.push(release);
+      plan = await planCredited(client, release, identity);
+    }
+    if (plan.action === "create" && (placeholdersOnly || resolvedArtists.length > 0)) {
+      plannedCreates.push({ identity, credited: !placeholdersOnly });
     }
 
     // Show labels that will be linked

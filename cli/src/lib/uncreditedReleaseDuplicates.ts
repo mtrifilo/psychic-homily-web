@@ -1,20 +1,31 @@
 import type { APIClient } from "./api";
 import { normalizeForComparison } from "./duplicates";
 import { isPlaceholderArtistName } from "./placeholderArtists";
-import { isNonEmptyString } from "./schemas";
 
 /**
- * Duplicate check for a release that will be created with no artist. Without a
- * credit a title says little ("Greatest Hits"), so the title only selects
+ * Duplicate check where one of the two releases has no artist. Without a credit
+ * on both sides a title says little ("Greatest Hits"), so the title only selects
  * candidates and the label and year decide.
  */
 
-/** What identifies a release here, as read from the input or from the catalog. */
+/**
+ * What identifies a release here, as read from the input or from the catalog.
+ * `labels` holds only names the catalog knows. An unknown one may be another
+ * spelling of a known one, so it cannot show that two releases differ.
+ */
 export interface ReleaseIdentity {
   title: string;
   release_year?: number | null;
   release_date?: string | null;
   labels?: string[] | null;
+}
+
+/** An input release whose labels were looked up; see {@link identifyRelease}. */
+export interface IdentifiedRelease extends ReleaseIdentity {
+  labels: string[];
+  labelIds: number[];
+  /** Input labels the catalog does not have. */
+  unknownLabels: string[];
 }
 
 /** The fields of GET /releases/{id} the check reads. */
@@ -54,7 +65,7 @@ function yearOf(release: ReleaseIdentity): number | null {
 }
 
 function labelKeys(release: ReleaseIdentity): Set<string> {
-  return new Set((release.labels ?? []).filter(isNonEmptyString).map(normalizeForComparison));
+  return new Set((release.labels ?? []).map(normalizeForComparison));
 }
 
 function compareYears(a: ReleaseIdentity, b: ReleaseIdentity): FactComparison {
@@ -86,8 +97,9 @@ export function mayBeSameRelease(a: ReleaseIdentity, b: ReleaseIdentity): boolea
 /**
  * What to ask the server for. Its title filter is a plain substring match, so
  * the whole title would miss a stored one that differs only in accents or
- * spacing. One plain word matches both spellings; {@link sameTitle} then
- * decides. A title with no such word of four letters is sent whole.
+ * spacing. One plain word is less likely to differ; {@link sameTitle} decides.
+ * A stored title that puts an accent in this very word is still missed here,
+ * and is found only through a label (see {@link releaseIdsByTitle}).
  */
 function titleSearchTerm(title: string): string {
   const words = title.split(/\s+/).filter((word) => /^[\x21-\x7e]{4,}$/.test(word));
@@ -104,44 +116,84 @@ function identityOf(release: CatalogRelease): ReleaseIdentity {
 }
 
 /**
- * Ids of every release with this title. Reads the paged list, not
- * /releases/search: that returns at most 20 rows and does not say when it
- * dropped some. Throws rather than return an incomplete set.
+ * Every release the filter selects. Reads the paged list, not /releases/search:
+ * that returns at most 20 rows and does not say when it dropped some. Throws
+ * rather than return an incomplete set.
  */
-async function releaseIdsByTitle(client: APIClient, release: ReleaseIdentity): Promise<number[]> {
-  const read = new Map<number, string>();
+async function listReleases(
+  client: APIClient,
+  filter: Record<string, string>,
+): Promise<Map<number, string>> {
+  const titles = new Map<number, string>();
   for (let offset = 0; ; offset += PAGE_SIZE) {
     const page = await client.get<{
       releases: Array<{ id: number; title: string }>;
       total: number;
     }>("/releases", {
-      search: titleSearchTerm(release.title),
+      ...filter,
       sort: "recently_added",
       limit: String(PAGE_SIZE),
       offset: String(offset),
     });
-    for (const row of page.releases) read.set(row.id, row.title);
+    for (const row of page.releases) titles.set(row.id, row.title);
     if (offset + PAGE_SIZE >= page.total) {
-      if (read.size < page.total) throw new Error("the release list changed while it was read");
-      break;
+      if (titles.size < page.total) throw new Error("the release list changed while it was read");
+      return titles;
     }
   }
-  return [...read].filter(([, title]) => sameTitle(release, { title })).map(([id]) => id);
+}
+
+/** Ids of the releases with this title, searched by title and among its labels' releases. */
+async function releaseIdsByTitle(client: APIClient, release: IdentifiedRelease): Promise<number[]> {
+  const titles = await listReleases(client, { search: titleSearchTerm(release.title) });
+  for (const labelId of release.labelIds) {
+    for (const [id, title] of await listReleases(client, { label_id: String(labelId) })) {
+      titles.set(id, title);
+    }
+  }
+  return [...titles].filter(([, title]) => sameTitle(release, { title })).map(([id]) => id);
+}
+
+/** Look up a release's labels, so it can be compared with others. */
+export async function identifyRelease(
+  release: ReleaseIdentity,
+  findLabel: (name: string) => Promise<{ id: number; name: string } | null>,
+): Promise<IdentifiedRelease> {
+  const identified: IdentifiedRelease = {
+    title: release.title,
+    release_year: release.release_year,
+    release_date: release.release_date,
+    labels: [],
+    labelIds: [],
+    unknownLabels: [],
+  };
+  for (const name of release.labels ?? []) {
+    if (!name.trim()) continue;
+    const known = await findLabel(name);
+    if (known) {
+      identified.labels.push(known.name);
+      identified.labelIds.push(known.id);
+    } else {
+      identified.unknownLabels.push(name);
+    }
+  }
+  return identified;
 }
 
 /**
- * Compare a release that credits no artist with the catalog. `release.labels`
- * must be names the catalog knows: a label it does not know may be another
- * spelling of one it does, so it cannot show that two releases differ. Throws when the
+ * Compare a release with the catalog by title, label and year. `among` limits
+ * the comparison to releases that credit no named artist. Throws when the
  * catalog cannot be read: an unanswered check must not pass as "no duplicate".
  */
 export async function findUncreditedMatch(
   client: APIClient,
-  release: ReleaseIdentity,
+  release: IdentifiedRelease,
+  among: "all" | "uncredited" = "all",
 ): Promise<UncreditedMatch> {
   const candidates: CatalogRelease[] = [];
   for (const id of await releaseIdsByTitle(client, release)) {
     const candidate = await client.get<CatalogRelease>(`/releases/${id}`);
+    if (among === "uncredited" && creditsNamedArtist(candidate)) continue;
     if (mayBeSameRelease(release, identityOf(candidate))) candidates.push(candidate);
   }
   if (candidates.length === 0) return { kind: "none" };

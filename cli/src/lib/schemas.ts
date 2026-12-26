@@ -126,6 +126,11 @@ export function validateRelease(data: unknown): ValidationResult {
     errors.push({ field: "artists", message: "At least one artist is required" });
   }
 
+  const { labels } = d;
+  if (labels != null && !(Array.isArray(labels) && labels.every((l) => typeof l === "string"))) {
+    errors.push({ field: "labels", message: "labels must be an array of names" });
+  }
+
   return { valid: errors.length === 0, errors };
 }
 
