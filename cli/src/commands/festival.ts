@@ -299,17 +299,22 @@ export async function linkArtistsToFestival(
   if (notFoundCount > 0) parts.push(yellow(`${notFoundCount} not found`));
   display.info(`Summary: ${parts.join(", ")}`);
 
-  // The API appends an act with no position without reading its set time. A
-  // replace relinks the whole lineup in input order, so nothing is misplaced.
+  // A replace that gives no set times keeps its input order, so nothing in it is
+  // misplaced.
   if (
     festival.lineup_order === "set_time" &&
-    !options.replace &&
-    resolutions.some((r) => (r.resolved || r.input.text_only) && r.input.position === undefined)
+    (!options.replace || resolutions.some((r) => r.input.set_time))
   ) {
-    display.warn(
-      `"${festival.name}" is ordered by set time: an act with no position goes after ` +
-        "the current last act. Give each act the position its set time needs.",
-    );
+    const listedLast = resolutions
+      .filter((r) => r.resolved || r.input.text_only)
+      .filter((r) => r.input.position === undefined && !r.input.set_time)
+      .map((r) => r.input.name);
+    if (listedLast.length > 0) {
+      display.warn(
+        `"${festival.name}" is ordered by set time: an act with no set_time and no ` +
+          `position is listed last: ${listedLast.join(", ")}`,
+      );
+    }
   }
 
   // --- Step 6: Execute (if --confirm) ---

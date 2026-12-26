@@ -91,6 +91,7 @@ function makeFestivalDetail(
     flyer_url: null,
     status: 'confirmed',
     social: null,
+    lineup_order: 'unknown',
     artist_count: 0,
     venue_count: 0,
     created_at: '2024-01-01T00:00:00Z',
@@ -448,6 +449,45 @@ describe('FestivalManagement', () => {
     expect(
       screen.getByRole('heading', { name: 'Festivals' })
     ).toBeInTheDocument()
+  })
+
+  describe('lineup panel: the listed-last warning', () => {
+    const warning = () => screen.queryByText('No set time: this act will be listed last.')
+
+    async function openLineup(lineup_order: string) {
+      mockUseFestivals.mockReturnValue({
+        data: { festivals: [makeFestival()], count: 1 },
+        isLoading: false,
+        error: null,
+      })
+      mockUseFestival.mockReturnValue({
+        data: makeFestivalDetail({ lineup_order }),
+        isLoading: false,
+      })
+      const view = renderWithProviders(<FestivalManagement />)
+      await userEvent.setup().click(screen.getByTitle('Manage lineup'))
+      const input = (type: string) =>
+        view.container.querySelector(`input[type="${type}"]`) as HTMLInputElement
+      return { time: input('time'), position: input('number') }
+    }
+
+    it('shows in a set-time lineup until a set time or a position is given', async () => {
+      const { time, position } = await openLineup('set_time')
+      expect(warning()).toBeInTheDocument()
+
+      fireEvent.change(time, { target: { value: '19:00' } })
+      expect(warning()).not.toBeInTheDocument()
+      fireEvent.change(time, { target: { value: '' } })
+      expect(warning()).toBeInTheDocument()
+
+      fireEvent.change(position, { target: { value: '0' } })
+      expect(warning()).not.toBeInTheDocument()
+    })
+
+    it.each(['source', 'unknown'])('stays away when the order is %s', async (order) => {
+      await openLineup(order)
+      expect(warning()).not.toBeInTheDocument()
+    })
   })
 
   it('navigates into the venue management panel', async () => {

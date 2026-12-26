@@ -126,6 +126,8 @@ export interface FestivalDetail {
   flyer_url: string | null
   status: string
   social: FestivalSocial | null
+  /** What the lineup's order means: `source`, `set_time` or `unknown`. */
+  lineup_order: string
   artist_count: number
   venue_count: number
   created_at: string
